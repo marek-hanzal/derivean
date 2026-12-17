@@ -1,11 +1,13 @@
-// Cohesive unified surface relief sampler (486 lines): owns Delaunay triangle barycentric gathering, single- and
-// dual-stage planetary cascade sampling, local surface-flow, live bolide crater, and live seismic overlay composition.
+// Cohesive unified surface relief sampler (526 lines): owns Delaunay triangle barycentric gathering, single- and
+// dual-stage planetary cascade sampling, local surface-flow, magma-ocean crust parity, live bolide crater, and
+// live seismic overlay composition.
 #pragma once
 
 #include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
+#include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
 #include "surface-relief/fn/EvaluatePlanetaryCascadePoint.hpp"
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 #include "surface-relief/schema/SurfaceMaterialSample.hpp"
@@ -365,6 +367,44 @@ struct DualStageSurfaceMaterialSample {
             sample.matteAlbedoRgb = blendedAlbedo;
             sample.stratigraphy.valid = false;
         }
+    } else if (relief.planetaryCells && relief.planetaryCells->hasAuthoritativeMoltenSurface) {
+        const auto& planetary = *relief.planetaryCells;
+        const double resolvedSolidusKelvin = sample.solidusTemperatureKelvin > 0.0f
+                                                 ? static_cast<double>(sample.solidusTemperatureKelvin)
+                                                 : defaultMagmaCrustSolidusKelvin;
+        const double resolvedLiquidusKelvin = sample.liquidusTemperatureKelvin > sample.solidusTemperatureKelvin
+                                                  ? static_cast<double>(sample.liquidusTemperatureKelvin)
+                                                  : defaultMagmaCrustLiquidusKelvin;
+        const double resolvedPercolation =
+            (sample.meltPercolationThreshold > 0.0f && sample.meltPercolationThreshold < 1.0f)
+                ? static_cast<double>(sample.meltPercolationThreshold)
+                : 0.40;
+        if (canEvaluateMagmaOceanCrust(static_cast<double>(sample.surfaceTemperatureKelvin), resolvedSolidusKelvin,
+                                       resolvedLiquidusKelvin, static_cast<double>(sample.mobileFluidDepthMeters),
+                                       sample.hasNearbyMoltenFluid)) {
+            const std::uint64_t planetarySeed =
+                (0x4D41474D413031ULL ^ planetary.planetSeed) ^ (planetary.sourceMatterRevision * 0x9E3779B97F4A7C15ULL);
+            const MagmaOceanCrustSample crust = evaluateMagmaOceanCrust(
+                MagmaOceanCrustQuery{
+                    .surfaceDirectionUnit = surfaceDirection,
+                    .planetRadiusMeters = planetary.referenceRadiusMeters,
+                    .bulkTemperatureKelvin = static_cast<double>(sample.surfaceTemperatureKelvin),
+                    .solidusTemperatureKelvin = resolvedSolidusKelvin,
+                    .liquidusTemperatureKelvin = resolvedLiquidusKelvin,
+                    .mobileDepthMeters = static_cast<double>(sample.mobileFluidDepthMeters),
+                    .liquidMassFraction = static_cast<double>(sample.liquidMassFraction),
+                    .meltPercolationThreshold = resolvedPercolation,
+                    .elapsedSeconds = 0.0,
+                    .filterWidthMeters = 0.25,
+                    .worldCrustSeed = planetarySeed,
+                    .hasNearbyMoltenFluid = sample.hasNearbyMoltenFluid,
+                },
+                sample.matteAlbedoRgb);
+            if (crust.crustActivityWeight > 1.0e-5f) {
+                elevationMeters += crust.elevationDeltaMeters;
+                sample.column = makeSurfaceVoxelColumn(elevationMeters);
+            }
+        }
     }
     if (relief.liveBolideCraters && surfaceBolides::hasActiveLiveBolideCraters(relief.liveBolideCraters.get())) {
         if (surfaceBolides::applyLiveBolideCraterLedgerOverlay(*relief.liveBolideCraters, surfaceDirection,
@@ -468,6 +508,7 @@ struct DualStageSurfaceMaterialSample {
 [[nodiscard]] inline SurfaceVoxelColumn sampleSurfaceVoxelColumn(const SurfaceRelief& relief,
                                                                  glm::dvec3 surfaceDirection) noexcept {
     if ((relief.localFlow && hasValidLocalSurfaceFlowSnapshot(*relief.localFlow)) ||
+        (relief.planetaryCells && relief.planetaryCells->hasAuthoritativeMoltenSurface) ||
         (relief.liveBolideCraters && surfaceBolides::hasActiveLiveBolideCraters(relief.liveBolideCraters.get())) ||
         (relief.liveSeismicEdits && seismicMechanics::hasActiveLiveSeismicEdits(relief.liveSeismicEdits.get()))) {
         std::uint32_t hint = invalidDelaunayTriangleHint;

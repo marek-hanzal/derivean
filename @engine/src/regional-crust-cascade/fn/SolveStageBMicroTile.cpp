@@ -94,6 +94,7 @@ RegionalCrustTile solveStageBMicroTile(const RegionalCrustSourceView& sourceView
         .gravityMetersPerSecondSquared = static_cast<float>(gravityMetersPerSecondSquared),
         .rockDensityKilogramsPerCubicMeter = static_cast<float>(referenceIntactRockDensityKilogramsPerCubicMeter),
         .referenceLaboratoryCohesionPascals = upsampled.referenceRockCohesionPascals,
+        .maximumCulmannScarpWalkCells = 2U,
         .zeroExteriorBoundaryFlux = false,
     };
 
@@ -118,7 +119,7 @@ RegionalCrustTile solveStageBMicroTile(const RegionalCrustSourceView& sourceView
             hillslopeParameters, upsampled.spacingU, upsampled.spacingV, upsampled.cellArea, tile.rockDamage,
             tile.caprockCompetence, tile.principalAxisU, tile.principalAxisV, tile.principalAnisotropy,
             tile.intactElevationMeters, tile.granularThicknessMeters, tile.elevationMeters, tile.exhumationDepthMeters,
-            hillslopeScratch, workQueue, upsampled.rockCohesionPascals);
+            hillslopeScratch, workQueue, upsampled.rockCohesionPascals, tile.impactBrecciaDamage);
         jointDamage.swap(nextJointDamage);
         tile.rockDamage.swap(effectiveDamage);
         tile.caprockCompetence.swap(effectiveCompetence);

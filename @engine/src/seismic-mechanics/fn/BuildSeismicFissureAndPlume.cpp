@@ -14,9 +14,22 @@
 
 namespace derivean::engine::seismicMechanics {
 
-double computeNewmarkCriticalAccelerationRatio(double slopeAngleRadians, double internalFrictionCoefficient) noexcept {
+double computeNewmarkCriticalAccelerationRatio(double slopeAngleRadians, double internalFrictionCoefficient,
+                                               double effectiveCohesionPascals,
+                                               double rockDensityKilogramsPerCubicMeter,
+                                               double surfaceGravityMetersPerSecondSquared,
+                                               double slabThicknessMeters) noexcept {
     const double clampedSlope = std::clamp(slopeAngleRadians, 0.0, 0.49 * std::numbers::pi);
-    return (std::max(internalFrictionCoefficient, 0.1) - std::tan(clampedSlope)) * std::cos(clampedSlope);
+    const double cosineSlope = std::max(std::cos(clampedSlope), 0.05);
+    const double frictionalTerm = (std::max(internalFrictionCoefficient, 0.1) - std::tan(clampedSlope)) * cosineSlope;
+    if (!(effectiveCohesionPascals > 0.0)) {
+        return frictionalTerm;
+    }
+    const double safeUnitWeight =
+        std::max(rockDensityKilogramsPerCubicMeter, 500.0) * std::max(surfaceGravityMetersPerSecondSquared, 0.1);
+    const double safeThickness = std::clamp(slabThicknessMeters, 0.5, 10.0);
+    const double cohesiveTerm = effectiveCohesionPascals / (safeUnitWeight * safeThickness * cosineSlope);
+    return std::max(0.0, frictionalTerm + cohesiveTerm);
 }
 
 double computeBrittleFissureFloorAreaSquareMeters(double momentMagnitude) noexcept {

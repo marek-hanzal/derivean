@@ -89,6 +89,7 @@ AuthoritativeMeltAvailabilitySample sampleAuthoritativeShallowMeltAvailability(
     double activeCrustalHeatFlux = 0.0;
     double pendingFluidDepthMeters = 0.0;
     double pendingFluidTemperatureKelvin = 0.0;
+    bool resolvedFromPendingMobileFluid = false;
     double density = 2950.0;
     double specificHeat = 1200.0;
     double latentHeat = 4.0e5;
@@ -111,6 +112,7 @@ AuthoritativeMeltAvailabilitySample sampleAuthoritativeShallowMeltAvailability(
             for (const auto& pendingCell : crustal.pendingMobileSurfaceFluid.cells) {
                 if (pendingCell.cellIndex == cellIndex && pendingCell.thicknessMeters > 0.01 &&
                     pendingCell.temperatureKelvin >= pendingCell.solidusTemperatureKelvin) {
+                    resolvedFromPendingMobileFluid = true;
                     pendingFluidDepthMeters = pendingCell.thicknessMeters;
                     pendingFluidTemperatureKelvin = pendingCell.temperatureKelvin;
                     solidusKelvin = pendingCell.solidusTemperatureKelvin;
@@ -159,13 +161,16 @@ AuthoritativeMeltAvailabilitySample sampleAuthoritativeShallowMeltAvailability(
                                               ? (mixture->liquidMassKilograms / mixture->totalMassKilograms)
                                               : 0.0;
                 topColumnLiquidVolumeCubicMeters = std::max(0.0, mixture->liquidVolumeCubicMeters);
-                solidusKelvin = mixture->firstMeltSolidusTemperatureKelvin;
-                liquidusKelvin = mixture->liquidusTemperatureKelvin;
-                density = mixture->densityKilogramsPerCubicMeter;
-                specificHeat = mixture->specificHeatCapacityJoulesPerKilogramKelvin;
-                latentHeat = std::max(0.0, mixture->latentHeatOfFusionJoulesPerKilogram);
-                liquidViscosity = std::max(mixture->liquidViscosityPascalSeconds, 1.0);
-                emissivity = mixture->surfaceEmissivity;
+                // Never overwrite real pendingMobileSurfaceFluid basalt/species EOS with cold 3D mantle peridotite!
+                if (!resolvedFromPendingMobileFluid) {
+                    solidusKelvin = mixture->firstMeltSolidusTemperatureKelvin;
+                    liquidusKelvin = mixture->liquidusTemperatureKelvin;
+                    density = mixture->densityKilogramsPerCubicMeter;
+                    specificHeat = mixture->specificHeatCapacityJoulesPerKilogramKelvin;
+                    latentHeat = std::max(0.0, mixture->latentHeatOfFusionJoulesPerKilogram);
+                    liquidViscosity = std::max(mixture->liquidViscosityPascalSeconds, 1.0);
+                    emissivity = mixture->surfaceEmissivity;
+                }
             }
         }
         if (fields.radialLayerCount >= 2U) {

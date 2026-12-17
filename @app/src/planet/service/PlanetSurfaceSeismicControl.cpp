@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <glm/geometric.hpp>
+#include <limits>
 #include <utility>
 
 namespace derivean::application {
@@ -31,11 +32,43 @@ void PlanetControl::synchronizeLiveSeismicState(const engine::planetRun::Snapsho
     const std::uint64_t planetSeed = snapshot.planetSeed != 0U ? snapshot.planetSeed : status.configuration.seed;
     const std::uint64_t matterRevision = snapshot.sample->matter->fields->revision;
     const double radiusMeters = std::max(snapshot.reference.meanSurfaceRadiusMeters, 1.0);
+    const auto effectiveTimestamp = computeEffectiveBolideTimestamp(snapshot);
     synchronizeLiveSeismicSystem(*liveSeismicSystem_, snapshot.runIdentity, matterRevision, planetSeed, radiusMeters,
-                                 resolvePlanetSurfaceGravityMetersPerSecondSquared(snapshot),
-                                 computeEffectiveBolideTimestamp(snapshot));
-    if (surface_.relief && liveSeismicSystem_->seismicLedger) {
-        surface_.relief = attachLiveSeismicLedger(surface_.relief, liveSeismicSystem_->seismicLedger);
+                                 resolvePlanetSurfaceGravityMetersPerSecondSquared(snapshot), effectiveTimestamp);
+    if (surface_.relief) {
+        const glm::dvec3 observerUnit = surfaceGroundDirection(surface_.explorer, radiusMeters);
+        const double distanceFromLastCatchUpMeters =
+            liveSeismicSystem_->hasCaughtUpRegion
+                ? (radiusMeters *
+                   std::acos(std::clamp(glm::dot(observerUnit, liveSeismicSystem_->lastCatchUpRegionDirectionUnit),
+                                        -1.0, 1.0)))
+                : std::numeric_limits<double>::infinity();
+        if (!liveSeismicSystem_->hasCaughtUpRegion || distanceFromLastCatchUpMeters > 25'000.0) {
+            constexpr double observerCatchUpHistorySeconds = 3'600.0;
+            const auto historyStart =
+                effectiveTimestamp.wholeSeconds > static_cast<std::int64_t>(observerCatchUpHistorySeconds)
+                    ? engine::surfaceBolides::advanceBolideTimestamp(effectiveTimestamp, -observerCatchUpHistorySeconds)
+                    : engine::surfaceBolides::ExactBolideTimestamp{0, 0.0};
+            const double atmosphericPressureScale =
+                cachedSurfaceMap_ ? cachedSurfaceMap_->surfaceAtmosphericPressureScale : 0.0;
+            const auto catchUpOutcome =
+                catchUpLiveSeismicHistoryAtRegion(*liveSeismicSystem_, historyStart, effectiveTimestamp, &snapshot,
+                                                  *surface_.relief, observerUnit, atmosphericPressureScale);
+            bool seismicTerrainChanged = false;
+            applySeismicOutcomeToSurfaceAndFlow(surface_, liveSeismicSystem_.get(), catchUpOutcome, radiusMeters,
+                                                surfaceCollision_.get(), surfaceFlowStore_.get(),
+                                                surfaceFlowWorkQueue_.get(), seismicTerrainChanged);
+        }
+        const auto faultForecast = findNearestActiveFaultAndNaturalQuakeForecast(
+            &snapshot, surface_.relief.get(), planetSeed, radiusMeters, observerUnit, effectiveTimestamp, 3'600.0);
+        if (faultForecast.foundActiveFault) {
+            surface_.nearestActiveFault = faultForecast;
+        } else {
+            surface_.nearestActiveFault.reset();
+        }
+        if (liveSeismicSystem_->seismicLedger) {
+            surface_.relief = attachLiveSeismicLedger(surface_.relief, liveSeismicSystem_->seismicLedger);
+        }
     }
 }
 
@@ -155,48 +188,6 @@ PlanetControl::Result PlanetControl::watchNextUpcomingBolide() {
         return std::unexpected("No upcoming bolide impact within the forecast search window.");
     }
     return watchUpcomingBolideImpact(*cachedUpcomingBolide_);
-}
-
-PlanetControl::Result PlanetControl::triggerLocalSeismicEvent(double momentMagnitude, double strikeAzimuthRadians,
-                                                              bool allowGroundFissure, bool allowNewmarkRockfall) {
-    if (!surface_.active || !surface_.relief) {
-        return std::unexpected("Enter 3D surface mode before triggering a local seismic event.");
-    }
-    if (!std::isfinite(momentMagnitude) || momentMagnitude < 2.0 || momentMagnitude > 8.5 ||
-        !std::isfinite(strikeAzimuthRadians)) {
-        return std::unexpected("Seismic moment magnitude must be in [2.0, 8.5] with finite strike azimuth.");
-    }
-    const auto status = read();
-    if (!status.snapshot) {
-        return std::unexpected("No planet available.");
-    }
-    const auto& snapshot = *status.snapshot;
-    synchronizeLiveSeismicState(snapshot);
-    const double radiusMeters = std::max(snapshot.reference.meanSurfaceRadiusMeters, 1.0);
-    const glm::dvec3 observerUnit = surfaceGroundDirection(surface_.explorer, radiusMeters);
-    const glm::dvec3 strikeUnit = glm::normalize(surface_.explorer.east * std::cos(strikeAzimuthRadians) +
-                                                 surface_.explorer.south * std::sin(strikeAzimuthRadians));
-    const LocalCrustalElasticProperties elastic =
-        sampleLocalCrustalElasticProperties(&snapshot, surface_.relief.get(), observerUnit);
-    const std::uint64_t eventIdentifier =
-        (liveSeismicSystem_->planetSeed ^ (liveSeismicSystem_->visualRevision + 1U) * 0x9E3779B97F4A7C15ULL) | 1ULL;
-    const SeismicWaveEvent wave =
-        buildTectonicSeismicWaveEvent(eventIdentifier, liveSeismicSystem_->currentTimestamp, observerUnit, strikeUnit,
-                                      momentMagnitude, 800.0, elastic, radiusMeters);
-    const double atmosphericPressureScale =
-        cachedSurfaceMap_ ? cachedSurfaceMap_->surfaceAtmosphericPressureScale : 0.0;
-    const auto outcome =
-        injectPhysicalNearFieldSeismicEvent(*liveSeismicSystem_, wave, &snapshot, *surface_.relief, observerUnit,
-                                            atmosphericPressureScale, allowGroundFissure, allowNewmarkRockfall);
-    bool terrainChanged = false;
-    applySeismicOutcomeToSurfaceAndFlow(surface_, liveSeismicSystem_.get(), outcome, radiusMeters,
-                                        surfaceCollision_.get(), surfaceFlowStore_.get(), surfaceFlowWorkQueue_.get(),
-                                        terrainChanged);
-    refreshSurfaceDynamicBolidePresentation(snapshot);
-    refreshSurfaceGroundReadings(surface_, radiusMeters);
-    surface_.surfaceRevision = ++surfaceRevision_;
-    prepared_.reset();
-    return {};
 }
 
 } // namespace derivean::application

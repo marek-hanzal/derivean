@@ -1,5 +1,5 @@
-// Cohesive live seismic system stepper (382 lines): advances world-fixed seismic waves, strictly causal near-field
-// fissures & Newmark rockfalls (zero future lookahead), donor-backed melt tracking, boulder settling, and plumes.
+// Cohesive live seismic system stepper (464 lines): advances world-fixed seismic waves, deterministic [0, t]
+// regional history catch-up, strictly causal near-field fissures & Newmark rockfalls, donor melt, boulders, and plumes.
 #include "seismic-mechanics/fn/AdvanceLiveSeismicSystem.hpp"
 
 #include "seismic-mechanics/constant/SeismicMechanicsConstants.hpp"
@@ -223,6 +223,38 @@ void evaluateCausalNearFieldFailuresForWave(
     wave.triggeredNearFieldRockfall = true;
 }
 
+void advanceRockfallBouldersAndPlumes(LiveSeismicSystem& system,
+                                      const surfaceBolides::ExactBolideTimestamp& evaluationTimestamp,
+                                      std::shared_ptr<LiveSeismicLedger>& mutableLedger,
+                                      LiveSeismicStepOutcome& outcome) {
+    for (auto& boulder : system.rockfallBoulders) {
+        boulder.ageSeconds = std::max(
+            0.0, surfaceBolides::bolideTimestampDifferenceSeconds(evaluationTimestamp, boulder.launchTimestamp));
+        const double flightTime = std::min(boulder.ageSeconds, boulder.flightDurationSeconds);
+        boulder.worldPositionMeters =
+            boulder.launchWorldPositionMeters + boulder.launchVelocityWorldMetersPerSecond * flightTime +
+            0.5 * boulder.gravityAccelerationWorldMetersPerSecondSquared * (flightTime * flightTime);
+        boulder.worldVelocityMetersPerSecond = boulder.launchVelocityWorldMetersPerSecond +
+                                               boulder.gravityAccelerationWorldMetersPerSecondSquared * flightTime;
+        if (boulder.ageSeconds >= boulder.flightDurationSeconds) {
+            auto& ledger = ensureMutableSeismicLedger(system, mutableLedger);
+            commitLandedRockfallBoulderIntoLedger(ledger, boulder, system.planetRadiusMeters);
+            boulder.settled = true;
+            outcome.seismicLedgerChanged = true;
+        }
+    }
+    std::erase_if(system.rockfallBoulders, [](const auto& boulder) noexcept {
+        return boulder.settled;
+    });
+    for (auto& plume : system.activePlumes) {
+        plume.instance.elapsedAgeSeconds = static_cast<float>(
+            std::max(0.0, surfaceBolides::bolideTimestampDifferenceSeconds(evaluationTimestamp, plume.spawnTimestamp)));
+    }
+    std::erase_if(system.activePlumes, [](const ActiveVolumetricPlumeTrack& track) noexcept {
+        return track.instance.elapsedAgeSeconds >= track.instance.totalLifetimeSeconds;
+    });
+}
+
 } // namespace
 
 LiveSeismicStepOutcome injectPhysicalNearFieldSeismicEvent(LiveSeismicSystem& system, const SeismicWaveEvent& waveEvent,
@@ -268,6 +300,84 @@ LiveSeismicStepOutcome injectPhysicalNearFieldSeismicEvent(LiveSeismicSystem& sy
     }
     if (mutableLedger) {
         ++mutableLedger->ledgerRevision;
+        mutableLedger->currentTimestamp = system.currentTimestamp;
+        system.seismicLedger = std::move(mutableLedger);
+        ++system.visualRevision;
+    }
+    return outcome;
+}
+
+LiveSeismicStepOutcome catchUpLiveSeismicHistoryAtRegion(
+    LiveSeismicSystem& system, const surfaceBolides::ExactBolideTimestamp& historyStartTimestamp,
+    const surfaceBolides::ExactBolideTimestamp& targetTimestamp, const planetRun::Snapshot* snapshot,
+    const surfaceExplorer::SurfaceRelief& relief, const glm::dvec3& regionDirectionUnit,
+    double atmosphericPressureScale) {
+    LiveSeismicStepOutcome outcome{};
+    if (!system.initialized || !(historyStartTimestamp < targetTimestamp)) {
+        return outcome;
+    }
+
+    const double regionLength = glm::length(regionDirectionUnit);
+    const glm::dvec3 normalizedRegion = (std::isfinite(regionLength) && regionLength > 1.0e-9)
+                                            ? (regionDirectionUnit / regionLength)
+                                            : glm::dvec3{0.0, 1.0, 0.0};
+    constexpr double maximumCatchUpWindowSeconds = 86'400.0;
+    const double totalSpanSeconds =
+        surfaceBolides::bolideTimestampDifferenceSeconds(targetTimestamp, historyStartTimestamp);
+    const surfaceBolides::ExactBolideTimestamp effectiveStart =
+        totalSpanSeconds > maximumCatchUpWindowSeconds
+            ? surfaceBolides::advanceBolideTimestamp(targetTimestamp, -maximumCatchUpWindowSeconds)
+            : historyStartTimestamp;
+
+    const auto historicalEvents =
+        generateTectonicSeismicEventsInInterval(system.planetSeed, effectiveStart, targetTimestamp, snapshot, &relief,
+                                                normalizedRegion, system.planetRadiusMeters);
+
+    std::shared_ptr<LiveSeismicLedger> mutableLedger;
+    for (SeismicWaveEvent wave : historicalEvents) {
+        if (std::ranges::find(system.processedTectonicEventIdentifiers, wave.eventIdentifier) !=
+            system.processedTectonicEventIdentifiers.end()) {
+            continue;
+        }
+        if (system.processedTectonicEventIdentifiers.size() >= maximumProcessedSeismicEventIdentifiers) {
+            system.processedTectonicEventIdentifiers.erase(system.processedTectonicEventIdentifiers.begin());
+        }
+        system.processedTectonicEventIdentifiers.push_back(wave.eventIdentifier);
+        system.latestStrongestMagnitude = std::max(system.latestStrongestMagnitude, wave.momentMagnitude);
+
+        // Step the wave across its causal near-field window in canonical 1.0 s slices matching live stepping exactly.
+        const surfaceBolides::ExactBolideTimestamp expiryTimestamp =
+            surfaceBolides::advanceBolideTimestamp(wave.originTimestamp, wave.maximumPropagationLifetimeSeconds);
+        const surfaceBolides::ExactBolideTimestamp evaluationEnd =
+            targetTimestamp < expiryTimestamp ? targetTimestamp : expiryTimestamp;
+        surfaceBolides::ExactBolideTimestamp sliceStart = wave.originTimestamp;
+        while (sliceStart < evaluationEnd) {
+            const surfaceBolides::ExactBolideTimestamp nextSlice =
+                surfaceBolides::advanceBolideTimestamp(sliceStart, 1.0);
+            const surfaceBolides::ExactBolideTimestamp sliceEnd = nextSlice < evaluationEnd ? nextSlice : evaluationEnd;
+            evaluateCausalNearFieldFailuresForWave(system, wave, sliceStart, sliceEnd, snapshot, relief,
+                                                   atmosphericPressureScale, mutableLedger, outcome);
+            sliceStart = sliceEnd;
+        }
+        if (targetTimestamp < expiryTimestamp) {
+            registerSeismicWaveEvent(system, wave);
+            outcome.newlyActivatedWaves.push_back(wave);
+        }
+    }
+
+    // Settle all historical rockfall boulders whose flight completed by targetTimestamp into permanent talus.
+    advanceRockfallBouldersAndPlumes(system, targetTimestamp, mutableLedger, outcome);
+
+    if (system.currentTimestamp < targetTimestamp) {
+        system.currentTimestamp = targetTimestamp;
+    }
+    system.lastCatchUpRegionDirectionUnit = normalizedRegion;
+    system.hasCaughtUpRegion = true;
+
+    if (mutableLedger) {
+        if (outcome.seismicLedgerChanged) {
+            ++mutableLedger->ledgerRevision;
+        }
         mutableLedger->currentTimestamp = system.currentTimestamp;
         system.seismicLedger = std::move(mutableLedger);
         ++system.visualRevision;
@@ -324,33 +434,7 @@ LiveSeismicStepOutcome advanceLiveSeismicSystem(LiveSeismicSystem& system,
     system.latestObserverGroundMotion = evaluateSuperposedSeismicGroundMotion(
         system.activeWaves, system.currentTimestamp, explorer, system.planetRadiusMeters);
 
-    for (auto& boulder : system.rockfallBoulders) {
-        boulder.ageSeconds = std::max(
-            0.0, surfaceBolides::bolideTimestampDifferenceSeconds(system.currentTimestamp, boulder.launchTimestamp));
-        const double flightTime = std::min(boulder.ageSeconds, boulder.flightDurationSeconds);
-        boulder.worldPositionMeters =
-            boulder.launchWorldPositionMeters + boulder.launchVelocityWorldMetersPerSecond * flightTime +
-            0.5 * boulder.gravityAccelerationWorldMetersPerSecondSquared * (flightTime * flightTime);
-        boulder.worldVelocityMetersPerSecond = boulder.launchVelocityWorldMetersPerSecond +
-                                               boulder.gravityAccelerationWorldMetersPerSecondSquared * flightTime;
-        if (boulder.ageSeconds >= boulder.flightDurationSeconds) {
-            auto& ledger = ensureMutableSeismicLedger(system, mutableLedger);
-            commitLandedRockfallBoulderIntoLedger(ledger, boulder, system.planetRadiusMeters);
-            boulder.settled = true;
-            outcome.seismicLedgerChanged = true;
-        }
-    }
-    std::erase_if(system.rockfallBoulders, [](const auto& boulder) noexcept {
-        return boulder.settled;
-    });
-
-    for (auto& plume : system.activePlumes) {
-        plume.instance.elapsedAgeSeconds = static_cast<float>(std::max(
-            0.0, surfaceBolides::bolideTimestampDifferenceSeconds(system.currentTimestamp, plume.spawnTimestamp)));
-    }
-    std::erase_if(system.activePlumes, [](const ActiveVolumetricPlumeTrack& track) noexcept {
-        return track.instance.elapsedAgeSeconds >= track.instance.totalLifetimeSeconds;
-    });
+    advanceRockfallBouldersAndPlumes(system, system.currentTimestamp, mutableLedger, outcome);
 
     if (outcome.seismicLedgerChanged) {
         auto& ledger = ensureMutableSeismicLedger(system, mutableLedger);

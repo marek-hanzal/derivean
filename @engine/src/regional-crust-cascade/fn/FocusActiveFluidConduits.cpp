@@ -35,7 +35,6 @@ constexpr std::uint32_t sideCells = regionalTileTotalSideCells;
 constexpr std::size_t totalCells = regionalTileTotalCellCount;
 constexpr double magmaOceanRampStartFraction = 0.65;
 constexpr double magmaOceanRampEndFraction = 0.85;
-constexpr double minimumConvectivePoolDepthMeters = 0.45;
 constexpr double maximumConvectivePoolDepthMeters = 25.0;
 
 [[nodiscard]] double computeFourthPower(double value) noexcept {
@@ -107,8 +106,6 @@ struct DirectTerrainPointEvaluation {
         const auto craterSample = simulation::crustalImpacts::evaluateMacroImpactCratersAtDirection(
             *sourceView.impactCatalog, *sourceView.impactSpatialIndex, pointDirection, voronoiHintInOut);
         result.elevationMeters += craterSample.elevationDeltaMeters;
-        result.rockDamage =
-            std::clamp(result.rockDamage + (1.0 - result.rockDamage) * craterSample.brecciaDamageBoost, 0.0, 1.0);
     }
     return result;
 }
@@ -215,6 +212,19 @@ void applyActiveFluidConduitLocalization(const RegionalCrustSourceView& sourceVi
         double emissivity = 0.92;
         double focusedThermalPowerWatts = 0.0;
         double idealAreaSquareMeters = 0.0;
+        double authoritativeMobileFluidThicknessMeters = 0.0;
+    };
+
+    const auto readPendingMobileFluidThickness = [&](std::uint32_t voronoiCell) noexcept -> double {
+        double thicknessMeters = 0.0;
+        for (const auto& pendingCell : crustal->pendingMobileSurfaceFluid.cells) {
+            if (pendingCell.cellIndex == voronoiCell && std::isfinite(pendingCell.thicknessMeters) &&
+                pendingCell.thicknessMeters > 1.0e-4 &&
+                pendingCell.temperatureKelvin >= pendingCell.solidusTemperatureKelvin) {
+                thicknessMeters = std::max(thicknessMeters, static_cast<double>(pendingCell.thicknessMeters));
+            }
+        }
+        return thicknessMeters;
     };
 
     const auto candidateCells = collectExpandedVoronoiNeighborhood(*surfaceGrid, touchedVoronoiCells);
@@ -267,6 +277,12 @@ void applyActiveFluidConduitLocalization(const RegionalCrustSourceView& sourceVi
         if (!(focusWeight > 1.0e-6)) {
             continue;
         }
+        // Strictly material-first: only genuine authoritative mobile fluid (pending mobile lava or above-solidus
+        // emplaced fluid) may populate a liquid pool; residual heat flux on dry solid rock NEVER invents fluid.
+        const double mobileEmplacedFluidMeters =
+            readMobileSurfaceFluidThicknessMeters(crustal, ownedSpeciesLookup, voronoiCell);
+        const double pendingMobileFluidMeters = readPendingMobileFluidThickness(voronoiCell);
+        const double authoritativeMobileFluidMeters = std::max(mobileEmplacedFluidMeters, pendingMobileFluidMeters);
         localizedConduits.push_back(ActiveConduitRecord{
             .voronoiCell = voronoiCell,
             .ambientFourthPower = ambientFourthPower,
@@ -275,6 +291,7 @@ void applyActiveFluidConduitLocalization(const RegionalCrustSourceView& sourceVi
             .emissivity = emissivity,
             .focusedThermalPowerWatts = thermalPowerWatts * focusWeight,
             .idealAreaSquareMeters = idealAreaSquareMeters * focusWeight,
+            .authoritativeMobileFluidThicknessMeters = authoritativeMobileFluidMeters,
         });
         localizedCellIndices.push_back(voronoiCell);
     }
@@ -567,9 +584,10 @@ void applyActiveFluidConduitLocalization(const RegionalCrustSourceView& sourceVi
         // Compute the exact area-and-weight-weighted hydrostatic pool surface elevation z_pool across the active basin
         // so relaxing interior terrain toward z_pool preserves net volume (Delta V == 0) while submerging interior
         // dry micro-craters flat beneath the horizontal liquid surface.
+        const bool hasAuthoritativeMobileFluid = conduit.authoritativeMobileFluidThicknessMeters > 1.0e-4;
         double weightedElevationSum = 0.0;
         double weightedAreaSum = 0.0;
-        if (conduitMeltFactor > 1.0e-6) {
+        if (hasAuthoritativeMobileFluid && conduitMeltFactor > 1.0e-6) {
             if (windowFullyInsideTile && globalStride > 1) {
                 forEachInTileConduitCell([&](std::size_t cellIndex, double score) noexcept {
                     const double plateauWeight =
@@ -597,8 +615,12 @@ void applyActiveFluidConduitLocalization(const RegionalCrustSourceView& sourceVi
                 }
             }
         }
-        const bool applyHydrostaticPool = conduitMeltFactor > 1.0e-6 && weightedAreaSum > 1.0e-6;
+        const bool applyHydrostaticPool =
+            hasAuthoritativeMobileFluid && conduitMeltFactor > 1.0e-6 && weightedAreaSum > 1.0e-6;
         const double poolSurfaceElevationMeters = applyHydrostaticPool ? (weightedElevationSum / weightedAreaSum) : 0.0;
+        const double maximumAuthoritativePoolDepthMeters =
+            std::min(conduit.authoritativeMobileFluidThicknessMeters, maximumConvectivePoolDepthMeters);
+        const bool isChildStageRefinement = parentStageATile != nullptr;
         if (applyHydrostaticPool) {
             if (tileInOut.emplacedFluidThicknessMeters.size() != totalCells) {
                 tileInOut.emplacedFluidThicknessMeters.assign(totalCells, 0.0f);
@@ -630,10 +652,19 @@ void applyActiveFluidConduitLocalization(const RegionalCrustSourceView& sourceVi
             const double oldFluid = static_cast<double>(tileInOut.emplacedFluidThicknessMeters[cellIndex]);
             const double oldBed = oldElevation - oldFluid;
             const double newElevation = oldElevation + levelingWeight * (poolSurfaceElevationMeters - oldElevation);
-            const double rawPoolDepthMeters =
-                std::clamp(std::max(minimumConvectivePoolDepthMeters, newElevation - oldBed), 0.0,
-                           maximumConvectivePoolDepthMeters);
-            const float newFluid = static_cast<float>(std::max(oldFluid, rawPoolDepthMeters * poolLiquidMask));
+            // Strictly bound liquid thickness by authoritative available fluid and never double-excavate bedrock
+            // across Stage A -> Stage B.
+            const double depthFromLeveling = std::max(0.0, newElevation - oldBed);
+            const double authoritativeDepthCap =
+                isChildStageRefinement
+                    ? std::min(maximumAuthoritativePoolDepthMeters,
+                               std::max(oldFluid, depthFromLeveling * poolLiquidMask))
+                    : std::min(maximumAuthoritativePoolDepthMeters,
+                               std::max(oldFluid,
+                                        std::max(conduit.authoritativeMobileFluidThicknessMeters, depthFromLeveling) *
+                                            poolLiquidMask));
+            const float newFluid =
+                static_cast<float>(std::clamp(authoritativeDepthCap, 0.0, maximumConvectivePoolDepthMeters));
             const float granularSurvivalFactor = static_cast<float>(1.0 - std::clamp(poolLiquidMask / 0.35, 0.0, 1.0));
             const float newGranular =
                 hasGranularLayer ? (tileInOut.granularThicknessMeters[cellIndex] * granularSurvivalFactor) : 0.0f;
@@ -656,9 +687,11 @@ void applyActiveFluidConduitLocalization(const RegionalCrustSourceView& sourceVi
                     std::max(tileInOut.quenchedCrustFraction[cellIndex], static_cast<float>(0.85 * marginQuench));
                 anyQuenchedRimApplied = true;
             }
-            activePoolLiquidMask[cellIndex] =
-                std::max(activePoolLiquidMask[cellIndex], static_cast<float>(poolLiquidMask));
-            anyMobilePoolApplied = true;
+            if (newFluid > 1.0e-4f) {
+                activePoolLiquidMask[cellIndex] =
+                    std::max(activePoolLiquidMask[cellIndex], static_cast<float>(poolLiquidMask));
+                anyMobilePoolApplied = true;
+            }
         };
 
         if (globalStride == 1 && useTileInteriorForQuadrature) {

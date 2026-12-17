@@ -35,6 +35,9 @@ struct MagmaOceanCrustSample {
 };
 
 // Default silicate solidus/liquidus window [K] used when a static planetary chunk has no active localFlow EOS cache.
+// Silicate solidus floor (800 K) strictly excludes volatile liquids (e.g., 290 K liquid water oceans, T_melt = 273 K)
+// from ever activating incandescent basaltic magma-ocean crust rafts.
+inline constexpr double minimumSilicateMagmaSolidusKelvin = 800.0;
 inline constexpr double defaultMagmaCrustSolidusKelvin = 1'400.0;
 inline constexpr double defaultMagmaCrustLiquidusKelvin = 2'050.0;
 inline constexpr double magmaCrustTemperatureGateSpanKelvin = 80.0;
@@ -107,18 +110,22 @@ inline constexpr double farStaticMagmaCrustRefreshSeconds = 8.0;
     return glm::dvec3(blended);
 }
 
-// Fast O(1) gate returning true only when a planetary or flow sample can produce nonzero basaltic crust modulation.
+// Fast O(1) gate returning true only when a planetary or flow sample represents genuinely molten silicate rock above
+// the silicate solidus floor (strictly false for volatile water/ice oceans and cold solid rock).
 [[nodiscard]] inline bool canEvaluateMagmaOceanCrust(double bulkTemperatureKelvin, double solidusTemperatureKelvin,
                                                      double liquidusTemperatureKelvin, double mobileDepthMeters,
                                                      bool hasNearbyMoltenFluid) noexcept {
-    if (!(solidusTemperatureKelvin > 0.0) || !(liquidusTemperatureKelvin > solidusTemperatureKelvin)) {
+    if (!(solidusTemperatureKelvin >= minimumSilicateMagmaSolidusKelvin) ||
+        !(liquidusTemperatureKelvin > solidusTemperatureKelvin)) {
         return false;
     }
     if (bulkTemperatureKelvin > solidusTemperatureKelvin && mobileDepthMeters > magmaCrustMinimumDepthMeters) {
         return true;
     }
-    return hasNearbyMoltenFluid &&
-           bulkTemperatureKelvin > (solidusTemperatureKelvin - magmaCrustQuenchedCollarSpanKelvin);
+    const double minimumQuenchedCollarKelvin =
+        std::max(minimumSilicateMagmaSolidusKelvin - magmaCrustQuenchedCollarSpanKelvin,
+                 solidusTemperatureKelvin - magmaCrustQuenchedCollarSpanKelvin);
+    return hasNearbyMoltenFluid && bulkTemperatureKelvin > minimumQuenchedCollarKelvin;
 }
 
 struct MagmaCrustScaleDescriptor {

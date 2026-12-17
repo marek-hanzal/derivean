@@ -158,12 +158,15 @@ struct UnifiedCrustalPointEvaluation {
     const float granularCoverFloat = static_cast<float>(granularCoverFraction);
     // Steep bare intact bedrock cliffs (thin/absent granular cover) expose fresh unweathered subsurface EOS rock
     // instead of averaging into dusty comminuted regolith; thick granular aprons blend toward comminuted mixed scree.
-    const float intactBedrockDamageFloat = static_cast<float>(
-        std::clamp(static_cast<double>(cascadeSample.rockDamage) * (0.20 + 0.80 * granularCoverFraction), 0.0, 1.0));
+    // Impact crater breccia modulates optical comminution albedo cleanly without leaking into tectonic damage channels.
+    const double opticalRockDamage = std::clamp(static_cast<double>(cascadeSample.rockDamage) +
+                                                    (1.0 - static_cast<double>(cascadeSample.rockDamage)) *
+                                                        static_cast<double>(cascadeSample.impactBrecciaDamage),
+                                                0.0, 1.0);
+    const float intactBedrockDamageFloat =
+        static_cast<float>(std::clamp(opticalRockDamage * (0.20 + 0.80 * granularCoverFraction), 0.0, 1.0));
     const float granularRegolithDamageFloat = static_cast<float>(
-        std::clamp(static_cast<double>(cascadeSample.rockDamage) +
-                       (1.0 - static_cast<double>(cascadeSample.rockDamage)) * 0.55 * granularCoverFraction,
-                   0.0, 1.0));
+        std::clamp(opticalRockDamage + (1.0 - opticalRockDamage) * 0.55 * granularCoverFraction, 0.0, 1.0));
     const float quenchedFraction = std::clamp(cascadeSample.quenchedCrustFraction, 0.0f, 1.0f);
     const auto applyQuenchedCrustDarkening = [&](const glm::vec3& albedoRgb) noexcept -> glm::vec3 {
         if (!(quenchedFraction > 1.0e-4f)) {

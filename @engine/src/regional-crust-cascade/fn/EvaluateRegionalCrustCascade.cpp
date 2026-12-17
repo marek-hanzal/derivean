@@ -72,6 +72,7 @@ RegionalCrustTileSample sampleRegionalCascadeStage(RegionalCrustCascadeCache& ca
         const float weightFloat = static_cast<float>(weight);
         blended.elevationMeters += weight * part.elevationMeters;
         blended.rockDamage += weightFloat * part.rockDamage;
+        blended.impactBrecciaDamage += weightFloat * part.impactBrecciaDamage;
         blended.granularThicknessMeters += weightFloat * part.granularThicknessMeters;
         blended.exhumationDepthMeters += weightFloat * part.exhumationDepthMeters;
         blended.caprockCompetence += weightFloat * part.caprockCompetence;
@@ -95,6 +96,7 @@ RegionalCrustTileSample sampleRegionalCascadeStage(RegionalCrustCascadeCache& ca
         const float inverseFloat = static_cast<float>(inverseWeight);
         blended.elevationMeters *= inverseWeight;
         blended.rockDamage *= inverseFloat;
+        blended.impactBrecciaDamage *= inverseFloat;
         blended.granularThicknessMeters *= inverseFloat;
         blended.exhumationDepthMeters *= inverseFloat;
         blended.caprockCompetence *= inverseFloat;

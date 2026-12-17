@@ -23,6 +23,7 @@ struct RegionalCrustTile {
     double planetRadiusMeters = 0.0;
     bool isTriviallyFlat = false;
     bool hasAnyEjecta = false;
+    bool hasImpactBreccia = false;
     bool hasActiveFluidConduit = false;
     bool hasQuenchedCrust = false;
     bool hasMobileFluid = false;
@@ -42,6 +43,10 @@ struct RegionalCrustTile {
     std::vector<float> intactElevationMeters;
     std::vector<float> granularThicknessMeters;
     std::vector<float> rockDamage;
+    // Empty unless hasImpactBreccia == true (impact crater wall/floor breccia weakening kept strictly separate from
+    // tectonic rockDamage so craters weaken for dry talus collapse without triggering tectonic scarp/overhang
+    // amplification).
+    std::vector<float> impactBrecciaDamage;
     std::vector<float> exhumationDepthMeters;
     std::vector<float> caprockCompetence;
     std::vector<float> ejectaOpacity;
@@ -68,6 +73,7 @@ struct RegionalCrustTile {
 struct RegionalCrustTileSample {
     double elevationMeters = 0.0;
     float rockDamage = 0.0f;
+    float impactBrecciaDamage = 0.0f;
     float granularThicknessMeters = 0.0f;
     float exhumationDepthMeters = 0.0f;
     float caprockCompetence = 0.75f;

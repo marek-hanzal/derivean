@@ -56,12 +56,14 @@ void solveStageCOverhangCavities(const RegionalCrustSourceView& sourceView,
     const bool hasFluidGrid = tileInOut.hasMobileFluid && tileInOut.emplacedFluidThicknessMeters.size() == totalCells;
     const bool hasRadiantGrid =
         tileInOut.hasActiveFluidConduit && tileInOut.radiantTemperatureOverrideKelvin.size() == totalCells;
+    const bool hasImpactBrecciaGrid = tileInOut.hasImpactBreccia && tileInOut.impactBrecciaDamage.size() == totalCells;
 
     // Fast pre-check: skip entirely when no cell satisfies dry, damaged, competent exposed-bedrock preconditions.
     bool anyEligibleCell = false;
     for (std::size_t cellIndex = 0U; cellIndex < totalCells; ++cellIndex) {
         if (tileInOut.rockDamage[cellIndex] >= 0.25f && tileInOut.granularThicknessMeters[cellIndex] < 0.85f &&
             tileInOut.caprockCompetence[cellIndex] >= 0.35f &&
+            (!hasImpactBrecciaGrid || tileInOut.impactBrecciaDamage[cellIndex] <= 0.15f) &&
             (!hasFluidGrid || tileInOut.emplacedFluidThicknessMeters[cellIndex] <= 0.005f) &&
             (!hasRadiantGrid || tileInOut.radiantTemperatureOverrideKelvin[cellIndex] < 900.0f)) {
             anyEligibleCell = true;
@@ -94,6 +96,9 @@ void solveStageCOverhangCavities(const RegionalCrustSourceView& sourceView,
                 const float granular = tileInOut.granularThicknessMeters[center];
                 const float competence = tileInOut.caprockCompetence[center];
                 if (damage < 0.25f || granular >= 0.85f || competence < 0.35f) {
+                    continue;
+                }
+                if (hasImpactBrecciaGrid && tileInOut.impactBrecciaDamage[center] > 0.15f) {
                     continue;
                 }
                 if ((hasFluidGrid && tileInOut.emplacedFluidThicknessMeters[center] > 0.005f) ||

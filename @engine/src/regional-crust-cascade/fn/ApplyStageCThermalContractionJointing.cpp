@@ -1,4 +1,4 @@
-// Cohesive single-owner Stage C multi-scale Voronoi thermal-contraction jointing (~540 lines): derives physical
+// Cohesive single-owner Stage C multi-scale Voronoi thermal-contraction jointing (624 lines): derives physical
 // cooling-joint spacing in [4, 24] m from EOS cohesion, competence, quenched crust, damage, and stress-relieved
 // overstress across three world-fixed incommensurately rotated hexagonal Voronoi octaves with exact 13-cell
 // neighborhood completeness, physical exposure gating, and < 0.5 mm Stage C tile-boundary continuity.
@@ -363,6 +363,9 @@ void applyStageCThermalContractionJointing(std::span<const float> cellSpacingMet
     // 16 batches of 19 rows == 304 rows exactly (even 4-batch balance per worker on 4 threads).
     constexpr std::uint32_t rowsPerBatch = 19U;
     constexpr std::size_t batchCount = sideCells / rowsPerBatch;
+    std::vector<float> displacedSpallVolumeCubicMeters(totalCells, 0.0f);
+    std::vector<float> crackNotchProfileGrid(totalCells, 0.0f);
+
     const auto processBatch = [&](std::size_t batchIndex) noexcept {
         const std::uint32_t beginRow = static_cast<std::uint32_t>(batchIndex * rowsPerBatch);
         const std::uint32_t endRow = std::min(beginRow + rowsPerBatch, sideCells);
@@ -510,17 +513,21 @@ void applyStageCThermalContractionJointing(std::span<const float> cellSpacingMet
 
                 const float crackIncisionMeters = fractureActivity * spacingAmplitudeScale * crackExposureScale *
                                                   (0.48f + 0.52f * damage) * blendedNotchProfile;
-                const float spallRubbleMeters = 0.35f * crackIncisionMeters;
+                const float inPlaceRubbleMeters = 0.35f * crackIncisionMeters;
+                const float displacedSpallMeters = crackIncisionMeters - inPlaceRubbleMeters;
                 const float slabStepMeters = fractureActivity * spacingAmplitudeScale * slabExposureScale *
                                              (0.22f + 0.34f * damage) * blendedSlabOffset;
 
                 tileInOut.intactElevationMeters[cellIndex] += slabStepMeters - crackIncisionMeters;
-                tileInOut.granularThicknessMeters[cellIndex] += spallRubbleMeters;
-                tileInOut.elevationMeters[cellIndex] += slabStepMeters - (crackIncisionMeters - spallRubbleMeters);
+                tileInOut.granularThicknessMeters[cellIndex] += inPlaceRubbleMeters;
+                tileInOut.elevationMeters[cellIndex] += slabStepMeters - displacedSpallMeters;
                 tileInOut.exhumationDepthMeters[cellIndex] += crackIncisionMeters;
                 tileInOut.rockDamage[cellIndex] = std::clamp(damage + 0.28f * fractureActivity * crackExposureScale *
                                                                           blendedNotchProfile * (1.0f - damage),
                                                              0.0f, 1.0f);
+                const float cellArea = std::max(spacingU * spacingV, 1.0f);
+                displacedSpallVolumeCubicMeters[cellIndex] = displacedSpallMeters * cellArea;
+                crackNotchProfileGrid[cellIndex] = blendedNotchProfile;
             }
         }
     };
@@ -530,6 +537,90 @@ void applyStageCThermalContractionJointing(std::span<const float> cellSpacingMet
     } else {
         for (std::size_t batchIndex = 0U; batchIndex < batchCount; ++batchIndex) {
             processBatch(batchIndex);
+        }
+    }
+
+    // Pass 2 (stencil radius 1, strictly deterministic across thread counts): redistribute 100% of displaced crack
+    // rock volume conservatively as granular spall onto immediately adjacent polygon rims/shoulders (0% mass loss).
+    std::vector<float> donorNeighborWeightSums(totalCells, 0.0f);
+    const auto computeDonorWeights = [&](std::size_t batchIndex) noexcept {
+        const std::uint32_t beginRow = static_cast<std::uint32_t>(batchIndex * rowsPerBatch);
+        const std::uint32_t endRow = std::min(beginRow + rowsPerBatch, sideCells);
+        for (std::uint32_t row = beginRow; row < endRow; ++row) {
+            const std::size_t rowOffset = static_cast<std::size_t>(row) * sideCells;
+            for (std::uint32_t column = 0U; column < sideCells; ++column) {
+                const std::size_t center = rowOffset + column;
+                if (!(displacedSpallVolumeCubicMeters[center] > 0.0f)) {
+                    continue;
+                }
+                float weightSum = 0.0f;
+                if (column > 0U) {
+                    weightSum += std::max(0.05f, 1.0f - crackNotchProfileGrid[center - 1U]);
+                }
+                if (column + 1U < sideCells) {
+                    weightSum += std::max(0.05f, 1.0f - crackNotchProfileGrid[center + 1U]);
+                }
+                if (row > 0U) {
+                    weightSum += std::max(0.05f, 1.0f - crackNotchProfileGrid[center - sideCells]);
+                }
+                if (row + 1U < sideCells) {
+                    weightSum += std::max(0.05f, 1.0f - crackNotchProfileGrid[center + sideCells]);
+                }
+                donorNeighborWeightSums[center] = weightSum;
+            }
+        }
+    };
+    const auto gatherRedistributedSpall = [&](std::size_t batchIndex) noexcept {
+        const std::uint32_t beginRow = static_cast<std::uint32_t>(batchIndex * rowsPerBatch);
+        const std::uint32_t endRow = std::min(beginRow + rowsPerBatch, sideCells);
+        for (std::uint32_t row = beginRow; row < endRow; ++row) {
+            const std::size_t rowOffset = static_cast<std::size_t>(row) * sideCells;
+            for (std::uint32_t column = 0U; column < sideCells; ++column) {
+                const std::size_t center = rowOffset + column;
+                const float receiverWeight = std::max(0.05f, 1.0f - crackNotchProfileGrid[center]);
+                float receivedVolumeCubicMeters = 0.0f;
+                const auto gatherFromNeighbor = [&](std::size_t neighbor) noexcept {
+                    const float donorVolume = displacedSpallVolumeCubicMeters[neighbor];
+                    const float donorWeightSum = donorNeighborWeightSums[neighbor];
+                    if (donorVolume > 0.0f && donorWeightSum > 0.0f) {
+                        receivedVolumeCubicMeters += donorVolume * (receiverWeight / donorWeightSum);
+                    }
+                };
+                if (column > 0U) {
+                    gatherFromNeighbor(center - 1U);
+                }
+                if (column + 1U < sideCells) {
+                    gatherFromNeighbor(center + 1U);
+                }
+                if (row > 0U) {
+                    gatherFromNeighbor(center - sideCells);
+                }
+                if (row + 1U < sideCells) {
+                    gatherFromNeighbor(center + sideCells);
+                }
+                if (receivedVolumeCubicMeters > 0.0f) {
+                    const float cellArea = std::max(cellSpacingMetersU[center] * cellSpacingMetersV[center], 1.0f);
+                    const float receivedMeters = receivedVolumeCubicMeters / cellArea;
+                    tileInOut.granularThicknessMeters[center] += receivedMeters;
+                    const float fluidMeters =
+                        (tileInOut.hasMobileFluid && tileInOut.emplacedFluidThicknessMeters.size() == totalCells)
+                            ? std::max(tileInOut.emplacedFluidThicknessMeters[center], 0.0f)
+                            : 0.0f;
+                    tileInOut.elevationMeters[center] = tileInOut.intactElevationMeters[center] +
+                                                        tileInOut.granularThicknessMeters[center] + fluidMeters;
+                }
+            }
+        }
+    };
+    if (workQueue != nullptr && batchCount > 1U) {
+        workQueue->runBatch(batchCount, computeDonorWeights);
+        workQueue->runBatch(batchCount, gatherRedistributedSpall);
+    } else {
+        for (std::size_t batchIndex = 0U; batchIndex < batchCount; ++batchIndex) {
+            computeDonorWeights(batchIndex);
+        }
+        for (std::size_t batchIndex = 0U; batchIndex < batchCount; ++batchIndex) {
+            gatherRedistributedSpall(batchIndex);
         }
     }
 }

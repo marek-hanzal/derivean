@@ -23,6 +23,10 @@ inline void applyTwoLayerCraterSplatToTile(const TileCraterSplatResult& craters,
         return;
     }
     tileInOut.hasAnyEjecta = tileInOut.hasAnyEjecta || craters.hasAnyEjecta;
+    if (tileInOut.impactBrecciaDamage.size() != regionalTileTotalCellCount) {
+        tileInOut.impactBrecciaDamage.assign(regionalTileTotalCellCount, 0.0f);
+    }
+    tileInOut.hasImpactBreccia = true;
     constexpr std::uint32_t sideCells = regionalTileTotalSideCells;
     constexpr std::uint32_t rowsPerBatch = 16U;
     const std::size_t batchCount = (static_cast<std::size_t>(sideCells) + rowsPerBatch - 1U) / rowsPerBatch;
@@ -50,9 +54,11 @@ inline void applyTwoLayerCraterSplatToTile(const TileCraterSplatResult& craters,
                 }
                 tileInOut.elevationMeters[cellIndex] += deltaMeters;
                 tileInOut.exhumationDepthMeters[cellIndex] += craters.excavationDepthMeters[cellIndex];
-                const float baseDamage = tileInOut.rockDamage[cellIndex];
-                tileInOut.rockDamage[cellIndex] =
-                    std::clamp(baseDamage + (1.0f - baseDamage) * craters.brecciaDamageBoost[cellIndex], 0.0f, 1.0f);
+                // Keep impact breccia strictly separate from tectonic rockDamage so craters weaken for dry talus
+                // collapse without driving tectonic Stage B scarp cones or Stage C thrust overhangs.
+                const float baseBreccia = tileInOut.impactBrecciaDamage[cellIndex];
+                tileInOut.impactBrecciaDamage[cellIndex] =
+                    std::clamp(baseBreccia + (1.0f - baseBreccia) * craters.brecciaDamageBoost[cellIndex], 0.0f, 1.0f);
 
                 const float newEjecta = craters.ejectaOpacity[cellIndex];
                 if (!mergeWithExistingEjecta) {

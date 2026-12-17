@@ -149,18 +149,18 @@ struct VoronoiCellStressFrame {
 
     const double tensorEastEast = velocityEastGradientEast * inverseReferenceRate +
                                   thicknessWeight * thicknessGradientEast * thicknessGradientEast +
-                                  dampedElevationWeight * elevationGradientEast * elevationGradientEast + 0.015;
+                                  dampedElevationWeight * elevationGradientEast * elevationGradientEast;
     const double tensorNorthNorth = velocityNorthGradientNorth * inverseReferenceRate +
                                     thicknessWeight * thicknessGradientNorth * thicknessGradientNorth +
-                                    dampedElevationWeight * elevationGradientNorth * elevationGradientNorth - 0.015;
+                                    dampedElevationWeight * elevationGradientNorth * elevationGradientNorth;
     const double tensorEastNorth =
         0.5 * (velocityEastGradientNorth + velocityNorthGradientEast) * inverseReferenceRate +
         thicknessWeight * thicknessGradientEast * thicknessGradientNorth +
-        dampedElevationWeight * elevationGradientEast * elevationGradientNorth + 0.006;
+        dampedElevationWeight * elevationGradientEast * elevationGradientNorth;
 
     const double halfDifference = 0.5 * (tensorEastEast - tensorNorthNorth);
     const double deviatoricRadius = std::hypot(halfDifference, tensorEastNorth);
-    const double halfAngle = 0.5 * std::atan2(tensorEastNorth, halfDifference);
+    const double halfAngle = deviatoricRadius > 1.0e-12 ? (0.5 * std::atan2(tensorEastNorth, halfDifference)) : 0.0;
     const double cosineAngle = std::cos(halfAngle);
     const double sineAngle = std::sin(halfAngle);
 
@@ -180,24 +180,32 @@ struct VoronoiCellStressFrame {
     const double flexuralRigidity =
         (youngModulus * intactElasticThickness * intactElasticThickness * intactElasticThickness) /
         (12.0 * (1.0 - referenceLithospherePoissonRatio * referenceLithospherePoissonRatio));
+    const double planetGravity =
+        (sourceView.impactCatalog != nullptr && sourceView.impactCatalog->referenceGravityMetersPerSecondSquared > 0.1)
+            ? std::clamp(sourceView.impactCatalog->referenceGravityMetersPerSecondSquared, 0.1, 100.0)
+            : 9.81;
+    const double buoyancyRestoringGradient = referenceIntactRockDensityKilogramsPerCubicMeter * planetGravity;
     const double flexuralWavelength =
-        2.0 * std::numbers::pi *
-        std::pow(flexuralRigidity / referenceBuoyancyRestoringGradientNewtonsPerCubicMeter, 0.25);
+        2.0 * std::numbers::pi * std::pow(flexuralRigidity / buoyancyRestoringGradient, 0.25);
     const double faultSpacingMeters = std::clamp(0.55 * flexuralWavelength, 3'200.0, 7'000.0);
 
     const double damage = std::clamp(static_cast<double>(centerFields.plasticDamage), 0.0, 1.0);
     const double cellStrainDimensionless =
         std::max(std::hypot(rawConvergence, rawShear),
                  static_cast<double>(centerFields.strainRateInvariantPerSecond) * inverseReferenceRate);
-    // Supralinear quiet-interior gate paired with strictly increasing high-strain/high-damage response (zero flat
-    // clipping at ridge/rift crests, >100:1 contrast between active dry-planet boundaries and calm rigid interiors).
+    // Supralinear quiet-interior gate paired with strictly increasing high-strain/high-damage response plus persistent
+    // dry tectonic relief memory driven by mapped crustal elevation & thickness contrast so cooled mountain belts stay
+    // legible as stepped dry blocks/scarps without perturbing flat quiet interiors.
     const double scaledStrain = cellStrainDimensionless / 1.15;
     const double strainCubed = scaledStrain * scaledStrain * scaledStrain;
     const double quietStrainGate = strainCubed / (1.0 + strainCubed);
     const double strainMagnitude = std::log1p(cellStrainDimensionless) / std::log1p(12.0);
     const double strainDrive = quietStrainGate * strainMagnitude;
     const double damageDrive = damage * (damage / (damage + 0.10));
-    const double rawBrittle = 0.45 * damageDrive + 0.72 * strainDrive;
+    const double topographicContrastDrive = std::clamp(std::sqrt(elevationSlopeSquared) / 0.012, 0.0, 1.0) *
+                                            std::clamp(std::sqrt(thicknessSlopeSquared) / 0.045, 0.0, 1.0) *
+                                            (0.25 + 0.75 * damage);
+    const double rawBrittle = 0.45 * damageDrive + 0.72 * strainDrive + 0.30 * topographicContrastDrive;
     const double brittleActivity =
         rawBrittle > 1.0e-5 ? std::clamp(rawBrittle / (1.0 + 0.18 * rawBrittle), 0.0, 1.0) : 0.0;
     const double throwCapacityMeters =

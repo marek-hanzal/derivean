@@ -97,8 +97,6 @@ class PlanetControl final {
         const engine::planetPointOfInterest::PlanetPointOfInterest& pointOfInterest);
     [[nodiscard]] Result watchUpcomingBolideImpact(const engine::surfaceBolides::UpcomingBolideForecast& forecast);
     [[nodiscard]] Result watchNextUpcomingBolide();
-    [[nodiscard]] Result triggerLocalSeismicEvent(double momentMagnitude, double strikeAzimuthRadians = 0.0,
-                                                  bool allowGroundFissure = true, bool allowNewmarkRockfall = true);
     [[nodiscard]] Result applyView(engine::planetView::View nextView);
 
     // 3D surface landing, walking/flying navigation, and chunk streaming controls.

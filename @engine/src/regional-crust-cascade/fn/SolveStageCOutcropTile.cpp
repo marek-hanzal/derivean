@@ -170,6 +170,7 @@ RegionalCrustTile solveStageCOutcropTile(const RegionalCrustSourceView& sourceVi
         .gravityMetersPerSecondSquared = static_cast<float>(gravityMetersPerSecondSquared),
         .rockDensityKilogramsPerCubicMeter = static_cast<float>(referenceIntactRockDensityKilogramsPerCubicMeter),
         .referenceLaboratoryCohesionPascals = upsampled.referenceRockCohesionPascals,
+        .maximumCulmannScarpWalkCells = 3U,
         .zeroExteriorBoundaryFlux = false,
     };
 
@@ -189,7 +190,7 @@ RegionalCrustTile solveStageCOutcropTile(const RegionalCrustSourceView& sourceVi
             hillslopeParameters, upsampled.spacingU, upsampled.spacingV, upsampled.cellArea, tile.rockDamage,
             tile.caprockCompetence, tile.principalAxisU, tile.principalAxisV, tile.principalAnisotropy,
             tile.intactElevationMeters, tile.granularThicknessMeters, tile.elevationMeters, tile.exhumationDepthMeters,
-            hillslopeScratch, workQueue, upsampled.rockCohesionPascals);
+            hillslopeScratch, workQueue, upsampled.rockCohesionPascals, tile.impactBrecciaDamage);
         if (upsampled.hasEmplacedFluid && (iteration == 4U || iteration == 9U)) {
             stepConservativeSurfaceFluidGravityCurrent(
                 sideCells, gravityMetersPerSecondSquared, 10.0, upsampled.spacingU, upsampled.spacingV,

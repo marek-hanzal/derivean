@@ -55,15 +55,17 @@ void synchronizeLiveSeismicSystem(LiveSeismicSystem& system, std::uint64_t runId
         system.currentTimestamp = safeTimestamp;
         system.activeWaves.clear();
         system.activePlumes.clear();
-        system.subsurfaceMeltDonors.clear();
         system.latestObserverGroundMotion = {};
         if (!sameRun) {
+            system.subsurfaceMeltDonors.clear();
             system.rockfallBoulders.clear();
             system.processedTectonicEventIdentifiers.clear();
             system.seismicLedger.reset();
             system.latestStrongestMagnitude = 0.0;
+            system.hasCaughtUpRegion = false;
         } else {
-            // Preserve unconditional rockfall volume conservation across same-run matter revisions.
+            // Preserve unconditional rockfall volume conservation and subsurface melt donor depletion across
+            // same-run matter revisions so finite donor reservoirs never reset for free.
             settleAirborneRockfallBouldersIntoLedger(system, safeTimestamp);
             system.rockfallBoulders.clear();
         }

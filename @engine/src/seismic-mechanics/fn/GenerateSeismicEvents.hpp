@@ -26,11 +26,34 @@ namespace derivean::engine::seismicMechanics {
                                                                        double strainRateInvariantPerSecond,
                                                                        double plasticDamage) noexcept;
 
-// Exact analytical expected seismic moment E[M_0] [N*m] for truncated Gutenberg-Richter sampling
-// M_w = M_min - log10(max(u, u_min)) / b with u ~ Uniform(0, 1), including the upper-tail truncation point mass.
+// Exact analytical expected seismic moment E[M_0] [N*m] for exact truncated Gutenberg-Richter sampling
+// u ~ Uniform(u_min, 1), M_w = M_min - log10(u) / b across [M_min, M_max] (zero artificial tail pileup).
 [[nodiscard]] double computeTruncatedGutenbergRichterMeanMomentNewtonMeters(
     double minimumMomentMagnitude, double minimumUniformTailProbability,
     double gutenbergRichterSlopeValue = 1.0) noexcept;
+
+// Read-only locator for the nearest active brittle crustal fault and next deterministic natural tectonic earthquake.
+struct ActiveFaultForecast {
+    bool foundActiveFault = false;
+    std::uint32_t surfaceCellIndex = 0U;
+    glm::dvec3 unitDirection{0.0, 1.0, 0.0};
+    double latitudeDegrees = 0.0;
+    double longitudeDegrees = 0.0;
+    double greatCircleDistanceMeters = 0.0;
+    double strainRatePerSecond = 0.0;
+    double plasticDamage = 0.0;
+    bool hasUpcomingNaturalQuake = false;
+    double nextNaturalQuakeEtaSeconds = 0.0;
+    double nextNaturalQuakeMomentMagnitude = 0.0;
+    surfaceBolides::ExactBolideTimestamp nextNaturalQuakeTimestamp{};
+};
+
+// Pure read-only query finding the nearest active brittle fault cell and scanning future deterministic 60 s buckets
+// for the next natural earthquake without mutating simulation state or triggering synthetic events.
+[[nodiscard]] ActiveFaultForecast findNearestActiveFaultAndNaturalQuakeForecast(
+    const planetRun::Snapshot* snapshot, const surfaceExplorer::SurfaceRelief* relief, std::uint64_t planetSeed,
+    double planetRadiusMeters, const glm::dvec3& referenceDirectionUnit,
+    const surfaceBolides::ExactBolideTimestamp& currentTimestamp, double maximumLookaheadSeconds = 86'400.0) noexcept;
 
 // Builds an authoritative physical seismic wave source from a live bolide impact using empirical
 // seismic coupling efficiency eta_seismic = 1e-4 (Teanby & Wookey 2011) and local EOS elastic speeds.

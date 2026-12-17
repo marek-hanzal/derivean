@@ -196,20 +196,22 @@ namespace derivean::engine::regionalCrustCascade {
     return static_cast<float>(localizedVolume / area);
 }
 
-// Turcotte & Schubert (2014) thin-plate flexural wavenumber squared & yield scale for Stage A cells.
+// Turcotte & Schubert (2014) thin-plate flexural wavenumber squared & yield scale for Stage A cells,
+// computing restoring buoyancy gradient deltaRho * g dynamically from actual planetary surface gravity.
 inline void computeStageAFlexuralParameters(double crustalThicknessMeters, double competence, double plasticDamage,
                                             double cellSpacingSquaredMeters, float& wavenumberSquaredOut,
-                                            float& yieldScaleOut) noexcept {
+                                            float& yieldScaleOut,
+                                            double gravityMetersPerSecondSquared = 9.81) noexcept {
+    const double safeGravity = std::clamp(gravityMetersPerSecondSquared, 0.1, 100.0);
+    const double buoyancyRestoringGradient = referenceIntactRockDensityKilogramsPerCubicMeter * safeGravity;
     const double effectiveElasticThickness =
         std::clamp(0.18 * crustalThicknessMeters * competence * (1.0 - 0.55 * plasticDamage), 750.0, 5'500.0);
     const double youngModulus = referenceLithosphereYoungModulusPascals * competence;
     const double flexuralRigidity =
         (youngModulus * effectiveElasticThickness * effectiveElasticThickness * effectiveElasticThickness) /
         (12.0 * (1.0 - referenceLithospherePoissonRatio * referenceLithospherePoissonRatio));
-    const double flexuralWavelength =
-        std::clamp(2.0 * std::numbers::pi *
-                       std::pow(flexuralRigidity / referenceBuoyancyRestoringGradientNewtonsPerCubicMeter, 0.25),
-                   2'800.0, 12'000.0);
+    const double flexuralWavelength = std::clamp(
+        2.0 * std::numbers::pi * std::pow(flexuralRigidity / buoyancyRestoringGradient, 0.25), 2'800.0, 12'000.0);
     const double flexuralWaveFactor =
         (2.0 * std::numbers::pi * std::sqrt(cellSpacingSquaredMeters)) / flexuralWavelength;
     wavenumberSquaredOut = static_cast<float>(flexuralWaveFactor * flexuralWaveFactor);

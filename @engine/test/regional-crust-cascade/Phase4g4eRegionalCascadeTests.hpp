@@ -1158,6 +1158,20 @@ namespace derivean::engine::test {
         syntheticCrustal.layerSecondaryFractionBytes[layer].assign(cellCount, 0U);
     }
     syntheticCrustal.surfaceFluidHeatFluxWattsPerSquareMeter[targetCell] = 2.0f;
+    // Material-first contract: supply genuine authoritative pending mobile basaltic lava (zero fabricated fluid!).
+    syntheticCrustal.pendingMobileSurfaceFluid.cells.push_back(
+        simulation::crustalSurface::PendingMobileSurfaceFluidCell{
+            .cellIndex = targetCell,
+            .thicknessMeters = 4.5,
+            .temperatureKelvin = 1'520.0,
+            .solidusTemperatureKelvin = 1'320.0,
+            .liquidusTemperatureKelvin = 1'580.0,
+            .fluidDensityKilogramsPerCubicMeter = 2'850.0,
+            .specificHeatCapacityJoulesPerKilogramKelvin = 1'200.0,
+            .latentHeatOfFusionJoulesPerKilogram = 4.0e5,
+            .thermalEmissivity = 0.92,
+            .lockupCrystalFraction = 0.55,
+        });
 
     const std::vector<double> flatElevations(cellCount, 120.0);
     const std::vector<double> coldTemperatures(cellCount, 280.0);
@@ -1384,6 +1398,20 @@ namespace derivean::engine::test {
                   liveCrustal->emplacedSurfaceFluidThicknessMeters.end(), 0.0f);
         liveCrustal->revision += 211U;
         liveCrustal->surfaceFluidHeatFluxWattsPerSquareMeter[liveTargetCell] = 2.0f;
+        liveCrustal->pendingMobileSurfaceFluid.cells.clear();
+        liveCrustal->pendingMobileSurfaceFluid.cells.push_back(
+            simulation::crustalSurface::PendingMobileSurfaceFluidCell{
+                .cellIndex = liveTargetCell,
+                .thicknessMeters = 4.5,
+                .temperatureKelvin = 1'520.0,
+                .solidusTemperatureKelvin = 1'320.0,
+                .liquidusTemperatureKelvin = 1'580.0,
+                .lockupCrystalFraction = 0.55,
+                .fluidDensityKilogramsPerCubicMeter = 2'850.0,
+                .specificHeatCapacityJoulesPerKilogramKelvin = 1'200.0,
+                .latentHeatOfFusionJoulesPerKilogram = 4.0e5,
+                .thermalEmissivity = 0.92,
+            });
         liveSnapshot->crustalSurface = liveCrustal;
         auto liveContinuation = cooledSnapshot.sample->continuation;
         liveContinuation.crustalSurface = liveCrustal;

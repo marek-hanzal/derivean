@@ -135,16 +135,25 @@ namespace {
         evaluateVoronoiPlate3d(worldMeters, descriptor.cellSizeMeters, baseSeed ^ descriptor.seedSalt);
     const double riftHalfWidth =
         descriptor.baseRiftHalfWidthMeters * (0.86 + 0.44 * superheatFraction) * hit.widthModulation;
-    const double transitionMeters = std::max(0.24 * riftHalfWidth, 0.72 * filterWidthMeters);
-    const double rawRift =
-        1.0 - magmaCrustSmoothRamp(hit.edgeDistanceMeters, std::max(0.0, riftHalfWidth - 0.25 * transitionMeters),
-                                   riftHalfWidth + transitionMeters);
-    const double widthConservation =
-        std::min(1.0, (2.4 * riftHalfWidth) / std::max(2.4 * riftHalfWidth, filterWidthMeters));
-    const double clampedRawRift = std::clamp(rawRift, 0.0, 1.0);
-    const double shapedRift =
-        (clampedRawRift > 0.0 && clampedRawRift < 1.0) ? std::pow(clampedRawRift, 0.80) : clampedRawRift;
-    const double resolvedRift = shapedRift * (0.68 + 0.32 * widthConservation);
+    const auto computeResolvedRift = [&](double sampleFilterWidthMeters) noexcept -> double {
+        const double transitionMeters = std::max(0.24 * riftHalfWidth, 0.72 * sampleFilterWidthMeters);
+        const double rawRift =
+            1.0 - magmaCrustSmoothRamp(hit.edgeDistanceMeters, std::max(0.0, riftHalfWidth - 0.25 * transitionMeters),
+                                       riftHalfWidth + transitionMeters);
+        const double widthConservation =
+            std::min(1.0, (2.4 * riftHalfWidth) / std::max(2.4 * riftHalfWidth, sampleFilterWidthMeters));
+        const double clampedRawRift = std::clamp(rawRift, 0.0, 1.0);
+        const double shapedRift =
+            (clampedRawRift > 0.0 && clampedRawRift < 1.0) ? std::pow(clampedRawRift, 0.80) : clampedRawRift;
+        return shapedRift * (0.68 + 0.32 * widthConservation);
+    };
+    const double resolvedRift = computeResolvedRift(filterWidthMeters);
+    // Use a unified elevation filter width across the 0.25 m voxel <-> 0.50 m continuous-heightfield 60 m seam so
+    // both sides of the seam evaluate bit-consistent basalt raft relief with zero step discontinuity.
+    const double elevationFilterWidthMeters = filterWidthMeters <= 0.55 ? 0.50 : filterWidthMeters;
+    const double elevationResolvedRift = elevationFilterWidthMeters == filterWidthMeters
+                                             ? resolvedRift
+                                             : computeResolvedRift(elevationFilterWidthMeters);
 
     const double effectivePeriod =
         std::max(20.0, descriptor.cyclePeriodSeconds * hit.platePeriodJitter * (1.20 - 0.40 * superheatFraction));
@@ -174,11 +183,12 @@ namespace {
         (0.44 * interiorWeight + 0.48 * buckledRim + 0.18 * interiorWeight * hit.surfaceRoughness) *
         descriptor.reliefAmplitudeMeters * (0.45 + 0.55 * resolvedAge) * (1.0 - 0.80 * resolvedFoundering);
     const double reliefVisibility =
-        detailVisibility * (1.0 - magmaCrustSmoothRamp(filterWidthMeters, 0.06 * descriptor.cellSizeMeters,
+        detailVisibility * (1.0 - magmaCrustSmoothRamp(elevationFilterWidthMeters, 0.06 * descriptor.cellSizeMeters,
                                                        0.22 * descriptor.cellSizeMeters));
     return {detailVisibility * resolvedRift, detailVisibility * resolvedFoundering,
             meanAgeUnit + detailVisibility * (resolvedAge - meanAgeUnit),
-            reliefVisibility * (raftRelief - 0.36 * descriptor.reliefAmplitudeMeters * resolvedRift), detailVisibility};
+            reliefVisibility * (raftRelief - 0.36 * descriptor.reliefAmplitudeMeters * elevationResolvedRift),
+            detailVisibility};
 }
 
 constexpr std::array<MagmaCrustScaleDescriptor, 4U> magmaCrustScaleCascade{{
@@ -219,8 +229,11 @@ MagmaOceanCrustSample evaluateMagmaOceanCrust(const MagmaOceanCrustQuery& query,
                                    query.solidusTemperatureKelvin - 60.0) *
                   (1.0 - crustWeight)
             : 0.0;
+    const double quenchedCollarTargetKelvin =
+        std::min(0.457 * query.solidusTemperatureKelvin, query.bulkTemperatureKelvin);
     const double baseBeforeCrustKelvin =
-        query.bulkTemperatureKelvin + quenchedCollarWeight * std::min(0.0, 640.0 - query.bulkTemperatureKelvin);
+        query.bulkTemperatureKelvin +
+        quenchedCollarWeight * std::min(0.0, quenchedCollarTargetKelvin - query.bulkTemperatureKelvin);
     constexpr glm::vec3 chilledBasaltAlbedoRgb{0.048f, 0.045f, 0.043f};
     if (!(crustWeight > 1.0e-5)) {
         if (quenchedCollarWeight > 1.0e-5) {
@@ -239,8 +252,10 @@ MagmaOceanCrustSample evaluateMagmaOceanCrust(const MagmaOceanCrustQuery& query,
     constexpr glm::vec3 hotMagmaScoriaAlbedoRgb{0.064f, 0.053f, 0.047f};
     const double exposedArea = std::clamp(0.11 + 0.11 * superheatFraction, 0.05, 0.25);
     const double incandescentRiftKelvin = query.bulkTemperatureKelvin * (0.95 + 0.05 * superheatFraction);
-    const double chilledFloorKelvin = 610.0 + 140.0 * superheatFraction;
-    const double youngCrustCeilingKelvin = 910.0 + 210.0 * superheatFraction;
+    const double chilledFloorKelvin =
+        std::min(query.solidusTemperatureKelvin * (0.436 + 0.100 * superheatFraction), incandescentRiftKelvin);
+    const double youngCrustCeilingKelvin =
+        std::min(query.solidusTemperatureKelvin * (0.650 + 0.150 * superheatFraction), incandescentRiftKelvin);
     if (query.photometricAreaAverageOnly) {
         const double meanAgeUnit = 0.72 - 0.14 * superheatFraction;
         const double crustSkinKelvin =

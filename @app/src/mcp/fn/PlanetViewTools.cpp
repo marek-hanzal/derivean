@@ -30,7 +30,7 @@ std::expected<nlohmann::json, std::string> queryPlanet(const PlanetControl& plan
     const auto boundary = engine::planetRun::describeRevision(snapshot);
     nlohmann::json result = describeBoundary(boundary);
     result["initializationVersion"] = snapshot.version;
-    result["reading"] = describeReading(reading);
+    result["reading"] = describeReading(reading, &snapshot);
 
     if (arguments.contains("radiusMeters")) {
         const double radius = arguments.at("radiusMeters").get<double>();

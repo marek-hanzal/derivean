@@ -98,12 +98,15 @@ inline void accumulateSimpleImpactPitScale(double eastMeters, double southMeters
             const float freshnessFactor = freshnessSample * std::sqrt(freshnessSample);
             const float degradationFactor = 1.0f - freshnessFactor;
 
+            // Shoemaker (1962) / Gault & Wedekind (1978): sin^2(15 deg) = 6.7% grazing impacts are elliptical;
+            // steeper impacts (> 15 deg) produce circular craters (aspectRatio == 1.0).
+            constexpr float shoemakerGrazingProbability = 0.067f;
             const float obliquitySample = outcropHashToUnitFloat(obliquityHash);
-            float aspectRatio = 1.0f + 0.14f * ((obliquitySample - 0.14f) / 0.86f);
+            float aspectRatio = 1.0f;
             float butterflyWeight = 0.0f;
-            if (obliquitySample < 0.14f) {
-                const float grazing = 1.0f - (obliquitySample / 0.14f);
-                aspectRatio = 1.16f + 0.48f * grazing;
+            if (obliquitySample < shoemakerGrazingProbability) {
+                const float grazing = 1.0f - (obliquitySample / shoemakerGrazingProbability);
+                aspectRatio = 1.15f + 0.50f * grazing;
                 butterflyWeight = 0.35f + 0.45f * grazing;
             }
             const float majorScale = std::sqrt(aspectRatio);
@@ -137,11 +140,15 @@ inline void accumulateSimpleImpactPitScale(double eastMeters, double southMeters
             }
             const float activation = amplitudeScale * smoothRampZeroOne(pitThreshold - pitArrival, 0.0f, 0.04f);
             const float bowlDepthMeters = (0.055f + 0.145f * freshnessFactor) * diameterMeters * activation;
-            const float baseRimMeters = (0.004f + 0.018f * freshnessFactor) * diameterMeters * activation;
-            const float brokenRim = 0.38f * (phaseTwo * cosineTwo - (1.0f - std::abs(phaseTwo)) * sineTwo) +
-                                    0.34f * (phaseThree * sineThree - (1.0f - std::abs(phaseThree)) * cosineThree) +
-                                    butterflyWeight * (0.28f * unitDownrange - 0.32f * cosineTwo);
-            const float rimHeightMeters = std::min(baseRimMeters * std::clamp(0.72f + brokenRim, 0.10f, 1.15f), 0.038f);
+            // Exact integral volume conservation between excavated bowl and rim/apron ejecta (zero net mass bias
+            // between Stage C and Stage B; azimuthal harmonics integrate to zero over [0, 2*pi]).
+            const float bowlVolumeFactor = 0.5f - (0.28f * degradationFactor) / 6.0f;
+            const float rimVolumeFactor = (1.0f / 3.0f) + apronWidth + 0.30f * apronWidth * apronWidth;
+            const float conservedRimMeters = bowlDepthMeters * (bowlVolumeFactor / rimVolumeFactor);
+            const float brokenRim = 0.32f * (phaseTwo * cosineTwo - (1.0f - std::abs(phaseTwo)) * sineTwo) +
+                                    0.28f * (phaseThree * sineThree - (1.0f - std::abs(phaseThree)) * cosineThree) +
+                                    butterflyWeight * (0.24f * unitDownrange - 0.28f * cosineTwo);
+            const float rimHeightMeters = conservedRimMeters * std::clamp(1.0f + brokenRim, 0.35f, 1.65f);
             if (radialRatio < 1.0f) {
                 const float ratioSquared = radialRatio * radialRatio;
                 const float bowlShape = (1.0f - ratioSquared) * (1.0f - 0.28f * degradationFactor * ratioSquared);

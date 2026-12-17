@@ -1,6 +1,7 @@
-// Cohesive seismic wave, scheduling, causal failure, plume basis, and fissure tests (555 lines): verifies wave
+// Cohesive seismic wave, scheduling, causal failure, plume basis, and fissure tests (664 lines): verifies wave
 // causality including r_epi=0 C^0 onset, strictly causal fissure/rockfall timing (zero future lookahead), right-handed
-// plume bases, observer-independent replay, exact Kostrov + truncated Gutenberg-Richter E[M_0], and fissure melt.
+// plume bases, observer-independent replay & [0, t] catch-up, exact Kostrov + truncated Gutenberg-Richter E[M_0],
+// basalt melt EOS preservation, Wells & Coppersmith RW, cohesive Newmark yield, and read-only fault forecast.
 #include "seismic-mechanics/SeismicMechanicsTests.hpp"
 
 #include "crustal-surface/schema/CrustalSurfaceState.hpp"
@@ -14,6 +15,7 @@
 #include "surface-bolides/schema/ExactBolideTimestamp.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "thermodynamics/constant/ComponentKeys.hpp"
 #include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
 
 #include <algorithm>
@@ -527,20 +529,133 @@ constexpr double testEarthGravityMetersPerSecondSquared = 9.81;
         const double uMidpoint = std::exp(logMidpoint);
         numericalIntegral += std::pow(uMidpoint, -exponent) * uMidpoint * deltaLogU;
     }
-    const double tailClampContribution =
-        minimumMagnitudeUniformTailProbability * std::pow(minimumMagnitudeUniformTailProbability, -exponent);
-    const double numericalMeanMoment = minimumMoment * (numericalIntegral + tailClampContribution);
+    const double numericalMeanMoment =
+        minimumMoment * (numericalIntegral / (1.0 - minimumMagnitudeUniformTailProbability));
     const double meanMomentRatio = analyticalMeanMoment / minimumMoment;
     const double quadratureRelativeError = std::abs(analyticalMeanMoment - numericalMeanMoment) / numericalMeanMoment;
-    const bool truncatedGrExact =
-        meanMomentRatio > 290.0 && meanMomentRatio < 305.0 && quadratureRelativeError < 1.0e-6;
+    const double maxReachableMagnitude =
+        minimumScheduledTectonicMomentMagnitude -
+        std::log10(minimumMagnitudeUniformTailProbability) / gutenbergRichterDefaultSlopeValue;
+    const bool truncatedGrExact = meanMomentRatio > 310.0 && meanMomentRatio < 320.0 &&
+                                  quadratureRelativeError < 1.0e-5 &&
+                                  std::abs(maxReachableMagnitude - maximumScheduledTectonicMomentMagnitude) < 1.0e-4;
+
+    // 4. Balik D (Fix 7): Basalt pendingMobileSurfaceFluid EOS preservation (P1-12), Wells & Coppersmith RW (P1-14),
+    //    cohesive Newmark rock-slope yield (P1-15), deterministic [0, t] seismic catch-up, & read-only fault forecast.
+    const auto basaltGrid = world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(2U, 6.371e6);
+    bool phase4g6dSeismicPassed = false;
+    if (basaltGrid && basaltGrid->totalCellCount > 0U) {
+        auto basaltCrustal = std::make_shared<simulation::crustalSurface::CrustalSurfaceState>();
+        const std::uint32_t cells = basaltGrid->totalCellCount;
+        basaltCrustal->subdivisionLevel = 2U;
+        basaltCrustal->mantleSubdivisionLevel = 2U;
+        basaltCrustal->cellCount = cells;
+        basaltCrustal->planetRadiusMeters = 6.371e6;
+        basaltCrustal->surfaceElevationMeters.assign(cells, 0.0f);
+        basaltCrustal->surfaceSkinTemperatureKelvin.assign(cells, 300.0f);
+        basaltCrustal->plasticDamage.assign(cells, 0.75f);
+        basaltCrustal->strainRateInvariantPerSecond.assign(cells, 4.0e-13f);
+        for (std::uint32_t layer = 0U; layer < simulation::crustalSurface::crustalStratigraphyLayerCount; ++layer) {
+            basaltCrustal->layerThicknessMeters[layer].assign(cells, 4'500.0f);
+            basaltCrustal->layerPrimarySpeciesKeys[layer].assign(
+                cells, static_cast<std::uint8_t>(simulation::thermodynamics::basaltComponent));
+            basaltCrustal->layerSecondarySpeciesKeys[layer].assign(cells, 0U);
+            basaltCrustal->layerSecondaryFractionBytes[layer].assign(cells, 0U);
+        }
+        basaltCrustal->pendingMobileSurfaceFluid.cells.push_back(
+            simulation::crustalSurface::PendingMobileSurfaceFluidCell{
+                .cellIndex = 0U,
+                .thicknessMeters = 2.0,
+                .temperatureKelvin = 1'450.0,
+                .solidusTemperatureKelvin = 1'320.0,
+                .liquidusTemperatureKelvin = 1'580.0,
+                .fluidDensityKilogramsPerCubicMeter = 2'850.0,
+                .specificHeatCapacityJoulesPerKilogramKelvin = 1'210.0,
+                .latentHeatOfFusionJoulesPerKilogram = 4.1e5,
+                .thermalEmissivity = 0.91,
+            });
+        auto planetary = std::make_shared<PlanetarySurfaceRelief>(buildPlanetarySurfaceRelief(
+            basaltGrid, 6.371e6, std::vector<double>(cells, 0.0), std::vector<double>(cells, 300.0),
+            std::vector<glm::vec3>(cells, {0.10f, 0.10f, 0.10f}), false));
+        planetary->crustalSurface = basaltCrustal;
+        planetary->cellPlasticDamages = basaltCrustal->plasticDamage;
+        SurfaceRelief seismicRelief{.reference = makeSurfaceVoxelColumn(0.0), .planetaryCells = planetary};
+
+        // P1-12: Real basalt pendingMobileSurfaceFluid EOS must be preserved (1450 K, solidus 1320 K, density 2850).
+        const auto& cellZeroDirection = basaltGrid->cellDirections[0U];
+        const glm::dvec3 siteUnit = glm::normalize(
+            glm::dvec3{cellZeroDirection.coordinateX, cellZeroDirection.coordinateY, cellZeroDirection.coordinateZ});
+        const auto meltProbe = sampleAuthoritativeShallowMeltAvailability(nullptr, &seismicRelief, siteUnit);
+        const bool basaltEquationOfStatePreserved =
+            meltProbe.hasAuthoritativeShallowMelt && std::abs(meltProbe.solidusTemperatureKelvin - 1'320.0) < 1.0e-3 &&
+            std::abs(meltProbe.densityKilogramsPerCubicMeter - 2'850.0) < 1.0e-3 &&
+            std::abs(meltProbe.meltTemperatureKelvin - 1'450.0) < 1.0e-3;
+
+        // P1-14: Wells & Coppersmith (1994) RW = 1000 * 10^(-1.01 + 0.32 * Mw).
+        const LocalCrustalElasticProperties rockElastic{};
+        const auto magnitudeSixPointFiveWave =
+            buildTectonicSeismicWaveEvent(101U, ExactBolideTimestamp{0, 0.0}, siteUnit, glm::dvec3{0.0, 0.0, 1.0}, 6.5,
+                                          5'000.0, rockElastic, 6.371e6);
+        const double expectedRuptureWidthMeters = 1000.0 * std::pow(10.0, -1.01 + 0.32 * 6.5);
+        const bool wellsCoppersmithPassed =
+            std::abs(magnitudeSixPointFiveWave.faultWidthMeters - expectedRuptureWidthMeters) /
+                expectedRuptureWidthMeters <
+            1.0e-6;
+
+        // P1-15: Cohesive Newmark resists small tremors on steep intact cliff, cohesionless reduces to exact formula.
+        const double steepSlope = 49.0 * std::numbers::pi / 180.0;
+        const double cohesionlessRatio = computeNewmarkCriticalAccelerationRatio(steepSlope, 0.72);
+        const double cohesiveRatio =
+            computeNewmarkCriticalAccelerationRatio(steepSlope, 0.72, 20'000.0, 2'950.0, 9.81, 2.5);
+        const bool newmarkCohesionPassed = cohesionlessRatio < 0.0 && cohesiveRatio > 0.10;
+
+        // Observer-independent [0, t] seismic catch-up: live stepping from 0..600 s == arriving directly at 600 s.
+        const SurfaceExplorer siteExplorer = placeSurfaceExplorer(siteUnit);
+        LiveSeismicSystem liveObserver{};
+        synchronizeLiveSeismicSystem(liveObserver, 7U, 1U, 42U, 6.371e6, 9.81, ExactBolideTimestamp{0, 0.0});
+        for (int stepSeconds = 1; stepSeconds <= 600; ++stepSeconds) {
+            static_cast<void>(advanceLiveSeismicSystem(liveObserver, ExactBolideTimestamp{stepSeconds, 0.0}, nullptr,
+                                                       seismicRelief, siteExplorer, 0.0));
+        }
+        LiveSeismicSystem lateObserver{};
+        synchronizeLiveSeismicSystem(lateObserver, 7U, 1U, 42U, 6.371e6, 9.81, ExactBolideTimestamp{600, 0.0});
+        static_cast<void>(catchUpLiveSeismicHistoryAtRegion(lateObserver, ExactBolideTimestamp{0, 0.0},
+                                                            ExactBolideTimestamp{600, 0.0}, nullptr, seismicRelief,
+                                                            siteUnit, 0.0));
+        const std::size_t liveFissures = liveObserver.seismicLedger ? liveObserver.seismicLedger->fissures.size() : 0U;
+        const std::size_t lateFissures = lateObserver.seismicLedger ? lateObserver.seismicLedger->fissures.size() : 0U;
+        bool sameFissureIdentifiers = liveFissures == lateFissures;
+        for (std::size_t fissureIndex = 0U; sameFissureIdentifiers && fissureIndex < liveFissures; ++fissureIndex) {
+            sameFissureIdentifiers = liveObserver.seismicLedger->fissures[fissureIndex].eventIdentifier ==
+                                     lateObserver.seismicLedger->fissures[fissureIndex].eventIdentifier;
+        }
+        const bool sameProcessedEvents =
+            liveObserver.processedTectonicEventIdentifiers == lateObserver.processedTectonicEventIdentifiers &&
+            !liveObserver.processedTectonicEventIdentifiers.empty();
+
+        // Read-only active fault locator & next deterministic natural quake forecast.
+        const auto faultForecast = findNearestActiveFaultAndNaturalQuakeForecast(
+            nullptr, &seismicRelief, 42U, 6.371e6, siteUnit, ExactBolideTimestamp{0, 0.0}, 3'600.0);
+        const bool faultForecastPassed =
+            faultForecast.foundActiveFault && faultForecast.hasUpcomingNaturalQuake &&
+            faultForecast.nextNaturalQuakeMomentMagnitude >= minimumScheduledTectonicMomentMagnitude;
+
+        phase4g6dSeismicPassed = basaltEquationOfStatePreserved && wellsCoppersmithPassed && newmarkCohesionPassed &&
+                                 sameFissureIdentifiers && sameProcessedEvents && faultForecastPassed;
+        std::printf("  [4G-6d] seismic basaltEos=%d wellsRW=%.0f m cohesion=%.3f g catchUp(events=%zu/%zu "
+                    "fissures=%zu/%zu) faultForecast=%d(M%.1f)\n",
+                    basaltEquationOfStatePreserved ? 1 : 0, magnitudeSixPointFiveWave.faultWidthMeters, cohesiveRatio,
+                    liveObserver.processedTectonicEventIdentifiers.size(),
+                    lateObserver.processedTectonicEventIdentifiers.size(), liveFissures, lateFissures,
+                    faultForecastPassed ? 1 : 0, faultForecast.nextNaturalQuakeMomentMagnitude);
+    }
 
     std::printf("  [seismic-remediation] rightHanded=%d coldPlumeOk=%d observerIndependent=%d "
                 "kostrovOk=%d grMeanRatio=%.2f (quadErr=%.2e)\n",
                 allPlumesRightHanded ? 1 : 0, physicalPlumeTemperatures ? 1 : 0, observerReplayBitExact ? 1 : 0,
                 kostrovExact ? 1 : 0, meanMomentRatio, quadratureRelativeError);
     return allPlumesRightHanded && physicalPlumeTemperatures && observerReplayBitExact && kostrovExact &&
-           truncatedGrExact;
+           truncatedGrExact && phase4g6dSeismicPassed;
 }
 
 } // namespace

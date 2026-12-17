@@ -93,9 +93,10 @@ struct FissureSegmentEvaluation {
 
 bool applyLiveSeismicLedgerOverlay(const LiveSeismicLedger& ledger, glm::dvec3 surfaceDirection,
                                    double& elevationMetersInOut, float& surfaceTemperatureKelvinInOut,
-                                   glm::vec3& matteAlbedoRgbInOut, bool includeDiscreteRockfallVoxels) noexcept {
-    if (ledger.fissures.empty() &&
-        (!includeDiscreteRockfallVoxels || (ledger.rockfallCarves.empty() && ledger.depositedTalusPatches.empty()))) {
+                                   glm::vec3& matteAlbedoRgbInOut, bool /*includeDiscreteRockfallVoxels*/) noexcept {
+    // Always include permanent fissures, rockfall carves, and deposited talus across both the 0.25 m voxel ring and
+    // the continuous heightfield past 60 m so permanent coseismic terrain never drops abruptly across the 60 m seam.
+    if (ledger.fissures.empty() && ledger.rockfallCarves.empty() && ledger.depositedTalusPatches.empty()) {
         return false;
     }
     const core::Vector3Double queryDirection{surfaceDirection.x, surfaceDirection.y, surfaceDirection.z};
@@ -153,10 +154,6 @@ bool applyLiveSeismicLedgerOverlay(const LiveSeismicLedger& ledger, glm::dvec3 s
             }
         }
         modified = true;
-    }
-
-    if (!includeDiscreteRockfallVoxels) {
-        return modified;
     }
 
     for (const auto& carve : ledger.rockfallCarves) {

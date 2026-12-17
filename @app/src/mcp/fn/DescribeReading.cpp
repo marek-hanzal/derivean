@@ -1,12 +1,39 @@
 #include "mcp/fn/DescribeReading.hpp"
 
+#include "surface-relief/fn/SampleAuthoritativeSurfaceElevation.hpp"
+
+#include <cmath>
+
 namespace derivean::application {
 
 nlohmann::json coordinates(core::Vector3Double position) {
     return {position.coordinateX, position.coordinateY, position.coordinateZ};
 }
 
-nlohmann::json describeReading(const engine::planetView::Reading& reading) {
+nlohmann::json describeReading(const engine::planetView::Reading& reading,
+                               const engine::planetRun::Snapshot* snapshot) {
+    double unifiedSurfaceRadiusMeters = reading.surfaceRadiusMeters;
+    double unifiedSignedHeightMeters = reading.signedHeightMeters;
+    double authoritativeMeanRadiusMeters = 0.0;
+    double authoritativeSurfaceElevationMeters = 0.0;
+    double authoritativeSkinTemperatureKelvin = 0.0;
+    bool hasAuthoritativeDatum = false;
+    if (snapshot != nullptr && !reading.isCentralCore) {
+        const auto datum = engine::surfaceExplorer::sampleAuthoritativeSurfaceDatum(*snapshot, reading.unitDirection);
+        if (datum.meanSurfaceRadiusMeters > 0.0) {
+            hasAuthoritativeDatum = true;
+            authoritativeMeanRadiusMeters = datum.meanSurfaceRadiusMeters;
+            authoritativeSurfaceElevationMeters = datum.elevationMeters;
+            authoritativeSkinTemperatureKelvin = datum.skinTemperatureKelvin;
+            if (datum.usesCrustalSurface) {
+                unifiedSurfaceRadiusMeters = datum.surfaceRadiusMeters;
+                unifiedSignedHeightMeters = (reading.occupied && std::abs(reading.depthBelowSurfaceMeters) <= 1.0e-3)
+                                                ? datum.elevationMeters
+                                                : (reading.radiusMeters - datum.meanSurfaceRadiusMeters);
+            }
+        }
+    }
+
     nlohmann::json data{
         {"occupied", reading.occupied},
         {"isCentralCore", reading.isCentralCore},
@@ -15,12 +42,20 @@ nlohmann::json describeReading(const engine::planetView::Reading& reading) {
         {"latitudeDegrees", reading.latitudeDegrees},
         {"longitudeDegrees", reading.longitudeDegrees},
         {"radiusMeters", reading.radiusMeters},
-        {"surfaceRadiusMeters", reading.surfaceRadiusMeters},
-        {"signedHeightMeters", reading.signedHeightMeters},
+        {"surfaceRadiusMeters", unifiedSurfaceRadiusMeters},
+        {"signedHeightMeters", unifiedSignedHeightMeters},
         {"heightZero", "equalVolumeSphere"},
         {"gravityMetersPerSecondSquared", reading.gravityMetersPerSecondSquared},
         {"gravityAccelerationMetersPerSecondSquared", coordinates(reading.gravityAccelerationMetersPerSecondSquared)},
     };
+    if (hasAuthoritativeDatum) {
+        data["meanSurfaceRadiusMeters"] = authoritativeMeanRadiusMeters;
+        data["authoritativeSurfaceElevationMeters"] = authoritativeSurfaceElevationMeters;
+        data["authoritativeSurfaceRadiusMeters"] = authoritativeMeanRadiusMeters + authoritativeSurfaceElevationMeters;
+        if (reading.occupied && authoritativeSkinTemperatureKelvin > 0.0) {
+            data["surfaceSkinTemperatureKelvin"] = authoritativeSkinTemperatureKelvin;
+        }
+    }
     if (!reading.occupied) {
         data["depthMeters"] = nullptr;
         return data;

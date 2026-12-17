@@ -140,6 +140,8 @@ SeismicGroundMotionSample evaluateSingleSeismicWaveMotion(const SeismicWaveEvent
     };
 
     // 1. Primary (compressional P) wave: fastest arrival, 1/r spherical spreading, longitudinal polarization.
+    const double physicalDisplacementCeilingMeters =
+        std::max(1.0, 4.0 * std::max(waveEvent.coseismicVerticalOffsetMeters, 0.25));
     if (sample.primaryWaveArrived) {
         const double speedPrimary = std::max(waveEvent.primaryWaveSpeedMetersPerSecond, 500.0);
         const double anelasticDecay = std::exp(-std::numbers::pi * dominantFrequency * arrivals.primaryWaveSeconds /
@@ -147,7 +149,7 @@ SeismicGroundMotionSample evaluateSingleSeismicWaveMotion(const SeismicWaveEvent
         const double rawAmplitude = (0.52 * waveEvent.seismicMomentNewtonMeters) /
                                     (4.0 * std::numbers::pi * safeDensity * speedPrimary * speedPrimary * speedPrimary *
                                      effectiveBodyDistanceMeters * safeSourceDuration);
-        const double amplitudeMeters = std::min(rawAmplitude * anelasticDecay, 0.45);
+        const double amplitudeMeters = std::min(rawAmplitude * anelasticDecay, physicalDisplacementCeilingMeters);
         const CausalWaveletDerivatives wavelet = evaluateCausalSeismicWavelet(
             elapsedSeconds - arrivals.primaryWaveSeconds, angularFrequency * 1.25, 0.55 * safeSourceDuration, 0.0);
         const glm::dvec3 polarization = glm::normalize(radialChart * incidenceCosine + verticalChart * incidenceSine);
@@ -162,7 +164,7 @@ SeismicGroundMotionSample evaluateSingleSeismicWaveMotion(const SeismicWaveEvent
         const double rawAmplitude = (0.63 * waveEvent.seismicMomentNewtonMeters) /
                                     (4.0 * std::numbers::pi * safeDensity * speedShear * speedShear * speedShear *
                                      effectiveBodyDistanceMeters * safeSourceDuration);
-        const double amplitudeMeters = std::min(rawAmplitude * anelasticDecay, 0.75);
+        const double amplitudeMeters = std::min(rawAmplitude * anelasticDecay, 1.5 * physicalDisplacementCeilingMeters);
         const CausalWaveletDerivatives wavelet = evaluateCausalSeismicWavelet(
             elapsedSeconds - arrivals.shearWaveSeconds, angularFrequency * 0.95, 0.85 * safeSourceDuration, 0.4);
         const glm::dvec3 polarization = glm::normalize(transverseChart * 0.85 + verticalChart * 0.52);
@@ -181,7 +183,7 @@ SeismicGroundMotionSample evaluateSingleSeismicWaveMotion(const SeismicWaveEvent
         const double rawAmplitude =
             (0.45 * waveEvent.seismicMomentNewtonMeters * depthCoupling * geometricFactor) /
             (4.0 * std::numbers::pi * safeDensity * speedRayleigh * speedRayleigh * speedRayleigh * safeSourceDuration);
-        const double amplitudeMeters = std::min(rawAmplitude * anelasticDecay, 0.90);
+        const double amplitudeMeters = std::min(rawAmplitude * anelasticDecay, 2.0 * physicalDisplacementCeilingMeters);
         const double rayleighAngular = 2.0 * std::numbers::pi * rayleighFrequency;
         const double rayleighDecay = 1.25 * safeSourceDuration;
         const CausalWaveletDerivatives verticalWavelet = evaluateCausalSeismicWavelet(

@@ -1,4 +1,4 @@
-// Cohesive thermo-viscous solidifying gravity current operator (~289 lines): evaluates Huppert (1982) lubrication +
+// Cohesive thermo-viscous solidifying gravity current operator (311 lines): evaluates Huppert (1982) lubrication +
 // Roscoe (1952) Einstein-Roscoe crystal-fraction viscosity lockup, advects fluid temperature conservatively, and
 // solidifies thin Stefan-Boltzmann-cooled margins conservatively into intactElevationMeters as dark quenched levees.
 #include "regional-crust-cascade/fn/StepConservativeGravityCurrent.hpp"
@@ -37,12 +37,12 @@ namespace {
 }
 
 [[nodiscard]] inline double computeCoolingMarginLockedViscosity(double baseViscosityPascalSeconds,
-                                                                double donorThicknessMeters,
-                                                                double faceSpacingMeters) noexcept {
-    // Griffiths & Fink (1992) / Huppert (1982) chilled-margin solidification lockup at thin advancing flow toes.
-    const double chillThicknessMeters = std::clamp(0.08 * faceSpacingMeters, 1.2, 22.0);
-    const double coolingRatio = chillThicknessMeters / (donorThicknessMeters + 0.22 * chillThicknessMeters);
-    const double lockupExponent = std::min(5.2 * coolingRatio, 14.0);
+                                                                double donorThicknessMeters) noexcept {
+    // Grid-independent physical chilled-margin toe thickness (Griffiths & Fink 1992; Huppert 1982).
+    constexpr double physicalChillThicknessMeters = 0.85;
+    const double coolingRatio =
+        physicalChillThicknessMeters / (donorThicknessMeters + 0.22 * physicalChillThicknessMeters);
+    const double lockupExponent = std::min(4.5 * coolingRatio, 12.0);
     return std::max(baseViscosityPascalSeconds, 1.0e-6) * std::exp(lockupExponent);
 }
 
@@ -133,12 +133,12 @@ void stepConservativeSurfaceFluidGravityCurrent(
                         std::max(static_cast<double>(fluidDensityKilogramsPerCubicMeter[donor]), 1.0);
                     const double baseViscosity =
                         std::max(static_cast<double>(effectiveViscosityPascalSeconds[donor]), 1.0e-6);
-                    double lockedViscosity =
-                        computeCoolingMarginLockedViscosity(baseViscosity, donorThickness, faceSpacing);
+                    double lockedViscosity = computeCoolingMarginLockedViscosity(baseViscosity, donorThickness);
                     if (useSolidification) {
-                        const double donorTemp =
+                        const double donorTemperature =
                             static_cast<double>((*solidification->fluidTemperatureKelvinInOut)[donor]);
-                        const double crystalFraction = computeCrystalFraction(donorTemp, solidusKelvin, liquidusKelvin);
+                        const double crystalFraction =
+                            computeCrystalFraction(donorTemperature, solidusKelvin, liquidusKelvin);
                         lockedViscosity = computeEinsteinRoscoeViscosity(lockedViscosity, crystalFraction);
                     }
                     const double dischargeRate =
@@ -168,9 +168,29 @@ void stepConservativeSurfaceFluidGravityCurrent(
     });
 
     const double ambientFourthPower = ambientKelvin * ambientKelvin * ambientKelvin * ambientKelvin;
-    const double effectiveHeatCapacity =
-        referenceSilicateSpecificHeatJoulesPerKilogramKelvin +
-        referenceSilicateLatentHeatOfFusionJoulesPerKilogram / std::max(liquidusKelvin - solidusKelvin, 40.0);
+    const double specificHeat = referenceSilicateSpecificHeatJoulesPerKilogramKelvin;
+    const double latentHeat = referenceSilicateLatentHeatOfFusionJoulesPerKilogram;
+    const double meltingSpan = std::max(liquidusKelvin - solidusKelvin, 20.0);
+    const auto temperatureToSpecificEnthalpy = [&](double temperatureKelvin) noexcept -> double {
+        const double liquidFraction = 1.0 - computeCrystalFraction(temperatureKelvin, solidusKelvin, liquidusKelvin);
+        return specificHeat * std::max(temperatureKelvin - ambientKelvin, 0.0) + latentHeat * liquidFraction;
+    };
+    const auto specificEnthalpyToTemperature = [&](double enthalpyJoulesPerKilogram) noexcept -> double {
+        if (!(enthalpyJoulesPerKilogram > 0.0)) {
+            return ambientKelvin;
+        }
+        const double solidusEnthalpy = specificHeat * std::max(solidusKelvin - ambientKelvin, 0.0);
+        if (enthalpyJoulesPerKilogram <= solidusEnthalpy) {
+            return ambientKelvin + enthalpyJoulesPerKilogram / specificHeat;
+        }
+        const double liquidusEnthalpy = solidusEnthalpy + specificHeat * meltingSpan + latentHeat;
+        if (enthalpyJoulesPerKilogram <= liquidusEnthalpy) {
+            const double fraction =
+                (enthalpyJoulesPerKilogram - solidusEnthalpy) / std::max(specificHeat * meltingSpan + latentHeat, 1.0);
+            return solidusKelvin + fraction * meltingSpan;
+        }
+        return liquidusKelvin + (enthalpyJoulesPerKilogram - liquidusEnthalpy) / specificHeat;
+    };
 
     runRegionalTileRowBatches(sideCells, workQueue, [&](std::uint32_t beginRow, std::uint32_t endRow) noexcept {
         for (std::uint32_t row = beginRow; row < endRow; ++row) {
@@ -201,71 +221,72 @@ void stepConservativeSurfaceFluidGravityCurrent(
                     const auto& temperatures = *solidification->fluidTemperatureKelvinInOut;
                     double cellTemperature = static_cast<double>(temperatures[center]);
                     if (updatedFluid > 1.0e-4f) {
-                        // Conservative upwind thermal enthalpy mixing across incoming fluid fluxes.
-                        double volumeSum = static_cast<double>(oldFluid) * static_cast<double>(area);
-                        double thermalSum = volumeSum * std::max(cellTemperature, ambientKelvin);
-                        const auto mixFace = [&](float signedFluxIntoCenter, std::size_t neighbor) noexcept {
+                        // Sweep-order-independent conservative upwind enthalpy advection (outgoing deducted once from
+                        // oldVolume, incoming accumulated purely additively across all 4 faces).
+                        const double oldVolume = static_cast<double>(oldFluid) * static_cast<double>(area);
+                        const double outgoingVolume =
+                            std::min(oldVolume, std::max(0.0, static_cast<double>(-fluxWest)) +
+                                                    std::max(0.0, static_cast<double>(fluxEast)) +
+                                                    std::max(0.0, static_cast<double>(-fluxNorth)) +
+                                                    std::max(0.0, static_cast<double>(fluxSouth)));
+                        const double remainingVolume = std::max(oldVolume - outgoingVolume, 0.0);
+                        double volumeSum = remainingVolume;
+                        double enthalpySum = remainingVolume * temperatureToSpecificEnthalpy(cellTemperature);
+                        const auto addIncomingFace = [&](float signedFluxIntoCenter, std::size_t neighbor) noexcept {
                             if (signedFluxIntoCenter > 0.0f) {
                                 const double incoming = static_cast<double>(signedFluxIntoCenter);
-                                const double donorTemp =
-                                    std::max(static_cast<double>(temperatures[neighbor]), ambientKelvin);
                                 volumeSum += incoming;
-                                thermalSum += incoming * donorTemp;
-                            } else if (signedFluxIntoCenter < 0.0f) {
-                                const double outgoing = std::min(volumeSum, static_cast<double>(-signedFluxIntoCenter));
-                                thermalSum -= outgoing * std::max(cellTemperature, ambientKelvin);
-                                volumeSum = std::max(volumeSum - outgoing, 0.0);
+                                enthalpySum += incoming * temperatureToSpecificEnthalpy(
+                                                              static_cast<double>(temperatures[neighbor]));
                             }
                         };
-                        mixFace(fluxWest, center - 1U);
-                        mixFace(-fluxEast, center + 1U);
-                        mixFace(fluxNorth, center - sideCells);
-                        mixFace(-fluxSouth, center + sideCells);
+                        addIncomingFace(fluxWest, center - 1U);
+                        addIncomingFace(-fluxEast, center + 1U);
+                        addIncomingFace(fluxNorth, center - sideCells);
+                        addIncomingFace(-fluxSouth, center + sideCells);
                         if (volumeSum > 1.0e-6) {
-                            cellTemperature = std::clamp(thermalSum / volumeSum, ambientKelvin, liquidusKelvin + 200.0);
+                            cellTemperature = std::clamp(specificEnthalpyToTemperature(enthalpySum / volumeSum),
+                                                         ambientKelvin, liquidusKelvin + 200.0);
                         }
 
-                        // Stefan-Boltzmann radiative cooling q = eps * sigma * (T^4 - T_amb^4) inversely scaled by h_f:
-                        // thin lateral margins chill fast and solidify into raised dark intact levees while thick cores
-                        // remain molten (>= solidus) and keep flowing between their own solidified banks.
+                        // Single-budget Stefan-Boltzmann radiative enthalpy loss: piecewise exact c_p outside
+                        // [T_sol, T_liq] and c_p + L/(T_liq - T_sol) inside; solidifies only the newly crystallized
+                        // fraction without double-counting radiative flux.
                         if (coolingSeconds > 0.0 && cellTemperature > ambientKelvin) {
+                            const double initialCrystalFraction =
+                                computeCrystalFraction(cellTemperature, solidusKelvin, liquidusKelvin);
                             const double tempSquared = cellTemperature * cellTemperature;
                             const double radiantFlux = emissivity *
                                                        stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth *
                                                        std::max(tempSquared * tempSquared - ambientFourthPower, 0.0);
                             const double density =
                                 std::max(static_cast<double>(fluidDensityKilogramsPerCubicMeter[center]), 500.0);
-                            const double thermalDrop =
-                                (radiantFlux * coolingSeconds) /
-                                (density * effectiveHeatCapacity * std::max(static_cast<double>(updatedFluid), 0.25));
-                            const double temperatureExcess = cellTemperature - ambientKelvin;
-                            // Smooth implicit damping avoids overshooting below ambient on sub-centimeter thin toes.
-                            const double cooledExcess =
-                                temperatureExcess / (1.0 + thermalDrop / std::max(temperatureExcess, 1.0));
-                            cellTemperature = ambientKelvin + cooledExcess;
+                            const double currentEnthalpy = temperatureToSpecificEnthalpy(cellTemperature);
+                            const double enthalpyDrop = (radiantFlux * coolingSeconds) /
+                                                        (density * std::max(static_cast<double>(updatedFluid), 0.25));
+                            const double cooledEnthalpy =
+                                currentEnthalpy / (1.0 + enthalpyDrop / std::max(currentEnthalpy, 1.0));
+                            cellTemperature = specificEnthalpyToTemperature(cooledEnthalpy);
 
-                            const double crystalFraction =
+                            const double updatedCrystalFraction =
                                 computeCrystalFraction(cellTemperature, solidusKelvin, liquidusKelvin);
-                            const double crustGrowthActivation = smoothstepUnit(crystalFraction, 0.35, 0.85);
-                            if (crustGrowthActivation > 0.0) {
-                                const double radiativeCrustMeters =
-                                    (radiantFlux * coolingSeconds) /
-                                    (density * referenceSilicateLatentHeatOfFusionJoulesPerKilogram);
-                                const double lockupFraction = smoothstepUnit(crystalFraction, 0.55, 0.95);
-                                const double solidifyMeters =
-                                    std::min<double>(static_cast<double>(updatedFluid),
-                                                     std::max(crustGrowthActivation * radiativeCrustMeters,
-                                                              lockupFraction * static_cast<double>(updatedFluid)));
-                                if (solidifyMeters > 0.0) {
-                                    (*solidification->intactElevationMetersInOut)[center] +=
-                                        static_cast<float>(solidifyMeters);
-                                    updatedFluid = std::max(0.0f, updatedFluid - static_cast<float>(solidifyMeters));
-                                    const float oldCrust = (*solidification->quenchedCrustFractionInOut)[center];
-                                    const float addedOpacity =
-                                        static_cast<float>(1.0 - std::exp(-std::min(solidifyMeters / 0.45, 20.0)));
-                                    (*solidification->quenchedCrustFractionInOut)[center] =
-                                        std::clamp(oldCrust + (1.0f - oldCrust) * addedOpacity, 0.0f, 1.0f);
-                                }
+                            const double deltaCrystalFraction =
+                                std::max(0.0, updatedCrystalFraction - initialCrystalFraction);
+                            const double lockupFraction = smoothstepUnit(updatedCrystalFraction, 0.55, 0.95);
+                            const double solidifyFraction =
+                                std::clamp(std::max(deltaCrystalFraction, lockupFraction), 0.0, 1.0);
+                            const double solidifyMeters =
+                                std::min<double>(static_cast<double>(updatedFluid),
+                                                 solidifyFraction * static_cast<double>(updatedFluid));
+                            if (solidifyMeters > 0.0) {
+                                (*solidification->intactElevationMetersInOut)[center] +=
+                                    static_cast<float>(solidifyMeters);
+                                updatedFluid = std::max(0.0f, updatedFluid - static_cast<float>(solidifyMeters));
+                                const float oldCrust = (*solidification->quenchedCrustFractionInOut)[center];
+                                const float addedOpacity =
+                                    static_cast<float>(1.0 - std::exp(-std::min(solidifyMeters / 0.45, 20.0)));
+                                (*solidification->quenchedCrustFractionInOut)[center] =
+                                    std::clamp(oldCrust + (1.0f - oldCrust) * addedOpacity, 0.0f, 1.0f);
                             }
                         }
                     } else {

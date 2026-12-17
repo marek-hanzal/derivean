@@ -157,11 +157,7 @@ json definitions() {
          {"flashlightMode", flashlightMode},
          {"liveTimePlaying", boolean},
          {"liveTimeStepSeconds", {{"type", "number"}, {"exclusiveMinimum", 0}, {"maximum", 120}}},
-         {"watchUpcomingBolide", boolean},
-         {"triggerSeismicMagnitude", {{"type", "number"}, {"minimum", 2.0}, {"maximum", 8.5}}},
-         {"seismicStrikeAzimuthRadians", number},
-         {"allowGroundFissure", boolean},
-         {"allowNewmarkRockfall", boolean}},
+         {"watchUpcomingBolide", boolean}},
         true);
 
     return {{"tools", std::move(tools)}};

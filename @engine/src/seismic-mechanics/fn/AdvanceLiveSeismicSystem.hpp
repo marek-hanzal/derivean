@@ -46,6 +46,15 @@ void registerVolumetricPlumeTrack(LiveSeismicSystem& system, std::uint64_t event
     const surfaceExplorer::SurfaceRelief& relief, const glm::dvec3& observerDirectionUnit,
     double atmosphericPressureScale, bool allowGroundFissure = true, bool allowNewmarkRockfall = true);
 
+// Deterministically synthesizes permanent coseismic fissures, carved rockfall scarps, and settled talus from the
+// world-fixed fault-recurrence schedule over [historyStartTimestamp, targetTimestamp) near regionDirectionUnit so
+// permanent seismic terrain state is 100% observer-independent regardless of arrival time.
+[[nodiscard]] LiveSeismicStepOutcome catchUpLiveSeismicHistoryAtRegion(
+    LiveSeismicSystem& system, const surfaceBolides::ExactBolideTimestamp& historyStartTimestamp,
+    const surfaceBolides::ExactBolideTimestamp& targetTimestamp, const planetRun::Snapshot* snapshot,
+    const surfaceExplorer::SurfaceRelief& relief, const glm::dvec3& regionDirectionUnit,
+    double atmosphericPressureScale);
+
 // Advances tectonic seismic scheduling, P/S/Rayleigh wave superposition, closed-form rockfall boulder flight,
 // permanent talus deposition, fissure melt cooling, and 3D volumetric plume aging.
 [[nodiscard]] LiveSeismicStepOutcome advanceLiveSeismicSystem(

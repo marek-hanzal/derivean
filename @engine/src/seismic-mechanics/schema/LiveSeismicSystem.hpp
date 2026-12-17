@@ -38,6 +38,8 @@ struct LiveSeismicSystem {
     SeismicGroundMotionSample latestObserverGroundMotion{};
     double latestStrongestMagnitude = 0.0;
     std::uint64_t visualRevision = 0U;
+    glm::dvec3 lastCatchUpRegionDirectionUnit{0.0, 1.0, 0.0};
+    bool hasCaughtUpRegion = false;
     bool initialized = false;
 };
 

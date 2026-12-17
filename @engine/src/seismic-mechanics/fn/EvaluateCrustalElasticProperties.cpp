@@ -17,25 +17,62 @@ namespace {
     return (std::isfinite(length) && length > 1.0e-9) ? (direction / length) : glm::dvec3{0.0, 1.0, 0.0};
 }
 
+[[nodiscard]] bool isLiquidLayerAtSurface(const simulation::thermodynamics::MaterialEquationOfState& equation,
+                                          double surfaceTemperatureKelvin) noexcept {
+    if (equation.cohesionPascals <= 0.0 && equation.internalFrictionCoefficient <= 0.0) {
+        return true;
+    }
+    const double solidusKelvin = simulation::thermodynamics::solidusTemperatureKelvin(equation, 0.0);
+    return solidusKelvin > 0.0 && surfaceTemperatureKelvin > solidusKelvin &&
+           equation.referenceBulkModulusPascals < 1.0e10;
+}
+
 } // namespace
 
 LocalCrustalElasticProperties computeElasticWaveSpeedsFromEquationOfState(
     double densityKilogramsPerCubicMeter, double bulkModulusPascals, double internalFrictionCoefficient,
     double cohesionPascals, double plasticDamage, double strainRateInvariantPerSecond,
-    const glm::vec3& surfaceMatteAlbedoRgb) noexcept {
-    const double safeDensity = std::clamp(densityKilogramsPerCubicMeter, 900.0, 9000.0);
-    const double safeBulkModulus = std::clamp(bulkModulusPascals, 1.0e10, 3.0e11);
+    const glm::vec3& surfaceMatteAlbedoRgb, bool isLiquidPhase) noexcept {
+    const bool treatAsLiquid = isLiquidPhase || (cohesionPascals <= 0.0 && internalFrictionCoefficient <= 0.0);
+    if (treatAsLiquid) {
+        const double safeDensity = std::clamp(densityKilogramsPerCubicMeter, 100.0, 20'000.0);
+        const double safeBulkModulus = std::clamp(bulkModulusPascals, 1.0e6, 3.0e11);
+        const double primarySpeed = std::sqrt(safeBulkModulus / safeDensity);
+        return LocalCrustalElasticProperties{
+            .densityKilogramsPerCubicMeter = safeDensity,
+            .bulkModulusPascals = safeBulkModulus,
+            .shearModulusPascals = 0.0,
+            .lameFirstParameterPascals = safeBulkModulus,
+            .primaryWaveSpeedMetersPerSecond = primarySpeed,
+            .shearWaveSpeedMetersPerSecond = 0.0,
+            .rayleighWaveSpeedMetersPerSecond = 0.0,
+            .internalFrictionCoefficient = 0.0,
+            .cohesionPascals = 0.0,
+            .plasticDamage = 0.0,
+            .strainRateInvariantPerSecond = std::max(strainRateInvariantPerSecond, 0.0),
+            .surfaceMatteAlbedoRgb = surfaceMatteAlbedoRgb,
+        };
+    }
+
+    const double safeDensity = std::clamp(densityKilogramsPerCubicMeter, 900.0, 9'000.0);
+    const double safeBulkModulus = std::clamp(bulkModulusPascals, 1.0e8, 3.0e11);
+    const double clampedDamage = std::clamp(plasticDamage, 0.0, 1.0);
+    const double effectiveBulkModulus = std::max(safeBulkModulus * (1.0 - 0.08 * clampedDamage), 1.0e8);
     const double shearModulus = silicateShearToBulkModulusRatio * safeBulkModulus;
-    const double lameFirst = silicateLameToBulkModulusRatio * safeBulkModulus;
-    const double damageWeakening = 1.0 - 0.18 * std::clamp(plasticDamage, 0.0, 1.0);
-    const double effectiveShearModulus = std::max(shearModulus * damageWeakening, 1.0e9);
+    const double damageWeakening = 1.0 - 0.18 * clampedDamage;
+    const double effectiveShearModulus = std::max(shearModulus * damageWeakening, 1.0e8);
+    const double lameFirst = std::max(effectiveBulkModulus - (2.0 / 3.0) * effectiveShearModulus, 0.0);
+    const double effectivePoissonRatio =
+        std::clamp(lameFirst / std::max(2.0 * (lameFirst + effectiveShearModulus), 1.0), 0.0, 0.499);
     const double primarySpeed = std::sqrt((lameFirst + 2.0 * effectiveShearModulus) / safeDensity);
     const double shearSpeed = std::sqrt(effectiveShearModulus / safeDensity);
-    const double rayleighSpeed = rayleighToShearWaveSpeedRatio * shearSpeed;
+    // Bergmann (1948) / Achenbach (1973) Rayleigh wave speed ratio as a function of damaged Poisson's ratio.
+    const double rayleighRatio = (0.862 + 1.14 * effectivePoissonRatio) / (1.0 + effectivePoissonRatio);
+    const double rayleighSpeed = rayleighRatio * shearSpeed;
 
     return LocalCrustalElasticProperties{
         .densityKilogramsPerCubicMeter = safeDensity,
-        .bulkModulusPascals = safeBulkModulus,
+        .bulkModulusPascals = effectiveBulkModulus,
         .shearModulusPascals = effectiveShearModulus,
         .lameFirstParameterPascals = lameFirst,
         .primaryWaveSpeedMetersPerSecond = primarySpeed,
@@ -43,7 +80,7 @@ LocalCrustalElasticProperties computeElasticWaveSpeedsFromEquationOfState(
         .rayleighWaveSpeedMetersPerSecond = rayleighSpeed,
         .internalFrictionCoefficient = std::clamp(internalFrictionCoefficient, 0.45, 1.10),
         .cohesionPascals = std::max(cohesionPascals, 1.0e5),
-        .plasticDamage = std::clamp(plasticDamage, 0.0, 1.0),
+        .plasticDamage = clampedDamage,
         .strainRateInvariantPerSecond = std::max(strainRateInvariantPerSecond, 0.0),
         .surfaceMatteAlbedoRgb = surfaceMatteAlbedoRgb,
     };
@@ -58,6 +95,7 @@ LocalCrustalElasticProperties sampleCrustalElasticPropertiesForCell(const planet
     double cohesion = fallbackCrustCohesionPascals;
     double damage = 0.0;
     double strainRate = 0.0;
+    double surfaceTemperatureKelvin = 290.0;
     glm::vec3 albedo{0.14f, 0.125f, 0.105f};
 
     const auto laws = simulation::thermodynamics::defaultComponentLaws();
@@ -70,31 +108,78 @@ LocalCrustalElasticProperties sampleCrustalElasticPropertiesForCell(const planet
         if (surfaceCellIndex < planetary->cellMatteAlbedoRgb.size()) {
             albedo = planetary->cellMatteAlbedoRgb[surfaceCellIndex];
         }
+        if (surfaceCellIndex < planetary->cellSurfaceTemperaturesKelvin.size() &&
+            planetary->cellSurfaceTemperaturesKelvin[surfaceCellIndex] > 0.0f) {
+            surfaceTemperatureKelvin = static_cast<double>(planetary->cellSurfaceTemperaturesKelvin[surfaceCellIndex]);
+        }
         if (planetary->crustalSurface != nullptr) {
             const auto& crustal = *planetary->crustalSurface;
             if (surfaceCellIndex < crustal.strainRateInvariantPerSecond.size()) {
                 strainRate = std::max(0.0, static_cast<double>(crustal.strainRateInvariantPerSecond[surfaceCellIndex]));
             }
-            const auto& upperKeys = crustal.layerPrimarySpeciesKeys[simulation::crustalSurface::upperCrustLayerIndex];
-            const auto& capKeys = crustal.layerPrimarySpeciesKeys[simulation::crustalSurface::surfaceCapLayerIndex];
-            const std::uint8_t speciesKey =
-                (surfaceCellIndex < capKeys.size() && capKeys[surfaceCellIndex] != 0U)
-                    ? capKeys[surfaceCellIndex]
-                    : ((surfaceCellIndex < upperKeys.size()) ? upperKeys[surfaceCellIndex] : 0U);
-            if (speciesKey != 0U) {
-                if (const auto* equation = simulation::thermodynamics::findMaterialEquationOfState(laws, speciesKey);
-                    equation != nullptr && equation->referenceDensityKilogramsPerCubicMeter > 0.0) {
-                    density = equation->referenceDensityKilogramsPerCubicMeter;
-                    if (equation->referenceBulkModulusPascals > 0.0) {
-                        bulkModulus = equation->referenceBulkModulusPascals;
-                    }
-                    if (equation->internalFrictionCoefficient > 0.0) {
-                        friction = equation->internalFrictionCoefficient;
-                    }
-                    if (equation->cohesionPascals > 0.0) {
-                        cohesion = equation->cohesionPascals;
-                    }
+            if (surfaceCellIndex < crustal.surfaceSkinTemperatureKelvin.size() &&
+                crustal.surfaceSkinTemperatureKelvin[surfaceCellIndex] > 0.0f) {
+                surfaceTemperatureKelvin = static_cast<double>(crustal.surfaceSkinTemperatureKelvin[surfaceCellIndex]);
+            }
+
+            // Thickness-weighted average across all stratigraphic layers (including surfaceCap when thickness > 0).
+            // Zero-rigidity liquid ocean layers are excluded from solid crust shear modulus; a pure liquid column
+            // returns exact mu = 0, v_S = 0, v_R = 0 with true liquid K.
+            double solidThicknessSum = 0.0;
+            double solidDensitySum = 0.0;
+            double solidBulkSum = 0.0;
+            double solidFrictionSum = 0.0;
+            double solidCohesionSum = 0.0;
+            double liquidThicknessSum = 0.0;
+            double liquidDensitySum = 0.0;
+            double liquidBulkSum = 0.0;
+            for (std::uint32_t layerIndex = 0U; layerIndex < simulation::crustalSurface::crustalStratigraphyLayerCount;
+                 ++layerIndex) {
+                const auto& thicknesses = crustal.layerThicknessMeters[layerIndex];
+                const auto& primaryKeys = crustal.layerPrimarySpeciesKeys[layerIndex];
+                if (surfaceCellIndex >= thicknesses.size() || surfaceCellIndex >= primaryKeys.size()) {
+                    continue;
                 }
+                const double layerThickness = static_cast<double>(thicknesses[surfaceCellIndex]);
+                const std::uint8_t speciesKey = primaryKeys[surfaceCellIndex];
+                if (!(layerThickness > 1.0e-3) || speciesKey == 0U) {
+                    continue;
+                }
+                const auto* equation = simulation::thermodynamics::findMaterialEquationOfState(laws, speciesKey);
+                if (equation == nullptr || !(equation->referenceDensityKilogramsPerCubicMeter > 0.0)) {
+                    continue;
+                }
+                const double layerBulk = equation->referenceBulkModulusPascals > 0.0
+                                             ? equation->referenceBulkModulusPascals
+                                             : fallbackCrustBulkModulusPascals;
+                if (isLiquidLayerAtSurface(*equation, surfaceTemperatureKelvin)) {
+                    liquidThicknessSum += layerThickness;
+                    liquidDensitySum += layerThickness * equation->referenceDensityKilogramsPerCubicMeter;
+                    liquidBulkSum += layerThickness * layerBulk;
+                } else {
+                    solidThicknessSum += layerThickness;
+                    solidDensitySum += layerThickness * equation->referenceDensityKilogramsPerCubicMeter;
+                    solidBulkSum += layerThickness * layerBulk;
+                    solidFrictionSum += layerThickness * (equation->internalFrictionCoefficient > 0.0
+                                                              ? equation->internalFrictionCoefficient
+                                                              : fallbackCrustInternalFrictionCoefficient);
+                    solidCohesionSum +=
+                        layerThickness *
+                        (equation->cohesionPascals > 0.0 ? equation->cohesionPascals : fallbackCrustCohesionPascals);
+                }
+            }
+            if (solidThicknessSum > 0.0) {
+                density = solidDensitySum / solidThicknessSum;
+                bulkModulus = solidBulkSum / solidThicknessSum;
+                friction = solidFrictionSum / solidThicknessSum;
+                cohesion = solidCohesionSum / solidThicknessSum;
+                return computeElasticWaveSpeedsFromEquationOfState(density, bulkModulus, friction, cohesion, damage,
+                                                                   strainRate, albedo, false);
+            }
+            if (liquidThicknessSum > 0.0) {
+                return computeElasticWaveSpeedsFromEquationOfState(liquidDensitySum / liquidThicknessSum,
+                                                                   liquidBulkSum / liquidThicknessSum, 0.0, 0.0, 0.0,
+                                                                   strainRate, albedo, true);
             }
         }
         return computeElasticWaveSpeedsFromEquationOfState(density, bulkModulus, friction, cohesion, damage, strainRate,

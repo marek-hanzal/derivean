@@ -1,6 +1,7 @@
 #pragma once
 
 #include "planet-surface/schema/SurfaceFlashlightMode.hpp"
+#include "seismic-mechanics/fn/GenerateSeismicEvents.hpp"
 #include "seismic-mechanics/schema/VolumetricPlumeInstance.hpp"
 #include "surface-bolides/schema/ActiveSurfaceBolideState.hpp"
 #include "surface-bolides/schema/DynamicSurfaceVoxelInstance.hpp"
@@ -45,6 +46,7 @@ struct PlanetSurfaceFrame {
     std::size_t activeRockfallBoulderCount = 0U;
     std::size_t activeVolumetricPlumeCount = 0U;
     std::optional<engine::surfaceBolides::ActiveInboundBolideWarning> activeInboundBolide{};
+    std::optional<engine::seismicMechanics::ActiveFaultForecast> nearestActiveFault{};
 };
 
 } // namespace derivean::application

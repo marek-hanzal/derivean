@@ -1,4 +1,5 @@
-// Cohesive zero-drift single-point authoritative elevation, skin temperature, and EOS albedo sampler (~350 lines).
+// Cohesive zero-drift single-point authoritative elevation, datum, skin temperature, and EOS albedo sampler (405
+// lines).
 #pragma once
 
 #include "crustal-impacts/fn/BuildImpactCraterSpatialIndex.hpp"
@@ -341,5 +342,65 @@ struct UnifiedAuthoritativeElevationSampler {
         return finalElevationMeters;
     }
 };
+
+// Single authoritative elevation, radial distance (R = meanSurfaceRadiusMeters + elevationMeters), and radiating skin
+// temperature datum shared identically across MCP queries, 2D planetary maps, and 3D surface relief.
+struct AuthoritativeSurfaceDatumSample {
+    double meanSurfaceRadiusMeters = 0.0;
+    double elevationMeters = 0.0;
+    double surfaceRadiusMeters = 0.0;
+    double skinTemperatureKelvin = 0.0;
+    bool usesCrustalSurface = false;
+};
+
+[[nodiscard]] inline AuthoritativeSurfaceDatumSample sampleAuthoritativeSurfaceDatum(
+    const planetRun::Snapshot& snapshot, const core::Vector3Double& unitDirection) noexcept {
+    AuthoritativeSurfaceDatumSample result{};
+    if (!snapshot.sample || !snapshot.sample->matter || !snapshot.sample->matter->grid ||
+        !snapshot.sample->matter->fields) {
+        return result;
+    }
+    const auto& matter = *snapshot.sample->matter;
+    result.meanSurfaceRadiusMeters = matter.reference.meanSurfaceRadiusMeters;
+    result.surfaceRadiusMeters = result.meanSurfaceRadiusMeters;
+
+    const auto extracted = acquireAuthoritativeCrustalReliefData(snapshot);
+    if (extracted && extracted->usesCrustalSurfaceGrid && extracted->surfaceGrid &&
+        extracted->cellElevationsMeters.size() == extracted->surfaceGrid->totalCellCount) {
+        std::uint32_t hint = std::numeric_limits<std::uint32_t>::max();
+        const auto location =
+            world::voronoiSphere::locateDelaunayBarycentricWithHint(*extracted->surfaceGrid, unitDirection, hint);
+        double elevationMeters = 0.0;
+        double skinKelvin = 0.0;
+        for (std::size_t corner = 0U; corner < 3U; ++corner) {
+            const std::uint32_t cellIndex = location.vertexCellIndices[corner];
+            const double weight = location.barycentricWeights[corner];
+            elevationMeters += weight * extracted->cellElevationsMeters[cellIndex];
+            if (cellIndex < extracted->cellSurfaceTemperaturesKelvin.size()) {
+                skinKelvin += weight * extracted->cellSurfaceTemperaturesKelvin[cellIndex];
+            }
+        }
+        if (extracted->impactCatalog != nullptr && extracted->impactSpatialIndex != nullptr &&
+            extracted->impactSpatialIndex->hasAnyActiveCraters && !extracted->impactCatalog->macroCraters.empty()) {
+            const auto impactSample = simulation::crustalImpacts::evaluateMacroImpactCratersAtDirection(
+                *extracted->impactCatalog, *extracted->impactSpatialIndex, unitDirection, location.nearestCellIndex,
+                25'000.0);
+            elevationMeters += impactSample.elevationDeltaMeters;
+        }
+        result.elevationMeters = elevationMeters;
+        result.surfaceRadiusMeters = result.meanSurfaceRadiusMeters + elevationMeters;
+        result.skinTemperatureKelvin = skinKelvin;
+        result.usesCrustalSurface = true;
+        return result;
+    }
+
+    const std::uint32_t columnIndex = world::voronoiSphere::locateVoronoiCell(*matter.grid, unitDirection);
+    if (columnIndex < matter.fields->surfaceRadiusMeters.size()) {
+        result.elevationMeters = matter.fields->surfaceRadiusMeters[columnIndex] - result.meanSurfaceRadiusMeters;
+        result.surfaceRadiusMeters = result.meanSurfaceRadiusMeters + result.elevationMeters;
+        result.skinTemperatureKelvin = snapshot.surfaceSkinTemperatureKelvin(columnIndex);
+    }
+    return result;
+}
 
 } // namespace derivean::engine::surfaceExplorer

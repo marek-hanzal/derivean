@@ -87,19 +87,42 @@ RegionalCrustTile solveStageAMacroTile(const RegionalCrustSourceView& sourceView
     const bool hasLocalizedFluid = redistributeSurfaceFluidEdifices(
         sourceView, initialization.unitDirections, initialization.touchedVoronoiCells, kinematic, tile, workQueue);
 
-    applyTwoLayerCraterSplatToTile(craters, tile, false, workQueue);
-
-    // Synchronous 12-iteration two-layer continuum solve + 6 thermo-viscous gravity-current steps (total stencil
-    // radius = 1 + 1 + 12 + 6 = 20 <= 21 -> exact < 1 mm tile seams across Stage A and child Stage B).
-    std::vector<float> deflection(totalCells, 0.0f);
-    std::vector<float> bendingMoment(totalCells, 0.0f);
-    std::vector<float> nextDamage(totalCells, 0.0f);
-    std::vector<float> nextDeflection(totalCells, 0.0f);
-    std::vector<float> nextMoment(totalCells, 0.0f);
-    std::vector<float> deltaDeflection(totalCells, 0.0f);
-    ConservativeHillslopeScratch hillslopeScratch{};
+    // Pre-crater conservative thin-plate biharmonic flexure & damage localization (3 steps * radius 2 = 6 cells):
+    // keeps tectonic flexure strictly isolated from impact craters so crater rims never distort into cones.
     const bool hasDamage =
         initialization.maximumPlasticDamage > 0.0f || initialization.maximumStrainRatePerSecond > 0.0f;
+    if (hasDamage) {
+        std::vector<float> deflection(totalCells, 0.0f);
+        std::vector<float> bendingMoment(totalCells, 0.0f);
+        std::vector<float> nextDamage(totalCells, 0.0f);
+        std::vector<float> nextDeflection(totalCells, 0.0f);
+        std::vector<float> nextMoment(totalCells, 0.0f);
+        std::vector<float> deltaDeflection(totalCells, 0.0f);
+        constexpr std::uint32_t stageAFlexuralIterationCount = 3U;
+        for (std::uint32_t flexureIteration = 0U; flexureIteration < stageAFlexuralIterationCount; ++flexureIteration) {
+            stepStageAFlexuralAndDamageLocalization(kinematic, tile.principalAxisU, tile.principalAxisV,
+                                                    tile.tectonicConvergence, tile.elevationMeters, tile.rockDamage,
+                                                    deflection, bendingMoment, nextDamage, nextDeflection, nextMoment,
+                                                    deltaDeflection, workQueue);
+            tile.rockDamage.swap(nextDamage);
+            runRegionalTileRowBatches(sideCells, workQueue, [&](std::uint32_t beginRow, std::uint32_t endRow) noexcept {
+                for (std::uint32_t row = beginRow; row < endRow; ++row) {
+                    const std::size_t rowOffset = static_cast<std::size_t>(row) * sideCells;
+                    for (std::uint32_t column = 0U; column < sideCells; ++column) {
+                        const float delta = deltaDeflection[rowOffset + column];
+                        tile.intactElevationMeters[rowOffset + column] += delta;
+                        tile.elevationMeters[rowOffset + column] += delta;
+                    }
+                }
+            });
+        }
+    }
+
+    applyTwoLayerCraterSplatToTile(craters, tile, false, workQueue);
+
+    // Synchronous 9-iteration two-layer dry hillslope + 5 thermo-viscous gravity-current steps (total stencil
+    // radius = 1 stress + 1 brittle + 6 biharmonic + 9 hillslope + 5 fluid = 22 <= 24 -> exact < 0.5 mm seams).
+    ConservativeHillslopeScratch hillslopeScratch{};
     const bool hasFluid = hasLocalizedFluid || initialization.maximumEmplacedFluidMeters > 0.1f;
 
     const double gravityMetersPerSecondSquared =
@@ -116,6 +139,7 @@ RegionalCrustTile solveStageAMacroTile(const RegionalCrustSourceView& sourceView
         .gravityMetersPerSecondSquared = static_cast<float>(gravityMetersPerSecondSquared),
         .rockDensityKilogramsPerCubicMeter = static_cast<float>(referenceIntactRockDensityKilogramsPerCubicMeter),
         .referenceLaboratoryCohesionPascals = initialization.referenceRockCohesionPascals,
+        .maximumCulmannScarpWalkCells = 1U,
         .zeroExteriorBoundaryFlux = false,
     };
 
@@ -128,32 +152,14 @@ RegionalCrustTile solveStageAMacroTile(const RegionalCrustSourceView& sourceView
             fluidTemperatureKelvin);
     }
 
-    for (std::uint32_t iteration = 0U; iteration < stageASolverIterationCount; ++iteration) {
-        if (hasDamage) {
-            stepStageAFlexuralAndDamageLocalization(kinematic, tile.principalAxisU, tile.principalAxisV,
-                                                    tile.tectonicConvergence, tile.elevationMeters, tile.rockDamage,
-                                                    deflection, bendingMoment, nextDamage, nextDeflection, nextMoment,
-                                                    deltaDeflection, workQueue);
-        }
+    constexpr std::uint32_t stageADryHillslopeIterationCount = 9U;
+    for (std::uint32_t iteration = 0U; iteration < stageADryHillslopeIterationCount; ++iteration) {
         stepConservativeRoeringDryHillslope(
             hillslopeParameters, kinematic.spacingU, kinematic.spacingV, kinematic.cellArea, tile.rockDamage,
             tile.caprockCompetence, tile.principalAxisU, tile.principalAxisV, tile.principalAnisotropy,
             tile.intactElevationMeters, tile.granularThicknessMeters, tile.elevationMeters, tile.exhumationDepthMeters,
-            hillslopeScratch, workQueue, kinematic.rockCohesionPascals);
-        if (hasDamage) {
-            tile.rockDamage.swap(nextDamage);
-            runRegionalTileRowBatches(sideCells, workQueue, [&](std::uint32_t beginRow, std::uint32_t endRow) noexcept {
-                for (std::uint32_t row = beginRow; row < endRow; ++row) {
-                    const std::size_t rowOffset = static_cast<std::size_t>(row) * sideCells;
-                    for (std::uint32_t column = 0U; column < sideCells; ++column) {
-                        const float delta = deltaDeflection[rowOffset + column];
-                        tile.intactElevationMeters[rowOffset + column] += delta;
-                        tile.elevationMeters[rowOffset + column] += delta;
-                    }
-                }
-            });
-        }
-        if (hasFluid && (iteration % 2U == 1U)) {
+            hillslopeScratch, workQueue, kinematic.rockCohesionPascals, tile.impactBrecciaDamage);
+        if (hasFluid && (iteration % 2U == 0U)) {
             stepConservativeSurfaceFluidGravityCurrent(
                 sideCells, gravityMetersPerSecondSquared, 540.0, kinematic.spacingU, kinematic.spacingV,
                 kinematic.cellArea, kinematic.fluidDensityKilogramsPerCubicMeter, kinematic.fluidViscosityPascalSeconds,

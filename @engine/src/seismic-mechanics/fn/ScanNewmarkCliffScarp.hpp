@@ -28,7 +28,8 @@ struct UnstableCliffScarpCandidate {
 
 [[nodiscard]] inline UnstableCliffScarpCandidate scanNearestUnstableNewmarkScarp(
     const surfaceExplorer::SurfaceExplorer& chartAnchor, glm::dvec2 searchCenterChart, double searchRadiusMeters,
-    double accelerationRatio, double weakenedFriction, double planetRadiusMeters,
+    double accelerationRatio, double weakenedFriction, double effectiveOutcropCohesionPascals,
+    double rockDensityKilogramsPerCubicMeter, double surfaceGravityMetersPerSecondSquared, double planetRadiusMeters,
     const surfaceExplorer::SurfaceRelief& relief) noexcept {
     UnstableCliffScarpCandidate best{};
     const double minimumSlopeRadians = newmarkMinimumCliffSlopeDegrees * std::numbers::pi / 180.0;
@@ -74,14 +75,18 @@ struct UnstableCliffScarpCandidate {
             if (slopeRadians < minimumSlopeRadians) {
                 continue;
             }
-            const double criticalRatio = computeNewmarkCriticalAccelerationRatio(slopeRadians, weakenedFriction);
-            const double excessRatio = accelerationRatio - criticalRatio;
-            if (excessRatio <= best.excessAccelerationRatio) {
-                continue;
-            }
             const glm::dvec2 downslope = -gradient / slopeMagnitude;
             const double toeCheckHeight = sampleRelief(probe + downslope * 6.0, unusedAlbedo, unusedTemperatureKelvin);
-            if ((centerHeight - toeCheckHeight) < newmarkMinimumCliffReliefMeters) {
+            const double cliffReliefMeters = centerHeight - toeCheckHeight;
+            if (cliffReliefMeters < newmarkMinimumCliffReliefMeters) {
+                continue;
+            }
+            const double slabThicknessMeters = std::clamp(0.45 * cliffReliefMeters, 1.5, 3.0);
+            const double criticalRatio = computeNewmarkCriticalAccelerationRatio(
+                slopeRadians, weakenedFriction, effectiveOutcropCohesionPascals, rockDensityKilogramsPerCubicMeter,
+                surfaceGravityMetersPerSecondSquared, slabThicknessMeters);
+            const double excessRatio = accelerationRatio - criticalRatio;
+            if (excessRatio <= best.excessAccelerationRatio) {
                 continue;
             }
             best = UnstableCliffScarpCandidate{

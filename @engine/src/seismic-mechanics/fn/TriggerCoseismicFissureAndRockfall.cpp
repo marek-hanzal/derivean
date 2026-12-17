@@ -1,3 +1,5 @@
+// Cohesive coseismic fissure and Newmark rockfall trigger evaluator (258 lines): derives near-field PGA/PGV thresholds,
+// cohesive rock-slope Newmark yield, and permanent fissure/rockfall carves from local elastic & melt state.
 #include "seismic-mechanics/fn/TriggerCoseismicFissureAndRockfall.hpp"
 
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
@@ -46,8 +48,13 @@ CoseismicRockfallSpawnResult triggerCoseismicNewmarkRockfall(
 
     const double weakenedFriction = std::clamp(
         elasticProperties.internalFrictionCoefficient * (1.0 - 0.15 * elasticProperties.plasticDamage), 0.55, 0.95);
+    const double effectiveOutcropCohesionPascals = std::max(elasticProperties.cohesionPascals, 0.0) *
+                                                   newmarkOutcropCliffCohesionScale *
+                                                   (1.0 - 0.85 * std::clamp(elasticProperties.plasticDamage, 0.0, 1.0));
     const UnstableCliffScarpCandidate scarp = scanNearestUnstableNewmarkScarp(
-        chartAnchor, searchCenterChart, searchRadiusMeters, accelerationRatio, weakenedFriction, safeRadius, relief);
+        chartAnchor, searchCenterChart, searchRadiusMeters, accelerationRatio, weakenedFriction,
+        effectiveOutcropCohesionPascals, elasticProperties.densityKilogramsPerCubicMeter, safeGravity, safeRadius,
+        relief);
     if (!scarp.found) {
         return result;
     }

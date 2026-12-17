@@ -1,8 +1,9 @@
-// Cohesive observer-independent seismic event generator (347 lines): evaluates world-fixed Voronoi cells within
-// the horizon using Kostrov (1974) moment rate and exact truncated Gutenberg-Richter expectation.
+// Cohesive observer-independent seismic event generator (449 lines): evaluates world-fixed Voronoi cells within
+// the horizon using Kostrov (1974), Wells & Coppersmith (1994), exact truncated Gutenberg-Richter, and fault forecasts.
 #include "seismic-mechanics/fn/GenerateSeismicEvents.hpp"
 
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
+#include "geography/fn/GeographicCoordinates.hpp"
 #include "seismic-mechanics/constant/SeismicMechanicsConstants.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
@@ -96,17 +97,16 @@ double computeTruncatedGutenbergRichterMeanMomentNewtonMeters(double minimumMome
     const double safeSlopeValue = std::max(gutenbergRichterSlopeValue, 0.1);
     const double inverseBeta = kanamoriInverseMagnitudeScaleFactor / safeSlopeValue;
     const double safeTailProbability = std::clamp(minimumUniformTailProbability, 1.0e-12, 0.5);
+    const double normalization = std::max(1.0 - safeTailProbability, 1.0e-12);
     const double minimumEventMoment = computeSeismicMomentFromMagnitude(minimumMomentMagnitude);
-    double expectedMultiplier = 0.0;
+    double integralContribution = 0.0;
     if (std::abs(inverseBeta - 1.0) < 1.0e-9) {
-        expectedMultiplier = -std::log(safeTailProbability) + 1.0;
+        integralContribution = -std::log(safeTailProbability);
     } else {
         const double exponent = 1.0 - inverseBeta;
-        const double integralContribution = (1.0 - std::pow(safeTailProbability, exponent)) / exponent;
-        const double tailPointMassContribution = safeTailProbability * std::pow(safeTailProbability, -inverseBeta);
-        expectedMultiplier = integralContribution + tailPointMassContribution;
+        integralContribution = (1.0 - std::pow(safeTailProbability, exponent)) / exponent;
     }
-    return minimumEventMoment * expectedMultiplier;
+    return minimumEventMoment * (integralContribution / normalization);
 }
 
 SeismicWaveEvent buildSeismicWaveFromBolideImpact(const surfaceBolides::UpcomingBolideForecast& forecast,
@@ -168,13 +168,18 @@ SeismicWaveEvent buildTectonicSeismicWaveEvent(std::uint64_t eventIdentifier,
     const double clampedMagnitude = std::clamp(momentMagnitude, 1.5, 8.8);
     const double seismicMomentNewtonMeters = computeSeismicMomentFromMagnitude(clampedMagnitude);
     const double radiatedEnergyJoules = seismicMomentNewtonMeters / seismicEnergyToMomentRatio;
-    // Wells & Coppersmith (1994) empirical rupture length & slip scaling: log10(L_km) ~= -2.44 + 0.59 * Mw.
+    // Wells & Coppersmith (1994, BSSA 84, Table 2A, All slip types) empirical subsurface rupture length & width:
+    // log10(RLD_km) = -2.44 + 0.59 * Mw, log10(RW_km) = -1.01 + 0.32 * Mw (capped by seismogenic width <= 25 km).
     const double faultLengthMeters =
         std::clamp(1000.0 * std::pow(10.0, -2.44 + 0.59 * clampedMagnitude), 30.0, 250'000.0);
-    const double faultWidthMeters = std::clamp(0.45 * faultLengthMeters, 20.0, 25'000.0);
+    const double wellsCoppersmithWidthMeters = 1000.0 * std::pow(10.0, -1.01 + 0.32 * clampedMagnitude);
+    const double faultWidthMeters =
+        std::clamp(std::min(wellsCoppersmithWidthMeters, faultLengthMeters), 20.0, 25'000.0);
     const double averageSlipMeters =
-        seismicMomentNewtonMeters /
-        std::max(elasticProperties.shearModulusPascals * faultLengthMeters * faultWidthMeters, 1.0);
+        elasticProperties.shearModulusPascals > 1.0
+            ? (seismicMomentNewtonMeters /
+               std::max(elasticProperties.shearModulusPascals * faultLengthMeters * faultWidthMeters, 1.0))
+            : 0.0;
     const double coseismicVerticalOffsetMeters = std::clamp(0.45 * averageSlipMeters, 0.0, 4.5);
     const double ruptureDurationSeconds = std::clamp(
         faultLengthMeters / std::max(0.78 * elasticProperties.shearWaveSpeedMetersPerSecond, 500.0), 0.5, 12.0);
@@ -266,7 +271,7 @@ std::vector<SeismicWaveEvent> generateTectonicSeismicEventsInInterval(
         if (!(expectedEventsPerBucket > 1.0e-12)) {
             continue;
         }
-        const double eventProbability = -std::expm1(-std::min(expectedEventsPerBucket, 16.0));
+        const double clampedLambda = std::min(expectedEventsPerBucket, 8.0);
 
         const auto& rawCenterDirection = surfaceGrid.cellDirections[cellIndex];
         const glm::dvec3 cellCenterUnit = glm::normalize(
@@ -279,59 +284,73 @@ std::vector<SeismicWaveEvent> generateTectonicSeismicEventsInInterval(
 
         for (std::uint64_t bucketIndex = firstBucket; bucketIndex <= lastBucket; ++bucketIndex) {
             // Strictly world-fixed deterministic hash: ZERO dependence on observer cell or camera position.
-            std::uint64_t hashState = advanceDeterministicImpactHash(
+            const std::uint64_t bucketSeed = advanceDeterministicImpactHash(
                 planetSeed ^ (bucketIndex * 0x9E3779B97F4A7C15ULL) ^
                 (static_cast<std::uint64_t>(cellIndex) * 0xBF58476D1CE4E5B9ULL) ^ tectonicSeismicDomainSalt);
-            const double eventRoll = hashToUnitOpenClosedDouble(hashState);
-            if (eventRoll >= eventProbability) {
-                continue;
+            const double countRoll = hashToUnitOpenClosedDouble(bucketSeed);
+            // Exact Poisson(lambda) multi-event draw (k in [0, 8]) so high-rate fault zones never clip at 1 event/min.
+            constexpr std::uint32_t maximumEventsPerBucket = 8U;
+            double termProbability = std::exp(-clampedLambda);
+            double cumulativeProbability = termProbability;
+            std::uint32_t eventCount = 0U;
+            while (countRoll >= cumulativeProbability && eventCount < maximumEventsPerBucket) {
+                ++eventCount;
+                termProbability *= clampedLambda / static_cast<double>(eventCount);
+                cumulativeProbability += termProbability;
             }
-            hashState = advanceDeterministicImpactHash(hashState);
-            const double offsetSeconds = hashToUnitOpenClosedDouble(hashState) * tectonicSeismicTimeBucketSeconds;
-            const surfaceBolides::ExactBolideTimestamp originTimestamp = surfaceBolides::advanceBolideTimestamp(
-                surfaceBolides::ExactBolideTimestamp{
-                    static_cast<std::int64_t>(bucketIndex * tectonicBucketWidthWholeSeconds), 0.0},
-                offsetSeconds);
-            if (!(originTimestamp >= windowStart && originTimestamp < windowEnd)) {
-                continue;
+            for (std::uint32_t eventIndex = 0U; eventIndex < eventCount; ++eventIndex) {
+                std::uint64_t hashState = advanceDeterministicImpactHash(
+                    bucketSeed ^ (static_cast<std::uint64_t>(eventIndex + 1U) * 0x94D049BB133111EBULL));
+                const double offsetSeconds = hashToUnitOpenClosedDouble(hashState) * tectonicSeismicTimeBucketSeconds;
+                const surfaceBolides::ExactBolideTimestamp originTimestamp = surfaceBolides::advanceBolideTimestamp(
+                    surfaceBolides::ExactBolideTimestamp{
+                        static_cast<std::int64_t>(bucketIndex * tectonicBucketWidthWholeSeconds), 0.0},
+                    offsetSeconds);
+                if (!(originTimestamp >= windowStart && originTimestamp < windowEnd)) {
+                    continue;
+                }
+
+                // Exact continuous truncated Gutenberg-Richter inverse CDF across [M_min, M_max] (Mw = 7.6 reachable).
+                hashState = advanceDeterministicImpactHash(hashState);
+                const double uniformMagnitude =
+                    minimumMagnitudeUniformTailProbability +
+                    hashToUnitOpenClosedDouble(hashState) * (1.0 - minimumMagnitudeUniformTailProbability);
+                const double magnitude =
+                    std::clamp(minimumScheduledTectonicMomentMagnitude -
+                                   std::log10(uniformMagnitude) / gutenbergRichterDefaultSlopeValue,
+                               minimumScheduledTectonicMomentMagnitude, maximumScheduledTectonicMomentMagnitude);
+                hashState = advanceDeterministicImpactHash(hashState);
+                const double azimuthRadians = 2.0 * std::numbers::pi * hashToUnitOpenClosedDouble(hashState);
+                hashState = advanceDeterministicImpactHash(hashState);
+                const double offsetDistanceMeters =
+                    std::sqrt(hashToUnitOpenClosedDouble(hashState)) * maximumEpicenterOffsetMeters;
+                hashState = advanceDeterministicImpactHash(hashState);
+                const double strikeRadians = 2.0 * std::numbers::pi * hashToUnitOpenClosedDouble(hashState);
+                hashState = advanceDeterministicImpactHash(hashState);
+                const double hypocenterDepthMeters = 800.0 + 9'000.0 * hashToUnitOpenClosedDouble(hashState);
+
+                const glm::dvec3 radialOffsetAxis = buildPerpendicularStrikeAxis(cellCenterUnit, azimuthRadians);
+                const double angularDistance = offsetDistanceMeters / safePlanetRadiusMeters;
+                const glm::dvec3 epicenterUnit = glm::normalize(cellCenterUnit * std::cos(angularDistance) +
+                                                                radialOffsetAxis * std::sin(angularDistance));
+                const double distanceFromObserverMeters =
+                    safePlanetRadiusMeters *
+                    std::acos(std::clamp(glm::dot(epicenterUnit, normalizedObserver), -1.0, 1.0));
+                if (distanceFromObserverMeters > effectiveHorizonMeters) {
+                    continue;
+                }
+
+                const glm::dvec3 strikeAxisUnit = buildPerpendicularStrikeAxis(epicenterUnit, strikeRadians);
+                const std::uint64_t eventIdentifier = advanceDeterministicImpactHash(
+                    hashState ^ static_cast<std::uint64_t>(originTimestamp.wholeSeconds) ^
+                    (static_cast<std::uint64_t>(eventIndex) * 0x517CC1B727220A95ULL));
+                SeismicWaveEvent wave = buildTectonicSeismicWaveEvent(
+                    eventIdentifier != 0U ? eventIdentifier : 1U, originTimestamp, epicenterUnit, strikeAxisUnit,
+                    magnitude, hypocenterDepthMeters, cellElastic, safePlanetRadiusMeters);
+                wave.sourceSurfaceCellIndex = cellIndex;
+                wave.hasSourceSurfaceCellIndex = true;
+                events.push_back(wave);
             }
-
-            hashState = advanceDeterministicImpactHash(hashState);
-            const double uniformMagnitude =
-                std::max(hashToUnitOpenClosedDouble(hashState), minimumMagnitudeUniformTailProbability);
-            const double magnitude =
-                std::clamp(minimumScheduledTectonicMomentMagnitude -
-                               std::log10(uniformMagnitude) / gutenbergRichterDefaultSlopeValue,
-                           minimumScheduledTectonicMomentMagnitude, maximumScheduledTectonicMomentMagnitude);
-            hashState = advanceDeterministicImpactHash(hashState);
-            const double azimuthRadians = 2.0 * std::numbers::pi * hashToUnitOpenClosedDouble(hashState);
-            hashState = advanceDeterministicImpactHash(hashState);
-            const double offsetDistanceMeters =
-                std::sqrt(hashToUnitOpenClosedDouble(hashState)) * maximumEpicenterOffsetMeters;
-            hashState = advanceDeterministicImpactHash(hashState);
-            const double strikeRadians = 2.0 * std::numbers::pi * hashToUnitOpenClosedDouble(hashState);
-            hashState = advanceDeterministicImpactHash(hashState);
-            const double hypocenterDepthMeters = 800.0 + 9'000.0 * hashToUnitOpenClosedDouble(hashState);
-
-            const glm::dvec3 radialOffsetAxis = buildPerpendicularStrikeAxis(cellCenterUnit, azimuthRadians);
-            const double angularDistance = offsetDistanceMeters / safePlanetRadiusMeters;
-            const glm::dvec3 epicenterUnit = glm::normalize(cellCenterUnit * std::cos(angularDistance) +
-                                                            radialOffsetAxis * std::sin(angularDistance));
-            const double distanceFromObserverMeters =
-                safePlanetRadiusMeters * std::acos(std::clamp(glm::dot(epicenterUnit, normalizedObserver), -1.0, 1.0));
-            if (distanceFromObserverMeters > effectiveHorizonMeters) {
-                continue;
-            }
-
-            const glm::dvec3 strikeAxisUnit = buildPerpendicularStrikeAxis(epicenterUnit, strikeRadians);
-            const std::uint64_t eventIdentifier =
-                advanceDeterministicImpactHash(hashState ^ static_cast<std::uint64_t>(originTimestamp.wholeSeconds));
-            SeismicWaveEvent wave = buildTectonicSeismicWaveEvent(
-                eventIdentifier != 0U ? eventIdentifier : 1U, originTimestamp, epicenterUnit, strikeAxisUnit, magnitude,
-                hypocenterDepthMeters, cellElastic, safePlanetRadiusMeters);
-            wave.sourceSurfaceCellIndex = cellIndex;
-            wave.hasSourceSurfaceCellIndex = true;
-            events.push_back(wave);
         }
     }
 
@@ -342,6 +361,90 @@ std::vector<SeismicWaveEvent> generateTectonicSeismicEventsInInterval(
         return left.eventIdentifier < right.eventIdentifier;
     });
     return events;
+}
+
+ActiveFaultForecast findNearestActiveFaultAndNaturalQuakeForecast(
+    const planetRun::Snapshot* snapshot, const surfaceExplorer::SurfaceRelief* relief, std::uint64_t planetSeed,
+    double planetRadiusMeters, const glm::dvec3& referenceDirectionUnit,
+    const surfaceBolides::ExactBolideTimestamp& currentTimestamp, double maximumLookaheadSeconds) noexcept {
+    ActiveFaultForecast forecast{};
+    if (relief == nullptr || relief->planetaryCells == nullptr || relief->planetaryCells->grid == nullptr ||
+        relief->planetaryCells->crustalSurface == nullptr) {
+        return forecast;
+    }
+    const auto& surfaceGrid = *relief->planetaryCells->grid;
+    const auto& crustal = *relief->planetaryCells->crustalSurface;
+    const std::uint32_t cellCount = surfaceGrid.totalCellCount;
+    if (cellCount == 0U || crustal.strainRateInvariantPerSecond.size() != cellCount) {
+        return forecast;
+    }
+    const double safeRadius = std::max(planetRadiusMeters, 10'000.0);
+    const double directionLength = glm::length(referenceDirectionUnit);
+    const glm::dvec3 normalizedReference = (std::isfinite(directionLength) && directionLength > 1.0e-9)
+                                               ? (referenceDirectionUnit / directionLength)
+                                               : glm::dvec3{0.0, 1.0, 0.0};
+
+    // Locate the nearest active brittle fault cell (preferring cells with significant strain rate & shear damage).
+    double bestDistanceMeters = std::numeric_limits<double>::infinity();
+    std::uint32_t bestCellIndex = 0U;
+    double bestStrainRate = 0.0;
+    double bestDamage = 0.0;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const double strainRate =
+            std::isfinite(crustal.strainRateInvariantPerSecond[cellIndex])
+                ? std::max(0.0, static_cast<double>(crustal.strainRateInvariantPerSecond[cellIndex]))
+                : 0.0;
+        const double damage =
+            (cellIndex < crustal.plasticDamage.size() && std::isfinite(crustal.plasticDamage[cellIndex]))
+                ? std::clamp(static_cast<double>(crustal.plasticDamage[cellIndex]), 0.0, 1.0)
+                : 0.0;
+        if (!(strainRate > minimumSeismicStrainRatePerSecond) || damage < 0.05) {
+            continue;
+        }
+        const auto& rawDirection = surfaceGrid.cellDirections[cellIndex];
+        const double dot = std::clamp(rawDirection.coordinateX * normalizedReference.x +
+                                          rawDirection.coordinateY * normalizedReference.y +
+                                          rawDirection.coordinateZ * normalizedReference.z,
+                                      -1.0, 1.0);
+        const double distanceMeters = safeRadius * std::acos(dot);
+        if (distanceMeters < bestDistanceMeters) {
+            bestDistanceMeters = distanceMeters;
+            bestCellIndex = cellIndex;
+            bestStrainRate = strainRate;
+            bestDamage = damage;
+        }
+    }
+    if (!std::isfinite(bestDistanceMeters)) {
+        return forecast;
+    }
+    const auto& faultRawDirection = surfaceGrid.cellDirections[bestCellIndex];
+    const glm::dvec3 faultUnit = glm::normalize(
+        glm::dvec3{faultRawDirection.coordinateX, faultRawDirection.coordinateY, faultRawDirection.coordinateZ});
+    const auto geographic =
+        simulation::sphere::computeGeographicCoordinatesDegrees({faultUnit.x, faultUnit.y, faultUnit.z});
+    forecast.foundActiveFault = true;
+    forecast.surfaceCellIndex = bestCellIndex;
+    forecast.unitDirection = faultUnit;
+    forecast.latitudeDegrees = geographic.latitudeDegrees;
+    forecast.longitudeDegrees = geographic.longitudeDegrees;
+    forecast.greatCircleDistanceMeters = bestDistanceMeters;
+    forecast.strainRatePerSecond = bestStrainRate;
+    forecast.plasticDamage = bestDamage;
+
+    const double clampedLookahead = std::clamp(maximumLookaheadSeconds, 60.0, 86'400.0);
+    const surfaceBolides::ExactBolideTimestamp searchEnd =
+        surfaceBolides::advanceBolideTimestamp(currentTimestamp, clampedLookahead);
+    const auto upcomingEvents = generateTectonicSeismicEventsInInterval(planetSeed, currentTimestamp, searchEnd,
+                                                                        snapshot, relief, faultUnit, safeRadius);
+    if (!upcomingEvents.empty()) {
+        const auto& nextEvent = upcomingEvents.front();
+        forecast.hasUpcomingNaturalQuake = true;
+        forecast.nextNaturalQuakeTimestamp = nextEvent.originTimestamp;
+        forecast.nextNaturalQuakeEtaSeconds = std::max(
+            0.0, surfaceBolides::bolideTimestampDifferenceSeconds(nextEvent.originTimestamp, currentTimestamp));
+        forecast.nextNaturalQuakeMomentMagnitude = nextEvent.momentMagnitude;
+    }
+    return forecast;
 }
 
 } // namespace derivean::engine::seismicMechanics

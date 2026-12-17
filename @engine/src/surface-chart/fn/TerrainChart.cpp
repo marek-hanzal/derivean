@@ -15,11 +15,22 @@
 namespace derivean::engine::surfaceExplorer {
 namespace {
 
-// A panel centerline spans a quarter circumference. Odd width centers a chart on each pole and
-// on the antimeridian. Keep these angular cuts fixed across radius changes.
-constexpr double quarterCircumferenceMeters = std::numbers::pi * defaultPlanetReferenceRadiusMeters / 2.0;
-constexpr std::uint32_t chartPanelWidth =
-    (1U + static_cast<std::uint32_t>(quarterCircumferenceMeters / reanchorDistanceMeters)) | 1U;
+// A panel centerline spans a quarter circumference. Odd width centers a chart on each pole and on the antimeridian.
+// Dynamically scale panel width with actual planetary radius so super-Earths never clip or overflow uint32_t origins.
+constexpr std::uint32_t chartCellOriginStride =
+    static_cast<std::uint32_t>(2.0 * reanchorDistanceMeters * surfaceCellsPerMeter);
+constexpr std::uint32_t maximumSafeChartPanelWidth =
+    static_cast<std::uint32_t>(std::numeric_limits<std::uint32_t>::max() / (3ULL * chartCellOriginStride)) & ~1U;
+
+[[nodiscard]] std::uint32_t computeChartPanelWidth(double radiusMeters) noexcept {
+    const double safeRadiusMeters =
+        (std::isfinite(radiusMeters) && radiusMeters > 1'000.0) ? radiusMeters : defaultPlanetReferenceRadiusMeters;
+    const double quarterCircumferenceMeters = std::numbers::pi * safeRadiusMeters / 2.0;
+    const double rawPanels = 1.0 + std::floor(quarterCircumferenceMeters / reanchorDistanceMeters);
+    const std::uint32_t maxOddWidth = maximumSafeChartPanelWidth > 1U ? (maximumSafeChartPanelWidth - 1U) : 1U;
+    const auto clampedPanels = static_cast<std::uint32_t>(std::clamp(rawPanels, 1.0, static_cast<double>(maxOddWidth)));
+    return std::min(clampedPanels | 1U, maxOddWidth);
+}
 
 // Project each chart's east axis onto the tangent plane at the player. The common projection
 // lengths cancel in atan2, giving the exact basis rotation without turning the view.
@@ -29,6 +40,7 @@ double basisChangeRadians(glm::dvec3 fromEast, glm::dvec3 toEast, glm::dvec3 dir
 }
 
 bool anchorAt(SurfaceExplorer& explorer, glm::dvec3 direction, double radiusMeters) noexcept {
+    const std::uint32_t chartPanelWidth = computeChartPanelWidth(radiusMeters);
     const core::Vector3Double point{direction.x, direction.y, direction.z};
     const auto panel = dominantEquiangularPanel(point);
     const auto axes = equiangularPanelAxes(panel);
@@ -41,10 +53,8 @@ bool anchorAt(SurfaceExplorer& explorer, glm::dvec3 direction, double radiusMete
     const auto row = index(axes[1]);
 
     // Give each local square its own range of horizontal cell addresses on a 3 by 2 panel layout.
-    constexpr auto stride = static_cast<std::uint32_t>(2.0 * reanchorDistanceMeters * surfaceCellsPerMeter);
-    static_assert(3ULL * chartPanelWidth * stride <= std::numeric_limits<std::uint32_t>::max());
-    const auto origin =
-        stride * glm::uvec2{column + (panel % 3U) * chartPanelWidth, row + (panel / 3U) * chartPanelWidth};
+    const auto origin = chartCellOriginStride *
+                        glm::uvec2{column + (panel % 3U) * chartPanelWidth, row + (panel / 3U) * chartPanelWidth};
     if (explorer.terrainChartYawOffsetRadians && explorer.surfaceGridOriginCells == origin) {
         return false;
     }

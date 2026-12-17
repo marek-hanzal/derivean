@@ -1,4 +1,4 @@
-// Cohesive MCP surface entry, navigation, live-time, seismic control, and telemetry serializer (254 lines).
+// Cohesive MCP surface entry, navigation, live-time, read-only fault forecast, and telemetry serializer (261 lines).
 #include "mcp/fn/SurfaceMcpTools.hpp"
 
 #include "astronomy/fn/MakeInitialOrbitConfiguration.hpp"
@@ -155,16 +155,6 @@ PlanetControl::Result handleMoveSurfaceMcp(PlanetControl& planet, const nlohmann
             return result;
         }
     }
-    if (arguments.contains("triggerSeismicMagnitude")) {
-        const double magnitude = arguments.at("triggerSeismicMagnitude").get<double>();
-        const double strikeAzimuth = arguments.value("seismicStrikeAzimuthRadians", 0.0);
-        const bool allowFissure = arguments.value("allowGroundFissure", true);
-        const bool allowRockfall = arguments.value("allowNewmarkRockfall", true);
-        if (auto result = planet.triggerLocalSeismicEvent(magnitude, strikeAzimuth, allowFissure, allowRockfall);
-            !result) {
-            return result;
-        }
-    }
     if (arguments.contains("liveTimeStepSeconds")) {
         const double stepSeconds = arguments.at("liveTimeStepSeconds").get<double>();
         if (auto result = planet.stepSurfaceLiveTime(stepSeconds); !result) {
@@ -246,6 +236,23 @@ nlohmann::json describeSurfaceStateMcp(const PlanetControl& planet,
         if (surface.activeInboundBolide) {
             data["inboundBolideRemainingSeconds"] = surface.activeInboundBolide->remainingSeconds;
             data["inboundBolideDistanceMeters"] = surface.activeInboundBolide->surfaceDistanceMeters;
+        }
+        if (surface.nearestActiveFault && surface.nearestActiveFault->foundActiveFault) {
+            const auto& fault = *surface.nearestActiveFault;
+            nlohmann::json faultJson{
+                {"latitudeDegrees", fault.latitudeDegrees},
+                {"longitudeDegrees", fault.longitudeDegrees},
+                {"unitDirection", {fault.unitDirection.x, fault.unitDirection.y, fault.unitDirection.z}},
+                {"greatCircleDistanceMeters", fault.greatCircleDistanceMeters},
+                {"strainRatePerSecond", fault.strainRatePerSecond},
+                {"plasticDamage", fault.plasticDamage},
+                {"hasUpcomingNaturalQuake", fault.hasUpcomingNaturalQuake},
+            };
+            if (fault.hasUpcomingNaturalQuake) {
+                faultJson["nextNaturalQuakeEtaSeconds"] = fault.nextNaturalQuakeEtaSeconds;
+                faultJson["nextNaturalQuakeMomentMagnitude"] = fault.nextNaturalQuakeMomentMagnitude;
+            }
+            data["nearestActiveFault"] = std::move(faultJson);
         }
     }
     return data;

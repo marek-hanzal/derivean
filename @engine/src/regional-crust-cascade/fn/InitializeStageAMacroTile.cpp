@@ -69,6 +69,11 @@ StageAInitializationSummary initializeStageAMacroTile(const RegionalCrustSourceV
                                             : simulation::crustalSurface::buildSpeciesPropertyLookup(
                                                   simulation::thermodynamics::defaultComponentLaws());
 
+    const double planetGravityMetersPerSecondSquared =
+        (sourceView.impactCatalog != nullptr && sourceView.impactCatalog->referenceGravityMetersPerSecondSquared > 0.1)
+            ? std::clamp(sourceView.impactCatalog->referenceGravityMetersPerSecondSquared, 0.1, 100.0)
+            : 9.81;
+
     const auto axisTangents = precomputeTileAxisTangents(tileKey.tileX, tileKey.tileY, faceGridResolution);
 
     constexpr std::uint32_t rowsPerBatch = 16U;
@@ -128,19 +133,18 @@ StageAInitializationSummary initializeStageAMacroTile(const RegionalCrustSourceV
                 const double weightSecond = location.barycentricWeights[1U];
                 const double weightThird = location.barycentricWeights[2U];
 
-                double interpolatedDamage = 0.0;
-                const std::array<double, 3U> vertexElevations{first.elevationMeters, second.elevationMeters,
-                                                              third.elevationMeters};
-                const std::array<double, 3U> vertexDamages{static_cast<double>(first.plasticDamage),
-                                                           static_cast<double>(second.plasticDamage),
-                                                           static_cast<double>(third.plasticDamage)};
-                const double baseElevation =
+                // Clean linear barycentric L_surface initialization: escarpment localization belongs strictly to
+                // Stage A conservative brittle flux and Stage B scarp refinement (no stacked pre-sharpening pass).
+                const double baseElevation = weightFirst * first.elevationMeters +
+                                             weightSecond * second.elevationMeters +
+                                             weightThird * third.elevationMeters;
+                const double interpolatedDamage =
                     sourceView.hasPlasticDamage
-                        ? surfaceExplorer::evaluateContinuousEscarpmentElevation(
-                              vertexElevations, vertexDamages, location.barycentricWeights,
-                              sourceView.characteristicCellSpacingMeters, &interpolatedDamage)
-                        : (weightFirst * vertexElevations[0U] + weightSecond * vertexElevations[1U] +
-                           weightThird * vertexElevations[2U]);
+                        ? std::clamp(weightFirst * static_cast<double>(first.plasticDamage) +
+                                         weightSecond * static_cast<double>(second.plasticDamage) +
+                                         weightThird * static_cast<double>(third.plasticDamage),
+                                     0.0, 1.0)
+                        : 0.0;
 
                 const auto blendFloat = [&](float firstValue, float secondValue, float thirdValue) noexcept {
                     return static_cast<float>(weightFirst * firstValue + weightSecond * secondValue +
@@ -214,7 +218,8 @@ StageAInitializationSummary initializeStageAMacroTile(const RegionalCrustSourceV
                 computeStageAFlexuralParameters(static_cast<double>(crustalThickness), static_cast<double>(competence),
                                                 interpolatedDamage, geometry.spacingMetersU * geometry.spacingMetersV,
                                                 kinematicOut.flexuralWavenumberSquared[cellIndex],
-                                                kinematicOut.flexuralYieldScale[cellIndex]);
+                                                kinematicOut.flexuralYieldScale[cellIndex],
+                                                planetGravityMetersPerSecondSquared);
 
                 reduction.minimumElevation = std::min(reduction.minimumElevation, baseElevation);
                 reduction.maximumElevation = std::max(reduction.maximumElevation, baseElevation);

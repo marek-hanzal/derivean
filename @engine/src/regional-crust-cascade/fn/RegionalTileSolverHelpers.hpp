@@ -103,16 +103,18 @@ inline void finalizeTileFluidAndQuenchedFlags(RegionalCrustTile& tileInOut, bool
 
 struct ChildTileUpsampleCapabilities {
     bool parentHasIntact = false;
+    bool parentHasImpactBreccia = false;
     bool parentHasQuenchedCrust = false;
     bool parentHasFluid = false;
 };
 
-// Allocates child tile structure-of-arrays buffers and detects optional parent fluid / quenched-crust channels.
+// Allocates child tile structure-of-arrays buffers and detects optional parent breccia / fluid / quenched channels.
 [[nodiscard]] inline ChildTileUpsampleCapabilities allocateChildTileUpsampleBuffers(const RegionalCrustTile& parentTile,
                                                                                     RegionalCrustTile& tileOut) {
     constexpr std::size_t totalCells = regionalTileTotalCellCount;
     const ChildTileUpsampleCapabilities capabilities{
         .parentHasIntact = parentTile.intactElevationMeters.size() == totalCells,
+        .parentHasImpactBreccia = parentTile.hasImpactBreccia && parentTile.impactBrecciaDamage.size() == totalCells,
         .parentHasQuenchedCrust = parentTile.hasQuenchedCrust && parentTile.quenchedCrustFraction.size() == totalCells,
         .parentHasFluid = parentTile.hasMobileFluid && parentTile.emplacedFluidThicknessMeters.size() == totalCells,
     };
@@ -128,7 +130,11 @@ struct ChildTileUpsampleCapabilities {
     tileOut.principalAxisV.resize(totalCells);
     tileOut.principalAnisotropy.resize(totalCells);
     tileOut.hasAnyEjecta = parentTile.hasAnyEjecta;
+    tileOut.hasImpactBreccia = capabilities.parentHasImpactBreccia;
     tileOut.hasQuenchedCrust = capabilities.parentHasQuenchedCrust;
+    if (capabilities.parentHasImpactBreccia) {
+        tileOut.impactBrecciaDamage.resize(totalCells);
+    }
     if (capabilities.parentHasQuenchedCrust || capabilities.parentHasFluid) {
         tileOut.quenchedCrustFraction.assign(totalCells, 0.0f);
     }
@@ -190,6 +196,10 @@ struct UpsampledChildCellResult {
     tileOut.granularThicknessMeters[childCellIndex] = granularMeters;
     tileOut.elevationMeters[childCellIndex] = intactElevation + granularMeters + mobileFluidMeters;
     tileOut.rockDamage[childCellIndex] = std::clamp(readBilinear(parentTile.rockDamage), 0.0f, 1.0f);
+    if (capabilities.parentHasImpactBreccia) {
+        tileOut.impactBrecciaDamage[childCellIndex] =
+            std::clamp(readBilinear(parentTile.impactBrecciaDamage), 0.0f, 1.0f);
+    }
     tileOut.exhumationDepthMeters[childCellIndex] = std::max(0.0f, readBilinear(parentTile.exhumationDepthMeters));
     tileOut.caprockCompetence[childCellIndex] = std::clamp(readBilinear(parentTile.caprockCompetence), 0.10f, 1.0f);
     tileOut.ejectaOpacity[childCellIndex] = std::clamp(readBilinear(parentTile.ejectaOpacity), 0.0f, 1.0f);

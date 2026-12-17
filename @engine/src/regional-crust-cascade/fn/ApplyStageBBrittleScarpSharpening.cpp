@@ -49,6 +49,7 @@ void applyStageBBrittleScarpSharpening(const RegionalCrustSourceView& sourceView
     const CrustalFabricBasisSet fabricBasis = buildCrustalFabricBasisSet(resolveRegionalCrustFabricSeed(sourceView));
     const double planetRadiusMeters = std::max(sourceView.planetRadiusMeters, 1'000.0);
     const bool hasFluidGrid = tileInOut.emplacedFluidThicknessMeters.size() == totalCells;
+    const bool hasImpactBrecciaGrid = tileInOut.hasImpactBreccia && tileInOut.impactBrecciaDamage.size() == totalCells;
     const bool hasCohesionGrid = rockCohesionPascals.size() == totalCells;
     const float referenceCohesionPascals = static_cast<float>(referenceIntactLaboratoryCohesionPascals);
     const float conjugateCosineFloat = static_cast<float>(andersonConjugateCosine);
@@ -72,6 +73,13 @@ void applyStageBBrittleScarpSharpening(const RegionalCrustSourceView& sourceView
                 const float damage = tileInOut.rockDamage[center];
                 const float damageGate = smoothRampZeroOne(damage, 0.04f, 0.26f);
                 if (!(damageGate > 0.0f)) {
+                    continue;
+                }
+                const float craterSuppression =
+                    hasImpactBrecciaGrid
+                        ? (1.0f - smoothRampZeroOne(tileInOut.impactBrecciaDamage[center], 0.04f, 0.35f))
+                        : 1.0f;
+                if (!(craterSuppression > 0.0f)) {
                     continue;
                 }
                 const float dryGate =
@@ -160,7 +168,7 @@ void applyStageBBrittleScarpSharpening(const RegionalCrustSourceView& sourceView
                 }
 
                 const float halfStepMeters =
-                    std::min(16.5f * slopeGate * ceilingGate * damageGate * dryGate * exposureGate *
+                    std::min(16.5f * slopeGate * ceilingGate * damageGate * craterSuppression * dryGate * exposureGate *
                                  (0.45f + 0.55f * competence) * (0.76f + 0.30f * cohesionScale) *
                                  conjugateAlignmentBoost * (1.0f + 0.22f * spurField),
                              0.55f * scarpHalfWidthMeters);

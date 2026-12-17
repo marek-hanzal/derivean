@@ -31,6 +31,9 @@ struct ConservativeHillslopeParameters {
     float gravityMetersPerSecondSquared = 9.81f;
     float rockDensityKilogramsPerCubicMeter = static_cast<float>(referenceIntactRockDensityKilogramsPerCubicMeter);
     float referenceLaboratoryCohesionPascals = static_cast<float>(referenceIntactLaboratoryCohesionPascals);
+    // Optional cap on contiguous steep-scarp walk cells for grid-independent Culmann cliff height (0 = auto ~36 m
+    // span).
+    std::uint32_t maximumCulmannScarpWalkCells = 0U;
     // When true, sets exterior boundary fluxes identically to zero (closed-domain mass conservation verification).
     bool zeroExteriorBoundaryFlux = false;
 };
@@ -43,7 +46,7 @@ struct ConservativeHillslopeParameters {
 // 2. Cohesionless granularThicknessMeters (Carson & Kirkby 1972; Roering, Kirchner & Dietrich 1999): THE ONLY LAYER
 //    transported across interior faces at repose slope S_c = tan(34 deg), strictly flux-limited by donor granular
 //    depth.
-// Synchronous Jacobi stencil radius = 1 cell; bitwise identical across thread counts; total solid volume conserved.
+// Synchronous Jacobi stencil; bitwise identical across thread counts; total solid volume conserved.
 void stepConservativeRoeringDryHillslope(
     const ConservativeHillslopeParameters& parameters, std::span<const float> cellSpacingMetersU,
     std::span<const float> cellSpacingMetersV, std::span<const float> cellAreaSquareMeters,
@@ -52,6 +55,7 @@ void stepConservativeRoeringDryHillslope(
     std::span<const float> principalAnisotropy, std::vector<float>& intactElevationMetersInOut,
     std::vector<float>& granularThicknessMetersInOut, std::vector<float>& elevationMetersInOut,
     std::vector<float>& exhumationDepthMetersInOut, ConservativeHillslopeScratch& scratch,
-    core::WorkQueue* workQueue = nullptr, std::span<const float> cellCohesionPascals = {});
+    core::WorkQueue* workQueue = nullptr, std::span<const float> cellCohesionPascals = {},
+    std::span<const float> impactBrecciaDamage = {});
 
 } // namespace derivean::engine::regionalCrustCascade

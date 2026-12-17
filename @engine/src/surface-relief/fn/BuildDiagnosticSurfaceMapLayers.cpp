@@ -247,7 +247,7 @@ DiagnosticSurfaceLayerData buildCrustalMotionDiagnosticLayer(
 DiagnosticSurfaceLayerData buildCrustalStrainDiagnosticLayer(
     const simulation::crustalSurface::CrustalSurfaceState* crustalSurface, std::uint32_t cellCount) {
     DiagnosticSurfaceLayerData layer{};
-    layer.label = "Crustal strain & damage";
+    layer.label = "Crustal strain rate";
     layer.unit = "log10(1/s)";
     layer.minimumValue = minimumLogStrainRatePerSecond;
     layer.maximumValue = minimumLogStrainRatePerSecond;
@@ -261,23 +261,20 @@ DiagnosticSurfaceLayerData buildCrustalStrainDiagnosticLayer(
 
     const bool hasStrainField =
         crustalSurface != nullptr && crustalSurface->strainRateInvariantPerSecond.size() == cellCount;
-    const bool hasDamageField = crustalSurface != nullptr && crustalSurface->plasticDamage.size() == cellCount;
-    if (!hasStrainField && !hasDamageField) {
+    if (!hasStrainField) {
         return layer;
     }
 
     double maximumObservedLogStrain = minimumLogStrainRatePerSecond;
     double minimumObservedLogStrain = referenceUpperLogStrainRatePerSecond;
     bool anyActiveStrain = false;
-    if (hasStrainField) {
-        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-            const float rawRate = crustalSurface->strainRateInvariantPerSecond[cellIndex];
-            if (std::isfinite(rawRate) && rawRate > static_cast<float>(minimumStrainRatePerSecond)) {
-                const double logRate = std::log10(static_cast<double>(rawRate));
-                maximumObservedLogStrain = std::max(maximumObservedLogStrain, logRate);
-                minimumObservedLogStrain = std::min(minimumObservedLogStrain, logRate);
-                anyActiveStrain = true;
-            }
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const float rawRate = crustalSurface->strainRateInvariantPerSecond[cellIndex];
+        if (std::isfinite(rawRate) && rawRate > static_cast<float>(minimumStrainRatePerSecond)) {
+            const double logRate = std::log10(static_cast<double>(rawRate));
+            maximumObservedLogStrain = std::max(maximumObservedLogStrain, logRate);
+            minimumObservedLogStrain = std::min(minimumObservedLogStrain, logRate);
+            anyActiveStrain = true;
         }
     }
 
@@ -290,24 +287,12 @@ DiagnosticSurfaceLayerData buildCrustalStrainDiagnosticLayer(
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         double logStrain = minimumLogStrainRatePerSecond;
         double strainSignal = 0.0;
-        if (hasStrainField) {
-            const float rawRate = crustalSurface->strainRateInvariantPerSecond[cellIndex];
-            if (std::isfinite(rawRate) && rawRate > static_cast<float>(minimumStrainRatePerSecond)) {
-                logStrain = std::log10(static_cast<double>(rawRate));
-                strainSignal = std::clamp((logStrain - minimumLogStrainRatePerSecond) * inverseLogSpan, 0.0, 1.0);
-            }
+        const float rawRate = crustalSurface->strainRateInvariantPerSecond[cellIndex];
+        if (std::isfinite(rawRate) && rawRate > static_cast<float>(minimumStrainRatePerSecond)) {
+            logStrain = std::log10(static_cast<double>(rawRate));
+            strainSignal = std::clamp((logStrain - minimumLogStrainRatePerSecond) * inverseLogSpan, 0.0, 1.0);
         }
-        double damageSignal = 0.0;
-        if (hasDamageField) {
-            const float rawDamage = crustalSurface->plasticDamage[cellIndex];
-            if (std::isfinite(rawDamage)) {
-                damageSignal = std::clamp(static_cast<double>(rawDamage), 0.0, 1.0);
-            }
-        }
-        const double peakActivity = std::max(strainSignal, damageSignal);
-        const double blendedActivity = 0.55 * strainSignal + 0.45 * damageSignal;
-        const double compositeActivity = std::clamp(0.55 * peakActivity + 0.45 * blendedActivity, 0.0, 1.0);
-        const glm::vec3 color = detail::sampleColorStops(detail::strainAndDamageStops, compositeActivity);
+        const glm::vec3 color = detail::sampleColorStops(detail::strainAndDamageStops, strainSignal);
         layer.colorsAndScalars[cellIndex] = glm::vec4{color, static_cast<float>(logStrain)};
     }
     return layer;

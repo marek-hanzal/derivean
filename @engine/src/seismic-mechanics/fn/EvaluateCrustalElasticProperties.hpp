@@ -47,11 +47,12 @@ struct AuthoritativeMeltAvailabilitySample {
     glm::vec3 meltMatteAlbedoRgb{0.052f, 0.044f, 0.038f};
 };
 
-// Computes exact isotropic elastic moduli and body/surface wave speeds from density and bulk modulus (nu = 0.25).
+// Computes exact isotropic elastic moduli and body/surface wave speeds from density and bulk modulus.
+// Strictly preserves zero shear rigidity (mu = 0, v_S = 0, v_R = 0) and true liquid bulk modulus for liquids.
 [[nodiscard]] LocalCrustalElasticProperties computeElasticWaveSpeedsFromEquationOfState(
     double densityKilogramsPerCubicMeter, double bulkModulusPascals, double internalFrictionCoefficient,
     double cohesionPascals, double plasticDamage, double strainRateInvariantPerSecond,
-    const glm::vec3& surfaceMatteAlbedoRgb) noexcept;
+    const glm::vec3& surfaceMatteAlbedoRgb, bool isLiquidPhase = false) noexcept;
 
 // Queries authoritative L_surface crustal species, strain rate, damage, and equation-of-state moduli for a world-fixed
 // surface Voronoi cell index.

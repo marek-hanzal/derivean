@@ -1,6 +1,7 @@
 #include "regional-crust-cascade/RegionalCrustCascadeTests.hpp"
 #include "regional-crust-cascade/Phase4g4eRegionalCascadeTests.hpp"
 #include "regional-crust-cascade/Phase4g6b2TectonicBeltsAndOverhangsTests.hpp"
+#include "regional-crust-cascade/Phase4g6dEngineReliefAndSeismicsTests.hpp"
 
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
 #include "jolt/service/JoltLibrary.hpp"
@@ -1809,10 +1810,15 @@ bool checkRegionalCrustCascade() {
     const bool phase4g4eStageCAndHotStep2 = checkPhase4g4eStageCOutcropAndHotEarlyPlanetBenchmark(*evolved15Myr);
     const bool phase4g4fLavaLakesAndShorelines = checkPhase4g4fHydrostaticMeltPoolAndCrispShoreline(*evolved15Myr);
     const bool phase4g6b2BeltsAndOverhangs = checkPhase4g6b2WideBeltsStrikeCurvatureAnd3DOverhangs();
+    const bool phase4g6dCraterIsolation = checkPhase4g6dCraterBrecciaIsolation();
+    const bool phase4g6dBiharmonic = checkPhase4g6dBiharmonicFlexureAndIsotropy();
+    const bool phase4g6dFluidJointCulmann = checkPhase4g6dZeroFabricatedLavaJointVolumeAndCulmann();
+    const bool phase4g6dWaterDatumSeam = checkPhase4g6dWaterGuardsDatumAndSeamParity(*evolved15Myr);
     return flatZero && massConserved && steepGeology && antiCorrugation && fluidEdifice && backgroundWarm &&
            auditFixes && phase4g4dChecks && faultRegimeInvariant && seamsAndUnity && conduitAndPoi &&
            phase4g4eCliffAndMonotone && phase4g4eThermoLeveesAndFlow && phase4g4eStageCAndHotStep2 &&
-           phase4g4fLavaLakesAndShorelines && phase4g6b2BeltsAndOverhangs;
+           phase4g4fLavaLakesAndShorelines && phase4g6b2BeltsAndOverhangs && phase4g6dCraterIsolation &&
+           phase4g6dBiharmonic && phase4g6dFluidJointCulmann && phase4g6dWaterDatumSeam;
 }
 
 } // namespace derivean::engine::test

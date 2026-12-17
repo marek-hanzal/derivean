@@ -106,8 +106,10 @@ using TileColumns = std::array<std::array<SurfaceVoxelColumn, width + 2>, width 
     const bool tileTouchesLocalFlow = relief->localFlow && hasValidLocalSurfaceFlowSnapshot(*relief->localFlow) &&
                                       chartBoundsOverlapLocalSurfaceFlow(*relief->localFlow, explorer, radiusMeters,
                                                                          tileMinimumMeters, tileMaximumMeters);
-    const bool tileTouchesDynamicOverlay =
-        tileTouchesLocalFlow || tileTouchesLiveBolideCraters || tileTouchesLiveSeismicEdits;
+    // Keep Jolt collision 1:1 with rendered basalt magma-ocean crust relief even outside the 256 m local flow patch.
+    const bool tileHasAuthoritativeMagmaCrust = planetary.hasAuthoritativeMoltenSurface;
+    const bool tileTouchesDynamicOverlay = tileTouchesLocalFlow || tileHasAuthoritativeMagmaCrust ||
+                                           tileTouchesLiveBolideCraters || tileTouchesLiveSeismicEdits;
     if (!tileTouchesDynamicOverlay) {
         if (const auto uniform = findUniformPlanetaryColumn(explorer, planetary, radiusMeters, minimumCell)) {
             return uniform;

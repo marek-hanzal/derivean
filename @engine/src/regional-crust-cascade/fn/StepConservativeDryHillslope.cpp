@@ -1,4 +1,4 @@
-// Cohesive single-owner two-layer finite-volume dry hillslope solver (~304 lines): combines Culmann (1866) / Hoek &
+// Cohesive single-owner two-layer finite-volume dry hillslope solver (348 lines): combines Culmann (1866) / Hoek &
 // Brown (1997) / Schmidt & Montgomery (1995) cohesive cliff failure (intact -> granular) with strictly antisymmetric
 // Roering (1999) cohesionless granular transport while never diffusing intact cohesive bedrock.
 #include "regional-crust-cascade/fn/StepConservativeDryHillslope.hpp"
@@ -86,7 +86,7 @@ void stepConservativeRoeringDryHillslope(
     std::span<const float> principalAnisotropy, std::vector<float>& intactElevationMetersInOut,
     std::vector<float>& granularThicknessMetersInOut, std::vector<float>& elevationMetersInOut,
     std::vector<float>& exhumationDepthMetersInOut, ConservativeHillslopeScratch& scratch, core::WorkQueue* workQueue,
-    std::span<const float> cellCohesionPascals) {
+    std::span<const float> cellCohesionPascals, std::span<const float> impactBrecciaDamage) {
     const std::uint32_t side = parameters.sideCells;
     const std::size_t totalCells = static_cast<std::size_t>(side) * side;
     if (side < 3U || intactElevationMetersInOut.size() != totalCells ||
@@ -105,6 +105,7 @@ void stepConservativeRoeringDryHillslope(
 
     const bool hasJointAxes = parameters.jointAnisotropyStrength > 0.0f && principalAxisU.size() == totalCells &&
                               principalAxisV.size() == totalCells && principalAnisotropy.size() == totalCells;
+    const bool hasImpactBreccia = impactBrecciaDamage.size() == totalCells;
     const float baseDiffusivity = parameters.baseDiffusivityStepSquareMeters;
     const float granularReference = std::max(parameters.granularReferenceThicknessMeters, 0.1f);
     const float jointStrength = parameters.jointAnisotropyStrength;
@@ -115,6 +116,7 @@ void stepConservativeRoeringDryHillslope(
                                               static_cast<float>(intactBedrockRockMassCohesionScale);
     const bool closedDomain = parameters.zeroExteriorBoundaryFlux;
     constexpr float steepPrecheckSlopeThreshold = 0.999f * intactFrictionSlopeFloat;
+    const float* const impactBrecciaData = hasImpactBreccia ? impactBrecciaDamage.data() : nullptr;
 
     const float* const spacingUData = cellSpacingMetersU.data();
     const float* const spacingVData = cellSpacingMetersV.data();
@@ -165,7 +167,11 @@ void stepConservativeRoeringDryHillslope(
                     const bool southSteep = southDrop > steepPrecheckSlopeThreshold * southSpacing;
                     if (westSteep || eastSteep || northSteep || southSteep) {
                         const float centerCompetence = std::clamp(localRockCompetence[center], 0.10f, 1.0f);
-                        const float centerDamage = std::clamp(rockDamage[center], 0.0f, 1.0f);
+                        const float tectonicDamage = std::clamp(rockDamage[center], 0.0f, 1.0f);
+                        const float brecciaDamage =
+                            hasImpactBreccia ? std::clamp(impactBrecciaData[center], 0.0f, 1.0f) : 0.0f;
+                        const float centerDamage =
+                            std::clamp(tectonicDamage + (1.0f - tectonicDamage) * brecciaDamage, 0.0f, 1.0f);
                         const float cellRockMassCohesion =
                             hasPerCellCohesion ? (std::max(cellCohesionPascals[center], 1.0e5f) *
                                                   static_cast<float>(intactBedrockRockMassCohesionScale))
@@ -174,29 +180,66 @@ void stepConservativeRoeringDryHillslope(
                         const float effectiveCohesion =
                             cellRockMassCohesion * competenceStrength * (1.0f - 0.85f * centerDamage);
                         float maximumUnstableExcess = 0.0f;
-                        const auto evaluateFaceExcess = [&](float dropMeters, float spacingMeters, float directionU,
-                                                            float directionV) noexcept {
+                        // Trace contiguous steep scarp face downslope to measure physical cliff height H rather than
+                        // grid-dependent 1-cell dz (Culmann 1866; Schmidt & Montgomery 1995).
+                        const auto evaluateCardinalScarpExcess = [&](int stepColumn, int stepRow, float directionU,
+                                                                     float directionV) noexcept {
                             float faceCohesion = effectiveCohesion;
                             if (hasJointAxes) {
                                 faceCohesion *= evaluateJointCohesionScale(
                                     directionU, directionV, principalAxisU[center], principalAxisV[center],
                                     principalAnisotropy[center], jointStrength);
                             }
-                            maximumUnstableExcess = std::max(
-                                maximumUnstableExcess, evaluateCulmannUnstableExcessMeters(dropMeters, spacingMeters,
-                                                                                           faceCohesion, unitWeight));
+                            const float localAxisSpacing =
+                                stepColumn != 0 ? std::max(centerSpacingU, 0.5f) : std::max(centerSpacingV, 0.5f);
+                            const std::uint32_t maxWalkSteps =
+                                parameters.maximumCulmannScarpWalkCells > 0U
+                                    ? parameters.maximumCulmannScarpWalkCells
+                                    : std::clamp(static_cast<std::uint32_t>(std::lround(36.0f / localAxisSpacing)), 1U,
+                                                 16U);
+                            const float* const axisSpacingData = stepColumn != 0 ? spacingUData : spacingVData;
+                            std::size_t currentIndex = center;
+                            int currentColumn = static_cast<int>(column);
+                            int currentRow = static_cast<int>(row);
+                            float cumulativeRunMeters = 0.0f;
+                            for (std::uint32_t walkStep = 0U; walkStep < maxWalkSteps; ++walkStep) {
+                                const int nextColumn = currentColumn + stepColumn;
+                                const int nextRow = currentRow + stepRow;
+                                if (nextColumn < 0 || nextColumn >= static_cast<int>(side) || nextRow < 0 ||
+                                    nextRow >= static_cast<int>(side)) {
+                                    break;
+                                }
+                                const std::size_t nextIndex =
+                                    static_cast<std::size_t>(nextRow) * side + static_cast<std::size_t>(nextColumn);
+                                const float stepSpacing =
+                                    0.5f * (axisSpacingData[currentIndex] + axisSpacingData[nextIndex]);
+                                const float stepDrop = (walkStep == 0U ? centerIntact : elevationData[currentIndex]) -
+                                                       elevationData[nextIndex];
+                                if (!(stepDrop > steepPrecheckSlopeThreshold * stepSpacing)) {
+                                    break;
+                                }
+                                cumulativeRunMeters += stepSpacing;
+                                const float totalScarpDropMeters = centerIntact - elevationData[nextIndex];
+                                maximumUnstableExcess =
+                                    std::max(maximumUnstableExcess,
+                                             evaluateCulmannUnstableExcessMeters(
+                                                 totalScarpDropMeters, cumulativeRunMeters, faceCohesion, unitWeight));
+                                currentIndex = nextIndex;
+                                currentColumn = nextColumn;
+                                currentRow = nextRow;
+                            }
                         };
                         if (westSteep) {
-                            evaluateFaceExcess(westDrop, westSpacing, -1.0f, 0.0f);
+                            evaluateCardinalScarpExcess(-1, 0, -1.0f, 0.0f);
                         }
                         if (eastSteep) {
-                            evaluateFaceExcess(eastDrop, eastSpacing, 1.0f, 0.0f);
+                            evaluateCardinalScarpExcess(1, 0, 1.0f, 0.0f);
                         }
                         if (northSteep) {
-                            evaluateFaceExcess(northDrop, northSpacing, 0.0f, -1.0f);
+                            evaluateCardinalScarpExcess(0, -1, 0.0f, -1.0f);
                         }
                         if (southSteep) {
-                            evaluateFaceExcess(southDrop, southSpacing, 0.0f, 1.0f);
+                            evaluateCardinalScarpExcess(0, 1, 0.0f, 1.0f);
                         }
                         if (maximumUnstableExcess > 0.0f) {
                             spalledMeters = maximumSpallFractionPerStep * maximumUnstableExcess;

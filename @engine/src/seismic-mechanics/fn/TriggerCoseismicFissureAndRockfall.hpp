@@ -17,9 +17,15 @@
 
 namespace derivean::engine::seismicMechanics {
 
-// Computes Newmark (1965) critical yield acceleration ratio a_c / g = (tan(phi) - tan(beta)) * cos(beta).
+// Computes Newmark (1965) / Jibson (2011) critical yield acceleration ratio a_c / g including cohesive rock-slope
+// resistance: (tan(phi) - tan(beta)) * cos(beta) + c_eff / (rho * g * slabThickness * cos(beta)).
+// Reduces identically to cohesionless Newmark when effectiveCohesionPascals <= 0.
 [[nodiscard]] double computeNewmarkCriticalAccelerationRatio(double slopeAngleRadians,
-                                                             double internalFrictionCoefficient) noexcept;
+                                                             double internalFrictionCoefficient,
+                                                             double effectiveCohesionPascals = 0.0,
+                                                             double rockDensityKilogramsPerCubicMeter = 2'900.0,
+                                                             double surfaceGravityMetersPerSecondSquared = 9.81,
+                                                             double slabThicknessMeters = 2.5) noexcept;
 
 // Computes planform floor area [m^2] of a brittle ground fissure (main cleft + branch) for conserved melt budgeting.
 [[nodiscard]] double computeBrittleFissureFloorAreaSquareMeters(double momentMagnitude) noexcept;

@@ -42,8 +42,12 @@ inline constexpr double seismogenicBrittleCrustThicknessMeters = 12'000.0;
 inline constexpr double minimumSeismicStrainRatePerSecond = 1.0e-18;
 inline constexpr double minimumScheduledTectonicMomentMagnitude = 3.2;
 inline constexpr double maximumScheduledTectonicMomentMagnitude = 7.6;
-inline constexpr double minimumMagnitudeUniformTailProbability = 1.0e-4;
+// Exact truncated Gutenberg-Richter lower uniform bound u_min = 10^(-b * (M_max - M_min)) = 10^(-4.4) so Mw = 7.6
+// is genuinely reachable across [3.2, 7.6] with zero artificial point-mass truncation at Mw = 7.2.
+inline constexpr double minimumMagnitudeUniformTailProbability = 3.981071705534973e-5;
 inline constexpr double gutenbergRichterDefaultSlopeValue = 1.0;
+// Hoek-Brown / Jibson (2011) weathered outcrop cliff-lip cohesion scale relative to laboratory intact rock cohesion.
+inline constexpr double newmarkOutcropCliffCohesionScale = 0.0025;
 
 // Maximum fault-zone magma conduit throat catchment area [m^2] transferable through a single local seismic fissure.
 inline constexpr double maximumFissureMeltCatchmentAreaSquareMeters = 256.0;

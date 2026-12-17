@@ -2,6 +2,7 @@
 
 #include "regional-crust-cascade/fn/ReadSurfaceCapMeltingWindow.hpp"
 #include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
+#include "thermodynamics/fn/ComponentLaws.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -19,7 +20,8 @@ struct ResolvedMoltenCell {
 };
 
 [[nodiscard]] bool isActivelyMolten(double skinTemperatureKelvin, const ResolvedMoltenCell& cell) noexcept {
-    return cell.solidusTemperatureKelvin > 0.0 && cell.liquidusTemperatureKelvin > cell.solidusTemperatureKelvin &&
+    return cell.solidusTemperatureKelvin >= minimumSilicateMagmaSolidusKelvin &&
+           cell.liquidusTemperatureKelvin > cell.solidusTemperatureKelvin &&
            skinTemperatureKelvin > cell.solidusTemperatureKelvin &&
            cell.mobileDepthMeters > magmaCrustMinimumDepthMeters &&
            cell.liquidMassFraction > std::max(0.0, cell.meltPercolationThreshold - 0.02);
@@ -162,7 +164,20 @@ AuthoritativeMoltenSurfaceFields extractAuthoritativeMoltenSurfaceFields(
                         resolved.liquidMassFraction = std::max(resolved.liquidMassFraction, capLiquidFraction);
                         resolved.solidusTemperatureKelvin = capWindow.solidusKelvin;
                         resolved.liquidusTemperatureKelvin = capWindow.liquidusKelvin;
-                        resolved.meltPercolationThreshold = 0.45;
+                        const auto& capKeys =
+                            crustalSurface->layerPrimarySpeciesKeys[simulation::crustalSurface::surfaceCapLayerIndex];
+                        const std::uint8_t primaryKey = cellIndex < capKeys.size() ? capKeys[cellIndex] : 0U;
+                        double capPercolation = 0.40;
+                        if (primaryKey != 0U) {
+                            const auto laws = simulation::thermodynamics::defaultComponentLaws();
+                            if (const auto* equation =
+                                    simulation::thermodynamics::findMaterialEquationOfState(laws, primaryKey);
+                                equation != nullptr && equation->meltPercolationThreshold > 0.05 &&
+                                equation->meltPercolationThreshold < 0.95) {
+                                capPercolation = equation->meltPercolationThreshold;
+                            }
+                        }
+                        resolved.meltPercolationThreshold = capPercolation;
                     }
                 }
             }

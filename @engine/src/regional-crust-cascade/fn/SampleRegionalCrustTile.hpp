@@ -136,6 +136,9 @@ namespace derivean::engine::regionalCrustCascade {
                weight11 * grid[index11];
     };
     sample.rockDamage = std::clamp(bilinearRead(tile.rockDamage), 0.0f, 1.0f);
+    if (tile.hasImpactBreccia && tile.impactBrecciaDamage.size() == regionalTileTotalCellCount) {
+        sample.impactBrecciaDamage = std::clamp(bilinearRead(tile.impactBrecciaDamage), 0.0f, 1.0f);
+    }
     sample.granularThicknessMeters = std::max(0.0f, bilinearRead(tile.granularThicknessMeters));
     sample.exhumationDepthMeters = std::max(0.0f, bilinearRead(tile.exhumationDepthMeters));
     sample.caprockCompetence = std::clamp(bilinearRead(tile.caprockCompetence), 0.10f, 1.0f);
@@ -238,6 +241,7 @@ namespace derivean::engine::regionalCrustCascade {
     return RegionalCrustTileSample{
         .elevationMeters = weightA * first.elevationMeters + weightB * second.elevationMeters,
         .rockDamage = floatA * first.rockDamage + floatB * second.rockDamage,
+        .impactBrecciaDamage = floatA * first.impactBrecciaDamage + floatB * second.impactBrecciaDamage,
         .granularThicknessMeters = floatA * first.granularThicknessMeters + floatB * second.granularThicknessMeters,
         .exhumationDepthMeters = floatA * first.exhumationDepthMeters + floatB * second.exhumationDepthMeters,
         .caprockCompetence = floatA * first.caprockCompetence + floatB * second.caprockCompetence,
