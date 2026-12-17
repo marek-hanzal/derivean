@@ -1,4 +1,4 @@
-// Cohesive seismic & bolide flow coupling conservation tests (596 lines): verifies single- and multi-tile world-space
+// Cohesive seismic & bolide flow coupling conservation tests (614 lines): verifies single- and multi-tile world-space
 // splash & tsunami mass/volume/enthalpy conservation, donor-backed conservative fissure melt exhaustion & atomic
 // rollback, no localFlow self-copy donor fabrication, and exact ejecta mechanical KE + enthalpy conservation across
 // quiescent, velocity-clamped, and pre-existing non-zero flow regimes.
@@ -231,12 +231,30 @@ struct EjectaEnergyVerificationResult {
     PersistentSeismicFissureEdit singleOwnerFissure = buildBrittleSeismicFissureEdit(
         8804U, {200, 0.0}, {0.0, 1.0, 0.0}, {1.0, 0.0, 0.0}, flowTestRadiusMeters, 6.2, LocalCrustalElasticProperties{},
         shallowMeltAvailability, &singleOwnerTransaction);
-    const bool firstAccepted =
-        injectEmergentFissureMeltAcrossSurfaceFlowPatches(acceptingSpan, singleOwnerFissure, singleOwnerTransaction);
+    const bool firstAccepted = injectEmergentFissureMeltAcrossSurfaceFlowPatches(
+        acceptingSpan, singleOwnerFissure, singleOwnerTransaction, nullptr, nullptr, &rollbackLedger);
+    const SubsurfaceMeltDonorReservoir postFirstTransferReservoir = rollbackLedger.at(88U);
     singleOwnerFissure.meltTransferredToSurfaceFlow = true;
     singleOwnerFissure.emergentMeltFillDepthMeters = 0.0;
+    double duplicateTransferredMassKilograms = 1.0;
+    double duplicateTransferredEnthalpyJoules = 1.0;
+    const bool secondInjectionRejected = !injectEmergentFissureMeltAcrossSurfaceFlowPatches(
+        acceptingSpan, singleOwnerFissure, singleOwnerTransaction, &duplicateTransferredMassKilograms,
+        &duplicateTransferredEnthalpyJoules, &rollbackLedger);
+    const SubsurfaceMeltDonorReservoir& postDuplicateAttemptReservoir = rollbackLedger.at(88U);
     const bool secondInjectionBlocked =
-        !injectEmergentFissureMeltAcrossSurfaceFlowPatches(acceptingSpan, singleOwnerFissure, singleOwnerTransaction) &&
+        secondInjectionRejected && duplicateTransferredMassKilograms == 0.0 &&
+        duplicateTransferredEnthalpyJoules == 0.0 &&
+        postFirstTransferReservoir.remainingVolumeCubicMeters <
+            shallowMeltAvailability.initialTransferableMeltVolumeCubicMeters &&
+        postFirstTransferReservoir.remainingMassKilograms <
+            shallowMeltAvailability.initialTransferableMeltMassKilograms &&
+        postFirstTransferReservoir.remainingEnthalpyJoules <
+            shallowMeltAvailability.initialTransferableMeltEnthalpyJoules &&
+        postDuplicateAttemptReservoir.remainingVolumeCubicMeters ==
+            postFirstTransferReservoir.remainingVolumeCubicMeters &&
+        postDuplicateAttemptReservoir.remainingMassKilograms == postFirstTransferReservoir.remainingMassKilograms &&
+        postDuplicateAttemptReservoir.remainingEnthalpyJoules == postFirstTransferReservoir.remainingEnthalpyJoules &&
         evaluateFissureEmergentMeltTemperatureKelvin(singleOwnerFissure, {200, 0.0}) == 0.0;
 
     // SurfaceRelief with ONLY hot localFlow on cold dry planetary crust MUST NOT fabricate a subsurface melt donor.

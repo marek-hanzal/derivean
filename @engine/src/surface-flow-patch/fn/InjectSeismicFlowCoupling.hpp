@@ -1,4 +1,4 @@
-// Cohesive multi-patch seismic tsunami & donor-backed fissure melt injector (334 lines): jointly conserves tsunami
+// Cohesive multi-patch seismic tsunami & donor-backed fissure melt injector (336 lines): jointly conserves tsunami
 // volume, mass, and enthalpy across resident tiles and injects exact donor-withdrawn fissure melt with rollback.
 #pragma once
 
@@ -224,15 +224,17 @@ namespace derivean::engine::surfaceFlowPatch {
     if (transferredEnthalpyJoulesOut != nullptr) {
         *transferredEnthalpyJoulesOut = 0.0;
     }
+    if (fissure.meltTransferredToSurfaceFlow || !transaction.authorized ||
+        !(transaction.withdrawnVolumeCubicMeters > 0.0) || !(transaction.withdrawnMassKilograms > 0.0)) {
+        return false;
+    }
     const auto rejectAndRollback = [&]() -> bool {
         if (donorLedgerForRollback != nullptr) {
             seismicMechanics::rollbackSubsurfaceMeltToDonorLedger(*donorLedgerForRollback, transaction);
         }
         return false;
     };
-    if (!fissure.hasEmergentMelt || fissure.meltTransferredToSurfaceFlow || !transaction.authorized ||
-        !(transaction.withdrawnVolumeCubicMeters > 0.0) || !(transaction.withdrawnMassKilograms > 0.0) ||
-        !(transaction.meltTemperatureKelvin >= transaction.solidusTemperatureKelvin)) {
+    if (!fissure.hasEmergentMelt || !(transaction.meltTemperatureKelvin >= transaction.solidusTemperatureKelvin)) {
         return rejectAndRollback();
     }
     const std::vector<LocalSurfaceFlowPatch*> activePatches = collectUniqueActiveSurfaceFlowPatches(patches);
