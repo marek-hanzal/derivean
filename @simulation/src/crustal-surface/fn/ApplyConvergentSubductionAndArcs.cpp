@@ -1,4 +1,4 @@
-// Cohesive continuous asymmetric subduction & offset arc magmatism kernel (873 lines): evaluates EOS slab-depth
+// Cohesive continuous asymmetric subduction & offset arc magmatism kernel (934 lines): evaluates EOS slab-depth
 // buoyancy (Cloos 1993), smooth one-sided polarity across closing Voronoi edges, mass-conserving deep-mantle return
 // plus ~180 km overriding-plate Gaussian ~120 km arc-belt magmatism (Stern 2002; Clift & Vannucchi 2004), and zero-mean
 // flexural trench deflection with exact 1T == NT bitwise determinism.
@@ -26,17 +26,23 @@ constexpr std::size_t subductionChunkSize = 2048U;
 // lithosphere from positively buoyant continental crust, plus asymmetric polarity transition width [kg/m^2].
 constexpr double subductabilityBuoyancyScaleKilogramsPerSquareMeter = 2.0e6;
 constexpr double polarityBuoyancyScaleKilogramsPerSquareMeter = 0.8e6;
-// Stern (2002): subduction trench localization requires net horizontal convergence (div(v) < 0) and active
-// lithospheric megathrust yielding rather than weak interior compression; baseline oceanic crust (~6 km) persists
-// behind the trench while excess converging oceanic crust subducts conservatively into mantle + offset arcs.
-constexpr double minimumRuptureConvergenceScalePerSecond = 8.0e-16;
-constexpr double baselineOceanicCrustFloorMeters = 4500.0;
-// Stern (2002) / Clift & Vannucchi (2004): ~15-20% of subducted oceanic crustal mass flux returns via slab dehydration
-// and mantle-wedge partial melting as a ~100-150 km wide volcanic island-arc or continental-arc belt ~180 km behind the
-// trench; the remainder descends conservatively into the deep mantle.
-constexpr double arcMagmatismMassFraction = 0.18;
+// Stern (2002): subduction trench localization requires net horizontal convergence (div(v) < 0) exceeding a physical
+// closing speed (~1.5 mm/yr = 4.75e-11 m/s across the trench cell width, resolution-invariant across L=5 and L=7).
+constexpr double minimumRuptureClosingSpeedMetersPerSecond = 4.75e-11;
+constexpr double baselineOceanicCrustFloorMeters = 1200.0;
+// Stern (2002) / Clift & Vannucchi (2004) / Moyen & Martin (2012) / Profeta et al. (2015): active oceanic subduction
+// channels hydrous slab dehydration + mantle-wedge flux melts into focused (~47 km FWHM) island-arc belts ~180 km
+// behind trenches; once the overriding plate matures into thick 28-52 km continental lithosphere, mantle-wedge
+// pinching and forearc subduction erosion smoothly taper net arc retention down to ~12% (conserving exact subducted
+// == recycled + arc mass and stabilizing continental coverage around Earth's ~30-40% without runaway granite bloat).
+constexpr double nascentArcMagmatismMassFraction = 0.78;
+constexpr double matureContinentalArcMagmatismMassFraction = 0.14;
+constexpr double mantleWedgePinchOnsetBuoyantThicknessMeters = 36000.0;
+constexpr double mantleWedgePinchMatureBuoyantThicknessMeters = 62000.0;
+constexpr double hydrousArcDifferentiationEnhancement = 3.2;
+constexpr double subductionRateEfficiencyMultiplier = 26.0;
 constexpr double arcTrenchGapMeters = 180000.0;
-constexpr double arcBeltGaussianHalfWidthMeters = 45000.0; // FWHM ~106 km (Stern 2002) prevents concave-trench spikes
+constexpr double arcBeltGaussianHalfWidthMeters = 20000.0; // FWHM ~47 km (Stern 2002) builds sharp tall volcanic arcs
 constexpr std::size_t maximumArcFootprintCells = 24U;
 // Turcotte & Schubert (2014, §3.16) / Stern (2002): flexural slab-bending trench deflection amplitude [m] and
 // characteristic active subduction convergence & negative-buoyancy scales.
@@ -74,15 +80,33 @@ void dispatchSubductionChunks(std::size_t count, core::WorkQueue* workQueue, Cal
     }
 }
 
-// Builds a normalized C0 Gaussian arc-belt footprint (~120 km FWHM) around the barycentric ~180 km inland target
-// triangle so concave trenches cannot focus multiple trench cells onto one single L=7 cell, while collapsing
-// smoothly to the 3-vertex barycentric triangle on coarser meshes (exact sum of weights == 1.0).
+// Builds a normalized C0 Gaussian arc-belt footprint (~47 km FWHM) around the barycentric ~180 km inland target
+// triangle so concave trenches cannot focus multiple trench cells onto one single L=7 cell, while smoothly
+// sharpening triangle barycentric weights on coarser meshes (dx >> arc width) so narrow volcanic arcs are not smeared
+// across 400+ km (exact sum of weights == 1.0).
 std::size_t buildArcBeltFootprint(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, double planetRadiusMeters,
-                                  const std::array<std::uint32_t, 3>& targetVertices,
+                                  double meanCellSpacingMeters, const std::array<std::uint32_t, 3>& targetVertices,
                                   const std::array<double, 3>& targetWeights,
                                   std::array<std::uint32_t, maximumArcFootprintCells>& footprintCellsOut,
                                   std::array<double, maximumArcFootprintCells>& footprintWeightsOut) noexcept {
     constexpr double inverseTwoSigmaSquared = 0.5 / (arcBeltGaussianHalfWidthMeters * arcBeltGaussianHalfWidthMeters);
+    const double coarseSharpeningExponent = std::clamp(meanCellSpacingMeters / 75000.0, 1.0, 4.5);
+    std::array<double, 3> effectiveTargetWeights = targetWeights;
+    if (coarseSharpeningExponent > 1.0) {
+        double sharpenedSum = 0.0;
+        for (std::size_t corner = 0U; corner < 3U; ++corner) {
+            const double clampedWeight = std::max(targetWeights[corner], 0.0);
+            effectiveTargetWeights[corner] =
+                clampedWeight > 0.0 ? std::pow(clampedWeight, coarseSharpeningExponent) : 0.0;
+            sharpenedSum += effectiveTargetWeights[corner];
+        }
+        if (sharpenedSum > 0.0) {
+            const double inverseSum = 1.0 / sharpenedSum;
+            for (std::size_t corner = 0U; corner < 3U; ++corner) {
+                effectiveTargetWeights[corner] *= inverseSum;
+            }
+        }
+    }
     std::size_t footprintCount = 0U;
     const auto accumulateFootprintWeight = [&](std::uint32_t cellIndex, double weight) noexcept {
         if (!(weight > 0.0)) {
@@ -102,7 +126,7 @@ std::size_t buildArcBeltFootprint(const world::voronoiSphere::VoronoiSphereGrid&
     };
 
     for (std::size_t corner = 0U; corner < 3U; ++corner) {
-        const double cornerWeight = targetWeights[corner];
+        const double cornerWeight = effectiveTargetWeights[corner];
         if (!(cornerWeight > 0.0)) {
             continue;
         }
@@ -165,7 +189,8 @@ void emitConservedArcProducts(const SpeciesPropertyLookup& lookup, std::uint8_t 
         parentEquation->partialMeltProductComponent < maximumIndexedSpeciesKey &&
         lookup.equations[parentEquation->partialMeltProductComponent] != nullptr) {
         const auto firstProductKey = static_cast<std::uint8_t>(parentEquation->partialMeltProductComponent);
-        const double firstFraction = std::clamp(parentEquation->partialMeltDifferentiationFraction, 0.0, 1.0);
+        const double firstFraction = std::clamp(
+            parentEquation->partialMeltDifferentiationFraction * hydrousArcDifferentiationEnhancement, 0.0, 0.85);
         if (isSpeciesBuoyantEndmember(lookup, firstProductKey, ambientMantleDensity)) {
             upperProductKey = firstProductKey;
             upperProductMass = firstFraction * arcMassKilograms;
@@ -182,7 +207,9 @@ void emitConservedArcProducts(const SpeciesPropertyLookup& lookup, std::uint8_t 
                     static_cast<std::uint8_t>(firstProductEquation->partialMeltProductComponent);
                 if (isSpeciesBuoyantEndmember(lookup, secondProductKey, ambientMantleDensity)) {
                     const double secondFraction =
-                        firstFraction * std::clamp(firstProductEquation->partialMeltDifferentiationFraction, 0.0, 1.0);
+                        std::clamp(firstFraction * firstProductEquation->partialMeltDifferentiationFraction *
+                                       hydrousArcDifferentiationEnhancement,
+                                   0.0, 0.85);
                     upperProductKey = secondProductKey;
                     upperProductMass = secondFraction * arcMassKilograms;
                     lowerProductMass = (1.0 - secondFraction) * arcMassKilograms;
@@ -239,6 +266,12 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
     const double radiusSquared = planetRadiusMeters * planetRadiusMeters;
     const double meanCellSpacingMeters =
         planetRadiusMeters * std::sqrt((4.0 * 3.14159265358979323846) / static_cast<double>(cellCount));
+    const double minimumRuptureConvergenceScalePerSecond =
+        minimumRuptureClosingSpeedMetersPerSecond / std::max(meanCellSpacingMeters, 1.0);
+    // Resolution-invariant physical trench convergence width (~56 km; Stern 2002): coarse meshes dilute div(v) ~ v/dx
+    // proportionally to dx, so scaling the trench throughput rate by clamp(dx / 56 km, 1, 4) keeps physical slab flux
+    // consistent across L=5 and L=7 while leaving L=7 identically at 1.0x.
+    const double coarseTrenchResolutionScale = std::clamp(meanCellSpacingMeters / 56000.0, 1.0, 4.0);
     // Place arc magmatism at the physical ~180 km trench-arc gap (Stern 2002), clearing at least one cell spacing on
     // coarser meshes so arc melts land cleanly on the overriding plate rather than back on the trench cell itself.
     const double effectiveArcGapMeters = std::max(arcTrenchGapMeters, 1.05 * meanCellSpacingMeters);
@@ -486,7 +519,9 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
                                  0.0, 1.0)
                     : 0.0;
             const double rawSubductionFraction =
-                -std::expm1(-std::min(1.15 * subductionConvergenceRate * durationSeconds, 60.0));
+                -std::expm1(-std::min(subductionRateEfficiencyMultiplier * coarseTrenchResolutionScale *
+                                          subductionConvergenceRate * durationSeconds,
+                                      60.0));
             const double subductionFraction = rawSubductionFraction * excessThicknessFraction;
             if (!(subductionFraction > 1.0e-12)) {
                 continue;
@@ -494,6 +529,7 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
 
             const double mantleDensity = std::max(inputs.upperMantleDensityKilogramsPerCubicMeter[currentCell], 1.0);
             std::array<double, maximumIndexedSpeciesKey> removedMassBySpecies{};
+            std::array<double, maximumIndexedSpeciesKey> removedVolumeBySpecies{};
             std::uint32_t removedSpeciesMask = 0U;
 
             const auto subductLayerDenseSpecies = [&](std::uint32_t layerIndex, std::uint32_t knownSlot,
@@ -523,14 +559,14 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
                         const double removedMass = removedVolume * referenceDensity;
                         world::accumulate(localSubductedVolume, removedVolume);
                         world::accumulate(localSubductedMass, removedMass);
-                        world::accumulate(localRecycledVolume, (1.0 - arcMagmatismMassFraction) * removedVolume);
-                        world::accumulate(localRecycledMass, (1.0 - arcMagmatismMassFraction) * removedMass);
                         const std::uint32_t bit = std::uint32_t{1U} << key;
                         if ((removedSpeciesMask & bit) == 0U) {
                             removedSpeciesMask |= bit;
                             removedMassBySpecies[key] = removedMass;
+                            removedVolumeBySpecies[key] = removedVolume;
                         } else {
                             removedMassBySpecies[key] += removedMass;
+                            removedVolumeBySpecies[key] += removedVolume;
                         }
                         layerModified = true;
                         if (keptThickness > 0.0) {
@@ -575,14 +611,39 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
                 world::voronoiSphere::locateDelaunayBarycentricWithHint(surfaceGrid, arcPointDirection, hintTriangle);
             std::array<std::uint32_t, maximumArcFootprintCells> arcFootprintCells{};
             std::array<double, maximumArcFootprintCells> arcFootprintWeights{};
-            const std::size_t arcFootprintCount =
-                buildArcBeltFootprint(surfaceGrid, planetRadiusMeters, arcLocation.vertexCellIndices,
-                                      arcLocation.barycentricWeights, arcFootprintCells, arcFootprintWeights);
+            const std::size_t arcFootprintCount = buildArcBeltFootprint(
+                surfaceGrid, planetRadiusMeters, meanCellSpacingMeters, arcLocation.vertexCellIndices,
+                arcLocation.barycentricWeights, arcFootprintCells, arcFootprintWeights);
+            // Mantle-wedge pinching & forearc subduction erosion feedback (Stern 2002; Clift & Vannucchi 2004):
+            // thin oceanic overriding plates host a wide asthenospheric mantle wedge for vigorous island-arc growth,
+            // while mature thickened continental margins taper net arc retention and recycle more slab mass to mantle.
+            double overridingBuoyantCrustThicknessMeters = 0.0;
+            for (std::size_t slot = 0U; slot < arcFootprintCount; ++slot) {
+                const std::uint32_t targetCell = arcFootprintCells[slot];
+                if (targetCell < cellCount) {
+                    overridingBuoyantCrustThicknessMeters +=
+                        arcFootprintWeights[slot] *
+                        std::max(static_cast<double>(stateInOut.layerThicknessMeters[upperCrustLayerIndex][targetCell]),
+                                 0.0);
+                }
+            }
+            const double wedgePinchProgress = std::clamp(
+                (overridingBuoyantCrustThicknessMeters - mantleWedgePinchOnsetBuoyantThicknessMeters) /
+                    (mantleWedgePinchMatureBuoyantThicknessMeters - mantleWedgePinchOnsetBuoyantThicknessMeters),
+                0.0, 1.0);
+            const double smoothWedgePinch = wedgePinchProgress * wedgePinchProgress * (3.0 - 2.0 * wedgePinchProgress);
+            const double effectiveArcMagmatismFraction =
+                nascentArcMagmatismMassFraction +
+                smoothWedgePinch * (matureContinentalArcMagmatismMassFraction - nascentArcMagmatismMassFraction);
             std::uint32_t remainingMask = removedSpeciesMask;
             while (remainingMask != 0U) {
                 const auto speciesKey = static_cast<std::uint8_t>(std::countr_zero(remainingMask));
                 remainingMask &= remainingMask - 1U;
-                const double arcMass = arcMagmatismMassFraction * removedMassBySpecies[speciesKey];
+                const double speciesRemovedMass = removedMassBySpecies[speciesKey];
+                const double speciesRemovedVolume = removedVolumeBySpecies[speciesKey];
+                const double arcMass = effectiveArcMagmatismFraction * speciesRemovedMass;
+                world::accumulate(localRecycledMass, (1.0 - effectiveArcMagmatismFraction) * speciesRemovedMass);
+                world::accumulate(localRecycledVolume, (1.0 - effectiveArcMagmatismFraction) * speciesRemovedVolume);
                 emitConservedArcProducts(lookup, speciesKey, arcMass, mantleDensity,
                                          std::span<const std::uint32_t>(arcFootprintCells.data(), arcFootprintCount),
                                          std::span<const double>(arcFootprintWeights.data(), arcFootprintCount),

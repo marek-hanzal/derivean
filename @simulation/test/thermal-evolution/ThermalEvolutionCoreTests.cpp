@@ -7,10 +7,12 @@
 #include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
+#include "planet-initialization/fn/InitializePlanet.hpp"
 #include "solar-orbit/fn/SolarIrradiance.hpp"
 #include "thermal-evolution/constant/ThermalEvolutionConstants.hpp"
 #include "thermal-evolution/fn/BuildConductanceNetwork.hpp"
 #include "thermal-evolution/fn/ComputeCellThermalProperties.hpp"
+#include "thermal-evolution/fn/ComputeContinentalThermalBlanketing.hpp"
 #include "thermal-evolution/fn/ComputeRadiogenicHeating.hpp"
 #include "thermal-evolution/fn/ComputeSurfaceInsolation.hpp"
 #include "thermal-evolution/fn/EvaluateSurfaceLidBalance.hpp"
@@ -593,6 +595,117 @@ void checkSurfaceConductiveLidBalance(int& failures) {
                           equilibriumBalance.emittedPowerWatts, solarPowerWatts, 1.0e-9 * solarPowerWatts, "W");
 }
 
+void checkContinentalThermalBlanketingConservationAndWarming(int& failures) {
+    requireSimulationCondition(
+        failures,
+        computeContinentalBlanketingResistanceMeters(0.0) == 0.0 &&
+            computeContinentalBlanketingResistanceMeters(4500.0) == 0.0 &&
+            computeContinentalBlanketingResistanceMeters(35000.0) > 50000.0 &&
+            computeContinentalBlanketingResistanceMeters(35000.0) <= 75000.0,
+        "Continental blanketing ramp vanishes on thin oceanic crust and saturates at craton keel");
+
+    planetInitialization::PlanetInitializationConfiguration initializationConfiguration{};
+    initializationConfiguration.seed = 19U;
+    initializationConfiguration.subdivisionLevel = 1U;
+    initializationConfiguration.radialLayerCount = 8U;
+    initializationConfiguration.mixingAmplitude = 0.0;
+    const auto initialized = planetInitialization::initializePlanet(initializationConfiguration);
+    requireSimulationCondition(failures, initialized.has_value(), "Continental blanketing test planet initializes");
+    if (!initialized) {
+        return;
+    }
+
+    const world::MaterialFields pureFields = *initialized->matter->fields;
+    const auto& grid = *pureFields.grid;
+    const std::uint32_t columnCount = grid.totalCellCount;
+    const std::uint32_t layerCount = pureFields.radialLayerCount;
+    const auto laws = defaultComponentLaws();
+
+    world::MaterialFields cooledPureFields = pureFields;
+    for (std::uint32_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
+        cooledPureFields.internalEnergyJoules[world::surfaceCellIndex(columnIndex, layerCount)] *= 0.45;
+    }
+    const auto pureStates = recoverMaterialStates(cooledPureFields, laws);
+    requireSimulationCondition(failures, pureStates.has_value(), "Pure oceanic thermal test fixture recovers EOS");
+    if (!pureStates) {
+        return;
+    }
+
+    world::MaterialFields blanketedFields = cooledPureFields;
+    const std::uint32_t targetSurfaceCell = world::surfaceCellIndex(0U, layerCount);
+    const double surfaceArea = world::radialFaceAreaSquareMeters(grid.cellSolidAnglesSteradians[0],
+                                                                 blanketedFields.outerRadiusMeters[targetSurfaceCell]);
+    const double targetFelsicMass = 35000.0 * surfaceArea * 2680.0;
+    const double equalVolumeForsteriteMass = targetFelsicMass * (3227.0 / 2680.0);
+    std::vector<world::ComponentMass> rebuiltComponents;
+    std::vector<std::size_t> rebuiltOffsets(world::cellCount(blanketedFields) + 1U, 0U);
+    for (std::size_t cellIndex = 0U; cellIndex < world::cellCount(blanketedFields); ++cellIndex) {
+        rebuiltOffsets[cellIndex] = rebuiltComponents.size();
+        for (const auto& entry : world::componentsAt(blanketedFields, cellIndex)) {
+            if (cellIndex == targetSurfaceCell && entry.component == forsteriteComponent &&
+                entry.kilograms > equalVolumeForsteriteMass) {
+                rebuiltComponents.push_back({forsteriteComponent, entry.kilograms - equalVolumeForsteriteMass});
+                rebuiltComponents.push_back({felsicComponent, targetFelsicMass});
+            } else {
+                rebuiltComponents.push_back(entry);
+            }
+        }
+    }
+    rebuiltOffsets.back() = rebuiltComponents.size();
+    blanketedFields.components = std::move(rebuiltComponents);
+    blanketedFields.componentOffsets = std::move(rebuiltOffsets);
+    const auto matchedSurfaceState = evaluateAtPressureAndTemperature(
+        world::componentsAt(blanketedFields, targetSurfaceCell), laws, (*pureStates)[targetSurfaceCell].pressurePascals,
+        (*pureStates)[targetSurfaceCell].temperatureKelvin);
+    requireSimulationCondition(failures, matchedSurfaceState.has_value(),
+                               "Equal-temperature blanketed surface cell evaluates cleanly");
+    if (!matchedSurfaceState) {
+        return;
+    }
+    blanketedFields.internalEnergyJoules[targetSurfaceCell] = matchedSurfaceState->internalEnergyJoules;
+
+    const auto pureBlanketing = computeColumnContinentalBlanketingThicknessMeters(cooledPureFields, laws);
+    const auto cratonBlanketing = computeColumnContinentalBlanketingThicknessMeters(blanketedFields, laws);
+    requireSimulationCondition(
+        failures,
+        pureBlanketing.size() == columnCount && pureBlanketing[0] == 0.0 && cratonBlanketing[0] > 50000.0 &&
+            cratonBlanketing[1] == 0.0,
+        "EOS continental blanketing vanishes on forsterite and activates strictly on buoyant felsic columns");
+
+    const auto blanketedStates = recoverMaterialStates(blanketedFields, laws);
+    requireSimulationCondition(failures, blanketedStates.has_value(),
+                               "Continental blanketing thermal test fixture recovers EOS");
+    if (!blanketedStates) {
+        return;
+    }
+
+    ThermalStepConfiguration configuration = makeDefaultThermalStepConfiguration();
+    configuration.enableRadiogenicHeating = false;
+    configuration.enableSolarInsolation = false;
+    configuration.enableSurfaceRadiation = true;
+    configuration.enableThermalConduction = true;
+    const time::PhysicalInterval interval{time::ExactSeconds{0}, time::ExactSeconds{static_cast<std::int64_t>(
+                                                                     50.0e6 * chronology::secondsPerJulianYear)}};
+    const auto pureResult = evolveThermalState(cooledPureFields, *pureStates, interval, laws, configuration);
+    const auto blanketedResult = evolveThermalState(blanketedFields, *blanketedStates, interval, laws, configuration);
+    requireSimulationCondition(failures, pureResult.has_value() && blanketedResult.has_value(),
+                               "Continental blanketing conduction evolution succeeds");
+    if (pureResult && blanketedResult) {
+        const std::uint32_t subContinentalMantleCell = world::columnCellIndex(0U, layerCount - 2U, layerCount);
+        const double blanketedMantleTemperature = blanketedResult->states[subContinentalMantleCell].temperatureKelvin;
+        const double oceanicMantleTemperature = pureResult->states[subContinentalMantleCell].temperatureKelvin;
+        requireSimulationCondition(failures, blanketedMantleTemperature > oceanicMantleTemperature + 1.0,
+                                   "Continental tectosphere blanketing traps heat in sub-continental upper mantle "
+                                   "(Gurnis 1988; Coltice 2007)");
+        const double relativeResidual =
+            std::abs(blanketedResult->ledger.balanceResidualJoules) /
+            std::max(std::abs(blanketedResult->ledger.initialTotalInternalEnergyJoules), 1.0);
+        requireSimulationCondition(
+            failures, relativeResidual < 1.0e-13,
+            "Continental tectosphere blanketing preserves exact thermal energy conservation (< 1e-13)");
+    }
+}
+
 } // namespace
 
 int runThermalEvolutionCoreTests() {
@@ -603,6 +716,7 @@ int runThermalEvolutionCoreTests() {
     checkOrbitalAndDaytimeInsolation(failures);
     checkDataDrivenCustomMaterialAndRejections(failures);
     checkSurfaceConductiveLidBalance(failures);
+    checkContinentalThermalBlanketingConservationAndWarming(failures);
     return failures;
 }
 

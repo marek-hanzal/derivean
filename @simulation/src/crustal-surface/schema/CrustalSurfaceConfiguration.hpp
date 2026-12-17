@@ -18,10 +18,10 @@ struct CrustalSurfaceConfiguration {
     double maximumLithosphereToAsthenosphereViscosityRatio = 5.0e5;
     // Planetary-scale hydrated oceanic fault-network effective yield strength scale relative to intact laboratory dry
     // Byerlee envelope (Moresi & Solomatov 1998; Tackley 2000; Lenardic et al. 2003; Coltice et al. 2012): seawater
-    // pore pressure and serpentinized outer-rise faults weaken oceanic lithosphere (~mu_eff ~ 0.13) so subduction and
-    // transform boundaries stay mobile across mature Earth convective speeds, while cold dehydrated felsic cratons
-    // carry higher Jordan (1978) / Pollack (1986) strength in PopulateThinShellInputs.
-    double lithosphericYieldStrengthScaleFactor = 0.205;
+    // pore pressure and serpentinized outer-rise faults weaken oceanic lithosphere (mu_eff ~ 0.08) so realistic 7-10 km
+    // oceanic basalt plates break and subduct cleanly under convective drag without artificial basalt plateaus, while
+    // cold dehydrated felsic cratons carry higher Jordan (1978) / Pollack (1986) strength in PopulateThinShellInputs.
+    double lithosphericYieldStrengthScaleFactor = 0.115;
     // Maximum fractional yield-strength weakening at unit plastic damage D = 1 (Bercovici & Ricard 2014).
     double maximumDamageYieldWeakeningFraction = 0.968;
     // Exponent controlling grain-size-reduction creep softening at unit damage D = 1.

@@ -1,4 +1,4 @@
-// Cohesive 3D petrologic differentiation & metamorphism kernel (316 lines): applies mass-conserving partial-melt
+// Cohesive 3D petrologic differentiation & metamorphism kernel (329 lines): applies mass-conserving partial-melt
 // differentiation with complementary dense restite splitting (Rapp & Watson 1995), buoyant top-shell overburden
 // pressure gating (Beard & Lofgren 1991), and Clapeyron solid-state metamorphism with 1T == NT bitwise determinism.
 #include "crustal-tectonics/fn/ApplyPetrologicReactions.hpp"
@@ -99,12 +99,13 @@ std::expected<PetrologicReactionSummary, std::string> applyPetrologicReactions(
             const std::size_t cellOffset = cellIndex * speciesCount;
             const bool isSurfaceShellCell = fields.grid && cellIndex < fields.layerIndexByCell.size() &&
                                             fields.layerIndexByCell[cellIndex] == surfaceLayerIndex;
-            // In the outermost coarse radial shell (~90-100 km thick), buoyant crustal species (reference density
-            // below mantle peridotite) float at the top of the column: evaluate their partial-melt differentiation
-            // pressure at the buoyant crustal layer's own lithostatic overburden midpoint rather than the full 48 km
-            // mantle-shell midpoint so thin 6-12 km oceanic basalt stays mafic while thickened >=15 km proto-continents
-            // differentiate felsic crust consistently with Beard & Lofgren (1991) and Rapp & Watson (1995).
+            // In the outermost coarse radial shell (~90-105 km thick), buoyant crustal species float at the top of the
+            // column: evaluate their partial-melt differentiation pressure at the buoyant crustal layer's Moho-base
+            // overburden (2 * P_midpoint * buoyantVolumeFraction) matching ApplyStratigraphicPetrology (Rapp & Watson
+            // 1995; Moyen & Martin 2012) so thin oceanic basalt and flood plateaus remain mafic while thickened >= 28
+            // km arcs and orogens differentiate.
             double surfaceBuoyantCrustPressurePascals = pressurePascals;
+            double surfaceCrustalLidExtractionFactor = 1.0;
             if (isSurfaceShellCell && cellIndex < fields.volumeCubicMeters.size() &&
                 fields.volumeCubicMeters[cellIndex] > 0.0) {
                 double buoyantCrustVolumeCubicMeters = 0.0;
@@ -119,7 +120,17 @@ std::expected<PetrologicReactionSummary, std::string> applyPetrologicReactions(
                 }
                 const double buoyantVolumeFraction =
                     std::clamp(buoyantCrustVolumeCubicMeters / fields.volumeCubicMeters[cellIndex], 0.0, 1.0);
-                surfaceBuoyantCrustPressurePascals = pressurePascals * buoyantVolumeFraction;
+                surfaceBuoyantCrustPressurePascals =
+                    std::min(2.0 * pressurePascals * buoyantVolumeFraction, 2.0 * pressurePascals);
+                // McKenzie & Bickle (1988) lithospheric lid effect: decompression partial-melt extraction of primary
+                // oceanic basalt operates at full efficiency under thin oceanic crust (<= 7 km), then smoothly shuts
+                // off under thickened crust / mature continents (>= 15 km) so oceanic basalt stays ~7-10 km thick and
+                // thermally blanketed continents never dump flood-basalt slabs underneath themselves.
+                const double shellThicknessMeters =
+                    std::max(fields.outerRadiusMeters[cellIndex] - fields.innerRadiusMeters[cellIndex], 1.0);
+                const double buoyantCrustThicknessMeters = buoyantVolumeFraction * shellThicknessMeters;
+                const double lidProgress = std::clamp((buoyantCrustThicknessMeters - 7000.0) / 8000.0, 0.0, 1.0);
+                surfaceCrustalLidExtractionFactor = 1.0 - lidProgress * lidProgress * (3.0 - 2.0 * lidProgress);
             }
             std::ranges::fill(cellDeltas, 0.0);
             bool cellModified = false;
@@ -158,7 +169,9 @@ std::expected<PetrologicReactionSummary, std::string> applyPetrologicReactions(
                                         : std::clamp(equation.partialMeltDifferentiationFraction * mushWindowWeight *
                                                          differentiationStepFactor,
                                                      0.0, 0.35);
-                    const double deltaMass = reactionFraction * (sourceMass * liquidFraction);
+                    const double extractionGate =
+                        (!isBuoyantCrustSource && isSurfaceShellCell) ? surfaceCrustalLidExtractionFactor : 1.0;
+                    const double deltaMass = extractionGate * reactionFraction * (sourceMass * liquidFraction);
                     if (deltaMass > 0.0 && deltaMass < sourceMass) {
                         // Rapp & Watson (1995): metabasalt partial melting splits conservatively into buoyant felsic
                         // TTG melt (~30%) plus complementary dense garnet-pyroxenite/eclogitic restite (~70%), matching

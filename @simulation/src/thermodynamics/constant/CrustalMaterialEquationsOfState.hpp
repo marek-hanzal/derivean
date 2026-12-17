@@ -69,11 +69,11 @@ inline constexpr MaterialEquationOfState basaltEquationOfState{
     // Rapp & Watson (1995) hydrous/amphibolite basalt anatexis yields ~25-35% buoyant TTG/felsic melt while leaving
     // complementary dense garnet-pyroxenite/eclogitic restite (~65-75%) in the lower crust.
     .partialMeltDifferentiationFraction = 0.30,
-    // Midpoint pressure (~0.25 GPa, ~0.50 GPa / 5.0 kbar at Moho base of ~17 km thickened mafic crust; Beard &
-    // Lofgren 1991 3-6.9 kbar; Rapp & Watson 1995 metabasalt dehydration melting onset) keeps normal oceanic basalt
-    // mafic across deep time while differentiating thickened convergent arcs and mafic plateaus into buoyant felsic
-    // cratons with complementary dense eclogitic restite.
-    .minimumDifferentiationPressurePascals = 0.25e9,
+    // Rapp & Watson (1995) and Moyen & Martin (2012) lower-crustal metabasalt dehydration melting onset (~0.75 GPa,
+    // ~26 km Moho depth): normal oceanic basalt and thin flood-basalt plateaus remain mafic without static in-place
+    // anatexis, while genuinely thickened collisional orogens and mature arcs differentiate into felsic crust +
+    // restite.
+    .minimumDifferentiationPressurePascals = 0.75e9,
     .maximumDifferentiationPressurePascals = 4.5e9,
     .metamorphicProductComponent = eclogiteComponent,
     // Ito & Kennedy (1971) garnet-granulite/eclogite densification boundary (~1.2 GPa at 1,000 K, slope 1.6 MPa/K).

@@ -40,11 +40,11 @@ struct SeededSphericalField {
     [[nodiscard]] static SeededSphericalField build(std::uint64_t seed, std::uint64_t salt) noexcept {
         std::uint64_t state = seed ^ (salt * 0xD1B54A32D192ED03ULL);
         SeededSphericalField field{};
-        // Broad red turbulent accretion / giant-impact power spectrum (P(k) ~ k^-2.0 across 7 octaves from planetary
-        // l = 1..3 plate wavelengths up to k = 25 coastal peninsulas and bays), with exact analytical S^2 zero mean
-        // per wave via Rayleigh plane-wave j_0(k) = sin(k)/k removal.
-        constexpr std::array<double, octaveCount> octaveFrequencies{1.85, 3.0, 4.6, 6.8, 10.5, 16.2, 25.0};
-        constexpr std::array<double, octaveCount> octaveAmplitudes{0.475, 0.265, 0.140, 0.065, 0.028, 0.016, 0.011};
+        // Red convective accretion and magma-ocean heterogeneity spectrum (Deng et al. 2019; Elkins-Tanton 2008):
+        // preserves coherent plate-scale l = 2..6 mantle driving power while shifting variance from smooth degree-2
+        // ellipses into regional l = 3..8 arcs and k = 11..25 coastal irregularity (exact S^2 zero mean via j_0(k)).
+        constexpr std::array<double, octaveCount> octaveFrequencies{1.85, 3.1, 4.8, 7.2, 11.0, 16.8, 25.0};
+        constexpr std::array<double, octaveCount> octaveAmplitudes{0.32, 0.25, 0.18, 0.12, 0.07, 0.035, 0.025};
         for (std::size_t index = 0U; index < waveCount; ++index) {
             const std::size_t octave = index / wavesPerOctave;
             core::Vector3Double direction{nextUnitSigned(state), nextUnitSigned(state), nextUnitSigned(state)};

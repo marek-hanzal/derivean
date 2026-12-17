@@ -1,6 +1,7 @@
-// Cohesive coupled mantle-convection and crustal-tectonics step driver (254 lines): solves divergence-free
+// Cohesive coupled mantle-convection and crustal-tectonics step driver (267 lines): solves divergence-free
 // convective velocities, evaluates lithospheric stress, applies deformation/melt-ascent/petrology/advection,
-// relaxes hydrostatic equilibrium, verifies exact mass/energy conservation, and advances the 2D crustal surface.
+// conservatively syncs 2D drifting continental crust into the 3D thermal shell, relaxes hydrostatic equilibrium,
+// verifies exact mass/energy conservation, and advances the 2D crustal surface.
 #include "crustal-tectonics/fn/EvolveConvectionAndTectonics.hpp"
 
 #include "astronomy/fn/MakeInitialOrbitConfiguration.hpp"
@@ -9,6 +10,7 @@
 #include "crustal-tectonics/fn/ApplyPetrologicReactions.hpp"
 #include "crustal-tectonics/fn/AssembleTectonicsResult.hpp"
 #include "crustal-tectonics/fn/EvaluateLithosphericStress.hpp"
+#include "crustal-tectonics/fn/SyncSurfaceContinentalCrust.hpp"
 #include "crustal-tectonics/fn/UpdateMorphologyMemory.hpp"
 #include "crustal-tectonics/fn/VerifyTectonicsConservation.hpp"
 #include "mantle-convection/fn/AdvectConvectionField.hpp"
@@ -175,8 +177,19 @@ std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
         convectionLedger.massTransferred = advectionResult->massTransferred;
     }
 
+    bool continentalCrustSynchronized = false;
+    if (configuration.enableCrustalSurface && priorCrustalSurface != nullptr) {
+        auto synchronized =
+            synchronizeSurfaceShellContinentalCrust(workingFields, laws, *priorCrustalSurface, workQueue);
+        if (!synchronized) {
+            return std::unexpected(std::move(synchronized.error()));
+        }
+        continentalCrustSynchronized = *synchronized;
+    }
+
     const bool anyMatterChanged = convectionLedger.massTransferred || crustalSummary.massTransferred ||
-                                  volcanicSummary.massTransferred || petrologicSummary.compositionChanged;
+                                  volcanicSummary.massTransferred || petrologicSummary.compositionChanged ||
+                                  continentalCrustSynchronized;
 
     radialMechanics::HydrostaticRelaxationSummary hydrostaticSummary{};
     if (configuration.enableHydrostaticEquilibrium && anyMatterChanged) {

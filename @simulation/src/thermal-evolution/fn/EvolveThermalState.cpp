@@ -7,6 +7,7 @@
 #include "matter/fn/MaterialTotals.hpp"
 #include "thermal-evolution/fn/BuildConductanceNetwork.hpp"
 #include "thermal-evolution/fn/ComputeCellThermalProperties.hpp"
+#include "thermal-evolution/fn/ComputeContinentalThermalBlanketing.hpp"
 #include "thermal-evolution/fn/ComputeRadiogenicHeating.hpp"
 #include "thermal-evolution/fn/ComputeSurfaceInsolation.hpp"
 #include "thermal-evolution/fn/EvaluateCellEnergyModel.hpp"
@@ -61,7 +62,11 @@ std::expected<ThermalStepResult, std::string> evolveThermalState(
 
     ConductanceNetwork network{};
     if (configuration.enableThermalConduction) {
-        auto builtNetwork = buildConductanceNetwork(fields, *cellProperties, workQueue);
+        const std::vector<double> columnBlanketingMeters =
+            configuration.enableSurfaceConductiveLid
+                ? computeColumnContinentalBlanketingThicknessMeters(fields, laws, {}, workQueue)
+                : std::vector<double>{};
+        auto builtNetwork = buildConductanceNetwork(fields, *cellProperties, workQueue, columnBlanketingMeters);
         if (!builtNetwork) {
             return std::unexpected(std::move(builtNetwork.error()));
         }

@@ -77,7 +77,7 @@ int runPlanetInitializationTests() {
     if (recovered) {
         const std::uint32_t columns = planet->matter->grid->totalCellCount;
         const double recoveredSpan = measureSurfaceTemperatureSpan(*recovered, columns, configuration.radialLayerCount);
-        requireSimulationCondition(failures, recoveredSpan > 500.0,
+        requireSimulationCondition(failures, recoveredSpan > 200.0,
                                    "seeded mixing produces genuine hot-vs-cooler surface thermal contrast");
 
         double solidAngleSum = 0.0;

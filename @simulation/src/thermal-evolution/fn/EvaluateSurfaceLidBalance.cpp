@@ -5,6 +5,7 @@
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "rheology/fn/ShearViscosity.hpp"
+#include "thermal-evolution/fn/ComputeContinentalThermalBlanketing.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -45,12 +46,14 @@ SurfaceLidModel buildSurfaceLidModel(const world::MaterialFields& fields,
                                      std::span<const thermodynamics::ThermodynamicState> states,
                                      std::span<const thermodynamics::ComponentLaw> laws,
                                      std::span<const CellThermalProperties> cellProperties,
-                                     const ThermalStepConfiguration& configuration, core::WorkQueue* workQueue) {
+                                     const ThermalStepConfiguration& configuration, core::WorkQueue* workQueue,
+                                     std::span<const double> columnContinentalInsulationThicknessMeters) {
     const std::size_t totalCells = world::cellCount(fields);
     SurfaceLidModel model{};
     model.radiationCoefficientsWattsPerKelvinFourth.assign(totalCells, 0.0);
     model.areaConductivitiesWattsMetersPerKelvin.assign(totalCells, 0.0);
     model.halfCellThicknessMeters.assign(totalCells, 0.0);
+    model.continentalBlanketingThicknessMeters.assign(totalCells, 0.0);
     model.moltenSkinThicknessMeters.assign(totalCells, 0.0);
     model.lockupTemperaturesKelvin.assign(totalCells, 0.0);
     model.specificHeatCapacitiesJoulesPerKilogramKelvin.assign(totalCells, 0.0);
@@ -64,6 +67,10 @@ SurfaceLidModel buildSurfaceLidModel(const world::MaterialFields& fields,
     const auto& grid = *fields.grid;
     const std::uint32_t columnCount = grid.totalCellCount;
     const bool useConductiveLid = configuration.enableThermalConduction && configuration.enableSurfaceConductiveLid;
+    const std::vector<double> columnBlanketingMeters =
+        useConductiveLid ? computeColumnContinentalBlanketingThicknessMeters(
+                               fields, laws, columnContinentalInsulationThicknessMeters, workQueue)
+                         : std::vector<double>{};
     constexpr std::uint32_t columnChunkSize = 512U;
     const std::size_t chunkCount =
         std::max<std::size_t>(1U, (static_cast<std::size_t>(columnCount) + columnChunkSize - 1U) / columnChunkSize);
@@ -77,7 +84,6 @@ SurfaceLidModel buildSurfaceLidModel(const world::MaterialFields& fields,
             const double surfaceArea =
                 world::radialFaceAreaSquareMeters(grid.cellSolidAnglesSteradians[columnIndex], outerRadius);
             const auto& cellProperty = cellProperties[surfaceCell];
-
             model.radiationCoefficientsWattsPerKelvinFourth[surfaceCell] =
                 cellProperty.surfaceThermalEmissivity *
                 material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth * surfaceArea;
@@ -85,19 +91,20 @@ SurfaceLidModel buildSurfaceLidModel(const world::MaterialFields& fields,
             model.specificHeatCapacitiesJoulesPerKilogramKelvin[surfaceCell] =
                 cellProperty.specificHeatCapacityJoulesPerKilogramKelvin;
             model.latentHeatsOfFusionJoulesPerKilogram[surfaceCell] = cellProperty.latentHeatOfFusionJoulesPerKilogram;
-
             if (!useConductiveLid || !(cellProperty.thermalConductivityWattsPerMeterKelvin > 0.0)) {
                 continue;
             }
             const double centroidRadius =
                 world::columnCellCentroidRadiusMeters(fields.innerRadiusMeters[surfaceCell], outerRadius);
             const double halfCellThickness = std::max(outerRadius - centroidRadius, 1.0e-3);
-            const double moltenSkinThickness = std::min(halfCellThickness, configuration.moltenConvectiveSkinMeters);
             const double pressurePascals = surfaceCell < states.size() ? states[surfaceCell].pressurePascals : 0.0;
             model.areaConductivitiesWattsMetersPerKelvin[surfaceCell] =
                 surfaceArea * cellProperty.thermalConductivityWattsPerMeterKelvin;
             model.halfCellThicknessMeters[surfaceCell] = halfCellThickness;
-            model.moltenSkinThicknessMeters[surfaceCell] = moltenSkinThickness;
+            model.continentalBlanketingThicknessMeters[surfaceCell] =
+                columnIndex < columnBlanketingMeters.size() ? columnBlanketingMeters[columnIndex] : 0.0;
+            model.moltenSkinThicknessMeters[surfaceCell] =
+                std::min(halfCellThickness, configuration.moltenConvectiveSkinMeters);
             model.lockupTemperaturesKelvin[surfaceCell] = computeCellLockupTemperatureKelvin(
                 fields, surfaceCell, pressurePascals, laws, cellProperty.meltPercolationThreshold);
         }
@@ -168,10 +175,13 @@ SurfaceLidBalance evaluateSurfaceLidBalance(const SurfaceLidModel& model, std::s
         }
     }
 
+    // Shallow upper-crustal radiogenic heat radiates freely across the real Stefan conductive surface lid so
+    // continental cratons stay cold and mechanically rigid, while deep cratonic tectosphere thermal blanketing acts
+    // across the upper-mantle/lid interface in BuildConductanceNetwork (Jaupart & Mareschal 2011; Gurnis 1988;
+    // Coltice et al. 2007).
     const double solidConductance = areaConductivity / solidSkinThickness;
     const double moltenConductance = areaConductivity / moltenSkin;
     const double solidConductanceDerivative = -(solidConductance / solidSkinThickness) * solidSkinDerivative;
-
     const double fluidMobility = rheology::computeSmoothFluidMobilityFactor(liquidMassFraction, percolationThreshold);
     double effectiveConductance = solidConductance;
     double conductanceDerivative = solidConductanceDerivative;

@@ -1,8 +1,9 @@
-// Cohesive crustal-stratigraphy property helpers (~315 lines): species equation lookup, multi-species density and
+// Cohesive crustal-stratigraphy property helpers (342 lines): species equation lookup, multi-species density and
 // thermal aggregation, EOS slab/buoyant-endmember queries, layer mixing wrappers, and Airy isostasy helpers.
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
 
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
+#include "thermodynamics/fn/MaterialEvaluation.hpp"
 #include "voronoi-sphere/constant/PlanetaryGridResolution.hpp"
 
 #include <algorithm>
@@ -61,6 +62,31 @@ double speciesReferenceDensity(const SpeciesPropertyLookup& lookup, std::uint8_t
         return lookup.referenceDensitiesKilogramsPerCubicMeter[speciesKey];
     }
     return lookup.defaultMantleDensityKilogramsPerCubicMeter;
+}
+
+double computeSolidLithosphereBaseTemperatureKelvin(const SpeciesPropertyLookup& lookup, double skinTemperatureKelvin,
+                                                    double mantleTemperatureKelvin,
+                                                    double mantleDensityKilogramsPerCubicMeter,
+                                                    double gravityMetersPerSecondSquared,
+                                                    double lithosphereThicknessMeters) noexcept {
+    double solidLithosphereBaseTemperature = mantleTemperatureKelvin;
+    const auto* basementEquation = (lookup.defaultMantleSpeciesKey < maximumIndexedSpeciesKey)
+                                       ? lookup.equations[lookup.defaultMantleSpeciesKey]
+                                       : nullptr;
+    if (basementEquation != nullptr) {
+        const double lithosphereBasePressure =
+            mantleDensityKilogramsPerCubicMeter * gravityMetersPerSecondSquared * lithosphereThicknessMeters;
+        const double solidusKelvin =
+            thermodynamics::solidusTemperatureKelvin(*basementEquation, lithosphereBasePressure);
+        const double liquidusKelvin =
+            thermodynamics::liquidusTemperatureKelvin(*basementEquation, lithosphereBasePressure);
+        const double lockupKelvin = solidusKelvin + std::clamp(basementEquation->meltPercolationThreshold, 0.0, 1.0) *
+                                                        std::max(0.0, liquidusKelvin - solidusKelvin);
+        if (lockupKelvin > skinTemperatureKelvin) {
+            solidLithosphereBaseTemperature = std::min(mantleTemperatureKelvin, lockupKelvin);
+        }
+    }
+    return solidLithosphereBaseTemperature;
 }
 
 bool isSpeciesBuoyantEndmember(const SpeciesPropertyLookup& lookup, std::uint8_t speciesKey,

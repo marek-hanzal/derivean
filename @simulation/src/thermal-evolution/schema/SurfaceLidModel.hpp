@@ -11,6 +11,7 @@ struct SurfaceLidModel {
     std::vector<double> radiationCoefficientsWattsPerKelvinFourth;
     std::vector<double> areaConductivitiesWattsMetersPerKelvin;
     std::vector<double> halfCellThicknessMeters;
+    std::vector<double> continentalBlanketingThicknessMeters;
     std::vector<double> moltenSkinThicknessMeters;
     std::vector<double> lockupTemperaturesKelvin;
     std::vector<double> specificHeatCapacitiesJoulesPerKilogramKelvin;

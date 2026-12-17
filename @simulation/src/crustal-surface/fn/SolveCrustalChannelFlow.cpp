@@ -321,6 +321,8 @@ CrustalChannelFlowSummary solveImplicitCrustalChannelFlow(const world::voronoiSp
                 const double mantleTemperature =
                     std::max(inputs.upperMantleTemperatureKelvin[currentCell], skinTemperature);
                 const double lithosphereThickness = std::max(inputs.lithosphereThicknessMeters[currentCell], 1000.0);
+                const double solidLithosphereBaseTemperature = computeSolidLithosphereBaseTemperatureKelvin(
+                    lookup, skinTemperature, mantleTemperature, mantleDensity, gravity, lithosphereThickness);
                 const double asthenosphereViscosity =
                     currentCell < inputs.asthenosphereViscosityPascalSeconds.size()
                         ? std::max(inputs.asthenosphereViscosityPascalSeconds[currentCell], 1.0e17)
@@ -359,7 +361,7 @@ CrustalChannelFlowSummary solveImplicitCrustalChannelFlow(const world::voronoiSp
 
                     const double depthFraction = std::clamp(depthMeters / lithosphereThickness, 0.0, 1.0);
                     const double localTemperature =
-                        skinTemperature + depthFraction * (mantleTemperature - skinTemperature);
+                        skinTemperature + depthFraction * (solidLithosphereBaseTemperature - skinTemperature);
 
                     const auto* equation = resolveLayerEquation(sliceLayer);
                     if (equation == nullptr) {

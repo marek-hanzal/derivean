@@ -41,6 +41,15 @@ struct SurfaceLayerThermalProperties {
 
 [[nodiscard]] double speciesReferenceDensity(const SpeciesPropertyLookup& lookup, std::uint8_t speciesKey) noexcept;
 
+// Conductive lithospheric geotherm base temperature bounded by the basement rock's Simon-Glatzel rheological lockup
+// isotherm (Turcotte & Schubert 2014 Ch. 4; Solomatov 2000).
+[[nodiscard]] double computeSolidLithosphereBaseTemperatureKelvin(const SpeciesPropertyLookup& lookup,
+                                                                  double skinTemperatureKelvin,
+                                                                  double mantleTemperatureKelvin,
+                                                                  double mantleDensityKilogramsPerCubicMeter,
+                                                                  double gravityMetersPerSecondSquared,
+                                                                  double lithosphereThicknessMeters) noexcept;
+
 // Returns true strictly from EOS properties when a refractory species stays positively buoyant relative to mantle
 // without a high-pressure dense metamorphic polymorph (e.g. felsic continental crust; Cloos 1993; Rudnick & Gao 2003).
 [[nodiscard]] bool isSpeciesBuoyantEndmember(const SpeciesPropertyLookup& lookup, std::uint8_t speciesKey,

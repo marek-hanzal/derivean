@@ -1,16 +1,20 @@
 #include "SimulationTestSupport.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
+#include "crustal-surface/fn/InitializeCrustalSurface.hpp"
 #include "crustal-tectonics/fn/AdvanceBuoyantMeltColumn.hpp"
 #include "crustal-tectonics/fn/ApplyBuoyantMeltAscent.hpp"
 #include "crustal-tectonics/fn/ApplyCrustalDeformation.hpp"
 #include "crustal-tectonics/fn/ClassifyAndersonFault.hpp"
 #include "crustal-tectonics/fn/EvaluateLithosphericStress.hpp"
 #include "crustal-tectonics/fn/EvolveConvectionAndTectonics.hpp"
+#include "crustal-tectonics/fn/SyncSurfaceContinentalCrust.hpp"
 #include "crustal-tectonics/fn/UpdateMorphologyMemory.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
+#include "matter/fn/MaterialTotals.hpp"
 #include "planet-initialization/fn/InitializePlanet.hpp"
+#include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "thermodynamics/fn/RecoverMaterialStates.hpp"
@@ -858,6 +862,78 @@ void checkParallelDeformationAndVolcanicDeterminism(int& failures) {
         "Parallel applyBuoyantMeltAscent is 1T == 8T bitwise identical on multi-chunk L=4 sphere");
 }
 
+void checkConservativeSurfaceContinentalCrustSync(int& failures) {
+    planetInitialization::PlanetInitializationConfiguration initializationConfiguration{};
+    initializationConfiguration.seed = 42U;
+    initializationConfiguration.subdivisionLevel = 2U;
+    initializationConfiguration.radialLayerCount = 8U;
+    auto initialized = planetInitialization::initializePlanet(initializationConfiguration);
+    requireSimulationCondition(failures, initialized.has_value(), "Continental sync fixture planet initializes");
+    if (!initialized) {
+        return;
+    }
+
+    const auto laws = thermodynamics::defaultComponentLaws();
+    const world::MaterialFields baseFields = *initialized->matter->fields;
+    const std::uint32_t columnCount = baseFields.grid->totalCellCount;
+    std::vector<double> skinTemperatures(columnCount, 300.0);
+    auto surfaceResult =
+        crustalSurface::initializeCrustalSurface(baseFields, initialized->material, laws, skinTemperatures);
+    requireSimulationCondition(failures, surfaceResult.has_value(), "Continental sync crustal surface initializes");
+    if (!surfaceResult) {
+        return;
+    }
+
+    auto surfaceState = std::move(*surfaceResult);
+    for (std::uint32_t surfaceCell = 0U; surfaceCell < surfaceState.cellCount / 4U; ++surfaceCell) {
+        surfaceState.layerThicknessMeters[crustalSurface::upperCrustLayerIndex][surfaceCell] = 30000.0F;
+        surfaceState.layerPrimarySpeciesKeys[crustalSurface::upperCrustLayerIndex][surfaceCell] =
+            static_cast<std::uint8_t>(thermodynamics::felsicComponent);
+    }
+
+    const auto computeSilicateFamilyMass = [&](const world::MaterialFields& candidateFields) {
+        world::CompensatedSum silicateMassSum{};
+        for (const auto& entry : candidateFields.components) {
+            const auto* equation = thermodynamics::findMaterialEquationOfState(laws, entry.component);
+            if (equation != nullptr && equation->conservedChemicalFamily == thermodynamics::silicateChemicalFamily) {
+                world::accumulate(silicateMassSum, entry.kilograms);
+            }
+        }
+        return world::combined(silicateMassSum);
+    };
+
+    const double initialSilicateMass = computeSilicateFamilyMass(baseFields);
+    world::MaterialFields singleThreadFields = baseFields;
+    world::MaterialFields fourThreadFields = baseFields;
+    core::WorkQueue fourThreadQueue{4U};
+    const auto singleSync =
+        crustalTectonics::synchronizeSurfaceShellContinentalCrust(singleThreadFields, laws, surfaceState, nullptr);
+    const auto parallelSync = crustalTectonics::synchronizeSurfaceShellContinentalCrust(fourThreadFields, laws,
+                                                                                        surfaceState, &fourThreadQueue);
+    requireSimulationCondition(failures,
+                               singleSync.has_value() && parallelSync.has_value() && *singleSync && *parallelSync,
+                               "Conservative 2D->3D continental crust synchronization succeeds");
+    if (!singleSync || !parallelSync) {
+        return;
+    }
+
+    const double finalSilicateMass = computeSilicateFamilyMass(singleThreadFields);
+    const double relativeMassError =
+        std::abs(finalSilicateMass - initialSilicateMass) / std::max(initialSilicateMass, 1.0);
+    bool exactBitwiseParity = singleThreadFields.components.size() == fourThreadFields.components.size() &&
+                              singleThreadFields.componentOffsets == fourThreadFields.componentOffsets;
+    for (std::size_t index = 0U; exactBitwiseParity && index < singleThreadFields.components.size(); ++index) {
+        exactBitwiseParity =
+            singleThreadFields.components[index].component == fourThreadFields.components[index].component &&
+            std::memcmp(&singleThreadFields.components[index].kilograms, &fourThreadFields.components[index].kilograms,
+                        sizeof(double)) == 0;
+    }
+    requireSimulationCondition(failures, relativeMassError < 1.0e-15,
+                               "2D->3D continental crust synchronization conserves silicate family mass to < 1e-15");
+    requireSimulationCondition(failures, exactBitwiseParity,
+                               "2D->3D continental crust synchronization is 1T == 4T bitwise deterministic");
+}
+
 } // namespace
 
 void runCrustalTectonicsPhysicsAuditCoreTests(int& failures);
@@ -872,6 +948,7 @@ int runCrustalTectonicsCoreTests() {
     checkDryBrittleDuctileDepthContrastAndUnclippedStress(failures);
     checkExactIsostaticCompensationAndClampedTransition(failures);
     checkParallelDeformationAndVolcanicDeterminism(failures);
+    checkConservativeSurfaceContinentalCrustSync(failures);
     runCrustalTectonicsPhysicsAuditCoreTests(failures);
     return failures;
 }

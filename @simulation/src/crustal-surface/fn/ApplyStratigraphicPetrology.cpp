@@ -1,4 +1,4 @@
-// Cohesive parallel stratigraphic petrology & root-removal kernel (585 lines): exact multi-species Clapeyron
+// Cohesive parallel stratigraphic petrology & root-removal kernel (572 lines): exact multi-species Clapeyron
 // metamorphism, Moho-pressure lower-crustal anatexis with igneous damage annealing, Rayleigh-Taylor delamination, and
 // thermal asthenospheric ablation with O(1) monotone CSR cursors, chemical-family mass conservation, and 1T == NT
 // bitwise determinism.
@@ -266,26 +266,9 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                 std::max(static_cast<double>(stateInOut.surfaceSkinTemperatureKelvin[cellIndex]), 100.0);
             const double mantleTemperature = std::max(inputs.upperMantleTemperatureKelvin[cellIndex], skinTemperature);
             // Conductive lithospheric geotherm base sits at the basement rock's rheological lockup isotherm (Turcotte
-            // & Schubert 2014 Ch. 4; Solomatov 2000), matching PopulateThinShellInputs: super-liquidus deep mantle
-            // temperatures drive thermal root ablation below lithosphereThickness without unphysically melting thin
-            // oceanic basalt floors into global felsic crust.
-            double solidLithosphereBaseTemperature = mantleTemperature;
-            const auto* basementEquation = (lookup.defaultMantleSpeciesKey < maximumIndexedSpeciesKey)
-                                               ? lookup.equations[lookup.defaultMantleSpeciesKey]
-                                               : nullptr;
-            if (basementEquation != nullptr) {
-                const double lithosphereBasePressure = mantleDensity * gravity * lithosphereThickness;
-                const double solidusKelvin =
-                    thermodynamics::solidusTemperatureKelvin(*basementEquation, lithosphereBasePressure);
-                const double liquidusKelvin =
-                    thermodynamics::liquidusTemperatureKelvin(*basementEquation, lithosphereBasePressure);
-                const double lockupKelvin =
-                    solidusKelvin + std::clamp(basementEquation->meltPercolationThreshold, 0.0, 1.0) *
-                                        std::max(0.0, liquidusKelvin - solidusKelvin);
-                if (lockupKelvin > skinTemperature) {
-                    solidLithosphereBaseTemperature = std::min(mantleTemperature, lockupKelvin);
-                }
-            }
+            // & Schubert 2014 Ch. 4; Solomatov 2000), matching PopulateThinShellInputs and SolveCrustalChannelFlow.
+            const double solidLithosphereBaseTemperature = computeSolidLithosphereBaseTemperatureKelvin(
+                lookup, skinTemperature, mantleTemperature, mantleDensity, gravity, lithosphereThickness);
 
             const double capThickness =
                 std::max(static_cast<double>(stateInOut.layerThicknessMeters[surfaceCapLayerIndex][cellIndex]), 0.0);
@@ -440,8 +423,12 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                                 continue;
                             }
                             const auto& equation = *lookup.equations[speciesKey];
-                            if (midpointPressure < equation.minimumDifferentiationPressurePascals ||
-                                midpointPressure > equation.maximumDifferentiationPressurePascals) {
+                            // Gate basal dehydration melting strictly at the Moho base pressure (overburdenPressure)
+                            // matching the Moho solidus/liquidus and base temperature below (Rapp & Watson 1995;
+                            // Moyen & Martin 2012): thin oceanic basalt stays mafic while >= 28 km thickened arcs and
+                            // collisional orogens differentiate.
+                            if (overburdenPressure < equation.minimumDifferentiationPressurePascals ||
+                                overburdenPressure > equation.maximumDifferentiationPressurePascals) {
                                 continue;
                             }
                             const auto* productEquation = lookup.equations[equation.partialMeltProductComponent];

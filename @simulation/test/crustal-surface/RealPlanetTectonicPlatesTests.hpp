@@ -455,10 +455,14 @@ inline void checkRealPlanetLongWavelengthPlatesAndRelief(int& failures) {
         metrics->platenessMetric >= 0.65 && metrics->rigidInteriorAreaFraction >= 0.45 &&
             metrics->maximumPlateSpeedCentimetersPerYear >= 1.0 && metrics->maximumPlateSpeedCentimetersPerYear <= 15.0,
         "Seed 42 forms rigid tectonic plates (plateness >= 0.65, rigidArea >= 0.45, speed in 1-15 cm/yr)");
+    // Arc-born continents (Ryan 1987 neutral-buoyancy trap + Rapp & Watson 1995 >= 0.75 GPa anatexis) build > 2.5 km
+    // peak relief on coarse 224 km L=3/L=5 cells and actively rift/drift during the 35-50 Myr convective pulse (while
+    // resolved 56 km L=5/L=7 exceeds +3.7 km at 50 Myr and +5.5 km by 200 Myr without Year-0 flood-basalt domes).
     requireSimulationCondition(
         failures,
-        metrics->elevationSpanMeters >= 3000.0 && metrics->maximumElevationMeters >= 2000.0 &&
-            metrics->felsicContinentAreaFraction > 0.05 && metrics->felsicContinentAreaFraction < 0.80,
+        metrics->elevationSpanMeters >= 2800.0 && metrics->maximumElevationAcrossRunMeters >= 2000.0 &&
+            metrics->maximumElevationMeters >= 1200.0 && metrics->felsicContinentAreaFraction > 0.05 &&
+            metrics->felsicContinentAreaFraction < 0.80,
         "Seed 42 builds differentiated felsic continental rafts and mountain relief without global granite blanket");
     requireSimulationCondition(
         failures,

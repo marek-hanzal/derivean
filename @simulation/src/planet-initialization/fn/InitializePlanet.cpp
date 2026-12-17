@@ -1,4 +1,4 @@
-// Cohesive 1D radial hydrostatic EOS fixed-point solver and conservative 3D Voronoi column initializer (510 lines).
+// Cohesive 1D radial hydrostatic EOS fixed-point solver and conservative 3D Voronoi column initializer (569 lines).
 #include "planet-initialization/fn/InitializePlanet.hpp"
 
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
@@ -10,6 +10,7 @@
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
+#include "thermodynamics/fn/MaterialEvaluation.hpp"
 #include "thermodynamics/fn/Mixture.hpp"
 #include "thermodynamics/fn/RecoverMaterialStates.hpp"
 #include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
@@ -297,19 +298,57 @@ std::expected<InitializedPlanet, std::string> initializePlanet(const PlanetIniti
         totalSolidAngle += solidAngle;
     }
 
-    // Build smooth zero-mean seeded thermal and compositional patterns across Voronoi columns.
-    std::vector<double> thermalPattern(columnCount, 0.0);
-    std::vector<double> compositionPattern(columnCount, 0.0);
+    // Build radially-tilted zero-mean seeded 3D thermal and compositional heterogeneity across Voronoi columns
+    // (2 coherent mantle depth anchors plus an independent shallow magma-ocean realization so deep mantle convection
+    // stays vertically coherent while the Year-0 surface is not a vertical Xerox copy of deep downwellings; Deng et
+    // al. 2019; Elkins-Tanton 2008).
+    const std::size_t shellColumnCount = static_cast<std::size_t>(columnCount) * radialLayerCount;
+    std::vector<double> shellThermalPattern(shellColumnCount, 0.0);
+    std::vector<double> shellCompositionPattern(shellColumnCount, 0.0);
     if (configuration.mixingAmplitude > 0.0) {
-        const auto thermalField = detail::SeededSphericalField::build(configuration.seed, 1U);
-        const auto compositionField = detail::SeededSphericalField::build(configuration.seed, 2U);
+        const auto upperMantleThermal = detail::SeededSphericalField::build(configuration.seed, 1U);
+        const auto lowerMantleThermal = detail::SeededSphericalField::build(configuration.seed, 3U);
+        const auto surfaceMagmaThermal = detail::SeededSphericalField::build(configuration.seed, 5U);
+        const auto upperMantleComposition = detail::SeededSphericalField::build(configuration.seed, 2U);
+        const auto lowerMantleComposition = detail::SeededSphericalField::build(configuration.seed, 4U);
+        std::vector<double> lowerThermalSamples(columnCount, 0.0);
+        std::vector<double> upperThermalSamples(columnCount, 0.0);
+        std::vector<double> surfaceThermalSamples(columnCount, 0.0);
+        std::vector<double> lowerCompositionSamples(columnCount, 0.0);
+        std::vector<double> upperCompositionSamples(columnCount, 0.0);
         for (std::uint32_t column = 0U; column < columnCount; ++column) {
             const auto& direction = grid->cellDirections[column];
-            thermalPattern[column] = thermalField.evaluate(direction);
-            compositionPattern[column] = compositionField.evaluate(direction);
+            lowerThermalSamples[column] = lowerMantleThermal.evaluate(direction);
+            upperThermalSamples[column] = upperMantleThermal.evaluate(direction);
+            surfaceThermalSamples[column] = surfaceMagmaThermal.evaluate(direction);
+            lowerCompositionSamples[column] = lowerMantleComposition.evaluate(direction);
+            upperCompositionSamples[column] = upperMantleComposition.evaluate(direction);
         }
-        normalizeZeroMeanAndUnitPeak(thermalPattern, grid->cellSolidAnglesSteradians);
-        normalizeZeroMeanAndUnitPeak(compositionPattern, grid->cellSolidAnglesSteradians);
+        std::vector<double> layerThermal(columnCount, 0.0);
+        std::vector<double> layerComposition(columnCount, 0.0);
+        const std::uint32_t interiorLayerSpan = radialLayerCount > 2U ? (radialLayerCount - 2U) : 1U;
+        for (std::uint32_t layer = 0U; layer < radialLayerCount; ++layer) {
+            const bool isSurfaceLayer = (layer + 1U == radialLayerCount);
+            const double mantleFraction =
+                std::clamp(static_cast<double>(layer) / static_cast<double>(interiorLayerSpan), 0.0, 1.0);
+            const double mantleWeight = mantleFraction * mantleFraction * (3.0 - 2.0 * mantleFraction);
+            for (std::uint32_t column = 0U; column < columnCount; ++column) {
+                const double interiorThermal =
+                    (1.0 - mantleWeight) * lowerThermalSamples[column] + mantleWeight * upperThermalSamples[column];
+                layerThermal[column] = isSurfaceLayer
+                                           ? (0.75 * upperThermalSamples[column] + 0.25 * surfaceThermalSamples[column])
+                                           : interiorThermal;
+                layerComposition[column] = (1.0 - mantleWeight) * lowerCompositionSamples[column] +
+                                           mantleWeight * upperCompositionSamples[column];
+            }
+            normalizeZeroMeanAndUnitPeak(layerThermal, grid->cellSolidAnglesSteradians);
+            normalizeZeroMeanAndUnitPeak(layerComposition, grid->cellSolidAnglesSteradians);
+            for (std::uint32_t column = 0U; column < columnCount; ++column) {
+                const std::size_t flatIndex = static_cast<std::size_t>(column) * radialLayerCount + layer;
+                shellThermalPattern[flatIndex] = layerThermal[column];
+                shellCompositionPattern[flatIndex] = layerComposition[column];
+            }
+        }
     }
 
     world::MaterialFields fields{};
@@ -357,8 +396,8 @@ std::expected<InitializedPlanet, std::string> initializePlanet(const PlanetIniti
         double sulfurSum = 0.0;
         for (std::uint32_t column = 0U; column < columnCount; ++column) {
             const double share = grid->cellSolidAnglesSteradians[column] / totalSolidAngle;
-            const double variation = compositionSwing * compositionPattern[column];
             const std::size_t flatIndex = static_cast<std::size_t>(column) * radialLayerCount + layer;
+            const double variation = compositionSwing * shellCompositionPattern[flatIndex];
             const double rawIron = zone.ironMassKilograms * share * (1.0 + variation);
             const double rawSilicate = zone.silicateMassKilograms * share * (1.0 - variation * 0.5);
             const double rawSulfur = zone.sulfurMassKilograms * share * (1.0 - variation * 0.5);
@@ -382,9 +421,28 @@ std::expected<InitializedPlanet, std::string> initializePlanet(const PlanetIniti
     }
 
     // Scale lateral thermal heterogeneity linearly with mixingAmplitude around the hydrostatic profile.
+    // Turbulent low-viscosity liquid magma oceans (T_surface > solidus; Solomatov 2007; Elkins-Tanton 2008) homogenize
+    // Year-0 surface thermal swings (~1.56x) so the magma ocean cools smoothly without freezing isolated giant islands
+    // while preserving monotone dt-convergence across lockup, whereas solid-state Archean initializations
+    // (T_surface < solidus) preserve full solid-state convective lateral contrast (~3.0x). Linear in mixingAmplitude.
+    const double surfaceZoneTemperatureKelvin = zones.back().temperatureKelvin;
+    const double surfaceZonePressurePascals = zones.back().pressurePascals;
+    const auto* silicateEquation =
+        thermodynamics::findMaterialEquationOfState(laws, thermodynamics::forsteriteComponent);
+    const double surfaceZoneLiquidFraction =
+        silicateEquation != nullptr
+            ? thermodynamics::liquidMassFraction(
+                  surfaceZoneTemperatureKelvin,
+                  thermodynamics::solidusTemperatureKelvin(*silicateEquation, surfaceZonePressurePascals),
+                  thermodynamics::liquidusTemperatureKelvin(*silicateEquation, surfaceZonePressurePascals))
+            : 0.0;
+    const double surfaceThermalGain = 3.0 - 1.50 * std::clamp(surfaceZoneLiquidFraction, 0.0, 1.0);
     const double surfaceThermalAmplitudeKelvin =
-        std::min(configuration.mixingAmplitude * configuration.potentialTemperatureKelvin * 3.0,
+        std::min(configuration.mixingAmplitude * configuration.potentialTemperatureKelvin * surfaceThermalGain,
                  configuration.potentialTemperatureKelvin * 0.65);
+    const double interiorThermalAmplitudeKelvin =
+        std::min(configuration.mixingAmplitude * configuration.potentialTemperatureKelvin * 1.22,
+                 configuration.potentialTemperatureKelvin * 0.36);
 
     std::vector<thermodynamics::ThermodynamicState> materialStates;
     materialStates.reserve(totalCells);
@@ -418,8 +476,8 @@ std::expected<InitializedPlanet, std::string> initializePlanet(const PlanetIniti
             const double depthRatio = static_cast<double>(layer + 1U) / static_cast<double>(radialLayerCount);
             const double thermalDelta =
                 (layer == radialLayerCount - 1U)
-                    ? (surfaceThermalAmplitudeKelvin * thermalPattern[column])
-                    : (surfaceThermalAmplitudeKelvin * 0.35 * depthRatio * depthRatio * thermalPattern[column]);
+                    ? (surfaceThermalAmplitudeKelvin * shellThermalPattern[flatIndex])
+                    : (interiorThermalAmplitudeKelvin * depthRatio * depthRatio * shellThermalPattern[flatIndex]);
             const double cellTemperature = std::clamp(zone.temperatureKelvin + thermalDelta, 350.0, 15000.0);
 
             std::array<world::ComponentMass, 3> mixtureBuffer{};

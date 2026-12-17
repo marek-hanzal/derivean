@@ -22,9 +22,10 @@ namespace derivean::simulation::thermalEvolution {
                                                           double secondConductivityWattsPerMeterKelvin) noexcept;
 
 // Constructs the canonical undirected thermal conductance network and CSR adjacency directly
-// from frozen Voronoi-column MaterialFields geometry and per-cell effective thermal conductivities.
+// from frozen Voronoi-column MaterialFields geometry, per-cell effective thermal conductivities,
+// and optional per-column continental tectosphere thermal-blanketing resistance thicknesses [m].
 [[nodiscard]] std::expected<ConductanceNetwork, std::string> buildConductanceNetwork(
     const world::MaterialFields& fields, std::span<const CellThermalProperties> cellProperties,
-    core::WorkQueue* workQueue = nullptr);
+    core::WorkQueue* workQueue = nullptr, std::span<const double> columnContinentalBlanketingResistanceMeters = {});
 
 } // namespace derivean::simulation::thermalEvolution

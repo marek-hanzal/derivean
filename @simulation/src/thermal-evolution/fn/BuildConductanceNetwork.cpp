@@ -89,7 +89,7 @@ double computePairConductanceWattsPerKelvin(double faceAreaSquareMeters, double 
 
 std::expected<ConductanceNetwork, std::string> buildConductanceNetwork(
     const world::MaterialFields& fields, std::span<const CellThermalProperties> cellProperties,
-    core::WorkQueue* workQueue) {
+    core::WorkQueue* workQueue, std::span<const double> columnContinentalBlanketingResistanceMeters) {
     const std::size_t totalCells = world::cellCount(fields);
     if (!fields.grid || fields.radialLayerCount == 0U ||
         totalCells != world::totalColumnCellCount(fields.grid->totalCellCount, fields.radialLayerCount) ||
@@ -148,7 +148,15 @@ std::expected<ConductanceNetwork, std::string> buildConductanceNetwork(
             const double sharedFaceRadius = fields.outerRadiusMeters[lowerCellIndex];
             const double faceArea = world::radialFaceAreaSquareMeters(solidAngle, sharedFaceRadius);
             const double lowerDistance = sharedFaceRadius - centroidRadiiMeters[lowerCellIndex];
-            const double upperDistance = centroidRadiiMeters[upperCellIndex] - sharedFaceRadius;
+            double upperDistance = centroidRadiiMeters[upperCellIndex] - sharedFaceRadius;
+            // Continental tectosphere keel thermal blanketing across the upper-mantle/lid interface (Gurnis 1988;
+            // Coltice et al. 2007; Lenardic et al. 2011; Jaupart & Mareschal 2011): traps mantle heat beneath parked
+            // continents so sub-continental downwellings invert into rifting plumes while keeping shallow crustal K-1
+            // cold and solid; symmetric conductance preserves exact energy conservation.
+            if (layerIndex + 2U == radialLayerCount &&
+                columnIndex < columnContinentalBlanketingResistanceMeters.size()) {
+                upperDistance += std::max(columnContinentalBlanketingResistanceMeters[columnIndex], 0.0);
+            }
             const double conductance = computePairConductanceWattsPerKelvin(
                 faceArea, lowerDistance, cellProperties[lowerCellIndex].thermalConductivityWattsPerMeterKelvin,
                 upperDistance, cellProperties[upperCellIndex].thermalConductivityWattsPerMeterKelvin);
