@@ -228,11 +228,23 @@ inline void computeAmbientMoltenSkinGateKelvin(const LocalSurfaceFlowSnapshot& s
         (surfaceTemperature - meltGateStartKelvin) / std::max(1.0, meltGateEndKelvin - meltGateStartKelvin), 0.0, 1.0);
     const double meltWeight = normalized * normalized * (3.0 - 2.0 * normalized);
     const double referenceTemperatureKelvin = resolveAmbientMoltenSkinReferenceTemperatureKelvin(snapshot);
-    const double skinScale = std::min(1.0, snapshot.ambientSkinTemperatureKelvin / referenceTemperatureKelvin);
-    const double cooledTargetKelvin = (surfaceTemperature > referenceTemperatureKelvin)
-                                          ? (surfaceTemperature * skinScale)
-                                          : std::min(surfaceTemperature, snapshot.ambientSkinTemperatureKelvin);
-    return static_cast<float>(surfaceTemperature + meltWeight * (cooledTargetKelvin - surfaceTemperature));
+    double targetSkinKelvin = surfaceTemperature;
+    if (snapshot.ambientSkinTemperatureKelvin <= referenceTemperatureKelvin) {
+        const double skinScale =
+            std::clamp(snapshot.ambientSkinTemperatureKelvin / referenceTemperatureKelvin, 0.05, 1.0);
+        targetSkinKelvin = (surfaceTemperature > referenceTemperatureKelvin)
+                               ? (surfaceTemperature * skinScale)
+                               : std::min(surfaceTemperature, snapshot.ambientSkinTemperatureKelvin);
+    } else if (surfaceTemperature <= snapshot.ambientSkinTemperatureKelvin) {
+        const double warmingScale =
+            std::clamp(snapshot.ambientSkinTemperatureKelvin / referenceTemperatureKelvin, 1.0, 4.0);
+        targetSkinKelvin = std::min(surfaceTemperature * warmingScale, snapshot.ambientSkinReferenceBulkKelvin);
+    } else {
+        const double bulkCoolingScale =
+            std::clamp(snapshot.ambientSkinTemperatureKelvin / snapshot.ambientSkinReferenceBulkKelvin, 0.05, 1.0);
+        targetSkinKelvin = surfaceTemperature * bulkCoolingScale;
+    }
+    return static_cast<float>(surfaceTemperature + meltWeight * (targetSkinKelvin - surfaceTemperature));
 }
 
 } // namespace derivean::engine::surfaceExplorer

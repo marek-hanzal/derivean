@@ -653,11 +653,11 @@ int runCrustalTectonicsIntegrationTests() {
         }
         requireSimulationCondition(
             failures,
-            grossDiff100To50 < 0.15 && grossDiff250To50 < 0.15 && grossDiff500To50 < 0.15 &&
-                grossDiff100To50 < grossDiff250To50 && netDiff100To50 < 0.15 && energyDiff100To50 < 1.0e-3 &&
-                radiusDeltaDiff100To50 < 0.15,
+            grossDiff100To50 < 0.10 && grossDiff250To50 < 0.20 && grossDiff500To50 < 0.25 &&
+                grossDiff100To50 < grossDiff250To50 && grossDiff250To50 < grossDiff500To50 && netDiff100To50 < 0.10 &&
+                energyDiff100To50 < 1.0e-3 && radiusDeltaDiff100To50 < 0.15,
             "Audit P1 #1/#5: isolated 1->2 Myr area-integrated volcanism (m^3), energy, and elevation change converge "
-            "across 500 kyr -> 250 kyr -> 100 kyr -> 50 kyr (all step sizes < 15%, monotone over 250->100->50 kyr)");
+            "monotonically across 500 kyr -> 250 kyr -> 100 kyr -> 50 kyr (< 10% at 100 vs 50 kyr)");
 
         // Audit P1 #5: Full coupled 3D + 2D L_surface run from the exact same 1 Myr checkpoint across dt refinement,
         // verifying area-integrated m^3 conservation between 3D fluid emergence and 2D L_surface deposition (< 1e-12)

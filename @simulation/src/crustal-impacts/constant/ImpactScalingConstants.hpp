@@ -88,13 +88,16 @@ inline constexpr double complexRimToTransientDiameterCoefficient = 1.17;
 inline constexpr double complexRimTransientDiameterExponent = 1.13;
 
 // Shock heating, Pierazzo, Vickery & Melosh (1997) adiabatic-release melting, and O'Neill et al. (2017) cracking.
+// Through-lithosphere plate cracking requires true basin-forming impacts (D_rim >= 250 km and >= 3.5 * H_lith)
+// whose transient excavation cavity and shock-damage zone breach the full oceanic lithosphere thickness.
 inline constexpr double silicateShockSoundSpeedMetersPerSecond = 5'000.0;
 inline constexpr double silicateShockHugoniotSlope = 1.30;
 inline constexpr double pierazzoShockMeltEnergyMultiplier = 3.0;
 inline constexpr double shockMeltingObliqueVelocityExponent = 0.55;
 inline constexpr double shockMeltingOnsetEffectiveSpeedMetersPerSecond = 4'500.0;
 inline constexpr double shockMeltingFullEffectiveSpeedMetersPerSecond = 14'500.0;
-inline constexpr double giantImpactPlateCrackingMinimumDiameterMeters = 25'000.0;
+inline constexpr double giantImpactPlateCrackingMinimumDiameterMeters = 250'000.0;
+inline constexpr double giantImpactPlateCrackingMinimumDiameterToLithosphereRatio = 3.5;
 inline constexpr double giantImpactFractureOuterRadiusMultiple = 3.4;
 
 // Resolved basin baking threshold factor relative to local Voronoi characteristic cell spacing.

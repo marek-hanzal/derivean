@@ -1,7 +1,9 @@
 #include "SimulationTestSupport.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
+#include "mantle-convection/constant/MantleConvectionConstants.hpp"
 #include "mantle-convection/fn/BuildConvectionNetwork.hpp"
+#include "mantle-convection/fn/EvaluateConvectionBuoyancy.hpp"
 #include "mantle-convection/fn/EvolveMantleConvection.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
@@ -436,7 +438,9 @@ void checkSeriesFaceViscosityRheologyParityAndMeshConvergentDissipation(int& fai
             const double scale = std::max({std::abs(evolved->ledger.netInternalEnergyChangeJoules),
                                            std::abs(evolved->ledger.viscousDissipationEnergyJoules),
                                            std::abs(evolved->ledger.adiabaticAdvectionWorkJoules), 1.0});
-            requireSimulationCondition(failures, std::abs(evolved->ledger.balanceResidualJoules) / scale < 1.0e-11,
+            requireSimulationCondition(failures,
+                                       std::abs(evolved->ledger.balanceResidualJoules) / scale <
+                                           mantleConvection::defaultConvectionEnergyBalanceRelativeTolerance,
                                        "Mesh-consistent Darcy dissipation preserves exact convection energy balance");
             return {evolved->ledger.viscousDissipationEnergyJoules, evolved->ledger.adiabaticAdvectionWorkJoules};
         };
@@ -456,6 +460,34 @@ void checkSeriesFaceViscosityRheologyParityAndMeshConvergentDissipation(int& fai
                 refinementRatio <= 2.0 && adiabaticLevelTwo < 0.0 && adiabaticLevelThree < 0.0,
             "A P0-3: Discrete Darcy viscous dissipation is mesh-convergent from L=2 to L=3 (ratio in [0.5, 2.0], "
             "no 4x blowup) with negative adiabatic decompression work");
+    }
+
+    // 3. Turcotte & Schubert (2014) Eq. 6.329 boundary-layer permeability scaling (c_u = 0.12, K = c_u * D^2 *
+    //    Ra^(-1/3)): continuous across Ra_crit and exact Ra^(-1/3) decay at high Rayleigh numbers.
+    {
+        constexpr double mantleThicknessMeters = 2.9e6;
+        const double maximumPlumeDiameterMeters =
+            mantleConvection::defaultConvectiveLengthFraction * mantleThicknessMeters;
+        const double subcriticalPermeability = mantleConvection::computeGlobalMantlePermeabilityScaleSquareMeters(
+            maximumPlumeDiameterMeters, mantleThicknessMeters, 1000.0,
+            mantleConvection::defaultStokesConvectionDragCoefficient);
+        const double highRayleighPermeability = mantleConvection::computeGlobalMantlePermeabilityScaleSquareMeters(
+            maximumPlumeDiameterMeters, mantleThicknessMeters, 1.0e6,
+            mantleConvection::defaultStokesConvectionDragCoefficient);
+        const double ultraHighRayleighPermeability = mantleConvection::computeGlobalMantlePermeabilityScaleSquareMeters(
+            maximumPlumeDiameterMeters, mantleThicknessMeters, 1.0e9,
+            mantleConvection::defaultStokesConvectionDragCoefficient);
+        const double expectedHighRayleighPermeability = (mantleConvection::boundaryLayerConvectionVelocityPrefactor *
+                                                         mantleThicknessMeters * mantleThicknessMeters) /
+                                                        100.0;
+        const double expectedScalingRatio = highRayleighPermeability / std::max(ultraHighRayleighPermeability, 1.0);
+        requireSimulationCondition(
+            failures,
+            std::abs(highRayleighPermeability - expectedHighRayleighPermeability) / expectedHighRayleighPermeability <
+                    1.0e-12 &&
+                std::abs(expectedScalingRatio - 10.0) < 1.0e-12 && highRayleighPermeability < subcriticalPermeability,
+            "Turcotte & Schubert (2014) Eq. 6.329 permeability matches c_u * D^2 * Ra^(-1/3) with exact 10x drop per "
+            "1000x Ra increase");
     }
 }
 

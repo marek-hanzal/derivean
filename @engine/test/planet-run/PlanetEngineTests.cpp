@@ -14,6 +14,7 @@
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
 #include "surface-relief/fn/ReadSurfaceColumnProperties.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
+#include "thermodynamics/fn/ComponentLaws.hpp"
 
 #include <glm/geometric.hpp>
 
@@ -21,6 +22,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <map>
 #include <numbers>
 #include <thread>
 
@@ -356,9 +358,24 @@ bool checkPlanetEngine() {
     if (stepOne.snapshot->lastInterval && stepOne.snapshot->lastInterval->endpointBalance) {
         const auto& balance = *stepOne.snapshot->lastInterval->endpointBalance;
         const double totalPlanetaryMass = inventory.material ? inventory.material->massKilograms : 1.0;
+        const auto componentLaws = simulation::thermodynamics::defaultComponentLaws();
+        std::map<std::uint32_t, double> familyMassDeltaKilograms;
+        double totalMassDeltaKilograms = 0.0;
         for (const auto& massDelta : balance.components) {
-            ok &= checkFailure(std::abs(massDelta.kilograms) / totalPlanetaryMass < 1.0e-13,
-                               "Coupled thermal + radial step conserves every species mass to < 1e-13");
+            totalMassDeltaKilograms += massDelta.kilograms;
+            const auto* equation =
+                simulation::thermodynamics::findMaterialEquationOfState(componentLaws, massDelta.component);
+            const std::uint32_t familyKey = (equation != nullptr && equation->conservedChemicalFamily != 0U)
+                                                ? equation->conservedChemicalFamily
+                                                : (1000U + massDelta.component);
+            familyMassDeltaKilograms[familyKey] += massDelta.kilograms;
+        }
+        ok &= checkFailure(std::abs(totalMassDeltaKilograms) / totalPlanetaryMass < 1.0e-13,
+                           "Coupled Deep Time step conserves total planetary mass to < 1e-13");
+        for (const auto& [familyKey, familyDeltaKilograms] : familyMassDeltaKilograms) {
+            static_cast<void>(familyKey);
+            ok &= checkFailure(std::abs(familyDeltaKilograms) / totalPlanetaryMass < 1.0e-13,
+                               "Coupled Deep Time step conserves every chemical family mass to < 1e-13");
         }
         // Over a Hadean Deep Time step, core differentiation, radiogenic decay, and surface quench
         // exchange >1e29 J of internal energy while rebuilding SurfaceReference and surfaceBvh.

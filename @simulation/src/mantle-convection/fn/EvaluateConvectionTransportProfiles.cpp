@@ -1,6 +1,7 @@
 // Cohesive mantle convection shell mass, EOS thermal transport, silicate mantle depth, and Rayleigh-number
-// permeability evaluator (~265 lines): detects true silicate mantle thickness excluding metallic core layers and
-// computes global boundary-layer permeability scale so local Darcy mobility scales strictly as eta_face^(-1).
+// permeability evaluator (~274 lines): detects true silicate mantle thickness excluding metallic core layers and
+// computes Turcotte & Schubert (2014) Eq. 6.329 global boundary-layer permeability using convecting interior harmonic
+// viscosity so local Darcy mobility scales strictly as eta_face^(-1) without soft-asthenosphere blowup.
 #include "mantle-convection/fn/EvaluateConvectionBuoyancy.hpp"
 
 #include "matter/fn/ColumnGeometry.hpp"
@@ -193,7 +194,7 @@ SilicateMantleDepthProfile computeSilicateMantleDepthProfile(const world::Materi
     world::CompensatedSum gravitySum{};
     world::CompensatedSum expansionSum{};
     world::CompensatedSum diffusivitySum{};
-    world::CompensatedSum logViscositySum{};
+    world::CompensatedSum inverseViscositySum{};
     for (std::uint32_t layerIndex = mantleBaseLayer; layerIndex <= interiorTopLayer; ++layerIndex) {
         for (std::uint32_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
             const std::uint32_t cellIndex = world::columnCellIndex(columnIndex, layerIndex, radialLayerCount);
@@ -208,7 +209,7 @@ SilicateMantleDepthProfile computeSilicateMantleDepthProfile(const world::Materi
             world::accumulate(expansionSum, cellVolume * thermalProfiles.thermalExpansionsPerKelvin[cellIndex]);
             world::accumulate(diffusivitySum,
                               cellVolume * thermalProfiles.thermalDiffusivitiesSquareMetersPerSecond[cellIndex]);
-            world::accumulate(logViscositySum, cellVolume * std::log(cellViscosity));
+            world::accumulate(inverseViscositySum, cellVolume / cellViscosity);
         }
     }
 
@@ -224,17 +225,21 @@ SilicateMantleDepthProfile computeSilicateMantleDepthProfile(const world::Materi
 
     double globalRayleighNumber = 0.0;
     const double totalInteriorVolume = world::combined(volumeSum);
-    if (totalInteriorVolume > 0.0) {
+    const double totalFluidityVolume = world::combined(inverseViscositySum);
+    if (totalInteriorVolume > 0.0 && totalFluidityVolume > 0.0) {
         const double meanDensity = world::combined(densitySum) / totalInteriorVolume;
         const double meanGravity = world::combined(gravitySum) / totalInteriorVolume;
         const double meanExpansion = world::combined(expansionSum) / totalInteriorVolume;
         const double meanDiffusivity = world::combined(diffusivitySum) / totalInteriorVolume;
-        const double geometricMeanViscosity = std::exp(world::combined(logViscositySum) / totalInteriorVolume);
+        // Volume-weighted harmonic viscosity (reciprocal of mean fluidity <1/eta>_V) represents the actively
+        // convecting low-viscosity interior so stiff deep mantle cannot bias Ra downward and over-amplify hot
+        // asthenospheric faces, while every face still keeps strict eta_face^(-1) scaling across stiff LAB/CMB walls.
+        const double effectiveConvectingViscosityPascalSeconds = totalInteriorVolume / totalFluidityVolume;
         if (meanDensity > 0.0 && meanGravity > 0.0 && meanExpansion > 0.0 && meanDiffusivity > 0.0 &&
-            geometricMeanViscosity > 0.0) {
+            effectiveConvectingViscosityPascalSeconds > 0.0) {
             globalRayleighNumber = (meanDensity * meanGravity * meanExpansion * temperatureContrast * mantleThickness *
                                     mantleThickness * mantleThickness) /
-                                   (meanDiffusivity * geometricMeanViscosity);
+                                   (meanDiffusivity * effectiveConvectingViscosityPascalSeconds);
         }
     }
 
@@ -251,17 +256,20 @@ double computeGlobalMantlePermeabilityScaleSquareMeters(double maximumPlumeDiame
                                                         double silicateMantleThicknessMeters,
                                                         double globalMantleRayleighNumber,
                                                         double stokesDragCoefficient) noexcept {
-    double plumeDiameter = maximumPlumeDiameterMeters;
+    const double maximumPermeabilityScaleSquareMeters =
+        (maximumPlumeDiameterMeters * maximumPlumeDiameterMeters) / stokesDragCoefficient;
     if (globalMantleRayleighNumber > criticalRayleighNumberRigidBoundaries && silicateMantleThicknessMeters > 0.0) {
-        // Turcotte & Schubert (2014) Ch. 6 Eq. 6.329 boundary-layer scaling: d_plume = D * (Ra_crit / Ra)^(1/6)
-        // yields global convective speed v ~ Ra^(2/3), while keeping permeability scale independent of local face
-        // viscosity so Darcy face mobility scales strictly as eta_face^(-1).
-        const double boundaryLayerDiameter =
-            silicateMantleThicknessMeters *
-            std::sqrt(std::cbrt(criticalRayleighNumberRigidBoundaries / globalMantleRayleighNumber));
-        plumeDiameter = std::min(maximumPlumeDiameterMeters, boundaryLayerDiameter);
+        // Turcotte & Schubert (2014) Ch. 6 Eq. 6.329 boundary-layer velocity scaling:
+        // u_0 = c_u * (kappa / D) * Ra^(2/3) (c_u = 0.15 for whole-mantle cell aspect ratio lambda / D ~= 1.12).
+        // Matching Darcy velocity v ~ (K_global / eta_eff) * (rho * g * alpha * Delta_T) = K_global * (kappa / D^3) *
+        // Ra gives K_global = c_u * D^2 * Ra^(-1/3), keeping local face mobility strictly proportional to
+        // eta_face^(-1).
+        const double boundaryLayerPermeabilityScaleSquareMeters =
+            (boundaryLayerConvectionVelocityPrefactor * silicateMantleThicknessMeters * silicateMantleThicknessMeters) /
+            std::cbrt(globalMantleRayleighNumber);
+        return std::min(maximumPermeabilityScaleSquareMeters, boundaryLayerPermeabilityScaleSquareMeters);
     }
-    return (plumeDiameter * plumeDiameter) / stokesDragCoefficient;
+    return maximumPermeabilityScaleSquareMeters;
 }
 
 } // namespace derivean::simulation::mantleConvection

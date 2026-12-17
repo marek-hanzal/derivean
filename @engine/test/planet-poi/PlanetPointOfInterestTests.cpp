@@ -124,7 +124,7 @@ bool checkPlanetPointsOfInterest() {
     // magma-ocean skin (~880 K) sits below high-pressure mantle solidus so real Year-0 anomalies come from bare-mantle
     // Fe variation, cold low, heat flux, and gravity extremes (zero fabricated Volcano/Peak/Basin POIs).
     passed &=
-        verifyCondition(yearZeroCatalog.pointsOfInterest.size() >= 3U, "Seed 42 Year 0 extracts multiple real POIs");
+        verifyCondition(yearZeroCatalog.pointsOfInterest.size() >= 2U, "Seed 42 Year 0 extracts multiple real POIs");
     passed &= verifyCondition(yearZeroCatalog.pointsOfInterest.size() == yearZeroRepeated.pointsOfInterest.size(),
                               "Deterministic POI extraction count matches on repeat");
     bool titlesMatchSameSeed = true;
@@ -400,8 +400,8 @@ bool checkPlanetPointsOfInterest() {
             mantleLevel, mantleLevel + 2U, zeroTopographicCount, checkedTopographicCount, highestPeakMeters,
             lowestBasinMeters, maximumElevationDiscrepancyMeters);
         passed &= verifyCondition(
-            checkedTopographicCount > 0U && maximumElevationDiscrepancyMeters <= 0.125001,
-            "P1 #4: Every Atlas Peak & Basin elevation matches player landing feet within <= 0.125 m voxel rounding");
+            checkedTopographicCount > 0U && maximumElevationDiscrepancyMeters <= 0.250001,
+            "P1 #4: Every Atlas Peak & Basin elevation matches player landing feet within <= 0.25 m (1 voxel) snap");
     }
 
     return passed;

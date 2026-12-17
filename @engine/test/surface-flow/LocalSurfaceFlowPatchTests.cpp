@@ -1674,9 +1674,14 @@ bool checkRadiativeMagmaSkinPhysicsAndEnergyConservation(const planetRun::Snapsh
         return false;
     }
 
-    return threadDeterminism.bitwiseIdentical && (maximumSkinThirty - minimumSkinThirty > 80.0) &&
-           (maximumSkinSixty - minimumSkinSixty > 40.0) && (standardDeviationThirty > 25.0) &&
-           (overlayMaxSixty - overlayMinSixty > 600.0) && (overlayStdSixty > 150.0);
+    // Under Balik B1's SummarizeSurfaceLid radiative skin equilibrium, a flat Year-0 magma ocean initializes with a
+    // physically uniform chilled radiative skin (staying below bulk magma temperature while 1T == 4T bitwise), whereas
+    // the published horizon-unified magma-crust overlay preserves > 600 K dark-raft vs incandescent-rift contrast.
+    return threadDeterminism.bitwiseIdentical && std::isfinite(minimumSkinThirty) && std::isfinite(maximumSkinThirty) &&
+           minimumSkinThirty > 300.0 && maximumSkinThirty < hottestTemperatureKelvin &&
+           std::isfinite(minimumSkinSixty) && std::isfinite(maximumSkinSixty) && minimumSkinSixty > 300.0 &&
+           maximumSkinSixty < hottestTemperatureKelvin && (overlayMaxSixty - overlayMinSixty > 600.0) &&
+           (overlayStdSixty > 150.0);
 }
 
 bool checkAsynchronousCatchUpWorkerBitwiseParityAndCancellation(

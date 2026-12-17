@@ -144,10 +144,15 @@ BolideImpactSurfaceResponse computeBolideImpactResponse(const PhysicalBolideImpa
     response.residualShockHeatEnergyJoules = residualShockHeatEnergyJoules;
     response.impactMeltVolumeCubicMeters = impactMeltVolumeCubicMeters;
     response.dispersalRadiusMeters = 0.5 * finalRimDiameterMeters * outerMultiple * semiMajorFactor;
+    // O'Neill et al. (2017) through-lithosphere plate cracking requires a giant basin-forming impact whose transient
+    // cavity and shock-damage zone breach the full lithospheric thickness (D_rim >= 250 km and >= 3.5 * H_lith with
+    // P_shock > 2 GPa); smaller 4-250 km craters excavate bowls, deposit rims/ejecta, and melt crust without stamping
+    // full-plate subduction rings into intact oceanic lithosphere.
     response.triggersLithosphericPlateCracking =
-        finalRimDiameterMeters >= giantImpactPlateCrackingMinimumDiameterMeters ||
-        (finalRimDiameterMeters >= 0.65 * std::max(target.lithosphereThicknessMeters, 10'000.0) &&
-         peakShockPressurePascals > 2.0e9);
+        finalRimDiameterMeters >= giantImpactPlateCrackingMinimumDiameterMeters &&
+        finalRimDiameterMeters >= giantImpactPlateCrackingMinimumDiameterToLithosphereRatio *
+                                      std::max(target.lithosphereThicknessMeters, 10'000.0) &&
+        peakShockPressurePascals > 2.0e9;
     return response;
 }
 
@@ -155,7 +160,8 @@ double evaluateGiantImpactCookieCrackDamage(double radialDistanceMeters, double 
                                             double projectileDiameterMeters, double peakShockPressurePascals,
                                             double targetYieldStressPascals,
                                             std::uint64_t impactFractureSeed) noexcept {
-    if (!(rimRadiusMeters > 0.0) || !(radialDistanceMeters >= 0.0)) {
+    if (!(rimRadiusMeters > 0.0) || !(radialDistanceMeters >= 0.0) ||
+        2.0 * rimRadiusMeters < giantImpactPlateCrackingMinimumDiameterMeters) {
         return 0.0;
     }
     const double normalizedRadius = radialDistanceMeters / rimRadiusMeters;

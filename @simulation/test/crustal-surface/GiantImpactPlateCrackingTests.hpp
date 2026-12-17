@@ -285,6 +285,42 @@ inline void checkGiantImpactCracksRigidPlateAndMoltenOceanAccounting(int& failur
                 1.0e-5,
         "Same giant iron bolide hitting a 2,100 K molten magma ocean accretes exact iron volume into surfaceCap "
         "and delivers positive shock heat flux with zero crater bowl or brittle damage");
+
+    // Verify a sub-basin ~35 km silicate crater (2.5 km projectile on 45 km lithosphere) excavates and deposits
+    // melt/ejecta conservatively WITHOUT punching a through-lithosphere O'Neill (2017) plasticDamage ring!
+    const double smallCraterProjectileDiameterMeters = 2'500.0;
+    const double silicateDensity = speciesCatalog.silicateChondriticDensityKilogramsPerCubicMeter;
+    const double smallCraterMassKilograms = silicateDensity * (std::numbers::pi / 6.0) *
+                                            smallCraterProjectileDiameterMeters * smallCraterProjectileDiameterMeters *
+                                            smallCraterProjectileDiameterMeters;
+    const PhysicalBolideImpactEvent smallCraterBolide{
+        .impactTimeSeconds = 200.0,
+        .impactDirectionUnit = core::normalizeVector({0.0, 1.0, 0.0}),
+        .projectileMassKilograms = smallCraterMassKilograms,
+        .projectileDensityKilogramsPerCubicMeter = silicateDensity,
+        .projectileSpeciesKey = speciesCatalog.silicateChondriticSpeciesKey,
+        .impactSpeedMetersPerSecond = 17'000.0,
+        .impactAngleRadians = 0.25 * std::numbers::pi,
+        .kineticEnergyJoules = 0.5 * smallCraterMassKilograms * 17'000.0 * 17'000.0,
+    };
+    CrustalSurfaceState smallCraterState = makeRigidColdPlateState(290.0F);
+    CrustalImpactEvolutionInputs smallCraterInputs = impactInputs;
+    smallCraterInputs.planetRadiusMeters = 6.371e6;
+    smallCraterInputs.escapeVelocityMetersPerSecond = std::sqrt(2.0 * 9.81 * 6.371e6);
+    smallCraterInputs.surfaceSkinTemperatureKelvin = smallCraterState.surfaceSkinTemperatureKelvin;
+    smallCraterInputs.plasticDamage = smallCraterState.plasticDamage;
+    smallCraterInputs.lithosphereThicknessMeters = thinShellInputs.lithosphereThicknessMeters;
+    smallCraterInputs.explicitInjectedBolides = std::span{&smallCraterBolide, 1U};
+    CrustalImpactSurfaceFeedback smallCraterFeedback{};
+    const auto smallCraterSummary =
+        evolveCrustalImpacts(surfaceGrid, smallCraterInputs, smallCraterState.impactCatalog, &smallCraterFeedback);
+    const double smallCraterPeakDamage = *std::ranges::max_element(smallCraterFeedback.cellPlasticDamageBoost);
+    requireSimulationCondition(
+        failures,
+        smallCraterSummary.stepBolideCount == 1U && smallCraterSummary.survivingMacroCraterCount == 1U &&
+            smallCraterSummary.stepImpactMeltVolumeCubicMeters > 0.0 && !smallCraterFeedback.hasAnyDamageChange &&
+            smallCraterPeakDamage == 0.0,
+        "Sub-basin ~35 km crater forms a macro crater with conserved melt and exact 0.0 through-plate plasticDamage");
 }
 
 } // namespace derivean::simulation::test

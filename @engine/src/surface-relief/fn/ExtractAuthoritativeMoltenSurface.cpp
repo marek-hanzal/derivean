@@ -19,10 +19,12 @@ struct ResolvedMoltenCell {
     double meltPercolationThreshold = 0.40;
 };
 
-[[nodiscard]] bool isActivelyMolten(double skinTemperatureKelvin, const ResolvedMoltenCell& cell) noexcept {
+[[nodiscard]] bool isActivelyMolten(const ResolvedMoltenCell& cell) noexcept {
+    // An authoritative percolating liquid magma column or pending molten lava sheet remains actively molten even when
+    // its millimeter radiative chill skin sits below solidus (Balik B1 SummarizeSurfaceLid, ~880 K over 2040 K ocean);
+    // solidified ancient emplaced flows are already excluded by the super-solidus gate before populating mobileDepth.
     return cell.solidusTemperatureKelvin >= minimumSilicateMagmaSolidusKelvin &&
            cell.liquidusTemperatureKelvin > cell.solidusTemperatureKelvin &&
-           skinTemperatureKelvin > cell.solidusTemperatureKelvin &&
            cell.mobileDepthMeters > magmaCrustMinimumDepthMeters &&
            cell.liquidMassFraction > std::max(0.0, cell.meltPercolationThreshold - 0.02);
 }
@@ -49,8 +51,7 @@ void writeCell(AuthoritativeMoltenSurfaceFields& fields, std::uint32_t cellIndex
 }
 
 void mergePendingMobileFluidCells(const simulation::crustalSurface::CrustalSurfaceState& crustalSurface,
-                                  std::span<const double> cellSurfaceTemperaturesKelvin, std::uint32_t cellCount,
-                                  AuthoritativeMoltenSurfaceFields& fieldsInOut) noexcept {
+                                  std::uint32_t cellCount, AuthoritativeMoltenSurfaceFields& fieldsInOut) noexcept {
     for (const auto& pendingCell : crustalSurface.pendingMobileSurfaceFluid.cells) {
         if (pendingCell.cellIndex >= cellCount || !(pendingCell.thicknessMeters > magmaCrustMinimumDepthMeters) ||
             !(pendingCell.solidusTemperatureKelvin > 0.0) ||
@@ -59,8 +60,7 @@ void mergePendingMobileFluidCells(const simulation::crustalSurface::CrustalSurfa
         }
         const std::uint32_t cellIndex = pendingCell.cellIndex;
         const ResolvedMoltenCell current = readCell(fieldsInOut, cellIndex);
-        if (pendingCell.thicknessMeters >= current.mobileDepthMeters ||
-            !isActivelyMolten(cellSurfaceTemperaturesKelvin[cellIndex], current)) {
+        if (pendingCell.thicknessMeters >= current.mobileDepthMeters || !isActivelyMolten(current)) {
             const double span =
                 std::max(pendingCell.liquidusTemperatureKelvin - pendingCell.solidusTemperatureKelvin, 20.0);
             writeCell(fieldsInOut, cellIndex,
@@ -158,8 +158,7 @@ AuthoritativeMoltenSurfaceFields extractAuthoritativeMoltenSurfaceFields(
                     const double span = std::max(capWindow.liquidusKelvin - capWindow.solidusKelvin, 20.0);
                     const double capLiquidFraction =
                         std::clamp((skinTemperatureKelvin - capWindow.solidusKelvin) / span, 0.0, 1.0);
-                    if (!isActivelyMolten(skinTemperatureKelvin, resolved) ||
-                        emplacedThickness > resolved.mobileDepthMeters) {
+                    if (!isActivelyMolten(resolved) || emplacedThickness > resolved.mobileDepthMeters) {
                         resolved.mobileDepthMeters = std::max(resolved.mobileDepthMeters, emplacedThickness);
                         resolved.liquidMassFraction = std::max(resolved.liquidMassFraction, capLiquidFraction);
                         resolved.solidusTemperatureKelvin = capWindow.solidusKelvin;
@@ -186,14 +185,14 @@ AuthoritativeMoltenSurfaceFields extractAuthoritativeMoltenSurfaceFields(
     }
 
     if (crustalSurface != nullptr) {
-        mergePendingMobileFluidCells(*crustalSurface, cellSurfaceTemperaturesKelvin, cellCount, fields);
+        mergePendingMobileFluidCells(*crustalSurface, cellCount, fields);
     }
 
     bool anyActiveMolten = false;
     const bool hasNeighbors =
         surfaceGrid.cellPolygonVertexCounts.size() == cellCount && surfaceGrid.cellNeighborIndices.size() == cellCount;
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        if (!isActivelyMolten(cellSurfaceTemperaturesKelvin[cellIndex], readCell(fields, cellIndex))) {
+        if (!isActivelyMolten(readCell(fields, cellIndex))) {
             continue;
         }
         anyActiveMolten = true;

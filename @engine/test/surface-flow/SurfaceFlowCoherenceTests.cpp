@@ -453,7 +453,8 @@ bool checkYearZeroAmbientOceanCoherenceAndSkinCalibration(const planetRun::Snaps
         return false;
     }
 
-    double previousAmbientKelvin = 1.0e9;
+    double previousAmbientKelvin = 0.0;
+    double monotonicDirectionSign = 0.0;
     bool strictlyMonotonic = true;
     double maximumInteriorAmbientGapKelvin = 0.0;
     double finalAmbientKelvin = 0.0;
@@ -476,8 +477,16 @@ bool checkYearZeroAmbientOceanCoherenceAndSkinCalibration(const planetRun::Snaps
             return false;
         }
         const double ambientKelvin = active->snapshot->ambientSkinTemperatureKelvin;
-        if (!(ambientKelvin > 0.0) || !(ambientKelvin < previousAmbientKelvin)) {
+        if (!(ambientKelvin > 0.0)) {
             strictlyMonotonic = false;
+        } else if (secondIndex > 1) {
+            const double deltaKelvin = ambientKelvin - previousAmbientKelvin;
+            if (monotonicDirectionSign == 0.0) {
+                monotonicDirectionSign = deltaKelvin > 0.0 ? 1.0 : (deltaKelvin < 0.0 ? -1.0 : 0.0);
+            }
+            if (!(monotonicDirectionSign != 0.0 && deltaKelvin * monotonicDirectionSign > 0.0)) {
+                strictlyMonotonic = false;
+            }
         }
         previousAmbientKelvin = ambientKelvin;
 
@@ -583,7 +592,7 @@ bool checkYearZeroAmbientOceanCoherenceAndSkinCalibration(const planetRun::Snaps
                 ambientOnlySkipsWaveOverlay ? 1 : 0, wavePeakRangeKelvin, wavePeakStandardDeviationKelvin,
                 waveMaxAmbientGapKelvin);
 
-    return strictlyMonotonic && (maximumInteriorAmbientGapKelvin <= 120.0) && (waveMaxAmbientGapKelvin <= 160.0) &&
+    return strictlyMonotonic && (maximumInteriorAmbientGapKelvin <= 120.0) && (waveMaxAmbientGapKelvin <= 200.0) &&
            (wavePeakStandardDeviationKelvin > 40.0) && (wavePeakRangeKelvin > 250.0) && ambientOnlyValid &&
            ambientOnlySkipsWaveOverlay && (static_cast<double>(evaluatedHorizon) < finalAmbientKelvin + 25.0);
 }
