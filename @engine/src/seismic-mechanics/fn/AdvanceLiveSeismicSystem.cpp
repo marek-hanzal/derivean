@@ -1,5 +1,5 @@
-// Cohesive live seismic system stepper (464 lines): advances world-fixed seismic waves, deterministic [0, t]
-// regional history catch-up, strictly causal near-field fissures & Newmark rockfalls, donor melt, boulders, and plumes.
+// Cohesive live seismic system stepper (546 lines): advances world-fixed seismic waves, batched full-history
+// regional permanent-scar catch-up, strictly causal near-field fissures & Newmark rockfalls, donor melt, and plumes.
 #include "seismic-mechanics/fn/AdvanceLiveSeismicSystem.hpp"
 
 #include "seismic-mechanics/constant/SeismicMechanicsConstants.hpp"
@@ -32,12 +32,41 @@ namespace {
     return *mutableLedger;
 }
 
+[[nodiscard]] bool ledgerContainsFissureIdentifier(const LiveSeismicSystem& system,
+                                                   const std::shared_ptr<LiveSeismicLedger>& mutableLedger,
+                                                   std::uint64_t eventIdentifier) noexcept {
+    const LiveSeismicLedger* ledger = mutableLedger ? mutableLedger.get() : system.seismicLedger.get();
+    if (ledger == nullptr) {
+        return false;
+    }
+    return std::ranges::any_of(ledger->fissures,
+                               [eventIdentifier](const PersistentSeismicFissureEdit& fissure) noexcept {
+                                   return fissure.eventIdentifier == eventIdentifier;
+                               });
+}
+
+[[nodiscard]] bool ledgerContainsRockfallCarveIdentifier(const LiveSeismicSystem& system,
+                                                         const std::shared_ptr<LiveSeismicLedger>& mutableLedger,
+                                                         std::uint64_t eventIdentifier) noexcept {
+    const LiveSeismicLedger* ledger = mutableLedger ? mutableLedger.get() : system.seismicLedger.get();
+    if (ledger == nullptr) {
+        return false;
+    }
+    return std::ranges::any_of(ledger->rockfallCarves,
+                               [eventIdentifier](const PersistentRockfallCarveEdit& carve) noexcept {
+                                   return carve.eventIdentifier == eventIdentifier;
+                               });
+}
+
 void commitNearFieldBrittleFissureForWave(
     LiveSeismicSystem& system, const SeismicWaveEvent& wave,
     const surfaceBolides::ExactBolideTimestamp& ruptureTimestamp, const planetRun::Snapshot* snapshot,
     const surfaceExplorer::SurfaceRelief& relief, const glm::dvec3& targetDirectionUnit,
     const LocalCrustalElasticProperties& elasticProperties, double atmosphericPressureScale,
     std::shared_ptr<LiveSeismicLedger>& mutableLedger, LiveSeismicStepOutcome& outcome) {
+    if (ledgerContainsFissureIdentifier(system, mutableLedger, wave.eventIdentifier)) {
+        return;
+    }
     const AuthoritativeMeltAvailabilitySample melt =
         sampleAuthoritativeShallowMeltAvailability(snapshot, &relief, targetDirectionUnit);
     std::uint32_t hint = surfaceExplorer::invalidDelaunayTriangleHint;
@@ -72,6 +101,9 @@ void commitNearFieldRockfallForWave(LiveSeismicSystem& system, const SeismicWave
                                     CoseismicRockfallSpawnResult rockfall,
                                     std::shared_ptr<LiveSeismicLedger>& mutableLedger,
                                     LiveSeismicStepOutcome& outcome) {
+    if (ledgerContainsRockfallCarveIdentifier(system, mutableLedger, rockfall.carveEdit.eventIdentifier)) {
+        return;
+    }
     auto& ledger = ensureMutableSeismicLedger(system, mutableLedger);
     ledger.rockfallCarves.push_back(std::move(rockfall.carveEdit));
     for (auto& boulder : rockfall.detachedBoulders) {
@@ -96,13 +128,15 @@ void evaluateCausalNearFieldFailuresForWave(
     if (!(wave.seismicMomentNewtonMeters > 0.0)) {
         return;
     }
-    const bool needFissureCheck =
-        wave.sourceKind == SeismicEventSourceKind::TectonicFaultRupture && !wave.triggeredNearFieldFissure;
+    const bool needFissureCheck = wave.sourceKind == SeismicEventSourceKind::TectonicFaultRupture &&
+                                  !wave.triggeredNearFieldFissure &&
+                                  !ledgerContainsFissureIdentifier(system, mutableLedger, wave.eventIdentifier);
     const std::size_t currentCarveCount =
         mutableLedger ? mutableLedger->rockfallCarves.size()
                       : (system.seismicLedger ? system.seismicLedger->rockfallCarves.size() : 0U);
     const bool needRockfallCheck =
-        !wave.triggeredNearFieldRockfall && currentCarveCount < maximumPersistentRockfallCarves;
+        !wave.triggeredNearFieldRockfall && currentCarveCount < maximumPersistentRockfallCarves &&
+        !ledgerContainsRockfallCarveIdentifier(system, mutableLedger, wave.eventIdentifier ^ 0x40C6ULL);
     if (!needFissureCheck && !needRockfallCheck) {
         return;
     }
@@ -321,52 +355,98 @@ LiveSeismicStepOutcome catchUpLiveSeismicHistoryAtRegion(
     const glm::dvec3 normalizedRegion = (std::isfinite(regionLength) && regionLength > 1.0e-9)
                                             ? (regionDirectionUnit / regionLength)
                                             : glm::dvec3{0.0, 1.0, 0.0};
-    constexpr double maximumCatchUpWindowSeconds = 86'400.0;
-    const double totalSpanSeconds =
-        surfaceBolides::bolideTimestampDifferenceSeconds(targetTimestamp, historyStartTimestamp);
-    const surfaceBolides::ExactBolideTimestamp effectiveStart =
-        totalSpanSeconds > maximumCatchUpWindowSeconds
-            ? surfaceBolides::advanceBolideTimestamp(targetTimestamp, -maximumCatchUpWindowSeconds)
-            : historyStartTimestamp;
 
-    const auto historicalEvents =
-        generateTectonicSeismicEventsInInterval(system.planetSeed, effectiveStart, targetTimestamp, snapshot, &relief,
-                                                normalizedRegion, system.planetRadiusMeters);
+    if (!system.hasCaughtUpRegion || system.caughtUpRegionsRunIdentity != system.sourceRunIdentity) {
+        system.caughtUpRegionRecords.clear();
+        system.caughtUpRegionsRunIdentity = system.sourceRunIdentity;
+    }
 
+    constexpr double exactSameRegionToleranceMeters = 100.0;
+    constexpr std::size_t maximumTrackedCatchUpRegions = 64U;
+    SeismicRegionCatchUpRecord* matchedRegionRecord = nullptr;
+    for (auto& record : system.caughtUpRegionRecords) {
+        const double distanceMeters =
+            system.planetRadiusMeters *
+            std::acos(std::clamp(glm::dot(normalizedRegion, record.regionDirectionUnit), -1.0, 1.0));
+        if (distanceMeters <= exactSameRegionToleranceMeters) {
+            matchedRegionRecord = &record;
+            break;
+        }
+    }
+
+    surfaceBolides::ExactBolideTimestamp effectiveStart = historyStartTimestamp;
+    if (matchedRegionRecord != nullptr && matchedRegionRecord->lastProcessedTimestamp > effectiveStart &&
+        matchedRegionRecord->lastProcessedTimestamp <= targetTimestamp) {
+        effectiveStart = matchedRegionRecord->lastProcessedTimestamp;
+    }
+
+    // Separate permanent coseismic terrain scars (replayed across the full elapsed interval in deterministic batches
+    // and deduplicated by event ID) from transient shaking waves (kept strictly within a short rolling horizon).
+    constexpr double permanentScarBatchDurationSeconds = 3'600.0;
+    constexpr double transientSeismicWaveHorizonSeconds = 300.0;
     std::shared_ptr<LiveSeismicLedger> mutableLedger;
-    for (SeismicWaveEvent wave : historicalEvents) {
-        if (std::ranges::find(system.processedTectonicEventIdentifiers, wave.eventIdentifier) !=
-            system.processedTectonicEventIdentifiers.end()) {
-            continue;
-        }
-        if (system.processedTectonicEventIdentifiers.size() >= maximumProcessedSeismicEventIdentifiers) {
-            system.processedTectonicEventIdentifiers.erase(system.processedTectonicEventIdentifiers.begin());
-        }
-        system.processedTectonicEventIdentifiers.push_back(wave.eventIdentifier);
-        system.latestStrongestMagnitude = std::max(system.latestStrongestMagnitude, wave.momentMagnitude);
+    surfaceBolides::ExactBolideTimestamp batchStart = effectiveStart;
+    while (batchStart < targetTimestamp) {
+        const surfaceBolides::ExactBolideTimestamp nextBatch =
+            surfaceBolides::advanceBolideTimestamp(batchStart, permanentScarBatchDurationSeconds);
+        const surfaceBolides::ExactBolideTimestamp batchEnd = nextBatch < targetTimestamp ? nextBatch : targetTimestamp;
+        const auto historicalEvents = generateTectonicSeismicEventsInInterval(
+            system.planetSeed, batchStart, batchEnd, snapshot, &relief, normalizedRegion, system.planetRadiusMeters);
 
-        // Step the wave across its causal near-field window in canonical 1.0 s slices matching live stepping exactly.
-        const surfaceBolides::ExactBolideTimestamp expiryTimestamp =
-            surfaceBolides::advanceBolideTimestamp(wave.originTimestamp, wave.maximumPropagationLifetimeSeconds);
-        const surfaceBolides::ExactBolideTimestamp evaluationEnd =
-            targetTimestamp < expiryTimestamp ? targetTimestamp : expiryTimestamp;
-        surfaceBolides::ExactBolideTimestamp sliceStart = wave.originTimestamp;
-        while (sliceStart < evaluationEnd) {
-            const surfaceBolides::ExactBolideTimestamp nextSlice =
-                surfaceBolides::advanceBolideTimestamp(sliceStart, 1.0);
-            const surfaceBolides::ExactBolideTimestamp sliceEnd = nextSlice < evaluationEnd ? nextSlice : evaluationEnd;
-            evaluateCausalNearFieldFailuresForWave(system, wave, sliceStart, sliceEnd, snapshot, relief,
-                                                   atmosphericPressureScale, mutableLedger, outcome);
-            sliceStart = sliceEnd;
+        for (SeismicWaveEvent wave : historicalEvents) {
+            if (std::ranges::find(system.processedTectonicEventIdentifiers, wave.eventIdentifier) !=
+                system.processedTectonicEventIdentifiers.end()) {
+                continue;
+            }
+            if (system.processedTectonicEventIdentifiers.size() >= maximumProcessedSeismicEventIdentifiers) {
+                system.processedTectonicEventIdentifiers.erase(system.processedTectonicEventIdentifiers.begin());
+            }
+            system.processedTectonicEventIdentifiers.push_back(wave.eventIdentifier);
+            system.latestStrongestMagnitude = std::max(system.latestStrongestMagnitude, wave.momentMagnitude);
+
+            // Step the wave across its causal near-field window in canonical integer-second slices matching 1 s live
+            // stepping bit-for-bit.
+            const surfaceBolides::ExactBolideTimestamp expiryTimestamp =
+                surfaceBolides::advanceBolideTimestamp(wave.originTimestamp, wave.maximumPropagationLifetimeSeconds);
+            const surfaceBolides::ExactBolideTimestamp evaluationEnd =
+                targetTimestamp < expiryTimestamp ? targetTimestamp : expiryTimestamp;
+            surfaceBolides::ExactBolideTimestamp sliceStart = wave.originTimestamp;
+            while (sliceStart < evaluationEnd) {
+                const surfaceBolides::ExactBolideTimestamp nextSlice{sliceStart.wholeSeconds + 1, 0.0};
+                const surfaceBolides::ExactBolideTimestamp sliceEnd =
+                    nextSlice < evaluationEnd ? nextSlice : evaluationEnd;
+                evaluateCausalNearFieldFailuresForWave(system, wave, sliceStart, sliceEnd, snapshot, relief,
+                                                       atmosphericPressureScale, mutableLedger, outcome);
+                sliceStart = sliceEnd;
+            }
+            const double waveAgeAtTargetSeconds =
+                surfaceBolides::bolideTimestampDifferenceSeconds(targetTimestamp, wave.originTimestamp);
+            if (targetTimestamp < expiryTimestamp && waveAgeAtTargetSeconds <= transientSeismicWaveHorizonSeconds) {
+                registerSeismicWaveEvent(system, wave);
+                outcome.newlyActivatedWaves.push_back(wave);
+            }
         }
-        if (targetTimestamp < expiryTimestamp) {
-            registerSeismicWaveEvent(system, wave);
-            outcome.newlyActivatedWaves.push_back(wave);
-        }
+
+        advanceRockfallBouldersAndPlumes(system, batchEnd, mutableLedger, outcome);
+        batchStart = batchEnd;
     }
 
     // Settle all historical rockfall boulders whose flight completed by targetTimestamp into permanent talus.
     advanceRockfallBouldersAndPlumes(system, targetTimestamp, mutableLedger, outcome);
+
+    if (matchedRegionRecord != nullptr) {
+        if (matchedRegionRecord->lastProcessedTimestamp < targetTimestamp) {
+            matchedRegionRecord->lastProcessedTimestamp = targetTimestamp;
+        }
+    } else {
+        if (system.caughtUpRegionRecords.size() >= maximumTrackedCatchUpRegions) {
+            system.caughtUpRegionRecords.erase(system.caughtUpRegionRecords.begin());
+        }
+        system.caughtUpRegionRecords.push_back(SeismicRegionCatchUpRecord{
+            .regionDirectionUnit = normalizedRegion,
+            .lastProcessedTimestamp = targetTimestamp,
+        });
+    }
 
     if (system.currentTimestamp < targetTimestamp) {
         system.currentTimestamp = targetTimestamp;

@@ -47,8 +47,8 @@ void registerVolumetricPlumeTrack(LiveSeismicSystem& system, std::uint64_t event
     double atmosphericPressureScale, bool allowGroundFissure = true, bool allowNewmarkRockfall = true);
 
 // Deterministically synthesizes permanent coseismic fissures, carved rockfall scarps, and settled talus from the
-// world-fixed fault-recurrence schedule over [historyStartTimestamp, targetTimestamp) near regionDirectionUnit so
-// permanent seismic terrain state is 100% observer-independent regardless of arrival time.
+// world-fixed fault-recurrence schedule over the full [historyStartTimestamp, targetTimestamp) interval in
+// deterministic batches (deduplicated by event ID), while limiting active transient waves to a short rolling horizon.
 [[nodiscard]] LiveSeismicStepOutcome catchUpLiveSeismicHistoryAtRegion(
     LiveSeismicSystem& system, const surfaceBolides::ExactBolideTimestamp& historyStartTimestamp,
     const surfaceBolides::ExactBolideTimestamp& targetTimestamp, const planetRun::Snapshot* snapshot,

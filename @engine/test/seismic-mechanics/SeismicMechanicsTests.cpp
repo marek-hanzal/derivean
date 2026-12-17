@@ -1,4 +1,4 @@
-// Cohesive seismic wave, scheduling, causal failure, plume basis, and fissure tests (664 lines): verifies wave
+// Cohesive seismic wave, scheduling, causal failure, plume basis, and fissure tests (734 lines): verifies wave
 // causality including r_epi=0 C^0 onset, strictly causal fissure/rockfall timing (zero future lookahead), right-handed
 // plume bases, observer-independent replay & [0, t] catch-up, exact Kostrov + truncated Gutenberg-Richter E[M_0],
 // basalt melt EOS preservation, Wells & Coppersmith RW, cohesive Newmark yield, and read-only fault forecast.
@@ -633,6 +633,67 @@ constexpr double testEarthGravityMetersPerSecondSquared = 9.81;
             liveObserver.processedTectonicEventIdentifiers == lateObserver.processedTectonicEventIdentifiers &&
             !liveObserver.processedTectonicEventIdentifiers.empty();
 
+        // Seed 6 0..4200 s (70 min) continuous vs late-arrival permanent-scar parity + revisit deduplication + >24h.
+        LiveSeismicSystem liveObserverSeed6{};
+        synchronizeLiveSeismicSystem(liveObserverSeed6, 8U, 1U, 6U, 6.371e6, 9.81, ExactBolideTimestamp{0, 0.0});
+        for (int stepSeconds = 1; stepSeconds <= 4'200; ++stepSeconds) {
+            static_cast<void>(advanceLiveSeismicSystem(liveObserverSeed6, ExactBolideTimestamp{stepSeconds, 0.0},
+                                                       nullptr, seismicRelief, siteExplorer, 0.0));
+        }
+        LiveSeismicSystem lateObserverSeed6{};
+        synchronizeLiveSeismicSystem(lateObserverSeed6, 8U, 1U, 6U, 6.371e6, 9.81, ExactBolideTimestamp{4'200, 0.0});
+        static_cast<void>(catchUpLiveSeismicHistoryAtRegion(lateObserverSeed6, ExactBolideTimestamp{0, 0.0},
+                                                            ExactBolideTimestamp{4'200, 0.0}, nullptr, seismicRelief,
+                                                            siteUnit, 0.0));
+        const std::size_t liveSeed6Fissures =
+            liveObserverSeed6.seismicLedger ? liveObserverSeed6.seismicLedger->fissures.size() : 0U;
+        const std::size_t lateSeed6Fissures =
+            lateObserverSeed6.seismicLedger ? lateObserverSeed6.seismicLedger->fissures.size() : 0U;
+        bool seed6FissuresIdentical = liveSeed6Fissures >= 1U && liveSeed6Fissures == lateSeed6Fissures;
+        for (std::size_t fissureIndex = 0U; seed6FissuresIdentical && fissureIndex < liveSeed6Fissures;
+             ++fissureIndex) {
+            const auto& liveFissure = liveObserverSeed6.seismicLedger->fissures[fissureIndex];
+            const auto& lateFissure = lateObserverSeed6.seismicLedger->fissures[fissureIndex];
+            seed6FissuresIdentical = liveFissure.eventIdentifier == lateFissure.eventIdentifier &&
+                                     liveFissure.ruptureTimestamp == lateFissure.ruptureTimestamp;
+        }
+        const bool seed6EventsIdentical = liveObserverSeed6.processedTectonicEventIdentifiers ==
+                                              lateObserverSeed6.processedTectonicEventIdentifiers &&
+                                          !liveObserverSeed6.processedTectonicEventIdentifiers.empty();
+        // Revisiting the same region from t=0..4200 s must deduplicate without duplicating permanent fissures.
+        static_cast<void>(catchUpLiveSeismicHistoryAtRegion(lateObserverSeed6, ExactBolideTimestamp{0, 0.0},
+                                                            ExactBolideTimestamp{4'200, 0.0}, nullptr, seismicRelief,
+                                                            siteUnit, 0.0));
+        const bool revisitDeduplicated =
+            lateObserverSeed6.seismicLedger && lateObserverSeed6.seismicLedger->fissures.size() == liveSeed6Fissures;
+        bool transientWavesWithinShortHorizon = true;
+        for (const auto& activeWave : lateObserverSeed6.activeWaves) {
+            const double ageSeconds =
+                bolideTimestampDifferenceSeconds(ExactBolideTimestamp{4'200, 0.0}, activeWave.originTimestamp);
+            if (ageSeconds > 300.0) {
+                transientWavesWithinShortHorizon = false;
+            }
+        }
+        // Late arrival beyond 24 hours (90,000 s) still retains early Seed 6 permanent fissure from t < 600 s.
+        LiveSeismicSystem beyondDayObserverSeed6{};
+        synchronizeLiveSeismicSystem(beyondDayObserverSeed6, 9U, 1U, 6U, 6.371e6, 9.81,
+                                     ExactBolideTimestamp{90'000, 0.0});
+        static_cast<void>(catchUpLiveSeismicHistoryAtRegion(beyondDayObserverSeed6, ExactBolideTimestamp{0, 0.0},
+                                                            ExactBolideTimestamp{90'000, 0.0}, nullptr, seismicRelief,
+                                                            siteUnit, 0.0));
+        bool beyondDayRetainedEarlyFissure = false;
+        if (beyondDayObserverSeed6.seismicLedger && liveSeed6Fissures >= 1U) {
+            const std::uint64_t earlyFissureIdentifier =
+                liveObserverSeed6.seismicLedger->fissures.front().eventIdentifier;
+            beyondDayRetainedEarlyFissure =
+                std::ranges::any_of(beyondDayObserverSeed6.seismicLedger->fissures,
+                                    [earlyFissureIdentifier](const PersistentSeismicFissureEdit& fissure) noexcept {
+                                        return fissure.eventIdentifier == earlyFissureIdentifier;
+                                    });
+        }
+        const bool seed6LateArrivalPassed = seed6FissuresIdentical && seed6EventsIdentical && revisitDeduplicated &&
+                                            transientWavesWithinShortHorizon && beyondDayRetainedEarlyFissure;
+
         // Read-only active fault locator & next deterministic natural quake forecast.
         const auto faultForecast = findNearestActiveFaultAndNaturalQuakeForecast(
             nullptr, &seismicRelief, 42U, 6.371e6, siteUnit, ExactBolideTimestamp{0, 0.0}, 3'600.0);
@@ -641,13 +702,18 @@ constexpr double testEarthGravityMetersPerSecondSquared = 9.81;
             faultForecast.nextNaturalQuakeMomentMagnitude >= minimumScheduledTectonicMomentMagnitude;
 
         phase4g6dSeismicPassed = basaltEquationOfStatePreserved && wellsCoppersmithPassed && newmarkCohesionPassed &&
-                                 sameFissureIdentifiers && sameProcessedEvents && faultForecastPassed;
+                                 sameFissureIdentifiers && sameProcessedEvents && seed6LateArrivalPassed &&
+                                 faultForecastPassed;
         std::printf("  [4G-6d] seismic basaltEos=%d wellsRW=%.0f m cohesion=%.3f g catchUp(events=%zu/%zu "
-                    "fissures=%zu/%zu) faultForecast=%d(M%.1f)\n",
+                    "fissures=%zu/%zu) seed6_4200s(events=%zu/%zu fissures=%zu/%zu dedup=%d >24h=%d) "
+                    "faultForecast=%d(M%.1f)\n",
                     basaltEquationOfStatePreserved ? 1 : 0, magnitudeSixPointFiveWave.faultWidthMeters, cohesiveRatio,
                     liveObserver.processedTectonicEventIdentifiers.size(),
                     lateObserver.processedTectonicEventIdentifiers.size(), liveFissures, lateFissures,
-                    faultForecastPassed ? 1 : 0, faultForecast.nextNaturalQuakeMomentMagnitude);
+                    liveObserverSeed6.processedTectonicEventIdentifiers.size(),
+                    lateObserverSeed6.processedTectonicEventIdentifiers.size(), liveSeed6Fissures, lateSeed6Fissures,
+                    revisitDeduplicated ? 1 : 0, beyondDayRetainedEarlyFissure ? 1 : 0, faultForecastPassed ? 1 : 0,
+                    faultForecast.nextNaturalQuakeMomentMagnitude);
     }
 
     std::printf("  [seismic-remediation] rightHanded=%d coldPlumeOk=%d observerIndependent=%d "

@@ -1,4 +1,4 @@
-// Cohesive implicit planetary thermal evolution driver (307 lines): couples conduction, conserved radiogenic
+// Cohesive implicit planetary thermal evolution driver (409 lines): couples conduction, conserved radiogenic
 // decay, Earth-Moon tidal mantle dissipation, insolation, and radiative skin balance with exact ledger checks.
 #include "thermal-evolution/fn/EvolveThermalState.hpp"
 
@@ -16,8 +16,11 @@
 #include "thermal-evolution/fn/EvaluateSurfaceLidBalance.hpp"
 #include "thermal-evolution/fn/EvaluateThermalResidual.hpp"
 #include "thermal-evolution/fn/SolveThermalSubstep.hpp"
+#include "thermal-evolution/fn/ThermalCellDispatch.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
+#include "thermodynamics/fn/Mixture.hpp"
+#include "thermodynamics/fn/MixtureComposition.hpp"
 #include "thermodynamics/fn/RecoverMaterialStates.hpp"
 #include "tidal-orbit/fn/EvaluateTidalDissipation.hpp"
 
@@ -30,6 +33,98 @@
 #include <vector>
 
 namespace derivean::simulation::thermalEvolution {
+namespace {
+
+[[nodiscard]] double solveCellTemperatureFromCaloricTable(const CellCaloricTable& caloricTable, std::size_t cellIndex,
+                                                          double targetEnergyJoules,
+                                                          double initialTemperatureKelvin) noexcept {
+    const double baseCapacity = caloricTable.baseHeatCapacityJoulesPerKelvin[cellIndex];
+    const double maximumTemperature = caloricTable.maximumSupportedTemperatureKelvin[cellIndex];
+    if (!(baseCapacity > 0.0) || !std::isfinite(baseCapacity)) {
+        return std::clamp(initialTemperatureKelvin, 1.0e-3, maximumTemperature);
+    }
+    double totalLatentHeat = 0.0;
+    const std::size_t bandBegin = caloricTable.bandOffsets[cellIndex];
+    const std::size_t bandEnd = caloricTable.bandOffsets[cellIndex + 1U];
+    for (std::size_t bandIndex = bandBegin; bandIndex < bandEnd; ++bandIndex) {
+        totalLatentHeat += caloricTable.bands[bandIndex].latentHeatJoules;
+    }
+    double lowerBound = std::clamp((targetEnergyJoules - totalLatentHeat) / baseCapacity, 1.0e-3, maximumTemperature);
+    double upperBound = std::clamp(targetEnergyJoules / baseCapacity, lowerBound, maximumTemperature);
+    double temperature = std::clamp(initialTemperatureKelvin, lowerBound, upperBound);
+    const double energyTolerance = 1.0e-14 * std::max(std::abs(targetEnergyJoules), 1.0);
+    for (int iteration = 0; iteration < 32; ++iteration) {
+        const auto [energyJoules, heatCapacity] =
+            evaluateCellEnergyAndHeatCapacity(caloricTable, cellIndex, temperature);
+        const double residual = energyJoules - targetEnergyJoules;
+        if (std::abs(residual) <= energyTolerance ||
+            (upperBound - lowerBound) <= 1.0e-14 * std::max(temperature, 1.0)) {
+            break;
+        }
+        if (residual > 0.0) {
+            upperBound = temperature;
+        } else {
+            lowerBound = temperature;
+        }
+        double nextTemperature = 0.5 * (lowerBound + upperBound);
+        if (heatCapacity > 0.0 && std::isfinite(heatCapacity)) {
+            const double newtonCandidate = temperature - residual / heatCapacity;
+            if (newtonCandidate > lowerBound && newtonCandidate < upperBound) {
+                nextTemperature = newtonCandidate;
+            }
+        }
+        temperature = nextTemperature;
+    }
+    return temperature;
+}
+
+// Refreshes state-dependent pressures, caloric solidus/liquidus bands, temperatures, and surface-lid lockup
+// temperatures from committed substep internal energies so internal substep boundaries match outer call boundaries.
+void refreshSubstepThermalState(const world::MaterialFields& fields, std::span<const thermodynamics::ComponentLaw> laws,
+                                const thermodynamics::ValidatedLawTable& validatedLaws,
+                                std::span<const double> workingEnergiesJoules, CellCaloricTable& caloricTable,
+                                SurfaceLidModel& surfaceLidModel, std::vector<double>& pressuresPascals,
+                                std::vector<double>& temperaturesKelvin, core::WorkQueue* workQueue) {
+    const std::size_t totalCells = world::cellCount(fields);
+    const std::size_t radialLayerCount = static_cast<std::size_t>(fields.radialLayerCount);
+    dispatchThermalCellRanges(totalCells, workQueue, [&](std::size_t beginCell, std::size_t endCell) {
+        for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+            const bool isSurfaceCell =
+                cellIndex > 0U && ((cellIndex - 1U) % radialLayerCount) == (radialLayerCount - 1U);
+            const bool nearMeltingBand = isCellNearMeltingBand(caloricTable, cellIndex, temperaturesKelvin[cellIndex]);
+            if (!isSurfaceCell && !nearMeltingBand) {
+                continue;
+            }
+            const auto recoveredPressure = thermodynamics::recoverPressureFromVolumeAndEnergy(
+                world::componentsAt(fields, cellIndex), validatedLaws, fields.volumeCubicMeters[cellIndex],
+                workingEnergiesJoules[cellIndex]);
+            if (recoveredPressure && std::isfinite(*recoveredPressure)) {
+                const double clampedPressure = std::max(0.0, *recoveredPressure);
+                if (std::abs(clampedPressure - pressuresPascals[cellIndex]) > 1.0e4) {
+                    pressuresPascals[cellIndex] = clampedPressure;
+                    updateCellCaloricBandsForPressure(caloricTable, cellIndex, fields, clampedPressure, laws);
+                    temperaturesKelvin[cellIndex] = solveCellTemperatureFromCaloricTable(
+                        caloricTable, cellIndex, workingEnergiesJoules[cellIndex], temperaturesKelvin[cellIndex]);
+                }
+            }
+            if (isSurfaceCell && surfaceLidModel.areaConductivitiesWattsMetersPerKelvin[cellIndex] > 0.0) {
+                const double percolation = std::clamp(surfaceLidModel.meltPercolationThresholds[cellIndex], 0.0, 1.0);
+                double weightedLockupKelvin = 0.0;
+                const std::size_t bandBegin = caloricTable.bandOffsets[cellIndex];
+                const std::size_t bandEnd = caloricTable.bandOffsets[cellIndex + 1U];
+                for (std::size_t bandIndex = bandBegin; bandIndex < bandEnd; ++bandIndex) {
+                    const auto& band = caloricTable.bands[bandIndex];
+                    const double bandLockup =
+                        band.solidusKelvin + percolation * std::max(0.0, band.liquidusKelvin - band.solidusKelvin);
+                    weightedLockupKelvin += band.massFraction * bandLockup;
+                }
+                surfaceLidModel.lockupTemperaturesKelvin[cellIndex] = weightedLockupKelvin;
+            }
+        }
+    });
+}
+
+} // namespace
 
 ThermalStepConfiguration makeDefaultThermalStepConfiguration() noexcept {
     ThermalStepConfiguration configuration{};
@@ -82,7 +177,7 @@ std::expected<ThermalStepResult, std::string> evolveThermalState(
     }
 
     // Build radiative-conductive surface boundary-layer conductance parameters for every surface cell.
-    const SurfaceLidModel surfaceLidModel =
+    SurfaceLidModel surfaceLidModel =
         buildSurfaceLidModel(fields, initialStates, laws, *cellProperties, configuration, workQueue);
 
     std::vector<double> solarPowersWatts(totalCells, 0.0);
@@ -114,6 +209,7 @@ std::expected<ThermalStepResult, std::string> evolveThermalState(
     if (!caloricTable) {
         return std::unexpected(std::move(caloricTable.error()));
     }
+    const auto validatedLaws = thermodynamics::validateComponentLaws(laws);
 
     ThermalSubstepWorkspace workspace{};
     std::vector<double> zeroCellVector(totalCells, 0.0);
@@ -190,6 +286,10 @@ std::expected<ThermalStepResult, std::string> evolveThermalState(
     while (substepCount < configuration.maximumAdaptiveSubsteps && elapsedInStepSeconds < totalDurationSeconds) {
         if (cancellation.stop_requested()) {
             return std::unexpected("Thermal evolution cancelled");
+        }
+        if (substepCount > 0U && validatedLaws) {
+            refreshSubstepThermalState(fields, laws, *validatedLaws, workingEnergiesJoules, *caloricTable,
+                                       surfaceLidModel, pressuresPascals, temperaturesKelvin, workQueue);
         }
         const double remainingSeconds = totalDurationSeconds - elapsedInStepSeconds;
         const std::uint32_t substepsRemaining = configuration.maximumAdaptiveSubsteps - substepCount;
@@ -287,7 +387,9 @@ std::expected<ThermalStepResult, std::string> evolveThermalState(
     if (!ledger) {
         return std::unexpected(std::move(ledger.error()));
     }
-    const auto surfaceObservables = summarizeSurfaceLidObservables(updatedFields, *finalStates, surfaceLidModel,
+    const SurfaceLidModel finalSurfaceLidModel =
+        buildSurfaceLidModel(updatedFields, *finalStates, laws, *cellProperties, configuration, workQueue);
+    const auto surfaceObservables = summarizeSurfaceLidObservables(updatedFields, *finalStates, finalSurfaceLidModel,
                                                                    solarPowersWatts, spaceTemperatureFourth, workQueue);
     ledger->meanSurfaceSkinTemperatureKelvin = surfaceObservables.meanSkinTemperatureKelvin;
     ledger->equatorSurfaceSkinTemperatureKelvin = surfaceObservables.equatorSkinTemperatureKelvin;

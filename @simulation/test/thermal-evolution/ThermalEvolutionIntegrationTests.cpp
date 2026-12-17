@@ -1,3 +1,6 @@
+// Cohesive planetary thermal evolution integration suite (423 lines): verifies 1 Myr replay determinism,
+// 4.568 Gyr history, medium-grid steady-step benchmark, and 62.5 kyr half-step splitting invariance with radial
+// settling.
 #include "SimulationTestSupport.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -5,9 +8,11 @@
 #include "matter/fn/MaterialFields.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-initialization/fn/InitializePlanet.hpp"
+#include "radial-mechanics/fn/EvolveRadialMechanics.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
 #include "thermal-evolution/fn/EvolveThermalState.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
+#include "thermodynamics/fn/ComponentLaws.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -305,6 +310,105 @@ void checkMediumGridMegayearStepBenchmark(int& failures) {
     }
 }
 
+void checkHalfStepSplittingInvarianceWithRadialMechanics(int& failures) {
+    planetInitialization::PlanetInitializationConfiguration initializationConfiguration{};
+    initializationConfiguration.seed = 42U;
+    initializationConfiguration.subdivisionLevel = 3U;
+
+    const auto initialized = planetInitialization::initializePlanet(initializationConfiguration);
+    requireSimulationCondition(failures, initialized.has_value(),
+                               "Seed 42 L=3 planet initializes for half-step splitting probe");
+    if (!initialized) {
+        return;
+    }
+
+    const auto laws = thermodynamics::defaultComponentLaws();
+    const auto thermalConfiguration = makeDefaultThermalStepConfiguration();
+    const auto radialConfiguration = radialMechanics::makeDefaultRadialMechanicsConfiguration();
+
+    const std::int64_t fullStepSeconds = static_cast<std::int64_t>(125'000.0 * chronology::secondsPerJulianYear);
+    const std::int64_t halfStepSeconds = fullStepSeconds / 2;
+    const std::int64_t quarterStepSeconds = halfStepSeconds / 2;
+    const time::PhysicalInterval singleHalfInterval{time::ExactSeconds{0}, time::ExactSeconds{halfStepSeconds}};
+    const time::PhysicalInterval splitFirstQuarter{time::ExactSeconds{0}, time::ExactSeconds{quarterStepSeconds}};
+    const time::PhysicalInterval splitSecondQuarter{time::ExactSeconds{quarterStepSeconds},
+                                                    time::ExactSeconds{halfStepSeconds - quarterStepSeconds}};
+    const time::PhysicalInterval radialInterval{time::ExactSeconds{0}, time::ExactSeconds{fullStepSeconds}};
+
+    const auto singleThermal = evolveThermalState(*initialized->matter->fields, initialized->material,
+                                                  singleHalfInterval, laws, thermalConfiguration);
+    requireSimulationCondition(failures, singleThermal.has_value(), "Single 62.5 kyr thermal half-step succeeds");
+    if (!singleThermal) {
+        return;
+    }
+    const auto splitFirstThermal = evolveThermalState(*initialized->matter->fields, initialized->material,
+                                                      splitFirstQuarter, laws, thermalConfiguration);
+    requireSimulationCondition(failures, splitFirstThermal.has_value(),
+                               "First 31.25 kyr thermal quarter-step succeeds");
+    if (!splitFirstThermal) {
+        return;
+    }
+    const auto splitSecondThermal = evolveThermalState(splitFirstThermal->fields, splitFirstThermal->states,
+                                                       splitSecondQuarter, laws, thermalConfiguration);
+    requireSimulationCondition(failures, splitSecondThermal.has_value(),
+                               "Second 31.25 kyr thermal quarter-step succeeds");
+    if (!splitSecondThermal) {
+        return;
+    }
+
+    const auto singleRadial = radialMechanics::evolveRadialMechanics(singleThermal->fields, singleThermal->states,
+                                                                     radialInterval, laws, radialConfiguration);
+    const auto splitRadial = radialMechanics::evolveRadialMechanics(
+        splitSecondThermal->fields, splitSecondThermal->states, radialInterval, laws, radialConfiguration);
+    requireSimulationCondition(failures, singleRadial.has_value() && splitRadial.has_value(),
+                               "125 kyr radial mechanics succeeds after single and split thermal half-steps");
+    if (!singleRadial || !splitRadial) {
+        return;
+    }
+
+    const auto computeArithmeticTopLayerMeanKelvin = [](const world::MaterialFields& fields,
+                                                        std::span<const thermodynamics::ThermodynamicState> states) {
+        const std::uint32_t columnCount = fields.grid->totalCellCount;
+        double sumKelvin = 0.0;
+        for (std::uint32_t column = 0U; column < columnCount; ++column) {
+            sumKelvin += states[world::surfaceCellIndex(column, fields.radialLayerCount)].temperatureKelvin;
+        }
+        return columnCount > 0U ? (sumKelvin / static_cast<double>(columnCount)) : 0.0;
+    };
+
+    const double singleTopAfterThermal =
+        computeArithmeticTopLayerMeanKelvin(singleThermal->fields, singleThermal->states);
+    const double splitTopAfterThermal =
+        computeArithmeticTopLayerMeanKelvin(splitSecondThermal->fields, splitSecondThermal->states);
+    const double singleTopAfterRadial = computeArithmeticTopLayerMeanKelvin(singleRadial->fields, singleRadial->states);
+    const double splitTopAfterRadial = computeArithmeticTopLayerMeanKelvin(splitRadial->fields, splitRadial->states);
+    const double thermalDifferenceKelvin = std::abs(singleTopAfterThermal - splitTopAfterThermal);
+    const double radialDifferenceKelvin = std::abs(singleTopAfterRadial - splitTopAfterRadial);
+
+    const auto computeRelativeEnergyError = [](const ThermalEnergyLedger& ledger) {
+        const double scale = std::max({std::abs(ledger.netInternalEnergyChangeJoules),
+                                       ledger.radiatedEnergyOutputJoules, ledger.tidalEnergyInputJoules, 1.0});
+        return std::abs(ledger.balanceResidualJoules) / scale;
+    };
+    const double singleEnergyError = computeRelativeEnergyError(singleThermal->ledger);
+    const double splitFirstEnergyError = computeRelativeEnergyError(splitFirstThermal->ledger);
+    const double splitSecondEnergyError = computeRelativeEnergyError(splitSecondThermal->ledger);
+    const double maximumEnergyError = std::max({singleEnergyError, splitFirstEnergyError, splitSecondEnergyError});
+
+    std::printf("  [thermal half-step split L=3 62.5 kyr] substeps=%u vs %u+%u | T_top(thermal)=%.2f vs %.2f K "
+                "(dT=%.2f K) | T_top(radial)=%.2f vs %.2f K (dT=%.2f K) | maxEnergyRelErr=%.3e\n",
+                singleThermal->ledger.substepCount, splitFirstThermal->ledger.substepCount,
+                splitSecondThermal->ledger.substepCount, singleTopAfterThermal, splitTopAfterThermal,
+                thermalDifferenceKelvin, singleTopAfterRadial, splitTopAfterRadial, radialDifferenceKelvin,
+                maximumEnergyError);
+
+    requireSimulationCondition(
+        failures, radialDifferenceKelvin < 10.0,
+        "Splitting 62.5 kyr thermal half-step into 2 x 31.25 kyr changes post-radial top-layer temperature by < 10 K");
+    requireSimulationCondition(failures, maximumEnergyError < 1.0e-12,
+                               "Single and split 62.5 kyr thermal half-steps conserve energy within 1e-12");
+}
+
 } // namespace
 
 int runThermalEvolutionIntegrationTests() {
@@ -312,6 +416,7 @@ int runThermalEvolutionIntegrationTests() {
     checkSingleMegayearStepAndReplayDeterminism(failures);
     checkFullHistoryEvolutionToPresent(failures);
     checkMediumGridMegayearStepBenchmark(failures);
+    checkHalfStepSplittingInvarianceWithRadialMechanics(failures);
     return failures;
 }
 

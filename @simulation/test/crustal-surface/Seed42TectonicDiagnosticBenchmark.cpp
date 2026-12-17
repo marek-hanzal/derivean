@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -67,17 +68,38 @@ int runSeed42TectonicDiagnosticBenchmark() {
         const double elevationRootMeanSquareDifferenceMeters = std::sqrt(squaredDifferenceSum * inverseCellCount);
         const double arcIntersectionOverUnion =
             arcUnion > 0U ? (static_cast<double>(arcIntersection) / static_cast<double>(arcUnion)) : 1.0;
-        const double subductedMassRatio = coarseTimestepMetrics->cumulativeSubductedCrustMassKilograms > 0.0
-                                              ? (fineTimestepMetrics->cumulativeSubductedCrustMassKilograms /
-                                                 coarseTimestepMetrics->cumulativeSubductedCrustMassKilograms)
-                                              : 0.0;
-        std::printf("[dt-convergence L=3/L=5 40 Myr: 1.0 Myr vs 0.25 Myr] elevCorr=%.4f elevRMS=%.1f m | arcIoU=%.3f | "
-                    "subM(1Myr=%.2e, 0.25Myr=%.2e, ratio=%.3f) | arcM(1Myr=%.2e, 0.25Myr=%.2e)\n",
-                    elevationCorrelation, elevationRootMeanSquareDifferenceMeters, arcIntersectionOverUnion,
+        const std::optional<double> subductedMassRatio =
+            coarseTimestepMetrics->cumulativeSubductedCrustMassKilograms > 0.0
+                ? std::optional<double>{fineTimestepMetrics->cumulativeSubductedCrustMassKilograms /
+                                        coarseTimestepMetrics->cumulativeSubductedCrustMassKilograms}
+                : std::nullopt;
+        const std::optional<double> arcMassRatio =
+            coarseTimestepMetrics->cumulativeArcEmplacedCrustMassKilograms > 0.0
+                ? std::optional<double>{fineTimestepMetrics->cumulativeArcEmplacedCrustMassKilograms /
+                                        coarseTimestepMetrics->cumulativeArcEmplacedCrustMassKilograms}
+                : std::nullopt;
+        char subductedRatioBuffer[32]{};
+        char arcRatioBuffer[32]{};
+        if (subductedMassRatio.has_value()) {
+            std::snprintf(subductedRatioBuffer, sizeof(subductedRatioBuffer), "%.3f", *subductedMassRatio);
+        } else {
+            std::snprintf(subductedRatioBuffer, sizeof(subductedRatioBuffer), "N/A");
+        }
+        if (arcMassRatio.has_value()) {
+            std::snprintf(arcRatioBuffer, sizeof(arcRatioBuffer), "%.3f", *arcMassRatio);
+        } else {
+            std::snprintf(arcRatioBuffer, sizeof(arcRatioBuffer), "N/A");
+        }
+        std::printf("[dt-convergence L=3/L=5 @ %.2f Myr vs %.2f Myr (1.0 Myr vs 0.25 Myr)] elevCorr=%.4f "
+                    "elevRMS=%.1f m | arcIoU=%.3f | subM(1Myr=%.2e, 0.25Myr=%.2e, ratio=%s) | "
+                    "arcM(1Myr=%.2e, 0.25Myr=%.2e, ratio=%s)\n",
+                    coarseTimestepMetrics->finalElapsedAgeMillionYears,
+                    fineTimestepMetrics->finalElapsedAgeMillionYears, elevationCorrelation,
+                    elevationRootMeanSquareDifferenceMeters, arcIntersectionOverUnion,
                     coarseTimestepMetrics->cumulativeSubductedCrustMassKilograms,
-                    fineTimestepMetrics->cumulativeSubductedCrustMassKilograms, subductedMassRatio,
+                    fineTimestepMetrics->cumulativeSubductedCrustMassKilograms, subductedRatioBuffer,
                     coarseTimestepMetrics->cumulativeArcEmplacedCrustMassKilograms,
-                    fineTimestepMetrics->cumulativeArcEmplacedCrustMassKilograms);
+                    fineTimestepMetrics->cumulativeArcEmplacedCrustMassKilograms, arcRatioBuffer);
         std::fflush(stdout);
     }
 
@@ -88,9 +110,21 @@ int runSeed42TectonicDiagnosticBenchmark() {
         return failures;
     }
 
-    std::printf("[Seed 42 L=5/L=7 Summary] step1PentagonRingJump=%.1f m | 1T==8T:%d\n",
-                fullScaleMetrics->stepOnePentagonRingJumpMeters,
-                fullScaleMetrics->singleMatchesEightThreadBitwise ? 1 : 0);
+    char fullCratonBuffer[64]{};
+    char fullSeamBuffer[64]{};
+    formatOptionalMetricSummary("craton", fullScaleMetrics->cratonInteriorCellCount,
+                                fullScaleMetrics->cratonInteriorMeanStrainRatePerSecond, "%.2e", fullCratonBuffer);
+    formatSeamRoughnessSummary(fullScaleMetrics->continentalCrossParentEdgeCount,
+                               fullScaleMetrics->continentalSameParentEdgeCount,
+                               fullScaleMetrics->continentalParentSeamRoughnessRatio, fullSeamBuffer);
+    std::printf(
+        "[Seed 42 L=5/L=7 Summary @ %.2f Myr] spdMax=%.2f cm/yr mean=%.2f p95=%.2f p99=%.2f "
+        "area>18=%.2f%% | %s %s | step1PentagonRingJump=%.1f m | 1T==8T:%d\n",
+        fullScaleMetrics->finalElapsedAgeMillionYears, fullScaleMetrics->maximumPlateSpeedCentimetersPerYear,
+        fullScaleMetrics->meanPlateSpeedCentimetersPerYear, fullScaleMetrics->percentile95PlateSpeedCentimetersPerYear,
+        fullScaleMetrics->percentile99PlateSpeedCentimetersPerYear,
+        100.0 * fullScaleMetrics->plateSpeedExceeding18AreaFraction, fullCratonBuffer, fullSeamBuffer,
+        fullScaleMetrics->stepOnePentagonRingJumpMeters, fullScaleMetrics->singleMatchesEightThreadBitwise ? 1 : 0);
     std::fflush(stdout);
 
     requireSimulationCondition(

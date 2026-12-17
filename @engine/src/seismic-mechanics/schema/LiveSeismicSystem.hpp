@@ -21,6 +21,12 @@ struct ActiveVolumetricPlumeTrack {
     VolumetricPlumeInstance instance{};
 };
 
+// Tracks the latest timestamp already replayed for permanent seismic scars near one caught-up surface region.
+struct SeismicRegionCatchUpRecord {
+    glm::dvec3 regionDirectionUnit{0.0, 1.0, 0.0};
+    surfaceBolides::ExactBolideTimestamp lastProcessedTimestamp{};
+};
+
 // Runtime Day-Time physical seismics, permanent brittle ground fissuring, Newmark rockfall boulders, and 3D plumes.
 struct LiveSeismicSystem {
     std::uint64_t sourceRunIdentity = 0U;
@@ -39,6 +45,8 @@ struct LiveSeismicSystem {
     double latestStrongestMagnitude = 0.0;
     std::uint64_t visualRevision = 0U;
     glm::dvec3 lastCatchUpRegionDirectionUnit{0.0, 1.0, 0.0};
+    std::vector<SeismicRegionCatchUpRecord> caughtUpRegionRecords;
+    std::uint64_t caughtUpRegionsRunIdentity = 0U;
     bool hasCaughtUpRegion = false;
     bool initialized = false;
 };

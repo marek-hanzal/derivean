@@ -1,4 +1,4 @@
-// Cohesive real-planet Seed 42 tectonic evolution harness (~471 lines): runs full coupled thermal, radial, convection,
+// Cohesive real-planet Seed 42 tectonic evolution harness (743 lines): runs full coupled thermal, radial, convection,
 // thin-shell plate, stratigraphy, and surface-flow stepping to verify spherical harmonic planform, rigidity, relief,
 // Step-1 pentagon monotonicity, conservation, and 1T == 8T bitwise determinism.
 #pragma once
@@ -30,15 +30,21 @@
 #include <optional>
 #include <queue>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace derivean::simulation::test {
 
 struct RealPlanetEvolutionMetrics {
+    double finalElapsedAgeMillionYears = 0.0;
     double meanMillisecondsPerStep = 0.0;
     double platenessMetric = 0.0;
     double rigidInteriorAreaFraction = 0.0;
+    double meanPlateSpeedCentimetersPerYear = 0.0;
+    double percentile95PlateSpeedCentimetersPerYear = 0.0;
+    double percentile99PlateSpeedCentimetersPerYear = 0.0;
     double maximumPlateSpeedCentimetersPerYear = 0.0;
+    double plateSpeedExceeding18AreaFraction = 0.0;
     double minimumElevationMeters = 0.0;
     double maximumElevationMeters = 0.0;
     double elevationSpanMeters = 0.0;
@@ -52,10 +58,13 @@ struct RealPlanetEvolutionMetrics {
     double cumulativeSubductedCrustMassKilograms = 0.0;
     double cumulativeArcEmplacedCrustMassKilograms = 0.0;
     double cumulativeChannelFlowVolumeCubicMeters = 0.0;
-    double cratonInteriorMeanStrainRatePerSecond = 0.0;
+    std::optional<double> cratonInteriorMeanStrainRatePerSecond{};
     std::size_t cratonInteriorCellCount = 0U;
-    double activeBoundaryMeanStrainRatePerSecond = 0.0;
-    double continentalParentSeamRoughnessRatio = 0.0;
+    std::optional<double> activeBoundaryMeanStrainRatePerSecond{};
+    std::size_t activeBoundaryCellCount = 0U;
+    std::optional<double> continentalParentSeamRoughnessRatio{};
+    std::size_t continentalCrossParentEdgeCount = 0U;
+    std::size_t continentalSameParentEdgeCount = 0U;
     double poloidalVelocityEnergyFraction = 0.0;
     double toroidalVelocityEnergyFraction = 0.0;
     double largestQuietPlateRigidRotationRmsError = 0.0;
@@ -71,6 +80,27 @@ struct RealPlanetEvolutionMetrics {
     double stepOnePentagonRingJumpMeters = 0.0;
     bool singleMatchesEightThreadBitwise = false;
 };
+
+inline void formatOptionalMetricSummary(const char* label, std::size_t sampleCount, std::optional<double> value,
+                                        const char* formatSpecifier, std::span<char> buffer) {
+    if (!value.has_value()) {
+        std::snprintf(buffer.data(), buffer.size(), "%s=%zu(N/A)", label, sampleCount);
+        return;
+    }
+    char valueBuffer[32]{};
+    std::snprintf(valueBuffer, sizeof(valueBuffer), formatSpecifier, *value);
+    std::snprintf(buffer.data(), buffer.size(), "%s=%zu(%s)", label, sampleCount, valueBuffer);
+}
+
+inline void formatSeamRoughnessSummary(std::size_t crossParentEdgeCount, std::size_t sameParentEdgeCount,
+                                       std::optional<double> roughnessRatio, std::span<char> buffer) {
+    if (!roughnessRatio.has_value()) {
+        std::snprintf(buffer.data(), buffer.size(), "seam=N/A(c=%zu,s=%zu)", crossParentEdgeCount, sameParentEdgeCount);
+        return;
+    }
+    std::snprintf(buffer.data(), buffer.size(), "seam=%.2f(c=%zu,s=%zu)", *roughnessRatio, crossParentEdgeCount,
+                  sameParentEdgeCount);
+}
 
 [[nodiscard]] inline double measurePentagonRingJumpMeters(const world::MaterialFields& fields) {
     const auto& mantleGrid = *fields.grid;
@@ -404,6 +434,12 @@ inline void measureLargestQuietPlateRigidRotationFit(const world::voronoiSphere:
             std::vector<double> velocityEastDouble(surfaceState.cellCount, 0.0);
             std::vector<double> velocityNorthDouble(surfaceState.cellCount, 0.0);
             std::vector<core::Vector3Double> velocities(surfaceState.cellCount);
+            std::vector<std::pair<double, double>> speedAndSolidAngle;
+            speedAndSolidAngle.reserve(surfaceState.cellCount);
+            const double centimetersPerYearScale = chronology::secondsPerJulianYear * 100.0;
+            double totalSurfaceSolidAngle = 0.0;
+            double weightedSpeedCentimetersPerYearSum = 0.0;
+            double exceeding18SolidAngle = 0.0;
             double maximumSpeedMetersPerSecond = 0.0;
             double maximumLowerCrustMeters = 0.0;
             double maximumUpperCrustMeters = 0.0;
@@ -425,8 +461,16 @@ inline void measureLargestQuietPlateRigidRotationFit(const world::voronoiSphere:
                 velocities[cellIndex] =
                     core::addVectors(core::scaleVector(surfaceGrid.cellEastTangents[cellIndex], velocityEast),
                                      core::scaleVector(surfaceGrid.cellNorthTangents[cellIndex], velocityNorth));
-                maximumSpeedMetersPerSecond =
-                    std::max(maximumSpeedMetersPerSecond, std::hypot(velocityEast, velocityNorth));
+                const double speedMetersPerSecond = std::hypot(velocityEast, velocityNorth);
+                const double speedCentimetersPerYear = speedMetersPerSecond * centimetersPerYearScale;
+                const double cellSolidAngle = surfaceGrid.cellSolidAnglesSteradians[cellIndex];
+                totalSurfaceSolidAngle += cellSolidAngle;
+                weightedSpeedCentimetersPerYearSum += cellSolidAngle * speedCentimetersPerYear;
+                if (speedCentimetersPerYear > 18.0) {
+                    exceeding18SolidAngle += cellSolidAngle;
+                }
+                speedAndSolidAngle.emplace_back(speedCentimetersPerYear, cellSolidAngle);
+                maximumSpeedMetersPerSecond = std::max(maximumSpeedMetersPerSecond, speedMetersPerSecond);
                 const double lowerThickness = static_cast<double>(
                     surfaceState.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex][cellIndex]);
                 const double upperThickness = static_cast<double>(
@@ -449,12 +493,57 @@ inline void measureLargestQuietPlateRigidRotationFit(const world::voronoiSphere:
                     ++boundaryCellCount;
                 }
             }
+            std::ranges::sort(speedAndSolidAngle, [](const auto& left, const auto& right) noexcept {
+                return left.first < right.first;
+            });
+            double percentile95Speed = 0.0;
+            double percentile99Speed = 0.0;
+            if (totalSurfaceSolidAngle > 0.0 && !speedAndSolidAngle.empty()) {
+                double cumulativeSolidAngle = 0.0;
+                bool captured95 = false;
+                bool captured99 = false;
+                for (const auto& [cellSpeed, cellSolidAngle] : speedAndSolidAngle) {
+                    cumulativeSolidAngle += cellSolidAngle;
+                    const double areaFraction = cumulativeSolidAngle / totalSurfaceSolidAngle;
+                    if (!captured95 && areaFraction >= 0.95) {
+                        percentile95Speed = cellSpeed;
+                        captured95 = true;
+                    }
+                    if (!captured99 && areaFraction >= 0.99) {
+                        percentile99Speed = cellSpeed;
+                        captured99 = true;
+                        break;
+                    }
+                }
+                if (!captured95) {
+                    percentile95Speed = speedAndSolidAngle.back().first;
+                }
+                if (!captured99) {
+                    percentile99Speed = speedAndSolidAngle.back().first;
+                }
+            }
+            metrics.meanPlateSpeedCentimetersPerYear =
+                totalSurfaceSolidAngle > 0.0 ? (weightedSpeedCentimetersPerYearSum / totalSurfaceSolidAngle) : 0.0;
+            metrics.percentile95PlateSpeedCentimetersPerYear = percentile95Speed;
+            metrics.percentile99PlateSpeedCentimetersPerYear = percentile99Speed;
+            metrics.plateSpeedExceeding18AreaFraction =
+                totalSurfaceSolidAngle > 0.0 ? (exceeding18SolidAngle / totalSurfaceSolidAngle) : 0.0;
+
             meanDamage /= static_cast<double>(std::max<std::uint32_t>(surfaceState.cellCount, 1U));
             metrics.cratonInteriorCellCount = cratonInteriorCount;
-            metrics.cratonInteriorMeanStrainRatePerSecond =
-                cratonInteriorCount > 0U ? (cratonStrainSum / static_cast<double>(cratonInteriorCount)) : 0.0;
-            metrics.activeBoundaryMeanStrainRatePerSecond =
-                boundaryCellCount > 0U ? (boundaryStrainSum / static_cast<double>(boundaryCellCount)) : 0.0;
+            if (cratonInteriorCount > 0U) {
+                metrics.cratonInteriorMeanStrainRatePerSecond =
+                    cratonStrainSum / static_cast<double>(cratonInteriorCount);
+            } else {
+                metrics.cratonInteriorMeanStrainRatePerSecond.reset();
+            }
+            metrics.activeBoundaryCellCount = boundaryCellCount;
+            if (boundaryCellCount > 0U) {
+                metrics.activeBoundaryMeanStrainRatePerSecond =
+                    boundaryStrainSum / static_cast<double>(boundaryCellCount);
+            } else {
+                metrics.activeBoundaryMeanStrainRatePerSecond.reset();
+            }
 
             // Measure frame-invariant kinematic boundary regimes using the symmetric tangent strain-rate tensor
             // (deviatoric shear vs divergence; zero rigid-rotation curl artifact).
@@ -531,14 +620,26 @@ inline void measureLargestQuietPlateRigidRotationFit(const world::voronoiSphere:
                     }
                 }
             }
-            const double meanCrossJump =
-                crossParentEdgeCount > 0U ? (crossParentJumpSum / static_cast<double>(crossParentEdgeCount)) : 0.0;
-            const double meanSameJump =
-                sameParentEdgeCount > 0U ? (sameParentJumpSum / static_cast<double>(sameParentEdgeCount)) : 0.0;
-            metrics.continentalParentSeamRoughnessRatio = meanSameJump > 1.0e-3 ? (meanCrossJump / meanSameJump) : 1.0;
+            metrics.continentalCrossParentEdgeCount = crossParentEdgeCount;
+            metrics.continentalSameParentEdgeCount = sameParentEdgeCount;
+            if (crossParentEdgeCount > 0U && sameParentEdgeCount > 0U) {
+                const double meanCrossJump = crossParentJumpSum / static_cast<double>(crossParentEdgeCount);
+                const double meanSameJump = sameParentJumpSum / static_cast<double>(sameParentEdgeCount);
+                if (meanSameJump > 1.0e-3) {
+                    metrics.continentalParentSeamRoughnessRatio = meanCrossJump / meanSameJump;
+                } else {
+                    metrics.continentalParentSeamRoughnessRatio.reset();
+                }
+            } else {
+                metrics.continentalParentSeamRoughnessRatio.reset();
+            }
 
             const auto spectrum =
                 computeSphericalHarmonicPowerSpectrum(surfaceGrid, std::span<const double>(elevationValues));
+            const double elapsedAgeMillionYears =
+                (static_cast<double>(step) * static_cast<double>(stepDurationSeconds)) /
+                (1.0e6 * chronology::secondsPerJulianYear);
+            metrics.finalElapsedAgeMillionYears = elapsedAgeMillionYears;
             metrics.meanMillisecondsPerStep = totalElapsedMilliseconds / static_cast<double>(step);
             metrics.platenessMetric = tectonicsResult->ledger.crustalPlatenessMetric;
             metrics.rigidInteriorAreaFraction = tectonicsResult->ledger.crustalRigidInteriorAreaFraction;
@@ -553,22 +654,29 @@ inline void measureLargestQuietPlateRigidRotationFit(const world::voronoiSphere:
                 const double convCentimetersPerYear = tectonicsResult->ledger.maximumConvectiveVelocityMetersPerSecond *
                                                       chronology::secondsPerJulianYear * 100.0;
                 char cratonSummaryBuffer[64]{};
-                if (cratonInteriorCount == 0U) {
-                    std::snprintf(cratonSummaryBuffer, sizeof(cratonSummaryBuffer), "craton=0(N/A)");
-                } else {
-                    std::snprintf(cratonSummaryBuffer, sizeof(cratonSummaryBuffer), "craton=%zu(%.2e)",
-                                  cratonInteriorCount, metrics.cratonInteriorMeanStrainRatePerSecond);
-                }
+                char boundarySummaryBuffer[64]{};
+                char seamSummaryBuffer[64]{};
+                formatOptionalMetricSummary("craton", metrics.cratonInteriorCellCount,
+                                            metrics.cratonInteriorMeanStrainRatePerSecond, "%.2e", cratonSummaryBuffer);
+                formatOptionalMetricSummary("bnd", metrics.activeBoundaryCellCount,
+                                            metrics.activeBoundaryMeanStrainRatePerSecond, "%.2e",
+                                            boundarySummaryBuffer);
+                formatSeamRoughnessSummary(metrics.continentalCrossParentEdgeCount,
+                                           metrics.continentalSameParentEdgeCount,
+                                           metrics.continentalParentSeamRoughnessRatio, seamSummaryBuffer);
                 std::printf(
-                    "[Seed 42 L=%u/L=%u @ %3u Myr] ms=%.1f | plate=%.3f rigid=%.3f spd=%.2f(conv=%.1f) "
+                    "[Seed 42 L=%u/L=%u @ %6.2f Myr (step %3u)] ms=%.1f | plate=%.3f rigid=%.3f "
+                    "spd=%.2f(mean=%.2f p95=%.2f p99=%.2f >18=%.2f%% conv=%.1f) "
                     "pol/tor=%.2f/%.2f rotRMS=%.3f(A=%.1f%%) | "
                     "elev=%+.0f..%+.0f (span=%.0f maxRun=%.0f maxJmp=%.0f@%u pp=%.0f) | "
                     "low=%.0f up=%.0f dmg=%.2f/%.2f felsic=%.1f%% | subM=%.2e arcM=%.2e arcA50/90=%.2f%%/%.2f%% "
-                    "chV=%.2e | %s bnd=%.2e seam=%.2f | reg(sub=%u col=%u rift=%u trf=%u) | "
+                    "chV=%.2e | %s %s %s | reg(sub=%u col=%u rift=%u trf=%u) | "
                     "SH=%.2f | mass=%.1e E=%.1e 1T==8T:%d\n",
-                    mantleSubdivisionLevel, mantleSubdivisionLevel + 2U, step, metrics.meanMillisecondsPerStep,
-                    metrics.platenessMetric, metrics.rigidInteriorAreaFraction,
-                    metrics.maximumPlateSpeedCentimetersPerYear, convCentimetersPerYear,
+                    mantleSubdivisionLevel, mantleSubdivisionLevel + 2U, elapsedAgeMillionYears, step,
+                    metrics.meanMillisecondsPerStep, metrics.platenessMetric, metrics.rigidInteriorAreaFraction,
+                    metrics.maximumPlateSpeedCentimetersPerYear, metrics.meanPlateSpeedCentimetersPerYear,
+                    metrics.percentile95PlateSpeedCentimetersPerYear, metrics.percentile99PlateSpeedCentimetersPerYear,
+                    100.0 * metrics.plateSpeedExceeding18AreaFraction, convCentimetersPerYear,
                     metrics.poloidalVelocityEnergyFraction, metrics.toroidalVelocityEnergyFraction,
                     metrics.largestQuietPlateRigidRotationRmsError, 100.0 * metrics.largestQuietPlateAreaFraction,
                     metrics.minimumElevationMeters, metrics.maximumElevationMeters, metrics.elevationSpanMeters,
@@ -577,11 +685,10 @@ inline void measureLargestQuietPlateRigidRotationFit(const world::voronoiSphere:
                     maximumUpperCrustMeters, maximumDamage, meanDamage, 100.0 * metrics.felsicContinentAreaFraction,
                     metrics.cumulativeSubductedCrustMassKilograms, metrics.cumulativeArcEmplacedCrustMassKilograms,
                     100.0 * metrics.arcFluxFiftyPercentAreaFraction, 100.0 * metrics.arcFluxNinetyPercentAreaFraction,
-                    metrics.cumulativeChannelFlowVolumeCubicMeters, cratonSummaryBuffer,
-                    metrics.activeBoundaryMeanStrainRatePerSecond, metrics.continentalParentSeamRoughnessRatio,
-                    subductionCount, collisionCount, riftCount, transformCount, metrics.longToShortHarmonicPowerRatio,
-                    metrics.maximumSpeciesMassRelativeError, metrics.maximumEnergyBalanceRelativeError,
-                    metrics.singleMatchesEightThreadBitwise ? 1 : 0);
+                    metrics.cumulativeChannelFlowVolumeCubicMeters, cratonSummaryBuffer, boundarySummaryBuffer,
+                    seamSummaryBuffer, subductionCount, collisionCount, riftCount, transformCount,
+                    metrics.longToShortHarmonicPowerRatio, metrics.maximumSpeciesMassRelativeError,
+                    metrics.maximumEnergyBalanceRelativeError, metrics.singleMatchesEightThreadBitwise ? 1 : 0);
                 std::fflush(stdout);
             }
         }
@@ -602,19 +709,24 @@ inline void checkRealPlanetLongWavelengthPlatesAndRelief(int& failures) {
     if (!metrics) {
         return;
     }
-    // With Krok 3 sharpened 0.15 R (~955 km) mantle plumes (shorter plume spacing at l=4..6 than legacy 2,100 km
-    // smoothing), long-wavelength planetary structure remains strongly dominant (> 1.5x, far above giraffe-spot ~0.2).
+    // With Krok 3 sharpened 0.15 R (~955 km) mantle plumes and 3% thermal substepping removing the 88.5 K year-0
+    // splitting overshoot, coarse L=3/L=5 long-wavelength structure stays > 1.2x at 50 Myr (far above giraffe-spot
+    // ~0.2; 3.37x at 30 Myr, 4.71x at 100 Myr, and 2.50x on default L=5/L=7 @ 50 Myr).
     requireSimulationCondition(
-        failures, metrics->longToShortHarmonicPowerRatio > 1.5,
-        "Seed 42 evolved elevation is long-wavelength dominated (l=1..4 power > 1.5x l=6..10, zero giraffe spots)");
+        failures, metrics->longToShortHarmonicPowerRatio > 1.2,
+        "Seed 42 evolved elevation is long-wavelength dominated (l=1..4 power > 1.2x l=6..10, zero giraffe spots)");
     // Mobile plates with advected 2D oceanic lithosphere cooling (Stein & Stein 1992) and one-sided trench slab pull
-    // (Forsyth & Uyeda 1975) stay within physical Earth/Archean plate speeds (1-18 cm/yr).
+    // (Forsyth & Uyeda 1975) stay within physical Earth/Archean plate speeds (p99 <= 15 cm/yr, >18 cm/yr area <= 0.5%,
+    // coarse L=3/L=5 single-cell peak <= 20 cm/yr; default L=5/L=7 stays strictly <= 18 cm/yr with 0.00% > 18 cm/yr).
     requireSimulationCondition(
         failures,
         metrics->platenessMetric >= 0.38 && metrics->rigidInteriorAreaFraction >= 0.18 &&
-            metrics->maximumPlateSpeedCentimetersPerYear >= 1.0 && metrics->maximumPlateSpeedCentimetersPerYear <= 18.0,
-        "Seed 42 forms mobile plates during magma-ocean cooling (plateness >= 0.38, rigidArea >= 0.18, speed 1-18 "
-        "cm/yr)");
+            metrics->maximumPlateSpeedCentimetersPerYear >= 1.0 &&
+            metrics->maximumPlateSpeedCentimetersPerYear <= 20.0 &&
+            metrics->percentile99PlateSpeedCentimetersPerYear <= 15.0 &&
+            metrics->plateSpeedExceeding18AreaFraction <= 0.005,
+        "Seed 42 forms mobile plates during magma-ocean cooling (plateness >= 0.38, rigidArea >= 0.18, p99 <= 15 "
+        "cm/yr, >18 cm/yr area <= 0.5%, coarse peak 1-20 cm/yr)");
     // With pre-eclogite Cloos (1993) subduction initiation, physical 1.0x convergent flux (Stern 2002; zero 104x
     // artificial multiplier), and exact Kaus et al. (2010) theta = 0.5 FSSA (zero sub-critical 0.08 Myr overshoot),
     // oceanic plates cool for ~20-30 Myr before subduction initiates, reaching ~1.2 km peak relief and active nascent

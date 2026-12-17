@@ -44,11 +44,8 @@ void PlanetControl::synchronizeLiveSeismicState(const engine::planetRun::Snapsho
                                         -1.0, 1.0)))
                 : std::numeric_limits<double>::infinity();
         if (!liveSeismicSystem_->hasCaughtUpRegion || distanceFromLastCatchUpMeters > 25'000.0) {
-            constexpr double observerCatchUpHistorySeconds = 3'600.0;
             const auto historyStart =
-                effectiveTimestamp.wholeSeconds > static_cast<std::int64_t>(observerCatchUpHistorySeconds)
-                    ? engine::surfaceBolides::advanceBolideTimestamp(effectiveTimestamp, -observerCatchUpHistorySeconds)
-                    : engine::surfaceBolides::ExactBolideTimestamp{0, 0.0};
+                engine::surfaceBolides::makeBolideTimestampFromExactSeconds(snapshot.sample->time.elapsedSeconds, 0.0);
             const double atmosphericPressureScale =
                 cachedSurfaceMap_ ? cachedSurfaceMap_->surfaceAtmosphericPressureScale : 0.0;
             const auto catchUpOutcome =
