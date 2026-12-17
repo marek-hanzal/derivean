@@ -1,4 +1,4 @@
-// Cohesive real-planet Seed 42 tectonic evolution harness (~286 lines): runs full coupled thermal, radial, convection,
+// Cohesive real-planet Seed 42 tectonic evolution harness (~471 lines): runs full coupled thermal, radial, convection,
 // thin-shell plate, stratigraphy, and surface-flow stepping to verify spherical harmonic planform, rigidity, relief,
 // Step-1 pentagon monotonicity, conservation, and 1T == 8T bitwise determinism.
 #pragma once
@@ -18,6 +18,7 @@
 #include "thermal-evolution/fn/EvaluateSurfaceLidBalance.hpp"
 #include "thermal-evolution/fn/EvolveThermalState.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
+#include "vector/fn/Vector3DoubleOperations.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
@@ -40,8 +41,22 @@ struct RealPlanetEvolutionMetrics {
     double minimumElevationMeters = 0.0;
     double maximumElevationMeters = 0.0;
     double elevationSpanMeters = 0.0;
+    double maximumElevationAcrossRunMeters = 0.0;
+    double maximumStepToStepPeakElevationJumpMeters = 0.0;
+    double maximumTwoStepPingPongAmplitudeMeters = 0.0;
+    std::uint32_t peakJumpStepIndex = 0U;
     double longToShortHarmonicPowerRatio = 0.0;
     double felsicContinentAreaFraction = 0.0;
+    double cumulativeSubductedCrustMassKilograms = 0.0;
+    double cumulativeArcEmplacedCrustMassKilograms = 0.0;
+    double cumulativeChannelFlowVolumeCubicMeters = 0.0;
+    double cratonInteriorMeanStrainRatePerSecond = 0.0;
+    double activeBoundaryMeanStrainRatePerSecond = 0.0;
+    double continentalParentSeamRoughnessRatio = 0.0;
+    std::uint32_t divergentRiftCellCount = 0U;
+    std::uint32_t collisionalOrogenCellCount = 0U;
+    std::uint32_t activeSubductionCellCount = 0U;
+    std::uint32_t strikeSlipTransformCellCount = 0U;
     double maximumSpeciesMassRelativeError = 0.0;
     double maximumEnergyBalanceRelativeError = 0.0;
     double stepOnePentagonRingJumpMeters = 0.0;
@@ -130,6 +145,13 @@ struct RealPlanetEvolutionMetrics {
 
     RealPlanetEvolutionMetrics metrics{};
     double totalElapsedMilliseconds = 0.0;
+    double previousPeakElevationMeters = 0.0;
+    double previousPeakDeltaMeters = 0.0;
+    bool hasPreviousPeakElevation = false;
+    bool hasPreviousPeakDelta = false;
+    const auto surfaceHierarchy = sphericalMultigrid::acquireSphericalGridHierarchy(surfaceState.subdivisionLevel);
+    const auto mantleToSurfaceMapping =
+        sphericalMultigrid::acquireMantleToSurfaceGridMapping(mantleSubdivisionLevel, surfaceState.subdivisionLevel);
     for (std::uint32_t step = 1U; step <= totalMillionYearSteps; ++step) {
         const std::int64_t beginSeconds = static_cast<std::int64_t>(step - 1U) * stepDurationSeconds;
         const time::PhysicalInterval firstHalf{time::ExactSeconds{beginSeconds},
@@ -203,29 +225,181 @@ struct RealPlanetEvolutionMetrics {
             std::max(metrics.maximumEnergyBalanceRelativeError,
                      std::abs(tectonicsResult->ledger.balanceResidualJoules) / energyScale);
 
-        if (step == 10U || step == 30U || step == totalMillionYearSteps) {
-            const auto surfaceHierarchy =
-                sphericalMultigrid::acquireSphericalGridHierarchy(surfaceState.subdivisionLevel);
+        metrics.cumulativeSubductedCrustMassKilograms += tectonicsResult->subductedCrustMassKilograms;
+        metrics.cumulativeArcEmplacedCrustMassKilograms += tectonicsResult->arcEmplacedCrustMassKilograms;
+        metrics.cumulativeChannelFlowVolumeCubicMeters += tectonicsResult->channelFlowTransportedVolumeCubicMeters;
+
+        const auto [stepMinIterator, stepMaxIterator] =
+            std::ranges::minmax_element(surfaceState.surfaceElevationMeters);
+        const double stepPeakElevationMeters = static_cast<double>(*stepMaxIterator);
+        metrics.maximumElevationAcrossRunMeters =
+            std::max(metrics.maximumElevationAcrossRunMeters, stepPeakElevationMeters);
+        if (hasPreviousPeakElevation) {
+            const double deltaPeakMeters = stepPeakElevationMeters - previousPeakElevationMeters;
+            const double absoluteDeltaMeters = std::abs(deltaPeakMeters);
+            if (absoluteDeltaMeters > metrics.maximumStepToStepPeakElevationJumpMeters) {
+                metrics.maximumStepToStepPeakElevationJumpMeters = absoluteDeltaMeters;
+                metrics.peakJumpStepIndex = step;
+            }
+            if (hasPreviousPeakDelta && deltaPeakMeters * previousPeakDeltaMeters < 0.0) {
+                const double reversalAmplitude = std::min(absoluteDeltaMeters, std::abs(previousPeakDeltaMeters));
+                metrics.maximumTwoStepPingPongAmplitudeMeters =
+                    std::max(metrics.maximumTwoStepPingPongAmplitudeMeters, reversalAmplitude);
+            }
+            previousPeakDeltaMeters = deltaPeakMeters;
+            hasPreviousPeakDelta = true;
+        }
+        previousPeakElevationMeters = stepPeakElevationMeters;
+        hasPreviousPeakElevation = true;
+
+        const bool isMilestoneStep = (step == 1U) || (step == 10U) || (step == 30U) || (step == 50U) || (step == 80U) ||
+                                     (step == 100U) || (step == 120U) || (step == 140U) || (step == 150U) ||
+                                     (step == totalMillionYearSteps);
+        if (isMilestoneStep && surfaceHierarchy && !surfaceHierarchy->gridsByLevel.empty()) {
             const auto& surfaceGrid = *surfaceHierarchy->gridsByLevel.back();
-            const auto [minimumIterator, maximumIterator] =
-                std::ranges::minmax_element(surfaceState.surfaceElevationMeters);
-            metrics.minimumElevationMeters = static_cast<double>(*minimumIterator);
-            metrics.maximumElevationMeters = static_cast<double>(*maximumIterator);
+            metrics.minimumElevationMeters = static_cast<double>(*stepMinIterator);
+            metrics.maximumElevationMeters = stepPeakElevationMeters;
             metrics.elevationSpanMeters = metrics.maximumElevationMeters - metrics.minimumElevationMeters;
 
             std::vector<double> elevationValues(surfaceState.cellCount, 0.0);
+            std::vector<core::Vector3Double> velocities(surfaceState.cellCount);
             double maximumSpeedMetersPerSecond = 0.0;
+            double maximumLowerCrustMeters = 0.0;
+            double maximumUpperCrustMeters = 0.0;
+            double maximumDamage = 0.0;
+            double meanDamage = 0.0;
+            double cratonStrainSum = 0.0;
+            std::size_t cratonInteriorCount = 0U;
+            double boundaryStrainSum = 0.0;
+            std::size_t boundaryCellCount = 0U;
             std::size_t felsicContinentCellCount = 0U;
             for (std::uint32_t cellIndex = 0U; cellIndex < surfaceState.cellCount; ++cellIndex) {
                 elevationValues[cellIndex] = static_cast<double>(surfaceState.surfaceElevationMeters[cellIndex]);
-                maximumSpeedMetersPerSecond = std::max(
-                    maximumSpeedMetersPerSecond,
-                    std::hypot(static_cast<double>(surfaceState.plateVelocityEastMetersPerSecond[cellIndex]),
-                               static_cast<double>(surfaceState.plateVelocityNorthMetersPerSecond[cellIndex])));
-                if (surfaceState.layerThicknessMeters[crustalSurface::upperCrustLayerIndex][cellIndex] > 5000.0F) {
+                const double velocityEast =
+                    static_cast<double>(surfaceState.plateVelocityEastMetersPerSecond[cellIndex]);
+                const double velocityNorth =
+                    static_cast<double>(surfaceState.plateVelocityNorthMetersPerSecond[cellIndex]);
+                velocities[cellIndex] =
+                    core::addVectors(core::scaleVector(surfaceGrid.cellEastTangents[cellIndex], velocityEast),
+                                     core::scaleVector(surfaceGrid.cellNorthTangents[cellIndex], velocityNorth));
+                maximumSpeedMetersPerSecond =
+                    std::max(maximumSpeedMetersPerSecond, std::hypot(velocityEast, velocityNorth));
+                const double lowerThickness = static_cast<double>(
+                    surfaceState.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex][cellIndex]);
+                const double upperThickness = static_cast<double>(
+                    surfaceState.layerThicknessMeters[crustalSurface::upperCrustLayerIndex][cellIndex]);
+                maximumLowerCrustMeters = std::max(maximumLowerCrustMeters, lowerThickness);
+                maximumUpperCrustMeters = std::max(maximumUpperCrustMeters, upperThickness);
+                const double cellDamage = static_cast<double>(surfaceState.plasticDamage[cellIndex]);
+                const double cellStrain = static_cast<double>(surfaceState.strainRateInvariantPerSecond[cellIndex]);
+                maximumDamage = std::max(maximumDamage, cellDamage);
+                meanDamage += cellDamage;
+                if (upperThickness > 5000.0) {
                     ++felsicContinentCellCount;
                 }
+                if (upperThickness > 12000.0 && cellDamage < 0.20) {
+                    cratonStrainSum += cellStrain;
+                    ++cratonInteriorCount;
+                }
+                if (cellDamage >= 0.45) {
+                    boundaryStrainSum += cellStrain;
+                    ++boundaryCellCount;
+                }
             }
+            meanDamage /= static_cast<double>(std::max<std::uint32_t>(surfaceState.cellCount, 1U));
+            metrics.cratonInteriorMeanStrainRatePerSecond =
+                cratonInteriorCount > 0U ? (cratonStrainSum / static_cast<double>(cratonInteriorCount)) : 0.0;
+            metrics.activeBoundaryMeanStrainRatePerSecond =
+                boundaryCellCount > 0U ? (boundaryStrainSum / static_cast<double>(boundaryCellCount)) : 0.0;
+
+            // Measure continuous kinematic boundary regimes (subduction, collisional orogen, divergent rift,
+            // strike-slip transform) purely from velocity divergence, curl, strain, damage, and crustal stratigraphy.
+            const double planetRadiusMeters = std::max(surfaceState.planetRadiusMeters, 1.0);
+            const double radiusSquared = planetRadiusMeters * planetRadiusMeters;
+            std::uint32_t riftCount = 0U;
+            std::uint32_t collisionCount = 0U;
+            std::uint32_t subductionCount = 0U;
+            std::uint32_t transformCount = 0U;
+            for (std::uint32_t cellIndex = 0U; cellIndex < surfaceState.cellCount; ++cellIndex) {
+                const double cellStrain = static_cast<double>(surfaceState.strainRateInvariantPerSecond[cellIndex]);
+                const double cellDamage = static_cast<double>(surfaceState.plasticDamage[cellIndex]);
+                if (!(cellStrain > 5.0e-16) && !(cellDamage > 0.35)) {
+                    continue;
+                }
+                const double cellArea = radiusSquared * surfaceGrid.cellSolidAnglesSteradians[cellIndex];
+                if (!(cellArea > 0.0)) {
+                    continue;
+                }
+                const std::uint8_t neighborCount = surfaceGrid.cellPolygonVertexCounts[cellIndex];
+                const core::Vector3Double& normal = surfaceGrid.cellDirections[cellIndex];
+                double outwardFlux = 0.0;
+                double circulation = 0.0;
+                for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                    const std::uint32_t edgeIndex = surfaceGrid.cellIncidentEdgeIndices[cellIndex][slot];
+                    const std::int8_t edgeSign = surfaceGrid.cellIncidentEdgeSigns[cellIndex][slot];
+                    const auto& edge = surfaceGrid.edges[edgeIndex];
+                    const std::uint32_t neighborCell =
+                        (edge.firstCellIndex == cellIndex) ? edge.secondCellIndex : edge.firstCellIndex;
+                    const core::Vector3Double& outward =
+                        (edgeSign > 0) ? edge.outwardTangentFromFirst : edge.outwardTangentFromSecond;
+                    const core::Vector3Double edgeTangent = core::computeCrossProduct(normal, outward);
+                    const core::Vector3Double edgeVelocity =
+                        core::scaleVector(core::addVectors(velocities[cellIndex], velocities[neighborCell]), 0.5);
+                    const double edgeLength = planetRadiusMeters * edge.edgeArcRadians;
+                    outwardFlux += core::computeDotProduct(edgeVelocity, outward) * edgeLength;
+                    circulation += core::computeDotProduct(edgeVelocity, edgeTangent) * edgeLength;
+                }
+                const double divergence = outwardFlux / cellArea;
+                const double vorticity = circulation / cellArea;
+                const double upperThickness = static_cast<double>(
+                    surfaceState.layerThicknessMeters[crustalSurface::upperCrustLayerIndex][cellIndex]);
+                if (std::abs(vorticity) > 1.5 * std::abs(divergence) && std::abs(vorticity) > 5.0e-16) {
+                    ++transformCount;
+                } else if (divergence > 5.0e-16) {
+                    ++riftCount;
+                } else if (divergence < -5.0e-16) {
+                    if (upperThickness >= 8000.0) {
+                        ++collisionCount;
+                    } else {
+                        ++subductionCount;
+                    }
+                }
+            }
+            metrics.divergentRiftCellCount = riftCount;
+            metrics.collisionalOrogenCellCount = collisionCount;
+            metrics.activeSubductionCellCount = subductionCount;
+            metrics.strikeSlipTransformCellCount = transformCount;
+
+            // Measure continental interior L_mantle-parent seam roughness ratio (cross-parent vs same-parent edge
+            // jumps).
+            double crossParentJumpSum = 0.0;
+            std::size_t crossParentEdgeCount = 0U;
+            double sameParentJumpSum = 0.0;
+            std::size_t sameParentEdgeCount = 0U;
+            if (mantleToSurfaceMapping) {
+                for (const auto& edge : surfaceGrid.edges) {
+                    const std::uint32_t first = edge.firstCellIndex;
+                    const std::uint32_t second = edge.secondCellIndex;
+                    if (surfaceState.layerThicknessMeters[crustalSurface::upperCrustLayerIndex][first] > 5000.0F &&
+                        surfaceState.layerThicknessMeters[crustalSurface::upperCrustLayerIndex][second] > 5000.0F) {
+                        const double jump = std::abs(elevationValues[first] - elevationValues[second]);
+                        if (mantleToSurfaceMapping->parentMantleColumnBySurfaceCell[first] !=
+                            mantleToSurfaceMapping->parentMantleColumnBySurfaceCell[second]) {
+                            crossParentJumpSum += jump;
+                            ++crossParentEdgeCount;
+                        } else {
+                            sameParentJumpSum += jump;
+                            ++sameParentEdgeCount;
+                        }
+                    }
+                }
+            }
+            const double meanCrossJump =
+                crossParentEdgeCount > 0U ? (crossParentJumpSum / static_cast<double>(crossParentEdgeCount)) : 0.0;
+            const double meanSameJump =
+                sameParentEdgeCount > 0U ? (sameParentJumpSum / static_cast<double>(sameParentEdgeCount)) : 0.0;
+            metrics.continentalParentSeamRoughnessRatio = meanSameJump > 1.0e-3 ? (meanCrossJump / meanSameJump) : 1.0;
+
             const auto spectrum =
                 computeSphericalHarmonicPowerSpectrum(surfaceGrid, std::span<const double>(elevationValues));
             metrics.meanMillisecondsPerStep = totalElapsedMilliseconds / static_cast<double>(step);
@@ -238,17 +412,27 @@ struct RealPlanetEvolutionMetrics {
                 static_cast<double>(felsicContinentCellCount) / static_cast<double>(surfaceState.cellCount);
 
             if (printMilestones || currentTest.verbose) {
-                std::printf("[Seed 42 L=%u/L=%u @ %2u Myr] ms/step=%.1f | plateness=%.3f rigid=%.3f maxSpeed=%.2f "
-                            "cm/yr | elev=%+.0f..%+.0f m (span=%.0f m) | SH ratio=%.2f (P1=%.1e P2=%.1e P3=%.1e "
-                            "P4=%.1e | S6-10=%.1e) | felsic>5km=%.1f%% | massErr=%.1e energyErr=%.1e\n",
-                            mantleSubdivisionLevel, mantleSubdivisionLevel + 2U, step, metrics.meanMillisecondsPerStep,
-                            metrics.platenessMetric, metrics.rigidInteriorAreaFraction,
-                            metrics.maximumPlateSpeedCentimetersPerYear, metrics.minimumElevationMeters,
-                            metrics.maximumElevationMeters, metrics.elevationSpanMeters,
-                            metrics.longToShortHarmonicPowerRatio, spectrum.powerByDegree[1], spectrum.powerByDegree[2],
-                            spectrum.powerByDegree[3], spectrum.powerByDegree[4], spectrum.shortWavelengthPowerSixToTen,
-                            100.0 * metrics.felsicContinentAreaFraction, metrics.maximumSpeciesMassRelativeError,
-                            metrics.maximumEnergyBalanceRelativeError);
+                const double convCentimetersPerYear = tectonicsResult->ledger.maximumConvectiveVelocityMetersPerSecond *
+                                                      chronology::secondsPerJulianYear * 100.0;
+                std::printf(
+                    "[Seed 42 L=%u/L=%u @ %3u Myr] ms=%.1f | plate=%.3f rigid=%.3f spd=%.2f(conv=%.1f) | "
+                    "elev=%+.0f..%+.0f (span=%.0f maxRun=%.0f maxJmp=%.0f@%u pp=%.0f) | "
+                    "low=%.0f up=%.0f dmg=%.2f/%.2f felsic=%.1f%% | subM=%.2e arcM=%.2e chV=%.2e | "
+                    "craton/bnd=%.2e/%.2e seam=%.2f | reg(sub=%u col=%u rift=%u trf=%u) | "
+                    "SH=%.2f | mass=%.1e E=%.1e 1T==8T:%d\n",
+                    mantleSubdivisionLevel, mantleSubdivisionLevel + 2U, step, metrics.meanMillisecondsPerStep,
+                    metrics.platenessMetric, metrics.rigidInteriorAreaFraction,
+                    metrics.maximumPlateSpeedCentimetersPerYear, convCentimetersPerYear, metrics.minimumElevationMeters,
+                    metrics.maximumElevationMeters, metrics.elevationSpanMeters,
+                    metrics.maximumElevationAcrossRunMeters, metrics.maximumStepToStepPeakElevationJumpMeters,
+                    metrics.peakJumpStepIndex, metrics.maximumTwoStepPingPongAmplitudeMeters, maximumLowerCrustMeters,
+                    maximumUpperCrustMeters, maximumDamage, meanDamage, 100.0 * metrics.felsicContinentAreaFraction,
+                    metrics.cumulativeSubductedCrustMassKilograms, metrics.cumulativeArcEmplacedCrustMassKilograms,
+                    metrics.cumulativeChannelFlowVolumeCubicMeters, metrics.cratonInteriorMeanStrainRatePerSecond,
+                    metrics.activeBoundaryMeanStrainRatePerSecond, metrics.continentalParentSeamRoughnessRatio,
+                    subductionCount, collisionCount, riftCount, transformCount, metrics.longToShortHarmonicPowerRatio,
+                    metrics.maximumSpeciesMassRelativeError, metrics.maximumEnergyBalanceRelativeError,
+                    metrics.singleMatchesEightThreadBitwise ? 1 : 0);
                 std::fflush(stdout);
             }
         }

@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <span>
+#include <vector>
 
 namespace derivean::core {
 class WorkQueue;
@@ -24,17 +25,27 @@ struct StratigraphyEvolutionInputs {
     std::span<const double> upperMantleDensityKilogramsPerCubicMeter;
     std::span<const double> dynamicTopographyMeters;
     std::span<const ColumnCrustDifferentiationIncrement> columnDifferentiatedCrustIncrements;
+    std::span<const double> thermalNegativeBuoyancyMassPerSquareMeter{};
+    std::span<const double> fluidMobilityFactors{};
 };
 
 // Accounting of 2D crustal stratigraphy root material returned to the 3D mantle reservoir.
 // The 2D L_surface stratigraphy is a surface-crust projection above the authoritative 3D mantle:
-// negatively buoyant delaminated roots and thermally ablated sub-lithospheric roots exit the 2D
-// crustal projection as recycled mantle material and are explicitly accounted for here.
+// negatively buoyant delaminated roots, subducted dense oceanic slabs, and thermally ablated
+// sub-lithospheric roots exit the 2D crustal projection as recycled mantle material and are explicitly
+// accounted for here alongside conserved arc magmatism and implicit ductile channel flow.
 struct StratigraphicPetrologySummary {
     double delaminatedCrustVolumeCubicMeters = 0.0;
     double delaminatedCrustMassKilograms = 0.0;
     double thermallyAblatedCrustVolumeCubicMeters = 0.0;
     double thermallyAblatedCrustMassKilograms = 0.0;
+    double subductedCrustVolumeCubicMeters = 0.0;
+    double subductedCrustMassKilograms = 0.0;
+    double arcEmplacedCrustVolumeCubicMeters = 0.0;
+    double arcEmplacedCrustMassKilograms = 0.0;
+    double channelFlowTransportedVolumeCubicMeters = 0.0;
+    std::uint32_t activeSubductionTrenchCellCount = 0U;
+    std::uint32_t activeVolcanicArcCellCount = 0U;
 };
 
 // Conservation diagnostics for remapping 3D differentiated column volumes onto L_surface child cells.
@@ -47,13 +58,15 @@ struct DifferentiatedCrustDepositSummary {
 };
 
 // Conservatively advects the 4-layer crustal stratigraphy on L_surface using solved visco-plastic plate
-// velocities, deposits newly differentiated 3D crustal increments, applies data-driven EOS Clapeyron
-// metamorphism, crustal anatexis, and Rayleigh-Taylor delamination, and recomputes Airy surface elevation.
+// velocities, deposits newly differentiated 3D crustal increments smoothly, applies continuous asymmetric
+// subduction + offset arc magmatism, data-driven EOS Clapeyron metamorphism, crustal anatexis, Rayleigh-Taylor
+// delamination, and implicit ductile channel-flow collapse, and recomputes Airy surface elevation.
 [[nodiscard]] StratigraphicPetrologySummary evolveCrustalStratigraphy(
     const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
     const sphericalMultigrid::MantleToSurfaceGridMapping& mapping, const SpeciesPropertyLookup& lookup,
     const StratigraphyEvolutionInputs& inputs, double durationSeconds, const CrustalSurfaceConfiguration& configuration,
-    CrustalSurfaceState& stateInOut, core::WorkQueue* workQueue = nullptr);
+    CrustalSurfaceState& stateInOut, core::WorkQueue* workQueue = nullptr,
+    std::vector<double>* trenchFlexuralDrawdownMetersOut = nullptr);
 
 // Recomputes exact area-centered Airy isostatic elevation + smooth 3D dynamic topography across all L_surface cells.
 void refreshCrustalAiryElevations(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,

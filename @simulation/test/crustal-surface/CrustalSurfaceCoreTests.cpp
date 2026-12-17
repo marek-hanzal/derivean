@@ -1,6 +1,7 @@
 #include "SimulationTestSupport.hpp"
 #include "crustal-surface/GiantImpactPlateCrackingTests.hpp"
 #include "crustal-surface/RealPlanetTectonicPlatesTests.hpp"
+#include "crustal-surface/TectonicRegimesAndStabilityTests.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
 #include "crustal-surface/fn/BuildThinShellPlateOperator.hpp"
@@ -713,6 +714,8 @@ int runCrustalSurfaceCoreTests() {
     checkViscousLavaFissuresAndSkinTemperature(failures);
     checkGiantImpactCracksRigidPlateAndMoltenOceanAccounting(failures);
     checkRealPlanetLongWavelengthPlatesAndRelief(failures);
+    checkSingleCellSpikeMonotonicityAndColdMountainRetention(failures);
+    checkAllFourTectonicBoundaryRegimesAndConservation(failures);
     runCrustalSurfacePhysicsAuditTests(failures);
     return failures;
 }

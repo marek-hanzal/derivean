@@ -45,6 +45,15 @@ struct MantleToSurfaceGridMapping {
     std::vector<std::array<double, 3>> barycentricMantleWeights;
     std::vector<std::uint32_t> surfaceChildrenOffsetsByMantleColumn;
     std::vector<std::uint32_t> surfaceChildrenByMantleColumn;
+    // Transposed dual-Delaunay barycentric hat support CSR for smooth C0 conservative mantle -> surface volume remap:
+    // for each mantle column c, barycentricHatSolidAnglesByMantleColumn[c] = sum_{i in support(c)} w_{i,c} * Omega_i,
+    // so distributing volume V_c with delta_h_i = w_{i,c} * (V_c / (R^2 * hatSolidAngle_c)) conserves sum(delta_h_i *
+    // A_i)
+    // == V_c identically without discrete coarse-cell polygon seams.
+    std::vector<std::uint32_t> barycentricSupportOffsetsByMantleColumn;
+    std::vector<std::uint32_t> barycentricSupportCellsByMantleColumn;
+    std::vector<double> barycentricSupportWeightsByMantleColumn;
+    std::vector<double> barycentricHatSolidAnglesByMantleColumn;
 };
 
 } // namespace derivean::simulation::sphericalMultigrid

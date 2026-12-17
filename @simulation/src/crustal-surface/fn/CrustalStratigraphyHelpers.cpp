@@ -1,5 +1,5 @@
-// Cohesive crustal-stratigraphy property helpers (~266 lines): species equation lookup, multi-species density and
-// thermal aggregation, layer mixing wrappers, and Airy isostasy / negative-buoyancy queries including pending fluid.
+// Cohesive crustal-stratigraphy property helpers (~315 lines): species equation lookup, multi-species density and
+// thermal aggregation, EOS slab/buoyant-endmember queries, layer mixing wrappers, and Airy isostasy helpers.
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
 
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
@@ -61,6 +61,56 @@ double speciesReferenceDensity(const SpeciesPropertyLookup& lookup, std::uint8_t
         return lookup.referenceDensitiesKilogramsPerCubicMeter[speciesKey];
     }
     return lookup.defaultMantleDensityKilogramsPerCubicMeter;
+}
+
+bool isSpeciesBuoyantEndmember(const SpeciesPropertyLookup& lookup, std::uint8_t speciesKey,
+                               double ambientMantleDensityKilogramsPerCubicMeter) noexcept {
+    if (speciesKey == 0U || speciesKey >= maximumIndexedSpeciesKey || lookup.equations[speciesKey] == nullptr) {
+        return false;
+    }
+    const auto& equation = *lookup.equations[speciesKey];
+    if (equation.volatileCondensationTemperatureKelvin > 0.0) {
+        return false;
+    }
+    const double slabDensity = speciesSubductedSlabDensityKilogramsPerCubicMeter(lookup, speciesKey);
+    return equation.referenceDensityKilogramsPerCubicMeter < ambientMantleDensityKilogramsPerCubicMeter &&
+           slabDensity < ambientMantleDensityKilogramsPerCubicMeter && equation.partialMeltProductComponent == 0U;
+}
+
+double speciesSubductedSlabDensityKilogramsPerCubicMeter(const SpeciesPropertyLookup& lookup,
+                                                         std::uint8_t speciesKey) noexcept {
+    const double referenceDensity = speciesReferenceDensity(lookup, speciesKey);
+    if (speciesKey == 0U || speciesKey >= maximumIndexedSpeciesKey || lookup.equations[speciesKey] == nullptr) {
+        return referenceDensity;
+    }
+    const auto& equation = *lookup.equations[speciesKey];
+    if (equation.metamorphicConvertsAbovePressure && equation.metamorphicProductComponent > 0U &&
+        equation.metamorphicProductComponent < maximumIndexedSpeciesKey &&
+        lookup.equations[equation.metamorphicProductComponent] != nullptr) {
+        return std::max(referenceDensity, speciesReferenceDensity(
+                                              lookup, static_cast<std::uint8_t>(equation.metamorphicProductComponent)));
+    }
+    return referenceDensity;
+}
+
+double computeCellBuoyantDifferentiatedThicknessMeters(const CrustalSurfaceState& state,
+                                                       const SpeciesPropertyLookup& lookup, std::uint32_t cellIndex,
+                                                       double ambientMantleDensityKilogramsPerCubicMeter) noexcept {
+    double buoyantThickness = 0.0;
+    std::array<SpeciesThicknessContribution, maximumIndexedSpeciesKey> entries{};
+    for (std::uint32_t layerIndex = lowerCrustLayerIndex; layerIndex < crustalStratigraphyLayerCount; ++layerIndex) {
+        if (!(state.layerThicknessMeters[layerIndex][cellIndex] > 0.0F)) {
+            continue;
+        }
+        const std::uint32_t entryCount = readLayerSpeciesThicknesses(state, layerIndex, cellIndex, entries);
+        for (std::uint32_t slot = 0U; slot < entryCount; ++slot) {
+            if (isSpeciesBuoyantEndmember(lookup, entries[slot].speciesKey,
+                                          ambientMantleDensityKilogramsPerCubicMeter)) {
+                buoyantThickness += entries[slot].thicknessMeters;
+            }
+        }
+    }
+    return buoyantThickness;
 }
 
 double computeLayerDensityKilogramsPerCubicMeterWithSlot(const CrustalSurfaceState& state,

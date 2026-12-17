@@ -19,6 +19,7 @@ int runConvectionTectonicsHistoryBenchmark();
 int runCrustalImpactsCoreTests();
 int runCrustalSurfaceBenchmarkTests();
 int runCrustalSurfaceCoreTests();
+int runCrustalSurfaceIntegrationTests();
 int runCrustalTectonicsCoreTests();
 int runCrustalTectonicsIntegrationTests();
 int runEclipseAstronomyTests();
@@ -75,7 +76,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "columnMatter", .core = runColumnMatterTests},
     {.name = "convectionTectonicsHistory", .integration = runConvectionTectonicsHistoryBenchmark, .explicitOnly = true},
     {.name = "crustalImpacts", .core = runCrustalImpactsCoreTests},
-    {.name = "crustalSurface", .core = runCrustalSurfaceCoreTests},
+    {.name = "crustalSurface", .core = runCrustalSurfaceCoreTests, .integration = runCrustalSurfaceIntegrationTests},
     {.name = "crustalSurfaceBenchmark", .integration = runCrustalSurfaceBenchmarkTests, .explicitOnly = true},
     {.name = "crustalTectonics",
      .core = runCrustalTectonicsCoreTests,

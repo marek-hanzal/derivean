@@ -77,29 +77,48 @@ void assembleThinShellPlateSystem(const world::voronoiSphere::VoronoiSphereGrid&
 
                 double stabilizationScale = 0.0;
                 if (inputs.freeSurfaceStabilizationDurationSeconds > 0.0 && solidCoherence > 0.0) {
-                    const double meanCrustalThickness = oneThird * (inputs.crustalThicknessMeters[vertices[0]] +
-                                                                    inputs.crustalThicknessMeters[vertices[1]] +
-                                                                    inputs.crustalThicknessMeters[vertices[2]]);
-                    const double meanCrustalDensity =
-                        oneThird * (inputs.crustalDensityKilogramsPerCubicMeter[vertices[0]] +
-                                    inputs.crustalDensityKilogramsPerCubicMeter[vertices[1]] +
-                                    inputs.crustalDensityKilogramsPerCubicMeter[vertices[2]]);
-                    const double meanMantleDensity =
-                        inputs.upperMantleDensityKilogramsPerCubicMeter.size() == cellCount
-                            ? oneThird * (inputs.upperMantleDensityKilogramsPerCubicMeter[vertices[0]] +
-                                          inputs.upperMantleDensityKilogramsPerCubicMeter[vertices[1]] +
-                                          inputs.upperMantleDensityKilogramsPerCubicMeter[vertices[2]])
-                            : 3300.0;
-                    const double meanGravity = oneThird * (inputs.surfaceGravityMetersPerSecondSquared[vertices[0]] +
-                                                           inputs.surfaceGravityMetersPerSecondSquared[vertices[1]] +
-                                                           inputs.surfaceGravityMetersPerSecondSquared[vertices[2]]);
-                    const double buoyancyContrast =
+                    const bool hasMantleDensity = inputs.upperMantleDensityKilogramsPerCubicMeter.size() == cellCount;
+                    double meanCrustalWeight = 0.0;
+                    double meanCrustalDensity = 0.0;
+                    double meanMantleDensity = 0.0;
+                    double meanGravity = 0.0;
+                    double maximumCrustalThickness = 0.0;
+                    double maximumAiryBuoyantHeight = 0.0;
+                    for (std::size_t localVertex = 0U; localVertex < 3U; ++localVertex) {
+                        const std::uint32_t vertexCell = vertices[localVertex];
+                        const double vertexThickness = std::max(inputs.crustalThicknessMeters[vertexCell], 0.0);
+                        const double vertexCrustalDensity =
+                            std::max(inputs.crustalDensityKilogramsPerCubicMeter[vertexCell], 0.0);
+                        const double vertexMantleDensity =
+                            hasMantleDensity
+                                ? std::max(inputs.upperMantleDensityKilogramsPerCubicMeter[vertexCell], 1.0)
+                                : 3300.0;
+                        const double vertexBuoyancyContrast =
+                            std::max(0.0, 1.0 - vertexCrustalDensity / vertexMantleDensity);
+                        meanCrustalWeight += vertexCrustalDensity * vertexThickness;
+                        meanCrustalDensity += vertexCrustalDensity;
+                        meanMantleDensity += vertexMantleDensity;
+                        meanGravity += inputs.surfaceGravityMetersPerSecondSquared[vertexCell];
+                        maximumCrustalThickness = std::max(maximumCrustalThickness, vertexThickness);
+                        maximumAiryBuoyantHeight =
+                            std::max(maximumAiryBuoyantHeight, vertexBuoyancyContrast * vertexThickness);
+                    }
+                    meanCrustalWeight *= oneThird;
+                    meanCrustalDensity *= oneThird;
+                    meanMantleDensity *= oneThird;
+                    meanGravity *= oneThird;
+                    const double meanBuoyancyContrast =
                         meanMantleDensity > 0.0 ? std::max(0.0, 1.0 - meanCrustalDensity / meanMantleDensity) : 0.0;
-                    // Kaus et al. (2010) Free-Surface Stabilization Algorithm (FSSA): implicit backward-Euler
-                    // divergence damping of crustal gravitational spreading; zero for rigid rotations & shear.
+                    // Upwind-consistent conservative upper bound on Airy buoyant height across the triangle (Kaus et
+                    // al. 2010 FSSA): matches meanCrustalWeight * g * grad(h) on the RHS against full upwind outflow
+                    // H_upwind * div(v) * dt so |G| < 1 unconditionally even on a sharp 1-cell spike (zero 2*dt
+                    // ping-pong), while reducing identically to mean^2 on uniform crust and zero on rigid rotation /
+                    // shear.
+                    const double effectiveStabilizationHeight =
+                        std::max(maximumAiryBuoyantHeight, meanBuoyancyContrast * maximumCrustalThickness);
                     stabilizationScale = solidCoherence * inputs.freeSurfaceStabilizationDurationSeconds *
-                                         meanCrustalDensity * meanGravity * meanCrustalThickness *
-                                         meanCrustalThickness * buoyancyContrast * frame.unitSphereArea;
+                                         meanCrustalWeight * meanGravity * effectiveStabilizationHeight *
+                                         frame.unitSphereArea;
                 }
 
                 const auto rowStrainMatrix = buildVertexStrainMatrix(frame, localRowVertex);

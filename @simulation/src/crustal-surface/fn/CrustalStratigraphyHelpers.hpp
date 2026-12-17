@@ -41,6 +41,22 @@ struct SurfaceLayerThermalProperties {
 
 [[nodiscard]] double speciesReferenceDensity(const SpeciesPropertyLookup& lookup, std::uint8_t speciesKey) noexcept;
 
+// Returns true strictly from EOS properties when a refractory species stays positively buoyant relative to mantle
+// without a high-pressure dense metamorphic polymorph (e.g. felsic continental crust; Cloos 1993; Rudnick & Gao 2003).
+[[nodiscard]] bool isSpeciesBuoyantEndmember(const SpeciesPropertyLookup& lookup, std::uint8_t speciesKey,
+                                             double ambientMantleDensityKilogramsPerCubicMeter) noexcept;
+
+// Returns a species's high-pressure slab density [kg/m^3] strictly from EOS metamorphic product metadata (e.g. basalt
+// -> eclogite at slab depth; Ito & Kennedy 1971; Cloos 1993), or its reference density if non-metamorphic.
+[[nodiscard]] double speciesSubductedSlabDensityKilogramsPerCubicMeter(const SpeciesPropertyLookup& lookup,
+                                                                       std::uint8_t speciesKey) noexcept;
+
+// Sums the total crustal thickness [m] of chemically buoyant, non-subductable endmember rock in a cell across layers
+// 1..3 (data-driven EOS measure of cratonic differentiation; Jordan 1978; Cloos 1993).
+[[nodiscard]] double computeCellBuoyantDifferentiatedThicknessMeters(
+    const CrustalSurfaceState& state, const SpeciesPropertyLookup& lookup, std::uint32_t cellIndex,
+    double ambientMantleDensityKilogramsPerCubicMeter) noexcept;
+
 [[nodiscard]] double computeLayerDensityKilogramsPerCubicMeter(const CrustalSurfaceState& state,
                                                                const SpeciesPropertyLookup& lookup,
                                                                std::uint32_t layerIndex,

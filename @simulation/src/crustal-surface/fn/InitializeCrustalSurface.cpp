@@ -1,4 +1,4 @@
-// Cohesive initial L_surface crustal stratigraphy builder (~255 lines): extracts per-column EOS species inventories
+// Cohesive initial L_surface crustal stratigraphy builder (~282 lines): extracts per-column EOS species inventories
 // into 4 stratigraphic layers with full multi-species preservation and initial Airy isostatic elevations.
 #include "crustal-surface/fn/InitializeCrustalSurface.hpp"
 
@@ -199,29 +199,49 @@ std::expected<CrustalSurfaceState, std::string> initializeCrustalSurface(
     double surfaceSolidAngleSum = 0.0;
 
     std::array<std::vector<StratigraphyCellSpeciesUpdate>, crustalStratigraphyLayerCount> layerSpeciesUpdates{};
-    const auto applyInitialLayer = [&](std::uint32_t layerIndex, std::uint32_t cellIndex,
-                                       const LayerSpeciesAccumulator& layer, std::uint8_t fallbackSpecies) {
-        if (layer.totalThickness > 0.0 && layer.entryCount > 0U) {
-            commitLayerSpeciesComposition(
-                state, layerIndex, cellIndex,
-                std::span<const SpeciesThicknessContribution>(layer.contributions.data(), layer.entryCount),
-                layerSpeciesUpdates[layerIndex], false);
-        } else {
-            state.layerPrimarySpeciesKeys[layerIndex][cellIndex] = fallbackSpecies;
-        }
-    };
+    const auto applyBarycentricInitialLayer =
+        [&](std::uint32_t layerIndex, std::uint32_t cellIndex, const std::array<std::uint32_t, 3>& stencilColumns,
+            const std::array<double, 3>& stencilWeights, std::uint8_t fallbackSpecies) {
+            LayerSpeciesAccumulator blended{};
+            for (std::size_t corner = 0U; corner < 3U; ++corner) {
+                const double weight = stencilWeights[corner];
+                if (!(weight > 0.0)) {
+                    continue;
+                }
+                const auto& cornerInventory = inventories[stencilColumns[corner]];
+                const auto& sourceLayer =
+                    (layerIndex == lowerCrustLayerIndex)
+                        ? cornerInventory.lower
+                        : ((layerIndex == upperCrustLayerIndex) ? cornerInventory.upper : cornerInventory.surfaceCap);
+                for (std::uint32_t entryIndex = 0U; entryIndex < sourceLayer.entryCount; ++entryIndex) {
+                    blended.add(sourceLayer.contributions[entryIndex].speciesKey,
+                                weight * sourceLayer.contributions[entryIndex].thicknessMeters);
+                }
+            }
+            if (blended.totalThickness > 0.0 && blended.entryCount > 0U) {
+                commitLayerSpeciesComposition(
+                    state, layerIndex, cellIndex,
+                    std::span<const SpeciesThicknessContribution>(blended.contributions.data(), blended.entryCount),
+                    layerSpeciesUpdates[layerIndex], false);
+            } else {
+                state.layerPrimarySpeciesKeys[layerIndex][cellIndex] = fallbackSpecies;
+            }
+        };
 
     for (std::uint32_t cellIndex = 0U; cellIndex < surfaceCellCount; ++cellIndex) {
         const std::uint32_t parentColumn = mapping->parentMantleColumnBySurfaceCell[cellIndex];
         const auto& inventory = inventories[parentColumn];
-        state.layerThicknessMeters[basementLayerIndex][cellIndex] = static_cast<float>(defaultBasementThicknessMeters);
-        state.layerPrimarySpeciesKeys[basementLayerIndex][cellIndex] = inventory.basementSpecies;
-        applyInitialLayer(lowerCrustLayerIndex, cellIndex, inventory.lower, inventory.basementSpecies);
-        applyInitialLayer(upperCrustLayerIndex, cellIndex, inventory.upper, inventory.basementSpecies);
-        applyInitialLayer(surfaceCapLayerIndex, cellIndex, inventory.surfaceCap, inventory.basementSpecies);
-
         const auto& stencilColumns = mapping->barycentricMantleColumns[cellIndex];
         const auto& stencilWeights = mapping->barycentricMantleWeights[cellIndex];
+        state.layerThicknessMeters[basementLayerIndex][cellIndex] = static_cast<float>(defaultBasementThicknessMeters);
+        state.layerPrimarySpeciesKeys[basementLayerIndex][cellIndex] = inventory.basementSpecies;
+        applyBarycentricInitialLayer(lowerCrustLayerIndex, cellIndex, stencilColumns, stencilWeights,
+                                     inventory.basementSpecies);
+        applyBarycentricInitialLayer(upperCrustLayerIndex, cellIndex, stencilColumns, stencilWeights,
+                                     inventory.basementSpecies);
+        applyBarycentricInitialLayer(surfaceCapLayerIndex, cellIndex, stencilColumns, stencilWeights,
+                                     inventory.basementSpecies);
+
         double interpolatedSkinTemperature = 0.0;
         for (std::size_t corner = 0U; corner < 3U; ++corner) {
             const std::uint32_t mantleColumn = stencilColumns[corner];

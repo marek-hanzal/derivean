@@ -1,5 +1,5 @@
-// Cohesive column-to-surface crust differentiation remap and uniform surface-cap compaction (~302 lines):
-// conservative child-area weighting and full multi-species proportional burial compaction into lower/upper crust.
+// Cohesive column-to-surface crust differentiation remap and uniform surface-cap compaction (~417 lines):
+// C0-smooth conservative dual-Delaunay barycentric hat deposition and multi-species proportional burial compaction.
 #include "crustal-surface/fn/ApplyStratigraphicPetrology.hpp"
 
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <numeric>
@@ -21,165 +22,277 @@ DifferentiatedCrustDepositSummary depositNewlyDifferentiatedColumnCrust(
     CrustalSurfaceState& stateInOut) {
     DifferentiatedCrustDepositSummary summary{};
     const auto increments = inputs.columnDifferentiatedCrustIncrements;
-    if (increments.empty()) {
+    if (increments.empty() || mapping.mantleColumnCount == 0U || stateInOut.cellCount == 0U) {
         return summary;
     }
 
     const double planetRadiusMeters = std::max(stateInOut.planetRadiusMeters, 1.0);
     const double radiusSquaredSquareMeters = planetRadiusMeters * planetRadiusMeters;
+    const std::uint32_t mantleColumnCount = mapping.mantleColumnCount;
+    const std::uint32_t surfaceCellCount = stateInOut.cellCount;
 
-    // Sort indices canonically by (mantleColumnIndex, targetLayerIndex, productSpeciesKey) so any caller
+    // Sort indices canonically by (targetLayerIndex, mantleColumnIndex, productSpeciesKey) so any caller
     // ordering produces bitwise identical multi-species mixing and exact volume conservation.
     std::vector<std::size_t> orderedIndices(increments.size());
     std::iota(orderedIndices.begin(), orderedIndices.end(), 0U);
     std::ranges::sort(orderedIndices, [&](std::size_t leftIndex, std::size_t rightIndex) noexcept {
         const auto& left = increments[leftIndex];
         const auto& right = increments[rightIndex];
-        if (left.mantleColumnIndex != right.mantleColumnIndex) {
-            return left.mantleColumnIndex < right.mantleColumnIndex;
-        }
         if (left.targetLayerIndex != right.targetLayerIndex) {
             return left.targetLayerIndex < right.targetLayerIndex;
+        }
+        if (left.mantleColumnIndex != right.mantleColumnIndex) {
+            return left.mantleColumnIndex < right.mantleColumnIndex;
         }
         return left.productSpeciesKey < right.productSpeciesKey;
     });
 
+    const bool hasBarycentricHatSupport =
+        mapping.barycentricHatSolidAnglesByMantleColumn.size() == mantleColumnCount &&
+        mapping.barycentricSupportOffsetsByMantleColumn.size() == static_cast<std::size_t>(mantleColumnCount) + 1U &&
+        mapping.barycentricMantleColumns.size() == surfaceCellCount &&
+        mapping.barycentricMantleWeights.size() == surfaceCellCount;
+
     world::CompensatedSum totalRequestedVolume{};
     world::CompensatedSum totalPreFloatVolume{};
     world::CompensatedSum totalPostFloatVolume{};
-    std::array<std::vector<StratigraphyCellSpeciesUpdate>, crustalStratigraphyLayerCount> layerSpeciesUpdates{};
-    std::array<std::vector<std::uint32_t>, crustalStratigraphyLayerCount> layerSlotLookups{};
-    for (std::uint32_t layerIndex = 0U; layerIndex < crustalStratigraphyLayerCount; ++layerIndex) {
-        layerSlotLookups[layerIndex] =
-            buildLayerMultiSpeciesSlotLookup(stateInOut.layerMultiSpeciesInventories[layerIndex], stateInOut.cellCount);
-    }
 
-    std::size_t cursor = 0U;
-    while (cursor < orderedIndices.size()) {
-        const auto& groupHead = increments[orderedIndices[cursor]];
-        const std::uint32_t columnIndex = groupHead.mantleColumnIndex;
-        const std::uint32_t targetLayerIndex = groupHead.targetLayerIndex;
-        std::size_t groupEnd = cursor + 1U;
-        while (groupEnd < orderedIndices.size() &&
-               increments[orderedIndices[groupEnd]].mantleColumnIndex == columnIndex &&
-               increments[orderedIndices[groupEnd]].targetLayerIndex == targetLayerIndex) {
-            ++groupEnd;
+    struct ColumnSpeciesThicknessSlice {
+        std::uint32_t beginEntry = 0U;
+        std::uint32_t endEntry = 0U;
+    };
+
+    std::size_t layerCursor = 0U;
+    while (layerCursor < orderedIndices.size()) {
+        const std::uint32_t targetLayerIndex = increments[orderedIndices[layerCursor]].targetLayerIndex;
+        std::size_t layerEnd = layerCursor + 1U;
+        while (layerEnd < orderedIndices.size() &&
+               increments[orderedIndices[layerEnd]].targetLayerIndex == targetLayerIndex) {
+            ++layerEnd;
         }
-
-        if (columnIndex >= mapping.mantleColumnCount || targetLayerIndex >= crustalStratigraphyLayerCount) {
-            cursor = groupEnd;
+        if (targetLayerIndex >= crustalStratigraphyLayerCount) {
+            layerCursor = layerEnd;
             continue;
         }
 
-        const std::uint32_t childBegin = mapping.surfaceChildrenOffsetsByMantleColumn[columnIndex];
-        const std::uint32_t childEnd = mapping.surfaceChildrenOffsetsByMantleColumn[columnIndex + 1U];
-        world::CompensatedSum childAreaSum{};
-        for (std::uint32_t childSlot = childBegin; childSlot < childEnd; ++childSlot) {
-            const std::uint32_t childCell = mapping.surfaceChildrenByMantleColumn[childSlot];
-            const double childArea = radiusSquaredSquareMeters * surfaceGrid.cellSolidAnglesSteradians[childCell];
-            if (childArea > 0.0) {
-                world::accumulate(childAreaSum, childArea);
+        std::vector<ColumnSpeciesThicknessSlice> columnSlices(mantleColumnCount);
+        std::vector<SpeciesThicknessContribution> columnSpeciesThicknesses;
+        columnSpeciesThicknesses.reserve(layerEnd - layerCursor);
+
+        std::size_t cursor = layerCursor;
+        while (cursor < layerEnd) {
+            const std::uint32_t columnIndex = increments[orderedIndices[cursor]].mantleColumnIndex;
+            std::size_t groupEnd = cursor + 1U;
+            while (groupEnd < layerEnd && increments[orderedIndices[groupEnd]].mantleColumnIndex == columnIndex) {
+                ++groupEnd;
             }
-        }
-        const double totalChildAreaSquareMeters = world::combined(childAreaSum);
-        if (!(totalChildAreaSquareMeters > 0.0)) {
-            cursor = groupEnd;
-            continue;
-        }
-
-        // Accumulate all distinct product species volumes targeting this (columnIndex, targetLayerIndex) jointly.
-        std::array<std::uint8_t, maximumIndexedSpeciesKey> speciesKeys{};
-        std::array<double, maximumIndexedSpeciesKey> speciesVolumes{};
-        std::uint32_t speciesEntryCount = 0U;
-        world::CompensatedSum sourceGroupRequestedVolume{};
-        for (std::size_t slot = cursor; slot < groupEnd; ++slot) {
-            const auto& entry = increments[orderedIndices[slot]];
-            if (entry.productSpeciesKey == 0U || !(entry.productVolumeCubicMeters > 0.0) ||
-                !std::isfinite(entry.productVolumeCubicMeters)) {
+            if (columnIndex >= mantleColumnCount) {
+                cursor = groupEnd;
                 continue;
             }
-            world::accumulate(sourceGroupRequestedVolume, entry.productVolumeCubicMeters);
-            bool merged = false;
-            for (std::uint32_t existing = 0U; existing < speciesEntryCount; ++existing) {
-                if (speciesKeys[existing] == entry.productSpeciesKey) {
-                    speciesVolumes[existing] += entry.productVolumeCubicMeters;
-                    merged = true;
-                    break;
+
+            // Compute exact compensated normalization area over this mantle column's smooth C0 barycentric hat support.
+            double hatAreaSquareMeters = 0.0;
+            if (hasBarycentricHatSupport) {
+                hatAreaSquareMeters =
+                    radiusSquaredSquareMeters * mapping.barycentricHatSolidAnglesByMantleColumn[columnIndex];
+            } else {
+                const std::uint32_t childBegin = mapping.surfaceChildrenOffsetsByMantleColumn[columnIndex];
+                const std::uint32_t childEnd = mapping.surfaceChildrenOffsetsByMantleColumn[columnIndex + 1U];
+                world::CompensatedSum childAreaSum{};
+                for (std::uint32_t childSlot = childBegin; childSlot < childEnd; ++childSlot) {
+                    const std::uint32_t childCell = mapping.surfaceChildrenByMantleColumn[childSlot];
+                    const double childArea =
+                        radiusSquaredSquareMeters * surfaceGrid.cellSolidAnglesSteradians[childCell];
+                    if (childArea > 0.0) {
+                        world::accumulate(childAreaSum, childArea);
+                    }
+                }
+                hatAreaSquareMeters = world::combined(childAreaSum);
+            }
+            if (!(hatAreaSquareMeters > 0.0)) {
+                cursor = groupEnd;
+                continue;
+            }
+
+            std::array<std::uint8_t, maximumIndexedSpeciesKey> speciesKeys{};
+            std::array<double, maximumIndexedSpeciesKey> speciesVolumes{};
+            std::uint32_t speciesEntryCount = 0U;
+            world::CompensatedSum sourceGroupRequestedVolume{};
+            for (std::size_t slot = cursor; slot < groupEnd; ++slot) {
+                const auto& entry = increments[orderedIndices[slot]];
+                if (entry.productSpeciesKey == 0U || entry.productSpeciesKey >= maximumIndexedSpeciesKey ||
+                    !(entry.productVolumeCubicMeters > 0.0) || !std::isfinite(entry.productVolumeCubicMeters)) {
+                    continue;
+                }
+                world::accumulate(sourceGroupRequestedVolume, entry.productVolumeCubicMeters);
+                bool merged = false;
+                for (std::uint32_t existing = 0U; existing < speciesEntryCount; ++existing) {
+                    if (speciesKeys[existing] == entry.productSpeciesKey) {
+                        speciesVolumes[existing] += entry.productVolumeCubicMeters;
+                        merged = true;
+                        break;
+                    }
+                }
+                if (!merged && speciesEntryCount < maximumIndexedSpeciesKey) {
+                    speciesKeys[speciesEntryCount] = entry.productSpeciesKey;
+                    speciesVolumes[speciesEntryCount] = entry.productVolumeCubicMeters;
+                    ++speciesEntryCount;
                 }
             }
-            if (!merged && speciesEntryCount < maximumIndexedSpeciesKey) {
-                speciesKeys[speciesEntryCount] = entry.productSpeciesKey;
-                speciesVolumes[speciesEntryCount] = entry.productVolumeCubicMeters;
-                ++speciesEntryCount;
-            }
-        }
 
-        const double groupRequestedVolume = world::combined(sourceGroupRequestedVolume);
-        if (!(groupRequestedVolume > 0.0) || speciesEntryCount == 0U) {
-            cursor = groupEnd;
-            continue;
-        }
-        world::accumulate(totalRequestedVolume, groupRequestedVolume);
-
-        // Normalized child-area weights w_i = A_i / sum(A_j) satisfy sum(w_i) == 1 identically,
-        // giving uniform thickness h_s = (V_s * w_i) / A_i = V_s / sum(A_j) and exact sum(h_s * A_i) == V_s.
-        std::array<SpeciesThicknessContribution, maximumIndexedSpeciesKey> incomingContributions{};
-        double groupTotalDeltaThickness = 0.0;
-        for (std::uint32_t entryIndex = 0U; entryIndex < speciesEntryCount; ++entryIndex) {
-            const double speciesDeltaThickness = speciesVolumes[entryIndex] / totalChildAreaSquareMeters;
-            incomingContributions[entryIndex] = SpeciesThicknessContribution{
-                .speciesKey = speciesKeys[entryIndex],
-                .thicknessMeters = speciesDeltaThickness,
-            };
-            groupTotalDeltaThickness += speciesDeltaThickness;
-        }
-        const std::span<const SpeciesThicknessContribution> incomingSpan(incomingContributions.data(),
-                                                                         speciesEntryCount);
-
-        world::CompensatedSum groupPreFloatVolume{};
-        world::CompensatedSum groupPostFloatVolume{};
-        const auto& targetSlotLookup = layerSlotLookups[targetLayerIndex];
-        for (std::uint32_t childSlot = childBegin; childSlot < childEnd; ++childSlot) {
-            const std::uint32_t childCell = mapping.surfaceChildrenByMantleColumn[childSlot];
-            const double childArea = radiusSquaredSquareMeters * surfaceGrid.cellSolidAnglesSteradians[childCell];
-            if (!(childArea > 0.0)) {
+            const double groupRequestedVolume = world::combined(sourceGroupRequestedVolume);
+            if (!(groupRequestedVolume > 0.0) || speciesEntryCount == 0U) {
+                cursor = groupEnd;
                 continue;
             }
-            const double beforeThickness =
-                std::max(static_cast<double>(stateInOut.layerThicknessMeters[targetLayerIndex][childCell]), 0.0);
-            const std::uint32_t existingSlot =
-                targetSlotLookup.empty() ? invalidStratigraphyInventorySlot : targetSlotLookup[childCell];
-            mixLayerMultiSpeciesCompositionIntoBuffer(stateInOut, targetLayerIndex, childCell, beforeThickness,
-                                                      incomingSpan, layerSpeciesUpdates[targetLayerIndex], existingSlot,
-                                                      true);
-            const double afterThickness =
-                std::max(static_cast<double>(stateInOut.layerThicknessMeters[targetLayerIndex][childCell]), 0.0);
-            world::accumulate(groupPreFloatVolume, groupTotalDeltaThickness * childArea);
-            world::accumulate(groupPostFloatVolume, (afterThickness - beforeThickness) * childArea);
+            world::accumulate(totalRequestedVolume, groupRequestedVolume);
+
+            const auto beginEntry = static_cast<std::uint32_t>(columnSpeciesThicknesses.size());
+            double columnTotalThickness = 0.0;
+            for (std::uint32_t entryIndex = 0U; entryIndex < speciesEntryCount; ++entryIndex) {
+                const double speciesDeltaThickness = speciesVolumes[entryIndex] / hatAreaSquareMeters;
+                columnSpeciesThicknesses.push_back(SpeciesThicknessContribution{
+                    .speciesKey = speciesKeys[entryIndex],
+                    .thicknessMeters = speciesDeltaThickness,
+                });
+                columnTotalThickness += speciesDeltaThickness;
+            }
+            columnSlices[columnIndex] = ColumnSpeciesThicknessSlice{
+                .beginEntry = beginEntry,
+                .endEntry = static_cast<std::uint32_t>(columnSpeciesThicknesses.size()),
+            };
+
+            if (hasBarycentricHatSupport) {
+                const std::uint32_t supportBegin = mapping.barycentricSupportOffsetsByMantleColumn[columnIndex];
+                const std::uint32_t supportEnd = mapping.barycentricSupportOffsetsByMantleColumn[columnIndex + 1U];
+                world::CompensatedSum groupPreFloatVolume{};
+                for (std::uint32_t supportSlot = supportBegin; supportSlot < supportEnd; ++supportSlot) {
+                    const std::uint32_t cellIndex = mapping.barycentricSupportCellsByMantleColumn[supportSlot];
+                    const double weight = mapping.barycentricSupportWeightsByMantleColumn[supportSlot];
+                    const double cellArea =
+                        radiusSquaredSquareMeters * surfaceGrid.cellSolidAnglesSteradians[cellIndex];
+                    world::accumulate(groupPreFloatVolume, weight * columnTotalThickness * cellArea);
+                }
+                const double groupDepositedPreFloat = world::combined(groupPreFloatVolume);
+                summary.maximumSourceRelativeErrorBeforeFloat =
+                    std::max(summary.maximumSourceRelativeErrorBeforeFloat,
+                             std::abs(groupDepositedPreFloat - groupRequestedVolume) / groupRequestedVolume);
+            }
+
+            cursor = groupEnd;
         }
 
-        const double groupDepositedPreFloat = world::combined(groupPreFloatVolume);
-        const double groupDepositedPostFloat = world::combined(groupPostFloatVolume);
-        world::accumulate(totalPreFloatVolume, groupDepositedPreFloat);
-        world::accumulate(totalPostFloatVolume, groupDepositedPostFloat);
-        summary.maximumSourceRelativeErrorBeforeFloat =
-            std::max(summary.maximumSourceRelativeErrorBeforeFloat,
-                     std::abs(groupDepositedPreFloat - groupRequestedVolume) / groupRequestedVolume);
-        summary.maximumSourceRelativeErrorAfterFloat =
-            std::max(summary.maximumSourceRelativeErrorAfterFloat,
-                     std::abs(groupDepositedPostFloat - groupRequestedVolume) / groupRequestedVolume);
+        if (columnSpeciesThicknesses.empty()) {
+            layerCursor = layerEnd;
+            continue;
+        }
 
-        cursor = groupEnd;
-    }
+        const auto targetSlotLookup = buildLayerMultiSpeciesSlotLookup(
+            stateInOut.layerMultiSpeciesInventories[targetLayerIndex], surfaceCellCount);
+        std::vector<StratigraphyCellSpeciesUpdate> layerUpdates;
+        std::array<double, maximumIndexedSpeciesKey> cellSpeciesThicknesses{};
+        std::array<SpeciesThicknessContribution, maximumIndexedSpeciesKey> incomingContributions{};
 
-    for (std::uint32_t layerIndex = 0U; layerIndex < crustalStratigraphyLayerCount; ++layerIndex) {
-        applyStratigraphyMultiSpeciesUpdates(stateInOut.layerMultiSpeciesInventories[layerIndex],
-                                             layerSpeciesUpdates[layerIndex]);
+        // Gather C0-smooth barycentric contributions from all 3 surrounding mantle columns in one single pass per cell,
+        // eliminating coarse L_mantle Voronoi polygon seams while conserving exact species volume globally &
+        // per-source.
+        for (std::uint32_t cellIndex = 0U; cellIndex < surfaceCellCount; ++cellIndex) {
+            const double cellArea = radiusSquaredSquareMeters * surfaceGrid.cellSolidAnglesSteradians[cellIndex];
+            if (!(cellArea > 0.0)) {
+                continue;
+            }
+            std::uint32_t activeSpeciesMask = 0U;
+            if (hasBarycentricHatSupport) {
+                const auto& stencilColumns = mapping.barycentricMantleColumns[cellIndex];
+                const auto& stencilWeights = mapping.barycentricMantleWeights[cellIndex];
+                for (std::size_t corner = 0U; corner < 3U; ++corner) {
+                    const double weight = stencilWeights[corner];
+                    if (!(weight > 0.0)) {
+                        continue;
+                    }
+                    const auto slice = columnSlices[stencilColumns[corner]];
+                    for (std::uint32_t entryIndex = slice.beginEntry; entryIndex < slice.endEntry; ++entryIndex) {
+                        const auto& contribution = columnSpeciesThicknesses[entryIndex];
+                        const double weightedThickness = weight * contribution.thicknessMeters;
+                        if (!(weightedThickness > 0.0)) {
+                            continue;
+                        }
+                        const std::uint32_t bit = std::uint32_t{1U} << contribution.speciesKey;
+                        if ((activeSpeciesMask & bit) == 0U) {
+                            cellSpeciesThicknesses[contribution.speciesKey] = weightedThickness;
+                            activeSpeciesMask |= bit;
+                        } else {
+                            cellSpeciesThicknesses[contribution.speciesKey] += weightedThickness;
+                        }
+                    }
+                }
+            } else {
+                const std::uint32_t parentColumn = mapping.parentMantleColumnBySurfaceCell[cellIndex];
+                const auto slice = columnSlices[parentColumn];
+                for (std::uint32_t entryIndex = slice.beginEntry; entryIndex < slice.endEntry; ++entryIndex) {
+                    const auto& contribution = columnSpeciesThicknesses[entryIndex];
+                    if (!(contribution.thicknessMeters > 0.0)) {
+                        continue;
+                    }
+                    const std::uint32_t bit = std::uint32_t{1U} << contribution.speciesKey;
+                    if ((activeSpeciesMask & bit) == 0U) {
+                        cellSpeciesThicknesses[contribution.speciesKey] = contribution.thicknessMeters;
+                        activeSpeciesMask |= bit;
+                    } else {
+                        cellSpeciesThicknesses[contribution.speciesKey] += contribution.thicknessMeters;
+                    }
+                }
+            }
+            if (activeSpeciesMask == 0U) {
+                continue;
+            }
+
+            std::uint32_t contributionCount = 0U;
+            double cellTotalDeltaThickness = 0.0;
+            std::uint32_t remainingMask = activeSpeciesMask;
+            while (remainingMask != 0U) {
+                const auto speciesKey = static_cast<std::uint32_t>(std::countr_zero(remainingMask));
+                remainingMask &= remainingMask - 1U;
+                const double thickness = cellSpeciesThicknesses[speciesKey];
+                if (thickness > 0.0) {
+                    incomingContributions[contributionCount++] = SpeciesThicknessContribution{
+                        .speciesKey = static_cast<std::uint8_t>(speciesKey),
+                        .thicknessMeters = thickness,
+                    };
+                    cellTotalDeltaThickness += thickness;
+                }
+            }
+            if (contributionCount == 0U) {
+                continue;
+            }
+
+            const double beforeThickness =
+                std::max(static_cast<double>(stateInOut.layerThicknessMeters[targetLayerIndex][cellIndex]), 0.0);
+            const std::uint32_t existingSlot =
+                targetSlotLookup.empty() ? invalidStratigraphyInventorySlot : targetSlotLookup[cellIndex];
+            mixLayerMultiSpeciesCompositionIntoBuffer(
+                stateInOut, targetLayerIndex, cellIndex, beforeThickness,
+                std::span<const SpeciesThicknessContribution>(incomingContributions.data(), contributionCount),
+                layerUpdates, existingSlot, true);
+            const double afterThickness =
+                std::max(static_cast<double>(stateInOut.layerThicknessMeters[targetLayerIndex][cellIndex]), 0.0);
+            world::accumulate(totalPreFloatVolume, cellTotalDeltaThickness * cellArea);
+            world::accumulate(totalPostFloatVolume, (afterThickness - beforeThickness) * cellArea);
+        }
+
+        applyStratigraphyMultiSpeciesUpdates(stateInOut.layerMultiSpeciesInventories[targetLayerIndex], layerUpdates);
+        layerCursor = layerEnd;
     }
 
     summary.requestedVolumeCubicMeters = world::combined(totalRequestedVolume);
     summary.depositedVolumeBeforeFloatStorageCubicMeters = world::combined(totalPreFloatVolume);
     summary.depositedVolumeAfterFloatStorageCubicMeters = world::combined(totalPostFloatVolume);
+    if (summary.requestedVolumeCubicMeters > 0.0) {
+        summary.maximumSourceRelativeErrorAfterFloat =
+            std::abs(summary.depositedVolumeAfterFloatStorageCubicMeters - summary.requestedVolumeCubicMeters) /
+            summary.requestedVolumeCubicMeters;
+    }
     return summary;
 }
 

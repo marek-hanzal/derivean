@@ -1,9 +1,11 @@
-// Cohesive sparse CSR multi-species stratigraphy inventory owner (~570 lines): O(1) slot lookup construction,
+// Cohesive sparse CSR multi-species stratigraphy inventory owner (~742 lines): O(1) slot lookup construction,
 // exact multi-species readback, synchronized top-2 display summary updates, canonical sorted CSR merging, and scaling.
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -620,6 +622,121 @@ void scaleLayerMultiSpeciesCells(CrustalSurfaceState& state, std::uint32_t layer
         }
     }
     applyStratigraphyMultiSpeciesUpdates(state.layerMultiSpeciesInventories[layerIndex], updates);
+}
+
+void captureStratigraphyLayerSnapshot(CrustalSurfaceState& stateInOut, std::uint32_t layerIndex,
+                                      StratigraphyLayerSnapshot& snapshotOut, core::WorkQueue* workQueue) {
+    const std::uint32_t cellCount = stateInOut.cellCount;
+    snapshotOut.priorThicknessMeters.resize(cellCount);
+    snapshotOut.priorPrimarySpeciesKeys.resize(cellCount);
+    snapshotOut.priorSecondarySpeciesKeys.resize(cellCount);
+    snapshotOut.priorSecondaryFractionBytes.resize(cellCount);
+
+    constexpr std::size_t snapshotChunkSize = 4096U;
+    const std::size_t chunkCount =
+        std::max<std::size_t>(1U, (static_cast<std::size_t>(cellCount) + snapshotChunkSize - 1U) / snapshotChunkSize);
+    const auto copyChunk = [&](std::size_t chunkIndex) noexcept {
+        const std::size_t beginCell = chunkIndex * snapshotChunkSize;
+        const std::size_t endCell = std::min(beginCell + snapshotChunkSize, static_cast<std::size_t>(cellCount));
+        const std::size_t spanCount = endCell - beginCell;
+        std::memcpy(snapshotOut.priorThicknessMeters.data() + beginCell,
+                    stateInOut.layerThicknessMeters[layerIndex].data() + beginCell, spanCount * sizeof(float));
+        std::memcpy(snapshotOut.priorPrimarySpeciesKeys.data() + beginCell,
+                    stateInOut.layerPrimarySpeciesKeys[layerIndex].data() + beginCell,
+                    spanCount * sizeof(std::uint8_t));
+        std::memcpy(snapshotOut.priorSecondarySpeciesKeys.data() + beginCell,
+                    stateInOut.layerSecondarySpeciesKeys[layerIndex].data() + beginCell,
+                    spanCount * sizeof(std::uint8_t));
+        std::memcpy(snapshotOut.priorSecondaryFractionBytes.data() + beginCell,
+                    stateInOut.layerSecondaryFractionBytes[layerIndex].data() + beginCell,
+                    spanCount * sizeof(std::uint8_t));
+    };
+    if (workQueue != nullptr && chunkCount >= 2U) {
+        workQueue->runBatch(chunkCount, copyChunk);
+    } else {
+        for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+            copyChunk(chunkIndex);
+        }
+    }
+    std::swap(snapshotOut.priorInventory, stateInOut.layerMultiSpeciesInventories[layerIndex]);
+    populateLayerMultiSpeciesSlotLookup(snapshotOut.priorInventory, cellCount, snapshotOut.priorInventorySlots,
+                                        workQueue);
+}
+
+void accumulateSnapshotLayerSpecies(const StratigraphyLayerSnapshot& snapshot, std::uint32_t sourceCellIndex,
+                                    double totalSourceThicknessMeters, double transferredThicknessMeters,
+                                    std::array<double, maximumIndexedSpeciesKey>& speciesThicknessByKey,
+                                    std::uint32_t& activeSpeciesMaskInOut) noexcept {
+    if (!(totalSourceThicknessMeters > 0.0) || !(transferredThicknessMeters > 0.0)) {
+        return;
+    }
+    const auto addSpecies = [&](std::uint8_t key, double amount) noexcept {
+        const std::uint32_t bit = std::uint32_t{1U} << key;
+        if ((activeSpeciesMaskInOut & bit) == 0U) {
+            activeSpeciesMaskInOut |= bit;
+            speciesThicknessByKey[key] = amount;
+        } else {
+            speciesThicknessByKey[key] += amount;
+        }
+    };
+    const std::uint32_t slot = snapshot.priorInventorySlots.empty() ? invalidStratigraphyInventorySlot
+                                                                    : snapshot.priorInventorySlots[sourceCellIndex];
+    if (slot != invalidStratigraphyInventorySlot && slot + 1U < snapshot.priorInventory.entryOffsets.size()) {
+        const std::uint32_t beginOffset = snapshot.priorInventory.entryOffsets[slot];
+        const std::uint32_t endOffset = snapshot.priorInventory.entryOffsets[slot + 1U];
+        double inventorySum = 0.0;
+        for (std::uint32_t entryIndex = beginOffset; entryIndex < endOffset; ++entryIndex) {
+            const auto& entry = snapshot.priorInventory.speciesEntries[entryIndex];
+            if (entry.speciesKey > 0U && entry.speciesKey < maximumIndexedSpeciesKey && entry.thicknessMeters > 0.0F) {
+                inventorySum += static_cast<double>(entry.thicknessMeters);
+            }
+        }
+        if (inventorySum > 0.0) {
+            const double scale = transferredThicknessMeters / inventorySum;
+            for (std::uint32_t entryIndex = beginOffset; entryIndex < endOffset; ++entryIndex) {
+                const auto& entry = snapshot.priorInventory.speciesEntries[entryIndex];
+                if (entry.speciesKey > 0U && entry.speciesKey < maximumIndexedSpeciesKey &&
+                    entry.thicknessMeters > 0.0F) {
+                    addSpecies(entry.speciesKey, static_cast<double>(entry.thicknessMeters) * scale);
+                }
+            }
+            return;
+        }
+    }
+
+    const std::uint8_t primaryKey = snapshot.priorPrimarySpeciesKeys[sourceCellIndex];
+    const std::uint8_t secondaryKey = snapshot.priorSecondarySpeciesKeys[sourceCellIndex];
+    const double secondaryFraction = static_cast<double>(snapshot.priorSecondaryFractionBytes[sourceCellIndex]) / 255.0;
+    if (secondaryKey > 0U && secondaryKey < maximumIndexedSpeciesKey && secondaryKey != primaryKey &&
+        secondaryFraction > 0.0) {
+        if (primaryKey > 0U && primaryKey < maximumIndexedSpeciesKey) {
+            addSpecies(primaryKey, transferredThicknessMeters * (1.0 - secondaryFraction));
+        }
+        addSpecies(secondaryKey, transferredThicknessMeters * secondaryFraction);
+    } else if (primaryKey > 0U && primaryKey < maximumIndexedSpeciesKey) {
+        addSpecies(primaryKey, transferredThicknessMeters);
+    }
+}
+
+void commitActiveSpeciesMaskToChunk(CrustalSurfaceState& stateInOut, std::uint32_t layerIndex, std::uint32_t cellIndex,
+                                    const std::array<double, maximumIndexedSpeciesKey>& speciesThicknessByKey,
+                                    std::uint32_t activeSpeciesMask, StratigraphyChunkInventory& chunkOut) {
+    std::array<SpeciesThicknessContribution, maximumIndexedSpeciesKey> resolvedSpecies{};
+    std::uint32_t speciesCount = 0U;
+    std::uint32_t remainingMask = activeSpeciesMask;
+    while (remainingMask != 0U) {
+        const auto speciesKey = static_cast<std::uint32_t>(std::countr_zero(remainingMask));
+        remainingMask &= remainingMask - 1U;
+        if (speciesKey > 0U && speciesThicknessByKey[speciesKey] > 0.0) {
+            resolvedSpecies[speciesCount++] = SpeciesThicknessContribution{
+                .speciesKey = static_cast<std::uint8_t>(speciesKey),
+                .thicknessMeters = speciesThicknessByKey[speciesKey],
+            };
+        }
+    }
+    commitSortedUniqueLayerSpeciesToChunk(
+        stateInOut, layerIndex, cellIndex,
+        std::span<const SpeciesThicknessContribution>(resolvedSpecies.data(), speciesCount), chunkOut);
 }
 
 } // namespace derivean::simulation::crustalSurface

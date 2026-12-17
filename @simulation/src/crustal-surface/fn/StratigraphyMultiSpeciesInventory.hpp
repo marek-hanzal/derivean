@@ -98,6 +98,32 @@ void scaleLayerMultiSpeciesCells(CrustalSurfaceState& state, std::uint32_t layer
                                  std::span<const std::uint32_t> cellIndices,
                                  std::span<const double> retentionFactorsByCell);
 
+// Read-only prior-step snapshot of a single stratigraphic layer for lock-free conservative parallel gather passes.
+struct StratigraphyLayerSnapshot {
+    std::vector<float> priorThicknessMeters;
+    std::vector<std::uint8_t> priorPrimarySpeciesKeys;
+    std::vector<std::uint8_t> priorSecondarySpeciesKeys;
+    std::vector<std::uint8_t> priorSecondaryFractionBytes;
+    StratigraphyLayerMultiSpeciesInventory priorInventory;
+    std::vector<std::uint32_t> priorInventorySlots;
+};
+
+// Captures a single layer's state into snapshotOut (swapping out its sparse CSR inventory) for parallel gather updates.
+void captureStratigraphyLayerSnapshot(CrustalSurfaceState& stateInOut, std::uint32_t layerIndex,
+                                      StratigraphyLayerSnapshot& snapshotOut, core::WorkQueue* workQueue = nullptr);
+
+// Accumulates transferredThickness [m] from sourceCellIndex's snapshot species inventory proportionally into
+// speciesThicknessByKey / activeSpeciesMaskInOut, preserving every active species with zero truncation.
+void accumulateSnapshotLayerSpecies(const StratigraphyLayerSnapshot& snapshot, std::uint32_t sourceCellIndex,
+                                    double totalSourceThicknessMeters, double transferredThicknessMeters,
+                                    std::array<double, maximumIndexedSpeciesKey>& speciesThicknessByKey,
+                                    std::uint32_t& activeSpeciesMaskInOut) noexcept;
+
+// Packs active species bits from speciesThicknessByKey in ascending key order and commits directly to localChunk.
+void commitActiveSpeciesMaskToChunk(CrustalSurfaceState& stateInOut, std::uint32_t layerIndex, std::uint32_t cellIndex,
+                                    const std::array<double, maximumIndexedSpeciesKey>& speciesThicknessByKey,
+                                    std::uint32_t activeSpeciesMask, StratigraphyChunkInventory& chunkOut);
+
 // Finds the initial sorted CSR cursor for a monotone cell sweep starting at beginCell.
 [[nodiscard]] inline std::size_t findStratigraphyInventoryCursorStart(
     const std::vector<std::uint32_t>& sortedCellIndices, std::uint32_t beginCell) noexcept {

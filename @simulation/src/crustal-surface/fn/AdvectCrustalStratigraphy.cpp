@@ -1,8 +1,11 @@
-// Cohesive parallel upwind 2D stratigraphic advection driver (~420 lines): precomputes substep-invariant
-// incoming advection stencils once per step and performs fixed-chunk conservative multi-species gather (1T == NT).
+// Cohesive parallel upwind 2D stratigraphic advection & crustal evolution driver (~370 lines): precomputes
+// substep-invariant incoming advection stencils once per step, runs fixed-chunk conservative multi-species gather
+// (1T == NT), and orchestrates convergent subduction + offset arcs, petrology, and implicit ductile channel flow.
 #include "crustal-surface/fn/AdvectCrustalStratigraphy.hpp"
 
+#include "crustal-surface/fn/ApplyConvergentSubductionAndArcs.hpp"
 #include "crustal-surface/fn/ApplyStratigraphicPetrology.hpp"
+#include "crustal-surface/fn/SolveCrustalChannelFlow.hpp"
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -11,7 +14,6 @@
 #include <array>
 #include <bit>
 #include <cmath>
-#include <cstring>
 #include <vector>
 
 namespace derivean::simulation::crustalSurface {
@@ -54,69 +56,9 @@ struct PrecomputedAdvectionStencil {
 };
 
 struct LayerAdvectionScratch {
-    std::vector<float> priorThickness;
-    std::vector<std::uint8_t> priorPrimary;
-    std::vector<std::uint8_t> priorSecondary;
-    std::vector<std::uint8_t> priorSecondaryFraction;
-    StratigraphyLayerMultiSpeciesInventory priorInventory;
-    std::vector<std::uint32_t> priorInventorySlots;
+    StratigraphyLayerSnapshot snapshot;
     std::vector<StratigraphyChunkInventory> chunkInventories;
 };
-
-void accumulatePriorCellSpecies(const LayerAdvectionScratch& scratch, std::uint32_t sourceCellIndex,
-                                double totalSourceThickness, double transferredThickness,
-                                std::array<double, maximumIndexedSpeciesKey>& speciesThicknessByKey,
-                                std::uint32_t& activeSpeciesMaskInOut) noexcept {
-    if (!(totalSourceThickness > 0.0) || !(transferredThickness > 0.0)) {
-        return;
-    }
-    const auto addSpecies = [&](std::uint8_t key, double amount) noexcept {
-        const std::uint32_t bit = std::uint32_t{1U} << key;
-        if ((activeSpeciesMaskInOut & bit) == 0U) {
-            activeSpeciesMaskInOut |= bit;
-            speciesThicknessByKey[key] = amount;
-        } else {
-            speciesThicknessByKey[key] += amount;
-        }
-    };
-    const std::uint32_t slot = scratch.priorInventorySlots.empty() ? invalidStratigraphyInventorySlot
-                                                                   : scratch.priorInventorySlots[sourceCellIndex];
-    if (slot != invalidStratigraphyInventorySlot && slot + 1U < scratch.priorInventory.entryOffsets.size()) {
-        const std::uint32_t beginOffset = scratch.priorInventory.entryOffsets[slot];
-        const std::uint32_t endOffset = scratch.priorInventory.entryOffsets[slot + 1U];
-        double inventorySum = 0.0;
-        for (std::uint32_t entryIndex = beginOffset; entryIndex < endOffset; ++entryIndex) {
-            const auto& entry = scratch.priorInventory.speciesEntries[entryIndex];
-            if (entry.speciesKey > 0U && entry.speciesKey < maximumIndexedSpeciesKey && entry.thicknessMeters > 0.0F) {
-                inventorySum += static_cast<double>(entry.thicknessMeters);
-            }
-        }
-        if (inventorySum > 0.0) {
-            const double scale = transferredThickness / inventorySum;
-            for (std::uint32_t entryIndex = beginOffset; entryIndex < endOffset; ++entryIndex) {
-                const auto& entry = scratch.priorInventory.speciesEntries[entryIndex];
-                if (entry.speciesKey > 0U && entry.speciesKey < maximumIndexedSpeciesKey &&
-                    entry.thicknessMeters > 0.0F) {
-                    addSpecies(entry.speciesKey, static_cast<double>(entry.thicknessMeters) * scale);
-                }
-            }
-            return;
-        }
-    }
-
-    const std::uint8_t primaryKey = scratch.priorPrimary[sourceCellIndex];
-    const std::uint8_t secondaryKey = scratch.priorSecondary[sourceCellIndex];
-    const double secondaryFraction = static_cast<double>(scratch.priorSecondaryFraction[sourceCellIndex]) / 255.0;
-    if (secondaryKey > 0U && secondaryKey < maximumIndexedSpeciesKey && secondaryKey != primaryKey &&
-        secondaryFraction > 0.0) {
-        if (primaryKey > 0U && primaryKey < maximumIndexedSpeciesKey) {
-            addSpecies(primaryKey, transferredThickness * (1.0 - secondaryFraction));
-        }
-        addSpecies(secondaryKey, transferredThickness * secondaryFraction);
-    } else if (primaryKey > 0U && primaryKey < maximumIndexedSpeciesKey) {
-        addSpecies(primaryKey, transferredThickness);
-    }
-}
 
 PrecomputedAdvectionStencil buildPrecomputedAdvectionStencil(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
                                                              double planetRadiusMeters,
@@ -199,28 +141,8 @@ PrecomputedAdvectionStencil buildPrecomputedAdvectionStencil(const world::vorono
 void advectLayerUpwindGather(const PrecomputedAdvectionStencil& stencil, std::uint32_t cellCount,
                              std::uint32_t layerIndex, CrustalSurfaceState& stateInOut, LayerAdvectionScratch& scratch,
                              core::WorkQueue* workQueue) {
-    scratch.priorThickness.resize(cellCount);
-    scratch.priorPrimary.resize(cellCount);
-    scratch.priorSecondary.resize(cellCount);
-    scratch.priorSecondaryFraction.resize(cellCount);
-    dispatchStratigraphyChunks(
-        cellCount, workQueue, [&](std::size_t /*chunkIndex*/, std::size_t beginCell, std::size_t endCell) noexcept {
-            const std::size_t spanCount = endCell - beginCell;
-            std::memcpy(scratch.priorThickness.data() + beginCell,
-                        stateInOut.layerThicknessMeters[layerIndex].data() + beginCell, spanCount * sizeof(float));
-            std::memcpy(scratch.priorPrimary.data() + beginCell,
-                        stateInOut.layerPrimarySpeciesKeys[layerIndex].data() + beginCell,
-                        spanCount * sizeof(std::uint8_t));
-            std::memcpy(scratch.priorSecondary.data() + beginCell,
-                        stateInOut.layerSecondarySpeciesKeys[layerIndex].data() + beginCell,
-                        spanCount * sizeof(std::uint8_t));
-            std::memcpy(scratch.priorSecondaryFraction.data() + beginCell,
-                        stateInOut.layerSecondaryFractionBytes[layerIndex].data() + beginCell,
-                        spanCount * sizeof(std::uint8_t));
-        });
-    std::swap(scratch.priorInventory, stateInOut.layerMultiSpeciesInventories[layerIndex]);
-    populateLayerMultiSpeciesSlotLookup(scratch.priorInventory, cellCount, scratch.priorInventorySlots, workQueue);
-    const auto& priorThickness = scratch.priorThickness;
+    captureStratigraphyLayerSnapshot(stateInOut, layerIndex, scratch.snapshot, workQueue);
+    const auto& priorThickness = scratch.snapshot.priorThicknessMeters;
 
     const std::size_t chunkCount = std::max<std::size_t>(
         1U, (static_cast<std::size_t>(cellCount) + stratigraphyChunkSize - 1U) / stratigraphyChunkSize);
@@ -236,47 +158,46 @@ void advectLayerUpwindGather(const PrecomputedAdvectionStencil& stencil, std::ui
         cellCount, workQueue, [&](std::size_t chunkIndex, std::size_t beginCell, std::size_t endCell) {
             auto& localChunk = scratch.chunkInventories[chunkIndex];
             std::array<double, maximumIndexedSpeciesKey> speciesThicknessByKey{};
-            std::array<SpeciesThicknessContribution, maximumIndexedSpeciesKey> resolvedSpecies{};
 
             for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
-                const auto cellId = static_cast<std::uint32_t>(cellIndex);
-                const std::uint32_t priorSlot = scratch.priorInventorySlots.empty()
+                const auto currentCell = static_cast<std::uint32_t>(cellIndex);
+                const std::uint32_t priorSlot = scratch.snapshot.priorInventorySlots.empty()
                                                     ? invalidStratigraphyInventorySlot
-                                                    : scratch.priorInventorySlots[cellId];
+                                                    : scratch.snapshot.priorInventorySlots[currentCell];
                 const auto preservePriorInventoryEntry = [&]() {
                     if (priorSlot != invalidStratigraphyInventorySlot &&
-                        priorSlot + 1U < scratch.priorInventory.entryOffsets.size()) {
-                        const std::uint32_t beginOffset = scratch.priorInventory.entryOffsets[priorSlot];
-                        const std::uint32_t endOffset = scratch.priorInventory.entryOffsets[priorSlot + 1U];
+                        priorSlot + 1U < scratch.snapshot.priorInventory.entryOffsets.size()) {
+                        const std::uint32_t beginOffset = scratch.snapshot.priorInventory.entryOffsets[priorSlot];
+                        const std::uint32_t endOffset = scratch.snapshot.priorInventory.entryOffsets[priorSlot + 1U];
                         if (endOffset > beginOffset) {
-                            localChunk.cellIndices.push_back(cellId);
+                            localChunk.cellIndices.push_back(currentCell);
                             localChunk.entryCounts.push_back(endOffset - beginOffset);
-                            localChunk.speciesEntries.insert(localChunk.speciesEntries.end(),
-                                                             scratch.priorInventory.speciesEntries.begin() +
-                                                                 beginOffset,
-                                                             scratch.priorInventory.speciesEntries.begin() + endOffset);
+                            localChunk.speciesEntries.insert(
+                                localChunk.speciesEntries.end(),
+                                scratch.snapshot.priorInventory.speciesEntries.begin() + beginOffset,
+                                scratch.snapshot.priorInventory.speciesEntries.begin() + endOffset);
                         }
                     }
                 };
 
-                const double inverseCellArea = stencil.inverseCellAreaPerSquareMeter[cellId];
+                const double inverseCellArea = stencil.inverseCellAreaPerSquareMeter[currentCell];
                 if (!(inverseCellArea > 0.0)) {
                     preservePriorInventoryEntry();
                     continue;
                 }
-                const double priorCellThickness = std::max(static_cast<double>(priorThickness[cellId]), 0.0);
-                const double outflowVolume = priorCellThickness > 0.0
-                                                 ? (stencil.cellOutflowFluxLengthSeconds[cellId] * priorCellThickness)
-                                                 : 0.0;
+                const double priorCellThickness = std::max(static_cast<double>(priorThickness[currentCell]), 0.0);
+                const double outflowVolume =
+                    priorCellThickness > 0.0 ? (stencil.cellOutflowFluxLengthSeconds[currentCell] * priorCellThickness)
+                                             : 0.0;
                 const double retainedThickness = std::max(0.0, priorCellThickness - outflowVolume * inverseCellArea);
                 std::uint32_t activeSpeciesMask = 0U;
                 bool hasAnyIncoming = false;
                 if (retainedThickness > 0.0) {
-                    accumulatePriorCellSpecies(scratch, cellId, priorCellThickness, retainedThickness,
-                                               speciesThicknessByKey, activeSpeciesMask);
+                    accumulateSnapshotLayerSpecies(scratch.snapshot, currentCell, priorCellThickness, retainedThickness,
+                                                   speciesThicknessByKey, activeSpeciesMask);
                 }
 
-                const std::uint8_t incomingCount = stencil.incomingCounts[cellId];
+                const std::uint8_t incomingCount = stencil.incomingCounts[currentCell];
                 const IncomingAdvectionNeighbor* incoming =
                     stencil.incomingNeighbors.data() + cellIndex * maximumAdvectionNeighborsPerCell;
                 for (std::uint8_t slot = 0U; slot < incomingCount; ++slot) {
@@ -289,8 +210,8 @@ void advectLayerUpwindGather(const PrecomputedAdvectionStencil& stencil, std::ui
                         (incoming[slot].scaledFluxLengthSeconds * donorThickness) * inverseCellArea;
                     if (incomingThickness > 0.0) {
                         hasAnyIncoming = true;
-                        accumulatePriorCellSpecies(scratch, donorCell, donorThickness, incomingThickness,
-                                                   speciesThicknessByKey, activeSpeciesMask);
+                        accumulateSnapshotLayerSpecies(scratch.snapshot, donorCell, donorThickness, incomingThickness,
+                                                       speciesThicknessByKey, activeSpeciesMask);
                     }
                 }
 
@@ -299,21 +220,8 @@ void advectLayerUpwindGather(const PrecomputedAdvectionStencil& stencil, std::ui
                     continue;
                 }
 
-                std::uint32_t speciesCount = 0U;
-                std::uint32_t remainingMask = activeSpeciesMask;
-                while (remainingMask != 0U) {
-                    const auto speciesKey = static_cast<std::uint32_t>(std::countr_zero(remainingMask));
-                    remainingMask &= remainingMask - 1U;
-                    if (speciesKey > 0U && speciesThicknessByKey[speciesKey] > 0.0) {
-                        resolvedSpecies[speciesCount++] = SpeciesThicknessContribution{
-                            .speciesKey = static_cast<std::uint8_t>(speciesKey),
-                            .thicknessMeters = speciesThicknessByKey[speciesKey],
-                        };
-                    }
-                }
-                commitSortedUniqueLayerSpeciesToChunk(
-                    stateInOut, layerIndex, cellId,
-                    std::span<const SpeciesThicknessContribution>(resolvedSpecies.data(), speciesCount), localChunk);
+                commitActiveSpeciesMaskToChunk(stateInOut, layerIndex, currentCell, speciesThicknessByKey,
+                                               activeSpeciesMask, localChunk);
             }
         });
 
@@ -323,13 +231,11 @@ void advectLayerUpwindGather(const PrecomputedAdvectionStencil& stencil, std::ui
 
 } // namespace
 
-StratigraphicPetrologySummary evolveCrustalStratigraphy(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
-                                                        const sphericalMultigrid::MantleToSurfaceGridMapping& mapping,
-                                                        const SpeciesPropertyLookup& lookup,
-                                                        const StratigraphyEvolutionInputs& inputs,
-                                                        double durationSeconds,
-                                                        const CrustalSurfaceConfiguration& configuration,
-                                                        CrustalSurfaceState& stateInOut, core::WorkQueue* workQueue) {
+StratigraphicPetrologySummary evolveCrustalStratigraphy(
+    const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
+    const sphericalMultigrid::MantleToSurfaceGridMapping& mapping, const SpeciesPropertyLookup& lookup,
+    const StratigraphyEvolutionInputs& inputs, double durationSeconds, const CrustalSurfaceConfiguration& configuration,
+    CrustalSurfaceState& stateInOut, core::WorkQueue* workQueue, std::vector<double>* trenchFlexuralDrawdownMetersOut) {
     (void)depositNewlyDifferentiatedColumnCrust(surfaceGrid, mapping, inputs, stateInOut);
 
     const std::uint32_t cellCount = surfaceGrid.totalCellCount;
@@ -413,10 +319,37 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(const world::voronoiSphe
         }
     }
 
-    const StratigraphicPetrologySummary petrologySummary =
+    std::vector<double> localTrenchDrawdown;
+    std::vector<double>& trenchDrawdown =
+        (trenchFlexuralDrawdownMetersOut != nullptr) ? *trenchFlexuralDrawdownMetersOut : localTrenchDrawdown;
+    const ConvergentSubductionSummary subductionSummary = applyConvergentSubductionAndArcMagmatism(
+        surfaceGrid, lookup, inputs, durationSeconds, stateInOut, &trenchDrawdown, workQueue);
+
+    StratigraphicPetrologySummary petrologySummary =
         applyStratigraphicMetamorphismAndAnatexis(surfaceGrid, lookup, inputs, durationSeconds, stateInOut, workQueue);
+
+    const CrustalChannelFlowSummary channelFlowSummary =
+        solveImplicitCrustalChannelFlow(surfaceGrid, lookup, inputs, durationSeconds, stateInOut, workQueue);
+
+    petrologySummary.delaminatedCrustVolumeCubicMeters += subductionSummary.mantleRecycledVolumeCubicMeters;
+    petrologySummary.delaminatedCrustMassKilograms += subductionSummary.mantleRecycledMassKilograms;
+    petrologySummary.subductedCrustVolumeCubicMeters = subductionSummary.subductedCrustVolumeCubicMeters;
+    petrologySummary.subductedCrustMassKilograms = subductionSummary.subductedCrustMassKilograms;
+    petrologySummary.arcEmplacedCrustVolumeCubicMeters = subductionSummary.arcEmplacedVolumeCubicMeters;
+    petrologySummary.arcEmplacedCrustMassKilograms = subductionSummary.arcEmplacedMassKilograms;
+    petrologySummary.channelFlowTransportedVolumeCubicMeters = channelFlowSummary.transportedCrustVolumeCubicMeters;
+    petrologySummary.activeSubductionTrenchCellCount = subductionSummary.activeTrenchCellCount;
+    petrologySummary.activeVolcanicArcCellCount = subductionSummary.activeArcCellCount;
+
+    std::vector<double> effectiveDynamicTopography(inputs.dynamicTopographyMeters.begin(),
+                                                   inputs.dynamicTopographyMeters.end());
+    if (effectiveDynamicTopography.size() == cellCount && trenchDrawdown.size() == cellCount) {
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            effectiveDynamicTopography[cellIndex] += trenchDrawdown[cellIndex];
+        }
+    }
     refreshCrustalAiryElevations(surfaceGrid, lookup, inputs.upperMantleDensityKilogramsPerCubicMeter,
-                                 inputs.dynamicTopographyMeters, stateInOut, workQueue);
+                                 effectiveDynamicTopography, stateInOut, workQueue);
     return petrologySummary;
 }
 

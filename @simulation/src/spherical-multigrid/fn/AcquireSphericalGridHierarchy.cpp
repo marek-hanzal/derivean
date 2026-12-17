@@ -1,5 +1,8 @@
+// Cohesive cached spherical Voronoi grid hierarchy & mantle-to-surface transfer builder (~275 lines): constructs
+// immutable multilevel grids, parallel-transport rotations, child CSRs, and C0 barycentric hat supports once per level.
 #include "spherical-multigrid/fn/AcquireSphericalGridHierarchy.hpp"
 
+#include "matter/fn/MaterialTotals.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "voronoi-sphere/constant/PlanetaryGridResolution.hpp"
 #include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
@@ -192,6 +195,78 @@ std::shared_ptr<const MantleToSurfaceGridMapping> acquireMantleToSurfaceGridMapp
     for (std::uint32_t surfaceCell = 0U; surfaceCell < surfaceGrid->totalCellCount; ++surfaceCell) {
         const std::uint32_t parentColumn = mapping->parentMantleColumnBySurfaceCell[surfaceCell];
         mapping->surfaceChildrenByMantleColumn[writeCursors[parentColumn]++] = surfaceCell;
+    }
+
+    // Build canonical transposed barycentric hat CSR (ascending surfaceCell per mantle column) and exact compensated
+    // solid-angle normalization weights for C0-smooth conservative mantle -> surface volume deposition.
+    std::vector<std::uint32_t> supportCounts(mantleGrid->totalCellCount, 0U);
+    std::vector<world::CompensatedSum> hatSolidAngleSums(mantleGrid->totalCellCount);
+    for (std::uint32_t surfaceCell = 0U; surfaceCell < surfaceGrid->totalCellCount; ++surfaceCell) {
+        const auto& stencilColumns = mapping->barycentricMantleColumns[surfaceCell];
+        const auto& stencilWeights = mapping->barycentricMantleWeights[surfaceCell];
+        const double cellSolidAngle = surfaceGrid->cellSolidAnglesSteradians[surfaceCell];
+        for (std::size_t corner = 0U; corner < 3U; ++corner) {
+            const double weight = stencilWeights[corner];
+            if (!(weight > 0.0)) {
+                continue;
+            }
+            const std::uint32_t column = stencilColumns[corner];
+            bool duplicateCorner = false;
+            for (std::size_t previous = 0U; previous < corner; ++previous) {
+                if (stencilWeights[previous] > 0.0 && stencilColumns[previous] == column) {
+                    duplicateCorner = true;
+                    break;
+                }
+            }
+            if (!duplicateCorner) {
+                ++supportCounts[column];
+            }
+            world::accumulate(hatSolidAngleSums[column], weight * cellSolidAngle);
+        }
+    }
+    mapping->barycentricHatSolidAnglesByMantleColumn.resize(mantleGrid->totalCellCount, 0.0);
+    for (std::uint32_t column = 0U; column < mantleGrid->totalCellCount; ++column) {
+        mapping->barycentricHatSolidAnglesByMantleColumn[column] = world::combined(hatSolidAngleSums[column]);
+    }
+    mapping->barycentricSupportOffsetsByMantleColumn.assign(static_cast<std::size_t>(mantleGrid->totalCellCount) + 1U,
+                                                            0U);
+    for (std::uint32_t column = 0U; column < mantleGrid->totalCellCount; ++column) {
+        mapping->barycentricSupportOffsetsByMantleColumn[static_cast<std::size_t>(column) + 1U] =
+            mapping->barycentricSupportOffsetsByMantleColumn[column] + supportCounts[column];
+    }
+    const std::uint32_t totalSupportEntries = mapping->barycentricSupportOffsetsByMantleColumn.back();
+    mapping->barycentricSupportCellsByMantleColumn.resize(totalSupportEntries, 0U);
+    mapping->barycentricSupportWeightsByMantleColumn.resize(totalSupportEntries, 0.0);
+    std::vector<std::uint32_t> supportWriteCursors = mapping->barycentricSupportOffsetsByMantleColumn;
+    for (std::uint32_t surfaceCell = 0U; surfaceCell < surfaceGrid->totalCellCount; ++surfaceCell) {
+        const auto& stencilColumns = mapping->barycentricMantleColumns[surfaceCell];
+        const auto& stencilWeights = mapping->barycentricMantleWeights[surfaceCell];
+        for (std::size_t corner = 0U; corner < 3U; ++corner) {
+            const double weight = stencilWeights[corner];
+            if (!(weight > 0.0)) {
+                continue;
+            }
+            const std::uint32_t column = stencilColumns[corner];
+            double combinedWeight = weight;
+            bool duplicateCorner = false;
+            for (std::size_t previous = 0U; previous < corner; ++previous) {
+                if (stencilWeights[previous] > 0.0 && stencilColumns[previous] == column) {
+                    duplicateCorner = true;
+                    break;
+                }
+            }
+            if (duplicateCorner) {
+                continue;
+            }
+            for (std::size_t later = corner + 1U; later < 3U; ++later) {
+                if (stencilWeights[later] > 0.0 && stencilColumns[later] == column) {
+                    combinedWeight += stencilWeights[later];
+                }
+            }
+            const std::uint32_t slot = supportWriteCursors[column]++;
+            mapping->barycentricSupportCellsByMantleColumn[slot] = surfaceCell;
+            mapping->barycentricSupportWeightsByMantleColumn[slot] = combinedWeight;
+        }
     }
 
     std::shared_ptr<const MantleToSurfaceGridMapping> immutableMapping = std::move(mapping);

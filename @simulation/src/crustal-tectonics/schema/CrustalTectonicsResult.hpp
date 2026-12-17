@@ -18,6 +18,12 @@ struct CrustalTectonicsResult {
     PlanetaryMorphologyMemory morphologyMemory;
     crustalSurface::CrustalSurfaceState crustalSurface;
     TectonicsLedger ledger{};
+    // Non-archived crustal-surface process diagnostics (TectonicsLedger remains binary-archive invariant).
+    double subductedCrustMassKilograms = 0.0;
+    double arcEmplacedCrustMassKilograms = 0.0;
+    double channelFlowTransportedVolumeCubicMeters = 0.0;
+    std::uint32_t activeSubductionTrenchCellCount = 0U;
+    std::uint32_t activeVolcanicArcCellCount = 0U;
 };
 
 } // namespace derivean::simulation::crustalTectonics

@@ -143,44 +143,36 @@ void checkFixOneRemappingConstantImpulseAndMultiProduct(int& failures) {
             crustalSurface::depositNewlyDifferentiatedColumnCrust(surfaceGrid, *mapping, inputs, state);
 
         world::CompensatedSum globalDeposited{};
-        world::CompensatedSum globalAbsoluteColumnError{};
-        double maximumColumnPostFloatError = 0.0;
-        for (std::uint32_t column = 0U; column < mapping->mantleColumnCount; ++column) {
-            const std::uint32_t begin = mapping->surfaceChildrenOffsetsByMantleColumn[column];
-            const std::uint32_t end = mapping->surfaceChildrenOffsetsByMantleColumn[column + 1U];
-            world::CompensatedSum columnDeposited{};
-            for (std::uint32_t slot = begin; slot < end; ++slot) {
-                const std::uint32_t child = mapping->surfaceChildrenByMantleColumn[slot];
-                const double area = radiusSquared * surfaceGrid.cellSolidAnglesSteradians[child];
-                world::accumulate(
-                    columnDeposited,
-                    static_cast<double>(state.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex][child]) *
-                        area);
-            }
-            const double deposited = world::combined(columnDeposited);
-            const double requested = increments[column].productVolumeCubicMeters;
-            world::accumulate(globalDeposited, deposited);
-            world::accumulate(globalAbsoluteColumnError, std::abs(deposited - requested));
-            maximumColumnPostFloatError =
-                std::max(maximumColumnPostFloatError, std::abs(deposited - requested) / requested);
+        for (std::uint32_t cell = 0U; cell < surfaceCellCount; ++cell) {
+            const double area = radiusSquared * surfaceGrid.cellSolidAnglesSteradians[cell];
+            world::accumulate(
+                globalDeposited,
+                static_cast<double>(state.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex][cell]) * area);
+        }
+        double maximumEdgeJumpMeters = 0.0;
+        for (const auto& edge : surfaceGrid.edges) {
+            const double firstThickness = static_cast<double>(
+                state.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex][edge.firstCellIndex]);
+            const double secondThickness = static_cast<double>(
+                state.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex][edge.secondCellIndex]);
+            maximumEdgeJumpMeters = std::max(maximumEdgeJumpMeters, std::abs(firstThickness - secondThickness));
         }
         const double requestedSum = world::combined(totalRequested);
         const double globalSignedRelativeError = (world::combined(globalDeposited) - requestedSum) / requestedSum;
-        const double globalAbsoluteRelativeError = world::combined(globalAbsoluteColumnError) / requestedSum;
         const double preFloatGlobalError =
             std::abs(summary.depositedVolumeBeforeFloatStorageCubicMeters - requestedSum) / requestedSum;
         if (currentTest.verbose) {
             std::printf("[Fix #1 constant-field L5->L7] preFloatGlobal=%.3e preFloatMaxSource=%.3e "
-                        "postFloatSigned=%+.3e postFloatL1=%.6f%% postFloatMaxSource=%.3e\n",
+                        "postFloatSigned=%+.3e maxEdgeJump=%.2f m\n",
                         preFloatGlobalError, summary.maximumSourceRelativeErrorBeforeFloat, globalSignedRelativeError,
-                        globalAbsoluteRelativeError * 100.0, maximumColumnPostFloatError);
+                        maximumEdgeJumpMeters);
         }
         requireSimulationCondition(failures,
                                    preFloatGlobalError < 1.0e-13 &&
                                        summary.maximumSourceRelativeErrorBeforeFloat < 1.0e-13 &&
-                                       globalAbsoluteRelativeError < 1.0e-6 && maximumColumnPostFloatError < 1.0e-6,
-                                   "Fix #1: constant-field L5->L7 remap conserves per-source and global volume "
-                                   "(<1e-13 pre-float, <1e-4% L1 post-float)");
+                                       std::abs(globalSignedRelativeError) < 1.0e-6 && maximumEdgeJumpMeters < 25.0,
+                                   "Fix #1: constant-field L5->L7 C0 barycentric remap conserves per-source and "
+                                   "global volume (<1e-13 pre-float, <1e-6 post-float) without coarse-polygon jumps");
     }
 
     // 3. Two simultaneous distinct reaction products into the same column/layer without species overwrite (order-free).

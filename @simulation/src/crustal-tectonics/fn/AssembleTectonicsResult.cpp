@@ -128,6 +128,11 @@ std::expected<CrustalTectonicsResult, std::string> finalizeTectonicsStepAndCrust
         .morphologyMemory = std::move(workingMorphology),
         .crustalSurface = std::move(crustalSurfaceResult.state),
         .ledger = ledger,
+        .subductedCrustMassKilograms = crustalSurfaceResult.subductedCrustMassKilograms,
+        .arcEmplacedCrustMassKilograms = crustalSurfaceResult.arcEmplacedCrustMassKilograms,
+        .channelFlowTransportedVolumeCubicMeters = crustalSurfaceResult.channelFlowTransportedVolumeCubicMeters,
+        .activeSubductionTrenchCellCount = crustalSurfaceResult.activeSubductionTrenchCellCount,
+        .activeVolcanicArcCellCount = crustalSurfaceResult.activeVolcanicArcCellCount,
     };
 }
 

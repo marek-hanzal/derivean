@@ -1,4 +1,4 @@
-// Cohesive L_surface multi-species surface fluid transport orchestrator (~398 lines): canonical source ordering,
+// Cohesive L_surface multi-species surface fluid transport orchestrator (~421 lines): canonical source ordering,
 // read-only permeability/volatile evaluation, joint gravity-current solve, pending carry-over, and deterministic
 // commit.
 #include "crustal-surface/fn/EvolveSurfaceFluidTransport.hpp"
@@ -136,12 +136,34 @@ SurfaceFluidTransportSummary evolveSurfaceFluidTransport(const world::voronoiSph
             if (basalRetentionByCell.empty()) {
                 basalRetentionByCell.assign(cellCount, 1.0);
             }
-            const double retentionFactor = 1.0 - basalReturnFraction;
-            for (const std::uint32_t childCell : childCells) {
-                if (basalRetentionByCell[childCell] == 1.0) {
-                    basalTouchedCells.push_back(childCell);
+            const bool hasBarycentricSupport = mapping.barycentricSupportOffsetsByMantleColumn.size() ==
+                                               static_cast<std::size_t>(mapping.mantleColumnCount) + 1U;
+            if (hasBarycentricSupport) {
+                const std::uint32_t supportBegin =
+                    mapping.barycentricSupportOffsetsByMantleColumn[record.mantleColumnIndex];
+                const std::uint32_t supportEnd =
+                    mapping.barycentricSupportOffsetsByMantleColumn[record.mantleColumnIndex + 1U];
+                for (std::uint32_t supportSlot = supportBegin; supportSlot < supportEnd; ++supportSlot) {
+                    const std::uint32_t cellIndex = mapping.barycentricSupportCellsByMantleColumn[supportSlot];
+                    const double weight =
+                        std::clamp(mapping.barycentricSupportWeightsByMantleColumn[supportSlot], 0.0, 1.0);
+                    const double weightedReturn = std::clamp(basalReturnFraction * weight, 0.0, 0.49);
+                    if (!(weightedReturn > 0.0)) {
+                        continue;
+                    }
+                    if (basalRetentionByCell[cellIndex] == 1.0) {
+                        basalTouchedCells.push_back(cellIndex);
+                    }
+                    basalRetentionByCell[cellIndex] *= (1.0 - weightedReturn);
                 }
-                basalRetentionByCell[childCell] *= retentionFactor;
+            } else {
+                const double retentionFactor = 1.0 - basalReturnFraction;
+                for (const std::uint32_t childCell : childCells) {
+                    if (basalRetentionByCell[childCell] == 1.0) {
+                        basalTouchedCells.push_back(childCell);
+                    }
+                    basalRetentionByCell[childCell] *= retentionFactor;
+                }
             }
         }
 
