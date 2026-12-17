@@ -3,6 +3,7 @@
 #include "astronomy/fn/MakeInitialOrbitConfiguration.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "matter/fn/SpeciesInventoryOperations.hpp"
 #include "radial-mechanics/fn/ApplyBuoyancySettling.hpp"
 #include "radial-mechanics/fn/ComputeCellMobility.hpp"
 #include "radial-mechanics/fn/ComputeTidalPotential.hpp"
@@ -14,7 +15,6 @@
 #include <cmath>
 #include <format>
 #include <limits>
-#include <map>
 #include <utility>
 #include <vector>
 
@@ -44,36 +44,7 @@ namespace {
 
 [[nodiscard]] std::expected<double, std::string> verifySpeciesMassConservation(
     const world::MaterialFields& beforeFields, const world::MaterialFields& afterFields, double relativeTolerance) {
-    std::map<std::uint32_t, world::CompensatedSum> beforeTotals;
-    std::map<std::uint32_t, world::CompensatedSum> afterTotals;
-    for (const auto& entry : beforeFields.components) {
-        world::accumulate(beforeTotals[entry.component], entry.kilograms);
-    }
-    for (const auto& entry : afterFields.components) {
-        world::accumulate(afterTotals[entry.component], entry.kilograms);
-    }
-    if (beforeTotals.size() != afterTotals.size()) {
-        return std::unexpected("Radial mechanics altered the global set of conserved species");
-    }
-
-    double maximumRelativeError = 0.0;
-    for (const auto& [componentKey, beforeSum] : beforeTotals) {
-        const auto found = afterTotals.find(componentKey);
-        if (found == afterTotals.end()) {
-            return std::unexpected(std::format("Radial mechanics lost conserved species {}", componentKey));
-        }
-        const double beforeMass = world::combined(beforeSum);
-        const double afterMass = world::combined(found->second);
-        const double scale = std::max({std::abs(beforeMass), std::abs(afterMass), 1.0});
-        const double relativeError = std::abs(afterMass - beforeMass) / scale;
-        if (!std::isfinite(relativeError) || relativeError > relativeTolerance) {
-            return std::unexpected(
-                std::format("Radial mechanics violated mass conservation for species {} (relError {:.3e} > {:.3e})",
-                            componentKey, relativeError, relativeTolerance));
-        }
-        maximumRelativeError = std::max(maximumRelativeError, relativeError);
-    }
-    return maximumRelativeError;
+    return matter::verifyExactSpeciesMassConservation("Radial mechanics", beforeFields, afterFields, relativeTolerance);
 }
 
 } // namespace
@@ -148,7 +119,7 @@ std::expected<RadialMechanicsResult, std::string> evolveRadialMechanics(
 
     std::vector<thermodynamics::ThermodynamicState> finalStates;
     if (settlingSummary.massTransferred || configuration.enableHydrostaticEquilibrium) {
-        auto recoveredFinal = thermodynamics::recoverMaterialStates(workingFields, laws, workQueue);
+        auto recoveredFinal = thermodynamics::recoverMaterialStates(workingFields, laws, workQueue, initialStates);
         if (!recoveredFinal) {
             return std::unexpected(std::format("Radial mechanics final EOS recovery failed: {}",
                                                recoveredFinal.error().materialError.reason));

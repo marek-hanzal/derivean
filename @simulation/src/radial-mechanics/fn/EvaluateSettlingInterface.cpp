@@ -1,4 +1,4 @@
-// Cohesive two-cell radial interface settling law (~368 lines): evaluates buoyant species exchange using
+// Cohesive two-cell radial interface settling law (421 lines): evaluates buoyant species exchange using
 // portable Google Highway SIMD exponential batches, volume conservation, and energy advection (docs/credits.md).
 #include "radial-mechanics/fn/EvaluateSettlingInterface.hpp"
 
@@ -186,30 +186,75 @@ RadialInterfaceExchange evaluateRadialInterfaceExchange(const RadialInterfaceInp
     // Miscible liquid species sharing the same conserved chemical family (e.g. molten silicate melts) form one
     // homogeneous liquid phase and do not separate as immiscible droplets from each other, whereas immiscible
     // chemical families (e.g. metallic liquid iron vs silicate magma) and solid crystals retain full buoyancy contrast.
-    for (std::size_t index = 0U; index < speciesCount; ++index) {
+    const double halfInverseInnerVolume = 0.5 / totalInnerVolume;
+    const double halfInverseOuterVolume = 0.5 / totalOuterVolume;
+    std::array<std::uint32_t, inlineSpeciesCapacity> familyIds{};
+    std::array<double, inlineSpeciesCapacity> familyLiquidVolumes{};
+    std::array<double, inlineSpeciesCapacity> familyLiquidMasses{};
+    std::size_t distinctFamilyCount = 0U;
+    std::vector<std::uint32_t> overflowFamilyIds;
+    std::vector<double> overflowFamilyVolumes;
+    std::vector<double> overflowFamilyMasses;
+    std::uint32_t* familyIdsData = familyIds.data();
+    double* familyVolumesData = familyLiquidVolumes.data();
+    double* familyMassesData = familyLiquidMasses.data();
+    if (activeSpeciesCount > inlineSpeciesCapacity) {
+        overflowFamilyIds.resize(activeSpeciesCount, 0U);
+        overflowFamilyVolumes.resize(activeSpeciesCount, 0.0);
+        overflowFamilyMasses.resize(activeSpeciesCount, 0.0);
+        familyIdsData = overflowFamilyIds.data();
+        familyVolumesData = overflowFamilyVolumes.data();
+        familyMassesData = overflowFamilyMasses.data();
+    }
+
+    for (std::size_t slot = 0U; slot < activeSpeciesCount; ++slot) {
+        const std::size_t index = activeIndicesBuffer[slot];
         const std::uint32_t family = inputs.speciesEquations[index]->conservedChemicalFamily;
         if (family == 0U || liquidFractions[index] < 0.5) {
             continue;
         }
-        double familyLiquidMass = 0.0;
-        double familyLiquidVolume = 0.0;
-        for (std::size_t other = 0U; other < speciesCount; ++other) {
-            if (inputs.speciesEquations[other]->conservedChemicalFamily == family && liquidFractions[other] >= 0.5) {
-                const double meanVolume =
-                    0.5 * (innerVolumes[other] / totalInnerVolume + outerVolumes[other] / totalOuterVolume);
-                familyLiquidVolume += meanVolume;
-                familyLiquidMass += meanVolume * densities[other];
+        const double meanVolume =
+            innerVolumes[index] * halfInverseInnerVolume + outerVolumes[index] * halfInverseOuterVolume;
+        std::size_t familySlot = distinctFamilyCount;
+        for (std::size_t existing = 0U; existing < distinctFamilyCount; ++existing) {
+            if (familyIdsData[existing] == family) {
+                familySlot = existing;
+                break;
             }
         }
-        if (familyLiquidVolume > 0.0) {
-            effectiveDensities[index] = familyLiquidMass / familyLiquidVolume;
+        if (familySlot == distinctFamilyCount) {
+            familyIdsData[distinctFamilyCount] = family;
+            familyVolumesData[distinctFamilyCount] = meanVolume;
+            familyMassesData[distinctFamilyCount] = meanVolume * densities[index];
+            ++distinctFamilyCount;
+        } else {
+            familyVolumesData[familySlot] += meanVolume;
+            familyMassesData[familySlot] += meanVolume * densities[index];
+        }
+    }
+    if (distinctFamilyCount > 0U) {
+        for (std::size_t slot = 0U; slot < activeSpeciesCount; ++slot) {
+            const std::size_t index = activeIndicesBuffer[slot];
+            const std::uint32_t family = inputs.speciesEquations[index]->conservedChemicalFamily;
+            if (family == 0U || liquidFractions[index] < 0.5) {
+                continue;
+            }
+            for (std::size_t familySlot = 0U; familySlot < distinctFamilyCount; ++familySlot) {
+                if (familyIdsData[familySlot] == family) {
+                    if (familyVolumesData[familySlot] > 0.0) {
+                        effectiveDensities[index] = familyMassesData[familySlot] / familyVolumesData[familySlot];
+                    }
+                    break;
+                }
+            }
         }
     }
 
     double interfaceMeanDensity = 0.0;
-    for (std::size_t index = 0U; index < speciesCount; ++index) {
+    for (std::size_t slot = 0U; slot < activeSpeciesCount; ++slot) {
+        const std::size_t index = activeIndicesBuffer[slot];
         const double meanVolumeFraction =
-            0.5 * (innerVolumes[index] / totalInnerVolume + outerVolumes[index] / totalOuterVolume);
+            innerVolumes[index] * halfInverseInnerVolume + outerVolumes[index] * halfInverseOuterVolume;
         interfaceMeanDensity += meanVolumeFraction * effectiveDensities[index];
     }
 
@@ -221,16 +266,23 @@ RadialInterfaceExchange evaluateRadialInterfaceExchange(const RadialInterfaceInp
     double totalAvailableInwardVolume = 0.0;
     double totalAvailableOutwardVolume = 0.0;
 
-    const double saturationArgument = inputs.maximumFractionPerSubstep < 1.0
-                                          ? -std::log1p(-inputs.maximumFractionPerSubstep)
-                                          : std::numeric_limits<double>::infinity();
+    const double saturationArgument =
+        inputs.precomputedSaturationArgument >= 0.0
+            ? inputs.precomputedSaturationArgument
+            : (inputs.maximumFractionPerSubstep < 1.0 ? -std::log1p(-inputs.maximumFractionPerSubstep)
+                                                      : std::numeric_limits<double>::infinity());
     alignas(64) std::array<double, inlineSpeciesCapacity> pendingExpm1Arguments{};
     alignas(64) std::array<double, inlineSpeciesCapacity> pendingExpm1Values{};
     std::array<std::size_t, inlineSpeciesCapacity> pendingExpm1Species{};
     std::array<std::uint8_t, inlineSpeciesCapacity> pendingExpm1IsInward{};
     std::size_t pendingExpm1Count = 0U;
 
-    for (std::size_t index = 0U; index < speciesCount; ++index) {
+    const double areaOverOuterVolume = inputs.interfaceAreaSquareMeters / totalOuterVolume;
+    const double areaOverInnerVolume = inputs.interfaceAreaSquareMeters / totalInnerVolume;
+    for (std::size_t slot = 0U; slot < activeSpeciesCount; ++slot) {
+        const std::size_t index = activeIndicesBuffer[slot];
+        desiredInward[index] = 0.0;
+        desiredOutward[index] = 0.0;
         const double diameter = inputs.speciesEquations[index]->characteristicDropletDiameterMeters;
         if (!(diameter > 0.0)) {
             continue;
@@ -239,7 +291,7 @@ RadialInterfaceExchange evaluateRadialInterfaceExchange(const RadialInterfaceInp
         const double squaredDiameter = diameter * diameter;
         if (densityContrast > 0.0 && outerVolumes[index] > 0.0) {
             const double settlingVelocity = stokesPrefactor * densityContrast * squaredDiameter;
-            const double drainageRate = (inputs.interfaceAreaSquareMeters * settlingVelocity) / totalOuterVolume;
+            const double drainageRate = areaOverOuterVolume * settlingVelocity;
             totalRawInwardVolumeRate += outerVolumes[index] * drainageRate;
             totalAvailableInwardVolume += outerVolumes[index];
             const double exponentArgument = drainageRate * inputs.substepDurationSeconds;
@@ -259,7 +311,7 @@ RadialInterfaceExchange evaluateRadialInterfaceExchange(const RadialInterfaceInp
             }
         } else if (densityContrast < 0.0 && innerVolumes[index] > 0.0) {
             const double risingVelocity = stokesPrefactor * (-densityContrast) * squaredDiameter;
-            const double riseRate = (inputs.interfaceAreaSquareMeters * risingVelocity) / totalInnerVolume;
+            const double riseRate = areaOverInnerVolume * risingVelocity;
             totalRawOutwardVolumeRate += innerVolumes[index] * riseRate;
             totalAvailableOutwardVolume += innerVolumes[index];
             const double exponentArgument = riseRate * inputs.substepDurationSeconds;
@@ -326,7 +378,8 @@ RadialInterfaceExchange evaluateRadialInterfaceExchange(const RadialInterfaceInp
 
     const bool hasInnerCellPressures = inputs.innerCellSpeciesPressures.size() == speciesCount;
     const bool hasOuterCellPressures = inputs.outerCellSpeciesPressures.size() == speciesCount;
-    for (std::size_t index = 0U; index < speciesCount; ++index) {
+    for (std::size_t slot = 0U; slot < activeSpeciesCount; ++slot) {
+        const std::size_t index = activeIndicesBuffer[slot];
         const auto& equation = *inputs.speciesEquations[index];
         if (desiredInward[index] > 0.0) {
             const double maximumAllowedMass =

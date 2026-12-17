@@ -1,4 +1,4 @@
-// Cohesive global buoyancy settling driver (~358 lines): precomputes pressure-invariant species parameters
+// Cohesive global buoyancy settling driver (366 lines): precomputes pressure-invariant species parameters
 // once per step, probes CFL drainage rates, and advances all planetary columns with central core coupling.
 #include "radial-mechanics/fn/ApplyBuoyancySettling.hpp"
 
@@ -17,6 +17,7 @@
 #include <array>
 #include <cmath>
 #include <format>
+#include <limits>
 #include <vector>
 
 namespace derivean::simulation::radialMechanics {
@@ -124,6 +125,7 @@ std::expected<BuoyancySettlingSummary, std::string> applyBuoyancySettling(
 
     std::vector<double> speciesLogLiquidViscosities(speciesCount, 0.0);
     std::vector<double> speciesLogSolidReferenceViscosities(speciesCount, 0.0);
+    std::vector<double> speciesMeltingExpansionFactors(speciesCount, 1.0);
     constexpr std::size_t directComponentCapacity = 32U;
     std::array<std::size_t, directComponentCapacity> directSpeciesIndex{};
     directSpeciesIndex.fill(speciesCount);
@@ -135,6 +137,7 @@ std::expected<BuoyancySettlingSummary, std::string> applyBuoyancySettling(
             equation.solidReferenceViscosityPascalSeconds > 0.0
                 ? std::log(equation.solidReferenceViscosityPascalSeconds)
                 : 0.0;
+        speciesMeltingExpansionFactors[speciesIndex] = std::exp(equation.meltingExpansionFraction);
         if (catalog.componentKeys[speciesIndex] < directComponentCapacity) {
             directSpeciesIndex[catalog.componentKeys[speciesIndex]] = speciesIndex;
         }
@@ -226,11 +229,15 @@ std::expected<BuoyancySettlingSummary, std::string> applyBuoyancySettling(
         }
     });
 
+    const double precomputedSaturationArgument = configuration.maximumSettlingFractionPerSubstep < 1.0
+                                                     ? -std::log1p(-configuration.maximumSettlingFractionPerSubstep)
+                                                     : std::numeric_limits<double>::infinity();
     const ColumnSettlingContext probeContext{
         .fields = &fields,
         .speciesEquations = catalog.equations,
         .speciesLogLiquidViscosities = speciesLogLiquidViscosities,
         .speciesLogSolidReferenceViscosities = speciesLogSolidReferenceViscosities,
+        .speciesMeltingExpansionFactors = speciesMeltingExpansionFactors,
         .cellCentroidRadiiMeters = cellCentroidRadiiMeters,
         .enclosedShellMassesKilograms = enclosedShellMasses,
         .centralMassSnapshotKilograms = centralMassSnapshot,
@@ -240,6 +247,7 @@ std::expected<BuoyancySettlingSummary, std::string> applyBuoyancySettling(
         .totalSolidAngleSteradians = totalSolidAngle,
         .stepDurationSeconds = durationSeconds,
         .maximumFractionPerSubstep = configuration.maximumSettlingFractionPerSubstep,
+        .precomputedSaturationArgument = precomputedSaturationArgument,
     };
 
     std::vector<double> columnMaximumRates(columnCount, 0.0);

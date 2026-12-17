@@ -1,4 +1,4 @@
-// Cohesive parallel upwind 2D stratigraphic advection & crustal evolution driver (~370 lines): precomputes
+// Cohesive parallel upwind 2D stratigraphic advection & crustal evolution driver (345 lines): precomputes
 // substep-invariant incoming advection stencils once per step, runs fixed-chunk conservative multi-species gather
 // (1T == NT), and orchestrates convergent subduction + offset arcs, petrology, and implicit ductile channel flow.
 #include "crustal-surface/fn/AdvectCrustalStratigraphy.hpp"
@@ -165,19 +165,8 @@ void advectLayerUpwindGather(const PrecomputedAdvectionStencil& stencil, std::ui
                                                     ? invalidStratigraphyInventorySlot
                                                     : scratch.snapshot.priorInventorySlots[currentCell];
                 const auto preservePriorInventoryEntry = [&]() {
-                    if (priorSlot != invalidStratigraphyInventorySlot &&
-                        priorSlot + 1U < scratch.snapshot.priorInventory.entryOffsets.size()) {
-                        const std::uint32_t beginOffset = scratch.snapshot.priorInventory.entryOffsets[priorSlot];
-                        const std::uint32_t endOffset = scratch.snapshot.priorInventory.entryOffsets[priorSlot + 1U];
-                        if (endOffset > beginOffset) {
-                            localChunk.cellIndices.push_back(currentCell);
-                            localChunk.entryCounts.push_back(endOffset - beginOffset);
-                            localChunk.speciesEntries.insert(
-                                localChunk.speciesEntries.end(),
-                                scratch.snapshot.priorInventory.speciesEntries.begin() + beginOffset,
-                                scratch.snapshot.priorInventory.speciesEntries.begin() + endOffset);
-                        }
-                    }
+                    preservePriorInventorySlotToChunk(scratch.snapshot.priorInventory, currentCell, priorSlot,
+                                                      localChunk);
                 };
 
                 const double inverseCellArea = stencil.inverseCellAreaPerSquareMeter[currentCell];
@@ -236,7 +225,7 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
     const sphericalMultigrid::MantleToSurfaceGridMapping& mapping, const SpeciesPropertyLookup& lookup,
     const StratigraphyEvolutionInputs& inputs, double durationSeconds, const CrustalSurfaceConfiguration& configuration,
     CrustalSurfaceState& stateInOut, core::WorkQueue* workQueue, std::vector<double>* trenchFlexuralDrawdownMetersOut) {
-    (void)depositNewlyDifferentiatedColumnCrust(surfaceGrid, mapping, inputs, stateInOut);
+    (void)depositNewlyDifferentiatedColumnCrust(surfaceGrid, mapping, inputs, stateInOut, workQueue);
 
     const std::uint32_t cellCount = surfaceGrid.totalCellCount;
     const std::size_t edgeCount = surfaceGrid.edges.size();

@@ -1,8 +1,9 @@
-// Cohesive mantle-to-surface thin-shell coupling kernel (~369 lines): barycentrically interpolates L_mantle fields,
+// Cohesive mantle-to-surface thin-shell coupling kernel (415 lines): barycentrically interpolates L_mantle fields,
 // applies solid crustal lid shielding and Jordan (1978) cratonic keel strengthening, lockup-bounded geotherms,
 // Parsons & Sclater thermal subsidence, thermal slab buoyancy, and Hager dynamic topography with exact zero mean.
 #include "crustal-surface/fn/PopulateThinShellInputs.hpp"
 
+#include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialTotals.hpp"
@@ -10,6 +11,7 @@
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace derivean::simulation::crustalSurface {
@@ -79,34 +81,47 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
     }
 
     const std::uint32_t cellCount = surfaceGrid.totalCellCount;
-    thinShellInputsOut.basalDragCoefficientsPascalSecondsPerMeter.assign(cellCount, 1.0);
-    thinShellInputsOut.basalMantleVelocityEastMetersPerSecond.assign(cellCount, 0.0);
-    thinShellInputsOut.basalMantleVelocityNorthMetersPerSecond.assign(cellCount, 0.0);
-    thinShellInputsOut.lithosphereThicknessMeters.assign(cellCount, minimumThinShellThicknessMeters);
-    thinShellInputsOut.intactCreepViscosityPascalSeconds.assign(cellCount, 1.0e21);
-    thinShellInputsOut.intactYieldStressPascals.assign(cellCount, 1.0e7);
-    thinShellInputsOut.asthenosphereViscosityPascalSeconds.assign(cellCount, 1.0e19);
-    thinShellInputsOut.fluidMobilityFactors.assign(cellCount, 0.0);
-    thinShellInputsOut.crustalThicknessMeters.assign(cellCount, 0.0);
-    thinShellInputsOut.crustalDensityKilogramsPerCubicMeter.assign(cellCount,
-                                                                   lookup.defaultMantleDensityKilogramsPerCubicMeter);
-    thinShellInputsOut.upperMantleDensityKilogramsPerCubicMeter.assign(
-        cellCount, lookup.defaultMantleDensityKilogramsPerCubicMeter);
-    thinShellInputsOut.negativeBuoyancyMassPerSquareMeter.assign(cellCount, 0.0);
-    thinShellInputsOut.surfaceElevationMeters.assign(cellCount, 0.0);
-    thinShellInputsOut.surfaceGravityMetersPerSecondSquared.assign(cellCount, 9.8);
-    thinShellInputsOut.midLithosphereTemperatureKelvin.assign(cellCount, 900.0);
-    upperMantleTemperaturesOut.assign(cellCount, 1500.0);
-    upperMantleDensitiesOut.assign(cellCount, lookup.defaultMantleDensityKilogramsPerCubicMeter);
-    dynamicTopographyOut.assign(cellCount, 0.0);
-    thermalLithosphereThicknessesOut.assign(cellCount, minimumThinShellThicknessMeters);
+    thinShellInputsOut.basalDragCoefficientsPascalSecondsPerMeter.resize(cellCount);
+    thinShellInputsOut.basalMantleVelocityEastMetersPerSecond.resize(cellCount);
+    thinShellInputsOut.basalMantleVelocityNorthMetersPerSecond.resize(cellCount);
+    thinShellInputsOut.lithosphereThicknessMeters.resize(cellCount);
+    thinShellInputsOut.intactCreepViscosityPascalSeconds.resize(cellCount);
+    thinShellInputsOut.intactYieldStressPascals.resize(cellCount);
+    thinShellInputsOut.asthenosphereViscosityPascalSeconds.resize(cellCount);
+    thinShellInputsOut.fluidMobilityFactors.resize(cellCount);
+    thinShellInputsOut.crustalThicknessMeters.resize(cellCount);
+    thinShellInputsOut.crustalDensityKilogramsPerCubicMeter.resize(cellCount);
+    thinShellInputsOut.upperMantleDensityKilogramsPerCubicMeter.resize(cellCount);
+    thinShellInputsOut.negativeBuoyancyMassPerSquareMeter.resize(cellCount);
+    thinShellInputsOut.surfaceElevationMeters.resize(cellCount);
+    thinShellInputsOut.surfaceGravityMetersPerSecondSquared.resize(cellCount);
+    thinShellInputsOut.midLithosphereTemperatureKelvin.resize(cellCount);
+    upperMantleTemperaturesOut.resize(cellCount);
+    upperMantleDensitiesOut.resize(cellCount);
+    dynamicTopographyOut.resize(cellCount);
+    thermalLithosphereThicknessesOut.resize(cellCount);
     if (thermalNegativeBuoyancyMassOut != nullptr) {
-        thermalNegativeBuoyancyMassOut->assign(cellCount, 0.0);
+        thermalNegativeBuoyancyMassOut->resize(cellCount);
     }
 
     const bool hasDynamicPressure = mantleInputs.upperMantleDynamicPressurePascals.size() == mantleColumnCount;
+    const auto& lowerCells = workingState.layerMultiSpeciesInventories[lowerCrustLayerIndex].cellIndices;
+    const auto& upperCells = workingState.layerMultiSpeciesInventories[upperCrustLayerIndex].cellIndices;
+    const auto& capCells = workingState.layerMultiSpeciesInventories[surfaceCapLayerIndex].cellIndices;
+    const auto& pendingCells = workingState.pendingMobileSurfaceFluid.cells;
 
     const auto populateRange = [&](std::uint32_t beginCell, std::uint32_t endCell) noexcept {
+        std::size_t lowerCursor = findStratigraphyInventoryCursorStart(lowerCells, beginCell);
+        std::size_t upperCursor = findStratigraphyInventoryCursorStart(upperCells, beginCell);
+        std::size_t capCursor = findStratigraphyInventoryCursorStart(capCells, beginCell);
+        std::size_t pendingCursor =
+            pendingCells.empty()
+                ? 0U
+                : static_cast<std::size_t>(
+                      std::ranges::lower_bound(pendingCells, beginCell, {}, &PendingMobileSurfaceFluidCell::cellIndex) -
+                      pendingCells.begin());
+        std::array<SpeciesThicknessContribution, maximumIndexedSpeciesKey> speciesEntries{};
+
         for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
             const auto& stencilColumns = mapping.barycentricMantleColumns[cellIndex];
             const auto& stencilWeights = mapping.barycentricMantleWeights[cellIndex];
@@ -159,19 +174,54 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
             thinShellInputsOut.basalDragCoefficientsPascalSecondsPerMeter[cellIndex] =
                 safeAsthenosphereViscosity / safeShearThickness;
 
-            double crustalThickness = 0.0;
-            double crustalMass = 0.0;
-            for (std::uint32_t layerIndex = lowerCrustLayerIndex; layerIndex < crustalStratigraphyLayerCount;
-                 ++layerIndex) {
-                const double layerThickness =
-                    std::max(static_cast<double>(workingState.layerThicknessMeters[layerIndex][cellIndex]), 0.0);
-                crustalThickness += layerThickness;
-                crustalMass += layerThickness *
-                               computeLayerDensityKilogramsPerCubicMeter(workingState, lookup, layerIndex, cellIndex);
-            }
             const double safeGravity = std::max(gravity, 0.1);
             const double safeMantleDensity = std::max(mantleDensity, 1.0);
             const double rawFluidMobility = std::clamp(fluidMobility, 0.0, 1.0);
+
+            // Single-pass monotone CSR cursor sweep computes crustal mass, buoyant differentiated thickness, and
+            // dense negative buoyancy simultaneously without repeated binary searches.
+            const std::array<std::uint32_t, 3> layerSlots{
+                advanceStratigraphyInventoryCursor(lowerCells, lowerCursor, cellIndex),
+                advanceStratigraphyInventoryCursor(upperCells, upperCursor, cellIndex),
+                advanceStratigraphyInventoryCursor(capCells, capCursor, cellIndex),
+            };
+            double crustalThickness = 0.0;
+            double crustalMass = 0.0;
+            double buoyantDifferentiatedThickness = 0.0;
+            double crustalNegativeBuoyancyMass = 0.0;
+            for (std::uint32_t layerOffset = 0U; layerOffset < 3U; ++layerOffset) {
+                const std::uint32_t layerIndex = lowerCrustLayerIndex + layerOffset;
+                const double layerThickness =
+                    std::max(static_cast<double>(workingState.layerThicknessMeters[layerIndex][cellIndex]), 0.0);
+                if (!(layerThickness > 0.0)) {
+                    continue;
+                }
+                const std::uint32_t layerSlot = layerSlots[layerOffset];
+                const double layerDensity = computeLayerDensityKilogramsPerCubicMeterWithSlot(
+                    workingState, lookup, layerIndex, cellIndex, layerSlot, true);
+                crustalThickness += layerThickness;
+                crustalMass += layerThickness * layerDensity;
+                if (layerDensity > safeMantleDensity) {
+                    crustalNegativeBuoyancyMass += (layerDensity - safeMantleDensity) * layerThickness;
+                }
+                const std::uint32_t entryCount =
+                    readLayerSpeciesThicknesses(workingState, layerIndex, cellIndex, speciesEntries, layerSlot, true);
+                for (std::uint32_t slot = 0U; slot < entryCount; ++slot) {
+                    if (isSpeciesBuoyantEndmember(lookup, speciesEntries[slot].speciesKey, safeMantleDensity)) {
+                        buoyantDifferentiatedThickness += speciesEntries[slot].thicknessMeters;
+                    }
+                }
+            }
+            while (pendingCursor < pendingCells.size() && pendingCells[pendingCursor].cellIndex < cellIndex) {
+                ++pendingCursor;
+            }
+            if (pendingCursor < pendingCells.size() && pendingCells[pendingCursor].cellIndex == cellIndex &&
+                pendingCells[pendingCursor].thicknessMeters > 0.0 &&
+                pendingCells[pendingCursor].fluidDensityKilogramsPerCubicMeter > safeMantleDensity) {
+                crustalNegativeBuoyancyMass +=
+                    (pendingCells[pendingCursor].fluidDensityKilogramsPerCubicMeter - safeMantleDensity) *
+                    pendingCells[pendingCursor].thicknessMeters;
+            }
 
             const auto* basementEquation = (lookup.defaultMantleSpeciesKey < maximumIndexedSpeciesKey)
                                                ? lookup.equations[lookup.defaultMantleSpeciesKey]
@@ -214,8 +264,6 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
             // deeper, dehydrated, mechanically stronger lithospheric keel so craton interiors stay rigid against their
             // own continental-margin GPE stress instead of inflating radially, while localized damage (D -> 1) still
             // cuts sharp linear rifts and active collisional margins.
-            const double buoyantDifferentiatedThickness =
-                computeCellBuoyantDifferentiatedThicknessMeters(workingState, lookup, cellIndex, safeMantleDensity);
             const double rawCompositionProgress =
                 std::clamp((buoyantDifferentiatedThickness - cratonicOnsetBuoyantThicknessMeters) /
                                (cratonicMatureBuoyantThicknessMeters - cratonicOnsetBuoyantThicknessMeters),
@@ -235,7 +283,8 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
                                               thermalCoolingFraction * thermalCoolingFraction * intactCratonCoherence;
             const double cratonicKeelMeters = cratonicKeelFactor * maximumCratonicKeelExtensionMeters;
             const double cratonYieldMultiplier = 1.0 + cratonicYieldStrengthBoostFactor * cratonicKeelFactor;
-            const double cratonCreepMultiplier = std::exp(cratonicCreepViscosityLogBoost * cratonicKeelFactor);
+            const double cratonCreepMultiplier =
+                cratonicKeelFactor > 0.0 ? std::exp(cratonicCreepViscosityLogBoost * cratonicKeelFactor) : 1.0;
             // Cold, intact, differentiated cratonic crust retains its own Byerlee brittle yield envelope and cold
             // solid lithospheric creep stiffness even when deep sub-lithospheric partial melt inside the coarse
             // L_mantle top shell depresses column-averaged mantle strength (Jordan 1978; Lenardic et al. 2003).
@@ -254,7 +303,9 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
                                                              cratonicEffectiveThickness);
             constexpr double maximumCratonicSolidCreepLogContrast = 12.206072645530174; // ln(2e5)
             const double cratonicSelfCreepFloor =
-                safeAsthenosphereViscosity * std::exp(cratonicKeelFactor * maximumCratonicSolidCreepLogContrast);
+                cratonicKeelFactor > 0.0
+                    ? (safeAsthenosphereViscosity * std::exp(cratonicKeelFactor * maximumCratonicSolidCreepLogContrast))
+                    : safeAsthenosphereViscosity;
 
             thinShellInputsOut.crustalThicknessMeters[cellIndex] = crustalThickness;
             thinShellInputsOut.crustalDensityKilogramsPerCubicMeter[cellIndex] = cratonicMeanDensity;
@@ -268,8 +319,7 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
             thinShellInputsOut.intactCreepViscosityPascalSeconds[cellIndex] = std::max(
                 {interpolatedIntactCreep * cratonCreepMultiplier, cratonicSelfCreepFloor, safeAsthenosphereViscosity});
             thinShellInputsOut.fluidMobilityFactors[cellIndex] = clampedFluidMobility;
-            thinShellInputsOut.negativeBuoyancyMassPerSquareMeter[cellIndex] =
-                computeCellNegativeBuoyancyMassPerSquareMeter(workingState, lookup, cellIndex, safeMantleDensity);
+            thinShellInputsOut.negativeBuoyancyMassPerSquareMeter[cellIndex] = crustalNegativeBuoyancyMass;
             const double bakedImpactReliefMeters =
                 cellIndex < workingState.impactCatalog.cellBakedImpactReliefMeters.size()
                     ? static_cast<double>(workingState.impactCatalog.cellBakedImpactReliefMeters[cellIndex])

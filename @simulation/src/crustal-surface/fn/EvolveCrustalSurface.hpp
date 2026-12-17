@@ -59,6 +59,6 @@ struct MantleColumnCouplingInputs {
 // and returns exact Stefan-Boltzmann area-aggregated per-column temperatures.
 [[nodiscard]] std::vector<double> refreshSurfaceSkinTemperaturesAndAggregateColumns(
     std::span<const double> columnStefanSkinTemperaturesKelvin, CrustalSurfaceState& stateInOut,
-    const SpeciesPropertyLookup* lookup = nullptr);
+    const SpeciesPropertyLookup* lookup = nullptr, core::WorkQueue* workQueue = nullptr);
 
 } // namespace derivean::simulation::crustalSurface

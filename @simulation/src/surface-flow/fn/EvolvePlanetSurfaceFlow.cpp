@@ -1,4 +1,4 @@
-// Cohesive planetary-scale viscous surface flow driver (~267 lines): couples tidal potential, Casulli-Huppert
+// Cohesive planetary-scale viscous surface flow driver (268 lines): couples tidal potential, Casulli-Huppert
 // shallow-layer solve, conservative multi-species shell mass/energy transfer, and EOS recovery.
 #include "surface-flow/fn/EvolvePlanetSurfaceFlow.hpp"
 
@@ -51,7 +51,8 @@ namespace {
                 world::surfaceCellIndex(static_cast<std::uint32_t>(column), workingFields.radialLayerCount);
             auto recovered = thermodynamics::recoverFromVolumeAndEnergy(
                 world::componentsAt(workingFields, surfaceCell), *validatedLaws,
-                workingFields.volumeCubicMeters[surfaceCell], workingFields.internalEnergyJoules[surfaceCell]);
+                workingFields.volumeCubicMeters[surfaceCell], workingFields.internalEnergyJoules[surfaceCell],
+                states[surfaceCell].pressurePascals);
             if (!recovered) {
                 const std::lock_guard lock{errorMutex};
                 if (column < firstFailedColumn.load(std::memory_order_relaxed)) {

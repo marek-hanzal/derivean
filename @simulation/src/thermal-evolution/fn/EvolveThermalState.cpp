@@ -74,7 +74,7 @@ std::expected<ThermalStepResult, std::string> evolveThermalState(
 
     // Build radiative-conductive surface boundary-layer conductance parameters for every surface cell.
     const SurfaceLidModel surfaceLidModel =
-        buildSurfaceLidModel(fields, initialStates, laws, *cellProperties, configuration);
+        buildSurfaceLidModel(fields, initialStates, laws, *cellProperties, configuration, workQueue);
 
     std::vector<double> solarPowersWatts(totalCells, 0.0);
     if (configuration.enableSolarInsolation) {
@@ -180,7 +180,7 @@ std::expected<ThermalStepResult, std::string> evolveThermalState(
 
     world::MaterialFields updatedFields = fields;
     updatedFields.internalEnergyJoules = std::move(workingEnergiesJoules);
-    auto finalStates = thermodynamics::recoverMaterialStates(updatedFields, laws, workQueue);
+    auto finalStates = thermodynamics::recoverMaterialStates(updatedFields, laws, workQueue, initialStates);
     if (!finalStates) {
         return std::unexpected(
             std::format("Thermal evolution final EOS recovery failed: {}", finalStates.error().materialError.reason));

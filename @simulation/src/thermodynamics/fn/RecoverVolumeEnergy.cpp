@@ -1,4 +1,4 @@
-// Cohesive volume-energy state recovery owner (~255 lines): inverts cell (V, U) into equilibrium (P, T)
+// Cohesive volume-energy state recovery owner (352 lines): inverts cell (V, U) into equilibrium (P, T)
 // and phase inventory using monotone Newton-bisection and cached melting-band bounds.
 #include "matter/fn/MaterialTotals.hpp"
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
@@ -106,7 +106,7 @@ struct RecoveredPressureTemperature {
 
 std::expected<RecoveredPressureTemperature, ThermodynamicError> solvePressureAndTemperature(
     std::span<const world::ComponentMass> components, const ValidatedLawTable& validatedLaws, double volumeCubicMeters,
-    double internalEnergyJoules) {
+    double internalEnergyJoules, double warmStartPressurePascals = -1.0) {
     using enum ThermodynamicFailure;
     if (!std::isfinite(volumeCubicMeters) || volumeCubicMeters <= 0.0 || !std::isfinite(internalEnergyJoules)) {
         return std::unexpected(
@@ -121,50 +121,121 @@ std::expected<RecoveredPressureTemperature, ThermodynamicError> solvePressureAnd
             unsupportedState, std::format("Internal energy {} J is below the 0 K ground state", internalEnergyJoules)});
     }
 
-    const auto [volumeAtZero, temperatureAtZero] =
-        evaluateVolumeAndTemperatureAtPressure(*composition, 0.0, internalEnergyJoules);
-    if (temperatureAtZero > composition->maximumTemperatureKelvin) {
-        return std::unexpected(
-            ThermodynamicError{unsupportedState,
-                               std::format("Recovered {} K exceeds maximum supported temperature {} K",
-                                           temperatureAtZero, composition->maximumTemperatureKelvin),
-                               temperatureLimitingComponents(*composition, temperatureAtZero)});
-    }
+    const double maximumPressure = composition->maximumPressurePascals;
+    const auto evaluateAtPressure = [&](double pressurePascals) {
+        return evaluateVolumeTemperatureAndDerivativeAtPressure(*composition, pressurePascals, internalEnergyJoules);
+    };
 
     double solvedPressurePascals = 0.0;
-    double solvedTemperatureKelvin = temperatureAtZero;
-    if (volumeAtZero > volumeCubicMeters) {
-        const double maximumPressure = composition->maximumPressurePascals;
-        if (maximumPressure <= 0.0) {
-            const double beyondLimit = std::nextafter(maximumPressure, std::numeric_limits<double>::infinity());
-            return std::unexpected(
-                ThermodynamicError{unsupportedState,
-                                   std::format("Occupied volume {} m^3 exceeds maximum supported pressure {} Pa",
-                                               volumeCubicMeters, maximumPressure),
-                                   pressureLimitingComponents(*composition, beyondLimit)});
-        }
-        const auto evaluateAtPressure = [&](double pressurePascals) {
-            return evaluateVolumeTemperatureAndDerivativeAtPressure(*composition, pressurePascals,
-                                                                    internalEnergyJoules);
-        };
+    double solvedTemperatureKelvin = 0.0;
 
+    if (warmStartPressurePascals > 0.0 && std::isfinite(warmStartPressurePascals) && maximumPressure > 0.0) {
+        // Warm-started safeguarded Newton-bracket solver: exploits V(P, U) convexity from the step's deterministic
+        // initial pressure to converge in 1-3 EOS evaluations without a cold P = 0 pass.
+        const double volumeTolerance = 2.0 * machineEpsilon * volumeCubicMeters;
+        double currentPressure = std::min(warmStartPressurePascals, maximumPressure);
         double lowerPressure = 0.0;
-        double upperPressure =
-            estimateInitialPressurePascals(*composition, temperatureAtZero, volumeAtZero, volumeCubicMeters);
-        VolumeTemperatureDerivative guessEvaluation = evaluateAtPressure(upperPressure);
-        double guessResidual = guessEvaluation.volumeCubicMeters - volumeCubicMeters;
+        double upperPressure = maximumPressure;
+        bool hasLowerBracket = false;
+        bool hasUpperBracket = false;
+        bool solvedWarmStart = false;
 
-        if (guessResidual > 0.0) {
-            lowerPressure = upperPressure;
-            while (guessResidual > 0.0 && upperPressure < maximumPressure) {
-                upperPressure = std::min(maximumPressure, upperPressure * 2.0);
-                guessEvaluation = evaluateAtPressure(upperPressure);
-                guessResidual = guessEvaluation.volumeCubicMeters - volumeCubicMeters;
-                if (guessResidual > 0.0) {
-                    lowerPressure = upperPressure;
+        for (unsigned iteration = 0U; iteration < 64U; ++iteration) {
+            const VolumeTemperatureDerivative currentEvaluation = evaluateAtPressure(currentPressure);
+            const double residual = currentEvaluation.volumeCubicMeters - volumeCubicMeters;
+            if (std::abs(residual) <= volumeTolerance) {
+                solvedPressurePascals = currentPressure;
+                solvedTemperatureKelvin = currentEvaluation.temperatureKelvin;
+                solvedWarmStart = true;
+                break;
+            }
+            if (residual > 0.0) {
+                lowerPressure = std::max(lowerPressure, currentPressure);
+                hasLowerBracket = true;
+                if (currentPressure >= maximumPressure) {
+                    const double beyondLimit = std::nextafter(maximumPressure, std::numeric_limits<double>::infinity());
+                    return std::unexpected(ThermodynamicError{
+                        unsupportedState,
+                        std::format("Occupied volume {} m^3 exceeds maximum supported pressure {} Pa",
+                                    volumeCubicMeters, maximumPressure),
+                        pressureLimitingComponents(*composition, beyondLimit)});
+                }
+            } else {
+                upperPressure = std::min(upperPressure, currentPressure);
+                hasUpperBracket = true;
+                if (currentPressure <= 0.0) {
+                    solvedPressurePascals = 0.0;
+                    solvedTemperatureKelvin = currentEvaluation.temperatureKelvin;
+                    solvedWarmStart = true;
+                    break;
                 }
             }
-            if (guessResidual > 0.0) {
+
+            if (hasLowerBracket && hasUpperBracket) {
+                const auto [pressure, temperature] =
+                    solveBracketedPressureAndTemperature(lowerPressure, upperPressure, currentPressure,
+                                                         currentEvaluation, volumeCubicMeters, evaluateAtPressure);
+                solvedPressurePascals = pressure;
+                solvedTemperatureKelvin = temperature;
+                solvedWarmStart = true;
+                break;
+            }
+
+            const double derivative = currentEvaluation.volumePressureDerivativeCubicMetersPerPascal;
+            const bool hasValidDerivative = std::isfinite(derivative) && derivative < 0.0;
+            const double stepScale = (iteration >= 4U) ? 2.0 : 1.0;
+            double nextPressure = currentPressure;
+            if (residual > 0.0) {
+                if (hasValidDerivative) {
+                    const double candidate = currentPressure - stepScale * (residual / derivative);
+                    nextPressure = (std::isfinite(candidate) && candidate > currentPressure)
+                                       ? std::min(maximumPressure, candidate)
+                                       : std::min(maximumPressure, std::max(currentPressure * 2.0, 1.0));
+                } else {
+                    nextPressure = std::min(maximumPressure, std::max(currentPressure * 2.0, 1.0));
+                }
+            } else {
+                if (hasValidDerivative) {
+                    const double candidate = currentPressure - stepScale * (residual / derivative);
+                    nextPressure = (std::isfinite(candidate) && candidate < currentPressure) ? std::max(0.0, candidate)
+                                                                                             : (currentPressure * 0.5);
+                } else {
+                    nextPressure = currentPressure * 0.5;
+                }
+                if (nextPressure < 1.0e-9 * currentPressure) {
+                    nextPressure = 0.0;
+                }
+            }
+            if (nextPressure == currentPressure) {
+                solvedPressurePascals = currentPressure;
+                solvedTemperatureKelvin = currentEvaluation.temperatureKelvin;
+                solvedWarmStart = true;
+                break;
+            }
+            currentPressure = nextPressure;
+        }
+        if (!solvedWarmStart) {
+            const auto [pressure, temperature] = solveBracketedPressureAndTemperature(
+                lowerPressure, upperPressure, currentPressure, evaluateAtPressure(currentPressure), volumeCubicMeters,
+                evaluateAtPressure);
+            solvedPressurePascals = pressure;
+            solvedTemperatureKelvin = temperature;
+        }
+    } else {
+        const auto [volumeAtZero, temperatureAtZero] =
+            evaluateVolumeAndTemperatureAtPressure(*composition, 0.0, internalEnergyJoules);
+        if (temperatureAtZero > composition->maximumTemperatureKelvin) {
+            return std::unexpected(
+                ThermodynamicError{unsupportedState,
+                                   std::format("Recovered {} K exceeds maximum supported temperature {} K",
+                                               temperatureAtZero, composition->maximumTemperatureKelvin),
+                                   temperatureLimitingComponents(*composition, temperatureAtZero)});
+        }
+
+        solvedPressurePascals = 0.0;
+        solvedTemperatureKelvin = temperatureAtZero;
+        if (volumeAtZero > volumeCubicMeters) {
+            if (maximumPressure <= 0.0) {
                 const double beyondLimit = std::nextafter(maximumPressure, std::numeric_limits<double>::infinity());
                 return std::unexpected(
                     ThermodynamicError{unsupportedState,
@@ -172,16 +243,43 @@ std::expected<RecoveredPressureTemperature, ThermodynamicError> solvePressureAnd
                                                    volumeCubicMeters, maximumPressure),
                                        pressureLimitingComponents(*composition, beyondLimit)});
             }
-        }
 
-        if (guessResidual == 0.0) {
-            solvedPressurePascals = upperPressure;
-            solvedTemperatureKelvin = guessEvaluation.temperatureKelvin;
-        } else {
-            const auto [pressure, temperature] = solveBracketedPressureAndTemperature(
-                lowerPressure, upperPressure, upperPressure, guessEvaluation, volumeCubicMeters, evaluateAtPressure);
-            solvedPressurePascals = pressure;
-            solvedTemperatureKelvin = temperature;
+            double lowerPressure = 0.0;
+            double upperPressure =
+                estimateInitialPressurePascals(*composition, temperatureAtZero, volumeAtZero, volumeCubicMeters);
+            VolumeTemperatureDerivative guessEvaluation = evaluateAtPressure(upperPressure);
+            double guessResidual = guessEvaluation.volumeCubicMeters - volumeCubicMeters;
+
+            if (guessResidual > 0.0) {
+                lowerPressure = upperPressure;
+                while (guessResidual > 0.0 && upperPressure < maximumPressure) {
+                    upperPressure = std::min(maximumPressure, upperPressure * 2.0);
+                    guessEvaluation = evaluateAtPressure(upperPressure);
+                    guessResidual = guessEvaluation.volumeCubicMeters - volumeCubicMeters;
+                    if (guessResidual > 0.0) {
+                        lowerPressure = upperPressure;
+                    }
+                }
+                if (guessResidual > 0.0) {
+                    const double beyondLimit = std::nextafter(maximumPressure, std::numeric_limits<double>::infinity());
+                    return std::unexpected(ThermodynamicError{
+                        unsupportedState,
+                        std::format("Occupied volume {} m^3 exceeds maximum supported pressure {} Pa",
+                                    volumeCubicMeters, maximumPressure),
+                        pressureLimitingComponents(*composition, beyondLimit)});
+                }
+            }
+
+            if (guessResidual == 0.0) {
+                solvedPressurePascals = upperPressure;
+                solvedTemperatureKelvin = guessEvaluation.temperatureKelvin;
+            } else {
+                const auto [pressure, temperature] =
+                    solveBracketedPressureAndTemperature(lowerPressure, upperPressure, upperPressure, guessEvaluation,
+                                                         volumeCubicMeters, evaluateAtPressure);
+                solvedPressurePascals = pressure;
+                solvedTemperatureKelvin = temperature;
+            }
         }
     }
 
@@ -216,9 +314,10 @@ std::expected<double, ThermodynamicError> recoverPressureFromVolumeAndEnergy(
 
 std::expected<ThermodynamicState, ThermodynamicError> recoverFromVolumeAndEnergy(
     std::span<const world::ComponentMass> components, const ValidatedLawTable& validatedLaws, double volumeCubicMeters,
-    double internalEnergyJoules) {
+    double internalEnergyJoules, double warmStartPressurePascals) {
     using enum ThermodynamicFailure;
-    const auto solved = solvePressureAndTemperature(components, validatedLaws, volumeCubicMeters, internalEnergyJoules);
+    const auto solved = solvePressureAndTemperature(components, validatedLaws, volumeCubicMeters, internalEnergyJoules,
+                                                    warmStartPressurePascals);
     if (!solved) {
         return std::unexpected(solved.error());
     }

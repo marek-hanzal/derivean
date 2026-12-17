@@ -2,12 +2,12 @@
 
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "matter/fn/SpeciesInventoryOperations.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <format>
 #include <limits>
-#include <map>
 
 namespace derivean::simulation::mantleConvection {
 
@@ -61,33 +61,10 @@ std::expected<ConvectionBalanceAudit, std::string> verifyConvectionBalance(const
                                                                            double expectedEnergyInputJoules,
                                                                            double speciesRelativeTolerance,
                                                                            double energyRelativeTolerance) {
-    std::map<std::uint32_t, world::CompensatedSum> beforeMasses;
-    std::map<std::uint32_t, world::CompensatedSum> afterMasses;
-    for (const auto& entry : beforeFields.components) {
-        world::accumulate(beforeMasses[entry.component], entry.kilograms);
-    }
-    for (const auto& entry : afterFields.components) {
-        world::accumulate(afterMasses[entry.component], entry.kilograms);
-    }
-    if (beforeMasses.size() != afterMasses.size()) {
-        return std::unexpected("Mantle convection altered conserved species inventory");
-    }
-    double worstSpeciesError = 0.0;
-    for (const auto& [componentKey, initialSum] : beforeMasses) {
-        const auto match = afterMasses.find(componentKey);
-        if (match == afterMasses.end()) {
-            return std::unexpected(std::format("Mantle convection lost species {}", componentKey));
-        }
-        const double beforeMass = world::combined(initialSum);
-        const double afterMass = world::combined(match->second);
-        const double denominator = std::max({std::abs(beforeMass), std::abs(afterMass), 1.0});
-        const double relativeError = std::abs(afterMass - beforeMass) / denominator;
-        if (!std::isfinite(relativeError) || relativeError > speciesRelativeTolerance) {
-            return std::unexpected(
-                std::format("Mantle convection violated mass conservation for species {} (relativeError {:.3e})",
-                            componentKey, relativeError));
-        }
-        worstSpeciesError = std::max(worstSpeciesError, relativeError);
+    auto worstSpeciesError = matter::verifyExactSpeciesMassConservation("Mantle convection", beforeFields, afterFields,
+                                                                        speciesRelativeTolerance);
+    if (!worstSpeciesError) {
+        return std::unexpected(std::move(worstSpeciesError.error()));
     }
 
     world::CompensatedSum energyDeltaSum{};
@@ -110,7 +87,7 @@ std::expected<ConvectionBalanceAudit, std::string> verifyConvectionBalance(const
                         residual, tolerance));
     }
     return ConvectionBalanceAudit{
-        .maximumSpeciesMassRelativeError = worstSpeciesError,
+        .maximumSpeciesMassRelativeError = *worstSpeciesError,
         .netInternalEnergyChangeJoules = actualDelta,
         .energyBalanceResidualJoules = residual,
     };

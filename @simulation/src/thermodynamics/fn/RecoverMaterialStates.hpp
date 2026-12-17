@@ -23,12 +23,15 @@ struct MaterialRecoveryError {
 };
 
 // Recovers pressure, temperature, density, entropy, and phase fractions for every cell in fields
-// using the supplied table-driven component laws. Bitwise identical across single- and multi-threaded runs.
+// using the supplied table-driven component laws. Optional warmStartStates accelerates pressure recovery using
+// deterministic per-step initial pressures while preserving exact 1T == NT bitwise determinism.
 [[nodiscard]] std::expected<std::vector<ThermodynamicState>, MaterialRecoveryError> recoverMaterialStates(
-    const world::MaterialFields& fields, std::span<const ComponentLaw> laws, core::WorkQueue* workQueue = nullptr);
+    const world::MaterialFields& fields, std::span<const ComponentLaw> laws, core::WorkQueue* workQueue = nullptr,
+    std::span<const ThermodynamicState> warmStartStates = {});
 
 // Recovers thermodynamic states using the default planetary material table.
 [[nodiscard]] std::expected<std::vector<ThermodynamicState>, MaterialRecoveryError> recoverMaterialStates(
-    const world::MaterialFields& fields, core::WorkQueue* workQueue = nullptr);
+    const world::MaterialFields& fields, core::WorkQueue* workQueue = nullptr,
+    std::span<const ThermodynamicState> warmStartStates = {});
 
 } // namespace derivean::simulation::thermodynamics

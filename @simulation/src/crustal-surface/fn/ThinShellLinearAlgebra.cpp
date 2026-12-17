@@ -1,4 +1,4 @@
-// Cohesive thin-shell plate linear algebra, fused PCG kernels, and skin aggregation (368 lines): fixed-chunk
+// Cohesive thin-shell plate linear algebra, fused PCG kernels, and skin aggregation (382 lines): fixed-chunk
 // reductions and portable Google Highway SIMD kernels guarantee 1T == NT bitwise determinism (docs/credits.md).
 #include "crustal-surface/fn/ThinShellLinearAlgebra.hpp"
 
@@ -295,7 +295,7 @@ void computePlatenessMetrics(const world::voronoiSphere::VoronoiSphereGrid& surf
 
 std::vector<double> refreshSurfaceSkinTemperaturesAndAggregateColumns(
     std::span<const double> columnStefanSkinTemperaturesKelvin, CrustalSurfaceState& stateInOut,
-    const SpeciesPropertyLookup* lookup) {
+    const SpeciesPropertyLookup* lookup, core::WorkQueue* workQueue) {
     std::vector<double> aggregatedColumnTemperatures(columnStefanSkinTemperaturesKelvin.begin(),
                                                      columnStefanSkinTemperaturesKelvin.end());
     if (stateInOut.cellCount == 0U || stateInOut.subdivisionLevel == 0U) {
@@ -314,54 +314,68 @@ std::vector<double> refreshSurfaceSkinTemperaturesAndAggregateColumns(
     const auto& surfaceGrid = *hierarchy->gridsByLevel.back();
     const std::uint32_t cellCount = stateInOut.cellCount;
     const auto& capCells = stateInOut.layerMultiSpeciesInventories[surfaceCapLayerIndex].cellIndices;
-    std::size_t capCursor = 0U;
-    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        const auto& stencilColumns = mapping->barycentricMantleColumns[cellIndex];
-        const auto& stencilWeights = mapping->barycentricMantleWeights[cellIndex];
-        const double stefanSkin = stencilWeights[0] * columnStefanSkinTemperaturesKelvin[stencilColumns[0]] +
-                                  stencilWeights[1] * columnStefanSkinTemperaturesKelvin[stencilColumns[1]] +
-                                  stencilWeights[2] * columnStefanSkinTemperaturesKelvin[stencilColumns[2]];
-        const double baselineSkin = std::max(stefanSkin, 1.0);
-        const double surfaceFluidFlux =
-            std::max(static_cast<double>(stateInOut.surfaceFluidHeatFluxWattsPerSquareMeter[cellIndex]), 0.0);
-        double effectiveSkin = baselineSkin;
-        if (surfaceFluidFlux > 0.0) {
-            double thermalEmissivity = fallbackThermalEmissivity;
-            if (lookup != nullptr) {
-                while (capCursor < capCells.size() && capCells[capCursor] < cellIndex) {
-                    ++capCursor;
-                }
-                const std::uint32_t capSlot = (capCursor < capCells.size() && capCells[capCursor] == cellIndex)
-                                                  ? static_cast<std::uint32_t>(capCursor)
-                                                  : invalidStratigraphyInventorySlot;
-                thermalEmissivity = computeLayerThermalPropertiesWithSlot(stateInOut, *lookup, surfaceCapLayerIndex,
-                                                                          cellIndex, capSlot, true)
-                                        .thermalEmissivity;
-            }
-            const double radiantFourth =
-                computeFourthPowerValue(baselineSkin) +
-                surfaceFluidFlux / (thermalEmissivity * stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth);
-            effectiveSkin = std::sqrt(std::sqrt(radiantFourth));
-        }
-        stateInOut.surfaceSkinTemperatureKelvin[cellIndex] = static_cast<float>(effectiveSkin);
-    }
 
-    for (std::uint32_t columnIndex = 0U; columnIndex < mapping->mantleColumnCount; ++columnIndex) {
-        const std::uint32_t childBegin = mapping->surfaceChildrenOffsetsByMantleColumn[columnIndex];
-        const std::uint32_t childEnd = mapping->surfaceChildrenOffsetsByMantleColumn[columnIndex + 1U];
-        double weightedFourth = 0.0;
-        double solidAngleSum = 0.0;
-        for (std::uint32_t slot = childBegin; slot < childEnd; ++slot) {
-            const std::uint32_t childCell = mapping->surfaceChildrenByMantleColumn[slot];
-            const double solidAngle = surfaceGrid.cellSolidAnglesSteradians[childCell];
-            weightedFourth += solidAngle * computeFourthPowerValue(
-                                               static_cast<double>(stateInOut.surfaceSkinTemperatureKelvin[childCell]));
-            solidAngleSum += solidAngle;
+    constexpr std::uint32_t skinCellChunkSize = 4096U;
+    const std::size_t cellChunkCount =
+        std::max<std::size_t>(1U, (static_cast<std::size_t>(cellCount) + skinCellChunkSize - 1U) / skinCellChunkSize);
+    dispatchLinearAlgebraChunks(cellChunkCount, workQueue, [&](std::size_t chunkIndex) noexcept {
+        const std::uint32_t beginCell = static_cast<std::uint32_t>(chunkIndex * skinCellChunkSize);
+        const std::uint32_t endCell = static_cast<std::uint32_t>(
+            std::min<std::size_t>(static_cast<std::size_t>(beginCell) + skinCellChunkSize, cellCount));
+        std::size_t capCursor = findStratigraphyInventoryCursorStart(capCells, beginCell);
+        for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+            const auto& stencilColumns = mapping->barycentricMantleColumns[cellIndex];
+            const auto& stencilWeights = mapping->barycentricMantleWeights[cellIndex];
+            const double stefanSkin = stencilWeights[0] * columnStefanSkinTemperaturesKelvin[stencilColumns[0]] +
+                                      stencilWeights[1] * columnStefanSkinTemperaturesKelvin[stencilColumns[1]] +
+                                      stencilWeights[2] * columnStefanSkinTemperaturesKelvin[stencilColumns[2]];
+            const double baselineSkin = std::max(stefanSkin, 1.0);
+            const double surfaceFluidFlux =
+                std::max(static_cast<double>(stateInOut.surfaceFluidHeatFluxWattsPerSquareMeter[cellIndex]), 0.0);
+            double effectiveSkin = baselineSkin;
+            if (surfaceFluidFlux > 0.0) {
+                double thermalEmissivity = fallbackThermalEmissivity;
+                if (lookup != nullptr) {
+                    const std::uint32_t capSlot = advanceStratigraphyInventoryCursor(capCells, capCursor, cellIndex);
+                    thermalEmissivity = computeLayerThermalPropertiesWithSlot(stateInOut, *lookup, surfaceCapLayerIndex,
+                                                                              cellIndex, capSlot, true)
+                                            .thermalEmissivity;
+                }
+                const double radiantFourth =
+                    computeFourthPowerValue(baselineSkin) +
+                    surfaceFluidFlux / (thermalEmissivity * stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth);
+                effectiveSkin = std::sqrt(std::sqrt(radiantFourth));
+            }
+            stateInOut.surfaceSkinTemperatureKelvin[cellIndex] = static_cast<float>(effectiveSkin);
         }
-        if (solidAngleSum > 0.0 && weightedFourth > 0.0) {
-            aggregatedColumnTemperatures[columnIndex] = std::sqrt(std::sqrt(weightedFourth / solidAngleSum));
+    });
+
+    const std::uint32_t columnCount = mapping->mantleColumnCount;
+    constexpr std::uint32_t columnChunkSize = 512U;
+    const std::size_t columnChunkCount =
+        std::max<std::size_t>(1U, (static_cast<std::size_t>(columnCount) + columnChunkSize - 1U) / columnChunkSize);
+    dispatchLinearAlgebraChunks(columnChunkCount, workQueue, [&](std::size_t chunkIndex) noexcept {
+        const std::uint32_t beginColumn = static_cast<std::uint32_t>(chunkIndex * columnChunkSize);
+        const std::uint32_t endColumn = static_cast<std::uint32_t>(
+            std::min<std::size_t>(static_cast<std::size_t>(beginColumn) + columnChunkSize, columnCount));
+        for (std::uint32_t columnIndex = beginColumn; columnIndex < endColumn; ++columnIndex) {
+            const std::uint32_t childBegin = mapping->surfaceChildrenOffsetsByMantleColumn[columnIndex];
+            const std::uint32_t childEnd = mapping->surfaceChildrenOffsetsByMantleColumn[columnIndex + 1U];
+            double weightedFourth = 0.0;
+            double solidAngleSum = 0.0;
+            for (std::uint32_t slot = childBegin; slot < childEnd; ++slot) {
+                const std::uint32_t childCell = mapping->surfaceChildrenByMantleColumn[slot];
+                const double solidAngle = surfaceGrid.cellSolidAnglesSteradians[childCell];
+                weightedFourth +=
+                    solidAngle *
+                    computeFourthPowerValue(static_cast<double>(stateInOut.surfaceSkinTemperatureKelvin[childCell]));
+                solidAngleSum += solidAngle;
+            }
+            if (solidAngleSum > 0.0 && weightedFourth > 0.0) {
+                aggregatedColumnTemperatures[columnIndex] = std::sqrt(std::sqrt(weightedFourth / solidAngleSum));
+            }
         }
-    }
+    });
     return aggregatedColumnTemperatures;
 }
 

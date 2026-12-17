@@ -1,4 +1,4 @@
-// Cohesive multi-component internal energy, temperature, and volume-pressure inversion owner (~310 lines):
+// Cohesive multi-component internal energy, temperature, and volume-pressure inversion owner (330 lines):
 // solves piecewise-smooth melting-band temperature and Murnaghan pressure derivatives using Highway SIMD batches
 // (see docs/credits.md, Google Highway).
 #include "matter/fn/MaterialTotals.hpp"
@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 namespace derivean::simulation::thermodynamics {
@@ -174,11 +175,28 @@ double evaluateEnergyAtTemperature(std::span<const BoundComponent> items, std::s
 }
 
 double solveMultiComponentTemperature(std::span<const BoundComponent> items, std::span<const MeltingInterval> intervals,
-                                      std::span<double> breakpoints, double baseHeatCapacity, double fullLatentHeat,
+                                      std::span<double> breakpoints, double minimumSolidusKelvin,
+                                      double maximumLiquidusKelvin, double baseHeatCapacity, double fullLatentHeat,
                                       double internalEnergyJoules) {
     if (internalEnergyJoules <= 0.0) {
         return 0.0;
     }
+    // O(1) pure-solid and pure-liquid fast paths avoid sorting 2N breakpoints and redundant boundary evaluations
+    // for the ~90% of planetary cells outside the partial-melt band.
+    constexpr double boundaryMargin = 16.0 * std::numeric_limits<double>::epsilon();
+    const double solidUpperBoundEnergy = baseHeatCapacity * minimumSolidusKelvin;
+    if (internalEnergyJoules < solidUpperBoundEnergy * (1.0 - boundaryMargin)) {
+        const double initial = internalEnergyJoules / baseHeatCapacity;
+        const double residual = evaluateEnergyAtTemperature(items, intervals, initial) - internalEnergyJoules;
+        return std::clamp(initial - residual / baseHeatCapacity, 0.0, minimumSolidusKelvin);
+    }
+    const double liquidLowerBoundEnergy = baseHeatCapacity * maximumLiquidusKelvin + fullLatentHeat;
+    if (internalEnergyJoules > liquidLowerBoundEnergy * (1.0 + boundaryMargin)) {
+        const double initial = (internalEnergyJoules - fullLatentHeat) / baseHeatCapacity;
+        const double residual = evaluateEnergyAtTemperature(items, intervals, initial) - internalEnergyJoules;
+        return std::max(maximumLiquidusKelvin, initial - residual / baseHeatCapacity);
+    }
+
     sortSmallDoubleValues(breakpoints);
     const double firstBreakpoint = breakpoints.front();
     const double firstEnergy = evaluateEnergyAtTemperature(items, intervals, firstBreakpoint);
@@ -276,19 +294,23 @@ VolumeTemperatureDerivative evaluateVolumeTemperatureAndDerivativeAtPressure(con
 
     world::CompensatedSum totalHeatCapacity;
     world::CompensatedSum totalLatentHeat;
+    double minimumSolidusKelvin = std::numeric_limits<double>::infinity();
+    double maximumLiquidusKelvin = 0.0;
     for (std::size_t index = 0U; index < items.size(); ++index) {
         const auto& item = items[index];
         intervals[index] = computeMeltingInterval(*item.equation, pressurePascals);
         breakpoints[2 * index] = intervals[index].solidusKelvin;
         breakpoints[2 * index + 1] = intervals[index].liquidusKelvin;
+        minimumSolidusKelvin = std::min(minimumSolidusKelvin, intervals[index].solidusKelvin);
+        maximumLiquidusKelvin = std::max(maximumLiquidusKelvin, intervals[index].liquidusKelvin);
         world::accumulate(totalHeatCapacity,
                           item.massKilograms * item.equation->specificHeatCapacityJoulesPerKilogramKelvin);
         world::accumulate(totalLatentHeat, item.massKilograms * item.equation->latentHeatOfFusionJoulesPerKilogram);
     }
 
-    const double temperatureKelvin =
-        solveMultiComponentTemperature(items, intervals, breakpoints, world::combined(totalHeatCapacity),
-                                       world::combined(totalLatentHeat), internalEnergyJoules);
+    const double temperatureKelvin = solveMultiComponentTemperature(
+        items, intervals, breakpoints, minimumSolidusKelvin, maximumLiquidusKelvin, world::combined(totalHeatCapacity),
+        world::combined(totalLatentHeat), internalEnergyJoules);
     const auto [volumeCubicMeters, volumeDerivative] =
         evaluateVolumeAndPressureDerivativeAtTemperature(items, intervals, pressurePascals, temperatureKelvin);
     return {volumeCubicMeters, temperatureKelvin, volumeDerivative};

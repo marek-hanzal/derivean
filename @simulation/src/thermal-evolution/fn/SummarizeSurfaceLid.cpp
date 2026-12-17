@@ -151,14 +151,14 @@ SurfaceLidObservableSummary summarizeSurfaceLidObservables(const world::Material
 std::vector<double> computeColumnRadiatingSurfaceTemperaturesKelvin(
     const world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
     std::span<const thermodynamics::ComponentLaw> laws, time::ExactSeconds elapsedSeconds,
-    const ThermalStepConfiguration& configuration) {
+    const ThermalStepConfiguration& configuration, core::WorkQueue* workQueue) {
     if (!fields.grid || fields.radialLayerCount == 0U || states.size() != world::cellCount(fields)) {
         return {};
     }
     const std::uint32_t columnCount = fields.grid->totalCellCount;
     std::vector<double> temperatures(columnCount, 0.0);
 
-    auto cellProperties = computeCellThermalProperties(fields, laws);
+    auto cellProperties = computeCellThermalProperties(fields, laws, workQueue);
     if (!cellProperties) {
         for (std::uint32_t column = 0U; column < columnCount; ++column) {
             temperatures[column] = states[world::surfaceCellIndex(column, fields.radialLayerCount)].temperatureKelvin;
@@ -166,7 +166,8 @@ std::vector<double> computeColumnRadiatingSurfaceTemperaturesKelvin(
         return temperatures;
     }
 
-    const SurfaceLidModel lidModel = buildSurfaceLidModel(fields, states, laws, *cellProperties, configuration);
+    const SurfaceLidModel lidModel =
+        buildSurfaceLidModel(fields, states, laws, *cellProperties, configuration, workQueue);
     std::vector<double> solarPowers(world::cellCount(fields), 0.0);
     if (configuration.enableSolarInsolation) {
         const time::PhysicalInterval sampleInterval{
@@ -181,22 +182,39 @@ std::vector<double> computeColumnRadiatingSurfaceTemperaturesKelvin(
     }
 
     const double spaceTemperatureFourth = fourthPower(configuration.spaceTemperatureKelvin);
-    for (std::uint32_t column = 0U; column < columnCount; ++column) {
-        const std::uint32_t surfaceCell = world::surfaceCellIndex(column, fields.radialLayerCount);
-        const auto& state = states[surfaceCell];
-        double totalMass = 0.0;
-        double liquidMass = 0.0;
-        for (const auto& phase : state.components) {
-            totalMass += phase.solidMassKilograms + phase.liquidMassKilograms;
-            liquidMass += phase.liquidMassKilograms;
+    constexpr std::uint32_t columnChunkSize = 512U;
+    const std::size_t chunkCount =
+        std::max<std::size_t>(1U, (static_cast<std::size_t>(columnCount) + columnChunkSize - 1U) / columnChunkSize);
+    const auto computeChunk = [&](std::size_t chunkIndex) noexcept {
+        const std::uint32_t beginColumn = static_cast<std::uint32_t>(chunkIndex * columnChunkSize);
+        const std::uint32_t endColumn = static_cast<std::uint32_t>(
+            std::min<std::size_t>(static_cast<std::size_t>(beginColumn) + columnChunkSize, columnCount));
+        for (std::uint32_t column = beginColumn; column < endColumn; ++column) {
+            const std::uint32_t surfaceCell = world::surfaceCellIndex(column, fields.radialLayerCount);
+            const auto& state = states[surfaceCell];
+            double totalMass = 0.0;
+            double liquidMass = 0.0;
+            for (const auto& phase : state.components) {
+                totalMass += phase.solidMassKilograms + phase.liquidMassKilograms;
+                liquidMass += phase.liquidMassKilograms;
+            }
+            const double liquidFraction = totalMass > 0.0 ? std::clamp(liquidMass / totalMass, 0.0, 1.0) : 0.0;
+            const auto balance =
+                evaluateSurfaceLidBalance(lidModel, surfaceCell, state.temperatureKelvin, liquidFraction, 0.0,
+                                          solarPowers[surfaceCell], spaceTemperatureFourth);
+            const double fluidMobility = rheology::computeSmoothFluidMobilityFactor(
+                liquidFraction, lidModel.meltPercolationThresholds[surfaceCell]);
+            temperatures[column] =
+                balance.skinTemperatureKelvin +
+                fluidMobility * std::max(0.0, state.temperatureKelvin - balance.skinTemperatureKelvin);
         }
-        const double liquidFraction = totalMass > 0.0 ? std::clamp(liquidMass / totalMass, 0.0, 1.0) : 0.0;
-        const auto balance = evaluateSurfaceLidBalance(lidModel, surfaceCell, state.temperatureKelvin, liquidFraction,
-                                                       0.0, solarPowers[surfaceCell], spaceTemperatureFourth);
-        const double fluidMobility =
-            rheology::computeSmoothFluidMobilityFactor(liquidFraction, lidModel.meltPercolationThresholds[surfaceCell]);
-        temperatures[column] = balance.skinTemperatureKelvin +
-                               fluidMobility * std::max(0.0, state.temperatureKelvin - balance.skinTemperatureKelvin);
+    };
+    if (workQueue != nullptr && chunkCount >= 2U) {
+        workQueue->runBatch(chunkCount, computeChunk);
+    } else {
+        for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+            computeChunk(chunkIndex);
+        }
     }
     return temperatures;
 }

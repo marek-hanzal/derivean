@@ -98,6 +98,8 @@ std::expected<PlateMotionSolveSummary, std::string> solveViscoPlasticPlateMotion
                 return std::unexpected(std::move(multigridResult.error()));
             }
             cachedMultigrid = std::move(*multigridResult);
+        } else {
+            sphericalMultigrid::refreshTangentBlockFinestFloatEntries(matrixView, *cachedMultigrid, workQueue);
         }
         const auto& multigridHierarchy = *cachedMultigrid;
 

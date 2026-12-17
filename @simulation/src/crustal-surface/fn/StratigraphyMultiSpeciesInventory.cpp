@@ -1,4 +1,4 @@
-// Cohesive sparse CSR multi-species stratigraphy inventory owner (755 lines): O(1) slot lookup construction,
+// Cohesive sparse CSR multi-species stratigraphy inventory owner (865 lines): O(1) slot lookup construction,
 // exact multi-species readback, synchronized top-2 display summary updates, canonical sorted CSR merging, and scaling.
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -16,38 +16,62 @@ namespace {
 
 template <typename PeekNextUpdate, typename AdvanceUpdate>
 void mergeOrderedUpdateStream(StratigraphyLayerMultiSpeciesInventory& inventoryInOut, std::size_t expectedUpdateCount,
-                              PeekNextUpdate&& peekNextUpdate, AdvanceUpdate&& advanceUpdate) {
+                              std::size_t expectedIncomingEntryCount, PeekNextUpdate&& peekNextUpdate,
+                              AdvanceUpdate&& advanceUpdate) {
     if (expectedUpdateCount == 0U) {
         return;
     }
 
     StratigraphyLayerMultiSpeciesInventory merged{};
     const std::size_t existingCount = inventoryInOut.cellIndices.size();
-    merged.cellIndices.reserve(existingCount + expectedUpdateCount);
-    merged.entryOffsets.reserve(existingCount + expectedUpdateCount + 1U);
-    merged.speciesEntries.reserve(inventoryInOut.speciesEntries.size() + expectedUpdateCount * 3U);
+    const std::size_t estimatedCellCapacity = existingCount + expectedUpdateCount;
+    merged.cellIndices.reserve(estimatedCellCapacity);
+    merged.entryOffsets.reserve(estimatedCellCapacity + 1U);
+    merged.speciesEntries.reserve(inventoryInOut.speciesEntries.size() + expectedIncomingEntryCount);
 
-    const auto appendExistingSlot = [&](std::size_t slot) {
-        const std::uint32_t beginOffset = inventoryInOut.entryOffsets[slot];
-        const std::uint32_t endOffset = inventoryInOut.entryOffsets[slot + 1U];
-        if (endOffset <= beginOffset) {
+    const auto appendExistingRun = [&](std::size_t runBegin, std::size_t runEnd) {
+        if (runEnd <= runBegin) {
             return;
         }
-        merged.cellIndices.push_back(inventoryInOut.cellIndices[slot]);
-        merged.entryOffsets.push_back(static_cast<std::uint32_t>(merged.speciesEntries.size()));
-        merged.speciesEntries.insert(merged.speciesEntries.end(), inventoryInOut.speciesEntries.begin() + beginOffset,
-                                     inventoryInOut.speciesEntries.begin() + endOffset);
+        const std::uint32_t sourceEntryBegin = inventoryInOut.entryOffsets[runBegin];
+        const std::uint32_t sourceEntryEnd = inventoryInOut.entryOffsets[runEnd];
+        const std::size_t runLength = runEnd - runBegin;
+        const std::size_t entryCount = static_cast<std::size_t>(sourceEntryEnd - sourceEntryBegin);
+        if (entryCount == 0U) {
+            return;
+        }
+
+        // Fast bulk path when every slot in the unchanged span is non-empty (invariant of all valid CSR inventories).
+        const std::size_t outputCellStart = merged.cellIndices.size();
+        const std::size_t outputEntryStart = merged.speciesEntries.size();
+        merged.cellIndices.resize(outputCellStart + runLength);
+        std::memcpy(merged.cellIndices.data() + outputCellStart, inventoryInOut.cellIndices.data() + runBegin,
+                    runLength * sizeof(std::uint32_t));
+        merged.entryOffsets.resize(outputCellStart + runLength);
+        const std::ptrdiff_t offsetDelta =
+            static_cast<std::ptrdiff_t>(outputEntryStart) - static_cast<std::ptrdiff_t>(sourceEntryBegin);
+        const std::uint32_t* sourceOffsets = inventoryInOut.entryOffsets.data() + runBegin;
+        std::uint32_t* destinationOffsets = merged.entryOffsets.data() + outputCellStart;
+        for (std::size_t index = 0U; index < runLength; ++index) {
+            destinationOffsets[index] =
+                static_cast<std::uint32_t>(static_cast<std::ptrdiff_t>(sourceOffsets[index]) + offsetDelta);
+        }
+        merged.speciesEntries.resize(outputEntryStart + entryCount);
+        std::memcpy(merged.speciesEntries.data() + outputEntryStart,
+                    inventoryInOut.speciesEntries.data() + sourceEntryBegin,
+                    entryCount * sizeof(StratigraphyLayerSpeciesEntry));
     };
 
     const auto appendUpdate = [&](const StratigraphyCellSpeciesUpdate& update) {
         if (update.entryCount < 2U) {
             return;
         }
+        const std::size_t entryStart = merged.speciesEntries.size();
         merged.cellIndices.push_back(update.cellIndex);
-        merged.entryOffsets.push_back(static_cast<std::uint32_t>(merged.speciesEntries.size()));
-        for (std::uint8_t index = 0U; index < update.entryCount; ++index) {
-            merged.speciesEntries.push_back(update.entries[index]);
-        }
+        merged.entryOffsets.push_back(static_cast<std::uint32_t>(entryStart));
+        merged.speciesEntries.resize(entryStart + update.entryCount);
+        std::memcpy(merged.speciesEntries.data() + entryStart, update.entries.data(),
+                    static_cast<std::size_t>(update.entryCount) * sizeof(StratigraphyLayerSpeciesEntry));
     };
 
     std::size_t existingCursor = 0U;
@@ -58,7 +82,24 @@ void mergeOrderedUpdateStream(StratigraphyLayerMultiSpeciesInventory& inventoryI
         }
         if (existingCursor < existingCount &&
             (currentUpdate == nullptr || inventoryInOut.cellIndices[existingCursor] < currentUpdate->cellIndex)) {
-            appendExistingSlot(existingCursor++);
+            std::size_t runEnd = existingCount;
+            if (currentUpdate != nullptr) {
+                const std::uint32_t targetCell = currentUpdate->cellIndex;
+                constexpr std::size_t linearScanProbeLimit = 16U;
+                const std::size_t linearEnd = std::min(existingCursor + linearScanProbeLimit, existingCount);
+                runEnd = existingCursor + 1U;
+                while (runEnd < linearEnd && inventoryInOut.cellIndices[runEnd] < targetCell) {
+                    ++runEnd;
+                }
+                if (runEnd == linearEnd && runEnd < existingCount && inventoryInOut.cellIndices[runEnd] < targetCell) {
+                    const auto lowerBound =
+                        std::lower_bound(inventoryInOut.cellIndices.begin() + static_cast<std::ptrdiff_t>(runEnd),
+                                         inventoryInOut.cellIndices.end(), targetCell);
+                    runEnd = static_cast<std::size_t>(lowerBound - inventoryInOut.cellIndices.begin());
+                }
+            }
+            appendExistingRun(existingCursor, runEnd);
+            existingCursor = runEnd;
         } else if (currentUpdate != nullptr &&
                    (existingCursor >= existingCount ||
                     currentUpdate->cellIndex < inventoryInOut.cellIndices[existingCursor])) {
@@ -80,6 +121,13 @@ void mergeOrderedUpdateStream(StratigraphyLayerMultiSpeciesInventory& inventoryI
 template <typename AccessUpdate>
 void mergeIndexedSortedUpdates(StratigraphyLayerMultiSpeciesInventory& inventoryInOut, std::size_t updateCount,
                                AccessUpdate&& accessUpdate) {
+    std::size_t incomingEntryCount = 0U;
+    for (std::size_t index = 0U; index < updateCount; ++index) {
+        const auto& update = accessUpdate(index);
+        if (update.entryCount >= 2U) {
+            incomingEntryCount += update.entryCount;
+        }
+    }
     std::size_t updateCursor = 0U;
     const auto peekNext = [&]() noexcept -> const StratigraphyCellSpeciesUpdate* {
         if (updateCursor >= updateCount) {
@@ -94,7 +142,7 @@ void mergeIndexedSortedUpdates(StratigraphyLayerMultiSpeciesInventory& inventory
     const auto advance = [&]() noexcept {
         ++updateCursor;
     };
-    mergeOrderedUpdateStream(inventoryInOut, updateCount, peekNext, advance);
+    mergeOrderedUpdateStream(inventoryInOut, updateCount, incomingEntryCount, peekNext, advance);
 }
 
 void mergeSortedUpdatesIntoInventory(StratigraphyLayerMultiSpeciesInventory& inventoryInOut,
@@ -239,6 +287,25 @@ void commitSortedUniqueLayerSpeciesToChunk(CrustalSurfaceState& state, std::uint
             });
         }
     }
+}
+
+void preservePriorInventorySlotToChunk(const StratigraphyLayerMultiSpeciesInventory& inventory, std::uint32_t cellIndex,
+                                       std::uint32_t priorSlot, StratigraphyChunkInventory& chunkOut) {
+    if (priorSlot == invalidStratigraphyInventorySlot || priorSlot + 1U >= inventory.entryOffsets.size()) {
+        return;
+    }
+    const std::uint32_t beginOffset = inventory.entryOffsets[priorSlot];
+    const std::uint32_t endOffset = inventory.entryOffsets[priorSlot + 1U];
+    if (endOffset <= beginOffset) {
+        return;
+    }
+    const std::size_t entryCount = static_cast<std::size_t>(endOffset - beginOffset);
+    const std::size_t destinationStart = chunkOut.speciesEntries.size();
+    chunkOut.cellIndices.push_back(cellIndex);
+    chunkOut.entryCounts.push_back(static_cast<std::uint32_t>(entryCount));
+    chunkOut.speciesEntries.resize(destinationStart + entryCount);
+    std::memcpy(chunkOut.speciesEntries.data() + destinationStart, inventory.speciesEntries.data() + beginOffset,
+                entryCount * sizeof(StratigraphyLayerSpeciesEntry));
 }
 
 void assembleStratigraphyChunkInventories(StratigraphyLayerMultiSpeciesInventory& inventoryInOut,
@@ -483,6 +550,21 @@ std::uint32_t mergeExistingAndIncomingSpeciesContributions(
     return combinedCount;
 }
 
+namespace {
+std::uint32_t readAndMergeLayerSpeciesContributions(
+    const CrustalSurfaceState& state, std::uint32_t layerIndex, std::uint32_t cellIndex, double existingThicknessMeters,
+    std::span<const SpeciesThicknessContribution> incomingContributions, std::uint32_t slot,
+    std::array<SpeciesThicknessContribution, maximumIndexedSpeciesKey>& combinedOut) noexcept {
+    const std::uint32_t existingCount =
+        (existingThicknessMeters > 0.0)
+            ? readLayerSpeciesThicknesses(state, layerIndex, cellIndex, combinedOut, slot, true)
+            : 0U;
+    return mergeExistingAndIncomingSpeciesContributions(combinedOut, existingCount,
+                                                        state.layerPrimarySpeciesKeys[layerIndex][cellIndex],
+                                                        existingThicknessMeters, incomingContributions);
+}
+} // namespace
+
 void mixLayerMultiSpeciesCompositionIntoBuffer(CrustalSurfaceState& state, std::uint32_t layerIndex,
                                                std::uint32_t cellIndex, double existingThicknessMeters,
                                                std::span<const SpeciesThicknessContribution> incomingContributions,
@@ -491,33 +573,54 @@ void mixLayerMultiSpeciesCompositionIntoBuffer(CrustalSurfaceState& state, std::
     const std::uint32_t slot =
         useKnownSlot ? knownInventorySlot
                      : findLayerMultiSpeciesSlot(state.layerMultiSpeciesInventories[layerIndex], cellIndex);
-    const bool cellPreviouslyInInventory = (slot != invalidStratigraphyInventorySlot);
-
     std::array<SpeciesThicknessContribution, maximumIndexedSpeciesKey> combined{};
-    const std::uint32_t existingCount =
-        (existingThicknessMeters > 0.0)
-            ? readLayerSpeciesThicknesses(state, layerIndex, cellIndex, combined, slot, true)
-            : 0U;
-    const std::uint32_t combinedCount = mergeExistingAndIncomingSpeciesContributions(
-        combined, existingCount, state.layerPrimarySpeciesKeys[layerIndex][cellIndex], existingThicknessMeters,
-        incomingContributions);
-
+    const std::uint32_t combinedCount = readAndMergeLayerSpeciesContributions(
+        state, layerIndex, cellIndex, existingThicknessMeters, incomingContributions, slot, combined);
     commitLayerSpeciesComposition(state, layerIndex, cellIndex,
                                   std::span<const SpeciesThicknessContribution>(combined.data(), combinedCount),
-                                  updatesOut, cellPreviouslyInInventory);
+                                  updatesOut, slot != invalidStratigraphyInventorySlot);
+}
+
+void mixLayerMultiSpeciesCompositionIntoChunk(CrustalSurfaceState& state, std::uint32_t layerIndex,
+                                              std::uint32_t cellIndex, double existingThicknessMeters,
+                                              std::span<const SpeciesThicknessContribution> incomingContributions,
+                                              StratigraphyChunkInventory& chunkOut, std::uint32_t knownInventorySlot,
+                                              bool useKnownSlot) {
+    const std::uint32_t slot =
+        useKnownSlot ? knownInventorySlot
+                     : findLayerMultiSpeciesSlot(state.layerMultiSpeciesInventories[layerIndex], cellIndex);
+    std::array<SpeciesThicknessContribution, maximumIndexedSpeciesKey> combined{};
+    const std::uint32_t combinedCount = readAndMergeLayerSpeciesContributions(
+        state, layerIndex, cellIndex, existingThicknessMeters, incomingContributions, slot, combined);
+    std::sort(combined.begin(), combined.begin() + combinedCount,
+              [](const SpeciesThicknessContribution& left, const SpeciesThicknessContribution& right) noexcept {
+                  return left.speciesKey < right.speciesKey;
+              });
+    commitSortedUniqueLayerSpeciesToChunk(state, layerIndex, cellIndex,
+                                          std::span<const SpeciesThicknessContribution>(combined.data(), combinedCount),
+                                          chunkOut);
 }
 
 void applyStratigraphyMultiSpeciesUpdates(StratigraphyLayerMultiSpeciesInventory& inventoryInOut,
                                           std::span<const std::vector<StratigraphyCellSpeciesUpdate>> chunkUpdates) {
     std::size_t totalUpdateCount = 0U;
+    std::size_t incomingEntryCount = 0U;
     bool isAlreadySorted = true;
+    bool hasDuplicateCells = false;
     std::uint32_t previousCell = 0U;
     bool hasPrevious = false;
     for (const auto& chunk : chunkUpdates) {
         totalUpdateCount += chunk.size();
         for (const auto& update : chunk) {
-            if (hasPrevious && update.cellIndex < previousCell) {
-                isAlreadySorted = false;
+            if (update.entryCount >= 2U) {
+                incomingEntryCount += update.entryCount;
+            }
+            if (hasPrevious) {
+                if (update.cellIndex < previousCell) {
+                    isAlreadySorted = false;
+                } else if (update.cellIndex == previousCell) {
+                    hasDuplicateCells = true;
+                }
             }
             previousCell = update.cellIndex;
             hasPrevious = true;
@@ -538,7 +641,18 @@ void applyStratigraphyMultiSpeciesUpdates(StratigraphyLayerMultiSpeciesInventory
             }
         };
         advanceToNextChunkUpdate();
-        const auto peekNext = [&]() noexcept -> const StratigraphyCellSpeciesUpdate* {
+        const auto advance = [&]() noexcept {
+            ++itemCursor;
+            advanceToNextChunkUpdate();
+        };
+        if (!hasDuplicateCells) {
+            const auto peekUnique = [&]() noexcept -> const StratigraphyCellSpeciesUpdate* {
+                return chunkCursor < chunkUpdates.size() ? &chunkUpdates[chunkCursor][itemCursor] : nullptr;
+            };
+            mergeOrderedUpdateStream(inventoryInOut, totalUpdateCount, incomingEntryCount, peekUnique, advance);
+            return;
+        }
+        const auto peekDeduplicated = [&]() noexcept -> const StratigraphyCellSpeciesUpdate* {
             if (chunkCursor >= chunkUpdates.size()) {
                 return nullptr;
             }
@@ -558,11 +672,7 @@ void applyStratigraphyMultiSpeciesUpdates(StratigraphyLayerMultiSpeciesInventory
             }
             return &chunkUpdates[chunkCursor][itemCursor];
         };
-        const auto advance = [&]() noexcept {
-            ++itemCursor;
-            advanceToNextChunkUpdate();
-        };
-        mergeOrderedUpdateStream(inventoryInOut, totalUpdateCount, peekNext, advance);
+        mergeOrderedUpdateStream(inventoryInOut, totalUpdateCount, incomingEntryCount, peekDeduplicated, advance);
         return;
     }
 

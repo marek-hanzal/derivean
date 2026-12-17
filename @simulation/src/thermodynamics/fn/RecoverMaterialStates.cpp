@@ -14,7 +14,8 @@
 namespace derivean::simulation::thermodynamics {
 
 std::expected<std::vector<ThermodynamicState>, MaterialRecoveryError> recoverMaterialStates(
-    const world::MaterialFields& fields, std::span<const ComponentLaw> laws, core::WorkQueue* workQueue) {
+    const world::MaterialFields& fields, std::span<const ComponentLaw> laws, core::WorkQueue* workQueue,
+    std::span<const ThermodynamicState> warmStartStates) {
     const std::size_t totalCells = world::cellCount(fields);
     if (fields.componentOffsets.size() != totalCells + 1U || fields.internalEnergyJoules.size() != totalCells) {
         return std::unexpected(MaterialRecoveryError{
@@ -37,12 +38,17 @@ std::expected<std::vector<ThermodynamicState>, MaterialRecoveryError> recoverMat
         return std::unexpected(MaterialRecoveryError{0U, validatedLaws.error()});
     }
 
+    const bool hasWarmStart = warmStartStates.size() == totalCells;
+    const auto warmStartPressureAt = [&](std::size_t cellIndex) noexcept -> double {
+        return hasWarmStart ? warmStartStates[cellIndex].pressurePascals : -1.0;
+    };
+
     constexpr std::size_t parallelCellThreshold = 128U;
     if (workQueue == nullptr || totalCells < parallelCellThreshold) {
         for (std::size_t cellIndex = 0U; cellIndex < totalCells; ++cellIndex) {
-            auto recovered =
-                recoverFromVolumeAndEnergy(world::componentsAt(fields, cellIndex), *validatedLaws,
-                                           fields.volumeCubicMeters[cellIndex], fields.internalEnergyJoules[cellIndex]);
+            auto recovered = recoverFromVolumeAndEnergy(
+                world::componentsAt(fields, cellIndex), *validatedLaws, fields.volumeCubicMeters[cellIndex],
+                fields.internalEnergyJoules[cellIndex], warmStartPressureAt(cellIndex));
             if (!recovered) {
                 return std::unexpected(MaterialRecoveryError{cellIndex, std::move(recovered.error())});
             }
@@ -64,9 +70,9 @@ std::expected<std::vector<ThermodynamicState>, MaterialRecoveryError> recoverMat
             if (cellIndex >= firstFailureCell.load(std::memory_order_relaxed)) {
                 return;
             }
-            auto recovered =
-                recoverFromVolumeAndEnergy(world::componentsAt(fields, cellIndex), *validatedLaws,
-                                           fields.volumeCubicMeters[cellIndex], fields.internalEnergyJoules[cellIndex]);
+            auto recovered = recoverFromVolumeAndEnergy(
+                world::componentsAt(fields, cellIndex), *validatedLaws, fields.volumeCubicMeters[cellIndex],
+                fields.internalEnergyJoules[cellIndex], warmStartPressureAt(cellIndex));
             if (!recovered) {
                 const std::lock_guard lock{failureMutex};
                 if (cellIndex < firstFailureCell.load(std::memory_order_relaxed)) {
@@ -86,8 +92,9 @@ std::expected<std::vector<ThermodynamicState>, MaterialRecoveryError> recoverMat
 }
 
 std::expected<std::vector<ThermodynamicState>, MaterialRecoveryError> recoverMaterialStates(
-    const world::MaterialFields& fields, core::WorkQueue* workQueue) {
-    return recoverMaterialStates(fields, defaultComponentLaws(), workQueue);
+    const world::MaterialFields& fields, core::WorkQueue* workQueue,
+    std::span<const ThermodynamicState> warmStartStates) {
+    return recoverMaterialStates(fields, defaultComponentLaws(), workQueue, warmStartStates);
 }
 
 } // namespace derivean::simulation::thermodynamics

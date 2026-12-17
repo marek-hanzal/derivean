@@ -1,4 +1,4 @@
-// Cohesive coupled mantle-convection and crustal-tectonics step driver (~254 lines): solves divergence-free
+// Cohesive coupled mantle-convection and crustal-tectonics step driver (254 lines): solves divergence-free
 // convective velocities, evaluates lithospheric stress, applies deformation/melt-ascent/petrology/advection,
 // relaxes hydrostatic equilibrium, verifies exact mass/energy conservation, and advances the 2D crustal surface.
 #include "crustal-tectonics/fn/EvolveConvectionAndTectonics.hpp"
@@ -213,7 +213,7 @@ std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
 
     std::vector<thermodynamics::ThermodynamicState> finalStates;
     if (anyMatterChanged) {
-        auto recovered = thermodynamics::recoverMaterialStates(workingFields, laws, workQueue);
+        auto recovered = thermodynamics::recoverMaterialStates(workingFields, laws, workQueue, initialStates);
         if (!recovered) {
             return std::unexpected(std::format("Convection and tectonics EOS recovery failed: {}",
                                                recovered.error().materialError.reason));

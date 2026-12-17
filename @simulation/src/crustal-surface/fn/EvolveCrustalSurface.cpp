@@ -167,10 +167,10 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
     // surfaceSkinTemperatureKelvin BEFORE stratigraphic metamorphism reads it so stale prior flux cannot perturb rock
     // metamorphism or crustal anatexis.
     if (durationSeconds > 0.0) {
-        decayResidualSurfaceFluidHeatFlux(lookup, durationSeconds, workingState);
+        decayResidualSurfaceFluidHeatFlux(lookup, durationSeconds, workingState, workQueue);
     }
     (void)refreshSurfaceSkinTemperaturesAndAggregateColumns(mantleInputs.columnRadiatingSurfaceTemperaturesKelvin,
-                                                            workingState, &lookup);
+                                                            workingState, &lookup, workQueue);
 
     if (configuration.enableStratigraphyAdvection) {
         const StratigraphyEvolutionInputs stratigraphyInputs{
@@ -230,13 +230,13 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
             refreshCrustalAiryElevations(surfaceGrid, lookup, upperMantleDensities, dynamicTopography, workingState,
                                          workQueue);
         }
-    } else if (compactSurfaceCapStratigraphy(lookup, workingState)) {
+    } else if (compactSurfaceCapStratigraphy(lookup, workingState, workQueue)) {
         refreshCrustalAiryElevations(surfaceGrid, lookup, upperMantleDensities, dynamicTopography, workingState,
                                      workQueue);
     }
 
     (void)refreshSurfaceSkinTemperaturesAndAggregateColumns(mantleInputs.columnRadiatingSurfaceTemperaturesKelvin,
-                                                            workingState, &lookup);
+                                                            workingState, &lookup, workQueue);
 
     if (configuration.enableImpactBombardment && durationSeconds > 0.0) {
         if (workingState.impactCatalog.bombardmentSeed == 0U) {
@@ -282,7 +282,7 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
         }
         if (impactFeedback.hasAnyThermalOrMeltChange) {
             (void)refreshSurfaceSkinTemperaturesAndAggregateColumns(
-                mantleInputs.columnRadiatingSurfaceTemperaturesKelvin, workingState, &lookup);
+                mantleInputs.columnRadiatingSurfaceTemperaturesKelvin, workingState, &lookup, workQueue);
         }
 
         result.survivingMacroCraterCount = impactSummary.survivingMacroCraterCount;

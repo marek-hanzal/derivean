@@ -3,6 +3,7 @@
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "matter/fn/SpeciesInventoryOperations.hpp"
 #include "surface-flow/fn/EvaluateSurfaceFlowMixture.hpp"
 #include "surface-flow/fn/SurfaceFlowGraph.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
@@ -10,7 +11,6 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
-#include <map>
 
 namespace derivean::simulation::surfaceFlow {
 namespace {
@@ -151,22 +151,10 @@ void transferSurfaceFlowSpeciesMassPair(world::MaterialFields& workingFields,
 std::expected<void, std::string> verifySurfaceFlowSpeciesConservation(const world::MaterialFields& initialFields,
                                                                       const world::MaterialFields& workingFields,
                                                                       double relativeTolerance) {
-    std::map<std::uint32_t, world::CompensatedSum> speciesBefore;
-    std::map<std::uint32_t, world::CompensatedSum> speciesAfter;
-    for (const auto& entry : initialFields.components) {
-        world::accumulate(speciesBefore[entry.component], entry.kilograms);
-    }
-    for (const auto& entry : workingFields.components) {
-        world::accumulate(speciesAfter[entry.component], entry.kilograms);
-    }
-    for (const auto& [componentKey, sumBefore] : speciesBefore) {
-        const double beforeMass = world::combined(sumBefore);
-        const double afterMass = world::combined(speciesAfter[componentKey]);
-        const double error = std::abs(afterMass - beforeMass) / std::max({std::abs(beforeMass), 1.0});
-        if (!std::isfinite(error) || error > relativeTolerance) {
-            return std::unexpected(
-                std::format("Planet surface flow violated mass conservation for species {}", componentKey));
-        }
+    auto checked = matter::verifyExactSpeciesMassConservation("Planet surface flow", initialFields, workingFields,
+                                                              relativeTolerance);
+    if (!checked) {
+        return std::unexpected(std::move(checked.error()));
     }
     return {};
 }

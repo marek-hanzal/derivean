@@ -1,3 +1,5 @@
+// Cohesive 2x2 tangent-block multigrid hierarchy builder (257 lines): constructs exact double Galerkin coarse levels
+// and dense Cholesky coarsest factor, then packs power-of-two-scaled single-precision CSR smoother operators.
 #include "spherical-multigrid/fn/BuildTangentBlockMultigrid.hpp"
 
 #include "spherical-multigrid/fn/AcquireSphericalGridHierarchy.hpp"
@@ -6,12 +8,101 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <format>
 #include <utility>
 #include <vector>
 
 namespace derivean::simulation::sphericalMultigrid {
 namespace {
+
+[[nodiscard]] Block2x2Float scaleBlockToFloat(const Block2x2& block, double scaleFactor) noexcept {
+    return Block2x2Float{
+        static_cast<float>(block[0] * scaleFactor),
+        static_cast<float>(block[1] * scaleFactor),
+        static_cast<float>(block[2] * scaleFactor),
+        static_cast<float>(block[3] * scaleFactor),
+    };
+}
+
+void packScaledFloatMatrixEntries(const TangentBlockMatrixView& matrix, double inverseMatrixScale,
+                                  std::vector<Block2x2Float>& diagonalBlocksOut,
+                                  std::vector<Block2x2Float>& offDiagonalBlocksOut, core::WorkQueue* workQueue) {
+    const std::uint32_t cellCount = matrix.cellCount;
+    const std::size_t entryCount = matrix.offDiagonalBlocks.size();
+    diagonalBlocksOut.resize(cellCount);
+    offDiagonalBlocksOut.resize(entryCount);
+
+    constexpr std::uint32_t cellChunkSize = 4096U;
+    const std::size_t cellChunks = (static_cast<std::size_t>(cellCount) + cellChunkSize - 1U) / cellChunkSize;
+    const auto packDiagonals = [&](std::size_t chunkIndex) noexcept {
+        const std::uint32_t begin = static_cast<std::uint32_t>(chunkIndex * cellChunkSize);
+        const std::uint32_t end = static_cast<std::uint32_t>(
+            std::min<std::size_t>(static_cast<std::size_t>(begin) + cellChunkSize, cellCount));
+        for (std::uint32_t cell = begin; cell < end; ++cell) {
+            diagonalBlocksOut[cell] = scaleBlockToFloat(matrix.diagonalBlocks[cell], inverseMatrixScale);
+        }
+    };
+    if (workQueue != nullptr && cellCount >= 16384U && cellChunks >= 2U) {
+        workQueue->runBatch(cellChunks, packDiagonals);
+    } else {
+        for (std::size_t chunkIndex = 0U; chunkIndex < cellChunks; ++chunkIndex) {
+            packDiagonals(chunkIndex);
+        }
+    }
+
+    constexpr std::size_t entryChunkSize = 16384U;
+    const std::size_t entryChunks = (entryCount + entryChunkSize - 1U) / entryChunkSize;
+    const auto packOffDiagonals = [&](std::size_t chunkIndex) noexcept {
+        const std::size_t begin = chunkIndex * entryChunkSize;
+        const std::size_t end = std::min(begin + entryChunkSize, entryCount);
+        for (std::size_t slot = begin; slot < end; ++slot) {
+            offDiagonalBlocksOut[slot] = scaleBlockToFloat(matrix.offDiagonalBlocks[slot], inverseMatrixScale);
+        }
+    };
+    if (workQueue != nullptr && entryCount >= 32768U && entryChunks >= 2U) {
+        workQueue->runBatch(entryChunks, packOffDiagonals);
+    } else {
+        for (std::size_t chunkIndex = 0U; chunkIndex < entryChunks; ++chunkIndex) {
+            packOffDiagonals(chunkIndex);
+        }
+    }
+}
+
+[[nodiscard]] ScaledFloatTangentBlockMatrix packScaledFloatLevel(const TangentBlockMatrixView& matrix,
+                                                                 std::span<const Block2x2> inverseDiagonalBlocks,
+                                                                 double matrixScale, double inverseMatrixScale,
+                                                                 core::WorkQueue* workQueue) {
+    const std::uint32_t cellCount = matrix.cellCount;
+    ScaledFloatTangentBlockMatrix packed{};
+    packed.cellCount = cellCount;
+    packed.inverseDiagonalBlocks.resize(cellCount);
+    packed.rowOffsets.resize(static_cast<std::size_t>(cellCount) + 1U);
+    packed.neighborCells.assign(matrix.neighborCells.begin(), matrix.neighborCells.end());
+    packScaledFloatMatrixEntries(matrix, inverseMatrixScale, packed.diagonalBlocks, packed.offDiagonalBlocks,
+                                 workQueue);
+
+    constexpr std::uint32_t packChunkSize = 4096U;
+    const auto packMetadata = [&](std::size_t chunkIndex) noexcept {
+        const std::uint32_t begin = static_cast<std::uint32_t>(chunkIndex * packChunkSize);
+        const std::uint32_t end = static_cast<std::uint32_t>(
+            std::min<std::size_t>(static_cast<std::size_t>(begin) + packChunkSize, cellCount));
+        for (std::uint32_t cell = begin; cell < end; ++cell) {
+            packed.inverseDiagonalBlocks[cell] = scaleBlockToFloat(inverseDiagonalBlocks[cell], matrixScale);
+            packed.rowOffsets[cell] = static_cast<std::uint32_t>(matrix.rowOffsets[cell]);
+        }
+    };
+    const std::size_t cellChunks = (static_cast<std::size_t>(cellCount) + packChunkSize - 1U) / packChunkSize;
+    if (workQueue != nullptr && cellCount >= 16384U && cellChunks >= 2U) {
+        workQueue->runBatch(cellChunks, packMetadata);
+    } else {
+        for (std::size_t chunkIndex = 0U; chunkIndex < cellChunks; ++chunkIndex) {
+            packMetadata(chunkIndex);
+        }
+    }
+    packed.rowOffsets[cellCount] = static_cast<std::uint32_t>(matrix.rowOffsets[cellCount]);
+    return packed;
+}
 
 [[nodiscard]] bool factorCoarsestTangentBlockLevel(const TangentBlockMultigridLevel& coarsestLevel,
                                                    DenseCholeskyFactor& factorOut) {
@@ -64,18 +155,21 @@ std::expected<TangentBlockMultigridHierarchy, std::string> buildTangentBlockMult
 
     TangentBlockMultigridHierarchy hierarchy{};
     hierarchy.coarseCycleCount = std::clamp(coarseCycleCount, 1U, 2U);
-    hierarchy.finestInverseDiagonalBlocks.resize(finestCellCount);
+    std::vector<Block2x2> finestInverseDiagonalBlocks(finestCellCount);
     std::atomic<std::uint32_t> firstFailedFinest{finestCellCount};
     constexpr std::uint32_t invertChunkSize = 2048U;
     const std::size_t invertChunks =
         (static_cast<std::size_t>(finestCellCount) + invertChunkSize - 1U) / invertChunkSize;
+    std::vector<double> chunkMaximumDiagonals(invertChunks, 0.0);
     const auto invertRange = [&](std::size_t chunkIndex) noexcept {
         const std::uint32_t begin = static_cast<std::uint32_t>(chunkIndex * invertChunkSize);
         const std::uint32_t end =
             static_cast<std::uint32_t>(std::min<std::size_t>(begin + invertChunkSize, finestCellCount));
+        double localMaximum = 0.0;
         for (std::uint32_t cell = begin; cell < end; ++cell) {
-            if (!invertSymmetricPositiveDefinite2x2(finestMatrix.diagonalBlocks[cell],
-                                                    hierarchy.finestInverseDiagonalBlocks[cell])) {
+            const Block2x2& diagonal = finestMatrix.diagonalBlocks[cell];
+            localMaximum = std::max(localMaximum, std::max(std::abs(diagonal[0]), std::abs(diagonal[3])));
+            if (!invertSymmetricPositiveDefinite2x2(diagonal, finestInverseDiagonalBlocks[cell])) {
                 std::uint32_t expected = firstFailedFinest.load(std::memory_order_relaxed);
                 while (cell < expected &&
                        !firstFailedFinest.compare_exchange_weak(expected, cell, std::memory_order_relaxed)) {
@@ -83,6 +177,7 @@ std::expected<TangentBlockMultigridHierarchy, std::string> buildTangentBlockMult
                 return;
             }
         }
+        chunkMaximumDiagonals[chunkIndex] = localMaximum;
     };
     if (workQueue != nullptr && finestCellCount >= 16384U && invertChunks >= 2U) {
         workQueue->runBatch(invertChunks, invertRange);
@@ -96,6 +191,19 @@ std::expected<TangentBlockMultigridHierarchy, std::string> buildTangentBlockMult
             std::format("Tangent block multigrid encountered non-SPD finest diagonal at cell {}", failed));
     }
 
+    double maximumDiagonal = 0.0;
+    for (const double value : chunkMaximumDiagonals) {
+        maximumDiagonal = std::max(maximumDiagonal, value);
+    }
+    int matrixExponent = 0;
+    if (maximumDiagonal > 0.0 && std::isfinite(maximumDiagonal)) {
+        (void)std::frexp(maximumDiagonal, &matrixExponent);
+    }
+    hierarchy.matrixScale = std::ldexp(1.0, matrixExponent);
+    hierarchy.inverseMatrixScale = std::ldexp(1.0, -matrixExponent);
+    hierarchy.finestLevel = packScaledFloatLevel(finestMatrix, finestInverseDiagonalBlocks, hierarchy.matrixScale,
+                                                 hierarchy.inverseMatrixScale, workQueue);
+
     if (finestSubdivisionLevel < 2U) {
         return hierarchy;
     }
@@ -106,6 +214,7 @@ std::expected<TangentBlockMultigridHierarchy, std::string> buildTangentBlockMult
     }
 
     const std::size_t coarseLevelCount = static_cast<std::size_t>(finestSubdivisionLevel) - 1U;
+    std::vector<TangentBlockMultigridLevel> doubleCoarseLevels(coarseLevelCount);
     hierarchy.coarseLevels.resize(coarseLevelCount);
 
     TangentBlockMatrixView currentFineView = finestMatrix;
@@ -115,8 +224,8 @@ std::expected<TangentBlockMultigridHierarchy, std::string> buildTangentBlockMult
         if (!builtCoarse) {
             return std::unexpected(std::move(builtCoarse.error()));
         }
-        hierarchy.coarseLevels[levelIndex] = std::move(*builtCoarse);
-        const auto& coarse = hierarchy.coarseLevels[levelIndex];
+        doubleCoarseLevels[levelIndex] = std::move(*builtCoarse);
+        const auto& coarse = doubleCoarseLevels[levelIndex];
         currentFineView = TangentBlockMatrixView{
             .cellCount = coarse.cellCount,
             .diagonalBlocks = coarse.diagonalBlocks,
@@ -124,11 +233,25 @@ std::expected<TangentBlockMultigridHierarchy, std::string> buildTangentBlockMult
             .neighborCells = coarse.neighborCells,
             .offDiagonalBlocks = coarse.offDiagonalBlocks,
         };
+        hierarchy.coarseLevels[levelIndex] =
+            packScaledFloatLevel(currentFineView, coarse.inverseDiagonalBlocks, hierarchy.matrixScale,
+                                 hierarchy.inverseMatrixScale, workQueue);
     }
 
     hierarchy.hasCoarsestCholesky =
-        factorCoarsestTangentBlockLevel(hierarchy.coarseLevels.front(), hierarchy.coarsestCholesky);
+        factorCoarsestTangentBlockLevel(doubleCoarseLevels.front(), hierarchy.coarsestCholesky);
     return hierarchy;
+}
+
+void refreshTangentBlockFinestFloatEntries(const TangentBlockMatrixView& finestMatrix,
+                                           TangentBlockMultigridHierarchy& hierarchyInOut, core::WorkQueue* workQueue) {
+    if (finestMatrix.cellCount != hierarchyInOut.finestLevel.cellCount ||
+        finestMatrix.offDiagonalBlocks.size() != hierarchyInOut.finestLevel.offDiagonalBlocks.size()) {
+        return;
+    }
+    packScaledFloatMatrixEntries(finestMatrix, hierarchyInOut.inverseMatrixScale,
+                                 hierarchyInOut.finestLevel.diagonalBlocks,
+                                 hierarchyInOut.finestLevel.offDiagonalBlocks, workQueue);
 }
 
 } // namespace derivean::simulation::sphericalMultigrid

@@ -1,4 +1,4 @@
-// Cohesive parallel surface-only crustal deformation driver (~356 lines): L2-resident surface-layer SoA state,
+// Cohesive parallel surface-only crustal deformation driver (357 lines): L2-resident surface-layer SoA state,
 // unconditionally monotone implicit Bingham spreading when stiff, and deterministic 1T == NT column gather.
 #include "crustal-tectonics/fn/ApplyCrustalDeformation.hpp"
 

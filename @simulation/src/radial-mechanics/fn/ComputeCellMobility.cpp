@@ -1,4 +1,4 @@
-// Cohesive cell phase-mobility and effective-viscosity evaluator (~355 lines): computes volume-weighted
+// Cohesive cell phase-mobility and effective-viscosity evaluator (357 lines): computes volume-weighted
 // log-space shear viscosity and melt percolation mobility using Highway SIMD exponential batches (docs/credits.md).
 #include "radial-mechanics/fn/ComputeCellMobility.hpp"
 
@@ -80,13 +80,15 @@ void accumulateSpeciesRangeMobility(MobilityAccumulator& accumulator, std::span<
                                     std::span<const double> speciesLogLiquidViscosities,
                                     std::span<const double> speciesLogSolidReferenceViscosities, double pressurePascals,
                                     double temperatureKelvin,
-                                    std::span<const PrecomputedSpeciesPressure> precomputedPressures) noexcept {
+                                    std::span<const PrecomputedSpeciesPressure> precomputedPressures,
+                                    std::span<const double> speciesMeltingExpansionFactors) noexcept {
     const double clampedPressure = std::max(0.0, pressurePascals);
     const double clampedTemperature = std::max(0.0, temperatureKelvin);
     const std::size_t speciesCount = speciesMassesKilograms.size();
     const bool hasPrecomputed = precomputedPressures.size() == speciesCount;
     const bool hasCachedLogs = speciesLogLiquidViscosities.size() == speciesCount &&
                                speciesLogSolidReferenceViscosities.size() == speciesCount;
+    const bool hasCachedMeltingFactors = speciesMeltingExpansionFactors.size() == speciesCount;
 
     alignas(64) std::array<double, inlineMobilitySpeciesCapacity> inlineExponents{};
     alignas(64) std::array<double, inlineMobilitySpeciesCapacity> inlineExponentialValues{};
@@ -145,7 +147,9 @@ void accumulateSpeciesRangeMobility(MobilityAccumulator& accumulator, std::span<
                 liquidSpecificVolume = specificVolume;
             } else {
                 const double solidWeight = 1.0 - liquidFraction;
-                const double liquidWeight = liquidFraction * std::exp(equation.meltingExpansionFraction);
+                const double meltingFactor = hasCachedMeltingFactors ? speciesMeltingExpansionFactors[index]
+                                                                     : std::exp(equation.meltingExpansionFraction);
+                const double liquidWeight = liquidFraction * meltingFactor;
                 solidSpecificVolume = specificVolume * (solidWeight / (solidWeight + liquidWeight));
                 liquidSpecificVolume = specificVolume - solidSpecificVolume;
             }
@@ -188,7 +192,9 @@ void accumulateSpeciesRangeMobility(MobilityAccumulator& accumulator, std::span<
             liquidSpecificVolume = specificVolume;
         } else {
             const double solidWeight = 1.0 - liquidFraction;
-            const double liquidWeight = liquidFraction * std::exp(equation->meltingExpansionFraction);
+            const double meltingFactor = hasCachedMeltingFactors ? speciesMeltingExpansionFactors[index]
+                                                                 : std::exp(equation->meltingExpansionFraction);
+            const double liquidWeight = liquidFraction * meltingFactor;
             solidSpecificVolume = specificVolume * (solidWeight / (solidWeight + liquidWeight));
             liquidSpecificVolume = specificVolume - solidSpecificVolume;
         }
@@ -241,7 +247,7 @@ CellMechanicalMobility evaluateCellMobilityFromSpecies(
     double temperatureKelvin, std::span<const PrecomputedSpeciesPressure> precomputedPressures) noexcept {
     MobilityAccumulator accumulator{};
     accumulateSpeciesRangeMobility(accumulator, speciesMassesKilograms, speciesEquations, {}, {}, pressurePascals,
-                                   temperatureKelvin, precomputedPressures);
+                                   temperatureKelvin, precomputedPressures, {});
     return finalizeMobility(accumulator);
 }
 
@@ -249,12 +255,12 @@ double evaluateCellEffectiveViscosityFromSpecies(
     std::span<const double> speciesMassesKilograms,
     std::span<const thermodynamics::MaterialEquationOfState* const> speciesEquations,
     std::span<const double> speciesLogLiquidViscosities, std::span<const double> speciesLogSolidReferenceViscosities,
-    double pressurePascals, double temperatureKelvin,
-    std::span<const PrecomputedSpeciesPressure> precomputedPressures) noexcept {
+    double pressurePascals, double temperatureKelvin, std::span<const PrecomputedSpeciesPressure> precomputedPressures,
+    std::span<const double> speciesMeltingExpansionFactors) noexcept {
     MobilityAccumulator accumulator{};
     accumulateSpeciesRangeMobility(accumulator, speciesMassesKilograms, speciesEquations, speciesLogLiquidViscosities,
                                    speciesLogSolidReferenceViscosities, pressurePascals, temperatureKelvin,
-                                   precomputedPressures);
+                                   precomputedPressures, speciesMeltingExpansionFactors);
     if (!(accumulator.viscosityVolumeCubicMeters > 0.0)) {
         return 0.0;
     }

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <limits>
 #include <vector>
 
 namespace derivean::simulation::radialMechanics {
@@ -48,6 +49,8 @@ double solveCellTemperatureFromSpeciesEnergy(
 
     double totalHeatCapacity = 0.0;
     double totalLatentHeat = 0.0;
+    double minimumSolidusKelvin = std::numeric_limits<double>::infinity();
+    double maximumLiquidusKelvin = 0.0;
     std::size_t breakpointCount = 0U;
     for (std::size_t index = 0U; index < speciesCount; ++index) {
         const double mass = speciesMassesKilograms[index];
@@ -66,6 +69,8 @@ double solveCellTemperatureFromSpeciesEnergy(
             solidus[index] = solidusKelvin;
             liquidus[index] = liquidusKelvin;
         }
+        minimumSolidusKelvin = std::min(minimumSolidusKelvin, solidus[index]);
+        maximumLiquidusKelvin = std::max(maximumLiquidusKelvin, liquidus[index]);
         breakpoints[breakpointCount++] = solidus[index];
         breakpoints[breakpointCount++] = liquidus[index];
         totalHeatCapacity += mass * equation->specificHeatCapacityJoulesPerKilogramKelvin;
@@ -76,6 +81,17 @@ double solveCellTemperatureFromSpeciesEnergy(
     }
     if (breakpointCount == 0U) {
         return internalEnergyJoules / totalHeatCapacity;
+    }
+
+    // O(1) pure-solid / pure-liquid fast path: skips sorting and breakpoint energy sweeps for ~90% of mantle/core
+    // cells.
+    const double firstEnergy = totalHeatCapacity * minimumSolidusKelvin;
+    if (internalEnergyJoules <= firstEnergy) {
+        return std::clamp(internalEnergyJoules / totalHeatCapacity, 0.0, minimumSolidusKelvin);
+    }
+    const double lastEnergy = totalHeatCapacity * maximumLiquidusKelvin + totalLatentHeat;
+    if (internalEnergyJoules >= lastEnergy) {
+        return std::max(maximumLiquidusKelvin, (internalEnergyJoules - totalLatentHeat) / totalHeatCapacity);
     }
 
     const auto evaluateTotalEnergy = [&](double temperatureKelvin) noexcept {
@@ -96,16 +112,8 @@ double solveCellTemperatureFromSpeciesEnergy(
 
     const std::span<double> activeBreakpoints = breakpoints.subspan(0U, breakpointCount);
     thermodynamics::sortSmallDoubleValues(activeBreakpoints);
-    const double firstBreakpoint = activeBreakpoints.front();
-    const double firstEnergy = evaluateTotalEnergy(firstBreakpoint);
-    if (internalEnergyJoules <= firstEnergy) {
-        return std::clamp(internalEnergyJoules / totalHeatCapacity, 0.0, firstBreakpoint);
-    }
-    const double lastBreakpoint = activeBreakpoints.back();
-    const double lastEnergy = evaluateTotalEnergy(lastBreakpoint);
-    if (internalEnergyJoules >= lastEnergy) {
-        return std::max(lastBreakpoint, (internalEnergyJoules - totalLatentHeat) / totalHeatCapacity);
-    }
+    const double firstBreakpoint = minimumSolidusKelvin;
+    const double lastBreakpoint = maximumLiquidusKelvin;
 
     double leftTemperature = firstBreakpoint;
     double leftEnergy = firstEnergy;

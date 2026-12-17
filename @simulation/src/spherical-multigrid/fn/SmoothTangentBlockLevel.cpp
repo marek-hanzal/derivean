@@ -1,5 +1,5 @@
-// Double-precision 2x2 tangent-block multigrid smoothers and residual kernels using Google Highway SIMD
-// (docs/credits.md, Google Highway) with fused single-pass post-smoothing and exact rigid-rotation nullspace accuracy.
+// Mixed-precision single-precision 2x2 tangent-block multigrid smoothers and residual kernels using Google Highway
+// SIMD (docs/credits.md, Google Highway): loads each 2x2 block in one 128-bit vector and eliminates post-smooth copies.
 #include "spherical-multigrid/fn/SmoothTangentBlockLevel.hpp"
 
 #include "work-queue/service/WorkQueue.hpp"
@@ -7,8 +7,9 @@
 #include <hwy/highway.h>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
-#include <cstring>
+#include <utility>
 
 namespace derivean::simulation::sphericalMultigrid {
 namespace {
@@ -16,7 +17,7 @@ namespace highway = hwy::HWY_NAMESPACE;
 
 constexpr std::size_t parallelBlockSmootherChunkSize = 2048U;
 // For 3-node triangle FEM, spectral radius rho(D^{-1} A) <= 3; omega = 0.55 < 2/3 guarantees strictly SPD smoothing.
-constexpr double blockJacobiDampingFactor = 0.55;
+constexpr float blockJacobiDampingFactor = 0.55F;
 
 template <typename Callback>
 void dispatchBlockSmootherCells(std::size_t cellCount, core::WorkQueue* workQueue, Callback&& callback) {
@@ -33,64 +34,94 @@ void dispatchBlockSmootherCells(std::size_t cellCount, core::WorkQueue* workQueu
     }
 }
 
-void computeBlockRowProduct(std::size_t cell, const Block2x2* diagonals, const std::size_t* rowOffsets,
-                            const std::uint32_t* neighbors, const Block2x2* offDiagonals, const double* solutionData,
-                            double& productEastOut, double& productNorthOut) noexcept {
-    const highway::FixedTag<double, 2> doublePairTag;
-    const auto selfVelocity = highway::LoadU(doublePairTag, solutionData + cell * 2U);
-    const Block2x2& diagonal = diagonals[cell];
-    auto accumulatorRow0 = highway::Mul(highway::LoadU(doublePairTag, diagonal.data()), selfVelocity);
-    auto accumulatorRow1 = highway::Mul(highway::LoadU(doublePairTag, diagonal.data() + 2U), selfVelocity);
+void computeBlockRowProduct(std::size_t cell, const Block2x2Float* diagonals, const std::uint32_t* rowOffsets,
+                            const std::uint32_t* neighbors, const Block2x2Float* offDiagonals,
+                            const float* solutionData, float& productEastOut, float& productNorthOut) noexcept {
+    const highway::FixedTag<float, 4> float4Tag;
+    const highway::FixedTag<float, 2> float2Tag;
+    const auto selfHalf = highway::LoadU(float2Tag, solutionData + cell * 2U);
+    const auto selfVelocity = highway::Combine(float4Tag, selfHalf, selfHalf);
+    auto accumulator = highway::Mul(highway::LoadU(float4Tag, diagonals[cell].data()), selfVelocity);
 
-    const std::size_t begin = rowOffsets[cell];
-    const std::size_t end = rowOffsets[cell + 1U];
-    for (std::size_t slot = begin; slot < end; ++slot) {
-        const auto neighborVelocity =
-            highway::LoadU(doublePairTag, solutionData + static_cast<std::size_t>(neighbors[slot]) * 2U);
-        const Block2x2& block = offDiagonals[slot];
-        accumulatorRow0 =
-            highway::MulAdd(highway::LoadU(doublePairTag, block.data()), neighborVelocity, accumulatorRow0);
-        accumulatorRow1 =
-            highway::MulAdd(highway::LoadU(doublePairTag, block.data() + 2U), neighborVelocity, accumulatorRow1);
+    const std::uint32_t begin = rowOffsets[cell];
+    const std::uint32_t end = rowOffsets[cell + 1U];
+    for (std::uint32_t slot = begin; slot < end; ++slot) {
+        const auto neighborHalf =
+            highway::LoadU(float2Tag, solutionData + static_cast<std::size_t>(neighbors[slot]) * 2U);
+        const auto neighborVelocity = highway::Combine(float4Tag, neighborHalf, neighborHalf);
+        accumulator =
+            highway::MulAdd(highway::LoadU(float4Tag, offDiagonals[slot].data()), neighborVelocity, accumulator);
     }
-    productEastOut = highway::ReduceSum(doublePairTag, accumulatorRow0);
-    productNorthOut = highway::ReduceSum(doublePairTag, accumulatorRow1);
+    alignas(16) std::array<float, 4> lanes{};
+    highway::Store(accumulator, float4Tag, lanes.data());
+    productEastOut = lanes[0] + lanes[1];
+    productNorthOut = lanes[2] + lanes[3];
 }
 
-void relaxBlockGaussSeidelCell(std::size_t cell, const std::size_t* rowOffsets, const std::uint32_t* neighbors,
-                               const Block2x2* offDiagonals, const Block2x2* inverseDiagonals,
-                               const double* rightHandSideData, double* solutionData) noexcept {
-    const highway::FixedTag<double, 2> doublePairTag;
-    auto offDiagonalRow0 = highway::Zero(doublePairTag);
-    auto offDiagonalRow1 = highway::Zero(doublePairTag);
-    const std::size_t begin = rowOffsets[cell];
-    const std::size_t end = rowOffsets[cell + 1U];
-    for (std::size_t slot = begin; slot < end; ++slot) {
-        const auto neighborVelocity =
-            highway::LoadU(doublePairTag, solutionData + static_cast<std::size_t>(neighbors[slot]) * 2U);
-        const Block2x2& block = offDiagonals[slot];
-        offDiagonalRow0 =
-            highway::MulAdd(highway::LoadU(doublePairTag, block.data()), neighborVelocity, offDiagonalRow0);
-        offDiagonalRow1 =
-            highway::MulAdd(highway::LoadU(doublePairTag, block.data() + 2U), neighborVelocity, offDiagonalRow1);
+void relaxBlockGaussSeidelCell(std::size_t cell, const std::uint32_t* rowOffsets, const std::uint32_t* neighbors,
+                               const Block2x2Float* offDiagonals, const Block2x2Float* inverseDiagonals,
+                               const float* rightHandSideData, float* solutionData) noexcept {
+    const highway::FixedTag<float, 4> float4Tag;
+    const highway::FixedTag<float, 2> float2Tag;
+    auto offDiagonalAccumulator = highway::Zero(float4Tag);
+    const std::uint32_t begin = rowOffsets[cell];
+    const std::uint32_t end = rowOffsets[cell + 1U];
+    for (std::uint32_t slot = begin; slot < end; ++slot) {
+        const auto neighborHalf =
+            highway::LoadU(float2Tag, solutionData + static_cast<std::size_t>(neighbors[slot]) * 2U);
+        const auto neighborVelocity = highway::Combine(float4Tag, neighborHalf, neighborHalf);
+        offDiagonalAccumulator = highway::MulAdd(highway::LoadU(float4Tag, offDiagonals[slot].data()), neighborVelocity,
+                                                 offDiagonalAccumulator);
     }
-    const double sumEast = rightHandSideData[cell * 2U] - highway::ReduceSum(doublePairTag, offDiagonalRow0);
-    const double sumNorth = rightHandSideData[cell * 2U + 1U] - highway::ReduceSum(doublePairTag, offDiagonalRow1);
-    const Block2x2& inverse = inverseDiagonals[cell];
+    alignas(16) std::array<float, 4> lanes{};
+    highway::Store(offDiagonalAccumulator, float4Tag, lanes.data());
+    const float sumEast = rightHandSideData[cell * 2U] - (lanes[0] + lanes[1]);
+    const float sumNorth = rightHandSideData[cell * 2U + 1U] - (lanes[2] + lanes[3]);
+    const Block2x2Float& inverse = inverseDiagonals[cell];
     solutionData[cell * 2U] = inverse[0] * sumEast + inverse[1] * sumNorth;
     solutionData[cell * 2U + 1U] = inverse[2] * sumEast + inverse[3] * sumNorth;
 }
 
+template <typename WriteCellOutput>
+void runFusedBlockPostSmoothPass(const ScaledFloatTangentBlockMatrix& matrix, std::span<const float> rightHandSide,
+                                 std::span<const float> currentSolution, core::WorkQueue* workQueue,
+                                 WriteCellOutput&& writeCellOutput) {
+    const auto* diagonals = matrix.diagonalBlocks.data();
+    const auto* rowOffsets = matrix.rowOffsets.data();
+    const auto* neighbors = matrix.neighborCells.data();
+    const auto* offDiagonals = matrix.offDiagonalBlocks.data();
+    const auto* inverseDiagonals = matrix.inverseDiagonalBlocks.data();
+    const auto* rightHandSideData = rightHandSide.data();
+    const auto* solutionData = currentSolution.data();
+
+    dispatchBlockSmootherCells(matrix.cellCount, workQueue, [&](std::size_t beginCell, std::size_t endCell) noexcept {
+        for (std::size_t cell = beginCell; cell < endCell; ++cell) {
+            float productEast = 0.0F;
+            float productNorth = 0.0F;
+            computeBlockRowProduct(cell, diagonals, rowOffsets, neighbors, offDiagonals, solutionData, productEast,
+                                   productNorth);
+            const float residualEast = rightHandSideData[cell * 2U] - productEast;
+            const float residualNorth = rightHandSideData[cell * 2U + 1U] - productNorth;
+            const Block2x2Float& inverse = inverseDiagonals[cell];
+            const float updatedEast = solutionData[cell * 2U] + blockJacobiDampingFactor * (inverse[0] * residualEast +
+                                                                                            inverse[1] * residualNorth);
+            const float updatedNorth =
+                solutionData[cell * 2U + 1U] +
+                blockJacobiDampingFactor * (inverse[2] * residualEast + inverse[3] * residualNorth);
+            writeCellOutput(cell, updatedEast, updatedNorth);
+        }
+    });
+}
+
 } // namespace
 
-void runBlockGaussSeidelSweep(const TangentBlockMatrixView& matrix, std::span<const Block2x2> inverseDiagonalBlocks,
-                              std::span<const double> rightHandSide, std::span<double> solution,
-                              bool reverse) noexcept {
+void runBlockGaussSeidelSweep(const ScaledFloatTangentBlockMatrix& matrix, std::span<const float> rightHandSide,
+                              std::span<float> solution, bool reverse) noexcept {
     const std::size_t cellCount = matrix.cellCount;
     const auto* rowOffsets = matrix.rowOffsets.data();
     const auto* neighbors = matrix.neighborCells.data();
     const auto* offDiagonals = matrix.offDiagonalBlocks.data();
-    const auto* inverseDiagonals = inverseDiagonalBlocks.data();
+    const auto* inverseDiagonals = matrix.inverseDiagonalBlocks.data();
     const auto* rightHandSideData = rightHandSide.data();
     auto* solutionData = solution.data();
 
@@ -107,8 +138,8 @@ void runBlockGaussSeidelSweep(const TangentBlockMatrixView& matrix, std::span<co
     }
 }
 
-void computeBlockResidual(const TangentBlockMatrixView& matrix, std::span<const double> rightHandSide,
-                          std::span<const double> solution, std::span<double> residualOut, core::WorkQueue* workQueue) {
+void computeBlockResidual(const ScaledFloatTangentBlockMatrix& matrix, std::span<const float> rightHandSide,
+                          std::span<const float> solution, std::span<float> residualOut, core::WorkQueue* workQueue) {
     const auto* diagonals = matrix.diagonalBlocks.data();
     const auto* rowOffsets = matrix.rowOffsets.data();
     const auto* neighbors = matrix.neighborCells.data();
@@ -119,8 +150,8 @@ void computeBlockResidual(const TangentBlockMatrixView& matrix, std::span<const 
 
     dispatchBlockSmootherCells(matrix.cellCount, workQueue, [&](std::size_t beginCell, std::size_t endCell) noexcept {
         for (std::size_t cell = beginCell; cell < endCell; ++cell) {
-            double productEast = 0.0;
-            double productNorth = 0.0;
+            float productEast = 0.0F;
+            float productNorth = 0.0F;
             computeBlockRowProduct(cell, diagonals, rowOffsets, neighbors, offDiagonals, solutionData, productEast,
                                    productNorth);
             residualData[cell * 2U] = rightHandSideData[cell * 2U] - productEast;
@@ -129,22 +160,21 @@ void computeBlockResidual(const TangentBlockMatrixView& matrix, std::span<const 
     });
 }
 
-void applyBlockPreSmooth(const TangentBlockMatrixView& matrix, std::span<const Block2x2> inverseDiagonalBlocks,
-                         std::span<const double> rightHandSide, std::span<double> solution,
-                         std::vector<double>& /*scratch*/, core::WorkQueue* workQueue) {
+void applyBlockPreSmooth(const ScaledFloatTangentBlockMatrix& matrix, std::span<const float> rightHandSide,
+                         std::span<float> solution, core::WorkQueue* workQueue) {
     if (matrix.cellCount < parallelBlockSmoothingCellThreshold) {
-        runBlockGaussSeidelSweep(matrix, inverseDiagonalBlocks, rightHandSide, solution, false);
+        runBlockGaussSeidelSweep(matrix, rightHandSide, solution, false);
         return;
     }
     // Single symmetric damped block-Jacobi pre-sweep from zero initial guess: x_1 = omega * D^{-1} * b.
-    const auto* inverseDiagonals = inverseDiagonalBlocks.data();
+    const auto* inverseDiagonals = matrix.inverseDiagonalBlocks.data();
     const auto* rightHandSideData = rightHandSide.data();
     auto* solutionData = solution.data();
     dispatchBlockSmootherCells(matrix.cellCount, workQueue, [&](std::size_t beginCell, std::size_t endCell) noexcept {
         for (std::size_t cell = beginCell; cell < endCell; ++cell) {
-            const Block2x2& inverse = inverseDiagonals[cell];
-            const double rightEast = rightHandSideData[cell * 2U];
-            const double rightNorth = rightHandSideData[cell * 2U + 1U];
+            const Block2x2Float& inverse = inverseDiagonals[cell];
+            const float rightEast = rightHandSideData[cell * 2U];
+            const float rightNorth = rightHandSideData[cell * 2U + 1U];
             solutionData[cell * 2U] = blockJacobiDampingFactor * (inverse[0] * rightEast + inverse[1] * rightNorth);
             solutionData[cell * 2U + 1U] =
                 blockJacobiDampingFactor * (inverse[2] * rightEast + inverse[3] * rightNorth);
@@ -152,47 +182,35 @@ void applyBlockPreSmooth(const TangentBlockMatrixView& matrix, std::span<const B
     });
 }
 
-void applyBlockPostSmooth(const TangentBlockMatrixView& matrix, std::span<const Block2x2> inverseDiagonalBlocks,
-                          std::span<const double> rightHandSide, std::span<double> solution,
-                          std::vector<double>& scratch, core::WorkQueue* workQueue) {
+void applyBlockPostSmooth(const ScaledFloatTangentBlockMatrix& matrix, std::span<const float> rightHandSide,
+                          std::vector<float>& solutionInOut, std::vector<float>& scratchInOut,
+                          core::WorkQueue* workQueue) {
     if (matrix.cellCount < parallelBlockSmoothingCellThreshold) {
-        runBlockGaussSeidelSweep(matrix, inverseDiagonalBlocks, rightHandSide, solution, true);
+        runBlockGaussSeidelSweep(matrix, rightHandSide, solutionInOut, true);
         return;
     }
     const std::size_t scalarSize = static_cast<std::size_t>(matrix.cellCount) * 2U;
-    if (scratch.size() < scalarSize) {
-        scratch.resize(scalarSize, 0.0);
-    }
-    const auto* diagonals = matrix.diagonalBlocks.data();
-    const auto* rowOffsets = matrix.rowOffsets.data();
-    const auto* neighbors = matrix.neighborCells.data();
-    const auto* offDiagonals = matrix.offDiagonalBlocks.data();
-    const auto* inverseDiagonals = inverseDiagonalBlocks.data();
-    const auto* rightHandSideData = rightHandSide.data();
-    auto* solutionData = solution.data();
-    auto* scratchData = scratch.data();
+    scratchInOut.resize(scalarSize);
+    float* scratchData = scratchInOut.data();
+    runFusedBlockPostSmoothPass(matrix, rightHandSide, solutionInOut, workQueue,
+                                [scratchData](std::size_t cell, float updatedEast, float updatedNorth) noexcept {
+                                    scratchData[cell * 2U] = updatedEast;
+                                    scratchData[cell * 2U + 1U] = updatedNorth;
+                                });
+    solutionInOut.swap(scratchInOut);
+}
 
-    // Fused single-pass residual + damped block-Jacobi update into scratch, eliminating residualScratch write+read.
-    dispatchBlockSmootherCells(matrix.cellCount, workQueue, [&](std::size_t beginCell, std::size_t endCell) noexcept {
-        for (std::size_t cell = beginCell; cell < endCell; ++cell) {
-            double productEast = 0.0;
-            double productNorth = 0.0;
-            computeBlockRowProduct(cell, diagonals, rowOffsets, neighbors, offDiagonals, solutionData, productEast,
-                                   productNorth);
-            const double residualEast = rightHandSideData[cell * 2U] - productEast;
-            const double residualNorth = rightHandSideData[cell * 2U + 1U] - productNorth;
-            const Block2x2& inverse = inverseDiagonals[cell];
-            scratchData[cell * 2U] = solutionData[cell * 2U] + blockJacobiDampingFactor * (inverse[0] * residualEast +
-                                                                                           inverse[1] * residualNorth);
-            scratchData[cell * 2U + 1U] =
-                solutionData[cell * 2U + 1U] +
-                blockJacobiDampingFactor * (inverse[2] * residualEast + inverse[3] * residualNorth);
-        }
-    });
-    dispatchBlockSmootherCells(matrix.cellCount, workQueue, [&](std::size_t beginCell, std::size_t endCell) noexcept {
-        std::memcpy(solutionData + beginCell * 2U, scratchData + beginCell * 2U,
-                    (endCell - beginCell) * 2U * sizeof(double));
-    });
+void applyBlockPostSmoothAndUnscaleToDouble(const ScaledFloatTangentBlockMatrix& matrix,
+                                            std::span<const float> rightHandSide,
+                                            std::span<const float> currentSolution, double outputScale,
+                                            std::span<double> solutionOut, core::WorkQueue* workQueue) {
+    double* destination = solutionOut.data();
+    runFusedBlockPostSmoothPass(
+        matrix, rightHandSide, currentSolution, workQueue,
+        [destination, outputScale](std::size_t cell, float updatedEast, float updatedNorth) noexcept {
+            destination[cell * 2U] = outputScale * static_cast<double>(updatedEast);
+            destination[cell * 2U + 1U] = outputScale * static_cast<double>(updatedNorth);
+        });
 }
 
 } // namespace derivean::simulation::sphericalMultigrid

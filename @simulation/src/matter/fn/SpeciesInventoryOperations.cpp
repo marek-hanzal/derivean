@@ -1,3 +1,5 @@
+// Cohesive planetary species-inventory table & mass conservation owner (313 lines): unpacks/repacks dense species
+// tables, updates per-cell species masses, and verifies exact species & chemical-family conservation without RB-trees.
 #include "matter/fn/SpeciesInventoryOperations.hpp"
 
 #include "matter/fn/MaterialFields.hpp"
@@ -5,6 +7,7 @@
 #include "thermodynamics/fn/ComponentLaws.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
 #include <map>
@@ -140,44 +143,119 @@ bool transferCellComponentMass(world::MaterialFields& fields, std::uint32_t dono
     return true;
 }
 
+namespace {
+
+template <typename KeyType, typename LabelFormatter>
+std::expected<double, std::string> verifyDirectAndOverflowTotals(
+    std::string_view stageName, std::string_view inventoryName, std::uint32_t directSlotCount,
+    std::span<const KeyType> directKeys, std::span<const world::CompensatedSum> beforeDirect,
+    std::span<const world::CompensatedSum> afterDirect, std::span<const bool> beforeDirectPresent,
+    std::span<const bool> afterDirectPresent, const std::map<KeyType, world::CompensatedSum>& beforeOverflow,
+    const std::map<KeyType, world::CompensatedSum>& afterOverflow, double relativeTolerance,
+    LabelFormatter&& formatBucketLabel) {
+    double maximumRelativeError = 0.0;
+    const auto checkBucket = [&](KeyType key, double beforeMass, double afterMass) -> std::expected<void, std::string> {
+        const double denominator = std::max({std::abs(beforeMass), std::abs(afterMass), 1.0});
+        const double relativeError = std::abs(afterMass - beforeMass) / denominator;
+        if (!std::isfinite(relativeError) || relativeError > relativeTolerance) {
+            return std::unexpected(std::format("{} violated mass conservation for {} (relativeError {:.3e} > {:.3e})",
+                                               stageName, formatBucketLabel(key), relativeError, relativeTolerance));
+        }
+        maximumRelativeError = std::max(maximumRelativeError, relativeError);
+        return {};
+    };
+
+    for (std::uint32_t slot = 0U; slot < directSlotCount; ++slot) {
+        if (beforeDirectPresent[slot] != afterDirectPresent[slot]) {
+            return std::unexpected(std::format("{} altered conserved {} inventory", stageName, inventoryName));
+        }
+        if (beforeDirectPresent[slot]) {
+            if (auto checked = checkBucket(directKeys[slot], world::combined(beforeDirect[slot]),
+                                           world::combined(afterDirect[slot]));
+                !checked) {
+                return std::unexpected(std::move(checked.error()));
+            }
+        }
+    }
+    if (beforeOverflow.size() != afterOverflow.size()) {
+        return std::unexpected(std::format("{} altered conserved {} inventory", stageName, inventoryName));
+    }
+    for (const auto& [key, beforeSum] : beforeOverflow) {
+        const auto match = afterOverflow.find(key);
+        if (match == afterOverflow.end()) {
+            return std::unexpected(std::format("{} lost conserved {}", stageName, formatBucketLabel(key)));
+        }
+        if (auto checked = checkBucket(key, world::combined(beforeSum), world::combined(match->second)); !checked) {
+            return std::unexpected(std::move(checked.error()));
+        }
+    }
+    return maximumRelativeError;
+}
+
+} // namespace
+
 std::expected<FamilyConservationAudit, std::string> verifyChemicalFamilyMassConservation(
     std::string_view stageName, const world::MaterialFields& beforeFields, const world::MaterialFields& afterFields,
     std::span<const thermodynamics::ComponentLaw> laws, double relativeTolerance) {
-    std::map<std::uint64_t, world::CompensatedSum> beforeFamilies;
-    std::map<std::uint64_t, world::CompensatedSum> afterFamilies;
+    constexpr std::uint32_t directSpeciesCapacity = 64U;
+    std::array<std::uint8_t, directSpeciesCapacity> directFamilySlots{};
+    std::array<std::uint64_t, directSpeciesCapacity> uniqueDirectBuckets{};
+    std::uint32_t uniqueDirectBucketCount = 0U;
+    for (std::uint32_t componentKey = 0U; componentKey < directSpeciesCapacity; ++componentKey) {
+        const std::uint64_t bucket = thermodynamics::conservedChemicalFamilyBucket(laws, componentKey);
+        std::uint32_t slot = uniqueDirectBucketCount;
+        for (std::uint32_t existing = 0U; existing < uniqueDirectBucketCount; ++existing) {
+            if (uniqueDirectBuckets[existing] == bucket) {
+                slot = existing;
+                break;
+            }
+        }
+        if (slot == uniqueDirectBucketCount) {
+            uniqueDirectBuckets[uniqueDirectBucketCount++] = bucket;
+        }
+        directFamilySlots[componentKey] = static_cast<std::uint8_t>(slot);
+    }
+
+    std::array<world::CompensatedSum, directSpeciesCapacity> beforeDirectFamilies{};
+    std::array<world::CompensatedSum, directSpeciesCapacity> afterDirectFamilies{};
+    std::array<bool, directSpeciesCapacity> beforeDirectPresent{};
+    std::array<bool, directSpeciesCapacity> afterDirectPresent{};
+    std::map<std::uint64_t, world::CompensatedSum> beforeOverflowFamilies;
+    std::map<std::uint64_t, world::CompensatedSum> afterOverflowFamilies;
     world::CompensatedSum beforeTotalSum{};
     world::CompensatedSum afterTotalSum{};
 
     for (const auto& entry : beforeFields.components) {
-        const std::uint64_t bucket = thermodynamics::conservedChemicalFamilyBucket(laws, entry.component);
-        world::accumulate(beforeFamilies[bucket], entry.kilograms);
+        if (entry.component < directSpeciesCapacity) {
+            const std::uint8_t slot = directFamilySlots[entry.component];
+            beforeDirectPresent[slot] = true;
+            world::accumulate(beforeDirectFamilies[slot], entry.kilograms);
+        } else {
+            const std::uint64_t bucket = thermodynamics::conservedChemicalFamilyBucket(laws, entry.component);
+            world::accumulate(beforeOverflowFamilies[bucket], entry.kilograms);
+        }
         world::accumulate(beforeTotalSum, entry.kilograms);
     }
     for (const auto& entry : afterFields.components) {
-        const std::uint64_t bucket = thermodynamics::conservedChemicalFamilyBucket(laws, entry.component);
-        world::accumulate(afterFamilies[bucket], entry.kilograms);
+        if (entry.component < directSpeciesCapacity) {
+            const std::uint8_t slot = directFamilySlots[entry.component];
+            afterDirectPresent[slot] = true;
+            world::accumulate(afterDirectFamilies[slot], entry.kilograms);
+        } else {
+            const std::uint64_t bucket = thermodynamics::conservedChemicalFamilyBucket(laws, entry.component);
+            world::accumulate(afterOverflowFamilies[bucket], entry.kilograms);
+        }
         world::accumulate(afterTotalSum, entry.kilograms);
     }
-    if (beforeFamilies.size() != afterFamilies.size()) {
-        return std::unexpected(std::format("{} altered conserved chemical family inventory", stageName));
-    }
 
-    double maximumFamilyError = 0.0;
-    for (const auto& [familyBucket, beforeSum] : beforeFamilies) {
-        const auto match = afterFamilies.find(familyBucket);
-        if (match == afterFamilies.end()) {
-            return std::unexpected(std::format("{} lost conserved chemical family {}", stageName, familyBucket));
-        }
-        const double beforeMass = world::combined(beforeSum);
-        const double afterMass = world::combined(match->second);
-        const double denominator = std::max({std::abs(beforeMass), std::abs(afterMass), 1.0});
-        const double relativeError = std::abs(afterMass - beforeMass) / denominator;
-        if (!std::isfinite(relativeError) || relativeError > relativeTolerance) {
-            return std::unexpected(
-                std::format("{} violated mass conservation for chemical family {} (relativeError {:.3e} > {:.3e})",
-                            stageName, familyBucket, relativeError, relativeTolerance));
-        }
-        maximumFamilyError = std::max(maximumFamilyError, relativeError);
+    auto familyError = verifyDirectAndOverflowTotals<std::uint64_t>(
+        stageName, "chemical family", uniqueDirectBucketCount, uniqueDirectBuckets, beforeDirectFamilies,
+        afterDirectFamilies, beforeDirectPresent, afterDirectPresent, beforeOverflowFamilies, afterOverflowFamilies,
+        relativeTolerance, [](std::uint64_t bucket) {
+            return std::format("chemical family {}", bucket);
+        });
+    if (!familyError) {
+        return std::unexpected(std::move(familyError.error()));
     }
 
     const double totalBefore = world::combined(beforeTotalSum);
@@ -189,9 +267,47 @@ std::expected<FamilyConservationAudit, std::string> verifyChemicalFamilyMassCons
                                            stageName, totalError, relativeTolerance));
     }
     return FamilyConservationAudit{
-        .maximumFamilyMassRelativeError = maximumFamilyError,
+        .maximumFamilyMassRelativeError = *familyError,
         .totalMassRelativeError = totalError,
     };
+}
+
+std::expected<double, std::string> verifyExactSpeciesMassConservation(std::string_view stageName,
+                                                                      const world::MaterialFields& beforeFields,
+                                                                      const world::MaterialFields& afterFields,
+                                                                      double relativeTolerance) {
+    constexpr std::uint32_t directSpeciesCapacity = 64U;
+    std::array<std::uint32_t, directSpeciesCapacity> directKeys{};
+    for (std::uint32_t key = 0U; key < directSpeciesCapacity; ++key) {
+        directKeys[key] = key;
+    }
+    std::array<world::CompensatedSum, directSpeciesCapacity> beforeDirect{};
+    std::array<world::CompensatedSum, directSpeciesCapacity> afterDirect{};
+    std::array<bool, directSpeciesCapacity> beforeDirectPresent{};
+    std::array<bool, directSpeciesCapacity> afterDirectPresent{};
+    std::map<std::uint32_t, world::CompensatedSum> beforeOverflow;
+    std::map<std::uint32_t, world::CompensatedSum> afterOverflow;
+    for (const auto& entry : beforeFields.components) {
+        if (entry.component < directSpeciesCapacity) {
+            beforeDirectPresent[entry.component] = true;
+            world::accumulate(beforeDirect[entry.component], entry.kilograms);
+        } else {
+            world::accumulate(beforeOverflow[entry.component], entry.kilograms);
+        }
+    }
+    for (const auto& entry : afterFields.components) {
+        if (entry.component < directSpeciesCapacity) {
+            afterDirectPresent[entry.component] = true;
+            world::accumulate(afterDirect[entry.component], entry.kilograms);
+        } else {
+            world::accumulate(afterOverflow[entry.component], entry.kilograms);
+        }
+    }
+    return verifyDirectAndOverflowTotals<std::uint32_t>(
+        stageName, "species", directSpeciesCapacity, directKeys, beforeDirect, afterDirect, beforeDirectPresent,
+        afterDirectPresent, beforeOverflow, afterOverflow, relativeTolerance, [](std::uint32_t key) {
+            return std::format("species {}", key);
+        });
 }
 
 } // namespace derivean::simulation::matter

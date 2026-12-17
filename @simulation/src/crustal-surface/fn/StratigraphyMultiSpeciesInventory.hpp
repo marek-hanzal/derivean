@@ -51,6 +51,20 @@ void commitSortedUniqueLayerSpeciesToChunk(CrustalSurfaceState& state, std::uint
                                            std::span<const SpeciesThicknessContribution> sortedUniqueContributions,
                                            StratigraphyChunkInventory& chunkOut);
 
+// Copies an unmodified cell's existing sparse CSR species slice directly into a chunk fragment.
+void preservePriorInventorySlotToChunk(const StratigraphyLayerMultiSpeciesInventory& inventory, std::uint32_t cellIndex,
+                                       std::uint32_t priorSlot, StratigraphyChunkInventory& chunkOut);
+
+// Thread-safe chunk-fragment variant of mixLayerMultiSpeciesComposition: reads the prior species inventory
+// (read-only), mixes incomingContributions in double precision, updates the cell's cached scalar/top-2 fields,
+// and emits any >= 2-species result directly into chunkOut for lock-free parallel CSR assembly.
+void mixLayerMultiSpeciesCompositionIntoChunk(CrustalSurfaceState& state, std::uint32_t layerIndex,
+                                              std::uint32_t cellIndex, double existingThicknessMeters,
+                                              std::span<const SpeciesThicknessContribution> incomingContributions,
+                                              StratigraphyChunkInventory& chunkOut,
+                                              std::uint32_t knownInventorySlot = invalidStratigraphyInventorySlot,
+                                              bool useKnownSlot = false);
+
 // Concatenates disjoint cell-ordered chunk CSR fragments directly into inventoryInOut in parallel.
 void assembleStratigraphyChunkInventories(StratigraphyLayerMultiSpeciesInventory& inventoryInOut,
                                           std::span<const StratigraphyChunkInventory> chunkInventories,

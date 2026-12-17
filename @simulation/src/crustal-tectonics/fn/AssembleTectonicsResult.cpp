@@ -36,7 +36,8 @@ std::expected<CrustalTectonicsResult, std::string> finalizeTectonicsStepAndCrust
         auto thermalConfiguration = thermalEvolution::makeDefaultThermalStepConfiguration();
         thermalConfiguration.orbitConfiguration = configuration.orbitConfiguration;
         const auto columnSkinTemperatures = thermalEvolution::computeColumnRadiatingSurfaceTemperaturesKelvin(
-            workingFields, finalStates, laws, interval.beginSeconds + interval.durationSeconds, thermalConfiguration);
+            workingFields, finalStates, laws, interval.beginSeconds + interval.durationSeconds, thermalConfiguration,
+            workQueue);
         const crustalSurface::MantleColumnCouplingInputs mantleInputs{
             .basalVelocitiesMetersPerSecond = stressField.basalVelocitiesMetersPerSecond,
             .upperMantleViscositiesPascalSeconds = stressField.upperMantleViscositiesPascalSeconds,

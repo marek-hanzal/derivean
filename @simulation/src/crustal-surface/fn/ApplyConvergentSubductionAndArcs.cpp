@@ -1,4 +1,4 @@
-// Cohesive continuous asymmetric subduction & offset arc magmatism kernel (~676 lines): evaluates EOS slab-depth
+// Cohesive continuous asymmetric subduction & offset arc magmatism kernel (794 lines): evaluates EOS slab-depth
 // buoyancy (Cloos 1993), smooth one-sided polarity across closing Voronoi edges, mass-conserving deep-mantle return
 // plus ~180 km barycentric overriding-plate arc magmatism (Stern 2002), and zero-mean flexural trench deflection
 // with exact 1T == NT bitwise determinism.
@@ -43,10 +43,14 @@ constexpr double referenceSubductionConvergenceRatePerSecond = 1.5e-15;
 constexpr double referenceSlabNegativeBuoyancyKilogramsPerSquareMeter = 2.0e6;
 
 struct PendingArcDeposit {
-    std::uint32_t targetLayerIndex = lowerCrustLayerIndex;
     std::uint32_t targetCellIndex = 0U;
+    std::uint8_t targetLayerSlot = 0U;
     std::uint8_t speciesKey = 0U;
-    std::uint32_t sourceCellIndex = 0U;
+    double volumeCubicMeters = 0.0;
+};
+
+struct CompactArcSpeciesDeposit {
+    std::uint8_t speciesKey = 0U;
     double volumeCubicMeters = 0.0;
 };
 
@@ -73,9 +77,8 @@ void dispatchSubductionChunks(std::size_t count, core::WorkQueue* workQueue, Cal
 void emitConservedArcProducts(const SpeciesPropertyLookup& lookup, std::uint8_t parentSpeciesKey,
                               double arcMassKilograms, double ambientMantleDensity,
                               const std::array<std::uint32_t, 3>& targetVertices,
-                              const std::array<double, 3>& targetWeights, std::uint32_t sourceCellIndex,
-                              std::vector<PendingArcDeposit>& depositsOut, world::CompensatedSum& arcVolumeOut,
-                              world::CompensatedSum& arcMassOut) {
+                              const std::array<double, 3>& targetWeights, std::vector<PendingArcDeposit>& depositsOut,
+                              world::CompensatedSum& arcVolumeOut, world::CompensatedSum& arcMassOut) {
     if (!(arcMassKilograms > 0.0) || parentSpeciesKey == 0U || parentSpeciesKey >= maximumIndexedSpeciesKey) {
         return;
     }
@@ -121,16 +124,16 @@ void emitConservedArcProducts(const SpeciesPropertyLookup& lookup, std::uint8_t 
         }
         const double density = std::max(speciesReferenceDensity(lookup, speciesKey), 1.0);
         const double totalVolume = massKilograms / density;
+        const std::uint8_t targetLayerSlot = (targetLayer == upperCrustLayerIndex) ? 1U : 0U;
         world::accumulate(arcVolumeOut, totalVolume);
         world::accumulate(arcMassOut, massKilograms);
         for (std::size_t corner = 0U; corner < 3U; ++corner) {
             const double weight = targetWeights[corner];
             if (weight > 0.0) {
                 depositsOut.push_back(PendingArcDeposit{
-                    .targetLayerIndex = targetLayer,
                     .targetCellIndex = targetVertices[corner],
+                    .targetLayerSlot = targetLayerSlot,
                     .speciesKey = speciesKey,
-                    .sourceCellIndex = sourceCellIndex,
                     .volumeCubicMeters = weight * totalVolume,
                 });
             }
@@ -503,7 +506,7 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
                 remainingMask &= remainingMask - 1U;
                 const double arcMass = arcMagmatismMassFraction * removedMassBySpecies[speciesKey];
                 emitConservedArcProducts(lookup, speciesKey, arcMass, mantleDensity, arcLocation.vertexCellIndices,
-                                         arcLocation.barycentricWeights, currentCell, localArcDeposits, localArcVolume,
+                                         arcLocation.barycentricWeights, localArcDeposits, localArcVolume,
                                          localArcMass);
             }
         }
@@ -525,92 +528,200 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
     applyStratigraphyMultiSpeciesUpdates(stateInOut.layerMultiSpeciesInventories[surfaceCapLayerIndex],
                                          chunkCapUpdates);
 
-    // Pass 3: Deterministically merge and commit conserved offset arc magmatism onto the overriding plate.
+    // Pass 3: Deterministically bucket-partition and commit conserved offset arc magmatism onto the overriding plate
+    // in O(N) parallel passes, preserving exact ascending source-cell summation order (1T == NT bitwise).
     std::size_t totalArcDeposits = 0U;
     for (const auto& chunkDeposits : chunkArcDeposits) {
         totalArcDeposits += chunkDeposits.size();
     }
     if (totalArcDeposits > 0U) {
-        std::vector<PendingArcDeposit> mergedDeposits;
-        mergedDeposits.reserve(totalArcDeposits);
-        for (const auto& chunkDeposits : chunkArcDeposits) {
-            mergedDeposits.insert(mergedDeposits.end(), chunkDeposits.begin(), chunkDeposits.end());
-        }
-        std::ranges::sort(mergedDeposits, [](const PendingArcDeposit& left, const PendingArcDeposit& right) noexcept {
-            if (left.targetLayerIndex != right.targetLayerIndex) {
-                return left.targetLayerIndex < right.targetLayerIndex;
-            }
-            if (left.targetCellIndex != right.targetCellIndex) {
-                return left.targetCellIndex < right.targetCellIndex;
-            }
-            if (left.speciesKey != right.speciesKey) {
-                return left.speciesKey < right.speciesKey;
-            }
-            return left.sourceCellIndex < right.sourceCellIndex;
-        });
+        constexpr std::array<std::uint32_t, 2> arcTargetLayers{lowerCrustLayerIndex, upperCrustLayerIndex};
+        const std::size_t totalBuckets = 2U * chunkCount;
+        std::vector<std::uint32_t> chunkBucketCounts(chunkCount * totalBuckets, 0U);
 
-        std::array<std::vector<StratigraphyCellSpeciesUpdate>, crustalStratigraphyLayerCount> arcLayerUpdates{};
-        std::array<std::vector<std::uint32_t>, crustalStratigraphyLayerCount> layerSlotLookups{};
-        for (std::uint32_t layerIndex : {lowerCrustLayerIndex, upperCrustLayerIndex}) {
-            layerSlotLookups[layerIndex] =
-                buildLayerMultiSpeciesSlotLookup(stateInOut.layerMultiSpeciesInventories[layerIndex], cellCount);
-        }
-
-        std::vector<std::uint8_t> touchedArcCells(cellCount, 0U);
-        std::array<SpeciesThicknessContribution, maximumIndexedSpeciesKey> cellContributions{};
-        std::size_t cursor = 0U;
-        while (cursor < mergedDeposits.size()) {
-            const std::uint32_t layerIndex = mergedDeposits[cursor].targetLayerIndex;
-            const std::uint32_t targetCell = mergedDeposits[cursor].targetCellIndex;
-            std::size_t groupEnd = cursor + 1U;
-            while (groupEnd < mergedDeposits.size() && mergedDeposits[groupEnd].targetLayerIndex == layerIndex &&
-                   mergedDeposits[groupEnd].targetCellIndex == targetCell) {
-                ++groupEnd;
-            }
-            const double cellArea = targetCell < cellCount ? cellAreas[targetCell] : 0.0;
-            if (layerIndex >= crustalStratigraphyLayerCount || !(cellArea > 0.0)) {
-                cursor = groupEnd;
-                continue;
-            }
-
-            std::uint32_t contributionCount = 0U;
-            std::size_t speciesCursor = cursor;
-            while (speciesCursor < groupEnd) {
-                const std::uint8_t speciesKey = mergedDeposits[speciesCursor].speciesKey;
-                world::CompensatedSum speciesVolumeSum{};
-                while (speciesCursor < groupEnd && mergedDeposits[speciesCursor].speciesKey == speciesKey) {
-                    world::accumulate(speciesVolumeSum, mergedDeposits[speciesCursor].volumeCubicMeters);
-                    ++speciesCursor;
-                }
-                const double thicknessMeters = world::combined(speciesVolumeSum) / cellArea;
-                if (thicknessMeters > 0.0 && contributionCount < maximumIndexedSpeciesKey) {
-                    cellContributions[contributionCount++] = SpeciesThicknessContribution{
-                        .speciesKey = speciesKey,
-                        .thicknessMeters = thicknessMeters,
-                    };
+        const auto countSourceChunkBuckets = [&](std::size_t sourceChunk) noexcept {
+            std::uint32_t* localCounts = chunkBucketCounts.data() + sourceChunk * totalBuckets;
+            for (const auto& deposit : chunkArcDeposits[sourceChunk]) {
+                if (deposit.targetCellIndex < cellCount) {
+                    const std::size_t bucketIndex =
+                        static_cast<std::size_t>(deposit.targetLayerSlot) * chunkCount +
+                        (static_cast<std::size_t>(deposit.targetCellIndex) / subductionChunkSize);
+                    ++localCounts[bucketIndex];
                 }
             }
-            if (contributionCount > 0U) {
-                const double existingThickness =
-                    std::max(static_cast<double>(stateInOut.layerThicknessMeters[layerIndex][targetCell]), 0.0);
-                const auto& slotLookup = layerSlotLookups[layerIndex];
-                const std::uint32_t existingSlot =
-                    slotLookup.empty() ? invalidStratigraphyInventorySlot : slotLookup[targetCell];
-                mixLayerMultiSpeciesCompositionIntoBuffer(
-                    stateInOut, layerIndex, targetCell, existingThickness,
-                    std::span<const SpeciesThicknessContribution>(cellContributions.data(), contributionCount),
-                    arcLayerUpdates[layerIndex], existingSlot, true);
-                if (touchedArcCells[targetCell] == 0U) {
-                    touchedArcCells[targetCell] = 1U;
-                    ++summary.activeArcCellCount;
-                }
+        };
+        if (workQueue != nullptr && chunkCount >= 2U) {
+            workQueue->runBatch(chunkCount, countSourceChunkBuckets);
+        } else {
+            for (std::size_t sourceChunk = 0U; sourceChunk < chunkCount; ++sourceChunk) {
+                countSourceChunkBuckets(sourceChunk);
             }
-            cursor = groupEnd;
         }
 
-        for (std::uint32_t layerIndex : {lowerCrustLayerIndex, upperCrustLayerIndex}) {
-            applyStratigraphyMultiSpeciesUpdates(stateInOut.layerMultiSpeciesInventories[layerIndex],
-                                                 arcLayerUpdates[layerIndex]);
+        std::vector<std::size_t> bucketOffsets(totalBuckets + 1U, 0U);
+        std::vector<std::size_t> chunkWriteOffsets(chunkCount * totalBuckets, 0U);
+        std::size_t validDepositCount = 0U;
+        for (std::size_t bucketIndex = 0U; bucketIndex < totalBuckets; ++bucketIndex) {
+            bucketOffsets[bucketIndex] = validDepositCount;
+            for (std::size_t sourceChunk = 0U; sourceChunk < chunkCount; ++sourceChunk) {
+                chunkWriteOffsets[sourceChunk * totalBuckets + bucketIndex] = validDepositCount;
+                validDepositCount += chunkBucketCounts[sourceChunk * totalBuckets + bucketIndex];
+            }
+        }
+        bucketOffsets[totalBuckets] = validDepositCount;
+
+        if (validDepositCount > 0U) {
+            std::vector<PendingArcDeposit> partitionedDeposits(validDepositCount);
+            const auto scatterSourceChunk = [&](std::size_t sourceChunk) noexcept {
+                std::size_t* writeOffsets = chunkWriteOffsets.data() + sourceChunk * totalBuckets;
+                for (const auto& deposit : chunkArcDeposits[sourceChunk]) {
+                    if (deposit.targetCellIndex < cellCount) {
+                        const std::size_t bucketIndex =
+                            static_cast<std::size_t>(deposit.targetLayerSlot) * chunkCount +
+                            (static_cast<std::size_t>(deposit.targetCellIndex) / subductionChunkSize);
+                        partitionedDeposits[writeOffsets[bucketIndex]++] = deposit;
+                    }
+                }
+            };
+            if (workQueue != nullptr && chunkCount >= 2U) {
+                workQueue->runBatch(chunkCount, scatterSourceChunk);
+            } else {
+                for (std::size_t sourceChunk = 0U; sourceChunk < chunkCount; ++sourceChunk) {
+                    scatterSourceChunk(sourceChunk);
+                }
+            }
+
+            std::array<std::vector<std::vector<StratigraphyCellSpeciesUpdate>>, 2> arcLayerChunkUpdates{};
+            arcLayerChunkUpdates[0].resize(chunkCount);
+            arcLayerChunkUpdates[1].resize(chunkCount);
+            std::vector<std::uint32_t> chunkActiveArcCellCounts(chunkCount, 0U);
+            const std::array<const std::vector<std::uint32_t>*, 2> targetLayerInventoryCells{
+                &stateInOut.layerMultiSpeciesInventories[lowerCrustLayerIndex].cellIndices,
+                &stateInOut.layerMultiSpeciesInventories[upperCrustLayerIndex].cellIndices,
+            };
+
+            const auto applyTargetBucket = [&](std::size_t targetBucket) {
+                const std::uint32_t beginCell = static_cast<std::uint32_t>(targetBucket * subductionChunkSize);
+                const std::uint32_t endCell =
+                    static_cast<std::uint32_t>(std::min<std::size_t>(beginCell + subductionChunkSize, cellCount));
+                const std::uint32_t localCellCount = endCell - beginCell;
+                std::array<std::uint8_t, subductionChunkSize> touchedLocalCells{};
+                std::array<std::uint32_t, subductionChunkSize + 1U> cellDepositOffsets{};
+                std::array<std::uint32_t, subductionChunkSize> cellDepositWriteCursors{};
+                std::array<world::CompensatedSum, maximumIndexedSpeciesKey> speciesVolumeSums{};
+                std::array<SpeciesThicknessContribution, maximumIndexedSpeciesKey> cellContributions{};
+                std::vector<CompactArcSpeciesDeposit> localOrderedDeposits;
+                std::uint32_t localActiveArcCount = 0U;
+
+                for (std::uint32_t layerSlot = 0U; layerSlot < 2U; ++layerSlot) {
+                    const std::size_t bucketIndex = static_cast<std::size_t>(layerSlot) * chunkCount + targetBucket;
+                    const std::size_t bucketBegin = bucketOffsets[bucketIndex];
+                    const std::size_t bucketEnd = bucketOffsets[bucketIndex + 1U];
+                    if (bucketBegin == bucketEnd) {
+                        continue;
+                    }
+
+                    std::fill(cellDepositOffsets.begin(), cellDepositOffsets.begin() + localCellCount + 1U, 0U);
+                    for (std::size_t depositIndex = bucketBegin; depositIndex < bucketEnd; ++depositIndex) {
+                        const std::uint32_t localCell = partitionedDeposits[depositIndex].targetCellIndex - beginCell;
+                        ++cellDepositOffsets[localCell + 1U];
+                    }
+                    for (std::uint32_t localCell = 0U; localCell < localCellCount; ++localCell) {
+                        cellDepositOffsets[localCell + 1U] += cellDepositOffsets[localCell];
+                        cellDepositWriteCursors[localCell] = cellDepositOffsets[localCell];
+                    }
+
+                    localOrderedDeposits.resize(bucketEnd - bucketBegin);
+                    for (std::size_t depositIndex = bucketBegin; depositIndex < bucketEnd; ++depositIndex) {
+                        const auto& deposit = partitionedDeposits[depositIndex];
+                        const std::uint32_t localCell = deposit.targetCellIndex - beginCell;
+                        localOrderedDeposits[cellDepositWriteCursors[localCell]++] = CompactArcSpeciesDeposit{
+                            .speciesKey = deposit.speciesKey,
+                            .volumeCubicMeters = deposit.volumeCubicMeters,
+                        };
+                    }
+
+                    const std::uint32_t layerIndex = arcTargetLayers[layerSlot];
+                    const auto& inventoryCells = *targetLayerInventoryCells[layerSlot];
+                    std::size_t inventoryCursor = findStratigraphyInventoryCursorStart(inventoryCells, beginCell);
+                    auto& localUpdates = arcLayerChunkUpdates[layerSlot][targetBucket];
+
+                    for (std::uint32_t localCell = 0U; localCell < localCellCount; ++localCell) {
+                        const std::uint32_t cellBegin = cellDepositOffsets[localCell];
+                        const std::uint32_t cellEnd = cellDepositOffsets[localCell + 1U];
+                        if (cellBegin == cellEnd) {
+                            continue;
+                        }
+                        const std::uint32_t targetCell = beginCell + localCell;
+                        const double cellArea = cellAreas[targetCell];
+                        if (!(cellArea > 0.0)) {
+                            continue;
+                        }
+
+                        std::uint32_t activeSpeciesMask = 0U;
+                        for (std::uint32_t slot = cellBegin; slot < cellEnd; ++slot) {
+                            const auto& entry = localOrderedDeposits[slot];
+                            if (entry.speciesKey == 0U || entry.speciesKey >= maximumIndexedSpeciesKey) {
+                                continue;
+                            }
+                            const std::uint32_t bit = std::uint32_t{1U} << entry.speciesKey;
+                            if ((activeSpeciesMask & bit) == 0U) {
+                                activeSpeciesMask |= bit;
+                                speciesVolumeSums[entry.speciesKey] = {};
+                            }
+                            world::accumulate(speciesVolumeSums[entry.speciesKey], entry.volumeCubicMeters);
+                        }
+
+                        std::uint32_t contributionCount = 0U;
+                        std::uint32_t remainingMask = activeSpeciesMask;
+                        while (remainingMask != 0U) {
+                            const auto speciesKey = static_cast<std::uint8_t>(std::countr_zero(remainingMask));
+                            remainingMask &= remainingMask - 1U;
+                            const double thicknessMeters = world::combined(speciesVolumeSums[speciesKey]) / cellArea;
+                            if (thicknessMeters > 0.0 && contributionCount < maximumIndexedSpeciesKey) {
+                                cellContributions[contributionCount++] = SpeciesThicknessContribution{
+                                    .speciesKey = speciesKey,
+                                    .thicknessMeters = thicknessMeters,
+                                };
+                            }
+                        }
+
+                        if (contributionCount > 0U) {
+                            const double existingThickness = std::max(
+                                static_cast<double>(stateInOut.layerThicknessMeters[layerIndex][targetCell]), 0.0);
+                            const std::uint32_t existingSlot =
+                                advanceStratigraphyInventoryCursor(inventoryCells, inventoryCursor, targetCell);
+                            mixLayerMultiSpeciesCompositionIntoBuffer(stateInOut, layerIndex, targetCell,
+                                                                      existingThickness,
+                                                                      std::span<const SpeciesThicknessContribution>(
+                                                                          cellContributions.data(), contributionCount),
+                                                                      localUpdates, existingSlot, true);
+                            if (touchedLocalCells[localCell] == 0U) {
+                                touchedLocalCells[localCell] = 1U;
+                                ++localActiveArcCount;
+                            }
+                        }
+                    }
+                }
+                chunkActiveArcCellCounts[targetBucket] = localActiveArcCount;
+            };
+
+            if (workQueue != nullptr && chunkCount >= 2U) {
+                workQueue->runBatch(chunkCount, applyTargetBucket);
+            } else {
+                for (std::size_t targetBucket = 0U; targetBucket < chunkCount; ++targetBucket) {
+                    applyTargetBucket(targetBucket);
+                }
+            }
+
+            for (std::uint32_t count : chunkActiveArcCellCounts) {
+                summary.activeArcCellCount += count;
+            }
+            for (std::uint32_t layerSlot = 0U; layerSlot < 2U; ++layerSlot) {
+                applyStratigraphyMultiSpeciesUpdates(
+                    stateInOut.layerMultiSpeciesInventories[arcTargetLayers[layerSlot]],
+                    arcLayerChunkUpdates[layerSlot]);
+            }
         }
     }
 

@@ -35,7 +35,8 @@ namespace derivean::simulation::radialMechanics {
     std::span<const thermodynamics::MaterialEquationOfState* const> speciesEquations,
     std::span<const double> speciesLogLiquidViscosities, std::span<const double> speciesLogSolidReferenceViscosities,
     double pressurePascals, double temperatureKelvin,
-    std::span<const PrecomputedSpeciesPressure> precomputedPressures = {}) noexcept;
+    std::span<const PrecomputedSpeciesPressure> precomputedPressures = {},
+    std::span<const double> speciesMeltingExpansionFactors = {}) noexcept;
 
 // Computes data-driven effective viscosity and tidal yield factor for every cell from recovered states.
 [[nodiscard]] std::expected<std::vector<CellMechanicalMobility>, std::string> computeCellMobilities(

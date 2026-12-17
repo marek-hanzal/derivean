@@ -1,4 +1,4 @@
-// Cohesive single-column buoyancy settling probe and substep integrator (~266 lines): couples the central
+// Cohesive single-column buoyancy settling probe and substep integrator (277 lines): couples the central
 // core wedge with stacked radial shell interfaces and updates cell temperature/viscosity deterministically.
 #include "radial-mechanics/fn/EvaluateColumnSettling.hpp"
 
@@ -59,6 +59,7 @@ constexpr std::size_t inlineColumnLayerCapacity = 32U;
         .interfaceGravityMetersPerSecondSquared = gravityMetersPerSecondSquared,
         .substepDurationSeconds = context.stepDurationSeconds,
         .maximumFractionPerSubstep = context.maximumFractionPerSubstep,
+        .precomputedSaturationArgument = context.precomputedSaturationArgument,
         .interfaceSpeciesPressures = interfacePrecomputed,
         .innerCellSpeciesPressures = innerPrecomputed,
         .outerCellSpeciesPressures = outerPrecomputed,
@@ -267,7 +268,7 @@ ColumnSettlingOutcome advanceColumnSettlingSubstep(const ColumnSettlingContext& 
             cellViscositiesPascalSeconds[cellIndex] = evaluateCellEffectiveViscosityFromSpecies(
                 cellSlice, context.speciesEquations, context.speciesLogLiquidViscosities,
                 context.speciesLogSolidReferenceViscosities, context.cellPressuresPascals[cellIndex],
-                updatedTemperature, cellPrecomputed);
+                updatedTemperature, cellPrecomputed, context.speciesMeltingExpansionFactors);
         }
     }
     return outcome;

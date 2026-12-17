@@ -36,7 +36,8 @@ struct SurfaceLidObservableSummary {
                                                    std::span<const thermodynamics::ThermodynamicState> states,
                                                    std::span<const thermodynamics::ComponentLaw> laws,
                                                    std::span<const CellThermalProperties> cellProperties,
-                                                   const ThermalStepConfiguration& configuration);
+                                                   const ThermalStepConfiguration& configuration,
+                                                   core::WorkQueue* workQueue = nullptr);
 
 // Solves the exact conservative local skin flux balance at the radiating outer surface:
 //   G_lid(T_cell, phi_liq) * (T_cell - T_skin) + P_solar = R * (T_skin^4 - T_space^4)
@@ -59,6 +60,6 @@ struct SurfaceLidObservableSummary {
 [[nodiscard]] std::vector<double> computeColumnRadiatingSurfaceTemperaturesKelvin(
     const world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
     std::span<const thermodynamics::ComponentLaw> laws, time::ExactSeconds elapsedSeconds,
-    const ThermalStepConfiguration& configuration);
+    const ThermalStepConfiguration& configuration, core::WorkQueue* workQueue = nullptr);
 
 } // namespace derivean::simulation::thermalEvolution

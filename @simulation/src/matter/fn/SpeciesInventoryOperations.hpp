@@ -49,4 +49,9 @@ struct FamilyConservationAudit {
     std::string_view stageName, const world::MaterialFields& beforeFields, const world::MaterialFields& afterFields,
     std::span<const thermodynamics::ComponentLaw> laws, double relativeTolerance);
 
+// Verifies exact mass conservation for every individual conserved species key across beforeFields and afterFields.
+[[nodiscard]] std::expected<double, std::string> verifyExactSpeciesMassConservation(
+    std::string_view stageName, const world::MaterialFields& beforeFields, const world::MaterialFields& afterFields,
+    double relativeTolerance);
+
 } // namespace derivean::simulation::matter

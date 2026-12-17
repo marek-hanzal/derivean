@@ -15,6 +15,7 @@ struct ColumnSettlingContext {
     std::span<const thermodynamics::MaterialEquationOfState* const> speciesEquations;
     std::span<const double> speciesLogLiquidViscosities{};
     std::span<const double> speciesLogSolidReferenceViscosities{};
+    std::span<const double> speciesMeltingExpansionFactors{};
     std::span<const double> cellCentroidRadiiMeters{};
     std::span<const double> enclosedShellMassesKilograms;
     std::span<const double> centralMassSnapshotKilograms;
@@ -24,6 +25,7 @@ struct ColumnSettlingContext {
     double totalSolidAngleSteradians = 0.0;
     double stepDurationSeconds = 0.0;
     double maximumFractionPerSubstep = 0.45;
+    double precomputedSaturationArgument = -1.0;
 };
 
 struct ColumnSettlingOutcome {
