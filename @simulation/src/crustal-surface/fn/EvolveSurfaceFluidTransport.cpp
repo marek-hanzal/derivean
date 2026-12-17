@@ -1,4 +1,4 @@
-// Cohesive L_surface multi-species surface fluid transport orchestrator (530 lines): canonical source ordering,
+// Cohesive L_surface multi-species surface fluid transport orchestrator (529 lines): canonical source ordering,
 // co-eruption province synchronization, permeability evaluation, joint gravity-current solve, pending carry-over, and
 // deterministic commit.
 #include "crustal-surface/fn/EvolveSurfaceFluidTransport.hpp"

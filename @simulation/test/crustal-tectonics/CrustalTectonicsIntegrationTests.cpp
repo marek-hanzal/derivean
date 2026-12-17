@@ -662,25 +662,43 @@ int runCrustalTectonicsIntegrationTests() {
             1'000'000.0, 1'000'000.0, 10U, fourQueue, failures, true, &surfaceCheckpoint.finalCrustalSurface);
         const auto surfaceHierarchy =
             sphericalMultigrid::acquireSphericalGridHierarchy(surface100Kyr.finalCrustalSurface.subdivisionLevel);
-        double integratedTwoDimensionalFluidVolume = 0.0;
+        double integratedEmplacedFluidVolume = 0.0;
+        double integratedPendingFluidVolume = 0.0;
         if (surfaceHierarchy && !surfaceHierarchy->gridsByLevel.empty()) {
             const auto& surfaceGrid = *surfaceHierarchy->gridsByLevel.back();
             const double radiusSquared = surface100Kyr.finalCrustalSurface.planetRadiusMeters *
                                          surface100Kyr.finalCrustalSurface.planetRadiusMeters;
             for (std::uint32_t cell = 0U; cell < surface100Kyr.finalCrustalSurface.cellCount; ++cell) {
-                integratedTwoDimensionalFluidVolume +=
+                integratedEmplacedFluidVolume +=
                     static_cast<double>(surface100Kyr.finalCrustalSurface.emplacedSurfaceFluidThicknessMeters[cell]) *
                     radiusSquared * surfaceGrid.cellSolidAnglesSteradians[cell];
             }
+            for (const auto& pendingCell : surface100Kyr.finalCrustalSurface.pendingMobileSurfaceFluid.cells) {
+                if (pendingCell.cellIndex < surface100Kyr.finalCrustalSurface.cellCount &&
+                    pendingCell.thicknessMeters > 0.0) {
+                    integratedPendingFluidVolume += pendingCell.thicknessMeters * radiusSquared *
+                                                    surfaceGrid.cellSolidAnglesSteradians[pendingCell.cellIndex];
+                }
+            }
         }
-        const double expectedTotalEmplaced = surfaceCheckpoint.cumulativeEmergedSurfaceFluidVolumeCubicMeters +
-                                             surface100Kyr.cumulativeEmergedSurfaceFluidVolumeCubicMeters;
-        const double floatFieldRelativeError =
-            computeTwoSidedRelativeDifference(integratedTwoDimensionalFluidVolume, expectedTotalEmplaced, 1.0);
-        const double surfaceDiff500To100 =
+        // Authoritative 2D surface fluid balance: emplacedSurfaceFluidThicknessMeters + pendingMobileSurfaceFluid
+        // equals cumulative 3D volcanic emergence plus bolide impact melt sheets emplaced on solid crust
+        // (ApplyImpactSurfaceFeedback.cpp, tracked in impactCatalog.cumulativeImpactMeltVolumeCubicMeters).
+        const double cumulativeImpactMeltVolume =
+            surface100Kyr.finalCrustalSurface.impactCatalog.cumulativeImpactMeltVolumeCubicMeters;
+        const double expectedTotalSurfaceFluidVolume =
+            surfaceCheckpoint.cumulativeEmergedSurfaceFluidVolumeCubicMeters +
+            surface100Kyr.cumulativeEmergedSurfaceFluidVolumeCubicMeters + cumulativeImpactMeltVolume;
+        const double integratedConservedTwoDimensionalFluidVolume =
+            integratedEmplacedFluidVolume + integratedPendingFluidVolume;
+        const double floatFieldRelativeError = computeTwoSidedRelativeDifference(
+            integratedConservedTwoDimensionalFluidVolume, expectedTotalSurfaceFluidVolume, 1.0);
+        const double pendingFluidFraction =
+            integratedPendingFluidVolume / std::max(expectedTotalSurfaceFluidVolume, 1.0);
+        const double surfaceDifference500To100 =
             computeTwoSidedRelativeDifference(surface500Kyr.cumulativeEmplacedSurfaceFluidVolumeCubicMeters,
                                               surface100Kyr.cumulativeEmplacedSurfaceFluidVolumeCubicMeters, 1.0);
-        const double surfaceDiff250To100 =
+        const double surfaceDifference250To100 =
             computeTwoSidedRelativeDifference(surface250Kyr.cumulativeEmplacedSurfaceFluidVolumeCubicMeters,
                                               surface100Kyr.cumulativeEmplacedSurfaceFluidVolumeCubicMeters, 1.0);
         const float maximumCoupledSkinKelvin =
@@ -689,15 +707,16 @@ int runCrustalTectonicsIntegrationTests() {
                 : *std::ranges::max_element(surface100Kyr.finalCrustalSurface.surfaceSkinTemperatureKelvin);
         if (currentTest.verbose) {
             std::printf(
-                "[coupled L_surface 1->2 Myr 642->10242] 3D=%.3e m^3 2D=%.3e m^3 consErr=%.2e fieldRelErr=%.2e "
-                "volatileExsolved=%.3e m^3 volatileCondensed=%.3e m^3 maxSkin=%.1f K diff500=%.2f%% diff250=%.2f%%\n",
+                "[coupled L_surface 1->2 Myr 642->10242] 3D=%.3e m^3 2D=%.3e m^3 impactMelt=%.3e m^3 pending=%.3e m^3 "
+                "consErr=%.2e fieldRelErr=%.2e volatileExsolved=%.3e m^3 volatileCondensed=%.3e m^3 maxSkin=%.1f K "
+                "diff500=%.2f%% diff250=%.2f%%\n",
                 surface100Kyr.cumulativeEmergedSurfaceFluidVolumeCubicMeters,
-                surface100Kyr.cumulativeEmplacedSurfaceFluidVolumeCubicMeters,
-                surface100Kyr.maximumSurfaceFluidConservationRelativeError, floatFieldRelativeError,
-                surface100Kyr.cumulativeExsolvedVolatileVolumeCubicMeters,
+                surface100Kyr.cumulativeEmplacedSurfaceFluidVolumeCubicMeters, cumulativeImpactMeltVolume,
+                integratedPendingFluidVolume, surface100Kyr.maximumSurfaceFluidConservationRelativeError,
+                floatFieldRelativeError, surface100Kyr.cumulativeExsolvedVolatileVolumeCubicMeters,
                 surface100Kyr.cumulativeCondensedVolatileVolumeCubicMeters,
-                static_cast<double>(maximumCoupledSkinKelvin), surfaceDiff500To100 * 100.0,
-                surfaceDiff250To100 * 100.0);
+                static_cast<double>(maximumCoupledSkinKelvin), surfaceDifference500To100 * 100.0,
+                surfaceDifference250To100 * 100.0);
         }
         requireSimulationCondition(
             failures,
@@ -705,11 +724,12 @@ int runCrustalTectonicsIntegrationTests() {
                 surface100Kyr.maximumSurfaceFluidConservationRelativeError < 1.0e-12 &&
                 surface500Kyr.maximumSurfaceFluidConservationRelativeError < 1.0e-12 &&
                 surface250Kyr.maximumSurfaceFluidConservationRelativeError < 1.0e-12 &&
-                floatFieldRelativeError < 1.0e-4 && surfaceDiff250To100 < surfaceDiff500To100 &&
-                surfaceDiff250To100 < 0.25 && maximumCoupledSkinKelvin < 700.0F,
-            "Audit P1 #5: coupled 3D->2D L_surface run conserves area-integrated surface fluid volume (m^3) to < "
-            "1e-12, "
-            "tracks volatiles separately, converges monotonically across dt, and avoids spurious >700 K lightbulbs");
+                floatFieldRelativeError < 1.0e-5 && pendingFluidFraction < 1.0e-4 &&
+                surfaceDifference250To100 < surfaceDifference500To100 && surfaceDifference250To100 < 0.25 &&
+                maximumCoupledSkinKelvin < 700.0F,
+            "Audit P1 #5: coupled 3D->2D L_surface run conserves area-integrated surface fluid volume (volcanic + "
+            "impact melt + pending carry-over) to < 1e-12 step / < 1e-5 float32 field, tracks volatiles separately, "
+            "converges monotonically across dt, and avoids spurious >700 K lightbulbs");
     }
 
     // Solid Archean mantle check (Audit #2 + P1 #5): verify > 55% of all planetary cells (~100% of solid silicate

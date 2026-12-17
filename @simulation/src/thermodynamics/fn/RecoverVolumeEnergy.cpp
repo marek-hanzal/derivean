@@ -1,4 +1,4 @@
-// Cohesive volume-energy state recovery owner (513 lines): inverts cell (V, U) into canonical IEEE-754 dyadic
+// Cohesive volume-energy state recovery owner (512 lines): inverts cell (V, U) into canonical IEEE-754 dyadic
 // equilibrium (P, T) and phase inventory using warm-startable Newton bracketing and initial-guess-independent
 // 1-ULP dyadic bisection.
 #include "matter/fn/MaterialTotals.hpp"

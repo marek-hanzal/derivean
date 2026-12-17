@@ -1,4 +1,4 @@
-// Cohesive multi-component internal energy, temperature, and volume-pressure inversion owner (642 lines):
+// Cohesive multi-component internal energy, temperature, and volume-pressure inversion owner (645 lines):
 // solves piecewise-smooth melting-band temperature, zero-pressure Reuss anchor, constant-temperature bracket
 // volume evaluation, and Murnaghan pressure derivatives using Highway SIMD batches (see docs/credits.md).
 #include "matter/fn/MaterialTotals.hpp"
@@ -330,15 +330,17 @@ ConstantTemperatureVolumeContext prepareConstantTemperatureVolumeContext(const B
             const double specificEnergy = internalEnergyJoules / item.massKilograms;
             const double heatCapacity = equation.specificHeatCapacityJoulesPerKilogramKelvin;
             const double latentHeat = equation.latentHeatOfFusionJoulesPerKilogram;
-            const double solidusAtLower = (specificEnergy <= heatCapacity * equation.solidus.referenceTemperatureKelvin)
-                                              ? equation.solidus.referenceTemperatureKelvin
-                                              : solidusTemperatureKelvin(equation, lowerPressurePascals);
-            if (specificEnergy <= heatCapacity * solidusAtLower) {
+            constexpr double boundaryMargin = 16.0 * std::numeric_limits<double>::epsilon();
+            const double solidusAtLower =
+                (specificEnergy < (heatCapacity * equation.solidus.referenceTemperatureKelvin) * (1.0 - boundaryMargin))
+                    ? equation.solidus.referenceTemperatureKelvin
+                    : solidusTemperatureKelvin(equation, lowerPressurePascals);
+            if (specificEnergy < (heatCapacity * solidusAtLower) * (1.0 - boundaryMargin)) {
                 temperatureKelvin = specificEnergy / heatCapacity;
                 uniformLiquidFraction = 0.0;
             } else {
                 const double liquidusAtUpper = liquidusTemperatureKelvin(equation, upperPressurePascals);
-                if (specificEnergy >= heatCapacity * liquidusAtUpper + latentHeat) {
+                if (specificEnergy > (heatCapacity * liquidusAtUpper + latentHeat) * (1.0 + boundaryMargin)) {
                     temperatureKelvin = (specificEnergy - latentHeat) / heatCapacity;
                     uniformLiquidFraction = 1.0;
                 } else {

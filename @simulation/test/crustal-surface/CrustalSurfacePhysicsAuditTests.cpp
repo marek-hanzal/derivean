@@ -1474,9 +1474,11 @@ void checkAuditP1MonotoneConvergenceAndMobilePersistence(int& failures) {
 
         auto baseState = makeFlatAuditSurfaceState(2U, 4U, cellCount);
         const core::Vector3Double summitDirection = surfaceGrid.cellDirections[0U];
+        std::vector<double> backgroundTopography(cellCount, 0.0);
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
             const double dotProduct = core::computeDotProduct(summitDirection, surfaceGrid.cellDirections[cellIndex]);
-            baseState.surfaceElevationMeters[cellIndex] = static_cast<float>(1200.0 * dotProduct);
+            backgroundTopography[cellIndex] = 1200.0 * dotProduct;
+            baseState.surfaceElevationMeters[cellIndex] = static_cast<float>(backgroundTopography[cellIndex]);
         }
 
         crustalSurface::SurfaceFluidSourceRecord thickMixedSource{};
@@ -1599,8 +1601,7 @@ void checkAuditP1MonotoneConvergenceAndMobilePersistence(int& failures) {
             pausedConfiguration, pausedStateEight, false, &eightQueue));
 
         const std::vector<double> mantleDensities(cellCount, 3300.0);
-        const std::vector<double> dynamicTopography(cellCount, 0.0);
-        crustalSurface::refreshCrustalAiryElevations(surfaceGrid, lookup, mantleDensities, dynamicTopography,
+        crustalSurface::refreshCrustalAiryElevations(surfaceGrid, lookup, mantleDensities, backgroundTopography,
                                                      pausedStateSingle);
 
         bool hasPositiveAiryOffset = false;
@@ -1664,26 +1665,118 @@ void checkAuditP1MonotoneConvergenceAndMobilePersistence(int& failures) {
             std::abs(totalEmplacedAcrossBothCalls - thickMixedSource.emergingFluidVolumeCubicMeters) /
             thickMixedSource.emergingFluidVolumeCubicMeters;
 
-        // Also compare exact continuation against uninterrupted reference when Airy was not shifted mid-flight.
+        // Also compare exact continuation against uninterrupted reference when Airy was not shifted mid-flight,
+        // and verify complete authoritative state parity (emplaced thickness, pending inventory, multi-species
+        // composition, and radiative heat flux) plus bitwise continuation into the next committed step.
+        // Note: full binary archive encode/decode round-trip of pendingMobileSurfaceFluid is verified in
+        // @engine/test/planet-file/CheckPlanetArchiveContinuation.cpp (@simulation has no @engine dependency).
         auto resumedUnshifted = pausedStateEight;
         const auto resumedUnshiftedSummary =
             crustalSurface::evolveSurfaceFluidTransport(surfaceGrid, *mapping, lookup, {}, gravity, stepDurationSeconds,
                                                         resumedConfiguration, resumedUnshifted, false, &eightQueue);
         double maximumContinuationDifferenceMeters = 0.0;
+        double maximumHeatFluxDifferenceWattsPerSquareMeter = 0.0;
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
             maximumContinuationDifferenceMeters = std::max(
                 maximumContinuationDifferenceMeters,
                 std::abs(static_cast<double>(resumedUnshifted.emplacedSurfaceFluidThicknessMeters[cellIndex]) -
                          static_cast<double>(convergedStates[0U].emplacedSurfaceFluidThicknessMeters[cellIndex])));
+            maximumHeatFluxDifferenceWattsPerSquareMeter = std::max(
+                maximumHeatFluxDifferenceWattsPerSquareMeter,
+                std::abs(static_cast<double>(resumedUnshifted.surfaceFluidHeatFluxWattsPerSquareMeter[cellIndex]) -
+                         static_cast<double>(convergedStates[0U].surfaceFluidHeatFluxWattsPerSquareMeter[cellIndex])));
         }
+        const bool unshiftedAuthoritativeStateBitwiseEqual = (resumedUnshifted == convergedStates[0U]);
+
+        // Compare mid-flight Airy-refreshed pause->resume (pausedStateSingle) against uninterrupted reference:
+        // mid-flight refreshCrustalAiryElevations stores bed + Airy offset in float32 surfaceElevationMeters
+        // (epsilon_float32 ~ 1.19e-7, <= ~1e-4 m bed-elevation ULP on ~500 m relief), bounding continuation drift.
+        auto airyRefreshedReference = convergedStates[0U];
+        crustalSurface::refreshCrustalAiryElevations(surfaceGrid, lookup, mantleDensities, backgroundTopography,
+                                                     airyRefreshedReference);
+        auto airyRefreshedResumed = pausedStateSingle;
+        crustalSurface::refreshCrustalAiryElevations(surfaceGrid, lookup, mantleDensities, backgroundTopography,
+                                                     airyRefreshedResumed);
+        double maximumAiryShiftedThicknessDifferenceMeters = 0.0;
+        double maximumAiryShiftedHeatFluxRelativeDifference = 0.0;
+        double maximumAiryShiftedSpeciesDifferenceMeters = 0.0;
+        std::array<crustalSurface::SpeciesThicknessContribution, crustalSurface::maximumIndexedSpeciesKey>
+            referenceEntries{};
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            maximumAiryShiftedThicknessDifferenceMeters = std::max(
+                maximumAiryShiftedThicknessDifferenceMeters,
+                std::abs(static_cast<double>(airyRefreshedResumed.emplacedSurfaceFluidThicknessMeters[cellIndex]) -
+                         static_cast<double>(airyRefreshedReference.emplacedSurfaceFluidThicknessMeters[cellIndex])));
+            const double referenceFlux =
+                static_cast<double>(airyRefreshedReference.surfaceFluidHeatFluxWattsPerSquareMeter[cellIndex]);
+            const double resumedFlux =
+                static_cast<double>(airyRefreshedResumed.surfaceFluidHeatFluxWattsPerSquareMeter[cellIndex]);
+            if (std::max(referenceFlux, resumedFlux) > 0.0) {
+                maximumAiryShiftedHeatFluxRelativeDifference =
+                    std::max(maximumAiryShiftedHeatFluxRelativeDifference,
+                             std::abs(resumedFlux - referenceFlux) / std::max({referenceFlux, resumedFlux, 1.0}));
+            }
+            const std::uint32_t resumedCount = crustalSurface::readLayerSpeciesThicknesses(
+                airyRefreshedResumed, crustalSurface::surfaceCapLayerIndex, cellIndex, entries);
+            const std::uint32_t referenceCount = crustalSurface::readLayerSpeciesThicknesses(
+                airyRefreshedReference, crustalSurface::surfaceCapLayerIndex, cellIndex, referenceEntries);
+            for (const std::uint8_t key : {static_cast<std::uint8_t>(thermodynamics::basaltComponent),
+                                           static_cast<std::uint8_t>(thermodynamics::felsicComponent)}) {
+                double resumedThickness = 0.0;
+                double referenceThickness = 0.0;
+                for (std::uint32_t slot = 0U; slot < resumedCount; ++slot) {
+                    if (entries[slot].speciesKey == key) {
+                        resumedThickness += entries[slot].thicknessMeters;
+                    }
+                }
+                for (std::uint32_t slot = 0U; slot < referenceCount; ++slot) {
+                    if (referenceEntries[slot].speciesKey == key) {
+                        referenceThickness += referenceEntries[slot].thicknessMeters;
+                    }
+                }
+                maximumAiryShiftedSpeciesDifferenceMeters = std::max(maximumAiryShiftedSpeciesDifferenceMeters,
+                                                                     std::abs(resumedThickness - referenceThickness));
+            }
+        }
+
+        // Next committed step continuation parity (heat-flux decay + overlapping follow-up multi-species eruption
+        // directly on top of the emplaced dome, exercising surfaceCap species merge on resumed vs uninterrupted).
+        crustalSurface::SurfaceFluidSourceRecord followUpSource = thickMixedSource;
+        followUpSource.emergingFluidVolumeCubicMeters = 2.0e15;
+        followUpSource.remainingCoolingDurationSeconds = 5.0e5;
+        followUpSource.refractorySpecies[0U].volumeFraction = 0.30;
+        followUpSource.refractorySpecies[1U].volumeFraction = 0.70;
+        auto nextStepReference = convergedStates[0U];
+        auto nextStepResumed = resumedUnshifted;
+        const auto nextStepReferenceSummary = crustalSurface::evolveSurfaceFluidTransport(
+            surfaceGrid, *mapping, lookup, std::span{&followUpSource, 1U}, gravity, stepDurationSeconds,
+            resumedConfiguration, nextStepReference, true, &eightQueue);
+        const auto nextStepResumedSummary = crustalSurface::evolveSurfaceFluidTransport(
+            surfaceGrid, *mapping, lookup, std::span{&followUpSource, 1U}, gravity, stepDurationSeconds,
+            resumedConfiguration, nextStepResumed, true, &eightQueue);
+        const bool nextCommittedStepBitwiseEqual = (nextStepResumed == nextStepReference) &&
+                                                   nextStepReferenceSummary.totalEmplacedFluidVolumeCubicMeters > 0.0 &&
+                                                   nextStepReferenceSummary.relativeVolumeConservationError < 1.0e-12 &&
+                                                   nextStepResumedSummary.relativeVolumeConservationError < 1.0e-12 &&
+                                                   nextStepResumed.pendingMobileSurfaceFluid.cells.empty();
+
         if (currentTest.verbose) {
-            std::printf("[Audit P1 #2 pause->resume] pausePendingCells=%zu pauseRelErr=%.2e airyDelta=%.2f m | "
-                        "resumeRelErr=%.2e cumulErr=%.2e basaltErr=%.2e felsicErr=%.2e contDiff=%.3e m\n",
-                        pausedStateEight.pendingMobileSurfaceFluid.cells.size(),
-                        pausedSummary.relativeVolumeConservationError, airyWithPending - airyWithoutPending,
-                        resumedSummary.relativeVolumeConservationError, cumulativeTransportError, basaltRelativeError,
-                        felsicRelativeError, maximumContinuationDifferenceMeters);
+            std::printf(
+                "[Audit P1 #2 pause->resume] pausePendingCells=%zu pauseRelErr=%.2e airyDelta=%.2f m | "
+                "resumeRelErr=%.2e cumulErr=%.2e basaltErr=%.2e felsicErr=%.2e contDiff=%.3e m "
+                "fluxDiff=%.3e W/m^2 stateBitwise=%d nextStepBitwise=%d (eq=%d nextPending=%zu) | "
+                "airyMidFlight(thickDiff=%.3e m speciesDiff=%.3e m fluxRelDiff=%.3e)\n",
+                pausedStateEight.pendingMobileSurfaceFluid.cells.size(), pausedSummary.relativeVolumeConservationError,
+                airyWithPending - airyWithoutPending, resumedSummary.relativeVolumeConservationError,
+                cumulativeTransportError, basaltRelativeError, felsicRelativeError, maximumContinuationDifferenceMeters,
+                maximumHeatFluxDifferenceWattsPerSquareMeter, unshiftedAuthoritativeStateBitwiseEqual ? 1 : 0,
+                nextCommittedStepBitwiseEqual ? 1 : 0, (nextStepResumed == nextStepReference) ? 1 : 0,
+                nextStepResumed.pendingMobileSurfaceFluid.cells.size(), maximumAiryShiftedThicknessDifferenceMeters,
+                maximumAiryShiftedSpeciesDifferenceMeters, maximumAiryShiftedHeatFluxRelativeDifference);
         }
+        // Under mid-flight refreshCrustalAiryElevations, float32 surfaceElevationMeters has 1 ULP ~ 1.22e-4 m at
+        // 1,200 m bed elevation and float32 emplaced thickness has 1 ULP = 3.05e-5 m at ~547 m peak thickness,
+        // bounding thickness/species drift to <= 2e-4 m (measured ~9.16e-5 m) and flux drift to <= 1e-5 (5.96e-8).
         requireSimulationCondition(
             failures,
             !pausedStateEight.pendingMobileSurfaceFluid.cells.empty() &&
@@ -1696,14 +1789,19 @@ void checkAuditP1MonotoneConvergenceAndMobilePersistence(int& failures) {
                 resumedSummary.relativeVolumeConservationError < 1.0e-12 &&
                 resumedUnshiftedSummary.relativeVolumeConservationError < 1.0e-12 &&
                 cumulativeTransportError < 1.0e-12 && basaltRelativeError < 1.0e-5 && felsicRelativeError < 1.0e-5 &&
-                maximumContinuationDifferenceMeters < 5.0e-3,
+                maximumContinuationDifferenceMeters == 0.0 && maximumHeatFluxDifferenceWattsPerSquareMeter == 0.0 &&
+                unshiftedAuthoritativeStateBitwiseEqual && nextCommittedStepBitwiseEqual &&
+                maximumAiryShiftedThicknessDifferenceMeters < 2.0e-4 &&
+                maximumAiryShiftedSpeciesDifferenceMeters < 2.0e-4 &&
+                maximumAiryShiftedHeatFluxRelativeDifference < 1.0e-5,
             "Audit P1 #2 pause->resume: limit=4 persists unfinished mobile fluid outside surfaceCap with Airy "
-            "buoyancy, resumes to completion with <1e-12 cumulative conservation, exact basalt+felsic conservation, "
-            "and matches uninterrupted reference");
+            "buoyancy, resumes to complete authoritative state parity (emplaced, pending, species, heat flux, and "
+            "next committed step bitwise equal unshifted; <2e-4 m float32 ULP under mid-flight Airy refresh)");
 
         // 2b. Thin-rim solidification during pause (1.0e16 m^3 barycentric hat, limit=4 -> limit=4 -> limit=96):
         // verifies solidified outer-rim cells reachable downhill of the unfinished mobile core stay in pending
-        // carry-over without premature surfaceCap/heat-flux commit and match uninterrupted reference bit-for-bit.
+        // carry-over without premature surfaceCap/heat-flux commit and match uninterrupted reference bit-for-bit,
+        // including the next committed step.
         crustalSurface::SurfaceFluidSourceRecord rimSolidifyingSource = thickMixedSource;
         rimSolidifyingSource.emergingFluidVolumeCubicMeters = 1.0e16;
         rimSolidifyingSource.refractorySpecies[0U].volumeFraction = 0.65;
@@ -1752,14 +1850,24 @@ void checkAuditP1MonotoneConvergenceAndMobilePersistence(int& failures) {
                                                     rimResumeFinalSummary.totalEmplacedFluidVolumeCubicMeters) -
                                                    rimSolidifyingSource.emergingFluidVolumeCubicMeters) /
                                           rimSolidifyingSource.emergingFluidVolumeCubicMeters;
+        const bool rimAuthoritativeStateBitwiseEqual = (rimDoublePausedSingle == rimReferenceState);
+        auto rimNextReference = rimReferenceState;
+        auto rimNextPaused = rimDoublePausedSingle;
+        static_cast<void>(crustalSurface::evolveSurfaceFluidTransport(
+            surfaceGrid, *mapping, lookup, std::span{&followUpSource, 1U}, gravity, stepDurationSeconds,
+            resumedConfiguration, rimNextReference, true));
+        static_cast<void>(crustalSurface::evolveSurfaceFluidTransport(
+            surfaceGrid, *mapping, lookup, std::span{&followUpSource, 1U}, gravity, stepDurationSeconds,
+            resumedConfiguration, rimNextPaused, true));
         requireSimulationCondition(
             failures,
             rimReferenceSummary.relativeVolumeConservationError < 1.0e-12 && zeroPrematureHeatFluxAtPause &&
                 rimDoublePausedSingle.pendingMobileSurfaceFluid.cells.empty() && rimCumulativeError < 1.0e-12 &&
-                maximumRimContinuationDifferenceMeters < 1.0e-6 && rimDoublePausedSingle == rimDoublePausedEight,
+                maximumRimContinuationDifferenceMeters == 0.0 && rimAuthoritativeStateBitwiseEqual &&
+                rimDoublePausedSingle == rimDoublePausedEight && rimNextPaused == rimNextReference,
             "Audit P1 #2 thin-rim double pause->resume: solidified rim cells stay in carry-over with zero premature "
-            "heat-flux commit, match uninterrupted reference (<1e-6 m), conserve volume (<1e-12), and preserve 1T == "
-            "8T");
+            "heat-flux commit, match uninterrupted reference bit-for-bit (emplaced, pending, species, heat flux, and "
+            "next committed step), conserve volume (<1e-12), and preserve 1T == 8T");
     }
 
     // 3. Seed 42 L=5/L=7 Step 1 real-planet convergence (96 vs 192 vs 384) + 1T == 8T == 10T bitwise parity:

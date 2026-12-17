@@ -1,4 +1,4 @@
-// Cohesive surface-fluid connected-component tracker (407 lines): local future-injection watchlist CSR,
+// Cohesive surface-fluid connected-component tracker (406 lines): local future-injection watchlist CSR,
 // retired-cell radiative cooling, breadth-first component formation, merging, unfinished retirement, and
 // downhill-reachable connected-patch carry-over closure.
 #include "crustal-surface/fn/SurfaceFluidComponentTracker.hpp"

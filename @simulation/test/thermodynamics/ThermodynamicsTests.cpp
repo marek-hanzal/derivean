@@ -331,6 +331,60 @@ void checkWarmStartBitwiseParity(int& failures) {
             mismatchCount, maximumPressureDifferencePascals)
             .c_str());
 
+    // Single-component solidus/liquidus boundary ULP check (verifying constant-temperature bracket boundaryMargin
+    // matches full evaluation across cold and warm recovery right at phase transitions).
+    std::size_t boundaryMismatchCount = 0U;
+    const std::array singleComponentKeys{ironComponent, forsteriteComponent, basaltComponent, felsicComponent};
+    const std::array boundaryPressuresPascals{0.0, 1.0e9, 25.0e9, 120.0e9};
+    const std::array boundaryEpsilonMultipliers{-64.0, -16.0, -4.0, -1.0, 0.0, 1.0, 4.0, 16.0, 64.0};
+    for (const std::uint32_t componentKey : singleComponentKeys) {
+        const auto* equation = findMaterialEquationOfState(laws, componentKey);
+        if (equation == nullptr) {
+            continue;
+        }
+        const std::vector<world::ComponentMass> pureMixture{{componentKey, 1.0}};
+        for (const double pressurePascals : boundaryPressuresPascals) {
+            const auto [solidusKelvin, liquidusKelvin] =
+                solidusAndLiquidusTemperaturesKelvin(*equation, pressurePascals);
+            const std::array boundaryTemperatures{solidusKelvin, liquidusKelvin};
+            for (const double boundaryTemperature : boundaryTemperatures) {
+                const auto forward =
+                    evaluateAtPressureAndTemperature(pureMixture, laws, pressurePascals, boundaryTemperature);
+                if (!forward) {
+                    continue;
+                }
+                for (const double epsilonMultiplier : boundaryEpsilonMultipliers) {
+                    const double perturbedEnergy = forward->internalEnergyJoules *
+                                                   (1.0 + epsilonMultiplier * std::numeric_limits<double>::epsilon());
+                    const auto coldBoundary = recoverFromVolumeAndEnergy(
+                        pureMixture, *validatedLaws, forward->volumeCubicMeters, perturbedEnergy, -1.0);
+                    if (!coldBoundary) {
+                        ++boundaryMismatchCount;
+                        continue;
+                    }
+                    const std::array warmBoundaryGuesses{
+                        std::max(1.0, pressurePascals * 0.9),
+                        pressurePascals,
+                        std::min(900.0e9, pressurePascals * 1.1 + 1.0e7),
+                    };
+                    for (const double warmGuess : warmBoundaryGuesses) {
+                        const auto warmBoundary = recoverFromVolumeAndEnergy(
+                            pureMixture, *validatedLaws, forward->volumeCubicMeters, perturbedEnergy, warmGuess);
+                        if (!warmBoundary || !thermodynamicStatesBitwiseEqual(*coldBoundary, *warmBoundary)) {
+                            ++boundaryMismatchCount;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    requireSimulationCondition(
+        failures, boundaryMismatchCount == 0U,
+        std::format("recoverFromVolumeAndEnergy single-component solidus/liquidus boundary cold == warm bitwise "
+                    "(mismatches={})",
+                    boundaryMismatchCount)
+            .c_str());
+
     // Also verify full planetary recoverMaterialStates cold == warm with perturbed warm-start pressures.
     planetInitialization::PlanetInitializationConfiguration planetConfiguration{};
     planetConfiguration.seed = 42U;

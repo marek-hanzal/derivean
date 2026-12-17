@@ -5,6 +5,7 @@
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-initialization/fn/InitializePlanet.hpp"
+#include "surface-flow/fn/EvaluateSurfaceFlowMixture.hpp"
 #include "surface-flow/fn/EvolvePlanetSurfaceFlow.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
@@ -140,9 +141,11 @@ void checkSubPercolationMushZeroFlow(int& failures) {
     initialConfiguration.seed = 42U;
     initialConfiguration.subdivisionLevel = 1U;
     initialConfiguration.radialLayerCount = 8U;
-    // Choose potential temperature placing the surface shell inside partial melt below percolation (0.05 < phi < 0.35).
-    initialConfiguration.potentialTemperatureKelvin = 1900.0;
-    initialConfiguration.mixingAmplitude = 0.02;
+    // Choose potential temperature and mixing amplitude placing every surface column inside partial melt strictly
+    // below the Costa et al. (2009) crystal-packing volume-fraction percolation threshold (~0.40) across the full
+    // 7-octave perturbation field while preserving lateral topographic/thermal gradients.
+    initialConfiguration.potentialTemperatureKelvin = 1870.0;
+    initialConfiguration.mixingAmplitude = 0.012;
 
     auto planet = planetInitialization::initializePlanet(initialConfiguration);
     requireSimulationCondition(failures, planet.has_value(), "Sub-percolation mush test planet initializes cleanly");
@@ -150,23 +153,32 @@ void checkSubPercolationMushZeroFlow(int& failures) {
         return;
     }
 
+    const auto laws = thermodynamics::defaultComponentLaws();
     const auto& fields = *planet->matter->fields;
-    double maximumSurfaceLiquidFraction = 0.0;
-    double minimumSurfaceLiquidFraction = 1.0;
+    double maximumSurfaceLiquidVolumeFraction = 0.0;
+    double minimumSurfaceLiquidVolumeFraction = 1.0;
+    double minimumPercolationMargin = 1.0;
+    bool allMixturesEvaluated = true;
     for (std::uint32_t column = 0U; column < fields.grid->totalCellCount; ++column) {
         const std::uint32_t topCell = world::surfaceCellIndex(column, fields.radialLayerCount);
-        double totalMass = 0.0;
-        double liquidMass = 0.0;
-        for (const auto& phase : planet->material[topCell].components) {
-            totalMass += phase.solidMassKilograms + phase.liquidMassKilograms;
-            liquidMass += phase.liquidMassKilograms;
+        const auto mixture = evaluateSurfaceFlowMixture(planet->material[topCell], laws);
+        if (!mixture || !(mixture->totalVolumeCubicMeters > 0.0)) {
+            allMixturesEvaluated = false;
+            continue;
         }
-        const double fraction = totalMass > 0.0 ? (liquidMass / totalMass) : 0.0;
-        maximumSurfaceLiquidFraction = std::max(maximumSurfaceLiquidFraction, fraction);
-        minimumSurfaceLiquidFraction = std::min(minimumSurfaceLiquidFraction, fraction);
+        const double liquidVolumeFraction = mixture->liquidVolumeCubicMeters / mixture->totalVolumeCubicMeters;
+        maximumSurfaceLiquidVolumeFraction = std::max(maximumSurfaceLiquidVolumeFraction, liquidVolumeFraction);
+        minimumSurfaceLiquidVolumeFraction = std::min(minimumSurfaceLiquidVolumeFraction, liquidVolumeFraction);
+        minimumPercolationMargin =
+            std::min(minimumPercolationMargin, mixture->meltPercolationThreshold - liquidVolumeFraction);
     }
-    requireSimulationCondition(failures, minimumSurfaceLiquidFraction > 0.01 && maximumSurfaceLiquidFraction < 0.40,
-                               "Sub-percolation mush fixture has nonzero melt strictly below 0.40 percolation lock");
+    if (currentTest.verbose) {
+        std::printf("  [sub-percolation-mush] liquidVolumeFraction=[%.4f, %.4f] minMarginBelowThreshold=%.4f\n",
+                    minimumSurfaceLiquidVolumeFraction, maximumSurfaceLiquidVolumeFraction, minimumPercolationMargin);
+    }
+    requireSimulationCondition(
+        failures, allMixturesEvaluated && minimumSurfaceLiquidVolumeFraction > 0.01 && minimumPercolationMargin > 0.0,
+        "Sub-percolation mush fixture has nonzero melt strictly below component volume-fraction percolation lock");
 
     const time::PhysicalInterval oneMegayear{
         time::ExactSeconds{0},

@@ -1,4 +1,4 @@
-// Cohesive mantle-to-surface thin-shell coupling kernel (463 lines): barycentrically interpolates L_mantle fields,
+// Cohesive mantle-to-surface thin-shell coupling kernel (466 lines): barycentrically interpolates L_mantle fields,
 // applies solid crustal lid and buoyant craton thermal shielding, sub-lithospheric Jordan/Sleep craton gating + Buck
 // (2004) / Brune et al. (2014) plume dike-weakening, conservative C1 smoothing across coarse-to-fine strides, Turcotte
 // & Schubert Eq. 6.382 thermal GPE, and Hager/Hoggard dynamic topography with exact zero mean.
@@ -28,7 +28,7 @@ constexpr double cratonicOnsetBuoyantThicknessMeters = 4000.0;
 constexpr double cratonicMatureBuoyantThicknessMeters = 14000.0;
 constexpr double maximumCratonicKeelExtensionMeters = 50000.0;
 constexpr double cratonicYieldStrengthBoostFactor = 2.2;
-constexpr double cratonicCreepViscosityLogBoost = 3.2188758248682006; // ln(25)
+constexpr double cratonicCreepViscosityLogarithmBoost = 3.2188758248682006; // ln(25)
 
 } // namespace
 
@@ -298,7 +298,7 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
             const double cratonicKeelMeters = cratonicKeelFactor * maximumCratonicKeelExtensionMeters;
             const double cratonYieldMultiplier = 1.0 + cratonicYieldStrengthBoostFactor * cratonicKeelFactor;
             const double cratonCreepMultiplier =
-                cratonicKeelFactor > 0.0 ? std::exp(cratonicCreepViscosityLogBoost * cratonicKeelFactor) : 1.0;
+                cratonicKeelFactor > 0.0 ? std::exp(cratonicCreepViscosityLogarithmBoost * cratonicKeelFactor) : 1.0;
             // Cold dehydrated continental lithosphere carries its own dry Byerlee integrated yield envelope (Brace &
             // Kohlstedt 1980; Kohlstedt et al. 1995; Jordan 1978; Pollack 1986; Lenardic et al. 2003; Rey et al. 2001)
             // without seawater-serpentinized oceanic fault weakening (~10-20e12 N/m >> ~2.5e12 N/m passive-margin GPE),
@@ -321,14 +321,15 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
             const double cratonicSelfYieldFloor = dryContinentalYieldCompensation * cratonicKeelFactor *
                                                   (cratonicCohesion + 0.35 * cratonicFriction * cratonicMeanDensity *
                                                                           safeGravity * cratonicEffectiveThickness);
-            constexpr double maximumCratonicSolidCreepLogContrast = 13.122363377404328; // ln(5e5)
+            constexpr double maximumCratonicSolidCreepLogarithmContrast = 13.122363377404328; // ln(5e5)
             const double solidCrustCreepWeight =
                 std::max(cratonicKeelFactor,
                          cratonCompositionFactor * crustalThermalSolidity * (1.0 - 0.30 * plumeRiftIntensity));
             const double cratonicSelfCreepFloor =
-                solidCrustCreepWeight > 0.0 ? (safeAsthenosphereViscosity *
-                                               std::exp(solidCrustCreepWeight * maximumCratonicSolidCreepLogContrast))
-                                            : safeAsthenosphereViscosity;
+                solidCrustCreepWeight > 0.0
+                    ? (safeAsthenosphereViscosity *
+                       std::exp(solidCrustCreepWeight * maximumCratonicSolidCreepLogarithmContrast))
+                    : safeAsthenosphereViscosity;
 
             thinShellInputsOut.crustalThicknessMeters[cellIndex] = crustalThickness;
             thinShellInputsOut.crustalDensityKilogramsPerCubicMeter[cellIndex] = cratonicMeanDensity;
@@ -340,9 +341,11 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
             // 32 km so over-thickened collisional orogenic roots still undergo Houseman & Molnar 1997 thermal root
             // erosion and elevation remains strictly bounded <= 9 km, while normal 15-32 km continents never hollow
             // into 360-degree collar rings over warm sub-continental mantle; Jordan 1978; Chapman 1986; Rudnick & Gao
-            // 2003).
+            // 2003). Gate the +4 km mature-craton margin strictly on cratonCompositionFactor so pure mafic oceanic
+            // crust (buoyantDifferentiatedThickness == 0) receives zero continental shield protection.
             const double buoyantContinentalShieldThickness =
-                crustalThermalSolidity * std::min(buoyantDifferentiatedThickness + 4000.0, 32000.0);
+                crustalThermalSolidity *
+                std::min(buoyantDifferentiatedThickness + 4000.0 * cratonCompositionFactor, 32000.0);
             thermalLithosphereThicknessesOut[cellIndex] =
                 std::max({conductiveThickness + 0.5 * cratonicKeelMeters, buoyantContinentalShieldThickness,
                           minimumThinShellThicknessMeters});

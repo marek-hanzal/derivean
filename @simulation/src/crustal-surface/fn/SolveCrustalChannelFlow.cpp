@@ -1,4 +1,4 @@
-// Cohesive implicit backward-Euler ductile crustal channel-flow solver (738 lines): EOS brittle-ductile quadrature,
+// Cohesive implicit backward-Euler ductile crustal channel-flow solver (747 lines): EOS brittle-ductile quadrature,
 // cached sorted Voronoi CSR topology, active-set SPD M-matrix solved via reusable spherical geometric multigrid PCG,
 // and conservative multi-species parallel gather with exact 1T == NT determinism (Bird 1991; Clark & Royden 2000; Rey
 // et al. 2001).
@@ -474,11 +474,20 @@ CrustalChannelFlowSummary solveImplicitCrustalChannelFlow(const world::voronoiSp
                 const double stressPerMeter = std::max(edgeDensity * edgeGravity, 1.0);
                 const double baseYieldHeight =
                     (0.5 * (columnYieldStresses[first] + columnYieldStresses[second])) / stressPerMeter;
-                // Rey, Vanderhaeghe & Teyssier (2001) / Molnar & Lyon-Caen (1988): normal 35-45 km continents
-                // (+1-4 km) and cold 4 km mountains (ratio ~0.60) remain 100% confined by their brittle upper-crustal
-                // lid (ratio < 1.22 -> zero pancaking); once collisional orogenic thickening drives a warm welt above
-                // ~55-65 km (+6-8.5 km, ratio > 1.22), GPE stress overcomes lid confinement and activates smooth
-                // Poiseuille lower-crustal plateau spreading strictly below 10 km without cliff chatter.
+                // Literature physics (Bird 1991; Molnar & Lyon-Caen 1988; Clark & Royden 2000; Beaumont et al. 2001;
+                // Rey, Vanderhaeghe & Teyssier 2001): lower-crustal Poiseuille conductance scales as
+                // rho * g * beta * H_c^3 / (12 * eta), while an intact brittle upper-crustal lid confines lower-crustal
+                // flow until column gravitational potential stress rho * g * h_Airy [Pa] exceeds integrated column
+                // strength sigma_y [Pa].
+                // DeRivean continuum confinement assumption: dimensionless stress-to-strength ratio
+                // R = (rho * g * h_Airy) / sigma_y ramps lidConfinementFactor linearly from 1.0 (R <= 1.22, full
+                // brittle-lid Bingham yield height retained) to 0.0 (R >= 1.72, unconfined Poiseuille plateau
+                // spreading) across width 0.50. Rationale & limiting behavior: normal 35-45 km cratons (+1-4 km) and
+                // cold 4 km mountain ridges (R ~ 0.60 << 1.22) retain 100% elevation without cliff chatter, whereas
+                // over-thickened warm collisional orogens (~55-65 km, +6-8.5 km, R > 1.22) smoothly relax below ~9-10
+                // km. Sensitivity: lowering the onset below 1.0 erodes 100 Myr cold 4 km ridge retention and craton
+                // margins; raising it above 1.5 allows Seed 42 L=5/L=7 collisional peaks to exceed 10 km before channel
+                // flow engages.
                 const double columnGravitationalPotentialStress =
                     stressPerMeter * std::max(0.0, currentOffsets[higherCell]);
                 const double higherYieldStress = std::max(columnYieldStresses[higherCell], 1.0e6);

@@ -110,27 +110,27 @@ PrecomputedAdvectionStencil buildPrecomputedAdvectionStencil(const world::vorono
     dispatchStratigraphyChunks(
         cellCount, workQueue, [&](std::size_t /*chunkIndex*/, std::size_t beginCell, std::size_t endCell) noexcept {
             for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
-                const auto cellId = static_cast<std::uint32_t>(cellIndex);
-                const double cellArea = radiusSquared * surfaceGrid.cellSolidAnglesSteradians[cellId];
+                const auto currentCellIndex = static_cast<std::uint32_t>(cellIndex);
+                const double cellArea = radiusSquared * surfaceGrid.cellSolidAnglesSteradians[currentCellIndex];
                 const double inverseCellArea = cellArea > 0.0 ? (1.0 / cellArea) : 0.0;
-                stencil.cellAreaSquareMeters[cellId] = cellArea;
-                stencil.inverseCellAreaPerSquareMeter[cellId] = inverseCellArea;
+                stencil.cellAreaSquareMeters[currentCellIndex] = cellArea;
+                stencil.inverseCellAreaPerSquareMeter[currentCellIndex] = inverseCellArea;
 
                 const std::uint8_t neighborCount =
-                    std::min<std::uint8_t>(surfaceGrid.cellPolygonVertexCounts[cellId],
+                    std::min<std::uint8_t>(surfaceGrid.cellPolygonVertexCounts[currentCellIndex],
                                            static_cast<std::uint8_t>(maximumAdvectionNeighborsPerCell));
                 const std::size_t baseSlot = cellIndex * maximumAdvectionNeighborsPerCell;
-                const auto& eastTangent = surfaceGrid.cellEastTangents[cellId];
-                const auto& northTangent = surfaceGrid.cellNorthTangents[cellId];
+                const auto& eastTangent = surfaceGrid.cellEastTangents[currentCellIndex];
+                const auto& northTangent = surfaceGrid.cellNorthTangents[currentCellIndex];
 
                 std::uint8_t outgoingCount = 0U;
                 std::uint8_t incomingCount = 0U;
                 for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-                    const std::uint32_t edgeIndex = surfaceGrid.cellIncidentEdgeIndices[cellId][slot];
-                    const std::int8_t edgeSign = surfaceGrid.cellIncidentEdgeSigns[cellId][slot];
+                    const std::uint32_t edgeIndex = surfaceGrid.cellIncidentEdgeIndices[currentCellIndex][slot];
+                    const std::int8_t edgeSign = surfaceGrid.cellIncidentEdgeSigns[currentCellIndex][slot];
                     const auto& edge = surfaceGrid.edges[edgeIndex];
                     const std::uint32_t neighborCell =
-                        (edge.firstCellIndex == cellId) ? edge.secondCellIndex : edge.firstCellIndex;
+                        (edge.firstCellIndex == currentCellIndex) ? edge.secondCellIndex : edge.firstCellIndex;
                     const core::Vector3Double& outwardTangent =
                         (edgeSign > 0) ? edge.outwardTangentFromFirst : edge.outwardTangentFromSecond;
                     const double edgeLengthMeters = planetRadiusMeters * edge.edgeArcRadians;
@@ -150,9 +150,9 @@ PrecomputedAdvectionStencil buildPrecomputedAdvectionStencil(const world::vorono
                         stencil.incomingEdges[baseSlot + incomingCount++] = edgeIndex;
                     }
                 }
-                stencil.gradientNeighborCounts[cellId] = neighborCount;
-                stencil.outgoingCounts[cellId] = outgoingCount;
-                stencil.incomingCounts[cellId] = incomingCount;
+                stencil.gradientNeighborCounts[currentCellIndex] = neighborCount;
+                stencil.outgoingCounts[currentCellIndex] = outgoingCount;
+                stencil.incomingCounts[currentCellIndex] = incomingCount;
             }
         });
 

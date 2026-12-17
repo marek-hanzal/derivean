@@ -243,7 +243,7 @@ DifferentiatedCrustDepositSummary depositNewlyDifferentiatedColumnCrust(
         std::vector<double> chunkPreFloatVolumes(chunkCount, 0.0);
         std::vector<double> chunkPostFloatVolumes(chunkCount, 0.0);
 
-        // Gather C0-smooth barycentric contributions per active species, apply 2 conservative area-weighted smoothing
+        // Gather C0-smooth barycentric contributions per active species, apply 8 conservative area-weighted smoothing
         // passes to remove L_mantle triangle-edge gradient creases while conserving exact species volume (< 1e-15),
         // then commit into the target stratigraphic layer in parallel fixed chunks (1T == NT bitwise).
         std::vector<std::uint8_t> activeSpeciesKeys;
