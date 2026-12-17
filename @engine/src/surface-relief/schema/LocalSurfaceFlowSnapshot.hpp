@@ -1,7 +1,6 @@
 #pragma once
 
 #include <algorithm>
-#include <array>
 #include <cstdint>
 #include <glm/vec3.hpp>
 #include <vector>
@@ -75,9 +74,7 @@ inline void computeAmbientMoltenSkinGateKelvin(const LocalSurfaceFlowSnapshot& s
     const double solidusKelvin = snapshot.ambientSkinSolidusKelvin;
     const double meltBandWidthKelvin = snapshot.ambientSkinLiquidusKelvin - solidusKelvin;
     double gateStartKelvin = solidusKelvin;
-    // Sharp solidus phase gate (~2% of melt band) prevents blurry orange "stovetop" rings across shorelines while
-    // keeping all solid rock (<= solidusKelvin) bit-exact untouched.
-    double gateEndKelvin = solidusKelvin + std::max(1.0, 0.02 * meltBandWidthKelvin);
+    double gateEndKelvin = solidusKelvin + std::max(1.0, 0.05 * meltBandWidthKelvin);
     const double referenceInitialSkinKelvin = snapshot.ambientSkinReferenceInitialKelvin;
     if (referenceInitialSkinKelvin > 0.0 && referenceInitialSkinKelvin < gateEndKelvin) {
         // Marginal ~40-42%-melt mobile ocean whose deep-time lid skin started right near or slightly below solidus:
@@ -91,8 +88,8 @@ inline void computeAmbientMoltenSkinGateKelvin(const LocalSurfaceFlowSnapshot& s
 }
 
 // Evaluates the CPU-authoritative quiescent radiative skin temperature for distant molten surfaces outside
-// the active local patch while leaving cold solid rock, superheated fresh bolide crater floors, and t = 0 states
-// strictly untouched. Mirrors resolveSurfaceEmissionRadiance in PlanetSurface.vert.slang verbatim.
+// the active local patch while leaving cold solid rock and t = 0 states strictly untouched.
+// Mirrors resolveSurfaceEmissionRadiance in PlanetSurface.vert.slang verbatim.
 [[nodiscard]] inline float evaluateAmbientQuiescentSkinTemperatureKelvin(
     const LocalSurfaceFlowSnapshot& snapshot, float staticSurfaceTemperatureKelvin) noexcept {
     if (!hasValidAmbientMoltenSkinParameters(snapshot)) {
@@ -109,122 +106,11 @@ inline void computeAmbientMoltenSkinGateKelvin(const LocalSurfaceFlowSnapshot& s
         (surfaceTemperature - meltGateStartKelvin) / std::max(1.0, meltGateEndKelvin - meltGateStartKelvin), 0.0, 1.0);
     const double meltWeight = normalized * normalized * (3.0 - 2.0 * normalized);
     const double referenceTemperatureKelvin = resolveAmbientMoltenSkinReferenceTemperatureKelvin(snapshot);
-    // Localized shock-heated impact crater floors significantly hotter than the ambient ocean reference release
-    // cleanly from ocean skin cooling so fresh ~2,200 K bolide craters retain their full incandescent radiance.
-    const double superheatReleaseStartKelvin = referenceTemperatureKelvin + 120.0;
-    const double superheatReleaseEndKelvin = referenceTemperatureKelvin + 280.0;
-    const double superheatFraction =
-        std::clamp((surfaceTemperature - superheatReleaseStartKelvin) /
-                       std::max(1.0, superheatReleaseEndKelvin - superheatReleaseStartKelvin),
-                   0.0, 1.0);
-    const double superheatReleaseWeight = superheatFraction * superheatFraction * (3.0 - 2.0 * superheatFraction);
-    const double oceanBandWeight = meltWeight * (1.0 - superheatReleaseWeight);
     const double skinScale = std::min(1.0, snapshot.ambientSkinTemperatureKelvin / referenceTemperatureKelvin);
     const double cooledTargetKelvin = (surfaceTemperature > referenceTemperatureKelvin)
                                           ? (surfaceTemperature * skinScale)
                                           : std::min(surfaceTemperature, snapshot.ambientSkinTemperatureKelvin);
-    return static_cast<float>(surfaceTemperature + oceanBandWeight * (cooledTargetKelvin - surfaceTemperature));
-}
-
-struct ShorelineBlendCornerSample {
-    float temperatureKelvin = 0.0f;
-    float liquidMassFraction = 0.0f;
-    float mobileDepthMeters = 0.0f;
-    glm::vec3 matteAlbedoRgb{0.0f, 0.0f, 0.0f};
-    double bilinearWeight = 0.0;
-};
-
-struct BlendedShorelineOverlayAttributes {
-    float temperatureKelvin = 0.0f;
-    float liquidMassFraction = 0.0f;
-    float mobileDepthMeters = 0.0f;
-    glm::vec3 matteAlbedoRgb{0.0f, 0.0f, 0.0f};
-};
-
-// Blends 4 bilinear neighborhood corners with strict wet/dry phase separation across shorelines (matching
-// SampleDynamicFlowCell.cpp) so hot molten temperatures never smear onto dry rock 0.5 m outside a shore.
-[[nodiscard]] inline BlendedShorelineOverlayAttributes blendFourCornerShorelineOverlayAttributes(
-    const std::array<ShorelineBlendCornerSample, 4U>& corners) noexcept {
-    constexpr float wettingThresholdMeters = 1.0e-3f;
-    double interpolatedDepthMeters = 0.0;
-    bool allWet = true;
-    bool allDry = true;
-    for (const auto& corner : corners) {
-        interpolatedDepthMeters += corner.bilinearWeight * static_cast<double>(corner.mobileDepthMeters);
-        const bool isWet = corner.mobileDepthMeters > wettingThresholdMeters;
-        allWet = allWet && isWet;
-        allDry = allDry && !isWet;
-    }
-
-    if (allWet || allDry) {
-        double temperatureSum = 0.0;
-        double liquidFractionSum = 0.0;
-        glm::vec3 albedoSum{0.0f, 0.0f, 0.0f};
-        for (const auto& corner : corners) {
-            temperatureSum += corner.bilinearWeight * static_cast<double>(corner.temperatureKelvin);
-            liquidFractionSum += corner.bilinearWeight * static_cast<double>(corner.liquidMassFraction);
-            albedoSum += static_cast<float>(corner.bilinearWeight) * corner.matteAlbedoRgb;
-        }
-        return BlendedShorelineOverlayAttributes{
-            .temperatureKelvin = static_cast<float>(temperatureSum),
-            .liquidMassFraction = static_cast<float>(liquidFractionSum),
-            .mobileDepthMeters = static_cast<float>(interpolatedDepthMeters),
-            .matteAlbedoRgb = albedoSum,
-        };
-    }
-
-    double wetWeightSum = 0.0;
-    double wetTemperatureSum = 0.0;
-    double wetLiquidFractionSum = 0.0;
-    glm::vec3 wetAlbedoSum{0.0f, 0.0f, 0.0f};
-    double dryWeightSum = 0.0;
-    double dryTemperatureSum = 0.0;
-    double dryLiquidFractionSum = 0.0;
-    glm::vec3 dryAlbedoSum{0.0f, 0.0f, 0.0f};
-    for (const auto& corner : corners) {
-        if (corner.mobileDepthMeters > wettingThresholdMeters) {
-            wetWeightSum += corner.bilinearWeight;
-            wetTemperatureSum += corner.bilinearWeight * static_cast<double>(corner.temperatureKelvin);
-            wetLiquidFractionSum += corner.bilinearWeight * static_cast<double>(corner.liquidMassFraction);
-            wetAlbedoSum += static_cast<float>(corner.bilinearWeight) * corner.matteAlbedoRgb;
-        } else {
-            dryWeightSum += corner.bilinearWeight;
-            dryTemperatureSum += corner.bilinearWeight * static_cast<double>(corner.temperatureKelvin);
-            dryLiquidFractionSum += corner.bilinearWeight * static_cast<double>(corner.liquidMassFraction);
-            dryAlbedoSum += static_cast<float>(corner.bilinearWeight) * corner.matteAlbedoRgb;
-        }
-    }
-
-    const auto smoothstepUnit = [](float value, float edgeStart, float edgeEnd) noexcept -> float {
-        const float fraction = std::clamp((value - edgeStart) / (edgeEnd - edgeStart), 0.0f, 1.0f);
-        return fraction * fraction * (3.0f - 2.0f * fraction);
-    };
-    const float wetFractionFloat = static_cast<float>(wetWeightSum);
-    const float occupancyBlend = smoothstepUnit(wetFractionFloat, 0.42f, 0.62f);
-    const float depthGate = smoothstepUnit(static_cast<float>(interpolatedDepthMeters), 0.005f, 0.06f);
-    const float wetEdgeContinuity = smoothstepUnit(wetFractionFloat, 0.85f, 1.0f);
-    const float shorelineBlend = occupancyBlend * std::max(depthGate, wetEdgeContinuity);
-
-    const float dryTemperature = dryWeightSum > 1.0e-9
-                                     ? static_cast<float>(dryTemperatureSum / dryWeightSum)
-                                     : static_cast<float>(wetTemperatureSum / std::max(wetWeightSum, 1.0e-9));
-    const float wetTemperature =
-        wetWeightSum > 1.0e-9 ? static_cast<float>(wetTemperatureSum / wetWeightSum) : dryTemperature;
-    const float dryLiquidFraction = dryWeightSum > 1.0e-9
-                                        ? static_cast<float>(dryLiquidFractionSum / dryWeightSum)
-                                        : static_cast<float>(wetLiquidFractionSum / std::max(wetWeightSum, 1.0e-9));
-    const float wetLiquidFraction =
-        wetWeightSum > 1.0e-9 ? static_cast<float>(wetLiquidFractionSum / wetWeightSum) : dryLiquidFraction;
-    const glm::vec3 dryAlbedo = dryWeightSum > 1.0e-9
-                                    ? (dryAlbedoSum / static_cast<float>(dryWeightSum))
-                                    : (wetAlbedoSum / static_cast<float>(std::max(wetWeightSum, 1.0e-9)));
-    const glm::vec3 wetAlbedo = wetWeightSum > 1.0e-9 ? (wetAlbedoSum / static_cast<float>(wetWeightSum)) : dryAlbedo;
-    return BlendedShorelineOverlayAttributes{
-        .temperatureKelvin = dryTemperature + shorelineBlend * (wetTemperature - dryTemperature),
-        .liquidMassFraction = dryLiquidFraction + shorelineBlend * (wetLiquidFraction - dryLiquidFraction),
-        .mobileDepthMeters = shorelineBlend * static_cast<float>(interpolatedDepthMeters),
-        .matteAlbedoRgb = dryAlbedo + shorelineBlend * (wetAlbedo - dryAlbedo),
-    };
+    return static_cast<float>(surfaceTemperature + meltWeight * (cooledTargetKelvin - surfaceTemperature));
 }
 
 } // namespace derivean::engine::surfaceExplorer

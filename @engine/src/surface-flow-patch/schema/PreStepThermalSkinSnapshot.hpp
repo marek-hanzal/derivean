@@ -10,7 +10,6 @@ struct PreStepThermalSkinSnapshot {
     std::vector<double> mobileVolumesCubicMeters;
     std::vector<double> densitiesKilogramsPerCubicMeter;
     std::vector<double> skinEnergyAnomaliesJoules;
-    double domainSkinAdvectionMobility = 1.0;
     std::vector<double> cellOutflowVolumesCubicMeters;
     std::vector<double> advectedSkinAnomaliesJoules;
     std::vector<double> edgeTransferredSkinEnergiesJoules;

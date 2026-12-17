@@ -40,7 +40,7 @@ struct ProactiveSurfaceFlowPrefetchDecision {
         return false;
     }
     const auto& patch = hotIterator->second.patch;
-    return (!patch.hasActiveMobileFlow && !patch.hasActiveNeighborhoodFlow) ||
+    return !patch.hasActiveMobileFlow ||
            std::abs(sessionElapsedSeconds - patch.localElapsedSeconds) <= synchronousCatchUpThresholdSeconds;
 }
 

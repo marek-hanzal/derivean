@@ -102,39 +102,15 @@ namespace derivean::engine::surfaceExplorer {
                                   weightSouthEast * patch.surfaceElevationMeters[southEastIndex] +
                                   weightNorthWest * patch.surfaceElevationMeters[northWestIndex] +
                                   weightNorthEast * patch.surfaceElevationMeters[northEastIndex];
-
-    const bool hasMobileDepth = patch.mobileDepthMeters.size() >= stride * stride;
-    float patchTemperature = 0.0f;
-    glm::vec3 patchAlbedo{0.0f, 0.0f, 0.0f};
-    if (!hasMobileDepth) {
-        patchTemperature =
-            static_cast<float>(weightSouthWest * static_cast<double>(patch.temperatureKelvin[southWestIndex]) +
-                               weightSouthEast * static_cast<double>(patch.temperatureKelvin[southEastIndex]) +
-                               weightNorthWest * static_cast<double>(patch.temperatureKelvin[northWestIndex]) +
-                               weightNorthEast * static_cast<double>(patch.temperatureKelvin[northEastIndex]));
-        patchAlbedo = static_cast<float>(weightSouthWest) * patch.matteAlbedoRgb[southWestIndex] +
-                      static_cast<float>(weightSouthEast) * patch.matteAlbedoRgb[southEastIndex] +
-                      static_cast<float>(weightNorthWest) * patch.matteAlbedoRgb[northWestIndex] +
-                      static_cast<float>(weightNorthEast) * patch.matteAlbedoRgb[northEastIndex];
-    } else {
-        const auto makeCornerSample = [&](std::size_t cornerIndex, double cornerWeight) noexcept {
-            return ShorelineBlendCornerSample{
-                .temperatureKelvin = patch.temperatureKelvin[cornerIndex],
-                .liquidMassFraction = 0.0f,
-                .mobileDepthMeters = patch.mobileDepthMeters[cornerIndex],
-                .matteAlbedoRgb = patch.matteAlbedoRgb[cornerIndex],
-                .bilinearWeight = cornerWeight,
-            };
-        };
-        const BlendedShorelineOverlayAttributes blended = blendFourCornerShorelineOverlayAttributes({{
-            makeCornerSample(southWestIndex, weightSouthWest),
-            makeCornerSample(southEastIndex, weightSouthEast),
-            makeCornerSample(northWestIndex, weightNorthWest),
-            makeCornerSample(northEastIndex, weightNorthEast),
-        }});
-        patchTemperature = blended.temperatureKelvin;
-        patchAlbedo = blended.matteAlbedoRgb;
-    }
+    const float patchTemperature =
+        static_cast<float>(weightSouthWest * static_cast<double>(patch.temperatureKelvin[southWestIndex]) +
+                           weightSouthEast * static_cast<double>(patch.temperatureKelvin[southEastIndex]) +
+                           weightNorthWest * static_cast<double>(patch.temperatureKelvin[northWestIndex]) +
+                           weightNorthEast * static_cast<double>(patch.temperatureKelvin[northEastIndex]));
+    const glm::vec3 patchAlbedo = static_cast<float>(weightSouthWest) * patch.matteAlbedoRgb[southWestIndex] +
+                                  static_cast<float>(weightSouthEast) * patch.matteAlbedoRgb[southEastIndex] +
+                                  static_cast<float>(weightNorthWest) * patch.matteAlbedoRgb[northWestIndex] +
+                                  static_cast<float>(weightNorthEast) * patch.matteAlbedoRgb[northEastIndex];
 
     const double radialClearance = patch.halfExtentMeters - radialDistance;
     double blendWeight = 1.0;

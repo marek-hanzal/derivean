@@ -1,5 +1,5 @@
-// Cohesive DRVSFLOW v4 binary encoder (~338 lines): serializes hot/cold tiles (including authoritative EOS
-// albedos and dynamic crust thickness), seam discharges/histories, planet-state SHA-256 binding, and SHA-256 digest.
+// Cohesive DRVSFLOW v3 binary encoder (~335 lines): serializes hot/cold tiles (including authoritative EOS
+// albedos), seam discharges/histories, planet-state SHA-256 binding, byte-budget pruning, and SHA-256 digest.
 #include "surface-flow-patch/fn/ArchivePersistentSurfaceFlowStore.hpp"
 
 #include "planet-archive/fn/ComputePlanetStateDigest.hpp"
@@ -23,13 +23,12 @@ constexpr std::size_t trailingSha256DigestBytes = 32U;
 
 [[nodiscard]] std::size_t computeArchivedTileEncodedBytes(const ArchivedSurfaceFlowTileState& tile) noexcept {
     constexpr std::size_t fixedFieldsBytes =
-        1U + tileKeyEncodedBytes + 4U + 8U + 8U + 16U + 1U + 1U + 8U + ledgerEncodedBytes + 12U * sizeof(std::uint32_t);
+        1U + tileKeyEncodedBytes + 4U + 8U + 8U + 16U + 1U + 1U + 8U + ledgerEncodedBytes + 11U * sizeof(std::uint32_t);
     const std::size_t doubleVectorElements =
         tile.cellBedElevationsMeters.size() + tile.cellMobileDepthsMeters.size() +
         tile.cellAccretedBedThicknessesMeters.size() + tile.cellTemperaturesKelvin.size() +
-        tile.cellSkinTemperaturesKelvin.size() + tile.cellCrustThicknessMeters.size() +
-        tile.cellDensitiesKilogramsPerCubicMeter.size() + tile.cellLiquidMassFractions.size() +
-        tile.edgeUnitDischargesSquareMetersPerSecond.size();
+        tile.cellSkinTemperaturesKelvin.size() + tile.cellDensitiesKilogramsPerCubicMeter.size() +
+        tile.cellLiquidMassFractions.size() + tile.edgeUnitDischargesSquareMetersPerSecond.size();
     const std::size_t floatVectorElements = tile.cellIronFractions.size() + tile.cellBaseMatteAlbedosRgb.size() * 3U +
                                             tile.cellInitialSkinTemperaturesKelvin.size();
     return fixedFieldsBytes + doubleVectorElements * sizeof(double) + floatVectorElements * sizeof(float);
@@ -161,7 +160,6 @@ struct BinaryByteWriter {
         writeDoubleVector(tile.cellAccretedBedThicknessesMeters);
         writeDoubleVector(tile.cellTemperaturesKelvin);
         writeDoubleVector(tile.cellSkinTemperaturesKelvin);
-        writeDoubleVector(tile.cellCrustThicknessMeters);
         writeDoubleVector(tile.cellDensitiesKilogramsPerCubicMeter);
         writeDoubleVector(tile.cellLiquidMassFractions);
         writeFloatVector(tile.cellIronFractions);

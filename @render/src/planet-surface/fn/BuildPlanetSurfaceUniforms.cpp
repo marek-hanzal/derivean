@@ -109,25 +109,6 @@ PlanetSurfaceUniforms withAmbientMoltenSkinUniforms(PlanetSurfaceUniforms unifor
         double meltGateStartKelvin = 0.0;
         double meltGateEndKelvin = 0.0;
         engine::surfaceExplorer::computeAmbientMoltenSkinGateKelvin(localFlow, meltGateStartKelvin, meltGateEndKelvin);
-        // Never bind ambient-only magma-ocean cooling uniforms onto a globally cold solid planetary surface
-        // (for example, after teleporting via Watch Impact from a molten ocean onto a cold 259 K continent).
-        if (localFlow.ambientOnly && relief->planetaryCells &&
-            !relief->planetaryCells->cellSurfaceTemperaturesKelvin.empty()) {
-            const auto& temperatures = relief->planetaryCells->cellSurfaceTemperaturesKelvin;
-            if (relief->planetaryCells->isUniformTemperature) {
-                if (!(static_cast<double>(temperatures.front()) > meltGateStartKelvin)) {
-                    return uniforms;
-                }
-            } else {
-                const bool anyPlanetaryCellMolten =
-                    std::ranges::any_of(temperatures, [meltGateStartKelvin](float cellTemperatureKelvin) noexcept {
-                        return static_cast<double>(cellTemperatureKelvin) > meltGateStartKelvin;
-                    });
-                if (!anyPlanetaryCellMolten) {
-                    return uniforms;
-                }
-            }
-        }
         const double referenceTemperatureKelvin =
             engine::surfaceExplorer::resolveAmbientMoltenSkinReferenceTemperatureKelvin(localFlow);
         uniforms.ambientMoltenSkinParameters = {

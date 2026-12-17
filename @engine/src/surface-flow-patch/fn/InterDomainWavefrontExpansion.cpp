@@ -55,17 +55,6 @@ std::uint64_t computeTileHydrodynamicStateDigest(const LocalSurfaceFlowPatch& pa
     for (; skinIndex < skinTemperatures.size(); ++skinIndex) {
         mixDigestDouble(laneTemperature, skinTemperatures[skinIndex]);
     }
-    const auto& crustThicknesses = patch.cellCrustThicknessMeters;
-    std::size_t crustIndex = 0U;
-    for (; crustIndex + 4U <= crustThicknesses.size(); crustIndex += 4U) {
-        mixDigestDouble(laneBed, crustThicknesses[crustIndex]);
-        mixDigestDouble(laneDepth, crustThicknesses[crustIndex + 1U]);
-        mixDigestDouble(laneAccreted, crustThicknesses[crustIndex + 2U]);
-        mixDigestDouble(laneTemperature, crustThicknesses[crustIndex + 3U]);
-    }
-    for (; crustIndex < crustThicknesses.size(); ++crustIndex) {
-        mixDigestDouble(laneAccreted, crustThicknesses[crustIndex]);
-    }
     const auto& discharges = patch.state.edgeUnitDischargesSquareMetersPerSecond;
     std::size_t edgeIndex = 0U;
     for (; edgeIndex + 4U <= discharges.size(); edgeIndex += 4U) {

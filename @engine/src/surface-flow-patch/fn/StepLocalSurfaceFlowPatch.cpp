@@ -57,7 +57,6 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepLocal
         rollbackStateBuffer != nullptr ? *rollbackStateBuffer : localRollbackState;
     previousState = patch.state;
     std::vector<double> previousSkinTemperatures = patch.cellSkinTemperaturesKelvin;
-    std::vector<double> previousCrustThicknesses = patch.cellCrustThicknessMeters;
     const double previousElapsedSeconds = patch.localElapsedSeconds;
     const std::uint64_t previousCompletedCanonicalSubsteps = patch.completedCanonicalSubsteps;
     const simulation::time::SimulationClock previousClock = patch.lastSimulationClock;
@@ -82,7 +81,6 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepLocal
     const auto restoreRollbackState = [&]() {
         patch.state = std::move(previousState);
         patch.cellSkinTemperaturesKelvin = std::move(previousSkinTemperatures);
-        patch.cellCrustThicknessMeters = std::move(previousCrustThicknesses);
         patch.localElapsedSeconds = previousElapsedSeconds;
         patch.completedCanonicalSubsteps = previousCompletedCanonicalSubsteps;
         patch.lastSimulationClock = previousClock;

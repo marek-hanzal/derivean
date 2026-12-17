@@ -1,4 +1,4 @@
-// Cohesive neighborhood surface-flow snapshot publisher (~344 lines): builds and caches static bilinear gather
+// Cohesive neighborhood surface-flow snapshot publisher (~320 lines): builds and caches static bilinear gather
 // tables across active tile + neighbors, precomputes owner cell overlays/albedos once, and publishes in parallel.
 #include "surface-flow-patch/fn/PublishLocalSurfaceFlowSnapshot.hpp"
 
@@ -24,7 +24,7 @@ constexpr std::uint32_t snapshotParallelRowsPerStrip = 8U;
                                                              const LocalSurfaceFlowPatch& activePatch,
                                                              const WorldSurfaceFlowTileKey& ownerKey) noexcept {
     if (ownerKey == activePatch.tileKey) {
-        return activePatch.hasActiveMobileFlow ? OwnerTileReadView{.hotPatch = &activePatch} : OwnerTileReadView{};
+        return OwnerTileReadView{.hotPatch = &activePatch};
     }
     const double targetElapsed = activePatch.localElapsedSeconds;
     const std::uint64_t targetSubsteps = activePatch.completedCanonicalSubsteps;
@@ -143,33 +143,27 @@ void ensureNeighborhoodSnapshotGatherTable(LocalSurfaceFlowPatch& activePatch, s
     const auto& southEast = ownerCells[gatherCell.southEastCellIndex];
     const double weightEast = gatherCell.weightEast;
     const double weightSouth = gatherCell.weightSouth;
-    const auto makeCornerSample = [](const PrecomputedOwnerOverlayCell& corner, double cornerWeight) noexcept {
-        return surfaceExplorer::ShorelineBlendCornerSample{
-            .temperatureKelvin = corner.temperatureKelvin,
-            .liquidMassFraction = corner.liquidMassFraction,
-            .mobileDepthMeters = corner.mobileDepthMeters,
-            .matteAlbedoRgb = corner.matteAlbedoRgb,
-            .bilinearWeight = cornerWeight,
-        };
+    const double weightNorthWest = (1.0 - weightEast) * (1.0 - weightSouth);
+    const double weightNorthEast = weightEast * (1.0 - weightSouth);
+    const double weightSouthWest = (1.0 - weightEast) * weightSouth;
+    const double weightSouthEast = weightEast * weightSouth;
+    const auto blend = [&](auto member) noexcept {
+        return weightNorthWest * static_cast<double>(northWest.*member) +
+               weightNorthEast * static_cast<double>(northEast.*member) +
+               weightSouthWest * static_cast<double>(southWest.*member) +
+               weightSouthEast * static_cast<double>(southEast.*member);
     };
-    const surfaceExplorer::BlendedShorelineOverlayAttributes blended =
-        surfaceExplorer::blendFourCornerShorelineOverlayAttributes({{
-            makeCornerSample(northWest, (1.0 - weightEast) * (1.0 - weightSouth)),
-            makeCornerSample(northEast, weightEast * (1.0 - weightSouth)),
-            makeCornerSample(southWest, (1.0 - weightEast) * weightSouth),
-            makeCornerSample(southEast, weightEast * weightSouth),
-        }});
     return SampledCellOverlay{
-        .surfaceElevationMeters =
-            blendFourCornerOverlayMember(northWest, northEast, southWest, southEast, weightEast, weightSouth,
-                                         &PrecomputedOwnerOverlayCell::surfaceElevationMeters),
-        .temperatureKelvin = blended.temperatureKelvin,
-        .liquidMassFraction = blended.liquidMassFraction,
-        .mobileDepthMeters = blended.mobileDepthMeters,
-        .accretedBedThicknessMeters = static_cast<float>(
-            blendFourCornerOverlayMember(northWest, northEast, southWest, southEast, weightEast, weightSouth,
-                                         &PrecomputedOwnerOverlayCell::accretedBedThicknessMeters)),
-        .matteAlbedoRgb = blended.matteAlbedoRgb,
+        .surfaceElevationMeters = blend(&PrecomputedOwnerOverlayCell::surfaceElevationMeters),
+        .temperatureKelvin = static_cast<float>(blend(&PrecomputedOwnerOverlayCell::temperatureKelvin)),
+        .liquidMassFraction = static_cast<float>(blend(&PrecomputedOwnerOverlayCell::liquidMassFraction)),
+        .mobileDepthMeters = static_cast<float>(blend(&PrecomputedOwnerOverlayCell::mobileDepthMeters)),
+        .accretedBedThicknessMeters =
+            static_cast<float>(blend(&PrecomputedOwnerOverlayCell::accretedBedThicknessMeters)),
+        .matteAlbedoRgb = static_cast<float>(weightNorthWest) * northWest.matteAlbedoRgb +
+                          static_cast<float>(weightNorthEast) * northEast.matteAlbedoRgb +
+                          static_cast<float>(weightSouthWest) * southWest.matteAlbedoRgb +
+                          static_cast<float>(weightSouthEast) * southEast.matteAlbedoRgb,
     };
 }
 
@@ -178,7 +172,7 @@ void ensureNeighborhoodSnapshotGatherTable(LocalSurfaceFlowPatch& activePatch, s
 std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishPersistentSurfaceFlowNeighborhoodSnapshot(
     const PersistentSurfaceFlowStore& store, LocalSurfaceFlowPatch& activePatch, std::uint64_t explicitPatchRevision,
     core::WorkQueue* workQueue) {
-    if (!activePatch.hasActiveMobileFlow && !activePatch.hasActiveNeighborhoodFlow) {
+    if (!activePatch.hasActiveMobileFlow) {
         activePatch.snapshot.reset();
         return nullptr;
     }
@@ -243,21 +237,7 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishPersiste
     }
 
     const bool hasBaseOverlay = activePatch.neighborhoodBaseOverlay.surfaceElevationMeters.size() == cellCount;
-    const LocalSurfaceFlowPatch* telemetrySourcePatch = activePatch.hasActiveMobileFlow ? &activePatch : nullptr;
-    if (telemetrySourcePatch == nullptr) {
-        for (const std::size_t presentSlot : presentOwnerSlots) {
-            if (ownerViews[presentSlot].hotPatch != nullptr) {
-                telemetrySourcePatch = ownerViews[presentSlot].hotPatch;
-                break;
-            }
-        }
-    }
-    if (telemetrySourcePatch != nullptr) {
-        populateActiveSurfaceFlowSnapshotTelemetry(*telemetrySourcePatch, *snapshot);
-    }
-    const ActiveTileConvectiveThermalSummary convectiveSummary =
-        telemetrySourcePatch != nullptr ? summarizeActiveTileConvectiveTemperatures(*telemetrySourcePatch)
-                                        : ActiveTileConvectiveThermalSummary{};
+    populateActiveSurfaceFlowSnapshotTelemetry(activePatch, *snapshot);
 
     const std::size_t stripCount = (snapshotSide + snapshotParallelRowsPerStrip - 1U) / snapshotParallelRowsPerStrip;
     std::vector<double> stripMinimumElevations(stripCount, std::numeric_limits<double>::max());
@@ -292,9 +272,8 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishPersiste
                     };
                     blendUnvisitedNeighborhoodApronCell(activePatch, *snapshot, localEast, localSouth,
                                                         sampled.surfaceElevationMeters, sampled.temperatureKelvin,
-                                                        sampled.mobileDepthMeters, convectiveSummary,
                                                         sampled.surfaceElevationMeters, sampled.temperatureKelvin);
-                } else if (activePatch.hasActiveMobileFlow) {
+                } else {
                     const double localEast = (static_cast<double>(column) + 0.5) * spacing - halfExtent;
                     const glm::dvec3 direction = glm::normalize(
                         activePatch.centerDirectionUnit + activePatch.eastAxisUnit * (localEast / radiusMeters) +

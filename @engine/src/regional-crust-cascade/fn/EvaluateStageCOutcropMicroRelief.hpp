@@ -7,7 +7,6 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
-#include <numbers>
 
 namespace derivean::engine::regionalCrustCascade {
 
@@ -23,146 +22,98 @@ namespace derivean::engine::regionalCrustCascade {
 }
 
 [[nodiscard]] inline float smoothRampZeroOne(float value, float edgeStart, float edgeEnd) noexcept {
-    const float span = edgeEnd - edgeStart;
-    if (!(span > 0.0f)) {
+    if (!(edgeEnd > edgeStart)) {
         return value >= edgeEnd ? 1.0f : 0.0f;
     }
-    const float fraction = std::clamp((value - edgeStart) / span, 0.0f, 1.0f);
+    const float fraction = std::clamp((value - edgeStart) / (edgeEnd - edgeStart), 0.0f, 1.0f);
     return fraction * fraction * (3.0f - 2.0f * fraction);
 }
 
-// Sparse Poisson sub-resolution simple impact-pit band: steep D^-3 size spectrum (Neukum, Ivanov & Hartmann 2001),
-// diffusive degradation variance (Pike 1977; Fassett & Thomson 2014), Shoemaker (1962) / Gault & Wedekind (1978)
-// oblique grazing ellipticity (< 15 deg), and broken asymmetric rims. Requires 0.58 * blockStrideMeters > maxReach.
-template <float minimumDiameterMeters, float maximumDiameterMeters>
-inline void accumulateSimpleImpactPitScale(double eastMeters, double southMeters, double blockStrideMeters,
-                                           double phaseEast, double phaseSouth, std::uint64_t scaleSeed,
-                                           float pitThreshold, float amplitudeScale, double& totalDeltaMetersInOut,
+// Evaluates one sparse Poisson sub-resolution simple impact-pit band (Neukum, Ivanov & Hartmann 2001; Pike 1977).
+// Wide [0.08, 0.92] center jitter and low occupancy (pitThreshold <= 0.18) prevent any regular grid periodicity while
+// guaranteeing that (0.5 + 0.08) * blockStrideMeters exceeds 1.45 * 0.5 * maximumDiameterMeters so a 2x2 neighborhood
+// lookup is strictly exact across every block and Stage C tile boundary.
+inline void accumulateSimpleImpactPitScale(double globalMetersX, double globalMetersY, double blockStrideMeters,
+                                           double phaseOffsetX, double phaseOffsetY, std::uint64_t scaleSeed,
+                                           float minimumDiameterMeters, float maximumDiameterMeters, float pitThreshold,
+                                           float amplitudeScale, double& totalElevationDeltaMetersInOut,
                                            float& extraExhumationMetersInOut,
                                            float& extraGranularMetersInOut) noexcept {
     if (!(pitThreshold > 0.0f) || !(amplitudeScale > 0.0f)) {
         return;
     }
-    constexpr float maximumReachFactor = 1.29f * 1.12f * 1.48f;
-    constexpr float maximumScaleReachMeters = 0.5f * maximumDiameterMeters * maximumReachFactor;
-    constexpr float maximumScaleReachSquared = maximumScaleReachMeters * maximumScaleReachMeters;
-    constexpr float inverseMinimumCubed =
-        1.0f / (minimumDiameterMeters * minimumDiameterMeters * minimumDiameterMeters);
-    constexpr float inverseMaximumCubed =
-        1.0f / (maximumDiameterMeters * maximumDiameterMeters * maximumDiameterMeters);
 
-    const double blockEastCoordinate = eastMeters / blockStrideMeters + phaseEast;
-    const double blockSouthCoordinate = southMeters / blockStrideMeters + phaseSouth;
-    const auto baseEast = static_cast<std::int64_t>(std::floor(blockEastCoordinate - 0.5));
-    const auto baseSouth = static_cast<std::int64_t>(std::floor(blockSouthCoordinate - 0.5));
-    for (std::int64_t offsetSouth = 0; offsetSouth <= 1; ++offsetSouth) {
-        const std::int64_t blockSouth = baseSouth + offsetSouth;
-        for (std::int64_t offsetEast = 0; offsetEast <= 1; ++offsetEast) {
-            const std::int64_t blockEast = baseEast + offsetEast;
-            const std::uint64_t arrivalHash =
-                advanceOutcropSplitMix64(scaleSeed ^ (static_cast<std::uint64_t>(blockEast) * 0x9E3779B97F4A7C15ULL) ^
-                                         (static_cast<std::uint64_t>(blockSouth) * 0xBF58476D1CE4E5B9ULL));
-            const float pitArrival = outcropHashToUnitFloat(arrivalHash);
+    const double inverseBlockStride = 1.0 / blockStrideMeters;
+    const double blockCoordinateX = globalMetersX * inverseBlockStride + phaseOffsetX;
+    const double blockCoordinateY = globalMetersY * inverseBlockStride + phaseOffsetY;
+    const std::int64_t baseBlockX = static_cast<std::int64_t>(std::floor(blockCoordinateX - 0.5));
+    const std::int64_t baseBlockY = static_cast<std::int64_t>(std::floor(blockCoordinateY - 0.5));
+    const float inverseMinimumDiameterSquared = 1.0f / (minimumDiameterMeters * minimumDiameterMeters);
+    const float inverseMaximumDiameterSquared = 1.0f / (maximumDiameterMeters * maximumDiameterMeters);
+
+    for (std::int64_t offsetY = 0; offsetY <= 1; ++offsetY) {
+        const std::int64_t blockY = baseBlockY + offsetY;
+        for (std::int64_t offsetX = 0; offsetX <= 1; ++offsetX) {
+            const std::int64_t blockX = baseBlockX + offsetX;
+            const std::uint64_t blockKey = scaleSeed ^ (static_cast<std::uint64_t>(blockX) * 0x9E3779B97F4A7C15ULL) ^
+                                           (static_cast<std::uint64_t>(blockY) * 0xBF58476D1CE4E5B9ULL);
+            const std::uint64_t hash0 = advanceOutcropSplitMix64(blockKey);
+            const float pitArrival = outcropHashToUnitFloat(hash0);
             if (!(pitArrival < pitThreshold)) {
                 continue;
             }
-            const std::uint64_t centerEastHash = advanceOutcropSplitMix64(arrivalHash);
-            const std::uint64_t centerSouthHash = advanceOutcropSplitMix64(centerEastHash);
-            const float deltaEast = static_cast<float>(
-                (blockEastCoordinate - (static_cast<double>(blockEast) + 0.08 +
-                                        0.84 * static_cast<double>(outcropHashToUnitFloat(centerEastHash)))) *
+
+            const std::uint64_t hash1 = advanceOutcropSplitMix64(hash0);
+            const std::uint64_t hash2 = advanceOutcropSplitMix64(hash1);
+            const std::uint64_t hash3 = advanceOutcropSplitMix64(hash2);
+            const float pitCenterX = 0.08f + 0.84f * outcropHashToUnitFloat(hash1);
+            const float pitCenterY = 0.08f + 0.84f * outcropHashToUnitFloat(hash2);
+            const float offsetMetersX = static_cast<float>(
+                (blockCoordinateX - (static_cast<double>(blockX) + static_cast<double>(pitCenterX))) *
                 blockStrideMeters);
-            const float deltaSouth = static_cast<float>(
-                (blockSouthCoordinate - (static_cast<double>(blockSouth) + 0.08 +
-                                         0.84 * static_cast<double>(outcropHashToUnitFloat(centerSouthHash)))) *
+            const float offsetMetersY = static_cast<float>(
+                (blockCoordinateY - (static_cast<double>(blockY) + static_cast<double>(pitCenterY))) *
                 blockStrideMeters);
-            const float distanceSquared = deltaEast * deltaEast + deltaSouth * deltaSouth;
-            if (!(distanceSquared < maximumScaleReachSquared)) {
-                continue;
-            }
-            const std::uint64_t diameterHash = advanceOutcropSplitMix64(centerSouthHash);
-            const float diameterSample = std::clamp(outcropHashToUnitFloat(diameterHash), 0.0f, 0.9999f);
+            const float uniformDiameter = std::clamp(outcropHashToUnitFloat(hash3), 0.0f, 0.9999f);
+            // Power-law N(>D) ~ D^-2 across [minimumDiameterMeters, maximumDiameterMeters].
             const float diameterMeters =
-                1.0f / std::cbrt(inverseMinimumCubed + diameterSample * (inverseMaximumCubed - inverseMinimumCubed));
+                1.0f / std::sqrt(inverseMinimumDiameterSquared +
+                                 uniformDiameter * (inverseMaximumDiameterSquared - inverseMinimumDiameterSquared));
             const float rimRadiusMeters = 0.5f * diameterMeters;
-            const float boundingRadiusMeters = rimRadiusMeters * maximumReachFactor;
-            if (!(distanceSquared < boundingRadiusMeters * boundingRadiusMeters)) {
+            const float outerRadiusMeters = 1.45f * rimRadiusMeters;
+            const float distanceSquared = offsetMetersX * offsetMetersX + offsetMetersY * offsetMetersY;
+            if (!(distanceSquared < outerRadiusMeters * outerRadiusMeters)) {
                 continue;
             }
-            const std::uint64_t degradationHash = advanceOutcropSplitMix64(diameterHash);
-            const std::uint64_t obliquityHash = advanceOutcropSplitMix64(degradationHash);
-            const std::uint64_t azimuthHash = advanceOutcropSplitMix64(obliquityHash);
-            const std::uint64_t harmonicHash = advanceOutcropSplitMix64(azimuthHash);
-            const float freshnessSample = outcropHashToUnitFloat(degradationHash);
-            const float freshnessFactor = freshnessSample * std::sqrt(freshnessSample);
-            const float degradationFactor = 1.0f - freshnessFactor;
 
-            const float obliquitySample = outcropHashToUnitFloat(obliquityHash);
-            float aspectRatio = 1.0f + 0.14f * ((obliquitySample - 0.14f) / 0.86f);
-            float butterflyWeight = 0.0f;
-            if (obliquitySample < 0.14f) {
-                const float grazing = 1.0f - (obliquitySample / 0.14f);
-                aspectRatio = 1.16f + 0.48f * grazing;
-                butterflyWeight = 0.35f + 0.45f * grazing;
-            }
-            const float majorScale = std::sqrt(aspectRatio);
-            const float minorScale = 1.0f / majorScale;
-            const float azimuthRadians = outcropHashToUnitFloat(azimuthHash) * (2.0f * std::numbers::pi_v<float>);
-            const float cosineAzimuth = std::cos(azimuthRadians);
-            const float sineAzimuth = std::sin(azimuthRadians);
-            const float downrange = (cosineAzimuth * deltaEast + sineAzimuth * deltaSouth) * minorScale;
-            const float crossrange = (-sineAzimuth * deltaEast + cosineAzimuth * deltaSouth) * majorScale;
-            const float ellipticalMeters = std::hypot(downrange, crossrange);
-            const float inverseElliptical = ellipticalMeters > 1.0e-5f ? (1.0f / ellipticalMeters) : 0.0f;
-            const float unitDownrange = inverseElliptical > 0.0f ? (downrange * inverseElliptical) : 1.0f;
-            const float unitCrossrange = inverseElliptical > 0.0f ? (crossrange * inverseElliptical) : 0.0f;
-            const float cosineTwo = unitDownrange * unitDownrange - unitCrossrange * unitCrossrange;
-            const float sineTwo = 2.0f * unitDownrange * unitCrossrange;
-            const float cosineThree = unitDownrange * (4.0f * unitDownrange * unitDownrange - 3.0f);
-            const float sineThree = unitCrossrange * (3.0f - 4.0f * unitCrossrange * unitCrossrange);
-            const float phaseTwo = 2.0f * outcropHashToUnitFloat(harmonicHash) - 1.0f;
-            const float phaseThree = 2.0f * outcropHashToUnitFloat(advanceOutcropSplitMix64(harmonicHash)) - 1.0f;
-            const float planformScale =
-                std::clamp(1.0f +
-                               (0.045f + 0.035f * degradationFactor) *
-                                   (phaseTwo * cosineTwo + (1.0f - std::abs(phaseTwo)) * sineTwo) +
-                               0.055f * (phaseThree * cosineThree + (1.0f - std::abs(phaseThree)) * sineThree),
-                           0.88f, 1.12f);
-
-            const float radialRatio = ellipticalMeters / (rimRadiusMeters * planformScale);
-            const float apronWidth = 0.36f + 0.12f * degradationFactor;
-            if (!(radialRatio < 1.0f + apronWidth)) {
-                continue;
-            }
-            const float activation = amplitudeScale * smoothRampZeroOne(pitThreshold - pitArrival, 0.0f, 0.04f);
-            const float bowlDepthMeters = (0.055f + 0.145f * freshnessFactor) * diameterMeters * activation;
-            const float baseRimMeters = (0.004f + 0.026f * freshnessFactor) * diameterMeters * activation;
-            const float brokenRim = 0.38f * (phaseTwo * cosineTwo - (1.0f - std::abs(phaseTwo)) * sineTwo) +
-                                    0.34f * (phaseThree * sineThree - (1.0f - std::abs(phaseThree)) * cosineThree) +
-                                    butterflyWeight * (0.28f * unitDownrange - 0.32f * cosineTwo);
-            const float rimHeightMeters = std::min(baseRimMeters * std::clamp(0.72f + brokenRim, 0.10f, 1.15f), 0.120f);
+            const float radialRatio = std::sqrt(distanceSquared) / rimRadiusMeters;
+            const float smoothActivation = amplitudeScale * smoothRampZeroOne(pitThreshold - pitArrival, 0.0f, 0.04f);
+            const float bowlDepthMeters = 0.20f * diameterMeters * smoothActivation;
+            const float rimHeightMeters = 0.042f * diameterMeters * smoothActivation;
             if (radialRatio < 1.0f) {
-                const float ratioSquared = radialRatio * radialRatio;
-                const float bowlShape = (1.0f - ratioSquared) * (1.0f - 0.28f * degradationFactor * ratioSquared);
-                const float elevationDelta =
-                    -bowlDepthMeters * bowlShape + rimHeightMeters * ratioSquared * ratioSquared;
-                totalDeltaMetersInOut += static_cast<double>(elevationDelta);
-                if (elevationDelta < 0.0f) {
-                    extraExhumationMetersInOut = std::max(extraExhumationMetersInOut, -elevationDelta);
+                const float radialRatioSquared = radialRatio * radialRatio;
+                const float elevationDeltaMeters =
+                    -bowlDepthMeters * (1.0f - radialRatioSquared) + rimHeightMeters * radialRatioSquared;
+                totalElevationDeltaMetersInOut += static_cast<double>(elevationDeltaMeters);
+                if (elevationDeltaMeters < 0.0f) {
+                    extraExhumationMetersInOut = std::max(extraExhumationMetersInOut, -elevationDeltaMeters);
                 }
             } else {
-                const float outside = (radialRatio - 1.0f) / apronWidth;
-                const float decay = 1.0f - outside;
-                const float apronMeters = rimHeightMeters * decay * decay * (1.0f + 2.0f * outside);
-                totalDeltaMetersInOut += static_cast<double>(apronMeters);
-                extraGranularMetersInOut += 0.65f * apronMeters;
+                const float outsideFraction = (radialRatio - 1.0f) / 0.45f;
+                const float decay = 1.0f - outsideFraction;
+                const float rimApronMeters = rimHeightMeters * decay * decay * (1.0f + 2.0f * outsideFraction);
+                totalElevationDeltaMetersInOut += static_cast<double>(rimApronMeters);
+                extraGranularMetersInOut += 0.65f * rimApronMeters;
             }
         }
     }
 }
 
-// Deterministic world-fixed sub-2m fluence-driven irregular simple impact micro-pits (0.45-4.2 m; Neukum, Ivanov &
-// Hartmann 2001; Pike 1977; Shoemaker 1962; Fassett & Thomson 2014). Strictly 0.0 m on unbombarded or molten surfaces.
+// Deterministic world-fixed sub-2m fluence-driven simple impact micro-pits (0.6-3.6 m; Neukum, Ivanov & Hartmann 2001;
+// Pike 1977) evaluated inside Stage C point readout so Explorer, Jolt, FluidBed, 0.25 m voxel chunks, and near
+// heightfields share exact 0.000000 m unity and < 1 mm tile seams. Strictly 0.000000000 m on unbombarded (t = 0) or
+// freshly molten surfaces; generation-aware across remelt episodes with dual-scale sparse Poisson blocks and zero
+// periodic boulder stamps.
 inline void applyStageCSubMeterOutcropDetail(const RegionalCrustTile& tile, double scaledU, double scaledV,
                                              RegionalCrustTileSample& sampleInOut) noexcept {
     if (tile.key.stage != RegionalCrustTileStage::StageCOutcrop || tile.isTriviallyFlat || !sampleInOut.valid ||
@@ -170,46 +121,65 @@ inline void applyStageCSubMeterOutcropDetail(const RegionalCrustTile& tile, doub
         return;
     }
 
-    const float solidSurfaceFactor =
-        (1.0f - smoothRampZeroOne(sampleInOut.radiantTemperatureOverrideKelvin, 1'050.0f, 1'200.0f)) *
-        (1.0f - smoothRampZeroOne(sampleInOut.mobileFluidThicknessMeters, 0.02f, 0.18f));
+    const float moltenThermalSuppression =
+        1.0f - smoothRampZeroOne(sampleInOut.radiantTemperatureOverrideKelvin, 1'050.0f, 1'200.0f);
+    const float moltenFluidSuppression = 1.0f - smoothRampZeroOne(sampleInOut.mobileFluidThicknessMeters, 0.02f, 0.18f);
+    const float solidSurfaceFactor = moltenThermalSuppression * moltenFluidSuppression;
     if (!(solidSurfaceFactor > 1.0e-4f)) {
         return;
     }
-    const float eastFraction = static_cast<float>(std::clamp(scaledU - static_cast<double>(tile.key.tileX), 0.0, 1.0));
-    const float southFraction = static_cast<float>(std::clamp(scaledV - static_cast<double>(tile.key.tileY), 0.0, 1.0));
-    const std::array<float, 4U> cornerWeights{(1.0f - eastFraction) * (1.0f - southFraction),
-                                              eastFraction * (1.0f - southFraction),
-                                              (1.0f - eastFraction) * southFraction, eastFraction * southFraction};
-    float localImpactFluence = 0.0f;
-    std::array<std::uint32_t, 4U> uniqueGenerations{};
-    std::array<float, 4U> uniqueGenerationWeights{};
-    std::uint32_t uniqueGenerationCount = 0U;
-    for (std::size_t cornerSlot = 0U; cornerSlot < 4U; ++cornerSlot) {
-        const float weight = cornerWeights[cornerSlot];
-        localImpactFluence += weight * tile.cornerImpactFluencePerSquareKilometer[cornerSlot];
-        if (!(weight > 1.0e-5f)) {
-            continue;
-        }
-        const std::uint32_t generation = tile.cornerSurfaceGenerationId[cornerSlot];
-        std::uint32_t slot = 0U;
-        while (slot < uniqueGenerationCount && uniqueGenerations[slot] != generation) {
-            ++slot;
-        }
-        if (slot == uniqueGenerationCount) {
-            uniqueGenerations[uniqueGenerationCount++] = generation;
-        }
-        uniqueGenerationWeights[slot] += weight;
-    }
 
+    const float coreFractionX = static_cast<float>(std::clamp(scaledU - static_cast<double>(tile.key.tileX), 0.0, 1.0));
+    const float coreFractionY = static_cast<float>(std::clamp(scaledV - static_cast<double>(tile.key.tileY), 0.0, 1.0));
+    const float cornerWeight00 = (1.0f - coreFractionX) * (1.0f - coreFractionY);
+    const float cornerWeight10 = coreFractionX * (1.0f - coreFractionY);
+    const float cornerWeight01 = (1.0f - coreFractionX) * coreFractionY;
+    const float cornerWeight11 = coreFractionX * coreFractionY;
+
+    const float localImpactFluence =
+        std::max(0.0f, cornerWeight00 * tile.cornerImpactFluencePerSquareKilometer[0U] +
+                           cornerWeight10 * tile.cornerImpactFluencePerSquareKilometer[1U] +
+                           cornerWeight01 * tile.cornerImpactFluencePerSquareKilometer[2U] +
+                           cornerWeight11 * tile.cornerImpactFluencePerSquareKilometer[3U]);
+
+    // Fluence is in authoritative cumulative N(>1 km)/km^2 units (Neukum, Ivanov & Hartmann 2001): meter-scale
+    // micro-pits reach equilibrium saturation near 0.0055 / km^2 (rational Michaelis-Menten saturation remains
+    // C^infinity smooth and strictly 0.0 at zero fluence).
     const float pitActivity = localImpactFluence > 0.0f ? (localImpactFluence / (localImpactFluence + 0.0055f)) : 0.0f;
     if (!(pitActivity > 1.0e-4f)) {
         return;
     }
 
-    const double globalCoordinateEastMeters =
+    // Collect distinct remelt surface generations weighted bilinearly across the 4 shared tile corners (exact C^0
+    // continuity across remelt boundaries and tile seams; fast single-entry path on homogeneous plates).
+    std::array<std::uint32_t, 4U> uniqueGenerations{};
+    std::array<float, 4U> uniqueGenerationWeights{};
+    std::uint32_t uniqueGenerationCount = 0U;
+    const std::array<float, 4U> cornerWeights{cornerWeight00, cornerWeight10, cornerWeight01, cornerWeight11};
+    for (std::size_t cornerSlot = 0U; cornerSlot < 4U; ++cornerSlot) {
+        const float weight = cornerWeights[cornerSlot];
+        if (!(weight > 1.0e-5f)) {
+            continue;
+        }
+        const std::uint32_t generation = tile.cornerSurfaceGenerationId[cornerSlot];
+        bool merged = false;
+        for (std::uint32_t existing = 0U; existing < uniqueGenerationCount; ++existing) {
+            if (uniqueGenerations[existing] == generation) {
+                uniqueGenerationWeights[existing] += weight;
+                merged = true;
+                break;
+            }
+        }
+        if (!merged) {
+            uniqueGenerations[uniqueGenerationCount] = generation;
+            uniqueGenerationWeights[uniqueGenerationCount] = weight;
+            ++uniqueGenerationCount;
+        }
+    }
+
+    const double globalMetersX =
         scaledU * static_cast<double>(regionalTileCoreSideCells) * targetStageCCellSpacingMeters;
-    const double globalCoordinateSouthMeters =
+    const double globalMetersY =
         scaledV * static_cast<double>(regionalTileCoreSideCells) * targetStageCCellSpacingMeters;
     const std::uint64_t faceSeed =
         tile.outcropRandomSeed ^ (static_cast<std::uint64_t>(tile.key.faceIndex + 1U) * 0xD1B54A32D192ED03ULL);
@@ -217,21 +187,26 @@ inline void applyStageCSubMeterOutcropDetail(const RegionalCrustTile& tile, doub
     double totalElevationDeltaMeters = 0.0;
     float extraExhumationMeters = 0.0f;
     float extraGranularMeters = 0.0f;
+
     for (std::uint32_t generationSlot = 0U; generationSlot < uniqueGenerationCount; ++generationSlot) {
         const std::uint32_t generation = uniqueGenerations[generationSlot];
         const float generationWeight = uniqueGenerationWeights[generationSlot];
         const std::uint64_t generationSeed =
             generation == 0U ? faceSeed : (faceSeed ^ (static_cast<std::uint64_t>(generation) * 0xBF58476D1CE4E5B9ULL));
-        accumulateSimpleImpactPitScale<1.4f, 4.2f>(
-            globalCoordinateEastMeters, globalCoordinateSouthMeters, 8.4, 0.0, 0.0, generationSeed, 0.15f * pitActivity,
-            generationWeight, totalElevationDeltaMeters, extraExhumationMeters, extraGranularMeters);
-        accumulateSimpleImpactPitScale<0.45f, 1.5f>(globalCoordinateEastMeters, globalCoordinateSouthMeters, 3.2, 0.37,
-                                                    0.61, generationSeed ^ 0xA24BAED4963EE407ULL, 0.18f * pitActivity,
-                                                    generationWeight, totalElevationDeltaMeters, extraExhumationMeters,
-                                                    extraGranularMeters);
+
+        // Coarse sparse Poisson scale: 1.6-3.6 m simple impact pits (support <= 2.61 m < 0.58 * 7.2 m = 4.18 m).
+        accumulateSimpleImpactPitScale(globalMetersX, globalMetersY, 7.2, 0.0, 0.0, generationSeed, 1.6f, 3.6f,
+                                       0.14f * pitActivity, generationWeight, totalElevationDeltaMeters,
+                                       extraExhumationMeters, extraGranularMeters);
+        // Fine shifted incommensurate scale: 0.6-1.6 m simple impact pits (support <= 1.16 m < 0.58 * 3.1 m = 1.80 m).
+        accumulateSimpleImpactPitScale(globalMetersX, globalMetersY, 3.1, 0.37, 0.61,
+                                       generationSeed ^ 0xA24BAED4963EE407ULL, 0.6f, 1.6f, 0.16f * pitActivity,
+                                       generationWeight, totalElevationDeltaMeters, extraExhumationMeters,
+                                       extraGranularMeters);
     }
 
-    sampleInOut.elevationMeters += static_cast<double>(solidSurfaceFactor) * totalElevationDeltaMeters;
+    const double solidFactorDouble = static_cast<double>(solidSurfaceFactor);
+    sampleInOut.elevationMeters += solidFactorDouble * totalElevationDeltaMeters;
     sampleInOut.exhumationDepthMeters += solidSurfaceFactor * extraExhumationMeters;
     sampleInOut.granularThicknessMeters =
         std::max(0.0f, sampleInOut.granularThicknessMeters + solidSurfaceFactor * extraGranularMeters);
