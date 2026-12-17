@@ -1,4 +1,4 @@
-// Cohesive coupled multi-tile surface-flow step orchestrator (~275 lines): manages resident coupled domain
+// Cohesive coupled multi-tile surface-flow step orchestrator (~286 lines): manages resident coupled domain
 // buffers, forcing, momentum pre-step, hydrodynamic solve, thermal skin, seam replay, and parallel commit.
 #include "surface-flow-patch/fn/StepCoupledSurfaceFlowTiles.hpp"
 
@@ -42,6 +42,7 @@ namespace {
     const auto& graph = store.cachedCoupledDomainGraph;
     auto& coupledState = store.coupledStateBuffer;
     auto& coupledSkinTemperatures = store.coupledSkinTemperaturesBuffer;
+    auto& coupledCrustThicknesses = store.coupledCrustThicknessesBuffer;
     const auto& baseConfiguration = coupledTiles.front()->solverConfiguration;
     const bool useCoupledRadiativeSkin = baseConfiguration.enableThermalEvolution;
     simulation::surfaceFlow::SurfaceFlowConfiguration hydrodynamicConfiguration = baseConfiguration;
@@ -82,8 +83,9 @@ namespace {
             evaluateLocalAstronomicalTidalForcing(*coupledTiles.front(), stepClock);
         advanceCoupledDomainMomentumPreStep(coupledTiles, layout, graph, coupledState, forcing, substepSeconds,
                                             store.coupledMomentumScratchDischarges, workQueue);
-        captureCoupledDomainThermalSkinSnapshot(graph, coupledState, coupledSkinTemperatures, layout, baseConfiguration,
-                                                store.coupledThermalSkinSnapshot, initialTileTotals, workQueue);
+        captureCoupledDomainThermalSkinSnapshot(graph, coupledState, coupledSkinTemperatures, coupledCrustThicknesses,
+                                                layout, baseConfiguration, store.coupledThermalSkinSnapshot,
+                                                initialTileTotals, workQueue);
         applyCommittedDeferredOuterSeamFluxesForSubstep(store, coupledTiles, layout, graph, coupledState,
                                                         coupledSkinTemperatures, runningCanonicalSubstep,
                                                         tileConsumedDeferredBorderMasks, tileDeferredBoundaryVolumes);
@@ -92,9 +94,9 @@ namespace {
                 return mask != 0U;
             });
         if (anyConsumedDeferredBorder) {
-            captureCoupledDomainThermalSkinSnapshot(graph, coupledState, coupledSkinTemperatures, layout,
-                                                    baseConfiguration, store.coupledThermalSkinSnapshot,
-                                                    postInjectionTotalsScratch, workQueue);
+            captureCoupledDomainThermalSkinSnapshot(
+                graph, coupledState, coupledSkinTemperatures, coupledCrustThicknesses, layout, baseConfiguration,
+                store.coupledThermalSkinSnapshot, postInjectionTotalsScratch, workQueue);
         }
         applyCoupledDomainAstronomicalForcing(coupledTiles, layout, graph, coupledState, forcing,
                                               tileConsumedDeferredBorderMasks, workQueue);
@@ -110,9 +112,9 @@ namespace {
                 ? &substepSeamRecords[static_cast<std::size_t>(substep - historyStartSubstep)]
                 : nullptr;
         advanceCoupledDomainRadiativeSkinAndLedgers(
-            coupledTiles, layout, graph, coupledState, coupledSkinTemperatures, store.coupledThermalSkinSnapshot,
-            initialTileTotals, tileDeferredBoundaryVolumes, store.sharedWorkspace, substepSeconds,
-            runningElapsedSeconds, runningCanonicalSubstep, useCoupledRadiativeSkin,
+            coupledTiles, layout, graph, coupledState, coupledSkinTemperatures, coupledCrustThicknesses,
+            store.coupledThermalSkinSnapshot, initialTileTotals, tileDeferredBoundaryVolumes, store.sharedWorkspace,
+            substepSeconds, runningElapsedSeconds, runningCanonicalSubstep, useCoupledRadiativeSkin,
             hydrodynamicLedger->linearSolverIterations, workQueue, currentTileLedgers, recordTarget);
         if (isCanonicalSubstep) {
             collectOutgoingDeferredOuterSeamFluxesForSubstep(store, coupledTiles, layout,
@@ -157,6 +159,14 @@ namespace {
             tile.cellSkinTemperaturesKelvin.assign(coupledSkinTemperatures.begin() + cellOffset,
                                                    coupledSkinTemperatures.begin() + cellOffset +
                                                        static_cast<std::ptrdiff_t>(layout.cellsPerTile));
+        }
+        if (tile.cellCrustThicknessMeters.size() == layout.cellsPerTile) {
+            std::copy_n(coupledCrustThicknesses.begin() + cellOffset, layout.cellsPerTile,
+                        tile.cellCrustThicknessMeters.begin());
+        } else {
+            tile.cellCrustThicknessMeters.assign(coupledCrustThicknesses.begin() + cellOffset,
+                                                 coupledCrustThicknesses.begin() + cellOffset +
+                                                     static_cast<std::ptrdiff_t>(layout.cellsPerTile));
         }
         tile.completedCanonicalSubsteps = runningCanonicalSubstep;
         tile.localElapsedSeconds = runningElapsedSeconds;

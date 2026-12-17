@@ -1,11 +1,16 @@
+// Cohesive single-tile and ambient-only LocalSurfaceFlowSnapshot publisher (~292 lines): allocates snapshot buffers,
+// blends unvisited neighborhood aprons with world-fixed convective profiles, and publishes telemetry.
 #include "surface-flow-patch/fn/PublishLocalSurfaceFlowSnapshot.hpp"
 
+#include "surface-flow-patch/fn/EvaluateConvectiveCrustFoundering.hpp"
 #include "surface-flow-patch/fn/EvaluateLocalFlowMatteAlbedo.hpp"
 #include "surface-flow-patch/fn/SolveTwoLayerThermalCell.hpp"
+#include "surface-flow/constant/SurfaceFlowConstants.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <glm/geometric.hpp>
 #include <limits>
 #include <numbers>
 
@@ -71,11 +76,27 @@ void populateActiveSurfaceFlowSnapshotTelemetry(const LocalSurfaceFlowPatch& pat
     snapshot.ambientSkinLiquidusKelvin = ambientSkin.liquidusTemperatureKelvin;
 }
 
+ActiveTileConvectiveThermalSummary summarizeActiveTileConvectiveTemperatures(
+    const LocalSurfaceFlowPatch& activePatch) noexcept {
+    return summarizeTileConvectiveTemperatures(activePatch, activePatch.state.cells,
+                                               activePatch.cellSkinTemperaturesKelvin, activePatch.localElapsedSeconds);
+}
+
 void blendUnvisitedNeighborhoodApronCell(const LocalSurfaceFlowPatch& activePatch,
                                          const surfaceExplorer::LocalSurfaceFlowSnapshot& snapshot,
                                          double localEastMeters, double localSouthMeters, double baseElevationMeters,
-                                         float baseTemperatureKelvin, double& elevationMetersOut,
-                                         float& temperatureKelvinOut) noexcept {
+                                         float baseTemperatureKelvin, float baseMobileDepthMeters,
+                                         const ActiveTileConvectiveThermalSummary& convectiveSummary,
+                                         double& elevationMetersOut, float& temperatureKelvinOut) noexcept {
+    const bool apronCellIsWet =
+        static_cast<double>(baseMobileDepthMeters) > simulation::surfaceFlow::defaultWettingThresholdMeters;
+    if (!apronCellIsWet) {
+        // Strict wet/dry phase isolation: never smear wet tile rim temperatures or wave elevations onto dry rock.
+        elevationMetersOut = baseElevationMeters;
+        temperatureKelvinOut = baseTemperatureKelvin;
+        return;
+    }
+
     const float ambientBaseTemperature =
         surfaceExplorer::evaluateAmbientQuiescentSkinTemperatureKelvin(snapshot, baseTemperatureKelvin);
     elevationMetersOut = baseElevationMeters;
@@ -83,7 +104,7 @@ void blendUnvisitedNeighborhoodApronCell(const LocalSurfaceFlowPatch& activePatc
 
     const std::uint32_t side = activePatch.gridSideCells;
     const std::size_t cellCount = static_cast<std::size_t>(side) * static_cast<std::size_t>(side);
-    if (side == 0U || activePatch.state.cells.size() != cellCount ||
+    if (!activePatch.hasActiveMobileFlow || side == 0U || activePatch.state.cells.size() != cellCount ||
         activePatch.cellBaseElevationsMeters.size() != cellCount ||
         activePatch.cellSkinTemperaturesKelvin.size() != cellCount || !(activePatch.cellSpacingMeters > 0.0)) {
         return;
@@ -100,45 +121,74 @@ void blendUnvisitedNeighborhoodApronCell(const LocalSurfaceFlowPatch& activePatc
     const std::size_t secondRow = std::min(firstRow + 1U, static_cast<std::size_t>(side - 1U));
     const double weightEast = columnCoordinate - static_cast<double>(firstColumn);
     const double weightSouth = rowCoordinate - static_cast<double>(firstRow);
+    const bool hasDirections =
+        activePatch.cellDirectionsUnit.size() == cellCount && activePatch.planetRadiusMeters > 0.0;
 
-    const auto readRimDeltas = [&](std::size_t row, std::size_t column, double& elevationDeltaOut,
-                                   double& skinTemperatureOut) noexcept {
+    double wetWeightSum = 0.0;
+    double elevationDeltaSum = 0.0;
+    double skinTemperatureSum = 0.0;
+    double rimProfileTemperatureSum = 0.0;
+    const auto accumulateWetRimCorner = [&](std::size_t row, std::size_t column, double cornerWeight) noexcept {
         const std::size_t cellIndex = row * side + column;
         const auto& cell = activePatch.state.cells[cellIndex];
-        elevationDeltaOut =
-            (cell.bedElevationMeters + cell.mobileDepthMeters) - activePatch.cellBaseElevationsMeters[cellIndex];
-        skinTemperatureOut = activePatch.cellSkinTemperaturesKelvin[cellIndex];
+        if (!(cell.mobileDepthMeters > simulation::surfaceFlow::defaultWettingThresholdMeters)) {
+            return;
+        }
+        wetWeightSum += cornerWeight;
+        elevationDeltaSum += cornerWeight * ((cell.bedElevationMeters + cell.mobileDepthMeters) -
+                                             activePatch.cellBaseElevationsMeters[cellIndex]);
+        skinTemperatureSum += cornerWeight * activePatch.cellSkinTemperaturesKelvin[cellIndex];
+        if (convectiveSummary.valid && hasDirections) {
+            const ConvectivePlateSample rimGeometry =
+                cellIndex < activePatch.cellConvectivePlateSamples.size()
+                    ? activePatch.cellConvectivePlateSamples[cellIndex]
+                    : evaluateWorldConvectivePlateField(activePatch.cellDirectionsUnit[cellIndex],
+                                                        activePatch.planetRadiusMeters);
+            rimProfileTemperatureSum +=
+                cornerWeight * evaluateConvectiveSummaryTemperatureKelvin(convectiveSummary,
+                                                                          static_cast<double>(rimGeometry.riftWeight));
+        }
     };
-    double deltaNorthWest = 0.0;
-    double deltaNorthEast = 0.0;
-    double deltaSouthWest = 0.0;
-    double deltaSouthEast = 0.0;
-    double skinNorthWest = 0.0;
-    double skinNorthEast = 0.0;
-    double skinSouthWest = 0.0;
-    double skinSouthEast = 0.0;
-    readRimDeltas(firstRow, firstColumn, deltaNorthWest, skinNorthWest);
-    readRimDeltas(firstRow, secondColumn, deltaNorthEast, skinNorthEast);
-    readRimDeltas(secondRow, firstColumn, deltaSouthWest, skinSouthWest);
-    readRimDeltas(secondRow, secondColumn, deltaSouthEast, skinSouthEast);
+    accumulateWetRimCorner(firstRow, firstColumn, (1.0 - weightEast) * (1.0 - weightSouth));
+    accumulateWetRimCorner(firstRow, secondColumn, weightEast * (1.0 - weightSouth));
+    accumulateWetRimCorner(secondRow, firstColumn, (1.0 - weightEast) * weightSouth);
+    accumulateWetRimCorner(secondRow, secondColumn, weightEast * weightSouth);
+    if (!(wetWeightSum > 1.0e-9)) {
+        return;
+    }
 
-    const double weightNorthWest = (1.0 - weightEast) * (1.0 - weightSouth);
-    const double weightNorthEast = weightEast * (1.0 - weightSouth);
-    const double weightSouthWest = (1.0 - weightEast) * weightSouth;
-    const double weightSouthEast = weightEast * weightSouth;
-    const double rimElevationDelta = weightNorthWest * deltaNorthWest + weightNorthEast * deltaNorthEast +
-                                     weightSouthWest * deltaSouthWest + weightSouthEast * deltaSouthEast;
-    const double rimSkinTemperature = weightNorthWest * skinNorthWest + weightNorthEast * skinNorthEast +
-                                      weightSouthWest * skinSouthWest + weightSouthEast * skinSouthEast;
+    const double rimElevationDelta = elevationDeltaSum / wetWeightSum;
+    double rimSkinTemperature = skinTemperatureSum / wetWeightSum;
+    if (convectiveSummary.valid && hasDirections) {
+        const double rimProfileTemperature = rimProfileTemperatureSum / wetWeightSum;
+        const glm::dvec3 apronDirection =
+            glm::normalize(activePatch.centerDirectionUnit +
+                           activePatch.eastAxisUnit * (localEastMeters / activePatch.planetRadiusMeters) +
+                           activePatch.southAxisUnit * (localSouthMeters / activePatch.planetRadiusMeters));
+        const ConvectivePlateSample apronGeometry =
+            evaluateWorldConvectivePlateField(apronDirection, activePatch.planetRadiusMeters);
+        const double apronProfileTemperature = evaluateConvectiveSummaryTemperatureKelvin(
+            convectiveSummary, static_cast<double>(apronGeometry.riftWeight));
+        const double minimumExpectedKelvin =
+            std::min(convectiveSummary.minimumProfileTemperatureKelvin, rimSkinTemperature);
+        const double maximumExpectedKelvin =
+            std::max(convectiveSummary.maximumProfileTemperatureKelvin, rimSkinTemperature);
+        rimSkinTemperature = std::clamp(apronProfileTemperature + (rimSkinTemperature - rimProfileTemperature),
+                                        minimumExpectedKelvin, maximumExpectedKelvin);
+    }
 
     const double outsideBoxMeters =
         std::max(0.0, std::max(std::abs(localEastMeters), std::abs(localSouthMeters)) - tileHalfExtentMeters);
     const double radialDistanceMeters = std::hypot(localEastMeters, localSouthMeters);
     const double tileCornerRadiusMeters = tileHalfExtentMeters * std::numbers::sqrt2;
+    // Preserve full active rim + world-fixed convective profile across the first 8 m past an unvisited domain seam
+    // so player-scale handoff sampling sees zero premature attenuation, then quintic-fade smoothly to ambient by 32 m.
+    constexpr double unattenuatedHandoffMarginMeters = 8.0;
     constexpr double boxFadeDistanceMeters = 24.0;
     const double outerBlendStartRadiusMeters =
         std::max(tileCornerRadiusMeters + 6.0, snapshot.halfExtentMeters - snapshot.edgeBlendMarginMeters);
-    const double boxProgress = std::clamp(outsideBoxMeters / boxFadeDistanceMeters, 0.0, 1.0);
+    const double boxProgress =
+        std::clamp((outsideBoxMeters - unattenuatedHandoffMarginMeters) / boxFadeDistanceMeters, 0.0, 1.0);
     const double radialProgress = std::clamp((radialDistanceMeters - tileCornerRadiusMeters) /
                                                  std::max(1.0, outerBlendStartRadiusMeters - tileCornerRadiusMeters),
                                              0.0, 1.0);

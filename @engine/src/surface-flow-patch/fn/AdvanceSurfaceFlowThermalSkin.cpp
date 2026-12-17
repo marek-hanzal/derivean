@@ -1,8 +1,11 @@
+// Cohesive single-tile two-layer radiative/conductive/convective thermal-skin solver (~255 lines): implicit
+// bulk+skin coupling, Stefan-Boltzmann radiation, conductive crust thickening, and optional phase exchange.
 #include "surface-flow-patch/fn/AdvanceSurfaceFlowThermalSkin.hpp"
 
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
+#include "surface-flow-patch/fn/EvaluateConvectiveCrustFoundering.hpp"
 #include "surface-flow-patch/fn/InlineCellThermodynamics.hpp"
 #include "surface-flow-patch/fn/SolveTwoLayerThermalCell.hpp"
 #include "surface-flow/constant/SurfaceFlowConstants.hpp"
@@ -34,12 +37,10 @@ struct ChunkThermalSkinAccumulators {
 
 } // namespace
 
-CellRadiativeSkinOutcome advanceSingleCellRadiativeSurfaceSkin(SurfaceFlowCellState& cellInOut,
-                                                               double& skinTemperatureKelvinInOut,
-                                                               double cellAreaSquareMeters,
-                                                               double advectedSkinAnomalyJoules,
-                                                               double renewalRatePerSecond, double substepSeconds,
-                                                               const SurfaceFlowConfiguration& configuration) noexcept {
+CellRadiativeSkinOutcome advanceSingleCellRadiativeSurfaceSkin(
+    SurfaceFlowCellState& cellInOut, double& skinTemperatureKelvinInOut, double cellAreaSquareMeters,
+    double advectedSkinAnomalyJoules, double renewalRatePerSecond, double substepSeconds,
+    const SurfaceFlowConfiguration& configuration, double conductiveBoundaryLayerMeters) noexcept {
     CellRadiativeSkinOutcome outcome{};
     const double nextMass =
         cellInOut.densityKilogramsPerCubicMeter * cellInOut.mobileDepthMeters * cellAreaSquareMeters;
@@ -71,8 +72,12 @@ CellRadiativeSkinOutcome advanceSingleCellRadiativeSurfaceSkin(SurfaceFlowCellSt
                                                           unusedLiquidFraction);
         }
 
+        const double effectiveBoundaryLayerMeters =
+            (std::isfinite(conductiveBoundaryLayerMeters) && conductiveBoundaryLayerMeters > 0.0)
+                ? conductiveBoundaryLayerMeters
+                : defaultRadiativeConductiveBoundaryLayerMeters;
         const double conductiveLayerMeters =
-            std::max(1.0e-6, std::min(defaultRadiativeConductiveBoundaryLayerMeters, cellInOut.mobileDepthMeters));
+            std::max(1.0e-6, std::min(effectiveBoundaryLayerMeters, cellInOut.mobileDepthMeters));
         const double conductiveConductance =
             std::max(0.0, cellInOut.thermalConductivityWattsPerMeterKelvin) / conductiveLayerMeters;
         const double upwellingConductance = cellInOut.densityKilogramsPerCubicMeter *
@@ -150,11 +155,21 @@ void advancePatchRadiativeSurfaceSkin(LocalSurfaceFlowPatch& patch, PreStepTherm
             patch.cellSkinTemperaturesKelvin[cellIndex] = patch.state.cells[cellIndex].temperatureKelvin;
         }
     }
+    if (patch.cellCrustThicknessMeters.size() != cellCount) {
+        patch.cellCrustThicknessMeters.assign(cellCount, defaultRadiativeConductiveBoundaryLayerMeters);
+    }
+    const bool hasDirections = patch.cellDirectionsUnit.size() == cellCount && patch.planetRadiusMeters > 0.0;
+    const bool hasExpansivities = patch.cellThermalExpansivitiesPerKelvin.size() == cellCount;
 
     const double ambientSkinRatio =
         evaluateQuiescentAmbientSkinRatio(patch, patch.localElapsedSeconds, patch.completedCanonicalSubsteps);
-    advectSkinEnergyAnomaliesConservatively(graph, workspace, preStepSnapshot, patch.state.cells,
-                                            std::span<const double>(&ambientSkinRatio, 1U), cellCount, workQueue);
+    const ActiveTileConvectiveThermalSummary convectiveSummary = summarizeTileConvectiveTemperatures(
+        patch, patch.state.cells, patch.cellSkinTemperaturesKelvin, patch.localElapsedSeconds);
+    const LocalSurfaceFlowPatch* patchPointer = &patch;
+    advectSkinEnergyAnomaliesConservatively(
+        graph, workspace, preStepSnapshot, patch.state.cells, std::span<const double>(&ambientSkinRatio, 1U), cellCount,
+        workQueue, std::span<const ActiveTileConvectiveThermalSummary>(&convectiveSummary, 1U),
+        std::span<const LocalSurfaceFlowPatch* const>(&patchPointer, 1U), patch.localElapsedSeconds);
 
     const std::size_t chunkCount = (cellCount + parallelCellChunkSize - 1U) / parallelCellChunkSize;
     std::vector<ChunkThermalSkinAccumulators> chunkResults(chunkCount);
@@ -170,12 +185,30 @@ void advancePatchRadiativeSurfaceSkin(LocalSurfaceFlowPatch& patch, PreStepTherm
         for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
             const std::uint32_t row = side > 0U ? static_cast<std::uint32_t>(cellIndex / side) : 0U;
             const std::uint32_t column = side > 0U ? static_cast<std::uint32_t>(cellIndex % side) : 0U;
-            const double renewalRatePerSecond = evaluateCellKinematicSkinRenewalRatePerSecond(
+            const double kinematicRenewalRatePerSecond = evaluateCellKinematicSkinRenewalRatePerSecond(
                 patch, row, column, preStepSnapshot.surfaceElevationsMeters[cellIndex], substepSeconds);
+            const double thermalExpansivity =
+                hasExpansivities ? patch.cellThermalExpansivitiesPerKelvin[cellIndex] : 3.0e-5;
+            const ConvectivePlateSample convectiveGeometry =
+                cellIndex < patch.cellConvectivePlateSamples.size()
+                    ? patch.cellConvectivePlateSamples[cellIndex]
+                    : (hasDirections ? evaluateWorldConvectivePlateField(patch.cellDirectionsUnit[cellIndex],
+                                                                         patch.planetRadiusMeters)
+                                     : ConvectivePlateSample{});
+            const ConvectiveCrustStepResult convectiveStep = advanceCellConvectiveCrustThicknessMeters(
+                patch.state.cells[cellIndex], patch.cellSkinTemperaturesKelvin[cellIndex],
+                patch.surfaceGravityMetersPerSecondSquared, thermalExpansivity, kinematicRenewalRatePerSecond,
+                convectiveGeometry.riftWeight, convectiveGeometry.criticalCrustFactor, patch.localElapsedSeconds,
+                substepSeconds, patch.enableAstronomicalForcing && hasDirections,
+                patch.cellCrustThicknessMeters[cellIndex]);
+            const double totalRenewalRatePerSecond =
+                std::min(defaultMaximumSkinRenewalRatePerSecond,
+                         kinematicRenewalRatePerSecond + convectiveStep.convectiveRenewalRatePerSecond);
             const CellRadiativeSkinOutcome cellOutcome = advanceSingleCellRadiativeSurfaceSkin(
                 patch.state.cells[cellIndex], patch.cellSkinTemperaturesKelvin[cellIndex],
                 graph.cellAreasSquareMeters[cellIndex], preStepSnapshot.advectedSkinAnomaliesJoules[cellIndex],
-                renewalRatePerSecond, substepSeconds, configuration);
+                totalRenewalRatePerSecond, substepSeconds, configuration,
+                convectiveStep.effectiveConductiveLayerMeters);
             world::accumulate(chunkRadiated, cellOutcome.radiatedEnergyJoules);
             world::accumulate(chunkSolar, cellOutcome.absorbedSolarEnergyJoules);
             world::accumulate(chunkConduction, cellOutcome.substrateConductionEnergyJoules);

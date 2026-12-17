@@ -1,3 +1,5 @@
+// Cohesive coupled multi-tile surface-flow domain builder (~253 lines): assembles canonical 3 x 3 domain graphs,
+// inter-tile seam bindings, and resident coupled cell/skin/crust state buffers.
 #include "surface-flow-patch/fn/BuildCoupledSurfaceFlowDomain.hpp"
 
 #include "surface-flow-patch/fn/AdvanceSurfaceFlowMomentumOperators.hpp"
@@ -42,7 +44,8 @@ namespace {
         store.coupledStateBuffer.cells.size() != tileCount * cellsPerTile ||
         store.coupledStateBuffer.edgeUnitDischargesSquareMetersPerSecond.size() !=
             store.cachedCoupledDomainGraph.edges.size() ||
-        store.coupledSkinTemperaturesBuffer.size() != tileCount * cellsPerTile) {
+        store.coupledSkinTemperaturesBuffer.size() != tileCount * cellsPerTile ||
+        store.coupledCrustThicknessesBuffer.size() != tileCount * cellsPerTile) {
         return false;
     }
     for (std::size_t tileIndex = 0U; tileIndex < tileCount; ++tileIndex) {
@@ -186,10 +189,12 @@ std::expected<void, std::string> assembleCoupledSurfaceFlowDomain(PersistentSurf
 
     auto& state = store.coupledStateBuffer;
     auto& skinTemperatures = store.coupledSkinTemperaturesBuffer;
+    auto& crustThicknesses = store.coupledCrustThicknessesBuffer;
     const std::size_t tileCount = coupledTiles.size();
     state.cells.resize(tileCount * cellsPerTile);
     state.edgeUnitDischargesSquareMetersPerSecond.resize(graph.edges.size());
     skinTemperatures.resize(tileCount * cellsPerTile);
+    crustThicknesses.resize(tileCount * cellsPerTile);
 
     const auto packTile = [&](std::size_t tileIndex) noexcept {
         const auto& tile = *coupledTiles[tileIndex];
@@ -206,6 +211,13 @@ std::expected<void, std::string> assembleCoupledSurfaceFlowDomain(PersistentSurf
             for (std::size_t localIndex = 0U; localIndex < cellsPerTile; ++localIndex) {
                 skinTemperatures[cellOffset + localIndex] = tile.state.cells[localIndex].temperatureKelvin;
             }
+        }
+        if (tile.cellCrustThicknessMeters.size() == cellsPerTile) {
+            std::copy_n(tile.cellCrustThicknessMeters.begin(), cellsPerTile,
+                        crustThicknesses.begin() + static_cast<std::ptrdiff_t>(cellOffset));
+        } else {
+            std::fill_n(crustThicknesses.begin() + static_cast<std::ptrdiff_t>(cellOffset), cellsPerTile,
+                        defaultRadiativeConductiveBoundaryLayerMeters);
         }
     };
     if (workQueue == nullptr || tileCount <= 1U) {

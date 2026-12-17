@@ -1,4 +1,4 @@
-// Cohesive single-tile LocalSurfaceFlowPatch initializer (~276 lines): binds authoritative mantle column properties,
+// Cohesive single-tile LocalSurfaceFlowPatch initializer (~288 lines): binds authoritative mantle column properties,
 // unified L_surface elevation, skin temperature, EOS albedo, open-boundary geometry, and initial tidal discharges.
 #include "surface-flow-patch/fn/BuildLocalSurfaceFlowPatch.hpp"
 
@@ -6,6 +6,7 @@
 #include "surface-flow-patch/fn/AdvanceSurfaceFlowMomentumOperators.hpp"
 #include "surface-flow-patch/fn/BuildNeighborhoodBaseOverlay.hpp"
 #include "surface-flow-patch/fn/BuildWorldSurfaceFlowTileGraph.hpp"
+#include "surface-flow-patch/fn/EvaluateConvectiveCrustFoundering.hpp"
 #include "surface-flow-patch/fn/EvaluateLocalSurfaceTides.hpp"
 #include "surface-flow-patch/fn/InterDomainSeamFluxExchange.hpp"
 #include "surface-flow-patch/fn/InterpolateAuthoritativeFlowColumn.hpp"
@@ -31,10 +32,15 @@ namespace {
 
 using namespace simulation::surfaceFlow;
 
-void resetPatchToInactive(LocalSurfaceFlowPatch& patch) noexcept {
+void resetPatchToInactive(LocalSurfaceFlowPatch& patch, bool preserveCanonicalGeometry = false) noexcept {
     patch.hasActiveMobileFlow = false;
-    patch.usesCubeFaceLattice = false;
+    patch.hasActiveNeighborhoodFlow = false;
+    patch.neighborhoodFluidProbeCompleted = false;
+    if (!preserveCanonicalGeometry) {
+        patch.usesCubeFaceLattice = false;
+    }
     patch.hasExternalPhysicalInput = false;
+    patch.wetCellCount = 0U;
     patch.lastCommittedStateDigest = 0U;
     patch.quiescentAmbientReference = {};
     patch.maximumLiquidFractionInPatch = 0.0;
@@ -46,6 +52,8 @@ void resetPatchToInactive(LocalSurfaceFlowPatch& patch) noexcept {
     patch.cellThermalExpansivitiesPerKelvin.clear();
     patch.cellBoundaryOpenFaceLengthsMeters.clear();
     patch.cellSkinTemperaturesKelvin.clear();
+    patch.cellCrustThicknessMeters.clear();
+    patch.cellConvectivePlateSamples.clear();
     patch.cellDirectionsUnit.clear();
     patch.cellInitialGlobalTangentVelocitiesMetersPerSecond.clear();
     patch.cellIronFractions.clear();
@@ -158,6 +166,7 @@ void initializeLocalSurfaceFlowPatch(
     patch.cellThermalExpansivitiesPerKelvin.resize(cellCount);
     patch.cellBoundaryOpenFaceLengthsMeters.assign(cellCount, 0.0);
     patch.cellSkinTemperaturesKelvin.resize(cellCount);
+    patch.cellCrustThicknessMeters.assign(cellCount, defaultRadiativeConductiveBoundaryLayerMeters);
     patch.cellDirectionsUnit.resize(cellCount);
     patch.cellInitialGlobalTangentVelocitiesMetersPerSecond.resize(cellCount);
     patch.cellIronFractions.resize(cellCount);
@@ -171,6 +180,7 @@ void initializeLocalSurfaceFlowPatch(
     std::uint32_t authoritativeElevationHint = std::numeric_limits<std::uint32_t>::max();
     double maximumMobileDepth = 0.0;
     double maximumLiquidFraction = 0.0;
+    std::uint32_t wetCellCount = 0U;
     world::CompensatedSum gravitySum{};
     world::CompensatedSum availableLiquidDepthSum{};
 
@@ -231,16 +241,20 @@ void initializeLocalSurfaceFlowPatch(
 
             maximumMobileDepth = std::max(maximumMobileDepth, mobileLayer.mobileDepthMeters);
             maximumLiquidFraction = std::max(maximumLiquidFraction, mobileLayer.liquidMassFraction);
+            if (mobileLayer.mobileDepthMeters > defaultWettingThresholdMeters) {
+                ++wetCellCount;
+            }
             world::accumulate(gravitySum, interpolated.gravityMetersPerSecondSquared);
             world::accumulate(availableLiquidDepthSum, interpolated.availableLiquidDepthMeters);
         }
     }
 
     if (!(maximumMobileDepth > defaultWettingThresholdMeters)) {
-        resetPatchToInactive(patch);
+        resetPatchToInactive(patch, isCanonicalWorldTile);
         return;
     }
 
+    patch.wetCellCount = wetCellCount;
     patch.maximumLiquidFractionInPatch = maximumLiquidFraction;
     patch.surfaceGravityMetersPerSecondSquared = world::combined(gravitySum) / static_cast<double>(cellCount);
     patch.meanAvailableLiquidDepthMeters = world::combined(availableLiquidDepthSum) / static_cast<double>(cellCount);
@@ -256,6 +270,11 @@ void initializeLocalSurfaceFlowPatch(
     applyPatchAstronomicalForcing(patch, initialClock);
 
     patch.hasActiveMobileFlow = true;
+    patch.cellConvectivePlateSamples.resize(cellCount);
+    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        patch.cellConvectivePlateSamples[cellIndex] =
+            evaluateWorldConvectivePlateField(patch.cellDirectionsUnit[cellIndex], patch.planetRadiusMeters);
+    }
     patch.quiescentAmbientReference = buildQuiescentAmbientOceanReference(patch);
     markCommittedTileStateDigest(patch);
     if (isCanonicalWorldTile && populateBaseOverlay) {

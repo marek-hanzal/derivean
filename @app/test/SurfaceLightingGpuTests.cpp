@@ -1,3 +1,5 @@
+// Cohesive headless GPU surface lighting verification suite (~718 lines): horizon shadows, terrain AO, lava/sun GI,
+// moonlight, clipmap ring continuity, partial-melt horizon cooling, bolide crater radiance preservation, and HUD skin.
 #include "GpuContractTests.hpp"
 
 #include "SurfaceLightingFixtures.hpp"
@@ -5,6 +7,7 @@
 #include "desktop/fn/DrawDesktop.hpp"
 #include "desktop/schema/DesktopScene.hpp"
 #include "frame-capture/service/PresentedFrame.hpp"
+#include "planet-surface/fn/BuildPlanetSurfaceUniforms.hpp"
 #include "planet-surface/fn/EvaluatePlanetSurfaceExposure.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 #include "planet-view/fn/PlanetView.hpp"
@@ -480,6 +483,110 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
     return skinMatchesInterior && exposureDeltaStops < 0.25;
 }
 
+[[nodiscard]] bool verifyFreshBolideCraterThermalPreservationContract(
+    render::device::GraphicsDevice& graphicsDevice, render::world::PlanetSurfaceRenderer& renderer,
+    const render::world::SpaceSkyTextures& skyTextures) {
+    using namespace engine::surfaceExplorer;
+    using namespace render::world;
+    const auto explorer = makeTestSurfaceExplorer(true, 14.0, 0.0, -1.52);
+    const auto nightSky = makeDirectionalSunSkyLayout(-explorer.up);
+
+    const auto makeUniformPlanetaryRelief = [](float temperatureKelvin, std::uint64_t revision,
+                                               std::shared_ptr<const LocalSurfaceFlowSnapshot> localFlow) {
+        auto planetary = std::make_shared<PlanetarySurfaceRelief>();
+        planetary->grid = derivean::world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(
+            1U, testPlanetRadiusMeters);
+        planetary->referenceRadiusMeters = testPlanetRadiusMeters;
+        const std::size_t cellCount = planetary->grid->totalCellCount;
+        planetary->cellColumns.assign(cellCount, SurfaceVoxelColumn{});
+        planetary->cellElevationsMeters.assign(cellCount, 0.0);
+        planetary->cellSurfaceTemperaturesKelvin.assign(cellCount, temperatureKelvin);
+        planetary->cellMatteAlbedoRgb.assign(cellCount, {0.06f, 0.05f, 0.05f});
+        planetary->isUniformElevation = true;
+        planetary->isUniformTemperature = true;
+        planetary->interpolateDelaunay = false;
+
+        SurfaceRelief relief{};
+        relief.reference.topLayer = 0;
+        relief.planetaryCells = std::move(planetary);
+        relief.localFlow = std::move(localFlow);
+        relief.sourceRunIdentity = 8U;
+        relief.sourceMatterRevision = revision;
+        relief.baseRevision = revision;
+        relief.revision = revision;
+        return relief;
+    };
+
+    // Stale ambient-only ocean snapshot left over from visiting a 1,794 K magma ocean earlier in the session.
+    auto ambientOceanSnapshot = std::make_shared<LocalSurfaceFlowSnapshot>();
+    ambientOceanSnapshot->centerDirectionUnit = {0.0, 0.0, 0.0};
+    ambientOceanSnapshot->eastAxisUnit = {1.0, 0.0, 0.0};
+    ambientOceanSnapshot->southAxisUnit = {0.0, 0.0, 1.0};
+    ambientOceanSnapshot->planetRadiusMeters = testPlanetRadiusMeters;
+    ambientOceanSnapshot->minimumNormalDot = 2.0;
+    ambientOceanSnapshot->gridSideCells = 2U;
+    ambientOceanSnapshot->cellSpacingMeters = 1.0;
+    ambientOceanSnapshot->halfExtentMeters = 1.0;
+    ambientOceanSnapshot->edgeBlendMarginMeters = 0.0;
+    ambientOceanSnapshot->patchRevision = 801U;
+    ambientOceanSnapshot->hasActiveMobileFlow = false;
+    ambientOceanSnapshot->ambientOnly = true;
+    ambientOceanSnapshot->ambientSkinReferenceBulkKelvin = 1794.0;
+    ambientOceanSnapshot->ambientSkinReferenceInitialKelvin = 1794.0;
+    ambientOceanSnapshot->ambientSkinTemperatureKelvin = 1280.0;
+    ambientOceanSnapshot->ambientSkinSolidusKelvin = 1400.0;
+    ambientOceanSnapshot->ambientSkinLiquidusKelvin = 2050.0;
+
+    // 1. Cold 259 K continent must suppress ambient-only magma-ocean uniforms completely.
+    const SurfaceRelief coldContinentRelief = makeUniformPlanetaryRelief(259.0f, 801U, ambientOceanSnapshot);
+    const PlanetSurfaceUniforms coldContinentUniforms =
+        withAmbientMoltenSkinUniforms(PlanetSurfaceUniforms{}, &coldContinentRelief);
+    const bool coldContinentSuppressed = coldContinentUniforms.ambientMoltenSkinParameters.x == 0.0f &&
+                                         coldContinentUniforms.ambientMoltenSkinParameters.y == 0.0f;
+
+    // 2. Even when ambientMoltenSkinParameters IS active in the shader, a freshly excavated 2,200 K bolide crater
+    // floor (above referenceBulk + 280 K) retains 100% of its 2,200 K blackbody radiance, while a 1,794 K ocean
+    // still cools down cleanly to 1,280 K.
+    const float evaluatedCraterKelvin = evaluateAmbientQuiescentSkinTemperatureKelvin(*ambientOceanSnapshot, 2200.0f);
+    const float evaluatedOceanKelvin = evaluateAmbientQuiescentSkinTemperatureKelvin(*ambientOceanSnapshot, 1794.0f);
+    const bool cpuParityPreserved =
+        std::abs(evaluatedCraterKelvin - 2200.0f) < 1.0e-3f && std::abs(evaluatedOceanKelvin - 1280.0f) < 1.0f;
+
+    const SurfaceRelief baselineCraterRelief = makeUniformPlanetaryRelief(2200.0f, 802U, nullptr);
+    const SurfaceRelief craterWithAmbientOceanRelief = makeUniformPlanetaryRelief(2200.0f, 803U, ambientOceanSnapshot);
+    const SurfaceRelief baselineOceanRelief = makeUniformPlanetaryRelief(1794.0f, 804U, nullptr);
+    const SurfaceRelief cooledOceanRelief = makeUniformPlanetaryRelief(1794.0f, 805U, ambientOceanSnapshot);
+
+    const auto baselineCraterSurface = renderSyntheticSurfaceScene(
+        graphicsDevice, renderer, skyTextures, explorer, baselineCraterRelief, testPlanetRadiusMeters, nightSky, false);
+    const auto protectedCraterSurface =
+        renderSyntheticSurfaceScene(graphicsDevice, renderer, skyTextures, explorer, craterWithAmbientOceanRelief,
+                                    testPlanetRadiusMeters, nightSky, false);
+    const auto baselineOceanSurface = renderSyntheticSurfaceScene(
+        graphicsDevice, renderer, skyTextures, explorer, baselineOceanRelief, testPlanetRadiusMeters, nightSky, false);
+    const auto cooledOceanSurface = renderSyntheticSurfaceScene(
+        graphicsDevice, renderer, skyTextures, explorer, cooledOceanRelief, testPlanetRadiusMeters, nightSky, false);
+    if (!baselineCraterSurface || !protectedCraterSurface || !baselineOceanSurface || !cooledOceanSurface) {
+        return false;
+    }
+
+    const auto baselineCrater = measureSurfacePatchColor(*baselineCraterSurface, 120, 80, 80, 60);
+    const auto protectedCrater = measureSurfacePatchColor(*protectedCraterSurface, 120, 80, 80, 60);
+    const auto baselineOcean = measureSurfacePatchColor(*baselineOceanSurface, 120, 80, 80, 60);
+    const auto cooledOcean = measureSurfacePatchColor(*cooledOceanSurface, 120, 80, 80, 60);
+
+    const double craterLuminanceDelta = std::abs(protectedCrater.meanLuminance - baselineCrater.meanLuminance);
+    const bool craterRadiancePreserved = baselineCrater.meanLuminance > 150.0 && craterLuminanceDelta < 1.0;
+    const bool oceanStillCools =
+        baselineOcean.meanLuminance > 90.0 && cooledOcean.meanLuminance < baselineOcean.meanLuminance * 0.55;
+    std::printf("[surface-lighting] bolide-crater-thermal coldSuppressed=%d cpu(crater=%.1f K ocean=%.1f K) "
+                "gpuCrater=(base=%.1f prot=%.1f dLum=%.3f) gpuOcean=(base=%.1f cooled=%.1f)\n",
+                coldContinentSuppressed ? 1 : 0, evaluatedCraterKelvin, evaluatedOceanKelvin,
+                baselineCrater.meanLuminance, protectedCrater.meanLuminance, craterLuminanceDelta,
+                baselineOcean.meanLuminance, cooledOcean.meanLuminance);
+    return coldContinentSuppressed && cpuParityPreserved && craterRadiancePreserved && oceanStillCools;
+}
+
 [[nodiscard]] bool verifyHudSkinTemperatureAndProofs(render::device::GraphicsDevice& headless) {
     std::filesystem::path proofDirectory{};
     if (const char* environmentPath = std::getenv("DERIVEAN_PHASE4R2_PROOF_DIR");
@@ -514,16 +621,35 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
         const auto& grid = *cells.grid;
         std::uint32_t coolestCell = 0U;
         float coolestSkinKelvin = 1.0e9f;
+        std::uint32_t hottestCell = 0U;
+        float hottestSkinKelvin = -1.0f;
         for (std::uint32_t cell = 0U; cell < grid.totalCellCount; ++cell) {
             if (cells.cellSurfaceTemperaturesKelvin[cell] < coolestSkinKelvin) {
                 coolestSkinKelvin = cells.cellSurfaceTemperaturesKelvin[cell];
                 coolestCell = cell;
             }
+            if (cells.cellSurfaceTemperaturesKelvin[cell] > hottestSkinKelvin) {
+                hottestSkinKelvin = cells.cellSurfaceTemperaturesKelvin[cell];
+                hottestCell = cell;
+            }
         }
         const auto coolestDirection = grid.cellDirections[coolestCell];
         passed &= scene.planet.setDaylight(true).has_value();
-        passed &= scene.planet.enterLocalSurface(coolestDirection, true, 12.0, 0.0, -0.25).has_value();
+        // Visit the hottest magma cell and step live time first so lastAmbientOceanReference is populated, then
+        // teleport to the cold continent and confirm no stale ambientOnly magma-ocean cooling snapshot leaks over.
+        if (hottestSkinKelvin > 1450.0f) {
+            passed &=
+                scene.planet.enterLocalSurface(grid.cellDirections[hottestCell], true, 12.0, 0.0, -0.25).has_value();
+            passed &= scene.planet.stepSurfaceLiveTime(2.0).has_value();
+            passed &= scene.planet.teleportSurface(coolestDirection).has_value();
+        } else {
+            passed &= scene.planet.enterLocalSurface(coolestDirection, true, 12.0, 0.0, -0.25).has_value();
+        }
         passed &= (drawDesktop(headless, desktop, &frame, &scene) == DesktopFrameResult::Complete);
+        const auto& activeRelief = scene.planet.surfaceState().relief;
+        const bool noLeakedAmbientOceanOnColdContinent =
+            !activeRelief || !activeRelief->localFlow || !activeRelief->localFlow->ambientOnly;
+        passed &= noLeakedAmbientOceanOnColdContinent;
 
         const double hudSkinKelvin = scene.planet.surfaceState().surfaceSkinTemperatureKelvin;
         std::string statusText;
@@ -579,6 +705,7 @@ bool verifySurfaceLighting(render::device::GraphicsDevice&) {
             passed &= verifyDirectMoonlightContract(headless, renderer, skyTextures);
             passed &= verifyClipmapRingSeamContinuityContract(headless, renderer, skyTextures);
             passed &= verifyPartialMeltOceanHorizonContinuity();
+            passed &= verifyFreshBolideCraterThermalPreservationContract(headless, renderer, skyTextures);
         }
         skyTextures.release();
         renderer.release();

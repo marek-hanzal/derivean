@@ -28,6 +28,7 @@ struct ArchivedSurfaceFlowTileState {
     std::vector<double> cellAccretedBedThicknessesMeters;
     std::vector<double> cellTemperaturesKelvin;
     std::vector<double> cellSkinTemperaturesKelvin;
+    std::vector<double> cellCrustThicknessMeters;
     std::vector<double> cellDensitiesKilogramsPerCubicMeter;
     std::vector<double> cellLiquidMassFractions;
     std::vector<float> cellIronFractions;

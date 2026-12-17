@@ -52,6 +52,7 @@ struct PersistentSurfaceFlowStore {
     simulation::surfaceFlow::SurfaceFlowState coupledStateBuffer{};
     simulation::surfaceFlow::SurfaceFlowState coupledRollbackStateBuffer{};
     std::vector<double> coupledSkinTemperaturesBuffer{};
+    std::vector<double> coupledCrustThicknessesBuffer{};
     std::vector<double> coupledMomentumScratchDischarges{};
     PreStepThermalSkinSnapshot coupledThermalSkinSnapshot{};
     bool coupledStateBufferResident = false;

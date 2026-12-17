@@ -99,33 +99,9 @@ SampledSurfaceCell evaluateDynamicFlowCell(const LocalSurfaceFlowSnapshot& local
                                   weightNorthEast * localFlow.surfaceElevationMeters[northEastIndex];
 
     const bool hasMobileDepth = localFlow.mobileDepthMeters.size() >= stride * stride;
-    bool useMixedShorelinePath = false;
-    bool wetSouthWest = false;
-    bool wetSouthEast = false;
-    bool wetNorthWest = false;
-    bool wetNorthEast = false;
-    float depthSouthWest = 0.0f;
-    float depthSouthEast = 0.0f;
-    float depthNorthWest = 0.0f;
-    float depthNorthEast = 0.0f;
-    if (hasMobileDepth) {
-        constexpr float wettingThresholdMeters = 1.0e-3f;
-        depthSouthWest = localFlow.mobileDepthMeters[southWestIndex];
-        depthSouthEast = localFlow.mobileDepthMeters[southEastIndex];
-        depthNorthWest = localFlow.mobileDepthMeters[northWestIndex];
-        depthNorthEast = localFlow.mobileDepthMeters[northEastIndex];
-        wetSouthWest = depthSouthWest > wettingThresholdMeters;
-        wetSouthEast = depthSouthEast > wettingThresholdMeters;
-        wetNorthWest = depthNorthWest > wettingThresholdMeters;
-        wetNorthEast = depthNorthEast > wettingThresholdMeters;
-        const bool allWet = wetSouthWest && wetSouthEast && wetNorthWest && wetNorthEast;
-        const bool allDry = !wetSouthWest && !wetSouthEast && !wetNorthWest && !wetNorthEast;
-        useMixedShorelinePath = !allWet && !allDry;
-    }
-
     float patchTemperature = 0.0f;
     glm::vec3 patchAlbedo{0.0f, 0.0f, 0.0f};
-    if (!useMixedShorelinePath) {
+    if (!hasMobileDepth) {
         patchTemperature =
             static_cast<float>(weightSouthWest * static_cast<double>(localFlow.temperatureKelvin[southWestIndex]) +
                                weightSouthEast * static_cast<double>(localFlow.temperatureKelvin[southEastIndex]) +
@@ -136,56 +112,23 @@ SampledSurfaceCell evaluateDynamicFlowCell(const LocalSurfaceFlowSnapshot& local
                       static_cast<float>(weightNorthWest) * localFlow.matteAlbedoRgb[northWestIndex] +
                       static_cast<float>(weightNorthEast) * localFlow.matteAlbedoRgb[northEastIndex];
     } else {
-        double wetWeightSum = 0.0;
-        double wetTemperatureSum = 0.0;
-        glm::vec3 wetAlbedoSum{0.0f, 0.0f, 0.0f};
-        double dryWeightSum = 0.0;
-        double dryTemperatureSum = 0.0;
-        glm::vec3 dryAlbedoSum{0.0f, 0.0f, 0.0f};
-        const auto accumulateCorner = [&](std::size_t cornerIndex, double cornerWeight, bool isWet) noexcept {
-            const double cornerTemperature = static_cast<double>(localFlow.temperatureKelvin[cornerIndex]);
-            const glm::vec3& cornerAlbedo = localFlow.matteAlbedoRgb[cornerIndex];
-            if (isWet) {
-                wetWeightSum += cornerWeight;
-                wetTemperatureSum += cornerWeight * cornerTemperature;
-                wetAlbedoSum += static_cast<float>(cornerWeight) * cornerAlbedo;
-            } else {
-                dryWeightSum += cornerWeight;
-                dryTemperatureSum += cornerWeight * cornerTemperature;
-                dryAlbedoSum += static_cast<float>(cornerWeight) * cornerAlbedo;
-            }
+        const auto makeCornerSample = [&](std::size_t cornerIndex, double cornerWeight) noexcept {
+            return ShorelineBlendCornerSample{
+                .temperatureKelvin = localFlow.temperatureKelvin[cornerIndex],
+                .liquidMassFraction = 0.0f,
+                .mobileDepthMeters = localFlow.mobileDepthMeters[cornerIndex],
+                .matteAlbedoRgb = localFlow.matteAlbedoRgb[cornerIndex],
+                .bilinearWeight = cornerWeight,
+            };
         };
-        accumulateCorner(southWestIndex, weightSouthWest, wetSouthWest);
-        accumulateCorner(southEastIndex, weightSouthEast, wetSouthEast);
-        accumulateCorner(northWestIndex, weightNorthWest, wetNorthWest);
-        accumulateCorner(northEastIndex, weightNorthEast, wetNorthEast);
-
-        const auto smoothstepUnit = [](float value, float edgeStart, float edgeEnd) noexcept -> float {
-            const float fraction = std::clamp((value - edgeStart) / (edgeEnd - edgeStart), 0.0f, 1.0f);
-            return fraction * fraction * (3.0f - 2.0f * fraction);
-        };
-        const float subCellDepthMeters = static_cast<float>(weightSouthWest * static_cast<double>(depthSouthWest) +
-                                                            weightSouthEast * static_cast<double>(depthSouthEast) +
-                                                            weightNorthWest * static_cast<double>(depthNorthWest) +
-                                                            weightNorthEast * static_cast<double>(depthNorthEast));
-        const float wetFractionFloat = static_cast<float>(wetWeightSum);
-        const float occupancyBlend = smoothstepUnit(wetFractionFloat, 0.42f, 0.62f);
-        const float depthGate = smoothstepUnit(subCellDepthMeters, 0.005f, 0.06f);
-        const float wetEdgeContinuity = smoothstepUnit(wetFractionFloat, 0.85f, 1.0f);
-        const float shorelineBlend = occupancyBlend * std::max(depthGate, wetEdgeContinuity);
-
-        const float dryTemperature = dryWeightSum > 1.0e-9
-                                         ? static_cast<float>(dryTemperatureSum / dryWeightSum)
-                                         : static_cast<float>(wetTemperatureSum / std::max(wetWeightSum, 1.0e-9));
-        const float wetTemperature =
-            wetWeightSum > 1.0e-9 ? static_cast<float>(wetTemperatureSum / wetWeightSum) : dryTemperature;
-        const glm::vec3 dryAlbedo = dryWeightSum > 1.0e-9
-                                        ? (dryAlbedoSum / static_cast<float>(dryWeightSum))
-                                        : (wetAlbedoSum / static_cast<float>(std::max(wetWeightSum, 1.0e-9)));
-        const glm::vec3 wetAlbedo =
-            wetWeightSum > 1.0e-9 ? (wetAlbedoSum / static_cast<float>(wetWeightSum)) : dryAlbedo;
-        patchTemperature = dryTemperature + shorelineBlend * (wetTemperature - dryTemperature);
-        patchAlbedo = dryAlbedo + shorelineBlend * (wetAlbedo - dryAlbedo);
+        const BlendedShorelineOverlayAttributes blended = blendFourCornerShorelineOverlayAttributes({{
+            makeCornerSample(southWestIndex, weightSouthWest),
+            makeCornerSample(southEastIndex, weightSouthEast),
+            makeCornerSample(northWestIndex, weightNorthWest),
+            makeCornerSample(northEastIndex, weightNorthEast),
+        }});
+        patchTemperature = blended.temperatureKelvin;
+        patchAlbedo = blended.matteAlbedoRgb;
     }
 
     const float blendFloat = cellTemplate.blendWeight;

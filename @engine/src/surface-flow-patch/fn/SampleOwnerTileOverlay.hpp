@@ -75,6 +75,21 @@ struct SampledCellOverlay {
                             archived.cellAccretedBedThicknessesMeters[cellIndex], baseAlbedo);
 }
 
+template <typename CellType, typename MemberPointer>
+[[nodiscard]] inline double blendFourCornerOverlayMember(const CellType& northWest, const CellType& northEast,
+                                                         const CellType& southWest, const CellType& southEast,
+                                                         double weightEast, double weightSouth,
+                                                         MemberPointer member) noexcept {
+    const double weightNorthWest = (1.0 - weightEast) * (1.0 - weightSouth);
+    const double weightNorthEast = weightEast * (1.0 - weightSouth);
+    const double weightSouthWest = (1.0 - weightEast) * weightSouth;
+    const double weightSouthEast = weightEast * weightSouth;
+    return weightNorthWest * static_cast<double>(northWest.*member) +
+           weightNorthEast * static_cast<double>(northEast.*member) +
+           weightSouthWest * static_cast<double>(southWest.*member) +
+           weightSouthEast * static_cast<double>(southEast.*member);
+}
+
 [[nodiscard]] inline SampledCellOverlay sampleOwnerTileBilinear(const OwnerTileReadView& view,
                                                                 double horizontalFraction,
                                                                 double verticalFraction) noexcept {
@@ -103,18 +118,22 @@ struct SampledCellOverlay {
     const double weightNorthEast = weightEast * (1.0 - weightSouth);
     const double weightSouthWest = (1.0 - weightEast) * weightSouth;
     const double weightSouthEast = weightEast * weightSouth;
-    const auto blend = [&](auto member) noexcept {
-        return weightNorthWest * static_cast<double>(northWest.*member) +
-               weightNorthEast * static_cast<double>(northEast.*member) +
-               weightSouthWest * static_cast<double>(southWest.*member) +
-               weightSouthEast * static_cast<double>(southEast.*member);
-    };
     return SampledCellOverlay{
-        .surfaceElevationMeters = blend(&SampledCellOverlay::surfaceElevationMeters),
-        .temperatureKelvin = static_cast<float>(blend(&SampledCellOverlay::temperatureKelvin)),
-        .liquidMassFraction = static_cast<float>(blend(&SampledCellOverlay::liquidMassFraction)),
-        .mobileDepthMeters = static_cast<float>(blend(&SampledCellOverlay::mobileDepthMeters)),
-        .accretedBedThicknessMeters = static_cast<float>(blend(&SampledCellOverlay::accretedBedThicknessMeters)),
+        .surfaceElevationMeters =
+            blendFourCornerOverlayMember(northWest, northEast, southWest, southEast, weightEast, weightSouth,
+                                         &SampledCellOverlay::surfaceElevationMeters),
+        .temperatureKelvin =
+            static_cast<float>(blendFourCornerOverlayMember(northWest, northEast, southWest, southEast, weightEast,
+                                                            weightSouth, &SampledCellOverlay::temperatureKelvin)),
+        .liquidMassFraction =
+            static_cast<float>(blendFourCornerOverlayMember(northWest, northEast, southWest, southEast, weightEast,
+                                                            weightSouth, &SampledCellOverlay::liquidMassFraction)),
+        .mobileDepthMeters =
+            static_cast<float>(blendFourCornerOverlayMember(northWest, northEast, southWest, southEast, weightEast,
+                                                            weightSouth, &SampledCellOverlay::mobileDepthMeters)),
+        .accretedBedThicknessMeters = static_cast<float>(
+            blendFourCornerOverlayMember(northWest, northEast, southWest, southEast, weightEast, weightSouth,
+                                         &SampledCellOverlay::accretedBedThicknessMeters)),
         .matteAlbedoRgb = static_cast<float>(weightNorthWest) * northWest.matteAlbedoRgb +
                           static_cast<float>(weightNorthEast) * northEast.matteAlbedoRgb +
                           static_cast<float>(weightSouthWest) * southWest.matteAlbedoRgb +

@@ -39,6 +39,24 @@ inline constexpr double defaultRadiativeSurfaceSkinThicknessMeters = 0.005;
 // Effective conductive boundary-layer thickness [m] insulating a stagnant chilled silicate skin from isothermal
 // bulk magma underneath (Keszthelyi & Denlinger 1996; Turcotte & Schubert 2014, Chapter 4).
 inline constexpr double defaultRadiativeConductiveBoundaryLayerMeters = 0.036;
+// Physical bounds [m] on dynamic conductive chilled-crust boundary layer thickness during surface convection
+// and Rayleigh-Taylor basal delamination (Hon et al. 1994; Solomatov 2000; Turcotte & Schubert 2014, Ch. 4 & 6).
+inline constexpr double defaultMinimumConvectiveCrustThicknessMeters = 0.004;
+inline constexpr double defaultMaximumConvectiveCrustThicknessMeters = 0.72;
+// Critical thermal boundary-layer Rayleigh number governing negative-buoyancy crustal foundering
+// (Turcotte & Schubert 2014, Eq. 6.322; Solomatov 2000).
+inline constexpr double defaultCriticalBoundaryLayerRayleighNumber = 1000.0;
+// Incubation window [s] over which initial thermal boundary-layer instability matures from uniform t = 0 melt
+// into differentiated chilled basaltic plates and incandescent convective rifts.
+inline constexpr double defaultConvectiveCrustOnsetStartSeconds = 1.5;
+inline constexpr double defaultConvectiveCrustOnsetEndSeconds = 5.0;
+// Characteristic 3D world-space convective plate and secondary fracture length scales [m] on active magma oceans.
+inline constexpr double defaultConvectivePrimaryCellScaleMeters = 52.0;
+inline constexpr double defaultConvectiveSecondaryCellScaleMeters = 24.0;
+// Effective porous/vesicular basaltic crust thermal-impedance growth multiplier relative to dense silicate diffusivity
+// (Hon et al. 1994; Keszthelyi & Denlinger 1996) and peak buoyant rift upwelling renewal rate [1/s] (Solomatov 2000).
+inline constexpr double defaultConvectiveCrustGrowthDiffusivityScale = 7200.0;
+inline constexpr double defaultPeakConvectiveRiftRenewalRatePerSecond = 1.95;
 // Viscoelastic-brittle silicate crust tensile yield rate [1/s] below which calm long-wavelength tidal swells flex the
 // chilled skin plastically without tearing, and brittle tensile rupture strain converting excess positive horizontal
 // velocity divergence into localized incandescent crust-tearing renewal rate [1/s] (Hon et al. 1994; Turcotte &

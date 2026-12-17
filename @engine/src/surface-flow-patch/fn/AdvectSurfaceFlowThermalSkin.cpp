@@ -1,4 +1,4 @@
-// Cohesive conservative thermal-skin energy anomaly advection (~305 lines): pre-step capture, 3-pass parallel
+// Cohesive conservative thermal-skin energy anomaly advection (~348 lines): pre-step capture, 3-pass parallel
 // CSR cell-gather advection with exact opposite-sign flux conservation, and two-layer energy totals.
 #include "surface-flow-patch/fn/AdvanceSurfaceFlowThermalSkin.hpp"
 
@@ -23,30 +23,52 @@ constexpr std::size_t parallelSkinAdvectionEdgeChunkSize = 2048U;
 [[nodiscard]] double computeCellBoundarySkinEnergyDeltaJoules(
     const SurfaceFlowGraph& graph, const SurfaceFlowWorkspace& workspace, const PreStepThermalSkinSnapshot& snapshot,
     std::span<const SurfaceFlowCellState> cells, std::span<const double> perTileAmbientSkinRatios,
-    std::size_t cellsPerTile, std::size_t cellIndex) noexcept {
+    std::size_t cellsPerTile, std::size_t cellIndex,
+    std::span<const ActiveTileConvectiveThermalSummary> perTileConvectiveSummaries,
+    std::span<const LocalSurfaceFlowPatch* const> tiles) noexcept {
     const double boundaryVolume = workspace.boundaryVolumeFluxesCubicMeters[cellIndex];
     const double preVolume = snapshot.mobileVolumesCubicMeters[cellIndex];
-    if (boundaryVolume == 0.0 || !(preVolume > 0.0)) {
+    const double domainMobility = std::clamp(snapshot.domainSkinAdvectionMobility, 0.0, 1.0);
+    if (boundaryVolume == 0.0 || !(preVolume > 0.0) || !(domainMobility > 0.0)) {
         return 0.0;
     }
     if (boundaryVolume < 0.0) {
+        const double effectiveOutflowVolume = (-boundaryVolume) * domainMobility;
         const double totalOutflow = snapshot.cellOutflowVolumesCubicMeters[cellIndex];
         const double outflowScale = totalOutflow > preVolume ? (preVolume / totalOutflow) : 1.0;
-        const double outflowFraction = (-boundaryVolume / preVolume) * outflowScale;
+        const double outflowFraction = (effectiveOutflowVolume / preVolume) * outflowScale;
         return -outflowFraction * snapshot.skinEnergyAnomaliesJoules[cellIndex];
     }
-    // Incoming ocean across open outer boundaries arrives already cooled to the planet's co-evolved
-    // quiescent radiative skin temperature rather than unchilled bulk magma temperature.
-    const double inflowFraction = std::min(1.0, boundaryVolume / preVolume);
+    // Incoming ocean across open outer boundaries arrives with the surrounding ocean's co-evolved convective
+    // plate/rift skin state (falling back to quiescent ambient ratio when convective plates are inactive) so
+    // moving rifts and chilled rafts enter open inflow edges seamlessly with zero cross-domain seam lag.
+    const double inflowFraction = std::min(1.0, (boundaryVolume * domainMobility) / preVolume);
     double incomingAnomalyJoules = snapshot.skinEnergyAnomaliesJoules[cellIndex];
     if (cellsPerTile > 0U && cellIndex < cells.size()) {
         const std::size_t tileIndex = cellIndex / cellsPerTile;
-        if (tileIndex < perTileAmbientSkinRatios.size() && perTileAmbientSkinRatios[tileIndex] > 0.0 &&
-            perTileAmbientSkinRatios[tileIndex] < 1.0) {
-            const auto& cell = cells[cellIndex];
-            if (cell.mobileDepthMeters > 0.0) {
-                const double incomingSkinTemperature = std::clamp(
-                    cell.temperatureKelvin * perTileAmbientSkinRatios[tileIndex], 1.0, cell.temperatureKelvin);
+        const std::size_t localCellIndex = cellIndex % cellsPerTile;
+        const auto& cell = cells[cellIndex];
+        if (cell.mobileDepthMeters > 0.0) {
+            double incomingSkinTemperature = 0.0;
+            if (tileIndex < perTileConvectiveSummaries.size() && perTileConvectiveSummaries[tileIndex].valid &&
+                tileIndex < tiles.size() && tiles[tileIndex] != nullptr &&
+                localCellIndex < tiles[tileIndex]->cellDirectionsUnit.size()) {
+                const auto& tile = *tiles[tileIndex];
+                const ConvectivePlateSample geometry =
+                    localCellIndex < tile.cellConvectivePlateSamples.size()
+                        ? tile.cellConvectivePlateSamples[localCellIndex]
+                        : evaluateWorldConvectivePlateField(tile.cellDirectionsUnit[localCellIndex],
+                                                            tile.planetRadiusMeters);
+                incomingSkinTemperature =
+                    std::clamp(evaluateConvectiveSummaryTemperatureKelvin(perTileConvectiveSummaries[tileIndex],
+                                                                          static_cast<double>(geometry.riftWeight)),
+                               1.0, cell.temperatureKelvin);
+            } else if (tileIndex < perTileAmbientSkinRatios.size() && perTileAmbientSkinRatios[tileIndex] > 0.0 &&
+                       perTileAmbientSkinRatios[tileIndex] < 1.0) {
+                incomingSkinTemperature = std::clamp(cell.temperatureKelvin * perTileAmbientSkinRatios[tileIndex], 1.0,
+                                                     cell.temperatureKelvin);
+            }
+            if (incomingSkinTemperature > 0.0) {
                 const double skinThickness = computeRadiativeSkinThicknessMetersInline(cell.mobileDepthMeters);
                 const double skinMass =
                     cell.densityKilogramsPerCubicMeter * skinThickness * graph.cellAreasSquareMeters[cellIndex];
@@ -73,6 +95,8 @@ void capturePreStepThermalSkinSnapshot(const LocalSurfaceFlowPatch& patch, PreSt
     snapshotOut.densitiesKilogramsPerCubicMeter.resize(cellCount);
     snapshotOut.skinEnergyAnomaliesJoules.resize(cellCount);
 
+    std::size_t wetSilicateCellCount = 0U;
+    std::size_t crystalLockedWetCellCount = 0U;
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         const auto& cell = patch.state.cells[cellIndex];
         const double area = patch.sharedGraph->cellAreasSquareMeters[cellIndex];
@@ -83,13 +107,23 @@ void capturePreStepThermalSkinSnapshot(const LocalSurfaceFlowPatch& patch, PreSt
             const double skinThickness = computeRadiativeSkinThicknessMetersInline(cell.mobileDepthMeters);
             const double skinMass = cell.densityKilogramsPerCubicMeter * skinThickness * area;
             const double bulkSpecificEnergy = computeCellSpecificInternalEnergyInline(cell, cell.temperatureKelvin);
-            const double skinSpecificEnergy =
-                computeCellSpecificInternalEnergyInline(cell, patch.cellSkinTemperaturesKelvin[cellIndex]);
+            const double skinTemperature = patch.cellSkinTemperaturesKelvin[cellIndex];
+            const double skinSpecificEnergy = computeCellSpecificInternalEnergyInline(cell, skinTemperature);
             snapshotOut.skinEnergyAnomaliesJoules[cellIndex] = skinMass * (skinSpecificEnergy - bulkSpecificEnergy);
+            if (cell.liquidusTemperatureKelvin > cell.solidusTemperatureKelvin) {
+                ++wetSilicateCellCount;
+                const double crustThickness =
+                    cellIndex < patch.cellCrustThicknessMeters.size() ? patch.cellCrustThicknessMeters[cellIndex] : 0.0;
+                if (isWetSilicateCellSkinCrystalLocked(cell, skinTemperature, crustThickness)) {
+                    ++crystalLockedWetCellCount;
+                }
+            }
         } else {
             snapshotOut.skinEnergyAnomaliesJoules[cellIndex] = 0.0;
         }
     }
+    snapshotOut.domainSkinAdvectionMobility =
+        evaluateDomainCrustalLidAdvectionMobility(wetSilicateCellCount, crystalLockedWetCellCount);
 }
 
 double computeMeanWetTileSkinTemperatureRatio(std::span<const SurfaceFlowCellState> cells,
@@ -113,17 +147,27 @@ double computeMeanWetTileSkinTemperatureRatio(std::span<const SurfaceFlowCellSta
     return std::clamp(skinSumKelvin / bulkSumKelvin, 0.0, 1.0);
 }
 
-void advectSkinEnergyAnomaliesConservatively(const SurfaceFlowGraph& graph, const SurfaceFlowWorkspace& workspace,
-                                             PreStepThermalSkinSnapshot& snapshot,
-                                             std::span<const SurfaceFlowCellState> cells,
-                                             std::span<const double> perTileAmbientSkinRatios, std::size_t cellsPerTile,
-                                             core::WorkQueue* workQueue) {
+void advectSkinEnergyAnomaliesConservatively(
+    const SurfaceFlowGraph& graph, const SurfaceFlowWorkspace& workspace, PreStepThermalSkinSnapshot& snapshot,
+    std::span<const SurfaceFlowCellState> cells, std::span<const double> perTileAmbientSkinRatios,
+    std::size_t cellsPerTile, core::WorkQueue* workQueue,
+    std::span<const ActiveTileConvectiveThermalSummary> perTileConvectiveSummaries,
+    std::span<const LocalSurfaceFlowPatch* const> tiles, double /*runningElapsedSeconds*/) {
     const std::size_t cellCount = graph.cellAreasSquareMeters.size();
     const std::size_t edgeCount = graph.edges.size();
     snapshot.cellOutflowVolumesCubicMeters.resize(cellCount);
     snapshot.advectedSkinAnomaliesJoules.resize(cellCount);
     snapshot.edgeTransferredSkinEnergiesJoules.resize(edgeCount);
     snapshot.cellBoundarySkinEnergyDeltasJoules.resize(cellCount);
+
+    const double domainMobility = std::clamp(snapshot.domainSkinAdvectionMobility, 0.0, 1.0);
+    if (!(domainMobility > 0.0)) {
+        std::ranges::fill(snapshot.cellOutflowVolumesCubicMeters, 0.0);
+        snapshot.advectedSkinAnomaliesJoules = snapshot.skinEnergyAnomaliesJoules;
+        std::ranges::fill(snapshot.edgeTransferredSkinEnergiesJoules, 0.0);
+        std::ranges::fill(snapshot.cellBoundarySkinEnergyDeltasJoules, 0.0);
+        return;
+    }
 
     const bool hasAdjacency = graph.cellEdgeOffsets.size() == cellCount + 1U &&
                               graph.cellEdgeIndices.size() == edgeCount * 2U &&
@@ -140,12 +184,12 @@ void advectSkinEnergyAnomaliesConservatively(const SurfaceFlowGraph& graph, cons
             }
             const auto& edge = graph.edges[edgeIndex];
             const std::uint32_t donorIndex = volumeFlux > 0.0 ? edge.firstCellIndex : edge.secondCellIndex;
-            snapshot.cellOutflowVolumesCubicMeters[donorIndex] += std::abs(volumeFlux);
+            snapshot.cellOutflowVolumesCubicMeters[donorIndex] += std::abs(volumeFlux) * domainMobility;
         }
         for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
             const double boundaryVolume = workspace.boundaryVolumeFluxesCubicMeters[cellIndex];
             if (boundaryVolume < 0.0) {
-                snapshot.cellOutflowVolumesCubicMeters[cellIndex] += -boundaryVolume;
+                snapshot.cellOutflowVolumesCubicMeters[cellIndex] += (-boundaryVolume) * domainMobility;
             }
         }
         for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
@@ -162,16 +206,17 @@ void advectSkinEnergyAnomaliesConservatively(const SurfaceFlowGraph& graph, cons
             }
             const double totalOutflow = snapshot.cellOutflowVolumesCubicMeters[donorIndex];
             const double outflowScale = totalOutflow > donorVolume ? (donorVolume / totalOutflow) : 1.0;
-            const double transferredEnergy =
-                (std::abs(volumeFlux) / donorVolume) * outflowScale * snapshot.skinEnergyAnomaliesJoules[donorIndex];
+            const double transferredEnergy = ((std::abs(volumeFlux) * domainMobility) / donorVolume) * outflowScale *
+                                             snapshot.skinEnergyAnomaliesJoules[donorIndex];
             snapshot.advectedSkinAnomaliesJoules[donorIndex] -= transferredEnergy;
             snapshot.advectedSkinAnomaliesJoules[receiverIndex] += transferredEnergy;
             snapshot.edgeTransferredSkinEnergiesJoules[edgeIndex] =
                 volumeFlux > 0.0 ? transferredEnergy : -transferredEnergy;
         }
         for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-            const double boundaryDelta = computeCellBoundarySkinEnergyDeltaJoules(
-                graph, workspace, snapshot, cells, perTileAmbientSkinRatios, cellsPerTile, cellIndex);
+            const double boundaryDelta =
+                computeCellBoundarySkinEnergyDeltaJoules(graph, workspace, snapshot, cells, perTileAmbientSkinRatios,
+                                                         cellsPerTile, cellIndex, perTileConvectiveSummaries, tiles);
             snapshot.advectedSkinAnomaliesJoules[cellIndex] += boundaryDelta;
             snapshot.cellBoundarySkinEnergyDeltasJoules[cellIndex] = boundaryDelta;
         }
@@ -195,12 +240,12 @@ void advectSkinEnergyAnomaliesConservatively(const SurfaceFlowGraph& graph, cons
                 const double signedOutflow = static_cast<double>(graph.cellEdgeSigns[slot]) *
                                              workspace.edgeVolumeFluxesCubicMeters[graph.cellEdgeIndices[slot]];
                 if (signedOutflow > 0.0) {
-                    totalOutflow += signedOutflow;
+                    totalOutflow += signedOutflow * domainMobility;
                 }
             }
             const double boundaryVolume = workspace.boundaryVolumeFluxesCubicMeters[cellIndex];
             if (boundaryVolume < 0.0) {
-                totalOutflow += -boundaryVolume;
+                totalOutflow += (-boundaryVolume) * domainMobility;
             }
             snapshot.cellOutflowVolumesCubicMeters[cellIndex] = totalOutflow;
         }
@@ -232,8 +277,8 @@ void advectSkinEnergyAnomaliesConservatively(const SurfaceFlowGraph& graph, cons
             }
             const double totalOutflow = snapshot.cellOutflowVolumesCubicMeters[donorIndex];
             const double outflowScale = totalOutflow > donorVolume ? (donorVolume / totalOutflow) : 1.0;
-            const double transferredEnergy =
-                (std::abs(volumeFlux) / donorVolume) * outflowScale * snapshot.skinEnergyAnomaliesJoules[donorIndex];
+            const double transferredEnergy = ((std::abs(volumeFlux) * domainMobility) / donorVolume) * outflowScale *
+                                             snapshot.skinEnergyAnomaliesJoules[donorIndex];
             snapshot.edgeTransferredSkinEnergiesJoules[edgeIndex] =
                 volumeFlux > 0.0 ? transferredEnergy : -transferredEnergy;
         }
@@ -258,8 +303,9 @@ void advectSkinEnergyAnomaliesConservatively(const SurfaceFlowGraph& graph, cons
                 anomaly -= static_cast<double>(graph.cellEdgeSigns[slot]) *
                            snapshot.edgeTransferredSkinEnergiesJoules[graph.cellEdgeIndices[slot]];
             }
-            const double boundaryDelta = computeCellBoundarySkinEnergyDeltaJoules(
-                graph, workspace, snapshot, cells, perTileAmbientSkinRatios, cellsPerTile, cellIndex);
+            const double boundaryDelta =
+                computeCellBoundarySkinEnergyDeltaJoules(graph, workspace, snapshot, cells, perTileAmbientSkinRatios,
+                                                         cellsPerTile, cellIndex, perTileConvectiveSummaries, tiles);
             snapshot.cellBoundarySkinEnergyDeltasJoules[cellIndex] = boundaryDelta;
             snapshot.advectedSkinAnomaliesJoules[cellIndex] = anomaly + boundaryDelta;
         }

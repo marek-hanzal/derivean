@@ -1,4 +1,4 @@
-// Cohesive cold-archive pack/restore and parallel domain tile acquisition (~300 lines): losslessly archives and
+// Cohesive cold-archive pack/restore and parallel domain tile acquisition (~309 lines): losslessly archives and
 // restores evolved tiles (including authoritative EOS albedos) and builds missing domain tiles in parallel.
 #include "surface-flow-patch/fn/ArchiveSurfaceFlowTileState.hpp"
 
@@ -36,6 +36,7 @@ ArchivedSurfaceFlowTileState archiveLocalSurfaceFlowPatch(const LocalSurfaceFlow
     archived.cellAccretedBedThicknessesMeters.resize(cellCount);
     archived.cellTemperaturesKelvin.resize(cellCount);
     archived.cellSkinTemperaturesKelvin.resize(cellCount);
+    archived.cellCrustThicknessMeters.resize(cellCount);
     archived.cellDensitiesKilogramsPerCubicMeter.resize(cellCount);
     archived.cellLiquidMassFractions.resize(cellCount);
     archived.cellIronFractions = patch.cellIronFractions;
@@ -44,6 +45,7 @@ ArchivedSurfaceFlowTileState archiveLocalSurfaceFlowPatch(const LocalSurfaceFlow
     archived.edgeUnitDischargesSquareMetersPerSecond = patch.state.edgeUnitDischargesSquareMetersPerSecond;
 
     const bool hasSkinTemperatures = patch.cellSkinTemperaturesKelvin.size() == cellCount;
+    const bool hasCrustThicknesses = patch.cellCrustThicknessMeters.size() == cellCount;
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         const auto& cell = patch.state.cells[cellIndex];
         archived.cellBedElevationsMeters[cellIndex] = cell.bedElevationMeters;
@@ -52,6 +54,9 @@ ArchivedSurfaceFlowTileState archiveLocalSurfaceFlowPatch(const LocalSurfaceFlow
         archived.cellTemperaturesKelvin[cellIndex] = cell.temperatureKelvin;
         archived.cellSkinTemperaturesKelvin[cellIndex] =
             hasSkinTemperatures ? patch.cellSkinTemperaturesKelvin[cellIndex] : cell.temperatureKelvin;
+        archived.cellCrustThicknessMeters[cellIndex] = hasCrustThicknesses
+                                                           ? patch.cellCrustThicknessMeters[cellIndex]
+                                                           : defaultRadiativeConductiveBoundaryLayerMeters;
         archived.cellDensitiesKilogramsPerCubicMeter[cellIndex] = cell.densityKilogramsPerCubicMeter;
         archived.cellLiquidMassFractions[cellIndex] = cell.liquidMassFraction;
     }
@@ -97,6 +102,8 @@ bool restoreArchivedSurfaceFlowTile(
         patch.cellInitialSkinTemperaturesKelvin = archivedState.cellInitialSkinTemperaturesKelvin;
     }
     patch.cellSkinTemperaturesKelvin.resize(expectedCells);
+    patch.cellCrustThicknessMeters.resize(expectedCells);
+    const bool hasArchivedCrustThicknesses = archivedState.cellCrustThicknessMeters.size() == expectedCells;
     for (std::size_t cellIndex = 0U; cellIndex < expectedCells; ++cellIndex) {
         auto& cell = patch.state.cells[cellIndex];
         cell.bedElevationMeters = archivedState.cellBedElevationsMeters[cellIndex];
@@ -104,6 +111,9 @@ bool restoreArchivedSurfaceFlowTile(
         cell.accretedBedThicknessMeters = archivedState.cellAccretedBedThicknessesMeters[cellIndex];
         cell.temperatureKelvin = archivedState.cellTemperaturesKelvin[cellIndex];
         patch.cellSkinTemperaturesKelvin[cellIndex] = archivedState.cellSkinTemperaturesKelvin[cellIndex];
+        patch.cellCrustThicknessMeters[cellIndex] = hasArchivedCrustThicknesses
+                                                        ? archivedState.cellCrustThicknessMeters[cellIndex]
+                                                        : defaultRadiativeConductiveBoundaryLayerMeters;
         cell.densityKilogramsPerCubicMeter = archivedState.cellDensitiesKilogramsPerCubicMeter[cellIndex];
         cell.liquidMassFraction = archivedState.cellLiquidMassFractions[cellIndex];
     }

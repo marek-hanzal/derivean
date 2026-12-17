@@ -1,12 +1,10 @@
-// Cohesive persistent world-space surface-flow tile store (~255 lines): manages tile selection, catch-up,
-// LRU residency, wavefront stepping, and neighborhood snapshot publication.
 #include "surface-flow-patch/fn/PersistentSurfaceFlowStore.hpp"
 
 #include "surface-flow-patch/fn/ArchiveSurfaceFlowTileState.hpp"
-#include "surface-flow-patch/fn/BuildLocalSurfaceFlowPatch.hpp"
+#include "surface-flow-patch/fn/LocalizedNeighborhoodSurfaceFlowDomains.hpp"
 #include "surface-flow-patch/fn/PublishLocalSurfaceFlowSnapshot.hpp"
+#include "surface-flow-patch/fn/ResolveSurfaceFlowNeighborhood.hpp"
 #include "surface-flow-patch/fn/StepCoupledSurfaceFlowTiles.hpp"
-#include "surface-flow-patch/fn/StepLocalSurfaceFlowPatch.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowDomain.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowTileFrame.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
@@ -15,7 +13,6 @@
 #include <cmath>
 #include <glm/geometric.hpp>
 #include <utility>
-#include <vector>
 
 namespace derivean::engine::surfaceFlowPatch {
 namespace {
@@ -28,33 +25,6 @@ void releaseDormantSnapshotIfDifferent(PersistentSurfaceFlowStore& store,
     if (const auto iterator = store.tiles.find(*store.activeTileKey); iterator != store.tiles.end()) {
         iterator->second.patch.snapshot.reset();
     }
-}
-
-[[nodiscard]] std::expected<void, std::string> catchUpCoupledDomainToSessionTime(
-    PersistentSurfaceFlowStore& store, std::span<LocalSurfaceFlowPatch* const> activeDomainTiles,
-    std::uint64_t targetSubsteps, core::WorkQueue* workQueue) {
-    if (activeDomainTiles.empty()) {
-        return {};
-    }
-    const double configuredBatch = (std::isfinite(store.maximumCatchUpSeconds) && store.maximumCatchUpSeconds > 1.0e-9)
-                                       ? store.maximumCatchUpSeconds
-                                       : defaultLocalFlowMaximumCatchUpSeconds;
-    const auto batchBudgetSubsteps =
-        static_cast<std::uint64_t>(std::max(1.0, std::floor(configuredBatch / defaultLocalFlowMaximumSubstepSeconds)));
-    while (activeDomainTiles.front()->completedCanonicalSubsteps < targetSubsteps) {
-        const std::uint64_t currentSubsteps = activeDomainTiles.front()->completedCanonicalSubsteps;
-        const std::uint64_t batchSubsteps = std::min(targetSubsteps - currentSubsteps, batchBudgetSubsteps);
-        const double batchSeconds = static_cast<double>(batchSubsteps) * defaultLocalFlowMaximumSubstepSeconds;
-        auto stepped = stepCoupledSurfaceFlowTiles(
-            store, activeDomainTiles, activeDomainTiles.front()->lastSimulationClock, batchSeconds, workQueue);
-        if (!stepped) {
-            return std::unexpected(std::move(stepped.error()));
-        }
-        if (!(activeDomainTiles.front()->completedCanonicalSubsteps > currentSubsteps)) {
-            break;
-        }
-    }
-    return {};
 }
 
 } // namespace
@@ -93,17 +63,16 @@ bool synchronizePersistentSurfaceFlowStoreSession(PersistentSurfaceFlowStore& st
 
 bool shouldSwitchPersistentSurfaceFlowTile(const PersistentSurfaceFlowStore& store, glm::dvec3 currentDirectionUnit,
                                            double planetRadiusMeters, bool /*forceCanonicalSelection*/) noexcept {
-    const LocalSurfaceFlowPatch* activePatch = activePersistentSurfaceFlowTile(store);
-    if (activePatch == nullptr || !(planetRadiusMeters > 0.0)) {
+    if (activePersistentSurfaceFlowTile(store) == nullptr || !(planetRadiusMeters > 0.0)) {
         return true;
     }
     const double directionLength = glm::length(currentDirectionUnit);
     if (!std::isfinite(directionLength) || !(directionLength > 0.0)) {
         return false;
     }
-    const glm::dvec3 normalized = currentDirectionUnit / directionLength;
-    const WorldSurfaceFlowTileKey canonicalKey = quantizeWorldSurfaceFlowTileKey(
-        store.sourceRunIdentity, store.sourceMatterRevision, normalized, planetRadiusMeters);
+    const WorldSurfaceFlowTileKey canonicalKey =
+        quantizeWorldSurfaceFlowTileKey(store.sourceRunIdentity, store.sourceMatterRevision,
+                                        currentDirectionUnit / directionLength, planetRadiusMeters);
     return !store.activeTileKey || *store.activeTileKey != canonicalKey;
 }
 
@@ -150,45 +119,40 @@ std::expected<LocalSurfaceFlowPatch*, std::string> selectOrAcquirePersistentSurf
     store.tiles.at(selectedKey).lastAccessSequence = accessStamp;
 
     if (!(*selectedPatch)->hasActiveMobileFlow) {
-        (*selectedPatch)->completedCanonicalSubsteps = targetSubsteps;
-        (*selectedPatch)->localElapsedSeconds = effectiveSessionSeconds;
-        (*selectedPatch)->lastSimulationClock =
-            simulation::time::advanceSimulationClock(baseClock, effectiveSessionSeconds);
-        if (newlyInserted) {
-            evictAndArchiveOldestTilesAboveLimit(
-                store, false, std::max<std::size_t>(1U, store.maximumCachedInactiveTiles), selectedKey, radiusMeters);
-        }
-        return *selectedPatch;
+        return selectDryTileNeighborhoodSurfaceFlow(store, planetSnapshot, selectedKey, baseClock, radiusMeters,
+                                                    targetSubsteps, effectiveSessionSeconds, accessStamp, newlyInserted,
+                                                    workQueue);
     }
+
     const auto domainKeys = resolveCanonicalDomainTileKeys(selectedKey, radiusMeters);
-    auto domainEntries = acquireOrRestoreSurfaceFlowDomainEntries(store, planetSnapshot, domainKeys, selectedKey,
-                                                                  baseClock, radiusMeters, workQueue, newlyInserted);
-    if (!domainEntries) {
-        return std::unexpected(std::move(domainEntries.error()));
-    }
-    std::vector<LocalSurfaceFlowPatch*> activeDomainTiles;
-    activeDomainTiles.reserve(domainEntries->size());
-    for (LocalSurfaceFlowPatch* memberPatch : *domainEntries) {
-        store.tiles.at(memberPatch->tileKey).lastAccessSequence = accessStamp;
-        if (memberPatch->hasActiveMobileFlow) {
-            activeDomainTiles.push_back(memberPatch);
-        } else {
-            memberPatch->completedCanonicalSubsteps = targetSubsteps;
-            memberPatch->localElapsedSeconds = effectiveSessionSeconds;
-            memberPatch->lastSimulationClock =
-                simulation::time::advanceSimulationClock(baseClock, effectiveSessionSeconds);
-        }
-    }
-    if (auto caughtUp = catchUpCoupledDomainToSessionTime(store, activeDomainTiles, targetSubsteps, workQueue);
-        !caughtUp) {
-        return std::unexpected(std::move(caughtUp.error()));
+    auto activeDomainTiles = acquireAndCatchUpCanonicalSurfaceFlowDomain(
+        store, planetSnapshot, selectedKey, selectedKey, baseClock, radiusMeters, targetSubsteps,
+        effectiveSessionSeconds, accessStamp, workQueue, newlyInserted);
+    if (!activeDomainTiles) {
+        return std::unexpected(std::move(activeDomainTiles.error()));
     }
     auto& activePatch = store.tiles.at(selectedKey).patch;
-    if (activePatch.quiescentAmbientReference.valid) {
-        store.lastAmbientOceanReference = activePatch.quiescentAmbientReference;
+    activePatch.hasActiveNeighborhoodFlow = true;
+
+    if (isLocalizedFluidPatchRegion(activePatch, domainKeys, activeDomainTiles->size())) {
+        const WorldSurfaceFlowTileKey activeDomainKey = canonicalDomainIdentityKey(selectedKey, radiusMeters);
+        const auto adjacentWetDomains = collectWetNeighborDomainKeysFromBaseOverlay(activePatch, activeDomainKey);
+        for (const auto& target : adjacentWetDomains) {
+            auto adjacentActiveTiles = acquireAndCatchUpCanonicalSurfaceFlowDomain(
+                store, planetSnapshot, target.representativeTileKey, WorldSurfaceFlowTileKey{}, baseClock, radiusMeters,
+                targetSubsteps, effectiveSessionSeconds, accessStamp, workQueue, newlyInserted);
+            if (!adjacentActiveTiles) {
+                return std::unexpected(std::move(adjacentActiveTiles.error()));
+            }
+        }
     }
-    static_cast<void>(
-        publishPersistentSurfaceFlowNeighborhoodSnapshot(store, activePatch, ++store.nextPatchRevision, workQueue));
+
+    auto& finalizedActivePatch = store.tiles.at(selectedKey).patch;
+    if (finalizedActivePatch.quiescentAmbientReference.valid) {
+        store.lastAmbientOceanReference = finalizedActivePatch.quiescentAmbientReference;
+    }
+    static_cast<void>(publishPersistentSurfaceFlowNeighborhoodSnapshot(store, finalizedActivePatch,
+                                                                       ++store.nextPatchRevision, workQueue));
     if (newlyInserted) {
         store.coupledStateBufferResident = false;
         evictAndArchiveOldestTilesAboveLimit(store, true, std::max<std::size_t>(1U, store.maximumCachedActiveTiles),
@@ -206,7 +170,7 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepActiv
     store.sessionElapsedSeconds += deltaSeconds;
     const std::uint64_t targetSubsteps = computeCanonicalSurfaceFlowSubstepCount(store.sessionElapsedSeconds);
     LocalSurfaceFlowPatch* activePatch = activePersistentSurfaceFlowTile(store);
-    if (activePatch == nullptr || !activePatch->hasActiveMobileFlow) {
+    if (activePatch == nullptr || (!activePatch->hasActiveMobileFlow && !activePatch->hasActiveNeighborhoodFlow)) {
         store.completedCanonicalSubsteps = targetSubsteps;
         if (activePatch != nullptr) {
             activePatch->completedCanonicalSubsteps = targetSubsteps;
@@ -217,11 +181,41 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepActiv
         }
         return simulation::surfaceFlow::SurfaceFlowLedger{};
     }
+
+    bool useLocalizedNeighborhoodMultiDomainStep = !activePatch->hasActiveMobileFlow;
+    if (activePatch->hasActiveMobileFlow && activePatch->usesCubeFaceLattice) {
+        const auto domainKeys = resolveCanonicalDomainTileKeys(activePatch->tileKey, activePatch->planetRadiusMeters);
+        std::size_t activeInDomainCount = 0U;
+        for (const auto& memberKey : domainKeys) {
+            if (const auto iterator = store.tiles.find(memberKey);
+                iterator != store.tiles.end() && iterator->second.patch.hasActiveMobileFlow) {
+                ++activeInDomainCount;
+            }
+        }
+        useLocalizedNeighborhoodMultiDomainStep =
+            isLocalizedFluidPatchRegion(*activePatch, domainKeys, activeInDomainCount);
+    }
+
+    if (useLocalizedNeighborhoodMultiDomainStep) {
+        auto wetDomainGroups = collectSynchronizedNeighborhoodWetDomainGroups(store, *activePatch);
+        if (wetDomainGroups.empty()) {
+            store.completedCanonicalSubsteps = targetSubsteps;
+            activePatch->completedCanonicalSubsteps = targetSubsteps;
+            activePatch->localElapsedSeconds = store.sessionElapsedSeconds;
+            activePatch->lastSimulationClock = simulation::time::advanceSimulationClock(startClock, deltaSeconds);
+            return simulation::surfaceFlow::SurfaceFlowLedger{.availableLiquidDepthMeters =
+                                                                  activePatch->meanAvailableLiquidDepthMeters};
+        }
+        if (wetDomainGroups.size() > 1U || !activePatch->hasActiveMobileFlow) {
+            return stepLocalizedNeighborhoodWetSurfaceFlowDomains(store, *activePatch, wetDomainGroups, targetSubsteps,
+                                                                  workQueue);
+        }
+    }
+
     if (targetSubsteps <= activePatch->completedCanonicalSubsteps) {
         return simulation::surfaceFlow::SurfaceFlowLedger{.availableLiquidDepthMeters =
                                                               activePatch->meanAvailableLiquidDepthMeters};
     }
-    // Drive active live stepping along the exact same canonical 0.05 s integer tick axis as catch-up.
     const std::uint64_t ticksToRun = targetSubsteps - activePatch->completedCanonicalSubsteps;
     const double canonicalDeltaSeconds = static_cast<double>(ticksToRun) * defaultLocalFlowMaximumSubstepSeconds;
     const simulation::time::SimulationClock canonicalStartClock = activePatch->lastSimulationClock;

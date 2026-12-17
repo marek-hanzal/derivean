@@ -1,6 +1,7 @@
 #pragma once
 
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
+#include "surface-flow-patch/fn/EvaluateConvectivePlateField.hpp"
 #include "surface-flow-patch/schema/LocalSurfaceFlowBaseOverlayCache.hpp"
 #include "surface-flow-patch/schema/NeighborhoodSnapshotGatherTable.hpp"
 #include "surface-flow-patch/schema/QuiescentAmbientOceanReference.hpp"
@@ -44,8 +45,11 @@ struct LocalSurfaceFlowPatch {
     simulation::time::SimulationClock lastSimulationClock{};
     bool enableAstronomicalForcing = true;
     bool hasActiveMobileFlow = false;
+    bool hasActiveNeighborhoodFlow = false;
+    bool neighborhoodFluidProbeCompleted = false;
     bool usesCubeFaceLattice = false;
     bool hasExternalPhysicalInput = false;
+    std::uint32_t wetCellCount = 0U;
     // Bitmask of explicitly impermeable cardinal borders (bit 0 = West, 1 = East, 2 = North, 3 = South).
     std::uint8_t impermeableBorderMask = 0U;
     std::uint64_t lastCommittedStateDigest = 0U;
@@ -58,6 +62,8 @@ struct LocalSurfaceFlowPatch {
     std::vector<double> cellThermalExpansivitiesPerKelvin;
     std::vector<double> cellBoundaryOpenFaceLengthsMeters;
     std::vector<double> cellSkinTemperaturesKelvin;
+    std::vector<double> cellCrustThicknessMeters;
+    std::vector<ConvectivePlateSample> cellConvectivePlateSamples;
     std::vector<glm::dvec3> cellDirectionsUnit;
     std::vector<glm::dvec3> cellInitialGlobalTangentVelocitiesMetersPerSecond;
     std::vector<float> cellIronFractions;

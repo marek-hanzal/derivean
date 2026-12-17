@@ -37,15 +37,22 @@ float3 resolveSurfaceEmissionRadiance(float surfaceTemperatureKelvin) {
     if (uniforms.ambientMoltenSkinParameters.x > 0.0 && uniforms.ambientMoltenSkinParameters.y > 0.0 &&
         uniforms.ambientMoltenSkinParameters.w > uniforms.ambientMoltenSkinParameters.z &&
         effectiveTemperatureKelvin > uniforms.ambientMoltenSkinParameters.z) {
+        const float referenceTemperatureKelvin = uniforms.ambientMoltenSkinParameters.x;
+        const float ambientSkinTemperatureKelvin = uniforms.ambientMoltenSkinParameters.y;
         const float meltGateStartKelvin = uniforms.ambientMoltenSkinParameters.z;
         const float meltGateEndKelvin = uniforms.ambientMoltenSkinParameters.w;
         const float meltWeight = smoothstep(meltGateStartKelvin, max(meltGateEndKelvin, meltGateStartKelvin + 1.0),
                                             effectiveTemperatureKelvin);
-        const float skinScale = min(1.0, uniforms.ambientMoltenSkinParameters.y / uniforms.ambientMoltenSkinParameters.x);
-        const float cooledTargetKelvin = effectiveTemperatureKelvin > uniforms.ambientMoltenSkinParameters.x
+        const float superheatReleaseStartKelvin = referenceTemperatureKelvin + 120.0;
+        const float superheatReleaseEndKelvin = referenceTemperatureKelvin + 280.0;
+        const float oceanBandWeight =
+            meltWeight * (1.0 - smoothstep(superheatReleaseStartKelvin, superheatReleaseEndKelvin,
+                                           effectiveTemperatureKelvin));
+        const float skinScale = min(1.0, ambientSkinTemperatureKelvin / referenceTemperatureKelvin);
+        const float cooledTargetKelvin = effectiveTemperatureKelvin > referenceTemperatureKelvin
             ? (effectiveTemperatureKelvin * skinScale)
-            : min(effectiveTemperatureKelvin, uniforms.ambientMoltenSkinParameters.y);
-        effectiveTemperatureKelvin = lerp(effectiveTemperatureKelvin, cooledTargetKelvin, meltWeight);
+            : min(effectiveTemperatureKelvin, ambientSkinTemperatureKelvin);
+        effectiveTemperatureKelvin = lerp(effectiveTemperatureKelvin, cooledTargetKelvin, oceanBandWeight);
     }
     return effectiveTemperatureKelvin > 0.0 ? computePhysicalBlackbodyLinearColor(effectiveTemperatureKelvin) :
         float3(0.0);

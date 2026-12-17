@@ -1,5 +1,6 @@
 #pragma once
 
+#include "surface-flow-patch/fn/EvaluateConvectiveCrustFoundering.hpp"
 #include "surface-flow-patch/schema/LocalSurfaceFlowPatch.hpp"
 #include "surface-flow-patch/schema/PreStepThermalSkinSnapshot.hpp"
 #include "surface-flow/schema/SurfaceFlowLedger.hpp"
@@ -24,7 +25,8 @@ struct CellRadiativeSkinOutcome {
 [[nodiscard]] CellRadiativeSkinOutcome advanceSingleCellRadiativeSurfaceSkin(
     simulation::surfaceFlow::SurfaceFlowCellState& cellInOut, double& skinTemperatureKelvinInOut,
     double cellAreaSquareMeters, double advectedSkinAnomalyJoules, double renewalRatePerSecond, double substepSeconds,
-    const simulation::surfaceFlow::SurfaceFlowConfiguration& configuration) noexcept;
+    const simulation::surfaceFlow::SurfaceFlowConfiguration& configuration,
+    double conductiveBoundaryLayerMeters = defaultRadiativeConductiveBoundaryLayerMeters) noexcept;
 
 // Captures pre-substep surface elevation, mobile volume, density, and exact skin thermal energy anomaly.
 void capturePreStepThermalSkinSnapshot(const LocalSurfaceFlowPatch& patch, PreStepThermalSkinSnapshot& snapshotOut);
@@ -37,12 +39,14 @@ void capturePreStepThermalSkinSnapshot(const LocalSurfaceFlowPatch& patch, PreSt
 // Conservatively advects pre-step skin thermal energy anomalies across internal edges and open boundaries,
 // recording exact signed per-edge transferred skin energies [J] (firstCell -> secondCell) and applying
 // co-evolved quiescent ambient skin cooling to incoming open-ocean boundary inflow when provided.
-void advectSkinEnergyAnomaliesConservatively(const simulation::surfaceFlow::SurfaceFlowGraph& graph,
-                                             const simulation::surfaceFlow::SurfaceFlowWorkspace& workspace,
-                                             PreStepThermalSkinSnapshot& snapshot,
-                                             std::span<const simulation::surfaceFlow::SurfaceFlowCellState> cells = {},
-                                             std::span<const double> perTileAmbientSkinRatios = {},
-                                             std::size_t cellsPerTile = 0U, core::WorkQueue* workQueue = nullptr);
+void advectSkinEnergyAnomaliesConservatively(
+    const simulation::surfaceFlow::SurfaceFlowGraph& graph,
+    const simulation::surfaceFlow::SurfaceFlowWorkspace& workspace, PreStepThermalSkinSnapshot& snapshot,
+    std::span<const simulation::surfaceFlow::SurfaceFlowCellState> cells = {},
+    std::span<const double> perTileAmbientSkinRatios = {}, std::size_t cellsPerTile = 0U,
+    core::WorkQueue* workQueue = nullptr,
+    std::span<const ActiveTileConvectiveThermalSummary> perTileConvectiveSummaries = {},
+    std::span<const LocalSurfaceFlowPatch* const> tiles = {}, double runningElapsedSeconds = 0.0);
 
 // Computes total two-layer column thermal energy [J] (bulk interior + upper radiative skin) across all wet cells.
 [[nodiscard]] double computePatchTotalTwoLayerThermalEnergyJoules(const LocalSurfaceFlowPatch& patch) noexcept;

@@ -1,5 +1,5 @@
-// Cohesive DRVSFLOW v3 binary decoder (~340 lines): validates byte budget, trailing SHA-256 integrity,
-// cryptographic planet-state fingerprint, seed, subdivision level, revision, and restores tiles/albedos/seams.
+// Cohesive DRVSFLOW v4 binary decoder (~342 lines): validates byte budget, trailing SHA-256 integrity,
+// cryptographic planet-state fingerprint, seed, subdivision level, revision, and restores tiles/crust/albedos/seams.
 #include "surface-flow-patch/fn/ArchivePersistentSurfaceFlowStore.hpp"
 
 #include "planet-archive/fn/ComputePlanetStateDigest.hpp"
@@ -121,6 +121,7 @@ struct BinaryByteReader {
             !readNumericVector(tile.cellBedElevationsMeters) || !readNumericVector(tile.cellMobileDepthsMeters) ||
             !readNumericVector(tile.cellAccretedBedThicknessesMeters) ||
             !readNumericVector(tile.cellTemperaturesKelvin) || !readNumericVector(tile.cellSkinTemperaturesKelvin) ||
+            !readNumericVector(tile.cellCrustThicknessMeters) ||
             !readNumericVector(tile.cellDensitiesKilogramsPerCubicMeter) ||
             !readNumericVector(tile.cellLiquidMassFractions) || !readNumericVector(tile.cellIronFractions) ||
             !readVector3FloatVector(tile.cellBaseMatteAlbedosRgb) ||
