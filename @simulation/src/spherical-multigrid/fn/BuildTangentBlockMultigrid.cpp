@@ -1,5 +1,5 @@
-// Cohesive 2x2 tangent-block multigrid hierarchy builder (257 lines): constructs exact double Galerkin coarse levels
-// and dense Cholesky coarsest factor, then packs power-of-two-scaled single-precision CSR smoother operators.
+// Constructs exact double Galerkin coarse levels and dense Cholesky coarsest factor for the 2x2 tangent-block
+// multigrid hierarchy, then packs mutually consistent power-of-two-scaled single-precision CSR smoother operators.
 #include "spherical-multigrid/fn/BuildTangentBlockMultigrid.hpp"
 
 #include "spherical-multigrid/fn/AcquireSphericalGridHierarchy.hpp"
@@ -241,17 +241,6 @@ std::expected<TangentBlockMultigridHierarchy, std::string> buildTangentBlockMult
     hierarchy.hasCoarsestCholesky =
         factorCoarsestTangentBlockLevel(doubleCoarseLevels.front(), hierarchy.coarsestCholesky);
     return hierarchy;
-}
-
-void refreshTangentBlockFinestFloatEntries(const TangentBlockMatrixView& finestMatrix,
-                                           TangentBlockMultigridHierarchy& hierarchyInOut, core::WorkQueue* workQueue) {
-    if (finestMatrix.cellCount != hierarchyInOut.finestLevel.cellCount ||
-        finestMatrix.offDiagonalBlocks.size() != hierarchyInOut.finestLevel.offDiagonalBlocks.size()) {
-        return;
-    }
-    packScaledFloatMatrixEntries(finestMatrix, hierarchyInOut.inverseMatrixScale,
-                                 hierarchyInOut.finestLevel.diagonalBlocks,
-                                 hierarchyInOut.finestLevel.offDiagonalBlocks, workQueue);
 }
 
 } // namespace derivean::simulation::sphericalMultigrid

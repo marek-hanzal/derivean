@@ -1,4 +1,4 @@
-// Cohesive crustal surface evolution orchestrator (332 lines): coordinates thin-shell plate motion, conservative
+// Cohesive crustal surface evolution orchestrator (337 lines): coordinates thin-shell plate motion, conservative
 // stratigraphy advection and petrology, surface fluid transport, and physical bolide bombardment feedback.
 #include "crustal-surface/fn/EvolveCrustalSurface.hpp"
 
@@ -176,8 +176,8 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
     std::vector<double> dynamicTopography;
     std::vector<double> thermalLithosphereThicknesses;
     std::vector<double> thermalNegativeBuoyancyMass;
-    populateThinShellInputs(surfaceGrid, *mapping, fields, states, lookup, mantleInputs, workingState, thinShellInputs,
-                            upperMantleTemperatures, upperMantleDensities, dynamicTopography,
+    populateThinShellInputs(surfaceGrid, *mapping, fields, states, lookup, mantleInputs, workingState, configuration,
+                            thinShellInputs, upperMantleTemperatures, upperMantleDensities, dynamicTopography,
                             thermalLithosphereThicknesses, &thermalNegativeBuoyancyMass, workQueue);
     thinShellInputs.freeSurfaceStabilizationDurationSeconds = std::max(durationSeconds, 0.0);
 
@@ -191,8 +191,13 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
         result.platenessMetric = plateResult->platenessMetric;
         result.rigidInteriorAreaFraction = plateResult->rigidInteriorAreaFraction;
         result.maximumPlateSpeedMetersPerSecond = plateResult->maximumPlateSpeedMetersPerSecond;
+        result.finalNonlinearResidual = plateResult->finalRelativeNonlinearResidual;
         result.picardIterationsCompleted = plateResult->picardIterationsCompleted;
         result.totalLinearSolverIterations = plateResult->totalLinearSolverIterations;
+        result.preconditionerRebuildCount = plateResult->preconditionerRebuildCount;
+        result.nonPositivePreconditionerEventCount = plateResult->nonPositivePreconditionerEventCount;
+        result.solverConverged = plateResult->solverConverged;
+        result.solverFailed = plateResult->solverFailed;
     }
 
     if (configuration.enableStratigraphyAdvection) {

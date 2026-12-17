@@ -1,6 +1,5 @@
 #include "crustal-surface/fn/BuildThinShellPlateOperator.hpp"
 
-#include "chronology/constant/JulianTime.hpp"
 #include "crustal-surface/fn/ApplyTrenchSlabPullForces.hpp"
 #include "crustal-surface/fn/ThinShellTriangleGeometry.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -57,14 +56,14 @@ void assembleThinShellPlateSystem(const world::voronoiSphere::VoronoiSphereGrid&
         systemOut.triangleSolidCoherences.resize(triangleCount);
         systemOut.triangleThicknessMeters.resize(triangleCount);
         const bool hasMantleDensity = inputs.upperMantleDensityKilogramsPerCubicMeter.size() == cellCount;
-        // Cap Kaus et al. (2010) FSSA effective stabilization duration at 80 kyr (0.08 Myr) to damp 2*dt surface-height
-        // ringing cleanly without artificial 2,700x bulk-viscosity locking at dt = 1 Myr.
-        constexpr double maximumFreeSurfaceStabilizationDurationSeconds =
-            0.08 * 1.0e6 * chronology::secondsPerJulianYear;
-        const double boundedStabilizationDurationSeconds =
-            std::min(std::max(inputs.freeSurfaceStabilizationDurationSeconds, 0.0),
-                     maximumFreeSurfaceStabilizationDurationSeconds);
-        const bool enableStabilization = boundedStabilizationDurationSeconds > 0.0;
+        // Exact Kaus et al. (2010) minimum unconditionally stable Crank-Nicolson free-surface stabilization factor
+        // (theta = 0.5) applied strictly to local buoyant crustal Airy GPE restoring stiffness 2 * Gamma: keeps thin
+        // oceanic plates mobile without artificial bulk locking while eliminating 2*dt continental checkerboard
+        // sloshing.
+        constexpr double freeSurfaceStabilizationImplicitnessFactor = 0.5;
+        const double effectiveStabilizationDurationSeconds =
+            freeSurfaceStabilizationImplicitnessFactor * std::max(inputs.freeSurfaceStabilizationDurationSeconds, 0.0);
+        const bool enableStabilization = effectiveStabilizationDurationSeconds > 0.0;
 
         const auto prepareTriangles = [&](std::size_t beginTriangle, std::size_t endTriangle) noexcept {
             constexpr double oneThird = 1.0 / 3.0;
@@ -94,14 +93,14 @@ void assembleThinShellPlateSystem(const world::voronoiSphere::VoronoiSphereGrid&
                 if (enableStabilization && solidCoherence > 0.0) {
                     double maximumCrustalGravitationalPotential = 0.0;
                     for (std::size_t localVertex = 0U; localVertex < 3U; ++localVertex) {
-                        // Under thickness advection dH/dt = -H * div(v), dGamma/dt = -2 * Gamma * div(v), so 2 *
-                        // max(Gamma) yields exact Kaus et al. (2010) FSSA with |G| < 1 even on 1-cell spikes while
-                        // reducing identically to rho_c * H_c * g * h on uniform crust and zero on rigid rotation.
+                        // Under thickness advection dH/dt = -H * div(v), dGamma/dt = -2 * Gamma * div(v), so theta *
+                        // dt * 2 * max(Gamma) at theta = 0.5 yields Kaus et al. (2010) unconditional FSSA stability
+                        // even on 1-cell spikes and thick highlands while vanishing on rigid rotations and shear.
                         maximumCrustalGravitationalPotential = std::max(
                             maximumCrustalGravitationalPotential, computeVertexCrustalGravitationalPotential(
                                                                       inputs, vertices[localVertex], hasMantleDensity));
                     }
-                    stabilizationScale = solidCoherence * boundedStabilizationDurationSeconds *
+                    stabilizationScale = solidCoherence * effectiveStabilizationDurationSeconds *
                                          (2.0 * maximumCrustalGravitationalPotential) * frame.unitSphereArea;
                 }
                 systemOut.triangleStabilizationScales[triangleIndex] = stabilizationScale;
@@ -236,8 +235,12 @@ void assembleThinShellPlateSystem(const world::voronoiSphere::VoronoiSphereGrid&
     }
 
     if (assembleRightHandSide && slabCoupling > 0.0) {
-        addOneSidedTrenchSlabPullForces(surfaceGrid, planetRadiusMeters, inputs, slabCoupling,
-                                        systemOut.rightHandSideNewtons, workQueue);
+        // Conrad & Lithgow-Bertelloni (2002) / Forsyth & Uyeda (1975): slab-bending and upper-mantle resistance
+        // reduce net horizontal trench pull transmitted into damaged trench cells while preserving full ridge push.
+        constexpr double trenchSlabPullTransmissionScale = 0.40;
+        addOneSidedTrenchSlabPullForces(surfaceGrid, planetRadiusMeters, inputs,
+                                        slabCoupling * trenchSlabPullTransmissionScale, systemOut.rightHandSideNewtons,
+                                        workQueue);
     }
 }
 

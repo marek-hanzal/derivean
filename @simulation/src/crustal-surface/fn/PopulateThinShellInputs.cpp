@@ -1,4 +1,4 @@
-// Cohesive mantle-to-surface thin-shell coupling kernel (435 lines): barycentrically interpolates L_mantle fields,
+// Cohesive mantle-to-surface thin-shell coupling kernel (429 lines): barycentrically interpolates L_mantle fields,
 // applies strictly local solid crustal lid shielding and modest Jordan/Pollack/Lenardic dehydrated continental keel
 // physics, couples advected 2D oceanic thermal boundary-layer lithosphere thickness (Parsons & Sclater 1977; Stein &
 // Stein 1992) and persistent one-sided trench slab pull into Turcotte & Schubert Eq. 6.382 ridge push and
@@ -30,7 +30,6 @@ constexpr double maximumCratonicKeelExtensionMeters = 50000.0;
 constexpr double keelThermalReferenceDepthMeters = 100000.0;
 constexpr double cratonicYieldStrengthBoostFactor = 0.75;                   // <= 1.75x dehydrated craton yield boost
 constexpr double cratonicCreepViscosityLogarithmBoost = 2.0794415416798357; // ln(8) <= 8x keel creep boost
-constexpr double maximumIntactCreepToAsthenosphereRatio = 1.0e4;
 
 } // namespace
 
@@ -39,8 +38,8 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
                              const world::MaterialFields& fields,
                              std::span<const thermodynamics::ThermodynamicState> states,
                              const SpeciesPropertyLookup& lookup, const MantleColumnCouplingInputs& mantleInputs,
-                             const CrustalSurfaceState& workingState, ThinShellCellInputs& thinShellInputsOut,
-                             std::vector<double>& upperMantleTemperaturesOut,
+                             const CrustalSurfaceState& workingState, const CrustalSurfaceConfiguration& configuration,
+                             ThinShellCellInputs& thinShellInputsOut, std::vector<double>& upperMantleTemperaturesOut,
                              std::vector<double>& upperMantleDensitiesOut, std::vector<double>& dynamicTopographyOut,
                              std::vector<double>& thermalLithosphereThicknessesOut,
                              std::vector<double>* thermalNegativeBuoyancyMassOut, core::WorkQueue* workQueue) {
@@ -108,6 +107,8 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
         thermalNegativeBuoyancyMassOut->resize(cellCount);
     }
 
+    const double maximumLithosphereViscosityRatio =
+        std::max(configuration.maximumLithosphereToAsthenosphereViscosityRatio, 1.0);
     const bool hasDynamicPressure = mantleInputs.upperMantleDynamicPressurePascals.size() == mantleColumnCount;
     const bool hasAdvectedThermalLithosphere = workingState.thermalLithosphereThicknessMeters.size() == cellCount;
     const bool hasSubductedSlabPullState =
@@ -321,8 +322,7 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
             }
             thinShellInputsOut.intactYieldStressPascals[cellIndex] =
                 std::max(intactYield * cratonYieldMultiplier, 1.0e5);
-            const double maximumBoundedCreepViscosity =
-                maximumIntactCreepToAsthenosphereRatio * safeAsthenosphereViscosity;
+            const double maximumBoundedCreepViscosity = maximumLithosphereViscosityRatio * safeAsthenosphereViscosity;
             thinShellInputsOut.intactCreepViscosityPascalSeconds[cellIndex] =
                 std::clamp(interpolatedIntactCreep * cratonCreepMultiplier, safeAsthenosphereViscosity,
                            maximumBoundedCreepViscosity);

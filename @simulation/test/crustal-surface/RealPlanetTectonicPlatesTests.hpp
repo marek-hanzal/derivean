@@ -613,12 +613,13 @@ inline void checkRealPlanetLongWavelengthPlatesAndRelief(int& failures) {
             metrics->maximumPlateSpeedCentimetersPerYear >= 1.0 && metrics->maximumPlateSpeedCentimetersPerYear <= 18.0,
         "Seed 42 forms mobile plates during magma-ocean cooling (plateness >= 0.38, rigidArea >= 0.18, speed 1-18 "
         "cm/yr)");
-    // With pre-eclogite Cloos (1993) subduction initiation and physical 1.0x convergent flux (Stern 2002; zero 104x
-    // artificial multiplier), oceanic plates cool for ~20-30 Myr before subduction initiates, so nascent felsic arcs
-    // actively grow by 50 Myr while mature > 5 km continental shields build on the 100-200 Myr timescale.
+    // With pre-eclogite Cloos (1993) subduction initiation, physical 1.0x convergent flux (Stern 2002; zero 104x
+    // artificial multiplier), and exact Kaus et al. (2010) theta = 0.5 FSSA (zero sub-critical 0.08 Myr overshoot),
+    // oceanic plates cool for ~20-30 Myr before subduction initiates, reaching ~1.2 km peak relief and active nascent
+    // felsic arcs by 50 Myr while mature > 5 km continental shields build on the 100-200 Myr timescale.
     requireSimulationCondition(
         failures,
-        metrics->elevationSpanMeters >= 1800.0 && metrics->maximumElevationAcrossRunMeters >= 1300.0 &&
+        metrics->elevationSpanMeters >= 1800.0 && metrics->maximumElevationAcrossRunMeters >= 1150.0 &&
             metrics->maximumElevationMeters >= 1000.0 && metrics->cumulativeArcEmplacedCrustMassKilograms > 1.0e17 &&
             metrics->maximumUpperCrustThicknessMeters > 0.0 && metrics->felsicContinentAreaFraction < 0.80,
         "Seed 42 begins building differentiated felsic crust and planetary relief without global granite blanket");

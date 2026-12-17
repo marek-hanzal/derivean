@@ -12,10 +12,10 @@ struct CrustalSurfaceConfiguration {
     bool enableSurfaceFluidTransport = true;
     bool enableImpactBombardment = true;
 
-    // Maximum intact lithosphere-to-asthenosphere viscosity ratio for thin-shell rigidity and SPD conditioning
-    // (Moresi & Solomatov 1998; Tackley 2000; Coltice et al. 2012: keeps solid plate interiors rigid even over a
-    // hot early 1e18 Pa*s asthenosphere so plastic yielding localizes cleanly into narrow plate boundaries).
-    double maximumLithosphereToAsthenosphereViscosityRatio = 5.0e5;
+    // Single authoritative maximum intact lithosphere-to-asthenosphere viscosity ratio enforced consistently across
+    // PopulateThinShellInputs and EvaluateThinShellRheology (Moresi & Solomatov 1998; Tackley 2000; Coltice et al.
+    // 2012): keeps solid plate interiors rigid while preserving single-precision multigrid SPD conditioning.
+    double maximumLithosphereToAsthenosphereViscosityRatio = 1.0e4;
     // Planetary-scale hydrated oceanic fault-network effective yield strength scale relative to intact laboratory dry
     // Byerlee envelope (Moresi & Solomatov 1998; Tackley 2000; Lenardic et al. 2003; Coltice et al. 2012): seawater
     // pore pressure and serpentinized outer-rise faults weaken oceanic lithosphere (mu_eff ~ 0.08) so realistic 7-10 km
@@ -44,6 +44,9 @@ struct CrustalSurfaceConfiguration {
     double picardRelativeVelocityTolerance = 2.0e-2;
     std::uint32_t maximumLinearSolverIterations = 32U;
     double linearSolverRelativeTolerance = 1.0e-3;
+    // Rebuild the complete multigrid preconditioner hierarchy when the prior Picard solve took at least this many
+    // linear PCG iterations (0 forces a fresh complete rebuild on every Picard iteration).
+    std::uint32_t preconditionerRebuildIterationThreshold = 20U;
 
     // Upwind 2D stratigraphic advection Courant limit and substep bound.
     double maximumAdvectionCourantNumber = 0.35;

@@ -39,8 +39,13 @@ struct CrustalSurfaceResult {
     double stepImpactorAccretedMassKilograms = 0.0;
     double stepImpactorDeliveredKineticEnergyJoules = 0.0;
     double stepImpactMeltVolumeCubicMeters = 0.0;
+    double finalNonlinearResidual = 0.0;
     std::uint32_t picardIterationsCompleted = 0U;
     std::uint32_t totalLinearSolverIterations = 0U;
+    std::uint32_t preconditionerRebuildCount = 0U;
+    std::uint32_t nonPositivePreconditionerEventCount = 0U;
+    bool solverConverged = false;
+    bool solverFailed = false;
 };
 
 } // namespace derivean::simulation::crustalSurface

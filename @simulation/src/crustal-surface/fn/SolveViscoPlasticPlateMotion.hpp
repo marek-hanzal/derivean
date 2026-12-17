@@ -16,6 +16,13 @@ class WorkQueue;
 
 namespace derivean::simulation::crustalSurface {
 
+enum class PlateMotionTerminationStatus : std::uint8_t {
+    exactZeroResidual = 0U,
+    toleranceConverged = 1U,
+    iterationLimitReached = 2U,
+    numericalBreakdown = 3U,
+};
+
 struct PlateMotionSolveSummary {
     double platenessMetric = 0.0;
     double rigidInteriorAreaFraction = 0.0;
@@ -23,6 +30,12 @@ struct PlateMotionSolveSummary {
     double finalRelativeNonlinearResidual = 0.0;
     std::uint32_t picardIterationsCompleted = 0U;
     std::uint32_t totalLinearSolverIterations = 0U;
+    // Number of complete multigrid hierarchy rebuilds performed after the initial Picard 0 build.
+    std::uint32_t preconditionerRebuildCount = 0U;
+    std::uint32_t nonPositivePreconditionerEventCount = 0U;
+    PlateMotionTerminationStatus terminationStatus = PlateMotionTerminationStatus::iterationLimitReached;
+    bool solverConverged = false;
+    bool solverFailed = false;
 };
 
 // Solves the 2D spherical visco-plastic thin viscous sheet plate force balance

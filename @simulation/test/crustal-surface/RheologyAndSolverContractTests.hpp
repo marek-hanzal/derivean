@@ -1,6 +1,7 @@
-// Cohesive thin-shell rheology and Picard-PCG contract tests (376 lines): verifies Picard-0 convergence from zero
+// Cohesive thin-shell rheology and Picard-PCG contract tests (600 lines): verifies Picard-0 convergence from zero
 // velocity, log-linear fluidMobility blending, Mohr-Coulomb tension/compression yield asymmetry, unconditional
-// fresh-rock divergence damage dilution, and strict PopulateThinShellInputs locality.
+// fresh-rock divergence damage dilution, strict PopulateThinShellInputs locality + unified viscosity ratio cap, and
+// 6-step Seed 42 L=3/L=5 SPD multigrid preconditioner consistency (zero negative r^T z and cached-vs-fresh parity).
 #pragma once
 
 #include "SimulationTestSupport.hpp"
@@ -9,20 +10,32 @@
 #include "crustal-surface/fn/AdvectCrustalStratigraphy.hpp"
 #include "crustal-surface/fn/BuildThinShellPlateOperator.hpp"
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
+#include "crustal-surface/fn/EvolveCrustalSurface.hpp"
 #include "crustal-surface/fn/InitializeCrustalSurface.hpp"
 #include "crustal-surface/fn/PopulateThinShellInputs.hpp"
 #include "crustal-surface/fn/SolveViscoPlasticPlateMotion.hpp"
+#include "crustal-tectonics/fn/EvaluateLithosphericStress.hpp"
+#include "crustal-tectonics/fn/EvolveConvectionAndTectonics.hpp"
+#include "mantle-convection/fn/BuildConvectionNetwork.hpp"
+#include "mantle-convection/fn/SolveConvectionPressure.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
 #include "planet-initialization/fn/InitializePlanet.hpp"
+#include "radial-mechanics/fn/EvolveRadialMechanics.hpp"
+#include "sample-time/schema/PhysicalInterval.hpp"
 #include "spherical-multigrid/fn/AcquireSphericalGridHierarchy.hpp"
+#include "surface-flow/fn/EvolvePlanetSurfaceFlow.hpp"
+#include "thermal-evolution/fn/EvaluateSurfaceLidBalance.hpp"
+#include "thermal-evolution/fn/EvolveThermalState.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
+#include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace derivean::simulation::test {
@@ -332,8 +345,8 @@ inline void checkRheologyAndSolverContracts(int& failures) {
         std::vector<double> unusedDynamic;
         std::vector<double> unusedLithosphere;
         crustalSurface::populateThinShellInputs(surfaceGrid, *mapping, fields, initialized->material, lookup,
-                                                mantleInputs, *surfaceState, baselineInputs, unusedTemperatures,
-                                                unusedDensities, unusedDynamic, unusedLithosphere);
+                                                mantleInputs, *surfaceState, defaultConfiguration, baselineInputs,
+                                                unusedTemperatures, unusedDensities, unusedDynamic, unusedLithosphere);
 
         auto perturbedStates = initialized->material;
         const std::uint32_t upperMantleLayer = fields.radialLayerCount - 2U;
@@ -345,8 +358,8 @@ inline void checkRheologyAndSolverContracts(int& failures) {
             }
         }
         crustalSurface::populateThinShellInputs(surfaceGrid, *mapping, fields, perturbedStates, lookup, mantleInputs,
-                                                *surfaceState, perturbedInputs, unusedTemperatures, unusedDensities,
-                                                unusedDynamic, unusedLithosphere);
+                                                *surfaceState, defaultConfiguration, perturbedInputs,
+                                                unusedTemperatures, unusedDensities, unusedDynamic, unusedLithosphere);
 
         double maximumNorthernYieldDelta = 0.0;
         double maximumNorthernCreepDelta = 0.0;
@@ -370,6 +383,217 @@ inline void checkRheologyAndSolverContracts(int& failures) {
         requireSimulationCondition(
             failures, checkedNorthernCells > 0U && maximumNorthernYieldDelta == 0.0 && maximumNorthernCreepDelta == 0.0,
             "PopulateThinShellInputs locality: +400 K remote hemisphere perturbation produces exact 0.0 local delta");
+
+        // Verify single unified viscosity ratio cap in CrustalSurfaceConfiguration controls PopulateThinShellInputs
+        // directly without any hidden 1e4 shadow clamp.
+        const std::vector<double> highColumnCreep(columnCount, 1.0e26);
+        auto highCreepMantleInputs = mantleInputs;
+        highCreepMantleInputs.lithosphereCreepViscositiesPascalSeconds = highColumnCreep;
+        auto raisedCapConfiguration = defaultConfiguration;
+        raisedCapConfiguration.maximumLithosphereToAsthenosphereViscosityRatio = 5.0e4;
+        crustalSurface::ThinShellCellInputs raisedCapInputs{};
+        crustalSurface::populateThinShellInputs(surfaceGrid, *mapping, fields, initialized->material, lookup,
+                                                highCreepMantleInputs, *surfaceState, raisedCapConfiguration,
+                                                raisedCapInputs, unusedTemperatures, unusedDensities, unusedDynamic,
+                                                unusedLithosphere);
+        const double maximumObservedRatio =
+            *std::ranges::max_element(raisedCapInputs.intactCreepViscosityPascalSeconds) / 1.0e19;
+        requireSimulationCondition(
+            failures, std::abs(maximumObservedRatio - 5.0e4) < 1.0e-3,
+            "Unified viscosity ratio cap: CrustalSurfaceConfiguration controls PopulateThinShellInputs with zero "
+            "hidden 1e4 shadow clamp");
+    }
+
+    // 6. Seed 42 L=3/L=5 6-step SPD multigrid preconditioner regression (DeRivean_Krok1.md P1 #1):
+    //    verifies zero negative r^T z breakdowns, consistent finite nonlinear residuals (no false 0-iter Picard exit),
+    //    and matching velocity / subduction behavior between cached complete hierarchy and fresh per-Picard rebuild.
+    {
+        core::WorkQueue workQueue{4U};
+        planetInitialization::PlanetInitializationConfiguration planetConfiguration{};
+        planetConfiguration.seed = 42U;
+        planetConfiguration.subdivisionLevel = 3U;
+        auto initialized = planetInitialization::initializePlanet(planetConfiguration, {}, &workQueue);
+        requireSimulationCondition(failures, initialized.has_value(), "Seed 42 L=3/L=5 solver regression initializes");
+        if (!initialized) {
+            return;
+        }
+        const auto laws = thermodynamics::defaultComponentLaws();
+        const auto thermalConfiguration = thermalEvolution::makeDefaultThermalStepConfiguration();
+        const auto radialConfiguration = radialMechanics::makeDefaultRadialMechanicsConfiguration();
+        const auto tectonicsConfiguration = crustalTectonics::makeDefaultCrustalTectonicsConfiguration();
+        const auto surfaceFlowConfiguration = surfaceFlow::makeDefaultPlanetSurfaceFlowConfiguration();
+
+        auto fields = *initialized->matter->fields;
+        auto states = initialized->material;
+        const auto initialSkins = thermalEvolution::computeColumnRadiatingSurfaceTemperaturesKelvin(
+            fields, states, laws, time::ExactSeconds{0}, thermalConfiguration, &workQueue);
+        auto surfaceInitialized = crustalSurface::initializeCrustalSurface(fields, states, laws, initialSkins);
+        requireSimulationCondition(failures, surfaceInitialized.has_value(),
+                                   "Seed 42 L=3/L=5 solver regression surface initializes");
+        if (!surfaceInitialized) {
+            return;
+        }
+        crustalSurface::CrustalSurfaceState surfaceState = std::move(*surfaceInitialized);
+        std::optional<crustalTectonics::PlanetaryMorphologyMemory> morphologyMemory;
+
+        const std::int64_t stepDurationSeconds = static_cast<std::int64_t>(1.0e6 * chronology::secondsPerJulianYear);
+        const std::int64_t halfDurationSeconds = stepDurationSeconds / 2;
+        const double stepSecondsDouble = static_cast<double>(stepDurationSeconds);
+        bool allStepsPositiveDefinite = true;
+        bool allStepsResidualWellBehaved = true;
+        bool cachedMatchesFreshRebuild = true;
+        bool observedFreshPreconditionerRebuild = false;
+
+        for (std::uint32_t step = 1U; step <= 6U; ++step) {
+            const std::int64_t beginSeconds = static_cast<std::int64_t>(step - 1U) * stepDurationSeconds;
+            const time::PhysicalInterval firstHalf{time::ExactSeconds{beginSeconds},
+                                                   time::ExactSeconds{halfDurationSeconds}};
+            const time::PhysicalInterval fullInterval{time::ExactSeconds{beginSeconds},
+                                                      time::ExactSeconds{stepDurationSeconds}};
+            const time::PhysicalInterval secondHalf{time::ExactSeconds{beginSeconds + halfDurationSeconds},
+                                                    time::ExactSeconds{stepDurationSeconds - halfDurationSeconds}};
+
+            auto thermalFirst = thermalEvolution::evolveThermalState(fields, states, firstHalf, laws,
+                                                                     thermalConfiguration, {}, &workQueue);
+            auto radialResult =
+                thermalFirst
+                    ? radialMechanics::evolveRadialMechanics(thermalFirst->fields, thermalFirst->states, fullInterval,
+                                                             laws, radialConfiguration, {}, &workQueue)
+                    : std::unexpected(std::string{"thermalFirst failed"});
+            if (!radialResult) {
+                allStepsPositiveDefinite = false;
+                break;
+            }
+
+            // Build exact convective mantle stress inputs for this step and run paired cached-vs-fresh crustal solves
+            // directly so CrustalSurfaceResult exposes residuals, rebuild counts, and SPD breakdown counts.
+            const auto& stepFields = radialResult->fields;
+            const auto& stepStates = radialResult->states;
+            auto networkResult = mantleConvection::buildConvectionNetwork(
+                stepFields, stepStates, laws, tectonicsConfiguration.convectionConfiguration, &workQueue);
+            auto projectionResult =
+                networkResult ? mantleConvection::solveConvectionPressureProjection(
+                                    *networkResult, tectonicsConfiguration.convectionConfiguration, {}, &workQueue)
+                              : std::unexpected(std::string{"network failed"});
+            if (!networkResult || !projectionResult) {
+                allStepsPositiveDefinite = false;
+                break;
+            }
+            const auto& mantleGrid = *stepFields.grid;
+            std::vector<double> edgeVelocities(mantleGrid.edges.size(), 0.0);
+            for (std::size_t edgeIndex = 0U; edgeIndex < mantleGrid.edges.size(); ++edgeIndex) {
+                const std::uint32_t faceIndex = networkResult->upperMantleLateralFaceByVoronoiEdge[edgeIndex];
+                if (faceIndex < networkResult->faces.size()) {
+                    const auto& face = networkResult->faces[faceIndex];
+                    const double denominator = face.referenceDensityKilogramsPerCubicMeter * face.faceAreaSquareMeters;
+                    if (denominator > 0.0) {
+                        edgeVelocities[edgeIndex] = face.projectedMassFluxKilogramsPerSecond / denominator;
+                    }
+                }
+            }
+            const std::vector<double> zeroHeatFlux(mantleGrid.totalCellCount, 0.0);
+            auto stressResult = crustalTectonics::evaluateLithosphericStress(
+                stepFields, stepStates, laws, edgeVelocities, networkResult->cellCreepingViscositiesPascalSeconds,
+                zeroHeatFlux, tectonicsConfiguration, morphologyMemory ? &(*morphologyMemory) : nullptr, &workQueue);
+            if (!stressResult) {
+                allStepsPositiveDefinite = false;
+                break;
+            }
+            const auto columnSkins = thermalEvolution::computeColumnRadiatingSurfaceTemperaturesKelvin(
+                stepFields, stepStates, laws, fullInterval.beginSeconds + fullInterval.durationSeconds,
+                thermalConfiguration, &workQueue);
+            const crustalSurface::MantleColumnCouplingInputs stepMantleInputs{
+                .basalVelocitiesMetersPerSecond = stressResult->basalVelocitiesMetersPerSecond,
+                .upperMantleViscositiesPascalSeconds = stressResult->upperMantleViscositiesPascalSeconds,
+                .basalShearThicknessesMeters = stressResult->basalShearThicknessesMeters,
+                .conductiveCrustThicknessesMeters = stressResult->conductiveCrustThicknessesMeters,
+                .intactYieldStressPascals = stressResult->intactYieldStressPascals,
+                .lithosphereCreepViscositiesPascalSeconds = stressResult->lithosphereCreepViscositiesPascalSeconds,
+                .surfaceFluidMobilityFactors = stressResult->surfaceFluidMobilityFactors,
+                .columnRadiatingSurfaceTemperaturesKelvin = columnSkins,
+            };
+
+            auto cachedConfiguration = tectonicsConfiguration.crustalSurfaceConfiguration;
+            cachedConfiguration.enableImpactBombardment = false;
+            auto freshConfiguration = cachedConfiguration;
+            freshConfiguration.preconditionerRebuildIterationThreshold = 0U;
+
+            auto cachedSurface =
+                crustalSurface::evolveCrustalSurface(stepFields, stepStates, laws, stepMantleInputs, stepSecondsDouble,
+                                                     cachedConfiguration, &surfaceState, {}, &workQueue);
+            auto freshSurface =
+                crustalSurface::evolveCrustalSurface(stepFields, stepStates, laws, stepMantleInputs, stepSecondsDouble,
+                                                     freshConfiguration, &surfaceState, {}, &workQueue);
+            if (!cachedSurface || !freshSurface) {
+                allStepsPositiveDefinite = false;
+                break;
+            }
+            if (cachedSurface->nonPositivePreconditionerEventCount != 0U ||
+                freshSurface->nonPositivePreconditionerEventCount != 0U || cachedSurface->solverFailed ||
+                freshSurface->solverFailed) {
+                allStepsPositiveDefinite = false;
+            }
+            if (!std::isfinite(cachedSurface->finalNonlinearResidual) ||
+                cachedSurface->finalNonlinearResidual >= 0.25 || !std::isfinite(freshSurface->finalNonlinearResidual) ||
+                freshSurface->finalNonlinearResidual >= 0.25) {
+                allStepsResidualWellBehaved = false;
+            }
+            if (freshSurface->picardIterationsCompleted > 1U && freshSurface->preconditionerRebuildCount > 0U) {
+                observedFreshPreconditionerRebuild = true;
+            }
+
+            double velocityDifferenceSquared = 0.0;
+            double velocityReferenceSquared = 0.0;
+            for (std::uint32_t cell = 0U; cell < cachedSurface->state.cellCount; ++cell) {
+                const double deltaEast =
+                    static_cast<double>(cachedSurface->state.plateVelocityEastMetersPerSecond[cell]) -
+                    static_cast<double>(freshSurface->state.plateVelocityEastMetersPerSecond[cell]);
+                const double deltaNorth =
+                    static_cast<double>(cachedSurface->state.plateVelocityNorthMetersPerSecond[cell]) -
+                    static_cast<double>(freshSurface->state.plateVelocityNorthMetersPerSecond[cell]);
+                const double freshEast =
+                    static_cast<double>(freshSurface->state.plateVelocityEastMetersPerSecond[cell]);
+                const double freshNorth =
+                    static_cast<double>(freshSurface->state.plateVelocityNorthMetersPerSecond[cell]);
+                velocityDifferenceSquared += deltaEast * deltaEast + deltaNorth * deltaNorth;
+                velocityReferenceSquared += freshEast * freshEast + freshNorth * freshNorth;
+            }
+            const double relativeVelocityDifference =
+                velocityReferenceSquared > 0.0 ? std::sqrt(velocityDifferenceSquared / velocityReferenceSquared) : 0.0;
+            if (relativeVelocityDifference > 0.03 ||
+                std::abs(cachedSurface->finalNonlinearResidual - freshSurface->finalNonlinearResidual) > 0.05) {
+                cachedMatchesFreshRebuild = false;
+            }
+
+            // Advance the full coupled planet state into the next step.
+            auto tectonicsResult = crustalTectonics::evolveConvectionAndTectonics(
+                stepFields, stepStates, fullInterval, laws, tectonicsConfiguration, {}, &workQueue,
+                morphologyMemory ? &(*morphologyMemory) : nullptr, &surfaceState);
+            auto flowResult =
+                tectonicsResult
+                    ? surfaceFlow::evolvePlanetSurfaceFlow(tectonicsResult->fields, tectonicsResult->states,
+                                                           fullInterval, laws, surfaceFlowConfiguration, {}, &workQueue)
+                    : std::unexpected(std::string{"tectonics failed"});
+            auto thermalSecond =
+                flowResult ? thermalEvolution::evolveThermalState(flowResult->fields, flowResult->states, secondHalf,
+                                                                  laws, thermalConfiguration, {}, &workQueue)
+                           : std::unexpected(std::string{"flow failed"});
+            if (!tectonicsResult || !flowResult || !thermalSecond) {
+                allStepsPositiveDefinite = false;
+                break;
+            }
+            fields = std::move(thermalSecond->fields);
+            states = std::move(thermalSecond->states);
+            surfaceState = std::move(tectonicsResult->crustalSurface);
+            morphologyMemory = std::move(tectonicsResult->morphologyMemory);
+        }
+
+        requireSimulationCondition(
+            failures,
+            allStepsPositiveDefinite && allStepsResidualWellBehaved && cachedMatchesFreshRebuild &&
+                observedFreshPreconditionerRebuild,
+            "Seed 42 L=3/L=5 6-step SPD multigrid contract: zero negative r^T z breakdowns, well-behaved nonlinear "
+            "residuals (< 0.25), and cached complete hierarchy matches fresh per-Picard rebuild (< 3% velocity delta)");
     }
 }
 
