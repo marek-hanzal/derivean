@@ -1439,32 +1439,43 @@ namespace derivean::engine::test {
                 std::uint32_t hotColumn = regionalTileTotalSideCells / 2U;
                 std::uint32_t shoreRow = regionalTileTotalSideCells / 2U;
                 std::uint32_t shoreColumn = regionalTileTotalSideCells / 2U;
+                int shoreDryStepX = 0;
+                int shoreDryStepY = 0;
                 bool foundStageBShore = false;
+                bool bestShoreIsHot = false;
                 float bestFluid = 0.0f;
                 float bestShoreFluid = 0.0f;
+                constexpr std::array<std::pair<int, int>, 4U> cardinalSteps{{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}};
                 for (std::uint32_t row = regionalTileHaloCells + 2U;
                      row < regionalTileHaloCells + regionalTileCoreSideCells - 2U; ++row) {
                     for (std::uint32_t column = regionalTileHaloCells + 2U;
                          column < regionalTileHaloCells + regionalTileCoreSideCells - 2U; ++column) {
                         const std::size_t index = static_cast<std::size_t>(row) * regionalTileTotalSideCells + column;
                         const float fluidMeters = tileB->emplacedFluidThicknessMeters[index];
-                        if (fluidMeters > bestFluid && tileB->radiantTemperatureOverrideKelvin[index] > 1'300.0f) {
+                        const bool cellIsHot = tileB->radiantTemperatureOverrideKelvin[index] > 1'300.0f;
+                        if (fluidMeters > bestFluid && cellIsHot) {
                             bestFluid = fluidMeters;
                             hotRow = row;
                             hotColumn = column;
                         }
-                        if (fluidMeters > bestShoreFluid && fluidMeters > 0.25f &&
-                            tileB->radiantTemperatureOverrideKelvin[index] > 1'300.0f) {
-                            const bool bordersDry =
-                                tileB->emplacedFluidThicknessMeters[index + 1U] <= 0.005f ||
-                                tileB->emplacedFluidThicknessMeters[index - 1U] <= 0.005f ||
-                                tileB->emplacedFluidThicknessMeters[index + regionalTileTotalSideCells] <= 0.005f ||
-                                tileB->emplacedFluidThicknessMeters[index - regionalTileTotalSideCells] <= 0.005f;
-                            if (bordersDry) {
-                                bestShoreFluid = fluidMeters;
-                                shoreRow = row;
-                                shoreColumn = column;
-                                foundStageBShore = true;
+                        const bool betterShoreCandidate = (cellIsHot && !bestShoreIsHot) ||
+                                                          (cellIsHot == bestShoreIsHot && fluidMeters > bestShoreFluid);
+                        if (fluidMeters > 0.005f && betterShoreCandidate) {
+                            for (const auto& [stepX, stepY] : cardinalSteps) {
+                                const std::size_t neighborIndex =
+                                    static_cast<std::size_t>(static_cast<int>(row) + stepY) *
+                                        regionalTileTotalSideCells +
+                                    static_cast<std::size_t>(static_cast<int>(column) + stepX);
+                                if (tileB->emplacedFluidThicknessMeters[neighborIndex] <= 0.005f) {
+                                    bestShoreFluid = fluidMeters;
+                                    bestShoreIsHot = cellIsHot;
+                                    shoreRow = row;
+                                    shoreColumn = column;
+                                    shoreDryStepX = stepX;
+                                    shoreDryStepY = stepY;
+                                    foundStageBShore = true;
+                                    break;
+                                }
                             }
                         }
                     }
@@ -1483,11 +1494,24 @@ namespace derivean::engine::test {
                     surfaceFlowPatch::initializeLocalSurfaceFlowPatch(lakePatch, *liveSnapshot, lakeDirection, clock);
                     liveFlowActivatedFromConduit = lakePatch.hasActiveMobileFlow;
 
-                    // Solve Stage C right across the Stage B lake shoreline for determinism, seam & 1.0 m dry probe.
-                    const double shoreU = computeTileCellCoordinate(faceB.tileX, liveStageBResolution,
-                                                                    foundStageBShore ? shoreColumn : hotColumn);
-                    const double shoreV = computeTileCellCoordinate(faceB.tileY, liveStageBResolution,
-                                                                    foundStageBShore ? shoreRow : hotRow);
+                    // Solve Stage C right across the Stage B wet/dry shoreline midpoint for determinism, seam & 1.0 m
+                    // dry probe.
+                    const double wetShoreU = computeTileCellCoordinate(faceB.tileX, liveStageBResolution,
+                                                                       foundStageBShore ? shoreColumn : hotColumn);
+                    const double wetShoreV = computeTileCellCoordinate(faceB.tileY, liveStageBResolution,
+                                                                       foundStageBShore ? shoreRow : hotRow);
+                    const double dryShoreU =
+                        foundStageBShore ? computeTileCellCoordinate(faceB.tileX, liveStageBResolution,
+                                                                     static_cast<std::uint32_t>(
+                                                                         static_cast<int>(shoreColumn) + shoreDryStepX))
+                                         : wetShoreU;
+                    const double dryShoreV =
+                        foundStageBShore ? computeTileCellCoordinate(
+                                               faceB.tileY, liveStageBResolution,
+                                               static_cast<std::uint32_t>(static_cast<int>(shoreRow) + shoreDryStepY))
+                                         : wetShoreV;
+                    const double shoreU = 0.5 * (wetShoreU + dryShoreU);
+                    const double shoreV = 0.5 * (wetShoreV + dryShoreV);
                     const auto shoreUnit = simulation::crustalImpacts::cubeSphereCoordinateToUnitDirection(
                         faceB.faceIndex, shoreU, shoreV);
                     const auto faceC = simulation::crustalImpacts::projectUnitDirectionToCubeSphereTile(
@@ -1523,57 +1547,119 @@ namespace derivean::engine::test {
                     // molten pool interior.
                     const double stageCCellStep = 2.0 / (static_cast<double>(liveStageCResolution) *
                                                          static_cast<double>(regionalTileCoreSideCells));
-                    constexpr std::array<std::pair<int, int>, 4U> cardinalSteps{{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}};
-                    for (std::uint32_t row = regionalTileHaloCells + 10U;
-                         row + 10U < regionalTileHaloCells + regionalTileCoreSideCells && !crispStageCDryShoreline;
-                         ++row) {
-                        for (std::uint32_t column = regionalTileHaloCells + 10U;
-                             column + 10U < regionalTileHaloCells + regionalTileCoreSideCells &&
-                             !crispStageCDryShoreline;
-                             ++column) {
-                            const std::size_t edgeWetCellIndex =
-                                static_cast<std::size_t>(row) * regionalTileTotalSideCells + column;
-                            if (!tileC4T.hasMobileFluid ||
-                                !(tileC4T.emplacedFluidThicknessMeters[edgeWetCellIndex] > 0.005f)) {
-                                continue;
-                            }
-                            for (const auto& [stepX, stepY] : cardinalSteps) {
-                                const std::size_t dryCellIndex =
-                                    static_cast<std::size_t>(static_cast<int>(row) + stepY) *
-                                        regionalTileTotalSideCells +
-                                    static_cast<std::size_t>(static_cast<int>(column) + stepX);
-                                const std::size_t interiorWetCellIndex =
-                                    static_cast<std::size_t>(static_cast<int>(row) - 6 * stepY) *
-                                        regionalTileTotalSideCells +
-                                    static_cast<std::size_t>(static_cast<int>(column) - 6 * stepX);
-                                if (tileC4T.emplacedFluidThicknessMeters[dryCellIndex] <= 0.005f &&
-                                    tileC4T.emplacedFluidThicknessMeters[interiorWetCellIndex] > 0.25f) {
-                                    const double edgeWetU =
-                                        computeTileCellCoordinate(faceC.tileX, liveStageCResolution, column);
-                                    const double edgeWetV =
-                                        computeTileCellCoordinate(faceC.tileY, liveStageCResolution, row);
-                                    const double interiorWetU =
-                                        edgeWetU - 6.0 * static_cast<double>(stepX) * stageCCellStep;
-                                    const double interiorWetV =
-                                        edgeWetV - 6.0 * static_cast<double>(stepY) * stageCCellStep;
-                                    const auto insideSample =
-                                        sampleRegionalCrustTile(tileC4T, interiorWetU, interiorWetV);
-                                    // 0.5 m past wet/dry cell face (0.75 cells) and 1.0 m past (1.0 cell center).
-                                    const auto outsideHalfMeterSample = sampleRegionalCrustTile(
-                                        tileC4T, edgeWetU + 0.75 * static_cast<double>(stepX) * stageCCellStep,
-                                        edgeWetV + 0.75 * static_cast<double>(stepY) * stageCCellStep);
-                                    const auto outsideOneMeterSample = sampleRegionalCrustTile(
-                                        tileC4T, edgeWetU + 1.0 * static_cast<double>(stepX) * stageCCellStep,
-                                        edgeWetV + 1.0 * static_cast<double>(stepY) * stageCCellStep);
-                                    probedInsideRadiantKelvin = insideSample.radiantTemperatureOverrideKelvin;
-                                    probedOutsideRadiantKelvin =
-                                        std::max(outsideHalfMeterSample.radiantTemperatureOverrideKelvin,
-                                                 outsideOneMeterSample.radiantTemperatureOverrideKelvin);
-                                    crispStageCDryShoreline =
-                                        probedInsideRadiantKelvin >= 1'300.0f && probedOutsideRadiantKelvin == 0.0f;
-                                    break;
+                    const auto scanTileForCrispShoreline = [&](const RegionalCrustTile& candidateTile,
+                                                               std::uint32_t candidateTileX,
+                                                               std::uint32_t candidateTileY) {
+                        for (std::uint32_t row = regionalTileHaloCells + 10U;
+                             row + 10U < regionalTileHaloCells + regionalTileCoreSideCells && !crispStageCDryShoreline;
+                             ++row) {
+                            for (std::uint32_t column = regionalTileHaloCells + 10U;
+                                 column + 10U < regionalTileHaloCells + regionalTileCoreSideCells &&
+                                 !crispStageCDryShoreline;
+                                 ++column) {
+                                const std::size_t edgeWetCellIndex =
+                                    static_cast<std::size_t>(row) * regionalTileTotalSideCells + column;
+                                if (!candidateTile.hasMobileFluid ||
+                                    !(candidateTile.emplacedFluidThicknessMeters[edgeWetCellIndex] > 0.005f)) {
+                                    continue;
+                                }
+                                for (const auto& [stepX, stepY] : cardinalSteps) {
+                                    const std::size_t dryCellIndex =
+                                        static_cast<std::size_t>(static_cast<int>(row) + stepY) *
+                                            regionalTileTotalSideCells +
+                                        static_cast<std::size_t>(static_cast<int>(column) + stepX);
+                                    if (candidateTile.emplacedFluidThicknessMeters[dryCellIndex] > 0.005f) {
+                                        continue;
+                                    }
+                                    int matchedInlandStepCells = 0;
+                                    for (int inlandStepCells = 6; inlandStepCells <= 48; inlandStepCells += 2) {
+                                        const int interiorRow = static_cast<int>(row) - (inlandStepCells * stepY);
+                                        const int interiorColumn = static_cast<int>(column) - (inlandStepCells * stepX);
+                                        if (interiorRow < static_cast<int>(regionalTileHaloCells) ||
+                                            interiorColumn < static_cast<int>(regionalTileHaloCells) ||
+                                            interiorRow >=
+                                                static_cast<int>(regionalTileHaloCells + regionalTileCoreSideCells) ||
+                                            interiorColumn >=
+                                                static_cast<int>(regionalTileHaloCells + regionalTileCoreSideCells)) {
+                                            break;
+                                        }
+                                        const std::size_t interiorWetCellIndex =
+                                            static_cast<std::size_t>(interiorRow) * regionalTileTotalSideCells +
+                                            static_cast<std::size_t>(interiorColumn);
+                                        if (candidateTile.emplacedFluidThicknessMeters[interiorWetCellIndex] > 0.25f &&
+                                            candidateTile.radiantTemperatureOverrideKelvin[interiorWetCellIndex] >=
+                                                1'300.0f) {
+                                            matchedInlandStepCells = inlandStepCells;
+                                            break;
+                                        }
+                                    }
+                                    if (matchedInlandStepCells > 0) {
+                                        const double edgeWetU =
+                                            computeTileCellCoordinate(candidateTileX, liveStageCResolution, column);
+                                        const double edgeWetV =
+                                            computeTileCellCoordinate(candidateTileY, liveStageCResolution, row);
+                                        const double interiorWetU =
+                                            edgeWetU -
+                                            static_cast<double>(matchedInlandStepCells * stepX) * stageCCellStep;
+                                        const double interiorWetV =
+                                            edgeWetV -
+                                            static_cast<double>(matchedInlandStepCells * stepY) * stageCCellStep;
+                                        const auto insideSample =
+                                            sampleRegionalCrustTile(candidateTile, interiorWetU, interiorWetV);
+                                        // 0.5 m past wet/dry cell face (0.75 cells) and 1.0 m past (1.0 cell center).
+                                        const auto outsideHalfMeterSample = sampleRegionalCrustTile(
+                                            candidateTile,
+                                            edgeWetU + 0.75 * static_cast<double>(stepX) * stageCCellStep,
+                                            edgeWetV + 0.75 * static_cast<double>(stepY) * stageCCellStep);
+                                        const auto outsideOneMeterSample = sampleRegionalCrustTile(
+                                            candidateTile, edgeWetU + 1.0 * static_cast<double>(stepX) * stageCCellStep,
+                                            edgeWetV + 1.0 * static_cast<double>(stepY) * stageCCellStep);
+                                        probedInsideRadiantKelvin = insideSample.radiantTemperatureOverrideKelvin;
+                                        probedOutsideRadiantKelvin =
+                                            std::max(outsideHalfMeterSample.radiantTemperatureOverrideKelvin,
+                                                     outsideOneMeterSample.radiantTemperatureOverrideKelvin);
+                                        crispStageCDryShoreline =
+                                            probedInsideRadiantKelvin >= 1'300.0f && probedOutsideRadiantKelvin == 0.0f;
+                                        break;
+                                    }
                                 }
                             }
+                        }
+                    };
+                    scanTileForCrispShoreline(tileC4T, faceC.tileX, faceC.tileY);
+                    if (!crispStageCDryShoreline && foundStageBShore) {
+                        const std::array<int, 2U> stepDirections{1, -1};
+                        for (int directionSign : stepDirections) {
+                            if (crispStageCDryShoreline) {
+                                break;
+                            }
+                            const int candidateX = static_cast<int>(faceC.tileX) + (directionSign * shoreDryStepX);
+                            const int candidateY = static_cast<int>(faceC.tileY) + (directionSign * shoreDryStepY);
+                            if (candidateX < 0 || candidateY < 0 ||
+                                candidateX >= static_cast<int>(liveStageCResolution) ||
+                                candidateY >= static_cast<int>(liveStageCResolution)) {
+                                continue;
+                            }
+                            const auto adjacentTileX = static_cast<std::uint32_t>(candidateX);
+                            const auto adjacentTileY = static_cast<std::uint32_t>(candidateY);
+                            const auto adjacentParentB = liveCache.acquireStageBTile(
+                                liveSource, faceC.faceIndex, adjacentTileX / stageCSubdivisionsPerStageB,
+                                adjacentTileY / stageCSubdivisionsPerStageB, &workerQueue);
+                            if (!adjacentParentB) {
+                                continue;
+                            }
+                            const RegionalCrustTileKey adjacentKeyC{
+                                .sourceRunIdentity = liveSource.sourceRunIdentity,
+                                .sourceMatterRevision = liveSource.sourceMatterRevision,
+                                .sourceCrustalSurfaceRevision = liveSource.sourceCrustalSurfaceRevision,
+                                .faceIndex = faceC.faceIndex,
+                                .stage = RegionalCrustTileStage::StageCOutcrop,
+                                .tileX = adjacentTileX,
+                                .tileY = adjacentTileY,
+                            };
+                            const auto adjacentTileC = solveStageCOutcropTile(
+                                liveSource, *adjacentParentB, adjacentKeyC, liveStageCResolution, &workerQueue);
+                            scanTileForCrispShoreline(adjacentTileC, adjacentTileX, adjacentTileY);
                         }
                     }
 

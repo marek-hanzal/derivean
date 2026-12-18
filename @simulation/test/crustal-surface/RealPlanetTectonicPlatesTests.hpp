@@ -4,6 +4,7 @@
 #pragma once
 
 #include "SimulationTestSupport.hpp"
+#include "crustal-surface/ContinentCohortAccountingDiagnostics.hpp"
 #include "crustal-surface/SphericalHarmonicDiagnostics.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -281,7 +282,8 @@ inline void measureLargestQuietPlateRigidRotationFit(const world::voronoiSphere:
 [[nodiscard]] inline std::optional<RealPlanetEvolutionMetrics> evolveSeed42RealPlanet(
     std::uint32_t mantleSubdivisionLevel, std::uint32_t totalSteps, bool verifyEightThreadParity, bool printMilestones,
     core::WorkQueue& workQueue, int& failures, double stepDurationMillionYears = 1.0,
-    std::vector<float>* finalElevationMetersOut = nullptr, std::vector<float>* finalUpperCrustMetersOut = nullptr) {
+    std::vector<float>* finalElevationMetersOut = nullptr, std::vector<float>* finalUpperCrustMetersOut = nullptr,
+    ContinentCohortTrackingSession* cohortSession = nullptr) {
     planetInitialization::PlanetInitializationConfiguration initializationConfiguration{};
     initializationConfiguration.seed = 42U;
     initializationConfiguration.subdivisionLevel = mantleSubdivisionLevel;
@@ -292,6 +294,7 @@ inline void measureLargestQuietPlateRigidRotationFit(const world::voronoiSphere:
     }
 
     const auto laws = thermodynamics::defaultComponentLaws();
+    const auto speciesLookup = crustalSurface::buildSpeciesPropertyLookup(laws);
     const auto thermalConfiguration = thermalEvolution::makeDefaultThermalStepConfiguration();
     const auto radialConfiguration = radialMechanics::makeDefaultRadialMechanicsConfiguration();
     const auto tectonicsConfiguration = crustalTectonics::makeDefaultCrustalTectonicsConfiguration();
@@ -351,6 +354,23 @@ inline void measureLargestQuietPlateRigidRotationFit(const world::voronoiSphere:
             ++failures;
             return std::nullopt;
         }
+        if (cohortSession != nullptr && cohortSession->cohortsTagged && !cohortSession->observerIndependenceChecked &&
+            cohortSession->cohortsOffStateBeforeVerificationStep.has_value() &&
+            step == cohortSession->tagStepIndex + 1U) {
+            auto cohortsOffTectonics = crustalTectonics::evolveConvectionAndTectonics(
+                radialResult->fields, radialResult->states, fullInterval, laws, tectonicsConfiguration, {}, &workQueue,
+                morphologyMemory ? &(*morphologyMemory) : nullptr,
+                &(*cohortSession->cohortsOffStateBeforeVerificationStep));
+            cohortSession->cohortsOffMatchesCohortsOnBitwise =
+                cohortsOffTectonics.has_value() &&
+                cohortsOffTectonics->fields.internalEnergyJoules == tectonicsResult->fields.internalEnergyJoules &&
+                cohortsOffTectonics->fields.surfaceRadiusMeters == tectonicsResult->fields.surfaceRadiusMeters &&
+                cohortsOffTectonics->fields.components == tectonicsResult->fields.components &&
+                compareCrustalSurfacePhysicalStateBitwise(cohortsOffTectonics->crustalSurface,
+                                                          tectonicsResult->crustalSurface);
+            cohortSession->observerIndependenceChecked = true;
+            cohortSession->cohortsOffStateBeforeVerificationStep.reset();
+        }
         if (step == 1U) {
             metrics.stepOnePentagonRingJumpMeters = measurePentagonRingJumpMeters(tectonicsResult->fields);
             if (verifyEightThreadParity) {
@@ -385,6 +405,21 @@ inline void measureLargestQuietPlateRigidRotationFit(const world::voronoiSphere:
         states = std::move(thermalSecond->states);
         surfaceState = std::move(tectonicsResult->crustalSurface);
         morphologyMemory = std::move(tectonicsResult->morphologyMemory);
+
+        if (cohortSession != nullptr && surfaceHierarchy && !surfaceHierarchy->gridsByLevel.empty()) {
+            const auto& surfaceGrid = *surfaceHierarchy->gridsByLevel.back();
+            const double cohortElapsedMillionYears =
+                (static_cast<double>(step) * static_cast<double>(stepDurationSeconds)) /
+                (1.0e6 * chronology::secondsPerJulianYear);
+            if (step == cohortSession->tagStepIndex && !cohortSession->cohortsTagged) {
+                tagTopBuoyantContinentCohorts(surfaceGrid, speciesLookup, surfaceState, *cohortSession);
+                evaluateAndPrintContinentCohortFateTable(surfaceGrid, speciesLookup, surfaceState, *cohortSession,
+                                                         cohortElapsedMillionYears, step);
+            } else if (cohortSession->cohortsTagged && (step == 35U || step == 50U || step == totalSteps)) {
+                evaluateAndPrintContinentCohortFateTable(surfaceGrid, speciesLookup, surfaceState, *cohortSession,
+                                                         cohortElapsedMillionYears, step);
+            }
+        }
 
         metrics.maximumSpeciesMassRelativeError =
             std::max(metrics.maximumSpeciesMassRelativeError, tectonicsResult->ledger.totalSpeciesMassRelativeError);

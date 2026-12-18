@@ -34,6 +34,9 @@ struct StratigraphyEvolutionInputs {
     // checks).
     std::span<const double> plateVelocityEastMetersPerSecondOverride{};
     std::span<const double> plateVelocityNorthMetersPerSecondOverride{};
+    // Optional double-precision edge normal speeds [m/s] (oriented firstCell -> secondCell) for exact arc-integrated
+    // divergence-free advection verification.
+    std::span<const double> edgeNormalSpeedsMetersPerSecondOverride{};
 };
 
 // Accounting of 2D crustal stratigraphy root material returned to the 3D mantle reservoir,

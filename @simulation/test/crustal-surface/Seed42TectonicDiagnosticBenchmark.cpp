@@ -103,12 +103,21 @@ int runSeed42TectonicDiagnosticBenchmark() {
         std::fflush(stdout);
     }
 
-    const auto fullScaleMetrics = evolveSeed42RealPlanet(5U, 50U, true, true, workQueue, failures);
+    ContinentCohortTrackingSession cohortSession{};
+    const auto fullScaleMetrics =
+        evolveSeed42RealPlanet(5U, 50U, true, true, workQueue, failures, 1.0, nullptr, nullptr, &cohortSession);
     requireSimulationCondition(failures, fullScaleMetrics.has_value(),
                                "Default Seed 42 L=5/L=7 50 Myr evolution succeeds");
     if (!fullScaleMetrics) {
         return failures;
     }
+
+    requireSimulationCondition(
+        failures,
+        cohortSession.cohortsTagged && cohortSession.observerIndependenceChecked &&
+            cohortSession.cohortsOffMatchesCohortsOnBitwise && cohortSession.maximumResidualRelativeError < 1.0e-12,
+        "Seed 42 L=5/L=7 21->35->50 Myr cohort accounting preserves < 1e-12 disjoint mass balance and bitwise "
+        "cohorts OFF == cohorts ON observer independence");
 
     char fullCratonBuffer[64]{};
     char fullSeamBuffer[64]{};

@@ -788,6 +788,125 @@ inline void checkSubductionAndSlabPullContracts(int& failures) {
             "perturbations < 1e-3, matches 1x1 Myr vs 4x0.25 Myr midpoint ODE (< 1e-4), and preserves 1T == 4T "
             "bitwise parity");
     }
+
+    // 6. Astra P1-03: dt-invariant continuous ridge basalt accretion across 1 / 2 / 4 / 8 substeps of 1 Myr on L=3/L=5
+    //    (spanning solidus-crossing stretched lids and active thin spreading ridges), exact Sinkhorn column mass
+    //    conservation (< 1e-13), and 1T == 4T bitwise determinism.
+    {
+        const auto levelFiveHierarchy = sphericalMultigrid::acquireSphericalGridHierarchy(5U);
+        const auto levelFiveMapping = sphericalMultigrid::acquireMantleToSurfaceGridMapping(3U, 5U);
+        requireSimulationCondition(failures,
+                                   levelFiveHierarchy && levelFiveMapping && !levelFiveHierarchy->gridsByLevel.empty(),
+                                   "P1-03 ridge convergence test acquires L=3 -> L=5 grid hierarchy");
+        if (levelFiveHierarchy && levelFiveMapping && !levelFiveHierarchy->gridsByLevel.empty()) {
+            const auto& gridFive = *levelFiveHierarchy->gridsByLevel.back();
+            const std::uint32_t cellCountFive = gridFive.totalCellCount;
+            const crustalSurface::CrustalSurfaceConfiguration configuration{};
+            const std::vector<double> gravityFive(cellCountFive, 9.81);
+            const std::vector<double> lithosphereFive(cellCountFive, 68000.0);
+            const std::vector<double> asthenosphereFive(cellCountFive, 1.0e19);
+            const std::vector<double> hotMantleFive(cellCountFive, 1630.0);
+            const std::vector<double> mantleDensityFive(cellCountFive, 3300.0);
+            const std::vector<double> zeroDynamicFive(cellCountFive, 0.0);
+            const std::vector<double> zeroMobilityFive(cellCountFive, 0.0);
+
+            auto baseRidgeState = detail::makeSubductionContractState(3U, 5U, cellCountFive, planetRadiusMeters);
+            baseRidgeState.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex].assign(cellCountFive, 2000.0F);
+            const core::Vector3Double primaryRidgeCenter = gridFive.cellDirections[0U];
+            const double outwardSpeed = 0.08 / chronology::secondsPerJulianYear;
+            for (std::uint32_t cell = 0U; cell < cellCountFive; ++cell) {
+                const auto& direction = gridFive.cellDirections[cell];
+                // Mix a thick 67 km stretched lid crossing solidus (~65.8 km @ 1630 K) with a thin 12 km ridge zone.
+                baseRidgeState.thermalLithosphereThicknessMeters[cell] =
+                    (direction.coordinateZ >= 0.0) ? 67000.0F : 12000.0F;
+                baseRidgeState.plasticDamage[cell] = (direction.coordinateZ >= 0.0) ? 0.0F : 0.45F;
+                const core::Vector3Double offset = core::subtractVectors(direction, primaryRidgeCenter);
+                const core::Vector3Double tangent = core::projectOntoTangentPlane(offset, direction);
+                const double tangentLength = core::computeVectorLength(tangent);
+                if (tangentLength > 1.0e-9) {
+                    const double velocityScale =
+                        outwardSpeed * std::exp(-0.5 * std::pow(direction.coordinateY / 0.35, 2.0));
+                    const core::Vector3Double velocity = core::scaleVector(tangent, velocityScale / tangentLength);
+                    baseRidgeState.plateVelocityEastMetersPerSecond[cell] =
+                        static_cast<float>(core::computeDotProduct(velocity, gridFive.cellEastTangents[cell]));
+                    baseRidgeState.plateVelocityNorthMetersPerSecond[cell] =
+                        static_cast<float>(core::computeDotProduct(velocity, gridFive.cellNorthTangents[cell]));
+                }
+            }
+
+            const crustalSurface::StratigraphyEvolutionInputs ridgeInputs{
+                .surfaceGravityMetersPerSecondSquared = gravityFive,
+                .lithosphereThicknessMeters = lithosphereFive,
+                .asthenosphereViscosityPascalSeconds = asthenosphereFive,
+                .upperMantleTemperatureKelvin = hotMantleFive,
+                .upperMantleDensityKilogramsPerCubicMeter = mantleDensityFive,
+                .dynamicTopographyMeters = zeroDynamicFive,
+                .fluidMobilityFactors = zeroMobilityFive,
+            };
+
+            const std::array<std::uint32_t, 4U> substepCounts{1U, 2U, 4U, 8U};
+            std::array<double, 4U> accretedVolumesCubicKilometers{};
+            double maximumColumnMassRelativeError = 0.0;
+            bool fourSubstepBitwiseMatch = false;
+            core::WorkQueue fourThreadQueue{4U};
+
+            for (std::size_t runIndex = 0U; runIndex < substepCounts.size(); ++runIndex) {
+                const std::uint32_t splitCount = substepCounts[runIndex];
+                const double splitDurationSeconds = oneMillionYearsSeconds / static_cast<double>(splitCount);
+                auto runState = baseRidgeState;
+                double totalVolumeCubicMeters = 0.0;
+                for (std::uint32_t split = 0U; split < splitCount; ++split) {
+                    const auto summary = crustalSurface::evolveCrustalStratigraphy(
+                        gridFive, *levelFiveMapping, lookup, ridgeInputs, splitDurationSeconds, configuration, runState,
+                        &fourThreadQueue);
+                    totalVolumeCubicMeters += summary.accretedRidgeBasaltVolumeCubicMeters;
+                    if (summary.accretedRidgeBasaltMassKilograms > 0.0) {
+                        world::CompensatedSum columnSum{};
+                        for (double columnMass : summary.columnRidgeAccretedBasaltMassKilograms) {
+                            world::accumulate(columnSum, columnMass);
+                        }
+                        const double relativeError =
+                            std::abs(world::combined(columnSum) - summary.accretedRidgeBasaltMassKilograms) /
+                            summary.accretedRidgeBasaltMassKilograms;
+                        maximumColumnMassRelativeError = std::max(maximumColumnMassRelativeError, relativeError);
+                    }
+                }
+                accretedVolumesCubicKilometers[runIndex] = totalVolumeCubicMeters * 1.0e-9;
+
+                if (splitCount == 4U) {
+                    auto singleThreadState = baseRidgeState;
+                    for (std::uint32_t split = 0U; split < splitCount; ++split) {
+                        (void)crustalSurface::evolveCrustalStratigraphy(gridFive, *levelFiveMapping, lookup,
+                                                                        ridgeInputs, splitDurationSeconds,
+                                                                        configuration, singleThreadState, nullptr);
+                    }
+                    fourSubstepBitwiseMatch = (singleThreadState == runState);
+                }
+            }
+
+            const double volumeOneStep = accretedVolumesCubicKilometers[0];
+            const double volumeEightSubsteps = accretedVolumesCubicKilometers[3];
+            const double relativeSpreadOneVsEight =
+                (volumeOneStep > 0.0) ? (std::abs(volumeEightSubsteps - volumeOneStep) / volumeOneStep) : 1.0;
+
+            if (currentTest.verbose) {
+                std::printf("[Astra P1-03 L=5 ridge 1 Myr substep convergence] 1x1Myr=%.1f km^3 | 2x0.5=%.1f km^3 | "
+                            "4x0.25=%.1f km^3 | 8x0.125=%.1f km^3 | relDiff(1vs8)=%.2f%% | colMassErr=%.2e | "
+                            "1T==4T:%d\n",
+                            accretedVolumesCubicKilometers[0], accretedVolumesCubicKilometers[1],
+                            accretedVolumesCubicKilometers[2], accretedVolumesCubicKilometers[3],
+                            100.0 * relativeSpreadOneVsEight, maximumColumnMassRelativeError,
+                            fourSubstepBitwiseMatch ? 1 : 0);
+            }
+
+            requireSimulationCondition(
+                failures,
+                volumeOneStep > 0.0 && volumeEightSubsteps > 0.0 && relativeSpreadOneVsEight < 0.10 &&
+                    maximumColumnMassRelativeError < 1.0e-13 && fourSubstepBitwiseMatch,
+                "Astra P1-03: continuous ridge decompression basalt accretion converges within < 10% across 1 / 2 / 4 "
+                "/ 8 substeps of 1 Myr with < 1e-13 Sinkhorn mass conservation and 1T == 4T bitwise identity");
+        }
+    }
 }
 
 } // namespace derivean::simulation::test
