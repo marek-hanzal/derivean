@@ -1,5 +1,6 @@
 #pragma once
 
+#include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
 #include "crustal-tectonics/fn/AdvanceBuoyantMeltColumn.hpp"
 #include "crustal-tectonics/fn/EvaluateLithosphericStress.hpp"
 #include "crustal-tectonics/schema/CrustalTectonicsConfiguration.hpp"
@@ -44,6 +45,7 @@ struct BuoyantMeltAscentSummary {
     std::span<const double> upperMantleRadialVelocitiesMetersPerSecond, LithosphericStressField& stressField,
     double durationSeconds, const CrustalTectonicsConfiguration& configuration, std::stop_token cancellation = {},
     PlanetaryMorphologyMemory* morphologyMemory = nullptr, core::WorkQueue* workQueue = nullptr,
-    std::span<const double> authoritativeColumnCrustThicknessMeters = {});
+    std::span<const double> authoritativeColumnCrustThicknessMeters = {},
+    std::span<const crustalSurface::CrustalColumnThicknessBreakdown> authoritativeColumnCrustBreakdowns = {});
 
 } // namespace derivean::simulation::crustalTectonics

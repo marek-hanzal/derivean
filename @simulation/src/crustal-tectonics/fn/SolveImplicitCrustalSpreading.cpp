@@ -1,4 +1,4 @@
-// Cohesive implicit backward-Euler Bingham topographic spreading solver (268 lines): active-set SPD M-matrix
+// Cohesive implicit backward-Euler Bingham topographic spreading solver (271 lines): active-set SPD M-matrix
 // formulation solved via reusable spherical geometric multigrid PCG with exact conservative edge-volume output and
 // 1T == NT bitwise determinism.
 #include "crustal-tectonics/fn/SolveImplicitCrustalSpreading.hpp"
@@ -134,8 +134,11 @@ std::expected<void, std::string> solveImplicitBinghamCrustalSpreading(
                                         edgeConductances[edgeIndex] = substepDurationSeconds *
                                                                       edge.spreadingMobilityCubicMetersPerPascalSecond *
                                                                       edge.surfaceGravityStressFactorPascalsPerMeter;
-                                        edgeYieldHeights[edgeIndex] = edge.edgeYieldStressPascals /
-                                                                      edge.surfaceGravityStressFactorPascalsPerMeter;
+                                        const double spreadingYieldPressure = edge.spreadingYieldPressurePascals > 0.0
+                                                                                  ? edge.spreadingYieldPressurePascals
+                                                                                  : edge.edgeYieldStressPascals;
+                                        edgeYieldHeights[edgeIndex] =
+                                            spreadingYieldPressure / edge.surfaceGravityStressFactorPascalsPerMeter;
                                     }
                                 }
                             });

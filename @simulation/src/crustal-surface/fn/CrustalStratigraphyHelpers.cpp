@@ -1,4 +1,4 @@
-// Cohesive crustal-stratigraphy property helpers (365 lines): species equation lookup, multi-species density and
+// Cohesive crustal-stratigraphy property helpers (382 lines): species equation lookup, multi-species density and
 // thermal aggregation, EOS slab/buoyant-endmember queries, layer mixing wrappers, unified igneous damage annealing,
 // and Airy isostasy helpers.
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
@@ -315,15 +315,26 @@ double computeCellAiryElevationMeters(const CrustalSurfaceState& state, const Sp
     return airyElevationMeters;
 }
 
-double computeCellTotalCrustalThicknessMeters(const CrustalSurfaceState& state, std::uint32_t cellIndex) noexcept {
-    double totalThicknessMeters = 0.0;
-    for (std::uint32_t layerIndex = lowerCrustLayerIndex; layerIndex < crustalStratigraphyLayerCount; ++layerIndex) {
+CrustalColumnThicknessBreakdown computeCellCrustalColumnThicknessBreakdown(
+    const CrustalSurfaceState& state, std::uint32_t cellIndex, double pendingMobileFluidThicknessMeters) noexcept {
+    CrustalColumnThicknessBreakdown breakdown{};
+    if (cellIndex < state.layerThicknessMeters[lowerCrustLayerIndex].size()) {
+        breakdown.lowerCrustThicknessMeters =
+            std::max(static_cast<double>(state.layerThicknessMeters[lowerCrustLayerIndex][cellIndex]), 0.0);
+    }
+    double upperAndSurfaceThickness = std::max(pendingMobileFluidThicknessMeters, 0.0);
+    for (std::uint32_t layerIndex = upperCrustLayerIndex; layerIndex < crustalStratigraphyLayerCount; ++layerIndex) {
         if (cellIndex < state.layerThicknessMeters[layerIndex].size()) {
-            totalThicknessMeters +=
+            upperAndSurfaceThickness +=
                 std::max(static_cast<double>(state.layerThicknessMeters[layerIndex][cellIndex]), 0.0);
         }
     }
-    return totalThicknessMeters;
+    breakdown.upperAndSurfaceThicknessMeters = upperAndSurfaceThickness;
+    return breakdown;
+}
+
+double computeCellTotalCrustalThicknessMeters(const CrustalSurfaceState& state, std::uint32_t cellIndex) noexcept {
+    return computeCellCrustalColumnThicknessBreakdown(state, cellIndex, 0.0).totalThicknessMeters();
 }
 
 double annealDamageFromNewIntactCrustalEmplacement(double currentDamage, double priorTotalCrustalThicknessMeters,

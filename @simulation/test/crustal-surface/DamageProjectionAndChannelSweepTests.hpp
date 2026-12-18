@@ -25,10 +25,13 @@
 #include "mantle-convection/fn/SolveConvectionPressure.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-initialization/fn/InitializePlanet.hpp"
+#include "rheology/fn/ShearViscosity.hpp"
 #include "spherical-multigrid/fn/AcquireSphericalGridHierarchy.hpp"
 #include "thermal-evolution/fn/EvaluateSurfaceLidBalance.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
+#include "thermodynamics/fn/MaterialEvaluation.hpp"
+#include "vector/fn/Vector3DoubleOperations.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
@@ -391,6 +394,211 @@ inline void checkDamageProjectionAndChannelFlowSubstepSweep(int& failures) {
                       "conservation"
                     : "P1-5: Channel flow into depleted 0 m lower-crust receiver enforces Airy monotonicity and "
                       "<1e-13 conservation");
+        }
+
+        // 4. CEB-24 + T1: Exact Bingham Poiseuille slot yield threshold Delta_h_y = 2 * L * tau_y / (rho * g * b)
+        //    (exact 0.0 flow above old incomplete tau_y/(rho*g) yet below 2*L*tau_y/(rho*g*b); strictly positive flow
+        //    above) AND smooth continuous fractional ductile-slice response across a finely spaced temperature sweep.
+        {
+            const auto* felsicEquation = thermodynamics::findMaterialEquationOfState(laws, felsicKey);
+            const auto* basaltEquation = thermodynamics::findMaterialEquationOfState(laws, basaltKey);
+            requireSimulationCondition(failures, felsicEquation != nullptr && basaltEquation != nullptr,
+                                       "CEB-24 2D channel test resolves felsic & basalt EOS");
+            if (felsicEquation != nullptr && basaltEquation != nullptr) {
+                const auto buildUniformLowerStepState = [&](double upperStepThicknessMeters,
+                                                            double lowerThicknessMeters, std::uint8_t lowerSpeciesKey) {
+                    crustalSurface::CrustalSurfaceState state = mountainState;
+                    for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+                        state.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex][cell] =
+                            static_cast<float>(lowerThicknessMeters);
+                        state.layerPrimarySpeciesKeys[crustalSurface::lowerCrustLayerIndex][cell] = lowerSpeciesKey;
+                        state.layerSecondarySpeciesKeys[crustalSurface::lowerCrustLayerIndex][cell] = 0U;
+                        state.layerSecondaryFractionBytes[crustalSurface::lowerCrustLayerIndex][cell] = 0U;
+                        state.layerThicknessMeters[crustalSurface::upperCrustLayerIndex][cell] =
+                            surfaceGrid.cellDirections[cell].coordinateZ > 0.0
+                                ? static_cast<float>(upperStepThicknessMeters)
+                                : 0.0F;
+                        state.layerPrimarySpeciesKeys[crustalSurface::upperCrustLayerIndex][cell] = felsicKey;
+                        state.surfaceSkinTemperatureKelvin[cell] = 300.0F;
+                    }
+                    return state;
+                };
+
+                // Compute analytical active ductile channel thickness b and harmonic viscosity integral for step edge.
+                constexpr double lowerThicknessMeters = 35000.0;
+                constexpr double lithosphereThicknessMeters = 55000.0;
+                constexpr double stepMantleTemperatureKelvin = 1650.0;
+                constexpr double stepGravity = 9.81;
+                constexpr double stepMantleDensity = 3300.0;
+                constexpr double stepAsthenosphereViscosity = 5.0e19;
+                const double solidBaseTemperature = crustalSurface::computeSolidLithosphereBaseTemperatureKelvin(
+                    lookup, 300.0, stepMantleTemperatureKelvin, stepMantleDensity, stepGravity,
+                    lithosphereThicknessMeters);
+                const auto evaluateAnalyticalChannel = [&](double upperThicknessMeters) {
+                    const double overburdenPressure =
+                        upperThicknessMeters * felsicEquation->referenceDensityKilogramsPerCubicMeter * stepGravity;
+                    double thicknessSum = 0.0;
+                    double inverseViscositySum = 0.0;
+                    constexpr int quadratureSteps = 200;
+                    const double sliceSpan = lowerThicknessMeters / static_cast<double>(quadratureSteps);
+                    for (int step = 0; step < quadratureSteps; ++step) {
+                        const double depth = upperThicknessMeters + (static_cast<double>(step) + 0.5) * sliceSpan;
+                        const double localPressure =
+                            overburdenPressure + (depth - upperThicknessMeters) *
+                                                     felsicEquation->referenceDensityKilogramsPerCubicMeter *
+                                                     stepGravity;
+                        const double localTemperature =
+                            300.0 +
+                            std::clamp(depth / lithosphereThicknessMeters, 0.0, 1.0) * (solidBaseTemperature - 300.0);
+                        const double localSolidus =
+                            thermodynamics::solidusTemperatureKelvin(*felsicEquation, localPressure);
+                        const double brittleStress =
+                            std::max(felsicEquation->cohesionPascals +
+                                         felsicEquation->internalFrictionCoefficient * localPressure,
+                                     1.0);
+                        const double creepViscosity = std::max(rheology::computeSolidCreepViscosityFromEquationOfState(
+                                                                   *felsicEquation, localPressure, localTemperature),
+                                                               stepAsthenosphereViscosity);
+                        const double ductileStress = std::max(2.0 * creepViscosity * 1.0e-14, 1.0);
+                        if (localTemperature > 0.55 * localSolidus && ductileStress < brittleStress) {
+                            thicknessSum += sliceSpan;
+                            inverseViscositySum += sliceSpan / creepViscosity;
+                        }
+                    }
+                    return std::pair<double, double>{thicknessSum, inverseViscositySum};
+                };
+
+                double minimumBoundaryCenterDistanceMeters = 1.0e30;
+                for (const auto& edge : surfaceGrid.edges) {
+                    const bool firstHigh = surfaceGrid.cellDirections[edge.firstCellIndex].coordinateZ > 0.0;
+                    const bool secondHigh = surfaceGrid.cellDirections[edge.secondCellIndex].coordinateZ > 0.0;
+                    if (firstHigh != secondHigh) {
+                        const double arc =
+                            edge.centerArcRadians > 0.0
+                                ? edge.centerArcRadians
+                                : std::acos(std::clamp(
+                                      core::computeDotProduct(surfaceGrid.cellDirections[edge.firstCellIndex],
+                                                              surfaceGrid.cellDirections[edge.secondCellIndex]),
+                                      -1.0, 1.0));
+                        minimumBoundaryCenterDistanceMeters =
+                            std::min(minimumBoundaryCenterDistanceMeters, planetRadiusMeters * arc);
+                    }
+                }
+
+                const std::vector<double> stepLithosphere(cellCount, lithosphereThicknessMeters);
+                const std::vector<double> stepMantleTemperatures(cellCount, stepMantleTemperatureKelvin);
+                const std::vector<double> stepAsthenosphere(cellCount, stepAsthenosphereViscosity);
+                const crustalSurface::StratigraphyEvolutionInputs binghamInputs{
+                    .surfaceGravityMetersPerSecondSquared = gravity,
+                    .lithosphereThicknessMeters = stepLithosphere,
+                    .asthenosphereViscosityPascalSeconds = stepAsthenosphere,
+                    .upperMantleTemperatureKelvin = stepMantleTemperatures,
+                    .upperMantleDensityKilogramsPerCubicMeter = mantleDensity,
+                    .dynamicTopographyMeters = zeroDynamic,
+                };
+                const double felsicBuoyancy =
+                    (stepMantleDensity - felsicEquation->referenceDensityKilogramsPerCubicMeter) / stepMantleDensity;
+                const double stressPerMeter = felsicEquation->referenceDensityKilogramsPerCubicMeter * stepGravity;
+
+                // Below exact Bingham Poiseuille slot yield (yet strictly ABOVE old incomplete tau_y / (rho * g)):
+                constexpr double belowStepUpperMeters = 3500.0;
+                const auto [lowChannelThicknessMeters, lowInverseViscositySum] = evaluateAnalyticalChannel(0.0);
+                const auto [belowHighChannelThicknessMeters, belowHighInverseViscositySum] =
+                    evaluateAnalyticalChannel(belowStepUpperMeters);
+                const double belowEdgeChannelThicknessMeters =
+                    0.5 * (lowChannelThicknessMeters + belowHighChannelThicknessMeters);
+                const double belowEdgeInverseViscositySum =
+                    0.5 * (lowInverseViscositySum + belowHighInverseViscositySum);
+                const double belowEdgeViscosity =
+                    belowEdgeChannelThicknessMeters / std::max(belowEdgeInverseViscositySum, 1.0e-30);
+                const double belowEdgeYieldStressPascals = 2.0 * belowEdgeViscosity * 1.0e-14;
+                const double oldIncompleteHeightMeters = belowEdgeYieldStressPascals / stressPerMeter;
+                const double exactSlotHeightMeters =
+                    (2.0 * minimumBoundaryCenterDistanceMeters * belowEdgeYieldStressPascals) /
+                    (stressPerMeter * belowEdgeChannelThicknessMeters);
+                const double belowAiryStepMeters = belowStepUpperMeters * felsicBuoyancy;
+                auto belowSlotState = buildUniformLowerStepState(belowStepUpperMeters, lowerThicknessMeters, felsicKey);
+                const auto belowSlotSummary = crustalSurface::solveImplicitCrustalChannelFlow(
+                    surfaceGrid, lookup, binghamInputs, durationSeconds, belowSlotState, &fourThreadQueue);
+
+                // Strictly ABOVE exact Bingham Poiseuille slot yield:
+                constexpr double aboveStepUpperMeters = 25000.0;
+                const auto [aboveHighChannelThicknessMeters, aboveHighInverseViscositySum] =
+                    evaluateAnalyticalChannel(aboveStepUpperMeters);
+                const double aboveEdgeChannelThicknessMeters =
+                    0.5 * (lowChannelThicknessMeters + aboveHighChannelThicknessMeters);
+                const double aboveEdgeInverseViscositySum =
+                    0.5 * (lowInverseViscositySum + aboveHighInverseViscositySum);
+                const double aboveEdgeViscosity =
+                    aboveEdgeChannelThicknessMeters / std::max(aboveEdgeInverseViscositySum, 1.0e-30);
+                const double aboveEdgeYieldStressPascals = 2.0 * aboveEdgeViscosity * 1.0e-14;
+                const double aboveSlotHeightMeters =
+                    (2.0 * minimumBoundaryCenterDistanceMeters * aboveEdgeYieldStressPascals) /
+                    (stressPerMeter * aboveEdgeChannelThicknessMeters);
+                const double aboveAiryStepMeters = aboveStepUpperMeters * felsicBuoyancy;
+                auto aboveSlotState = buildUniformLowerStepState(aboveStepUpperMeters, lowerThicknessMeters, felsicKey);
+                const auto aboveSlotSummary = crustalSurface::solveImplicitCrustalChannelFlow(
+                    surfaceGrid, lookup, binghamInputs, durationSeconds, aboveSlotState, &fourThreadQueue);
+
+                requireSimulationCondition(
+                    failures,
+                    lowChannelThicknessMeters > 1000.0 && belowAiryStepMeters > 2.0 * oldIncompleteHeightMeters &&
+                        belowAiryStepMeters < 0.85 * exactSlotHeightMeters && !belowSlotSummary.attemptedActiveStep &&
+                        belowSlotSummary.transportedCrustVolumeCubicMeters == 0.0 &&
+                        aboveAiryStepMeters > 1.25 * aboveSlotHeightMeters && aboveSlotSummary.attemptedActiveStep &&
+                        aboveSlotSummary.transportedCrustVolumeCubicMeters > 0.0 &&
+                        aboveSlotSummary.maximumVolumeConservationRelativeError < 1.0e-13,
+                    "CEB-24 2D SolveCrustalChannelFlow enforces exact Bingham Poiseuille slot threshold "
+                    "2*L*tau_y/(rho*g*b): 0.0 flow above old tau_y/(rho*g) but below slot threshold, and positive "
+                    "conservative flow above");
+
+                // T1 Smooth fractional ductile-slice response across a finely spaced mantle temperature sweep:
+                // on a steep plateau (total 60 km < 65 km lithosphere), channel transport grows smoothly and
+                // monotonically as the geotherm warms across the ductile activation window (eliminating coarse
+                // 6-slice quantization staircase jumps).
+                constexpr int temperatureSampleCount = 13;
+                double previousVolume = 0.0;
+                double firstPositiveVolume = 0.0;
+                double finalVolume = 0.0;
+                bool monotoneNonDecreasingSweep = true;
+                int distinctPositiveLevels = 0;
+                for (int sampleIndex = 0; sampleIndex < temperatureSampleCount; ++sampleIndex) {
+                    const double sampleMantleTemperature = 950.0 + 40.0 * static_cast<double>(sampleIndex);
+                    const std::vector<double> sweepMantleTemperatures(cellCount, sampleMantleTemperature);
+                    const std::vector<double> sweepLithosphere(cellCount, 65000.0);
+                    const crustalSurface::StratigraphyEvolutionInputs sweepInputs{
+                        .surfaceGravityMetersPerSecondSquared = gravity,
+                        .lithosphereThicknessMeters = sweepLithosphere,
+                        .asthenosphereViscosityPascalSeconds = asthenosphereViscosity,
+                        .upperMantleTemperatureKelvin = sweepMantleTemperatures,
+                        .upperMantleDensityKilogramsPerCubicMeter = mantleDensity,
+                        .dynamicTopographyMeters = zeroDynamic,
+                    };
+                    auto sweepState = buildUniformLowerStepState(35000.0, 25000.0, felsicKey);
+                    const auto sweepSummary = crustalSurface::solveImplicitCrustalChannelFlow(
+                        surfaceGrid, lookup, sweepInputs, durationSeconds, sweepState, &fourThreadQueue);
+                    const double currentVolume = sweepSummary.transportedCrustVolumeCubicMeters;
+                    if (currentVolume + 1.0e-6 * std::max(previousVolume, 1.0) < previousVolume) {
+                        monotoneNonDecreasingSweep = false;
+                    }
+                    if (currentVolume > 0.0) {
+                        if (firstPositiveVolume == 0.0) {
+                            firstPositiveVolume = currentVolume;
+                        }
+                        if (currentVolume > previousVolume * 1.01) {
+                            ++distinctPositiveLevels;
+                        }
+                    }
+                    previousVolume = currentVolume;
+                    finalVolume = currentVolume;
+                }
+                requireSimulationCondition(
+                    failures,
+                    monotoneNonDecreasingSweep && finalVolume > 0.0 && distinctPositiveLevels >= 5 &&
+                        firstPositiveVolume < 0.25 * finalVolume,
+                    "T1 continuous fractional ductile-slice quadrature yields smooth, strictly monotone channel-flow "
+                    "growth across a fine temperature sweep without discrete 6-slice quantization jumps");
+            }
         }
     }
 }

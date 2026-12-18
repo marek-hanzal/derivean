@@ -62,12 +62,12 @@ CrustalTransportNetwork buildCrustalTransportNetwork(const world::MaterialFields
                                           states[secondSurfaceCell].densityKilogramsPerCubicMeter);
         const double surfaceGravity = gravitationalConstant * totalPlanetMass / std::max(meanRadius * meanRadius, 1.0);
 
-        // Grid-independent gravitational potential energy yield threshold (Artyushkov 1973; Rey, Vanderhaeghe &
-        // Teyssier 2001): internal horizontal deviatoric stress is sigma_topo = rho * g * |delta_h|.
-        // - Below yield (sigma_topo <= sigma_y): rigid mountain or rift with exact 0.0 spreading at all resolutions.
-        // - Above yield (sigma_topo > sigma_y): excess horizontal pressure gradient (sigma_topo - sigma_y) / L drives
-        //   Poiseuille lower-crustal channel collapse (Bird 1991) at the lesser of surface lithospheric creep
-        //   viscosity and active visco-plastic yield viscosity sigma_y / (2 * collapseStrainRate).
+        // Topographic gravitational potential energy horizontal pressure difference Delta_p = rho * g * |delta_h|
+        // (Artyushkov 1973; Bird 1991; Rey, Vanderhaeghe & Teyssier 2001):
+        // - Below Bingham Poiseuille slot yield (Delta_p <= (2 * L / b) * tau_y): exact 0.0 spreading.
+        // - Above Bingham Poiseuille slot yield (Delta_p > (2 * L / b) * tau_y): excess pressure drives Poiseuille
+        //   lower-crustal channel collapse at the lesser of surface lithospheric creep viscosity and active
+        //   visco-plastic yield viscosity sigma_y / (2 * collapseStrainRate).
         const double firstSurfaceViscosity = cellCreepingViscositiesPascalSeconds[firstSurfaceCell];
         const double secondSurfaceViscosity = cellCreepingViscositiesPascalSeconds[secondSurfaceCell];
         const double lithosphericCreepViscosity =
@@ -85,6 +85,12 @@ CrustalTransportNetwork buildCrustalTransportNetwork(const world::MaterialFields
             solidFactor * lateralArea * (meanThickness * meanThickness) /
             std::max(configuration.flexuralSpreadingLubricationFactor * collapseViscosity * centerDistance, 1.0);
 
+        // Exact Bingham Poiseuille slot yield pressure difference (Derksen 2013 Appendix A.1; Bird 1991):
+        // wall shear stress tau_w = (b / 2) * |dp/dx| = (b / (2 * L)) * rho * g * |Delta h| reaches tau_y at
+        // |Delta p|_y = (2 * L / b) * tau_y, i.e., |Delta h|_y = 2 * L * tau_y / (rho * g * b).
+        const double slotAspectRatio = (meanThickness > 0.0) ? ((2.0 * centerDistance) / meanThickness) : 0.0;
+        const double spreadingYieldPressure = slotAspectRatio * meanYieldStress;
+
         const double radiusDifference =
             fields.surfaceRadiusMeters[firstColumn] - fields.surfaceRadiusMeters[secondColumn];
         const double initialTopographicStress = gravityStressFactor * std::abs(radiusDifference);
@@ -93,7 +99,7 @@ CrustalTransportNetwork buildCrustalTransportNetwork(const world::MaterialFields
         const double initialBasalResistance =
             pushingUphill ? (meanYieldStress + initialTopographicStress) : meanYieldStress;
         if ((unloadedBasalFlux != 0.0 && meanUnconstrainedStress > initialBasalResistance) ||
-            (spreadingMobility > 0.0 && initialTopographicStress > meanYieldStress)) {
+            (spreadingMobility > 0.0 && initialTopographicStress > spreadingYieldPressure)) {
             network.hasAnyDrivingFlux = true;
         }
 
@@ -106,6 +112,7 @@ CrustalTransportNetwork buildCrustalTransportNetwork(const world::MaterialFields
             .inverseEdgeDrivingStressPerPascal = meanUnconstrainedStress > 0.0 ? (1.0 / meanUnconstrainedStress) : 0.0,
             .surfaceGravityStressFactorPascalsPerMeter = gravityStressFactor,
             .edgeYieldStressPascals = meanYieldStress,
+            .spreadingYieldPressurePascals = spreadingYieldPressure,
             .spreadingMobilityCubicMetersPerPascalSecond = spreadingMobility,
         });
     }

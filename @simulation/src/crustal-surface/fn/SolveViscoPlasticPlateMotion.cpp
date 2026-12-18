@@ -1,10 +1,12 @@
-// Cohesive visco-plastic thin-shell plate Picard-PCG solver (526 lines): pairs exact updated operator A(v) with a
+// Cohesive visco-plastic thin-shell plate Picard-PCG solver (~610 lines): pairs exact updated operator A(v) with a
 // mutually consistent SPD tangent-block multigrid hierarchy, guards every r^T z and p^T A p inner product with
-// rollback-and-rebuild retry, distinguishes Picard termination causes, and uses Google Highway SIMD (docs/credits.md).
+// rollback-and-rebuild retry, enforces tight nonlinear residual (<= 0.02) and active-triangle strain-rate Picard
+// convergence, distinguishes termination causes, and uses Google Highway SIMD (docs/credits.md).
 #include "crustal-surface/fn/SolveViscoPlasticPlateMotion.hpp"
 
 #include "crustal-surface/fn/ThinShellLinearAlgebra.hpp"
 #include "crustal-surface/fn/UpdatePlateDamage.hpp"
+#include "matter/fn/MaterialTotals.hpp"
 #include "spherical-multigrid/fn/BuildTangentBlockMultigrid.hpp"
 #include "spherical-multigrid/fn/SolveScalarMultigridSystem.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -49,6 +51,79 @@ struct LinearSolveAttemptResult {
         }
     }
     return false;
+}
+
+// Deterministically computes relative L2 change of triangle strain-rate invariants across actively yielding plate
+// boundary triangles (falling back to all triangles when no triangle yields) with exact 1T == NT bitwise parity.
+[[nodiscard]] double computeActiveTriangleStrainRateRelativeChange(
+    std::span<const double> previousTriangleStrainRates, std::span<const double> currentTriangleStrainRates,
+    std::span<const double> trianglePlasticYieldFractions, core::WorkQueue* workQueue) {
+    const std::size_t triangleCount = std::min(
+        {previousTriangleStrainRates.size(), currentTriangleStrainRates.size(), trianglePlasticYieldFractions.size()});
+    if (triangleCount == 0U) {
+        return 0.0;
+    }
+    const std::size_t chunkCount =
+        std::max<std::size_t>(1U, (triangleCount + parallelDegreeChunkSize - 1U) / parallelDegreeChunkSize);
+    std::vector<double> chunkYieldingDeltaSquared(chunkCount, 0.0);
+    std::vector<double> chunkYieldingReferenceSquared(chunkCount, 0.0);
+    std::vector<double> chunkAllDeltaSquared(chunkCount, 0.0);
+    std::vector<double> chunkAllReferenceSquared(chunkCount, 0.0);
+
+    const auto evaluateChunk = [&](std::size_t chunkIndex) noexcept {
+        const std::size_t begin = chunkIndex * parallelDegreeChunkSize;
+        const std::size_t end = std::min(begin + parallelDegreeChunkSize, triangleCount);
+        world::CompensatedSum yieldingDeltaSum{};
+        world::CompensatedSum yieldingReferenceSum{};
+        world::CompensatedSum allDeltaSum{};
+        world::CompensatedSum allReferenceSum{};
+        for (std::size_t triangleIndex = begin; triangleIndex < end; ++triangleIndex) {
+            const double previousRate = previousTriangleStrainRates[triangleIndex];
+            const double currentRate = currentTriangleStrainRates[triangleIndex];
+            const double delta = currentRate - previousRate;
+            const double deltaSquared = delta * delta;
+            const double peakRate = std::max(std::abs(currentRate), std::abs(previousRate));
+            const double referenceSquared = peakRate * peakRate;
+            world::accumulate(allDeltaSum, deltaSquared);
+            world::accumulate(allReferenceSum, referenceSquared);
+            if (trianglePlasticYieldFractions[triangleIndex] > plasticYieldActivityThreshold) {
+                world::accumulate(yieldingDeltaSum, deltaSquared);
+                world::accumulate(yieldingReferenceSum, referenceSquared);
+            }
+        }
+        chunkYieldingDeltaSquared[chunkIndex] = world::combined(yieldingDeltaSum);
+        chunkYieldingReferenceSquared[chunkIndex] = world::combined(yieldingReferenceSum);
+        chunkAllDeltaSquared[chunkIndex] = world::combined(allDeltaSum);
+        chunkAllReferenceSquared[chunkIndex] = world::combined(allReferenceSum);
+    };
+
+    if (workQueue != nullptr && chunkCount >= 2U) {
+        workQueue->runBatch(chunkCount, evaluateChunk);
+    } else {
+        for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+            evaluateChunk(chunkIndex);
+        }
+    }
+
+    world::CompensatedSum totalYieldingDelta{};
+    world::CompensatedSum totalYieldingReference{};
+    world::CompensatedSum totalAllDelta{};
+    world::CompensatedSum totalAllReference{};
+    for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+        world::accumulate(totalYieldingDelta, chunkYieldingDeltaSquared[chunkIndex]);
+        world::accumulate(totalYieldingReference, chunkYieldingReferenceSquared[chunkIndex]);
+        world::accumulate(totalAllDelta, chunkAllDeltaSquared[chunkIndex]);
+        world::accumulate(totalAllReference, chunkAllReferenceSquared[chunkIndex]);
+    }
+    const double yieldingReference = world::combined(totalYieldingReference);
+    if (yieldingReference > 0.0) {
+        return std::sqrt(std::max(0.0, world::combined(totalYieldingDelta)) / yieldingReference);
+    }
+    const double allReference = world::combined(totalAllReference);
+    if (allReference > 0.0) {
+        return std::sqrt(std::max(0.0, world::combined(totalAllDelta)) / allReference);
+    }
+    return 0.0;
 }
 
 template <typename Callback>
@@ -277,6 +352,7 @@ std::expected<PlateMotionSolveSummary, std::string> solveViscoPlasticPlateMotion
 
     ThinShellAssembledSystem system{};
     std::vector<double> previousVelocity(degreeCount, 0.0);
+    std::vector<double> previousTriangleStrainRates;
     std::vector<double> residual(degreeCount, 0.0);
     std::vector<double> preconditionedResidual(degreeCount, 0.0);
     std::vector<double> searchDirection(degreeCount, 0.0);
@@ -442,6 +518,7 @@ std::expected<PlateMotionSolveSummary, std::string> solveViscoPlasticPlateMotion
                 velocitySquared > 0.0 && std::isfinite(deltaSquared) && std::isfinite(velocitySquared) &&
                 std::sqrt(deltaSquared / velocitySquared) <= configuration.picardRelativeVelocityTolerance;
             if (linearSolveWellBehaved && (exactZeroLinearResidual || velocityChangeWithinTolerance)) {
+                previousTriangleStrainRates = system.triangleStrainRateInvariantsPerSecond;
                 evaluateThinShellTriangleRheology(surfaceGrid, planetRadiusMeters, inputs, stateInOut.plasticDamage,
                                                   velocity, configuration, system, workQueue, true);
                 assembleThinShellPlateSystem(surfaceGrid, planetRadiusMeters, inputs, configuration, false, system,
@@ -456,10 +533,17 @@ std::expected<PlateMotionSolveSummary, std::string> solveViscoPlasticPlateMotion
                 if (!std::isfinite(candidateRelativeResidual)) {
                     return std::unexpected("Crustal plate motion solver produced non-finite nonlinear residual");
                 }
+                const double activeStrainRateRelativeChange = computeActiveTriangleStrainRateRelativeChange(
+                    previousTriangleStrainRates, system.triangleStrainRateInvariantsPerSecond,
+                    system.trianglePlasticYieldFractions, workQueue);
+                summary.finalActiveTriangleStrainRateRelativeChange = activeStrainRateRelativeChange;
                 const double maximumConvergedNonlinearResidual =
-                    std::clamp(8.0 * configuration.picardRelativeVelocityTolerance, 0.04, 0.25);
+                    std::clamp(configuration.picardRelativeVelocityTolerance, 1.0e-4, 2.0e-2);
+                const double maximumConvergedActiveStrainRateChange =
+                    std::clamp(2.0 * configuration.picardRelativeVelocityTolerance, 2.0e-4, 4.0e-2);
                 if (candidateRelativeResidual == 0.0 ||
-                    candidateRelativeResidual <= maximumConvergedNonlinearResidual) {
+                    (candidateRelativeResidual <= maximumConvergedNonlinearResidual &&
+                     activeStrainRateRelativeChange <= maximumConvergedActiveStrainRateChange)) {
                     summary.finalRelativeNonlinearResidual = candidateRelativeResidual;
                     summary.terminationStatus = (candidateRelativeResidual == 0.0)
                                                     ? PlateMotionTerminationStatus::exactZeroResidual

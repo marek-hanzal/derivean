@@ -1,3 +1,6 @@
+// Cohesive buoyant-melt differentiation and surface-fluid record helpers (285 lines): conservative dense-species
+// melt extraction with eclogite/garnet restite return to K-2 (Rapp & Watson 1995), separation of cold-reference 2D
+// refractory rock volume from 3D hot/volatile extraction volume, and canonical SurfaceFluidSourceRecord population.
 #include "crustal-tectonics/fn/BuoyantMeltPetrologyHelpers.hpp"
 
 #include "crustal-surface/fn/EvaluateDifferentiationEligibility.hpp"
@@ -33,17 +36,33 @@ struct SurfaceFluidRecordAccumulator {
     double dominantVolatileVolumeCubicMeters = 0.0;
 };
 
+[[nodiscard]] bool isRefractorySurfaceRockSpecies(const thermodynamics::MaterialEquationOfState& equation) noexcept {
+    if (equation.conservedChemicalFamily == thermodynamics::hydrousChemicalFamily) {
+        return false;
+    }
+    if (equation.volatileCondensationTemperatureKelvin > 0.0 && equation.volcanicExsolutionPartitionFactor > 0.0) {
+        return false;
+    }
+    return true;
+}
+
 void initializeSurfaceFluidSourceRecordHeader(crustalSurface::SurfaceFluidSourceRecord& record,
-                                              std::uint32_t mantleColumnIndex, double emergingFluidVolumeCubicMeters,
+                                              std::uint32_t mantleColumnIndex,
+                                              double extractedThreeDimensionalVolumeCubicMeters,
                                               double netRadialVolumeDeltaCubicMeters, double basalReturnFraction,
                                               double sourceFluidTemperatureKelvin,
-                                              double remainingCoolingDurationSeconds) noexcept {
+                                              double remainingCoolingDurationSeconds,
+                                              crustalSurface::SurfaceFluidSourceTimingMode timingMode) noexcept {
     record.mantleColumnIndex = mantleColumnIndex;
-    record.emergingFluidVolumeCubicMeters = emergingFluidVolumeCubicMeters;
+    // Populated strictly from cold-reference refractory rock volume in finalizeSurfaceFluidSourceRecord so 3D thermal
+    // expansion, melting expansion, and exsolved volatiles never inflate 2D refractory rock mass.
+    record.emergingFluidVolumeCubicMeters = 0.0;
+    record.extractedThreeDimensionalVolumeCubicMeters = std::max(extractedThreeDimensionalVolumeCubicMeters, 0.0);
     record.netRadialVolumeDeltaCubicMeters = netRadialVolumeDeltaCubicMeters;
     record.basalReturnFraction = basalReturnFraction;
     record.sourceFluidTemperatureKelvin = sourceFluidTemperatureKelvin;
     record.remainingCoolingDurationSeconds = std::max(remainingCoolingDurationSeconds, 0.0);
+    record.timingMode = timingMode;
     record.dominantFluidComponent = 0U;
     record.condensableVolatileComponent = 0U;
     record.exsolvedVolatileVolumeCubicMeters = 0.0;
@@ -135,6 +154,7 @@ void finalizeSurfaceFluidSourceRecord(SurfaceFluidRecordAccumulator& accumulator
                   [](const RefractorySpeciesVolumeEntry& left, const RefractorySpeciesVolumeEntry& right) noexcept {
                       return left.speciesKey < right.speciesKey;
                   });
+        record.emergingFluidVolumeCubicMeters = keptVolumeSum;
         record.refractorySpeciesCount = keptCount;
         for (std::uint32_t index = 0U; index < keptCount; ++index) {
             record.refractorySpecies[index] = crustalSurface::SurfaceFluidSpeciesComponent{
@@ -147,47 +167,80 @@ void finalizeSurfaceFluidSourceRecord(SurfaceFluidRecordAccumulator& accumulator
 
 } // namespace
 
-void depositDenseExtractedMeltWithDifferentiation(const BuoyantMeltSpeciesCatalog& catalog,
-                                                  std::span<double> sourceSpeciesMasses,
-                                                  std::span<double> surfaceSpeciesMasses, std::uint32_t speciesSlot,
-                                                  double deltaMeltMass, double sourcePressurePascals,
-                                                  std::span<double> depositedMassBySpeciesOut) noexcept {
+ExtractedMeltDepositOutcome depositDenseExtractedMeltWithDifferentiation(
+    const BuoyantMeltSpeciesCatalog& catalog, std::span<double> sourceSpeciesMasses,
+    std::span<double> surfaceSpeciesMasses, std::uint32_t speciesSlot, double deltaMeltMass,
+    double sourcePressurePascals, std::span<double> depositedMassBySpeciesOut) noexcept {
+    ExtractedMeltDepositOutcome outcome{};
     if (!(deltaMeltMass > 0.0) || !std::isfinite(deltaMeltMass) || speciesSlot >= catalog.entries.size()) {
-        return;
+        return outcome;
     }
     const double nextSourceMass = sourceSpeciesMasses[speciesSlot] - deltaMeltMass;
     if (!std::isfinite(nextSourceMass) || nextSourceMass < 0.0) {
-        return;
+        return outcome;
     }
     sourceSpeciesMasses[speciesSlot] = nextSourceMass;
 
     const auto& entry = catalog.entries[speciesSlot];
-    const auto eligibility = entry.equation != nullptr
-                                 ? crustalSurface::evaluatePartialMeltDifferentiationEligibility(
-                                       *entry.equation, nullptr, sourcePressurePascals, 0.0, false, false)
-                                 : crustalSurface::PartialMeltDifferentiationEligibility{};
+    const auto eligibility = entry.equation != nullptr ? crustalSurface::evaluatePartialMeltDifferentiationEligibility(
+                                                             *entry.equation, entry.differentiationRestiteEquation,
+                                                             sourcePressurePascals, 0.0, false, false)
+                                                       : crustalSurface::PartialMeltDifferentiationEligibility{};
     const bool differentiates = entry.differentiationProductSlot != invalidBuoyantMeltSpeciesSlot &&
                                 eligibility.eligible && entry.differentiationFraction > 0.0;
+    const bool returnsDenseRestite = differentiates && eligibility.hasDenseRestite &&
+                                     entry.differentiationRestiteSlot != invalidBuoyantMeltSpeciesSlot;
     const double productMass = differentiates ? (entry.differentiationFraction * deltaMeltMass) : 0.0;
-    const double parentResidualMass = deltaMeltMass - productMass;
-    if (parentResidualMass > 0.0) {
-        surfaceSpeciesMasses[speciesSlot] += parentResidualMass;
-        depositedMassBySpeciesOut[speciesSlot] += parentResidualMass;
+    const double residualMass = deltaMeltMass - productMass;
+
+    if (returnsDenseRestite) {
+        if (residualMass > 0.0) {
+            sourceSpeciesMasses[entry.differentiationRestiteSlot] += residualMass;
+            outcome.returnedRestiteMassKilograms = residualMass;
+        }
+        if (productMass > 0.0) {
+            const auto& productEntry = catalog.entries[entry.differentiationProductSlot];
+            surfaceSpeciesMasses[entry.differentiationProductSlot] += productMass;
+            depositedMassBySpeciesOut[entry.differentiationProductSlot] += productMass;
+            outcome.ascendedMassKilograms = productMass;
+            if (productEntry.equation != nullptr && isRefractorySurfaceRockSpecies(*productEntry.equation)) {
+                outcome.ascendedRefractoryVolumeCubicMeters =
+                    productMass / productEntry.referenceDensityKilogramsPerCubicMeter;
+            }
+        }
+        return outcome;
+    }
+
+    if (residualMass > 0.0) {
+        surfaceSpeciesMasses[speciesSlot] += residualMass;
+        depositedMassBySpeciesOut[speciesSlot] += residualMass;
+        outcome.ascendedMassKilograms += residualMass;
+        if (entry.equation != nullptr && isRefractorySurfaceRockSpecies(*entry.equation)) {
+            outcome.ascendedRefractoryVolumeCubicMeters += residualMass / entry.referenceDensityKilogramsPerCubicMeter;
+        }
     }
     if (productMass > 0.0 && differentiates) {
+        const auto& productEntry = catalog.entries[entry.differentiationProductSlot];
         surfaceSpeciesMasses[entry.differentiationProductSlot] += productMass;
         depositedMassBySpeciesOut[entry.differentiationProductSlot] += productMass;
+        outcome.ascendedMassKilograms += productMass;
+        if (productEntry.equation != nullptr && isRefractorySurfaceRockSpecies(*productEntry.equation)) {
+            outcome.ascendedRefractoryVolumeCubicMeters +=
+                productMass / productEntry.referenceDensityKilogramsPerCubicMeter;
+        }
     }
+    return outcome;
 }
 
 void populateSurfaceFluidSourceRecordFromDense(
     crustalSurface::SurfaceFluidSourceRecord& record, std::uint32_t mantleColumnIndex,
     const BuoyantMeltSpeciesCatalog& catalog, std::span<const double> depositedMassBySpecies,
-    double emergingFluidVolumeCubicMeters, double netRadialVolumeDeltaCubicMeters, double basalReturnFraction,
-    double sourceFluidTemperatureKelvin, double remainingCoolingDurationSeconds) noexcept {
-    initializeSurfaceFluidSourceRecordHeader(record, mantleColumnIndex, emergingFluidVolumeCubicMeters,
+    double extractedThreeDimensionalVolumeCubicMeters, double netRadialVolumeDeltaCubicMeters,
+    double basalReturnFraction, double sourceFluidTemperatureKelvin, double remainingCoolingDurationSeconds,
+    crustalSurface::SurfaceFluidSourceTimingMode timingMode) noexcept {
+    initializeSurfaceFluidSourceRecordHeader(record, mantleColumnIndex, extractedThreeDimensionalVolumeCubicMeters,
                                              netRadialVolumeDeltaCubicMeters, basalReturnFraction,
-                                             sourceFluidTemperatureKelvin, remainingCoolingDurationSeconds);
+                                             sourceFluidTemperatureKelvin, remainingCoolingDurationSeconds, timingMode);
     SurfaceFluidRecordAccumulator accumulator{};
     const std::size_t speciesCount = std::min(catalog.entries.size(), depositedMassBySpecies.size());
     for (std::size_t slot = 0U; slot < speciesCount; ++slot) {
@@ -207,12 +260,13 @@ void populateSurfaceFluidSourceRecordFromDense(
 void populateSurfaceFluidSourceRecord(crustalSurface::SurfaceFluidSourceRecord& record, std::uint32_t mantleColumnIndex,
                                       const std::map<std::uint32_t, double>& depositedMassBySpecies,
                                       std::span<const thermodynamics::ComponentLaw> laws,
-                                      double emergingFluidVolumeCubicMeters, double netRadialVolumeDeltaCubicMeters,
-                                      double basalReturnFraction, double sourceFluidTemperatureKelvin,
-                                      double remainingCoolingDurationSeconds) noexcept {
-    initializeSurfaceFluidSourceRecordHeader(record, mantleColumnIndex, emergingFluidVolumeCubicMeters,
+                                      double extractedThreeDimensionalVolumeCubicMeters,
+                                      double netRadialVolumeDeltaCubicMeters, double basalReturnFraction,
+                                      double sourceFluidTemperatureKelvin, double remainingCoolingDurationSeconds,
+                                      crustalSurface::SurfaceFluidSourceTimingMode timingMode) noexcept {
+    initializeSurfaceFluidSourceRecordHeader(record, mantleColumnIndex, extractedThreeDimensionalVolumeCubicMeters,
                                              netRadialVolumeDeltaCubicMeters, basalReturnFraction,
-                                             sourceFluidTemperatureKelvin, remainingCoolingDurationSeconds);
+                                             sourceFluidTemperatureKelvin, remainingCoolingDurationSeconds, timingMode);
     SurfaceFluidRecordAccumulator accumulator{};
     for (const auto& [componentKey, massKilograms] : depositedMassBySpecies) {
         const auto* equation = thermodynamics::findMaterialEquationOfState(laws, componentKey);

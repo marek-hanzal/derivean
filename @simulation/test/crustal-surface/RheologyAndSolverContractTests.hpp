@@ -8,6 +8,7 @@
 
 #include "chronology/constant/JulianTime.hpp"
 #include "crustal-surface/fn/AdvectCrustalStratigraphy.hpp"
+#include "crustal-surface/fn/ApplyContinuousRidgeDecompression.hpp"
 #include "crustal-surface/fn/BuildThinShellPlateOperator.hpp"
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
 #include "crustal-surface/fn/EvolveCrustalSurface.hpp"
@@ -625,6 +626,202 @@ inline void checkRheologyAndSolverContracts(int& failures) {
                 observedFreshPreconditionerRebuild,
             "Seed 42 L=3/L=5 6-step SPD multigrid contract: zero negative r^T z breakdowns, well-behaved nonlinear "
             "residuals (< 0.25), and cached complete hierarchy matches fresh per-Picard rebuild (< 3% velocity delta)");
+    }
+
+    // 8. F04: Tighter Picard nonlinear plate solver convergence gate (<= 0.02 residual & active-triangle strain-rate
+    //    convergence) with bounded deterministic cost and 1T == 4T bitwise parity.
+    {
+        const auto hierarchy = sphericalMultigrid::acquireSphericalGridHierarchy(4U);
+        requireSimulationCondition(failures, hierarchy && !hierarchy->gridsByLevel.empty(),
+                                   "F04 Picard test acquires L=4 hierarchy");
+        if (hierarchy && !hierarchy->gridsByLevel.empty()) {
+            const auto& grid = *hierarchy->gridsByLevel.back();
+            const std::uint32_t cellCount = grid.totalCellCount;
+            constexpr double planetRadiusMeters = 6.371e6;
+            auto state = detail::makeUniformPlateTestState(2U, 4U, cellCount, planetRadiusMeters);
+            auto inputs = detail::makeUniformThinShellTestInputs(cellCount);
+            for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+                const double coordinateZ = grid.cellDirections[cell].coordinateZ;
+                // Opposite hemispheric basal drag across a weak damaged equatorial shear belt drives strong yielding.
+                inputs.basalMantleVelocityEastMetersPerSecond[cell] = coordinateZ >= 0.0 ? 2.5e-9 : -2.5e-9;
+                if (std::abs(coordinateZ) < 0.22) {
+                    state.plasticDamage[cell] = 0.75F;
+                }
+            }
+            core::WorkQueue fourThreadQueue{4U};
+            crustalSurface::CrustalSurfaceConfiguration defaultConfiguration{};
+            auto stateDefaultSingle = state;
+            auto stateDefaultFour = state;
+            const double solveDurationSeconds = 1.0e6 * chronology::secondsPerJulianYear;
+            const auto defaultSummarySingle = crustalSurface::solveViscoPlasticPlateMotion(
+                grid, inputs, solveDurationSeconds, defaultConfiguration, stateDefaultSingle, {}, nullptr);
+            const auto defaultSummaryFour = crustalSurface::solveViscoPlasticPlateMotion(
+                grid, inputs, solveDurationSeconds, defaultConfiguration, stateDefaultFour, {}, &fourThreadQueue);
+
+            auto tightConfiguration = defaultConfiguration;
+            tightConfiguration.picardRelativeVelocityTolerance = 5.0e-3;
+            tightConfiguration.maximumPicardIterations = 24U;
+            auto stateTight = state;
+            const auto tightSummary = crustalSurface::solveViscoPlasticPlateMotion(
+                grid, inputs, solveDurationSeconds, tightConfiguration, stateTight, {}, &fourThreadQueue);
+
+            requireSimulationCondition(
+                failures,
+                defaultSummarySingle.has_value() && defaultSummaryFour.has_value() && tightSummary.has_value() &&
+                    defaultSummarySingle->solverConverged && defaultSummarySingle->picardIterationsCompleted > 1U &&
+                    defaultSummarySingle->maximumPlateSpeedMetersPerSecond > 0.0 &&
+                    defaultSummarySingle->finalRelativeNonlinearResidual <= 0.02 &&
+                    defaultSummarySingle->finalActiveTriangleStrainRateRelativeChange <= 0.04 &&
+                    stateDefaultSingle == stateDefaultFour &&
+                    defaultSummarySingle->finalRelativeNonlinearResidual ==
+                        defaultSummaryFour->finalRelativeNonlinearResidual &&
+                    tightSummary->solverConverged && tightSummary->finalRelativeNonlinearResidual <= 5.0e-3 &&
+                    tightSummary->finalActiveTriangleStrainRateRelativeChange <= 1.0e-2,
+                "F04 Picard solver enforces tight <= 0.02 nonlinear residual and active-triangle strain-rate "
+                "convergence (and <= 5e-3 when tightened) with 1T == 4T bitwise determinism");
+        }
+    }
+
+    // 9. F05a + F05b + F05d: Separate ridge-push vs slab-pull coupling factors, symmetric mechanical lithosphere
+    //    thickness composition, and C1 cubic Hermite ramp in oceanic thermal-lid cooling.
+    {
+        const auto hierarchy = sphericalMultigrid::acquireSphericalGridHierarchy(4U);
+        requireSimulationCondition(failures, hierarchy && !hierarchy->gridsByLevel.empty(),
+                                   "F05a/b/d test acquires L=4 hierarchy");
+        if (hierarchy && !hierarchy->gridsByLevel.empty()) {
+            const auto& grid = *hierarchy->gridsByLevel.back();
+            const std::uint32_t cellCount = grid.totalCellCount;
+            constexpr double planetRadiusMeters = 6.371e6;
+
+            // F05a: Independent ridgePushCouplingFactor vs slabPullCouplingFactor linear superposition.
+            auto inputs = detail::makeUniformThinShellTestInputs(cellCount);
+            // Zero crustal thickness so only ridge-push thermal potential and trench slab pull drive the RHS.
+            inputs.crustalThicknessMeters.assign(cellCount, 0.0);
+            inputs.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter.assign(cellCount, 0.0);
+            inputs.subductedSlabPullDirectionEast.assign(cellCount, 0.0);
+            inputs.subductedSlabPullDirectionNorth.assign(cellCount, 0.0);
+            for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+                const auto& direction = grid.cellDirections[cell];
+                // Smooth ridge-push thermal potential gradient along Z and trench slab pull near X > 0.6.
+                inputs.thermalLithospherePotentialNewtonsPerMeter[cell] = 2.0e12 * (0.5 + 0.5 * direction.coordinateZ);
+                if (direction.coordinateX > 0.60) {
+                    inputs.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter[cell] = 8.0e5;
+                    inputs.subductedSlabPullDirectionEast[cell] = 1.0;
+                    inputs.subductedSlabPullDirectionNorth[cell] = 0.0;
+                }
+            }
+            const std::vector<float> zeroDamage(cellCount, 0.0F);
+            const std::vector<double> zeroVelocity(static_cast<std::size_t>(cellCount) * 2U, 0.0);
+            const auto assembleRightHandSideForFactors = [&](double ridgeFactor, double slabFactor) {
+                crustalSurface::CrustalSurfaceConfiguration configuration{};
+                configuration.ridgePushCouplingFactor = ridgeFactor;
+                configuration.slabPullCouplingFactor = slabFactor;
+                crustalSurface::ThinShellAssembledSystem system{};
+                crustalSurface::evaluateThinShellTriangleRheology(grid, planetRadiusMeters, inputs, zeroDamage,
+                                                                  zeroVelocity, configuration, system, nullptr);
+                crustalSurface::assembleThinShellPlateSystem(grid, planetRadiusMeters, inputs, configuration, true,
+                                                             system, nullptr);
+                return system.rightHandSideNewtons;
+            };
+            const auto rightHandSideBoth = assembleRightHandSideForFactors(1.0, 0.85);
+            const auto rightHandSideRidgeOnly = assembleRightHandSideForFactors(1.0, 0.0);
+            const auto rightHandSideSlabOnly = assembleRightHandSideForFactors(0.0, 0.85);
+            const auto rightHandSideZero = assembleRightHandSideForFactors(0.0, 0.0);
+
+            double maximumBothMagnitude = 0.0;
+            double maximumRidgeMagnitude = 0.0;
+            double maximumSlabMagnitude = 0.0;
+            double maximumZeroMagnitude = 0.0;
+            double maximumSuperpositionDifference = 0.0;
+            for (std::size_t index = 0U; index < rightHandSideBoth.size(); ++index) {
+                maximumBothMagnitude = std::max(maximumBothMagnitude, std::abs(rightHandSideBoth[index]));
+                maximumRidgeMagnitude = std::max(maximumRidgeMagnitude, std::abs(rightHandSideRidgeOnly[index]));
+                maximumSlabMagnitude = std::max(maximumSlabMagnitude, std::abs(rightHandSideSlabOnly[index]));
+                maximumZeroMagnitude = std::max(maximumZeroMagnitude, std::abs(rightHandSideZero[index]));
+                maximumSuperpositionDifference =
+                    std::max(maximumSuperpositionDifference,
+                             std::abs(rightHandSideBoth[index] -
+                                      (rightHandSideRidgeOnly[index] + rightHandSideSlabOnly[index])));
+            }
+            const double superpositionRelativeError =
+                maximumSuperpositionDifference / std::max(maximumBothMagnitude, 1.0);
+            requireSimulationCondition(
+                failures,
+                maximumRidgeMagnitude > 1.0e10 && maximumSlabMagnitude > 1.0e10 && maximumZeroMagnitude == 0.0 &&
+                    superpositionRelativeError < 1.0e-13,
+                "F05a: ridgePushCouplingFactor and slabPullCouplingFactor decouple cleanly with exact linear "
+                "superposition (<1e-13) and zero cross-leakage");
+
+            // F05b: Symmetric mechanical lithosphere thickness helper (thinning from 80 km -> 15 km is never locked).
+            const double floorMeters =
+                crustalSurface::computeMechanicalLithosphereNonThermalFloorMeters(7000.0, 0.0, 0.0, 1.0, 0.0);
+            const double thickMeters =
+                crustalSurface::composeEffectiveMechanicalLithosphereThicknessMeters(80000.0, 0.0, floorMeters);
+            const double thinnedMeters =
+                crustalSurface::composeEffectiveMechanicalLithosphereThicknessMeters(15000.0, 0.0, floorMeters);
+            const double rethickenedMeters =
+                crustalSurface::composeEffectiveMechanicalLithosphereThicknessMeters(80000.0, 0.0, floorMeters);
+            requireSimulationCondition(
+                failures,
+                floorMeters == 10000.0 && thickMeters == 80000.0 && thinnedMeters == 15000.0 &&
+                    rethickenedMeters == thickMeters,
+                "F05b: unified mechanical lithosphere thickness helper responds symmetrically to both thickening "
+                "and thinning without history-dependent std::max locking");
+
+            // F05d: C1 cubic Hermite ramp in advanceOceanicThermalLithosphereCooling eliminates the solidCoherence=0.5
+            // step discontinuity while preserving exact 1*dt == 2*(dt/2) semigroup invariance and solid/molten limits.
+            constexpr double initialThicknessMeters = 40000.0;
+            const double oneMillionYearsSeconds = 1.0e6 * chronology::secondsPerJulianYear;
+            const std::array<double, 7> testCoherences{0.0, 0.35, 0.49999, 0.50000, 0.50001, 0.65, 1.0};
+            const std::uint32_t sampleCount = static_cast<std::uint32_t>(testCoherences.size());
+            std::vector<double> testMobilities(sampleCount, 0.0);
+            for (std::uint32_t index = 0U; index < sampleCount; ++index) {
+                testMobilities[index] = 1.0 - testCoherences[index];
+            }
+            std::vector<float> singleStepTwoMillionYears(sampleCount, static_cast<float>(initialThicknessMeters));
+            crustalSurface::advanceOceanicThermalLithosphereCooling(
+                sampleCount, testMobilities, 2.0 * oneMillionYearsSeconds, singleStepTwoMillionYears, nullptr);
+            std::vector<float> twoStepsOneMillionYears(sampleCount, static_cast<float>(initialThicknessMeters));
+            crustalSurface::advanceOceanicThermalLithosphereCooling(sampleCount, testMobilities, oneMillionYearsSeconds,
+                                                                    twoStepsOneMillionYears, nullptr);
+            crustalSurface::advanceOceanicThermalLithosphereCooling(sampleCount, testMobilities, oneMillionYearsSeconds,
+                                                                    twoStepsOneMillionYears, nullptr);
+
+            const double stepJumpAcrossHalf = std::abs(static_cast<double>(singleStepTwoMillionYears[3]) -
+                                                       static_cast<double>(singleStepTwoMillionYears[2]));
+            double maximumSemigroupErrorMeters = 0.0;
+            bool strictlyMonotoneInCoherence = true;
+            for (std::uint32_t index = 0U; index < sampleCount; ++index) {
+                maximumSemigroupErrorMeters = std::max(maximumSemigroupErrorMeters,
+                                                       std::abs(static_cast<double>(singleStepTwoMillionYears[index]) -
+                                                                static_cast<double>(twoStepsOneMillionYears[index])));
+                if (index > 0U && singleStepTwoMillionYears[index] + 1.0e-3F < singleStepTwoMillionYears[index - 1U]) {
+                    strictlyMonotoneInCoherence = false;
+                }
+            }
+            const auto exactSolidCoolingThicknessMeters = [&](double coherence) noexcept {
+                constexpr double diffusivity = 1.15e-6;
+                constexpr double asymptoticThickness = 95000.0;
+                const double baseRate = (4.0 * diffusivity) / (asymptoticThickness * asymptoticThickness);
+                const double equilibrium = asymptoticThickness * coherence;
+                const double equilibriumSquared = equilibrium * equilibrium;
+                const double currentSquared = initialThicknessMeters * initialThicknessMeters;
+                const double decay = std::exp(-(baseRate * coherence) * (2.0 * oneMillionYearsSeconds));
+                return std::sqrt(std::max(0.0, equilibriumSquared + (currentSquared - equilibriumSquared) * decay));
+            };
+            const double solidRampEdgeErrorMeters =
+                std::abs(static_cast<double>(singleStepTwoMillionYears[5]) - exactSolidCoolingThicknessMeters(0.65));
+            const double fullSolidErrorMeters =
+                std::abs(static_cast<double>(singleStepTwoMillionYears[6]) - exactSolidCoolingThicknessMeters(1.0));
+            requireSimulationCondition(
+                failures,
+                stepJumpAcrossHalf < 10.0 && maximumSemigroupErrorMeters < 0.05 && strictlyMonotoneInCoherence &&
+                    solidRampEdgeErrorMeters < 0.1 && fullSolidErrorMeters < 0.1 &&
+                    singleStepTwoMillionYears[0] < singleStepTwoMillionYears[3] &&
+                    singleStepTwoMillionYears[3] < singleStepTwoMillionYears[6],
+                "F05d: C1 Hermite ramp removes solidCoherence=0.5 cliff (<10 m jump vs 32.9 km), preserves "
+                "1*(2 Myr) == 2*(1 Myr) semigroup invariance (<0.05 m), and matches exact solid/molten limits");
+        }
     }
 }
 

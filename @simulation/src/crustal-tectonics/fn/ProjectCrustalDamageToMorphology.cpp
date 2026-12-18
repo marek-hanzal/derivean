@@ -121,16 +121,16 @@ void projectCrustalSurfaceDamageToMorphologyMemory(const world::MaterialFields& 
         });
 }
 
-std::vector<double> projectAuthoritativeCrustThicknessToMantleColumns(
+std::vector<crustalSurface::CrustalColumnThicknessBreakdown> projectAuthoritativeCrustThicknessBreakdownToMantleColumns(
     const world::MaterialFields& fields, const crustalSurface::CrustalSurfaceState& crustalSurface,
     core::WorkQueue* workQueue) {
-    std::vector<double> columnCrustThicknessMeters;
+    std::vector<crustalSurface::CrustalColumnThicknessBreakdown> columnBreakdowns;
     const std::uint32_t surfaceCellCount = crustalSurface.cellCount;
     if (!fields.grid || surfaceCellCount == 0U ||
         crustalSurface.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex].size() != surfaceCellCount ||
         crustalSurface.layerThicknessMeters[crustalSurface::upperCrustLayerIndex].size() != surfaceCellCount ||
         crustalSurface.layerThicknessMeters[crustalSurface::surfaceCapLayerIndex].size() != surfaceCellCount) {
-        return columnCrustThicknessMeters;
+        return columnBreakdowns;
     }
 
     std::vector<double> pendingFluidThicknessBySurfaceCell;
@@ -143,29 +143,45 @@ std::vector<double> projectAuthoritativeCrustThicknessToMantleColumns(
         }
     }
 
-    columnCrustThicknessMeters.assign(fields.grid->totalCellCount, 0.0);
+    columnBreakdowns.assign(fields.grid->totalCellCount, crustalSurface::CrustalColumnThicknessBreakdown{});
     projectSurfaceFieldToMantleColumnsSinkhorn(
         fields, crustalSurface, workQueue,
         [&](std::uint32_t surfaceCell) noexcept {
-            const double lowerThickness =
-                std::max(static_cast<double>(
-                             crustalSurface.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex][surfaceCell]),
-                         0.0);
-            const double upperThickness =
-                std::max(static_cast<double>(
-                             crustalSurface.layerThicknessMeters[crustalSurface::upperCrustLayerIndex][surfaceCell]),
-                         0.0);
-            const double surfaceCapThickness =
-                std::max(static_cast<double>(
-                             crustalSurface.layerThicknessMeters[crustalSurface::surfaceCapLayerIndex][surfaceCell]),
-                         0.0);
             const double pendingThickness =
                 pendingFluidThicknessBySurfaceCell.empty() ? 0.0 : pendingFluidThicknessBySurfaceCell[surfaceCell];
-            return lowerThickness + upperThickness + surfaceCapThickness + pendingThickness;
+            return crustalSurface::computeCellCrustalColumnThicknessBreakdown(crustalSurface, surfaceCell,
+                                                                              pendingThickness)
+                .lowerCrustThicknessMeters;
         },
-        [&](std::uint32_t columnIndex, double projectedThicknessMeters) noexcept {
-            columnCrustThicknessMeters[columnIndex] = std::max(projectedThicknessMeters, 0.0);
+        [&](std::uint32_t columnIndex, double projectedLowerMeters) noexcept {
+            columnBreakdowns[columnIndex].lowerCrustThicknessMeters = std::max(projectedLowerMeters, 0.0);
         });
+    projectSurfaceFieldToMantleColumnsSinkhorn(
+        fields, crustalSurface, workQueue,
+        [&](std::uint32_t surfaceCell) noexcept {
+            const double pendingThickness =
+                pendingFluidThicknessBySurfaceCell.empty() ? 0.0 : pendingFluidThicknessBySurfaceCell[surfaceCell];
+            return crustalSurface::computeCellCrustalColumnThicknessBreakdown(crustalSurface, surfaceCell,
+                                                                              pendingThickness)
+                .upperAndSurfaceThicknessMeters;
+        },
+        [&](std::uint32_t columnIndex, double projectedUpperAndSurfaceMeters) noexcept {
+            columnBreakdowns[columnIndex].upperAndSurfaceThicknessMeters =
+                std::max(projectedUpperAndSurfaceMeters, 0.0);
+        });
+    return columnBreakdowns;
+}
+
+std::vector<double> projectAuthoritativeCrustThicknessToMantleColumns(
+    const world::MaterialFields& fields, const crustalSurface::CrustalSurfaceState& crustalSurface,
+    core::WorkQueue* workQueue) {
+    const auto breakdowns =
+        projectAuthoritativeCrustThicknessBreakdownToMantleColumns(fields, crustalSurface, workQueue);
+    std::vector<double> columnCrustThicknessMeters;
+    columnCrustThicknessMeters.reserve(breakdowns.size());
+    for (const auto& breakdown : breakdowns) {
+        columnCrustThicknessMeters.push_back(breakdown.totalThicknessMeters());
+    }
     return columnCrustThicknessMeters;
 }
 

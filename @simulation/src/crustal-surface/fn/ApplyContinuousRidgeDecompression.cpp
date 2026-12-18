@@ -1,4 +1,4 @@
-// Cohesive continuous spreading-ridge decompression basalt accretion & oceanic thermal-lid evolution (~355 lines):
+// Cohesive continuous spreading-ridge decompression basalt accretion & oceanic thermal-lid evolution (~374 lines):
 // integrates McKenzie (1978) pure-shear stretching, McKenzie & Bickle (1988) / Langmuir et al. (1992) lid-pressure
 // decompression melting, unified igneous damage annealing, and closed-form Parsons & Sclater (1977) / Stein & Stein
 // (1992) cooling continuously across micro-steps for timestep-invariant accretion without per-step threshold cliffs.
@@ -32,28 +32,43 @@ constexpr double minimumRidgeDecompressionPressurePascals = 0.5e9;
 constexpr double referenceOceanicRidgeCrustThicknessMeters = 7000.0;
 constexpr double maximumMicroStepDivergenceFraction = 0.02;
 
+constexpr double thermalCoolingSolidCoherenceTransitionLow = 0.35;
+constexpr double thermalCoolingSolidCoherenceTransitionHigh = 0.65;
+
 [[nodiscard]] double advanceSingleCellThermalLithosphereCooling(double currentThicknessMeters, double solidCoherence,
                                                                 double durationSeconds) noexcept {
     if (!(durationSeconds > 0.0)) {
         return std::clamp(currentThicknessMeters, 0.0, maximumThermalLithosphereThicknessMeters);
     }
     const double clampedCurrent = std::clamp(currentThicknessMeters, 0.0, maximumThermalLithosphereThicknessMeters);
+    const double clampedCoherence = std::clamp(solidCoherence, 0.0, 1.0);
     const double baseCoolingRatePerSecond = (4.0 * effectiveThermalDiffusivitySquareMetersPerSecond) /
                                             (asymptoticPlateThicknessMeters * asymptoticPlateThicknessMeters);
-    double updatedThickness = clampedCurrent;
-    if (solidCoherence > 0.5) {
-        const double equilibriumThickness = asymptoticPlateThicknessMeters * solidCoherence;
-        const double equilibriumSquared = equilibriumThickness * equilibriumThickness;
-        const double decayFactor =
-            std::exp(-std::min(baseCoolingRatePerSecond * solidCoherence * durationSeconds, 60.0));
-        const double updatedSquared =
-            equilibriumSquared + (((clampedCurrent * clampedCurrent) - equilibriumSquared) * decayFactor);
-        updatedThickness = std::sqrt(std::max(updatedSquared, 0.0));
-    } else {
-        const double magmaRemeltDecay = std::exp(-std::min(durationSeconds / magmaOceanRemeltTimescaleSeconds, 60.0));
-        const double targetMoltenThickness = spreadingRidgeAccretionThicknessMeters * solidCoherence;
-        updatedThickness = targetMoltenThickness + ((clampedCurrent - targetMoltenThickness) * magmaRemeltDecay);
-    }
+
+    // C1 cubic Hermite blend of ODE equilibrium thickness and relaxation rate across solidCoherence in [0.35, 0.65]
+    // centered at 0.50: eliminates the 32.9 km step cliff at solidCoherence == 0.5 while preserving exact solid-lid
+    // cooling for solidCoherence >= 0.65, exact magma-ocean remelt decay at solidCoherence == 0.0, and exact
+    // 1*dt == 2*(dt/2) semigroup invariance across the entire transition band.
+    const double transitionProgress =
+        std::clamp((clampedCoherence - thermalCoolingSolidCoherenceTransitionLow) /
+                       (thermalCoolingSolidCoherenceTransitionHigh - thermalCoolingSolidCoherenceTransitionLow),
+                   0.0, 1.0);
+    const double solidCoolingWeight = transitionProgress * transitionProgress * (3.0 - (2.0 * transitionProgress));
+    const double moltenRemeltWeight = 1.0 - solidCoolingWeight;
+
+    const double solidEquilibriumThickness = asymptoticPlateThicknessMeters * clampedCoherence;
+    const double moltenEquilibriumThickness = spreadingRidgeAccretionThicknessMeters * clampedCoherence;
+    const double effectiveEquilibriumThickness =
+        (moltenRemeltWeight * moltenEquilibriumThickness) + (solidCoolingWeight * solidEquilibriumThickness);
+    const double effectiveEquilibriumSquared = effectiveEquilibriumThickness * effectiveEquilibriumThickness;
+    const double moltenSquaredRelaxationRatePerSecond = 2.0 / magmaOceanRemeltTimescaleSeconds;
+    const double solidSquaredRelaxationRatePerSecond = baseCoolingRatePerSecond * clampedCoherence;
+    const double effectiveRelaxationRatePerSecond = (moltenRemeltWeight * moltenSquaredRelaxationRatePerSecond) +
+                                                    (solidCoolingWeight * solidSquaredRelaxationRatePerSecond);
+    const double decayFactor = std::exp(-std::min(effectiveRelaxationRatePerSecond * durationSeconds, 60.0));
+    const double updatedSquared =
+        effectiveEquilibriumSquared + (((clampedCurrent * clampedCurrent) - effectiveEquilibriumSquared) * decayFactor);
+    const double updatedThickness = std::sqrt(std::max(updatedSquared, 0.0));
     return std::clamp(updatedThickness, 0.0, maximumThermalLithosphereThicknessMeters);
 }
 

@@ -546,6 +546,168 @@ inline void checkZalesakFluxCorrectedAdvectionContracts(int& failures) {
         provenanceCohortError = std::abs(accountedCohortMass - expectedCohortMass) / std::max(expectedCohortMass, 1.0);
     }
 
+    // F02: Joint multi-species Zalesak FCT on constant-total-thickness layer (35 km felsic disc embedded in 35 km
+    // basalt ocean, rigid-rotation round-trip on L=5): verifies sharp compositional interface preservation, zero
+    // overshoot/negativity, constant total thickness, < 1e-12 flux & < 1e-5 post-float per-species volume
+    // conservation, and 1T == 4T bitwise determinism.
+    {
+        const auto multiHierarchy = sphericalMultigrid::acquireSphericalGridHierarchy(5U);
+        requireSimulationCondition(failures, multiHierarchy && !multiHierarchy->gridsByLevel.empty(),
+                                   "F02 multi-species FCT acquires L=5 grid");
+        if (multiHierarchy && !multiHierarchy->gridsByLevel.empty()) {
+            const auto& multiGrid = *multiHierarchy->gridsByLevel.back();
+            const std::uint32_t multiCellCount = multiGrid.totalCellCount;
+            const std::size_t multiEdgeCount = multiGrid.edges.size();
+            const double multiPlanetRadiusMeters = 6.371e6;
+            const double multiRadiusSquared = multiPlanetRadiusMeters * multiPlanetRadiusMeters;
+            constexpr double totalLayerThicknessMeters = 35000.0;
+            constexpr double discRadiusMeters = 650000.0;
+            const double discCosineThreshold = std::cos(discRadiusMeters / multiPlanetRadiusMeters);
+            const core::Vector3Double discCenter{1.0, 0.0, 0.0};
+            const core::Vector3Double multiAxis{0.0, 1.0, 0.0};
+            constexpr int halfSubsteps = 64;
+            const double totalAngleRadians = 0.25 * std::numbers::pi;
+            const double substepDurationSeconds = 1.0e6 * chronology::secondsPerJulianYear;
+            const double angularSpeed =
+                totalAngleRadians / (static_cast<double>(halfSubsteps) * substepDurationSeconds);
+            const core::Vector3Double forwardAngularVelocity = core::scaleVector(multiAxis, angularSpeed);
+            const core::Vector3Double reverseAngularVelocity = core::scaleVector(multiAxis, -angularSpeed);
+
+            double forwardDivergence = 0.0;
+            double reverseDivergence = 0.0;
+            const auto multiForwardSpeeds = detail::buildExactRigidRotationEdgeNormalSpeeds(
+                multiGrid, multiPlanetRadiusMeters, forwardAngularVelocity, forwardDivergence);
+            const auto multiReverseSpeeds = detail::buildExactRigidRotationEdgeNormalSpeeds(
+                multiGrid, multiPlanetRadiusMeters, reverseAngularVelocity, reverseDivergence);
+            const auto multiForwardStencil = crustalSurface::buildPrecomputedAdvectionStencil(
+                multiGrid, multiPlanetRadiusMeters, multiForwardSpeeds, substepDurationSeconds, &workQueue);
+            const auto multiReverseStencil = crustalSurface::buildPrecomputedAdvectionStencil(
+                multiGrid, multiPlanetRadiusMeters, multiReverseSpeeds, substepDurationSeconds, &workQueue);
+
+            crustalSurface::CrustalSurfaceState multiSingle{};
+            multiSingle.subdivisionLevel = 5U;
+            multiSingle.mantleSubdivisionLevel = 3U;
+            multiSingle.cellCount = multiCellCount;
+            multiSingle.planetRadiusMeters = multiPlanetRadiusMeters;
+            for (std::uint32_t layer = 0U; layer < crustalSurface::crustalStratigraphyLayerCount; ++layer) {
+                multiSingle.layerThicknessMeters[layer].assign(multiCellCount, 0.0F);
+                multiSingle.layerPrimarySpeciesKeys[layer].assign(multiCellCount, mantleKey);
+                multiSingle.layerSecondarySpeciesKeys[layer].assign(multiCellCount, 0U);
+                multiSingle.layerSecondaryFractionBytes[layer].assign(multiCellCount, 0U);
+            }
+            multiSingle.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex].assign(
+                multiCellCount, static_cast<float>(totalLayerThicknessMeters));
+            std::vector<std::uint8_t> insideDiscMask(multiCellCount, 0U);
+            world::CompensatedSum initialFelsicVolume{};
+            world::CompensatedSum initialBasaltVolume{};
+            for (std::uint32_t cell = 0U; cell < multiCellCount; ++cell) {
+                const double cellArea = multiRadiusSquared * multiGrid.cellSolidAnglesSteradians[cell];
+                const bool inside =
+                    core::computeDotProduct(multiGrid.cellDirections[cell], discCenter) >= discCosineThreshold;
+                insideDiscMask[cell] = inside ? 1U : 0U;
+                multiSingle.layerPrimarySpeciesKeys[crustalSurface::lowerCrustLayerIndex][cell] =
+                    inside ? felsicKey : basaltKey;
+                if (inside) {
+                    world::accumulate(initialFelsicVolume, totalLayerThicknessMeters * cellArea);
+                } else {
+                    world::accumulate(initialBasaltVolume, totalLayerThicknessMeters * cellArea);
+                }
+            }
+            crustalSurface::CrustalSurfaceState multiFour = multiSingle;
+            crustalSurface::LayerAdvectionScratch multiScratchSingle{};
+            crustalSurface::LayerAdvectionScratch multiScratchFour{};
+            double worstFluxRelativeError = 0.0;
+            for (int step = 0; step < halfSubsteps; ++step) {
+                const auto singleSummary = crustalSurface::advectLayerFluxCorrectedTransport(
+                    multiForwardStencil, lookup, multiCellCount, multiEdgeCount, crustalSurface::lowerCrustLayerIndex,
+                    multiSingle, multiScratchSingle, nullptr);
+                const auto fourSummary = crustalSurface::advectLayerFluxCorrectedTransport(
+                    multiForwardStencil, lookup, multiCellCount, multiEdgeCount, crustalSurface::lowerCrustLayerIndex,
+                    multiFour, multiScratchFour, &workQueue);
+                worstFluxRelativeError =
+                    std::max({worstFluxRelativeError, singleSummary.volumeConservationRelativeError,
+                              fourSummary.volumeConservationRelativeError});
+            }
+            for (int step = 0; step < halfSubsteps; ++step) {
+                const auto singleSummary = crustalSurface::advectLayerFluxCorrectedTransport(
+                    multiReverseStencil, lookup, multiCellCount, multiEdgeCount, crustalSurface::lowerCrustLayerIndex,
+                    multiSingle, multiScratchSingle, nullptr);
+                const auto fourSummary = crustalSurface::advectLayerFluxCorrectedTransport(
+                    multiReverseStencil, lookup, multiCellCount, multiEdgeCount, crustalSurface::lowerCrustLayerIndex,
+                    multiFour, multiScratchFour, &workQueue);
+                worstFluxRelativeError =
+                    std::max({worstFluxRelativeError, singleSummary.volumeConservationRelativeError,
+                              fourSummary.volumeConservationRelativeError});
+            }
+
+            world::CompensatedSum finalFelsicVolume{};
+            world::CompensatedSum finalBasaltVolume{};
+            world::CompensatedSum retainedInteriorFelsicVolume{};
+            double maximumTotalThicknessError = 0.0;
+            double maximumSpeciesOvershootMeters = 0.0;
+            double minimumSpeciesThicknessMeters = totalLayerThicknessMeters;
+            double peakFelsicThicknessMeters = 0.0;
+            std::array<crustalSurface::SpeciesThicknessContribution, crustalSurface::maximumIndexedSpeciesKey>
+                entries{};
+            for (std::uint32_t cell = 0U; cell < multiCellCount; ++cell) {
+                const double cellArea = multiRadiusSquared * multiGrid.cellSolidAnglesSteradians[cell];
+                const double totalThickness =
+                    static_cast<double>(multiSingle.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex][cell]);
+                maximumTotalThicknessError =
+                    std::max(maximumTotalThicknessError,
+                             std::abs(totalThickness - totalLayerThicknessMeters) / totalLayerThicknessMeters);
+                const std::uint32_t entryCount = crustalSurface::readLayerSpeciesThicknesses(
+                    multiSingle, crustalSurface::lowerCrustLayerIndex, cell, entries);
+                double cellFelsic = 0.0;
+                double cellBasalt = 0.0;
+                for (std::uint32_t slot = 0U; slot < entryCount; ++slot) {
+                    const double thickness = entries[slot].thicknessMeters;
+                    minimumSpeciesThicknessMeters = std::min(minimumSpeciesThicknessMeters, thickness);
+                    maximumSpeciesOvershootMeters =
+                        std::max(maximumSpeciesOvershootMeters, thickness - totalLayerThicknessMeters);
+                    if (entries[slot].speciesKey == felsicKey) {
+                        cellFelsic += thickness;
+                    } else if (entries[slot].speciesKey == basaltKey) {
+                        cellBasalt += thickness;
+                    }
+                }
+                peakFelsicThicknessMeters = std::max(peakFelsicThicknessMeters, cellFelsic);
+                world::accumulate(finalFelsicVolume, cellFelsic * cellArea);
+                world::accumulate(finalBasaltVolume, cellBasalt * cellArea);
+                if (insideDiscMask[cell] != 0U) {
+                    world::accumulate(retainedInteriorFelsicVolume, cellFelsic * cellArea);
+                }
+            }
+            const double initialFelsicTotal = world::combined(initialFelsicVolume);
+            const double initialBasaltTotal = world::combined(initialBasaltVolume);
+            const double felsicVolumeRelativeError =
+                std::abs(world::combined(finalFelsicVolume) - initialFelsicTotal) / std::max(initialFelsicTotal, 1.0);
+            const double basaltVolumeRelativeError =
+                std::abs(world::combined(finalBasaltVolume) - initialBasaltTotal) / std::max(initialBasaltTotal, 1.0);
+            const double interiorRetentionFraction =
+                world::combined(retainedInteriorFelsicVolume) / std::max(initialFelsicTotal, 1.0);
+            if (currentTest.verbose) {
+                std::printf("[F02 Joint Multi-Species FCT L=5] peakFelsic=%.1f m interiorRetention=%.2f%% "
+                            "maxTotalErr=%.2e fluxErr=%.2e felsicErr=%.2e basaltErr=%.2e 1T==4T:%d\n",
+                            peakFelsicThicknessMeters, interiorRetentionFraction * 100.0, maximumTotalThicknessError,
+                            worstFluxRelativeError, felsicVolumeRelativeError, basaltVolumeRelativeError,
+                            multiSingle == multiFour ? 1 : 0);
+            }
+            requireSimulationCondition(
+                failures,
+                multiForwardStencil.donorOutflowClippedCellCount == 0U &&
+                    multiReverseStencil.donorOutflowClippedCellCount == 0U && worstFluxRelativeError < 1.0e-12 &&
+                    maximumTotalThicknessError < 1.0e-5 && minimumSpeciesThicknessMeters >= 0.0 &&
+                    maximumSpeciesOvershootMeters <= 1.0e-2 && felsicVolumeRelativeError < 1.0e-5 &&
+                    basaltVolumeRelativeError < 1.0e-5 &&
+                    peakFelsicThicknessMeters > 0.85 * totalLayerThicknessMeters && interiorRetentionFraction > 0.65 &&
+                    multiSingle == multiFour,
+                "F02 joint multi-species Zalesak FCT preserves sharp embedded felsic disc (>85% peak, >65% interior "
+                "retention), constant total thickness, zero overshoot, <1e-12 flux & <1e-5 species volume "
+                "conservation, and 1T == 4T bitwise parity");
+        }
+    }
+
     requireSimulationCondition(
         failures,
         maximumConstantRelativeError < 1.0e-12 && maximumFluxRelativeError < 1.0e-13 &&

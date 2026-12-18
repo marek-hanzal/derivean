@@ -22,7 +22,8 @@ std::expected<BuoyantMeltAscentSummary, std::string> applyBuoyantMeltAscent(
     std::span<const double> upperMantleRadialVelocitiesMetersPerSecond, LithosphericStressField& stressField,
     double durationSeconds, const CrustalTectonicsConfiguration& configuration, std::stop_token cancellation,
     PlanetaryMorphologyMemory* morphologyMemory, core::WorkQueue* workQueue,
-    std::span<const double> authoritativeColumnCrustThicknessMeters) {
+    std::span<const double> authoritativeColumnCrustThicknessMeters,
+    std::span<const crustalSurface::CrustalColumnThicknessBreakdown> authoritativeColumnCrustBreakdowns) {
     const std::uint32_t radialLayerCount = fields.radialLayerCount;
     if (radialLayerCount < 2U || !(durationSeconds > 0.0) || !std::isfinite(durationSeconds)) {
         return BuoyantMeltAscentSummary{};
@@ -114,9 +115,16 @@ std::expected<BuoyantMeltAscentSummary, std::string> applyBuoyantMeltAscent(
                     .surfaceSkinTemperatureKelvin = column < stressField.surfaceSkinTemperaturesKelvin.size()
                                                         ? stressField.surfaceSkinTemperaturesKelvin[column]
                                                         : 0.0,
-                    .authoritativeCrustThicknessMeters = column < authoritativeColumnCrustThicknessMeters.size()
-                                                             ? authoritativeColumnCrustThicknessMeters[column]
-                                                             : -1.0,
+                    .authoritativeCrustThicknessMeters =
+                        column < authoritativeColumnCrustBreakdowns.size()
+                            ? authoritativeColumnCrustBreakdowns[column].totalThicknessMeters()
+                            : (column < authoritativeColumnCrustThicknessMeters.size()
+                                   ? authoritativeColumnCrustThicknessMeters[column]
+                                   : -1.0),
+                    .authoritativeLowerCrustThicknessMeters =
+                        column < authoritativeColumnCrustBreakdowns.size()
+                            ? authoritativeColumnCrustBreakdowns[column].lowerCrustThicknessMeters
+                            : -1.0,
                 };
                 const std::size_t speciesOffset = static_cast<std::size_t>(column) * speciesCount;
                 outcome = advanceBuoyantMeltColumnWithDenseSpecies(

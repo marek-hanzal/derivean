@@ -16,18 +16,31 @@ struct SurfaceFluidSpeciesComponent {
     bool operator==(const SurfaceFluidSpeciesComponent&) const = default;
 };
 
+// Distinguishes instantaneous timestamped fluid emplacement (e.g. bolide impact melt sheets whose remaining
+// cooling/spreading duration can legitimately be 0.0 at a step boundary) from continuous volcanic interval flux
+// whose remaining cooling duration carries the substep-invariant continuous-flux first time moment.
+enum class SurfaceFluidSourceTimingMode : std::uint8_t {
+    instantaneousTimestamp = 0U,
+    continuousIntervalFlux = 1U,
+};
+
 // Strictly material-agnostic fluid emergence record for L_surface surface fluid transport.
 // Populated from equation-of-state properties for any ascending or surface-fed mobile fluid phase
 // (silicate melts, aqueous fluids, cryomagmas) with zero species-name checks.
 struct SurfaceFluidSourceRecord {
     std::uint32_t mantleColumnIndex = 0U;
+    // Cold-reference 2D stratigraphic refractory rock volume [m^3] = sum_s (m_s / rho_s,ref) entering surface flow.
+    // Strictly excludes volatile volume, hydrous phase volume, and 3D hot liquid thermal/melting expansion.
     double emergingFluidVolumeCubicMeters = 0.0;
+    // Actual 3D hot liquid + volatile volume extracted from upper mantle K-2 [m^3] (for 3D radial accounting).
+    double extractedThreeDimensionalVolumeCubicMeters = 0.0;
     double netRadialVolumeDeltaCubicMeters = 0.0;
     double basalReturnFraction = 0.0;
     double sourceFluidTemperatureKelvin = 0.0;
-    // Unspecified (std::nullopt) defaults to full stepDurationSeconds; explicit 0.0 means zero post-emergence
-    // spreading time (in-place emplacement without backward-in-time transport).
+    // Unspecified (std::nullopt) defaults to full stepDurationSeconds; explicit 0.0 on an instantaneousTimestamp event
+    // means zero post-emergence spreading time (in-place emplacement without backward-in-time transport).
     std::optional<double> remainingCoolingDurationSeconds = std::nullopt;
+    SurfaceFluidSourceTimingMode timingMode = SurfaceFluidSourceTimingMode::instantaneousTimestamp;
     std::uint32_t dominantFluidComponent = 0U;
     std::uint32_t refractorySpeciesCount = 0U;
     std::array<SurfaceFluidSpeciesComponent, maximumSurfaceFluidSpeciesCount> refractorySpecies{};

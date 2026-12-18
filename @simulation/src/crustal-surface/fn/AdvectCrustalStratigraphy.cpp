@@ -1,4 +1,4 @@
-// Cohesive spherical crustal stratigraphy evolution orchestrator (~580 lines): builds the substep-invariant Voronoi
+// Cohesive spherical crustal stratigraphy evolution orchestrator (~626 lines): builds the substep-invariant Voronoi
 // advection stencil, runs coupled substeps of Zalesak (1979) multidimensional Flux-Corrected Transport (with Shu &
 // Osher 1988 3-stage SSP-RK3), strictly bounded intensive transport for plastic damage and thermal lithosphere,
 // timestep-invariant McKenzie (1978) / McKenzie & Bickle (1988) continuous ridge decompression accretion and cooling,
@@ -430,28 +430,27 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
                                                inputs.upperMantleDensityKilogramsPerCubicMeter.size() == cellCount &&
                                                inputs.upperMantleTemperatureKelvin.size() == cellCount &&
                                                stateInOut.surfaceSkinTemperatureKelvin.size() == cellCount;
+        const auto* basementEquation = (lookup.defaultMantleSpeciesKey < maximumIndexedSpeciesKey)
+                                           ? lookup.equations[lookup.defaultMantleSpeciesKey]
+                                           : nullptr;
+        double lockupTemperatureKelvin = 0.0;
+        bool hasLockupTemperature = false;
+        if (basementEquation != nullptr) {
+            const double solidusKelvin = basementEquation->solidus.referenceTemperatureKelvin;
+            const double liquidusKelvin = basementEquation->liquidus.has_value()
+                                              ? basementEquation->liquidus->referenceTemperatureKelvin
+                                              : (solidusKelvin + std::max(basementEquation->meltingBandKelvin, 50.0));
+            lockupTemperatureKelvin =
+                solidusKelvin + (std::clamp(basementEquation->meltPercolationThreshold, 0.0, 1.0) *
+                                 std::max(0.0, liquidusKelvin - solidusKelvin));
+            hasLockupTemperature = true;
+        }
         if (hasBuoyancyPerThickness || canDeriveBuoyancyFallback) {
             updatedThermalNegativeBuoyancyMass.resize(cellCount, 0.0);
-            const auto* basementEquation = (lookup.defaultMantleSpeciesKey < maximumIndexedSpeciesKey)
-                                               ? lookup.equations[lookup.defaultMantleSpeciesKey]
-                                               : nullptr;
             const double mantleThermalExpansion =
                 (basementEquation != nullptr && basementEquation->thermalExpansionCoefficientPerKelvin > 0.0)
                     ? basementEquation->thermalExpansionCoefficientPerKelvin
                     : 3.0e-5;
-            double lockupTemperatureKelvin = 0.0;
-            bool hasLockupTemperature = false;
-            if (basementEquation != nullptr) {
-                const double solidusKelvin = basementEquation->solidus.referenceTemperatureKelvin;
-                const double liquidusKelvin =
-                    basementEquation->liquidus.has_value()
-                        ? basementEquation->liquidus->referenceTemperatureKelvin
-                        : (solidusKelvin + std::max(basementEquation->meltingBandKelvin, 50.0));
-                lockupTemperatureKelvin =
-                    solidusKelvin + (std::clamp(basementEquation->meltPercolationThreshold, 0.0, 1.0) *
-                                     std::max(0.0, liquidusKelvin - solidusKelvin));
-                hasLockupTemperature = true;
-            }
             dispatchStratigraphyAdvectionChunks(
                 cellCount, workQueue,
                 [&](std::size_t /*chunkIndex*/, std::size_t beginCell, std::size_t endCell) noexcept {
@@ -500,26 +499,62 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
         }
         if (inputs.lithosphereThicknessMeters.size() == cellCount) {
             updatedLithosphereThicknessMeters.resize(cellCount, 0.0);
+            const bool hasMantleDensity = inputs.upperMantleDensityKilogramsPerCubicMeter.size() == cellCount;
+            const bool hasMantleTemperature = inputs.upperMantleTemperatureKelvin.size() == cellCount;
+            const bool hasSkinTemperature = stateInOut.surfaceSkinTemperatureKelvin.size() == cellCount;
             dispatchStratigraphyAdvectionChunks(
                 cellCount, workQueue,
                 [&](std::size_t /*chunkIndex*/, std::size_t beginCell, std::size_t endCell) noexcept {
                     for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+                        const auto currentCell = static_cast<std::uint32_t>(cellIndex);
                         const double solidCoherence =
-                            hasFluidMobility ? std::clamp(1.0 - inputs.fluidMobilityFactors[cellIndex], 0.0, 1.0) : 1.0;
-                        const double updatedThermalThickness =
-                            std::max(static_cast<double>(stateInOut.thermalLithosphereThicknessMeters[cellIndex]), 0.0);
+                            hasFluidMobility ? std::clamp(1.0 - inputs.fluidMobilityFactors[currentCell], 0.0, 1.0)
+                                             : 1.0;
+                        const double updatedThermalThickness = std::max(
+                            static_cast<double>(stateInOut.thermalLithosphereThicknessMeters[currentCell]), 0.0);
                         const double keelThickness =
                             hasDepletedKeel ? std::clamp(static_cast<double>(
-                                                             stateInOut.depletedMantleKeelThicknessMeters[cellIndex]),
+                                                             stateInOut.depletedMantleKeelThicknessMeters[currentCell]),
                                                          0.0, maximumDepletedMantleKeelThicknessMeters)
                                             : 0.0;
                         const double thermalSurvival =
-                            hasThermalSurvival ? std::clamp(inputs.localThermalKeelSurvivalFactors[cellIndex], 0.0, 1.0)
-                                               : 1.0;
+                            hasThermalSurvival
+                                ? std::clamp(inputs.localThermalKeelSurvivalFactors[currentCell], 0.0, 1.0)
+                                : 1.0;
                         const double effectiveKeelMeters = keelThickness * solidCoherence * thermalSurvival;
-                        updatedLithosphereThicknessMeters[cellIndex] =
-                            std::max(inputs.lithosphereThicknessMeters[cellIndex],
-                                     solidCoherence * updatedThermalThickness + 0.5 * effectiveKeelMeters);
+                        const double rawKeelProgress =
+                            std::clamp(effectiveKeelMeters / matureDepletedKeelThicknessMeters, 0.0, 1.0);
+                        const double cratonicKeelFactor =
+                            rawKeelProgress * rawKeelProgress * (3.0 - (2.0 * rawKeelProgress));
+                        const double safeMantleDensity =
+                            hasMantleDensity
+                                ? std::max(inputs.upperMantleDensityKilogramsPerCubicMeter[currentCell], 1.0)
+                                : lookup.defaultMantleDensityKilogramsPerCubicMeter;
+                        const double crustalThickness = computeCellTotalCrustalThicknessMeters(stateInOut, currentCell);
+                        const double buoyantDifferentiatedThickness = computeCellBuoyantDifferentiatedThicknessMeters(
+                            stateInOut, lookup, currentCell, safeMantleDensity);
+                        double crustalThermalSolidity = 1.0;
+                        if (hasMantleTemperature && hasSkinTemperature) {
+                            const double skinTemperature = std::max(
+                                static_cast<double>(stateInOut.surfaceSkinTemperatureKelvin[currentCell]), 100.0);
+                            const double mantleTemperature = inputs.upperMantleTemperatureKelvin[currentCell];
+                            double solidBaseTemperature = mantleTemperature;
+                            if (hasLockupTemperature && lockupTemperatureKelvin > skinTemperature) {
+                                solidBaseTemperature = std::min(mantleTemperature, lockupTemperatureKelvin);
+                            }
+                            crustalThermalSolidity =
+                                computeCrustalThermalSolidityFactor(solidBaseTemperature, skinTemperature);
+                        }
+                        // Symmetric mechanical lithosphere thickness composition identical to PopulateThinShellInputs
+                        // so both post-advection thinning (e.g. ridge opening) and thickening take effect immediately.
+                        const double mechanicalNonThermalFloorMeters =
+                            computeMechanicalLithosphereNonThermalFloorMeters(
+                                crustalThickness, buoyantDifferentiatedThickness, cratonicKeelFactor,
+                                crustalThermalSolidity, thermalSurvival);
+                        updatedLithosphereThicknessMeters[currentCell] =
+                            composeEffectiveMechanicalLithosphereThicknessMeters(
+                                solidCoherence * updatedThermalThickness, effectiveKeelMeters,
+                                mechanicalNonThermalFloorMeters);
                     }
                 });
             postCoolingInputs.lithosphereThicknessMeters = updatedLithosphereThicknessMeters;

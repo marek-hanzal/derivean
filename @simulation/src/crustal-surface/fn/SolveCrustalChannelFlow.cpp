@@ -1,9 +1,10 @@
-// Cohesive implicit backward-Euler ductile lower-crustal channel-flow solver (~1155 lines): strictly lower-crustal EOS
-// brittle-ductile quadrature gated on homologous temperature T_base > 0.55 * T_solidus, cached sorted Voronoi CSR
-// topology, strictly local damped active-set SPD M-matrix solved via reusable spherical geometric multigrid PCG with
-// strict post-solve KKT sign/yield, donor-clamp, and Airy-monotonicity verification (adaptive up to 32 substeps with
-// local monotone flux damping and zero silent imperfect commits), and conservative multi-species parallel gather with
-// exact 1T == NT determinism (Bird 1991; Clark & Royden 2000; Rey et al. 2001).
+// Cohesive implicit backward-Euler ductile lower-crustal channel-flow solver (~1253 lines): strictly lower-crustal EOS
+// continuous fractional brittle-ductile slice quadrature gated on homologous temperature T_base > 0.55 * T_solidus,
+// exact Bingham Poiseuille slot yield threshold Delta_h_y = 2 * L * tau_y / (rho * g * b) (Derksen 2013 App. A.1),
+// cached sorted Voronoi CSR topology, strictly local damped active-set SPD M-matrix solved via reusable spherical
+// geometric multigrid PCG with strict post-solve KKT sign/yield, donor-clamp, and Airy-monotonicity verification
+// (adaptive up to 32 substeps with local monotone flux damping and zero silent imperfect commits), and conservative
+// multi-species parallel gather with exact 1T == NT determinism (Bird 1991; Clark & Royden 2000; Rey et al. 2001).
 #include "crustal-surface/fn/SolveCrustalChannelFlow.hpp"
 
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
@@ -30,7 +31,7 @@ namespace derivean::simulation::crustalSurface {
 namespace {
 
 constexpr std::size_t channelFlowChunkSize = 2048U;
-constexpr std::uint32_t quadratureSliceCount = 6U;
+constexpr std::uint32_t quadratureSliceCount = 12U;
 constexpr double referenceChannelStrainRatePerSecond = 1.0e-15;
 constexpr double poiseuilleChannelFactor = 12.0;
 constexpr double ductileChannelActivationSolidusFraction = 0.55;
@@ -349,6 +350,33 @@ struct ChannelLayerTransferConservationError {
     return world::combined(totalEnergy);
 }
 
+struct LowerCrustDepthSample {
+    double thermalMarginKelvin = 0.0;
+    double logDuctileMargin = 0.0;
+    double creepViscosityPascalSeconds = 1.0e19;
+};
+
+void clipLinearPositiveSubinterval(double valueAtStart, double valueAtEnd, double& startFractionInOut,
+                                   double& endFractionInOut) noexcept {
+    if (startFractionInOut >= endFractionInOut) {
+        return;
+    }
+    if (valueAtStart < 0.0 && valueAtEnd < 0.0) {
+        startFractionInOut = 1.0;
+        endFractionInOut = 0.0;
+        return;
+    }
+    if (valueAtStart < 0.0 && valueAtEnd >= 0.0) {
+        const double span = valueAtEnd - valueAtStart;
+        const double root = (span > 0.0) ? (-valueAtStart / span) : 1.0;
+        startFractionInOut = std::max(startFractionInOut, std::clamp(root, 0.0, 1.0));
+    } else if (valueAtStart >= 0.0 && valueAtEnd < 0.0) {
+        const double span = valueAtStart - valueAtEnd;
+        const double root = (span > 0.0) ? (valueAtStart / span) : 0.0;
+        endFractionInOut = std::min(endFractionInOut, std::clamp(root, 0.0, 1.0));
+    }
+}
+
 struct SingleChannelSubstepResult {
     bool hasPotentiallyActiveEdge = false;
     bool qualityAccepted = true;
@@ -380,7 +408,6 @@ struct SingleChannelSubstepResult {
     std::vector<double> buoyancyContrasts(cellCount, 0.0);
     std::vector<double> ductileChannelThicknesses(cellCount, 0.0);
     std::vector<double> ductileInverseViscositySums(cellCount, 0.0);
-    std::vector<double> columnYieldStresses(cellCount, 5.0e8);
 
     const auto& lowerCells = stateInOut.layerMultiSpeciesInventories[lowerCrustLayerIndex].cellIndices;
     const auto& upperCells = stateInOut.layerMultiSpeciesInventories[upperCrustLayerIndex].cellIndices;
@@ -497,38 +524,58 @@ struct SingleChannelSubstepResult {
                 }
 
                 const double sliceThickness = lowerThickness / static_cast<double>(quadratureSliceCount);
-                double pressurePascals = overburdenPressurePascals;
-                double integratedStrength = 0.0;
-                double channelThickness = 0.0;
-                double inverseViscosityIntegral = 0.0;
-
-                for (std::uint32_t sliceIndex = 0U; sliceIndex < quadratureSliceCount; ++sliceIndex) {
-                    const double depthMeters =
-                        overburdenDepthMeters + (static_cast<double>(sliceIndex) + 0.5) * sliceThickness;
-                    const double midpointPressure = pressurePascals + 0.5 * lowerDensity * gravity * sliceThickness;
-                    pressurePascals += lowerDensity * gravity * sliceThickness;
-
+                const auto evaluateDepthSample = [&](double depthMeters) noexcept {
+                    const double depthBelowTop = std::clamp(depthMeters - overburdenDepthMeters, 0.0, lowerThickness);
+                    const double localPressure = overburdenPressurePascals + lowerDensity * gravity * depthBelowTop;
                     const double depthFraction = std::clamp(depthMeters / lithosphereThickness, 0.0, 1.0);
                     const double localTemperature =
                         skinTemperature + depthFraction * (solidLithosphereBaseTemperature - skinTemperature);
-                    const double localSolidus =
-                        thermodynamics::solidusTemperatureKelvin(*lowerEquation, midpointPressure);
-
-                    const double brittleStress =
-                        lowerEquation->cohesionPascals + lowerEquation->internalFrictionCoefficient * midpointPressure;
+                    const double localSolidus = thermodynamics::solidusTemperatureKelvin(*lowerEquation, localPressure);
+                    const double brittleStress = std::max(
+                        lowerEquation->cohesionPascals + lowerEquation->internalFrictionCoefficient * localPressure,
+                        1.0);
                     const double creepViscosity = std::max(rheology::computeSolidCreepViscosityFromEquationOfState(
-                                                               *lowerEquation, midpointPressure, localTemperature),
+                                                               *lowerEquation, localPressure, localTemperature),
                                                            asthenosphereViscosity);
-                    const double ductileStress = 2.0 * creepViscosity * referenceChannelStrainRatePerSecond;
-                    integratedStrength += std::min(brittleStress, ductileStress) * sliceThickness;
-                    if (ductileStress < brittleStress &&
-                        localTemperature > ductileChannelActivationSolidusFraction * localSolidus) {
-                        channelThickness += sliceThickness;
-                        inverseViscosityIntegral += sliceThickness / creepViscosity;
+                    const double ductileStress =
+                        std::max(2.0 * creepViscosity * referenceChannelStrainRatePerSecond, 1.0);
+                    return LowerCrustDepthSample{
+                        .thermalMarginKelvin =
+                            localTemperature - (ductileChannelActivationSolidusFraction * localSolidus),
+                        .logDuctileMargin = std::log(brittleStress) - std::log(ductileStress),
+                        .creepViscosityPascalSeconds = creepViscosity,
+                    };
+                };
+
+                double channelThickness = 0.0;
+                double inverseViscosityIntegral = 0.0;
+                LowerCrustDepthSample startSample = evaluateDepthSample(overburdenDepthMeters);
+
+                for (std::uint32_t sliceIndex = 0U; sliceIndex < quadratureSliceCount; ++sliceIndex) {
+                    const double sliceStartDepth =
+                        overburdenDepthMeters + static_cast<double>(sliceIndex) * sliceThickness;
+                    const double sliceEndDepth = (sliceIndex + 1U == quadratureSliceCount)
+                                                     ? (overburdenDepthMeters + lowerThickness)
+                                                     : (sliceStartDepth + sliceThickness);
+                    const LowerCrustDepthSample endSample = evaluateDepthSample(sliceEndDepth);
+                    double activeStartFraction = 0.0;
+                    double activeEndFraction = 1.0;
+                    clipLinearPositiveSubinterval(startSample.thermalMarginKelvin, endSample.thermalMarginKelvin,
+                                                  activeStartFraction, activeEndFraction);
+                    clipLinearPositiveSubinterval(startSample.logDuctileMargin, endSample.logDuctileMargin,
+                                                  activeStartFraction, activeEndFraction);
+                    if (activeEndFraction > activeStartFraction) {
+                        const double sliceSpan = sliceEndDepth - sliceStartDepth;
+                        const double activeThickness = (activeEndFraction - activeStartFraction) * sliceSpan;
+                        const double activeMidDepth =
+                            sliceStartDepth + (0.5 * (activeStartFraction + activeEndFraction) * sliceSpan);
+                        const LowerCrustDepthSample midSample = evaluateDepthSample(activeMidDepth);
+                        channelThickness += activeThickness;
+                        inverseViscosityIntegral += activeThickness / midSample.creepViscosityPascalSeconds;
                     }
+                    startSample = endSample;
                 }
 
-                columnYieldStresses[currentCell] = std::max(1.0e6, integratedStrength / lowerThickness);
                 ductileChannelThicknesses[currentCell] = channelThickness;
                 ductileInverseViscositySums[currentCell] = inverseViscosityIntegral;
             }
@@ -561,7 +608,7 @@ struct SingleChannelSubstepResult {
                 const double edgeChannelThickness = 0.5 * (firstChannelThickness + secondChannelThickness);
                 const double edgeInverseViscositySum =
                     0.5 * (ductileInverseViscositySums[first] + ductileInverseViscositySums[second]);
-                if (!(edgeChannelThickness > 100.0) || !(edgeInverseViscositySum > 0.0)) {
+                if (!(edgeChannelThickness > 1.0) || !(edgeInverseViscositySum > 0.0)) {
                     continue;
                 }
                 const double edgeViscosity = edgeChannelThickness / edgeInverseViscositySum;
@@ -593,12 +640,15 @@ struct SingleChannelSubstepResult {
                     continue;
                 }
 
-                // Purely local channel-thickness-weighted Bingham yield stress of the active lower-crustal channel.
+                // Exact Bingham Poiseuille slot yield threshold (Derksen 2013 Appendix A.1; Bird 1991):
+                // wall shear stress tau_w = (b / 2) * |dp/dx| = (b / 2) * rho * g * |Delta h| / L reaches the active
+                // ductile channel's harmonically consistent flow stress tau_y = 2 * eta_eff *
+                // referenceChannelStrainRate at Delta h_y = 2 * L * tau_y / (rho * g * b).
                 const double stressPerMeter = std::max(edgeDensity * edgeGravity, 1.0);
-                const double weightedChannelYieldStress = (firstChannelThickness * columnYieldStresses[first] +
-                                                           secondChannelThickness * columnYieldStresses[second]) /
-                                                          std::max(firstChannelThickness + secondChannelThickness, 1.0);
-                const double yieldHeight = weightedChannelYieldStress / stressPerMeter;
+                const double centerDistanceMeters = planetRadiusMeters * centerArc;
+                const double edgeChannelYieldStress = 2.0 * edgeViscosity * referenceChannelStrainRatePerSecond;
+                const double yieldHeight = (2.0 * centerDistanceMeters * edgeChannelYieldStress) /
+                                           std::max(stressPerMeter * edgeChannelThickness, 1.0);
 
                 edgeConductances[edgeIndex] = conductance;
                 edgeBuoyancies[edgeIndex] = edgeBuoyancy;

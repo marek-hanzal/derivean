@@ -43,7 +43,8 @@ void assembleThinShellPlateSystem(const world::voronoiSphere::VoronoiSphereGrid&
         systemOut.rightHandSideNewtons.resize(static_cast<std::size_t>(cellCount) * 2U);
     }
 
-    const double slabCoupling = std::max(configuration.slabPullCouplingFactor, 0.0);
+    const double ridgePushCoupling = std::max(configuration.ridgePushCouplingFactor, 0.0);
+    const double slabPullCoupling = std::max(configuration.slabPullCouplingFactor, 0.0);
     const bool hasMantleDensity = inputs.upperMantleDensityKilogramsPerCubicMeter.size() == cellCount;
     const bool hasThermalPotential = inputs.thermalLithospherePotentialNewtonsPerMeter.size() == cellCount;
 
@@ -204,10 +205,12 @@ void assembleThinShellPlateSystem(const world::voronoiSphere::VoronoiSphereGrid&
                     // Strictly curl-free nodal crustal Airy GPE potential gradient -grad(Gamma) (England & McKenzie
                     // 1982 Eq. 8: exact zero discrete circulation on damaged margins, zero dense-eclogite horizontal
                     // suction) + exact conservative thermal lithospheric ridge-push potential gradient (Turcotte &
-                    // Schubert 2014 Eq. 6.382).
+                    // Schubert 2014 Eq. 6.382) gated independently by ridgePushCouplingFactor.
                     const double nodalFactor = (planetRadiusMeters * frame.unitSphereArea) * oneThird * solidCoherence;
-                    const double forceU = (-gradientCrustalPotentialU) + (slabCoupling * gradientThermalPotentialU);
-                    const double forceW = (-gradientCrustalPotentialW) + (slabCoupling * gradientThermalPotentialW);
+                    const double forceU =
+                        (-gradientCrustalPotentialU) + (ridgePushCoupling * gradientThermalPotentialU);
+                    const double forceW =
+                        (-gradientCrustalPotentialW) + (ridgePushCoupling * gradientThermalPotentialW);
                     const auto& rowProjection = frame.tangentProjectionMatrices[localRowVertex];
                     rightHandSideEast += nodalFactor * (rowProjection[0] * forceU + rowProjection[2] * forceW);
                     rightHandSideNorth += nodalFactor * (rowProjection[1] * forceU + rowProjection[3] * forceW);
@@ -235,11 +238,11 @@ void assembleThinShellPlateSystem(const world::voronoiSphere::VoronoiSphereGrid&
         assembleRange(0U, cellCount);
     }
 
-    if (assembleRightHandSide && slabCoupling > 0.0) {
+    if (assembleRightHandSide && slabPullCoupling > 0.0) {
         // Conrad & Lithgow-Bertelloni (2002) / Forsyth & Uyeda (1975): slab-bending and upper-mantle resistance are
-        // already encoded in slabPullTransmissionEfficiency (0.12) and ~300 km seaward flexural outer-rise coupling
-        // inside addOneSidedTrenchSlabPullForces; pass slabCoupling directly without double-attenuation.
-        addOneSidedTrenchSlabPullForces(surfaceGrid, planetRadiusMeters, inputs, slabCoupling,
+        // encoded in slabPullTransmissionEfficiency and seaward outer-rise coupling inside
+        // addOneSidedTrenchSlabPullForces; pass slabPullCoupling directly without coupling ridge push.
+        addOneSidedTrenchSlabPullForces(surfaceGrid, planetRadiusMeters, inputs, slabPullCoupling,
                                         systemOut.rightHandSideNewtons, workQueue);
     }
 }

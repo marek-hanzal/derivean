@@ -31,8 +31,9 @@ struct CrustalSurfaceMantleFeedbackSummary {
 //    equal-mass counter-exchange, tracked separately from delamination/ablation.
 // 3. Converts peridotite basement to decompression basalt inside K-1 for active spreading-ridge accretion within the
 //    same conserved chemical family (exact family mass and internal energy conservation).
-// 4. Injects recycled cold-slab thermal anomalies into upper-mantle cells (K-2) beneath active subduction trenches
-//    while balancing the exact heat budget across diverging upwelling surface cells (zero planetary energy drift).
+// 4. Exchanges any remaining non-double-counted cold-slab lithospheric thermal deficit strictly locally between
+//    upper mantle (K-2) and surface shell (K-1) within the same trench column (exact per-column energy conservation,
+//    bounded by passive overturn equilibrium u_{K-2}' >= u_{K-1}', with zero non-local trench->ridge teleportation).
 [[nodiscard]] std::expected<CrustalSurfaceMantleFeedbackSummary, std::string> applyCrustalSurfaceMantleFeedback(
     world::MaterialFields& fields, std::span<const thermodynamics::ComponentLaw> laws,
     std::span<const double> columnHorizontalDivergencesPerSecond,

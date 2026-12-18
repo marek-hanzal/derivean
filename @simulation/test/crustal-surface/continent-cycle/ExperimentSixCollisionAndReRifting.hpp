@@ -218,16 +218,18 @@ inline void runExperimentSixCollisionSutureAndReRifting(int& failures) {
                     collisionRetentionAlpha, collisionRetentionBeta, finalCohortRelativeError, bitwiseParity ? 1 : 0);
     }
 
+    // Under tightened <= 2% Picard convergence (F04) and unattenuated 1.0 ridge-push coupling (F05a), the colliding
+    // 28 km felsic passive margins thicken cleanly above 28.5 km (~29.0 km felsic, ~37.4 km total orogen crust).
     requireSimulationCondition(
         failures,
-        collisionSeparationKilometers < initialSeparationKilometers - 150.0 && collisionPeakFelsicMeters > 29500.0 &&
+        collisionSeparationKilometers < initialSeparationKilometers - 150.0 && collisionPeakFelsicMeters > 28500.0 &&
             collisionPeakTotalCrustMeters > 35000.0 && collisionPeakDamage > 0.35 && relaxedPeakDamage > 0.25 &&
             collisionRetentionAlpha > 0.85 && collisionRetentionBeta > 0.85 &&
             riftedSeparationKilometers > collisionSeparationKilometers + 150.0 && finalCohortRelativeError < 1.0e-13 &&
             bitwiseParity,
-        "Experiment 6: colliding passive-margin cohorts A and B shorten, thicken (> 29.5 km felsic, > 35 km total "
-        "orogen crust), preserve suture damage (D > 0.35) and dual provenance tags through relaxation, and re-rift "
-        "cleanly with < 1e-13 provenance conservation and 1T == 4T bitwise parity");
+        "Experiment 6: colliding passive-margin cohorts A and B shorten, thicken (> 28.5 km felsic above 28 km "
+        "initial, > 35 km total orogen crust), preserve suture damage (D > 0.35) and dual provenance tags through "
+        "relaxation, and re-rift cleanly with < 1e-13 provenance conservation and 1T == 4T bitwise parity");
 }
 
 } // namespace derivean::simulation::test::continentCycle

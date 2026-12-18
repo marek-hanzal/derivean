@@ -2,7 +2,10 @@
 
 #include "chronology/constant/JulianTime.hpp"
 #include "crustal-surface/fn/ApplyStratigraphicPetrology.hpp"
+#include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
+#include "crustal-surface/fn/EvolveSurfaceFluidTransport.hpp"
 #include "crustal-surface/fn/InitializeCrustalSurface.hpp"
+#include "crustal-surface/fn/SurfaceFluidThermalCommit.hpp"
 #include "crustal-tectonics/fn/AdvanceBuoyantMeltColumn.hpp"
 #include "crustal-tectonics/fn/ApplyCrustalSurfaceMantleFeedback.hpp"
 #include "crustal-tectonics/fn/ApplyPetrologicReactions.hpp"
@@ -185,17 +188,88 @@ void checkVolumeWeightedSubstepRemainingCoolingDuration(int& failures) {
         "Fix #2: multi-substep volcanic eruption accumulates positive volume-weighted remainingCoolingDurationSeconds "
         "across substeps instead of last substep 0.0 s");
 
-    crustalTectonics::BuoyantMeltColumnContext singleSubstepContext = multiSubstepContext;
-    singleSubstepContext.durationSeconds = 3600.0;
-    world::MaterialFields singleFields = baseFields;
-    const auto singleOutcome = crustalTectonics::advanceBuoyantMeltColumn(singleFields, *states, laws, diagnostics,
-                                                                          singleSubstepContext, configuration);
+    // T1: Continuous volcanic flux timing is decoupled from numerical substep count N (carries exact continuous-flux
+    // first time moment instead of collapsing to 0.0 on N=1), while instantaneous timestamp records preserve exact 0.0.
+    crustalTectonics::BuoyantMeltColumnContext shortContext = multiSubstepContext;
+    shortContext.durationSeconds = 3600.0;
+    std::array<double, 3> shortRemainingDurations{};
+    bool shortAllContinuous = true;
+    for (std::size_t index = 0U; index < 3U; ++index) {
+        shortContext.forcedSubstepCount = static_cast<std::uint32_t>(1U << index); // N = 1, 2, 4
+        world::MaterialFields substepFields = baseFields;
+        const auto substepOutcome = crustalTectonics::advanceBuoyantMeltColumn(
+            substepFields, *states, laws, diagnostics, shortContext, configuration);
+        shortRemainingDurations[index] = substepOutcome.remainingCoolingDurationSeconds;
+        if (!substepOutcome.massTransferred ||
+            !substepOutcome.surfaceFluidSource.remainingCoolingDurationSeconds.has_value() ||
+            *substepOutcome.surfaceFluidSource.remainingCoolingDurationSeconds !=
+                substepOutcome.remainingCoolingDurationSeconds ||
+            substepOutcome.surfaceFluidSource.timingMode !=
+                crustalSurface::SurfaceFluidSourceTimingMode::continuousIntervalFlux) {
+            shortAllContinuous = false;
+        }
+    }
+    const double shortMidpointSeconds = 0.5 * shortContext.durationSeconds;
+    const double shortMaxSpread = std::max({std::abs(shortRemainingDurations[0] - shortRemainingDurations[1]),
+                                            std::abs(shortRemainingDurations[1] - shortRemainingDurations[2]),
+                                            std::abs(shortRemainingDurations[0] - shortRemainingDurations[2])});
+
+    // Longer interval with substantial drainage: N=1 vs N=2 vs N=4 agree cleanly on remaining cooling duration.
+    crustalTectonics::BuoyantMeltColumnContext mediumContext = multiSubstepContext;
+    mediumContext.durationSeconds = 5.0e5 * chronology::secondsPerJulianYear;
+    std::array<double, 3> mediumRemainingDurations{};
+    bool mediumAllTransferred = true;
+    for (std::size_t index = 0U; index < 3U; ++index) {
+        mediumContext.forcedSubstepCount = static_cast<std::uint32_t>(1U << index); // N = 1, 2, 4
+        world::MaterialFields substepFields = baseFields;
+        const auto substepOutcome = crustalTectonics::advanceBuoyantMeltColumn(
+            substepFields, *states, laws, diagnostics, mediumContext, configuration);
+        mediumRemainingDurations[index] = substepOutcome.remainingCoolingDurationSeconds;
+        if (!substepOutcome.massTransferred || !(substepOutcome.remainingCoolingDurationSeconds > 0.0)) {
+            mediumAllTransferred = false;
+        }
+    }
+    const double mediumMaxRelativeSpread =
+        std::max({std::abs(mediumRemainingDurations[0] - mediumRemainingDurations[1]),
+                  std::abs(mediumRemainingDurations[1] - mediumRemainingDurations[2]),
+                  std::abs(mediumRemainingDurations[0] - mediumRemainingDurations[2])}) /
+        std::max(mediumRemainingDurations[2], 1.0);
+
+    // Instantaneous timestamped fluid record (e.g. bolide impact melt at step boundary) preserves exact 0.0 spread.
+    crustalSurface::SurfaceFluidSourceRecord instantaneousZeroRecord{};
+    instantaneousZeroRecord.timingMode = crustalSurface::SurfaceFluidSourceTimingMode::instantaneousTimestamp;
+    instantaneousZeroRecord.remainingCoolingDurationSeconds = 0.0;
+    const double resolvedInstantaneousZero =
+        crustalSurface::resolveSurfaceFluidSpreadDurationSeconds(instantaneousZeroRecord, 3600.0);
+
+    // Unified CrustalColumnThicknessBreakdown helper: multi-substep lower-crust basal return + refractory emplacement
+    // matches single-aggregate update identically (lower crust scaled by 1-f; upper/surface untouched by basal return).
+    const crustalSurface::CrustalColumnThicknessBreakdown initialBreakdown{
+        .lowerCrustThicknessMeters = 5000.0,
+        .upperAndSurfaceThicknessMeters = 3000.0,
+    };
+    const double substepReturnFraction = 0.01;
+    const double aggregateReturnFraction = 1.0 - (1.0 - substepReturnFraction) * (1.0 - substepReturnFraction);
+    const auto afterFirstSubstep = crustalSurface::applyVolcanicBasalReturnAndEmplacementToColumnThickness(
+        initialBreakdown, substepReturnFraction, 500.0);
+    const auto afterSecondSubstep = crustalSurface::applyVolcanicBasalReturnAndEmplacementToColumnThickness(
+        afterFirstSubstep, substepReturnFraction, 500.0);
+    const auto afterAggregate = crustalSurface::applyVolcanicBasalReturnAndEmplacementToColumnThickness(
+        initialBreakdown, aggregateReturnFraction, 1000.0);
+    const double breakdownDifferenceMeters =
+        std::abs(afterSecondSubstep.lowerCrustThicknessMeters - afterAggregate.lowerCrustThicknessMeters) +
+        std::abs(afterSecondSubstep.upperAndSurfaceThicknessMeters - afterAggregate.upperAndSurfaceThicknessMeters);
+    const double expectedUnifiedTotalMeters = 5000.0 * (1.0 - aggregateReturnFraction) + 4000.0;
+
     requireSimulationCondition(
         failures,
-        singleOutcome.massTransferred && singleOutcome.remainingCoolingDurationSeconds == 0.0 &&
-            singleOutcome.surfaceFluidSource.remainingCoolingDurationSeconds.has_value() &&
-            *singleOutcome.surfaceFluidSource.remainingCoolingDurationSeconds == 0.0,
-        "Fix #2: single-substep eruption ending at step boundary preserves exact 0.0 remainingCoolingDurationSeconds");
+        shortAllContinuous && std::abs(shortRemainingDurations[0] - shortMidpointSeconds) < 1.0 &&
+            shortMaxSpread < 1.0e-2 && mediumAllTransferred && mediumMaxRelativeSpread < 0.02 &&
+            resolvedInstantaneousZero == 0.0 && breakdownDifferenceMeters < 1.0e-11 &&
+            std::abs(afterAggregate.totalThicknessMeters() - expectedUnifiedTotalMeters) < 1.0e-11,
+        "T1: continuous volcanic eruption timing is invariant across N=1,2,4 substeps (midpoint ~0.5*dt, <2% spread "
+        "over 500 kyr), instantaneous 0.0 timestamp stays exact 0.0, and unified crust thickness helper matches "
+        "multi-substep vs aggregate basal return + emplacement (<1e-11 m)");
 }
 
 void checkSeparateCoarseAndCrustalReliefDiagnostics(int& failures) {
@@ -448,7 +522,10 @@ void checkPhase4g6b2PetrologySyncAndTwoWayMantleFeedback(int& failures) {
         const std::uint32_t surfaceCellZero = world::surfaceCellIndex(0U, layerCount);
         const std::uint32_t mantleCellZero = world::columnCellIndex(0U, layerCount - 2U, layerCount);
         const std::uint32_t surfaceCellOne = world::surfaceCellIndex(1U, layerCount);
+        const std::uint32_t surfaceCellTwo = world::surfaceCellIndex(2U, layerCount);
         const std::uint32_t mantleCellTwo = world::columnCellIndex(2U, layerCount - 2U, layerCount);
+        const std::uint32_t surfaceCellThree = world::surfaceCellIndex(3U, layerCount);
+        const std::uint32_t mantleCellThree = world::columnCellIndex(3U, layerCount - 2U, layerCount);
 
         const double seededBasalt = 0.10 * world::cellMassKilograms(fields, surfaceCellZero);
         static_cast<void>(matter::adjustCellComponentMass(fields, surfaceCellZero, thermodynamics::forsteriteComponent,
@@ -462,7 +539,10 @@ void checkPhase4g6b2PetrologySyncAndTwoWayMantleFeedback(int& failures) {
             world::accumulate(energyBeforeSum, cellEnergy);
         }
         const double energyBefore = world::combined(energyBeforeSum);
+        const double surfaceTwoEnergyBefore = beforeFields.internalEnergyJoules[surfaceCellTwo];
         const double mantleTwoEnergyBefore = beforeFields.internalEnergyJoules[mantleCellTwo];
+        const double surfaceThreeEnergyBefore = beforeFields.internalEnergyJoules[surfaceCellThree];
+        const double mantleThreeEnergyBefore = beforeFields.internalEnergyJoules[mantleCellThree];
 
         std::vector<double> divergences(columnCount, 0.0);
         divergences[3U] = 1.0e-14;
@@ -493,6 +573,13 @@ void checkPhase4g6b2PetrologySyncAndTwoWayMantleFeedback(int& failures) {
         }
         const double energyAfter = world::combined(energyAfterSum);
         const double energyRelativeError = std::abs(energyAfter - energyBefore) / std::max(energyBefore, 1.0);
+        const double columnTwoEnergyBefore = surfaceTwoEnergyBefore + mantleTwoEnergyBefore;
+        const double columnTwoEnergyAfter =
+            fields.internalEnergyJoules[surfaceCellTwo] + fields.internalEnergyJoules[mantleCellTwo];
+        const double columnTwoEnergyError =
+            std::abs(columnTwoEnergyAfter - columnTwoEnergyBefore) / std::max(columnTwoEnergyBefore, 1.0);
+        const bool isolatedRidgeUntouched = fields.internalEnergyJoules[surfaceCellThree] == surfaceThreeEnergyBefore &&
+                                            fields.internalEnergyJoules[mantleCellThree] == mantleThreeEnergyBefore;
         double mantleZeroBasaltAfter = 0.0;
         for (const auto& entry : world::componentsAt(fields, mantleCellZero)) {
             if (entry.component == thermodynamics::basaltComponent) {
@@ -507,11 +594,79 @@ void checkPhase4g6b2PetrologySyncAndTwoWayMantleFeedback(int& failures) {
         }
         requireSimulationCondition(
             failures,
-            familyAudit.has_value() && energyRelativeError < 1.0e-13 && mantleZeroBasaltAfter > 0.0 &&
-                surfaceOneBasaltAfter > 0.0 && fields.internalEnergyJoules[mantleCellTwo] < mantleTwoEnergyBefore &&
+            familyAudit.has_value() && energyRelativeError < 1.0e-13 && columnTwoEnergyError < 1.0e-13 &&
+                isolatedRidgeUntouched && mantleZeroBasaltAfter > 0.0 && surfaceOneBasaltAfter > 0.0 &&
+                fields.internalEnergyJoules[mantleCellTwo] < mantleTwoEnergyBefore &&
+                fields.internalEnergyJoules[surfaceCellTwo] > surfaceTwoEnergyBefore &&
                 feedback->appliedColdSlabCoolingEnergyJoules > 0.0,
-            "Krok 3: Two-way delamination root return, ridge basalt conversion, and cold-slab upper-mantle cooling "
-            "conserve chemical-family mass (<1e-13) and exact planetary internal energy (<1e-13)");
+            "Krok 3 + CEB-16: strictly local K-2 <-> K-1 cold-slab thermal exchange conserves per-column (<1e-13) "
+            "and global (<1e-13) energy with bit-exact 0.0 J non-local heating on isolated diverging ridge column");
+
+        // CEB-16 non-double-counting check: when column 4 receives BOTH subducted cold-crust mass counter-exchange
+        // (carrying local cooling Q_counter) AND cold-slab thermal deficit <= Q_counter, no second slab cooling is
+        // extracted; when deficit = 1.5 * Q_counter, only the excess 0.5 * Q_counter is exchanged locally in column 4.
+        world::MaterialFields doubleCheckBase = beforeFields;
+        const std::uint32_t surfaceCellFour = world::surfaceCellIndex(4U, layerCount);
+        const std::uint32_t mantleCellFour = world::columnCellIndex(4U, layerCount - 2U, layerCount);
+        doubleCheckBase.internalEnergyJoules[surfaceCellFour] *= 0.45;
+        const double subductedMassFour = 0.04 * world::cellMassKilograms(doubleCheckBase, surfaceCellFour);
+        const std::vector<crustalSurface::ColumnRecycledCrustMass> subductionEntryFour{
+            crustalSurface::ColumnRecycledCrustMass{
+                .mantleColumnIndex = 4U,
+                .speciesKey = static_cast<std::uint8_t>(thermodynamics::basaltComponent),
+                .massKilograms = subductedMassFour,
+            },
+        };
+        const std::vector<crustalSurface::ColumnRecycledCrustMass> emptyRoots{};
+        const std::vector<double> zeroRidge(columnCount, 0.0);
+        const std::vector<double> zeroDeficit(columnCount, 0.0);
+        world::MaterialFields massOnlyFields = doubleCheckBase;
+        const auto massOnlyFeedback = crustalTectonics::applyCrustalSurfaceMantleFeedback(
+            massOnlyFields, laws, divergences, emptyRoots, zeroRidge, zeroDeficit, subductionEntryFour);
+        const double counterExchangeCoolingJoules =
+            doubleCheckBase.internalEnergyJoules[mantleCellFour] - massOnlyFields.internalEnergyJoules[mantleCellFour];
+
+        world::MaterialFields coveredDeficitFields = doubleCheckBase;
+        std::vector<double> coveredDeficit(columnCount, 0.0);
+        coveredDeficit[4U] = 0.5 * std::max(counterExchangeCoolingJoules, 0.0);
+        const auto coveredFeedback = crustalTectonics::applyCrustalSurfaceMantleFeedback(
+            coveredDeficitFields, laws, divergences, emptyRoots, zeroRidge, coveredDeficit, subductionEntryFour);
+
+        world::MaterialFields excessDeficitFields = doubleCheckBase;
+        std::vector<double> excessDeficit(columnCount, 0.0);
+        excessDeficit[4U] = 1.5 * std::max(counterExchangeCoolingJoules, 0.0);
+        const auto excessFeedback = crustalTectonics::applyCrustalSurfaceMantleFeedback(
+            excessDeficitFields, laws, divergences, emptyRoots, zeroRidge, excessDeficit, subductionEntryFour);
+        const double columnFourEnergyBefore = doubleCheckBase.internalEnergyJoules[surfaceCellFour] +
+                                              doubleCheckBase.internalEnergyJoules[mantleCellFour];
+        const double columnFourEnergyAfterExcess = excessDeficitFields.internalEnergyJoules[surfaceCellFour] +
+                                                   excessDeficitFields.internalEnergyJoules[mantleCellFour];
+        const double columnFourExcessError =
+            std::abs(columnFourEnergyAfterExcess - columnFourEnergyBefore) / std::max(columnFourEnergyBefore, 1.0);
+        const double expectedTotalExcessApplied = 1.5 * std::max(counterExchangeCoolingJoules, 0.0);
+        const double actualAdditionalCoolingInExcess = massOnlyFields.internalEnergyJoules[mantleCellFour] -
+                                                       excessDeficitFields.internalEnergyJoules[mantleCellFour];
+        const double expectedAdditionalCooling = 0.5 * std::max(counterExchangeCoolingJoules, 0.0);
+        const bool ridgeUntouchedInExcess = excessDeficitFields.internalEnergyJoules[surfaceCellThree] ==
+                                                doubleCheckBase.internalEnergyJoules[surfaceCellThree] &&
+                                            excessDeficitFields.internalEnergyJoules[mantleCellThree] ==
+                                                doubleCheckBase.internalEnergyJoules[mantleCellThree];
+        requireSimulationCondition(
+            failures,
+            massOnlyFeedback.has_value() && coveredFeedback.has_value() && excessFeedback.has_value() &&
+                counterExchangeCoolingJoules > 0.0 &&
+                std::abs(coveredFeedback->appliedColdSlabCoolingEnergyJoules - counterExchangeCoolingJoules) <=
+                    1.0e-12 * counterExchangeCoolingJoules &&
+                coveredDeficitFields.internalEnergyJoules[mantleCellFour] ==
+                    massOnlyFields.internalEnergyJoules[mantleCellFour] &&
+                std::abs(excessFeedback->appliedColdSlabCoolingEnergyJoules - expectedTotalExcessApplied) <=
+                    1.0e-12 * expectedTotalExcessApplied &&
+                std::abs(actualAdditionalCoolingInExcess - expectedAdditionalCooling) <=
+                    1.0e-12 * expectedAdditionalCooling &&
+                columnFourExcessError < 1.0e-13 && ridgeUntouchedInExcess,
+            "CEB-16 non-double-counting: cold-slab thermal deficit already delivered by local subduction "
+            "counter-exchange applies 0.0 J extra cooling, while excess deficit transfers strictly locally in K-2 <-> "
+            "K-1 (<1e-13 column energy conservation, 0.0 J ridge teleportation)");
     }
 
     // 4. Phase 4G-6g: 2D->3D Eclogite Delamination Materialization & Conservation Contract.
@@ -665,6 +820,261 @@ void checkPhase4g6b2PetrologySyncAndTwoWayMantleFeedback(int& failures) {
     }
 }
 
+void checkMeltConservationAndEclogiteRestiteReturn(int& failures) {
+    planetInitialization::PlanetInitializationConfiguration initializationConfiguration{};
+    initializationConfiguration.seed = 42U;
+    initializationConfiguration.subdivisionLevel = 1U;
+    initializationConfiguration.radialLayerCount = 8U;
+    initializationConfiguration.potentialTemperatureKelvin = 1950.0;
+    initializationConfiguration.mixingAmplitude = 0.0;
+    auto initialized = planetInitialization::initializePlanet(initializationConfiguration);
+    requireSimulationCondition(failures, initialized.has_value(), "F01+CEB-18 planet initializes");
+    if (!initialized) {
+        return;
+    }
+
+    const auto laws = thermodynamics::defaultComponentLaws();
+    const auto* basaltEquation = thermodynamics::findMaterialEquationOfState(laws, thermodynamics::basaltComponent);
+    const auto* felsicEquation = thermodynamics::findMaterialEquationOfState(laws, thermodynamics::felsicComponent);
+    const auto* sulfurEquation = thermodynamics::findMaterialEquationOfState(laws, thermodynamics::sulfurComponent);
+    requireSimulationCondition(failures,
+                               basaltEquation != nullptr && felsicEquation != nullptr && sulfurEquation != nullptr,
+                               "F01+CEB-18 default EOS laws include basalt, felsic, and sulfur");
+    if (basaltEquation == nullptr || felsicEquation == nullptr || sulfurEquation == nullptr) {
+        return;
+    }
+
+    const auto componentMassInCell = [](const world::MaterialFields& currentFields, std::uint32_t cellIndex,
+                                        std::uint32_t componentKey) noexcept {
+        double massKilograms = 0.0;
+        for (const auto& entry : world::componentsAt(currentFields, cellIndex)) {
+            if (entry.component == componentKey) {
+                massKilograms += entry.kilograms;
+            }
+        }
+        return massKilograms;
+    };
+
+    const world::MaterialFields baseFields = *initialized->matter->fields;
+    const std::uint32_t layerCount = baseFields.radialLayerCount;
+    const std::uint32_t surfaceCell = world::surfaceCellIndex(0U, layerCount);
+    const std::uint32_t sourceCell = world::columnCellIndex(0U, layerCount - 2U, layerCount);
+    const auto configuration = crustalTectonics::makeDefaultCrustalTectonicsConfiguration();
+
+    crustalTectonics::TectonicColumnDiagnostics diagnostics{};
+    diagnostics.horizontalDivergencePerSecond = 2.0e-14;
+    diagnostics.shearStrainRatePerSecond = 1.0e-14;
+    diagnostics.deviatoricStressPascals = 2.0e8;
+    diagnostics.yieldStressPascals = 1.0e8;
+
+    const crustalTectonics::BuoyantMeltColumnContext baseContext{
+        .columnIndex = 0U,
+        .surfaceCellIndex = surfaceCell,
+        .primarySourceCellIndex = sourceCell,
+        .radialUpwellingSpeedMetersPerSecond = 2.0e-9,
+        .sourceViscosityPascalSeconds = 1.0e19,
+        .drivingStressPascals = 2.0e8,
+        .conductiveCrustThicknessMeters = 8000.0,
+        .surfaceSolidFraction = 1.0,
+        .peakLithosphericStrengthPascals = 1.0e8,
+        .cohesionPascals = 1.0e7,
+        .accumulatedPlasticStrain = 0.25,
+        .totalPlanetMassKilograms = initialized->totalMassKilograms,
+        .durationSeconds = 5.0e5 * chronology::secondsPerJulianYear,
+    };
+
+    // Part A (F01): Wet/volatile-bearing basalt extraction (basalt + sulfur + water in K-2 at shallow 0.4 GPa so
+    // basalt ascends directly without eclogite restite): 2D emergingFluidVolumeCubicMeters MUST conserve exact
+    // cold-reference refractory rock mass without volatile/water/3D-hot-volume inflation.
+    {
+        world::MaterialFields wetFields = baseFields;
+        wetFields.internalEnergyJoules[surfaceCell] *= 0.40;
+        const double sourceTotalMass = world::cellMassKilograms(wetFields, sourceCell);
+        for (const auto& entry : world::componentsAt(baseFields, sourceCell)) {
+            static_cast<void>(
+                matter::adjustCellComponentMass(wetFields, sourceCell, entry.component, -entry.kilograms));
+        }
+        static_cast<void>(matter::adjustCellComponentMass(wetFields, sourceCell, thermodynamics::basaltComponent,
+                                                          0.90 * sourceTotalMass));
+        static_cast<void>(matter::adjustCellComponentMass(wetFields, sourceCell, thermodynamics::sulfurComponent,
+                                                          0.06 * sourceTotalMass));
+        static_cast<void>(matter::adjustCellComponentMass(wetFields, sourceCell, thermodynamics::waterComponent,
+                                                          0.04 * sourceTotalMass));
+        wetFields.internalEnergyJoules[sourceCell] = 1.20 * baseFields.internalEnergyJoules[sourceCell];
+
+        auto wetStates = thermodynamics::recoverMaterialStates(wetFields, laws);
+        requireSimulationCondition(failures, wetStates.has_value(), "F01 wet/volatile column states recover");
+        if (wetStates) {
+            (*wetStates)[sourceCell].pressurePascals = 0.4e9; // Below 0.90 GPa basalt differentiation floor.
+            auto wetContext = baseContext;
+            wetContext.forcedSubstepCount = 1U;
+            const double initialSurfaceBasalt =
+                componentMassInCell(wetFields, surfaceCell, thermodynamics::basaltComponent);
+            const double initialSurfaceSulfur =
+                componentMassInCell(wetFields, surfaceCell, thermodynamics::sulfurComponent);
+            const double initialSurfaceWater =
+                componentMassInCell(wetFields, surfaceCell, thermodynamics::waterComponent);
+            const world::MaterialFields beforeWet = wetFields;
+            const double energyBefore =
+                beforeWet.internalEnergyJoules[sourceCell] + beforeWet.internalEnergyJoules[surfaceCell];
+
+            const auto wetOutcome = crustalTectonics::advanceBuoyantMeltColumn(wetFields, *wetStates, laws, diagnostics,
+                                                                               wetContext, configuration);
+            const auto familyAudit =
+                matter::verifyChemicalFamilyMassConservation("F01 wet extraction", beforeWet, wetFields, laws, 1.0e-13);
+            const double energyAfter =
+                wetFields.internalEnergyJoules[sourceCell] + wetFields.internalEnergyJoules[surfaceCell];
+            const double energyError = std::abs(energyAfter - energyBefore) / std::max(energyBefore, 1.0);
+            const double refractoryMassFromRecord = wetOutcome.surfaceFluidSource.emergingFluidVolumeCubicMeters *
+                                                    wetOutcome.surfaceFluidSource.fluidDensityKilogramsPerCubicMeter;
+            const double volatileMassFromRecord = wetOutcome.surfaceFluidSource.exsolvedVolatileVolumeCubicMeters *
+                                                  sulfurEquation->referenceDensityKilogramsPerCubicMeter;
+            const double waterDepositedMass = std::max(
+                0.0, componentMassInCell(wetFields, surfaceCell, thermodynamics::waterComponent) - initialSurfaceWater);
+            const double totalAccountedEruptedMass =
+                refractoryMassFromRecord + volatileMassFromRecord + waterDepositedMass;
+            const double eruptedMassError = std::abs(totalAccountedEruptedMass - wetOutcome.eruptedMassKilograms) /
+                                            std::max(wetOutcome.eruptedMassKilograms, 1.0);
+            const double expectedRefractoryVolume =
+                refractoryMassFromRecord / basaltEquation->referenceDensityKilogramsPerCubicMeter;
+            const double refractoryVolumeError =
+                std::abs(wetOutcome.surfaceFluidSource.emergingFluidVolumeCubicMeters - expectedRefractoryVolume) /
+                std::max(expectedRefractoryVolume, 1.0);
+            const double surfaceSulfurGain =
+                componentMassInCell(wetFields, surfaceCell, thermodynamics::sulfurComponent) - initialSurfaceSulfur;
+            const double surfaceBasaltGain =
+                componentMassInCell(wetFields, surfaceCell, thermodynamics::basaltComponent) - initialSurfaceBasalt;
+
+            requireSimulationCondition(
+                failures,
+                wetOutcome.massTransferred && familyAudit.has_value() && energyError < 1.0e-13 &&
+                    eruptedMassError < 1.0e-12 && refractoryVolumeError < 1.0e-12 && surfaceBasaltGain > 0.0 &&
+                    surfaceSulfurGain > 0.0 && waterDepositedMass > 0.0 &&
+                    wetOutcome.surfaceFluidSource.emergingFluidVolumeCubicMeters ==
+                        wetOutcome.eruptedRefractoryVolumeCubicMeters &&
+                    wetOutcome.surfaceFluidSource.extractedThreeDimensionalVolumeCubicMeters ==
+                        wetOutcome.eruptedVolumeCubicMeters &&
+                    wetOutcome.surfaceFluidSource.emergingFluidVolumeCubicMeters < wetOutcome.eruptedVolumeCubicMeters,
+                "F01: wet/volatile basalt+sulfur+water extraction separates cold-reference 2D refractory rock volume "
+                "from 3D hot/volatile/hydrous extraction volume with <1e-12 mass & <1e-13 energy conservation");
+        }
+    }
+
+    // Part A2 (F01 pure-volatile control): Solid basalt + molten sulfur yields exsolvedVolatileVolume > 0 and exact
+    // 0.0 emergingFluidVolumeCubicMeters (zero phantom refractory rock).
+    {
+        world::MaterialFields volatileOnlyFields = baseFields;
+        volatileOnlyFields.internalEnergyJoules[surfaceCell] *= 0.35;
+        const double sourceTotalMass = world::cellMassKilograms(volatileOnlyFields, sourceCell);
+        for (const auto& entry : world::componentsAt(baseFields, sourceCell)) {
+            static_cast<void>(
+                matter::adjustCellComponentMass(volatileOnlyFields, sourceCell, entry.component, -entry.kilograms));
+        }
+        static_cast<void>(matter::adjustCellComponentMass(volatileOnlyFields, sourceCell,
+                                                          thermodynamics::basaltComponent, 0.90 * sourceTotalMass));
+        static_cast<void>(matter::adjustCellComponentMass(volatileOnlyFields, sourceCell,
+                                                          thermodynamics::sulfurComponent, 0.10 * sourceTotalMass));
+        // Set exact internal energy corresponding to ~850 K including sulfur fusion latent heat (strictly below
+        // basalt solidus ~1320 K, 100% liquid sulfur above 410 K).
+        volatileOnlyFields.internalEnergyJoules[sourceCell] =
+            sourceTotalMass * ((0.90 * basaltEquation->specificHeatCapacityJoulesPerKilogramKelvin +
+                                0.10 * sulfurEquation->specificHeatCapacityJoulesPerKilogramKelvin) *
+                                   850.0 +
+                               0.10 * sulfurEquation->latentHeatOfFusionJoulesPerKilogram);
+        auto volatileStates = thermodynamics::recoverMaterialStates(volatileOnlyFields, laws);
+        requireSimulationCondition(failures, volatileStates.has_value(), "F01 pure-volatile states recover");
+        if (volatileStates) {
+            (*volatileStates)[sourceCell].pressurePascals = 0.2e9;
+            auto volatileContext = baseContext;
+            volatileContext.peakLithosphericStrengthPascals = 5.0e6;
+            volatileContext.cohesionPascals = 2.0e6;
+            volatileContext.forcedSubstepCount = 1U;
+            const auto volatileOutcome = crustalTectonics::advanceBuoyantMeltColumn(
+                volatileOnlyFields, *volatileStates, laws, diagnostics, volatileContext, configuration);
+            requireSimulationCondition(
+                failures,
+                volatileOutcome.massTransferred && volatileOutcome.eruptedVolumeCubicMeters > 0.0 &&
+                    volatileOutcome.surfaceFluidSource.exsolvedVolatileVolumeCubicMeters > 0.0 &&
+                    volatileOutcome.surfaceFluidSource.emergingFluidVolumeCubicMeters == 0.0 &&
+                    volatileOutcome.eruptedRefractoryVolumeCubicMeters == 0.0,
+                "F01 pure-volatile extraction produces exsolved volatile volume with exact 0.0 refractory rock volume");
+        }
+    }
+
+    // Part B (CEB-18): Deep basalt partial melting at P = 2.0 GPa (inside [0.90, 4.5] GPa garnet/eclogite metabasalt
+    // window, Rapp & Watson 1995): 30% felsic ascends to K-1 + 2D source record while complementary 70% dense eclogite
+    // restite returns conservatively to K-2 instead of vanishing.
+    {
+        world::MaterialFields deepFields = baseFields;
+        deepFields.internalEnergyJoules[surfaceCell] *= 0.40;
+        const double sourceTotalMass = world::cellMassKilograms(deepFields, sourceCell);
+        for (const auto& entry : world::componentsAt(baseFields, sourceCell)) {
+            static_cast<void>(
+                matter::adjustCellComponentMass(deepFields, sourceCell, entry.component, -entry.kilograms));
+        }
+        static_cast<void>(
+            matter::adjustCellComponentMass(deepFields, sourceCell, thermodynamics::basaltComponent, sourceTotalMass));
+        deepFields.internalEnergyJoules[sourceCell] = 1.25 * baseFields.internalEnergyJoules[sourceCell];
+        // Clear any pre-existing felsic or eclogite in surface/source for exact delta accounting.
+        const double initialSurfaceFelsic =
+            componentMassInCell(deepFields, surfaceCell, thermodynamics::felsicComponent);
+        if (initialSurfaceFelsic > 0.0) {
+            static_cast<void>(matter::adjustCellComponentMass(deepFields, surfaceCell, thermodynamics::felsicComponent,
+                                                              -initialSurfaceFelsic));
+            static_cast<void>(matter::adjustCellComponentMass(
+                deepFields, surfaceCell, thermodynamics::forsteriteComponent, initialSurfaceFelsic));
+        }
+
+        auto deepStates = thermodynamics::recoverMaterialStates(deepFields, laws);
+        requireSimulationCondition(failures, deepStates.has_value(), "CEB-18 deep basalt states recover");
+        if (deepStates) {
+            (*deepStates)[sourceCell].pressurePascals = 2.0e9; // Inside [0.90, 4.5] GPa Rapp & Watson window.
+            auto deepContext = baseContext;
+            deepContext.forcedSubstepCount = 1U;
+            const world::MaterialFields beforeDeep = deepFields;
+            const double energyBefore =
+                beforeDeep.internalEnergyJoules[sourceCell] + beforeDeep.internalEnergyJoules[surfaceCell];
+            const double sourceEclogiteBefore =
+                componentMassInCell(beforeDeep, sourceCell, thermodynamics::eclogiteComponent);
+
+            const auto deepOutcome = crustalTectonics::advanceBuoyantMeltColumn(
+                deepFields, *deepStates, laws, diagnostics, deepContext, configuration);
+            const auto familyAudit = matter::verifyChemicalFamilyMassConservation("CEB-18 eclogite restite", beforeDeep,
+                                                                                  deepFields, laws, 1.0e-13);
+            const double energyAfter =
+                deepFields.internalEnergyJoules[sourceCell] + deepFields.internalEnergyJoules[surfaceCell];
+            const double energyError = std::abs(energyAfter - energyBefore) / std::max(energyBefore, 1.0);
+            const double sourceEclogiteGain =
+                componentMassInCell(deepFields, sourceCell, thermodynamics::eclogiteComponent) - sourceEclogiteBefore;
+            const double surfaceFelsicGain =
+                componentMassInCell(deepFields, surfaceCell, thermodynamics::felsicComponent);
+            const double expectedRestiteRatio = (1.0 - basaltEquation->partialMeltDifferentiationFraction) /
+                                                basaltEquation->partialMeltDifferentiationFraction;
+            const double restiteRatioError = std::abs(deepOutcome.returnedRestiteMassKilograms -
+                                                      expectedRestiteRatio * deepOutcome.eruptedMassKilograms) /
+                                             std::max(deepOutcome.returnedRestiteMassKilograms, 1.0);
+            const double eclogiteBookkeepingError =
+                std::abs(sourceEclogiteGain - deepOutcome.returnedRestiteMassKilograms) /
+                std::max(deepOutcome.returnedRestiteMassKilograms, 1.0);
+            const double expectedFelsicVolume =
+                deepOutcome.eruptedMassKilograms / felsicEquation->referenceDensityKilogramsPerCubicMeter;
+            const double felsicVolumeError =
+                std::abs(deepOutcome.surfaceFluidSource.emergingFluidVolumeCubicMeters - expectedFelsicVolume) /
+                std::max(expectedFelsicVolume, 1.0);
+
+            requireSimulationCondition(
+                failures,
+                deepOutcome.massTransferred && familyAudit.has_value() && energyError < 1.0e-13 &&
+                    deepOutcome.returnedRestiteMassKilograms > 0.0 && sourceEclogiteGain > 0.0 &&
+                    surfaceFelsicGain > 0.0 && restiteRatioError < 1.0e-12 && eclogiteBookkeepingError < 1.0e-12 &&
+                    felsicVolumeError < 1.0e-12 &&
+                    deepOutcome.surfaceFluidSource.dominantFluidComponent == thermodynamics::felsicComponent,
+                "CEB-18: deep basalt partial melt at 2.0 GPa ascends 30% felsic to K-1/2D and conservatively returns "
+                "complementary 70% dense eclogite restite to K-2 (<1e-12 split, <1e-13 family mass & energy)");
+        }
+    }
+}
+
 } // namespace
 
 void runCrustalTectonicsPhysicsAuditCoreTests(int& failures) {
@@ -672,6 +1082,7 @@ void runCrustalTectonicsPhysicsAuditCoreTests(int& failures) {
     checkVolumeWeightedSubstepRemainingCoolingDuration(failures);
     checkSeparateCoarseAndCrustalReliefDiagnostics(failures);
     checkPhase4g6b2PetrologySyncAndTwoWayMantleFeedback(failures);
+    checkMeltConservationAndEclogiteRestiteReturn(failures);
 }
 
 void runCrustalTectonicsSeed42L5L7VolumeConservationTest(core::WorkQueue& workQueue, int& failures) {

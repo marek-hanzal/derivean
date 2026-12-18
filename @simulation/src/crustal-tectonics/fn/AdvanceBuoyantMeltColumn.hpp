@@ -32,11 +32,17 @@ struct BuoyantMeltColumnContext {
     double surfaceSkinTemperatureKelvin = 0.0;
     // Authoritative 2D crustal column thickness [m] projected from L_surface (negative falls back to 3D K-1 crust).
     double authoritativeCrustThicknessMeters = -1.0;
+    // Authoritative 2D lower-crust component [m] subject to Airy basal return (negative defaults to full thickness).
+    double authoritativeLowerCrustThicknessMeters = -1.0;
+    // Optional explicit substep override for N=1 vs N=2 vs N=4 timing-invariance verification (0 = adaptive).
+    std::uint32_t forcedSubstepCount = 0U;
 };
 
 struct BuoyantMeltColumnOutcome {
     double eruptedMassKilograms = 0.0;
     double eruptedVolumeCubicMeters = 0.0;
+    double eruptedRefractoryVolumeCubicMeters = 0.0;
+    double returnedRestiteMassKilograms = 0.0;
     double returnedBasalVolumeCubicMeters = 0.0;
     double netRadialVolumeDeltaCubicMeters = 0.0;
     double clippedVolumeCubicMeters = 0.0;

@@ -23,6 +23,8 @@ struct BuoyantMeltSpeciesEntry {
     std::uint32_t componentKey = 0U;
     const thermodynamics::MaterialEquationOfState* equation = nullptr;
     std::uint32_t differentiationProductSlot = invalidBuoyantMeltSpeciesSlot;
+    std::uint32_t differentiationRestiteSlot = invalidBuoyantMeltSpeciesSlot;
+    const thermodynamics::MaterialEquationOfState* differentiationRestiteEquation = nullptr;
     double differentiationFraction = 0.0;
     double minimumDifferentiationPressurePascals = 0.0;
     double maximumDifferentiationPressurePascals = 0.0;

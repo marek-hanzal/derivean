@@ -59,6 +59,7 @@ BuoyantMeltSpeciesCatalog buildBuoyantMeltSpeciesCatalog(std::span<const std::ui
     for (const auto& law : laws) {
         appendUniqueComponentKey(catalog.componentKeys, law.component);
         appendUniqueComponentKey(catalog.componentKeys, law.equationOfState.partialMeltProductComponent);
+        appendUniqueComponentKey(catalog.componentKeys, law.equationOfState.metamorphicProductComponent);
     }
     std::ranges::sort(catalog.componentKeys);
 
@@ -100,6 +101,21 @@ BuoyantMeltSpeciesCatalog buildBuoyantMeltSpeciesCatalog(std::span<const std::ui
                             std::clamp(equation->partialMeltDifferentiationFraction, 0.0, 1.0);
                         entry.minimumDifferentiationPressurePascals = equation->minimumDifferentiationPressurePascals;
                         entry.maximumDifferentiationPressurePascals = equation->maximumDifferentiationPressurePascals;
+                        if (equation->metamorphicProductComponent != 0U) {
+                            const auto* restiteEquation = thermodynamics::findMaterialEquationOfState(
+                                laws, equation->metamorphicProductComponent);
+                            if (restiteEquation != nullptr &&
+                                restiteEquation->conservedChemicalFamily == equation->conservedChemicalFamily &&
+                                restiteEquation->referenceDensityKilogramsPerCubicMeter >
+                                    equation->referenceDensityKilogramsPerCubicMeter) {
+                                const std::uint32_t restiteSlot =
+                                    findCatalogSpeciesSlot(catalog.componentKeys, restiteEquation->component);
+                                if (restiteSlot != invalidBuoyantMeltSpeciesSlot) {
+                                    entry.differentiationRestiteSlot = restiteSlot;
+                                    entry.differentiationRestiteEquation = restiteEquation;
+                                }
+                            }
+                        }
                     }
                 }
             }

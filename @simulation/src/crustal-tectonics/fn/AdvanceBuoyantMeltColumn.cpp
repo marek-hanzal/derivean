@@ -1,8 +1,9 @@
-// Cohesive single-column volcanic ascent substep integrator (~310 lines): dense-species melt extraction,
-// petrologic differentiation, live crustal overburden lid integration, Airy basal crust return, and compatibility
-// wrapper for single-column tests.
+// Cohesive single-column volcanic ascent substep integrator (~368 lines): dense-species melt extraction,
+// restite-conserving petrologic differentiation, unified crustal overburden tracking, substep-invariant continuous
+// eruption first time moment, Airy basal crust return, and compatibility wrapper for single-column tests.
 #include "crustal-tectonics/fn/AdvanceBuoyantMeltColumn.hpp"
 
+#include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
 #include "crustal-tectonics/constant/CrustalTectonicsConstants.hpp"
 #include "crustal-tectonics/fn/BuoyantMeltPetrologyHelpers.hpp"
 #include "crustal-tectonics/fn/EvaluateBuoyantMeltColumnRate.hpp"
@@ -20,6 +21,32 @@ namespace derivean::simulation::crustalTectonics {
 namespace {
 
 constexpr std::uint32_t maximumBuoyantMeltColumnSubsteps = 512U;
+
+// Exact continuous-flux first time moment offset s_bar in [0, substepDuration] for exponential drainage
+// dV/dt ~ exp(-lambda * s) over [0, substepDuration] (algebraically invariant across N = 1, 2, 4, ... substeps),
+// reducing continuously to exact interval midpoint 0.5 * substepDuration for constant or rate-clipped flux.
+[[nodiscard]] double computeSubstepMeanReleaseOffsetSeconds(double drainageRatePerSecond, double substepDurationSeconds,
+                                                            bool fluxWasClipped) noexcept {
+    if (!(substepDurationSeconds > 0.0)) {
+        return 0.0;
+    }
+    if (fluxWasClipped || !(drainageRatePerSecond > 0.0) || !std::isfinite(drainageRatePerSecond)) {
+        return 0.5 * substepDurationSeconds;
+    }
+    const double dimensionlessDecay = drainageRatePerSecond * substepDurationSeconds;
+    if (dimensionlessDecay <= 1.0e-2) {
+        const double decaySquared = dimensionlessDecay * dimensionlessDecay;
+        const double decayCubed = decaySquared * dimensionlessDecay;
+        const double decayFifth = decayCubed * decaySquared;
+        const double meanFraction = 0.5 - (dimensionlessDecay / 12.0) + (decayCubed / 720.0) - (decayFifth / 30240.0);
+        return std::clamp(meanFraction, 0.0, 0.5) * substepDurationSeconds;
+    }
+    const double exponentialTail = dimensionlessDecay > 700.0 ? 0.0 : std::exp(-dimensionlessDecay);
+    const double oneMinusTail = -std::expm1(-dimensionlessDecay);
+    const double meanFraction =
+        (oneMinusTail > 0.0) ? ((1.0 / dimensionlessDecay) - (exponentialTail / oneMinusTail)) : 0.5;
+    return std::clamp(meanFraction, 0.0, 0.5) * substepDurationSeconds;
+}
 
 void syncCellSpeciesMassesToFields(world::MaterialFields& fields, std::uint32_t cellIndex,
                                    std::span<const std::uint32_t> componentKeys, std::span<const double> initialMasses,
@@ -73,11 +100,27 @@ BuoyantMeltColumnOutcome advanceBuoyantMeltColumnWithDenseSpecies(
             : 0.0;
     const double localThermalStepTarget = std::max(0.05 * initialSample.meltProbe.meltingBandWidthKelvin, 15.0);
     const double thermalSubsteps = temperatureDropEstimate / localThermalStepTarget;
-    const std::uint32_t substepCount = static_cast<std::uint32_t>(
+    const std::uint32_t adaptiveSubstepCount = static_cast<std::uint32_t>(
         std::clamp(std::ceil(std::max({volumeSubsteps, thermalSubsteps, overburdenSubsteps})), 1.0,
                    static_cast<double>(maximumBuoyantMeltColumnSubsteps)));
+    const std::uint32_t substepCount =
+        context.forcedSubstepCount > 0U ? std::clamp(context.forcedSubstepCount, 1U, maximumBuoyantMeltColumnSubsteps)
+                                        : adaptiveSubstepCount;
     const double substepDurationSeconds = context.durationSeconds / static_cast<double>(substepCount);
     BuoyantMeltColumnContext liveContext = context;
+    crustalSurface::CrustalColumnThicknessBreakdown liveCrustBreakdown{};
+    const bool hasAuthoritativeCrustThickness = liveContext.authoritativeCrustThicknessMeters >= 0.0;
+    if (hasAuthoritativeCrustThickness) {
+        const double totalInitialCrust = std::max(liveContext.authoritativeCrustThicknessMeters, 0.0);
+        const double initialLowerCrust =
+            liveContext.authoritativeLowerCrustThicknessMeters >= 0.0
+                ? std::clamp(liveContext.authoritativeLowerCrustThicknessMeters, 0.0, totalInitialCrust)
+                : totalInitialCrust;
+        liveCrustBreakdown = crustalSurface::CrustalColumnThicknessBreakdown{
+            .lowerCrustThicknessMeters = initialLowerCrust,
+            .upperAndSurfaceThicknessMeters = std::max(totalInitialCrust - initialLowerCrust, 0.0),
+        };
+    }
 
     double preEruptionSurfaceMass = 0.0;
     for (std::size_t slot = 0U; slot < speciesCount; ++slot) {
@@ -96,6 +139,7 @@ BuoyantMeltColumnOutcome advanceBuoyantMeltColumnWithDenseSpecies(
     scratch.surfaceSnapshotMassesKilograms.resize(speciesCount);
     double weightedMagmaTemperatureSum = 0.0;
     double weightedRemainingCoolingDurationSum = 0.0;
+    double timingWeightVolumeSum = 0.0;
     double netRadialVolumeDeltaCubicMeters = 0.0;
     double returnedBasalVolumeCubicMeters = 0.0;
     double basalCrustRetentionFactor = 1.0;
@@ -139,7 +183,8 @@ BuoyantMeltColumnOutcome advanceBuoyantMeltColumnWithDenseSpecies(
                       maximumSourceMeltFraction * sample.meltProbe.liquidVolumeCubicMeters, availableSourceVolume,
                       energySafeLiquidVolume});
         const double substepEruptVolume = std::min(requestedSubstepVolume, maximumSubstepVolume);
-        if (requestedSubstepVolume > substepEruptVolume) {
+        const bool substepFluxClipped = (requestedSubstepVolume > substepEruptVolume);
+        if (substepFluxClipped) {
             outcome.clippedVolumeCubicMeters += requestedSubstepVolume - substepEruptVolume;
         }
         if (!(substepEruptVolume > 0.0)) {
@@ -157,6 +202,8 @@ BuoyantMeltColumnOutcome advanceBuoyantMeltColumnWithDenseSpecies(
         double eruptedMass = 0.0;
         double eruptedEnergy = 0.0;
         double actualSubstepEruptVolume = 0.0;
+        double substepRefractoryVolume = 0.0;
+        double substepRestiteMass = 0.0;
         for (std::size_t index = 0U; index < probedSpeciesCount; ++index) {
             const std::uint32_t speciesSlot = scratch.probeSpeciesSlots[index];
             const double speciesLiquidMass = scratch.probeLiquidMassesKilograms[index];
@@ -165,16 +212,23 @@ BuoyantMeltColumnOutcome advanceBuoyantMeltColumnWithDenseSpecies(
             const double rawDeltaMass = exsolutionBoost * meltFractionOfLiquid * speciesLiquidMass;
             const double cappedDeltaMass = std::min(rawDeltaMass, 0.5 * speciesLiquidMass);
             if (cappedDeltaMass > 0.0) {
-                depositDenseExtractedMeltWithDifferentiation(
+                const ExtractedMeltDepositOutcome depositOutcome = depositDenseExtractedMeltWithDifferentiation(
                     catalog, sourceSpeciesMassesKilograms, surfaceSpeciesMassesKilograms, speciesSlot, cappedDeltaMass,
                     sourcePressurePascals, scratch.depositedMassBySpeciesKilograms);
-                eruptedMass += cappedDeltaMass;
-                eruptedEnergy += cappedDeltaMass * scratch.probeLiquidSpecificEnergiesJoulesPerKilogram[index];
-                if (speciesLiquidMass > 0.0 && speciesLiquidVolume > 0.0) {
-                    actualSubstepEruptVolume += cappedDeltaMass * (speciesLiquidVolume / speciesLiquidMass);
+                substepRestiteMass += depositOutcome.returnedRestiteMassKilograms;
+                if (depositOutcome.ascendedMassKilograms > 0.0) {
+                    eruptedMass += depositOutcome.ascendedMassKilograms;
+                    eruptedEnergy += depositOutcome.ascendedMassKilograms *
+                                     scratch.probeLiquidSpecificEnergiesJoulesPerKilogram[index];
+                    if (speciesLiquidMass > 0.0 && speciesLiquidVolume > 0.0) {
+                        actualSubstepEruptVolume +=
+                            depositOutcome.ascendedMassKilograms * (speciesLiquidVolume / speciesLiquidMass);
+                    }
+                    substepRefractoryVolume += depositOutcome.ascendedRefractoryVolumeCubicMeters;
                 }
             }
         }
+        outcome.returnedRestiteMassKilograms += substepRestiteMass;
         if (!(eruptedMass > 0.0) || !(actualSubstepEruptVolume > 0.0)) {
             break;
         }
@@ -228,34 +282,41 @@ BuoyantMeltColumnOutcome advanceBuoyantMeltColumnWithDenseSpecies(
                                         (fields.internalEnergyJoules[surfaceCell] - surfaceBeforeEnergy);
         outcome.eruptedMassKilograms += eruptedMass;
         outcome.eruptedVolumeCubicMeters += actualSubstepEruptVolume;
+        outcome.eruptedRefractoryVolumeCubicMeters += substepRefractoryVolume;
         returnedBasalVolumeCubicMeters += actualReturnVolume;
         netRadialVolumeDeltaCubicMeters += netSubstepRadialVolumeDelta;
         basalCrustRetentionFactor *= std::clamp(1.0 - returnFraction, 0.0, 1.0);
-        if (liveContext.authoritativeCrustThicknessMeters >= 0.0 && surfaceArea > 0.0) {
-            liveContext.authoritativeCrustThicknessMeters =
-                liveContext.authoritativeCrustThicknessMeters * std::clamp(1.0 - returnFraction, 0.0, 1.0) +
-                (actualSubstepEruptVolume / surfaceArea);
+        if (hasAuthoritativeCrustThickness && surfaceArea > 0.0) {
+            liveCrustBreakdown = crustalSurface::applyVolcanicBasalReturnAndEmplacementToColumnThickness(
+                liveCrustBreakdown, returnFraction, substepRefractoryVolume / surfaceArea);
+            liveContext.authoritativeCrustThicknessMeters = liveCrustBreakdown.totalThicknessMeters();
+            liveContext.authoritativeLowerCrustThicknessMeters = liveCrustBreakdown.lowerCrustThicknessMeters;
         }
-        weightedMagmaTemperatureSum += actualSubstepEruptVolume * sample.meltProbe.sourceTemperatureKelvin;
+        const double substepTimingWeight =
+            substepRefractoryVolume > 0.0 ? substepRefractoryVolume : actualSubstepEruptVolume;
+        const double substepStartSeconds = static_cast<double>(substep) * substepDurationSeconds;
+        const double substepMeanReleaseTimeSeconds =
+            substepStartSeconds +
+            computeSubstepMeanReleaseOffsetSeconds(drainageRatePerSecond, substepDurationSeconds, substepFluxClipped);
         const double substepRemainingCoolingSeconds =
-            (substep + 1U >= substepCount)
-                ? 0.0
-                : std::max(0.0, context.durationSeconds - static_cast<double>(substep + 1U) * substepDurationSeconds);
-        weightedRemainingCoolingDurationSum += actualSubstepEruptVolume * substepRemainingCoolingSeconds;
+            std::clamp(context.durationSeconds - substepMeanReleaseTimeSeconds, 0.0, context.durationSeconds);
+        weightedMagmaTemperatureSum += substepTimingWeight * sample.meltProbe.sourceTemperatureKelvin;
+        weightedRemainingCoolingDurationSum += substepTimingWeight * substepRemainingCoolingSeconds;
+        timingWeightVolumeSum += substepTimingWeight;
         outcome.massTransferred = true;
     }
 
     outcome.returnedBasalVolumeCubicMeters = returnedBasalVolumeCubicMeters;
     outcome.netRadialVolumeDeltaCubicMeters = netRadialVolumeDeltaCubicMeters;
-    if (outcome.eruptedVolumeCubicMeters > 0.0) {
-        outcome.eruptedMagmaTemperatureKelvin = weightedMagmaTemperatureSum / outcome.eruptedVolumeCubicMeters;
-        outcome.remainingCoolingDurationSeconds =
-            weightedRemainingCoolingDurationSum / outcome.eruptedVolumeCubicMeters;
+    if (outcome.eruptedVolumeCubicMeters > 0.0 && timingWeightVolumeSum > 0.0) {
+        outcome.eruptedMagmaTemperatureKelvin = weightedMagmaTemperatureSum / timingWeightVolumeSum;
+        outcome.remainingCoolingDurationSeconds = weightedRemainingCoolingDurationSum / timingWeightVolumeSum;
         const double cumulativeBasalReturnFraction = std::clamp(1.0 - basalCrustRetentionFactor, 0.0, 0.49);
         populateSurfaceFluidSourceRecordFromDense(
             outcome.surfaceFluidSource, context.columnIndex, catalog, scratch.depositedMassBySpeciesKilograms,
             outcome.eruptedVolumeCubicMeters, outcome.netRadialVolumeDeltaCubicMeters, cumulativeBasalReturnFraction,
-            outcome.eruptedMagmaTemperatureKelvin, outcome.remainingCoolingDurationSeconds);
+            outcome.eruptedMagmaTemperatureKelvin, outcome.remainingCoolingDurationSeconds,
+            crustalSurface::SurfaceFluidSourceTimingMode::continuousIntervalFlux);
     }
     return outcome;
 }

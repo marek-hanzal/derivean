@@ -3,6 +3,7 @@
 #include "crustal-surface/schema/CrustalSurfaceState.hpp"
 #include "thermodynamics/schema/ComponentLaw.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <span>
@@ -109,6 +110,77 @@ void mixLayerComposition(CrustalSurfaceState& state, std::uint32_t layerIndex, s
 [[nodiscard]] double computeCellAiryElevationMeters(const CrustalSurfaceState& state,
                                                     const SpeciesPropertyLookup& lookup, std::uint32_t cellIndex,
                                                     double ambientMantleDensityKilogramsPerCubicMeter) noexcept;
+
+// Unified authoritative crustal column thickness breakdown separating basal lower crust (subject to Airy basal return)
+// from overlying upper crust, surface cap, and pending mobile surface fluid (unaffected by basal return and receiving
+// newly erupted refractory volcanics). Shared across ProjectCrustalDamageToMorphology, AdvanceBuoyantMeltColumn,
+// EvolveConvectionAndTectonics, and EvolveSurfaceFluidTransport.
+struct CrustalColumnThicknessBreakdown {
+    double lowerCrustThicknessMeters = 0.0;
+    double upperAndSurfaceThicknessMeters = 0.0;
+
+    [[nodiscard]] constexpr double totalThicknessMeters() const noexcept {
+        return lowerCrustThicknessMeters + upperAndSurfaceThicknessMeters;
+    }
+};
+
+// Computes a single cell's authoritative crustal column thickness breakdown (lowerCrust vs upperCrust + surfaceCap +
+// pendingMobileFluid).
+[[nodiscard]] CrustalColumnThicknessBreakdown computeCellCrustalColumnThicknessBreakdown(
+    const CrustalSurfaceState& state, std::uint32_t cellIndex, double pendingMobileFluidThicknessMeters = 0.0) noexcept;
+
+// Applies Airy basal crust return (strictly scaling lowerCrustLayerIndex) and cold-reference refractory volcanic
+// emplacement (strictly adding onto upper/surface crust), guaranteeing exact multi-substep vs aggregate equivalence.
+[[nodiscard]] constexpr CrustalColumnThicknessBreakdown applyVolcanicBasalReturnAndEmplacementToColumnThickness(
+    const CrustalColumnThicknessBreakdown& initialThickness, double basalReturnFraction,
+    double addedRefractoryThicknessMeters) noexcept {
+    const double retentionFactor = std::clamp(1.0 - std::clamp(basalReturnFraction, 0.0, 1.0), 0.0, 1.0);
+    return CrustalColumnThicknessBreakdown{
+        .lowerCrustThicknessMeters = std::max(initialThickness.lowerCrustThicknessMeters, 0.0) * retentionFactor,
+        .upperAndSurfaceThicknessMeters = std::max(initialThickness.upperAndSurfaceThicknessMeters, 0.0) +
+                                          std::max(addedRefractoryThicknessMeters, 0.0),
+    };
+}
+
+// Evaluates smooth thermal solidity [0, 1] of a cold crustal lid from solid lithosphere base and surface skin
+// temperatures (shared across PopulateThinShellInputs and AdvectCrustalStratigraphy).
+[[nodiscard]] constexpr double computeCrustalThermalSolidityFactor(double solidLithosphereBaseTemperatureKelvin,
+                                                                   double surfaceSkinTemperatureKelvin) noexcept {
+    return std::clamp((solidLithosphereBaseTemperatureKelvin - 250.0 - surfaceSkinTemperatureKelvin) / 400.0, 0.0, 1.0);
+}
+
+// Computes the non-thermal mechanical lithosphere thickness floor [m] (continental root shielding, cold surface chill
+// floor, and minimum thin-shell thickness) shared symmetrically across pre- and post-advection time slices.
+[[nodiscard]] constexpr double computeMechanicalLithosphereNonThermalFloorMeters(
+    double crustalThicknessMeters, double buoyantDifferentiatedThicknessMeters, double cratonicKeelFactor,
+    double crustalThermalSolidity, double localThermalKeelSurvival) noexcept {
+    constexpr double minimumThinShellThicknessMeters = 1000.0;
+    const double clampedSolidity = std::clamp(crustalThermalSolidity, 0.0, 1.0);
+    const double clampedKeelFactor = std::clamp(cratonicKeelFactor, 0.0, 1.0);
+    const double clampedSurvival = std::clamp(localThermalKeelSurvival, 0.0, 1.0);
+    const double continentalRootShieldCeilingMeters = 32000.0 + 24000.0 * clampedSurvival;
+    const double nonBuoyantCrustMeters =
+        std::max(std::max(crustalThicknessMeters, 0.0) - std::max(buoyantDifferentiatedThicknessMeters, 0.0), 4000.0);
+    const double protectedContinentalColumnMeters =
+        std::max(buoyantDifferentiatedThicknessMeters, 0.0) + clampedKeelFactor * nonBuoyantCrustMeters;
+    const double buoyantContinentalShieldThickness =
+        clampedSolidity * std::min(protectedContinentalColumnMeters, continentalRootShieldCeilingMeters);
+    const double coldSurfaceChillFloorMeters = 10000.0 * clampedSolidity;
+    return std::max({buoyantContinentalShieldThickness, coldSurfaceChillFloorMeters, minimumThinShellThicknessMeters});
+}
+
+// Symmetrically composes effective mechanical lithosphere thickness [m] from thermal boundary-layer thickness,
+// effective depleted harzburgite keel thickness, and the non-thermal floor so both thickening and thinning apply
+// identically across PopulateThinShellInputs and AdvectCrustalStratigraphy.
+[[nodiscard]] constexpr double composeEffectiveMechanicalLithosphereThicknessMeters(
+    double thermalLithosphereBaseMeters, double effectiveKeelThicknessMeters,
+    double minimumNonThermalFloorMeters) noexcept {
+    constexpr double minimumThinShellThicknessMeters = 1000.0;
+    const double thermalAndKeelMeters =
+        std::max(thermalLithosphereBaseMeters, 0.0) + 0.5 * std::max(effectiveKeelThicknessMeters, 0.0);
+    return std::max(
+        {thermalAndKeelMeters, std::max(minimumNonThermalFloorMeters, 0.0), minimumThinShellThicknessMeters});
+}
 
 // Sums the total pre-basement crustal thickness [m] across layers 1..3 (lowerCrust + upperCrust + surfaceCap).
 [[nodiscard]] double computeCellTotalCrustalThicknessMeters(const CrustalSurfaceState& state,

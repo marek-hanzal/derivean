@@ -1,7 +1,7 @@
-// Cohesive two-way 2D-to-3D crustal-surface mantle feedback kernel (~460 lines): conservatively materializes
+// Cohesive two-way 2D-to-3D crustal-surface mantle feedback kernel (~468 lines): conservatively materializes
 // 2D-formed dense metamorphic roots and subducted oceanic crust from same-family parent/basement silicate in K-1 before
-// column-batched equal-mass K-1 <-> K-2 counter-exchange, converts ridge basalt in K-1, and balances cold-slab K-2
-// cooling.
+// column-batched equal-mass K-1 <-> K-2 counter-exchange, converts ridge basalt in K-1, and applies strictly local
+// non-double-counted K-2 <-> K-1 cold-slab thermal exchange with zero non-local trench->ridge energy teleportation.
 #include "crustal-tectonics/fn/ApplyCrustalSurfaceMantleFeedback.hpp"
 
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
@@ -134,7 +134,7 @@ struct ColumnMassExchangeSummary {
     std::uint32_t columnCount, std::uint32_t radialLayerCount, std::uint32_t upperMantleLayerIndex,
     const crustalSurface::SpeciesPropertyLookup& lookup, std::uint8_t basementKey,
     std::span<const crustalSurface::ColumnRecycledCrustMass> recycledMasses, matter::DenseSpeciesTable& tableInOut,
-    world::MaterialFields& fieldsInOut) {
+    world::MaterialFields& fieldsInOut, std::span<double> columnLocalMantleCoolingJoulesOut = {}) {
     ColumnMassExchangeSummary exchangeSummary{};
     const std::size_t speciesCount = tableInOut.componentKeys.size();
     if (recycledMasses.empty() || speciesCount == 0U) {
@@ -254,6 +254,9 @@ struct ColumnMassExchangeSummary {
                 totalColumnTransferMass * (mantleSpecificEnergy - surfaceSpecificEnergy);
             fieldsInOut.internalEnergyJoules[surfaceCell] += netSurfaceEnergyDelta;
             fieldsInOut.internalEnergyJoules[mantleCell] -= netSurfaceEnergyDelta;
+            if (netSurfaceEnergyDelta > 0.0 && mantleColumnIndex < columnLocalMantleCoolingJoulesOut.size()) {
+                columnLocalMantleCoolingJoulesOut[mantleColumnIndex] += netSurfaceEnergyDelta;
+            }
         }
 
         entryIndex = groupEndIndex;
@@ -275,6 +278,7 @@ std::expected<CrustalSurfaceMantleFeedbackSummary, std::string> applyCrustalSurf
     std::span<const double> columnRidgeAccretedBasaltMassKilograms,
     std::span<const double> columnColdSlabThermalDeficitJoules,
     std::span<const crustalSurface::ColumnRecycledCrustMass> columnSubductionRecycledMasses) {
+    (void)columnHorizontalDivergencesPerSecond;
     CrustalSurfaceMantleFeedbackSummary summary{};
     if (!fields.grid || fields.radialLayerCount == 0U) {
         return summary;
@@ -293,6 +297,11 @@ std::expected<CrustalSurfaceMantleFeedbackSummary, std::string> applyCrustalSurf
         std::ranges::any_of(columnRidgeAccretedBasaltMassKilograms, [](double mass) noexcept {
             return mass > 0.0;
         });
+
+    std::vector<double> columnSubductionCounterCoolingJoules;
+    if (hasSubductionRecycled) {
+        columnSubductionCounterCoolingJoules.assign(columnCount, 0.0);
+    }
 
     if (hasRecycledRoots || hasSubductionRecycled || hasRidgeAccretion) {
         const crustalSurface::SpeciesPropertyLookup lookup = crustalSurface::buildSpeciesPropertyLookup(laws);
@@ -348,9 +357,9 @@ std::expected<CrustalSurfaceMantleFeedbackSummary, std::string> applyCrustalSurf
 
         // 2. Equal-mass counter-exchange returning ordinary subducted oceanic crust past the volcanic arc into K-2.
         if (hasSubductionRecycled) {
-            const ColumnMassExchangeSummary subductionExchange =
-                applyConservativeColumnCounterExchange(columnCount, radialLayerCount, upperMantleLayerIndex, lookup,
-                                                       basementKey, columnSubductionRecycledMasses, table, fields);
+            const ColumnMassExchangeSummary subductionExchange = applyConservativeColumnCounterExchange(
+                columnCount, radialLayerCount, upperMantleLayerIndex, lookup, basementKey,
+                columnSubductionRecycledMasses, table, fields, columnSubductionCounterCoolingJoules);
             summary.subductionRecycledMassRequestedKilograms = subductionExchange.requestedMassKilograms;
             summary.subductionRecycledMassReturnedKilograms = subductionExchange.returnedMassKilograms;
             summary.subductionRecycledMassResidualKilograms = subductionExchange.residualMassKilograms;
@@ -395,64 +404,60 @@ std::expected<CrustalSurfaceMantleFeedbackSummary, std::string> applyCrustalSurf
         }
     }
 
-    // 3. Two-way cold-slab thermal feedback into 3D upper mantle (layer K-2), balanced conservatively across
-    //    diverging surface upwelling columns so total planetary internal energy is preserved identically.
-    if (hasUpperMantleLayer && columnColdSlabThermalDeficitJoules.size() == columnCount) {
-        world::CompensatedSum totalCoolingSum{};
+    // 4. Strictly local non-double-counted cold-slab K-2 <-> K-1 thermal exchange (zero non-local trench->ridge
+    //    energy teleportation): deducts the cooling already realized locally by subduction counter-exchange in Step 2,
+    //    then exchanges only the remaining cold lithospheric-mantle thermal deficit between K-2 and K-1 within the
+    //    same column, bounded by passive overturn equilibrium u_{K-2}' >= u_{K-1}' and exact per-column energy balance.
+    if (hasUpperMantleLayer) {
+        world::CompensatedSum totalLocalCoolingSum{};
+        const bool hasSlabDeficits = columnColdSlabThermalDeficitJoules.size() == columnCount;
+        bool localThermalExchangeApplied = false;
         for (std::uint32_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
-            const double requestedCooling = columnColdSlabThermalDeficitJoules[columnIndex];
-            if (!(requestedCooling > 0.0) || !std::isfinite(requestedCooling)) {
+            const double alreadyAppliedLocalCooling =
+                columnIndex < columnSubductionCounterCoolingJoules.size()
+                    ? std::max(columnSubductionCounterCoolingJoules[columnIndex], 0.0)
+                    : 0.0;
+            if (alreadyAppliedLocalCooling > 0.0) {
+                world::accumulate(totalLocalCoolingSum, alreadyAppliedLocalCooling);
+            }
+            if (!hasSlabDeficits) {
                 continue;
             }
+            const double requestedCooling = columnColdSlabThermalDeficitJoules[columnIndex];
+            if (!(requestedCooling > alreadyAppliedLocalCooling) || !std::isfinite(requestedCooling)) {
+                continue;
+            }
+            const double remainingLocalDeficit = requestedCooling - alreadyAppliedLocalCooling;
+            const std::uint32_t surfaceCell = world::surfaceCellIndex(columnIndex, radialLayerCount);
             const std::uint32_t mantleCell =
                 world::columnCellIndex(columnIndex, upperMantleLayerIndex, radialLayerCount);
-            const double maximumCellCooling = 0.15 * std::max(fields.internalEnergyJoules[mantleCell], 0.0);
-            const double appliedCooling = std::min(requestedCooling, maximumCellCooling);
-            if (!(appliedCooling > 0.0)) {
+            const double surfaceMass = world::cellMassKilograms(fields, surfaceCell);
+            const double mantleMass = world::cellMassKilograms(fields, mantleCell);
+            const double surfaceEnergy = fields.internalEnergyJoules[surfaceCell];
+            const double mantleEnergy = fields.internalEnergyJoules[mantleCell];
+            if (!(surfaceMass > 0.0) || !(mantleMass > 0.0) || !(mantleEnergy > 0.0) || !(surfaceEnergy >= 0.0)) {
                 continue;
             }
-            fields.internalEnergyJoules[mantleCell] -= appliedCooling;
-            world::accumulate(totalCoolingSum, appliedCooling);
+            const double surfaceSpecificEnergy = surfaceEnergy / surfaceMass;
+            const double mantleSpecificEnergy = mantleEnergy / mantleMass;
+            if (!(mantleSpecificEnergy > surfaceSpecificEnergy)) {
+                continue;
+            }
+            const double equilibriumTransferCap = ((surfaceMass * mantleMass) / (surfaceMass + mantleMass)) *
+                                                  (mantleSpecificEnergy - surfaceSpecificEnergy);
+            const double maximumCellCooling = 0.15 * mantleEnergy;
+            const double appliedAdditionalCooling =
+                std::min({remainingLocalDeficit, maximumCellCooling, equilibriumTransferCap});
+            if (!(appliedAdditionalCooling > 0.0)) {
+                continue;
+            }
+            fields.internalEnergyJoules[mantleCell] -= appliedAdditionalCooling;
+            fields.internalEnergyJoules[surfaceCell] += appliedAdditionalCooling;
+            world::accumulate(totalLocalCoolingSum, appliedAdditionalCooling);
+            localThermalExchangeApplied = true;
         }
-
-        const double totalAppliedCooling = world::combined(totalCoolingSum);
-        if (totalAppliedCooling > 0.0) {
-            std::vector<double> returnWeights(columnCount, 0.0);
-            world::CompensatedSum weightSum{};
-            const bool hasDivergences = columnHorizontalDivergencesPerSecond.size() == columnCount;
-            if (hasDivergences) {
-                for (std::uint32_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
-                    const double divergence = columnHorizontalDivergencesPerSecond[columnIndex];
-                    if (divergence > 0.0) {
-                        const double area = world::radialFaceAreaSquareMeters(
-                            grid.cellSolidAnglesSteradians[columnIndex], fields.surfaceRadiusMeters[columnIndex]);
-                        const double weight = divergence * std::max(area, 0.0);
-                        returnWeights[columnIndex] = weight;
-                        world::accumulate(weightSum, weight);
-                    }
-                }
-            }
-            double totalWeight = world::combined(weightSum);
-            if (!(totalWeight > 0.0)) {
-                weightSum = {};
-                for (std::uint32_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
-                    const double area = world::radialFaceAreaSquareMeters(grid.cellSolidAnglesSteradians[columnIndex],
-                                                                          fields.surfaceRadiusMeters[columnIndex]);
-                    returnWeights[columnIndex] = std::max(area, 0.0);
-                    world::accumulate(weightSum, returnWeights[columnIndex]);
-                }
-                totalWeight = world::combined(weightSum);
-            }
-            if (totalWeight > 0.0) {
-                for (std::uint32_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
-                    if (returnWeights[columnIndex] > 0.0) {
-                        const std::uint32_t surfaceCell = world::surfaceCellIndex(columnIndex, radialLayerCount);
-                        fields.internalEnergyJoules[surfaceCell] +=
-                            totalAppliedCooling * (returnWeights[columnIndex] / totalWeight);
-                    }
-                }
-            }
-            summary.appliedColdSlabCoolingEnergyJoules = totalAppliedCooling;
+        summary.appliedColdSlabCoolingEnergyJoules = world::combined(totalLocalCoolingSum);
+        if (localThermalExchangeApplied) {
             summary.fieldsModified = true;
         }
     }

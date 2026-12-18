@@ -9,6 +9,7 @@
 #include "crustal-tectonics/fn/ApplyBuoyantMeltAscent.hpp"
 #include "crustal-tectonics/fn/ApplyCrustalDeformation.hpp"
 #include "crustal-tectonics/fn/ApplyCrustalSurfaceMantleFeedback.hpp"
+#include "crustal-tectonics/fn/BuildCrustalEdgeTransport.hpp"
 #include "crustal-tectonics/fn/ClassifyAndersonFault.hpp"
 #include "crustal-tectonics/fn/EvaluateLithosphericStress.hpp"
 #include "crustal-tectonics/fn/EvolveConvectionAndTectonics.hpp"
@@ -676,20 +677,37 @@ void checkExactIsostaticCompensationAndClampedTransition(int& failures) {
     const auto configuration = crustalTectonics::makeDefaultCrustalTectonicsConfiguration();
 
     // 1. Unconstrained airyReturnRatio == 1.0 -> bit-exact 0.0 net radial volume delta (zero v - (v/V)*V dust!),
-    // while genuine buoyant melt emergence and volatile exsolution stay strictly positive and continuous.
+    // while genuine buoyant melt emergence separates cold-reference 2D refractory rock volume from 3D hot + volatile
+    // extracted volume (F01) and preserves continuous exsolved volatile mass.
     const double radiusBefore = equalDensityFields.surfaceRadiusMeters[columnIndex];
     const auto fullCompOutcome = crustalTectonics::advanceBuoyantMeltColumn(equalDensityFields, *equalStates, laws,
                                                                             diagnostics, context, configuration);
+    const double refractoryMassFromRecord = fullCompOutcome.surfaceFluidSource.emergingFluidVolumeCubicMeters *
+                                            fullCompOutcome.surfaceFluidSource.fluidDensityKilogramsPerCubicMeter;
+    const auto* sulfurEquation = thermodynamics::findMaterialEquationOfState(laws, thermodynamics::sulfurComponent);
+    const double volatileMassFromRecord = sulfurEquation != nullptr
+                                              ? (fullCompOutcome.surfaceFluidSource.exsolvedVolatileVolumeCubicMeters *
+                                                 sulfurEquation->referenceDensityKilogramsPerCubicMeter)
+                                              : 0.0;
+    const double recordMassRelativeError =
+        std::abs((refractoryMassFromRecord + volatileMassFromRecord) - fullCompOutcome.eruptedMassKilograms) /
+        std::max(fullCompOutcome.eruptedMassKilograms, 1.0);
     requireSimulationCondition(
         failures,
         fullCompOutcome.massTransferred && fullCompOutcome.eruptedVolumeCubicMeters > 0.0 &&
             fullCompOutcome.netRadialVolumeDeltaCubicMeters == 0.0 &&
             equalDensityFields.surfaceRadiusMeters[columnIndex] == radiusBefore &&
-            fullCompOutcome.surfaceFluidSource.emergingFluidVolumeCubicMeters ==
+            fullCompOutcome.surfaceFluidSource.extractedThreeDimensionalVolumeCubicMeters ==
                 fullCompOutcome.eruptedVolumeCubicMeters &&
-            fullCompOutcome.surfaceFluidSource.exsolvedVolatileVolumeCubicMeters > 0.0,
-        "P1 #1: unconstrained full compensation yields bit-exact 0.0 radial volume delta while preserving continuous "
-        "surface fluid emergence and exsolved volatile mass");
+            fullCompOutcome.surfaceFluidSource.emergingFluidVolumeCubicMeters ==
+                fullCompOutcome.eruptedRefractoryVolumeCubicMeters &&
+            fullCompOutcome.surfaceFluidSource.emergingFluidVolumeCubicMeters > 0.0 &&
+            fullCompOutcome.surfaceFluidSource.exsolvedVolatileVolumeCubicMeters > 0.0 &&
+            fullCompOutcome.surfaceFluidSource.timingMode ==
+                crustalSurface::SurfaceFluidSourceTimingMode::continuousIntervalFlux &&
+            recordMassRelativeError < 1.0e-12,
+        "P1 #1 + F01: unconstrained full compensation yields bit-exact 0.0 radial volume delta while conserving "
+        "exact 2D refractory + volatile mass (<1e-12) separately from 3D hot extraction volume");
 
     // 2. Unconstrained airyReturnRatio < 1.0 (lighter crust above denser source) -> exact positive v * (1 - ratio).
     world::MaterialFields lighterCrustFields = baseFields;
@@ -1724,6 +1742,83 @@ void checkOrdinarySubductionChemicalReturnToUpperMantle(int& failures) {
         "into 3D K-2 (requested == returned) with < 1e-13 mass, chemical-family, energy, and radiogenic conservation");
 }
 
+void checkThreeDimensionalBinghamPoiseuilleSlotThreshold(int& failures) {
+    planetInitialization::PlanetInitializationConfiguration initializationConfiguration{};
+    initializationConfiguration.seed = 42U;
+    initializationConfiguration.subdivisionLevel = 1U;
+    initializationConfiguration.radialLayerCount = 6U;
+    initializationConfiguration.potentialTemperatureKelvin = 1600.0;
+    initializationConfiguration.mixingAmplitude = 0.0;
+    auto initialized = planetInitialization::initializePlanet(initializationConfiguration);
+    requireSimulationCondition(failures, initialized.has_value(),
+                               "CEB-24 3D Bingham slot threshold planet initializes");
+    if (!initialized) {
+        return;
+    }
+
+    const world::MaterialFields& fields = *initialized->matter->fields;
+    const auto& grid = *fields.grid;
+    const std::uint32_t columnCount = grid.totalCellCount;
+    const std::uint32_t layerCount = fields.radialLayerCount;
+    const std::vector<double> zeroEdgeVelocities(grid.edges.size(), 0.0);
+    const std::vector<double> creepingViscosities(fields.volumeCubicMeters.size(), 1.0e21);
+    crustalTectonics::LithosphericStressField stressField{};
+    stressField.columns.resize(columnCount);
+    stressField.unconstrainedViscousStressPascals.assign(columnCount, 0.0);
+    stressField.surfaceFluidMobilityFactors.assign(columnCount, 0.0);
+    constexpr double prescribedYieldStressPascals = 2.0e7;
+    for (std::uint32_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
+        stressField.columns[columnIndex].yieldStressPascals = prescribedYieldStressPascals;
+    }
+
+    const auto configuration = crustalTectonics::makeDefaultCrustalTectonicsConfiguration();
+    const auto network = crustalTectonics::buildCrustalTransportNetwork(
+        fields, initialized->material, zeroEdgeVelocities, creepingViscosities, stressField, configuration);
+    requireSimulationCondition(failures, !network.edges.empty(), "CEB-24 3D transport network builds edges");
+    if (network.edges.empty()) {
+        return;
+    }
+
+    const auto& edge = network.edges.front();
+    const auto& gridEdge = grid.edges[edge.gridEdgeIndex];
+    const std::uint32_t firstSurfaceCell = world::surfaceCellIndex(edge.firstColumn, layerCount);
+    const std::uint32_t secondSurfaceCell = world::surfaceCellIndex(edge.secondColumn, layerCount);
+    const double meanRadiusMeters =
+        0.5 * (fields.surfaceRadiusMeters[edge.firstColumn] + fields.surfaceRadiusMeters[edge.secondColumn]);
+    const double centerDistanceMeters = gridEdge.centerArcRadians * meanRadiusMeters;
+    const double meanLayerThicknessMeters =
+        0.5 * ((fields.outerRadiusMeters[firstSurfaceCell] - fields.innerRadiusMeters[firstSurfaceCell]) +
+               (fields.outerRadiusMeters[secondSurfaceCell] - fields.innerRadiusMeters[secondSurfaceCell]));
+    const double expectedSlotAspectRatio = (2.0 * centerDistanceMeters) / meanLayerThicknessMeters;
+    const double expectedYieldPressurePascals = expectedSlotAspectRatio * edge.edgeYieldStressPascals;
+    const double thresholdRelativeError = std::abs(edge.spreadingYieldPressurePascals - expectedYieldPressurePascals) /
+                                          std::max(expectedYieldPressurePascals, 1.0);
+
+    // Height step strictly ABOVE the old incomplete tau_y / (rho * g) by 1.5x, yet strictly BELOW exact Bingham
+    // Poiseuille slot yield 2 * L * tau_y / (rho * g * b): flux MUST be exact 0.0.
+    const double belowSlotYieldRadiusDifference =
+        (1.5 * edge.edgeYieldStressPascals) / std::max(edge.surfaceGravityStressFactorPascalsPerMeter, 1.0);
+    const double fluxBelowSlotYield =
+        crustalTectonics::computeNetCrustalEdgeFluxCubicMetersPerSecond(edge, belowSlotYieldRadiusDifference);
+
+    // Height step strictly ABOVE exact Bingham Poiseuille slot yield: flux MUST match mobility * excess pressure.
+    const double aboveSlotYieldRadiusDifference =
+        (1.25 * expectedYieldPressurePascals) / std::max(edge.surfaceGravityStressFactorPascalsPerMeter, 1.0);
+    const double fluxAboveSlotYield =
+        crustalTectonics::computeNetCrustalEdgeFluxCubicMetersPerSecond(edge, aboveSlotYieldRadiusDifference);
+    const double expectedAboveFlux =
+        edge.spreadingMobilityCubicMetersPerPascalSecond * (0.25 * expectedYieldPressurePascals);
+    const double aboveFluxRelativeError =
+        std::abs(fluxAboveSlotYield - expectedAboveFlux) / std::max(expectedAboveFlux, 1.0);
+
+    requireSimulationCondition(
+        failures,
+        expectedSlotAspectRatio > 2.0 && thresholdRelativeError < 1.0e-12 && fluxBelowSlotYield == 0.0 &&
+            fluxAboveSlotYield > 0.0 && aboveFluxRelativeError < 1.0e-12,
+        "CEB-24 3D BuildCrustalEdgeTransport enforces exact Bingham Poiseuille slot yield 2*L*tau_y/(rho*g*b): "
+        "exact 0.0 flow above old tau_y/(rho*g) but below slot threshold, and exact mobility*excess above");
+}
+
 } // namespace
 
 void runCrustalTectonicsPhysicsAuditCoreTests(int& failures);
@@ -1741,6 +1836,7 @@ int runCrustalTectonicsCoreTests() {
     checkConservativeSurfaceContinentalCrustSync(failures);
     checkSinkhornAreaPreservingMantleSurfaceTransfer(failures);
     checkOrdinarySubductionChemicalReturnToUpperMantle(failures);
+    checkThreeDimensionalBinghamPoiseuilleSlotThreshold(failures);
     runCrustalTectonicsPhysicsAuditCoreTests(failures);
     return failures;
 }

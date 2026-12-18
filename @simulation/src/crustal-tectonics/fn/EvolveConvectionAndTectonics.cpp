@@ -1,4 +1,4 @@
-// Cohesive coupled mantle-convection and crustal-tectonics step driver (~450 lines): solves divergence-free
+// Cohesive coupled mantle-convection and crustal-tectonics step driver (~458 lines): solves divergence-free
 // convective velocities, wires real convective heat fluxes and radiating skin temperatures into lithospheric stress,
 // projects authoritative 2D crustal column thicknesses into volcanism and primary mantle petrology, refreshes
 // post-ascent EOS states before petrology, advects mantle convection, refreshes post-advection lithospheric stress
@@ -179,17 +179,23 @@ std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
         crustalSummary = *deformed;
     }
 
+    std::vector<crustalSurface::CrustalColumnThicknessBreakdown> authoritativeColumnCrustBreakdowns;
     std::vector<double> authoritativeColumnCrustThicknessMeters;
     if (configuration.enableCrustalSurface && activePriorCrustalSurface != nullptr) {
-        authoritativeColumnCrustThicknessMeters =
-            projectAuthoritativeCrustThicknessToMantleColumns(workingFields, *activePriorCrustalSurface, workQueue);
+        authoritativeColumnCrustBreakdowns = projectAuthoritativeCrustThicknessBreakdownToMantleColumns(
+            workingFields, *activePriorCrustalSurface, workQueue);
+        authoritativeColumnCrustThicknessMeters.reserve(authoritativeColumnCrustBreakdowns.size());
+        for (const auto& breakdown : authoritativeColumnCrustBreakdowns) {
+            authoritativeColumnCrustThicknessMeters.push_back(breakdown.totalThicknessMeters());
+        }
     }
 
     BuoyantMeltAscentSummary volcanicSummary{};
     if (configuration.enableVolcanism) {
-        auto erupted = applyBuoyantMeltAscent(workingFields, initialStates, laws, upperMantleRadialVelocities,
-                                              stressField, durationSeconds, configuration, cancellation,
-                                              &workingMorphology, workQueue, authoritativeColumnCrustThicknessMeters);
+        auto erupted =
+            applyBuoyantMeltAscent(workingFields, initialStates, laws, upperMantleRadialVelocities, stressField,
+                                   durationSeconds, configuration, cancellation, &workingMorphology, workQueue,
+                                   authoritativeColumnCrustThicknessMeters, authoritativeColumnCrustBreakdowns);
         if (!erupted) {
             return std::unexpected(std::move(erupted.error()));
         }
@@ -210,10 +216,10 @@ std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
             petrologicStates = postAscentStatesStorage;
         }
         std::vector<double> postVolcanismColumnCrustThicknessMeters = authoritativeColumnCrustThicknessMeters;
-        if (!postVolcanismColumnCrustThicknessMeters.empty() && !volcanicSummary.surfaceFluidSources.empty()) {
+        if (!authoritativeColumnCrustBreakdowns.empty() && !volcanicSummary.surfaceFluidSources.empty()) {
             for (const auto& sourceRecord : volcanicSummary.surfaceFluidSources) {
                 const std::uint32_t columnIndex = sourceRecord.mantleColumnIndex;
-                if (columnIndex >= columnCount || columnIndex >= postVolcanismColumnCrustThicknessMeters.size()) {
+                if (columnIndex >= columnCount || columnIndex >= authoritativeColumnCrustBreakdowns.size()) {
                     continue;
                 }
                 const double columnSurfaceArea = world::radialFaceAreaSquareMeters(
@@ -221,11 +227,13 @@ std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
                 if (!(columnSurfaceArea > 0.0)) {
                     continue;
                 }
-                const double basalRetention = std::clamp(1.0 - sourceRecord.basalReturnFraction, 0.0, 1.0);
                 const double addedLavaThicknessMeters =
                     std::max(sourceRecord.emergingFluidVolumeCubicMeters, 0.0) / columnSurfaceArea;
                 postVolcanismColumnCrustThicknessMeters[columnIndex] =
-                    postVolcanismColumnCrustThicknessMeters[columnIndex] * basalRetention + addedLavaThicknessMeters;
+                    crustalSurface::applyVolcanicBasalReturnAndEmplacementToColumnThickness(
+                        authoritativeColumnCrustBreakdowns[columnIndex], sourceRecord.basalReturnFraction,
+                        addedLavaThicknessMeters)
+                        .totalThicknessMeters();
             }
         }
         const bool enableSurfaceShellIntracrustalAnatexis = !configuration.enableCrustalSurface;

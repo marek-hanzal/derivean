@@ -20,6 +20,9 @@ double resolveSurfaceFluidSpreadDurationSeconds(const SurfaceFluidSourceRecord& 
     if (record.remainingCoolingDurationSeconds.has_value()) {
         return std::max(*record.remainingCoolingDurationSeconds, 0.0);
     }
+    if (record.timingMode == SurfaceFluidSourceTimingMode::continuousIntervalFlux) {
+        return 0.5 * std::max(stepDurationSeconds, 0.0);
+    }
     return std::max(stepDurationSeconds, 0.0);
 }
 

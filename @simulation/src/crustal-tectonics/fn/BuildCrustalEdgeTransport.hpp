@@ -22,6 +22,9 @@ struct CrustalTransportEdge {
     double inverseEdgeDrivingStressPerPascal = 0.0;
     double surfaceGravityStressFactorPascalsPerMeter = 0.0;
     double edgeYieldStressPascals = 0.0;
+    // Exact Bingham Poiseuille slot yield pressure difference (2 * L / b) * tau_y [Pa] so wall shear stress
+    // tau_w = (b / 2) * |dp/dx| reaches tau_y at |Delta h|_y = 2 * L * tau_y / (rho * g * b) (Derksen 2013 App. A.1).
+    double spreadingYieldPressurePascals = 0.0;
     double spreadingMobilityCubicMetersPerPascalSecond = 0.0;
 };
 
@@ -60,7 +63,9 @@ struct CrustalTransportNetwork {
                                                                           double radiusDifferenceMeters) noexcept {
     const double basalFlux = computeBasalCrustalEdgeFluxCubicMetersPerSecond(edge, radiusDifferenceMeters);
     const double topographicStress = edge.surfaceGravityStressFactorPascalsPerMeter * std::abs(radiusDifferenceMeters);
-    const double excessTopographicStress = std::max(0.0, topographicStress - edge.edgeYieldStressPascals);
+    const double spreadingYieldPressure =
+        edge.spreadingYieldPressurePascals > 0.0 ? edge.spreadingYieldPressurePascals : edge.edgeYieldStressPascals;
+    const double excessTopographicStress = std::max(0.0, topographicStress - spreadingYieldPressure);
     double spreadingFlux = 0.0;
     if (excessTopographicStress > 0.0 && edge.spreadingMobilityCubicMetersPerPascalSecond > 0.0) {
         const double directionSign = radiusDifferenceMeters >= 0.0 ? 1.0 : -1.0;

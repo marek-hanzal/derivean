@@ -1,4 +1,4 @@
-// Cohesive mantle-to-surface thin-shell coupling kernel (~570 lines): barycentrically interpolates L_mantle fields,
+// Cohesive mantle-to-surface thin-shell coupling kernel (~626 lines): barycentrically interpolates L_mantle fields,
 // evaluates same-depth conductive+convective temperature at keel reference depth, applies strictly local conserved
 // depleted harzburgite cratonic keel rigidity and Jordan (1978) / Pollack (1986) / Schutt & Lesher (2006) / Pearson
 // et al. (2021) isopycnic chemical buoyancy, couples advected 2D oceanic thermal boundary-layer lithosphere thickness
@@ -428,7 +428,7 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
                     ? std::max(static_cast<double>(workingState.surfaceSkinTemperatureKelvin[cellIndex]), 100.0)
                     : skinTemperature;
             const double crustalThermalSolidity =
-                std::clamp((solidLithosphereBaseTemperature - 250.0 - authoritativeSkinTemperature) / 400.0, 0.0, 1.0);
+                computeCrustalThermalSolidityFactor(solidLithosphereBaseTemperature, authoritativeSkinTemperature);
             const double crustalLidThicknessFactor = std::clamp((crustalThickness - 6000.0) / 14000.0, 0.0, 1.0);
             const double clampedFluidMobility =
                 rawFluidMobility * (1.0 - crustalThermalSolidity * crustalLidThicknessFactor);
@@ -498,17 +498,14 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
                           minimumThinShellThicknessMeters});
             // Cold solid buoyant continental crust carries a conductive continental root up to ~56 km over cool
             // mantle (Jordan 1978; Chapman 1986; Rudnick & Gao 2003), thinning smoothly down to ~32 km where local
-            // keel-depth heating approaches the liquidus.
-            const double continentalRootShieldCeilingMeters = 32000.0 + 24000.0 * localThermalKeelSurvival;
-            const double protectedContinentalColumnMeters =
-                buoyantDifferentiatedThickness +
-                cratonicKeelFactor * std::max(crustalThickness - buoyantDifferentiatedThickness, 4000.0);
-            const double buoyantContinentalShieldThickness =
-                crustalThermalSolidity * std::min(protectedContinentalColumnMeters, continentalRootShieldCeilingMeters);
-            const double coldSurfaceChillFloorMeters = 10000.0 * crustalThermalSolidity;
-            thermalLithosphereThicknessesOut[cellIndex] = std::max(
-                {effectiveMechanicalLithosphereBaseMeters + 0.5 * effectiveKeelThicknessMeters,
-                 buoyantContinentalShieldThickness, coldSurfaceChillFloorMeters, minimumThinShellThicknessMeters});
+            // keel-depth heating approaches the liquidus; composed via the shared symmetric helper also used after
+            // stratigraphic advection in AdvectCrustalStratigraphy.
+            const double mechanicalNonThermalFloorMeters = computeMechanicalLithosphereNonThermalFloorMeters(
+                crustalThickness, buoyantDifferentiatedThickness, cratonicKeelFactor, crustalThermalSolidity,
+                localThermalKeelSurvival);
+            thermalLithosphereThicknessesOut[cellIndex] = composeEffectiveMechanicalLithosphereThicknessMeters(
+                effectiveMechanicalLithosphereBaseMeters, effectiveKeelThicknessMeters,
+                mechanicalNonThermalFloorMeters);
             if (hasSubductedSlabPullState) {
                 thinShellInputsOut.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter[cellIndex] = std::max(
                     static_cast<double>(workingState.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter[cellIndex]),

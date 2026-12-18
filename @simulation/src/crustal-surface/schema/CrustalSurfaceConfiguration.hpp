@@ -43,12 +43,16 @@ struct CrustalSurfaceConfiguration {
     double damageHealingActivationEnergyJoulesPerMole = 1.8e5;
     double damageZenerPinningStrength = 0.90;
 
+    // Depth-integrated thermal lithospheric ridge-push potential coupling (Turcotte & Schubert 2014 Eq. 6.382; physical
+    // default 1.0, explicitly decoupled from trench slab pull).
+    double ridgePushCouplingFactor = 1.0;
     // Slab-pull / lithospheric negative-buoyancy transmission efficiency to the surface plate (Forsyth & Uyeda 1975;
-    // Conrad & Lithgow-Bertelloni 2002: 70-85% of plate driving torque on mature subducting plates).
+    // Conrad & Lithgow-Bertelloni 2002: 70-85% of plate driving torque on mature subducting plates; strictly governs
+    // trench slab pull without scaling ridge push).
     double slabPullCouplingFactor = 0.85;
 
     // Picard visco-plastic nonlinear iteration and inexact multigrid PCG tolerances (Eisenstat & Walker 1996).
-    std::uint32_t maximumPicardIterations = 10U;
+    std::uint32_t maximumPicardIterations = 16U;
     double picardRelativeVelocityTolerance = 2.0e-2;
     std::uint32_t maximumLinearSolverIterations = 32U;
     double linearSolverRelativeTolerance = 1.0e-3;

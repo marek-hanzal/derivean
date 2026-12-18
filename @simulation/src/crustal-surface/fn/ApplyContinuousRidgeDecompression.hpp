@@ -20,8 +20,10 @@ struct RidgeDecompressionSubstepSummary {
     double accretedMassKilograms = 0.0;
 };
 
-// Advances the advected 2D oceanic thermal boundary-layer thickness via the exact closed-form semigroup solution of
-// Parsons & Sclater (1977) / Stein & Stein (1992) plate cooling d(H^2)/dt = 4 * kappa * (1 - (H / H_eq)^2).
+// Advances the advected 2D oceanic thermal boundary-layer thickness via DeRivean's closed-form semigroup relaxation
+// ODE d(H^2)/dt = lambda_eff(s) * (H_eq_eff(s)^2 - H^2), matching Parsons & Sclater (1977) / Stein & Stein (1992)
+// asymptotic plate cooling for solid lids (solidCoherence >= 0.65) and C1-smoothly blending into magma-ocean remelt
+// across solidCoherence in [0.35, 0.65] via a cubic Hermite ramp.
 void advanceOceanicThermalLithosphereCooling(std::uint32_t cellCount, std::span<const double> fluidMobilityFactors,
                                              double durationSeconds, std::vector<float>& thermalThicknessMetersInOut,
                                              core::WorkQueue* workQueue = nullptr);
