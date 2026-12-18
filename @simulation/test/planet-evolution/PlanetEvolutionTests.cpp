@@ -1,4 +1,5 @@
 #include "SimulationTestSupport.hpp"
+#include "history/service/CausalHistoryLedger.hpp"
 #include "planet-evolution/fn/AdvancePlanet.hpp"
 #include "planet-evolution/fn/InitializePlanetSurface.hpp"
 #include "planet-evolution/fn/VerifyPlanetStep.hpp"
@@ -98,9 +99,15 @@ int runPlanetEvolutionTests() {
     step->secondHalfThermalLedger.balanceResidualJoules = -injectedJoules;
     requireSimulationCondition(failures, !planetEvolution::verifyPlanetStep(fields, *step),
                                "Opposite thermal errors reject the full interval");
+    history::CausalHistoryLedger ledger;
+    inputs.historyLedger = &ledger;
+    requireSimulationCondition(failures, !planetEvolution::advancePlanet(fields, states, interval, inputs),
+                               "Direct step cannot publish events outside a history candidate");
+    ledger.beginCandidate();
     cancellation.request_stop();
     requireSimulationCondition(failures, !planetEvolution::advancePlanet(fields, states, interval, inputs),
                                "Cancelled direct step returns no candidate");
+    ledger.rollbackCandidate();
     return failures;
 }
 

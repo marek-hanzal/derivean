@@ -3,6 +3,7 @@
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
 #include "crustal-surface/fn/EvolveCrustalSurface.hpp"
 #include "crustal-tectonics/fn/EvolveConvectionAndTectonics.hpp"
+#include "history/service/CausalHistoryLedger.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-evolution/fn/VerifyPlanetStep.hpp"
@@ -44,6 +45,9 @@ std::expected<PlanetStepResult, std::string> advancePlanet(const world::Material
     }
     if (!planetInitialization::isValidPhysicsStageValue(static_cast<std::uint8_t>(inputs.physicsStage))) {
         return std::unexpected("Invalid planet physics stage");
+    }
+    if (inputs.historyLedger && !inputs.historyLedger->hasActiveCandidate()) {
+        return std::unexpected("Planet step requires an open history candidate");
     }
     const auto& cancellation = inputs.cancellation;
     if (cancellation.stop_requested()) {

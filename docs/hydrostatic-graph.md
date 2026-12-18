@@ -6,7 +6,7 @@ Use [`initializePlanet`](../@engine/src/hydrostatic/fn/InitializePlanet.hpp) in 
 
 A default-constructed `Store` returns an empty handle. It has no clock, layout or material fields. An explicit new initialization may also replace a retained sample. The old sample supplies only its identity for concurrency checks and its revision for the next S01 number. Its matter, time and continuation never enter the calculation.
 
-[`beginInitialization`](../@engine/src/calculation-execution/fn/InitializeSample.hpp) obtains the exact Deep Time boundary at step 0 from the [time owner](intervals.md). A count of zero fails before acquiring a lease. An ordinary `beginSample` still requires a real base and a valid advancing transition. Initialization uses one dimensionless root for feedback, without a physical interval. It permits no subdivisions. Both entry points use the same [executor, lease and publication protocol](architecture.md#cpu-sample-execution).
+The former `beginInitialization` function obtained the exact Deep Time boundary at step 0 from the [time owner](intervals.md). A count of zero fails before acquiring a lease. An ordinary `beginSample` still requires a real base and a valid advancing transition. Initialization uses one dimensionless root for feedback, without a physical interval. It permits no subdivisions. Both entry points use the same [executor, lease and publication protocol](architecture.md#cpu-sample-execution).
 
 ## Iteration and validation
 
