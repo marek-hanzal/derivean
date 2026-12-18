@@ -3,6 +3,7 @@
 // post-arrival burial & unclamped degradation optical-depth cohort queries (K1), and baked relief sampling.
 #pragma once
 
+#include "crustal-impacts/constant/ImpactScalingConstants.hpp"
 #include "crustal-impacts/schema/ImpactCraterCatalog.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
@@ -175,10 +176,11 @@ inline void evaluateCellImpactHistoryTrackAtArrival(const CellImpactHistoryTrack
         const double initialBurial = static_cast<double>(track.knots[0U].cumulativeBurialDepthMeters);
         const double initialOpticalDepth = static_cast<double>(track.knots[0U].cumulativeDegradationOpticalDepth);
         if (arrivalFluence < static_cast<double>(track.knots[0U].fluencePerSquareKilometer)) {
-            postArrivalBurialMetersOut = finalBurial;
+            postArrivalBurialMetersOut = std::min(finalBurial, maximumCumulativeBurialDepthMeters);
             postArrivalOpticalDepthOut = finalOpticalDepth;
         } else {
-            postArrivalBurialMetersOut = std::max(0.0, finalBurial - initialBurial);
+            postArrivalBurialMetersOut =
+                std::min(std::max(0.0, finalBurial - initialBurial), maximumCumulativeBurialDepthMeters);
             postArrivalOpticalDepthOut = std::max(0.0, finalOpticalDepth - initialOpticalDepth);
         }
         return;
@@ -217,7 +219,8 @@ inline void evaluateCellImpactHistoryTrackAtArrival(const CellImpactHistoryTrack
     const double opticalAtArrival = static_cast<double>(leftKnot.cumulativeDegradationOpticalDepth) +
                                     fraction * (static_cast<double>(rightKnot.cumulativeDegradationOpticalDepth) -
                                                 static_cast<double>(leftKnot.cumulativeDegradationOpticalDepth));
-    postArrivalBurialMetersOut = std::max(0.0, finalBurial - burialAtArrival);
+    postArrivalBurialMetersOut =
+        std::min(std::max(0.0, finalBurial - burialAtArrival), maximumCumulativeBurialDepthMeters);
     postArrivalOpticalDepthOut = std::max(0.0, finalOpticalDepth - opticalAtArrival);
 }
 
@@ -248,13 +251,13 @@ inline void evaluateCellImpactHistoryTrackAtArrival(const CellImpactHistoryTrack
                                     ? static_cast<double>(catalog.cellImpactBurialFluenceFloor[cellIndex])
                                     : 0.0;
     if (arrivalFluence <= floorFluence) {
-        return burialDepthMeters;
+        return std::min(burialDepthMeters, maximumCumulativeBurialDepthMeters);
     }
     if (arrivalFluence >= ceilingFluence || !(ceilingFluence > floorFluence)) {
         return 0.0;
     }
     const double fraction = (ceilingFluence - arrivalFluence) / (ceilingFluence - floorFluence);
-    return burialDepthMeters * std::clamp(fraction, 0.0, 1.0);
+    return std::min(burialDepthMeters * std::clamp(fraction, 0.0, 1.0), maximumCumulativeBurialDepthMeters);
 }
 
 // Cohort post-arrival degradation fraction D(F_arrival) = 1 - exp(-Lambda_post(F_arrival)) in [0, 1]: newly arriving

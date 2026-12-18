@@ -2007,8 +2007,8 @@ void checkBolideMassAndEnergyIngressToMaterialFields(int& failures) {
 
     const time::PhysicalInterval hadeanInterval{
         .beginSeconds = time::ExactSeconds{0},
-        .durationSeconds =
-            time::ExactSeconds{2'000'000LL * static_cast<std::int64_t>(chronology::secondsPerJulianYear)},
+        .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(2'000'000) *
+                                              static_cast<std::int64_t>(chronology::secondsPerJulianYear)},
     };
     auto stageSixConfiguration = crustalTectonics::makeDefaultCrustalTectonicsConfiguration();
     stageSixConfiguration.physicsStage = planetInitialization::PhysicsStage::FullImpacts;
@@ -2100,8 +2100,8 @@ void checkPhysicsStageZeroThroughSixIsolation(int& failures) {
 
     const time::PhysicalInterval interval{
         .beginSeconds = time::ExactSeconds{0},
-        .durationSeconds =
-            time::ExactSeconds{5'000'000LL * static_cast<std::int64_t>(chronology::secondsPerJulianYear)},
+        .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(5'000'000) *
+                                              static_cast<std::int64_t>(chronology::secondsPerJulianYear)},
     };
     const auto maximumMantleSpeed = [](const crustalTectonics::TectonicSurfaceState& surfaceState) {
         double maximumSpeed = 0.0;
@@ -2330,6 +2330,59 @@ void checkThickLithosphereLidSuppressesPrimaryDecompressionMelt(int& failures) {
         "thick plates (75 km oceanic < 50% of 5 km rift; 150 km craton == 0) even when crust is 5 km thin");
 }
 
+void checkEffectiveSurfacePhysicsStageSymmetry(int& failures) {
+    using planetInitialization::PhysicsStage;
+
+    planetInitialization::PlanetInitializationConfiguration initializationConfiguration{};
+    initializationConfiguration.seed = 42U;
+    initializationConfiguration.subdivisionLevel = 2U;
+    initializationConfiguration.radialLayerCount = 8U;
+    initializationConfiguration.potentialTemperatureKelvin = 2250.0;
+    initializationConfiguration.mixingAmplitude = 0.05;
+    auto initialized = planetInitialization::initializePlanet(initializationConfiguration);
+    requireSimulationCondition(failures, initialized.has_value(), "F1 symmetry fixture initializes");
+    if (!initialized) {
+        return;
+    }
+    const auto laws = thermodynamics::defaultComponentLaws();
+    const time::PhysicalInterval stepInterval{
+        .beginSeconds = time::ExactSeconds{0},
+        .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(2'000'000) *
+                                              static_cast<std::int64_t>(chronology::secondsPerJulianYear)},
+    };
+    auto seedConfiguration = crustalTectonics::makeDefaultCrustalTectonicsConfiguration();
+    seedConfiguration.physicsStage = PhysicsStage::FullImpacts;
+    seedConfiguration.crustalSurfaceConfiguration.physicsStage = PhysicsStage::FullImpacts;
+    auto seededStep = crustalTectonics::evolveConvectionAndTectonics(
+        *initialized->matter->fields, initialized->material, stepInterval, laws, seedConfiguration);
+    requireSimulationCondition(failures, seededStep.has_value(), "F1 seed 6/6 step succeeds");
+    if (!seededStep) {
+        return;
+    }
+
+    auto outerFourInnerSix = seedConfiguration;
+    outerFourInnerSix.physicsStage = PhysicsStage::ThinShellPlates;
+    outerFourInnerSix.crustalSurfaceConfiguration.physicsStage = PhysicsStage::FullImpacts;
+
+    auto outerSixInnerFour = seedConfiguration;
+    outerSixInnerFour.physicsStage = PhysicsStage::FullImpacts;
+    outerSixInnerFour.crustalSurfaceConfiguration.physicsStage = PhysicsStage::ThinShellPlates;
+
+    auto resultFourSix = crustalTectonics::evolveConvectionAndTectonics(
+        seededStep->fields, seededStep->states, stepInterval, laws, outerFourInnerSix, {}, nullptr,
+        &seededStep->morphologyMemory, &seededStep->crustalSurface);
+    auto resultSixFour = crustalTectonics::evolveConvectionAndTectonics(
+        seededStep->fields, seededStep->states, stepInterval, laws, outerSixInnerFour, {}, nullptr,
+        &seededStep->morphologyMemory, &seededStep->crustalSurface);
+    requireSimulationCondition(
+        failures,
+        resultFourSix.has_value() && resultSixFour.has_value() &&
+            resultFourSix->fields.components == resultSixFour->fields.components &&
+            resultFourSix->crustalSurface == resultSixFour->crustalSurface,
+        "F1: Equivalent surface PhysicsStage settings (4/6 vs 6/4) produce bitwise-identical K-1 composition and "
+        "crustal surface state");
+}
+
 } // namespace
 
 void runCrustalTectonicsPhysicsAuditCoreTests(int& failures);
@@ -2352,6 +2405,7 @@ int runCrustalTectonicsCoreTests() {
     checkBolideMassAndEnergyIngressToMaterialFields(failures);
     checkPhysicsStageZeroThroughSixIsolation(failures);
     checkThickLithosphereLidSuppressesPrimaryDecompressionMelt(failures);
+    checkEffectiveSurfacePhysicsStageSymmetry(failures);
     runCrustalTectonicsPhysicsAuditCoreTests(failures);
     return failures;
 }

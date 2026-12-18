@@ -85,7 +85,6 @@ std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
     const bool stageCrustalDeformation = configuration.enableCrustalDeformation &&
                                          !configuration.enableCrustalSurface &&
                                          planetInitialization::isThinShellPlatesEnabled(effectiveStage);
-    const bool stageSubductionAndContinents = planetInitialization::isSubductionAndContinentsEnabled(effectiveStage);
     const bool stageTidalPotential = configuration.enableTidalPotential && stageThermalActive;
 
     mantleConvection::MantleConvectionLedger convectionLedger{};
@@ -408,7 +407,8 @@ std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
         }
         mantleFeedbackSummary = *mantleFeedback;
         bool continentalSynchronized = false;
-        if (stageSubductionAndContinents && effectiveSurfaceConfiguration.enableSubductionAndContinents) {
+        if (planetInitialization::isSubductionAndContinentsEnabled(effectiveSurfaceConfiguration.physicsStage) &&
+            effectiveSurfaceConfiguration.enableSubductionAndContinents) {
             auto synchronized =
                 synchronizeSurfaceShellContinentalCrust(workingFields, laws, crustalSurfaceResult.state, workQueue);
             if (!synchronized) {

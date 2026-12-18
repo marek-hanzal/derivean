@@ -561,6 +561,116 @@ inline void checkCoreFourImpactScalingCohortsAndContinuity(int& failures) {
             "K2: Solidus (1320 K), mobility (0.50), Melosh/O'Neill diameter (380 km), and penetration (1.0) "
             "transitions are C^1 smooth, Byerlee yield stress limits outer shock damage, with zero radial wedges");
     }
+
+    // 4. K1: Post-20 km monotonic burial counter preserves exact post-arrival burial for younger crater cohorts and
+    // zero-fluence burial pulses while clamping only the per-crater difference B_now - B(F_arrival) at 20 km.
+    {
+        const double oneMegayearSeconds = 1.0e6 * chronology::secondsPerJulianYear;
+        const std::vector<float> zeroFloatField(cellCount, 0.0F);
+        const std::vector<double> zeroDoubleField(cellCount, 0.0);
+        const std::vector<float> coldSkin(cellCount, 300.0F);
+        const std::vector<double> solidusField(cellCount, 1370.0);
+        const std::vector<double> liquidusField(cellCount, 1650.0);
+        const std::vector<double> gravityField(cellCount, 9.81);
+        const std::vector<double> densityField(cellCount, 2950.0);
+        const std::vector<double> thickLithosphere(cellCount, 40'000.0);
+        const auto makeStepInputs = [&](const std::vector<float>& skinField, const std::vector<float>& depositField,
+                                        bool enableFlux, double durationSeconds) {
+            return CrustalImpactEvolutionInputs{
+                .planetRadiusMeters = planetRadiusMeters,
+                .stepDurationSeconds = durationSeconds,
+                .escapeVelocityMetersPerSecond = 11'186.0,
+                .bolideSpeciesCatalog = bolideSpeciesCatalog,
+                .surfaceSkinTemperatureKelvin = skinField,
+                .structuralCrustSolidusTemperatureKelvin = solidusField,
+                .structuralCrustLiquidusTemperatureKelvin = liquidusField,
+                .surfaceGravityMetersPerSecondSquared = gravityField,
+                .targetRockDensityKilogramsPerCubicMeter = densityField,
+                .lithosphereThicknessMeters = thickLithosphere,
+                .surfaceFluidMobilityFactors = zeroDoubleField,
+                .plateVelocityEastMetersPerSecond = zeroFloatField,
+                .plateVelocityNorthMetersPerSecond = zeroFloatField,
+                .strainRateInvariantPerSecond = zeroFloatField,
+                .plasticDamage = zeroFloatField,
+                .stepDepositedSurfaceFluidThicknessMeters = depositField,
+                .enableBackgroundBolideFlux = enableFlux,
+            };
+        };
+
+        bool allAncientBurialsPreserved = true;
+        for (const double ancientBurialMeters : {19'950.0, 20'000.0, 21'000.0}) {
+            ImpactCraterCatalog catalog{};
+            catalog.bombardmentSeed = 42ULL;
+            catalog.elapsedBombardmentSeconds = 5.0e8 * chronology::secondsPerJulianYear;
+            const std::vector<float> ancientDeposit(cellCount, static_cast<float>(ancientBurialMeters));
+            const std::vector<float> freshDeposit(cellCount, 100.0F);
+
+            static_cast<void>(evolveCrustalImpacts(
+                surfaceGrid, makeStepInputs(coldSkin, ancientDeposit, true, oneMegayearSeconds), catalog));
+            const double fluenceAfterAncient = static_cast<double>(catalog.cellImpactFluencePerSquareKilometer[0U]);
+
+            static_cast<void>(evolveCrustalImpacts(
+                surfaceGrid, makeStepInputs(coldSkin, zeroFloatField, true, oneMegayearSeconds), catalog));
+            const double fluenceAfterCohort = static_cast<double>(catalog.cellImpactFluencePerSquareKilometer[0U]);
+
+            static_cast<void>(evolveCrustalImpacts(
+                surfaceGrid, makeStepInputs(coldSkin, freshDeposit, false, oneMegayearSeconds), catalog));
+
+            const double youngArrivalFluence = 0.5 * (fluenceAfterAncient + fluenceAfterCohort);
+            const double readYoungBurial = evaluateBurialFillForArrivalFluence(catalog, 0U, youngArrivalFluence);
+            const double readAncientBurial = evaluateBurialFillForArrivalFluence(catalog, 0U, 0.0);
+            allAncientBurialsPreserved &=
+                (std::abs(readYoungBurial - 100.0) < 0.05) &&
+                (std::abs(readAncientBurial -
+                          std::min(ancientBurialMeters + 100.0, maximumCumulativeBurialDepthMeters)) < 0.5);
+        }
+
+        // Two separated zero-fluence burial pulses accumulate without clipping older-cohort burial before 20 km.
+        ImpactCraterCatalog pulseCatalog{};
+        pulseCatalog.bombardmentSeed = 42ULL;
+        pulseCatalog.elapsedBombardmentSeconds = 5.0e8 * chronology::secondsPerJulianYear;
+        static_cast<void>(evolveCrustalImpacts(
+            surfaceGrid, makeStepInputs(coldSkin, zeroFloatField, true, oneMegayearSeconds), pulseCatalog));
+        const double cohortFluence = 0.5 * static_cast<double>(pulseCatalog.cellImpactFluencePerSquareKilometer[0U]);
+        const std::vector<float> pulseDeposit(cellCount, 120.0F);
+        static_cast<void>(evolveCrustalImpacts(
+            surfaceGrid, makeStepInputs(coldSkin, pulseDeposit, false, oneMegayearSeconds), pulseCatalog));
+        static_cast<void>(evolveCrustalImpacts(
+            surfaceGrid, makeStepInputs(coldSkin, pulseDeposit, false, oneMegayearSeconds), pulseCatalog));
+        const double doublePulseBurial = evaluateBurialFillForArrivalFluence(pulseCatalog, 0U, cohortFluence);
+        requireSimulationCondition(
+            failures, allAncientBurialsPreserved && std::abs(doublePulseBurial - 240.0) < 0.05,
+            "K1: Unclamped monotonic burial counter preserves exact +100 m post-arrival burial past 19.95/20/21 km "
+            "ancient cover and accumulates separated zero-fluence pulses");
+
+        // 5. K2 (solidus continuity): Thermal viscous crater relaxation has zero jump across T_solidus = 1370 K and
+        // matches 2 x 0.5 Myr step splitting.
+        const auto runThermalRelaxation = [&](double skinKelvin, int substeps) {
+            ImpactCraterCatalog catalog{};
+            catalog.bombardmentSeed = 42ULL;
+            catalog.elapsedBombardmentSeconds = 5.0e8 * chronology::secondsPerJulianYear;
+            catalog.cellBakedImpactReliefMeters.assign(cellCount, 100.0F);
+            const std::vector<float> skinField(cellCount, static_cast<float>(skinKelvin));
+            const double substepDuration = oneMegayearSeconds / static_cast<double>(substeps);
+            for (int step = 0; step < substeps; ++step) {
+                static_cast<void>(evolveCrustalImpacts(
+                    surfaceGrid, makeStepInputs(skinField, zeroFloatField, false, substepDuration), catalog));
+            }
+            return static_cast<double>(catalog.cellBakedImpactReliefMeters[0U]);
+        };
+
+        const double reliefAtSolidus = runThermalRelaxation(1370.0, 1);
+        const double reliefJustAboveSolidus = runThermalRelaxation(1370.001, 1);
+        const double reliefSplitTwoSubsteps = runThermalRelaxation(1370.0, 2);
+        const double reliefColdRock = runThermalRelaxation(300.0, 1);
+        requireSimulationCondition(
+            failures,
+            std::abs(reliefJustAboveSolidus - reliefAtSolidus) < 1.0e-2 &&
+                std::abs(reliefSplitTwoSubsteps - reliefAtSolidus) < 1.0e-3 &&
+                std::abs(reliefColdRock - 100.0) < 1.0e-4,
+            "K2: Thermal viscous crater relaxation is continuous across T_solidus = 1370 K (zero cliff), "
+            "invariant under 1 vs 2 step splitting, and preserves cold 300 K relief");
+    }
 }
 
 } // namespace derivean::simulation::test

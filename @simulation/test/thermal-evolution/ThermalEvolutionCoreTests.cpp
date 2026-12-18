@@ -488,7 +488,8 @@ void checkDataDrivenCustomMaterialAndRejections(int& failures) {
     configuration.enableSolarInsolation = false;
     auto customResult =
         evolveThermalState(customWorld.fields, customWorld.states,
-                           {time::ExactSeconds{0}, time::ExactSeconds{1'000'000'000LL}}, customLaws, configuration);
+                           {time::ExactSeconds{0}, time::ExactSeconds{static_cast<std::int64_t>(1'000'000'000)}},
+                           customLaws, configuration);
     requireSimulationCondition(failures, customResult.has_value(),
                                "100% data-driven custom material keys (91, 92) evolve cleanly");
     if (customResult) {

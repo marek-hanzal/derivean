@@ -13,6 +13,7 @@
 #include "crustal-impacts/fn/MaterialCoordinateMapping.hpp"
 #include "crustal-impacts/fn/UpdateSurvivingMacroCraters.hpp"
 #include "history/service/CausalHistoryLedger.hpp"
+#include "rheology/constant/RheologyConstants.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -270,8 +271,10 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
                 cellIndex < inputs.stepDepositedSurfaceFluidThicknessMeters.size()
                     ? std::max(static_cast<double>(inputs.stepDepositedSurfaceFluidThicknessMeters[cellIndex]), 0.0)
                     : 0.0;
-            const double updatedBurial =
-                std::min(priorBurial + depositedFluidMeters, maximumCumulativeBurialDepthMeters);
+            // Store the unclamped monotonic cumulative burial depth in cell history tracks so craters formed AFTER
+            // > 20 km of ancient volcanic plains still measure post-arrival lava burial accurately; the per-crater
+            // maximumCumulativeBurialDepthMeters cap is applied strictly on the difference B_now - B(F_arrival).
+            const double updatedBurial = priorBurial + depositedFluidMeters;
             if (depositedFluidMeters > 0.0) {
                 const double priorFloor = static_cast<double>(catalogInOut.cellImpactBurialFluenceFloor[cellIndex]);
                 const double priorCeiling = static_cast<double>(catalogInOut.cellImpactBurialFluenceCeiling[cellIndex]);
@@ -304,7 +307,10 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
                     ? -std::log(resurfacingSurvivalFraction)
                     : 0.0;
             double thermalViscousOpticalDepthIncrement = 0.0;
-            if (solidCrustCompetenceFactor < 1.0) {
+            {
+                // Continuous Arrhenius + Costa et al. (2009) viscous crater relaxation across T_solidus (zero cliff
+                // when solidCrustCompetenceFactor crosses 1.0): cold rock naturally evaluates to eta ~ 1e30 Pa*s
+                // (dt / tau ~ 1e-9), while warm/hot rock relaxes smoothly on physical Stokes timescales.
                 const double rockDensity =
                     cellIndex < inputs.targetRockDensityKilogramsPerCubicMeter.size()
                         ? std::max(inputs.targetRockDensityKilogramsPerCubicMeter[cellIndex], 500.0)
@@ -317,9 +323,12 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
                 const double relaxationTimescaleSeconds =
                     (4.0 * std::numbers::pi * effectiveViscosityPascalSeconds) /
                     std::max(rockDensity * gravity * craterMesoscaleThermalRelaxationReferenceDiameterMeters, 1.0);
-                if (relaxationTimescaleSeconds > 0.0 && std::isfinite(relaxationTimescaleSeconds)) {
-                    thermalViscousOpticalDepthIncrement =
-                        std::min(inputs.stepDurationSeconds / relaxationTimescaleSeconds, 60.0);
+                if (effectiveViscosityPascalSeconds < 0.99 * rheology::maximumShearViscosityPascalSeconds &&
+                    relaxationTimescaleSeconds > 0.0 && std::isfinite(relaxationTimescaleSeconds)) {
+                    const double rawOpticalIncrement = inputs.stepDurationSeconds / relaxationTimescaleSeconds;
+                    if (rawOpticalIncrement > 1.0e-8) {
+                        thermalViscousOpticalDepthIncrement = std::min(rawOpticalIncrement, 60.0);
+                    }
                 }
             }
 
