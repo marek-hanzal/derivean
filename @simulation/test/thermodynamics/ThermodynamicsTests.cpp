@@ -3,6 +3,7 @@
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
+#include "thermodynamics/fn/HydrousSolidusDepression.hpp"
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
 #include "thermodynamics/fn/Mixture.hpp"
 #include "thermodynamics/fn/MixtureComposition.hpp"
@@ -334,7 +335,8 @@ void checkWarmStartBitwiseParity(int& failures) {
     // Single-component solidus/liquidus boundary ULP check (verifying constant-temperature bracket boundaryMargin
     // matches full evaluation across cold and warm recovery right at phase transitions).
     std::size_t boundaryMismatchCount = 0U;
-    const std::array singleComponentKeys{ironComponent, forsteriteComponent, basaltComponent, felsicComponent};
+    const std::array singleComponentKeys{ironComponent, forsteriteComponent, basaltComponent, felsicComponent,
+                                         waterComponent};
     const std::array boundaryPressuresPascals{0.0, 1.0e9, 25.0e9, 120.0e9};
     const std::array boundaryEpsilonMultipliers{-64.0, -16.0, -4.0, -1.0, 0.0, 1.0, 4.0, 16.0, 64.0};
     for (const std::uint32_t componentKey : singleComponentKeys) {
@@ -420,10 +422,10 @@ void checkWarmStartBitwiseParity(int& failures) {
 
 void checkMaxwellRelationAndCatalogContracts(int& failures) {
     const auto laws = defaultComponentLaws();
-    requireSimulationCondition(failures, validateClosedComponentLawCatalog(laws).has_value(),
-                               "Default 6-species planetary catalog passes closed-catalog startup validation");
+    requireSimulationCondition(failures, laws.size() == 7U && validateClosedComponentLawCatalog(laws).has_value(),
+                               "Default 7-species planetary catalog passes closed-catalog startup validation");
 
-    // 1. Exact Maxwell identity (ds/dP)_T == -(dv/dT)_P across all 6 species in both solid & liquid up to 400 GPa.
+    // 1. Exact Maxwell identity (ds/dP)_T == -(dv/dT)_P across all 7 species in both solid & liquid up to 400 GPa.
     constexpr double samplePressures[]{0.0, 5.0e9, 50.0e9, 200.0e9, 400.0e9};
     double maximumMaxwellRelativeError = 0.0;
     for (const auto& law : laws) {
@@ -474,7 +476,7 @@ void checkMaxwellRelationAndCatalogContracts(int& failures) {
         }
     }
     requireSimulationCondition(failures, maximumMaxwellRelativeError < 1.0e-7,
-                               std::format("Maxwell relation (ds/dP)_T == -(dv/dT)_P holds across all 6 species and "
+                               std::format("Maxwell relation (ds/dP)_T == -(dv/dT)_P holds across all 7 species and "
                                            "0..400 GPa (max rel err={:.3e})",
                                            maximumMaxwellRelativeError)
                                    .c_str());
@@ -510,6 +512,38 @@ void checkMaxwellRelationAndCatalogContracts(int& failures) {
                                    sulfurEquationOfState.solidus.referenceTemperatureKelvin < 400.0 &&
                                    sulfurEquationOfState.volatileCondensationTemperatureKelvin > 700.0,
                                "Elemental sulfur obeys T_melt (388.36 K) < T_boil (717.76 K)");
+    requireSimulationCondition(
+        failures,
+        waterEquationOfState.component == waterComponent &&
+            waterEquationOfState.conservedChemicalFamily == hydrousChemicalFamily &&
+            waterEquationOfState.solidus.referenceTemperatureKelvin <
+                waterEquationOfState.volatileCondensationTemperatureKelvin &&
+            std::abs(waterEquationOfState.solidus.referenceTemperatureKelvin - 273.15) < 1.0e-9 &&
+            std::abs(waterEquationOfState.volatileCondensationTemperatureKelvin - 373.15) < 1.0e-9 &&
+            std::abs(waterEquationOfState.specificHeatCapacityJoulesPerKilogramKelvin - 4184.0) < 1.0e-9 &&
+            std::abs(waterEquationOfState.referenceDensityKilogramsPerCubicMeter - 1000.0) < 1.0e-9,
+        "Water (H2O) EOS registers hydrousChemicalFamily = 4U and obeys T_melt (273.15 K) < "
+        "T_boil (373.15 K)");
+    // Verify Katz, Spiegelman & Langmuir (2003, Eq. 16-17) & Grove et al. (2006) hydrous solidus depression law:
+    // exact 0.0 K at 0 wt%, strict monotonicity, ~150-350 K depression across 0.5-3.0 wt% H2O, and 380 K cap.
+    const double dryDepressionKelvin = evaluateBulkRockHydrousSolidusDepressionKelvin(0.0);
+    const double halfPercentDepressionKelvin = evaluateBulkRockHydrousSolidusDepressionKelvin(0.5);
+    const double onePercentDepressionKelvin = evaluateBulkRockHydrousSolidusDepressionKelvin(1.0);
+    const double twoPercentDepressionKelvin = evaluateBulkRockHydrousSolidusDepressionKelvin(2.0);
+    const double threePercentDepressionKelvin = evaluateBulkRockHydrousSolidusDepressionKelvin(3.0);
+    const double saturatedDepressionKelvin = evaluateBulkRockHydrousSolidusDepressionKelvin(10.0);
+    requireSimulationCondition(
+        failures,
+        dryDepressionKelvin == 0.0 && evaluateMeltHydrousSolidusDepressionKelvin(0.0) == 0.0 &&
+            halfPercentDepressionKelvin > 80.0 && onePercentDepressionKelvin > 150.0 &&
+            onePercentDepressionKelvin < 250.0 && twoPercentDepressionKelvin > 200.0 &&
+            twoPercentDepressionKelvin < 350.0 && halfPercentDepressionKelvin < onePercentDepressionKelvin &&
+            onePercentDepressionKelvin < twoPercentDepressionKelvin &&
+            twoPercentDepressionKelvin <= threePercentDepressionKelvin &&
+            threePercentDepressionKelvin <= maximumHydrousSolidusDepressionKelvin &&
+            saturatedDepressionKelvin == maximumHydrousSolidusDepressionKelvin,
+        "Katz et al. (2003) hydrous solidus depression gives 0.0 K dry, monotonic ~150-350 K across 1-2.5 wt%, "
+        "and caps cleanly at 380 K");
     requireSimulationNear(failures, "Basalt dry diabase creep activation energy (Mackwell et al. 1998)",
                           basaltEquationOfState.solidActivationEnergyJoulesPerMole, 4.85e5, 1.0, "J/mol");
     const double peridotiteSolidusThreeGigapascals = solidusTemperatureKelvin(forsteriteEquationOfState, 3.0e9);

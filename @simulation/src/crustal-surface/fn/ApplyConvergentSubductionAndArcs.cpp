@@ -8,11 +8,14 @@
 
 #include "chronology/constant/JulianTime.hpp"
 #include "crustal-surface/constant/CratonicKeelConstants.hpp"
+#include "crustal-surface/fn/ColumnRecycledCrustAggregation.hpp"
 #include "crustal-surface/fn/ComputeCellSymmetricStrainRateTensors.hpp"
 #include "crustal-surface/fn/SmoothVoronoiScalarField.hpp"
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
 #include "crustal-surface/fn/TransportCrustalProvenance.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "thermodynamics/constant/ComponentKeys.hpp"
+#include "thermodynamics/fn/HydrousSolidusDepression.hpp"
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
@@ -43,6 +46,11 @@ constexpr double baselineOceanicCrustFloorMeters = 1200.0;
 // metadata cleanly while the remaining (1 - effectiveArcMagmatismFraction) returns conservatively to the 3D mantle.
 constexpr double nascentArcMagmatismMassFraction = 0.22;
 constexpr double matureContinentalArcMagmatismMassFraction = 0.10;
+constexpr double maximumHydrousArcMagmatismMassFraction = 0.45;
+// Schmidt & Poli (1998, EPSL 163, 361-379): subarc slab dehydration (1-4 GPa) releases ~65% of subducted bound
+// H2O into the overlying mantle wedge while ~35% remains in deep high-pressure hydrous phases recycled to K-2.
+constexpr double slabSubarcDehydrationReleaseFraction = 0.65;
+constexpr double referenceMantleWedgeFluxPressurePascals = 2.0e9;
 constexpr double mantleWedgePinchOnsetBuoyantThicknessMeters = 36000.0;
 constexpr double mantleWedgePinchMatureBuoyantThicknessMeters = 62000.0;
 constexpr double arcTrenchGapMeters = 180000.0;
@@ -66,6 +74,11 @@ struct PendingArcDeposit {
     std::uint8_t targetLayerSlot = 0U;
     std::uint8_t speciesKey = 0U;
     double volumeCubicMeters = 0.0;
+};
+
+struct PendingArcWaterDeposit {
+    std::uint32_t targetCellIndex = 0U;
+    double waterMassKilograms = 0.0;
 };
 
 struct CompactArcSpeciesDeposit {
@@ -363,6 +376,22 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
         (basementEquation != nullptr && basementEquation->specificHeatCapacityJoulesPerKilogramKelvin > 0.0)
             ? basementEquation->specificHeatCapacityJoulesPerKilogramKelvin
             : 1200.0;
+    const double mantleWedgeMeltingSpanKelvin =
+        (basementEquation != nullptr)
+            ? std::max(thermodynamics::liquidusTemperatureKelvin(*basementEquation,
+                                                                 referenceMantleWedgeFluxPressurePascals) -
+                           thermodynamics::solidusTemperatureKelvin(*basementEquation,
+                                                                    referenceMantleWedgeFluxPressurePascals),
+                       150.0)
+            : 540.0;
+    const auto* waterEquation = (thermodynamics::waterComponent < maximumIndexedSpeciesKey)
+                                    ? lookup.equations[thermodynamics::waterComponent]
+                                    : nullptr;
+    const double waterVolcanicExsolutionFraction =
+        (waterEquation != nullptr && waterEquation->volcanicExsolutionPartitionFactor > 0.0)
+            ? std::clamp(waterEquation->volcanicExsolutionPartitionFactor, 0.0, 1.0)
+            : 0.25;
+    const bool hasBoundWaterState = stateInOut.boundWaterMassPerSquareMeter.size() == cellCount;
 
     std::vector<double> velocityEastDouble(cellCount, 0.0);
     std::vector<double> velocityNorthDouble(cellCount, 0.0);
@@ -477,6 +506,7 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
     std::vector<std::vector<StratigraphyCellSpeciesUpdate>> chunkLowerUpdates(chunkCount);
     std::vector<std::vector<StratigraphyCellSpeciesUpdate>> chunkCapUpdates(chunkCount);
     std::vector<std::vector<PendingArcDeposit>> chunkArcDeposits(chunkCount);
+    std::vector<std::vector<PendingArcWaterDeposit>> chunkArcWaterDeposits(chunkCount);
     std::vector<std::vector<ColumnRecycledCrustMass>> chunkSubductionRecycled(chunkCount);
     const bool trackProvenance = isCrustalProvenanceActive(stateInOut.provenanceState, cellCount);
     std::vector<std::vector<ProvenanceSubductionArcTransfer>> chunkProvenanceTransfers(trackProvenance ? chunkCount
@@ -496,6 +526,7 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
         auto& localLowerUpdates = chunkLowerUpdates[chunkIndex];
         auto& localCapUpdates = chunkCapUpdates[chunkIndex];
         auto& localArcDeposits = chunkArcDeposits[chunkIndex];
+        auto& localArcWaterDeposits = chunkArcWaterDeposits[chunkIndex];
         auto& localSubductionRecycled = chunkSubductionRecycled[chunkIndex];
 
         std::size_t lowerCursor = findStratigraphyInventoryCursorStart(lowerCells, static_cast<std::uint32_t>(begin));
@@ -507,6 +538,10 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
         world::CompensatedSum localRecycledMass{};
         world::CompensatedSum localArcVolume{};
         world::CompensatedSum localArcMass{};
+        world::CompensatedSum localSubductedWaterMass{};
+        world::CompensatedSum localArcRetainedWaterMass{};
+        world::CompensatedSum localDegassedWaterMass{};
+        world::CompensatedSum localMantleRecycledWaterMass{};
         std::uint32_t localTrenchCount = 0U;
         std::uint32_t hintTriangle = 0U;
         std::array<SpeciesThicknessContribution, maximumIndexedSpeciesKey> entries{};
@@ -814,9 +849,46 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
                     (mantleWedgePinchMatureBuoyantThicknessMeters - mantleWedgePinchOnsetBuoyantThicknessMeters),
                 0.0, 1.0);
             const double smoothWedgePinch = wedgePinchProgress * wedgePinchProgress * (3.0 - 2.0 * wedgePinchProgress);
-            const double effectiveArcMagmatismFraction =
+            const double dryArcMagmatismFraction =
                 nascentArcMagmatismMassFraction +
                 smoothWedgePinch * (matureContinentalArcMagmatismMassFraction - nascentArcMagmatismMassFraction);
+
+            // Closed bound-water slab dehydration & hydrous flux-melting budget (Schmidt & Poli 1998; Katz,
+            // Spiegelman & Langmuir 2003; Grove et al. 2006). Zero shift identically when boundWater == 0.
+            double subductedBoundWaterMassKilograms = 0.0;
+            double wedgeReleasedWaterMassKilograms = 0.0;
+            double mantleRecycledWaterMassKilograms = 0.0;
+            double effectiveArcMagmatismFraction = dryArcMagmatismFraction;
+            if (hasBoundWaterState) {
+                const double priorBoundWaterPerArea =
+                    std::max(static_cast<double>(stateInOut.boundWaterMassPerSquareMeter[currentCell]), 0.0);
+                if (priorBoundWaterPerArea > 0.0) {
+                    const double rawRemovedBoundWaterPerArea = subductionFraction * priorBoundWaterPerArea;
+                    const float retainedBoundWaterFloat =
+                        static_cast<float>(std::max(0.0, priorBoundWaterPerArea - rawRemovedBoundWaterPerArea));
+                    const double actualRemovedBoundWaterPerArea =
+                        std::max(0.0, priorBoundWaterPerArea - static_cast<double>(retainedBoundWaterFloat));
+                    stateInOut.boundWaterMassPerSquareMeter[currentCell] = retainedBoundWaterFloat;
+                    subductedBoundWaterMassKilograms = actualRemovedBoundWaterPerArea * cellArea;
+                    if (subductedBoundWaterMassKilograms > 0.0) {
+                        wedgeReleasedWaterMassKilograms =
+                            slabSubarcDehydrationReleaseFraction * subductedBoundWaterMassKilograms;
+                        mantleRecycledWaterMassKilograms =
+                            subductedBoundWaterMassKilograms - wedgeReleasedWaterMassKilograms;
+                        const double releasedWaterWeightPercent = thermodynamics::computeBulkWaterWeightPercent(
+                            wedgeReleasedWaterMassKilograms, cellSubductedMassKilograms);
+                        const double wedgeSolidusDepressionKelvin =
+                            thermodynamics::evaluateBulkRockHydrousSolidusDepressionKelvin(releasedWaterWeightPercent);
+                        if (wedgeSolidusDepressionKelvin > 0.0) {
+                            const double hydrousFluxMeltIncrement =
+                                dryArcMagmatismFraction * (wedgeSolidusDepressionKelvin / mantleWedgeMeltingSpanKelvin);
+                            effectiveArcMagmatismFraction =
+                                std::clamp(dryArcMagmatismFraction + hydrousFluxMeltIncrement, dryArcMagmatismFraction,
+                                           maximumHydrousArcMagmatismMassFraction);
+                        }
+                    }
+                }
+            }
 
             if (cellRecycledSlabThermalDeficitJoulesOut != nullptr) {
                 const double recycledCrustMass = (1.0 - effectiveArcMagmatismFraction) * cellSubductedMassKilograms;
@@ -838,6 +910,45 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
                     slabMassKilograms * mantleSpecificHeatCapacity * meanSlabTemperatureDeficitKelvin;
             }
 
+            const auto recordColumnRecycledSpecies = [&](std::uint8_t recycledSpeciesKey,
+                                                         double recycledMassKilograms) {
+                if (trackColumnSubductionRecycled && mapping != nullptr) {
+                    appendSinkhornColumnRecycledMass(*mapping, currentCell, recycledSpeciesKey, recycledMassKilograms,
+                                                     hasAreaPreservingWeights, hasParentColumnFallback,
+                                                     localSubductionRecycled);
+                }
+            };
+
+            if (subductedBoundWaterMassKilograms > 0.0) {
+                world::accumulate(localSubductedWaterMass, subductedBoundWaterMassKilograms);
+                if (mantleRecycledWaterMassKilograms > 0.0) {
+                    world::accumulate(localMantleRecycledWaterMass, mantleRecycledWaterMassKilograms);
+                    recordColumnRecycledSpecies(static_cast<std::uint8_t>(thermodynamics::waterComponent),
+                                                mantleRecycledWaterMassKilograms);
+                }
+                if (wedgeReleasedWaterMassKilograms > 0.0) {
+                    double degassedWaterMassKilograms =
+                        waterVolcanicExsolutionFraction * wedgeReleasedWaterMassKilograms;
+                    double arcRetainedWaterMassKilograms = wedgeReleasedWaterMassKilograms - degassedWaterMassKilograms;
+                    if (arcFootprintCount == 0U) {
+                        degassedWaterMassKilograms += arcRetainedWaterMassKilograms;
+                        arcRetainedWaterMassKilograms = 0.0;
+                    } else if (arcRetainedWaterMassKilograms > 0.0) {
+                        for (std::size_t slot = 0U; slot < arcFootprintCount; ++slot) {
+                            const double weight = arcFootprintWeights[slot];
+                            if (weight > 0.0 && arcFootprintCells[slot] < cellCount) {
+                                localArcWaterDeposits.push_back(PendingArcWaterDeposit{
+                                    .targetCellIndex = arcFootprintCells[slot],
+                                    .waterMassKilograms = weight * arcRetainedWaterMassKilograms,
+                                });
+                            }
+                        }
+                    }
+                    world::accumulate(localDegassedWaterMass, degassedWaterMassKilograms);
+                    world::accumulate(localArcRetainedWaterMass, arcRetainedWaterMassKilograms);
+                }
+            }
+
             std::uint32_t remainingMask = removedSpeciesMask;
             while (remainingMask != 0U) {
                 const auto speciesKey = static_cast<std::uint8_t>(std::countr_zero(remainingMask));
@@ -849,44 +960,7 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
                 const double recycledVolume = (1.0 - effectiveArcMagmatismFraction) * speciesRemovedVolume;
                 world::accumulate(localRecycledMass, recycledMass);
                 world::accumulate(localRecycledVolume, recycledVolume);
-                if (trackColumnSubductionRecycled && recycledMass > 0.0) {
-                    if (hasAreaPreservingWeights) {
-                        const auto& stencilColumns = mapping->barycentricMantleColumns[currentCell];
-                        const auto& stencilWeights = mapping->areaPreservingMantleWeights[currentCell];
-                        double validWeightSum = 0.0;
-                        for (std::size_t corner = 0U; corner < 3U; ++corner) {
-                            if (stencilColumns[corner] < mapping->mantleColumnCount && stencilWeights[corner] > 0.0) {
-                                validWeightSum += stencilWeights[corner];
-                            }
-                        }
-                        if (validWeightSum > 0.0) {
-                            const double inverseValidWeightSum = 1.0 / validWeightSum;
-                            for (std::size_t corner = 0U; corner < 3U; ++corner) {
-                                const std::uint32_t mantleColumn = stencilColumns[corner];
-                                const double weight = stencilWeights[corner];
-                                if (mantleColumn < mapping->mantleColumnCount && weight > 0.0) {
-                                    const double columnMass = recycledMass * (weight * inverseValidWeightSum);
-                                    if (columnMass > 0.0) {
-                                        localSubductionRecycled.push_back(ColumnRecycledCrustMass{
-                                            .mantleColumnIndex = mantleColumn,
-                                            .speciesKey = speciesKey,
-                                            .massKilograms = columnMass,
-                                        });
-                                    }
-                                }
-                            }
-                        }
-                    } else if (hasParentColumnFallback) {
-                        const std::uint32_t parentColumn = mapping->parentMantleColumnBySurfaceCell[currentCell];
-                        if (parentColumn < mapping->mantleColumnCount) {
-                            localSubductionRecycled.push_back(ColumnRecycledCrustMass{
-                                .mantleColumnIndex = parentColumn,
-                                .speciesKey = speciesKey,
-                                .massKilograms = recycledMass,
-                            });
-                        }
-                    }
-                }
+                recordColumnRecycledSpecies(speciesKey, recycledMass);
                 emitConservedArcProducts(lookup, speciesKey, arcMass, mantleDensity,
                                          std::span<const std::uint32_t>(arcFootprintCells.data(), arcFootprintCount),
                                          std::span<const double>(arcFootprintWeights.data(), arcFootprintCount),
@@ -915,6 +989,10 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
             .mantleRecycledMassKilograms = world::combined(localRecycledMass),
             .arcEmplacedVolumeCubicMeters = world::combined(localArcVolume),
             .arcEmplacedMassKilograms = world::combined(localArcMass),
+            .subductedBoundWaterMassKilograms = world::combined(localSubductedWaterMass),
+            .arcRetainedWaterMassKilograms = world::combined(localArcRetainedWaterMass),
+            .degassedWaterMassKilograms = world::combined(localDegassedWaterMass),
+            .mantleRecycledWaterMassKilograms = world::combined(localMantleRecycledWaterMass),
             .activeTrenchCellCount = localTrenchCount,
             .activeArcCellCount = 0U,
         };
@@ -1191,6 +1269,43 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
         }
     }
 
+    if (hasBoundWaterState) {
+        std::size_t totalArcWaterDeposits = 0U;
+        for (const auto& chunkWaterDeposits : chunkArcWaterDeposits) {
+            totalArcWaterDeposits += chunkWaterDeposits.size();
+        }
+        if (totalArcWaterDeposits > 0U) {
+            std::vector<PendingArcWaterDeposit> mergedWaterDeposits;
+            mergedWaterDeposits.reserve(totalArcWaterDeposits);
+            for (const auto& chunkWaterDeposits : chunkArcWaterDeposits) {
+                mergedWaterDeposits.insert(mergedWaterDeposits.end(), chunkWaterDeposits.begin(),
+                                           chunkWaterDeposits.end());
+            }
+            std::ranges::stable_sort(mergedWaterDeposits, [](const PendingArcWaterDeposit& left,
+                                                             const PendingArcWaterDeposit& right) noexcept {
+                return left.targetCellIndex < right.targetCellIndex;
+            });
+            std::size_t cursor = 0U;
+            while (cursor < mergedWaterDeposits.size()) {
+                const std::uint32_t targetCell = mergedWaterDeposits[cursor].targetCellIndex;
+                world::CompensatedSum cellWaterSum{};
+                while (cursor < mergedWaterDeposits.size() &&
+                       mergedWaterDeposits[cursor].targetCellIndex == targetCell) {
+                    world::accumulate(cellWaterSum, mergedWaterDeposits[cursor].waterMassKilograms);
+                    ++cursor;
+                }
+                const double cellArea = targetCell < cellCount ? cellAreas[targetCell] : 0.0;
+                const double addedWaterMass = world::combined(cellWaterSum);
+                if (cellArea > 0.0 && addedWaterMass > 0.0) {
+                    const double priorWaterPerArea =
+                        std::max(static_cast<double>(stateInOut.boundWaterMassPerSquareMeter[targetCell]), 0.0);
+                    stateInOut.boundWaterMassPerSquareMeter[targetCell] =
+                        static_cast<float>(priorWaterPerArea + (addedWaterMass / cellArea));
+                }
+            }
+        }
+    }
+
     // Smooth flux-tied flexural trench drawdown over physical flexural length scale L_flex = 100 km reusing
     // conservative Voronoi diffusion, then enforce exact spherical area-weighted zero mean.
     if (trenchFlexuralDrawdownMetersOut != nullptr &&
@@ -1227,6 +1342,10 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
     world::CompensatedSum totalRecycledMass{};
     world::CompensatedSum totalArcVolume{};
     world::CompensatedSum totalArcMass{};
+    world::CompensatedSum totalSubductedWaterMass{};
+    world::CompensatedSum totalArcRetainedWaterMass{};
+    world::CompensatedSum totalDegassedWaterMass{};
+    world::CompensatedSum totalMantleRecycledWaterMass{};
     for (const auto& chunkSummary : chunkSummaries) {
         world::accumulate(totalSubductedVolume, chunkSummary.subductedCrustVolumeCubicMeters);
         world::accumulate(totalSubductedMass, chunkSummary.subductedCrustMassKilograms);
@@ -1234,6 +1353,10 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
         world::accumulate(totalRecycledMass, chunkSummary.mantleRecycledMassKilograms);
         world::accumulate(totalArcVolume, chunkSummary.arcEmplacedVolumeCubicMeters);
         world::accumulate(totalArcMass, chunkSummary.arcEmplacedMassKilograms);
+        world::accumulate(totalSubductedWaterMass, chunkSummary.subductedBoundWaterMassKilograms);
+        world::accumulate(totalArcRetainedWaterMass, chunkSummary.arcRetainedWaterMassKilograms);
+        world::accumulate(totalDegassedWaterMass, chunkSummary.degassedWaterMassKilograms);
+        world::accumulate(totalMantleRecycledWaterMass, chunkSummary.mantleRecycledWaterMassKilograms);
         summary.activeTrenchCellCount += chunkSummary.activeTrenchCellCount;
     }
     summary.subductedCrustVolumeCubicMeters = world::combined(totalSubductedVolume);
@@ -1242,47 +1365,16 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
     summary.mantleRecycledMassKilograms = world::combined(totalRecycledMass);
     summary.arcEmplacedVolumeCubicMeters = world::combined(totalArcVolume);
     summary.arcEmplacedMassKilograms = world::combined(totalArcMass);
+    summary.subductedBoundWaterMassKilograms = world::combined(totalSubductedWaterMass);
+    summary.arcRetainedWaterMassKilograms = world::combined(totalArcRetainedWaterMass);
+    summary.degassedWaterMassKilograms = world::combined(totalDegassedWaterMass);
+    summary.mantleRecycledWaterMassKilograms = world::combined(totalMantleRecycledWaterMass);
+    stateInOut.totalDegassedWaterMassKilograms += summary.degassedWaterMassKilograms;
+    stateInOut.totalMantleRecycledWaterMassKilograms += summary.mantleRecycledWaterMassKilograms;
     computeArcFluxAreaFractions(surfaceGrid, allArcCellMassRecords, summary.arcEmplacedMassKilograms,
                                 summary.arcFluxFiftyPercentAreaFraction, summary.arcFluxNinetyPercentAreaFraction);
     if (trackColumnSubductionRecycled) {
-        std::size_t totalRecords = 0U;
-        for (const auto& chunkRecords : chunkSubductionRecycled) {
-            totalRecords += chunkRecords.size();
-        }
-        if (totalRecords > 0U) {
-            std::vector<ColumnRecycledCrustMass> merged;
-            merged.reserve(totalRecords);
-            for (const auto& chunkRecords : chunkSubductionRecycled) {
-                merged.insert(merged.end(), chunkRecords.begin(), chunkRecords.end());
-            }
-            std::ranges::stable_sort(
-                merged, [](const ColumnRecycledCrustMass& left, const ColumnRecycledCrustMass& right) noexcept {
-                    if (left.mantleColumnIndex != right.mantleColumnIndex) {
-                        return left.mantleColumnIndex < right.mantleColumnIndex;
-                    }
-                    return left.speciesKey < right.speciesKey;
-                });
-            summary.columnSubductionRecycledMasses.reserve(merged.size());
-            std::size_t cursor = 0U;
-            while (cursor < merged.size()) {
-                const std::uint32_t columnIndex = merged[cursor].mantleColumnIndex;
-                const std::uint8_t speciesKey = merged[cursor].speciesKey;
-                world::CompensatedSum groupMassSum{};
-                while (cursor < merged.size() && merged[cursor].mantleColumnIndex == columnIndex &&
-                       merged[cursor].speciesKey == speciesKey) {
-                    world::accumulate(groupMassSum, merged[cursor].massKilograms);
-                    ++cursor;
-                }
-                const double groupMass = world::combined(groupMassSum);
-                if (groupMass > 0.0) {
-                    summary.columnSubductionRecycledMasses.push_back(ColumnRecycledCrustMass{
-                        .mantleColumnIndex = columnIndex,
-                        .speciesKey = speciesKey,
-                        .massKilograms = groupMass,
-                    });
-                }
-            }
-        }
+        mergeSortedColumnRecycledCrustMasses(chunkSubductionRecycled, summary.columnSubductionRecycledMasses);
     }
     return summary;
 }

@@ -23,7 +23,7 @@ struct PartialMeltDifferentiationEligibility {
 [[nodiscard]] inline PartialMeltDifferentiationEligibility evaluatePartialMeltDifferentiationEligibility(
     const thermodynamics::MaterialEquationOfState& sourceEquation,
     const thermodynamics::MaterialEquationOfState* restiteEquation, double pressurePascals, double temperatureKelvin,
-    bool evaluateMeltWindow, bool suppressMagmaOceanPercolation) noexcept {
+    bool evaluateMeltWindow, bool suppressMagmaOceanPercolation, double hydrousSolidusDepressionKelvin = 0.0) noexcept {
     PartialMeltDifferentiationEligibility result{};
     if (sourceEquation.partialMeltProductComponent == 0U ||
         !(sourceEquation.partialMeltDifferentiationFraction > 0.0)) {
@@ -42,10 +42,19 @@ struct PartialMeltDifferentiationEligibility {
 
     double liquidFraction = 1.0;
     if (evaluateMeltWindow) {
-        const auto [solidusKelvin, liquidusKelvin] =
+        const auto [drySolidusKelvin, dryLiquidusKelvin] =
             thermodynamics::solidusAndLiquidusTemperaturesKelvin(sourceEquation, clampedPressure);
-        liquidFraction =
-            thermodynamics::liquidMassFraction(std::max(0.0, temperatureKelvin), solidusKelvin, liquidusKelvin);
+        const double appliedDepressionKelvin =
+            (hydrousSolidusDepressionKelvin > 0.0 && std::isfinite(hydrousSolidusDepressionKelvin))
+                ? std::min(hydrousSolidusDepressionKelvin, std::max(0.0, drySolidusKelvin - 1.0))
+                : 0.0;
+        const double effectiveSolidusKelvin = drySolidusKelvin - appliedDepressionKelvin;
+        const double effectiveLiquidusKelvin = appliedDepressionKelvin > 0.0
+                                                   ? std::max(dryLiquidusKelvin - appliedDepressionKelvin,
+                                                              effectiveSolidusKelvin + sourceEquation.meltingBandKelvin)
+                                                   : dryLiquidusKelvin;
+        liquidFraction = thermodynamics::liquidMassFraction(std::max(0.0, temperatureKelvin), effectiveSolidusKelvin,
+                                                            effectiveLiquidusKelvin);
         const double extractionThreshold = std::clamp(sourceEquation.porousMeltExtractionThreshold, 0.0, 0.85);
         if (!(liquidFraction > extractionThreshold)) {
             return result;

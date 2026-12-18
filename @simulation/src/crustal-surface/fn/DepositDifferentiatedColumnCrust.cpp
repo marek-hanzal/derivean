@@ -493,6 +493,7 @@ bool compactSurfaceCapStratigraphy(const SpeciesPropertyLookup& lookup, CrustalS
             }
             const auto& equation = *lookup.equations[speciesKey];
             return equation.conservedChemicalFamily == thermodynamics::volatileChemicalFamily ||
+                   equation.conservedChemicalFamily == thermodynamics::hydrousChemicalFamily ||
                    equation.volatileCondensationTemperatureKelvin > 0.0;
         };
 

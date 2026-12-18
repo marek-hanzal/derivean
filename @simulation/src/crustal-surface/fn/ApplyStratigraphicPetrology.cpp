@@ -6,10 +6,13 @@
 
 #include "chronology/constant/JulianTime.hpp"
 #include "crustal-surface/constant/CratonicKeelConstants.hpp"
+#include "crustal-surface/fn/ColumnRecycledCrustAggregation.hpp"
 #include "crustal-surface/fn/EvaluateDifferentiationEligibility.hpp"
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
 #include "crustal-surface/fn/TransportCrustalProvenance.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "thermodynamics/constant/ComponentKeys.hpp"
+#include "thermodynamics/fn/HydrousSolidusDepression.hpp"
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -243,6 +246,14 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
     const bool hasParentColumnFallback = mapping != nullptr && mapping->mantleColumnCount > 0U &&
                                          mapping->parentMantleColumnBySurfaceCell.size() == cellCount;
     const bool trackColumnRecycledRoots = hasAreaPreservingWeights || hasParentColumnFallback;
+    const bool hasBoundWaterState = stateInOut.boundWaterMassPerSquareMeter.size() == cellCount;
+    const auto* waterEquation = (thermodynamics::waterComponent < maximumIndexedSpeciesKey)
+                                    ? lookup.equations[thermodynamics::waterComponent]
+                                    : nullptr;
+    const double waterVolcanicExsolutionFraction =
+        (waterEquation != nullptr && waterEquation->volcanicExsolutionPartitionFactor > 0.0)
+            ? std::clamp(waterEquation->volcanicExsolutionPartitionFactor, 0.0, 1.0)
+            : 0.25;
 
     const auto processChunk = [&](std::size_t chunkIndex) {
         const std::uint32_t beginCell = static_cast<std::uint32_t>(chunkIndex * chunkSize);
@@ -255,6 +266,8 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
         world::CompensatedSum localDelaminatedMass{};
         world::CompensatedSum localAblatedVolume{};
         world::CompensatedSum localAblatedMass{};
+        world::CompensatedSum localDegassedWaterMass{};
+        world::CompensatedSum localMantleRecycledWaterMass{};
 
         std::size_t capCursor = findStratigraphyInventoryCursorStart(capCells, beginCell);
         std::size_t upperCursor = findStratigraphyInventoryCursorStart(upperCells, beginCell);
@@ -312,46 +325,10 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
 
             const auto recordRecycledRootMass = [&](std::uint32_t surfaceCell, std::uint8_t speciesKey,
                                                     double massKilograms) {
-                if (!trackColumnRecycledRoots || !(massKilograms > 0.0)) {
-                    return;
-                }
-                if (hasAreaPreservingWeights) {
-                    const auto& stencilColumns = mapping->barycentricMantleColumns[surfaceCell];
-                    const auto& stencilWeights = mapping->areaPreservingMantleWeights[surfaceCell];
-                    double validWeightSum = 0.0;
-                    for (std::size_t corner = 0U; corner < 3U; ++corner) {
-                        if (stencilColumns[corner] < mapping->mantleColumnCount && stencilWeights[corner] > 0.0) {
-                            validWeightSum += stencilWeights[corner];
-                        }
-                    }
-                    if (validWeightSum > 0.0) {
-                        const double inverseValidWeightSum = 1.0 / validWeightSum;
-                        for (std::size_t corner = 0U; corner < 3U; ++corner) {
-                            const std::uint32_t mantleColumn = stencilColumns[corner];
-                            const double weight = stencilWeights[corner];
-                            if (mantleColumn < mapping->mantleColumnCount && weight > 0.0) {
-                                const double columnMass = massKilograms * (weight * inverseValidWeightSum);
-                                if (columnMass > 0.0) {
-                                    localRecycledRoots.push_back(ColumnRecycledCrustMass{
-                                        .mantleColumnIndex = mantleColumn,
-                                        .speciesKey = speciesKey,
-                                        .massKilograms = columnMass,
-                                    });
-                                }
-                            }
-                        }
-                        return;
-                    }
-                }
-                if (hasParentColumnFallback) {
-                    const std::uint32_t parentColumn = mapping->parentMantleColumnBySurfaceCell[surfaceCell];
-                    if (parentColumn < mapping->mantleColumnCount) {
-                        localRecycledRoots.push_back(ColumnRecycledCrustMass{
-                            .mantleColumnIndex = parentColumn,
-                            .speciesKey = speciesKey,
-                            .massKilograms = massKilograms,
-                        });
-                    }
+                if (trackColumnRecycledRoots && mapping != nullptr) {
+                    appendSinkhornColumnRecycledMass(*mapping, surfaceCell, speciesKey, massKilograms,
+                                                     hasAreaPreservingWeights, hasParentColumnFallback,
+                                                     localRecycledRoots);
                 }
             };
 
@@ -364,6 +341,15 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                 }
                 const double updatedThickness = metrics.totalThicknessMeters;
                 const double updatedDensity = metrics.meanDensityKilogramsPerCubicMeter;
+                double removedLayerRockMassPerArea = 0.0;
+                double totalCrustMassBeforeRemovalPerArea = 0.0;
+                if (hasBoundWaterState && stateInOut.boundWaterMassPerSquareMeter[cellIndex] > 0.0F) {
+                    const auto upperNow = computeSpeciesArrayMetrics(upperSpecies, upperActiveMask, lookup);
+                    const auto lowerNow = computeSpeciesArrayMetrics(lowerSpecies, lowerActiveMask, lookup);
+                    totalCrustMassBeforeRemovalPerArea =
+                        (upperNow.totalThicknessMeters * upperNow.meanDensityKilogramsPerCubicMeter) +
+                        (lowerNow.totalThicknessMeters * lowerNow.meanDensityKilogramsPerCubicMeter);
+                }
 
                 // 1. Houseman & Molnar (1997) Rayleigh-Taylor delamination of negatively buoyant dense lower-crustal
                 // roots: removes dense root thickness proportionally and records per-species mass for 3D mantle return.
@@ -384,11 +370,12 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                             const double removedThickness = layerSpecies[speciesKey] * removedFactor;
                             if (removedThickness > 0.0) {
                                 layerSpecies[speciesKey] = std::max(0.0, layerSpecies[speciesKey] - removedThickness);
+                                const double speciesDensity =
+                                    speciesReferenceDensity(lookup, static_cast<std::uint8_t>(speciesKey));
+                                removedLayerRockMassPerArea += removedThickness * speciesDensity;
                                 if (cellArea > 0.0) {
                                     const double removedVolume = removedThickness * cellArea;
-                                    const double removedMass =
-                                        removedVolume *
-                                        speciesReferenceDensity(lookup, static_cast<std::uint8_t>(speciesKey));
+                                    const double removedMass = removedVolume * speciesDensity;
                                     world::accumulate(localDelaminatedVolume, removedVolume);
                                     world::accumulate(localDelaminatedMass, removedMass);
                                     if (trackProvenance) {
@@ -441,11 +428,12 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                                 if (ablatedThickness > 0.0) {
                                     layerSpecies[speciesKey] = std::max(0.0, speciesThickness - ablatedThickness);
                                     modifiedFlag = true;
+                                    const double speciesDensity =
+                                        speciesReferenceDensity(lookup, static_cast<std::uint8_t>(speciesKey));
+                                    removedLayerRockMassPerArea += ablatedThickness * speciesDensity;
                                     if (cellArea > 0.0) {
                                         const double ablatedVolume = ablatedThickness * cellArea;
-                                        const double ablatedMass =
-                                            ablatedVolume *
-                                            speciesReferenceDensity(lookup, static_cast<std::uint8_t>(speciesKey));
+                                        const double ablatedMass = ablatedVolume * speciesDensity;
                                         world::accumulate(localAblatedVolume, ablatedVolume);
                                         world::accumulate(localAblatedMass, ablatedMass);
                                         if (trackProvenance) {
@@ -456,6 +444,27 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+
+                // 3. Conservatively recycle proportional bound H2O entrained with delaminated or ablated root rock.
+                if (totalCrustMassBeforeRemovalPerArea > 0.0 && removedLayerRockMassPerArea > 0.0) {
+                    const double currentWaterPerArea =
+                        std::max(static_cast<double>(stateInOut.boundWaterMassPerSquareMeter[cellIndex]), 0.0);
+                    if (currentWaterPerArea > 0.0) {
+                        const double removedWaterFraction =
+                            std::clamp(removedLayerRockMassPerArea / totalCrustMassBeforeRemovalPerArea, 0.0, 1.0);
+                        const float nextWaterFloat =
+                            static_cast<float>(std::max(0.0, currentWaterPerArea * (1.0 - removedWaterFraction)));
+                        const double actualRemovedWaterPerArea =
+                            std::max(0.0, currentWaterPerArea - static_cast<double>(nextWaterFloat));
+                        stateInOut.boundWaterMassPerSquareMeter[cellIndex] = nextWaterFloat;
+                        if (actualRemovedWaterPerArea > 0.0 && cellArea > 0.0) {
+                            const double removedWaterMass = actualRemovedWaterPerArea * cellArea;
+                            world::accumulate(localMantleRecycledWaterMass, removedWaterMass);
+                            recordRecycledRootMass(cellIndex, static_cast<std::uint8_t>(thermodynamics::waterComponent),
+                                                   removedWaterMass);
                         }
                     }
                 }
@@ -515,12 +524,27 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                             upperActiveMask != 0U
                                 ? computeSpeciesArrayMetrics(upperSpecies, upperActiveMask, lookup).totalThicknessMeters
                                 : 0.0;
-                        const double priorLowerThicknessMeters =
-                            computeSpeciesArrayMetrics(lowerSpecies, lowerActiveMask, lookup).totalThicknessMeters;
+                        const auto preAnatexisLowerMetrics =
+                            computeSpeciesArrayMetrics(lowerSpecies, lowerActiveMask, lookup);
+                        const double priorLowerThicknessMeters = preAnatexisLowerMetrics.totalThicknessMeters;
+                        const double lowerCrustMassPerSquareMeter =
+                            priorLowerThicknessMeters * preAnatexisLowerMetrics.meanDensityKilogramsPerCubicMeter;
                         const double priorTotalCrustalThicknessMeters =
                             capThickness + priorUpperThicknessMeters + priorLowerThicknessMeters;
+                        // Local crustal bound H2O depresses basal metabasalt amphibolite anatexis onset via
+                        // Katz et al. (2003, Eqs. 16-17); returns exact 0.0 K when dry.
+                        const double priorCellBoundWaterPerArea =
+                            hasBoundWaterState
+                                ? std::max(static_cast<double>(stateInOut.boundWaterMassPerSquareMeter[cellIndex]), 0.0)
+                                : 0.0;
+                        const double lowerCrustWaterWeightPercent = thermodynamics::computeBulkWaterWeightPercent(
+                            priorCellBoundWaterPerArea, lowerCrustMassPerSquareMeter);
+                        const double anatexisSolidusDepressionKelvin =
+                            thermodynamics::evaluateBulkRockHydrousSolidusDepressionKelvin(
+                                lowerCrustWaterWeightPercent);
                         double newlyEmplacedBuoyantThicknessMeters = 0.0;
                         double newlyEmplacedBuoyantEndmemberThicknessMeters = 0.0;
+                        double reactedLowerCrustMassPerSquareMeter = 0.0;
                         std::array<double, maximumIndexedSpeciesKey> preAnatexisLower{};
                         {
                             std::uint32_t copyMask = candidateAnatexisMask;
@@ -547,9 +571,10 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                                     : nullptr;
                             // Unified EOS partial-melt differentiation eligibility at Moho-base (P, T) with exact
                             // dt-invariant exponential kinetics (zero per-step 0.45/0.35 hard clamps; Rapp & Watson
-                            // 1995; Moyen & Martin 2012).
+                            // 1995; Moyen & Martin 2012; Katz et al. 2003).
                             const auto eligibility = evaluatePartialMeltDifferentiationEligibility(
-                                equation, restiteEquation, overburdenPressure, lowerCrustBaseTemperature, true, false);
+                                equation, restiteEquation, overburdenPressure, lowerCrustBaseTemperature, true, false,
+                                anatexisSolidusDepressionKelvin);
                             if (productEquation != nullptr && eligibility.eligible) {
                                 const double reactionFraction = computeDifferentiationReactedParentFraction(
                                     eligibility, equation.partialMeltDifferentiationFraction,
@@ -563,6 +588,7 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                                     const double meltMassFraction = eligibility.productMassFractionOfReacted;
                                     const double buoyantThickness =
                                         (meltMassFraction * reactedThickness) * (parentDensity / productDensity);
+                                    reactedLowerCrustMassPerSquareMeter += reactedThickness * parentDensity;
                                     lowerSpecies[speciesKey] =
                                         std::max(0.0, lowerSpecies[speciesKey] - reactedThickness);
                                     const std::uint32_t productKey = eligibility.meltProductComponent;
@@ -624,6 +650,23 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                                 stateInOut.depletedMantleKeelThicknessMeters[cellIndex],
                                 newlyEmplacedBuoyantEndmemberThicknessMeters);
                         }
+                        // Conservatively partition anatectic bound-water release between volcanic/crustal degassing
+                        // and retained hydrous melt/residual crust (exact float-consistent conservation < 1e-13).
+                        if (hasBoundWaterState && priorCellBoundWaterPerArea > 0.0 &&
+                            reactedLowerCrustMassPerSquareMeter > 0.0 && lowerCrustMassPerSquareMeter > 0.0) {
+                            const double reactedMassFraction = std::clamp(
+                                reactedLowerCrustMassPerSquareMeter / lowerCrustMassPerSquareMeter, 0.0, 1.0);
+                            const double rawDegassedPerArea =
+                                reactedMassFraction * waterVolcanicExsolutionFraction * priorCellBoundWaterPerArea;
+                            const float nextBoundWaterFloat =
+                                static_cast<float>(std::max(0.0, priorCellBoundWaterPerArea - rawDegassedPerArea));
+                            const double actualDegassedPerArea =
+                                std::max(0.0, priorCellBoundWaterPerArea - static_cast<double>(nextBoundWaterFloat));
+                            stateInOut.boundWaterMassPerSquareMeter[cellIndex] = nextBoundWaterFloat;
+                            if (actualDegassedPerArea > 0.0 && cellArea > 0.0) {
+                                world::accumulate(localDegassedWaterMass, actualDegassedPerArea * cellArea);
+                            }
+                        }
                     }
                     applyRootRemoval(lowerSpecies, lowerActiveMask, lowerCrustLayerIndex, overburdenDepth,
                                      lowerModified);
@@ -650,6 +693,8 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
             .delaminatedCrustMassKilograms = world::combined(localDelaminatedMass),
             .thermallyAblatedCrustVolumeCubicMeters = world::combined(localAblatedVolume),
             .thermallyAblatedCrustMassKilograms = world::combined(localAblatedMass),
+            .degassedWaterMassKilograms = world::combined(localDegassedWaterMass),
+            .mantleRecycledWaterMassKilograms = world::combined(localMantleRecycledWaterMass),
         };
     };
 
@@ -686,56 +731,27 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
     world::CompensatedSum totalDelaminatedMass{};
     world::CompensatedSum totalAblatedVolume{};
     world::CompensatedSum totalAblatedMass{};
+    world::CompensatedSum totalDegassedWaterMass{};
+    world::CompensatedSum totalMantleRecycledWaterMass{};
     for (const auto& chunkSummary : chunkSummaries) {
         world::accumulate(totalDelaminatedVolume, chunkSummary.delaminatedCrustVolumeCubicMeters);
         world::accumulate(totalDelaminatedMass, chunkSummary.delaminatedCrustMassKilograms);
         world::accumulate(totalAblatedVolume, chunkSummary.thermallyAblatedCrustVolumeCubicMeters);
         world::accumulate(totalAblatedMass, chunkSummary.thermallyAblatedCrustMassKilograms);
+        world::accumulate(totalDegassedWaterMass, chunkSummary.degassedWaterMassKilograms);
+        world::accumulate(totalMantleRecycledWaterMass, chunkSummary.mantleRecycledWaterMassKilograms);
     }
     summary.delaminatedCrustVolumeCubicMeters = world::combined(totalDelaminatedVolume);
     summary.delaminatedCrustMassKilograms = world::combined(totalDelaminatedMass);
     summary.thermallyAblatedCrustVolumeCubicMeters = world::combined(totalAblatedVolume);
     summary.thermallyAblatedCrustMassKilograms = world::combined(totalAblatedMass);
+    summary.degassedWaterMassKilograms = world::combined(totalDegassedWaterMass);
+    summary.mantleRecycledWaterMassKilograms = world::combined(totalMantleRecycledWaterMass);
+    stateInOut.totalDegassedWaterMassKilograms += summary.degassedWaterMassKilograms;
+    stateInOut.totalMantleRecycledWaterMassKilograms += summary.mantleRecycledWaterMassKilograms;
 
     if (trackColumnRecycledRoots) {
-        std::size_t totalRecords = 0U;
-        for (const auto& chunkRecords : chunkRecycledRoots) {
-            totalRecords += chunkRecords.size();
-        }
-        if (totalRecords > 0U) {
-            std::vector<ColumnRecycledCrustMass> merged;
-            merged.reserve(totalRecords);
-            for (const auto& chunkRecords : chunkRecycledRoots) {
-                merged.insert(merged.end(), chunkRecords.begin(), chunkRecords.end());
-            }
-            std::ranges::stable_sort(
-                merged, [](const ColumnRecycledCrustMass& left, const ColumnRecycledCrustMass& right) noexcept {
-                    if (left.mantleColumnIndex != right.mantleColumnIndex) {
-                        return left.mantleColumnIndex < right.mantleColumnIndex;
-                    }
-                    return left.speciesKey < right.speciesKey;
-                });
-            summary.columnRecycledRootMasses.reserve(merged.size());
-            std::size_t cursor = 0U;
-            while (cursor < merged.size()) {
-                const std::uint32_t columnIndex = merged[cursor].mantleColumnIndex;
-                const std::uint8_t speciesKey = merged[cursor].speciesKey;
-                world::CompensatedSum groupMassSum{};
-                while (cursor < merged.size() && merged[cursor].mantleColumnIndex == columnIndex &&
-                       merged[cursor].speciesKey == speciesKey) {
-                    world::accumulate(groupMassSum, merged[cursor].massKilograms);
-                    ++cursor;
-                }
-                const double groupMass = world::combined(groupMassSum);
-                if (groupMass > 0.0) {
-                    summary.columnRecycledRootMasses.push_back(ColumnRecycledCrustMass{
-                        .mantleColumnIndex = columnIndex,
-                        .speciesKey = speciesKey,
-                        .massKilograms = groupMass,
-                    });
-                }
-            }
-        }
+        mergeSortedColumnRecycledCrustMasses(chunkRecycledRoots, summary.columnRecycledRootMasses);
     }
     return summary;
 }

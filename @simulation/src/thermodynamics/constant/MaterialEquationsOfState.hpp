@@ -141,7 +141,7 @@ inline constexpr MaterialEquationOfState forsteriteEquationOfState{
 };
 
 inline constexpr std::array defaultMaterialEquationsOfState{
-    ironEquationOfState,   forsteriteEquationOfState, basaltEquationOfState,
-    felsicEquationOfState, eclogiteEquationOfState,   sulfurEquationOfState,
+    ironEquationOfState,     forsteriteEquationOfState, basaltEquationOfState, felsicEquationOfState,
+    eclogiteEquationOfState, sulfurEquationOfState,     waterEquationOfState,
 };
 } // namespace derivean::simulation::thermodynamics

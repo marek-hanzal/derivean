@@ -30,6 +30,7 @@ template <const MaterialEquationOfState& equation> [[nodiscard]] constexpr Compo
 [[nodiscard]] ComponentLaw felsicLaw();
 [[nodiscard]] ComponentLaw eclogiteLaw();
 [[nodiscard]] ComponentLaw sulfurLaw();
+[[nodiscard]] ComponentLaw waterLaw();
 [[nodiscard]] std::span<const ComponentLaw> defaultComponentLaws() noexcept;
 [[nodiscard]] const MaterialEquationOfState* findMaterialEquationOfState(std::span<const ComponentLaw> laws,
                                                                          std::uint32_t component) noexcept;

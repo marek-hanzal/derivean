@@ -134,6 +134,7 @@ struct CellTargetImpactProperties {
                     const auto& equation = *lookup.equations[key];
                     if (layerIndex != basementLayerIndex &&
                         (equation.conservedChemicalFamily == thermodynamics::volatileChemicalFamily ||
+                         equation.conservedChemicalFamily == thermodynamics::hydrousChemicalFamily ||
                          equation.volatileCondensationTemperatureKelvin > 0.0)) {
                         continue;
                     }
@@ -233,6 +234,9 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
     }
     if (workingState.depletedMantleKeelThicknessMeters.size() != surfaceGrid.totalCellCount) {
         workingState.depletedMantleKeelThicknessMeters.assign(surfaceGrid.totalCellCount, 0.0F);
+    }
+    if (workingState.boundWaterMassPerSquareMeter.size() != surfaceGrid.totalCellCount) {
+        workingState.boundWaterMassPerSquareMeter.assign(surfaceGrid.totalCellCount, 0.0F);
     }
     if (workingState.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter.size() != surfaceGrid.totalCellCount) {
         workingState.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter.assign(surfaceGrid.totalCellCount, 0.0F);
@@ -342,6 +346,8 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
         result.subductionMantleRecycledMassKilograms = petrologySummary.subductionMantleRecycledMassKilograms;
         result.arcEmplacedCrustVolumeCubicMeters = petrologySummary.arcEmplacedCrustVolumeCubicMeters;
         result.arcEmplacedCrustMassKilograms = petrologySummary.arcEmplacedCrustMassKilograms;
+        result.degassedWaterMassKilograms = petrologySummary.degassedWaterMassKilograms;
+        result.mantleRecycledWaterMassKilograms = petrologySummary.mantleRecycledWaterMassKilograms;
         result.accretedRidgeBasaltVolumeCubicMeters = petrologySummary.accretedRidgeBasaltVolumeCubicMeters;
         result.accretedRidgeBasaltMassKilograms = petrologySummary.accretedRidgeBasaltMassKilograms;
         result.channelFlowTransportedVolumeCubicMeters = petrologySummary.channelFlowTransportedVolumeCubicMeters;

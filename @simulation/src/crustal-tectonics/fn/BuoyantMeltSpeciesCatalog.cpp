@@ -2,6 +2,7 @@
 
 #include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
+#include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -80,7 +81,8 @@ BuoyantMeltSpeciesCatalog buildBuoyantMeltSpeciesCatalog(std::span<const std::ui
             if (equation->volcanicExsolutionPartitionFactor > 1.0) {
                 entry.exsolutionPartitionBoost = equation->volcanicExsolutionPartitionFactor;
             }
-            if (equation->volatileCondensationTemperatureKelvin > 0.0 &&
+            if (equation->conservedChemicalFamily == thermodynamics::volatileChemicalFamily &&
+                equation->volatileCondensationTemperatureKelvin > 0.0 &&
                 equation->volcanicExsolutionPartitionFactor > 0.0) {
                 entry.isCondensableVolatile = true;
                 entry.volatileCondensationTemperatureKelvin = equation->volatileCondensationTemperatureKelvin;

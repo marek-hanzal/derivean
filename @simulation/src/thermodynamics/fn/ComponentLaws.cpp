@@ -27,9 +27,13 @@ ComponentLaw sulfurLaw() {
     return makeMaterialComponentLaw<sulfurEquationOfState>();
 }
 
+ComponentLaw waterLaw() {
+    return makeMaterialComponentLaw<waterEquationOfState>();
+}
+
 std::span<const ComponentLaw> defaultComponentLaws() noexcept {
-    static const std::array<ComponentLaw, 6> laws{
-        ironLaw(), forsteriteLaw(), basaltLaw(), felsicLaw(), eclogiteLaw(), sulfurLaw(),
+    static const std::array<ComponentLaw, 7> laws{
+        ironLaw(), forsteriteLaw(), basaltLaw(), felsicLaw(), eclogiteLaw(), sulfurLaw(), waterLaw(),
     };
     return laws;
 }

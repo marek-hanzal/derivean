@@ -57,6 +57,9 @@ bool compareCrustalPhysicalStateBitwise(const crustalSurface::CrustalSurfaceStat
            left.surfaceFluidHeatFluxWattsPerSquareMeter == right.surfaceFluidHeatFluxWattsPerSquareMeter &&
            left.thermalLithosphereThicknessMeters == right.thermalLithosphereThicknessMeters &&
            left.depletedMantleKeelThicknessMeters == right.depletedMantleKeelThicknessMeters &&
+           left.boundWaterMassPerSquareMeter == right.boundWaterMassPerSquareMeter &&
+           left.totalDegassedWaterMassKilograms == right.totalDegassedWaterMassKilograms &&
+           left.totalMantleRecycledWaterMassKilograms == right.totalMantleRecycledWaterMassKilograms &&
            left.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter ==
                right.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter &&
            left.subductedSlabPullDirectionEast == right.subductedSlabPullDirectionEast &&

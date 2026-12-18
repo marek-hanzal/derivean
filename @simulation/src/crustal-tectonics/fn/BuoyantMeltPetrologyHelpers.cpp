@@ -1,6 +1,7 @@
 #include "crustal-tectonics/fn/BuoyantMeltPetrologyHelpers.hpp"
 
 #include "crustal-surface/fn/EvaluateDifferentiationEligibility.hpp"
+#include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
 
@@ -56,6 +57,9 @@ void accumulateSpeciesIntoRecord(SurfaceFluidRecordAccumulator& accumulator,
                                  const thermodynamics::MaterialEquationOfState& equation, double referenceDensity,
                                  double logLiquidViscosity, double solidusZeroKelvin, double liquidusZeroKelvin,
                                  double massKilograms) noexcept {
+    if (equation.conservedChemicalFamily == thermodynamics::hydrousChemicalFamily) {
+        return;
+    }
     if (equation.volatileCondensationTemperatureKelvin > 0.0 && equation.volcanicExsolutionPartitionFactor > 0.0) {
         const double volatileVolume = massKilograms / referenceDensity;
         if (volatileVolume > 0.0) {

@@ -98,6 +98,7 @@ bool isSpeciesBuoyantEndmember(const SpeciesPropertyLookup& lookup, std::uint8_t
     }
     const auto& equation = *lookup.equations[speciesKey];
     if (equation.conservedChemicalFamily == thermodynamics::volatileChemicalFamily ||
+        equation.conservedChemicalFamily == thermodynamics::hydrousChemicalFamily ||
         equation.volatileCondensationTemperatureKelvin > 0.0) {
         return false;
     }

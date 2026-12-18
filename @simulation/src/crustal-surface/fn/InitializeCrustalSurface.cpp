@@ -234,6 +234,9 @@ std::expected<CrustalSurfaceState, std::string> initializeCrustalSurface(
     state.surfaceFluidHeatFluxWattsPerSquareMeter.assign(surfaceCellCount, 0.0F);
     state.thermalLithosphereThicknessMeters.assign(surfaceCellCount, 0.0F);
     state.depletedMantleKeelThicknessMeters.assign(surfaceCellCount, 0.0F);
+    state.boundWaterMassPerSquareMeter.assign(surfaceCellCount, 0.0F);
+    state.totalDegassedWaterMassKilograms = 0.0;
+    state.totalMantleRecycledWaterMassKilograms = 0.0;
     state.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter.assign(surfaceCellCount, 0.0F);
     state.subductedSlabPullDirectionEast.assign(surfaceCellCount, 0.0F);
     state.subductedSlabPullDirectionNorth.assign(surfaceCellCount, 0.0F);

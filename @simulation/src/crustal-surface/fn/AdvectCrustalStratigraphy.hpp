@@ -53,6 +53,10 @@ struct StratigraphicPetrologySummary {
     double subductionMantleRecycledMassKilograms = 0.0;
     double arcEmplacedCrustVolumeCubicMeters = 0.0;
     double arcEmplacedCrustMassKilograms = 0.0;
+    double subductedBoundWaterMassKilograms = 0.0;
+    double arcRetainedWaterMassKilograms = 0.0;
+    double degassedWaterMassKilograms = 0.0;
+    double mantleRecycledWaterMassKilograms = 0.0;
     double accretedRidgeBasaltVolumeCubicMeters = 0.0;
     double accretedRidgeBasaltMassKilograms = 0.0;
     double channelFlowTransportedVolumeCubicMeters = 0.0;

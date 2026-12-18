@@ -132,6 +132,13 @@ struct CrustalSurfaceState {
     // extraction, advected conservatively with plates via Zalesak FCT, and eroded by hot asthenosphere or delamination
     // (Jordan 1978; Pollack 1986; Schutt & Lesher 2006; Capitanio et al. 2020; Pearson et al. 2021).
     std::vector<float> depletedMantleKeelThicknessMeters;
+    // Conserved bound H2O mass per unit surface area [kg H2O / m^2] hosted in hydrated oceanic/crustal minerals
+    // (Schmidt & Poli 1998; Hirschmann 2006), initialized to 0.0F on dry planets and advected via Zalesak FCT.
+    std::vector<float> boundWaterMassPerSquareMeter;
+    // Cumulative H2O mass [kg] exsolved/degassed during hydrous arc magmatism and basal metabasalt anatexis.
+    double totalDegassedWaterMassKilograms = 0.0;
+    // Cumulative subducted/recycled H2O mass [kg] returned conservatively to the 3D upper mantle as waterComponent.
+    double totalMantleRecycledWaterMassKilograms = 0.0;
     // Persistent trench-localized subducted negative-buoyancy slab mass per unit area [kg/m^2] and local tangent unit
     // pull direction (east, north) driving one-sided oceanic slab pull (Forsyth & Uyeda 1975; Conrad & Lithgow-
     // Bertelloni 2002; Turcotte & Schubert 2014 Ch. 6).

@@ -47,8 +47,8 @@ namespace {
 
 void checkSixSpeciesEquationsAndAiryIsostasy(int& failures) {
     const auto laws = thermodynamics::defaultComponentLaws();
-    requireSimulationCondition(failures, laws.size() == 6U,
-                               "Default dry planetary geology catalog registers all 6 rock and volatile species");
+    requireSimulationCondition(failures, laws.size() == 7U,
+                               "Default planetary geology catalog registers all 7 rock, volatile, and hydrous species");
 
     const auto* iron = thermodynamics::findMaterialEquationOfState(laws, thermodynamics::ironComponent);
     const auto* forsterite = thermodynamics::findMaterialEquationOfState(laws, thermodynamics::forsteriteComponent);
@@ -56,12 +56,15 @@ void checkSixSpeciesEquationsAndAiryIsostasy(int& failures) {
     const auto* felsic = thermodynamics::findMaterialEquationOfState(laws, thermodynamics::felsicComponent);
     const auto* eclogite = thermodynamics::findMaterialEquationOfState(laws, thermodynamics::eclogiteComponent);
     const auto* sulfur = thermodynamics::findMaterialEquationOfState(laws, thermodynamics::sulfurComponent);
+    const auto* water = thermodynamics::findMaterialEquationOfState(laws, thermodynamics::waterComponent);
     requireSimulationCondition(failures,
                                iron != nullptr && forsterite != nullptr && basalt != nullptr && felsic != nullptr &&
-                                   eclogite != nullptr && sulfur != nullptr,
-                               "All 6 dry planetary species equations of state are resolvable by component key");
+                                   eclogite != nullptr && sulfur != nullptr && water != nullptr &&
+                                   water->conservedChemicalFamily == thermodynamics::hydrousChemicalFamily,
+                               "All 7 planetary species equations of state are resolvable by component key with "
+                               "independent hydrousChemicalFamily");
     if (iron == nullptr || forsterite == nullptr || basalt == nullptr || felsic == nullptr || eclogite == nullptr ||
-        sulfur == nullptr) {
+        sulfur == nullptr || water == nullptr) {
         return;
     }
 
@@ -101,6 +104,7 @@ void checkSixSpeciesEquationsAndAiryIsostasy(int& failures) {
         world::CompensatedSum metallic{};
         world::CompensatedSum silicate{};
         world::CompensatedSum volatileFamily{};
+        world::CompensatedSum hydrousFamily{};
         for (const auto& entry : currentFields.components) {
             const auto* equation = thermodynamics::findMaterialEquationOfState(laws, entry.component);
             if (equation == nullptr) {
@@ -112,10 +116,12 @@ void checkSixSpeciesEquationsAndAiryIsostasy(int& failures) {
                 world::accumulate(silicate, entry.kilograms);
             } else if (equation->conservedChemicalFamily == thermodynamics::volatileChemicalFamily) {
                 world::accumulate(volatileFamily, entry.kilograms);
+            } else if (equation->conservedChemicalFamily == thermodynamics::hydrousChemicalFamily) {
+                world::accumulate(hydrousFamily, entry.kilograms);
             }
         }
-        return std::array<double, 3>{world::combined(metallic), world::combined(silicate),
-                                     world::combined(volatileFamily)};
+        return std::array<double, 4>{world::combined(metallic), world::combined(silicate),
+                                     world::combined(volatileFamily), world::combined(hydrousFamily)};
     };
 
     const auto beforeFamilies = computeFamilyMasses(fields);
@@ -143,7 +149,7 @@ void checkSixSpeciesEquationsAndAiryIsostasy(int& failures) {
 
     const auto afterFamilies = computeFamilyMasses(fields);
     const double afterEnergy = computeTotalEnergy(fields);
-    for (std::size_t family = 0U; family < 3U; ++family) {
+    for (std::size_t family = 0U; family < 4U; ++family) {
         const double relativeError =
             std::abs(afterFamilies[family] - beforeFamilies[family]) / std::max(beforeFamilies[family], 1.0);
         requireSimulationCondition(failures, relativeError < 1.0e-13,

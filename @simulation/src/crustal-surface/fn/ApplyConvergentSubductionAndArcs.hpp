@@ -14,6 +14,10 @@ struct ConvergentSubductionSummary {
     double mantleRecycledMassKilograms = 0.0;
     double arcEmplacedVolumeCubicMeters = 0.0;
     double arcEmplacedMassKilograms = 0.0;
+    double subductedBoundWaterMassKilograms = 0.0;
+    double arcRetainedWaterMassKilograms = 0.0;
+    double degassedWaterMassKilograms = 0.0;
+    double mantleRecycledWaterMassKilograms = 0.0;
     std::uint32_t activeTrenchCellCount = 0U;
     std::uint32_t activeArcCellCount = 0U;
     double arcFluxFiftyPercentAreaFraction = 0.0;

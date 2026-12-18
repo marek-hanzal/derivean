@@ -36,6 +36,7 @@ namespace {
     const auto* targetEquation = lookup.equations[targetSpeciesKey];
     if (targetEquation == nullptr ||
         targetEquation->conservedChemicalFamily == thermodynamics::volatileChemicalFamily ||
+        targetEquation->conservedChemicalFamily == thermodynamics::hydrousChemicalFamily ||
         targetEquation->volatileCondensationTemperatureKelvin > 0.0) {
         return 0.0;
     }

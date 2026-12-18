@@ -5,6 +5,7 @@
 #include "chronology/constant/JulianTime.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
+#include "thermodynamics/constant/HydrousMaterialEquationOfState.hpp"
 #include "thermodynamics/schema/MaterialEquationOfState.hpp"
 
 namespace derivean::simulation::thermodynamics {

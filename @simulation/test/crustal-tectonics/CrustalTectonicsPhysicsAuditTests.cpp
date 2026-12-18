@@ -46,7 +46,7 @@ void checkMultiProductThreeDimensionalPetrologyAccumulation(int& failures) {
         return;
     }
 
-    constexpr std::uint32_t secondaryMaficProductKey = 8U;
+    constexpr std::uint32_t secondaryMaficProductKey = 9U;
     const auto defaultLaws = thermodynamics::defaultComponentLaws();
     std::vector<thermodynamics::ComponentLaw> customLaws(defaultLaws.begin(), defaultLaws.end());
     auto customProductLaw = customLaws[2];

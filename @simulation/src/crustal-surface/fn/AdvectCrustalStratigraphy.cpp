@@ -5,6 +5,8 @@
 // and coordinates convergent subduction + offset arcs, petrology, ductile channel flow, and Airy isostasy.
 #include "crustal-surface/fn/AdvectCrustalStratigraphy.hpp"
 
+#include "crustal-surface/fn/ColumnRecycledCrustAggregation.hpp"
+
 #include "crustal-surface/constant/CratonicKeelConstants.hpp"
 #include "crustal-surface/fn/AdvectStratigraphyFluxCorrected.hpp"
 #include "crustal-surface/fn/ApplyContinuousRidgeDecompression.hpp"
@@ -172,39 +174,12 @@ std::vector<double> aggregateSurfaceCellQuantityToMantleColumns(
     std::vector<world::CompensatedSum> columnSums(mapping.mantleColumnCount);
     bool hasAnyPositive = false;
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        const double value = cellQuantities[cellIndex];
-        if (!(value > 0.0)) {
-            continue;
-        }
-        if (hasAreaPreservingWeights) {
-            const auto& stencilColumns = mapping.barycentricMantleColumns[cellIndex];
-            const auto& stencilWeights = mapping.areaPreservingMantleWeights[cellIndex];
-            double validWeightSum = 0.0;
-            for (std::size_t corner = 0U; corner < 3U; ++corner) {
-                if (stencilColumns[corner] < mapping.mantleColumnCount && stencilWeights[corner] > 0.0) {
-                    validWeightSum += stencilWeights[corner];
-                }
-            }
-            if (validWeightSum > 0.0) {
-                const double inverseValidWeightSum = 1.0 / validWeightSum;
-                for (std::size_t corner = 0U; corner < 3U; ++corner) {
-                    const std::uint32_t mantleColumn = stencilColumns[corner];
-                    const double weight = stencilWeights[corner];
-                    if (mantleColumn < mapping.mantleColumnCount && weight > 0.0) {
-                        world::accumulate(columnSums[mantleColumn], value * (weight * inverseValidWeightSum));
-                        hasAnyPositive = true;
-                    }
-                }
-                continue;
-            }
-        }
-        if (hasParentColumnFallback) {
-            const std::uint32_t parentColumn = mapping.parentMantleColumnBySurfaceCell[cellIndex];
-            if (parentColumn < mapping.mantleColumnCount) {
-                world::accumulate(columnSums[parentColumn], value);
+        distributeSurfaceCellQuantityToMantleColumns(
+            mapping, cellIndex, cellQuantities[cellIndex], hasAreaPreservingWeights, hasParentColumnFallback,
+            [&](std::uint32_t mantleColumn, double columnContribution) {
+                world::accumulate(columnSums[mantleColumn], columnContribution);
                 hasAnyPositive = true;
-            }
-        }
+            });
     }
     if (hasAnyPositive) {
         columnTotals.resize(mapping.mantleColumnCount, 0.0);
@@ -328,6 +303,11 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
             std::ranges::any_of(stateInOut.depletedMantleKeelThicknessMeters, [](float thickness) noexcept {
                 return thickness > 0.0F;
             });
+        const bool hasAnyBoundWater =
+            stateInOut.boundWaterMassPerSquareMeter.size() == cellCount &&
+            std::ranges::any_of(stateInOut.boundWaterMassPerSquareMeter, [](float waterMassPerArea) noexcept {
+                return waterMassPerArea > 0.0F;
+            });
 
         std::vector<double> cellAccretedMassKilograms(cellCount, 0.0);
         world::CompensatedSum totalAccretedVolume{};
@@ -353,6 +333,14 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
                                                                 advectionScratch, workQueue);
                 maximumAdvectionRelativeError =
                     std::max(maximumAdvectionRelativeError, keelSubstepMetrics.volumeConservationRelativeError);
+            }
+            if (hasAnyBoundWater) {
+                const FluxCorrectedAdvectionStepMetrics waterSubstepMetrics =
+                    advectExtensiveScalarFluxCorrectedTransport(advectionStencil, cellCount, edgeCount,
+                                                                stateInOut.boundWaterMassPerSquareMeter,
+                                                                advectionScratch, workQueue);
+                maximumAdvectionRelativeError =
+                    std::max(maximumAdvectionRelativeError, waterSubstepMetrics.volumeConservationRelativeError);
             }
             if (hasAnyPlasticDamage) {
                 advectIntensiveScalarSlopeLimitedGather(advectionStencil, cellCount, edgeCount,
@@ -548,6 +536,10 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
     petrologySummary.subductionMantleRecycledMassKilograms = subductionSummary.mantleRecycledMassKilograms;
     petrologySummary.arcEmplacedCrustVolumeCubicMeters = subductionSummary.arcEmplacedVolumeCubicMeters;
     petrologySummary.arcEmplacedCrustMassKilograms = subductionSummary.arcEmplacedMassKilograms;
+    petrologySummary.subductedBoundWaterMassKilograms = subductionSummary.subductedBoundWaterMassKilograms;
+    petrologySummary.arcRetainedWaterMassKilograms = subductionSummary.arcRetainedWaterMassKilograms;
+    petrologySummary.degassedWaterMassKilograms += subductionSummary.degassedWaterMassKilograms;
+    petrologySummary.mantleRecycledWaterMassKilograms += subductionSummary.mantleRecycledWaterMassKilograms;
     petrologySummary.columnSubductionRecycledMasses = std::move(subductionSummary.columnSubductionRecycledMasses);
     petrologySummary.accretedRidgeBasaltVolumeCubicMeters = accretedRidgeBasaltVolumeCubicMeters;
     petrologySummary.accretedRidgeBasaltMassKilograms = accretedRidgeBasaltMassKilograms;

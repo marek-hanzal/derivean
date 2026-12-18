@@ -96,6 +96,7 @@ RidgeDecompressionSubstepSummary applyContinuousRidgeDecompressionSubstep(
     const bool canAccreteRidgeBasalt =
         basementEquation != nullptr && ridgeMeltEquation != nullptr &&
         ridgeMeltEquation->conservedChemicalFamily != thermodynamics::volatileChemicalFamily &&
+        ridgeMeltEquation->conservedChemicalFamily != thermodynamics::hydrousChemicalFamily &&
         !(ridgeMeltEquation->volatileCondensationTemperatureKelvin > 0.0) &&
         inputs.upperMantleTemperatureKelvin.size() == cellCount;
 

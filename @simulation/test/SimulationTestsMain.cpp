@@ -15,6 +15,7 @@ int runAstronomyCalendarAndBoundaryTests();
 int runAstronomyOrbitalAndTidalSpinTests();
 int runCalculationGraphTests();
 int runColumnMatterTests();
+int runContinentCycleTests();
 int runConvectionTectonicsHistoryBenchmark();
 int runCrustalImpactsCoreTests();
 int runCrustalSurfaceBenchmarkTests();
@@ -75,6 +76,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "astronomyOrbitalTidalSpin", .core = runAstronomyOrbitalAndTidalSpinTests},
     {.name = "calculationGraph", .core = runCalculationGraphTests},
     {.name = "columnMatter", .core = runColumnMatterTests},
+    {.name = "continentCycle", .core = runContinentCycleTests},
     {.name = "convectionTectonicsHistory", .integration = runConvectionTectonicsHistoryBenchmark, .explicitOnly = true},
     {.name = "crustalImpacts", .core = runCrustalImpactsCoreTests},
     {.name = "crustalSurface", .core = runCrustalSurfaceCoreTests, .integration = runCrustalSurfaceIntegrationTests},
