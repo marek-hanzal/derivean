@@ -1,5 +1,5 @@
-// Cohesive L_surface multi-species surface fluid transport orchestrator (~556 lines): canonical source ordering,
-// co-eruption province synchronization, permeability evaluation, joint gravity-current solve, pending carry-over, and
+// Cohesive L_surface multi-species surface fluid transport orchestrator (~605 lines): canonical source ordering,
+// exact per-source arrival timing, permeability evaluation, joint gravity-current solve, pending carry-over, and
 // deterministic commit.
 #include "crustal-surface/fn/EvolveSurfaceFluidTransport.hpp"
 
@@ -277,96 +277,9 @@ SurfaceFluidTransportSummary evolveSurfaceFluidTransport(const world::voronoiSph
             injections.push_back(injection);
         }
 
-        // Co-inject spatially overlapping positive-duration L_mantle volcanic columns within a 4x timescale window as
-        // one simultaneous continuous volcanic province at their volume-weighted mean spread duration. Prevents small
-        // inter-column cooling-duration differences from injecting adjacent L_mantle barycentric hats sequentially as
-        // isolated cones that evacuate L_mantle vertices and collide into artificial triangular waffle ridges at
-        // L_mantle triangle centers, while leaving spatially disjoint or widely staggered eruptions completely
-        // decoupled and strictly permutation-invariant.
-        if (injections.size() >= 2U) {
-            constexpr std::uint32_t invalidInjectionIndex = ~0U;
-            constexpr double maximumProvinceDurationRatio = 4.0;
-            std::vector<std::uint32_t> parent(injections.size());
-            std::iota(parent.begin(), parent.end(), 0U);
-            const auto findRoot = [&](std::uint32_t node) noexcept {
-                while (parent[node] != node) {
-                    parent[node] = parent[parent[node]];
-                    node = parent[node];
-                }
-                return node;
-            };
-            const auto unite = [&](std::uint32_t firstNode, std::uint32_t secondNode) noexcept {
-                const std::uint32_t firstRoot = findRoot(firstNode);
-                const std::uint32_t secondRoot = findRoot(secondNode);
-                if (firstRoot != secondRoot) {
-                    parent[std::max(firstRoot, secondRoot)] = std::min(firstRoot, secondRoot);
-                }
-            };
-
-            std::vector<std::uint32_t> latestInjectionByCell(cellCount, invalidInjectionIndex);
-            for (std::uint32_t injectionIndex = 0U; injectionIndex < injections.size(); ++injectionIndex) {
-                const auto& injection = injections[injectionIndex];
-                if (!(injection.spreadDurationSeconds > 0.0) || injection.distribution == nullptr) {
-                    continue;
-                }
-                for (const std::uint32_t sourceCell : injection.distribution->sourceCells) {
-                    const std::uint32_t previousIndex = latestInjectionByCell[sourceCell];
-                    if (previousIndex != invalidInjectionIndex &&
-                        injections[previousIndex].spreadDurationSeconds <=
-                            maximumProvinceDurationRatio * injection.spreadDurationSeconds) {
-                        unite(previousIndex, injectionIndex);
-                    }
-                    latestInjectionByCell[sourceCell] = injectionIndex;
-                }
-            }
-
-            std::vector<world::CompensatedSum> provinceVolumeSums(injections.size());
-            std::vector<world::CompensatedSum> provinceWeightedDurationSums(injections.size());
-            std::vector<std::uint32_t> provinceMemberCounts(injections.size(), 0U);
-            for (std::uint32_t injectionIndex = 0U; injectionIndex < injections.size(); ++injectionIndex) {
-                const auto& injection = injections[injectionIndex];
-                if (!(injection.spreadDurationSeconds > 0.0)) {
-                    continue;
-                }
-                const std::uint32_t root = findRoot(injectionIndex);
-                const double volumeWeight = std::max(injection.emergingFluidVolumeCubicMeters, 1.0);
-                world::accumulate(provinceVolumeSums[root], volumeWeight);
-                world::accumulate(provinceWeightedDurationSums[root], volumeWeight * injection.spreadDurationSeconds);
-                ++provinceMemberCounts[root];
-            }
-
-            double synchronizedMaximumSpreadTimeSeconds = 0.0;
-            if (hasPendingMobileFluid) {
-                for (const auto& pendingCell : stateInOut.pendingMobileSurfaceFluid.cells) {
-                    if (pendingCell.thicknessMeters > 0.0) {
-                        synchronizedMaximumSpreadTimeSeconds =
-                            std::max(synchronizedMaximumSpreadTimeSeconds,
-                                     std::max(pendingCell.remainingSpreadDurationSeconds, 0.0));
-                    }
-                }
-            }
-            for (std::uint32_t injectionIndex = 0U; injectionIndex < injections.size(); ++injectionIndex) {
-                auto& injection = injections[injectionIndex];
-                if (!(injection.spreadDurationSeconds > 0.0)) {
-                    continue;
-                }
-                const std::uint32_t root = findRoot(injectionIndex);
-                if (provinceMemberCounts[root] >= 2U) {
-                    const double totalWeight = world::combined(provinceVolumeSums[root]);
-                    if (totalWeight > 0.0) {
-                        injection.spreadDurationSeconds =
-                            world::combined(provinceWeightedDurationSums[root]) / totalWeight;
-                    }
-                }
-                synchronizedMaximumSpreadTimeSeconds =
-                    std::max(synchronizedMaximumSpreadTimeSeconds, injection.spreadDurationSeconds);
-            }
-            maximumSpreadTimeSeconds = synchronizedMaximumSpreadTimeSeconds;
-            for (auto& injection : injections) {
-                injection.injectTimeSeconds = std::max(0.0, maximumSpreadTimeSeconds - injection.spreadDurationSeconds);
-            }
-        }
-
+        // Preserve each source's exact physical spreadDurationSeconds and injectTimeSeconds from 3D melt ascent;
+        // AdvanceSurfaceFluidGravityCurrent handles chronological arrival and dynamic edge-contact merging cleanly
+        // without overwriting arrival timestamps or transitively chaining overlapping columns (Astra T1).
         SurfaceFluidTransportWorkspace workspace{
             .thicknessMeters = std::vector<double>(cellCount, 0.0),
             .temperatureKelvin = std::vector<double>(cellCount, 0.0),

@@ -4,11 +4,13 @@
 #include "crustal-surface/fn/AdvectCrustalStratigraphy.hpp"
 #include "crustal-surface/fn/ApplyStratigraphicPetrology.hpp"
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
+#include "crustal-surface/fn/DistributeBuoyantFluidByPermeability.hpp"
 #include "crustal-surface/fn/EvolveCrustalSurface.hpp"
 #include "crustal-surface/fn/EvolveSurfaceFluidTransport.hpp"
 #include "crustal-surface/fn/InitializeCrustalSurface.hpp"
 #include "crustal-surface/fn/SolveCrustalChannelFlow.hpp"
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
+#include "crustal-surface/fn/SurfaceFluidHighwayKernels.hpp"
 #include "crustal-tectonics/fn/BuoyantMeltPetrologyHelpers.hpp"
 #include "crustal-tectonics/fn/EvolveConvectionAndTectonics.hpp"
 #include "matter/fn/MaterialTotals.hpp"
@@ -1813,19 +1815,21 @@ void checkAuditP1MonotoneConvergenceAndMobilePersistence(int& failures) {
             "buoyancy, resumes to complete authoritative state parity (emplaced, pending, species, heat flux, and "
             "next committed step bitwise equal unshifted; <2e-4 m float32 ULP under mid-flight Airy refresh)");
 
-        // 2b. Thin-rim solidification during pause (1.0e16 m^3 barycentric hat, limit=4 -> limit=4 -> limit=96):
+        // 2b. Thin-rim solidification during pause (1.0e16 m^3 barycentric hat, limit=4 -> limit=4 -> default 512):
         // verifies solidified outer-rim cells reachable downhill of the unfinished mobile core stay in pending
         // carry-over without premature surfaceCap/heat-flux commit and match uninterrupted reference bit-for-bit,
-        // including the next committed step.
+        // including the next committed step (under physical Darcy-Weisbach turbulent bed drag, a 10^7 km^3 pole-to-pole
+        // flood completes radiative lockup naturally in ~300 substeps rather than <96 vacuum free-fall substeps).
         crustalSurface::SurfaceFluidSourceRecord rimSolidifyingSource = thickMixedSource;
         rimSolidifyingSource.emergingFluidVolumeCubicMeters = 1.0e16;
         rimSolidifyingSource.refractorySpecies[0U].volumeFraction = 0.65;
         rimSolidifyingSource.refractorySpecies[1U].volumeFraction = 0.35;
+        const crustalSurface::CrustalSurfaceConfiguration rimCompletionConfiguration{};
 
         auto rimReferenceState = baseState;
         const auto rimReferenceSummary = crustalSurface::evolveSurfaceFluidTransport(
             surfaceGrid, *mapping, lookup, std::span{&rimSolidifyingSource, 1U}, gravity, stepDurationSeconds,
-            resumedConfiguration, rimReferenceState, false);
+            rimCompletionConfiguration, rimReferenceState, false);
 
         auto rimDoublePausedSingle = baseState;
         auto rimDoublePausedEight = baseState;
@@ -1841,7 +1845,7 @@ void checkAuditP1MonotoneConvergenceAndMobilePersistence(int& failures) {
                                                         pausedConfiguration, rimDoublePausedSingle, false);
         const auto rimResumeFinalSummary =
             crustalSurface::evolveSurfaceFluidTransport(surfaceGrid, *mapping, lookup, {}, gravity, stepDurationSeconds,
-                                                        resumedConfiguration, rimDoublePausedSingle, false);
+                                                        rimCompletionConfiguration, rimDoublePausedSingle, false);
 
         static_cast<void>(crustalSurface::evolveSurfaceFluidTransport(
             surfaceGrid, *mapping, lookup, std::span{&rimSolidifyingSource, 1U}, gravity, stepDurationSeconds,
@@ -1850,7 +1854,7 @@ void checkAuditP1MonotoneConvergenceAndMobilePersistence(int& failures) {
                                                                       stepDurationSeconds, pausedConfiguration,
                                                                       rimDoublePausedEight, false, &eightQueue));
         static_cast<void>(crustalSurface::evolveSurfaceFluidTransport(surfaceGrid, *mapping, lookup, {}, gravity,
-                                                                      stepDurationSeconds, resumedConfiguration,
+                                                                      stepDurationSeconds, rimCompletionConfiguration,
                                                                       rimDoublePausedEight, false, &eightQueue));
 
         double maximumRimContinuationDifferenceMeters = 0.0;
@@ -2124,6 +2128,138 @@ void checkPhase4g6b2VolatileCompactionGuardAndLocalChannelFlow(int& failures) {
     }
 }
 
+void checkAstraT1ArrivalContinuityAndThinFilmCooling(int& failures) {
+    const auto hierarchy = sphericalMultigrid::acquireSphericalGridHierarchy(4U);
+    const auto mapping = sphericalMultigrid::acquireMantleToSurfaceGridMapping(2U, 4U);
+    requireSimulationCondition(failures, hierarchy && mapping, "Astra T1 hierarchy L2->L4 acquires");
+    if (!hierarchy || !mapping) {
+        return;
+    }
+    const auto& mantleGrid = *hierarchy->gridsByLevel[2U];
+    const auto& surfaceGrid = *hierarchy->gridsByLevel.back();
+    const std::uint32_t cellCount = surfaceGrid.totalCellCount;
+    const auto lookup = crustalSurface::buildSpeciesPropertyLookup(thermodynamics::defaultComponentLaws());
+    const std::vector<double> gravity(cellCount, 9.81);
+    const crustalSurface::CrustalSurfaceConfiguration configuration{};
+    const double stepDurationSeconds = 1.0e6 * chronology::secondsPerJulianYear;
+    core::WorkQueue fourQueue(4U);
+
+    // 1. Exact arrival-time continuity across the former 4x union-find cliff: (1 yr, 4 yr) vs (1 yr, 4.000001 yr)
+    // and transitive triple (1 yr, 4 yr, 16 yr) vs (1 yr, 4.000001 yr, 16.00001 yr), plus A->B->C == C->B->A & 1T==4T.
+    auto runTuple = [&](std::span<const double> spreadYears, bool reverseOrder, core::WorkQueue* queue,
+                        crustalSurface::SurfaceFluidTransportSummary& summaryOut) {
+        auto state = makeFlatAuditSurfaceState(2U, 4U, cellCount);
+        std::vector<crustalSurface::SurfaceFluidSourceRecord> records;
+        records.reserve(spreadYears.size());
+        for (std::size_t index = 0U; index < spreadYears.size(); ++index) {
+            crustalSurface::SurfaceFluidSourceRecord record{};
+            record.mantleColumnIndex = (index == 0U) ? 0U : mantleGrid.cellNeighborIndices[0U][index - 1U];
+            record.emergingFluidVolumeCubicMeters = 2.0e13;
+            record.sourceFluidTemperatureKelvin = 1600.0;
+            record.remainingCoolingDurationSeconds = spreadYears[index] * chronology::secondsPerJulianYear;
+            record.dominantFluidComponent = thermodynamics::basaltComponent;
+            records.push_back(record);
+        }
+        if (reverseOrder) {
+            std::ranges::reverse(records);
+        }
+        summaryOut = crustalSurface::evolveSurfaceFluidTransport(
+            surfaceGrid, *mapping, lookup, records, gravity, stepDurationSeconds, configuration, state, true, queue);
+        return state;
+    };
+
+    crustalSurface::SurfaceFluidTransportSummary pairSummaryA{};
+    crustalSurface::SurfaceFluidTransportSummary pairSummaryB{};
+    const std::array<double, 2U> pairTimesA{1.0, 4.0};
+    const std::array<double, 2U> pairTimesB{1.0, 4.000001};
+    const auto pairStateA = runTuple(pairTimesA, false, nullptr, pairSummaryA);
+    const auto pairStateB = runTuple(pairTimesB, false, nullptr, pairSummaryB);
+    double maximumPairThicknessJumpMeters = 0.0;
+    for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+        maximumPairThicknessJumpMeters =
+            std::max(maximumPairThicknessJumpMeters,
+                     std::abs(static_cast<double>(pairStateA.emplacedSurfaceFluidThicknessMeters[cell]) -
+                              static_cast<double>(pairStateB.emplacedSurfaceFluidThicknessMeters[cell])));
+    }
+
+    crustalSurface::SurfaceFluidTransportSummary tripleSummaryA{};
+    crustalSurface::SurfaceFluidTransportSummary tripleSummaryB{};
+    crustalSurface::SurfaceFluidTransportSummary tripleSummaryReversed{};
+    crustalSurface::SurfaceFluidTransportSummary tripleSummaryFourThread{};
+    const std::array<double, 3U> tripleTimesA{1.0, 4.0, 16.0};
+    const std::array<double, 3U> tripleTimesB{1.0, 4.000001, 16.00001};
+    const auto tripleStateA = runTuple(tripleTimesA, false, nullptr, tripleSummaryA);
+    const auto tripleStateB = runTuple(tripleTimesB, false, nullptr, tripleSummaryB);
+    const auto tripleStateReversed = runTuple(tripleTimesA, true, nullptr, tripleSummaryReversed);
+    const auto tripleStateFourThread = runTuple(tripleTimesA, false, &fourQueue, tripleSummaryFourThread);
+    double maximumTripleThicknessJumpMeters = 0.0;
+    for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+        maximumTripleThicknessJumpMeters =
+            std::max(maximumTripleThicknessJumpMeters,
+                     std::abs(static_cast<double>(tripleStateA.emplacedSurfaceFluidThicknessMeters[cell]) -
+                              static_cast<double>(tripleStateB.emplacedSurfaceFluidThicknessMeters[cell])));
+    }
+
+    // 2. Thin-film (< 1 mm) radiative cooling matches updateSurfaceFluidCellSubstepLimit heat capacity exactly
+    // (scalar == Highway SIMD bit-exact) and freezes a 2-micron film below lockup in < 0.5 s without trapping substeps.
+    constexpr double thinFilmThicknessMeters = 2.0e-6;
+    const double scalarCooledKelvin = crustalSurface::coolSurfaceFluidRadiatively(
+        1950.0, 265.0, thinFilmThicknessMeters, 2900.0, 2400.0, 0.90, 0.12, 0.5);
+    std::array<double, 8U> simdInputTemperatures{};
+    std::array<double, 8U> simdAmbientTemperatures{};
+    std::array<double, 8U> simdThicknesses{};
+    std::array<double, 8U> simdCooledTemperatures{};
+    simdInputTemperatures.fill(1950.0);
+    simdAmbientTemperatures.fill(265.0);
+    simdThicknesses.fill(thinFilmThicknessMeters);
+    crustalSurface::coolSurfaceFluidRadiativelyUniformVectorized(
+        simdInputTemperatures.data(), simdAmbientTemperatures.data(), simdThicknesses.data(), 2900.0, 2400.0, 0.90,
+        simdInputTemperatures.size(), 0.12, 0.5, simdCooledTemperatures.data());
+    const double simdCooledKelvin = simdCooledTemperatures[0U];
+
+    // 3. Resolution-independent Darcy-Weisbach turbulent sheet-flow discharge (Huppert & Sparks 1985; Williams et al.
+    // 1998): identical physical slope S = dEta/dx = 0.002 at dx = 200 km vs dx = 50 km yields identical discharge Q.
+    constexpr double sheetThicknessMeters = 40.0;
+    constexpr double edgeWidthMeters = 100'000.0;
+    const crustalSurface::SurfaceFluidOutflowNeighborEdge coarseEdge{
+        .neighborCellIndex = 1U,
+        .edgeWidthMeters = edgeWidthMeters,
+        .edgeWidthOverCenterDistance = edgeWidthMeters / 200'000.0,
+    };
+    const crustalSurface::SurfaceFluidOutflowNeighborEdge fineEdge{
+        .neighborCellIndex = 1U,
+        .edgeWidthMeters = edgeWidthMeters,
+        .edgeWidthOverCenterDistance = edgeWidthMeters / 50'000.0,
+    };
+    const double highViscousMobility = 1.0e12;
+    const double coarseDischarge = crustalSurface::computeSurfaceFluidEdgeDischarge(
+        highViscousMobility, sheetThicknessMeters, 9.81, 400.0, coarseEdge);
+    const double fineDischarge = crustalSurface::computeSurfaceFluidEdgeDischarge(
+        highViscousMobility, sheetThicknessMeters, 9.81, 100.0, fineEdge);
+    const double dischargeRelativeDifference =
+        std::abs(coarseDischarge - fineDischarge) / std::max({coarseDischarge, fineDischarge, 1.0});
+
+    if (currentTest.verbose) {
+        std::printf("[Astra T1] pairJump=%.2e m tripleJump=%.2e m thinFilmCool=%.1f K (SIMD==scalar:%d) "
+                    "turbSlopeRelDiff=%.2e rev==fwd:%d 1T==4T:%d\n",
+                    maximumPairThicknessJumpMeters, maximumTripleThicknessJumpMeters, scalarCooledKelvin,
+                    (scalarCooledKelvin == simdCooledKelvin) ? 1 : 0, dischargeRelativeDifference,
+                    (tripleStateA == tripleStateReversed) ? 1 : 0, (tripleStateA == tripleStateFourThread) ? 1 : 0);
+    }
+    requireSimulationCondition(
+        failures,
+        maximumPairThicknessJumpMeters < 1.0e-5 && maximumTripleThicknessJumpMeters < 1.0e-5 &&
+            pairStateA.pendingMobileSurfaceFluid.cells.empty() &&
+            tripleStateA.pendingMobileSurfaceFluid.cells.empty() &&
+            pairSummaryA.relativeVolumeConservationError < 1.0e-12 &&
+            tripleSummaryA.relativeVolumeConservationError < 1.0e-12 && tripleStateA == tripleStateReversed &&
+            tripleStateA == tripleStateFourThread && scalarCooledKelvin < 1550.0 &&
+            scalarCooledKelvin == simdCooledKelvin && dischargeRelativeDifference < 1.0e-12,
+        "Astra T1: overlapping sources preserve exact arrival times without 4x cliff or transitive chaining, "
+        "thin films (<1 mm) cool at physical heat capacity (SIMD==scalar), turbulent discharge is dx-independent, "
+        "and A->B->C == C->B->A & 1T == 4T");
+}
+
 } // namespace
 
 void runCrustalSurfacePhysicsAuditTests(int& failures) {
@@ -2136,6 +2272,7 @@ void runCrustalSurfacePhysicsAuditTests(int& failures) {
     checkReauditP1SulfurSurvivalAndP2SingleFluxCondensation(failures);
     checkAuditP1MonotoneConvergenceAndMobilePersistence(failures);
     checkPhase4g6b2VolatileCompactionGuardAndLocalChannelFlow(failures);
+    checkAstraT1ArrivalContinuityAndThinFilmCooling(failures);
 }
 
 } // namespace derivean::simulation::test

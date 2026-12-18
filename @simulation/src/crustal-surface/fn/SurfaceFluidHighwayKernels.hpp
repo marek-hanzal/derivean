@@ -35,17 +35,21 @@ namespace derivean::simulation::crustalSurface {
                                                              double headDropMeters,
                                                              const SurfaceFluidOutflowNeighborEdge& edge) noexcept {
     const double viscousDischarge = viscousMobility * headDropMeters * edge.edgeWidthOverCenterDistance;
-    // Continuous shallow-water inertial discharge bound: matches dam-break/downhill h * W * sqrt(g * max(h, dEta))
-    // when dEta >= h and linear gravity-wave flux dEta * W * sqrt(g * h) when dEta < h (zero jump at dEta -> 0+).
-    const double inertialPrefix = std::min(thicknessMeters, headDropMeters) * edge.edgeWidthMeters;
-    if (viscousDischarge < 1.0e100 && inertialPrefix < 1.0e100) {
-        const double inertialSquared =
-            inertialPrefix * inertialPrefix * gravityMetersPerSecondSquared * std::max(thicknessMeters, headDropMeters);
-        return (viscousDischarge * viscousDischarge <= inertialSquared) ? viscousDischarge : std::sqrt(inertialSquared);
+    // Turbulent rough-bed gravity-current discharge bound (Huppert & Sparks 1985; Williams, Kerr & Lesher 1998;
+    // docs/credits.md): u_turb = sqrt(g * h * (dEta / dx) / C_d) with C_d = 0.01 (Darcy-Weisbach f = 0.04 roof+bed /
+    // 0.08 rough bed), resolution-independent in dx and capped by shallow-water wave flux min(h, dEta)*W*sqrt(g*h).
+    constexpr double turbulentBasalDragCoefficient = 0.01;
+    const double turbulentSquared = (gravityMetersPerSecondSquared * thicknessMeters * thicknessMeters *
+                                     thicknessMeters * headDropMeters / turbulentBasalDragCoefficient) *
+                                    (edge.edgeWidthMeters * edge.edgeWidthOverCenterDistance);
+    const double gravityWavePrefix = std::min(thicknessMeters, headDropMeters) * edge.edgeWidthMeters;
+    const double gravityWaveSquared =
+        gravityWavePrefix * gravityWavePrefix * gravityMetersPerSecondSquared * thicknessMeters;
+    const double boundSquared = std::min(turbulentSquared, gravityWaveSquared);
+    if (viscousDischarge < 1.0e100 && boundSquared < 1.0e200) {
+        return (viscousDischarge * viscousDischarge <= boundSquared) ? viscousDischarge : std::sqrt(boundSquared);
     }
-    const double inertialDischarge =
-        inertialPrefix * std::sqrt(gravityMetersPerSecondSquared * std::max(thicknessMeters, headDropMeters));
-    return std::min(viscousDischarge, inertialDischarge);
+    return std::min(viscousDischarge, std::sqrt(boundSquared));
 }
 
 // Analytical monotone pairwise free-surface relaxation volume DeltaV = DeltaV_eq * (1 - exp(-Q * dt / DeltaV_eq)).
@@ -138,7 +142,6 @@ inline void coolSurfaceFluidRadiativelyHighwayImpl(
 
     const auto zeroVector = highway::Zero(doubleTag);
     const auto oneVector = highway::Set(doubleTag, 1.0);
-    const auto minimumThicknessVector = highway::Set(doubleTag, 1.0e-3);
     const auto minimumEmissivityFactorVector = highway::Set(doubleTag, 1.0e-3);
     const auto exposedCrustVector = highway::Set(doubleTag, exposedCrustFraction);
     const auto stefanBoltzmannVector =
@@ -153,8 +156,7 @@ inline void coolSurfaceFluidRadiativelyHighwayImpl(
     for (; index + laneCount <= elementCount; index += laneCount) {
         const auto initialTemperature = highway::LoadU(doubleTag, initialTemperaturesKelvin + index);
         const auto ambientTemperature = highway::LoadU(doubleTag, ambientTemperaturesKelvin + index);
-        const auto thickness =
-            highway::Max(highway::LoadU(doubleTag, thicknessesMeters + index), minimumThicknessVector);
+        const auto thickness = highway::Max(highway::LoadU(doubleTag, thicknessesMeters + index), zeroVector);
 
         auto heatCapacityPerSquareMeter = zeroVector;
         auto radiationCoefficient = zeroVector;

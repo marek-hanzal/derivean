@@ -403,6 +403,8 @@ double commitSpeculativeSubstepCells(std::size_t runtimeSpeciesCount, bool works
             if (executionScratch.localOwned[localIndex] != 0U) {
                 executionScratch.localOwned[localIndex] = 0U;
                 resultOut.retiredRemainingTimeSeconds[localIndex] = nextRemaining;
+            } else if (nextThickness > 0.0) {
+                resultOut.retiredRemainingTimeSeconds[localIndex] = nextRemaining;
             }
         }
     }

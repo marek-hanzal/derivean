@@ -44,8 +44,10 @@ struct PendingVolatileCondensationDeposit {
     if (!(initialTemperatureKelvin > ambientTemperatureKelvin) || !(durationSeconds > 0.0)) {
         return std::max(initialTemperatureKelvin, ambientTemperatureKelvin);
     }
+    // Match updateSurfaceFluidCellSubstepLimit heat capacity exactly (no artificial 1 mm thickness floor) so thin
+    // mobile films (1e-6..1e-3 m) radiate at their actual heat capacity instead of trapping cooling substeps.
     const double heatCapacityPerSquareMeter = std::max(
-        densityKilogramsPerCubicMeter * specificHeatJoulesPerKilogramKelvin * std::max(thicknessMeters, 1.0e-3), 1.0);
+        densityKilogramsPerCubicMeter * specificHeatJoulesPerKilogramKelvin * std::max(thicknessMeters, 0.0), 1.0);
     const double radiationCoefficient = std::max(emissivity * exposedCrustFraction, 1.0e-3) *
                                         material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth;
     double temperature = initialTemperatureKelvin;

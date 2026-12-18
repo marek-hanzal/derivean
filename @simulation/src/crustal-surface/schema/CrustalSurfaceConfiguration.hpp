@@ -67,8 +67,10 @@ struct CrustalSurfaceConfiguration {
     double maximumAdvectionCourantNumber = 0.35;
     std::uint32_t maximumAdvectionSubsteps = 128U;
 
-    // Surface mobile fluid gravity-current maximum substeps per source event (physical lockup terminates earlier).
-    std::uint32_t maximumSurfaceFluidTransportSubsteps = 96U;
+    // Surface mobile fluid gravity-current numerical runaway safety cap per source event (physical radiative lockup
+    // terminates flows naturally well below this ceiling; 512 avoids prematurely stranding extreme Hadean flood
+    // sheets).
+    std::uint32_t maximumSurfaceFluidTransportSubsteps = 512U;
     double surfaceFluidLockupCrystalFraction = 0.55;
     double surfaceFluidRadiativeExposedCrustFraction = 0.12;
 };

@@ -452,6 +452,8 @@ void executeSparseSurfaceFluidSubstep(std::uint32_t componentIndex, double segme
         } else if (scratch.cellOwnerComponent[cellIndex] == static_cast<std::int32_t>(componentIndex)) {
             scratch.cellOwnerComponent[cellIndex] = -1;
             scratch.cellRetiredRemainingTimeSeconds[cellIndex] = nextRemaining;
+        } else if (scratch.cellOwnerComponent[cellIndex] < 0 && workspace.thicknessMeters[cellIndex] > 0.0) {
+            scratch.cellRetiredRemainingTimeSeconds[cellIndex] = nextRemaining;
         }
     }
     std::ranges::sort(component.mobileCells);
