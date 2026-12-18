@@ -236,12 +236,11 @@ void assembleThinShellPlateSystem(const world::voronoiSphere::VoronoiSphereGrid&
     }
 
     if (assembleRightHandSide && slabCoupling > 0.0) {
-        // Conrad & Lithgow-Bertelloni (2002) / Forsyth & Uyeda (1975): slab-bending and upper-mantle resistance
-        // reduce net horizontal trench pull transmitted into damaged trench cells while preserving full ridge push.
-        constexpr double trenchSlabPullTransmissionScale = 0.40;
-        addOneSidedTrenchSlabPullForces(surfaceGrid, planetRadiusMeters, inputs,
-                                        slabCoupling * trenchSlabPullTransmissionScale, systemOut.rightHandSideNewtons,
-                                        workQueue);
+        // Conrad & Lithgow-Bertelloni (2002) / Forsyth & Uyeda (1975): slab-bending and upper-mantle resistance are
+        // already encoded in slabPullTransmissionEfficiency (0.12) and ~300 km seaward flexural outer-rise coupling
+        // inside addOneSidedTrenchSlabPullForces; pass slabCoupling directly without double-attenuation.
+        addOneSidedTrenchSlabPullForces(surfaceGrid, planetRadiusMeters, inputs, slabCoupling,
+                                        systemOut.rightHandSideNewtons, workQueue);
     }
 }
 

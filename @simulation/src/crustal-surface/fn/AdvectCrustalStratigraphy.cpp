@@ -1,4 +1,4 @@
-// Cohesive spherical crustal stratigraphy evolution orchestrator (~495 lines): builds the substep-invariant Voronoi
+// Cohesive spherical crustal stratigraphy evolution orchestrator (~580 lines): builds the substep-invariant Voronoi
 // advection stencil, runs coupled substeps of Zalesak (1979) multidimensional Flux-Corrected Transport (with Shu &
 // Osher 1988 3-stage SSP-RK3), strictly bounded intensive transport for plastic damage and thermal lithosphere,
 // timestep-invariant McKenzie (1978) / McKenzie & Bickle (1988) continuous ridge decompression accretion and cooling,
@@ -194,7 +194,8 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
     const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
     const sphericalMultigrid::MantleToSurfaceGridMapping& mapping, const SpeciesPropertyLookup& lookup,
     const StratigraphyEvolutionInputs& inputs, double durationSeconds, const CrustalSurfaceConfiguration& configuration,
-    CrustalSurfaceState& stateInOut, core::WorkQueue* workQueue, std::vector<double>* trenchFlexuralDrawdownMetersOut) {
+    CrustalSurfaceState& stateInOut, core::WorkQueue* workQueue, std::vector<double>* trenchFlexuralDrawdownMetersOut,
+    bool refreshAiryElevationsAtEnd) {
     (void)depositNewlyDifferentiatedColumnCrust(surfaceGrid, mapping, inputs, stateInOut, workQueue, &lookup);
 
     const std::uint32_t cellCount = surfaceGrid.totalCellCount;
@@ -274,6 +275,7 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
     double accretedRidgeBasaltVolumeCubicMeters = 0.0;
     double accretedRidgeBasaltMassKilograms = 0.0;
     std::vector<double> columnRidgeAccretedBasaltMassKilograms;
+    std::vector<float> cellSeafloorCreationFraction(cellCount, 0.0F);
     double maximumAdvectionRelativeError = 0.0;
     if (maximumCourant > 0.0 && durationSeconds > 0.0) {
         const double targetCourant = std::max(configuration.maximumAdvectionCourantNumber, 0.05);
@@ -355,7 +357,7 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
 
             const RidgeDecompressionSubstepSummary ridgeSummary = applyContinuousRidgeDecompressionSubstep(
                 cellCount, advectionStencil, lookup, inputs, substepDurationSeconds, stateInOut,
-                cellAccretedMassKilograms, workQueue);
+                cellAccretedMassKilograms, workQueue, &cellSeafloorCreationFraction);
             if (ridgeSummary.accretedVolumeCubicMeters > 0.0) {
                 layerHasMatter[lowerCrustLayerIndex] = true;
                 world::accumulate(totalAccretedVolume, ridgeSummary.accretedVolumeCubicMeters);
@@ -519,9 +521,10 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
     std::vector<double>& trenchDrawdown =
         (trenchFlexuralDrawdownMetersOut != nullptr) ? *trenchFlexuralDrawdownMetersOut : localTrenchDrawdown;
     std::vector<double> cellColdSlabThermalDeficitJoules;
+    std::vector<float> cellSubductedCrustFraction(cellCount, 0.0F);
     ConvergentSubductionSummary subductionSummary = applyConvergentSubductionAndArcMagmatism(
         surfaceGrid, lookup, postCoolingInputs, durationSeconds, stateInOut, &trenchDrawdown, workQueue,
-        &cellColdSlabThermalDeficitJoules, &mapping);
+        &cellColdSlabThermalDeficitJoules, &mapping, &cellSubductedCrustFraction);
 
     StratigraphicPetrologySummary petrologySummary = applyStratigraphicMetamorphismAndAnatexis(
         surfaceGrid, lookup, postCoolingInputs, durationSeconds, stateInOut, workQueue, &mapping);
@@ -544,6 +547,8 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
     petrologySummary.accretedRidgeBasaltVolumeCubicMeters = accretedRidgeBasaltVolumeCubicMeters;
     petrologySummary.accretedRidgeBasaltMassKilograms = accretedRidgeBasaltMassKilograms;
     petrologySummary.columnRidgeAccretedBasaltMassKilograms = std::move(columnRidgeAccretedBasaltMassKilograms);
+    petrologySummary.cellSubductedCrustFraction = std::move(cellSubductedCrustFraction);
+    petrologySummary.cellSeafloorCreationFraction = std::move(cellSeafloorCreationFraction);
     if (cellColdSlabThermalDeficitJoules.size() == cellCount) {
         petrologySummary.columnColdSlabThermalDeficitJoules =
             aggregateSurfaceCellQuantityToMantleColumns(mapping, cellColdSlabThermalDeficitJoules);
@@ -560,15 +565,17 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
     petrologySummary.arcFluxFiftyPercentAreaFraction = subductionSummary.arcFluxFiftyPercentAreaFraction;
     petrologySummary.arcFluxNinetyPercentAreaFraction = subductionSummary.arcFluxNinetyPercentAreaFraction;
 
-    std::vector<double> effectiveDynamicTopography(inputs.dynamicTopographyMeters.begin(),
-                                                   inputs.dynamicTopographyMeters.end());
-    if (effectiveDynamicTopography.size() == cellCount && trenchDrawdown.size() == cellCount) {
-        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-            effectiveDynamicTopography[cellIndex] += trenchDrawdown[cellIndex];
+    if (refreshAiryElevationsAtEnd) {
+        std::vector<double> effectiveDynamicTopography(inputs.dynamicTopographyMeters.begin(),
+                                                       inputs.dynamicTopographyMeters.end());
+        if (effectiveDynamicTopography.size() == cellCount && trenchDrawdown.size() == cellCount) {
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                effectiveDynamicTopography[cellIndex] += trenchDrawdown[cellIndex];
+            }
         }
+        refreshCrustalAiryElevations(surfaceGrid, lookup, inputs.upperMantleDensityKilogramsPerCubicMeter,
+                                     effectiveDynamicTopography, stateInOut, workQueue);
     }
-    refreshCrustalAiryElevations(surfaceGrid, lookup, inputs.upperMantleDensityKilogramsPerCubicMeter,
-                                 effectiveDynamicTopography, stateInOut, workQueue);
     return petrologySummary;
 }
 

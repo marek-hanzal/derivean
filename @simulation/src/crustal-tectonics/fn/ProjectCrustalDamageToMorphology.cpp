@@ -9,21 +9,22 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <vector>
 
 namespace derivean::simulation::crustalTectonics {
+namespace {
 
-void projectCrustalSurfaceDamageToMorphologyMemory(const world::MaterialFields& fields,
-                                                   const crustalSurface::CrustalSurfaceState& crustalSurface,
-                                                   PlanetaryMorphologyMemory& morphologyMemoryInOut,
-                                                   core::WorkQueue* workQueue) {
-    if (!fields.grid || crustalSurface.cellCount == 0U ||
-        crustalSurface.plasticDamage.size() != crustalSurface.cellCount) {
+template <typename SampleSurfaceCell, typename CommitMantleColumn>
+void projectSurfaceFieldToMantleColumnsSinkhorn(const world::MaterialFields& fields,
+                                                const crustalSurface::CrustalSurfaceState& crustalSurface,
+                                                core::WorkQueue* workQueue, SampleSurfaceCell&& sampleSurfaceCell,
+                                                CommitMantleColumn&& commitMantleColumn) {
+    if (!fields.grid || crustalSurface.cellCount == 0U) {
         return;
     }
     const auto& mantleGrid = *fields.grid;
     const std::uint32_t mantleColumnCount = mantleGrid.totalCellCount;
-    if (morphologyMemoryInOut.columns.size() != mantleColumnCount ||
-        crustalSurface.mantleSubdivisionLevel != mantleGrid.subdivisionLevel) {
+    if (crustalSurface.mantleSubdivisionLevel != mantleGrid.subdivisionLevel) {
         return;
     }
 
@@ -57,13 +58,13 @@ void projectCrustalSurfaceDamageToMorphologyMemory(const world::MaterialFields& 
         1U, (static_cast<std::size_t>(mantleColumnCount) + projectionBatchSize - 1U) / projectionBatchSize);
 
     const auto projectColumnBatch = [&](std::size_t batchIndex) noexcept {
-        const std::uint32_t firstColumn = static_cast<std::uint32_t>(batchIndex * projectionBatchSize);
-        const std::uint32_t lastColumn = static_cast<std::uint32_t>(
+        const auto firstColumn = static_cast<std::uint32_t>(batchIndex * projectionBatchSize);
+        const auto lastColumn = static_cast<std::uint32_t>(
             std::min<std::size_t>(static_cast<std::size_t>(firstColumn) + projectionBatchSize, mantleColumnCount));
         for (std::uint32_t columnIndex = firstColumn; columnIndex < lastColumn; ++columnIndex) {
             const std::uint32_t firstSlot = columnSupportOffsets[columnIndex];
             const std::uint32_t lastSlot = columnSupportOffsets[columnIndex + 1U];
-            world::CompensatedSum areaWeightedDamage{};
+            world::CompensatedSum areaWeightedSum{};
             world::CompensatedSum areaWeightTotal{};
             for (std::uint32_t slot = firstSlot; slot < lastSlot; ++slot) {
                 const std::uint32_t surfaceCell = columnSupportCells[slot];
@@ -72,23 +73,12 @@ void projectCrustalSurfaceDamageToMorphologyMemory(const world::MaterialFields& 
                 if (!(effectiveSolidAngle > 0.0)) {
                     continue;
                 }
-                // Percolation-localized damage-to-strain equivalence (Bercovici & Ricard 2014, matching
-                // EvaluateThinShellRheology.cpp): quiet early interiors (D ~ 0.05-0.10) yield negligible equivalent
-                // plastic strain (0.0004-0.0015 << 0.05), while mature L_surface rifts/arcs (D ~ 0.70-0.98) yield
-                // 0.074-0.144 for full L_mantle volcanic conduit opening.
-                constexpr double localizedDamageToEquivalentStrainScale = 0.15;
-                const double clampedDamage =
-                    std::clamp(static_cast<double>(crustalSurface.plasticDamage[surfaceCell]), 0.0, 1.0);
-                const double localizedDamage = clampedDamage * clampedDamage;
-                const double equivalentPlasticStrain = localizedDamageToEquivalentStrainScale * localizedDamage;
-                world::accumulate(areaWeightedDamage, effectiveSolidAngle * equivalentPlasticStrain);
+                world::accumulate(areaWeightedSum, effectiveSolidAngle * sampleSurfaceCell(surfaceCell));
                 world::accumulate(areaWeightTotal, effectiveSolidAngle);
             }
             const double totalWeight = world::combined(areaWeightTotal);
-            const double projectedPlasticStrain =
-                totalWeight > 0.0 ? (world::combined(areaWeightedDamage) / totalWeight) : 0.0;
-            morphologyMemoryInOut.columns[columnIndex].accumulatedPlasticStrain =
-                std::clamp(projectedPlasticStrain, 0.0, defaultMaximumAccumulatedPlasticStrain);
+            const double projectedValue = totalWeight > 0.0 ? (world::combined(areaWeightedSum) / totalWeight) : 0.0;
+            commitMantleColumn(columnIndex, projectedValue);
         }
     };
 
@@ -99,6 +89,84 @@ void projectCrustalSurfaceDamageToMorphologyMemory(const world::MaterialFields& 
             projectColumnBatch(batchIndex);
         }
     }
+}
+
+} // namespace
+
+void projectCrustalSurfaceDamageToMorphologyMemory(const world::MaterialFields& fields,
+                                                   const crustalSurface::CrustalSurfaceState& crustalSurface,
+                                                   PlanetaryMorphologyMemory& morphologyMemoryInOut,
+                                                   core::WorkQueue* workQueue) {
+    if (!fields.grid || crustalSurface.cellCount == 0U ||
+        crustalSurface.plasticDamage.size() != crustalSurface.cellCount ||
+        morphologyMemoryInOut.columns.size() != fields.grid->totalCellCount) {
+        return;
+    }
+
+    // Percolation-localized damage-to-strain equivalence (Bercovici & Ricard 2014, matching
+    // EvaluateThinShellRheology.cpp): quiet early interiors (D ~ 0.05-0.10) yield negligible equivalent plastic strain
+    // (0.0004-0.0015 << 0.05), while mature L_surface rifts/arcs (D ~ 0.70-0.98) yield 0.074-0.144 for full L_mantle
+    // volcanic conduit opening.
+    constexpr double localizedDamageToEquivalentStrainScale = 0.15;
+    projectSurfaceFieldToMantleColumnsSinkhorn(
+        fields, crustalSurface, workQueue,
+        [&](std::uint32_t surfaceCell) noexcept {
+            const double clampedDamage =
+                std::clamp(static_cast<double>(crustalSurface.plasticDamage[surfaceCell]), 0.0, 1.0);
+            return localizedDamageToEquivalentStrainScale * clampedDamage * clampedDamage;
+        },
+        [&](std::uint32_t columnIndex, double projectedPlasticStrain) noexcept {
+            morphologyMemoryInOut.columns[columnIndex].accumulatedPlasticStrain =
+                std::clamp(projectedPlasticStrain, 0.0, defaultMaximumAccumulatedPlasticStrain);
+        });
+}
+
+std::vector<double> projectAuthoritativeCrustThicknessToMantleColumns(
+    const world::MaterialFields& fields, const crustalSurface::CrustalSurfaceState& crustalSurface,
+    core::WorkQueue* workQueue) {
+    std::vector<double> columnCrustThicknessMeters;
+    const std::uint32_t surfaceCellCount = crustalSurface.cellCount;
+    if (!fields.grid || surfaceCellCount == 0U ||
+        crustalSurface.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex].size() != surfaceCellCount ||
+        crustalSurface.layerThicknessMeters[crustalSurface::upperCrustLayerIndex].size() != surfaceCellCount ||
+        crustalSurface.layerThicknessMeters[crustalSurface::surfaceCapLayerIndex].size() != surfaceCellCount) {
+        return columnCrustThicknessMeters;
+    }
+
+    std::vector<double> pendingFluidThicknessBySurfaceCell;
+    if (!crustalSurface.pendingMobileSurfaceFluid.cells.empty()) {
+        pendingFluidThicknessBySurfaceCell.assign(surfaceCellCount, 0.0);
+        for (const auto& pendingCell : crustalSurface.pendingMobileSurfaceFluid.cells) {
+            if (pendingCell.cellIndex < surfaceCellCount && pendingCell.thicknessMeters > 0.0) {
+                pendingFluidThicknessBySurfaceCell[pendingCell.cellIndex] += pendingCell.thicknessMeters;
+            }
+        }
+    }
+
+    columnCrustThicknessMeters.assign(fields.grid->totalCellCount, 0.0);
+    projectSurfaceFieldToMantleColumnsSinkhorn(
+        fields, crustalSurface, workQueue,
+        [&](std::uint32_t surfaceCell) noexcept {
+            const double lowerThickness =
+                std::max(static_cast<double>(
+                             crustalSurface.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex][surfaceCell]),
+                         0.0);
+            const double upperThickness =
+                std::max(static_cast<double>(
+                             crustalSurface.layerThicknessMeters[crustalSurface::upperCrustLayerIndex][surfaceCell]),
+                         0.0);
+            const double surfaceCapThickness =
+                std::max(static_cast<double>(
+                             crustalSurface.layerThicknessMeters[crustalSurface::surfaceCapLayerIndex][surfaceCell]),
+                         0.0);
+            const double pendingThickness =
+                pendingFluidThicknessBySurfaceCell.empty() ? 0.0 : pendingFluidThicknessBySurfaceCell[surfaceCell];
+            return lowerThickness + upperThickness + surfaceCapThickness + pendingThickness;
+        },
+        [&](std::uint32_t columnIndex, double projectedThicknessMeters) noexcept {
+            columnCrustThicknessMeters[columnIndex] = std::max(projectedThicknessMeters, 0.0);
+        });
+    return columnCrustThicknessMeters;
 }
 
 } // namespace derivean::simulation::crustalTectonics

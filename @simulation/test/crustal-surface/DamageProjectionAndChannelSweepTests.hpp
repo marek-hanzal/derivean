@@ -1,4 +1,5 @@
-// Cohesive Phase 4G-6k-b damage projection and Step-11 channel-flow sweep tests (~335 lines):
+// Cohesive Phase 4G-6k-b damage projection, Step-11 channel-flow sweep, and P1-5 receiver Airy guard tests (~397
+// lines):
 // 1. Verifies one-way Sinkhorn L7 -> L5 projection of plasticDamage onto
 // PlanetaryMorphologyMemory::accumulatedPlasticStrain
 //    with exact < 1e-13 area-weighted integral conservation, 1T == 4T bitwise parity, and strict zero double weakening
@@ -340,6 +341,57 @@ inline void checkDamageProjectionAndChannelFlowSubstepSweep(int& failures) {
                 finestRelativeDelta < 0.02 && monotoneVolumeLimit,
             "Astra Step-11 SolveCrustalChannelFlow 8/16/32/64/128 sweep converges cleanly (unconv=0, kkt=0, donor=0, "
             "airy=0, <1e-13 conservation, monotone limit, 1T==4T bitwise)");
+
+        // 3. P1-5: Receiver Airy overshoot guard enforces discrete Airy maximum principle even when receivers have
+        //    buoyancyContrasts == 0 (depleted 0 m lower crust OR dense eclogitic 3480 kg/m^3 lower crust).
+        const auto eclogiteKey = static_cast<std::uint8_t>(thermodynamics::eclogiteComponent);
+        const auto computeExactAiryElevations = [&](const crustalSurface::CrustalSurfaceState& state) {
+            std::vector<double> elevations(cellCount, 0.0);
+            for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+                elevations[cell] = crustalSurface::computeCellAiryElevationMeters(state, lookup, cell, 3300.0);
+            }
+            return elevations;
+        };
+        for (const bool eclogiteReceiver : {false, true}) {
+            auto receiverState = mountainState;
+            for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+                if (surfaceGrid.cellDirections[cell].coordinateZ <= 0.65) {
+                    receiverState.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex][cell] =
+                        eclogiteReceiver ? 8000.0F : 0.0F;
+                    receiverState.layerPrimarySpeciesKeys[crustalSurface::lowerCrustLayerIndex][cell] =
+                        eclogiteReceiver ? eclogiteKey : mantleKey;
+                    receiverState.layerSecondarySpeciesKeys[crustalSurface::lowerCrustLayerIndex][cell] = 0U;
+                    receiverState.layerSecondaryFractionBytes[crustalSurface::lowerCrustLayerIndex][cell] = 0U;
+                }
+            }
+            const std::vector<double> initialAiry = computeExactAiryElevations(receiverState);
+            const auto receiverSummary = crustalSurface::solveImplicitCrustalChannelFlow(
+                surfaceGrid, lookup, channelInputs, 5.0 * durationSeconds, receiverState, &fourThreadQueue);
+            const std::vector<double> finalAiry = computeExactAiryElevations(receiverState);
+            double maximumAiryOvershootMeters = 0.0;
+            for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+                double maximumNeighborhoodInitialAiry = initialAiry[cell];
+                const std::uint8_t neighborCount = surfaceGrid.cellPolygonVertexCounts[cell];
+                for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                    const std::uint32_t neighbor = surfaceGrid.cellNeighborIndices[cell][slot];
+                    maximumNeighborhoodInitialAiry = std::max(maximumNeighborhoodInitialAiry, initialAiry[neighbor]);
+                }
+                maximumAiryOvershootMeters =
+                    std::max(maximumAiryOvershootMeters, finalAiry[cell] - maximumNeighborhoodInitialAiry);
+            }
+            requireSimulationCondition(
+                failures,
+                receiverSummary.attemptedActiveStep && receiverSummary.transportedCrustVolumeCubicMeters > 0.0 &&
+                    receiverSummary.airyOvershootSubstepCount == 0U &&
+                    receiverSummary.maximumVolumeConservationRelativeError < 1.0e-13 &&
+                    receiverSummary.maximumSpeciesVolumeConservationRelativeError < 1.0e-13 &&
+                    maximumAiryOvershootMeters <= 5.0,
+                eclogiteReceiver
+                    ? "P1-5: Channel flow into dense eclogitic receiver enforces Airy monotonicity and <1e-13 "
+                      "conservation"
+                    : "P1-5: Channel flow into depleted 0 m lower-crust receiver enforces Airy monotonicity and "
+                      "<1e-13 conservation");
+        }
     }
 }
 

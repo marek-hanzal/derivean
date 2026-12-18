@@ -123,31 +123,43 @@ BuoyantMeltRateSample evaluateDenseBuoyantMeltColumnRate(
     }
 
     // Ryan (1987) crustal neutral-buoyancy trap & McKenzie & Bickle (1988) lithospheric lid effect: basaltic mantle
-    // melts ascend freely through thin oceanic crust (<= 7 km at mid-ocean ridges and young rifts), then smoothly stall
-    // as low-density buoyant crust thickens to 12 km rather than inflating 20-25 km smooth circular flood-basalt domes.
-    double referenceMantleDensity = 3300.0;
-    for (const auto& entry : catalog.entries) {
-        if (entry.equation != nullptr && entry.equation->partialMeltProductComponent != 0U &&
-            entry.equation->metamorphicProductComponent == 0U) {
-            referenceMantleDensity = std::max(referenceMantleDensity, entry.referenceDensityKilogramsPerCubicMeter);
+    // melts ascend freely through thin oceanic crust (<= 5.5 km at mid-ocean ridges and young rifts), then attenuate
+    // smoothly with lithostatic crustal overburden (2.5 km e-folding scale) using authoritative 2D crustal column
+    // thickness (falling back to 3D K-1 buoyant crust when 2D surface is inactive) so flood volcanism cannot stack
+    // 15+ km basalt slabs while preserving smooth Strang dt-convergence across 1-2 Myr.
+    double effectiveOverlyingCrustThicknessMeters = 0.0;
+    if (context.authoritativeCrustThicknessMeters >= 0.0) {
+        effectiveOverlyingCrustThicknessMeters = context.authoritativeCrustThicknessMeters;
+    } else {
+        double referenceMantleDensity = 3300.0;
+        for (const auto& entry : catalog.entries) {
+            if (entry.equation != nullptr && entry.equation->partialMeltProductComponent != 0U &&
+                entry.equation->metamorphicProductComponent == 0U) {
+                referenceMantleDensity = std::max(referenceMantleDensity, entry.referenceDensityKilogramsPerCubicMeter);
+            }
         }
-    }
-    const double surfaceArea = world::radialFaceAreaSquareMeters(
-        fields.grid->cellSolidAnglesSteradians[context.columnIndex], surfaceOuterRadius);
-    double overlyingBuoyantCrustVolume = 0.0;
-    const std::size_t catalogCount = std::min(catalog.entries.size(), surfaceSpeciesMassesKilograms.size());
-    for (std::size_t slot = 0U; slot < catalogCount; ++slot) {
-        const auto& entry = catalog.entries[slot];
-        const double mass = surfaceSpeciesMassesKilograms[slot];
-        if (mass > 0.0 && !entry.isCondensableVolatile && entry.referenceDensityKilogramsPerCubicMeter > 0.0 &&
-            entry.referenceDensityKilogramsPerCubicMeter < referenceMantleDensity) {
-            overlyingBuoyantCrustVolume += mass / entry.referenceDensityKilogramsPerCubicMeter;
+        const double surfaceArea = world::radialFaceAreaSquareMeters(
+            fields.grid->cellSolidAnglesSteradians[context.columnIndex], surfaceOuterRadius);
+        double overlyingBuoyantCrustVolume = 0.0;
+        const std::size_t catalogCount = std::min(catalog.entries.size(), surfaceSpeciesMassesKilograms.size());
+        for (std::size_t slot = 0U; slot < catalogCount; ++slot) {
+            const auto& entry = catalog.entries[slot];
+            const double mass = surfaceSpeciesMassesKilograms[slot];
+            if (mass > 0.0 && !entry.isCondensableVolatile && entry.referenceDensityKilogramsPerCubicMeter > 0.0 &&
+                entry.referenceDensityKilogramsPerCubicMeter < referenceMantleDensity) {
+                overlyingBuoyantCrustVolume += mass / entry.referenceDensityKilogramsPerCubicMeter;
+            }
         }
+        effectiveOverlyingCrustThicknessMeters = surfaceArea > 0.0 ? (overlyingBuoyantCrustVolume / surfaceArea) : 0.0;
     }
-    const double overlyingCrustThicknessMeters = surfaceArea > 0.0 ? (overlyingBuoyantCrustVolume / surfaceArea) : 0.0;
-    const double normalizedCrustRatio = overlyingCrustThicknessMeters / 10500.0;
-    const double normalizedCrustRatioSquared = normalizedCrustRatio * normalizedCrustRatio;
-    const double crustalTrapTransmittance = 1.0 / (1.0 + normalizedCrustRatioSquared * normalizedCrustRatioSquared);
+    constexpr double volcanicCrustTrapOnsetMeters = 5500.0;
+    constexpr double volcanicCrustTrapScaleHeightMeters = 2500.0;
+    const double excessCrustOverburdenMeters =
+        std::max(0.0, effectiveOverlyingCrustThicknessMeters - volcanicCrustTrapOnsetMeters);
+    const double crustalTrapTransmittance = std::exp(-excessCrustOverburdenMeters / volcanicCrustTrapScaleHeightMeters);
+    if (!(crustalTrapTransmittance > 1.0e-6)) {
+        return sample;
+    }
 
     sample.meltProbe = probeDenseUpperMantlePartialMelt(catalog, sourceSpeciesMassesKilograms, sourceCell,
                                                         states[sourceCell].pressurePascals,

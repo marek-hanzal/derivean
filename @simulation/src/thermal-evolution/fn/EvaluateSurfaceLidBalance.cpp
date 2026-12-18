@@ -183,13 +183,16 @@ SurfaceLidBalance evaluateSurfaceLidBalance(const SurfaceLidModel& model, std::s
         effectiveConductance = std::max(solidConductance, moltenConductance);
         conductanceDerivative = 0.0;
     } else if (fluidMobility > 0.0) {
-        const double fluidMobilityDerivative =
-            rheology::computeSmoothFluidMobilityDerivative(liquidMassFraction, percolationThreshold);
         const double logConductanceRatio = std::log(std::max(1.0, moltenConductance / solidConductance));
-        effectiveConductance = solidConductance * std::exp(fluidMobility * logConductanceRatio);
-        conductanceDerivative = effectiveConductance *
-                                (((1.0 - fluidMobility) / solidConductance) * solidConductanceDerivative +
-                                 logConductanceRatio * fluidMobilityDerivative * liquidMassFractionDerivativePerKelvin);
+        if (logConductanceRatio > 0.0) {
+            const double fluidMobilityDerivative =
+                rheology::computeSmoothFluidMobilityDerivative(liquidMassFraction, percolationThreshold);
+            effectiveConductance = solidConductance * std::exp(fluidMobility * logConductanceRatio);
+            conductanceDerivative =
+                effectiveConductance *
+                (((1.0 - fluidMobility) / solidConductance) * solidConductanceDerivative +
+                 logConductanceRatio * fluidMobilityDerivative * liquidMassFractionDerivativePerKelvin);
+        }
     }
 
     const double rightHandSideWatts =

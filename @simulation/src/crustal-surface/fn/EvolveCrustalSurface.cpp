@@ -1,9 +1,10 @@
-// Cohesive crustal surface evolution orchestrator (~440 lines): coordinates thin-shell plate motion, conservative
+// Cohesive crustal surface evolution orchestrator (~505 lines): coordinates thin-shell plate motion, conservative
 // stratigraphy advection and petrology, surface fluid transport, and physical bolide bombardment feedback.
 #include "crustal-surface/fn/EvolveCrustalSurface.hpp"
 
 #include "crustal-impacts/fn/EvolveCrustalImpacts.hpp"
 #include "crustal-impacts/fn/GenerateBolideImpactStream.hpp"
+#include "crustal-surface/constant/CratonicKeelConstants.hpp"
 #include "crustal-surface/fn/AdvectCrustalStratigraphy.hpp"
 #include "crustal-surface/fn/ApplyImpactSurfaceFeedback.hpp"
 #include "crustal-surface/fn/BuildThinShellPlateOperator.hpp"
@@ -300,6 +301,8 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
         workingState.provenanceState.currentElapsedSeconds += durationSeconds;
     }
 
+    std::vector<float> stepSubductedCrustFraction;
+    std::vector<float> stepSeafloorCreationFraction;
     if (configuration.enableStratigraphyAdvection) {
         const StratigraphyEvolutionInputs stratigraphyInputs{
             .surfaceGravityMetersPerSecondSquared = thinShellInputs.surfaceGravityMetersPerSecondSquared,
@@ -316,10 +319,10 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
             .localThermalKeelSurvivalFactors = localThermalKeelSurvival,
         };
         std::vector<double> trenchFlexuralDrawdownMeters;
-        const StratigraphicPetrologySummary petrologySummary =
-            evolveCrustalStratigraphy(surfaceGrid, *mapping, lookup, stratigraphyInputs, durationSeconds, configuration,
-                                      workingState, workQueue, &trenchFlexuralDrawdownMeters);
         const bool recomposedEndOfStepThermalSubsidence = !mantleDynamicTopography.empty();
+        StratigraphicPetrologySummary petrologySummary = evolveCrustalStratigraphy(
+            surfaceGrid, *mapping, lookup, stratigraphyInputs, durationSeconds, configuration, workingState, workQueue,
+            &trenchFlexuralDrawdownMeters, !recomposedEndOfStepThermalSubsidence);
         if (recomposedEndOfStepThermalSubsidence) {
             const std::uint32_t coarseToFineSmoothingPasses = surfaceLevel > mantleLevel ? 6U : 0U;
             composeZeroMeanDynamicTopographyMeters(
@@ -336,6 +339,8 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
             refreshCrustalAiryElevations(surfaceGrid, lookup, upperMantleDensities, dynamicTopography, workingState,
                                          workQueue);
         }
+        stepSubductedCrustFraction = std::move(petrologySummary.cellSubductedCrustFraction);
+        stepSeafloorCreationFraction = std::move(petrologySummary.cellSeafloorCreationFraction);
         result.delaminatedCrustVolumeCubicMeters = petrologySummary.delaminatedCrustVolumeCubicMeters;
         result.delaminatedCrustMassKilograms = petrologySummary.delaminatedCrustMassKilograms;
         result.thermallyAblatedCrustVolumeCubicMeters = petrologySummary.thermallyAblatedCrustVolumeCubicMeters;
@@ -409,6 +414,35 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
             std::sqrt((2.0 * gravity::newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared *
                        std::max(totalPlanetMassKilograms, 1.0)) /
                       std::max(workingState.planetRadiusMeters, 1.0));
+        // Evaluate post-advection lithosphere thickness from updated thermal lid, depleted keel, and crustal column
+        // so bolide crater relaxation and O'Neill through-lithosphere cracking see same-step ridge/cooling updates.
+        std::vector<double> postAdvectionLithosphereThicknessMeters(workingState.cellCount, 0.0);
+        const bool hasUpdatedThermalLithosphere =
+            workingState.thermalLithosphereThicknessMeters.size() == workingState.cellCount;
+        const bool hasUpdatedDepletedKeel =
+            workingState.depletedMantleKeelThicknessMeters.size() == workingState.cellCount;
+        const bool hasKeelSurvival = localThermalKeelSurvival.size() == workingState.cellCount;
+        const bool hasFluidMobility = thinShellInputs.fluidMobilityFactors.size() == workingState.cellCount;
+        constexpr double minimumLithosphereThicknessMeters = 4000.0;
+        for (std::uint32_t cellIndex = 0U; cellIndex < workingState.cellCount; ++cellIndex) {
+            const double solidCoherence =
+                hasFluidMobility ? std::clamp(1.0 - thinShellInputs.fluidMobilityFactors[cellIndex], 0.0, 1.0) : 1.0;
+            const double thermalBaseMeters =
+                hasUpdatedThermalLithosphere
+                    ? (solidCoherence *
+                       std::max(static_cast<double>(workingState.thermalLithosphereThicknessMeters[cellIndex]), 0.0))
+                    : thinShellInputs.lithosphereThicknessMeters[cellIndex];
+            const double keelMeters =
+                hasUpdatedDepletedKeel
+                    ? (std::clamp(static_cast<double>(workingState.depletedMantleKeelThicknessMeters[cellIndex]), 0.0,
+                                  maximumDepletedMantleKeelThicknessMeters) *
+                       solidCoherence *
+                       (hasKeelSurvival ? std::clamp(localThermalKeelSurvival[cellIndex], 0.0, 1.0) : 1.0))
+                    : 0.0;
+            const double crustalColumnMeters = computeCellTotalCrustalThicknessMeters(workingState, cellIndex);
+            postAdvectionLithosphereThicknessMeters[cellIndex] =
+                std::max({thermalBaseMeters + keelMeters, crustalColumnMeters, minimumLithosphereThicknessMeters});
+        }
         const crustalImpacts::CrustalImpactEvolutionInputs impactInputs{
             .planetRadiusMeters = workingState.planetRadiusMeters,
             .stepDurationSeconds = durationSeconds,
@@ -422,13 +456,15 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
             .targetSpecificHeatJoulesPerKilogramKelvin = targetProperties.specificHeatJoulesPerKilogramKelvin,
             .targetLatentHeatJoulesPerKilogram = targetProperties.latentHeatJoulesPerKilogram,
             .targetCohesionPascals = targetProperties.cohesionPascals,
-            .lithosphereThicknessMeters = thinShellInputs.lithosphereThicknessMeters,
+            .lithosphereThicknessMeters = postAdvectionLithosphereThicknessMeters,
             .surfaceFluidMobilityFactors = thinShellInputs.fluidMobilityFactors,
             .plateVelocityEastMetersPerSecond = workingState.plateVelocityEastMetersPerSecond,
             .plateVelocityNorthMetersPerSecond = workingState.plateVelocityNorthMetersPerSecond,
             .strainRateInvariantPerSecond = workingState.strainRateInvariantPerSecond,
             .plasticDamage = workingState.plasticDamage,
             .stepDepositedSurfaceFluidThicknessMeters = stepDepositedFluidThicknessMeters,
+            .stepSubductedCrustFraction = stepSubductedCrustFraction,
+            .stepSeafloorCreationFraction = stepSeafloorCreationFraction,
             .historyLedger = mantleInputs.historyLedger,
             .historyRunIdentifier = mantleInputs.historyRunIdentifier,
             .historyPublishSequence = mantleInputs.historyPublishSequence,

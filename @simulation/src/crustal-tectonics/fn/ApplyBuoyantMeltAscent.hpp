@@ -43,6 +43,7 @@ struct BuoyantMeltAscentSummary {
     std::span<const thermodynamics::ComponentLaw> laws,
     std::span<const double> upperMantleRadialVelocitiesMetersPerSecond, LithosphericStressField& stressField,
     double durationSeconds, const CrustalTectonicsConfiguration& configuration, std::stop_token cancellation = {},
-    PlanetaryMorphologyMemory* morphologyMemory = nullptr, core::WorkQueue* workQueue = nullptr);
+    PlanetaryMorphologyMemory* morphologyMemory = nullptr, core::WorkQueue* workQueue = nullptr,
+    std::span<const double> authoritativeColumnCrustThicknessMeters = {});
 
 } // namespace derivean::simulation::crustalTectonics

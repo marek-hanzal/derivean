@@ -71,7 +71,7 @@ inline void evaluateCompactSmoothMaximum(double valueA, double derivativeA, doub
     }
 
     const double degradation = std::clamp(static_cast<double>(crater.degradationFraction), 0.0, 1.0);
-    const double retentionScale = std::max(1.0 - 0.85 * degradation, 0.0);
+    const double retentionScale = std::max(1.0 - degradation, 0.0);
     // Scale grazing crater vertical relief proportionally to the semi-minor axis b / R_rim so crossrange walls keep
     // the exact circular angle of repose (eliminating 1.53x bathtub oversteepening) while preserving exact 2D volume.
     const double obliqueDepthScale =
@@ -180,7 +180,7 @@ inline void evaluateCompactSmoothMaximum(double valueA, double derivativeA, doub
         }
     }
 
-    const double freshness = 1.0 - 0.75 * degradation;
+    const double freshness = std::max(1.0 - degradation, 0.0);
     const double burialExposure =
         std::clamp(1.0 - burialFill / std::max(effectiveExcavation + effectiveRim, 1.0), 0.0, 1.0);
     evaluation.elevationDeltaMeters = finalHeight;
@@ -196,6 +196,8 @@ inline void evaluateCompactSmoothMaximum(double valueA, double derivativeA, doub
     evaluation.ejectaThicknessMeters =
         (finalHeight > 0.0) ? (finalHeight * ejectaRamp * freshness * burialExposure) : 0.0;
 
+    // Strictly optical surface breccia reflectance/roughness boost (never written into full-lithosphere tectonic
+    // plasticDamage; through-lithosphere cracking is gated exclusively by O'Neill et al. 2017 in BolideImpactPhysics).
     const double outerFade = evaluateQuinticTaper(
         std::clamp((ellipticalNormalizedRadius - 1.0) / std::max(geometry.outerMultiple - 1.0, 1.0e-6), 0.0, 1.0));
     const double rimAndEjectaFocus =

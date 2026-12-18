@@ -113,9 +113,17 @@ inline constexpr std::uint32_t defaultMaximumTechnicalMacroCraterCount =
 inline constexpr std::uint32_t mesoscaleBandCount = 5U;
 inline constexpr std::uint32_t mesoscaleSlotsPerTile = 8U;
 
-// Tectonic and visco-plastic relaxation timescale parameters.
+// Tectonic, resurfacing, and Solomon, Comer & Head (1982) viscoelastic relaxation parameters.
 inline constexpr double craterTectonicDegradationStrainScale = 0.08;
-inline constexpr double maximumCraterDegradationFraction = 0.92;
+inline constexpr double maximumCraterDegradationFraction = 1.0;
+inline constexpr double minimumSurvivingCraterReliefMeters = 5.0;
 inline constexpr double maximumCumulativeBurialDepthMeters = 20'000.0;
+inline constexpr double craterSubductionErasureThresholdFraction = 0.05;
+inline constexpr double craterSeafloorResurfacingErasureThresholdFraction = 0.15;
+inline constexpr double craterViscousRelaxationDepthToDiameterRatio = 0.45;
+inline constexpr double craterViscousRelaxationMaximumFlowDepthMeters = 35'000.0;
+inline constexpr double craterViscousRelaxationReferenceViscosityPascalSeconds = 5.0e20;
+inline constexpr double craterViscousRelaxationReferenceTemperatureKelvin = 1000.0;
+inline constexpr double craterViscousRelaxationActivationEnergyJoulesPerMole = 2.0e5;
 
 } // namespace derivean::simulation::crustalImpacts

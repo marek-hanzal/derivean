@@ -33,6 +33,7 @@ struct PetrologicReactionSummary {
 [[nodiscard]] std::expected<PetrologicReactionSummary, std::string> applyPetrologicReactions(
     world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
     std::span<const thermodynamics::ComponentLaw> laws, double durationSeconds, core::WorkQueue* workQueue = nullptr,
-    bool enableSurfaceShellIntracrustalAnatexis = true);
+    bool enableSurfaceShellIntracrustalAnatexis = true,
+    std::span<const double> authoritativeColumnCrustThicknessMeters = {});
 
 } // namespace derivean::simulation::crustalTectonics

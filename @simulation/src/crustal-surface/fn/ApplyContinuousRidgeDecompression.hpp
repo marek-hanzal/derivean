@@ -32,6 +32,7 @@ void advanceOceanicThermalLithosphereCooling(std::uint32_t cellCount, std::span<
 [[nodiscard]] RidgeDecompressionSubstepSummary applyContinuousRidgeDecompressionSubstep(
     std::uint32_t cellCount, const PrecomputedAdvectionStencil& stencil, const SpeciesPropertyLookup& lookup,
     const StratigraphyEvolutionInputs& inputs, double substepDurationSeconds, CrustalSurfaceState& stateInOut,
-    std::vector<double>& cellAccretedMassKilogramsInOut, core::WorkQueue* workQueue = nullptr);
+    std::vector<double>& cellAccretedMassKilogramsInOut, core::WorkQueue* workQueue = nullptr,
+    std::vector<float>* cellSeafloorCreationFractionInOut = nullptr);
 
 } // namespace derivean::simulation::crustalSurface

@@ -1,5 +1,6 @@
-// Cohesive single-column volcanic ascent substep integrator (~290 lines): dense-species melt extraction,
-// petrologic differentiation, Airy basal crust return, and compatibility wrapper for single-column tests.
+// Cohesive single-column volcanic ascent substep integrator (~310 lines): dense-species melt extraction,
+// petrologic differentiation, live crustal overburden lid integration, Airy basal crust return, and compatibility
+// wrapper for single-column tests.
 #include "crustal-tectonics/fn/AdvanceBuoyantMeltColumn.hpp"
 
 #include "crustal-tectonics/constant/CrustalTectonicsConstants.hpp"
@@ -63,6 +64,8 @@ BuoyantMeltColumnOutcome advanceBuoyantMeltColumnWithDenseSpecies(
 
     const double volumeSubsteps =
         initialSurfaceVolume > 0.0 ? (rawFullStepVolume / (0.015 * initialSurfaceVolume)) : 1.0;
+    const double overburdenSubsteps =
+        initialSurfaceArea > 0.0 ? (rawFullStepVolume / (500.0 * initialSurfaceArea)) : 1.0;
     const double temperatureDropEstimate =
         initialSourceVolume > 0.0
             ? ((rawFullStepVolume / initialSourceVolume) *
@@ -70,10 +73,11 @@ BuoyantMeltColumnOutcome advanceBuoyantMeltColumnWithDenseSpecies(
             : 0.0;
     const double localThermalStepTarget = std::max(0.05 * initialSample.meltProbe.meltingBandWidthKelvin, 15.0);
     const double thermalSubsteps = temperatureDropEstimate / localThermalStepTarget;
-    const std::uint32_t substepCount =
-        static_cast<std::uint32_t>(std::clamp(std::ceil(std::max(volumeSubsteps, thermalSubsteps)), 1.0,
-                                              static_cast<double>(maximumBuoyantMeltColumnSubsteps)));
+    const std::uint32_t substepCount = static_cast<std::uint32_t>(
+        std::clamp(std::ceil(std::max({volumeSubsteps, thermalSubsteps, overburdenSubsteps})), 1.0,
+                   static_cast<double>(maximumBuoyantMeltColumnSubsteps)));
     const double substepDurationSeconds = context.durationSeconds / static_cast<double>(substepCount);
+    BuoyantMeltColumnContext liveContext = context;
 
     double preEruptionSurfaceMass = 0.0;
     for (std::size_t slot = 0U; slot < speciesCount; ++slot) {
@@ -101,7 +105,7 @@ BuoyantMeltColumnOutcome advanceBuoyantMeltColumnWithDenseSpecies(
             (substep == 0U)
                 ? initialSample
                 : evaluateDenseBuoyantMeltColumnRate(fields, states, catalog, sourceSpeciesMassesKilograms,
-                                                     surfaceSpeciesMassesKilograms, columnDiagnostics, context,
+                                                     surfaceSpeciesMassesKilograms, columnDiagnostics, liveContext,
                                                      configuration, minimumLocalSourceVolume, true, scratch);
         if (!(sample.darcyEruptionSpeedMetersPerSecond > 0.0) || !(sample.excessMeltVolumeCubicMeters > 0.0)) {
             break;
@@ -227,6 +231,11 @@ BuoyantMeltColumnOutcome advanceBuoyantMeltColumnWithDenseSpecies(
         returnedBasalVolumeCubicMeters += actualReturnVolume;
         netRadialVolumeDeltaCubicMeters += netSubstepRadialVolumeDelta;
         basalCrustRetentionFactor *= std::clamp(1.0 - returnFraction, 0.0, 1.0);
+        if (liveContext.authoritativeCrustThicknessMeters >= 0.0 && surfaceArea > 0.0) {
+            liveContext.authoritativeCrustThicknessMeters =
+                liveContext.authoritativeCrustThicknessMeters * std::clamp(1.0 - returnFraction, 0.0, 1.0) +
+                (actualSubstepEruptVolume / surfaceArea);
+        }
         weightedMagmaTemperatureSum += actualSubstepEruptVolume * sample.meltProbe.sourceTemperatureKelvin;
         const double substepRemainingCoolingSeconds =
             (substep + 1U >= substepCount)

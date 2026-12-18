@@ -39,6 +39,7 @@ struct ConvergentSubductionSummary {
     const StratigraphyEvolutionInputs& inputs, double durationSeconds, CrustalSurfaceState& stateInOut,
     std::vector<double>* trenchFlexuralDrawdownMetersOut = nullptr, core::WorkQueue* workQueue = nullptr,
     std::vector<double>* cellRecycledSlabThermalDeficitJoulesOut = nullptr,
-    const sphericalMultigrid::MantleToSurfaceGridMapping* mapping = nullptr);
+    const sphericalMultigrid::MantleToSurfaceGridMapping* mapping = nullptr,
+    std::vector<float>* cellSubductedCrustFractionOut = nullptr);
 
 } // namespace derivean::simulation::crustalSurface

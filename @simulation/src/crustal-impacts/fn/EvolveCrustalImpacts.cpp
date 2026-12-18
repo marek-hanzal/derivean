@@ -1,5 +1,6 @@
-// Cohesive crustal impact evolution orchestrator (~413 lines): coordinates material-bound advection, remelt
-// generation transitions, continuous burial ramps, absolute-time physical bolide impacts, and bounded global baking.
+// Cohesive crustal impact evolution orchestrator (~550 lines): coordinates material-bound advection, remelt
+// generation transitions, continuous burial ramps, resurfacing erasure, impact overprinting, absolute-time physical
+// bolide impacts, and bounded global baking.
 #include "crustal-impacts/fn/EvolveCrustalImpacts.hpp"
 
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
@@ -180,9 +181,24 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
             }
             local.solidCrustAngleSum += solidAngle;
 
+            const double subductedFraction =
+                cellIndex < inputs.stepSubductedCrustFraction.size()
+                    ? std::clamp(static_cast<double>(inputs.stepSubductedCrustFraction[cellIndex]), 0.0, 1.0)
+                    : 0.0;
+            const double seafloorCreationFraction =
+                cellIndex < inputs.stepSeafloorCreationFraction.size()
+                    ? std::clamp(static_cast<double>(inputs.stepSeafloorCreationFraction[cellIndex]), 0.0, 1.0)
+                    : 0.0;
+            const double resurfacingSurvivalFraction = (1.0 - subductedFraction) * (1.0 - seafloorCreationFraction);
             const double priorFluence =
-                static_cast<double>(catalogInOut.cellImpactFluencePerSquareKilometer[cellIndex]);
+                static_cast<double>(catalogInOut.cellImpactFluencePerSquareKilometer[cellIndex]) *
+                resurfacingSurvivalFraction;
             const double updatedFluence = priorFluence + stepFluence;
+            if (resurfacingSurvivalFraction < 1.0 && catalogInOut.cellBakedImpactReliefMeters[cellIndex] != 0.0F) {
+                catalogInOut.cellBakedImpactReliefMeters[cellIndex] =
+                    static_cast<float>(static_cast<double>(catalogInOut.cellBakedImpactReliefMeters[cellIndex]) *
+                                       resurfacingSurvivalFraction);
+            }
             const double depositedFluidMeters =
                 cellIndex < inputs.stepDepositedSurfaceFluidThicknessMeters.size()
                     ? std::max(static_cast<double>(inputs.stepDepositedSurfaceFluidThicknessMeters[cellIndex]), 0.0)
@@ -261,6 +277,30 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
 
     history::PagedHistoryChannel<ImpactCraterRecord> retainedMacroCraters =
         updateSurvivingMacroCraters(surfaceGrid, inputs, catalogInOut.macroCraters);
+
+    struct ActiveMacroCraterFootprint {
+        double centerDirectionX = 0.0;
+        double centerDirectionY = 0.0;
+        double centerDirectionZ = 0.0;
+        double rimRadiusMeters = 0.0;
+        std::size_t channelIndex = 0U;
+        bool retired = false;
+    };
+
+    std::vector<ActiveMacroCraterFootprint> activeFootprints;
+    activeFootprints.reserve(retainedMacroCraters.size() + 64U);
+    for (std::size_t index = 0U; index < retainedMacroCraters.size(); ++index) {
+        const auto& existing = retainedMacroCraters[index];
+        activeFootprints.push_back(ActiveMacroCraterFootprint{
+            .centerDirectionX = static_cast<double>(existing.centerDirectionX),
+            .centerDirectionY = static_cast<double>(existing.centerDirectionY),
+            .centerDirectionZ = static_cast<double>(existing.centerDirectionZ),
+            .rimRadiusMeters = static_cast<double>(existing.rimRadiusMeters),
+            .channelIndex = index,
+            .retired = false,
+        });
+    }
+    bool anyMacroCraterOverprinted = false;
 
     // 3. Enumerate absolute-time dt-invariant physical bolide stream over [beginSeconds, endSeconds).
     const double resolvedEscapeVelocity =
@@ -437,15 +477,57 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
             }
         }
 
+        // Physical impact overprinting: any older smaller retained crater whose center lies strictly inside this
+        // newer larger crater's rim cavity (centerDistance < newRimRadius && oldRimRadius < newRimRadius) is erased.
+        const double newCenterX = static_cast<double>(record.centerDirectionX);
+        const double newCenterY = static_cast<double>(record.centerDirectionY);
+        const double newCenterZ = static_cast<double>(record.centerDirectionZ);
+        const double newRimRadiusMeters = static_cast<double>(record.rimRadiusMeters);
+        const double overprintHalfArcRadians =
+            0.5 * std::min(newRimRadiusMeters / std::max(inputs.planetRadiusMeters, 1.0), std::numbers::pi);
+        const double maximumOverprintChord = 2.0 * std::sin(overprintHalfArcRadians);
+        const double maximumOverprintChordSquared = maximumOverprintChord * maximumOverprintChord;
+        for (auto& active : activeFootprints) {
+            if (active.retired || !(active.rimRadiusMeters < newRimRadiusMeters)) {
+                continue;
+            }
+            const double deltaX = active.centerDirectionX - newCenterX;
+            const double deltaY = active.centerDirectionY - newCenterY;
+            const double deltaZ = active.centerDirectionZ - newCenterZ;
+            if ((deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ) < maximumOverprintChordSquared) {
+                active.retired = true;
+                anyMacroCraterOverprinted = true;
+            }
+        }
+
         if (response.finalRimDiameterMeters >= bakedResolutionDiameterMeters) {
             bakeImpactCraterIntoSurfaceGrid(surfaceGrid, inputs.planetRadiusMeters, record, catalogInOut,
                                             surfaceFeedbackOut);
             ++summary.newlyBakedBasinCount;
         } else {
+            const std::size_t appendedIndex = retainedMacroCraters.size();
             if (retainedMacroCraters.append(record).has_value()) {
+                activeFootprints.push_back(ActiveMacroCraterFootprint{
+                    .centerDirectionX = newCenterX,
+                    .centerDirectionY = newCenterY,
+                    .centerDirectionZ = newCenterZ,
+                    .rimRadiusMeters = newRimRadiusMeters,
+                    .channelIndex = appendedIndex,
+                    .retired = false,
+                });
                 ++summary.newlyFormedMacroCraterCount;
             }
         }
+    }
+
+    if (anyMacroCraterOverprinted) {
+        history::PagedHistoryChannel<ImpactCraterRecord> compactedMacroCraters{};
+        for (const auto& active : activeFootprints) {
+            if (!active.retired && active.channelIndex < retainedMacroCraters.size()) {
+                static_cast<void>(compactedMacroCraters.append(retainedMacroCraters[active.channelIndex]));
+            }
+        }
+        retainedMacroCraters = std::move(compactedMacroCraters);
     }
 
     // 4. Enforce explicit retention cap only when requested below the high technical safety guard.

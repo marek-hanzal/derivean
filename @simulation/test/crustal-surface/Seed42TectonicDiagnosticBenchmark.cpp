@@ -148,9 +148,11 @@ int runSeed42TectonicDiagnosticBenchmark() {
     requireSimulationCondition(
         failures,
         fullScaleMetrics->platenessMetric >= 0.45 && fullScaleMetrics->rigidInteriorAreaFraction >= 0.25 &&
+            fullScaleMetrics->meanPlateSpeedCentimetersPerYear >= 1.0 &&
             fullScaleMetrics->maximumPlateSpeedCentimetersPerYear >= 1.0 &&
             fullScaleMetrics->maximumPlateSpeedCentimetersPerYear <= 18.0,
-        "Seed 42 L=5/L=7 @ 50 Myr achieves mobile plates (plateness >= 0.45, rigidArea >= 0.25, speed 1-18 cm/yr)");
+        "Seed 42 L=5/L=7 @ 50 Myr achieves mobile plates (plateness >= 0.45, rigidArea >= 0.25, vMean >= 1.0 cm/yr, "
+        "vMax 1-18 cm/yr)");
     requireSimulationCondition(
         failures,
         fullScaleMetrics->elevationSpanMeters >= 2500.0 && fullScaleMetrics->maximumElevationMeters > 1000.0 &&

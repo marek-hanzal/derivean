@@ -149,7 +149,8 @@ void emitBolidePhysicalSurfaceFeedback(const world::voronoiSphere::VoronoiSphere
                 std::atan2(core::computeDotProduct(offset, tangentNorth), core::computeDotProduct(offset, tangentEast));
             const double crackDamage = evaluateGiantImpactCookieCrackDamage(
                 radialDistanceMeters, azimuthRadians, rimRadiusMeters, response.projectileDiameterMeters,
-                response.peakShockPressurePascals, targetYieldStressPascals, impactFractureSeed);
+                response.peakShockPressurePascals, targetYieldStressPascals, impactFractureSeed,
+                response.lithosphericPenetrationRatio);
             if (crackDamage > 0.0) {
                 accumulateFractureDamageBoost(surfaceFeedbackOut.cellPlasticDamageBoost, cellIndex, crackDamage);
                 surfaceFeedbackOut.hasAnyDamageChange = true;

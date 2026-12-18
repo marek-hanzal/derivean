@@ -4,6 +4,8 @@
 #include "crustal-tectonics/schema/PlanetaryMorphologyMemory.hpp"
 #include "matter/schema/MaterialFields.hpp"
 
+#include <vector>
+
 namespace derivean::core {
 class WorkQueue;
 } // namespace derivean::core
@@ -18,5 +20,11 @@ void projectCrustalSurfaceDamageToMorphologyMemory(const world::MaterialFields& 
                                                    const crustalSurface::CrustalSurfaceState& crustalSurface,
                                                    PlanetaryMorphologyMemory& morphologyMemoryInOut,
                                                    core::WorkQueue* workQueue = nullptr);
+
+// Projects authoritative 2D crustal column thickness (lower + upper + surface cap + pending mobile lava) onto coarse
+// 3D mantle columns via Sinkhorn area-preserving support weights with exact 1T == NT bitwise parity.
+[[nodiscard]] std::vector<double> projectAuthoritativeCrustThicknessToMantleColumns(
+    const world::MaterialFields& fields, const crustalSurface::CrustalSurfaceState& crustalSurface,
+    core::WorkQueue* workQueue = nullptr);
 
 } // namespace derivean::simulation::crustalTectonics

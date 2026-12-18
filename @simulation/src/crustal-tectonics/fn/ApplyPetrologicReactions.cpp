@@ -1,12 +1,14 @@
-// Cohesive 3D petrologic differentiation & metamorphism kernel (329 lines): applies mass-conserving partial-melt
-// differentiation with complementary dense restite splitting (Rapp & Watson 1995), buoyant top-shell overburden
-// pressure gating (Beard & Lofgren 1991), and Clapeyron solid-state metamorphism with 1T == NT bitwise determinism.
+// Cohesive 3D petrologic differentiation & metamorphism kernel (~367 lines): applies mass-conserving partial-melt
+// differentiation with complementary dense restite splitting (Rapp & Watson 1995), authoritative-2D-gated oceanic lid
+// overburden pressure throttling (McKenzie & Bickle 1988; Beard & Lofgren 1991), and Clapeyron solid-state
+// metamorphism with 1T == NT bitwise determinism.
 #include "crustal-tectonics/fn/ApplyPetrologicReactions.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
 #include "crustal-surface/fn/EvaluateDifferentiationEligibility.hpp"
 #include "crustal-surface/schema/CrustalSurfaceState.hpp"
 #include "crustal-tectonics/fn/CompilePetrologicRules.hpp"
+#include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "matter/fn/SpeciesInventoryOperations.hpp"
@@ -30,7 +32,7 @@ constexpr double metamorphicOverstepPressureScalePascals = 2.5e8;
 std::expected<PetrologicReactionSummary, std::string> applyPetrologicReactions(
     world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
     std::span<const thermodynamics::ComponentLaw> laws, double durationSeconds, core::WorkQueue* workQueue,
-    bool enableSurfaceShellIntracrustalAnatexis) {
+    bool enableSurfaceShellIntracrustalAnatexis, std::span<const double> authoritativeColumnCrustThicknessMeters) {
     const std::size_t totalCells = world::cellCount(fields);
     if (totalCells == 0U || states.size() != totalCells || !(durationSeconds > 0.0) ||
         !std::isfinite(durationSeconds)) {
@@ -107,6 +109,11 @@ std::expected<PetrologicReactionSummary, std::string> applyPetrologicReactions(
             // km arcs and orogens differentiate.
             double surfaceBuoyantCrustPressurePascals = pressurePascals;
             double surfaceCrustalLidExtractionFactor = 1.0;
+            constexpr double primaryCrustLidShutoffOnsetMeters = 5000.0;
+            constexpr double primaryCrustLidShutoffCeilingMeters = 10000.0;
+            double remainingPrimaryCrustBudgetMeters = primaryCrustLidShutoffCeilingMeters;
+            const std::uint32_t cellColumnIndex =
+                cellIndex < fields.columnIndexByCell.size() ? fields.columnIndexByCell[cellIndex] : columnCount;
             if (isSurfaceShellCell && cellIndex < fields.volumeCubicMeters.size() &&
                 fields.volumeCubicMeters[cellIndex] > 0.0) {
                 double buoyantCrustVolumeCubicMeters = 0.0;
@@ -124,14 +131,23 @@ std::expected<PetrologicReactionSummary, std::string> applyPetrologicReactions(
                 surfaceBuoyantCrustPressurePascals =
                     std::min(2.0 * pressurePascals * buoyantVolumeFraction, 2.0 * pressurePascals);
                 // McKenzie & Bickle (1988) lithospheric lid effect: decompression partial-melt extraction of primary
-                // oceanic basalt operates at full efficiency under thin oceanic crust (<= 7 km), then smoothly shuts
-                // off under thickened crust / mature continents (>= 15 km) so oceanic basalt stays ~7-10 km thick and
-                // thermally blanketed continents never dump flood-basalt slabs underneath themselves.
+                // oceanic basalt operates at full efficiency under thin oceanic crust (<= 5 km), then smoothly shuts
+                // off over [5 km, 10 km] using authoritative 2D crustal column thickness (falling back to 3D K-1
+                // buoyant volume when 2D surface is inactive) so oceanic basalt stays ~6-9 km thick without flooding.
                 const double shellThicknessMeters =
                     std::max(fields.outerRadiusMeters[cellIndex] - fields.innerRadiusMeters[cellIndex], 1.0);
-                const double buoyantCrustThicknessMeters = buoyantVolumeFraction * shellThicknessMeters;
-                const double lidProgress = std::clamp((buoyantCrustThicknessMeters - 7000.0) / 8000.0, 0.0, 1.0);
+                double effectiveCrustThicknessMeters = buoyantVolumeFraction * shellThicknessMeters;
+                if (cellColumnIndex < authoritativeColumnCrustThicknessMeters.size()) {
+                    effectiveCrustThicknessMeters =
+                        std::max(authoritativeColumnCrustThicknessMeters[cellColumnIndex], 0.0);
+                }
+                const double lidProgress =
+                    std::clamp((effectiveCrustThicknessMeters - primaryCrustLidShutoffOnsetMeters) /
+                                   (primaryCrustLidShutoffCeilingMeters - primaryCrustLidShutoffOnsetMeters),
+                               0.0, 1.0);
                 surfaceCrustalLidExtractionFactor = 1.0 - lidProgress * lidProgress * (3.0 - 2.0 * lidProgress);
+                remainingPrimaryCrustBudgetMeters =
+                    std::max(0.0, primaryCrustLidShutoffCeilingMeters - effectiveCrustThicknessMeters);
             }
             std::ranges::fill(cellDeltas, 0.0);
             bool cellModified = false;
@@ -166,7 +182,22 @@ std::expected<PetrologicReactionSummary, std::string> applyPetrologicReactions(
                         const double reactedFraction = crustalSurface::computeDifferentiationReactedParentFraction(
                             eligibility, equation.partialMeltDifferentiationFraction, differentiationTimescaleSeconds,
                             durationSeconds, extractionGate);
-                        const double deltaMass = std::min(reactedFraction * sourceMass, sourceMass);
+                        double deltaMass = std::min(reactedFraction * sourceMass, sourceMass);
+                        if (!isBuoyantCrustSource && isSurfaceShellCell && rule.meltProductEquation != nullptr &&
+                            cellColumnIndex < columnCount) {
+                            const double surfaceFaceAreaSquareMeters = world::radialFaceAreaSquareMeters(
+                                fields.grid->cellSolidAnglesSteradians[cellColumnIndex],
+                                fields.outerRadiusMeters[cellIndex]);
+                            const double productDensity =
+                                std::max(rule.meltProductEquation->referenceDensityKilogramsPerCubicMeter, 1.0);
+                            const double productMassFraction =
+                                std::max(eligibility.productMassFractionOfReacted, 1.0e-12);
+                            const double maximumAllowedMeltMassKilograms =
+                                remainingPrimaryCrustBudgetMeters * surfaceFaceAreaSquareMeters * productDensity;
+                            const double maximumAllowedReactedMassKilograms =
+                                maximumAllowedMeltMassKilograms / productMassFraction;
+                            deltaMass = std::min(deltaMass, maximumAllowedReactedMassKilograms);
+                        }
                         if (deltaMass > 0.0) {
                             // Rapp & Watson (1995): metabasalt partial melting splits conservatively into buoyant
                             // felsic TTG melt (~30%) plus complementary dense garnet-pyroxenite/eclogitic restite
@@ -188,11 +219,18 @@ std::expected<PetrologicReactionSummary, std::string> applyPetrologicReactions(
                             if (!isBuoyantCrustSource && fields.grid && cellIndex < fields.layerIndexByCell.size() &&
                                 fields.layerIndexByCell[cellIndex] == surfaceLayerIndex &&
                                 rule.meltProductEquation != nullptr && meltMass > 0.0) {
-                                const std::uint32_t columnIndex = fields.columnIndexByCell[cellIndex];
-                                if (columnIndex < columnCount) {
+                                if (cellColumnIndex < columnCount) {
                                     const double productDensity =
                                         std::max(rule.meltProductEquation->referenceDensityKilogramsPerCubicMeter, 1.0);
                                     const double productVolumeCubicMeters = meltMass / productDensity;
+                                    const double surfaceFaceAreaSquareMeters = world::radialFaceAreaSquareMeters(
+                                        fields.grid->cellSolidAnglesSteradians[cellColumnIndex],
+                                        fields.outerRadiusMeters[cellIndex]);
+                                    if (surfaceFaceAreaSquareMeters > 0.0) {
+                                        remainingPrimaryCrustBudgetMeters =
+                                            std::max(0.0, remainingPrimaryCrustBudgetMeters -
+                                                              (productVolumeCubicMeters / surfaceFaceAreaSquareMeters));
+                                    }
                                     const bool isBuoyantEndmember =
                                         productDensity < referenceMantleDensity &&
                                         rule.meltProductEquation->partialMeltProductComponent == 0U &&
@@ -204,7 +242,7 @@ std::expected<PetrologicReactionSummary, std::string> applyPetrologicReactions(
                                                                                : crustalSurface::lowerCrustLayerIndex;
                                     if (productVolumeCubicMeters > 0.0 && productKey != 0U) {
                                         localIncrements.push_back(crustalSurface::ColumnCrustDifferentiationIncrement{
-                                            .mantleColumnIndex = columnIndex,
+                                            .mantleColumnIndex = cellColumnIndex,
                                             .targetLayerIndex = targetLayerIndex,
                                             .productSpeciesKey = productKey,
                                             .productVolumeCubicMeters = productVolumeCubicMeters,

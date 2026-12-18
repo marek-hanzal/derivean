@@ -30,6 +30,8 @@ struct BuoyantMeltColumnContext {
     double totalPlanetMassKilograms = 0.0;
     double durationSeconds = 0.0;
     double surfaceSkinTemperatureKelvin = 0.0;
+    // Authoritative 2D crustal column thickness [m] projected from L_surface (negative falls back to 3D K-1 crust).
+    double authoritativeCrustThicknessMeters = -1.0;
 };
 
 struct BuoyantMeltColumnOutcome {

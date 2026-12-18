@@ -1,5 +1,6 @@
-// Cohesive one-sided trench slab-pull body-force assembly (~262 lines): distributes persistent negative slab buoyancy
-// strictly seaward onto the subducting plate with exact 3x3 analytical zero-net-global-torque projection.
+// Cohesive one-sided trench slab-pull body-force assembly (~370 lines): hands off persistent negative slab buoyancy
+// strictly seaward across the subducting plate with caustic-free conservative Neumann-walled flexural diffusion and
+// exact 3x3 analytical zero-net-global-torque projection.
 #include "crustal-surface/fn/ApplyTrenchSlabPullForces.hpp"
 
 #include "matter/fn/MaterialTotals.hpp"
@@ -11,14 +12,19 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <numbers>
 #include <vector>
 
 namespace derivean::simulation::crustalSurface {
 namespace {
 
-// Conrad & Lithgow-Bertelloni (2002): ~12% of hanging upper-mantle slab negative buoyancy transmits into net
-// horizontal plate pull after mantle viscous drag resists slab descent (~3-5e12 N/m for mature 660 km slabs).
-constexpr double slabPullTransmissionEfficiency = 0.12;
+// Conrad & Lithgow-Bertelloni (2002) / Forsyth & Uyeda (1975): ~8% of hanging upper-mantle slab negative buoyancy
+// transmits into net horizontal plate pull after mantle viscous drag and trench slab-bending resistance (~2.2e12 N/m
+// for mature 660 km slabs), coupled across the ~500 km seaward flexural/membrane outer-rise zone of the subducting
+// plate via caustic-free conservative diffusion rather than as a singular point impulse on the damaged trench hinge.
+constexpr double slabPullTransmissionEfficiency = 0.08;
+constexpr double seawardFlexuralCouplingWidthMeters = 500000.0;
+constexpr double flexuralDiffusionSelfKeepFraction = 0.40;
 constexpr std::uint32_t slabPullChunkSize = 2048U;
 
 // Solves a symmetric 3x3 linear system J * omega = torque analytically via cofactors.
@@ -93,11 +99,11 @@ void addOneSidedTrenchSlabPullForces(const world::voronoiSphere::VoronoiSphereGr
         }
     };
 
-    std::vector<core::Vector3Double> rawTrenchForces3D(cellCount, core::Vector3Double{0.0, 0.0, 0.0});
-    std::vector<core::Vector3Double> trenchPullDirections3D(cellCount, core::Vector3Double{0.0, 0.0, 0.0});
+    std::vector<core::Vector3Double> frontForces3D(cellCount, core::Vector3Double{0.0, 0.0, 0.0});
+    std::vector<core::Vector3Double> frontPullDirections3D(cellCount, core::Vector3Double{0.0, 0.0, 0.0});
     std::vector<double> seawardNeighborWeightSums(cellCount, 0.0);
 
-    // Pass 1: Evaluate raw trench-cell pull vector and seaward subducting-plate neighbor weight normalization.
+    // Pass 1: Evaluate raw trench-cell pull vector from persistent slab negative buoyancy.
     dispatchCellChunks([&](std::size_t chunkIndex) noexcept {
         const std::uint32_t beginCell = static_cast<std::uint32_t>(chunkIndex * slabPullChunkSize);
         const std::uint32_t endCell =
@@ -126,9 +132,25 @@ void addOneSidedTrenchSlabPullForces(const world::voronoiSphere::VoronoiSphereGr
             const core::Vector3Double unitPullDirection =
                 core::addVectors(core::scaleVector(surfaceGrid.cellEastTangents[cellIndex], unitEast),
                                  core::scaleVector(surfaceGrid.cellNorthTangents[cellIndex], unitNorth));
-            trenchPullDirections3D[cellIndex] = unitPullDirection;
-            rawTrenchForces3D[cellIndex] = core::scaleVector(unitPullDirection, forceMagnitudeNewtons);
+            frontPullDirections3D[cellIndex] = unitPullDirection;
+            frontForces3D[cellIndex] = core::scaleVector(unitPullDirection, forceMagnitudeNewtons);
+        }
+    });
 
+    // Pass 2a: Strict one-hop seaward handoff from the shattered trench hinge onto the subducting plate, while marking
+    // landward overriding-plate cells as a Neumann barrier so subsequent flexural smoothing never leaks across the
+    // trench onto the overriding plate.
+    dispatchCellChunks([&](std::size_t chunkIndex) noexcept {
+        const std::uint32_t beginCell = static_cast<std::uint32_t>(chunkIndex * slabPullChunkSize);
+        const std::uint32_t endCell =
+            static_cast<std::uint32_t>(std::min<std::size_t>(beginCell + slabPullChunkSize, cellCount));
+        for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+            const double forceLength = core::computeVectorLength(frontForces3D[cellIndex]);
+            if (!(forceLength > 0.0)) {
+                seawardNeighborWeightSums[cellIndex] = 0.0;
+                continue;
+            }
+            const core::Vector3Double& unitPullDirection = frontPullDirections3D[cellIndex];
             const std::uint8_t neighborCount = surfaceGrid.cellPolygonVertexCounts[cellIndex];
             double seawardSum = 0.0;
             for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
@@ -137,8 +159,6 @@ void addOneSidedTrenchSlabPullForces(const world::voronoiSphere::VoronoiSphereGr
                 const auto& edge = surfaceGrid.edges[edgeIndex];
                 const core::Vector3Double& outwardFromSelf =
                     (edgeSign > 0) ? edge.outwardTangentFromFirst : edge.outwardTangentFromSecond;
-                // Neighbors strictly behind the trench (opposite to the slab descent direction) belong to the
-                // subducting plate; overriding-plate neighbors ahead of the trench receive zero slab pull.
                 const double seawardAlignment = -core::computeDotProduct(outwardFromSelf, unitPullDirection);
                 if (seawardAlignment > 0.0) {
                     seawardSum += seawardAlignment;
@@ -148,7 +168,120 @@ void addOneSidedTrenchSlabPullForces(const world::voronoiSphere::VoronoiSphereGr
         }
     });
 
-    // Pass 2: Race-free one-sided gather onto subducting trench & forearc cells plus deterministic torque/inertia sums.
+    std::vector<std::uint8_t> isOverridingPlateCell(cellCount, 0U);
+    std::vector<core::Vector3Double> diffusedForces3D(cellCount, core::Vector3Double{0.0, 0.0, 0.0});
+    std::vector<core::Vector3Double> nextForces3D(cellCount, core::Vector3Double{0.0, 0.0, 0.0});
+
+    dispatchCellChunks([&](std::size_t chunkIndex) noexcept {
+        const std::uint32_t beginCell = static_cast<std::uint32_t>(chunkIndex * slabPullChunkSize);
+        const std::uint32_t endCell =
+            static_cast<std::uint32_t>(std::min<std::size_t>(beginCell + slabPullChunkSize, cellCount));
+        for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+            core::Vector3Double receivedForce = (seawardNeighborWeightSums[cellIndex] > 0.0)
+                                                    ? core::Vector3Double{0.0, 0.0, 0.0}
+                                                    : frontForces3D[cellIndex];
+            bool hasLandwardTrenchNeighbor = false;
+            bool hasSeawardTrenchNeighbor = false;
+            const std::uint8_t neighborCount = surfaceGrid.cellPolygonVertexCounts[cellIndex];
+            for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                const std::uint32_t edgeIndex = surfaceGrid.cellIncidentEdgeIndices[cellIndex][slot];
+                const auto& edge = surfaceGrid.edges[edgeIndex];
+                const std::uint32_t neighborCell =
+                    (edge.firstCellIndex == cellIndex) ? edge.secondCellIndex : edge.firstCellIndex;
+                const double neighborSeawardSum = seawardNeighborWeightSums[neighborCell];
+                if (!(neighborSeawardSum > 0.0)) {
+                    continue;
+                }
+                const core::Vector3Double& outwardFromNeighbor = (edge.firstCellIndex == neighborCell)
+                                                                     ? edge.outwardTangentFromFirst
+                                                                     : edge.outwardTangentFromSecond;
+                const double seawardAlignment =
+                    -core::computeDotProduct(outwardFromNeighbor, frontPullDirections3D[neighborCell]);
+                if (seawardAlignment > 0.0) {
+                    hasSeawardTrenchNeighbor = true;
+                    receivedForce =
+                        core::addVectors(receivedForce, core::scaleVector(frontForces3D[neighborCell],
+                                                                          seawardAlignment / neighborSeawardSum));
+                } else if (seawardAlignment < -0.1) {
+                    hasLandwardTrenchNeighbor = true;
+                }
+            }
+            if (hasLandwardTrenchNeighbor && !hasSeawardTrenchNeighbor &&
+                !(seawardNeighborWeightSums[cellIndex] > 0.0)) {
+                isOverridingPlateCell[cellIndex] = 1U;
+            }
+            diffusedForces3D[cellIndex] =
+                core::projectOntoTangentPlane(receivedForce, surfaceGrid.cellDirections[cellIndex]);
+        }
+    });
+
+    // Pass 2b: Caustic-free conservative isotropic diffusion strictly across non-overriding subducting-plate cells.
+    // Satisfies the discrete maximum principle so curved trenches cannot focus geodesic force caustics onto one cell.
+    std::vector<std::uint8_t> subductingNeighborCounts(cellCount, 0U);
+    dispatchCellChunks([&](std::size_t chunkIndex) noexcept {
+        const std::uint32_t beginCell = static_cast<std::uint32_t>(chunkIndex * slabPullChunkSize);
+        const std::uint32_t endCell =
+            static_cast<std::uint32_t>(std::min<std::size_t>(beginCell + slabPullChunkSize, cellCount));
+        for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+            if (isOverridingPlateCell[cellIndex] != 0U) {
+                continue;
+            }
+            std::uint8_t validNeighbors = 0U;
+            const std::uint8_t neighborCount = surfaceGrid.cellPolygonVertexCounts[cellIndex];
+            for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                const std::uint32_t edgeIndex = surfaceGrid.cellIncidentEdgeIndices[cellIndex][slot];
+                const auto& edge = surfaceGrid.edges[edgeIndex];
+                const std::uint32_t neighborCell =
+                    (edge.firstCellIndex == cellIndex) ? edge.secondCellIndex : edge.firstCellIndex;
+                if (isOverridingPlateCell[neighborCell] == 0U) {
+                    ++validNeighbors;
+                }
+            }
+            subductingNeighborCounts[cellIndex] = validNeighbors;
+        }
+    });
+
+    const double meanCellSpacingMeters =
+        planetRadiusMeters * std::sqrt((4.0 * std::numbers::pi) / static_cast<double>(cellCount));
+    const std::uint32_t diffusionPassCount = static_cast<std::uint32_t>(
+        std::clamp(std::ceil(seawardFlexuralCouplingWidthMeters / std::max(meanCellSpacingMeters, 1.0)), 1.0, 4.0));
+    constexpr double diffusionOutflowFraction = 1.0 - flexuralDiffusionSelfKeepFraction;
+
+    for (std::uint32_t passIndex = 0U; passIndex < diffusionPassCount; ++passIndex) {
+        dispatchCellChunks([&](std::size_t chunkIndex) noexcept {
+            const std::uint32_t beginCell = static_cast<std::uint32_t>(chunkIndex * slabPullChunkSize);
+            const std::uint32_t endCell =
+                static_cast<std::uint32_t>(std::min<std::size_t>(beginCell + slabPullChunkSize, cellCount));
+            for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+                if (isOverridingPlateCell[cellIndex] != 0U) {
+                    nextForces3D[cellIndex] = diffusedForces3D[cellIndex];
+                    continue;
+                }
+                const double selfKeep =
+                    subductingNeighborCounts[cellIndex] > 0U ? flexuralDiffusionSelfKeepFraction : 1.0;
+                core::Vector3Double blendedForce = core::scaleVector(diffusedForces3D[cellIndex], selfKeep);
+                const std::uint8_t neighborCount = surfaceGrid.cellPolygonVertexCounts[cellIndex];
+                for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                    const std::uint32_t edgeIndex = surfaceGrid.cellIncidentEdgeIndices[cellIndex][slot];
+                    const auto& edge = surfaceGrid.edges[edgeIndex];
+                    const std::uint32_t neighborCell =
+                        (edge.firstCellIndex == cellIndex) ? edge.secondCellIndex : edge.firstCellIndex;
+                    const std::uint8_t neighborDegree = subductingNeighborCounts[neighborCell];
+                    if (isOverridingPlateCell[neighborCell] != 0U || neighborDegree == 0U) {
+                        continue;
+                    }
+                    const double share = diffusionOutflowFraction / static_cast<double>(neighborDegree);
+                    blendedForce =
+                        core::addVectors(blendedForce, core::scaleVector(diffusedForces3D[neighborCell], share));
+                }
+                nextForces3D[cellIndex] =
+                    core::projectOntoTangentPlane(blendedForce, surfaceGrid.cellDirections[cellIndex]);
+            }
+        });
+        std::swap(diffusedForces3D, nextForces3D);
+    }
+
+    // Pass 3: Compute deterministic torque and spherical inertia sums over the smoothed seaward slab-pull field.
     std::vector<core::Vector3Double> gatheredForces3D(cellCount, core::Vector3Double{0.0, 0.0, 0.0});
     std::vector<core::Vector3Double> chunkTorques(chunkCount, core::Vector3Double{0.0, 0.0, 0.0});
     std::vector<std::array<double, 6>> chunkInertiaUpper(chunkCount, std::array<double, 6>{});
@@ -164,32 +297,8 @@ void addOneSidedTrenchSlabPullForces(const world::voronoiSphere::VoronoiSphereGr
 
         for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
             const core::Vector3Double& selfNormal = surfaceGrid.cellDirections[cellIndex];
-            core::Vector3Double accumulatedForce =
-                core::scaleVector(rawTrenchForces3D[cellIndex], seawardNeighborWeightSums[cellIndex] > 0.0 ? 0.5 : 1.0);
-
-            const std::uint8_t neighborCount = surfaceGrid.cellPolygonVertexCounts[cellIndex];
-            for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-                const std::uint32_t edgeIndex = surfaceGrid.cellIncidentEdgeIndices[cellIndex][slot];
-                const auto& edge = surfaceGrid.edges[edgeIndex];
-                const std::uint32_t neighborCell =
-                    (edge.firstCellIndex == cellIndex) ? edge.secondCellIndex : edge.firstCellIndex;
-                const double neighborSeawardSum = seawardNeighborWeightSums[neighborCell];
-                if (!(neighborSeawardSum > 0.0)) {
-                    continue;
-                }
-                const core::Vector3Double& outwardFromNeighbor = (edge.firstCellIndex == neighborCell)
-                                                                     ? edge.outwardTangentFromFirst
-                                                                     : edge.outwardTangentFromSecond;
-                const double seawardAlignment =
-                    -core::computeDotProduct(outwardFromNeighbor, trenchPullDirections3D[neighborCell]);
-                if (seawardAlignment > 0.0) {
-                    const double transferFraction = 0.5 * (seawardAlignment / neighborSeawardSum);
-                    accumulatedForce = core::addVectors(
-                        accumulatedForce, core::scaleVector(rawTrenchForces3D[neighborCell], transferFraction));
-                }
-            }
-
-            const core::Vector3Double tangentForce = core::projectOntoTangentPlane(accumulatedForce, selfNormal);
+            const core::Vector3Double tangentForce =
+                core::projectOntoTangentPlane(diffusedForces3D[cellIndex], selfNormal);
             gatheredForces3D[cellIndex] = tangentForce;
 
             const core::Vector3Double position = core::scaleVector(selfNormal, planetRadiusMeters);

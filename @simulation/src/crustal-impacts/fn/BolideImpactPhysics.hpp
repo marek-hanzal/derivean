@@ -40,6 +40,7 @@ struct BolideImpactSurfaceResponse {
     double transientCraterDiameterMeters = 0.0;
     double finalRimDiameterMeters = 0.0;
     double dispersalRadiusMeters = 0.0;
+    double lithosphericPenetrationRatio = 0.0;
     bool triggersLithosphericPlateCracking = false;
 };
 
@@ -48,12 +49,13 @@ struct BolideImpactSurfaceResponse {
 [[nodiscard]] BolideImpactSurfaceResponse computeBolideImpactResponse(
     const PhysicalBolideImpactEvent& bolide, const LocalImpactTargetProperties& target) noexcept;
 
-// Evaluates O'Neill et al. (2017) radial & annular lithospheric brittle fracture damage increment at distance r
+// Evaluates O'Neill et al. (2017) cavity-centered & radial lithospheric brittle fracture damage increment at distance r
 // and azimuth angle around a giant impact site (zero when below cracking threshold or beyond fracture reach).
 [[nodiscard]] double evaluateGiantImpactCookieCrackDamage(double radialDistanceMeters, double azimuthRadians,
                                                           double rimRadiusMeters, double projectileDiameterMeters,
                                                           double peakShockPressurePascals,
                                                           double targetYieldStressPascals,
-                                                          std::uint64_t impactFractureSeed) noexcept;
+                                                          std::uint64_t impactFractureSeed,
+                                                          double lithosphericPenetrationRatio = 1.0) noexcept;
 
 } // namespace derivean::simulation::crustalImpacts

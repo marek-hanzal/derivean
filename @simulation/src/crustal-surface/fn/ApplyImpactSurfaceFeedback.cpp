@@ -1,4 +1,4 @@
-// Cohesive impact-to-crustal-surface feedback applier (~515 lines): applies conservative baked crater stratigraphy
+// Cohesive impact-to-crustal-surface feedback applier (~540 lines): applies conservative baked crater stratigraphy
 // excavation/ejecta transfer, bolide species accretion, conservative impact melt sheet conversion, O'Neill fracture
 // damage, and energy-conserving partitioned shock thermal flux with staged per-layer multi-species CSR batching.
 #include "crustal-surface/fn/ApplyImpactSurfaceFeedback.hpp"
@@ -470,7 +470,8 @@ void applyImpactSurfaceFeedback(const world::voronoiSphere::VoronoiSphereGrid& s
 
     overlay.flushIntoState(stateInOut);
 
-    // 4. Shock breccia & O'Neill (2017) radial/annular lithospheric cookie-crack plastic damage.
+    // 4. O'Neill et al. (2017) cavity-centered & radial through-lithosphere tectonic cracking damage (strictly
+    //    separated from optical surface impact breccia).
     if (feedback.hasAnyDamageChange && feedback.cellPlasticDamageBoost.size() == cellCount) {
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
             const double boost = std::clamp(static_cast<double>(feedback.cellPlasticDamageBoost[cellIndex]), 0.0, 0.98);

@@ -1,13 +1,15 @@
-// Cohesive coupled mantle-convection and crustal-tectonics step driver (~395 lines): solves divergence-free
+// Cohesive coupled mantle-convection and crustal-tectonics step driver (~450 lines): solves divergence-free
 // convective velocities, wires real convective heat fluxes and radiating skin temperatures into lithospheric stress,
-// applies volcanism, refreshes post-ascent EOS states before petrology, advects mantle convection, refreshes
-// post-advection lithospheric stress with realized mantle velocity scaling before advancing authoritative 2D crustal
-// surface and zero-lag 2D->3D sync + two-way feedback, relaxes hydrostatic equilibrium, and verifies exact
-// mass/energy conservation.
+// projects authoritative 2D crustal column thicknesses into volcanism and primary mantle petrology, refreshes
+// post-ascent EOS states before petrology, advects mantle convection, refreshes post-advection lithospheric stress
+// with realized mantle velocity scaling before advancing authoritative 2D crustal surface and zero-lag 2D->3D sync +
+// two-way feedback, relaxes hydrostatic equilibrium, and verifies exact mass/energy conservation.
 #include "crustal-tectonics/fn/EvolveConvectionAndTectonics.hpp"
 
 #include "astronomy/fn/MakeInitialOrbitConfiguration.hpp"
 #include "crustal-surface/fn/EvolveCrustalSurface.hpp"
+#include "crustal-surface/fn/InitializeCrustalSurface.hpp"
+#include "crustal-surface/schema/CrustalSurfaceState.hpp"
 #include "crustal-tectonics/fn/ApplyBuoyantMeltAscent.hpp"
 #include "crustal-tectonics/fn/ApplyCrustalDeformation.hpp"
 #include "crustal-tectonics/fn/ApplyCrustalSurfaceMantleFeedback.hpp"
@@ -22,6 +24,7 @@
 #include "mantle-convection/fn/BuildConvectionNetwork.hpp"
 #include "mantle-convection/fn/EvolveMantleConvection.hpp"
 #include "mantle-convection/fn/SolveConvectionPressure.hpp"
+#include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "radial-mechanics/fn/ComputeCellMobility.hpp"
 #include "radial-mechanics/fn/ComputeTidalPotential.hpp"
@@ -34,6 +37,8 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -139,6 +144,20 @@ std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
     const auto initialColumnSkinTemperatures = thermalEvolution::computeColumnRadiatingSurfaceTemperaturesKelvin(
         workingFields, initialStates, laws, interval, thermalConfiguration, workQueue);
 
+    // Initialize 2D crustal surface from pre-step fields when priorCrustalSurface is absent so Step 1 volcanism and
+    // primary petrology see exact pre-step overburden thickness and never double-count Step 1 basalt increments.
+    std::optional<crustalSurface::CrustalSurfaceState> initializedPriorSurface;
+    const crustalSurface::CrustalSurfaceState* activePriorCrustalSurface = priorCrustalSurface;
+    if (configuration.enableCrustalSurface && activePriorCrustalSurface == nullptr) {
+        auto initialized =
+            crustalSurface::initializeCrustalSurface(fields, initialStates, laws, initialColumnSkinTemperatures);
+        if (!initialized) {
+            return std::unexpected(std::move(initialized.error()));
+        }
+        initializedPriorSurface = std::move(*initialized);
+        activePriorCrustalSurface = &(*initializedPriorSurface);
+    }
+
     auto stressResult = evaluateLithosphericStress(workingFields, initialStates, laws, upperMantleEdgeVelocities,
                                                    cellCreepingViscosities, columnConvectiveHeatFluxes, configuration,
                                                    &workingMorphology, workQueue, initialColumnSkinTemperatures);
@@ -160,11 +179,17 @@ std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
         crustalSummary = *deformed;
     }
 
+    std::vector<double> authoritativeColumnCrustThicknessMeters;
+    if (configuration.enableCrustalSurface && activePriorCrustalSurface != nullptr) {
+        authoritativeColumnCrustThicknessMeters =
+            projectAuthoritativeCrustThicknessToMantleColumns(workingFields, *activePriorCrustalSurface, workQueue);
+    }
+
     BuoyantMeltAscentSummary volcanicSummary{};
     if (configuration.enableVolcanism) {
-        auto erupted =
-            applyBuoyantMeltAscent(workingFields, initialStates, laws, upperMantleRadialVelocities, stressField,
-                                   durationSeconds, configuration, cancellation, &workingMorphology, workQueue);
+        auto erupted = applyBuoyantMeltAscent(workingFields, initialStates, laws, upperMantleRadialVelocities,
+                                              stressField, durationSeconds, configuration, cancellation,
+                                              &workingMorphology, workQueue, authoritativeColumnCrustThicknessMeters);
         if (!erupted) {
             return std::unexpected(std::move(erupted.error()));
         }
@@ -184,9 +209,29 @@ std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
             postAscentStatesStorage = std::move(*recovered);
             petrologicStates = postAscentStatesStorage;
         }
+        std::vector<double> postVolcanismColumnCrustThicknessMeters = authoritativeColumnCrustThicknessMeters;
+        if (!postVolcanismColumnCrustThicknessMeters.empty() && !volcanicSummary.surfaceFluidSources.empty()) {
+            for (const auto& sourceRecord : volcanicSummary.surfaceFluidSources) {
+                const std::uint32_t columnIndex = sourceRecord.mantleColumnIndex;
+                if (columnIndex >= columnCount || columnIndex >= postVolcanismColumnCrustThicknessMeters.size()) {
+                    continue;
+                }
+                const double columnSurfaceArea = world::radialFaceAreaSquareMeters(
+                    grid.cellSolidAnglesSteradians[columnIndex], workingFields.surfaceRadiusMeters[columnIndex]);
+                if (!(columnSurfaceArea > 0.0)) {
+                    continue;
+                }
+                const double basalRetention = std::clamp(1.0 - sourceRecord.basalReturnFraction, 0.0, 1.0);
+                const double addedLavaThicknessMeters =
+                    std::max(sourceRecord.emergingFluidVolumeCubicMeters, 0.0) / columnSurfaceArea;
+                postVolcanismColumnCrustThicknessMeters[columnIndex] =
+                    postVolcanismColumnCrustThicknessMeters[columnIndex] * basalRetention + addedLavaThicknessMeters;
+            }
+        }
         const bool enableSurfaceShellIntracrustalAnatexis = !configuration.enableCrustalSurface;
-        auto reacted = applyPetrologicReactions(workingFields, petrologicStates, laws, durationSeconds, workQueue,
-                                                enableSurfaceShellIntracrustalAnatexis);
+        auto reacted =
+            applyPetrologicReactions(workingFields, petrologicStates, laws, durationSeconds, workQueue,
+                                     enableSurfaceShellIntracrustalAnatexis, postVolcanismColumnCrustThicknessMeters);
         if (!reacted) {
             return std::unexpected(std::move(reacted.error()));
         }
@@ -287,7 +332,7 @@ std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
         };
         auto surfaceEvolved = crustalSurface::evolveCrustalSurface(
             workingFields, preSurfaceStates, laws, mantleInputs, durationSeconds,
-            configuration.crustalSurfaceConfiguration, priorCrustalSurface, cancellation, workQueue);
+            configuration.crustalSurfaceConfiguration, activePriorCrustalSurface, cancellation, workQueue);
         if (!surfaceEvolved) {
             return std::unexpected(std::move(surfaceEvolved.error()));
         }

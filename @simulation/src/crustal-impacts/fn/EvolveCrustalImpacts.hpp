@@ -41,6 +41,9 @@ struct CrustalImpactEvolutionInputs {
     std::span<const float> strainRateInvariantPerSecond;
     std::span<const float> plasticDamage;
     std::span<const float> stepDepositedSurfaceFluidThicknessMeters;
+    // Optional per-cell tectonic resurfacing erasure signals in [0, 1] from active subduction and ridge spreading.
+    std::span<const float> stepSubductedCrustFraction{};
+    std::span<const float> stepSeafloorCreationFraction{};
     // Optional explicit physical bolide injections (empty in normal evolution; supports deterministic controlled
     // tests).
     std::span<const PhysicalBolideImpactEvent> explicitInjectedBolides;

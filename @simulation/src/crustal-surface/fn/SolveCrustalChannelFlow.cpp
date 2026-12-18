@@ -1,4 +1,4 @@
-// Cohesive implicit backward-Euler ductile lower-crustal channel-flow solver (~1090 lines): strictly lower-crustal EOS
+// Cohesive implicit backward-Euler ductile lower-crustal channel-flow solver (~1155 lines): strictly lower-crustal EOS
 // brittle-ductile quadrature gated on homologous temperature T_base > 0.55 * T_solidus, cached sorted Voronoi CSR
 // topology, strictly local damped active-set SPD M-matrix solved via reusable spherical geometric multigrid PCG with
 // strict post-solve KKT sign/yield, donor-clamp, and Airy-monotonicity verification (adaptive up to 32 substeps with
@@ -444,8 +444,10 @@ struct SingleChannelSubstepResult {
                 const double capAiry = ((mantleDensity - capDensity) / mantleDensity) * capThickness;
                 airyElevations[currentCell] = mobileAiry + capAiry;
 
-                if (lowerThickness > 1.0) {
+                if (lowerThickness > 0.0) {
                     crustalDensities[currentCell] = lowerDensity;
+                }
+                if (lowerThickness > 1.0) {
                     buoyancyContrasts[currentCell] =
                         std::clamp((mantleDensity - lowerDensity) / mantleDensity, 0.0, 0.5);
                 }
@@ -894,7 +896,9 @@ struct SingleChannelSubstepResult {
                     const std::uint8_t neighborCount = surfaceGrid.cellPolygonVertexCounts[currentCell];
                     const std::size_t baseSlot = cellIndex * maximumChannelNeighborsPerCell;
                     std::uint8_t count = 0U;
-                    double incomingVolumeSum = 0.0;
+                    const double receiverMantleDensity =
+                        std::max(inputs.upperMantleDensityKilogramsPerCubicMeter[currentCell], 1.0);
+                    double incomingAiryElevationDeltaMeters = 0.0;
                     double maximumLocalInitialAiry = airyElevations[currentCell];
                     for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
                         const std::uint32_t edgeIndex = surfaceGrid.cellIncidentEdgeIndices[currentCell][slot];
@@ -913,18 +917,23 @@ struct SingleChannelSubstepResult {
                                 .donorCellIndex = donorCell,
                                 .crustVolumeCubicMeters = incomingVolume,
                             };
-                            incomingVolumeSum += incomingVolume;
+                            const double donorBuoyancyContrast =
+                                (receiverMantleDensity - crustalDensities[donorCell]) / receiverMantleDensity;
+                            incomingAiryElevationDeltaMeters +=
+                                (incomingVolume * inverseCellAreas[currentCell]) * donorBuoyancyContrast;
                             maximumLocalInitialAiry = std::max(maximumLocalInitialAiry, airyElevations[donorCell]);
                             ++count;
                         }
                     }
                     incomingCounts[currentCell] = count;
-                    if (count > 0U && buoyancyContrasts[currentCell] > 0.0) {
-                        const double lowerThicknessDelta =
-                            incomingVolumeSum * inverseCellAreas[currentCell] -
-                            donorOutflowFractions[currentCell] * mobileThicknesses[currentCell];
-                        const double predictedAiry =
-                            airyElevations[currentCell] + lowerThicknessDelta * buoyancyContrasts[currentCell];
+                    if (count > 0U) {
+                        const double outgoingAiryElevationDeltaMeters =
+                            (mobileThicknesses[currentCell] > 0.0)
+                                ? (donorOutflowFractions[currentCell] * mobileThicknesses[currentCell] *
+                                   ((receiverMantleDensity - crustalDensities[currentCell]) / receiverMantleDensity))
+                                : 0.0;
+                        const double predictedAiry = airyElevations[currentCell] + incomingAiryElevationDeltaMeters -
+                                                     outgoingAiryElevationDeltaMeters;
                         if (predictedAiry > maximumLocalInitialAiry + channelAiryOvershootToleranceMeters) {
                             localOvershoot = 1U;
                         }

@@ -153,19 +153,23 @@ BolideImpactSurfaceResponse computeBolideImpactResponse(const PhysicalBolideImpa
     // Model-calibrated through-lithosphere plate-cracking threshold motivated by O'Neill et al. (2017, 2020):
     // evaluate against uncapped rawFinalRimDiameterMeters (D_raw >= 250 km and >= 3.5 * H_lith with P_shock > 2 GPa)
     // so thick >86 km plates remain crackable by true basin-forming impacts despite the 300 km macro-basin catalog cap.
+    const double minimumPenetrationDiameterMeters = giantImpactPlateCrackingMinimumDiameterToLithosphereRatio *
+                                                    std::max(target.lithosphereThicknessMeters, 10'000.0);
     response.triggersLithosphericPlateCracking =
         rawFinalRimDiameterMeters >= giantImpactPlateCrackingMinimumDiameterMeters &&
-        rawFinalRimDiameterMeters >= giantImpactPlateCrackingMinimumDiameterToLithosphereRatio *
-                                         std::max(target.lithosphereThicknessMeters, 10'000.0) &&
-        peakShockPressurePascals > 2.0e9;
+        rawFinalRimDiameterMeters >= minimumPenetrationDiameterMeters && peakShockPressurePascals > 2.0e9;
+    if (response.triggersLithosphericPlateCracking) {
+        response.lithosphericPenetrationRatio =
+            rawFinalRimDiameterMeters / std::max(minimumPenetrationDiameterMeters, 1.0);
+    }
     return response;
 }
 
 double evaluateGiantImpactCookieCrackDamage(double radialDistanceMeters, double azimuthRadians, double rimRadiusMeters,
                                             double projectileDiameterMeters, double peakShockPressurePascals,
-                                            double targetYieldStressPascals,
-                                            std::uint64_t impactFractureSeed) noexcept {
-    if (!(rimRadiusMeters > 0.0) || !(radialDistanceMeters >= 0.0) ||
+                                            double targetYieldStressPascals, std::uint64_t impactFractureSeed,
+                                            double lithosphericPenetrationRatio) noexcept {
+    if (!(rimRadiusMeters > 0.0) || !(radialDistanceMeters >= 0.0) || !(lithosphericPenetrationRatio >= 1.0) ||
         2.0 * rimRadiusMeters < giantImpactPlateCrackingMinimumDiameterMeters) {
         return 0.0;
     }
@@ -185,20 +189,24 @@ double evaluateGiantImpactCookieCrackDamage(double radialDistanceMeters, double 
     const double sizeScale =
         evaluateCubicSmoothstep(0.5 * giantImpactPlateCrackingMinimumDiameterMeters,
                                 1.5 * giantImpactPlateCrackingMinimumDiameterMeters, 2.0 * rimRadiusMeters);
-    const double amplitude = std::max(shockDrivingScale, 0.85 * sizeScale);
+    const double penetrationWeight =
+        std::clamp(0.55 + 0.45 * evaluateCubicSmoothstep(1.0, 1.8, lithosphericPenetrationRatio), 0.0, 1.0);
+    const double amplitude = penetrationWeight * std::max(shockDrivingScale, 0.85 * sizeScale);
     if (!(amplitude > 1.0e-4)) {
         return 0.0;
     }
 
     const double outerRadialTaper = evaluateQuinticTaper(
-        std::clamp((normalizedRadius - 0.85) / (giantImpactFractureOuterRadiusMultiple - 0.85), 0.0, 1.0));
+        std::clamp((normalizedRadius - 1.35) / (giantImpactFractureOuterRadiusMultiple - 1.35), 0.0, 1.0));
 
-    // 1. Concentric annular ring-fault damage around the crater rim (u ~= 1.0) and outer basin scarp (u ~= 1.8).
+    // 1. Cavity-centered through-lithosphere fracture core (r <= R_rim) plus concentric rim/outer ring faults
+    //    (O'Neill et al. 2017): strictly gated behind triggersLithosphericPlateCracking (D >= 250 km && D >= 3.5
+    //    H_lith) so sub-250 km baked craters never write optical breccia into full-lithosphere tectonic plasticDamage.
+    const double cavityCoreFracture = 0.98 * (1.0 - evaluateCubicSmoothstep(1.05, 1.55, normalizedRadius));
     const double primaryRimDistance = (normalizedRadius - 1.0) / 0.38;
     const double outerRingDistance = (normalizedRadius - 1.85) / 0.32;
-    const double annularDamage = 0.92 * std::exp(-0.5 * primaryRimDistance * primaryRimDistance) +
-                                 0.58 * std::exp(-0.5 * outerRingDistance * outerRingDistance);
-    const double basinFloorFracture = 0.85 * (1.0 - evaluateCubicSmoothstep(0.55, 1.05, normalizedRadius));
+    const double concentricFaultDamage = 0.92 * std::exp(-0.5 * primaryRimDistance * primaryRimDistance) +
+                                         0.62 * std::exp(-0.5 * outerRingDistance * outerRingDistance);
 
     // 2. O'Neill et al. (2017) asymmetric radial lithospheric cracks ("efekt sušenky"): 4 deterministic fracture rays
     //    propagating through the surrounding rigid plate out to ~3.4 R_rim so the visco-plastic thin-shell solver
@@ -207,7 +215,7 @@ double evaluateGiantImpactCookieCrackDamage(double radialDistanceMeters, double 
     std::uint64_t hashState = advanceDeterministicImpactHash(impactFractureSeed);
     const double baseAzimuth = 2.0 * std::numbers::pi * hashToUnitOpenClosedDouble(hashState);
     double maximumRadialRay = 0.0;
-    constexpr double crackHalfWidthRadians = 0.24;
+    constexpr double crackHalfWidthRadians = 0.30;
     for (std::uint32_t rayIndex = 0U; rayIndex < radialCrackCount; ++rayIndex) {
         hashState = advanceDeterministicImpactHash(hashState);
         const double jitter = (hashToUnitOpenClosedDouble(hashState) - 0.5) * 0.62;
@@ -219,10 +227,11 @@ double evaluateGiantImpactCookieCrackDamage(double radialDistanceMeters, double 
             std::exp(-0.5 * (angularDelta * angularDelta) / (crackHalfWidthRadians * crackHalfWidthRadians));
         maximumRadialRay = std::max(maximumRadialRay, rayProfile);
     }
-    const double radialCrackDamage = 0.90 * maximumRadialRay * outerRadialTaper;
+    const double radialCrackDamage = 0.94 * maximumRadialRay * outerRadialTaper;
 
-    return std::clamp(amplitude * std::max({basinFloorFracture, annularDamage * outerRadialTaper, radialCrackDamage}),
-                      0.0, 0.96);
+    return std::clamp(amplitude *
+                          std::max({cavityCoreFracture, concentricFaultDamage * outerRadialTaper, radialCrackDamage}),
+                      0.0, 0.98);
 }
 
 } // namespace derivean::simulation::crustalImpacts

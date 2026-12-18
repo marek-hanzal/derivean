@@ -126,14 +126,15 @@ std::expected<double, std::string> synchronizeSurfaceBoundWaterToThreeDimensiona
             hasAnyWater = true;
         }
     }
-    if (!hasAnyWater) {
-        return 0.0;
-    }
-
-    const std::vector<double> columnWaterMasses = aggregateSurfaceCellQuantityToMantleColumns(mapping, cellWaterMasses);
     const std::uint32_t columnCount = fieldsInOut.grid->totalCellCount;
-    if (columnWaterMasses.size() != columnCount) {
-        return 0.0;
+    std::vector<double> columnWaterMasses;
+    if (hasAnyWater) {
+        columnWaterMasses = aggregateSurfaceCellQuantityToMantleColumns(mapping, cellWaterMasses);
+        if (columnWaterMasses.size() != columnCount) {
+            return 0.0;
+        }
+    } else {
+        columnWaterMasses.assign(columnCount, 0.0);
     }
 
     const std::array<std::uint32_t, 1U> extraKeys{thermodynamics::waterComponent};
@@ -145,24 +146,33 @@ std::expected<double, std::string> synchronizeSurfaceBoundWaterToThreeDimensiona
     }
 
     const std::uint32_t radialLayerCount = fieldsInOut.radialLayerCount;
-    world::CompensatedSum totalAddedWaterSum{};
+    world::CompensatedSum totalNetWaterDeltaSum{};
+    bool anyCellModified = false;
     for (std::uint32_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
-        const double addedMassKilograms = columnWaterMasses[columnIndex];
-        if (!(addedMassKilograms > 0.0)) {
-            continue;
-        }
+        const double targetMassKilograms = std::max(columnWaterMasses[columnIndex], 0.0);
         const std::uint32_t surfaceCell = world::surfaceCellIndex(columnIndex, radialLayerCount);
         const std::size_t offset = static_cast<std::size_t>(surfaceCell) * speciesCount;
-        table.cellSpeciesMassesKilograms[offset + waterSlot] += addedMassKilograms;
+        const double currentMassKilograms = std::max(table.cellSpeciesMassesKilograms[offset + waterSlot], 0.0);
+        const double deltaMassKilograms = targetMassKilograms - currentMassKilograms;
+        if (!(std::abs(deltaMassKilograms) > 0.0)) {
+            continue;
+        }
+        table.cellSpeciesMassesKilograms[offset + waterSlot] = targetMassKilograms;
         const double cellPressure =
             surfaceCell < statesInOut.size() ? std::max(statesInOut[surfaceCell].pressurePascals, 0.0) : 0.0;
         const double cellTemperature =
             surfaceCell < statesInOut.size() ? std::max(statesInOut[surfaceCell].temperatureKelvin, 300.0) : 1200.0;
         const auto waterProperties =
             thermodynamics::evaluateMaterialProperties(*waterEquation, cellPressure, cellTemperature);
-        fieldsInOut.internalEnergyJoules[surfaceCell] +=
-            addedMassKilograms * waterProperties.specificInternalEnergyJoulesPerKilogram;
-        world::accumulate(totalAddedWaterSum, addedMassKilograms);
+        fieldsInOut.internalEnergyJoules[surfaceCell] =
+            std::max(0.0, fieldsInOut.internalEnergyJoules[surfaceCell] +
+                              deltaMassKilograms * waterProperties.specificInternalEnergyJoulesPerKilogram);
+        world::accumulate(totalNetWaterDeltaSum, deltaMassKilograms);
+        anyCellModified = true;
+    }
+
+    if (!anyCellModified) {
+        return 0.0;
     }
 
     if (auto repacked = matter::repackDenseSpeciesTable(table, fieldsInOut, "Surface bound-water 3D synchronization");
@@ -175,7 +185,7 @@ std::expected<double, std::string> synchronizeSurfaceBoundWaterToThreeDimensiona
                                            recovered.error().materialError.reason));
     }
     statesInOut = std::move(*recovered);
-    return world::combined(totalAddedWaterSum);
+    return world::combined(totalNetWaterDeltaSum);
 }
 
 } // namespace derivean::simulation::crustalSurface

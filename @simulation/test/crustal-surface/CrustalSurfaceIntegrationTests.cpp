@@ -83,10 +83,11 @@ int runCrustalSurfaceIntegrationTests() {
     requireSimulationCondition(
         failures,
         metrics->platenessMetric >= 0.48 && metrics->rigidInteriorAreaFraction >= 0.32 &&
+            metrics->meanPlateSpeedCentimetersPerYear >= 1.0 &&
             metrics->activeBoundaryMeanStrainRatePerSecond.has_value() &&
             *metrics->activeBoundaryMeanStrainRatePerSecond > 0.0,
-        "Seed 42 L=3/L=5 0->200 Myr preserves rigid plate interiors (plateness >= 0.48, rigid >= 0.32, active "
-        "boundaries present)");
+        "Seed 42 L=3/L=5 0->200 Myr preserves mobile rigid plates (plateness >= 0.48, rigid >= 0.32, vMean >= 1.0 "
+        "cm/yr, active boundaries present)");
 
     if (metrics->cratonInteriorMeanStrainRatePerSecond.has_value()) {
         requireSimulationCondition(

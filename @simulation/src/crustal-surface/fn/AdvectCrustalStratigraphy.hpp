@@ -74,6 +74,8 @@ struct StratigraphicPetrologySummary {
     std::vector<ColumnRecycledCrustMass> columnRecycledRootMasses;
     std::vector<ColumnRecycledCrustMass> columnSubductionRecycledMasses;
     std::vector<double> columnRidgeAccretedBasaltMassKilograms;
+    std::vector<float> cellSubductedCrustFraction;
+    std::vector<float> cellSeafloorCreationFraction;
 };
 
 // Conservation diagnostics for remapping 3D differentiated column volumes onto L_surface child cells.
@@ -94,7 +96,7 @@ struct DifferentiatedCrustDepositSummary {
     const sphericalMultigrid::MantleToSurfaceGridMapping& mapping, const SpeciesPropertyLookup& lookup,
     const StratigraphyEvolutionInputs& inputs, double durationSeconds, const CrustalSurfaceConfiguration& configuration,
     CrustalSurfaceState& stateInOut, core::WorkQueue* workQueue = nullptr,
-    std::vector<double>* trenchFlexuralDrawdownMetersOut = nullptr);
+    std::vector<double>* trenchFlexuralDrawdownMetersOut = nullptr, bool refreshAiryElevationsAtEnd = true);
 
 // Conservatively aggregates per-surface-cell extensive quantities (mass [kg] or energy [J]) onto coarse L_mantle
 // columns using Sinkhorn area-preserving weights (Sinkhorn 1964), preserving exact global sums (< 1e-14) and uniform

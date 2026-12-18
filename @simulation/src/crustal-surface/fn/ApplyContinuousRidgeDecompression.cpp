@@ -1,4 +1,4 @@
-// Cohesive continuous spreading-ridge decompression basalt accretion & oceanic thermal-lid evolution (~290 lines):
+// Cohesive continuous spreading-ridge decompression basalt accretion & oceanic thermal-lid evolution (~355 lines):
 // integrates McKenzie (1978) pure-shear stretching, McKenzie & Bickle (1988) / Langmuir et al. (1992) lid-pressure
 // decompression melting, unified igneous damage annealing, and closed-form Parsons & Sclater (1977) / Stein & Stein
 // (1992) cooling continuously across micro-steps for timestep-invariant accretion without per-step threshold cliffs.
@@ -81,7 +81,8 @@ void advanceOceanicThermalLithosphereCooling(std::uint32_t cellCount, std::span<
 RidgeDecompressionSubstepSummary applyContinuousRidgeDecompressionSubstep(
     std::uint32_t cellCount, const PrecomputedAdvectionStencil& stencil, const SpeciesPropertyLookup& lookup,
     const StratigraphyEvolutionInputs& inputs, double substepDurationSeconds, CrustalSurfaceState& stateInOut,
-    std::vector<double>& cellAccretedMassKilogramsInOut, core::WorkQueue* workQueue) {
+    std::vector<double>& cellAccretedMassKilogramsInOut, core::WorkQueue* workQueue,
+    std::vector<float>* cellSeafloorCreationFractionInOut) {
     const auto* basementEquation = (lookup.defaultMantleSpeciesKey < maximumIndexedSpeciesKey)
                                        ? lookup.equations[lookup.defaultMantleSpeciesKey]
                                        : nullptr;
@@ -121,6 +122,8 @@ RidgeDecompressionSubstepSummary applyContinuousRidgeDecompressionSubstep(
     const bool hasDepletedKeel = stateInOut.depletedMantleKeelThicknessMeters.size() == cellCount;
     const bool hasPlasticDamage = stateInOut.plasticDamage.size() == cellCount;
     const bool trackProvenance = isCrustalProvenanceActive(stateInOut.provenanceState, cellCount);
+    const bool trackSeafloorResurfacing =
+        cellSeafloorCreationFractionInOut != nullptr && cellSeafloorCreationFractionInOut->size() == cellCount;
 
     const auto& lowerCells = stateInOut.layerMultiSpeciesInventories[lowerCrustLayerIndex].cellIndices;
     const std::size_t chunkCount =
@@ -207,10 +210,13 @@ RidgeDecompressionSubstepSummary applyContinuousRidgeDecompressionSubstep(
                 const double microDivergentAreaFraction = -std::expm1(-std::clamp(microDivergence, 0.0, 20.0));
 
                 double totalAccretedThicknessMeters = 0.0;
+                double cellOldSeafloorRetention = 1.0;
                 for (std::uint32_t microStep = 0U; microStep < microStepCount; ++microStep) {
-                    const double intactThermalLidFactor = 1.0 - (localDamage * localDamage);
+                    // McKenzie & Bickle (1988): lithostatic overburden controlling mantle decompression solidus is
+                    // governed by the real solid thermal lithosphere and crustal column thickness — localized brittle
+                    // damage inside an intact cold plate cannot collapse overburden pressure to 0.5 GPa.
                     const double effectiveLidThicknessMeters =
-                        solidCoherence * std::max(intactThermalLidFactor * localThermalThickness, localCrustThickness);
+                        solidCoherence * std::max(localThermalThickness, localCrustThickness);
                     const double localDecompressionPressurePascals =
                         std::max(minimumRidgeDecompressionPressurePascals,
                                  localMantleDensity * localGravity * effectiveLidThicknessMeters);
@@ -244,10 +250,14 @@ RidgeDecompressionSubstepSummary applyContinuousRidgeDecompressionSubstep(
                         }
                     }
 
+                    double microPureShearThinningFraction = 0.0;
                     if (hasThermalLithosphere) {
+                        // Gate non-upwelling pure-shear thermal rejuvenation to actively rifted crust (< 10 km,
+                        // covering both thinned continental rifts undergoing breakup and active ~7 km mid-ocean ridges)
+                        // while blocking spontaneous H_th collapse beneath thick plateaus and intact continents.
                         const double crustalRiftExposure =
-                            std::clamp((12000.0 - localCrustThickness) / 4000.0, 0.0, 1.0);
-                        const double microPureShearThinningFraction =
+                            std::clamp((10000.0 - localCrustThickness) / 4000.0, 0.0, 1.0);
+                        microPureShearThinningFraction =
                             microDivergentAreaFraction * crustalRiftExposure * upwellingSuperSolidusFraction;
                         double microMantleUpwellingThinningFraction = 0.0;
                         if (hasUpperMantleDivergence &&
@@ -272,6 +282,21 @@ RidgeDecompressionSubstepSummary applyContinuousRidgeDecompressionSubstep(
                         }
                         localThermalThickness = advanceSingleCellThermalLithosphereCooling(
                             localThermalThickness, solidCoherence, microDurationSeconds);
+                    }
+                    const double microResurfacingFraction = std::clamp(
+                        std::max(microSeafloorCreationFraction, 0.5 * microPureShearThinningFraction), 0.0, 1.0);
+                    cellOldSeafloorRetention *= (1.0 - microResurfacingFraction);
+                }
+
+                if (trackSeafloorResurfacing) {
+                    const double substepResurfacedFraction = std::clamp(1.0 - cellOldSeafloorRetention, 0.0, 1.0);
+                    if (substepResurfacedFraction > 0.0) {
+                        const double priorResurfaced = std::clamp(
+                            static_cast<double>((*cellSeafloorCreationFractionInOut)[currentCell]), 0.0, 1.0);
+                        const double combinedResurfaced =
+                            1.0 - ((1.0 - priorResurfaced) * (1.0 - substepResurfacedFraction));
+                        (*cellSeafloorCreationFractionInOut)[currentCell] =
+                            static_cast<float>(std::clamp(combinedResurfaced, 0.0, 1.0));
                     }
                 }
 

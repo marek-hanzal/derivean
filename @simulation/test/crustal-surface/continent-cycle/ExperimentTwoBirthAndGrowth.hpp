@@ -1,4 +1,4 @@
-// Cohesive Experiment 2 (Astra Chapter 9) birth-and-growth verification (~300 lines): pairs dry 0 wt% vs hydrated
+// Cohesive Experiment 2 (Astra Chapter 9) birth-and-growth verification (~315 lines): pairs dry 0 wt% vs hydrated
 // 2.0 wt% P-T basalt anatexis columns and hydrous subduction flux melting + 3D K-2 waterComponent recycling onto a
 // moving proto-continent arc belt with < 1e-13 closed mass accounting.
 #pragma once
@@ -153,6 +153,17 @@ inline void runExperimentTwoBirthAndGrowthDryVsHydrated(int& failures) {
                 surfaceGrid, *mapping, surfaceState, laws, fields, states);
             requireSimulationCondition(failures, synchronized.has_value() && *synchronized > 0.0,
                                        "Experiment 2B synchronizes surface bound water into 3D K-1 shell");
+            const auto fieldsAfterFirstSync = fields;
+            const auto statesAfterFirstSync = states;
+            auto synchronizedSecond = crustalSurface::synchronizeSurfaceBoundWaterToThreeDimensionalShell(
+                surfaceGrid, *mapping, surfaceState, laws, fields, states);
+            requireSimulationCondition(
+                failures,
+                synchronizedSecond.has_value() && *synchronizedSecond == 0.0 &&
+                    fields.components == fieldsAfterFirstSync.components &&
+                    fields.internalEnergyJoules == fieldsAfterFirstSync.internalEnergyJoules &&
+                    states.size() == statesAfterFirstSync.size(),
+                "P2-4: synchronizeSurfaceBoundWaterToThreeDimensionalShell is idempotent on repeat call");
         }
 
         const auto sumFamilyMass = [&](std::uint32_t chemicalFamilyIdentifier) noexcept {

@@ -48,17 +48,6 @@ void collectCraterFootprintCells(const world::voronoiSphere::VoronoiSphereGrid& 
     std::ranges::sort(cellsOut);
 }
 
-void accumulateBrecciaDamageBoost(std::vector<float>& cellPlasticDamageBoost, std::uint32_t cellIndex,
-                                  double boost) noexcept {
-    if (cellIndex >= cellPlasticDamageBoost.size() || !(boost > 0.0)) {
-        return;
-    }
-    const double prior = std::clamp(static_cast<double>(cellPlasticDamageBoost[cellIndex]), 0.0, 0.98);
-    const double clampedBoost = std::clamp(boost, 0.0, 0.98);
-    const double combined = 1.0 - (1.0 - prior) * (1.0 - clampedBoost);
-    cellPlasticDamageBoost[cellIndex] = static_cast<float>(std::clamp(combined, 0.0, 0.98));
-}
-
 } // namespace
 
 void bakeImpactCraterIntoSurfaceGrid(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
@@ -92,7 +81,6 @@ void bakeImpactCraterIntoSurfaceGrid(const world::voronoiSphere::VoronoiSphereGr
         std::uint32_t cellIndex = 0U;
         double cellAreaSquareMeters = 0.0;
         double rawElevationDeltaMeters = 0.0;
-        double brecciaDamageBoost = 0.0;
     };
 
     const double radiusSquared = planetRadiusMeters * planetRadiusMeters;
@@ -108,14 +96,12 @@ void bakeImpactCraterIntoSurfaceGrid(const world::voronoiSphere::VoronoiSphereGr
         const std::uint8_t cornerCount = std::min<std::uint8_t>(surfaceGrid.cellPolygonVertexCounts[cellIndex], 6U);
         double weightSum = 0.0;
         double elevationSum = 0.0;
-        double damageSum = 0.0;
 
         const auto accumulateQuadraturePoint = [&](const core::Vector3Double& sampleDirection, double weight) noexcept {
             const CraterProfileEvaluation profile =
                 evaluatePreparedObliqueCraterAtDirection(crater, preparedGeometry, sampleDirection, planetRadiusMeters);
             weightSum += weight;
             elevationSum += weight * profile.elevationDeltaMeters;
-            damageSum += weight * profile.brecciaDamageBoost;
         };
 
         if (cornerCount >= 3U && cellIndex < surfaceGrid.cellPolygonCornerDirections.size()) {
@@ -146,8 +132,7 @@ void bakeImpactCraterIntoSurfaceGrid(const world::voronoiSphere::VoronoiSphereGr
         }
 
         const double meanElevationDelta = elevationSum / weightSum;
-        const double meanDamageBoost = damageSum / weightSum;
-        if (meanElevationDelta == 0.0 && meanDamageBoost == 0.0) {
+        if (meanElevationDelta == 0.0) {
             continue;
         }
         const double cellArea = radiusSquared * surfaceGrid.cellSolidAnglesSteradians[cellIndex];
@@ -161,7 +146,6 @@ void bakeImpactCraterIntoSurfaceGrid(const world::voronoiSphere::VoronoiSphereGr
             .cellIndex = cellIndex,
             .cellAreaSquareMeters = cellArea,
             .rawElevationDeltaMeters = meanElevationDelta,
-            .brecciaDamageBoost = meanDamageBoost,
         });
     }
 
@@ -206,6 +190,8 @@ void bakeImpactCraterIntoSurfaceGrid(const world::voronoiSphere::VoronoiSphereGr
             compensationCellAreaSquareMeters = entry.cellAreaSquareMeters;
         }
 
+        // Baked crater topography & stratigraphy never write optical surface breccia into tectonic plasticDamage;
+        // full-lithosphere cracking is emitted strictly by EmitBolideSurfaceFeedback for O'Neill-gated mega-impacts.
         if (surfaceFeedbackOut != nullptr) {
             transfer.cells.push_back(BakedCraterCellTransfer{
                 .cellIndex = entry.cellIndex,
@@ -213,11 +199,6 @@ void bakeImpactCraterIntoSurfaceGrid(const world::voronoiSphere::VoronoiSphereGr
                 .excavationThicknessDemandMeters = std::max(0.0, -balancedDeltaMeters),
                 .ejectaDepositWeight = std::max(0.0, balancedDeltaMeters) * entry.cellAreaSquareMeters,
             });
-            if (entry.brecciaDamageBoost > 0.0) {
-                accumulateBrecciaDamageBoost(surfaceFeedbackOut->cellPlasticDamageBoost, entry.cellIndex,
-                                             entry.brecciaDamageBoost);
-                surfaceFeedbackOut->hasAnyDamageChange = true;
-            }
         }
     }
 

@@ -21,7 +21,8 @@ std::expected<BuoyantMeltAscentSummary, std::string> applyBuoyantMeltAscent(
     std::span<const thermodynamics::ComponentLaw> laws,
     std::span<const double> upperMantleRadialVelocitiesMetersPerSecond, LithosphericStressField& stressField,
     double durationSeconds, const CrustalTectonicsConfiguration& configuration, std::stop_token cancellation,
-    PlanetaryMorphologyMemory* morphologyMemory, core::WorkQueue* workQueue) {
+    PlanetaryMorphologyMemory* morphologyMemory, core::WorkQueue* workQueue,
+    std::span<const double> authoritativeColumnCrustThicknessMeters) {
     const std::uint32_t radialLayerCount = fields.radialLayerCount;
     if (radialLayerCount < 2U || !(durationSeconds > 0.0) || !std::isfinite(durationSeconds)) {
         return BuoyantMeltAscentSummary{};
@@ -113,6 +114,9 @@ std::expected<BuoyantMeltAscentSummary, std::string> applyBuoyantMeltAscent(
                     .surfaceSkinTemperatureKelvin = column < stressField.surfaceSkinTemperaturesKelvin.size()
                                                         ? stressField.surfaceSkinTemperaturesKelvin[column]
                                                         : 0.0,
+                    .authoritativeCrustThicknessMeters = column < authoritativeColumnCrustThicknessMeters.size()
+                                                             ? authoritativeColumnCrustThicknessMeters[column]
+                                                             : -1.0,
                 };
                 const std::size_t speciesOffset = static_cast<std::size_t>(column) * speciesCount;
                 outcome = advanceBuoyantMeltColumnWithDenseSpecies(
