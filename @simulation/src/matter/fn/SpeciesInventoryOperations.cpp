@@ -1,4 +1,4 @@
-// Cohesive planetary species-inventory table & mass conservation owner (313 lines): unpacks/repacks dense species
+// Cohesive planetary species-inventory table & mass conservation owner (~335 lines): unpacks/repacks dense species
 // tables, updates per-cell species masses, and verifies exact species & chemical-family conservation without RB-trees.
 #include "matter/fn/SpeciesInventoryOperations.hpp"
 
@@ -196,7 +196,8 @@ std::expected<double, std::string> verifyDirectAndOverflowTotals(
 
 std::expected<FamilyConservationAudit, std::string> verifyChemicalFamilyMassConservation(
     std::string_view stageName, const world::MaterialFields& beforeFields, const world::MaterialFields& afterFields,
-    std::span<const thermodynamics::ComponentLaw> laws, double relativeTolerance) {
+    std::span<const thermodynamics::ComponentLaw> laws, double relativeTolerance,
+    std::span<const ExternalFamilyMassDelta> externalFamilyMassDeltas) {
     constexpr std::uint32_t directSpeciesCapacity = 64U;
     std::array<std::uint8_t, directSpeciesCapacity> directFamilySlots{};
     std::array<std::uint64_t, directSpeciesCapacity> uniqueDirectBuckets{};
@@ -235,6 +236,26 @@ std::expected<FamilyConservationAudit, std::string> verifyChemicalFamilyMassCons
             world::accumulate(beforeOverflowFamilies[bucket], entry.kilograms);
         }
         world::accumulate(beforeTotalSum, entry.kilograms);
+    }
+    for (const auto& externalDelta : externalFamilyMassDeltas) {
+        if (!(externalDelta.massKilograms != 0.0) || !std::isfinite(externalDelta.massKilograms)) {
+            continue;
+        }
+        bool matchedDirectBucket = false;
+        for (std::uint32_t slot = 0U; slot < uniqueDirectBucketCount; ++slot) {
+            if (uniqueDirectBuckets[slot] == externalDelta.familyBucket) {
+                if (externalDelta.massKilograms > 0.0) {
+                    beforeDirectPresent[slot] = true;
+                }
+                world::accumulate(beforeDirectFamilies[slot], externalDelta.massKilograms);
+                matchedDirectBucket = true;
+                break;
+            }
+        }
+        if (!matchedDirectBucket) {
+            world::accumulate(beforeOverflowFamilies[externalDelta.familyBucket], externalDelta.massKilograms);
+        }
+        world::accumulate(beforeTotalSum, externalDelta.massKilograms);
     }
     for (const auto& entry : afterFields.components) {
         if (entry.component < directSpeciesCapacity) {

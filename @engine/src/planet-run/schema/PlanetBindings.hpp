@@ -36,6 +36,8 @@ struct PlanetBindings {
     simulation::history::CausalHistoryLedger* historyLedger = nullptr;
     std::uint64_t historyRunIdentifier = 0U;
     std::uint64_t historyPublishSequence = 0U;
+    simulation::planetInitialization::PhysicsStage physicsStage =
+        simulation::planetInitialization::PhysicsStage::FullImpacts;
     std::shared_ptr<const std::vector<simulation::thermodynamics::ThermodynamicState>> material{};
     std::shared_ptr<const simulation::thermalEvolution::ThermalEnergyLedger> firstHalfThermalLedger{};
     std::shared_ptr<const simulation::thermalEvolution::ThermalEnergyLedger> secondHalfThermalLedger{};
@@ -87,7 +89,7 @@ struct PlanetBindings {
                                                  const execution::Occurrence& occurrence) const {
         return StepContext{{occurrence.area, occurrence.interval, physicalInterval,
                             simulation::thermalEvolution::defaultNewtonRelativeTolerance, workQueue, historyLedger,
-                            historyRunIdentifier, historyPublishSequence}};
+                            historyRunIdentifier, historyPublishSequence, physicsStage}};
     }
 
     template <class Continuation>

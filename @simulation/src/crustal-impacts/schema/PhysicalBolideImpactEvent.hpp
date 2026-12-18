@@ -73,6 +73,9 @@ struct BolideAccretionDeposit {
 struct CrustalImpactSurfaceFeedback {
     std::vector<BakedCraterStratigraphyTransfer> bakedCraterTransfers;
     std::vector<BolideAccretionDeposit> bolideAccretionDeposits;
+    // Flat per-cell double-precision total shock thermal energy [J] (impactMeltEnthalpy + residualShockHeat) for
+    // O(cellCount) conservative 2D->3D MaterialFields energy closure (CEB-26).
+    std::vector<double> cellShockThermalEnergyJoules;
     std::vector<float> cellPlasticDamageBoost;
     std::vector<float> cellImpactMeltThicknessMeters;
     std::vector<float> cellShockHeatFluxWattsPerSquareMeter;

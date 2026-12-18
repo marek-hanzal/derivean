@@ -7,6 +7,7 @@
 #include "mcp/fn/DescribeReading.hpp"
 #include "mcp/fn/SurfaceMcpTools.hpp"
 #include "mcp/schema/McpTools.hpp"
+#include "planet-initialization/schema/PhysicsStage.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
 #include "planet/service/PlanetControl.hpp"
 
@@ -86,6 +87,8 @@ nlohmann::json describePlanet(const engine::planetRun::Status& status, const eng
     data["seed"] = std::to_string(configuration.seed);
     data["surfaceRefinements"] = configuration.surfaceRefinements;
     data["mixingAmplitude"] = configuration.mixingAmplitude;
+    data["physicsStage"] = static_cast<std::uint8_t>(configuration.physicsStage);
+    data["physicsStageName"] = simulation::planetInitialization::physicsStageKey(configuration.physicsStage);
     data["stepCount"] = std::to_string(configuration.stepCount);
     data["targetStep"] = std::to_string(status.targetStep);
     data["phase"] = phaseName(status.phase);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "interval/schema/Interval.hpp"
+#include "planet-initialization/schema/PhysicsStage.hpp"
 #include "sample-time/schema/PhysicalInterval.hpp"
 
 #include <cstdint>
@@ -24,6 +25,7 @@ struct CalculationContext {
     history::CausalHistoryLedger* historyLedger = nullptr;
     std::uint64_t historyRunIdentifier = 0U;
     std::uint64_t historyPublishSequence = 0U;
+    planetInitialization::PhysicsStage physicsStage = planetInitialization::PhysicsStage::FullImpacts;
 };
 
 } // namespace derivean::simulation::graph

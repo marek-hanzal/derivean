@@ -20,6 +20,10 @@ using CommandResult = std::expected<void, std::string>;
     if (!(configuration.mixingAmplitude >= 0.0 && configuration.mixingAmplitude <= 1.0)) {
         return std::unexpected("Mixing amplitude must be in [0, 1]");
     }
+    if (!simulation::planetInitialization::isValidPhysicsStageValue(
+            static_cast<std::uint64_t>(configuration.physicsStage))) {
+        return std::unexpected("Unsupported physics stage. Choose between 0 and 6");
+    }
     simulation::planetInitialization::PlanetInitializationConfiguration initConfiguration{
         .seed = configuration.seed,
         .subdivisionLevel = configuration.surfaceRefinements,

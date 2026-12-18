@@ -1,3 +1,5 @@
+// Cohesive crustal-tectonics core unit test suite (~2,285 lines): verifies Anderson faulting, volcanism, morphology
+// memory, Sinkhorn transfers, subduction return, Bingham channel flow, CEB-26 closure, and PhysicsStage 0..6 isolation.
 #include "SimulationTestSupport.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -22,9 +24,11 @@
 #include "matter/fn/MaterialTotals.hpp"
 #include "matter/fn/SpeciesInventoryOperations.hpp"
 #include "planet-initialization/fn/InitializePlanet.hpp"
+#include "planet-initialization/schema/PhysicsStage.hpp"
 #include "spherical-multigrid/fn/AcquireSphericalGridHierarchy.hpp"
 #include "thermal-evolution/fn/ComputeContinentalThermalBlanketing.hpp"
 #include "thermal-evolution/fn/ComputeRadiogenicHeating.hpp"
+#include "thermal-evolution/fn/EvolveThermalState.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
@@ -1952,6 +1956,322 @@ void checkUnifiedDecompressionMeltAndNeutralBuoyancy(int& failures) {
         "and Ryan (1987) EOS melt-vs-crust buoyancy stalls cleanly when rho_melt >= rho_crust");
 }
 
+void checkBolideMassAndEnergyIngressToMaterialFields(int& failures) {
+    planetInitialization::PlanetInitializationConfiguration initializationConfiguration{};
+    initializationConfiguration.seed = 77U;
+    initializationConfiguration.subdivisionLevel = 2U;
+    initializationConfiguration.radialLayerCount = 8U;
+    initializationConfiguration.potentialTemperatureKelvin = 2300.0;
+    initializationConfiguration.mixingAmplitude = 0.05;
+    auto initialized = planetInitialization::initializePlanet(initializationConfiguration);
+    requireSimulationCondition(failures, initialized.has_value(), "CEB-26 fixture planet initializes");
+    if (!initialized) {
+        return;
+    }
+
+    const auto laws = thermodynamics::defaultComponentLaws();
+    world::MaterialFields baseFields = *initialized->matter->fields;
+    const std::uint32_t columnCount = baseFields.grid->totalCellCount;
+    const std::uint32_t layerCount = baseFields.radialLayerCount;
+    for (std::uint32_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
+        baseFields.internalEnergyJoules[world::surfaceCellIndex(columnIndex, layerCount)] *= 0.45;
+    }
+    auto initialStates = thermodynamics::recoverMaterialStates(baseFields, laws);
+    requireSimulationCondition(failures, initialStates.has_value(), "CEB-26 fixture recovers EOS");
+    if (!initialStates) {
+        return;
+    }
+
+    const auto sumFamilyMasses = [&](const world::MaterialFields& fields) {
+        std::array<double, 5U> familySums{};
+        for (const auto& entry : fields.components) {
+            const std::uint64_t bucket = thermodynamics::conservedChemicalFamilyBucket(laws, entry.component);
+            if (bucket >= 1U && bucket <= 4U) {
+                familySums[bucket] += entry.kilograms;
+            }
+        }
+        return familySums;
+    };
+    const auto sumInternalEnergy = [](const world::MaterialFields& fields) {
+        world::CompensatedSum energySum{};
+        for (double value : fields.internalEnergyJoules) {
+            world::accumulate(energySum, value);
+        }
+        return world::combined(energySum);
+    };
+
+    const double totalMassBefore = world::componentMassKilograms(baseFields.components);
+    const auto familyMassBefore = sumFamilyMasses(baseFields);
+    const double totalInternalEnergyBefore = sumInternalEnergy(baseFields);
+
+    const time::PhysicalInterval hadeanInterval{
+        .beginSeconds = time::ExactSeconds{0},
+        .durationSeconds =
+            time::ExactSeconds{2'000'000LL * static_cast<std::int64_t>(chronology::secondsPerJulianYear)},
+    };
+    auto stageSixConfiguration = crustalTectonics::makeDefaultCrustalTectonicsConfiguration();
+    stageSixConfiguration.physicsStage = planetInitialization::PhysicsStage::FullImpacts;
+    stageSixConfiguration.enableCrustalSurface = true;
+    stageSixConfiguration.crustalSurfaceConfiguration.enableImpactBombardment = true;
+
+    auto fullResult = crustalTectonics::evolveConvectionAndTectonics(baseFields, *initialStates, hadeanInterval, laws,
+                                                                     stageSixConfiguration);
+    requireSimulationCondition(failures, fullResult.has_value(), "CEB-26 Stage 6 tectonics step succeeds");
+    if (!fullResult) {
+        return;
+    }
+
+    const auto& ledger = fullResult->surfaceState.ledger;
+    const double totalMassAfter = world::componentMassKilograms(fullResult->fields.components);
+    const auto familyMassAfter = sumFamilyMasses(fullResult->fields);
+    const double totalInternalEnergyAfter = sumInternalEnergy(fullResult->fields);
+
+    const double observedTotalMassDelta = totalMassAfter - totalMassBefore;
+    const double observedMetallicDelta = familyMassAfter[thermodynamics::metallicChemicalFamily] -
+                                         familyMassBefore[thermodynamics::metallicChemicalFamily];
+    const double observedSilicateDelta = familyMassAfter[thermodynamics::silicateChemicalFamily] -
+                                         familyMassBefore[thermodynamics::silicateChemicalFamily];
+    const double expectedEnergyDelta = ledger.viscousDissipationEnergyJoules + ledger.pressureVolumeWorkJoules +
+                                       ledger.externalImpactThermalEnergyJoules;
+    const double observedEnergyDelta = totalInternalEnergyAfter - totalInternalEnergyBefore;
+
+    requireSimulationCondition(
+        failures,
+        ledger.externalImpactorMassKilograms > 0.0 && ledger.externalImpactThermalEnergyJoules > 0.0 &&
+            (ledger.externalImpactorSilicateMassKilograms > 0.0 || ledger.externalImpactorMetallicMassKilograms > 0.0),
+        "CEB-26 records positive external bolide mass and shock thermal energy on Hadean Stage 6 step");
+    requireSimulationNear(failures, "CEB-26 total 3D MaterialFields mass ingress matches TectonicsLedger",
+                          observedTotalMassDelta, ledger.externalImpactorMassKilograms, 1.0e-12 * totalMassBefore,
+                          "kg");
+    requireSimulationNear(failures, "CEB-26 metallic family mass ingress matches TectonicsLedger",
+                          observedMetallicDelta, ledger.externalImpactorMetallicMassKilograms,
+                          1.0e-12 * totalMassBefore, "kg");
+    requireSimulationNear(failures, "CEB-26 silicate family mass ingress matches TectonicsLedger",
+                          observedSilicateDelta, ledger.externalImpactorSilicateMassKilograms,
+                          1.0e-12 * totalMassBefore, "kg");
+    requireSimulationNear(failures, "CEB-26 3D internal energy change includes shock thermal energy to < 1e-12",
+                          observedEnergyDelta, expectedEnergyDelta, 1.0e-12 * totalInternalEnergyBefore, "J");
+
+    // Stage 5 control (impacts disabled): external bolide mass & shock thermal energy must be exact 0.0.
+    auto stageFiveConfiguration = stageSixConfiguration;
+    stageFiveConfiguration.physicsStage = planetInitialization::PhysicsStage::SubductionAndContinents;
+    auto noImpactResult = crustalTectonics::evolveConvectionAndTectonics(baseFields, *initialStates, hadeanInterval,
+                                                                         laws, stageFiveConfiguration);
+    requireSimulationCondition(
+        failures,
+        noImpactResult.has_value() && noImpactResult->surfaceState.ledger.externalImpactorMassKilograms == 0.0 &&
+            noImpactResult->surfaceState.ledger.externalImpactorMetallicMassKilograms == 0.0 &&
+            noImpactResult->surfaceState.ledger.externalImpactorSilicateMassKilograms == 0.0 &&
+            noImpactResult->surfaceState.ledger.externalImpactThermalEnergyJoules == 0.0,
+        "CEB-26 Stage 5 control produces exact 0.0 external bolide mass and shock thermal energy");
+}
+
+void checkPhysicsStageZeroThroughSixIsolation(int& failures) {
+    using planetInitialization::PhysicsStage;
+
+    planetInitialization::PlanetInitializationConfiguration initializationConfiguration{};
+    initializationConfiguration.seed = 42U;
+    initializationConfiguration.subdivisionLevel = 2U;
+    initializationConfiguration.radialLayerCount = 8U;
+    initializationConfiguration.potentialTemperatureKelvin = 2300.0;
+    initializationConfiguration.mixingAmplitude = 0.05;
+    auto initialized = planetInitialization::initializePlanet(initializationConfiguration);
+    requireSimulationCondition(failures, initialized.has_value(), "PhysicsStage 0..6 fixture initializes");
+    if (!initialized) {
+        return;
+    }
+
+    const auto laws = thermodynamics::defaultComponentLaws();
+    world::MaterialFields baseFields = *initialized->matter->fields;
+    const std::uint32_t columnCount = baseFields.grid->totalCellCount;
+    const std::uint32_t layerCount = baseFields.radialLayerCount;
+    for (std::uint32_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
+        // Keep one hot magmatic plume column above solidus for Stage 3 primary basalt melting while cooling the rest
+        // of the shell into solid rock for Stage 4-6 plates, subduction, and cratering.
+        const double surfaceEnergyFactor = (columnIndex == 0U) ? 0.88 : 0.40;
+        baseFields.internalEnergyJoules[world::surfaceCellIndex(columnIndex, layerCount)] *= surfaceEnergyFactor;
+    }
+    auto baseStates = thermodynamics::recoverMaterialStates(baseFields, laws);
+    requireSimulationCondition(failures, baseStates.has_value(), "PhysicsStage 0..6 fixture recovers EOS");
+    if (!baseStates) {
+        return;
+    }
+
+    const time::PhysicalInterval interval{
+        .beginSeconds = time::ExactSeconds{0},
+        .durationSeconds =
+            time::ExactSeconds{5'000'000LL * static_cast<std::int64_t>(chronology::secondsPerJulianYear)},
+    };
+    const auto maximumMantleSpeed = [](const crustalTectonics::TectonicSurfaceState& surfaceState) {
+        double maximumSpeed = 0.0;
+        const std::size_t count = std::min(surfaceState.mantleHorizontalVelocityEastMetersPerSecond.size(),
+                                           surfaceState.mantleHorizontalVelocityNorthMetersPerSecond.size());
+        for (std::size_t index = 0U; index < count; ++index) {
+            maximumSpeed = std::max(
+                maximumSpeed,
+                std::hypot(static_cast<double>(surfaceState.mantleHorizontalVelocityEastMetersPerSecond[index]),
+                           static_cast<double>(surfaceState.mantleHorizontalVelocityNorthMetersPerSecond[index])));
+        }
+        return maximumSpeed;
+    };
+    const auto maximumPlateSpeed = [](const crustalSurface::CrustalSurfaceState& crustal) {
+        double maximumSpeed = 0.0;
+        const std::size_t count =
+            std::min(crustal.plateVelocityEastMetersPerSecond.size(), crustal.plateVelocityNorthMetersPerSecond.size());
+        for (std::size_t index = 0U; index < count; ++index) {
+            maximumSpeed = std::max(maximumSpeed,
+                                    std::hypot(static_cast<double>(crustal.plateVelocityEastMetersPerSecond[index]),
+                                               static_cast<double>(crustal.plateVelocityNorthMetersPerSecond[index])));
+        }
+        return maximumSpeed;
+    };
+    const auto maximumFloatValue = [](std::span<const float> values) {
+        float maximumValue = 0.0F;
+        for (float value : values) {
+            maximumValue = std::max(maximumValue, value);
+        }
+        return static_cast<double>(maximumValue);
+    };
+
+    auto runStage = [&](PhysicsStage stage, const world::MaterialFields& fieldsIn,
+                        std::span<const thermodynamics::ThermodynamicState> statesIn,
+                        const crustalSurface::CrustalSurfaceState* priorSurface = nullptr) {
+        auto config = crustalTectonics::makeDefaultCrustalTectonicsConfiguration();
+        config.physicsStage = stage;
+        config.enableCrustalSurface = true;
+        return crustalTectonics::evolveConvectionAndTectonics(fieldsIn, statesIn, interval, laws, config, {}, nullptr,
+                                                              nullptr, priorSurface);
+    };
+
+    // Stage 0: StaticHydrostatic (zero thermal, zero mantle convection, zero melt, zero plates/crust/impacts).
+    requireSimulationCondition(failures,
+                               !planetInitialization::isThermalEvolutionEnabled(PhysicsStage::StaticHydrostatic),
+                               "Stage 0 disables thermal evolution predicate");
+    auto stageZero = runStage(PhysicsStage::StaticHydrostatic, baseFields, *baseStates);
+    requireSimulationCondition(
+        failures,
+        stageZero.has_value() && stageZero->fields.internalEnergyJoules == baseFields.internalEnergyJoules &&
+            stageZero->fields.surfaceRadiusMeters == baseFields.surfaceRadiusMeters &&
+            maximumMantleSpeed(stageZero->surfaceState) == 0.0 &&
+            stageZero->surfaceState.ledger.eruptedVolcanicMassKilograms == 0.0 &&
+            maximumPlateSpeed(stageZero->crustalSurface) == 0.0 &&
+            maximumFloatValue(stageZero->crustalSurface.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex]) ==
+                0.0 &&
+            stageZero->crustalSurface.impactCatalog.macroCraters.empty(),
+        "Stage 0 leaves MaterialFields unchanged with exact zero mantle velocity, volcanism, plates, and craters");
+
+    // Stage 1: PureThermalCooling (thermal cooling active, exact zero mantle convection/melt/plates/impacts).
+    requireSimulationCondition(failures,
+                               planetInitialization::isThermalEvolutionEnabled(PhysicsStage::PureThermalCooling) &&
+                                   !planetInitialization::isMantleConvectionEnabled(PhysicsStage::PureThermalCooling),
+                               "Stage 1 enables thermal cooling while disabling mantle convection");
+    auto thermalStep = thermalEvolution::evolveThermalState(baseFields, *baseStates, interval, laws,
+                                                            thermalEvolution::makeDefaultThermalStepConfiguration());
+    auto stageOne = runStage(PhysicsStage::PureThermalCooling, baseFields, *baseStates);
+    requireSimulationCondition(
+        failures,
+        thermalStep.has_value() && thermalStep->ledger.radiatedEnergyOutputJoules > 0.0 && stageOne.has_value() &&
+            maximumMantleSpeed(stageOne->surfaceState) == 0.0 &&
+            stageOne->surfaceState.ledger.eruptedVolcanicMassKilograms == 0.0 &&
+            maximumPlateSpeed(stageOne->crustalSurface) == 0.0 &&
+            maximumFloatValue(stageOne->crustalSurface.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex]) ==
+                0.0 &&
+            stageOne->crustalSurface.impactCatalog.macroCraters.empty(),
+        "Stage 1 radiates heat while maintaining exact zero mantle flow, volcanism, plates, and craters");
+
+    // Stage 2: MantleConvection (nonzero 3D mantleHorizontalVelocity, exact zero melt/plates/impacts).
+    auto stageTwo = runStage(PhysicsStage::MantleConvection, baseFields, *baseStates);
+    requireSimulationCondition(
+        failures,
+        stageTwo.has_value() && maximumMantleSpeed(stageTwo->surfaceState) > 0.0 &&
+            stageTwo->surfaceState.ledger.eruptedVolcanicMassKilograms == 0.0 &&
+            maximumPlateSpeed(stageTwo->crustalSurface) == 0.0 &&
+            maximumFloatValue(stageTwo->crustalSurface.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex]) ==
+                0.0 &&
+            maximumFloatValue(stageTwo->crustalSurface.layerThicknessMeters[crustalSurface::upperCrustLayerIndex]) ==
+                0.0 &&
+            stageTwo->crustalSurface.impactCatalog.macroCraters.empty(),
+        "Stage 2 produces nonzero 3D mantle horizontal velocity with exact zero melt, basalt, plates, and craters");
+
+    // Stage 3: PrimaryMeltBasalt (nonzero basalt/volcanism, exact zero plate speed/damage/subduction/impacts).
+    auto stageThree = runStage(PhysicsStage::PrimaryMeltBasalt, baseFields, *baseStates);
+    const double stageThreeLowerCrustMax =
+        stageThree.has_value()
+            ? maximumFloatValue(stageThree->crustalSurface.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex])
+            : 0.0;
+    const double stageThreeSurfaceCapMax =
+        stageThree.has_value()
+            ? maximumFloatValue(stageThree->crustalSurface.layerThicknessMeters[crustalSurface::surfaceCapLayerIndex])
+            : 0.0;
+    const bool stageThreeHasPrimaryMeltOrBasalt =
+        stageThree.has_value() &&
+        (stageThree->surfaceState.ledger.eruptedVolcanicMassKilograms > 0.0 ||
+         stageThree->surfaceState.ledger.petrologicDifferentiatedMassKilograms > 0.0) &&
+        (stageThreeLowerCrustMax > 0.0 || stageThreeSurfaceCapMax > 0.0);
+    requireSimulationCondition(
+        failures,
+        stageThree.has_value() && maximumMantleSpeed(stageThree->surfaceState) > 0.0 &&
+            stageThreeHasPrimaryMeltOrBasalt && maximumPlateSpeed(stageThree->crustalSurface) == 0.0 &&
+            maximumFloatValue(stageThree->crustalSurface.plasticDamage) == 0.0 &&
+            maximumFloatValue(stageThree->crustalSurface.layerThicknessMeters[crustalSurface::upperCrustLayerIndex]) ==
+                0.0 &&
+            maximumFloatValue(stageThree->crustalSurface.depletedMantleKeelThicknessMeters) == 0.0 &&
+            stageThree->crustalSurface.impactCatalog.macroCraters.empty(),
+        "Stage 3 emplaces primary basalt with exact zero plate speed, plastic damage, felsic crust, keel, and craters");
+
+    // Stage 4: ThinShellPlates (nonzero plate speed & strain/damage, exact zero felsic/keel/slab-pull/impacts).
+    auto stageFour = runStage(PhysicsStage::ThinShellPlates, baseFields, *baseStates);
+    requireSimulationCondition(
+        failures,
+        stageFour.has_value() && maximumPlateSpeed(stageFour->crustalSurface) > 0.0 &&
+            maximumFloatValue(stageFour->crustalSurface.strainRateInvariantPerSecond) > 0.0 &&
+            maximumFloatValue(stageFour->crustalSurface.layerThicknessMeters[crustalSurface::upperCrustLayerIndex]) ==
+                0.0 &&
+            maximumFloatValue(stageFour->crustalSurface.depletedMantleKeelThicknessMeters) == 0.0 &&
+            maximumFloatValue(stageFour->crustalSurface.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter) == 0.0 &&
+            stageFour->crustalSurface.impactCatalog.macroCraters.empty() &&
+            stageFour->surfaceState.ledger.externalImpactorMassKilograms == 0.0,
+        "Stage 4 drives nonzero 2D plates & strain with exact zero felsic crust, keel, slab pull, and craters");
+
+    // Stage 5: SubductionAndContinents (chained from Stage 4 crust: activates subduction/felsic/keel, zero craters).
+    if (stageFour.has_value()) {
+        auto stageFourFollowUp =
+            runStage(PhysicsStage::ThinShellPlates, stageFour->fields, stageFour->states, &stageFour->crustalSurface);
+        auto stageFive = runStage(PhysicsStage::SubductionAndContinents, stageFour->fields, stageFour->states,
+                                  &stageFour->crustalSurface);
+        const bool stageFiveActivatedContinentsOrSubduction =
+            stageFive.has_value() &&
+            (maximumFloatValue(stageFive->crustalSurface.layerThicknessMeters[crustalSurface::upperCrustLayerIndex]) >
+                 0.0 ||
+             maximumFloatValue(stageFive->crustalSurface.depletedMantleKeelThicknessMeters) > 0.0 ||
+             maximumFloatValue(stageFive->crustalSurface.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter) > 0.0);
+        requireSimulationCondition(
+            failures,
+            stageFourFollowUp.has_value() &&
+                maximumFloatValue(
+                    stageFourFollowUp->crustalSurface.layerThicknessMeters[crustalSurface::upperCrustLayerIndex]) ==
+                    0.0 &&
+                maximumFloatValue(stageFourFollowUp->crustalSurface.depletedMantleKeelThicknessMeters) == 0.0 &&
+                maximumFloatValue(
+                    stageFourFollowUp->crustalSurface.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter) == 0.0 &&
+                stageFiveActivatedContinentsOrSubduction &&
+                stageFive->crustalSurface.impactCatalog.macroCraters.empty() &&
+                stageFive->surfaceState.ledger.externalImpactorMassKilograms == 0.0,
+            "Stage 5 activates subduction/continents/keel over Stage 4 while keeping exact zero craters & bolides");
+    }
+
+    // Stage 6: FullImpacts (full production physics with craters and conserved CEB-26 bolide mass/energy ingress).
+    auto stageSix = runStage(PhysicsStage::FullImpacts, baseFields, *baseStates);
+    requireSimulationCondition(
+        failures,
+        stageSix.has_value() &&
+            (!stageSix->crustalSurface.impactCatalog.macroCraters.empty() ||
+             stageSix->crustalSurface.impactCatalog.cumulativeBolideCount > 0U) &&
+            stageSix->surfaceState.ledger.externalImpactorMassKilograms > 0.0 &&
+            stageSix->surfaceState.ledger.externalImpactThermalEnergyJoules > 0.0,
+        "Stage 6 enables full bolide bombardment, craters, and positive CEB-26 mass/energy ingress");
+}
+
 } // namespace
 
 void runCrustalTectonicsPhysicsAuditCoreTests(int& failures);
@@ -1971,6 +2291,8 @@ int runCrustalTectonicsCoreTests() {
     checkOrdinarySubductionChemicalReturnToUpperMantle(failures);
     checkThreeDimensionalBinghamPoiseuilleSlotThreshold(failures);
     checkUnifiedDecompressionMeltAndNeutralBuoyancy(failures);
+    checkBolideMassAndEnergyIngressToMaterialFields(failures);
+    checkPhysicsStageZeroThroughSixIsolation(failures);
     runCrustalTectonicsPhysicsAuditCoreTests(failures);
     return failures;
 }

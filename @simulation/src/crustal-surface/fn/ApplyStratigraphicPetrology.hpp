@@ -19,6 +19,6 @@ namespace derivean::simulation::crustalSurface {
     const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
     const sphericalMultigrid::MantleToSurfaceGridMapping& mapping, const StratigraphyEvolutionInputs& inputs,
     CrustalSurfaceState& stateInOut, core::WorkQueue* workQueue = nullptr,
-    const SpeciesPropertyLookup* lookup = nullptr);
+    const SpeciesPropertyLookup* lookup = nullptr, bool enableDepletedMantleKeelGrowth = true);
 
 } // namespace derivean::simulation::crustalSurface

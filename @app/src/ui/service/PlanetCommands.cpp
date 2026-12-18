@@ -1,4 +1,4 @@
-// Cohesive DiagnosticHud UI action & RmlUi click/change command router (~245 lines).
+// Cohesive DiagnosticHud UI action & RmlUi click/change command router (~255 lines).
 #include "matter/fn/MaterialFields.hpp"
 #include "mcp/constant/PlanetLayers.hpp"
 #include "planet/service/PlanetControl.hpp"
@@ -74,6 +74,14 @@ void DiagnosticHud::activate(const std::string& action) {
             customSetup_ = false;
             cancelPointerInteractions(true);
             updateLayout();
+        }
+        return;
+    }
+    if (action.starts_with("physicsStage_")) {
+        if (const auto parsedStage = readWholeNumber(std::string_view{action}.substr(13U), "Physics stage");
+            parsedStage && simulation::planetInitialization::isValidPhysicsStageValue(*parsedStage)) {
+            setFormPhysicsStage(*document_, static_cast<simulation::planetInitialization::PhysicsStage>(*parsedStage));
+            refreshForm(*document_, displayedRun_ != 0U);
         }
         return;
     }

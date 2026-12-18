@@ -14,9 +14,10 @@ namespace derivean::simulation::crustalTectonics {
 std::expected<TectonicsConservationAudit, std::string> verifyTectonicsConservation(
     std::string_view stageName, const world::MaterialFields& beforeFields, const world::MaterialFields& afterFields,
     std::span<const thermodynamics::ComponentLaw> laws, double expectedEnergyChangeJoules, double energyFluxScaleJoules,
-    double speciesRelativeTolerance, double energyRelativeTolerance) {
+    double speciesRelativeTolerance, double energyRelativeTolerance,
+    std::span<const matter::ExternalFamilyMassDelta> externalFamilyMassDeltas) {
     auto massAudit = matter::verifyChemicalFamilyMassConservation(stageName, beforeFields, afterFields, laws,
-                                                                  speciesRelativeTolerance);
+                                                                  speciesRelativeTolerance, externalFamilyMassDeltas);
     if (!massAudit) {
         return std::unexpected(std::move(massAudit.error()));
     }

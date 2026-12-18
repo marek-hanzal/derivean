@@ -1,5 +1,7 @@
 #pragma once
 
+#include "planet-initialization/schema/PhysicsStage.hpp"
+
 #include <cstdint>
 
 namespace derivean::engine::planetRun {
@@ -16,6 +18,8 @@ struct Configuration {
     double massKilograms = 5.97217e24;
     double ironMassFraction = 0.30;
     double potentialTemperatureKelvin = 2400.0;
+    simulation::planetInitialization::PhysicsStage physicsStage =
+        simulation::planetInitialization::PhysicsStage::FullImpacts;
 
     bool operator==(const Configuration&) const = default;
 };

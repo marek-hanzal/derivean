@@ -1,8 +1,9 @@
-// Cohesive diagnostic planetary map-layer colorizer (~495 lines): builds sea-level-anchored hypsometric elevation,
-// generic & Stage 0-6 crustal scalar diagnostic layers, adaptive-log heat flux, OKLab motion, and strain maps.
+// Cohesive diagnostic planetary map-layer colorizer (~535 lines): builds sea-level-anchored hypsometric elevation,
+// generic & Stage 0-6 crustal scalar diagnostic layers, adaptive-log heat flux, OKLab motion/mantle flow, and strain.
 #include "surface-relief/fn/BuildDiagnosticSurfaceMapLayers.hpp"
 
 #include "surface-relief/fn/DiagnosticSurfacePalettes.hpp"
+#include "surface-relief/fn/InterpolateMantleHorizontalVelocity.hpp"
 
 #include <algorithm>
 #include <array>
@@ -145,6 +146,67 @@ constexpr std::array<HypsometricColorStop, 8U> seaLevelAnchoredHypsometricStops{
     return layer;
 }
 
+[[nodiscard]] DiagnosticSurfaceLayerData buildHorizontalMotionDiagnosticLayer(
+    std::string label, std::span<const float> eastVelocitiesMetersPerSecond,
+    std::span<const float> northVelocitiesMetersPerSecond, std::uint32_t cellCount) {
+    DiagnosticSurfaceLayerData layer{};
+    layer.label = std::move(label);
+    layer.unit = "cm/yr";
+    layer.minimumValue = 0.0;
+    layer.maximumValue = 0.0;
+
+    constexpr glm::vec3 staticSlateColor{0.10f, 0.12f, 0.16f};
+    for (std::size_t swatchIndex = 0U; swatchIndex < diagnosticLegendSwatchCount; ++swatchIndex) {
+        const double fraction =
+            static_cast<double>(swatchIndex) / static_cast<double>(diagnosticLegendSwatchCount - 1U);
+        const double azimuth = -std::numbers::pi + 2.0 * std::numbers::pi * fraction;
+        const float visibility = static_cast<float>(std::pow(fraction, 0.55));
+        layer.legendSwatchColors[swatchIndex] =
+            glm::mix(staticSlateColor, detail::evaluateCyclicAzimuthSrgb(azimuth), visibility);
+    }
+
+    if (cellCount == 0U) {
+        return layer;
+    }
+    layer.colorsAndScalars.assign(cellCount, glm::vec4{staticSlateColor, 0.0f});
+
+    if (eastVelocitiesMetersPerSecond.size() != cellCount || northVelocitiesMetersPerSecond.size() != cellCount) {
+        return layer;
+    }
+
+    std::vector<double> speedsCentimetersPerYear(cellCount, 0.0);
+    double maximumSpeed = 0.0;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const float rawEast = eastVelocitiesMetersPerSecond[cellIndex];
+        const float rawNorth = northVelocitiesMetersPerSecond[cellIndex];
+        const double velocityEast = std::isfinite(rawEast) ? static_cast<double>(rawEast) : 0.0;
+        const double velocityNorth = std::isfinite(rawNorth) ? static_cast<double>(rawNorth) : 0.0;
+        const double speed = std::hypot(velocityEast, velocityNorth) * metersPerSecondToCentimetersPerYear;
+        speedsCentimetersPerYear[cellIndex] = speed;
+        maximumSpeed = std::max(maximumSpeed, speed);
+    }
+
+    layer.maximumValue = maximumSpeed;
+    const double inverseReferenceMaximum = 1.0 / std::max(maximumSpeed, 0.25);
+
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const double speed = speedsCentimetersPerYear[cellIndex];
+        if (!(speed > 1.0e-6)) {
+            layer.colorsAndScalars[cellIndex] = glm::vec4{staticSlateColor, 0.0f};
+            continue;
+        }
+        const double velocityEast = static_cast<double>(eastVelocitiesMetersPerSecond[cellIndex]);
+        const double velocityNorth = static_cast<double>(northVelocitiesMetersPerSecond[cellIndex]);
+        const double azimuth = std::atan2(velocityNorth, velocityEast);
+        const float chromaVisibility =
+            static_cast<float>(std::pow(std::clamp(speed * inverseReferenceMaximum, 0.0, 1.0), 0.55));
+        const glm::vec3 color =
+            glm::mix(staticSlateColor, detail::evaluateCyclicAzimuthSrgb(azimuth), chromaVisibility);
+        layer.colorsAndScalars[cellIndex] = glm::vec4{color, static_cast<float>(speed)};
+    }
+    return layer;
+}
+
 } // namespace
 
 DiagnosticSurfaceLayerData buildScalarDiagnosticLayer(std::string label, std::string unit,
@@ -183,65 +245,13 @@ DiagnosticSurfaceLayerData buildElevationDiagnosticLayer(std::span<const double>
 
 DiagnosticSurfaceLayerData buildCrustalMotionDiagnosticLayer(
     const simulation::crustalSurface::CrustalSurfaceState* crustalSurface, std::uint32_t cellCount) {
-    DiagnosticSurfaceLayerData layer{};
-    layer.label = "Crustal motion";
-    layer.unit = "cm/yr";
-    layer.minimumValue = 0.0;
-    layer.maximumValue = 0.0;
-
-    constexpr glm::vec3 staticSlateColor{0.10f, 0.12f, 0.16f};
-    for (std::size_t swatchIndex = 0U; swatchIndex < diagnosticLegendSwatchCount; ++swatchIndex) {
-        const double fraction =
-            static_cast<double>(swatchIndex) / static_cast<double>(diagnosticLegendSwatchCount - 1U);
-        const double azimuth = -std::numbers::pi + 2.0 * std::numbers::pi * fraction;
-        const float visibility = static_cast<float>(std::pow(fraction, 0.55));
-        layer.legendSwatchColors[swatchIndex] =
-            glm::mix(staticSlateColor, detail::evaluateCyclicAzimuthSrgb(azimuth), visibility);
-    }
-
-    if (cellCount == 0U) {
-        return layer;
-    }
-    layer.colorsAndScalars.assign(cellCount, glm::vec4{staticSlateColor, 0.0f});
-
-    const bool hasVelocityField = crustalSurface != nullptr &&
-                                  crustalSurface->plateVelocityEastMetersPerSecond.size() == cellCount &&
-                                  crustalSurface->plateVelocityNorthMetersPerSecond.size() == cellCount;
-    if (!hasVelocityField) {
-        return layer;
-    }
-
-    std::vector<double> speedsCentimetersPerYear(cellCount, 0.0);
-    double maximumSpeed = 0.0;
-    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        const float rawEast = crustalSurface->plateVelocityEastMetersPerSecond[cellIndex];
-        const float rawNorth = crustalSurface->plateVelocityNorthMetersPerSecond[cellIndex];
-        const double velocityEast = std::isfinite(rawEast) ? static_cast<double>(rawEast) : 0.0;
-        const double velocityNorth = std::isfinite(rawNorth) ? static_cast<double>(rawNorth) : 0.0;
-        const double speed = std::hypot(velocityEast, velocityNorth) * metersPerSecondToCentimetersPerYear;
-        speedsCentimetersPerYear[cellIndex] = speed;
-        maximumSpeed = std::max(maximumSpeed, speed);
-    }
-
-    layer.maximumValue = maximumSpeed;
-    const double inverseReferenceMaximum = 1.0 / std::max(maximumSpeed, 0.25);
-
-    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        const double speed = speedsCentimetersPerYear[cellIndex];
-        if (!(speed > 1.0e-6)) {
-            layer.colorsAndScalars[cellIndex] = glm::vec4{staticSlateColor, 0.0f};
-            continue;
-        }
-        const double velocityEast = static_cast<double>(crustalSurface->plateVelocityEastMetersPerSecond[cellIndex]);
-        const double velocityNorth = static_cast<double>(crustalSurface->plateVelocityNorthMetersPerSecond[cellIndex]);
-        const double azimuth = std::atan2(velocityNorth, velocityEast);
-        const float chromaVisibility =
-            static_cast<float>(std::pow(std::clamp(speed * inverseReferenceMaximum, 0.0, 1.0), 0.55));
-        const glm::vec3 color =
-            glm::mix(staticSlateColor, detail::evaluateCyclicAzimuthSrgb(azimuth), chromaVisibility);
-        layer.colorsAndScalars[cellIndex] = glm::vec4{color, static_cast<float>(speed)};
-    }
-    return layer;
+    const std::span<const float> eastVelocities =
+        crustalSurface != nullptr ? std::span<const float>(crustalSurface->plateVelocityEastMetersPerSecond)
+                                  : std::span<const float>{};
+    const std::span<const float> northVelocities =
+        crustalSurface != nullptr ? std::span<const float>(crustalSurface->plateVelocityNorthMetersPerSecond)
+                                  : std::span<const float>{};
+    return buildHorizontalMotionDiagnosticLayer("Crustal motion", eastVelocities, northVelocities, cellCount);
 }
 
 DiagnosticSurfaceLayerData buildCrustalStrainDiagnosticLayer(
@@ -487,6 +497,34 @@ DiagnosticSurfaceLayerData buildSlabPullDiagnosticLayer(
             : std::span<const float>{};
     return buildScaledCrustalFieldLayer("Slab pull load", "t/m^2", fieldValues, cellCount, 1.0e-3, false,
                                         ScalarDiagnosticPalette::SlabPull);
+}
+
+DiagnosticSurfaceLayerData buildMantleFlowDiagnosticLayer(
+    const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
+    const world::voronoiSphere::VoronoiSphereGrid& mantleGrid,
+    const simulation::sphericalMultigrid::MantleToSurfaceGridMapping* mantleMapping,
+    const simulation::crustalTectonics::TectonicSurfaceState* tectonicSurface) {
+    const std::uint32_t cellCount = surfaceGrid.totalCellCount;
+    if (!hasValidMantleHorizontalVelocityField(surfaceGrid, mantleGrid, mantleMapping, tectonicSurface)) {
+        return buildHorizontalMotionDiagnosticLayer("Mantle convection", {}, {}, cellCount);
+    }
+    if (!usesBarycentricMantleVelocityMapping(surfaceGrid, mantleGrid, mantleMapping)) {
+        return buildHorizontalMotionDiagnosticLayer(
+            "Mantle convection", tectonicSurface->mantleHorizontalVelocityEastMetersPerSecond,
+            tectonicSurface->mantleHorizontalVelocityNorthMetersPerSecond, cellCount);
+    }
+    const std::vector<glm::dvec3> mantleVelocityVectors =
+        reconstructMantleColumnVelocityVectors3D(mantleGrid, *tectonicSurface);
+    std::vector<float> surfaceEastMetersPerSecond(cellCount, 0.0f);
+    std::vector<float> surfaceNorthMetersPerSecond(cellCount, 0.0f);
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const auto [eastVelocity, northVelocity] = evaluateMappedMantleVelocityEastNorthAtSurfaceCell(
+            surfaceGrid, mantleVelocityVectors, *mantleMapping, cellIndex);
+        surfaceEastMetersPerSecond[cellIndex] = eastVelocity;
+        surfaceNorthMetersPerSecond[cellIndex] = northVelocity;
+    }
+    return buildHorizontalMotionDiagnosticLayer("Mantle convection", surfaceEastMetersPerSecond,
+                                                surfaceNorthMetersPerSecond, cellCount);
 }
 
 } // namespace derivean::engine::surfaceExplorer

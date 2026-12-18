@@ -1,5 +1,5 @@
-// Cohesive headless GPU orbital globe & 2:1 flat-map contract suite (~350 lines): verifies daylight/flat inspection,
-// volcano anti-strobe exposure, cover framing, Voronoi grid, and all 17 Stage 0-6 layers + 4 vector arrow overlays.
+// Cohesive headless GPU orbital globe & 2:1 flat-map contract suite (~360 lines): verifies daylight/flat inspection,
+// volcano anti-strobe exposure, cover framing, Voronoi grid, and all 18 Stage 0-6 layers + 5 vector arrow overlays.
 #include "GpuContractTests.hpp"
 
 #include "camera/fn/OrbitalGlobeConstants.hpp"
@@ -292,6 +292,10 @@ bool verifyOrbitalGlobe(render::device::GraphicsDevice&) {
                                                                                    std::string{vectorKey}) != nullptr;
                 passed &= hasMapVector && hasInspectorVector;
             }
+            for (std::uint8_t stageIndex = simulation::planetInitialization::minimumPhysicsStageValue;
+                 stageIndex <= simulation::planetInitialization::maximumPhysicsStageValue; ++stageIndex) {
+                passed &= desktop.document()->GetElementById("physicsStage_" + std::to_string(stageIndex)) != nullptr;
+            }
         } else {
             passed = false;
         }
@@ -312,8 +316,8 @@ bool verifyOrbitalGlobe(render::device::GraphicsDevice&) {
                 render::world::selectPlanetSurfaceMapVectorOverlay(surfaceMap, engine::camera::VectorOverlayMode::None)
                     .empty();
             for (const auto mode :
-                 {engine::camera::VectorOverlayMode::PlateVelocity, engine::camera::VectorOverlayMode::SlabPull,
-                  engine::camera::VectorOverlayMode::RidgePush}) {
+                 {engine::camera::VectorOverlayMode::MantleVelocity, engine::camera::VectorOverlayMode::PlateVelocity,
+                  engine::camera::VectorOverlayMode::SlabPull, engine::camera::VectorOverlayMode::RidgePush}) {
                 const auto vectors = render::world::selectPlanetSurfaceMapVectorOverlay(surfaceMap, mode);
                 passed &= (vectors.size() == expectedCells);
             }
@@ -325,6 +329,10 @@ bool verifyOrbitalGlobe(render::device::GraphicsDevice&) {
         view.layer = engine::planetView::Layer::natural;
         view.vectorOverlay = engine::camera::VectorOverlayMode::RidgePush;
         passed &= scene.planet.applyView(view).has_value() && (renderAndCheck("natural-ridge-push-globe") != nullptr);
+
+        view.layer = engine::planetView::Layer::mantleFlow;
+        view.vectorOverlay = engine::camera::VectorOverlayMode::MantleVelocity;
+        passed &= scene.planet.applyView(view).has_value() && (renderAndCheck("mantle-flow-velocity-globe") != nullptr);
 
         view.layer = engine::planetView::Layer::thermalLithosphere;
         view.vectorOverlay = engine::camera::VectorOverlayMode::PlateVelocity;

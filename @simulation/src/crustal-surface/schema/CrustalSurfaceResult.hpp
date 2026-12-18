@@ -48,6 +48,8 @@ struct CrustalSurfaceResult {
     std::vector<ColumnRecycledCrustMass> columnRecycledRootMasses;
     std::vector<ColumnRecycledCrustMass> columnSubductionRecycledMasses;
     std::vector<double> columnRidgeAccretedBasaltMassKilograms;
+    std::vector<ColumnRecycledCrustMass> columnImpactorAccretedMasses;
+    std::vector<double> columnImpactShockThermalEnergyJoules;
     double peakSurfaceReliefMeters = 0.0;
     double meanImpactFluencePerSquareKilometer = 0.0;
     std::uint32_t survivingMacroCraterCount = 0U;
@@ -55,6 +57,7 @@ struct CrustalSurfaceResult {
     std::uint32_t stepBolideCount = 0U;
     double stepImpactorAccretedMassKilograms = 0.0;
     double stepImpactorDeliveredKineticEnergyJoules = 0.0;
+    double stepImpactorShockThermalEnergyJoules = 0.0;
     double stepImpactMeltVolumeCubicMeters = 0.0;
     double finalNonlinearResidual = 0.0;
     std::uint32_t picardIterationsCompleted = 0U;

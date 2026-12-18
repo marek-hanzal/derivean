@@ -1,3 +1,5 @@
+// Cohesive PlanetRun & PlanetModel engine contract test suite (~640 lines): validates coupled Deep Time & Day Time
+// evolution, CEB-26 mass/energy conservation, PhysicsStage 0..2 isolation, picking, Strang splitting, and benchmarks.
 #include "planet-run/PlanetEngineTests.hpp"
 #include "planet-run/PlanetRunHistoryTests.hpp"
 
@@ -24,7 +26,7 @@ namespace derivean::engine::test {
 namespace {
 
 [[nodiscard]] planetRun::Status waitUntilPausedOrFailed(const planetRun::PlanetRun& run) {
-    for (int attempt = 0; attempt < 1000; ++attempt) {
+    for (int attempt = 0; attempt < 4000; ++attempt) {
         const auto status = run.read();
         if (status.phase == planetRun::Phase::paused || status.phase == planetRun::Phase::failed) {
             return status;
@@ -242,6 +244,99 @@ namespace {
     return ok;
 }
 
+[[nodiscard]] bool checkPhysicsStageLadderInPlanetRun() {
+    using simulation::planetInitialization::PhysicsStage;
+    bool ok = true;
+
+    const auto maximumVelocityMagnitude = [](const std::vector<float>& east, const std::vector<float>& north) {
+        double maximumSpeed = 0.0;
+        const std::size_t count = std::min(east.size(), north.size());
+        for (std::size_t index = 0U; index < count; ++index) {
+            maximumSpeed =
+                std::max(maximumSpeed, std::hypot(static_cast<double>(east[index]), static_cast<double>(north[index])));
+        }
+        return maximumSpeed;
+    };
+
+    const auto runSingleStageStep = [&](PhysicsStage stage) -> std::pair<planetRun::Status, planetRun::Status> {
+        planetRun::PlanetRun stageRun;
+        planetRun::Configuration stageConfig{};
+        stageConfig.seed = 42U;
+        stageConfig.surfaceRefinements = 2U; // Fast 162-column L=2 mantle -> L=4 surface
+        stageConfig.stepCount = 900U;        // ~5.07 Myr per step
+        stageConfig.targetStep = 0U;
+        stageConfig.mixingAmplitude = 0.05;
+        stageConfig.physicsStage = stage;
+        ok &= checkFailure(stageRun.start(stageConfig).has_value(), "Stage ladder PlanetRun::start succeeds");
+        const auto stepZero = waitUntilPausedOrFailed(stageRun);
+        ok &= checkFailure(stepZero.phase == planetRun::Phase::paused && stepZero.snapshot != nullptr,
+                           "Stage ladder PlanetRun reaches step 0");
+        ok &= checkFailure(stageRun.advance(1U).has_value(), "Stage ladder PlanetRun::advance(1) succeeds");
+        const auto stepOne = waitUntilPausedOrFailed(stageRun);
+        ok &= checkFailure(stepOne.phase == planetRun::Phase::paused && stepOne.snapshot != nullptr,
+                           "Stage ladder PlanetRun passes validatePlanetStep at step 1");
+        return {stepZero, stepOne};
+    };
+
+    // Stage 0: StaticHydrostatic (exact zero thermal cooling, exact zero mantle convection, zero bolide ingress).
+    {
+        const auto [stepZero, stepOne] = runSingleStageStep(PhysicsStage::StaticHydrostatic);
+        if (stepZero.snapshot && stepOne.snapshot && stepOne.snapshot->lastInterval &&
+            stepOne.snapshot->lastInterval->endpointBalance && stepOne.snapshot->tectonicSurface) {
+            const double energyDelta = stepOne.snapshot->lastInterval->endpointBalance->internalEnergyJoules;
+            const double mantleSpeed = maximumVelocityMagnitude(
+                stepOne.snapshot->tectonicSurface->mantleHorizontalVelocityEastMetersPerSecond,
+                stepOne.snapshot->tectonicSurface->mantleHorizontalVelocityNorthMetersPerSecond);
+            ok &= checkFailure(std::abs(energyDelta) == 0.0 && mantleSpeed == 0.0 &&
+                                   stepOne.snapshot->tectonicSurface->ledger.externalImpactorMassKilograms == 0.0,
+                               "Stage 0 PlanetRun preserves zero internal energy delta and zero mantle flow");
+        }
+    }
+
+    // Stage 1: PureThermalCooling (real cooling energy drop, exact zero mantle convection & zero crust/plate flow).
+    {
+        const auto [stepZero, stepOne] = runSingleStageStep(PhysicsStage::PureThermalCooling);
+        if (stepZero.snapshot && stepOne.snapshot && stepOne.snapshot->lastInterval &&
+            stepOne.snapshot->lastInterval->endpointBalance && stepOne.snapshot->tectonicSurface) {
+            const double temperatureZero = computeMeanSurfaceTemperature(*stepZero.snapshot);
+            const double temperatureOne = computeMeanSurfaceTemperature(*stepOne.snapshot);
+            const double mantleSpeed = maximumVelocityMagnitude(
+                stepOne.snapshot->tectonicSurface->mantleHorizontalVelocityEastMetersPerSecond,
+                stepOne.snapshot->tectonicSurface->mantleHorizontalVelocityNorthMetersPerSecond);
+            const double plateSpeed =
+                stepOne.snapshot->crustalSurface
+                    ? maximumVelocityMagnitude(stepOne.snapshot->crustalSurface->plateVelocityEastMetersPerSecond,
+                                               stepOne.snapshot->crustalSurface->plateVelocityNorthMetersPerSecond)
+                    : 0.0;
+            ok &= checkFailure(temperatureOne < temperatureZero - 10.0 && mantleSpeed == 0.0 && plateSpeed == 0.0 &&
+                                   stepOne.snapshot->tectonicSurface->ledger.eruptedVolcanicMassKilograms == 0.0 &&
+                                   stepOne.snapshot->tectonicSurface->ledger.externalImpactorMassKilograms == 0.0,
+                               "Stage 1 PlanetRun cools radiatively with exact zero mantle velocity, melt, and plates");
+        }
+    }
+
+    // Stage 2: MantleConvection (nonzero 3D mantle horizontal velocity, exact zero volcanism & plate velocity).
+    {
+        const auto [stepZero, stepOne] = runSingleStageStep(PhysicsStage::MantleConvection);
+        static_cast<void>(stepZero);
+        if (stepOne.snapshot && stepOne.snapshot->tectonicSurface) {
+            const double mantleSpeed = maximumVelocityMagnitude(
+                stepOne.snapshot->tectonicSurface->mantleHorizontalVelocityEastMetersPerSecond,
+                stepOne.snapshot->tectonicSurface->mantleHorizontalVelocityNorthMetersPerSecond);
+            const double plateSpeed =
+                stepOne.snapshot->crustalSurface
+                    ? maximumVelocityMagnitude(stepOne.snapshot->crustalSurface->plateVelocityEastMetersPerSecond,
+                                               stepOne.snapshot->crustalSurface->plateVelocityNorthMetersPerSecond)
+                    : 0.0;
+            ok &= checkFailure(mantleSpeed > 0.0 && plateSpeed == 0.0 &&
+                                   stepOne.snapshot->tectonicSurface->ledger.eruptedVolcanicMassKilograms == 0.0 &&
+                                   stepOne.snapshot->tectonicSurface->ledger.externalImpactorMassKilograms == 0.0,
+                               "Stage 2 PlanetRun drives nonzero 3D mantle velocity with exact zero melt and plates");
+        }
+    }
+    return ok;
+}
+
 } // namespace
 
 bool checkPlanetEngine() {
@@ -314,12 +409,29 @@ bool checkPlanetEngine() {
                                                 : (1000U + massDelta.component);
             familyMassDeltaKilograms[familyKey] += massDelta.kilograms;
         }
-        ok &= checkFailure(std::abs(totalMassDeltaKilograms) / totalPlanetaryMass < 1.0e-13,
-                           "Coupled Deep Time step conserves total planetary mass to < 1e-13");
+        double externalBolideMassKilograms = 0.0;
+        if (stepOne.snapshot->tectonicSurface) {
+            const auto& tectonicsLedger = stepOne.snapshot->tectonicSurface->ledger;
+            externalBolideMassKilograms = tectonicsLedger.externalImpactorMassKilograms;
+            familyMassDeltaKilograms[simulation::thermodynamics::metallicChemicalFamily] -=
+                tectonicsLedger.externalImpactorMetallicMassKilograms;
+            familyMassDeltaKilograms[simulation::thermodynamics::silicateChemicalFamily] -=
+                tectonicsLedger.externalImpactorSilicateMassKilograms;
+            familyMassDeltaKilograms[simulation::thermodynamics::volatileChemicalFamily] -=
+                tectonicsLedger.externalImpactorVolatileMassKilograms;
+            familyMassDeltaKilograms[simulation::thermodynamics::hydrousChemicalFamily] -=
+                tectonicsLedger.externalImpactorHydrousMassKilograms;
+            ok &= checkFailure(tectonicsLedger.externalImpactorMassKilograms > 0.0 &&
+                                   tectonicsLedger.externalImpactThermalEnergyJoules > 0.0,
+                               "CEB-26 Hadean Stage 6 step delivers positive bolide mass & shock energy into 3D state");
+        }
+        ok &=
+            checkFailure(std::abs(totalMassDeltaKilograms - externalBolideMassKilograms) / totalPlanetaryMass < 1.0e-13,
+                         "Coupled Deep Time step conserves total planetary mass (accounting for CEB-26) to < 1e-13");
         for (const auto& [familyKey, familyDeltaKilograms] : familyMassDeltaKilograms) {
             static_cast<void>(familyKey);
             ok &= checkFailure(std::abs(familyDeltaKilograms) / totalPlanetaryMass < 1.0e-13,
-                               "Coupled Deep Time step conserves every chemical family mass to < 1e-13");
+                               "Coupled Deep Time step conserves every chemical family mass (with CEB-26) to < 1e-13");
         }
         // Over a Hadean Deep Time step, core differentiation, radiogenic decay, and surface quench
         // exchange >1e29 J of internal energy while rebuilding SurfaceReference and surfaceBvh.
@@ -517,6 +629,10 @@ bool checkPlanetEngine() {
     // 8. Verify atomic HistoryView publication, clock-mode logging, O(1) rollback with zero ghosts & restart isolation.
     ok &= checkFailure(checkPlanetRunHistoryViewRollbackAndRestartIsolation(),
                        "PlanetRun atomic HistoryView publication, clock transitions, rollback, and restart isolation");
+
+    // 9. Verify PhysicsStage 0..2 ladder end-to-end through PlanetRun + PlanetBindings::validatePlanetStep.
+    ok &= checkFailure(checkPhysicsStageLadderInPlanetRun(),
+                       "PlanetRun PhysicsStage 0/1/2 step conservation and process isolation");
 
     return ok;
 }

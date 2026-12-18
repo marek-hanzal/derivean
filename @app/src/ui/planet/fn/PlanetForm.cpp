@@ -148,7 +148,27 @@ std::expected<engine::planetRun::Configuration, std::string> readForm(Rml::Eleme
     configuration.stepCount = *steps;
     configuration.targetStep = *target;
     configuration.mixingAmplitude = amplitude;
+    configuration.physicsStage = readFormPhysicsStage(document);
     return configuration;
+}
+
+void setFormPhysicsStage(Rml::ElementDocument& document, simulation::planetInitialization::PhysicsStage stage) {
+    const std::uint8_t selectedIndex = static_cast<std::uint8_t>(stage);
+    for (std::uint8_t stageIndex = simulation::planetInitialization::minimumPhysicsStageValue;
+         stageIndex <= simulation::planetInitialization::maximumPhysicsStageValue; ++stageIndex) {
+        element(document, std::format("physicsStage_{}", stageIndex)).SetClass("chosen", stageIndex == selectedIndex);
+    }
+    label(document, "physicsStageNote", std::string{simulation::planetInitialization::physicsStageDescription(stage)});
+}
+
+simulation::planetInitialization::PhysicsStage readFormPhysicsStage(Rml::ElementDocument& document) {
+    for (std::uint8_t stageIndex = simulation::planetInitialization::minimumPhysicsStageValue;
+         stageIndex <= simulation::planetInitialization::maximumPhysicsStageValue; ++stageIndex) {
+        if (element(document, std::format("physicsStage_{}", stageIndex)).IsClassSet("chosen")) {
+            return static_cast<simulation::planetInitialization::PhysicsStage>(stageIndex);
+        }
+    }
+    return simulation::planetInitialization::PhysicsStage::FullImpacts;
 }
 
 void refreshForm(Rml::ElementDocument& document, bool replacing) {
@@ -180,6 +200,7 @@ void openForm(Rml::ElementDocument& document, const engine::planetRun::Configura
     field(document, "stepCount").SetValue(std::to_string(configuration.stepCount));
     field(document, "targetStep").SetValue(std::to_string(configuration.targetStep));
     field(document, "mixingAmplitude").SetValue(std::format("{:g}", configuration.mixingAmplitude));
+    setFormPhysicsStage(document, configuration.physicsStage);
     show(document, "cancel", true);
     refreshForm(document, replacing);
 }

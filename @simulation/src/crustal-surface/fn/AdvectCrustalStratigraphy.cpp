@@ -310,7 +310,11 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
     const StratigraphyEvolutionInputs& inputs, double durationSeconds, const CrustalSurfaceConfiguration& configuration,
     CrustalSurfaceState& stateInOut, core::WorkQueue* workQueue, std::vector<double>* trenchFlexuralDrawdownMetersOut,
     bool refreshAiryElevationsAtEnd) {
-    (void)depositNewlyDifferentiatedColumnCrust(surfaceGrid, mapping, inputs, stateInOut, workQueue, &lookup);
+    const bool enableSubductionAndContinents =
+        configuration.enableSubductionAndContinents &&
+        planetInitialization::isSubductionAndContinentsEnabled(configuration.physicsStage);
+    (void)depositNewlyDifferentiatedColumnCrust(surfaceGrid, mapping, inputs, stateInOut, workQueue, &lookup,
+                                                enableSubductionAndContinents);
 
     const std::uint32_t cellCount = surfaceGrid.totalCellCount;
     const std::size_t edgeCount = surfaceGrid.edges.size();
@@ -514,7 +518,8 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
     // Thermally erode depleted harzburgite cratonic keel where 100 km mantle temperature exceeds solidus
     // (localThermalKeelSurvival < 1.0) and enforce the physical deep convecting mantle mixing ceiling (~120 km;
     // Capitanio et al. 2020; Pearson et al. 2021).
-    if (durationSeconds > 0.0 && stateInOut.depletedMantleKeelThicknessMeters.size() == cellCount) {
+    if (enableSubductionAndContinents && durationSeconds > 0.0 &&
+        stateInOut.depletedMantleKeelThicknessMeters.size() == cellCount) {
         const bool hasThermalSurvival = inputs.localThermalKeelSurvivalFactors.size() == cellCount;
         dispatchStratigraphyAdvectionChunks(
             cellCount, workQueue, [&](std::size_t /*chunkIndex*/, std::size_t beginCell, std::size_t endCell) noexcept {
@@ -692,15 +697,20 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
         (trenchFlexuralDrawdownMetersOut != nullptr) ? *trenchFlexuralDrawdownMetersOut : localTrenchDrawdown;
     std::vector<double> cellColdSlabThermalDeficitJoules;
     std::vector<float> cellSubductedCrustFraction(cellCount, 0.0F);
-    ConvergentSubductionSummary subductionSummary = applyConvergentSubductionAndArcMagmatism(
-        surfaceGrid, lookup, postCoolingInputs, durationSeconds, stateInOut, &trenchDrawdown, workQueue,
-        &cellColdSlabThermalDeficitJoules, &mapping, &cellSubductedCrustFraction);
+    ConvergentSubductionSummary subductionSummary{};
+    StratigraphicPetrologySummary petrologySummary{};
+    CrustalChannelFlowSummary channelFlowSummary{};
+    if (enableSubductionAndContinents) {
+        subductionSummary = applyConvergentSubductionAndArcMagmatism(
+            surfaceGrid, lookup, postCoolingInputs, durationSeconds, stateInOut, &trenchDrawdown, workQueue,
+            &cellColdSlabThermalDeficitJoules, &mapping, &cellSubductedCrustFraction);
 
-    StratigraphicPetrologySummary petrologySummary = applyStratigraphicMetamorphismAndAnatexis(
-        surfaceGrid, lookup, postCoolingInputs, durationSeconds, stateInOut, workQueue, &mapping);
+        petrologySummary = applyStratigraphicMetamorphismAndAnatexis(surfaceGrid, lookup, postCoolingInputs,
+                                                                     durationSeconds, stateInOut, workQueue, &mapping);
 
-    const CrustalChannelFlowSummary channelFlowSummary =
-        solveImplicitCrustalChannelFlow(surfaceGrid, lookup, postCoolingInputs, durationSeconds, stateInOut, workQueue);
+        channelFlowSummary = solveImplicitCrustalChannelFlow(surfaceGrid, lookup, postCoolingInputs, durationSeconds,
+                                                             stateInOut, workQueue);
+    }
 
     // Keep Rayleigh-Taylor delaminated roots, thermal ablation, and net subducted-slab return strictly separate.
     petrologySummary.subductedCrustVolumeCubicMeters = subductionSummary.subductedCrustVolumeCubicMeters;

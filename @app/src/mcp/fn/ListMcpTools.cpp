@@ -1,6 +1,7 @@
 #include "mcp/fn/ListMcpTools.hpp"
 
 #include "mcp/constant/PlanetLayers.hpp"
+#include "planet-initialization/schema/PhysicsStage.hpp"
 #include "planet-run/constant/InitialPointCount.hpp"
 
 #include <utility>
@@ -76,6 +77,21 @@ json definitions() {
                       false);
     start["inputSchema"]["properties"]["mixingAmplitude"] = {
         {"type", "number"}, {"minimum", 0}, {"maximum", 1}, {"default", 0.05}};
+    json physicsStageNames = json::array();
+    for (std::uint8_t stageIndex = simulation::planetInitialization::minimumPhysicsStageValue;
+         stageIndex <= simulation::planetInitialization::maximumPhysicsStageValue; ++stageIndex) {
+        physicsStageNames.push_back(simulation::planetInitialization::physicsStageKey(
+            static_cast<simulation::planetInitialization::PhysicsStage>(stageIndex)));
+    }
+    start["inputSchema"]["properties"]["physicsStage"] = {
+        {"oneOf", json::array({{{"type", "integer"},
+                                {"minimum", simulation::planetInitialization::minimumPhysicsStageValue},
+                                {"maximum", simulation::planetInitialization::maximumPhysicsStageValue}},
+                               {{"type", "string"}, {"enum", std::move(physicsStageNames)}}})},
+        {"default", simulation::planetInitialization::maximumPhysicsStageValue},
+        {"description",
+         "Bottom-up planetary physics verification stage (0..6 or named enum; defaults to 6 / fullImpacts)."},
+    };
 
     add("game_advance", "Advance Deep Time by a positive step count from the observed revision.",
         {{"steps", integer}, {"runIdentity", integer}, {"revision", integer}});

@@ -7,6 +7,7 @@
 #include "mcp/fn/PlanetViewTools.hpp"
 #include "mcp/fn/SurfaceMcpTools.hpp"
 #include "mcp/schema/McpTools.hpp"
+#include "planet-initialization/schema/PhysicsStage.hpp"
 #include "planet/service/PlanetControl.hpp"
 
 #include <algorithm>
@@ -63,6 +64,23 @@ PlanetControl::Result command(PlanetControl& planet, const std::string& name, co
         configuration.mixingAmplitude = arguments.value("mixingAmplitude", configuration.mixingAmplitude);
         if (configuration.mixingAmplitude == 0.0) {
             configuration.mixingAmplitude = 0.0;
+        }
+        if (arguments.contains("physicsStage")) {
+            const auto& stageValue = arguments.at("physicsStage");
+            if (stageValue.is_string()) {
+                const auto parsedStage =
+                    simulation::planetInitialization::parsePhysicsStageKey(stageValue.get_ref<const std::string&>());
+                if (!parsedStage) {
+                    return std::unexpected("Unknown physicsStage name.");
+                }
+                configuration.physicsStage = *parsedStage;
+            } else {
+                const auto rawStage = stageValue.get<std::uint64_t>();
+                if (!simulation::planetInitialization::isValidPhysicsStageValue(rawStage)) {
+                    return std::unexpected("Physics stage must be between 0 and 6.");
+                }
+                configuration.physicsStage = static_cast<simulation::planetInitialization::PhysicsStage>(rawStage);
+            }
         }
         return planet.start(configuration);
     }

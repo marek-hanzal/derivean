@@ -1,5 +1,6 @@
-// Cohesive crustal surface evolution orchestrator (~505 lines): coordinates thin-shell plate motion, conservative
-// stratigraphy advection and petrology, surface fluid transport, and physical bolide bombardment feedback.
+// Cohesive crustal surface evolution orchestrator (~662 lines): coordinates PhysicsStage-gated thin-shell plate
+// motion, conservative stratigraphy advection and petrology, surface fluid transport, and physical bolide bombardment
+// feedback with Sinkhorn-conserved 2D->3D bolide mass and shock thermal energy aggregation (CEB-26).
 #include "crustal-surface/fn/EvolveCrustalSurface.hpp"
 
 #include "crustal-impacts/fn/EvolveCrustalImpacts.hpp"
@@ -8,6 +9,7 @@
 #include "crustal-surface/fn/AdvectCrustalStratigraphy.hpp"
 #include "crustal-surface/fn/ApplyImpactSurfaceFeedback.hpp"
 #include "crustal-surface/fn/BuildThinShellPlateOperator.hpp"
+#include "crustal-surface/fn/ColumnRecycledCrustAggregation.hpp"
 #include "crustal-surface/fn/CrustalHydrationHelpers.hpp"
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
 #include "crustal-surface/fn/EvolveSurfaceFluidTransport.hpp"
@@ -248,6 +250,32 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
         workingState.subductedSlabPullDirectionNorth.assign(surfaceGrid.totalCellCount, 0.0F);
     }
 
+    const bool stageThermalActive = planetInitialization::isThermalEvolutionEnabled(configuration.physicsStage);
+    const bool stageMantleConvectionActive =
+        planetInitialization::isMantleConvectionEnabled(configuration.physicsStage);
+    const bool stagePrimaryMeltActive = planetInitialization::isPrimaryMeltEnabled(configuration.physicsStage);
+    const bool effectivePlateSolver =
+        configuration.enablePlateSolver && planetInitialization::isThinShellPlatesEnabled(configuration.physicsStage);
+    const bool effectiveStratigraphy = configuration.enableStratigraphyAdvection && stagePrimaryMeltActive;
+    const bool effectiveSurfaceFluid = configuration.enableSurfaceFluidTransport && stagePrimaryMeltActive;
+    const bool effectiveImpactBombardment = configuration.enableImpactBombardment &&
+                                            planetInitialization::isCrustalImpactsEnabled(configuration.physicsStage);
+
+    CrustalSurfaceResult result{};
+    if (!stageThermalActive) {
+        std::ranges::fill(workingState.plateVelocityEastMetersPerSecond, 0.0F);
+        std::ranges::fill(workingState.plateVelocityNorthMetersPerSecond, 0.0F);
+        std::ranges::fill(workingState.strainRateInvariantPerSecond, 0.0F);
+        if (!workingState.surfaceElevationMeters.empty()) {
+            const auto [minimumIterator, maximumIterator] =
+                std::ranges::minmax_element(workingState.surfaceElevationMeters);
+            result.peakSurfaceReliefMeters =
+                std::max(0.0, static_cast<double>(*maximumIterator) - static_cast<double>(*minimumIterator));
+        }
+        result.state = std::move(workingState);
+        return result;
+    }
+
     // Decay prior-step residual surface fluid heat flux using actual EOS surface-cap thermal properties and refresh
     // surfaceSkinTemperatureKelvin BEFORE populating thin-shell rheology inputs, plate motion, or stratigraphy so
     // stale prior volcanic skin heat cannot perturb step-n crustalThermalSolidity or rock metamorphism.
@@ -277,8 +305,7 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
                             &localThermalKeelSurvival, &keelIsopycnicUpliftMetersPerKeelMeter);
     thinShellInputs.freeSurfaceStabilizationDurationSeconds = std::max(durationSeconds, 0.0);
 
-    CrustalSurfaceResult result{};
-    if (configuration.enablePlateSolver) {
+    if (effectivePlateSolver) {
         auto plateResult = solveViscoPlasticPlateMotion(surfaceGrid, thinShellInputs, durationSeconds, configuration,
                                                         workingState, cancellation, workQueue);
         if (!plateResult) {
@@ -294,6 +321,10 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
         result.nonPositivePreconditionerEventCount = plateResult->nonPositivePreconditionerEventCount;
         result.solverConverged = plateResult->solverConverged;
         result.solverFailed = plateResult->solverFailed;
+    } else {
+        std::ranges::fill(workingState.plateVelocityEastMetersPerSecond, 0.0F);
+        std::ranges::fill(workingState.plateVelocityNorthMetersPerSecond, 0.0F);
+        std::ranges::fill(workingState.strainRateInvariantPerSecond, 0.0F);
     }
 
     if (durationSeconds > 0.0 && isCrustalProvenanceActive(workingState.provenanceState, surfaceGrid.totalCellCount)) {
@@ -302,7 +333,7 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
 
     std::vector<float> stepSubductedCrustFraction;
     std::vector<float> stepSeafloorCreationFraction;
-    if (configuration.enableStratigraphyAdvection) {
+    if (effectiveStratigraphy) {
         const StratigraphyEvolutionInputs stratigraphyInputs{
             .surfaceGravityMetersPerSecondSquared = thinShellInputs.surfaceGravityMetersPerSecondSquared,
             .lithosphereThicknessMeters = thermalLithosphereThicknesses,
@@ -368,10 +399,13 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
         result.columnRecycledRootMasses = petrologySummary.columnRecycledRootMasses;
         result.columnSubductionRecycledMasses = petrologySummary.columnSubductionRecycledMasses;
         result.columnRidgeAccretedBasaltMassKilograms = petrologySummary.columnRidgeAccretedBasaltMassKilograms;
+    } else if (stageMantleConvectionActive) {
+        refreshCrustalAiryElevations(surfaceGrid, lookup, upperMantleDensities, dynamicTopography, workingState,
+                                     workQueue);
     }
 
     std::vector<float> stepDepositedFluidThicknessMeters(workingState.cellCount, 0.0F);
-    if (configuration.enableSurfaceFluidTransport) {
+    if (effectiveSurfaceFluid) {
         const std::vector<float> priorEmplacedThicknessMeters = workingState.emplacedSurfaceFluidThicknessMeters;
         const auto fluidSummary =
             evolveSurfaceFluidTransport(surfaceGrid, *mapping, lookup, mantleInputs.surfaceFluidSources,
@@ -394,7 +428,7 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
             refreshCrustalAiryElevations(surfaceGrid, lookup, upperMantleDensities, dynamicTopography, workingState,
                                          workQueue);
         }
-    } else if (compactSurfaceCapStratigraphy(lookup, workingState, workQueue)) {
+    } else if (stagePrimaryMeltActive && compactSurfaceCapStratigraphy(lookup, workingState, workQueue)) {
         refreshCrustalAiryElevations(surfaceGrid, lookup, upperMantleDensities, dynamicTopography, workingState,
                                      workQueue);
     }
@@ -402,7 +436,7 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
     (void)refreshSurfaceSkinTemperaturesAndAggregateColumns(mantleInputs.columnRadiatingSurfaceTemperaturesKelvin,
                                                             workingState, &lookup, workQueue);
 
-    if (configuration.enableImpactBombardment && durationSeconds > 0.0) {
+    if (effectiveImpactBombardment && durationSeconds > 0.0) {
         if (workingState.impactCatalog.bombardmentSeed == 0U) {
             workingState.impactCatalog = crustalImpacts::initializeImpactCraterCatalog(fields, surfaceGrid);
         }
@@ -484,11 +518,133 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
                 mantleInputs.columnRadiatingSurfaceTemperaturesKelvin, workingState, &lookup, workQueue);
         }
 
+        // CEB-26: Conservatively aggregate delivered bolide species mass and shock thermal energy onto 3D L_mantle
+        // columns using Sinkhorn area-preserving weights in O(cellCount + mantleColumnCount * species) time and memory.
+        const bool hasAreaPreservingWeights = mapping->barycentricMantleColumns.size() == workingState.cellCount &&
+                                              mapping->areaPreservingMantleWeights.size() == workingState.cellCount;
+        const bool hasParentColumnFallback = mapping->parentMantleColumnBySurfaceCell.size() == workingState.cellCount;
+        if (mapping->mantleColumnCount > 0U && (hasAreaPreservingWeights || hasParentColumnFallback)) {
+            const std::uint32_t mantleColumnCount = mapping->mantleColumnCount;
+            if (!impactFeedback.bolideAccretionDeposits.empty()) {
+                const double radiusSquared = workingState.planetRadiusMeters * workingState.planetRadiusMeters;
+                std::array<std::uint8_t, maximumIndexedSpeciesKey> speciesToSlot{};
+                speciesToSlot.fill(0xFFU);
+                std::vector<std::uint8_t> activeSpeciesKeys;
+                std::vector<double> cellSpeciesMassKilograms;
+                for (const auto& deposit : impactFeedback.bolideAccretionDeposits) {
+                    if (deposit.projectileSpeciesKey == 0U ||
+                        deposit.projectileSpeciesKey >= maximumIndexedSpeciesKey ||
+                        !(deposit.accretedMassKilograms > 0.0) || !std::isfinite(deposit.accretedMassKilograms) ||
+                        deposit.cells.empty()) {
+                        continue;
+                    }
+                    std::uint8_t speciesSlot = speciesToSlot[deposit.projectileSpeciesKey];
+                    if (speciesSlot == 0xFFU) {
+                        speciesSlot = static_cast<std::uint8_t>(activeSpeciesKeys.size());
+                        speciesToSlot[deposit.projectileSpeciesKey] = speciesSlot;
+                        activeSpeciesKeys.push_back(deposit.projectileSpeciesKey);
+                        cellSpeciesMassKilograms.resize(
+                            activeSpeciesKeys.size() * static_cast<std::size_t>(workingState.cellCount), 0.0);
+                    }
+                    world::CompensatedSum footprintVolumeSum{};
+                    for (const auto& cellDeposit : deposit.cells) {
+                        if (cellDeposit.cellIndex < workingState.cellCount && cellDeposit.thicknessMeters > 0.0) {
+                            const double cellArea =
+                                radiusSquared * surfaceGrid.cellSolidAnglesSteradians[cellDeposit.cellIndex];
+                            world::accumulate(footprintVolumeSum, cellDeposit.thicknessMeters * cellArea);
+                        }
+                    }
+                    const double totalFootprintVolume = world::combined(footprintVolumeSum);
+                    if (!(totalFootprintVolume > 0.0)) {
+                        continue;
+                    }
+                    const double inverseFootprintVolume = 1.0 / totalFootprintVolume;
+                    const std::size_t cellSlotOffset =
+                        static_cast<std::size_t>(speciesSlot) * static_cast<std::size_t>(workingState.cellCount);
+                    for (const auto& cellDeposit : deposit.cells) {
+                        if (cellDeposit.cellIndex >= workingState.cellCount || !(cellDeposit.thicknessMeters > 0.0)) {
+                            continue;
+                        }
+                        const double cellArea =
+                            radiusSquared * surfaceGrid.cellSolidAnglesSteradians[cellDeposit.cellIndex];
+                        const double cellMassKilograms =
+                            deposit.accretedMassKilograms *
+                            ((cellDeposit.thicknessMeters * cellArea) * inverseFootprintVolume);
+                        cellSpeciesMassKilograms[cellSlotOffset + cellDeposit.cellIndex] += cellMassKilograms;
+                    }
+                }
+                if (!activeSpeciesKeys.empty()) {
+                    std::vector<world::CompensatedSum> columnSpeciesMassSums(
+                        activeSpeciesKeys.size() * static_cast<std::size_t>(mantleColumnCount));
+                    for (std::size_t speciesSlot = 0U; speciesSlot < activeSpeciesKeys.size(); ++speciesSlot) {
+                        const std::size_t cellSlotOffset =
+                            speciesSlot * static_cast<std::size_t>(workingState.cellCount);
+                        const std::size_t columnSlotOffset = speciesSlot * static_cast<std::size_t>(mantleColumnCount);
+                        for (std::uint32_t cellIndex = 0U; cellIndex < workingState.cellCount; ++cellIndex) {
+                            const double cellMassKilograms = cellSpeciesMassKilograms[cellSlotOffset + cellIndex];
+                            if (!(cellMassKilograms > 0.0)) {
+                                continue;
+                            }
+                            distributeSurfaceCellQuantityToMantleColumns(
+                                *mapping, cellIndex, cellMassKilograms, hasAreaPreservingWeights,
+                                hasParentColumnFallback, [&](std::uint32_t mantleColumn, double columnMass) {
+                                    world::accumulate(columnSpeciesMassSums[columnSlotOffset + mantleColumn],
+                                                      columnMass);
+                                });
+                        }
+                    }
+                    std::vector<std::uint8_t> sortedSpeciesOrder = activeSpeciesKeys;
+                    std::ranges::sort(sortedSpeciesOrder);
+                    result.columnImpactorAccretedMasses.reserve(static_cast<std::size_t>(mantleColumnCount) *
+                                                                sortedSpeciesOrder.size());
+                    for (std::uint32_t columnIndex = 0U; columnIndex < mantleColumnCount; ++columnIndex) {
+                        for (const std::uint8_t speciesKey : sortedSpeciesOrder) {
+                            const std::size_t columnSlotOffset = static_cast<std::size_t>(speciesToSlot[speciesKey]) *
+                                                                 static_cast<std::size_t>(mantleColumnCount);
+                            const double massKilograms =
+                                world::combined(columnSpeciesMassSums[columnSlotOffset + columnIndex]);
+                            if (massKilograms > 0.0) {
+                                result.columnImpactorAccretedMasses.push_back(ColumnRecycledCrustMass{
+                                    .mantleColumnIndex = columnIndex,
+                                    .speciesKey = speciesKey,
+                                    .massKilograms = massKilograms,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            if (impactFeedback.cellShockThermalEnergyJoules.size() == workingState.cellCount) {
+                std::vector<world::CompensatedSum> columnEnergySums(mantleColumnCount);
+                bool hasAnyEnergy = false;
+                for (std::uint32_t cellIndex = 0U; cellIndex < workingState.cellCount; ++cellIndex) {
+                    const double cellEnergyJoules = impactFeedback.cellShockThermalEnergyJoules[cellIndex];
+                    if (!(cellEnergyJoules > 0.0) || !std::isfinite(cellEnergyJoules)) {
+                        continue;
+                    }
+                    distributeSurfaceCellQuantityToMantleColumns(
+                        *mapping, cellIndex, cellEnergyJoules, hasAreaPreservingWeights, hasParentColumnFallback,
+                        [&](std::uint32_t mantleColumn, double columnEnergy) {
+                            world::accumulate(columnEnergySums[mantleColumn], columnEnergy);
+                            hasAnyEnergy = true;
+                        });
+                }
+                if (hasAnyEnergy) {
+                    result.columnImpactShockThermalEnergyJoules.resize(mantleColumnCount, 0.0);
+                    for (std::uint32_t columnIndex = 0U; columnIndex < mantleColumnCount; ++columnIndex) {
+                        result.columnImpactShockThermalEnergyJoules[columnIndex] =
+                            world::combined(columnEnergySums[columnIndex]);
+                    }
+                }
+            }
+        }
+
         result.survivingMacroCraterCount = impactSummary.survivingMacroCraterCount;
         result.newlyBakedBasinCount = impactSummary.newlyBakedBasinCount;
         result.stepBolideCount = impactSummary.stepBolideCount;
         result.stepImpactorAccretedMassKilograms = impactSummary.stepImpactorAccretedMassKilograms;
         result.stepImpactorDeliveredKineticEnergyJoules = impactSummary.stepImpactorDeliveredKineticEnergyJoules;
+        result.stepImpactorShockThermalEnergyJoules = impactFeedback.deliveredShockThermalEnergyJoules;
         result.stepImpactMeltVolumeCubicMeters = impactSummary.stepImpactMeltVolumeCubicMeters;
         result.meanImpactFluencePerSquareKilometer = impactSummary.meanImpactFluencePerSquareKilometer;
     }

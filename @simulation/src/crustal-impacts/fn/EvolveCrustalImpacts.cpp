@@ -113,6 +113,7 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
         surfaceFeedbackOut->cellPlasticDamageBoost.assign(cellCount, 0.0F);
         surfaceFeedbackOut->cellImpactMeltThicknessMeters.assign(cellCount, 0.0F);
         surfaceFeedbackOut->cellShockHeatFluxWattsPerSquareMeter.assign(cellCount, 0.0F);
+        surfaceFeedbackOut->cellShockThermalEnergyJoules.assign(cellCount, 0.0);
     }
 
     const double beginSeconds = std::max(catalogInOut.elapsedBombardmentSeconds, 0.0);

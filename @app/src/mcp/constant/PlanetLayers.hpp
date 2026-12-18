@@ -11,11 +11,12 @@
 namespace derivean::application {
 
 using PlanetLayerName = std::pair<engine::planetView::Layer, std::string_view>;
-inline constexpr std::array<PlanetLayerName, 17> planetLayers{{
+inline constexpr std::array<PlanetLayerName, 18> planetLayers{{
     {engine::planetView::Layer::natural, "natural"},
     {engine::planetView::Layer::elevation, "elevation"},
     {engine::planetView::Layer::temperature, "temperature"},
     {engine::planetView::Layer::heatFlux, "heatFlux"},
+    {engine::planetView::Layer::mantleFlow, "mantleFlow"},
     {engine::planetView::Layer::crustalMotion, "crustalMotion"},
     {engine::planetView::Layer::crustalStrain, "crustalStrain"},
     {engine::planetView::Layer::plasticDamage, "plasticDamage"},
@@ -32,8 +33,9 @@ inline constexpr std::array<PlanetLayerName, 17> planetLayers{{
 }};
 
 using PlanetVectorOverlayName = std::pair<engine::camera::VectorOverlayMode, std::string_view>;
-inline constexpr std::array<PlanetVectorOverlayName, 4> planetVectorOverlays{{
+inline constexpr std::array<PlanetVectorOverlayName, 5> planetVectorOverlays{{
     {engine::camera::VectorOverlayMode::None, "none"},
+    {engine::camera::VectorOverlayMode::MantleVelocity, "mantleVelocity"},
     {engine::camera::VectorOverlayMode::PlateVelocity, "plateVelocity"},
     {engine::camera::VectorOverlayMode::SlabPull, "slabPull"},
     {engine::camera::VectorOverlayMode::RidgePush, "ridgePush"},

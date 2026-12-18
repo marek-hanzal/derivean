@@ -1,4 +1,4 @@
-// Cohesive mantle-to-surface thin-shell coupling kernel (~710 lines): barycentrically interpolates L_mantle fields,
+// Cohesive mantle-to-surface thin-shell coupling kernel (~800 lines): barycentrically interpolates L_mantle fields,
 // integrates the 2D mechanical lithosphere [0, H_lith] brittle-ductile yield envelope with explicit physical
 // pore-fluid pressure ratio lambda (independent of 3D K-1 shell thickness and free of cratonic yield double-boost),
 // evaluates same-depth conductive+convective temperature at keel reference depth, applies strictly local conserved
@@ -430,9 +430,14 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
     const double maximumLithosphereViscosityRatio =
         std::max(configuration.maximumLithosphereToAsthenosphereViscosityRatio, 1.0);
     const double lithosphericPorePressureRatio = std::clamp(configuration.lithosphericPorePressureRatio, 0.0, 0.99);
+    const bool enableSubductionAndContinents =
+        configuration.enableSubductionAndContinents &&
+        planetInitialization::isSubductionAndContinentsEnabled(configuration.physicsStage);
     const bool hasAdvectedThermalLithosphere = workingState.thermalLithosphereThicknessMeters.size() == cellCount;
-    const bool hasDepletedMantleKeel = workingState.depletedMantleKeelThicknessMeters.size() == cellCount;
+    const bool hasDepletedMantleKeel =
+        enableSubductionAndContinents && workingState.depletedMantleKeelThicknessMeters.size() == cellCount;
     const bool hasSubductedSlabPullState =
+        enableSubductionAndContinents &&
         workingState.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter.size() == cellCount &&
         workingState.subductedSlabPullDirectionEast.size() == cellCount &&
         workingState.subductedSlabPullDirectionNorth.size() == cellCount;

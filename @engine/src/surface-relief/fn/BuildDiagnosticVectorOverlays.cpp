@@ -1,8 +1,10 @@
-// Cohesive planetary diagnostic tangent-vector overlay builder (~270 lines): packs world-space unit tangent arrows
-// for plate velocity, trench slab pull, and thermal lithosphere ridge push across WorkQueue with 1T == NT parity.
+// Cohesive planetary diagnostic tangent-vector overlay builder (~320 lines): packs world-space unit tangent arrows
+// for plate velocity, trench slab pull, thermal lithosphere ridge push, and 3D upper-mantle convection velocity across
+// WorkQueue with exact 1T == NT bitwise parity.
 #include "surface-relief/fn/BuildDiagnosticVectorOverlays.hpp"
 
 #include "surface-relief/fn/EvaluateVoronoiTangentGradient.hpp"
+#include "surface-relief/fn/InterpolateMantleHorizontalVelocity.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
@@ -11,6 +13,7 @@
 #include <cstdint>
 #include <glm/geometric.hpp>
 #include <glm/vec3.hpp>
+#include <span>
 #include <utility>
 
 namespace derivean::engine::surfaceExplorer {
@@ -54,15 +57,12 @@ void dispatchVectorOverlayChunks(core::WorkQueue* workQueue, std::size_t chunkCo
     };
 }
 
-} // namespace
-
-std::vector<glm::vec4> buildPlateVelocityVectorOverlay(
-    const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
-    const simulation::crustalSurface::CrustalSurfaceState* crustalSurface, core::WorkQueue* workQueue) {
+[[nodiscard]] std::vector<glm::vec4> buildHorizontalVelocityVectorOverlay(
+    const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, std::span<const float> eastVelocitiesMetersPerSecond,
+    std::span<const float> northVelocitiesMetersPerSecond, core::WorkQueue* workQueue) {
     const std::size_t cellCount = surfaceGrid.totalCellCount;
-    if (cellCount == 0U || crustalSurface == nullptr ||
-        crustalSurface->plateVelocityEastMetersPerSecond.size() != cellCount ||
-        crustalSurface->plateVelocityNorthMetersPerSecond.size() != cellCount) {
+    if (cellCount == 0U || eastVelocitiesMetersPerSecond.size() != cellCount ||
+        northVelocitiesMetersPerSecond.size() != cellCount) {
         return {};
     }
 
@@ -73,8 +73,8 @@ std::vector<glm::vec4> buildPlateVelocityVectorOverlay(
         const std::size_t endCell = std::min(beginCell + vectorOverlayCellChunkSize, cellCount);
         double localMaximum = 0.0;
         for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
-            const float rawEast = crustalSurface->plateVelocityEastMetersPerSecond[cellIndex];
-            const float rawNorth = crustalSurface->plateVelocityNorthMetersPerSecond[cellIndex];
+            const float rawEast = eastVelocitiesMetersPerSecond[cellIndex];
+            const float rawNorth = northVelocitiesMetersPerSecond[cellIndex];
             if (!std::isfinite(rawEast) || !std::isfinite(rawNorth)) {
                 continue;
             }
@@ -99,8 +99,8 @@ std::vector<glm::vec4> buildPlateVelocityVectorOverlay(
         const std::size_t beginCell = chunkIndex * vectorOverlayCellChunkSize;
         const std::size_t endCell = std::min(beginCell + vectorOverlayCellChunkSize, cellCount);
         for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
-            const float rawEast = crustalSurface->plateVelocityEastMetersPerSecond[cellIndex];
-            const float rawNorth = crustalSurface->plateVelocityNorthMetersPerSecond[cellIndex];
+            const float rawEast = eastVelocitiesMetersPerSecond[cellIndex];
+            const float rawNorth = northVelocitiesMetersPerSecond[cellIndex];
             if (!std::isfinite(rawEast) || !std::isfinite(rawNorth)) {
                 continue;
             }
@@ -115,6 +115,18 @@ std::vector<glm::vec4> buildPlateVelocityVectorOverlay(
         }
     });
     return arrows;
+}
+
+} // namespace
+
+std::vector<glm::vec4> buildPlateVelocityVectorOverlay(
+    const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
+    const simulation::crustalSurface::CrustalSurfaceState* crustalSurface, core::WorkQueue* workQueue) {
+    if (crustalSurface == nullptr) {
+        return {};
+    }
+    return buildHorizontalVelocityVectorOverlay(surfaceGrid, crustalSurface->plateVelocityEastMetersPerSecond,
+                                                crustalSurface->plateVelocityNorthMetersPerSecond, workQueue);
 }
 
 std::vector<glm::vec4> buildSlabPullVectorOverlay(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
@@ -267,6 +279,40 @@ std::vector<glm::vec4> buildRidgePushVectorOverlay(
         }
     });
     return arrows;
+}
+
+std::vector<glm::vec4> buildMantleVelocityVectorOverlay(
+    const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
+    const world::voronoiSphere::VoronoiSphereGrid& mantleGrid,
+    const simulation::sphericalMultigrid::MantleToSurfaceGridMapping* mantleMapping,
+    const simulation::crustalTectonics::TectonicSurfaceState* tectonicSurface, core::WorkQueue* workQueue) {
+    if (!hasValidMantleHorizontalVelocityField(surfaceGrid, mantleGrid, mantleMapping, tectonicSurface)) {
+        return {};
+    }
+    if (!usesBarycentricMantleVelocityMapping(surfaceGrid, mantleGrid, mantleMapping)) {
+        return buildHorizontalVelocityVectorOverlay(
+            surfaceGrid, tectonicSurface->mantleHorizontalVelocityEastMetersPerSecond,
+            tectonicSurface->mantleHorizontalVelocityNorthMetersPerSecond, workQueue);
+    }
+
+    const std::size_t surfaceCellCount = surfaceGrid.totalCellCount;
+    const std::vector<glm::dvec3> mantleVelocityVectors =
+        reconstructMantleColumnVelocityVectors3D(mantleGrid, *tectonicSurface);
+    std::vector<float> surfaceEastMetersPerSecond(surfaceCellCount, 0.0f);
+    std::vector<float> surfaceNorthMetersPerSecond(surfaceCellCount, 0.0f);
+    const std::size_t chunkCount = (surfaceCellCount + vectorOverlayCellChunkSize - 1U) / vectorOverlayCellChunkSize;
+    dispatchVectorOverlayChunks(workQueue, chunkCount, [&](std::size_t chunkIndex) noexcept {
+        const std::size_t beginCell = chunkIndex * vectorOverlayCellChunkSize;
+        const std::size_t endCell = std::min(beginCell + vectorOverlayCellChunkSize, surfaceCellCount);
+        for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+            const auto [eastVelocity, northVelocity] = evaluateMappedMantleVelocityEastNorthAtSurfaceCell(
+                surfaceGrid, mantleVelocityVectors, *mantleMapping, cellIndex);
+            surfaceEastMetersPerSecond[cellIndex] = eastVelocity;
+            surfaceNorthMetersPerSecond[cellIndex] = northVelocity;
+        }
+    });
+    return buildHorizontalVelocityVectorOverlay(surfaceGrid, surfaceEastMetersPerSecond, surfaceNorthMetersPerSecond,
+                                                workQueue);
 }
 
 } // namespace derivean::engine::surfaceExplorer

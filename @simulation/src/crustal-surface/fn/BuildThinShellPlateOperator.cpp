@@ -1,3 +1,6 @@
+// Cohesive spherical visco-plastic thin-shell FEM operator assembler (~256 lines): builds symmetric 2x2 tangent
+// stiffness blocks, Kaus (2010) FSSA free-surface stabilization, curl-free Airy/ridge-push GPE forcing, and gated
+// one-sided trench slab-pull body forces in parallel with 1T == NT determinism.
 #include "crustal-surface/fn/BuildThinShellPlateOperator.hpp"
 
 #include "crustal-surface/fn/ApplyTrenchSlabPullForces.hpp"
@@ -44,7 +47,11 @@ void assembleThinShellPlateSystem(const world::voronoiSphere::VoronoiSphereGrid&
     }
 
     const double ridgePushCoupling = std::max(configuration.ridgePushCouplingFactor, 0.0);
-    const double slabPullCoupling = std::max(configuration.slabPullCouplingFactor, 0.0);
+    const bool enableSubductionAndContinents =
+        configuration.enableSubductionAndContinents &&
+        planetInitialization::isSubductionAndContinentsEnabled(configuration.physicsStage);
+    const double slabPullCoupling =
+        enableSubductionAndContinents ? std::max(configuration.slabPullCouplingFactor, 0.0) : 0.0;
     const bool hasMantleDensity = inputs.upperMantleDensityKilogramsPerCubicMeter.size() == cellCount;
     const bool hasThermalPotential = inputs.thermalLithospherePotentialNewtonsPerMeter.size() == cellCount;
 

@@ -39,15 +39,22 @@ bool adjustCellComponentMass(world::MaterialFields& fields, std::uint32_t cellIn
 bool transferCellComponentMass(world::MaterialFields& fields, std::uint32_t donorCell, std::uint32_t receiverCell,
                                std::uint32_t componentKey, double massKilograms);
 
+struct ExternalFamilyMassDelta {
+    std::uint64_t familyBucket = 0U;
+    double massKilograms = 0.0;
+};
+
 struct FamilyConservationAudit {
     double maximumFamilyMassRelativeError = 0.0;
     double totalMassRelativeError = 0.0;
 };
 
-// Verifies exact mass conservation per conserved chemical family (e.g. metallic, silicate, volatile) and total mass.
+// Verifies exact mass conservation per conserved chemical family (e.g. metallic, silicate, volatile) and total mass,
+// accounting explicitly for any declared external mass ingress (e.g. accreted bolides) when supplied.
 [[nodiscard]] std::expected<FamilyConservationAudit, std::string> verifyChemicalFamilyMassConservation(
     std::string_view stageName, const world::MaterialFields& beforeFields, const world::MaterialFields& afterFields,
-    std::span<const thermodynamics::ComponentLaw> laws, double relativeTolerance);
+    std::span<const thermodynamics::ComponentLaw> laws, double relativeTolerance,
+    std::span<const ExternalFamilyMassDelta> externalFamilyMassDeltas = {});
 
 // Verifies exact mass conservation for every individual conserved species key across beforeFields and afterFields.
 [[nodiscard]] std::expected<double, std::string> verifyExactSpeciesMassConservation(

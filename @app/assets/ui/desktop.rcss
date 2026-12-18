@@ -276,6 +276,9 @@ button.bolideWatchButton:hover { background-color: #ffb87a; color: #120802; }
 .endpoints { color: #8ca3b3; font-size: 12dp; margin-bottom: 38dp; }
 .formRow { align-items: flex-start; margin-bottom: 28dp; }
 .field { width: 47%; }
+.field.fullField { width: 100%; }
+.stageOptions { display: flex; flex-wrap: wrap; gap: 6dp; margin-top: 9dp; }
+button.stageChip { height: 30dp; line-height: 28dp; padding: 0 10dp; font-size: 12dp; }
 .field input, #start { height: 46dp; }
 .field input { display: block; margin-top: 9dp; padding: 10dp 14dp; font-size: 17dp; line-height: 24dp; }
 .field .note { margin-top: 8dp; }
@@ -403,6 +406,7 @@ button.bolideWatchButton:hover { background-color: #ffb87a; color: #120802; }
     top: 0; bottom: 0;
 }
 .narrow .field input { font-size: 14dp; padding-left: 5dp; padding-right: 5dp; }
+.narrow button.stageChip { height: 26dp; line-height: 24dp; padding: 0 7dp; font-size: 11dp; }
 .narrow #track, .narrow #confirmation { margin-top: 16dp; }
 .narrow .endpoints, .narrow .formRow { margin-bottom: 18dp; }
 .narrow #start { padding: 0 13dp; }
@@ -443,6 +447,8 @@ button.bolideWatchButton:hover { background-color: #ffb87a; color: #120802; }
 .compact .field .note, .compact #form .eyebrow { display: none; }
 .compact #confirmation { padding-top: 9dp; margin-top: 9dp; }
 .compact .field input { height: 36dp; margin-top: 3dp; padding: 5dp 8dp; }
+.compact .stageOptions { margin-top: 4dp; gap: 4dp; }
+.compact button.stageChip { height: 24dp; line-height: 22dp; padding: 0 6dp; font-size: 11dp; }
 .compact #start { height: 36dp; line-height: 34dp; }
 .compact .field, .compact #start { font-size: 14dp; }
 .compact #legend { bottom: 6dp; }

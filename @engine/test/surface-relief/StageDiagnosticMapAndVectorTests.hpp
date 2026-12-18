@@ -1,5 +1,5 @@
-// Cohesive Stage 0-6 diagnostic map layers & tangent vector overlay test suite (~370 lines): checks bijective Layer
-// mappings, all 7 new scalar layers, zero fabrication, normal orthogonality, ridge-push sign, and 1T == 4T parity.
+// Cohesive Stage 0-6 diagnostic map layers & tangent vector overlay test suite (~440 lines): checks bijective Layer
+// mappings, all 18 scalar layers (including MantleFlow), zero fabrication, orthogonality, ridge-push sign, and 1T==4T.
 #pragma once
 
 #include "camera/schema/OrbitalDiagnosticOverlayMode.hpp"
@@ -107,7 +107,7 @@ namespace derivean::engine::test {
         std::fprintf(stderr, "[stage-diagnostics] Default View layer or vectorOverlay changed unexpectedly.\n");
         return false;
     }
-    constexpr std::array<std::pair<Layer, OrbitalDiagnosticOverlayMode>, 17U> expectedMappings{{
+    constexpr std::array<std::pair<Layer, OrbitalDiagnosticOverlayMode>, 18U> expectedMappings{{
         {Layer::natural, OrbitalDiagnosticOverlayMode::NaturalSurface},
         {Layer::temperature, OrbitalDiagnosticOverlayMode::Temperature},
         {Layer::iron, OrbitalDiagnosticOverlayMode::IronFraction},
@@ -125,6 +125,7 @@ namespace derivean::engine::test {
         {Layer::plasticDamage, OrbitalDiagnosticOverlayMode::PlasticDamage},
         {Layer::cratonicKeel, OrbitalDiagnosticOverlayMode::CratonicKeel},
         {Layer::slabPull, OrbitalDiagnosticOverlayMode::SlabPull},
+        {Layer::mantleFlow, OrbitalDiagnosticOverlayMode::MantleFlow},
     }};
     std::set<std::uint8_t> distinctOverlayValues;
     for (const auto& [layer, expectedMode] : expectedMappings) {
@@ -145,6 +146,9 @@ namespace derivean::engine::test {
         return false;
     }
     const auto& surfaceGrid = *extracted->surfaceGrid;
+    const auto& mantleGrid = *evolvedSnapshot.sample->matter->grid;
+    const auto* mantleMapping = extracted->usesCrustalSurfaceGrid ? extracted->mantleMapping.get() : nullptr;
+    const auto* tectonicSurface = evolvedSnapshot.tectonicSurface.get();
     const auto* crustal = extracted->crustalSurface.get();
     const std::uint32_t cellCount = surfaceGrid.totalCellCount;
 
@@ -174,6 +178,8 @@ namespace derivean::engine::test {
     const auto damageLayer = surfaceExplorer::buildPlasticDamageDiagnosticLayer(crustal, cellCount);
     const auto keelLayer = surfaceExplorer::buildCratonicKeelDiagnosticLayer(crustal, cellCount);
     const auto slabPullLayer = surfaceExplorer::buildSlabPullDiagnosticLayer(crustal, cellCount);
+    const auto mantleFlowLayer =
+        surfaceExplorer::buildMantleFlowDiagnosticLayer(surfaceGrid, mantleGrid, mantleMapping, tectonicSurface);
 
     const bool authoritativeLayersValid =
         verifyDiagnosticLayerFiniteAndBounds(heatFluxLayer, cellCount, "Surface heat flux", "W/m^2") &&
@@ -183,7 +189,9 @@ namespace derivean::engine::test {
         verifyDiagnosticLayerFiniteAndBounds(damageLayer, cellCount, "Plastic damage", "") &&
         verifyDiagnosticLayerFiniteAndBounds(keelLayer, cellCount, "Cratonic keel", "km") &&
         verifyDiagnosticLayerFiniteAndBounds(slabPullLayer, cellCount, "Slab pull load", "t/m^2") &&
-        heatFluxLayer.maximumValue > 0.0 && damageLayer.minimumValue >= 0.0 && damageLayer.maximumValue <= 1.0;
+        verifyDiagnosticLayerFiniteAndBounds(mantleFlowLayer, cellCount, "Mantle convection", "cm/yr") &&
+        heatFluxLayer.maximumValue > 0.0 && damageLayer.minimumValue >= 0.0 && damageLayer.maximumValue <= 1.0 &&
+        mantleFlowLayer.maximumValue > 0.0;
     if (!authoritativeLayersValid) {
         std::fprintf(stderr, "[stage-diagnostics] Authoritative snapshot scalar layer check failed.\n");
         return false;
@@ -212,8 +220,36 @@ namespace derivean::engine::test {
     if (!surfaceExplorer::buildPlateVelocityVectorOverlay(surfaceGrid, nullptr).empty() ||
         !surfaceExplorer::buildSlabPullVectorOverlay(surfaceGrid, nullptr).empty() ||
         !surfaceExplorer::buildRidgePushVectorOverlay(surfaceGrid, extracted->meanSurfaceRadiusMeters, nullptr)
-             .empty()) {
-        std::fprintf(stderr, "[stage-diagnostics] Absent crustal surface fabricated non-empty vector overlay.\n");
+             .empty() ||
+        !surfaceExplorer::buildMantleVelocityVectorOverlay(surfaceGrid, mantleGrid, mantleMapping, nullptr).empty()) {
+        std::fprintf(stderr,
+                     "[stage-diagnostics] Absent crustal/tectonic surface fabricated non-empty vector overlay.\n");
+        return false;
+    }
+    const auto absentMantleLayer =
+        surfaceExplorer::buildMantleFlowDiagnosticLayer(surfaceGrid, mantleGrid, mantleMapping, nullptr);
+    if (absentMantleLayer.minimumValue != 0.0 || absentMantleLayer.maximumValue != 0.0 ||
+        absentMantleLayer.colorsAndScalars.size() != cellCount) {
+        std::fprintf(stderr, "[stage-diagnostics] Absent tectonic surface fabricated non-zero MantleFlow layer.\n");
+        return false;
+    }
+
+    // Stage 1 zero-velocity control: explicit zero mantle horizontal velocities must produce 0.0 cm/yr and 0 active
+    // arrows.
+    simulation::crustalTectonics::TectonicSurfaceState stageOneTectonic{};
+    stageOneTectonic.mantleHorizontalVelocityEastMetersPerSecond.assign(mantleGrid.totalCellCount, 0.0F);
+    stageOneTectonic.mantleHorizontalVelocityNorthMetersPerSecond.assign(mantleGrid.totalCellCount, 0.0F);
+    const auto stageOneMantleLayer =
+        surfaceExplorer::buildMantleFlowDiagnosticLayer(surfaceGrid, mantleGrid, mantleMapping, &stageOneTectonic);
+    const auto stageOneMantleVectors =
+        surfaceExplorer::buildMantleVelocityVectorOverlay(surfaceGrid, mantleGrid, mantleMapping, &stageOneTectonic);
+    double stageOneMantleDot = 0.0;
+    std::size_t stageOneMantleActive = 0U;
+    if (stageOneMantleLayer.maximumValue != 0.0 ||
+        !verifyVectorFieldGeometryAndBounds(surfaceGrid, stageOneMantleVectors, stageOneMantleDot,
+                                            stageOneMantleActive) ||
+        stageOneMantleActive != 0U) {
+        std::fprintf(stderr, "[stage-diagnostics] Stage 1 zero mantle flow produced non-zero layer or arrows.\n");
         return false;
     }
 
@@ -329,7 +365,7 @@ namespace derivean::engine::test {
         return false;
     }
 
-    // 5. Authoritative snapshot 1T == 4T bitwise determinism & orthogonality across all 3 vector overlays.
+    // 5. Authoritative snapshot 1T == 4T bitwise determinism & orthogonality across all 4 vector overlays.
     core::WorkQueue fourThreadQueue{4U};
     const auto plateSingleThread = surfaceExplorer::buildPlateVelocityVectorOverlay(surfaceGrid, crustal, nullptr);
     const auto plateFourThread =
@@ -340,9 +376,13 @@ namespace derivean::engine::test {
         surfaceExplorer::buildRidgePushVectorOverlay(surfaceGrid, extracted->meanSurfaceRadiusMeters, crustal, nullptr);
     const auto ridgeFourThread = surfaceExplorer::buildRidgePushVectorOverlay(
         surfaceGrid, extracted->meanSurfaceRadiusMeters, crustal, &fourThreadQueue);
+    const auto mantleSingleThread = surfaceExplorer::buildMantleVelocityVectorOverlay(
+        surfaceGrid, mantleGrid, mantleMapping, tectonicSurface, nullptr);
+    const auto mantleFourThread = surfaceExplorer::buildMantleVelocityVectorOverlay(
+        surfaceGrid, mantleGrid, mantleMapping, tectonicSurface, &fourThreadQueue);
 
     if (plateSingleThread != plateFourThread || slabSingleThread != slabFourThread ||
-        ridgeSingleThread != ridgeFourThread) {
+        ridgeSingleThread != ridgeFourThread || mantleSingleThread != mantleFourThread) {
         std::fprintf(stderr, "[stage-diagnostics] 1T != 4T determinism violation on vector overlays.\n");
         return false;
     }
@@ -350,23 +390,27 @@ namespace derivean::engine::test {
     double snapshotPlateDot = 0.0;
     double snapshotSlabDot = 0.0;
     double snapshotRidgeDot = 0.0;
+    double snapshotMantleDot = 0.0;
     std::size_t snapshotPlateActive = 0U;
     std::size_t snapshotSlabActive = 0U;
     std::size_t snapshotRidgeActive = 0U;
+    std::size_t snapshotMantleActive = 0U;
     const bool snapshotVectorsValid =
         verifyVectorFieldGeometryAndBounds(surfaceGrid, plateSingleThread, snapshotPlateDot, snapshotPlateActive) &&
         verifyVectorFieldGeometryAndBounds(surfaceGrid, slabSingleThread, snapshotSlabDot, snapshotSlabActive) &&
-        verifyVectorFieldGeometryAndBounds(surfaceGrid, ridgeSingleThread, snapshotRidgeDot, snapshotRidgeActive);
+        verifyVectorFieldGeometryAndBounds(surfaceGrid, ridgeSingleThread, snapshotRidgeDot, snapshotRidgeActive) &&
+        verifyVectorFieldGeometryAndBounds(surfaceGrid, mantleSingleThread, snapshotMantleDot, snapshotMantleActive) &&
+        snapshotMantleActive > 0U;
     if (!snapshotVectorsValid) {
         std::fprintf(stderr, "[stage-diagnostics] Authoritative snapshot vector geometry/bounds check failed.\n");
         return false;
     }
 
-    std::printf("  [stage-diagnostics] 17 layers & 3 vector overlays PASS | heatFlux=[%.1f, %.1f] W/m^2 "
-                "lithosphere=[%.1f, %.1f] km max|dot(v,n)|=(%.2e/%.2e/%.2e) active=(%zu/%zu/%zu) 1T==4T=1\n",
-                heatFluxLayer.minimumValue, heatFluxLayer.maximumValue, lithosphereLayer.minimumValue,
-                lithosphereLayer.maximumValue, snapshotPlateDot, snapshotSlabDot, snapshotRidgeDot, snapshotPlateActive,
-                snapshotSlabActive, snapshotRidgeActive);
+    std::printf("  [stage-diagnostics] 18 layers & 4 vector overlays PASS | heatFlux=[%.1f, %.1f] W/m^2 "
+                "mantleFlow=[%.2f, %.2f] cm/yr max|dot(v,n)|=(%.2e/%.2e/%.2e/%.2e) active=(%zu/%zu/%zu/%zu) 1T==4T=1\n",
+                heatFluxLayer.minimumValue, heatFluxLayer.maximumValue, mantleFlowLayer.minimumValue,
+                mantleFlowLayer.maximumValue, snapshotPlateDot, snapshotSlabDot, snapshotRidgeDot, snapshotMantleDot,
+                snapshotPlateActive, snapshotSlabActive, snapshotRidgeActive, snapshotMantleActive);
     return true;
 }
 

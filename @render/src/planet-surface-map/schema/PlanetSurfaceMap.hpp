@@ -51,12 +51,14 @@ struct PlanetSurfaceMap {
     PlanetSurfaceMapLayer plasticDamageLayer;
     PlanetSurfaceMapLayer cratonicKeelLayer;
     PlanetSurfaceMapLayer slabPullLayer;
+    PlanetSurfaceMapLayer mantleFlowLayer;
 
     // World-space tangent vector overlays per cell: xyz = unit tangent orthogonal to surface normal, w = strength
     // [0,1].
     std::vector<glm::vec4> plateVelocityVectors;
     std::vector<glm::vec4> slabPullVectors;
     std::vector<glm::vec4> ridgePushVectors;
+    std::vector<glm::vec4> mantleVelocityVectors;
     std::vector<glm::vec4> edgeOverlayColorsAndWeights;
 };
 
@@ -97,6 +99,8 @@ struct PlanetSurfaceMap {
         return &surfaceMap.cratonicKeelLayer;
     case engine::camera::OrbitalDiagnosticOverlayMode::SlabPull:
         return &surfaceMap.slabPullLayer;
+    case engine::camera::OrbitalDiagnosticOverlayMode::MantleFlow:
+        return &surfaceMap.mantleFlowLayer;
     }
     return nullptr;
 }
@@ -112,6 +116,8 @@ struct PlanetSurfaceMap {
         return surfaceMap.slabPullVectors;
     case engine::camera::VectorOverlayMode::RidgePush:
         return surfaceMap.ridgePushVectors;
+    case engine::camera::VectorOverlayMode::MantleVelocity:
+        return surfaceMap.mantleVelocityVectors;
     }
     return {};
 }

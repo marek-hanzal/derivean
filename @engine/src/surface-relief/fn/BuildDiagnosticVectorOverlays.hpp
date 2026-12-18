@@ -1,6 +1,8 @@
 #pragma once
 
 #include "crustal-surface/schema/CrustalSurfaceState.hpp"
+#include "crustal-tectonics/schema/TectonicSurfaceState.hpp"
+#include "spherical-multigrid/schema/SphericalGridHierarchy.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
 
 #include <glm/vec4.hpp>
@@ -31,5 +33,13 @@ namespace derivean::engine::surfaceExplorer {
 [[nodiscard]] std::vector<glm::vec4> buildRidgePushVectorOverlay(
     const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, double meanSurfaceRadiusMeters,
     const simulation::crustalSurface::CrustalSurfaceState* crustalSurface, core::WorkQueue* workQueue = nullptr);
+
+// Packs world-space tangent upper-mantle convection velocity arrows interpolated pole-safely from authoritative
+// TectonicSurfaceState L_mantle velocities onto L_surface via MantleToSurfaceGridMapping. Returns empty when absent.
+[[nodiscard]] std::vector<glm::vec4> buildMantleVelocityVectorOverlay(
+    const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
+    const world::voronoiSphere::VoronoiSphereGrid& mantleGrid,
+    const simulation::sphericalMultigrid::MantleToSurfaceGridMapping* mantleMapping,
+    const simulation::crustalTectonics::TectonicSurfaceState* tectonicSurface, core::WorkQueue* workQueue = nullptr);
 
 } // namespace derivean::engine::surfaceExplorer

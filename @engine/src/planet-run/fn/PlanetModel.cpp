@@ -67,16 +67,25 @@ PlanetModel::Result publishStep(const Snapshot& base, PlanetSampleStore::View sa
     }
 
     // Compute authoritative outer radiating surface skin temperatures from finalized post-second-half-thermal states
-    // and combine with active cooling lava flows on L_surface.
+    // and combine with active cooling lava flows on L_surface (preserving unchanged initial skin temperatures on
+    // Stage 0 StaticHydrostatic).
+    const bool thermalActive = simulation::planetInitialization::isThermalEvolutionEnabled(base.physicsStage);
     const auto componentLaws = simulation::thermodynamics::defaultComponentLaws();
     const auto thermalConfiguration = simulation::thermalEvolution::makeDefaultThermalStepConfiguration();
-    auto columnSkinTemperatures = simulation::thermalEvolution::computeColumnRadiatingSurfaceTemperaturesKelvin(
-        *sample->matter->fields, *bindings.material, componentLaws, sample->time.elapsedSeconds, thermalConfiguration);
+    std::vector<double> columnSkinTemperatures;
+    if (!thermalActive && base.columnSurfaceSkinTemperaturesKelvin &&
+        base.columnSurfaceSkinTemperaturesKelvin->size() == sample->matter->grid->totalCellCount) {
+        columnSkinTemperatures = *base.columnSurfaceSkinTemperaturesKelvin;
+    } else {
+        columnSkinTemperatures = simulation::thermalEvolution::computeColumnRadiatingSurfaceTemperaturesKelvin(
+            *sample->matter->fields, *bindings.material, componentLaws, sample->time.elapsedSeconds,
+            thermalConfiguration);
+    }
 
     std::shared_ptr<const simulation::crustalSurface::CrustalSurfaceState> finalizedCrustalSurface =
         std::move(bindings.crustalSurface);
     PlanetSampleStore::View finalizedSample = std::move(sample);
-    if (finalizedCrustalSurface) {
+    if (finalizedCrustalSurface && thermalActive) {
         const auto speciesLookup = simulation::crustalSurface::buildSpeciesPropertyLookup(componentLaws);
         auto updatedContinuation = finalizedSample->continuation;
         // Release the temporary sample's alias so sole-owned post-tectonics CrustalSurfaceState (~10 MB)
@@ -111,7 +120,7 @@ PlanetModel::Result publishStep(const Snapshot& base, PlanetSampleStore::View sa
     const auto reference = finalizedSample->matter->reference;
     return describe({base.runIdentity, std::move(finalizedSample), *bindings.material, std::move(*mechanics), reference,
                      base.version, base.initialPointCount, bindings.tectonicSurface, std::move(finalizedCrustalSurface),
-                     std::move(sharedColumnSkinTemperatures), base.planetSeed},
+                     std::move(sharedColumnSkinTemperatures), base.planetSeed, base.physicsStage},
                     &base, counts);
 }
 
@@ -167,7 +176,8 @@ PlanetModel::Result PlanetModel::initialize(Configuration configuration, std::ui
     return describe({runIdentity, std::move(sample), std::move(initialized->material),
                      std::move(initialized->mechanics), reference,
                      simulation::planetInitialization::initializationAlgorithmVersion, std::nullopt, nullptr,
-                     std::move(sharedCrustalSurface), std::move(sharedColumnSkinTemperatures), configuration.seed});
+                     std::move(sharedCrustalSurface), std::move(sharedColumnSkinTemperatures), configuration.seed,
+                     configuration.physicsStage});
 } catch (const std::exception& failure) {
     return std::unexpected(failure.what());
 }
@@ -192,7 +202,8 @@ PlanetModel::Result PlanetModel::advance(const Snapshot& base, const simulation:
                                 &queue,
                                 runHistory != nullptr ? &runHistory->ledger : nullptr,
                                 base.runIdentity,
-                                nextPublishSequence};
+                                nextPublishSequence,
+                                base.physicsStage};
         PlanetQueue workers{queue, cancellation};
         const auto root = simulation::interval::rootInterval(base.sample->matter->fields->revision);
         const std::vector<execution::Activation> activations{

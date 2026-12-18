@@ -52,7 +52,18 @@ bool finiteNumber(const json& input) {
 // decimal integer strings before any game command can observe the arguments.
 bool normalize(const json& property, json& value) {
     if (property.contains("oneOf")) {
-        return normalizeInteger(property.at("oneOf").at(1), value);
+        const auto& branches = property.at("oneOf");
+        if (branches.size() == 2U && branches.at(0).contains("pattern") && branches.at(1).contains("maximum")) {
+            return normalizeInteger(branches.at(1), value);
+        }
+        for (const auto& branch : branches) {
+            json candidate = value;
+            if (normalize(branch, candidate)) {
+                value = std::move(candidate);
+                return true;
+            }
+        }
+        return false;
     }
     const auto& type = property.at("type");
     if (type == "object") {
@@ -88,7 +99,18 @@ bool normalize(const json& property, json& value) {
         return value.is_string();
     }
     if (type == "integer" && !property.contains("enum")) {
-        if (!value.is_number_integer() && !value.is_number_unsigned()) {
+        if (value.is_number_unsigned()) {
+            const auto numeric = value.get<std::uint64_t>();
+            const bool aboveMinimum = !property.contains("minimum") ||
+                                      property.at("minimum").get<std::int64_t>() <= 0 ||
+                                      numeric >= static_cast<std::uint64_t>(property.at("minimum").get<std::int64_t>());
+            const bool belowMaximum =
+                !property.contains("maximum") ||
+                (property.at("maximum").get<std::int64_t>() >= 0 &&
+                 numeric <= static_cast<std::uint64_t>(property.at("maximum").get<std::int64_t>()));
+            return aboveMinimum && belowMaximum;
+        }
+        if (!value.is_number_integer()) {
             return false;
         }
         const auto numeric = value.get<std::int64_t>();

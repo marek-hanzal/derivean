@@ -64,6 +64,7 @@
                 <button id="mapLayer_elevation" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Elevation</div></button>
                 <button id="mapLayer_temperature" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Temperature</div></button>
                 <button id="mapLayer_heatFlux" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Surface Heat Flux</div></button>
+                <button id="mapLayer_mantleFlow" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Mantle Convection</div></button>
                 <button id="mapLayer_crustalMotion" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Crustal Motion</div></button>
                 <button id="mapLayer_crustalStrain" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Crustal Strain</div></button>
                 <button id="mapLayer_plasticDamage" class="layerOption"><div class="radioDot"></div><div class="layerOptionLabel">Plastic Damage</div></button>
@@ -82,6 +83,7 @@
             <div class="caption panelSectionLabel">Vector Arrows [V]</div>
             <div id="mapVectorControls" class="vectorChipGrid">
                 <button id="mapVector_none" class="quiet smallChip vectorChip">Off</button>
+                <button id="mapVector_mantleVelocity" class="quiet smallChip vectorChip">Mantle Flow</button>
                 <button id="mapVector_plateVelocity" class="quiet smallChip vectorChip">Plate Velocity</button>
                 <button id="mapVector_slabPull" class="quiet smallChip vectorChip">Slab Pull</button>
                 <button id="mapVector_ridgePush" class="quiet smallChip vectorChip">Ridge Push</button>
@@ -134,17 +136,18 @@
                 <div class="line layers">
                     <button id="natural">Natural</button><button id="elevation">Elevation</button>
                     <button id="temperature">Temperature</button><button id="heatFlux">Heat Flux</button>
-                    <button id="crustalMotion">Motion</button><button id="crustalStrain">Strain</button>
-                    <button id="plasticDamage">Damage</button><button id="thermalLithosphere">Lithosphere</button>
-                    <button id="lowerCrustBasalt">Basalt</button><button id="upperCrustFelsic">Felsic</button>
-                    <button id="cratonicKeel">Keel</button><button id="slabPull">Slab Pull</button>
-                    <button id="iron">Iron</button><button id="pressure">Pressure</button>
-                    <button id="density">Density</button><button id="liquid">Liquid</button>
-                    <button id="gravity">Gravity</button>
+                    <button id="mantleFlow">Mantle</button><button id="crustalMotion">Motion</button>
+                    <button id="crustalStrain">Strain</button><button id="plasticDamage">Damage</button>
+                    <button id="thermalLithosphere">Lithosphere</button><button id="lowerCrustBasalt">Basalt</button>
+                    <button id="upperCrustFelsic">Felsic</button><button id="cratonicKeel">Keel</button>
+                    <button id="slabPull">Slab Pull</button><button id="iron">Iron</button>
+                    <button id="pressure">Pressure</button><button id="density">Density</button>
+                    <button id="liquid">Liquid</button><button id="gravity">Gravity</button>
                 </div>
                 <div class="caption">Vector arrows [V]</div>
                 <div id="inspectorVectorControls" class="line vectorRow">
                     <button id="inspectorVector_none">Off</button>
+                    <button id="inspectorVector_mantleVelocity">Mantle</button>
                     <button id="inspectorVector_plateVelocity">Plate</button>
                     <button id="inspectorVector_slabPull">Slab Pull</button>
                     <button id="inspectorVector_ridgePush">Ridge Push</button>
@@ -245,6 +248,21 @@
                     <label for="targetStep">Target step</label>
                     <input id="targetStep" type="text"/>
                     <div class="note">Choose 0 to explore from formation.</div>
+                </div>
+            </div>
+            <div class="formRow">
+                <div class="field fullField">
+                    <label>Physics stage</label>
+                    <div id="physicsStageOptions" class="stageOptions">
+                        <button id="physicsStage_0" class="quiet smallChip stageChip">0: Static</button>
+                        <button id="physicsStage_1" class="quiet smallChip stageChip">1: Thermal</button>
+                        <button id="physicsStage_2" class="quiet smallChip stageChip">2: Mantle</button>
+                        <button id="physicsStage_3" class="quiet smallChip stageChip">3: Basalt</button>
+                        <button id="physicsStage_4" class="quiet smallChip stageChip">4: Plates</button>
+                        <button id="physicsStage_5" class="quiet smallChip stageChip">5: Continents</button>
+                        <button id="physicsStage_6" class="quiet smallChip stageChip chosen">6: Full</button>
+                    </div>
+                    <div id="physicsStageNote" class="note">Full production physics including bolides, impact cratering, and 3D mass/energy closure.</div>
                 </div>
             </div>
             <div id="confirmation" class="split">

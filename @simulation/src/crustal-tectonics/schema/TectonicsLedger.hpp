@@ -53,6 +53,14 @@ struct TectonicsLedger {
     double delaminatedCrustMassKilograms = 0.0;
     double thermallyAblatedCrustVolumeCubicMeters = 0.0;
     double thermallyAblatedCrustMassKilograms = 0.0;
+    // Explicit CEB-26 external bolide accretion mass & shock thermal energy ingress into 3D MaterialFields
+    // (0.0 whenever crustal impacts are disabled or zero bolides hit).
+    double externalImpactorMassKilograms = 0.0;
+    double externalImpactorMetallicMassKilograms = 0.0;
+    double externalImpactorSilicateMassKilograms = 0.0;
+    double externalImpactorVolatileMassKilograms = 0.0;
+    double externalImpactorHydrousMassKilograms = 0.0;
+    double externalImpactThermalEnergyJoules = 0.0;
 
     bool operator==(const TectonicsLedger&) const = default;
 };

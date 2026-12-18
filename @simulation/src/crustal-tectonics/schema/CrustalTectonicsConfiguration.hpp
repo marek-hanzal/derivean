@@ -4,12 +4,14 @@
 #include "crustal-surface/schema/CrustalSurfaceConfiguration.hpp"
 #include "crustal-tectonics/constant/CrustalTectonicsConstants.hpp"
 #include "mantle-convection/schema/MantleConvectionConfiguration.hpp"
+#include "planet-initialization/schema/PhysicsStage.hpp"
 
 #include <cstdint>
 
 namespace derivean::simulation::crustalTectonics {
 
 struct CrustalTectonicsConfiguration {
+    planetInitialization::PhysicsStage physicsStage = planetInitialization::PhysicsStage::FullImpacts;
     bool enableMantleConvection = true;
     bool enableCrustalDeformation = true;
     bool enableVolcanism = true;

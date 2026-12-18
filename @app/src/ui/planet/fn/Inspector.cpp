@@ -2,6 +2,7 @@
 
 #include "matter/fn/MaterialFields.hpp"
 #include "mcp/constant/PlanetLayers.hpp"
+#include "planet-initialization/schema/PhysicsStage.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
@@ -83,6 +84,7 @@ void displayScale(Rml::ElementDocument& document, const PlanetFrame& frame) {
             break;
         }
         case Layer::crustalMotion:
+        case Layer::mantleFlow:
             if (surfaceCellIndex && *surfaceCellIndex < layer->colorsAndScalars.size()) {
                 selectedValue = std::format("Selected: {:.2f} cm/yr",
                                             static_cast<double>(layer->colorsAndScalars[*surfaceCellIndex].w));
@@ -221,6 +223,8 @@ void displayInspector(Rml::ElementDocument& document, const PlanetFrame& frame, 
     const std::uint32_t columnCount = fields.grid ? fields.grid->totalCellCount : 0U;
     std::string planetDetails =
         row("Seed", std::to_string(frame.status.configuration.seed)) +
+        row("Physics stage", std::string{simulation::planetInitialization::physicsStageShortLabel(
+                                 frame.status.configuration.physicsStage)}) +
         row("Voronoi columns", std::to_string(columnCount)) +
         row("Radial shells", std::format("{} + core ({} cells)", fields.radialLayerCount, world::cellCount(fields))) +
         row("Mean radius", std::format("{:.2f} km", snapshot.reference.meanSurfaceRadiusMeters * 1.0e-3)) +

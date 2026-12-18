@@ -1,15 +1,18 @@
 #pragma once
 
 #include "chronology/constant/JulianTime.hpp"
+#include "planet-initialization/schema/PhysicsStage.hpp"
 
 #include <cstdint>
 
 namespace derivean::simulation::crustalSurface {
 
 struct CrustalSurfaceConfiguration {
+    planetInitialization::PhysicsStage physicsStage = planetInitialization::PhysicsStage::FullImpacts;
     bool enablePlateSolver = true;
     bool enableStratigraphyAdvection = true;
     bool enableSurfaceFluidTransport = true;
+    bool enableSubductionAndContinents = true;
     bool enableImpactBombardment = true;
 
     // Single authoritative maximum intact lithosphere-to-asthenosphere viscosity ratio enforced consistently across

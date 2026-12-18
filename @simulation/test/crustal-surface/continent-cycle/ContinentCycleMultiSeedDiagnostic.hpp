@@ -1,3 +1,5 @@
+// Cohesive multi-seed continent-cycle free-evolution diagnostic (~260 lines): verifies 4-family mass conservation
+// (including CEB-26 bolide ingress), non-negativity, SPD preconditioner stability, and 1T == 4T parity across seeds.
 #pragma once
 
 #include "SimulationTestSupport.hpp"
@@ -107,6 +109,7 @@ inline void runMultiSeedDryVsHydratedFreeEvolutionDiagnostic(int& failures) {
         }
 
         const auto initialFamilies = sumThreeDimensionalFamilies(fields);
+        std::array<world::CompensatedSum, 4U> externalImpactorFamilies{};
         std::optional<crustalTectonics::PlanetaryMorphologyMemory> morphologyMemory;
         const std::int64_t stepDurationSeconds = static_cast<std::int64_t>(5.0 * oneMillionYearsSeconds);
         const std::int64_t halfDurationSeconds = stepDurationSeconds / 2;
@@ -155,6 +158,14 @@ inline void runMultiSeedDryVsHydratedFreeEvolutionDiagnostic(int& failures) {
             report.nonPositivePreconditionerEvents += tectonicsResult->plateSolverNonPositivePreconditionerEventCount;
             report.totalSubductedMassKilograms += tectonicsResult->subductedCrustMassKilograms;
             report.totalArcEmplacedMassKilograms += tectonicsResult->arcEmplacedCrustMassKilograms;
+            world::accumulate(externalImpactorFamilies[0],
+                              tectonicsResult->ledger.externalImpactorMetallicMassKilograms);
+            world::accumulate(externalImpactorFamilies[1],
+                              tectonicsResult->ledger.externalImpactorSilicateMassKilograms);
+            world::accumulate(externalImpactorFamilies[2],
+                              tectonicsResult->ledger.externalImpactorVolatileMassKilograms);
+            world::accumulate(externalImpactorFamilies[3],
+                              tectonicsResult->ledger.externalImpactorHydrousMassKilograms);
             auto thermalSecond =
                 thermalEvolution::evolveThermalState(tectonicsResult->fields, tectonicsResult->states, secondHalf, laws,
                                                      thermalConfiguration, {}, &sharedWorkQueue);
@@ -170,8 +181,10 @@ inline void runMultiSeedDryVsHydratedFreeEvolutionDiagnostic(int& failures) {
 
         const auto finalFamilies = sumThreeDimensionalFamilies(fields);
         for (std::size_t family = 0U; family < 4U; ++family) {
+            const double expectedFamilyMass =
+                initialFamilies[family] + world::combined(externalImpactorFamilies[family]);
             const double relativeError =
-                std::abs(finalFamilies[family] - initialFamilies[family]) / std::max(initialFamilies[family], 1.0);
+                std::abs(finalFamilies[family] - expectedFamilyMass) / std::max(expectedFamilyMass, 1.0);
             report.maximumFamilyConservationRelativeError =
                 std::max(report.maximumFamilyConservationRelativeError, relativeError);
         }

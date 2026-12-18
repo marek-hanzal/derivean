@@ -1,4 +1,5 @@
 #pragma once
+#include "planet-initialization/schema/PhysicsStage.hpp"
 #include "planet-run/fn/AgeYears.hpp"
 #include "planet-run/schema/Configuration.hpp"
 #include "planet-run/service/PlanetRun.hpp"
@@ -11,6 +12,8 @@ namespace derivean::application::ui {
 [[nodiscard]] std::expected<double, std::string> readDepth(std::string_view text);
 [[nodiscard]] std::string percentage(std::uint64_t step, std::uint64_t count);
 [[nodiscard]] std::expected<engine::planetRun::Configuration, std::string> readForm(Rml::ElementDocument& document);
+void setFormPhysicsStage(Rml::ElementDocument& document, simulation::planetInitialization::PhysicsStage stage);
+[[nodiscard]] simulation::planetInitialization::PhysicsStage readFormPhysicsStage(Rml::ElementDocument& document);
 void openForm(Rml::ElementDocument& document, const engine::planetRun::Configuration& configuration, bool replacing);
 void refreshForm(Rml::ElementDocument& document, bool replacing);
 void updateRunToButtonState(Rml::ElementDocument& document, const engine::planetRun::Status& status);

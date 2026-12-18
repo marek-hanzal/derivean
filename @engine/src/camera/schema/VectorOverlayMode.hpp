@@ -9,6 +9,7 @@ enum class VectorOverlayMode : std::uint8_t {
     PlateVelocity = 1,
     SlabPull = 2,
     RidgePush = 3,
+    MantleVelocity = 4,
 };
 
 } // namespace derivean::engine::camera

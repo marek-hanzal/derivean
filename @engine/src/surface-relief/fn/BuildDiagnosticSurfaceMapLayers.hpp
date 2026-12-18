@@ -1,7 +1,10 @@
 #pragma once
 
 #include "crustal-surface/schema/CrustalSurfaceState.hpp"
+#include "crustal-tectonics/schema/TectonicSurfaceState.hpp"
+#include "spherical-multigrid/schema/SphericalGridHierarchy.hpp"
 #include "surface-relief/schema/DiagnosticSurfaceLayerData.hpp"
+#include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
 
 #include <cstdint>
 #include <glm/vec3.hpp>
@@ -69,5 +72,13 @@ enum class ScalarDiagnosticPalette : std::uint8_t {
 // Stage 4/5 trench-localized negative-buoyancy subducted slab load [t/m^2].
 [[nodiscard]] DiagnosticSurfaceLayerData buildSlabPullDiagnosticLayer(
     const simulation::crustalSurface::CrustalSurfaceState* crustalSurface, std::uint32_t cellCount);
+
+// Stage 2+ authoritative 3D upper-mantle horizontal convection velocity map [cm/yr] interpolated pole-safely from
+// L_mantle columns onto L_surface via MantleToSurfaceGridMapping (identically 0.0 on Stage 0/1; zero fabrication).
+[[nodiscard]] DiagnosticSurfaceLayerData buildMantleFlowDiagnosticLayer(
+    const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
+    const world::voronoiSphere::VoronoiSphereGrid& mantleGrid,
+    const simulation::sphericalMultigrid::MantleToSurfaceGridMapping* mantleMapping,
+    const simulation::crustalTectonics::TectonicSurfaceState* tectonicSurface);
 
 } // namespace derivean::engine::surfaceExplorer

@@ -1,5 +1,6 @@
 #include "planet-run/schema/PlanetBindings.hpp"
 
+#include "crustal-tectonics/fn/VerifyTectonicsConservation.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "matter/fn/SpeciesInventoryOperations.hpp"
@@ -8,6 +9,7 @@
 #include "thermodynamics/fn/ComponentLaws.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
 #include <limits>
@@ -85,11 +87,21 @@ std::expected<void, std::string> PlanetBindings::validatePlanetStep(const world:
         return std::unexpected("Planet step did not advance material revision by exactly one");
     }
 
-    // Global conserved chemical-family & total mass conservation (|Delta m| / m < 1e-13) across 6-rock reactions.
+    // Global conserved chemical-family & total mass conservation (|Delta m| / m < 1e-13) across 6-rock reactions,
+    // explicitly accounting for any CEB-26 external bolide mass ingress (exact 0.0 when impacts are disabled or zero).
     const auto componentLaws = simulation::thermodynamics::defaultComponentLaws();
+    std::array<simulation::matter::ExternalFamilyMassDelta, 4U> externalFamilyMassDeltas{};
+    const std::size_t externalFamilyMassDeltaCount =
+        simulation::crustalTectonics::collectExternalImpactorFamilyMassDeltas(
+            tectonicsLedger->externalImpactorMetallicMassKilograms,
+            tectonicsLedger->externalImpactorSilicateMassKilograms,
+            tectonicsLedger->externalImpactorVolatileMassKilograms,
+            tectonicsLedger->externalImpactorHydrousMassKilograms, externalFamilyMassDeltas);
     if (auto massConservation = simulation::matter::verifyChemicalFamilyMassConservation(
             "Planet step", beforeFields, afterFields, componentLaws,
-            simulation::radialMechanics::defaultSpeciesMassConservationRelativeTolerance);
+            simulation::radialMechanics::defaultSpeciesMassConservationRelativeTolerance,
+            std::span<const simulation::matter::ExternalFamilyMassDelta>(externalFamilyMassDeltas.data(),
+                                                                         externalFamilyMassDeltaCount));
         !massConservation) {
         return std::unexpected(std::move(massConservation.error()));
     }
@@ -100,8 +112,8 @@ std::expected<void, std::string> PlanetBindings::validatePlanetStep(const world:
     }
 
     // Coupled internal energy conservation:
-    // Delta U == (Q_solar + Q_radiogenic - Q_emitted) + (Q_settling + W_pressure_volume) +
-    //            (Q_convection_viscous + W_tectonics_pressure_volume) + Q_surface_viscous.
+    // Delta U == (Q_solar + Q_radiogenic + Q_tidal - Q_emitted) + (Q_settling + W_pressure_volume) +
+    //            (Q_convection_viscous + W_tectonics_pressure_volume + Q_external_bolide_shock) + Q_surface_viscous.
     world::CompensatedSum actualNetChangeSum{};
     world::CompensatedSum energyMagnitudeSum{};
     for (std::size_t cellIndex = 0U; cellIndex < cellCountValue; ++cellIndex) {
@@ -118,22 +130,24 @@ std::expected<void, std::string> PlanetBindings::validatePlanetStep(const world:
                                    thermalLedger->tidalEnergyInputJoules - thermalLedger->radiatedEnergyOutputJoules;
     const double radialExpected =
         radialLedger->gravitationalSettlingHeatingJoules + radialLedger->pressureVolumeWorkJoules;
-    const double tectonicsExpected =
-        tectonicsLedger->viscousDissipationEnergyJoules + tectonicsLedger->pressureVolumeWorkJoules;
+    const double tectonicsExpected = tectonicsLedger->viscousDissipationEnergyJoules +
+                                     tectonicsLedger->pressureVolumeWorkJoules +
+                                     tectonicsLedger->externalImpactThermalEnergyJoules;
     const double surfaceFlowExpected = surfaceFlowLedger->viscousDissipationEnergyJoules;
     const double expectedNetChange = thermalExpected + radialExpected + tectonicsExpected + surfaceFlowExpected;
-    const double fluxMagnitude = std::abs(firstHalfThermalLedger->solarEnergyInputJoules) +
-                                 std::abs(secondHalfThermalLedger->solarEnergyInputJoules) +
-                                 std::abs(firstHalfThermalLedger->radiogenicEnergyInputJoules) +
-                                 std::abs(secondHalfThermalLedger->radiogenicEnergyInputJoules) +
-                                 std::abs(firstHalfThermalLedger->tidalEnergyInputJoules) +
-                                 std::abs(secondHalfThermalLedger->tidalEnergyInputJoules) +
-                                 std::abs(firstHalfThermalLedger->radiatedEnergyOutputJoules) +
-                                 std::abs(secondHalfThermalLedger->radiatedEnergyOutputJoules) +
-                                 std::abs(radialLedger->gravitationalSettlingHeatingJoules) +
-                                 std::abs(radialLedger->pressureVolumeWorkJoules) +
-                                 std::abs(tectonicsLedger->viscousDissipationEnergyJoules) +
-                                 std::abs(tectonicsLedger->pressureVolumeWorkJoules) + std::abs(surfaceFlowExpected);
+    const double fluxMagnitude =
+        std::abs(firstHalfThermalLedger->solarEnergyInputJoules) +
+        std::abs(secondHalfThermalLedger->solarEnergyInputJoules) +
+        std::abs(firstHalfThermalLedger->radiogenicEnergyInputJoules) +
+        std::abs(secondHalfThermalLedger->radiogenicEnergyInputJoules) +
+        std::abs(firstHalfThermalLedger->tidalEnergyInputJoules) +
+        std::abs(secondHalfThermalLedger->tidalEnergyInputJoules) +
+        std::abs(firstHalfThermalLedger->radiatedEnergyOutputJoules) +
+        std::abs(secondHalfThermalLedger->radiatedEnergyOutputJoules) +
+        std::abs(radialLedger->gravitationalSettlingHeatingJoules) + std::abs(radialLedger->pressureVolumeWorkJoules) +
+        std::abs(tectonicsLedger->viscousDissipationEnergyJoules) +
+        std::abs(tectonicsLedger->pressureVolumeWorkJoules) +
+        std::abs(tectonicsLedger->externalImpactThermalEnergyJoules) + std::abs(surfaceFlowExpected);
     const double energyScale = std::max({std::abs(actualNetChange), std::abs(expectedNetChange), fluxMagnitude, 1.0});
     const double storageRoundingBound =
         64.0 * std::numeric_limits<double>::epsilon() * world::combined(energyMagnitudeSum);

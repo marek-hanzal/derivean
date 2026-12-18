@@ -1,6 +1,9 @@
 #include "crustal-tectonics/fn/AssembleTectonicsResult.hpp"
 
+#include "vector/fn/Vector3DoubleOperations.hpp"
+
 #include <algorithm>
+#include <cmath>
 #include <span>
 #include <utility>
 
@@ -86,11 +89,36 @@ std::expected<CrustalTectonicsResult, std::string> finalizeTectonicsStepAndCrust
         .delaminatedCrustMassKilograms = crustalSurfaceResult.delaminatedCrustMassKilograms,
         .thermallyAblatedCrustVolumeCubicMeters = crustalSurfaceResult.thermallyAblatedCrustVolumeCubicMeters,
         .thermallyAblatedCrustMassKilograms = crustalSurfaceResult.thermallyAblatedCrustMassKilograms,
+        .externalImpactorMassKilograms = mantleFeedbackSummary.externalImpactorMassKilograms,
+        .externalImpactorMetallicMassKilograms = mantleFeedbackSummary.externalImpactorMetallicMassKilograms,
+        .externalImpactorSilicateMassKilograms = mantleFeedbackSummary.externalImpactorSilicateMassKilograms,
+        .externalImpactorVolatileMassKilograms = mantleFeedbackSummary.externalImpactorVolatileMassKilograms,
+        .externalImpactorHydrousMassKilograms = mantleFeedbackSummary.externalImpactorHydrousMassKilograms,
+        .externalImpactThermalEnergyJoules = mantleFeedbackSummary.externalImpactThermalEnergyJoules,
     };
+
+    const std::uint32_t mantleColumnCount = workingFields.grid ? workingFields.grid->totalCellCount : 0U;
+    std::vector<float> mantleHorizontalVelocityEast(mantleColumnCount, 0.0F);
+    std::vector<float> mantleHorizontalVelocityNorth(mantleColumnCount, 0.0F);
+    const bool mantleConvectionActive = configuration.enableMantleConvection &&
+                                        planetInitialization::isMantleConvectionEnabled(configuration.physicsStage);
+    if (mantleConvectionActive && workingFields.grid &&
+        stressField.basalVelocitiesMetersPerSecond.size() == mantleColumnCount) {
+        const auto& mantleGrid = *workingFields.grid;
+        for (std::uint32_t columnIndex = 0U; columnIndex < mantleColumnCount; ++columnIndex) {
+            const core::Vector3Double& velocity = stressField.basalVelocitiesMetersPerSecond[columnIndex];
+            const double east = core::computeDotProduct(velocity, mantleGrid.cellEastTangents[columnIndex]);
+            const double north = core::computeDotProduct(velocity, mantleGrid.cellNorthTangents[columnIndex]);
+            mantleHorizontalVelocityEast[columnIndex] = std::isfinite(east) ? static_cast<float>(east) : 0.0F;
+            mantleHorizontalVelocityNorth[columnIndex] = std::isfinite(north) ? static_cast<float>(north) : 0.0F;
+        }
+    }
 
     TectonicSurfaceState surfaceState{
         .revision = workingFields.revision,
         .columns = std::move(stressField.columns),
+        .mantleHorizontalVelocityEastMetersPerSecond = std::move(mantleHorizontalVelocityEast),
+        .mantleHorizontalVelocityNorthMetersPerSecond = std::move(mantleHorizontalVelocityNorth),
         .ledger = ledger,
     };
     return CrustalTectonicsResult{

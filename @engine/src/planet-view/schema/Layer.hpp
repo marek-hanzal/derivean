@@ -24,6 +24,7 @@ enum class Layer : std::uint8_t {
     plasticDamage = 14,
     cratonicKeel = 15,
     slabPull = 16,
+    mantleFlow = 17,
 };
 
 [[nodiscard]] constexpr camera::OrbitalDiagnosticOverlayMode toOverlayMode(Layer layer) noexcept {
@@ -62,6 +63,8 @@ enum class Layer : std::uint8_t {
         return camera::OrbitalDiagnosticOverlayMode::CratonicKeel;
     case Layer::slabPull:
         return camera::OrbitalDiagnosticOverlayMode::SlabPull;
+    case Layer::mantleFlow:
+        return camera::OrbitalDiagnosticOverlayMode::MantleFlow;
     }
     return camera::OrbitalDiagnosticOverlayMode::NaturalSurface;
 }

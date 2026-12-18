@@ -24,7 +24,8 @@ namespace derivean::simulation::crustalSurface {
 DifferentiatedCrustDepositSummary depositNewlyDifferentiatedColumnCrust(
     const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
     const sphericalMultigrid::MantleToSurfaceGridMapping& mapping, const StratigraphyEvolutionInputs& inputs,
-    CrustalSurfaceState& stateInOut, core::WorkQueue* workQueue, const SpeciesPropertyLookup* lookup) {
+    CrustalSurfaceState& stateInOut, core::WorkQueue* workQueue, const SpeciesPropertyLookup* lookup,
+    bool enableDepletedMantleKeelGrowth) {
     DifferentiatedCrustDepositSummary summary{};
     const auto increments = inputs.columnDifferentiatedCrustIncrements;
     if (increments.empty() || mapping.mantleColumnCount == 0U || stateInOut.cellCount == 0U) {
@@ -164,7 +165,7 @@ DifferentiatedCrustDepositSummary depositNewlyDifferentiatedColumnCrust(
                     continue;
                 }
                 world::accumulate(sourceGroupRequestedVolume, entry.productVolumeCubicMeters);
-                if (entry.fromMantlePeridotiteMelting) {
+                if (enableDepletedMantleKeelGrowth && entry.fromMantlePeridotiteMelting) {
                     const double productDensity =
                         entry.productReferenceDensityKilogramsPerCubicMeter > 0.0
                             ? entry.productReferenceDensityKilogramsPerCubicMeter

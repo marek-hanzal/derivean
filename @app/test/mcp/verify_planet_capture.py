@@ -11,6 +11,7 @@ LAYERS = {
     "elevation",
     "temperature",
     "heatFlux",
+    "mantleFlow",
     "crustalMotion",
     "crustalStrain",
     "plasticDamage",
@@ -28,6 +29,7 @@ LAYERS = {
 
 VECTOR_OVERLAYS = {
     "none",
+    "mantleVelocity",
     "plateVelocity",
     "slabPull",
     "ridgePush",

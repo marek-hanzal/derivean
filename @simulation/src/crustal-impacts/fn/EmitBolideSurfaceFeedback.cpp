@@ -1,3 +1,6 @@
+// Cohesive bolide physical surface feedback emitter (~270 lines): distributes conserved projectile mass accretion,
+// Pierazzo-Melosh impact melt volume, double-precision shock thermal energy for 3D MaterialFields closure (CEB-26),
+// residual shock radiative flux, and O'Neill through-lithosphere fracture damage across the geodesic crater footprint.
 #include "crustal-impacts/fn/EmitBolideSurfaceFeedback.hpp"
 
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
@@ -219,6 +222,29 @@ void emitBolidePhysicalSurfaceFeedback(const world::voronoiSphere::VoronoiSphere
     //    excludes impactMeltEnthalpyJoules already booked into impact melt volume (zero 165% double-counting).
     if (stepDurationSeconds > 0.0) {
         surfaceFeedbackOut.stepDurationSeconds = std::max(surfaceFeedbackOut.stepDurationSeconds, stepDurationSeconds);
+    }
+    // Emit exact double-precision total shock thermal energy (impactMeltEnthalpy + residualShockHeat) into flat
+    // per-cell storage for O(cellCount) 3D K-1 MaterialFields closure (CEB-26).
+    if (response.shockThermalEnergyJoules > 0.0) {
+        if (surfaceFeedbackOut.cellShockThermalEnergyJoules.size() != cellCount) {
+            surfaceFeedbackOut.cellShockThermalEnergyJoules.assign(cellCount, 0.0);
+        }
+        if (thermalWeightAreaSum > 0.0) {
+            for (std::size_t slot = 0U; slot < footprintCells.size(); ++slot) {
+                if (!(thermalWeights[slot] > 0.0)) {
+                    continue;
+                }
+                const std::uint32_t cellIndex = footprintCells[slot];
+                const double cellArea = radiusSquared * surfaceGrid.cellSolidAnglesSteradians[cellIndex];
+                const double cellEnergyJoules =
+                    (response.shockThermalEnergyJoules * thermalWeights[slot] * cellArea) / thermalWeightAreaSum;
+                if (cellEnergyJoules > 0.0) {
+                    surfaceFeedbackOut.cellShockThermalEnergyJoules[cellIndex] += cellEnergyJoules;
+                }
+            }
+        } else {
+            surfaceFeedbackOut.cellShockThermalEnergyJoules[hostCellIndex] += response.shockThermalEnergyJoules;
+        }
     }
     const double residualHeatEnergyJoules = response.residualShockHeatEnergyJoules;
     if (residualHeatEnergyJoules > 0.0 && thermalWeightAreaSum > 0.0 && stepDurationSeconds > 0.0) {

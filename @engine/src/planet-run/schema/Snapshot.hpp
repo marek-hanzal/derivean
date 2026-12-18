@@ -7,6 +7,7 @@
 #include "gravity/schema/GravityMechanics.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
 #include "matter/schema/SurfaceReference.hpp"
+#include "planet-initialization/schema/PhysicsStage.hpp"
 #include "planet-initialization/schema/PlanetInitializationConfiguration.hpp"
 #include "planet-interval/schema/CommittedInterval.hpp"
 #include "planet-run/service/MaterialColumn.hpp"
@@ -55,6 +56,8 @@ struct Snapshot {
     std::shared_ptr<const simulation::crustalSurface::CrustalSurfaceState> crustalSurface;
     std::shared_ptr<const std::vector<double>> columnSurfaceSkinTemperaturesKelvin;
     std::uint64_t planetSeed = 0U;
+    simulation::planetInitialization::PhysicsStage physicsStage =
+        simulation::planetInitialization::PhysicsStage::FullImpacts;
 
     [[nodiscard]] double surfaceSkinTemperatureKelvin(std::uint32_t columnIndex) const noexcept {
         if (columnSurfaceSkinTemperaturesKelvin && columnIndex < columnSurfaceSkinTemperaturesKelvin->size()) {
@@ -76,7 +79,7 @@ struct Snapshot {
           initialPointCount(previous.initialPointCount), tectonicSurface(previous.tectonicSurface),
           crustalSurface(previous.crustalSurface),
           columnSurfaceSkinTemperaturesKelvin(previous.columnSurfaceSkinTemperaturesKelvin),
-          planetSeed(previous.planetSeed) {
+          planetSeed(previous.planetSeed), physicsStage(previous.physicsStage) {
     }
 
     Snapshot(std::uint64_t identity, PlanetSampleStore::View committed, MaterialColumn::States states,
@@ -85,13 +88,16 @@ struct Snapshot {
              std::optional<std::size_t> startingPoints = std::nullopt,
              std::shared_ptr<const simulation::crustalTectonics::TectonicSurfaceState> tectonicDiagnostics = nullptr,
              std::shared_ptr<const simulation::crustalSurface::CrustalSurfaceState> crustalSurfaceState = nullptr,
-             std::shared_ptr<const std::vector<double>> surfaceSkinTemperatures = nullptr, std::uint64_t seed = 0U)
+             std::shared_ptr<const std::vector<double>> surfaceSkinTemperatures = nullptr, std::uint64_t seed = 0U,
+             simulation::planetInitialization::PhysicsStage stage =
+                 simulation::planetInitialization::PhysicsStage::FullImpacts)
         : runIdentity(identity), sample(std::move(committed)),
           material(sample && sample->matter ? sample->matter->fields : nullptr, std::move(states)),
           mechanics(std::move(gravity)), reference(surface), version(initializationVersion),
           initialPointCount(startingPoints.value_or(material.size())), tectonicSurface(std::move(tectonicDiagnostics)),
           crustalSurface(std::move(crustalSurfaceState)),
-          columnSurfaceSkinTemperaturesKelvin(std::move(surfaceSkinTemperatures)), planetSeed(seed) {
+          columnSurfaceSkinTemperaturesKelvin(std::move(surfaceSkinTemperatures)), planetSeed(seed),
+          physicsStage(stage) {
     }
 };
 

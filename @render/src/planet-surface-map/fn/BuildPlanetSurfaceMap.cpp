@@ -1,6 +1,6 @@
-// Cohesive orbital globe & flat-map builder (~355 lines): reuses cached AuthoritativeCrustalReliefData and
+// Cohesive orbital globe & flat-map builder (~365 lines): reuses cached AuthoritativeCrustalReliefData and
 // parallelizes mantle column extraction, 163,842-cell macro-crater/albedo/heat-flux evaluation, relief gradients,
-// coarse exposure grid, all 16 diagnostic layers, and 3 tangent vector overlays across WorkQueue with 1T == NT parity.
+// coarse exposure grid, all 17 diagnostic layers, and 4 tangent vector overlays across WorkQueue with 1T == NT parity.
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 
 #include "crustal-impacts/fn/EvaluateImpactCraterCatalog.hpp"
@@ -263,9 +263,12 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
     surfaceMap->coarseExposureLuminanceGrid =
         buildCoarseOrbitalExposureGrid(surfaceGrid, surfaceMap->naturalAlbedoAndTemperature, activeWorkQueue);
 
+    const auto* authoritativeTectonicSurface = snapshot.tectonicSurface.get();
+    const auto* activeMantleMapping = mapFromMantle ? extracted.mantleMapping.get() : nullptr;
+
     surfaceMap->meanSurfaceTemperatureKelvin = solidAngleSum > 0.0 ? (weightedTemperatureSum / solidAngleSum) : 1350.0;
     using engine::surfaceExplorer::ScalarDiagnosticPalette;
-    runSurfaceMapTasks(activeWorkQueue, 16U, [&](std::size_t layerIndex) {
+    runSurfaceMapTasks(activeWorkQueue, 17U, [&](std::size_t layerIndex) {
         switch (layerIndex) {
         case 0U:
             surfaceMap->temperatureLayer = engine::surfaceExplorer::buildScalarDiagnosticLayer(
@@ -330,6 +333,10 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
             surfaceMap->slabPullLayer =
                 engine::surfaceExplorer::buildSlabPullDiagnosticLayer(authoritativeCrustal, cellCount);
             break;
+        case 16U:
+            surfaceMap->mantleFlowLayer = engine::surfaceExplorer::buildMantleFlowDiagnosticLayer(
+                surfaceGrid, mantleGrid, activeMantleMapping, authoritativeTectonicSurface);
+            break;
         default:
             break;
         }
@@ -343,6 +350,8 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
         engine::surfaceExplorer::buildSlabPullVectorOverlay(surfaceGrid, authoritativeCrustal, activeWorkQueue);
     surfaceMap->ridgePushVectors = engine::surfaceExplorer::buildRidgePushVectorOverlay(
         surfaceGrid, surfaceMap->meanSurfaceRadiusMeters, authoritativeCrustal, activeWorkQueue);
+    surfaceMap->mantleVelocityVectors = engine::surfaceExplorer::buildMantleVelocityVectorOverlay(
+        surfaceGrid, mantleGrid, activeMantleMapping, authoritativeTectonicSurface, activeWorkQueue);
     return surfaceMap;
 }
 
