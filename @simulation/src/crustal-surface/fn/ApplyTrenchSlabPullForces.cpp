@@ -29,7 +29,7 @@ constexpr double elasticToMechanicalLithosphereThicknessRatio = 0.65;
 constexpr double minimumElasticLithosphereThicknessMeters = 25000.0;
 constexpr double maximumElasticLithosphereThicknessMeters = 65000.0;
 constexpr std::uint32_t maximumHelmholtzConjugateGradientIterations = 128U;
-constexpr double helmholtzRelativeResidualTolerance = 1.0e-10;
+constexpr double helmholtzRelativeResidualTolerance = 1.0e-6;
 constexpr std::uint32_t slabPullChunkSize = 2048U;
 
 // Solves a symmetric 3x3 linear system J * omega = torque analytically via cofactors.
@@ -237,6 +237,9 @@ void addOneSidedTrenchSlabPullForces(const world::voronoiSphere::VoronoiSphereGr
     // A_i * u_i. Solved via deterministic parallel Jacobi-PCG with canonical chunked compensated reductions (1T == NT).
     std::vector<double> inverseDiagonal(cellCount, 0.0);
     std::vector<double> diagonalEntries(cellCount, 0.0);
+    std::vector<std::uint8_t> activeNeighborCounts(cellCount, 0U);
+    std::vector<std::array<std::uint32_t, 6>> activeNeighborCells(cellCount);
+    std::vector<std::array<double, 6>> activeNeighborWeights(cellCount);
     std::array<std::vector<double>, 3> solutionComponents{
         std::vector<double>(cellCount, 0.0),
         std::vector<double>(cellCount, 0.0),
@@ -276,19 +279,26 @@ void addOneSidedTrenchSlabPullForces(const world::voronoiSphere::VoronoiSphereGr
         for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
             const double cellArea = std::max(cellAreasSquareMeters[cellIndex], 1.0);
             double couplingSum = 0.0;
+            std::uint8_t activeNeighborCount = 0U;
             if (isOverridingPlateCell[cellIndex] == 0U) {
-                const std::uint8_t neighborCount = surfaceGrid.cellPolygonVertexCounts[cellIndex];
+                const std::uint8_t neighborCount =
+                    std::min<std::uint8_t>(surfaceGrid.cellPolygonVertexCounts[cellIndex], 6U);
                 for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
                     const std::uint32_t edgeIndex = surfaceGrid.cellIncidentEdgeIndices[cellIndex][slot];
                     const auto& edge = surfaceGrid.edges[edgeIndex];
                     const std::uint32_t neighborCell =
                         (edge.firstCellIndex == cellIndex) ? edge.secondCellIndex : edge.firstCellIndex;
                     if (isOverridingPlateCell[neighborCell] == 0U) {
-                        const double edgeWeight = edge.edgeArcRadians / std::max(edge.centerArcRadians, 1.0e-12);
-                        couplingSum += flexuralLengthSquared * edgeWeight;
+                        const double offDiagonalMagnitude =
+                            flexuralLengthSquared * (edge.edgeArcRadians / std::max(edge.centerArcRadians, 1.0e-12));
+                        activeNeighborCells[cellIndex][activeNeighborCount] = neighborCell;
+                        activeNeighborWeights[cellIndex][activeNeighborCount] = offDiagonalMagnitude;
+                        ++activeNeighborCount;
+                        couplingSum += offDiagonalMagnitude;
                     }
                 }
             }
+            activeNeighborCounts[cellIndex] = activeNeighborCount;
             const double diagonal = cellArea + couplingSum;
             const double inverseDiagonalEntry = 1.0 / diagonal;
             diagonalEntries[cellIndex] = diagonal;
@@ -355,23 +365,21 @@ void addOneSidedTrenchSlabPullForces(const world::voronoiSphere::VoronoiSphereGr
                     componentActive[1] ? (diagonal * searchDirectionComponents[1][cellIndex]) : 0.0,
                     componentActive[2] ? (diagonal * searchDirectionComponents[2][cellIndex]) : 0.0,
                 };
-                if (isOverridingPlateCell[cellIndex] == 0U) {
-                    const std::uint8_t neighborCount = surfaceGrid.cellPolygonVertexCounts[cellIndex];
-                    for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-                        const std::uint32_t edgeIndex = surfaceGrid.cellIncidentEdgeIndices[cellIndex][slot];
-                        const auto& edge = surfaceGrid.edges[edgeIndex];
-                        const std::uint32_t neighborCell =
-                            (edge.firstCellIndex == cellIndex) ? edge.secondCellIndex : edge.firstCellIndex;
-                        if (isOverridingPlateCell[neighborCell] != 0U) {
-                            continue;
+                const std::uint8_t activeCount = activeNeighborCounts[cellIndex];
+                if (activeCount > 0U) {
+                    const auto& neighbors = activeNeighborCells[cellIndex];
+                    const auto& weights = activeNeighborWeights[cellIndex];
+                    for (std::uint8_t slot = 0U; slot < activeCount; ++slot) {
+                        const std::uint32_t neighborCell = neighbors[slot];
+                        const double offDiagonalMagnitude = weights[slot];
+                        if (componentActive[0]) {
+                            product[0] -= offDiagonalMagnitude * searchDirectionComponents[0][neighborCell];
                         }
-                        const double offDiagonalMagnitude =
-                            flexuralLengthSquared * (edge.edgeArcRadians / std::max(edge.centerArcRadians, 1.0e-12));
-                        for (std::size_t component = 0U; component < 3U; ++component) {
-                            if (componentActive[component]) {
-                                product[component] -=
-                                    offDiagonalMagnitude * searchDirectionComponents[component][neighborCell];
-                            }
+                        if (componentActive[1]) {
+                            product[1] -= offDiagonalMagnitude * searchDirectionComponents[1][neighborCell];
+                        }
+                        if (componentActive[2]) {
+                            product[2] -= offDiagonalMagnitude * searchDirectionComponents[2][neighborCell];
                         }
                     }
                 }

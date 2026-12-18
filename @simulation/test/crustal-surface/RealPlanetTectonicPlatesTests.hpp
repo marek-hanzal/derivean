@@ -353,20 +353,20 @@ struct RealPlanetFinalStateSnapshot {
                                                 time::ExactSeconds{stepDurationSeconds - halfDurationSeconds}};
 
         const auto stepStart = std::chrono::steady_clock::now();
-        auto thermalFirst =
-            thermalEvolution::evolveThermalState(fields, states, firstHalf, laws, thermalConfiguration, {}, &workQueue);
-        if (!thermalFirst) {
-            ++failures;
-            return std::nullopt;
-        }
-        auto radialResult = radialMechanics::evolveRadialMechanics(
-            thermalFirst->fields, thermalFirst->states, fullInterval, laws, radialConfiguration, {}, &workQueue);
+        auto radialResult = radialMechanics::evolveRadialMechanics(fields, states, fullInterval, laws,
+                                                                   radialConfiguration, {}, &workQueue);
         if (!radialResult) {
             ++failures;
             return std::nullopt;
         }
+        auto thermalFirst = thermalEvolution::evolveThermalState(radialResult->fields, radialResult->states, firstHalf,
+                                                                 laws, thermalConfiguration, {}, &workQueue);
+        if (!thermalFirst) {
+            ++failures;
+            return std::nullopt;
+        }
         auto tectonicsResult = crustalTectonics::evolveConvectionAndTectonics(
-            radialResult->fields, radialResult->states, fullInterval, laws, tectonicsConfiguration, {}, &workQueue,
+            thermalFirst->fields, thermalFirst->states, fullInterval, laws, tectonicsConfiguration, {}, &workQueue,
             morphologyMemory ? &(*morphologyMemory) : nullptr, &surfaceState);
         if (!tectonicsResult) {
             ++failures;
@@ -376,7 +376,7 @@ struct RealPlanetFinalStateSnapshot {
             cohortSession->cohortsOffStateBeforeVerificationStep.has_value() &&
             step == cohortSession->tagStepIndex + 1U) {
             auto cohortsOffTectonics = crustalTectonics::evolveConvectionAndTectonics(
-                radialResult->fields, radialResult->states, fullInterval, laws, tectonicsConfiguration, {}, &workQueue,
+                thermalFirst->fields, thermalFirst->states, fullInterval, laws, tectonicsConfiguration, {}, &workQueue,
                 morphologyMemory ? &(*morphologyMemory) : nullptr,
                 &(*cohortSession->cohortsOffStateBeforeVerificationStep));
             cohortSession->cohortsOffMatchesCohortsOnBitwise =
@@ -393,7 +393,7 @@ struct RealPlanetFinalStateSnapshot {
             metrics.stepOnePentagonRingJumpMeters = measurePentagonRingJumpMeters(tectonicsResult->fields);
             if (verifyEightThreadParity) {
                 auto singleThreadTectonics = crustalTectonics::evolveConvectionAndTectonics(
-                    radialResult->fields, radialResult->states, fullInterval, laws, tectonicsConfiguration, {}, nullptr,
+                    thermalFirst->fields, thermalFirst->states, fullInterval, laws, tectonicsConfiguration, {}, nullptr,
                     morphologyMemory ? &(*morphologyMemory) : nullptr, &surfaceState);
                 metrics.singleMatchesEightThreadBitwise =
                     singleThreadTectonics.has_value() &&
@@ -884,13 +884,14 @@ inline void checkRealPlanetLongWavelengthPlatesAndRelief(int& failures) {
         "Seed 42 forms mobile plates during magma-ocean cooling (plateness >= 0.38, rigidArea >= 0.18, p99 <= 15 "
         "cm/yr, >18 cm/yr area <= 0.5%, coarse peak 0.4-20 cm/yr)");
     // With pre-eclogite Cloos (1993) subduction initiation, physical 1.0x convergent flux (Stern 2002; zero 104x
-    // artificial multiplier), and exact Kaus et al. (2010) theta = 0.5 FSSA (zero sub-critical 0.08 Myr overshoot),
-    // oceanic plates cool for ~20-30 Myr before subduction initiates, reaching ~1.2 km peak relief and active nascent
-    // felsic arcs by 50 Myr while mature > 5 km continental shields build on the 100-200 Myr timescale.
+    // artificial multiplier), McKenzie & Bickle (1988) mechanical lithosphere overburden capping primary basalt
+    // extraction to realistic ~6 km mean oceanic thickness, and exact Kaus et al. (2010) theta = 0.5 FSSA,
+    // oceanic plates cool for ~20-30 Myr before subduction initiates, reaching > 1.8 km peak relief and active nascent
+    // felsic arcs (> 5e16 kg) by 50 Myr while mature > 5 km continental shields build on the 100-200 Myr timescale.
     requireSimulationCondition(
         failures,
         metrics->elevationSpanMeters >= 1800.0 && metrics->maximumElevationAcrossRunMeters >= 1150.0 &&
-            metrics->maximumElevationMeters >= 1000.0 && metrics->cumulativeArcEmplacedCrustMassKilograms > 1.0e17 &&
+            metrics->maximumElevationMeters >= 1000.0 && metrics->cumulativeArcEmplacedCrustMassKilograms > 5.0e16 &&
             metrics->maximumUpperCrustThicknessMeters > 0.0 && metrics->felsicContinentAreaFraction < 0.80,
         "Seed 42 begins building differentiated felsic crust and planetary relief without global granite blanket");
     requireSimulationCondition(

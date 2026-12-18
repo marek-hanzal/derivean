@@ -467,12 +467,12 @@ bool checkPlanetEngine() {
                               refractoryLiquidFraction < 1.0e-6 && surfaceReading.liquidMassFraction < 0.05 &&
                               surfaceReading.gravityMetersPerSecondSquared > 5.0;
         if (!cooledOk) {
-            std::fprintf(stderr,
-                         "  [cooled check] T_skin=%.2f K (init=%.2f K) T_bulk=%.2f K refrPhi=%.6e totalPhi=%.6e g=%.2f\n",
-                         surfaceReading.temperatureKelvin, initialSurfaceTemperatureKelvin,
-                         stepOne.snapshot->material[surfaceReading.cellIndex].temperatureKelvin,
-                         refractoryLiquidFraction, surfaceReading.liquidMassFraction,
-                         surfaceReading.gravityMetersPerSecondSquared);
+            std::fprintf(
+                stderr,
+                "  [cooled check] T_skin=%.2f K (init=%.2f K) T_bulk=%.2f K refrPhi=%.6e totalPhi=%.6e g=%.2f\n",
+                surfaceReading.temperatureKelvin, initialSurfaceTemperatureKelvin,
+                stepOne.snapshot->material[surfaceReading.cellIndex].temperatureKelvin, refractoryLiquidFraction,
+                surfaceReading.liquidMassFraction, surfaceReading.gravityMetersPerSecondSquared);
         }
         ok &= checkFailure(cooledOk, "cooled surface inspection returns solidified lithospheric readings");
         const auto excessDepth = planetView::selectAtDepth(*stepOne.snapshot, *orbitalPick, 1.0e8);

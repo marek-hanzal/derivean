@@ -1,6 +1,7 @@
-// Cohesive orbital globe & flat-map builder (~365 lines): reuses cached AuthoritativeCrustalReliefData and
+// Cohesive orbital globe & flat-map builder (~435 lines): reuses cached AuthoritativeCrustalReliefData and
 // parallelizes mantle column extraction, 163,842-cell macro-crater/albedo/heat-flux evaluation, relief gradients,
-// coarse exposure grid, all 17 diagnostic layers, and 4 tangent vector overlays across WorkQueue with 1T == NT parity.
+// coarse exposure grid, and either all 17 diagnostic layers + 4 vector overlays or active-only overlays during live
+// stepping.
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 
 #include "crustal-impacts/fn/EvaluateImpactCraterCatalog.hpp"
@@ -52,7 +53,8 @@ void runSurfaceMapTasks(core::WorkQueue* workQueue, std::size_t taskCount, Callb
 } // namespace
 
 std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::planetRun::Snapshot& snapshot,
-                                                              core::WorkQueue* workQueue) {
+                                                              core::WorkQueue* workQueue,
+                                                              const PlanetSurfaceMapBuildOptions& buildOptions) {
     if (!engine::surfaceExplorer::hasValidSurfaceSnapshot(snapshot)) {
         return nullptr;
     }
@@ -267,8 +269,12 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
     const auto* activeMantleMapping = mapFromMantle ? extracted.mantleMapping.get() : nullptr;
 
     surfaceMap->meanSurfaceTemperatureKelvin = solidAngleSum > 0.0 ? (weightedTemperatureSum / solidAngleSum) : 1350.0;
+    surfaceMap->allDiagnosticLayersBuilt = buildOptions.buildAllDiagnosticLayers;
+    using engine::camera::OrbitalDiagnosticOverlayMode;
+    using engine::camera::VectorOverlayMode;
     using engine::surfaceExplorer::ScalarDiagnosticPalette;
-    runSurfaceMapTasks(activeWorkQueue, 17U, [&](std::size_t layerIndex) {
+
+    const auto buildDiagnosticLayerByIndex = [&](std::size_t layerIndex) {
         switch (layerIndex) {
         case 0U:
             surfaceMap->temperatureLayer = engine::surfaceExplorer::buildScalarDiagnosticLayer(
@@ -280,7 +286,7 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
             break;
         case 2U:
             surfaceMap->pressureLayer = engine::surfaceExplorer::buildScalarDiagnosticLayer(
-                "Surface lid pressure", "GPa", pressuresGigapascals, ScalarDiagnosticPalette::Pressure);
+                "Surface atmospheric pressure", "GPa", pressuresGigapascals, ScalarDiagnosticPalette::Pressure);
             break;
         case 3U:
             surfaceMap->densityLayer = engine::surfaceExplorer::buildScalarDiagnosticLayer(
@@ -340,18 +346,88 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
         default:
             break;
         }
-    });
+    };
+
+    if (buildOptions.buildAllDiagnosticLayers) {
+        runSurfaceMapTasks(activeWorkQueue, 17U, buildDiagnosticLayerByIndex);
+    } else {
+        switch (buildOptions.activeOverlayMode) {
+        case OrbitalDiagnosticOverlayMode::NaturalSurface:
+            break;
+        case OrbitalDiagnosticOverlayMode::Temperature:
+            buildDiagnosticLayerByIndex(0U);
+            break;
+        case OrbitalDiagnosticOverlayMode::IronFraction:
+            buildDiagnosticLayerByIndex(1U);
+            break;
+        case OrbitalDiagnosticOverlayMode::Pressure:
+            buildDiagnosticLayerByIndex(2U);
+            break;
+        case OrbitalDiagnosticOverlayMode::Density:
+            buildDiagnosticLayerByIndex(3U);
+            break;
+        case OrbitalDiagnosticOverlayMode::LiquidFraction:
+            buildDiagnosticLayerByIndex(4U);
+            break;
+        case OrbitalDiagnosticOverlayMode::Gravity:
+            buildDiagnosticLayerByIndex(5U);
+            break;
+        case OrbitalDiagnosticOverlayMode::Elevation:
+            buildDiagnosticLayerByIndex(6U);
+            break;
+        case OrbitalDiagnosticOverlayMode::CrustalMotion:
+            buildDiagnosticLayerByIndex(7U);
+            break;
+        case OrbitalDiagnosticOverlayMode::CrustalStrain:
+            buildDiagnosticLayerByIndex(8U);
+            break;
+        case OrbitalDiagnosticOverlayMode::HeatFlux:
+            buildDiagnosticLayerByIndex(9U);
+            break;
+        case OrbitalDiagnosticOverlayMode::LowerCrustBasalt:
+            buildDiagnosticLayerByIndex(10U);
+            break;
+        case OrbitalDiagnosticOverlayMode::UpperCrustFelsic:
+            buildDiagnosticLayerByIndex(11U);
+            break;
+        case OrbitalDiagnosticOverlayMode::ThermalLithosphere:
+            buildDiagnosticLayerByIndex(12U);
+            break;
+        case OrbitalDiagnosticOverlayMode::PlasticDamage:
+            buildDiagnosticLayerByIndex(13U);
+            break;
+        case OrbitalDiagnosticOverlayMode::CratonicKeel:
+            buildDiagnosticLayerByIndex(14U);
+            break;
+        case OrbitalDiagnosticOverlayMode::SlabPull:
+            buildDiagnosticLayerByIndex(15U);
+            break;
+        case OrbitalDiagnosticOverlayMode::MantleFlow:
+            buildDiagnosticLayerByIndex(16U);
+            break;
+        }
+    }
 
     // Populate authoritative world-space tangent vector overlays sequentially using chunk-level WorkQueue dispatch
     // (never nesting WorkQueue::runBatch calls) with exact 1T == NT bitwise determinism.
-    surfaceMap->plateVelocityVectors =
-        engine::surfaceExplorer::buildPlateVelocityVectorOverlay(surfaceGrid, authoritativeCrustal, activeWorkQueue);
-    surfaceMap->slabPullVectors =
-        engine::surfaceExplorer::buildSlabPullVectorOverlay(surfaceGrid, authoritativeCrustal, activeWorkQueue);
-    surfaceMap->ridgePushVectors = engine::surfaceExplorer::buildRidgePushVectorOverlay(
-        surfaceGrid, surfaceMap->meanSurfaceRadiusMeters, authoritativeCrustal, activeWorkQueue);
-    surfaceMap->mantleVelocityVectors = engine::surfaceExplorer::buildMantleVelocityVectorOverlay(
-        surfaceGrid, mantleGrid, activeMantleMapping, authoritativeTectonicSurface, activeWorkQueue);
+    if (buildOptions.buildAllDiagnosticLayers ||
+        buildOptions.activeVectorOverlayMode == VectorOverlayMode::PlateVelocity) {
+        surfaceMap->plateVelocityVectors = engine::surfaceExplorer::buildPlateVelocityVectorOverlay(
+            surfaceGrid, authoritativeCrustal, activeWorkQueue);
+    }
+    if (buildOptions.buildAllDiagnosticLayers || buildOptions.activeVectorOverlayMode == VectorOverlayMode::SlabPull) {
+        surfaceMap->slabPullVectors =
+            engine::surfaceExplorer::buildSlabPullVectorOverlay(surfaceGrid, authoritativeCrustal, activeWorkQueue);
+    }
+    if (buildOptions.buildAllDiagnosticLayers || buildOptions.activeVectorOverlayMode == VectorOverlayMode::RidgePush) {
+        surfaceMap->ridgePushVectors = engine::surfaceExplorer::buildRidgePushVectorOverlay(
+            surfaceGrid, surfaceMap->meanSurfaceRadiusMeters, authoritativeCrustal, activeWorkQueue);
+    }
+    if (buildOptions.buildAllDiagnosticLayers ||
+        buildOptions.activeVectorOverlayMode == VectorOverlayMode::MantleVelocity) {
+        surfaceMap->mantleVelocityVectors = engine::surfaceExplorer::buildMantleVelocityVectorOverlay(
+            surfaceGrid, mantleGrid, activeMantleMapping, authoritativeTectonicSurface, activeWorkQueue);
+    }
     return surfaceMap;
 }
 

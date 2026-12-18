@@ -1,5 +1,6 @@
-// Cohesive background planet map & POI preparation worker (259 lines): manages Phase-A map generation,
-// Phase-B asynchronous Stage-C POI refinement, and monotonic publication serial notifications.
+// Cohesive background planet map & POI preparation worker (~300 lines): manages low-priority Utility-QoS Phase-A
+// active-layer map generation, Phase-B idle full-layer + Stage-C POI refinement, and monotonic publication
+// notifications.
 #include "planet/service/PlanetMapPreparationWorker.hpp"
 
 #include "planet-poi/fn/ExtractPlanetPointsOfInterest.hpp"
@@ -15,14 +16,39 @@ namespace {
 
 [[nodiscard]] std::size_t computePreparationWorkerThreadCount() noexcept {
     const auto hardwareConcurrency = static_cast<std::size_t>(std::thread::hardware_concurrency());
-    return std::clamp<std::size_t>(hardwareConcurrency / 2U, 2U, 4U);
+    return std::clamp<std::size_t>(hardwareConcurrency / 4U, 1U, 2U);
+}
+
+[[nodiscard]] bool completedSatisfiesBuildOptions(
+    const render::world::PlanetSurfaceMap* surfaceMap,
+    const render::world::PlanetSurfaceMapBuildOptions& required) noexcept {
+    if (surfaceMap == nullptr) {
+        return false;
+    }
+    if (required.buildAllDiagnosticLayers) {
+        return surfaceMap->allDiagnosticLayersBuilt;
+    }
+    return render::world::isPlanetSurfaceMapViewReady(*surfaceMap, required.activeOverlayMode,
+                                                      required.activeVectorOverlayMode);
+}
+
+[[nodiscard]] bool requestSatisfiesBuildOptions(const render::world::PlanetSurfaceMapBuildOptions& candidate,
+                                                const render::world::PlanetSurfaceMapBuildOptions& required) noexcept {
+    if (candidate.buildAllDiagnosticLayers) {
+        return true;
+    }
+    if (required.buildAllDiagnosticLayers) {
+        return false;
+    }
+    return candidate.activeOverlayMode == required.activeOverlayMode &&
+           candidate.activeVectorOverlayMode == required.activeVectorOverlayMode;
 }
 
 } // namespace
 
 PlanetMapPreparationWorker::PlanetMapPreparationWorker()
-    : preparationWorkQueue_(std::make_unique<core::WorkQueue>(
-          computePreparationWorkerThreadCount(), core::threading::ThreadQualityOfService::PerformanceCore)),
+    : preparationWorkQueue_(std::make_unique<core::WorkQueue>(computePreparationWorkerThreadCount(),
+                                                              core::threading::ThreadQualityOfService::Utility)),
       workerThread_([this]() {
           runWorkerLoop();
       }) {
@@ -43,7 +69,8 @@ PlanetMapPreparationWorker::~PlanetMapPreparationWorker() {
 
 void PlanetMapPreparationWorker::requestLatest(std::uint64_t runIdentity, std::uint64_t revision,
                                                std::uint64_t planetSeed,
-                                               std::shared_ptr<const engine::planetRun::Snapshot> snapshot) {
+                                               std::shared_ptr<const engine::planetRun::Snapshot> snapshot,
+                                               const render::world::PlanetSurfaceMapBuildOptions& buildOptions) {
     if (!snapshot) {
         return;
     }
@@ -53,16 +80,20 @@ void PlanetMapPreparationWorker::requestLatest(std::uint64_t runIdentity, std::u
             return;
         }
         if (completedResult_.has_value() && completedResult_->generation == generation_ &&
-            completedResult_->runIdentity == runIdentity && completedResult_->revision == revision) {
+            completedResult_->runIdentity == runIdentity && completedResult_->revision == revision &&
+            completedSatisfiesBuildOptions(completedResult_->surfaceMap.get(), buildOptions)) {
             return;
         }
         if (busy_ && activeRunIdentity_ == runIdentity && activeRevision_ == revision &&
+            requestSatisfiesBuildOptions(activeBuildOptions_, buildOptions) &&
             (!pendingRequest_.has_value() ||
-             (pendingRequest_->runIdentity == runIdentity && pendingRequest_->revision == revision))) {
+             (pendingRequest_->runIdentity == runIdentity && pendingRequest_->revision == revision &&
+              requestSatisfiesBuildOptions(pendingRequest_->buildOptions, buildOptions)))) {
             return;
         }
         if (pendingRequest_.has_value() && pendingRequest_->generation == generation_ &&
-            pendingRequest_->runIdentity == runIdentity && pendingRequest_->revision == revision) {
+            pendingRequest_->runIdentity == runIdentity && pendingRequest_->revision == revision &&
+            requestSatisfiesBuildOptions(pendingRequest_->buildOptions, buildOptions)) {
             return;
         }
         pendingRequest_ = PreparationRequest{
@@ -71,6 +102,7 @@ void PlanetMapPreparationWorker::requestLatest(std::uint64_t runIdentity, std::u
             .revision = revision,
             .planetSeed = planetSeed,
             .snapshot = std::move(snapshot),
+            .buildOptions = buildOptions,
         };
     }
     wakeCondition_.notify_one();
@@ -114,11 +146,11 @@ void PlanetMapPreparationWorker::waitForExact(
     std::shared_ptr<const engine::planetRun::Snapshot> snapshot,
     std::shared_ptr<const render::world::PlanetSurfaceMap>& surfaceMapOut,
     std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog>& catalogOut,
-    std::uint64_t* publicationSerialOut) {
+    std::uint64_t* publicationSerialOut, const render::world::PlanetSurfaceMapBuildOptions& buildOptions) {
     if (!snapshot) {
         return;
     }
-    requestLatest(runIdentity, revision, planetSeed, std::move(snapshot));
+    requestLatest(runIdentity, revision, planetSeed, std::move(snapshot), buildOptions);
     std::unique_lock lock(mutex_);
     const std::uint64_t expectedGeneration = generation_;
     completedCondition_.wait(lock, [&]() noexcept {
@@ -126,10 +158,12 @@ void PlanetMapPreparationWorker::waitForExact(
             return true;
         }
         return completedResult_.has_value() && completedResult_->generation == expectedGeneration &&
-               completedResult_->runIdentity == runIdentity && completedResult_->revision == revision;
+               completedResult_->runIdentity == runIdentity && completedResult_->revision == revision &&
+               completedSatisfiesBuildOptions(completedResult_->surfaceMap.get(), buildOptions);
     });
     if (completedResult_.has_value() && completedResult_->generation == expectedGeneration &&
-        completedResult_->runIdentity == runIdentity && completedResult_->revision == revision) {
+        completedResult_->runIdentity == runIdentity && completedResult_->revision == revision &&
+        completedSatisfiesBuildOptions(completedResult_->surfaceMap.get(), buildOptions)) {
         surfaceMapOut = completedResult_->surfaceMap;
         catalogOut = completedResult_->pointOfInterestCatalog;
         if (publicationSerialOut != nullptr) {
@@ -150,7 +184,7 @@ void PlanetMapPreparationWorker::cancelAndReset() {
 }
 
 void PlanetMapPreparationWorker::runWorkerLoop() {
-    core::threading::applyCurrentThreadQualityOfService(core::threading::ThreadQualityOfService::PerformanceCore);
+    core::threading::applyCurrentThreadQualityOfService(core::threading::ThreadQualityOfService::Utility);
     std::optional<PreparationRequest> pendingRefinementRequest;
     for (;;) {
         PreparationRequest request{};
@@ -162,8 +196,8 @@ void PlanetMapPreparationWorker::runWorkerLoop() {
                 pendingRefinementRequest.reset();
             }
             if (pendingRefinementRequest.has_value()) {
-                // Defer expensive Stage-C regional cascade POI refinement briefly so active Deep-Time stepping
-                // (~0.9 s/step) wakes immediately for the next map without starving P-cores or stalling updates.
+                // Defer expensive Stage-C regional cascade POI & full diagnostic layer warm-up briefly so active
+                // Deep-Time stepping wakes immediately for the next map without starving P-cores.
                 constexpr auto refinementIdleDelay = std::chrono::milliseconds(1500);
                 wakeCondition_.wait_for(lock, refinementIdleDelay, [&]() noexcept {
                     return stopRequested_ || pendingRequest_.has_value() ||
@@ -184,6 +218,7 @@ void PlanetMapPreparationWorker::runWorkerLoop() {
                 busy_ = true;
                 activeRunIdentity_ = request.runIdentity;
                 activeRevision_ = request.revision;
+                activeBuildOptions_ = request.buildOptions;
             } else if (pendingRefinementRequest.has_value()) {
                 if (pendingRefinementRequest->generation != generation_) {
                     pendingRefinementRequest.reset();
@@ -204,6 +239,12 @@ void PlanetMapPreparationWorker::runWorkerLoop() {
                     const std::lock_guard lock(mutex_);
                     return stopRequested_ || pendingRequest_.has_value() || request.generation != generation_;
                 };
+                std::shared_ptr<const render::world::PlanetSurfaceMap> upgradedSurfaceMap;
+                if (!request.buildOptions.buildAllDiagnosticLayers && !shouldCancelRefinement()) {
+                    upgradedSurfaceMap = render::world::buildPlanetSurfaceMap(
+                        *request.snapshot, preparationWorkQueue_.get(),
+                        render::world::PlanetSurfaceMapBuildOptions{.buildAllDiagnosticLayers = true});
+                }
                 auto refinedCatalog =
                     std::make_shared<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog>(
                         engine::planetPointOfInterest::extractPlanetPointsOfInterest(
@@ -215,6 +256,9 @@ void PlanetMapPreparationWorker::runWorkerLoop() {
                     completedResult_.has_value() && completedResult_->generation == request.generation &&
                     completedResult_->runIdentity == request.runIdentity &&
                     completedResult_->revision == request.revision) {
+                    if (upgradedSurfaceMap) {
+                        completedResult_->surfaceMap = std::move(upgradedSurfaceMap);
+                    }
                     completedResult_->pointOfInterestCatalog = std::move(refinedCatalog);
                     completedResult_->publicationSerial = nextPublicationSerial_++;
                 }
@@ -229,7 +273,8 @@ void PlanetMapPreparationWorker::runWorkerLoop() {
         std::shared_ptr<const render::world::PlanetSurfaceMap> builtSurfaceMap;
         std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog> builtCatalog;
         if (request.snapshot) {
-            builtSurfaceMap = render::world::buildPlanetSurfaceMap(*request.snapshot, preparationWorkQueue_.get());
+            builtSurfaceMap = render::world::buildPlanetSurfaceMap(*request.snapshot, preparationWorkQueue_.get(),
+                                                                   request.buildOptions);
             builtCatalog = std::make_shared<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog>(
                 engine::planetPointOfInterest::extractPlanetPointsOfInterest(*request.snapshot, request.planetSeed,
                                                                              false, preparationWorkQueue_.get()));

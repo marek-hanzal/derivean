@@ -496,6 +496,7 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
         transactionGuard.openedBirthCandidate = true;
     }
 
+    ImpactFootprintScratch footprintScratch{};
     std::uint32_t locationHint = std::numeric_limits<std::uint32_t>::max();
     for (const PhysicalBolideImpactEvent& bolide : incomingBolides) {
         const auto location = world::voronoiSphere::locateDelaunayBarycentricWithHint(
@@ -564,7 +565,7 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
                     : target.targetCohesionPascals;
             emitBolidePhysicalSurfaceFeedback(surfaceGrid, inputs.planetRadiusMeters, inputs.stepDurationSeconds,
                                               hostCell, bolide, response, lithosphericYieldStressPascals, fractureSeed,
-                                              *surfaceFeedbackOut);
+                                              *surfaceFeedbackOut, &footprintScratch);
         }
 
         const time::ExactSeconds exactImpactTimeSeconds =
@@ -714,7 +715,7 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
 
         if (bakeDirectly) {
             bakeImpactCraterIntoSurfaceGrid(surfaceGrid, inputs.planetRadiusMeters, record, catalogInOut,
-                                            surfaceFeedbackOut);
+                                            surfaceFeedbackOut, &footprintScratch);
             ++summary.newlyBakedBasinCount;
         } else {
             const std::size_t appendedIndex = retainedMacroCraters.size();
@@ -755,7 +756,7 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
         extractExcessMacroCratersForBaking(retainedMacroCraters, retentionLimit, characteristicCellSpacingMeters);
     for (const ImpactCraterRecord& evictedCrater : evictedCraters) {
         bakeImpactCraterIntoSurfaceGrid(surfaceGrid, inputs.planetRadiusMeters, evictedCrater, catalogInOut,
-                                        surfaceFeedbackOut);
+                                        surfaceFeedbackOut, &footprintScratch);
         ++summary.evictedAndBakedMacroCraterCount;
     }
 

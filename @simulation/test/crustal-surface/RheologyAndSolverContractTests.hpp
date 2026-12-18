@@ -547,22 +547,22 @@ inline void checkRheologyAndSolverContracts(int& failures) {
             const time::PhysicalInterval secondHalf{time::ExactSeconds{beginSeconds + halfDurationSeconds},
                                                     time::ExactSeconds{stepDurationSeconds - halfDurationSeconds}};
 
-            auto thermalFirst = thermalEvolution::evolveThermalState(fields, states, firstHalf, laws,
-                                                                     thermalConfiguration, {}, &workQueue);
-            auto radialResult =
-                thermalFirst
-                    ? radialMechanics::evolveRadialMechanics(thermalFirst->fields, thermalFirst->states, fullInterval,
-                                                             laws, radialConfiguration, {}, &workQueue)
-                    : std::unexpected(std::string{"thermalFirst failed"});
-            if (!radialResult) {
+            auto radialResult = radialMechanics::evolveRadialMechanics(fields, states, fullInterval, laws,
+                                                                       radialConfiguration, {}, &workQueue);
+            auto thermalFirst =
+                radialResult
+                    ? thermalEvolution::evolveThermalState(radialResult->fields, radialResult->states, firstHalf, laws,
+                                                           thermalConfiguration, {}, &workQueue)
+                    : std::unexpected(std::string{"radialResult failed"});
+            if (!thermalFirst) {
                 allStepsPositiveDefinite = false;
                 break;
             }
 
             // Build exact convective mantle stress inputs for this step and run paired cached-vs-fresh crustal solves
             // directly so CrustalSurfaceResult exposes residuals, rebuild counts, and SPD breakdown counts.
-            const auto& stepFields = radialResult->fields;
-            const auto& stepStates = radialResult->states;
+            const auto& stepFields = thermalFirst->fields;
+            const auto& stepStates = thermalFirst->states;
             auto networkResult = mantleConvection::buildConvectionNetwork(
                 stepFields, stepStates, laws, tectonicsConfiguration.convectionConfiguration, &workQueue);
             auto projectionResult =

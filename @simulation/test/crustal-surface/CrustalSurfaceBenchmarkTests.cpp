@@ -108,17 +108,6 @@ void benchmarkPlanetaryResolution(std::uint32_t subdivisionLevel, std::uint32_t 
         const auto stepStarted = std::chrono::steady_clock::now();
 
         auto stageStarted = std::chrono::steady_clock::now();
-        auto thermalOne =
-            thermalEvolution::evolveThermalState(fields, states, firstHalf, laws, thermalConfiguration, {}, &queue);
-        const double thermalOneMilliseconds = computeElapsedMilliseconds(stageStarted);
-        if (!thermalOne) {
-            ++failures;
-            return;
-        }
-        fields = std::move(thermalOne->fields);
-        states = std::move(thermalOne->states);
-
-        stageStarted = std::chrono::steady_clock::now();
         auto radial =
             radialMechanics::evolveRadialMechanics(fields, states, fullInterval, laws, radialConfiguration, {}, &queue);
         const double radialMilliseconds = computeElapsedMilliseconds(stageStarted);
@@ -128,6 +117,17 @@ void benchmarkPlanetaryResolution(std::uint32_t subdivisionLevel, std::uint32_t 
         }
         fields = std::move(radial->fields);
         states = std::move(radial->states);
+
+        stageStarted = std::chrono::steady_clock::now();
+        auto thermalOne =
+            thermalEvolution::evolveThermalState(fields, states, firstHalf, laws, thermalConfiguration, {}, &queue);
+        const double thermalOneMilliseconds = computeElapsedMilliseconds(stageStarted);
+        if (!thermalOne) {
+            ++failures;
+            return;
+        }
+        fields = std::move(thermalOne->fields);
+        states = std::move(thermalOne->states);
 
         stageStarted = std::chrono::steady_clock::now();
         auto tectonics = crustalTectonics::evolveConvectionAndTectonics(
@@ -207,11 +207,14 @@ void benchmarkPlanetaryResolution(std::uint32_t subdivisionLevel, std::uint32_t 
         const double plateMaximumCentimetersPerYear =
             maximumPlateSpeedMetersPerSecond * chronology::secondsPerJulianYear * 100.0;
 
-        std::printf("  step %2u: total=%6.1f ms [thermalOne=%5.1f radial=%5.1f tectonics=%6.1f flow=%4.1f "
-                    "thermalTwo=%5.1f] | pressureIterations=%u plateMax=%.2f cm/yr plateness=%.2f rigid=%.2f | "
+        std::printf("  step %2u: total=%6.1f ms [rad=%5.1f t1=%5.1f(%u/%u/%u) tect=%6.1f flow=%4.1f "
+                    "t2=%5.1f(%u/%u/%u)] | pIt=%u plateMax=%.2f cm/yr plateness=%.2f rigid=%.2f | "
                     "lowerMax=%.1f km upperMax=%.1f km | skin=%.0f..%.0f K\n",
-                    step + 1U, totalStepMilliseconds, thermalOneMilliseconds, radialMilliseconds, tectonicsMilliseconds,
-                    surfaceFlowMilliseconds, thermalTwoMilliseconds, tectonics->ledger.pressureSolverIterations,
+                    step + 1U, totalStepMilliseconds, radialMilliseconds, thermalOneMilliseconds,
+                    thermalOne->ledger.substepCount, thermalOne->ledger.totalNewtonIterations,
+                    thermalOne->ledger.totalLinearIterations, tectonicsMilliseconds, surfaceFlowMilliseconds,
+                    thermalTwoMilliseconds, thermalTwo->ledger.substepCount, thermalTwo->ledger.totalNewtonIterations,
+                    thermalTwo->ledger.totalLinearIterations, tectonics->ledger.pressureSolverIterations,
                     plateMaximumCentimetersPerYear, tectonics->ledger.crustalPlatenessMetric,
                     tectonics->ledger.crustalRigidInteriorAreaFraction, maximumLowerKilometers, maximumUpperKilometers,
                     static_cast<double>(*minimumSkin), static_cast<double>(*maximumSkin));

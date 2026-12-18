@@ -2,6 +2,7 @@
 
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
 #include "crustal-impacts/fn/AccumulateImpactCraterSample.hpp"
+#include "crustal-impacts/fn/CollectImpactFootprintCells.hpp"
 #include "crustal-impacts/fn/EvaluateImpactCraterProfile.hpp"
 #include "crustal-impacts/fn/EvaluateObliqueCraterGeometry.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
@@ -14,46 +15,12 @@
 #include <vector>
 
 namespace derivean::simulation::crustalImpacts {
-namespace {
-
-void collectCraterFootprintCells(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
-                                 const core::Vector3Double& centerDirection, std::uint32_t hostCellIndex,
-                                 double searchRadiusMeters, double planetRadiusMeters,
-                                 std::vector<std::uint32_t>& cellsOut) {
-    cellsOut.clear();
-    const std::uint32_t cellCount = surfaceGrid.totalCellCount;
-    if (cellCount == 0U || hostCellIndex >= cellCount) {
-        return;
-    }
-    const double searchArcRadians = std::min(searchRadiusMeters / std::max(planetRadiusMeters, 1.0), std::numbers::pi);
-    const double minimumCosine = std::cos(searchArcRadians);
-
-    std::vector<std::uint8_t> visited(cellCount, 0U);
-    visited[hostCellIndex] = 1U;
-    cellsOut.push_back(hostCellIndex);
-    for (std::size_t cursor = 0U; cursor < cellsOut.size(); ++cursor) {
-        const std::uint32_t cellIndex = cellsOut[cursor];
-        const std::uint8_t neighborCount = std::min<std::uint8_t>(surfaceGrid.cellPolygonVertexCounts[cellIndex], 6U);
-        for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-            const std::uint32_t neighbor = surfaceGrid.cellNeighborIndices[cellIndex][slot];
-            if (neighbor >= cellCount || visited[neighbor] != 0U) {
-                continue;
-            }
-            if (core::computeDotProduct(surfaceGrid.cellDirections[neighbor], centerDirection) >= minimumCosine) {
-                visited[neighbor] = 1U;
-                cellsOut.push_back(neighbor);
-            }
-        }
-    }
-    std::ranges::sort(cellsOut);
-}
-
-} // namespace
 
 void bakeImpactCraterIntoSurfaceGrid(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
                                      double planetRadiusMeters, const ImpactCraterRecord& crater,
                                      ImpactCraterCatalog& catalogInOut,
-                                     CrustalImpactSurfaceFeedback* surfaceFeedbackOut) {
+                                     CrustalImpactSurfaceFeedback* surfaceFeedbackOut,
+                                     ImpactFootprintScratch* scratch) {
     const std::uint32_t cellCount = surfaceGrid.totalCellCount;
     if (cellCount == 0U || !(planetRadiusMeters > 0.0) || !(crater.rimRadiusMeters > 0.0F) ||
         crater.hostCellIndex >= cellCount) {
@@ -70,9 +37,11 @@ void bakeImpactCraterIntoSurfaceGrid(const world::voronoiSphere::VoronoiSphereGr
         planetRadiusMeters * std::sqrt((4.0 * std::numbers::pi) / static_cast<double>(cellCount));
     const double searchRadiusMeters = outerRadiusMeters + 1.5 * characteristicCellSpacingMeters;
 
-    std::vector<std::uint32_t> footprintCells;
-    collectCraterFootprintCells(surfaceGrid, centerDirection, crater.hostCellIndex, searchRadiusMeters,
-                                planetRadiusMeters, footprintCells);
+    ImpactFootprintScratch localScratch{};
+    ImpactFootprintScratch& activeScratch = scratch != nullptr ? *scratch : localScratch;
+    auto& footprintCells = activeScratch.footprintCells;
+    collectImpactFootprintCells(surfaceGrid, centerDirection, crater.hostCellIndex, searchRadiusMeters,
+                                planetRadiusMeters, activeScratch, footprintCells);
     if (footprintCells.empty()) {
         return;
     }

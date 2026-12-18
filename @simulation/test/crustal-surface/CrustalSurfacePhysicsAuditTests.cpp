@@ -1915,16 +1915,16 @@ void checkAuditP1MonotoneConvergenceAndMobilePersistence(int& failures) {
         const time::PhysicalInterval firstHalf{time::ExactSeconds{0}, time::ExactSeconds{stepSeconds / 2}};
         const time::PhysicalInterval fullInterval{time::ExactSeconds{0}, time::ExactSeconds{stepSeconds}};
 
-        auto thermalOne = thermalEvolution::evolveThermalState(fields, states, firstHalf, laws, thermalConfiguration,
-                                                               {}, &eightQueue);
-        requireSimulationCondition(failures, thermalOne.has_value(), "Audit P1 #2 Seed 42 thermal step succeeds");
-        if (!thermalOne) {
-            return;
-        }
-        auto radial = radialMechanics::evolveRadialMechanics(thermalOne->fields, thermalOne->states, fullInterval, laws,
-                                                             radialConfiguration, {}, &eightQueue);
+        auto radial = radialMechanics::evolveRadialMechanics(fields, states, fullInterval, laws, radialConfiguration,
+                                                             {}, &eightQueue);
         requireSimulationCondition(failures, radial.has_value(), "Audit P1 #2 Seed 42 radial step succeeds");
         if (!radial) {
+            return;
+        }
+        auto thermalOne = thermalEvolution::evolveThermalState(radial->fields, radial->states, firstHalf, laws,
+                                                               thermalConfiguration, {}, &eightQueue);
+        requireSimulationCondition(failures, thermalOne.has_value(), "Audit P1 #2 Seed 42 thermal step succeeds");
+        if (!thermalOne) {
             return;
         }
 
@@ -1936,7 +1936,7 @@ void checkAuditP1MonotoneConvergenceAndMobilePersistence(int& failures) {
             auto tectonicsConfiguration = crustalTectonics::makeDefaultCrustalTectonicsConfiguration();
             tectonicsConfiguration.crustalSurfaceConfiguration.maximumSurfaceFluidTransportSubsteps = limits[index];
             const auto started = std::chrono::steady_clock::now();
-            auto tectonics = crustalTectonics::evolveConvectionAndTectonics(radial->fields, radial->states,
+            auto tectonics = crustalTectonics::evolveConvectionAndTectonics(thermalOne->fields, thermalOne->states,
                                                                             fullInterval, laws, tectonicsConfiguration,
                                                                             {}, &eightQueue, nullptr, &initialSurface);
             limitMilliseconds[index] =
@@ -1952,9 +1952,9 @@ void checkAuditP1MonotoneConvergenceAndMobilePersistence(int& failures) {
 
         auto defaultConfiguration = crustalTectonics::makeDefaultCrustalTectonicsConfiguration();
         auto singleThreadResult =
-            crustalTectonics::evolveConvectionAndTectonics(radial->fields, radial->states, fullInterval, laws,
+            crustalTectonics::evolveConvectionAndTectonics(thermalOne->fields, thermalOne->states, fullInterval, laws,
                                                            defaultConfiguration, {}, nullptr, nullptr, &initialSurface);
-        auto tenThreadResult = crustalTectonics::evolveConvectionAndTectonics(radial->fields, radial->states,
+        auto tenThreadResult = crustalTectonics::evolveConvectionAndTectonics(thermalOne->fields, thermalOne->states,
                                                                               fullInterval, laws, defaultConfiguration,
                                                                               {}, &tenQueue, nullptr, &initialSurface);
 

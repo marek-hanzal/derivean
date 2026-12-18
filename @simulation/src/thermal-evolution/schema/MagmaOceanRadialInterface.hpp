@@ -17,6 +17,8 @@ struct MagmaOceanRadialInterface {
     double turbulentConvectiveCoefficientWattsPerKelvinFourThirds = 0.0;
     double percolationThreshold = 0.40;
     double logSolidToLiquidViscosityContrast = 0.0;
+    double radialDownConductanceWattsPerKelvin = 0.0;
+    double upperCellHorizontalConductanceSumWattsPerKelvin = 0.0;
     bool valid = false;
 };
 

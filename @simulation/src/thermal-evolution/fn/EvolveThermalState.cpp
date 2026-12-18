@@ -83,7 +83,8 @@ namespace {
 // temperatures from committed substep internal energies so internal substep boundaries match outer call boundaries.
 void refreshSubstepThermalState(const world::MaterialFields& fields, std::span<const thermodynamics::ComponentLaw> laws,
                                 const thermodynamics::ValidatedLawTable& validatedLaws,
-                                std::span<const double> workingEnergiesJoules, CellCaloricTable& caloricTable,
+                                std::span<const double> workingEnergiesJoules,
+                                std::vector<double>& lastRefreshedEnergiesJoules, CellCaloricTable& caloricTable,
                                 SurfaceLidModel& surfaceLidModel, std::vector<double>& pressuresPascals,
                                 std::vector<double>& temperaturesKelvin, core::WorkQueue* workQueue) {
     const std::size_t totalCells = world::cellCount(fields);
@@ -96,9 +97,15 @@ void refreshSubstepThermalState(const world::MaterialFields& fields, std::span<c
             if (!isSurfaceCell && !nearMeltingBand) {
                 continue;
             }
+            const double currentEnergy = workingEnergiesJoules[cellIndex];
+            const double previousEnergy = lastRefreshedEnergiesJoules[cellIndex];
+            if (std::abs(currentEnergy - previousEnergy) <= 1.0e-7 * std::max(std::abs(previousEnergy), 1.0)) {
+                continue;
+            }
+            lastRefreshedEnergiesJoules[cellIndex] = currentEnergy;
             const auto recoveredPressure = thermodynamics::recoverPressureFromVolumeAndEnergy(
                 world::componentsAt(fields, cellIndex), validatedLaws, fields.volumeCubicMeters[cellIndex],
-                workingEnergiesJoules[cellIndex]);
+                currentEnergy);
             if (recoveredPressure && std::isfinite(*recoveredPressure)) {
                 const double clampedPressure = std::max(0.0, *recoveredPressure);
                 if (std::abs(clampedPressure - pressuresPascals[cellIndex]) > 1.0e4) {
@@ -287,13 +294,14 @@ std::expected<ThermalStepResult, std::string> evolveThermalState(
     std::uint32_t totalLinearIterations = 0U;
     double elapsedInStepSeconds = 0.0;
 
+    std::vector<double> lastRefreshedEnergiesJoules = workingEnergiesJoules;
     while (substepCount < configuration.maximumAdaptiveSubsteps && elapsedInStepSeconds < totalDurationSeconds) {
         if (cancellation.stop_requested()) {
             return std::unexpected("Thermal evolution cancelled");
         }
         if (substepCount > 0U && validatedLaws) {
-            refreshSubstepThermalState(fields, laws, *validatedLaws, workingEnergiesJoules, *caloricTable,
-                                       surfaceLidModel, pressuresPascals, temperaturesKelvin, workQueue);
+            refreshSubstepThermalState(fields, laws, *validatedLaws, workingEnergiesJoules, lastRefreshedEnergiesJoules,
+                                       *caloricTable, surfaceLidModel, pressuresPascals, temperaturesKelvin, workQueue);
         }
         const double remainingSeconds = totalDurationSeconds - elapsedInStepSeconds;
         const std::uint32_t substepsRemaining = configuration.maximumAdaptiveSubsteps - substepCount;

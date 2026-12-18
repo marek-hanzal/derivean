@@ -1,3 +1,5 @@
+// Cohesive planet frame builder (~260 lines): synchronizes live PlanetState snapshots, astronomy illumination,
+// active-layer-only background map preparation requests, and UI frame telemetry for PlanetControl.
 #include "planet/service/PlanetControl.hpp"
 
 #include "astronomy/fn/MakeInitialOrbitConfiguration.hpp"
@@ -149,23 +151,39 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
                 cachedPointOfInterestRevision_ = completedRevision;
             }
         }
+        const auto activeOverlayMode = engine::planetView::toOverlayMode(view_.layer);
+        const bool activeMapViewReady =
+            cachedSurfaceMap_ &&
+            render::world::isPlanetSurfaceMapViewReady(*cachedSurfaceMap_, activeOverlayMode, view_.vectorOverlay);
         const bool needsPreparation = cachedMapRunIdentity_ != status.runIdentity || cachedMapRevision_ != revision ||
-                                      !cachedSurfaceMap_ || cachedPointOfInterestRunIdentity_ != status.runIdentity ||
+                                      !cachedSurfaceMap_ || !activeMapViewReady ||
+                                      cachedPointOfInterestRunIdentity_ != status.runIdentity ||
                                       cachedPointOfInterestRevision_ != revision || !cachedPointOfInterestCatalog_;
         if (needsPreparation) {
             if (!mapPreparationWorker_) {
                 mapPreparationWorker_ = std::make_unique<PlanetMapPreparationWorker>();
             }
             if (allowAsynchronousPreparation || status.phase == engine::planetRun::Phase::running) {
-                // Keep the main UI thread completely non-blocking during Deep-Time stepping and settle transitions
-                // while preparing the latest snapshot asynchronously on the parallel background worker.
+                // During live Deep-Time stepping, build ONLY the active diagnostic layer + vector overlay on
+                // low-priority Utility threads so background map generation never contends with P-core simulation
+                // stepping.
+                const render::world::PlanetSurfaceMapBuildOptions liveBuildOptions{
+                    .buildAllDiagnosticLayers = false,
+                    .activeOverlayMode = activeOverlayMode,
+                    .activeVectorOverlayMode = view_.vectorOverlay,
+                };
                 mapPreparationWorker_->requestLatest(status.runIdentity, revision, status.configuration.seed,
-                                                     status.snapshot);
+                                                     status.snapshot, liveBuildOptions);
             } else {
+                const render::world::PlanetSurfaceMapBuildOptions exactBuildOptions{
+                    .buildAllDiagnosticLayers = true,
+                    .activeOverlayMode = activeOverlayMode,
+                    .activeVectorOverlayMode = view_.vectorOverlay,
+                };
                 std::uint64_t exactPublicationSerial = 0U;
                 mapPreparationWorker_->waitForExact(status.runIdentity, revision, status.configuration.seed,
                                                     status.snapshot, cachedSurfaceMap_, cachedPointOfInterestCatalog_,
-                                                    &exactPublicationSerial);
+                                                    &exactPublicationSerial, exactBuildOptions);
                 cachedMapRunIdentity_ = status.runIdentity;
                 cachedMapRevision_ = revision;
                 cachedMapPublicationSerial_ = exactPublicationSerial;

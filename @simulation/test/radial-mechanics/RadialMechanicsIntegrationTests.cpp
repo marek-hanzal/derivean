@@ -101,7 +101,8 @@ void checkSeed42CoupledEvolution(int& failures, std::uint32_t subdivisionLevel, 
     const time::PhysicalInterval stepTwoInterval{oneMegayearSeconds, oneMegayearSeconds};
 
     // Use conductive-only thermal cooling here to test the Stage-1 frozen-surface-lid vs molten-mid-mantle retention
-    // regime (#480); the progressive magma-ocean core-formation check below tests default Solomatov magma-ocean cooling.
+    // regime (#480); the progressive magma-ocean core-formation check below tests default Solomatov magma-ocean
+    // cooling.
     auto conductiveThermalConfig = thermalEvolution::makeDefaultThermalStepConfiguration();
     conductiveThermalConfig.enableMagmaOceanConvectiveTransport = false;
 

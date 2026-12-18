@@ -2,6 +2,7 @@
 
 #include "crustal-impacts/schema/ImpactCraterCatalog.hpp"
 #include "crustal-impacts/schema/ImpactCraterRecord.hpp"
+#include "crustal-impacts/schema/ImpactFootprintScratch.hpp"
 #include "crustal-impacts/schema/PhysicalBolideImpactEvent.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
 
@@ -13,6 +14,7 @@ namespace derivean::simulation::crustalImpacts {
 void bakeImpactCraterIntoSurfaceGrid(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
                                      double planetRadiusMeters, const ImpactCraterRecord& crater,
                                      ImpactCraterCatalog& catalogInOut,
-                                     CrustalImpactSurfaceFeedback* surfaceFeedbackOut = nullptr);
+                                     CrustalImpactSurfaceFeedback* surfaceFeedbackOut = nullptr,
+                                     ImpactFootprintScratch* scratch = nullptr);
 
 } // namespace derivean::simulation::crustalImpacts

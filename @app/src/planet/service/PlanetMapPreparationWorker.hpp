@@ -3,6 +3,7 @@
 #include "planet-poi/schema/PlanetPointOfInterestCatalog.hpp"
 #include "planet-run/schema/Snapshot.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
+#include "planet-surface-map/schema/PlanetSurfaceMapBuildOptions.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <condition_variable>
@@ -29,7 +30,8 @@ class PlanetMapPreparationWorker final {
 
     // Enqueues or coalesces the latest snapshot revision for asynchronous background preparation (never blocks).
     void requestLatest(std::uint64_t runIdentity, std::uint64_t revision, std::uint64_t planetSeed,
-                       std::shared_ptr<const engine::planetRun::Snapshot> snapshot);
+                       std::shared_ptr<const engine::planetRun::Snapshot> snapshot,
+                       const render::world::PlanetSurfaceMapBuildOptions& buildOptions = {});
 
     // Non-blocking poll that retrieves the newest completed pair for runIdentity when available.
     [[nodiscard]] bool pollCompleted(
@@ -49,7 +51,8 @@ class PlanetMapPreparationWorker final {
                       std::shared_ptr<const engine::planetRun::Snapshot> snapshot,
                       std::shared_ptr<const render::world::PlanetSurfaceMap>& surfaceMapOut,
                       std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog>& catalogOut,
-                      std::uint64_t* publicationSerialOut = nullptr);
+                      std::uint64_t* publicationSerialOut = nullptr,
+                      const render::world::PlanetSurfaceMapBuildOptions& buildOptions = {});
 
     // Discards any pending or stale completed results when resetting to a new planet run.
     void cancelAndReset();
@@ -61,6 +64,7 @@ class PlanetMapPreparationWorker final {
         std::uint64_t revision = 0U;
         std::uint64_t planetSeed = 0U;
         std::shared_ptr<const engine::planetRun::Snapshot> snapshot;
+        render::world::PlanetSurfaceMapBuildOptions buildOptions{};
     };
 
     struct CompletedPreparation {
@@ -86,6 +90,7 @@ class PlanetMapPreparationWorker final {
     std::uint64_t nextPublicationSerial_ = 1U;
     std::uint64_t activeRunIdentity_ = 0U;
     std::uint64_t activeRevision_ = 0U;
+    render::world::PlanetSurfaceMapBuildOptions activeBuildOptions_{};
     std::optional<PreparationRequest> pendingRequest_;
     std::optional<CompletedPreparation> completedResult_;
     std::jthread workerThread_;

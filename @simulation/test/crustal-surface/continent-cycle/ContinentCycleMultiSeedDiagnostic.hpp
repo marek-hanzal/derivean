@@ -124,14 +124,14 @@ inline void runMultiSeedDryVsHydratedFreeEvolutionDiagnostic(int& failures) {
             const time::PhysicalInterval secondHalf{time::ExactSeconds{beginSeconds + halfDurationSeconds},
                                                     time::ExactSeconds{stepDurationSeconds - halfDurationSeconds}};
 
-            auto thermalFirst = thermalEvolution::evolveThermalState(fields, states, firstHalf, laws,
-                                                                     thermalConfiguration, {}, &sharedWorkQueue);
-            auto radialResult =
-                thermalFirst
-                    ? radialMechanics::evolveRadialMechanics(thermalFirst->fields, thermalFirst->states, fullInterval,
-                                                             laws, radialConfiguration, {}, &sharedWorkQueue)
-                    : std::unexpected(std::string{"thermalFirst failed"});
-            if (!radialResult) {
+            auto radialResult = radialMechanics::evolveRadialMechanics(fields, states, fullInterval, laws,
+                                                                       radialConfiguration, {}, &sharedWorkQueue);
+            auto thermalFirst =
+                radialResult
+                    ? thermalEvolution::evolveThermalState(radialResult->fields, radialResult->states, firstHalf, laws,
+                                                           thermalConfiguration, {}, &sharedWorkQueue)
+                    : std::unexpected(std::string{"radialResult failed"});
+            if (!thermalFirst) {
                 valid = false;
                 break;
             }
@@ -139,11 +139,11 @@ inline void runMultiSeedDryVsHydratedFreeEvolutionDiagnostic(int& failures) {
             core::WorkQueue* stepQueue =
                 (verifySingleVsFourParity && step == 1U) ? &fourThreadParityQueue : &sharedWorkQueue;
             auto tectonicsResult = crustalTectonics::evolveConvectionAndTectonics(
-                radialResult->fields, radialResult->states, fullInterval, laws, tectonicsConfiguration, {}, stepQueue,
+                thermalFirst->fields, thermalFirst->states, fullInterval, laws, tectonicsConfiguration, {}, stepQueue,
                 morphologyPointer, &surfaceState);
             if (verifySingleVsFourParity && step == 1U) {
                 auto singleTectonics = crustalTectonics::evolveConvectionAndTectonics(
-                    radialResult->fields, radialResult->states, fullInterval, laws, tectonicsConfiguration, {}, nullptr,
+                    thermalFirst->fields, thermalFirst->states, fullInterval, laws, tectonicsConfiguration, {}, nullptr,
                     morphologyPointer, &surfaceState);
                 singleMatchesFourOut =
                     singleTectonics.has_value() && tectonicsResult.has_value() &&

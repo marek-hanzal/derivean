@@ -127,11 +127,11 @@ std::expected<ThermalSubstepLedger, std::string> solveThermalSubstep(
                           workspace.rightHandSideJoules, configuration.conjugateGradientRelativeTolerance,
                           configuration.maximumConjugateGradientIterations, workspace.magmaOceanLinear,
                           workspace.temperatureDeltaKelvin, linearIterations, workQueue)
-                    : solveLinearThermalSystem(
-                          network, workspace.diagonalBaseJoulesPerKelvin, substepSeconds, workspace.rightHandSideJoules,
-                          configuration.conjugateGradientRelativeTolerance,
-                          configuration.maximumConjugateGradientIterations, workspace.linear,
-                          workspace.temperatureDeltaKelvin, linearIterations, workQueue);
+                    : solveLinearThermalSystem(network, workspace.diagonalBaseJoulesPerKelvin, substepSeconds,
+                                               workspace.rightHandSideJoules,
+                                               configuration.conjugateGradientRelativeTolerance,
+                                               configuration.maximumConjugateGradientIterations, workspace.linear,
+                                               workspace.temperatureDeltaKelvin, linearIterations, workQueue);
             if (!solved) {
                 return std::unexpected(std::move(solved.error()));
             }
@@ -205,8 +205,8 @@ std::expected<ThermalSubstepLedger, std::string> solveThermalSubstep(
                 currentEvaluation = evaluateBackwardEulerResidual(
                     network, caloricTable, surfaceLidModel, energiesJoules, radiogenicEnergiesJoules, solarPowersWatts,
                     workspace.cellEnergyScalesJoules, workspace.trialTemperaturesKelvin, substepSeconds,
-                    spaceTemperatureFourth, workspace.residualJoules, &workspace.diagonalBaseJoulesPerKelvin,
-                    workQueue, &workspace.magmaOceanFluxes);
+                    spaceTemperatureFourth, workspace.residualJoules, &workspace.diagonalBaseJoulesPerKelvin, workQueue,
+                    &workspace.magmaOceanFluxes);
                 lastMaximumScaledResidual = currentEvaluation.maximumScaledResidual;
                 stepAccepted = true;
             }

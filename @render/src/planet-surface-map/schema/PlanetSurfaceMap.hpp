@@ -60,6 +60,7 @@ struct PlanetSurfaceMap {
     std::vector<glm::vec4> ridgePushVectors;
     std::vector<glm::vec4> mantleVelocityVectors;
     std::vector<glm::vec4> edgeOverlayColorsAndWeights;
+    bool allDiagnosticLayersBuilt = false;
 };
 
 [[nodiscard]] inline const PlanetSurfaceMapLayer* selectPlanetSurfaceMapLayer(
@@ -120,6 +121,24 @@ struct PlanetSurfaceMap {
         return surfaceMap.mantleVelocityVectors;
     }
     return {};
+}
+
+[[nodiscard]] inline bool isPlanetSurfaceMapViewReady(const PlanetSurfaceMap& surfaceMap,
+                                                      engine::camera::OrbitalDiagnosticOverlayMode overlayMode,
+                                                      engine::camera::VectorOverlayMode vectorOverlayMode) noexcept {
+    if (overlayMode != engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface) {
+        const auto* layer = selectPlanetSurfaceMapLayer(surfaceMap, overlayMode);
+        if (layer == nullptr || layer->colorsAndScalars.empty()) {
+            return false;
+        }
+    }
+    if (vectorOverlayMode != engine::camera::VectorOverlayMode::None) {
+        const auto vectors = selectPlanetSurfaceMapVectorOverlay(surfaceMap, vectorOverlayMode);
+        if (vectors.empty() && surfaceMap.grid && surfaceMap.grid->totalCellCount > 0U) {
+            return false;
+        }
+    }
+    return true;
 }
 
 } // namespace derivean::render::world

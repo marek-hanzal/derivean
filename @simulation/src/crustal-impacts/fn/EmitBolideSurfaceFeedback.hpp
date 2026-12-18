@@ -1,6 +1,7 @@
 #pragma once
 
 #include "crustal-impacts/fn/BolideImpactPhysics.hpp"
+#include "crustal-impacts/schema/ImpactFootprintScratch.hpp"
 #include "crustal-impacts/schema/PhysicalBolideImpactEvent.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
 
@@ -15,6 +16,7 @@ void emitBolidePhysicalSurfaceFeedback(const world::voronoiSphere::VoronoiSphere
                                        std::uint32_t hostCellIndex, const PhysicalBolideImpactEvent& bolide,
                                        const BolideImpactSurfaceResponse& response, double targetYieldStressPascals,
                                        std::uint64_t impactFractureSeed,
-                                       CrustalImpactSurfaceFeedback& surfaceFeedbackOut);
+                                       CrustalImpactSurfaceFeedback& surfaceFeedbackOut,
+                                       ImpactFootprintScratch* scratch = nullptr);
 
 } // namespace derivean::simulation::crustalImpacts

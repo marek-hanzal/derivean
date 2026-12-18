@@ -2297,15 +2297,15 @@ void checkThickLithosphereLidSuppressesPrimaryDecompressionMelt(int& failures) {
     world::MaterialFields riftedFields = *initialized->matter->fields;
     world::MaterialFields oceanicFields = *initialized->matter->fields;
     world::MaterialFields cratonicFields = *initialized->matter->fields;
-    const auto riftedSummary = crustalTectonics::applyPetrologicReactions(
-        riftedFields, initialized->material, laws, twentyFiveMegayearsSeconds, nullptr, false, thinCrustMeters,
-        riftedLithosphereMeters);
-    const auto oceanicSummary = crustalTectonics::applyPetrologicReactions(
-        oceanicFields, initialized->material, laws, twentyFiveMegayearsSeconds, nullptr, false, thinCrustMeters,
-        oceanicLithosphereMeters);
-    const auto cratonicSummary = crustalTectonics::applyPetrologicReactions(
-        cratonicFields, initialized->material, laws, twentyFiveMegayearsSeconds, nullptr, false, thinCrustMeters,
-        cratonicLithosphereMeters);
+    const auto riftedSummary = crustalTectonics::applyPetrologicReactions(riftedFields, initialized->material, laws,
+                                                                          twentyFiveMegayearsSeconds, nullptr, false,
+                                                                          thinCrustMeters, riftedLithosphereMeters);
+    const auto oceanicSummary = crustalTectonics::applyPetrologicReactions(oceanicFields, initialized->material, laws,
+                                                                           twentyFiveMegayearsSeconds, nullptr, false,
+                                                                           thinCrustMeters, oceanicLithosphereMeters);
+    const auto cratonicSummary = crustalTectonics::applyPetrologicReactions(cratonicFields, initialized->material, laws,
+                                                                            twentyFiveMegayearsSeconds, nullptr, false,
+                                                                            thinCrustMeters, cratonicLithosphereMeters);
     requireSimulationCondition(failures,
                                riftedSummary.has_value() && oceanicSummary.has_value() && cratonicSummary.has_value(),
                                "Rifted, oceanic, and cratonic lithosphere petrologic reactions succeed");

@@ -1,3 +1,5 @@
+// Cohesive 2D-to-3D crustal morphology projection utilities (~260 lines): projects 2D thin-shell plastic damage,
+// upper/lower crustal thickness, and mechanical lithosphere overburden onto coarse 3D mantle column grids.
 #include "crustal-tectonics/fn/ProjectCrustalDamageToMorphology.hpp"
 
 #include "crustal-tectonics/constant/CrustalTectonicsConstants.hpp"

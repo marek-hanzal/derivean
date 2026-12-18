@@ -280,10 +280,9 @@ std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
             }
         }
         const bool enableSurfaceShellIntracrustalAnatexis = !configuration.enableCrustalSurface;
-        auto reacted = applyPetrologicReactions(workingFields, petrologicStates, laws, durationSeconds, workQueue,
-                                                enableSurfaceShellIntracrustalAnatexis,
-                                                postVolcanismColumnCrustThicknessMeters,
-                                                authoritativeColumnLithosphereThicknessMeters);
+        auto reacted = applyPetrologicReactions(
+            workingFields, petrologicStates, laws, durationSeconds, workQueue, enableSurfaceShellIntracrustalAnatexis,
+            postVolcanismColumnCrustThicknessMeters, authoritativeColumnLithosphereThicknessMeters);
         if (!reacted) {
             return std::unexpected(std::move(reacted.error()));
         }

@@ -11,6 +11,7 @@
 #include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "thermodynamics/fn/AdiabaticPressureIntegral.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
@@ -185,28 +186,6 @@ std::expected<ConvectionNetwork, std::string> buildConvectionNetwork(
         return network.shellMeanDensitiesKilogramsPerCubicMeter[fields.layerIndexByCell[cellIndex]];
     };
 
-    const auto evaluateCellAdiabaticIntegral = [&](std::uint32_t cellIndex, double lowerPressurePascals,
-                                                   double upperPressurePascals) noexcept -> double {
-        double massSum = 0.0;
-        double integralSum = 0.0;
-        for (const auto& phase : states[cellIndex].components) {
-            const auto* equation = thermodynamics::findMaterialEquationOfState(laws, phase.component);
-            const double speciesMass = phase.solidMassKilograms + phase.liquidMassKilograms;
-            if (equation == nullptr || !(speciesMass > 0.0)) {
-                continue;
-            }
-            const double deltaPressureIntegral =
-                thermodynamics::thermalExpansionPressureIntegralPascals(*equation, lowerPressurePascals) -
-                thermodynamics::thermalExpansionPressureIntegralPascals(*equation, upperPressurePascals);
-            massSum += speciesMass;
-            integralSum +=
-                speciesMass *
-                (equation->thermalExpansionCoefficientPerKelvin / equation->referenceDensityKilogramsPerCubicMeter) *
-                deltaPressureIntegral;
-        }
-        return massSum > 0.0 ? (integralSum / massSum) : 0.0;
-    };
-
     const auto buildRadialFace = [&](std::uint32_t lowerCell, std::uint32_t upperCell, std::uint32_t upperLayer,
                                      double faceArea, double centerDistance, double lowerHalfDistance,
                                      double upperHalfDistance, std::vector<ConvectionFace>& outFaces) noexcept {
@@ -251,8 +230,10 @@ std::expected<ConvectionNetwork, std::string> buildConvectionNetwork(
         double adiabaticCoefficient = faceExpansion * faceGravity * centerDistance;
         if (lowerShellPressure > upperShellPressure) {
             const double exactFaceIntegral =
-                0.5 * (evaluateCellAdiabaticIntegral(lowerCell, lowerShellPressure, upperShellPressure) +
-                       evaluateCellAdiabaticIntegral(upperCell, lowerShellPressure, upperShellPressure));
+                0.5 * (thermodynamics::computeStateAdiabaticPressureIntegral(states[lowerCell], laws,
+                                                                             lowerShellPressure, upperShellPressure) +
+                       thermodynamics::computeStateAdiabaticPressureIntegral(states[upperCell], laws,
+                                                                             lowerShellPressure, upperShellPressure));
             if (std::isfinite(exactFaceIntegral) && exactFaceIntegral > 0.0) {
                 adiabaticCoefficient = exactFaceIntegral;
             }

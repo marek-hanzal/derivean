@@ -532,8 +532,8 @@ inline void checkCoreFourImpactScalingCohortsAndContinuity(int& failures) {
             evaluateGiantImpactCookieCrackDamage(0.0, 0.0, 250'000.0, 34'000.0, 2.0e11, 2.0e7, 12345ULL, 0.99, 1.0);
         const double damageAtPenetration101 =
             evaluateGiantImpactCookieCrackDamage(0.0, 0.0, 250'000.0, 34'000.0, 2.0e11, 2.0e7, 12345ULL, 1.01, 1.0);
-        const double rimDamageSurfaceCohesion =
-            evaluateGiantImpactCookieCrackDamage(250'000.0, 0.0, 250'000.0, 34'000.0, 2.0e11, 2.0e7, 12345ULL, 1.8, 1.0);
+        const double rimDamageSurfaceCohesion = evaluateGiantImpactCookieCrackDamage(
+            250'000.0, 0.0, 250'000.0, 34'000.0, 2.0e11, 2.0e7, 12345ULL, 1.8, 1.0);
         const double rimDamageByerleeLithosphere = evaluateGiantImpactCookieCrackDamage(
             250'000.0, 0.0, 250'000.0, 34'000.0, 2.0e11, 2.5e8, 12345ULL, 1.8, 1.0);
 

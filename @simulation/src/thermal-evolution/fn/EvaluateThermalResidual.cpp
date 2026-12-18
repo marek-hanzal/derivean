@@ -1,5 +1,6 @@
 // Cohesive implicit thermal residual, adaptive substepper & ledger evaluator (~425 lines): gathers pair conduction,
-// radial magma-ocean transport, radiogenic sources, and radiative surface cooling with deterministic fixed-chunk reductions.
+// radial magma-ocean transport, radiogenic sources, and radiative surface cooling with deterministic fixed-chunk
+// reductions.
 #include "thermal-evolution/fn/EvaluateThermalResidual.hpp"
 
 #include "matter/fn/MaterialTotals.hpp"
@@ -22,8 +23,7 @@ constexpr std::uint32_t magmaOceanFluxColumnChunkSize = 512U;
 
 void evaluateAllMagmaOceanInterfaceFluxes(const ConductanceNetwork& network, const CellCaloricTable& caloricTable,
                                           std::span<const double> temperaturesKelvin,
-                                          std::vector<MagmaOceanInterfaceFlux>& fluxesOut,
-                                          core::WorkQueue* workQueue) {
+                                          std::vector<MagmaOceanInterfaceFlux>& fluxesOut, core::WorkQueue* workQueue) {
     const std::size_t interfaceCount = network.magmaOceanRadialInterfaces.size();
     fluxesOut.resize(interfaceCount);
     if (interfaceCount == 0U || network.columnCount == 0U || network.radialLayerCount == 0U) {
@@ -50,11 +50,19 @@ void evaluateAllMagmaOceanInterfaceFluxes(const ConductanceNetwork& network, con
                 }
                 const double upperTemperature = temperaturesKelvin[interfaceData.upperCellIndex];
                 if (upperLayer == 0U) {
-                    fluxesOut[slot] = evaluateMagmaOceanInterfaceFlux(
-                        interfaceData, centralCoreTemperature, centralCoreLiquidFraction, centralCoreLiquidDerivative,
-                        upperTemperature);
+                    if (!(interfaceData.adiabaticTemperatureRatio * centralCoreTemperature > upperTemperature)) {
+                        fluxesOut[slot] = {};
+                        continue;
+                    }
+                    fluxesOut[slot] = evaluateMagmaOceanInterfaceFlux(interfaceData, centralCoreTemperature,
+                                                                      centralCoreLiquidFraction,
+                                                                      centralCoreLiquidDerivative, upperTemperature);
                 } else {
                     const double lowerTemperature = temperaturesKelvin[interfaceData.lowerCellIndex];
+                    if (!(interfaceData.adiabaticTemperatureRatio * lowerTemperature > upperTemperature)) {
+                        fluxesOut[slot] = {};
+                        continue;
+                    }
                     const auto [lowerLiquidFraction, lowerLiquidDerivative] = evaluateCellLiquidFractionAndDerivative(
                         caloricTable, interfaceData.lowerCellIndex, lowerTemperature);
                     fluxesOut[slot] = evaluateMagmaOceanInterfaceFlux(
@@ -254,7 +262,8 @@ double computeAdaptiveSubstepSeconds(const ConductanceNetwork& network, const Ce
         return remainingSeconds;
     }
     // Internal turbulent magma-ocean adiabatic equilibration is handled unconditionally stably by the exact implicit
-    // Backward Euler radial Jacobian; size adaptive substeps strictly by physical radiative, conductive, and source rates.
+    // Backward Euler radial Jacobian; size adaptive substeps strictly by physical radiative, conductive, and source
+    // rates.
     const std::size_t totalCells = network.cellCount;
     const std::size_t chunkCount = (totalCells + thermalResidualChunkSize - 1U) / thermalResidualChunkSize;
     std::array<double, inlineThermalChunkCapacity> inlineMinimums{};
@@ -331,10 +340,9 @@ double computeAdaptiveSubstepSeconds(const ConductanceNetwork& network, const Ce
                         const auto [unusedLowerEnergy, lowerHeatCapacity] = evaluateCellEnergyAndHeatCapacity(
                             caloricTable, interfaceData.lowerCellIndex, lowerTemperature);
                         effectiveHeatCapacity += chainCoupling * lowerHeatCapacity;
-                        accumulatedAdiabaticMarginKelvin =
-                            std::min(prospectiveExcessKelvin,
-                                     accumulatedAdiabaticMarginKelvin /
-                                         std::max(interfaceData.adiabaticTemperatureRatio, 0.1));
+                        accumulatedAdiabaticMarginKelvin = std::min(
+                            prospectiveExcessKelvin,
+                            accumulatedAdiabaticMarginKelvin / std::max(interfaceData.adiabaticTemperatureRatio, 0.1));
                     }
                 }
             }

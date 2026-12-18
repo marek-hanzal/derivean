@@ -91,13 +91,13 @@ void applyExactMagmaOceanJacobian(const ConductanceNetwork& network, std::span<c
             const std::size_t rowEnd = network.rowOffsets[cellIndex + 1U];
             double neighborSum = 0.0;
             for (std::size_t entry = rowBegin; entry < rowEnd; ++entry) {
-                neighborSum += network.neighborConductancesWattsPerKelvin[entry] *
-                               inputVector[network.neighborCells[entry]];
+                neighborSum +=
+                    network.neighborConductancesWattsPerKelvin[entry] * inputVector[network.neighborCells[entry]];
             }
-            double rowResult =
-                (diagonalBaseTerms[cellIndex] + substepSeconds * network.diagonalConductanceSumsWattsPerKelvin[cellIndex]) *
-                    inputValue -
-                substepSeconds * neighborSum;
+            double rowResult = (diagonalBaseTerms[cellIndex] +
+                                substepSeconds * network.diagonalConductanceSumsWattsPerKelvin[cellIndex]) *
+                                   inputValue -
+                               substepSeconds * neighborSum;
             if (cellIndex == 0U) {
                 world::CompensatedSum coreFluxDelta{};
                 for (std::size_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
@@ -120,18 +120,18 @@ void applyExactMagmaOceanJacobian(const ConductanceNetwork& network, std::span<c
                 if (incomingFlux.lowerTemperatureSlopeWattsPerKelvin > 0.0 ||
                     incomingFlux.upperTemperatureSlopeWattsPerKelvin > 0.0) {
                     const std::size_t lowerCell = (layerIndex == 0U) ? 0U : (cellIndex - 1U);
-                    rowResult += substepSeconds * (incomingFlux.upperTemperatureSlopeWattsPerKelvin * inputValue -
-                                                   incomingFlux.lowerTemperatureSlopeWattsPerKelvin *
-                                                       inputVector[lowerCell]);
+                    rowResult +=
+                        substepSeconds * (incomingFlux.upperTemperatureSlopeWattsPerKelvin * inputValue -
+                                          incomingFlux.lowerTemperatureSlopeWattsPerKelvin * inputVector[lowerCell]);
                 }
                 if (layerIndex + 1U < radialLayerCount) {
                     const auto& outgoingFlux = magmaOceanFluxes[lowerSlot + 1U];
                     if (outgoingFlux.lowerTemperatureSlopeWattsPerKelvin > 0.0 ||
                         outgoingFlux.upperTemperatureSlopeWattsPerKelvin > 0.0) {
                         const std::size_t upperCell = cellIndex + 1U;
-                        rowResult += substepSeconds * (outgoingFlux.lowerTemperatureSlopeWattsPerKelvin * inputValue -
-                                                       outgoingFlux.upperTemperatureSlopeWattsPerKelvin *
-                                                           inputVector[upperCell]);
+                        rowResult += substepSeconds *
+                                     (outgoingFlux.lowerTemperatureSlopeWattsPerKelvin * inputValue -
+                                      outgoingFlux.upperTemperatureSlopeWattsPerKelvin * inputVector[upperCell]);
                     }
                 }
             }
@@ -154,10 +154,11 @@ void applyColumnTridiagonalPreconditioner(std::size_t columnCount, std::size_t r
             for (std::size_t reverseIndex = topLayer; reverseIndex > 0U; --reverseIndex) {
                 const std::size_t layerIndex = reverseIndex - 1U;
                 const std::size_t slot = columnOffset + layerIndex;
-                reducedBuffer[slot] = inputVector[1U + slot] +
-                                      workspace.columnUpperMultipliers[slot] * reducedBuffer[slot + 1U];
+                reducedBuffer[slot] =
+                    inputVector[1U + slot] + workspace.columnUpperMultipliers[slot] * reducedBuffer[slot + 1U];
             }
-            coreRightHandSides[columnIndex] = workspace.columnCoreMultipliers[columnIndex] * reducedBuffer[columnOffset];
+            coreRightHandSides[columnIndex] =
+                workspace.columnCoreMultipliers[columnIndex] * reducedBuffer[columnOffset];
         }
     });
 
@@ -197,10 +198,9 @@ std::expected<void, std::string> solveMagmaOceanLinearThermalSystem(
     const std::size_t columnCount = static_cast<std::size_t>(network.columnCount);
     const std::size_t radialLayerCount = static_cast<std::size_t>(network.radialLayerCount);
     const std::size_t radialSlotCount = columnCount * radialLayerCount;
-    if (totalCells == 0U || columnCount == 0U || radialLayerCount == 0U ||
-        totalCells != 1U + radialSlotCount || diagonalBaseTerms.size() != totalCells ||
-        rightHandSide.size() != totalCells || magmaOceanFluxes.size() != radialSlotCount ||
-        !(substepSeconds >= 0.0) || !std::isfinite(substepSeconds)) {
+    if (totalCells == 0U || columnCount == 0U || radialLayerCount == 0U || totalCells != 1U + radialSlotCount ||
+        diagonalBaseTerms.size() != totalCells || rightHandSide.size() != totalCells ||
+        magmaOceanFluxes.size() != radialSlotCount || !(substepSeconds >= 0.0) || !std::isfinite(substepSeconds)) {
         return std::unexpected("Magma-ocean linear thermal solver received invalid system dimensions");
     }
 
@@ -244,22 +244,9 @@ std::expected<void, std::string> solveMagmaOceanLinearThermalSystem(
                 const std::size_t layerIndex = reverseIndex - 1U;
                 const std::size_t slot = columnOffset + layerIndex;
                 const std::size_t cellIndex = 1U + slot;
-                const std::size_t lowerNeighbor = (layerIndex == 0U) ? 0U : (cellIndex - 1U);
-                const std::size_t upperNeighbor = (layerIndex + 1U < radialLayerCount) ? (cellIndex + 1U) : totalCells;
-
-                double radialDownConductance = 0.0;
-                double horizontalConductanceSum = 0.0;
-                const std::size_t rowBegin = network.rowOffsets[cellIndex];
-                const std::size_t rowEnd = network.rowOffsets[cellIndex + 1U];
-                for (std::size_t entry = rowBegin; entry < rowEnd; ++entry) {
-                    const std::uint32_t neighborCell = network.neighborCells[entry];
-                    const double conductance = network.neighborConductancesWattsPerKelvin[entry];
-                    if (neighborCell == lowerNeighbor) {
-                        radialDownConductance = conductance;
-                    } else if (neighborCell != upperNeighbor) {
-                        horizontalConductanceSum += conductance;
-                    }
-                }
+                const auto& interfaceData = network.magmaOceanRadialInterfaces[slot];
+                const double radialDownConductance = interfaceData.radialDownConductanceWattsPerKelvin;
+                const double horizontalConductanceSum = interfaceData.upperCellHorizontalConductanceSumWattsPerKelvin;
 
                 const auto& incomingFlux = magmaOceanFluxes[slot];
                 const double lowerCoupling =
@@ -272,11 +259,11 @@ std::expected<void, std::string> solveMagmaOceanLinearThermalSystem(
                     return;
                 }
 
-                // Exact cancellation-free M-matrix elimination: remainder_k = localDiagonal_k + a_{k+1} * (rem_{k+1} / d_{k+1}).
-                const double remainder =
-                    (layerIndex + 1U < radialLayerCount)
-                        ? (localDiagonal + nextLowerCoupling * (nextRemainder / nextPivot))
-                        : localDiagonal;
+                // Exact cancellation-free M-matrix elimination: remainder_k = localDiagonal_k + a_{k+1} * (rem_{k+1} /
+                // d_{k+1}).
+                const double remainder = (layerIndex + 1U < radialLayerCount)
+                                             ? (localDiagonal + nextLowerCoupling * (nextRemainder / nextPivot))
+                                             : localDiagonal;
                 const double pivot = remainder + upperCoupling;
                 if (!(pivot > 0.0) || !std::isfinite(pivot)) {
                     firstInvalidCell.store(cellIndex, std::memory_order_relaxed);
@@ -300,8 +287,8 @@ std::expected<void, std::string> solveMagmaOceanLinearThermalSystem(
     });
 
     if (const std::size_t invalidCell = firstInvalidCell.load(std::memory_order_relaxed); invalidCell < totalCells) {
-        return std::unexpected(std::format(
-            "Magma-ocean linear thermal solver encountered invalid diagonal at cell {}", invalidCell));
+        return std::unexpected(
+            std::format("Magma-ocean linear thermal solver encountered invalid diagonal at cell {}", invalidCell));
     }
 
     world::CompensatedSum coreSchurDiagonalSum{};
@@ -324,8 +311,7 @@ std::expected<void, std::string> solveMagmaOceanLinearThermalSystem(
     workspace.preconditionedIntermediateResidual.resize(totalCells);
     workspace.matrixTimesIntermediate.resize(totalCells);
 
-    const double targetResidualNormSquared =
-        relativeTolerance * relativeTolerance * rightHandSideNormSquared;
+    const double targetResidualNormSquared = relativeTolerance * relativeTolerance * rightHandSideNormSquared;
     const std::uint32_t iterationLimit = std::max<std::uint32_t>(maximumIterations, 1U);
 
     double previousRho = 1.0;
@@ -351,14 +337,15 @@ std::expected<void, std::string> solveMagmaOceanLinearThermalSystem(
             std::copy(workspace.residual.begin(), workspace.residual.end(), workspace.searchDirection.begin());
         } else {
             const double directionBeta = (currentRho / previousRho) * (stepAlpha / stabilizationOmega);
-            dispatchCellChunks(totalCells, workQueue, [&](std::size_t, std::size_t beginCell, std::size_t endCell) noexcept {
-                for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
-                    workspace.searchDirection[cellIndex] =
-                        workspace.residual[cellIndex] +
-                        directionBeta * (workspace.searchDirection[cellIndex] -
-                                         stabilizationOmega * workspace.matrixTimesDirection[cellIndex]);
-                }
-            });
+            dispatchCellChunks(
+                totalCells, workQueue, [&](std::size_t, std::size_t beginCell, std::size_t endCell) noexcept {
+                    for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+                        workspace.searchDirection[cellIndex] =
+                            workspace.residual[cellIndex] +
+                            directionBeta * (workspace.searchDirection[cellIndex] -
+                                             stabilizationOmega * workspace.matrixTimesDirection[cellIndex]);
+                    }
+                });
         }
 
         applyColumnTridiagonalPreconditioner(columnCount, radialLayerCount, inverseCoreSchurDiagonal, workspace,
@@ -366,7 +353,8 @@ std::expected<void, std::string> solveMagmaOceanLinearThermalSystem(
                                              workspace.columnReducedCoreRightHandSides,
                                              workspace.preconditionedSearchDirection, workQueue);
         applyExactMagmaOceanJacobian(network, diagonalBaseTerms, magmaOceanFluxes, substepSeconds,
-                                     workspace.preconditionedSearchDirection, workspace.matrixTimesDirection, workQueue);
+                                     workspace.preconditionedSearchDirection, workspace.matrixTimesDirection,
+                                     workQueue);
 
         const double shadowDotMatrixDirection = computeDeterministicDotProduct(
             workspace.shadowResidual, workspace.matrixTimesDirection, workspace.dotBlockSums, workQueue);
@@ -375,24 +363,24 @@ std::expected<void, std::string> solveMagmaOceanLinearThermalSystem(
         }
         stepAlpha = currentRho / shadowDotMatrixDirection;
 
-        dispatchCellChunks(totalCells, workQueue, [&](std::size_t, std::size_t beginCell, std::size_t endCell) noexcept {
-            for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
-                workspace.intermediateResidual[cellIndex] =
-                    workspace.residual[cellIndex] - stepAlpha * workspace.matrixTimesDirection[cellIndex];
-            }
-        });
+        dispatchCellChunks(
+            totalCells, workQueue, [&](std::size_t, std::size_t beginCell, std::size_t endCell) noexcept {
+                for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+                    workspace.intermediateResidual[cellIndex] =
+                        workspace.residual[cellIndex] - stepAlpha * workspace.matrixTimesDirection[cellIndex];
+                }
+            });
 
         const double intermediateNormSquared = computeDeterministicDotProduct(
             workspace.intermediateResidual, workspace.intermediateResidual, workspace.dotBlockSums, workQueue);
         iterationsOut = iteration + 1U;
         if (std::isfinite(intermediateNormSquared) && intermediateNormSquared <= targetResidualNormSquared) {
-            dispatchCellChunks(totalCells, workQueue,
-                               [&](std::size_t, std::size_t beginCell, std::size_t endCell) noexcept {
-                                   for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
-                                       solutionOut[cellIndex] +=
-                                           stepAlpha * workspace.preconditionedSearchDirection[cellIndex];
-                                   }
-                               });
+            dispatchCellChunks(
+                totalCells, workQueue, [&](std::size_t, std::size_t beginCell, std::size_t endCell) noexcept {
+                    for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+                        solutionOut[cellIndex] += stepAlpha * workspace.preconditionedSearchDirection[cellIndex];
+                    }
+                });
             return {};
         }
 
@@ -408,19 +396,19 @@ std::expected<void, std::string> solveMagmaOceanLinearThermalSystem(
             workspace.matrixTimesIntermediate, workspace.matrixTimesIntermediate, workspace.dotBlockSums, workQueue);
         const double matrixIntermediateDotResidual = computeDeterministicDotProduct(
             workspace.matrixTimesIntermediate, workspace.intermediateResidual, workspace.dotBlockSums, workQueue);
-        stabilizationOmega = (matrixIntermediateDotSelf > 1.0e-300)
-                                 ? (matrixIntermediateDotResidual / matrixIntermediateDotSelf)
-                                 : 0.0;
+        stabilizationOmega =
+            (matrixIntermediateDotSelf > 1.0e-300) ? (matrixIntermediateDotResidual / matrixIntermediateDotSelf) : 0.0;
 
-        dispatchCellChunks(totalCells, workQueue, [&](std::size_t, std::size_t beginCell, std::size_t endCell) noexcept {
-            for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
-                solutionOut[cellIndex] += stepAlpha * workspace.preconditionedSearchDirection[cellIndex] +
-                                          stabilizationOmega * workspace.preconditionedIntermediateResidual[cellIndex];
-                workspace.residual[cellIndex] =
-                    workspace.intermediateResidual[cellIndex] -
-                    stabilizationOmega * workspace.matrixTimesIntermediate[cellIndex];
-            }
-        });
+        dispatchCellChunks(
+            totalCells, workQueue, [&](std::size_t, std::size_t beginCell, std::size_t endCell) noexcept {
+                for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+                    solutionOut[cellIndex] +=
+                        stepAlpha * workspace.preconditionedSearchDirection[cellIndex] +
+                        stabilizationOmega * workspace.preconditionedIntermediateResidual[cellIndex];
+                    workspace.residual[cellIndex] = workspace.intermediateResidual[cellIndex] -
+                                                    stabilizationOmega * workspace.matrixTimesIntermediate[cellIndex];
+                }
+            });
 
         latestResidualNormSquared =
             computeDeterministicDotProduct(workspace.residual, workspace.residual, workspace.dotBlockSums, workQueue);

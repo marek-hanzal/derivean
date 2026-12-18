@@ -1079,12 +1079,16 @@ void checkMagmaOceanTurbulentConvectiveCoolingAndConservation(int& failures) {
     const auto subAdiabaticFlux = evaluateMagmaOceanInterfaceFlux(probeInterface, 2200.0, 0.95, 0.0, 2000.0);
     const auto superAdiabaticFlux = evaluateMagmaOceanInterfaceFlux(probeInterface, 2600.0, 0.95, 0.0, 2100.0);
     const double perturbationKelvin = 1.0e-3;
-    const auto plusLower = evaluateMagmaOceanInterfaceFlux(probeInterface, 2600.0 + perturbationKelvin, 0.95, 0.0, 2100.0);
-    const auto minusLower = evaluateMagmaOceanInterfaceFlux(probeInterface, 2600.0 - perturbationKelvin, 0.95, 0.0, 2100.0);
+    const auto plusLower =
+        evaluateMagmaOceanInterfaceFlux(probeInterface, 2600.0 + perturbationKelvin, 0.95, 0.0, 2100.0);
+    const auto minusLower =
+        evaluateMagmaOceanInterfaceFlux(probeInterface, 2600.0 - perturbationKelvin, 0.95, 0.0, 2100.0);
     const double finiteDiffLowerSlope =
         (plusLower.upwardPowerWatts - minusLower.upwardPowerWatts) / (2.0 * perturbationKelvin);
-    const auto plusUpper = evaluateMagmaOceanInterfaceFlux(probeInterface, 2600.0, 0.95, 0.0, 2100.0 + perturbationKelvin);
-    const auto minusUpper = evaluateMagmaOceanInterfaceFlux(probeInterface, 2600.0, 0.95, 0.0, 2100.0 - perturbationKelvin);
+    const auto plusUpper =
+        evaluateMagmaOceanInterfaceFlux(probeInterface, 2600.0, 0.95, 0.0, 2100.0 + perturbationKelvin);
+    const auto minusUpper =
+        evaluateMagmaOceanInterfaceFlux(probeInterface, 2600.0, 0.95, 0.0, 2100.0 - perturbationKelvin);
     const double finiteDiffUpperSlope =
         -(plusUpper.upwardPowerWatts - minusUpper.upwardPowerWatts) / (2.0 * perturbationKelvin);
     requireSimulationCondition(
