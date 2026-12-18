@@ -589,12 +589,12 @@ void checkProvenanceExactInventoryParityAcrossSurfacePhases(int& failures) {
     // solidified deposition, and surfaceCap compaction into lowerCrust/upperCrust.
     const std::vector<crustalSurface::ColumnCrustDifferentiationIncrement> crustIncrements{
         {.mantleColumnIndex = 0U,
-         .productSpeciesKey = basaltKey,
          .targetLayerIndex = crustalSurface::lowerCrustLayerIndex,
+         .productSpeciesKey = basaltKey,
          .productVolumeCubicMeters = 4.0e14},
         {.mantleColumnIndex = 1U,
-         .productSpeciesKey = felsicKey,
          .targetLayerIndex = crustalSurface::upperCrustLayerIndex,
+         .productSpeciesKey = felsicKey,
          .productVolumeCubicMeters = 2.0e14},
     };
     crustalSurface::SurfaceFluidSourceRecord activeFluidSource{};

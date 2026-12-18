@@ -137,6 +137,12 @@ namespace derivean::simulation::test {
             return false;
         }
     }
+    for (std::size_t layerIndex = 0U; layerIndex < crustalSurface::crustalStratigraphyLayerCount; ++layerIndex) {
+        if (!areFloatSpansBitwiseEqual(firstSurface.layerBoundWaterMassPerSquareMeter[layerIndex],
+                                       secondSurface.layerBoundWaterMassPerSquareMeter[layerIndex])) {
+            return false;
+        }
+    }
     return areFloatSpansBitwiseEqual(firstSurface.surfaceElevationMeters, secondSurface.surfaceElevationMeters) &&
            areFloatSpansBitwiseEqual(firstSurface.plateVelocityEastMetersPerSecond,
                                      secondSurface.plateVelocityEastMetersPerSecond) &&
@@ -150,9 +156,7 @@ namespace derivean::simulation::test {
            areFloatSpansBitwiseEqual(firstSurface.thermalLithosphereThicknessMeters,
                                      secondSurface.thermalLithosphereThicknessMeters) &&
            areFloatSpansBitwiseEqual(firstSurface.depletedMantleKeelThicknessMeters,
-                                     secondSurface.depletedMantleKeelThicknessMeters) &&
-           areFloatSpansBitwiseEqual(firstSurface.boundWaterMassPerSquareMeter,
-                                     secondSurface.boundWaterMassPerSquareMeter);
+                                     secondSurface.depletedMantleKeelThicknessMeters);
 }
 
 } // namespace derivean::simulation::test
