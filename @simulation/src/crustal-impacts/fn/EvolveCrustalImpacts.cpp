@@ -287,11 +287,38 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
         bool retired = false;
     };
 
+    // Exact Euclidean-chord 3D spatial grid over unit-sphere coordinates [-1, 1]^3 eliminates O(N^2) overprinting
+    // scans on multi-100k crater bombardment steps while preserving bit-for-bit identical retirement decisions.
+    constexpr int overprintGridDimension = 32;
+    constexpr std::size_t overprintGridBinCount =
+        static_cast<std::size_t>(overprintGridDimension) * overprintGridDimension * overprintGridDimension;
+    constexpr double overprintGridInverseWidth = 0.5 * static_cast<double>(overprintGridDimension);
+    const auto computeOverprintAxisBin = [](double coordinate) noexcept {
+        return std::clamp(static_cast<int>(std::floor((coordinate + 1.0) * overprintGridInverseWidth)), 0,
+                          overprintGridDimension - 1);
+    };
+    const auto flattenOverprintBin = [](int binX, int binY, int binZ) noexcept {
+        return static_cast<std::size_t>((binZ * overprintGridDimension + binY) * overprintGridDimension + binX);
+    };
+
     std::vector<ActiveMacroCraterFootprint> activeFootprints;
+    std::vector<std::int32_t> overprintBinHeads(overprintGridBinCount, -1);
+    std::vector<std::int32_t> overprintNextInBin;
     activeFootprints.reserve(retainedMacroCraters.size() + 64U);
+    overprintNextInBin.reserve(retainedMacroCraters.size() + 64U);
+    const auto registerActiveFootprint = [&](const ActiveMacroCraterFootprint& footprint) {
+        const auto footprintIndex = static_cast<std::int32_t>(activeFootprints.size());
+        const std::size_t binIndex = flattenOverprintBin(computeOverprintAxisBin(footprint.centerDirectionX),
+                                                         computeOverprintAxisBin(footprint.centerDirectionY),
+                                                         computeOverprintAxisBin(footprint.centerDirectionZ));
+        activeFootprints.push_back(footprint);
+        overprintNextInBin.push_back(overprintBinHeads[binIndex]);
+        overprintBinHeads[binIndex] = footprintIndex;
+    };
+
     for (std::size_t index = 0U; index < retainedMacroCraters.size(); ++index) {
         const auto& existing = retainedMacroCraters[index];
-        activeFootprints.push_back(ActiveMacroCraterFootprint{
+        registerActiveFootprint(ActiveMacroCraterFootprint{
             .centerDirectionX = static_cast<double>(existing.centerDirectionX),
             .centerDirectionY = static_cast<double>(existing.centerDirectionY),
             .centerDirectionZ = static_cast<double>(existing.centerDirectionZ),
@@ -450,6 +477,14 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
             .causeEventIdentifier = bolideEventIdentifier,
         };
 
+        const bool bakeDirectly = (response.finalRimDiameterMeters >= bakedResolutionDiameterMeters);
+        const bool canStoreRetainedAndBirthRecord =
+            !bakeDirectly && (retainedMacroCraters.size() < retainedMacroCraters.maximumRecordCount()) &&
+            (catalogInOut.craterBirthRecords.size() < catalogInOut.craterBirthRecords.maximumRecordCount());
+        const std::uint64_t assignedBirthPayloadIndex =
+            canStoreRetainedAndBirthRecord ? static_cast<std::uint64_t>(catalogInOut.craterBirthRecords.size())
+                                           : history::invalidHistoryPayloadIndex;
+
         if (inputs.historyLedger != nullptr) {
             const history::HistoryEventRecord craterEvent{
                 .causeEventIdentifier = bolideEventIdentifier,
@@ -470,10 +505,13 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
                     },
                 .primaryQuantity = response.finalRimDiameterMeters,
                 .secondaryQuantity = dimensions.excavationDepthMeters,
-                .payloadChannelIndex = retainedMacroCraters.size(),
+                .payloadChannelIndex = assignedBirthPayloadIndex,
             };
             if (const auto recordedCrater = inputs.historyLedger->recordEvent(craterEvent); recordedCrater) {
                 record.historyEventIdentifier = *recordedCrater;
+                if (canStoreRetainedAndBirthRecord) {
+                    static_cast<void>(catalogInOut.craterBirthRecords.append(record));
+                }
             }
         }
 
@@ -487,27 +525,43 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
             0.5 * std::min(newRimRadiusMeters / std::max(inputs.planetRadiusMeters, 1.0), std::numbers::pi);
         const double maximumOverprintChord = 2.0 * std::sin(overprintHalfArcRadians);
         const double maximumOverprintChordSquared = maximumOverprintChord * maximumOverprintChord;
-        for (auto& active : activeFootprints) {
-            if (active.retired || !(active.rimRadiusMeters < newRimRadiusMeters)) {
-                continue;
-            }
-            const double deltaX = active.centerDirectionX - newCenterX;
-            const double deltaY = active.centerDirectionY - newCenterY;
-            const double deltaZ = active.centerDirectionZ - newCenterZ;
-            if ((deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ) < maximumOverprintChordSquared) {
-                active.retired = true;
-                anyMacroCraterOverprinted = true;
+        const double queryChordWithMargin = maximumOverprintChord + 1.0e-12;
+        const int minimumBinX = computeOverprintAxisBin(newCenterX - queryChordWithMargin);
+        const int maximumBinX = computeOverprintAxisBin(newCenterX + queryChordWithMargin);
+        const int minimumBinY = computeOverprintAxisBin(newCenterY - queryChordWithMargin);
+        const int maximumBinY = computeOverprintAxisBin(newCenterY + queryChordWithMargin);
+        const int minimumBinZ = computeOverprintAxisBin(newCenterZ - queryChordWithMargin);
+        const int maximumBinZ = computeOverprintAxisBin(newCenterZ + queryChordWithMargin);
+        for (int binZ = minimumBinZ; binZ <= maximumBinZ; ++binZ) {
+            for (int binY = minimumBinY; binY <= maximumBinY; ++binY) {
+                for (int binX = minimumBinX; binX <= maximumBinX; ++binX) {
+                    for (std::int32_t candidateIndex = overprintBinHeads[flattenOverprintBin(binX, binY, binZ)];
+                         candidateIndex >= 0;
+                         candidateIndex = overprintNextInBin[static_cast<std::size_t>(candidateIndex)]) {
+                        auto& active = activeFootprints[static_cast<std::size_t>(candidateIndex)];
+                        if (active.retired || !(active.rimRadiusMeters < newRimRadiusMeters)) {
+                            continue;
+                        }
+                        const double deltaX = active.centerDirectionX - newCenterX;
+                        const double deltaY = active.centerDirectionY - newCenterY;
+                        const double deltaZ = active.centerDirectionZ - newCenterZ;
+                        if ((deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ) < maximumOverprintChordSquared) {
+                            active.retired = true;
+                            anyMacroCraterOverprinted = true;
+                        }
+                    }
+                }
             }
         }
 
-        if (response.finalRimDiameterMeters >= bakedResolutionDiameterMeters) {
+        if (bakeDirectly) {
             bakeImpactCraterIntoSurfaceGrid(surfaceGrid, inputs.planetRadiusMeters, record, catalogInOut,
                                             surfaceFeedbackOut);
             ++summary.newlyBakedBasinCount;
         } else {
             const std::size_t appendedIndex = retainedMacroCraters.size();
             if (retainedMacroCraters.append(record).has_value()) {
-                activeFootprints.push_back(ActiveMacroCraterFootprint{
+                registerActiveFootprint(ActiveMacroCraterFootprint{
                     .centerDirectionX = newCenterX,
                     .centerDirectionY = newCenterY,
                     .centerDirectionZ = newCenterZ,
@@ -546,6 +600,45 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
     ++catalogInOut.completedStepCount;
     summary.survivingMacroCraterCount = static_cast<std::uint32_t>(catalogInOut.macroCraters.size());
     return summary;
+}
+
+const ImpactCraterRecord* findSurvivingMacroCraterByEventIdentifier(const ImpactCraterCatalog& catalog,
+                                                                    std::uint64_t historyEventIdentifier) noexcept {
+    if (historyEventIdentifier == history::invalidHistoryEventIdentifier) {
+        return nullptr;
+    }
+    for (std::size_t index = 0U; index < catalog.macroCraters.size(); ++index) {
+        const ImpactCraterRecord& candidate = catalog.macroCraters[index];
+        if (candidate.historyEventIdentifier == historyEventIdentifier) {
+            return &candidate;
+        }
+    }
+    return nullptr;
+}
+
+const ImpactCraterRecord* findCraterBirthRecordByEventIdentifier(const ImpactCraterCatalog& catalog,
+                                                                 std::uint64_t historyEventIdentifier) noexcept {
+    if (historyEventIdentifier == history::invalidHistoryEventIdentifier || catalog.craterBirthRecords.empty()) {
+        return nullptr;
+    }
+    const std::size_t index = catalog.craterBirthRecords.lowerBoundByKey(historyEventIdentifier,
+                                                                         [](const ImpactCraterRecord& record) noexcept {
+                                                                             return record.historyEventIdentifier;
+                                                                         });
+    if (index >= catalog.craterBirthRecords.size()) {
+        return nullptr;
+    }
+    const ImpactCraterRecord& candidate = catalog.craterBirthRecords[index];
+    return candidate.historyEventIdentifier == historyEventIdentifier ? &candidate : nullptr;
+}
+
+const ImpactCraterRecord* findCraterBirthRecordByPayloadIndex(const ImpactCraterCatalog& catalog,
+                                                              std::uint64_t payloadChannelIndex) noexcept {
+    if (payloadChannelIndex == history::invalidHistoryPayloadIndex ||
+        payloadChannelIndex >= catalog.craterBirthRecords.size()) {
+        return nullptr;
+    }
+    return &catalog.craterBirthRecords[static_cast<std::size_t>(payloadChannelIndex)];
 }
 
 } // namespace derivean::simulation::crustalImpacts

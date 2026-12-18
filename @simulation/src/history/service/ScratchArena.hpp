@@ -69,6 +69,7 @@ class ScratchArena final {
     std::byte* primaryStorage_ = nullptr;
     std::size_t primaryCapacityBytes_ = 0U;
     std::size_t primaryOffsetBytes_ = 0U;
+    std::size_t overflowAllocatedBytes_ = 0U;
     std::size_t usedBytes_ = 0U;
     std::size_t totalCommittedBytes_ = 0U;
     std::size_t highWaterMarkBytes_ = 0U;

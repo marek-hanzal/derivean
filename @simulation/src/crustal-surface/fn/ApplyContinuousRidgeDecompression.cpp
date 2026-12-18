@@ -328,7 +328,8 @@ RidgeDecompressionSubstepSummary applyContinuousRidgeDecompressionSubstep(
                 const double addedVolume = totalAccretedThicknessMeters * cellArea;
                 const double addedMass = addedVolume * ridgeBasaltDensity;
                 if (trackProvenance) {
-                    injectMantleExtractionProvenance(stateInOut.provenanceState, currentCell, addedMass,
+                    injectMantleExtractionProvenance(stateInOut.provenanceState, provenanceLowerCrustReservoirIndex,
+                                                     currentCell, addedMass,
                                                      stateInOut.provenanceState.currentElapsedSeconds, false);
                 }
                 cellAccretedMassKilogramsInOut[currentCell] += addedMass;

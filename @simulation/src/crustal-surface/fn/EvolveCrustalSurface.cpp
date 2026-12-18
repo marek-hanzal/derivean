@@ -8,6 +8,7 @@
 #include "crustal-surface/fn/AdvectCrustalStratigraphy.hpp"
 #include "crustal-surface/fn/ApplyImpactSurfaceFeedback.hpp"
 #include "crustal-surface/fn/BuildThinShellPlateOperator.hpp"
+#include "crustal-surface/fn/CrustalHydrationHelpers.hpp"
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
 #include "crustal-surface/fn/EvolveSurfaceFluidTransport.hpp"
 #include "crustal-surface/fn/InitializeCrustalSurface.hpp"
@@ -236,9 +237,7 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
     if (workingState.depletedMantleKeelThicknessMeters.size() != surfaceGrid.totalCellCount) {
         workingState.depletedMantleKeelThicknessMeters.assign(surfaceGrid.totalCellCount, 0.0F);
     }
-    if (workingState.boundWaterMassPerSquareMeter.size() != surfaceGrid.totalCellCount) {
-        workingState.boundWaterMassPerSquareMeter.assign(surfaceGrid.totalCellCount, 0.0F);
-    }
+    ensureLayerBoundWaterStorageInitialized(workingState, surfaceGrid.totalCellCount);
     if (workingState.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter.size() != surfaceGrid.totalCellCount) {
         workingState.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter.assign(surfaceGrid.totalCellCount, 0.0F);
     }

@@ -87,4 +87,18 @@ struct CrustalImpactEvolutionSummary {
     ImpactCraterCatalog& catalogInOut, CrustalImpactSurfaceFeedback* surfaceFeedbackOut = nullptr,
     core::WorkQueue* workQueue = nullptr);
 
+// Resolves a currently surviving macro crater strictly by its unique causal historyEventIdentifier (never by mutable
+// compacted vector slot). Returns nullptr if the crater was baked directly, overprinted, retired, or evicted.
+[[nodiscard]] const ImpactCraterRecord* findSurvivingMacroCraterByEventIdentifier(
+    const ImpactCraterCatalog& catalog, std::uint64_t historyEventIdentifier) noexcept;
+
+// Resolves the immutable birth description of a retained macro crater by its unique causal historyEventIdentifier.
+[[nodiscard]] const ImpactCraterRecord* findCraterBirthRecordByEventIdentifier(
+    const ImpactCraterCatalog& catalog, std::uint64_t historyEventIdentifier) noexcept;
+
+// Resolves the immutable birth description of a retained macro crater by HistoryEventRecord::payloadChannelIndex.
+// Returns nullptr when payloadChannelIndex is history::invalidHistoryPayloadIndex (baked directly) or out of bounds.
+[[nodiscard]] const ImpactCraterRecord* findCraterBirthRecordByPayloadIndex(const ImpactCraterCatalog& catalog,
+                                                                            std::uint64_t payloadChannelIndex) noexcept;
+
 } // namespace derivean::simulation::crustalImpacts

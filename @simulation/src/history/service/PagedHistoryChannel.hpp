@@ -199,8 +199,10 @@ class PagedHistoryChannel final {
     }
 
     template <typename Callback>
-    std::size_t consumePublished(HistoryConsumerCursor& cursor, Callback&& callback) const {
-        const std::size_t safePublishedCount = publishedCount_.load(std::memory_order_acquire);
+    std::size_t consumePublishedUpTo(HistoryConsumerCursor& cursor, std::size_t publishedLimit,
+                                     Callback&& callback) const {
+        const std::size_t safePublishedCount =
+            std::min(publishedLimit, publishedCount_.load(std::memory_order_acquire));
         std::size_t consumedCount = 0U;
         while (cursor.nextRecordIndex < safePublishedCount) {
             const std::size_t recordIndex = cursor.nextRecordIndex;
@@ -209,6 +211,12 @@ class PagedHistoryChannel final {
             ++consumedCount;
         }
         return consumedCount;
+    }
+
+    template <typename Callback>
+    std::size_t consumePublished(HistoryConsumerCursor& cursor, Callback&& callback) const {
+        const std::size_t safePublishedCount = publishedCount_.load(std::memory_order_acquire);
+        return consumePublishedUpTo(cursor, safePublishedCount, std::forward<Callback>(callback));
     }
 
     [[nodiscard]] std::size_t size() const noexcept {

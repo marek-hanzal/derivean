@@ -5,6 +5,7 @@
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
 #include "crustal-surface/fn/TransportCrustalProvenance.hpp"
 #include "crustal-surface/schema/CrustalSurfaceState.hpp"
+#include "history/service/ScratchArena.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -47,6 +48,7 @@ struct LayerAdvectionScratch {
     std::vector<double> priorLayerDensitiesKilogramsPerCubicMeter;
     std::vector<double> provenanceDonorOutflowMassesKilograms;
     std::vector<ProvenanceIncomingCellFlux> provenanceIncomingFluxes;
+    history::ScratchArena provenanceScratchArena{};
 };
 
 // Conservatively advects a single crustal stratigraphic layer on the spherical Voronoi mesh using 3-stage

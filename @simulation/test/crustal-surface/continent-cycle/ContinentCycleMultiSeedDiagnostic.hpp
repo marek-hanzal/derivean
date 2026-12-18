@@ -178,9 +178,9 @@ inline void runMultiSeedDryVsHydratedFreeEvolutionDiagnostic(int& failures) {
 
         bool finiteAndNonNegative = true;
         for (std::uint32_t cell = 0U; cell < surfaceState.cellCount; ++cell) {
-            const float water = surfaceState.boundWaterMassPerSquareMeter[cell];
+            const double water = crustalSurface::computeCellTotalBoundWaterMassPerSquareMeter(surfaceState, cell);
             const float upper = surfaceState.layerThicknessMeters[crustalSurface::upperCrustLayerIndex][cell];
-            if (!std::isfinite(water) || water < 0.0F || !std::isfinite(upper) || upper < 0.0F) {
+            if (!std::isfinite(water) || water < 0.0 || !std::isfinite(upper) || upper < 0.0F) {
                 finiteAndNonNegative = false;
                 break;
             }

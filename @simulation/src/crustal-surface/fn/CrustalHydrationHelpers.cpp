@@ -18,6 +18,44 @@
 
 namespace derivean::simulation::crustalSurface {
 
+void ensureLayerBoundWaterStorageInitialized(CrustalSurfaceState& stateInOut, std::uint32_t cellCount) {
+    for (std::uint32_t layerIndex = 0U; layerIndex < crustalStratigraphyLayerCount; ++layerIndex) {
+        if (stateInOut.layerBoundWaterMassPerSquareMeter[layerIndex].size() != cellCount) {
+            stateInOut.layerBoundWaterMassPerSquareMeter[layerIndex].assign(cellCount, 0.0F);
+        }
+    }
+}
+
+bool hasInitializedLayerBoundWaterStorage(const CrustalSurfaceState& state, std::uint32_t cellCount) noexcept {
+    if (cellCount == 0U) {
+        return false;
+    }
+    for (std::uint32_t layerIndex = lowerCrustLayerIndex; layerIndex < crustalStratigraphyLayerCount; ++layerIndex) {
+        if (state.layerBoundWaterMassPerSquareMeter[layerIndex].size() != cellCount) {
+            return false;
+        }
+    }
+    return true;
+}
+
+double readCellLayerBoundWaterMassPerSquareMeter(const CrustalSurfaceState& state, std::uint32_t layerIndex,
+                                                 std::uint32_t cellIndex) noexcept {
+    if (layerIndex >= crustalStratigraphyLayerCount ||
+        cellIndex >= state.layerBoundWaterMassPerSquareMeter[layerIndex].size()) {
+        return 0.0;
+    }
+    return std::max(static_cast<double>(state.layerBoundWaterMassPerSquareMeter[layerIndex][cellIndex]), 0.0);
+}
+
+double computeCellTotalBoundWaterMassPerSquareMeter(const CrustalSurfaceState& state,
+                                                    std::uint32_t cellIndex) noexcept {
+    double totalWaterPerArea = 0.0;
+    for (std::uint32_t layerIndex = lowerCrustLayerIndex; layerIndex < crustalStratigraphyLayerCount; ++layerIndex) {
+        totalWaterPerArea += readCellLayerBoundWaterMassPerSquareMeter(state, layerIndex, cellIndex);
+    }
+    return totalWaterPerArea;
+}
+
 BoundWaterSeedSummary seedHydratedOceanicCrustBoundWater(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
                                                          const SpeciesPropertyLookup& lookup,
                                                          double targetWaterWeightPercent,
@@ -29,7 +67,9 @@ BoundWaterSeedSummary seedHydratedOceanicCrustBoundWater(const world::voronoiSph
     if (cellCount == 0U || stateInOut.cellCount != cellCount) {
         return summary;
     }
-    stateInOut.boundWaterMassPerSquareMeter.assign(cellCount, 0.0F);
+    for (std::uint32_t layerIndex = 0U; layerIndex < crustalStratigraphyLayerCount; ++layerIndex) {
+        stateInOut.layerBoundWaterMassPerSquareMeter[layerIndex].assign(cellCount, 0.0F);
+    }
     stateInOut.totalDegassedWaterMassKilograms = 0.0;
     stateInOut.totalMantleRecycledWaterMassKilograms = 0.0;
     if (!std::isfinite(targetWaterWeightPercent) || !(targetWaterWeightPercent > 0.0)) {
@@ -54,7 +94,8 @@ BoundWaterSeedSummary seedHydratedOceanicCrustBoundWater(const world::voronoiSph
             continue;
         }
 
-        double hostRockMassPerSquareMeter = 0.0;
+        double totalHostRockMassPerSquareMeter = 0.0;
+        std::array<double, crustalStratigraphyLayerCount> layerHostRockMassPerSquareMeter{};
         for (std::uint32_t layerIndex = lowerCrustLayerIndex; layerIndex <= surfaceCapLayerIndex; ++layerIndex) {
             if (!hydrateBuoyantCrustCells && layerIndex == upperCrustLayerIndex) {
                 continue;
@@ -63,6 +104,7 @@ BoundWaterSeedSummary seedHydratedOceanicCrustBoundWater(const world::voronoiSph
                 continue;
             }
             const std::uint32_t entryCount = readLayerSpeciesThicknesses(stateInOut, layerIndex, cellIndex, entries);
+            double layerMass = 0.0;
             for (std::uint32_t slot = 0U; slot < entryCount; ++slot) {
                 const std::uint8_t key = entries[slot].speciesKey;
                 const double thickness = entries[slot].thicknessMeters;
@@ -76,20 +118,31 @@ BoundWaterSeedSummary seedHydratedOceanicCrustBoundWater(const world::voronoiSph
                     equation.volatileCondensationTemperatureKelvin > 0.0) {
                     continue;
                 }
-                hostRockMassPerSquareMeter += thickness * speciesReferenceDensity(lookup, key);
+                layerMass += thickness * speciesReferenceDensity(lookup, key);
             }
+            layerHostRockMassPerSquareMeter[layerIndex] = layerMass;
+            totalHostRockMassPerSquareMeter += layerMass;
         }
-        if (!(hostRockMassPerSquareMeter > 0.0) && fallbackOceanicThicknessMeters > 0.0) {
-            hostRockMassPerSquareMeter = fallbackOceanicThicknessMeters * referenceOceanicDensity;
+        if (!(totalHostRockMassPerSquareMeter > 0.0) && fallbackOceanicThicknessMeters > 0.0) {
+            layerHostRockMassPerSquareMeter[lowerCrustLayerIndex] =
+                fallbackOceanicThicknessMeters * referenceOceanicDensity;
+            totalHostRockMassPerSquareMeter = layerHostRockMassPerSquareMeter[lowerCrustLayerIndex];
         }
-        if (!(hostRockMassPerSquareMeter > 0.0)) {
+        if (!(totalHostRockMassPerSquareMeter > 0.0)) {
             continue;
         }
-        const float waterPerAreaFloat = static_cast<float>(waterMassFraction * hostRockMassPerSquareMeter);
-        if (waterPerAreaFloat > 0.0F) {
-            stateInOut.boundWaterMassPerSquareMeter[cellIndex] = waterPerAreaFloat;
-            const double cellArea = radiusSquaredSquareMeters * surfaceGrid.cellSolidAnglesSteradians[cellIndex];
-            world::accumulate(seededWaterSum, static_cast<double>(waterPerAreaFloat) * cellArea);
+        const double cellArea = radiusSquaredSquareMeters * surfaceGrid.cellSolidAnglesSteradians[cellIndex];
+        bool cellHydrated = false;
+        for (std::uint32_t layerIndex = lowerCrustLayerIndex; layerIndex <= surfaceCapLayerIndex; ++layerIndex) {
+            const float layerWaterPerAreaFloat =
+                static_cast<float>(waterMassFraction * layerHostRockMassPerSquareMeter[layerIndex]);
+            if (layerWaterPerAreaFloat > 0.0F) {
+                stateInOut.layerBoundWaterMassPerSquareMeter[layerIndex][cellIndex] = layerWaterPerAreaFloat;
+                world::accumulate(seededWaterSum, static_cast<double>(layerWaterPerAreaFloat) * cellArea);
+                cellHydrated = true;
+            }
+        }
+        if (cellHydrated) {
             ++summary.hydratedCellCount;
         }
     }
@@ -104,7 +157,7 @@ std::expected<double, std::string> synchronizeSurfaceBoundWaterToThreeDimensiona
     std::span<const thermodynamics::ComponentLaw> laws, world::MaterialFields& fieldsInOut,
     std::vector<thermodynamics::ThermodynamicState>& statesInOut, core::WorkQueue* workQueue) {
     if (!fieldsInOut.grid || fieldsInOut.radialLayerCount == 0U ||
-        crustalSurface.boundWaterMassPerSquareMeter.size() != surfaceGrid.totalCellCount) {
+        !hasInitializedLayerBoundWaterStorage(crustalSurface, surfaceGrid.totalCellCount)) {
         return 0.0;
     }
     const auto* waterEquation = thermodynamics::findMaterialEquationOfState(laws, thermodynamics::waterComponent);
@@ -118,8 +171,7 @@ std::expected<double, std::string> synchronizeSurfaceBoundWaterToThreeDimensiona
     std::vector<double> cellWaterMasses(cellCount, 0.0);
     bool hasAnyWater = false;
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        const double waterPerArea =
-            std::max(static_cast<double>(crustalSurface.boundWaterMassPerSquareMeter[cellIndex]), 0.0);
+        const double waterPerArea = computeCellTotalBoundWaterMassPerSquareMeter(crustalSurface, cellIndex);
         if (waterPerArea > 0.0) {
             cellWaterMasses[cellIndex] =
                 waterPerArea * radiusSquaredSquareMeters * surfaceGrid.cellSolidAnglesSteradians[cellIndex];

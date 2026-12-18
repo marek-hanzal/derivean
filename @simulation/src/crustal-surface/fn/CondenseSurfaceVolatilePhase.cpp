@@ -1,6 +1,7 @@
 #include "crustal-surface/fn/DistributeBuoyantFluidByPermeability.hpp"
 
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
+#include "crustal-surface/fn/TransportCrustalProvenance.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 
 #include <algorithm>
@@ -103,7 +104,7 @@ void accumulateExsolvedVolatileCondensation(const world::voronoiSphere::VoronoiS
 double commitAccumulatedVolatileCondensation(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
                                              double radiusSquaredSquareMeters,
                                              std::vector<PendingVolatileCondensationDeposit>& pendingDepositsInOut,
-                                             CrustalSurfaceState& stateInOut) {
+                                             CrustalSurfaceState& stateInOut, const SpeciesPropertyLookup* lookup) {
     if (pendingDepositsInOut.empty() || !(radiusSquaredSquareMeters > 0.0)) {
         return 0.0;
     }
@@ -123,6 +124,8 @@ double commitAccumulatedVolatileCondensation(const world::voronoiSphere::Voronoi
     });
 
     world::CompensatedSum totalCondensedVolume{};
+    const bool trackProvenance =
+        lookup != nullptr && isCrustalProvenanceActive(stateInOut.provenanceState, stateInOut.cellCount);
     const auto capSlotLookup = buildLayerMultiSpeciesSlotLookup(
         stateInOut.layerMultiSpeciesInventories[surfaceCapLayerIndex], stateInOut.cellCount);
     std::vector<StratigraphyCellSpeciesUpdate> capUpdates;
@@ -137,6 +140,7 @@ double commitAccumulatedVolatileCondensation(const world::voronoiSphere::Voronoi
         if (cellArea > 0.0) {
             std::array<SpeciesThicknessContribution, maximumIndexedSpeciesKey> incomingContributions{};
             std::uint32_t contributionCount = 0U;
+            double cellCondensedMassKilograms = 0.0;
             std::size_t speciesCursor = cursor;
             while (speciesCursor < cellEnd) {
                 const std::uint8_t speciesKey = pendingDepositsInOut[speciesCursor].volatileSpeciesKey;
@@ -152,6 +156,9 @@ double commitAccumulatedVolatileCondensation(const world::voronoiSphere::Voronoi
                         .speciesKey = speciesKey,
                         .thicknessMeters = speciesVolume / cellArea,
                     };
+                    if (trackProvenance) {
+                        cellCondensedMassKilograms += speciesVolume * speciesReferenceDensity(*lookup, speciesKey);
+                    }
                     world::accumulate(totalCondensedVolume, speciesVolume);
                 }
             }
@@ -164,6 +171,11 @@ double commitAccumulatedVolatileCondensation(const world::voronoiSphere::Voronoi
                     stateInOut, surfaceCapLayerIndex, cellIndex, existingCap,
                     std::span<const SpeciesThicknessContribution>(incomingContributions.data(), contributionCount),
                     capUpdates, existingSlot, true);
+                if (trackProvenance && cellCondensedMassKilograms > 0.0) {
+                    injectMantleExtractionProvenance(stateInOut.provenanceState, provenanceSurfaceCapReservoirIndex,
+                                                     cellIndex, cellCondensedMassKilograms,
+                                                     stateInOut.provenanceState.currentElapsedSeconds, true);
+                }
             }
         }
         cursor = cellEnd;

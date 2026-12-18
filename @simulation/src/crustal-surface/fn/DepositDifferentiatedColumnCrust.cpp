@@ -396,10 +396,12 @@ DifferentiatedCrustDepositSummary depositNewlyDifferentiatedColumnCrust(
                             extractedBuoyantThicknessMeters += entry.thicknessMeters;
                         }
                     }
-                    if (trackCellProvenance) {
-                        injectMantleExtractionProvenance(stateInOut.provenanceState, cellIndex, addedMassKilograms,
-                                                         stateInOut.provenanceState.currentElapsedSeconds,
-                                                         targetLayerIndex == surfaceCapLayerIndex);
+                    const std::uint32_t targetProvenanceReservoir =
+                        provenanceReservoirIndexForStratigraphyLayer(targetLayerIndex);
+                    if (trackCellProvenance && targetProvenanceReservoir < provenanceSolidLayerReservoirCount) {
+                        injectMantleExtractionProvenance(
+                            stateInOut.provenanceState, targetProvenanceReservoir, cellIndex, addedMassKilograms,
+                            stateInOut.provenanceState.currentElapsedSeconds, targetLayerIndex == surfaceCapLayerIndex);
                     }
                     if (trackDepletedKeel && extractedBuoyantThicknessMeters > 0.0) {
                         accumulateDepletedMantleKeelFromExtractedBuoyantThickness(
@@ -461,6 +463,11 @@ bool compactSurfaceCapStratigraphy(const SpeciesPropertyLookup& lookup, CrustalS
     const auto& capCells = stateInOut.layerMultiSpeciesInventories[surfaceCapLayerIndex].cellIndices;
     const auto& lowerCells = stateInOut.layerMultiSpeciesInventories[lowerCrustLayerIndex].cellIndices;
     const auto& upperCells = stateInOut.layerMultiSpeciesInventories[upperCrustLayerIndex].cellIndices;
+    const bool trackProvenance = isCrustalProvenanceActive(stateInOut.provenanceState, cellCount);
+    const bool trackLayerBoundWater =
+        stateInOut.layerBoundWaterMassPerSquareMeter[surfaceCapLayerIndex].size() == cellCount &&
+        stateInOut.layerBoundWaterMassPerSquareMeter[lowerCrustLayerIndex].size() == cellCount &&
+        stateInOut.layerBoundWaterMassPerSquareMeter[upperCrustLayerIndex].size() == cellCount;
 
     constexpr std::uint32_t chunkSize = 4096U;
     const std::size_t chunkCount =
@@ -526,12 +533,17 @@ bool compactSurfaceCapStratigraphy(const SpeciesPropertyLookup& lookup, CrustalS
             std::uint32_t buriedLowerCount = 0U;
             std::uint32_t buriedUpperCount = 0U;
             std::uint32_t retainedCount = 0U;
+            double priorCapMassPerArea = 0.0;
+            double buriedLowerMassPerArea = 0.0;
+            double buriedUpperMassPerArea = 0.0;
             for (std::uint32_t index = 0U; index < speciesCount; ++index) {
                 const std::uint8_t key = capSpecies[index].speciesKey;
                 const double thickness = capSpecies[index].thicknessMeters;
                 if (!(thickness > 0.0)) {
                     continue;
                 }
+                const double speciesDensity = speciesReferenceDensity(lookup, key);
+                priorCapMassPerArea += thickness * speciesDensity;
                 if (isVolatileCapSpecies(key)) {
                     retainedSpecies[retainedCount++] = SpeciesThicknessContribution{
                         .speciesKey = key,
@@ -553,11 +565,13 @@ bool compactSurfaceCapStratigraphy(const SpeciesPropertyLookup& lookup, CrustalS
                             .speciesKey = key,
                             .thicknessMeters = buriedThickness,
                         };
+                        buriedUpperMassPerArea += buriedThickness * speciesDensity;
                     } else {
                         buriedLowerSpecies[buriedLowerCount++] = SpeciesThicknessContribution{
                             .speciesKey = key,
                             .thicknessMeters = buriedThickness,
                         };
+                        buriedLowerMassPerArea += buriedThickness * speciesDensity;
                     }
                 }
             }
@@ -584,6 +598,46 @@ bool compactSurfaceCapStratigraphy(const SpeciesPropertyLookup& lookup, CrustalS
                 stateInOut, surfaceCapLayerIndex, cellIndex,
                 std::span<const SpeciesThicknessContribution>(retainedSpecies.data(), retainedCount), capUpdates,
                 capSlot != invalidStratigraphyInventorySlot);
+            if (priorCapMassPerArea > 0.0) {
+                const double toLowerMassFraction = std::clamp(buriedLowerMassPerArea / priorCapMassPerArea, 0.0, 1.0);
+                const double toUpperMassFraction =
+                    std::clamp(buriedUpperMassPerArea / priorCapMassPerArea, 0.0, 1.0 - toLowerMassFraction);
+                if (trackProvenance) {
+                    splitProvenanceSurfaceCapCompactionInCell(stateInOut.provenanceState, cellIndex,
+                                                              toLowerMassFraction, toUpperMassFraction);
+                }
+                if (trackLayerBoundWater) {
+                    const double capWaterPerArea =
+                        std::max(static_cast<double>(
+                                     stateInOut.layerBoundWaterMassPerSquareMeter[surfaceCapLayerIndex][cellIndex]),
+                                 0.0);
+                    if (capWaterPerArea > 0.0) {
+                        const double toLowerWater = capWaterPerArea * toLowerMassFraction;
+                        const double toUpperWater = capWaterPerArea * toUpperMassFraction;
+                        const double retainedWater = std::max(0.0, capWaterPerArea - toLowerWater - toUpperWater);
+                        stateInOut.layerBoundWaterMassPerSquareMeter[surfaceCapLayerIndex][cellIndex] =
+                            static_cast<float>(retainedWater);
+                        if (toLowerWater > 0.0) {
+                            stateInOut.layerBoundWaterMassPerSquareMeter[lowerCrustLayerIndex]
+                                                                        [cellIndex] = static_cast<float>(
+                                std::max(
+                                    static_cast<double>(
+                                        stateInOut.layerBoundWaterMassPerSquareMeter[lowerCrustLayerIndex][cellIndex]),
+                                    0.0) +
+                                toLowerWater);
+                        }
+                        if (toUpperWater > 0.0) {
+                            stateInOut.layerBoundWaterMassPerSquareMeter[upperCrustLayerIndex]
+                                                                        [cellIndex] = static_cast<float>(
+                                std::max(
+                                    static_cast<double>(
+                                        stateInOut.layerBoundWaterMassPerSquareMeter[upperCrustLayerIndex][cellIndex]),
+                                    0.0) +
+                                toUpperWater);
+                        }
+                    }
+                }
+            }
             chunkCompacted[chunkIndex] = 1U;
         }
     };

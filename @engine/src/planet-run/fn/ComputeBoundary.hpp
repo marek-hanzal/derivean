@@ -116,7 +116,7 @@ BoundaryResult<State> computeBoundary(auto& model, core::WorkQueue& queue, const
     }();
     auto verified = verifyPublication<State>(std::move(advanced), base.runIdentity, revision + 1, prepared->after);
     if (verified && runHistory != nullptr) {
-        std::uint64_t intervalPayloadIndex = 0U;
+        std::uint64_t intervalPayloadIndex = simulation::history::invalidHistoryPayloadIndex;
         double potentialEnergyChangeJoules = 0.0;
         if constexpr (requires { (*verified)->lastInterval; }) {
             if ((*verified)->lastInterval.has_value()) {

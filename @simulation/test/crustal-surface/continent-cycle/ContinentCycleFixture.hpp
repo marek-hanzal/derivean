@@ -3,6 +3,7 @@
 #include "chronology/constant/JulianTime.hpp"
 #include "crustal-surface/constant/CratonicKeelConstants.hpp"
 #include "crustal-surface/fn/BuildThinShellPlateOperator.hpp"
+#include "crustal-surface/fn/CrustalHydrationHelpers.hpp"
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
 #include "crustal-surface/fn/TransportCrustalProvenance.hpp"
@@ -41,6 +42,7 @@ inline constexpr double oneMillionYearsSeconds = 1.0e6 * chronology::secondsPerJ
         state.layerPrimarySpeciesKeys[layer].assign(cellCount, mantleKey);
         state.layerSecondarySpeciesKeys[layer].assign(cellCount, 0U);
         state.layerSecondaryFractionBytes[layer].assign(cellCount, 0U);
+        state.layerBoundWaterMassPerSquareMeter[layer].assign(cellCount, 0.0F);
     }
     state.layerThicknessMeters[crustalSurface::basementLayerIndex].assign(cellCount, 20000.0F);
     state.layerPrimarySpeciesKeys[crustalSurface::lowerCrustLayerIndex].assign(cellCount, basaltKey);
@@ -56,7 +58,6 @@ inline constexpr double oneMillionYearsSeconds = 1.0e6 * chronology::secondsPerJ
     state.surfaceFluidHeatFluxWattsPerSquareMeter.assign(cellCount, 0.0F);
     state.thermalLithosphereThicknessMeters.assign(cellCount, 40000.0F);
     state.depletedMantleKeelThicknessMeters.assign(cellCount, 0.0F);
-    state.boundWaterMassPerSquareMeter.assign(cellCount, 0.0F);
     state.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter.assign(cellCount, 0.0F);
     state.subductedSlabPullDirectionEast.assign(cellCount, 0.0F);
     state.subductedSlabPullDirectionNorth.assign(cellCount, 0.0F);
@@ -99,13 +100,13 @@ inline constexpr double oneMillionYearsSeconds = 1.0e6 * chronology::secondsPerJ
 [[nodiscard]] inline double computeTotalBoundWaterMassKilograms(
     const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
     const crustalSurface::CrustalSurfaceState& state) noexcept {
-    if (state.boundWaterMassPerSquareMeter.size() != state.cellCount) {
+    if (!crustalSurface::hasInitializedLayerBoundWaterStorage(state, state.cellCount)) {
         return 0.0;
     }
     const double radiusSquared = state.planetRadiusMeters * state.planetRadiusMeters;
     world::CompensatedSum waterSum{};
     for (std::uint32_t cellIndex = 0U; cellIndex < state.cellCount; ++cellIndex) {
-        const double waterPerArea = std::max(static_cast<double>(state.boundWaterMassPerSquareMeter[cellIndex]), 0.0);
+        const double waterPerArea = crustalSurface::computeCellTotalBoundWaterMassPerSquareMeter(state, cellIndex);
         if (waterPerArea > 0.0) {
             world::accumulate(waterSum,
                               waterPerArea * radiusSquared * surfaceGrid.cellSolidAnglesSteradians[cellIndex]);
@@ -121,12 +122,12 @@ inline constexpr double oneMillionYearsSeconds = 1.0e6 * chronology::secondsPerJ
     if (cohortIdentifier >= provenance.cohortCount || provenance.cellCount != cellCount) {
         return core::Vector3Double{1.0, 0.0, 0.0};
     }
-    const std::size_t rowOffset = static_cast<std::size_t>(cohortIdentifier) * cellCount;
     world::CompensatedSum sumCoordinateX{};
     world::CompensatedSum sumCoordinateY{};
     world::CompensatedSum sumCoordinateZ{};
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        const double cohortMass = provenance.cohortMassesKilograms[rowOffset + cellIndex];
+        const double cohortMass =
+            crustalSurface::computeCellTotalCohortMassKilograms(provenance, cohortIdentifier, cellIndex);
         if (cohortMass > 0.0) {
             const auto& direction = surfaceGrid.cellDirections[cellIndex];
             world::accumulate(sumCoordinateX, cohortMass * direction.coordinateX);

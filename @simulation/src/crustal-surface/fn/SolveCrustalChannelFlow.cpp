@@ -981,6 +981,44 @@ struct SingleChannelSubstepResult {
         substepResult.totalVolumeConservationRelativeError = conservationError.totalVolumeRelativeError;
         substepResult.maximumSpeciesVolumeConservationRelativeError =
             conservationError.maximumSpeciesVolumeRelativeError;
+        if (stateInOut.layerBoundWaterMassPerSquareMeter[lowerCrustLayerIndex].size() == cellCount &&
+            std::ranges::any_of(stateInOut.layerBoundWaterMassPerSquareMeter[lowerCrustLayerIndex],
+                                [](float waterPerArea) noexcept {
+                                    return waterPerArea > 0.0F;
+                                })) {
+            const std::vector<float> priorLowerWater =
+                stateInOut.layerBoundWaterMassPerSquareMeter[lowerCrustLayerIndex];
+            dispatchChannelChunks(
+                cellCount, workQueue, [&](std::size_t /*chunkIndex*/, std::size_t begin, std::size_t end) noexcept {
+                    for (std::size_t cellIndex = begin; cellIndex < end; ++cellIndex) {
+                        const auto currentCell = static_cast<std::uint32_t>(cellIndex);
+                        const double outflowFraction = std::clamp(donorOutflowFractions[currentCell], 0.0, 1.0);
+                        const std::uint8_t count = incomingCounts[currentCell];
+                        if (!(outflowFraction > 0.0) && count == 0U) {
+                            continue;
+                        }
+                        const double retainedWaterPerArea =
+                            (1.0 - outflowFraction) * std::max(static_cast<double>(priorLowerWater[currentCell]), 0.0);
+                        double incomingWaterMass = 0.0;
+                        const std::size_t baseSlot = cellIndex * maximumChannelNeighborsPerCell;
+                        for (std::uint8_t slot = 0U; slot < count; ++slot) {
+                            const auto& flux = incomingFluxes[baseSlot + slot];
+                            const double donorVolume =
+                                mobileThicknesses[flux.donorCellIndex] * cellAreas[flux.donorCellIndex];
+                            const double donorWaterPerArea =
+                                std::max(static_cast<double>(priorLowerWater[flux.donorCellIndex]), 0.0);
+                            if (donorVolume > 0.0 && donorWaterPerArea > 0.0 && flux.crustVolumeCubicMeters > 0.0) {
+                                const double donorWaterMass = donorWaterPerArea * cellAreas[flux.donorCellIndex];
+                                incomingWaterMass +=
+                                    (std::min(flux.crustVolumeCubicMeters / donorVolume, 1.0)) * donorWaterMass;
+                            }
+                        }
+                        stateInOut.layerBoundWaterMassPerSquareMeter[lowerCrustLayerIndex][currentCell] =
+                            static_cast<float>(retainedWaterPerArea +
+                                               (incomingWaterMass * inverseCellAreas[currentCell]));
+                    }
+                });
+        }
         if (isCrustalProvenanceActive(stateInOut.provenanceState, cellCount)) {
             std::vector<double> donorOutflowMasses(cellCount, 0.0);
             std::vector<ProvenanceIncomingCellFlux> provenanceIncoming(static_cast<std::size_t>(cellCount) *
@@ -1002,8 +1040,9 @@ struct SingleChannelSubstepResult {
                         }
                     }
                 });
-            transportProvenanceAlongApprovedFluxes(stateInOut.provenanceState, donorOutflowMasses, incomingCounts,
-                                                   provenanceIncoming, maximumChannelNeighborsPerCell, workQueue);
+            transportProvenanceReservoirAlongApprovedFluxes(
+                stateInOut.provenanceState, provenanceLowerCrustReservoirIndex, donorOutflowMasses, incomingCounts,
+                provenanceIncoming, maximumChannelNeighborsPerCell, workQueue);
         }
     }
     return substepResult;
@@ -1124,6 +1163,11 @@ CrustalChannelFlowSummary solveImplicitCrustalChannelFlow(const world::voronoiSp
         stateInOut.layerSecondaryFractionBytes[lowerCrustLayerIndex];
     const StratigraphyLayerMultiSpeciesInventory initialLowerInventory =
         stateInOut.layerMultiSpeciesInventories[lowerCrustLayerIndex];
+    const bool restoreLowerBoundWaterOnRetry =
+        stateInOut.layerBoundWaterMassPerSquareMeter[lowerCrustLayerIndex].size() == cellCount;
+    const std::vector<float> initialLowerBoundWater =
+        restoreLowerBoundWaterOnRetry ? stateInOut.layerBoundWaterMassPerSquareMeter[lowerCrustLayerIndex]
+                                      : std::vector<float>{};
     const bool restoreProvenanceOnRetry = isCrustalProvenanceActive(stateInOut.provenanceState, cellCount);
     const CrustalProvenanceState initialProvenanceState =
         restoreProvenanceOnRetry ? stateInOut.provenanceState : CrustalProvenanceState{};
@@ -1135,6 +1179,9 @@ CrustalChannelFlowSummary solveImplicitCrustalChannelFlow(const world::voronoiSp
             stateInOut.layerSecondarySpeciesKeys[lowerCrustLayerIndex] = initialLowerSecondary;
             stateInOut.layerSecondaryFractionBytes[lowerCrustLayerIndex] = initialLowerSecondaryFraction;
             stateInOut.layerMultiSpeciesInventories[lowerCrustLayerIndex] = initialLowerInventory;
+            if (restoreLowerBoundWaterOnRetry) {
+                stateInOut.layerBoundWaterMassPerSquareMeter[lowerCrustLayerIndex] = initialLowerBoundWater;
+            }
             if (restoreProvenanceOnRetry) {
                 stateInOut.provenanceState = initialProvenanceState;
             }

@@ -13,6 +13,7 @@
 #include "crustal-impacts/fn/EvolveCrustalImpacts.hpp"
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
 #include "crustal-surface/fn/InitializeCrustalSurface.hpp"
+#include "history/service/CausalHistoryLedger.hpp"
 #include "planet-initialization/fn/InitializePlanet.hpp"
 #include "spherical-multigrid/fn/AcquireSphericalGridHierarchy.hpp"
 #include "thermal-evolution/fn/EvaluateSurfaceLidBalance.hpp"
@@ -322,6 +323,200 @@ void checkCubeSphereAndVoronoiContinuity(int& failures) {
                                "fluence boundaries with non-trivial physical relief");
 }
 
+void checkImmutableCraterBirthLookupAndZeroAliasing(int& failures) {
+    const auto hierarchy = sphericalMultigrid::acquireSphericalGridHierarchy(3U);
+    requireSimulationCondition(failures, hierarchy && !hierarchy->gridsByLevel.empty(),
+                               "H04 crater birth lookup test acquires L=3 Voronoi sphere grid");
+    if (!hierarchy || hierarchy->gridsByLevel.empty()) {
+        return;
+    }
+    const auto& grid = *hierarchy->gridsByLevel.back();
+    const std::uint32_t cellCount = grid.totalCellCount;
+    const double oneMegayearSeconds = 1.0e6 * chronology::secondsPerJulianYear;
+    const auto makeBolide = [&](double impactTimeSeconds, std::uint32_t targetCell,
+                                double projectileDiameterMeters) noexcept {
+        constexpr double projectileDensity = 3300.0;
+        const double mass = projectileDensity * (std::numbers::pi / 6.0) * projectileDiameterMeters *
+                            projectileDiameterMeters * projectileDiameterMeters;
+        constexpr double impactSpeed = 20'000.0;
+        return PhysicalBolideImpactEvent{
+            .impactTimeSeconds = impactTimeSeconds,
+            .impactDirectionUnit = grid.cellDirections[targetCell % cellCount],
+            .projectileMassKilograms = mass,
+            .projectileDensityKilogramsPerCubicMeter = projectileDensity,
+            .projectileSpeciesKey = static_cast<std::uint8_t>(thermodynamics::forsteriteComponent),
+            .impactSpeedMetersPerSecond = impactSpeed,
+            .impactAngleRadians = 0.25 * std::numbers::pi,
+            .impactAzimuthRadians = 0.0,
+            .kineticEnergyJoules = 0.5 * mass * impactSpeed * impactSpeed,
+        };
+    };
+
+    const std::vector<float> coolSkins(cellCount, 285.0F);
+    const std::vector<double> solidus(cellCount, 1350.0);
+    const std::vector<double> liquidus(cellCount, 1550.0);
+    const std::vector<double> gravity(cellCount, 9.81);
+    const std::vector<double> densities(cellCount, 2950.0);
+    const std::vector<double> specificHeats(cellCount, 1200.0);
+    const std::vector<double> latentHeats(cellCount, 5.0e5);
+    const std::vector<double> cohesions(cellCount, 20.0e6);
+    const std::vector<double> lithosphere(cellCount, 40'000.0);
+    const std::vector<double> mobilities(cellCount, 0.0);
+    const std::vector<float> zeroFloats(cellCount, 0.0F);
+
+    history::CausalHistoryLedger ledger;
+    ImpactCraterCatalog catalog{};
+    catalog.bombardmentSeed = 0xCAFEBABE12345678ULL;
+
+    // Step 1: Giant baked basin (300 km capped rim >> 140 km L=3 bake threshold at R = 2000 km) + 3 small retained
+    // craters in the SAME step.
+    const std::array<PhysicalBolideImpactEvent, 4U> stepOneBolides{{
+        makeBolide(100.0, 2U, 45'000.0),
+        makeBolide(200.0, 10U, 800.0),
+        makeBolide(300.0, 40U, 950.0),
+        makeBolide(400.0, 80U, 1100.0),
+    }};
+    CrustalImpactEvolutionInputs inputs{
+        .planetRadiusMeters = 2.0e6,
+        .stepDurationSeconds = oneMegayearSeconds,
+        .escapeVelocityMetersPerSecond = 11'186.0,
+        .surfaceSkinTemperatureKelvin = coolSkins,
+        .structuralCrustSolidusTemperatureKelvin = solidus,
+        .structuralCrustLiquidusTemperatureKelvin = liquidus,
+        .surfaceGravityMetersPerSecondSquared = gravity,
+        .targetRockDensityKilogramsPerCubicMeter = densities,
+        .targetSpecificHeatJoulesPerKilogramKelvin = specificHeats,
+        .targetLatentHeatJoulesPerKilogram = latentHeats,
+        .targetCohesionPascals = cohesions,
+        .lithosphereThicknessMeters = lithosphere,
+        .surfaceFluidMobilityFactors = mobilities,
+        .plateVelocityEastMetersPerSecond = zeroFloats,
+        .plateVelocityNorthMetersPerSecond = zeroFloats,
+        .strainRateInvariantPerSecond = zeroFloats,
+        .plasticDamage = zeroFloats,
+        .stepDepositedSurfaceFluidThicknessMeters = zeroFloats,
+        .explicitInjectedBolides = stepOneBolides,
+        .enableBackgroundBolideFlux = false,
+        .maximumMacroCraterRetentionCount = 4U,
+        .bakedResolutionDiameterFactor = 0.5,
+        .historyLedger = &ledger,
+        .historyRunIdentifier = 99U,
+        .historyPublishSequence = 1U,
+    };
+
+    const auto stepOneSummary = evolveCrustalImpacts(grid, inputs, catalog);
+    std::uint64_t bakedEventIdentifier = history::invalidHistoryEventIdentifier;
+    std::uint64_t firstSmallEventIdentifier = history::invalidHistoryEventIdentifier;
+    std::uint64_t secondSmallEventIdentifier = history::invalidHistoryEventIdentifier;
+    std::uint64_t firstSmallPayloadIndex = history::invalidHistoryPayloadIndex;
+    for (std::size_t index = 0U; index < ledger.totalEventCount(); ++index) {
+        const auto& event = ledger.channel()[index];
+        if (event.eventKind != history::HistoryEventKind::CraterFormation) {
+            continue;
+        }
+        if (event.carrier.localIndex == 2U) {
+            bakedEventIdentifier = event.eventIdentifier;
+        } else if (event.carrier.localIndex == 10U) {
+            firstSmallEventIdentifier = event.eventIdentifier;
+            firstSmallPayloadIndex = event.payloadChannelIndex;
+        } else if (event.carrier.localIndex == 40U) {
+            secondSmallEventIdentifier = event.eventIdentifier;
+        }
+    }
+
+    const auto* bakedEventRecord = ledger.findEventByIdentifier(bakedEventIdentifier);
+    const bool stepOneClean =
+        stepOneSummary.newlyBakedBasinCount == 1U && stepOneSummary.newlyFormedMacroCraterCount == 3U &&
+        catalog.macroCraters.size() == 3U && catalog.craterBirthRecords.size() == 3U && bakedEventRecord != nullptr &&
+        bakedEventRecord->payloadChannelIndex == history::invalidHistoryPayloadIndex &&
+        findCraterBirthRecordByPayloadIndex(catalog, bakedEventRecord->payloadChannelIndex) == nullptr &&
+        findSurvivingMacroCraterByEventIdentifier(catalog, bakedEventIdentifier) == nullptr &&
+        firstSmallPayloadIndex == 0U &&
+        findCraterBirthRecordByPayloadIndex(catalog, firstSmallPayloadIndex) != nullptr &&
+        findCraterBirthRecordByPayloadIndex(catalog, firstSmallPayloadIndex)->historyEventIdentifier ==
+            firstSmallEventIdentifier;
+
+    // Step 2: Retire the first survivor via active subduction on cell 10, compact macroCraters, and add new craters.
+    std::vector<float> subductFirstCell(cellCount, 0.0F);
+    subductFirstCell[10U] = 1.0F;
+    const std::array<PhysicalBolideImpactEvent, 2U> stepTwoBolides{{
+        makeBolide(oneMegayearSeconds + 500.0, 120U, 850.0),
+        makeBolide(oneMegayearSeconds + 600.0, 160U, 1050.0),
+    }};
+    inputs.stepSubductedCrustFraction = subductFirstCell;
+    inputs.explicitInjectedBolides = stepTwoBolides;
+    inputs.historyPublishSequence = 2U;
+    static_cast<void>(evolveCrustalImpacts(grid, inputs, catalog));
+
+    const auto* retiredFirstLive = findSurvivingMacroCraterByEventIdentifier(catalog, firstSmallEventIdentifier);
+    const auto* retiredFirstBirthById = findCraterBirthRecordByEventIdentifier(catalog, firstSmallEventIdentifier);
+    const auto* retiredFirstBirthByPayload = findCraterBirthRecordByPayloadIndex(catalog, firstSmallPayloadIndex);
+    const auto* survivingSecondLive = findSurvivingMacroCraterByEventIdentifier(catalog, secondSmallEventIdentifier);
+    const bool stepTwoNoAliasing = retiredFirstLive == nullptr && retiredFirstBirthById != nullptr &&
+                                   retiredFirstBirthByPayload == retiredFirstBirthById &&
+                                   retiredFirstBirthById->historyEventIdentifier == firstSmallEventIdentifier &&
+                                   retiredFirstBirthById->hostCellIndex == 10U && survivingSecondLive != nullptr &&
+                                   survivingSecondLive->historyEventIdentifier == secondSmallEventIdentifier;
+
+    // Steps 3..50: Inject a mix of small retained craters and giant baked basins while enforcing cap=4 compaction &
+    // priority reordering; verify ZERO aliased payload indices and exact birth lookup for every event across 50 steps.
+    inputs.stepSubductedCrustFraction = zeroFloats;
+    for (std::uint32_t step = 3U; step <= 50U; ++step) {
+        const double baseTime = static_cast<double>(step - 1U) * oneMegayearSeconds;
+        const std::array<PhysicalBolideImpactEvent, 2U> stepBolides{{
+            makeBolide(baseTime + 100.0, (step * 17U) % cellCount, (step % 5U == 0U) ? 80'000.0 : 780.0),
+            makeBolide(baseTime + 200.0, (step * 31U + 3U) % cellCount, 900.0 + static_cast<double>(step) * 8.0),
+        }};
+        inputs.explicitInjectedBolides = stepBolides;
+        inputs.historyPublishSequence = step;
+        static_cast<void>(evolveCrustalImpacts(grid, inputs, catalog));
+    }
+
+    std::size_t verifiedBakedEvents = 0U;
+    std::size_t verifiedRetainedBirthEvents = 0U;
+    bool zeroAliasedIndicesAcrossFiftySteps = true;
+    for (std::size_t index = 0U; index < ledger.totalEventCount(); ++index) {
+        const auto& event = ledger.channel()[index];
+        if (event.eventKind != history::HistoryEventKind::CraterFormation) {
+            continue;
+        }
+        if (event.payloadChannelIndex == history::invalidHistoryPayloadIndex) {
+            ++verifiedBakedEvents;
+            if (findCraterBirthRecordByPayloadIndex(catalog, event.payloadChannelIndex) != nullptr ||
+                findCraterBirthRecordByEventIdentifier(catalog, event.eventIdentifier) != nullptr ||
+                findSurvivingMacroCraterByEventIdentifier(catalog, event.eventIdentifier) != nullptr) {
+                zeroAliasedIndicesAcrossFiftySteps = false;
+            }
+        } else {
+            ++verifiedRetainedBirthEvents;
+            const auto* byPayload = findCraterBirthRecordByPayloadIndex(catalog, event.payloadChannelIndex);
+            const auto* byEventId = findCraterBirthRecordByEventIdentifier(catalog, event.eventIdentifier);
+            if (byPayload == nullptr || byEventId != byPayload ||
+                byPayload->historyEventIdentifier != event.eventIdentifier ||
+                byPayload->hostCellIndex != event.carrier.localIndex) {
+                zeroAliasedIndicesAcrossFiftySteps = false;
+            }
+        }
+    }
+    bool allSurvivingResolveExactBirth = !catalog.macroCraters.empty();
+    for (std::size_t index = 0U; index < catalog.macroCraters.size(); ++index) {
+        const auto& live = catalog.macroCraters[index];
+        const auto* resolvedLive = findSurvivingMacroCraterByEventIdentifier(catalog, live.historyEventIdentifier);
+        const auto* resolvedBirth = findCraterBirthRecordByEventIdentifier(catalog, live.historyEventIdentifier);
+        if (resolvedLive != &live || resolvedBirth == nullptr ||
+            resolvedBirth->historyEventIdentifier != live.historyEventIdentifier) {
+            allSurvivingResolveExactBirth = false;
+        }
+    }
+
+    requireSimulationCondition(
+        failures,
+        stepOneClean && stepTwoNoAliasing && zeroAliasedIndicesAcrossFiftySteps && allSurvivingResolveExactBirth &&
+            verifiedBakedEvents >= 10U && verifiedRetainedBirthEvents >= 80U,
+        "H04: CraterFormation events never alias across direct baking, retirement, compaction, or 50-step eviction "
+        "reordering, and resolve immutable birth records and live craters strictly by historyEventIdentifier");
+}
+
 } // namespace
 
 int runCrustalImpactsCoreTests() {
@@ -333,6 +528,7 @@ int runCrustalImpactsCoreTests() {
     checkPlateDriftRemeltResurfacingCapacityAndBuriedProfile(failures);
     checkObliqueEllipticalCratersAndButterflyEjecta(failures);
     checkImpactDamageDecouplingAndPhysicalCraterRetirement(failures);
+    checkImmutableCraterBirthLookupAndZeroAliasing(failures);
     return failures;
 }
 

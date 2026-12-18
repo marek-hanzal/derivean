@@ -84,6 +84,7 @@ void accumulateExsolvedVolatileCondensation(const world::voronoiSphere::VoronoiS
 // guaranteeing bitwise order independence (A->B == B->A) and returning exact total condensed volume [m^3].
 [[nodiscard]] double commitAccumulatedVolatileCondensation(
     const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, double radiusSquaredSquareMeters,
-    std::vector<PendingVolatileCondensationDeposit>& pendingDepositsInOut, CrustalSurfaceState& stateInOut);
+    std::vector<PendingVolatileCondensationDeposit>& pendingDepositsInOut, CrustalSurfaceState& stateInOut,
+    const SpeciesPropertyLookup* lookup = nullptr);
 
 } // namespace derivean::simulation::crustalSurface

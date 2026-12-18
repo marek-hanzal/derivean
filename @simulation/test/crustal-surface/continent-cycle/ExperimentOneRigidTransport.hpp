@@ -47,10 +47,10 @@ inline void runExperimentOneRigidTransportWithoutDeformation(int& failures) {
             stateSingle.layerThicknessMeters[crustalSurface::upperCrustLayerIndex][cellIndex] =
                 static_cast<float>(blockThicknessMeters);
             stateSingle.depletedMantleKeelThicknessMeters[cellIndex] = static_cast<float>(keelThicknessMeters);
-            stateSingle.boundWaterMassPerSquareMeter[cellIndex] =
+            stateSingle.layerBoundWaterMassPerSquareMeter[crustalSurface::lowerCrustLayerIndex][cellIndex] =
                 static_cast<float>(waterDensityKilogramsPerSquareMeter);
         } else if (arcMeters <= 1'600'000.0) {
-            stateSingle.boundWaterMassPerSquareMeter[cellIndex] =
+            stateSingle.layerBoundWaterMassPerSquareMeter[crustalSurface::lowerCrustLayerIndex][cellIndex] =
                 static_cast<float>(waterDensityKilogramsPerSquareMeter);
         }
     }
@@ -125,8 +125,10 @@ inline void runExperimentOneRigidTransportWithoutDeformation(int& failures) {
         *std::ranges::max_element(stateSingle.layerThicknessMeters[crustalSurface::upperCrustLayerIndex]);
     const float minimumKeel = *std::ranges::min_element(stateSingle.depletedMantleKeelThicknessMeters);
     const float maximumKeel = *std::ranges::max_element(stateSingle.depletedMantleKeelThicknessMeters);
-    const float minimumWater = *std::ranges::min_element(stateSingle.boundWaterMassPerSquareMeter);
-    const float maximumWater = *std::ranges::max_element(stateSingle.boundWaterMassPerSquareMeter);
+    const float minimumWater =
+        *std::ranges::min_element(stateSingle.layerBoundWaterMassPerSquareMeter[crustalSurface::lowerCrustLayerIndex]);
+    const float maximumWater =
+        *std::ranges::max_element(stateSingle.layerBoundWaterMassPerSquareMeter[crustalSurface::lowerCrustLayerIndex]);
     const bool bitwiseParity = (stateSingle == stateFour);
 
     if (currentTest.verbose) {

@@ -223,6 +223,7 @@ std::expected<CrustalSurfaceState, std::string> initializeCrustalSurface(
         state.layerPrimarySpeciesKeys[layerIndex].assign(surfaceCellCount, lookup.defaultMantleSpeciesKey);
         state.layerSecondarySpeciesKeys[layerIndex].assign(surfaceCellCount, 0U);
         state.layerSecondaryFractionBytes[layerIndex].assign(surfaceCellCount, 0U);
+        state.layerBoundWaterMassPerSquareMeter[layerIndex].assign(surfaceCellCount, 0.0F);
     }
     state.surfaceElevationMeters.assign(surfaceCellCount, 0.0F);
     state.plateVelocityEastMetersPerSecond.assign(surfaceCellCount, 0.0F);
@@ -234,7 +235,6 @@ std::expected<CrustalSurfaceState, std::string> initializeCrustalSurface(
     state.surfaceFluidHeatFluxWattsPerSquareMeter.assign(surfaceCellCount, 0.0F);
     state.thermalLithosphereThicknessMeters.assign(surfaceCellCount, 0.0F);
     state.depletedMantleKeelThicknessMeters.assign(surfaceCellCount, 0.0F);
-    state.boundWaterMassPerSquareMeter.assign(surfaceCellCount, 0.0F);
     state.totalDegassedWaterMassKilograms = 0.0;
     state.totalMantleRecycledWaterMassKilograms = 0.0;
     state.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter.assign(surfaceCellCount, 0.0F);

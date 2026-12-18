@@ -200,7 +200,8 @@ void emitConservedArcProducts(const SpeciesPropertyLookup& lookup, std::uint8_t 
                               double arcMassKilograms, double ambientMantleDensity,
                               std::span<const std::uint32_t> targetCells, std::span<const double> targetWeights,
                               std::vector<PendingArcDeposit>& depositsOut, world::CompensatedSum& arcVolumeOut,
-                              world::CompensatedSum& arcMassOut) {
+                              world::CompensatedSum& arcMassOut, double* lowerArcMassOut = nullptr,
+                              double* upperArcMassOut = nullptr) {
     if (!(arcMassKilograms > 0.0) || parentSpeciesKey == 0U || parentSpeciesKey >= maximumIndexedSpeciesKey) {
         return;
     }
@@ -238,6 +239,13 @@ void emitConservedArcProducts(const SpeciesPropertyLookup& lookup, std::uint8_t 
                 }
             }
         }
+    }
+
+    if (lowerArcMassOut != nullptr && lowerProductKey != 0U && lowerProductMass > 0.0) {
+        *lowerArcMassOut += lowerProductMass;
+    }
+    if (upperArcMassOut != nullptr && upperProductKey != 0U && upperProductMass > 0.0) {
+        *upperArcMassOut += upperProductMass;
     }
 
     const auto emitLayerDeposit = [&](std::uint32_t targetLayer, std::uint8_t speciesKey, double massKilograms) {
@@ -399,7 +407,10 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
         (waterEquation != nullptr && waterEquation->volcanicExsolutionPartitionFactor > 0.0)
             ? std::clamp(waterEquation->volcanicExsolutionPartitionFactor, 0.0, 1.0)
             : 0.25;
-    const bool hasBoundWaterState = stateInOut.boundWaterMassPerSquareMeter.size() == cellCount;
+    const bool hasBoundWaterState =
+        stateInOut.layerBoundWaterMassPerSquareMeter[lowerCrustLayerIndex].size() == cellCount &&
+        stateInOut.layerBoundWaterMassPerSquareMeter[upperCrustLayerIndex].size() == cellCount &&
+        stateInOut.layerBoundWaterMassPerSquareMeter[surfaceCapLayerIndex].size() == cellCount;
 
     std::vector<double> velocityEastDouble(cellCount, 0.0);
     std::vector<double> velocityNorthDouble(cellCount, 0.0);
@@ -693,10 +704,14 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
             std::array<double, maximumIndexedSpeciesKey> removedVolumeBySpecies{};
             std::uint32_t removedSpeciesMask = 0U;
             double cellSubductedMassKilograms = 0.0;
+            double cellSubductedLowerMassKilograms = 0.0;
+            double cellSubductedSurfaceCapMassKilograms = 0.0;
+            double cellSubductedBoundWaterMassKilograms = 0.0;
             double cellSubductedEclogiteExcessPerArea = 0.0;
 
             const auto subductLayerDenseSpecies = [&](std::uint32_t layerIndex, std::uint32_t knownSlot,
-                                                      std::vector<StratigraphyCellSpeciesUpdate>& updatesOut) {
+                                                      std::vector<StratigraphyCellSpeciesUpdate>& updatesOut,
+                                                      double& layerRemovedMassOut) {
                 if (!(stateInOut.layerThicknessMeters[layerIndex][currentCell] > 0.0F)) {
                     return;
                 }
@@ -707,12 +722,16 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
                 }
                 bool layerModified = false;
                 std::uint32_t retainedCount = 0U;
+                double layerTotalMassBeforeKilograms = 0.0;
+                double layerRemovedMassKilograms = 0.0;
                 for (std::uint32_t entryIndex = 0U; entryIndex < entryCount; ++entryIndex) {
                     const std::uint8_t key = entries[entryIndex].speciesKey;
                     const double thickness = entries[entryIndex].thicknessMeters;
                     if (key == 0U || key >= maximumIndexedSpeciesKey || !(thickness > 0.0)) {
                         continue;
                     }
+                    const double referenceDensity = std::max(speciesReferenceDensity(lookup, key), 1.0);
+                    layerTotalMassBeforeKilograms += thickness * cellArea * referenceDensity;
                     // Once subduction initiates from pre-eclogite negative buoyancy, mafic crust descends to depth and
                     // eclogitizes (slabDensity > shallowAsthenosphereDensity), whereas buoyant felsic crust is scraped
                     // off cleanly.
@@ -720,9 +739,9 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
                     if (slabDensity > shallowAsthenosphereDensity) {
                         const double removedThickness = subductionFraction * thickness;
                         const double keptThickness = std::max(0.0, thickness - removedThickness);
-                        const double referenceDensity = std::max(speciesReferenceDensity(lookup, key), 1.0);
                         const double removedVolume = removedThickness * cellArea;
                         const double removedMass = removedVolume * referenceDensity;
+                        layerRemovedMassKilograms += removedMass;
                         cellSubductedMassKilograms += removedMass;
                         cellSubductedEclogiteExcessPerArea += (slabDensity - shallowAsthenosphereDensity) *
                                                               (referenceDensity / slabDensity) * removedThickness;
@@ -748,16 +767,37 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
                         retainedEntries[retainedCount++] = entries[entryIndex];
                     }
                 }
+                layerRemovedMassOut = layerRemovedMassKilograms;
                 if (layerModified) {
                     commitLayerSpeciesComposition(
                         stateInOut, layerIndex, currentCell,
                         std::span<const SpeciesThicknessContribution>(retainedEntries.data(), retainedCount),
                         updatesOut, knownSlot != invalidStratigraphyInventorySlot);
+                    // Withdraw per-layer bound water strictly proportional to the rock mass actually subducted from
+                    // this specific layer (never draining upperCrust water during selective mafic subduction).
+                    if (hasBoundWaterState && layerTotalMassBeforeKilograms > 0.0 && layerRemovedMassKilograms > 0.0) {
+                        const double priorLayerWaterPerArea = std::max(
+                            static_cast<double>(stateInOut.layerBoundWaterMassPerSquareMeter[layerIndex][currentCell]),
+                            0.0);
+                        if (priorLayerWaterPerArea > 0.0) {
+                            const double layerSubductedMassFraction =
+                                std::clamp(layerRemovedMassKilograms / layerTotalMassBeforeKilograms, 0.0, 1.0);
+                            const float retainedLayerWaterFloat = static_cast<float>(
+                                std::max(0.0, priorLayerWaterPerArea * (1.0 - layerSubductedMassFraction)));
+                            const double actualRemovedLayerWaterPerArea =
+                                std::max(0.0, priorLayerWaterPerArea - static_cast<double>(retainedLayerWaterFloat));
+                            stateInOut.layerBoundWaterMassPerSquareMeter[layerIndex][currentCell] =
+                                retainedLayerWaterFloat;
+                            cellSubductedBoundWaterMassKilograms += actualRemovedLayerWaterPerArea * cellArea;
+                        }
+                    }
                 }
             };
 
-            subductLayerDenseSpecies(lowerCrustLayerIndex, lowerSlot, localLowerUpdates);
-            subductLayerDenseSpecies(surfaceCapLayerIndex, capSlot, localCapUpdates);
+            subductLayerDenseSpecies(lowerCrustLayerIndex, lowerSlot, localLowerUpdates,
+                                     cellSubductedLowerMassKilograms);
+            subductLayerDenseSpecies(surfaceCapLayerIndex, capSlot, localCapUpdates,
+                                     cellSubductedSurfaceCapMassKilograms);
 
             if (removedSpeciesMask == 0U || !(cellSubductedMassKilograms > 0.0)) {
                 continue;
@@ -868,40 +908,29 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
                 nascentArcMagmatismMassFraction +
                 smoothWedgePinch * (matureContinentalArcMagmatismMassFraction - nascentArcMagmatismMassFraction);
 
-            // Closed bound-water slab dehydration & hydrous flux-melting budget (Schmidt & Poli 1998; Katz,
-            // Spiegelman & Langmuir 2003; Grove et al. 2006). Zero shift identically when boundWater == 0.
-            double subductedBoundWaterMassKilograms = 0.0;
+            // Closed per-layer bound-water slab dehydration & hydrous flux-melting budget (Schmidt & Poli 1998; Katz,
+            // Spiegelman & Langmuir 2003 Eqs. 16-18; Grove et al. 2006). Zero shift identically when boundWater == 0.
+            const double subductedBoundWaterMassKilograms = cellSubductedBoundWaterMassKilograms;
             double wedgeReleasedWaterMassKilograms = 0.0;
             double mantleRecycledWaterMassKilograms = 0.0;
             double effectiveArcMagmatismFraction = dryArcMagmatismFraction;
-            if (hasBoundWaterState) {
-                const double priorBoundWaterPerArea =
-                    std::max(static_cast<double>(stateInOut.boundWaterMassPerSquareMeter[currentCell]), 0.0);
-                if (priorBoundWaterPerArea > 0.0) {
-                    const double rawRemovedBoundWaterPerArea = subductionFraction * priorBoundWaterPerArea;
-                    const float retainedBoundWaterFloat =
-                        static_cast<float>(std::max(0.0, priorBoundWaterPerArea - rawRemovedBoundWaterPerArea));
-                    const double actualRemovedBoundWaterPerArea =
-                        std::max(0.0, priorBoundWaterPerArea - static_cast<double>(retainedBoundWaterFloat));
-                    stateInOut.boundWaterMassPerSquareMeter[currentCell] = retainedBoundWaterFloat;
-                    subductedBoundWaterMassKilograms = actualRemovedBoundWaterPerArea * cellArea;
-                    if (subductedBoundWaterMassKilograms > 0.0) {
-                        wedgeReleasedWaterMassKilograms =
-                            slabSubarcDehydrationReleaseFraction * subductedBoundWaterMassKilograms;
-                        mantleRecycledWaterMassKilograms =
-                            subductedBoundWaterMassKilograms - wedgeReleasedWaterMassKilograms;
-                        const double releasedWaterWeightPercent = thermodynamics::computeBulkWaterWeightPercent(
-                            wedgeReleasedWaterMassKilograms, cellSubductedMassKilograms);
-                        const double wedgeSolidusDepressionKelvin =
-                            thermodynamics::evaluateBulkRockHydrousSolidusDepressionKelvin(releasedWaterWeightPercent);
-                        if (wedgeSolidusDepressionKelvin > 0.0) {
-                            const double hydrousFluxMeltIncrement =
-                                dryArcMagmatismFraction * (wedgeSolidusDepressionKelvin / mantleWedgeMeltingSpanKelvin);
-                            effectiveArcMagmatismFraction =
-                                std::clamp(dryArcMagmatismFraction + hydrousFluxMeltIncrement, dryArcMagmatismFraction,
-                                           maximumHydrousArcMagmatismMassFraction);
-                        }
-                    }
+            if (hasBoundWaterState && subductedBoundWaterMassKilograms > 0.0) {
+                wedgeReleasedWaterMassKilograms =
+                    slabSubarcDehydrationReleaseFraction * subductedBoundWaterMassKilograms;
+                mantleRecycledWaterMassKilograms = subductedBoundWaterMassKilograms - wedgeReleasedWaterMassKilograms;
+                const double releasedWaterWeightPercent = thermodynamics::computeBulkWaterWeightPercent(
+                    wedgeReleasedWaterMassKilograms, cellSubductedMassKilograms);
+                const double wedgePressureGigaPascals = referenceMantleWedgeFluxPressurePascals * 1.0e-9;
+                const double wedgeSolidusDepressionKelvin =
+                    thermodynamics::evaluateBulkRockHydrousSolidusDepressionKelvin(
+                        releasedWaterWeightPercent, thermodynamics::referenceHydrousPartialMeltFraction,
+                        wedgePressureGigaPascals);
+                if (wedgeSolidusDepressionKelvin > 0.0) {
+                    const double hydrousFluxMeltIncrement =
+                        dryArcMagmatismFraction * (wedgeSolidusDepressionKelvin / mantleWedgeMeltingSpanKelvin);
+                    effectiveArcMagmatismFraction =
+                        std::clamp(dryArcMagmatismFraction + hydrousFluxMeltIncrement, dryArcMagmatismFraction,
+                                   maximumHydrousArcMagmatismMassFraction);
                 }
             }
 
@@ -964,6 +993,8 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
                 }
             }
 
+            double cellArcLowerMassKilograms = 0.0;
+            double cellArcUpperMassKilograms = 0.0;
             std::uint32_t remainingMask = removedSpeciesMask;
             while (remainingMask != 0U) {
                 const auto speciesKey = static_cast<std::uint8_t>(std::countr_zero(remainingMask));
@@ -979,19 +1010,24 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
                 emitConservedArcProducts(lookup, speciesKey, arcMass, mantleDensity,
                                          std::span<const std::uint32_t>(arcFootprintCells.data(), arcFootprintCount),
                                          std::span<const double>(arcFootprintWeights.data(), arcFootprintCount),
-                                         localArcDeposits, localArcVolume, localArcMass);
+                                         localArcDeposits, localArcVolume, localArcMass, &cellArcLowerMassKilograms,
+                                         &cellArcUpperMassKilograms);
             }
             if (trackProvenance) {
                 ProvenanceSubductionArcTransfer transfer{
                     .sourceCellIndex = currentCell,
+                    .sourceLowerMassKilograms = cellSubductedLowerMassKilograms,
+                    .sourceSurfaceCapMassKilograms = cellSubductedSurfaceCapMassKilograms,
                     .recycledToMantleMassKilograms = (1.0 - effectiveArcMagmatismFraction) * cellSubductedMassKilograms,
                     .arcTargetCount = static_cast<std::uint8_t>(
                         std::min<std::size_t>(arcFootprintCount, maximumProvenanceArcTargets)),
                 };
-                const double totalArcMassForCell = effectiveArcMagmatismFraction * cellSubductedMassKilograms;
                 for (std::uint8_t slot = 0U; slot < transfer.arcTargetCount; ++slot) {
                     transfer.arcTargetCells[slot] = arcFootprintCells[slot];
-                    transfer.arcTargetMassesKilograms[slot] = totalArcMassForCell * arcFootprintWeights[slot];
+                    transfer.arcTargetLowerMassesKilograms[slot] =
+                        cellArcLowerMassKilograms * arcFootprintWeights[slot];
+                    transfer.arcTargetUpperMassesKilograms[slot] =
+                        cellArcUpperMassKilograms * arcFootprintWeights[slot];
                 }
                 chunkProvenanceTransfers[chunkIndex].push_back(transfer);
             }
@@ -1314,8 +1350,10 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
                 const double addedWaterMass = world::combined(cellWaterSum);
                 if (cellArea > 0.0 && addedWaterMass > 0.0) {
                     const double priorWaterPerArea =
-                        std::max(static_cast<double>(stateInOut.boundWaterMassPerSquareMeter[targetCell]), 0.0);
-                    stateInOut.boundWaterMassPerSquareMeter[targetCell] =
+                        std::max(static_cast<double>(
+                                     stateInOut.layerBoundWaterMassPerSquareMeter[upperCrustLayerIndex][targetCell]),
+                                 0.0);
+                    stateInOut.layerBoundWaterMassPerSquareMeter[upperCrustLayerIndex][targetCell] =
                         static_cast<float>(priorWaterPerArea + (addedWaterMass / cellArea));
                 }
             }

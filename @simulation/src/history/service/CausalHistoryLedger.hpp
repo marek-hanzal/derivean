@@ -56,15 +56,30 @@ class CausalHistoryLedger final {
     // Walks causeEventIdentifier from immediate parent back to root (ordered parent -> root).
     [[nodiscard]] std::vector<HistoryEventRecord> collectCausalAncestors(std::uint64_t eventIdentifier) const;
 
+    // Published-limit-bounded ancestor query strictly reading [0, min(publishedLimit, publishedCount)).
+    [[nodiscard]] std::vector<HistoryEventRecord> collectPublishedCausalAncestors(std::uint64_t eventIdentifier,
+                                                                                  std::size_t publishedLimit) const;
+
     // Collects all subsequent events whose causal ancestor chain reaches eventIdentifier in chronological order.
     [[nodiscard]] std::vector<HistoryEventRecord> collectCausalDescendants(std::uint64_t eventIdentifier) const;
 
+    // Published-limit-bounded descendant query strictly reading [0, min(publishedLimit, publishedCount)).
+    [[nodiscard]] std::vector<HistoryEventRecord> collectPublishedCausalDescendants(std::uint64_t eventIdentifier,
+                                                                                    std::size_t publishedLimit) const;
+
+    template <typename Callback>
+    std::size_t consumePublishedEventsUpTo(HistoryConsumerCursor& cursor, std::size_t publishedLimit,
+                                           Callback&& callback) const {
+        return events_.consumePublishedUpTo(cursor, publishedLimit,
+                                            [&](std::size_t recordIndex, const HistoryEventRecord& record) {
+                                                cursor.lastConsumedSubstep = record.position.substepIndex;
+                                                callback(recordIndex, record);
+                                            });
+    }
+
     template <typename Callback>
     std::size_t consumePublishedEvents(HistoryConsumerCursor& cursor, Callback&& callback) const {
-        return events_.consumePublished(cursor, [&](std::size_t recordIndex, const HistoryEventRecord& record) {
-            cursor.lastConsumedSubstep = record.position.substepIndex;
-            callback(recordIndex, record);
-        });
+        return consumePublishedEventsUpTo(cursor, events_.publishedCount(), std::forward<Callback>(callback));
     }
 
   private:

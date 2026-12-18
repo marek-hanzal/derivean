@@ -9,6 +9,19 @@ CausalHistoryLedger::CausalHistoryLedger(std::size_t maximumRecordCount) noexcep
 
 std::expected<std::uint64_t, std::string> CausalHistoryLedger::recordEvent(HistoryEventRecord eventRecord) {
     const std::uint64_t assignedIdentifier = nextEventIdentifier_;
+    if (eventRecord.causeEventIdentifier != invalidHistoryEventIdentifier) {
+        if (eventRecord.causeEventIdentifier >= assignedIdentifier) {
+            return std::unexpected("CausalHistoryLedger rejected forward or self causeEventIdentifier reference");
+        }
+        const HistoryEventRecord* causeRecord = findEventByIdentifier(eventRecord.causeEventIdentifier);
+        if (causeRecord == nullptr) {
+            return std::unexpected("CausalHistoryLedger rejected missing causeEventIdentifier reference");
+        }
+        if (causeRecord->position.runIdentifier != 0U && eventRecord.position.runIdentifier != 0U &&
+            causeRecord->position.runIdentifier != eventRecord.position.runIdentifier) {
+            return std::unexpected("CausalHistoryLedger rejected cross-run causeEventIdentifier reference");
+        }
+    }
     eventRecord.eventIdentifier = assignedIdentifier;
     auto appended = events_.append(eventRecord);
     if (!appended) {
@@ -81,9 +94,13 @@ const HistoryEventRecord* CausalHistoryLedger::findPublishedEventByIdentifier(
     return candidate.eventIdentifier == eventIdentifier ? &candidate : nullptr;
 }
 
-std::vector<HistoryEventRecord> CausalHistoryLedger::collectCausalAncestors(std::uint64_t eventIdentifier) const {
+namespace {
+
+template <typename ResolveRecord>
+[[nodiscard]] std::vector<HistoryEventRecord> walkCausalAncestors(std::uint64_t eventIdentifier,
+                                                                  ResolveRecord&& resolveRecord) {
     std::vector<HistoryEventRecord> ancestors;
-    const HistoryEventRecord* current = findEventByIdentifier(eventIdentifier);
+    const HistoryEventRecord* current = resolveRecord(eventIdentifier);
     if (current == nullptr) {
         return ancestors;
     }
@@ -91,7 +108,7 @@ std::vector<HistoryEventRecord> CausalHistoryLedger::collectCausalAncestors(std:
     visitedIdentifiers.insert(current->eventIdentifier);
     std::uint64_t parentIdentifier = current->causeEventIdentifier;
     while (parentIdentifier != invalidHistoryEventIdentifier && !visitedIdentifiers.contains(parentIdentifier)) {
-        const HistoryEventRecord* parent = findEventByIdentifier(parentIdentifier);
+        const HistoryEventRecord* parent = resolveRecord(parentIdentifier);
         if (parent == nullptr) {
             break;
         }
@@ -102,23 +119,17 @@ std::vector<HistoryEventRecord> CausalHistoryLedger::collectCausalAncestors(std:
     return ancestors;
 }
 
-std::vector<HistoryEventRecord> CausalHistoryLedger::collectCausalDescendants(std::uint64_t eventIdentifier) const {
+[[nodiscard]] std::vector<HistoryEventRecord> collectDescendantsWithinRange(
+    const PagedHistoryChannel<HistoryEventRecord>& events, std::uint64_t eventIdentifier, std::size_t rootIndex,
+    std::size_t endIndex) {
     std::vector<HistoryEventRecord> descendants;
-    if (eventIdentifier == invalidHistoryEventIdentifier || events_.empty()) {
+    if (rootIndex >= endIndex || events[rootIndex].eventIdentifier != eventIdentifier) {
         return descendants;
     }
-    const std::size_t rootIndex =
-        events_.lowerBoundByKey(eventIdentifier, [](const HistoryEventRecord& record) noexcept {
-            return record.eventIdentifier;
-        });
-    if (rootIndex >= events_.size() || events_[rootIndex].eventIdentifier != eventIdentifier) {
-        return descendants;
-    }
-
     std::unordered_set<std::uint64_t> causalClosure;
     causalClosure.insert(eventIdentifier);
-    for (std::size_t index = rootIndex + 1U; index < events_.size(); ++index) {
-        const HistoryEventRecord& record = events_[index];
+    for (std::size_t index = rootIndex + 1U; index < endIndex; ++index) {
+        const HistoryEventRecord& record = events[index];
         if (record.causeEventIdentifier != invalidHistoryEventIdentifier &&
             causalClosure.contains(record.causeEventIdentifier)) {
             causalClosure.insert(record.eventIdentifier);
@@ -126,6 +137,48 @@ std::vector<HistoryEventRecord> CausalHistoryLedger::collectCausalDescendants(st
         }
     }
     return descendants;
+}
+
+} // namespace
+
+std::vector<HistoryEventRecord> CausalHistoryLedger::collectCausalAncestors(std::uint64_t eventIdentifier) const {
+    return walkCausalAncestors(eventIdentifier, [&](std::uint64_t identifier) noexcept {
+        return findEventByIdentifier(identifier);
+    });
+}
+
+std::vector<HistoryEventRecord> CausalHistoryLedger::collectPublishedCausalAncestors(std::uint64_t eventIdentifier,
+                                                                                     std::size_t publishedLimit) const {
+    const std::size_t effectiveLimit = std::min(publishedLimit, events_.publishedCount());
+    return walkCausalAncestors(eventIdentifier, [&](std::uint64_t identifier) noexcept {
+        return findPublishedEventByIdentifier(identifier, effectiveLimit);
+    });
+}
+
+std::vector<HistoryEventRecord> CausalHistoryLedger::collectCausalDescendants(std::uint64_t eventIdentifier) const {
+    if (eventIdentifier == invalidHistoryEventIdentifier || events_.empty()) {
+        return {};
+    }
+    const std::size_t rootIndex =
+        events_.lowerBoundByKey(eventIdentifier, [](const HistoryEventRecord& record) noexcept {
+            return record.eventIdentifier;
+        });
+    return collectDescendantsWithinRange(events_, eventIdentifier, rootIndex, events_.size());
+}
+
+std::vector<HistoryEventRecord> CausalHistoryLedger::collectPublishedCausalDescendants(
+    std::uint64_t eventIdentifier, std::size_t publishedLimit) const {
+    const std::size_t effectiveLimit = std::min(publishedLimit, events_.publishedCount());
+    if (eventIdentifier == invalidHistoryEventIdentifier || effectiveLimit == 0U) {
+        return {};
+    }
+    const std::size_t rootIndex = events_.lowerBoundByKeyPublished(
+        eventIdentifier,
+        [](const HistoryEventRecord& record) noexcept {
+            return record.eventIdentifier;
+        },
+        effectiveLimit);
+    return collectDescendantsWithinRange(events_, eventIdentifier, rootIndex, effectiveLimit);
 }
 
 } // namespace derivean::simulation::history

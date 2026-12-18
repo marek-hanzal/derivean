@@ -4,6 +4,7 @@
 #include "crustal-surface/fn/ApplyImpactSurfaceFeedback.hpp"
 
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
+#include "crustal-surface/fn/TransportCrustalProvenance.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
 
 #include <algorithm>
@@ -180,7 +181,9 @@ struct StagedImpactInventoryOverlay {
     double excavateTopDownCrustLayers(CrustalSurfaceState& state, std::uint32_t cellIndex, std::uint32_t topLayerIndex,
                                       double requestedThicknessMeters, double accumulationScale,
                                       std::array<double, maximumIndexedSpeciesKey>& accumulatedBySpeciesInOut,
-                                      double& accumulatedTotalInOut) {
+                                      double& accumulatedTotalInOut,
+                                      ProvenanceMassParcel* excavatedProvenanceOut = nullptr,
+                                      double* excavatedBoundWaterScaledOut = nullptr) {
         std::array<SpeciesThicknessContribution, maximumIndexedSpeciesKey> cellEntries{};
         std::array<SpeciesThicknessContribution, maximumIndexedSpeciesKey> retainedEntries{};
         double remainingMeters = requestedThicknessMeters;
@@ -215,8 +218,27 @@ struct StagedImpactInventoryOverlay {
                     };
                 }
             }
+            const double effectiveTakeFraction = (retainedCount == 0U) ? 1.0 : takeFraction;
             commitLayerSpecies(state, layerIndex, cellIndex,
                                std::span<const SpeciesThicknessContribution>(retainedEntries.data(), retainedCount));
+            if (excavatedProvenanceOut != nullptr) {
+                withdrawProvenanceFractionIntoParcel(state.provenanceState,
+                                                     provenanceReservoirIndexForStratigraphyLayer(layerIndex),
+                                                     cellIndex, effectiveTakeFraction, *excavatedProvenanceOut);
+            }
+            if (excavatedBoundWaterScaledOut != nullptr &&
+                cellIndex < state.layerBoundWaterMassPerSquareMeter[layerIndex].size()) {
+                const double layerWaterPerArea =
+                    std::max(static_cast<double>(state.layerBoundWaterMassPerSquareMeter[layerIndex][cellIndex]), 0.0);
+                if (layerWaterPerArea > 0.0) {
+                    const float keptWaterFloat =
+                        static_cast<float>(layerWaterPerArea * std::clamp(1.0 - effectiveTakeFraction, 0.0, 1.0));
+                    const double removedWaterPerArea =
+                        std::max(0.0, layerWaterPerArea - static_cast<double>(keptWaterFloat));
+                    state.layerBoundWaterMassPerSquareMeter[layerIndex][cellIndex] = keptWaterFloat;
+                    *excavatedBoundWaterScaledOut += removedWaterPerArea * accumulationScale;
+                }
+            }
             remainingMeters -= removeThickness;
             totalRemovedMeters += removeThickness;
         }
@@ -246,6 +268,8 @@ void applyImpactSurfaceFeedback(const world::voronoiSphere::VoronoiSphereGrid& s
         return;
     }
     const double radiusSquared = stateInOut.planetRadiusMeters * stateInOut.planetRadiusMeters;
+    const bool trackProvenance = isCrustalProvenanceActive(stateInOut.provenanceState, cellCount);
+    const double provenanceEventTimeSeconds = stateInOut.provenanceState.currentElapsedSeconds;
     StagedImpactInventoryOverlay overlay{.cellCount = cellCount};
 
     // 1. Baked crater stratigraphic overturning (bowl excavation -> rim ejecta deposit, zero double-counted Airy).
@@ -257,6 +281,8 @@ void applyImpactSurfaceFeedback(const world::voronoiSphere::VoronoiSphereGrid& s
             std::array<double, maximumIndexedSpeciesKey> excavatedVolumeBySpecies{};
             double totalExcavatedVolumeCubicMeters = 0.0;
             double totalEjectaWeight = 0.0;
+            ProvenanceMassParcel excavatedProvenance{};
+            double excavatedBoundWaterMassKilograms = 0.0;
             std::vector<double> realizedAiryDeltaMeters(transfer.cells.size(), 0.0);
 
             // Excavate bowl cells top-down (surfaceCap -> upperCrust -> lowerCrust) conserving every species volume.
@@ -296,7 +322,8 @@ void applyImpactSurfaceFeedback(const world::voronoiSphere::VoronoiSphereGrid& s
                 const double cellArea = radiusSquared * surfaceGrid.cellSolidAnglesSteradians[entry.cellIndex];
                 static_cast<void>(overlay.excavateTopDownCrustLayers(
                     stateInOut, entry.cellIndex, surfaceCapLayerIndex, requestedExcavationMeters, cellArea,
-                    excavatedVolumeBySpecies, totalExcavatedVolumeCubicMeters));
+                    excavatedVolumeBySpecies, totalExcavatedVolumeCubicMeters,
+                    trackProvenance ? &excavatedProvenance : nullptr, &excavatedBoundWaterMassKilograms));
 
                 const double afterAiryMeters =
                     overlay.computeAiryElevation(stateInOut, lookup, entry.cellIndex, mantleDensity);
@@ -345,10 +372,27 @@ void applyImpactSurfaceFeedback(const world::voronoiSphere::VoronoiSphereGrid& s
                     overlay.mixLayerSpecies(
                         stateInOut, surfaceCapLayerIndex, entry.cellIndex, existingCap,
                         std::span<const SpeciesThicknessContribution>(depositContributions.data(), depositCount));
+                    if (trackProvenance && excavatedProvenance.massKilograms > 0.0) {
+                        depositProvenanceParcelIntoReservoir(
+                            stateInOut.provenanceState, provenanceSurfaceCapReservoirIndex, entry.cellIndex,
+                            excavatedProvenance, shareFraction, false, provenanceEventTimeSeconds, true);
+                    }
+                    if (excavatedBoundWaterMassKilograms > 0.0 &&
+                        entry.cellIndex < stateInOut.layerBoundWaterMassPerSquareMeter[surfaceCapLayerIndex].size()) {
+                        const double priorCapWater = std::max(
+                            static_cast<double>(
+                                stateInOut.layerBoundWaterMassPerSquareMeter[surfaceCapLayerIndex][entry.cellIndex]),
+                            0.0);
+                        stateInOut.layerBoundWaterMassPerSquareMeter[surfaceCapLayerIndex][entry.cellIndex] =
+                            static_cast<float>(priorCapWater +
+                                               ((excavatedBoundWaterMassKilograms * shareFraction) / cellArea));
+                    }
                     const double afterAiryMeters =
                         overlay.computeAiryElevation(stateInOut, lookup, entry.cellIndex, mantleDensity);
                     realizedAiryDeltaMeters[slot] += afterAiryMeters - beforeAiryMeters;
                 }
+            } else if (trackProvenance && excavatedProvenance.massKilograms > 0.0) {
+                creditProvenanceParcelToAblatedExit(stateInOut.provenanceState, excavatedProvenance);
             }
 
             // Subtract realized Airy delta from cellBakedImpactReliefMeters so Airy + bakedFlexural == targetDelta
@@ -395,6 +439,15 @@ void applyImpactSurfaceFeedback(const world::voronoiSphere::VoronoiSphereGrid& s
                     {.speciesKey = deposit.projectileSpeciesKey, .thicknessMeters = cellDeposit.thicknessMeters},
                 }};
                 overlay.mixLayerSpecies(stateInOut, surfaceCapLayerIndex, cellDeposit.cellIndex, existingCap, incoming);
+                if (trackProvenance) {
+                    const double cellArea =
+                        radiusSquared * surfaceGrid.cellSolidAnglesSteradians[cellDeposit.cellIndex];
+                    const double accretedMassKilograms = cellDeposit.thicknessMeters * cellArea *
+                                                         speciesReferenceDensity(lookup, deposit.projectileSpeciesKey);
+                    injectMantleExtractionProvenance(stateInOut.provenanceState, provenanceSurfaceCapReservoirIndex,
+                                                     cellDeposit.cellIndex, accretedMassKilograms,
+                                                     provenanceEventTimeSeconds, true);
+                }
             }
         }
     }
@@ -430,14 +483,22 @@ void applyImpactSurfaceFeedback(const world::voronoiSphere::VoronoiSphereGrid& s
             if (requestedMeltMeters > realizedMeltMeters) {
                 unrealizedMeltVolumeCubicMeters += (requestedMeltMeters - realizedMeltMeters) * cellArea;
             }
-            const double remainingSubsurfaceMeltMeters =
-                realizedMeltMeters - std::min(realizedMeltMeters, existingCapMeters);
+            const double inPlaceCapMeltMeters = std::min(realizedMeltMeters, existingCapMeters);
+            if (trackProvenance && inPlaceCapMeltMeters > 0.0 && existingCapMeters > 0.0) {
+                resetReservoirCrystallizationTimeFractionInCell(
+                    stateInOut.provenanceState, provenanceSurfaceCapReservoirIndex, cellIndex,
+                    inPlaceCapMeltMeters / existingCapMeters, provenanceEventTimeSeconds, true);
+            }
+            const double remainingSubsurfaceMeltMeters = realizedMeltMeters - inPlaceCapMeltMeters;
             if (remainingSubsurfaceMeltMeters > 1.0e-6) {
                 meltedThicknessBySpecies.fill(0.0);
                 double meltedSubsurfaceTotalMeters = 0.0;
+                ProvenanceMassParcel meltedSubsurfaceProvenance{};
+                double meltedSubsurfaceWaterPerArea = 0.0;
                 static_cast<void>(overlay.excavateTopDownCrustLayers(
                     stateInOut, cellIndex, upperCrustLayerIndex, remainingSubsurfaceMeltMeters, 1.0,
-                    meltedThicknessBySpecies, meltedSubsurfaceTotalMeters));
+                    meltedThicknessBySpecies, meltedSubsurfaceTotalMeters,
+                    trackProvenance ? &meltedSubsurfaceProvenance : nullptr, &meltedSubsurfaceWaterPerArea));
 
                 std::uint32_t meltedSpeciesCount = 0U;
                 for (std::uint32_t key = 1U; key < maximumIndexedSpeciesKey; ++key) {
@@ -452,6 +513,20 @@ void applyImpactSurfaceFeedback(const world::voronoiSphere::VoronoiSphereGrid& s
                     overlay.mixLayerSpecies(
                         stateInOut, surfaceCapLayerIndex, cellIndex, existingCapMeters,
                         std::span<const SpeciesThicknessContribution>(meltedContributions.data(), meltedSpeciesCount));
+                    if (trackProvenance && meltedSubsurfaceProvenance.massKilograms > 0.0) {
+                        depositProvenanceParcelIntoReservoir(
+                            stateInOut.provenanceState, provenanceSurfaceCapReservoirIndex, cellIndex,
+                            meltedSubsurfaceProvenance, 1.0, true, provenanceEventTimeSeconds, true);
+                    }
+                    if (meltedSubsurfaceWaterPerArea > 0.0 &&
+                        cellIndex < stateInOut.layerBoundWaterMassPerSquareMeter[surfaceCapLayerIndex].size()) {
+                        const double priorCapWater =
+                            std::max(static_cast<double>(
+                                         stateInOut.layerBoundWaterMassPerSquareMeter[surfaceCapLayerIndex][cellIndex]),
+                                     0.0);
+                        stateInOut.layerBoundWaterMassPerSquareMeter[surfaceCapLayerIndex][cellIndex] =
+                            static_cast<float>(priorCapWater + meltedSubsurfaceWaterPerArea);
+                    }
                 }
             }
 

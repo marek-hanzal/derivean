@@ -31,11 +31,13 @@ ScratchArena::~ScratchArena() noexcept {
 ScratchArena::ScratchArena(ScratchArena&& other) noexcept
     : maximumCapacityBytes_(other.maximumCapacityBytes_), primaryStorage_(other.primaryStorage_),
       primaryCapacityBytes_(other.primaryCapacityBytes_), primaryOffsetBytes_(other.primaryOffsetBytes_),
-      usedBytes_(other.usedBytes_), totalCommittedBytes_(other.totalCommittedBytes_),
-      highWaterMarkBytes_(other.highWaterMarkBytes_), overflowBlocks_(std::move(other.overflowBlocks_)) {
+      overflowAllocatedBytes_(other.overflowAllocatedBytes_), usedBytes_(other.usedBytes_),
+      totalCommittedBytes_(other.totalCommittedBytes_), highWaterMarkBytes_(other.highWaterMarkBytes_),
+      overflowBlocks_(std::move(other.overflowBlocks_)) {
     other.primaryStorage_ = nullptr;
     other.primaryCapacityBytes_ = 0U;
     other.primaryOffsetBytes_ = 0U;
+    other.overflowAllocatedBytes_ = 0U;
     other.usedBytes_ = 0U;
     other.totalCommittedBytes_ = 0U;
     other.highWaterMarkBytes_ = 0U;
@@ -48,6 +50,7 @@ ScratchArena& ScratchArena::operator=(ScratchArena&& other) noexcept {
         primaryStorage_ = other.primaryStorage_;
         primaryCapacityBytes_ = other.primaryCapacityBytes_;
         primaryOffsetBytes_ = other.primaryOffsetBytes_;
+        overflowAllocatedBytes_ = other.overflowAllocatedBytes_;
         usedBytes_ = other.usedBytes_;
         totalCommittedBytes_ = other.totalCommittedBytes_;
         highWaterMarkBytes_ = other.highWaterMarkBytes_;
@@ -55,6 +58,7 @@ ScratchArena& ScratchArena::operator=(ScratchArena&& other) noexcept {
         other.primaryStorage_ = nullptr;
         other.primaryCapacityBytes_ = 0U;
         other.primaryOffsetBytes_ = 0U;
+        other.overflowAllocatedBytes_ = 0U;
         other.usedBytes_ = 0U;
         other.totalCommittedBytes_ = 0U;
         other.highWaterMarkBytes_ = 0U;
@@ -71,6 +75,7 @@ void ScratchArena::releaseOverflowBlocks() noexcept {
         }
     }
     overflowBlocks_.clear();
+    overflowAllocatedBytes_ = 0U;
 }
 
 void ScratchArena::releaseStorage() noexcept {
@@ -128,7 +133,7 @@ void* ScratchArena::allocateBytes(std::size_t byteCount, std::size_t alignmentBy
             unpoisonMemoryRegion(resultPointer, byteCount);
             primaryOffsetBytes_ = alignedOffset + spanWithRedzone;
             usedBytes_ += byteCount;
-            highWaterMarkBytes_ = std::max(highWaterMarkBytes_, primaryOffsetBytes_);
+            highWaterMarkBytes_ = std::max(highWaterMarkBytes_, primaryOffsetBytes_ + overflowAllocatedBytes_);
             return resultPointer;
         }
     }
@@ -163,6 +168,7 @@ void* ScratchArena::allocateBytes(std::size_t byteCount, std::size_t alignmentBy
     poisonMemoryRegion(blockPointer, blockCapacity);
     overflowBlocks_.push_back(OverflowBlock{.storage = blockPointer, .capacityBytes = blockCapacity});
     totalCommittedBytes_ += blockCapacity;
+    overflowAllocatedBytes_ += blockCapacity;
 
     const auto baseAddress = reinterpret_cast<std::uintptr_t>(blockPointer);
     const std::uintptr_t alignedAddress = (baseAddress + (effectiveAlignment - 1U)) & ~(effectiveAlignment - 1U);
@@ -170,7 +176,7 @@ void* ScratchArena::allocateBytes(std::size_t byteCount, std::size_t alignmentBy
     std::byte* resultPointer = blockPointer + alignedOffset;
     unpoisonMemoryRegion(resultPointer, byteCount);
     usedBytes_ += byteCount;
-    highWaterMarkBytes_ = std::max(highWaterMarkBytes_, primaryOffsetBytes_ + blockCapacity);
+    highWaterMarkBytes_ = std::max(highWaterMarkBytes_, primaryOffsetBytes_ + overflowAllocatedBytes_);
     return resultPointer;
 }
 

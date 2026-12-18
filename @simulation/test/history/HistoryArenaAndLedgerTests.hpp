@@ -1,6 +1,6 @@
-// Cohesive arena, paged history channel, and causal ledger test helpers (~280 lines):
-// checks 64-byte alignment, pointer stability, O(1) rollback, runaway caps, ASan poisoning,
-// binary seek, consumer cursors, and causal DAG ancestor/descendant queries.
+// Cohesive arena, paged history channel, and causal ledger test helpers (~355 lines):
+// checks 64-byte alignment, pointer stability, O(1) rollback, cumulative ScratchArena overflow high-water growth,
+// runaway caps, ASan poisoning, binary seek, consumer cursors, FORWARD_REF rejection, and causal DAG queries.
 #pragma once
 
 #include "SimulationTestSupport.hpp"
@@ -114,6 +114,37 @@ inline void checkPagedAndScratchArenas(int& failures) {
     }
     requireSimulationCondition(failures, scratch.allocateBytes(32768U) == nullptr,
                                "ScratchArena rejects allocations exceeding maximumCapacityBytes");
+
+    // P2-3: Multiple overflow blocks accumulate into highWaterMarkBytes() and coalesce cleanly on reset().
+    ScratchArena overflowScratch(1024U, 16384U);
+    void* primaryChunk = overflowScratch.allocateBytes(512U);
+    void* firstOverflow = overflowScratch.allocateBytes(1536U);
+    void* secondOverflow = overflowScratch.allocateBytes(1536U);
+    void* thirdOverflow = overflowScratch.allocateBytes(1024U);
+    const std::size_t expectedCumulativeMinimumBytes = 512U + 1536U + 1536U + 1024U;
+    const std::size_t peakHighWaterBytes = overflowScratch.highWaterMarkBytes();
+    const std::size_t usedBytesWithOverflows = overflowScratch.usedBytes();
+    requireSimulationCondition(
+        failures,
+        primaryChunk != nullptr && firstOverflow != nullptr && secondOverflow != nullptr && thirdOverflow != nullptr &&
+            peakHighWaterBytes >= expectedCumulativeMinimumBytes &&
+            usedBytesWithOverflows == expectedCumulativeMinimumBytes && usedBytesWithOverflows <= peakHighWaterBytes,
+        "P2-3: ScratchArena tracks cumulative overflow bytes across >= 2 overflow blocks in highWaterMarkBytes");
+
+    overflowScratch.reset();
+    const std::size_t grownPrimaryCapacity = overflowScratch.capacityBytes();
+    void* reusedPrimary = overflowScratch.allocateBytes(512U);
+    void* reusedFirst = overflowScratch.allocateBytes(1536U);
+    void* reusedSecond = overflowScratch.allocateBytes(1536U);
+    void* reusedThird = overflowScratch.allocateBytes(1024U);
+    requireSimulationCondition(
+        failures,
+        grownPrimaryCapacity >= peakHighWaterBytes && reusedPrimary != nullptr && reusedFirst != nullptr &&
+            reusedSecond != nullptr && reusedThird != nullptr &&
+            overflowScratch.usedBytes() == expectedCumulativeMinimumBytes &&
+            overflowScratch.highWaterMarkBytes() == peakHighWaterBytes,
+        "P2-3: ScratchArena reset grows primary slab to exact cumulative overflow high-water mark with zero repeat "
+        "overflow");
 }
 
 inline void checkPagedHistoryChannelAndCausalLedger(int& failures) {
@@ -205,6 +236,46 @@ inline void checkPagedHistoryChannelAndCausalLedger(int& failures) {
     const auto capExceeded = boundedChannel.append(SampleChannelRecord{.sequenceNumber = 100U, .quantity = 1.0});
     requireSimulationCondition(failures, !capExceeded.has_value() && boundedChannel.size() == 100U,
                                "PagedHistoryChannel technical safety cap rejects overflow without corrupting records");
+
+    // H08 FORWARD_REF rejection: forward, self, missing, and cross-run causeEventIdentifier must be rejected without
+    // advancing nextEventIdentifier() or inserting orphan events.
+    CausalHistoryLedger forwardReferenceLedger;
+    const auto selfReferenceResult = forwardReferenceLedger.recordEvent(HistoryEventRecord{
+        .causeEventIdentifier = 1U,
+        .domainKind = HistoryDomainKind::CrustalImpacts,
+        .eventKind = HistoryEventKind::CraterFormation,
+        .position = HistoryPosition{.runIdentifier = 1U, .publishSequence = 1U},
+    });
+    const auto futureReferenceResult = forwardReferenceLedger.recordEvent(HistoryEventRecord{
+        .causeEventIdentifier = 2U,
+        .domainKind = HistoryDomainKind::CrustalImpacts,
+        .eventKind = HistoryEventKind::CraterFormation,
+        .position = HistoryPosition{.runIdentifier = 1U, .publishSequence = 1U},
+    });
+    const auto missingReferenceResult = forwardReferenceLedger.recordEvent(HistoryEventRecord{
+        .causeEventIdentifier = 999U,
+        .domainKind = HistoryDomainKind::CrustalImpacts,
+        .eventKind = HistoryEventKind::CraterFormation,
+        .position = HistoryPosition{.runIdentifier = 1U, .publishSequence = 1U},
+    });
+    const auto validRootEvent = forwardReferenceLedger.recordEvent(HistoryEventRecord{
+        .domainKind = HistoryDomainKind::SurfaceBolides,
+        .eventKind = HistoryEventKind::BolideEntry,
+        .position = HistoryPosition{.runIdentifier = 1U, .publishSequence = 1U},
+    });
+    const auto crossRunReferenceResult = forwardReferenceLedger.recordEvent(HistoryEventRecord{
+        .causeEventIdentifier = validRootEvent.value_or(invalidHistoryEventIdentifier),
+        .domainKind = HistoryDomainKind::CrustalImpacts,
+        .eventKind = HistoryEventKind::CraterFormation,
+        .position = HistoryPosition{.runIdentifier = 2U, .publishSequence = 1U},
+    });
+    requireSimulationCondition(
+        failures,
+        !selfReferenceResult.has_value() && !futureReferenceResult.has_value() && !missingReferenceResult.has_value() &&
+            validRootEvent.has_value() && *validRootEvent == 1U && !crossRunReferenceResult.has_value() &&
+            forwardReferenceLedger.totalEventCount() == 1U && forwardReferenceLedger.nextEventIdentifier() == 2U,
+        "H08 FORWARD_REF: CausalHistoryLedger rejects self, future, missing, and cross-run causeEventIdentifier "
+        "without advancing nextEventIdentifier");
 
     // CausalHistoryLedger: bolide -> crater and earthquake -> rockfall -> splash DAGs + zero ghost events on rollback.
     CausalHistoryLedger ledger;

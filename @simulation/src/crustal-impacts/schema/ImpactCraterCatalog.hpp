@@ -25,6 +25,9 @@ struct ImpactCraterCatalog {
     double cumulativeImpactMeltVolumeCubicMeters = 0.0;
 
     history::PagedHistoryChannel<ImpactCraterRecord> macroCraters;
+    // Append-only immutable birth descriptions for retained macro craters, permanently indexed by
+    // HistoryEventRecord::payloadChannelIndex. Never compacted or reordered as macroCraters evolves.
+    history::PagedHistoryChannel<ImpactCraterRecord> craterBirthRecords;
     std::vector<float> cellImpactFluencePerSquareKilometer;
     std::vector<float> cellImpactBurialDepthMeters;
     std::vector<float> cellImpactBurialFluenceFloor;

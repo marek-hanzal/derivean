@@ -101,10 +101,10 @@ inline void runExperimentSixCollisionSutureAndReRifting(int& failures) {
     };
     const auto computeSurfaceCohortRetentionFraction = [&](const crustalSurface::CrustalSurfaceState& currentState,
                                                            std::uint32_t cohortIndex, double expectedMass) noexcept {
-        const std::size_t rowOffset = static_cast<std::size_t>(cohortIndex) * cellCount;
         world::CompensatedSum sum{};
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-            world::accumulate(sum, currentState.provenanceState.cohortMassesKilograms[rowOffset + cellIndex]);
+            world::accumulate(sum, crustalSurface::computeCellTotalCohortMassKilograms(currentState.provenanceState,
+                                                                                       cohortIndex, cellIndex));
         }
         return world::combined(sum) / std::max(expectedMass, 1.0);
     };

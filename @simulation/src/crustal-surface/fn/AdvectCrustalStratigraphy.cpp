@@ -305,11 +305,16 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
             std::ranges::any_of(stateInOut.depletedMantleKeelThicknessMeters, [](float thickness) noexcept {
                 return thickness > 0.0F;
             });
-        const bool hasAnyBoundWater =
-            stateInOut.boundWaterMassPerSquareMeter.size() == cellCount &&
-            std::ranges::any_of(stateInOut.boundWaterMassPerSquareMeter, [](float waterMassPerArea) noexcept {
-                return waterMassPerArea > 0.0F;
-            });
+        std::array<bool, crustalStratigraphyLayerCount> layerHasBoundWater{};
+        for (std::uint32_t layerIndex = lowerCrustLayerIndex; layerIndex < crustalStratigraphyLayerCount;
+             ++layerIndex) {
+            layerHasBoundWater[layerIndex] =
+                stateInOut.layerBoundWaterMassPerSquareMeter[layerIndex].size() == cellCount &&
+                std::ranges::any_of(stateInOut.layerBoundWaterMassPerSquareMeter[layerIndex],
+                                    [](float waterMassPerArea) noexcept {
+                                        return waterMassPerArea > 0.0F;
+                                    });
+        }
 
         std::vector<double> cellAccretedMassKilograms(cellCount, 0.0);
         world::CompensatedSum totalAccretedVolume{};
@@ -336,11 +341,15 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
                 maximumAdvectionRelativeError =
                     std::max(maximumAdvectionRelativeError, keelSubstepMetrics.volumeConservationRelativeError);
             }
-            if (hasAnyBoundWater) {
+            for (std::uint32_t layerIndex = lowerCrustLayerIndex; layerIndex < crustalStratigraphyLayerCount;
+                 ++layerIndex) {
+                if (!layerHasBoundWater[layerIndex]) {
+                    continue;
+                }
                 const FluxCorrectedAdvectionStepMetrics waterSubstepMetrics =
-                    advectExtensiveScalarFluxCorrectedTransport(advectionStencil, cellCount, edgeCount,
-                                                                stateInOut.boundWaterMassPerSquareMeter,
-                                                                advectionScratch, workQueue);
+                    advectExtensiveScalarFluxCorrectedTransport(
+                        advectionStencil, cellCount, edgeCount,
+                        stateInOut.layerBoundWaterMassPerSquareMeter[layerIndex], advectionScratch, workQueue);
                 maximumAdvectionRelativeError =
                     std::max(maximumAdvectionRelativeError, waterSubstepMetrics.volumeConservationRelativeError);
             }

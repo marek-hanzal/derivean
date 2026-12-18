@@ -7,6 +7,7 @@
 #include "crustal-surface/fn/DistributeBuoyantFluidByPermeability.hpp"
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
 #include "crustal-surface/fn/SurfaceFluidThermalCommit.hpp"
+#include "crustal-surface/fn/TransportCrustalProvenance.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -16,6 +17,7 @@
 #include <cmath>
 #include <cstdint>
 #include <numeric>
+#include <queue>
 #include <vector>
 
 namespace derivean::simulation::crustalSurface {
@@ -206,12 +208,20 @@ SurfaceFluidTransportSummary evolveSurfaceFluidTransport(const world::voronoiSph
         }
     }
 
+    const bool trackProvenance = isCrustalProvenanceActive(stateInOut.provenanceState, cellCount);
     if (!basalTouchedCells.empty()) {
         scaleLayerMultiSpeciesCells(stateInOut, lowerCrustLayerIndex, basalTouchedCells, basalRetentionByCell);
+        if (trackProvenance) {
+            for (const std::uint32_t cellIndex : basalTouchedCells) {
+                scaleProvenanceReservoirCellAndCreditExit(stateInOut.provenanceState,
+                                                          provenanceLowerCrustReservoirIndex, cellIndex,
+                                                          basalRetentionByCell[cellIndex], true);
+            }
+        }
     }
     summary.totalRequestedVolatileVolumeCubicMeters = world::combined(totalRequestedVolatileVolume);
     summary.totalCondensedVolatileVolumeCubicMeters = commitAccumulatedVolatileCondensation(
-        surfaceGrid, radiusSquaredSquareMeters, pendingVolatileDeposits, stateInOut);
+        surfaceGrid, radiusSquaredSquareMeters, pendingVolatileDeposits, stateInOut, &lookup);
     summary.totalUncondensedVolatileVolumeCubicMeters = std::max(
         0.0, summary.totalRequestedVolatileVolumeCubicMeters - summary.totalCondensedVolatileVolumeCubicMeters);
     summary.totalRequestedFluidVolumeCubicMeters = world::combined(totalRequestedFluidVolume);
@@ -545,6 +555,130 @@ SurfaceFluidTransportSummary evolveSurfaceFluidTransport(const world::voronoiSph
             std::abs((summary.totalEmplacedFluidVolumeCubicMeters + summary.unfinishedMobileFluidVolumeCubicMeters) -
                      totalInputFluidVolume) /
             std::max(totalInputFluidVolume, 1.0);
+
+        // Update provenance strictly once across solidified surfaceCap deposits and carried-over mobileSurfaceFluid
+        // without zeroing ages or cohorts of resumed pending flows.
+        if (trackProvenance) {
+            const double eventTimeSeconds = stateInOut.provenanceState.currentElapsedSeconds;
+            const auto& mobileMasses = stateInOut.provenanceState.reservoirs[provenanceMobileSurfaceFluidReservoirIndex]
+                                           .extractionMassKilograms;
+            bool hasPriorPendingProvenance = false;
+            if (hasPendingMobileFluid) {
+                for (const std::uint32_t cellIndex : workspace.activeCells) {
+                    if (mobileMasses[cellIndex] > 0.0) {
+                        hasPriorPendingProvenance = true;
+                        break;
+                    }
+                }
+            }
+            const auto computeCellFluidMassKilograms = [&](std::uint32_t cellIndex) noexcept {
+                const double cellArea = radiusSquaredSquareMeters * surfaceGrid.cellSolidAnglesSteradians[cellIndex];
+                if (!(cellArea > 0.0) || !(workspace.thicknessMeters[cellIndex] > 0.0)) {
+                    return 0.0;
+                }
+                const double* cellSpecies =
+                    workspace.speciesThicknessMeters.data() + static_cast<std::size_t>(cellIndex) * activeSpeciesCount;
+                double massKilograms = 0.0;
+                for (std::size_t activeSlot = 0U; activeSlot < activeSpeciesCount; ++activeSlot) {
+                    const double speciesThickness = cellSpecies[activeSlot];
+                    if (speciesThickness > 0.0) {
+                        massKilograms += speciesThickness * cellArea *
+                                         speciesReferenceDensity(lookup, activeSpeciesKeys[activeSlot]);
+                    }
+                }
+                return massKilograms;
+            };
+
+            if (!hasPriorPendingProvenance) {
+                for (const std::uint32_t cellIndex : workspace.activeCells) {
+                    const double cellMassKilograms = computeCellFluidMassKilograms(cellIndex);
+                    if (!(cellMassKilograms > 0.0)) {
+                        continue;
+                    }
+                    const bool stayedPending = (workspace.isPendingMobile[cellIndex] != 0U &&
+                                                workspace.pendingRemainingTimeSeconds[cellIndex] > 0.0);
+                    injectMantleExtractionProvenance(stateInOut.provenanceState,
+                                                     stayedPending ? provenanceMobileSurfaceFluidReservoirIndex
+                                                                   : provenanceSurfaceCapReservoirIndex,
+                                                     cellIndex, cellMassKilograms, eventTimeSeconds, !stayedPending);
+                }
+            } else {
+                std::vector<std::uint8_t> visited(cellCount, 0U);
+                std::queue<std::uint32_t> frontier;
+                std::vector<std::uint32_t> componentCells;
+                std::vector<double> componentCellMasses;
+                const double centeredEventTime = eventTimeSeconds - stateInOut.provenanceState.referenceEpochSeconds;
+
+                for (const std::uint32_t seedCell : workspace.activeCells) {
+                    if (visited[seedCell] != 0U) {
+                        continue;
+                    }
+                    componentCells.clear();
+                    componentCellMasses.clear();
+                    visited[seedCell] = 1U;
+                    frontier.push(seedCell);
+                    while (!frontier.empty()) {
+                        const std::uint32_t current = frontier.front();
+                        frontier.pop();
+                        componentCells.push_back(current);
+                        const std::uint8_t neighborCount = surfaceGrid.cellPolygonVertexCounts[current];
+                        for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                            const std::uint32_t neighbor = surfaceGrid.cellNeighborIndices[current][slot];
+                            if (visited[neighbor] == 0U && workspace.isActive[neighbor] != 0U) {
+                                visited[neighbor] = 1U;
+                                frontier.push(neighbor);
+                            }
+                        }
+                    }
+
+                    std::ranges::sort(componentCells);
+                    ProvenanceMassParcel componentParcel{};
+                    world::CompensatedSum componentFinalMassSum{};
+                    componentCellMasses.reserve(componentCells.size());
+                    for (const std::uint32_t cellIndex : componentCells) {
+                        withdrawProvenanceFractionIntoParcel(stateInOut.provenanceState,
+                                                             provenanceMobileSurfaceFluidReservoirIndex, cellIndex, 1.0,
+                                                             componentParcel);
+                        const double cellMass = computeCellFluidMassKilograms(cellIndex);
+                        componentCellMasses.push_back(cellMass);
+                        world::accumulate(componentFinalMassSum, cellMass);
+                    }
+                    const double componentFinalMass = world::combined(componentFinalMassSum);
+                    if (!(componentFinalMass > 0.0)) {
+                        if (componentParcel.massKilograms > 0.0) {
+                            creditProvenanceParcelToAblatedExit(stateInOut.provenanceState, componentParcel);
+                        }
+                        continue;
+                    }
+                    const double newlyInjectedMass = std::max(0.0, componentFinalMass - componentParcel.massKilograms);
+                    if (newlyInjectedMass > 0.0) {
+                        const double firstMomentDelta = newlyInjectedMass * centeredEventTime;
+                        const double secondMomentDelta = firstMomentDelta * centeredEventTime;
+                        componentParcel.massKilograms += newlyInjectedMass;
+                        componentParcel.extractionFirstTimeMomentKilogramSeconds += firstMomentDelta;
+                        componentParcel.extractionSecondTimeMomentKilogramSecondsSquared += secondMomentDelta;
+                        componentParcel.crystallizationFirstTimeMomentKilogramSeconds += firstMomentDelta;
+                        componentParcel.crystallizationSecondTimeMomentKilogramSecondsSquared += secondMomentDelta;
+                        componentParcel.exposureWeightedTimeSumKilogramSeconds += newlyInjectedMass * eventTimeSeconds;
+                    }
+                    for (std::size_t index = 0U; index < componentCells.size(); ++index) {
+                        const double cellMass = componentCellMasses[index];
+                        if (!(cellMass > 0.0)) {
+                            continue;
+                        }
+                        const std::uint32_t cellIndex = componentCells[index];
+                        const double shareFraction = cellMass / componentFinalMass;
+                        const bool stayedPending = (workspace.isPendingMobile[cellIndex] != 0U &&
+                                                    workspace.pendingRemainingTimeSeconds[cellIndex] > 0.0);
+                        depositProvenanceParcelIntoReservoir(stateInOut.provenanceState,
+                                                             stayedPending ? provenanceMobileSurfaceFluidReservoirIndex
+                                                                           : provenanceSurfaceCapReservoirIndex,
+                                                             cellIndex, componentParcel, shareFraction, false,
+                                                             eventTimeSeconds, !stayedPending);
+                    }
+                }
+            }
+        }
     }
 
     // Uniform per-step Surface Cap compaction across all cells (independent of whether a fluid deposit occurred).

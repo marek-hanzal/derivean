@@ -450,7 +450,8 @@ FluxCorrectedAdvectionStepMetrics advectLayerFluxCorrectedTransport(
     assembleStratigraphyChunkInventories(stateInOut.layerMultiSpeciesInventories[layerIndex], scratch.chunkInventories,
                                          workQueue);
 
-    if (trackProvenance) {
+    const std::uint32_t provenanceReservoirIndex = provenanceReservoirIndexForStratigraphyLayer(layerIndex);
+    if (trackProvenance && provenanceReservoirIndex < provenanceSolidLayerReservoirCount) {
         scratch.provenanceDonorOutflowMassesKilograms.resize(cellCount);
         scratch.provenanceIncomingFluxes.resize(static_cast<std::size_t>(cellCount) * maximumAdvectionNeighborsPerCell);
         dispatchStratigraphyAdvectionChunks(
@@ -477,9 +478,10 @@ FluxCorrectedAdvectionStepMetrics advectLayerFluxCorrectedTransport(
                     }
                 }
             });
-        transportProvenanceAlongApprovedFluxes(
-            stateInOut.provenanceState, scratch.provenanceDonorOutflowMassesKilograms, stencil.incomingCounts,
-            scratch.provenanceIncomingFluxes, maximumAdvectionNeighborsPerCell, workQueue);
+        transportProvenanceReservoirAlongApprovedFluxes(
+            stateInOut.provenanceState, provenanceReservoirIndex, scratch.provenanceDonorOutflowMassesKilograms,
+            stencil.incomingCounts, scratch.provenanceIncomingFluxes, maximumAdvectionNeighborsPerCell, workQueue,
+            &scratch.provenanceScratchArena);
     }
 
     return summarizeFluxCorrectedConservation(chunkCount, scratch);

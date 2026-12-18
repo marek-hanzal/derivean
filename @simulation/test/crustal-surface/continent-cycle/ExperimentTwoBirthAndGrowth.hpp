@@ -1,6 +1,7 @@
-// Cohesive Experiment 2 (Astra Chapter 9) birth-and-growth verification (~315 lines): pairs dry 0 wt% vs hydrated
-// 2.0 wt% P-T basalt anatexis columns and hydrous subduction flux melting + 3D K-2 waterComponent recycling onto a
-// moving proto-continent arc belt with < 1e-13 closed mass accounting.
+// Cohesive Experiment 2 (Astra Chapter 9 + F05e) birth-and-growth verification (~365 lines): verifies Katz et al.
+// (2003) Eq. 17 pressure-dependent melt-water saturation and per-layer bound-water isolation, pairs dry 0 wt% vs
+// hydrated 2.0 wt% P-T basalt anatexis columns, and checks hydrous subduction flux melting + 3D K-2 waterComponent
+// recycling onto a moving proto-continent arc belt with < 1e-13 closed mass accounting.
 #pragma once
 
 #include "SimulationTestSupport.hpp"
@@ -36,9 +37,34 @@ inline void runExperimentTwoBirthAndGrowthDryVsHydrated(int& failures) {
     const auto basaltKey = static_cast<std::uint8_t>(thermodynamics::basaltComponent);
     const auto eclogiteKey = static_cast<std::uint8_t>(thermodynamics::eclogiteComponent);
 
-    // 2A. Paired P-T columns: 0 wt% dry vs 2.0 wt% H2O hydrated 32 km metabasalt at Moho P = 0.93 GPa, T = 1245 K.
-    const double katzDepressionTwoPercentKelvin = thermodynamics::evaluateBulkRockHydrousSolidusDepressionKelvin(2.0);
+    // 2A-0 (F05e). Katz et al. (2003) Eq. 17 pressure-dependent melt water saturation X_sat(P) = 12 * P^0.60 + P.
+    // At P = 0.75 GPa, 2.0 wt% bulk H2O, F = 0.15: X_melt = 12.618 wt% saturates to X_sat = 10.848 wt% -> ~257.0 K
+    // (vs ~287.9 K unsaturated). At high pressure (P = 3.0 GPa, 5.0 wt%), depression exceeds legacy 380 K cap.
+    const double saturationAtZeroPointSevenFiveGigaPascals =
+        thermodynamics::computeMeltWaterSaturationWeightPercent(0.75);
+    const double katzDepressionTwoPercentUnsaturatedKelvin =
+        thermodynamics::evaluateBulkRockHydrousSolidusDepressionKelvin(2.0, 0.15, 0.0);
+    const double katzDepressionTwoPercentAtZeroPointSevenFiveGigaPascalsKelvin =
+        thermodynamics::evaluateBulkRockHydrousSolidusDepressionKelvin(2.0, 0.15, 0.75);
+    const double katzDepressionHighPressureFivePercentKelvin =
+        thermodynamics::evaluateBulkRockHydrousSolidusDepressionKelvin(5.0, 0.15, 3.0);
+    requireSimulationCondition(
+        failures,
+        std::abs(saturationAtZeroPointSevenFiveGigaPascals - 10.847596) < 0.01 &&
+            std::abs(katzDepressionTwoPercentUnsaturatedKelvin - 287.897) < 0.25 &&
+            std::abs(katzDepressionTwoPercentAtZeroPointSevenFiveGigaPascalsKelvin - 257.007) < 0.25 &&
+            katzDepressionTwoPercentAtZeroPointSevenFiveGigaPascalsKelvin <
+                katzDepressionTwoPercentUnsaturatedKelvin - 25.0 &&
+            katzDepressionHighPressureFivePercentKelvin > thermodynamics::maximumHydrousSolidusDepressionKelvin,
+        "F05e: Katz et al. (2003) Eq. 17 clamps melt H2O to X_sat(P) = 12*P^0.60 + P (~257.0 K vs ~287.9 K at "
+        "P=0.75 GPa, 2 wt%, F=0.15) and lifts arbitrary 380 K ceiling at 3.0 GPa");
+
+    // 2A. Paired P-T columns: 0 wt% dry vs 2.0 wt% H2O hydrated 32 km metabasalt at Moho P = 0.93 GPa, T = 1245 K,
+    // plus per-layer isolation verifying that bound water strictly in upperCrust does NOT depress lowerCrust solidus.
+    const double katzDepressionTwoPercentKelvin =
+        thermodynamics::evaluateBulkRockHydrousSolidusDepressionKelvin(2.0, 0.15, 0.93);
     double dryAnatexisFelsicMass = 0.0;
+    double upperOnlyHydratedAnatexisFelsicGain = 0.0;
     double hydratedAnatexisFelsicMass = 0.0;
     double anatexisWaterRelativeError = 1.0;
     double anatexisSilicateRelativeError = 1.0;
@@ -60,8 +86,24 @@ inline void runExperimentTwoBirthAndGrowthDryVsHydrated(int& failures) {
         const auto seeded =
             crustalSurface::seedHydratedOceanicCrustBoundWater(surfaceGrid, lookup, 2.0, hydratedState, 0.0, false);
 
+        // Layer-isolation control on identical 2-layer columns (32 km lowerCrust basalt + 10 km upperCrust felsic
+        // inside a 55 km thermal lithosphere so Moho T = 1247 K stays below dry basalt solidus ~1420 K and above
+        // 2.0 wt% hydrated solidus ~1140 K): bound water placed strictly in upperCrust must NOT depress dry
+        // lowerCrust basalt solidus, whereas the same water in lowerCrust drives positive anatexis.
+        auto twoLayerDryState = dryState;
+        twoLayerDryState.layerThicknessMeters[crustalSurface::upperCrustLayerIndex].assign(cellCount, 10000.0F);
+        auto twoLayerUpperOnlyHydratedState = twoLayerDryState;
+        twoLayerUpperOnlyHydratedState.layerBoundWaterMassPerSquareMeter[crustalSurface::upperCrustLayerIndex] =
+            hydratedState.layerBoundWaterMassPerSquareMeter[crustalSurface::lowerCrustLayerIndex];
+        auto twoLayerLowerHydratedState = twoLayerDryState;
+        twoLayerLowerHydratedState.layerBoundWaterMassPerSquareMeter[crustalSurface::lowerCrustLayerIndex] =
+            hydratedState.layerBoundWaterMassPerSquareMeter[crustalSurface::lowerCrustLayerIndex];
+        const double initialTwoLayerFelsicMass =
+            computeTotalLayerSpeciesMassKilograms(surfaceGrid, lookup, twoLayerDryState, felsicKey);
+
         const std::vector<double> gravity(cellCount, 9.81);
         const std::vector<double> lithosphere(cellCount, 42000.0);
+        const std::vector<double> twoLayerLithosphere(cellCount, 55000.0);
         const std::vector<double> asthenosphere(cellCount, 1.0e20);
         const std::vector<double> mantleTemperature(cellCount, 1550.0);
         const std::vector<double> mantleDensity(cellCount, 3300.0);
@@ -74,15 +116,41 @@ inline void runExperimentTwoBirthAndGrowthDryVsHydrated(int& failures) {
             .upperMantleDensityKilogramsPerCubicMeter = mantleDensity,
             .dynamicTopographyMeters = zeroDynamic,
         };
+        const crustalSurface::StratigraphyEvolutionInputs twoLayerInputs{
+            .surfaceGravityMetersPerSecondSquared = gravity,
+            .lithosphereThicknessMeters = twoLayerLithosphere,
+            .asthenosphereViscosityPascalSeconds = asthenosphere,
+            .upperMantleTemperatureKelvin = mantleTemperature,
+            .upperMantleDensityKilogramsPerCubicMeter = mantleDensity,
+            .dynamicTopographyMeters = zeroDynamic,
+        };
 
         const double initialSilicateMass =
             computeTotalLayerSpeciesMassKilograms(surfaceGrid, lookup, hydratedState, basaltKey);
         static_cast<void>(crustalSurface::applyStratigraphicMetamorphismAndAnatexis(
             surfaceGrid, lookup, inputs, 5.0 * oneMillionYearsSeconds, dryState, nullptr, mapping.get()));
+        static_cast<void>(crustalSurface::applyStratigraphicMetamorphismAndAnatexis(
+            surfaceGrid, lookup, twoLayerInputs, 5.0 * oneMillionYearsSeconds, twoLayerDryState, nullptr,
+            mapping.get()));
+        static_cast<void>(crustalSurface::applyStratigraphicMetamorphismAndAnatexis(
+            surfaceGrid, lookup, twoLayerInputs, 5.0 * oneMillionYearsSeconds, twoLayerUpperOnlyHydratedState, nullptr,
+            mapping.get()));
+        static_cast<void>(crustalSurface::applyStratigraphicMetamorphismAndAnatexis(
+            surfaceGrid, lookup, twoLayerInputs, 5.0 * oneMillionYearsSeconds, twoLayerLowerHydratedState, nullptr,
+            mapping.get()));
         const auto hydratedSummary = crustalSurface::applyStratigraphicMetamorphismAndAnatexis(
             surfaceGrid, lookup, inputs, 5.0 * oneMillionYearsSeconds, hydratedState, nullptr, mapping.get());
 
         dryAnatexisFelsicMass = computeTotalLayerSpeciesMassKilograms(surfaceGrid, lookup, dryState, felsicKey);
+        const double twoLayerDryFelsicGain =
+            computeTotalLayerSpeciesMassKilograms(surfaceGrid, lookup, twoLayerDryState, felsicKey) -
+            initialTwoLayerFelsicMass;
+        upperOnlyHydratedAnatexisFelsicGain =
+            computeTotalLayerSpeciesMassKilograms(surfaceGrid, lookup, twoLayerUpperOnlyHydratedState, felsicKey) -
+            initialTwoLayerFelsicMass;
+        const double twoLayerLowerHydratedFelsicGain =
+            computeTotalLayerSpeciesMassKilograms(surfaceGrid, lookup, twoLayerLowerHydratedState, felsicKey) -
+            initialTwoLayerFelsicMass;
         hydratedAnatexisFelsicMass =
             computeTotalLayerSpeciesMassKilograms(surfaceGrid, lookup, hydratedState, felsicKey);
         const double finalSilicateMass =
@@ -97,6 +165,11 @@ inline void runExperimentTwoBirthAndGrowthDryVsHydrated(int& failures) {
                                                hydratedState.totalMantleRecycledWaterMassKilograms;
         anatexisWaterRelativeError = std::abs(finalAccountedWaterMass - seeded.totalSeededWaterMassKilograms) /
                                      std::max(seeded.totalSeededWaterMassKilograms, 1.0);
+        requireSimulationCondition(
+            failures,
+            twoLayerDryFelsicGain == 0.0 && upperOnlyHydratedAnatexisFelsicGain == 0.0 &&
+                twoLayerLowerHydratedFelsicGain > 0.0,
+            "F05e: bound water hosted strictly in upperCrust does NOT depress dry lowerCrust basalt solidus");
     }
 
     // 2B. Subduction dehydration + hydrous arc flux melting + 3D K-2 waterComponent return + moving proto-continent.
