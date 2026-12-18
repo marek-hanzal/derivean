@@ -1,6 +1,5 @@
-// Cohesive real-planet tectonic evolution harness (903 lines): runs full coupled thermal, radial, convection,
-// thin-shell plate, stratigraphy, and surface-flow stepping to verify spherical harmonic planform, rigidity, relief,
-// Step-1 pentagon monotonicity, conservation, 1T == 8T bitwise determinism, and passive Lighthouse observation.
+// This coupled trajectory harness (868 lines) shares one production step across all measurements of spherical
+// harmonic planform, rigidity, relief, conservation, worker determinism, and passive Lighthouse observation.
 #pragma once
 
 #include "SimulationTestSupport.hpp"
@@ -11,20 +10,17 @@
 #include "chronology/constant/JulianTime.hpp"
 #include "crustal-surface/fn/ComputeCellSymmetricStrainRateTensors.hpp"
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
-#include "crustal-surface/fn/InitializeCrustalSurface.hpp"
-#include "crustal-tectonics/fn/EvolveConvectionAndTectonics.hpp"
+#include "planet-evolution/fn/AdvancePlanet.hpp"
+#include "planet-evolution/fn/InitializePlanetSurface.hpp"
 #include "planet-initialization/fn/InitializePlanet.hpp"
-#include "radial-mechanics/fn/EvolveRadialMechanics.hpp"
 #include "sample-time/schema/PhysicalInterval.hpp"
 #include "spherical-multigrid/fn/AcquireSphericalGridHierarchy.hpp"
-#include "surface-flow/fn/EvolvePlanetSurfaceFlow.hpp"
-#include "thermal-evolution/fn/EvaluateSurfaceLidBalance.hpp"
-#include "thermal-evolution/fn/EvolveThermalState.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -306,33 +302,24 @@ struct RealPlanetFinalStateSnapshot {
     initializationConfiguration.seed = planetSeed;
     initializationConfiguration.subdivisionLevel = mantleSubdivisionLevel;
     auto initialized = planetInitialization::initializePlanet(initializationConfiguration, {}, &workQueue);
-    requireSimulationCondition(failures, initialized.has_value(), "Seed 42 real planet initializes");
+    requireSimulationCondition(failures, initialized.has_value(), "Real planet initializes");
     if (!initialized) {
         return std::nullopt;
     }
 
     const auto laws = thermodynamics::defaultComponentLaws();
     const auto speciesLookup = crustalSurface::buildSpeciesPropertyLookup(laws);
-    const auto thermalConfiguration = thermalEvolution::makeDefaultThermalStepConfiguration();
-    const auto radialConfiguration = radialMechanics::makeDefaultRadialMechanicsConfiguration();
-    const auto tectonicsConfiguration = crustalTectonics::makeDefaultCrustalTectonicsConfiguration();
-    const auto surfaceFlowConfiguration = surfaceFlow::makeDefaultPlanetSurfaceFlowConfiguration();
-
     auto fields = *initialized->matter->fields;
-    auto states = initialized->material;
-    const auto initialSkinTemperatures = thermalEvolution::computeColumnRadiatingSurfaceTemperaturesKelvin(
-        fields, states, laws, time::ExactSeconds{0}, thermalConfiguration);
-    auto surfaceInitialized = crustalSurface::initializeCrustalSurface(fields, states, laws, initialSkinTemperatures);
-    requireSimulationCondition(failures, surfaceInitialized.has_value(), "Seed 42 crustal surface initializes");
-    if (!surfaceInitialized) {
+    auto states = std::move(initialized->material);
+    auto surface = planetEvolution::initializePlanetSurface(fields, states);
+    requireSimulationCondition(failures, surface.has_value(), "Real planet crustal surface initializes");
+    if (!surface) {
         return std::nullopt;
     }
-
-    crustalSurface::CrustalSurfaceState surfaceState = std::move(*surfaceInitialized);
+    auto& surfaceState = surface->crustalSurface;
     std::optional<crustalTectonics::PlanetaryMorphologyMemory> morphologyMemory;
     const std::int64_t stepDurationSeconds =
         static_cast<std::int64_t>(stepDurationMillionYears * 1.0e6 * chronology::secondsPerJulianYear);
-    const std::int64_t halfDurationSeconds = stepDurationSeconds / 2;
 
     RealPlanetEvolutionMetrics metrics{};
     double totalElapsedMilliseconds = 0.0;
@@ -345,84 +332,54 @@ struct RealPlanetFinalStateSnapshot {
         sphericalMultigrid::acquireMantleToSurfaceGridMapping(mantleSubdivisionLevel, surfaceState.subdivisionLevel);
     for (std::uint32_t step = 1U; step <= totalSteps; ++step) {
         const std::int64_t beginSeconds = static_cast<std::int64_t>(step - 1U) * stepDurationSeconds;
-        const time::PhysicalInterval firstHalf{time::ExactSeconds{beginSeconds},
-                                               time::ExactSeconds{halfDurationSeconds}};
         const time::PhysicalInterval fullInterval{time::ExactSeconds{beginSeconds},
                                                   time::ExactSeconds{stepDurationSeconds}};
-        const time::PhysicalInterval secondHalf{time::ExactSeconds{beginSeconds + halfDurationSeconds},
-                                                time::ExactSeconds{stepDurationSeconds - halfDurationSeconds}};
-
+        const planetEvolution::PlanetStepInputs inputs{
+            .workQueue = &workQueue,
+            .priorMorphologyMemory = morphologyMemory ? &*morphologyMemory : nullptr,
+            .priorCrustalSurface = &surfaceState,
+            .priorColumnSkinTemperaturesKelvin = surface->columnSkinTemperaturesKelvin,
+        };
         const auto stepStart = std::chrono::steady_clock::now();
-        auto radialResult = radialMechanics::evolveRadialMechanics(fields, states, fullInterval, laws,
-                                                                   radialConfiguration, {}, &workQueue);
-        if (!radialResult) {
+        auto evolved = planetEvolution::advancePlanet(fields, states, fullInterval, inputs);
+        totalElapsedMilliseconds +=
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - stepStart).count();
+        if (!evolved) {
+            std::fprintf(stderr, "Seed %llu step %u failed: %s\n", static_cast<unsigned long long>(planetSeed), step,
+                         evolved.error().c_str());
             ++failures;
             return std::nullopt;
         }
-        auto thermalFirst = thermalEvolution::evolveThermalState(radialResult->fields, radialResult->states, firstHalf,
-                                                                 laws, thermalConfiguration, {}, &workQueue);
-        if (!thermalFirst) {
-            ++failures;
-            return std::nullopt;
-        }
-        auto tectonicsResult = crustalTectonics::evolveConvectionAndTectonics(
-            thermalFirst->fields, thermalFirst->states, fullInterval, laws, tectonicsConfiguration, {}, &workQueue,
-            morphologyMemory ? &(*morphologyMemory) : nullptr, &surfaceState);
-        if (!tectonicsResult) {
-            ++failures;
-            return std::nullopt;
-        }
+        auto& tectonicsResult = evolved->planet;
         if (cohortSession != nullptr && cohortSession->cohortsTagged && !cohortSession->observerIndependenceChecked &&
             cohortSession->cohortsOffStateBeforeVerificationStep.has_value() &&
             step == cohortSession->tagStepIndex + 1U) {
-            auto cohortsOffTectonics = crustalTectonics::evolveConvectionAndTectonics(
-                thermalFirst->fields, thermalFirst->states, fullInterval, laws, tectonicsConfiguration, {}, &workQueue,
-                morphologyMemory ? &(*morphologyMemory) : nullptr,
-                &(*cohortSession->cohortsOffStateBeforeVerificationStep));
+            auto untaggedInputs = inputs;
+            untaggedInputs.priorCrustalSurface = &*cohortSession->cohortsOffStateBeforeVerificationStep;
+            const auto untagged = planetEvolution::advancePlanet(fields, states, fullInterval, untaggedInputs);
             cohortSession->cohortsOffMatchesCohortsOnBitwise =
-                cohortsOffTectonics.has_value() &&
-                cohortsOffTectonics->fields.internalEnergyJoules == tectonicsResult->fields.internalEnergyJoules &&
-                cohortsOffTectonics->fields.surfaceRadiusMeters == tectonicsResult->fields.surfaceRadiusMeters &&
-                cohortsOffTectonics->fields.components == tectonicsResult->fields.components &&
-                compareCrustalSurfacePhysicalStateBitwise(cohortsOffTectonics->crustalSurface,
-                                                          tectonicsResult->crustalSurface);
+                untagged &&
+                untagged->planet.fields.internalEnergyJoules == evolved->planet.fields.internalEnergyJoules &&
+                untagged->planet.fields.surfaceRadiusMeters == evolved->planet.fields.surfaceRadiusMeters &&
+                untagged->planet.fields.components == evolved->planet.fields.components &&
+                compareCrustalSurfacePhysicalStateBitwise(untagged->planet.crustalSurface,
+                                                          tectonicsResult.crustalSurface);
             cohortSession->observerIndependenceChecked = true;
             cohortSession->cohortsOffStateBeforeVerificationStep.reset();
         }
         if (step == 1U) {
-            metrics.stepOnePentagonRingJumpMeters = measurePentagonRingJumpMeters(tectonicsResult->fields);
+            metrics.stepOnePentagonRingJumpMeters = measurePentagonRingJumpMeters(evolved->planet.fields);
             if (verifyEightThreadParity) {
-                auto singleThreadTectonics = crustalTectonics::evolveConvectionAndTectonics(
-                    thermalFirst->fields, thermalFirst->states, fullInterval, laws, tectonicsConfiguration, {}, nullptr,
-                    morphologyMemory ? &(*morphologyMemory) : nullptr, &surfaceState);
+                auto singleThreadInputs = inputs;
+                singleThreadInputs.workQueue = nullptr;
+                const auto singleThread =
+                    planetEvolution::advancePlanet(fields, states, fullInterval, singleThreadInputs);
                 metrics.singleMatchesEightThreadBitwise =
-                    singleThreadTectonics.has_value() &&
-                    singleThreadTectonics->crustalSurface == tectonicsResult->crustalSurface &&
-                    singleThreadTectonics->fields.internalEnergyJoules ==
-                        tectonicsResult->fields.internalEnergyJoules &&
-                    singleThreadTectonics->fields.surfaceRadiusMeters == tectonicsResult->fields.surfaceRadiusMeters;
+                    singleThread && singleThread->planet.crustalSurface == tectonicsResult.crustalSurface &&
+                    singleThread->planet.fields.internalEnergyJoules == evolved->planet.fields.internalEnergyJoules &&
+                    singleThread->planet.fields.surfaceRadiusMeters == evolved->planet.fields.surfaceRadiusMeters;
             }
         }
-        auto flowResult =
-            surfaceFlow::evolvePlanetSurfaceFlow(tectonicsResult->fields, tectonicsResult->states, fullInterval, laws,
-                                                 surfaceFlowConfiguration, {}, &workQueue);
-        if (!flowResult) {
-            ++failures;
-            return std::nullopt;
-        }
-        auto thermalSecond = thermalEvolution::evolveThermalState(flowResult->fields, flowResult->states, secondHalf,
-                                                                  laws, thermalConfiguration, {}, &workQueue);
-        if (!thermalSecond) {
-            ++failures;
-            return std::nullopt;
-        }
-        totalElapsedMilliseconds +=
-            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - stepStart).count();
-
-        fields = std::move(thermalSecond->fields);
-        states = std::move(thermalSecond->states);
-        surfaceState = std::move(tectonicsResult->crustalSurface);
-        morphologyMemory = std::move(tectonicsResult->morphologyMemory);
 
         if (lighthouseObserver != nullptr && surfaceHierarchy && !surfaceHierarchy->gridsByLevel.empty()) {
             const double observedElapsedAgeMillionYears =
@@ -431,23 +388,29 @@ struct RealPlanetFinalStateSnapshot {
             const LighthouseStepObservation observation{
                 .planetSeed = initializationConfiguration.seed,
                 .mantleSubdivisionLevel = mantleSubdivisionLevel,
-                .surfaceSubdivisionLevel = surfaceState.subdivisionLevel,
+                .surfaceSubdivisionLevel = tectonicsResult.crustalSurface.subdivisionLevel,
                 .stepIndex = step,
                 .totalSteps = totalSteps,
                 .stepDurationMillionYears = stepDurationMillionYears,
                 .elapsedAgeMillionYears = observedElapsedAgeMillionYears,
                 .surfaceGrid = *surfaceHierarchy->gridsByLevel.back(),
                 .speciesLookup = speciesLookup,
-                .fields = fields,
-                .states = states,
-                .surfaceState = surfaceState,
-                .tectonicsResult = *tectonicsResult,
+                .fields = evolved->planet.fields,
+                .states = evolved->planet.states,
+                .surfaceState = tectonicsResult.crustalSurface,
+                .tectonicsResult = tectonicsResult,
             };
             if (!lighthouseObserver->observeStep(observation)) {
                 ++failures;
                 return std::nullopt;
             }
         }
+
+        fields = std::move(evolved->planet.fields);
+        states = std::move(evolved->planet.states);
+        surfaceState = std::move(tectonicsResult.crustalSurface);
+        morphologyMemory = std::move(tectonicsResult.morphologyMemory);
+        surface->columnSkinTemperaturesKelvin = std::move(evolved->columnSkinTemperaturesKelvin);
 
         if (cohortSession != nullptr && surfaceHierarchy && !surfaceHierarchy->gridsByLevel.empty()) {
             const auto& surfaceGrid = *surfaceHierarchy->gridsByLevel.back();
@@ -465,19 +428,19 @@ struct RealPlanetFinalStateSnapshot {
         }
 
         metrics.maximumSpeciesMassRelativeError =
-            std::max(metrics.maximumSpeciesMassRelativeError, tectonicsResult->ledger.totalSpeciesMassRelativeError);
-        const double energyScale = std::max(1.0, std::abs(tectonicsResult->ledger.netInternalEnergyChangeJoules) +
-                                                     std::abs(tectonicsResult->ledger.viscousDissipationEnergyJoules) +
-                                                     std::abs(tectonicsResult->ledger.pressureVolumeWorkJoules));
+            std::max(metrics.maximumSpeciesMassRelativeError, tectonicsResult.ledger.totalSpeciesMassRelativeError);
+        const double energyScale = std::max(1.0, std::abs(tectonicsResult.ledger.netInternalEnergyChangeJoules) +
+                                                     std::abs(tectonicsResult.ledger.viscousDissipationEnergyJoules) +
+                                                     std::abs(tectonicsResult.ledger.pressureVolumeWorkJoules));
         metrics.maximumEnergyBalanceRelativeError =
             std::max(metrics.maximumEnergyBalanceRelativeError,
-                     std::abs(tectonicsResult->ledger.balanceResidualJoules) / energyScale);
+                     std::abs(tectonicsResult.ledger.balanceResidualJoules) / energyScale);
 
-        metrics.cumulativeSubductedCrustMassKilograms += tectonicsResult->subductedCrustMassKilograms;
-        metrics.cumulativeArcEmplacedCrustMassKilograms += tectonicsResult->arcEmplacedCrustMassKilograms;
-        metrics.cumulativeChannelFlowVolumeCubicMeters += tectonicsResult->channelFlowTransportedVolumeCubicMeters;
+        metrics.cumulativeSubductedCrustMassKilograms += tectonicsResult.subductedCrustMassKilograms;
+        metrics.cumulativeArcEmplacedCrustMassKilograms += tectonicsResult.arcEmplacedCrustMassKilograms;
+        metrics.cumulativeChannelFlowVolumeCubicMeters += tectonicsResult.channelFlowTransportedVolumeCubicMeters;
         metrics.totalNonPositivePreconditionerEventCount +=
-            tectonicsResult->plateSolverNonPositivePreconditionerEventCount;
+            tectonicsResult.plateSolverNonPositivePreconditionerEventCount;
 
         const auto [stepMinIterator, stepMaxIterator] =
             std::ranges::minmax_element(surfaceState.surfaceElevationMeters);
@@ -719,8 +682,8 @@ struct RealPlanetFinalStateSnapshot {
             measureLargestQuietPlateRigidRotationFit(
                 surfaceGrid, planetRadiusMeters, surfaceState.strainRateInvariantPerSecond, velocities,
                 metrics.largestQuietPlateAreaFraction, metrics.largestQuietPlateRigidRotationRmsError);
-            metrics.arcFluxFiftyPercentAreaFraction = tectonicsResult->arcFluxFiftyPercentAreaFraction;
-            metrics.arcFluxNinetyPercentAreaFraction = tectonicsResult->arcFluxNinetyPercentAreaFraction;
+            metrics.arcFluxFiftyPercentAreaFraction = tectonicsResult.arcFluxFiftyPercentAreaFraction;
+            metrics.arcFluxNinetyPercentAreaFraction = tectonicsResult.arcFluxNinetyPercentAreaFraction;
 
             // Measure continental interior L_mantle-parent seam roughness ratio (cross-parent vs same-parent edge
             // jumps).
@@ -767,8 +730,8 @@ struct RealPlanetFinalStateSnapshot {
                 (1.0e6 * chronology::secondsPerJulianYear);
             metrics.finalElapsedAgeMillionYears = elapsedAgeMillionYears;
             metrics.meanMillisecondsPerStep = totalElapsedMilliseconds / static_cast<double>(step);
-            metrics.platenessMetric = tectonicsResult->ledger.crustalPlatenessMetric;
-            metrics.rigidInteriorAreaFraction = tectonicsResult->ledger.crustalRigidInteriorAreaFraction;
+            metrics.platenessMetric = tectonicsResult.ledger.crustalPlatenessMetric;
+            metrics.rigidInteriorAreaFraction = tectonicsResult.ledger.crustalRigidInteriorAreaFraction;
             metrics.maximumPlateSpeedCentimetersPerYear =
                 maximumSpeedMetersPerSecond * chronology::secondsPerJulianYear * 100.0;
             metrics.longToShortHarmonicPowerRatio = spectrum.longToShortPowerRatio;
@@ -777,7 +740,7 @@ struct RealPlanetFinalStateSnapshot {
                 static_cast<double>(felsicContinentCellCount) / static_cast<double>(surfaceState.cellCount);
 
             if (printMilestones || currentTest.verbose) {
-                const double convCentimetersPerYear = tectonicsResult->ledger.maximumConvectiveVelocityMetersPerSecond *
+                const double convCentimetersPerYear = tectonicsResult.ledger.maximumConvectiveVelocityMetersPerSecond *
                                                       chronology::secondsPerJulianYear * 100.0;
                 char cratonSummaryBuffer[64]{};
                 char boundarySummaryBuffer[64]{};

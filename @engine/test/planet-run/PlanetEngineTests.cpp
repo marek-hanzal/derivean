@@ -162,8 +162,8 @@ namespace {
     // Check short timescales: 100 yr, 1 kyr, 10 kyr via Day Time intervals.
     const auto dayClock = simulation::time::enterDayTime((*initialized)->sample->time).value();
     planetRun::Snapshot dayBaseSnapshot = **initialized;
-    dayBaseSnapshot.sample = std::make_shared<const planetRun::PlanetSampleStore::Sample>(
-        planetRun::PlanetSampleStore::Sample{(*initialized)->sample->matter, dayClock, {}});
+    dayBaseSnapshot.sample = std::make_shared<const planetRun::PlanetSample>(
+        planetRun::PlanetSample{(*initialized)->sample->matter, dayClock, (*initialized)->sample->continuation});
     for (const double years : {100.0, 1000.0, 10000.0}) {
         const simulation::time::ExactSeconds duration{
             static_cast<std::int64_t>(std::llround(years * simulation::chronology::secondsPerJulianYear))};
@@ -378,7 +378,7 @@ bool checkPlanetEngine() {
                            "molten magma");
     }
 
-    // Advance 1 Deep Time step through compile-time PlanetGraph DAG (thermal evolution + gravity).
+    // Advance 1 Deep Time step through the coupled planetary step.
     ok &= checkFailure(run.advance(1U).has_value(), "PlanetRun::advance(1) succeeds");
     const auto stepOne = waitUntilPausedOrFailed(run);
     ok &= checkFailure(stepOne.phase == planetRun::Phase::paused && stepOne.snapshot &&
@@ -639,7 +639,7 @@ bool checkPlanetEngine() {
     ok &= checkFailure(checkPlanetRunHistoryViewRollbackAndRestartIsolation(),
                        "PlanetRun atomic HistoryView publication, clock transitions, rollback, and restart isolation");
 
-    // 9. Verify PhysicsStage 0..2 ladder end-to-end through PlanetRun + PlanetBindings::validatePlanetStep.
+    // 9. Verify PhysicsStage 0..2 ladder end-to-end through PlanetRun and the shared physics step.
     ok &= checkFailure(checkPhysicsStageLadderInPlanetRun(),
                        "PlanetRun PhysicsStage 0/1/2 step conservation and process isolation");
 

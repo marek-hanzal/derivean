@@ -47,6 +47,7 @@ std::expected<TectonicsConservationAudit, std::string> verifyTectonicsConservati
             std::max(massAudit->maximumFamilyMassRelativeError, massAudit->totalMassRelativeError),
         .netInternalEnergyChangeJoules = netInternalEnergyChange,
         .energyBalanceResidualJoules = balanceResidual,
+        .energyToleranceJoules = energyTolerance,
     };
 }
 

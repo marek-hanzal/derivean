@@ -1,6 +1,5 @@
 #pragma once
 
-#include "calculation-execution/service/SampleStore.hpp"
 #include "crustal-surface/schema/CrustalSurfaceState.hpp"
 #include "crustal-tectonics/schema/PlanetaryMorphologyMemory.hpp"
 #include "crustal-tectonics/schema/TectonicSurfaceState.hpp"
@@ -10,6 +9,7 @@
 #include "planet-initialization/schema/PhysicsStage.hpp"
 #include "planet-initialization/schema/PlanetInitializationConfiguration.hpp"
 #include "planet-interval/schema/CommittedInterval.hpp"
+#include "planet-run/schema/PlanetSample.hpp"
 #include "planet-run/service/MaterialColumn.hpp"
 #include "sample-time/schema/SampleTime.hpp"
 
@@ -21,31 +21,10 @@
 
 namespace derivean::engine::planetRun {
 
-struct ProductionContinuation {
-    std::shared_ptr<const simulation::crustalTectonics::PlanetaryMorphologyMemory> morphologyMemory;
-    std::shared_ptr<const simulation::crustalSurface::CrustalSurfaceState> crustalSurface;
-
-    bool operator==(const ProductionContinuation& other) const {
-        const auto equalShared = [](const auto& left, const auto& right) {
-            if (left == right) {
-                return true;
-            }
-            if (!left || !right) {
-                return false;
-            }
-            return *left == *right;
-        };
-        return equalShared(morphologyMemory, other.morphologyMemory) &&
-               equalShared(crustalSurface, other.crustalSurface);
-    }
-};
-
-using PlanetSampleStore = execution::SampleStore<simulation::time::SampleTime, ProductionContinuation>;
-
 // Every column follows the Voronoi cell order (cell 0 = central core, cells 1..N = column layers).
 struct Snapshot {
     std::uint64_t runIdentity = 0U;
-    PlanetSampleStore::View sample;
+    std::shared_ptr<const PlanetSample> sample;
     MaterialColumn material;
     simulation::gravity::GravityMechanics mechanics;
     world::SurfaceReference reference;
@@ -73,7 +52,7 @@ struct Snapshot {
         return 0.0;
     }
 
-    Snapshot(const Snapshot& previous, PlanetSampleStore::View committed)
+    Snapshot(const Snapshot& previous, std::shared_ptr<const PlanetSample> committed)
         : runIdentity(previous.runIdentity), sample(std::move(committed)), material(previous.material),
           mechanics(previous.mechanics), reference(previous.reference), version(previous.version),
           initialPointCount(previous.initialPointCount), tectonicSurface(previous.tectonicSurface),
@@ -82,7 +61,7 @@ struct Snapshot {
           planetSeed(previous.planetSeed), physicsStage(previous.physicsStage) {
     }
 
-    Snapshot(std::uint64_t identity, PlanetSampleStore::View committed, MaterialColumn::States states,
+    Snapshot(std::uint64_t identity, std::shared_ptr<const PlanetSample> committed, MaterialColumn::States states,
              simulation::gravity::GravityMechanics gravity, world::SurfaceReference surface,
              std::uint32_t initializationVersion = simulation::planetInitialization::initializationAlgorithmVersion,
              std::optional<std::size_t> startingPoints = std::nullopt,

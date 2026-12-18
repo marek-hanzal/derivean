@@ -57,76 +57,17 @@ Read the resulting status to find out which boundary it has reached.
 ## Publication and cancellation
 
 [The worker](../@engine/src/planet-run/service/RunController.hpp) releases the
-status lock before computation. It runs [S08](seeded-graph.md) in an empty
-store with the S07 defaults, zero empty margin, the selected seed and amplitude,
-and the
-[S06 force budget](hydrostatic-balance.md) of 1/3 divided by two for each
-surface refinement. The first publication has revision 1 and step zero.
-A later target needs no acknowledgment from the display. Each snapshot
-retains the S08 algorithm version returned by initialization. The version
-identifies the mixing algorithm and stays fixed as matter revisions advance.
+status lock before computation. Initialization publishes revision 1 at step
+zero. Both clock modes use the [shared simulation step](architecture.md#cpu-sample-execution).
+Each successful physical interval increments the revision once. Exhausting
+the revision counter rejects the next interval.
 
-At the initial boundary the worker evaluates the forces using the
-[same motion law](motion-run.md) used for a moving planet. This binds the
-endpoint pressure and gravity accelerations to the original S08 inventory.
-After the last S08 batch has joined, S05 borrows the same queue for
-[bounded batches of pairs](../@simulation/src/motion-gravity/fn/EvaluateMotionGravity.cpp).
-The caller reduces the results in source order. The callback expires on
-return. A stage inside a scheduled S03 node uses the serial pair loop to
-avoid submitting work to an already active queue. At zero elapsed duration
-there is no interval work.
-
-For each following boundary the worker prepares one exact S03 transition.
-[PlanetModel](../@engine/src/planet-run/fn/PlanetModel.cpp) seeds a private
-S03 store with the previous sample. Both time modes use the same
-[production graph](../@engine/src/planet-run/fn/PlanetGraph.hpp).
-[Spatial accuracy](../@simulation/src/motion-accuracy/fn/MotionAccuracy.cpp)
-depends on the motion at material contacts. S09e checks each requested
-partition and rebuilds the index. The settlement node requires an empty
-selection before the motion node can run. S03 handles any earlier S09e
-time cut first. Only the node responsible for the cut charges it to its
-budget. The [motion node](motion-run.md) requests
-shorter intervals as needed. S03 keeps every intermediate result private
-until the entire physical interval and its balances pass. A request outside
-the numerical or material limits fails at its last published boundary.
-
-[The S04 column](../@engine/src/planet-run/service/MaterialColumn.cpp) owns
-a shared immutable vector and the exact S01 fields it describes.
-[Source verification](../@simulation/src/spatial-thermal/fn/MaterialStateSource.cpp)
-compares occupied volume, density, internal energy, ordered components and phase
-masses against those fields and rejects a nonfinite component energy in
-joules. Momentum may vary across a material volume.
-The single recovered thermal state requires uniform component and internal
-energy densities. A copied column from another inventory is rejected before the
-next attempt, even at the same seed and revision. A fresh gravity field must
-match every ordered mass and vertex bit for bit before retaining the accepted
-endpoint mechanics on the successor revision.
-
-[Snapshot](../@engine/src/planet-run/schema/Snapshot.hpp) binds its motion
-report and S01 fields at publication. Two weak references check both object
-identities on a copy without retaining an older state. A clock-only transition
-keeps the instantaneous acceleration and establishes a new binding without
-carrying work across the boundary.
-
-[Motion readers](../@engine/src/planet-diagnostics/fn/ReadPlanetMotion.cpp)
-check work and acceleration for finiteness as they read the requested owners.
-The interval balance reader checks the reported energy residual against the
-[work allowance](motion-balance.md). For unchanged supports it also checks
-linear and angular momentum against the independent signed endpoint sums
-when available. A remap changes the opening supports of the drift. Its
-momentum comparison needs the [separate replay check](motion-replay.md).
-A rejected reading marks only the affected measurement unavailable.
-
-[The surface reference](surface-height.md) is measured once for each new
-inventory. The sample, S04 states, S05 mechanics, motion report, original shell
-mapping and reference become visible together. [Publication](../@engine/src/planet-run/fn/ComputeBoundary.hpp)
-requires the expected run identity, successor revision and exact clock.
-Failure discards the private candidate. Under the status lock the worker
-checks that the request still belongs to the active run. Readers can retain
-older handles, while the service keeps no history. Exhausting the unsigned
-64-bit revision space rejects the next sample without wrapping. Revision 1
-belongs to initialization, so the clock can describe one more Deep Time
-step than can be committed in a single run at the largest possible division.
+The worker brackets the step in a [history candidate](../@engine/src/planet-run/schema/PlanetRunHistory.hpp).
+[Publication](../@engine/src/planet-run/fn/ComputeBoundary.hpp) verifies the expected
+run, revision and clock. Under the status lock, the worker checks the run identity
+again, then commits the snapshot and its bounded history view together. Failed
+and superseded candidates roll back. Readers may retain older snapshots and
+history views.
 
 Restart and destruction request cooperative cancellation outside the lock.
 The worker checks cancellation before each scheduled calculation and material

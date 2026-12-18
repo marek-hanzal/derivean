@@ -54,7 +54,6 @@ using namespace surfaceFlowPatch;
 using namespace simulation::surfaceFlow;
 
 struct TestPlanetFixture {
-    planetRun::PlanetSampleStore store;
     std::shared_ptr<const planetRun::Snapshot> snapshot;
 };
 
@@ -73,12 +72,11 @@ std::unique_ptr<TestPlanetFixture> buildPlanetFixture(std::uint64_t seed, std::u
         return nullptr;
     }
     auto fixture = std::make_unique<TestPlanetFixture>();
-    fixture->store.replace(planetRun::PlanetSampleStore::Sample{
+    const auto committed = std::make_shared<const planetRun::PlanetSample>(planetRun::PlanetSample{
         .matter = initialized->matter,
         .time = simulation::time::SampleTime{},
         .continuation = planetRun::ProductionContinuation{},
     });
-    const auto committed = fixture->store.read();
     fixture->snapshot =
         std::make_shared<const planetRun::Snapshot>(runIdentity, committed, std::move(initialized->material),
                                                     std::move(initialized->mechanics), initialized->matter->reference);
@@ -388,9 +386,8 @@ bool checkZeroVisualToPhysicsContamination() {
     scrambledMemory->columns[0U].volcanicVentDirectionUnit = grid.cellDirections[0U];
     auto updatedContinuation = fixture->snapshot->sample->continuation;
     updatedContinuation.morphologyMemory = scrambledMemory;
-    scrambledSnapshot->sample =
-        std::make_shared<const planetRun::PlanetSampleStore::Sample>(planetRun::PlanetSampleStore::Sample{
-            fixture->snapshot->sample->matter, fixture->snapshot->sample->time, std::move(updatedContinuation)});
+    scrambledSnapshot->sample = std::make_shared<const planetRun::PlanetSample>(planetRun::PlanetSample{
+        fixture->snapshot->sample->matter, fixture->snapshot->sample->time, std::move(updatedContinuation)});
     if (scrambledSnapshot->tectonicSurface) {
         auto scrambledTectonic =
             std::make_shared<simulation::crustalTectonics::TectonicSurfaceState>(*scrambledSnapshot->tectonicSurface);
@@ -550,13 +547,11 @@ bool checkSmallHotSpotDetectionAndInvalidGravityRejection() {
         std::fprintf(stderr, "[local-flow-test] Hot-spot matter invalid: %s\n", matter.error().c_str());
         return false;
     }
-    planetRun::PlanetSampleStore store;
-    store.replace(planetRun::PlanetSampleStore::Sample{
+    const auto committed = std::make_shared<const planetRun::PlanetSample>(planetRun::PlanetSample{
         .matter = *matter,
         .time = simulation::time::SampleTime{},
         .continuation = planetRun::ProductionContinuation{},
     });
-    const auto committed = store.read();
     planetRun::Snapshot hotSpotSnapshot(77U, committed, states, mechanics, (*matter)->reference);
 
     LocalSurfaceFlowPatch hotSpotPatch{};
@@ -2143,9 +2138,8 @@ bool checkAuthoritativePendingMobileFluidIngestion() {
     modifiedSnapshot->crustalSurface = modifiedCrustal;
     auto modifiedContinuation = status.snapshot->sample->continuation;
     modifiedContinuation.crustalSurface = modifiedCrustal;
-    modifiedSnapshot->sample =
-        std::make_shared<const planetRun::PlanetSampleStore::Sample>(planetRun::PlanetSampleStore::Sample{
-            status.snapshot->sample->matter, status.snapshot->sample->time, std::move(modifiedContinuation)});
+    modifiedSnapshot->sample = std::make_shared<const planetRun::PlanetSample>(planetRun::PlanetSample{
+        status.snapshot->sample->matter, status.snapshot->sample->time, std::move(modifiedContinuation)});
 
     LocalSurfaceFlowPatch pendingPatch{};
     const auto clock = modifiedSnapshot->sample->time.elapsedSeconds.toSimulationClock();

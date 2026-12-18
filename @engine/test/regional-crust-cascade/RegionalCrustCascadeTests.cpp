@@ -445,9 +445,8 @@ using namespace derivean::engine::surfaceExplorer;
     auto coldContinuation = evolvedSnapshot.sample->continuation;
     coldContinuation.morphologyMemory = fakeHotMemory;
     coldContinuation.crustalSurface = coldCrustal;
-    coldLegacySnapshot->sample =
-        std::make_shared<const planetRun::PlanetSampleStore::Sample>(planetRun::PlanetSampleStore::Sample{
-            evolvedSnapshot.sample->matter, evolvedSnapshot.sample->time, std::move(coldContinuation)});
+    coldLegacySnapshot->sample = std::make_shared<const planetRun::PlanetSample>(planetRun::PlanetSample{
+        evolvedSnapshot.sample->matter, evolvedSnapshot.sample->time, std::move(coldContinuation)});
     const auto coldCatalog = planetPointOfInterest::extractPlanetPointsOfInterest(*coldLegacySnapshot, 42U);
     bool fabricatedActiveOrDormant = false;
     for (const auto& poi : coldCatalog.pointsOfInterest) {
@@ -471,9 +470,8 @@ using namespace derivean::engine::surfaceExplorer;
     activeSnapshot->crustalSurface = activeCrustal;
     auto activeContinuation = coldLegacySnapshot->sample->continuation;
     activeContinuation.crustalSurface = activeCrustal;
-    activeSnapshot->sample =
-        std::make_shared<const planetRun::PlanetSampleStore::Sample>(planetRun::PlanetSampleStore::Sample{
-            evolvedSnapshot.sample->matter, evolvedSnapshot.sample->time, std::move(activeContinuation)});
+    activeSnapshot->sample = std::make_shared<const planetRun::PlanetSample>(planetRun::PlanetSample{
+        evolvedSnapshot.sample->matter, evolvedSnapshot.sample->time, std::move(activeContinuation)});
     const auto activeRelief = prepareSurfaceRelief(*activeSnapshot);
     if (!activeRelief || !activeRelief->planetaryCells || !activeRelief->planetaryCells->grid) {
         return false;

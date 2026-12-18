@@ -123,45 +123,13 @@ remap. Its `remapAllowanceJoules` applies only to the
 [S05 partition comparison](planet-adaptation.md) before motion and is otherwise
 `null`. It gives no uncertainty bound on the physical energy change.
 
-`lastInterval.motion` covers the accepted root after any initial spatial repair.
-Compare the exact `durationSeconds` with `coveredSeconds` (a JSON number in
-seconds) and `substeps` with `execution.acceptedIntervals`. It also reports
-`rejectedSubsteps`, `shortestSubstepSeconds`, `longestSubstepSeconds` and
-`maximumRelativeError`. The group includes the following measurements.
-
-| Field | Physical support |
-| --- | --- |
-| `centerOfMassDisplacementMeters` | XYZ vector in metres, final center of mass minus initial center of mass over the published interval, or `null` if unavailable. |
-| `maximumCornerDisplacement` | Largest straight-line distance between matched material corners over the root. Reports the final `point` and `corner`, XYZ positions `startMeters` and `endMeters`, and scalar `distanceMeters` in metres. Unavailable with `noMatchedCorners` if correspondence is lost. |
-| `work` | Signed `pressureWorkJoules` and `gravityWorkJoules`, vector `pressureImpulseKilogramMetersPerSecond` and `gravityImpulseKilogramMetersPerSecond`. The sums `absolutePressureWorkJoules` and `absoluteGravityWorkJoules` take the magnitude of each owner's integrated work before summing. |
-| `balance` | Changes in internal, kinetic and potential energy, total energy residual, exchange scale and allowance, linear and angular momentum residuals and center-of-mass residual from the accepted motion calculation. |
-
-Let P and G be `work.absolutePressureWorkJoules` and `work.absoluteGravityWorkJoules`.
-The [exchange scale](motion-monitor.md#work-and-balance) E in `balance.energyExchangeJoules`
-satisfies `P ≤ E ≤ max(P, G)`. Removing common translation can reduce gravity's contribution.
-MCP omits each owner's S05 load impulse. The reported `gravityImpulseKilogramMetersPerSecond`
-includes the effects of shared vertices and cannot substitute for that load.
-
-When P or G is positive, `balance.energyAllowanceJoules` equals `0.001 × E` exactly
-in binary64. The [work tolerance](../@simulation/src/motion-balance/constant/BalanceAccuracy.hpp) is
-independent of the [integration limit and observed maximum](motion-precision.md#independent-limits).
-When both sums vanish, the allowance covers endpoint storage rounding. In either case
-the magnitude of `balance.energyResidualJoules` must stay within that allowance.
-
 Separate contact transfers and individual subinterval balances are unavailable
 with `evidenceNotRetained`. The external work mechanism is inactive. The report
 has no attained spatial error estimate. Unavailable groups omit numeric fields.
 See [motion measurements](motion-monitor.md) for signs, precision, coverage and
 a reproducible comparison at a selected site.
 
-`lastInterval.execution` contains the root execution counters, including
-accepted calculation groups per interval, repeated passes, subdivisions,
-spatial repairs and deferred refinement requests. `materialVolumesBefore` and
-`materialVolumesAfter` count endpoint owners. A deferred refinement count
-records postponed requests. Assessing the remaining physical error requires
-an error estimate at the relevant spatial scale. Counts and byte quantities
-in this tool use decimal strings. The diagnostic only observes confirmed
-state and provides evidence for investigation.
+The endpoint counts `materialVolumesBefore` and `materialVolumesAfter` use decimal strings.
 
 ### Interpreting a read
 

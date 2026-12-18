@@ -30,7 +30,7 @@ namespace {
 
 struct CandidateRollbackSnapshot {
     std::uint64_t runIdentity = 0U;
-    planetRun::PlanetSampleStore::View sample{};
+    std::shared_ptr<const planetRun::PlanetSample> sample{};
     std::optional<planetInterval::CommittedInterval> lastInterval{};
 };
 
@@ -52,8 +52,8 @@ struct CandidateRollbackTestModel {
                       core::WorkQueue&) const {
         const auto boundary = simulation::time::deepTimeBoundary(0U, configuration.stepCount).value();
         auto matter = control->sharedMatter;
-        auto sample = std::make_shared<const planetRun::PlanetSampleStore::Sample>(
-            planetRun::PlanetSampleStore::Sample{std::move(matter), boundary, {}});
+        auto sample =
+            std::make_shared<const planetRun::PlanetSample>(planetRun::PlanetSample{std::move(matter), boundary, {}});
         return std::make_shared<Snapshot>(Snapshot{.runIdentity = runIdentity, .sample = std::move(sample)});
     }
 
@@ -92,8 +92,8 @@ struct CandidateRollbackTestModel {
         auto nextMatter = std::make_shared<const world::MatterSnapshot>(
             world::MatterSnapshot{std::move(nextFields), base.sample->matter->grid, base.sample->matter->surfaceBvh,
                                   base.sample->matter->reference});
-        auto nextSample = std::make_shared<const planetRun::PlanetSampleStore::Sample>(
-            planetRun::PlanetSampleStore::Sample{std::move(nextMatter), prepared.after, {}});
+        auto nextSample = std::make_shared<const planetRun::PlanetSample>(
+            planetRun::PlanetSample{std::move(nextMatter), prepared.after, {}});
         planetInterval::CommittedInterval interval{};
         interval.before =
             planetRun::Revision{base.runIdentity, base.sample->matter->fields->revision, base.sample->time};

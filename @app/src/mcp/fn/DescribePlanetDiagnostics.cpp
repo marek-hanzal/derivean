@@ -137,24 +137,6 @@ json describeInventory(const engine::planetRun::Snapshot& snapshot) {
                                                        : unavailableDiagnostic(potential.error())}};
 }
 
-json describeExecution(const engine::execution::ExecutionCounts& counts) {
-    return {{"availability", "available"},
-            {"scope", "committedRootExecution"},
-            {"evaluations", std::to_string(counts.evaluations)},
-            {"batches", std::to_string(counts.batches)},
-            {"repetitions", std::to_string(counts.repetitions)},
-            {"subdivisions", std::to_string(counts.subdivisions)},
-            {"wakes", std::to_string(counts.wakes)},
-            {"acceptedIntervals", std::to_string(counts.acceptedIntervals)},
-            {"refinementWork", std::to_string(counts.refinementWork)},
-            {"spatialRepairs", std::to_string(counts.spatialRepairs)},
-            {"refinedParents", std::to_string(counts.refinedParents)},
-            {"invalidatedReaders", std::to_string(counts.invalidatedReaders)},
-            {"deferredRefinements", std::to_string(counts.deferredRefinements)},
-            {"copiedFieldBytes", std::to_string(counts.copiedFieldBytes)},
-            {"peakCandidateBytes", std::to_string(counts.peakCandidateBytes)}};
-}
-
 json describeEndpointBalance(const EndpointBalance& balance) {
     return {{"availability", "available"},
             {"scope",
@@ -185,7 +167,6 @@ json describeInterval(const CommittedInterval& interval) {
             {"end", describeBoundary(interval.after)},
             {"materialVolumesBefore", std::to_string(interval.materialVolumesBefore)},
             {"materialVolumesAfter", std::to_string(interval.materialVolumesAfter)},
-            {"execution", describeExecution(interval.counts)},
             {"endpointBalance", interval.endpointBalance ? describeEndpointBalance(*interval.endpointBalance)
                                                          : unavailableDiagnostic("materialEndpointReductionFailed")},
             {"contactTransfers", unavailableDiagnostic("evidenceNotRetained")},

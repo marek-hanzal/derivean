@@ -18,6 +18,7 @@ struct TectonicsConservationAudit {
     double maximumSpeciesMassRelativeError = 0.0;
     double netInternalEnergyChangeJoules = 0.0;
     double energyBalanceResidualJoules = 0.0;
+    double energyToleranceJoules = 0.0;
 };
 
 [[nodiscard]] inline std::size_t collectExternalImpactorFamilyMassDeltas(

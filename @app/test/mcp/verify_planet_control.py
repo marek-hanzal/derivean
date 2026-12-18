@@ -183,7 +183,12 @@ def verify_active_run(client, previous_run):
     assert later["view"]["positionMeters"] == position, later
     report = client.call("game_get_planet_diagnostics", {"previous": initial["cursor"]})
     assert report["continuity"] == {"status": "adjacent"}, report
-    assert report["lastInterval"]["availability"] == "available", report
+    interval = report["lastInterval"]
+    assert interval["availability"] == "available" and "execution" not in interval, interval
+    assert interval["start"] == {key: state[key] for key in IDENTITY}, interval
+    assert interval["end"] == {key: later[key] for key in IDENTITY}, interval
+    assert interval["endpointBalance"]["availability"] == "available", interval
+    assert math.isfinite(interval["gravitationalPotentialEnergyChange"]["joules"]), interval
     query = client.call("game_query")
     assert all(query[key] == later[key] for key in IDENTITY), query
     assert query["reading"]["positionMeters"] == position, query

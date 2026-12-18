@@ -121,6 +121,19 @@ void checkEnergy(int& failures) {
                                    result.stocks[2].amount.internalEnergyJoules == 25,
                                "Simultaneous energy-only debits produce (25, 50, 25) J in either delivery order");
 
+    const auto end = interval::bindPosition(position.interval, {1, 1}).value();
+    const std::array successive{TransferRequest{1, position, 5, 2, {{}, 4}}, TransferRequest{2, end, 5, 2, {{}, 1}}};
+    const auto received = resolveTransfers(stocks, successive).value();
+    requireSimulationCondition(
+        failures,
+        received.approved.size() == 2 && received.approved[0].position.coordinate == position.coordinate &&
+            received.approved[1].position.coordinate == end.coordinate &&
+            received.approved[0].amount.internalEnergyJoules == 4 &&
+            received.approved[1].amount.internalEnergyJoules == 1 &&
+            received.stocks[0].amount.internalEnergyJoules == 5 &&
+            received.stocks[1].amount.internalEnergyJoules == 95 && stocks[1].amount.internalEnergyJoules == 100,
+        "Two arrivals deliver 4 J at the midpoint and 1 J at the end without changing inputs");
+
     // Opposite unit masses at velocities (1, -2, 2) and (-1, 2, -2) m/s each carry 4.5 J.
     const std::array streams{TransferStock{7, {{{4, 0.75}, {1, 0.25}}, 12, {1, -2, 2}}},
                              TransferStock{8, {{{1, 1}}, 3, {-1, 2, -2}}}};
@@ -144,14 +157,12 @@ void checkEnergy(int& failures) {
 }
 } // namespace
 
-int checkTransferPorts();
 int checkTransferFrames();
 int checkTransferOverlap();
 int checkTransferRejections();
 
 int runPhysicalTransferTests() {
-    int failures = checkTransferPorts();
-    failures += checkTransferFrames();
+    int failures = checkTransferFrames();
     failures += checkTransferOverlap();
     failures += checkTransferRejections();
     checkTiming(failures);

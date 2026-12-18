@@ -268,9 +268,8 @@ namespace derivean::engine::test {
             copy->crustalSurface = crustal;
             auto continuation = cooledSnapshot.sample->continuation;
             continuation.crustalSurface = crustal;
-            copy->sample =
-                std::make_shared<const planetRun::PlanetSampleStore::Sample>(planetRun::PlanetSampleStore::Sample{
-                    cooledSnapshot.sample->matter, cooledSnapshot.sample->time, std::move(continuation)});
+            copy->sample = std::make_shared<const planetRun::PlanetSample>(planetRun::PlanetSample{
+                cooledSnapshot.sample->matter, cooledSnapshot.sample->time, std::move(continuation)});
             return copy;
         };
         const auto coldSnapshot = makeTestSnapshot(0.0f, 280.0f, 35.0f);
@@ -1417,9 +1416,8 @@ namespace derivean::engine::test {
         liveSnapshot->crustalSurface = liveCrustal;
         auto liveContinuation = cooledSnapshot.sample->continuation;
         liveContinuation.crustalSurface = liveCrustal;
-        liveSnapshot->sample =
-            std::make_shared<const planetRun::PlanetSampleStore::Sample>(planetRun::PlanetSampleStore::Sample{
-                cooledSnapshot.sample->matter, cooledSnapshot.sample->time, std::move(liveContinuation)});
+        liveSnapshot->sample = std::make_shared<const planetRun::PlanetSample>(planetRun::PlanetSample{
+            cooledSnapshot.sample->matter, cooledSnapshot.sample->time, std::move(liveContinuation)});
 
         if (const auto liveRelief = prepareSurfaceRelief(*liveSnapshot);
             liveRelief && liveRelief->planetaryCells && liveRelief->planetaryCells->grid) {

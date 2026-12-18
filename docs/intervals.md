@@ -1,13 +1,13 @@
 # Dimensionless intervals
 
-[The interval interface](../@simulation/src/interval/fn/Intervals.hpp) in `derivean::simulation::interval` maps positions between runtime subdivisions of a common root. The [graph contract](https://github.com/marek-hanzal/derivean/issues/466) uses the same types in Deep Time and Day Time. All coordinates are dimensionless. The [execution layer](https://github.com/marek-hanzal/derivean/issues/467) chooses the target interval, carries the affected area, assigns durations through the physical context and accounts for effects at boundaries.
+[The interval interface](../@simulation/src/interval/fn/Intervals.hpp) in `derivean::simulation::interval` maps positions between runtime subdivisions of a common root. All coordinates are dimensionless. Physical transfers use positions in a common root to identify simultaneous requests. The planet evolves on the [physical sample clock](#physical-time-of-a-sample).
 
 ## Constructing a branch
 
 - `rootInterval(identity)` establishes the closed domain [0, 1]. The caller supplies a stable unsigned 64-bit identifier. All branches of one sample share its identity. Reconstructing that root with the same identifier preserves positions. Use distinct identifiers for unrelated samples whose positions may coexist.
 - `intervalPart(parent, index, count)` selects exactly one part. For unsigned 64-bit integers with `0 <= index < count`, the local boundaries are `index/count` and `(index + 1)/count`. Check the index before incrementing it. Even the final part of the largest count is representable. Each call creates a single immutable frame and shares the parent chain.
 - `subinterval(parent, begin, end)` accepts arbitrary rational endpoints in the parent satisfying `0 <= begin < end <= 1`. Every child has its own local [0, 1]. `intervalBounds` returns the parent handle, root identifier and original fractions, including unreduced numerators and denominators. The root has an empty parent.
-- Retain the same `Interval` handle for another iteration. Other areas can independently request different subdivisions of the same handle. Storage grows with the number of selected frames kept alive. Only the handles and positions belong to the run. The compiled plan needs no subdivision data.
+- Retain the same `Interval` handle for another iteration. Other areas can independently request different subdivisions of the same handle. Storage grows with the number of selected frames kept alive. Only the handles and positions belong to the run.
 
 ## Transferring a change
 
@@ -43,7 +43,7 @@ Operations on existing intervals return `std::expected` with an `IntervalError`.
 
 ## Physical time of a sample
 
-The [sample clock](../@simulation/src/sample-time/fn/SampleTimeOperations.hpp) in `derivean::simulation::time` assigns seconds to a complete sample root. The graph and scheduler still use dimensionless intervals. A calculation receives its own physical interval through its context.
+The [sample clock](../@simulation/src/sample-time/fn/SampleTimeOperations.hpp) in `derivean::simulation::time` assigns seconds to a complete sample root. The [planet step](../@simulation/src/planet-evolution/fn/AdvancePlanet.cpp) receives the physical interval directly. Its first thermal half has duration `durationSeconds / 2`. The second starts at the end of the first and spans the exact remainder.
 
 ### Deep Time and Day Time
 

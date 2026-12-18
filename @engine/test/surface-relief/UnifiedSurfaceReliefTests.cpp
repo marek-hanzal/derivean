@@ -164,9 +164,8 @@ using namespace derivean::engine::surfaceFlowPatch;
         }
         auto updatedContinuation = scrambledSnapshot->sample->continuation;
         updatedContinuation.morphologyMemory = scrambledMemory;
-        scrambledSnapshot->sample =
-            std::make_shared<const planetRun::PlanetSampleStore::Sample>(planetRun::PlanetSampleStore::Sample{
-                scrambledSnapshot->sample->matter, scrambledSnapshot->sample->time, std::move(updatedContinuation)});
+        scrambledSnapshot->sample = std::make_shared<const planetRun::PlanetSample>(planetRun::PlanetSample{
+            scrambledSnapshot->sample->matter, scrambledSnapshot->sample->time, std::move(updatedContinuation)});
     }
 
     const auto baselineRelief = prepareSurfaceRelief(evolvedSnapshot);

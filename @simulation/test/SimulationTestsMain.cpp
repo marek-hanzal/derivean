@@ -13,7 +13,6 @@
 namespace derivean::simulation::test {
 int runAstronomyCalendarAndBoundaryTests();
 int runAstronomyOrbitalAndTidalSpinTests();
-int runCalculationGraphTests();
 int runColumnMatterTests();
 int runContinentCycleTests();
 int runConvectionTectonicsHistoryBenchmark();
@@ -25,7 +24,6 @@ int runCrustalTectonicsCoreTests();
 int runCrustalTectonicsIntegrationTests();
 int runEclipseAstronomyTests();
 int runGeographicCoordinatesTests();
-int runGraphRejectionTests();
 int runGravityFieldTests();
 int runGravityTreeTests();
 int runHistoryCoreTests();
@@ -39,6 +37,7 @@ int runMantleConvectionCoreTests();
 int runMaterialPropertiesTests();
 int runPhysicalTransferTests();
 int runPlanetChronologyTests();
+int runPlanetEvolutionTests();
 int runPlanetInitializationTests();
 int runRadialMechanicsCoreTests();
 int runRadialMechanicsHistoryBenchmark();
@@ -77,7 +76,6 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "astronomy", .core = runSolarSystemEphemerisTests},
     {.name = "astronomyCalendarBoundary", .integration = runAstronomyCalendarAndBoundaryTests},
     {.name = "astronomyOrbitalTidalSpin", .core = runAstronomyOrbitalAndTidalSpinTests},
-    {.name = "calculationGraph", .core = runCalculationGraphTests},
     {.name = "columnMatter", .core = runColumnMatterTests},
     {.name = "continentCycle", .core = runContinentCycleTests},
     {.name = "convectionTectonicsHistory", .integration = runConvectionTectonicsHistoryBenchmark, .explicitOnly = true},
@@ -89,7 +87,6 @@ constexpr SimulationTestSuite simulationTestSuites[]{
      .integration = runCrustalTectonicsIntegrationTests},
     {.name = "eclipseAstronomy", .integration = runEclipseAstronomyTests},
     {.name = "geographicCoordinates", .core = runGeographicCoordinatesTests},
-    {.name = "graphRejection", .core = runGraphRejectionTests},
     {.name = "gravityField", .core = runGravityFieldTests},
     {.name = "gravityTree", .core = runGravityTreeTests},
     {.name = "historyCore", .core = runHistoryCoreTests},
@@ -103,6 +100,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "materialProperties", .core = runMaterialPropertiesTests},
     {.name = "physicalTransfer", .core = runPhysicalTransferTests},
     {.name = "planetChronology", .core = runPlanetChronologyTests},
+    {.name = "planetEvolution", .integration = runPlanetEvolutionTests},
     {.name = "planetInitialization", .core = runPlanetInitializationTests},
     {.name = "radialMechanics", .core = runRadialMechanicsCoreTests, .integration = runRadialMechanicsIntegrationTests},
     {.name = "radialMechanicsHistory", .integration = runRadialMechanicsHistoryBenchmark, .explicitOnly = true},
