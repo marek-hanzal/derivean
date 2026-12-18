@@ -1,4 +1,4 @@
-// Cohesive P0-2 impact damage decoupling and P0-3 physical crater retirement core tests (~370 lines): verifies optical
+// Cohesive P0-2 impact damage decoupling and P0-3 physical crater retirement core tests (~425 lines): verifies optical
 // breccia isolation from tectonic plasticDamage, full tectonic degradation to < 5 m retirement, subduction and
 // seafloor-spreading erasure, Solomon (1982) thermal/viscous relaxation, and chronological impact overprinting.
 #pragma once
@@ -272,31 +272,87 @@ inline void checkImpactDamageDecouplingAndPhysicalCraterRetirement(int& failures
             "P0-3: Tectonic degradation removes the 0.218 permanent floor and retires craters below 5 m relief");
     }
 
-    // 3. P0-3b: Active subduction (>= 0.05) and seafloor spreading (>= 0.15) erase host craters while untouched
-    //    control craters survive.
+    // 3. P0-3b / CEB-27: Cumulative dt-independent subduction & seafloor-spreading resurfacing survival (no hardcoded
+    //    0.05 / 0.15 per-step erasure cliffs: partial resurfacing smoothly degrades relief, 1 x 10 Myr matches
+    //    10 x 1 Myr identically for constant resurfacing rate, full resurfacing retires, and untouched control
+    //    survives).
     {
         ImpactCraterCatalog resurfacedCatalog{};
         resurfacedCatalog.bombardmentSeed = 0x4444555566667777ULL;
         resurfacedCatalog.referenceGravityMetersPerSecondSquared = earthReferenceSurfaceGravityMetersPerSecondSquared;
         static_cast<void>(resurfacedCatalog.macroCraters.append(makeManualCrater(0U, 25000.0)));
         static_cast<void>(resurfacedCatalog.macroCraters.append(makeManualCrater(10U, 25000.0)));
+        static_cast<void>(resurfacedCatalog.macroCraters.append(makeManualCrater(15U, 25000.0)));
         static_cast<void>(resurfacedCatalog.macroCraters.append(makeManualCrater(20U, 25000.0)));
 
         std::vector<float> subductedFraction(cellCount, 0.0F);
         std::vector<float> seafloorCreationFraction(cellCount, 0.0F);
         subductedFraction[0U] = 0.08F;
         seafloorCreationFraction[10U] = 0.20F;
+        subductedFraction[15U] = 1.0F;
 
         CrustalImpactEvolutionInputs resurfaceInputs = makeBaseInputs(oneMillionYearsSeconds, {});
         resurfaceInputs.stepSubductedCrustFraction = subductedFraction;
         resurfaceInputs.stepSeafloorCreationFraction = seafloorCreationFraction;
         static_cast<void>(evolveCrustalImpacts(surfaceGrid, resurfaceInputs, resurfacedCatalog));
 
-        const bool onlyControlSurvived = resurfacedCatalog.macroCraters.size() == 1U &&
-                                         resurfacedCatalog.macroCraters[0U].historyEventIdentifier == 121ULL;
+        bool partialSubductionMatched = false;
+        bool partialSeafloorMatched = false;
+        bool fullSubductionRetired = true;
+        bool controlUntouched = false;
+        for (std::size_t index = 0U; index < resurfacedCatalog.macroCraters.size(); ++index) {
+            const auto& crater = resurfacedCatalog.macroCraters[index];
+            if (crater.historyEventIdentifier == 101ULL) {
+                partialSubductionMatched = std::abs(static_cast<double>(crater.degradationFraction) - 0.08) < 1.0e-5;
+            } else if (crater.historyEventIdentifier == 111ULL) {
+                partialSeafloorMatched = std::abs(static_cast<double>(crater.degradationFraction) - 0.20) < 1.0e-5;
+            } else if (crater.historyEventIdentifier == 116ULL) {
+                fullSubductionRetired = false;
+            } else if (crater.historyEventIdentifier == 121ULL) {
+                controlUntouched = crater.degradationFraction == 0.0F;
+            }
+        }
+
+        // Exact dt-invariance for constant resurfacing rate r = 0.15 / Myr over 10 Myr: 1 x 10 Myr == 10 x 1 Myr.
+        constexpr double constantRatePerMegayear = 0.15;
+        ImpactCraterCatalog singleTenMegayearCatalog{};
+        singleTenMegayearCatalog.bombardmentSeed = 0x4444555566667778ULL;
+        singleTenMegayearCatalog.referenceGravityMetersPerSecondSquared =
+            earthReferenceSurfaceGravityMetersPerSecondSquared;
+        static_cast<void>(singleTenMegayearCatalog.macroCraters.append(makeManualCrater(5U, 25000.0)));
+        std::vector<float> singleStepResurface(cellCount, 0.0F);
+        singleStepResurface[5U] = static_cast<float>(-std::expm1(-constantRatePerMegayear * 10.0));
+        CrustalImpactEvolutionInputs singleTenInputs = makeBaseInputs(10.0 * oneMillionYearsSeconds, {});
+        singleTenInputs.stepSubductedCrustFraction = singleStepResurface;
+        static_cast<void>(evolveCrustalImpacts(surfaceGrid, singleTenInputs, singleTenMegayearCatalog));
+
+        ImpactCraterCatalog tenOneMegayearCatalog{};
+        tenOneMegayearCatalog.bombardmentSeed = 0x4444555566667778ULL;
+        tenOneMegayearCatalog.referenceGravityMetersPerSecondSquared =
+            earthReferenceSurfaceGravityMetersPerSecondSquared;
+        static_cast<void>(tenOneMegayearCatalog.macroCraters.append(makeManualCrater(5U, 25000.0)));
+        std::vector<float> oneMegayearResurface(cellCount, 0.0F);
+        oneMegayearResurface[5U] = static_cast<float>(-std::expm1(-constantRatePerMegayear * 1.0));
+        CrustalImpactEvolutionInputs oneStepInputs = makeBaseInputs(oneMillionYearsSeconds, {});
+        oneStepInputs.stepSubductedCrustFraction = oneMegayearResurface;
+        for (int step = 0; step < 10; ++step) {
+            static_cast<void>(evolveCrustalImpacts(surfaceGrid, oneStepInputs, tenOneMegayearCatalog));
+        }
+
+        const double expectedTenMegayearDegradation = -std::expm1(-constantRatePerMegayear * 10.0);
+        const bool resurfacingDtInvariant =
+            singleTenMegayearCatalog.macroCraters.size() == 1U && tenOneMegayearCatalog.macroCraters.size() == 1U &&
+            std::abs(static_cast<double>(singleTenMegayearCatalog.macroCraters[0U].degradationFraction) -
+                     expectedTenMegayearDegradation) < 1.0e-5 &&
+            std::abs(static_cast<double>(singleTenMegayearCatalog.macroCraters[0U].degradationFraction) -
+                     static_cast<double>(tenOneMegayearCatalog.macroCraters[0U].degradationFraction)) < 1.0e-5;
+
         requireSimulationCondition(
-            failures, onlyControlSurvived,
-            "P0-3: Active subduction (>= 0.05) and seafloor spreading (>= 0.15) erase craters while control survives");
+            failures,
+            partialSubductionMatched && partialSeafloorMatched && fullSubductionRetired && controlUntouched &&
+                resurfacingDtInvariant,
+            "P0-3 / CEB-27: Cumulative resurfacing smoothly degrades craters without per-step cliffs, matches 1x10Myr "
+            "== 10x1Myr, retires at 100% replacement, and preserves untouched control");
     }
 
     // 4. P0-3c: Solomon et al. (1982) viscous relaxation erases hot-lid craters much faster than cold-lid craton

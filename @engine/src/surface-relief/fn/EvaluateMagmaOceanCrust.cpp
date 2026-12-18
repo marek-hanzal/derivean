@@ -1,4 +1,4 @@
-// Cohesive horizon-unified basaltic magma-ocean crust evaluator (320 lines): 4-scale domain-warped 3D Voronoi plates
+// Cohesive horizon-unified basaltic magma-ocean crust evaluator (~335 lines): 4-scale domain-warped 3D Voronoi plates
 // with exact bounding-box cell pruning, cyclic Rayleigh-Taylor foundering, and O(1) visible-band photometric averaging.
 #include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
 
@@ -235,8 +235,8 @@ MagmaOceanCrustSample evaluateMagmaOceanCrust(const MagmaOceanCrustQuery& query,
         query.bulkTemperatureKelvin +
         quenchedCollarWeight * std::min(0.0, quenchedCollarTargetKelvin - query.bulkTemperatureKelvin);
     constexpr glm::vec3 chilledBasaltAlbedoRgb{0.048f, 0.045f, 0.043f};
-    if (!(crustWeight > 1.0e-5)) {
-        if (quenchedCollarWeight > 1.0e-5) {
+    if (!(crustWeight > 0.0)) {
+        if (quenchedCollarWeight > 0.0) {
             result.surfaceTemperatureKelvin = static_cast<float>(std::max(1.0, baseBeforeCrustKelvin));
             result.matteAlbedoRgb =
                 glm::mix(baseMatteAlbedoRgb, chilledBasaltAlbedoRgb, static_cast<float>(0.65 * quenchedCollarWeight));

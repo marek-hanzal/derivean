@@ -1,4 +1,5 @@
-// Cohesive crater morphometry quadrature & unified Brown (2002) x Neukum (2001) impact flux scaling (~290 lines).
+// Cohesive crater morphometry quadrature & unified broken power-law impact flux scaling (~350 lines): exact Brown
+// (2002) scaling below 100 m joined continuously in cumulative rate to Stuart & Binzel (2004) / Neukum (2001) above.
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
 
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
@@ -53,6 +54,18 @@ template <typename Integrand>
 // Modern Earth cumulative projectile arrival rate coefficient C_0 / secondsPerJulianYear [s^-1 * m^2.70].
 [[nodiscard]] double modernEarthCumulativeRateCoefficientPerSecond() noexcept {
     return brownModernEarthCumulativeRateAtOneMeterPerYear / static_cast<double>(chronology::secondsPerJulianYear);
+}
+
+// Dimensionless cumulative factor N_modern(>L) / C_0 continuous across the 100 m break diameter:
+// exact L^-2.70 for L <= 100 m (Brown et al. 2002), transitioning to L_b^-2.70 * (L / L_b)^-2.08 for L > 100 m
+// (Stuart & Binzel 2004; Neukum, Ivanov & Hartmann 2001).
+[[nodiscard]] double evaluateModernEarthNormalizedCumulativeRate(double projectileDiameterMeters) noexcept {
+    if (projectileDiameterMeters <= bolideSizeFrequencyBreakDiameterMeters) {
+        return std::pow(projectileDiameterMeters, -bolideDiameterCumulativeSlope);
+    }
+    const double breakCumulative = std::pow(bolideSizeFrequencyBreakDiameterMeters, -bolideDiameterCumulativeSlope);
+    return breakCumulative * std::pow(projectileDiameterMeters / bolideSizeFrequencyBreakDiameterMeters,
+                                      -largeBolideDiameterCumulativeSlope);
 }
 
 [[nodiscard]] double computeSimpleCraterRimHeightFraction() noexcept {
@@ -235,9 +248,12 @@ double evaluateProjectileDifferentialFluxPerMeterPerSecond(double projectileDiam
     }
     const double areaRatio =
         (4.0 * std::numbers::pi * planetRadiusMeters * planetRadiusMeters) / earthReferenceSurfaceAreaSquareMeters;
-    const double modernDifferentialRate = modernEarthCumulativeRateCoefficientPerSecond() *
-                                          bolideDiameterCumulativeSlope *
-                                          std::pow(projectileDiameterMeters, -bolideDiameterDifferentialSlope);
+    const double slope = projectileDiameterMeters <= bolideSizeFrequencyBreakDiameterMeters
+                             ? bolideDiameterCumulativeSlope
+                             : largeBolideDiameterCumulativeSlope;
+    const double modernDifferentialRate = modernEarthCumulativeRateCoefficientPerSecond() * slope *
+                                          evaluateModernEarthNormalizedCumulativeRate(projectileDiameterMeters) /
+                                          projectileDiameterMeters;
     return modernDifferentialRate * areaRatio * computeBombardmentChronologyFactor(planetAgeSeconds);
 }
 
@@ -250,8 +266,8 @@ double integrateExpectedProjectileImpactCount(double minimumProjectileDiameterMe
     }
     const double areaRatio =
         (4.0 * std::numbers::pi * planetRadiusMeters * planetRadiusMeters) / earthReferenceSurfaceAreaSquareMeters;
-    const double cumulativeSpan = std::pow(minimumProjectileDiameterMeters, -bolideDiameterCumulativeSlope) -
-                                  std::pow(maximumProjectileDiameterMeters, -bolideDiameterCumulativeSlope);
+    const double cumulativeSpan = evaluateModernEarthNormalizedCumulativeRate(minimumProjectileDiameterMeters) -
+                                  evaluateModernEarthNormalizedCumulativeRate(maximumProjectileDiameterMeters);
     if (!(cumulativeSpan > 0.0)) {
         return 0.0;
     }
@@ -286,12 +302,46 @@ double hashToUnitOpenClosedDouble(std::uint64_t hashValue) noexcept {
 
 double samplePowerLawCraterDiameterMeters(double uniformUnitSample, double minimumDiameterMeters,
                                           double maximumDiameterMeters, double differentialExponent) noexcept {
-    const double safeUniform = std::clamp(uniformUnitSample, 1.0e-12, 1.0 - 1.0e-12);
+    const double safeUniform = std::clamp(uniformUnitSample, 0.0, 1.0);
     const double cumulativeExponent = std::max(differentialExponent - 1.0, 0.25);
     const double minPower = std::pow(minimumDiameterMeters, -cumulativeExponent);
     const double maxPower = std::pow(maximumDiameterMeters, -cumulativeExponent);
     const double interpolated = minPower + safeUniform * (maxPower - minPower);
     return std::clamp(std::pow(interpolated, -1.0 / cumulativeExponent), minimumDiameterMeters, maximumDiameterMeters);
+}
+
+double sampleUnifiedProjectileDiameterMeters(double uniformUnitSample, double minimumDiameterMeters,
+                                             double maximumDiameterMeters) noexcept {
+    if (!(maximumDiameterMeters > minimumDiameterMeters) || !(minimumDiameterMeters > 0.0)) {
+        return std::max(minimumDiameterMeters, 0.0);
+    }
+    if (maximumDiameterMeters <= bolideSizeFrequencyBreakDiameterMeters) {
+        return samplePowerLawCraterDiameterMeters(uniformUnitSample, minimumDiameterMeters, maximumDiameterMeters,
+                                                  bolideDiameterDifferentialSlope);
+    }
+    if (minimumDiameterMeters >= bolideSizeFrequencyBreakDiameterMeters) {
+        return samplePowerLawCraterDiameterMeters(uniformUnitSample, minimumDiameterMeters, maximumDiameterMeters,
+                                                  largeBolideDiameterDifferentialSlope);
+    }
+    const double safeUniform = std::clamp(uniformUnitSample, 0.0, 1.0);
+    const double minimumCumulative = evaluateModernEarthNormalizedCumulativeRate(minimumDiameterMeters);
+    const double breakCumulative = evaluateModernEarthNormalizedCumulativeRate(bolideSizeFrequencyBreakDiameterMeters);
+    const double maximumCumulative = evaluateModernEarthNormalizedCumulativeRate(maximumDiameterMeters);
+    const double totalSpan = minimumCumulative - maximumCumulative;
+    const double lowerSpan = minimumCumulative - breakCumulative;
+    if (!(totalSpan > 0.0)) {
+        return minimumDiameterMeters;
+    }
+    const double lowerProbability = std::clamp(lowerSpan / totalSpan, 0.0, 1.0);
+    if (safeUniform <= lowerProbability && lowerProbability > 0.0) {
+        return samplePowerLawCraterDiameterMeters(safeUniform / lowerProbability, minimumDiameterMeters,
+                                                  bolideSizeFrequencyBreakDiameterMeters,
+                                                  bolideDiameterDifferentialSlope);
+    }
+    const double upperProbability = std::max(1.0 - lowerProbability, 1.0e-12);
+    return samplePowerLawCraterDiameterMeters((safeUniform - lowerProbability) / upperProbability,
+                                              bolideSizeFrequencyBreakDiameterMeters, maximumDiameterMeters,
+                                              largeBolideDiameterDifferentialSlope);
 }
 
 } // namespace derivean::simulation::crustalImpacts

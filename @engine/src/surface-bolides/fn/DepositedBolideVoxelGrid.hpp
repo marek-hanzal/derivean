@@ -1,3 +1,5 @@
+// Cohesive 0.25 m deposited bolide ejecta voxel grid & authoritative volume accounting header (~270 lines): owns
+// sparse cell-patch accumulation, single-source physical ejecta volume queries (E1), and Jolt/chunk lookup sampling.
 #pragma once
 
 #include "history/schema/CausalEventBatch.hpp"
@@ -26,6 +28,28 @@ namespace derivean::engine::surfaceBolides {
 
 inline constexpr double depositedVoxelCellsPerMeter = 4.0;
 inline constexpr double depositedVoxelCellSizeMeters = 0.25;
+
+// Single authoritative physical deposited volume [m^3] summed across a fragment's 0.25 m target footprint cells.
+[[nodiscard]] inline double computeBallisticEjectaCellDepositedVolumeCubicMeters(
+    const ActiveBallisticEjectaVoxel& ejecta) noexcept {
+    const std::uint8_t spanCells = std::clamp<std::uint8_t>(ejecta.targetSpanCells, 1U, 4U);
+    const double cellAreaSquareMeters = depositedVoxelCellSizeMeters * depositedVoxelCellSizeMeters;
+    double volumeCubicMeters = 0.0;
+    const std::size_t footprintCells = static_cast<std::size_t>(spanCells) * static_cast<std::size_t>(spanCells);
+    for (std::size_t cellSlot = 0U; cellSlot < footprintCells; ++cellSlot) {
+        volumeCubicMeters +=
+            static_cast<double>(std::max(ejecta.targetCellAddedHeightMeters[cellSlot], 0.0f)) * cellAreaSquareMeters;
+    }
+    return volumeCubicMeters;
+}
+
+// Reads the single authoritative physical fragment volume [m^3] shared identically across crater volume conservation,
+// dry solid voxel deposition, liquid absorption packets, and unabsorbed liquid fallback commits (E1).
+[[nodiscard]] inline double readBallisticEjectaPhysicalVolumeCubicMeters(
+    const ActiveBallisticEjectaVoxel& ejecta) noexcept {
+    return ejecta.physicalVolumeCubicMeters > 0.0 ? ejecta.physicalVolumeCubicMeters
+                                                  : computeBallisticEjectaCellDepositedVolumeCubicMeters(ejecta);
+}
 
 [[nodiscard]] inline surfaceExplorer::SurfaceExplorer resolvePlanetFixedVoxelGridAnchor(
     const glm::dvec3& unitDirection, double planetRadiusMeters) noexcept {

@@ -1,4 +1,4 @@
-// Cohesive engine tests (713 lines) for Phase 4G-6j-b/4G-6o surface-flow paged seam flux history (255/256/257/1,024
+// Cohesive engine tests (~770 lines) for Phase 4G-6j-b/4G-6o surface-flow paged seam flux history (255/256/257/1,024
 // substeps), H06 atomic validate-before-mutate seam commits, H07 single-apply physical flux cursor & reverse-seam
 // validation, H10 zero-interval RLE compression / shared immutable sealed pages / obligation-protected LRU eviction,
 // Phase 4G-6p smooth cubic Hermite magma shoreline ramp, and Step-0 horizon magma-ocean continuity outside localFlow.
@@ -652,6 +652,60 @@ namespace derivean::engine::test {
         std::abs(rampResolvedKelvin[2U] - expectedMidpointRampKelvin) < 1.0e-9 &&
         std::abs(rampResolvedKelvin[4U] - expectedHighPressureBulkKelvin) < 1.0e-12;
 
+    // K2: Verify C^1 smoothness across liquidMassFraction = 0.40 (percolation threshold) and mobileDepthMeters = 0.02 m
+    // both in resolveAuthoritativeMoltenBulkTemperatureKelvin and in evaluateMagmaOceanCrust (with and without nearby
+    // molten fluid) — zero +460 K / +720 K discontinuous cliff while preserving exact 268 K granite == 0.0.
+    const auto sampleCrustAtFractionAndDepth = [](double liquidFraction, double depthMeters,
+                                                  bool hasNearbyFluid) noexcept {
+        constexpr double probeSkinKelvin = 1'200.0;
+        constexpr double probeSolidusKelvin = 1'400.0;
+        constexpr double probeLiquidusKelvin = 2'050.0;
+        constexpr double probePercolation = 0.40;
+        const double bulkKelvin = resolveAuthoritativeMoltenBulkTemperatureKelvin(
+            probeSkinKelvin, probeSolidusKelvin, probeLiquidusKelvin, depthMeters, liquidFraction, probePercolation);
+        const MagmaOceanCrustSample sample = evaluateMagmaOceanCrust(
+            MagmaOceanCrustQuery{
+                .surfaceDirectionUnit = {1.0, 0.0, 0.0},
+                .planetRadiusMeters = 6'371'000.0,
+                .bulkTemperatureKelvin = bulkKelvin,
+                .solidusTemperatureKelvin = probeSolidusKelvin,
+                .liquidusTemperatureKelvin = probeLiquidusKelvin,
+                .mobileDepthMeters = depthMeters,
+                .liquidMassFraction = liquidFraction,
+                .meltPercolationThreshold = probePercolation,
+                .elapsedSeconds = 0.0,
+                .filterWidthMeters = 0.25,
+                .worldCrustSeed = 42U,
+                .hasNearbyMoltenFluid = hasNearbyFluid,
+            },
+            {0.10f, 0.09f, 0.08f});
+        return std::pair{bulkKelvin, static_cast<double>(sample.surfaceTemperatureKelvin)};
+    };
+    const auto [bulkMelt039, surfaceMelt039Dry] = sampleCrustAtFractionAndDepth(0.39, 1.0, false);
+    const auto [bulkMelt040, surfaceMelt040Dry] = sampleCrustAtFractionAndDepth(0.40, 1.0, false);
+    const auto [bulkMelt040Plus, surfaceMelt040PlusDry] = sampleCrustAtFractionAndDepth(0.4000001, 1.0, false);
+    const auto [bulkMelt041, surfaceMelt041Dry] = sampleCrustAtFractionAndDepth(0.41, 1.0, false);
+    const auto [bulkMelt045, surfaceMelt045Dry] = sampleCrustAtFractionAndDepth(0.45, 1.0, false);
+    const auto [bulkMelt050, surfaceMelt050Dry] = sampleCrustAtFractionAndDepth(0.50, 1.0, false);
+    const auto [bulkMelt040Near, surfaceMelt040Near] = sampleCrustAtFractionAndDepth(0.40, 1.0, true);
+    const auto [bulkMelt040PlusNear, surfaceMelt040PlusNear] = sampleCrustAtFractionAndDepth(0.4000001, 1.0, true);
+    const auto [bulkDepth0019, surfaceDepth0019] = sampleCrustAtFractionAndDepth(0.80, 0.019, true);
+    const auto [bulkDepth0020, surfaceDepth0020] = sampleCrustAtFractionAndDepth(0.80, 0.020, true);
+    const auto [bulkDepth0020Plus, surfaceDepth0020Plus] = sampleCrustAtFractionAndDepth(0.80, 0.0200001, true);
+    const auto [bulkDepth0021, surfaceDepth0021] = sampleCrustAtFractionAndDepth(0.80, 0.021, true);
+    const auto [bulkDepth020, surfaceDepth020] = sampleCrustAtFractionAndDepth(0.80, 0.20, true);
+    const bool smoothMeltAndDepthThresholdsPassed =
+        bulkMelt039 == 1'200.0 && bulkMelt040 == 1'200.0 && std::abs(bulkMelt040Plus - bulkMelt040) < 1.0e-3 &&
+        std::abs(surfaceMelt040PlusDry - surfaceMelt040Dry) < 1.0e-2 &&
+        std::abs(surfaceMelt040PlusNear - surfaceMelt040Near) < 1.0e-2 && bulkMelt040 < bulkMelt041 &&
+        bulkMelt041 < bulkMelt045 && bulkMelt045 < bulkMelt050 && std::abs(bulkMelt050 - 1'725.0) < 1.0e-9 &&
+        bulkDepth0019 == 1'200.0 && bulkDepth0020 == 1'200.0 && std::abs(bulkDepth0020Plus - bulkDepth0020) < 1.0e-3 &&
+        std::abs(surfaceDepth0020Plus - surfaceDepth0020) < 1.0e-2 && bulkDepth0020 < bulkDepth0021 &&
+        bulkDepth0021 < bulkDepth020 && std::abs(bulkDepth020 - 1'920.0) < 1.0e-9 && bulkMelt040Near == 1'200.0 &&
+        std::abs(bulkMelt040PlusNear - 1'200.0) < 1.0e-3 && std::isfinite(surfaceMelt039Dry) &&
+        std::isfinite(surfaceMelt041Dry) && std::isfinite(surfaceMelt045Dry) && std::isfinite(surfaceMelt050Dry) &&
+        std::isfinite(surfaceDepth0019) && std::isfinite(surfaceDepth0021) && std::isfinite(surfaceDepth020);
+
     // 2. End-to-end SurfaceRelief sampling outside the 128 m localFlow disc on the real Step-0 magma ocean.
     const double radiusMeters = world.reference.meanSurfaceRadiusMeters;
     const glm::dvec3 siteDirection{1.0, 0.0, 0.0};
@@ -699,15 +753,17 @@ namespace derivean::engine::test {
         maximumOutsideCrustTemperatureKelvin > minimumOutsideCrustTemperatureKelvin + 400.0f;
 
     std::printf("  [4G-6j-b step0-magma] resolvedBulk=%.1fK coolSkin1200=%.1fK ramp=[%.1f,%.1f,%.1f,%.1f,%.1f]K "
-                "photoCrust=%.1fK(w=%.3f) outsideDiscPhoto=%.1fK outsideRange=[%.1f, %.1f]K coldZero=%d\n",
+                "photoCrust=%.1fK(w=%.3f) outsideDiscPhoto=%.1fK outsideRange=[%.1f, %.1f]K coldZero=%d k2Smooth=%d\n",
                 resolvedMoltenBulkKelvin, resolvedSeed42CoolSkinKelvin, rampResolvedKelvin[0U], rampResolvedKelvin[1U],
                 rampResolvedKelvin[2U], rampResolvedKelvin[3U], rampResolvedKelvin[4U],
                 static_cast<double>(stepZeroPhotometricSample.surfaceTemperatureKelvin),
                 static_cast<double>(stepZeroPhotometricSample.crustActivityWeight),
                 static_cast<double>(outsidePhotometric.surfaceTemperatureKelvin),
                 static_cast<double>(minimumOutsideCrustTemperatureKelvin),
-                static_cast<double>(maximumOutsideCrustTemperatureKelvin), coldUnmodified ? 1 : 0);
-    return stepZeroUnitPassed && coldUnmodified && smoothShorelineRampPassed && outsideDiscContinuityPassed;
+                static_cast<double>(maximumOutsideCrustTemperatureKelvin), coldUnmodified ? 1 : 0,
+                smoothMeltAndDepthThresholdsPassed ? 1 : 0);
+    return stepZeroUnitPassed && coldUnmodified && smoothShorelineRampPassed && smoothMeltAndDepthThresholdsPassed &&
+           outsideDiscContinuityPassed;
 }
 
 } // namespace derivean::engine::test

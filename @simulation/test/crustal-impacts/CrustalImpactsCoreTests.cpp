@@ -1,9 +1,10 @@
-// Cohesive crustal impact cratering core test suite (~340 lines): covers volume conservation, gravity scaling,
+// Cohesive crustal impact cratering core test suite (~535 lines): covers volume conservation, gravity scaling,
 // bombardment chronology, burial/remelt, cube-sphere continuity, dt-invariance, obliquity, damage decoupling, and
 // physical crater retirement.
 #include "SimulationTestSupport.hpp"
 #include "crustal-impacts/CrustalImpactsAuditTests.hpp"
 #include "crustal-impacts/ImpactDamageAndRetirementTests.hpp"
+#include "crustal-impacts/ImpactScalingCohortsAndContinuityTests.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
@@ -529,6 +530,7 @@ int runCrustalImpactsCoreTests() {
     checkObliqueEllipticalCratersAndButterflyEjecta(failures);
     checkImpactDamageDecouplingAndPhysicalCraterRetirement(failures);
     checkImmutableCraterBirthLookupAndZeroAliasing(failures);
+    checkCoreFourImpactScalingCohortsAndContinuity(failures);
     return failures;
 }
 

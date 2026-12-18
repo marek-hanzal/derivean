@@ -76,6 +76,7 @@ struct ActiveBallisticEjectaVoxel {
     std::int32_t targetBaseCellY = 0;
     std::uint8_t targetSpanCells = 1U;
     std::array<float, 16U> targetCellAddedHeightMeters{};
+    double physicalVolumeCubicMeters = 0.0;
     std::uint32_t materialSeed = 0U;
     std::uint8_t bounceCount = 0U;
     std::uint64_t causeHistoryEventIdentifier = simulation::history::invalidHistoryEventIdentifier;

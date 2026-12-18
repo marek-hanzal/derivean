@@ -1,4 +1,4 @@
-// Cohesive ballistic ejecta launch & pre-targeted 0.25 m grid repose scheduler (~660 lines): samples Maxwell (1977)
+// Cohesive ballistic ejecta launch & pre-targeted 0.25 m grid repose scheduler (~685 lines): samples Maxwell (1977)
 // excavation curtain launch delays, Housen & Holsapple (2011) oblique size-correlated ejecta velocities, Maxwell
 // Z-model stratigraphic materials/temperatures, dry granular angle-of-repose talus targets in arrival order, and exact
 // closed-form gravity parabolas with 0.000000 m landing snap and zero flight-time terrain queries.
@@ -262,14 +262,14 @@ struct ScheduledDepositedCellHeight {
 
 } // namespace
 
-void spawnBallisticEjectaVoxels(std::uint64_t planetSeed, const UpcomingBolideForecast& forecast,
-                                const ExactBolideTimestamp& launchTimestamp,
-                                const glm::dvec3& impactGroundWorldPositionMeters, double planetRadiusMeters,
-                                double surfaceGravityMetersPerSecondSquared, double ambientSurfaceTemperatureKelvin,
-                                const glm::vec3& targetMatteAlbedoRgb, const BolideSpeciesCatalog& speciesCatalog,
-                                const surfaceExplorer::SurfaceRelief& relief,
-                                std::vector<ActiveBallisticEjectaVoxel>& ejectaVoxelsInOut,
-                                const regionalCrustCascade::RegionalCascadeSamplingOptions* reliefSamplingOptions) {
+BallisticEjectaSpawnResult spawnBallisticEjectaVoxels(
+    std::uint64_t planetSeed, const UpcomingBolideForecast& forecast, const ExactBolideTimestamp& launchTimestamp,
+    const glm::dvec3& impactGroundWorldPositionMeters, double planetRadiusMeters,
+    double surfaceGravityMetersPerSecondSquared, double ambientSurfaceTemperatureKelvin,
+    const glm::vec3& targetMatteAlbedoRgb, const BolideSpeciesCatalog& speciesCatalog,
+    const surfaceExplorer::SurfaceRelief& relief, std::vector<ActiveBallisticEjectaVoxel>& ejectaVoxelsInOut,
+    const regionalCrustCascade::RegionalCascadeSamplingOptions* reliefSamplingOptions,
+    std::vector<ActiveBallisticEjectaVoxel>* prunedEjectaOut) {
     const double safeRadiusMeters = std::max(planetRadiusMeters, 10'000.0);
     const double safeGravity = std::clamp(surfaceGravityMetersPerSecondSquared, 0.1, 100.0);
     const double rimRadiusMeters = std::max(static_cast<double>(forecast.predictedCrater.rimRadiusMeters), 4.0);
@@ -278,12 +278,27 @@ void spawnBallisticEjectaVoxels(std::uint64_t planetSeed, const UpcomingBolideFo
             static_cast<std::size_t>(std::lround(ballisticEjectaCountPerProjectileDiameterMeter *
                                                  std::max(forecast.projectileDiameterMeters, 0.0))),
         minimumBallisticEjectaSpawnCount, maximumSingleImpactBallisticEjectaSpawnCount);
+    std::size_t prunedExistingCount = 0U;
     if (ejectaVoxelsInOut.size() + desiredCount > maximumActiveBallisticEjectaVoxels) {
         const std::size_t excessCount = (ejectaVoxelsInOut.size() + desiredCount) - maximumActiveBallisticEjectaVoxels;
-        const std::size_t eraseCount = std::min(excessCount, ejectaVoxelsInOut.size());
-        ejectaVoxelsInOut.erase(ejectaVoxelsInOut.begin(),
-                                ejectaVoxelsInOut.begin() + static_cast<std::ptrdiff_t>(eraseCount));
+        std::size_t writeIndex = 0U;
+        for (std::size_t readIndex = 0U; readIndex < ejectaVoxelsInOut.size(); ++readIndex) {
+            auto& entry = ejectaVoxelsInOut[readIndex];
+            if (prunedExistingCount < excessCount && !entry.pendingLiquidAbsorption) {
+                if (prunedEjectaOut != nullptr) {
+                    prunedEjectaOut->push_back(std::move(entry));
+                }
+                ++prunedExistingCount;
+                continue;
+            }
+            if (writeIndex != readIndex) {
+                ejectaVoxelsInOut[writeIndex] = std::move(entry);
+            }
+            ++writeIndex;
+        }
+        ejectaVoxelsInOut.resize(writeIndex);
     }
+    const std::size_t firstSpawnedIndex = ejectaVoxelsInOut.size();
 
     const core::Vector3Double normalCore = core::normalizeVector(forecast.impactDirectionUnit);
     core::Vector3Double downrangeCore{};
@@ -571,6 +586,8 @@ void spawnBallisticEjectaVoxels(std::uint64_t planetSeed, const UpcomingBolideFo
 
         const double targetBaseElevationMeters = maximumFootprintHeight;
         const double targetTopElevationMeters = targetBaseElevationMeters + static_cast<double>(voxelEdgeMeters);
+        const double cellAreaSquareMeters = depositedVoxelCellSizeMeters * depositedVoxelCellSizeMeters;
+        double physicalVolumeCubicMeters = 0.0;
         std::array<float, 16U> targetCellDeltas{};
         for (int offsetY = 0; offsetY < spanCells; ++offsetY) {
             for (int offsetX = 0; offsetX < spanCells; ++offsetX) {
@@ -581,8 +598,9 @@ void spawnBallisticEjectaVoxels(std::uint64_t planetSeed, const UpcomingBolideFo
                     std::max(localBolideVoxelMinimumEdgeMeters,
                              std::round((targetTopElevationMeters - existingTop) * depositedVoxelCellsPerMeter) *
                                  depositedVoxelCellSizeMeters);
-                targetCellDeltas[static_cast<std::size_t>(offsetY * spanCells + offsetX)] =
-                    static_cast<float>(quantizedDelta);
+                const float storedDeltaMeters = static_cast<float>(quantizedDelta);
+                targetCellDeltas[static_cast<std::size_t>(offsetY * spanCells + offsetX)] = storedDeltaMeters;
+                physicalVolumeCubicMeters += static_cast<double>(storedDeltaMeters) * cellAreaSquareMeters;
                 scheduledCellHeights[packDepositedVoxelCoordinateKey(cellX, cellY)].addedHeightMeters += quantizedDelta;
             }
         }
@@ -646,6 +664,7 @@ void spawnBallisticEjectaVoxels(std::uint64_t planetSeed, const UpcomingBolideFo
             .targetBaseCellY = baseCellY,
             .targetSpanCells = static_cast<std::uint8_t>(spanCells),
             .targetCellAddedHeightMeters = targetCellDeltas,
+            .physicalVolumeCubicMeters = physicalVolumeCubicMeters,
             .materialSeed = candidate.materialSeed,
             .bounceCount = 0U,
             .secondaryMatteAlbedoRgb = candidate.material.secondaryMatteAlbedoRgb,
@@ -654,6 +673,11 @@ void spawnBallisticEjectaVoxels(std::uint64_t planetSeed, const UpcomingBolideFo
             .settled = false,
         });
     }
+    return BallisticEjectaSpawnResult{
+        .firstSpawnedIndex = firstSpawnedIndex,
+        .spawnedCount = ejectaVoxelsInOut.size() - firstSpawnedIndex,
+        .prunedExistingCount = prunedExistingCount,
+    };
 }
 
 } // namespace derivean::engine::surfaceBolides

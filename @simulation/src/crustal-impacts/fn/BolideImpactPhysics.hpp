@@ -24,38 +24,63 @@ struct LocalImpactTargetProperties {
 };
 
 // Complete physical surface response of one incoming bolide (Holsapple 1993; Collins, Melosh & Marcus 2005;
-// Pierazzo & Melosh 2000; O'Neill et al. 2017).
+// O'Keefe & Ahrens 1977; Pierazzo & Melosh 2000; Melosh 1989; O'Neill et al. 2017).
+// Satisfies exact 100% mass and kinetic-energy accounting:
+//   accretedMassKilograms + escapedMassKilograms == bolide.projectileMassKilograms
+//   impactMeltEnthalpyJoules + residualShockHeatEnergyJoules + seismicRadiatedEnergyJoules +
+//   ejectaAndExcavationEnergyJoules + escapedEjectaKineticEnergyJoules == deliveredKineticEnergyJoules.
 struct BolideImpactSurfaceResponse {
     bool hitSolidCrust = false;
+    double solidCrustCompetenceFactor = 0.0;
     double projectileDiameterMeters = 0.0;
     double escapeMassFraction = 0.0;
     double accretedMassKilograms = 0.0;
+    double escapedMassKilograms = 0.0;
     double accretedVolumeCubicMeters = 0.0;
     double deliveredKineticEnergyJoules = 0.0;
     double shockThermalEnergyJoules = 0.0;
     double impactMeltEnthalpyJoules = 0.0;
     double residualShockHeatEnergyJoules = 0.0;
+    double seismicRadiatedEnergyJoules = 0.0;
+    double ejectaAndExcavationEnergyJoules = 0.0;
+    double escapedEjectaKineticEnergyJoules = 0.0;
     double impactMeltVolumeCubicMeters = 0.0;
     double peakShockPressurePascals = 0.0;
     double transientCraterDiameterMeters = 0.0;
+    double rawFinalRimDiameterMeters = 0.0;
     double finalRimDiameterMeters = 0.0;
     double dispersalRadiusMeters = 0.0;
     double lithosphericPenetrationRatio = 0.0;
     bool triggersLithosphericPlateCracking = false;
 };
 
+// Smooth C^1 solid-crust load-bearing competence in [0, 1] across thermal melting [solidus, liquidus] and
+// crystal-suspension percolation mobility [0.25, 0.75] (eliminates discontinuous 1,320 K / 0.5 mobility cliffs).
+[[nodiscard]] double computeSolidCrustCompetenceFactor(double surfaceSkinTemperatureKelvin,
+                                                       double structuralSolidusTemperatureKelvin,
+                                                       double structuralLiquidusTemperatureKelvin,
+                                                       double surfaceFluidMobilityFactor) noexcept;
+
+// Evaluates authoritative crustal/lithospheric effective shear viscosity [Pa*s] directly via ShearViscosity.cpp
+// (Karato & Wu 1993 + Costa et al. 2009) from local rock density, pressure, temperature, solidus/liquidus, and
+// surface fluid mobility (eliminates ad-hoc crater relaxation viscosity laws).
+[[nodiscard]] double computeCrustalRelaxationViscosityPascalSeconds(double targetRockDensityKilogramsPerCubicMeter,
+                                                                    double pressurePascals, double temperatureKelvin,
+                                                                    double solidusTemperatureKelvin,
+                                                                    double liquidusTemperatureKelvin,
+                                                                    double surfaceFluidMobilityFactor) noexcept;
+
 // Evaluates Pi-group transient/final crater scaling, accreted projectile mass, shock heating, Pierazzo-Melosh
 // impact melt volume, and peak shock pressure for any bolide hitting either solid crust or molten magma ocean.
 [[nodiscard]] BolideImpactSurfaceResponse computeBolideImpactResponse(
     const PhysicalBolideImpactEvent& bolide, const LocalImpactTargetProperties& target) noexcept;
 
-// Evaluates O'Neill et al. (2017) cavity-centered & radial lithospheric brittle fracture damage increment at distance r
-// and azimuth angle around a giant impact site (zero when below cracking threshold or beyond fracture reach).
-[[nodiscard]] double evaluateGiantImpactCookieCrackDamage(double radialDistanceMeters, double azimuthRadians,
-                                                          double rimRadiusMeters, double projectileDiameterMeters,
-                                                          double peakShockPressurePascals,
-                                                          double targetYieldStressPascals,
-                                                          std::uint64_t impactFractureSeed,
-                                                          double lithosphericPenetrationRatio = 1.0) noexcept;
+// Evaluates continuous Melosh (1989) spherical shock-wave attenuation P(r) > sigma_y through-lithosphere brittle
+// fracture damage increment at distance r around a basin-forming impact (smooth C^1 onset from 0.0 with zero
+// procedural radial cookie-cutter wedges).
+[[nodiscard]] double evaluateGiantImpactCookieCrackDamage(
+    double radialDistanceMeters, double azimuthRadians, double rimRadiusMeters, double projectileDiameterMeters,
+    double peakShockPressurePascals, double targetYieldStressPascals, std::uint64_t impactFractureSeed,
+    double lithosphericPenetrationRatio = 1.0, double solidCrustCompetenceFactor = 1.0) noexcept;
 
 } // namespace derivean::simulation::crustalImpacts

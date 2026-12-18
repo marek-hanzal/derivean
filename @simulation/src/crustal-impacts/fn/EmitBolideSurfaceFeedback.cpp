@@ -83,11 +83,26 @@ void emitBolidePhysicalSurfaceFeedback(const world::voronoiSphere::VoronoiSphere
     const double characteristicCellSpacingMeters =
         planetRadiusMeters * std::sqrt((4.0 * std::numbers::pi) / static_cast<double>(cellCount));
     const double rimRadiusMeters = 0.5 * response.finalRimDiameterMeters;
+    const double fractureRimRadiusMeters =
+        0.5 * std::max(response.rawFinalRimDiameterMeters, response.finalRimDiameterMeters);
     const double maximumReachMeters = std::max({
         response.dispersalRadiusMeters,
-        response.triggersLithosphericPlateCracking ? (giantImpactFractureOuterRadiusMultiple * rimRadiusMeters) : 0.0,
+        response.triggersLithosphericPlateCracking ? (giantImpactFractureOuterRadiusMultiple * fractureRimRadiusMeters)
+                                                   : 0.0,
         1.25 * characteristicCellSpacingMeters,
     });
+
+    // Account 100% of external bolide mass & kinetic-energy partition into CrustalImpactSurfaceFeedback ready for
+    // 3D MaterialFields ingress (zero silently dropped kinetic energy or projectile mass).
+    surfaceFeedbackOut.deliveredImpactorMassKilograms += response.accretedMassKilograms;
+    surfaceFeedbackOut.escapedImpactorMassKilograms += response.escapedMassKilograms;
+    surfaceFeedbackOut.deliveredKineticEnergyJoules += response.deliveredKineticEnergyJoules;
+    surfaceFeedbackOut.deliveredShockThermalEnergyJoules += response.shockThermalEnergyJoules;
+    surfaceFeedbackOut.deliveredImpactMeltEnthalpyJoules += response.impactMeltEnthalpyJoules;
+    surfaceFeedbackOut.deliveredResidualShockHeatEnergyJoules += response.residualShockHeatEnergyJoules;
+    surfaceFeedbackOut.deliveredSeismicRadiatedEnergyJoules += response.seismicRadiatedEnergyJoules;
+    surfaceFeedbackOut.deliveredEjectaAndExcavationEnergyJoules += response.ejectaAndExcavationEnergyJoules;
+    surfaceFeedbackOut.escapedEjectaKineticEnergyJoules += response.escapedEjectaKineticEnergyJoules;
 
     std::vector<std::uint32_t> footprintCells;
     collectBolideFootprintCells(surfaceGrid, bolide.impactDirectionUnit, hostCellIndex,
@@ -148,9 +163,9 @@ void emitBolidePhysicalSurfaceFeedback(const world::voronoiSphere::VoronoiSphere
             const double azimuthRadians =
                 std::atan2(core::computeDotProduct(offset, tangentNorth), core::computeDotProduct(offset, tangentEast));
             const double crackDamage = evaluateGiantImpactCookieCrackDamage(
-                radialDistanceMeters, azimuthRadians, rimRadiusMeters, response.projectileDiameterMeters,
+                radialDistanceMeters, azimuthRadians, fractureRimRadiusMeters, response.projectileDiameterMeters,
                 response.peakShockPressurePascals, targetYieldStressPascals, impactFractureSeed,
-                response.lithosphericPenetrationRatio);
+                response.lithosphericPenetrationRatio, response.solidCrustCompetenceFactor);
             if (crackDamage > 0.0) {
                 accumulateFractureDamageBoost(surfaceFeedbackOut.cellPlasticDamageBoost, cellIndex, crackDamage);
                 surfaceFeedbackOut.hasAnyDamageChange = true;

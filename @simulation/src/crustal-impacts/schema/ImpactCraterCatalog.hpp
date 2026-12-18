@@ -3,15 +3,35 @@
 #include "crustal-impacts/schema/ImpactCraterRecord.hpp"
 #include "history/service/PagedHistoryChannel.hpp"
 
+#include <array>
 #include <cstdint>
 #include <vector>
 
 namespace derivean::simulation::crustalImpacts {
 
+inline constexpr std::uint32_t maximumCellImpactHistoryKnotCount = 8U;
+
+// Monotonic arrival-fluence cohort knot recording cumulative burial and unclamped degradation optical depth at a
+// host cell so newly arriving synthetic craters retain fresh physical depth even after old crust saturates (K1).
+struct CellImpactHistoryKnot {
+    float fluencePerSquareKilometer = 0.0F;
+    float cumulativeBurialDepthMeters = 0.0F;
+    float cumulativeDegradationOpticalDepth = 0.0F;
+
+    bool operator==(const CellImpactHistoryKnot&) const = default;
+};
+
+struct CellImpactHistoryTrack {
+    std::array<CellImpactHistoryKnot, maximumCellImpactHistoryKnotCount> knots{};
+    std::uint8_t knotCount = 0U;
+
+    bool operator==(const CellImpactHistoryTrack&) const = default;
+};
+
 // Authoritative planetary impact crater state persisted losslessly across Deep-Time steps.
 // Stores sub-resolution explicit macro craters in a pointer-stable paged history channel, permanently baked
 // L_surface flexural impact relief, material-bound Lagrangian crust origins and surface remelt generations,
-// continuous monotonic burial ramp bounds, and cumulative bolide mass/energy accounting.
+// monotonic arrival-fluence cohort history tracks (burial + unclamped degradation), and cumulative bolide accounting.
 struct ImpactCraterCatalog {
     std::uint64_t bombardmentSeed = 0U;
     double elapsedBombardmentSeconds = 0.0;
@@ -33,6 +53,7 @@ struct ImpactCraterCatalog {
     std::vector<float> cellImpactBurialFluenceFloor;
     std::vector<float> cellImpactBurialFluenceCeiling;
     std::vector<float> cellImpactDegradation;
+    std::vector<CellImpactHistoryTrack> cellImpactHistoryTracks;
     std::vector<float> cellBakedImpactReliefMeters;
     // Parity-encoded remelt generation: even = active solid crust generation, odd = currently super-solidus molten.
     std::vector<std::uint32_t> cellSurfaceGenerationId;

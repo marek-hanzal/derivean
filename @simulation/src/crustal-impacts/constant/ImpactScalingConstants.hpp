@@ -53,14 +53,19 @@ inline constexpr double maximumMacroCraterDiameterMeters = 300'000.0;
 // Fixed absolute physical time bucket width for exact dt-invariant bolide flux enumeration (25 kyr).
 inline constexpr double bolideFluxTimeBucketSeconds = 25'000.0 * chronology::secondsPerJulianYear;
 
-// Unified physical incoming bolide population (Brown et al. 2002; Neukum, Ivanov & Hartmann 2001;
-// Shoemaker 1962; Collins, Melosh & Marcus 2005): ONE continuous projectile SFD dN/dL proportional to L^-3.70
-// multiplied by ONE chronology Phi(t) = 1 + c * exp(-t / tau) across live bolides, macro stream, and mesoscale bands.
+// Unified physical incoming bolide population (Brown et al. 2002; Stuart & Binzel 2004; Neukum, Ivanov & Hartmann
+// 2001; Shoemaker 1962; Collins, Melosh & Marcus 2005): exact Brown et al. (2002) dN/dL proportional to L^-3.70 below
+// 100 m continuously joined in cumulative rate N(>L) at 100 m to the shallower km-scale NEO slope (cumulative 2.08,
+// differential 3.08, matching ~1 per 816 kyr >= 1 km and ~1 per 98 Myr >= 10 km on modern Earth) multiplied by ONE
+// chronology Phi(t) = 1 + c * exp(-t / tau) across live bolides, macro stream, and mesoscale bands.
 inline constexpr double earlyBombardmentDecayTimescaleSeconds = 144.0e6 * chronology::secondsPerJulianYear;
 inline constexpr double hadeanToPresentFluxContrastRatio = 2.0e4;
 inline constexpr double brownModernEarthCumulativeRateAtOneMeterPerYear = 36.982817978042; // 10^1.568 [yr^-1]
+inline constexpr double bolideSizeFrequencyBreakDiameterMeters = 100.0;
 inline constexpr double bolideDiameterCumulativeSlope = 2.70;
 inline constexpr double bolideDiameterDifferentialSlope = 3.70;
+inline constexpr double largeBolideDiameterCumulativeSlope = 2.08;
+inline constexpr double largeBolideDiameterDifferentialSlope = 3.08;
 inline constexpr double earthReferenceSurfaceAreaSquareMeters = 5.100644719e14;
 inline constexpr double earthReferenceSurfaceAreaSquareKilometers = 5.100644719e8;
 inline constexpr double earthReferenceRadiusMeters = 6.371e6;
@@ -79,26 +84,37 @@ inline constexpr double maximumBolideHyperbolicApproachSpeedMetersPerSecond = 40
 inline constexpr double metallicBolidePopulationFraction = 0.08;
 
 // Holsapple (1993) Table 1 competent-rock / Schmidt & Housen (1987) / Collins, Melosh & Marcus (2005) Pi-group scaling.
+// Uses Holsapple's exact radius-based pi_2 = g * a / v^2 (a = L / 2) paired directly with Table 1 hard-rock K_2 = 1.0,
+// and gravity-regime diameter coefficient 1.161 * 2^(-0.22) = 0.9967944666992801 reducing algebraically to Collins,
+// Melosh & Marcus (2005) Eq. 21 in the gravity limit without the 3.22x diameter-vs-radius convention mismatch.
 inline constexpr double piGroupCouplingExponentMu = 0.55;
 inline constexpr double piGroupGravityExponentBeta = 0.22;
-inline constexpr double piGroupTransientDiameterCoefficient = 1.28926; // 1.161 * 1.61^0.22 (Collins et al. 2005 Eq. 21)
-inline constexpr double piGroupStrengthCouplingCoefficient = 1.0;      // Holsapple (1993) Table 1 hard rock K_2 = 1.0
+inline constexpr double piGroupTransientDiameterCoefficient = 0.9967944666992801; // 1.161 * 2^(-0.22)
+inline constexpr double piGroupStrengthCouplingCoefficient = 1.0;                 // Holsapple (1993) Table 1 K_2 = 1.0
 inline constexpr double transientBowlVolumeGeometricFactor = std::numbers::pi / (16.0 * std::numbers::sqrt2);
 inline constexpr double simpleRimToTransientDiameterRatio = 1.25;
 inline constexpr double complexRimToTransientDiameterCoefficient = 1.17;
 inline constexpr double complexRimTransientDiameterExponent = 1.13;
 
-// Shock heating, Pierazzo, Vickery & Melosh (1997) adiabatic-release melting, and O'Neill et al. (2017) cracking.
-// Through-lithosphere plate cracking requires true basin-forming impacts (D_rim >= 250 km and >= 3.5 * H_lith)
-// whose transient excavation cavity and shock-damage zone breach the full oceanic lithosphere thickness.
+// Shock heating (O'Keefe & Ahrens 1977), Pierazzo, Vickery & Melosh (1997) adiabatic-release melting, seismic
+// efficiency (Teanby & Wookey 2011; Daubar et al. 2018), and continuous Melosh (1989) shock-attenuation plate damage
+// motivated by O'Neill et al. (2017, 2020) without discontinuous onset cliffs or procedural radial fracture wedges.
 inline constexpr double silicateShockSoundSpeedMetersPerSecond = 5'000.0;
 inline constexpr double silicateShockHugoniotSlope = 1.30;
+inline constexpr double impactSeismicRadiatedEnergyEfficiency = 1.0e-4;
 inline constexpr double pierazzoShockMeltEnergyMultiplier = 3.0;
 inline constexpr double shockMeltingObliqueVelocityExponent = 0.55;
 inline constexpr double shockMeltingOnsetEffectiveSpeedMetersPerSecond = 4'500.0;
 inline constexpr double shockMeltingFullEffectiveSpeedMetersPerSecond = 14'500.0;
+inline constexpr double solidCrustMobilityCompetenceStart = 0.25;
+inline constexpr double solidCrustMobilityCompetenceEnd = 0.75;
 inline constexpr double giantImpactPlateCrackingMinimumDiameterMeters = 250'000.0;
+inline constexpr double giantImpactPlateCrackingFullDiameterMeters = 310'000.0;
 inline constexpr double giantImpactPlateCrackingMinimumDiameterToLithosphereRatio = 3.5;
+inline constexpr double giantImpactPlateCrackingFullPenetrationRatio = 1.45;
+inline constexpr double giantImpactShockPressureOnsetPascals = 2.0e9;
+inline constexpr double giantImpactShockPressureFullPascals = 10.0e9;
+inline constexpr double rockShockDynamicShatteringYieldMultiple = 200.0;
 inline constexpr double giantImpactFractureOuterRadiusMultiple = 3.4;
 
 // Resolved basin baking threshold factor relative to local Voronoi characteristic cell spacing.
@@ -113,17 +129,14 @@ inline constexpr std::uint32_t defaultMaximumTechnicalMacroCraterCount =
 inline constexpr std::uint32_t mesoscaleBandCount = 5U;
 inline constexpr std::uint32_t mesoscaleSlotsPerTile = 8U;
 
-// Tectonic, resurfacing, and Solomon, Comer & Head (1982) viscoelastic relaxation parameters.
+// Tectonic, dt-independent resurfacing, and Solomon, Comer & Head (1982) viscoelastic relaxation parameters
+// (effective viscosity is evaluated directly from authoritative ShearViscosity.cpp EOS rheology).
 inline constexpr double craterTectonicDegradationStrainScale = 0.08;
 inline constexpr double maximumCraterDegradationFraction = 1.0;
 inline constexpr double minimumSurvivingCraterReliefMeters = 5.0;
 inline constexpr double maximumCumulativeBurialDepthMeters = 20'000.0;
-inline constexpr double craterSubductionErasureThresholdFraction = 0.05;
-inline constexpr double craterSeafloorResurfacingErasureThresholdFraction = 0.15;
 inline constexpr double craterViscousRelaxationDepthToDiameterRatio = 0.45;
 inline constexpr double craterViscousRelaxationMaximumFlowDepthMeters = 35'000.0;
-inline constexpr double craterViscousRelaxationReferenceViscosityPascalSeconds = 5.0e20;
-inline constexpr double craterViscousRelaxationReferenceTemperatureKelvin = 1000.0;
-inline constexpr double craterViscousRelaxationActivationEnergyJoulesPerMole = 2.0e5;
+inline constexpr double craterMesoscaleThermalRelaxationReferenceDiameterMeters = 1'000.0;
 
 } // namespace derivean::simulation::crustalImpacts

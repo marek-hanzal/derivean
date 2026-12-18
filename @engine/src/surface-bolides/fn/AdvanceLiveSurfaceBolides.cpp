@@ -1,4 +1,4 @@
-// Cohesive Day-Time bolide flight & closed-form ballistic ejecta integrator (999 lines): enforces strict 250 km
+// Cohesive Day-Time bolide flight & closed-form ballistic ejecta integrator (~1,010 lines): enforces strict 250 km
 // observer horizon gating, zero-rotation local voxel grid alignment, Maxwell (1977) quantized excavation ramps,
 // liquid-impact & liquid-landing conservation handoff, closed-form gravity parabolas, and Stefan-Boltzmann cooling.
 #include "surface-bolides/fn/AdvanceLiveSurfaceBolides.hpp"
@@ -419,6 +419,7 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
     std::uint32_t bolideEventSequence = 0U;
     std::uint32_t depositionEventSequence = 0U;
     const std::size_t initialEjectaCount = system.ejectaVoxels.size();
+    std::optional<std::vector<ActiveBallisticEjectaVoxel>> prePruneEjectaBackup;
     const bool openedProcessedCandidate = !system.processedImpactEventIdentifiers.hasActiveCandidate();
     if (openedProcessedCandidate) {
         system.processedImpactEventIdentifiers.beginCandidate();
@@ -437,7 +438,9 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
         if (openedProcessedCandidate) {
             system.processedImpactEventIdentifiers.rollbackCandidate();
         }
-        if (system.ejectaVoxels.size() > initialEjectaCount) {
+        if (prePruneEjectaBackup.has_value()) {
+            system.ejectaVoxels = std::move(*prePruneEjectaBackup);
+        } else if (system.ejectaVoxels.size() > initialEjectaCount) {
             system.ejectaVoxels.resize(initialEjectaCount);
         }
         system.currentTimestamp = previousTimestamp;
@@ -445,6 +448,27 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
         failedOutcome.mandatoryWriteFailed = true;
         failedOutcome.historyCommitError = std::move(errorMessage);
         return failedOutcome;
+    };
+
+    const auto commitDepositedEjectaVoxel = [&](const ActiveBallisticEjectaVoxel& voxel) -> std::optional<std::string> {
+        auto& ledger = ensureMutableLedger();
+        const auto deposited = commitLandedVoxelIntoDepositedPatchChannelWithBatch(
+            ledger.depositedVoxelPatches, voxel, system.planetRadiusMeters, &outcome.pendingHistoryEvents,
+            system.sourceRunIdentity, simulation::history::HistoryDomainKind::SurfaceBolides,
+            simulation::history::HistoryEventKind::EjectaDeposition, ++depositionEventSequence);
+        if (!deposited) {
+            return deposited.error();
+        }
+        if (deposited->emittedHistoryEvent) {
+            outcome.pendingHistoryBindings.push_back(LiveBolideHistoryBinding{
+                .targetKind = LiveBolideHistoryBindingTargetKind::DepositedPatch,
+                .batchEntryIndex = deposited->historyBatchIndex,
+                .causeBatchEntryIndex = voxel.pendingLocalCauseBatchIndex,
+                .targetIndex = deposited->patchIndex,
+            });
+        }
+        ledgerGeometryModified = true;
+        return std::nullopt;
     };
 
     for (std::size_t incomingIndex = 0U; incomingIndex < system.incomingBolides.size(); ++incomingIndex) {
@@ -618,38 +642,42 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
                     advanceBolideTimestamp(system.currentTimestamp, craterExcavationMaximumDurationSeconds + 1.0);
                 postExcavationRelief.liveBolideCraters = std::move(finishedLedger);
             }
-            const std::size_t ejectaCountBeforeSpawn = system.ejectaVoxels.size();
-            spawnBallisticEjectaVoxels(system.planetSeed, bolide.forecast, bolide.forecast.impactTimestamp,
-                                       bolide.impactGroundWorldPositionMeters, system.planetRadiusMeters,
-                                       system.surfaceGravityMetersPerSecondSquared, ambientKelvin,
-                                       surfaceSample.matteAlbedoRgb, speciesCatalog, postExcavationRelief,
-                                       system.ejectaVoxels, samplingOptions);
+            if (!prePruneEjectaBackup.has_value() &&
+                system.ejectaVoxels.size() + maximumSingleImpactBallisticEjectaSpawnCount >
+                    maximumActiveBallisticEjectaVoxels) {
+                prePruneEjectaBackup = system.ejectaVoxels;
+            }
+            std::vector<ActiveBallisticEjectaVoxel> prunedEjecta;
+            const BallisticEjectaSpawnResult spawnResult = spawnBallisticEjectaVoxels(
+                system.planetSeed, bolide.forecast, bolide.forecast.impactTimestamp,
+                bolide.impactGroundWorldPositionMeters, system.planetRadiusMeters,
+                system.surfaceGravityMetersPerSecondSquared, ambientKelvin, surfaceSample.matteAlbedoRgb,
+                speciesCatalog, postExcavationRelief, system.ejectaVoxels, samplingOptions, &prunedEjecta);
+            for (const ActiveBallisticEjectaVoxel& prunedVoxel : prunedEjecta) {
+                if (auto depositError = commitDepositedEjectaVoxel(prunedVoxel); depositError) {
+                    return abortMandatoryWrite(std::move(*depositError));
+                }
+            }
             const std::size_t ejectaLocalCauseBatchIndex =
                 craterBatchIndex != simulation::history::noLocalCauseEventIndex ? craterBatchIndex
                                                                                 : bolideEntryBatchIndex;
-            for (std::size_t ejectaIndex = std::min(ejectaCountBeforeSpawn, system.ejectaVoxels.size());
-                 ejectaIndex < system.ejectaVoxels.size(); ++ejectaIndex) {
+            const std::size_t firstSpawnedIndex = spawnResult.firstSpawnedIndex;
+            const std::size_t spawnedEndIndex =
+                std::min(firstSpawnedIndex + spawnResult.spawnedCount, system.ejectaVoxels.size());
+            for (std::size_t ejectaIndex = firstSpawnedIndex; ejectaIndex < spawnedEndIndex; ++ejectaIndex) {
                 system.ejectaVoxels[ejectaIndex].pendingLocalCauseBatchIndex = ejectaLocalCauseBatchIndex;
             }
 
             // Conserve excavated + projectile volume strictly across analytical crater + discrete ballistic ejecta:
             //   -V_bowl + analyticalEjectaVolumeScale * V_rim + V_discreteEjecta == V_projectile (zero 30x
-            //   fabrication).
+            //   fabrication), using exact post-pruning spawn range [firstSpawnedIndex, spawnedEndIndex) and the single
+            //   authoritative physical fragment volume shared across dry & liquid landings (E1).
             if (createdCraterLedgerIndex.has_value() && mutableLedger &&
                 *createdCraterLedgerIndex < mutableLedger->craters.size()) {
-                const double cellAreaSquareMeters = depositedVoxelCellSizeMeters * depositedVoxelCellSizeMeters;
                 double spawnedDiscreteEjectaVolumeCubicMeters = 0.0;
-                const std::size_t firstSpawnedIndex = std::min(ejectaCountBeforeSpawn, system.ejectaVoxels.size());
-                for (std::size_t ejectaIndex = firstSpawnedIndex; ejectaIndex < system.ejectaVoxels.size();
-                     ++ejectaIndex) {
-                    const auto& spawned = system.ejectaVoxels[ejectaIndex];
-                    const std::uint8_t span = std::clamp<std::uint8_t>(spawned.targetSpanCells, 1U, 4U);
-                    const std::size_t footprintCells = static_cast<std::size_t>(span) * static_cast<std::size_t>(span);
-                    for (std::size_t cellSlot = 0U; cellSlot < footprintCells; ++cellSlot) {
-                        spawnedDiscreteEjectaVolumeCubicMeters +=
-                            static_cast<double>(std::max(spawned.targetCellAddedHeightMeters[cellSlot], 0.0f)) *
-                            cellAreaSquareMeters;
-                    }
+                for (std::size_t ejectaIndex = firstSpawnedIndex; ejectaIndex < spawnedEndIndex; ++ejectaIndex) {
+                    spawnedDiscreteEjectaVolumeCubicMeters +=
+                        readBallisticEjectaPhysicalVolumeCubicMeters(system.ejectaVoxels[ejectaIndex]);
                 }
                 auto& committedCrater = mutableLedger->craters[*createdCraterLedgerIndex];
                 const double analyticalPositiveRimVolumeCubicMeters =
@@ -663,15 +691,19 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
                     if (spawnedDiscreteEjectaVolumeCubicMeters > maximumDiscreteEjectaVolume &&
                         spawnedDiscreteEjectaVolumeCubicMeters > 0.0) {
                         const double heightScale = maximumDiscreteEjectaVolume / spawnedDiscreteEjectaVolumeCubicMeters;
-                        for (std::size_t ejectaIndex = firstSpawnedIndex; ejectaIndex < system.ejectaVoxels.size();
+                        double rescaledVolumeSum = 0.0;
+                        for (std::size_t ejectaIndex = firstSpawnedIndex; ejectaIndex < spawnedEndIndex;
                              ++ejectaIndex) {
                             auto& spawned = system.ejectaVoxels[ejectaIndex];
                             for (float& cellAddedHeight : spawned.targetCellAddedHeightMeters) {
                                 cellAddedHeight =
                                     static_cast<float>(static_cast<double>(cellAddedHeight) * heightScale);
                             }
+                            spawned.physicalVolumeCubicMeters =
+                                computeBallisticEjectaCellDepositedVolumeCubicMeters(spawned);
+                            rescaledVolumeSum += spawned.physicalVolumeCubicMeters;
                         }
-                        spawnedDiscreteEjectaVolumeCubicMeters = maximumDiscreteEjectaVolume;
+                        spawnedDiscreteEjectaVolumeCubicMeters = rescaledVolumeSum;
                     }
                     const double conservedRimScale =
                         std::max(0.15, 1.0 - (spawnedDiscreteEjectaVolumeCubicMeters - projectileVolumeCubicMeters) /
@@ -704,27 +736,6 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
 
     // Closed-form ballistic flight integration: ZERO per-frame terrain queries, ZERO substep snowball,
     // ZERO rotated cubes, deferred liquid-landing conservation handoff, and exact 0.000000 m solid ledger commits!
-    const auto commitDepositedEjectaVoxel = [&](const ActiveBallisticEjectaVoxel& voxel) -> std::optional<std::string> {
-        auto& ledger = ensureMutableLedger();
-        const auto deposited = commitLandedVoxelIntoDepositedPatchChannelWithBatch(
-            ledger.depositedVoxelPatches, voxel, system.planetRadiusMeters, &outcome.pendingHistoryEvents,
-            system.sourceRunIdentity, simulation::history::HistoryDomainKind::SurfaceBolides,
-            simulation::history::HistoryEventKind::EjectaDeposition, ++depositionEventSequence);
-        if (!deposited) {
-            return deposited.error();
-        }
-        if (deposited->emittedHistoryEvent) {
-            outcome.pendingHistoryBindings.push_back(LiveBolideHistoryBinding{
-                .targetKind = LiveBolideHistoryBindingTargetKind::DepositedPatch,
-                .batchEntryIndex = deposited->historyBatchIndex,
-                .causeBatchEntryIndex = voxel.pendingLocalCauseBatchIndex,
-                .targetIndex = deposited->patchIndex,
-            });
-        }
-        ledgerGeometryModified = true;
-        return std::nullopt;
-    };
-
     for (std::size_t ejectaIndex = 0U; ejectaIndex < system.ejectaVoxels.size(); ++ejectaIndex) {
         auto& ejecta = system.ejectaVoxels[ejectaIndex];
         if (ejecta.pendingLiquidAbsorption) {
@@ -774,8 +785,7 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
                                                               *effectiveRelief.localFlow, landingDirectionUnit)
                                                         : 0.0;
             if (landingLiquidDepthMeters > simulation::surfaceFlow::defaultWettingThresholdMeters) {
-                const double edgeMeters = static_cast<double>(ejecta.voxelEdgeMeters);
-                const double volumeCubicMeters = edgeMeters * edgeMeters * edgeMeters;
+                const double volumeCubicMeters = readBallisticEjectaPhysicalVolumeCubicMeters(ejecta);
                 const double density = static_cast<double>(ejecta.densityKilogramsPerCubicMeter);
                 ejecta.pendingLiquidAbsorption = true;
                 outcome.landedIntoLiquidEjecta.push_back(LandedLiquidEjectaPacket{

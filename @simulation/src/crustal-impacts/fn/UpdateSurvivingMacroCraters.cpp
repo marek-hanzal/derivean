@@ -2,8 +2,8 @@
 
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
 #include "crustal-impacts/fn/AccumulateImpactCraterSample.hpp"
+#include "crustal-impacts/fn/BolideImpactPhysics.hpp"
 #include "crustal-impacts/fn/EvaluateObliqueCraterGeometry.hpp"
-#include "material/constant/ThermodynamicConstants.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
@@ -69,27 +69,32 @@ history::PagedHistoryChannel<ImpactCraterRecord> updateSurvivingMacroCraters(
         const double hostSolidusKelvin = hostCell < inputs.structuralCrustSolidusTemperatureKelvin.size()
                                              ? std::max(inputs.structuralCrustSolidusTemperatureKelvin[hostCell], 500.0)
                                              : 1320.0;
+        const double hostLiquidusKelvin =
+            hostCell < inputs.structuralCrustLiquidusTemperatureKelvin.size()
+                ? std::max(inputs.structuralCrustLiquidusTemperatureKelvin[hostCell], hostSolidusKelvin + 50.0)
+                : (hostSolidusKelvin + 200.0);
         const double hostFluidMobility = hostCell < inputs.surfaceFluidMobilityFactors.size()
                                              ? std::clamp(inputs.surfaceFluidMobilityFactors[hostCell], 0.0, 1.0)
                                              : 0.0;
-        if (!(hostSkinKelvin < hostSolidusKelvin) || hostFluidMobility >= 0.5) {
+        const double hostCompetence =
+            computeSolidCrustCompetenceFactor(hostSkinKelvin, hostSolidusKelvin, hostLiquidusKelvin, hostFluidMobility);
+        if (!(hostCompetence > 0.0)) {
             continue;
         }
 
-        // Physical crustal resurfacing erasure: active trench subduction and mid-ocean seafloor creation retire
-        // host-cell craters directly once step resurfacing exceeds physical consumption thresholds.
+        // Cumulative dt-independent multiplicative survival semigroup:
+        //   R(t + dt) = R(t) * (1 - f_sub) * (1 - f_sea) * exp(-dLambda_strain) * exp(-dt / tau_visc)
+        // Guarantees 1 x 10 Myr == 10 x 1 Myr with zero hardcoded 0.05 / 0.15 per-step erasure cliffs (CEB-27).
         const double hostSubductedFraction =
             hostCell < inputs.stepSubductedCrustFraction.size()
                 ? std::clamp(static_cast<double>(inputs.stepSubductedCrustFraction[hostCell]), 0.0, 1.0)
                 : 0.0;
-        if (hostSubductedFraction >= craterSubductionErasureThresholdFraction) {
-            continue;
-        }
         const double hostSeafloorCreationFraction =
             hostCell < inputs.stepSeafloorCreationFraction.size()
                 ? std::clamp(static_cast<double>(inputs.stepSeafloorCreationFraction[hostCell]), 0.0, 1.0)
                 : 0.0;
-        if (hostSeafloorCreationFraction >= craterSeafloorResurfacingErasureThresholdFraction) {
+        const double resurfacingSurvivalFraction = (1.0 - hostSubductedFraction) * (1.0 - hostSeafloorCreationFraction);
+        if (!(resurfacingSurvivalFraction > 0.0)) {
             continue;
         }
 
@@ -108,36 +113,28 @@ history::PagedHistoryChannel<ImpactCraterRecord> updateSurvivingMacroCraters(
                                   : 0.0;
         const double sizeResistance =
             std::pow(2000.0 / std::max(static_cast<double>(crater.rimRadiusMeters), 2000.0), 0.35);
-        double degradationDelta = sizeResistance * (strainRate * inputs.stepDurationSeconds) * (1.0 + 1.5 * damage) /
-                                  craterTectonicDegradationStrainScale;
-        if (hostSubductedFraction > 0.0) {
-            degradationDelta += hostSubductedFraction / craterSubductionErasureThresholdFraction;
-        }
-        if (hostSeafloorCreationFraction > 0.0) {
-            degradationDelta += hostSeafloorCreationFraction / craterSeafloorResurfacingErasureThresholdFraction;
-        }
+        const double strainOpticalDepth = sizeResistance * (strainRate * inputs.stepDurationSeconds) *
+                                          (1.0 + 1.5 * damage) / craterTectonicDegradationStrainScale;
 
-        double updatedDegradation = std::clamp(static_cast<double>(crater.degradationFraction) + degradationDelta, 0.0,
-                                               maximumCraterDegradationFraction);
+        double retentionFactor = std::clamp(1.0 - static_cast<double>(crater.degradationFraction), 0.0, 1.0) *
+                                 resurfacingSurvivalFraction * std::exp(-std::min(strainOpticalDepth, 60.0));
 
-        // Thermal/viscous topographic relaxation (Solomon, Comer & Head 1982, JGR 87, 3975-3992; Melosh 1989 Ch. 10):
-        // larger craters sample deeper, hotter lower crust/Moho along the conductive geotherm and relax exponentially
-        // faster on hot thin Hadean lithosphere while surviving intact on cold thick ancient cratons.
-        if (hostCell < inputs.lithosphereThicknessMeters.size() && inputs.stepDurationSeconds > 0.0) {
-            const double hostLithosphereMeters = std::max(inputs.lithosphereThicknessMeters[hostCell], 1000.0);
+        // Thermal/viscous topographic relaxation (Solomon, Comer & Head 1982, JGR 87, 3975-3992; Melosh 1989 Ch. 10)
+        // driven directly by authoritative ShearViscosity.cpp EOS rheology (Karato & Wu 1993 + Costa et al. 2009):
+        // larger craters sample deeper, hotter crust along the conductive geotherm and relax smoothly across partial
+        // melting while surviving intact on cold thick ancient cratons.
+        const bool hasExplicitLithosphere = hostCell < inputs.lithosphereThicknessMeters.size();
+        if ((hasExplicitLithosphere || hostCompetence < 1.0) && inputs.stepDurationSeconds > 0.0) {
             const double craterDiameterMeters = 2.0 * static_cast<double>(crater.rimRadiusMeters);
             const double flowDepthMeters = std::min(craterViscousRelaxationDepthToDiameterRatio * craterDiameterMeters,
                                                     craterViscousRelaxationMaximumFlowDepthMeters);
-            const double depthFraction = std::clamp(flowDepthMeters / hostLithosphereMeters, 0.0, 1.0);
+            const double depthFraction =
+                hasExplicitLithosphere
+                    ? std::clamp(flowDepthMeters / std::max(inputs.lithosphereThicknessMeters[hostCell], 1000.0), 0.0,
+                                 1.0)
+                    : 0.0;
             const double flowTemperatureKelvin =
                 hostSkinKelvin + depthFraction * std::max(hostSolidusKelvin - hostSkinKelvin, 0.0);
-            const double arrheniusExponent = std::clamp((craterViscousRelaxationActivationEnergyJoulesPerMole /
-                                                         material::universalGasConstantJoulesPerMoleKelvin) *
-                                                            ((1.0 / std::max(flowTemperatureKelvin, 200.0)) -
-                                                             (1.0 / craterViscousRelaxationReferenceTemperatureKelvin)),
-                                                        -25.0, 40.0);
-            const double effectiveViscosityPascalSeconds =
-                craterViscousRelaxationReferenceViscosityPascalSeconds * std::exp(arrheniusExponent);
             const double hostGravity =
                 hostCell < inputs.surfaceGravityMetersPerSecondSquared.size()
                     ? std::clamp(inputs.surfaceGravityMetersPerSecondSquared[hostCell], 0.1, 100.0)
@@ -145,16 +142,18 @@ history::PagedHistoryChannel<ImpactCraterRecord> updateSurvivingMacroCraters(
             const double hostDensity = hostCell < inputs.targetRockDensityKilogramsPerCubicMeter.size()
                                            ? std::max(inputs.targetRockDensityKilogramsPerCubicMeter[hostCell], 500.0)
                                            : 2950.0;
+            const double flowPressurePascals = hostDensity * hostGravity * flowDepthMeters;
+            const double effectiveViscosityPascalSeconds = computeCrustalRelaxationViscosityPascalSeconds(
+                hostDensity, flowPressurePascals, flowTemperatureKelvin, hostSolidusKelvin, hostLiquidusKelvin,
+                hostFluidMobility);
             const double relaxationTimescaleSeconds = (4.0 * std::numbers::pi * effectiveViscosityPascalSeconds) /
                                                       std::max(hostDensity * hostGravity * craterDiameterMeters, 1.0);
             if (relaxationTimescaleSeconds > 0.0 && std::isfinite(relaxationTimescaleSeconds)) {
-                const double viscousRetentionFactor =
-                    std::exp(-std::min(inputs.stepDurationSeconds / relaxationTimescaleSeconds, 60.0));
-                updatedDegradation = std::clamp(1.0 - (1.0 - updatedDegradation) * viscousRetentionFactor, 0.0,
-                                                maximumCraterDegradationFraction);
+                retentionFactor *= std::exp(-std::min(inputs.stepDurationSeconds / relaxationTimescaleSeconds, 60.0));
             }
         }
 
+        const double updatedDegradation = std::clamp(1.0 - retentionFactor, 0.0, maximumCraterDegradationFraction);
         crater.degradationFraction = static_cast<float>(updatedDegradation);
 
         if (computeResidualCraterReliefMeters(crater) >= minimumSurvivingCraterReliefMeters) {

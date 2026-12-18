@@ -1,5 +1,6 @@
-// Cohesive material-bound impact coordinate mapping & continuous burial header (~330 lines): owns minimal SO(3)
-// rotations, 1-ring surface generation enumeration, forward/inverse Lagrangian maps, and baked relief sampling.
+// Cohesive material-bound impact coordinate mapping & monotonic arrival-fluence cohort history header (~620 lines):
+// owns minimal SO(3) rotations, 1-ring surface generation enumeration, forward/inverse Lagrangian maps, exact
+// post-arrival burial & unclamped degradation optical-depth cohort queries (K1), and baked relief sampling.
 #pragma once
 
 #include "crustal-impacts/schema/ImpactCraterCatalog.hpp"
@@ -37,10 +38,202 @@ namespace derivean::simulation::crustalImpacts {
     return cellIndex < catalog.cellSurfaceGenerationId.size() ? catalog.cellSurfaceGenerationId[cellIndex] : 0U;
 }
 
-// Continuous monotonic burial ramp B_now - B(F_arrival) with zero discontinuous 150 m reset cliff.
+// Appends a monotonic arrival-fluence cohort knot (fluence, cumulativeBurialDepthMeters, cumulativeOpticalDepth) to a
+// cell's compact fixed-capacity history track. Losslessly merges collinear points and compacts the lowest-error older
+// interior knot when full, always preserving the generation birth knot (0) and the newest step endpoints (K1).
+inline void appendCellImpactHistoryKnot(CellImpactHistoryTrack& track, double fluencePerSquareKilometer,
+                                        double cumulativeBurialDepthMeters,
+                                        double cumulativeDegradationOpticalDepth) noexcept {
+    const float clampedFluence = static_cast<float>(std::max(fluencePerSquareKilometer, 0.0));
+    const float clampedBurial = static_cast<float>(std::max(cumulativeBurialDepthMeters, 0.0));
+    const float clampedOpticalDepth = static_cast<float>(std::max(cumulativeDegradationOpticalDepth, 0.0));
+    const CellImpactHistoryKnot candidate{
+        .fluencePerSquareKilometer = clampedFluence,
+        .cumulativeBurialDepthMeters = clampedBurial,
+        .cumulativeDegradationOpticalDepth = clampedOpticalDepth,
+    };
+
+    if (track.knotCount == 0U) {
+        track.knots[0U] = candidate;
+        track.knotCount = 1U;
+        return;
+    }
+
+    const CellImpactHistoryKnot& last = track.knots[track.knotCount - 1U];
+    const CellImpactHistoryKnot monotonicCandidate{
+        .fluencePerSquareKilometer = std::max(candidate.fluencePerSquareKilometer, last.fluencePerSquareKilometer),
+        .cumulativeBurialDepthMeters =
+            std::max(candidate.cumulativeBurialDepthMeters, last.cumulativeBurialDepthMeters),
+        .cumulativeDegradationOpticalDepth =
+            std::max(candidate.cumulativeDegradationOpticalDepth, last.cumulativeDegradationOpticalDepth),
+    };
+    if (monotonicCandidate == last) {
+        return;
+    }
+
+    if (track.knotCount >= 2U) {
+        const CellImpactHistoryKnot& previous = track.knots[track.knotCount - 2U];
+        const double spanFluence = static_cast<double>(monotonicCandidate.fluencePerSquareKilometer) -
+                                   static_cast<double>(previous.fluencePerSquareKilometer);
+        if (spanFluence <= 0.0) {
+            // Two consecutive zero-fluence pulses at identical arrival fluence collapse losslessly to the latest jump.
+            track.knots[track.knotCount - 1U] = monotonicCandidate;
+            return;
+        }
+        const double middleOffset = static_cast<double>(last.fluencePerSquareKilometer) -
+                                    static_cast<double>(previous.fluencePerSquareKilometer);
+        if (middleOffset > 0.0 && static_cast<double>(monotonicCandidate.fluencePerSquareKilometer) >
+                                      static_cast<double>(last.fluencePerSquareKilometer)) {
+            const double fraction = middleOffset / spanFluence;
+            const double expectedBurial =
+                static_cast<double>(previous.cumulativeBurialDepthMeters) +
+                fraction * (static_cast<double>(monotonicCandidate.cumulativeBurialDepthMeters) -
+                            static_cast<double>(previous.cumulativeBurialDepthMeters));
+            const double expectedOpticalDepth =
+                static_cast<double>(previous.cumulativeDegradationOpticalDepth) +
+                fraction * (static_cast<double>(monotonicCandidate.cumulativeDegradationOpticalDepth) -
+                            static_cast<double>(previous.cumulativeDegradationOpticalDepth));
+            const double burialTolerance =
+                1.0e-4 * std::max(1.0, static_cast<double>(monotonicCandidate.cumulativeBurialDepthMeters));
+            const double opticalTolerance =
+                1.0e-4 * std::max(1.0, static_cast<double>(monotonicCandidate.cumulativeDegradationOpticalDepth));
+            if (std::abs(static_cast<double>(last.cumulativeBurialDepthMeters) - expectedBurial) <= burialTolerance &&
+                std::abs(static_cast<double>(last.cumulativeDegradationOpticalDepth) - expectedOpticalDepth) <=
+                    opticalTolerance) {
+                track.knots[track.knotCount - 1U] = monotonicCandidate;
+                return;
+            }
+        }
+    }
+
+    if (track.knotCount < maximumCellImpactHistoryKnotCount) {
+        track.knots[track.knotCount++] = monotonicCandidate;
+        return;
+    }
+
+    // Compact the lowest-error interior knot in [1, knotCount - 2], strictly preserving knot 0 (generation birth) and
+    // knot (knotCount - 1) (newest pre-step state so fresh arriving craters always stay exact).
+    const double totalFluenceScale =
+        std::max(static_cast<double>(monotonicCandidate.fluencePerSquareKilometer), 1.0e-12);
+    const double totalBurialScale = std::max(static_cast<double>(monotonicCandidate.cumulativeBurialDepthMeters), 1.0);
+    const double totalOpticalScale =
+        std::max(static_cast<double>(monotonicCandidate.cumulativeDegradationOpticalDepth), 1.0);
+    std::uint8_t bestDropIndex = 1U;
+    double minimumError = 1.0e30;
+    for (std::uint8_t interiorIndex = 1U; interiorIndex + 1U < track.knotCount; ++interiorIndex) {
+        const auto& leftKnot = track.knots[interiorIndex - 1U];
+        const auto& middleKnot = track.knots[interiorIndex];
+        const auto& rightKnot = track.knots[interiorIndex + 1U];
+        const double chordFluenceSpan = static_cast<double>(rightKnot.fluencePerSquareKilometer) -
+                                        static_cast<double>(leftKnot.fluencePerSquareKilometer);
+        double errorScore = 0.0;
+        if (chordFluenceSpan > 0.0) {
+            const double fraction = std::clamp((static_cast<double>(middleKnot.fluencePerSquareKilometer) -
+                                                static_cast<double>(leftKnot.fluencePerSquareKilometer)) /
+                                                   chordFluenceSpan,
+                                               0.0, 1.0);
+            const double interpolatedBurial = static_cast<double>(leftKnot.cumulativeBurialDepthMeters) +
+                                              fraction * (static_cast<double>(rightKnot.cumulativeBurialDepthMeters) -
+                                                          static_cast<double>(leftKnot.cumulativeBurialDepthMeters));
+            const double interpolatedOptical =
+                static_cast<double>(leftKnot.cumulativeDegradationOpticalDepth) +
+                fraction * (static_cast<double>(rightKnot.cumulativeDegradationOpticalDepth) -
+                            static_cast<double>(leftKnot.cumulativeDegradationOpticalDepth));
+            const double normalizedDeviation =
+                std::abs(static_cast<double>(middleKnot.cumulativeBurialDepthMeters) - interpolatedBurial) /
+                    totalBurialScale +
+                std::abs(static_cast<double>(middleKnot.cumulativeDegradationOpticalDepth) - interpolatedOptical) /
+                    totalOpticalScale;
+            const double recencyWeight = 1.0 + 0.25 * static_cast<double>(interiorIndex);
+            errorScore = normalizedDeviation * (chordFluenceSpan / totalFluenceScale) * recencyWeight;
+        }
+        if (errorScore < minimumError) {
+            minimumError = errorScore;
+            bestDropIndex = interiorIndex;
+        }
+    }
+    for (std::uint8_t shiftIndex = bestDropIndex; shiftIndex + 1U < track.knotCount; ++shiftIndex) {
+        track.knots[shiftIndex] = track.knots[shiftIndex + 1U];
+    }
+    track.knots[track.knotCount - 1U] = monotonicCandidate;
+}
+
+// Evaluates exact post-arrival burial depth [m] and unclamped degradation optical depth accumulated strictly AFTER
+// arrivalFluence on a monotonic cohort track (right-continuous at zero-fluence jumps, zero division by zero).
+inline void evaluateCellImpactHistoryTrackAtArrival(const CellImpactHistoryTrack& track, double arrivalFluence,
+                                                    double& postArrivalBurialMetersOut,
+                                                    double& postArrivalOpticalDepthOut) noexcept {
+    postArrivalBurialMetersOut = 0.0;
+    postArrivalOpticalDepthOut = 0.0;
+    if (track.knotCount == 0U) {
+        return;
+    }
+    const auto& finalKnot = track.knots[track.knotCount - 1U];
+    const double finalBurial = static_cast<double>(finalKnot.cumulativeBurialDepthMeters);
+    const double finalOpticalDepth = static_cast<double>(finalKnot.cumulativeDegradationOpticalDepth);
+    if (track.knotCount == 1U || arrivalFluence <= static_cast<double>(track.knots[0U].fluencePerSquareKilometer)) {
+        const double initialBurial = static_cast<double>(track.knots[0U].cumulativeBurialDepthMeters);
+        const double initialOpticalDepth = static_cast<double>(track.knots[0U].cumulativeDegradationOpticalDepth);
+        if (arrivalFluence < static_cast<double>(track.knots[0U].fluencePerSquareKilometer)) {
+            postArrivalBurialMetersOut = finalBurial;
+            postArrivalOpticalDepthOut = finalOpticalDepth;
+        } else {
+            postArrivalBurialMetersOut = std::max(0.0, finalBurial - initialBurial);
+            postArrivalOpticalDepthOut = std::max(0.0, finalOpticalDepth - initialOpticalDepth);
+        }
+        return;
+    }
+    if (arrivalFluence >= static_cast<double>(finalKnot.fluencePerSquareKilometer)) {
+        postArrivalBurialMetersOut = 0.0;
+        postArrivalOpticalDepthOut = 0.0;
+        return;
+    }
+
+    // Locate the LAST knot index whose fluence <= arrivalFluence; guarantees knots[segment + 1].fluence >
+    // arrivalFluence.
+    std::uint8_t segmentIndex = 0U;
+    for (std::uint8_t index = 1U; index < track.knotCount; ++index) {
+        if (static_cast<double>(track.knots[index].fluencePerSquareKilometer) <= arrivalFluence) {
+            segmentIndex = index;
+        } else {
+            break;
+        }
+    }
+    if (segmentIndex + 1U >= track.knotCount) {
+        postArrivalBurialMetersOut = 0.0;
+        postArrivalOpticalDepthOut = 0.0;
+        return;
+    }
+    const auto& leftKnot = track.knots[segmentIndex];
+    const auto& rightKnot = track.knots[segmentIndex + 1U];
+    const double leftFluence = static_cast<double>(leftKnot.fluencePerSquareKilometer);
+    const double rightFluence = static_cast<double>(rightKnot.fluencePerSquareKilometer);
+    const double fraction = rightFluence > leftFluence
+                                ? std::clamp((arrivalFluence - leftFluence) / (rightFluence - leftFluence), 0.0, 1.0)
+                                : 1.0;
+    const double burialAtArrival = static_cast<double>(leftKnot.cumulativeBurialDepthMeters) +
+                                   fraction * (static_cast<double>(rightKnot.cumulativeBurialDepthMeters) -
+                                               static_cast<double>(leftKnot.cumulativeBurialDepthMeters));
+    const double opticalAtArrival = static_cast<double>(leftKnot.cumulativeDegradationOpticalDepth) +
+                                    fraction * (static_cast<double>(rightKnot.cumulativeDegradationOpticalDepth) -
+                                                static_cast<double>(leftKnot.cumulativeDegradationOpticalDepth));
+    postArrivalBurialMetersOut = std::max(0.0, finalBurial - burialAtArrival);
+    postArrivalOpticalDepthOut = std::max(0.0, finalOpticalDepth - opticalAtArrival);
+}
+
+// Continuous monotonic burial ramp B_now - B(F_arrival) from the cell's arrival-fluence cohort history (falls back to
+// legacy scalar floor/ceiling only when a caller manually constructs a catalog without cohort tracks).
 [[nodiscard]] inline double evaluateBurialFillForArrivalFluence(const ImpactCraterCatalog& catalog,
                                                                 std::uint32_t cellIndex,
                                                                 double arrivalFluence) noexcept {
+    if (cellIndex < catalog.cellImpactHistoryTracks.size() &&
+        catalog.cellImpactHistoryTracks[cellIndex].knotCount >= 2U) {
+        double postArrivalBurialMeters = 0.0;
+        double postArrivalOpticalDepth = 0.0;
+        evaluateCellImpactHistoryTrackAtArrival(catalog.cellImpactHistoryTracks[cellIndex], arrivalFluence,
+                                                postArrivalBurialMeters, postArrivalOpticalDepth);
+        return postArrivalBurialMeters;
+    }
     if (cellIndex >= catalog.cellImpactBurialDepthMeters.size()) {
         return 0.0;
     }
@@ -62,6 +255,104 @@ namespace derivean::simulation::crustalImpacts {
     }
     const double fraction = (ceilingFluence - arrivalFluence) / (ceilingFluence - floorFluence);
     return burialDepthMeters * std::clamp(fraction, 0.0, 1.0);
+}
+
+// Cohort post-arrival degradation fraction D(F_arrival) = 1 - exp(-Lambda_post(F_arrival)) in [0, 1]: newly arriving
+// craters retain full fresh depth even when older crust on the same cell has saturated to D = 1.0 (K1).
+[[nodiscard]] inline double evaluateDegradationForArrivalFluence(const ImpactCraterCatalog& catalog,
+                                                                 std::uint32_t cellIndex,
+                                                                 double arrivalFluence) noexcept {
+    if (cellIndex < catalog.cellImpactHistoryTracks.size() &&
+        catalog.cellImpactHistoryTracks[cellIndex].knotCount >= 2U) {
+        double postArrivalBurialMeters = 0.0;
+        double postArrivalOpticalDepth = 0.0;
+        evaluateCellImpactHistoryTrackAtArrival(catalog.cellImpactHistoryTracks[cellIndex], arrivalFluence,
+                                                postArrivalBurialMeters, postArrivalOpticalDepth);
+        if (!(postArrivalOpticalDepth > 0.0)) {
+            return 0.0;
+        }
+        if (postArrivalOpticalDepth >= 40.0) {
+            return 1.0;
+        }
+        return std::clamp(-std::expm1(-postArrivalOpticalDepth), 0.0, 1.0);
+    }
+    return cellIndex < catalog.cellImpactDegradation.size()
+               ? std::clamp(static_cast<double>(catalog.cellImpactDegradation[cellIndex]), 0.0, 1.0)
+               : 0.0;
+}
+
+inline constexpr double mesoscaleGardeningFadeStartSaturationMultiple = 0.5;
+inline constexpr double mesoscaleGardeningHorizonSaturationMultiple = 2.0;
+inline constexpr std::uint32_t mesoscaleSlotsPerFluenceBin = 6U;
+inline constexpr std::size_t maximumOneRingActiveFluenceBinCount = 24U;
+
+// Smooth C^1 equilibrium impact-gardening retention (Melosh 1989 Ch. 8): fresh craters (elapsedFluence <= 0.5 * F_sat)
+// keep 100% fresh depth, aging craters decay smoothly to exact 0.0 at 2.0 * F_sat so fluence-bin retirement is seam-
+// and pop-free at any planetary age (K1).
+[[nodiscard]] inline double evaluateMesoscaleImpactGardeningRetention(double elapsedFluenceSinceArrival,
+                                                                      double saturationFluence) noexcept {
+    if (!(elapsedFluenceSinceArrival > 0.0) || !(saturationFluence > 0.0)) {
+        return 0.0;
+    }
+    const double fadeStartFluence = mesoscaleGardeningFadeStartSaturationMultiple * saturationFluence;
+    const double horizonFluence = mesoscaleGardeningHorizonSaturationMultiple * saturationFluence;
+    if (elapsedFluenceSinceArrival <= fadeStartFluence) {
+        return 1.0;
+    }
+    if (elapsedFluenceSinceArrival >= horizonFluence) {
+        return 0.0;
+    }
+    const double normalized = (elapsedFluenceSinceArrival - fadeStartFluence) / (horizonFluence - fadeStartFluence);
+    return 1.0 - normalized * normalized * (3.0 - 2.0 * normalized);
+}
+
+// Collects the deduplicated active fluence bins across nearestCellIndex and its Voronoi 1-ring for a given surface
+// generation and band saturation fluence so every crater centered in the neighborhood is evaluated identically on both
+// sides of any Voronoi fluence step.
+[[nodiscard]] inline std::uint32_t collectOneRingActiveFluenceBins(
+    const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, const ImpactCraterCatalog& catalog,
+    std::uint32_t nearestCellIndex, std::uint32_t generationId, double saturationFluence,
+    std::array<std::uint64_t, maximumOneRingActiveFluenceBinCount>& activeBinsOut) noexcept {
+    std::uint32_t count = 0U;
+    if (!(saturationFluence > 0.0) || nearestCellIndex >= surfaceGrid.totalCellCount ||
+        catalog.cellImpactFluencePerSquareKilometer.size() != surfaceGrid.totalCellCount) {
+        return 0U;
+    }
+    const double horizonFluence = mesoscaleGardeningHorizonSaturationMultiple * saturationFluence;
+    const auto insertCellBins = [&](std::uint32_t cellIndex) noexcept {
+        if (cellIndex >= surfaceGrid.totalCellCount ||
+            readCellSurfaceGenerationId(catalog, cellIndex) != generationId) {
+            return;
+        }
+        const double cellFluence = static_cast<double>(catalog.cellImpactFluencePerSquareKilometer[cellIndex]);
+        if (!(cellFluence > 0.0)) {
+            return;
+        }
+        const double minimumActiveFluence = std::max(0.0, cellFluence - horizonFluence);
+        const std::uint64_t minimumBin =
+            static_cast<std::uint64_t>(std::floor(minimumActiveFluence / saturationFluence));
+        const std::uint64_t maximumBin = static_cast<std::uint64_t>(std::floor(cellFluence / saturationFluence));
+        for (std::uint64_t binIndex = minimumBin; binIndex <= maximumBin; ++binIndex) {
+            bool alreadyPresent = false;
+            for (std::uint32_t slot = 0U; slot < count; ++slot) {
+                if (activeBinsOut[slot] == binIndex) {
+                    alreadyPresent = true;
+                    break;
+                }
+            }
+            if (!alreadyPresent && count < maximumOneRingActiveFluenceBinCount) {
+                activeBinsOut[count++] = binIndex;
+            }
+        }
+    };
+
+    insertCellBins(nearestCellIndex);
+    const std::uint8_t neighborCount =
+        std::min<std::uint8_t>(surfaceGrid.cellPolygonVertexCounts[nearestCellIndex], 6U);
+    for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+        insertCellBins(surfaceGrid.cellNeighborIndices[nearestCellIndex][slot]);
+    }
+    return count;
 }
 
 // Minimal SO(3) rotation mapping fromUnit -> toUnit applied to vectorToRotate (zero trig, zero sqrt).

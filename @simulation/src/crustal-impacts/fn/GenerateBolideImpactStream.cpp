@@ -184,9 +184,8 @@ std::vector<PhysicalBolideImpactEvent> generateBolideImpactStream(std::uint64_t 
 
             const core::Vector3Double impactDirectionUnit =
                 sampleUniformSphereDirection(hashDirectionFirst, hashDirectionSecond);
-            const double projectileDiameterMeters = samplePowerLawCraterDiameterMeters(
-                uniformDiameter, minimumExplicitBolideDiameterMeters, maximumExplicitBolideDiameterMeters,
-                bolideDiameterDifferentialSlope);
+            const double projectileDiameterMeters = sampleUnifiedProjectileDiameterMeters(
+                uniformDiameter, minimumExplicitBolideDiameterMeters, maximumExplicitBolideDiameterMeters);
 
             // Rayleigh hyperbolic approach speed v_infinity combined with local escape velocity.
             const double approachSpeedMetersPerSecond =

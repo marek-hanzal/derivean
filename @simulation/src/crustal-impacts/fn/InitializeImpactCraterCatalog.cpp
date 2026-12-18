@@ -58,6 +58,7 @@ ImpactCraterCatalog initializeImpactCraterCatalog(const world::MaterialFields& f
     catalog.cellImpactBurialFluenceFloor.assign(surfaceCellCount, 0.0F);
     catalog.cellImpactBurialFluenceCeiling.assign(surfaceCellCount, 0.0F);
     catalog.cellImpactDegradation.assign(surfaceCellCount, 0.0F);
+    catalog.cellImpactHistoryTracks.assign(surfaceCellCount, CellImpactHistoryTrack{});
     catalog.cellBakedImpactReliefMeters.assign(surfaceCellCount, 0.0F);
     catalog.cellSurfaceGenerationId.assign(surfaceCellCount, 0U);
     catalog.cellMaterialOriginX.resize(surfaceCellCount);

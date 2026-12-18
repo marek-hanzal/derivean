@@ -67,7 +67,9 @@ struct BolideAccretionDeposit {
     std::vector<BolideAccretionCellDeposit> cells;
 };
 
-// Complete physical coupling feedback emitted by evolveCrustalImpacts for CrustalSurfaceState.
+// Complete physical coupling feedback emitted by evolveCrustalImpacts for CrustalSurfaceState and 3D MaterialFields
+// mass/energy coupling. Tracks 100% of incoming bolide mass (accreted + escaped) and kinetic energy partition
+// (impact melt enthalpy + residual shock heat + seismic radiation + ejecta/excavation mechanical work + escape).
 struct CrustalImpactSurfaceFeedback {
     std::vector<BakedCraterStratigraphyTransfer> bakedCraterTransfers;
     std::vector<BolideAccretionDeposit> bolideAccretionDeposits;
@@ -75,6 +77,15 @@ struct CrustalImpactSurfaceFeedback {
     std::vector<float> cellImpactMeltThicknessMeters;
     std::vector<float> cellShockHeatFluxWattsPerSquareMeter;
     double stepDurationSeconds = 0.0;
+    double deliveredImpactorMassKilograms = 0.0;
+    double escapedImpactorMassKilograms = 0.0;
+    double deliveredKineticEnergyJoules = 0.0;
+    double deliveredShockThermalEnergyJoules = 0.0;
+    double deliveredImpactMeltEnthalpyJoules = 0.0;
+    double deliveredResidualShockHeatEnergyJoules = 0.0;
+    double deliveredSeismicRadiatedEnergyJoules = 0.0;
+    double deliveredEjectaAndExcavationEnergyJoules = 0.0;
+    double escapedEjectaKineticEnergyJoules = 0.0;
     bool hasAnyStratigraphyOrReliefChange = false;
     bool hasAnyThermalOrMeltChange = false;
     bool hasAnyDamageChange = false;

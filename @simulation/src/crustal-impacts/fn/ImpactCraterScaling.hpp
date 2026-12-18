@@ -40,13 +40,14 @@ struct VolumeConservingCraterDimensions {
 // Integrates Phi(t) over [beginSeconds, endSeconds] in effective modern-Earth equivalent seconds.
 [[nodiscard]] double integrateBombardmentChronologySeconds(double beginSeconds, double endSeconds) noexcept;
 
-// Evaluates unified Brown et al. (2002) x Neukum (2001) differential projectile flux d(N_dot)/dL [m^-1 s^-1].
+// Evaluates unified broken power-law projectile differential flux d(N_dot)/dL [m^-1 s^-1] combining exact Brown et al.
+// (2002) scaling (< 100 m) with Stuart & Binzel (2004) / Neukum, Ivanov & Hartmann (2001) km-scale scaling (> 100 m).
 [[nodiscard]] double evaluateProjectileDifferentialFluxPerMeterPerSecond(double projectileDiameterMeters,
                                                                          double planetAgeSeconds,
                                                                          double planetRadiusMeters) noexcept;
 
 // Integrates expected planetary impact count for any projectile band [minimumDiameter, maximumDiameter] over
-// [beginSeconds, endSeconds] from the single continuous Brown et al. (2002) x Neukum (2001) population.
+// [beginSeconds, endSeconds] from the unified broken power-law population (exact integral of differential flux).
 [[nodiscard]] double integrateExpectedProjectileImpactCount(double minimumProjectileDiameterMeters,
                                                             double maximumProjectileDiameterMeters, double beginSeconds,
                                                             double endSeconds, double planetRadiusMeters) noexcept;
@@ -67,5 +68,10 @@ struct VolumeConservingCraterDimensions {
 [[nodiscard]] double samplePowerLawCraterDiameterMeters(double uniformUnitSample, double minimumDiameterMeters,
                                                         double maximumDiameterMeters,
                                                         double differentialExponent) noexcept;
+
+// Samples projectile diameter from exact inverse CDF of the unified broken power-law population on
+// [minimumDiameterMeters, maximumDiameterMeters] (handles intervals below, above, or straddling the 100 m break).
+[[nodiscard]] double sampleUnifiedProjectileDiameterMeters(double uniformUnitSample, double minimumDiameterMeters,
+                                                           double maximumDiameterMeters) noexcept;
 
 } // namespace derivean::simulation::crustalImpacts

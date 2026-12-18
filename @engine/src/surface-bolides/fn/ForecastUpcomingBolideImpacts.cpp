@@ -113,9 +113,8 @@ void generateLocalBolideBucket(std::uint64_t effectiveSeed, std::uint64_t bucket
 
         const core::Vector3Double impactDirectionUnit =
             sampleUniformSphereDirection(directionFirstHash, directionSecondHash);
-        const double projectileDiameterMeters =
-            samplePowerLawCraterDiameterMeters(uniformDiameter, localBolideMinimumDiameterMeters,
-                                               localBolideMaximumDiameterMeters, localBolideDifferentialDiameterSlope);
+        const double projectileDiameterMeters = sampleUnifiedProjectileDiameterMeters(
+            uniformDiameter, localBolideMinimumDiameterMeters, localBolideMaximumDiameterMeters);
         const double approachSpeedMetersPerSecond = std::clamp(
             bolideHyperbolicApproachSpeedScaleMetersPerSecond *
                 std::sqrt(-2.0 * std::log(std::max(1.0 - uniformSpeed, 1.0e-12))),

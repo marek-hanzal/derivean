@@ -116,7 +116,7 @@ ImpactCraterSpatialIndex buildImpactCraterSpatialIndex(const world::voronoiSpher
                 continue;
             }
             const double retentionScale =
-                std::max(1.0 - 0.85 * std::clamp(static_cast<double>(crater.degradationFraction), 0.0, 1.0), 0.0);
+                std::max(1.0 - std::clamp(static_cast<double>(crater.degradationFraction), 0.0, 1.0), 0.0);
             const double totalRelief =
                 (static_cast<double>(crater.excavationDepthMeters) + static_cast<double>(crater.rimHeightMeters)) *
                 retentionScale;

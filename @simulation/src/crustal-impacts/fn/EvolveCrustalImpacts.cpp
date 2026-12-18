@@ -1,6 +1,6 @@
-// Cohesive crustal impact evolution orchestrator (~550 lines): coordinates material-bound advection, remelt
-// generation transitions, continuous burial ramps, resurfacing erasure, impact overprinting, absolute-time physical
-// bolide impacts, and bounded global baking.
+// Cohesive crustal impact evolution orchestrator (~810 lines): coordinates material-bound advection, smooth
+// solid-crust competence and remelt generation transitions, monotonic arrival-fluence cohort history (K1),
+// dt-independent resurfacing survival, impact overprinting, absolute-time physical bolide impacts, and global baking.
 #include "crustal-impacts/fn/EvolveCrustalImpacts.hpp"
 
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
@@ -10,6 +10,7 @@
 #include "crustal-impacts/fn/EmitBolideSurfaceFeedback.hpp"
 #include "crustal-impacts/fn/GenerateBolideImpactStream.hpp"
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
+#include "crustal-impacts/fn/MaterialCoordinateMapping.hpp"
 #include "crustal-impacts/fn/UpdateSurvivingMacroCraters.hpp"
 #include "history/service/CausalHistoryLedger.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
@@ -47,6 +48,9 @@ void ensureCatalogArraysSized(const world::voronoiSphere::VoronoiSphereGrid& sur
     }
     if (catalog.cellImpactDegradation.size() != cellCount) {
         catalog.cellImpactDegradation.assign(cellCount, 0.0F);
+    }
+    if (catalog.cellImpactHistoryTracks.size() != cellCount) {
+        catalog.cellImpactHistoryTracks.assign(cellCount, CellImpactHistoryTrack{});
     }
     if (catalog.cellBakedImpactReliefMeters.size() != cellCount) {
         catalog.cellBakedImpactReliefMeters.assign(cellCount, 0.0F);
@@ -156,17 +160,23 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
                 cellIndex < inputs.structuralCrustSolidusTemperatureKelvin.size()
                     ? std::max(inputs.structuralCrustSolidusTemperatureKelvin[cellIndex], 500.0)
                     : 1320.0;
-
+            const double liquidusKelvin =
+                cellIndex < inputs.structuralCrustLiquidusTemperatureKelvin.size()
+                    ? std::max(inputs.structuralCrustLiquidusTemperatureKelvin[cellIndex], solidusKelvin + 50.0)
+                    : (solidusKelvin + 200.0);
             const double fluidMobility = cellIndex < inputs.surfaceFluidMobilityFactors.size()
                                              ? std::clamp(inputs.surfaceFluidMobilityFactors[cellIndex], 0.0, 1.0)
                                              : 0.0;
+            const double solidCrustCompetenceFactor =
+                computeSolidCrustCompetenceFactor(skinKelvin, solidusKelvin, liquidusKelvin, fluidMobility);
 
-            if (!(skinKelvin < solidusKelvin) || fluidMobility >= 0.5) {
+            if (!(solidCrustCompetenceFactor > 0.0)) {
                 catalogInOut.cellImpactFluencePerSquareKilometer[cellIndex] = 0.0F;
                 catalogInOut.cellImpactBurialDepthMeters[cellIndex] = 0.0F;
                 catalogInOut.cellImpactBurialFluenceFloor[cellIndex] = 0.0F;
                 catalogInOut.cellImpactBurialFluenceCeiling[cellIndex] = 0.0F;
                 catalogInOut.cellImpactDegradation[cellIndex] = 0.0F;
+                catalogInOut.cellImpactHistoryTracks[cellIndex] = CellImpactHistoryTrack{};
                 catalogInOut.cellBakedImpactReliefMeters[cellIndex] = 0.0F;
                 const auto& direction = surfaceGrid.cellDirections[cellIndex];
                 catalogInOut.cellMaterialOriginX[cellIndex] = static_cast<float>(direction.coordinateX);
@@ -180,7 +190,7 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
             if ((catalogInOut.cellSurfaceGenerationId[cellIndex] & 1U) == 1U) {
                 catalogInOut.cellSurfaceGenerationId[cellIndex] += 1U;
             }
-            local.solidCrustAngleSum += solidAngle;
+            local.solidCrustAngleSum += solidAngle * solidCrustCompetenceFactor;
 
             const double subductedFraction =
                 cellIndex < inputs.stepSubductedCrustFraction.size()
@@ -191,11 +201,66 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
                     ? std::clamp(static_cast<double>(inputs.stepSeafloorCreationFraction[cellIndex]), 0.0, 1.0)
                     : 0.0;
             const double resurfacingSurvivalFraction = (1.0 - subductedFraction) * (1.0 - seafloorCreationFraction);
-            const double priorFluence =
-                static_cast<double>(catalogInOut.cellImpactFluencePerSquareKilometer[cellIndex]) *
-                resurfacingSurvivalFraction;
-            const double updatedFluence = priorFluence + stepFluence;
-            if (resurfacingSurvivalFraction < 1.0 && catalogInOut.cellBakedImpactReliefMeters[cellIndex] != 0.0F) {
+            auto& historyTrack = catalogInOut.cellImpactHistoryTracks[cellIndex];
+
+            // Complete 100% crustal replacement starts a brand-new even solid generation (zero zombie craters or
+            // stale host degradation carried onto newly formed crust; K1). Partial resurfacing NEVER rewinds
+            // monotonic arrival fluence F; instead it adds -ln(survival) to unclamped degradation optical depth.
+            double priorFluence =
+                std::max(static_cast<double>(catalogInOut.cellImpactFluencePerSquareKilometer[cellIndex]), 0.0);
+            double priorBurial =
+                std::max(static_cast<double>(catalogInOut.cellImpactBurialDepthMeters[cellIndex]), 0.0);
+            double priorOpticalDepth = 0.0;
+            if (resurfacingSurvivalFraction <= 1.0e-9) {
+                catalogInOut.cellSurfaceGenerationId[cellIndex] += 2U;
+                const auto& direction = surfaceGrid.cellDirections[cellIndex];
+                catalogInOut.cellMaterialOriginX[cellIndex] = static_cast<float>(direction.coordinateX);
+                catalogInOut.cellMaterialOriginY[cellIndex] = static_cast<float>(direction.coordinateY);
+                catalogInOut.cellMaterialOriginZ[cellIndex] = static_cast<float>(direction.coordinateZ);
+                catalogInOut.cellImpactFluencePerSquareKilometer[cellIndex] = 0.0F;
+                catalogInOut.cellImpactBurialDepthMeters[cellIndex] = 0.0F;
+                catalogInOut.cellImpactBurialFluenceFloor[cellIndex] = 0.0F;
+                catalogInOut.cellImpactBurialFluenceCeiling[cellIndex] = 0.0F;
+                catalogInOut.cellImpactDegradation[cellIndex] = 0.0F;
+                catalogInOut.cellBakedImpactReliefMeters[cellIndex] = 0.0F;
+                historyTrack = CellImpactHistoryTrack{};
+                priorFluence = 0.0;
+                priorBurial = 0.0;
+                priorOpticalDepth = 0.0;
+            } else {
+                if (historyTrack.knotCount > 0U) {
+                    priorOpticalDepth = static_cast<double>(
+                        historyTrack.knots[historyTrack.knotCount - 1U].cumulativeDegradationOpticalDepth);
+                } else {
+                    const double priorDegradation =
+                        std::clamp(static_cast<double>(catalogInOut.cellImpactDegradation[cellIndex]), 0.0, 1.0);
+                    priorOpticalDepth =
+                        priorDegradation >= 1.0 ? 40.0 : -std::log(std::max(1.0 - priorDegradation, 1.0e-12));
+                    if (priorFluence > 0.0 || priorBurial > 0.0 || priorOpticalDepth > 0.0) {
+                        appendCellImpactHistoryKnot(historyTrack, 0.0, 0.0, 0.0);
+                        const double legacyFloor =
+                            std::clamp(static_cast<double>(catalogInOut.cellImpactBurialFluenceFloor[cellIndex]), 0.0,
+                                       priorFluence);
+                        const double legacyCeiling =
+                            std::clamp(static_cast<double>(catalogInOut.cellImpactBurialFluenceCeiling[cellIndex]),
+                                       legacyFloor, priorFluence);
+                        if (priorBurial > 0.0 && legacyCeiling > legacyFloor) {
+                            appendCellImpactHistoryKnot(historyTrack, legacyFloor, 0.0, 0.0);
+                            appendCellImpactHistoryKnot(historyTrack, legacyCeiling, priorBurial, priorOpticalDepth);
+                        }
+                        appendCellImpactHistoryKnot(historyTrack, priorFluence, priorBurial, priorOpticalDepth);
+                    }
+                }
+            }
+
+            if (historyTrack.knotCount == 0U) {
+                appendCellImpactHistoryKnot(historyTrack, 0.0, 0.0, 0.0);
+            }
+
+            const double effectiveStepFluence = stepFluence * solidCrustCompetenceFactor;
+            const double updatedFluence = priorFluence + effectiveStepFluence;
+            if (resurfacingSurvivalFraction > 1.0e-9 && resurfacingSurvivalFraction < 1.0 &&
+                catalogInOut.cellBakedImpactReliefMeters[cellIndex] != 0.0F) {
                 catalogInOut.cellBakedImpactReliefMeters[cellIndex] =
                     static_cast<float>(static_cast<double>(catalogInOut.cellBakedImpactReliefMeters[cellIndex]) *
                                        resurfacingSurvivalFraction);
@@ -204,13 +269,11 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
                 cellIndex < inputs.stepDepositedSurfaceFluidThicknessMeters.size()
                     ? std::max(static_cast<double>(inputs.stepDepositedSurfaceFluidThicknessMeters[cellIndex]), 0.0)
                     : 0.0;
+            const double updatedBurial =
+                std::min(priorBurial + depositedFluidMeters, maximumCumulativeBurialDepthMeters);
             if (depositedFluidMeters > 0.0) {
-                const double priorBurial =
-                    std::max(static_cast<double>(catalogInOut.cellImpactBurialDepthMeters[cellIndex]), 0.0);
                 const double priorFloor = static_cast<double>(catalogInOut.cellImpactBurialFluenceFloor[cellIndex]);
                 const double priorCeiling = static_cast<double>(catalogInOut.cellImpactBurialFluenceCeiling[cellIndex]);
-                const double updatedBurial =
-                    std::min(priorBurial + depositedFluidMeters, maximumCumulativeBurialDepthMeters);
                 if (!(priorBurial > 0.0)) {
                     catalogInOut.cellImpactBurialFluenceFloor[cellIndex] = static_cast<float>(priorFluence);
                     catalogInOut.cellImpactBurialFluenceCeiling[cellIndex] = static_cast<float>(updatedFluence);
@@ -235,16 +298,46 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
                                       : 0.0;
             const double finiteStrainIncrement =
                 (strainRate * inputs.stepDurationSeconds) * (1.0 + 1.5 * damage) / craterTectonicDegradationStrainScale;
-            const double updatedDegradation =
-                std::clamp(static_cast<double>(catalogInOut.cellImpactDegradation[cellIndex]) + finiteStrainIncrement,
-                           0.0, maximumCraterDegradationFraction);
-            catalogInOut.cellImpactDegradation[cellIndex] = static_cast<float>(updatedDegradation);
-            if (finiteStrainIncrement > 0.0 && catalogInOut.cellBakedImpactReliefMeters[cellIndex] != 0.0F) {
-                catalogInOut.cellBakedImpactReliefMeters[cellIndex] =
-                    static_cast<float>(static_cast<double>(catalogInOut.cellBakedImpactReliefMeters[cellIndex]) *
-                                       std::exp(-std::min(0.5 * finiteStrainIncrement, 40.0)));
+            const double resurfacingOpticalDepthIncrement =
+                (resurfacingSurvivalFraction > 1.0e-9 && resurfacingSurvivalFraction < 1.0)
+                    ? -std::log(resurfacingSurvivalFraction)
+                    : 0.0;
+            double thermalViscousOpticalDepthIncrement = 0.0;
+            if (solidCrustCompetenceFactor < 1.0) {
+                const double rockDensity =
+                    cellIndex < inputs.targetRockDensityKilogramsPerCubicMeter.size()
+                        ? std::max(inputs.targetRockDensityKilogramsPerCubicMeter[cellIndex], 500.0)
+                        : 2950.0;
+                const double flowDepthMeters = craterViscousRelaxationDepthToDiameterRatio *
+                                               craterMesoscaleThermalRelaxationReferenceDiameterMeters;
+                const double effectiveViscosityPascalSeconds = computeCrustalRelaxationViscosityPascalSeconds(
+                    rockDensity, rockDensity * gravity * flowDepthMeters, skinKelvin, solidusKelvin, liquidusKelvin,
+                    fluidMobility);
+                const double relaxationTimescaleSeconds =
+                    (4.0 * std::numbers::pi * effectiveViscosityPascalSeconds) /
+                    std::max(rockDensity * gravity * craterMesoscaleThermalRelaxationReferenceDiameterMeters, 1.0);
+                if (relaxationTimescaleSeconds > 0.0 && std::isfinite(relaxationTimescaleSeconds)) {
+                    thermalViscousOpticalDepthIncrement =
+                        std::min(inputs.stepDurationSeconds / relaxationTimescaleSeconds, 60.0);
+                }
             }
 
+            const double totalOpticalDepthIncrement =
+                finiteStrainIncrement + resurfacingOpticalDepthIncrement + thermalViscousOpticalDepthIncrement;
+            const double updatedOpticalDepth = priorOpticalDepth + totalOpticalDepthIncrement;
+            const double updatedDegradation =
+                updatedOpticalDepth >= 40.0
+                    ? maximumCraterDegradationFraction
+                    : std::clamp(-std::expm1(-updatedOpticalDepth), 0.0, maximumCraterDegradationFraction);
+            catalogInOut.cellImpactDegradation[cellIndex] = static_cast<float>(updatedDegradation);
+            if ((finiteStrainIncrement > 0.0 || thermalViscousOpticalDepthIncrement > 0.0) &&
+                catalogInOut.cellBakedImpactReliefMeters[cellIndex] != 0.0F) {
+                catalogInOut.cellBakedImpactReliefMeters[cellIndex] = static_cast<float>(
+                    static_cast<double>(catalogInOut.cellBakedImpactReliefMeters[cellIndex]) *
+                    std::exp(-std::min(0.5 * finiteStrainIncrement + thermalViscousOpticalDepthIncrement, 40.0)));
+            }
+
+            appendCellImpactHistoryKnot(historyTrack, updatedFluence, updatedBurial, updatedOpticalDepth);
             catalogInOut.cellImpactFluencePerSquareKilometer[cellIndex] = static_cast<float>(updatedFluence);
             local.weightedFluenceSum += solidAngle * updatedFluence;
         }

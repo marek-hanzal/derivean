@@ -1,4 +1,4 @@
-// Cohesive parallel impact catalog transport module (423 lines): owns RK2 semi-Lagrangian advection of material
+// Cohesive parallel impact catalog transport module (~475 lines): owns RK2 semi-Lagrangian advection of material
 // origins, surface generations, and intensive crater fields (with substep-invariant precomputed Delaunay donors) plus
 // conservative antisymmetric incoming-stencil gather advection of baked impact relief (exact 1T == NT determinism).
 #include "crustal-impacts/fn/AdvectImpactCatalogState.hpp"
@@ -331,6 +331,8 @@ void advectImpactCatalogPerCellState(const world::voronoiSphere::VoronoiSphereGr
     std::vector<float> nextBurialFloor(cellCount);
     std::vector<float> nextBurialCeiling(cellCount);
     std::vector<float> nextDegradation(cellCount);
+    const bool hasHistoryTracks = catalogInOut.cellImpactHistoryTracks.size() == cellCount;
+    std::vector<CellImpactHistoryTrack> nextHistoryTracks(hasHistoryTracks ? cellCount : 0U);
 
     for (std::uint32_t substep = 0U; substep < substepCount; ++substep) {
         dispatchImpactChunks(
@@ -348,6 +350,7 @@ void advectImpactCatalogPerCellState(const world::voronoiSphere::VoronoiSphereGr
                     double blendedBurialFloor = 0.0;
                     double blendedBurialCeiling = 0.0;
                     double blendedDegradation = 0.0;
+                    double blendedOpticalDepth = 0.0;
                     bool allMatchGeneration = true;
 
                     for (std::size_t corner = 0U; corner < 3U; ++corner) {
@@ -371,6 +374,15 @@ void advectImpactCatalogPerCellState(const world::voronoiSphere::VoronoiSphereGr
                             weight * static_cast<double>(catalogInOut.cellImpactBurialFluenceCeiling[vertexCell]);
                         blendedDegradation +=
                             weight * static_cast<double>(catalogInOut.cellImpactDegradation[vertexCell]);
+                        if (hasHistoryTracks) {
+                            const auto& vertexTrack = catalogInOut.cellImpactHistoryTracks[vertexCell];
+                            const double vertexOpticalDepth =
+                                vertexTrack.knotCount > 0U
+                                    ? static_cast<double>(vertexTrack.knots[vertexTrack.knotCount - 1U]
+                                                              .cumulativeDegradationOpticalDepth)
+                                    : 0.0;
+                            blendedOpticalDepth += weight * vertexOpticalDepth;
+                        }
                     }
 
                     core::Vector3Double resolvedOrigin = surfaceGrid.cellDirections[cellIndex];
@@ -398,12 +410,50 @@ void advectImpactCatalogPerCellState(const world::voronoiSphere::VoronoiSphereGr
                         nextBurialCeiling[cellIndex] = static_cast<float>(ceilingValue);
                         nextDegradation[cellIndex] =
                             static_cast<float>(std::clamp(blendedDegradation * inverseWeight, 0.0, 1.0));
+                        if (hasHistoryTracks) {
+                            CellImpactHistoryTrack advectedTrack = catalogInOut.cellImpactHistoryTracks[nearestDonor];
+                            if (advectedTrack.knotCount >= 2U) {
+                                const auto& finalKnot = advectedTrack.knots[advectedTrack.knotCount - 1U];
+                                const double opticalDepthValue = std::max(blendedOpticalDepth * inverseWeight, 0.0);
+                                const double fluenceScale =
+                                    finalKnot.fluencePerSquareKilometer > 0.0F
+                                        ? (fluenceValue / static_cast<double>(finalKnot.fluencePerSquareKilometer))
+                                        : 1.0;
+                                const double burialScale =
+                                    finalKnot.cumulativeBurialDepthMeters > 0.0F
+                                        ? (burialDepthValue /
+                                           static_cast<double>(finalKnot.cumulativeBurialDepthMeters))
+                                        : 1.0;
+                                const double opticalScale =
+                                    finalKnot.cumulativeDegradationOpticalDepth > 0.0F
+                                        ? (opticalDepthValue /
+                                           static_cast<double>(finalKnot.cumulativeDegradationOpticalDepth))
+                                        : 1.0;
+                                if (std::abs(fluenceScale - 1.0) > 1.0e-6 || std::abs(burialScale - 1.0) > 1.0e-6 ||
+                                    std::abs(opticalScale - 1.0) > 1.0e-6) {
+                                    for (std::uint8_t knotIndex = 0U; knotIndex < advectedTrack.knotCount;
+                                         ++knotIndex) {
+                                        auto& knot = advectedTrack.knots[knotIndex];
+                                        knot.fluencePerSquareKilometer = static_cast<float>(
+                                            static_cast<double>(knot.fluencePerSquareKilometer) * fluenceScale);
+                                        knot.cumulativeBurialDepthMeters = static_cast<float>(
+                                            static_cast<double>(knot.cumulativeBurialDepthMeters) * burialScale);
+                                        knot.cumulativeDegradationOpticalDepth = static_cast<float>(
+                                            static_cast<double>(knot.cumulativeDegradationOpticalDepth) * opticalScale);
+                                    }
+                                }
+                            }
+                            nextHistoryTracks[cellIndex] = advectedTrack;
+                        }
                     } else {
                         nextFluence[cellIndex] = catalogInOut.cellImpactFluencePerSquareKilometer[nearestDonor];
                         nextBurialDepth[cellIndex] = catalogInOut.cellImpactBurialDepthMeters[nearestDonor];
                         nextBurialFloor[cellIndex] = catalogInOut.cellImpactBurialFluenceFloor[nearestDonor];
                         nextBurialCeiling[cellIndex] = catalogInOut.cellImpactBurialFluenceCeiling[nearestDonor];
                         nextDegradation[cellIndex] = catalogInOut.cellImpactDegradation[nearestDonor];
+                        if (hasHistoryTracks) {
+                            nextHistoryTracks[cellIndex] = catalogInOut.cellImpactHistoryTracks[nearestDonor];
+                        }
                     }
                 }
             });
@@ -417,6 +467,9 @@ void advectImpactCatalogPerCellState(const world::voronoiSphere::VoronoiSphereGr
         catalogInOut.cellImpactBurialFluenceFloor.swap(nextBurialFloor);
         catalogInOut.cellImpactBurialFluenceCeiling.swap(nextBurialCeiling);
         catalogInOut.cellImpactDegradation.swap(nextDegradation);
+        if (hasHistoryTracks) {
+            catalogInOut.cellImpactHistoryTracks.swap(nextHistoryTracks);
+        }
     }
 }
 

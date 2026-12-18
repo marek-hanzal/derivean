@@ -1,4 +1,4 @@
-// Cohesive impact crater catalog point evaluator (~290 lines): combines explicit macro craters with material-bound,
+// Cohesive impact crater catalog point evaluator (~305 lines): combines explicit macro craters with material-bound,
 // multi-generation Neukum-Ivanov-Hartmann (2001) mesoscale bands (40 m-4 km) using continuous burial ramps.
 #pragma once
 
@@ -104,7 +104,12 @@ inline void accumulateMesoscaleImpactBandsAtDirection(const world::voronoiSphere
             const double minimumDiameter = mesoscaleBandMinimumDiameterMeters[bandIndex];
             const double maximumDiameter = mesoscaleBandMaximumDiameterMeters[bandIndex];
             const double saturationFluence = mesoscaleBandSaturationFluence[bandIndex];
-            const double maximumUniformThreshold = -std::expm1(-maximumLocalFluence / saturationFluence);
+            std::array<std::uint64_t, maximumOneRingActiveFluenceBinCount> activeFluenceBins{};
+            const std::uint32_t activeFluenceBinCount = collectOneRingActiveFluenceBins(
+                surfaceGrid, catalog, nearestCellIndex, generationId, saturationFluence, activeFluenceBins);
+            if (activeFluenceBinCount == 0U) {
+                continue;
+            }
             const double inverseMinimumDiameterSquared = 1.0 / (minimumDiameter * minimumDiameter);
             const double inverseMaximumDiameterSquared = 1.0 / (maximumDiameter * maximumDiameter);
             const double inverseDiameterSquaredSpan = inverseMaximumDiameterSquared - inverseMinimumDiameterSquared;
@@ -126,99 +131,110 @@ inline void accumulateMesoscaleImpactBandsAtDirection(const world::voronoiSphere
                     (static_cast<std::uint64_t>(tile.faceIndex) << 48U) ^
                     (static_cast<std::uint64_t>(tile.tileX) << 24U) ^ static_cast<std::uint64_t>(tile.tileY);
 
-                for (std::uint32_t slotIndex = 0U; slotIndex < mesoscaleSlotsPerTile; ++slotIndex) {
-                    const std::uint64_t hashZero =
-                        advanceDeterministicImpactHash(tileKeySeed ^ (slotIndex * 0xD1B54A32D192ED03ULL));
-                    const double uniformArrival = hashToUnitOpenClosedDouble(hashZero);
-                    if (uniformArrival >= maximumUniformThreshold) {
-                        continue;
-                    }
-
-                    const std::uint64_t hashFirst = advanceDeterministicImpactHash(hashZero);
-                    const std::uint64_t hashSecond = advanceDeterministicImpactHash(hashFirst);
-                    const std::uint64_t hashThird = advanceDeterministicImpactHash(hashSecond);
-                    const std::uint64_t hashFourth = advanceDeterministicImpactHash(hashThird);
-                    const double craterScaledU =
-                        static_cast<double>(tile.tileX) + hashToUnitOpenClosedDouble(hashSecond);
-                    const double craterScaledV =
-                        static_cast<double>(tile.tileY) + hashToUnitOpenClosedDouble(hashThird);
-                    const double deltaTileU = craterScaledU - queryScaledU;
-                    const double deltaTileV = craterScaledV - queryScaledV;
-                    const double deltaTileSquared = deltaTileU * deltaTileU + deltaTileV * deltaTileV;
-                    if (sameFaceAsQuery && deltaTileSquared >= bandMaximumTileSpanSquared) {
-                        continue;
-                    }
-
-                    const double uniformDiameter =
-                        std::clamp(hashToUnitOpenClosedDouble(hashFirst), 1.0e-12, 1.0 - 1.0e-12);
-                    const double diameterMeters = std::clamp(
-                        1.0 / std::sqrt(inverseMinimumDiameterSquared + uniformDiameter * inverseDiameterSquaredSpan),
-                        minimumDiameter, maximumDiameter);
-                    const double impactAngleRadians =
-                        sampleShoemakerImpactAngleRadians(hashToUnitOpenClosedDouble(hashFourth));
-                    const double semiMajorFactor = computeObliqueCraterSemiMajorFactor(impactAngleRadians);
-                    const double maximumOuterRadiusMeters =
-                        0.5 * diameterMeters * simpleEjectaOuterRadiusMultiple * semiMajorFactor;
-
-                    if (sameFaceAsQuery) {
-                        const double maximumTileSpan =
-                            maximumOuterRadiusMeters * inverseConservativeTileWidth * chordPaddingFactor;
-                        if (deltaTileSquared >= maximumTileSpan * maximumTileSpan) {
+                for (std::uint32_t binCursor = 0U; binCursor < activeFluenceBinCount; ++binCursor) {
+                    const std::uint64_t binIndex = activeFluenceBins[binCursor];
+                    const std::uint64_t binTileSeed = tileKeySeed ^ (binIndex * 0x94D049BB133111EBULL);
+                    for (std::uint32_t slotIndex = 0U; slotIndex < mesoscaleSlotsPerFluenceBin; ++slotIndex) {
+                        const std::uint64_t hashZero =
+                            advanceDeterministicImpactHash(binTileSeed ^ (slotIndex * 0xD1B54A32D192ED03ULL));
+                        const double arrivalFluence =
+                            (static_cast<double>(binIndex) + hashToUnitOpenClosedDouble(hashZero)) * saturationFluence;
+                        if (arrivalFluence >= maximumLocalFluence) {
                             continue;
                         }
+
+                        const std::uint64_t hashFirst = advanceDeterministicImpactHash(hashZero);
+                        const std::uint64_t hashSecond = advanceDeterministicImpactHash(hashFirst);
+                        const std::uint64_t hashThird = advanceDeterministicImpactHash(hashSecond);
+                        const std::uint64_t hashFourth = advanceDeterministicImpactHash(hashThird);
+                        const double craterScaledU =
+                            static_cast<double>(tile.tileX) + hashToUnitOpenClosedDouble(hashSecond);
+                        const double craterScaledV =
+                            static_cast<double>(tile.tileY) + hashToUnitOpenClosedDouble(hashThird);
+                        const double deltaTileU = craterScaledU - queryScaledU;
+                        const double deltaTileV = craterScaledV - queryScaledV;
+                        const double deltaTileSquared = deltaTileU * deltaTileU + deltaTileV * deltaTileV;
+                        if (sameFaceAsQuery && deltaTileSquared >= bandMaximumTileSpanSquared) {
+                            continue;
+                        }
+
+                        const double uniformDiameter =
+                            std::clamp(hashToUnitOpenClosedDouble(hashFirst), 1.0e-12, 1.0 - 1.0e-12);
+                        const double diameterMeters =
+                            std::clamp(1.0 / std::sqrt(inverseMinimumDiameterSquared +
+                                                       uniformDiameter * inverseDiameterSquaredSpan),
+                                       minimumDiameter, maximumDiameter);
+                        const double impactAngleRadians =
+                            sampleShoemakerImpactAngleRadians(hashToUnitOpenClosedDouble(hashFourth));
+                        const double semiMajorFactor = computeObliqueCraterSemiMajorFactor(impactAngleRadians);
+                        const double maximumOuterRadiusMeters =
+                            0.5 * diameterMeters * simpleEjectaOuterRadiusMultiple * semiMajorFactor;
+
+                        if (sameFaceAsQuery) {
+                            const double maximumTileSpan =
+                                maximumOuterRadiusMeters * inverseConservativeTileWidth * chordPaddingFactor;
+                            if (deltaTileSquared >= maximumTileSpan * maximumTileSpan) {
+                                continue;
+                            }
+                        }
+
+                        const double centerU = -1.0 + 2.0 * craterScaledU * inverseResolution;
+                        const double centerV = -1.0 + 2.0 * craterScaledV * inverseResolution;
+                        const core::Vector3Double craterMaterialCenter =
+                            cubeSphereCoordinateToUnitDirection(tile.faceIndex, centerU, centerV);
+
+                        const double deltaX = materialDirection.coordinateX - craterMaterialCenter.coordinateX;
+                        const double deltaY = materialDirection.coordinateY - craterMaterialCenter.coordinateY;
+                        const double deltaZ = materialDirection.coordinateZ - craterMaterialCenter.coordinateZ;
+                        const double chordSquared = deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ;
+                        const double maximumChord =
+                            (maximumOuterRadiusMeters / planetRadiusMeters) * chordPaddingFactor;
+                        if (chordSquared >= maximumChord * maximumChord) {
+                            continue;
+                        }
+
+                        const core::Vector3Double craterWorldCenter = mapMaterialDirectionToWorldDirection(
+                            surfaceGrid, catalog, craterMaterialCenter, generationId, nearestCellIndex,
+                            spatialIndex.hasAnyMaterialOriginDrift);
+                        const std::uint32_t ownerCell =
+                            locateNearestVoronoiCellFromHint(surfaceGrid, craterWorldCenter, nearestCellIndex);
+                        if (readCellSurfaceGenerationId(catalog, ownerCell) != generationId) {
+                            continue;
+                        }
+                        const double ownerFluence =
+                            static_cast<double>(catalog.cellImpactFluencePerSquareKilometer[ownerCell]);
+                        const double elapsedFluence = ownerFluence - arrivalFluence;
+                        const double gardeningRetention =
+                            evaluateMesoscaleImpactGardeningRetention(elapsedFluence, saturationFluence);
+                        if (!(gardeningRetention > 0.0)) {
+                            continue;
+                        }
+
+                        const std::uint64_t hashFifth = advanceDeterministicImpactHash(hashFourth);
+                        const double materialAzimuthRadians =
+                            2.0 * std::numbers::pi * hashToUnitOpenClosedDouble(hashFifth);
+                        const double worldAzimuthRadians =
+                            spatialIndex.hasAnyMaterialOriginDrift
+                                ? transportImpactAzimuthRadians(craterMaterialCenter, craterWorldCenter,
+                                                                materialAzimuthRadians)
+                                : materialAzimuthRadians;
+
+                        const double burialFillMeters =
+                            evaluateBurialFillForArrivalFluence(catalog, ownerCell, arrivalFluence);
+                        const double cohortDegradation =
+                            evaluateDegradationForArrivalFluence(catalog, ownerCell, arrivalFluence);
+                        const double totalRetention = (1.0 - cohortDegradation) * gardeningRetention;
+                        if (!(totalRetention > 0.0)) {
+                            continue;
+                        }
+                        const double degradationFraction = std::clamp(1.0 - totalRetention, 0.0, 1.0);
+
+                        const ImpactCraterRecord synthesized = synthesizeMesoscaleCraterRecord(
+                            craterWorldCenter, diameterMeters, gravityMetersPerSecondSquared, burialFillMeters,
+                            degradationFraction, ownerCell, impactAngleRadians, worldAzimuthRadians);
+                        accumulateSingleCraterContribution(synthesized, unitDirection, planetRadiusMeters, sampleInOut,
+                                                           weightedEjectaDepthNumeratorInOut);
                     }
-
-                    const double centerU = -1.0 + 2.0 * craterScaledU * inverseResolution;
-                    const double centerV = -1.0 + 2.0 * craterScaledV * inverseResolution;
-                    const core::Vector3Double craterMaterialCenter =
-                        cubeSphereCoordinateToUnitDirection(tile.faceIndex, centerU, centerV);
-
-                    const double deltaX = materialDirection.coordinateX - craterMaterialCenter.coordinateX;
-                    const double deltaY = materialDirection.coordinateY - craterMaterialCenter.coordinateY;
-                    const double deltaZ = materialDirection.coordinateZ - craterMaterialCenter.coordinateZ;
-                    const double chordSquared = deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ;
-                    const double maximumChord = (maximumOuterRadiusMeters / planetRadiusMeters) * chordPaddingFactor;
-                    if (chordSquared >= maximumChord * maximumChord) {
-                        continue;
-                    }
-
-                    const core::Vector3Double craterWorldCenter =
-                        mapMaterialDirectionToWorldDirection(surfaceGrid, catalog, craterMaterialCenter, generationId,
-                                                             nearestCellIndex, spatialIndex.hasAnyMaterialOriginDrift);
-                    const double arrivalFluence =
-                        -saturationFluence * std::log(std::max(1.0 - uniformArrival, 1.0e-12));
-                    const std::uint32_t ownerCell =
-                        locateNearestVoronoiCellFromHint(surfaceGrid, craterWorldCenter, nearestCellIndex);
-                    if (readCellSurfaceGenerationId(catalog, ownerCell) != generationId) {
-                        continue;
-                    }
-                    const double ownerFluence =
-                        static_cast<double>(catalog.cellImpactFluencePerSquareKilometer[ownerCell]);
-                    if (ownerFluence <= arrivalFluence) {
-                        continue;
-                    }
-
-                    const std::uint64_t hashFifth = advanceDeterministicImpactHash(hashFourth);
-                    const double materialAzimuthRadians =
-                        2.0 * std::numbers::pi * hashToUnitOpenClosedDouble(hashFifth);
-                    const double worldAzimuthRadians =
-                        spatialIndex.hasAnyMaterialOriginDrift
-                            ? transportImpactAzimuthRadians(craterMaterialCenter, craterWorldCenter,
-                                                            materialAzimuthRadians)
-                            : materialAzimuthRadians;
-
-                    const double burialFillMeters =
-                        evaluateBurialFillForArrivalFluence(catalog, ownerCell, arrivalFluence);
-                    const double degradationFraction =
-                        ownerCell < catalog.cellImpactDegradation.size()
-                            ? static_cast<double>(catalog.cellImpactDegradation[ownerCell])
-                            : 0.0;
-
-                    const ImpactCraterRecord synthesized = synthesizeMesoscaleCraterRecord(
-                        craterWorldCenter, diameterMeters, gravityMetersPerSecondSquared, burialFillMeters,
-                        degradationFraction, ownerCell, impactAngleRadians, worldAzimuthRadians);
-                    accumulateSingleCraterContribution(synthesized, unitDirection, planetRadiusMeters, sampleInOut,
-                                                       weightedEjectaDepthNumeratorInOut);
                 }
             }
         }

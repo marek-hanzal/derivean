@@ -46,6 +46,7 @@ inline constexpr double magmaCrustTemperatureGateSpanKelvin = 80.0;
 inline constexpr double magmaCrustQuenchedCollarSpanKelvin = 320.0;
 inline constexpr double magmaCrustMinimumDepthMeters = 0.02;
 inline constexpr double magmaCrustFullDepthMeters = 0.20;
+inline constexpr double exposedMagmaPercolationRampWidth = 0.10;
 
 // Quantized thermal refresh period [s] for static molten chunks outside the dynamic wave patch.
 inline constexpr double nearStaticMagmaCrustRefreshSeconds = 2.0;
@@ -113,11 +114,12 @@ inline constexpr double farStaticMagmaCrustRefreshSeconds = 8.0;
 }
 
 // Recovers the authoritative molten silicate bulk temperature [K] for planetary samples whose 10 mm convective skin
-// has cooled modestly below solidus above a genuinely molten column exceeding the percolation threshold. Uses a smooth
-// C^1 cubic Hermite ramp across [800 K, 1,050 K] so cooling shorelines never pop discontinuously, exposed Step-0 magma
-// skins (>= 1,050 K, including 1,200.4 K cells at 1.75 GPa) receive full molten bulk recovery, and cold solid rock or
-// cold caps over deep partial melt (<= 800 K, e.g. 268 K granite cap), sub-percolation mush, and non-silicate liquids
-// remain identically untouched (0.0 delta).
+// has cooled modestly below solidus above a genuinely molten column exceeding the percolation threshold. Uses smooth
+// C^1 cubic Hermite ramps across skin temperature [800 K, 1,050 K], mobile depth [0.02 m, 0.20 m], and liquid mass
+// fraction [meltPercolationThreshold, min(1.0, meltPercolationThreshold + 0.10)] so cooling shorelines never pop
+// discontinuously across 0.40 melt or 0.02 m depth, exposed Step-0 magma skins (>= 1,050 K, depth >= 0.20 m, melt >=
+// 0.50) receive full molten bulk recovery, and cold solid rock or cold caps over deep partial melt (<= 800 K, e.g.
+// 268 K granite cap), sub-percolation mush, and non-silicate liquids remain identically untouched (0.0 delta).
 [[nodiscard]] inline double resolveAuthoritativeMoltenBulkTemperatureKelvin(
     double surfaceTemperatureKelvin, double solidusTemperatureKelvin, double liquidusTemperatureKelvin,
     double mobileDepthMeters, double liquidMassFraction, double meltPercolationThreshold) noexcept {
@@ -133,10 +135,21 @@ inline constexpr double farStaticMagmaCrustRefreshSeconds = 8.0;
     const double moltenBulkTemperatureKelvin = std::max(surfaceTemperatureKelvin, inferredBulkTemperatureKelvin);
     const double exposedSkinRampWeight =
         magmaCrustSmoothRamp(surfaceTemperatureKelvin, exposedMagmaSkinRampStartKelvin, exposedMagmaSkinRampFullKelvin);
-    if (exposedSkinRampWeight >= 1.0) {
+    const double depthRampWeight =
+        magmaCrustSmoothRamp(mobileDepthMeters, magmaCrustMinimumDepthMeters, magmaCrustFullDepthMeters);
+    const double percolationRampEnd = std::min(1.0, meltPercolationThreshold + exposedMagmaPercolationRampWidth);
+    const double percolationRampWeight =
+        percolationRampEnd > meltPercolationThreshold
+            ? magmaCrustSmoothRamp(clampedLiquidFraction, meltPercolationThreshold, percolationRampEnd)
+            : 1.0;
+    const double recoveryBlendWeight = exposedSkinRampWeight * depthRampWeight * percolationRampWeight;
+    if (!(recoveryBlendWeight > 0.0)) {
+        return surfaceTemperatureKelvin;
+    }
+    if (recoveryBlendWeight >= 1.0) {
         return moltenBulkTemperatureKelvin;
     }
-    return surfaceTemperatureKelvin + exposedSkinRampWeight * (moltenBulkTemperatureKelvin - surfaceTemperatureKelvin);
+    return surfaceTemperatureKelvin + recoveryBlendWeight * (moltenBulkTemperatureKelvin - surfaceTemperatureKelvin);
 }
 
 // Fast O(1) gate returning true only when a planetary or flow sample represents genuinely molten silicate rock above
