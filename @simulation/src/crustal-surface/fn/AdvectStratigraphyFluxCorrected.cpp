@@ -192,26 +192,12 @@ void applyZalesakFluxCorrectionPass(const PrecomputedAdvectionStencil& stencil, 
         });
 }
 
-} // namespace
-
-FluxCorrectedAdvectionStepMetrics advectLayerFluxCorrectedTransport(
-    const PrecomputedAdvectionStencil& stencil, const SpeciesPropertyLookup& lookup, std::uint32_t cellCount,
-    std::size_t edgeCount, std::uint32_t layerIndex, CrustalSurfaceState& stateInOut, LayerAdvectionScratch& scratch,
-    core::WorkQueue* workQueue) {
-    const bool trackProvenance = isCrustalProvenanceActive(stateInOut.provenanceState, cellCount);
-    captureStratigraphyLayerSnapshot(stateInOut, layerIndex, scratch.snapshot, workQueue);
-    const auto& priorThickness = scratch.snapshot.priorThicknessMeters;
-
-    const std::size_t chunkCount =
-        std::max<std::size_t>(1U, (static_cast<std::size_t>(cellCount) + stratigraphyAdvectionChunkSize - 1U) /
-                                      stratigraphyAdvectionChunkSize);
-    scratch.chunkInventories.resize(chunkCount);
-    for (auto& chunk : scratch.chunkInventories) {
-        chunk.cellIndices.clear();
-        chunk.entryCounts.clear();
-        chunk.speciesEntries.clear();
-    }
-    scratch.priorThicknessDoubleMeters.resize(cellCount);
+// Evaluates 3-stage SSP-RK3 4th-order finite-volume edge fluxes limited by Zalesak (1979) Eq. 14-17 bounds and
+// 1-ULP donor outflow realizability from scratch.priorThicknessDoubleMeters into scratch.acceptedEdgeVolumesCubicMeters
+// and scratch.donorOutflowScales / scratch.scaledOutflowVolumesCubicMeters.
+void computeFluxCorrectedEdgeVolumes(const PrecomputedAdvectionStencil& stencil, std::uint32_t cellCount,
+                                     std::size_t edgeCount, std::size_t chunkCount, LayerAdvectionScratch& scratch,
+                                     core::WorkQueue* workQueue) {
     scratch.lowOrderThicknessMeters.resize(cellCount);
     scratch.lowOrderOutflowVolumesCubicMeters.resize(cellCount);
     scratch.stageOneThicknessMeters.resize(cellCount);
@@ -231,27 +217,6 @@ FluxCorrectedAdvectionStepMetrics advectLayerFluxCorrectedTransport(
     scratch.chunkBeforeVolumesCubicMeters.assign(chunkCount, 0.0);
     scratch.chunkAfterVolumesCubicMeters.assign(chunkCount, 0.0);
     scratch.chunkSafetyScaleActivations.assign(chunkCount, 0U);
-    if (trackProvenance) {
-        scratch.priorLayerDensitiesKilogramsPerCubicMeter.resize(cellCount);
-    }
-
-    dispatchStratigraphyAdvectionChunks(
-        cellCount, workQueue, [&](std::size_t /*chunkIndex*/, std::size_t beginCell, std::size_t endCell) noexcept {
-            for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
-                const auto currentCell = static_cast<std::uint32_t>(cellIndex);
-                const double thickness = std::max(static_cast<double>(priorThickness[currentCell]), 0.0);
-                scratch.priorThicknessDoubleMeters[currentCell] = thickness;
-                if (trackProvenance) {
-                    const std::uint32_t priorSlot = scratch.snapshot.priorInventorySlots.empty()
-                                                        ? invalidStratigraphyInventorySlot
-                                                        : scratch.snapshot.priorInventorySlots[currentCell];
-                    scratch.priorLayerDensitiesKilogramsPerCubicMeter[currentCell] =
-                        (thickness > 0.0) ? computeLayerDensityKilogramsPerCubicMeterWithSlot(
-                                                stateInOut, lookup, layerIndex, currentCell, priorSlot, true)
-                                          : 0.0;
-                }
-            }
-        });
 
     // Stage 1: low-order upwind flux + 1st SSP-RK3 4th-order flux stage (Shu & Osher 1988).
     evaluateFourthOrderFluxStage(stencil, cellCount, edgeCount, scratch.priorThicknessDoubleMeters, scratch, workQueue);
@@ -353,6 +318,70 @@ FluxCorrectedAdvectionStepMetrics advectLayerFluxCorrectedTransport(
             }
             scratch.chunkSafetyScaleActivations[chunkIndex] = localActivations;
         });
+}
+
+[[nodiscard]] FluxCorrectedAdvectionStepMetrics summarizeFluxCorrectedConservation(
+    std::size_t chunkCount, const LayerAdvectionScratch& scratch) noexcept {
+    world::CompensatedSum totalBeforeVolume{};
+    world::CompensatedSum totalAfterVolume{};
+    std::uint32_t totalSafetyActivations = 0U;
+    for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+        world::accumulate(totalBeforeVolume, scratch.chunkBeforeVolumesCubicMeters[chunkIndex]);
+        world::accumulate(totalAfterVolume, scratch.chunkAfterVolumesCubicMeters[chunkIndex]);
+        totalSafetyActivations += scratch.chunkSafetyScaleActivations[chunkIndex];
+    }
+    const double beforeVolume = world::combined(totalBeforeVolume);
+    const double afterVolume = world::combined(totalAfterVolume);
+    return FluxCorrectedAdvectionStepMetrics{
+        .volumeConservationRelativeError =
+            beforeVolume > 0.0 ? (std::abs(afterVolume - beforeVolume) / beforeVolume) : 0.0,
+        .donorSafetyScaleActivationCount = totalSafetyActivations,
+    };
+}
+
+} // namespace
+
+FluxCorrectedAdvectionStepMetrics advectLayerFluxCorrectedTransport(
+    const PrecomputedAdvectionStencil& stencil, const SpeciesPropertyLookup& lookup, std::uint32_t cellCount,
+    std::size_t edgeCount, std::uint32_t layerIndex, CrustalSurfaceState& stateInOut, LayerAdvectionScratch& scratch,
+    core::WorkQueue* workQueue) {
+    const bool trackProvenance = isCrustalProvenanceActive(stateInOut.provenanceState, cellCount);
+    captureStratigraphyLayerSnapshot(stateInOut, layerIndex, scratch.snapshot, workQueue);
+    const auto& priorThickness = scratch.snapshot.priorThicknessMeters;
+
+    const std::size_t chunkCount =
+        std::max<std::size_t>(1U, (static_cast<std::size_t>(cellCount) + stratigraphyAdvectionChunkSize - 1U) /
+                                      stratigraphyAdvectionChunkSize);
+    scratch.chunkInventories.resize(chunkCount);
+    for (auto& chunk : scratch.chunkInventories) {
+        chunk.cellIndices.clear();
+        chunk.entryCounts.clear();
+        chunk.speciesEntries.clear();
+    }
+    scratch.priorThicknessDoubleMeters.resize(cellCount);
+    if (trackProvenance) {
+        scratch.priorLayerDensitiesKilogramsPerCubicMeter.resize(cellCount);
+    }
+
+    dispatchStratigraphyAdvectionChunks(
+        cellCount, workQueue, [&](std::size_t /*chunkIndex*/, std::size_t beginCell, std::size_t endCell) noexcept {
+            for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+                const auto currentCell = static_cast<std::uint32_t>(cellIndex);
+                const double thickness = std::max(static_cast<double>(priorThickness[currentCell]), 0.0);
+                scratch.priorThicknessDoubleMeters[currentCell] = thickness;
+                if (trackProvenance) {
+                    const std::uint32_t priorSlot = scratch.snapshot.priorInventorySlots.empty()
+                                                        ? invalidStratigraphyInventorySlot
+                                                        : scratch.snapshot.priorInventorySlots[currentCell];
+                    scratch.priorLayerDensitiesKilogramsPerCubicMeter[currentCell] =
+                        (thickness > 0.0) ? computeLayerDensityKilogramsPerCubicMeterWithSlot(
+                                                stateInOut, lookup, layerIndex, currentCell, priorSlot, true)
+                                          : 0.0;
+                }
+            }
+        });
+
+    computeFluxCorrectedEdgeVolumes(stencil, cellCount, edgeCount, chunkCount, scratch, workQueue);
 
     // Conservative parallel multi-species gather (exact 1T == NT bitwise parity).
     dispatchStratigraphyAdvectionChunks(
@@ -453,21 +482,66 @@ FluxCorrectedAdvectionStepMetrics advectLayerFluxCorrectedTransport(
             scratch.provenanceIncomingFluxes, maximumAdvectionNeighborsPerCell, workQueue);
     }
 
-    world::CompensatedSum totalBeforeVolume{};
-    world::CompensatedSum totalAfterVolume{};
-    std::uint32_t totalSafetyActivations = 0U;
-    for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
-        world::accumulate(totalBeforeVolume, scratch.chunkBeforeVolumesCubicMeters[chunkIndex]);
-        world::accumulate(totalAfterVolume, scratch.chunkAfterVolumesCubicMeters[chunkIndex]);
-        totalSafetyActivations += scratch.chunkSafetyScaleActivations[chunkIndex];
+    return summarizeFluxCorrectedConservation(chunkCount, scratch);
+}
+
+FluxCorrectedAdvectionStepMetrics advectExtensiveScalarFluxCorrectedTransport(
+    const PrecomputedAdvectionStencil& stencil, std::uint32_t cellCount, std::size_t edgeCount,
+    std::vector<float>& scalarThicknessMetersInOut, LayerAdvectionScratch& scratch, core::WorkQueue* workQueue) {
+    if (cellCount == 0U || scalarThicknessMetersInOut.size() != cellCount) {
+        return FluxCorrectedAdvectionStepMetrics{};
     }
-    const double beforeVolume = world::combined(totalBeforeVolume);
-    const double afterVolume = world::combined(totalAfterVolume);
-    return FluxCorrectedAdvectionStepMetrics{
-        .volumeConservationRelativeError =
-            beforeVolume > 0.0 ? (std::abs(afterVolume - beforeVolume) / beforeVolume) : 0.0,
-        .donorSafetyScaleActivationCount = totalSafetyActivations,
-    };
+    const std::size_t chunkCount =
+        std::max<std::size_t>(1U, (static_cast<std::size_t>(cellCount) + stratigraphyAdvectionChunkSize - 1U) /
+                                      stratigraphyAdvectionChunkSize);
+    scratch.priorThicknessDoubleMeters.resize(cellCount);
+    dispatchStratigraphyAdvectionChunks(
+        cellCount, workQueue, [&](std::size_t /*chunkIndex*/, std::size_t beginCell, std::size_t endCell) noexcept {
+            for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+                scratch.priorThicknessDoubleMeters[cellIndex] =
+                    std::max(static_cast<double>(scalarThicknessMetersInOut[cellIndex]), 0.0);
+            }
+        });
+
+    computeFluxCorrectedEdgeVolumes(stencil, cellCount, edgeCount, chunkCount, scratch, workQueue);
+
+    dispatchStratigraphyAdvectionChunks(
+        cellCount, workQueue, [&](std::size_t chunkIndex, std::size_t beginCell, std::size_t endCell) noexcept {
+            world::CompensatedSum localBeforeVolume{};
+            world::CompensatedSum localAfterVolume{};
+            for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+                const auto currentCell = static_cast<std::uint32_t>(cellIndex);
+                const double cellArea = stencil.cellAreaSquareMeters[currentCell];
+                const double inverseCellArea = stencil.inverseCellAreaPerSquareMeter[currentCell];
+                const double priorValue = scratch.priorThicknessDoubleMeters[currentCell];
+                if (!(inverseCellArea > 0.0)) {
+                    continue;
+                }
+                world::accumulate(localBeforeVolume, priorValue * cellArea);
+                const double outflowVolume = scratch.scaledOutflowVolumesCubicMeters[currentCell];
+                const double retainedThickness = std::max(0.0, priorValue - (outflowVolume * inverseCellArea));
+                double totalIncomingVolume = 0.0;
+                const std::uint8_t incomingCount = stencil.incomingCounts[currentCell];
+                const std::uint32_t* incoming =
+                    stencil.incomingEdges.data() + (cellIndex * maximumAdvectionNeighborsPerCell);
+                for (std::uint8_t slot = 0U; slot < incomingCount; ++slot) {
+                    const std::uint32_t edgeIndex = incoming[slot];
+                    const std::uint32_t donorCell = stencil.edgeDonorCells[edgeIndex];
+                    const double edgeVolume =
+                        scratch.donorOutflowScales[donorCell] * scratch.acceptedEdgeVolumesCubicMeters[edgeIndex];
+                    if (edgeVolume > 0.0) {
+                        totalIncomingVolume += edgeVolume;
+                    }
+                }
+                const double updatedThickness = retainedThickness + (totalIncomingVolume * inverseCellArea);
+                world::accumulate(localAfterVolume, (retainedThickness * cellArea) + totalIncomingVolume);
+                scalarThicknessMetersInOut[currentCell] = static_cast<float>(updatedThickness);
+            }
+            scratch.chunkBeforeVolumesCubicMeters[chunkIndex] = world::combined(localBeforeVolume);
+            scratch.chunkAfterVolumesCubicMeters[chunkIndex] = world::combined(localAfterVolume);
+        });
+
+    return summarizeFluxCorrectedConservation(chunkCount, scratch);
 }
 
 } // namespace derivean::simulation::crustalSurface

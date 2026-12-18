@@ -26,6 +26,6 @@ struct CrustalChannelFlowSummary {
 [[nodiscard]] CrustalChannelFlowSummary solveImplicitCrustalChannelFlow(
     const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, const SpeciesPropertyLookup& lookup,
     const StratigraphyEvolutionInputs& inputs, double durationSeconds, CrustalSurfaceState& stateInOut,
-    core::WorkQueue* workQueue = nullptr);
+    core::WorkQueue* workQueue = nullptr, std::uint32_t forcedFixedSubstepCount = 0U);
 
 } // namespace derivean::simulation::crustalSurface

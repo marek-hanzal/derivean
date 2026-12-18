@@ -29,16 +29,21 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
                              std::vector<double>* mantleDynamicTopographyMetersOut = nullptr,
                              std::vector<double>* thermalSubsidenceMetersPerThicknessMeterOut = nullptr,
                              std::vector<double>* upperMantleHorizontalDivergencesPerSecondOut = nullptr,
-                             std::vector<double>* thermalNegativeBuoyancyPerThicknessMeterOut = nullptr);
+                             std::vector<double>* thermalNegativeBuoyancyPerThicknessMeterOut = nullptr,
+                             std::vector<double>* localThermalKeelSurvivalOut = nullptr,
+                             std::vector<double>* keelIsopycnicUpliftMetersPerKeelMeterOut = nullptr);
 
-// Composes smoothed exact zero-mean dynamic topography [m] from mantle dynamic pressure topography and current
-// thermal lithosphere thickness (Hager et al. 1985; Parsons & Sclater 1977; Stein & Stein 1992).
+// Composes smoothed exact zero-mean dynamic topography [m] from mantle dynamic pressure topography, current thermal
+// lithosphere thickness, and Jordan (1978) depleted harzburgite keel chemical buoyancy (Hager et al. 1985; Parsons &
+// Sclater 1977; Stein & Stein 1992; Jordan 1978; Schutt & Lesher 2006).
 void composeZeroMeanDynamicTopographyMeters(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
                                             std::span<const double> mantleDynamicTopographyMeters,
                                             std::span<const double> thermalSubsidenceMetersPerThicknessMeter,
                                             std::span<const float> thermalLithosphereThicknessMeters,
                                             std::uint32_t coarseToFineSmoothingPasses,
                                             std::vector<double>& dynamicTopographyMetersOut,
-                                            core::WorkQueue* workQueue = nullptr);
+                                            core::WorkQueue* workQueue = nullptr,
+                                            std::span<const double> keelIsopycnicUpliftMetersPerKeelMeter = {},
+                                            std::span<const float> depletedMantleKeelThicknessMeters = {});
 
 } // namespace derivean::simulation::crustalSurface

@@ -5,6 +5,7 @@
 #include "crustal-surface/fn/ApplyContinuousRidgeDecompression.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
+#include "crustal-surface/constant/CratonicKeelConstants.hpp"
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
 #include "crustal-surface/fn/TransportCrustalProvenance.hpp"
 #include "matter/fn/MaterialTotals.hpp"
@@ -116,6 +117,7 @@ RidgeDecompressionSubstepSummary applyContinuousRidgeDecompressionSubstep(
     const bool hasUpperMantleDensity = inputs.upperMantleDensityKilogramsPerCubicMeter.size() == cellCount;
     const bool hasSurfaceGravity = inputs.surfaceGravityMetersPerSecondSquared.size() == cellCount;
     const bool hasThermalLithosphere = stateInOut.thermalLithosphereThicknessMeters.size() == cellCount;
+    const bool hasDepletedKeel = stateInOut.depletedMantleKeelThicknessMeters.size() == cellCount;
     const bool hasPlasticDamage = stateInOut.plasticDamage.size() == cellCount;
     const bool trackProvenance = isCrustalProvenanceActive(stateInOut.provenanceState, cellCount);
 
@@ -179,6 +181,11 @@ RidgeDecompressionSubstepSummary applyContinuousRidgeDecompressionSubstep(
                     hasThermalLithosphere
                         ? std::clamp(static_cast<double>(stateInOut.thermalLithosphereThicknessMeters[currentCell]),
                                      0.0, maximumThermalLithosphereThicknessMeters)
+                        : 0.0;
+                double localDepletedKeelThickness =
+                    hasDepletedKeel
+                        ? std::clamp(static_cast<double>(stateInOut.depletedMantleKeelThicknessMeters[currentCell]),
+                                     0.0, maximumDepletedMantleKeelThicknessMeters)
                         : 0.0;
                 double localDamage =
                     hasPlasticDamage ? std::clamp(static_cast<double>(stateInOut.plasticDamage[currentCell]), 0.0, 1.0)
@@ -259,6 +266,9 @@ RidgeDecompressionSubstepSummary applyContinuousRidgeDecompressionSubstep(
                                 ((1.0 - microRejuvenationFraction) * localThermalThickness) +
                                 (microRejuvenationFraction * spreadingRidgeAccretionThicknessMeters);
                         }
+                        if (microSeafloorCreationFraction > 1.0e-12 && localDepletedKeelThickness > 0.0) {
+                            localDepletedKeelThickness *= (1.0 - microSeafloorCreationFraction);
+                        }
                         localThermalThickness = advanceSingleCellThermalLithosphereCooling(
                             localThermalThickness, solidCoherence, microDurationSeconds);
                     }
@@ -267,6 +277,10 @@ RidgeDecompressionSubstepSummary applyContinuousRidgeDecompressionSubstep(
                 if (hasThermalLithosphere) {
                     stateInOut.thermalLithosphereThicknessMeters[currentCell] =
                         static_cast<float>(localThermalThickness);
+                }
+                if (hasDepletedKeel) {
+                    stateInOut.depletedMantleKeelThicknessMeters[currentCell] =
+                        static_cast<float>(localDepletedKeelThickness);
                 }
                 if (!(totalAccretedThicknessMeters > 1.0e-12)) {
                     continue;

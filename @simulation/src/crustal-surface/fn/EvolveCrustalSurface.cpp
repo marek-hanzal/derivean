@@ -231,6 +231,9 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
                 static_cast<float>(std::max(initialThickness, 0.0));
         }
     }
+    if (workingState.depletedMantleKeelThicknessMeters.size() != surfaceGrid.totalCellCount) {
+        workingState.depletedMantleKeelThicknessMeters.assign(surfaceGrid.totalCellCount, 0.0F);
+    }
     if (workingState.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter.size() != surfaceGrid.totalCellCount) {
         workingState.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter.assign(surfaceGrid.totalCellCount, 0.0F);
     }
@@ -260,11 +263,14 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
     std::vector<double> thermalLithosphereThicknesses;
     std::vector<double> thermalNegativeBuoyancyMass;
     std::vector<double> thermalNegativeBuoyancyPerThicknessMeter;
+    std::vector<double> localThermalKeelSurvival;
+    std::vector<double> keelIsopycnicUpliftMetersPerKeelMeter;
     populateThinShellInputs(surfaceGrid, *mapping, fields, states, lookup, mantleInputs, workingState, configuration,
                             thinShellInputs, upperMantleTemperatures, upperMantleDensities, dynamicTopography,
                             thermalLithosphereThicknesses, &thermalNegativeBuoyancyMass, workQueue,
                             &mantleDynamicTopography, &thermalSubsidenceMetersPerThicknessMeter,
-                            &upperMantleHorizontalDivergences, &thermalNegativeBuoyancyPerThicknessMeter);
+                            &upperMantleHorizontalDivergences, &thermalNegativeBuoyancyPerThicknessMeter,
+                            &localThermalKeelSurvival, &keelIsopycnicUpliftMetersPerKeelMeter);
     thinShellInputs.freeSurfaceStabilizationDurationSeconds = std::max(durationSeconds, 0.0);
 
     CrustalSurfaceResult result{};
@@ -303,6 +309,7 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
             .thermalNegativeBuoyancyPerThicknessMeter = thermalNegativeBuoyancyPerThicknessMeter,
             .fluidMobilityFactors = thinShellInputs.fluidMobilityFactors,
             .upperMantleHorizontalDivergencesPerSecond = upperMantleHorizontalDivergences,
+            .localThermalKeelSurvivalFactors = localThermalKeelSurvival,
         };
         std::vector<double> trenchFlexuralDrawdownMeters;
         const StratigraphicPetrologySummary petrologySummary =
@@ -311,10 +318,10 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
         const bool recomposedEndOfStepThermalSubsidence = !mantleDynamicTopography.empty();
         if (recomposedEndOfStepThermalSubsidence) {
             const std::uint32_t coarseToFineSmoothingPasses = surfaceLevel > mantleLevel ? 6U : 0U;
-            composeZeroMeanDynamicTopographyMeters(surfaceGrid, mantleDynamicTopography,
-                                                   thermalSubsidenceMetersPerThicknessMeter,
-                                                   workingState.thermalLithosphereThicknessMeters,
-                                                   coarseToFineSmoothingPasses, dynamicTopography, workQueue);
+            composeZeroMeanDynamicTopographyMeters(
+                surfaceGrid, mantleDynamicTopography, thermalSubsidenceMetersPerThicknessMeter,
+                workingState.thermalLithosphereThicknessMeters, coarseToFineSmoothingPasses, dynamicTopography,
+                workQueue, keelIsopycnicUpliftMetersPerKeelMeter, workingState.depletedMantleKeelThicknessMeters);
         }
         if (trenchFlexuralDrawdownMeters.size() == dynamicTopography.size()) {
             for (std::size_t cellIndex = 0U; cellIndex < dynamicTopography.size(); ++cellIndex) {

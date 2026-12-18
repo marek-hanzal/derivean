@@ -1,10 +1,12 @@
-// Cohesive mantle-to-surface thin-shell coupling kernel (~490 lines): barycentrically interpolates L_mantle fields,
-// applies strictly local solid crustal lid shielding and modest Jordan/Pollack/Lenardic dehydrated continental keel
-// physics, couples advected 2D oceanic thermal boundary-layer lithosphere thickness (Parsons & Sclater 1977; Stein &
-// Stein 1992) and persistent one-sided trench slab pull into Turcotte & Schubert Eq. 6.382 ridge push and
-// Hager/Hoggard dynamic topography with exact zero mean.
+// Cohesive mantle-to-surface thin-shell coupling kernel (~570 lines): barycentrically interpolates L_mantle fields,
+// evaluates same-depth conductive+convective temperature at keel reference depth, applies strictly local conserved
+// depleted harzburgite cratonic keel rigidity and Jordan (1978) / Pollack (1986) / Schutt & Lesher (2006) / Pearson
+// et al. (2021) isopycnic chemical buoyancy, couples advected 2D oceanic thermal boundary-layer lithosphere thickness
+// (Parsons & Sclater 1977; Stein & Stein 1992) and persistent one-sided trench slab pull into Turcotte & Schubert Eq.
+// 6.382 ridge push and Hager/Hoggard dynamic topography with exact zero mean.
 #include "crustal-surface/fn/PopulateThinShellInputs.hpp"
 
+#include "crustal-surface/constant/CratonicKeelConstants.hpp"
 #include "crustal-surface/fn/SmoothVoronoiScalarField.hpp"
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
@@ -22,14 +24,61 @@ namespace derivean::simulation::crustalSurface {
 namespace {
 
 constexpr double minimumThinShellThicknessMeters = 1000.0;
-// Mature cratonic buoyant-crust thickness ramp [m] (Rudnick & Gao 2003; Moyen & Martin 2012) and modest local
-// Jordan (1978) / Pollack (1986) / Lenardic et al. (2003) depleted continental tectosphere keel physics.
-constexpr double cratonicOnsetBuoyantThicknessMeters = 4500.0;
-constexpr double cratonicMatureBuoyantThicknessMeters = 11500.0;
-constexpr double maximumCratonicKeelExtensionMeters = 50000.0;
-constexpr double keelThermalReferenceDepthMeters = 100000.0;
-constexpr double cratonicYieldStrengthBoostFactor = 0.75;                   // <= 1.75x dehydrated craton yield boost
-constexpr double cratonicCreepViscosityLogarithmBoost = 2.0794415416798357; // ln(8) <= 8x keel creep boost
+
+// Evaluates physical temperature [K] at exact depth targetDepthMeters along the column's continuous
+// conductive+convective radial profile anchored to (0, T_skin), (z_{K-1}, T_{K-1}), the resolved conductive thermal
+// boundary-layer base (z_BL, T_BL <= T_solidus(z_BL)) when z_BL > z_{K-1}, and (z_{K-2}, T_{K-2}), eliminating the
+// K-2 (~270 km) vs 100 km depth mismatch while returning super-liquidus temperatures whenever 100 km is molten.
+[[nodiscard]] double evaluateColumnTemperatureAtDepthMeters(
+    double targetDepthMeters, double surfaceSkinTemperatureKelvin, double surfaceShellMidDepthMeters,
+    double surfaceShellTemperatureKelvin, double mantleShellMidDepthMeters, double mantleShellTemperatureKelvin,
+    double conductiveLithosphereThicknessMeters, const thermodynamics::MaterialEquationOfState* basementEquation,
+    double mantleDensityKilogramsPerCubicMeter, double gravityMetersPerSecondSquared) noexcept {
+    const double safeSurfaceMidDepth = std::max(surfaceShellMidDepthMeters, 1.0);
+    const double safeMantleMidDepth = std::max(mantleShellMidDepthMeters, safeSurfaceMidDepth + 1.0);
+    const auto interpolateRadialShells = [&](double depthMeters) noexcept {
+        const double clampedDepth = std::max(depthMeters, 0.0);
+        if (clampedDepth <= safeSurfaceMidDepth) {
+            const double fraction = clampedDepth / safeSurfaceMidDepth;
+            return surfaceSkinTemperatureKelvin +
+                   fraction * (surfaceShellTemperatureKelvin - surfaceSkinTemperatureKelvin);
+        }
+        if (clampedDepth <= safeMantleMidDepth) {
+            const double fraction = (clampedDepth - safeSurfaceMidDepth) / (safeMantleMidDepth - safeSurfaceMidDepth);
+            return surfaceShellTemperatureKelvin +
+                   fraction * (mantleShellTemperatureKelvin - surfaceShellTemperatureKelvin);
+        }
+        return mantleShellTemperatureKelvin;
+    };
+
+    const double clampedTargetDepth = std::max(targetDepthMeters, 0.0);
+    if (basementEquation != nullptr && conductiveLithosphereThicknessMeters > safeSurfaceMidDepth) {
+        const double boundaryDepthMeters = std::min(conductiveLithosphereThicknessMeters, safeMantleMidDepth);
+        const double boundaryPressurePascals =
+            mantleDensityKilogramsPerCubicMeter * gravityMetersPerSecondSquared * boundaryDepthMeters;
+        const double boundarySolidusKelvin =
+            thermodynamics::solidusTemperatureKelvin(*basementEquation, boundaryPressurePascals);
+        const double radialAtBoundaryKelvin = interpolateRadialShells(boundaryDepthMeters);
+        const double boundaryTemperatureKelvin =
+            std::max(surfaceShellTemperatureKelvin, std::min(radialAtBoundaryKelvin, boundarySolidusKelvin));
+        if (clampedTargetDepth <= safeSurfaceMidDepth) {
+            return interpolateRadialShells(clampedTargetDepth);
+        }
+        if (clampedTargetDepth <= boundaryDepthMeters) {
+            const double fraction =
+                (clampedTargetDepth - safeSurfaceMidDepth) / std::max(boundaryDepthMeters - safeSurfaceMidDepth, 1.0);
+            return surfaceShellTemperatureKelvin +
+                   fraction * (boundaryTemperatureKelvin - surfaceShellTemperatureKelvin);
+        }
+        if (clampedTargetDepth <= safeMantleMidDepth) {
+            const double fraction =
+                (clampedTargetDepth - boundaryDepthMeters) / std::max(safeMantleMidDepth - boundaryDepthMeters, 1.0);
+            return boundaryTemperatureKelvin + fraction * (mantleShellTemperatureKelvin - boundaryTemperatureKelvin);
+        }
+        return mantleShellTemperatureKelvin;
+    }
+    return interpolateRadialShells(clampedTargetDepth);
+}
 
 void smoothAndCenterDynamicTopographyField(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
                                            std::uint32_t coarseToFineSmoothingPasses,
@@ -66,13 +115,16 @@ void composeZeroMeanDynamicTopographyMeters(const world::voronoiSphere::VoronoiS
                                             std::span<const double> thermalSubsidenceMetersPerThicknessMeter,
                                             std::span<const float> thermalLithosphereThicknessMeters,
                                             std::uint32_t coarseToFineSmoothingPasses,
-                                            std::vector<double>& dynamicTopographyMetersOut,
-                                            core::WorkQueue* workQueue) {
+                                            std::vector<double>& dynamicTopographyMetersOut, core::WorkQueue* workQueue,
+                                            std::span<const double> keelIsopycnicUpliftMetersPerKeelMeter,
+                                            std::span<const float> depletedMantleKeelThicknessMeters) {
     const std::uint32_t cellCount = surfaceGrid.totalCellCount;
     dynamicTopographyMetersOut.assign(cellCount, 0.0);
     const bool hasMantleDynamic = mantleDynamicTopographyMeters.size() == cellCount;
     const bool hasThermalSubsidence = thermalSubsidenceMetersPerThicknessMeter.size() == cellCount &&
                                       thermalLithosphereThicknessMeters.size() == cellCount;
+    const bool hasKeelIsopycnicUplift = keelIsopycnicUpliftMetersPerKeelMeter.size() == cellCount &&
+                                        depletedMantleKeelThicknessMeters.size() == cellCount;
     if (!hasMantleDynamic && !hasThermalSubsidence) {
         return;
     }
@@ -81,9 +133,20 @@ void composeZeroMeanDynamicTopographyMeters(const world::voronoiSphere::VoronoiS
         const double thermalThicknessMeters =
             hasThermalSubsidence ? std::max(static_cast<double>(thermalLithosphereThicknessMeters[cellIndex]), 0.0)
                                  : 0.0;
-        const double thermalComponent =
+        const double rawThermalSubsidence =
             hasThermalSubsidence ? (thermalSubsidenceMetersPerThicknessMeter[cellIndex] * thermalThicknessMeters) : 0.0;
-        dynamicTopographyMetersOut[cellIndex] = mantleComponent + thermalComponent;
+        const double keelThicknessMeters =
+            hasKeelIsopycnicUplift ? std::clamp(static_cast<double>(depletedMantleKeelThicknessMeters[cellIndex]), 0.0,
+                                                maximumDepletedMantleKeelThicknessMeters)
+                                   : 0.0;
+        const double keelUpliftMeters =
+            hasKeelIsopycnicUplift
+                ? (std::max(keelIsopycnicUpliftMetersPerKeelMeter[cellIndex], 0.0) * keelThicknessMeters)
+                : 0.0;
+        // Jordan (1978) isopycnic compensation offsets lithospheric thermal subsidence up to 100% (neutral buoyancy
+        // relative to fertile mantle rather than sinking -2.5 km beneath cooled oceans).
+        const double netThermalComponent = std::min(0.0, rawThermalSubsidence + keelUpliftMeters);
+        dynamicTopographyMetersOut[cellIndex] = mantleComponent + netThermalComponent;
     }
     smoothAndCenterDynamicTopographyField(surfaceGrid, coarseToFineSmoothingPasses, dynamicTopographyMetersOut,
                                           workQueue);
@@ -102,7 +165,9 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
                              std::vector<double>* mantleDynamicTopographyMetersOut,
                              std::vector<double>* thermalSubsidenceMetersPerThicknessMeterOut,
                              std::vector<double>* upperMantleHorizontalDivergencesPerSecondOut,
-                             std::vector<double>* thermalNegativeBuoyancyPerThicknessMeterOut) {
+                             std::vector<double>* thermalNegativeBuoyancyPerThicknessMeterOut,
+                             std::vector<double>* localThermalKeelSurvivalOut,
+                             std::vector<double>* keelIsopycnicUpliftMetersPerKeelMeterOut) {
     const auto& mantleGrid = *fields.grid;
     const std::uint32_t mantleColumnCount = mantleGrid.totalCellCount;
     const std::uint32_t layerCount = fields.radialLayerCount;
@@ -110,13 +175,25 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
     const double totalPlanetMass = world::componentMassKilograms(fields.components);
     constexpr double gravitationalConstant = gravity::newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared;
 
+    std::vector<double> columnSurfaceShellTemperatures(mantleColumnCount, 1200.0);
+    std::vector<double> columnSurfaceShellMidDepthsMeters(mantleColumnCount, 50000.0);
     std::vector<double> columnMantleTemperatures(mantleColumnCount, 1500.0);
+    std::vector<double> columnMantleShellMidDepthsMeters(mantleColumnCount, 250000.0);
     std::vector<double> columnMantleDensities(mantleColumnCount, lookup.defaultMantleDensityKilogramsPerCubicMeter);
     std::vector<double> columnGravities(mantleColumnCount, 9.8);
     for (std::uint32_t columnIndex = 0U; columnIndex < mantleColumnCount; ++columnIndex) {
         const double radius = std::max(fields.surfaceRadiusMeters[columnIndex], 1.0);
+        const std::uint32_t surfaceCell = world::surfaceCellIndex(columnIndex, layerCount);
         const std::uint32_t mantleCell = world::columnCellIndex(columnIndex, upperMantleLayer, layerCount);
+        const double surfaceCentroidRadius = world::columnCellCentroidRadiusMeters(
+            fields.innerRadiusMeters[surfaceCell], fields.outerRadiusMeters[surfaceCell]);
+        const double mantleCentroidRadius = world::columnCellCentroidRadiusMeters(fields.innerRadiusMeters[mantleCell],
+                                                                                  fields.outerRadiusMeters[mantleCell]);
+        const double surfaceMidDepth = std::max(radius - surfaceCentroidRadius, 1.0);
+        columnSurfaceShellTemperatures[columnIndex] = std::max(states[surfaceCell].temperatureKelvin, 300.0);
+        columnSurfaceShellMidDepthsMeters[columnIndex] = surfaceMidDepth;
         columnMantleTemperatures[columnIndex] = std::max(states[mantleCell].temperatureKelvin, 300.0);
+        columnMantleShellMidDepthsMeters[columnIndex] = std::max(radius - mantleCentroidRadius, surfaceMidDepth + 1.0);
         // Evaluate Airy chemical compensation density consistently with crustal EOS reference densities (300 K
         // zero-pressure reference of the column's dominant mantle basement species; Airy 1855; Christensen & Mooney
         // 1995), while thermal density contrast of the cooling lithosphere is tracked separately via Pratt subsidence
@@ -169,6 +246,9 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
     if (thermalNegativeBuoyancyPerThicknessMeterOut != nullptr) {
         thermalNegativeBuoyancyPerThicknessMeterOut->resize(cellCount);
     }
+    if (localThermalKeelSurvivalOut != nullptr) {
+        localThermalKeelSurvivalOut->resize(cellCount);
+    }
     const bool hasDynamicPressure = mantleInputs.upperMantleDynamicPressurePascals.size() == mantleColumnCount;
     const bool hasUpperMantleDivergence =
         mantleInputs.upperMantleHorizontalDivergencesPerSecond.size() == mantleColumnCount;
@@ -186,6 +266,13 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
             thermalSubsidenceMetersPerThicknessMeterOut->clear();
         }
     }
+    if (keelIsopycnicUpliftMetersPerKeelMeterOut != nullptr) {
+        if (hasDynamicPressure) {
+            keelIsopycnicUpliftMetersPerKeelMeterOut->assign(cellCount, 0.0);
+        } else {
+            keelIsopycnicUpliftMetersPerKeelMeterOut->clear();
+        }
+    }
     if (upperMantleHorizontalDivergencesPerSecondOut != nullptr) {
         if (hasUpperMantleDivergence) {
             upperMantleHorizontalDivergencesPerSecondOut->assign(cellCount, 0.0);
@@ -197,6 +284,7 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
     const double maximumLithosphereViscosityRatio =
         std::max(configuration.maximumLithosphereToAsthenosphereViscosityRatio, 1.0);
     const bool hasAdvectedThermalLithosphere = workingState.thermalLithosphereThicknessMeters.size() == cellCount;
+    const bool hasDepletedMantleKeel = workingState.depletedMantleKeelThicknessMeters.size() == cellCount;
     const bool hasSubductedSlabPullState =
         workingState.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter.size() == cellCount &&
         workingState.subductedSlabPullDirectionEast.size() == cellCount &&
@@ -222,7 +310,10 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
             double intactCreep = 0.0;
             double fluidMobility = 0.0;
             double skinTemperature = 0.0;
+            double surfaceShellTemperature = 0.0;
+            double surfaceShellMidDepthMeters = 0.0;
             double mantleTemperature = 0.0;
+            double mantleShellMidDepthMeters = 0.0;
             double mantleDensity = 0.0;
             double gravity = 0.0;
             double dynamicPressure = 0.0;
@@ -240,7 +331,10 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
                 intactCreep += weight * mantleInputs.lithosphereCreepViscositiesPascalSeconds[column];
                 fluidMobility += weight * mantleInputs.surfaceFluidMobilityFactors[column];
                 skinTemperature += weight * mantleInputs.columnRadiatingSurfaceTemperaturesKelvin[column];
+                surfaceShellTemperature += weight * columnSurfaceShellTemperatures[column];
+                surfaceShellMidDepthMeters += weight * columnSurfaceShellMidDepthsMeters[column];
                 mantleTemperature += weight * columnMantleTemperatures[column];
+                mantleShellMidDepthMeters += weight * columnMantleShellMidDepthsMeters[column];
                 mantleDensity += weight * columnMantleDensities[column];
                 gravity += weight * columnGravities[column];
                 if (hasDynamicPressure) {
@@ -340,40 +434,6 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
                 rawFluidMobility * (1.0 - crustalThermalSolidity * crustalLidThicknessFactor);
             const double solidLithosphereCoherence = 1.0 - clampedFluidMobility;
 
-            // Strictly local Jordan (1978) / Pollack (1986) / Lenardic et al. (2003) depleted continental tectosphere
-            // keel: thermal keel survival depends strictly on local upper-mantle temperature vs. the basement rock's
-            // local keel-depth solidus/liquidus (zero global planetary mean and zero double damage weakening; plastic
-            // damage softening applies strictly once in EvaluateThinShellRheology).
-            const double rawCompositionProgress =
-                std::clamp((buoyantDifferentiatedThickness - cratonicOnsetBuoyantThicknessMeters) /
-                               (cratonicMatureBuoyantThicknessMeters - cratonicOnsetBuoyantThicknessMeters),
-                           0.0, 1.0);
-            const double cratonCompositionFactor =
-                rawCompositionProgress * rawCompositionProgress * (3.0 - 2.0 * rawCompositionProgress);
-            double localThermalKeelSurvival = 1.0;
-            if (basementEquation != nullptr) {
-                const double keelReferencePressurePascals =
-                    safeMantleDensity * safeGravity * keelThermalReferenceDepthMeters;
-                const double keelSolidusKelvin =
-                    thermodynamics::solidusTemperatureKelvin(*basementEquation, keelReferencePressurePascals);
-                const double keelLiquidusKelvin =
-                    thermodynamics::liquidusTemperatureKelvin(*basementEquation, keelReferencePressurePascals);
-                const double meltingSpanKelvin = std::max(keelLiquidusKelvin - keelSolidusKelvin, 100.0);
-                const double rawThermalErosion =
-                    std::clamp((mantleTemperature - keelSolidusKelvin) / meltingSpanKelvin, 0.0, 1.0);
-                const double smoothThermalErosion =
-                    rawThermalErosion * rawThermalErosion * (3.0 - 2.0 * rawThermalErosion);
-                localThermalKeelSurvival = 1.0 - smoothThermalErosion;
-            }
-            const double cratonicKeelFactor =
-                cratonCompositionFactor * solidLithosphereCoherence * localThermalKeelSurvival;
-            const double cratonicKeelMeters = cratonicKeelFactor * maximumCratonicKeelExtensionMeters;
-            const double cratonYieldMultiplier = 1.0 + cratonicYieldStrengthBoostFactor * cratonicKeelFactor;
-            const double cratonCreepMultiplier =
-                cratonicKeelFactor > 0.0 ? std::exp(cratonicCreepViscosityLogarithmBoost * cratonicKeelFactor) : 1.0;
-            const double crustalMeanDensity =
-                crustalThickness > 0.0 ? (crustalMass / crustalThickness) : safeMantleDensity;
-
             // Authoritative advected 2D oceanic thermal boundary-layer lithosphere thickness (Parsons & Sclater 1977;
             // Stein & Stein 1992) removes the 47.5 km 3D outer-shell cap while keeping mid-ocean spreading ridges hot
             // and thin (~4 km) and old oceanic basins cold and thick (~60-95 km).
@@ -385,25 +445,70 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
             const double effectiveMechanicalLithosphereBaseMeters =
                 hasAdvectedThermalLithosphere ? oceanicThermalThicknessMeters : std::max(conductiveThickness, 0.0);
 
+            // Strictly local same-depth Jordan (1978) / Pollack (1986) / Lenardic et al. (2003) / Rolf et al. (2012) /
+            // Capitanio et al. (2020) / Pearson et al. (2021) depleted harzburgite cratonic keel: compare T(z_keel)
+            // evaluated at the exact same depth z_keel = 100 km against the basement solidus/liquidus at P(z_keel),
+            // driven strictly by conserved depletedMantleKeelThicknessMeters (zero conjuring from crust thickness alone
+            // and zero double damage weakening; plastic damage softening applies strictly once in
+            // EvaluateThinShellRheology).
+            double localThermalKeelSurvival = 1.0;
+            if (basementEquation != nullptr) {
+                const double keelDepthTemperatureKelvin = evaluateColumnTemperatureAtDepthMeters(
+                    keelThermalReferenceDepthMeters, authoritativeSkinTemperature, surfaceShellMidDepthMeters,
+                    surfaceShellTemperature, mantleShellMidDepthMeters, mantleTemperature,
+                    effectiveMechanicalLithosphereBaseMeters, basementEquation, safeMantleDensity, safeGravity);
+                const double keelReferencePressurePascals =
+                    safeMantleDensity * safeGravity * keelThermalReferenceDepthMeters;
+                const double keelSolidusKelvin =
+                    thermodynamics::solidusTemperatureKelvin(*basementEquation, keelReferencePressurePascals);
+                const double keelLiquidusKelvin =
+                    thermodynamics::liquidusTemperatureKelvin(*basementEquation, keelReferencePressurePascals);
+                const double meltingSpanKelvin = std::max(keelLiquidusKelvin - keelSolidusKelvin, 100.0);
+                const double rawThermalErosion =
+                    std::clamp((keelDepthTemperatureKelvin - keelSolidusKelvin) / meltingSpanKelvin, 0.0, 1.0);
+                const double smoothThermalErosion =
+                    rawThermalErosion * rawThermalErosion * (3.0 - 2.0 * rawThermalErosion);
+                localThermalKeelSurvival = 1.0 - smoothThermalErosion;
+            }
+            if (localThermalKeelSurvivalOut != nullptr) {
+                (*localThermalKeelSurvivalOut)[cellIndex] = localThermalKeelSurvival;
+            }
+
+            const double rawDepletedKeelThicknessMeters =
+                hasDepletedMantleKeel
+                    ? std::clamp(static_cast<double>(workingState.depletedMantleKeelThicknessMeters[cellIndex]), 0.0,
+                                 maximumDepletedMantleKeelThicknessMeters)
+                    : 0.0;
+            const double effectiveKeelThicknessMeters =
+                rawDepletedKeelThicknessMeters * solidLithosphereCoherence * localThermalKeelSurvival;
+            const double rawKeelProgress =
+                std::clamp(effectiveKeelThicknessMeters / matureDepletedKeelThicknessMeters, 0.0, 1.0);
+            const double cratonicKeelFactor = rawKeelProgress * rawKeelProgress * (3.0 - 2.0 * rawKeelProgress);
+            const double cratonYieldMultiplier = 1.0 + cratonicYieldStrengthBoostFactor * cratonicKeelFactor;
+            const double cratonCreepMultiplier =
+                cratonicKeelFactor > 0.0 ? std::exp(cratonicCreepViscosityLogarithmBoost * cratonicKeelFactor) : 1.0;
+            const double crustalMeanDensity =
+                crustalThickness > 0.0 ? (crustalMass / crustalThickness) : safeMantleDensity;
+
             thinShellInputsOut.crustalThicknessMeters[cellIndex] = crustalThickness;
             thinShellInputsOut.crustalDensityKilogramsPerCubicMeter[cellIndex] = crustalMeanDensity;
             thinShellInputsOut.upperMantleDensityKilogramsPerCubicMeter[cellIndex] = safeMantleDensity;
             thinShellInputsOut.lithosphereThicknessMeters[cellIndex] =
-                std::max({effectiveMechanicalLithosphereBaseMeters + cratonicKeelMeters, crustalThickness,
+                std::max({effectiveMechanicalLithosphereBaseMeters + effectiveKeelThicknessMeters, crustalThickness,
                           minimumThinShellThicknessMeters});
             // Cold solid buoyant continental crust carries a conductive continental root up to ~56 km over cool
             // mantle (Jordan 1978; Chapman 1986; Rudnick & Gao 2003), thinning smoothly down to ~32 km where local
-            // upper-mantle heating approaches the keel liquidus.
+            // keel-depth heating approaches the liquidus.
             const double continentalRootShieldCeilingMeters = 32000.0 + 24000.0 * localThermalKeelSurvival;
             const double protectedContinentalColumnMeters =
                 buoyantDifferentiatedThickness +
-                cratonCompositionFactor * std::max(crustalThickness - buoyantDifferentiatedThickness, 4000.0);
+                cratonicKeelFactor * std::max(crustalThickness - buoyantDifferentiatedThickness, 4000.0);
             const double buoyantContinentalShieldThickness =
                 crustalThermalSolidity * std::min(protectedContinentalColumnMeters, continentalRootShieldCeilingMeters);
             const double coldSurfaceChillFloorMeters = 10000.0 * crustalThermalSolidity;
             thermalLithosphereThicknessesOut[cellIndex] = std::max(
-                {effectiveMechanicalLithosphereBaseMeters + 0.5 * cratonicKeelMeters, buoyantContinentalShieldThickness,
-                 coldSurfaceChillFloorMeters, minimumThinShellThicknessMeters});
+                {effectiveMechanicalLithosphereBaseMeters + 0.5 * effectiveKeelThicknessMeters,
+                 buoyantContinentalShieldThickness, coldSurfaceChillFloorMeters, minimumThinShellThicknessMeters});
             if (hasSubductedSlabPullState) {
                 thinShellInputsOut.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter[cellIndex] = std::max(
                     static_cast<double>(workingState.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter[cellIndex]),
@@ -432,21 +537,21 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
             upperMantleDensitiesOut[cellIndex] = safeMantleDensity;
             // Physical mantle dynamic topography Delta_h_dyn = sigma_rr / (rho_mantle * g) from viscosity-stratified
             // Hager et al. (1985) upper-mantle radial normal stress, plus Parsons & Sclater (1977) / Turcotte &
-            // Schubert (2014) conductive thermal lithospheric Pratt subsidence -0.5 * alpha * (T_m - T_s) * H_cond
-            // (both modulated by solid lithospheric coherence; exact global zero-mean enforced below).
+            // Schubert (2014) conductive thermal lithospheric Pratt subsidence offset by Jordan (1978) / Schutt &
+            // Lesher (2006) / Pearson et al. (2021) depleted harzburgite chemical buoyancy (up to 100% isopycnic
+            // compensation; exact global zero-mean enforced below).
             const double mantleThermalExpansion =
                 (basementEquation != nullptr && basementEquation->thermalExpansionCoefficientPerKelvin > 0.0)
                     ? basementEquation->thermalExpansionCoefficientPerKelvin
                     : 3.0e-5;
-            // Exact Parsons & Sclater (1977) / Stein & Stein (1992) / Turcotte & Schubert (2014 Eq. 4.132 & 6.382)
-            // conductive thermal boundary-layer mass excess across oceanicThermalThicknessMeters (already modulated
-            // once by solidLithosphereCoherence): thin spreading ridges sit high (zero subsidence) while mature
-            // 60-95 km oceanic plates subside -1.5..-3.5 km and develop negative thermal buoyancy for pre-eclogite
-            // subduction initiation and full-strength ridge push.
             const double linearThermalDeficitKelvin =
                 0.5 * std::max(0.0, solidLithosphereBaseTemperature - authoritativeSkinTemperature);
-            const double thermalLithosphereNegativeBuoyancyMass =
+            const double rawThermalNegativeBuoyancyMass =
                 safeMantleDensity * mantleThermalExpansion * linearThermalDeficitKelvin * oceanicThermalThicknessMeters;
+            const double keelChemicalBuoyancyMass =
+                depletedHarzburgiteDensityDeficitKilogramsPerCubicMeter * effectiveKeelThicknessMeters;
+            const double thermalLithosphereNegativeBuoyancyMass =
+                std::max(0.0, rawThermalNegativeBuoyancyMass - keelChemicalBuoyancyMass);
             const double thermalSubsidenceMeters = -thermalLithosphereNegativeBuoyancyMass / safeMantleDensity;
             thinShellInputsOut.thermalLithospherePotentialNewtonsPerMeter[cellIndex] =
                 (1.0 / 3.0) * safeGravity * oceanicThermalThicknessMeters * thermalLithosphereNegativeBuoyancyMass;
@@ -471,6 +576,11 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
                 if (thermalSubsidenceMetersPerThicknessMeterOut != nullptr) {
                     (*thermalSubsidenceMetersPerThicknessMeterOut)[cellIndex] =
                         -mantleThermalExpansion * linearThermalDeficitKelvin * solidLithosphereCoherence;
+                }
+                if (keelIsopycnicUpliftMetersPerKeelMeterOut != nullptr) {
+                    (*keelIsopycnicUpliftMetersPerKeelMeterOut)[cellIndex] =
+                        (depletedHarzburgiteDensityDeficitKilogramsPerCubicMeter / safeMantleDensity) *
+                        solidLithosphereCoherence * localThermalKeelSurvival;
                 }
             }
             dynamicTopographyOut[cellIndex] =

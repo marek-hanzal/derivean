@@ -5,6 +5,7 @@
 // and coordinates convergent subduction + offset arcs, petrology, ductile channel flow, and Airy isostasy.
 #include "crustal-surface/fn/AdvectCrustalStratigraphy.hpp"
 
+#include "crustal-surface/constant/CratonicKeelConstants.hpp"
 #include "crustal-surface/fn/AdvectStratigraphyFluxCorrected.hpp"
 #include "crustal-surface/fn/ApplyContinuousRidgeDecompression.hpp"
 #include "crustal-surface/fn/ApplyConvergentSubductionAndArcs.hpp"
@@ -322,6 +323,11 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
                                        return damage > 0.0F;
                                    });
         const bool hasThermalLithosphere = stateInOut.thermalLithosphereThicknessMeters.size() == cellCount;
+        const bool hasAnyDepletedKeel =
+            stateInOut.depletedMantleKeelThicknessMeters.size() == cellCount &&
+            std::ranges::any_of(stateInOut.depletedMantleKeelThicknessMeters, [](float thickness) noexcept {
+                return thickness > 0.0F;
+            });
 
         std::vector<double> cellAccretedMassKilograms(cellCount, 0.0);
         world::CompensatedSum totalAccretedVolume{};
@@ -339,6 +345,14 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
                                                       stateInOut, advectionScratch, workQueue);
                 maximumAdvectionRelativeError =
                     std::max(maximumAdvectionRelativeError, substepMetrics.volumeConservationRelativeError);
+            }
+            if (hasAnyDepletedKeel) {
+                const FluxCorrectedAdvectionStepMetrics keelSubstepMetrics =
+                    advectExtensiveScalarFluxCorrectedTransport(advectionStencil, cellCount, edgeCount,
+                                                                stateInOut.depletedMantleKeelThicknessMeters,
+                                                                advectionScratch, workQueue);
+                maximumAdvectionRelativeError =
+                    std::max(maximumAdvectionRelativeError, keelSubstepMetrics.volumeConservationRelativeError);
             }
             if (hasAnyPlasticDamage) {
                 advectIntensiveScalarSlopeLimitedGather(advectionStencil, cellCount, edgeCount,
@@ -372,14 +386,45 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
                                                 stateInOut.thermalLithosphereThicknessMeters, workQueue);
     }
 
-    // P1-02: Recompute post-advection, post-rejuvenation, post-cooling thermal negative buoyancy and consistent
-    // lithosphere thickness before subduction, petrology, and channel flow so cooling and ridge rejuvenation take
-    // effect on the same step (including Step 1 zero-to-cooled oceanic lid transitions).
+    // Thermally erode depleted harzburgite cratonic keel where 100 km mantle temperature exceeds solidus
+    // (localThermalKeelSurvival < 1.0) and enforce the physical deep convecting mantle mixing ceiling (~120 km;
+    // Capitanio et al. 2020; Pearson et al. 2021).
+    if (durationSeconds > 0.0 && stateInOut.depletedMantleKeelThicknessMeters.size() == cellCount) {
+        const bool hasThermalSurvival = inputs.localThermalKeelSurvivalFactors.size() == cellCount;
+        dispatchStratigraphyAdvectionChunks(
+            cellCount, workQueue, [&](std::size_t /*chunkIndex*/, std::size_t beginCell, std::size_t endCell) noexcept {
+                for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+                    const double currentKeel =
+                        std::max(static_cast<double>(stateInOut.depletedMantleKeelThicknessMeters[cellIndex]), 0.0);
+                    if (!(currentKeel > 0.0)) {
+                        continue;
+                    }
+                    double updatedKeel = std::min(currentKeel, maximumDepletedMantleKeelThicknessMeters);
+                    if (hasThermalSurvival) {
+                        const double thermalSurvival =
+                            std::clamp(inputs.localThermalKeelSurvivalFactors[cellIndex], 0.0, 1.0);
+                        if (thermalSurvival < 1.0) {
+                            const double erosionExponent = std::min(((1.0 - thermalSurvival) * durationSeconds) /
+                                                                        depletedKeelThermalErosionTimescaleSeconds,
+                                                                    60.0);
+                            updatedKeel *= std::exp(-erosionExponent);
+                        }
+                    }
+                    stateInOut.depletedMantleKeelThicknessMeters[cellIndex] = static_cast<float>(updatedKeel);
+                }
+            });
+    }
+
+    // P1-02: Recompute post-advection, post-rejuvenation, post-cooling thermal negative buoyancy (including Jordan
+    // 1978 depleted harzburgite keel chemical buoyancy offset) and consistent lithosphere thickness before subduction,
+    // petrology, and channel flow so cooling, keel advection, and ridge rejuvenation take effect on the same step.
     StratigraphyEvolutionInputs postCoolingInputs = inputs;
     std::vector<double> updatedThermalNegativeBuoyancyMass;
     std::vector<double> updatedLithosphereThicknessMeters;
     if (stateInOut.thermalLithosphereThicknessMeters.size() == cellCount) {
         const bool hasFluidMobility = inputs.fluidMobilityFactors.size() == cellCount;
+        const bool hasDepletedKeel = stateInOut.depletedMantleKeelThicknessMeters.size() == cellCount;
+        const bool hasThermalSurvival = inputs.localThermalKeelSurvivalFactors.size() == cellCount;
         const bool hasBuoyancyPerThickness = inputs.thermalNegativeBuoyancyPerThicknessMeter.size() == cellCount;
         const bool canDeriveBuoyancyFallback = !hasBuoyancyPerThickness &&
                                                inputs.thermalNegativeBuoyancyMassPerSquareMeter.empty() &&
@@ -412,16 +457,16 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
                 cellCount, workQueue,
                 [&](std::size_t /*chunkIndex*/, std::size_t beginCell, std::size_t endCell) noexcept {
                     for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+                        const double solidCoherence =
+                            hasFluidMobility ? std::clamp(1.0 - inputs.fluidMobilityFactors[cellIndex], 0.0, 1.0) : 1.0;
                         const double updatedThermalThickness =
                             std::max(static_cast<double>(stateInOut.thermalLithosphereThicknessMeters[cellIndex]), 0.0);
+                        double rawThermalNegativeBuoyancyMass = 0.0;
                         if (hasBuoyancyPerThickness) {
-                            updatedThermalNegativeBuoyancyMass[cellIndex] =
+                            rawThermalNegativeBuoyancyMass =
                                 std::max(inputs.thermalNegativeBuoyancyPerThicknessMeter[cellIndex], 0.0) *
                                 updatedThermalThickness;
                         } else {
-                            const double solidCoherence =
-                                hasFluidMobility ? std::clamp(1.0 - inputs.fluidMobilityFactors[cellIndex], 0.0, 1.0)
-                                                 : 1.0;
                             const double safeMantleDensity =
                                 std::max(inputs.upperMantleDensityKilogramsPerCubicMeter[cellIndex], 1.0);
                             const double skinTemperature = std::max(
@@ -433,10 +478,23 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
                             }
                             const double linearThermalDeficitKelvin =
                                 0.5 * std::max(0.0, solidBaseTemperature - skinTemperature);
-                            updatedThermalNegativeBuoyancyMass[cellIndex] = safeMantleDensity * mantleThermalExpansion *
-                                                                            linearThermalDeficitKelvin *
-                                                                            solidCoherence * updatedThermalThickness;
+                            rawThermalNegativeBuoyancyMass = safeMantleDensity * mantleThermalExpansion *
+                                                             linearThermalDeficitKelvin * solidCoherence *
+                                                             updatedThermalThickness;
                         }
+                        const double keelThickness =
+                            hasDepletedKeel ? std::clamp(static_cast<double>(
+                                                             stateInOut.depletedMantleKeelThicknessMeters[cellIndex]),
+                                                         0.0, maximumDepletedMantleKeelThicknessMeters)
+                                            : 0.0;
+                        const double thermalSurvival =
+                            hasThermalSurvival ? std::clamp(inputs.localThermalKeelSurvivalFactors[cellIndex], 0.0, 1.0)
+                                               : 1.0;
+                        const double keelChemicalBuoyancyMass =
+                            depletedHarzburgiteDensityDeficitKilogramsPerCubicMeter * keelThickness * solidCoherence *
+                            thermalSurvival;
+                        updatedThermalNegativeBuoyancyMass[cellIndex] =
+                            std::max(0.0, rawThermalNegativeBuoyancyMass - keelChemicalBuoyancyMass);
                     }
                 });
             postCoolingInputs.thermalNegativeBuoyancyMassPerSquareMeter = updatedThermalNegativeBuoyancyMass;
@@ -451,8 +509,18 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
                             hasFluidMobility ? std::clamp(1.0 - inputs.fluidMobilityFactors[cellIndex], 0.0, 1.0) : 1.0;
                         const double updatedThermalThickness =
                             std::max(static_cast<double>(stateInOut.thermalLithosphereThicknessMeters[cellIndex]), 0.0);
-                        updatedLithosphereThicknessMeters[cellIndex] = std::max(
-                            inputs.lithosphereThicknessMeters[cellIndex], solidCoherence * updatedThermalThickness);
+                        const double keelThickness =
+                            hasDepletedKeel ? std::clamp(static_cast<double>(
+                                                             stateInOut.depletedMantleKeelThicknessMeters[cellIndex]),
+                                                         0.0, maximumDepletedMantleKeelThicknessMeters)
+                                            : 0.0;
+                        const double thermalSurvival =
+                            hasThermalSurvival ? std::clamp(inputs.localThermalKeelSurvivalFactors[cellIndex], 0.0, 1.0)
+                                               : 1.0;
+                        const double effectiveKeelMeters = keelThickness * solidCoherence * thermalSurvival;
+                        updatedLithosphereThicknessMeters[cellIndex] =
+                            std::max(inputs.lithosphereThicknessMeters[cellIndex],
+                                     solidCoherence * updatedThermalThickness + 0.5 * effectiveKeelMeters);
                     }
                 });
             postCoolingInputs.lithosphereThicknessMeters = updatedLithosphereThicknessMeters;

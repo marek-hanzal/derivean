@@ -57,4 +57,12 @@ struct LayerAdvectionScratch {
     std::size_t edgeCount, std::uint32_t layerIndex, CrustalSurfaceState& stateInOut, LayerAdvectionScratch& scratch,
     core::WorkQueue* workQueue = nullptr);
 
+// Conservatively advects a non-negative extensive scalar thickness field [m] (such as conserved depleted harzburgite
+// mantle keel thickness) on the spherical Voronoi mesh using the identical 3-stage SSP-RK3 + 4th-order Zalesak (1979)
+// FCT operator with < 1e-13 volume conservation and exact 1T == NT bitwise parity.
+[[nodiscard]] FluxCorrectedAdvectionStepMetrics advectExtensiveScalarFluxCorrectedTransport(
+    const PrecomputedAdvectionStencil& stencil, std::uint32_t cellCount, std::size_t edgeCount,
+    std::vector<float>& scalarThicknessMetersInOut, LayerAdvectionScratch& scratch,
+    core::WorkQueue* workQueue = nullptr);
+
 } // namespace derivean::simulation::crustalSurface

@@ -128,6 +128,10 @@ struct CrustalSurfaceState {
     // Advected 2D oceanic thermal boundary-layer lithosphere thickness [m] (Parsons & Sclater 1977; Stein & Stein
     // 1992): grows by half-space/plate conductive cooling and resets at divergent spreading ridges.
     std::vector<float> thermalLithosphereThicknessMeters;
+    // Conserved depleted harzburgite cratonic mantle keel thickness [m] formed strictly from differentiated melt
+    // extraction, advected conservatively with plates via Zalesak FCT, and eroded by hot asthenosphere or delamination
+    // (Jordan 1978; Pollack 1986; Schutt & Lesher 2006; Capitanio et al. 2020; Pearson et al. 2021).
+    std::vector<float> depletedMantleKeelThicknessMeters;
     // Persistent trench-localized subducted negative-buoyancy slab mass per unit area [kg/m^2] and local tangent unit
     // pull direction (east, north) driving one-sided oceanic slab pull (Forsyth & Uyeda 1975; Conrad & Lithgow-
     // Bertelloni 2002; Turcotte & Schubert 2014 Ch. 6).

@@ -30,6 +30,7 @@ struct StratigraphyEvolutionInputs {
     std::span<const double> thermalNegativeBuoyancyPerThicknessMeter{};
     std::span<const double> fluidMobilityFactors{};
     std::span<const double> upperMantleHorizontalDivergencesPerSecond{};
+    std::span<const double> localThermalKeelSurvivalFactors{};
     // Optional double-precision tangent velocity spans bypassing float state rounding (used by frame-invariance
     // checks).
     std::span<const double> plateVelocityEastMetersPerSecondOverride{};

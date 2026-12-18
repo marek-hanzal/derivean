@@ -34,7 +34,7 @@ constexpr std::uint32_t quadratureSliceCount = 6U;
 constexpr double referenceChannelStrainRatePerSecond = 1.0e-15;
 constexpr double poiseuilleChannelFactor = 12.0;
 constexpr double ductileChannelActivationSolidusFraction = 0.55;
-constexpr std::uint32_t maximumChannelActiveSetIterations = 24U;
+constexpr std::uint32_t maximumChannelActiveSetIterations = 36U;
 constexpr std::uint32_t maximumChannelLinearIterations = 64U;
 constexpr std::uint32_t maximumChannelAdaptiveSubsteps = 32U;
 constexpr double intermediateChannelLinearRelativeTolerance = 1.0e-4;
@@ -638,6 +638,7 @@ struct SingleChannelSubstepResult {
     double lastSolvedTolerance = 1.0;
     double currentVariationalEnergy = 0.0;
     bool hasVariationalEnergy = false;
+    bool lastStepWasFullNewton = false;
 
     for (std::uint32_t activeIteration = 0U; activeIteration < maximumChannelActiveSetIterations; ++activeIteration) {
         dispatchChannelChunks(edgeCount, workQueue,
@@ -664,8 +665,8 @@ struct SingleChannelSubstepResult {
 
         substepResult.activeEdgeCount = activeCount;
         substepResult.activeSetIterationsCompleted = activeIteration + 1U;
-        const bool activeSetConverged = (activeIteration > 0U && previousDiffCount == 0U);
-        if (activeSetConverged && lastSolvedTolerance <= finalChannelLinearRelativeTolerance) {
+        const bool activeSetUnchanged = (activeIteration > 0U && previousDiffCount == 0U);
+        if (activeSetUnchanged && lastStepWasFullNewton && lastSolvedTolerance <= finalChannelLinearRelativeTolerance) {
             break;
         }
         if (activeCount == 0U) {
@@ -713,8 +714,8 @@ struct SingleChannelSubstepResult {
             .neighborCells = neighborCells,
             .neighborConductances = neighborConductances,
         };
-        const bool isFinalTightSolve =
-            activeSetConverged || (activeIteration + 1U == maximumChannelActiveSetIterations);
+        const bool isFinalTightSolve = activeSetUnchanged || (activeIteration > 0U && !lastStepWasFullNewton) ||
+                                       (activeIteration + 1U == maximumChannelActiveSetIterations);
         const double iterationTolerance =
             isFinalTightSolve ? finalChannelLinearRelativeTolerance : intermediateChannelLinearRelativeTolerance;
         const bool rebuildHierarchy = !conjugateGradientWorkspace.multigridHierarchy.has_value() ||
@@ -732,13 +733,14 @@ struct SingleChannelSubstepResult {
 
         const double trialEnergy = evaluateChannelVariationalEnergy(
             surfaceGrid, cellAreas, initialOffsets, edgeConductances, edgeYieldHeights, trialOffsets, workQueue);
-        if (!hasVariationalEnergy || activeSetConverged || trialEnergy <= currentVariationalEnergy * (1.0 + 1.0e-12)) {
+        if (!hasVariationalEnergy || trialEnergy <= currentVariationalEnergy * (1.0 + 1.0e-12)) {
             currentOffsets = trialOffsets;
             currentVariationalEnergy = trialEnergy;
             hasVariationalEnergy = true;
+            lastStepWasFullNewton = true;
         } else {
             bool acceptedDamped = false;
-            for (const double dampingFactor : {0.5, 0.25, 0.125, 0.0625}) {
+            for (const double dampingFactor : {0.5, 0.25, 0.125, 0.0625, 0.03125, 0.015625, 0.0078125, 0.00390625}) {
                 dispatchChannelChunks(cellCount, workQueue,
                                       [&](std::size_t /*chunkIndex*/, std::size_t begin, std::size_t end) noexcept {
                                           for (std::size_t cellIndex = begin; cellIndex < end; ++cellIndex) {
@@ -754,15 +756,14 @@ struct SingleChannelSubstepResult {
                     currentOffsets = candidateOffsets;
                     currentVariationalEnergy = candidateEnergy;
                     acceptedDamped = true;
+                    lastStepWasFullNewton = false;
                     break;
                 }
             }
             if (!acceptedDamped) {
+                lastStepWasFullNewton = true;
                 break;
             }
-        }
-        if (activeSetConverged) {
-            break;
         }
     }
 
@@ -999,13 +1000,76 @@ struct SingleChannelSubstepResult {
     return substepResult;
 }
 
+[[nodiscard]] bool runChannelSubstepSequence(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
+                                             const SpeciesPropertyLookup& lookup,
+                                             const StratigraphyEvolutionInputs& inputs, double durationSeconds,
+                                             std::uint32_t substepCount, bool allowLocalFluxDamping,
+                                             bool abortEarlyOnRejectedSubstep, CrustalSurfaceState& stateInOut,
+                                             core::WorkQueue* workQueue, CrustalChannelFlowSummary& summaryOut) {
+    const double substepDurationSeconds = durationSeconds / static_cast<double>(substepCount);
+    world::CompensatedSum transportedVolumeSum{};
+    double maximumVolumeConservationError = 0.0;
+    double maximumSpeciesVolumeConservationError = 0.0;
+    std::uint32_t maximumActiveEdgeCount = 0U;
+    std::uint32_t totalActiveSetIterations = 0U;
+    std::uint32_t totalKktSignViolations = 0U;
+    std::uint32_t donorClampCount = 0U;
+    std::uint32_t airyOvershootCount = 0U;
+    std::uint32_t unconvergedCount = 0U;
+    bool anyActiveSubstep = false;
+    bool allSubstepsAccepted = true;
+
+    for (std::uint32_t substepIndex = 0U; substepIndex < substepCount; ++substepIndex) {
+        const SingleChannelSubstepResult substepOutcome =
+            solveChannelFlowSingleSubstep(surfaceGrid, lookup, inputs, substepDurationSeconds, substepCount,
+                                          allowLocalFluxDamping, stateInOut, workQueue);
+        anyActiveSubstep = anyActiveSubstep || substepOutcome.hasPotentiallyActiveEdge;
+        maximumActiveEdgeCount = std::max(maximumActiveEdgeCount, substepOutcome.activeEdgeCount);
+        totalActiveSetIterations += substepOutcome.activeSetIterationsCompleted;
+        if (!substepOutcome.qualityAccepted) {
+            ++unconvergedCount;
+            totalKktSignViolations += substepOutcome.signViolationCount;
+            if (substepOutcome.donorClamped) {
+                ++donorClampCount;
+            }
+            if (substepOutcome.airyOvershoot) {
+                ++airyOvershootCount;
+            }
+            if (abortEarlyOnRejectedSubstep) {
+                allSubstepsAccepted = false;
+                break;
+            }
+            continue;
+        }
+        maximumVolumeConservationError =
+            std::max(maximumVolumeConservationError, substepOutcome.totalVolumeConservationRelativeError);
+        maximumSpeciesVolumeConservationError = std::max(maximumSpeciesVolumeConservationError,
+                                                         substepOutcome.maximumSpeciesVolumeConservationRelativeError);
+        world::accumulate(transportedVolumeSum, substepOutcome.transportedCrustVolumeCubicMeters);
+    }
+
+    summaryOut.attemptedActiveStep = anyActiveSubstep;
+    summaryOut.transportedCrustVolumeCubicMeters = world::combined(transportedVolumeSum);
+    summaryOut.maximumVolumeConservationRelativeError = maximumVolumeConservationError;
+    summaryOut.maximumSpeciesVolumeConservationRelativeError = maximumSpeciesVolumeConservationError;
+    summaryOut.activeEdgeCount = maximumActiveEdgeCount;
+    summaryOut.activeSetIterationsCompleted = totalActiveSetIterations;
+    summaryOut.adaptiveSubstepsCompleted = substepCount;
+    summaryOut.kktSignViolationCount = totalKktSignViolations;
+    summaryOut.donorClampSubstepCount = donorClampCount;
+    summaryOut.airyOvershootSubstepCount = airyOvershootCount;
+    summaryOut.unconvergedSubstepCount = unconvergedCount;
+    return allSubstepsAccepted;
+}
+
 } // namespace
 
 CrustalChannelFlowSummary solveImplicitCrustalChannelFlow(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
                                                           const SpeciesPropertyLookup& lookup,
                                                           const StratigraphyEvolutionInputs& inputs,
                                                           double durationSeconds, CrustalSurfaceState& stateInOut,
-                                                          core::WorkQueue* workQueue) {
+                                                          core::WorkQueue* workQueue,
+                                                          std::uint32_t forcedFixedSubstepCount) {
     CrustalChannelFlowSummary summary{};
     const std::uint32_t cellCount = surfaceGrid.totalCellCount;
     const std::size_t edgeCount = surfaceGrid.edges.size();
@@ -1014,6 +1078,12 @@ CrustalChannelFlowSummary solveImplicitCrustalChannelFlow(const world::voronoiSp
         inputs.lithosphereThicknessMeters.size() != cellCount ||
         inputs.upperMantleTemperatureKelvin.size() != cellCount ||
         inputs.upperMantleDensityKilogramsPerCubicMeter.size() != cellCount) {
+        return summary;
+    }
+
+    if (forcedFixedSubstepCount > 0U) {
+        (void)runChannelSubstepSequence(surfaceGrid, lookup, inputs, durationSeconds, forcedFixedSubstepCount, false,
+                                        false, stateInOut, workQueue, summary);
         return summary;
     }
 
@@ -1062,58 +1132,11 @@ CrustalChannelFlowSummary solveImplicitCrustalChannelFlow(const world::voronoiSp
         }
 
         const bool isFinalAdaptiveAttempt = (substepCount >= maximumChannelAdaptiveSubsteps);
-        const double substepDurationSeconds = durationSeconds / static_cast<double>(substepCount);
-        world::CompensatedSum transportedVolumeSum{};
-        double maximumVolumeConservationError = 0.0;
-        double maximumSpeciesVolumeConservationError = 0.0;
-        std::uint32_t maximumActiveEdgeCount = 0U;
-        std::uint32_t totalActiveSetIterations = 0U;
-        std::uint32_t totalKktSignViolations = 0U;
-        std::uint32_t donorClampCount = 0U;
-        std::uint32_t airyOvershootCount = 0U;
-        std::uint32_t unconvergedCount = 0U;
-        bool allSubstepsAccepted = true;
-
-        for (std::uint32_t substepIndex = 0U; substepIndex < substepCount; ++substepIndex) {
-            const SingleChannelSubstepResult substepOutcome =
-                solveChannelFlowSingleSubstep(surfaceGrid, lookup, inputs, substepDurationSeconds, substepCount,
-                                              isFinalAdaptiveAttempt, stateInOut, workQueue);
-            maximumActiveEdgeCount = std::max(maximumActiveEdgeCount, substepOutcome.activeEdgeCount);
-            totalActiveSetIterations += substepOutcome.activeSetIterationsCompleted;
-            if (!substepOutcome.qualityAccepted) {
-                ++unconvergedCount;
-                totalKktSignViolations += substepOutcome.signViolationCount;
-                if (substepOutcome.donorClamped) {
-                    ++donorClampCount;
-                }
-                if (substepOutcome.airyOvershoot) {
-                    ++airyOvershootCount;
-                }
-                if (!isFinalAdaptiveAttempt) {
-                    allSubstepsAccepted = false;
-                    break;
-                }
-                continue;
-            }
-            maximumVolumeConservationError =
-                std::max(maximumVolumeConservationError, substepOutcome.totalVolumeConservationRelativeError);
-            maximumSpeciesVolumeConservationError = std::max(
-                maximumSpeciesVolumeConservationError, substepOutcome.maximumSpeciesVolumeConservationRelativeError);
-            world::accumulate(transportedVolumeSum, substepOutcome.transportedCrustVolumeCubicMeters);
-        }
-
+        const bool allSubstepsAccepted =
+            runChannelSubstepSequence(surfaceGrid, lookup, inputs, durationSeconds, substepCount,
+                                      isFinalAdaptiveAttempt, !isFinalAdaptiveAttempt, stateInOut, workQueue, summary);
         if (allSubstepsAccepted || isFinalAdaptiveAttempt) {
             summary.attemptedActiveStep = true;
-            summary.transportedCrustVolumeCubicMeters = world::combined(transportedVolumeSum);
-            summary.maximumVolumeConservationRelativeError = maximumVolumeConservationError;
-            summary.maximumSpeciesVolumeConservationRelativeError = maximumSpeciesVolumeConservationError;
-            summary.activeEdgeCount = maximumActiveEdgeCount;
-            summary.activeSetIterationsCompleted = totalActiveSetIterations;
-            summary.adaptiveSubstepsCompleted = substepCount;
-            summary.kktSignViolationCount = totalKktSignViolations;
-            summary.donorClampSubstepCount = donorClampCount;
-            summary.airyOvershootSubstepCount = airyOvershootCount;
-            summary.unconvergedSubstepCount = unconvergedCount;
             return summary;
         }
     }

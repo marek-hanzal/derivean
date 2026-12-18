@@ -14,6 +14,7 @@
 #include "crustal-tectonics/fn/ApplyPetrologicReactions.hpp"
 #include "crustal-tectonics/fn/AssembleTectonicsResult.hpp"
 #include "crustal-tectonics/fn/EvaluateLithosphericStress.hpp"
+#include "crustal-tectonics/fn/ProjectCrustalDamageToMorphology.hpp"
 #include "crustal-tectonics/fn/SyncSurfaceContinentalCrust.hpp"
 #include "crustal-tectonics/fn/UpdateMorphologyMemory.hpp"
 #include "crustal-tectonics/fn/VerifyTectonicsConservation.hpp"
@@ -291,6 +292,8 @@ std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
             return std::unexpected(std::move(surfaceEvolved.error()));
         }
         crustalSurfaceResult = std::move(*surfaceEvolved);
+        projectCrustalSurfaceDamageToMorphologyMemory(workingFields, crustalSurfaceResult.state, workingMorphology,
+                                                      workQueue);
 
         auto mantleFeedback = applyCrustalSurfaceMantleFeedback(
             workingFields, laws, columnHorizontalDivergences, crustalSurfaceResult.columnRecycledRootMasses,

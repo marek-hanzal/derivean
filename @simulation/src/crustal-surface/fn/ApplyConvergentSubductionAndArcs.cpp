@@ -7,6 +7,7 @@
 #include "crustal-surface/fn/ApplyConvergentSubductionAndArcs.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
+#include "crustal-surface/constant/CratonicKeelConstants.hpp"
 #include "crustal-surface/fn/ComputeCellSymmetricStrainRateTensors.hpp"
 #include "crustal-surface/fn/SmoothVoronoiScalarField.hpp"
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
@@ -1022,6 +1023,7 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
                 std::array<std::uint8_t, subductionChunkSize> touchedLocalCells{};
                 std::array<double, subductionChunkSize> priorCrustalThicknessByLocalCell{};
                 std::array<double, subductionChunkSize> addedArcThicknessByLocalCell{};
+                std::array<double, subductionChunkSize> addedBuoyantArcThicknessByLocalCell{};
                 std::array<double, subductionChunkSize> addedArcMassByLocalCell{};
                 std::array<std::uint32_t, subductionChunkSize + 1U> cellDepositOffsets{};
                 std::array<std::uint32_t, subductionChunkSize> cellDepositWriteCursors{};
@@ -1091,7 +1093,10 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
 
                         std::uint32_t contributionCount = 0U;
                         double layerAddedThickness = 0.0;
+                        double layerAddedBuoyantThickness = 0.0;
                         double layerAddedMass = 0.0;
+                        const double targetMantleDensity =
+                            std::max(inputs.upperMantleDensityKilogramsPerCubicMeter[targetCell], 1.0);
                         std::uint32_t remainingMask = activeSpeciesMask;
                         while (remainingMask != 0U) {
                             const auto speciesKey = static_cast<std::uint8_t>(std::countr_zero(remainingMask));
@@ -1104,6 +1109,9 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
                                     .thicknessMeters = thicknessMeters,
                                 };
                                 layerAddedThickness += thicknessMeters;
+                                if (isSpeciesBuoyantEndmember(lookup, speciesKey, targetMantleDensity)) {
+                                    layerAddedBuoyantThickness += thicknessMeters;
+                                }
                                 layerAddedMass += speciesVolume * speciesReferenceDensity(lookup, speciesKey);
                             }
                         }
@@ -1116,6 +1124,7 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
                                 ++localActiveArcCount;
                             }
                             addedArcThicknessByLocalCell[localCell] += layerAddedThickness;
+                            addedBuoyantArcThicknessByLocalCell[localCell] += layerAddedBuoyantThickness;
                             addedArcMassByLocalCell[localCell] += layerAddedMass;
 
                             const double existingThickness = std::max(
@@ -1144,6 +1153,12 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
                             static_cast<double>(stateInOut.plasticDamage[targetCell]),
                             priorCrustalThicknessByLocalCell[localCell], addedThickness);
                         stateInOut.plasticDamage[targetCell] = static_cast<float>(annealedDamage);
+                    }
+                    const double addedBuoyantThickness = addedBuoyantArcThicknessByLocalCell[localCell];
+                    if (addedBuoyantThickness > 0.0 &&
+                        targetCell < stateInOut.depletedMantleKeelThicknessMeters.size()) {
+                        accumulateDepletedMantleKeelFromExtractedBuoyantThickness(
+                            stateInOut.depletedMantleKeelThicknessMeters[targetCell], addedBuoyantThickness);
                     }
                     if (addedArcMassByLocalCell[localCell] > 0.0) {
                         localMassRecords.push_back(CellArcMassRecord{

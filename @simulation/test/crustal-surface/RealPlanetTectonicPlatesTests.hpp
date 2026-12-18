@@ -47,8 +47,16 @@ struct RealPlanetEvolutionMetrics {
     double maximumPlateSpeedCentimetersPerYear = 0.0;
     double plateSpeedExceeding18AreaFraction = 0.0;
     double minimumElevationMeters = 0.0;
+    double elevationPercentile10Meters = 0.0;
+    double elevationPercentile25Meters = 0.0;
+    double elevationPercentile50Meters = 0.0;
+    double elevationPercentile75Meters = 0.0;
+    double elevationPercentile90Meters = 0.0;
     double maximumElevationMeters = 0.0;
     double elevationSpanMeters = 0.0;
+    double maximumDepletedKeelKilometers = 0.0;
+    double meanDepletedKeelKilometers = 0.0;
+    std::size_t activeCratonKeelCellCount = 0U;
     double maximumElevationAcrossRunMeters = 0.0;
     double maximumStepToStepPeakElevationJumpMeters = 0.0;
     double maximumTwoStepPingPongAmplitudeMeters = 0.0;
@@ -469,6 +477,8 @@ inline void measureLargestQuietPlateRigidRotationFit(const world::voronoiSphere:
             metrics.elevationSpanMeters = metrics.maximumElevationMeters - metrics.minimumElevationMeters;
 
             std::vector<double> elevationValues(surfaceState.cellCount, 0.0);
+            std::vector<std::pair<double, double>> elevationAndSolidAngle;
+            elevationAndSolidAngle.reserve(surfaceState.cellCount);
             std::vector<double> velocityEastDouble(surfaceState.cellCount, 0.0);
             std::vector<double> velocityNorthDouble(surfaceState.cellCount, 0.0);
             std::vector<core::Vector3Double> velocities(surfaceState.cellCount);
@@ -481,6 +491,11 @@ inline void measureLargestQuietPlateRigidRotationFit(const world::voronoiSphere:
             double maximumSpeedMetersPerSecond = 0.0;
             double maximumLowerCrustMeters = 0.0;
             double maximumUpperCrustMeters = 0.0;
+            double maximumDepletedKeelMeters = 0.0;
+            double weightedDepletedKeelMetersSum = 0.0;
+            std::size_t activeCratonKeelCount = 0U;
+            const bool hasDepletedKeelField =
+                surfaceState.depletedMantleKeelThicknessMeters.size() == surfaceState.cellCount;
             double maximumDamage = 0.0;
             double meanDamage = 0.0;
             double cratonStrainSum = 0.0;
@@ -489,7 +504,8 @@ inline void measureLargestQuietPlateRigidRotationFit(const world::voronoiSphere:
             std::size_t boundaryCellCount = 0U;
             std::size_t felsicContinentCellCount = 0U;
             for (std::uint32_t cellIndex = 0U; cellIndex < surfaceState.cellCount; ++cellIndex) {
-                elevationValues[cellIndex] = static_cast<double>(surfaceState.surfaceElevationMeters[cellIndex]);
+                const double cellElevation = static_cast<double>(surfaceState.surfaceElevationMeters[cellIndex]);
+                elevationValues[cellIndex] = cellElevation;
                 const double velocityEast =
                     static_cast<double>(surfaceState.plateVelocityEastMetersPerSecond[cellIndex]);
                 const double velocityNorth =
@@ -503,12 +519,22 @@ inline void measureLargestQuietPlateRigidRotationFit(const world::voronoiSphere:
                 const double speedCentimetersPerYear = speedMetersPerSecond * centimetersPerYearScale;
                 const double cellSolidAngle = surfaceGrid.cellSolidAnglesSteradians[cellIndex];
                 totalSurfaceSolidAngle += cellSolidAngle;
+                elevationAndSolidAngle.emplace_back(cellElevation, cellSolidAngle);
                 weightedSpeedCentimetersPerYearSum += cellSolidAngle * speedCentimetersPerYear;
                 if (speedCentimetersPerYear > 18.0) {
                     exceeding18SolidAngle += cellSolidAngle;
                 }
                 speedAndSolidAngle.emplace_back(speedCentimetersPerYear, cellSolidAngle);
                 maximumSpeedMetersPerSecond = std::max(maximumSpeedMetersPerSecond, speedMetersPerSecond);
+                if (hasDepletedKeelField) {
+                    const double keelMeters =
+                        std::max(static_cast<double>(surfaceState.depletedMantleKeelThicknessMeters[cellIndex]), 0.0);
+                    maximumDepletedKeelMeters = std::max(maximumDepletedKeelMeters, keelMeters);
+                    weightedDepletedKeelMetersSum += cellSolidAngle * keelMeters;
+                    if (keelMeters >= 10000.0) {
+                        ++activeCratonKeelCount;
+                    }
+                }
                 const double lowerThickness = static_cast<double>(
                     surfaceState.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex][cellIndex]);
                 const double upperThickness = static_cast<double>(
@@ -531,6 +557,33 @@ inline void measureLargestQuietPlateRigidRotationFit(const world::voronoiSphere:
                     ++boundaryCellCount;
                 }
             }
+            std::ranges::sort(elevationAndSolidAngle, [](const auto& left, const auto& right) noexcept {
+                return left.first < right.first;
+            });
+            const auto extractAreaQuantile = [&](double quantileFraction) noexcept {
+                if (!(totalSurfaceSolidAngle > 0.0) || elevationAndSolidAngle.empty()) {
+                    return 0.0;
+                }
+                double cumulativeSolidAngle = 0.0;
+                for (const auto& [cellElevation, cellSolidAngle] : elevationAndSolidAngle) {
+                    cumulativeSolidAngle += cellSolidAngle;
+                    if ((cumulativeSolidAngle / totalSurfaceSolidAngle) >= quantileFraction) {
+                        return cellElevation;
+                    }
+                }
+                return elevationAndSolidAngle.back().first;
+            };
+            metrics.elevationPercentile10Meters = extractAreaQuantile(0.10);
+            metrics.elevationPercentile25Meters = extractAreaQuantile(0.25);
+            metrics.elevationPercentile50Meters = extractAreaQuantile(0.50);
+            metrics.elevationPercentile75Meters = extractAreaQuantile(0.75);
+            metrics.elevationPercentile90Meters = extractAreaQuantile(0.90);
+            metrics.maximumDepletedKeelKilometers = maximumDepletedKeelMeters * 1.0e-3;
+            metrics.meanDepletedKeelKilometers =
+                totalSurfaceSolidAngle > 0.0 ? ((weightedDepletedKeelMetersSum / totalSurfaceSolidAngle) * 1.0e-3)
+                                             : 0.0;
+            metrics.activeCratonKeelCellCount = activeCratonKeelCount;
+
             std::ranges::sort(speedAndSolidAngle, [](const auto& left, const auto& right) noexcept {
                 return left.first < right.first;
             });
@@ -719,9 +772,12 @@ inline void measureLargestQuietPlateRigidRotationFit(const world::voronoiSphere:
                     "[Seed 42 L=%u/L=%u @ %6.2f Myr (step %3u)] ms=%.1f | plate=%.3f rigid=%.3f "
                     "spd=%.2f(mean=%.2f p95=%.2f p99=%.2f >18=%.2f%% conv=%.1f) "
                     "pol/tor=%.2f/%.2f rotRMS=%.3f(A=%.1f%%) | "
-                    "elev=%+.0f..%+.0f (span=%.0f maxRun=%.0f maxJmp=%.0f@%u pp=%.0f) | "
-                    "low=%.0f up=%.0f Hth=%.0f/%.0fkm dmg=%.2f/%.2f felsic=%.1f%% | subM=%.2e arcM=%.2e "
-                    "arcA50/90=%.2f%%/%.2f%% chV=%.2e | %s %s %s | reg(sub=%u col=%u rift=%u trf=%u) | "
+                    "elev=%+.0f..%+.0f (span=%.0f maxRun=%.0f maxJmp=%.0f@%u pp=%.0f) "
+                    "hyps(p10/25/50/75/90/max=%+.0f/%+.0f/%+.0f/%+.0f/%+.0f/%+.0f) | "
+                    "low=%.0f up=%.0f Hth=%.0f/%.0fkm keel(max=%.1fkm mean=%.2fkm active=%zu) dmg=%.2f/%.2f "
+                    "felsic=%.1f%% | "
+                    "subM=%.2e arcM=%.2e arcA50/90=%.2f%%/%.2f%% chV=%.2e | %s %s %s | reg(sub=%u col=%u rift=%u "
+                    "trf=%u) | "
                     "SH=%.2f nonPos=%u | mass=%.1e E=%.1e 1T==8T:%d\n",
                     mantleSubdivisionLevel, mantleSubdivisionLevel + 2U, elapsedAgeMillionYears, step,
                     metrics.meanMillisecondsPerStep, metrics.platenessMetric, metrics.rigidInteriorAreaFraction,
@@ -732,9 +788,13 @@ inline void measureLargestQuietPlateRigidRotationFit(const world::voronoiSphere:
                     metrics.largestQuietPlateRigidRotationRmsError, 100.0 * metrics.largestQuietPlateAreaFraction,
                     metrics.minimumElevationMeters, metrics.maximumElevationMeters, metrics.elevationSpanMeters,
                     metrics.maximumElevationAcrossRunMeters, metrics.maximumStepToStepPeakElevationJumpMeters,
-                    metrics.peakJumpStepIndex, metrics.maximumTwoStepPingPongAmplitudeMeters, maximumLowerCrustMeters,
+                    metrics.peakJumpStepIndex, metrics.maximumTwoStepPingPongAmplitudeMeters,
+                    metrics.elevationPercentile10Meters, metrics.elevationPercentile25Meters,
+                    metrics.elevationPercentile50Meters, metrics.elevationPercentile75Meters,
+                    metrics.elevationPercentile90Meters, metrics.maximumElevationMeters, maximumLowerCrustMeters,
                     maximumUpperCrustMeters, minimumThermalLithosphereMeters * 1.0e-3,
-                    meanThermalLithosphereMeters * 1.0e-3, maximumDamage, meanDamage,
+                    meanThermalLithosphereMeters * 1.0e-3, metrics.maximumDepletedKeelKilometers,
+                    metrics.meanDepletedKeelKilometers, metrics.activeCratonKeelCellCount, maximumDamage, meanDamage,
                     100.0 * metrics.felsicContinentAreaFraction, metrics.cumulativeSubductedCrustMassKilograms,
                     metrics.cumulativeArcEmplacedCrustMassKilograms, 100.0 * metrics.arcFluxFiftyPercentAreaFraction,
                     100.0 * metrics.arcFluxNinetyPercentAreaFraction, metrics.cumulativeChannelFlowVolumeCubicMeters,

@@ -2,6 +2,7 @@
 // Sinkhorn (1964) area-preserving dual-Delaunay deposition, C1 conservative smoothing, and burial compaction.
 #include "crustal-surface/fn/ApplyStratigraphicPetrology.hpp"
 
+#include "crustal-surface/constant/CratonicKeelConstants.hpp"
 #include "crustal-surface/fn/SmoothVoronoiScalarField.hpp"
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
 #include "crustal-surface/fn/TransportCrustalProvenance.hpp"
@@ -376,17 +377,34 @@ DifferentiatedCrustDepositSummary depositNewlyDifferentiatedColumnCrust(
                     localChunk, existingSlot, true);
                 const double afterThickness =
                     std::max(static_cast<double>(stateInOut.layerThicknessMeters[targetLayerIndex][cellIndex]), 0.0);
-                if (lookup != nullptr && isCrustalProvenanceActive(stateInOut.provenanceState, surfaceCellCount)) {
+                if (lookup != nullptr) {
+                    const bool trackCellProvenance =
+                        isCrustalProvenanceActive(stateInOut.provenanceState, surfaceCellCount);
+                    const bool trackDepletedKeel = cellIndex < stateInOut.depletedMantleKeelThicknessMeters.size();
                     double addedMassKilograms = 0.0;
+                    double extractedBuoyantThicknessMeters = 0.0;
                     for (std::uint32_t contributionIndex = 0U; contributionIndex < contributionCount;
                          ++contributionIndex) {
                         const auto& entry = incomingContributions[contributionIndex];
-                        addedMassKilograms +=
-                            entry.thicknessMeters * cellArea * speciesReferenceDensity(*lookup, entry.speciesKey);
+                        if (trackCellProvenance) {
+                            addedMassKilograms +=
+                                entry.thicknessMeters * cellArea * speciesReferenceDensity(*lookup, entry.speciesKey);
+                        }
+                        if (trackDepletedKeel &&
+                            isSpeciesBuoyantEndmember(*lookup, entry.speciesKey,
+                                                      lookup->defaultMantleDensityKilogramsPerCubicMeter)) {
+                            extractedBuoyantThicknessMeters += entry.thicknessMeters;
+                        }
                     }
-                    injectMantleExtractionProvenance(stateInOut.provenanceState, cellIndex, addedMassKilograms,
-                                                     stateInOut.provenanceState.currentElapsedSeconds,
-                                                     targetLayerIndex == surfaceCapLayerIndex);
+                    if (trackCellProvenance) {
+                        injectMantleExtractionProvenance(stateInOut.provenanceState, cellIndex, addedMassKilograms,
+                                                         stateInOut.provenanceState.currentElapsedSeconds,
+                                                         targetLayerIndex == surfaceCapLayerIndex);
+                    }
+                    if (trackDepletedKeel && extractedBuoyantThicknessMeters > 0.0) {
+                        accumulateDepletedMantleKeelFromExtractedBuoyantThickness(
+                            stateInOut.depletedMantleKeelThicknessMeters[cellIndex], extractedBuoyantThicknessMeters);
+                    }
                 }
                 world::accumulate(localPreFloatVolume, cellTotalDeltaThickness * cellArea);
                 world::accumulate(localPostFloatVolume, (afterThickness - beforeThickness) * cellArea);

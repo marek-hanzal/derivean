@@ -5,6 +5,7 @@
 #include "crustal-surface/fn/ApplyStratigraphicPetrology.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
+#include "crustal-surface/constant/CratonicKeelConstants.hpp"
 #include "crustal-surface/fn/EvaluateDifferentiationEligibility.hpp"
 #include "crustal-surface/fn/StratigraphyMultiSpeciesInventory.hpp"
 #include "crustal-surface/fn/TransportCrustalProvenance.hpp"
@@ -398,6 +399,18 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                                 }
                             }
                         }
+                        if (cellIndex < stateInOut.depletedMantleKeelThicknessMeters.size()) {
+                            const double delaminatedThicknessMeters = updatedThickness * removedFactor;
+                            const double currentKeelMeters = std::max(
+                                static_cast<double>(stateInOut.depletedMantleKeelThicknessMeters[cellIndex]), 0.0);
+                            if (currentKeelMeters > 0.0 && delaminatedThicknessMeters > 0.0) {
+                                const double entrainedKeelMeters =
+                                    std::min(delaminationKeelEntrainmentFraction * delaminatedThicknessMeters,
+                                             currentKeelMeters * removedFactor);
+                                stateInOut.depletedMantleKeelThicknessMeters[cellIndex] =
+                                    static_cast<float>(std::max(0.0, currentKeelMeters - entrainedKeelMeters));
+                            }
+                        }
                         currentLayerThickness *= retainedFactor;
                         modifiedFlag = true;
                     }
@@ -507,6 +520,7 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                         const double priorTotalCrustalThicknessMeters =
                             capThickness + priorUpperThicknessMeters + priorLowerThicknessMeters;
                         double newlyEmplacedBuoyantThicknessMeters = 0.0;
+                        double newlyEmplacedBuoyantEndmemberThicknessMeters = 0.0;
                         std::array<double, maximumIndexedSpeciesKey> preAnatexisLower{};
                         {
                             std::uint32_t copyMask = candidateAnatexisMask;
@@ -560,6 +574,10 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                                         upperSpecies[productKey] += buoyantThickness;
                                     }
                                     newlyEmplacedBuoyantThicknessMeters += buoyantThickness;
+                                    if (isSpeciesBuoyantEndmember(lookup, static_cast<std::uint8_t>(productKey),
+                                                                  mantleDensity)) {
+                                        newlyEmplacedBuoyantEndmemberThicknessMeters += buoyantThickness;
+                                    }
                                     if (trackProvenance && cellArea > 0.0) {
                                         provenanceEvent.anatecticMeltMassKilograms +=
                                             (meltMassFraction * reactedThickness) * parentDensity * cellArea;
@@ -599,6 +617,12 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                                 static_cast<double>(stateInOut.plasticDamage[cellIndex]),
                                 priorTotalCrustalThicknessMeters, newlyEmplacedBuoyantThicknessMeters);
                             stateInOut.plasticDamage[cellIndex] = static_cast<float>(annealedDamage);
+                        }
+                        if (newlyEmplacedBuoyantEndmemberThicknessMeters > 0.0 &&
+                            cellIndex < stateInOut.depletedMantleKeelThicknessMeters.size()) {
+                            accumulateDepletedMantleKeelFromExtractedBuoyantThickness(
+                                stateInOut.depletedMantleKeelThicknessMeters[cellIndex],
+                                newlyEmplacedBuoyantEndmemberThicknessMeters);
                         }
                     }
                     applyRootRemoval(lowerSpecies, lowerActiveMask, lowerCrustLayerIndex, overburdenDepth,

@@ -1,4 +1,6 @@
 #include "SimulationTestSupport.hpp"
+#include "crustal-surface/CratonicKeelContractTests.hpp"
+#include "crustal-surface/DamageProjectionAndChannelSweepTests.hpp"
 #include "crustal-surface/FluxCorrectedAdvectionContractTests.hpp"
 #include "crustal-surface/GiantImpactPlateCrackingTests.hpp"
 #include "crustal-surface/RealPlanetTectonicPlatesTests.hpp"
@@ -734,6 +736,8 @@ int runCrustalSurfaceCoreTests() {
     checkZalesakFluxCorrectedAdvectionContracts(failures);
     checkRheologyAndSolverContracts(failures);
     checkSubductionAndSlabPullContracts(failures);
+    checkCratonicKeelPhysicsAndAstraExperimentThree(failures);
+    checkDamageProjectionAndChannelFlowSubstepSweep(failures);
     runCrustalSurfacePhysicsAuditTests(failures);
     return failures;
 }

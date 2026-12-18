@@ -128,12 +128,18 @@ int runSeed42TectonicDiagnosticBenchmark() {
                                fullScaleMetrics->continentalParentSeamRoughnessRatio, fullSeamBuffer);
     std::printf(
         "[Seed 42 L=5/L=7 Summary @ %.2f Myr] spdMax=%.2f cm/yr mean=%.2f p95=%.2f p99=%.2f "
-        "area>18=%.2f%% | %s %s | step1PentagonRingJump=%.1f m | 1T==8T:%d\n",
+        "area>18=%.2f%% | hyps(p10/p25/p50/p75/p90/max=%+.0f/%+.0f/%+.0f/%+.0f/%+.0f/%+.0f m) | "
+        "maxKeel_km=%.2f meanKeel_km=%.3f activeCratonCells=%zu | %s %s | step1PentagonRingJump=%.1f m | 1T==8T:%d\n",
         fullScaleMetrics->finalElapsedAgeMillionYears, fullScaleMetrics->maximumPlateSpeedCentimetersPerYear,
         fullScaleMetrics->meanPlateSpeedCentimetersPerYear, fullScaleMetrics->percentile95PlateSpeedCentimetersPerYear,
         fullScaleMetrics->percentile99PlateSpeedCentimetersPerYear,
-        100.0 * fullScaleMetrics->plateSpeedExceeding18AreaFraction, fullCratonBuffer, fullSeamBuffer,
-        fullScaleMetrics->stepOnePentagonRingJumpMeters, fullScaleMetrics->singleMatchesEightThreadBitwise ? 1 : 0);
+        100.0 * fullScaleMetrics->plateSpeedExceeding18AreaFraction, fullScaleMetrics->elevationPercentile10Meters,
+        fullScaleMetrics->elevationPercentile25Meters, fullScaleMetrics->elevationPercentile50Meters,
+        fullScaleMetrics->elevationPercentile75Meters, fullScaleMetrics->elevationPercentile90Meters,
+        fullScaleMetrics->maximumElevationMeters, fullScaleMetrics->maximumDepletedKeelKilometers,
+        fullScaleMetrics->meanDepletedKeelKilometers, fullScaleMetrics->activeCratonKeelCellCount, fullCratonBuffer,
+        fullSeamBuffer, fullScaleMetrics->stepOnePentagonRingJumpMeters,
+        fullScaleMetrics->singleMatchesEightThreadBitwise ? 1 : 0);
     std::fflush(stdout);
 
     requireSimulationCondition(
