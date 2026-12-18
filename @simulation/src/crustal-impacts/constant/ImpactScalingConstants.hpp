@@ -108,9 +108,12 @@ inline constexpr double shockMeltingOnsetEffectiveSpeedMetersPerSecond = 4'500.0
 inline constexpr double shockMeltingFullEffectiveSpeedMetersPerSecond = 14'500.0;
 inline constexpr double solidCrustMobilityCompetenceStart = 0.25;
 inline constexpr double solidCrustMobilityCompetenceEnd = 0.75;
-inline constexpr double giantImpactPlateCrackingMinimumDiameterMeters = 250'000.0;
-inline constexpr double giantImpactPlateCrackingFullDiameterMeters = 310'000.0;
-inline constexpr double giantImpactPlateCrackingMinimumDiameterToLithosphereRatio = 3.5;
+// Melosh (1989, Ch. 5 & 7) through-lithosphere transient-cavity penetration (d_tc / D_tc ~= 1 / (2*sqrt(2)),
+// D_final ~= 1.9 * D_tc => d_tc >= H_lith requires D_final >= ~6.0 * H_lith) and O'Neill et al. (2017, Nature
+// Geoscience 10, 793-797) giant Hadean basin-forming impactor scale (>= 380-500 km basins).
+inline constexpr double giantImpactPlateCrackingMinimumDiameterMeters = 380'000.0;
+inline constexpr double giantImpactPlateCrackingFullDiameterMeters = 500'000.0;
+inline constexpr double giantImpactPlateCrackingMinimumDiameterToLithosphereRatio = 6.0;
 inline constexpr double giantImpactPlateCrackingFullPenetrationRatio = 1.45;
 inline constexpr double giantImpactShockPressureOnsetPascals = 2.0e9;
 inline constexpr double giantImpactShockPressureFullPascals = 10.0e9;

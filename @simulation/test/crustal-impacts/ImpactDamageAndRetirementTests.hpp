@@ -209,7 +209,7 @@ inline void checkImpactDamageDecouplingAndPhysicalCraterRetirement(int& failures
             "lithospheric plasticDamage");
 
         const PhysicalBolideImpactEvent megaImpactBolide =
-            makeVerticalChondriticBolide(1.0, targetDirection, 24000.0, 22000.0);
+            makeVerticalChondriticBolide(1.0, targetDirection, 38000.0, 22000.0);
         const auto megaImpactResponse = computeBolideImpactResponse(megaImpactBolide, targetProperties);
 
         ImpactCraterCatalog megaCatalog{};
@@ -244,7 +244,7 @@ inline void checkImpactDamageDecouplingAndPhysicalCraterRetirement(int& failures
             megaImpactResponse.triggersLithosphericPlateCracking &&
                 megaImpactResponse.lithosphericPenetrationRatio >= 1.0 && centerDamage > 0.6 &&
                 centerDamage > meanOuterDamage,
-            "P0-2: O'Neill mega-impact (>= 250 km && >= 3.5*H_lith) writes strong cavity-centered plasticDamage");
+            "P0-2: O'Neill mega-impact (>= 380 km && >= 6.0*H_lith) writes strong cavity-centered plasticDamage");
     }
 
     // 2. P0-3a: Full tectonic degradation retires craters to < 5.0 m (no permanent 0.218 floor).

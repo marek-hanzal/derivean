@@ -34,6 +34,9 @@ struct CrustalImpactEvolutionInputs {
     std::span<const double> targetSpecificHeatJoulesPerKilogramKelvin;
     std::span<const double> targetLatentHeatJoulesPerKilogram;
     std::span<const double> targetCohesionPascals;
+    // Depth-averaged intact lithospheric Byerlee/ductile yield stress [Pa] governing through-lithosphere shock damage
+    // (Melosh 1989); falls back to targetCohesionPascals only when omitted by synthetic callers.
+    std::span<const double> lithosphereYieldStressPascals{};
     std::span<const double> lithosphereThicknessMeters;
     std::span<const double> surfaceFluidMobilityFactors;
     std::span<const float> plateVelocityEastMetersPerSecond;

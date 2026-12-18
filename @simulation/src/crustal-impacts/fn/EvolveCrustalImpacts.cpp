@@ -557,8 +557,13 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
 
         if (surfaceFeedbackOut != nullptr) {
             const std::uint64_t fractureSeed = computeImpactFractureSeed(catalogInOut.bombardmentSeed, bolide);
+            const double lithosphericYieldStressPascals =
+                (hostCell < inputs.lithosphereYieldStressPascals.size() &&
+                 inputs.lithosphereYieldStressPascals[hostCell] > 0.0)
+                    ? std::max(inputs.lithosphereYieldStressPascals[hostCell], target.targetCohesionPascals)
+                    : target.targetCohesionPascals;
             emitBolidePhysicalSurfaceFeedback(surfaceGrid, inputs.planetRadiusMeters, inputs.stepDurationSeconds,
-                                              hostCell, bolide, response, target.targetCohesionPascals, fractureSeed,
+                                              hostCell, bolide, response, lithosphericYieldStressPascals, fractureSeed,
                                               *surfaceFeedbackOut);
         }
 

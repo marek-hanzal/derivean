@@ -489,6 +489,7 @@ std::expected<CrustalSurfaceResult, std::string> evolveCrustalSurface(
             .targetSpecificHeatJoulesPerKilogramKelvin = targetProperties.specificHeatJoulesPerKilogramKelvin,
             .targetLatentHeatJoulesPerKilogram = targetProperties.latentHeatJoulesPerKilogram,
             .targetCohesionPascals = targetProperties.cohesionPascals,
+            .lithosphereYieldStressPascals = thinShellInputs.intactYieldStressPascals,
             .lithosphereThicknessMeters = postAdvectionLithosphereThicknessMeters,
             .surfaceFluidMobilityFactors = thinShellInputs.fluidMobilityFactors,
             .plateVelocityEastMetersPerSecond = workingState.plateVelocityEastMetersPerSecond,

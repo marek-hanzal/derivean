@@ -171,7 +171,7 @@ inline void checkGiantImpactCracksRigidPlateAndMoltenOceanAccounting(int& failur
     const double beforeIronVolume =
         computeSpeciesTotalVolume(crackedState, static_cast<std::uint8_t>(thermodynamics::ironComponent));
 
-    const double bolideDiameterMeters = 26'000.0;
+    const double bolideDiameterMeters = 34'000.0;
     const double ironDensity = speciesCatalog.metallicIronDensityKilogramsPerCubicMeter;
     const double bolideMassKilograms =
         ironDensity * (std::numbers::pi / 6.0) * bolideDiameterMeters * bolideDiameterMeters * bolideDiameterMeters;
@@ -324,10 +324,10 @@ inline void checkGiantImpactCracksRigidPlateAndMoltenOceanAccounting(int& failur
         "Sub-basin ~35 km crater forms a macro crater with conserved melt and exact 0.0 through-plate plasticDamage");
 
     // Verify uncapped rawFinalRimDiameterMeters allows giant basin-forming impacts to crack thick 100 km plates
-    // (exceeding 300 km / 3.5 = 85.7 km despite the 300 km macro-basin catalog cap), and verify a centimeter-thin
+    // (exceeding 300 km / 6.0 = 50 km despite the 300 km macro-basin catalog cap), and verify a centimeter-thin
     // chilled skin (< solidus) over a super-percolation molten ocean (fluidMobility >= 0.5) records zero solid crater.
     {
-        const double superBasinDiameterMeters = 30'000.0;
+        const double superBasinDiameterMeters = 42'000.0;
         const double superBasinMassKilograms = ironDensity * (std::numbers::pi / 6.0) * superBasinDiameterMeters *
                                                superBasinDiameterMeters * superBasinDiameterMeters;
         const PhysicalBolideImpactEvent superBasinBolide{

@@ -145,12 +145,12 @@ inline void checkPhysicalBolideStreamAndDtInvariance(int& failures) {
             "P1 #1 boundary: bolide landing exactly on t_split is processed once in [t_split, end)");
     }
 
-    // 3. Same giant basin-forming bolide (22 km iron -> ~300 km basin) on 2,100 K molten magma ocean vs 290 K solid
+    // 3. Same giant basin-forming bolide (36 km iron -> ~520 km basin) on 2,100 K molten magma ocean vs 290 K solid
     // crust: full mass & energy balance on BOTH, plus through-lithosphere O'Neill (2017) cracking on solid crust only.
-    const double twentyTwoKilometerDiameterMeters = 22'000.0;
+    const double giantBasinDiameterMeters = 36'000.0;
     const double ironDensity = speciesCatalog.metallicIronDensityKilogramsPerCubicMeter;
-    const double ironMass = ironDensity * (std::numbers::pi / 6.0) * twentyTwoKilometerDiameterMeters *
-                            twentyTwoKilometerDiameterMeters * twentyTwoKilometerDiameterMeters;
+    const double ironMass = ironDensity * (std::numbers::pi / 6.0) * giantBasinDiameterMeters *
+                            giantBasinDiameterMeters * giantBasinDiameterMeters;
     const double impactSpeed = 18'000.0;
     const PhysicalBolideImpactEvent testBolide{
         .impactTimeSeconds = 1000.0,

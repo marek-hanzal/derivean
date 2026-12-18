@@ -517,20 +517,25 @@ inline void checkCoreFourImpactScalingCohortsAndContinuity(int& failures) {
         static_cast<void>(evolveCrustalImpacts(surfaceGrid, excursionInputs, excursionCatalog));
         const bool shortExcursionPreservesCrater = excursionCatalog.macroCraters.size() == 1U;
 
-        // Smooth C^1 plate-cracking onset across D = 249..251 km and penetration = 0.99..1.01, plus zero azimuthal
+        // Smooth C^1 plate-cracking onset across D = 379..381 km and penetration = 0.99..1.01, real Byerlee yield
+        // stress (~250 MPa) shrinking outer shock damage relative to 20 MPa surface cohesion, and zero azimuthal
         // cookie-cutter wedges across 36 azimuths.
-        const double damageAt249 =
-            evaluateGiantImpactCookieCrackDamage(0.0, 0.0, 124'500.0, 20'000.0, 2.0e11, 2.0e7, 12345ULL, 1.8, 1.0);
-        const double damageAt250 =
-            evaluateGiantImpactCookieCrackDamage(0.0, 0.0, 125'000.0, 20'000.0, 2.0e11, 2.0e7, 12345ULL, 1.8, 1.0);
-        const double damageAt251 =
-            evaluateGiantImpactCookieCrackDamage(0.0, 0.0, 125'500.0, 20'000.0, 2.0e11, 2.0e7, 12345ULL, 1.8, 1.0);
-        const double damageAt310 =
-            evaluateGiantImpactCookieCrackDamage(0.0, 0.0, 155'000.0, 24'000.0, 2.0e11, 2.0e7, 12345ULL, 1.8, 1.0);
+        const double damageAt379 =
+            evaluateGiantImpactCookieCrackDamage(0.0, 0.0, 189'500.0, 30'000.0, 2.0e11, 2.0e7, 12345ULL, 1.8, 1.0);
+        const double damageAt380 =
+            evaluateGiantImpactCookieCrackDamage(0.0, 0.0, 190'000.0, 30'000.0, 2.0e11, 2.0e7, 12345ULL, 1.8, 1.0);
+        const double damageAt381 =
+            evaluateGiantImpactCookieCrackDamage(0.0, 0.0, 190'500.0, 30'000.0, 2.0e11, 2.0e7, 12345ULL, 1.8, 1.0);
+        const double damageAt500 =
+            evaluateGiantImpactCookieCrackDamage(0.0, 0.0, 250'000.0, 34'000.0, 2.0e11, 2.0e7, 12345ULL, 1.8, 1.0);
         const double damageAtPenetration099 =
-            evaluateGiantImpactCookieCrackDamage(0.0, 0.0, 155'000.0, 24'000.0, 2.0e11, 2.0e7, 12345ULL, 0.99, 1.0);
+            evaluateGiantImpactCookieCrackDamage(0.0, 0.0, 250'000.0, 34'000.0, 2.0e11, 2.0e7, 12345ULL, 0.99, 1.0);
         const double damageAtPenetration101 =
-            evaluateGiantImpactCookieCrackDamage(0.0, 0.0, 155'000.0, 24'000.0, 2.0e11, 2.0e7, 12345ULL, 1.01, 1.0);
+            evaluateGiantImpactCookieCrackDamage(0.0, 0.0, 250'000.0, 34'000.0, 2.0e11, 2.0e7, 12345ULL, 1.01, 1.0);
+        const double rimDamageSurfaceCohesion =
+            evaluateGiantImpactCookieCrackDamage(250'000.0, 0.0, 250'000.0, 34'000.0, 2.0e11, 2.0e7, 12345ULL, 1.8, 1.0);
+        const double rimDamageByerleeLithosphere = evaluateGiantImpactCookieCrackDamage(
+            250'000.0, 0.0, 250'000.0, 34'000.0, 2.0e11, 2.5e8, 12345ULL, 1.8, 1.0);
 
         double maximumAzimuthalSpread = 0.0;
         for (const double probeRadiusMultiple : {0.5, 1.2, 2.0}) {
@@ -539,8 +544,8 @@ inline void checkCoreFourImpactScalingCohortsAndContinuity(int& failures) {
             for (int angleStep = 0; angleStep < 36; ++angleStep) {
                 const double azimuthRadians = (2.0 * std::numbers::pi * static_cast<double>(angleStep)) / 36.0;
                 const double value =
-                    evaluateGiantImpactCookieCrackDamage(probeRadiusMultiple * 155'000.0, azimuthRadians, 155'000.0,
-                                                         24'000.0, 2.0e11, 2.0e7, 12345ULL, 1.8, 1.0);
+                    evaluateGiantImpactCookieCrackDamage(probeRadiusMultiple * 250'000.0, azimuthRadians, 250'000.0,
+                                                         34'000.0, 2.0e11, 2.0e7, 12345ULL, 1.8, 1.0);
                 minimumDamage = std::min(minimumDamage, value);
                 maximumDamage = std::max(maximumDamage, value);
             }
@@ -549,12 +554,12 @@ inline void checkCoreFourImpactScalingCohortsAndContinuity(int& failures) {
 
         requireSimulationCondition(
             failures,
-            temperatureSmooth && mobilitySmooth && shortExcursionPreservesCrater && damageAt249 == 0.0 &&
-                damageAt250 == 0.0 && damageAt251 > 0.0 && damageAt251 < 0.005 && damageAt310 > 0.95 &&
+            temperatureSmooth && mobilitySmooth && shortExcursionPreservesCrater && damageAt379 == 0.0 &&
+                damageAt380 == 0.0 && damageAt381 > 0.0 && damageAt381 < 0.005 && damageAt500 > 0.95 &&
                 damageAtPenetration099 == 0.0 && damageAtPenetration101 > 0.0 && damageAtPenetration101 < 0.005 &&
-                maximumAzimuthalSpread == 0.0,
-            "K2: Solidus (1320 K), mobility (0.50), diameter (250 km), and penetration (1.0) transitions are C^1 "
-            "smooth with strictly axisymmetric Melosh (1989) shock attenuation (zero procedural 4-ray wedges)");
+                rimDamageByerleeLithosphere < 0.5 * rimDamageSurfaceCohesion && maximumAzimuthalSpread == 0.0,
+            "K2: Solidus (1320 K), mobility (0.50), Melosh/O'Neill diameter (380 km), and penetration (1.0) "
+            "transitions are C^1 smooth, Byerlee yield stress limits outer shock damage, with zero radial wedges");
     }
 }
 
