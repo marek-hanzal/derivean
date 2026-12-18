@@ -1,7 +1,8 @@
-// Cohesive Day-Time live surface bolides CPU contract suite (~530 lines): verifies deterministic dt-invariant
+// Cohesive Day-Time live surface bolides CPU contract suite (~1,493 lines): verifies deterministic dt-invariant
 // forecast and Hadean vs. modern flux scaling, distant-bolide (> 250 km) zero-cache-thrash on Step 5 (5 Myr),
-// zero-rotation grid-aligned cubes, exact 0.000000 m pre-targeted ballistic landing with dry granular repose,
-// zero per-frame cascade queries during flight, permanent 0.25 m ledger commits, and 0.000000 m Jolt parity.
+// zero-rotation grid-aligned cubes, multi-scale composite-voxel ejecta with progressive Maxwell curtain delays,
+// exact 0.000000 m pre-targeted ballistic landing with dry granular repose, zero per-frame cascade queries during
+// flight, permanent 0.25 m ledger commits, and 0.000000 m Jolt parity.
 #include "surface-bolides/LiveSurfaceBolidesTests.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -52,6 +53,66 @@ using namespace derivean::simulation::crustalImpacts;
 constexpr double earthRadiusMeters = 6'371'000.0;
 constexpr double earthGravityMetersPerSecondSquared = 9.81;
 constexpr double earthEscapeVelocityMetersPerSecond = 11'186.0;
+
+[[nodiscard]] UpcomingBolideForecast makeDeterministicBolideForecast(
+    const BolideSpeciesCatalog& catalog, const ExactBolideTimestamp& impactTimestamp,
+    const core::Vector3Double& impactCore, double impactAzimuthRadians, std::uint64_t eventIdentifier,
+    double diameterMeters, double angleRadians, bool isIron) {
+    const double density = isIron ? catalog.metallicIronDensityKilogramsPerCubicMeter
+                                  : catalog.silicateChondriticDensityKilogramsPerCubicMeter;
+    const double mass = density * (std::numbers::pi / 6.0) * diameterMeters * diameterMeters * diameterMeters;
+    const PhysicalBolideImpactEvent event{
+        .impactTimeSeconds = impactTimestamp.approximateTotalSeconds(),
+        .impactDirectionUnit = impactCore,
+        .projectileMassKilograms = mass,
+        .projectileDensityKilogramsPerCubicMeter = density,
+        .projectileSpeciesKey = isIron ? catalog.metallicIronSpeciesKey : catalog.silicateChondriticSpeciesKey,
+        .impactSpeedMetersPerSecond = 18'000.0,
+        .impactAngleRadians = angleRadians,
+        .impactAzimuthRadians = impactAzimuthRadians,
+        .kineticEnergyJoules = 0.5 * mass * 18'000.0 * 18'000.0,
+    };
+    LocalImpactTargetProperties target{};
+    target.planetRadiusMeters = earthRadiusMeters;
+    target.surfaceGravityMetersPerSecondSquared = earthGravityMetersPerSecondSquared;
+    target.escapeVelocityMetersPerSecond = earthEscapeVelocityMetersPerSecond;
+    target.surfaceSkinTemperatureKelvin = 290.0;
+    const auto response = computeBolideImpactResponse(event, target);
+    const auto dimensions =
+        computeVolumeConservingCraterDimensions(response.finalRimDiameterMeters, earthGravityMetersPerSecondSquared);
+    return UpcomingBolideForecast{
+        .eventIdentifier = eventIdentifier,
+        .impactTimestamp = impactTimestamp,
+        .impactTimeSeconds = impactTimestamp.approximateTotalSeconds(),
+        .impactDirectionUnit = impactCore,
+        .projectileDiameterMeters = diameterMeters,
+        .projectileMassKilograms = mass,
+        .projectileDensityKilogramsPerCubicMeter = density,
+        .projectileSpeciesKey = event.projectileSpeciesKey,
+        .isMetallicIron = isIron,
+        .impactSpeedMetersPerSecond = event.impactSpeedMetersPerSecond,
+        .impactAngleRadians = angleRadians,
+        .impactAzimuthRadians = impactAzimuthRadians,
+        .kineticEnergyJoules = event.kineticEnergyJoules,
+        .predictedCrater =
+            ImpactCraterRecord{
+                .centerDirectionX = static_cast<float>(impactCore.coordinateX),
+                .centerDirectionY = static_cast<float>(impactCore.coordinateY),
+                .centerDirectionZ = static_cast<float>(impactCore.coordinateZ),
+                .rimRadiusMeters = static_cast<float>(dimensions.rimRadiusMeters),
+                .excavationDepthMeters = static_cast<float>(dimensions.excavationDepthMeters),
+                .rimHeightMeters = static_cast<float>(dimensions.rimHeightMeters),
+                .centralUpliftHeightMeters = static_cast<float>(dimensions.centralUpliftHeightMeters),
+                .complexityBlend = static_cast<float>(dimensions.complexityBlend),
+                .impactAngleRadians = static_cast<float>(angleRadians),
+                .impactAzimuthRadians = static_cast<float>(impactAzimuthRadians),
+            },
+        .predictedPeakShockFloorTemperatureKelvin =
+            computePeakShockCraterFloorTemperatureKelvin(event, response, target),
+        .predictedImpactMeltVolumeCubicMeters = response.impactMeltVolumeCubicMeters,
+        .hitsSolidCrust = true,
+    };
+}
 
 [[nodiscard]] bool verifyForecastDeterminismAndEpochScaling(const BolideSpeciesCatalog& catalog) {
     const std::int64_t hadeanFiveMyrWholeSeconds =
@@ -206,60 +267,8 @@ constexpr double earthEscapeVelocityMetersPerSecond = 11'186.0;
 
     const auto makeDeterministicForecast = [&](std::uint64_t eventIdentifier, double diameterMeters,
                                                double angleRadians, bool isIron) -> UpcomingBolideForecast {
-        const double density = isIron ? catalog.metallicIronDensityKilogramsPerCubicMeter
-                                      : catalog.silicateChondriticDensityKilogramsPerCubicMeter;
-        const double mass = density * (std::numbers::pi / 6.0) * diameterMeters * diameterMeters * diameterMeters;
-        const PhysicalBolideImpactEvent event{
-            .impactTimeSeconds = impactTimestamp.approximateTotalSeconds(),
-            .impactDirectionUnit = impactCore,
-            .projectileMassKilograms = mass,
-            .projectileDensityKilogramsPerCubicMeter = density,
-            .projectileSpeciesKey = isIron ? catalog.metallicIronSpeciesKey : catalog.silicateChondriticSpeciesKey,
-            .impactSpeedMetersPerSecond = 18'000.0,
-            .impactAngleRadians = angleRadians,
-            .impactAzimuthRadians = impactAzimuthRadians,
-            .kineticEnergyJoules = 0.5 * mass * 18'000.0 * 18'000.0,
-        };
-        LocalImpactTargetProperties target{};
-        target.planetRadiusMeters = earthRadiusMeters;
-        target.surfaceGravityMetersPerSecondSquared = earthGravityMetersPerSecondSquared;
-        target.escapeVelocityMetersPerSecond = earthEscapeVelocityMetersPerSecond;
-        target.surfaceSkinTemperatureKelvin = 290.0;
-        const auto response = computeBolideImpactResponse(event, target);
-        const auto dimensions = computeVolumeConservingCraterDimensions(response.finalRimDiameterMeters,
-                                                                        earthGravityMetersPerSecondSquared);
-        return UpcomingBolideForecast{
-            .eventIdentifier = eventIdentifier,
-            .impactTimestamp = impactTimestamp,
-            .impactTimeSeconds = impactTimestamp.approximateTotalSeconds(),
-            .impactDirectionUnit = impactCore,
-            .projectileDiameterMeters = diameterMeters,
-            .projectileMassKilograms = mass,
-            .projectileDensityKilogramsPerCubicMeter = density,
-            .projectileSpeciesKey = event.projectileSpeciesKey,
-            .isMetallicIron = isIron,
-            .impactSpeedMetersPerSecond = event.impactSpeedMetersPerSecond,
-            .impactAngleRadians = angleRadians,
-            .impactAzimuthRadians = impactAzimuthRadians,
-            .kineticEnergyJoules = event.kineticEnergyJoules,
-            .predictedCrater =
-                ImpactCraterRecord{
-                    .centerDirectionX = 0.0f,
-                    .centerDirectionY = 0.0f,
-                    .centerDirectionZ = 1.0f,
-                    .rimRadiusMeters = static_cast<float>(dimensions.rimRadiusMeters),
-                    .excavationDepthMeters = static_cast<float>(dimensions.excavationDepthMeters),
-                    .rimHeightMeters = static_cast<float>(dimensions.rimHeightMeters),
-                    .centralUpliftHeightMeters = static_cast<float>(dimensions.centralUpliftHeightMeters),
-                    .complexityBlend = static_cast<float>(dimensions.complexityBlend),
-                    .impactAngleRadians = static_cast<float>(angleRadians),
-                    .impactAzimuthRadians = static_cast<float>(impactAzimuthRadians),
-                },
-            .predictedPeakShockFloorTemperatureKelvin =
-                computePeakShockCraterFloorTemperatureKelvin(event, response, target),
-            .predictedImpactMeltVolumeCubicMeters = response.impactMeltVolumeCubicMeters,
-            .hitsSolidCrust = true,
-        };
+        return makeDeterministicBolideForecast(catalog, impactTimestamp, impactCore, impactAzimuthRadians,
+                                               eventIdentifier, diameterMeters, angleRadians, isIron);
     };
 
     // 1. Oblique 25-degree 2.4 m metallic iron bolide: non-rotating grid alignment, arrival accuracy, excavation
@@ -442,8 +451,8 @@ constexpr double earthEscapeVelocityMetersPerSecond = 11'186.0;
     if (!impactOutcome.craterLedgerChanged || !system.craterLedger || system.craterLedger->craters.empty() ||
         impactOutcome.newlyImpactedEvents.size() != 1U || system.ejectaVoxels.size() < 200U ||
         system.ejectaVoxels.size() > maximumActiveBallisticEjectaVoxels) {
-        std::fprintf(stderr, "[surfaceBolides] Impact failed to excavate crater or spawn <=512 ejecta (%zu).\n",
-                     system.ejectaVoxels.size());
+        std::fprintf(stderr, "[surfaceBolides] Impact failed to excavate crater or spawn <=%zu ejecta (%zu).\n",
+                     maximumActiveBallisticEjectaVoxels, system.ejectaVoxels.size());
         return false;
     }
     const auto& excavatedCrater = system.craterLedger->craters.front();
@@ -627,17 +636,49 @@ constexpr double earthEscapeVelocityMetersPerSecond = 11'186.0;
         discreteBoulderSample.primaryElevationMeters - continuousBoulderSample.primaryElevationMeters;
 
     // Sample all 4 cell corners in continuous mode (matching BakePlanetarySurfaceChunk continuousGrid corners):
-    // all 4 corners must stay smooth with zero abrupt 0.25 m+ deposited-voxel step corner tilt.
+    // verify exact 0.000000 m deposited-boulder leak against a crater-only ledger even on sloped rim boulders, AND
+    // confirm < 0.08 m corner spread on an outer-blanket deposited boulder on flat terrain.
+    auto craterOnlyLedger = std::make_shared<LiveBolideCraterLedger>(*system.craterLedger);
+    craterOnlyLedger->depositedVoxelPatches.clear();
+    const auto craterOnlyRelief = attachLiveBolideCraterLedger(preImpactRelief, craterOnlyLedger);
+    const auto visitCellCornerDirections = [&](std::int32_t cellX, std::int32_t cellY, auto&& visitor) {
+        for (int cornerOffsetY = 0; cornerOffsetY <= 1; ++cornerOffsetY) {
+            for (int cornerOffsetX = 0; cornerOffsetX <= 1; ++cornerOffsetX) {
+                const glm::dvec2 cornerChartMeters{
+                    static_cast<double>(cellX + cornerOffsetX) * depositedVoxelCellSizeMeters,
+                    static_cast<double>(cellY + cornerOffsetY) * depositedVoxelCellSizeMeters,
+                };
+                visitor(computeChartPointUnitDirection(explorer.east, explorer.up, explorer.south, cornerChartMeters,
+                                                       earthRadiusMeters));
+            }
+        }
+    };
+    double maximumCornerDepositedLeakMeters = 0.0;
+    visitCellCornerDirections(firstDeposited.cellX, firstDeposited.cellY, [&](const glm::dvec3& cornerDirection) {
+        const auto cornerSample = sampleSurfaceReliefDualStageWithHint(
+            *relief, cornerDirection, triangleHint, PlanetaryCascadeEvaluationMode::StageCOnly, false, nullptr, false);
+        const auto craterOnlyCornerSample =
+            sampleSurfaceReliefDualStageWithHint(*craterOnlyRelief, cornerDirection, triangleHint,
+                                                 PlanetaryCascadeEvaluationMode::StageCOnly, false, nullptr, false);
+        maximumCornerDepositedLeakMeters =
+            std::max(maximumCornerDepositedLeakMeters,
+                     std::abs(cornerSample.primaryElevationMeters - craterOnlyCornerSample.primaryElevationMeters));
+    });
+
+    const DepositedBolideVoxelColumn* outerBlanketColumn = &firstDeposited;
+    const double minimumFlatBlanketRadiusMeters = 2.0 * static_cast<double>(excavatedCrater.crater.rimRadiusMeters);
+    for (const auto& candidateColumn : system.craterLedger->depositedVoxelPatches.front().columns) {
+        const glm::dvec2 candidateCenterMeters =
+            computeDepositedVoxelFootprintCenterMeters(candidateColumn.cellX, candidateColumn.cellY, 1U);
+        if (std::hypot(candidateCenterMeters.x, candidateCenterMeters.y) >= minimumFlatBlanketRadiusMeters) {
+            outerBlanketColumn = &candidateColumn;
+            break;
+        }
+    }
     double minimumCornerContinuousElevationMeters = 1.0e9;
     double maximumCornerContinuousElevationMeters = -1.0e9;
-    for (int cornerOffsetY = 0; cornerOffsetY <= 1; ++cornerOffsetY) {
-        for (int cornerOffsetX = 0; cornerOffsetX <= 1; ++cornerOffsetX) {
-            const glm::dvec2 cornerChartMeters{
-                static_cast<double>(firstDeposited.cellX + cornerOffsetX) * depositedVoxelCellSizeMeters,
-                static_cast<double>(firstDeposited.cellY + cornerOffsetY) * depositedVoxelCellSizeMeters,
-            };
-            const glm::dvec3 cornerDirection = computeChartPointUnitDirection(
-                explorer.east, explorer.up, explorer.south, cornerChartMeters, earthRadiusMeters);
+    visitCellCornerDirections(
+        outerBlanketColumn->cellX, outerBlanketColumn->cellY, [&](const glm::dvec3& cornerDirection) {
             const auto cornerSample =
                 sampleSurfaceReliefDualStageWithHint(*relief, cornerDirection, triangleHint,
                                                      PlanetaryCascadeEvaluationMode::StageCOnly, false, nullptr, false);
@@ -645,14 +686,13 @@ constexpr double earthEscapeVelocityMetersPerSecond = 11'186.0;
                 std::min(minimumCornerContinuousElevationMeters, cornerSample.primaryElevationMeters);
             maximumCornerContinuousElevationMeters =
                 std::max(maximumCornerContinuousElevationMeters, cornerSample.primaryElevationMeters);
-        }
-    }
+        });
     const double continuousCornerSpreadMeters =
         maximumCornerContinuousElevationMeters - minimumCornerContinuousElevationMeters;
     const bool continuousHeightfieldExcludesBoulderSpikes =
         std::abs(discreteVsContinuousBoulderDeltaMeters - static_cast<double>(firstDeposited.addedHeightMeters)) <
             1.0e-5 &&
-        continuousCornerSpreadMeters < 0.08;
+        maximumCornerDepositedLeakMeters < 1.0e-9 && continuousCornerSpreadMeters < 0.08;
 
     // Verify meteorite-class contrasting albedo diversity on projectile-derived ejecta (~20-35% of fragments).
     bool meteoriteEjectaContrastVerified = false;
@@ -1227,6 +1267,243 @@ bool verifyUnboundedBolideHistoryAndCausalLinks(const BolideSpeciesCatalog& cata
     return cratersRetained && patchesRetained && causalLinksIntact;
 }
 
+[[nodiscard]] bool verifyMultiScaleCompositeCurtainEjecta(const BolideSpeciesCatalog& catalog) {
+    const glm::dvec3 impactUnit{0.0, 0.0, 1.0};
+    const core::Vector3Double impactCore{0.0, 0.0, 1.0};
+    const ExactBolideTimestamp impactTimestamp{250'000LL, 0.0};
+    UpcomingBolideForecast mediumForecast = makeDeterministicBolideForecast(
+        catalog, impactTimestamp, impactCore, 0.35, 9009U, 2.6, (48.0 / 180.0) * std::numbers::pi, false);
+    mediumForecast.meteoriteClass = BolideMeteoriteClass::OrdinaryChondrite;
+
+    const SurfaceRelief flatRelief{.reference = makeSurfaceVoxelColumn(10.0)};
+    LocalImpactTargetProperties target{};
+    target.planetRadiusMeters = earthRadiusMeters;
+    target.surfaceGravityMetersPerSecondSquared = earthGravityMetersPerSecondSquared;
+    target.escapeVelocityMetersPerSecond = earthEscapeVelocityMetersPerSecond;
+    target.surfaceSkinTemperatureKelvin = 290.0;
+
+    LiveSurfaceBolideSystem system{};
+    synchronizeLiveSurfaceBolideSystem(system, 77U, 1U, 42U, earthRadiusMeters, earthGravityMetersPerSecondSquared,
+                                       earthEscapeVelocityMetersPerSecond,
+                                       advanceBolideTimestamp(impactTimestamp, -5.0));
+    activateIncomingBolideForForecast(system, mediumForecast, flatRelief, 0.0);
+    static_cast<void>(advanceLiveSurfaceBolideSystem(system, advanceBolideTimestamp(impactTimestamp, 0.05), flatRelief,
+                                                     target, catalog, impactUnit, 0.0, mediumForecast.eventIdentifier));
+
+    // 1. Rich count & multi-scale diversity (0.25 m, 0.50 m, 0.75 m, 1.00 m all present on a medium bolide impact).
+    std::size_t quarterMeterCount = 0U;
+    std::size_t halfMeterCount = 0U;
+    std::size_t threeQuarterMeterCount = 0U;
+    std::size_t oneMeterCount = 0U;
+    double minimumLaunchDelaySeconds = 1.0e9;
+    double maximumLaunchDelaySeconds = -1.0;
+    double minimumLaunchSpeedMetersPerSecond = 1.0e9;
+    double maximumLaunchSpeedMetersPerSecond = 0.0;
+    double maximumApexHeightMeters = 0.0;
+    double apexHeightSumMeters = 0.0;
+    double maximumLandingSnapErrorMeters = 0.0;
+    double fineSpallSpeedSum = 0.0;
+    std::size_t fineSpallCount = 0U;
+    double largeBoulderSpeedSum = 0.0;
+    std::size_t largeBoulderCount = 0U;
+    std::size_t launchedEarlyCount = 0U;
+    std::size_t delayedEarlyCount = 0U;
+    std::vector<double> launchSpeedsMetersPerSecond;
+    launchSpeedsMetersPerSecond.reserve(system.ejectaVoxels.size());
+
+    for (const auto& ejecta : system.ejectaVoxels) {
+        const int span = static_cast<int>(std::lround(static_cast<double>(ejecta.voxelEdgeMeters) * 4.0));
+        if (span == 1) {
+            ++quarterMeterCount;
+        } else if (span == 2) {
+            ++halfMeterCount;
+        } else if (span == 3) {
+            ++threeQuarterMeterCount;
+        } else if (span >= 4) {
+            ++oneMeterCount;
+        }
+        minimumLaunchDelaySeconds = std::min(minimumLaunchDelaySeconds, ejecta.launchDelaySeconds);
+        maximumLaunchDelaySeconds = std::max(maximumLaunchDelaySeconds, ejecta.launchDelaySeconds);
+        if (ejecta.ageSeconds >= 0.0) {
+            ++launchedEarlyCount;
+        } else {
+            ++delayedEarlyCount;
+        }
+
+        const double launchSpeed = glm::length(ejecta.launchVelocityWorldMetersPerSecond);
+        launchSpeedsMetersPerSecond.push_back(launchSpeed);
+        minimumLaunchSpeedMetersPerSecond = std::min(minimumLaunchSpeedMetersPerSecond, launchSpeed);
+        maximumLaunchSpeedMetersPerSecond = std::max(maximumLaunchSpeedMetersPerSecond, launchSpeed);
+
+        const double verticalSpeed = glm::dot(ejecta.launchVelocityWorldMetersPerSecond, ejecta.chartUpUnit);
+        const double apexHeightMeters =
+            verticalSpeed > 0.0 ? ((verticalSpeed * verticalSpeed) / (2.0 * earthGravityMetersPerSecondSquared)) : 0.0;
+        maximumApexHeightMeters = std::max(maximumApexHeightMeters, apexHeightMeters);
+        apexHeightSumMeters += apexHeightMeters;
+
+        if (span == 1) {
+            fineSpallSpeedSum += launchSpeed;
+            ++fineSpallCount;
+        } else if (span >= 3) {
+            largeBoulderSpeedSum += launchSpeed;
+            ++largeBoulderCount;
+        }
+
+        const double duration = ejecta.flightDurationSeconds;
+        const glm::dvec3 exactArrivalWorld =
+            ejecta.launchWorldPositionMeters + ejecta.launchVelocityWorldMetersPerSecond * duration +
+            0.5 * ejecta.gravityAccelerationWorldMetersPerSecondSquared * (duration * duration);
+        maximumLandingSnapErrorMeters =
+            std::max(maximumLandingSnapErrorMeters, glm::length(exactArrivalWorld - ejecta.targetWorldPositionMeters));
+    }
+
+    // Stratigraphic thermal gradient: early inner shocked core much hotter than late shallow outer rim.
+    double coreTemperatureSumKelvin = 0.0;
+    std::size_t coreSampleCount = 0U;
+    double outerRimTemperatureSumKelvin = 0.0;
+    std::size_t outerRimSampleCount = 0U;
+    std::size_t nearCapSpeedCount = 0U;
+    for (std::size_t index = 0U; index < system.ejectaVoxels.size(); ++index) {
+        const auto& ejecta = system.ejectaVoxels[index];
+        if (launchSpeedsMetersPerSecond[index] >= maximumLaunchSpeedMetersPerSecond - 0.25) {
+            ++nearCapSpeedCount;
+        }
+        if (ejecta.launchDelaySeconds < 0.25 * maximumLaunchDelaySeconds) {
+            coreTemperatureSumKelvin += static_cast<double>(ejecta.initialTemperatureKelvin);
+            ++coreSampleCount;
+        } else if (ejecta.launchDelaySeconds > 0.75 * maximumLaunchDelaySeconds) {
+            outerRimTemperatureSumKelvin += static_cast<double>(ejecta.initialTemperatureKelvin);
+            ++outerRimSampleCount;
+        }
+    }
+    const double meanCoreTemperatureKelvin =
+        coreSampleCount > 0U ? (coreTemperatureSumKelvin / static_cast<double>(coreSampleCount)) : 0.0;
+    const double meanOuterRimTemperatureKelvin =
+        outerRimSampleCount > 0U ? (outerRimTemperatureSumKelvin / static_cast<double>(outerRimSampleCount)) : 0.0;
+    const double meanApexHeightMeters =
+        system.ejectaVoxels.empty() ? 0.0 : (apexHeightSumMeters / static_cast<double>(system.ejectaVoxels.size()));
+    const double meanFineSpallSpeedMetersPerSecond =
+        fineSpallCount > 0U ? (fineSpallSpeedSum / static_cast<double>(fineSpallCount)) : 0.0;
+    const double meanLargeBoulderSpeedMetersPerSecond =
+        largeBoulderCount > 0U ? (largeBoulderSpeedSum / static_cast<double>(largeBoulderCount)) : 0.0;
+    const double nearCapSpeedFraction =
+        system.ejectaVoxels.empty()
+            ? 1.0
+            : (static_cast<double>(nearCapSpeedCount) / static_cast<double>(system.ejectaVoxels.size()));
+
+    // 2. Verify delayed fragments are strictly hidden before launch and appear progressively across curtain eruption.
+    const glm::dvec3 observerWorld = impactUnit * (earthRadiusMeters + 10.0);
+    bool hiddenBeforeLaunchVerified = false;
+    bool compositeChildDetailVerified = false;
+    for (const auto& candidateBoulder : system.ejectaVoxels) {
+        if (candidateBoulder.voxelEdgeMeters >= 0.75f && candidateBoulder.launchDelaySeconds > 0.25) {
+            LiveSurfaceBolideSystem probeSystem{};
+            probeSystem.initialized = true;
+            probeSystem.currentTimestamp = advanceBolideTimestamp(impactTimestamp, 0.05);
+            probeSystem.ejectaVoxels.push_back(candidateBoulder);
+
+            std::vector<DynamicSurfaceVoxelInstance> beforeLaunchInstances;
+            collectDynamicSurfaceVoxelInstances(probeSystem, observerWorld, beforeLaunchInstances);
+            hiddenBeforeLaunchVerified = beforeLaunchInstances.empty();
+
+            probeSystem.currentTimestamp = advanceBolideTimestamp(candidateBoulder.launchTimestamp, 0.15);
+            probeSystem.ejectaVoxels.front().ageSeconds = 0.15;
+            std::vector<DynamicSurfaceVoxelInstance> afterLaunchInstances;
+            std::vector<DynamicSurfaceVoxelInstance> replayInstances;
+            collectDynamicSurfaceVoxelInstances(probeSystem, observerWorld, afterLaunchInstances);
+            collectDynamicSurfaceVoxelInstances(probeSystem, observerWorld, replayInstances);
+
+            double minimumPairwiseOffsetMeters = 1.0e9;
+            float maximumAlbedoDifference = 0.0f;
+            bool exactReplayMatches = afterLaunchInstances.size() == replayInstances.size();
+            for (std::size_t firstIndex = 0U; firstIndex < afterLaunchInstances.size(); ++firstIndex) {
+                if (exactReplayMatches) {
+                    exactReplayMatches &=
+                        afterLaunchInstances[firstIndex].worldPositionMeters ==
+                            replayInstances[firstIndex].worldPositionMeters &&
+                        afterLaunchInstances[firstIndex].matteAlbedoRgb == replayInstances[firstIndex].matteAlbedoRgb &&
+                        afterLaunchInstances[firstIndex].materialSeed == replayInstances[firstIndex].materialSeed;
+                }
+                for (std::size_t secondIndex = firstIndex + 1U; secondIndex < afterLaunchInstances.size();
+                     ++secondIndex) {
+                    const double offsetMeters = glm::length(afterLaunchInstances[firstIndex].worldPositionMeters -
+                                                            afterLaunchInstances[secondIndex].worldPositionMeters);
+                    minimumPairwiseOffsetMeters = std::min(minimumPairwiseOffsetMeters, offsetMeters);
+                    const float albedoDifference = glm::length(afterLaunchInstances[firstIndex].matteAlbedoRgb -
+                                                               afterLaunchInstances[secondIndex].matteAlbedoRgb);
+                    maximumAlbedoDifference = std::max(maximumAlbedoDifference, albedoDifference);
+                }
+            }
+            compositeChildDetailVerified = exactReplayMatches && afterLaunchInstances.size() >= 2U &&
+                                           afterLaunchInstances.size() <= 6U && minimumPairwiseOffsetMeters >= 0.24 &&
+                                           maximumAlbedoDifference > 0.005f;
+            break;
+        }
+    }
+
+    // 3. Advance through curtain eruption: T + 0.55 s -> T + 1.55 s and verify composite instance amplification.
+    static_cast<void>(advanceLiveSurfaceBolideSystem(system, advanceBolideTimestamp(impactTimestamp, 0.55), flatRelief,
+                                                     target, catalog, impactUnit, 0.0));
+    std::size_t launchedMidCount = 0U;
+    for (const auto& ejecta : system.ejectaVoxels) {
+        if (ejecta.ageSeconds >= 0.0) {
+            ++launchedMidCount;
+        }
+    }
+
+    static_cast<void>(advanceLiveSurfaceBolideSystem(system, advanceBolideTimestamp(impactTimestamp, 1.55), flatRelief,
+                                                     target, catalog, impactUnit, 0.0));
+    std::size_t activeLateEjectaCount = 0U;
+    for (const auto& ejecta : system.ejectaVoxels) {
+        if (!ejecta.settled && !ejecta.pendingLiquidAbsorption && ejecta.ageSeconds >= 0.0) {
+            ++activeLateEjectaCount;
+        }
+    }
+    std::vector<DynamicSurfaceVoxelInstance> curtainInstances;
+    collectDynamicSurfaceVoxelInstances(system, observerWorld, curtainInstances);
+    const bool compositeInstancesExceedEjectaCount =
+        activeLateEjectaCount > 0U && curtainInstances.size() > activeLateEjectaCount;
+
+    static_cast<void>(advanceLiveSurfaceBolideSystem(system, advanceBolideTimestamp(impactTimestamp, 25.0), flatRelief,
+                                                     target, catalog, impactUnit, 0.0));
+    const bool allSettledCleanly = system.ejectaVoxels.empty();
+
+    const bool multiScalePresent =
+        quarterMeterCount > 0U && halfMeterCount > 0U && threeQuarterMeterCount > 0U && oneMeterCount > 0U;
+    const bool curtainProgressionValid =
+        minimumLaunchDelaySeconds >= 0.0 && maximumLaunchDelaySeconds > minimumLaunchDelaySeconds + 0.35 &&
+        maximumLaunchDelaySeconds <= 1.50 && delayedEarlyCount > 0U && launchedMidCount > launchedEarlyCount &&
+        activeLateEjectaCount > launchedMidCount && hiddenBeforeLaunchVerified;
+    const bool trajectoriesValid = maximumApexHeightMeters > 20.0 && meanApexHeightMeters > 4.0 &&
+                                   (maximumLaunchSpeedMetersPerSecond - minimumLaunchSpeedMetersPerSecond) > 15.0 &&
+                                   nearCapSpeedFraction < 0.15 &&
+                                   meanFineSpallSpeedMetersPerSecond > meanLargeBoulderSpeedMetersPerSecond &&
+                                   maximumLandingSnapErrorMeters < 1.0e-9;
+    const bool stratigraphyValid = meanCoreTemperatureKelvin > 1'500.0 && meanOuterRimTemperatureKelvin < 700.0;
+
+    const bool passed = multiScalePresent && curtainProgressionValid && compositeChildDetailVerified &&
+                        compositeInstancesExceedEjectaCount && trajectoriesValid && stratigraphyValid &&
+                        allSettledCleanly;
+    std::printf("  [4G-6p bolide-curtain] scales=(0.25:%zu 0.50:%zu 0.75:%zu 1.00:%zu) delay=[%.3f,%.3f]s "
+                "curtain=(%zu->%zu->%zu) instances=%zu/%zu speed=[%.1f,%.1f]m/s(nearCap=%.2f fine=%.1f boulder=%.1f) "
+                "apex=(mean=%.1fm max=%.1fm) stratT=(core=%.0fK rim=%.0fK) snapErr=%.2e\n",
+                quarterMeterCount, halfMeterCount, threeQuarterMeterCount, oneMeterCount, minimumLaunchDelaySeconds,
+                maximumLaunchDelaySeconds, launchedEarlyCount, launchedMidCount, activeLateEjectaCount,
+                curtainInstances.size(), activeLateEjectaCount, minimumLaunchSpeedMetersPerSecond,
+                maximumLaunchSpeedMetersPerSecond, nearCapSpeedFraction, meanFineSpallSpeedMetersPerSecond,
+                meanLargeBoulderSpeedMetersPerSecond, meanApexHeightMeters, maximumApexHeightMeters,
+                meanCoreTemperatureKelvin, meanOuterRimTemperatureKelvin, maximumLandingSnapErrorMeters);
+    if (!passed) {
+        std::fprintf(stderr,
+                     "[surfaceBolides] 4G-6p multi-scale/composite/curtain check FAILED "
+                     "(scales=%d curtain=%d child=%d instAmp=%d traj=%d strat=%d settled=%d).\n",
+                     multiScalePresent ? 1 : 0, curtainProgressionValid ? 1 : 0, compositeChildDetailVerified ? 1 : 0,
+                     compositeInstancesExceedEjectaCount ? 1 : 0, trajectoriesValid ? 1 : 0, stratigraphyValid ? 1 : 0,
+                     allSettledCleanly ? 1 : 0);
+    }
+    return passed;
+}
+
 } // namespace
 
 bool checkLiveSurfaceBolides() {
@@ -1237,7 +1514,9 @@ bool checkLiveSurfaceBolides() {
     const bool step5HorizonPassed = verifyStep5DistantBolideZeroCacheThrashAndZeroFlightQueries(catalog);
     const bool p0ContractsPassed = verifyBallisticGravityExactRadiativeCoolingAndEjectaConservation(catalog);
     const bool unboundedHistoryPassed = verifyUnboundedBolideHistoryAndCausalLinks(catalog);
-    return forecastPassed && physicsPassed && step5HorizonPassed && p0ContractsPassed && unboundedHistoryPassed;
+    const bool curtainCompositePassed = verifyMultiScaleCompositeCurtainEjecta(catalog);
+    return forecastPassed && physicsPassed && step5HorizonPassed && p0ContractsPassed && unboundedHistoryPassed &&
+           curtainCompositePassed;
 }
 
 } // namespace derivean::engine::test

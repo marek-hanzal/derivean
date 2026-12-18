@@ -1,5 +1,6 @@
-// Engine tests for Phase 4G-6j-b surface-flow paged seam flux history (255/256/257/1,024 substeps) and
-// Step-0 horizon magma-ocean continuity outside the localFlow disc.
+// Cohesive engine tests (~355 lines) for Phase 4G-6j-b surface-flow paged seam flux history (255/256/257/1,024
+// substeps), Phase 4G-6p smooth cubic Hermite magma shoreline ramp, and Step-0 horizon magma-ocean continuity outside
+// the localFlow disc.
 #pragma once
 
 #include "history/schema/HistoryConsumerCursor.hpp"
@@ -268,6 +269,32 @@ namespace derivean::engine::test {
         coldRockSample.crustActivityWeight == 0.0f && coldRockSample.elevationDeltaMeters == 0.0 &&
         coldRockSample.surfaceTemperatureKelvin == 290.0f && coldRockSample.matteAlbedoRgb == coldBaseAlbedo;
 
+    // Smooth cubic Hermite shoreline ramp across [800 K, 1,050 K]: Seed 42 Step-0 1,200.4 K skin at 1.75 GPa
+    // (solidus 1,584 K, liquidus 2,125 K) reaches full molten bulk, 268 K cap stays 0.0 delta, and 799 -> 850 ->
+    // 925 -> 1000 -> 1051 K transitions smoothly and strictly monotonically without any shoreline cliff.
+    constexpr double highPressureSolidusKelvin = 1'584.0;
+    constexpr double highPressureLiquidusKelvin = 2'125.0;
+    constexpr double expectedHighPressureBulkKelvin =
+        highPressureSolidusKelvin + 0.86 * (highPressureLiquidusKelvin - highPressureSolidusKelvin);
+    const double resolvedSeed42CoolSkinKelvin = resolveAuthoritativeMoltenBulkTemperatureKelvin(
+        1'200.4, highPressureSolidusKelvin, highPressureLiquidusKelvin, 1'000.0, 0.86, 0.40);
+    constexpr std::array<double, 5U> rampProbeSkinsKelvin{799.0, 850.0, 925.0, 1'000.0, 1'051.0};
+    std::array<double, 5U> rampResolvedKelvin{};
+    for (std::size_t probeIndex = 0U; probeIndex < rampProbeSkinsKelvin.size(); ++probeIndex) {
+        rampResolvedKelvin[probeIndex] =
+            resolveAuthoritativeMoltenBulkTemperatureKelvin(rampProbeSkinsKelvin[probeIndex], highPressureSolidusKelvin,
+                                                            highPressureLiquidusKelvin, 1'000.0, 0.86, 0.40);
+    }
+    const double expectedMidpointRampKelvin = 925.0 + 0.5 * (expectedHighPressureBulkKelvin - 925.0);
+    const bool smoothShorelineRampPassed =
+        std::abs(resolvedColdGraniteCapKelvin - 268.0) == 0.0 &&
+        std::abs(resolvedSeed42CoolSkinKelvin - expectedHighPressureBulkKelvin) < 1.0e-12 &&
+        rampResolvedKelvin[0U] == 799.0 && rampResolvedKelvin[0U] < rampResolvedKelvin[1U] &&
+        rampResolvedKelvin[1U] < rampResolvedKelvin[2U] && rampResolvedKelvin[2U] < rampResolvedKelvin[3U] &&
+        rampResolvedKelvin[3U] < rampResolvedKelvin[4U] &&
+        std::abs(rampResolvedKelvin[2U] - expectedMidpointRampKelvin) < 1.0e-9 &&
+        std::abs(rampResolvedKelvin[4U] - expectedHighPressureBulkKelvin) < 1.0e-12;
+
     // 2. End-to-end SurfaceRelief sampling outside the 128 m localFlow disc on the real Step-0 magma ocean.
     const double radiusMeters = world.reference.meanSurfaceRadiusMeters;
     const glm::dvec3 siteDirection{1.0, 0.0, 0.0};
@@ -314,14 +341,16 @@ namespace derivean::engine::test {
         minimumOutsideCrustTemperatureKelvin > 500.0f &&
         maximumOutsideCrustTemperatureKelvin > minimumOutsideCrustTemperatureKelvin + 400.0f;
 
-    std::printf("  [4G-6j-b step0-magma] resolvedBulk=%.1fK photoCrust=%.1fK(w=%.3f) outsideDiscPhoto=%.1fK "
-                "outsideRange=[%.1f, %.1f]K coldZero=%d\n",
-                resolvedMoltenBulkKelvin, static_cast<double>(stepZeroPhotometricSample.surfaceTemperatureKelvin),
+    std::printf("  [4G-6j-b step0-magma] resolvedBulk=%.1fK coolSkin1200=%.1fK ramp=[%.1f,%.1f,%.1f,%.1f,%.1f]K "
+                "photoCrust=%.1fK(w=%.3f) outsideDiscPhoto=%.1fK outsideRange=[%.1f, %.1f]K coldZero=%d\n",
+                resolvedMoltenBulkKelvin, resolvedSeed42CoolSkinKelvin, rampResolvedKelvin[0U], rampResolvedKelvin[1U],
+                rampResolvedKelvin[2U], rampResolvedKelvin[3U], rampResolvedKelvin[4U],
+                static_cast<double>(stepZeroPhotometricSample.surfaceTemperatureKelvin),
                 static_cast<double>(stepZeroPhotometricSample.crustActivityWeight),
                 static_cast<double>(outsidePhotometric.surfaceTemperatureKelvin),
                 static_cast<double>(minimumOutsideCrustTemperatureKelvin),
                 static_cast<double>(maximumOutsideCrustTemperatureKelvin), coldUnmodified ? 1 : 0);
-    return stepZeroUnitPassed && coldUnmodified && outsideDiscContinuityPassed;
+    return stepZeroUnitPassed && coldUnmodified && smoothShorelineRampPassed && outsideDiscContinuityPassed;
 }
 
 } // namespace derivean::engine::test

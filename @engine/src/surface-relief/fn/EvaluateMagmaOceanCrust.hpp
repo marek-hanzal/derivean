@@ -38,6 +38,8 @@ struct MagmaOceanCrustSample {
 // Silicate solidus floor (800 K) strictly excludes volatile liquids (e.g., 290 K liquid water oceans, T_melt = 273 K)
 // from ever activating incandescent basaltic magma-ocean crust rafts.
 inline constexpr double minimumSilicateMagmaSolidusKelvin = 800.0;
+inline constexpr double exposedMagmaSkinRampStartKelvin = minimumSilicateMagmaSolidusKelvin;
+inline constexpr double exposedMagmaSkinRampFullKelvin = 1'050.0;
 inline constexpr double defaultMagmaCrustSolidusKelvin = 1'400.0;
 inline constexpr double defaultMagmaCrustLiquidusKelvin = 2'050.0;
 inline constexpr double magmaCrustTemperatureGateSpanKelvin = 80.0;
@@ -111,24 +113,30 @@ inline constexpr double farStaticMagmaCrustRefreshSeconds = 8.0;
 }
 
 // Recovers the authoritative molten silicate bulk temperature [K] for planetary samples whose 10 mm convective skin
-// has cooled modestly below solidus (while remaining an exposed hot magmatic skin above the quenched-collar floor)
-// above a genuinely molten column exceeding the percolation threshold. Leaves cold solid rock, cold solid caps over
-// deep partial melt (e.g. 268 K granite cap), sub-percolation mush, and non-silicate liquids completely untouched.
+// has cooled modestly below solidus above a genuinely molten column exceeding the percolation threshold. Uses a smooth
+// C^1 cubic Hermite ramp across [800 K, 1,050 K] so cooling shorelines never pop discontinuously, exposed Step-0 magma
+// skins (>= 1,050 K, including 1,200.4 K cells at 1.75 GPa) receive full molten bulk recovery, and cold solid rock or
+// cold caps over deep partial melt (<= 800 K, e.g. 268 K granite cap), sub-percolation mush, and non-silicate liquids
+// remain identically untouched (0.0 delta).
 [[nodiscard]] inline double resolveAuthoritativeMoltenBulkTemperatureKelvin(
     double surfaceTemperatureKelvin, double solidusTemperatureKelvin, double liquidusTemperatureKelvin,
     double mobileDepthMeters, double liquidMassFraction, double meltPercolationThreshold) noexcept {
-    const double minimumExposedMagmaSkinKelvin =
-        std::max(minimumSilicateMagmaSolidusKelvin, solidusTemperatureKelvin - magmaCrustQuenchedCollarSpanKelvin);
-    if (surfaceTemperatureKelvin > minimumExposedMagmaSkinKelvin &&
-        solidusTemperatureKelvin >= minimumSilicateMagmaSolidusKelvin &&
-        liquidusTemperatureKelvin > solidusTemperatureKelvin && mobileDepthMeters > magmaCrustMinimumDepthMeters &&
-        liquidMassFraction > meltPercolationThreshold) {
-        const double clampedLiquidFraction = std::clamp(liquidMassFraction, 0.0, 1.0);
-        const double inferredBulkTemperatureKelvin =
-            solidusTemperatureKelvin + clampedLiquidFraction * (liquidusTemperatureKelvin - solidusTemperatureKelvin);
-        return std::max(surfaceTemperatureKelvin, inferredBulkTemperatureKelvin);
+    if (!(surfaceTemperatureKelvin > exposedMagmaSkinRampStartKelvin) ||
+        !(solidusTemperatureKelvin >= minimumSilicateMagmaSolidusKelvin) ||
+        !(liquidusTemperatureKelvin > solidusTemperatureKelvin) ||
+        !(mobileDepthMeters > magmaCrustMinimumDepthMeters) || !(liquidMassFraction > meltPercolationThreshold)) {
+        return surfaceTemperatureKelvin;
     }
-    return surfaceTemperatureKelvin;
+    const double clampedLiquidFraction = std::clamp(liquidMassFraction, 0.0, 1.0);
+    const double inferredBulkTemperatureKelvin =
+        solidusTemperatureKelvin + clampedLiquidFraction * (liquidusTemperatureKelvin - solidusTemperatureKelvin);
+    const double moltenBulkTemperatureKelvin = std::max(surfaceTemperatureKelvin, inferredBulkTemperatureKelvin);
+    const double exposedSkinRampWeight =
+        magmaCrustSmoothRamp(surfaceTemperatureKelvin, exposedMagmaSkinRampStartKelvin, exposedMagmaSkinRampFullKelvin);
+    if (exposedSkinRampWeight >= 1.0) {
+        return moltenBulkTemperatureKelvin;
+    }
+    return surfaceTemperatureKelvin + exposedSkinRampWeight * (moltenBulkTemperatureKelvin - surfaceTemperatureKelvin);
 }
 
 // Fast O(1) gate returning true only when a planetary or flow sample represents genuinely molten silicate rock above

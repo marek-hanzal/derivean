@@ -59,8 +59,11 @@ inline constexpr double silicateThermalDiffusivitySquareMetersPerSecond = 1.0e-6
 inline constexpr double bolideSilicateRadiativeEmissivity = 0.90;
 inline constexpr double bolideMetallicIronRadiativeEmissivity = 0.45;
 inline constexpr double ejectaCouplingExponentMu = 0.55;
-inline constexpr double ejectaMinimumLaunchSpeedMetersPerSecond = 8.0;
-inline constexpr double ejectaMaximumLaunchSpeedMetersPerSecond = 160.0;
+inline constexpr double ejectaMinimumLaunchSpeedMetersPerSecond = 6.0;
+inline constexpr double ejectaMaximumLaunchSpeedMetersPerSecond = 45.0;
+inline constexpr double ejectaCurtainMinimumDelayDurationSeconds = 0.40;
+inline constexpr double ejectaCurtainMaximumDelayDurationSeconds = 1.50;
+inline constexpr double ejectaCurtainLaunchDelayExponent = 1.5;
 inline constexpr double craterFloorThermalCoolingBucketSeconds = 1.5;
 inline constexpr double craterFloorVisibleIncandescenceThresholdKelvin = 580.0;
 inline constexpr double craterFloorThermalInvalidationHysteresisKelvin = 40.0;
@@ -74,7 +77,10 @@ inline constexpr int craterExcavationQuantizedStepCount = 6;
 
 // Transient in-flight capacities and persistent paged-history page sizes (no artificial history truncation caps).
 inline constexpr std::size_t incomingBolideWakeVoxelCount = 28U;
-inline constexpr std::size_t maximumActiveBallisticEjectaVoxels = 512U;
+inline constexpr std::size_t minimumBallisticEjectaSpawnCount = 480U;
+inline constexpr std::size_t maximumSingleImpactBallisticEjectaSpawnCount = 1'536U;
+inline constexpr double ballisticEjectaCountPerProjectileDiameterMeter = 180.0;
+inline constexpr std::size_t maximumActiveBallisticEjectaVoxels = 2'048U;
 inline constexpr std::size_t bolideCraterHistoryRecordsPerPage = 128U;
 inline constexpr std::size_t bolideDepositedPatchHistoryRecordsPerPage = 64U;
 inline constexpr std::size_t bolideProcessedEventHistoryRecordsPerPage = 512U;

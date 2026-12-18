@@ -1,5 +1,5 @@
-// Cohesive authoritative EOS matte albedo parity tests (~250 lines): checks peridotite/felsic parity across
-// 0/64/112/127/129 m radii, molten overrun modulation, and cold archive overlay reads.
+// Cohesive authoritative EOS matte albedo parity tests (~265 lines): checks dry peridotite/felsic parity and cold
+// granite cap over molten mantle across 0/64/112/127/129 m radii, molten overrun modulation, and archive overlay reads.
 #include "surface-flow/LocalSurfaceFlowPatchTests.hpp"
 
 #include "crustal-surface/schema/CrustalSurfaceState.hpp"
@@ -79,7 +79,7 @@ struct SpeciesAlbedoParityCase {
         return false;
     }
 
-    const auto baseRelief = prepareSurfaceRelief(*customSnapshot, nullptr);
+    auto baseRelief = prepareSurfaceRelief(*customSnapshot, nullptr);
     if (!baseRelief || !baseRelief->planetaryCells) {
         return false;
     }
@@ -101,6 +101,17 @@ struct SpeciesAlbedoParityCase {
             cell.accretedBedThicknessMeters = 0.0;
         }
         static_cast<void>(publishPersistentSurfaceFlowNeighborhoodSnapshot(store, activePatch, 0U, &workQueue));
+
+        // Dry-rock parity cases must also clear Step-0 molten fluid outside the 128 m patch so 129 m probes
+        // genuinely sample dry crust rather than a 999 K skin over a 1 km deep molten magma ocean.
+        auto dryPlanetaryCells = std::make_shared<PlanetarySurfaceRelief>(*baseRelief->planetaryCells);
+        std::ranges::fill(dryPlanetaryCells->cellMobileFluidDepthMeters, 0.0f);
+        std::ranges::fill(dryPlanetaryCells->cellLiquidMassFractions, 0.0f);
+        std::ranges::fill(dryPlanetaryCells->cellHasNearbyMoltenFluid, static_cast<std::uint8_t>(0U));
+        dryPlanetaryCells->hasAuthoritativeMoltenSurface = false;
+        auto dryBaseRelief = std::make_shared<SurfaceRelief>(*baseRelief);
+        dryBaseRelief->planetaryCells = std::move(dryPlanetaryCells);
+        baseRelief = std::move(dryBaseRelief);
     }
     if (!activePatch.snapshot) {
         return false;

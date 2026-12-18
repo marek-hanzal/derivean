@@ -67,6 +67,7 @@ struct ActiveBallisticEjectaVoxel {
     float ambientTemperatureKelvin = 290.0f;
     double radiativeCoolingRateCoefficient = 0.0;
     glm::vec3 matteAlbedoRgb{0.10f, 0.095f, 0.09f};
+    double launchDelaySeconds = 0.0;
     double ageSeconds = 0.0;
     double flightDurationSeconds = 0.0;
     double maximumLifetimeSeconds = 40.0;
@@ -77,6 +78,9 @@ struct ActiveBallisticEjectaVoxel {
     std::uint32_t materialSeed = 0U;
     std::uint8_t bounceCount = 0U;
     std::uint64_t causeHistoryEventIdentifier = simulation::history::invalidHistoryEventIdentifier;
+    glm::vec3 secondaryMatteAlbedoRgb{0.0f, 0.0f, 0.0f};
+    float secondaryInitialTemperatureKelvin = 0.0f;
+    float secondaryTemperatureKelvin = 0.0f;
     bool pendingLiquidAbsorption = false;
     bool settled = false;
 };

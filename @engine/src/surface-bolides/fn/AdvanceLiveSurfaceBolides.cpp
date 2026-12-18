@@ -1,4 +1,4 @@
-// Cohesive Day-Time bolide flight & closed-form ballistic ejecta integrator (578 lines): enforces strict 250 km
+// Cohesive Day-Time bolide flight & closed-form ballistic ejecta integrator (~774 lines): enforces strict 250 km
 // observer horizon gating, zero-rotation local voxel grid alignment, Maxwell (1977) quantized excavation ramps,
 // liquid-impact & liquid-landing conservation handoff, closed-form gravity parabolas, and Stefan-Boltzmann cooling.
 #include "surface-bolides/fn/AdvanceLiveSurfaceBolides.hpp"
@@ -580,8 +580,19 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
             ejecta.settled = true;
             continue;
         }
-        ejecta.ageSeconds =
-            std::max(0.0, bolideTimestampDifferenceSeconds(system.currentTimestamp, ejecta.launchTimestamp));
+        const double elapsedSinceLaunchSeconds =
+            bolideTimestampDifferenceSeconds(system.currentTimestamp, ejecta.launchTimestamp);
+        if (elapsedSinceLaunchSeconds < 0.0) {
+            ejecta.ageSeconds = elapsedSinceLaunchSeconds;
+            ejecta.worldPositionMeters = ejecta.launchWorldPositionMeters;
+            ejecta.worldVelocityMetersPerSecond = ejecta.launchVelocityWorldMetersPerSecond;
+            ejecta.temperatureKelvin = ejecta.initialTemperatureKelvin;
+            if (ejecta.secondaryInitialTemperatureKelvin > 0.0f) {
+                ejecta.secondaryTemperatureKelvin = ejecta.secondaryInitialTemperatureKelvin;
+            }
+            continue;
+        }
+        ejecta.ageSeconds = elapsedSinceLaunchSeconds;
         const double clampedFlightSeconds = std::min(ejecta.ageSeconds, ejecta.flightDurationSeconds);
         ejecta.worldPositionMeters =
             ejecta.launchWorldPositionMeters + ejecta.launchVelocityWorldMetersPerSecond * clampedFlightSeconds +
@@ -592,6 +603,12 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
         ejecta.temperatureKelvin = static_cast<float>(evaluateRadiativelyCooledTemperatureKelvin(
             static_cast<double>(ejecta.initialTemperatureKelvin), static_cast<double>(ejecta.ambientTemperatureKelvin),
             ejecta.radiativeCoolingRateCoefficient, clampedFlightSeconds));
+        if (ejecta.secondaryInitialTemperatureKelvin > 0.0f) {
+            ejecta.secondaryTemperatureKelvin = static_cast<float>(evaluateRadiativelyCooledTemperatureKelvin(
+                static_cast<double>(ejecta.secondaryInitialTemperatureKelvin),
+                static_cast<double>(ejecta.ambientTemperatureKelvin), ejecta.radiativeCoolingRateCoefficient,
+                clampedFlightSeconds));
+        }
 
         if (ejecta.ageSeconds >= ejecta.flightDurationSeconds) {
             const glm::dvec3 landingDirectionUnit = glm::normalize(ejecta.targetWorldPositionMeters);
