@@ -1,5 +1,6 @@
 #include "planet-surface-map/fn/ComputeGlobeReliefGradients.hpp"
 
+#include "surface-relief/fn/EvaluateVoronoiTangentGradient.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
@@ -19,10 +20,6 @@ namespace {
 constexpr std::size_t gradientCellChunkSize = 2048U;
 constexpr std::size_t parallelGradientMinimumCells = 16384U;
 
-[[nodiscard]] glm::dvec3 toDoubleVector(const core::Vector3Double& vector) noexcept {
-    return glm::dvec3{vector.coordinateX, vector.coordinateY, vector.coordinateZ};
-}
-
 [[nodiscard]] std::size_t computeGradientSharedWorkerCount() noexcept {
     const auto hardwareConcurrency = static_cast<std::size_t>(std::thread::hardware_concurrency());
     return std::clamp<std::size_t>(hardwareConcurrency / 2U, 2U, 6U);
@@ -37,35 +34,6 @@ void runGradientChunks(core::WorkQueue* workQueue, std::size_t chunkCount, Callb
         return;
     }
     workQueue->runBatch(chunkCount, std::forward<Callback>(callback));
-}
-
-template <typename Callback>
-void forEachValidVoronoiNeighbor(const derivean::world::voronoiSphere::VoronoiSphereGrid& grid, std::size_t cellIndex,
-                                 std::size_t cellCount, bool hasDirectNeighborTable,
-                                 Callback&& visitNeighbor) noexcept {
-    const std::uint32_t neighborCount = std::min<std::uint32_t>(grid.cellPolygonVertexCounts[cellIndex], 6U);
-    if (hasDirectNeighborTable) {
-        const auto& neighbors = grid.cellNeighborIndices[cellIndex];
-        for (std::uint32_t slot = 0U; slot < neighborCount; ++slot) {
-            const std::uint32_t neighborIndex = neighbors[slot];
-            if (neighborIndex < cellCount) {
-                visitNeighbor(neighborIndex);
-            }
-        }
-        return;
-    }
-    for (std::uint32_t slot = 0U; slot < neighborCount; ++slot) {
-        const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][slot];
-        if (edgeIndex >= grid.edges.size()) {
-            continue;
-        }
-        const auto& edge = grid.edges[edgeIndex];
-        const std::uint32_t neighborIndex =
-            edge.firstCellIndex == cellIndex ? edge.secondCellIndex : edge.firstCellIndex;
-        if (neighborIndex < cellCount) {
-            visitNeighbor(neighborIndex);
-        }
-    }
 }
 
 } // namespace
@@ -108,7 +76,7 @@ std::vector<glm::vec4> computeGlobeReliefGradients(const derivean::world::vorono
                 const double centerElevation = filteredElevations[cellIndex];
                 double weightedElevationSum = centerElevation;
                 double totalWeight = 1.0;
-                forEachValidVoronoiNeighbor(
+                engine::surfaceExplorer::forEachValidVoronoiNeighbor(
                     grid, cellIndex, cellCount, hasDirectNeighborTable, [&](std::uint32_t neighborIndex) noexcept {
                         const double neighborElevation = filteredElevations[neighborIndex];
                         const double deltaElevation = neighborElevation - centerElevation;
@@ -140,47 +108,15 @@ std::vector<glm::vec4> computeGlobeReliefGradients(const derivean::world::vorono
         const std::size_t beginCell = chunkIndex * gradientCellChunkSize;
         const std::size_t endCell = std::min(beginCell + gradientCellChunkSize, cellCount);
         for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
-            // VoronoiSphereGrid::cellDirections are already unit vectors; avoid redundant per-neighbor normalize().
-            const glm::dvec3 normalUnit = toDoubleVector(grid.cellDirections[cellIndex]);
-            const glm::dvec3 eastUnit = toDoubleVector(grid.cellEastTangents[cellIndex]);
-            const glm::dvec3 northUnit = toDoubleVector(grid.cellNorthTangents[cellIndex]);
-            const double centerElevationMeters = filteredElevations[cellIndex];
+            const glm::dvec3 eastUnit = engine::surfaceExplorer::toDoubleVector3(grid.cellEastTangents[cellIndex]);
+            const glm::dvec3 northUnit = engine::surfaceExplorer::toDoubleVector3(grid.cellNorthTangents[cellIndex]);
+            const auto localGradient = engine::surfaceExplorer::evaluateVoronoiScalarTangentGradient(
+                grid, meanSurfaceRadiusMeters, cellIndex, filteredElevations, hasDirectNeighborTable);
 
-            double matrixEastEast = 0.0;
-            double matrixEastNorth = 0.0;
-            double matrixNorthNorth = 0.0;
-            double rightHandEast = 0.0;
-            double rightHandNorth = 0.0;
-
-            forEachValidVoronoiNeighbor(
-                grid, cellIndex, cellCount, hasDirectNeighborTable, [&](std::uint32_t neighborIndex) noexcept {
-                    const glm::dvec3 neighborUnit = toDoubleVector(grid.cellDirections[neighborIndex]);
-                    const glm::dvec3 tangentOffsetMeters =
-                        meanSurfaceRadiusMeters * (neighborUnit - normalUnit * glm::dot(neighborUnit, normalUnit));
-                    const double offsetEastMeters = glm::dot(tangentOffsetMeters, eastUnit);
-                    const double offsetNorthMeters = glm::dot(tangentOffsetMeters, northUnit);
-                    const double squaredDistanceMeters =
-                        offsetEastMeters * offsetEastMeters + offsetNorthMeters * offsetNorthMeters;
-                    if (!(squaredDistanceMeters > 1.0)) {
-                        return;
-                    }
-                    const double weight = 1.0 / squaredDistanceMeters;
-                    const double deltaElevationMeters = filteredElevations[neighborIndex] - centerElevationMeters;
-                    matrixEastEast += weight * offsetEastMeters * offsetEastMeters;
-                    matrixEastNorth += weight * offsetEastMeters * offsetNorthMeters;
-                    matrixNorthNorth += weight * offsetNorthMeters * offsetNorthMeters;
-                    rightHandEast += weight * offsetEastMeters * deltaElevationMeters;
-                    rightHandNorth += weight * offsetNorthMeters * deltaElevationMeters;
-                });
-
-            const double determinant = matrixEastEast * matrixNorthNorth - matrixEastNorth * matrixEastNorth;
             glm::dvec3 finalGradient{0.0};
-            if (determinant > 1.0e-18) {
-                const double slopeEast =
-                    (matrixNorthNorth * rightHandEast - matrixEastNorth * rightHandNorth) / determinant;
-                const double slopeNorth =
-                    (matrixEastEast * rightHandNorth - matrixEastNorth * rightHandEast) / determinant;
-                const glm::dvec3 rawGradient = slopeEast * eastUnit + slopeNorth * northUnit;
+            if (localGradient.valid) {
+                const glm::dvec3 rawGradient =
+                    localGradient.eastGradient * eastUnit + localGradient.northGradient * northUnit;
                 const double rawMagnitude = glm::length(rawGradient);
                 const double normalizedSlope = std::clamp((rawMagnitude - minimumReliefSlopeThreshold) /
                                                               (fullReliefSlopeThreshold - minimumReliefSlopeThreshold),
@@ -213,11 +149,11 @@ std::vector<glm::vec4> computeGlobeReliefGradients(const derivean::world::vorono
             const glm::vec3 centerGradient(gradients[cellIndex]);
             glm::vec3 neighborSum{0.0f};
             std::uint32_t validNeighbors = 0U;
-            forEachValidVoronoiNeighbor(grid, cellIndex, cellCount, hasDirectNeighborTable,
-                                        [&](std::uint32_t neighborIndex) noexcept {
-                                            neighborSum += glm::vec3(gradients[neighborIndex]);
-                                            ++validNeighbors;
-                                        });
+            engine::surfaceExplorer::forEachValidVoronoiNeighbor(grid, cellIndex, cellCount, hasDirectNeighborTable,
+                                                                 [&](std::uint32_t neighborIndex) noexcept {
+                                                                     neighborSum += glm::vec3(gradients[neighborIndex]);
+                                                                     ++validNeighbors;
+                                                                 });
             const glm::vec3 blended =
                 validNeighbors > 0U
                     ? (0.5f * centerGradient + (0.5f / static_cast<float>(validNeighbors)) * neighborSum)

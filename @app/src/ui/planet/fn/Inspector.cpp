@@ -1,6 +1,7 @@
 #include "ui/planet/fn/Inspector.hpp"
 
 #include "matter/fn/MaterialFields.hpp"
+#include "mcp/constant/PlanetLayers.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
@@ -10,7 +11,6 @@
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <format>
 #include <optional>
@@ -20,32 +20,6 @@ namespace derivean::application::ui {
 namespace {
 
 using engine::planetView::Layer;
-
-constexpr std::array<Layer, 10> orderedLayers{{
-    Layer::natural,
-    Layer::elevation,
-    Layer::crustalMotion,
-    Layer::crustalStrain,
-    Layer::temperature,
-    Layer::iron,
-    Layer::pressure,
-    Layer::density,
-    Layer::liquid,
-    Layer::gravity,
-}};
-
-constexpr std::array<const char*, 10> layerButtonIdentifiers{{
-    "natural",
-    "elevation",
-    "crustalMotion",
-    "crustalStrain",
-    "temperature",
-    "iron",
-    "pressure",
-    "density",
-    "liquid",
-    "gravity",
-}};
 
 std::string formatPercent(double fraction) {
     return std::format("{:.2f}%", std::clamp(fraction, 0.0, 1.0) * 100.0);
@@ -130,6 +104,38 @@ void displayScale(Rml::ElementDocument& document, const PlanetFrame& frame) {
                 }
             }
             break;
+        case Layer::heatFlux:
+            if (surfaceCellIndex && *surfaceCellIndex < layer->colorsAndScalars.size()) {
+                selectedValue = std::format("Selected: {:.3g} W/m²",
+                                            static_cast<double>(layer->colorsAndScalars[*surfaceCellIndex].w));
+            }
+            break;
+        case Layer::lowerCrustBasalt:
+        case Layer::upperCrustFelsic:
+            if (surfaceCellIndex && *surfaceCellIndex < layer->colorsAndScalars.size()) {
+                selectedValue = std::format("Selected: {:.2f} km",
+                                            static_cast<double>(layer->colorsAndScalars[*surfaceCellIndex].w));
+            }
+            break;
+        case Layer::thermalLithosphere:
+        case Layer::cratonicKeel:
+            if (surfaceCellIndex && *surfaceCellIndex < layer->colorsAndScalars.size()) {
+                selectedValue = std::format("Selected: {:.1f} km",
+                                            static_cast<double>(layer->colorsAndScalars[*surfaceCellIndex].w));
+            }
+            break;
+        case Layer::plasticDamage:
+            if (surfaceCellIndex && *surfaceCellIndex < layer->colorsAndScalars.size()) {
+                selectedValue = std::format(
+                    "Selected: {}", formatPercent(static_cast<double>(layer->colorsAndScalars[*surfaceCellIndex].w)));
+            }
+            break;
+        case Layer::slabPull:
+            if (surfaceCellIndex && *surfaceCellIndex < layer->colorsAndScalars.size()) {
+                selectedValue = std::format("Selected: {:.3g} t/m²",
+                                            static_cast<double>(layer->colorsAndScalars[*surfaceCellIndex].w));
+            }
+            break;
         case Layer::natural:
             break;
         }
@@ -160,8 +166,12 @@ void displayInspector(Rml::ElementDocument& document, const PlanetFrame& frame, 
     element(document, "mapMode")
         .SetClass("chosen", frame.surface.active ? frame.surface.mapOverlayOpen : frame.view.flatMap);
     label(document, "globeMode", frame.surface.active ? "3D Surface" : "Globe");
-    for (std::size_t index = 0U; index < orderedLayers.size(); ++index) {
-        element(document, layerButtonIdentifiers[index]).SetClass("chosen", frame.view.layer == orderedLayers[index]);
+    for (const auto& [layer, layerKey] : planetLayers) {
+        element(document, std::string{layerKey}).SetClass("chosen", frame.view.layer == layer);
+    }
+    for (const auto& [vectorMode, vectorKey] : planetVectorOverlays) {
+        element(document, std::string{"inspectorVector_"} + std::string{vectorKey})
+            .SetClass("chosen", frame.view.vectorOverlay == vectorMode);
     }
 
     std::string report;

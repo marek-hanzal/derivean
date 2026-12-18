@@ -182,11 +182,11 @@ button.poiListItem:hover { background-color: #1d2d3b; border-color: #425d72; }
 button.poiListItem.chosen { background-color: #193734; border-color: #4a9388; }
 .poiItemTop { display: flex; align-items: center; gap: 6dp; font-size: 12dp; font-weight: bold; }
 .poiItemMeta { font-family: "JetBrains Mono"; font-size: 11dp; color: #9eb1c0; margin-top: 2dp; }
-#mapLayersPanel { left: 12dp; top: 44dp; width: 224dp; z-index: 3; }
-#mapLayersList { display: block; }
+#mapLayersPanel { left: 12dp; top: 44dp; width: 244dp; z-index: 3; }
+#mapLayersList { display: block; max-height: 316dp; overflow-y: auto; padding-right: 2dp; }
 button.layerOption {
-    display: flex; align-items: center; gap: 8dp; width: 100%; height: 28dp;
-    line-height: 26dp; padding: 0 9dp; margin-bottom: 4dp; font-size: 13dp; text-align: left;
+    display: flex; align-items: center; gap: 8dp; width: 100%; height: 26dp;
+    line-height: 24dp; padding: 0 9dp; margin-bottom: 3dp; font-size: 12dp; text-align: left;
     background-color: #131e28; border: 1dp #243442; color: #c7d6e2;
 }
 button.layerOption.chosen { background-color: #193734; border-color: #4a9388; color: #9ff0dd; }
@@ -196,6 +196,9 @@ button.layerOption.chosen { background-color: #193734; border-color: #4a9388; co
 }
 button.layerOption.chosen .radioDot { background-color: #8addca; border-color: #8addca; }
 .panelSectionDivider { height: 1dp; background-color: #243440; margin: 7dp 0 8dp; }
+.panelSectionLabel { margin-bottom: 5dp; font-size: 11dp; }
+.vectorChipGrid { display: flex; flex-wrap: wrap; gap: 4dp; }
+button.vectorChip { width: 48%; text-align: center; padding: 0 4dp; }
 .panelFooterRow { gap: 6dp; }
 #poiPopover { width: 284dp; display: block; z-index: 4; }
 #poiPopoverList {
@@ -329,7 +332,9 @@ button.bolideWatchButton:hover { background-color: #ffb87a; color: #120802; }
 .pair { margin: 9dp 0; }
 .pair button { flex: 1; }
 .layers { flex-wrap: wrap; gap: 5dp; margin: 10dp 0; }
-.layers button { width: 31%; padding: 0; }
+.layers button { width: 31%; padding: 0; font-size: 12dp; }
+.vectorRow { flex-wrap: wrap; gap: 5dp; margin: 6dp 0 10dp; }
+.vectorRow button { width: 48%; height: 28dp; line-height: 26dp; padding: 0 4dp; font-size: 12dp; }
 #depth { flex: 1; }
 #readings { margin-top: 14dp; }
 #details.setupDetails { top: 0; bottom: 0; }
@@ -404,7 +409,8 @@ button.bolideWatchButton:hover { background-color: #ffb87a; color: #120802; }
 .narrow #navigation { left: 8dp; top: 8dp; gap: 3dp; }
 .narrow #navigation button { padding: 0 5dp; font-size: 11dp; }
 .narrow #legendPanel { left: 8dp; top: 38dp; width: 214dp; padding: 8dp; }
-.narrow #mapLayersPanel { left: 8dp; top: 38dp; width: 196dp; padding: 8dp; }
+.narrow #mapLayersPanel { left: 8dp; top: 38dp; width: 210dp; padding: 8dp; }
+.narrow #mapLayersList { max-height: 210dp; }
 .narrow #poiPopover { width: 230dp; padding: 8dp; }
 .narrow #bolidePopover { width: 240dp; padding: 8dp; }
 .narrow #bolideCountdownPill { margin-left: -165dp; width: 330dp; font-size: 11dp; padding: 4dp 8dp; }

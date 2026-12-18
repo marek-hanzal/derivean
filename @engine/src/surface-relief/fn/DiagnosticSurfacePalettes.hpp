@@ -63,6 +63,51 @@ inline constexpr std::array<glm::vec3, 5U> strainAndDamageStops{{
     {1.00f, 0.96f, 0.72f},
 }};
 
+// Primary mafic basaltic crust thickness palette: dark abyssal slate -> deep oceanic steel -> basaltic bronze -> ochre.
+inline constexpr std::array<glm::vec3, 5U> basaltCrustPaletteStops{{
+    {0.06f, 0.08f, 0.12f},
+    {0.13f, 0.22f, 0.34f},
+    {0.23f, 0.42f, 0.50f},
+    {0.64f, 0.52f, 0.32f},
+    {0.94f, 0.80f, 0.52f},
+}};
+
+// Differentiated felsic continental crust palette: dark oceanic charcoal -> dusty terracotta -> warm granite -> ivory.
+inline constexpr std::array<glm::vec3, 5U> felsicCrustPaletteStops{{
+    {0.06f, 0.07f, 0.11f},
+    {0.34f, 0.22f, 0.26f},
+    {0.68f, 0.41f, 0.34f},
+    {0.89f, 0.69f, 0.52f},
+    {0.98f, 0.94f, 0.85f},
+}};
+
+// Thermal lithosphere thickness palette: dark zero base -> warm thin spreading ridge -> cool mature plate -> thick ice.
+inline constexpr std::array<glm::vec3, 5U> lithosphereThicknessPaletteStops{{
+    {0.07f, 0.06f, 0.08f},
+    {0.52f, 0.22f, 0.18f},
+    {0.20f, 0.52f, 0.62f},
+    {0.38f, 0.74f, 0.88f},
+    {0.88f, 0.96f, 0.99f},
+}};
+
+// Depleted harzburgite cratonic keel palette: dark neutral slate -> deep olivine -> emerald-jade -> bright chartreuse.
+inline constexpr std::array<glm::vec3, 5U> cratonicKeelPaletteStops{{
+    {0.06f, 0.08f, 0.11f},
+    {0.11f, 0.28f, 0.22f},
+    {0.19f, 0.54f, 0.36f},
+    {0.54f, 0.79f, 0.38f},
+    {0.90f, 0.96f, 0.62f},
+}};
+
+// Subducting slab negative-buoyancy trench palette: dark slate -> deep violet -> luminous magenta -> bright lavender.
+inline constexpr std::array<glm::vec3, 5U> slabPullPaletteStops{{
+    {0.05f, 0.06f, 0.10f},
+    {0.24f, 0.13f, 0.42f},
+    {0.58f, 0.20f, 0.66f},
+    {0.90f, 0.42f, 0.74f},
+    {0.99f, 0.86f, 0.95f},
+}};
+
 [[nodiscard]] inline std::span<const glm::vec3> selectPaletteStops(ScalarDiagnosticPalette palette) noexcept {
     switch (palette) {
     case ScalarDiagnosticPalette::Thermal:
@@ -77,6 +122,16 @@ inline constexpr std::array<glm::vec3, 5U> strainAndDamageStops{{
         return hypsometricElevationStops;
     case ScalarDiagnosticPalette::StrainAndDamage:
         return strainAndDamageStops;
+    case ScalarDiagnosticPalette::BasaltCrust:
+        return basaltCrustPaletteStops;
+    case ScalarDiagnosticPalette::FelsicCrust:
+        return felsicCrustPaletteStops;
+    case ScalarDiagnosticPalette::LithosphereThickness:
+        return lithosphereThicknessPaletteStops;
+    case ScalarDiagnosticPalette::CratonicKeel:
+        return cratonicKeelPaletteStops;
+    case ScalarDiagnosticPalette::SlabPull:
+        return slabPullPaletteStops;
     }
     return thermalPaletteStops;
 }

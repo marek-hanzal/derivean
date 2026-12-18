@@ -110,7 +110,8 @@ void DiagnosticHud::refreshMapOverlays() {
         renderIncomingBolidePopover(*document_, nullptr, nullptr, {}, 0.0, 0.0, false);
         renderLegendPanel(*document_, nullptr, pointOfInterestFilter_, atlasLabelsVisible_, bolideMarkersVisible_,
                           false, std::nullopt, false);
-        renderMapLayersPanel(*document_, lastOverlayView_.layer, lastOverlayView_.flatMap, false);
+        renderMapLayersPanel(*document_, lastOverlayView_.layer, lastOverlayView_.vectorOverlay,
+                             lastOverlayView_.flatMap, false);
         return;
     }
 
@@ -132,8 +133,8 @@ void DiagnosticHud::refreshMapOverlays() {
             engine::planetPointOfInterest::defaultPointOfInterestClusterRadiusPixels);
         const double leftClearance = legendPanelVisible_
                                          ? (stageWidthLogical < 768.0 ? 226.0 : 272.0)
-                                         : (mapLayersPanelVisible_ ? (stageWidthLogical < 768.0 ? 208.0 : 240.0) : 0.0);
-        const double leftClearanceBottom = legendPanelVisible_ ? 520.0 : (mapLayersPanelVisible_ ? 345.0 : 0.0);
+                                         : (mapLayersPanelVisible_ ? (stageWidthLogical < 768.0 ? 216.0 : 260.0) : 0.0);
+        const double leftClearanceBottom = legendPanelVisible_ ? 520.0 : (mapLayersPanelVisible_ ? 520.0 : 0.0);
         visibleAtlasLabels_ =
             engine::planetPointOfInterest::layoutAtlasLabels(projected, *lastPointOfInterestCatalog_, stageWidthLogical,
                                                              stageHeightLogical, leftClearance, leftClearanceBottom);
@@ -180,7 +181,8 @@ void DiagnosticHud::refreshMapOverlays() {
     renderLegendPanel(*document_, lastPointOfInterestCatalog_.get(), pointOfInterestFilter_, atlasLabelsVisible_,
                       bolideMarkersVisible_, lastUpcomingBolide_.has_value(), lastSelectedColumnIndex_,
                       legendPanelVisible_);
-    renderMapLayersPanel(*document_, lastOverlayView_.layer, lastOverlayView_.flatMap, mapLayersPanelVisible_);
+    renderMapLayersPanel(*document_, lastOverlayView_.layer, lastOverlayView_.vectorOverlay, lastOverlayView_.flatMap,
+                         mapLayersPanelVisible_);
     if (context_ != nullptr) {
         context_->Update();
     }

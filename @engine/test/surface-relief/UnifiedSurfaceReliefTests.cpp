@@ -2,6 +2,7 @@
 // Lipschitz response, crater stratigraphy, Jolt heightfield parity, and diagnostic map layer invariants.
 #include "surface-relief/UnifiedSurfaceReliefTests.hpp"
 #include "surface-relief/SharedSeed42SnapshotCache.hpp"
+#include "surface-relief/StageDiagnosticMapAndVectorTests.hpp"
 #include "surface-relief/fn/BuildDiagnosticSurfaceMapLayers.hpp"
 
 #include "jolt/service/JoltLibrary.hpp"
@@ -885,6 +886,7 @@ bool checkUnifiedSurfaceRelief() {
         return false;
     }
     const bool mapLayersValid = checkDiagnosticMapLayers(*evolved15Myr);
+    const bool stageDiagnosticsValid = checkStageDiagnosticLayersAndVectorOverlays(*evolved15Myr);
     const bool faultRegimeInvariant = checkFaultRegimeAndMorphologyInvariance(*evolved15Myr);
     const bool lipschitzContinuous = checkContinuousPerturbationLipschitz(*evolved15Myr);
     const bool unified15Myr = checkExactCrossSystemUnification(*evolved15Myr);
@@ -892,8 +894,18 @@ bool checkUnifiedSurfaceRelief() {
     const bool cornerContinuity = checkCornerTileAmbientSkinTemperatureContinuity(*moltenYear0);
     const bool partiallyMoltenAmbientContinuity = checkPartiallyMoltenFortyFourPercentAmbientContinuity(*moltenYear0);
     const bool overhangParity = checkStageCOverhangPropagationAndJoltWalkUnderParity(*evolved15Myr);
-    return smoothSphere && sixRockOptical && mapLayersValid && faultRegimeInvariant && lipschitzContinuous &&
-           unified15Myr && unified1Myr && cornerContinuity && partiallyMoltenAmbientContinuity && overhangParity;
+    return smoothSphere && sixRockOptical && mapLayersValid && stageDiagnosticsValid && faultRegimeInvariant &&
+           lipschitzContinuous && unified15Myr && unified1Myr && cornerContinuity && partiallyMoltenAmbientContinuity &&
+           overhangParity;
+}
+
+bool checkStageDiagnosticLayersAndVectorsSuite() {
+    const auto evolved15Myr = acquireSharedSeed42EvolvedSnapshot();
+    if (!evolved15Myr) {
+        std::fprintf(stderr, "[stage-diagnostics] Failed building evolved snapshot.\n");
+        return false;
+    }
+    return checkDiagnosticMapLayers(*evolved15Myr) && checkStageDiagnosticLayersAndVectorOverlays(*evolved15Myr);
 }
 
 } // namespace derivean::engine::test

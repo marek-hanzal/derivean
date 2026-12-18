@@ -1,25 +1,61 @@
 #pragma once
 
+#include "camera/schema/VectorOverlayMode.hpp"
 #include "planet-view/schema/Layer.hpp"
 
 #include <array>
+#include <optional>
 #include <string_view>
 #include <utility>
 
 namespace derivean::application {
 
 using PlanetLayerName = std::pair<engine::planetView::Layer, std::string_view>;
-inline constexpr std::array<PlanetLayerName, 10> planetLayers{{
+inline constexpr std::array<PlanetLayerName, 17> planetLayers{{
     {engine::planetView::Layer::natural, "natural"},
     {engine::planetView::Layer::elevation, "elevation"},
+    {engine::planetView::Layer::temperature, "temperature"},
+    {engine::planetView::Layer::heatFlux, "heatFlux"},
     {engine::planetView::Layer::crustalMotion, "crustalMotion"},
     {engine::planetView::Layer::crustalStrain, "crustalStrain"},
-    {engine::planetView::Layer::temperature, "temperature"},
+    {engine::planetView::Layer::plasticDamage, "plasticDamage"},
+    {engine::planetView::Layer::thermalLithosphere, "thermalLithosphere"},
+    {engine::planetView::Layer::lowerCrustBasalt, "lowerCrustBasalt"},
+    {engine::planetView::Layer::upperCrustFelsic, "upperCrustFelsic"},
+    {engine::planetView::Layer::cratonicKeel, "cratonicKeel"},
+    {engine::planetView::Layer::slabPull, "slabPull"},
     {engine::planetView::Layer::iron, "iron"},
     {engine::planetView::Layer::pressure, "pressure"},
     {engine::planetView::Layer::density, "density"},
     {engine::planetView::Layer::liquid, "liquid"},
     {engine::planetView::Layer::gravity, "gravity"},
 }};
+
+using PlanetVectorOverlayName = std::pair<engine::camera::VectorOverlayMode, std::string_view>;
+inline constexpr std::array<PlanetVectorOverlayName, 4> planetVectorOverlays{{
+    {engine::camera::VectorOverlayMode::None, "none"},
+    {engine::camera::VectorOverlayMode::PlateVelocity, "plateVelocity"},
+    {engine::camera::VectorOverlayMode::SlabPull, "slabPull"},
+    {engine::camera::VectorOverlayMode::RidgePush, "ridgePush"},
+}};
+
+[[nodiscard]] constexpr std::optional<engine::planetView::Layer> findPlanetLayerByKey(std::string_view key) noexcept {
+    for (const auto& [layer, name] : planetLayers) {
+        if (name == key) {
+            return layer;
+        }
+    }
+    return std::nullopt;
+}
+
+[[nodiscard]] constexpr std::optional<engine::camera::VectorOverlayMode> findPlanetVectorOverlayByKey(
+    std::string_view key) noexcept {
+    for (const auto& [mode, name] : planetVectorOverlays) {
+        if (name == key) {
+            return mode;
+        }
+    }
+    return std::nullopt;
+}
 
 } // namespace derivean::application

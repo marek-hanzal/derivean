@@ -109,9 +109,10 @@ inline PresentedFrame::Surface renderSpaceSkyImage(render::device::GraphicsDevic
         return PresentedFrame::Surface{nullptr, SDL_DestroySurface};
     }
     const float aspectRatio = static_cast<float>(width) / static_cast<float>(height);
-    const bool drawn = render::world::drawThermalGlobe(
-        commands, target, pipeline, skyTextures, storageBuffers, camera, aspectRatio, 0.0f, 0.0f, layout, std::nullopt,
-        nullptr, engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface, false, false, false);
+    const bool drawn = render::world::drawThermalGlobe(commands, target, pipeline, skyTextures, storageBuffers, camera,
+                                                       aspectRatio, 0.0f, 0.0f, layout, std::nullopt, nullptr,
+                                                       engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface,
+                                                       false, engine::camera::VectorOverlayMode::None, false);
     if (!drawn || !SDL_SubmitGPUCommandBuffer(commands)) {
         if (!drawn) {
             SDL_CancelGPUCommandBuffer(commands);

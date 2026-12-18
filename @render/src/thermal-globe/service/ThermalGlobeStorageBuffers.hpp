@@ -1,6 +1,7 @@
 #pragma once
 
 #include "camera/schema/OrbitalDiagnosticOverlayMode.hpp"
+#include "camera/schema/VectorOverlayMode.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 #include "thermal-globe/schema/GlobeCellVisualRecord.hpp"
@@ -33,8 +34,8 @@ class ThermalGlobeStorageBuffers {
     void release() noexcept;
 
     [[nodiscard]] bool prepareForMap(SDL_GPUCommandBuffer* commandBuffer, const PlanetSurfaceMap* regionalMap,
-                                     engine::camera::OrbitalDiagnosticOverlayMode mapMode, bool showVectorOverlay,
-                                     bool showEdgeOverlay);
+                                     engine::camera::OrbitalDiagnosticOverlayMode mapMode,
+                                     engine::camera::VectorOverlayMode vectorOverlayMode, bool showEdgeOverlay);
 
     void finishSubmission(bool wasSubmitted) noexcept;
     void bind(SDL_GPURenderPass* renderPass) const noexcept;
@@ -59,7 +60,7 @@ class ThermalGlobeStorageBuffers {
     std::uint64_t uploadedVisualRevision_ = 0U;
     engine::camera::OrbitalDiagnosticOverlayMode uploadedMapMode_ =
         engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface;
-    bool uploadedVectorOverlay_ = false;
+    engine::camera::VectorOverlayMode uploadedVectorOverlayMode_ = engine::camera::VectorOverlayMode::None;
     bool uploadedEdgeOverlay_ = false;
     bool hasUploadedVisuals_ = false;
 
@@ -68,7 +69,7 @@ class ThermalGlobeStorageBuffers {
     std::uint64_t pendingVisualRevision_ = 0U;
     engine::camera::OrbitalDiagnosticOverlayMode pendingMapMode_ =
         engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface;
-    bool pendingVectorOverlay_ = false;
+    engine::camera::VectorOverlayMode pendingVectorOverlayMode_ = engine::camera::VectorOverlayMode::None;
     bool pendingEdgeOverlay_ = false;
     bool hasPendingTopologyUpload_ = false;
     bool hasPendingUpload_ = false;

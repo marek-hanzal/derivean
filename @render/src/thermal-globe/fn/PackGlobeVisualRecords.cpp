@@ -3,13 +3,16 @@
 namespace derivean::render::world {
 
 void packGlobeVisualRecords(const PlanetSurfaceMap& surfaceMap,
-                            engine::camera::OrbitalDiagnosticOverlayMode overlayMode, bool showVectorOverlay,
-                            bool showEdgeOverlay, std::vector<GlobeCellVisualRecord>& cellVisualsOut,
+                            engine::camera::OrbitalDiagnosticOverlayMode overlayMode,
+                            engine::camera::VectorOverlayMode vectorOverlayMode, bool showEdgeOverlay,
+                            std::vector<GlobeCellVisualRecord>& cellVisualsOut,
                             std::vector<GlobeEdgeOverlayRecord>& edgeOverlaysOut) {
     const std::size_t cellCount = surfaceMap.grid ? surfaceMap.grid->totalCellCount : 0U;
     cellVisualsOut.resize(cellCount);
     const auto* diagnosticLayer = selectPlanetSurfaceMapLayer(surfaceMap, overlayMode);
-    const bool hasVectors = showVectorOverlay && surfaceMap.tangentVectorsAndStrengths.size() == cellCount;
+    const auto activeVectors = selectPlanetSurfaceMapVectorOverlay(surfaceMap, vectorOverlayMode);
+    const bool hasVectors =
+        vectorOverlayMode != engine::camera::VectorOverlayMode::None && activeVectors.size() == cellCount;
     const bool hasReliefGradients = surfaceMap.surfaceReliefGradientsAndElevations.size() == cellCount;
 
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
@@ -21,7 +24,7 @@ void packGlobeVisualRecords(const PlanetSurfaceMap& surfaceMap,
         }
         cellVisualsOut[cellIndex] = GlobeCellVisualRecord{
             .colorAndScalar = colorAndScalar,
-            .tangentVectorAndStrength = hasVectors ? surfaceMap.tangentVectorsAndStrengths[cellIndex] : glm::vec4{0.0f},
+            .tangentVectorAndStrength = hasVectors ? activeVectors[cellIndex] : glm::vec4{0.0f},
             .surfaceElevationGradientAndMeters =
                 hasReliefGradients ? surfaceMap.surfaceReliefGradientsAndElevations[cellIndex] : glm::vec4{0.0f},
         };

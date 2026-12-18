@@ -1,5 +1,5 @@
-// Cohesive diagnostic planetary map-layer colorizer (~315 lines): builds sea-level-anchored hypsometric elevation,
-// generic scalar diagnostic layers, cyclic OKLab crustal-motion velocity, and log10 crustal-strain/damage maps.
+// Cohesive diagnostic planetary map-layer colorizer (~495 lines): builds sea-level-anchored hypsometric elevation,
+// generic & Stage 0-6 crustal scalar diagnostic layers, adaptive-log heat flux, OKLab motion, and strain maps.
 #include "surface-relief/fn/BuildDiagnosticSurfaceMapLayers.hpp"
 
 #include "surface-relief/fn/DiagnosticSurfacePalettes.hpp"
@@ -296,6 +296,197 @@ DiagnosticSurfaceLayerData buildCrustalStrainDiagnosticLayer(
         layer.colorsAndScalars[cellIndex] = glm::vec4{color, static_cast<float>(logStrain)};
     }
     return layer;
+}
+
+namespace {
+
+[[nodiscard]] DiagnosticSurfaceLayerData buildScaledCrustalFieldLayer(std::string label, std::string unit,
+                                                                      std::span<const float> fieldValues,
+                                                                      std::uint32_t cellCount, double scaleFactor,
+                                                                      bool clampUnitRange,
+                                                                      ScalarDiagnosticPalette palette) {
+    DiagnosticSurfaceLayerData layer{};
+    layer.label = std::move(label);
+    layer.unit = std::move(unit);
+    layer.minimumValue = 0.0;
+    layer.maximumValue = 0.0;
+    const auto stops = detail::selectPaletteStops(palette);
+    detail::fillLegendSwatchesFromStops(stops, layer.legendSwatchColors);
+    if (cellCount == 0U) {
+        return layer;
+    }
+    layer.colorsAndScalars.assign(cellCount, glm::vec4{stops.front(), 0.0f});
+    if (fieldValues.size() != cellCount) {
+        return layer;
+    }
+
+    const auto sanitizeScaledValue = [&](float rawValue) noexcept -> double {
+        if (!std::isfinite(rawValue)) {
+            return 0.0;
+        }
+        const double scaled = std::max(0.0, static_cast<double>(rawValue) * scaleFactor);
+        return clampUnitRange ? std::clamp(scaled, 0.0, 1.0) : scaled;
+    };
+
+    double rawMinimum = 0.0;
+    double rawMaximum = 0.0;
+    bool hasAnyValue = false;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const double scaled = sanitizeScaledValue(fieldValues[cellIndex]);
+        if (!hasAnyValue) {
+            rawMinimum = scaled;
+            rawMaximum = scaled;
+            hasAnyValue = true;
+        } else {
+            rawMinimum = std::min(rawMinimum, scaled);
+            rawMaximum = std::max(rawMaximum, scaled);
+        }
+    }
+
+    layer.minimumValue = rawMinimum;
+    layer.maximumValue = rawMaximum;
+    if (!(rawMaximum > 1.0e-12)) {
+        return layer;
+    }
+
+    const double span = rawMaximum - rawMinimum;
+    const double inverseSpan = span > 1.0e-12 ? (1.0 / span) : 0.0;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const double scaled = sanitizeScaledValue(fieldValues[cellIndex]);
+        const double normalized = inverseSpan > 0.0 ? std::clamp((scaled - rawMinimum) * inverseSpan, 0.0, 1.0) : 0.5;
+        const glm::vec3 color = detail::sampleColorStops(stops, normalized);
+        layer.colorsAndScalars[cellIndex] = glm::vec4{color, static_cast<float>(scaled)};
+    }
+    return layer;
+}
+
+} // namespace
+
+DiagnosticSurfaceLayerData buildHeatFluxDiagnosticLayer(std::span<const double> surfaceHeatFluxWattsPerSquareMeter) {
+    DiagnosticSurfaceLayerData layer{};
+    layer.label = "Surface heat flux";
+    layer.unit = "W/m^2";
+    layer.minimumValue = 0.0;
+    layer.maximumValue = 0.0;
+    const auto stops = detail::selectPaletteStops(ScalarDiagnosticPalette::Thermal);
+    detail::fillLegendSwatchesFromStops(stops, layer.legendSwatchColors);
+    if (surfaceHeatFluxWattsPerSquareMeter.empty()) {
+        return layer;
+    }
+
+    layer.colorsAndScalars.assign(surfaceHeatFluxWattsPerSquareMeter.size(), glm::vec4{stops.front(), 0.0f});
+    double rawMinimum = 0.0;
+    double rawMaximum = 0.0;
+    bool hasFiniteValue = false;
+    for (const double rawFlux : surfaceHeatFluxWattsPerSquareMeter) {
+        const double flux = std::isfinite(rawFlux) ? std::max(0.0, rawFlux) : 0.0;
+        if (!hasFiniteValue) {
+            rawMinimum = flux;
+            rawMaximum = flux;
+            hasFiniteValue = true;
+        } else {
+            rawMinimum = std::min(rawMinimum, flux);
+            rawMaximum = std::max(rawMaximum, flux);
+        }
+    }
+    layer.minimumValue = rawMinimum;
+    layer.maximumValue = rawMaximum;
+    if (!(rawMaximum > 1.0e-12)) {
+        return layer;
+    }
+
+    const double span = rawMaximum - rawMinimum;
+    const bool useLogarithmicTransfer = rawMaximum > std::max(rawMinimum, 1.0) * 10.0;
+    const double minimumLogarithmicFlux = std::log10(1.0 + rawMinimum);
+    const double maximumLogarithmicFlux = std::log10(1.0 + rawMaximum);
+    const double inverseLogarithmicSpan = (maximumLogarithmicFlux - minimumLogarithmicFlux) > 1.0e-12
+                                              ? (1.0 / (maximumLogarithmicFlux - minimumLogarithmicFlux))
+                                              : 0.0;
+    const double inverseLinearSpan = span > 1.0e-12 ? (1.0 / span) : 0.0;
+
+    const auto mapFluxFraction = [&](double flux) noexcept -> double {
+        if (useLogarithmicTransfer) {
+            return inverseLogarithmicSpan > 0.0
+                       ? std::clamp((std::log10(1.0 + flux) - minimumLogarithmicFlux) * inverseLogarithmicSpan, 0.0,
+                                    1.0)
+                       : 0.5;
+        }
+        return inverseLinearSpan > 0.0 ? std::clamp((flux - rawMinimum) * inverseLinearSpan, 0.0, 1.0) : 0.5;
+    };
+
+    for (std::size_t cellIndex = 0U; cellIndex < surfaceHeatFluxWattsPerSquareMeter.size(); ++cellIndex) {
+        const double rawFlux = surfaceHeatFluxWattsPerSquareMeter[cellIndex];
+        const double flux = std::isfinite(rawFlux) ? std::max(0.0, rawFlux) : 0.0;
+        const glm::vec3 color = detail::sampleColorStops(stops, mapFluxFraction(flux));
+        layer.colorsAndScalars[cellIndex] = glm::vec4{color, static_cast<float>(flux)};
+    }
+    if (useLogarithmicTransfer && span > 1.0e-12) {
+        for (std::size_t swatchIndex = 0U; swatchIndex < diagnosticLegendSwatchCount; ++swatchIndex) {
+            const double fraction =
+                static_cast<double>(swatchIndex) / static_cast<double>(diagnosticLegendSwatchCount - 1U);
+            const double legendFlux = rawMinimum + fraction * span;
+            layer.legendSwatchColors[swatchIndex] = detail::sampleColorStops(stops, mapFluxFraction(legendFlux));
+        }
+    }
+    return layer;
+}
+
+DiagnosticSurfaceLayerData buildLowerCrustBasaltDiagnosticLayer(
+    const simulation::crustalSurface::CrustalSurfaceState* crustalSurface, std::uint32_t cellCount) {
+    const std::span<const float> fieldValues =
+        crustalSurface != nullptr
+            ? std::span<const float>(
+                  crustalSurface->layerThicknessMeters[simulation::crustalSurface::lowerCrustLayerIndex])
+            : std::span<const float>{};
+    return buildScaledCrustalFieldLayer("Lower crust (basalt)", "km", fieldValues, cellCount, 1.0e-3, false,
+                                        ScalarDiagnosticPalette::BasaltCrust);
+}
+
+DiagnosticSurfaceLayerData buildUpperCrustFelsicDiagnosticLayer(
+    const simulation::crustalSurface::CrustalSurfaceState* crustalSurface, std::uint32_t cellCount) {
+    const std::span<const float> fieldValues =
+        crustalSurface != nullptr
+            ? std::span<const float>(
+                  crustalSurface->layerThicknessMeters[simulation::crustalSurface::upperCrustLayerIndex])
+            : std::span<const float>{};
+    return buildScaledCrustalFieldLayer("Upper crust (felsic)", "km", fieldValues, cellCount, 1.0e-3, false,
+                                        ScalarDiagnosticPalette::FelsicCrust);
+}
+
+DiagnosticSurfaceLayerData buildThermalLithosphereDiagnosticLayer(
+    const simulation::crustalSurface::CrustalSurfaceState* crustalSurface, std::uint32_t cellCount) {
+    const std::span<const float> fieldValues =
+        crustalSurface != nullptr ? std::span<const float>(crustalSurface->thermalLithosphereThicknessMeters)
+                                  : std::span<const float>{};
+    return buildScaledCrustalFieldLayer("Thermal lithosphere", "km", fieldValues, cellCount, 1.0e-3, false,
+                                        ScalarDiagnosticPalette::LithosphereThickness);
+}
+
+DiagnosticSurfaceLayerData buildPlasticDamageDiagnosticLayer(
+    const simulation::crustalSurface::CrustalSurfaceState* crustalSurface, std::uint32_t cellCount) {
+    const std::span<const float> fieldValues =
+        crustalSurface != nullptr ? std::span<const float>(crustalSurface->plasticDamage) : std::span<const float>{};
+    return buildScaledCrustalFieldLayer("Plastic damage", "", fieldValues, cellCount, 1.0, true,
+                                        ScalarDiagnosticPalette::StrainAndDamage);
+}
+
+DiagnosticSurfaceLayerData buildCratonicKeelDiagnosticLayer(
+    const simulation::crustalSurface::CrustalSurfaceState* crustalSurface, std::uint32_t cellCount) {
+    const std::span<const float> fieldValues =
+        crustalSurface != nullptr ? std::span<const float>(crustalSurface->depletedMantleKeelThicknessMeters)
+                                  : std::span<const float>{};
+    return buildScaledCrustalFieldLayer("Cratonic keel", "km", fieldValues, cellCount, 1.0e-3, false,
+                                        ScalarDiagnosticPalette::CratonicKeel);
+}
+
+DiagnosticSurfaceLayerData buildSlabPullDiagnosticLayer(
+    const simulation::crustalSurface::CrustalSurfaceState* crustalSurface, std::uint32_t cellCount) {
+    const std::span<const float> fieldValues =
+        crustalSurface != nullptr
+            ? std::span<const float>(crustalSurface->subductedSlabNegativeBuoyancyKilogramsPerSquareMeter)
+            : std::span<const float>{};
+    return buildScaledCrustalFieldLayer("Slab pull load", "t/m^2", fieldValues, cellCount, 1.0e-3, false,
+                                        ScalarDiagnosticPalette::SlabPull);
 }
 
 } // namespace derivean::engine::surfaceExplorer

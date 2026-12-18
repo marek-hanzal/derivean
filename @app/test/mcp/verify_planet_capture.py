@@ -9,9 +9,16 @@ from verify_planet_control import IDENTITY, MAXIMUM, START, boundary, paused, st
 LAYERS = {
     "natural",
     "elevation",
+    "temperature",
+    "heatFlux",
     "crustalMotion",
     "crustalStrain",
-    "temperature",
+    "plasticDamage",
+    "thermalLithosphere",
+    "lowerCrustBasalt",
+    "upperCrustFelsic",
+    "cratonicKeel",
+    "slabPull",
     "iron",
     "pressure",
     "density",
@@ -19,11 +26,19 @@ LAYERS = {
     "gravity",
 }
 
+VECTOR_OVERLAYS = {
+    "none",
+    "plateVelocity",
+    "slabPull",
+    "ridgePush",
+}
+
 
 def verify_captures(binary):
     with game_process(binary) as (_, endpoint), connected(endpoint) as client:
         schemas = discover(client)
         assert LAYERS == set(schemas["game_set_view"]["properties"]["layer"]["enum"])
+        assert VECTOR_OVERLAYS == set(schemas["game_set_view"]["properties"]["vectorOverlay"]["enum"])
         start = start_planet(client, {**START, "seed": MAXIMUM})
         run = start["runIdentity"]
         state = paused(client, run, 0)

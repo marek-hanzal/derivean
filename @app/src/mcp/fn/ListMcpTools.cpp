@@ -29,6 +29,11 @@ json definitions() {
         layers.push_back(name);
     }
     const json layer{{"type", "string"}, {"enum", std::move(layers)}};
+    json vectorOverlays = json::array();
+    for (const auto& [mode, name] : planetVectorOverlays) {
+        vectorOverlays.push_back(name);
+    }
+    const json vectorOverlay{{"type", "string"}, {"enum", std::move(vectorOverlays)}};
 
     json tools = json::array();
     const auto add = [&](std::string_view name, std::string_view description, json properties = json::object(),
@@ -115,10 +120,12 @@ json definitions() {
         {"showGrid", boolean},
         {"daylight", boolean},
         {"layer", layer},
+        {"vectorOverlay", vectorOverlay},
         {"depthMeters", {{"type", "number"}, {"minimum", 0}}},
         {"inspectorVisible", boolean},
     };
-    add("game_set_view", "Edit orbital camera, 2:1 flat map, Voronoi grid, diagnostic layer, or inspected site.",
+    add("game_set_view",
+        "Edit orbital camera, 2:1 flat map, Voronoi grid, diagnostic layer, vector arrow overlay, or inspected site.",
         std::move(viewProperties), true);
 
     const json unitAxis{{"type", "number"}, {"minimum", -1}, {"maximum", 1}};

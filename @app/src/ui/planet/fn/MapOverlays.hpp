@@ -1,5 +1,6 @@
 #pragma once
 
+#include "camera/schema/VectorOverlayMode.hpp"
 #include "planet-poi/schema/PlacedAtlasLabel.hpp"
 #include "planet-poi/schema/PlanetPointOfInterestCatalog.hpp"
 #include "planet-poi/schema/PointOfInterestCluster.hpp"
@@ -32,7 +33,7 @@ void renderLegendPanel(Rml::ElementDocument& document,
                        bool bolideMarkersVisible, bool hasUpcomingBolide,
                        std::optional<std::uint32_t> selectedColumnIndex, bool visible);
 
-void renderMapLayersPanel(Rml::ElementDocument& document, engine::planetView::Layer activeLayer, bool flatMapActive,
-                          bool visible);
+void renderMapLayersPanel(Rml::ElementDocument& document, engine::planetView::Layer activeLayer,
+                          engine::camera::VectorOverlayMode activeVectorOverlay, bool flatMapActive, bool visible);
 
 } // namespace derivean::application::ui

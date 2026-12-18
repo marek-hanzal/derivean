@@ -17,6 +17,13 @@ enum class Layer : std::uint8_t {
     elevation = 7,
     crustalMotion = 8,
     crustalStrain = 9,
+    heatFlux = 10,
+    lowerCrustBasalt = 11,
+    upperCrustFelsic = 12,
+    thermalLithosphere = 13,
+    plasticDamage = 14,
+    cratonicKeel = 15,
+    slabPull = 16,
 };
 
 [[nodiscard]] constexpr camera::OrbitalDiagnosticOverlayMode toOverlayMode(Layer layer) noexcept {
@@ -41,6 +48,20 @@ enum class Layer : std::uint8_t {
         return camera::OrbitalDiagnosticOverlayMode::CrustalMotion;
     case Layer::crustalStrain:
         return camera::OrbitalDiagnosticOverlayMode::CrustalStrain;
+    case Layer::heatFlux:
+        return camera::OrbitalDiagnosticOverlayMode::HeatFlux;
+    case Layer::lowerCrustBasalt:
+        return camera::OrbitalDiagnosticOverlayMode::LowerCrustBasalt;
+    case Layer::upperCrustFelsic:
+        return camera::OrbitalDiagnosticOverlayMode::UpperCrustFelsic;
+    case Layer::thermalLithosphere:
+        return camera::OrbitalDiagnosticOverlayMode::ThermalLithosphere;
+    case Layer::plasticDamage:
+        return camera::OrbitalDiagnosticOverlayMode::PlasticDamage;
+    case Layer::cratonicKeel:
+        return camera::OrbitalDiagnosticOverlayMode::CratonicKeel;
+    case Layer::slabPull:
+        return camera::OrbitalDiagnosticOverlayMode::SlabPull;
     }
     return camera::OrbitalDiagnosticOverlayMode::NaturalSurface;
 }

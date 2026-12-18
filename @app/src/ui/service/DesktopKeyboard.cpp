@@ -167,6 +167,11 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
             activate("toggleMapLayersPanel");
         }
         break;
+    case SDLK_V:
+        if (!event.repeat) {
+            activate("nextVectorOverlay");
+        }
+        break;
     case SDLK_A:
         if (!event.repeat) {
             activate("toggleAtlasLabels");

@@ -50,6 +50,11 @@ json describeView(const engine::planetView::View& view) {
             data["layer"] = name;
         }
     }
+    for (const auto& [mode, name] : planetVectorOverlays) {
+        if (mode == view.vectorOverlay) {
+            data["vectorOverlay"] = name;
+        }
+    }
     if (view.selection) {
         data["positionMeters"] = coordinates(view.selection->positionMeters);
         data["depthMeters"] = view.selection->depthMeters;

@@ -1,5 +1,6 @@
-// Cohesive DiagnosticHud UI action & RmlUi click/change command router (~258 lines).
+// Cohesive DiagnosticHud UI action & RmlUi click/change command router (~245 lines).
 #include "matter/fn/MaterialFields.hpp"
+#include "mcp/constant/PlanetLayers.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "ui/planet/fn/Elements.hpp"
 #include "ui/planet/fn/PlanetForm.hpp"
@@ -7,27 +8,12 @@
 
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/Event.h>
-#include <array>
 #include <string_view>
 
 namespace derivean::application::ui {
 namespace {
 
 using engine::planetRun::Phase;
-using engine::planetView::Layer;
-
-constexpr std::array<std::pair<std::string_view, Layer>, 10> layerActions{{
-    {"natural", Layer::natural},
-    {"elevation", Layer::elevation},
-    {"crustalMotion", Layer::crustalMotion},
-    {"crustalStrain", Layer::crustalStrain},
-    {"temperature", Layer::temperature},
-    {"iron", Layer::iron},
-    {"pressure", Layer::pressure},
-    {"density", Layer::density},
-    {"liquid", Layer::liquid},
-    {"gravity", Layer::gravity},
-}};
 
 } // namespace
 
@@ -172,6 +158,10 @@ void DiagnosticHud::activate(const std::string& action) {
                                                                                   : planet_->toggleShowGrid();
     } else if (action == "nextLayer") {
         outcome = planet_->cycleLayer();
+        refreshMapOverlays();
+    } else if (action == "nextVectorOverlay") {
+        outcome = planet_->cycleVectorOverlay();
+        refreshMapOverlays();
     } else if (action == "top") {
         outcome = planet_->setDepth(0.0);
         if (outcome) {
@@ -196,13 +186,15 @@ void DiagnosticHud::activate(const std::string& action) {
     } else if (action == "applyDepth") {
         auto depth = readDepth(field(*document_, "depth").GetValue());
         outcome = depth ? planet_->setDepth(*depth) : std::unexpected(depth.error());
-    } else {
-        for (const auto& [name, layer] : layerActions) {
-            if (action == name) {
-                outcome = planet_->setLayer(layer);
-                break;
-            }
+    } else if (action.starts_with("inspectorVector_")) {
+        if (const auto vectorOverlay = findPlanetVectorOverlayByKey(std::string_view{action}.substr(16U));
+            vectorOverlay) {
+            outcome = planet_->setVectorOverlay(*vectorOverlay);
+            refreshMapOverlays();
         }
+    } else if (const auto layer = findPlanetLayerByKey(action); layer) {
+        outcome = planet_->setLayer(*layer);
+        refreshMapOverlays();
     }
 
     setFeedback(outcome ? std::string{} : outcome.error());

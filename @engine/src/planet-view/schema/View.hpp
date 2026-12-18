@@ -2,12 +2,15 @@
 
 #include "camera/fn/OrbitalOrientationOperations.hpp"
 #include "camera/schema/OrbitalOrientation.hpp"
+#include "camera/schema/VectorOverlayMode.hpp"
 #include "planet-view/schema/Layer.hpp"
 #include "planet-view/schema/Selection.hpp"
 
 #include <optional>
 
 namespace derivean::engine::planetView {
+
+using camera::VectorOverlayMode;
 
 struct View {
     double longitudeRadians = 0.55;
@@ -20,6 +23,7 @@ struct View {
     double flatCenterLatitudeRadians = 0.0;
     bool showGrid = false;
     Layer layer = Layer::natural;
+    VectorOverlayMode vectorOverlay = VectorOverlayMode::None;
     std::optional<Selection> selection{};
     bool daylight = true;
 

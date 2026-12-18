@@ -1,31 +1,15 @@
-// Cohesive PlanetControl view & lifecycle operations (325 lines): owns orbital/2:1 flat-map view edits,
+// Cohesive PlanetControl view & lifecycle operations (~340 lines): owns orbital/2:1 flat-map view edits,
 // clamping, picking, landing delegation, and simulation stepping forwards.
 #include "planet/service/PlanetControl.hpp"
 
+#include "mcp/constant/PlanetLayers.hpp"
 #include "ui/planet/fn/PlanetViewport.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <utility>
 
 namespace derivean::application {
-namespace {
-
-constexpr std::array<engine::planetView::Layer, 10> orderedLayers{{
-    engine::planetView::Layer::natural,
-    engine::planetView::Layer::elevation,
-    engine::planetView::Layer::crustalMotion,
-    engine::planetView::Layer::crustalStrain,
-    engine::planetView::Layer::temperature,
-    engine::planetView::Layer::iron,
-    engine::planetView::Layer::pressure,
-    engine::planetView::Layer::density,
-    engine::planetView::Layer::liquid,
-    engine::planetView::Layer::gravity,
-}};
-
-} // namespace
 
 PlanetControl::PlanetControl() = default;
 
@@ -251,12 +235,27 @@ PlanetControl::Result PlanetControl::setLayer(engine::planetView::Layer layer) {
 }
 
 PlanetControl::Result PlanetControl::cycleLayer() {
-    for (std::size_t index = 0U; index < orderedLayers.size(); ++index) {
-        if (orderedLayers[index] == view_.layer) {
-            return setLayer(orderedLayers[(index + 1U) % orderedLayers.size()]);
+    for (std::size_t index = 0U; index < planetLayers.size(); ++index) {
+        if (planetLayers[index].first == view_.layer) {
+            return setLayer(planetLayers[(index + 1U) % planetLayers.size()].first);
         }
     }
     return setLayer(engine::planetView::Layer::natural);
+}
+
+PlanetControl::Result PlanetControl::setVectorOverlay(engine::planetView::VectorOverlayMode vectorOverlay) {
+    view_.vectorOverlay = vectorOverlay;
+    prepared_.reset();
+    return {};
+}
+
+PlanetControl::Result PlanetControl::cycleVectorOverlay() {
+    for (std::size_t index = 0U; index < planetVectorOverlays.size(); ++index) {
+        if (planetVectorOverlays[index].first == view_.vectorOverlay) {
+            return setVectorOverlay(planetVectorOverlays[(index + 1U) % planetVectorOverlays.size()].first);
+        }
+    }
+    return setVectorOverlay(engine::planetView::VectorOverlayMode::None);
 }
 
 PlanetControl::Result PlanetControl::setDepth(double depthMeters) {

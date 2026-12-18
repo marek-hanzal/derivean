@@ -54,10 +54,11 @@ inline bool verifyDeluxeSkyFrameBudgetAndSurfaceStar(render::device::GraphicsDev
         }
         bool drawnAll = true;
         for (int frameIndex = 0; frameIndex < frameCount && drawnAll; ++frameIndex) {
-            drawnAll &= render::world::drawThermalGlobe(
-                commandBuffer, renderTarget, orbitalPipeline, skyTextures, storageBuffers, benchmarkCamera, aspectRatio,
-                0.0f, 0.0f, modernLayout, std::nullopt, nullptr,
-                engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface, false, false, false);
+            drawnAll &= render::world::drawThermalGlobe(commandBuffer, renderTarget, orbitalPipeline, skyTextures,
+                                                        storageBuffers, benchmarkCamera, aspectRatio, 0.0f, 0.0f,
+                                                        modernLayout, std::nullopt, nullptr,
+                                                        engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface,
+                                                        false, engine::camera::VectorOverlayMode::None, false);
         }
         auto* fence = drawnAll ? SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer) : nullptr;
         if (!drawnAll) {

@@ -95,7 +95,8 @@ bool ThermalGlobeStorageBuffers::initialize(const device::GraphicsDevice& graphi
 
 bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuffer, const PlanetSurfaceMap* regionalMap,
                                                engine::camera::OrbitalDiagnosticOverlayMode mapMode,
-                                               bool showVectorOverlay, bool showEdgeOverlay) {
+                                               engine::camera::VectorOverlayMode vectorOverlayMode,
+                                               bool showEdgeOverlay) {
     if (graphicsDeviceHandle_ == nullptr || commandBuffer == nullptr) {
         return false;
     }
@@ -109,7 +110,8 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
     const bool topologyChanged = uploadedGrid_ != regionalMap->grid;
     const bool visualsChanged = topologyChanged || !hasUploadedVisuals_ || regionalMap->visualRevision == 0U ||
                                 regionalMap->visualRevision != uploadedVisualRevision_ || mapMode != uploadedMapMode_ ||
-                                showVectorOverlay != uploadedVectorOverlay_ || showEdgeOverlay != uploadedEdgeOverlay_;
+                                vectorOverlayMode != uploadedVectorOverlayMode_ ||
+                                showEdgeOverlay != uploadedEdgeOverlay_;
     if (!topologyChanged && !visualsChanged) {
         return true;
     }
@@ -151,7 +153,7 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
         }
     }
 
-    packGlobeVisualRecords(*regionalMap, mapMode, showVectorOverlay, showEdgeOverlay, scratchCellVisuals_,
+    packGlobeVisualRecords(*regionalMap, mapMode, vectorOverlayMode, showEdgeOverlay, scratchCellVisuals_,
                            scratchEdgeOverlays_);
     const std::uint32_t cellVisualBytes =
         static_cast<std::uint32_t>(scratchCellVisuals_.size() * sizeof(GlobeCellVisualRecord));
@@ -182,7 +184,7 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
     }
     pendingVisualRevision_ = regionalMap->visualRevision;
     pendingMapMode_ = mapMode;
-    pendingVectorOverlay_ = showVectorOverlay;
+    pendingVectorOverlayMode_ = vectorOverlayMode;
     pendingEdgeOverlay_ = showEdgeOverlay;
     hasPendingUpload_ = true;
     return true;
@@ -196,7 +198,7 @@ void ThermalGlobeStorageBuffers::finishSubmission(bool wasSubmitted) noexcept {
         }
         uploadedVisualRevision_ = pendingVisualRevision_;
         uploadedMapMode_ = pendingMapMode_;
-        uploadedVectorOverlay_ = pendingVectorOverlay_;
+        uploadedVectorOverlayMode_ = pendingVectorOverlayMode_;
         uploadedEdgeOverlay_ = pendingEdgeOverlay_;
         hasUploadedVisuals_ = true;
     }

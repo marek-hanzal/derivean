@@ -1,7 +1,7 @@
+#include "mcp/constant/PlanetLayers.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
-#include <array>
 #include <charconv>
 #include <string_view>
 
@@ -11,20 +11,6 @@ namespace {
 using engine::planetPointOfInterest::orderedPointOfInterestCategories;
 using engine::planetPointOfInterest::PointOfInterestCategory;
 using engine::planetPointOfInterest::pointOfInterestCategoryFromKey;
-using engine::planetView::Layer;
-
-constexpr std::array<std::pair<std::string_view, Layer>, 10> mapLayerActions{{
-    {"mapLayer_natural", Layer::natural},
-    {"mapLayer_elevation", Layer::elevation},
-    {"mapLayer_crustalMotion", Layer::crustalMotion},
-    {"mapLayer_crustalStrain", Layer::crustalStrain},
-    {"mapLayer_temperature", Layer::temperature},
-    {"mapLayer_iron", Layer::iron},
-    {"mapLayer_pressure", Layer::pressure},
-    {"mapLayer_density", Layer::density},
-    {"mapLayer_liquid", Layer::liquid},
-    {"mapLayer_gravity", Layer::gravity},
-}};
 
 [[nodiscard]] std::optional<std::size_t> parseIndexSuffix(std::string_view value, std::string_view prefix) {
     if (!value.starts_with(prefix)) {
@@ -147,10 +133,21 @@ bool DiagnosticHud::handleMapOverlayAction(const std::string& action) {
         }
         return true;
     }
-    for (const auto& [identifier, layer] : mapLayerActions) {
-        if (action == identifier) {
+    if (action.starts_with("mapLayer_")) {
+        if (const auto layer = findPlanetLayerByKey(std::string_view{action}.substr(9U)); layer) {
             if (planet_ != nullptr) {
-                auto outcome = planet_->setLayer(layer);
+                auto outcome = planet_->setLayer(*layer);
+                setFeedback(outcome ? std::string{} : outcome.error());
+                refreshMapOverlays();
+            }
+            return true;
+        }
+    }
+    if (action.starts_with("mapVector_")) {
+        if (const auto vectorOverlay = findPlanetVectorOverlayByKey(std::string_view{action}.substr(10U));
+            vectorOverlay) {
+            if (planet_ != nullptr) {
+                auto outcome = planet_->setVectorOverlay(*vectorOverlay);
                 setFeedback(outcome ? std::string{} : outcome.error());
                 refreshMapOverlays();
             }

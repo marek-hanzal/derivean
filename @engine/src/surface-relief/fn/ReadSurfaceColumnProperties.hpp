@@ -1,5 +1,5 @@
-// Cohesive surface-column diagnostic and albedo reader (~260 lines): evaluates authoritative surface stratigraphy
-// (elevation, skin temperature, density, Fe, melt, 0 GPa surface pressure) with Year-0 bare-mantle preservation.
+// Cohesive surface-column diagnostic and albedo reader (~280 lines): evaluates authoritative surface stratigraphy
+// (elevation, skin temperature, thermal emissivity, density, Fe, melt, 0 GPa pressure) with Year-0 bare-mantle parity.
 #pragma once
 
 #include "crustal-surface/schema/CrustalSurfaceState.hpp"
@@ -23,6 +23,7 @@ namespace derivean::engine::surfaceExplorer {
 struct SurfaceColumnProperties {
     double elevationMeters = 0.0;
     double temperatureKelvin = 0.0;
+    double surfaceThermalEmissivity = 0.92;
     double pressureGigapascals = 0.0;
     double densityKilogramsPerCubicMeter = 0.0;
     double ironFraction = 0.0;
@@ -60,6 +61,7 @@ struct SurfaceColumnProperties {
     double ironMass = 0.0;
     double liquidMass = 0.0;
     double albedoMass = 0.0;
+    double weightedEmissivity = 0.0;
     glm::vec3 weightedAlbedo{0.0f, 0.0f, 0.0f};
     for (const auto& phase : state.components) {
         const double speciesMass = phase.solidMassKilograms + phase.liquidMassKilograms;
@@ -74,6 +76,7 @@ struct SurfaceColumnProperties {
                 static_cast<float>(speciesMass) * glm::vec3{static_cast<float>(equation->matteAlbedoRed),
                                                             static_cast<float>(equation->matteAlbedoGreen),
                                                             static_cast<float>(equation->matteAlbedoBlue)};
+            weightedEmissivity += speciesMass * equation->surfaceThermalEmissivity;
             albedoMass += speciesMass;
         }
     }
@@ -82,6 +85,8 @@ struct SurfaceColumnProperties {
     properties.liquidFraction = cellMass > 0.0 ? std::clamp(liquidMass / cellMass, 0.0, 1.0) : 0.0;
     // Authoritative outer radiating surface skin temperature (Stefan conductive lid + active lava flows).
     properties.temperatureKelvin = snapshot.surfaceSkinTemperatureKelvin(columnIndex);
+    properties.surfaceThermalEmissivity =
+        albedoMass > 0.0 ? std::clamp(weightedEmissivity / albedoMass, 0.05, 1.0) : 0.92;
     properties.pressureGigapascals = state.pressurePascals * 1.0e-9;
     properties.densityKilogramsPerCubicMeter = state.densityKilogramsPerCubicMeter;
     if (topCell < snapshot.mechanics.volumes.size()) {
@@ -114,6 +119,7 @@ struct SurfaceColumnProperties {
             if (endOffset > beginOffset && endOffset <= cachedMapping->surfaceChildrenByMantleColumn.size()) {
                 double elevationSum = 0.0;
                 double skinTemperatureSum = 0.0;
+                double emissivitySum = 0.0;
                 double densitySum = 0.0;
                 double ironSum = 0.0;
                 double liquidSum = 0.0;
@@ -139,6 +145,7 @@ struct SurfaceColumnProperties {
                     elevationSum += cellElevation;
                     skinTemperatureSum += cellSkinKelvin;
 
+                    double cellEmissivity = properties.surfaceThermalEmissivity;
                     double cellDensity = properties.densityKilogramsPerCubicMeter;
                     double cellIron = properties.ironFraction;
                     double cellLiquid = properties.liquidFraction;
@@ -175,9 +182,9 @@ struct SurfaceColumnProperties {
                                     : 0.0;
                             const double primaryFraction = 1.0 - secondaryFraction;
                             const auto evaluateSpecies = [&](std::uint8_t key, double weight,
-                                                             double& densityAccumulator, double& ironAccumulator,
-                                                             double& liquidAccumulator, glm::vec3& albedoAccumulator,
-                                                             double& weightSum) noexcept {
+                                                             double& emissivityAccumulator, double& densityAccumulator,
+                                                             double& ironAccumulator, double& liquidAccumulator,
+                                                             glm::vec3& albedoAccumulator, double& weightSum) noexcept {
                                 if (key == 0U || !(weight > 0.0)) {
                                     return;
                                 }
@@ -186,6 +193,7 @@ struct SurfaceColumnProperties {
                                 if (equation == nullptr) {
                                     return;
                                 }
+                                emissivityAccumulator += weight * equation->surfaceThermalEmissivity;
                                 densityAccumulator += weight * equation->referenceDensityKilogramsPerCubicMeter;
                                 if (key == simulation::thermodynamics::ironComponent) {
                                     ironAccumulator += weight;
@@ -205,16 +213,18 @@ struct SurfaceColumnProperties {
                                                                static_cast<float>(equation->matteAlbedoBlue)};
                                 weightSum += weight;
                             };
+                            double localEmissivity = 0.0;
                             double localDensity = 0.0;
                             double localIron = 0.0;
                             double localLiquid = 0.0;
                             glm::vec3 localAlbedo{0.0f, 0.0f, 0.0f};
                             double localWeightSum = 0.0;
-                            evaluateSpecies(primaryKey, primaryFraction, localDensity, localIron, localLiquid,
-                                            localAlbedo, localWeightSum);
-                            evaluateSpecies(secondaryKey, secondaryFraction, localDensity, localIron, localLiquid,
-                                            localAlbedo, localWeightSum);
+                            evaluateSpecies(primaryKey, primaryFraction, localEmissivity, localDensity, localIron,
+                                            localLiquid, localAlbedo, localWeightSum);
+                            evaluateSpecies(secondaryKey, secondaryFraction, localEmissivity, localDensity, localIron,
+                                            localLiquid, localAlbedo, localWeightSum);
                             if (localWeightSum > 1.0e-6) {
+                                cellEmissivity = std::clamp(localEmissivity / localWeightSum, 0.05, 1.0);
                                 cellDensity = localDensity / localWeightSum;
                                 cellIron = localIron / localWeightSum;
                                 cellLiquid = localLiquid / localWeightSum;
@@ -222,6 +232,7 @@ struct SurfaceColumnProperties {
                             }
                         }
                     }
+                    emissivitySum += cellEmissivity;
                     densitySum += cellDensity;
                     ironSum += cellIron;
                     liquidSum += cellLiquid;
@@ -232,6 +243,7 @@ struct SurfaceColumnProperties {
                     const double inverseCount = 1.0 / static_cast<double>(validChildCount);
                     properties.elevationMeters = elevationSum * inverseCount;
                     properties.temperatureKelvin = skinTemperatureSum * inverseCount;
+                    properties.surfaceThermalEmissivity = std::clamp(emissivitySum * inverseCount, 0.05, 1.0);
                     properties.densityKilogramsPerCubicMeter = densitySum * inverseCount;
                     properties.ironFraction = std::clamp(ironSum * inverseCount, 0.0, 1.0);
                     properties.liquidFraction = std::clamp(liquidSum * inverseCount, 0.0, 1.0);

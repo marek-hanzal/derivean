@@ -1,5 +1,6 @@
 #include "ui/planet/fn/MapOverlays.hpp"
 
+#include "mcp/constant/PlanetLayers.hpp"
 #include "ui/planet/fn/Elements.hpp"
 
 #include <RmlUi/Core/StringUtilities.h>
@@ -49,19 +50,6 @@ using engine::planetView::Layer;
 [[nodiscard]] double quantizeHalfStep(double value) noexcept {
     return std::round(value * 2.0) * 0.5;
 }
-
-constexpr std::array<std::pair<Layer, const char*>, 10> mapLayerButtonIdentifiers{{
-    {Layer::natural, "mapLayer_natural"},
-    {Layer::elevation, "mapLayer_elevation"},
-    {Layer::crustalMotion, "mapLayer_crustalMotion"},
-    {Layer::crustalStrain, "mapLayer_crustalStrain"},
-    {Layer::temperature, "mapLayer_temperature"},
-    {Layer::iron, "mapLayer_iron"},
-    {Layer::pressure, "mapLayer_pressure"},
-    {Layer::density, "mapLayer_density"},
-    {Layer::liquid, "mapLayer_liquid"},
-    {Layer::gravity, "mapLayer_gravity"},
-}};
 
 } // namespace
 
@@ -229,7 +217,8 @@ void renderLegendPanel(Rml::ElementDocument& document, const PlanetPointOfIntere
            listMarkup.empty() ? "<div class='note'>No landmarks match the active filters.</div>" : listMarkup);
 }
 
-void renderMapLayersPanel(Rml::ElementDocument& document, Layer activeLayer, bool flatMapActive, bool visible) {
+void renderMapLayersPanel(Rml::ElementDocument& document, Layer activeLayer,
+                          engine::camera::VectorOverlayMode activeVectorOverlay, bool flatMapActive, bool visible) {
     const std::string projectionText = flatMapActive ? "Globe [P]" : "Flat Map [P]";
     label(document, "toggleProjection", projectionText);
     label(document, "mapPanelProjection", projectionText);
@@ -238,8 +227,12 @@ void renderMapLayersPanel(Rml::ElementDocument& document, Layer activeLayer, boo
     if (!visible) {
         return;
     }
-    for (const auto& [layer, buttonIdentifier] : mapLayerButtonIdentifiers) {
-        element(document, buttonIdentifier).SetClass("chosen", activeLayer == layer);
+    for (const auto& [layer, layerKey] : planetLayers) {
+        element(document, std::string{"mapLayer_"} + std::string{layerKey}).SetClass("chosen", activeLayer == layer);
+    }
+    for (const auto& [vectorMode, vectorKey] : planetVectorOverlays) {
+        element(document, std::string{"mapVector_"} + std::string{vectorKey})
+            .SetClass("chosen", activeVectorOverlay == vectorMode);
     }
 }
 

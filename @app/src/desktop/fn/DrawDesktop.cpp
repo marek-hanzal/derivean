@@ -107,14 +107,15 @@ bool drawOrbitalScene(render::device::GraphicsDevice& graphicsDevice, SDL_GPUCom
     const auto& effectiveView = frame.view;
     const auto cameraState = engine::planetView::toCameraState(effectiveView);
     const auto overlayMode = engine::planetView::toOverlayMode(effectiveView.layer);
+    const auto vectorOverlayMode = effectiveView.vectorOverlay;
     const float meanTemperature =
         drawPlanetGlobe ? static_cast<float>(frame.surfaceMap->meanSurfaceTemperatureKelvin) : 0.0f;
     const auto marker = (drawPlanetGlobe && frame.surface.active) ? frame.surface.playerMarker : std::nullopt;
 
     const bool useOrbitalHdrBloom =
-        !drawPlanetGlobe ||
-        (!cameraState.orbitalFlatMapEnabled &&
-         overlayMode == engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface && !effectiveView.showGrid);
+        !drawPlanetGlobe || (!cameraState.orbitalFlatMapEnabled &&
+                             overlayMode == engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface &&
+                             !effectiveView.showGrid && vectorOverlayMode == engine::camera::VectorOverlayMode::None);
     SDL_GPUTexture* hdrSceneTarget =
         useOrbitalHdrBloom ? scene.surfaceRenderer.hdrBloomPostProcess().prepareSceneTarget(width, height) : nullptr;
     SDL_GPUGraphicsPipeline* hdrPipeline =
@@ -129,8 +130,8 @@ bool drawOrbitalScene(render::device::GraphicsDevice& graphicsDevice, SDL_GPUCom
         if (!render::world::drawThermalGlobe(commands, activeTarget, activePipeline, scene.skyTextures,
                                              scene.globeBuffers, cameraState, static_cast<float>(frame.aspectRatio),
                                              meanTemperature, 1.0f, frame.spaceSky, marker, frame.surfaceMap.get(),
-                                             overlayMode, effectiveView.showGrid, false, false, frame.viewport,
-                                             drawWithHdrBloom)) {
+                                             overlayMode, effectiveView.showGrid, vectorOverlayMode, false,
+                                             frame.viewport, drawWithHdrBloom)) {
             return false;
         }
         return !drawWithHdrBloom || scene.surfaceRenderer.hdrBloomPostProcess().applyBloomAndResolve(
@@ -141,8 +142,9 @@ bool drawOrbitalScene(render::device::GraphicsDevice& graphicsDevice, SDL_GPUCom
     const float fullAspect = height > 0U ? (static_cast<float>(width) / static_cast<float>(height)) : 1.6f;
     if (!render::world::drawThermalGlobe(commands, activeTarget, activePipeline, scene.skyTextures, scene.globeBuffers,
                                          cameraState, fullAspect, 0.0f, 1.0f, frame.spaceSky, std::nullopt, nullptr,
-                                         engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface, false, false,
-                                         false, std::nullopt, drawWithHdrBloom)) {
+                                         engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface, false,
+                                         engine::camera::VectorOverlayMode::None, false, std::nullopt,
+                                         drawWithHdrBloom)) {
         return false;
     }
     return !drawWithHdrBloom || scene.surfaceRenderer.hdrBloomPostProcess().applyBloomAndResolve(

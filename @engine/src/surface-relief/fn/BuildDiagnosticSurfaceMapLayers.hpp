@@ -17,6 +17,11 @@ enum class ScalarDiagnosticPalette : std::uint8_t {
     Liquid = 3,
     HypsometricElevation = 4,
     StrainAndDamage = 5,
+    BasaltCrust = 6,
+    FelsicCrust = 7,
+    LithosphereThickness = 8,
+    CratonicKeel = 9,
+    SlabPull = 10,
 };
 
 [[nodiscard]] DiagnosticSurfaceLayerData buildScalarDiagnosticLayer(std::string label, std::string unit,
@@ -34,6 +39,35 @@ enum class ScalarDiagnosticPalette : std::uint8_t {
 // Dark-background luminous strain-rate & brittle-damage map highlighting active faults, rifts, and shear sutures as
 // high-contrast glowing veins across both the 3D globe and 2:1 flat map.
 [[nodiscard]] DiagnosticSurfaceLayerData buildCrustalStrainDiagnosticLayer(
+    const simulation::crustalSurface::CrustalSurfaceState* crustalSurface, std::uint32_t cellCount);
+
+// Authoritative outgoing radiative & surface-fluid thermal flux [W/m^2] with adaptive logarithmic contrast across
+// multi-decade Stage 1 magma-ocean cooling and Stage 2-6 volcanic hotspots.
+[[nodiscard]] DiagnosticSurfaceLayerData buildHeatFluxDiagnosticLayer(
+    std::span<const double> surfaceHeatFluxWattsPerSquareMeter);
+
+// Stage 3 primary mafic lower-crust thickness [km] directly from authoritative layerThicknessMeters[1].
+[[nodiscard]] DiagnosticSurfaceLayerData buildLowerCrustBasaltDiagnosticLayer(
+    const simulation::crustalSurface::CrustalSurfaceState* crustalSurface, std::uint32_t cellCount);
+
+// Stage 5 differentiated felsic upper-crust thickness [km] directly from authoritative layerThicknessMeters[2].
+[[nodiscard]] DiagnosticSurfaceLayerData buildUpperCrustFelsicDiagnosticLayer(
+    const simulation::crustalSurface::CrustalSurfaceState* crustalSurface, std::uint32_t cellCount);
+
+// Stage 4 conductive thermal boundary-layer lithosphere thickness [km] from thermalLithosphereThicknessMeters.
+[[nodiscard]] DiagnosticSurfaceLayerData buildThermalLithosphereDiagnosticLayer(
+    const simulation::crustalSurface::CrustalSurfaceState* crustalSurface, std::uint32_t cellCount);
+
+// Stage 4 persistent strain-weakening plastic damage D in [0, 1] isolating active plate boundaries and shear zones.
+[[nodiscard]] DiagnosticSurfaceLayerData buildPlasticDamageDiagnosticLayer(
+    const simulation::crustalSurface::CrustalSurfaceState* crustalSurface, std::uint32_t cellCount);
+
+// Stage 5 conserved depleted harzburgite cratonic mantle keel thickness [km].
+[[nodiscard]] DiagnosticSurfaceLayerData buildCratonicKeelDiagnosticLayer(
+    const simulation::crustalSurface::CrustalSurfaceState* crustalSurface, std::uint32_t cellCount);
+
+// Stage 4/5 trench-localized negative-buoyancy subducted slab load [t/m^2].
+[[nodiscard]] DiagnosticSurfaceLayerData buildSlabPullDiagnosticLayer(
     const simulation::crustalSurface::CrustalSurfaceState* crustalSurface, std::uint32_t cellCount);
 
 } // namespace derivean::engine::surfaceExplorer

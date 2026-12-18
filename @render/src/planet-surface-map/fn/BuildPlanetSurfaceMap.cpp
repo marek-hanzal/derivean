@@ -1,13 +1,15 @@
-// Cohesive orbital globe & flat-map builder (~280 lines): reuses cached AuthoritativeCrustalReliefData and
-// parallelizes mantle column extraction, 163,842-cell macro-crater/albedo evaluation, relief gradients,
-// coarse exposure grid accumulation, and all 9 diagnostic layers across WorkQueue with 1T == NT parity.
+// Cohesive orbital globe & flat-map builder (~355 lines): reuses cached AuthoritativeCrustalReliefData and
+// parallelizes mantle column extraction, 163,842-cell macro-crater/albedo/heat-flux evaluation, relief gradients,
+// coarse exposure grid, all 16 diagnostic layers, and 3 tangent vector overlays across WorkQueue with 1T == NT parity.
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 
 #include "crustal-impacts/fn/EvaluateImpactCraterCatalog.hpp"
+#include "material/constant/ThermodynamicConstants.hpp"
 #include "planet-surface-map/fn/BuildCoarseOrbitalExposureGrid.hpp"
 #include "planet-surface-map/fn/ComputeGlobeReliefGradients.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "surface-relief/fn/BuildDiagnosticSurfaceMapLayers.hpp"
+#include "surface-relief/fn/BuildDiagnosticVectorOverlays.hpp"
 #include "surface-relief/fn/EvaluateCrustalStratigraphyOptical.hpp"
 #include "surface-relief/fn/ReadSurfaceColumnProperties.hpp"
 #include "thermal-globe/fn/PackGlobeVoronoiTopology.hpp"
@@ -92,6 +94,7 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
     surfaceMap->naturalAlbedoAndTemperature.resize(cellCount);
 
     std::vector<double> temperatures(cellCount);
+    std::vector<double> surfaceHeatFluxesWattsPerSquareMeter(cellCount);
     std::vector<double> ironFractions(cellCount);
     std::vector<double> pressuresGigapascals(cellCount);
     std::vector<double> densities(cellCount);
@@ -122,6 +125,11 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
     if (hasOrbitalMacroImpacts) {
         orbitalElevationsMeters.resize(cellCount);
     }
+
+    const auto* authoritativeCrustal = extracted.crustalSurface.get();
+    const bool hasSurfaceFluidHeatFlux =
+        authoritativeCrustal != nullptr &&
+        authoritativeCrustal->surfaceFluidHeatFluxWattsPerSquareMeter.size() == cellCount;
 
     const std::size_t cellChunkCount =
         (static_cast<std::size_t>(cellCount) + surfaceMapCellChunkSize - 1U) / surfaceMapCellChunkSize;
@@ -176,6 +184,7 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
             surfaceMap->naturalAlbedoAndTemperature[cellIndex] =
                 glm::vec4{cellAlbedo, static_cast<float>(skinTemperatureKelvin)};
 
+            double surfaceEmissivity = 0.92;
             if (mapFromMantle) {
                 const auto& stencilColumns = extracted.mantleMapping->barycentricMantleColumns[cellIndex];
                 const auto& stencilWeights = extracted.mantleMapping->barycentricMantleWeights[cellIndex];
@@ -184,6 +193,7 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
                 double density = 0.0;
                 double liquid = 0.0;
                 double gravity = 0.0;
+                double emissivity = 0.0;
                 for (std::size_t corner = 0U; corner < 3U; ++corner) {
                     const auto& properties = mantleProperties[stencilColumns[corner]];
                     const double weight = stencilWeights[corner];
@@ -192,12 +202,14 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
                     density += weight * properties.densityKilogramsPerCubicMeter;
                     liquid += weight * properties.liquidFraction;
                     gravity += weight * properties.gravityMetersPerSecondSquared;
+                    emissivity += weight * properties.surfaceThermalEmissivity;
                 }
                 ironFractions[cellIndex] = iron;
                 pressuresGigapascals[cellIndex] = pressure;
                 densities[cellIndex] = density;
                 liquidFractions[cellIndex] = liquid;
                 gravities[cellIndex] = gravity;
+                surfaceEmissivity = std::clamp(emissivity, 0.05, 1.0);
             } else {
                 const auto& properties = mantleProperties[cellIndex];
                 ironFractions[cellIndex] = properties.ironFraction;
@@ -205,7 +217,26 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
                 densities[cellIndex] = properties.densityKilogramsPerCubicMeter;
                 liquidFractions[cellIndex] = properties.liquidFraction;
                 gravities[cellIndex] = properties.gravityMetersPerSecondSquared;
+                surfaceEmissivity = properties.surfaceThermalEmissivity;
             }
+
+            // Authoritative outgoing surface heat flux [W/m^2]: Stefan-Boltzmann radiative output from the
+            // outer radiating skin temperature (which already incorporates emplaced surface-fluid flux in
+            // ThinShellLinearAlgebra without double-counting), bounded below by explicit surfaceFluidHeatFlux.
+            const double safeSkinKelvin =
+                (std::isfinite(skinTemperatureKelvin) && skinTemperatureKelvin > 0.0) ? skinTemperatureKelvin : 0.0;
+            const double temperatureSquared = safeSkinKelvin * safeSkinKelvin;
+            const double radiativeFluxWattsPerSquareMeter =
+                surfaceEmissivity * simulation::material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth *
+                (temperatureSquared * temperatureSquared);
+            const double surfaceFluidFluxWattsPerSquareMeter =
+                (hasSurfaceFluidHeatFlux &&
+                 std::isfinite(authoritativeCrustal->surfaceFluidHeatFluxWattsPerSquareMeter[cellIndex]))
+                    ? std::max(0.0, static_cast<double>(
+                                        authoritativeCrustal->surfaceFluidHeatFluxWattsPerSquareMeter[cellIndex]))
+                    : 0.0;
+            surfaceHeatFluxesWattsPerSquareMeter[cellIndex] =
+                std::max(radiativeFluxWattsPerSquareMeter, surfaceFluidFluxWattsPerSquareMeter);
 
             const double solidAngle = surfaceGrid.cellSolidAnglesSteradians[cellIndex];
             localWeightedTemperatureSum += skinTemperatureKelvin * solidAngle;
@@ -233,9 +264,8 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
         buildCoarseOrbitalExposureGrid(surfaceGrid, surfaceMap->naturalAlbedoAndTemperature, activeWorkQueue);
 
     surfaceMap->meanSurfaceTemperatureKelvin = solidAngleSum > 0.0 ? (weightedTemperatureSum / solidAngleSum) : 1350.0;
-    const auto* authoritativeCrustal = extracted.crustalSurface.get();
     using engine::surfaceExplorer::ScalarDiagnosticPalette;
-    runSurfaceMapTasks(activeWorkQueue, 9U, [&](std::size_t layerIndex) {
+    runSurfaceMapTasks(activeWorkQueue, 16U, [&](std::size_t layerIndex) {
         switch (layerIndex) {
         case 0U:
             surfaceMap->temperatureLayer = engine::surfaceExplorer::buildScalarDiagnosticLayer(
@@ -272,10 +302,47 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
             surfaceMap->crustalStrainLayer =
                 engine::surfaceExplorer::buildCrustalStrainDiagnosticLayer(authoritativeCrustal, cellCount);
             break;
+        case 9U:
+            surfaceMap->heatFluxLayer =
+                engine::surfaceExplorer::buildHeatFluxDiagnosticLayer(surfaceHeatFluxesWattsPerSquareMeter);
+            break;
+        case 10U:
+            surfaceMap->lowerCrustBasaltLayer =
+                engine::surfaceExplorer::buildLowerCrustBasaltDiagnosticLayer(authoritativeCrustal, cellCount);
+            break;
+        case 11U:
+            surfaceMap->upperCrustFelsicLayer =
+                engine::surfaceExplorer::buildUpperCrustFelsicDiagnosticLayer(authoritativeCrustal, cellCount);
+            break;
+        case 12U:
+            surfaceMap->thermalLithosphereLayer =
+                engine::surfaceExplorer::buildThermalLithosphereDiagnosticLayer(authoritativeCrustal, cellCount);
+            break;
+        case 13U:
+            surfaceMap->plasticDamageLayer =
+                engine::surfaceExplorer::buildPlasticDamageDiagnosticLayer(authoritativeCrustal, cellCount);
+            break;
+        case 14U:
+            surfaceMap->cratonicKeelLayer =
+                engine::surfaceExplorer::buildCratonicKeelDiagnosticLayer(authoritativeCrustal, cellCount);
+            break;
+        case 15U:
+            surfaceMap->slabPullLayer =
+                engine::surfaceExplorer::buildSlabPullDiagnosticLayer(authoritativeCrustal, cellCount);
+            break;
         default:
             break;
         }
     });
+
+    // Populate authoritative world-space tangent vector overlays sequentially using chunk-level WorkQueue dispatch
+    // (never nesting WorkQueue::runBatch calls) with exact 1T == NT bitwise determinism.
+    surfaceMap->plateVelocityVectors =
+        engine::surfaceExplorer::buildPlateVelocityVectorOverlay(surfaceGrid, authoritativeCrustal, activeWorkQueue);
+    surfaceMap->slabPullVectors =
+        engine::surfaceExplorer::buildSlabPullVectorOverlay(surfaceGrid, authoritativeCrustal, activeWorkQueue);
+    surfaceMap->ridgePushVectors = engine::surfaceExplorer::buildRidgePushVectorOverlay(
+        surfaceGrid, surfaceMap->meanSurfaceRadiusMeters, authoritativeCrustal, activeWorkQueue);
     return surfaceMap;
 }
 

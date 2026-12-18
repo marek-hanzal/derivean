@@ -15,6 +15,13 @@ enum class OrbitalDiagnosticOverlayMode : std::uint8_t {
     Elevation = 7,
     CrustalMotion = 8,
     CrustalStrain = 9,
+    HeatFlux = 10,
+    LowerCrustBasalt = 11,
+    UpperCrustFelsic = 12,
+    ThermalLithosphere = 13,
+    PlasticDamage = 14,
+    CratonicKeel = 15,
+    SlabPull = 16,
 };
 
 } // namespace derivean::engine::camera

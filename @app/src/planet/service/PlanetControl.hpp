@@ -75,6 +75,8 @@ class PlanetControl final {
     [[nodiscard]] Result toggleShowGrid();
     [[nodiscard]] Result setLayer(engine::planetView::Layer layer);
     [[nodiscard]] Result cycleLayer();
+    [[nodiscard]] Result setVectorOverlay(engine::planetView::VectorOverlayMode vectorOverlay);
+    [[nodiscard]] Result cycleVectorOverlay();
     [[nodiscard]] Result setDepth(double depthMeters);
     [[nodiscard]] Result selectPosition(core::Vector3Double positionMeters);
     [[nodiscard]] Result pick(double normalizedHorizontal, double normalizedVertical);

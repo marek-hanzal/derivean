@@ -1,3 +1,5 @@
+// Cohesive headless GPU orbital globe & 2:1 flat-map contract suite (~350 lines): verifies daylight/flat inspection,
+// volcano anti-strobe exposure, cover framing, Voronoi grid, and all 17 Stage 0-6 layers + 4 vector arrow overlays.
 #include "GpuContractTests.hpp"
 
 #include "camera/fn/OrbitalGlobeConstants.hpp"
@@ -5,6 +7,7 @@
 #include "desktop/schema/DesktopScene.hpp"
 #include "frame-capture/service/PresentedFrame.hpp"
 #include "geography/fn/GeographicCoordinates.hpp"
+#include "mcp/constant/PlanetLayers.hpp"
 #include "planet-surface-map/fn/BuildCoarseOrbitalExposureGrid.hpp"
 #include "thermal-globe/fn/EvaluateOrbitalGlobeExposure.hpp"
 #include "ui/service/DiagnosticHud.hpp"
@@ -15,6 +18,7 @@
 #include <cmath>
 #include <cstdio>
 #include <numbers>
+#include <string>
 #include <thread>
 
 namespace derivean::application::test {
@@ -272,6 +276,68 @@ bool verifyOrbitalGlobe(render::device::GraphicsDevice&) {
         } else {
             passed = false;
         }
+
+        // 6. Verify all 17 Stage 0-6 scalar layers & 4 vector overlays in HUD DOM, PlanetSurfaceMap, and GPU draw.
+        if (desktop.document() != nullptr) {
+            for (const auto& [layer, layerKey] : planetLayers) {
+                const bool hasMapButton =
+                    desktop.document()->GetElementById(std::string{"mapLayer_"} + std::string{layerKey}) != nullptr;
+                const bool hasInspectorButton = desktop.document()->GetElementById(std::string{layerKey}) != nullptr;
+                passed &= hasMapButton && hasInspectorButton;
+            }
+            for (const auto& [vectorMode, vectorKey] : planetVectorOverlays) {
+                const bool hasMapVector =
+                    desktop.document()->GetElementById(std::string{"mapVector_"} + std::string{vectorKey}) != nullptr;
+                const bool hasInspectorVector = desktop.document()->GetElementById(std::string{"inspectorVector_"} +
+                                                                                   std::string{vectorKey}) != nullptr;
+                passed &= hasMapVector && hasInspectorVector;
+            }
+        } else {
+            passed = false;
+        }
+        const auto preparedForStageLayers = scene.planet.prepare();
+        if (preparedForStageLayers && (*preparedForStageLayers)->surfaceMap != nullptr) {
+            const auto& surfaceMap = *(*preparedForStageLayers)->surfaceMap;
+            const std::size_t expectedCells = surfaceMap.grid ? surfaceMap.grid->totalCellCount : 0U;
+            for (const auto& [layer, layerKey] : planetLayers) {
+                const auto overlayMode = engine::planetView::toOverlayMode(layer);
+                const auto* selectedLayer = render::world::selectPlanetSurfaceMapLayer(surfaceMap, overlayMode);
+                if (layer == engine::planetView::Layer::natural) {
+                    passed &= (selectedLayer == nullptr);
+                } else {
+                    passed &= (selectedLayer != nullptr && selectedLayer->colorsAndScalars.size() == expectedCells);
+                }
+            }
+            passed &=
+                render::world::selectPlanetSurfaceMapVectorOverlay(surfaceMap, engine::camera::VectorOverlayMode::None)
+                    .empty();
+            for (const auto mode :
+                 {engine::camera::VectorOverlayMode::PlateVelocity, engine::camera::VectorOverlayMode::SlabPull,
+                  engine::camera::VectorOverlayMode::RidgePush}) {
+                const auto vectors = render::world::selectPlanetSurfaceMapVectorOverlay(surfaceMap, mode);
+                passed &= (vectors.size() == expectedCells);
+            }
+        } else {
+            passed = false;
+        }
+        // Render new diagnostic layers & GPU vector arrows on both 3D globe (including Natural + arrows) and flat map.
+        view.flatMap = false;
+        view.layer = engine::planetView::Layer::natural;
+        view.vectorOverlay = engine::camera::VectorOverlayMode::RidgePush;
+        passed &= scene.planet.applyView(view).has_value() && (renderAndCheck("natural-ridge-push-globe") != nullptr);
+
+        view.layer = engine::planetView::Layer::thermalLithosphere;
+        view.vectorOverlay = engine::camera::VectorOverlayMode::PlateVelocity;
+        passed &= scene.planet.applyView(view).has_value() && (renderAndCheck("lithosphere-plate-globe") != nullptr);
+
+        view.flatMap = true;
+        view.layer = engine::planetView::Layer::heatFlux;
+        view.vectorOverlay = engine::camera::VectorOverlayMode::SlabPull;
+        passed &= scene.planet.applyView(view).has_value() && (renderAndCheck("heatflux-slabpull-flat") != nullptr);
+
+        view.layer = engine::planetView::Layer::cratonicKeel;
+        view.vectorOverlay = engine::camera::VectorOverlayMode::None;
+        passed &= scene.planet.applyView(view).has_value() && (renderAndCheck("cratonic-keel-flat") != nullptr);
 
         scene.releaseRenderResources();
     }

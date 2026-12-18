@@ -46,11 +46,14 @@ PlanetControl::Result editPlanetView(PlanetControl& planet, const nlohmann::json
     }
     if (arguments.contains("layer")) {
         const auto& name = arguments.at("layer").get_ref<const std::string&>();
-        for (const auto& [layer, label] : planetLayers) {
-            if (label == name) {
-                next.layer = layer;
-                break;
-            }
+        if (const auto parsedLayer = findPlanetLayerByKey(name); parsedLayer) {
+            next.layer = *parsedLayer;
+        }
+    }
+    if (arguments.contains("vectorOverlay")) {
+        const auto& name = arguments.at("vectorOverlay").get_ref<const std::string&>();
+        if (const auto parsedOverlay = findPlanetVectorOverlayByKey(name); parsedOverlay) {
+            next.vectorOverlay = *parsedOverlay;
         }
     }
     if (arguments.contains("positionMeters") || arguments.contains("screen")) {

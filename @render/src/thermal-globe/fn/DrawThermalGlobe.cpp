@@ -64,12 +64,12 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
                       float viewportAspectRatio, float temperatureKelvin, float emissivity,
                       const SpaceSkyLayout& spaceSky, const std::optional<SurfaceLocationMarker>& marker,
                       const PlanetSurfaceMap* regionalMap, engine::camera::OrbitalDiagnosticOverlayMode mapMode,
-                      bool showRegionGrid, bool showVectorOverlay, bool showEdgeOverlay,
+                      bool showRegionGrid, engine::camera::VectorOverlayMode vectorOverlayMode, bool showEdgeOverlay,
                       std::optional<SDL_Rect> viewport, bool outputLinearHdr) {
     if (pipeline == nullptr || colorTarget == nullptr) {
         return false;
     }
-    if (!storageBuffers.prepareForMap(commandBuffer, regionalMap, mapMode, showVectorOverlay, showEdgeOverlay)) {
+    if (!storageBuffers.prepareForMap(commandBuffer, regionalMap, mapMode, vectorOverlayMode, showEdgeOverlay)) {
         return false;
     }
 
@@ -161,8 +161,9 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
             uniforms.projectedSouthAxis = axis.southPoleAndGuide;
         }
         const auto* layer = selectPlanetSurfaceMapLayer(*regionalMap, mapMode);
+        const auto activeVectors = selectPlanetSurfaceMapVectorOverlay(*regionalMap, vectorOverlayMode);
         const bool vectorsAvailable =
-            showVectorOverlay && regionalMap->tangentVectorsAndStrengths.size() == grid.totalCellCount;
+            vectorOverlayMode != engine::camera::VectorOverlayMode::None && activeVectors.size() == grid.totalCellCount;
         const bool edgeOverlaysAvailable = showEdgeOverlay && !grid.edges.empty() &&
                                            regionalMap->edgeOverlayColorsAndWeights.size() == grid.edges.size();
         uniforms.regionalMapOptionsAndMetersPerOrbitalUnit = {

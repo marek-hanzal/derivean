@@ -1,6 +1,7 @@
 #pragma once
 
 #include "camera/schema/OrbitalDiagnosticOverlayMode.hpp"
+#include "camera/schema/VectorOverlayMode.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMapLayer.hpp"
 #include "thermal-globe/schema/PackedGlobeVoronoiTopology.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
@@ -9,6 +10,7 @@
 #include <glm/vec2.hpp>
 #include <glm/vec4.hpp>
 #include <memory>
+#include <span>
 #include <vector>
 
 namespace derivean::render::world {
@@ -42,8 +44,19 @@ struct PlanetSurfaceMap {
     PlanetSurfaceMapLayer elevationLayer;
     PlanetSurfaceMapLayer crustalMotionLayer;
     PlanetSurfaceMapLayer crustalStrainLayer;
+    PlanetSurfaceMapLayer heatFluxLayer;
+    PlanetSurfaceMapLayer lowerCrustBasaltLayer;
+    PlanetSurfaceMapLayer upperCrustFelsicLayer;
+    PlanetSurfaceMapLayer thermalLithosphereLayer;
+    PlanetSurfaceMapLayer plasticDamageLayer;
+    PlanetSurfaceMapLayer cratonicKeelLayer;
+    PlanetSurfaceMapLayer slabPullLayer;
 
-    std::vector<glm::vec4> tangentVectorsAndStrengths;
+    // World-space tangent vector overlays per cell: xyz = unit tangent orthogonal to surface normal, w = strength
+    // [0,1].
+    std::vector<glm::vec4> plateVelocityVectors;
+    std::vector<glm::vec4> slabPullVectors;
+    std::vector<glm::vec4> ridgePushVectors;
     std::vector<glm::vec4> edgeOverlayColorsAndWeights;
 };
 
@@ -70,8 +83,37 @@ struct PlanetSurfaceMap {
         return &surfaceMap.crustalMotionLayer;
     case engine::camera::OrbitalDiagnosticOverlayMode::CrustalStrain:
         return &surfaceMap.crustalStrainLayer;
+    case engine::camera::OrbitalDiagnosticOverlayMode::HeatFlux:
+        return &surfaceMap.heatFluxLayer;
+    case engine::camera::OrbitalDiagnosticOverlayMode::LowerCrustBasalt:
+        return &surfaceMap.lowerCrustBasaltLayer;
+    case engine::camera::OrbitalDiagnosticOverlayMode::UpperCrustFelsic:
+        return &surfaceMap.upperCrustFelsicLayer;
+    case engine::camera::OrbitalDiagnosticOverlayMode::ThermalLithosphere:
+        return &surfaceMap.thermalLithosphereLayer;
+    case engine::camera::OrbitalDiagnosticOverlayMode::PlasticDamage:
+        return &surfaceMap.plasticDamageLayer;
+    case engine::camera::OrbitalDiagnosticOverlayMode::CratonicKeel:
+        return &surfaceMap.cratonicKeelLayer;
+    case engine::camera::OrbitalDiagnosticOverlayMode::SlabPull:
+        return &surfaceMap.slabPullLayer;
     }
     return nullptr;
+}
+
+[[nodiscard]] inline std::span<const glm::vec4> selectPlanetSurfaceMapVectorOverlay(
+    const PlanetSurfaceMap& surfaceMap, engine::camera::VectorOverlayMode mode) noexcept {
+    switch (mode) {
+    case engine::camera::VectorOverlayMode::None:
+        return {};
+    case engine::camera::VectorOverlayMode::PlateVelocity:
+        return surfaceMap.plateVelocityVectors;
+    case engine::camera::VectorOverlayMode::SlabPull:
+        return surfaceMap.slabPullVectors;
+    case engine::camera::VectorOverlayMode::RidgePush:
+        return surfaceMap.ridgePushVectors;
+    }
+    return {};
 }
 
 } // namespace derivean::render::world
