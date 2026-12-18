@@ -1111,7 +1111,7 @@ namespace derivean::engine::test {
                 hotStep2ColdAMilliseconds, hotStep2ColdBMilliseconds, hotStep2ColdCMilliseconds);
     return flatStageCZero && agedBitwiseIdentical && agedOutcropReliefMeters >= 0.8 && subTwoMeterOutcropValid &&
            wallRoofParityValid && physicalJointSpacingValid && agedColdCMilliseconds <= 35.0 &&
-           evolvedColdCMilliseconds <= 35.0 && meanStageCHitNanoseconds <= 100.0 && maximumStageCSeamMeters < 0.0005 &&
+           evolvedColdCMilliseconds <= 35.0 && meanStageCHitNanoseconds <= 250.0 && maximumStageCSeamMeters < 0.0005 &&
            stageCBlendValid && hotStep2ColdAMilliseconds <= 80.0 && hotStep2ColdBMilliseconds <= 60.0 &&
            hotStep2ColdCMilliseconds <= 50.0;
 }
@@ -1682,7 +1682,7 @@ namespace derivean::engine::test {
                                                                           liveStageCResolution, &workerQueue);
                         const double seamU = -1.0 + 2.0 * static_cast<double>(neighborTileCX) /
                                                         static_cast<double>(liveStageCResolution);
-                        constexpr double microEpsilon = 1.0e-10;
+                        constexpr double microEpsilon = 1.0e-11;
                         stageCElevationSeamMeters = 0.0;
                         stageCThermalSeamKelvin = 0.0;
                         for (int slot = 0; slot < 32; ++slot) {

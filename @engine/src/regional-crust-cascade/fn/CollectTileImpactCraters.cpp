@@ -1,6 +1,7 @@
-// Cohesive single-owner bounded crater collector (~395 lines): collects authoritative macro craters plus
+// Cohesive single-owner bounded crater collector (~425 lines): collects authoritative macro craters plus
 // material-bound, generation-aware Neukum-Ivanov-Hartmann (2001) mesoscale (40 m-4 km) and Stage C micro (4.5-40 m)
-// craters with continuous monotonic burial ramps and exact tile-independent inverse Lagrangian mapping.
+// craters using K1 fluence-binned equilibrium windows, post-arrival cohort burial/degradation queries, and exact
+// tile-independent inverse Lagrangian mapping matching EvaluateImpactCraterCatalog.hpp.
 #include "regional-crust-cascade/fn/CollectTileImpactCraters.hpp"
 
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
@@ -187,14 +188,14 @@ struct DeterministicImpactBandDescriptor {
 void appendDeterministicImpactBandCraters(
     const ImpactCraterCatalog& catalog, const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
     std::uint8_t tileFaceIndex, double tileOriginU, double tileEndU, double tileOriginV, double tileEndV,
-    double inverseCellStep, double planetRadiusMeters, double gravityMetersPerSecondSquared, double maximumTileFluence,
-    std::uint32_t initialVoronoiHint, bool hasMaterialOriginDrift, std::span<const std::uint32_t> activeGenerations,
-    const DeterministicImpactBandDescriptor& band, std::vector<CubeSphereTileKey>& bandTilesScratch,
+    double inverseCellStep, double planetRadiusMeters, double gravityMetersPerSecondSquared,
+    std::uint32_t initialVoronoiHint, bool hasMaterialOriginDrift, std::span<const std::uint32_t> touchedVoronoiCells,
+    std::span<const std::uint32_t> activeGenerations, const DeterministicImpactBandDescriptor& band,
+    std::vector<CubeSphereTileKey>& bandTilesScratch, std::vector<std::uint64_t>& activeFluenceBinsScratch,
     std::vector<BoundedSplatCrater>& activeCratersOut) {
-    if (band.bandResolution == 0U || activeGenerations.empty()) {
+    if (band.bandResolution == 0U || activeGenerations.empty() || !(band.saturationFluence > 0.0)) {
         return;
     }
-    const double maximumUniformThreshold = -std::expm1(-maximumTileFluence / band.saturationFluence);
     const double inverseMinimumDiameterSquared = 1.0 / (band.minimumDiameterMeters * band.minimumDiameterMeters);
     const double inverseMaximumDiameterSquared = 1.0 / (band.maximumDiameterMeters * band.maximumDiameterMeters);
     const double inverseDiameterSquaredSpan = inverseMaximumDiameterSquared - inverseMinimumDiameterSquared;
@@ -202,8 +203,33 @@ void appendDeterministicImpactBandCraters(
                                       computeMaximumObliqueBoundingRadiusFactor();
     const double coordinatePadding = (2.45 * maximumOuterRadius) / std::max(planetRadiusMeters, 1.0);
     const double inverseBandResolution = 1.0 / static_cast<double>(band.bandResolution);
+    std::array<std::uint64_t, maximumOneRingActiveFluenceBinCount> cellFluenceBins{};
 
     for (const std::uint32_t generationId : activeGenerations) {
+        activeFluenceBinsScratch.clear();
+        const auto appendCellAndOneRingBins = [&](std::uint32_t centerCell) {
+            const std::uint32_t binCount = collectOneRingActiveFluenceBins(
+                surfaceGrid, catalog, centerCell, generationId, band.saturationFluence, cellFluenceBins);
+            activeFluenceBinsScratch.insert(activeFluenceBinsScratch.end(), cellFluenceBins.begin(),
+                                            cellFluenceBins.begin() + binCount);
+        };
+        for (const std::uint32_t voronoiCell : touchedVoronoiCells) {
+            appendCellAndOneRingBins(voronoiCell);
+            if (voronoiCell < surfaceGrid.totalCellCount) {
+                const std::uint8_t neighborCount =
+                    std::min<std::uint8_t>(surfaceGrid.cellPolygonVertexCounts[voronoiCell], 6U);
+                for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                    appendCellAndOneRingBins(surfaceGrid.cellNeighborIndices[voronoiCell][slot]);
+                }
+            }
+        }
+        if (activeFluenceBinsScratch.empty()) {
+            continue;
+        }
+        std::sort(activeFluenceBinsScratch.begin(), activeFluenceBinsScratch.end());
+        activeFluenceBinsScratch.erase(std::unique(activeFluenceBinsScratch.begin(), activeFluenceBinsScratch.end()),
+                                       activeFluenceBinsScratch.end());
+
         collectOverlappingMaterialBandTiles(catalog, surfaceGrid, tileFaceIndex, tileOriginU, tileEndU, tileOriginV,
                                             tileEndV, coordinatePadding, band.bandResolution, generationId,
                                             hasMaterialOriginDrift, initialVoronoiHint, bandTilesScratch);
@@ -215,59 +241,69 @@ void appendDeterministicImpactBandCraters(
                 generationSeed ^ (static_cast<std::uint64_t>(band.bandIdentifier + 1U) * 0x9E3779B97F4A7C15ULL) ^
                 (static_cast<std::uint64_t>(bandTile.faceIndex) << 48U) ^
                 (static_cast<std::uint64_t>(bandTile.tileX) << 24U) ^ static_cast<std::uint64_t>(bandTile.tileY);
-            for (std::uint32_t slotIndex = 0U; slotIndex < band.slotsPerTile; ++slotIndex) {
-                const std::uint64_t hashZero =
-                    advanceDeterministicImpactHash(tileKeySeed ^ (slotIndex * 0xD1B54A32D192ED03ULL));
-                const double uniformArrival = hashToUnitOpenClosedDouble(hashZero);
-                if (uniformArrival >= maximumUniformThreshold) {
-                    continue;
-                }
-                const std::uint64_t hashFirst = advanceDeterministicImpactHash(hashZero);
-                const std::uint64_t hashSecond = advanceDeterministicImpactHash(hashFirst);
-                const std::uint64_t hashThird = advanceDeterministicImpactHash(hashSecond);
-                const double uniformDiameter =
-                    std::clamp(hashToUnitOpenClosedDouble(hashFirst), 1.0e-12, 1.0 - 1.0e-12);
-                const double diameterMeters = std::clamp(
-                    1.0 / std::sqrt(inverseMinimumDiameterSquared + uniformDiameter * inverseDiameterSquaredSpan),
-                    band.minimumDiameterMeters, band.maximumDiameterMeters);
-                const double centerU =
-                    -1.0 + 2.0 * (static_cast<double>(bandTile.tileX) + hashToUnitOpenClosedDouble(hashSecond)) *
-                               inverseBandResolution;
-                const double centerV =
-                    -1.0 + 2.0 * (static_cast<double>(bandTile.tileY) + hashToUnitOpenClosedDouble(hashThird)) *
-                               inverseBandResolution;
-                const core::Vector3Double craterMaterialCenter =
-                    cubeSphereCoordinateToUnitDirection(bandTile.faceIndex, centerU, centerV);
-                const core::Vector3Double craterWorldCenter = mapMaterialDirectionToWorldDirection(
-                    surfaceGrid, catalog, craterMaterialCenter, generationId, hintCell, hasMaterialOriginDrift);
-                hintCell = locateNearestVoronoiCellFromHint(surfaceGrid, craterWorldCenter, hintCell);
+            for (const std::uint64_t binIndex : activeFluenceBinsScratch) {
+                const std::uint64_t binTileSeed = tileKeySeed ^ (binIndex * 0x94D049BB133111EBULL);
+                for (std::uint32_t slotIndex = 0U; slotIndex < band.slotsPerTile; ++slotIndex) {
+                    const std::uint64_t hashZero =
+                        advanceDeterministicImpactHash(binTileSeed ^ (slotIndex * 0xD1B54A32D192ED03ULL));
+                    const double arrivalFluence =
+                        (static_cast<double>(binIndex) + hashToUnitOpenClosedDouble(hashZero)) * band.saturationFluence;
+                    const std::uint64_t hashFirst = advanceDeterministicImpactHash(hashZero);
+                    const std::uint64_t hashSecond = advanceDeterministicImpactHash(hashFirst);
+                    const std::uint64_t hashThird = advanceDeterministicImpactHash(hashSecond);
+                    const double uniformDiameter =
+                        std::clamp(hashToUnitOpenClosedDouble(hashFirst), 1.0e-12, 1.0 - 1.0e-12);
+                    const double diameterMeters = std::clamp(
+                        1.0 / std::sqrt(inverseMinimumDiameterSquared + uniformDiameter * inverseDiameterSquaredSpan),
+                        band.minimumDiameterMeters, band.maximumDiameterMeters);
+                    const double centerU =
+                        -1.0 + 2.0 * (static_cast<double>(bandTile.tileX) + hashToUnitOpenClosedDouble(hashSecond)) *
+                                   inverseBandResolution;
+                    const double centerV =
+                        -1.0 + 2.0 * (static_cast<double>(bandTile.tileY) + hashToUnitOpenClosedDouble(hashThird)) *
+                                   inverseBandResolution;
+                    const core::Vector3Double craterMaterialCenter =
+                        cubeSphereCoordinateToUnitDirection(bandTile.faceIndex, centerU, centerV);
+                    const core::Vector3Double craterWorldCenter = mapMaterialDirectionToWorldDirection(
+                        surfaceGrid, catalog, craterMaterialCenter, generationId, hintCell, hasMaterialOriginDrift);
+                    hintCell = locateNearestVoronoiCellFromHint(surfaceGrid, craterWorldCenter, hintCell);
 
-                if (readCellSurfaceGenerationId(catalog, hintCell) != generationId) {
-                    continue;
+                    if (readCellSurfaceGenerationId(catalog, hintCell) != generationId) {
+                        continue;
+                    }
+                    const double ownerFluence =
+                        static_cast<double>(catalog.cellImpactFluencePerSquareKilometer[hintCell]);
+                    const double elapsedFluence = ownerFluence - arrivalFluence;
+                    const double gardeningRetention =
+                        evaluateMesoscaleImpactGardeningRetention(elapsedFluence, band.saturationFluence);
+                    if (!(gardeningRetention > 0.0)) {
+                        continue;
+                    }
+                    const std::uint64_t hashFourth = advanceDeterministicImpactHash(hashThird);
+                    const std::uint64_t hashFifth = advanceDeterministicImpactHash(hashFourth);
+                    const double impactAngleRadians =
+                        sampleShoemakerImpactAngleRadians(hashToUnitOpenClosedDouble(hashFourth));
+                    const double materialAzimuthRadians =
+                        2.0 * std::numbers::pi * hashToUnitOpenClosedDouble(hashFifth);
+                    const double worldAzimuthRadians =
+                        hasMaterialOriginDrift ? transportImpactAzimuthRadians(craterMaterialCenter, craterWorldCenter,
+                                                                               materialAzimuthRadians)
+                                               : materialAzimuthRadians;
+                    const double burialFillMeters =
+                        evaluateBurialFillForArrivalFluence(catalog, hintCell, arrivalFluence);
+                    const double cohortDegradation =
+                        evaluateDegradationForArrivalFluence(catalog, hintCell, arrivalFluence);
+                    const double totalRetention = (1.0 - cohortDegradation) * gardeningRetention;
+                    if (!(totalRetention > 0.0)) {
+                        continue;
+                    }
+                    const double degradationFraction = std::clamp(1.0 - totalRetention, 0.0, 1.0);
+                    tryAppendBoundedCrater(
+                        synthesizeMesoscaleCraterRecord(
+                            craterWorldCenter, diameterMeters, gravityMetersPerSecondSquared, burialFillMeters,
+                            degradationFraction, hintCell, impactAngleRadians, worldAzimuthRadians),
+                        tileFaceIndex, tileOriginU, tileOriginV, inverseCellStep, planetRadiusMeters, activeCratersOut);
                 }
-                const double arrivalFluence =
-                    -band.saturationFluence * std::log(std::max(1.0 - uniformArrival, 1.0e-12));
-                if (static_cast<double>(catalog.cellImpactFluencePerSquareKilometer[hintCell]) <= arrivalFluence) {
-                    continue;
-                }
-                const std::uint64_t hashFourth = advanceDeterministicImpactHash(hashThird);
-                const std::uint64_t hashFifth = advanceDeterministicImpactHash(hashFourth);
-                const double impactAngleRadians =
-                    sampleShoemakerImpactAngleRadians(hashToUnitOpenClosedDouble(hashFourth));
-                const double materialAzimuthRadians = 2.0 * std::numbers::pi * hashToUnitOpenClosedDouble(hashFifth);
-                const double worldAzimuthRadians =
-                    hasMaterialOriginDrift
-                        ? transportImpactAzimuthRadians(craterMaterialCenter, craterWorldCenter, materialAzimuthRadians)
-                        : materialAzimuthRadians;
-                const double burialFillMeters = evaluateBurialFillForArrivalFluence(catalog, hintCell, arrivalFluence);
-                const double degradation = hintCell < catalog.cellImpactDegradation.size()
-                                               ? static_cast<double>(catalog.cellImpactDegradation[hintCell])
-                                               : 0.0;
-                tryAppendBoundedCrater(
-                    synthesizeMesoscaleCraterRecord(craterWorldCenter, diameterMeters, gravityMetersPerSecondSquared,
-                                                    burialFillMeters, degradation, hintCell, impactAngleRadians,
-                                                    worldAzimuthRadians),
-                    tileFaceIndex, tileOriginU, tileOriginV, inverseCellStep, planetRadiusMeters, activeCratersOut);
             }
         }
     }
@@ -348,20 +384,21 @@ std::vector<BoundedSplatCrater> collectBoundedTileImpactCraters(
     const std::uint32_t initialVoronoiHint = touchedVoronoiCells.empty() ? 0U : touchedVoronoiCells.front();
     const bool hasDrift = spatialIndex->hasAnyMaterialOriginDrift;
     std::vector<CubeSphereTileKey> bandTiles;
+    std::vector<std::uint64_t> activeFluenceBins;
 
     for (std::uint32_t bandIndex = beginMesoscaleBand; bandIndex < clampedEndBand; ++bandIndex) {
         const DeterministicImpactBandDescriptor band{
             .bandIdentifier = bandIndex,
             .bandResolution = spatialIndex->mesoscaleBandGridResolutions[bandIndex],
-            .slotsPerTile = mesoscaleSlotsPerTile,
+            .slotsPerTile = mesoscaleSlotsPerFluenceBin,
             .minimumDiameterMeters = mesoscaleBandMinimumDiameterMeters[bandIndex],
             .maximumDiameterMeters = mesoscaleBandMaximumDiameterMeters[bandIndex],
             .saturationFluence = mesoscaleBandSaturationFluence[bandIndex],
         };
-        appendDeterministicImpactBandCraters(*catalog, *surfaceGrid, tileFaceIndex, tileOriginU, tileEndU, tileOriginV,
-                                             tileEndV, inverseCellStep, planetRadiusMeters,
-                                             gravityMetersPerSecondSquared, maximumTileFluence, initialVoronoiHint,
-                                             hasDrift, activeGenerations, band, bandTiles, activeCraters);
+        appendDeterministicImpactBandCraters(
+            *catalog, *surfaceGrid, tileFaceIndex, tileOriginU, tileEndU, tileOriginV, tileEndV, inverseCellStep,
+            planetRadiusMeters, gravityMetersPerSecondSquared, initialVoronoiHint, hasDrift, touchedVoronoiCells,
+            activeGenerations, band, bandTiles, activeFluenceBins, activeCraters);
     }
 
     if (includeStageCMicroBands) {
@@ -369,7 +406,7 @@ std::vector<BoundedSplatCrater> collectBoundedTileImpactCraters(
             {
                 .bandIdentifier = mesoscaleBandCount,
                 .bandResolution = computeMicroImpactBandResolution(planetRadiusMeters, 40.0),
-                .slotsPerTile = 8U,
+                .slotsPerTile = mesoscaleSlotsPerFluenceBin,
                 .minimumDiameterMeters = 14.0,
                 .maximumDiameterMeters = 40.0,
                 .saturationFluence = 0.0045,
@@ -377,17 +414,17 @@ std::vector<BoundedSplatCrater> collectBoundedTileImpactCraters(
             {
                 .bandIdentifier = mesoscaleBandCount + 1U,
                 .bandResolution = computeMicroImpactBandResolution(planetRadiusMeters, 14.0),
-                .slotsPerTile = 4U,
+                .slotsPerTile = 3U,
                 .minimumDiameterMeters = 4.5,
                 .maximumDiameterMeters = 14.0,
                 .saturationFluence = 0.0035,
             },
         }};
         for (const auto& band : stageCBands) {
-            appendDeterministicImpactBandCraters(*catalog, *surfaceGrid, tileFaceIndex, tileOriginU, tileEndU,
-                                                 tileOriginV, tileEndV, inverseCellStep, planetRadiusMeters,
-                                                 gravityMetersPerSecondSquared, maximumTileFluence, initialVoronoiHint,
-                                                 hasDrift, activeGenerations, band, bandTiles, activeCraters);
+            appendDeterministicImpactBandCraters(
+                *catalog, *surfaceGrid, tileFaceIndex, tileOriginU, tileEndU, tileOriginV, tileEndV, inverseCellStep,
+                planetRadiusMeters, gravityMetersPerSecondSquared, initialVoronoiHint, hasDrift, touchedVoronoiCells,
+                activeGenerations, band, bandTiles, activeFluenceBins, activeCraters);
         }
     }
     return activeCraters;

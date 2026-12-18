@@ -284,7 +284,7 @@ inline void evaluateCellImpactHistoryTrackAtArrival(const CellImpactHistoryTrack
 inline constexpr double mesoscaleGardeningFadeStartSaturationMultiple = 0.5;
 inline constexpr double mesoscaleGardeningHorizonSaturationMultiple = 2.0;
 inline constexpr std::uint32_t mesoscaleSlotsPerFluenceBin = 6U;
-inline constexpr std::size_t maximumOneRingActiveFluenceBinCount = 24U;
+inline constexpr std::size_t maximumOneRingActiveFluenceBinCount = 32U;
 
 // Smooth C^1 equilibrium impact-gardening retention (Melosh 1989 Ch. 8): fresh craters (elapsedFluence <= 0.5 * F_sat)
 // keep 100% fresh depth, aging craters decay smoothly to exact 0.0 at 2.0 * F_sat so fluence-bin retirement is seam-
