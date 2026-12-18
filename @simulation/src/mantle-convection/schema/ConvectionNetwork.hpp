@@ -17,7 +17,9 @@ struct ConvectionNetwork {
     double coreMantleBoundaryRadiusMeters = 0.0;
     double silicateMantleThicknessMeters = 0.0;
     double mantleRayleighNumber = 0.0;
+    double coreRayleighNumber = 0.0;
     double globalPermeabilityScaleSquareMeters = 0.0;
+    double corePermeabilityScaleSquareMeters = 0.0;
     double characteristicLengthMeters = 0.0;
     std::vector<ConvectionFace> faces;
 
@@ -32,6 +34,7 @@ struct ConvectionNetwork {
     std::vector<double> cellRadialBuoyancyNewtonsPerCubicMeter;
     std::vector<double> cellCreepingViscositiesPascalSeconds;
     std::vector<double> shellMeanDensitiesKilogramsPerCubicMeter;
+    std::vector<double> shellMeanPressuresPascals;
     std::vector<double> shellMeanTemperaturesKelvin;
     std::uint64_t viscosityBelowFloorCellCount = 0U;
     std::uint64_t viscosityInteriorCellCount = 0U;
@@ -42,7 +45,9 @@ struct ConvectionNetwork {
     std::vector<std::uint32_t> upperMantleBottomRadialFaceByColumn;
     std::vector<double> upperMantleCellVolumesCubicMeters;
     std::vector<double> upperMantleDynamicPressurePascals;
-    std::vector<double> cellTemperaturePerSpecificEnergyKelvinKilogramsPerJoule;
+    std::vector<double> cellInitialSpecificEnergyJoulesPerKilogram;
+    std::vector<double> cellInitialTemperatureKelvin;
+    std::vector<double> cellEffectiveSpecificHeatCapacityJoulesPerKilogramKelvin;
 };
 
 } // namespace derivean::simulation::mantleConvection

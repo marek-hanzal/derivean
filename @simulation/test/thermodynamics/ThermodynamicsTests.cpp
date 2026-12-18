@@ -87,8 +87,13 @@ void checkMeltingAndMonotonicity(int& failures) {
                 solidState.solidVolumeCubicMetersPerKilogram + solidState.liquidVolumeCubicMetersPerKilogram;
             const double liquidVolume =
                 liquidState.solidVolumeCubicMetersPerKilogram + liquidState.liquidVolumeCubicMetersPerKilogram;
-            requireSimulationCondition(failures, liquidVolume > solidVolume,
-                                       "Melting and heating expand specific volume");
+            if (equation.meltingExpansionFraction < 0.0) {
+                requireSimulationCondition(failures, liquidVolume < solidVolume,
+                                           "Negative melting expansion contracts specific volume on melting (Ice Ih)");
+            } else {
+                requireSimulationCondition(failures, liquidVolume > solidVolume,
+                                           "Melting and heating expand specific volume");
+            }
             requireSimulationCondition(failures,
                                        liquidState.specificInternalEnergyJoulesPerKilogram >
                                                halfState.specificInternalEnergyJoulesPerKilogram &&
@@ -550,6 +555,67 @@ void checkMaxwellRelationAndCatalogContracts(int& failures) {
     requireSimulationCondition(failures,
                                peridotiteSolidusThreeGigapascals > 1680.0 && peridotiteSolidusThreeGigapascals < 1740.0,
                                "Dry peridotite solidus at 3 GPa aligns with Katz et al. (2003) (~1703-1712 K)");
+    const double peridotiteLiquidusCoreMantleBoundary = liquidusTemperatureKelvin(forsteriteEquationOfState, 135.0e9);
+    requireSimulationCondition(
+        failures, peridotiteLiquidusCoreMantleBoundary >= 5250.0 && peridotiteLiquidusCoreMantleBoundary <= 5550.0,
+        "Dry peridotite liquidus at 135 GPa aligns with Fiquet et al. (2010) (5400 +/- 150 K)");
+    const double basaltSolidusTenGigapascals = solidusTemperatureKelvin(basaltEquationOfState, 10.0e9);
+    requireSimulationCondition(
+        failures, basaltSolidusTenGigapascals >= 1980.0 && basaltSolidusTenGigapascals <= 2120.0,
+        "Anhydrous MORB basalt solidus at 10 GPa aligns with Yasuda et al. (1994) (~2020-2050 K)");
+    requireSimulationNear(failures, "Basalt plagioclase-out eclogite boundary (Ito & Kennedy 1971)",
+                          basaltEquationOfState.metamorphicTransitionPressurePascals, 1.85e9, 1.0, "Pa");
+    requireSimulationNear(failures, "Basalt plagioclase-out eclogite Clapeyron slope (Ito & Kennedy 1971)",
+                          basaltEquationOfState.metamorphicClapeyronSlopePascalsPerKelvin, 2.0e6, 1.0, "Pa/K");
+
+    // CEB-01: Ice Ih floats on liquid H2O at 1 bar / 273 K (IAPWS R10-06 / Feistel & Wagner 2006: -8.3% melting
+    // volume contraction), negative meltingExpansionFraction validates strictly above -0.5, and water round-trips.
+    {
+        constexpr double oneBarPascals = 1.0e5;
+        const auto iceProperties = evaluateMaterialProperties(waterEquationOfState, oneBarPascals, 273.0);
+        const auto liquidWaterProperties = evaluateMaterialProperties(waterEquationOfState, oneBarPascals, 294.0);
+        const double iceDensity =
+            1.0 / (iceProperties.solidVolumeCubicMetersPerKilogram + iceProperties.liquidVolumeCubicMetersPerKilogram);
+        const double liquidWaterDensity = 1.0 / (liquidWaterProperties.solidVolumeCubicMetersPerKilogram +
+                                                 liquidWaterProperties.liquidVolumeCubicMetersPerKilogram);
+        requireSimulationCondition(
+            failures,
+            waterEquationOfState.meltingExpansionFraction < -0.07 && iceProperties.liquidMassFraction == 0.0 &&
+                liquidWaterProperties.liquidMassFraction == 1.0 && iceDensity < 0.95 * liquidWaterDensity,
+            "Solid H2O ice has lower density than liquid H2O at 1 bar / 273 K (ice floats!)");
+
+        auto invalidContraction = waterEquationOfState;
+        invalidContraction.meltingExpansionFraction = -0.55;
+        requireSimulationCondition(
+            failures,
+            isValidMaterialEquationOfState(waterEquationOfState) && !isValidMaterialEquationOfState(invalidContraction),
+            "EOS validator accepts physically valid negative meltingExpansionFraction (> -0.5) and rejects <= -0.5");
+
+        const std::array waterLaws{waterLaw()};
+        const std::array pureWater{world::ComponentMass{waterComponent, 1.0}};
+        for (const double pressurePascals : {1.0e5, 1.0e9, 50.0e9, 120.0e9}) {
+            const auto [solidusKelvin, liquidusKelvin] =
+                solidusAndLiquidusTemperaturesKelvin(waterEquationOfState, pressurePascals);
+            for (const double temperatureKelvin :
+                 {solidusKelvin - 20.0, 0.5 * (solidusKelvin + liquidusKelvin), liquidusKelvin + 20.0}) {
+                const auto forward =
+                    evaluateAtPressureAndTemperature(pureWater, waterLaws, pressurePascals, temperatureKelvin);
+                requireSimulationCondition(failures, forward.has_value(), "Water forward EOS succeeds");
+                if (!forward) {
+                    continue;
+                }
+                const auto recovered = recoverFromVolumeAndEnergy(pureWater, waterLaws, forward->volumeCubicMeters,
+                                                                  forward->internalEnergyJoules);
+                requireSimulationCondition(failures, recovered.has_value(), "Water volume-energy recovery succeeds");
+                if (recovered) {
+                    requireSimulationNear(failures, "Water round-trip pressure", recovered->pressurePascals,
+                                          pressurePascals, std::max(1.0e-2, 1.0e-10 * pressurePascals), "Pa");
+                    requireSimulationNear(failures, "Water round-trip temperature", recovered->temperatureKelvin,
+                                          temperatureKelvin, 1.0e-7, "K");
+                }
+            }
+        }
+    }
     bool allLiquidusAboveSolidus = true;
     for (const auto& law : laws) {
         const auto& equation = law.equationOfState;

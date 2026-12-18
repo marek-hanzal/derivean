@@ -118,7 +118,7 @@ bool isValidMaterialEquationOfState(const MaterialEquationOfState& equation) {
            isNonNegativeFinite(equation.referenceBulkModulusPascals) &&
            isNonNegativeFinite(equation.bulkModulusPressureDerivative) &&
            isNonNegativeFinite(equation.thermalExpansionCoefficientPerKelvin) &&
-           isNonNegativeFinite(equation.meltingExpansionFraction) &&
+           std::isfinite(equation.meltingExpansionFraction) && equation.meltingExpansionFraction > -0.5 &&
            std::isfinite(equation.referenceTemperatureKelvin) && equation.referenceTemperatureKelvin > 0.0 &&
            isNonNegativeFinite(equation.maximumPressurePascals) && std::isfinite(equation.maximumTemperatureKelvin) &&
            equation.maximumTemperatureKelvin > 0.0;

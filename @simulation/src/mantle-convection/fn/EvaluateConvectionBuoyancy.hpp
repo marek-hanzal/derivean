@@ -29,6 +29,7 @@ struct SilicateMantleDepthProfile {
     double silicateMantleThicknessMeters = 1.0;
     double mantleTemperatureContrastKelvin = defaultBoundaryLayerReferenceTemperatureContrastKelvin;
     double globalMantleRayleighNumber = 0.0;
+    double coreRayleighNumber = 0.0;
 };
 
 // Computes radial shell masses and enclosed cumulative masses below each shell.

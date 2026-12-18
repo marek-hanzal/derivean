@@ -1,4 +1,4 @@
-// Cohesive cell phase-mobility and effective-viscosity evaluator (285 lines): computes volume-weighted
+// Cohesive cell phase-mobility and effective-viscosity evaluator (319 lines): computes volume-weighted
 // log-space shear viscosity and melt percolation mobility from Gibbs-derived EOS volumes (docs/credits.md).
 #include "radial-mechanics/fn/ComputeCellMobility.hpp"
 
@@ -141,8 +141,11 @@ void accumulateSpeciesRangeMobility(MobilityAccumulator& accumulator, std::span<
             liquidSpecificVolume = specificVolume;
         } else {
             const double solidWeight = 1.0 - liquidFraction;
-            const double meltingFactor = hasCachedMeltingFactors ? speciesMeltingExpansionFactors[index]
-                                                                 : std::exp(equation->meltingExpansionFraction);
+            const double meltingFactor =
+                equation->meltingExpansionFraction < 0.0
+                    ? std::exp(thermodynamics::effectiveMeltingExpansionAtCompression(*equation, coldCompressionFactor))
+                    : (hasCachedMeltingFactors ? speciesMeltingExpansionFactors[index]
+                                               : std::exp(equation->meltingExpansionFraction));
             const double liquidWeight = liquidFraction * meltingFactor;
             solidSpecificVolume = specificVolume * (solidWeight / (solidWeight + liquidWeight));
             liquidSpecificVolume = specificVolume - solidSpecificVolume;

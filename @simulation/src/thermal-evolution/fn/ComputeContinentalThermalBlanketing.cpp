@@ -15,10 +15,10 @@ namespace {
 
 constexpr std::size_t maximumIndexedComponentKey = 64U;
 // Smoothly ramp continental thermal blanketing from nascent continents (5 km onset) up to mature cratonic
-// shields (22 km full blanketing; Gurnis 1988; Coltice et al. 2007; Lenardic et al. 2011; Jordan 1978): a mature
-// 30-35 km felsic continent + depleted tectosphere keel adds ~110-140 km equivalent conductive resistance
-// (~3-3.8x oceanic heat-loss resistance, matching Earth ~25 mW/m^2 continental Moho flux vs ~85 mW/m^2 oceanic)
-// so parked continents warm their sub-continental mantle without overheating the whole planet.
+// shields (22 km full blanketing; Gurnis 1988; Coltice et al. 2007; Lenardic et al. 2011; Jordan 1978):
+// adds up to 75 km additional equivalent conductive distance across K-2 <-> K-1 (2.5x amplification of excess
+// crustal thickness above 5 km, capped at 75 km, combining with the ~48 km baseline upper-shell half-thickness for
+// ~123 km total conductive resistance beneath mature cratons).
 constexpr double blanketingOnsetCrustThicknessMeters = 5000.0;
 constexpr double blanketingMatureCrustThicknessMeters = 22000.0;
 constexpr double continentalTectosphereResistanceAmplification = 2.5;

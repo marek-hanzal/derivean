@@ -141,30 +141,32 @@ SurfaceLidBalance evaluateSurfaceLidBalance(const SurfaceLidModel& model, std::s
         std::sqrt(std::sqrt(std::max(0.0, solarPowerWatts / radiationCoefficient + spaceTemperatureFourth)));
 
     // Stefan enthalpy-deficit conductive lid thickness (Turcotte & Schubert 2014 Ch. 4):
-    // grows continuously from a solid chill-crust reference floor decoupled from the 10 mm turbulent liquid magma-ocean
-    // boundary layer (Solomatov 2000; Elkins-Tanton 2012) up to exact half-cell conduction distance
-    // (r_outer - r_centroid) as solidifying crust removes sensible + latent enthalpy below lock-up.
+    // For a top shell of full thickness H_cell = 2 * halfThickness cooling by enthalpy deficit Delta_h per unit whole-
+    // cell mass, equating lost cell enthalpy rho * H_cell * Delta_h to lid solidification enthalpy
+    // rho * delta_lid * [L * phi_c + 0.5 * c_p * (T_lock - T_eq)] gives delta_lid = H_cell * f_crust = 2 *
+    // halfThickness
+    // * f_crust, growing smoothly from the resolution-independent quench-crust floor up to halfThickness.
     double solidSkinThickness = halfThickness;
     double solidSkinDerivative = 0.0;
     if (lockupTemperature > equilibriumTemperature && specificHeat > 0.0) {
-        constexpr double minimumSolidChillCrustReferenceMeters = 0.25;
-        const double chillCrustBaseThickness = std::min(
-            halfThickness, std::sqrt(std::max(moltenSkin, minimumSolidChillCrustReferenceMeters) * halfThickness));
+        const double chillCrustBaseThickness =
+            std::min(halfThickness, std::max(moltenSkin, defaultMinimumSolidChillCrustMeters));
         const double stefanEnthalpyScale =
             0.5 * specificHeat * std::max(lockupTemperature - equilibriumTemperature, 1.0) +
             latentHeat * percolationThreshold;
         const double lockupEnthalpy = specificHeat * lockupTemperature + latentHeat * percolationThreshold;
         const double cellEnthalpy = specificHeat * cellTemperatureKelvin + latentHeat * liquidMassFraction;
         const double enthalpyDeficit = std::max(0.0, lockupEnthalpy - cellEnthalpy);
+        const double cellThickness = 2.0 * halfThickness;
         const double crustFraction = std::clamp(enthalpyDeficit / stefanEnthalpyScale, 0.0, 1.0);
-        const double stefanThickness = halfThickness * crustFraction;
+        const double stefanThickness = cellThickness * crustFraction;
         const double uncappedSolidSkin =
             std::sqrt(chillCrustBaseThickness * chillCrustBaseThickness + stefanThickness * stefanThickness);
         solidSkinThickness = std::min(halfThickness, uncappedSolidSkin);
         if (enthalpyDeficit > 0.0 && enthalpyDeficit < stefanEnthalpyScale && uncappedSolidSkin < halfThickness &&
             solidSkinThickness > 0.0) {
             const double enthalpyDerivative = specificHeat + latentHeat * liquidMassFractionDerivativePerKelvin;
-            const double stefanDerivative = -(halfThickness / stefanEnthalpyScale) * enthalpyDerivative;
+            const double stefanDerivative = -(cellThickness / stefanEnthalpyScale) * enthalpyDerivative;
             solidSkinDerivative = (stefanThickness / solidSkinThickness) * stefanDerivative;
         }
     }

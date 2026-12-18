@@ -20,6 +20,10 @@ namespace derivean::simulation::radialMechanics {
 
 struct HydrostaticRelaxationSummary {
     double pressureVolumeWorkJoules = 0.0;
+    double mechanicalCompressionWorkJoules = 0.0;
+    double gravitationalBindingEnergyBeforeJoules = 0.0;
+    double gravitationalBindingEnergyAfterJoules = 0.0;
+    double gravitationalBindingEnergyChangeJoules = 0.0;
     double meanSurfaceRadiusBeforeMeters = 0.0;
     double meanSurfaceRadiusAfterMeters = 0.0;
     double maximumSurfaceDisplacementMeters = 0.0;

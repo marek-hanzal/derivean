@@ -1,5 +1,6 @@
-// Cohesive mantle convection face-network builder (~353 lines): evaluates parallel radial and lateral Voronoi
-// face buoyancy/conductance profiles, Brinkman-Stokes shear filtering, and canonical deterministic face assembly.
+// Cohesive mantle convection face-network builder (473 lines): evaluates parallel radial and lateral Voronoi
+// face buoyancy/conductance profiles, exact EOS adiabatic pressure integrals, isolated core/mantle Rayleigh
+// permeability scales, Brinkman-Stokes shear filtering, and canonical deterministic face assembly.
 #include "mantle-convection/fn/BuildConvectionNetwork.hpp"
 
 #include "mantle-convection/constant/MantleConvectionConstants.hpp"
@@ -11,6 +12,7 @@
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
+#include "thermodynamics/fn/MaterialEvaluation.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -90,22 +92,55 @@ std::expected<ConvectionNetwork, std::string> buildConvectionNetwork(
     network.coreMantleBoundaryRadiusMeters = mantleProfile.coreMantleBoundaryRadiusMeters;
     network.silicateMantleThicknessMeters = mantleProfile.silicateMantleThicknessMeters;
     network.mantleRayleighNumber = mantleProfile.globalMantleRayleighNumber;
+    network.coreRayleighNumber = mantleProfile.coreRayleighNumber;
     network.characteristicLengthMeters =
         configuration.convectiveLengthFraction * mantleProfile.silicateMantleThicknessMeters;
     network.globalPermeabilityScaleSquareMeters = computeGlobalMantlePermeabilityScaleSquareMeters(
         network.characteristicLengthMeters, mantleProfile.silicateMantleThicknessMeters,
         mantleProfile.globalMantleRayleighNumber, configuration.stokesDragCoefficient);
+    const double coreThicknessMeters = std::max(mantleProfile.coreMantleBoundaryRadiusMeters, 1.0);
+    const double coreCharacteristicLengthMeters = configuration.convectiveLengthFraction * coreThicknessMeters;
+    network.corePermeabilityScaleSquareMeters = computeGlobalMantlePermeabilityScaleSquareMeters(
+        coreCharacteristicLengthMeters, coreThicknessMeters, mantleProfile.coreRayleighNumber,
+        configuration.stokesDragCoefficient);
     const double globalPermeabilityScale = network.globalPermeabilityScaleSquareMeters;
+    const double corePermeabilityScale = network.corePermeabilityScaleSquareMeters;
 
-    network.cellTemperaturePerSpecificEnergyKelvinKilogramsPerJoule.assign(totalCells, 0.0);
+    network.cellInitialSpecificEnergyJoulesPerKilogram.assign(totalCells, 0.0);
+    network.cellInitialTemperatureKelvin.assign(totalCells, 0.0);
+    network.cellEffectiveSpecificHeatCapacityJoulesPerKilogramKelvin.assign(totalCells, 0.0);
     for (std::size_t cellIndex = 0U; cellIndex < totalCells; ++cellIndex) {
-        const double cellEnergy = fields.internalEnergyJoules[cellIndex];
-        if (cellEnergy > 0.0 && states[cellIndex].temperatureKelvin > 0.0) {
-            const double cellMass = world::cellMassKilograms(fields, cellIndex);
-            if (cellMass > 0.0) {
-                network.cellTemperaturePerSpecificEnergyKelvinKilogramsPerJoule[cellIndex] =
-                    (states[cellIndex].temperatureKelvin * cellMass) / cellEnergy;
+        const double cellMass = world::cellMassKilograms(fields, cellIndex);
+        const double cellTemperature = states[cellIndex].temperatureKelvin;
+        const double cellPressure = std::max(0.0, states[cellIndex].pressurePascals);
+        if (!(cellMass > 0.0) || !(cellTemperature > 0.0)) {
+            continue;
+        }
+        double effectiveHeatCapacityMassSum = 0.0;
+        double componentMassSum = 0.0;
+        for (const auto& phase : states[cellIndex].components) {
+            const auto* equation = thermodynamics::findMaterialEquationOfState(laws, phase.component);
+            const double speciesMass = phase.solidMassKilograms + phase.liquidMassKilograms;
+            if (equation == nullptr || !(speciesMass > 0.0)) {
+                continue;
             }
+            double speciesEffectiveHeatCapacity = equation->specificHeatCapacityJoulesPerKilogramKelvin;
+            const auto [solidusKelvin, liquidusKelvin] =
+                thermodynamics::solidusAndLiquidusTemperaturesKelvin(*equation, cellPressure);
+            if (cellTemperature > solidusKelvin && cellTemperature < liquidusKelvin && liquidusKelvin > solidusKelvin &&
+                equation->latentHeatOfFusionJoulesPerKilogram > 0.0) {
+                speciesEffectiveHeatCapacity +=
+                    equation->latentHeatOfFusionJoulesPerKilogram / (liquidusKelvin - solidusKelvin);
+            }
+            effectiveHeatCapacityMassSum += speciesMass * speciesEffectiveHeatCapacity;
+            componentMassSum += speciesMass;
+        }
+        if (componentMassSum > 0.0 && effectiveHeatCapacityMassSum > 0.0) {
+            network.cellInitialSpecificEnergyJoulesPerKilogram[cellIndex] =
+                fields.internalEnergyJoules[cellIndex] / cellMass;
+            network.cellInitialTemperatureKelvin[cellIndex] = cellTemperature;
+            network.cellEffectiveSpecificHeatCapacityJoulesPerKilogramKelvin[cellIndex] =
+                effectiveHeatCapacityMassSum / componentMassSum;
         }
     }
     network.upperMantleCellVolumesCubicMeters.assign(columnCount, 0.0);
@@ -150,6 +185,28 @@ std::expected<ConvectionNetwork, std::string> buildConvectionNetwork(
         return network.shellMeanDensitiesKilogramsPerCubicMeter[fields.layerIndexByCell[cellIndex]];
     };
 
+    const auto evaluateCellAdiabaticIntegral = [&](std::uint32_t cellIndex, double lowerPressurePascals,
+                                                   double upperPressurePascals) noexcept -> double {
+        double massSum = 0.0;
+        double integralSum = 0.0;
+        for (const auto& phase : states[cellIndex].components) {
+            const auto* equation = thermodynamics::findMaterialEquationOfState(laws, phase.component);
+            const double speciesMass = phase.solidMassKilograms + phase.liquidMassKilograms;
+            if (equation == nullptr || !(speciesMass > 0.0)) {
+                continue;
+            }
+            const double deltaPressureIntegral =
+                thermodynamics::thermalExpansionPressureIntegralPascals(*equation, lowerPressurePascals) -
+                thermodynamics::thermalExpansionPressureIntegralPascals(*equation, upperPressurePascals);
+            massSum += speciesMass;
+            integralSum +=
+                speciesMass *
+                (equation->thermalExpansionCoefficientPerKelvin / equation->referenceDensityKilogramsPerCubicMeter) *
+                deltaPressureIntegral;
+        }
+        return massSum > 0.0 ? (integralSum / massSum) : 0.0;
+    };
+
     const auto buildRadialFace = [&](std::uint32_t lowerCell, std::uint32_t upperCell, std::uint32_t upperLayer,
                                      double faceArea, double centerDistance, double lowerHalfDistance,
                                      double upperHalfDistance, std::vector<ConvectionFace>& outFaces) noexcept {
@@ -171,11 +228,35 @@ std::expected<ConvectionNetwork, std::string> buildConvectionNetwork(
         const double faceGravity = 0.5 * (network.cellGravityMetersPerSecondSquared[lowerCell] +
                                           network.cellGravityMetersPerSecondSquared[upperCell]);
         const double faceExpansion = 0.5 * (cellThermalExpansions[lowerCell] + cellThermalExpansions[upperCell]);
-        const double mobility = stratificationDamping * (globalPermeabilityScale / faceViscosity);
+        // Isolate silicate-mantle Ra_mantle permeability from metallic core cells.
+        const bool lowerIsSilicateMantle =
+            lowerCell > 0U && fields.layerIndexByCell[lowerCell] >= network.mantleBaseLayerIndex;
+        const bool upperIsSilicateMantle = upperLayer >= network.mantleBaseLayerIndex;
+        double facePermeabilityScale = globalPermeabilityScale;
+        if (!lowerIsSilicateMantle && !upperIsSilicateMantle) {
+            facePermeabilityScale = corePermeabilityScale;
+        } else if (lowerIsSilicateMantle != upperIsSilicateMantle) {
+            facePermeabilityScale = std::min(corePermeabilityScale, globalPermeabilityScale);
+        }
+        const double mobility = stratificationDamping * (facePermeabilityScale / faceViscosity);
         const double faceBuoyancy = 0.5 * (network.cellRadialBuoyancyNewtonsPerCubicMeter[lowerCell] +
                                            network.cellRadialBuoyancyNewtonsPerCubicMeter[upperCell]);
         const double conductance = referenceDensity * faceArea * (mobility / centerDistance);
-        const double adiabaticCoefficient = faceExpansion * faceGravity * centerDistance;
+        // Exact Anderson-Gruneisen EOS pressure integral integral(P_upper -> P_lower) (alpha_0 / rho_0) * c(P)^2 dP
+        // [J/(kg*K)] matching Isentrope.cpp identically so an isentropic mantle is neutrally stable under advection.
+        const double lowerShellPressure = (lowerCell == 0U)
+                                              ? std::max(0.0, states[0].pressurePascals)
+                                              : network.shellMeanPressuresPascals[fields.layerIndexByCell[lowerCell]];
+        const double upperShellPressure = network.shellMeanPressuresPascals[upperLayer];
+        double adiabaticCoefficient = faceExpansion * faceGravity * centerDistance;
+        if (lowerShellPressure > upperShellPressure) {
+            const double exactFaceIntegral =
+                0.5 * (evaluateCellAdiabaticIntegral(lowerCell, lowerShellPressure, upperShellPressure) +
+                       evaluateCellAdiabaticIntegral(upperCell, lowerShellPressure, upperShellPressure));
+            if (std::isfinite(exactFaceIntegral) && exactFaceIntegral > 0.0) {
+                adiabaticCoefficient = exactFaceIntegral;
+            }
+        }
         outFaces.push_back(ConvectionFace{
             .firstCellIndex = lowerCell,
             .secondCellIndex = upperCell,
@@ -273,7 +354,9 @@ std::expected<ConvectionNetwork, std::string> buildConvectionNetwork(
                 if (!(centerDistance > 0.0) || !(faceViscosity > 0.0) || !(referenceDensity > 0.0)) {
                     continue;
                 }
-                const double mobility = globalPermeabilityScale / faceViscosity;
+                const double layerPermeabilityScale =
+                    (layerIndex >= network.mantleBaseLayerIndex) ? globalPermeabilityScale : corePermeabilityScale;
+                const double mobility = layerPermeabilityScale / faceViscosity;
                 const double conductance = referenceDensity * faceArea * (mobility / centerDistance);
                 lateralOut.push_back(ConvectionFace{
                     .firstCellIndex = firstCell,

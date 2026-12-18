@@ -1,10 +1,12 @@
-// Cohesive hydrostatic column relaxation solver (307 lines): establishes pre-relaxation hydrostatic overburden
-// pressures on post-transfer cell states, solves exact adiabatic thermal enthalpy shifts, and converges shell radii.
+// Cohesive hydrostatic column relaxation solver (411 lines): establishes pre-relaxation hydrostatic overburden
+// pressures on post-transfer cell states, solves exact adiabatic thermal enthalpy shifts, converges self-gravity
+// shell radii, and applies zero-mean Love (1909) / Murray & Dermott (1999) degree-2 equilibrium tidal displacement.
 #include "radial-mechanics/fn/SolveHydrostaticEquilibrium.hpp"
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "radial-mechanics/constant/RadialMechanicsConstants.hpp"
 #include "radial-mechanics/fn/ColumnWorkDispatch.hpp"
 #include "radial-mechanics/fn/FinalizeHydrostaticFields.hpp"
 #include "radial-mechanics/fn/SolveCellAdiabaticVolume.hpp"
@@ -31,14 +33,12 @@ struct ColumnOverburdenResult {
 };
 
 [[nodiscard]] ColumnOverburdenResult computeColumnOverburdenPressures(
-    std::uint32_t columnIndex, std::uint32_t radialLayerCount, double tidalCoefficient,
-    std::span<const double> innerRadii, std::span<const double> outerRadii, std::span<const double> volumes,
-    std::span<const double> cellMasses, std::span<const double> shellMasses,
-    std::span<const double> enclosedMassBelowLayer, std::span<const CellMechanicalMobility> mobilities,
+    std::uint32_t columnIndex, std::uint32_t radialLayerCount, std::span<const double> innerRadii,
+    std::span<const double> outerRadii, std::span<const double> volumes, std::span<const double> cellMasses,
+    std::span<const double> shellMasses, std::span<const double> enclosedMassBelowLayer,
     std::span<const thermodynamics::BoundComposition> compositions, std::span<double> cellPressuresOut) noexcept {
     double overburdenPressure = 0.0;
     std::uint64_t pressureClamps = 0U;
-    std::uint64_t gravityClamps = 0U;
     for (std::uint32_t reverseStep = 0U; reverseStep < radialLayerCount; ++reverseStep) {
         const std::uint32_t layerIndex = radialLayerCount - 1U - reverseStep;
         const std::size_t cellIndex = world::columnCellIndex(columnIndex, layerIndex, radialLayerCount);
@@ -49,15 +49,8 @@ struct ColumnOverburdenResult {
         const double selfGravity =
             midpointRadius > 0.0 ? (gravitationalConstant * midpointEnclosedMass / (midpointRadius * midpointRadius))
                                  : 0.0;
-        const double tidalOutwardAcceleration =
-            mobilities[cellIndex].tidalYieldFactor * tidalCoefficient * midpointRadius;
-        const double rawGravity = selfGravity - tidalOutwardAcceleration;
-        const double effectiveGravity = std::max(0.1 * selfGravity, rawGravity);
-        if (rawGravity < 0.1 * selfGravity) {
-            ++gravityClamps;
-        }
         const double density = cellMasses[cellIndex] / volumes[cellIndex];
-        const double deltaPressure = density * effectiveGravity * (outerRadius - innerRadius);
+        const double deltaPressure = density * selfGravity * (outerRadius - innerRadius);
         const double rawCellPressure = overburdenPressure + 0.5 * deltaPressure;
         const double cellPressure = std::min(rawCellPressure, compositions[cellIndex].maximumPressurePascals);
         if (rawCellPressure > compositions[cellIndex].maximumPressurePascals) {
@@ -66,7 +59,97 @@ struct ColumnOverburdenResult {
         overburdenPressure += deltaPressure;
         cellPressuresOut[cellIndex] = cellPressure;
     }
-    return {overburdenPressure, pressureClamps, gravityClamps};
+    return {overburdenPressure, pressureClamps, 0U};
+}
+
+// Applies the exact zero-mean degree-2 Love (1909) / Murray & Dermott (1999 §4.4) equilibrium tidal radial
+// displacement delta_R(column) = (h_2 / 2) * alpha_tide * R^2 / g across the converged self-gravity hydrostatic
+// shells without double-damping elastic compressibility inside mass-locked 1D columns.
+void applyLoveNumberTidalDisplacement(const world::voronoiSphere::VoronoiSphereGrid& grid,
+                                      std::uint32_t radialLayerCount, double centralCoreRadiusMeters,
+                                      double totalPlanetMassKilograms, double totalSolidAngleSteradians,
+                                      std::span<const double> columnTidalCoefficientsPerSecondSquared,
+                                      std::span<const CellMechanicalMobility> mobilities,
+                                      std::vector<double>& workingInnerRadii, std::vector<double>& workingOuterRadii,
+                                      std::vector<double>& workingVolumes) noexcept {
+    if (!(totalPlanetMassKilograms > 0.0) || !(totalSolidAngleSteradians > 0.0)) {
+        return;
+    }
+    const std::uint32_t columnCount = grid.totalCellCount;
+    bool hasNonZeroTide = false;
+    world::CompensatedSum weightedTideSum{};
+    for (std::uint32_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
+        const double coefficient = columnTidalCoefficientsPerSecondSquared[columnIndex];
+        if (std::isfinite(coefficient) && coefficient != 0.0) {
+            hasNonZeroTide = true;
+            world::accumulate(weightedTideSum, grid.cellSolidAnglesSteradians[columnIndex] * coefficient);
+        }
+    }
+    if (!hasNonZeroTide) {
+        return;
+    }
+    const double meanTidalCoefficient = world::combined(weightedTideSum) / totalSolidAngleSteradians;
+
+    std::vector<double> rawSurfaceDisplacementsMeters(columnCount, 0.0);
+    world::CompensatedSum weightedDisplacementSum{};
+    for (std::uint32_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
+        const std::size_t surfaceCell = world::surfaceCellIndex(columnIndex, radialLayerCount);
+        const double surfaceRadius = workingOuterRadii[surfaceCell];
+        const double mantleSpan = surfaceRadius - centralCoreRadiusMeters;
+        if (!(surfaceRadius > centralCoreRadiusMeters) || !(mantleSpan > 0.0)) {
+            continue;
+        }
+        double columnVolume = 0.0;
+        double weightedLoveNumber = 0.0;
+        for (std::uint32_t layerIndex = 0U; layerIndex < radialLayerCount; ++layerIndex) {
+            const std::size_t cellIndex = world::columnCellIndex(columnIndex, layerIndex, radialLayerCount);
+            const double cellVolume = workingVolumes[cellIndex];
+            const double localLoveNumber = fluidDegreeTwoTidalLoveNumber * mobilities[cellIndex].tidalYieldFactor;
+            columnVolume += cellVolume;
+            weightedLoveNumber += cellVolume * localLoveNumber;
+        }
+        const double columnLoveNumber =
+            columnVolume > 0.0 ? (weightedLoveNumber / columnVolume) : solidElasticDegreeTwoTidalLoveNumber;
+        const double surfaceGravity =
+            (gravitationalConstant * totalPlanetMassKilograms) / (surfaceRadius * surfaceRadius);
+        const double zeroMeanTidalCoefficient =
+            columnTidalCoefficientsPerSecondSquared[columnIndex] - meanTidalCoefficient;
+        const double rawDisplacement =
+            surfaceGravity > 0.0
+                ? (0.5 * columnLoveNumber * zeroMeanTidalCoefficient * surfaceRadius * surfaceRadius / surfaceGravity)
+                : 0.0;
+        const double maximumSafeDisplacement = 0.25 * mantleSpan;
+        const double clampedDisplacement =
+            std::clamp(rawDisplacement, -maximumSafeDisplacement, maximumSafeDisplacement);
+        rawSurfaceDisplacementsMeters[columnIndex] = clampedDisplacement;
+        world::accumulate(weightedDisplacementSum, grid.cellSolidAnglesSteradians[columnIndex] * clampedDisplacement);
+    }
+
+    const double meanDisplacementMeters = world::combined(weightedDisplacementSum) / totalSolidAngleSteradians;
+    for (std::uint32_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
+        const std::size_t surfaceCell = world::surfaceCellIndex(columnIndex, radialLayerCount);
+        const double surfaceRadius = workingOuterRadii[surfaceCell];
+        const double mantleSpan = surfaceRadius - centralCoreRadiusMeters;
+        if (!(mantleSpan > 0.0)) {
+            continue;
+        }
+        const double zeroMeanDisplacement = rawSurfaceDisplacementsMeters[columnIndex] - meanDisplacementMeters;
+        const double clampedDisplacement = std::clamp(zeroMeanDisplacement, -0.25 * mantleSpan, 0.25 * mantleSpan);
+        const double radialStretchFactor = 1.0 + clampedDisplacement / mantleSpan;
+        const double solidAngle = grid.cellSolidAnglesSteradians[columnIndex];
+        double runningInnerRadius = centralCoreRadiusMeters;
+        for (std::uint32_t layerIndex = 0U; layerIndex < radialLayerCount; ++layerIndex) {
+            const std::size_t cellIndex = world::columnCellIndex(columnIndex, layerIndex, radialLayerCount);
+            const double displacedOuterRadius =
+                centralCoreRadiusMeters +
+                (workingOuterRadii[cellIndex] - centralCoreRadiusMeters) * radialStretchFactor;
+            workingInnerRadii[cellIndex] = runningInnerRadius;
+            workingOuterRadii[cellIndex] = displacedOuterRadius;
+            workingVolumes[cellIndex] =
+                world::columnCellVolumeCubicMeters(solidAngle, runningInnerRadius, displacedOuterRadius);
+            runningInnerRadius = displacedOuterRadius;
+        }
+    }
 }
 
 [[nodiscard]] std::pair<double, std::uint64_t> computeCentralCorePressure(
@@ -142,9 +225,11 @@ std::expected<HydrostaticRelaxationSummary, std::string> solveHydrostaticEquilib
     }
 
     const std::vector<double> previousEnergies = fields.internalEnergyJoules;
+    const std::vector<double> previousVolumes = fields.volumeCubicMeters;
     const std::vector<double> previousSurfaceRadii = fields.surfaceRadiusMeters;
     const double meanSurfaceRadiusBefore =
         computeSolidAngleWeightedMeanRadius(previousSurfaceRadii, grid.cellSolidAnglesSteradians);
+    const double gravitationalBindingEnergyBefore = computeSphericalShellGravitationalBindingEnergyJoules(fields);
 
     // Precompute deterministic enclosed mass per radial shell (mass per cell is invariant during ALE relaxation).
     std::vector<double> shellMasses(radialLayerCount, 0.0);
@@ -175,9 +260,8 @@ std::expected<HydrostaticRelaxationSummary, std::string> solveHydrostaticEquilib
     std::vector<double> columnBottomPressures(columnCount, 0.0);
     dispatchColumnWork(columnCount, workQueue, [&](std::uint32_t columnIndex) {
         const auto overburden = computeColumnOverburdenPressures(
-            columnIndex, radialLayerCount, columnTidalCoefficientsPerSecondSquared[columnIndex],
-            fields.innerRadiusMeters, fields.outerRadiusMeters, fields.volumeCubicMeters, cellMasses, shellMasses,
-            enclosedMassBelowLayer, mobilities, compositions, previousPressures);
+            columnIndex, radialLayerCount, fields.innerRadiusMeters, fields.outerRadiusMeters, fields.volumeCubicMeters,
+            cellMasses, shellMasses, enclosedMassBelowLayer, compositions, previousPressures);
         columnBottomPressures[columnIndex] = overburden.bottomPressurePascals;
     });
     previousPressures[0] =
@@ -190,6 +274,8 @@ std::expected<HydrostaticRelaxationSummary, std::string> solveHydrostaticEquilib
     std::vector<double> workingVolumes = fields.volumeCubicMeters;
     std::vector<double> nextVolumes = fields.volumeCubicMeters;
     std::vector<double> nextEnergies = previousEnergies;
+    std::vector<double> independentAdiabaticWork(totalCells, 0.0);
+    std::vector<std::uint8_t> cellEnergyFloorClamped(totalCells, 0U);
     std::vector<double> workingTargetPressures = previousPressures;
     std::vector<double> lastSolvedPressures(totalCells, -1.0);
     std::vector<double> columnMaximumRelativeChanges(columnCount, 0.0);
@@ -214,9 +300,8 @@ std::expected<HydrostaticRelaxationSummary, std::string> solveHydrostaticEquilib
                 return;
             }
             const auto overburden = computeColumnOverburdenPressures(
-                columnIndex, radialLayerCount, columnTidalCoefficientsPerSecondSquared[columnIndex], workingInnerRadii,
-                workingOuterRadii, workingVolumes, cellMasses, shellMasses, enclosedMassBelowLayer, mobilities,
-                compositions, workingTargetPressures);
+                columnIndex, radialLayerCount, workingInnerRadii, workingOuterRadii, workingVolumes, cellMasses,
+                shellMasses, enclosedMassBelowLayer, compositions, workingTargetPressures);
             for (std::uint32_t layerIndex = 0U; layerIndex < radialLayerCount; ++layerIndex) {
                 const std::size_t cellIndex = world::columnCellIndex(columnIndex, layerIndex, radialLayerCount);
                 const double cellPressure = workingTargetPressures[cellIndex];
@@ -228,6 +313,8 @@ std::expected<HydrostaticRelaxationSummary, std::string> solveHydrostaticEquilib
                                                  previousEnergies[cellIndex], cellPressure);
                     nextVolumes[cellIndex] = solution.volumeCubicMeters;
                     nextEnergies[cellIndex] = solution.internalEnergyJoules;
+                    independentAdiabaticWork[cellIndex] = solution.adiabaticEnthalpyWorkJoules;
+                    cellEnergyFloorClamped[cellIndex] = solution.energyFloorClamped ? 1U : 0U;
                     lastSolvedPressures[cellIndex] = cellPressure;
                 }
             }
@@ -245,6 +332,8 @@ std::expected<HydrostaticRelaxationSummary, std::string> solveHydrostaticEquilib
         const auto centralSolution =
             solveCellAdiabaticVolume(compositions[0], previousPressures[0], previousEnergies[0], centralPressure);
         nextEnergies[0] = centralSolution.internalEnergyJoules;
+        independentAdiabaticWork[0] = centralSolution.adiabaticEnthalpyWorkJoules;
+        cellEnergyFloorClamped[0] = centralSolution.energyFloorClamped ? 1U : 0U;
         const double nextCentralRadius =
             std::cbrt((3.0 * centralSolution.volumeCubicMeters) / (4.0 * std::numbers::pi));
         const double centralRelativeChange =
@@ -289,6 +378,21 @@ std::expected<HydrostaticRelaxationSummary, std::string> solveHydrostaticEquilib
         }
     }
 
+    // Independently evaluate hydrostatic mechanical compression work W_mech = -sum_i P_bar_i * (V_after_i - V_before_i)
+    // on the self-gravity hydrostatic equilibrium before applying zero-mean degree-2 Love tidal displacement.
+    world::CompensatedSum mechanicalWorkSum{};
+    std::uint64_t adiabaticEnergyFloorClampCount = 0U;
+    for (std::size_t cellIndex = 0U; cellIndex < totalCells; ++cellIndex) {
+        const double meanPressure = 0.5 * (previousPressures[cellIndex] + workingTargetPressures[cellIndex]);
+        world::accumulate(mechanicalWorkSum, -meanPressure * (workingVolumes[cellIndex] - previousVolumes[cellIndex]));
+        adiabaticEnergyFloorClampCount += cellEnergyFloorClamped[cellIndex];
+    }
+
+    const double totalPlanetMass = enclosedMassBelowLayer.back();
+    applyLoveNumberTidalDisplacement(grid, radialLayerCount, workingCentralRadius, totalPlanetMass, totalSolidAngle,
+                                     columnTidalCoefficientsPerSecondSquared, mobilities, workingInnerRadii,
+                                     workingOuterRadii, workingVolumes);
+
     fields.coreInnerRadiusMeters = workingCentralRadius;
     fields.innerRadiusMeters = std::move(workingInnerRadii);
     fields.outerRadiusMeters = std::move(workingOuterRadii);
@@ -299,9 +403,10 @@ std::expected<HydrostaticRelaxationSummary, std::string> solveHydrostaticEquilib
         pressureCeilingClampCount += columnPressureClampCounts[columnIndex];
         gravityFloorClampCount += columnGravityClampCounts[columnIndex];
     }
-    return finalizeHydrostaticFields(fields, previousEnergies, nextEnergies, previousSurfaceRadii,
-                                     meanSurfaceRadiusBefore, iterationCount, pressureCeilingClampCount,
-                                     gravityFloorClampCount);
+    return finalizeHydrostaticFields(fields, nextEnergies, independentAdiabaticWork, world::combined(mechanicalWorkSum),
+                                     gravitationalBindingEnergyBefore, previousSurfaceRadii, meanSurfaceRadiusBefore,
+                                     iterationCount, pressureCeilingClampCount, gravityFloorClampCount,
+                                     adiabaticEnergyFloorClampCount);
 }
 
 } // namespace derivean::simulation::radialMechanics

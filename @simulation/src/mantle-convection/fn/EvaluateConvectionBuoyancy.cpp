@@ -1,3 +1,6 @@
+// Cohesive mantle convection buoyancy and two-phase rheology evaluator (~255 lines): computes enclosed-mass
+// gravity, shell-mean density/pressure/temperature profiles, Anelastic Liquid Approximation (ALA) isobaric
+// buoyancy forces, and Karato & Wu (1993) / Costa et al. (2009) cell creeping viscosities.
 #include "mantle-convection/fn/EvaluateConvectionBuoyancy.hpp"
 
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
@@ -32,6 +35,7 @@ std::expected<void, std::string> populateCellBuoyancyAndRheology(
     network.cellCreepingViscositiesPascalSeconds.assign(totalCells,
                                                         configuration.maximumCreepingViscosityPascalSeconds);
     network.shellMeanDensitiesKilogramsPerCubicMeter.assign(radialLayerCount, 0.0);
+    network.shellMeanPressuresPascals.assign(radialLayerCount, 0.0);
     network.shellMeanTemperaturesKelvin.assign(radialLayerCount, 0.0);
 
     // 1. Enclosed radial shell masses and self-gravity magnitude at every cell centroid.
@@ -69,6 +73,7 @@ std::expected<void, std::string> populateCellBuoyancyAndRheology(
         const double meanPressure =
             totalShellVolume > 0.0 ? (world::combined(weightedPressureSum) / totalShellVolume) : 0.0;
         network.shellMeanDensitiesKilogramsPerCubicMeter[layerIndex] = meanDensity;
+        network.shellMeanPressuresPascals[layerIndex] = meanPressure;
         network.shellMeanTemperaturesKelvin[layerIndex] =
             totalShellVolume > 0.0 ? (world::combined(weightedTemperatureSum) / totalShellVolume) : 0.0;
 

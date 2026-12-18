@@ -9,7 +9,9 @@
 namespace derivean::simulation::thermodynamics {
 
 // Water (H2O): condensed ice, liquid, and high-pressure supercritical hydrous equation of state
-// (Wagner & Pruss 2002 IAPWS-95; Choukroun & Grasset 2007 high-pressure ice/water melting curve).
+// (Wagner & Pruss 2002 IAPWS-95; Feistel & Wagner 2006 / IAPWS R10-06(2009) Ice Ih density 916.7 kg/m^3 -> liquid
+// water 999.8 kg/m^3 at 273.15 K, 1 bar giving -8.3% melting volume contraction so solid ice floats; Choukroun &
+// Grasset 2007 high-pressure ice/water melting curve).
 // Smooth monotonic Simon-Glatzel melting curve (T_ref = 273.15 K, P_scale = 0.40 GPa, c = 0.25) spans
 // ~273 K at 0 Pa, ~374 K at 1 GPa, ~617 K at 10 GPa, and ~1,931 K at 1,000 GPa without crossing, with
 // independent hydrousChemicalFamily = 4U so H2O mass can never transmute into silicates, iron, or sulfur.
@@ -24,7 +26,7 @@ inline constexpr MaterialEquationOfState waterEquationOfState{
     .referenceBulkModulusPascals = 2.2e9,
     .bulkModulusPressureDerivative = 5.0,
     .thermalExpansionCoefficientPerKelvin = 2.1e-4,
-    .meltingExpansionFraction = 0.03,
+    .meltingExpansionFraction = -0.083,
     .referenceTemperatureKelvin = 300.0,
     .maximumPressurePascals = 1.0e12,
     .maximumTemperatureKelvin = 20000.0,

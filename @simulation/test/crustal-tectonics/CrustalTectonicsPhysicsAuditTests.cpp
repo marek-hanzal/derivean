@@ -570,16 +570,18 @@ void checkPhase4g6b2PetrologySyncAndTwoWayMantleFeedback(int& failures) {
         surfaceState.surfaceSkinTemperatureKelvin.assign(surfaceCellCount, 300.0F);
         for (std::uint32_t cellIndex = 0U; cellIndex < surfaceCellCount; ++cellIndex) {
             if (mapping->parentMantleColumnBySurfaceCell[cellIndex] == 0U) {
-                surfaceState.layerThicknessMeters[crustalSurface::upperCrustLayerIndex][cellIndex] = 25000.0F;
+                // Orogenic crustal root placing lower-crust midpoint (~82.5 km, 2.27 GPa @ 1,096 K) physically inside
+                // the Ito & Kennedy (1971) plagioclase-out eclogite stability field (1.85 GPa @ 1,000 K, 2.0 MPa/K).
+                surfaceState.layerThicknessMeters[crustalSurface::upperCrustLayerIndex][cellIndex] = 45000.0F;
                 surfaceState.layerPrimarySpeciesKeys[crustalSurface::upperCrustLayerIndex][cellIndex] = felsicKey;
-                surfaceState.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex][cellIndex] = 60000.0F;
+                surfaceState.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex][cellIndex] = 75000.0F;
                 surfaceState.layerPrimarySpeciesKeys[crustalSurface::lowerCrustLayerIndex][cellIndex] = basaltKey;
             }
         }
 
         const auto lookup = crustalSurface::buildSpeciesPropertyLookup(laws);
         const std::vector<double> gravity(surfaceCellCount, 9.81);
-        const std::vector<double> lithosphere(surfaceCellCount, 95000.0);
+        const std::vector<double> lithosphere(surfaceCellCount, 140000.0);
         const std::vector<double> asthenosphereViscosity(surfaceCellCount, 1.0e19);
         const std::vector<double> upperMantleTemperature(surfaceCellCount, 1650.0);
         const std::vector<double> upperMantleDensity(surfaceCellCount, 3300.0);

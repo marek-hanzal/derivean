@@ -2,6 +2,7 @@
 
 #include "chronology/constant/JulianTime.hpp"
 #include "mantle-convection/constant/MantleConvectionConstants.hpp"
+#include "mantle-convection/fn/AdvectConvectionField.hpp"
 #include "mantle-convection/fn/BuildConvectionNetwork.hpp"
 #include "mantle-convection/fn/EvaluateConvectionBuoyancy.hpp"
 #include "mantle-convection/fn/EvolveMantleConvection.hpp"
@@ -13,6 +14,7 @@
 #include "sample-time/schema/PhysicalInterval.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
+#include "thermodynamics/fn/MaterialEvaluation.hpp"
 #include "thermodynamics/fn/Mixture.hpp"
 #include "thermodynamics/fn/RecoverMaterialStates.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -309,7 +311,8 @@ void checkSeriesFaceViscosityRheologyParityAndMeshConvergentDissipation(int& fai
                 expectedSeriesViscosity =
                     (halfInner * etaAsthenosphere + halfOuter * etaLithosphere) / (halfInner + halfOuter);
                 foundLabFace = true;
-            } else if (!foundLateralFace && !face.isRadialFace && face.faceViscosityPascalSeconds > 0.0) {
+            } else if (!foundLateralFace && !face.isRadialFace && face.layerIndex >= network->mantleBaseLayerIndex &&
+                       face.faceViscosityPascalSeconds > 0.0) {
                 const double expectedLateralMobility =
                     network->globalPermeabilityScaleSquareMeters / face.faceViscosityPascalSeconds;
                 lateralFaceMobilityError =
@@ -491,6 +494,286 @@ void checkSeriesFaceViscosityRheologyParityAndMeshConvergentDissipation(int& fai
     }
 }
 
+void checkHighPressureIsentropicNeutralityAndCoreIsolation(int& failures) {
+    const auto laws = thermodynamics::defaultComponentLaws();
+    planetInitialization::PlanetInitializationConfiguration initializationConfiguration{};
+    initializationConfiguration.seed = 31U;
+    initializationConfiguration.subdivisionLevel = 1U; // 42 columns x 8 layers
+    initializationConfiguration.radialLayerCount = 8U;
+    initializationConfiguration.potentialTemperatureKelvin = 1600.0;
+    initializationConfiguration.mixingAmplitude = 0.0;
+
+    auto initialized = planetInitialization::initializePlanet(initializationConfiguration);
+    requireSimulationCondition(failures, initialized.has_value(),
+                               "CEB-13/14 high-pressure mantle & core isolation sphere initializes");
+    if (!initialized) {
+        return;
+    }
+
+    world::MaterialFields fields = *initialized->matter->fields;
+    std::vector<thermodynamics::ThermodynamicState> states = initialized->material;
+    const auto& grid = *fields.grid;
+    const std::uint32_t columnCount = grid.totalCellCount;
+    const std::uint32_t layerCount = fields.radialLayerCount;
+    const mantleConvection::MantleConvectionConfiguration configuration{};
+
+    auto initialNetwork = mantleConvection::buildConvectionNetwork(fields, states, laws, configuration);
+    requireSimulationCondition(failures, initialNetwork.has_value(), "Initial CEB-13/14 convection network builds");
+    if (!initialNetwork) {
+        return;
+    }
+
+    const std::uint32_t mantleBaseLayer = initialNetwork->mantleBaseLayerIndex;
+    requireSimulationCondition(failures, mantleBaseLayer > 0U && mantleBaseLayer + 2U < layerCount,
+                               "8-layer differentiated planet has metallic core layers and deep lower-mantle layers");
+    if (mantleBaseLayer == 0U || mantleBaseLayer + 2U >= layerCount) {
+        return;
+    }
+
+    // 1. CEB-13: Normalize the two deepest lower-mantle shells to uniform pure forsterite (isolating pure adiabatic
+    //    neutrality from CMB compositional iron gradients), evaluate all silicate mantle layers along one exact EOS
+    //    isentrope using Isentrope.cpp, then drive a divergence-free vertical overturning loop and verify exact
+    //    isentropic neutral stability (both upwelling and downwelling preserve specific energy to < 1e-11).
+    const std::uint32_t lowerLayer = mantleBaseLayer;
+    const std::uint32_t upperLayer = mantleBaseLayer + 1U;
+    {
+        std::vector<world::ComponentMass> uniformComponents;
+        std::vector<std::size_t> uniformOffsets(world::cellCount(fields) + 1U, 0U);
+        for (std::size_t cellIndex = 0U; cellIndex < world::cellCount(fields); ++cellIndex) {
+            uniformOffsets[cellIndex] = uniformComponents.size();
+            const bool inUniformMantle = cellIndex > 0U && fields.layerIndexByCell[cellIndex] >= mantleBaseLayer;
+            if (inUniformMantle) {
+                uniformComponents.push_back(
+                    {thermodynamics::forsteriteComponent, world::cellMassKilograms(fields, cellIndex)});
+            } else {
+                for (const auto& entry : world::componentsAt(fields, cellIndex)) {
+                    uniformComponents.push_back(entry);
+                }
+            }
+        }
+        uniformOffsets.back() = uniformComponents.size();
+        fields.components = std::move(uniformComponents);
+        fields.componentOffsets = std::move(uniformOffsets);
+    }
+    const std::uint32_t referenceBaseCell = world::columnCellIndex(0U, lowerLayer, layerCount);
+    const auto referenceBaseState = thermodynamics::evaluateAtPressureAndTemperature(
+        world::componentsAt(fields, referenceBaseCell), laws, states[referenceBaseCell].pressurePascals,
+        states[referenceBaseCell].temperatureKelvin);
+    requireSimulationCondition(failures, referenceBaseState.has_value(),
+                               "Reference uniform lower-mantle state evaluates cleanly");
+    if (!referenceBaseState) {
+        return;
+    }
+    const double mantleEntropy = referenceBaseState->specificEntropyJoulesPerKilogramKelvin;
+    for (std::uint32_t layer = mantleBaseLayer; layer < layerCount; ++layer) {
+        for (std::uint32_t column = 0U; column < columnCount; ++column) {
+            const std::uint32_t cell = world::columnCellIndex(column, layer, layerCount);
+            const auto isentropicState = thermodynamics::evaluateAtPressureAndEntropy(
+                world::componentsAt(fields, cell), laws, states[cell].pressurePascals, mantleEntropy);
+            requireSimulationCondition(failures, isentropicState.has_value(),
+                                       "Exact EOS isentropic mantle state evaluates cleanly");
+            if (!isentropicState) {
+                return;
+            }
+            states[cell] = *isentropicState;
+            fields.internalEnergyJoules[cell] = isentropicState->internalEnergyJoules;
+        }
+    }
+
+    auto isentropicNetwork = mantleConvection::buildConvectionNetwork(fields, states, laws, configuration);
+    requireSimulationCondition(failures, isentropicNetwork.has_value(), "Isentropic mantle network builds cleanly");
+    if (!isentropicNetwork) {
+        return;
+    }
+
+    const auto thermalProfiles = mantleConvection::computeCellThermalTransportProfiles(states, laws);
+    const auto* forsteriteEquation =
+        thermodynamics::findMaterialEquationOfState(laws, thermodynamics::forsteriteComponent);
+    requireSimulationCondition(failures, forsteriteEquation != nullptr, "Forsterite EOS exists for CEB-13 check");
+    if (forsteriteEquation == nullptr) {
+        return;
+    }
+
+    const std::uint32_t columnA = grid.edges.front().firstCellIndex;
+    const std::uint32_t columnB = grid.edges.front().secondCellIndex;
+    const std::uint32_t lowerCellA = world::columnCellIndex(columnA, lowerLayer, layerCount);
+    const std::uint32_t upperCellA = world::columnCellIndex(columnA, upperLayer, layerCount);
+    const std::uint32_t lowerCellB = world::columnCellIndex(columnB, lowerLayer, layerCount);
+    const std::uint32_t upperCellB = world::columnCellIndex(columnB, upperLayer, layerCount);
+    const double lowerMantlePressurePascals = states[lowerCellA].pressurePascals;
+    const double deepThermalExpansionPerKelvin = thermalProfiles.thermalExpansionsPerKelvin[lowerCellA];
+
+    // Prescribe a strictly divergence-free 4-cell overturning loop across the high-pressure lower mantle.
+    const double minimumLoopCellMassKilograms =
+        std::min({world::cellMassKilograms(fields, lowerCellA), world::cellMassKilograms(fields, upperCellA),
+                  world::cellMassKilograms(fields, lowerCellB), world::cellMassKilograms(fields, upperCellB)});
+    const double loopMassFluxKilogramsPerSecond = 0.05 * minimumLoopCellMassKilograms;
+    double deepRadialAdiabaticCoefficient = 0.0;
+    double naiveZeroPressureAdiabaticCoefficient = 0.0;
+    int loopFacesFound = 0;
+    for (auto& face : isentropicNetwork->faces) {
+        face.projectedMassFluxKilogramsPerSecond = 0.0;
+        if (face.isRadialFace && face.firstCellIndex == lowerCellA && face.secondCellIndex == upperCellA) {
+            face.projectedMassFluxKilogramsPerSecond = loopMassFluxKilogramsPerSecond;
+            deepRadialAdiabaticCoefficient = face.adiabaticWorkCoefficientJoulesPerKilogramKelvin;
+            const double faceGravity = 0.5 * (isentropicNetwork->cellGravityMetersPerSecondSquared[lowerCellA] +
+                                              isentropicNetwork->cellGravityMetersPerSecondSquared[upperCellA]);
+            naiveZeroPressureAdiabaticCoefficient =
+                forsteriteEquation->thermalExpansionCoefficientPerKelvin * faceGravity * face.centerDistanceMeters;
+            ++loopFacesFound;
+        } else if (face.isRadialFace && face.firstCellIndex == lowerCellB && face.secondCellIndex == upperCellB) {
+            face.projectedMassFluxKilogramsPerSecond = -loopMassFluxKilogramsPerSecond;
+            ++loopFacesFound;
+        } else if (!face.isRadialFace && ((face.firstCellIndex == upperCellA && face.secondCellIndex == upperCellB) ||
+                                          (face.firstCellIndex == upperCellB && face.secondCellIndex == upperCellA))) {
+            face.projectedMassFluxKilogramsPerSecond =
+                (face.firstCellIndex == upperCellA) ? loopMassFluxKilogramsPerSecond : -loopMassFluxKilogramsPerSecond;
+            ++loopFacesFound;
+        } else if (!face.isRadialFace && ((face.firstCellIndex == lowerCellB && face.secondCellIndex == lowerCellA) ||
+                                          (face.firstCellIndex == lowerCellA && face.secondCellIndex == lowerCellB))) {
+            face.projectedMassFluxKilogramsPerSecond =
+                (face.firstCellIndex == lowerCellB) ? loopMassFluxKilogramsPerSecond : -loopMassFluxKilogramsPerSecond;
+            ++loopFacesFound;
+        }
+    }
+
+    mantleConvection::MantleConvectionConfiguration reversibleConfiguration = configuration;
+    reversibleConfiguration.enableViscousDissipationHeating = false;
+    world::MaterialFields advectedFields = fields;
+    auto advectionSummary =
+        mantleConvection::advectConvectionField(advectedFields, *isentropicNetwork, 1.0, reversibleConfiguration);
+    requireSimulationCondition(failures, advectionSummary.has_value() && loopFacesFound == 4,
+                               "Reversible lower-mantle overturning loop advects cleanly across all 4 faces");
+    if (!advectionSummary) {
+        return;
+    }
+
+    const double upwellingBeforeSpecificEnergy =
+        fields.internalEnergyJoules[upperCellA] / world::cellMassKilograms(fields, upperCellA);
+    const double upwellingAfterSpecificEnergy =
+        advectedFields.internalEnergyJoules[upperCellA] / world::cellMassKilograms(advectedFields, upperCellA);
+    const double downwellingBeforeSpecificEnergy =
+        fields.internalEnergyJoules[lowerCellB] / world::cellMassKilograms(fields, lowerCellB);
+    const double downwellingAfterSpecificEnergy =
+        advectedFields.internalEnergyJoules[lowerCellB] / world::cellMassKilograms(advectedFields, lowerCellB);
+    const double upwellingRelativeError =
+        std::abs(upwellingAfterSpecificEnergy - upwellingBeforeSpecificEnergy) / upwellingBeforeSpecificEnergy;
+    const double downwellingRelativeError =
+        std::abs(downwellingAfterSpecificEnergy - downwellingBeforeSpecificEnergy) / downwellingBeforeSpecificEnergy;
+
+    const double lowerToUpperPressureDropPascals =
+        states[lowerCellA].pressurePascals - states[upperCellA].pressurePascals;
+    const double zeroPressureEosIntegralCoefficient = (forsteriteEquation->thermalExpansionCoefficientPerKelvin /
+                                                       forsteriteEquation->referenceDensityKilogramsPerCubicMeter) *
+                                                      lowerToUpperPressureDropPascals;
+
+    if (currentTest.verbose) {
+        std::printf("[CEB-13 isentrope] P_lower=%.1f GPa alpha_EOS/alpha_0=%.3f dI_exact/dI_naive=%.3f "
+                    "dI_exact/dI_alpha0P=%.3f upErr=%.3e downErr=%.3e\n",
+                    lowerMantlePressurePascals * 1.0e-9,
+                    deepThermalExpansionPerKelvin / forsteriteEquation->thermalExpansionCoefficientPerKelvin,
+                    deepRadialAdiabaticCoefficient / std::max(naiveZeroPressureAdiabaticCoefficient, 1.0e-30),
+                    deepRadialAdiabaticCoefficient / std::max(zeroPressureEosIntegralCoefficient, 1.0e-30),
+                    upwellingRelativeError, downwellingRelativeError);
+    }
+
+    requireSimulationCondition(
+        failures,
+        lowerMantlePressurePascals > 40.0e9 &&
+            deepThermalExpansionPerKelvin < 0.75 * forsteriteEquation->thermalExpansionCoefficientPerKelvin &&
+            deepRadialAdiabaticCoefficient > 0.0 &&
+            deepRadialAdiabaticCoefficient < 0.85 * naiveZeroPressureAdiabaticCoefficient &&
+            deepRadialAdiabaticCoefficient < 0.65 * zeroPressureEosIntegralCoefficient &&
+            upwellingRelativeError < 1.0e-11 && downwellingRelativeError < 1.0e-11,
+        "CEB-13: Anderson-Gruneisen alpha_EOS(P) suppresses lower-mantle expansivity and exact EOS adiabatic "
+        "advection keeps an Isentrope.cpp lower mantle strictly neutrally stable (< 1e-11 error)");
+
+    // Partial-melt effective specific heat capacity check: c_{p,eff} > c_p inside [T_sol, T_liq].
+    {
+        std::vector<thermodynamics::ThermodynamicState> partialMeltStates = states;
+        const std::uint32_t probeCell = world::columnCellIndex(0U, layerCount - 2U, layerCount);
+        const auto [solidusKelvin, liquidusKelvin] = thermodynamics::solidusAndLiquidusTemperaturesKelvin(
+            *forsteriteEquation, partialMeltStates[probeCell].pressurePascals);
+        const double midpointMeltTemperature = 0.5 * (solidusKelvin + liquidusKelvin);
+        const auto partialMeltState = thermodynamics::evaluateAtPressureAndTemperature(
+            world::componentsAt(fields, probeCell), laws, partialMeltStates[probeCell].pressurePascals,
+            midpointMeltTemperature);
+        requireSimulationCondition(failures, partialMeltState.has_value(), "Partial-melt probe state evaluates");
+        if (partialMeltState) {
+            partialMeltStates[probeCell] = *partialMeltState;
+            auto partialMeltNetwork =
+                mantleConvection::buildConvectionNetwork(fields, partialMeltStates, laws, configuration);
+            requireSimulationCondition(
+                failures,
+                partialMeltNetwork.has_value() &&
+                    partialMeltNetwork->cellEffectiveSpecificHeatCapacityJoulesPerKilogramKelvin[probeCell] >
+                        forsteriteEquation->specificHeatCapacityJoulesPerKilogramKelvin + 200.0,
+                "CEB-13: Partially molten mantle cell carries latent-buffered effective heat capacity c_p + "
+                "L/(T_l-T_s)");
+        }
+    }
+
+    // 2. CEB-14: Silicate-mantle Ra_mantle permeability applies strictly to silicate mantle faces, NEVER metallic core.
+    {
+        std::vector<thermodynamics::ThermodynamicState> cooledMantleStates = states;
+        world::MaterialFields cooledMantleFields = fields;
+        for (std::uint32_t layer = mantleBaseLayer; layer < layerCount; ++layer) {
+            for (std::uint32_t column = 0U; column < columnCount; ++column) {
+                const std::uint32_t cell = world::columnCellIndex(column, layer, layerCount);
+                const double cooledTemperature = std::max(400.0, cooledMantleStates[cell].temperatureKelvin - 250.0);
+                const auto evaluated = thermodynamics::evaluateAtPressureAndTemperature(
+                    world::componentsAt(cooledMantleFields, cell), laws, cooledMantleStates[cell].pressurePascals,
+                    cooledTemperature);
+                if (!evaluated) {
+                    requireSimulationCondition(failures, false, "Cooled mantle state evaluates for CEB-14");
+                    return;
+                }
+                cooledMantleStates[cell] = *evaluated;
+                cooledMantleFields.internalEnergyJoules[cell] = evaluated->internalEnergyJoules;
+            }
+        }
+        auto perturbedNetwork =
+            mantleConvection::buildConvectionNetwork(cooledMantleFields, cooledMantleStates, laws, configuration);
+        requireSimulationCondition(failures, perturbedNetwork.has_value(),
+                                   "Perturbed-mantle CEB-14 convection network builds");
+        if (!perturbedNetwork) {
+            return;
+        }
+        std::size_t coreRadialFacesChecked = 0U;
+        std::size_t coreLateralFacesChecked = 0U;
+        bool coreMobilitiesBitwiseUnchanged = perturbedNetwork->faces.size() == isentropicNetwork->faces.size();
+        if (coreMobilitiesBitwiseUnchanged) {
+            for (std::size_t faceIndex = 0U; faceIndex < isentropicNetwork->faces.size(); ++faceIndex) {
+                const auto& baselineFace = isentropicNetwork->faces[faceIndex];
+                const auto& perturbedFace = perturbedNetwork->faces[faceIndex];
+                if (baselineFace.layerIndex < mantleBaseLayer) {
+                    if (baselineFace.isRadialFace) {
+                        ++coreRadialFacesChecked;
+                    } else {
+                        ++coreLateralFacesChecked;
+                    }
+                    if (baselineFace.mobilityMetersSquaredPerPascalSecond !=
+                        perturbedFace.mobilityMetersSquaredPerPascalSecond) {
+                        coreMobilitiesBitwiseUnchanged = false;
+                    }
+                }
+            }
+        }
+        requireSimulationCondition(
+            failures,
+            perturbedNetwork->mantleBaseLayerIndex == mantleBaseLayer &&
+                perturbedNetwork->mantleRayleighNumber != isentropicNetwork->mantleRayleighNumber &&
+                perturbedNetwork->globalPermeabilityScaleSquareMeters !=
+                    isentropicNetwork->globalPermeabilityScaleSquareMeters &&
+                perturbedNetwork->coreRayleighNumber == isentropicNetwork->coreRayleighNumber &&
+                perturbedNetwork->corePermeabilityScaleSquareMeters ==
+                    isentropicNetwork->corePermeabilityScaleSquareMeters &&
+                coreRadialFacesChecked > 0U && coreLateralFacesChecked > 0U && coreMobilitiesBitwiseUnchanged,
+            "CEB-14: Changing silicate-mantle Ra_mantle and permeability leaves every metallic core face mobility "
+            "bitwise invariant");
+    }
+}
+
 } // namespace
 
 int runMantleConvectionCoreTests() {
@@ -498,6 +781,7 @@ int runMantleConvectionCoreTests() {
     checkZeroBuoyancyQuiescence(failures);
     checkThreeDimensionalPlumeAndObliqueDownwelling(failures);
     checkSeriesFaceViscosityRheologyParityAndMeshConvergentDissipation(failures);
+    checkHighPressureIsentropicNeutralityAndCoreIsolation(failures);
     return failures;
 }
 

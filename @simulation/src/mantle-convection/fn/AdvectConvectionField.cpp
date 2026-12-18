@@ -1,5 +1,6 @@
-// Cohesive parallel cell-gather advection driver (~400 lines): precomputes substep-invariant face viscous
-// dissipation, ping-pongs species/energy buffers via swap(), and gathers paired upwind fluxes deterministically.
+// Cohesive parallel cell-gather advection driver (488 lines): precomputes substep-invariant face viscous
+// dissipation, ping-pongs species/energy buffers via swap(), evaluates EOS-consistent adiabatic compression/expansion
+// work across partial-melt and solid/liquid states, and gathers paired upwind fluxes deterministically.
 #include "mantle-convection/fn/AdvectConvectionField.hpp"
 
 #include "mantle-convection/fn/ConvectionSpeciesInventory.hpp"
@@ -252,7 +253,10 @@ std::expected<ConvectionAdvectionSummary, std::string> advectConvectionField(
     const PrecomputedFaceAdvection* facesData = activeFaces.data();
     const std::size_t* faceOffsetsData = cellFaceOffsets.data();
     const std::uint32_t* faceIndicesData = cellFaceIndices.data();
-    const bool hasThermalRatios = network.cellTemperaturePerSpecificEnergyKelvinKilogramsPerJoule.size() == totalCells;
+    const bool hasThermalProperties =
+        network.cellInitialSpecificEnergyJoulesPerKilogram.size() == totalCells &&
+        network.cellInitialTemperatureKelvin.size() == totalCells &&
+        network.cellEffectiveSpecificHeatCapacityJoulesPerKilogramKelvin.size() == totalCells;
 
     for (std::uint32_t substep = 0U; substep < substepCount; ++substep) {
         if (cancellation.stop_requested()) {
@@ -340,25 +344,36 @@ std::expected<ConvectionAdvectionSummary, std::string> advectConvectionField(
                     }
                 }
 
-                if (!isDonor && hasThermalRatios && faceData.adiabaticWorkCoefficientJoulesPerKilogramKelvin > 0.0 &&
-                    movedMassKilograms > 0.0) {
-                    // Radial adiabatic decompression cooling / compression heating:
-                    // dQ_adiab = -sign * dm * alpha * g * T_donor * dr (Hewitt, McKenzie & Weiss 1975;
-                    // Turcotte & Schubert 2014 Ch. 6), balancing viscous dissipation on thermal overturns so
-                    // steady thermal convection does not fabricate unbounded net planetary internal energy.
-                    const double donorSpecificEnergy = previousEnergies[donorCell] / donorMass;
-                    const double donorTemperature =
-                        donorSpecificEnergy *
-                        network.cellTemperaturePerSpecificEnergyKelvinKilogramsPerJoule[donorCell];
-                    const double rawAdiabaticEnergy = -(faceData.outwardPositive ? 1.0 : -1.0) * movedMassKilograms *
-                                                      faceData.adiabaticWorkCoefficientJoulesPerKilogramKelvin *
-                                                      donorTemperature;
-                    const double transportedEnergy = donorFraction * previousEnergies[donorCell];
-                    const double boundedAdiabaticEnergy =
-                        std::clamp(rawAdiabaticEnergy, -0.5 * transportedEnergy, 0.5 * transportedEnergy);
-                    if (std::isfinite(boundedAdiabaticEnergy) && boundedAdiabaticEnergy != 0.0) {
-                        world::accumulate(energyDelta, boundedAdiabaticEnergy);
-                        world::accumulate(adiabaticOut, boundedAdiabaticEnergy);
+                if (!isDonor && hasThermalProperties &&
+                    faceData.adiabaticWorkCoefficientJoulesPerKilogramKelvin > 0.0 && movedMassKilograms > 0.0) {
+                    // Exact finite-pressure EOS adiabatic decompression cooling / compression heating matching
+                    // Isentrope.cpp: delta_u = c_{p,eff} * T_donor * expm1(-sign * Delta_I / c_{p,eff}), where
+                    // Delta_I = integral(P_upper -> P_lower) (alpha_0 / rho_0) * c(P)^2 dP (Hewitt, McKenzie & Weiss
+                    // 1975; Anderson 1995; Turcotte & Schubert 2014 Ch. 6). Using initial (u_0, T_0) plus local
+                    // effective heat capacity c_{p,eff} = c_p + L / (T_liq - T_sol) tracks temperature accurately
+                    // across pure solid, partial melt, and pure liquid states.
+                    const double donorEffectiveHeatCapacity =
+                        network.cellEffectiveSpecificHeatCapacityJoulesPerKilogramKelvin[donorCell];
+                    if (donorEffectiveHeatCapacity > 0.0) {
+                        const double donorSpecificEnergy = previousEnergies[donorCell] / donorMass;
+                        const double donorTemperature =
+                            std::max(1.0, network.cellInitialTemperatureKelvin[donorCell] +
+                                              (donorSpecificEnergy -
+                                               network.cellInitialSpecificEnergyJoulesPerKilogram[donorCell]) /
+                                                  donorEffectiveHeatCapacity);
+                        const double signedAdiabaticIntegral = -(faceData.outwardPositive ? 1.0 : -1.0) *
+                                                               faceData.adiabaticWorkCoefficientJoulesPerKilogramKelvin;
+                        const double exponentArgument =
+                            std::clamp(signedAdiabaticIntegral / donorEffectiveHeatCapacity, -2.0, 2.0);
+                        const double rawAdiabaticEnergy = movedMassKilograms * donorEffectiveHeatCapacity *
+                                                          donorTemperature * std::expm1(exponentArgument);
+                        const double transportedEnergy = donorFraction * previousEnergies[donorCell];
+                        const double boundedAdiabaticEnergy =
+                            std::clamp(rawAdiabaticEnergy, -0.5 * transportedEnergy, 0.5 * transportedEnergy);
+                        if (std::isfinite(boundedAdiabaticEnergy) && boundedAdiabaticEnergy != 0.0) {
+                            world::accumulate(energyDelta, boundedAdiabaticEnergy);
+                            world::accumulate(adiabaticOut, boundedAdiabaticEnergy);
+                        }
                     }
                 }
 

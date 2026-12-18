@@ -7,6 +7,8 @@ namespace derivean::simulation::radialMechanics {
 struct AdiabaticCellSolution {
     double volumeCubicMeters = 0.0;
     double internalEnergyJoules = 0.0;
+    double adiabaticEnthalpyWorkJoules = 0.0;
+    bool energyFloorClamped = false;
 };
 
 // Integrates the exact closed-cell adiabatic thermal enthalpy change across pressure [P_prev -> P_target]:

@@ -11,7 +11,9 @@
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-initialization/fn/InitializePlanet.hpp"
 #include "radial-mechanics/fn/ComputeTidalPotential.hpp"
+#include "radial-mechanics/fn/EvaluateSettlingInterface.hpp"
 #include "radial-mechanics/fn/EvolveRadialMechanics.hpp"
+#include "radial-mechanics/fn/FinalizeHydrostaticFields.hpp"
 #include "radial-mechanics/fn/SolveCellAdiabaticVolume.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
@@ -535,6 +537,14 @@ void checkBitwiseMultiThreadDeterminism(int& failures) {
             bitwiseEqualDouble(leftLedger.gravitationalSettlingHeatingJoules,
                                rightLedger.gravitationalSettlingHeatingJoules) &&
             bitwiseEqualDouble(leftLedger.pressureVolumeWorkJoules, rightLedger.pressureVolumeWorkJoules) &&
+            bitwiseEqualDouble(leftLedger.mechanicalCompressionWorkJoules,
+                               rightLedger.mechanicalCompressionWorkJoules) &&
+            bitwiseEqualDouble(leftLedger.gravitationalBindingEnergyBeforeJoules,
+                               rightLedger.gravitationalBindingEnergyBeforeJoules) &&
+            bitwiseEqualDouble(leftLedger.gravitationalBindingEnergyAfterJoules,
+                               rightLedger.gravitationalBindingEnergyAfterJoules) &&
+            bitwiseEqualDouble(leftLedger.gravitationalBindingEnergyChangeJoules,
+                               rightLedger.gravitationalBindingEnergyChangeJoules) &&
             bitwiseEqualDouble(leftLedger.advectionEnergyResidualJoules, rightLedger.advectionEnergyResidualJoules) &&
             bitwiseEqualDouble(leftLedger.netInternalEnergyChangeJoules, rightLedger.netInternalEnergyChangeJoules) &&
             bitwiseEqualDouble(leftLedger.balanceResidualJoules, rightLedger.balanceResidualJoules) &&
@@ -689,6 +699,226 @@ void checkAdiabaticEnthalpyAndCoreGeometryContracts(int& failures) {
     }
 }
 
+void checkNonTautologicalEnergyLoveTidesAndSmoothMiscibility(int& failures) {
+    const auto laws = thermodynamics::defaultComponentLaws();
+
+    // 1. CEB-05: Independent gravitational binding energy change vs mechanical compression work on uniform contraction.
+    {
+        planetInitialization::PlanetInitializationConfiguration planetConfiguration{};
+        planetConfiguration.seed = 11U;
+        planetConfiguration.subdivisionLevel = 1U;
+        planetConfiguration.radialLayerCount = 8U;
+        planetConfiguration.mixingAmplitude = 0.0;
+        const auto initialized = planetInitialization::initializePlanet(planetConfiguration);
+        requireSimulationCondition(failures, initialized.has_value(), "CEB-05 symmetric planet initializes");
+        if (initialized) {
+            world::MaterialFields cooledFields = *initialized->matter->fields;
+            for (double& cellEnergy : cooledFields.internalEnergyJoules) {
+                cellEnergy *= 0.85;
+            }
+            const auto cooledStates = thermodynamics::recoverMaterialStates(cooledFields, laws);
+            requireSimulationCondition(failures, cooledStates.has_value(), "CEB-05 cooled states recover");
+            if (cooledStates) {
+                const double independentBindingBefore =
+                    computeSphericalShellGravitationalBindingEnergyJoules(cooledFields);
+                RadialMechanicsConfiguration hydroOnly = makeDefaultRadialMechanicsConfiguration();
+                hydroOnly.enableBuoyancySettling = false;
+                hydroOnly.enableTidalPotential = false;
+                const auto relaxed = evolveRadialMechanics(
+                    cooledFields, *cooledStates, {time::ExactSeconds{0}, time::ExactSeconds{1}}, laws, hydroOnly);
+                requireSimulationCondition(failures, relaxed.has_value(), "CEB-05 hydrostatic contraction succeeds");
+                if (relaxed) {
+                    const double independentBindingAfter =
+                        computeSphericalShellGravitationalBindingEnergyJoules(relaxed->fields);
+                    const double independentBindingDelta = independentBindingAfter - independentBindingBefore;
+                    requireSimulationNear(failures, "Ledger gravitational binding change matches independent shells",
+                                          relaxed->ledger.gravitationalBindingEnergyChangeJoules,
+                                          independentBindingDelta, 1.0e-13 * std::abs(independentBindingBefore), "J");
+                    const double releasedGravitationalEnergy = -independentBindingDelta;
+                    const double mechanicalWork = relaxed->ledger.mechanicalCompressionWorkJoules;
+                    requireSimulationCondition(
+                        failures,
+                        releasedGravitationalEnergy > 1.0e28 && mechanicalWork > 1.0e28 &&
+                            std::abs(mechanicalWork - releasedGravitationalEnergy) <
+                                0.05 * releasedGravitationalEnergy &&
+                            std::abs(relaxed->ledger.balanceResidualJoules) <
+                                1.0e-12 * std::max(std::abs(relaxed->ledger.netInternalEnergyChangeJoules), 1.0),
+                        "CEB-05: Radial contraction releases gravitational binding energy matching mechanical P dV "
+                        "work within 5% discrete shell error and conserves independent adiabatic enthalpy to < 1e-12");
+                }
+            }
+        }
+    }
+
+    // 2. CEB-06: Love (1909) / Murray & Dermott (1999) h_2 tidal bulge amplitude (fluid vs solid) and configured orbit.
+    {
+        auto measureDayTimeBulge = [&](double temperatureKelvin, double& measuredContrastMetersOut,
+                                       double& expectedFluidContrastMetersOut, double& speciesMassErrorOut) -> bool {
+            auto fixture = buildTwoLayerFixture(temperatureKelvin, laws, thermodynamics::ironComponent,
+                                                thermodynamics::forsteriteComponent, 0.30);
+            RadialMechanicsConfiguration hydrostaticConfiguration = makeDefaultRadialMechanicsConfiguration();
+            hydrostaticConfiguration.enableBuoyancySettling = false;
+            hydrostaticConfiguration.enableHydrostaticEquilibrium = true;
+            hydrostaticConfiguration.enableTidalPotential = false;
+            const time::PhysicalInterval oneSecond{time::ExactSeconds{0}, time::ExactSeconds{1}};
+            const auto baseline =
+                evolveRadialMechanics(fixture.fields, fixture.states, oneSecond, laws, hydrostaticConfiguration);
+            if (!baseline) {
+                return false;
+            }
+            RadialMechanicsConfiguration tidalConfiguration = hydrostaticConfiguration;
+            tidalConfiguration.enableTidalPotential = true;
+            const auto tidalCoefficients = computeColumnTidalRadialCoefficients(baseline->fields, oneSecond,
+                                                                                tidalConfiguration.orbitConfiguration);
+            const auto tidallyRelaxed =
+                evolveRadialMechanics(baseline->fields, baseline->states, oneSecond, laws, tidalConfiguration);
+            if (!tidalCoefficients || !tidallyRelaxed) {
+                return false;
+            }
+            const auto& grid = *tidallyRelaxed->fields.grid;
+            std::uint32_t maximumColumn = 0U;
+            std::uint32_t minimumColumn = 0U;
+            for (std::uint32_t columnIndex = 1U; columnIndex < grid.totalCellCount; ++columnIndex) {
+                if ((*tidalCoefficients)[columnIndex] > (*tidalCoefficients)[maximumColumn]) {
+                    maximumColumn = columnIndex;
+                }
+                if ((*tidalCoefficients)[columnIndex] < (*tidalCoefficients)[minimumColumn]) {
+                    minimumColumn = columnIndex;
+                }
+            }
+            const double meanRadius = baseline->ledger.meanSurfaceRadiusAfterMeters;
+            double totalPlanetMass = 0.0;
+            for (std::size_t cellIndex = 0U; cellIndex < world::cellCount(baseline->fields); ++cellIndex) {
+                totalPlanetMass += world::cellMassKilograms(baseline->fields, cellIndex);
+            }
+            const double surfaceGravity = gravity::newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared *
+                                          totalPlanetMass / (meanRadius * meanRadius);
+            const double tidalContrast = (*tidalCoefficients)[maximumColumn] - (*tidalCoefficients)[minimumColumn];
+            expectedFluidContrastMetersOut =
+                0.5 * fluidDegreeTwoTidalLoveNumber * tidalContrast * meanRadius * meanRadius / surfaceGravity;
+            measuredContrastMetersOut = tidallyRelaxed->fields.surfaceRadiusMeters[maximumColumn] -
+                                        tidallyRelaxed->fields.surfaceRadiusMeters[minimumColumn];
+            speciesMassErrorOut = tidallyRelaxed->ledger.maximumSpeciesMassRelativeError;
+            return true;
+        };
+
+        double fluidContrast = 0.0;
+        double expectedFluidContrast = 0.0;
+        double fluidMassError = 1.0;
+        double solidContrast = 0.0;
+        double expectedSolidBaseContrast = 0.0;
+        double solidMassError = 1.0;
+        // 7,000 K exceeds Fiquet (2010) ~5,400 K lower-mantle liquidus across both layers (100% fluid, h_2 = 1.93),
+        // while 600 K is 100% solid elastic (h_2 = 0.61). Compare each contrast against its own baseline radius/gravity
+        // and verify the dimensionless Love-number ratio h_2^solid / h_2^fluid = 0.61 / 1.93 = 0.316.
+        const bool fluidSucceeded = measureDayTimeBulge(7000.0, fluidContrast, expectedFluidContrast, fluidMassError);
+        const bool solidSucceeded =
+            measureDayTimeBulge(600.0, solidContrast, expectedSolidBaseContrast, solidMassError);
+        const double expectedSolidContrast = expectedSolidBaseContrast * solidElasticTidalYieldFactor;
+        const double effectiveSolidToFluidLoveRatio =
+            expectedSolidBaseContrast > 0.0 ? (solidContrast / expectedSolidBaseContrast) : 0.0;
+        requireSimulationCondition(
+            failures,
+            fluidSucceeded && solidSucceeded && expectedFluidContrast > 2000.0 &&
+                std::abs(fluidContrast - expectedFluidContrast) < 0.02 * expectedFluidContrast &&
+                std::abs(solidContrast - expectedSolidContrast) < 0.02 * expectedSolidContrast &&
+                std::abs(effectiveSolidToFluidLoveRatio - solidElasticTidalYieldFactor) < 0.01 &&
+                fluidMassError < 1.0e-14 && solidMassError < 1.0e-14,
+            "CEB-06: Fluid (h_2=1.93) and solid (h_2=0.61) tidal bulges match Love (1909) within 2% with exact "
+            "mass conservation");
+
+        // Configured orbital semi-major axis (via Kepler III orbitalPeriodSeconds) scales solar tides without 1 AU
+        // hardcode: halving orbitalPeriodSeconds reduces a^3 by 4x and multiplies solar tidal coefficients by 4.0x.
+        auto orbitFixture = buildTwoLayerFixture(1500.0, laws, thermodynamics::ironComponent,
+                                                 thermodynamics::forsteriteComponent, 0.30);
+        auto referenceOrbit = astronomy::makeInitialOrbitConfiguration();
+        referenceOrbit.moonMassKilograms = 0.0;
+        referenceOrbit.fixedSolarOrbit = astronomy::SolarOrbitElements{
+            .eccentricity = 0.0,
+            .axialObliquityRadians = 0.0,
+            .perihelionLongitudeRadians = 0.0,
+            .source = astronomy::SolarOrbitElements::Source::Prescribed,
+        };
+        auto tightOrbit = referenceOrbit;
+        tightOrbit.orbitalPeriodSeconds = 0.5 * referenceOrbit.orbitalPeriodSeconds;
+
+        const time::PhysicalInterval deepInterval{
+            time::ExactSeconds{0},
+            time::ExactSeconds{static_cast<std::int64_t>(100'000.0 * chronology::secondsPerJulianYear)}};
+        const time::PhysicalInterval dayInterval{time::ExactSeconds{0}, time::ExactSeconds{1}};
+        const auto referenceDeep =
+            computeColumnTidalRadialCoefficients(orbitFixture.fields, deepInterval, referenceOrbit);
+        const auto tightDeep = computeColumnTidalRadialCoefficients(orbitFixture.fields, deepInterval, tightOrbit);
+        const auto referenceDay =
+            computeColumnTidalRadialCoefficients(orbitFixture.fields, dayInterval, referenceOrbit);
+        const auto tightDay = computeColumnTidalRadialCoefficients(orbitFixture.fields, dayInterval, tightOrbit);
+        requireSimulationCondition(failures, referenceDeep && tightDeep && referenceDay && tightDay,
+                                   "CEB-06: Solar-only tidal coefficients evaluate for configured orbits");
+        if (referenceDeep && tightDeep && referenceDay && tightDay) {
+            double maxDeepBefore = 0.0;
+            double maxDeepAfter = 0.0;
+            double maxDayBefore = 0.0;
+            double maxDayAfter = 0.0;
+            for (std::size_t index = 0U; index < referenceDeep->size(); ++index) {
+                maxDeepBefore = std::max(maxDeepBefore, std::abs((*referenceDeep)[index]));
+                maxDeepAfter = std::max(maxDeepAfter, std::abs((*tightDeep)[index]));
+                maxDayBefore = std::max(maxDayBefore, std::abs((*referenceDay)[index]));
+                maxDayAfter = std::max(maxDayAfter, std::abs((*tightDay)[index]));
+            }
+            requireSimulationNear(failures, "CEB-06 Deep-Time solar tide scales by 4x on half orbital period",
+                                  maxDeepAfter / std::max(maxDeepBefore, 1.0e-30), 4.0, 1.0e-10, "ratio");
+            requireSimulationNear(failures, "CEB-06 Day-Time solar tide scales by 4x on half orbital period",
+                                  maxDayAfter / std::max(maxDayBefore, 1.0e-30), 4.0, 1.0e-4, "ratio");
+        }
+    }
+
+    // 3. CEB-07: Smooth cubic Hermite miscibility transition across [0.40, 0.60] (no cliff at liquidFraction == 0.50).
+    {
+        const std::array<const thermodynamics::MaterialEquationOfState*, 2> silicatePair{
+            &thermodynamics::forsteriteEquationOfState,
+            &thermodynamics::basaltEquationOfState,
+        };
+        const std::array<double, 2> equalMasses{1.0e18, 1.0e18};
+        constexpr double probePressurePascals = 2.0e9;
+        const auto [solidusKelvin, liquidusKelvin] = thermodynamics::solidusAndLiquidusTemperaturesKelvin(
+            thermodynamics::forsteriteEquationOfState, probePressurePascals);
+        auto evaluateAtForsteriteLiquidFraction = [&](double targetLiquidFraction) -> double {
+            const double temperatureKelvin = solidusKelvin + targetLiquidFraction * (liquidusKelvin - solidusKelvin);
+            std::array<double, 2> deltaMasses{};
+            const RadialInterfaceInputs inputs{
+                .innerSpeciesMassesKilograms = equalMasses,
+                .outerSpeciesMassesKilograms = equalMasses,
+                .speciesEquations = silicatePair,
+                .innerPressurePascals = probePressurePascals,
+                .outerPressurePascals = probePressurePascals,
+                .innerTemperatureKelvin = temperatureKelvin,
+                .outerTemperatureKelvin = temperatureKelvin,
+                .innerViscosityPascalSeconds = 100.0,
+                .outerViscosityPascalSeconds = 100.0,
+                .innerThicknessMeters = 50'000.0,
+                .outerThicknessMeters = 50'000.0,
+                .radialLeverArmMeters = 50'000.0,
+                .interfaceAreaSquareMeters = 1.0e11,
+                .interfaceGravityMetersPerSecondSquared = 9.81,
+                .substepDurationSeconds = 1.0e8,
+                .maximumFractionPerSubstep = 0.45,
+            };
+            return evaluateRadialInterfaceExchange(inputs, deltaMasses).settledDenseMassKilograms;
+        };
+        const double settledAtSolidMush = evaluateAtForsteriteLiquidFraction(0.39);
+        const double settledJustBelowHalf = evaluateAtForsteriteLiquidFraction(0.499);
+        const double settledJustAboveHalf = evaluateAtForsteriteLiquidFraction(0.501);
+        const double settledAtMiscibleLiquid = evaluateAtForsteriteLiquidFraction(0.61);
+        const double jumpAcrossHalf =
+            std::abs(settledJustAboveHalf - settledJustBelowHalf) / std::max(settledJustBelowHalf, 1.0);
+        requireSimulationCondition(
+            failures,
+            settledAtSolidMush > 0.0 && settledJustBelowHalf > 0.0 && settledJustAboveHalf > 0.0 &&
+                jumpAcrossHalf < 0.05 && settledAtMiscibleLiquid == 0.0,
+            "CEB-07: Settling miscibility transitions smoothly across [0.40, 0.60] with zero jump at phi == 0.50");
+    }
+}
+
 } // namespace
 
 int runRadialMechanicsCoreTests() {
@@ -698,6 +928,7 @@ int runRadialMechanicsCoreTests() {
     checkHydrostaticIsostasyAndTidalPotential(failures);
     checkBitwiseMultiThreadDeterminism(failures);
     checkAdiabaticEnthalpyAndCoreGeometryContracts(failures);
+    checkNonTautologicalEnergyLoveTidesAndSmoothMiscibility(failures);
     return failures;
 }
 

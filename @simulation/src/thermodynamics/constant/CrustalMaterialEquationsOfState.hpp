@@ -1,4 +1,4 @@
-// Cohesive dry crustal-geology species equation-of-state catalog (263 lines): defines basalt, felsic/granite,
+// Cohesive dry crustal-geology species equation-of-state catalog (266 lines): defines basalt, felsic/granite,
 // high-pressure eclogite, and volatile sulfur reference densities, solidus/liquidus curves, creep, and reactions.
 #pragma once
 
@@ -29,15 +29,16 @@ namespace derivean::simulation::thermodynamics {
     }};
 }
 
-// Basalt: mafic partial-melt product of mantle peridotite (Takahashi 1986; Yasuda et al. 1994; Christensen & Mooney
-// 1995; Mackwell, Zimmerman & Kohlstedt 1998 dry diabase Q = 485 kJ/mol; Giordano, Russell & Dingwell 2008; Ito &
-// Kennedy 1971; Ahrens & Schubert 1975). Matched solidus/liquidus exponents keep T_liquidus(P) > T_solidus(P) + 50 K
+// Basalt: mafic partial-melt product of mantle peridotite (Takahashi 1986; Yasuda et al. 1994 anhydrous MORB solidus
+// ~2,020-2,050 K at 10 GPa; Christensen & Mooney 1995; Mackwell, Zimmerman & Kohlstedt 1998 dry diabase Q = 485
+// kJ/mol; Giordano, Russell & Dingwell 2008; Ito & Kennedy 1971 plagioclase-out eclogite 1.85 GPa @ 1,000 K, slope
+// 2.0 MPa/K; Ahrens & Schubert 1975). Matched solidus/liquidus exponents keep T_liquidus(P) > T_solidus(P) + 50 K
 // across 0..1000 GPa without crossing.
 inline constexpr MaterialEquationOfState basaltEquationOfState{
     .component = basaltComponent,
-    .solidus = {.referenceTemperatureKelvin = 1320.0, .pressureScalePascals = 12.0e9, .exponent = 0.42},
+    .solidus = {.referenceTemperatureKelvin = 1320.0, .pressureScalePascals = 12.0e9, .exponent = 0.70},
     .liquidus =
-        SimonGlatzelCurve{.referenceTemperatureKelvin = 1520.0, .pressureScalePascals = 14.0e9, .exponent = 0.42},
+        SimonGlatzelCurve{.referenceTemperatureKelvin = 1520.0, .pressureScalePascals = 14.0e9, .exponent = 0.70},
     .meltingBandKelvin = 50.0,
     // High-temperature Dulong-Petit mafic silicate specific heat (~1,250 J/(kg*K); Richet & Bottinga 1986; Lesher &
     // Spera 2015).
@@ -75,17 +76,18 @@ inline constexpr MaterialEquationOfState basaltEquationOfState{
     // Rapp & Watson (1995) hydrous/amphibolite basalt anatexis yields ~25-35% buoyant TTG/felsic melt while leaving
     // complementary dense garnet-pyroxenite/eclogitic restite (~65-75%) in the lower crust.
     .partialMeltDifferentiationFraction = 0.30,
-    // Rapp & Watson (1995) and Moyen & Martin (2012) lower-crustal metabasalt dehydration melting onset (~0.75 GPa,
-    // ~26 km Moho depth): normal oceanic basalt and thin flood-basalt plateaus remain mafic without static in-place
-    // anatexis, while genuinely thickened collisional orogens and mature arcs differentiate into felsic crust +
-    // restite.
-    .minimumDifferentiationPressurePascals = 0.75e9,
+    // Rapp & Watson (1995) and Moyen & Martin (2012) lower-crustal metabasalt dehydration melting onset (~0.90 GPa,
+    // ~31 km Moho depth, within Rapp & Watson 8-10 kbar garnet-bearing amphibolite onset): normal oceanic basalt and
+    // thin flood-basalt plateaus remain mafic without static in-place anatexis, while genuinely thickened collisional
+    // orogens and mature arcs differentiate into felsic crust + restite.
+    .minimumDifferentiationPressurePascals = 0.90e9,
     .maximumDifferentiationPressurePascals = 4.5e9,
     .metamorphicProductComponent = eclogiteComponent,
-    // Ito & Kennedy (1971) garnet-granulite/eclogite densification boundary (~1.2 GPa at 1,000 K, slope 1.6 MPa/K).
-    .metamorphicTransitionPressurePascals = 1.2e9,
+    // Ito & Kennedy (1971) plagioclase-out eclogite boundary (P_Pl-out = -1.46 + 0.020 * T_K kbar => 1.85 GPa at
+    // 1,000 K, Clapeyron slope 2.0 MPa/K), separating true dense eclogite from lower-pressure garnet-granulite.
+    .metamorphicTransitionPressurePascals = 1.85e9,
     .metamorphicTransitionTemperatureKelvin = 1000.0,
-    .metamorphicClapeyronSlopePascalsPerKelvin = 1.6e6,
+    .metamorphicClapeyronSlopePascalsPerKelvin = 2.0e6,
     .metamorphicMinimumReactionTemperatureKelvin = 680.0,
     .metamorphicTimescaleSeconds = 5.0e6 * chronology::secondsPerJulianYear,
     .metamorphicConvertsAbovePressure = true,
@@ -117,7 +119,8 @@ inline constexpr MaterialEquationOfState felsicEquationOfState{
     .maximumTemperatureKelvin = 20000.0,
     .thermalConductivityWattsPerMeterKelvin = 3.0,
     .surfaceThermalEmissivity = 0.90,
-    .surfaceBondAlbedo = 0.48,
+    // Dry granite / granodiorite broadband Bond albedo (~0.18-0.30; Kokaly et al. 2017 USGS Spectral Library).
+    .surfaceBondAlbedo = 0.26,
     .radiogenicReferenceAgeSeconds = chronology::planetGenerationEnd.epochSeconds,
     .radiogenicIsotopes = scaledBulkSilicateRadiogenicIsotopes(8.0),
     .liquidViscosityPascalSeconds = 1.0e6,
@@ -196,9 +199,9 @@ inline constexpr MaterialEquationOfState eclogiteEquationOfState{
     .minimumDifferentiationPressurePascals = 0.0,
     .maximumDifferentiationPressurePascals = 12.0e9,
     .metamorphicProductComponent = basaltComponent,
-    .metamorphicTransitionPressurePascals = 1.1e9,
+    .metamorphicTransitionPressurePascals = 1.75e9,
     .metamorphicTransitionTemperatureKelvin = 1000.0,
-    .metamorphicClapeyronSlopePascalsPerKelvin = 1.6e6,
+    .metamorphicClapeyronSlopePascalsPerKelvin = 2.0e6,
     .metamorphicMinimumReactionTemperatureKelvin = 780.0,
     .metamorphicTimescaleSeconds = 15.0e6 * chronology::secondsPerJulianYear,
     .metamorphicConvertsAbovePressure = false,

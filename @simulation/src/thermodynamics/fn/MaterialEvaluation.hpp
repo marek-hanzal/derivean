@@ -111,16 +111,34 @@ namespace derivean::simulation::thermodynamics {
            thermalExpansionPressureFactor(equation, pressurePascals);
 }
 
+// Effective melting volume expansion factor at cold compression c(P): positive melting expansion applies uniformly,
+// while anomalous negative low-pressure melting contraction (e.g. open-lattice Ice Ih -> liquid H2O, delta_m = -0.083)
+// attenuates with compression as delta_m * c(P)^2 so 1 bar ice contracts by -8.3% on melting while high-pressure
+// states preserve strict mechanical stability (dV/dP)_U < 0 across 0..1,000 GPa.
+[[nodiscard]] inline double effectiveMeltingExpansionAtCompression(const MaterialEquationOfState& equation,
+                                                                   double coldCompressionFactor) noexcept {
+    return equation.meltingExpansionFraction < 0.0
+               ? (equation.meltingExpansionFraction * coldCompressionFactor * coldCompressionFactor)
+               : equation.meltingExpansionFraction;
+}
+
+[[nodiscard]] inline double meltingExpansionFactorAtCompression(const MaterialEquationOfState& equation,
+                                                                double coldCompressionFactor,
+                                                                double liquidFraction) noexcept {
+    if (!(liquidFraction > 0.0) || equation.meltingExpansionFraction == 0.0) {
+        return 1.0;
+    }
+    return std::exp(effectiveMeltingExpansionAtCompression(equation, coldCompressionFactor) * liquidFraction);
+}
+
 // Gibbs-derived Murnaghan density law with Anderson-Gruneisen c(P)^2 thermal expansion:
-//   v(P, T, phi) = [exp(delta_melt * phi) * c(P) + alpha0 * (T - T0) * c(P)^2] / rho0
+//   v(P, T, phi) = [exp(delta_melt_eff(P) * phi) * c(P) + alpha0 * (T - T0) * c(P)^2] / rho0
 // Preserves strictly constant c_p > 0 everywhere and satisfies (ds/dP)_T = -(dv/dT)_P identically.
 [[nodiscard]] inline double densityFromPrecomputedFactorsKilogramsPerCubicMeter(const MaterialEquationOfState& equation,
                                                                                 double coldCompressionFactor,
                                                                                 double temperatureKelvin,
                                                                                 double liquidFraction) noexcept {
-    const double meltingFactor = (liquidFraction > 0.0 && equation.meltingExpansionFraction > 0.0)
-                                     ? std::exp(equation.meltingExpansionFraction * liquidFraction)
-                                     : 1.0;
+    const double meltingFactor = meltingExpansionFactorAtCompression(equation, coldCompressionFactor, liquidFraction);
     const double thermalDeltaVolume = equation.thermalExpansionCoefficientPerKelvin *
                                       (temperatureKelvin - equation.referenceTemperatureKelvin) *
                                       (coldCompressionFactor * coldCompressionFactor);

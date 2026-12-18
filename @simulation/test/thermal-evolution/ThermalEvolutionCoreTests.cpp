@@ -863,6 +863,201 @@ void checkRadiogenicConservationTidalHeatingAndSeasons(int& failures) {
     }
 }
 
+void checkStefanFactorTwoRadialRefinementAndStratifiedSurfaceOpticalProperties(int& failures) {
+    // 1. CEB-08 & CEB-09: Exact factor-of-2 whole-cell Stefan lid thickness AND K=8 vs K=16 radial refinement
+    //    invariance (both at solidification onset and at fixed areal enthalpy deficit / 5 km solidified crust).
+    {
+        constexpr double surfaceArea = 1.0e12;
+        constexpr double radiationCoefficient = forsteriteEquationOfState.surfaceThermalEmissivity *
+                                                material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth *
+                                                surfaceArea;
+        constexpr double areaConductivity =
+            surfaceArea * forsteriteEquationOfState.thermalConductivityWattsPerMeterKelvin;
+        constexpr double specificHeat = forsteriteEquationOfState.specificHeatCapacityJoulesPerKilogramKelvin;
+        constexpr double latentHeat = forsteriteEquationOfState.latentHeatOfFusionJoulesPerKilogram;
+        constexpr double percolation = forsteriteEquationOfState.meltPercolationThreshold;
+        constexpr double solidus = forsteriteEquationOfState.solidus.referenceTemperatureKelvin;
+        constexpr double liquidus = forsteriteEquationOfState.liquidus->referenceTemperatureKelvin;
+        constexpr double lockupTemperature = solidus + percolation * (liquidus - solidus);
+        constexpr double spaceFourth = fourthPower(cosmicMicrowaveBackgroundTemperatureKelvin);
+        constexpr double solarPowerWatts = 240.0 * surfaceArea;
+        const double equilibriumTemperature = std::pow(solarPowerWatts / radiationCoefficient + spaceFourth, 0.25);
+        const double stefanEnthalpyScale =
+            0.5 * specificHeat * (lockupTemperature - equilibriumTemperature) + latentHeat * percolation;
+        const double lockupEnthalpy = specificHeat * lockupTemperature + latentHeat * percolation;
+
+        auto buildModelForHalfThickness = [&](double halfThicknessMeters) {
+            SurfaceLidModel model{};
+            model.radiationCoefficientsWattsPerKelvinFourth = {radiationCoefficient};
+            model.areaConductivitiesWattsMetersPerKelvin = {areaConductivity};
+            model.halfCellThicknessMeters = {halfThicknessMeters};
+            model.moltenSkinThicknessMeters = {defaultMoltenConvectiveSkinMeters};
+            model.lockupTemperaturesKelvin = {lockupTemperature};
+            model.specificHeatCapacitiesJoulesPerKilogramKelvin = {specificHeat};
+            model.latentHeatsOfFusionJoulesPerKilogram = {latentHeat};
+            model.meltPercolationThresholds = {percolation};
+            return model;
+        };
+
+        // K = 8 (~95.6 km top cell, halfThickness = 47.8 km) vs K = 16 (~47.8 km top cell, halfThickness = 23.9 km).
+        const SurfaceLidModel coarseModel = buildModelForHalfThickness(47'800.0);
+        const SurfaceLidModel refinedModel = buildModelForHalfThickness(23'900.0);
+
+        // At lockup onset (enthalpy deficit == 0), chill-crust floor is strictly independent of radial cell thickness.
+        const auto coarseOnset = evaluateSurfaceLidBalance(coarseModel, 0U, lockupTemperature, percolation, 0.0,
+                                                           solarPowerWatts, spaceFourth);
+        const auto refinedOnset = evaluateSurfaceLidBalance(refinedModel, 0U, lockupTemperature, percolation, 0.0,
+                                                            solarPowerWatts, spaceFourth);
+        requireSimulationNear(failures, "CEB-09 K=8 vs K=16 onset conductive lid thickness matches",
+                              coarseOnset.conductiveLidThicknessMeters, refinedOnset.conductiveLidThicknessMeters,
+                              1.0e-12 * std::max(coarseOnset.conductiveLidThicknessMeters, 1.0), "m");
+        requireSimulationNear(failures, "CEB-09 K=8 vs K=16 onset skin temperature matches",
+                              coarseOnset.skinTemperatureKelvin, refinedOnset.skinTemperatureKelvin, 1.0e-11, "K");
+
+        // CEB-08 exact factor-of-2 check on forsterite just below solidus (100% solid, fluidMobility == 0):
+        const double subSolidusTemperature = solidus - 5.0;
+        const double subSolidusDeficit = lockupEnthalpy - specificHeat * subSolidusTemperature;
+        const double expectedFactorTwoThickness = (2.0 * 47'800.0) * (subSolidusDeficit / stefanEnthalpyScale);
+        const double expectedLidMeters =
+            std::sqrt(defaultMinimumSolidChillCrustMeters * defaultMinimumSolidChillCrustMeters +
+                      expectedFactorTwoThickness * expectedFactorTwoThickness);
+        const auto forsteriteSubSolidus =
+            evaluateSurfaceLidBalance(coarseModel, 0U, subSolidusTemperature, 0.0, 0.0, solarPowerWatts, spaceFourth);
+        requireSimulationNear(failures, "CEB-08 exact factor-of-2 Stefan conductive lid thickness on forsterite",
+                              forsteriteSubSolidus.conductiveLidThicknessMeters, expectedLidMeters, 1.0e-6, "m");
+
+        // CEB-09 K=8 (H = 95.6 km) vs K=16 (H = 47.8 km) radial refinement invariance at equal solidified areal
+        // enthalpy (20 km solid crust using narrow-band solid so both K=8 and K=16 are strictly solid with phi == 0):
+        constexpr double narrowSpecificHeat = ironEquationOfState.specificHeatCapacityJoulesPerKilogramKelvin;
+        constexpr double narrowLatentHeat = ironEquationOfState.latentHeatOfFusionJoulesPerKilogram;
+        constexpr double narrowPercolation = ironEquationOfState.meltPercolationThreshold;
+        constexpr double narrowSolidus = ironEquationOfState.solidus.referenceTemperatureKelvin;
+        constexpr double narrowLockup = narrowSolidus + narrowPercolation * ironEquationOfState.meltingBandKelvin;
+        const double narrowStefanScale =
+            0.5 * narrowSpecificHeat * (narrowLockup - equilibriumTemperature) + narrowLatentHeat * narrowPercolation;
+        const double narrowLockupEnthalpy = narrowSpecificHeat * narrowLockup + narrowLatentHeat * narrowPercolation;
+        auto buildNarrowModel = [&](double halfThicknessMeters) {
+            SurfaceLidModel model = buildModelForHalfThickness(halfThicknessMeters);
+            model.lockupTemperaturesKelvin = {narrowLockup};
+            model.specificHeatCapacitiesJoulesPerKilogramKelvin = {narrowSpecificHeat};
+            model.latentHeatsOfFusionJoulesPerKilogram = {narrowLatentHeat};
+            model.meltPercolationThresholds = {narrowPercolation};
+            return model;
+        };
+        constexpr double targetSolidCrustMeters = 20'000.0;
+        const double coarseSolidTemperatureKelvin =
+            (narrowLockupEnthalpy - narrowStefanScale * (targetSolidCrustMeters / (2.0 * 47'800.0))) /
+            narrowSpecificHeat;
+        const double refinedSolidTemperatureKelvin =
+            (narrowLockupEnthalpy - narrowStefanScale * (targetSolidCrustMeters / (2.0 * 23'900.0))) /
+            narrowSpecificHeat;
+        const auto coarseTwentyKilometerBalance = evaluateSurfaceLidBalance(
+            buildNarrowModel(47'800.0), 0U, coarseSolidTemperatureKelvin, 0.0, 0.0, solarPowerWatts, spaceFourth);
+        const auto refinedTwentyKilometerBalance = evaluateSurfaceLidBalance(
+            buildNarrowModel(23'900.0), 0U, refinedSolidTemperatureKelvin, 0.0, 0.0, solarPowerWatts, spaceFourth);
+        const double expectedTwentyKilometerLid =
+            std::sqrt(defaultMinimumSolidChillCrustMeters * defaultMinimumSolidChillCrustMeters +
+                      targetSolidCrustMeters * targetSolidCrustMeters);
+        requireSimulationNear(failures, "CEB-08/CEB-09 K=8 20 km solid Stefan lid matches exact 2*halfThickness*f",
+                              coarseTwentyKilometerBalance.conductiveLidThicknessMeters, expectedTwentyKilometerLid,
+                              1.0e-6, "m");
+        requireSimulationNear(failures, "CEB-09 K=8 vs K=16 solid Stefan lid invariance at 20 km crust",
+                              coarseTwentyKilometerBalance.conductiveLidThicknessMeters,
+                              refinedTwentyKilometerBalance.conductiveLidThicknessMeters, 1.0e-6, "m");
+    }
+
+    // 2. CEB-10: Outermost gravity-stratified crustal material controls surface Bond albedo and IR emissivity,
+    //    NOT diluted across ~95 km of underlying mantle peridotite, while bulk thermal conductivity stays volumetric.
+    {
+        const auto laws = defaultComponentLaws();
+        planetInitialization::PlanetInitializationConfiguration planetConfiguration{};
+        planetConfiguration.seed = 29U;
+        planetConfiguration.subdivisionLevel = 1U;
+        planetConfiguration.radialLayerCount = 8U;
+        planetConfiguration.mixingAmplitude = 0.0;
+        const auto initialized = planetInitialization::initializePlanet(planetConfiguration);
+        requireSimulationCondition(failures, initialized.has_value(), "CEB-10 planet initializes");
+        if (initialized) {
+            world::MaterialFields fields = *initialized->matter->fields;
+            const auto& grid = *fields.grid;
+            const std::uint32_t layerCount = fields.radialLayerCount;
+            const std::uint32_t basaltColumnSurfaceCell = world::surfaceCellIndex(0U, layerCount);
+            const std::uint32_t felsicColumnSurfaceCell = world::surfaceCellIndex(1U, layerCount);
+            const double basaltArea = world::radialFaceAreaSquareMeters(
+                grid.cellSolidAnglesSteradians[0], fields.outerRadiusMeters[basaltColumnSurfaceCell]);
+            const double felsicArea = world::radialFaceAreaSquareMeters(
+                grid.cellSolidAnglesSteradians[1], fields.outerRadiusMeters[felsicColumnSurfaceCell]);
+            const double sevenKilometerBasaltMass =
+                7'000.0 * basaltArea * basaltEquationOfState.referenceDensityKilogramsPerCubicMeter;
+            const double thirtyFiveKilometerFelsicMass =
+                35'000.0 * felsicArea * felsicEquationOfState.referenceDensityKilogramsPerCubicMeter;
+
+            std::vector<world::ComponentMass> rebuiltComponents;
+            std::vector<std::size_t> rebuiltOffsets(world::cellCount(fields) + 1U, 0U);
+            for (std::size_t cellIndex = 0U; cellIndex < world::cellCount(fields); ++cellIndex) {
+                rebuiltOffsets[cellIndex] = rebuiltComponents.size();
+                for (const auto& entry : world::componentsAt(fields, cellIndex)) {
+                    if (cellIndex == basaltColumnSurfaceCell && entry.component == forsteriteComponent &&
+                        entry.kilograms > sevenKilometerBasaltMass) {
+                        rebuiltComponents.push_back({forsteriteComponent, entry.kilograms - sevenKilometerBasaltMass});
+                        rebuiltComponents.push_back({basaltComponent, sevenKilometerBasaltMass});
+                    } else if (cellIndex == felsicColumnSurfaceCell && entry.component == forsteriteComponent &&
+                               entry.kilograms > thirtyFiveKilometerFelsicMass) {
+                        rebuiltComponents.push_back(
+                            {forsteriteComponent, entry.kilograms - thirtyFiveKilometerFelsicMass});
+                        rebuiltComponents.push_back({felsicComponent, thirtyFiveKilometerFelsicMass});
+                    } else {
+                        rebuiltComponents.push_back(entry);
+                    }
+                }
+            }
+            rebuiltOffsets.back() = rebuiltComponents.size();
+            fields.components = std::move(rebuiltComponents);
+            fields.componentOffsets = std::move(rebuiltOffsets);
+
+            const auto properties = computeCellThermalProperties(fields, laws);
+            requireSimulationCondition(failures, properties.has_value(),
+                                       "CEB-10 stratified thermal properties evaluate");
+            if (properties) {
+                const auto& basaltProperties = (*properties)[basaltColumnSurfaceCell];
+                const auto& felsicProperties = (*properties)[felsicColumnSurfaceCell];
+                requireSimulationNear(failures, "CEB-10 7 km basalt crust controls surface Bond albedo",
+                                      basaltProperties.surfaceBondAlbedo, basaltEquationOfState.surfaceBondAlbedo,
+                                      1.0e-6, "albedo");
+                requireSimulationNear(failures, "CEB-10 7 km basalt crust controls surface thermal emissivity",
+                                      basaltProperties.surfaceThermalEmissivity,
+                                      basaltEquationOfState.surfaceThermalEmissivity, 1.0e-6, "emissivity");
+                requireSimulationNear(failures, "CEB-10 35 km felsic continent controls surface Bond albedo",
+                                      felsicProperties.surfaceBondAlbedo, felsicEquationOfState.surfaceBondAlbedo,
+                                      1.0e-6, "albedo");
+                requireSimulationNear(failures, "CEB-10 35 km felsic continent controls surface thermal emissivity",
+                                      felsicProperties.surfaceThermalEmissivity,
+                                      felsicEquationOfState.surfaceThermalEmissivity, 1.0e-6, "emissivity");
+                double expectedBasaltCellVolumeSum = 0.0;
+                double expectedBasaltCellConductivitySum = 0.0;
+                for (const auto& entry : world::componentsAt(fields, basaltColumnSurfaceCell)) {
+                    const auto* equation = thermodynamics::findMaterialEquationOfState(laws, entry.component);
+                    if (equation != nullptr && entry.kilograms > 0.0) {
+                        const double volume = entry.kilograms / equation->referenceDensityKilogramsPerCubicMeter;
+                        expectedBasaltCellVolumeSum += volume;
+                        expectedBasaltCellConductivitySum += volume * equation->thermalConductivityWattsPerMeterKelvin;
+                    }
+                }
+                const double expectedVolumeWeightedConductivity =
+                    expectedBasaltCellConductivitySum / expectedBasaltCellVolumeSum;
+                requireSimulationNear(failures, "CEB-10 bulk thermal conductivity remains volume-weighted across K-1",
+                                      basaltProperties.thermalConductivityWattsPerMeterKelvin,
+                                      expectedVolumeWeightedConductivity, 1.0e-12, "W/(m*K)");
+                requireSimulationCondition(failures,
+                                           basaltProperties.thermalConductivityWattsPerMeterKelvin >
+                                               basaltEquationOfState.thermalConductivityWattsPerMeterKelvin + 0.5,
+                                           "CEB-10 bulk thermal conductivity reflects deep mantle K-1 rather than "
+                                           "overwriting with thin basalt crust");
+            }
+        }
+    }
+}
+
 } // namespace
 
 int runThermalEvolutionCoreTests() {
@@ -875,6 +1070,7 @@ int runThermalEvolutionCoreTests() {
     checkSurfaceConductiveLidBalance(failures);
     checkContinentalThermalBlanketingConservationAndWarming(failures);
     checkRadiogenicConservationTidalHeatingAndSeasons(failures);
+    checkStefanFactorTwoRadialRefinementAndStratifiedSurfaceOpticalProperties(failures);
     return failures;
 }
 

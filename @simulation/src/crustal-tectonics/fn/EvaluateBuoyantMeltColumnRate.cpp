@@ -67,8 +67,9 @@ struct SurfaceLidThermalUpdate {
     const double mobility = rheology::computeSmoothFluidMobilityFactor(liquidFraction, percolationThreshold);
     update.solidFraction = std::clamp(1.0 - mobility, 0.0, 1.0);
     if (initialConductiveLidThicknessMeters > 0.0) {
-        const double halfThickness =
-            0.5 * std::max(fields.outerRadiusMeters[surfaceCell] - fields.innerRadiusMeters[surfaceCell], 1.0);
+        const double cellThickness =
+            std::max(fields.outerRadiusMeters[surfaceCell] - fields.innerRadiusMeters[surfaceCell], 1.0);
+        const double halfThickness = 0.5 * cellThickness;
         const double specificHeat = weightedSpecificHeat / snapshot.totalMassKilograms;
         const double latentHeat = weightedLatentHeat / snapshot.totalMassKilograms;
         const double lockupTemperature = weightedLockup / snapshot.totalMassKilograms;
@@ -81,7 +82,7 @@ struct SurfaceLidThermalUpdate {
         const double deficit = std::max(0.0, (specificHeat * lockupTemperature + latentHeat * percolationThreshold) -
                                                  (specificHeat * temperature + latentHeat * liquidFraction));
         const double rawLiveThickness =
-            stefanScale > 0.0 ? std::clamp(halfThickness * (deficit / stefanScale), 0.0, halfThickness) : 0.0;
+            stefanScale > 0.0 ? std::clamp(cellThickness * (deficit / stefanScale), 0.0, halfThickness) : 0.0;
         const double liveThickness = rawLiveThickness * update.solidFraction;
         update.conductiveLidThicknessMeters = std::min(initialConductiveLidThicknessMeters, liveThickness);
     }

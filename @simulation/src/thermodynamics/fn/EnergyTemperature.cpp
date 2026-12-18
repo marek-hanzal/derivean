@@ -1,4 +1,4 @@
-// Cohesive multi-component internal energy, temperature, and volume-pressure inversion owner (644 lines):
+// Cohesive multi-component internal energy, temperature, and volume-pressure inversion owner (653 lines):
 // solves piecewise-smooth melting-band temperature, zero-pressure Reuss anchor, constant-temperature bracket
 // volume evaluation, and Murnaghan pressure derivatives using Highway SIMD batches (see docs/credits.md).
 #include "matter/fn/MaterialTotals.hpp"
@@ -95,8 +95,15 @@ struct MeltingInterval {
                                            bandWidth;
             totalLiquidFractionSlope = partialPressure + temperaturePressureSlope / bandWidth;
         }
+        const double effectiveMeltingExpansion =
+            effectiveMeltingExpansionAtCompression(equation, coldCompressionFactor);
+        const double negativeMeltingCompressionSlope =
+            (equation.meltingExpansionFraction < 0.0 && liquidFraction > 0.0)
+                ? (2.0 * effectiveMeltingExpansion * liquidFraction * coldCompressionSlope)
+                : 0.0;
         const double scaledVolumeDerivative =
-            coldTerm * (equation.meltingExpansionFraction * totalLiquidFractionSlope + coldCompressionSlope) +
+            coldTerm * (effectiveMeltingExpansion * totalLiquidFractionSlope + coldCompressionSlope +
+                        negativeMeltingCompressionSlope) +
             (equation.thermalExpansionCoefficientPerKelvin * thermalCompressionFactor) * temperaturePressureSlope +
             2.0 * thermalTerm * coldCompressionSlope;
         volumePressureDerivative +=
@@ -147,9 +154,8 @@ struct MeltingInterval {
             const auto& item = items[index];
             const auto& equation = *item.equation;
             const double liquidFraction = liquidFractions[index];
-            const double meltingFactor = (liquidFraction > 0.0 && equation.meltingExpansionFraction > 0.0)
-                                             ? std::exp(equation.meltingExpansionFraction * liquidFraction)
-                                             : 1.0;
+            const double meltingFactor =
+                meltingExpansionFactorAtCompression(equation, coldCompressionFactors[index], liquidFraction);
             accumulateComponentVolumeAndDerivative(item, intervals[index], liquidFraction,
                                                    coldCompressionFactors[index], meltingFactor);
         }
@@ -163,9 +169,8 @@ struct MeltingInterval {
         const double liquidFraction =
             liquidMassFraction(temperatureKelvin, interval.solidusKelvin, interval.liquidusKelvin);
         const double coldCompressionFactor = std::exp(-compressionLogarithmAtPressure(equation, pressurePascals));
-        const double meltingFactor = (liquidFraction > 0.0 && equation.meltingExpansionFraction > 0.0)
-                                         ? std::exp(equation.meltingExpansionFraction * liquidFraction)
-                                         : 1.0;
+        const double meltingFactor =
+            meltingExpansionFactorAtCompression(equation, coldCompressionFactor, liquidFraction);
         accumulateComponentVolumeAndDerivative(item, interval, liquidFraction, coldCompressionFactor, meltingFactor);
     }
     return {world::combined(volume), volumePressureDerivative};
@@ -413,6 +418,10 @@ ConstantTemperatureVolumeContext prepareConstantTemperatureVolumeContext(const B
     context.logarithmCount = 0U;
     for (std::size_t index = 0U; index < itemCount; ++index) {
         const auto& equation = *items[index].equation;
+        if (uniformLiquidFraction > 0.0 && equation.meltingExpansionFraction < 0.0) {
+            // Pressure-dependent negative melting contraction (c(P)^2 attenuation) falls back to full evaluation.
+            return ConstantTemperatureVolumeContext{};
+        }
         if (equation.referenceBulkModulusPascals > 0.0 && equation.bulkModulusPressureDerivative > 0.0) {
             context.hasCompressionLogarithm[index] = 1U;
             context.logarithmSlot[index] = context.logarithmCount++;

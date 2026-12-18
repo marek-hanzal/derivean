@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <vector>
 
 namespace derivean::simulation::radialMechanics {
@@ -16,6 +17,16 @@ namespace {
 
 [[nodiscard]] constexpr double legendreSecondDegree(double cosineAngle) noexcept {
     return 0.5 * (3.0 * cosineAngle * cosineAngle - 1.0);
+}
+
+[[nodiscard]] double computeConfiguredSolarSemiMajorAxisMeters(
+    const astronomy::PlanetaryOrbitConfiguration& orbitConfiguration) noexcept {
+    if (!std::isfinite(orbitConfiguration.orbitalPeriodSeconds) || !(orbitConfiguration.orbitalPeriodSeconds > 0.0)) {
+        return astronomy::astronomicalUnitMeters;
+    }
+    const double periodOverTwoPiSeconds = orbitConfiguration.orbitalPeriodSeconds / (2.0 * std::numbers::pi);
+    return std::cbrt(solarGravitationalParameterCubicMetersPerSecondSquared * periodOverTwoPiSeconds *
+                     periodOverTwoPiSeconds);
 }
 
 [[nodiscard]] double computeVectorDotProduct(const core::Vector3Double& first,
@@ -64,6 +75,8 @@ std::expected<std::vector<double>, std::string> computeColumnTidalRadialCoeffici
         std::max(0.0, orbitConfiguration.moonMassKilograms);
     const bool useRotationAveragedRegime = durationSeconds > skyState.planet.solarDaySeconds;
 
+    const double configuredSolarSemiMajorAxisMeters = computeConfiguredSolarSemiMajorAxisMeters(orbitConfiguration);
+
     if (useRotationAveragedRegime) {
         // Exact diurnal + orbital + nodal average of P_2(u_column . u_body):
         //   <P_2> = -1/2 * P_2(sin(latitude)) * P_2(cos(obliquity)) * P_2(cos(inclination))
@@ -77,7 +90,7 @@ std::expected<std::vector<double>, std::string> computeColumnTidalRadialCoeffici
                                   computeInverseCubedDistance(skyState.planet.earthMoonDistanceMeters) *
                                   computeEccentricityCubedAverageFactor(astronomy::lunarOrbitEccentricity);
         const double solarScale = 2.0 * solarGravitationalParameterCubicMetersPerSecondSquared *
-                                  computeInverseCubedDistance(astronomy::astronomicalUnitMeters) *
+                                  computeInverseCubedDistance(configuredSolarSemiMajorAxisMeters) *
                                   computeEccentricityCubedAverageFactor(skyState.planet.solarOrbit.eccentricity);
 
         const double zonalAmplitude = -0.5 * obliquityFactor * (lunarScale * lunarInclinationFactor + solarScale);
@@ -102,8 +115,10 @@ std::expected<std::vector<double>, std::string> computeColumnTidalRadialCoeffici
                                  : math::Vector3Double{1.0, 0.0, 0.0};
     const double lunarInstantaneousScale =
         2.0 * lunarGravitationalParameter * computeInverseCubedDistance(moonDistanceMeters);
+    const double sunDistanceInSemiMajorAxes = skyState.planet.sunDistanceMeters / astronomy::astronomicalUnitMeters;
+    const double configuredSunDistanceMeters = configuredSolarSemiMajorAxisMeters * sunDistanceInSemiMajorAxes;
     const double solarInstantaneousScale = 2.0 * solarGravitationalParameterCubicMetersPerSecondSquared *
-                                           computeInverseCubedDistance(skyState.planet.sunDistanceMeters);
+                                           computeInverseCubedDistance(configuredSunDistanceMeters);
 
     for (std::uint32_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
         const auto& columnDirection = grid.cellDirections[columnIndex];

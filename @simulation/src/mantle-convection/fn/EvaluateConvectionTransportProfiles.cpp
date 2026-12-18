@@ -1,14 +1,15 @@
-// Cohesive mantle convection shell mass, EOS thermal transport, silicate mantle depth, and Rayleigh-number
-// permeability evaluator (~274 lines): detects true silicate mantle thickness excluding metallic core layers and
-// computes Turcotte & Schubert (2014) Eqs. 6.271/6.362/6.369 global boundary-layer permeability (model prefactor
-// c_u = 0.15) using convecting interior harmonic viscosity so local Darcy mobility scales strictly as eta_face^(-1)
-// without soft-asthenosphere blowup.
+// Cohesive mantle convection shell mass, EOS thermal transport, silicate mantle/core depth, and Rayleigh-number
+// permeability evaluator (330 lines): evaluates Anderson-Gruneisen high-pressure EOS thermal expansivity alpha_EOS(P),
+// detects true silicate mantle thickness excluding metallic core layers, and computes isolated domain Rayleigh numbers
+// and Turcotte & Schubert (2014) Eqs. 6.271/6.362/6.369 boundary-layer permeability (model prefactor c_u = 0.15) using
+// convecting interior harmonic viscosity so silicate Ra_mantle never leaks into metallic core cells.
 #include "mantle-convection/fn/EvaluateConvectionBuoyancy.hpp"
 
 #include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialFields.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
+#include "thermodynamics/fn/MaterialEvaluation.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
@@ -16,6 +17,75 @@
 #include <vector>
 
 namespace derivean::simulation::mantleConvection {
+namespace {
+
+// Evaluates volume-weighted domain Rayleigh number using harmonic convecting viscosity (reciprocal of mean fluidity
+// <1/eta>_V) over the selected radial layer range so silicate mantle and metallic core convection domains remain
+// strictly isolated.
+[[nodiscard]] double computeDomainRayleighNumber(const world::MaterialFields& fields,
+                                                 std::span<const thermodynamics::ThermodynamicState> states,
+                                                 const ConvectionNetwork& network,
+                                                 const CellThermalTransportProfiles& thermalProfiles,
+                                                 bool includeCentralCoreCell, std::uint32_t firstLayerIndex,
+                                                 std::uint32_t lastLayerIndexInclusive, double domainThicknessMeters,
+                                                 double temperatureContrastKelvin) noexcept {
+    if (!(domainThicknessMeters > 0.0) || !(temperatureContrastKelvin > 0.0) || !fields.grid) {
+        return 0.0;
+    }
+    const std::uint32_t columnCount = fields.grid->totalCellCount;
+    const std::uint32_t radialLayerCount = fields.radialLayerCount;
+    world::CompensatedSum volumeSum{};
+    world::CompensatedSum densitySum{};
+    world::CompensatedSum gravitySum{};
+    world::CompensatedSum expansionSum{};
+    world::CompensatedSum diffusivitySum{};
+    world::CompensatedSum inverseViscositySum{};
+
+    const auto accumulateCell = [&](std::size_t cellIndex) noexcept {
+        const double cellVolume = fields.volumeCubicMeters[cellIndex];
+        const double cellViscosity = network.cellCreepingViscositiesPascalSeconds[cellIndex];
+        if (!(cellVolume > 0.0) || !(cellViscosity > 0.0)) {
+            return;
+        }
+        world::accumulate(volumeSum, cellVolume);
+        world::accumulate(densitySum, cellVolume * states[cellIndex].densityKilogramsPerCubicMeter);
+        world::accumulate(gravitySum, cellVolume * network.cellGravityMetersPerSecondSquared[cellIndex]);
+        world::accumulate(expansionSum, cellVolume * thermalProfiles.thermalExpansionsPerKelvin[cellIndex]);
+        world::accumulate(diffusivitySum,
+                          cellVolume * thermalProfiles.thermalDiffusivitiesSquareMetersPerSecond[cellIndex]);
+        world::accumulate(inverseViscositySum, cellVolume / cellViscosity);
+    };
+
+    if (includeCentralCoreCell && !states.empty()) {
+        accumulateCell(0U);
+    }
+    for (std::uint32_t layerIndex = firstLayerIndex; layerIndex <= lastLayerIndexInclusive; ++layerIndex) {
+        for (std::uint32_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
+            accumulateCell(world::columnCellIndex(columnIndex, layerIndex, radialLayerCount));
+        }
+    }
+
+    const double totalVolume = world::combined(volumeSum);
+    const double totalFluidityVolume = world::combined(inverseViscositySum);
+    if (!(totalVolume > 0.0) || !(totalFluidityVolume > 0.0)) {
+        return 0.0;
+    }
+    const double meanDensity = world::combined(densitySum) / totalVolume;
+    const double meanGravity = world::combined(gravitySum) / totalVolume;
+    const double meanExpansion = world::combined(expansionSum) / totalVolume;
+    const double meanDiffusivity = world::combined(diffusivitySum) / totalVolume;
+    const double effectiveConvectingViscosityPascalSeconds = totalVolume / totalFluidityVolume;
+    if (!(meanDensity > 0.0) || !(meanGravity > 0.0) || !(meanExpansion > 0.0) || !(meanDiffusivity > 0.0) ||
+        !(effectiveConvectingViscosityPascalSeconds > 0.0)) {
+        return 0.0;
+    }
+    const double rayleighNumber = (meanDensity * meanGravity * meanExpansion * temperatureContrastKelvin *
+                                   domainThicknessMeters * domainThicknessMeters * domainThicknessMeters) /
+                                  (meanDiffusivity * effectiveConvectingViscosityPascalSeconds);
+    return std::isfinite(rayleighNumber) ? std::max(rayleighNumber, 0.0) : 0.0;
+}
+
+} // namespace
 
 void computeEnclosedRadialShellMasses(const world::MaterialFields& fields, std::vector<double>& shellMassesOut,
                                       std::vector<double>& enclosedMassBelowLayerOut) {
@@ -71,6 +141,7 @@ CellThermalTransportProfiles computeCellThermalTransportProfiles(
             double expansionSum = 0.0;
             double conductivitySum = 0.0;
             double volumetricHeatCapacitySum = 0.0;
+            const double clampedPressurePascals = std::max(0.0, states[cellIndex].pressurePascals);
             for (const auto& phase : states[cellIndex].components) {
                 const auto* equation = thermodynamics::findMaterialEquationOfState(laws, phase.component);
                 const double speciesVolume = phase.solidVolumeCubicMeters + phase.liquidVolumeCubicMeters;
@@ -79,7 +150,16 @@ CellThermalTransportProfiles computeCellThermalTransportProfiles(
                 }
                 const double speciesMass = phase.solidMassKilograms + phase.liquidMassKilograms;
                 volumeSum += speciesVolume;
-                expansionSum += speciesVolume * equation->thermalExpansionCoefficientPerKelvin;
+                // Exact Anderson-Gruneisen high-pressure EOS thermal expansivity:
+                //   V_species * alpha_EOS(P, T) = m_species * (dv/dT)_P = m_species * (alpha_0 / rho_0) * c(P)^2.
+                if (speciesMass > 0.0) {
+                    expansionSum +=
+                        speciesMass * thermodynamics::specificVolumeTemperatureDerivativeCubicMetersPerKilogramKelvin(
+                                          *equation, clampedPressurePascals);
+                } else {
+                    expansionSum += speciesVolume * equation->thermalExpansionCoefficientPerKelvin *
+                                    thermodynamics::thermalExpansionPressureFactor(*equation, clampedPressurePascals);
+                }
                 conductivitySum += speciesVolume * equation->thermalConductivityWattsPerMeterKelvin;
                 volumetricHeatCapacitySum += speciesMass * equation->specificHeatCapacityJoulesPerKilogramKelvin;
             }
@@ -190,29 +270,6 @@ SilicateMantleDepthProfile computeSilicateMantleDepthProfile(const world::Materi
 
     const std::uint32_t interiorTopLayer =
         (mantleBaseLayer + 1U < radialLayerCount) ? (radialLayerCount - 2U) : mantleBaseLayer;
-    world::CompensatedSum volumeSum{};
-    world::CompensatedSum densitySum{};
-    world::CompensatedSum gravitySum{};
-    world::CompensatedSum expansionSum{};
-    world::CompensatedSum diffusivitySum{};
-    world::CompensatedSum inverseViscositySum{};
-    for (std::uint32_t layerIndex = mantleBaseLayer; layerIndex <= interiorTopLayer; ++layerIndex) {
-        for (std::uint32_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
-            const std::uint32_t cellIndex = world::columnCellIndex(columnIndex, layerIndex, radialLayerCount);
-            const double cellVolume = fields.volumeCubicMeters[cellIndex];
-            const double cellViscosity = network.cellCreepingViscositiesPascalSeconds[cellIndex];
-            if (!(cellVolume > 0.0) || !(cellViscosity > 0.0)) {
-                continue;
-            }
-            world::accumulate(volumeSum, cellVolume);
-            world::accumulate(densitySum, cellVolume * states[cellIndex].densityKilogramsPerCubicMeter);
-            world::accumulate(gravitySum, cellVolume * network.cellGravityMetersPerSecondSquared[cellIndex]);
-            world::accumulate(expansionSum, cellVolume * thermalProfiles.thermalExpansionsPerKelvin[cellIndex]);
-            world::accumulate(diffusivitySum,
-                              cellVolume * thermalProfiles.thermalDiffusivitiesSquareMetersPerSecond[cellIndex]);
-            world::accumulate(inverseViscositySum, cellVolume / cellViscosity);
-        }
-    }
 
     double temperatureContrast = defaultBoundaryLayerReferenceTemperatureContrastKelvin;
     if (mantleBaseLayer < network.shellMeanTemperaturesKelvin.size() &&
@@ -224,32 +281,29 @@ SilicateMantleDepthProfile computeSilicateMantleDepthProfile(const world::Materi
         }
     }
 
-    double globalRayleighNumber = 0.0;
-    const double totalInteriorVolume = world::combined(volumeSum);
-    const double totalFluidityVolume = world::combined(inverseViscositySum);
-    if (totalInteriorVolume > 0.0 && totalFluidityVolume > 0.0) {
-        const double meanDensity = world::combined(densitySum) / totalInteriorVolume;
-        const double meanGravity = world::combined(gravitySum) / totalInteriorVolume;
-        const double meanExpansion = world::combined(expansionSum) / totalInteriorVolume;
-        const double meanDiffusivity = world::combined(diffusivitySum) / totalInteriorVolume;
-        // Volume-weighted harmonic viscosity (reciprocal of mean fluidity <1/eta>_V) represents the actively
-        // convecting low-viscosity interior so stiff deep mantle cannot bias Ra downward and over-amplify hot
-        // asthenospheric faces, while every face still keeps strict eta_face^(-1) scaling across stiff LAB/CMB walls.
-        const double effectiveConvectingViscosityPascalSeconds = totalInteriorVolume / totalFluidityVolume;
-        if (meanDensity > 0.0 && meanGravity > 0.0 && meanExpansion > 0.0 && meanDiffusivity > 0.0 &&
-            effectiveConvectingViscosityPascalSeconds > 0.0) {
-            globalRayleighNumber = (meanDensity * meanGravity * meanExpansion * temperatureContrast * mantleThickness *
-                                    mantleThickness * mantleThickness) /
-                                   (meanDiffusivity * effectiveConvectingViscosityPascalSeconds);
+    const double globalRayleighNumber =
+        computeDomainRayleighNumber(fields, states, network, thermalProfiles, false, mantleBaseLayer, interiorTopLayer,
+                                    mantleThickness, temperatureContrast);
+
+    double coreRayleighNumber = 0.0;
+    if (mantleBaseLayer > 0U && (mantleBaseLayer - 1U) < network.shellMeanTemperaturesKelvin.size()) {
+        double coreTemperatureContrast = defaultBoundaryLayerReferenceTemperatureContrastKelvin;
+        const double acrossCoreContrast =
+            states[0].temperatureKelvin - network.shellMeanTemperaturesKelvin[mantleBaseLayer - 1U];
+        if (acrossCoreContrast > 10.0 && std::isfinite(acrossCoreContrast)) {
+            coreTemperatureContrast = acrossCoreContrast;
         }
+        coreRayleighNumber =
+            computeDomainRayleighNumber(fields, states, network, thermalProfiles, true, 0U, mantleBaseLayer - 1U,
+                                        std::max(coreMantleBoundaryRadius, 1.0), coreTemperatureContrast);
     }
 
     profile.mantleBaseLayerIndex = mantleBaseLayer;
     profile.coreMantleBoundaryRadiusMeters = coreMantleBoundaryRadius;
     profile.silicateMantleThicknessMeters = mantleThickness;
     profile.mantleTemperatureContrastKelvin = temperatureContrast;
-    profile.globalMantleRayleighNumber =
-        std::isfinite(globalRayleighNumber) ? std::max(globalRayleighNumber, 0.0) : 0.0;
+    profile.globalMantleRayleighNumber = globalRayleighNumber;
+    profile.coreRayleighNumber = coreRayleighNumber;
     return profile;
 }
 

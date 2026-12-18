@@ -84,13 +84,13 @@ inline constexpr MaterialEquationOfState ironEquationOfState{
 
 // Mantle peridotite equation of state (retained under forsteriteComponent key for archive/ABI stability;
 // dry peridotite solidus/liquidus aligned to Katz, Spiegelman & Langmuir 2003 Table 2 at 0..3 GPa [~1370..1703 K]
-// and Fiquet et al. 2010 at 136 GPa CMB [~4350 K solidus, ~4800 K liquidus], with T_liquidus > T_solidus + 50 K
-// across 0..1000 GPa).
+// and Fiquet et al. 2010 at 135 GPa CMB [~4350 K solidus, ~5400 K liquidus vs 5400 +/- 150 K], with
+// T_liquidus > T_solidus + 50 K across 0..1000 GPa).
 inline constexpr MaterialEquationOfState forsteriteEquationOfState{
     .component = forsteriteComponent,
     .solidus = {.referenceTemperatureKelvin = 1370.0, .pressureScalePascals = 2.75e9, .exponent = 0.295},
     .liquidus =
-        SimonGlatzelCurve{.referenceTemperatureKelvin = 2000.0, .pressureScalePascals = 9.0e9, .exponent = 0.315},
+        SimonGlatzelCurve{.referenceTemperatureKelvin = 2000.0, .pressureScalePascals = 9.0e9, .exponent = 0.358},
     .meltingBandKelvin = 50.0,
     .specificHeatCapacityJoulesPerKilogramKelvin = 1200.0,
     .latentHeatOfFusionJoulesPerKilogram = 4.5e5,

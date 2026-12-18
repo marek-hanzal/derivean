@@ -8,6 +8,10 @@ namespace derivean::simulation::radialMechanics {
 struct RadialMechanicsLedger {
     double gravitationalSettlingHeatingJoules = 0.0;
     double pressureVolumeWorkJoules = 0.0;
+    double mechanicalCompressionWorkJoules = 0.0;
+    double gravitationalBindingEnergyBeforeJoules = 0.0;
+    double gravitationalBindingEnergyAfterJoules = 0.0;
+    double gravitationalBindingEnergyChangeJoules = 0.0;
     double advectionEnergyResidualJoules = 0.0;
     double netInternalEnergyChangeJoules = 0.0;
     double balanceResidualJoules = 0.0;

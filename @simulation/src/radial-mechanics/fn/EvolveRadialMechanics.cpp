@@ -7,6 +7,7 @@
 #include "radial-mechanics/fn/ApplyBuoyancySettling.hpp"
 #include "radial-mechanics/fn/ComputeCellMobility.hpp"
 #include "radial-mechanics/fn/ComputeTidalPotential.hpp"
+#include "radial-mechanics/fn/FinalizeHydrostaticFields.hpp"
 #include "radial-mechanics/fn/SolveHydrostaticEquilibrium.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "thermodynamics/fn/RecoverMaterialStates.hpp"
@@ -89,6 +90,7 @@ std::expected<RadialMechanicsResult, std::string> evolveRadialMechanics(
         tidalCoefficients = std::move(*computedTides);
     }
 
+    const double gravitationalBindingEnergyBeforeStep = computeSphericalShellGravitationalBindingEnergyJoules(fields);
     world::MaterialFields workingFields = fields;
     BuoyancySettlingSummary settlingSummary{};
 
@@ -135,6 +137,17 @@ std::expected<RadialMechanicsResult, std::string> evolveRadialMechanics(
         return std::unexpected(std::move(speciesError.error()));
     }
 
+    const double gravitationalBindingEnergyAfterStep =
+        configuration.enableHydrostaticEquilibrium
+            ? hydrostaticSummary.gravitationalBindingEnergyAfterJoules
+            : computeSphericalShellGravitationalBindingEnergyJoules(workingFields);
+    const double gravitationalBindingEnergyChange =
+        gravitationalBindingEnergyAfterStep - gravitationalBindingEnergyBeforeStep;
+    if (!std::isfinite(gravitationalBindingEnergyBeforeStep) || !std::isfinite(gravitationalBindingEnergyAfterStep) ||
+        !(gravitationalBindingEnergyBeforeStep < 0.0) || !(gravitationalBindingEnergyAfterStep < 0.0)) {
+        return std::unexpected("Radial mechanics produced invalid spherical-shell gravitational binding energy");
+    }
+
     world::CompensatedSum netEnergyChangeSum{};
     world::CompensatedSum energyMagnitudeSum{};
     for (std::size_t cellIndex = 0U; cellIndex < totalCells; ++cellIndex) {
@@ -161,6 +174,10 @@ std::expected<RadialMechanicsResult, std::string> evolveRadialMechanics(
     const RadialMechanicsLedger ledger{
         .gravitationalSettlingHeatingJoules = settlingSummary.gravitationalHeatingJoules,
         .pressureVolumeWorkJoules = hydrostaticSummary.pressureVolumeWorkJoules,
+        .mechanicalCompressionWorkJoules = hydrostaticSummary.mechanicalCompressionWorkJoules,
+        .gravitationalBindingEnergyBeforeJoules = gravitationalBindingEnergyBeforeStep,
+        .gravitationalBindingEnergyAfterJoules = gravitationalBindingEnergyAfterStep,
+        .gravitationalBindingEnergyChangeJoules = gravitationalBindingEnergyChange,
         .advectionEnergyResidualJoules = settlingSummary.advectionEnergyResidualJoules,
         .netInternalEnergyChangeJoules = netInternalEnergyChange,
         .balanceResidualJoules = balanceResidual,

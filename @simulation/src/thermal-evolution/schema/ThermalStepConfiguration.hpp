@@ -10,8 +10,8 @@ namespace derivean::simulation::thermalEvolution {
 struct ThermalStepConfiguration {
     astronomy::PlanetaryOrbitConfiguration orbitConfiguration{};
     double spaceTemperatureKelvin = cosmicMicrowaveBackgroundTemperatureKelvin;
-    double maximumRelativeTemperatureChangePerSubstep = 0.03;
-    std::uint32_t maximumAdaptiveSubsteps = 128U;
+    double maximumRelativeTemperatureChangePerSubstep = defaultMaximumRelativeTemperatureChangePerSubstep;
+    std::uint32_t maximumAdaptiveSubsteps = defaultMaximumAdaptiveSubsteps;
     double newtonRelativeTolerance = defaultNewtonRelativeTolerance;
     std::uint32_t maximumNewtonIterations = defaultMaximumNewtonIterations;
     double conjugateGradientRelativeTolerance = defaultConjugateGradientRelativeTolerance;

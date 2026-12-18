@@ -1,4 +1,4 @@
-// Cohesive two-cell radial interface settling law (401 lines): evaluates buoyant species exchange using
+// Cohesive two-cell radial interface settling law (421 lines): evaluates buoyant species exchange using
 // portable Google Highway SIMD exponential batches, volume conservation, and energy advection (docs/credits.md).
 #include "radial-mechanics/fn/EvaluateSettlingInterface.hpp"
 
@@ -15,6 +15,21 @@ namespace derivean::simulation::radialMechanics {
 namespace {
 
 constexpr std::size_t inlineSpeciesCapacity = 16U;
+constexpr double miscibilityTransitionLowerLiquidFraction = 0.40;
+constexpr double miscibilityTransitionUpperLiquidFraction = 0.60;
+
+// C^1 cubic Hermite smoothstep across [0.40, 0.60] eliminating any discontinuous miscibility jump at phi == 0.50.
+[[nodiscard]] double computeMiscibleLiquidWeight(double liquidFraction) noexcept {
+    if (liquidFraction <= miscibilityTransitionLowerLiquidFraction) {
+        return 0.0;
+    }
+    if (liquidFraction >= miscibilityTransitionUpperLiquidFraction) {
+        return 1.0;
+    }
+    const double normalized = (liquidFraction - miscibilityTransitionLowerLiquidFraction) /
+                              (miscibilityTransitionUpperLiquidFraction - miscibilityTransitionLowerLiquidFraction);
+    return normalized * normalized * (3.0 - 2.0 * normalized);
+}
 
 [[nodiscard]] double evaluateSpeciesEnergy(const thermodynamics::MaterialEquationOfState& equation,
                                            double pressurePascals, double temperatureKelvin,
@@ -190,11 +205,13 @@ RadialInterfaceExchange evaluateRadialInterfaceExchange(const RadialInterfaceInp
     for (std::size_t slot = 0U; slot < activeSpeciesCount; ++slot) {
         const std::size_t index = activeIndicesBuffer[slot];
         const std::uint32_t family = inputs.speciesEquations[index]->conservedChemicalFamily;
-        if (family == 0U || liquidFractions[index] < 0.5) {
+        const double miscibleWeight = computeMiscibleLiquidWeight(liquidFractions[index]);
+        if (family == 0U || !(miscibleWeight > 0.0)) {
             continue;
         }
         const double meanVolume =
             innerVolumes[index] * halfInverseInnerVolume + outerVolumes[index] * halfInverseOuterVolume;
+        const double miscibleVolume = miscibleWeight * meanVolume;
         std::size_t familySlot = distinctFamilyCount;
         for (std::size_t existing = 0U; existing < distinctFamilyCount; ++existing) {
             if (familyIdsData[existing] == family) {
@@ -204,25 +221,28 @@ RadialInterfaceExchange evaluateRadialInterfaceExchange(const RadialInterfaceInp
         }
         if (familySlot == distinctFamilyCount) {
             familyIdsData[distinctFamilyCount] = family;
-            familyVolumesData[distinctFamilyCount] = meanVolume;
-            familyMassesData[distinctFamilyCount] = meanVolume * densities[index];
+            familyVolumesData[distinctFamilyCount] = miscibleVolume;
+            familyMassesData[distinctFamilyCount] = miscibleVolume * densities[index];
             ++distinctFamilyCount;
         } else {
-            familyVolumesData[familySlot] += meanVolume;
-            familyMassesData[familySlot] += meanVolume * densities[index];
+            familyVolumesData[familySlot] += miscibleVolume;
+            familyMassesData[familySlot] += miscibleVolume * densities[index];
         }
     }
     if (distinctFamilyCount > 0U) {
         for (std::size_t slot = 0U; slot < activeSpeciesCount; ++slot) {
             const std::size_t index = activeIndicesBuffer[slot];
             const std::uint32_t family = inputs.speciesEquations[index]->conservedChemicalFamily;
-            if (family == 0U || liquidFractions[index] < 0.5) {
+            const double miscibleWeight = computeMiscibleLiquidWeight(liquidFractions[index]);
+            if (family == 0U || !(miscibleWeight > 0.0)) {
                 continue;
             }
             for (std::size_t familySlot = 0U; familySlot < distinctFamilyCount; ++familySlot) {
                 if (familyIdsData[familySlot] == family) {
                     if (familyVolumesData[familySlot] > 0.0) {
-                        effectiveDensities[index] = familyMassesData[familySlot] / familyVolumesData[familySlot];
+                        const double familyDensity = familyMassesData[familySlot] / familyVolumesData[familySlot];
+                        effectiveDensities[index] =
+                            (1.0 - miscibleWeight) * densities[index] + miscibleWeight * familyDensity;
                     }
                     break;
                 }

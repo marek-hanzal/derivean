@@ -58,7 +58,7 @@ AdiabaticCellSolution solveCellAdiabaticVolume(const thermodynamics::BoundCompos
         const auto [volumeCubicMeters, temperatureKelvin] = thermodynamics::evaluateVolumeAndTemperatureAtPressure(
             composition, clampedTargetPressure, clampedPreviousEnergy);
         (void)temperatureKelvin;
-        return {volumeCubicMeters, clampedPreviousEnergy};
+        return {volumeCubicMeters, clampedPreviousEnergy, 0.0, false};
     }
 
     // O(1) exact analytical integration whenever the cell stays strictly pure solid or pure liquid across [P0, P1].
@@ -73,15 +73,18 @@ AdiabaticCellSolution solveCellAdiabaticVolume(const thermodynamics::BoundCompos
             std::max(maximumLiquidusAtUpper, thermodynamics::liquidusTemperatureKelvin(*item.equation, upperPressure));
     }
 
-    const double growthFactor = std::exp(totalIntegralDelta / baseHeatCapacity);
+    const double exponentArgument = totalIntegralDelta / baseHeatCapacity;
+    const double growthFactor = std::exp(exponentArgument);
+    const double relativeEnthalpyShift = std::expm1(exponentArgument);
     const double solidStartTemperature = clampedPreviousEnergy / baseHeatCapacity;
     const double solidEndTemperature = solidStartTemperature * growthFactor;
     if (std::max(solidStartTemperature, solidEndTemperature) <= minimumSolidusAtLower) {
-        const double finalEnergy = clampedPreviousEnergy * growthFactor;
+        const double adiabaticEnthalpyWork = clampedPreviousEnergy * relativeEnthalpyShift;
+        const double finalEnergy = clampedPreviousEnergy + adiabaticEnthalpyWork;
         const auto [volumeCubicMeters, temperatureKelvin] =
             thermodynamics::evaluateVolumeAndTemperatureAtPressure(composition, clampedTargetPressure, finalEnergy);
         (void)temperatureKelvin;
-        return {volumeCubicMeters, finalEnergy};
+        return {volumeCubicMeters, finalEnergy, adiabaticEnthalpyWork, false};
     }
 
     const double sensibleLiquidStart = clampedPreviousEnergy - fullLatentHeat;
@@ -89,11 +92,12 @@ AdiabaticCellSolution solveCellAdiabaticVolume(const thermodynamics::BoundCompos
         const double liquidStartTemperature = sensibleLiquidStart / baseHeatCapacity;
         const double liquidEndTemperature = liquidStartTemperature * growthFactor;
         if (std::min(liquidStartTemperature, liquidEndTemperature) >= maximumLiquidusAtUpper) {
-            const double finalEnergy = fullLatentHeat + sensibleLiquidStart * growthFactor;
+            const double adiabaticEnthalpyWork = sensibleLiquidStart * relativeEnthalpyShift;
+            const double finalEnergy = clampedPreviousEnergy + adiabaticEnthalpyWork;
             const auto [volumeCubicMeters, temperatureKelvin] =
                 thermodynamics::evaluateVolumeAndTemperatureAtPressure(composition, clampedTargetPressure, finalEnergy);
             (void)temperatureKelvin;
-            return {volumeCubicMeters, finalEnergy};
+            return {volumeCubicMeters, finalEnergy, adiabaticEnthalpyWork, false};
         }
     }
 
@@ -107,6 +111,8 @@ AdiabaticCellSolution solveCellAdiabaticVolume(const thermodynamics::BoundCompos
     const double energyFloor = 1.0e-12 * clampedPreviousEnergy;
 
     double currentEnergy = clampedPreviousEnergy;
+    double accumulatedAdiabaticWork = 0.0;
+    bool energyFloorClamped = false;
     for (std::uint32_t step = 0U; step < substepCount; ++step) {
         const double startPressure = clampedPreviousPressure + static_cast<double>(step) * pressureStep;
         const double endPressure = (step + 1U == substepCount)
@@ -116,8 +122,9 @@ AdiabaticCellSolution solveCellAdiabaticVolume(const thermodynamics::BoundCompos
         const double substepIntegralDelta = computeThermalExpansionIntegralDelta(items, startPressure, endPressure);
 
         double midpointEnergy = currentEnergy;
+        double midpointTemperature = 0.0;
         for (std::uint32_t iteration = 0U; iteration < maximumMidpointFixedPointIterations; ++iteration) {
-            const double midpointTemperature =
+            midpointTemperature =
                 thermodynamics::solveTemperatureForInternalEnergy(composition, midpointPressure, midpointEnergy);
             const double nextMidpointEnergy =
                 std::max(energyFloor, currentEnergy + 0.5 * midpointTemperature * substepIntegralDelta);
@@ -127,13 +134,23 @@ AdiabaticCellSolution solveCellAdiabaticVolume(const thermodynamics::BoundCompos
             }
             midpointEnergy = nextMidpointEnergy;
         }
-        currentEnergy = std::max(energyFloor, 2.0 * midpointEnergy - currentEnergy);
+        midpointTemperature =
+            thermodynamics::solveTemperatureForInternalEnergy(composition, midpointPressure, midpointEnergy);
+        const double substepWork = midpointTemperature * substepIntegralDelta;
+        const double candidateNextEnergy = currentEnergy + substepWork;
+        if (candidateNextEnergy < energyFloor) {
+            energyFloorClamped = true;
+            currentEnergy = energyFloor;
+        } else {
+            currentEnergy = candidateNextEnergy;
+        }
+        accumulatedAdiabaticWork += substepWork;
     }
 
     const auto [finalVolume, finalTemperature] =
         thermodynamics::evaluateVolumeAndTemperatureAtPressure(composition, clampedTargetPressure, currentEnergy);
     (void)finalTemperature;
-    return {finalVolume, currentEnergy};
+    return {finalVolume, currentEnergy, accumulatedAdiabaticWork, energyFloorClamped};
 }
 
 } // namespace derivean::simulation::radialMechanics

@@ -69,7 +69,11 @@ PhaseProperties evaluateMaterialProperties(const MaterialEquationOfState& equati
         liquidSpecificVolume = specificVolume;
     } else {
         const double solidWeight = 1.0 - liquidFraction;
-        const double liquidWeight = liquidFraction * std::exp(equation.meltingExpansionFraction);
+        const double effectiveMeltingExpansion =
+            equation.meltingExpansionFraction < 0.0
+                ? (equation.meltingExpansionFraction * thermalExpansionPressureFactor(equation, pressurePascals))
+                : equation.meltingExpansionFraction;
+        const double liquidWeight = liquidFraction * std::exp(effectiveMeltingExpansion);
         solidSpecificVolume = specificVolume * (solidWeight / (solidWeight + liquidWeight));
         liquidSpecificVolume = specificVolume - solidSpecificVolume;
     }

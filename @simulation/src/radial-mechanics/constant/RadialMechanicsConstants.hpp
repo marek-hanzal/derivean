@@ -8,9 +8,12 @@ namespace derivean::simulation::radialMechanics {
 // See docs/credits.md#radial-differentiation-and-isostasy-v6.
 inline constexpr double solarGravitationalParameterCubicMetersPerSecondSquared = 1.3271244e20;
 
-// Ratio of solid-elastic to hydrostatic-fluid degree-2 tidal radial Love number (h_2^solid / h_2^fluid ~ 0.61 / 1.93;
-// Love 1909; Murray & Dermott 1999). Fluid shells approach 1.0; solid shells damp to this elastic factor.
-inline constexpr double solidElasticTidalYieldFactor = 0.316;
+// Degree-2 tidal radial Love numbers for Earth-like terrestrial planets (Love 1909; Murray & Dermott 1999 §4.4):
+// hydrostatic fluid magma ocean h_2^fluid = 1 + k_2^fluid ~ 1.93, solid elastic mantle/crust h_2^solid ~ 0.61.
+inline constexpr double fluidDegreeTwoTidalLoveNumber = 1.93;
+inline constexpr double solidElasticDegreeTwoTidalLoveNumber = 0.61;
+inline constexpr double solidElasticTidalYieldFactor =
+    solidElasticDegreeTwoTidalLoveNumber / fluidDegreeTwoTidalLoveNumber;
 
 // Unconditional per-interface species exchange fraction cap per substep (< 0.5 guarantees strict
 // positivity of mass and internal energy across simultaneous inner and outer radial faces).

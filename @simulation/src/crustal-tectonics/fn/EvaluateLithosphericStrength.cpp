@@ -34,7 +34,7 @@ constexpr double maximumLithosphericCreepViscosityPascalSeconds = 1.0e25;
     const double cellEnthalpy = specificHeatCapacity * cellTemperatureKelvin + latentHeatOfFusion * liquidFraction;
     const double deficit = std::max(0.0, lockupEnthalpy - cellEnthalpy);
     const double crustFraction = std::clamp(deficit / std::max(stefanScale, 1.0), 0.0, 1.0);
-    return std::clamp(halfThickness * crustFraction, 0.0, halfThickness);
+    return std::clamp(cellThicknessMeters * crustFraction, 0.0, halfThickness);
 }
 
 [[nodiscard]] double evaluateLocalGeothermTemperatureKelvin(double depthMeters, double cellThicknessMeters,
