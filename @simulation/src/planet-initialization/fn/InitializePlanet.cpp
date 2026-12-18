@@ -54,12 +54,14 @@ struct RadialZoneProfile {
 }
 
 [[nodiscard]] std::vector<double> buildNormalizedRadialBoundaries(std::uint32_t radialLayerCount) {
-    // Inner core occupies [0, 0.16 R], outer core [0.16, 0.54 R], mantle and thin surface lid [0.54, 1.0 R].
+    // Inner core occupies [0, 0.16 R], outer core [0.16, 0.565 R] (volume fraction 0.565^3 = 18.04% matching
+    // compressed metallic Fe core volume ~17.9% at 32.5 wt% Fe so differentiated core fits cleanly below CMB without
+    // stranding iron in lower mantle L2), mantle and thin surface lid [0.565, 1.0 R].
     std::vector<double> boundaries(static_cast<std::size_t>(radialLayerCount) + 2U, 0.0);
     boundaries[0] = 0.0;
     boundaries[1] = 0.16;
     if (radialLayerCount == 8U) {
-        constexpr std::array<double, 8> standardShellOuterFractions{0.35, 0.54, 0.68, 0.80, 0.89, 0.95, 0.985, 1.0};
+        constexpr std::array<double, 8> standardShellOuterFractions{0.36, 0.565, 0.69, 0.80, 0.89, 0.95, 0.985, 1.0};
         for (std::size_t index = 0U; index < 8U; ++index) {
             boundaries[index + 2U] = standardShellOuterFractions[index];
         }

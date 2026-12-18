@@ -2,6 +2,7 @@
 
 #include "matter/fn/MaterialFields.hpp"
 #include "thermal-evolution/fn/EvaluateCellEnergyModel.hpp"
+#include "thermal-evolution/fn/EvaluateMagmaOceanTransport.hpp"
 #include "thermal-evolution/fn/EvaluateSurfaceLidBalance.hpp"
 #include "thermal-evolution/fn/ThermalCellDispatch.hpp"
 #include "thermodynamics/fn/Mixture.hpp"
@@ -20,24 +21,88 @@ struct ScalarCellResidual {
 };
 
 [[nodiscard]] ScalarCellResidual evaluateSingleCellEquation(
-    const CellCaloricTable& caloricTable, const SurfaceLidModel& surfaceLidModel, std::size_t cellIndex,
-    double temperatureKelvin, double diagonalConductanceWattsPerKelvin, double solarPowerWatts, double substepSeconds,
+    const ConductanceNetwork& network, const CellCaloricTable& caloricTable, const SurfaceLidModel& surfaceLidModel,
+    std::span<const double> trialTemperaturesKelvin, std::size_t cellIndex, double temperatureKelvin,
+    double diagonalConductanceWattsPerKelvin, double solarPowerWatts, double substepSeconds,
     double spaceTemperatureFourth, double targetEnergyJoules) noexcept {
     const auto [energyJoules, heatCapacity] =
         evaluateCellEnergyAndHeatCapacity(caloricTable, cellIndex, temperatureKelvin);
     SurfaceLidBalance surfaceBalance{};
+    double cellLiquidFraction = 0.0;
+    double cellLiquidDerivative = 0.0;
+    bool liquidEvaluated = false;
+    const auto ensureLiquid = [&]() noexcept {
+        if (!liquidEvaluated) {
+            const auto [fraction, derivative] =
+                evaluateCellLiquidFractionAndDerivative(caloricTable, cellIndex, temperatureKelvin);
+            cellLiquidFraction = fraction;
+            cellLiquidDerivative = derivative;
+            liquidEvaluated = true;
+        }
+    };
     if (surfaceLidModel.radiationCoefficientsWattsPerKelvinFourth[cellIndex] > 0.0) {
-        const auto [liquidFraction, liquidDerivative] =
-            evaluateCellLiquidFractionAndDerivative(caloricTable, cellIndex, temperatureKelvin);
-        surfaceBalance = evaluateSurfaceLidBalance(surfaceLidModel, cellIndex, temperatureKelvin, liquidFraction,
-                                                   liquidDerivative, solarPowerWatts, spaceTemperatureFourth);
+        ensureLiquid();
+        surfaceBalance = evaluateSurfaceLidBalance(surfaceLidModel, cellIndex, temperatureKelvin, cellLiquidFraction,
+                                                   cellLiquidDerivative, solarPowerWatts, spaceTemperatureFourth);
     }
-    const double valueJoules = energyJoules + substepSeconds * surfaceBalance.emittedPowerWatts +
+
+    double magmaOceanOutgoingWatts = 0.0;
+    double magmaOceanSlopeWattsPerKelvin = 0.0;
+    if (!network.magmaOceanRadialInterfaces.empty() && network.columnCount > 0U && network.radialLayerCount > 0U) {
+        const std::size_t radialLayerCount = static_cast<std::size_t>(network.radialLayerCount);
+        if (cellIndex == 0U) {
+            ensureLiquid();
+            for (std::uint32_t columnIndex = 0U; columnIndex < network.columnCount; ++columnIndex) {
+                const auto& interfaceData =
+                    network.magmaOceanRadialInterfaces[static_cast<std::size_t>(columnIndex) * radialLayerCount];
+                if (!interfaceData.valid) {
+                    continue;
+                }
+                const auto flux = evaluateMagmaOceanInterfaceFlux(interfaceData, temperatureKelvin, cellLiquidFraction,
+                                                                  cellLiquidDerivative,
+                                                                  trialTemperaturesKelvin[interfaceData.upperCellIndex]);
+                magmaOceanOutgoingWatts += flux.upwardPowerWatts;
+                magmaOceanSlopeWattsPerKelvin += flux.lowerTemperatureSlopeWattsPerKelvin;
+            }
+        } else {
+            const std::size_t zeroBased = cellIndex - 1U;
+            const std::size_t columnIndex = zeroBased / radialLayerCount;
+            const std::size_t layerIndex = zeroBased % radialLayerCount;
+            const std::size_t lowerSlot = columnIndex * radialLayerCount + layerIndex;
+            if (lowerSlot < network.magmaOceanRadialInterfaces.size()) {
+                const auto& lowerInterface = network.magmaOceanRadialInterfaces[lowerSlot];
+                if (lowerInterface.valid) {
+                    const double lowerTemperature = trialTemperaturesKelvin[lowerInterface.lowerCellIndex];
+                    const auto [lowerLiquidFraction, lowerLiquidDerivative] = evaluateCellLiquidFractionAndDerivative(
+                        caloricTable, lowerInterface.lowerCellIndex, lowerTemperature);
+                    const auto flux = evaluateMagmaOceanInterfaceFlux(
+                        lowerInterface, lowerTemperature, lowerLiquidFraction, lowerLiquidDerivative, temperatureKelvin);
+                    magmaOceanOutgoingWatts -= flux.upwardPowerWatts;
+                    magmaOceanSlopeWattsPerKelvin += flux.upperTemperatureSlopeWattsPerKelvin;
+                }
+            }
+            if (layerIndex + 1U < radialLayerCount && lowerSlot + 1U < network.magmaOceanRadialInterfaces.size()) {
+                const auto& upperInterface = network.magmaOceanRadialInterfaces[lowerSlot + 1U];
+                if (upperInterface.valid) {
+                    ensureLiquid();
+                    const auto flux = evaluateMagmaOceanInterfaceFlux(
+                        upperInterface, temperatureKelvin, cellLiquidFraction, cellLiquidDerivative,
+                        trialTemperaturesKelvin[upperInterface.upperCellIndex]);
+                    magmaOceanOutgoingWatts += flux.upwardPowerWatts;
+                    magmaOceanSlopeWattsPerKelvin += flux.lowerTemperatureSlopeWattsPerKelvin;
+                }
+            }
+        }
+    }
+
+    const double valueJoules = energyJoules +
+                               substepSeconds * (surfaceBalance.emittedPowerWatts + magmaOceanOutgoingWatts) +
                                substepSeconds * diagonalConductanceWattsPerKelvin * temperatureKelvin -
                                targetEnergyJoules;
-    const double slopeJoulesPerKelvin = heatCapacity +
-                                        substepSeconds * surfaceBalance.emittedPowerDerivativeWattsPerKelvin +
-                                        substepSeconds * diagonalConductanceWattsPerKelvin;
+    const double slopeJoulesPerKelvin =
+        heatCapacity +
+        substepSeconds * (surfaceBalance.emittedPowerDerivativeWattsPerKelvin + magmaOceanSlopeWattsPerKelvin) +
+        substepSeconds * diagonalConductanceWattsPerKelvin;
     return ScalarCellResidual{valueJoules, slopeJoulesPerKelvin};
 }
 
@@ -74,7 +139,8 @@ bool relaxStalledThermalCells(const ConductanceNetwork& network, const CellCalor
         const double maximumAllowedTemperature = caloricTable.maximumSupportedTemperatureKelvin[cellIndex];
         double currentTemperature =
             std::clamp(trialTemperaturesKelvin[cellIndex], minimumTemperatureFloorKelvin, maximumAllowedTemperature);
-        auto currentResidual = evaluateSingleCellEquation(caloricTable, surfaceLidModel, cellIndex, currentTemperature,
+        auto currentResidual = evaluateSingleCellEquation(network, caloricTable, surfaceLidModel,
+                                                          trialTemperaturesKelvin, cellIndex, currentTemperature,
                                                           diagonalConductance, solarPowerWatts, substepSeconds,
                                                           spaceTemperatureFourth, targetEnergyJoules);
         const double absoluteTolerance = 1.0e-13 * cellScale;
@@ -87,7 +153,8 @@ bool relaxStalledThermalCells(const ConductanceNetwork& network, const CellCalor
         if (currentResidual.valueJoules > 0.0) {
             for (int expansion = 0; expansion < 48 && lowerBound > minimumTemperatureFloorKelvin; ++expansion) {
                 lowerBound = std::max(minimumTemperatureFloorKelvin, 0.5 * lowerBound);
-                const auto probe = evaluateSingleCellEquation(caloricTable, surfaceLidModel, cellIndex, lowerBound,
+                const auto probe = evaluateSingleCellEquation(network, caloricTable, surfaceLidModel,
+                                                              trialTemperaturesKelvin, cellIndex, lowerBound,
                                                               diagonalConductance, solarPowerWatts, substepSeconds,
                                                               spaceTemperatureFourth, targetEnergyJoules);
                 if (probe.valueJoules <= 0.0) {
@@ -98,7 +165,8 @@ bool relaxStalledThermalCells(const ConductanceNetwork& network, const CellCalor
         } else {
             for (int expansion = 0; expansion < 48 && upperBound < maximumAllowedTemperature; ++expansion) {
                 upperBound = std::min(maximumAllowedTemperature, std::max(2.0 * upperBound, upperBound + 200.0));
-                const auto probe = evaluateSingleCellEquation(caloricTable, surfaceLidModel, cellIndex, upperBound,
+                const auto probe = evaluateSingleCellEquation(network, caloricTable, surfaceLidModel,
+                                                              trialTemperaturesKelvin, cellIndex, upperBound,
                                                               diagonalConductance, solarPowerWatts, substepSeconds,
                                                               spaceTemperatureFourth, targetEnergyJoules);
                 if (probe.valueJoules >= 0.0) {
@@ -110,7 +178,8 @@ bool relaxStalledThermalCells(const ConductanceNetwork& network, const CellCalor
 
         currentTemperature = 0.5 * (lowerBound + upperBound);
         for (int iteration = 0; iteration < 56; ++iteration) {
-            currentResidual = evaluateSingleCellEquation(caloricTable, surfaceLidModel, cellIndex, currentTemperature,
+            currentResidual = evaluateSingleCellEquation(network, caloricTable, surfaceLidModel,
+                                                         trialTemperaturesKelvin, cellIndex, currentTemperature,
                                                          diagonalConductance, solarPowerWatts, substepSeconds,
                                                          spaceTemperatureFourth, targetEnergyJoules);
             if (std::abs(currentResidual.valueJoules) <= absoluteTolerance ||

@@ -13,6 +13,7 @@
 #include "thermal-evolution/fn/ComputeRadiogenicHeating.hpp"
 #include "thermal-evolution/fn/ComputeSurfaceInsolation.hpp"
 #include "thermal-evolution/fn/EvaluateCellEnergyModel.hpp"
+#include "thermal-evolution/fn/EvaluateMagmaOceanTransport.hpp"
 #include "thermal-evolution/fn/EvaluateSurfaceLidBalance.hpp"
 #include "thermal-evolution/fn/EvaluateThermalResidual.hpp"
 #include "thermal-evolution/fn/SolveThermalSubstep.hpp"
@@ -170,6 +171,9 @@ std::expected<ThermalStepResult, std::string> evolveThermalState(
             return std::unexpected(std::move(builtNetwork.error()));
         }
         network = std::move(*builtNetwork);
+        if (configuration.enableMagmaOceanConvectiveTransport) {
+            populateMagmaOceanRadialInterfaces(fields, initialStates, laws, *cellProperties, network, workQueue);
+        }
     } else {
         network.cellCount = totalCells;
         network.rowOffsets.assign(totalCells + 1U, 0U);

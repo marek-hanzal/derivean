@@ -1,6 +1,7 @@
 #pragma once
 
 #include "thermal-evolution/fn/EvaluateCellEnergyModel.hpp"
+#include "thermal-evolution/fn/EvaluateMagmaOceanTransport.hpp"
 #include "thermal-evolution/fn/EvaluateSurfaceLidBalance.hpp"
 #include "thermal-evolution/schema/ConductanceNetwork.hpp"
 #include "thermal-evolution/schema/SurfaceLidModel.hpp"
@@ -34,7 +35,8 @@ struct ResidualEvaluation {
     std::span<const double> initialEnergiesJoules, std::span<const double> radiogenicEnergiesJoules,
     std::span<const double> solarPowersWatts, std::span<const double> cellEnergyScalesJoules,
     std::span<const double> temperaturesKelvin, double substepSeconds, double spaceTemperatureFourth,
-    std::vector<double>& residualOut, std::vector<double>* diagonalBaseOut, core::WorkQueue* workQueue = nullptr);
+    std::vector<double>& residualOut, std::vector<double>* diagonalBaseOut, core::WorkQueue* workQueue = nullptr,
+    std::vector<MagmaOceanInterfaceFlux>* magmaOceanFluxesOut = nullptr);
 
 // Selects the next deterministic adaptive substep duration bounded by the maximum fractional
 // temperature change rate and guaranteed geometric coverage of the remaining interval budget.

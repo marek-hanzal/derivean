@@ -1,8 +1,9 @@
-// Cohesive implicit thermal residual & diagonal-Jacobian evaluator (~262 lines): gathers pair conduction,
-// radiogenic sources, and radiative surface cooling using deterministic fixed-chunk reductions.
+// Cohesive implicit thermal residual, adaptive substepper & ledger evaluator (~425 lines): gathers pair conduction,
+// radial magma-ocean transport, radiogenic sources, and radiative surface cooling with deterministic fixed-chunk reductions.
 #include "thermal-evolution/fn/EvaluateThermalResidual.hpp"
 
 #include "matter/fn/MaterialTotals.hpp"
+#include "rheology/fn/ShearViscosity.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
@@ -17,6 +18,103 @@ namespace {
 
 constexpr std::size_t thermalResidualChunkSize = 1024U;
 constexpr std::size_t inlineThermalChunkCapacity = 256U;
+constexpr std::uint32_t magmaOceanFluxColumnChunkSize = 512U;
+
+void evaluateAllMagmaOceanInterfaceFluxes(const ConductanceNetwork& network, const CellCaloricTable& caloricTable,
+                                          std::span<const double> temperaturesKelvin,
+                                          std::vector<MagmaOceanInterfaceFlux>& fluxesOut,
+                                          core::WorkQueue* workQueue) {
+    const std::size_t interfaceCount = network.magmaOceanRadialInterfaces.size();
+    fluxesOut.resize(interfaceCount);
+    if (interfaceCount == 0U || network.columnCount == 0U || network.radialLayerCount == 0U) {
+        return;
+    }
+    const std::uint32_t columnCount = network.columnCount;
+    const std::uint32_t radialLayerCount = network.radialLayerCount;
+    const auto [centralCoreLiquidFraction, centralCoreLiquidDerivative] =
+        evaluateCellLiquidFractionAndDerivative(caloricTable, 0U, temperaturesKelvin[0]);
+    const double centralCoreTemperature = temperaturesKelvin[0];
+
+    const auto evaluateColumnChunk = [&](std::size_t chunkIndex) noexcept {
+        const std::uint32_t beginColumn = static_cast<std::uint32_t>(chunkIndex * magmaOceanFluxColumnChunkSize);
+        const std::uint32_t endColumn = static_cast<std::uint32_t>(
+            std::min<std::size_t>(static_cast<std::size_t>(beginColumn) + magmaOceanFluxColumnChunkSize, columnCount));
+        for (std::uint32_t columnIndex = beginColumn; columnIndex < endColumn; ++columnIndex) {
+            const std::size_t columnBase = static_cast<std::size_t>(columnIndex) * radialLayerCount;
+            for (std::uint32_t upperLayer = 0U; upperLayer < radialLayerCount; ++upperLayer) {
+                const std::size_t slot = columnBase + upperLayer;
+                const auto& interfaceData = network.magmaOceanRadialInterfaces[slot];
+                if (!interfaceData.valid) {
+                    fluxesOut[slot] = {};
+                    continue;
+                }
+                const double upperTemperature = temperaturesKelvin[interfaceData.upperCellIndex];
+                if (upperLayer == 0U) {
+                    fluxesOut[slot] = evaluateMagmaOceanInterfaceFlux(
+                        interfaceData, centralCoreTemperature, centralCoreLiquidFraction, centralCoreLiquidDerivative,
+                        upperTemperature);
+                } else {
+                    const double lowerTemperature = temperaturesKelvin[interfaceData.lowerCellIndex];
+                    const auto [lowerLiquidFraction, lowerLiquidDerivative] = evaluateCellLiquidFractionAndDerivative(
+                        caloricTable, interfaceData.lowerCellIndex, lowerTemperature);
+                    fluxesOut[slot] = evaluateMagmaOceanInterfaceFlux(
+                        interfaceData, lowerTemperature, lowerLiquidFraction, lowerLiquidDerivative, upperTemperature);
+                }
+            }
+        }
+    };
+
+    const std::size_t chunkCount =
+        std::max<std::size_t>(1U, (static_cast<std::size_t>(columnCount) + magmaOceanFluxColumnChunkSize - 1U) /
+                                      magmaOceanFluxColumnChunkSize);
+    if (workQueue != nullptr && chunkCount >= 2U) {
+        workQueue->runBatch(chunkCount, evaluateColumnChunk);
+    } else {
+        for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+            evaluateColumnChunk(chunkIndex);
+        }
+    }
+}
+
+double accumulateCellMagmaOceanOutgoingWatts(const ConductanceNetwork& network,
+                                             std::span<const MagmaOceanInterfaceFlux> magmaOceanFluxes,
+                                             std::size_t cellIndex) noexcept {
+    if (magmaOceanFluxes.empty() || network.columnCount == 0U || network.radialLayerCount == 0U) {
+        return 0.0;
+    }
+    const std::size_t radialLayerCount = static_cast<std::size_t>(network.radialLayerCount);
+    if (cellIndex == 0U) {
+        world::CompensatedSum powerSum{};
+        for (std::uint32_t columnIndex = 0U; columnIndex < network.columnCount; ++columnIndex) {
+            const auto& flux = magmaOceanFluxes[static_cast<std::size_t>(columnIndex) * radialLayerCount];
+            if (flux.upwardPowerWatts > 0.0) {
+                world::accumulate(powerSum, flux.upwardPowerWatts);
+            }
+        }
+        return world::combined(powerSum);
+    }
+    const std::size_t zeroBased = cellIndex - 1U;
+    const std::size_t columnIndex = zeroBased / radialLayerCount;
+    const std::size_t layerIndex = zeroBased % radialLayerCount;
+    const std::size_t lowerSlot = columnIndex * radialLayerCount + layerIndex;
+    double netOutgoingPowerWatts = 0.0;
+    if (lowerSlot < magmaOceanFluxes.size()) {
+        const auto& incomingFlux = magmaOceanFluxes[lowerSlot];
+        if (incomingFlux.upwardPowerWatts > 0.0) {
+            netOutgoingPowerWatts -= incomingFlux.upwardPowerWatts;
+        }
+    }
+    if (layerIndex + 1U < radialLayerCount) {
+        const std::size_t upperSlot = lowerSlot + 1U;
+        if (upperSlot < magmaOceanFluxes.size()) {
+            const auto& outgoingFlux = magmaOceanFluxes[upperSlot];
+            if (outgoingFlux.upwardPowerWatts > 0.0) {
+                netOutgoingPowerWatts += outgoingFlux.upwardPowerWatts;
+            }
+        }
+    }
+    return netOutgoingPowerWatts;
+}
 
 } // namespace
 
@@ -49,7 +147,19 @@ ResidualEvaluation evaluateBackwardEulerResidual(
     std::span<const double> initialEnergiesJoules, std::span<const double> radiogenicEnergiesJoules,
     std::span<const double> solarPowersWatts, std::span<const double> cellEnergyScalesJoules,
     std::span<const double> temperaturesKelvin, double substepSeconds, double spaceTemperatureFourth,
-    std::vector<double>& residualOut, std::vector<double>* diagonalBaseOut, core::WorkQueue* workQueue) {
+    std::vector<double>& residualOut, std::vector<double>* diagonalBaseOut, core::WorkQueue* workQueue,
+    std::vector<MagmaOceanInterfaceFlux>* magmaOceanFluxesOut) {
+    std::vector<MagmaOceanInterfaceFlux> localMagmaOceanFluxes;
+    std::vector<MagmaOceanInterfaceFlux>& activeMagmaOceanFluxes =
+        magmaOceanFluxesOut != nullptr ? *magmaOceanFluxesOut : localMagmaOceanFluxes;
+    if (!network.magmaOceanRadialInterfaces.empty()) {
+        evaluateAllMagmaOceanInterfaceFluxes(network, caloricTable, temperaturesKelvin, activeMagmaOceanFluxes,
+                                             workQueue);
+    } else {
+        activeMagmaOceanFluxes.clear();
+    }
+    const std::span<const MagmaOceanInterfaceFlux> magmaOceanFluxView{activeMagmaOceanFluxes};
+
     const std::size_t totalCells = network.cellCount;
     const std::size_t chunkCount = (totalCells + thermalResidualChunkSize - 1U) / thermalResidualChunkSize;
     std::array<double, inlineThermalChunkCapacity> inlineMaximums{};
@@ -93,6 +203,9 @@ ResidualEvaluation evaluateBackwardEulerResidual(
             for (std::size_t entry = rowBegin; entry < rowEnd; ++entry) {
                 conductionPowerWatts += network.neighborConductancesWattsPerKelvin[entry] *
                                         (temperature - temperaturesKelvin[network.neighborCells[entry]]);
+            }
+            if (!magmaOceanFluxView.empty()) {
+                conductionPowerWatts += accumulateCellMagmaOceanOutgoingWatts(network, magmaOceanFluxView, cellIndex);
             }
 
             const double residual = equationOfStateEnergyJoules - initialEnergiesJoules[cellIndex] -
@@ -140,6 +253,8 @@ double computeAdaptiveSubstepSeconds(const ConductanceNetwork& network, const Ce
     if (substepsRemaining <= 1U) {
         return remainingSeconds;
     }
+    // Internal turbulent magma-ocean adiabatic equilibration is handled unconditionally stably by the exact implicit
+    // Backward Euler radial Jacobian; size adaptive substeps strictly by physical radiative, conductive, and source rates.
     const std::size_t totalCells = network.cellCount;
     const std::size_t chunkCount = (totalCells + thermalResidualChunkSize - 1U) / thermalResidualChunkSize;
     std::array<double, inlineThermalChunkCapacity> inlineMinimums{};
@@ -177,9 +292,54 @@ double computeAdaptiveSubstepSeconds(const ConductanceNetwork& network, const Ce
             }
             const double netPowerWatts =
                 radiogenicPowersWatts[cellIndex] + solarPowerWatts - emittedWatts - conductionWatts;
-            const double temperatureRateKelvinPerSecond = std::abs(netPowerWatts) / heatCapacity;
+            const double allowedDeltaKelvin = maximumRelativeTemperatureChange * std::max(temperature, 100.0);
+            double effectiveHeatCapacity = heatCapacity;
+            if (emittedWatts > 0.0 && !network.magmaOceanRadialInterfaces.empty() && cellIndex > 0U &&
+                network.columnCount > 0U && network.radialLayerCount > 1U) {
+                const std::size_t radialLayerCount = static_cast<std::size_t>(network.radialLayerCount);
+                const std::size_t zeroBased = cellIndex - 1U;
+                const std::size_t columnIndex = zeroBased / radialLayerCount;
+                const std::size_t layerIndex = zeroBased % radialLayerCount;
+                if (layerIndex + 1U == radialLayerCount) {
+                    double chainCoupling = 1.0;
+                    double accumulatedAdiabaticMarginKelvin = allowedDeltaKelvin;
+                    for (std::size_t upperLayer = layerIndex; upperLayer > 0U; --upperLayer) {
+                        const std::size_t slot = columnIndex * radialLayerCount + upperLayer;
+                        if (slot >= network.magmaOceanRadialInterfaces.size()) {
+                            break;
+                        }
+                        const auto& interfaceData = network.magmaOceanRadialInterfaces[slot];
+                        if (!interfaceData.valid) {
+                            break;
+                        }
+                        const double lowerTemperature = temperaturesKelvin[interfaceData.lowerCellIndex];
+                        const double upperTemperature = temperaturesKelvin[interfaceData.upperCellIndex];
+                        const double prospectiveExcessKelvin =
+                            interfaceData.adiabaticTemperatureRatio * lowerTemperature -
+                            (upperTemperature - accumulatedAdiabaticMarginKelvin);
+                        if (!(prospectiveExcessKelvin > 0.0)) {
+                            break;
+                        }
+                        const auto [lowerLiquidFraction, unusedDerivative] = evaluateCellLiquidFractionAndDerivative(
+                            caloricTable, interfaceData.lowerCellIndex, lowerTemperature);
+                        const double lowerMobility = rheology::computeSmoothFluidMobilityFactor(
+                            lowerLiquidFraction, interfaceData.percolationThreshold);
+                        chainCoupling *= lowerMobility;
+                        if (chainCoupling < 1.0e-3) {
+                            break;
+                        }
+                        const auto [unusedLowerEnergy, lowerHeatCapacity] = evaluateCellEnergyAndHeatCapacity(
+                            caloricTable, interfaceData.lowerCellIndex, lowerTemperature);
+                        effectiveHeatCapacity += chainCoupling * lowerHeatCapacity;
+                        accumulatedAdiabaticMarginKelvin =
+                            std::min(prospectiveExcessKelvin,
+                                     accumulatedAdiabaticMarginKelvin /
+                                         std::max(interfaceData.adiabaticTemperatureRatio, 0.1));
+                    }
+                }
+            }
+            const double temperatureRateKelvinPerSecond = std::abs(netPowerWatts) / effectiveHeatCapacity;
             if (temperatureRateKelvinPerSecond > 1.0e-30) {
-                const double allowedDeltaKelvin = maximumRelativeTemperatureChange * std::max(temperature, 100.0);
                 localMinimum = std::min(localMinimum, allowedDeltaKelvin / temperatureRateKelvinPerSecond);
             }
         }

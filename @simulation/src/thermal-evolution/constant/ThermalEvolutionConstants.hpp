@@ -25,4 +25,11 @@ inline constexpr double defaultEnergyBalanceRelativeTolerance = 1.0e-10;
 inline constexpr double defaultMoltenConvectiveSkinMeters = 0.010;
 inline constexpr double defaultMinimumSolidChillCrustMeters = 1.0;
 
+// Soft-turbulence high-Rayleigh magma-ocean convective heat-flux prefactor Nu = 0.089 * Ra^(1/3) (Priestley 1959;
+// Siggia 1994; Solomatov 2000 Eq. 11; Lebrun et al. 2013 Eq. 4): thickness-independent turbulent radial transport
+// active smoothly above Costa et al. (2009) rheological lock-up on super-adiabatic, chemically miscible interfaces.
+inline constexpr double magmaOceanTurbulentConvectionPrefactor = 0.089;
+inline constexpr double magmaOceanChemicalStratificationReferenceContrastKelvin = 1000.0;
+inline constexpr double magmaOceanCriticalChemicalBuoyancyRatio = 1.0;
+
 } // namespace derivean::simulation::thermalEvolution

@@ -24,6 +24,7 @@ struct ThermalStepConfiguration {
     bool enableRadiogenicHeating = true;
     bool enableTidalHeating = true;
     bool enableThermalConduction = true;
+    bool enableMagmaOceanConvectiveTransport = true;
 };
 
 } // namespace derivean::simulation::thermalEvolution

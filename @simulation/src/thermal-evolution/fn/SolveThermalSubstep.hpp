@@ -3,7 +3,9 @@
 #include "matter/schema/CompensatedSum.hpp"
 #include "matter/schema/MaterialFields.hpp"
 #include "thermal-evolution/fn/EvaluateCellEnergyModel.hpp"
+#include "thermal-evolution/fn/EvaluateMagmaOceanTransport.hpp"
 #include "thermal-evolution/fn/SolveLinearThermalSystem.hpp"
+#include "thermal-evolution/fn/SolveMagmaOceanLinearSystem.hpp"
 #include "thermal-evolution/schema/ConductanceNetwork.hpp"
 #include "thermal-evolution/schema/SurfaceLidModel.hpp"
 #include "thermal-evolution/schema/ThermalStepConfiguration.hpp"
@@ -20,6 +22,7 @@ namespace derivean::simulation::thermalEvolution {
 // Reusable scratch buffers across adaptive substeps to avoid repeated heap allocations.
 struct ThermalSubstepWorkspace {
     LinearSolverWorkspace linear;
+    MagmaOceanLinearSolverWorkspace magmaOceanLinear;
     std::vector<double> cellEnergyScalesJoules;
     std::vector<double> trialTemperaturesKelvin;
     std::vector<double> candidateTemperaturesKelvin;
@@ -31,6 +34,8 @@ struct ThermalSubstepWorkspace {
     std::vector<double> temperatureDeltaKelvin;
     std::vector<double> chunkMaximumSteps;
     std::vector<world::CompensatedSum> cellConductionChanges;
+    std::vector<MagmaOceanInterfaceFlux> magmaOceanFluxes;
+    std::vector<MagmaOceanInterfaceFlux> candidateMagmaOceanFluxes;
 };
 
 struct ThermalSubstepLedger {

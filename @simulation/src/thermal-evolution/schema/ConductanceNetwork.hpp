@@ -1,6 +1,7 @@
 #pragma once
 
 #include "thermal-evolution/schema/ConductanceEdge.hpp"
+#include "thermal-evolution/schema/MagmaOceanRadialInterface.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -19,6 +20,9 @@ struct ConductanceNetwork {
     std::vector<std::uint32_t> neighborCells;
     std::vector<double> neighborConductancesWattsPerKelvin;
     std::vector<double> diagonalConductanceSumsWattsPerKelvin;
+    // Optional direct-indexed [columnIndex * radialLayerCount + upperLayerIndex] radial turbulent magma-ocean
+    // convective interfaces (empty whenever magma-ocean convective transport is disabled).
+    std::vector<MagmaOceanRadialInterface> magmaOceanRadialInterfaces;
 };
 
 } // namespace derivean::simulation::thermalEvolution

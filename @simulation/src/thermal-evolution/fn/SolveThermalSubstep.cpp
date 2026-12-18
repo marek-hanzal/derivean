@@ -87,7 +87,7 @@ std::expected<ThermalSubstepLedger, std::string> solveThermalSubstep(
         ResidualEvaluation currentEvaluation = evaluateBackwardEulerResidual(
             network, caloricTable, surfaceLidModel, energiesJoules, radiogenicEnergiesJoules, solarPowersWatts,
             workspace.cellEnergyScalesJoules, workspace.trialTemperaturesKelvin, substepSeconds, spaceTemperatureFourth,
-            workspace.residualJoules, &workspace.diagonalBaseJoulesPerKelvin, workQueue);
+            workspace.residualJoules, &workspace.diagonalBaseJoulesPerKelvin, workQueue, &workspace.magmaOceanFluxes);
         double lastMaximumScaledResidual = currentEvaluation.maximumScaledResidual;
 
         for (std::uint32_t newtonIteration = 0U; newtonIteration < configuration.maximumNewtonIterations;
@@ -106,12 +106,33 @@ std::expected<ThermalSubstepLedger, std::string> solveThermalSubstep(
                         workspace.rightHandSideJoules[cellIndex] = -workspace.residualJoules[cellIndex];
                     }
                 });
+
+            bool hasActiveMagmaOceanCoupling = false;
+            if (!network.magmaOceanRadialInterfaces.empty() &&
+                workspace.magmaOceanFluxes.size() == network.magmaOceanRadialInterfaces.size()) {
+                for (const auto& flux : workspace.magmaOceanFluxes) {
+                    if (flux.lowerTemperatureSlopeWattsPerKelvin > 0.0 ||
+                        flux.upperTemperatureSlopeWattsPerKelvin > 0.0) {
+                        hasActiveMagmaOceanCoupling = true;
+                        break;
+                    }
+                }
+            }
+
             std::uint32_t linearIterations = 0U;
-            if (auto solved = solveLinearThermalSystem(
-                    network, workspace.diagonalBaseJoulesPerKelvin, substepSeconds, workspace.rightHandSideJoules,
-                    configuration.conjugateGradientRelativeTolerance, configuration.maximumConjugateGradientIterations,
-                    workspace.linear, workspace.temperatureDeltaKelvin, linearIterations, workQueue);
-                !solved) {
+            auto solved =
+                hasActiveMagmaOceanCoupling
+                    ? solveMagmaOceanLinearThermalSystem(
+                          network, workspace.diagonalBaseJoulesPerKelvin, workspace.magmaOceanFluxes, substepSeconds,
+                          workspace.rightHandSideJoules, configuration.conjugateGradientRelativeTolerance,
+                          configuration.maximumConjugateGradientIterations, workspace.magmaOceanLinear,
+                          workspace.temperatureDeltaKelvin, linearIterations, workQueue)
+                    : solveLinearThermalSystem(
+                          network, workspace.diagonalBaseJoulesPerKelvin, substepSeconds, workspace.rightHandSideJoules,
+                          configuration.conjugateGradientRelativeTolerance,
+                          configuration.maximumConjugateGradientIterations, workspace.linear,
+                          workspace.temperatureDeltaKelvin, linearIterations, workQueue);
+            if (!solved) {
                 return std::unexpected(std::move(solved.error()));
             }
             totalLinearIterations += linearIterations;
@@ -151,7 +172,7 @@ std::expected<ThermalSubstepLedger, std::string> solveThermalSubstep(
                     network, caloricTable, surfaceLidModel, energiesJoules, radiogenicEnergiesJoules, solarPowersWatts,
                     workspace.cellEnergyScalesJoules, workspace.candidateTemperaturesKelvin, substepSeconds,
                     spaceTemperatureFourth, workspace.candidateResidualJoules,
-                    &workspace.candidateDiagonalBaseJoulesPerKelvin, workQueue);
+                    &workspace.candidateDiagonalBaseJoulesPerKelvin, workQueue, &workspace.candidateMagmaOceanFluxes);
                 if (std::isfinite(acceptedEvaluation.scaledMeritNormSquared) &&
                     (acceptedEvaluation.scaledMeritNormSquared <=
                          (1.0 - 1.0e-4 * dampingFactor) * currentEvaluation.scaledMeritNormSquared ||
@@ -172,6 +193,7 @@ std::expected<ThermalSubstepLedger, std::string> solveThermalSubstep(
                 workspace.trialTemperaturesKelvin.swap(workspace.candidateTemperaturesKelvin);
                 workspace.residualJoules.swap(workspace.candidateResidualJoules);
                 workspace.diagonalBaseJoulesPerKelvin.swap(workspace.candidateDiagonalBaseJoulesPerKelvin);
+                workspace.magmaOceanFluxes.swap(workspace.candidateMagmaOceanFluxes);
                 currentEvaluation = acceptedEvaluation;
                 lastMaximumScaledResidual = acceptedEvaluation.maximumScaledResidual;
             }
@@ -184,7 +206,7 @@ std::expected<ThermalSubstepLedger, std::string> solveThermalSubstep(
                     network, caloricTable, surfaceLidModel, energiesJoules, radiogenicEnergiesJoules, solarPowersWatts,
                     workspace.cellEnergyScalesJoules, workspace.trialTemperaturesKelvin, substepSeconds,
                     spaceTemperatureFourth, workspace.residualJoules, &workspace.diagonalBaseJoulesPerKelvin,
-                    workQueue);
+                    workQueue, &workspace.magmaOceanFluxes);
                 lastMaximumScaledResidual = currentEvaluation.maximumScaledResidual;
                 stepAccepted = true;
             }
@@ -242,6 +264,36 @@ std::expected<ThermalSubstepLedger, std::string> solveThermalSubstep(
                     const double transferJoules = substepSeconds * neighborConductances[entry] *
                                                   (trialTemperatures[neighborCells[entry]] - temperature);
                     world::accumulate(conductiveChange, transferJoules);
+                }
+                if (!workspace.magmaOceanFluxes.empty() && network.columnCount > 0U && network.radialLayerCount > 0U) {
+                    const std::size_t radialLayerCount = static_cast<std::size_t>(network.radialLayerCount);
+                    if (cellIndex == 0U) {
+                        for (std::uint32_t columnIndex = 0U; columnIndex < network.columnCount; ++columnIndex) {
+                            const double upwardPower =
+                                workspace.magmaOceanFluxes[static_cast<std::size_t>(columnIndex) * radialLayerCount]
+                                    .upwardPowerWatts;
+                            if (upwardPower > 0.0) {
+                                world::accumulate(conductiveChange, -substepSeconds * upwardPower);
+                            }
+                        }
+                    } else {
+                        const std::size_t zeroBased = cellIndex - 1U;
+                        const std::size_t columnIndex = zeroBased / radialLayerCount;
+                        const std::size_t layerIndex = zeroBased % radialLayerCount;
+                        const std::size_t lowerSlot = columnIndex * radialLayerCount + layerIndex;
+                        if (lowerSlot < workspace.magmaOceanFluxes.size()) {
+                            const double incomingPower = workspace.magmaOceanFluxes[lowerSlot].upwardPowerWatts;
+                            if (incomingPower > 0.0) {
+                                world::accumulate(conductiveChange, substepSeconds * incomingPower);
+                            }
+                        }
+                        if (layerIndex + 1U < radialLayerCount && lowerSlot + 1U < workspace.magmaOceanFluxes.size()) {
+                            const double outgoingPower = workspace.magmaOceanFluxes[lowerSlot + 1U].upwardPowerWatts;
+                            if (outgoingPower > 0.0) {
+                                world::accumulate(conductiveChange, -substepSeconds * outgoingPower);
+                            }
+                        }
+                    }
                 }
                 const double conductiveChangeJoules = world::combined(conductiveChange);
                 const double solarPowerWatts = solarPowersWatts[cellIndex];

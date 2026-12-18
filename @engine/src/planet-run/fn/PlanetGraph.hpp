@@ -30,8 +30,10 @@ namespace derivean::engine::planetRun {
     return {simulation::graph::CalculationAction::reject, {}, std::move(reason)};
 }
 
-// Exact rational interval bisection for symmetric second-order Strang (1968) operator splitting:
-// Thermal(dt/2) -> Radial(dt) -> ConvectionAndTectonics(dt) -> SurfaceFlow(dt) -> Thermal(dt/2).
+// Exact rational interval bisection for symmetric second-order Strang (1968) operator splitting around tectonics &
+// surface flow, preceded by fast radial buoyancy settling / hydrostatic relaxation so Year-0 core iron settling
+// (tau ~ 0.3 yr) executes while the magma ocean is molten before thermal cooling radiates the magma ocean to lock-up:
+// Radial(dt) -> Thermal(dt/2) -> ConvectionAndTectonics(dt) -> SurfaceFlow(dt) -> Thermal(dt/2).
 [[nodiscard]] inline std::pair<simulation::time::PhysicalInterval, simulation::time::PhysicalInterval>
 splitPhysicalIntervalForStrang(const simulation::time::PhysicalInterval& interval) noexcept {
     const simulation::time::ExactSeconds firstHalfDuration = interval.durationSeconds / 2U;
@@ -96,33 +98,21 @@ evolveGatedPlanetThermalState(simulation::planetInitialization::PhysicsStage phy
             .ledger = makeZeroThermalEnergyLedger(stateFields),
         };
     }
-    return simulation::thermalEvolution::evolveThermalState(stateFields, states, interval, std::move(token), queue);
-}
-
-[[nodiscard]] inline std::tuple<FirstHalfThermalFields, FirstHalfThermalMaterial, FirstHalfThermalLedger,
-                                FirstHalfThermalDecision>
-evolvePlanetThermalStateFirstHalf(const CommittedFields& fields, const CommittedMaterial& initialMaterial,
-                                  const StepContext& context, const StepCancellation& cancellation) {
-    const auto [firstHalfInterval, secondHalfInterval] = splitPhysicalIntervalForStrang(context.value.physicalInterval);
-    (void)secondHalfInterval;
-    const auto physicsStage = context.value.physicsStage;
-    return runPlanetEvolutionStage<FirstHalfThermalFields, FirstHalfThermalMaterial, FirstHalfThermalLedger,
-                                   FirstHalfThermalDecision>(
-        fields, initialMaterial, firstHalfInterval, context.value.workQueue, cancellation,
-        "Missing committed material fields or thermodynamic states", false,
-        [physicsStage](const auto& stateFields, const auto& states, const auto& interval, std::stop_token token,
-                       core::WorkQueue* queue) {
-            return evolveGatedPlanetThermalState(physicsStage, stateFields, states, interval, std::move(token), queue);
-        });
+    auto thermalConfiguration = simulation::thermalEvolution::makeDefaultThermalStepConfiguration();
+    thermalConfiguration.enableMagmaOceanConvectiveTransport =
+        simulation::planetInitialization::isMantleConvectionEnabled(physicsStage);
+    return simulation::thermalEvolution::evolveThermalState(stateFields, states, interval,
+                                                            simulation::thermodynamics::defaultComponentLaws(),
+                                                            thermalConfiguration, std::move(token), queue);
 }
 
 [[nodiscard]] inline std::tuple<RadialFields, RadialMaterial, ComputedRadialLedger, RadialMechanicsDecision>
-evolvePlanetRadialMechanics(const FirstHalfThermalFields& fields, const FirstHalfThermalMaterial& thermalMaterial,
+evolvePlanetRadialMechanics(const CommittedFields& fields, const CommittedMaterial& initialMaterial,
                             const StepContext& context, const StepCancellation& cancellation) {
     const auto physicsStage = context.value.physicsStage;
     return runPlanetEvolutionStage<RadialFields, RadialMaterial, ComputedRadialLedger, RadialMechanicsDecision>(
-        fields, thermalMaterial, context.value.physicalInterval, context.value.workQueue, cancellation,
-        "Missing first-half thermal material fields or thermodynamic states", false,
+        fields, initialMaterial, context.value.physicalInterval, context.value.workQueue, cancellation,
+        "Missing committed material fields or thermodynamic states", false,
         [physicsStage](
             const auto& stateFields, const auto& states, const auto& interval, std::stop_token token,
             core::WorkQueue* queue) -> std::expected<simulation::radialMechanics::RadialMechanicsResult, std::string> {
@@ -145,23 +135,41 @@ evolvePlanetRadialMechanics(const FirstHalfThermalFields& fields, const FirstHal
         });
 }
 
+[[nodiscard]] inline std::tuple<FirstHalfThermalFields, FirstHalfThermalMaterial, FirstHalfThermalLedger,
+                                FirstHalfThermalDecision>
+evolvePlanetThermalStateFirstHalf(const RadialFields& fields, const RadialMaterial& radialMaterial,
+                                  const StepContext& context, const StepCancellation& cancellation) {
+    const auto [firstHalfInterval, secondHalfInterval] = splitPhysicalIntervalForStrang(context.value.physicalInterval);
+    (void)secondHalfInterval;
+    const auto physicsStage = context.value.physicsStage;
+    return runPlanetEvolutionStage<FirstHalfThermalFields, FirstHalfThermalMaterial, FirstHalfThermalLedger,
+                                   FirstHalfThermalDecision>(
+        fields, radialMaterial, firstHalfInterval, context.value.workQueue, cancellation,
+        "Missing radial material fields or thermodynamic states", false,
+        [physicsStage](const auto& stateFields, const auto& states, const auto& interval, std::stop_token token,
+                       core::WorkQueue* queue) {
+            return evolveGatedPlanetThermalState(physicsStage, stateFields, states, interval, std::move(token), queue);
+        });
+}
+
 [[nodiscard]] inline std::tuple<ConvectionFields, ConvectionMaterial, ComputedTectonicsLedger,
                                 ComputedTectonicSurfaceState, ComputedMorphologyMemory, ComputedCrustalSurface,
                                 ConvectionTectonicsDecision>
-evolvePlanetConvectionAndTectonics(const RadialFields& fields, const RadialMaterial& radialMaterial,
+evolvePlanetConvectionAndTectonics(const FirstHalfThermalFields& fields,
+                                   const FirstHalfThermalMaterial& thermalMaterial,
                                    const CommittedMorphologyMemory& priorMorphology,
                                    const CommittedCrustalSurface& priorCrustalSurface, const StepContext& context,
                                    const StepCancellation& cancellation) {
     if (cancellation.value.stop_requested()) {
         return {{}, {}, {}, {}, {}, {}, {rejectPlanetStep("Planet calculation cancelled")}};
     }
-    if (!fields.value || !radialMaterial.value) {
-        return {{}, {}, {}, {}, {}, {}, {rejectPlanetStep("Missing radial material fields or thermodynamic states")}};
+    if (!fields.value || !thermalMaterial.value) {
+        return {{}, {}, {}, {}, {}, {}, {rejectPlanetStep("Missing first-half thermal material fields or states")}};
     }
     auto tectonicsConfiguration = simulation::crustalTectonics::makeDefaultCrustalTectonicsConfiguration();
     tectonicsConfiguration.physicsStage = context.value.physicsStage;
     auto evolved = simulation::crustalTectonics::evolveConvectionAndTectonics(
-        *fields.value, *radialMaterial.value, context.value.physicalInterval,
+        *fields.value, *thermalMaterial.value, context.value.physicalInterval,
         simulation::thermodynamics::defaultComponentLaws(), tectonicsConfiguration, cancellation.value,
         context.value.workQueue, priorMorphology.value.get(), priorCrustalSurface.value.get(),
         context.value.historyLedger, context.value.historyRunIdentifier, context.value.historyPublishSequence);
@@ -228,8 +236,8 @@ using PlanetGraph = simulation::graph::Graph<
     simulation::graph::Source<CommittedFields>, simulation::graph::Source<CommittedMaterial>,
     simulation::graph::Source<CommittedMorphologyMemory>, simulation::graph::Source<CommittedCrustalSurface>,
     simulation::graph::Source<StepContext>, simulation::graph::Source<StepCancellation>,
-    simulation::graph::Node<"evolvePlanetThermalStateFirstHalf", "planet", evolvePlanetThermalStateFirstHalf>,
     simulation::graph::Node<"evolvePlanetRadialMechanics", "planet", evolvePlanetRadialMechanics>,
+    simulation::graph::Node<"evolvePlanetThermalStateFirstHalf", "planet", evolvePlanetThermalStateFirstHalf>,
     simulation::graph::Node<"evolvePlanetConvectionAndTectonics", "planet", evolvePlanetConvectionAndTectonics>,
     simulation::graph::Node<"evolvePlanetSurfaceFlow", "planet", evolvePlanetSurfaceFlow>,
     simulation::graph::Node<"evolvePlanetThermalStateSecondHalf", "planet", evolvePlanetThermalStateSecondHalf>>;

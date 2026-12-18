@@ -100,9 +100,15 @@ void checkSeed42CoupledEvolution(int& failures, std::uint32_t subdivisionLevel, 
     const time::PhysicalInterval stepOneInterval{time::ExactSeconds{0}, oneMegayearSeconds};
     const time::PhysicalInterval stepTwoInterval{oneMegayearSeconds, oneMegayearSeconds};
 
+    // Use conductive-only thermal cooling here to test the Stage-1 frozen-surface-lid vs molten-mid-mantle retention
+    // regime (#480); the progressive magma-ocean core-formation check below tests default Solomatov magma-ocean cooling.
+    auto conductiveThermalConfig = thermalEvolution::makeDefaultThermalStepConfiguration();
+    conductiveThermalConfig.enableMagmaOceanConvectiveTransport = false;
+
     const auto t0 = std::chrono::steady_clock::now();
-    const auto thermal =
-        thermalEvolution::evolveThermalState(initialFields, initialized->material, stepOneInterval, {}, &workQueue);
+    const auto thermal = thermalEvolution::evolveThermalState(initialFields, initialized->material, stepOneInterval,
+                                                              thermodynamics::defaultComponentLaws(),
+                                                              conductiveThermalConfig, {}, &workQueue);
     const auto t1 = std::chrono::steady_clock::now();
     requireSimulationCondition(failures, thermal.has_value(), "Coupled thermal step succeeds");
     if (!thermal) {
@@ -203,9 +209,14 @@ void checkSeed42CoupledEvolution(int& failures, std::uint32_t subdivisionLevel, 
 
     // Verify Step 2 (steady regime) runs rapidly with low substep and iteration counts.
     const auto stepTwoStart = std::chrono::steady_clock::now();
-    const auto thermalStepTwo =
-        thermalEvolution::evolveThermalState(radial->fields, radial->states, stepTwoInterval, {}, &workQueue);
+    const auto thermalStepTwo = thermalEvolution::evolveThermalState(radial->fields, radial->states, stepTwoInterval,
+                                                                     thermodynamics::defaultComponentLaws(),
+                                                                     conductiveThermalConfig, {}, &workQueue);
     const auto stepTwoThermalEnd = std::chrono::steady_clock::now();
+    if (!thermalStepTwo) {
+        std::fprintf(stderr, "  [radialMechanics L=%u] step2 thermal error: %s\n", subdivisionLevel,
+                     thermalStepTwo.error().c_str());
+    }
     requireSimulationCondition(failures, thermalStepTwo.has_value(), "Steady step 2 thermal succeeds");
     if (thermalStepTwo) {
         const auto radialStepTwo = radialMechanics::evolveRadialMechanics(

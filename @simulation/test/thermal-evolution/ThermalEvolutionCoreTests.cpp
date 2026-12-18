@@ -19,6 +19,7 @@
 #include "thermal-evolution/fn/ComputeContinentalThermalBlanketing.hpp"
 #include "thermal-evolution/fn/ComputeRadiogenicHeating.hpp"
 #include "thermal-evolution/fn/ComputeSurfaceInsolation.hpp"
+#include "thermal-evolution/fn/EvaluateMagmaOceanTransport.hpp"
 #include "thermal-evolution/fn/EvaluateSurfaceLidBalance.hpp"
 #include "thermal-evolution/fn/EvolveThermalState.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
@@ -28,6 +29,7 @@
 #include "thermodynamics/fn/RecoverMaterialStates.hpp"
 #include "tidal-orbit/fn/EvaluateTidalDissipation.hpp"
 #include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "work-queue/service/WorkQueue.hpp"
 
 #include <array>
 #include <cmath>
@@ -1058,6 +1060,100 @@ void checkStefanFactorTwoRadialRefinementAndStratifiedSurfaceOpticalProperties(i
     }
 }
 
+void checkMagmaOceanTurbulentConvectiveCoolingAndConservation(int& failures) {
+    // 1. Direct interface kernel checks: exact 0 W on solid mantle (phi < 0.25) and sub-adiabatic molten pairs,
+    //    positive Solomatov (2000) Eq. 11 flux and centered-difference derivative match on super-adiabatic melt.
+    const MagmaOceanRadialInterface probeInterface{
+        .lowerCellIndex = 1U,
+        .upperCellIndex = 2U,
+        .lowerToUpperEntryIndex = 0U,
+        .upperToLowerEntryIndex = 0U,
+        .adiabaticTemperatureRatio = 0.90,
+        .turbulentConvectiveCoefficientWattsPerKelvinFourThirds = 1.0e14,
+        .percolationThreshold = 0.40,
+        .logSolidToLiquidViscosityContrast = 45.0,
+        .valid = true,
+    };
+    const auto zeroMeltFlux = evaluateMagmaOceanInterfaceFlux(probeInterface, 2600.0, 0.0, 0.0, 1800.0);
+    const auto solidFlux = evaluateMagmaOceanInterfaceFlux(probeInterface, 2600.0, 0.15, 0.0, 1800.0);
+    const auto subAdiabaticFlux = evaluateMagmaOceanInterfaceFlux(probeInterface, 2200.0, 0.95, 0.0, 2000.0);
+    const auto superAdiabaticFlux = evaluateMagmaOceanInterfaceFlux(probeInterface, 2600.0, 0.95, 0.0, 2100.0);
+    const double perturbationKelvin = 1.0e-3;
+    const auto plusLower = evaluateMagmaOceanInterfaceFlux(probeInterface, 2600.0 + perturbationKelvin, 0.95, 0.0, 2100.0);
+    const auto minusLower = evaluateMagmaOceanInterfaceFlux(probeInterface, 2600.0 - perturbationKelvin, 0.95, 0.0, 2100.0);
+    const double finiteDiffLowerSlope =
+        (plusLower.upwardPowerWatts - minusLower.upwardPowerWatts) / (2.0 * perturbationKelvin);
+    const auto plusUpper = evaluateMagmaOceanInterfaceFlux(probeInterface, 2600.0, 0.95, 0.0, 2100.0 + perturbationKelvin);
+    const auto minusUpper = evaluateMagmaOceanInterfaceFlux(probeInterface, 2600.0, 0.95, 0.0, 2100.0 - perturbationKelvin);
+    const double finiteDiffUpperSlope =
+        -(plusUpper.upwardPowerWatts - minusUpper.upwardPowerWatts) / (2.0 * perturbationKelvin);
+    requireSimulationCondition(
+        failures,
+        zeroMeltFlux.upwardPowerWatts == 0.0 &&
+            solidFlux.upwardPowerWatts <= 1.0e-8 * superAdiabaticFlux.upwardPowerWatts &&
+            subAdiabaticFlux.upwardPowerWatts == 0.0 && superAdiabaticFlux.upwardPowerWatts > 1.0e16 &&
+            std::abs(superAdiabaticFlux.lowerTemperatureSlopeWattsPerKelvin - finiteDiffLowerSlope) <=
+                1.0e-6 * finiteDiffLowerSlope &&
+            std::abs(superAdiabaticFlux.upperTemperatureSlopeWattsPerKelvin - finiteDiffUpperSlope) <=
+                1.0e-6 * finiteDiffUpperSlope,
+        "Solomatov (2000) magma-ocean flux vanishes on solid/sub-adiabatic cells and matches analytic slopes");
+
+    // 2. Coupled L=1 Hadean magma ocean cools below rheological lock-up within 1 Myr with < 1e-13 energy residual
+    //    and exact 1T == 4T bitwise determinism, while conductive-only mode keeps L6 trapped > 2400 K.
+    planetInitialization::PlanetInitializationConfiguration initializationConfiguration{};
+    initializationConfiguration.seed = 42U;
+    initializationConfiguration.subdivisionLevel = 1U;
+    initializationConfiguration.radialLayerCount = 8U;
+    initializationConfiguration.potentialTemperatureKelvin = 2400.0;
+    initializationConfiguration.mixingAmplitude = 0.02;
+    const auto initialized = planetInitialization::initializePlanet(initializationConfiguration);
+    requireSimulationCondition(failures, initialized.has_value(), "Magma-ocean test planet initializes");
+    if (!initialized) {
+        return;
+    }
+
+    const auto laws = defaultComponentLaws();
+    const auto& initialFields = *initialized->matter->fields;
+    const time::PhysicalInterval oneMegayearInterval{
+        time::ExactSeconds{0},
+        time::ExactSeconds{static_cast<std::int64_t>(1.0e6 * chronology::secondsPerJulianYear)},
+    };
+    ThermalStepConfiguration magmaOceanConfig = makeDefaultThermalStepConfiguration();
+    magmaOceanConfig.enableMagmaOceanConvectiveTransport = true;
+    ThermalStepConfiguration conductiveOnlyConfig = magmaOceanConfig;
+    conductiveOnlyConfig.enableMagmaOceanConvectiveTransport = false;
+
+    core::WorkQueue fourQueue(4U);
+    const auto magmaOceanSingle =
+        evolveThermalState(initialFields, initialized->material, oneMegayearInterval, laws, magmaOceanConfig);
+    const auto magmaOceanParallel = evolveThermalState(initialFields, initialized->material, oneMegayearInterval, laws,
+                                                       magmaOceanConfig, {}, &fourQueue);
+    const auto conductiveOnly =
+        evolveThermalState(initialFields, initialized->material, oneMegayearInterval, laws, conductiveOnlyConfig);
+    requireSimulationCondition(
+        failures, magmaOceanSingle.has_value() && magmaOceanParallel.has_value() && conductiveOnly.has_value(),
+        "Magma-ocean and conductive-only 1 Myr evolutions succeed");
+    if (!magmaOceanSingle || !magmaOceanParallel || !conductiveOnly) {
+        return;
+    }
+
+    const std::uint32_t layerCount = initialFields.radialLayerCount;
+    const std::uint32_t upperMantleCell = world::columnCellIndex(0U, layerCount - 2U, layerCount);
+    const double magmaOceanUpperMantleTemperature = magmaOceanSingle->states[upperMantleCell].temperatureKelvin;
+    const double conductiveUpperMantleTemperature = conductiveOnly->states[upperMantleCell].temperatureKelvin;
+    const double relativeEnergyResidual =
+        std::abs(magmaOceanSingle->ledger.balanceResidualJoules) /
+        std::max(std::abs(magmaOceanSingle->ledger.initialTotalInternalEnergyJoules), 1.0);
+    const bool bitwiseDeterministic =
+        magmaOceanSingle->fields.internalEnergyJoules == magmaOceanParallel->fields.internalEnergyJoules;
+    requireSimulationCondition(
+        failures,
+        magmaOceanUpperMantleTemperature < conductiveUpperMantleTemperature - 400.0 &&
+            magmaOceanUpperMantleTemperature < 2150.0 && relativeEnergyResidual < 1.0e-13 && bitwiseDeterministic,
+        "Solomatov magma-ocean transport cools upper mantle to solid lock-up (<2150 K) with <1e-13 energy conservation "
+        "and exact 1T == 4T bitwise parity");
+}
+
 } // namespace
 
 int runThermalEvolutionCoreTests() {
@@ -1071,6 +1167,7 @@ int runThermalEvolutionCoreTests() {
     checkContinentalThermalBlanketingConservationAndWarming(failures);
     checkRadiogenicConservationTidalHeatingAndSeasons(failures);
     checkStefanFactorTwoRadialRefinementAndStratifiedSurfaceOpticalProperties(failures);
+    checkMagmaOceanTurbulentConvectiveCoolingAndConservation(failures);
     return failures;
 }
 
