@@ -103,6 +103,7 @@ AuthoritativeMoltenSurfaceFields extractAuthoritativeMoltenSurfaceFields(
     const bool directMantle = mapping == nullptr && mantleStates.size() == cellCount;
     const bool hasEmplacedFluid =
         crustalSurface != nullptr && crustalSurface->emplacedSurfaceFluidThicknessMeters.size() == cellCount;
+    const auto componentLaws = simulation::thermodynamics::defaultComponentLaws();
 
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         ResolvedMoltenCell resolved{};
@@ -168,9 +169,8 @@ AuthoritativeMoltenSurfaceFields extractAuthoritativeMoltenSurfaceFields(
                         const std::uint8_t primaryKey = cellIndex < capKeys.size() ? capKeys[cellIndex] : 0U;
                         double capPercolation = 0.40;
                         if (primaryKey != 0U) {
-                            const auto laws = simulation::thermodynamics::defaultComponentLaws();
                             if (const auto* equation =
-                                    simulation::thermodynamics::findMaterialEquationOfState(laws, primaryKey);
+                                    simulation::thermodynamics::findMaterialEquationOfState(componentLaws, primaryKey);
                                 equation != nullptr && equation->meltPercolationThreshold > 0.05 &&
                                 equation->meltPercolationThreshold < 0.95) {
                                 capPercolation = equation->meltPercolationThreshold;

@@ -129,6 +129,12 @@ constexpr double maximumWorkerLiveChaseSeconds = 15.0;
     }
     prepared.seamEdgeDischargesSquareMetersPerSecond = std::move(privateStore.seamEdgeDischargesSquareMetersPerSecond);
     prepared.seamFluxHistories = std::move(privateStore.seamFluxHistories);
+    prepared.seamObligations.deferredOuterSeamKeys = std::move(privateStore.deferredOuterSeamKeys);
+    prepared.seamObligations.seamFirstMandatorySubsteps = std::move(privateStore.seamFirstMandatorySubsteps);
+    prepared.seamObligations.seamPendingReceiverMasks = std::move(privateStore.seamPendingReceiverMasks);
+    prepared.seamObligations.seamLastPhysicallyAppliedSubsteps =
+        std::move(privateStore.seamLastPhysicallyAppliedSubsteps);
+    prepared.seamObligations.tileLastKnownCompletedSubsteps = std::move(privateStore.tileLastKnownCompletedSubsteps);
     return prepared;
 }
 
@@ -161,6 +167,13 @@ std::expected<PreparedSurfaceFlowDomain, std::string> buildAndCatchUpSurfaceFlow
         privateStore.seamEdgeDischargesSquareMetersPerSecond =
             std::move(archivedDomain->seamEdgeDischargesSquareMetersPerSecond);
         privateStore.seamFluxHistories = std::move(archivedDomain->seamFluxHistories);
+        privateStore.deferredOuterSeamKeys = std::move(archivedDomain->seamObligations.deferredOuterSeamKeys);
+        privateStore.seamFirstMandatorySubsteps = std::move(archivedDomain->seamObligations.seamFirstMandatorySubsteps);
+        privateStore.seamPendingReceiverMasks = std::move(archivedDomain->seamObligations.seamPendingReceiverMasks);
+        privateStore.seamLastPhysicallyAppliedSubsteps =
+            std::move(archivedDomain->seamObligations.seamLastPhysicallyAppliedSubsteps);
+        privateStore.tileLastKnownCompletedSubsteps =
+            std::move(archivedDomain->seamObligations.tileLastKnownCompletedSubsteps);
     }
 
     bool unusedInserted = false;
@@ -268,10 +281,17 @@ std::expected<void, std::string> advancePreparedSurfaceFlowDomainPrivately(
     privateStore.coupledStateBufferResident = false;
     privateStore.tiles.clear();
     privateStore.archivedTiles.clear();
-    privateStore.deferredOuterSeamKeys.clear();
+    privateStore.seamConsumerCursors.clear();
     privateStore.seamEdgeDischargesSquareMetersPerSecond =
         std::move(preparedDomain.seamEdgeDischargesSquareMetersPerSecond);
     privateStore.seamFluxHistories = std::move(preparedDomain.seamFluxHistories);
+    privateStore.deferredOuterSeamKeys = std::move(preparedDomain.seamObligations.deferredOuterSeamKeys);
+    privateStore.seamFirstMandatorySubsteps = std::move(preparedDomain.seamObligations.seamFirstMandatorySubsteps);
+    privateStore.seamPendingReceiverMasks = std::move(preparedDomain.seamObligations.seamPendingReceiverMasks);
+    privateStore.seamLastPhysicallyAppliedSubsteps =
+        std::move(preparedDomain.seamObligations.seamLastPhysicallyAppliedSubsteps);
+    privateStore.tileLastKnownCompletedSubsteps =
+        std::move(preparedDomain.seamObligations.tileLastKnownCompletedSubsteps);
 
     std::map<WorldSurfaceFlowTileKey, std::vector<LocalSurfaceFlowPatch*>> domainGroups;
     for (auto& tile : preparedDomain.tiles) {
@@ -315,6 +335,13 @@ std::expected<void, std::string> advancePreparedSurfaceFlowDomainPrivately(
     preparedDomain.seamEdgeDischargesSquareMetersPerSecond =
         std::move(privateStore.seamEdgeDischargesSquareMetersPerSecond);
     preparedDomain.seamFluxHistories = std::move(privateStore.seamFluxHistories);
+    preparedDomain.seamObligations.deferredOuterSeamKeys = std::move(privateStore.deferredOuterSeamKeys);
+    preparedDomain.seamObligations.seamFirstMandatorySubsteps = std::move(privateStore.seamFirstMandatorySubsteps);
+    preparedDomain.seamObligations.seamPendingReceiverMasks = std::move(privateStore.seamPendingReceiverMasks);
+    preparedDomain.seamObligations.seamLastPhysicallyAppliedSubsteps =
+        std::move(privateStore.seamLastPhysicallyAppliedSubsteps);
+    preparedDomain.seamObligations.tileLastKnownCompletedSubsteps =
+        std::move(privateStore.tileLastKnownCompletedSubsteps);
     return advanceOutcome;
 }
 

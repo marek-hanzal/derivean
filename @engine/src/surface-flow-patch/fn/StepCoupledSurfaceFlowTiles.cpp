@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstddef>
 #include <format>
+#include <map>
 #include <utility>
 #include <vector>
 
@@ -65,6 +66,9 @@ namespace {
     std::vector<TileVolumeTotals> postInjectionTotalsScratch;
     std::vector<std::uint8_t> tileConsumedDeferredBorderMasks;
     std::vector<double> tileDeferredBoundaryVolumes;
+    std::vector<std::uint8_t> tileReceivedExternalInputSubstep;
+    std::vector<std::uint8_t> tileReceivedExternalInputCumulative(tileCount, 0U);
+    std::map<SurfaceFlowSeamApplicationKey, std::uint64_t> stagedPhysicalApplySubsteps;
     std::vector<std::pair<WorldSurfaceFlowSeamKey, SurfaceFlowSeamFluxRecord>> pendingDeferredOuterRecords;
     std::vector<simulation::surfaceFlow::SurfaceFlowLedger> currentTileLedgers;
 
@@ -80,11 +84,20 @@ namespace {
                                             store.coupledMomentumScratchDischarges, workQueue);
         captureCoupledDomainThermalSkinSnapshot(graph, coupledState, coupledSkinTemperatures, layout, baseConfiguration,
                                                 store.coupledThermalSkinSnapshot, initialTileTotals, workQueue);
-        if (auto appliedDeferred = applyCommittedDeferredOuterSeamFluxesForSubstep(
-                store, coupledTiles, layout, graph, coupledState, coupledSkinTemperatures, runningCanonicalSubstep,
-                tileConsumedDeferredBorderMasks, tileDeferredBoundaryVolumes);
-            !appliedDeferred) {
-            return std::unexpected(std::move(appliedDeferred.error()));
+        if (isCanonicalSubstep) {
+            if (auto appliedDeferred = applyCommittedDeferredOuterSeamFluxesForSubstep(
+                    store, coupledTiles, layout, graph, coupledState, coupledSkinTemperatures, runningCanonicalSubstep,
+                    tileConsumedDeferredBorderMasks, tileDeferredBoundaryVolumes, &stagedPhysicalApplySubsteps,
+                    &tileReceivedExternalInputSubstep);
+                !appliedDeferred) {
+                return std::unexpected(std::move(appliedDeferred.error()));
+            }
+            for (std::size_t tileIndex = 0U; tileIndex < tileCount; ++tileIndex) {
+                tileReceivedExternalInputCumulative[tileIndex] |= tileReceivedExternalInputSubstep[tileIndex];
+            }
+        } else {
+            tileConsumedDeferredBorderMasks.assign(tileCount, 0U);
+            tileDeferredBoundaryVolumes.assign(tileCount, 0.0);
         }
         const bool anyConsumedDeferredBorder =
             std::ranges::any_of(tileConsumedDeferredBorderMasks, [](std::uint8_t mask) noexcept {
@@ -136,9 +149,49 @@ namespace {
                         baseConfiguration.volumeConservationRelativeTolerance));
     }
 
+    // Validate and stage ALL coupled seam-history and deferred outer-seam appends BEFORE mutating any tile,
+    // completedCanonicalSubsteps, physical apply watermark, or seam discharge (H06 atomic validate-before-mutate).
+    std::map<WorldSurfaceFlowSeamKey, SurfaceFlowSeamFluxHistoryChannel> stagedSeamHistories;
+    const auto acquireStagedSeamHistory =
+        [&](const WorldSurfaceFlowSeamKey& seamKey) -> SurfaceFlowSeamFluxHistoryChannel& {
+        auto stagedIterator = stagedSeamHistories.find(seamKey);
+        if (stagedIterator == stagedSeamHistories.end()) {
+            const auto existingIterator = store.seamFluxHistories.find(seamKey);
+            SurfaceFlowSeamFluxHistoryChannel staged = existingIterator != store.seamFluxHistories.end()
+                                                           ? existingIterator->second
+                                                           : SurfaceFlowSeamFluxHistoryChannel{};
+            if (staged.sourceRunIdentity() == 0U && store.sourceRunIdentity != 0U) {
+                staged.setSessionIdentity(store.sourceRunIdentity, store.sourceMatterRevision);
+            }
+            stagedIterator = stagedSeamHistories.emplace(seamKey, std::move(staged)).first;
+        }
+        return stagedIterator->second;
+    };
+    for (std::size_t bindingIndex = 0U; bindingIndex < layout.seamBindings.size(); ++bindingIndex) {
+        const auto& binding = layout.seamBindings[bindingIndex];
+        auto& stagedHistory = acquireStagedSeamHistory(binding.descriptor.seamKey);
+        for (const auto& stepRecords : substepSeamRecords) {
+            if (bindingIndex < stepRecords.size()) {
+                if (auto appended = appendSeamFluxRecordChecked(stagedHistory, stepRecords[bindingIndex]); !appended) {
+                    return std::unexpected(std::move(appended.error()));
+                }
+            }
+        }
+    }
+    for (const auto& [seamKey, record] : pendingDeferredOuterRecords) {
+        auto& stagedHistory = acquireStagedSeamHistory(seamKey);
+        if (auto appended = appendSeamFluxRecordChecked(stagedHistory, record); !appended) {
+            return std::unexpected(std::move(appended.error()));
+        }
+    }
+
     const bool componentHasExternalInput =
-        std::ranges::any_of(coupledTiles, [](const LocalSurfaceFlowPatch* tile) noexcept {
-            return tile->hasExternalPhysicalInput;
+        std::ranges::any_of(coupledTiles,
+                            [](const LocalSurfaceFlowPatch* tile) noexcept {
+                                return tile->hasExternalPhysicalInput;
+                            }) ||
+        std::ranges::any_of(tileReceivedExternalInputCumulative, [](std::uint8_t received) noexcept {
+            return received != 0U;
         });
     const auto commitTile = [&](std::size_t tileIndex) noexcept {
         auto& tile = *coupledTiles[tileIndex];
@@ -171,12 +224,46 @@ namespace {
     } else {
         workQueue->runBatch(tileCount, commitTile);
     }
-    if (auto recordedCoupled = recordCoupledSeamFluxHistory(store, layout, substepSeamRecords); !recordedCoupled) {
-        return std::unexpected(std::move(recordedCoupled.error()));
+    for (const LocalSurfaceFlowPatch* tile : coupledTiles) {
+        store.tileLastKnownCompletedSubsteps[tile->tileKey] = tile->completedCanonicalSubsteps;
     }
-    if (auto committedDeferred = commitOutgoingDeferredOuterSeamFluxRecords(store, pendingDeferredOuterRecords);
-        !committedDeferred) {
-        return std::unexpected(std::move(committedDeferred.error()));
+    for (const auto& [applicationKey, appliedSubstep] : stagedPhysicalApplySubsteps) {
+        auto& existing = store.seamLastPhysicallyAppliedSubsteps[applicationKey];
+        existing = std::max(existing, appliedSubstep);
+    }
+    for (std::size_t bindingIndex = 0U; bindingIndex < layout.seamBindings.size(); ++bindingIndex) {
+        const auto& binding = layout.seamBindings[bindingIndex];
+        auto& seamDischarges = store.seamEdgeDischargesSquareMetersPerSecond[binding.descriptor.seamKey];
+        seamDischarges.resize(binding.edgeCount);
+        std::copy_n(store.coupledStateBuffer.edgeUnitDischargesSquareMetersPerSecond.begin() +
+                        static_cast<std::ptrdiff_t>(binding.edgeOffset),
+                    binding.edgeCount, seamDischarges.begin());
+    }
+    for (auto& [seamKey, stagedHistory] : stagedSeamHistories) {
+        store.seamFluxHistories.insert_or_assign(seamKey, std::move(stagedHistory));
+    }
+    for (const auto& [seamKey, record] : pendingDeferredOuterRecords) {
+        store.deferredOuterSeamKeys.insert(seamKey);
+        auto [mandatoryIterator, inserted] =
+            store.seamFirstMandatorySubsteps.try_emplace(seamKey, record.canonicalSubstepIndex);
+        if (!inserted && record.canonicalSubstepIndex > 0U &&
+            record.canonicalSubstepIndex < mandatoryIterator->second) {
+            mandatoryIterator->second = record.canonicalSubstepIndex;
+        }
+        const auto tileAhead = [&](const WorldSurfaceFlowTileKey& tileKey) noexcept {
+            const auto knownIterator = store.tileLastKnownCompletedSubsteps.find(tileKey);
+            return knownIterator != store.tileLastKnownCompletedSubsteps.end() &&
+                   knownIterator->second >= record.canonicalSubstepIndex;
+        };
+        std::uint8_t receiverMask = 0U;
+        if (!tileAhead(seamKey.firstTileKey)) {
+            receiverMask |= 0x1U;
+        }
+        if (!tileAhead(seamKey.secondTileKey)) {
+            receiverMask |= 0x2U;
+        }
+        store.seamPendingReceiverMasks[seamKey] |=
+            (receiverMask != 0U ? receiverMask : static_cast<std::uint8_t>(0x3U));
     }
 
     store.residentCoupledTilePointers.resize(tileCount);

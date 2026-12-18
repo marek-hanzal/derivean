@@ -1,12 +1,16 @@
-// Cohesive engine tests (~355 lines) for Phase 4G-6j-b surface-flow paged seam flux history (255/256/257/1,024
-// substeps), Phase 4G-6p smooth cubic Hermite magma shoreline ramp, and Step-0 horizon magma-ocean continuity outside
-// the localFlow disc.
+// Cohesive engine tests (713 lines) for Phase 4G-6j-b/4G-6o surface-flow paged seam flux history (255/256/257/1,024
+// substeps), H06 atomic validate-before-mutate seam commits, H07 single-apply physical flux cursor & reverse-seam
+// validation, H10 zero-interval RLE compression / shared immutable sealed pages / obligation-protected LRU eviction,
+// Phase 4G-6p smooth cubic Hermite magma shoreline ramp, and Step-0 horizon magma-ocean continuity outside localFlow.
 #pragma once
 
 #include "history/schema/HistoryConsumerCursor.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-run/schema/Snapshot.hpp"
 #include "surface-flow-patch/fn/AdvanceCoupledDomainThermalSkin.hpp"
+#include "surface-flow-patch/fn/ArchiveSurfaceFlowTileState.hpp"
+#include "surface-flow-patch/fn/AsynchronousSurfaceFlowTileCatchUp.hpp"
+#include "surface-flow-patch/fn/BuildCoupledSurfaceFlowDomain.hpp"
 #include "surface-flow-patch/fn/InterDomainSeamFluxExchange.hpp"
 #include "surface-flow-patch/fn/PersistentSurfaceFlowStore.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowDomain.hpp"
@@ -22,6 +26,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <glm/geometric.hpp>
+#include <limits>
 #include <vector>
 
 namespace derivean::engine::test {
@@ -143,8 +148,8 @@ namespace derivean::engine::test {
 
     const bool lookupSemanticsPassed =
         noExpectedLookup.status == SeamFluxLookupStatus::NoExpectedFlux &&
-        explicitZeroLookup.status == SeamFluxLookupStatus::ExplicitZeroFlux && explicitZeroLookup.record != nullptr &&
-        availableLookup.status == SeamFluxLookupStatus::AvailableFlux && availableLookup.record != nullptr &&
+        explicitZeroLookup.status == SeamFluxLookupStatus::ExplicitZeroFlux && explicitZeroLookup.flux.valid() &&
+        availableLookup.status == SeamFluxLookupStatus::AvailableFlux && availableLookup.flux.valid() &&
         pendingLookup.status == SeamFluxLookupStatus::PendingFlux &&
         missingTailCoverageLookup.status == SeamFluxLookupStatus::CoverageError &&
         interiorGapLookup.status == SeamFluxLookupStatus::CoverageError;
@@ -163,7 +168,8 @@ namespace derivean::engine::test {
     world::CompensatedSum cumulativeSkinB{};
     bool checkpointsConserved = true;
 
-    for (const std::uint64_t checkpoint : {255ULL, 256ULL, 257ULL, totalSubsteps}) {
+    const std::array<std::uint64_t, 4U> checkpoints{255U, 256U, 257U, totalSubsteps};
+    for (const std::uint64_t checkpoint : checkpoints) {
         const DeferredSeamReplayTotals batchA = applyOppositeSignSeamFluxHistoryToDeferredTile(
             deferredCopyA, *descriptor, false, channel, &cursorA, checkpoint);
         const DeferredSeamReplayTotals batchB = applyOppositeSignSeamFluxHistoryToDeferredTile(
@@ -197,24 +203,375 @@ namespace derivean::engine::test {
         std::abs(world::combined(cumulativeSkinB) - expectedTotalSkin) < 1.0 &&
         std::abs(world::combined(cumulativeVolumeA) + world::combined(cumulativeVolumeB)) == 0.0;
 
-    // Past history remains readable via lowerBoundByKey across all pages after catch-up.
+    // Past history remains readable via findSubstep across all pages after catch-up.
     bool pastHistoryReadable = channel.size() == totalSubsteps && channel.pageCount() >= 8U;
-    for (const std::uint64_t historicalSubstep : {1ULL, 255ULL, 256ULL, 257ULL, totalSubsteps}) {
-        const std::size_t locatedIndex =
-            channel.lowerBoundByKey(historicalSubstep, [](const SurfaceFlowSeamFluxRecord& candidate) noexcept {
-                return candidate.canonicalSubstepIndex;
-            });
-        pastHistoryReadable &=
-            locatedIndex < channel.size() && channel[locatedIndex].canonicalSubstepIndex == historicalSubstep;
+    const std::array<std::uint64_t, 5U> historicalSubsteps{1U, 255U, 256U, 257U, totalSubsteps};
+    for (const std::uint64_t historicalSubstep : historicalSubsteps) {
+        const SurfaceFlowSeamFluxView located = channel.findSubstep(historicalSubstep);
+        pastHistoryReadable &= located.valid() && located.canonicalSubstepIndex == historicalSubstep;
     }
 
-    std::printf("  [4G-6j-b seam-1024] records=%zu pages=%zu dupOk=%d conflictRej=%d lookupOk=%d checkpointsOk=%d "
-                "zeroDebt=%d pastReadable=%d\n",
+    // H06 + H07 + H10 regressions (atomic last-seam rejection, single-apply cursor, RLE/shared-page/eviction).
+    const auto computeTotalTileVolumeCubicMeters = [](const LocalSurfaceFlowPatch& patch) noexcept -> double {
+        const double cellArea = patch.cellSpacingMeters * patch.cellSpacingMeters;
+        world::CompensatedSum sum{};
+        for (const auto& cell : patch.state.cells) {
+            world::accumulate(sum, cell.mobileDepthMeters * cellArea);
+        }
+        return world::combined(sum);
+    };
+    const auto makeSessionHistory = [](std::uint64_t sourceRunIdentity, std::uint64_t sourceMatterRevision) {
+        SurfaceFlowSeamFluxHistoryChannel history{};
+        history.setSessionIdentity(sourceRunIdentity, sourceMatterRevision);
+        return history;
+    };
+    const auto makeUniformSeamFluxRecord = [&](std::uint64_t substep, double totalVolumeCubicMeters) {
+        SurfaceFlowSeamFluxRecord record{};
+        record.canonicalSubstepIndex = substep;
+        record.edgeSlotCount = side;
+        record.isExplicitZero = (totalVolumeCubicMeters == 0.0);
+        if (!record.isExplicitZero) {
+            const double slotVolume = totalVolumeCubicMeters / static_cast<double>(side);
+            const double slotMass = slotVolume * 2'900.0;
+            const double slotBulk = slotMass * 2.1e6;
+            const double slotSkin = slotMass * (-4.0e4);
+            record.edgeVolumeFluxesCubicMeters.assign(side, slotVolume);
+            record.edgeMassFluxesKilograms.assign(side, slotMass);
+            record.edgeBulkEnthalpyFluxesJoules.assign(side, slotBulk);
+            record.edgeSkinEnthalpyFluxesJoules.assign(side, slotSkin);
+        }
+        return record;
+    };
+
+    const glm::dvec3 siteC = glm::normalize(siteA + southAxis * (128.0 / radiusMeters));
+    const WorldSurfaceFlowTileKey keyC =
+        quantizeWorldSurfaceFlowTileKey(world.runIdentity, world.sample->matter->fields->revision, siteC, radiusMeters);
+    const auto secondDescriptor = resolveSharedTileSeamDescriptor(keyA, keyC, radiusMeters);
+    if (!secondDescriptor) {
+        return false;
+    }
+    const WorldSurfaceFlowSeamKey firstSeamKey =
+        seamKey < secondDescriptor->seamKey ? seamKey : secondDescriptor->seamKey;
+    const WorldSurfaceFlowSeamKey lastSeamKey =
+        seamKey < secondDescriptor->seamKey ? secondDescriptor->seamKey : seamKey;
+
+    // H06: Conflict on the LAST seam in commitPreparedPersistentSurfaceFlowDomain &
+    // archivePreparedSurfaceFlowDomainIntoStore leaves completedCanonicalSubsteps, tiles, archivedTiles, and earlier
+    // seams 100% untouched; fixed retry matches clean run.
+    PersistentSurfaceFlowStore h06Store{};
+    if (!selectOrAcquirePersistentSurfaceFlowTile(h06Store, world, siteA, 0.0, false, &workQueue)) {
+        return false;
+    }
+    h06Store.tiles.at(keyA).patch.completedCanonicalSubsteps = 1U;
+    h06Store.completedCanonicalSubsteps = 1U;
+    const std::array<std::pair<WorldSurfaceFlowSeamKey, SurfaceFlowSeamFluxRecord>, 2U> baselineH06Seams{{
+        {firstSeamKey, makeUniformSeamFluxRecord(1U, 0.5)},
+        {lastSeamKey, makeUniformSeamFluxRecord(1U, 1.0)},
+    }};
+    if (!commitOutgoingDeferredOuterSeamFluxRecords(h06Store, baselineH06Seams).has_value()) {
+        return false;
+    }
+    PersistentSurfaceFlowStore h06CleanReference = h06Store;
+
+    // Multi-record commitOutgoingDeferredOuterSeamFluxRecords with conflict on last entry must not leak entry 0.
+    const std::array<std::pair<WorldSurfaceFlowSeamKey, SurfaceFlowSeamFluxRecord>, 2U> conflictingOutgoingBatch{{
+        {firstSeamKey, makeUniformSeamFluxRecord(2U, 0.75)},
+        {lastSeamKey, makeUniformSeamFluxRecord(1U, 2.0)},
+    }};
+    const bool outgoingLastConflictRejected =
+        !commitOutgoingDeferredOuterSeamFluxRecords(h06Store, conflictingOutgoingBatch).has_value() &&
+        h06Store.seamFluxHistories.at(firstSeamKey).size() == 1U &&
+        h06Store.seamFluxHistories.at(lastSeamKey).size() == 1U;
+
+    PreparedSurfaceFlowDomain conflictingPrepared{};
+    conflictingPrepared.activeTileKey = keyA;
+    LocalSurfaceFlowPatch preparedTileA = h06Store.tiles.at(keyA).patch;
+    preparedTileA.completedCanonicalSubsteps = 2U;
+    conflictingPrepared.tiles.push_back(preparedTileA);
+    SurfaceFlowSeamFluxHistoryChannel firstPreparedHistory = h06Store.seamFluxHistories.at(firstSeamKey);
+    static_cast<void>(appendSeamFluxRecordChecked(firstPreparedHistory, makeUniformSeamFluxRecord(2U, 0.75)));
+    SurfaceFlowSeamFluxHistoryChannel conflictingLastHistory =
+        makeSessionHistory(h06Store.sourceRunIdentity, h06Store.sourceMatterRevision);
+    static_cast<void>(appendSeamFluxRecordChecked(conflictingLastHistory, makeUniformSeamFluxRecord(1U, 2.0)));
+    conflictingPrepared.seamFluxHistories.emplace(firstSeamKey, firstPreparedHistory);
+    conflictingPrepared.seamFluxHistories.emplace(lastSeamKey, conflictingLastHistory);
+
+    const bool archiveConflictRejectedCleanly =
+        !archivePreparedSurfaceFlowDomainIntoStore(h06Store, conflictingPrepared).has_value() &&
+        h06Store.archivedTiles.empty() && h06Store.seamFluxHistories.at(firstSeamKey).size() == 1U &&
+        h06Store.seamFluxHistories.at(lastSeamKey).size() == 1U;
+
+    const auto rejectedCommit =
+        commitPreparedPersistentSurfaceFlowDomain(h06Store, std::move(conflictingPrepared), &workQueue, &world);
+    const SurfaceFlowSeamFluxView lastSeamSubstep1AfterReject =
+        h06Store.seamFluxHistories.at(lastSeamKey).findSubstep(1U);
+    const bool commitLastConflictPreservedState =
+        !rejectedCommit.has_value() && h06Store.tiles.at(keyA).patch.completedCanonicalSubsteps == 1U &&
+        h06Store.completedCanonicalSubsteps == 1U && h06Store.seamFluxHistories.at(firstSeamKey).size() == 1U &&
+        h06Store.seamFluxHistories.at(lastSeamKey).size() == 1U && lastSeamSubstep1AfterReject.valid() &&
+        std::abs(lastSeamSubstep1AfterReject.edgeVolumeFluxesCubicMeters[0U] * static_cast<double>(side) - 1.0) <
+            1.0e-12;
+
+    // Retry fixed commit against both h06Store (after rejection) and untouched h06CleanReference: must match cleanly.
+    const auto buildValidPrepared = [&](const PersistentSurfaceFlowStore& baseStore) {
+        PreparedSurfaceFlowDomain valid{};
+        valid.activeTileKey = keyA;
+        LocalSurfaceFlowPatch tileCopy = baseStore.tiles.at(keyA).patch;
+        tileCopy.completedCanonicalSubsteps = 2U;
+        valid.tiles.push_back(std::move(tileCopy));
+        SurfaceFlowSeamFluxHistoryChannel firstHist = baseStore.seamFluxHistories.at(firstSeamKey);
+        static_cast<void>(appendSeamFluxRecordChecked(firstHist, makeUniformSeamFluxRecord(2U, 0.75)));
+        SurfaceFlowSeamFluxHistoryChannel lastHist = baseStore.seamFluxHistories.at(lastSeamKey);
+        static_cast<void>(appendSeamFluxRecordChecked(lastHist, makeUniformSeamFluxRecord(2U, 1.25)));
+        valid.seamFluxHistories.emplace(firstSeamKey, std::move(firstHist));
+        valid.seamFluxHistories.emplace(lastSeamKey, std::move(lastHist));
+        return valid;
+    };
+    const bool fixedRetryMatchesCleanRun =
+        commitPreparedPersistentSurfaceFlowDomain(h06Store, buildValidPrepared(h06Store), &workQueue, &world)
+            .has_value() &&
+        commitPreparedPersistentSurfaceFlowDomain(h06CleanReference, buildValidPrepared(h06CleanReference), &workQueue,
+                                                  &world)
+            .has_value() &&
+        h06Store.tiles.at(keyA).patch.completedCanonicalSubsteps ==
+            h06CleanReference.tiles.at(keyA).patch.completedCanonicalSubsteps &&
+        h06Store.seamFluxHistories.at(firstSeamKey).size() ==
+            h06CleanReference.seamFluxHistories.at(firstSeamKey).size() &&
+        h06Store.seamFluxHistories.at(lastSeamKey).size() == h06CleanReference.seamFluxHistories.at(lastSeamKey).size();
+    const bool h06Passed = outgoingLastConflictRejected && archiveConflictRejectedCleanly &&
+                           commitLastConflictPreservedState && fixedRetryMatchesCleanRun;
+
+    // H07: Repeating applyCommittedDeferredOuterSeamFluxesForSubstep on the same substep yields exact +1 m^3 (NEVER
+    // +2 m^3), inspector lookups never shift physical state, archive/restore preserves watermark, interior gaps fail,
+    // and malformed reverse-orientation replay leaves cursor and cells intact for repair.
+    PersistentSurfaceFlowStore h07Store{};
+    if (!selectOrAcquirePersistentSurfaceFlowTile(h07Store, world, siteA, 0.0, false, &workQueue)) {
+        return false;
+    }
+    const auto computeCoupledStateVolumeCubicMeters = [](const simulation::surfaceFlow::SurfaceFlowState& state,
+                                                         double cellSizeMeters) noexcept -> double {
+        const double cellArea = cellSizeMeters * cellSizeMeters;
+        world::CompensatedSum sum{};
+        for (const auto& cell : state.cells) {
+            world::accumulate(sum, cell.mobileDepthMeters * cellArea);
+        }
+        return world::combined(sum);
+    };
+    LocalSurfaceFlowPatch receiverPatch = h07Store.tiles.at(keyB).patch;
+    const std::array<LocalSurfaceFlowPatch*, 1U> receiverTiles{&receiverPatch};
+    const auto baseClock = world.sample->time.elapsedSeconds.toSimulationClock();
+    if (!assembleCoupledSurfaceFlowDomain(h07Store, receiverTiles, baseClock, &workQueue).has_value()) {
+        return false;
+    }
+    const double initialReceiverVolume =
+        computeCoupledStateVolumeCubicMeters(h07Store.coupledStateBuffer, receiverPatch.cellSpacingMeters);
+    const std::array<std::pair<WorldSurfaceFlowSeamKey, SurfaceFlowSeamFluxRecord>, 1U> unitVolumeSeam{{
+        {seamKey, makeUniformSeamFluxRecord(1U, 1.0)},
+    }};
+    if (!commitOutgoingDeferredOuterSeamFluxRecords(h07Store, unitVolumeSeam).has_value()) {
+        return false;
+    }
+    h07Store.tileLastKnownCompletedSubsteps[keyA] = 1U;
+    std::vector<std::uint8_t> consumedMasks;
+    std::vector<double> deferredVolumes;
+    const auto firstApply = applyCommittedDeferredOuterSeamFluxesForSubstep(
+        h07Store, receiverTiles, h07Store.cachedCoupledDomainLayout, h07Store.cachedCoupledDomainGraph,
+        h07Store.coupledStateBuffer, h07Store.coupledSkinTemperaturesBuffer, 1U, consumedMasks, deferredVolumes);
+    const double volumeAfterFirstApply =
+        computeCoupledStateVolumeCubicMeters(h07Store.coupledStateBuffer, receiverPatch.cellSpacingMeters);
+    const auto repeatApply = applyCommittedDeferredOuterSeamFluxesForSubstep(
+        h07Store, receiverTiles, h07Store.cachedCoupledDomainLayout, h07Store.cachedCoupledDomainGraph,
+        h07Store.coupledStateBuffer, h07Store.coupledSkinTemperaturesBuffer, 1U, consumedMasks, deferredVolumes);
+    const double volumeAfterRepeatApply =
+        computeCoupledStateVolumeCubicMeters(h07Store.coupledStateBuffer, receiverPatch.cellSpacingMeters);
+    HistoryConsumerCursor inspectorCursor{.consumerIdentifier = 99U};
+    const SeamFluxLookupResult inspectorRead =
+        lookupSeamFluxRecordWithCursor(h07Store, seamKey, 1U, inspectorCursor, 1U);
+    const SurfaceFlowSeamApplicationKey receiverApplyKey{
+        .sourceRunIdentity = h07Store.sourceRunIdentity,
+        .sourceMatterRevision = h07Store.sourceMatterRevision,
+        .receiverTileKey = keyB,
+        .seamKey = seamKey,
+    };
+    const bool singleApplyConserved = firstApply.has_value() && repeatApply.has_value() &&
+                                      std::abs((volumeAfterFirstApply - initialReceiverVolume) - 1.0) < 1.0e-9 &&
+                                      std::abs(volumeAfterRepeatApply - volumeAfterFirstApply) == 0.0 &&
+                                      deferredVolumes.size() == 1U && std::abs(deferredVolumes[0U]) == 0.0 &&
+                                      inspectorRead.status == SeamFluxLookupStatus::AvailableFlux &&
+                                      h07Store.seamLastPhysicallyAppliedSubsteps.at(receiverApplyKey) == 1U;
+
+    // Archive/restore preserves the per-(run, revision, receiver, seam) physical apply watermark.
+    receiverPatch.completedCanonicalSubsteps = 1U;
+    h07Store.archivedTiles[keyB] = archiveLocalSurfaceFlowPatch(receiverPatch, 1U, &h07Store);
+    h07Store.tiles.erase(keyB);
+    h07Store.seamLastPhysicallyAppliedSubsteps.clear();
+    bool restoredInserted = false;
+    auto restoredEntry = acquireOrRestoreSurfaceFlowTileEntry(h07Store, world, keyB, baseClock, radiusMeters,
+                                                              &workQueue, restoredInserted);
+    if (!restoredEntry) {
+        return false;
+    }
+    LocalSurfaceFlowPatch& restoredReceiver = **restoredEntry;
+    const std::array<LocalSurfaceFlowPatch*, 1U> restoredTiles{&restoredReceiver};
+    if (!assembleCoupledSurfaceFlowDomain(h07Store, restoredTiles, baseClock, &workQueue).has_value()) {
+        return false;
+    }
+    const double volumeBeforeRestoredRepeat =
+        computeCoupledStateVolumeCubicMeters(h07Store.coupledStateBuffer, restoredReceiver.cellSpacingMeters);
+    const auto restoredRepeat = applyCommittedDeferredOuterSeamFluxesForSubstep(
+        h07Store, restoredTiles, h07Store.cachedCoupledDomainLayout, h07Store.cachedCoupledDomainGraph,
+        h07Store.coupledStateBuffer, h07Store.coupledSkinTemperaturesBuffer, 1U, consumedMasks, deferredVolumes);
+    const bool archiveRestoredWatermark =
+        restoredRepeat.has_value() && h07Store.seamLastPhysicallyAppliedSubsteps.at(receiverApplyKey) == 1U &&
+        std::abs(computeCoupledStateVolumeCubicMeters(h07Store.coupledStateBuffer, restoredReceiver.cellSpacingMeters) -
+                 volumeBeforeRestoredRepeat) == 0.0;
+
+    // Gap inside completed producer interval [1..3] fails with explicit error rather than silently applying zero.
+    h07Store.tileLastKnownCompletedSubsteps[keyA] = 3U;
+    static_cast<void>(
+        appendSeamFluxRecordChecked(h07Store.seamFluxHistories[seamKey], makeUniformSeamFluxRecord(3U, 1.0)));
+    const bool gapInCompletedIntervalRejected =
+        !applyCommittedDeferredOuterSeamFluxesForSubstep(
+             h07Store, restoredTiles, h07Store.cachedCoupledDomainLayout, h07Store.cachedCoupledDomainGraph,
+             h07Store.coupledStateBuffer, h07Store.coupledSkinTemperaturesBuffer, 2U, consumedMasks, deferredVolumes)
+             .has_value();
+
+    // Malformed reverse-orientation flux record in applyOppositeSignSeamFluxHistoryToDeferredTile leaves cursor & cells
+    // untouched so repaired replay succeeds identically (and NaN skin enthalpy is rejected at write time too).
+    WorldSurfaceFlowSeamDescriptor reverseDescriptor = *descriptor;
+    reverseDescriptor.reverseSecondTileSlotOrder = true;
+    SurfaceFlowSeamFluxHistoryChannel corruptChannel =
+        makeSessionHistory(h07Store.sourceRunIdentity, h07Store.sourceMatterRevision);
+    static_cast<void>(appendSeamFluxRecordChecked(corruptChannel, makeUniformSeamFluxRecord(1U, 0.5)));
+    SurfaceFlowSeamFluxRecord nanRecord = makeUniformSeamFluxRecord(2U, 0.5);
+    nanRecord.edgeSkinEnthalpyFluxesJoules[side - 1U] = std::numeric_limits<double>::quiet_NaN();
+    const bool nonFiniteWriteRejected = !appendSeamFluxRecordChecked(corruptChannel, nanRecord).has_value();
+    SurfaceFlowSeamFluxRecord mismatchedSlotRecord{};
+    mismatchedSlotRecord.canonicalSubstepIndex = 2U;
+    mismatchedSlotRecord.edgeSlotCount = side / 2U;
+    mismatchedSlotRecord.edgeVolumeFluxesCubicMeters.assign(side / 2U, 0.5 / static_cast<double>(side / 2U));
+    mismatchedSlotRecord.edgeMassFluxesKilograms.assign(side / 2U, 1'450.0 / static_cast<double>(side / 2U));
+    mismatchedSlotRecord.edgeBulkEnthalpyFluxesJoules.assign(side / 2U, 1.0e6);
+    mismatchedSlotRecord.edgeSkinEnthalpyFluxesJoules.assign(side / 2U, -1.0e4);
+    static_cast<void>(appendSeamFluxRecordChecked(corruptChannel, mismatchedSlotRecord));
+    LocalSurfaceFlowPatch replayTile = h07Store.tiles.at(keyB).patch;
+    LocalSurfaceFlowPatch referenceTile = replayTile;
+    HistoryConsumerCursor replayCursor{.consumerIdentifier = 7U};
+    const DeferredSeamReplayTotals corruptReplay = applyOppositeSignSeamFluxHistoryToDeferredTile(
+        replayTile, reverseDescriptor, true, corruptChannel, &replayCursor, 2U);
+    const std::size_t cursorIndexAfterCorruptReplay = replayCursor.nextRecordIndex;
+    const double volumeAfterCorruptReplay = computeTotalTileVolumeCubicMeters(replayTile);
+    SurfaceFlowSeamFluxHistoryChannel repairedChannel =
+        makeSessionHistory(h07Store.sourceRunIdentity, h07Store.sourceMatterRevision);
+    static_cast<void>(appendSeamFluxRecordChecked(repairedChannel, makeUniformSeamFluxRecord(1U, 0.5)));
+    static_cast<void>(appendSeamFluxRecordChecked(repairedChannel, makeUniformSeamFluxRecord(2U, 0.5)));
+    const DeferredSeamReplayTotals resumedReplay = applyOppositeSignSeamFluxHistoryToDeferredTile(
+        replayTile, reverseDescriptor, true, repairedChannel, &replayCursor, 2U);
+    HistoryConsumerCursor cleanReplayCursor{.consumerIdentifier = 8U};
+    const DeferredSeamReplayTotals cleanReplay = applyOppositeSignSeamFluxHistoryToDeferredTile(
+        referenceTile, reverseDescriptor, true, repairedChannel, &cleanReplayCursor, 2U);
+    const bool reverseValidationAtomic =
+        nonFiniteWriteRejected && !corruptReplay.valid && corruptReplay.invalidCanonicalSubstepIndex == 2U &&
+        cursorIndexAfterCorruptReplay == 1U && replayCursor.nextRecordIndex == 2U && resumedReplay.valid &&
+        cleanReplay.valid &&
+        std::abs(volumeAfterCorruptReplay - (computeTotalTileVolumeCubicMeters(h07Store.tiles.at(keyB).patch) + 0.5)) <
+            1.0e-9 &&
+        std::abs(computeTotalTileVolumeCubicMeters(replayTile) - computeTotalTileVolumeCubicMeters(referenceTile)) <
+            1.0e-9;
+    const bool h07Passed =
+        singleApplyConserved && archiveRestoredWatermark && gapInCompletedIntervalRejected && reverseValidationAtomic;
+
+    // H10: 1,000 contiguous explicit-zero substeps RLE-compress to 1 entry / 0 heap payload doubles while preserving
+    // zero/pending/gap semantics; sealed pages are shared read-only with delta-only merge and identity guard; LRU cache
+    // eviction past maximumArchivedTiles never drops unconsumed deferred outer-seam obligations.
+    SurfaceFlowSeamFluxHistoryChannel zeroRunChannel =
+        makeSessionHistory(world.runIdentity, world.sample->matter->fields->revision);
+    for (std::uint64_t substep = 1U; substep <= 1'000U; ++substep) {
+        static_cast<void>(appendSeamFluxRecordChecked(zeroRunChannel, makeUniformSeamFluxRecord(substep, 0.0)));
+    }
+    const bool zeroRleCompact = zeroRunChannel.size() == 1'000U && zeroRunChannel.entryCount() == 1U &&
+                                zeroRunChannel.allocatedPayloadDoubleCount() == 0U;
+    PersistentSurfaceFlowStore h10Store{};
+    synchronizePersistentSurfaceFlowStoreSession(h10Store, world.runIdentity, world.sample->matter->fields->revision);
+    h10Store.seamFluxHistories[seamKey] = zeroRunChannel;
+    h10Store.deferredOuterSeamKeys.insert(seamKey);
+    h10Store.seamFirstMandatorySubsteps[seamKey] = 1U;
+    HistoryConsumerCursor zeroRleCursor{};
+    const auto zeroMidLookup = lookupSeamFluxRecordWithCursor(h10Store, seamKey, 500U, zeroRleCursor, 1'000U);
+    const auto zeroPendingLookup = lookupSeamFluxRecordWithCursor(h10Store, seamKey, 1'001U, zeroRleCursor, 1'000U);
+    static_cast<void>(
+        appendSeamFluxRecordChecked(h10Store.seamFluxHistories[seamKey], makeUniformSeamFluxRecord(1'002U, 0.0)));
+    const auto zeroGapLookup = lookupSeamFluxRecordWithCursor(h10Store, seamKey, 1'001U, zeroRleCursor, 1'002U);
+    const bool zeroRleSemanticsPreserved = zeroRleCompact &&
+                                           zeroMidLookup.status == SeamFluxLookupStatus::ExplicitZeroFlux &&
+                                           zeroPendingLookup.status == SeamFluxLookupStatus::PendingFlux &&
+                                           zeroGapLookup.status == SeamFluxLookupStatus::CoverageError;
+
+    // Shared immutable sealed pages + exclusive tail + session identity check on merge.
+    PersistentSurfaceFlowStore h10ShareStore{};
+    if (!selectOrAcquirePersistentSurfaceFlowTile(h10ShareStore, world, siteA, 0.0, false, &workQueue)) {
+        return false;
+    }
+    SurfaceFlowSeamFluxHistoryChannel& sharedSource = h10ShareStore.seamFluxHistories[seamKey];
+    sharedSource.setSessionIdentity(h10ShareStore.sourceRunIdentity, h10ShareStore.sourceMatterRevision);
+    for (std::uint64_t substep = 1U; substep <= 260U; ++substep) {
+        static_cast<void>(appendSeamFluxRecordChecked(sharedSource, makeUniformSeamFluxRecord(substep, 0.25)));
+    }
+    h10ShareStore.deferredOuterSeamKeys.insert(seamKey);
+    ArchivedSurfaceFlowDomainBundle extractedBundle =
+        extractArchivedSurfaceFlowDomainBundle(h10ShareStore, keyA, radiusMeters);
+    auto bundleHistoryIterator = extractedBundle.seamFluxHistories.find(seamKey);
+    bool sharedSealedPagesAndDeltaMerge = bundleHistoryIterator != extractedBundle.seamFluxHistories.end() &&
+                                          bundleHistoryIterator->second.sharesSealedPageWith(sharedSource, 0U);
+    if (sharedSealedPagesAndDeltaMerge) {
+        static_cast<void>(
+            appendSeamFluxRecordChecked(bundleHistoryIterator->second, makeUniformSeamFluxRecord(261U, 0.25)));
+        const bool exclusiveTailDidNotMutateStore = sharedSource.size() == 260U;
+        const bool deltaMergedCleanly = sharedSource.mergeFrom(bundleHistoryIterator->second).has_value() &&
+                                        sharedSource.size() == 261U &&
+                                        bundleHistoryIterator->second.sharesSealedPageWith(sharedSource, 0U);
+        SurfaceFlowSeamFluxHistoryChannel mismatchedRunChannel =
+            makeSessionHistory(h10ShareStore.sourceRunIdentity + 1U, h10ShareStore.sourceMatterRevision);
+        static_cast<void>(appendSeamFluxRecordChecked(mismatchedRunChannel, makeUniformSeamFluxRecord(262U, 0.25)));
+        const bool mismatchedIdentityRejected = !sharedSource.mergeFrom(mismatchedRunChannel).has_value();
+        sharedSealedPagesAndDeltaMerge =
+            exclusiveTailDidNotMutateStore && deltaMergedCleanly && mismatchedIdentityRejected;
+    }
+
+    // LRU cache eviction past maximumArchivedTiles preserves unconsumed deferred outer-seam obligations.
+    PersistentSurfaceFlowStore h10EvictStore{};
+    if (!selectOrAcquirePersistentSurfaceFlowTile(h10EvictStore, world, siteA, 0.0, false, &workQueue)) {
+        return false;
+    }
+    h10EvictStore.maximumArchivedTiles = 1U;
+    const std::array<std::pair<WorldSurfaceFlowSeamKey, SurfaceFlowSeamFluxRecord>, 1U> obligationRecord{{
+        {seamKey, makeUniformSeamFluxRecord(1U, 1.0)},
+    }};
+    if (!commitOutgoingDeferredOuterSeamFluxRecords(h10EvictStore, obligationRecord).has_value()) {
+        return false;
+    }
+    h10EvictStore.seamPendingReceiverMasks[seamKey] = 0x03U;
+    h10EvictStore.tileLastKnownCompletedSubsteps[keyA] = 1U;
+    // Evict keyA/keyB from hot and cold caches by keeping only a distant unrelated protected tile.
+    const glm::dvec3 distantSite = glm::normalize(siteA + eastAxis * (10'000.0 / radiusMeters));
+    const WorldSurfaceFlowTileKey distantKey = quantizeWorldSurfaceFlowTileKey(
+        world.runIdentity, world.sample->matter->fields->revision, distantSite, radiusMeters);
+    h10EvictStore.activeTileKey = distantKey;
+    evictAndArchiveOldestTilesAboveLimit(h10EvictStore, true, 0U, distantKey, radiusMeters);
+    const bool obligationSurvivedEviction =
+        !h10EvictStore.tiles.contains(keyA) && !h10EvictStore.tiles.contains(keyB) &&
+        !h10EvictStore.archivedTiles.contains(keyA) && !h10EvictStore.archivedTiles.contains(keyB) &&
+        h10EvictStore.seamFluxHistories.contains(seamKey) && h10EvictStore.seamFluxHistories.at(seamKey).size() == 1U;
+    const bool h10Passed = zeroRleSemanticsPreserved && sharedSealedPagesAndDeltaMerge && obligationSurvivedEviction;
+
+    std::printf("  [4G-6j-b/6o seam-1024] records=%zu pages=%zu dupOk=%d conflictRej=%d lookupOk=%d checkpointsOk=%d "
+                "zeroDebt=%d pastReadable=%d h06=%d h07=%d h10=%d\n",
                 channel.size(), channel.pageCount(), idempotentDuplicateAccepted ? 1 : 0,
                 conflictingDuplicateRejected ? 1 : 0, lookupSemanticsPassed ? 1 : 0, checkpointsConserved ? 1 : 0,
-                zeroRemainingDebt ? 1 : 0, pastHistoryReadable ? 1 : 0);
+                zeroRemainingDebt ? 1 : 0, pastHistoryReadable ? 1 : 0, h06Passed ? 1 : 0, h07Passed ? 1 : 0,
+                h10Passed ? 1 : 0);
     return idempotentDuplicateAccepted && conflictingDuplicateRejected && lookupSemanticsPassed &&
-           checkpointsConserved && zeroRemainingDebt && pastHistoryReadable;
+           checkpointsConserved && zeroRemainingDebt && pastHistoryReadable && h06Passed && h07Passed && h10Passed;
 }
 
 [[nodiscard]] inline bool checkStepZeroHorizonMagmaContinuityOutsideLocalFlowDisc(const planetRun::Snapshot& world,

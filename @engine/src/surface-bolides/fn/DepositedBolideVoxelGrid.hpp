@@ -1,5 +1,6 @@
 #pragma once
 
+#include "history/schema/CausalEventBatch.hpp"
 #include "history/schema/HistoryEventRecord.hpp"
 #include "surface-bolides/constant/SurfaceBolideConstants.hpp"
 #include "surface-bolides/schema/ActiveSurfaceBolideState.hpp"
@@ -12,12 +13,14 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <glm/geometric.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <glm/mat3x3.hpp>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 #include <numbers>
+#include <string>
 
 namespace derivean::engine::surfaceBolides {
 
@@ -210,6 +213,22 @@ inline constexpr double depositedVoxelCellSizeMeters = 0.25;
     }
     return total;
 }
+
+struct DepositedVoxelCommitResult {
+    std::size_t patchIndex = 0U;
+    std::size_t historyBatchIndex = simulation::history::noLocalCauseEventIndex;
+    bool emittedHistoryEvent = false;
+};
+
+// Commits a landed voxel column into patches, emitting a sub-second-accurate SurfaceTile causal event entry into
+// eventBatchOut (when provided) and propagating mandatory patch-channel append failures cleanly.
+[[nodiscard]] std::expected<DepositedVoxelCommitResult, std::string>
+commitLandedVoxelIntoDepositedPatchChannelWithBatch(
+    DepositedBolideVoxelPatchHistoryChannel& patches, const ActiveBallisticEjectaVoxel& ejecta,
+    double planetRadiusMeters, simulation::history::CausalEventBatch* eventBatchOut, std::uint64_t runIdentifier = 0U,
+    simulation::history::HistoryDomainKind domainKind = simulation::history::HistoryDomainKind::SurfaceBolides,
+    simulation::history::HistoryEventKind eventKind = simulation::history::HistoryEventKind::EjectaDeposition,
+    std::uint32_t sequenceIndex = 0U);
 
 void commitLandedVoxelIntoDepositedPatchChannel(
     DepositedBolideVoxelPatchHistoryChannel& patches, const ActiveBallisticEjectaVoxel& ejecta,

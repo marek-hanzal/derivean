@@ -1,7 +1,8 @@
 #pragma once
 
 #include "surface-flow-patch/schema/LocalSurfaceFlowPatch.hpp"
-#include "surface-flow-patch/schema/SurfaceFlowSeamFluxRecord.hpp"
+#include "surface-flow-patch/schema/SurfaceFlowSeamFluxHistory.hpp"
+#include "surface-flow-patch/schema/SurfaceFlowSeamObligationState.hpp"
 #include "surface-flow-patch/schema/WorldSurfaceFlowSeamKey.hpp"
 #include "surface-flow-patch/schema/WorldSurfaceFlowTileKey.hpp"
 
@@ -16,6 +17,7 @@ struct PreparedSurfaceFlowDomain {
     std::vector<LocalSurfaceFlowPatch> tiles;
     std::map<WorldSurfaceFlowSeamKey, std::vector<double>> seamEdgeDischargesSquareMetersPerSecond{};
     std::map<WorldSurfaceFlowSeamKey, SurfaceFlowSeamFluxHistoryChannel> seamFluxHistories{};
+    SurfaceFlowSeamObligationState seamObligations{};
 };
 
 } // namespace derivean::engine::surfaceFlowPatch

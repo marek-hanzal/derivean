@@ -1,5 +1,7 @@
 #pragma once
 
+#include "history/schema/CausalEventBatch.hpp"
+#include "planet-run/fn/CommitLiveHistoryBatch.hpp"
 #include "planet-run/schema/Snapshot.hpp"
 #include "seismic-mechanics/fn/EvaluateCrustalElasticProperties.hpp"
 #include "seismic-mechanics/schema/LiveSeismicSystem.hpp"
@@ -8,7 +10,10 @@
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 
+#include <cstddef>
 #include <cstdint>
+#include <expected>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -20,17 +25,40 @@ struct OpenedSeismicFissureRecord {
     ConservedFissureMeltTransaction meltTransaction{};
 };
 
+enum class LiveSeismicHistoryBindingTargetKind : std::uint8_t {
+    ActiveWave = 0U,
+    FissureEdit = 1U,
+    RockfallCarve = 2U,
+    DepositedTalusPatch = 3U,
+    NewlyActivatedWave = 4U,
+    NewlyOpenedFissure = 5U,
+};
+
+struct LiveSeismicHistoryBinding {
+    LiveSeismicHistoryBindingTargetKind targetKind = LiveSeismicHistoryBindingTargetKind::ActiveWave;
+    std::size_t batchEntryIndex = 0U;
+    std::size_t causeBatchEntryIndex = simulation::history::noLocalCauseEventIndex;
+    std::size_t targetIndex = 0U;
+    std::uint64_t waveEventIdentifier = 0U;
+};
+
 struct LiveSeismicStepOutcome {
     bool seismicLedgerChanged = false;
     bool thermalCoolingBucketChanged = false;
+    bool mandatoryWriteFailed = false;
+    std::string historyCommitError{};
+    std::size_t skippedOptionalHistoryEventCount = 0U;
     std::vector<SeismicWaveEvent> newlyActivatedWaves;
     std::vector<OpenedSeismicFissureRecord> newlyOpenedFissures;
+    simulation::history::CausalEventBatch pendingHistoryEvents{};
+    std::vector<LiveSeismicHistoryBinding> pendingHistoryBindings{};
 };
 
 void synchronizeLiveSeismicSystem(LiveSeismicSystem& system, std::uint64_t runIdentity, std::uint64_t matterRevision,
                                   std::uint64_t planetSeed, double planetRadiusMeters,
                                   double surfaceGravityMetersPerSecondSquared,
-                                  const surfaceBolides::ExactBolideTimestamp& currentTimestamp);
+                                  const surfaceBolides::ExactBolideTimestamp& currentTimestamp,
+                                  LiveSeismicStepOutcome* settledOutcomeOut = nullptr);
 
 void registerSeismicWaveEvent(LiveSeismicSystem& system, const SeismicWaveEvent& waveEvent);
 
@@ -63,6 +91,19 @@ void registerVolumetricPlumeTrack(LiveSeismicSystem& system, std::uint64_t event
     const planetRun::Snapshot* snapshot, const surfaceExplorer::SurfaceRelief& relief,
     const surfaceExplorer::SurfaceExplorer& explorer, double atmosphericPressureScale,
     simulation::history::CausalHistoryLedger* historyLedger = nullptr);
+
+void bindCommittedLiveSeismicHistoryIdentifiers(LiveSeismicSystem& system, LiveSeismicStepOutcome& outcome,
+                                                const simulation::history::CommittedEventBatchResult& committedBatch);
+
+template <class Controller>
+[[nodiscard]] std::expected<simulation::history::CommittedEventBatchResult, std::string> commitLiveSeismicHistoryBatch(
+    Controller& runController, LiveSeismicSystem& system, LiveSeismicStepOutcome& outcome) {
+    return planetRun::commitPreparedLiveHistoryBatch(
+        runController, system.sourceRunIdentity, outcome,
+        [&](const simulation::history::CommittedEventBatchResult& committed) {
+            bindCommittedLiveSeismicHistoryIdentifiers(system, outcome, committed);
+        });
+}
 
 void appendRockfallDynamicVoxelInstances(const LiveSeismicSystem& system,
                                          std::vector<surfaceBolides::DynamicSurfaceVoxelInstance>& instancesOut);

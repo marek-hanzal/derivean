@@ -33,8 +33,13 @@ void PlanetControl::synchronizeLiveSeismicState(const engine::planetRun::Snapsho
     const std::uint64_t matterRevision = snapshot.sample->matter->fields->revision;
     const double radiusMeters = std::max(snapshot.reference.meanSurfaceRadiusMeters, 1.0);
     const auto effectiveTimestamp = computeEffectiveBolideTimestamp(snapshot);
+    LiveSeismicStepOutcome settledOutcome{};
     synchronizeLiveSeismicSystem(*liveSeismicSystem_, snapshot.runIdentity, matterRevision, planetSeed, radiusMeters,
-                                 resolvePlanetSurfaceGravityMetersPerSecondSquared(snapshot), effectiveTimestamp);
+                                 resolvePlanetSurfaceGravityMetersPerSecondSquared(snapshot), effectiveTimestamp,
+                                 &settledOutcome);
+    if (!settledOutcome.pendingHistoryEvents.empty()) {
+        static_cast<void>(commitLiveSeismicHistoryBatch(run_, *liveSeismicSystem_, settledOutcome));
+    }
     if (surface_.relief) {
         const glm::dvec3 observerUnit = surfaceGroundDirection(surface_.explorer, radiusMeters);
         const double distanceFromLastCatchUpMeters =
@@ -48,13 +53,15 @@ void PlanetControl::synchronizeLiveSeismicState(const engine::planetRun::Snapsho
                 engine::surfaceBolides::makeBolideTimestampFromExactSeconds(snapshot.sample->time.elapsedSeconds, 0.0);
             const double atmosphericPressureScale =
                 cachedSurfaceMap_ ? cachedSurfaceMap_->surfaceAtmosphericPressureScale : 0.0;
-            const auto catchUpOutcome =
+            auto catchUpOutcome =
                 catchUpLiveSeismicHistoryAtRegion(*liveSeismicSystem_, historyStart, effectiveTimestamp, &snapshot,
                                                   *surface_.relief, observerUnit, atmosphericPressureScale);
-            bool seismicTerrainChanged = false;
-            applySeismicOutcomeToSurfaceAndFlow(surface_, liveSeismicSystem_.get(), catchUpOutcome, radiusMeters,
-                                                surfaceCollision_.get(), surfaceFlowStore_.get(),
-                                                surfaceFlowWorkQueue_.get(), seismicTerrainChanged);
+            if (commitLiveSeismicHistoryBatch(run_, *liveSeismicSystem_, catchUpOutcome).has_value()) {
+                bool seismicTerrainChanged = false;
+                applySeismicOutcomeToSurfaceAndFlow(surface_, liveSeismicSystem_.get(), catchUpOutcome, radiusMeters,
+                                                    surfaceCollision_.get(), surfaceFlowStore_.get(),
+                                                    surfaceFlowWorkQueue_.get(), seismicTerrainChanged);
+            }
         }
         const auto faultForecast = findNearestActiveFaultAndNaturalQuakeForecast(
             &snapshot, surface_.relief.get(), planetSeed, radiusMeters, observerUnit, effectiveTimestamp, 3'600.0);
@@ -69,10 +76,10 @@ void PlanetControl::synchronizeLiveSeismicState(const engine::planetRun::Snapsho
     }
 }
 
-void PlanetControl::coupleBolideImpactsToSeismicsAndFlow(
+PlanetControl::Result PlanetControl::coupleBolideImpactsToSeismicsAndFlow(
     const engine::planetRun::Snapshot& snapshot, const engine::surfaceBolides::LiveSurfaceBolideStepOutcome& outcome) {
     if (!surface_.active || !surface_.relief) {
-        return;
+        return {};
     }
     if (!liveSeismicSystem_) {
         synchronizeLiveSeismicState(snapshot);
@@ -93,8 +100,10 @@ void PlanetControl::coupleBolideImpactsToSeismicsAndFlow(
                                                                 impactEvent.forecast.impactDirectionUnit.coordinateZ});
         const LocalCrustalElasticProperties elastic =
             sampleLocalCrustalElasticProperties(&snapshot, surface_.relief.get(), impactUnit);
-        registerSeismicWaveEvent(*liveSeismicSystem_, buildSeismicWaveFromBolideImpact(impactEvent.forecast, elastic,
-                                                                                       radiusMeters, gravity));
+        SeismicWaveEvent impactWave =
+            buildSeismicWaveFromBolideImpact(impactEvent.forecast, elastic, radiusMeters, gravity);
+        impactWave.causeHistoryEventIdentifier = impactEvent.bolideHistoryEventIdentifier;
+        registerSeismicWaveEvent(*liveSeismicSystem_, impactWave);
         registerVolumetricPlumeTrack(
             *liveSeismicSystem_, impactEvent.forecast.eventIdentifier ^ 0x910AEULL,
             impactEvent.forecast.impactTimestamp,
@@ -120,8 +129,15 @@ void PlanetControl::coupleBolideImpactsToSeismicsAndFlow(
         }
         if (liveBolideSystem_) {
             bool fallbackCraterLedgerChanged = false;
+            engine::surfaceBolides::LiveSurfaceBolideStepOutcome fallbackOutcome{};
             engine::surfaceBolides::resolveLandedLiquidEjectaHandoff(*liveBolideSystem_, outcome.landedIntoLiquidEjecta,
-                                                                     absorbedFlags, fallbackCraterLedgerChanged);
+                                                                     absorbedFlags, fallbackCraterLedgerChanged,
+                                                                     nullptr, &fallbackOutcome);
+            if (auto committed = engine::surfaceBolides::commitLiveSurfaceBolideHistoryBatch(run_, *liveBolideSystem_,
+                                                                                             fallbackOutcome);
+                !committed) {
+                return std::unexpected(std::move(committed.error()));
+            }
             if (fallbackCraterLedgerChanged && liveBolideSystem_->craterLedger) {
                 surface_.relief = attachLiveBolideCraterLedger(surface_.relief, liveBolideSystem_->craterLedger);
                 if (surfaceCollision_) {
@@ -133,13 +149,15 @@ void PlanetControl::coupleBolideImpactsToSeismicsAndFlow(
     if (flowMutated && surfaceFlowStore_) {
         republishActiveSurfaceFlowSnapshot(surface_, *surfaceFlowStore_, surfaceFlowWorkQueue_.get());
     }
+    return {};
 }
 
-void PlanetControl::advanceLiveSeismicStateForStep(const engine::planetRun::Snapshot& snapshot, double deltaSeconds,
-                                                   bool& seismicTerrainChangedOut) {
+PlanetControl::Result PlanetControl::advanceLiveSeismicStateForStep(const engine::planetRun::Snapshot& snapshot,
+                                                                    double deltaSeconds,
+                                                                    bool& seismicTerrainChangedOut) {
     seismicTerrainChangedOut = false;
     if (!surface_.active || !surface_.relief || !(deltaSeconds > 0.0)) {
-        return;
+        return {};
     }
     if (!liveSeismicSystem_) {
         synchronizeLiveSeismicState(snapshot);
@@ -147,9 +165,11 @@ void PlanetControl::advanceLiveSeismicStateForStep(const engine::planetRun::Snap
     const double radiusMeters = std::max(snapshot.reference.meanSurfaceRadiusMeters, 1.0);
     const double atmosphericPressureScale =
         cachedSurfaceMap_ ? cachedSurfaceMap_->surfaceAtmosphericPressureScale : 0.0;
-    const auto outcome =
-        advanceLiveSeismicSystem(*liveSeismicSystem_, computeEffectiveBolideTimestamp(snapshot), &snapshot,
-                                 *surface_.relief, surface_.explorer, atmosphericPressureScale);
+    auto outcome = advanceLiveSeismicSystem(*liveSeismicSystem_, computeEffectiveBolideTimestamp(snapshot), &snapshot,
+                                            *surface_.relief, surface_.explorer, atmosphericPressureScale);
+    if (auto committed = commitLiveSeismicHistoryBatch(run_, *liveSeismicSystem_, outcome); !committed) {
+        return std::unexpected(std::move(committed.error()));
+    }
     applySeismicOutcomeToSurfaceAndFlow(surface_, liveSeismicSystem_.get(), outcome, radiusMeters,
                                         surfaceCollision_.get(), surfaceFlowStore_.get(), surfaceFlowWorkQueue_.get(),
                                         seismicTerrainChangedOut);
@@ -173,6 +193,7 @@ void PlanetControl::advanceLiveSeismicStateForStep(const engine::planetRun::Snap
         seismicTerrainChangedOut = true;
     }
     refreshSurfaceDynamicBolidePresentation(snapshot);
+    return {};
 }
 
 PlanetControl::Result PlanetControl::watchNextUpcomingBolide() {

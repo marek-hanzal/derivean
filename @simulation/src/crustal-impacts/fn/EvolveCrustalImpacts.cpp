@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <limits>
 #include <numbers>
+#include <stdexcept>
 #include <tuple>
 #include <vector>
 
@@ -359,6 +360,48 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
     const double bakedResolutionDiameterMeters =
         std::max(inputs.bakedResolutionDiameterFactor, 0.5) * characteristicCellSpacingMeters;
 
+    struct LocalCandidateTransactionGuard {
+        history::CausalHistoryLedger* ledger = nullptr;
+        bool openedLedgerCandidate = false;
+        history::PagedHistoryChannel<ImpactCraterRecord>* birthRecords = nullptr;
+        bool openedBirthCandidate = false;
+        bool committed = false;
+
+        ~LocalCandidateTransactionGuard() noexcept {
+            if (committed) {
+                return;
+            }
+            if (openedBirthCandidate && birthRecords != nullptr) {
+                birthRecords->rollbackCandidate();
+            }
+            if (openedLedgerCandidate && ledger != nullptr) {
+                ledger->rollbackCandidate();
+            }
+        }
+
+        void commit() noexcept {
+            if (openedBirthCandidate && birthRecords != nullptr) {
+                birthRecords->commitCandidate();
+            }
+            if (openedLedgerCandidate && ledger != nullptr) {
+                ledger->commitCandidate();
+            }
+            committed = true;
+        }
+    };
+
+    LocalCandidateTransactionGuard transactionGuard{};
+    if (inputs.historyLedger != nullptr && !inputs.historyLedger->hasActiveCandidate()) {
+        inputs.historyLedger->beginCandidate();
+        transactionGuard.ledger = inputs.historyLedger;
+        transactionGuard.openedLedgerCandidate = true;
+    }
+    if (!catalogInOut.craterBirthRecords.hasActiveCandidate()) {
+        catalogInOut.craterBirthRecords.beginCandidate();
+        transactionGuard.birthRecords = &catalogInOut.craterBirthRecords;
+        transactionGuard.openedBirthCandidate = true;
+    }
+
     std::uint32_t locationHint = std::numeric_limits<std::uint32_t>::max();
     for (const PhysicalBolideImpactEvent& bolide : incomingBolides) {
         const auto location = world::voronoiSphere::locateDelaunayBarycentricWithHint(
@@ -417,10 +460,6 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
         summary.stepImpactorAccretedMassKilograms += response.accretedMassKilograms;
         summary.stepImpactorDeliveredKineticEnergyJoules += response.deliveredKineticEnergyJoules;
         summary.stepImpactMeltVolumeCubicMeters += response.impactMeltVolumeCubicMeters;
-        ++catalogInOut.cumulativeBolideCount;
-        catalogInOut.cumulativeImpactorAccretedMassKilograms += response.accretedMassKilograms;
-        catalogInOut.cumulativeImpactorDeliveredKineticEnergyJoules += response.deliveredKineticEnergyJoules;
-        catalogInOut.cumulativeImpactMeltVolumeCubicMeters += response.impactMeltVolumeCubicMeters;
 
         if (surfaceFeedbackOut != nullptr) {
             const std::uint64_t fractureSeed = computeImpactFractureSeed(catalogInOut.bombardmentSeed, bolide);
@@ -429,8 +468,12 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
                                               *surfaceFeedbackOut);
         }
 
+        const time::ExactSeconds exactImpactTimeSeconds =
+            history::makeExactSecondsFromDoubleSeconds(bolide.impactTimeSeconds);
         std::uint64_t bolideEventIdentifier = history::invalidHistoryEventIdentifier;
         if (inputs.historyLedger != nullptr) {
+            // BolideEntry marks physical impact arrival at bolide.impactTimeSeconds with sub-second ExactSeconds
+            // precision.
             const history::HistoryEventRecord bolideEvent{
                 .domainKind = history::HistoryDomainKind::CrustalImpacts,
                 .eventKind = history::HistoryEventKind::BolideEntry,
@@ -438,7 +481,9 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
                     history::HistoryPosition{
                         .runIdentifier = inputs.historyRunIdentifier,
                         .publishSequence = inputs.historyPublishSequence,
-                        .exactTimeSeconds = time::ExactSeconds{static_cast<std::int64_t>(bolide.impactTimeSeconds)},
+                        .exactTimeSeconds = exactImpactTimeSeconds,
+                        .phaseIdentifier = 1U,
+                        .substepIndex = summary.stepBolideCount,
                     },
                 .carrier =
                     history::CarrierReference{
@@ -450,9 +495,11 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
                 .primaryQuantity = bolide.projectileMassKilograms,
                 .secondaryQuantity = response.deliveredKineticEnergyJoules,
             };
-            if (const auto recordedBolide = inputs.historyLedger->recordEvent(bolideEvent); recordedBolide) {
-                bolideEventIdentifier = *recordedBolide;
+            const auto recordedBolide = inputs.historyLedger->recordEvent(bolideEvent);
+            if (!recordedBolide) {
+                throw std::runtime_error(recordedBolide.error());
             }
+            bolideEventIdentifier = *recordedBolide;
         }
 
         if (!response.hitSolidCrust || !(response.finalRimDiameterMeters >= minimumMacroCraterDiameterMeters)) {
@@ -478,12 +525,18 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
         };
 
         const bool bakeDirectly = (response.finalRimDiameterMeters >= bakedResolutionDiameterMeters);
-        const bool canStoreRetainedAndBirthRecord =
-            !bakeDirectly && (retainedMacroCraters.size() < retainedMacroCraters.maximumRecordCount()) &&
-            (catalogInOut.craterBirthRecords.size() < catalogInOut.craterBirthRecords.maximumRecordCount());
+        if (!bakeDirectly) {
+            if (retainedMacroCraters.size() >= retainedMacroCraters.maximumRecordCount()) {
+                throw std::runtime_error("ImpactCraterCatalog retained macro-crater channel limit exceeded");
+            }
+            if (inputs.historyLedger != nullptr &&
+                catalogInOut.craterBirthRecords.size() >= catalogInOut.craterBirthRecords.maximumRecordCount()) {
+                throw std::runtime_error("ImpactCraterCatalog crater-birth record channel limit exceeded");
+            }
+        }
         const std::uint64_t assignedBirthPayloadIndex =
-            canStoreRetainedAndBirthRecord ? static_cast<std::uint64_t>(catalogInOut.craterBirthRecords.size())
-                                           : history::invalidHistoryPayloadIndex;
+            !bakeDirectly ? static_cast<std::uint64_t>(catalogInOut.craterBirthRecords.size())
+                          : history::invalidHistoryPayloadIndex;
 
         if (inputs.historyLedger != nullptr) {
             const history::HistoryEventRecord craterEvent{
@@ -494,7 +547,9 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
                     history::HistoryPosition{
                         .runIdentifier = inputs.historyRunIdentifier,
                         .publishSequence = inputs.historyPublishSequence,
-                        .exactTimeSeconds = time::ExactSeconds{static_cast<std::int64_t>(bolide.impactTimeSeconds)},
+                        .exactTimeSeconds = exactImpactTimeSeconds,
+                        .phaseIdentifier = 2U,
+                        .substepIndex = summary.stepBolideCount,
                     },
                 .carrier =
                     history::CarrierReference{
@@ -507,10 +562,14 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
                 .secondaryQuantity = dimensions.excavationDepthMeters,
                 .payloadChannelIndex = assignedBirthPayloadIndex,
             };
-            if (const auto recordedCrater = inputs.historyLedger->recordEvent(craterEvent); recordedCrater) {
-                record.historyEventIdentifier = *recordedCrater;
-                if (canStoreRetainedAndBirthRecord) {
-                    static_cast<void>(catalogInOut.craterBirthRecords.append(record));
+            const auto recordedCrater = inputs.historyLedger->recordEvent(craterEvent);
+            if (!recordedCrater) {
+                throw std::runtime_error(recordedCrater.error());
+            }
+            record.historyEventIdentifier = *recordedCrater;
+            if (!bakeDirectly) {
+                if (auto appendedBirth = catalogInOut.craterBirthRecords.append(record); !appendedBirth) {
+                    throw std::runtime_error(appendedBirth.error());
                 }
             }
         }
@@ -560,25 +619,31 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
             ++summary.newlyBakedBasinCount;
         } else {
             const std::size_t appendedIndex = retainedMacroCraters.size();
-            if (retainedMacroCraters.append(record).has_value()) {
-                registerActiveFootprint(ActiveMacroCraterFootprint{
-                    .centerDirectionX = newCenterX,
-                    .centerDirectionY = newCenterY,
-                    .centerDirectionZ = newCenterZ,
-                    .rimRadiusMeters = newRimRadiusMeters,
-                    .channelIndex = appendedIndex,
-                    .retired = false,
-                });
-                ++summary.newlyFormedMacroCraterCount;
+            const auto appendedRetained = retainedMacroCraters.append(record);
+            if (!appendedRetained) {
+                throw std::runtime_error(appendedRetained.error());
             }
+            registerActiveFootprint(ActiveMacroCraterFootprint{
+                .centerDirectionX = newCenterX,
+                .centerDirectionY = newCenterY,
+                .centerDirectionZ = newCenterZ,
+                .rimRadiusMeters = newRimRadiusMeters,
+                .channelIndex = appendedIndex,
+                .retired = false,
+            });
+            ++summary.newlyFormedMacroCraterCount;
         }
     }
 
     if (anyMacroCraterOverprinted) {
         history::PagedHistoryChannel<ImpactCraterRecord> compactedMacroCraters{};
+        compactedMacroCraters.setMaximumRecordCount(retainedMacroCraters.maximumRecordCount());
         for (const auto& active : activeFootprints) {
             if (!active.retired && active.channelIndex < retainedMacroCraters.size()) {
-                static_cast<void>(compactedMacroCraters.append(retainedMacroCraters[active.channelIndex]));
+                if (auto compacted = compactedMacroCraters.append(retainedMacroCraters[active.channelIndex]);
+                    !compacted) {
+                    throw std::runtime_error(compacted.error());
+                }
             }
         }
         retainedMacroCraters = std::move(compactedMacroCraters);
@@ -595,6 +660,11 @@ CrustalImpactEvolutionSummary evolveCrustalImpacts(const world::voronoiSphere::V
         ++summary.evictedAndBakedMacroCraterCount;
     }
 
+    transactionGuard.commit();
+    catalogInOut.cumulativeBolideCount += summary.stepBolideCount;
+    catalogInOut.cumulativeImpactorAccretedMassKilograms += summary.stepImpactorAccretedMassKilograms;
+    catalogInOut.cumulativeImpactorDeliveredKineticEnergyJoules += summary.stepImpactorDeliveredKineticEnergyJoules;
+    catalogInOut.cumulativeImpactMeltVolumeCubicMeters += summary.stepImpactMeltVolumeCubicMeters;
     catalogInOut.macroCraters = std::move(retainedMacroCraters);
     catalogInOut.elapsedBombardmentSeconds = endSeconds;
     ++catalogInOut.completedStepCount;

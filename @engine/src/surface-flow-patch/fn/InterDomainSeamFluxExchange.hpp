@@ -5,7 +5,8 @@
 #include "surface-flow-patch/schema/LocalSurfaceFlowPatch.hpp"
 #include "surface-flow-patch/schema/PersistentSurfaceFlowStore.hpp"
 #include "surface-flow-patch/schema/PreStepThermalSkinSnapshot.hpp"
-#include "surface-flow-patch/schema/SurfaceFlowSeamFluxRecord.hpp"
+#include "surface-flow-patch/schema/SurfaceFlowSeamFluxHistory.hpp"
+#include "surface-flow-patch/schema/SurfaceFlowSeamObligationState.hpp"
 #include "surface-flow-patch/schema/WorldSurfaceFlowSeamKey.hpp"
 #include "surface-flow/schema/SurfaceFlowGraph.hpp"
 #include "surface-flow/schema/SurfaceFlowState.hpp"
@@ -13,6 +14,7 @@
 
 #include <cstdint>
 #include <expected>
+#include <map>
 #include <span>
 #include <string>
 #include <utility>
@@ -67,12 +69,17 @@ void applyConservativeSeamFluxDeltaToCell(simulation::surfaceFlow::SurfaceFlowCe
 
 // Consumes any committed deferred outer-seam flux records matching runningCanonicalSubstep with exact opposite
 // sign (+Q for secondTile, -Q for firstTile), masking out consumed border sides from Flather open boundaries.
+// Strictly separates read cursors from physical application watermarks so repeating the same substep is idempotent
+// with zero delta. When stagedPhysicalApplySubsteps is provided, physical watermarks are staged into it instead of
+// mutating store directly so coupled steps commit atomically.
 [[nodiscard]] std::expected<void, std::string> applyCommittedDeferredOuterSeamFluxesForSubstep(
     PersistentSurfaceFlowStore& store, std::span<LocalSurfaceFlowPatch* const> coupledTiles,
     const CoupledSurfaceFlowDomainLayout& layout, const simulation::surfaceFlow::SurfaceFlowGraph& coupledGraph,
     simulation::surfaceFlow::SurfaceFlowState& coupledState, std::span<double> coupledSkinTemperaturesKelvin,
     std::uint64_t runningCanonicalSubstep, std::vector<std::uint8_t>& tileConsumedBorderMasksOut,
-    std::vector<double>& tileDeferredBoundaryVolumesOut);
+    std::vector<double>& tileDeferredBoundaryVolumesOut,
+    std::map<SurfaceFlowSeamApplicationKey, std::uint64_t>* stagedPhysicalApplySubsteps = nullptr,
+    std::vector<std::uint8_t>* tileReceivedExternalInputOut = nullptr);
 
 // Extracts exact outgoing outer-seam flux records on uncoupled permeable borders of tiles with active physical
 // inputs so deferred neighbors later catch up with exact +-Q volume, mass, bulk enthalpy, and skin enthalpy.
@@ -84,9 +91,28 @@ void collectOutgoingDeferredOuterSeamFluxesForSubstep(
     bool useCoupledRadiativeSkin,
     std::vector<std::pair<WorldSurfaceFlowSeamKey, SurfaceFlowSeamFluxRecord>>& pendingRecordsOut);
 
-// Commits collected outgoing deferred outer-seam flux records into store after a validated coupled step.
+// Atomically validates and stages seam-history merges for a map of incoming seam histories against store without
+// mutating store on error.
+[[nodiscard]] std::expected<std::map<WorldSurfaceFlowSeamKey, SurfaceFlowSeamFluxHistoryChannel>, std::string>
+stageValidatedSeamFluxHistoryMerges(
+    const PersistentSurfaceFlowStore& store,
+    const std::map<WorldSurfaceFlowSeamKey, SurfaceFlowSeamFluxHistoryChannel>& incomingHistories);
+
+// Atomically validates and commits collected outgoing deferred outer-seam flux records into store.
 [[nodiscard]] std::expected<void, std::string> commitOutgoingDeferredOuterSeamFluxRecords(
     PersistentSurfaceFlowStore& store,
     std::span<const std::pair<WorldSurfaceFlowSeamKey, SurfaceFlowSeamFluxRecord>> pendingRecords);
+
+// Resolves the highest known completed canonical substep for tileKey across hot tiles, cold archives, and metadata.
+[[nodiscard]] std::uint64_t resolveKnownCompletedSubstepsForTile(const PersistentSurfaceFlowStore& store,
+                                                                 const WorldSurfaceFlowTileKey& tileKey) noexcept;
+
+// Returns true while seamKey carries unconsumed deferred outer-seam physical flux obligations for any receiver tile.
+[[nodiscard]] bool seamHasUnconsumedPhysicalObligation(const PersistentSurfaceFlowStore& store,
+                                                       const WorldSurfaceFlowSeamKey& seamKey) noexcept;
+
+// Merges deferred outer-seam obligation metadata and physical application watermarks into store after validation.
+void mergeDeferredSeamMetadataIntoStore(PersistentSurfaceFlowStore& store,
+                                        const SurfaceFlowSeamObligationState& obligations);
 
 } // namespace derivean::engine::surfaceFlowPatch

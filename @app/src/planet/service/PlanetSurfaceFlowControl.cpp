@@ -125,9 +125,11 @@ bool PlanetControl::pollAsynchronousSurfaceFlowCatchUp() {
     if (preparedSurfaceFlowDomainExceedsSyncTopUpBudget(completed->domain, completed->tileKey,
                                                         surfaceFlowStore_->sessionElapsedSeconds)) {
         if (const auto status = read(); matchesFlowStoreSnapshot(status.snapshot, *surfaceFlowStore_)) {
-            auto bundle = archivePreparedSurfaceFlowDomainIntoStore(*surfaceFlowStore_, completed->domain);
-            surfaceFlowCatchUpWorker_->requestCatchUp(status.snapshot, completed->tileKey, std::move(bundle),
-                                                      surfaceFlowStore_->sessionElapsedSeconds, false);
+            if (auto bundle = archivePreparedSurfaceFlowDomainIntoStore(*surfaceFlowStore_, completed->domain);
+                bundle) {
+                surfaceFlowCatchUpWorker_->requestCatchUp(status.snapshot, completed->tileKey, std::move(*bundle),
+                                                          surfaceFlowStore_->sessionElapsedSeconds, false);
+            }
         }
         return false;
     }
@@ -234,11 +236,13 @@ void PlanetControl::refreshLocalSurfaceFlowPatch(const engine::planetRun::Snapsh
                         }
                     } else if (const auto status = read();
                                matchesFlowStoreSnapshot(status.snapshot, *surfaceFlowStore_)) {
-                        auto bundle =
-                            archivePreparedSurfaceFlowDomainIntoStore(*surfaceFlowStore_, readyDomain->domain);
-                        surfaceFlowCatchUpWorker_->requestCatchUp(status.snapshot, targetKey, std::move(bundle),
-                                                                  effectiveSessionSeconds, false);
-                        promotedReadyPrefetch = true;
+                        if (auto bundle =
+                                archivePreparedSurfaceFlowDomainIntoStore(*surfaceFlowStore_, readyDomain->domain);
+                            bundle) {
+                            surfaceFlowCatchUpWorker_->requestCatchUp(status.snapshot, targetKey, std::move(*bundle),
+                                                                      effectiveSessionSeconds, false);
+                            promotedReadyPrefetch = true;
+                        }
                     }
                 }
             }
@@ -337,9 +341,15 @@ PlanetControl::Result PlanetControl::stepSurfaceLiveTime(double deltaSeconds) {
         }
     }
     bool bolideCraterExcavated = false;
-    advanceLiveBolideStateForStep(snapshot, deltaSeconds, bolideCraterExcavated);
+    if (auto bolideStepped = advanceLiveBolideStateForStep(snapshot, deltaSeconds, bolideCraterExcavated);
+        !bolideStepped) {
+        return bolideStepped;
+    }
     bool seismicTerrainChanged = false;
-    advanceLiveSeismicStateForStep(snapshot, deltaSeconds, seismicTerrainChanged);
+    if (auto seismicStepped = advanceLiveSeismicStateForStep(snapshot, deltaSeconds, seismicTerrainChanged);
+        !seismicStepped) {
+        return seismicStepped;
+    }
     if (bolideCraterExcavated || seismicTerrainChanged) {
         needsStationaryAdvance = true;
     }

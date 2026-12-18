@@ -1504,6 +1504,108 @@ bool verifyUnboundedBolideHistoryAndCausalLinks(const BolideSpeciesCatalog& cata
     return passed;
 }
 
+[[nodiscard]] bool verifyBolideHistoryAtomicFailureAndSubSecondPrecision(const BolideSpeciesCatalog& catalog) {
+    using namespace simulation::history;
+
+    const glm::dvec3 impactUnit{1.0, 0.0, 0.0};
+    const SurfaceRelief flatRelief{.reference = makeSurfaceVoxelColumn(0.0)};
+    const LocalImpactTargetProperties solidTarget{
+        .surfaceGravityMetersPerSecondSquared = earthGravityMetersPerSecondSquared,
+        .escapeVelocityMetersPerSecond = earthEscapeVelocityMetersPerSecond,
+        .planetRadiusMeters = earthRadiusMeters,
+        .surfaceSkinTemperatureKelvin = 290.0,
+    };
+
+    const auto makeTestForecast = [&](std::uint64_t eventIdentifier, double fractionalSeconds) {
+        return UpcomingBolideForecast{
+            .eventIdentifier = eventIdentifier,
+            .impactTimestamp = ExactBolideTimestamp{5'000, fractionalSeconds},
+            .impactDirectionUnit = {impactUnit.x, impactUnit.y, impactUnit.z},
+            .projectileDiameterMeters = 1.6,
+            .projectileMassKilograms = 6'500.0,
+            .projectileDensityKilogramsPerCubicMeter = 3'100.0,
+            .impactSpeedMetersPerSecond = 17'000.0,
+            .impactAngleRadians = 0.78,
+            .impactAzimuthRadians = 0.25,
+            .kineticEnergyJoules = 9.3925e11,
+            .predictedCrater =
+                ImpactCraterRecord{
+                    .centerDirectionX = static_cast<float>(impactUnit.x),
+                    .centerDirectionY = static_cast<float>(impactUnit.y),
+                    .centerDirectionZ = static_cast<float>(impactUnit.z),
+                    .rimRadiusMeters = 14.0f,
+                    .excavationDepthMeters = 4.5f,
+                    .rimHeightMeters = 1.2f,
+                    .impactAngleRadians = 0.78f,
+                    .impactAzimuthRadians = 0.25f,
+                },
+            .predictedPeakShockFloorTemperatureKelvin = 1'950.0,
+            .hitsSolidCrust = true,
+        };
+    };
+
+    const auto runWithLedgerCap = [&](std::size_t ledgerCapacity, bool capCraterPayloadChannel) {
+        CausalHistoryLedger boundedLedger(ledgerCapacity);
+        LiveSurfaceBolideSystem system{};
+        system.historyLedger = &boundedLedger;
+        synchronizeLiveSurfaceBolideSystem(system, 33U, 1U, 123U, earthRadiusMeters, earthGravityMetersPerSecondSquared,
+                                           earthEscapeVelocityMetersPerSecond, ExactBolideTimestamp{5'000, 0.0});
+        if (capCraterPayloadChannel) {
+            auto cappedCraterLedger = std::make_shared<LiveBolideCraterLedger>();
+            cappedCraterLedger->craters = BolideCraterHistoryChannel(0U);
+            system.craterLedger = std::move(cappedCraterLedger);
+        }
+        const auto forecast = makeTestForecast(610'001U, 0.25);
+        activateIncomingBolideForForecast(system, forecast, flatRelief, 0.0);
+        const auto outcome =
+            advanceLiveSurfaceBolideSystem(system, ExactBolideTimestamp{5'000, 0.50}, flatRelief, solidTarget, catalog,
+                                           impactUnit, 0.0, forecast.eventIdentifier, &boundedLedger);
+        const bool emptyCraters = !system.craterLedger || system.craterLedger->craters.empty();
+        return outcome.mandatoryWriteFailed && !outcome.historyCommitError.empty() &&
+               boundedLedger.totalEventCount() == 0U && boundedLedger.nextEventIdentifier() == 1U && emptyCraters;
+    };
+
+    const bool parentFailRolledBack = runWithLedgerCap(0U, false);
+    const bool childFailRolledBack = runWithLedgerCap(1U, false);
+    const bool payloadFailRolledBack = runWithLedgerCap(64U, true);
+
+    // Two impacts within the same integer second preserve exact fractional spacing, unified diameter/depth, and tile
+    // key.
+    CausalHistoryLedger fullLedger;
+    LiveSurfaceBolideSystem subSecondSystem{};
+    subSecondSystem.historyLedger = &fullLedger;
+    synchronizeLiveSurfaceBolideSystem(subSecondSystem, 34U, 1U, 124U, earthRadiusMeters,
+                                       earthGravityMetersPerSecondSquared, earthEscapeVelocityMetersPerSecond,
+                                       ExactBolideTimestamp{5'000, 0.0});
+    const auto earlyForecast = makeTestForecast(610'101U, 0.125);
+    const auto lateForecast = makeTestForecast(610'102U, 0.625);
+    activateIncomingBolideForForecast(subSecondSystem, earlyForecast, flatRelief, 0.0);
+    activateIncomingBolideForForecast(subSecondSystem, lateForecast, flatRelief, 0.0);
+    const auto subSecondOutcome =
+        advanceLiveSurfaceBolideSystem(subSecondSystem, ExactBolideTimestamp{5'000, 0.90}, flatRelief, solidTarget,
+                                       catalog, impactUnit, 0.0, earlyForecast.eventIdentifier, &fullLedger);
+    const auto* bolideOne = fullLedger.findEventByIdentifier(1U);
+    const auto* craterOne = fullLedger.findEventByIdentifier(2U);
+    const auto* bolideTwo = fullLedger.findEventByIdentifier(3U);
+    const bool subSecondAndUnifiedPassed =
+        !subSecondOutcome.mandatoryWriteFailed && bolideOne != nullptr && craterOne != nullptr &&
+        bolideTwo != nullptr && bolideOne->eventKind == HistoryEventKind::BolideEntry &&
+        craterOne->eventKind == HistoryEventKind::CraterFormation &&
+        bolideTwo->eventKind == HistoryEventKind::BolideEntry &&
+        bolideOne->position.exactTimeSeconds == simulation::time::ExactSeconds::fromNormalized(5'000, 1U, 8U) &&
+        bolideTwo->position.exactTimeSeconds == simulation::time::ExactSeconds::fromNormalized(5'000, 5U, 8U) &&
+        bolideOne->position.exactTimeSeconds < bolideTwo->position.exactTimeSeconds &&
+        (bolideTwo->position.exactTimeSeconds - bolideOne->position.exactTimeSeconds) ==
+            simulation::time::ExactSeconds{1U, 2U} &&
+        std::abs(craterOne->primaryQuantity - 28.0) < 1.0e-4 && std::abs(craterOne->secondaryQuantity - 4.5) < 1.0e-4 &&
+        craterOne->carrier.carrierKind == CarrierKind::SurfaceTile && craterOne->carrier.hasSurfaceTileKey();
+
+    std::printf("  [4G-6o bolide-h09] parentRollback=%d childRollback=%d payloadRollback=%d subSecondUnified=%d\n",
+                parentFailRolledBack ? 1 : 0, childFailRolledBack ? 1 : 0, payloadFailRolledBack ? 1 : 0,
+                subSecondAndUnifiedPassed ? 1 : 0);
+    return parentFailRolledBack && childFailRolledBack && payloadFailRolledBack && subSecondAndUnifiedPassed;
+}
+
 } // namespace
 
 bool checkLiveSurfaceBolides() {
@@ -1515,8 +1617,9 @@ bool checkLiveSurfaceBolides() {
     const bool p0ContractsPassed = verifyBallisticGravityExactRadiativeCoolingAndEjectaConservation(catalog);
     const bool unboundedHistoryPassed = verifyUnboundedBolideHistoryAndCausalLinks(catalog);
     const bool curtainCompositePassed = verifyMultiScaleCompositeCurtainEjecta(catalog);
+    const bool h09AtomicHistoryPassed = verifyBolideHistoryAtomicFailureAndSubSecondPrecision(catalog);
     return forecastPassed && physicsPassed && step5HorizonPassed && p0ContractsPassed && unboundedHistoryPassed &&
-           curtainCompositePassed;
+           curtainCompositePassed && h09AtomicHistoryPassed;
 }
 
 } // namespace derivean::engine::test

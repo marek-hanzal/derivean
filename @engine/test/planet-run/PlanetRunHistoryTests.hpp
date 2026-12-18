@@ -1,15 +1,24 @@
-// Cohesive engine planet-run history test suite (~395 lines): verifies atomic HistoryView publication,
+// Cohesive engine planet-run history test suite (602 lines): verifies atomic HistoryView publication,
 // clock-mode transition logging, O(1) candidate rollback with zero ghosts, snapshot non-pinning,
-// restart isolation, H08 encapsulated view immutability across rollback/commit/page-boundary, and FORWARD_REF
-// rejection.
+// restart isolation, H08 encapsulated view immutability across rollback/commit/page-boundary, FORWARD_REF
+// rejection, and H05/H09 Day-Time bolide & seismic causal batch commits through RunController while paused.
 #pragma once
 
+#include "crustal-impacts/fn/GenerateBolideImpactStream.hpp"
 #include "planet-run/service/PlanetRun.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
+#include "seismic-mechanics/fn/AdvanceLiveSeismicSystem.hpp"
+#include "seismic-mechanics/fn/GenerateSeismicEvents.hpp"
+#include "surface-bolides/fn/AdvanceLiveSurfaceBolides.hpp"
+#include "surface-flow-patch/fn/WorldSurfaceFlowTileFrame.hpp"
+#include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "thermodynamics/fn/ComponentLaws.hpp"
 
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
+#include <glm/geometric.hpp>
 #include <memory>
 #include <stop_token>
 #include <string>
@@ -388,12 +397,205 @@ template <class Controller> [[nodiscard]] auto waitControllerPausedOrFailed(cons
     }
     ok &= forwardRefRejected && encapsulatedViewImmutabilityPassed;
 
-    std::printf("  [4G-6j-b/6n planet-history] events=%zu intervals=%zu failRollbackZeroGhosts=%d "
-                "cancelRollbackIsolated=%d unpinned=%d h08Immutable=%d forwardRefRejected=%d\n",
+    // 7. H05 + H09 Day-Time bolide & seismic batch commits through RunController while Deep-Time is paused:
+    //    sub-second ExactSeconds spacing, unified CraterFormation (diameter, depth), concrete SurfaceTile spatial
+    //    queries, revisit catch-up deduplication, stale-run rejection after restart, and open-candidate rejection.
+    bool dayTimeBatchWiringPassed = false;
+    {
+        const double planetRadiusMeters = runTwoInitial.snapshot->reference.meanSurfaceRadiusMeters;
+        constexpr double gravityMetersPerSecondSquared = 9.81;
+        const double escapeVelocityMetersPerSecond =
+            std::sqrt(2.0 * gravityMetersPerSecondSquared * planetRadiusMeters);
+        const glm::dvec3 siteDirection{1.0, 0.0, 0.0};
+        const surfaceFlowPatch::WorldSurfaceFlowTileKey siteTileKey = surfaceFlowPatch::quantizeWorldSurfaceFlowTileKey(
+            runTwoInitial.runIdentity, runTwoInitial.snapshot->sample->matter->fields->revision, siteDirection,
+            planetRadiusMeters);
+
+        surfaceExplorer::SurfaceRelief flatRelief{
+            .reference = surfaceExplorer::makeSurfaceVoxelColumn(0.0),
+        };
+        const auto bolideCatalog =
+            simulation::crustalImpacts::resolveBolideSpeciesCatalog(simulation::thermodynamics::defaultComponentLaws());
+        const simulation::crustalImpacts::LocalImpactTargetProperties solidTarget{
+            .surfaceGravityMetersPerSecondSquared = gravityMetersPerSecondSquared,
+            .escapeVelocityMetersPerSecond = escapeVelocityMetersPerSecond,
+            .planetRadiusMeters = planetRadiusMeters,
+            .surfaceSkinTemperatureKelvin = 290.0,
+        };
+
+        // Leave bolideSystem.historyLedger == nullptr (same entry contract as PlanetControl).
+        surfaceBolides::LiveSurfaceBolideSystem bolideSystem{};
+        const surfaceBolides::ExactBolideTimestamp baseTimestamp{1'000, 0.0};
+        surfaceBolides::synchronizeLiveSurfaceBolideSystem(
+            bolideSystem, runTwoInitial.runIdentity, runTwoInitial.snapshot->sample->matter->fields->revision,
+            configuration.seed, planetRadiusMeters, gravityMetersPerSecondSquared, escapeVelocityMetersPerSecond,
+            baseTimestamp);
+        const auto makeImpactForecast = [&](std::uint64_t eventIdentifier, double fractionalSeconds,
+                                            float rimRadiusMeters, float excavationDepthMeters) {
+            return surfaceBolides::UpcomingBolideForecast{
+                .eventIdentifier = eventIdentifier,
+                .impactTimestamp = surfaceBolides::ExactBolideTimestamp{1'000, fractionalSeconds},
+                .impactDirectionUnit = {siteDirection.x, siteDirection.y, siteDirection.z},
+                .projectileDiameterMeters = 1.6,
+                .projectileMassKilograms = 6'500.0,
+                .projectileDensityKilogramsPerCubicMeter = 3'100.0,
+                .impactSpeedMetersPerSecond = 17'000.0,
+                .impactAngleRadians = 0.78,
+                .impactAzimuthRadians = 0.25,
+                .kineticEnergyJoules = 9.3925e11,
+                .predictedCrater =
+                    simulation::crustalImpacts::ImpactCraterRecord{
+                        .centerDirectionX = static_cast<float>(siteDirection.x),
+                        .centerDirectionY = static_cast<float>(siteDirection.y),
+                        .centerDirectionZ = static_cast<float>(siteDirection.z),
+                        .rimRadiusMeters = rimRadiusMeters,
+                        .excavationDepthMeters = excavationDepthMeters,
+                        .rimHeightMeters = 1.1f,
+                        .impactAngleRadians = 0.78f,
+                        .impactAzimuthRadians = 0.25f,
+                    },
+                .predictedPeakShockFloorTemperatureKelvin = 1'950.0,
+                .hitsSolidCrust = true,
+            };
+        };
+        const auto firstForecast = makeImpactForecast(710'001U, 0.20, 12.0f, 4.2f);
+        const auto secondForecast = makeImpactForecast(710'002U, 0.75, 15.0f, 5.5f);
+        surfaceBolides::activateIncomingBolideForForecast(bolideSystem, firstForecast, flatRelief, 0.0);
+        surfaceBolides::activateIncomingBolideForForecast(bolideSystem, secondForecast, flatRelief, 0.0);
+        auto bolideOutcome = surfaceBolides::advanceLiveSurfaceBolideSystem(
+            bolideSystem, surfaceBolides::ExactBolideTimestamp{1'000, 0.90}, flatRelief, solidTarget, bolideCatalog,
+            siteDirection, 0.0, firstForecast.eventIdentifier);
+        const auto bolideCommit = surfaceBolides::commitLiveSurfaceBolideHistoryBatch(run, bolideSystem, bolideOutcome);
+
+        // Leave seismicSystem.historyLedger == nullptr (same entry contract as PlanetControl).
+        seismicMechanics::LiveSeismicSystem seismicSystem{};
+        seismicMechanics::synchronizeLiveSeismicSystem(
+            seismicSystem, runTwoInitial.runIdentity, runTwoInitial.snapshot->sample->matter->fields->revision,
+            configuration.seed, planetRadiusMeters, gravityMetersPerSecondSquared,
+            surfaceBolides::ExactBolideTimestamp{1'000, 0.40});
+        const seismicMechanics::LocalCrustalElasticProperties elastic{};
+        const seismicMechanics::SeismicWaveEvent injectedWave = seismicMechanics::buildTectonicSeismicWaveEvent(
+            810'001U, surfaceBolides::ExactBolideTimestamp{1'000, 0.40}, siteDirection, glm::dvec3{0.0, 0.0, 1.0}, 6.3,
+            1'000.0, elastic, planetRadiusMeters);
+        auto seismicOutcome = seismicMechanics::injectPhysicalNearFieldSeismicEvent(
+            seismicSystem, injectedWave, nullptr, flatRelief, siteDirection, 0.0, true, false);
+        const auto seismicCommit = seismicMechanics::commitLiveSeismicHistoryBatch(run, seismicSystem, seismicOutcome);
+
+        const auto afterLiveCommits = run.read();
+        const auto tileEvents = afterLiveCommits.history.collectEventsForSurfaceTile(
+            siteTileKey.cubeFaceIndex, static_cast<std::int32_t>(siteTileKey.tileHorizontalIndex),
+            static_cast<std::int32_t>(siteTileKey.tileVerticalIndex));
+
+        std::vector<HistoryEventRecord> bolideEntries;
+        std::vector<HistoryEventRecord> craters;
+        std::vector<HistoryEventRecord> earthquakes;
+        std::vector<HistoryEventRecord> fissures;
+        for (const auto& record : tileEvents) {
+            if (record.eventKind == HistoryEventKind::BolideEntry) {
+                bolideEntries.push_back(record);
+            } else if (record.eventKind == HistoryEventKind::CraterFormation) {
+                craters.push_back(record);
+            } else if (record.eventKind == HistoryEventKind::EarthquakeRupture) {
+                earthquakes.push_back(record);
+            } else if (record.eventKind == HistoryEventKind::FissureFormation) {
+                fissures.push_back(record);
+            }
+        }
+        const bool subSecondSpacingPreserved =
+            bolideEntries.size() == 2U &&
+            bolideEntries[0].position.exactTimeSeconds < bolideEntries[1].position.exactTimeSeconds &&
+            bolideEntries[0].position.exactTimeSeconds ==
+                simulation::time::ExactSeconds::fromNormalized(1'000, 1U, 5U) &&
+            bolideEntries[1].position.exactTimeSeconds ==
+                simulation::time::ExactSeconds::fromNormalized(1'000, 3U, 4U) &&
+            (bolideEntries[1].position.exactTimeSeconds - bolideEntries[0].position.exactTimeSeconds) ==
+                simulation::time::ExactSeconds{11U, 20U};
+        const bool unifiedCraterUnitsAndLinks =
+            craters.size() == 2U && std::abs(craters[0].primaryQuantity - 24.0) < 1.0e-4 &&
+            std::abs(craters[0].secondaryQuantity - 4.2) < 1.0e-4 &&
+            std::abs(craters[1].primaryQuantity - 30.0) < 1.0e-4 &&
+            std::abs(craters[1].secondaryQuantity - 5.5) < 1.0e-4 &&
+            afterLiveCommits.history.collectCausalAncestors(craters[0].eventIdentifier).size() == 1U &&
+            afterLiveCommits.history.collectCausalAncestors(craters[1].eventIdentifier).size() == 1U;
+        const bool seismicChainIntact =
+            earthquakes.size() == 1U && fissures.size() == 1U &&
+            earthquakes[0].position.exactTimeSeconds == simulation::time::ExactSeconds::fromNormalized(1'000, 2U, 5U) &&
+            fissures[0].causeEventIdentifier == earthquakes[0].eventIdentifier &&
+            fissures[0].carrier.carrierKind == CarrierKind::SurfaceTile &&
+            afterLiveCommits.history.collectCausalDescendants(earthquakes[0].eventIdentifier).size() >= 1U &&
+            seismicSystem.seismicLedger != nullptr && !seismicSystem.seismicLedger->fissures.empty() &&
+            seismicSystem.seismicLedger->fissures.front().historyEventIdentifier == fissures[0].eventIdentifier;
+
+        // Revisit catch-up deduplication: revisiting another region and returning must not duplicate cause counts.
+        const std::size_t eventCountBeforeRevisit = afterLiveCommits.history.publishedEventCount();
+        auto distantCatchUp = seismicMechanics::catchUpLiveSeismicHistoryAtRegion(
+            seismicSystem, baseTimestamp, surfaceBolides::ExactBolideTimestamp{1'001, 0.0}, nullptr, flatRelief,
+            glm::dvec3{0.0, 1.0, 0.0}, 0.0);
+        const auto distantCommit = seismicMechanics::commitLiveSeismicHistoryBatch(run, seismicSystem, distantCatchUp);
+        auto revisitCatchUp = seismicMechanics::catchUpLiveSeismicHistoryAtRegion(
+            seismicSystem, baseTimestamp, surfaceBolides::ExactBolideTimestamp{1'001, 0.0}, nullptr, flatRelief,
+            siteDirection, 0.0);
+        const auto revisitCommit = seismicMechanics::commitLiveSeismicHistoryBatch(run, seismicSystem, revisitCatchUp);
+        const auto afterRevisit = run.read();
+        const bool revisitNoDuplicates = distantCommit.has_value() && revisitCommit.has_value() &&
+                                         afterRevisit.history.publishedEventCount() == eventCountBeforeRevisit;
+
+        // Stale run rejection after restart: old runIdentity must be rejected cleanly by RunController.
+        const std::uint64_t staleRunIdentity = runTwoInitial.runIdentity;
+        const bool restartedForStaleCheck = run.start(configuration).has_value();
+        const auto runThreeStatus = waitControllerPausedOrFailed(run);
+        CausalEventBatch staleBatch{};
+        staleBatch.entries.push_back(LocalCausalEventEntry{
+            .record =
+                HistoryEventRecord{
+                    .domainKind = HistoryDomainKind::SurfaceBolides,
+                    .eventKind = HistoryEventKind::BolideEntry,
+                    .position = HistoryPosition{.runIdentifier = staleRunIdentity},
+                },
+        });
+        const bool staleRunRejected = restartedForStaleCheck && runThreeStatus.phase == planetRun::Phase::paused &&
+                                      !run.commitLiveEventsBatch(staleRunIdentity, staleBatch).has_value() &&
+                                      run.read().history.publishedEventCount() == 0U;
+
+        // Open Deep-Time candidate rejection: commitLiveEventsBatch must refuse while worker holds an active candidate.
+        control->workerEnteredCancellableAdvance.store(false, std::memory_order_release);
+        control->waitForCancellation.store(true, std::memory_order_release);
+        bool activeCandidateRejected = false;
+        if (rollbackController.advance(1U).has_value()) {
+            for (int waitAttempt = 0;
+                 waitAttempt < 1000 && !control->workerEnteredCancellableAdvance.load(std::memory_order_acquire);
+                 ++waitAttempt) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            CausalEventBatch duringCandidateBatch{};
+            duringCandidateBatch.entries.push_back(LocalCausalEventEntry{
+                .record =
+                    HistoryEventRecord{
+                        .domainKind = HistoryDomainKind::SeismicMechanics,
+                        .eventKind = HistoryEventKind::EarthquakeRupture,
+                        .position = HistoryPosition{.runIdentifier = restartedMock.runIdentity},
+                    },
+            });
+            activeCandidateRejected =
+                !rollbackController.commitLiveEventsBatch(restartedMock.runIdentity, duringCandidateBatch).has_value();
+            control->waitForCancellation.store(false, std::memory_order_release);
+            static_cast<void>(rollbackController.start(configuration));
+            static_cast<void>(waitControllerPausedOrFailed(rollbackController));
+        }
+
+        dayTimeBatchWiringPassed = bolideCommit.has_value() && seismicCommit.has_value() &&
+                                   afterLiveCommits.phase == planetRun::Phase::paused && subSecondSpacingPreserved &&
+                                   unifiedCraterUnitsAndLinks && seismicChainIntact && revisitNoDuplicates &&
+                                   staleRunRejected && activeCandidateRejected;
+    }
+    ok &= dayTimeBatchWiringPassed;
+
+    std::printf("  [4G-6j-b/6n/6o planet-history] events=%zu intervals=%zu failRollbackZeroGhosts=%d "
+                "cancelRollbackIsolated=%d unpinned=%d h08Immutable=%d forwardRefRejected=%d h05DayTime=%d\n",
                 runOneHistoryView.publishedEventCount(), runOneHistoryView.publishedIntervalCount(),
                 failureRollbackZeroGhosts ? 1 : 0, cancelRollbackAndIsolationPassed ? 1 : 0,
                 mockStepZeroWeak.expired() ? 1 : 0, encapsulatedViewImmutabilityPassed ? 1 : 0,
-                forwardRefRejected ? 1 : 0);
+                forwardRefRejected ? 1 : 0, dayTimeBatchWiringPassed ? 1 : 0);
     return ok;
 }
 

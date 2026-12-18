@@ -1,5 +1,6 @@
 #pragma once
 
+#include "history/schema/CarrierReference.hpp"
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
 #include "surface-flow-patch/schema/WorldSurfaceFlowTileKey.hpp"
 
@@ -46,5 +47,21 @@ void readCubeFaceBasisAxes(std::uint8_t cubeFaceIndex, glm::dvec3& normalAxisOut
 // Builds a deterministic orthonormal world tangent frame (east, south) purely from a sphere direction.
 void buildCanonicalLocalTangentFrame(glm::dvec3 centerDirectionUnit, glm::dvec3& eastAxisUnitOut,
                                      glm::dvec3& southAxisUnitOut) noexcept;
+
+// Builds a permanent concrete SurfaceTile CarrierReference from a world unit direction and planet radius.
+[[nodiscard]] inline simulation::history::CarrierReference makeSurfaceTileCarrierReference(
+    glm::dvec3 unitDirection, double planetRadiusMeters, std::uint32_t hostCellIndex = 0U,
+    std::uint32_t speciesIndex = 0U,
+    simulation::history::CarrierKind carrierKind = simulation::history::CarrierKind::SurfaceTile) noexcept {
+    const WorldSurfaceFlowTileKey tileKey = quantizeWorldSurfaceFlowTileKey(0U, 0U, unitDirection, planetRadiusMeters);
+    return simulation::history::CarrierReference{
+        .carrierKind = carrierKind,
+        .surfaceTileFaceIndex = tileKey.cubeFaceIndex,
+        .localIndex = hostCellIndex,
+        .speciesIndex = speciesIndex,
+        .surfaceTileHorizontalIndex = static_cast<std::int32_t>(tileKey.tileHorizontalIndex),
+        .surfaceTileVerticalIndex = static_cast<std::int32_t>(tileKey.tileVerticalIndex),
+    };
+}
 
 } // namespace derivean::engine::surfaceFlowPatch

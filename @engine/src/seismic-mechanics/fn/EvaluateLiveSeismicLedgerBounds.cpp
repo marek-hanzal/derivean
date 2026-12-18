@@ -73,6 +73,15 @@ double computeLiveSeismicVerticalExpansionMeters(const LiveSeismicLedger& ledger
     return maximumExpansionMeters;
 }
 
+std::expected<surfaceBolides::DepositedVoxelCommitResult, std::string> commitLandedRockfallBoulderIntoLedgerWithBatch(
+    LiveSeismicLedger& ledger, const surfaceBolides::ActiveBallisticEjectaVoxel& boulder, double planetRadiusMeters,
+    simulation::history::CausalEventBatch* eventBatchOut, std::uint64_t runIdentifier, std::uint32_t sequenceIndex) {
+    return surfaceBolides::commitLandedVoxelIntoDepositedPatchChannelWithBatch(
+        ledger.depositedTalusPatches, boulder, planetRadiusMeters, eventBatchOut, runIdentifier,
+        simulation::history::HistoryDomainKind::SeismicMechanics,
+        simulation::history::HistoryEventKind::TalusDeposition, sequenceIndex);
+}
+
 void commitLandedRockfallBoulderIntoLedger(LiveSeismicLedger& ledger,
                                            const surfaceBolides::ActiveBallisticEjectaVoxel& boulder,
                                            double planetRadiusMeters,

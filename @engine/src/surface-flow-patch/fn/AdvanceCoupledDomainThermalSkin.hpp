@@ -4,7 +4,7 @@
 #include "surface-flow-patch/schema/CoupledSurfaceFlowDomainLayout.hpp"
 #include "surface-flow-patch/schema/LocalSurfaceFlowPatch.hpp"
 #include "surface-flow-patch/schema/PreStepThermalSkinSnapshot.hpp"
-#include "surface-flow-patch/schema/SurfaceFlowSeamFluxRecord.hpp"
+#include "surface-flow-patch/schema/SurfaceFlowSeamFluxHistory.hpp"
 #include "surface-flow/schema/SurfaceFlowConfiguration.hpp"
 #include "surface-flow/schema/SurfaceFlowGraph.hpp"
 #include "surface-flow/schema/SurfaceFlowLedger.hpp"
@@ -35,6 +35,8 @@ struct DeferredSeamReplayTotals {
     double appliedMassKilograms = 0.0;
     double appliedBulkEnthalpyJoules = 0.0;
     double appliedSkinEnthalpyJoules = 0.0;
+    bool valid = true;
+    std::uint64_t invalidCanonicalSubstepIndex = 0U;
 };
 
 // Captures pre-substep elevations, volumes, densities, skin anomalies, and per-tile initial volume totals

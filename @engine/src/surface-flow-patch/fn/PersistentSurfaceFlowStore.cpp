@@ -49,7 +49,11 @@ void clearPersistentSurfaceFlowStore(PersistentSurfaceFlowStore& store) noexcept
     store.seamEdgeDischargesSquareMetersPerSecond.clear();
     store.seamFluxHistories.clear();
     store.seamConsumerCursors.clear();
+    store.seamLastPhysicallyAppliedSubsteps.clear();
     store.deferredOuterSeamKeys.clear();
+    store.seamFirstMandatorySubsteps.clear();
+    store.seamPendingReceiverMasks.clear();
+    store.tileLastKnownCompletedSubsteps.clear();
 }
 
 bool synchronizePersistentSurfaceFlowStoreSession(PersistentSurfaceFlowStore& store, std::uint64_t sourceRunIdentity,

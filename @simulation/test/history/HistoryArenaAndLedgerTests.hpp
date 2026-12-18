@@ -350,6 +350,112 @@ inline void checkPagedHistoryChannelAndCausalLedger(int& failures) {
             ledger.findEventByIdentifier(*ghostIdentifier) == nullptr &&
             ledger.collectCausalDescendants(*earthquakeIdentifier).size() == 2U,
         "CausalHistoryLedger rollback leaves zero ghost events and restores identifier sequence");
+
+    // H05/H09: Sub-second ExactSeconds precision + recordEventBatch topological ordering, cycle rejection, atomic
+    // rollback on mandatory failure, and measurable skip count on optional failure.
+    const time::ExactSeconds earlySubSecond = makeExactSecondsFromDoubleSeconds(12.125);
+    const time::ExactSeconds lateSubSecond = makeExactSecondsFromDoubleSeconds(12.625);
+    requireSimulationCondition(failures,
+                               earlySubSecond == time::ExactSeconds::fromNormalized(12, 1U, 8U) &&
+                                   lateSubSecond == time::ExactSeconds::fromNormalized(12, 5U, 8U) &&
+                                   earlySubSecond < lateSubSecond &&
+                                   (lateSubSecond - earlySubSecond) == time::ExactSeconds{1U, 2U},
+                               "H09 makeExactSecondsFromDoubleSeconds preserves sub-second spacing within one second");
+
+    CausalHistoryLedger batchLedger;
+    CausalEventBatch orderedBatch{};
+    // Place child at index 0 and parent at index 1 to verify deterministic topological sorting.
+    orderedBatch.entries.push_back(LocalCausalEventEntry{
+        .record =
+            HistoryEventRecord{
+                .domainKind = HistoryDomainKind::SurfaceBolides,
+                .eventKind = HistoryEventKind::CraterFormation,
+                .position =
+                    HistoryPosition{
+                        .runIdentifier = 9U,
+                        .exactTimeSeconds = earlySubSecond,
+                        .phaseIdentifier = 2U,
+                    },
+                .carrier = CarrierReference{.carrierKind = CarrierKind::SurfaceTile,
+                                            .surfaceTileFaceIndex = 2U,
+                                            .surfaceTileHorizontalIndex = 4,
+                                            .surfaceTileVerticalIndex = -3},
+            },
+        .localCauseIndex = 1U,
+        .stableLocalKey = 20U,
+        .mandatory = true,
+    });
+    orderedBatch.entries.push_back(LocalCausalEventEntry{
+        .record =
+            HistoryEventRecord{
+                .domainKind = HistoryDomainKind::SurfaceBolides,
+                .eventKind = HistoryEventKind::BolideEntry,
+                .position =
+                    HistoryPosition{
+                        .runIdentifier = 9U,
+                        .exactTimeSeconds = earlySubSecond,
+                        .phaseIdentifier = 1U,
+                    },
+                .carrier = CarrierReference{.carrierKind = CarrierKind::BolideBody,
+                                            .surfaceTileFaceIndex = 2U,
+                                            .surfaceTileHorizontalIndex = 4,
+                                            .surfaceTileVerticalIndex = -3},
+            },
+        .localCauseIndex = noLocalCauseEventIndex,
+        .stableLocalKey = 10U,
+        .mandatory = true,
+    });
+    const auto batchCommitted = batchLedger.recordEventBatch(orderedBatch, 9U, 1U);
+    const auto tileQuery =
+        batchLedger.collectPublishedEventsForSurfaceTile(2U, 4, -3, batchLedger.publishedEventCount());
+    requireSimulationCondition(
+        failures,
+        batchCommitted.has_value() && batchCommitted->assignedEventIdentifiers.size() == 2U &&
+            batchCommitted->assignedEventIdentifiers[1U] < batchCommitted->assignedEventIdentifiers[0U] &&
+            batchLedger.findEventByIdentifier(batchCommitted->assignedEventIdentifiers[0U])->causeEventIdentifier ==
+                batchCommitted->assignedEventIdentifiers[1U] &&
+            tileQuery.size() == 2U,
+        "H05/H09 recordEventBatch sorts local dependencies topologically and indexes concrete SurfaceTile keys");
+
+    // 2-node local cycle must be rejected with zero inserted records.
+    CausalEventBatch cyclicBatch{};
+    cyclicBatch.entries.push_back(LocalCausalEventEntry{
+        .record = HistoryEventRecord{.domainKind = HistoryDomainKind::SeismicMechanics,
+                                     .eventKind = HistoryEventKind::EarthquakeRupture,
+                                     .position = HistoryPosition{.runIdentifier = 9U}},
+        .localCauseIndex = 1U,
+    });
+    cyclicBatch.entries.push_back(LocalCausalEventEntry{
+        .record = HistoryEventRecord{.domainKind = HistoryDomainKind::SeismicMechanics,
+                                     .eventKind = HistoryEventKind::FissureFormation,
+                                     .position = HistoryPosition{.runIdentifier = 9U}},
+        .localCauseIndex = 0U,
+    });
+    const std::size_t countBeforeCycle = batchLedger.totalEventCount();
+    const bool cycleRejected = !batchLedger.recordEventBatch(cyclicBatch, 9U, 2U).has_value() &&
+                               batchLedger.totalEventCount() == countBeforeCycle;
+    requireSimulationCondition(failures, cycleRejected,
+                               "H08/H05 recordEventBatch rejects causal cycles without inserting partial events");
+
+    // Bounded capacity = 1: mandatory second entry rolls back entire batch; optional second entry records measurable
+    // skip.
+    CausalHistoryLedger mandatoryCapLedger(1U);
+    const auto mandatoryOverflow = mandatoryCapLedger.recordEventBatch(orderedBatch, 9U, 1U);
+    requireSimulationCondition(failures,
+                               !mandatoryOverflow.has_value() && mandatoryCapLedger.totalEventCount() == 0U &&
+                                   mandatoryCapLedger.nextEventIdentifier() == 1U,
+                               "H09 mandatory write failure in recordEventBatch cancels whole batch with zero orphans");
+
+    CausalHistoryLedger optionalCapLedger(1U);
+    CausalEventBatch optionalChildBatch = orderedBatch;
+    optionalChildBatch.entries[0U].mandatory = false;
+    const auto optionalOverflow = optionalCapLedger.recordEventBatch(optionalChildBatch, 9U, 1U);
+    requireSimulationCondition(
+        failures,
+        optionalOverflow.has_value() && optionalOverflow->skippedOptionalEventCount == 1U &&
+            optionalCapLedger.totalEventCount() == 1U && optionalOverflow->assignedEventIdentifiers[1U] == 1U &&
+            optionalOverflow->assignedEventIdentifiers[0U] == invalidHistoryEventIdentifier,
+        "H09 optional telemetry failure commits mandatory parent and exposes measurable skip count");
 }
 
 } // namespace derivean::simulation::test

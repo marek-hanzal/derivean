@@ -1,3 +1,5 @@
+// Cohesive deferred outer-seam flux staging and validation (~275 lines): validates incoming seam merges via COW
+// sealed-page forks before commit, emits zero-allocation explicit-zero seam records, and commits obligation metadata.
 #include "surface-flow-patch/fn/InterDomainSeamFluxExchange.hpp"
 
 #include "surface-flow-patch/fn/AdvanceSurfaceFlowMomentumOperators.hpp"
@@ -7,7 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
-#include <format>
+#include <map>
 #include <utility>
 
 namespace derivean::engine::surfaceFlowPatch {
@@ -20,48 +22,67 @@ constexpr std::array<TileBorderSide, 4> allCardinalBorders{
     TileBorderSide::South,
 };
 
+[[nodiscard]] std::uint8_t resolvePendingReceiverMaskForSeam(const PersistentSurfaceFlowStore& store,
+                                                             const WorldSurfaceFlowSeamKey& seamKey,
+                                                             std::uint64_t recordedSubstep) noexcept {
+    const bool firstAlreadyAhead = resolveKnownCompletedSubstepsForTile(store, seamKey.firstTileKey) >= recordedSubstep;
+    const bool secondAlreadyAhead =
+        resolveKnownCompletedSubstepsForTile(store, seamKey.secondTileKey) >= recordedSubstep;
+    std::uint8_t mask = 0U;
+    if (!firstAlreadyAhead) {
+        mask |= 0x1U;
+    }
+    if (!secondAlreadyAhead) {
+        mask |= 0x2U;
+    }
+    return mask != 0U ? mask : static_cast<std::uint8_t>(0x3U);
+}
+
 } // namespace
 
 std::expected<void, std::string> appendSeamFluxRecordChecked(SurfaceFlowSeamFluxHistoryChannel& channel,
                                                              const SurfaceFlowSeamFluxRecord& record) {
-    if (channel.empty() || record.canonicalSubstepIndex > channel.back().canonicalSubstepIndex) {
-        if (auto appended = channel.append(record); !appended) {
-            return std::unexpected(std::move(appended.error()));
-        }
-        return {};
-    }
-    if (record.canonicalSubstepIndex == channel.back().canonicalSubstepIndex) {
-        if (channel.back() == record) {
-            return {};
-        }
-        return std::unexpected(std::format("Conflicting surface-flow seam flux record at canonical substep {}",
-                                           record.canonicalSubstepIndex));
-    }
-    const std::size_t existingIndex =
-        channel.lowerBoundByKey(record.canonicalSubstepIndex, [](const SurfaceFlowSeamFluxRecord& candidate) noexcept {
-            return candidate.canonicalSubstepIndex;
-        });
-    if (existingIndex < channel.size() &&
-        channel[existingIndex].canonicalSubstepIndex == record.canonicalSubstepIndex) {
-        if (channel[existingIndex] == record) {
-            return {};
-        }
-        return std::unexpected(std::format("Conflicting surface-flow seam flux record at canonical substep {}",
-                                           record.canonicalSubstepIndex));
-    }
-    return std::unexpected(
-        std::format("Non-monotonic out-of-order surface-flow seam flux record at canonical substep {} (tail is {})",
-                    record.canonicalSubstepIndex, channel.back().canonicalSubstepIndex));
+    return channel.appendChecked(record);
 }
 
 std::expected<void, std::string> mergeSeamFluxHistoryChannel(SurfaceFlowSeamFluxHistoryChannel& destination,
                                                              const SurfaceFlowSeamFluxHistoryChannel& source) {
-    for (std::size_t index = 0U; index < source.size(); ++index) {
-        if (auto merged = appendSeamFluxRecordChecked(destination, source[index]); !merged) {
-            return merged;
+    return destination.mergeFrom(source);
+}
+
+std::expected<std::map<WorldSurfaceFlowSeamKey, SurfaceFlowSeamFluxHistoryChannel>, std::string>
+stageValidatedSeamFluxHistoryMerges(
+    const PersistentSurfaceFlowStore& store,
+    const std::map<WorldSurfaceFlowSeamKey, SurfaceFlowSeamFluxHistoryChannel>& incomingHistories) {
+    std::map<WorldSurfaceFlowSeamKey, SurfaceFlowSeamFluxHistoryChannel> stagedHistories;
+    for (const auto& [seamKey, incomingChannel] : incomingHistories) {
+        if (incomingChannel.sourceRunIdentity() != 0U && store.sourceRunIdentity != 0U &&
+            incomingChannel.sourceRunIdentity() != store.sourceRunIdentity) {
+            return std::unexpected("Incoming surface-flow seam flux history belongs to a stale planet run");
+        }
+        if (incomingChannel.sourceMatterRevision() != 0U && store.sourceMatterRevision != 0U &&
+            incomingChannel.sourceMatterRevision() != store.sourceMatterRevision) {
+            return std::unexpected("Incoming surface-flow seam flux history belongs to a stale matter revision");
+        }
+        const auto existingIterator = store.seamFluxHistories.find(seamKey);
+        if (existingIterator == store.seamFluxHistories.end()) {
+            SurfaceFlowSeamFluxHistoryChannel staged(incomingChannel);
+            if (staged.sourceRunIdentity() == 0U && store.sourceRunIdentity != 0U) {
+                staged.setSessionIdentity(store.sourceRunIdentity, store.sourceMatterRevision);
+            }
+            stagedHistories.emplace(seamKey, std::move(staged));
+        } else {
+            SurfaceFlowSeamFluxHistoryChannel staged(existingIterator->second);
+            if (staged.sourceRunIdentity() == 0U && store.sourceRunIdentity != 0U) {
+                staged.setSessionIdentity(store.sourceRunIdentity, store.sourceMatterRevision);
+            }
+            if (auto merged = staged.mergeFrom(incomingChannel); !merged) {
+                return std::unexpected(std::move(merged.error()));
+            }
+            stagedHistories.emplace(seamKey, std::move(staged));
         }
     }
-    return {};
+    return stagedHistories;
 }
 
 void collectOutgoingDeferredOuterSeamFluxesForSubstep(
@@ -111,10 +132,8 @@ void collectOutgoingDeferredOuterSeamFluxesForSubstep(
 
             SurfaceFlowSeamFluxRecord record{};
             record.canonicalSubstepIndex = runningCanonicalSubstep;
-            record.edgeVolumeFluxesCubicMeters.assign(side, 0.0);
-            record.edgeMassFluxesKilograms.assign(side, 0.0);
-            record.edgeBulkEnthalpyFluxesJoules.assign(side, 0.0);
-            record.edgeSkinEnthalpyFluxesJoules.assign(side, 0.0);
+            record.edgeSlotCount = side;
+            record.isExplicitZero = true;
 
             const bool isFirstSide = (tile.tileKey == firstKey);
             const double outwardToSeamSign = isFirstSide ? 1.0 : -1.0;
@@ -148,10 +167,19 @@ void collectOutgoingDeferredOuterSeamFluxesForSubstep(
                         ? (outwardToSeamSign *
                            (-sideFraction * preStepSnapshot.cellBoundarySkinEnergyDeltasJoules[globalIndex]))
                         : 0.0;
-                record.edgeVolumeFluxesCubicMeters[slot] = seamVolume;
-                record.edgeMassFluxesKilograms[slot] = seamMass;
-                record.edgeBulkEnthalpyFluxesJoules[slot] = seamBulkEnthalpy;
-                record.edgeSkinEnthalpyFluxesJoules[slot] = seamSkinEnthalpy;
+                if (seamVolume != 0.0 || seamMass != 0.0 || seamBulkEnthalpy != 0.0 || seamSkinEnthalpy != 0.0) {
+                    if (record.isExplicitZero) {
+                        record.isExplicitZero = false;
+                        record.edgeVolumeFluxesCubicMeters.assign(side, 0.0);
+                        record.edgeMassFluxesKilograms.assign(side, 0.0);
+                        record.edgeBulkEnthalpyFluxesJoules.assign(side, 0.0);
+                        record.edgeSkinEnthalpyFluxesJoules.assign(side, 0.0);
+                    }
+                    record.edgeVolumeFluxesCubicMeters[slot] = seamVolume;
+                    record.edgeMassFluxesKilograms[slot] = seamMass;
+                    record.edgeBulkEnthalpyFluxesJoules[slot] = seamBulkEnthalpy;
+                    record.edgeSkinEnthalpyFluxesJoules[slot] = seamSkinEnthalpy;
+                }
             }
             if (anyOpenBorderFace) {
                 pendingRecordsOut.emplace_back(descriptor->seamKey, std::move(record));
@@ -163,14 +191,71 @@ void collectOutgoingDeferredOuterSeamFluxesForSubstep(
 std::expected<void, std::string> commitOutgoingDeferredOuterSeamFluxRecords(
     PersistentSurfaceFlowStore& store,
     std::span<const std::pair<WorldSurfaceFlowSeamKey, SurfaceFlowSeamFluxRecord>> pendingRecords) {
+    if (pendingRecords.empty()) {
+        return {};
+    }
+    // Phase 1: Stage and validate every record on copy-on-write forks before mutating store.
+    std::map<WorldSurfaceFlowSeamKey, SurfaceFlowSeamFluxHistoryChannel> stagedHistories;
     for (const auto& [seamKey, record] : pendingRecords) {
-        auto& history = store.seamFluxHistories[seamKey];
-        if (auto appended = appendSeamFluxRecordChecked(history, record); !appended) {
+        auto stagedIterator = stagedHistories.find(seamKey);
+        if (stagedIterator == stagedHistories.end()) {
+            const auto existingIterator = store.seamFluxHistories.find(seamKey);
+            SurfaceFlowSeamFluxHistoryChannel staged = existingIterator != store.seamFluxHistories.end()
+                                                           ? existingIterator->second
+                                                           : SurfaceFlowSeamFluxHistoryChannel{};
+            if (staged.sourceRunIdentity() == 0U && store.sourceRunIdentity != 0U) {
+                staged.setSessionIdentity(store.sourceRunIdentity, store.sourceMatterRevision);
+            }
+            stagedIterator = stagedHistories.emplace(seamKey, std::move(staged)).first;
+        }
+        if (auto appended = appendSeamFluxRecordChecked(stagedIterator->second, record); !appended) {
             return appended;
         }
+    }
+
+    // Phase 2: Commit all validated seam histories and deferred obligation metadata atomically.
+    for (auto& [seamKey, stagedHistory] : stagedHistories) {
+        store.seamFluxHistories.insert_or_assign(seamKey, std::move(stagedHistory));
         store.deferredOuterSeamKeys.insert(seamKey);
     }
+    for (const auto& [seamKey, record] : pendingRecords) {
+        auto [mandatoryIterator, inserted] =
+            store.seamFirstMandatorySubsteps.try_emplace(seamKey, record.canonicalSubstepIndex);
+        if (!inserted && record.canonicalSubstepIndex > 0U &&
+            record.canonicalSubstepIndex < mandatoryIterator->second) {
+            mandatoryIterator->second = record.canonicalSubstepIndex;
+        }
+        const std::uint8_t requiredMask =
+            resolvePendingReceiverMaskForSeam(store, seamKey, record.canonicalSubstepIndex);
+        store.seamPendingReceiverMasks[seamKey] |= requiredMask;
+    }
     return {};
+}
+
+void mergeDeferredSeamMetadataIntoStore(PersistentSurfaceFlowStore& store,
+                                        const SurfaceFlowSeamObligationState& obligations) {
+    store.deferredOuterSeamKeys.insert(obligations.deferredOuterSeamKeys.begin(),
+                                       obligations.deferredOuterSeamKeys.end());
+    for (const auto& [seamKey, firstSubstep] : obligations.seamFirstMandatorySubsteps) {
+        if (firstSubstep == 0U) {
+            continue;
+        }
+        auto [iterator, inserted] = store.seamFirstMandatorySubsteps.try_emplace(seamKey, firstSubstep);
+        if (!inserted && firstSubstep < iterator->second) {
+            iterator->second = firstSubstep;
+        }
+    }
+    for (const auto& [seamKey, mask] : obligations.seamPendingReceiverMasks) {
+        store.seamPendingReceiverMasks[seamKey] |= mask;
+    }
+    for (const auto& [applicationKey, appliedSubstep] : obligations.seamLastPhysicallyAppliedSubsteps) {
+        auto& existing = store.seamLastPhysicallyAppliedSubsteps[applicationKey];
+        existing = std::max(existing, appliedSubstep);
+    }
+    for (const auto& [tileKey, completedSubstep] : obligations.tileLastKnownCompletedSubsteps) {
+        auto& existing = store.tileLastKnownCompletedSubsteps[tileKey];
+        existing = std::max(existing, completedSubstep);
+    }
 }
 
 } // namespace derivean::engine::surfaceFlowPatch

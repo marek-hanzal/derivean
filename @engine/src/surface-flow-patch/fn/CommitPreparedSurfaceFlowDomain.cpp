@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <map>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -17,6 +18,8 @@ namespace derivean::engine::surfaceFlowPatch {
 std::expected<LocalSurfaceFlowPatch*, std::string> commitPreparedPersistentSurfaceFlowDomain(
     PersistentSurfaceFlowStore& store, PreparedSurfaceFlowDomain preparedDomain, core::WorkQueue* workQueue,
     const planetRun::Snapshot* planetSnapshot) {
+    // Phase 1: Validate active tile, session identity, duplicate keys, and ALL affected seam histories BEFORE
+    // mutating any tile, completedCanonicalSubsteps, archive entry, discharge, or seam record (H06 atomic commit).
     const WorldSurfaceFlowTileKey activeKey = preparedDomain.activeTileKey;
     if (store.sourceRunIdentity != activeKey.sourceRunIdentity ||
         store.sourceMatterRevision != activeKey.sourceMatterRevision) {
@@ -26,6 +29,27 @@ std::expected<LocalSurfaceFlowPatch*, std::string> commitPreparedPersistentSurfa
         return std::unexpected("Prepared surface-flow domain contains no tiles");
     }
 
+    std::set<WorldSurfaceFlowTileKey> seenTileKeys;
+    for (const auto& preparedTile : preparedDomain.tiles) {
+        const WorldSurfaceFlowTileKey memberKey = preparedTile.tileKey;
+        if (memberKey.sourceRunIdentity != store.sourceRunIdentity ||
+            memberKey.sourceMatterRevision != store.sourceMatterRevision) {
+            return std::unexpected("Prepared surface-flow domain contains a tile from a stale planet session");
+        }
+        if (!seenTileKeys.insert(memberKey).second) {
+            return std::unexpected("Prepared surface-flow domain contains duplicate tile keys");
+        }
+    }
+    if (!seenTileKeys.contains(activeKey)) {
+        return std::unexpected("Prepared surface-flow domain is missing its active tile");
+    }
+
+    auto stagedSeamHistories = stageValidatedSeamFluxHistoryMerges(store, preparedDomain.seamFluxHistories);
+    if (!stagedSeamHistories) {
+        return std::unexpected(std::move(stagedSeamHistories.error()));
+    }
+
+    // Phase 2: Commit validated tiles, discharges, seam histories, and deferred obligation metadata atomically.
     if (store.activeTileKey && *store.activeTileKey != activeKey) {
         if (const auto previousIterator = store.tiles.find(*store.activeTileKey);
             previousIterator != store.tiles.end()) {
@@ -50,6 +74,7 @@ std::expected<LocalSurfaceFlowPatch*, std::string> commitPreparedPersistentSurfa
         anyInserted = anyInserted || inserted;
         tileIterator->second.patch = std::move(preparedTile);
         tileIterator->second.lastAccessSequence = accessStamp;
+        store.tileLastKnownCompletedSubsteps[memberKey] = tileIterator->second.patch.completedCanonicalSubsteps;
         if (tileIterator->second.patch.hasActiveMobileFlow) {
             activeDomainTiles.push_back(&tileIterator->second.patch);
         }
@@ -57,21 +82,13 @@ std::expected<LocalSurfaceFlowPatch*, std::string> commitPreparedPersistentSurfa
     for (auto& [seamKey, discharges] : preparedDomain.seamEdgeDischargesSquareMetersPerSecond) {
         store.seamEdgeDischargesSquareMetersPerSecond.insert_or_assign(seamKey, std::move(discharges));
     }
-    for (auto& [seamKey, records] : preparedDomain.seamFluxHistories) {
-        auto [iterator, inserted] = store.seamFluxHistories.try_emplace(seamKey);
-        if (inserted) {
-            iterator->second = std::move(records);
-        } else if (auto merged = mergeSeamFluxHistoryChannel(iterator->second, records); !merged) {
-            return std::unexpected(std::move(merged.error()));
-        }
+    for (auto& [seamKey, stagedHistory] : *stagedSeamHistories) {
+        store.seamFluxHistories.insert_or_assign(seamKey, std::move(stagedHistory));
     }
+    mergeDeferredSeamMetadataIntoStore(store, preparedDomain.seamObligations);
 
-    const auto activeIterator = store.tiles.find(activeKey);
-    if (activeIterator == store.tiles.end()) {
-        return std::unexpected("Prepared surface-flow domain is missing its active tile");
-    }
     store.activeTileKey = activeKey;
-    auto& activePatch = activeIterator->second.patch;
+    auto& activePatch = store.tiles.at(activeKey).patch;
 
     const std::uint64_t targetSubsteps = computeCanonicalSurfaceFlowSubstepCount(store.sessionElapsedSeconds);
     if ((activePatch.hasActiveMobileFlow || activePatch.hasActiveNeighborhoodFlow) && !activeDomainTiles.empty()) {

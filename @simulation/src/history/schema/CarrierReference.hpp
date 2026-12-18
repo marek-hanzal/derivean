@@ -14,13 +14,22 @@ enum class CarrierKind : std::uint8_t {
     FaultSegment = 6U,
 };
 
+inline constexpr std::uint8_t invalidSurfaceTileFaceIndex = 0xFFU;
+
 struct CarrierReference {
     CarrierKind carrierKind = CarrierKind::GlobalPlanet;
+    std::uint8_t surfaceTileFaceIndex = invalidSurfaceTileFaceIndex;
     std::uint32_t gridLevel = 0U;
     std::uint32_t gridGeneration = 0U;
     std::uint32_t localIndex = 0U;
     std::uint32_t radialLayerIndex = 0U;
     std::uint32_t speciesIndex = 0U;
+    std::int32_t surfaceTileHorizontalIndex = 0;
+    std::int32_t surfaceTileVerticalIndex = 0;
+
+    [[nodiscard]] constexpr bool hasSurfaceTileKey() const noexcept {
+        return surfaceTileFaceIndex != invalidSurfaceTileFaceIndex;
+    }
 
     bool operator==(const CarrierReference&) const = default;
 };

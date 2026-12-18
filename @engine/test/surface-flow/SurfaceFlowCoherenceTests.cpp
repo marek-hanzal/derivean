@@ -759,7 +759,11 @@ enum class AsynchronousWalkingPaceMode {
                                                                 store.sessionElapsedSeconds)) {
                 ++telemetryOut.staleDiscardCount;
                 auto bundle = archivePreparedSurfaceFlowDomainIntoStore(store, completed->domain);
-                worker.requestCatchUp(world, completed->tileKey, std::move(bundle), store.sessionElapsedSeconds, false);
+                if (!bundle) {
+                    return false;
+                }
+                worker.requestCatchUp(world, completed->tileKey, std::move(*bundle), store.sessionElapsedSeconds,
+                                      false);
             } else if (!commitAndMeasureHandoff(std::move(completed->domain), playerDirection)) {
                 return false;
             }
@@ -801,7 +805,10 @@ enum class AsynchronousWalkingPaceMode {
                                                                         store.sessionElapsedSeconds)) {
                         ++telemetryOut.staleDiscardCount;
                         auto bundle = archivePreparedSurfaceFlowDomainIntoStore(store, readyDomain->domain);
-                        worker.requestCatchUp(world, targetKey, std::move(bundle), store.sessionElapsedSeconds, false);
+                        if (!bundle) {
+                            return false;
+                        }
+                        worker.requestCatchUp(world, targetKey, std::move(*bundle), store.sessionElapsedSeconds, false);
                     } else if (!commitAndMeasureHandoff(std::move(readyDomain->domain), playerDirection)) {
                         return false;
                     }

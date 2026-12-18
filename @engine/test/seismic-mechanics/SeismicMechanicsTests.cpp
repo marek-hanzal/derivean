@@ -847,13 +847,88 @@ bool verifyUnboundedSeismicHistoryAndCausalLinks() {
     return fissuresRetained && fissureCausalLinksIntact && processedIdentifiersRetained && earlyEventNeverEvicted;
 }
 
+bool verifySeismicHistoryAtomicFailureAndSubSecondPrecision() {
+    using namespace simulation::history;
+
+    constexpr double radiusMeters = 6.371e6;
+    constexpr double gravityMetersPerSecondSquared = 9.81;
+    const glm::dvec3 siteDirection{0.0, 1.0, 0.0};
+    const SurfaceExplorer explorer = placeSurfaceExplorer(siteDirection);
+    const LocalCrustalElasticProperties elastic{};
+    const SurfaceRelief flatRelief{.reference = makeSurfaceVoxelColumn(0.0)};
+
+    const auto runInjectWithCap = [&](std::size_t ledgerCapacity, bool capFissurePayloadChannel) {
+        CausalHistoryLedger boundedLedger(ledgerCapacity);
+        LiveSeismicSystem system{};
+        system.historyLedger = &boundedLedger;
+        const ExactBolideTimestamp eventTimestamp{6'000, 0.35};
+        synchronizeLiveSeismicSystem(system, 41U, 1U, 88U, radiusMeters, gravityMetersPerSecondSquared, eventTimestamp);
+        if (capFissurePayloadChannel) {
+            auto cappedLedger = std::make_shared<LiveSeismicLedger>();
+            cappedLedger->fissures = SeismicFissureHistoryChannel(0U);
+            system.seismicLedger = std::move(cappedLedger);
+        }
+        const SeismicWaveEvent wave = buildTectonicSeismicWaveEvent(950'001U, eventTimestamp, siteDirection,
+                                                                    explorer.east, 6.4, 1'000.0, elastic, radiusMeters);
+        const auto outcome = injectPhysicalNearFieldSeismicEvent(system, wave, nullptr, flatRelief, siteDirection, 0.0,
+                                                                 true, false, &boundedLedger);
+        const bool emptyFissures = !system.seismicLedger || system.seismicLedger->fissures.empty();
+        return outcome.mandatoryWriteFailed && !outcome.historyCommitError.empty() &&
+               boundedLedger.totalEventCount() == 0U && boundedLedger.nextEventIdentifier() == 1U && emptyFissures &&
+               system.activeWaves.empty();
+    };
+
+    const bool parentFailRolledBack = runInjectWithCap(0U, false);
+    const bool childFailRolledBack = runInjectWithCap(1U, false);
+    const bool payloadFailRolledBack = runInjectWithCap(64U, true);
+
+    // Verify sub-second ExactSeconds spacing and concrete SurfaceTile carrier on two events within the same second.
+    CausalHistoryLedger fullLedger;
+    LiveSeismicSystem subSecondSystem{};
+    subSecondSystem.historyLedger = &fullLedger;
+    const ExactBolideTimestamp earlyTimestamp{6'000, 0.15};
+    const ExactBolideTimestamp lateTimestamp{6'000, 0.85};
+    synchronizeLiveSeismicSystem(subSecondSystem, 42U, 1U, 89U, radiusMeters, gravityMetersPerSecondSquared,
+                                 earlyTimestamp);
+    const SeismicWaveEvent firstWave = buildTectonicSeismicWaveEvent(
+        950'101U, earlyTimestamp, siteDirection, explorer.east, 6.3, 1'000.0, elastic, radiusMeters);
+    const auto firstOutcome = injectPhysicalNearFieldSeismicEvent(subSecondSystem, firstWave, nullptr, flatRelief,
+                                                                  siteDirection, 0.0, true, false, &fullLedger);
+    subSecondSystem.currentTimestamp = lateTimestamp;
+    const SeismicWaveEvent secondWave =
+        buildTectonicSeismicWaveEvent(950'102U, lateTimestamp, glm::normalize(siteDirection + explorer.east * 0.0001),
+                                      explorer.east, 6.3, 1'000.0, elastic, radiusMeters);
+    const auto secondOutcome = injectPhysicalNearFieldSeismicEvent(subSecondSystem, secondWave, nullptr, flatRelief,
+                                                                   siteDirection, 0.0, true, false, &fullLedger);
+    const auto* quakeOne = fullLedger.findEventByIdentifier(1U);
+    const auto* fissureOne = fullLedger.findEventByIdentifier(2U);
+    const auto* quakeTwo = fullLedger.findEventByIdentifier(3U);
+    const bool subSecondAndTileKeyPassed =
+        !firstOutcome.mandatoryWriteFailed && !secondOutcome.mandatoryWriteFailed && quakeOne != nullptr &&
+        fissureOne != nullptr && quakeTwo != nullptr && quakeOne->eventKind == HistoryEventKind::EarthquakeRupture &&
+        fissureOne->eventKind == HistoryEventKind::FissureFormation &&
+        quakeTwo->eventKind == HistoryEventKind::EarthquakeRupture &&
+        quakeOne->position.exactTimeSeconds == simulation::time::ExactSeconds::fromNormalized(6'000, 3U, 20U) &&
+        quakeTwo->position.exactTimeSeconds == simulation::time::ExactSeconds::fromNormalized(6'000, 17U, 20U) &&
+        quakeOne->position.exactTimeSeconds < quakeTwo->position.exactTimeSeconds &&
+        (quakeTwo->position.exactTimeSeconds - quakeOne->position.exactTimeSeconds) ==
+            simulation::time::ExactSeconds{7U, 10U} &&
+        fissureOne->carrier.carrierKind == CarrierKind::SurfaceTile && fissureOne->carrier.hasSurfaceTileKey();
+
+    std::printf("  [4G-6o seismic-h09] parentRollback=%d childRollback=%d payloadRollback=%d subSecondTile=%d\n",
+                parentFailRolledBack ? 1 : 0, childFailRolledBack ? 1 : 0, payloadFailRolledBack ? 1 : 0,
+                subSecondAndTileKeyPassed ? 1 : 0);
+    return parentFailRolledBack && childFailRolledBack && payloadFailRolledBack && subSecondAndTileKeyPassed;
+}
+
 } // namespace
 
 bool checkSeismicMechanics() {
     return verifyWaveCausalityOrderingAttenuationAndScaling() &&
            verifyTectonicDeterminismAndMaterialFirstFissureMelt() && verifyStrictlyCausalSeismicFailureTiming() &&
            verifyPlumeBasesObserverIndependenceAndKostrovExpectation() && checkSeismicNewmarkRockfallAndJoltParity() &&
-           checkSeismicSplashTsunamiAndLiquidEjectaConservation() && verifyUnboundedSeismicHistoryAndCausalLinks();
+           checkSeismicSplashTsunamiAndLiquidEjectaConservation() && verifyUnboundedSeismicHistoryAndCausalLinks() &&
+           verifySeismicHistoryAtomicFailureAndSubSecondPrecision();
 }
 
 } // namespace derivean::engine::test

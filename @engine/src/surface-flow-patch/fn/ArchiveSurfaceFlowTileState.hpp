@@ -28,8 +28,9 @@ namespace derivean::engine::surfaceFlowPatch {
 
 // Packs all evolved authoritative fluid, crust, thermal, discharge, clock, and ledger fields of an active
 // world surface-flow tile into a compact cold archive before evicting the tile from the hot solver cache.
-[[nodiscard]] ArchivedSurfaceFlowTileState archiveLocalSurfaceFlowPatch(const LocalSurfaceFlowPatch& patch,
-                                                                        std::uint64_t lastAccessSequence = 0U);
+[[nodiscard]] ArchivedSurfaceFlowTileState archiveLocalSurfaceFlowPatch(
+    const LocalSurfaceFlowPatch& patch, std::uint64_t lastAccessSequence = 0U,
+    const PersistentSurfaceFlowStore* store = nullptr);
 
 // Reconstructs a hot LocalSurfaceFlowPatch from planetSnapshot and overlays the archived dynamic physical
 // state bit-for-bit without losing any substeps, fluxes, temperatures, or ledger history.
@@ -53,8 +54,8 @@ namespace derivean::engine::surfaceFlowPatch {
     const simulation::time::SimulationClock& baseClock, double planetRadiusMeters, core::WorkQueue* workQueue,
     bool& newlyInsertedInOut);
 
-// Archives a prepared domain's active tiles, seam discharges, and histories into store and returns a matching bundle.
-[[nodiscard]] ArchivedSurfaceFlowDomainBundle archivePreparedSurfaceFlowDomainIntoStore(
+// Atomically validates and archives a prepared domain's active tiles, seam discharges, and histories into store.
+[[nodiscard]] std::expected<ArchivedSurfaceFlowDomainBundle, std::string> archivePreparedSurfaceFlowDomainIntoStore(
     PersistentSurfaceFlowStore& store, const PreparedSurfaceFlowDomain& preparedDomain);
 
 // Copies any currently archived or hot evolved tiles, seam discharges, and seam flux histories belonging to

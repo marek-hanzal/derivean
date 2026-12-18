@@ -1,11 +1,13 @@
 #pragma once
 
+#include "surface-flow-patch/schema/WorldSurfaceFlowSeamKey.hpp"
 #include "surface-flow-patch/schema/WorldSurfaceFlowTileKey.hpp"
 #include "surface-flow/schema/SurfaceFlowLedger.hpp"
 #include "time/schema/SimulationClock.hpp"
 
 #include <cstdint>
 #include <glm/vec3.hpp>
+#include <map>
 #include <vector>
 
 namespace derivean::engine::surfaceFlowPatch {
@@ -34,6 +36,7 @@ struct ArchivedSurfaceFlowTileState {
     std::vector<glm::vec3> cellBaseMatteAlbedosRgb;
     std::vector<float> cellInitialSkinTemperaturesKelvin;
     std::vector<double> edgeUnitDischargesSquareMetersPerSecond;
+    std::map<WorldSurfaceFlowSeamKey, std::uint64_t> seamLastPhysicallyAppliedSubsteps{};
 };
 
 } // namespace derivean::engine::surfaceFlowPatch

@@ -154,10 +154,12 @@ void advanceCoupledDomainRadiativeSkinAndLedgers(
         SurfaceFlowSeamFluxRecord* record = seamRecordsOut != nullptr ? &(*seamRecordsOut)[bindingIndex] : nullptr;
         if (record != nullptr) {
             record->canonicalSubstepIndex = canonicalSubstepIndex;
-            record->edgeVolumeFluxesCubicMeters.resize(binding.edgeCount);
-            record->edgeMassFluxesKilograms.resize(binding.edgeCount);
-            record->edgeBulkEnthalpyFluxesJoules.resize(binding.edgeCount);
-            record->edgeSkinEnthalpyFluxesJoules.resize(binding.edgeCount);
+            record->edgeSlotCount = static_cast<std::uint32_t>(binding.edgeCount);
+            record->isExplicitZero = true;
+            record->edgeVolumeFluxesCubicMeters.clear();
+            record->edgeMassFluxesKilograms.clear();
+            record->edgeBulkEnthalpyFluxesJoules.clear();
+            record->edgeSkinEnthalpyFluxesJoules.clear();
         }
 
         for (std::size_t slot = 0U; slot < binding.edgeCount; ++slot) {
@@ -174,10 +176,19 @@ void advanceCoupledDomainRadiativeSkinAndLedgers(
                     (useCoupledRadiativeSkin && edgeIndex < preStepSnapshot.edgeTransferredSkinEnergiesJoules.size())
                         ? preStepSnapshot.edgeTransferredSkinEnergiesJoules[edgeIndex]
                         : 0.0;
-                record->edgeVolumeFluxesCubicMeters[slot] = volumeFlux;
-                record->edgeMassFluxesKilograms[slot] = massFlux;
-                record->edgeBulkEnthalpyFluxesJoules[slot] = bulkEnthalpyFlux;
-                record->edgeSkinEnthalpyFluxesJoules[slot] = skinEnthalpyFlux;
+                if (volumeFlux != 0.0 || massFlux != 0.0 || bulkEnthalpyFlux != 0.0 || skinEnthalpyFlux != 0.0) {
+                    if (record->isExplicitZero) {
+                        record->isExplicitZero = false;
+                        record->edgeVolumeFluxesCubicMeters.assign(binding.edgeCount, 0.0);
+                        record->edgeMassFluxesKilograms.assign(binding.edgeCount, 0.0);
+                        record->edgeBulkEnthalpyFluxesJoules.assign(binding.edgeCount, 0.0);
+                        record->edgeSkinEnthalpyFluxesJoules.assign(binding.edgeCount, 0.0);
+                    }
+                    record->edgeVolumeFluxesCubicMeters[slot] = volumeFlux;
+                    record->edgeMassFluxesKilograms[slot] = massFlux;
+                    record->edgeBulkEnthalpyFluxesJoules[slot] = bulkEnthalpyFlux;
+                    record->edgeSkinEnthalpyFluxesJoules[slot] = skinEnthalpyFlux;
+                }
             }
 
             // Exact opposite-sign accounting: leaving firstTile (-volumeFlux) and entering secondTile (+volumeFlux).

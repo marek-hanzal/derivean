@@ -61,6 +61,15 @@ namespace derivean::engine::seismicMechanics {
                                                  glm::vec3& matteAlbedoRgbInOut,
                                                  bool includeDiscreteRockfallVoxels = true) noexcept;
 
+// Commits a landed rockfall boulder permanently into LiveSeismicLedger::depositedTalusPatches, appending a typed
+// TalusDeposition causal event entry into eventBatchOut (when provided) and propagating mandatory append failures.
+[[nodiscard]] std::expected<surfaceBolides::DepositedVoxelCommitResult, std::string>
+commitLandedRockfallBoulderIntoLedgerWithBatch(LiveSeismicLedger& ledger,
+                                               const surfaceBolides::ActiveBallisticEjectaVoxel& boulder,
+                                               double planetRadiusMeters,
+                                               simulation::history::CausalEventBatch* eventBatchOut,
+                                               std::uint64_t runIdentifier = 0U, std::uint32_t sequenceIndex = 0U);
+
 // Commits a landed rockfall boulder permanently into LiveSeismicLedger::depositedTalusPatches.
 void commitLandedRockfallBoulderIntoLedger(LiveSeismicLedger& ledger,
                                            const surfaceBolides::ActiveBallisticEjectaVoxel& boulder,

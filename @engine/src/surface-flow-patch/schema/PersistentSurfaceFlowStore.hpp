@@ -7,7 +7,7 @@
 #include "surface-flow-patch/schema/PersistentSurfaceFlowTileEntry.hpp"
 #include "surface-flow-patch/schema/PreStepThermalSkinSnapshot.hpp"
 #include "surface-flow-patch/schema/QuiescentAmbientOceanReference.hpp"
-#include "surface-flow-patch/schema/SurfaceFlowSeamFluxRecord.hpp"
+#include "surface-flow-patch/schema/SurfaceFlowSeamFluxHistory.hpp"
 #include "surface-flow-patch/schema/WorldSurfaceFlowSeamKey.hpp"
 #include "surface-flow-patch/schema/WorldSurfaceFlowTileKey.hpp"
 #include "surface-flow/schema/SurfaceFlowGraph.hpp"
@@ -64,9 +64,15 @@ struct PersistentSurfaceFlowStore {
     std::map<WorldSurfaceFlowTileKey, ArchivedSurfaceFlowTileState> archivedTiles{};
     std::map<WorldSurfaceFlowSeamKey, std::vector<double>> seamEdgeDischargesSquareMetersPerSecond{};
     std::map<WorldSurfaceFlowSeamKey, SurfaceFlowSeamFluxHistoryChannel> seamFluxHistories{};
+    // Read-only consumer lookup cursors (never mutate physical flux application state).
     std::map<std::pair<WorldSurfaceFlowTileKey, WorldSurfaceFlowSeamKey>, simulation::history::HistoryConsumerCursor>
         seamConsumerCursors{};
+    // Authoritative last physically applied canonical substep per (run, revision, receiverTile, seam).
+    std::map<SurfaceFlowSeamApplicationKey, std::uint64_t> seamLastPhysicallyAppliedSubsteps{};
     std::set<WorldSurfaceFlowSeamKey> deferredOuterSeamKeys{};
+    std::map<WorldSurfaceFlowSeamKey, std::uint64_t> seamFirstMandatorySubsteps{};
+    std::map<WorldSurfaceFlowSeamKey, std::uint8_t> seamPendingReceiverMasks{};
+    std::map<WorldSurfaceFlowTileKey, std::uint64_t> tileLastKnownCompletedSubsteps{};
 };
 
 } // namespace derivean::engine::surfaceFlowPatch

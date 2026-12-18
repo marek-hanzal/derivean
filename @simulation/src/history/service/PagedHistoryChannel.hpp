@@ -130,6 +130,14 @@ class PagedHistoryChannel final {
         candidateActive_ = false;
     }
 
+    // Rolls back an uncommitted sub-batch inside an already open candidate without touching published records.
+    void truncateUnpublishedTailTo(std::size_t targetCount) noexcept {
+        const std::size_t safePublishedCount = publishedCount_.load(std::memory_order_acquire);
+        if (candidateActive_ && targetCount >= safePublishedCount && targetCount < totalCount_) {
+            truncateToCount(targetCount);
+        }
+    }
+
     void clear() noexcept {
         truncateToCount(0U);
         publishedCount_.store(0U, std::memory_order_release);

@@ -2,14 +2,19 @@
 
 #include "crustal-impacts/fn/BolideImpactPhysics.hpp"
 #include "crustal-impacts/schema/PhysicalBolideImpactEvent.hpp"
+#include "history/schema/CausalEventBatch.hpp"
+#include "planet-run/fn/CommitLiveHistoryBatch.hpp"
 #include "surface-bolides/schema/ActiveSurfaceBolideState.hpp"
 #include "surface-bolides/schema/LiveBolideCraterLedger.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 
+#include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <glm/vec3.hpp>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace derivean::simulation::history {
@@ -20,6 +25,7 @@ namespace derivean::engine::surfaceBolides {
 
 struct LiveBolideImpactEventRecord {
     UpcomingBolideForecast forecast{};
+    std::uint64_t bolideHistoryEventIdentifier = simulation::history::invalidHistoryEventIdentifier;
     glm::dvec3 impactGroundWorldPositionMeters{0.0, 0.0, 0.0};
     double ambientTemperatureKelvin = 290.0;
     double peakShockTemperatureKelvin = 1900.0;
@@ -28,6 +34,21 @@ struct LiveBolideImpactEventRecord {
     glm::vec3 targetMatteAlbedoRgb{0.14f, 0.13f, 0.12f};
     bool hitMobileLiquidSurface = false;
     std::optional<PersistentBolideCraterEdit> craterEdit{};
+};
+
+enum class LiveBolideHistoryBindingTargetKind : std::uint8_t {
+    CraterEdit = 0U,
+    DepositedPatch = 1U,
+    ImpactEventRecord = 2U,
+};
+
+struct LiveBolideHistoryBinding {
+    LiveBolideHistoryBindingTargetKind targetKind = LiveBolideHistoryBindingTargetKind::CraterEdit;
+    std::size_t batchEntryIndex = 0U;
+    std::size_t causeBatchEntryIndex = simulation::history::noLocalCauseEventIndex;
+    std::size_t targetIndex = 0U;
+    std::size_t newlyImpactedCraterIndex = simulation::history::noLocalCauseEventIndex;
+    std::size_t newlyImpactedEventIndex = simulation::history::noLocalCauseEventIndex;
 };
 
 // Mass- and thermal-energy-conserving packet emitted when a flying ballistic ejecta voxel lands into liquid.
@@ -48,9 +69,14 @@ struct LandedLiquidEjectaPacket {
 struct LiveSurfaceBolideStepOutcome {
     bool craterLedgerChanged = false;
     bool thermalCoolingBucketChanged = false;
+    bool mandatoryWriteFailed = false;
+    std::string historyCommitError{};
+    std::size_t skippedOptionalHistoryEventCount = 0U;
     std::vector<PersistentBolideCraterEdit> newlyImpactedCraters;
     std::vector<LiveBolideImpactEventRecord> newlyImpactedEvents;
     std::vector<LandedLiquidEjectaPacket> landedIntoLiquidEjecta;
+    simulation::history::CausalEventBatch pendingHistoryEvents{};
+    std::vector<LiveBolideHistoryBinding> pendingHistoryBindings{};
 };
 
 // Synchronizes live bolide system identity and physical clock (resetting cleanly if planet run or matter revision
@@ -90,7 +116,27 @@ void activateIncomingBolideForForecast(LiveSurfaceBolideSystem& system, const Up
 void resolveLandedLiquidEjectaHandoff(LiveSurfaceBolideSystem& system,
                                       std::span<const LandedLiquidEjectaPacket> landedPackets,
                                       std::span<const std::uint8_t> absorbedByFlowPatch, bool& craterLedgerChangedOut,
-                                      simulation::history::CausalHistoryLedger* historyLedger = nullptr);
+                                      simulation::history::CausalHistoryLedger* historyLedger = nullptr,
+                                      LiveSurfaceBolideStepOutcome* historyOutcomeOut = nullptr);
+
+// Binds assigned global monotonic history identifiers from an atomic batch commit back onto craters, deposited
+// patches, impact records, and airborne ejecta voxels.
+void bindCommittedLiveSurfaceBolideHistoryIdentifiers(
+    LiveSurfaceBolideSystem& system, LiveSurfaceBolideStepOutcome& outcome,
+    const simulation::history::CommittedEventBatchResult& committedBatch);
+
+// Submits a prepared Day-Time bolide causal event batch through RunController::commitLiveEventsBatch and binds
+// assigned global event identifiers atomically onto system and outcome.
+template <class Controller>
+[[nodiscard]] std::expected<simulation::history::CommittedEventBatchResult, std::string>
+commitLiveSurfaceBolideHistoryBatch(Controller& runController, LiveSurfaceBolideSystem& system,
+                                    LiveSurfaceBolideStepOutcome& outcome) {
+    return planetRun::commitPreparedLiveHistoryBatch(
+        runController, system.sourceRunIdentity, outcome,
+        [&](const simulation::history::CommittedEventBatchResult& committed) {
+            bindCommittedLiveSurfaceBolideHistoryIdentifiers(system, outcome, committed);
+        });
+}
 
 // Finds the closest active inbound bolide within the warning window and 50 km of the observer for the 3D HUD pill.
 [[nodiscard]] std::optional<ActiveInboundBolideWarning> findNearbyInboundBolideWarning(

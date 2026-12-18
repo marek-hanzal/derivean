@@ -1,5 +1,6 @@
 #include "seismic-mechanics/fn/AdvanceLiveSeismicSystem.hpp"
 
+#include "history/service/CausalHistoryLedger.hpp"
 #include "seismic-mechanics/constant/SeismicMechanicsConstants.hpp"
 #include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 
@@ -10,22 +11,65 @@ namespace derivean::engine::seismicMechanics {
 namespace {
 
 void settleAirborneRockfallBouldersIntoLedger(LiveSeismicSystem& system,
-                                              const surfaceBolides::ExactBolideTimestamp& safeTimestamp) {
+                                              const surfaceBolides::ExactBolideTimestamp& safeTimestamp,
+                                              LiveSeismicStepOutcome* settledOutcomeOut) {
     if (!system.seismicLedger && system.rockfallBoulders.empty()) {
         return;
     }
     auto updated = system.seismicLedger ? std::make_shared<LiveSeismicLedger>(*system.seismicLedger)
                                         : std::make_shared<LiveSeismicLedger>();
+    LiveSeismicStepOutcome localOutcome{};
+    LiveSeismicStepOutcome& targetOutcome = settledOutcomeOut != nullptr ? *settledOutcomeOut : localOutcome;
     bool settledAnyBoulder = false;
+    std::uint32_t depositionSequence = 0U;
     for (const auto& boulder : system.rockfallBoulders) {
         if (!boulder.settled) {
-            commitLandedRockfallBoulderIntoLedger(*updated, boulder, system.planetRadiusMeters, system.historyLedger,
-                                                  system.sourceRunIdentity);
+            auto committedBoulder = commitLandedRockfallBoulderIntoLedgerWithBatch(
+                *updated, boulder, system.planetRadiusMeters, &targetOutcome.pendingHistoryEvents,
+                system.sourceRunIdentity, ++depositionSequence);
+            if (!committedBoulder) {
+                targetOutcome.mandatoryWriteFailed = true;
+                targetOutcome.historyCommitError = std::move(committedBoulder.error());
+                targetOutcome.pendingHistoryEvents.clear();
+                targetOutcome.pendingHistoryBindings.clear();
+                return;
+            }
+            if (committedBoulder->emittedHistoryEvent) {
+                targetOutcome.pendingHistoryBindings.push_back(LiveSeismicHistoryBinding{
+                    .targetKind = LiveSeismicHistoryBindingTargetKind::DepositedTalusPatch,
+                    .batchEntryIndex = committedBoulder->historyBatchIndex,
+                    .causeBatchEntryIndex = boulder.pendingLocalCauseBatchIndex,
+                    .targetIndex = committedBoulder->patchIndex,
+                });
+            }
             settledAnyBoulder = true;
         }
     }
+    if (system.historyLedger != nullptr && !targetOutcome.pendingHistoryEvents.empty()) {
+        auto committed =
+            system.historyLedger->recordEventBatch(targetOutcome.pendingHistoryEvents, system.sourceRunIdentity);
+        if (!committed) {
+            targetOutcome.mandatoryWriteFailed = true;
+            targetOutcome.historyCommitError = std::move(committed.error());
+            targetOutcome.pendingHistoryEvents.clear();
+            targetOutcome.pendingHistoryBindings.clear();
+            return;
+        }
+        targetOutcome.skippedOptionalHistoryEventCount += committed->skippedOptionalEventCount;
+        if (settledAnyBoulder) {
+            ++updated->ledgerRevision;
+            targetOutcome.seismicLedgerChanged = true;
+        }
+        updated->currentTimestamp = safeTimestamp;
+        system.seismicLedger = std::move(updated);
+        bindCommittedLiveSeismicHistoryIdentifiers(system, targetOutcome, *committed);
+        targetOutcome.pendingHistoryEvents.clear();
+        targetOutcome.pendingHistoryBindings.clear();
+        return;
+    }
     if (settledAnyBoulder) {
         ++updated->ledgerRevision;
+        targetOutcome.seismicLedgerChanged = true;
     }
     updated->currentTimestamp = safeTimestamp;
     system.seismicLedger = std::move(updated);
@@ -36,7 +80,8 @@ void settleAirborneRockfallBouldersIntoLedger(LiveSeismicSystem& system,
 void synchronizeLiveSeismicSystem(LiveSeismicSystem& system, std::uint64_t runIdentity, std::uint64_t matterRevision,
                                   std::uint64_t planetSeed, double planetRadiusMeters,
                                   double surfaceGravityMetersPerSecondSquared,
-                                  const surfaceBolides::ExactBolideTimestamp& currentTimestamp) {
+                                  const surfaceBolides::ExactBolideTimestamp& currentTimestamp,
+                                  LiveSeismicStepOutcome* settledOutcomeOut) {
     const bool runOrRevisionChanged =
         !system.initialized || system.sourceRunIdentity != runIdentity || system.sourceMatterRevision != matterRevision;
     const double deltaSeconds =
@@ -69,7 +114,7 @@ void synchronizeLiveSeismicSystem(LiveSeismicSystem& system, std::uint64_t runId
         } else {
             // Preserve unconditional rockfall volume conservation and subsurface melt donor depletion across
             // same-run matter revisions so finite donor reservoirs never reset for free.
-            settleAirborneRockfallBouldersIntoLedger(system, safeTimestamp);
+            settleAirborneRockfallBouldersIntoLedger(system, safeTimestamp, settledOutcomeOut);
             system.rockfallBoulders.clear();
         }
         system.initialized = true;
@@ -82,7 +127,7 @@ void synchronizeLiveSeismicSystem(LiveSeismicSystem& system, std::uint64_t runId
     if (clockJumped) {
         system.currentTimestamp = safeTimestamp;
         system.activeWaves.clear();
-        settleAirborneRockfallBouldersIntoLedger(system, safeTimestamp);
+        settleAirborneRockfallBouldersIntoLedger(system, safeTimestamp, settledOutcomeOut);
         system.rockfallBoulders.clear();
         system.activePlumes.clear();
         system.latestObserverGroundMotion = {};

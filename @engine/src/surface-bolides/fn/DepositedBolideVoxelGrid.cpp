@@ -1,6 +1,9 @@
+// Cohesive deposited bolide/talus voxel patch grid (~260 lines): maintains planet-fixed 0.25 m voxel columns, O(1)
+// hash slots, tight spherical bounds, and sub-second SurfaceTile causal deposition batch emission.
 #include "surface-bolides/fn/DepositedBolideVoxelGrid.hpp"
 
 #include "history/service/CausalHistoryLedger.hpp"
+#include "surface-flow-patch/fn/WorldSurfaceFlowTileFrame.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -58,13 +61,13 @@ void refreshDepositedVoxelPatchBounds(DepositedBolideVoxelChartPatch& patch) noe
 
 } // namespace
 
-void commitLandedVoxelIntoDepositedPatchChannel(DepositedBolideVoxelPatchHistoryChannel& patches,
-                                                const ActiveBallisticEjectaVoxel& ejecta, double planetRadiusMeters,
-                                                simulation::history::CausalHistoryLedger* historyLedger,
-                                                std::uint64_t runIdentifier,
-                                                simulation::history::HistoryDomainKind domainKind,
-                                                simulation::history::HistoryEventKind eventKind) {
+std::expected<DepositedVoxelCommitResult, std::string> commitLandedVoxelIntoDepositedPatchChannelWithBatch(
+    DepositedBolideVoxelPatchHistoryChannel& patches, const ActiveBallisticEjectaVoxel& ejecta,
+    double planetRadiusMeters, simulation::history::CausalEventBatch* eventBatchOut, std::uint64_t runIdentifier,
+    simulation::history::HistoryDomainKind domainKind, simulation::history::HistoryEventKind eventKind,
+    std::uint32_t sequenceIndex) {
     const std::uint8_t spanCells = std::clamp<std::uint8_t>(ejecta.targetSpanCells, 1U, 4U);
+    const double safeRadiusMeters = std::max(planetRadiusMeters, 10'000.0);
     std::size_t targetPatchIndex = patches.size();
     for (std::size_t patchIndex = 0U; patchIndex < patches.size(); ++patchIndex) {
         const auto& candidate = patches[patchIndex];
@@ -80,10 +83,10 @@ void commitLandedVoxelIntoDepositedPatchChannel(DepositedBolideVoxelPatchHistory
             .chartUpUnit = ejecta.chartUpUnit,
             .chartEastUnit = ejecta.chartEastUnit,
             .chartSouthUnit = ejecta.chartSouthUnit,
-            .planetRadiusMeters = std::max(planetRadiusMeters, 10'000.0),
+            .planetRadiusMeters = safeRadiusMeters,
         });
         if (!appended) {
-            return;
+            return std::unexpected(std::move(appended.error()));
         }
         targetPatchIndex = *appended;
     }
@@ -174,35 +177,76 @@ void commitLandedVoxelIntoDepositedPatchChannel(DepositedBolideVoxelPatchHistory
         }
     }
 
-    if (historyLedger != nullptr && depositedVolumeCubicMeters > 0.0) {
-        const simulation::history::HistoryEventRecord depositionEvent{
-            .causeEventIdentifier = ejecta.causeHistoryEventIdentifier,
-            .domainKind = domainKind,
-            .eventKind = eventKind,
-            .position =
-                simulation::history::HistoryPosition{
-                    .runIdentifier = runIdentifier,
-                    .exactTimeSeconds = simulation::time::ExactSeconds{arrivalTimestamp.wholeSeconds},
-                    .clockModeIdentifier = 1U,
+    refreshDepositedVoxelPatchBounds(activePatch);
+    DepositedVoxelCommitResult commitResult{.patchIndex = targetPatchIndex};
+    if (eventBatchOut != nullptr && depositedVolumeCubicMeters > 0.0) {
+        const double targetWorldLength = glm::length(ejecta.targetWorldPositionMeters);
+        const glm::dvec3 landingDirectionUnit =
+            (std::isfinite(targetWorldLength) && targetWorldLength > 1.0)
+                ? (ejecta.targetWorldPositionMeters / targetWorldLength)
+                : computeChartPointUnitDirection(ejecta.chartEastUnit, ejecta.chartUpUnit, ejecta.chartSouthUnit,
+                                                 computeDepositedVoxelFootprintCenterMeters(
+                                                     ejecta.targetBaseCellX, ejecta.targetBaseCellY, spanCells),
+                                                 safeRadiusMeters);
+        const bool usesLocalCause = ejecta.pendingLocalCauseBatchIndex != simulation::history::noLocalCauseEventIndex;
+        const simulation::history::LocalCausalEventEntry stagedEntry{
+            .record =
+                simulation::history::HistoryEventRecord{
+                    .causeEventIdentifier = usesLocalCause ? simulation::history::invalidHistoryEventIdentifier
+                                                           : ejecta.causeHistoryEventIdentifier,
+                    .domainKind = domainKind,
+                    .eventKind = eventKind,
+                    .position =
+                        simulation::history::HistoryPosition{
+                            .runIdentifier = runIdentifier,
+                            .exactTimeSeconds = arrivalTimestamp.toExactSeconds(),
+                            .clockModeIdentifier = 1U,
+                            .phaseIdentifier = 3U,
+                            .substepIndex = sequenceIndex,
+                        },
+                    .carrier = surfaceFlowPatch::makeSurfaceTileCarrierReference(landingDirectionUnit, safeRadiusMeters,
+                                                                                 ejecta.materialSeed),
+                    .primaryQuantity = depositedVolumeCubicMeters,
+                    .secondaryQuantity = arrivalTemperatureKelvin,
+                    .payloadChannelIndex = targetPatchIndex,
                 },
-            .carrier =
-                simulation::history::CarrierReference{
-                    .carrierKind = simulation::history::CarrierKind::SurfaceTile,
-                },
-            .primaryQuantity = depositedVolumeCubicMeters,
-            .secondaryQuantity = arrivalTemperatureKelvin,
-            .payloadChannelIndex = targetPatchIndex,
+            .localCauseIndex =
+                usesLocalCause ? ejecta.pendingLocalCauseBatchIndex : simulation::history::noLocalCauseEventIndex,
+            .stableLocalKey = packDepositedVoxelCoordinateKey(ejecta.targetBaseCellX, ejecta.targetBaseCellY),
+            .mandatory = true,
         };
-        if (const auto recorded = historyLedger->recordEvent(depositionEvent); recorded) {
-            if (activePatch.historyEventIdentifier == simulation::history::invalidHistoryEventIdentifier) {
-                activePatch.historyEventIdentifier = *recorded;
-            }
-            if (activePatch.causeEventIdentifier == simulation::history::invalidHistoryEventIdentifier) {
-                activePatch.causeEventIdentifier = ejecta.causeHistoryEventIdentifier;
-            }
+        commitResult.historyBatchIndex = eventBatchOut->entries.size();
+        commitResult.emittedHistoryEvent = true;
+        eventBatchOut->entries.push_back(stagedEntry);
+    }
+    return commitResult;
+}
+
+void commitLandedVoxelIntoDepositedPatchChannel(DepositedBolideVoxelPatchHistoryChannel& patches,
+                                                const ActiveBallisticEjectaVoxel& ejecta, double planetRadiusMeters,
+                                                simulation::history::CausalHistoryLedger* historyLedger,
+                                                std::uint64_t runIdentifier,
+                                                simulation::history::HistoryDomainKind domainKind,
+                                                simulation::history::HistoryEventKind eventKind) {
+    simulation::history::CausalEventBatch singleEventBatch{};
+    auto committedPatch = commitLandedVoxelIntoDepositedPatchChannelWithBatch(
+        patches, ejecta, planetRadiusMeters, historyLedger != nullptr ? &singleEventBatch : nullptr, runIdentifier,
+        domainKind, eventKind);
+    if (!committedPatch || historyLedger == nullptr || !committedPatch->emittedHistoryEvent) {
+        return;
+    }
+    if (const auto committedHistory = historyLedger->recordEventBatch(singleEventBatch, runIdentifier, 0U);
+        committedHistory && committedPatch->historyBatchIndex < committedHistory->assignedEventIdentifiers.size()) {
+        auto& activePatch = patches[committedPatch->patchIndex];
+        const std::uint64_t assignedIdentifier =
+            committedHistory->assignedEventIdentifiers[committedPatch->historyBatchIndex];
+        if (activePatch.historyEventIdentifier == simulation::history::invalidHistoryEventIdentifier) {
+            activePatch.historyEventIdentifier = assignedIdentifier;
+        }
+        if (activePatch.causeEventIdentifier == simulation::history::invalidHistoryEventIdentifier) {
+            activePatch.causeEventIdentifier = ejecta.causeHistoryEventIdentifier;
         }
     }
-    refreshDepositedVoxelPatchBounds(activePatch);
 }
 
 void commitLandedBallisticEjectaIntoLedger(LiveBolideCraterLedger& ledger, const ActiveBallisticEjectaVoxel& ejecta,

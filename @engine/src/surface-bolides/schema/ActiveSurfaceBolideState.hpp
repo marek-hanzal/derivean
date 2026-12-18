@@ -1,6 +1,7 @@
 #pragma once
 
 #include "history/constant/HistoryConstants.hpp"
+#include "history/schema/CausalEventBatch.hpp"
 #include "history/service/PagedHistoryChannel.hpp"
 #include "surface-bolides/constant/SurfaceBolideConstants.hpp"
 #include "surface-bolides/schema/LiveBolideCraterLedger.hpp"
@@ -78,6 +79,7 @@ struct ActiveBallisticEjectaVoxel {
     std::uint32_t materialSeed = 0U;
     std::uint8_t bounceCount = 0U;
     std::uint64_t causeHistoryEventIdentifier = simulation::history::invalidHistoryEventIdentifier;
+    std::size_t pendingLocalCauseBatchIndex = simulation::history::noLocalCauseEventIndex;
     glm::vec3 secondaryMatteAlbedoRgb{0.0f, 0.0f, 0.0f};
     float secondaryInitialTemperatureKelvin = 0.0f;
     float secondaryTemperatureKelvin = 0.0f;

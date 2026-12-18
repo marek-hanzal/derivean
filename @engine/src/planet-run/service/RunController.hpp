@@ -1,6 +1,7 @@
 // Cohesive deep-time PlanetRun worker controller (~260 lines): owns background simulation thread lifecycle,
 // WorkQueue headroom policy, pause/step/seek coordination, and atomic snapshot publication.
 #pragma once
+#include "history/schema/CausalEventBatch.hpp"
 #include "planet-run/fn/CheckConfiguration.hpp"
 #include "planet-run/fn/ComputeBoundary.hpp"
 #include "planet-run/schema/StepInput.hpp"
@@ -130,6 +131,33 @@ template <class Model> class RunController final {
     }
 
     CommandResult advanceDayTime(std::floating_point auto) = delete;
+
+    // Single-writer thread-safe commit of a Day-Time live causal event batch into the active run's PlanetRunHistory.
+    // Rejects stale writes after run restart, refuses to entangle live events inside an active Deep-Time candidate
+    // rollback, works while Deep-Time is paused, and atomically publishes the updated immutable HistoryView.
+    [[nodiscard]] std::expected<simulation::history::CommittedEventBatchResult, std::string> commitLiveEventsBatch(
+        std::uint64_t expectedRunIdentity, const simulation::history::CausalEventBatch& eventBatch) {
+        const std::lock_guard lock(mutex);
+        if (closing || !activeRunHistory || expectedRunIdentity == 0U || status.runIdentity != expectedRunIdentity) {
+            return std::unexpected("Rejected stale live history event batch after planet run change");
+        }
+        if (computing || activeRunHistory->ledger.hasActiveCandidate()) {
+            return std::unexpected("Cannot commit live history event batch while a planetary boundary candidate is "
+                                   "active");
+        }
+        if (eventBatch.empty()) {
+            return simulation::history::CommittedEventBatchResult{.publishSequence = publishSequence};
+        }
+        const std::uint64_t nextPublishSequence = publishSequence + 1U;
+        auto committed =
+            activeRunHistory->ledger.recordEventBatch(eventBatch, expectedRunIdentity, nextPublishSequence);
+        if (!committed) {
+            return std::unexpected(std::move(committed.error()));
+        }
+        publishSequence = nextPublishSequence;
+        status.history = makeHistoryView(activeRunHistory, publishSequence);
+        return committed;
+    }
 
   private:
     // The caller owns retirement of the superseded status, history, and cancellation outside the lock.

@@ -41,6 +41,7 @@
 #include <numbers>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <vector>
 
 namespace derivean::simulation::test {
@@ -148,6 +149,58 @@ ProvenanceParityReport measureProvenanceInventoryParity(const world::voronoiSphe
     return report;
 }
 
+struct SyntheticColdImpactTargetBuffers {
+    std::vector<float> coldSkinTemperatures;
+    std::vector<double> solidusTemperatures;
+    std::vector<double> liquidusTemperatures;
+    std::vector<double> gravities;
+    std::vector<double> densities;
+    std::vector<double> specificHeats;
+    std::vector<double> latentHeats;
+    std::vector<double> cohesions;
+    std::vector<double> lithosphereThicknesses;
+    std::vector<double> fluidMobilities;
+    std::vector<float> zeroFloats;
+
+    explicit SyntheticColdImpactTargetBuffers(std::uint32_t cellCount)
+        : coldSkinTemperatures(cellCount, 280.0F), solidusTemperatures(cellCount, 1350.0),
+          liquidusTemperatures(cellCount, 1550.0), gravities(cellCount, 9.81), densities(cellCount, 2950.0),
+          specificHeats(cellCount, 1200.0), latentHeats(cellCount, 5.0e5), cohesions(cellCount, 20.0e6),
+          lithosphereThicknesses(cellCount, 40'000.0), fluidMobilities(cellCount, 0.0), zeroFloats(cellCount, 0.0F) {
+    }
+
+    [[nodiscard]] crustalImpacts::CrustalImpactEvolutionInputs makeInputs(
+        double stepDurationSeconds, std::span<const crustalImpacts::PhysicalBolideImpactEvent> injectedBolides,
+        history::CausalHistoryLedger* ledger, std::uint64_t runIdentifier) const noexcept {
+        return crustalImpacts::CrustalImpactEvolutionInputs{
+            .planetRadiusMeters = 6.371e6,
+            .stepDurationSeconds = stepDurationSeconds,
+            .escapeVelocityMetersPerSecond = 11'186.0,
+            .surfaceSkinTemperatureKelvin = coldSkinTemperatures,
+            .structuralCrustSolidusTemperatureKelvin = solidusTemperatures,
+            .structuralCrustLiquidusTemperatureKelvin = liquidusTemperatures,
+            .surfaceGravityMetersPerSecondSquared = gravities,
+            .targetRockDensityKilogramsPerCubicMeter = densities,
+            .targetSpecificHeatJoulesPerKilogramKelvin = specificHeats,
+            .targetLatentHeatJoulesPerKilogram = latentHeats,
+            .targetCohesionPascals = cohesions,
+            .lithosphereThicknessMeters = lithosphereThicknesses,
+            .surfaceFluidMobilityFactors = fluidMobilities,
+            .plateVelocityEastMetersPerSecond = zeroFloats,
+            .plateVelocityNorthMetersPerSecond = zeroFloats,
+            .strainRateInvariantPerSecond = zeroFloats,
+            .plasticDamage = zeroFloats,
+            .stepDepositedSurfaceFluidThicknessMeters = zeroFloats,
+            .explicitInjectedBolides = injectedBolides,
+            .enableBackgroundBolideFlux = false,
+            .bakedResolutionDiameterFactor = 100.0,
+            .historyLedger = ledger,
+            .historyRunIdentifier = runIdentifier,
+            .historyPublishSequence = 1U,
+        };
+    }
+};
+
 void checkImpactCraterCatalogRetainsOverNineThousandCraters(int& failures) {
     using namespace derivean::simulation::crustalImpacts;
     const auto hierarchy = sphericalMultigrid::acquireSphericalGridHierarchy(2U);
@@ -183,48 +236,12 @@ void checkImpactCraterCatalogRetainsOverNineThousandCraters(int& failures) {
         });
     }
 
-    const std::vector<float> coldSkinTemperatures(cellCount, 280.0F);
-    const std::vector<double> solidusTemperatures(cellCount, 1350.0);
-    const std::vector<double> liquidusTemperatures(cellCount, 1550.0);
-    const std::vector<double> gravities(cellCount, 9.81);
-    const std::vector<double> densities(cellCount, 2950.0);
-    const std::vector<double> specificHeats(cellCount, 1200.0);
-    const std::vector<double> latentHeats(cellCount, 5.0e5);
-    const std::vector<double> cohesions(cellCount, 20.0e6);
-    const std::vector<double> lithosphereThicknesses(cellCount, 40'000.0);
-    const std::vector<double> fluidMobilities(cellCount, 0.0);
-    const std::vector<float> zeroFloats(cellCount, 0.0F);
-
+    const SyntheticColdImpactTargetBuffers targetBuffers(cellCount);
     history::CausalHistoryLedger ledger;
     ImpactCraterCatalog catalog{};
     catalog.bombardmentSeed = 0x123456789ABCDEF0ULL;
-
-    CrustalImpactEvolutionInputs inputs{
-        .planetRadiusMeters = 6.371e6,
-        .stepDurationSeconds = 1.0e6 * chronology::secondsPerJulianYear,
-        .escapeVelocityMetersPerSecond = 11'186.0,
-        .surfaceSkinTemperatureKelvin = coldSkinTemperatures,
-        .structuralCrustSolidusTemperatureKelvin = solidusTemperatures,
-        .structuralCrustLiquidusTemperatureKelvin = liquidusTemperatures,
-        .surfaceGravityMetersPerSecondSquared = gravities,
-        .targetRockDensityKilogramsPerCubicMeter = densities,
-        .targetSpecificHeatJoulesPerKilogramKelvin = specificHeats,
-        .targetLatentHeatJoulesPerKilogram = latentHeats,
-        .targetCohesionPascals = cohesions,
-        .lithosphereThicknessMeters = lithosphereThicknesses,
-        .surfaceFluidMobilityFactors = fluidMobilities,
-        .plateVelocityEastMetersPerSecond = zeroFloats,
-        .plateVelocityNorthMetersPerSecond = zeroFloats,
-        .strainRateInvariantPerSecond = zeroFloats,
-        .plasticDamage = zeroFloats,
-        .stepDepositedSurfaceFluidThicknessMeters = zeroFloats,
-        .explicitInjectedBolides = injectedBolides,
-        .enableBackgroundBolideFlux = false,
-        .bakedResolutionDiameterFactor = 100.0,
-        .historyLedger = &ledger,
-        .historyRunIdentifier = 42U,
-        .historyPublishSequence = 1U,
-    };
+    const auto inputs =
+        targetBuffers.makeInputs(1.0e6 * chronology::secondsPerJulianYear, injectedBolides, &ledger, 42U);
 
     const auto summary = evolveCrustalImpacts(surfaceGrid, inputs, catalog);
     const bool hasCausalLink =
@@ -1029,6 +1046,109 @@ void checkSeed42ObserverIndependence(int& failures) {
                                "Seed 42 multi-step coupled evolution conserves tracked provenance cohorts to < 1e-13");
 }
 
+void checkDeepTimeImpactsSubSecondPrecisionAndAtomicRollback(int& failures) {
+    using namespace derivean::simulation::crustalImpacts;
+    const auto hierarchy = sphericalMultigrid::acquireSphericalGridHierarchy(2U);
+    if (!hierarchy || hierarchy->gridsByLevel.empty()) {
+        requireSimulationCondition(failures, false, "H09 crustal impacts Voronoi L=2 grid acquires");
+        return;
+    }
+    const auto& surfaceGrid = *hierarchy->gridsByLevel.back();
+    const std::uint32_t cellCount = surfaceGrid.totalCellCount;
+
+    const double projectileDiameterMeters = 650.0;
+    const double projectileDensity = 3300.0;
+    const double projectileMass = projectileDensity * (std::numbers::pi / 6.0) * projectileDiameterMeters *
+                                  projectileDiameterMeters * projectileDiameterMeters;
+    const double impactSpeed = 18'000.0;
+    const double kineticEnergy = 0.5 * projectileMass * impactSpeed * impactSpeed;
+    const std::array<PhysicalBolideImpactEvent, 2U> subSecondBolides{{
+        PhysicalBolideImpactEvent{
+            .impactTimeSeconds = 100.125,
+            .impactDirectionUnit = surfaceGrid.cellDirections[0U],
+            .projectileMassKilograms = projectileMass,
+            .projectileDensityKilogramsPerCubicMeter = projectileDensity,
+            .projectileSpeciesKey = static_cast<std::uint8_t>(thermodynamics::forsteriteComponent),
+            .impactSpeedMetersPerSecond = impactSpeed,
+            .impactAngleRadians = 0.25 * std::numbers::pi,
+            .impactAzimuthRadians = 0.0,
+            .kineticEnergyJoules = kineticEnergy,
+        },
+        PhysicalBolideImpactEvent{
+            .impactTimeSeconds = 100.625,
+            .impactDirectionUnit = surfaceGrid.cellDirections[1U % cellCount],
+            .projectileMassKilograms = projectileMass,
+            .projectileDensityKilogramsPerCubicMeter = projectileDensity,
+            .projectileSpeciesKey = static_cast<std::uint8_t>(thermodynamics::forsteriteComponent),
+            .impactSpeedMetersPerSecond = impactSpeed,
+            .impactAngleRadians = 0.25 * std::numbers::pi,
+            .impactAzimuthRadians = 0.0,
+            .kineticEnergyJoules = kineticEnergy,
+        },
+    }};
+
+    const SyntheticColdImpactTargetBuffers targetBuffers(cellCount);
+    const auto makeInputs = [&](history::CausalHistoryLedger* ledger) {
+        return targetBuffers.makeInputs(1'000.0, subSecondBolides, ledger, 55U);
+    };
+
+    // 1. Sub-second ExactSeconds precision & unified diameter/depth CraterFormation payload.
+    history::CausalHistoryLedger fullLedger;
+    ImpactCraterCatalog cleanCatalog{};
+    static_cast<void>(evolveCrustalImpacts(surfaceGrid, makeInputs(&fullLedger), cleanCatalog));
+    const auto* firstBolideEvent = fullLedger.findEventByIdentifier(1U);
+    const auto* firstCraterEvent = fullLedger.findEventByIdentifier(2U);
+    const auto* secondBolideEvent = fullLedger.findEventByIdentifier(3U);
+    const bool subSecondAndUnifiedPassed =
+        fullLedger.totalEventCount() == 4U && firstBolideEvent != nullptr && firstCraterEvent != nullptr &&
+        secondBolideEvent != nullptr &&
+        firstBolideEvent->position.exactTimeSeconds == time::ExactSeconds::fromNormalized(100, 1U, 8U) &&
+        secondBolideEvent->position.exactTimeSeconds == time::ExactSeconds::fromNormalized(100, 5U, 8U) &&
+        firstBolideEvent->position.exactTimeSeconds < secondBolideEvent->position.exactTimeSeconds &&
+        (secondBolideEvent->position.exactTimeSeconds - firstBolideEvent->position.exactTimeSeconds) ==
+            time::ExactSeconds{1U, 2U} &&
+        !cleanCatalog.macroCraters.empty() &&
+        std::abs(firstCraterEvent->primaryQuantity -
+                 2.0 * static_cast<double>(cleanCatalog.macroCraters[0].rimRadiusMeters)) < 1.0e-3 &&
+        std::abs(firstCraterEvent->secondaryQuantity -
+                 static_cast<double>(cleanCatalog.macroCraters[0].excavationDepthMeters)) < 1.0e-3;
+    requireSimulationCondition(failures, subSecondAndUnifiedPassed,
+                               "H09 Deep-Time evolveCrustalImpacts preserves sub-second ExactSeconds spacing and "
+                               "unified (rimDiameterMeters, excavationDepthMeters) payload");
+
+    // 2. Child write failure (ledger capacity = 1) throws and rolls back parent BolideEntry & craterBirthRecords.
+    history::CausalHistoryLedger childCapLedger(1U);
+    ImpactCraterCatalog childCapCatalog{};
+    bool childFailureThrew = false;
+    try {
+        static_cast<void>(evolveCrustalImpacts(surfaceGrid, makeInputs(&childCapLedger), childCapCatalog));
+    } catch (const std::runtime_error&) {
+        childFailureThrew = true;
+    }
+    requireSimulationCondition(failures,
+                               childFailureThrew && childCapLedger.totalEventCount() == 0U &&
+                                   childCapCatalog.craterBirthRecords.empty() &&
+                                   childCapCatalog.cumulativeBolideCount == 0U,
+                               "H09 Deep-Time evolveCrustalImpacts rolls back atomically on child recordEvent failure "
+                               "with zero partial orphans");
+
+    // 3. Payload catalog append failure (craterBirthRecords cap = 0) throws and rolls back history ledger atomically.
+    history::CausalHistoryLedger payloadFailLedger;
+    ImpactCraterCatalog payloadCapCatalog{};
+    payloadCapCatalog.craterBirthRecords = decltype(payloadCapCatalog.craterBirthRecords)(0U);
+    bool payloadFailureThrew = false;
+    try {
+        static_cast<void>(evolveCrustalImpacts(surfaceGrid, makeInputs(&payloadFailLedger), payloadCapCatalog));
+    } catch (const std::runtime_error&) {
+        payloadFailureThrew = true;
+    }
+    requireSimulationCondition(failures,
+                               payloadFailureThrew && payloadFailLedger.totalEventCount() == 0U &&
+                                   payloadCapCatalog.cumulativeBolideCount == 0U,
+                               "H09 Deep-Time evolveCrustalImpacts rolls back atomically on craterBirthRecords append "
+                               "failure with zero partial orphans");
+}
+
 } // namespace
 
 int runHistoryCoreTests() {
@@ -1041,6 +1161,7 @@ int runHistoryCoreTests() {
     checkProvenanceExactInventoryParityAcrossSurfacePhases(failures);
     checkContinentCohortTwoLayerColumnAccounting(failures);
     checkSeed42ObserverIndependence(failures);
+    checkDeepTimeImpactsSubSecondPrecisionAndAtomicRollback(failures);
     return failures;
 }
 

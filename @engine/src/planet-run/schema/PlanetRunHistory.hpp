@@ -112,6 +112,16 @@ class HistoryView final {
         return ledger_->collectPublishedCausalDescendants(eventIdentifier, publishedEventCount_);
     }
 
+    [[nodiscard]] std::vector<simulation::history::HistoryEventRecord> collectEventsForSurfaceTile(
+        std::uint8_t surfaceTileFaceIndex, std::int32_t surfaceTileHorizontalIndex,
+        std::int32_t surfaceTileVerticalIndex) const {
+        if (ledger_ == nullptr) {
+            return {};
+        }
+        return ledger_->collectPublishedEventsForSurfaceTile(surfaceTileFaceIndex, surfaceTileHorizontalIndex,
+                                                             surfaceTileVerticalIndex, publishedEventCount_);
+    }
+
     template <typename Callback>
     std::size_t consumeEvents(simulation::history::HistoryConsumerCursor& cursor, Callback&& callback) const {
         if (ledger_ == nullptr) {

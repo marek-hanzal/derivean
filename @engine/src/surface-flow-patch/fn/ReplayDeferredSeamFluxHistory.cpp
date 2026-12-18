@@ -1,3 +1,6 @@
+// Cohesive deferred seam-flux replay and coupled seam-history recording (~285 lines): validates all four flux arrays
+// and reverse seam orientation before mutating any cell or advancing consumer cursors, skips explicit-zero RLE
+// intervals in O(1), and stages coupled seam-history appends atomically before commit.
 #include "surface-flow-patch/fn/AdvanceCoupledDomainThermalSkin.hpp"
 
 #include "matter/fn/MaterialTotals.hpp"
@@ -10,6 +13,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <map>
+#include <utility>
 
 namespace derivean::engine::surfaceFlowPatch {
 
@@ -59,6 +64,7 @@ DeferredSeamReplayTotals applyOppositeSignSeamFluxHistoryToDeferredTile(
         return totals;
     }
     const std::uint32_t side = deferredTile.gridSideCells;
+    const std::size_t cellCount = deferredTile.state.cells.size();
     const double directionSign = deferredTileIsSecondSide ? 1.0 : -1.0;
     const TileBorderSide borderSide =
         deferredTileIsSecondSide ? descriptor.secondTileBorderSide : descriptor.firstTileBorderSide;
@@ -69,44 +75,132 @@ DeferredSeamReplayTotals applyOppositeSignSeamFluxHistoryToDeferredTile(
     world::CompensatedSum bulkEnthalpySum{};
     world::CompensatedSum skinEnthalpySum{};
 
-    const std::size_t startIndex = consumerCursor != nullptr ? consumerCursor->nextRecordIndex : 0U;
-    const std::size_t publishedCount = fluxHistory.publishedCount();
-    for (std::size_t recordIndex = startIndex; recordIndex < publishedCount; ++recordIndex) {
-        const auto& record = fluxHistory[recordIndex];
-        if (maximumCanonicalSubstep > 0U && record.canonicalSubstepIndex > maximumCanonicalSubstep) {
-            break;
-        }
-        if (consumerCursor != nullptr) {
-            consumerCursor->nextRecordIndex = recordIndex + 1U;
-            consumerCursor->lastConsumedSubstep = record.canonicalSubstepIndex;
-        }
-        if (record.edgeVolumeFluxesCubicMeters.size() != side || record.edgeMassFluxesKilograms.size() != side ||
-            record.edgeBulkEnthalpyFluxesJoules.size() != side || record.edgeSkinEnthalpyFluxesJoules.size() != side) {
+    std::size_t currentLogicalIndex = consumerCursor != nullptr ? consumerCursor->nextRecordIndex : 0U;
+    const std::size_t totalPublishedCount = fluxHistory.publishedCount();
+    const std::size_t totalPages = fluxHistory.pageCount();
+
+    for (std::size_t pageIndex = 0U; pageIndex < totalPages && currentLogicalIndex < totalPublishedCount; ++pageIndex) {
+        const SeamFluxHistoryPage* page = fluxHistory.pageAt(pageIndex);
+        if (page == nullptr || page->entries.empty()) {
             continue;
         }
-        for (std::uint32_t slot = 0U; slot < side; ++slot) {
-            const std::uint32_t tileSlot = reverseSlots ? (side - 1U - slot) : slot;
-            std::uint32_t row = 0U;
-            std::uint32_t column = 0U;
-            borderCellRowColumn(borderSide, tileSlot, side, row, column);
-            const std::size_t cellIndex = static_cast<std::size_t>(row) * side + column;
-            auto& cell = deferredTile.state.cells[cellIndex];
-            const double area = deferredTile.sharedGraph->cellAreasSquareMeters[cellIndex];
+        const std::size_t pageStart = fluxHistory.pageStartLogicalIndex(pageIndex);
+        const std::size_t pageEnd = pageStart + static_cast<std::size_t>(page->logicalSubstepCount);
+        if (currentLogicalIndex >= pageEnd) {
+            continue;
+        }
 
-            const double deltaVolume = directionSign * record.edgeVolumeFluxesCubicMeters[slot];
-            const double deltaMass = directionSign * record.edgeMassFluxesKilograms[slot];
-            const double deltaBulkEnthalpy = directionSign * record.edgeBulkEnthalpyFluxesJoules[slot];
-            const double deltaSkinEnthalpy = directionSign * record.edgeSkinEnthalpyFluxesJoules[slot];
-            world::accumulate(volumeSum, deltaVolume);
-            world::accumulate(massSum, deltaMass);
-            world::accumulate(bulkEnthalpySum, deltaBulkEnthalpy);
-            world::accumulate(skinEnthalpySum, deltaSkinEnthalpy);
+        std::size_t entryStartLogical = pageStart;
+        bool stopReplay = false;
+        for (const SeamFluxHistoryEntry& entry : page->entries) {
+            const std::size_t entrySpan = static_cast<std::size_t>(entry.substepSpanCount());
+            const std::size_t entryEndLogical = entryStartLogical + entrySpan;
+            if (currentLogicalIndex >= entryEndLogical) {
+                entryStartLogical = entryEndLogical;
+                continue;
+            }
+            const std::uint64_t offsetInEntry = static_cast<std::uint64_t>(currentLogicalIndex - entryStartLogical);
+            const std::uint64_t substepBegin = entry.firstCanonicalSubstepIndex + offsetInEntry;
+            if (maximumCanonicalSubstep > 0U && substepBegin > maximumCanonicalSubstep) {
+                stopReplay = true;
+                break;
+            }
 
-            double* skinTemperaturePointer = cellIndex < deferredTile.cellSkinTemperaturesKelvin.size()
-                                                 ? &deferredTile.cellSkinTemperaturesKelvin[cellIndex]
-                                                 : nullptr;
-            applyConservativeSeamFluxDeltaToCell(cell, area, skinTemperaturePointer, deltaVolume, deltaMass,
-                                                 deltaBulkEnthalpy, deltaSkinEnthalpy);
+            // Validate edge slot count, all four flux arrays, finiteness, and mapped cell bounds BEFORE mutating any
+            // cell or advancing consumerCursor (H07 atomic per-record replay validation).
+            if (entry.edgeSlotCount != side) {
+                totals.valid = false;
+                totals.invalidCanonicalSubstepIndex = substepBegin;
+                stopReplay = true;
+                break;
+            }
+
+            if (entry.isExplicitZero) {
+                const std::uint64_t substepEnd =
+                    (maximumCanonicalSubstep > 0U) ? std::min(entry.lastCanonicalSubstepIndex, maximumCanonicalSubstep)
+                                                   : entry.lastCanonicalSubstepIndex;
+                const std::size_t consumedSubsteps = static_cast<std::size_t>(substepEnd - substepBegin + 1U);
+                currentLogicalIndex += consumedSubsteps;
+                if (consumerCursor != nullptr) {
+                    consumerCursor->nextRecordIndex = currentLogicalIndex;
+                    consumerCursor->lastConsumedSubstep = substepEnd;
+                }
+                if (maximumCanonicalSubstep > 0U && substepEnd >= maximumCanonicalSubstep) {
+                    stopReplay = true;
+                    break;
+                }
+                entryStartLogical = entryEndLogical;
+                continue;
+            }
+
+            const std::size_t slotCount = entry.edgeSlotCount;
+            const std::size_t baseOffset = entry.payloadDoubleOffset;
+            if (baseOffset + 4U * slotCount > page->payloadDoubles.size()) {
+                totals.valid = false;
+                totals.invalidCanonicalSubstepIndex = substepBegin;
+                stopReplay = true;
+                break;
+            }
+            const double* volumeData = page->payloadDoubles.data() + baseOffset;
+            const double* massData = volumeData + slotCount;
+            const double* bulkData = massData + slotCount;
+            const double* skinData = bulkData + slotCount;
+
+            bool recordValid = true;
+            for (std::uint32_t slot = 0U; slot < side; ++slot) {
+                const std::uint32_t tileSlot = reverseSlots ? (side - 1U - slot) : slot;
+                std::uint32_t row = 0U;
+                std::uint32_t column = 0U;
+                borderCellRowColumn(borderSide, tileSlot, side, row, column);
+                const std::size_t cellIndex = static_cast<std::size_t>(row) * side + column;
+                if (cellIndex >= cellCount || cellIndex >= deferredTile.sharedGraph->cellAreasSquareMeters.size() ||
+                    !std::isfinite(volumeData[slot]) || !std::isfinite(massData[slot]) ||
+                    !std::isfinite(bulkData[slot]) || !std::isfinite(skinData[slot])) {
+                    recordValid = false;
+                    break;
+                }
+            }
+            if (!recordValid) {
+                totals.valid = false;
+                totals.invalidCanonicalSubstepIndex = substepBegin;
+                stopReplay = true;
+                break;
+            }
+
+            for (std::uint32_t slot = 0U; slot < side; ++slot) {
+                const std::uint32_t tileSlot = reverseSlots ? (side - 1U - slot) : slot;
+                std::uint32_t row = 0U;
+                std::uint32_t column = 0U;
+                borderCellRowColumn(borderSide, tileSlot, side, row, column);
+                const std::size_t cellIndex = static_cast<std::size_t>(row) * side + column;
+                auto& cell = deferredTile.state.cells[cellIndex];
+                const double area = deferredTile.sharedGraph->cellAreasSquareMeters[cellIndex];
+
+                const double deltaVolume = directionSign * volumeData[slot];
+                const double deltaMass = directionSign * massData[slot];
+                const double deltaBulkEnthalpy = directionSign * bulkData[slot];
+                const double deltaSkinEnthalpy = directionSign * skinData[slot];
+                world::accumulate(volumeSum, deltaVolume);
+                world::accumulate(massSum, deltaMass);
+                world::accumulate(bulkEnthalpySum, deltaBulkEnthalpy);
+                world::accumulate(skinEnthalpySum, deltaSkinEnthalpy);
+
+                double* skinTemperaturePointer = cellIndex < deferredTile.cellSkinTemperaturesKelvin.size()
+                                                     ? &deferredTile.cellSkinTemperaturesKelvin[cellIndex]
+                                                     : nullptr;
+                applyConservativeSeamFluxDeltaToCell(cell, area, skinTemperaturePointer, deltaVolume, deltaMass,
+                                                     deltaBulkEnthalpy, deltaSkinEnthalpy);
+            }
+
+            ++currentLogicalIndex;
+            if (consumerCursor != nullptr) {
+                consumerCursor->nextRecordIndex = currentLogicalIndex;
+                consumerCursor->lastConsumedSubstep = substepBegin;
+            }
+            entryStartLogical = entryEndLogical;
+        }
+        if (stopReplay) {
+            break;
         }
     }
 
@@ -179,6 +273,32 @@ simulation::surfaceFlow::SurfaceFlowLedger aggregateSpatialTileLedgers(
 std::expected<void, std::string> recordCoupledSeamFluxHistory(
     PersistentSurfaceFlowStore& store, const CoupledSurfaceFlowDomainLayout& layout,
     std::span<const std::vector<SurfaceFlowSeamFluxRecord>> substepSeamRecords) {
+    // Phase 1: Stage and validate all seam history appends on COW forks before mutating store.
+    std::map<WorldSurfaceFlowSeamKey, SurfaceFlowSeamFluxHistoryChannel> stagedHistories;
+    for (std::size_t bindingIndex = 0U; bindingIndex < layout.seamBindings.size(); ++bindingIndex) {
+        const auto& binding = layout.seamBindings[bindingIndex];
+        auto stagedIterator = stagedHistories.find(binding.descriptor.seamKey);
+        if (stagedIterator == stagedHistories.end()) {
+            const auto existingIterator = store.seamFluxHistories.find(binding.descriptor.seamKey);
+            SurfaceFlowSeamFluxHistoryChannel staged = existingIterator != store.seamFluxHistories.end()
+                                                           ? existingIterator->second
+                                                           : SurfaceFlowSeamFluxHistoryChannel{};
+            if (staged.sourceRunIdentity() == 0U && store.sourceRunIdentity != 0U) {
+                staged.setSessionIdentity(store.sourceRunIdentity, store.sourceMatterRevision);
+            }
+            stagedIterator = stagedHistories.emplace(binding.descriptor.seamKey, std::move(staged)).first;
+        }
+        for (const auto& stepRecords : substepSeamRecords) {
+            if (bindingIndex < stepRecords.size()) {
+                if (auto appended = appendSeamFluxRecordChecked(stagedIterator->second, stepRecords[bindingIndex]);
+                    !appended) {
+                    return appended;
+                }
+            }
+        }
+    }
+
+    // Phase 2: Commit validated discharges and seam histories atomically.
     for (std::size_t bindingIndex = 0U; bindingIndex < layout.seamBindings.size(); ++bindingIndex) {
         const auto& binding = layout.seamBindings[bindingIndex];
         auto& seamDischarges = store.seamEdgeDischargesSquareMetersPerSecond[binding.descriptor.seamKey];
@@ -186,15 +306,9 @@ std::expected<void, std::string> recordCoupledSeamFluxHistory(
         std::copy_n(store.coupledStateBuffer.edgeUnitDischargesSquareMetersPerSecond.begin() +
                         static_cast<std::ptrdiff_t>(binding.edgeOffset),
                     binding.edgeCount, seamDischarges.begin());
-
-        auto& history = store.seamFluxHistories[binding.descriptor.seamKey];
-        for (const auto& stepRecords : substepSeamRecords) {
-            if (bindingIndex < stepRecords.size()) {
-                if (auto appended = appendSeamFluxRecordChecked(history, stepRecords[bindingIndex]); !appended) {
-                    return appended;
-                }
-            }
-        }
+    }
+    for (auto& [seamKey, stagedHistory] : stagedHistories) {
+        store.seamFluxHistories.insert_or_assign(seamKey, std::move(stagedHistory));
     }
     return {};
 }

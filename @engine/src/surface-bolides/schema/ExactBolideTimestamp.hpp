@@ -1,5 +1,6 @@
 #pragma once
 
+#include "history/schema/HistoryPosition.hpp"
 #include "sample-time/schema/ExactSeconds.hpp"
 
 #include <cmath>
@@ -25,6 +26,10 @@ struct ExactBolideTimestamp {
 
     [[nodiscard]] double approximateTotalSeconds() const noexcept {
         return static_cast<double>(wholeSeconds) + fractionalSeconds;
+    }
+
+    [[nodiscard]] simulation::time::ExactSeconds toExactSeconds() const noexcept {
+        return simulation::history::makeExactSecondsFromWholeAndFraction(wholeSeconds, fractionalSeconds);
     }
 };
 

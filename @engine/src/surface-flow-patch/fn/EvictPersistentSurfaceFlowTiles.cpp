@@ -1,5 +1,6 @@
 #include "surface-flow-patch/fn/ArchiveSurfaceFlowTileState.hpp"
 
+#include "surface-flow-patch/fn/InterDomainSeamFluxExchange.hpp"
 #include "surface-flow-patch/fn/ResolveSurfaceFlowNeighborhood.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowDomain.hpp"
 
@@ -35,18 +36,38 @@ void pruneOrphanedSeamRecords(PersistentSurfaceFlowStore& store) {
     const auto tileExists = [&](const WorldSurfaceFlowTileKey& key) noexcept {
         return store.tiles.contains(key) || store.archivedTiles.contains(key);
     };
+    // Decouple unconsumed physical seam flux obligations from temporary LRU tile cache eviction (H10):
+    // never discard seam histories, cursors, or obligation records while any receiver still owes physical fluxes.
+    std::set<WorldSurfaceFlowSeamKey> protectedObligationSeams;
+    for (const auto& seamKey : store.deferredOuterSeamKeys) {
+        if (seamHasUnconsumedPhysicalObligation(store, seamKey)) {
+            protectedObligationSeams.insert(seamKey);
+        }
+    }
+    const auto seamCanBePruned = [&](const WorldSurfaceFlowSeamKey& seamKey) noexcept {
+        return !tileExists(seamKey.firstTileKey) && !tileExists(seamKey.secondTileKey) &&
+               !protectedObligationSeams.contains(seamKey);
+    };
     std::erase_if(store.seamEdgeDischargesSquareMetersPerSecond, [&](const auto& pair) noexcept {
-        return !tileExists(pair.first.firstTileKey) && !tileExists(pair.first.secondTileKey);
+        return seamCanBePruned(pair.first);
     });
     std::erase_if(store.seamFluxHistories, [&](const auto& pair) noexcept {
-        return !tileExists(pair.first.firstTileKey) && !tileExists(pair.first.secondTileKey);
+        return seamCanBePruned(pair.first);
     });
     std::erase_if(store.seamConsumerCursors, [&](const auto& pair) noexcept {
-        return !tileExists(pair.first.first) && !tileExists(pair.first.second.firstTileKey) &&
-               !tileExists(pair.first.second.secondTileKey);
+        return !tileExists(pair.first.first) && seamCanBePruned(pair.first.second);
+    });
+    std::erase_if(store.seamLastPhysicallyAppliedSubsteps, [&](const auto& pair) noexcept {
+        return !tileExists(pair.first.receiverTileKey) && seamCanBePruned(pair.first.seamKey);
     });
     std::erase_if(store.deferredOuterSeamKeys, [&](const auto& seamKey) noexcept {
-        return !tileExists(seamKey.firstTileKey) && !tileExists(seamKey.secondTileKey);
+        return seamCanBePruned(seamKey);
+    });
+    std::erase_if(store.seamFirstMandatorySubsteps, [&](const auto& pair) noexcept {
+        return seamCanBePruned(pair.first);
+    });
+    std::erase_if(store.seamPendingReceiverMasks, [&](const auto& pair) noexcept {
+        return seamCanBePruned(pair.first);
     });
 }
 
@@ -183,8 +204,10 @@ void evictAndArchiveOldestTilesAboveLimit(PersistentSurfaceFlowStore& store, boo
             if (iterator == store.tiles.end()) {
                 continue;
             }
+            store.tileLastKnownCompletedSubsteps[memberKey] = std::max(
+                store.tileLastKnownCompletedSubsteps[memberKey], iterator->second.patch.completedCanonicalSubsteps);
             store.archivedTiles[memberKey] =
-                archiveLocalSurfaceFlowPatch(iterator->second.patch, iterator->second.lastAccessSequence);
+                archiveLocalSurfaceFlowPatch(iterator->second.patch, iterator->second.lastAccessSequence, &store);
             ++store.evictedActiveTileCount;
             store.tiles.erase(iterator);
         }

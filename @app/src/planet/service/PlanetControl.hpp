@@ -196,13 +196,14 @@ class PlanetControl final {
         const engine::planetRun::Snapshot& snapshot) const noexcept;
     void refreshUpcomingBolideForecast(const engine::planetRun::Snapshot& snapshot, std::uint64_t configurationSeed);
     void synchronizeLiveBolideState(const engine::planetRun::Snapshot& snapshot);
-    void advanceLiveBolideStateForStep(const engine::planetRun::Snapshot& snapshot, double deltaSeconds,
-                                       bool& craterExcavatedOut);
+    [[nodiscard]] Result advanceLiveBolideStateForStep(const engine::planetRun::Snapshot& snapshot, double deltaSeconds,
+                                                       bool& craterExcavatedOut);
     void synchronizeLiveSeismicState(const engine::planetRun::Snapshot& snapshot);
-    void coupleBolideImpactsToSeismicsAndFlow(const engine::planetRun::Snapshot& snapshot,
-                                              const engine::surfaceBolides::LiveSurfaceBolideStepOutcome& outcome);
-    void advanceLiveSeismicStateForStep(const engine::planetRun::Snapshot& snapshot, double deltaSeconds,
-                                        bool& seismicTerrainChangedOut);
+    [[nodiscard]] Result coupleBolideImpactsToSeismicsAndFlow(
+        const engine::planetRun::Snapshot& snapshot,
+        const engine::surfaceBolides::LiveSurfaceBolideStepOutcome& outcome);
+    [[nodiscard]] Result advanceLiveSeismicStateForStep(const engine::planetRun::Snapshot& snapshot,
+                                                        double deltaSeconds, bool& seismicTerrainChangedOut);
     void refreshSurfaceDynamicBolidePresentation(const engine::planetRun::Snapshot& snapshot);
     [[nodiscard]] bool authorizePresentation(const Frame& frame, bool visible);
     [[nodiscard]] std::uint64_t recordSubmission(Frame frame, bool visible);

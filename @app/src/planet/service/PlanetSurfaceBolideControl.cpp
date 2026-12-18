@@ -147,11 +147,11 @@ void PlanetControl::synchronizeLiveBolideState(const engine::planetRun::Snapshot
     refreshSurfaceDynamicBolidePresentation(snapshot);
 }
 
-void PlanetControl::advanceLiveBolideStateForStep(const engine::planetRun::Snapshot& snapshot, double deltaSeconds,
-                                                  bool& craterExcavatedOut) {
+PlanetControl::Result PlanetControl::advanceLiveBolideStateForStep(const engine::planetRun::Snapshot& snapshot,
+                                                                   double deltaSeconds, bool& craterExcavatedOut) {
     craterExcavatedOut = false;
     if (!surface_.active || !surface_.relief || !(deltaSeconds > 0.0)) {
-        return;
+        return {};
     }
     if (!liveBolideSystem_) {
         synchronizeLiveBolideState(snapshot);
@@ -161,10 +161,13 @@ void PlanetControl::advanceLiveBolideStateForStep(const engine::planetRun::Snaps
         cachedSurfaceMap_ ? cachedSurfaceMap_->surfaceAtmosphericPressureScale : 0.0;
     const glm::dvec3 observerDirectionUnit =
         surfaceGroundDirection(surface_.explorer, snapshot.reference.meanSurfaceRadiusMeters);
-    const auto outcome = advanceLiveSurfaceBolideSystem(
+    auto outcome = advanceLiveSurfaceBolideSystem(
         *liveBolideSystem_, targetTimestamp, *surface_.relief,
         simulation::crustalImpacts::LocalImpactTargetProperties{}, sharedBolideSpeciesCatalog(), observerDirectionUnit,
         atmosphericPressureScale, liveBolideSystem_->forcedWatchEventIdentifier);
+    if (auto committed = commitLiveSurfaceBolideHistoryBatch(run_, *liveBolideSystem_, outcome); !committed) {
+        return std::unexpected(std::move(committed.error()));
+    }
 
     if (outcome.craterLedgerChanged || outcome.thermalCoolingBucketChanged) {
         const auto previousRelief = surface_.relief;
@@ -192,9 +195,12 @@ void PlanetControl::advanceLiveBolideStateForStep(const engine::planetRun::Snaps
         }
     }
     if (!outcome.newlyImpactedEvents.empty() || !outcome.landedIntoLiquidEjecta.empty()) {
-        coupleBolideImpactsToSeismicsAndFlow(snapshot, outcome);
+        if (auto coupled = coupleBolideImpactsToSeismicsAndFlow(snapshot, outcome); !coupled) {
+            return coupled;
+        }
     }
     refreshSurfaceDynamicBolidePresentation(snapshot);
+    return {};
 }
 
 void PlanetControl::refreshSurfaceDynamicBolidePresentation(const engine::planetRun::Snapshot& snapshot) {
