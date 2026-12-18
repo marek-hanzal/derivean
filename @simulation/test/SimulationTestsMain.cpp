@@ -31,6 +31,9 @@ int runGravityTreeTests();
 int runHistoryCoreTests();
 int runInsolationTests();
 int runIntervalTests();
+int runLighthouseAcceptanceTests();
+int runLighthouseLongSuite();
+int runLighthouseShortSuite();
 int runLunarAstronomyTests();
 int runMantleConvectionCoreTests();
 int runMaterialPropertiesTests();
@@ -92,6 +95,9 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "historyCore", .core = runHistoryCoreTests},
     {.name = "insolation", .core = runInsolationTests},
     {.name = "interval", .core = runIntervalTests},
+    {.name = "lighthouseAcceptance", .core = runLighthouseAcceptanceTests},
+    {.name = "lighthouseLong", .integration = runLighthouseLongSuite, .explicitOnly = true},
+    {.name = "lighthouseShort", .integration = runLighthouseShortSuite, .explicitOnly = true},
     {.name = "lunarAstronomy", .integration = runLunarAstronomyTests},
     {.name = "mantleConvection", .core = runMantleConvectionCoreTests},
     {.name = "materialProperties", .core = runMaterialPropertiesTests},

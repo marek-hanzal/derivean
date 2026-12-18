@@ -1,0 +1,16 @@
+{
+ "version":"demo-1",
+ "description":"Hypotetický scénář aktivní tektoniky. Čísla jsou návrh pro test metody, nikoli odhad skutečné mladé Země.",
+ "ages":[50,100,150,200,500],
+ "members":12,
+ "regions":[26,21,17,14,12],
+ "edge_softness":[0.035,0.028,0.021,0.017,0.014],
+ "speed_cm_y":[2.8,2.4,2.3,2.1,2.0],
+ "light_core_km":[1.6,2.8,4.0,5.4,9.0],
+ "height_sd_m":[600,720,850,970,1350],
+ "light_area_percentile":[86,84,82,80,76],
+ "half_score_scale":[10,15,1,1,400],
+ "low_fraction":0.15,
+ "reference_window":[26,50],
+ "window_myr":25
+}

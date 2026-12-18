@@ -1,11 +1,12 @@
-// Cohesive real-planet Seed 42 tectonic evolution harness (743 lines): runs full coupled thermal, radial, convection,
+// Cohesive real-planet tectonic evolution harness (903 lines): runs full coupled thermal, radial, convection,
 // thin-shell plate, stratigraphy, and surface-flow stepping to verify spherical harmonic planform, rigidity, relief,
-// Step-1 pentagon monotonicity, conservation, and 1T == 8T bitwise determinism.
+// Step-1 pentagon monotonicity, conservation, 1T == 8T bitwise determinism, and passive Lighthouse observation.
 #pragma once
 
 #include "SimulationTestSupport.hpp"
 #include "crustal-surface/ContinentCohortAccountingDiagnostics.hpp"
 #include "crustal-surface/SphericalHarmonicDiagnostics.hpp"
+#include "lighthouse/LighthouseStepObserver.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
 #include "crustal-surface/fn/ComputeCellSymmetricStrainRateTensors.hpp"
@@ -287,13 +288,22 @@ inline void measureLargestQuietPlateRigidRotationFit(const world::voronoiSphere:
     }
 }
 
+struct RealPlanetFinalStateSnapshot {
+    std::uint64_t initializedSeed = 0ULL;
+    world::MaterialFields fields{};
+    std::vector<thermodynamics::ThermodynamicState> states{};
+    crustalSurface::CrustalSurfaceState surfaceState{};
+};
+
 [[nodiscard]] inline std::optional<RealPlanetEvolutionMetrics> evolveSeed42RealPlanet(
     std::uint32_t mantleSubdivisionLevel, std::uint32_t totalSteps, bool verifyEightThreadParity, bool printMilestones,
     core::WorkQueue& workQueue, int& failures, double stepDurationMillionYears = 1.0,
     std::vector<float>* finalElevationMetersOut = nullptr, std::vector<float>* finalUpperCrustMetersOut = nullptr,
-    ContinentCohortTrackingSession* cohortSession = nullptr) {
+    ContinentCohortTrackingSession* cohortSession = nullptr, std::uint64_t planetSeed = 42ULL,
+    LighthouseStepObserver* lighthouseObserver = nullptr,
+    RealPlanetFinalStateSnapshot* finalStateSnapshotOut = nullptr) {
     planetInitialization::PlanetInitializationConfiguration initializationConfiguration{};
-    initializationConfiguration.seed = 42U;
+    initializationConfiguration.seed = planetSeed;
     initializationConfiguration.subdivisionLevel = mantleSubdivisionLevel;
     auto initialized = planetInitialization::initializePlanet(initializationConfiguration, {}, &workQueue);
     requireSimulationCondition(failures, initialized.has_value(), "Seed 42 real planet initializes");
@@ -413,6 +423,31 @@ inline void measureLargestQuietPlateRigidRotationFit(const world::voronoiSphere:
         states = std::move(thermalSecond->states);
         surfaceState = std::move(tectonicsResult->crustalSurface);
         morphologyMemory = std::move(tectonicsResult->morphologyMemory);
+
+        if (lighthouseObserver != nullptr && surfaceHierarchy && !surfaceHierarchy->gridsByLevel.empty()) {
+            const double observedElapsedAgeMillionYears =
+                (static_cast<double>(step) * static_cast<double>(stepDurationSeconds)) /
+                (1.0e6 * chronology::secondsPerJulianYear);
+            const LighthouseStepObservation observation{
+                .planetSeed = initializationConfiguration.seed,
+                .mantleSubdivisionLevel = mantleSubdivisionLevel,
+                .surfaceSubdivisionLevel = surfaceState.subdivisionLevel,
+                .stepIndex = step,
+                .totalSteps = totalSteps,
+                .stepDurationMillionYears = stepDurationMillionYears,
+                .elapsedAgeMillionYears = observedElapsedAgeMillionYears,
+                .surfaceGrid = *surfaceHierarchy->gridsByLevel.back(),
+                .speciesLookup = speciesLookup,
+                .fields = fields,
+                .states = states,
+                .surfaceState = surfaceState,
+                .tectonicsResult = *tectonicsResult,
+            };
+            if (!lighthouseObserver->observeStep(observation)) {
+                ++failures;
+                return std::nullopt;
+            }
+        }
 
         if (cohortSession != nullptr && surfaceHierarchy && !surfaceHierarchy->gridsByLevel.empty()) {
             const auto& surfaceGrid = *surfaceHierarchy->gridsByLevel.back();
@@ -769,7 +804,7 @@ inline void measureLargestQuietPlateRigidRotationFit(const world::voronoiSphere:
                     minimumThermalLithosphereMeters = 0.0;
                 }
                 std::printf(
-                    "[Seed 42 L=%u/L=%u @ %6.2f Myr (step %3u)] ms=%.1f | plate=%.3f rigid=%.3f "
+                    "[Seed %llu L=%u/L=%u @ %6.2f Myr (step %3u)] ms=%.1f | plate=%.3f rigid=%.3f "
                     "spd=%.2f(mean=%.2f p95=%.2f p99=%.2f >18=%.2f%% conv=%.1f) "
                     "pol/tor=%.2f/%.2f rotRMS=%.3f(A=%.1f%%) | "
                     "elev=%+.0f..%+.0f (span=%.0f maxRun=%.0f maxJmp=%.0f@%u pp=%.0f) "
@@ -779,14 +814,15 @@ inline void measureLargestQuietPlateRigidRotationFit(const world::voronoiSphere:
                     "subM=%.2e arcM=%.2e arcA50/90=%.2f%%/%.2f%% chV=%.2e | %s %s %s | reg(sub=%u col=%u rift=%u "
                     "trf=%u) | "
                     "SH=%.2f nonPos=%u | mass=%.1e E=%.1e 1T==8T:%d\n",
-                    mantleSubdivisionLevel, mantleSubdivisionLevel + 2U, elapsedAgeMillionYears, step,
-                    metrics.meanMillisecondsPerStep, metrics.platenessMetric, metrics.rigidInteriorAreaFraction,
-                    metrics.maximumPlateSpeedCentimetersPerYear, metrics.meanPlateSpeedCentimetersPerYear,
-                    metrics.percentile95PlateSpeedCentimetersPerYear, metrics.percentile99PlateSpeedCentimetersPerYear,
-                    100.0 * metrics.plateSpeedExceeding18AreaFraction, convCentimetersPerYear,
-                    metrics.poloidalVelocityEnergyFraction, metrics.toroidalVelocityEnergyFraction,
-                    metrics.largestQuietPlateRigidRotationRmsError, 100.0 * metrics.largestQuietPlateAreaFraction,
-                    metrics.minimumElevationMeters, metrics.maximumElevationMeters, metrics.elevationSpanMeters,
+                    static_cast<unsigned long long>(planetSeed), mantleSubdivisionLevel, mantleSubdivisionLevel + 2U,
+                    elapsedAgeMillionYears, step, metrics.meanMillisecondsPerStep, metrics.platenessMetric,
+                    metrics.rigidInteriorAreaFraction, metrics.maximumPlateSpeedCentimetersPerYear,
+                    metrics.meanPlateSpeedCentimetersPerYear, metrics.percentile95PlateSpeedCentimetersPerYear,
+                    metrics.percentile99PlateSpeedCentimetersPerYear, 100.0 * metrics.plateSpeedExceeding18AreaFraction,
+                    convCentimetersPerYear, metrics.poloidalVelocityEnergyFraction,
+                    metrics.toroidalVelocityEnergyFraction, metrics.largestQuietPlateRigidRotationRmsError,
+                    100.0 * metrics.largestQuietPlateAreaFraction, metrics.minimumElevationMeters,
+                    metrics.maximumElevationMeters, metrics.elevationSpanMeters,
                     metrics.maximumElevationAcrossRunMeters, metrics.maximumStepToStepPeakElevationJumpMeters,
                     metrics.peakJumpStepIndex, metrics.maximumTwoStepPingPongAmplitudeMeters,
                     metrics.elevationPercentile10Meters, metrics.elevationPercentile25Meters,
@@ -811,6 +847,12 @@ inline void measureLargestQuietPlateRigidRotationFit(const world::voronoiSphere:
     }
     if (finalUpperCrustMetersOut != nullptr) {
         *finalUpperCrustMetersOut = surfaceState.layerThicknessMeters[crustalSurface::upperCrustLayerIndex];
+    }
+    if (finalStateSnapshotOut != nullptr) {
+        finalStateSnapshotOut->initializedSeed = initializationConfiguration.seed;
+        finalStateSnapshotOut->fields = fields;
+        finalStateSnapshotOut->states = states;
+        finalStateSnapshotOut->surfaceState = surfaceState;
     }
     return metrics;
 }

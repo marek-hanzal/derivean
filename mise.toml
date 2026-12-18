@@ -181,3 +181,30 @@ description = "Verify worldless startup, MCP, screenshots and shutdown against t
 depends = ["build"]
 dir = "{{ config_root }}"
 run = "{% if os() == 'windows' %}python{% else %}python3{% endif %} @app/test/mcp/test_socket.py"
+
+[tasks.lighthouse-short]
+description = "Opt-in passive diagnostic: run dry L3/L5 Lighthouse (seeds 42, 7, 137 to 200 Myr) and score against frozen 85ec77d7 baseline"
+dir = "{{ config_root }}"
+run = """
+set -euo pipefail
+mise -C @simulation run build
+REVISION="$(git rev-parse HEAD 2>/dev/null || echo unknown)"
+if [ -n "$(git status --porcelain 2>/dev/null || true)" ]; then REVISION="${REVISION}-dirty"; fi
+OUT_DIR="${DERIVEAN_LIGHTHOUSE_OUT:-.out/lighthouse/short}"
+DERIVEAN_LIGHTHOUSE_OUT="${OUT_DIR}" DERIVEAN_LIGHTHOUSE_REVISION="${REVISION}" .out/simulation/simulation-tests --only lighthouseShort --verbose
+python3 -B @simulation/test/lighthouse/lighthouse.py --input "${OUT_DIR}" --reference @simulation/test/lighthouse/reference --baseline @simulation/test/lighthouse/baseline_85ec77d7.json --until 200 --out "${OUT_DIR}/report"
+"""
+
+[tasks.lighthouse-long]
+description = "Opt-in passive diagnostic: run dry L3/L5 Lighthouse (seeds 42, 7, 137 to 500 Myr) and score against frozen 85ec77d7 baseline"
+dir = "{{ config_root }}"
+run = """
+set -euo pipefail
+mise -C @simulation run build
+REVISION="$(git rev-parse HEAD 2>/dev/null || echo unknown)"
+if [ -n "$(git status --porcelain 2>/dev/null || true)" ]; then REVISION="${REVISION}-dirty"; fi
+OUT_DIR="${DERIVEAN_LIGHTHOUSE_OUT:-.out/lighthouse/long}"
+DERIVEAN_LIGHTHOUSE_OUT="${OUT_DIR}" DERIVEAN_LIGHTHOUSE_REVISION="${REVISION}" .out/simulation/simulation-tests --only lighthouseLong --verbose
+python3 -B @simulation/test/lighthouse/lighthouse.py --input "${OUT_DIR}" --reference @simulation/test/lighthouse/reference --baseline @simulation/test/lighthouse/baseline_85ec77d7.json --until 500 --out "${OUT_DIR}/report"
+python3 -B @simulation/test/lighthouse/lighthouse.py --input "${OUT_DIR}" --reference @simulation/test/lighthouse/reference --baseline @simulation/test/lighthouse/baseline_85ec77d7.json --until 200 --out "${OUT_DIR}/report-200"
+"""
