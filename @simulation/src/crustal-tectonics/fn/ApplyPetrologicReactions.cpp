@@ -35,7 +35,8 @@ constexpr double metamorphicOverstepPressureScalePascals = 2.5e8;
 std::expected<PetrologicReactionSummary, std::string> applyPetrologicReactions(
     world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
     std::span<const thermodynamics::ComponentLaw> laws, double durationSeconds, core::WorkQueue* workQueue,
-    bool enableSurfaceShellIntracrustalAnatexis, std::span<const double> authoritativeColumnCrustThicknessMeters) {
+    bool enableSurfaceShellIntracrustalAnatexis, std::span<const double> authoritativeColumnCrustThicknessMeters,
+    std::span<const double> authoritativeColumnLithosphereThicknessMeters) {
     const std::size_t totalCells = world::cellCount(fields);
     if (totalCells == 0U || states.size() != totalCells || !(durationSeconds > 0.0) ||
         !std::isfinite(durationSeconds)) {
@@ -182,20 +183,31 @@ std::expected<PetrologicReactionSummary, std::string> applyPetrologicReactions(
                         if (!isBuoyantCrustSource && isSurfaceShellCell && rule.meltProductEquation != nullptr &&
                             cellColumnIndex < columnCount) {
                             // Unified McKenzie & Bickle (1988) adiabatic decompression melt column ceiling evaluated
-                            // from P_LAB = rho_m * g * H_overburden upward (eliminating hardcoded 5-10 km lid traps),
-                            // converting in-situ shell temperature at pressurePascals back to potential temperature.
+                            // from P_LAB = rho_m * g * H_lith upward (using full thermal/mechanical lithosphere
+                            // thickness, never crust-only), converting in-situ shell temperature back to potential
+                            // temperature via the exact EOS pressure-compressed thermal expansivity integral.
                             const double productDensity =
                                 std::max(rule.meltProductEquation->referenceDensityKilogramsPerCubicMeter, 1.0);
                             const double thermalExpansion =
                                 std::max(equation.thermalExpansionCoefficientPerKelvin, 0.0);
                             const double specificHeat =
                                 std::max(equation.specificHeatCapacityJoulesPerKilogramKelvin, 100.0);
+                            const double sourceReferenceDensity =
+                                std::max(equation.referenceDensityKilogramsPerCubicMeter, 1.0);
+                            const double pressureIntegralPascals =
+                                thermodynamics::thermalExpansionPressureIntegralPascals(equation, pressurePascals);
                             const double adiabatExponent =
-                                (thermalExpansion * pressurePascals) / (referenceMantleDensity * specificHeat);
+                                (thermalExpansion * pressureIntegralPascals) / (sourceReferenceDensity * specificHeat);
                             const double potentialTemperatureKelvin =
                                 temperatureKelvin * std::exp(-std::clamp(adiabatExponent, 0.0, 2.0));
+                            const double columnLithosphereThicknessMeters =
+                                (cellColumnIndex < authoritativeColumnLithosphereThicknessMeters.size())
+                                    ? std::max(authoritativeColumnLithosphereThicknessMeters[cellColumnIndex], 0.0)
+                                    : 0.0;
+                            const double effectiveOverburdenLithosphereThicknessMeters =
+                                std::max(columnLithosphereThicknessMeters, effectiveOverlyingCrustThicknessMeters);
                             const auto meltColumn = crustalSurface::evaluateAdiabaticDecompressionMeltColumn(
-                                equation, potentialTemperatureKelvin, effectiveOverlyingCrustThicknessMeters,
+                                equation, potentialTemperatureKelvin, effectiveOverburdenLithosphereThicknessMeters,
                                 referenceMantleDensity, productDensity, columnSurfaceGravityMetersPerSecondSquared);
                             remainingPrimaryCrustBudgetMeters = std::max(
                                 0.0, meltColumn.meltColumnThicknessMeters - effectiveOverlyingCrustThicknessMeters);

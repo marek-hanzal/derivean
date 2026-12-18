@@ -216,4 +216,42 @@ std::vector<double> projectAuthoritativeCrustThicknessToMantleColumns(
     return columnCrustThicknessMeters;
 }
 
+std::vector<double> projectAuthoritativeLithosphereThicknessToMantleColumns(
+    const world::MaterialFields& fields, const crustalSurface::CrustalSurfaceState& crustalSurface,
+    core::WorkQueue* workQueue) {
+    std::vector<double> columnLithosphereThicknessMeters;
+    const std::uint32_t surfaceCellCount = crustalSurface.cellCount;
+    if (!fields.grid || surfaceCellCount == 0U ||
+        crustalSurface.thermalLithosphereThicknessMeters.size() != surfaceCellCount) {
+        return columnLithosphereThicknessMeters;
+    }
+    const bool hasDepletedKeel = crustalSurface.depletedMantleKeelThicknessMeters.size() == surfaceCellCount;
+    const bool hasCrustLayers =
+        crustalSurface.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex].size() == surfaceCellCount &&
+        crustalSurface.layerThicknessMeters[crustalSurface::upperCrustLayerIndex].size() == surfaceCellCount &&
+        crustalSurface.layerThicknessMeters[crustalSurface::surfaceCapLayerIndex].size() == surfaceCellCount;
+
+    columnLithosphereThicknessMeters.assign(fields.grid->totalCellCount, 0.0);
+    projectSurfaceFieldToMantleColumnsSinkhorn(
+        fields, crustalSurface, workQueue,
+        [&](std::uint32_t surfaceCell) noexcept {
+            const double thermalMeters =
+                std::max(static_cast<double>(crustalSurface.thermalLithosphereThicknessMeters[surfaceCell]), 0.0);
+            const double keelMeters =
+                hasDepletedKeel
+                    ? std::max(static_cast<double>(crustalSurface.depletedMantleKeelThicknessMeters[surfaceCell]), 0.0)
+                    : 0.0;
+            const double crustMeters =
+                hasCrustLayers
+                    ? crustalSurface::computeCellCrustalColumnThicknessBreakdown(crustalSurface, surfaceCell, 0.0)
+                          .totalThicknessMeters()
+                    : 0.0;
+            return std::max(thermalMeters + keelMeters, crustMeters);
+        },
+        [&](std::uint32_t columnIndex, double projectedLithosphereMeters) noexcept {
+            columnLithosphereThicknessMeters[columnIndex] = std::max(projectedLithosphereMeters, 0.0);
+        });
+    return columnLithosphereThicknessMeters;
+}
+
 } // namespace derivean::simulation::crustalTectonics

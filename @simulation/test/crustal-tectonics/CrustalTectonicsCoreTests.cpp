@@ -12,6 +12,7 @@
 #include "crustal-tectonics/fn/ApplyBuoyantMeltAscent.hpp"
 #include "crustal-tectonics/fn/ApplyCrustalDeformation.hpp"
 #include "crustal-tectonics/fn/ApplyCrustalSurfaceMantleFeedback.hpp"
+#include "crustal-tectonics/fn/ApplyPetrologicReactions.hpp"
 #include "crustal-tectonics/fn/BuildCrustalEdgeTransport.hpp"
 #include "crustal-tectonics/fn/ClassifyAndersonFault.hpp"
 #include "crustal-tectonics/fn/EvaluateBuoyantMeltColumnRate.hpp"
@@ -2272,6 +2273,63 @@ void checkPhysicsStageZeroThroughSixIsolation(int& failures) {
         "Stage 6 enables full bolide bombardment, craters, and positive CEB-26 mass/energy ingress");
 }
 
+void checkThickLithosphereLidSuppressesPrimaryDecompressionMelt(int& failures) {
+    planetInitialization::PlanetInitializationConfiguration initializationConfiguration{};
+    initializationConfiguration.seed = 42U;
+    initializationConfiguration.subdivisionLevel = 1U;
+    initializationConfiguration.radialLayerCount = 8U;
+    initializationConfiguration.potentialTemperatureKelvin = 2200.0;
+    initializationConfiguration.mixingAmplitude = 0.0;
+    const auto initialized = planetInitialization::initializePlanet(initializationConfiguration);
+    requireSimulationCondition(failures, initialized.has_value(), "Lithosphere lid melt-cap planet initializes");
+    if (!initialized) {
+        return;
+    }
+
+    const auto laws = thermodynamics::defaultComponentLaws();
+    const std::uint32_t columnCount = initialized->matter->fields->grid->totalCellCount;
+    const std::vector<double> thinCrustMeters(columnCount, 5'000.0);
+    const std::vector<double> riftedLithosphereMeters(columnCount, 5'000.0);
+    const std::vector<double> oceanicLithosphereMeters(columnCount, 75'000.0);
+    const std::vector<double> cratonicLithosphereMeters(columnCount, 200'000.0);
+    const double twentyFiveMegayearsSeconds = 25.0e6 * chronology::secondsPerJulianYear;
+
+    world::MaterialFields riftedFields = *initialized->matter->fields;
+    world::MaterialFields oceanicFields = *initialized->matter->fields;
+    world::MaterialFields cratonicFields = *initialized->matter->fields;
+    const auto riftedSummary = crustalTectonics::applyPetrologicReactions(
+        riftedFields, initialized->material, laws, twentyFiveMegayearsSeconds, nullptr, false, thinCrustMeters,
+        riftedLithosphereMeters);
+    const auto oceanicSummary = crustalTectonics::applyPetrologicReactions(
+        oceanicFields, initialized->material, laws, twentyFiveMegayearsSeconds, nullptr, false, thinCrustMeters,
+        oceanicLithosphereMeters);
+    const auto cratonicSummary = crustalTectonics::applyPetrologicReactions(
+        cratonicFields, initialized->material, laws, twentyFiveMegayearsSeconds, nullptr, false, thinCrustMeters,
+        cratonicLithosphereMeters);
+    requireSimulationCondition(failures,
+                               riftedSummary.has_value() && oceanicSummary.has_value() && cratonicSummary.has_value(),
+                               "Rifted, oceanic, and cratonic lithosphere petrologic reactions succeed");
+    if (!riftedSummary || !oceanicSummary || !cratonicSummary) {
+        return;
+    }
+    const auto sumExtractedVolume = [](const crustalTectonics::PetrologicReactionSummary& summary) {
+        double total = 0.0;
+        for (const auto& increment : summary.columnDifferentiatedCrustIncrements) {
+            total += increment.productVolumeCubicMeters;
+        }
+        return total;
+    };
+    const double riftedExtractedVolume = sumExtractedVolume(*riftedSummary);
+    const double oceanicExtractedVolume = sumExtractedVolume(*oceanicSummary);
+    const double cratonicExtractedVolume = sumExtractedVolume(*cratonicSummary);
+    requireSimulationCondition(
+        failures,
+        riftedExtractedVolume > 0.0 && oceanicExtractedVolume < 0.5 * riftedExtractedVolume &&
+            cratonicExtractedVolume == 0.0,
+        "McKenzie & Bickle (1988) P_LAB lithosphere overburden suppresses primary mantle decompression basalt beneath "
+        "thick plates (75 km oceanic < 50% of 5 km rift; 150 km craton == 0) even when crust is 5 km thin");
+}
+
 } // namespace
 
 void runCrustalTectonicsPhysicsAuditCoreTests(int& failures);
@@ -2293,6 +2351,7 @@ int runCrustalTectonicsCoreTests() {
     checkUnifiedDecompressionMeltAndNeutralBuoyancy(failures);
     checkBolideMassAndEnergyIngressToMaterialFields(failures);
     checkPhysicsStageZeroThroughSixIsolation(failures);
+    checkThickLithosphereLidSuppressesPrimaryDecompressionMelt(failures);
     runCrustalTectonicsPhysicsAuditCoreTests(failures);
     return failures;
 }

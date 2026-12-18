@@ -252,10 +252,38 @@ std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
                         .totalThicknessMeters();
             }
         }
+        std::vector<double> authoritativeColumnLithosphereThicknessMeters(columnCount, 0.0);
+        if (configuration.enableCrustalSurface && activePriorCrustalSurface != nullptr) {
+            const auto projectedLithosphere = projectAuthoritativeLithosphereThicknessToMantleColumns(
+                workingFields, *activePriorCrustalSurface, workQueue);
+            for (std::uint32_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
+                const double solidCoherence =
+                    columnIndex < stressField.surfaceFluidMobilityFactors.size()
+                        ? std::clamp(1.0 - stressField.surfaceFluidMobilityFactors[columnIndex], 0.0, 1.0)
+                        : 1.0;
+                const double rawLithosphere =
+                    columnIndex < projectedLithosphere.size() ? projectedLithosphere[columnIndex] : 0.0;
+                const double crustFloor = columnIndex < postVolcanismColumnCrustThicknessMeters.size()
+                                              ? postVolcanismColumnCrustThicknessMeters[columnIndex]
+                                              : 0.0;
+                authoritativeColumnLithosphereThicknessMeters[columnIndex] =
+                    std::max(solidCoherence * rawLithosphere, crustFloor);
+            }
+        } else if (stressField.conductiveCrustThicknessesMeters.size() == columnCount) {
+            for (std::uint32_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
+                const double solidCoherence =
+                    columnIndex < stressField.surfaceFluidMobilityFactors.size()
+                        ? std::clamp(1.0 - stressField.surfaceFluidMobilityFactors[columnIndex], 0.0, 1.0)
+                        : 1.0;
+                authoritativeColumnLithosphereThicknessMeters[columnIndex] =
+                    solidCoherence * std::max(stressField.conductiveCrustThicknessesMeters[columnIndex], 0.0);
+            }
+        }
         const bool enableSurfaceShellIntracrustalAnatexis = !configuration.enableCrustalSurface;
-        auto reacted =
-            applyPetrologicReactions(workingFields, petrologicStates, laws, durationSeconds, workQueue,
-                                     enableSurfaceShellIntracrustalAnatexis, postVolcanismColumnCrustThicknessMeters);
+        auto reacted = applyPetrologicReactions(workingFields, petrologicStates, laws, durationSeconds, workQueue,
+                                                enableSurfaceShellIntracrustalAnatexis,
+                                                postVolcanismColumnCrustThicknessMeters,
+                                                authoritativeColumnLithosphereThicknessMeters);
         if (!reacted) {
             return std::unexpected(std::move(reacted.error()));
         }

@@ -34,6 +34,7 @@ struct PetrologicReactionSummary {
     world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
     std::span<const thermodynamics::ComponentLaw> laws, double durationSeconds, core::WorkQueue* workQueue = nullptr,
     bool enableSurfaceShellIntracrustalAnatexis = true,
-    std::span<const double> authoritativeColumnCrustThicknessMeters = {});
+    std::span<const double> authoritativeColumnCrustThicknessMeters = {},
+    std::span<const double> authoritativeColumnLithosphereThicknessMeters = {});
 
 } // namespace derivean::simulation::crustalTectonics

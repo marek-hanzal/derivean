@@ -36,4 +36,11 @@ projectAuthoritativeCrustThicknessBreakdownToMantleColumns(
     const world::MaterialFields& fields, const crustalSurface::CrustalSurfaceState& crustalSurface,
     core::WorkQueue* workQueue = nullptr);
 
+// Projects authoritative 2D mechanical/thermal lithosphere thickness (thermal lithosphere + depleted cratonic keel,
+// bounded below by total crustal thickness) onto coarse 3D mantle columns via Sinkhorn area-preserving support weights
+// with exact 1T == NT bitwise parity, matching McKenzie & Bickle (1988) P_LAB overburden pressure.
+[[nodiscard]] std::vector<double> projectAuthoritativeLithosphereThicknessToMantleColumns(
+    const world::MaterialFields& fields, const crustalSurface::CrustalSurfaceState& crustalSurface,
+    core::WorkQueue* workQueue = nullptr);
+
 } // namespace derivean::simulation::crustalTectonics
