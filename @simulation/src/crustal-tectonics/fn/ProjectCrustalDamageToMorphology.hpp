@@ -26,9 +26,9 @@ void projectCrustalSurfaceDamageToMorphologyMemory(const world::MaterialFields& 
 // pending mobile lava) onto coarse 3D mantle columns via Sinkhorn area-preserving support weights with exact 1T == NT
 // bitwise parity, using the shared CrustalStratigraphyHelpers definition.
 [[nodiscard]] std::vector<crustalSurface::CrustalColumnThicknessBreakdown>
-projectAuthoritativeCrustThicknessBreakdownToMantleColumns(const world::MaterialFields& fields,
-                                                           const crustalSurface::CrustalSurfaceState& crustalSurface,
-                                                           core::WorkQueue* workQueue = nullptr);
+projectAuthoritativeCrustThicknessBreakdownToMantleColumns(
+    const world::MaterialFields& fields, const crustalSurface::CrustalSurfaceState& crustalSurface,
+    core::WorkQueue* workQueue = nullptr, const crustalSurface::SpeciesPropertyLookup* lookup = nullptr);
 
 // Projects authoritative 2D crustal column total thickness (lower + upper + surface cap + pending mobile lava) onto
 // coarse 3D mantle columns via Sinkhorn area-preserving support weights with exact 1T == NT bitwise parity.

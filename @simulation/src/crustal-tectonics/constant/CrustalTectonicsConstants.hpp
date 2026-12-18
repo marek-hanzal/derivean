@@ -19,11 +19,11 @@ inline constexpr double defaultFlexuralSpreadingLubricationFactor = 12.0;
 inline constexpr double defaultMaximumCrustalCourantNumber = 0.40;
 inline constexpr std::uint32_t defaultMaximumCrustalSubsteps = 512U;
 
-// McKenzie (1984) Kozeny-Carman porous permeability geometric factor and effective dike-to-column area resistance
-// accounting for 1-3 mm mantle olivine grain scale vs. magma-ocean droplet diameter and localized conduit area.
+// McKenzie (1984, J. Petrol. 25, 713-765) Kozeny-Carman porous permeability k_phi = a^2 * delta_phi^3 / C
+// using physical mantle olivine grain size a = 2 mm (1-3 mm range) and geometric denominator C = 1000.
 // See docs/credits.md#mantle-convection-and-crustal-tectonics-v6.
+inline constexpr double defaultMantleOlivineGrainSizeMeters = 2.0e-3;
 inline constexpr double defaultKozenyCarmanPermeabilityDenominator = 1000.0;
-inline constexpr double defaultLithosphericDikeResistanceFactor = 8.0e5;
 
 // Per-substep stability bounds on conservative volcanic melt ascent; basal return derives from local Airy isostasy.
 inline constexpr double defaultMaximumVolcanicSurfaceExchangeFraction = 0.45;

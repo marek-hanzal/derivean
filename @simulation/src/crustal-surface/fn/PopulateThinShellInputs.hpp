@@ -14,6 +14,26 @@ class WorkQueue;
 
 namespace derivean::simulation::crustalSurface {
 
+struct MechanicalLithosphereYieldProfile {
+    double depthAveragedYieldStressPascals = 1.0e5;
+    double depthIntegratedYieldForceNewtonsPerMeter = 0.0;
+    double brittleDuctileTransitionDepthMeters = 0.0;
+    double surfaceFrictionCoefficient = 0.60;
+};
+
+// Integrates the brittle-ductile lithospheric strength envelope min(C_0 + mu * (1 - lambda) * P(z), 2 * eta(z) *
+// eps_dot) across the actual 2D mechanical lithosphere [0, H_lith] along the conductive geotherm [T_skin -> T_base]
+// (Hubbert & Rubey 1959; Byerlee 1978; Brace & Kohlstedt 1980; Kohlstedt et al. 1995), independent of 3D K-1 shell
+// thickness. Dehydrated cratonic mantle keel enters purely via [0, H_lith] depth extent and dehydrated keel creep
+// stiffening without multiplying yield stress by an ad-hoc factor.
+[[nodiscard]] MechanicalLithosphereYieldProfile evaluateMechanicalLithosphereYieldProfile(
+    double lithosphereThicknessMeters, double crustalThicknessMeters, double crustalDensityKilogramsPerCubicMeter,
+    double mantleDensityKilogramsPerCubicMeter, double gravityMetersPerSecondSquared,
+    double surfaceSkinTemperatureKelvin, double lithosphereBaseTemperatureKelvin, double porePressureRatio,
+    const thermodynamics::MaterialEquationOfState* crustEquation,
+    const thermodynamics::MaterialEquationOfState* basementEquation, double solidCoherence,
+    double dehydratedKeelThicknessMeters = 0.0, double referenceStrainRatePerSecond = 1.0e-15) noexcept;
+
 // Barycentrically interpolates continuous 3D mantle/lithosphere fields onto the L_surface 2D crustal tier.
 void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
                              const sphericalMultigrid::MantleToSurfaceGridMapping& mapping,

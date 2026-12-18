@@ -123,7 +123,7 @@ void projectCrustalSurfaceDamageToMorphologyMemory(const world::MaterialFields& 
 
 std::vector<crustalSurface::CrustalColumnThicknessBreakdown> projectAuthoritativeCrustThicknessBreakdownToMantleColumns(
     const world::MaterialFields& fields, const crustalSurface::CrustalSurfaceState& crustalSurface,
-    core::WorkQueue* workQueue) {
+    core::WorkQueue* workQueue, const crustalSurface::SpeciesPropertyLookup* lookup) {
     std::vector<crustalSurface::CrustalColumnThicknessBreakdown> columnBreakdowns;
     const std::uint32_t surfaceCellCount = crustalSurface.cellCount;
     if (!fields.grid || surfaceCellCount == 0U ||
@@ -134,11 +134,15 @@ std::vector<crustalSurface::CrustalColumnThicknessBreakdown> projectAuthoritativ
     }
 
     std::vector<double> pendingFluidThicknessBySurfaceCell;
+    std::vector<double> pendingFluidMassPerSquareMeterBySurfaceCell;
     if (!crustalSurface.pendingMobileSurfaceFluid.cells.empty()) {
         pendingFluidThicknessBySurfaceCell.assign(surfaceCellCount, 0.0);
+        pendingFluidMassPerSquareMeterBySurfaceCell.assign(surfaceCellCount, 0.0);
         for (const auto& pendingCell : crustalSurface.pendingMobileSurfaceFluid.cells) {
             if (pendingCell.cellIndex < surfaceCellCount && pendingCell.thicknessMeters > 0.0) {
                 pendingFluidThicknessBySurfaceCell[pendingCell.cellIndex] += pendingCell.thicknessMeters;
+                pendingFluidMassPerSquareMeterBySurfaceCell[pendingCell.cellIndex] +=
+                    pendingCell.thicknessMeters * std::max(pendingCell.fluidDensityKilogramsPerCubicMeter, 0.0);
             }
         }
     }
@@ -169,6 +173,33 @@ std::vector<crustalSurface::CrustalColumnThicknessBreakdown> projectAuthoritativ
             columnBreakdowns[columnIndex].upperAndSurfaceThicknessMeters =
                 std::max(projectedUpperAndSurfaceMeters, 0.0);
         });
+    if (lookup != nullptr) {
+        projectSurfaceFieldToMantleColumnsSinkhorn(
+            fields, crustalSurface, workQueue,
+            [&](std::uint32_t surfaceCell) noexcept {
+                double columnMassPerSquareMeter = pendingFluidMassPerSquareMeterBySurfaceCell.empty()
+                                                      ? 0.0
+                                                      : pendingFluidMassPerSquareMeterBySurfaceCell[surfaceCell];
+                for (std::uint32_t layerIndex = crustalSurface::lowerCrustLayerIndex;
+                     layerIndex < crustalSurface::crustalStratigraphyLayerCount; ++layerIndex) {
+                    const double thickness = std::max(
+                        static_cast<double>(crustalSurface.layerThicknessMeters[layerIndex][surfaceCell]), 0.0);
+                    if (thickness > 0.0) {
+                        columnMassPerSquareMeter +=
+                            thickness * crustalSurface::computeLayerDensityKilogramsPerCubicMeter(
+                                            crustalSurface, *lookup, layerIndex, surfaceCell);
+                    }
+                }
+                return columnMassPerSquareMeter;
+            },
+            [&](std::uint32_t columnIndex, double projectedMassPerSquareMeter) noexcept {
+                const double totalThickness = columnBreakdowns[columnIndex].totalThicknessMeters();
+                if (totalThickness > 0.0 && projectedMassPerSquareMeter > 0.0) {
+                    columnBreakdowns[columnIndex].meanCrustDensityKilogramsPerCubicMeter =
+                        projectedMassPerSquareMeter / totalThickness;
+                }
+            });
+    }
     return columnBreakdowns;
 }
 

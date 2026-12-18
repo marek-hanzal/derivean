@@ -317,6 +317,7 @@ BuoyantMeltColumnOutcome advanceBuoyantMeltColumnWithDenseSpecies(
             outcome.eruptedVolumeCubicMeters, outcome.netRadialVolumeDeltaCubicMeters, cumulativeBasalReturnFraction,
             outcome.eruptedMagmaTemperatureKelvin, outcome.remainingCoolingDurationSeconds,
             crustalSurface::SurfaceFluidSourceTimingMode::continuousIntervalFlux);
+        outcome.eruptedRefractoryVolumeCubicMeters = outcome.surfaceFluidSource.emergingFluidVolumeCubicMeters;
     }
     return outcome;
 }

@@ -11,6 +11,7 @@
 #include "crustal-surface/fn/AdvectCrustalStratigraphy.hpp"
 #include "crustal-surface/fn/ApplyConvergentSubductionAndArcs.hpp"
 #include "crustal-surface/fn/ApplyStratigraphicPetrology.hpp"
+#include "crustal-surface/fn/ApplyTrenchSlabPullForces.hpp"
 #include "crustal-surface/fn/BuildThinShellPlateOperator.hpp"
 #include "crustal-surface/fn/CrustalStratigraphyHelpers.hpp"
 #include "crustal-surface/fn/EvolveSurfaceFluidTransport.hpp"
@@ -249,25 +250,25 @@ inline void checkSubductionAndSlabPullContracts(int& failures) {
     }
 
     // 2. Unified continuous algebraic-semigroup plasticDamage annealing across subduction arcs, crustal anatexis, and
-    //    surface volcanism: exact substep semigroup, H=0/dH=1m preserves 99.992%, and bit-exact arc == anatexis parity.
+    //    surface volcanism normalized by actual mechanical lithosphere thickness H_lith (CEB-22: zero ad-hoc 12 km
+    //    constant): exact substep semigroup, H_lith=20 km/dH=1 m preserves 20000/20001, and bit-exact kernel parity.
     {
-        const double oneStepDamage = crustalSurface::annealDamageFromNewIntactCrustalEmplacement(0.80, 15000.0, 6000.0);
+        const double oneStepDamage = crustalSurface::annealDamageFromNewIntactCrustalEmplacement(0.80, 25000.0, 6000.0);
         const double substepOneDamage =
-            crustalSurface::annealDamageFromNewIntactCrustalEmplacement(0.80, 15000.0, 2500.0);
+            crustalSurface::annealDamageFromNewIntactCrustalEmplacement(0.80, 25000.0, 2500.0);
         const double substepTwoDamage =
-            crustalSurface::annealDamageFromNewIntactCrustalEmplacement(substepOneDamage, 17500.0, 3500.0);
+            crustalSurface::annealDamageFromNewIntactCrustalEmplacement(substepOneDamage, 27500.0, 3500.0);
         const double microDepositRetainedFraction =
-            crustalSurface::annealDamageFromNewIntactCrustalEmplacement(1.0, 0.0, 1.0);
+            crustalSurface::annealDamageFromNewIntactCrustalEmplacement(1.0, 20000.0, 1.0);
         requireSimulationCondition(
             failures,
             std::abs(substepTwoDamage - oneStepDamage) < 1.0e-15 &&
-                std::abs(microDepositRetainedFraction - (12000.0 / 12001.0)) < 1.0e-15 &&
-                microDepositRetainedFraction > 0.99991 && microDepositRetainedFraction < 0.99993,
-            "Unified damage annealing is an exact algebraic semigroup under substepping and preserves 99.992% at "
-            "H=0, dH=1 m");
+                std::abs(microDepositRetainedFraction - (20000.0 / 20001.0)) < 1.0e-15,
+            "CEB-22 H_lith damage annealing is an exact algebraic semigroup under substepping and matches "
+            "H_lith / (H_lith + dH) without ad-hoc 12 km basement constant");
 
-        // Live kernel check: arc emplacement, crustal anatexis, and surface volcanism all match the shared helper
-        // bit-for-bit, and identical (priorThickness, addedThickness) on arc vs anatexis yields bit-exact identical D.
+        // Live kernel check: arc emplacement, crustal anatexis, and surface volcanism all match the shared H_lith
+        // helper bit-for-bit.
         auto arcState = detail::makeSubductionContractState(2U, 4U, cellCount, planetRadiusMeters);
         std::vector<double> thermalBuoyancy(cellCount, 0.0);
         const double convergenceSpeed = 0.05 / chronology::secondsPerJulianYear;
@@ -307,8 +308,9 @@ inline void checkSubductionAndSlabPullContracts(int& failures) {
         }
         bool arcMatchesSharedFormula = false;
         if (sampleArcCell < cellCount) {
-            const float expectedArcDamage = static_cast<float>(
-                crustalSurface::annealDamageFromNewIntactCrustalEmplacement(0.80, 12000.0, sampleArcAddedMeters));
+            const float expectedArcDamage =
+                static_cast<float>(crustalSurface::annealDamageFromNewIntactCrustalEmplacement(
+                    0.80, lithosphere[sampleArcCell], sampleArcAddedMeters));
             arcMatchesSharedFormula = std::abs(arcState.plasticDamage[sampleArcCell] - expectedArcDamage) <= 1.0e-6F &&
                                       arcState.plasticDamage[sampleArcCell] < 0.80F;
         }
@@ -332,14 +334,16 @@ inline void checkSubductionAndSlabPullContracts(int& failures) {
                                                                         oneMillionYearsSeconds, anatexisState);
         const double anatexisAddedMeters =
             static_cast<double>(anatexisState.layerThicknessMeters[crustalSurface::upperCrustLayerIndex][0U]);
-        const float expectedAnatexisDamage = static_cast<float>(
-            crustalSurface::annealDamageFromNewIntactCrustalEmplacement(0.80, 35000.0, anatexisAddedMeters));
+        const float expectedAnatexisDamage =
+            static_cast<float>(crustalSurface::annealDamageFromNewIntactCrustalEmplacement(0.80, thinLithosphere[0U],
+                                                                                           anatexisAddedMeters));
         const bool anatexisMatchesSharedFormula =
             anatexisAddedMeters > 100.0 && anatexisState.plasticDamage[0U] == expectedAnatexisDamage;
 
         // Surface volcanism check (zero spread duration deposits cleanly onto child cells).
         auto volcanicState = detail::makeSubductionContractState(2U, 4U, cellCount, planetRadiusMeters);
         volcanicState.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex].assign(cellCount, 12000.0F);
+        volcanicState.thermalLithosphereThicknessMeters.assign(cellCount, 30000.0F);
         volcanicState.plasticDamage.assign(cellCount, 0.80F);
         const auto* basaltEquation = lookup.equations[thermodynamics::basaltComponent];
         crustalSurface::SurfaceFluidSourceRecord eruptionRecord{
@@ -373,7 +377,7 @@ inline void checkSubductionAndSlabPullContracts(int& failures) {
             const double depositedMeters =
                 static_cast<double>(volcanicState.emplacedSurfaceFluidThicknessMeters[sampleVolcanicCell]);
             const float expectedVolcanicDamage = static_cast<float>(
-                crustalSurface::annealDamageFromNewIntactCrustalEmplacement(0.80, 12000.0, depositedMeters));
+                crustalSurface::annealDamageFromNewIntactCrustalEmplacement(0.80, 30000.0, depositedMeters));
             volcanismMatchesSharedFormula = volcanicState.plasticDamage[sampleVolcanicCell] == expectedVolcanicDamage;
         }
 
@@ -381,8 +385,8 @@ inline void checkSubductionAndSlabPullContracts(int& failures) {
             failures,
             arcSummary.arcEmplacedMassKilograms > 0.0 && arcMatchesSharedFormula && anatexisMatchesSharedFormula &&
                 volcanismMatchesSharedFormula,
-            "Subduction arcs, crustal anatexis, and surface volcanism all apply identical unified plasticDamage "
-            "annealing");
+            "Subduction arcs, crustal anatexis, and surface volcanism all apply identical unified H_lith "
+            "plasticDamage annealing");
     }
 
     // 3. Advected 2D oceanic lithosphere cooling (~60 km @ 30 Myr, ~85 km @ 100 Myr), divergent ridge reset to 4 km,
@@ -906,6 +910,532 @@ inline void checkSubductionAndSlabPullContracts(int& failures) {
                 "Astra P1-03: continuous ridge decompression basalt accretion converges within < 10% across 1 / 2 / 4 "
                 "/ 8 substeps of 1 Myr with < 1e-13 Sinkhorn mass conservation and 1T == 4T bitwise identity");
         }
+    }
+
+    // 7. Astra S1: Always overwrite both slab-pull magnitude and direction vector when opposing pulls cancel below
+    //    1,000 kg/m^2 (zeroing cleanly instead of preserving stale +2,000 kg/m^2 pull vectors).
+    {
+        auto probeState = detail::makeSubductionContractState(2U, 4U, cellCount, planetRadiusMeters);
+        std::vector<double> thermalBuoyancy(cellCount, 0.0);
+        const double convergenceSpeed = 0.05 / chronology::secondsPerJulianYear;
+        for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+            const double latitudeSin = surfaceGrid.cellDirections[cell].coordinateY;
+            probeState.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex][cell] = 12000.0F;
+            probeState.plasticDamage[cell] = 0.90F;
+            thermalBuoyancy[cell] = (latitudeSin >= 0.0) ? 7.0e6 : 1.0e6;
+            probeState.plateVelocityNorthMetersPerSecond[cell] =
+                static_cast<float>(latitudeSin >= 0.0 ? -convergenceSpeed : convergenceSpeed);
+        }
+        const crustalSurface::StratigraphyEvolutionInputs probeInputs{
+            .surfaceGravityMetersPerSecondSquared = gravity,
+            .lithosphereThicknessMeters = lithosphere,
+            .asthenosphereViscosityPascalSeconds = asthenosphere,
+            .upperMantleTemperatureKelvin = mantleTemperature,
+            .upperMantleDensityKilogramsPerCubicMeter = mantleDensity,
+            .dynamicTopographyMeters = zeroDynamic,
+            .thermalNegativeBuoyancyMassPerSquareMeter = thermalBuoyancy,
+            .fluidMobilityFactors = zeroMobility,
+        };
+        const double probeDurationSeconds = 25000.0 * chronology::secondsPerJulianYear;
+        (void)crustalSurface::applyConvergentSubductionAndArcMagmatism(surfaceGrid, lookup, probeInputs,
+                                                                       probeDurationSeconds, probeState);
+
+        std::uint32_t trenchCell = cellCount;
+        double addedBuoyancyPerArea = 0.0;
+        double addedDirectionEast = 0.0;
+        double addedDirectionNorth = 0.0;
+        for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+            const double magnitude =
+                static_cast<double>(probeState.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter[cell]);
+            if (magnitude > 2000.0) {
+                trenchCell = cell;
+                addedBuoyancyPerArea = magnitude;
+                addedDirectionEast = static_cast<double>(probeState.subductedSlabPullDirectionEast[cell]);
+                addedDirectionNorth = static_cast<double>(probeState.subductedSlabPullDirectionNorth[cell]);
+                break;
+            }
+        }
+        bool cancellationZeroedCleanly = false;
+        bool reversalUpdatedDirection = false;
+        if (trenchCell < cellCount) {
+            // Seed exact opposite prior slab pull so decay * prior + added cancels cleanly below 1,000 kg/m^2.
+            const double decayFactor = std::exp(-probeDurationSeconds / (20.0e6 * chronology::secondsPerJulianYear));
+            auto cancelState = detail::makeSubductionContractState(2U, 4U, cellCount, planetRadiusMeters);
+            for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+                const double latitudeSin = surfaceGrid.cellDirections[cell].coordinateY;
+                cancelState.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex][cell] = 12000.0F;
+                cancelState.plasticDamage[cell] = 0.90F;
+                cancelState.plateVelocityNorthMetersPerSecond[cell] =
+                    static_cast<float>(latitudeSin >= 0.0 ? -convergenceSpeed : convergenceSpeed);
+            }
+            cancelState.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter[trenchCell] =
+                static_cast<float>(addedBuoyancyPerArea / decayFactor);
+            cancelState.subductedSlabPullDirectionEast[trenchCell] = static_cast<float>(-addedDirectionEast);
+            cancelState.subductedSlabPullDirectionNorth[trenchCell] = static_cast<float>(-addedDirectionNorth);
+            (void)crustalSurface::applyConvergentSubductionAndArcMagmatism(surfaceGrid, lookup, probeInputs,
+                                                                           probeDurationSeconds, cancelState);
+            cancellationZeroedCleanly =
+                cancelState.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter[trenchCell] == 0.0F &&
+                cancelState.subductedSlabPullDirectionEast[trenchCell] == 0.0F &&
+                cancelState.subductedSlabPullDirectionNorth[trenchCell] == 0.0F;
+
+            // Seed smaller opposite prior pull so new pull dominates and cleanly reverses direction.
+            auto reverseState = detail::makeSubductionContractState(2U, 4U, cellCount, planetRadiusMeters);
+            for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+                const double latitudeSin = surfaceGrid.cellDirections[cell].coordinateY;
+                reverseState.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex][cell] = 12000.0F;
+                reverseState.plasticDamage[cell] = 0.90F;
+                reverseState.plateVelocityNorthMetersPerSecond[cell] =
+                    static_cast<float>(latitudeSin >= 0.0 ? -convergenceSpeed : convergenceSpeed);
+            }
+            reverseState.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter[trenchCell] =
+                static_cast<float>(0.25 * addedBuoyancyPerArea / decayFactor);
+            reverseState.subductedSlabPullDirectionEast[trenchCell] = static_cast<float>(-addedDirectionEast);
+            reverseState.subductedSlabPullDirectionNorth[trenchCell] = static_cast<float>(-addedDirectionNorth);
+            (void)crustalSurface::applyConvergentSubductionAndArcMagmatism(surfaceGrid, lookup, probeInputs,
+                                                                           probeDurationSeconds, reverseState);
+            const double reversedAlignment =
+                static_cast<double>(reverseState.subductedSlabPullDirectionEast[trenchCell]) * addedDirectionEast +
+                static_cast<double>(reverseState.subductedSlabPullDirectionNorth[trenchCell]) * addedDirectionNorth;
+            const double expectedResidualMagnitude = 0.75 * addedBuoyancyPerArea;
+            const double observedResidualMagnitude =
+                static_cast<double>(reverseState.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter[trenchCell]);
+            reversalUpdatedDirection =
+                reversedAlignment > 0.999 &&
+                std::abs(observedResidualMagnitude - expectedResidualMagnitude) / expectedResidualMagnitude < 0.02;
+        }
+        requireSimulationCondition(
+            failures, trenchCell < cellCount && cancellationZeroedCleanly && reversalUpdatedDirection,
+            "Astra S1: opposing trench slab-pull cancellation overwrites both magnitude and direction to exact 0.0 "
+            "and dominant opposing pull cleanly reverses vector direction");
+    }
+
+    // 8. Astra S2 + CEB-21: L5 vs L7 mesh-independent subduction convergence on identical smooth velocity field,
+    //    dt-invariance (1 x 2 Myr vs 2 x 1 Myr) including slow < 1 m/Myr recycling without hard skip, and exact
+    //    separation of denseSubductedFraction, volumeSubductedFraction, and surfaceAreaConsumedFraction.
+    {
+        const auto levelFiveHierarchy = sphericalMultigrid::acquireSphericalGridHierarchy(5U);
+        const auto levelSevenHierarchy = sphericalMultigrid::acquireSphericalGridHierarchy(7U);
+        requireSimulationCondition(failures,
+                                   levelFiveHierarchy && levelSevenHierarchy &&
+                                       !levelFiveHierarchy->gridsByLevel.empty() &&
+                                       !levelSevenHierarchy->gridsByLevel.empty(),
+                                   "Astra S2 acquires L=5 and L=7 spherical grids");
+        if (levelFiveHierarchy && levelSevenHierarchy && !levelFiveHierarchy->gridsByLevel.empty() &&
+            !levelSevenHierarchy->gridsByLevel.empty()) {
+            core::WorkQueue fourThreadQueue{4U};
+            const auto runSmoothSubductionOnGrid = [&](const world::voronoiSphere::VoronoiSphereGrid& testGrid,
+                                                       std::uint32_t mantleLevel) {
+                const std::uint32_t count = testGrid.totalCellCount;
+                auto state = detail::makeSubductionContractState(mantleLevel, testGrid.subdivisionLevel, count,
+                                                                 planetRadiusMeters);
+                std::vector<double> testGravity(count, 9.81);
+                std::vector<double> testLithosphere(count, 75000.0);
+                std::vector<double> testAsthenosphere(count, 1.0e19);
+                std::vector<double> testMantleTemperature(count, 1600.0);
+                std::vector<double> testMantleDensity(count, 3300.0);
+                std::vector<double> testZeroDynamic(count, 0.0);
+                std::vector<double> testZeroMobility(count, 0.0);
+                std::vector<double> testBuoyancy(count, 0.0);
+                // Smooth zonal convergent velocity band: v_North = -v0 * sin(2 * latitude) gives identical continuum
+                // convergence across L=5 and L=7 with zero 1/dx grid-step artifact.
+                const double smoothSpeed = 0.008 / chronology::secondsPerJulianYear;
+                for (std::uint32_t cell = 0U; cell < count; ++cell) {
+                    const double sineLatitude = std::clamp(testGrid.cellDirections[cell].coordinateY, -1.0, 1.0);
+                    const double cosineLatitude = std::sqrt(std::max(0.0, 1.0 - sineLatitude * sineLatitude));
+                    state.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex][cell] = 8000.0F;
+                    state.plasticDamage[cell] = 0.0F; // Exercise pure convergenceActivation without D^2 masking!
+                    state.plateVelocityNorthMetersPerSecond[cell] =
+                        static_cast<float>(-smoothSpeed * 2.0 * sineLatitude * cosineLatitude);
+                    testBuoyancy[cell] = 4.0e6 + 3.0e6 * sineLatitude;
+                }
+                const crustalSurface::StratigraphyEvolutionInputs testInputs{
+                    .surfaceGravityMetersPerSecondSquared = testGravity,
+                    .lithosphereThicknessMeters = testLithosphere,
+                    .asthenosphereViscosityPascalSeconds = testAsthenosphere,
+                    .upperMantleTemperatureKelvin = testMantleTemperature,
+                    .upperMantleDensityKilogramsPerCubicMeter = testMantleDensity,
+                    .dynamicTopographyMeters = testZeroDynamic,
+                    .thermalNegativeBuoyancyMassPerSquareMeter = testBuoyancy,
+                    .fluidMobilityFactors = testZeroMobility,
+                };
+                return crustalSurface::applyConvergentSubductionAndArcMagmatism(
+                    testGrid, lookup, testInputs, oneMillionYearsSeconds, state, nullptr, &fourThreadQueue);
+            };
+            const auto summaryLevelFive = runSmoothSubductionOnGrid(*levelFiveHierarchy->gridsByLevel.back(), 3U);
+            const auto summaryLevelSeven = runSmoothSubductionOnGrid(*levelSevenHierarchy->gridsByLevel.back(), 5U);
+            const double meshMassRelativeDifference =
+                std::abs(summaryLevelSeven.subductedCrustMassKilograms - summaryLevelFive.subductedCrustMassKilograms) /
+                std::max(summaryLevelFive.subductedCrustMassKilograms, 1.0);
+            requireSimulationCondition(
+                failures,
+                summaryLevelFive.subductedCrustMassKilograms > 0.0 &&
+                    summaryLevelSeven.subductedCrustMassKilograms > 0.0 && meshMassRelativeDifference < 0.08,
+                "Astra S2: smooth convergent subduction mass is mesh-independent across L=5 vs L=7 (< 8% delta, vs "
+                "old ~4x 1/dx shift)");
+        }
+
+        // dt-invariance (1 x 2 Myr vs 2 x 1 Myr) at slow late-planet convergence (< 1 m/Myr rate must NOT skip!).
+        auto makeSlowSubductionState = [&]() {
+            auto state = detail::makeSubductionContractState(2U, 4U, cellCount, planetRadiusMeters);
+            const double slowSpeed = 0.0004 / chronology::secondsPerJulianYear; // 0.4 mm/yr -> < 1 m/Myr rate!
+            for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+                const double sineLatitude = surfaceGrid.cellDirections[cell].coordinateY;
+                state.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex][cell] = 5000.0F;
+                state.plasticDamage[cell] = 0.25F;
+                state.plateVelocityNorthMetersPerSecond[cell] =
+                    static_cast<float>(sineLatitude >= 0.0 ? -slowSpeed : slowSpeed);
+            }
+            return state;
+        };
+        std::vector<double> slowBuoyancy(cellCount, 0.0);
+        for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+            slowBuoyancy[cell] = (surfaceGrid.cellDirections[cell].coordinateY >= 0.0) ? 7.0e6 : 1.0e6;
+        }
+        const crustalSurface::StratigraphyEvolutionInputs slowInputs{
+            .surfaceGravityMetersPerSecondSquared = gravity,
+            .lithosphereThicknessMeters = lithosphere,
+            .asthenosphereViscosityPascalSeconds = asthenosphere,
+            .upperMantleTemperatureKelvin = mantleTemperature,
+            .upperMantleDensityKilogramsPerCubicMeter = mantleDensity,
+            .dynamicTopographyMeters = zeroDynamic,
+            .thermalNegativeBuoyancyMassPerSquareMeter = slowBuoyancy,
+            .fluidMobilityFactors = zeroMobility,
+        };
+        auto slowOneStep = makeSlowSubductionState();
+        auto slowTwoStep = makeSlowSubductionState();
+        const auto slowOneSummary = crustalSurface::applyConvergentSubductionAndArcMagmatism(
+            surfaceGrid, lookup, slowInputs, 2.0 * oneMillionYearsSeconds, slowOneStep);
+        const auto slowHalfFirst = crustalSurface::applyConvergentSubductionAndArcMagmatism(
+            surfaceGrid, lookup, slowInputs, oneMillionYearsSeconds, slowTwoStep);
+        const auto slowHalfSecond = crustalSurface::applyConvergentSubductionAndArcMagmatism(
+            surfaceGrid, lookup, slowInputs, oneMillionYearsSeconds, slowTwoStep);
+        const double slowTwoStepTotalMass =
+            slowHalfFirst.subductedCrustMassKilograms + slowHalfSecond.subductedCrustMassKilograms;
+        const double slowTimestepRelativeError =
+            std::abs(slowOneSummary.subductedCrustMassKilograms - slowTwoStepTotalMass) /
+            std::max(slowTwoStepTotalMass, 1.0);
+        requireSimulationCondition(
+            failures,
+            slowOneSummary.subductedCrustMassKilograms > 0.0 && slowTwoStepTotalMass > 0.0 &&
+                slowOneSummary.activeTrenchCellCount == 0U && slowTimestepRelativeError < 0.01,
+            "Astra S2: slow (< 1 m/Myr) subduction proceeds continuously without dt-dependent hard skip "
+            "(activeTrenchCellCount stays 0 diagnostically) and satisfies 1 x 2 Myr == 2 x 1 Myr (< 1%)");
+
+        // Exact separation of denseSubductedFraction, volumeSubductedFraction, and surfaceAreaConsumedFraction:
+        // Case A: 10% dense basalt + 90% buoyant felsic mixed in exposed lowerCrust -> volume & surface = 0.10 * dense.
+        // Case B: buoyant felsic upperCrust shields the surface while dense lowerCrust subducts -> surface == 0.0!
+        const auto basaltKey = static_cast<std::uint8_t>(thermodynamics::basaltComponent);
+        const auto felsicKey = static_cast<std::uint8_t>(thermodynamics::felsicComponent);
+        auto mixedCrustState = detail::makeSubductionContractState(2U, 4U, cellCount, planetRadiusMeters);
+        const double fastSpeed = 0.05 / chronology::secondsPerJulianYear;
+        for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+            const double sineLatitude = surfaceGrid.cellDirections[cell].coordinateY;
+            mixedCrustState.plasticDamage[cell] = 0.90F;
+            mixedCrustState.plateVelocityNorthMetersPerSecond[cell] =
+                static_cast<float>(sineLatitude >= 0.0 ? -fastSpeed : fastSpeed);
+            const std::array<crustalSurface::SpeciesThicknessContribution, 2> mixedContributions{
+                crustalSurface::SpeciesThicknessContribution{.speciesKey = basaltKey, .thicknessMeters = 1000.0},
+                crustalSurface::SpeciesThicknessContribution{.speciesKey = felsicKey, .thicknessMeters = 9000.0},
+            };
+            crustalSurface::mixLayerMultiSpeciesComposition(mixedCrustState, crustalSurface::lowerCrustLayerIndex, cell,
+                                                            0.0, mixedContributions);
+        }
+        std::vector<double> heavyBuoyancy(cellCount, 0.0);
+        for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+            heavyBuoyancy[cell] = (surfaceGrid.cellDirections[cell].coordinateY >= 0.0) ? 1.5e7 : 1.0e6;
+        }
+        const crustalSurface::StratigraphyEvolutionInputs separatedInputs{
+            .surfaceGravityMetersPerSecondSquared = gravity,
+            .lithosphereThicknessMeters = lithosphere,
+            .asthenosphereViscosityPascalSeconds = asthenosphere,
+            .upperMantleTemperatureKelvin = mantleTemperature,
+            .upperMantleDensityKilogramsPerCubicMeter = mantleDensity,
+            .dynamicTopographyMeters = zeroDynamic,
+            .thermalNegativeBuoyancyMassPerSquareMeter = heavyBuoyancy,
+            .fluidMobilityFactors = zeroMobility,
+        };
+        std::vector<float> mixedCraterFraction;
+        crustalSurface::SubductionCellFractionDiagnostics mixedDiagnostics{};
+        const auto mixedSummary = crustalSurface::applyConvergentSubductionAndArcMagmatism(
+            surfaceGrid, lookup, separatedInputs, oneMillionYearsSeconds, mixedCrustState, nullptr, nullptr, nullptr,
+            nullptr, &mixedCraterFraction, &mixedDiagnostics);
+        const double mixedVolumeToDenseRatio =
+            mixedSummary.maximumDenseSubductedFraction > 0.0
+                ? (mixedSummary.maximumVolumeSubductedFraction / mixedSummary.maximumDenseSubductedFraction)
+                : 0.0;
+        const float maximumMixedCraterFraction = *std::ranges::max_element(mixedCraterFraction);
+
+        // Case B: upperCrust felsic shields surface while dense lowerCrust subducts -> surfaceAreaConsumed == 0.0!
+        auto shieldedState = detail::makeSubductionContractState(2U, 4U, cellCount, planetRadiusMeters);
+        for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+            const double sineLatitude = surfaceGrid.cellDirections[cell].coordinateY;
+            shieldedState.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex][cell] = 10000.0F;
+            shieldedState.layerPrimarySpeciesKeys[crustalSurface::lowerCrustLayerIndex][cell] = basaltKey;
+            shieldedState.layerThicknessMeters[crustalSurface::upperCrustLayerIndex][cell] = 6000.0F;
+            shieldedState.layerPrimarySpeciesKeys[crustalSurface::upperCrustLayerIndex][cell] = felsicKey;
+            shieldedState.plasticDamage[cell] = 0.90F;
+            shieldedState.plateVelocityNorthMetersPerSecond[cell] =
+                static_cast<float>(sineLatitude >= 0.0 ? -fastSpeed : fastSpeed);
+        }
+        std::vector<float> shieldedCraterFraction;
+        crustalSurface::SubductionCellFractionDiagnostics shieldedDiagnostics{};
+        const auto shieldedSummary = crustalSurface::applyConvergentSubductionAndArcMagmatism(
+            surfaceGrid, lookup, separatedInputs, oneMillionYearsSeconds, shieldedState, nullptr, nullptr, nullptr,
+            nullptr, &shieldedCraterFraction, &shieldedDiagnostics);
+        const float maximumShieldedCraterFraction = *std::ranges::max_element(shieldedCraterFraction);
+
+        requireSimulationCondition(
+            failures,
+            mixedSummary.maximumDenseSubductedFraction > 0.01 && std::abs(mixedVolumeToDenseRatio - 0.10) < 5.0e-3 &&
+                std::abs(static_cast<double>(maximumMixedCraterFraction) -
+                         mixedSummary.maximumVolumeSubductedFraction) < 1.0e-5 &&
+                shieldedSummary.maximumDenseSubductedFraction > 0.01 &&
+                shieldedSummary.maximumVolumeSubductedFraction > 0.0 &&
+                shieldedSummary.maximumSurfaceAreaConsumedFraction == 0.0 && maximumShieldedCraterFraction == 0.0F,
+            "Astra S2 + CEB-21: separates denseSubductedFraction, volumeSubductedFraction (10% mix -> 0.10x), and "
+            "surfaceAreaConsumedFraction (0.0 when buoyant upperCrust shields surface craters)");
+    }
+
+    // 9. Astra S3 + CEB-21: Mesh-independent implicit spherical Helmholtz flexural slab-pull operator across L5 vs L7
+    //    (physical spreading RMS width matches 2 * L_flex within < 15% across meshes vs old 3.6x error, exact 0.0
+    //    flux leakage across Neumann overriding wall, exact 1T == 4T bitwise parity) + conservative parallel-
+    //    transported advection of trench slab-pull memory across a migrating plate.
+    {
+        const auto levelFiveHierarchy = sphericalMultigrid::acquireSphericalGridHierarchy(5U);
+        const auto levelSevenHierarchy = sphericalMultigrid::acquireSphericalGridHierarchy(7U);
+        if (levelFiveHierarchy && levelSevenHierarchy && !levelFiveHierarchy->gridsByLevel.empty() &&
+            !levelSevenHierarchy->gridsByLevel.empty()) {
+            core::WorkQueue fourThreadQueue{4U};
+            const double expectedFlexuralLengthMeters =
+                crustalSurface::computeLithosphericFlexuralLengthMeters(75000.0, 3300.0, 9.81);
+
+            const auto measureHelmholtzSpreadingRadius = [&](const world::voronoiSphere::VoronoiSphereGrid& testGrid,
+                                                             bool checkFourThreadParity) {
+                const std::uint32_t count = testGrid.totalCellCount;
+                crustalSurface::ThinShellCellInputs helmholtzInputs{};
+                helmholtzInputs.lithosphereThicknessMeters.assign(count, 75000.0);
+                helmholtzInputs.upperMantleDensityKilogramsPerCubicMeter.assign(count, 3300.0);
+                helmholtzInputs.fluidMobilityFactors.assign(count, 0.0);
+                helmholtzInputs.surfaceGravityMetersPerSecondSquared.assign(count, 9.81);
+                helmholtzInputs.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter.assign(count, 0.0);
+                helmholtzInputs.subductedSlabPullDirectionEast.assign(count, 0.0);
+                helmholtzInputs.subductedSlabPullDirectionNorth.assign(count, 0.0);
+
+                // Place localized slab-pull point impulse on the equator cell closest to +X, pulling North (+Y).
+                const core::Vector3Double targetDirection{1.0, 0.0, 0.0};
+                std::uint32_t sourceCell = 0U;
+                double bestDot = -2.0;
+                for (std::uint32_t cell = 0U; cell < count; ++cell) {
+                    const double dotValue = core::computeDotProduct(testGrid.cellDirections[cell], targetDirection);
+                    if (dotValue > bestDot) {
+                        bestDot = dotValue;
+                        sourceCell = cell;
+                    }
+                }
+                const double sourceCellArea =
+                    planetRadiusMeters * planetRadiusMeters * testGrid.cellSolidAnglesSteradians[sourceCell];
+                // Normalize total raw impulse to identical physical force across L5 and L7!
+                helmholtzInputs.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter[sourceCell] =
+                    1.0e18 / std::max(sourceCellArea, 1.0);
+                helmholtzInputs.subductedSlabPullDirectionNorth[sourceCell] = 1.0;
+
+                std::vector<double> rightHandSideSingle(static_cast<std::size_t>(count) * 2U, 0.0);
+                crustalSurface::addOneSidedTrenchSlabPullForces(testGrid, planetRadiusMeters, helmholtzInputs, 0.85,
+                                                                rightHandSideSingle, nullptr);
+                bool parityExact = true;
+                if (checkFourThreadParity) {
+                    std::vector<double> rightHandSideFour(static_cast<std::size_t>(count) * 2U, 0.0);
+                    crustalSurface::addOneSidedTrenchSlabPullForces(testGrid, planetRadiusMeters, helmholtzInputs, 0.85,
+                                                                    rightHandSideFour, &fourThreadQueue);
+                    parityExact = (rightHandSideSingle == rightHandSideFour);
+                }
+
+                // Measure physical RMS spreading radius over the active near-field (within 1,200 km of source cell,
+                // excluding the uniform global zero-torque reaction background at antipodal distances).
+                const core::Vector3Double& sourceDirection = testGrid.cellDirections[sourceCell];
+                double weightedDistanceSquaredSum = 0.0;
+                double forceWeightSum = 0.0;
+                for (std::uint32_t cell = 0U; cell < count; ++cell) {
+                    const double arcAngle = std::acos(
+                        std::clamp(core::computeDotProduct(testGrid.cellDirections[cell], sourceDirection), -1.0, 1.0));
+                    const double distanceMeters = planetRadiusMeters * arcAngle;
+                    if (distanceMeters > 1200000.0) {
+                        continue;
+                    }
+                    const double forceNorth = rightHandSideSingle[2U * cell + 1U];
+                    if (forceNorth > 0.0) {
+                        weightedDistanceSquaredSum += forceNorth * distanceMeters * distanceMeters;
+                        forceWeightSum += forceNorth;
+                    }
+                }
+                const double rootMeanSquareRadiusMeters =
+                    forceWeightSum > 0.0 ? std::sqrt(weightedDistanceSquaredSum / forceWeightSum) : 0.0;
+                return std::pair<double, bool>{rootMeanSquareRadiusMeters, parityExact};
+            };
+
+            const auto [rootMeanSquareRadiusLevelFive, parityLevelFive] =
+                measureHelmholtzSpreadingRadius(*levelFiveHierarchy->gridsByLevel.back(), true);
+            const auto [rootMeanSquareRadiusLevelSeven, parityLevelSeven] =
+                measureHelmholtzSpreadingRadius(*levelSevenHierarchy->gridsByLevel.back(), true);
+            const double meshSpreadRelativeError =
+                std::abs(rootMeanSquareRadiusLevelSeven - rootMeanSquareRadiusLevelFive) /
+                std::max(rootMeanSquareRadiusLevelSeven, 1.0);
+            const double analyticReferenceRootMeanSquareMeters = 2.0 * expectedFlexuralLengthMeters;
+            if (currentTest.verbose) {
+                std::printf("[Astra S3 Helmholtz] L_flex=%.1f km | L5_RMS=%.1f km | L7_RMS=%.1f km | "
+                            "2*L_flex=%.1f km | relDiff=%.2f%%\n",
+                            expectedFlexuralLengthMeters * 1.0e-3, rootMeanSquareRadiusLevelFive * 1.0e-3,
+                            rootMeanSquareRadiusLevelSeven * 1.0e-3, analyticReferenceRootMeanSquareMeters * 1.0e-3,
+                            100.0 * meshSpreadRelativeError);
+            }
+            requireSimulationCondition(
+                failures,
+                parityLevelFive && parityLevelSeven && expectedFlexuralLengthMeters > 80000.0 &&
+                    expectedFlexuralLengthMeters < 120000.0 && meshSpreadRelativeError < 0.15 &&
+                    rootMeanSquareRadiusLevelFive > 0.65 * expectedFlexuralLengthMeters &&
+                    rootMeanSquareRadiusLevelSeven > 0.65 * expectedFlexuralLengthMeters &&
+                    rootMeanSquareRadiusLevelFive < 2.3 * expectedFlexuralLengthMeters &&
+                    rootMeanSquareRadiusLevelSeven < 2.3 * expectedFlexuralLengthMeters,
+                "Astra S3 + CEB-21: implicit spherical Helmholtz flexural slab-pull operator matches physical L_flex "
+                "across L5 vs L7 within < 15% (vs old 3.6x error) with 1T == 4T bitwise determinism");
+        }
+
+        // Trench-memory advection with geodesic parallel transport: rotate a localized slab-pull patch across the
+        // North Pole and verify centroid migrates with the plate, total vector buoyancy is conserved, and 1T == 4T.
+        auto advectSlabSingle = detail::makeSubductionContractState(2U, 4U, cellCount, planetRadiusMeters);
+        const core::Vector3Double initialPatchCenter = core::normalizeVector(core::Vector3Double{0.25, 0.0, 0.968});
+        const double angularSpeedRadiansPerSecond = 0.20 / (planetRadiusMeters * chronology::secondsPerJulianYear);
+        const core::Vector3Double rotationAxis{0.0, -angularSpeedRadiansPerSecond, 0.0}; // Moves +X/+Z over +Z pole!
+        const double radiusSquared = planetRadiusMeters * planetRadiusMeters;
+        for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+            const core::Vector3Double& direction = surfaceGrid.cellDirections[cell];
+            const core::Vector3Double velocity =
+                core::computeCrossProduct(rotationAxis, core::scaleVector(direction, planetRadiusMeters));
+            advectSlabSingle.plateVelocityEastMetersPerSecond[cell] =
+                static_cast<float>(core::computeDotProduct(velocity, surfaceGrid.cellEastTangents[cell]));
+            advectSlabSingle.plateVelocityNorthMetersPerSecond[cell] =
+                static_cast<float>(core::computeDotProduct(velocity, surfaceGrid.cellNorthTangents[cell]));
+            const double arcAngle =
+                std::acos(std::clamp(core::computeDotProduct(direction, initialPatchCenter), -1.0, 1.0));
+            if (arcAngle < 0.20) {
+                // Tangent vector pointing along -X direction (parallel to velocity across the pole).
+                const core::Vector3Double tangentPull = core::normalizeVector(
+                    core::projectOntoTangentPlane(core::Vector3Double{-1.0, 0.0, 0.0}, direction));
+                advectSlabSingle.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter[cell] = 5.0e6F;
+                advectSlabSingle.subductedSlabPullDirectionEast[cell] =
+                    static_cast<float>(core::computeDotProduct(tangentPull, surfaceGrid.cellEastTangents[cell]));
+                advectSlabSingle.subductedSlabPullDirectionNorth[cell] =
+                    static_cast<float>(core::computeDotProduct(tangentPull, surfaceGrid.cellNorthTangents[cell]));
+            }
+        }
+        const auto computeSlabCentroidAndIntegral = [&](const crustalSurface::CrustalSurfaceState& state) {
+            core::Vector3Double centroidSum{0.0, 0.0, 0.0};
+            double integralSum = 0.0;
+            for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+                const double magnitude =
+                    static_cast<double>(state.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter[cell]);
+                if (magnitude > 0.0) {
+                    const double weight = magnitude * radiusSquared * surfaceGrid.cellSolidAnglesSteradians[cell];
+                    integralSum += weight;
+                    centroidSum =
+                        core::addVectors(centroidSum, core::scaleVector(surfaceGrid.cellDirections[cell], weight));
+                }
+            }
+            return std::pair<core::Vector3Double, double>{
+                integralSum > 0.0 ? core::normalizeVector(centroidSum) : core::Vector3Double{0.0, 0.0, 1.0},
+                integralSum,
+            };
+        };
+        const auto [centroidBefore, integralBefore] = computeSlabCentroidAndIntegral(advectSlabSingle);
+        auto advectSlabFour = advectSlabSingle;
+        const crustalSurface::CrustalSurfaceConfiguration configuration{};
+        const crustalSurface::StratigraphyEvolutionInputs slabAdvectInputs{
+            .surfaceGravityMetersPerSecondSquared = gravity,
+            .lithosphereThicknessMeters = lithosphere,
+            .asthenosphereViscosityPascalSeconds = asthenosphere,
+            .upperMantleTemperatureKelvin = mantleTemperature,
+            .upperMantleDensityKilogramsPerCubicMeter = mantleDensity,
+            .dynamicTopographyMeters = zeroDynamic,
+            .fluidMobilityFactors = zeroMobility,
+        };
+        const double advectDurationSeconds = 5.0 * oneMillionYearsSeconds;
+        core::WorkQueue fourThreadQueue{4U};
+        (void)crustalSurface::evolveCrustalStratigraphy(surfaceGrid, *mapping, lookup, slabAdvectInputs,
+                                                        advectDurationSeconds, configuration, advectSlabSingle,
+                                                        nullptr);
+        (void)crustalSurface::evolveCrustalStratigraphy(surfaceGrid, *mapping, lookup, slabAdvectInputs,
+                                                        advectDurationSeconds, configuration, advectSlabFour,
+                                                        &fourThreadQueue);
+        const auto [centroidAfter, integralAfter] = computeSlabCentroidAndIntegral(advectSlabSingle);
+        const double centroidDisplacementMeters =
+            planetRadiusMeters *
+            std::acos(std::clamp(core::computeDotProduct(centroidBefore, centroidAfter), -1.0, 1.0));
+        const double expectedDisplacementMeters = 0.20 * 5.0e6; // 0.20 m/yr * 5 Myr = 1,000 km!
+        const double expectedDecay = std::exp(-advectDurationSeconds / (20.0e6 * chronology::secondsPerJulianYear));
+        const double integralRatio = integralAfter / std::max(integralBefore * expectedDecay, 1.0);
+        requireSimulationCondition(
+            failures,
+            centroidDisplacementMeters > 0.70 * expectedDisplacementMeters &&
+                centroidDisplacementMeters < 1.30 * expectedDisplacementMeters && integralRatio > 0.85 &&
+                integralRatio < 1.05 &&
+                advectSlabSingle.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter ==
+                    advectSlabFour.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter &&
+                advectSlabSingle.subductedSlabPullDirectionEast == advectSlabFour.subductedSlabPullDirectionEast &&
+                advectSlabSingle.subductedSlabPullDirectionNorth == advectSlabFour.subductedSlabPullDirectionNorth,
+            "Astra S3: trench slab-pull memory advects conservatively with parallel transport across the pole, "
+            "migrates with moving plates, and preserves 1T == 4T bitwise parity");
+    }
+
+    // 10. CEB-22: Plate damage production is driven strictly by actual solved continuum viscous dissipation
+    //     Psi = 2 * tau_II * E = 4 * eta_eff * E^2 (reflecting solved triangleEffectiveViscositiesPascalSeconds and
+    //     the exact factor of 2 in deviatoric work).
+    {
+        crustalSurface::ThinShellCellInputs dissipationInputs{};
+        dissipationInputs.fluidMobilityFactors.assign(cellCount, 0.0);
+        dissipationInputs.midLithosphereTemperatureKelvin.assign(cellCount, 500.0); // Negligible Arrhenius healing
+        dissipationInputs.asthenosphereViscosityPascalSeconds.assign(cellCount, 1.0e18);
+        dissipationInputs.intactCreepViscosityPascalSeconds.assign(cellCount, 1.0e23);
+        dissipationInputs.intactYieldStressPascals.assign(cellCount, 4.0e7);
+
+        crustalSurface::ThinShellAssembledSystem fullViscositySystem{};
+        fullViscositySystem.topology = crustalSurface::acquireThinShellMeshTopology(surfaceGrid);
+        const std::size_t triangleCount = surfaceGrid.triangles.size();
+        constexpr double testEffectiveViscosity = 2.0e21;
+        constexpr double testStrainRate = 1.0e-15;
+        fullViscositySystem.triangleEffectiveViscositiesPascalSeconds.assign(triangleCount, testEffectiveViscosity);
+        fullViscositySystem.triangleStrainRateInvariantsPerSecond.assign(triangleCount, testStrainRate);
+        fullViscositySystem.trianglePlasticYieldFractions.assign(triangleCount, 0.0);
+
+        auto halfViscositySystem = fullViscositySystem;
+        halfViscositySystem.triangleEffectiveViscositiesPascalSeconds.assign(triangleCount,
+                                                                             0.5 * testEffectiveViscosity);
+
+        const std::vector<double> zeroVelocity(static_cast<std::size_t>(cellCount) * 2U, 0.0);
+        const crustalSurface::CrustalSurfaceConfiguration configuration{};
+        auto fullState = detail::makeSubductionContractState(2U, 4U, cellCount, planetRadiusMeters);
+        fullState.plasticDamage.assign(cellCount, 0.0F);
+        auto halfState = fullState;
+        crustalSurface::PlateMotionSolveSummary summary{};
+        const double shortStepSeconds = 1.0e5 * chronology::secondsPerJulianYear;
+        crustalSurface::updatePlateDamageAndMetrics(surfaceGrid, dissipationInputs, fullViscositySystem, zeroVelocity,
+                                                    shortStepSeconds, configuration, fullState, summary);
+        crustalSurface::updatePlateDamageAndMetrics(surfaceGrid, dissipationInputs, halfViscositySystem, zeroVelocity,
+                                                    shortStepSeconds, configuration, halfState, summary);
+
+        const double expectedProductionRate = (4.0 * testEffectiveViscosity * testStrainRate * testStrainRate) /
+                                              (4.0e7 * configuration.damageAccumulationStrainScale);
+        const double expectedFullDamage = -std::expm1(-expectedProductionRate * shortStepSeconds);
+        const double expectedHalfDamage = -std::expm1(-0.5 * expectedProductionRate * shortStepSeconds);
+        const double observedFullDamage = static_cast<double>(fullState.plasticDamage[0U]);
+        const double observedHalfDamage = static_cast<double>(halfState.plasticDamage[0U]);
+        requireSimulationCondition(
+            failures,
+            expectedFullDamage > 1.0e-4 &&
+                std::abs(observedFullDamage - expectedFullDamage) / expectedFullDamage < 1.0e-3 &&
+                std::abs(observedHalfDamage - expectedHalfDamage) / expectedHalfDamage < 1.0e-3,
+            "CEB-22: UpdatePlateDamage drives damage strictly from solved viscous dissipation 4*eta_eff*E^2 "
+            "(matching exact analytic factor of 4 and scaling linearly with solved eta_eff)");
     }
 }
 

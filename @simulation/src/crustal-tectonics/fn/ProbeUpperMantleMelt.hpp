@@ -18,6 +18,7 @@ struct UpperMantleMeltProbe {
     double liquidMassKilograms = 0.0;
     double liquidVolumeCubicMeters = 0.0;
     double meltDensityContrastKilogramsPerCubicMeter = 0.0;
+    double ascendingMeltDensityKilogramsPerCubicMeter = 0.0;
     double sourceBulkDensityKilogramsPerCubicMeter = 0.0;
     double meltingBandWidthKelvin = 0.0;
     double meanLiquidViscosityPascalSeconds = 1.0;

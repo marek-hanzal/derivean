@@ -147,7 +147,7 @@ inline constexpr double oneMillionYearsSeconds = 1.0e6 * chronology::secondsPerJ
 [[nodiscard]] inline crustalSurface::ThinShellCellInputs buildControlledThinShellInputs(
     const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, const crustalSurface::SpeciesPropertyLookup& lookup,
     const crustalSurface::CrustalSurfaceState& state, double stepDurationSeconds,
-    const std::vector<core::Vector3Double>& basalVelocitiesThreeDimensional, double baseIntactYieldPascals = 1.0e8,
+    const std::vector<core::Vector3Double>& basalVelocitiesThreeDimensional, double baseIntactYieldPascals = 1.5e7,
     double baseIntactCreepPascalSeconds = 2.0e22, double asthenosphereViscosityPascalSeconds = 1.0e19,
     std::vector<double>* thermalNegativeBuoyancyMassOut = nullptr) {
     const std::uint32_t cellCount = surfaceGrid.totalCellCount;
@@ -215,12 +215,15 @@ inline constexpr double oneMillionYearsSeconds = 1.0e6 * chronology::secondsPerJ
         const double rawKeelProgress =
             std::clamp(keelThickness / crustalSurface::matureDepletedKeelThicknessMeters, 0.0, 1.0);
         const double keelFactor = rawKeelProgress * rawKeelProgress * (3.0 - 2.0 * rawKeelProgress);
+        const double mechanicalLithosphereThickness = std::max(thermalThickness + keelThickness, totalCrustThickness);
+        // Scale synthetic depth-averaged Byerlee yield stress proportionally to overburden thickness H_lith / H_th
+        // (matching [0, H_lith] depth integration in PopulateThinShellInputs without any 2.5x keel double-boost).
         inputs.intactYieldStressPascals[cellIndex] =
-            baseIntactYieldPascals * (1.0 + crustalSurface::cratonicYieldStrengthBoostFactor * keelFactor);
+            baseIntactYieldPascals * (mechanicalLithosphereThickness / thermalThickness);
         inputs.intactCreepViscosityPascalSeconds[cellIndex] = std::min(
             baseIntactCreepPascalSeconds * std::exp(crustalSurface::cratonicCreepViscosityLogarithmBoost * keelFactor),
             1.0e5 * asthenosphereViscosityPascalSeconds);
-        inputs.lithosphereThicknessMeters[cellIndex] = std::max(thermalThickness + keelThickness, totalCrustThickness);
+        inputs.lithosphereThicknessMeters[cellIndex] = mechanicalLithosphereThickness;
 
         const double skinTemperature =
             std::max(static_cast<double>(state.surfaceSkinTemperatureKelvin[cellIndex]), 100.0);

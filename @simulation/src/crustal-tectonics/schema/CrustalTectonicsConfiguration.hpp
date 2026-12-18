@@ -25,8 +25,8 @@ struct CrustalTectonicsConfiguration {
     double flexuralSpreadingLubricationFactor = defaultFlexuralSpreadingLubricationFactor;
     double maximumCrustalCourantNumber = defaultMaximumCrustalCourantNumber;
     std::uint32_t maximumCrustalSubsteps = defaultMaximumCrustalSubsteps;
+    double mantleOlivineGrainSizeMeters = defaultMantleOlivineGrainSizeMeters;
     double kozenyCarmanPermeabilityDenominator = defaultKozenyCarmanPermeabilityDenominator;
-    double lithosphericDikeResistanceFactor = defaultLithosphericDikeResistanceFactor;
     double maximumVolcanicSurfaceExchangeFraction = defaultMaximumVolcanicSurfaceExchangeFraction;
     double maximumVolcanicSourceMeltExtractionFraction = defaultMaximumVolcanicSourceMeltExtractionFraction;
     double speciesMassConservationRelativeTolerance = defaultTectonicsSpeciesMassRelativeTolerance;

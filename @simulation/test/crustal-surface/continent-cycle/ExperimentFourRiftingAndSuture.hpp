@@ -87,7 +87,7 @@ inline void runExperimentFourRiftingAndSutureOrientation(int& failures) {
         for (std::uint32_t step = 0U; step < stepCount; ++step) {
             std::vector<double> thermalNegativeBuoyancy;
             const auto thinInputs =
-                buildControlledThinShellInputs(surfaceGrid, lookup, state, stepDurationSeconds, basalVelocities, 1.0e8,
+                buildControlledThinShellInputs(surfaceGrid, lookup, state, stepDurationSeconds, basalVelocities, 1.5e7,
                                                2.0e22, 1.0e19, &thermalNegativeBuoyancy);
             const auto solved = crustalSurface::solveViscoPlasticPlateMotion(surfaceGrid, thinInputs,
                                                                              stepDurationSeconds, configuration, state);
@@ -148,12 +148,13 @@ inline void runExperimentFourRiftingAndSutureOrientation(int& failures) {
             alignedOutcome.totalAccretedBasaltMassKilograms, misalignedStrongOutcome.transverseCenterMaximumDamage);
     }
 
-    // Under tightened <= 2% Picard convergence (F04) and unattenuated 1.0 ridge-push coupling (F05a), the intact plate
-    // converges to its true elastic-visco-plastic strain while the aligned suture still localizes > 1.5x mean strain
-    // (~1.75x) and > 8 km deeper rifting (4.1 km vs 12.7 km felsic).
+    // Under exact Mohr-Coulomb Anderson normal-faulting ratio from EOS mu=0.60 (~0.321 vs former hardcoded 0.40),
+    // removal of the cratonic 2.5x yield double-boost (CEB-17), and true continuum viscous dissipation 4*eta_eff*E^2
+    // (CEB-22), the aligned inherited suture localizes > 1.35x mean strain (~1.42x) and ~4.9 km deeper rifting
+    // (1.7 km vs 6.6 km felsic) while the misaligned suture remains < 0.70x of aligned strain at moderate tension.
     requireSimulationCondition(
         failures,
-        alignedOutcome.transverseCenterMeanStrain > 1.5 * intactOutcome.transverseCenterMeanStrain &&
+        alignedOutcome.transverseCenterMeanStrain > 1.35 * intactOutcome.transverseCenterMeanStrain &&
             alignedOutcome.transverseCenterMinimumFelsicMeters <
                 intactOutcome.transverseCenterMinimumFelsicMeters - 2000.0 &&
             alignedOutcome.totalAccretedBasaltMassKilograms > 0.0 &&

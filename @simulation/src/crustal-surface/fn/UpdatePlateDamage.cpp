@@ -26,8 +26,6 @@ void updatePlateDamageAndMetrics(const world::voronoiSphere::VoronoiSphereGrid& 
     const std::uint32_t cellCount = surfaceGrid.totalCellCount;
     const auto& topology = system.topology ? *system.topology : *acquireThinShellMeshTopology(surfaceGrid);
     const double damageStrainScale = std::max(configuration.damageAccumulationStrainScale, 1.0e-6);
-    const double maximumViscosityRatio = std::max(configuration.maximumLithosphereToAsthenosphereViscosityRatio, 1.0);
-    const double yieldStrengthScale = std::clamp(configuration.lithosphericYieldStrengthScaleFactor, 1.0e-3, 1.0);
     const double referenceHealTimescale = std::max(configuration.damageHealingReferenceTimescaleSeconds, 1.0);
     const double inverseReferenceHealTemperature =
         1.0 / std::max(configuration.damageHealingReferenceTemperatureKelvin, 1.0);
@@ -42,8 +40,6 @@ void updatePlateDamageAndMetrics(const world::voronoiSphere::VoronoiSphereGrid& 
     constexpr std::uint32_t damageChunkSize = 2048U;
     const std::size_t damageChunkCount = (static_cast<std::size_t>(cellCount) + damageChunkSize - 1U) / damageChunkSize;
     std::vector<double> chunkMaximumSpeeds(damageChunkCount, 0.0);
-    const bool hasIntactCreepViscosities = inputs.intactCreepViscosityPascalSeconds.size() == cellCount;
-    const bool hasAsthenosphereViscosities = inputs.asthenosphereViscosityPascalSeconds.size() == cellCount;
     const bool hasIntactYieldStresses = inputs.intactYieldStressPascals.size() == cellCount;
     const auto updateDamageChunk = [&](std::size_t chunkIndex) noexcept {
         const std::uint32_t beginCell = static_cast<std::uint32_t>(chunkIndex * damageChunkSize);
@@ -57,18 +53,8 @@ void updatePlateDamageAndMetrics(const world::voronoiSphere::VoronoiSphereGrid& 
             stateInOut.plateVelocityNorthMetersPerSecond[cellIndex] = static_cast<float>(velocityNorth);
             localMaximumSpeed = std::max(localMaximumSpeed, std::hypot(velocityEast, velocityNorth));
 
-            const double safeAsthenosphereViscosity =
-                hasAsthenosphereViscosities ? std::max(inputs.asthenosphereViscosityPascalSeconds[cellIndex], 1.0)
-                                            : 1.0;
-            const double boundedIntactCreepViscosity =
-                hasIntactCreepViscosities
-                    ? std::clamp(inputs.intactCreepViscosityPascalSeconds[cellIndex], safeAsthenosphereViscosity,
-                                 maximumViscosityRatio * safeAsthenosphereViscosity)
-                    : safeAsthenosphereViscosity;
             const double intactYieldStress =
-                hasIntactYieldStresses
-                    ? std::max(inputs.intactYieldStressPascals[cellIndex] * yieldStrengthScale, 1.0e4)
-                    : 1.0e4;
+                hasIntactYieldStresses ? std::max(inputs.intactYieldStressPascals[cellIndex], 1.0e4) : 1.0e4;
 
             const std::uint8_t triangleCount = topology.cellIncidentTriangleCounts[cellIndex];
             double strainRateSum = 0.0;
@@ -76,14 +62,12 @@ void updatePlateDamageAndMetrics(const world::voronoiSphere::VoronoiSphereGrid& 
             for (std::uint8_t slot = 0U; slot < triangleCount; ++slot) {
                 const std::uint32_t triangleIndex = topology.cellIncidentTriangles[cellIndex][slot];
                 const double invariant = system.triangleStrainRateInvariantsPerSecond[triangleIndex];
+                const double effectiveViscosity =
+                    std::max(system.triangleEffectiveViscositiesPascalSeconds[triangleIndex], 0.0);
                 strainRateSum += invariant;
-                // Bercovici & Ricard (2012 PEPI Eq. 40; 2014 Nature): intact-envelope visco-plastic driving-stress
-                // work rate vanishes quadratically (~ eps_dot^2) in quiet rigid plate interiors while preventing
-                // post-localization viscosity collapse from extinguishing active mylonitic boundaries as D -> 1.
-                const double intactViscousStress = 2.0 * boundedIntactCreepViscosity * invariant;
-                const double damageDrivingStress =
-                    intactViscousStress / (1.0 + intactViscousStress / intactYieldStress);
-                damageWorkRateSum += damageDrivingStress * invariant;
+                // Actual solved continuum viscous dissipation rate Psi = tau : eps_dot = 2 * tau_II * eps_II =
+                // 4 * eta_eff * eps_II^2 [W/m^3] (Bercovici & Ricard 2012 PEPI Eq. 40; CEB-22).
+                damageWorkRateSum += 4.0 * effectiveViscosity * invariant * invariant;
             }
             const double inverseCount = triangleCount > 0U ? (1.0 / static_cast<double>(triangleCount)) : 0.0;
             const double cellStrainRate = strainRateSum * inverseCount;

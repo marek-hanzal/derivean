@@ -13,6 +13,9 @@ struct ColumnCrustDifferentiationIncrement {
     std::uint8_t productSpeciesKey = 0U;
     double productVolumeCubicMeters = 0.0;
     double productReferenceDensityKilogramsPerCubicMeter = 0.0;
+    // True strictly when melt was extracted by partial melting of mantle peridotite (producing complementary depleted
+    // harzburgite mantle keel residue); false for intracrustal anatexis so remelting basalt never conjures mantle keel.
+    bool fromMantlePeridotiteMelting = false;
 
     bool operator==(const ColumnCrustDifferentiationIncrement&) const = default;
 };

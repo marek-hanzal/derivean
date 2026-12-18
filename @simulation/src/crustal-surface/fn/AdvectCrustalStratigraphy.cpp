@@ -1,8 +1,9 @@
-// Cohesive spherical crustal stratigraphy evolution orchestrator (~626 lines): builds the substep-invariant Voronoi
+// Cohesive spherical crustal stratigraphy evolution orchestrator (~745 lines): builds the substep-invariant Voronoi
 // advection stencil, runs coupled substeps of Zalesak (1979) multidimensional Flux-Corrected Transport (with Shu &
 // Osher 1988 3-stage SSP-RK3), strictly bounded intensive transport for plastic damage and thermal lithosphere,
-// timestep-invariant McKenzie (1978) / McKenzie & Bickle (1988) continuous ridge decompression accretion and cooling,
-// and coordinates convergent subduction + offset arcs, petrology, ductile channel flow, and Airy isostasy.
+// conservative parallel-transported tangent-vector advection for persistent trench slab-pull memory, timestep-invariant
+// McKenzie (1978) / McKenzie & Bickle (1988) continuous ridge decompression accretion and cooling, and coordinates
+// convergent subduction + offset arcs, petrology, ductile channel flow, and Airy isostasy.
 #include "crustal-surface/fn/AdvectCrustalStratigraphy.hpp"
 
 #include "crustal-surface/fn/ColumnRecycledCrustAggregation.hpp"
@@ -27,6 +28,39 @@
 
 namespace derivean::simulation::crustalSurface {
 namespace {
+
+void computeCellDonorOutflowScaleAndArea(const PrecomputedAdvectionStencil& stencil, std::size_t cellIndex,
+                                         double& outflowScaleOut, double& scaledOutflowAreaOut) noexcept {
+    const std::uint8_t outgoingCount = stencil.outgoingCounts[cellIndex];
+    if (outgoingCount == 0U) {
+        outflowScaleOut = 1.0;
+        scaledOutflowAreaOut = 0.0;
+        return;
+    }
+    const std::uint32_t* outgoing = stencil.outgoingEdges.data() + (cellIndex * maximumAdvectionNeighborsPerCell);
+    double requestedOutflowArea = 0.0;
+    for (std::uint8_t slot = 0U; slot < outgoingCount; ++slot) {
+        requestedOutflowArea += stencil.edgeSafeFlowAreaSquareMeters[outgoing[slot]];
+    }
+    const double cellArea = stencil.cellAreaSquareMeters[cellIndex];
+    const double outflowScale =
+        (requestedOutflowArea > cellArea && requestedOutflowArea > 0.0) ? (cellArea / requestedOutflowArea) : 1.0;
+    outflowScaleOut = outflowScale;
+    scaledOutflowAreaOut = outflowScale * requestedOutflowArea;
+}
+
+void populateDonorOutflowScales(const PrecomputedAdvectionStencil& stencil, std::uint32_t cellCount,
+                                LayerAdvectionScratch& scratch, core::WorkQueue* workQueue) {
+    scratch.donorOutflowScales.resize(cellCount);
+    scratch.scaledOutflowVolumesCubicMeters.resize(cellCount);
+    dispatchStratigraphyAdvectionChunks(
+        cellCount, workQueue, [&](std::size_t /*chunkIndex*/, std::size_t beginCell, std::size_t endCell) noexcept {
+            for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+                computeCellDonorOutflowScaleAndArea(stencil, cellIndex, scratch.donorOutflowScales[cellIndex],
+                                                    scratch.scaledOutflowVolumesCubicMeters[cellIndex]);
+            }
+        });
+}
 
 // Strictly bounded 2nd-order TVD MUSCL-Hancock intensive material transport for inherited scalar fields
 // (plasticDamage and oceanic thermal lithosphere thickness). Pure mechanical divergence without magmatic asthenosphere
@@ -97,29 +131,7 @@ void advectIntensiveScalarSlopeLimitedGather(const PrecomputedAdvectionStencil& 
             }
         });
 
-    dispatchStratigraphyAdvectionChunks(
-        cellCount, workQueue, [&](std::size_t /*chunkIndex*/, std::size_t beginCell, std::size_t endCell) noexcept {
-            for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
-                const std::uint8_t outgoingCount = stencil.outgoingCounts[cellIndex];
-                if (outgoingCount == 0U) {
-                    scratch.donorOutflowScales[cellIndex] = 1.0;
-                    scratch.scaledOutflowVolumesCubicMeters[cellIndex] = 0.0;
-                    continue;
-                }
-                const std::uint32_t* outgoing =
-                    stencil.outgoingEdges.data() + (cellIndex * maximumAdvectionNeighborsPerCell);
-                double requestedOutflowArea = 0.0;
-                for (std::uint8_t slot = 0U; slot < outgoingCount; ++slot) {
-                    requestedOutflowArea += stencil.edgeSafeFlowAreaSquareMeters[outgoing[slot]];
-                }
-                const double cellArea = stencil.cellAreaSquareMeters[cellIndex];
-                const double scale = (requestedOutflowArea > cellArea && requestedOutflowArea > 0.0)
-                                         ? (cellArea / requestedOutflowArea)
-                                         : 1.0;
-                scratch.donorOutflowScales[cellIndex] = scale;
-                scratch.scaledOutflowVolumesCubicMeters[cellIndex] = scale * requestedOutflowArea;
-            }
-        });
+    populateDonorOutflowScales(stencil, cellCount, scratch, workQueue);
 
     dispatchStratigraphyAdvectionChunks(
         cellCount, workQueue, [&](std::size_t /*chunkIndex*/, std::size_t beginCell, std::size_t endCell) noexcept {
@@ -150,6 +162,108 @@ void advectIntensiveScalarSlopeLimitedGather(const PrecomputedAdvectionStencil& 
                 if (totalWeightArea > 0.0) {
                     scalarFieldInOut[cellIndex] =
                         static_cast<float>(std::clamp(weightedValueSum / totalWeightArea, minimumValue, maximumValue));
+                }
+            }
+        });
+}
+
+// Exact isometric geodesic parallel transport of tangent vector V from T_{fromDirection} S^2 to T_{toDirection} S^2:
+// V_rot = V - ((V . n_to) / (1 + n_from . n_to)) * (n_from + n_to). Preserves |V| and orthogonality identically
+// without east/north coordinate-frame pole distortion.
+[[nodiscard]] core::Vector3Double parallelTransportTangentVectorOnSphere(
+    const core::Vector3Double& tangentVector, const core::Vector3Double& fromDirection,
+    const core::Vector3Double& toDirection) noexcept {
+    const double onePlusDot = 1.0 + core::computeDotProduct(fromDirection, toDirection);
+    if (!(onePlusDot > 1.0e-12)) {
+        return core::projectOntoTangentPlane(tangentVector, toDirection);
+    }
+    const double scale = core::computeDotProduct(tangentVector, toDirection) / onePlusDot;
+    const core::Vector3Double directionSum = core::addVectors(fromDirection, toDirection);
+    return core::subtractVectors(tangentVector, core::scaleVector(directionSum, scale));
+}
+
+// Conservatively advects trench slab-pull memory (magnitude [kg/m^2] + tangent pull direction) as an intrinsic
+// spherical tangent vector density across the precomputed advection stencil with exact parallel transport so slab
+// pull migrates with moving trenches instead of leaving stationary ghost scars (Astra S3; bitwise 1T == NT).
+void advectSlabPullMemoryTangentVectorConservative(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
+                                                   const PrecomputedAdvectionStencil& stencil, std::uint32_t cellCount,
+                                                   CrustalSurfaceState& stateInOut, LayerAdvectionScratch& scratch,
+                                                   core::WorkQueue* workQueue) {
+    populateDonorOutflowScales(stencil, cellCount, scratch, workQueue);
+    std::vector<core::Vector3Double> priorSlabVectors(cellCount, core::Vector3Double{0.0, 0.0, 0.0});
+
+    dispatchStratigraphyAdvectionChunks(
+        cellCount, workQueue, [&](std::size_t /*chunkIndex*/, std::size_t beginCell, std::size_t endCell) noexcept {
+            for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+                const double magnitude = std::max(
+                    static_cast<double>(stateInOut.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter[cellIndex]),
+                    0.0);
+                if (magnitude > 0.0) {
+                    const double directionEast =
+                        static_cast<double>(stateInOut.subductedSlabPullDirectionEast[cellIndex]);
+                    const double directionNorth =
+                        static_cast<double>(stateInOut.subductedSlabPullDirectionNorth[cellIndex]);
+                    const double directionNorm = std::hypot(directionEast, directionNorth);
+                    if (directionNorm > 1.0e-12) {
+                        const double scale = magnitude / directionNorm;
+                        priorSlabVectors[cellIndex] = core::addVectors(
+                            core::scaleVector(surfaceGrid.cellEastTangents[cellIndex], directionEast * scale),
+                            core::scaleVector(surfaceGrid.cellNorthTangents[cellIndex], directionNorth * scale));
+                    }
+                }
+            }
+        });
+
+    dispatchStratigraphyAdvectionChunks(
+        cellCount, workQueue, [&](std::size_t /*chunkIndex*/, std::size_t beginCell, std::size_t endCell) noexcept {
+            for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+                const double cellArea = stencil.cellAreaSquareMeters[cellIndex];
+                if (!(cellArea > 0.0)) {
+                    continue;
+                }
+                const core::Vector3Double& receiverNormal = surfaceGrid.cellDirections[cellIndex];
+                const double retainedArea =
+                    std::max(0.0, cellArea - scratch.scaledOutflowVolumesCubicMeters[cellIndex]);
+                core::Vector3Double accumulatedVectorMass =
+                    core::scaleVector(priorSlabVectors[cellIndex], retainedArea);
+                const std::uint8_t incomingCount = stencil.incomingCounts[cellIndex];
+                const std::uint32_t* incoming =
+                    stencil.incomingEdges.data() + (cellIndex * maximumAdvectionNeighborsPerCell);
+                for (std::uint8_t slot = 0U; slot < incomingCount; ++slot) {
+                    const std::uint32_t edgeIndex = incoming[slot];
+                    const std::uint32_t donorCell = stencil.edgeDonorCells[edgeIndex];
+                    const double incomingArea =
+                        scratch.donorOutflowScales[donorCell] * stencil.edgeSafeFlowAreaSquareMeters[edgeIndex];
+                    if (!(incomingArea > 0.0)) {
+                        continue;
+                    }
+                    const core::Vector3Double& donorVector = priorSlabVectors[donorCell];
+                    if (donorVector.coordinateX == 0.0 && donorVector.coordinateY == 0.0 &&
+                        donorVector.coordinateZ == 0.0) {
+                        continue;
+                    }
+                    const core::Vector3Double transportedVector = parallelTransportTangentVectorOnSphere(
+                        donorVector, surfaceGrid.cellDirections[donorCell], receiverNormal);
+                    accumulatedVectorMass =
+                        core::addVectors(accumulatedVectorMass, core::scaleVector(transportedVector, incomingArea));
+                }
+
+                const core::Vector3Double updatedVector = core::projectOntoTangentPlane(
+                    core::scaleVector(accumulatedVectorMass, 1.0 / cellArea), receiverNormal);
+                const double updatedMagnitude = core::computeVectorLength(updatedVector);
+                if (updatedMagnitude > 1.0e-12 && std::isfinite(updatedMagnitude)) {
+                    stateInOut.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter[cellIndex] =
+                        static_cast<float>(updatedMagnitude);
+                    stateInOut.subductedSlabPullDirectionEast[cellIndex] = static_cast<float>(
+                        core::computeDotProduct(updatedVector, surfaceGrid.cellEastTangents[cellIndex]) /
+                        updatedMagnitude);
+                    stateInOut.subductedSlabPullDirectionNorth[cellIndex] = static_cast<float>(
+                        core::computeDotProduct(updatedVector, surfaceGrid.cellNorthTangents[cellIndex]) /
+                        updatedMagnitude);
+                } else {
+                    stateInOut.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter[cellIndex] = 0.0F;
+                    stateInOut.subductedSlabPullDirectionEast[cellIndex] = 0.0F;
+                    stateInOut.subductedSlabPullDirectionNorth[cellIndex] = 0.0F;
                 }
             }
         });
@@ -305,6 +419,14 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
             std::ranges::any_of(stateInOut.depletedMantleKeelThicknessMeters, [](float thickness) noexcept {
                 return thickness > 0.0F;
             });
+        const bool hasAnySlabPullMemory =
+            stateInOut.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter.size() == cellCount &&
+            stateInOut.subductedSlabPullDirectionEast.size() == cellCount &&
+            stateInOut.subductedSlabPullDirectionNorth.size() == cellCount &&
+            std::ranges::any_of(stateInOut.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter,
+                                [](float slabBuoyancy) noexcept {
+                                    return slabBuoyancy > 0.0F;
+                                });
         std::array<bool, crustalStratigraphyLayerCount> layerHasBoundWater{};
         for (std::uint32_t layerIndex = lowerCrustLayerIndex; layerIndex < crustalStratigraphyLayerCount;
              ++layerIndex) {
@@ -363,6 +485,10 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
                     advectionStencil, cellCount, edgeCount, stateInOut.thermalLithosphereThicknessMeters, 0.0,
                     maximumThermalLithosphereThicknessMeters, advectionScratch, workQueue);
             }
+            if (hasAnySlabPullMemory) {
+                advectSlabPullMemoryTangentVectorConservative(surfaceGrid, advectionStencil, cellCount, stateInOut,
+                                                              advectionScratch, workQueue);
+            }
 
             const RidgeDecompressionSubstepSummary ridgeSummary = applyContinuousRidgeDecompressionSubstep(
                 cellCount, advectionStencil, lookup, inputs, substepDurationSeconds, stateInOut,
@@ -382,7 +508,7 @@ StratigraphicPetrologySummary evolveCrustalStratigraphy(
         }
     } else {
         advanceOceanicThermalLithosphereCooling(cellCount, inputs.fluidMobilityFactors, durationSeconds,
-                                                stateInOut.thermalLithosphereThicknessMeters, workQueue);
+                                                stateInOut.thermalLithosphereThicknessMeters, workQueue, &lookup);
     }
 
     // Thermally erode depleted harzburgite cratonic keel where 100 km mantle temperature exceeds solidus

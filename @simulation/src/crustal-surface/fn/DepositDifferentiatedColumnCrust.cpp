@@ -1,5 +1,6 @@
-// Cohesive column-to-surface crust differentiation remap and uniform surface-cap compaction (~581 lines):
-// Sinkhorn (1964) area-preserving dual-Delaunay deposition, C1 conservative smoothing, and burial compaction.
+// Cohesive column-to-surface crust differentiation remap and uniform surface-cap compaction (~700 lines):
+// Sinkhorn (1964) area-preserving dual-Delaunay deposition, C1 conservative smoothing, mantle-peridotite-only depleted
+// harzburgite keel formation ((1-F)/F * rho_prod / rho_res), and burial compaction.
 #include "crustal-surface/fn/ApplyStratigraphicPetrology.hpp"
 
 #include "crustal-surface/constant/CratonicKeelConstants.hpp"
@@ -100,6 +101,12 @@ DifferentiatedCrustDepositSummary depositNewlyDifferentiatedColumnCrust(
         std::vector<ColumnSpeciesThicknessSlice> columnSlices(mantleColumnCount);
         std::vector<SpeciesThicknessContribution> columnSpeciesThicknesses;
         columnSpeciesThicknesses.reserve(layerEnd - layerCursor);
+        std::vector<double> columnMantlePeridotiteKeelThickness(mantleColumnCount, 0.0);
+        bool layerHasMantlePeridotiteKeel = false;
+        const double fertileMantleDensity =
+            lookup != nullptr ? std::max(lookup->defaultMantleDensityKilogramsPerCubicMeter, 1.0) : 3300.0;
+        const double residueHarzburgiteDensity =
+            std::max(fertileMantleDensity - depletedHarzburgiteDensityDeficitKilogramsPerCubicMeter, 1.0);
         std::vector<ActiveColumnVerificationEntry> activeColumnVerifications;
         if (hasBarycentricHatSupport) {
             activeColumnVerifications.reserve(std::min<std::size_t>(mantleColumnCount, layerEnd - layerCursor));
@@ -149,6 +156,7 @@ DifferentiatedCrustDepositSummary depositNewlyDifferentiatedColumnCrust(
             std::array<double, maximumIndexedSpeciesKey> speciesVolumes{};
             std::uint32_t speciesEntryCount = 0U;
             world::CompensatedSum sourceGroupRequestedVolume{};
+            double columnKeelVolumeCubicMeters = 0.0;
             for (std::size_t slot = cursor; slot < groupEnd; ++slot) {
                 const auto& entry = increments[orderedIndices[slot]];
                 if (entry.productSpeciesKey == 0U || entry.productSpeciesKey >= maximumIndexedSpeciesKey ||
@@ -156,6 +164,15 @@ DifferentiatedCrustDepositSummary depositNewlyDifferentiatedColumnCrust(
                     continue;
                 }
                 world::accumulate(sourceGroupRequestedVolume, entry.productVolumeCubicMeters);
+                if (entry.fromMantlePeridotiteMelting) {
+                    const double productDensity =
+                        entry.productReferenceDensityKilogramsPerCubicMeter > 0.0
+                            ? entry.productReferenceDensityKilogramsPerCubicMeter
+                            : (lookup != nullptr ? speciesReferenceDensity(*lookup, entry.productSpeciesKey) : 2950.0);
+                    const double residueRatio =
+                        computeDepletedKeelResidueThicknessRatio(productDensity, residueHarzburgiteDensity);
+                    columnKeelVolumeCubicMeters += residueRatio * entry.productVolumeCubicMeters;
+                }
                 bool merged = false;
                 for (std::uint32_t existing = 0U; existing < speciesEntryCount; ++existing) {
                     if (speciesKeys[existing] == entry.productSpeciesKey) {
@@ -169,6 +186,10 @@ DifferentiatedCrustDepositSummary depositNewlyDifferentiatedColumnCrust(
                     speciesVolumes[speciesEntryCount] = entry.productVolumeCubicMeters;
                     ++speciesEntryCount;
                 }
+            }
+            if (columnKeelVolumeCubicMeters > 0.0) {
+                columnMantlePeridotiteKeelThickness[columnIndex] = columnKeelVolumeCubicMeters / hatAreaSquareMeters;
+                layerHasMantlePeridotiteKeel = true;
             }
 
             const double groupRequestedVolume = world::combined(sourceGroupRequestedVolume);
@@ -282,6 +303,10 @@ DifferentiatedCrustDepositSummary depositNewlyDifferentiatedColumnCrust(
         const std::size_t activeSpeciesCount = activeSpeciesKeys.size();
         std::vector<std::vector<double>> incomingThicknessBySpecies(activeSpeciesCount,
                                                                     std::vector<double>(surfaceCellCount, 0.0));
+        std::vector<double> incomingMantlePeridotiteKeelThickness;
+        if (layerHasMantlePeridotiteKeel) {
+            incomingMantlePeridotiteKeelThickness.assign(surfaceCellCount, 0.0);
+        }
         const auto gatherRawChunk = [&](std::size_t chunkIndex) noexcept {
             const std::uint32_t beginCell = static_cast<std::uint32_t>(chunkIndex * depositChunkSize);
             const std::uint32_t endCell =
@@ -297,7 +322,8 @@ DifferentiatedCrustDepositSummary depositNewlyDifferentiatedColumnCrust(
                         if (!(weight > 0.0)) {
                             continue;
                         }
-                        const auto slice = columnSlices[stencilColumns[corner]];
+                        const std::uint32_t mantleColumn = stencilColumns[corner];
+                        const auto slice = columnSlices[mantleColumn];
                         for (std::uint32_t entryIndex = slice.beginEntry; entryIndex < slice.endEntry; ++entryIndex) {
                             const auto& contribution = columnSpeciesThicknesses[entryIndex];
                             const double weightedThickness = weight * contribution.thicknessMeters;
@@ -305,6 +331,10 @@ DifferentiatedCrustDepositSummary depositNewlyDifferentiatedColumnCrust(
                             if (weightedThickness > 0.0 && speciesSlot < activeSpeciesCount) {
                                 incomingThicknessBySpecies[speciesSlot][cellIndex] += weightedThickness;
                             }
+                        }
+                        if (layerHasMantlePeridotiteKeel && columnMantlePeridotiteKeelThickness[mantleColumn] > 0.0) {
+                            incomingMantlePeridotiteKeelThickness[cellIndex] +=
+                                weight * columnMantlePeridotiteKeelThickness[mantleColumn];
                         }
                     }
                 } else {
@@ -316,6 +346,10 @@ DifferentiatedCrustDepositSummary depositNewlyDifferentiatedColumnCrust(
                         if (contribution.thicknessMeters > 0.0 && speciesSlot < activeSpeciesCount) {
                             incomingThicknessBySpecies[speciesSlot][cellIndex] += contribution.thicknessMeters;
                         }
+                    }
+                    if (layerHasMantlePeridotiteKeel && columnMantlePeridotiteKeelThickness[parentColumn] > 0.0) {
+                        incomingMantlePeridotiteKeelThickness[cellIndex] +=
+                            columnMantlePeridotiteKeelThickness[parentColumn];
                     }
                 }
             }
@@ -330,6 +364,10 @@ DifferentiatedCrustDepositSummary depositNewlyDifferentiatedColumnCrust(
         if (hasBarycentricHatSupport && surfaceGrid.subdivisionLevel > mapping.mantleSubdivisionLevel) {
             for (std::size_t speciesSlot = 0U; speciesSlot < activeSpeciesCount; ++speciesSlot) {
                 smoothVoronoiScalarFieldConservatively(surfaceGrid, incomingThicknessBySpecies[speciesSlot], 8U, 0.75,
+                                                       workQueue);
+            }
+            if (layerHasMantlePeridotiteKeel) {
+                smoothVoronoiScalarFieldConservatively(surfaceGrid, incomingMantlePeridotiteKeelThickness, 8U, 0.75,
                                                        workQueue);
             }
         }
@@ -380,32 +418,34 @@ DifferentiatedCrustDepositSummary depositNewlyDifferentiatedColumnCrust(
                 if (lookup != nullptr) {
                     const bool trackCellProvenance =
                         isCrustalProvenanceActive(stateInOut.provenanceState, surfaceCellCount);
-                    const bool trackDepletedKeel = cellIndex < stateInOut.depletedMantleKeelThicknessMeters.size();
-                    double addedMassKilograms = 0.0;
-                    double extractedBuoyantThicknessMeters = 0.0;
-                    for (std::uint32_t contributionIndex = 0U; contributionIndex < contributionCount;
-                         ++contributionIndex) {
-                        const auto& entry = incomingContributions[contributionIndex];
-                        if (trackCellProvenance) {
+                    if (trackCellProvenance) {
+                        double addedMassKilograms = 0.0;
+                        for (std::uint32_t contributionIndex = 0U; contributionIndex < contributionCount;
+                             ++contributionIndex) {
+                            const auto& entry = incomingContributions[contributionIndex];
                             addedMassKilograms +=
                                 entry.thicknessMeters * cellArea * speciesReferenceDensity(*lookup, entry.speciesKey);
                         }
-                        if (trackDepletedKeel &&
-                            isSpeciesBuoyantEndmember(*lookup, entry.speciesKey,
-                                                      lookup->defaultMantleDensityKilogramsPerCubicMeter)) {
-                            extractedBuoyantThicknessMeters += entry.thicknessMeters;
+                        const std::uint32_t targetProvenanceReservoir =
+                            provenanceReservoirIndexForStratigraphyLayer(targetLayerIndex);
+                        if (targetProvenanceReservoir < provenanceSolidLayerReservoirCount) {
+                            injectMantleExtractionProvenance(stateInOut.provenanceState, targetProvenanceReservoir,
+                                                             cellIndex, addedMassKilograms,
+                                                             stateInOut.provenanceState.currentElapsedSeconds,
+                                                             targetLayerIndex == surfaceCapLayerIndex);
                         }
                     }
-                    const std::uint32_t targetProvenanceReservoir =
-                        provenanceReservoirIndexForStratigraphyLayer(targetLayerIndex);
-                    if (trackCellProvenance && targetProvenanceReservoir < provenanceSolidLayerReservoirCount) {
-                        injectMantleExtractionProvenance(
-                            stateInOut.provenanceState, targetProvenanceReservoir, cellIndex, addedMassKilograms,
-                            stateInOut.provenanceState.currentElapsedSeconds, targetLayerIndex == surfaceCapLayerIndex);
-                    }
-                    if (trackDepletedKeel && extractedBuoyantThicknessMeters > 0.0) {
-                        accumulateDepletedMantleKeelFromExtractedBuoyantThickness(
-                            stateInOut.depletedMantleKeelThicknessMeters[cellIndex], extractedBuoyantThicknessMeters);
+                }
+                // Depleted harzburgite mantle keel grows STRICTLY from mantle peridotite partial melting
+                // (fromMantlePeridotiteMelting == true) using ((1 - F) / F) * (rho_prod / rho_res), never from
+                // intracrustal basalt -> felsic anatexis (F03).
+                if (layerHasMantlePeridotiteKeel && cellIndex < stateInOut.depletedMantleKeelThicknessMeters.size()) {
+                    const double addedKeelMeters = incomingMantlePeridotiteKeelThickness[cellIndex];
+                    if (addedKeelMeters > 0.0) {
+                        const double currentKeelMeters =
+                            std::max(static_cast<double>(stateInOut.depletedMantleKeelThicknessMeters[cellIndex]), 0.0);
+                        stateInOut.depletedMantleKeelThicknessMeters[cellIndex] = static_cast<float>(
+                            std::min(currentKeelMeters + addedKeelMeters, maximumDepletedMantleKeelThicknessMeters));
                     }
                 }
                 world::accumulate(localPreFloatVolume, cellTotalDeltaThickness * cellArea);

@@ -102,9 +102,18 @@ void commitDepositedSurfaceFluidCell(const SurfaceFluidRheologyParameters& rheol
                                               speciesContributions, capUpdatesOut, knownCapInventorySlot,
                                               useKnownCapSlot);
     if (depositedThickness > 0.0 && cellIndex < stateInOut.plasticDamage.size()) {
-        const double annealedDamage =
-            annealDamageFromNewIntactCrustalEmplacement(static_cast<double>(stateInOut.plasticDamage[cellIndex]),
-                                                        priorTotalCrustalThicknessMeters, depositedThickness);
+        const double thermalLithosphereMeters =
+            cellIndex < stateInOut.thermalLithosphereThicknessMeters.size()
+                ? std::max(static_cast<double>(stateInOut.thermalLithosphereThicknessMeters[cellIndex]), 0.0)
+                : 0.0;
+        const double keelThicknessMeters =
+            cellIndex < stateInOut.depletedMantleKeelThicknessMeters.size()
+                ? std::max(static_cast<double>(stateInOut.depletedMantleKeelThicknessMeters[cellIndex]), 0.0)
+                : 0.0;
+        const double mechanicalLithosphereMeters =
+            std::max(thermalLithosphereMeters + keelThicknessMeters, priorTotalCrustalThicknessMeters);
+        const double annealedDamage = annealDamageFromNewIntactCrustalEmplacement(
+            static_cast<double>(stateInOut.plasticDamage[cellIndex]), mechanicalLithosphereMeters, depositedThickness);
         stateInOut.plasticDamage[cellIndex] = static_cast<float>(annealedDamage);
     }
 

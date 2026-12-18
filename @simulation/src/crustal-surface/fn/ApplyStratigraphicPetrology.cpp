@@ -548,7 +548,6 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                                 lowerCrustWaterWeightPercent, thermodynamics::referenceHydrousPartialMeltFraction,
                                 mohoPressureGigaPascals);
                         double newlyEmplacedBuoyantThicknessMeters = 0.0;
-                        double newlyEmplacedBuoyantEndmemberThicknessMeters = 0.0;
                         double reactedLowerCrustMassPerSquareMeter = 0.0;
                         std::array<double, maximumIndexedSpeciesKey> preAnatexisLower{};
                         {
@@ -605,10 +604,6 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                                         upperSpecies[productKey] += buoyantThickness;
                                     }
                                     newlyEmplacedBuoyantThicknessMeters += buoyantThickness;
-                                    if (isSpeciesBuoyantEndmember(lookup, static_cast<std::uint8_t>(productKey),
-                                                                  mantleDensity)) {
-                                        newlyEmplacedBuoyantEndmemberThicknessMeters += buoyantThickness;
-                                    }
                                     if (trackProvenance && cellArea > 0.0) {
                                         provenanceEvent.anatecticLowerToUpperMassKilograms +=
                                             (meltMassFraction * reactedThickness) * parentDensity * cellArea;
@@ -642,18 +637,16 @@ StratigraphicPetrologySummary applyStratigraphicMetamorphismAndAnatexis(
                             }
                         }
                         // Unified continuous algebraic-semigroup igneous damage annealing across subduction arcs,
-                        // lower-crustal anatexis, and surface volcanism (Bercovici & Ricard 2014).
+                        // lower-crustal anatexis, ridges, and surface volcanism using actual mechanical lithosphere
+                        // thickness H_lith (Bercovici & Ricard 2014). Intracrustal basalt -> felsic anatexis occurs
+                        // strictly within the crust and produces 0.0 m new mantle harzburgite keel (F03).
                         if (newlyEmplacedBuoyantThicknessMeters > 0.0 && cellIndex < stateInOut.plasticDamage.size()) {
+                            const double mechanicalLithosphereMeters =
+                                std::max(lithosphereThickness, priorTotalCrustalThicknessMeters);
                             const double annealedDamage = annealDamageFromNewIntactCrustalEmplacement(
-                                static_cast<double>(stateInOut.plasticDamage[cellIndex]),
-                                priorTotalCrustalThicknessMeters, newlyEmplacedBuoyantThicknessMeters);
+                                static_cast<double>(stateInOut.plasticDamage[cellIndex]), mechanicalLithosphereMeters,
+                                newlyEmplacedBuoyantThicknessMeters);
                             stateInOut.plasticDamage[cellIndex] = static_cast<float>(annealedDamage);
-                        }
-                        if (newlyEmplacedBuoyantEndmemberThicknessMeters > 0.0 &&
-                            cellIndex < stateInOut.depletedMantleKeelThicknessMeters.size()) {
-                            accumulateDepletedMantleKeelFromExtractedBuoyantThickness(
-                                stateInOut.depletedMantleKeelThicknessMeters[cellIndex],
-                                newlyEmplacedBuoyantEndmemberThicknessMeters);
                         }
                         // Conservatively partition lower-crust anatectic bound-water release between volcanic/crustal
                         // degassing and retained hydrous lower crust (exact float-consistent conservation < 1e-13).

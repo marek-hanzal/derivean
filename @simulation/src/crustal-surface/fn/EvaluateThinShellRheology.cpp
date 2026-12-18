@@ -27,18 +27,21 @@ void evaluateThinShellTriangleRheology(const world::voronoiSphere::VoronoiSphere
     const bool useCachedStatic = reuseCachedStaticRheology &&
                                  systemOut.triangleAsthenosphereViscositiesPascalSeconds.size() == triangleCount &&
                                  systemOut.triangleCreepViscositiesPascalSeconds.size() == triangleCount &&
-                                 systemOut.triangleEffectiveYieldStressesPascals.size() == triangleCount;
+                                 systemOut.triangleEffectiveYieldStressesPascals.size() == triangleCount &&
+                                 systemOut.triangleInternalFrictionCoefficients.size() == triangleCount;
     if (!useCachedStatic) {
         systemOut.triangleAsthenosphereViscositiesPascalSeconds.resize(triangleCount);
         systemOut.triangleCreepViscositiesPascalSeconds.resize(triangleCount);
         systemOut.triangleEffectiveYieldStressesPascals.resize(triangleCount);
+        systemOut.triangleInternalFrictionCoefficients.resize(triangleCount);
     }
 
     const double inverseRadius = 1.0 / std::max(planetRadiusMeters, 1.0);
     const double maximumViscosityRatio = std::max(configuration.maximumLithosphereToAsthenosphereViscosityRatio, 1.0);
-    const double yieldStrengthScale = std::clamp(configuration.lithosphericYieldStrengthScaleFactor, 1.0e-3, 1.0);
     const double damageYieldWeakening = std::clamp(configuration.maximumDamageYieldWeakeningFraction, 0.0, 0.98);
     const double damageCreepExponent = std::clamp(configuration.maximumDamageViscosityReductionExponent, 0.0, 0.98);
+    const bool hasFrictionCoefficients = inputs.internalFrictionCoefficients.size() == surfaceGrid.totalCellCount;
+    constexpr double defaultSilicateFrictionCoefficient = 0.60;
     const bool hasVelocity = velocityEastNorthInterleaved.size() >= 2U * surfaceGrid.totalCellCount;
 
     const auto evaluateRange = [&](std::size_t beginTriangle, std::size_t endTriangle) noexcept {
@@ -49,21 +52,26 @@ void evaluateThinShellTriangleRheology(const world::voronoiSphere::VoronoiSphere
             double meanAsthenosphereViscosity = 0.0;
             double creepViscosity = 0.0;
             double effectiveYieldStress = 0.0;
+            double meanFrictionCoefficient = defaultSilicateFrictionCoefficient;
             if (useCachedStatic) {
                 meanAsthenosphereViscosity = systemOut.triangleAsthenosphereViscositiesPascalSeconds[triangleIndex];
                 creepViscosity = systemOut.triangleCreepViscositiesPascalSeconds[triangleIndex];
                 effectiveYieldStress = systemOut.triangleEffectiveYieldStressesPascals[triangleIndex];
+                meanFrictionCoefficient = systemOut.triangleInternalFrictionCoefficients[triangleIndex];
             } else {
                 double meanIntactCreepViscosity = 0.0;
                 double meanYieldStress = 0.0;
                 double meanDamage = 0.0;
                 double meanFluidMobility = 0.0;
+                double frictionSum = 0.0;
                 for (std::uint32_t cell : vertices) {
                     meanAsthenosphereViscosity += inputs.asthenosphereViscosityPascalSeconds[cell];
                     meanIntactCreepViscosity += inputs.intactCreepViscosityPascalSeconds[cell];
                     meanYieldStress += inputs.intactYieldStressPascals[cell];
                     meanDamage += static_cast<double>(plasticDamage[cell]);
                     meanFluidMobility += inputs.fluidMobilityFactors[cell];
+                    frictionSum += hasFrictionCoefficients ? std::max(inputs.internalFrictionCoefficients[cell], 0.0)
+                                                           : defaultSilicateFrictionCoefficient;
                 }
                 constexpr double oneThird = 1.0 / 3.0;
                 meanAsthenosphereViscosity = std::max(meanAsthenosphereViscosity * oneThird, 1.0);
@@ -71,10 +79,13 @@ void evaluateThinShellTriangleRheology(const world::voronoiSphere::VoronoiSphere
                 meanYieldStress = std::max(meanYieldStress * oneThird, 1.0e4);
                 meanDamage = std::clamp(meanDamage * oneThird, 0.0, 1.0);
                 meanFluidMobility = std::clamp(meanFluidMobility * oneThird, 0.0, 1.0);
+                meanFrictionCoefficient = std::max(frictionSum * oneThird, 0.0);
 
                 // Percolation-localized grain-size reduction (Bercovici & Ricard 2014): isolated sub-yield microcracks
                 // (D << 1) leave intact plate interiors rigid while connected shear-zone damage (D -> 1) collapses
                 // viscosity, and partial-melt fluidMobility blends strictly in log-viscosity space (Costa et al. 2009).
+                // Physical pore-fluid pressure ratio lambda is integrated directly inside the 2D [0, H_lith] Byerlee
+                // yield envelope in PopulateThinShellInputs (zero post-hoc multiplier here).
                 const double localizedDamage = meanDamage * meanDamage;
                 const double cappedIntactRatio =
                     std::clamp(meanIntactCreepViscosity / meanAsthenosphereViscosity, 1.0, maximumViscosityRatio);
@@ -83,12 +94,13 @@ void evaluateThinShellTriangleRheology(const world::voronoiSphere::VoronoiSphere
                 const double solidCoherence = 1.0 - meanFluidMobility;
                 const double blendedRatio = std::exp(solidCoherence * solidDamagedLogRatio);
                 creepViscosity = meanAsthenosphereViscosity * blendedRatio;
-                effectiveYieldStress = std::max(1.0e4, meanYieldStress * yieldStrengthScale *
-                                                           (1.0 - damageYieldWeakening * localizedDamage));
+                effectiveYieldStress =
+                    std::max(1.0e4, meanYieldStress * (1.0 - damageYieldWeakening * localizedDamage));
 
                 systemOut.triangleAsthenosphereViscositiesPascalSeconds[triangleIndex] = meanAsthenosphereViscosity;
                 systemOut.triangleCreepViscositiesPascalSeconds[triangleIndex] = creepViscosity;
                 systemOut.triangleEffectiveYieldStressesPascals[triangleIndex] = effectiveYieldStress;
+                systemOut.triangleInternalFrictionCoefficients[triangleIndex] = meanFrictionCoefficient;
             }
 
             double strainRateInvariant = 0.0;
@@ -115,12 +127,12 @@ void evaluateThinShellTriangleRheology(const world::voronoiSphere::VoronoiSphere
                 strainRateInvariant = std::sqrt(std::max(0.0, invariantSquared));
             }
 
-            // Andersonian / Mohr-Coulomb depth-integrated brittle yield asymmetry (Byerlee 1978; Brace & Kohlstedt
-            // 1980; Turcotte & Schubert 2014): for friction mu ~ 0.6, normal faulting (extensionFactor = +1) yields
-            // at ~0.40x thrust compression (extensionFactor = -1), with strike-slip intermediate at 0.70x.
+            // Exact Andersonian Mohr-Coulomb differential yield stress asymmetry derived directly from local EOS
+            // internal friction coefficient mu (Anderson 1905; Sibson 1974; Byerlee 1978; Turcotte & Schubert 2014).
             const double extensionFactor =
                 strainRateInvariant > 1.0e-30 ? std::clamp(horizontalDivergence / strainRateInvariant, -1.0, 1.0) : 0.0;
-            const double regimeYieldScale = 0.70 - 0.30 * extensionFactor;
+            const double regimeYieldScale =
+                computeAndersonMohrCoulombYieldRatio(meanFrictionCoefficient, extensionFactor);
             const double regimeEffectiveYieldStress = std::max(1.0e4, effectiveYieldStress * regimeYieldScale);
 
             const double unconstrainedViscousStress = 2.0 * creepViscosity * strainRateInvariant;

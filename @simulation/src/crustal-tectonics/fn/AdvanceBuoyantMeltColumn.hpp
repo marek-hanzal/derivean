@@ -34,6 +34,9 @@ struct BuoyantMeltColumnContext {
     double authoritativeCrustThicknessMeters = -1.0;
     // Authoritative 2D lower-crust component [m] subject to Airy basal return (negative defaults to full thickness).
     double authoritativeLowerCrustThicknessMeters = -1.0;
+    // Authoritative 2D crustal column mean density [kg/m^3] for Ryan (1987) melt-vs-crust neutral buoyancy
+    // (non-positive derives density directly from 3D K-1 surface species/state).
+    double authoritativeCrustDensityKilogramsPerCubicMeter = -1.0;
     // Optional explicit substep override for N=1 vs N=2 vs N=4 timing-invariance verification (0 = adaptive).
     std::uint32_t forcedSubstepCount = 0U;
 };

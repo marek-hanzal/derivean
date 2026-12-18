@@ -17,13 +17,13 @@ struct CrustalSurfaceConfiguration {
     // 2012): keeps solid oceanic plates at ~1e23 Pa*s (above the continuous-time thermal-lid spinodal stability
     // threshold) while preserving SPD multigrid PCG conditioning.
     double maximumLithosphereToAsthenosphereViscosityRatio = 1.0e5;
-    // Planetary-scale hydrated oceanic fault-network effective yield strength scale relative to intact laboratory dry
-    // Byerlee envelope (Moresi & Solomatov 1998; Tackley 2000; Lenardic et al. 2003; Coltice et al. 2012): combined
-    // with Andersonian Mohr-Coulomb tension/compression asymmetry (0.40x extension, 0.70x strike-slip, 1.00x thrust in
-    // EvaluateThinShellRheology) and healed oceanic interiors (D << 1), 0.15 keeps intact oceanic plate rigidity above
-    // ridge push and spinodal-stable while sustaining active mobile-lid subduction, rifts, and transforms across 200+
-    // Myr.
-    double lithosphericYieldStrengthScaleFactor = 0.15;
+    // Explicit physical pore-fluid pressure ratio lambda = p_f / (rho * g * z) entering the depth-integrated Byerlee
+    // (1978) / Hubbert & Rubey (1959) effective-stress brittle envelope sigma_Byerlee(z, lambda) = C_0 + mu * (1 -
+    // lambda) * P(z) over the actual 2D mechanical lithosphere [0, H_lith] (Moresi & Solomatov 1998; Tackley 2000;
+    // Coltice et al. 2012): lambda = 0.85 represents near-lithostatic hydrated fault-network pore pressure (1 - lambda
+    // = 0.15) with exact Mohr-Coulomb Anderson extension/strike-slip/thrust differential stress ratios derived from
+    // local EOS friction mu in EvaluateThinShellRheology.
+    double lithosphericPorePressureRatio = 0.85;
     // Maximum fractional yield-strength weakening at unit plastic damage D = 1 (Bercovici & Ricard 2014): scaled
     // consistently with the 1e5 intact viscosity ratio so mature D -> 1 trenches and rifts remain mobile while intact
     // interiors (D << 1) retain full rigidity.

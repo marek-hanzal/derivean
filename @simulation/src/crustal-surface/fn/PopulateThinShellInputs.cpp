@@ -1,4 +1,6 @@
-// Cohesive mantle-to-surface thin-shell coupling kernel (~626 lines): barycentrically interpolates L_mantle fields,
+// Cohesive mantle-to-surface thin-shell coupling kernel (~710 lines): barycentrically interpolates L_mantle fields,
+// integrates the 2D mechanical lithosphere [0, H_lith] brittle-ductile yield envelope with explicit physical
+// pore-fluid pressure ratio lambda (independent of 3D K-1 shell thickness and free of cratonic yield double-boost),
 // evaluates same-depth conductive+convective temperature at keel reference depth, applies strictly local conserved
 // depleted harzburgite cratonic keel rigidity and Jordan (1978) / Pollack (1986) / Schutt & Lesher (2006) / Pearson
 // et al. (2021) isopycnic chemical buoyancy, couples advected 2D oceanic thermal boundary-layer lithosphere thickness
@@ -12,6 +14,7 @@
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
 #include "matter/fn/ColumnGeometry.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "rheology/fn/ShearViscosity.hpp"
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -110,6 +113,132 @@ void smoothAndCenterDynamicTopographyField(const world::voronoiSphere::VoronoiSp
 
 } // namespace
 
+MechanicalLithosphereYieldProfile evaluateMechanicalLithosphereYieldProfile(
+    double lithosphereThicknessMeters, double crustalThicknessMeters, double crustalDensityKilogramsPerCubicMeter,
+    double mantleDensityKilogramsPerCubicMeter, double gravityMetersPerSecondSquared,
+    double surfaceSkinTemperatureKelvin, double lithosphereBaseTemperatureKelvin, double porePressureRatio,
+    const thermodynamics::MaterialEquationOfState* crustEquation,
+    const thermodynamics::MaterialEquationOfState* basementEquation, double solidCoherence,
+    double dehydratedKeelThicknessMeters, double referenceStrainRatePerSecond) noexcept {
+    constexpr int segmentSampleCount = 8;
+    constexpr double defaultFrictionCoefficient = 0.60;
+    constexpr double defaultCohesionPascals = 20.0e6;
+    constexpr double minimumYieldStressPascals = 1.0e5;
+    constexpr double maximumCreepViscosityPascalSeconds = 1.0e25;
+
+    const double safeLithosphereThickness = std::max(lithosphereThicknessMeters, 1.0);
+    const double safeCrustalThickness = std::clamp(crustalThicknessMeters, 0.0, safeLithosphereThickness);
+    const double safeCrustDensity = std::max(crustalDensityKilogramsPerCubicMeter, 1.0);
+    const double safeMantleDensity = std::max(mantleDensityKilogramsPerCubicMeter, 1.0);
+    const double safeGravity = std::max(gravityMetersPerSecondSquared, 0.0);
+    const double safeSkinTemperature = std::max(surfaceSkinTemperatureKelvin, 1.0);
+    const double safeBaseTemperature = std::max(lithosphereBaseTemperatureKelvin, safeSkinTemperature);
+    const double effectiveStressFactor = 1.0 - std::clamp(porePressureRatio, 0.0, 0.99);
+    const double clampedSolidCoherence = std::clamp(solidCoherence, 0.0, 1.0);
+    const double safeStrainRate = std::max(referenceStrainRatePerSecond, 1.0e-18);
+
+    const auto* activeCrustEquation =
+        (safeCrustalThickness > 0.0 && crustEquation != nullptr) ? crustEquation : basementEquation;
+    const auto* activeMantleEquation = (basementEquation != nullptr) ? basementEquation : activeCrustEquation;
+    const double surfaceFriction = activeCrustEquation != nullptr
+                                       ? std::max(activeCrustEquation->internalFrictionCoefficient, 0.0)
+                                       : defaultFrictionCoefficient;
+    const double surfaceCohesion = activeCrustEquation != nullptr
+                                       ? std::max(activeCrustEquation->cohesionPascals, minimumYieldStressPascals)
+                                       : defaultCohesionPascals;
+
+    if (!(clampedSolidCoherence > 1.0e-6)) {
+        return MechanicalLithosphereYieldProfile{
+            .depthAveragedYieldStressPascals = surfaceCohesion,
+            .depthIntegratedYieldForceNewtonsPerMeter = surfaceCohesion * safeLithosphereThickness,
+            .brittleDuctileTransitionDepthMeters = 0.0,
+            .surfaceFrictionCoefficient = surfaceFriction,
+        };
+    }
+
+    const double clampedKeelThickness = std::clamp(dehydratedKeelThicknessMeters, 0.0, safeLithosphereThickness);
+    const double keelStartDepthMeters = safeLithosphereThickness - clampedKeelThickness;
+    const double dehydratedKeelCreepMultiplier =
+        clampedKeelThickness > 0.0 ? std::exp(cratonicCreepViscosityLogarithmBoost) : 1.0;
+
+    // Split quadrature at the Moho (when crust occupies a strict sub-interval of H_lith) so both crustal and mantle
+    // brittle-ductile sections resolve the exact overburden pressure slope and transition depth.
+    const double splitDepthMeters =
+        (safeCrustalThickness > 1.0 && safeCrustalThickness < 0.999 * safeLithosphereThickness)
+            ? safeCrustalThickness
+            : (0.5 * safeLithosphereThickness);
+    const double segmentBounds[3] = {0.0, splitDepthMeters, safeLithosphereThickness};
+
+    double integratedYieldForceNewtonsPerMeter = 0.0;
+    double brittleDuctileTransitionDepthMeters = 0.0;
+    bool crossedIntoDuctile = false;
+
+    for (int segment = 0; segment < 2; ++segment) {
+        const double segmentStart = segmentBounds[segment];
+        const double segmentLength = segmentBounds[segment + 1] - segmentStart;
+        if (!(segmentLength > 0.0)) {
+            continue;
+        }
+        const double sliceThickness = segmentLength / static_cast<double>(segmentSampleCount);
+        for (int sliceIndex = 0; sliceIndex < segmentSampleCount; ++sliceIndex) {
+            const double depthMeters = segmentStart + (static_cast<double>(sliceIndex) + 0.5) * sliceThickness;
+            const bool insideCrust = depthMeters <= safeCrustalThickness;
+            const double localPressurePascals =
+                insideCrust ? (safeCrustDensity * safeGravity * depthMeters)
+                            : (safeCrustDensity * safeGravity * safeCrustalThickness +
+                               safeMantleDensity * safeGravity * (depthMeters - safeCrustalThickness));
+            const double localTemperatureKelvin = safeSkinTemperature + (depthMeters / safeLithosphereThickness) *
+                                                                            (safeBaseTemperature - safeSkinTemperature);
+
+            const auto* localEquation = insideCrust ? activeCrustEquation : activeMantleEquation;
+            const double localFriction = localEquation != nullptr
+                                             ? std::max(localEquation->internalFrictionCoefficient, 0.0)
+                                             : defaultFrictionCoefficient;
+            const double localCohesion = localEquation != nullptr
+                                             ? std::max(localEquation->cohesionPascals, minimumYieldStressPascals)
+                                             : defaultCohesionPascals;
+            const double brittleStressPascals =
+                localCohesion + localFriction * effectiveStressFactor * localPressurePascals;
+
+            double localCreepViscosity = maximumCreepViscosityPascalSeconds;
+            if (localEquation != nullptr) {
+                const double rawCreepViscosity = rheology::computeSolidCreepViscosityFromEquationOfState(
+                    *localEquation, localPressurePascals, localTemperatureKelvin);
+                if (rawCreepViscosity > 0.0 && std::isfinite(rawCreepViscosity)) {
+                    const double keelBoost =
+                        (!insideCrust && clampedKeelThickness > 0.0 && depthMeters >= keelStartDepthMeters)
+                            ? dehydratedKeelCreepMultiplier
+                            : 1.0;
+                    localCreepViscosity = std::min(rawCreepViscosity * keelBoost, maximumCreepViscosityPascalSeconds);
+                }
+            }
+            const double ductileStressPascals = 2.0 * localCreepViscosity * safeStrainRate;
+            const double localYieldStressPascals = std::min(brittleStressPascals, ductileStressPascals);
+            integratedYieldForceNewtonsPerMeter += localYieldStressPascals * sliceThickness;
+
+            if (!crossedIntoDuctile) {
+                if (ductileStressPascals < brittleStressPascals) {
+                    crossedIntoDuctile = true;
+                } else {
+                    brittleDuctileTransitionDepthMeters = depthMeters;
+                }
+            }
+        }
+    }
+
+    const double rawDepthAveragedYieldStress =
+        std::max(minimumYieldStressPascals, integratedYieldForceNewtonsPerMeter / safeLithosphereThickness);
+    const double blendedYieldStress =
+        std::max(minimumYieldStressPascals,
+                 surfaceCohesion + clampedSolidCoherence * (rawDepthAveragedYieldStress - surfaceCohesion));
+    return MechanicalLithosphereYieldProfile{
+        .depthAveragedYieldStressPascals = blendedYieldStress,
+        .depthIntegratedYieldForceNewtonsPerMeter = blendedYieldStress * safeLithosphereThickness,
+        .brittleDuctileTransitionDepthMeters = brittleDuctileTransitionDepthMeters * clampedSolidCoherence,
+        .surfaceFrictionCoefficient = surfaceFriction,
+    };
+}
+
 void composeZeroMeanDynamicTopographyMeters(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
                                             std::span<const double> mantleDynamicTopographyMeters,
                                             std::span<const double> thermalSubsidenceMetersPerThicknessMeter,
@@ -178,6 +307,7 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
     std::vector<double> columnSurfaceShellTemperatures(mantleColumnCount, 1200.0);
     std::vector<double> columnSurfaceShellMidDepthsMeters(mantleColumnCount, 50000.0);
     std::vector<double> columnMantleTemperatures(mantleColumnCount, 1500.0);
+    std::vector<double> columnMantlePotentialTemperatures(mantleColumnCount, 1500.0);
     std::vector<double> columnMantleShellMidDepthsMeters(mantleColumnCount, 250000.0);
     std::vector<double> columnMantleDensities(mantleColumnCount, lookup.defaultMantleDensityKilogramsPerCubicMeter);
     std::vector<double> columnGravities(mantleColumnCount, 9.8);
@@ -208,10 +338,25 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
             }
         }
         double compensatingDensity = states[mantleCell].densityKilogramsPerCubicMeter;
+        const thermodynamics::MaterialEquationOfState* dominantMantleEquation = nullptr;
         if (dominantMantleSpecies < maximumIndexedSpeciesKey && lookup.equations[dominantMantleSpecies] != nullptr) {
-            compensatingDensity = std::max(
-                compensatingDensity, lookup.equations[dominantMantleSpecies]->referenceDensityKilogramsPerCubicMeter);
+            dominantMantleEquation = lookup.equations[dominantMantleSpecies];
+            compensatingDensity =
+                std::max(compensatingDensity, dominantMantleEquation->referenceDensityKilogramsPerCubicMeter);
         }
+        const double mantleThermalExpansion =
+            (dominantMantleEquation != nullptr && dominantMantleEquation->thermalExpansionCoefficientPerKelvin > 0.0)
+                ? dominantMantleEquation->thermalExpansionCoefficientPerKelvin
+                : 3.0e-5;
+        const double mantleSpecificHeat = (dominantMantleEquation != nullptr &&
+                                           dominantMantleEquation->specificHeatCapacityJoulesPerKilogramKelvin > 100.0)
+                                              ? dominantMantleEquation->specificHeatCapacityJoulesPerKilogramKelvin
+                                              : 1200.0;
+        const double mantleAdiabatExponent =
+            (mantleThermalExpansion * std::max(states[mantleCell].pressurePascals, 0.0)) /
+            std::max(compensatingDensity * mantleSpecificHeat, 1.0);
+        columnMantlePotentialTemperatures[columnIndex] = std::max(
+            columnMantleTemperatures[columnIndex] * std::exp(-std::clamp(mantleAdiabatExponent, 0.0, 2.0)), 300.0);
         columnMantleDensities[columnIndex] = std::max(compensatingDensity, 1.0);
         columnGravities[columnIndex] = gravitationalConstant * totalPlanetMass / (radius * radius);
     }
@@ -236,6 +381,7 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
     thinShellInputsOut.surfaceElevationMeters.resize(cellCount);
     thinShellInputsOut.surfaceGravityMetersPerSecondSquared.resize(cellCount);
     thinShellInputsOut.midLithosphereTemperatureKelvin.resize(cellCount);
+    thinShellInputsOut.internalFrictionCoefficients.resize(cellCount);
     upperMantleTemperaturesOut.resize(cellCount);
     upperMantleDensitiesOut.resize(cellCount);
     dynamicTopographyOut.resize(cellCount);
@@ -283,6 +429,7 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
 
     const double maximumLithosphereViscosityRatio =
         std::max(configuration.maximumLithosphereToAsthenosphereViscosityRatio, 1.0);
+    const double lithosphericPorePressureRatio = std::clamp(configuration.lithosphericPorePressureRatio, 0.0, 0.99);
     const bool hasAdvectedThermalLithosphere = workingState.thermalLithosphereThicknessMeters.size() == cellCount;
     const bool hasDepletedMantleKeel = workingState.depletedMantleKeelThicknessMeters.size() == cellCount;
     const bool hasSubductedSlabPullState =
@@ -313,6 +460,7 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
             double surfaceShellTemperature = 0.0;
             double surfaceShellMidDepthMeters = 0.0;
             double mantleTemperature = 0.0;
+            double mantlePotentialTemperature = 0.0;
             double mantleShellMidDepthMeters = 0.0;
             double mantleDensity = 0.0;
             double gravity = 0.0;
@@ -334,6 +482,7 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
                 surfaceShellTemperature += weight * columnSurfaceShellTemperatures[column];
                 surfaceShellMidDepthMeters += weight * columnSurfaceShellMidDepthsMeters[column];
                 mantleTemperature += weight * columnMantleTemperatures[column];
+                mantlePotentialTemperature += weight * columnMantlePotentialTemperatures[column];
                 mantleShellMidDepthMeters += weight * columnMantleShellMidDepthsMeters[column];
                 mantleDensity += weight * columnMantleDensities[column];
                 gravity += weight * columnGravities[column];
@@ -377,6 +526,8 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
             double crustalThickness = 0.0;
             double crustalMass = 0.0;
             double buoyantDifferentiatedThickness = 0.0;
+            std::uint8_t dominantCrustalSpeciesKey = 0U;
+            double dominantCrustalSpeciesThickness = 0.0;
             for (std::uint32_t layerOffset = 0U; layerOffset < 3U; ++layerOffset) {
                 const std::uint32_t layerIndex = lowerCrustLayerIndex + layerOffset;
                 const double layerThickness =
@@ -392,6 +543,12 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
                 const std::uint32_t entryCount =
                     readLayerSpeciesThicknesses(workingState, layerIndex, cellIndex, speciesEntries, layerSlot, true);
                 for (std::uint32_t slot = 0U; slot < entryCount; ++slot) {
+                    if (speciesEntries[slot].thicknessMeters > dominantCrustalSpeciesThickness &&
+                        speciesEntries[slot].speciesKey < maximumIndexedSpeciesKey &&
+                        lookup.equations[speciesEntries[slot].speciesKey] != nullptr) {
+                        dominantCrustalSpeciesThickness = speciesEntries[slot].thicknessMeters;
+                        dominantCrustalSpeciesKey = speciesEntries[slot].speciesKey;
+                    }
                     if (isSpeciesBuoyantEndmember(lookup, speciesEntries[slot].speciesKey, safeMantleDensity)) {
                         buoyantDifferentiatedThickness += speciesEntries[slot].thicknessMeters;
                     }
@@ -484,18 +641,18 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
             const double rawKeelProgress =
                 std::clamp(effectiveKeelThicknessMeters / matureDepletedKeelThicknessMeters, 0.0, 1.0);
             const double cratonicKeelFactor = rawKeelProgress * rawKeelProgress * (3.0 - 2.0 * rawKeelProgress);
-            const double cratonYieldMultiplier = 1.0 + cratonicYieldStrengthBoostFactor * cratonicKeelFactor;
             const double cratonCreepMultiplier =
                 cratonicKeelFactor > 0.0 ? std::exp(cratonicCreepViscosityLogarithmBoost * cratonicKeelFactor) : 1.0;
             const double crustalMeanDensity =
                 crustalThickness > 0.0 ? (crustalMass / crustalThickness) : safeMantleDensity;
+            const double mechanicalLithosphereThicknessMeters =
+                std::max({effectiveMechanicalLithosphereBaseMeters + effectiveKeelThicknessMeters, crustalThickness,
+                          minimumThinShellThicknessMeters});
 
             thinShellInputsOut.crustalThicknessMeters[cellIndex] = crustalThickness;
             thinShellInputsOut.crustalDensityKilogramsPerCubicMeter[cellIndex] = crustalMeanDensity;
             thinShellInputsOut.upperMantleDensityKilogramsPerCubicMeter[cellIndex] = safeMantleDensity;
-            thinShellInputsOut.lithosphereThicknessMeters[cellIndex] =
-                std::max({effectiveMechanicalLithosphereBaseMeters + effectiveKeelThicknessMeters, crustalThickness,
-                          minimumThinShellThicknessMeters});
+            thinShellInputsOut.lithosphereThicknessMeters[cellIndex] = mechanicalLithosphereThicknessMeters;
             // Cold solid buoyant continental crust carries a conductive continental root up to ~56 km over cool
             // mantle (Jordan 1978; Chapman 1986; Rudnick & Gao 2003), thinning smoothly down to ~32 km where local
             // keel-depth heating approaches the liquidus; composed via the shared symmetric helper also used after
@@ -515,8 +672,21 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
                 thinShellInputsOut.subductedSlabPullDirectionNorth[cellIndex] =
                     static_cast<double>(workingState.subductedSlabPullDirectionNorth[cellIndex]);
             }
-            thinShellInputsOut.intactYieldStressPascals[cellIndex] =
-                std::max(intactYield * cratonYieldMultiplier, 1.0e5);
+            // Integrate brittle-ductile yield envelope strictly over the actual 2D mechanical lithosphere [0, H_lith]
+            // with explicit pore-pressure ratio lambda (eliminating both 3D K-1 shell-thickness dependence and the
+            // compound H_keel + 2.5x craton yield double-boost).
+            const auto* dominantCrustEquation =
+                (dominantCrustalSpeciesKey > 0U && dominantCrustalSpeciesKey < maximumIndexedSpeciesKey)
+                    ? lookup.equations[dominantCrustalSpeciesKey]
+                    : basementEquation;
+            const MechanicalLithosphereYieldProfile yieldProfile = evaluateMechanicalLithosphereYieldProfile(
+                mechanicalLithosphereThicknessMeters, crustalThickness, crustalMeanDensity, safeMantleDensity,
+                safeGravity, authoritativeSkinTemperature, solidLithosphereBaseTemperature,
+                lithosphericPorePressureRatio, dominantCrustEquation, basementEquation, solidLithosphereCoherence,
+                effectiveKeelThicknessMeters);
+            thinShellInputsOut.intactYieldStressPascals[cellIndex] = yieldProfile.depthAveragedYieldStressPascals;
+            thinShellInputsOut.internalFrictionCoefficients[cellIndex] = yieldProfile.surfaceFrictionCoefficient;
+            (void)intactYield;
             const double maximumBoundedCreepViscosity = maximumLithosphereViscosityRatio * safeAsthenosphereViscosity;
             thinShellInputsOut.intactCreepViscosityPascalSeconds[cellIndex] =
                 std::clamp(interpolatedIntactCreep * cratonCreepMultiplier, safeAsthenosphereViscosity,
@@ -530,7 +700,7 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
             thinShellInputsOut.surfaceGravityMetersPerSecondSquared[cellIndex] = safeGravity;
             thinShellInputsOut.midLithosphereTemperatureKelvin[cellIndex] =
                 0.5 * (authoritativeSkinTemperature + solidLithosphereBaseTemperature);
-            upperMantleTemperaturesOut[cellIndex] = mantleTemperature;
+            upperMantleTemperaturesOut[cellIndex] = mantlePotentialTemperature;
             upperMantleDensitiesOut[cellIndex] = safeMantleDensity;
             // Physical mantle dynamic topography Delta_h_dyn = sigma_rr / (rho_mantle * g) from viscosity-stratified
             // Hager et al. (1985) upper-mantle radial normal stress, plus Parsons & Sclater (1977) / Turcotte &

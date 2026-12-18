@@ -233,14 +233,34 @@ inline void checkRheologyAndSolverContracts(int& failures) {
         const auto [strikeSlipRate, strikeSlipStress] = evaluateMode(1.0, -1.0);
         const double extensionToCompressionRatio = extensionStress / std::max(compressionStress, 1.0);
         const double strikeSlipToCompressionRatio = strikeSlipStress / std::max(compressionStress, 1.0);
+        const double expectedNormalSilicate = crustalSurface::computeAndersonNormalToThrustYieldRatio(0.60);
+        const double expectedStrikeSlipSilicate = crustalSurface::computeAndersonStrikeSlipToThrustYieldRatio(0.60);
+
+        // Verify local EOS friction mu controls Anderson ratios directly (e.g. metallic iron mu = 0.30).
+        inputs.internalFrictionCoefficients.assign(cellCountThree, 0.30);
+        const auto [ironExtensionRate, ironExtensionStress] = evaluateMode(1.0, 0.0);
+        const auto [ironCompressionRate, ironCompressionStress] = evaluateMode(-1.0, 0.0);
+        const auto [ironStrikeSlipRate, ironStrikeSlipStress] = evaluateMode(1.0, -1.0);
+        const double ironExtensionRatio = ironExtensionStress / std::max(ironCompressionStress, 1.0);
+        const double ironStrikeSlipRatio = ironStrikeSlipStress / std::max(ironCompressionStress, 1.0);
+        const double expectedNormalIron = crustalSurface::computeAndersonNormalToThrustYieldRatio(0.30);
+        const double expectedStrikeSlipIron = crustalSurface::computeAndersonStrikeSlipToThrustYieldRatio(0.30);
+
         requireSimulationCondition(
             failures,
             std::abs(extensionRate - prescribedStrainRate) / prescribedStrainRate < 1.0e-9 &&
                 std::abs(compressionRate - prescribedStrainRate) / prescribedStrainRate < 1.0e-9 &&
                 std::abs(strikeSlipRate - prescribedStrainRate) / prescribedStrainRate < 1.0e-9 &&
-                std::abs(extensionToCompressionRatio - 0.40) < 2.0e-3 &&
-                std::abs(strikeSlipToCompressionRatio - 0.70) < 2.0e-3,
-            "Mohr-Coulomb asymmetry yields at 0.40x in extension and 0.70x in strike-slip vs 1.00x compression");
+                std::abs(ironExtensionRate - prescribedStrainRate) / prescribedStrainRate < 1.0e-9 &&
+                std::abs(ironCompressionRate - prescribedStrainRate) / prescribedStrainRate < 1.0e-9 &&
+                std::abs(ironStrikeSlipRate - prescribedStrainRate) / prescribedStrainRate < 1.0e-9 &&
+                std::abs(extensionToCompressionRatio - expectedNormalSilicate) < 2.0e-3 &&
+                std::abs(strikeSlipToCompressionRatio - expectedStrikeSlipSilicate) < 2.0e-3 &&
+                std::abs(ironExtensionRatio - expectedNormalIron) < 2.0e-3 &&
+                std::abs(ironStrikeSlipRatio - expectedStrikeSlipIron) < 2.0e-3 &&
+                ironExtensionRatio > extensionToCompressionRatio + 0.15,
+            "CEB-17 Mohr-Coulomb Anderson ratios derive directly from local EOS friction mu across silicate "
+            "(mu=0.60: normal=0.321, strike-slip=0.486) and metallic iron (mu=0.30: normal=0.554, strike-slip=0.713)");
     }
 
     // 4. Divergence damage-dilution mass balance (DeRivean_Krok1 §5): pure mechanical stretching over a cold mantle
@@ -434,6 +454,48 @@ inline void checkRheologyAndSolverContracts(int& failures) {
             failures, std::abs(maximumObservedRatio - 5.0e4) < 1.0e-3,
             "Unified viscosity ratio cap: CrustalSurfaceConfiguration controls PopulateThinShellInputs with zero "
             "hidden 1e4 shadow clamp");
+
+        // CEB-17: 2D mechanical lithosphere [0, H_lith] yield envelope is strictly invariant across 3D K-1 shell
+        // thickness (halving or doubling K-1 radial thickness leaves intactYieldStressPascals bitwise identical),
+        // responds physically to explicit pore-pressure ratio lambda, and avoids craton keel double-boost.
+        auto fixedLithosphereSurface = *surfaceState;
+        fixedLithosphereSurface.thermalLithosphereThicknessMeters.assign(surfaceGrid.totalCellCount, 65000.0F);
+        fixedLithosphereSurface.depletedMantleKeelThicknessMeters.assign(surfaceGrid.totalCellCount, 0.0F);
+        fixedLithosphereSurface.surfaceSkinTemperatureKelvin.assign(surfaceGrid.totalCellCount, 270.0F);
+
+        world::MaterialFields thinShellFields = fields;
+        world::MaterialFields thickShellFields = fields;
+        for (std::uint32_t column = 0U; column < columnCount; ++column) {
+            const std::uint32_t surfaceCell = world::surfaceCellIndex(column, fields.radialLayerCount);
+            const double outerRadius = fields.outerRadiusMeters[surfaceCell];
+            thinShellFields.innerRadiusMeters[surfaceCell] = outerRadius - 45000.0;
+            thickShellFields.innerRadiusMeters[surfaceCell] = outerRadius - 190000.0;
+        }
+        crustalSurface::ThinShellCellInputs thinShellYieldInputs{};
+        crustalSurface::ThinShellCellInputs thickShellYieldInputs{};
+        crustalSurface::ThinShellCellInputs dryPoreYieldInputs{};
+        auto dryConfiguration = defaultConfiguration;
+        dryConfiguration.lithosphericPorePressureRatio = 0.0;
+        crustalSurface::populateThinShellInputs(surfaceGrid, *mapping, thinShellFields, initialized->material, lookup,
+                                                mantleInputs, fixedLithosphereSurface, defaultConfiguration,
+                                                thinShellYieldInputs, unusedTemperatures, unusedDensities,
+                                                unusedDynamic, unusedLithosphere);
+        crustalSurface::populateThinShellInputs(surfaceGrid, *mapping, thickShellFields, initialized->material, lookup,
+                                                mantleInputs, fixedLithosphereSurface, defaultConfiguration,
+                                                thickShellYieldInputs, unusedTemperatures, unusedDensities,
+                                                unusedDynamic, unusedLithosphere);
+        crustalSurface::populateThinShellInputs(surfaceGrid, *mapping, fields, initialized->material, lookup,
+                                                mantleInputs, fixedLithosphereSurface, dryConfiguration,
+                                                dryPoreYieldInputs, unusedTemperatures, unusedDensities, unusedDynamic,
+                                                unusedLithosphere);
+        const bool resolutionIndependentYield =
+            thinShellYieldInputs.intactYieldStressPascals == thickShellYieldInputs.intactYieldStressPascals;
+        const double hydratedMeanYield = thinShellYieldInputs.intactYieldStressPascals[0];
+        const double dryMeanYield = dryPoreYieldInputs.intactYieldStressPascals[0];
+        requireSimulationCondition(
+            failures, resolutionIndependentYield && hydratedMeanYield > 2.0e7 && dryMeanYield > 2.5 * hydratedMeanYield,
+            "CEB-17: 2D [0, H_lith] yield envelope is bitwise independent of 3D K-1 shell thickness (45 km vs 190 km) "
+            "and scales physically with explicit pore-pressure ratio lambda");
     }
 
     // 6. Seed 42 L=3/L=5 6-step SPD multigrid preconditioner regression (DeRivean_Krok1.md P1 #1):
@@ -800,7 +862,7 @@ inline void checkRheologyAndSolverContracts(int& failures) {
                 }
             }
             const auto exactSolidCoolingThicknessMeters = [&](double coherence) noexcept {
-                constexpr double diffusivity = 1.15e-6;
+                constexpr double diffusivity = 4.0 / (3300.0 * 1200.0);
                 constexpr double asymptoticThickness = 95000.0;
                 const double baseRate = (4.0 * diffusivity) / (asymptoticThickness * asymptoticThickness);
                 const double equilibrium = asymptoticThickness * coherence;

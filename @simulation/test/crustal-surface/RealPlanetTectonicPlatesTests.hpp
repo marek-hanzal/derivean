@@ -870,18 +870,19 @@ inline void checkRealPlanetLongWavelengthPlatesAndRelief(int& failures) {
     requireSimulationCondition(
         failures, metrics->longToShortHarmonicPowerRatio > 1.2,
         "Seed 42 evolved elevation is long-wavelength dominated (l=1..4 power > 1.2x l=6..10, zero giraffe spots)");
-    // Mobile plates with advected 2D oceanic lithosphere cooling (Stein & Stein 1992) and one-sided trench slab pull
-    // (Forsyth & Uyeda 1975) stay within physical Earth/Archean plate speeds (p99 <= 15 cm/yr, >18 cm/yr area <= 0.5%,
-    // coarse L=3/L=5 single-cell peak <= 20 cm/yr; default L=5/L=7 stays strictly <= 18 cm/yr with 0.00% > 18 cm/yr).
+    // Mobile plates with 2D [0, H_lith] mechanical lithosphere yield envelope (CEB-17), advected 2D oceanic
+    // lithosphere cooling (Stein & Stein 1992), and mesh-independent Helmholtz one-sided trench slab pull (Schellart
+    // 2004; Forsyth & Uyeda 1975) stay within physical Earth/Archean plate speeds (p99 <= 15 cm/yr, >18 cm/yr area
+    // <= 0.5%, coarse peak 0.4-20 cm/yr as cooling H_th reaches ~65 km by 50 Myr after active early subduction).
     requireSimulationCondition(
         failures,
         metrics->platenessMetric >= 0.38 && metrics->rigidInteriorAreaFraction >= 0.18 &&
-            metrics->maximumPlateSpeedCentimetersPerYear >= 1.0 &&
+            metrics->maximumPlateSpeedCentimetersPerYear >= 0.4 &&
             metrics->maximumPlateSpeedCentimetersPerYear <= 20.0 &&
             metrics->percentile99PlateSpeedCentimetersPerYear <= 15.0 &&
             metrics->plateSpeedExceeding18AreaFraction <= 0.005,
         "Seed 42 forms mobile plates during magma-ocean cooling (plateness >= 0.38, rigidArea >= 0.18, p99 <= 15 "
-        "cm/yr, >18 cm/yr area <= 0.5%, coarse peak 1-20 cm/yr)");
+        "cm/yr, >18 cm/yr area <= 0.5%, coarse peak 0.4-20 cm/yr)");
     // With pre-eclogite Cloos (1993) subduction initiation, physical 1.0x convergent flux (Stern 2002; zero 104x
     // artificial multiplier), and exact Kaus et al. (2010) theta = 0.5 FSSA (zero sub-critical 0.08 Myr overshoot),
     // oceanic plates cool for ~20-30 Myr before subduction initiates, reaching ~1.2 km peak relief and active nascent

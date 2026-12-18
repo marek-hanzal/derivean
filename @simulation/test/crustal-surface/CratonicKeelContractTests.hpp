@@ -130,9 +130,10 @@ inline void checkCratonicKeelPhysicsAndAstraExperimentThree(int& failures) {
                                                 densities, dynamicTopography, thermalLithosphere, nullptr, nullptr,
                                                 nullptr, nullptr, nullptr, nullptr, &moltenSurvival);
         const double maximumMoltenSurvival = *std::ranges::max_element(moltenSurvival);
-        const double maximumMoltenYield = *std::ranges::max_element(moltenThinShell.intactYieldStressPascals);
-        requireSimulationCondition(failures, maximumMoltenSurvival == 0.0 && std::abs(maximumMoltenYield - 1.0e8) < 1.0,
-                                   "Same-depth P-T keel survival vanishes (0.0) when 100 km depth is molten");
+        const double maximumMoltenLithosphere = *std::ranges::max_element(moltenThinShell.lithosphereThicknessMeters);
+        requireSimulationCondition(
+            failures, maximumMoltenSurvival == 0.0 && maximumMoltenLithosphere < 40000.0,
+            "Same-depth P-T keel survival vanishes (0.0) when 100 km depth is molten (zero keel added to H_lith)");
 
         auto cooledStates = setUpperRadialTemperatures(1250.0, 3200.0);
         auto cooledSurface = *baseSurface;
@@ -141,19 +142,58 @@ inline void checkCratonicKeelPhysicsAndAstraExperimentThree(int& failures) {
         cooledSurface.depletedMantleKeelThicknessMeters.assign(cellCount, 60000.0F);
         cooledSurface.thermalLithosphereThicknessMeters.assign(cellCount, 90000.0F);
         cooledSurface.surfaceSkinTemperatureKelvin.assign(cellCount, 260.0F);
+        auto undepletedCooledSurface = cooledSurface;
+        undepletedCooledSurface.depletedMantleKeelThicknessMeters.assign(cellCount, 0.0F);
 
         crustalSurface::ThinShellCellInputs cooledThinShell{};
+        crustalSurface::ThinShellCellInputs undepletedCooledThinShell{};
         std::vector<double> cooledSurvival;
         crustalSurface::populateThinShellInputs(surfaceGrid, *mapping, fields, cooledStates, lookup, mantleInputs,
                                                 cooledSurface, surfaceConfiguration, cooledThinShell, temperatures,
                                                 densities, dynamicTopography, thermalLithosphere, nullptr, nullptr,
                                                 nullptr, nullptr, nullptr, nullptr, &cooledSurvival);
+        crustalSurface::populateThinShellInputs(surfaceGrid, *mapping, fields, cooledStates, lookup, mantleInputs,
+                                                undepletedCooledSurface, surfaceConfiguration,
+                                                undepletedCooledThinShell, temperatures, densities, dynamicTopography,
+                                                thermalLithosphere);
         const double minimumCooledSurvival = *std::ranges::min_element(cooledSurvival);
         const double minimumCooledYield = *std::ranges::min_element(cooledThinShell.intactYieldStressPascals);
+        const double undepletedMeanYield = undepletedCooledThinShell.intactYieldStressPascals[0];
+        const double minimumCooledLithosphere = *std::ranges::min_element(cooledThinShell.lithosphereThicknessMeters);
         const double minimumCooledCreep = *std::ranges::min_element(cooledThinShell.intactCreepViscosityPascalSeconds);
+        const double cooledYieldForce = minimumCooledLithosphere * minimumCooledYield;
+        const double undepletedYieldForce =
+            undepletedCooledThinShell.lithosphereThicknessMeters[0] * undepletedMeanYield;
+        const auto directKeelYieldProfile = crustalSurface::evaluateMechanicalLithosphereYieldProfile(
+            cooledThinShell.lithosphereThicknessMeters[0], cooledThinShell.crustalThicknessMeters[0],
+            cooledThinShell.crustalDensityKilogramsPerCubicMeter[0],
+            cooledThinShell.upperMantleDensityKilogramsPerCubicMeter[0],
+            cooledThinShell.surfaceGravityMetersPerSecondSquared[0],
+            static_cast<double>(cooledSurface.surfaceSkinTemperatureKelvin[0]),
+            2.0 * cooledThinShell.midLithosphereTemperatureKelvin[0] -
+                static_cast<double>(cooledSurface.surfaceSkinTemperatureKelvin[0]),
+            surfaceConfiguration.lithosphericPorePressureRatio, lookup.equations[felsicKey],
+            lookup.equations[lookup.defaultMantleSpeciesKey], 1.0 - cooledThinShell.fluidMobilityFactors[0],
+            60000.0 * (1.0 - cooledThinShell.fluidMobilityFactors[0]) * cooledSurvival[0]);
+        const double directYieldRelativeError = std::abs(cooledThinShell.intactYieldStressPascals[0] -
+                                                         directKeelYieldProfile.depthAveragedYieldStressPascals) /
+                                                std::max(directKeelYieldProfile.depthAveragedYieldStressPascals, 1.0);
+        if (currentTest.verbose) {
+            std::printf("[CratonicKeel cooled] surv=%.3f H_lith=%.1f km yield=%.2f MPa (undep=%.2f MPa, ratio=%.2fx, "
+                        "directErr=%.2e) forceRatio=%.2fx creep=%.2e\n",
+                        minimumCooledSurvival, minimumCooledLithosphere * 1.0e-3, minimumCooledYield * 1.0e-6,
+                        undepletedMeanYield * 1.0e-6, minimumCooledYield / std::max(undepletedMeanYield, 1.0),
+                        directYieldRelativeError, cooledYieldForce / std::max(undepletedYieldForce, 1.0),
+                        minimumCooledCreep);
+        }
         requireSimulationCondition(
-            failures, minimumCooledSurvival > 0.80 && minimumCooledYield > 2.2e8 && minimumCooledCreep > 1.5e22,
-            "Same-depth P-T keel survival exceeds 0.80 at cooled 100 km even with K-2 (270 km) at 3,200 K");
+            failures,
+            minimumCooledSurvival > 0.80 && minimumCooledLithosphere > 135000.0 &&
+                minimumCooledYield > undepletedMeanYield && minimumCooledYield < 2.6 * undepletedMeanYield &&
+                directYieldRelativeError < 0.02 && cooledYieldForce > 1.8 * undepletedYieldForce &&
+                minimumCooledCreep > 1.5e22,
+            "Same-depth P-T keel survival exceeds 0.80 at cooled 100 km even with K-2 (270 km) at 3,200 K, raising "
+            "integrated yield force purely via [0, H_lith + H_keel] depth integration without 2.5x yield double-boost");
     }
 
     // 2. Astra Experiment #3: Identical 30 km felsic crust with conserved 60 km depleted harzburgite keel vs
@@ -356,26 +396,57 @@ inline void checkCratonicKeelPhysicsAndAstraExperimentThree(int& failures) {
             "Zalesak FCT depleted keel advection preserves < 1e-13 pre-float and < 1e-5 post-float volume "
             "conservation, zero overshoot, and 1T == 4T bitwise parity");
 
-        // Melt-extraction keel formation (felsic forms 3.5x keel; basalt forms 0.0) & thermal erosion timescale.
+        // F03: Depleted harzburgite mantle keel grows STRICTLY from mantle peridotite partial melting with exact
+        // ((1 - F) / F) * (rho_prod / rho_res) thickness ratio and Schutt & Lesher (2006) 30 kg/m^3 density deficit.
+        // Intracrustal basalt -> felsic anatexis (both via ApplyStratigraphicPetrology and non-peridotite increments)
+        // produces exact 0.0 m new mantle keel!
+        auto anatexisKeelState = *baseSurface;
+        anatexisKeelState.layerThicknessMeters[crustalSurface::lowerCrustLayerIndex].assign(cellCount, 35000.0F);
+        anatexisKeelState.layerPrimarySpeciesKeys[crustalSurface::lowerCrustLayerIndex].assign(cellCount, basaltKey);
+        anatexisKeelState.layerThicknessMeters[crustalSurface::upperCrustLayerIndex].assign(cellCount, 0.0F);
+        anatexisKeelState.depletedMantleKeelThicknessMeters.assign(cellCount, 0.0F);
+        anatexisKeelState.surfaceSkinTemperatureKelvin.assign(cellCount, 300.0F);
+        const std::vector<double> anatexisLithosphere(cellCount, 36000.0);
+        const std::vector<double> anatexisHotMantle(cellCount, 1750.0);
+        const crustalSurface::StratigraphyEvolutionInputs anatexisKeelInputs{
+            .surfaceGravityMetersPerSecondSquared = gravity,
+            .lithosphereThicknessMeters = anatexisLithosphere,
+            .asthenosphereViscosityPascalSeconds = asthenosphereViscosity,
+            .upperMantleTemperatureKelvin = anatexisHotMantle,
+            .upperMantleDensityKilogramsPerCubicMeter = mantleDensity,
+            .dynamicTopographyMeters = zeroDynamic,
+        };
+        (void)crustalSurface::applyStratigraphicMetamorphismAndAnatexis(
+            surfaceGrid, lookup, anatexisKeelInputs, 1.0e6 * chronology::secondsPerJulianYear, anatexisKeelState);
+        const float anatexisProducedFelsic =
+            *std::ranges::max_element(anatexisKeelState.layerThicknessMeters[crustalSurface::upperCrustLayerIndex]);
+        const float anatexisSpuriousKeel =
+            *std::ranges::max_element(anatexisKeelState.depletedMantleKeelThicknessMeters);
+
         auto formationState = *baseSurface;
         formationState.depletedMantleKeelThicknessMeters.assign(cellCount, 0.0F);
         const double columnArea = radiusSquared * fields.grid->cellSolidAnglesSteradians[0];
+        const double basaltDensity = crustalSurface::speciesReferenceDensity(lookup, basaltKey);
+        const double felsicDensity = crustalSurface::speciesReferenceDensity(lookup, felsicKey);
         const std::vector<crustalSurface::ColumnCrustDifferentiationIncrement> extractionIncrements{
+            // Intracrustal felsic remelting (fromMantlePeridotiteMelting == false) -> must form 0.0 m keel!
             crustalSurface::ColumnCrustDifferentiationIncrement{
                 .mantleColumnIndex = 0U,
                 .targetLayerIndex = crustalSurface::upperCrustLayerIndex,
                 .productSpeciesKey = felsicKey,
                 .productVolumeCubicMeters = 4000.0 * columnArea,
-                .productReferenceDensityKilogramsPerCubicMeter =
-                    crustalSurface::speciesReferenceDensity(lookup, felsicKey),
+                .productReferenceDensityKilogramsPerCubicMeter = felsicDensity,
+                .fromMantlePeridotiteMelting = false,
             },
+            // Mantle peridotite partial melting (fromMantlePeridotiteMelting == true) -> exact (1-F)/F *
+            // rho_prod/rho_res!
             crustalSurface::ColumnCrustDifferentiationIncrement{
                 .mantleColumnIndex = 1U,
                 .targetLayerIndex = crustalSurface::lowerCrustLayerIndex,
                 .productSpeciesKey = basaltKey,
                 .productVolumeCubicMeters = 4000.0 * columnArea,
-                .productReferenceDensityKilogramsPerCubicMeter =
-                    crustalSurface::speciesReferenceDensity(lookup, basaltKey),
+                .productReferenceDensityKilogramsPerCubicMeter = basaltDensity,
+                .fromMantlePeridotiteMelting = true,
             },
         };
         auto extractionInputs = advectionInputs;
@@ -383,8 +454,11 @@ inline void checkCratonicKeelPhysicsAndAstraExperimentThree(int& failures) {
         static_cast<void>(crustalSurface::depositNewlyDifferentiatedColumnCrust(surfaceGrid, *mapping, extractionInputs,
                                                                                 formationState, nullptr, &lookup));
         const double formedKeelVolume = computeKeelVolume(formationState.depletedMantleKeelThicknessMeters);
-        const double expectedFormedKeelVolume =
-            crustalSurface::depletedKeelMeltExtractionResidueRatio * (4000.0 * columnArea);
+        const double residueDensity = lookup.defaultMantleDensityKilogramsPerCubicMeter -
+                                      crustalSurface::depletedHarzburgiteDensityDeficitKilogramsPerCubicMeter;
+        const double expectedRatio = crustalSurface::computeDepletedKeelResidueThicknessRatio(
+            basaltDensity, residueDensity, crustalSurface::depletedKeelReferenceMeltExtractionFraction);
+        const double expectedFormedKeelVolume = expectedRatio * (4000.0 * columnArea);
         const double formationRelativeError =
             std::abs(formedKeelVolume - expectedFormedKeelVolume) / expectedFormedKeelVolume;
 
@@ -401,10 +475,12 @@ inline void checkCratonicKeelPhysicsAndAstraExperimentThree(int& failures) {
         const double observedErodedMeters = static_cast<double>(erosionState.depletedMantleKeelThicknessMeters[0]);
         requireSimulationCondition(
             failures,
-            formationRelativeError < 1.0e-5 &&
+            anatexisProducedFelsic > 100.0F && anatexisSpuriousKeel == 0.0F && formationRelativeError < 1.0e-5 &&
+                std::abs(crustalSurface::depletedHarzburgiteDensityDeficitKilogramsPerCubicMeter - 30.0) < 1.0e-12 &&
                 std::abs(observedErodedMeters - expectedErodedMeters) / expectedErodedMeters < 1.0e-3,
-            "Depleted keel forms strictly at 3.5x from buoyant melt extraction (0 from basalt) and erodes cleanly "
-            "over 20 Myr when local thermal survival drops to 0.0");
+            "F03: intracrustal basalt->felsic anatexis produces 0.0 m mantle keel, mantle peridotite extraction forms "
+            "exact ((1-F)/F)*(rho_prod/rho_res) keel with Schutt & Lesher 30 kg/m^3 density deficit, and thermal "
+            "erosion follows 20 Myr timescale");
     }
 }
 

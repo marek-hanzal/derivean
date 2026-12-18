@@ -137,7 +137,7 @@ inline void checkGiantImpactCracksRigidPlateAndMoltenOceanAccounting(int& failur
     }
     thinShellInputs.lithosphereThicknessMeters.assign(cellCount, 45'000.0);
     thinShellInputs.intactCreepViscosityPascalSeconds.assign(cellCount, 2.0e23);
-    thinShellInputs.intactYieldStressPascals.assign(cellCount, 9.0e7);
+    thinShellInputs.intactYieldStressPascals.assign(cellCount, 1.35e7);
     thinShellInputs.asthenosphereViscosityPascalSeconds.assign(cellCount, 1.0e19);
     thinShellInputs.fluidMobilityFactors.assign(cellCount, 0.0);
     thinShellInputs.crustalThicknessMeters.assign(cellCount, 20'000.0);

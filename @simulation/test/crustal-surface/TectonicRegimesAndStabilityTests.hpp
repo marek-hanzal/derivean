@@ -170,7 +170,8 @@ inline void checkSingleCellSpikeMonotonicityAndColdMountainRetention(int& failur
             thinInputs.basalMantleVelocityNorthMetersPerSecond.assign(cellCount, 0.0);
             thinInputs.lithosphereThicknessMeters = lithosphere;
             thinInputs.intactCreepViscosityPascalSeconds.assign(cellCount, 1.0e23);
-            thinInputs.intactYieldStressPascals.assign(cellCount, 8.0e7);
+            // Hydrated effective yield matching the former 0.15 * 8.0e7 Pa dry synthetic fixture input.
+            thinInputs.intactYieldStressPascals.assign(cellCount, 1.2e7);
             thinInputs.asthenosphereViscosityPascalSeconds = asthenosphereViscosity;
             thinInputs.fluidMobilityFactors.assign(cellCount, 0.0);
             thinInputs.crustalThicknessMeters.resize(cellCount, 0.0);

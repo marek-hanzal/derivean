@@ -2,6 +2,7 @@
 
 #include "chronology/constant/JulianTime.hpp"
 #include "crustal-surface/fn/AdvectCrustalStratigraphy.hpp"
+#include "crustal-surface/fn/ApplyContinuousRidgeDecompression.hpp"
 #include "crustal-surface/fn/ApplyConvergentSubductionAndArcs.hpp"
 #include "crustal-surface/fn/ApplyStratigraphicPetrology.hpp"
 #include "crustal-surface/fn/InitializeCrustalSurface.hpp"
@@ -11,6 +12,7 @@
 #include "crustal-tectonics/fn/ApplyCrustalSurfaceMantleFeedback.hpp"
 #include "crustal-tectonics/fn/BuildCrustalEdgeTransport.hpp"
 #include "crustal-tectonics/fn/ClassifyAndersonFault.hpp"
+#include "crustal-tectonics/fn/EvaluateBuoyantMeltColumnRate.hpp"
 #include "crustal-tectonics/fn/EvaluateLithosphericStress.hpp"
 #include "crustal-tectonics/fn/EvolveConvectionAndTectonics.hpp"
 #include "crustal-tectonics/fn/SyncSurfaceContinentalCrust.hpp"
@@ -1819,6 +1821,137 @@ void checkThreeDimensionalBinghamPoiseuilleSlotThreshold(int& failures) {
         "exact 0.0 flow above old tau_y/(rho*g) but below slot threshold, and exact mobility*excess above");
 }
 
+void checkUnifiedDecompressionMeltAndNeutralBuoyancy(int& failures) {
+    // 1. CEB-25: Unified McKenzie & Bickle (1988) adiabatic decompression melt column integral increases smoothly
+    //    with higher mantle potential temperature T_p and thinner H_lith, produces realistic ~6-8 km MORB crust
+    //    at T_p = 1,600 K / H_lith = 4 km without a hardcoded 7 km target, and vanishes identically when
+    //    P_LAB = rho_m * g * H_lith exceeds the solidus intersection pressure P_solidus.
+    const auto& mantleEquation = thermodynamics::forsteriteEquationOfState;
+    constexpr double mantleDensity = 3300.0;
+    constexpr double basaltDensity = 2950.0;
+    constexpr double gravity = 9.81;
+
+    const auto coolRidge = crustalSurface::evaluateAdiabaticDecompressionMeltColumn(
+        mantleEquation, 1550.0, 4000.0, mantleDensity, basaltDensity, gravity);
+    const auto earthRidge = crustalSurface::evaluateAdiabaticDecompressionMeltColumn(
+        mantleEquation, 1600.0, 4000.0, mantleDensity, basaltDensity, gravity);
+    const auto warmRidge = crustalSurface::evaluateAdiabaticDecompressionMeltColumn(
+        mantleEquation, 1700.0, 4000.0, mantleDensity, basaltDensity, gravity);
+    const auto midLidEarth = crustalSurface::evaluateAdiabaticDecompressionMeltColumn(
+        mantleEquation, 1600.0, 30000.0, mantleDensity, basaltDensity, gravity);
+    const auto thickLidZeroMelt = crustalSurface::evaluateAdiabaticDecompressionMeltColumn(
+        mantleEquation, 1600.0, 80000.0, mantleDensity, basaltDensity, gravity);
+    const double eosDiffusivity =
+        crustalSurface::computeBasementThermalDiffusivitySquareMetersPerSecond(&mantleEquation);
+    const double expectedDiffusivity = 4.0 / (3300.0 * 1200.0);
+
+    requireSimulationCondition(
+        failures,
+        coolRidge.meltColumnThicknessMeters > 0.0 &&
+            coolRidge.meltColumnThicknessMeters < earthRidge.meltColumnThicknessMeters &&
+            earthRidge.meltColumnThicknessMeters > 5500.0 && earthRidge.meltColumnThicknessMeters < 9000.0 &&
+            earthRidge.meltColumnThicknessMeters < warmRidge.meltColumnThicknessMeters &&
+            midLidEarth.meltColumnThicknessMeters > 0.0 &&
+            midLidEarth.meltColumnThicknessMeters < earthRidge.meltColumnThicknessMeters &&
+            thickLidZeroMelt.meltColumnThicknessMeters == 0.0 &&
+            std::abs(eosDiffusivity - expectedDiffusivity) < 1.0e-15,
+        "CEB-25: McKenzie & Bickle adiabatic decompression melt increases smoothly with T_p and thinner H_lith, "
+        "vanishes identically when P_LAB >= P_solidus, and derives kappa = k / (rho_0 * c_p) from EOS");
+
+    // 2. CEB-19: Physical 1-3 mm olivine grain size (2 mm default, zero 8e5 fudge factor; halving grain size quarters
+    //    Darcy velocity exactly by 0.25x) and Ryan (1987) actual EOS melt-vs-crust neutral buoyancy stalling cleanly
+    //    when rho_melt >= rho_crust.
+    planetInitialization::PlanetInitializationConfiguration initializationConfiguration{};
+    initializationConfiguration.seed = 42U;
+    initializationConfiguration.subdivisionLevel = 2U;
+    initializationConfiguration.radialLayerCount = 8U;
+    initializationConfiguration.potentialTemperatureKelvin = 2300.0;
+    initializationConfiguration.mixingAmplitude = 0.0;
+    auto initialized = planetInitialization::initializePlanet(initializationConfiguration);
+    requireSimulationCondition(failures, initialized.has_value(), "CEB-19 neutral-buoyancy fixture initializes");
+    if (!initialized) {
+        return;
+    }
+
+    const auto laws = thermodynamics::defaultComponentLaws();
+    world::MaterialFields fields = *initialized->matter->fields;
+    const std::uint32_t layerCount = fields.radialLayerCount;
+    const std::uint32_t surfaceCell = world::surfaceCellIndex(0U, layerCount);
+    const std::uint32_t sourceCell = world::columnCellIndex(0U, layerCount - 2U, layerCount);
+    fields.internalEnergyJoules[surfaceCell] *= 0.40;
+    auto states = thermodynamics::recoverMaterialStates(fields, laws);
+    requireSimulationCondition(failures, states.has_value(), "CEB-19 neutral-buoyancy fixture recovers EOS");
+    if (!states) {
+        return;
+    }
+
+    const auto twoLayerTable = crustalTectonics::unpackBuoyantMeltTwoLayerSpeciesTable(fields, laws);
+    const std::size_t speciesCount = twoLayerTable.catalog.componentKeys.size();
+    const std::span<const double> sourceSlice(twoLayerTable.sourceSpeciesMassesKilograms.data(), speciesCount);
+    const std::span<const double> surfaceSlice(twoLayerTable.surfaceSpeciesMassesKilograms.data(), speciesCount);
+
+    crustalTectonics::TectonicColumnDiagnostics diagnostics{};
+    diagnostics.horizontalDivergencePerSecond = 2.0e-14;
+    diagnostics.shearStrainRatePerSecond = 1.0e-14;
+    diagnostics.deviatoricStressPascals = 2.0e8;
+    diagnostics.yieldStressPascals = 1.0e8;
+
+    crustalTectonics::BuoyantMeltColumnContext context{
+        .columnIndex = 0U,
+        .surfaceCellIndex = surfaceCell,
+        .primarySourceCellIndex = sourceCell,
+        .radialUpwellingSpeedMetersPerSecond = 2.0e-9,
+        .sourceViscosityPascalSeconds = 1.0e19,
+        .drivingStressPascals = 2.0e8,
+        .conductiveCrustThicknessMeters = 12000.0,
+        .surfaceSolidFraction = 1.0,
+        .peakLithosphericStrengthPascals = 1.0e8,
+        .cohesionPascals = 1.0e7,
+        .accumulatedPlasticStrain = 0.25,
+        .totalPlanetMassKilograms = initialized->totalMassKilograms,
+        .durationSeconds = 5.0e5 * chronology::secondsPerJulianYear,
+        .authoritativeCrustDensityKilogramsPerCubicMeter = 3000.0,
+    };
+    auto configuration = crustalTectonics::makeDefaultCrustalTectonicsConfiguration();
+    auto halfGrainConfiguration = configuration;
+    halfGrainConfiguration.mantleOlivineGrainSizeMeters = 0.5 * configuration.mantleOlivineGrainSizeMeters;
+
+    crustalTectonics::BuoyantMeltColumnScratch scratch{};
+    const auto buoyantSample = crustalTectonics::evaluateDenseBuoyantMeltColumnRate(
+        fields, *states, twoLayerTable.catalog, sourceSlice, surfaceSlice, diagnostics, context, configuration, 1.0,
+        false, scratch);
+    const auto halfGrainSample = crustalTectonics::evaluateDenseBuoyantMeltColumnRate(
+        fields, *states, twoLayerTable.catalog, sourceSlice, surfaceSlice, diagnostics, context, halfGrainConfiguration,
+        1.0, false, scratch);
+
+    // Set overlying crust density equal to and below ascending melt density -> must stall cleanly at 0.0 m/s!
+    auto neutralContext = context;
+    neutralContext.authoritativeCrustDensityKilogramsPerCubicMeter =
+        buoyantSample.meltProbe.ascendingMeltDensityKilogramsPerCubicMeter;
+    auto denseMeltContext = context;
+    denseMeltContext.authoritativeCrustDensityKilogramsPerCubicMeter =
+        buoyantSample.meltProbe.ascendingMeltDensityKilogramsPerCubicMeter - 100.0;
+    const auto neutralSample = crustalTectonics::evaluateDenseBuoyantMeltColumnRate(
+        fields, *states, twoLayerTable.catalog, sourceSlice, surfaceSlice, diagnostics, neutralContext, configuration,
+        1.0, false, scratch);
+    const auto denseMeltSample = crustalTectonics::evaluateDenseBuoyantMeltColumnRate(
+        fields, *states, twoLayerTable.catalog, sourceSlice, surfaceSlice, diagnostics, denseMeltContext, configuration,
+        1.0, false, scratch);
+
+    const double grainScalingRatio =
+        buoyantSample.darcyEruptionSpeedMetersPerSecond > 0.0
+            ? (halfGrainSample.darcyEruptionSpeedMetersPerSecond / buoyantSample.darcyEruptionSpeedMetersPerSecond)
+            : 0.0;
+    requireSimulationCondition(
+        failures,
+        std::abs(configuration.mantleOlivineGrainSizeMeters - 2.0e-3) < 1.0e-12 &&
+            buoyantSample.darcyEruptionSpeedMetersPerSecond > 0.0 && std::abs(grainScalingRatio - 0.25) < 1.0e-12 &&
+            neutralSample.darcyEruptionSpeedMetersPerSecond == 0.0 &&
+            denseMeltSample.darcyEruptionSpeedMetersPerSecond == 0.0,
+        "CEB-19: Kozeny-Carman ascent uses physical 2 mm olivine grain size (exact a^2 scaling, zero 8e5 fudge) "
+        "and Ryan (1987) EOS melt-vs-crust buoyancy stalls cleanly when rho_melt >= rho_crust");
+}
+
 } // namespace
 
 void runCrustalTectonicsPhysicsAuditCoreTests(int& failures);
@@ -1837,6 +1970,7 @@ int runCrustalTectonicsCoreTests() {
     checkSinkhornAreaPreservingMantleSurfaceTransfer(failures);
     checkOrdinarySubductionChemicalReturnToUpperMantle(failures);
     checkThreeDimensionalBinghamPoiseuilleSlotThreshold(failures);
+    checkUnifiedDecompressionMeltAndNeutralBuoyancy(failures);
     runCrustalTectonicsPhysicsAuditCoreTests(failures);
     return failures;
 }

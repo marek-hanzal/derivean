@@ -1,6 +1,8 @@
-// Cohesive one-sided trench slab-pull body-force assembly (~370 lines): hands off persistent negative slab buoyancy
-// strictly seaward across the subducting plate with caustic-free conservative Neumann-walled flexural diffusion and
-// exact 3x3 analytical zero-net-global-torque projection.
+// Cohesive one-sided trench slab-pull body-force assembly (~405 lines): distributes persistent negative slab buoyancy
+// strictly across the subducting plate via a mesh-independent area-weighted implicit spherical Helmholtz flexural
+// solve (M + L_flex^2 K) u = F_raw (homogeneous Neumann wall on landward overriding-plate cells, physical flexural
+// length L_flex = (4 * D_flex / (rho_m * g))^(1/4) ~ 100 km, deterministic parallel Jacobi-PCG with 1T == NT bitwise
+// parity) and exact 3x3 analytical zero-net-global-torque projection.
 #include "crustal-surface/fn/ApplyTrenchSlabPullForces.hpp"
 
 #include "matter/fn/MaterialTotals.hpp"
@@ -12,19 +14,22 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <numbers>
 #include <vector>
 
 namespace derivean::simulation::crustalSurface {
 namespace {
 
-// Conrad & Lithgow-Bertelloni (2002) / Forsyth & Uyeda (1975): ~8% of hanging upper-mantle slab negative buoyancy
-// transmits into net horizontal plate pull after mantle viscous drag and trench slab-bending resistance (~2.2e12 N/m
-// for mature 660 km slabs), coupled across the ~500 km seaward flexural/membrane outer-rise zone of the subducting
-// plate via caustic-free conservative diffusion rather than as a singular point impulse on the damaged trench hinge.
+// Schellart (2004, GRL 31, L07611): ~8-12% of hanging upper-mantle slab negative buoyancy transmits into net
+// horizontal plate pull after mantle viscous drag and trench slab-bending resistance.
 constexpr double slabPullTransmissionEfficiency = 0.08;
-constexpr double seawardFlexuralCouplingWidthMeters = 500000.0;
-constexpr double flexuralDiffusionSelfKeepFraction = 0.40;
+// Turcotte & Schubert (2014, §3.16) oceanic elastic lithosphere parameters for flexural length L_flex ~ 100 km.
+constexpr double oceanicLithosphereYoungModulusPascals = 70.0e9;
+constexpr double oceanicLithospherePoissonRatio = 0.25;
+constexpr double elasticToMechanicalLithosphereThicknessRatio = 0.65;
+constexpr double minimumElasticLithosphereThicknessMeters = 25000.0;
+constexpr double maximumElasticLithosphereThicknessMeters = 65000.0;
+constexpr std::uint32_t maximumHelmholtzConjugateGradientIterations = 128U;
+constexpr double helmholtzRelativeResidualTolerance = 1.0e-10;
 constexpr std::uint32_t slabPullChunkSize = 2048U;
 
 // Solves a symmetric 3x3 linear system J * omega = torque analytically via cofactors.
@@ -64,6 +69,21 @@ constexpr std::uint32_t slabPullChunkSize = 2048U;
 
 } // namespace
 
+double computeLithosphericFlexuralLengthMeters(double lithosphereThicknessMeters,
+                                               double mantleDensityKilogramsPerCubicMeter,
+                                               double gravityMetersPerSecondSquared) noexcept {
+    const double elasticThicknessMeters =
+        std::clamp(elasticToMechanicalLithosphereThicknessRatio * std::max(lithosphereThicknessMeters, 1000.0),
+                   minimumElasticLithosphereThicknessMeters, maximumElasticLithosphereThicknessMeters);
+    const double flexuralRigidityNewtonMeters =
+        (oceanicLithosphereYoungModulusPascals * elasticThicknessMeters * elasticThicknessMeters *
+         elasticThicknessMeters) /
+        (12.0 * (1.0 - oceanicLithospherePoissonRatio * oceanicLithospherePoissonRatio));
+    const double restoringBuoyancyNewtonsPerCubicMeter =
+        std::max(mantleDensityKilogramsPerCubicMeter, 1.0) * std::max(gravityMetersPerSecondSquared, 0.1);
+    return std::pow((4.0 * flexuralRigidityNewtonMeters) / restoringBuoyancyNewtonsPerCubicMeter, 0.25);
+}
+
 void addOneSidedTrenchSlabPullForces(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
                                      double planetRadiusMeters, const ThinShellCellInputs& inputs,
                                      double slabPullCouplingFactor, std::span<double> rightHandSideNewtonsInOut,
@@ -87,6 +107,8 @@ void addOneSidedTrenchSlabPullForces(const world::voronoiSphere::VoronoiSphereGr
 
     const double radiusSquared = planetRadiusMeters * planetRadiusMeters;
     const double effectiveCoupling = slabPullCouplingFactor * slabPullTransmissionEfficiency;
+    const bool hasLithosphereThickness = inputs.lithosphereThicknessMeters.size() == cellCount;
+    const bool hasMantleDensity = inputs.upperMantleDensityKilogramsPerCubicMeter.size() == cellCount;
     const std::size_t chunkCount =
         std::max<std::size_t>(1U, (static_cast<std::size_t>(cellCount) + slabPullChunkSize - 1U) / slabPullChunkSize);
     const auto dispatchCellChunks = [&](auto&& callback) {
@@ -99,16 +121,24 @@ void addOneSidedTrenchSlabPullForces(const world::voronoiSphere::VoronoiSphereGr
         }
     };
 
+    std::vector<double> cellAreasSquareMeters(cellCount, 0.0);
     std::vector<core::Vector3Double> frontForces3D(cellCount, core::Vector3Double{0.0, 0.0, 0.0});
     std::vector<core::Vector3Double> frontPullDirections3D(cellCount, core::Vector3Double{0.0, 0.0, 0.0});
-    std::vector<double> seawardNeighborWeightSums(cellCount, 0.0);
+    std::vector<std::uint8_t> isActiveTrenchCell(cellCount, 0U);
+    std::vector<double> chunkWeightedFlexuralLengths(chunkCount, 0.0);
+    std::vector<double> chunkForceWeights(chunkCount, 0.0);
 
-    // Pass 1: Evaluate raw trench-cell pull vector from persistent slab negative buoyancy.
+    // Pass 1: Evaluate raw trench-cell pull vector [N] from persistent slab negative buoyancy and compute a
+    // buoyancy-weighted physical flexural length L_flex = (4 * D_flex / (rho_m * g))^(1/4) independent of mesh dx.
     dispatchCellChunks([&](std::size_t chunkIndex) noexcept {
         const std::uint32_t beginCell = static_cast<std::uint32_t>(chunkIndex * slabPullChunkSize);
         const std::uint32_t endCell =
             static_cast<std::uint32_t>(std::min<std::size_t>(beginCell + slabPullChunkSize, cellCount));
+        world::CompensatedSum weightedFlexuralSum{};
+        world::CompensatedSum weightSum{};
         for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+            const double cellArea = radiusSquared * surfaceGrid.cellSolidAnglesSteradians[cellIndex];
+            cellAreasSquareMeters[cellIndex] = cellArea;
             const double slabMassPerArea = inputs.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter[cellIndex];
             if (!(slabMassPerArea > 0.0)) {
                 continue;
@@ -121,7 +151,6 @@ void addOneSidedTrenchSlabPullForces(const world::voronoiSphere::VoronoiSphereGr
             }
             const double solidCoherence = std::clamp(1.0 - inputs.fluidMobilityFactors[cellIndex], 0.0, 1.0);
             const double gravity = std::max(inputs.surfaceGravityMetersPerSecondSquared[cellIndex], 0.0);
-            const double cellArea = radiusSquared * surfaceGrid.cellSolidAnglesSteradians[cellIndex];
             const double forceMagnitudeNewtons =
                 effectiveCoupling * gravity * slabMassPerArea * cellArea * solidCoherence;
             if (!(forceMagnitudeNewtons > 0.0)) {
@@ -134,52 +163,46 @@ void addOneSidedTrenchSlabPullForces(const world::voronoiSphere::VoronoiSphereGr
                                  core::scaleVector(surfaceGrid.cellNorthTangents[cellIndex], unitNorth));
             frontPullDirections3D[cellIndex] = unitPullDirection;
             frontForces3D[cellIndex] = core::scaleVector(unitPullDirection, forceMagnitudeNewtons);
+            isActiveTrenchCell[cellIndex] = 1U;
+
+            const double localLithosphereThickness =
+                hasLithosphereThickness ? inputs.lithosphereThicknessMeters[cellIndex] : 75000.0;
+            const double localMantleDensity =
+                hasMantleDensity ? inputs.upperMantleDensityKilogramsPerCubicMeter[cellIndex] : 3300.0;
+            const double localFlexuralLength =
+                computeLithosphericFlexuralLengthMeters(localLithosphereThickness, localMantleDensity, gravity);
+            world::accumulate(weightedFlexuralSum, forceMagnitudeNewtons * localFlexuralLength);
+            world::accumulate(weightSum, forceMagnitudeNewtons);
         }
+        chunkWeightedFlexuralLengths[chunkIndex] = world::combined(weightedFlexuralSum);
+        chunkForceWeights[chunkIndex] = world::combined(weightSum);
     });
 
-    // Pass 2a: Strict one-hop seaward handoff from the shattered trench hinge onto the subducting plate, while marking
-    // landward overriding-plate cells as a Neumann barrier so subsequent flexural smoothing never leaks across the
-    // trench onto the overriding plate.
+    world::CompensatedSum totalWeightedFlexural{};
+    world::CompensatedSum totalForceWeight{};
+    for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+        world::accumulate(totalWeightedFlexural, chunkWeightedFlexuralLengths[chunkIndex]);
+        world::accumulate(totalForceWeight, chunkForceWeights[chunkIndex]);
+    }
+    const double combinedForceWeight = world::combined(totalForceWeight);
+    if (!(combinedForceWeight > 0.0)) {
+        return;
+    }
+    const double flexuralLengthMeters = world::combined(totalWeightedFlexural) / combinedForceWeight;
+    const double flexuralLengthSquared = flexuralLengthMeters * flexuralLengthMeters;
+
+    // Pass 2a: Identify landward overriding-plate cells immediately behind active trenches so the implicit spherical
+    // Helmholtz operator enforces an exact homogeneous Neumann barrier along the trench suture (zero slab-pull leakage
+    // onto the overriding plate, and zero mesh-dependent 1-hop dx shift on the subducting plate).
+    std::vector<std::uint8_t> isOverridingPlateCell(cellCount, 0U);
     dispatchCellChunks([&](std::size_t chunkIndex) noexcept {
         const std::uint32_t beginCell = static_cast<std::uint32_t>(chunkIndex * slabPullChunkSize);
         const std::uint32_t endCell =
             static_cast<std::uint32_t>(std::min<std::size_t>(beginCell + slabPullChunkSize, cellCount));
         for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
-            const double forceLength = core::computeVectorLength(frontForces3D[cellIndex]);
-            if (!(forceLength > 0.0)) {
-                seawardNeighborWeightSums[cellIndex] = 0.0;
+            if (isActiveTrenchCell[cellIndex] != 0U) {
                 continue;
             }
-            const core::Vector3Double& unitPullDirection = frontPullDirections3D[cellIndex];
-            const std::uint8_t neighborCount = surfaceGrid.cellPolygonVertexCounts[cellIndex];
-            double seawardSum = 0.0;
-            for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-                const std::uint32_t edgeIndex = surfaceGrid.cellIncidentEdgeIndices[cellIndex][slot];
-                const std::int8_t edgeSign = surfaceGrid.cellIncidentEdgeSigns[cellIndex][slot];
-                const auto& edge = surfaceGrid.edges[edgeIndex];
-                const core::Vector3Double& outwardFromSelf =
-                    (edgeSign > 0) ? edge.outwardTangentFromFirst : edge.outwardTangentFromSecond;
-                const double seawardAlignment = -core::computeDotProduct(outwardFromSelf, unitPullDirection);
-                if (seawardAlignment > 0.0) {
-                    seawardSum += seawardAlignment;
-                }
-            }
-            seawardNeighborWeightSums[cellIndex] = seawardSum;
-        }
-    });
-
-    std::vector<std::uint8_t> isOverridingPlateCell(cellCount, 0U);
-    std::vector<core::Vector3Double> diffusedForces3D(cellCount, core::Vector3Double{0.0, 0.0, 0.0});
-    std::vector<core::Vector3Double> nextForces3D(cellCount, core::Vector3Double{0.0, 0.0, 0.0});
-
-    dispatchCellChunks([&](std::size_t chunkIndex) noexcept {
-        const std::uint32_t beginCell = static_cast<std::uint32_t>(chunkIndex * slabPullChunkSize);
-        const std::uint32_t endCell =
-            static_cast<std::uint32_t>(std::min<std::size_t>(beginCell + slabPullChunkSize, cellCount));
-        for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
-            core::Vector3Double receivedForce = (seawardNeighborWeightSums[cellIndex] > 0.0)
-                                                    ? core::Vector3Double{0.0, 0.0, 0.0}
-                                                    : frontForces3D[cellIndex];
             bool hasLandwardTrenchNeighbor = false;
             bool hasSeawardTrenchNeighbor = false;
             const std::uint8_t neighborCount = surfaceGrid.cellPolygonVertexCounts[cellIndex];
@@ -188,100 +211,273 @@ void addOneSidedTrenchSlabPullForces(const world::voronoiSphere::VoronoiSphereGr
                 const auto& edge = surfaceGrid.edges[edgeIndex];
                 const std::uint32_t neighborCell =
                     (edge.firstCellIndex == cellIndex) ? edge.secondCellIndex : edge.firstCellIndex;
-                const double neighborSeawardSum = seawardNeighborWeightSums[neighborCell];
-                if (!(neighborSeawardSum > 0.0)) {
+                if (isActiveTrenchCell[neighborCell] == 0U) {
                     continue;
                 }
                 const core::Vector3Double& outwardFromNeighbor = (edge.firstCellIndex == neighborCell)
                                                                      ? edge.outwardTangentFromFirst
                                                                      : edge.outwardTangentFromSecond;
-                const double seawardAlignment =
-                    -core::computeDotProduct(outwardFromNeighbor, frontPullDirections3D[neighborCell]);
-                if (seawardAlignment > 0.0) {
-                    hasSeawardTrenchNeighbor = true;
-                    receivedForce =
-                        core::addVectors(receivedForce, core::scaleVector(frontForces3D[neighborCell],
-                                                                          seawardAlignment / neighborSeawardSum));
-                } else if (seawardAlignment < -0.1) {
+                const double landwardAlignment =
+                    core::computeDotProduct(outwardFromNeighbor, frontPullDirections3D[neighborCell]);
+                if (landwardAlignment > 0.1) {
                     hasLandwardTrenchNeighbor = true;
+                } else if (landwardAlignment < 0.0) {
+                    hasSeawardTrenchNeighbor = true;
                 }
             }
-            if (hasLandwardTrenchNeighbor && !hasSeawardTrenchNeighbor &&
-                !(seawardNeighborWeightSums[cellIndex] > 0.0)) {
+            if (hasLandwardTrenchNeighbor && !hasSeawardTrenchNeighbor) {
                 isOverridingPlateCell[cellIndex] = 1U;
             }
-            diffusedForces3D[cellIndex] =
-                core::projectOntoTangentPlane(receivedForce, surfaceGrid.cellDirections[cellIndex]);
         }
     });
 
-    // Pass 2b: Caustic-free conservative isotropic diffusion strictly across non-overriding subducting-plate cells.
-    // Satisfies the discrete maximum principle so curved trenches cannot focus geodesic force caustics onto one cell.
-    std::vector<std::uint8_t> subductingNeighborCounts(cellCount, 0U);
+    // Pass 2b: Solve the mesh-independent area-weighted implicit spherical Helmholtz flexural equation
+    // (M + L_flex^2 * K) u_c = F_raw,c for c in {x, y, z}, where M_ii = A_i, K_ij = -(edgeArc / centerArc) across
+    // subducting-plate Voronoi edges (0 across overriding-plate Neumann walls), and final nodal force F_smooth,i =
+    // A_i * u_i. Solved via deterministic parallel Jacobi-PCG with canonical chunked compensated reductions (1T == NT).
+    std::vector<double> inverseDiagonal(cellCount, 0.0);
+    std::vector<double> diagonalEntries(cellCount, 0.0);
+    std::array<std::vector<double>, 3> solutionComponents{
+        std::vector<double>(cellCount, 0.0),
+        std::vector<double>(cellCount, 0.0),
+        std::vector<double>(cellCount, 0.0),
+    };
+    std::array<std::vector<double>, 3> residualComponents{
+        std::vector<double>(cellCount, 0.0),
+        std::vector<double>(cellCount, 0.0),
+        std::vector<double>(cellCount, 0.0),
+    };
+    std::array<std::vector<double>, 3> preconditionedResidualComponents{
+        std::vector<double>(cellCount, 0.0),
+        std::vector<double>(cellCount, 0.0),
+        std::vector<double>(cellCount, 0.0),
+    };
+    std::array<std::vector<double>, 3> searchDirectionComponents{
+        std::vector<double>(cellCount, 0.0),
+        std::vector<double>(cellCount, 0.0),
+        std::vector<double>(cellCount, 0.0),
+    };
+    std::array<std::vector<double>, 3> matrixTimesDirectionComponents{
+        std::vector<double>(cellCount, 0.0),
+        std::vector<double>(cellCount, 0.0),
+        std::vector<double>(cellCount, 0.0),
+    };
+
+    std::vector<std::array<double, 3>> chunkResidualDotPreconditioned(chunkCount, std::array<double, 3>{0.0, 0.0, 0.0});
+    std::vector<std::array<double, 3>> chunkResidualNormSquared(chunkCount, std::array<double, 3>{0.0, 0.0, 0.0});
+    std::vector<std::array<double, 3>> chunkDirectionMatrixDot(chunkCount, std::array<double, 3>{0.0, 0.0, 0.0});
+
     dispatchCellChunks([&](std::size_t chunkIndex) noexcept {
         const std::uint32_t beginCell = static_cast<std::uint32_t>(chunkIndex * slabPullChunkSize);
         const std::uint32_t endCell =
             static_cast<std::uint32_t>(std::min<std::size_t>(beginCell + slabPullChunkSize, cellCount));
+        std::array<world::CompensatedSum, 3> localRightHandSideNormSquared{};
+        std::array<world::CompensatedSum, 3> localRightHandSideDotPreconditioned{};
         for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
-            if (isOverridingPlateCell[cellIndex] != 0U) {
-                continue;
-            }
-            std::uint8_t validNeighbors = 0U;
-            const std::uint8_t neighborCount = surfaceGrid.cellPolygonVertexCounts[cellIndex];
-            for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-                const std::uint32_t edgeIndex = surfaceGrid.cellIncidentEdgeIndices[cellIndex][slot];
-                const auto& edge = surfaceGrid.edges[edgeIndex];
-                const std::uint32_t neighborCell =
-                    (edge.firstCellIndex == cellIndex) ? edge.secondCellIndex : edge.firstCellIndex;
-                if (isOverridingPlateCell[neighborCell] == 0U) {
-                    ++validNeighbors;
-                }
-            }
-            subductingNeighborCounts[cellIndex] = validNeighbors;
-        }
-    });
-
-    const double meanCellSpacingMeters =
-        planetRadiusMeters * std::sqrt((4.0 * std::numbers::pi) / static_cast<double>(cellCount));
-    const std::uint32_t diffusionPassCount = static_cast<std::uint32_t>(
-        std::clamp(std::ceil(seawardFlexuralCouplingWidthMeters / std::max(meanCellSpacingMeters, 1.0)), 1.0, 4.0));
-    constexpr double diffusionOutflowFraction = 1.0 - flexuralDiffusionSelfKeepFraction;
-
-    for (std::uint32_t passIndex = 0U; passIndex < diffusionPassCount; ++passIndex) {
-        dispatchCellChunks([&](std::size_t chunkIndex) noexcept {
-            const std::uint32_t beginCell = static_cast<std::uint32_t>(chunkIndex * slabPullChunkSize);
-            const std::uint32_t endCell =
-                static_cast<std::uint32_t>(std::min<std::size_t>(beginCell + slabPullChunkSize, cellCount));
-            for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
-                if (isOverridingPlateCell[cellIndex] != 0U) {
-                    nextForces3D[cellIndex] = diffusedForces3D[cellIndex];
-                    continue;
-                }
-                const double selfKeep =
-                    subductingNeighborCounts[cellIndex] > 0U ? flexuralDiffusionSelfKeepFraction : 1.0;
-                core::Vector3Double blendedForce = core::scaleVector(diffusedForces3D[cellIndex], selfKeep);
+            const double cellArea = std::max(cellAreasSquareMeters[cellIndex], 1.0);
+            double couplingSum = 0.0;
+            if (isOverridingPlateCell[cellIndex] == 0U) {
                 const std::uint8_t neighborCount = surfaceGrid.cellPolygonVertexCounts[cellIndex];
                 for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
                     const std::uint32_t edgeIndex = surfaceGrid.cellIncidentEdgeIndices[cellIndex][slot];
                     const auto& edge = surfaceGrid.edges[edgeIndex];
                     const std::uint32_t neighborCell =
                         (edge.firstCellIndex == cellIndex) ? edge.secondCellIndex : edge.firstCellIndex;
-                    const std::uint8_t neighborDegree = subductingNeighborCounts[neighborCell];
-                    if (isOverridingPlateCell[neighborCell] != 0U || neighborDegree == 0U) {
-                        continue;
+                    if (isOverridingPlateCell[neighborCell] == 0U) {
+                        const double edgeWeight = edge.edgeArcRadians / std::max(edge.centerArcRadians, 1.0e-12);
+                        couplingSum += flexuralLengthSquared * edgeWeight;
                     }
-                    const double share = diffusionOutflowFraction / static_cast<double>(neighborDegree);
-                    blendedForce =
-                        core::addVectors(blendedForce, core::scaleVector(diffusedForces3D[neighborCell], share));
                 }
-                nextForces3D[cellIndex] =
-                    core::projectOntoTangentPlane(blendedForce, surfaceGrid.cellDirections[cellIndex]);
             }
-        });
-        std::swap(diffusedForces3D, nextForces3D);
+            const double diagonal = cellArea + couplingSum;
+            const double inverseDiagonalEntry = 1.0 / diagonal;
+            diagonalEntries[cellIndex] = diagonal;
+            inverseDiagonal[cellIndex] = inverseDiagonalEntry;
+
+            const core::Vector3Double rightHandSideForce = (isOverridingPlateCell[cellIndex] == 0U)
+                                                               ? frontForces3D[cellIndex]
+                                                               : core::Vector3Double{0.0, 0.0, 0.0};
+            const std::array<double, 3> rightHandSideValues{
+                rightHandSideForce.coordinateX,
+                rightHandSideForce.coordinateY,
+                rightHandSideForce.coordinateZ,
+            };
+            for (std::size_t component = 0U; component < 3U; ++component) {
+                const double value = rightHandSideValues[component];
+                const double preconditionedValue = inverseDiagonalEntry * value;
+                residualComponents[component][cellIndex] = value;
+                preconditionedResidualComponents[component][cellIndex] = preconditionedValue;
+                searchDirectionComponents[component][cellIndex] = preconditionedValue;
+                world::accumulate(localRightHandSideNormSquared[component], value * value);
+                world::accumulate(localRightHandSideDotPreconditioned[component], value * preconditionedValue);
+            }
+        }
+        for (std::size_t component = 0U; component < 3U; ++component) {
+            chunkResidualNormSquared[chunkIndex][component] = world::combined(localRightHandSideNormSquared[component]);
+            chunkResidualDotPreconditioned[chunkIndex][component] =
+                world::combined(localRightHandSideDotPreconditioned[component]);
+        }
+    });
+
+    std::array<double, 3> initialRightHandSideNormSquared{0.0, 0.0, 0.0};
+    std::array<double, 3> currentResidualDotPreconditioned{0.0, 0.0, 0.0};
+    for (std::size_t component = 0U; component < 3U; ++component) {
+        world::CompensatedSum normSum{};
+        world::CompensatedSum dotSum{};
+        for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+            world::accumulate(normSum, chunkResidualNormSquared[chunkIndex][component]);
+            world::accumulate(dotSum, chunkResidualDotPreconditioned[chunkIndex][component]);
+        }
+        initialRightHandSideNormSquared[component] = world::combined(normSum);
+        currentResidualDotPreconditioned[component] = world::combined(dotSum);
     }
 
-    // Pass 3: Compute deterministic torque and spherical inertia sums over the smoothed seaward slab-pull field.
+    const double toleranceSquared = helmholtzRelativeResidualTolerance * helmholtzRelativeResidualTolerance;
+    std::array<bool, 3> componentActive{
+        initialRightHandSideNormSquared[0] > 0.0,
+        initialRightHandSideNormSquared[1] > 0.0,
+        initialRightHandSideNormSquared[2] > 0.0,
+    };
+
+    for (std::uint32_t iteration = 0U; iteration < maximumHelmholtzConjugateGradientIterations; ++iteration) {
+        if (!componentActive[0] && !componentActive[1] && !componentActive[2]) {
+            break;
+        }
+        dispatchCellChunks([&](std::size_t chunkIndex) noexcept {
+            const std::uint32_t beginCell = static_cast<std::uint32_t>(chunkIndex * slabPullChunkSize);
+            const std::uint32_t endCell =
+                static_cast<std::uint32_t>(std::min<std::size_t>(beginCell + slabPullChunkSize, cellCount));
+            std::array<world::CompensatedSum, 3> localDirectionDot{};
+            for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+                const double diagonal = diagonalEntries[cellIndex];
+                std::array<double, 3> product{
+                    componentActive[0] ? (diagonal * searchDirectionComponents[0][cellIndex]) : 0.0,
+                    componentActive[1] ? (diagonal * searchDirectionComponents[1][cellIndex]) : 0.0,
+                    componentActive[2] ? (diagonal * searchDirectionComponents[2][cellIndex]) : 0.0,
+                };
+                if (isOverridingPlateCell[cellIndex] == 0U) {
+                    const std::uint8_t neighborCount = surfaceGrid.cellPolygonVertexCounts[cellIndex];
+                    for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                        const std::uint32_t edgeIndex = surfaceGrid.cellIncidentEdgeIndices[cellIndex][slot];
+                        const auto& edge = surfaceGrid.edges[edgeIndex];
+                        const std::uint32_t neighborCell =
+                            (edge.firstCellIndex == cellIndex) ? edge.secondCellIndex : edge.firstCellIndex;
+                        if (isOverridingPlateCell[neighborCell] != 0U) {
+                            continue;
+                        }
+                        const double offDiagonalMagnitude =
+                            flexuralLengthSquared * (edge.edgeArcRadians / std::max(edge.centerArcRadians, 1.0e-12));
+                        for (std::size_t component = 0U; component < 3U; ++component) {
+                            if (componentActive[component]) {
+                                product[component] -=
+                                    offDiagonalMagnitude * searchDirectionComponents[component][neighborCell];
+                            }
+                        }
+                    }
+                }
+                for (std::size_t component = 0U; component < 3U; ++component) {
+                    if (componentActive[component]) {
+                        matrixTimesDirectionComponents[component][cellIndex] = product[component];
+                        world::accumulate(localDirectionDot[component],
+                                          searchDirectionComponents[component][cellIndex] * product[component]);
+                    }
+                }
+            }
+            for (std::size_t component = 0U; component < 3U; ++component) {
+                chunkDirectionMatrixDot[chunkIndex][component] = world::combined(localDirectionDot[component]);
+            }
+        });
+
+        std::array<double, 3> stepLengthAlpha{0.0, 0.0, 0.0};
+        for (std::size_t component = 0U; component < 3U; ++component) {
+            if (!componentActive[component]) {
+                continue;
+            }
+            world::CompensatedSum directionDotSum{};
+            for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+                world::accumulate(directionDotSum, chunkDirectionMatrixDot[chunkIndex][component]);
+            }
+            const double directionDot = world::combined(directionDotSum);
+            if (!(directionDot > 1.0e-300)) {
+                componentActive[component] = false;
+                continue;
+            }
+            stepLengthAlpha[component] = currentResidualDotPreconditioned[component] / directionDot;
+        }
+
+        dispatchCellChunks([&](std::size_t chunkIndex) noexcept {
+            const std::uint32_t beginCell = static_cast<std::uint32_t>(chunkIndex * slabPullChunkSize);
+            const std::uint32_t endCell =
+                static_cast<std::uint32_t>(std::min<std::size_t>(beginCell + slabPullChunkSize, cellCount));
+            std::array<world::CompensatedSum, 3> localNormSquared{};
+            std::array<world::CompensatedSum, 3> localDotPreconditioned{};
+            for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+                const double inverseDiagonalEntry = inverseDiagonal[cellIndex];
+                for (std::size_t component = 0U; component < 3U; ++component) {
+                    if (!componentActive[component]) {
+                        continue;
+                    }
+                    const double alpha = stepLengthAlpha[component];
+                    solutionComponents[component][cellIndex] += alpha * searchDirectionComponents[component][cellIndex];
+                    const double updatedResidual = residualComponents[component][cellIndex] -
+                                                   alpha * matrixTimesDirectionComponents[component][cellIndex];
+                    const double updatedPreconditioned = inverseDiagonalEntry * updatedResidual;
+                    residualComponents[component][cellIndex] = updatedResidual;
+                    preconditionedResidualComponents[component][cellIndex] = updatedPreconditioned;
+                    world::accumulate(localNormSquared[component], updatedResidual * updatedResidual);
+                    world::accumulate(localDotPreconditioned[component], updatedResidual * updatedPreconditioned);
+                }
+            }
+            for (std::size_t component = 0U; component < 3U; ++component) {
+                chunkResidualNormSquared[chunkIndex][component] = world::combined(localNormSquared[component]);
+                chunkResidualDotPreconditioned[chunkIndex][component] =
+                    world::combined(localDotPreconditioned[component]);
+            }
+        });
+
+        std::array<double, 3> directionScaleBeta{0.0, 0.0, 0.0};
+        for (std::size_t component = 0U; component < 3U; ++component) {
+            if (!componentActive[component]) {
+                continue;
+            }
+            world::CompensatedSum normSum{};
+            world::CompensatedSum dotSum{};
+            for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+                world::accumulate(normSum, chunkResidualNormSquared[chunkIndex][component]);
+                world::accumulate(dotSum, chunkResidualDotPreconditioned[chunkIndex][component]);
+            }
+            const double nextNormSquared = world::combined(normSum);
+            const double nextDotPreconditioned = world::combined(dotSum);
+            if (nextNormSquared <= toleranceSquared * initialRightHandSideNormSquared[component] ||
+                !(currentResidualDotPreconditioned[component] > 1.0e-300)) {
+                componentActive[component] = false;
+                continue;
+            }
+            directionScaleBeta[component] = nextDotPreconditioned / currentResidualDotPreconditioned[component];
+            currentResidualDotPreconditioned[component] = nextDotPreconditioned;
+        }
+
+        if (!componentActive[0] && !componentActive[1] && !componentActive[2]) {
+            break;
+        }
+        dispatchCellChunks([&](std::size_t chunkIndex) noexcept {
+            const std::uint32_t beginCell = static_cast<std::uint32_t>(chunkIndex * slabPullChunkSize);
+            const std::uint32_t endCell =
+                static_cast<std::uint32_t>(std::min<std::size_t>(beginCell + slabPullChunkSize, cellCount));
+            for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
+                for (std::size_t component = 0U; component < 3U; ++component) {
+                    if (componentActive[component]) {
+                        searchDirectionComponents[component][cellIndex] =
+                            preconditionedResidualComponents[component][cellIndex] +
+                            directionScaleBeta[component] * searchDirectionComponents[component][cellIndex];
+                    }
+                }
+            }
+        });
+    }
+
+    // Pass 3: Reconstruct nodal tangent slab-pull forces F_smooth,i = A_i * u_i [N] and compute deterministic torque
+    // and spherical inertia sums for exact global zero-net-torque subtraction.
     std::vector<core::Vector3Double> gatheredForces3D(cellCount, core::Vector3Double{0.0, 0.0, 0.0});
     std::vector<core::Vector3Double> chunkTorques(chunkCount, core::Vector3Double{0.0, 0.0, 0.0});
     std::vector<std::array<double, 6>> chunkInertiaUpper(chunkCount, std::array<double, 6>{});
@@ -297,8 +493,16 @@ void addOneSidedTrenchSlabPullForces(const world::voronoiSphere::VoronoiSphereGr
 
         for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
             const core::Vector3Double& selfNormal = surfaceGrid.cellDirections[cellIndex];
-            const core::Vector3Double tangentForce =
-                core::projectOntoTangentPlane(diffusedForces3D[cellIndex], selfNormal);
+            const double cellArea = cellAreasSquareMeters[cellIndex];
+            const core::Vector3Double nodalForce3D =
+                (isOverridingPlateCell[cellIndex] == 0U)
+                    ? core::Vector3Double{
+                          cellArea * solutionComponents[0][cellIndex],
+                          cellArea * solutionComponents[1][cellIndex],
+                          cellArea * solutionComponents[2][cellIndex],
+                      }
+                    : core::Vector3Double{0.0, 0.0, 0.0};
+            const core::Vector3Double tangentForce = core::projectOntoTangentPlane(nodalForce3D, selfNormal);
             gatheredForces3D[cellIndex] = tangentForce;
 
             const core::Vector3Double position = core::scaleVector(selfNormal, planetRadiusMeters);
@@ -307,7 +511,6 @@ void addOneSidedTrenchSlabPullForces(const world::voronoiSphere::VoronoiSphereGr
             world::accumulate(torqueY, cellTorque.coordinateY);
             world::accumulate(torqueZ, cellTorque.coordinateZ);
 
-            const double cellArea = radiusSquared * surfaceGrid.cellSolidAnglesSteradians[cellIndex];
             const double areaRadiusSquared = cellArea * radiusSquared;
             const double normalX = selfNormal.coordinateX;
             const double normalY = selfNormal.coordinateY;
@@ -347,13 +550,13 @@ void addOneSidedTrenchSlabPullForces(const world::voronoiSphere::VoronoiSphereGr
     }
     const core::Vector3Double reactionAngularScale = solveSymmetric3x3(totalInertiaUpper, totalTorque);
 
-    // Pass 3: Subtract exact uniform rigid-rotation reaction stress so global net slab-pull torque == 0.
+    // Pass 4: Subtract exact uniform rigid-rotation reaction stress so global net slab-pull torque == 0.
     dispatchCellChunks([&](std::size_t chunkIndex) noexcept {
         const std::uint32_t beginCell = static_cast<std::uint32_t>(chunkIndex * slabPullChunkSize);
         const std::uint32_t endCell =
             static_cast<std::uint32_t>(std::min<std::size_t>(beginCell + slabPullChunkSize, cellCount));
         for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
-            const double cellArea = radiusSquared * surfaceGrid.cellSolidAnglesSteradians[cellIndex];
+            const double cellArea = cellAreasSquareMeters[cellIndex];
             const core::Vector3Double position =
                 core::scaleVector(surfaceGrid.cellDirections[cellIndex], planetRadiusMeters);
             const core::Vector3Double reactionForce =

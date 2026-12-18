@@ -6,7 +6,9 @@
 #include "spherical-multigrid/schema/TangentBlockMultigridOperator.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -56,6 +58,8 @@ struct ThinShellCellInputs {
     std::vector<double> surfaceElevationMeters;
     std::vector<double> surfaceGravityMetersPerSecondSquared;
     std::vector<double> midLithosphereTemperatureKelvin;
+    // Per-cell local EOS Byerlee internal friction coefficient mu (optional; defaults to 0.60 when empty).
+    std::vector<double> internalFrictionCoefficients;
     double freeSurfaceStabilizationDurationSeconds = 0.0;
 };
 
@@ -71,6 +75,7 @@ struct ThinShellAssembledSystem {
     std::vector<double> triangleAsthenosphereViscositiesPascalSeconds;
     std::vector<double> triangleCreepViscositiesPascalSeconds;
     std::vector<double> triangleEffectiveYieldStressesPascals;
+    std::vector<double> triangleInternalFrictionCoefficients;
     std::vector<double> triangleStiffnessFactors;
     std::vector<double> triangleStabilizationScales;
     std::vector<double> triangleSolidCoherences;
@@ -89,6 +94,37 @@ struct ThinShellAssembledSystem {
 
 [[nodiscard]] std::shared_ptr<const ThinShellMeshTopology> acquireThinShellMeshTopology(
     const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid);
+
+// Exact Anderson (1905) / Sibson (1974) / Turcotte & Schubert (2014) Mohr-Coulomb differential yield stress ratio
+// of normal faulting (extension) relative to thrust faulting (compression) for internal friction coefficient mu:
+// R_normal(mu) = (sqrt(1 + mu^2) - mu) / (sqrt(1 + mu^2) + mu).
+[[nodiscard]] inline double computeAndersonNormalToThrustYieldRatio(double frictionCoefficient) noexcept {
+    const double safeFriction = std::max(frictionCoefficient, 0.0);
+    const double hypotenuse = std::hypot(1.0, safeFriction);
+    return (hypotenuse - safeFriction) / (hypotenuse + safeFriction);
+}
+
+// Exact Anderson (1905) / Mohr-Coulomb differential yield stress ratio of strike-slip faulting (mean horizontal
+// stress equal to vertical overburden) relative to thrust faulting:
+// R_strikeSlip(mu) = (sqrt(1 + mu^2) - mu) / sqrt(1 + mu^2) = 1 - sin(phi).
+[[nodiscard]] inline double computeAndersonStrikeSlipToThrustYieldRatio(double frictionCoefficient) noexcept {
+    const double safeFriction = std::max(frictionCoefficient, 0.0);
+    const double hypotenuse = std::hypot(1.0, safeFriction);
+    return (hypotenuse - safeFriction) / hypotenuse;
+}
+
+// Continuous Andersonian Mohr-Coulomb yield ratio across thrust (extensionFactor = -1 -> 1.0), strike-slip
+// (extensionFactor = 0 -> R_strikeSlip(mu)), and normal extension (extensionFactor = +1 -> R_normal(mu)).
+[[nodiscard]] inline double computeAndersonMohrCoulombYieldRatio(double frictionCoefficient,
+                                                                 double extensionFactor) noexcept {
+    const double clampedExtension = std::clamp(extensionFactor, -1.0, 1.0);
+    const double strikeSlipRatio = computeAndersonStrikeSlipToThrustYieldRatio(frictionCoefficient);
+    if (clampedExtension >= 0.0) {
+        const double normalRatio = computeAndersonNormalToThrustYieldRatio(frictionCoefficient);
+        return strikeSlipRatio + clampedExtension * (normalRatio - strikeSlipRatio);
+    }
+    return strikeSlipRatio + (-clampedExtension) * (1.0 - strikeSlipRatio);
+}
 
 // Evaluates exact flat-chord Delaunay P1 FEM triangle strain rates (exact zero strain on all rigid-body
 // spherical rotations) and visco-plastic effective viscosities, and optionally computes per-cell invariants.

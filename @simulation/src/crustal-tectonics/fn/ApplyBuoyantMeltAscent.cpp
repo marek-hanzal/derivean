@@ -125,6 +125,11 @@ std::expected<BuoyantMeltAscentSummary, std::string> applyBuoyantMeltAscent(
                         column < authoritativeColumnCrustBreakdowns.size()
                             ? authoritativeColumnCrustBreakdowns[column].lowerCrustThicknessMeters
                             : -1.0,
+                    .authoritativeCrustDensityKilogramsPerCubicMeter =
+                        (column < authoritativeColumnCrustBreakdowns.size() &&
+                         authoritativeColumnCrustBreakdowns[column].meanCrustDensityKilogramsPerCubicMeter > 0.0)
+                            ? authoritativeColumnCrustBreakdowns[column].meanCrustDensityKilogramsPerCubicMeter
+                            : -1.0,
                 };
                 const std::size_t speciesOffset = static_cast<std::size_t>(column) * speciesCount;
                 outcome = advanceBuoyantMeltColumnWithDenseSpecies(

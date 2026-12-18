@@ -1,3 +1,7 @@
+// Cohesive adjacent-layer buoyant Darcy melt ascent rate evaluator (~255 lines): probes live conductive surface lid,
+// applies Ryan (1987) actual EOS melt-vs-crust neutral buoyancy contrast, evaluates Lister & Kerr (1991) dike
+// overpressure with enclosed gravity below K-1, and computes McKenzie (1984) Kozeny-Carman Darcy velocity with
+// physical 1-3 mm mantle olivine grain size.
 #include "crustal-tectonics/fn/EvaluateBuoyantMeltColumnRate.hpp"
 
 #include "crustal-tectonics/fn/EvaluateBuoyantMeltConduit.hpp"
@@ -9,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <numbers>
 
 namespace derivean::simulation::crustalTectonics {
 namespace {
@@ -123,45 +128,6 @@ BuoyantMeltRateSample evaluateDenseBuoyantMeltColumnRate(
         return sample;
     }
 
-    // Ryan (1987) crustal neutral-buoyancy trap & McKenzie & Bickle (1988) lithospheric lid effect: basaltic mantle
-    // melts ascend freely through thin oceanic crust (<= 5.5 km at mid-ocean ridges and young rifts), then attenuate
-    // smoothly with lithostatic crustal overburden (2.5 km e-folding scale) using authoritative 2D crustal column
-    // thickness (falling back to 3D K-1 buoyant crust when 2D surface is inactive) so flood volcanism cannot stack
-    // 15+ km basalt slabs while preserving smooth Strang dt-convergence across 1-2 Myr.
-    double effectiveOverlyingCrustThicknessMeters = 0.0;
-    if (context.authoritativeCrustThicknessMeters >= 0.0) {
-        effectiveOverlyingCrustThicknessMeters = context.authoritativeCrustThicknessMeters;
-    } else {
-        double referenceMantleDensity = 3300.0;
-        for (const auto& entry : catalog.entries) {
-            if (entry.equation != nullptr && entry.equation->partialMeltProductComponent != 0U &&
-                entry.equation->metamorphicProductComponent == 0U) {
-                referenceMantleDensity = std::max(referenceMantleDensity, entry.referenceDensityKilogramsPerCubicMeter);
-            }
-        }
-        const double surfaceArea = world::radialFaceAreaSquareMeters(
-            fields.grid->cellSolidAnglesSteradians[context.columnIndex], surfaceOuterRadius);
-        double overlyingBuoyantCrustVolume = 0.0;
-        const std::size_t catalogCount = std::min(catalog.entries.size(), surfaceSpeciesMassesKilograms.size());
-        for (std::size_t slot = 0U; slot < catalogCount; ++slot) {
-            const auto& entry = catalog.entries[slot];
-            const double mass = surfaceSpeciesMassesKilograms[slot];
-            if (mass > 0.0 && !entry.isCondensableVolatile && entry.referenceDensityKilogramsPerCubicMeter > 0.0 &&
-                entry.referenceDensityKilogramsPerCubicMeter < referenceMantleDensity) {
-                overlyingBuoyantCrustVolume += mass / entry.referenceDensityKilogramsPerCubicMeter;
-            }
-        }
-        effectiveOverlyingCrustThicknessMeters = surfaceArea > 0.0 ? (overlyingBuoyantCrustVolume / surfaceArea) : 0.0;
-    }
-    constexpr double volcanicCrustTrapOnsetMeters = 5500.0;
-    constexpr double volcanicCrustTrapScaleHeightMeters = 2500.0;
-    const double excessCrustOverburdenMeters =
-        std::max(0.0, effectiveOverlyingCrustThicknessMeters - volcanicCrustTrapOnsetMeters);
-    const double crustalTrapTransmittance = std::exp(-excessCrustOverburdenMeters / volcanicCrustTrapScaleHeightMeters);
-    if (!(crustalTrapTransmittance > 1.0e-6)) {
-        return sample;
-    }
-
     sample.meltProbe = probeDenseUpperMantlePartialMelt(catalog, sourceSpeciesMassesKilograms, sourceCell,
                                                         states[sourceCell].pressurePascals,
                                                         fields.internalEnergyJoules[sourceCell], scratch);
@@ -171,6 +137,24 @@ BuoyantMeltRateSample evaluateDenseBuoyantMeltColumnRate(
         return sample;
     }
 
+    // Ryan (1987) crustal neutral buoyancy strictly from actual EOS melt density vs. overlying crustal column density
+    // (eliminating the fixed 5.5 km / 2.5 km kilometer trap): ascending magma stalls cleanly whenever
+    // rho_melt >= rho_crust, and transmits continuously as a function of (rho_crust - rho_melt) / Delta_rho_source.
+    const double overlyingCrustDensityKilogramsPerCubicMeter =
+        context.authoritativeCrustDensityKilogramsPerCubicMeter > 0.0
+            ? context.authoritativeCrustDensityKilogramsPerCubicMeter
+            : std::max(states[context.surfaceCellIndex].densityKilogramsPerCubicMeter, 1.0);
+
+    const double ascendingMeltDensity = meltProbe.ascendingMeltDensityKilogramsPerCubicMeter > 0.0
+                                            ? meltProbe.ascendingMeltDensityKilogramsPerCubicMeter
+                                            : (meltProbe.liquidMassKilograms / meltProbe.liquidVolumeCubicMeters);
+    const double crustalBuoyancyContrast = overlyingCrustDensityKilogramsPerCubicMeter - ascendingMeltDensity;
+    if (!(crustalBuoyancyContrast > 0.0)) {
+        return sample;
+    }
+    const double crustalNeutralBuoyancyFactor = std::clamp(
+        crustalBuoyancyContrast / std::max(meltProbe.meltDensityContrastKilogramsPerCubicMeter, 1.0), 0.0, 1.0);
+
     constexpr double gravitationalConstant = gravity::newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared;
     const double excessMeltFraction = meltProbe.liquidVolumeFraction - meltProbe.percolationThreshold;
     const double sourceMidpointRadius =
@@ -179,9 +163,20 @@ BuoyantMeltRateSample evaluateDenseBuoyantMeltColumnRate(
         std::max(fields.outerRadiusMeters[sourceCell] - fields.innerRadiusMeters[sourceCell], 1.0);
     // Lister & Kerr (1991) buoyant dike overpressure acts across the continuous Stefan solid conductive lid thickness,
     // smoothly approaching zero as the lid melts back into a convecting magma ocean (zero cliff at 0 m or
-    // mobility=0.5).
+    // mobility=0.5). Evaluate gravity at sourceMidpointRadius using enclosed mass below outer shell K-1.
     const double buoyantMeltColumnHeight = std::min(solidLidThickness, sourceThickness * excessMeltFraction);
-    const double sourceGravity = gravitationalConstant * context.totalPlanetMassKilograms /
+    double surfaceCellMassKilograms = 0.0;
+    for (double mass : surfaceSpeciesMassesKilograms) {
+        if (mass > 0.0) {
+            surfaceCellMassKilograms += mass;
+        }
+    }
+    const double columnSolidAngle = fields.grid->cellSolidAnglesSteradians[context.columnIndex];
+    const double estimatedSurfaceShellMassKilograms =
+        columnSolidAngle > 0.0 ? (surfaceCellMassKilograms * ((4.0 * std::numbers::pi) / columnSolidAngle)) : 0.0;
+    const double enclosedSourceMassKilograms = std::max(
+        context.totalPlanetMassKilograms - estimatedSurfaceShellMassKilograms, 0.5 * context.totalPlanetMassKilograms);
+    const double sourceGravity = gravitationalConstant * enclosedSourceMassKilograms /
                                  std::max(sourceMidpointRadius * sourceMidpointRadius, 1.0);
     const double magmaOverpressurePascals =
         meltProbe.meltDensityContrastKilogramsPerCubicMeter * sourceGravity * buoyantMeltColumnHeight;
@@ -208,15 +203,43 @@ BuoyantMeltRateSample evaluateDenseBuoyantMeltColumnRate(
         return sample;
     }
 
-    const double permeabilitySquareMeters = (meltProbe.meanDropletDiameterMeters * meltProbe.meanDropletDiameterMeters *
-                                             excessMeltFraction * excessMeltFraction * excessMeltFraction) /
+    // McKenzie (1984) Kozeny-Carman porous permeability k_phi = a^2 * delta_phi^3 / C using physical mantle olivine
+    // grain size a = 1-3 mm (2 mm default) and extracted melt viscosity directly (zero 8e5 fudge factor), multiplied
+    // by the Lister & Kerr (1991) / Rubin (1995) elastic dike open areal fraction crossing the solid conductive lid:
+    // elastic crack half-width w = ((1 - nu) / G) * Delta_P * H_lid across stress-shadow spacing 2 * H_lid gives
+    // phi_dike = 2w / (2 H_lid) = ((1 - nu) / G) * Delta_P with G = 3(1 - 2 nu) / (2(1 + nu)) * K_0 from surface EOS.
+    constexpr double lithosphericPoissonRatio = 0.25;
+    constexpr double shearToBulkModulusRatio =
+        (3.0 * (1.0 - 2.0 * lithosphericPoissonRatio)) / (2.0 * (1.0 + lithosphericPoissonRatio));
+    double weightedSurfaceBulkModulus = 0.0;
+    double weightedSurfaceBulkVolume = 0.0;
+    const std::size_t surfaceCatalogCount = std::min(catalog.entries.size(), surfaceSpeciesMassesKilograms.size());
+    for (std::size_t slot = 0U; slot < surfaceCatalogCount; ++slot) {
+        const auto& entry = catalog.entries[slot];
+        const double mass = surfaceSpeciesMassesKilograms[slot];
+        if (mass > 0.0 && entry.equation != nullptr && entry.referenceDensityKilogramsPerCubicMeter > 0.0 &&
+            entry.equation->referenceBulkModulusPascals > 0.0) {
+            const double speciesVolume = mass / entry.referenceDensityKilogramsPerCubicMeter;
+            weightedSurfaceBulkModulus += speciesVolume * entry.equation->referenceBulkModulusPascals;
+            weightedSurfaceBulkVolume += speciesVolume;
+        }
+    }
+    const double lithosphericBulkModulusPascals =
+        weightedSurfaceBulkVolume > 0.0 ? (weightedSurfaceBulkModulus / weightedSurfaceBulkVolume) : 1.0e11;
+    const double lithosphericShearModulusPascals =
+        std::max(shearToBulkModulusRatio * lithosphericBulkModulusPascals, 1.0e9);
+    const double elasticDikeOpenAreaFraction = std::clamp(
+        ((1.0 - lithosphericPoissonRatio) * magmaOverpressurePascals) / lithosphericShearModulusPascals, 0.0, 1.0);
+
+    const double olivineGrainSizeMeters = std::max(configuration.mantleOlivineGrainSizeMeters, 1.0e-5);
+    const double permeabilitySquareMeters = (olivineGrainSizeMeters * olivineGrainSizeMeters * excessMeltFraction *
+                                             excessMeltFraction * excessMeltFraction) /
                                             std::max(configuration.kozenyCarmanPermeabilityDenominator, 1.0);
-    const double effectiveDikeViscosity =
-        std::max(meltProbe.meanLiquidViscosityPascalSeconds, 1.0) * configuration.lithosphericDikeResistanceFactor;
+    const double effectiveMeltViscosity = std::max(meltProbe.meanLiquidViscosityPascalSeconds, 1.0);
     const double darcySpeed =
-        activeSolidFraction * crustalTrapTransmittance * sample.conduitTransmittance *
+        activeSolidFraction * crustalNeutralBuoyancyFactor * sample.conduitTransmittance * elasticDikeOpenAreaFraction *
         ((permeabilitySquareMeters * meltProbe.meltDensityContrastKilogramsPerCubicMeter * sourceGravity) /
-         std::max(effectiveDikeViscosity, 1.0));
+         effectiveMeltViscosity);
     if (!(darcySpeed > 0.0) || !std::isfinite(darcySpeed)) {
         return sample;
     }

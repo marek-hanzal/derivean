@@ -118,6 +118,7 @@ void mixLayerComposition(CrustalSurfaceState& state, std::uint32_t layerIndex, s
 struct CrustalColumnThicknessBreakdown {
     double lowerCrustThicknessMeters = 0.0;
     double upperAndSurfaceThicknessMeters = 0.0;
+    double meanCrustDensityKilogramsPerCubicMeter = 0.0;
 
     [[nodiscard]] constexpr double totalThicknessMeters() const noexcept {
         return lowerCrustThicknessMeters + upperAndSurfaceThicknessMeters;
@@ -187,10 +188,10 @@ struct CrustalColumnThicknessBreakdown {
                                                             std::uint32_t cellIndex) noexcept;
 
 // Continuous algebraic-semigroup brittle plastic-damage annealing from newly crystallized intact igneous crust
-// emplacement across subduction arcs, lower-crustal anatexis, and surface volcanism (Bercovici & Ricard 2014):
-// H_load = max(priorTotalCrustalThicknessMeters, 0) + 12000 m, D_new = D * H_load / (H_load + max(added, 0)).
+// emplacement across subduction arcs, lower-crustal anatexis, ridges, and surface volcanism (Bercovici & Ricard
+// 2014): H_load = max(mechanicalLithosphereThicknessMeters, 1000 m), D_new = D * H_load / (H_load + max(added, 0)).
 [[nodiscard]] double annealDamageFromNewIntactCrustalEmplacement(double currentDamage,
-                                                                 double priorTotalCrustalThicknessMeters,
+                                                                 double mechanicalLithosphereThicknessMeters,
                                                                  double addedIntactThicknessMeters) noexcept;
 
 // Computes excess negative buoyancy mass per unit area [kg/m^2] from any stratigraphic layer denser than mantle.

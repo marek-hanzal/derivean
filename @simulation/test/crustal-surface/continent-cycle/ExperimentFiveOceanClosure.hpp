@@ -129,7 +129,7 @@ inline void runExperimentFiveOceanicDriftAndClosure(int& failures) {
             std::vector<double> thermalNegativeBuoyancy;
             const auto thinInputs =
                 buildControlledThinShellInputs(surfaceGrid, lookup, state, stepDurationSeconds, zeroBasalVelocities,
-                                               1.0e8, 2.0e22, 1.0e19, &thermalNegativeBuoyancy);
+                                               1.5e7, 2.0e22, 1.0e19, &thermalNegativeBuoyancy);
             const auto solved = crustalSurface::solveViscoPlasticPlateMotion(surfaceGrid, thinInputs,
                                                                              stepDurationSeconds, configuration, state);
             requireSimulationCondition(failures, solved.has_value(), "Experiment 5 plate solve succeeds");

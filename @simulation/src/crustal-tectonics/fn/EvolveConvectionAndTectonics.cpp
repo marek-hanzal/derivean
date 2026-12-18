@@ -182,8 +182,9 @@ std::expected<CrustalTectonicsResult, std::string> evolveConvectionAndTectonics(
     std::vector<crustalSurface::CrustalColumnThicknessBreakdown> authoritativeColumnCrustBreakdowns;
     std::vector<double> authoritativeColumnCrustThicknessMeters;
     if (configuration.enableCrustalSurface && activePriorCrustalSurface != nullptr) {
+        const auto surfaceLookup = crustalSurface::buildSpeciesPropertyLookup(laws);
         authoritativeColumnCrustBreakdowns = projectAuthoritativeCrustThicknessBreakdownToMantleColumns(
-            workingFields, *activePriorCrustalSurface, workQueue);
+            workingFields, *activePriorCrustalSurface, workQueue, &surfaceLookup);
         authoritativeColumnCrustThicknessMeters.reserve(authoritativeColumnCrustBreakdowns.size());
         for (const auto& breakdown : authoritativeColumnCrustBreakdowns) {
             authoritativeColumnCrustThicknessMeters.push_back(breakdown.totalThicknessMeters());

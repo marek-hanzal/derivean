@@ -337,16 +337,16 @@ double computeCellTotalCrustalThicknessMeters(const CrustalSurfaceState& state, 
     return computeCellCrustalColumnThicknessBreakdown(state, cellIndex, 0.0).totalThicknessMeters();
 }
 
-double annealDamageFromNewIntactCrustalEmplacement(double currentDamage, double priorTotalCrustalThicknessMeters,
+double annealDamageFromNewIntactCrustalEmplacement(double currentDamage, double mechanicalLithosphereThicknessMeters,
                                                    double addedIntactThicknessMeters) noexcept {
-    constexpr double loadBearingBasementSupportMeters = 12000.0;
+    constexpr double minimumLoadBearingLithosphereMeters = 1000.0;
     const double clampedDamage = std::clamp(currentDamage, 0.0, 1.0);
     const double safeAddedThickness = std::max(addedIntactThicknessMeters, 0.0);
     if (!(clampedDamage > 0.0) || !(safeAddedThickness > 0.0)) {
         return clampedDamage;
     }
     const double loadBearingColumnThickness =
-        std::max(priorTotalCrustalThicknessMeters, 0.0) + loadBearingBasementSupportMeters;
+        std::max(mechanicalLithosphereThicknessMeters, minimumLoadBearingLithosphereMeters);
     const double retainedFraction = loadBearingColumnThickness / (loadBearingColumnThickness + safeAddedThickness);
     return std::clamp(clampedDamage * retainedFraction, 0.0, 1.0);
 }

@@ -1,3 +1,6 @@
+// Cohesive lithospheric brittle-ductile strength envelope integrator (~262 lines): evaluates Byerlee (1978) / Hubbert
+// & Rubey (1959) effective-stress friction with optional pore-pressure ratio lambda against Karato & Wu (1993) creep
+// along either an explicit 2D mechanical lithosphere [0, H_lith] or the 3D Stefan conductive geotherm.
 #include "crustal-tectonics/fn/EvaluateLithosphericStrength.hpp"
 
 #include "rheology/fn/ShearViscosity.hpp"
@@ -68,11 +71,16 @@ std::expected<LithosphericStrengthProfile, std::string> evaluateLithosphericStre
     const world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
     std::span<const thermodynamics::ComponentLaw> laws, std::uint32_t /*columnIndex*/, std::uint32_t surfaceCellIndex,
     std::uint32_t upperMantleCellIndex, double surfaceGravityMetersPerSecondSquared,
-    double strainRateInvariantPerSecond, double surfaceSkinTemperatureKelvin) {
+    double strainRateInvariantPerSecond, double surfaceSkinTemperatureKelvin, double explicitLithosphereThicknessMeters,
+    double porePressureRatio) {
     const auto& surfaceState = states[surfaceCellIndex];
     const auto& mantleState = states[upperMantleCellIndex];
     const double cellThickness =
         std::max(fields.outerRadiusMeters[surfaceCellIndex] - fields.innerRadiusMeters[surfaceCellIndex], 1.0);
+    const bool useExplicitLithosphereDepth = explicitLithosphereThicknessMeters > 0.0;
+    const double integrationDepthMeters =
+        useExplicitLithosphereDepth ? std::max(explicitLithosphereThicknessMeters, 1.0) : cellThickness;
+    const double effectiveStressFactor = 1.0 - std::clamp(porePressureRatio, 0.0, 0.99);
 
     double totalVolume = 0.0;
     double liquidVolume = 0.0;
@@ -156,12 +164,17 @@ std::expected<LithosphericStrengthProfile, std::string> evaluateLithosphericStre
     const double density = std::max(surfaceState.densityKilogramsPerCubicMeter, 1.0);
     const double gravity = std::max(surfaceGravityMetersPerSecondSquared, 0.0);
 
-    // Split quadrature at the Stefan chill-crust base (or cell midpoint when mature) so thin hot rifts (~3-8 km)
-    // and thick cold cratons (~30-60 km) both resolve the exact Byerlee / Karato & Wu brittle-ductile peak.
-    const double splitDepth = (conductiveCrustThickness > 100.0 && conductiveCrustThickness < 0.99 * cellThickness)
+    // Split quadrature at the Stefan chill-crust base (or midpoint when integrating explicit 2D H_lith or mature lid)
+    // so thin hot rifts (~3-8 km) and thick cold cratons (~30-60 km) both resolve the exact Byerlee / Karato & Wu
+    // brittle-ductile peak.
+    const double splitDepth = (!useExplicitLithosphereDepth && conductiveCrustThickness > 100.0 &&
+                               conductiveCrustThickness < 0.99 * integrationDepthMeters)
                                   ? conductiveCrustThickness
-                                  : (0.5 * cellThickness);
-    const double segmentBounds[3] = {0.0, splitDepth, cellThickness};
+                                  : (0.5 * integrationDepthMeters);
+    const double segmentBounds[3] = {0.0, splitDepth, integrationDepthMeters};
+    const double explicitBaseTemperatureKelvin = (lockupTemperature > skinTemperature)
+                                                     ? std::min(mantleState.temperatureKelvin, lockupTemperature)
+                                                     : mantleState.temperatureKelvin;
 
     double integratedStrengthPascalsMeters = 0.0;
     double integratedCreepViscosityMeters = 0.0;
@@ -179,10 +192,14 @@ std::expected<LithosphericStrengthProfile, std::string> evaluateLithosphericStre
         for (int sliceIndex = 0; sliceIndex < crustalSegmentSampleCount; ++sliceIndex) {
             const double depthMeters = segmentStart + (static_cast<double>(sliceIndex) + 0.5) * sliceThickness;
             const double localPressure = density * gravity * depthMeters;
-            const double localTemperature = evaluateLocalGeothermTemperatureKelvin(
-                depthMeters, cellThickness, conductiveCrustThickness, skinTemperature, surfaceState.temperatureKelvin,
-                lockupTemperature, mantleState.temperatureKelvin);
-            const double brittleStress = cohesionPascals + frictionCoefficient * localPressure;
+            const double localTemperature =
+                useExplicitLithosphereDepth
+                    ? (skinTemperature + (depthMeters / integrationDepthMeters) *
+                                             std::max(explicitBaseTemperatureKelvin - skinTemperature, 0.0))
+                    : evaluateLocalGeothermTemperatureKelvin(depthMeters, cellThickness, conductiveCrustThickness,
+                                                             skinTemperature, surfaceState.temperatureKelvin,
+                                                             lockupTemperature, mantleState.temperatureKelvin);
+            const double brittleStress = cohesionPascals + frictionCoefficient * effectiveStressFactor * localPressure;
 
             double weightedLogViscosity = 0.0;
             double viscosityVolume = 0.0;
@@ -221,13 +238,14 @@ std::expected<LithosphericStrengthProfile, std::string> evaluateLithosphericStre
         }
     }
 
-    const double rawDepthAveragedYieldStress = std::max(1.0e5, integratedStrengthPascalsMeters / cellThickness);
+    const double rawDepthAveragedYieldStress =
+        std::max(1.0e5, integratedStrengthPascalsMeters / integrationDepthMeters);
     const double depthAveragedYieldStress =
         cohesionPascals + solidFraction * (rawDepthAveragedYieldStress - cohesionPascals);
     const double blendedPeakStrength = cohesionPascals + solidFraction * (peakStrengthPascals - cohesionPascals);
     // Parallel thin-viscous-sheet depth average of intact creep viscosity capped at the geophysical lithospheric
     // ceiling (1e25 Pa*s) so cold shallow slices neither peg at 1e30 Pa*s nor pre-yield intact plates to sigma_y.
-    const double depthAveragedCreepViscosity = std::max(1.0, integratedCreepViscosityMeters / cellThickness);
+    const double depthAveragedCreepViscosity = std::max(1.0, integratedCreepViscosityMeters / integrationDepthMeters);
     return LithosphericStrengthProfile{
         .frictionCoefficient = frictionCoefficient,
         .cohesionPascals = cohesionPascals,
