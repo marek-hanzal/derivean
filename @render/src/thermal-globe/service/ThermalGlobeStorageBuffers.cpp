@@ -29,6 +29,7 @@ void ThermalGlobeStorageBuffers::release() noexcept {
     rootHierarchyNodeIndices_ = {};
     pendingRootHierarchyNodeIndices_ = {};
     uploadedVisualRevision_ = 0U;
+    uploadedBuildSerial_ = 0U;
     hasUploadedVisuals_ = false;
     hasPendingTopologyUpload_ = false;
     hasPendingUpload_ = false;
@@ -109,8 +110,9 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
 
     const bool topologyChanged = uploadedGrid_ != regionalMap->grid;
     const bool visualsChanged = topologyChanged || !hasUploadedVisuals_ || regionalMap->visualRevision == 0U ||
-                                regionalMap->visualRevision != uploadedVisualRevision_ || mapMode != uploadedMapMode_ ||
-                                vectorOverlayMode != uploadedVectorOverlayMode_ ||
+                                regionalMap->visualRevision != uploadedVisualRevision_ ||
+                                regionalMap->buildSerial == 0U || regionalMap->buildSerial != uploadedBuildSerial_ ||
+                                mapMode != uploadedMapMode_ || vectorOverlayMode != uploadedVectorOverlayMode_ ||
                                 showEdgeOverlay != uploadedEdgeOverlay_;
     if (!topologyChanged && !visualsChanged) {
         return true;
@@ -183,6 +185,7 @@ bool ThermalGlobeStorageBuffers::prepareForMap(SDL_GPUCommandBuffer* commandBuff
         hasPendingTopologyUpload_ = true;
     }
     pendingVisualRevision_ = regionalMap->visualRevision;
+    pendingBuildSerial_ = regionalMap->buildSerial;
     pendingMapMode_ = mapMode;
     pendingVectorOverlayMode_ = vectorOverlayMode;
     pendingEdgeOverlay_ = showEdgeOverlay;
@@ -197,6 +200,7 @@ void ThermalGlobeStorageBuffers::finishSubmission(bool wasSubmitted) noexcept {
             rootHierarchyNodeIndices_ = pendingRootHierarchyNodeIndices_;
         }
         uploadedVisualRevision_ = pendingVisualRevision_;
+        uploadedBuildSerial_ = pendingBuildSerial_;
         uploadedMapMode_ = pendingMapMode_;
         uploadedVectorOverlayMode_ = pendingVectorOverlayMode_;
         uploadedEdgeOverlay_ = pendingEdgeOverlay_;

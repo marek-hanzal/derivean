@@ -125,7 +125,7 @@ bool DiagnosticHud::handleMapOverlayAction(const std::string& action) {
         }
         return true;
     }
-    if (action == "toggleProjection" || action == "mapPanelProjection") {
+    if (action == "toggleProjection") {
         if (planet_ != nullptr) {
             auto outcome = planet_->toggleFlatMap();
             setFeedback(outcome ? std::string{} : outcome.error());

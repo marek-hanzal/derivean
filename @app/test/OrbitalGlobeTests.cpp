@@ -296,6 +296,9 @@ bool verifyOrbitalGlobe(render::device::GraphicsDevice&) {
                  stageIndex <= simulation::planetInitialization::maximumPhysicsStageValue; ++stageIndex) {
                 passed &= desktop.document()->GetElementById("physicsStage_" + std::to_string(stageIndex)) != nullptr;
             }
+            // Projection toggle lives once in the top toolbar (never duplicated in the MAP LAYERS footer).
+            passed &= desktop.document()->GetElementById("toggleProjection") != nullptr;
+            passed &= desktop.document()->GetElementById("mapPanelProjection") == nullptr;
         } else {
             passed = false;
         }
@@ -324,6 +327,67 @@ bool verifyOrbitalGlobe(render::device::GraphicsDevice&) {
         } else {
             passed = false;
         }
+        // Verify adaptive spherical vector arrows visibly render at default zoom = 1.0 on BOTH 3D globe and 2:1 flat
+        // map (comparing identical view with PlateVelocity vs None).
+        const auto countDifferingPixels = [](const SDL_Surface& first, const SDL_Surface& second) noexcept {
+            std::size_t changedPixels = 0U;
+            const int width = std::min(first.w, second.w);
+            const int height = std::min(first.h, second.h);
+            for (int row = 0; row < height; ++row) {
+                const auto* firstRow = static_cast<const std::uint8_t*>(first.pixels) + row * first.pitch;
+                const auto* secondRow = static_cast<const std::uint8_t*>(second.pixels) + row * second.pitch;
+                for (int column = 0; column < width; ++column) {
+                    const int offset = column * 3;
+                    const int redDelta =
+                        std::abs(static_cast<int>(firstRow[offset]) - static_cast<int>(secondRow[offset]));
+                    const int greenDelta =
+                        std::abs(static_cast<int>(firstRow[offset + 1]) - static_cast<int>(secondRow[offset + 1]));
+                    const int blueDelta =
+                        std::abs(static_cast<int>(firstRow[offset + 2]) - static_cast<int>(secondRow[offset + 2]));
+                    if (redDelta + greenDelta + blueDelta >= 36) {
+                        ++changedPixels;
+                    }
+                }
+            }
+            return changedPixels;
+        };
+
+        view.zoom = 1.0;
+        view.flatMap = true;
+        view.layer = engine::planetView::Layer::elevation;
+        view.vectorOverlay = engine::camera::VectorOverlayMode::None;
+        const auto flatElevationBase = scene.planet.applyView(view).has_value()
+                                           ? renderAndCheck("flat-elevation-no-arrows")
+                                           : PresentedFrame::Surface{nullptr, SDL_DestroySurface};
+        view.vectorOverlay = engine::camera::VectorOverlayMode::PlateVelocity;
+        const auto flatElevationArrows = scene.planet.applyView(view).has_value()
+                                             ? renderAndCheck("flat-elevation-plate-arrows")
+                                             : PresentedFrame::Surface{nullptr, SDL_DestroySurface};
+        const std::size_t flatArrowChangedPixels = (flatElevationBase && flatElevationArrows)
+                                                       ? countDifferingPixels(*flatElevationBase, *flatElevationArrows)
+                                                       : 0U;
+        std::printf("[orbital-globe-test] flat-map default-zoom vector arrows changedPixels=%zu\n",
+                    flatArrowChangedPixels);
+        passed &= (flatArrowChangedPixels >= 1500U);
+
+        view.flatMap = false;
+        view.layer = engine::planetView::Layer::elevation;
+        view.vectorOverlay = engine::camera::VectorOverlayMode::None;
+        const auto globeElevationBase = scene.planet.applyView(view).has_value()
+                                            ? renderAndCheck("globe-elevation-no-arrows")
+                                            : PresentedFrame::Surface{nullptr, SDL_DestroySurface};
+        view.vectorOverlay = engine::camera::VectorOverlayMode::PlateVelocity;
+        const auto globeElevationArrows = scene.planet.applyView(view).has_value()
+                                              ? renderAndCheck("globe-elevation-plate-arrows")
+                                              : PresentedFrame::Surface{nullptr, SDL_DestroySurface};
+        const std::size_t globeArrowChangedPixels =
+            (globeElevationBase && globeElevationArrows)
+                ? countDifferingPixels(*globeElevationBase, *globeElevationArrows)
+                : 0U;
+        std::printf("[orbital-globe-test] 3d-globe default-zoom vector arrows changedPixels=%zu\n",
+                    globeArrowChangedPixels);
+        passed &= (globeArrowChangedPixels >= 500U);
+
         // Render new diagnostic layers & GPU vector arrows on both 3D globe (including Natural + arrows) and flat map.
         view.flatMap = false;
         view.layer = engine::planetView::Layer::natural;

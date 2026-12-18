@@ -58,6 +58,7 @@ class ThermalGlobeStorageBuffers {
     std::shared_ptr<const derivean::world::voronoiSphere::VoronoiSphereGrid> uploadedGrid_;
     std::array<glm::uvec4, 5U> rootHierarchyNodeIndices_{};
     std::uint64_t uploadedVisualRevision_ = 0U;
+    std::uint64_t uploadedBuildSerial_ = 0U;
     engine::camera::OrbitalDiagnosticOverlayMode uploadedMapMode_ =
         engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface;
     engine::camera::VectorOverlayMode uploadedVectorOverlayMode_ = engine::camera::VectorOverlayMode::None;
@@ -67,6 +68,7 @@ class ThermalGlobeStorageBuffers {
     std::shared_ptr<const derivean::world::voronoiSphere::VoronoiSphereGrid> pendingGrid_;
     std::array<glm::uvec4, 5U> pendingRootHierarchyNodeIndices_{};
     std::uint64_t pendingVisualRevision_ = 0U;
+    std::uint64_t pendingBuildSerial_ = 0U;
     engine::camera::OrbitalDiagnosticOverlayMode pendingMapMode_ =
         engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface;
     engine::camera::VectorOverlayMode pendingVectorOverlayMode_ = engine::camera::VectorOverlayMode::None;

@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <glm/common.hpp>
 #include <glm/vec3.hpp>
@@ -269,6 +270,8 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
     const auto* activeMantleMapping = mapFromMantle ? extracted.mantleMapping.get() : nullptr;
 
     surfaceMap->meanSurfaceTemperatureKelvin = solidAngleSum > 0.0 ? (weightedTemperatureSum / solidAngleSum) : 1350.0;
+    static std::atomic<std::uint64_t> nextSurfaceMapBuildSerial{1U};
+    surfaceMap->buildSerial = nextSurfaceMapBuildSerial.fetch_add(1U, std::memory_order_relaxed);
     surfaceMap->allDiagnosticLayersBuilt = buildOptions.buildAllDiagnosticLayers;
     using engine::camera::OrbitalDiagnosticOverlayMode;
     using engine::camera::VectorOverlayMode;
@@ -414,19 +417,23 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
         buildOptions.activeVectorOverlayMode == VectorOverlayMode::PlateVelocity) {
         surfaceMap->plateVelocityVectors = engine::surfaceExplorer::buildPlateVelocityVectorOverlay(
             surfaceGrid, authoritativeCrustal, activeWorkQueue);
+        surfaceMap->builtVectorOverlayMask |= vectorOverlayBuildMaskBit(VectorOverlayMode::PlateVelocity);
     }
     if (buildOptions.buildAllDiagnosticLayers || buildOptions.activeVectorOverlayMode == VectorOverlayMode::SlabPull) {
         surfaceMap->slabPullVectors =
             engine::surfaceExplorer::buildSlabPullVectorOverlay(surfaceGrid, authoritativeCrustal, activeWorkQueue);
+        surfaceMap->builtVectorOverlayMask |= vectorOverlayBuildMaskBit(VectorOverlayMode::SlabPull);
     }
     if (buildOptions.buildAllDiagnosticLayers || buildOptions.activeVectorOverlayMode == VectorOverlayMode::RidgePush) {
         surfaceMap->ridgePushVectors = engine::surfaceExplorer::buildRidgePushVectorOverlay(
             surfaceGrid, surfaceMap->meanSurfaceRadiusMeters, authoritativeCrustal, activeWorkQueue);
+        surfaceMap->builtVectorOverlayMask |= vectorOverlayBuildMaskBit(VectorOverlayMode::RidgePush);
     }
     if (buildOptions.buildAllDiagnosticLayers ||
         buildOptions.activeVectorOverlayMode == VectorOverlayMode::MantleVelocity) {
         surfaceMap->mantleVelocityVectors = engine::surfaceExplorer::buildMantleVelocityVectorOverlay(
             surfaceGrid, mantleGrid, activeMantleMapping, authoritativeTectonicSurface, activeWorkQueue);
+        surfaceMap->builtVectorOverlayMask |= vectorOverlayBuildMaskBit(VectorOverlayMode::MantleVelocity);
     }
     return surfaceMap;
 }

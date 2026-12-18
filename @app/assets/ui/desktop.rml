@@ -88,11 +88,6 @@
                 <button id="mapVector_slabPull" class="quiet smallChip vectorChip">Slab Pull</button>
                 <button id="mapVector_ridgePush" class="quiet smallChip vectorChip">Ridge Push</button>
             </div>
-            <div class="panelSectionDivider"></div>
-            <div class="split panelFooterRow">
-                <div class="caption">Projection</div>
-                <button id="mapPanelProjection" class="quiet smallChip">Flat Map [P]</button>
-            </div>
         </div>
         <div id="poiPopover" class="floatingPanel">
             <div id="poiPopoverHeader" class="split panelHeader">

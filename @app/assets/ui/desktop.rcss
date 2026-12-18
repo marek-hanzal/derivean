@@ -199,7 +199,6 @@ button.layerOption.chosen .radioDot { background-color: #8addca; border-color: #
 .panelSectionLabel { margin-bottom: 5dp; font-size: 11dp; }
 .vectorChipGrid { display: flex; flex-wrap: wrap; gap: 4dp; }
 button.vectorChip { width: 48%; text-align: center; padding: 0 4dp; }
-.panelFooterRow { gap: 6dp; }
 #poiPopover { width: 284dp; display: block; z-index: 4; }
 #poiPopoverList {
     display: block; max-height: 214dp; overflow-y: auto;

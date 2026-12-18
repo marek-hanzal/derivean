@@ -221,7 +221,6 @@ void renderMapLayersPanel(Rml::ElementDocument& document, Layer activeLayer,
                           engine::camera::VectorOverlayMode activeVectorOverlay, bool flatMapActive, bool visible) {
     const std::string projectionText = flatMapActive ? "Globe [P]" : "Flat Map [P]";
     label(document, "toggleProjection", projectionText);
-    label(document, "mapPanelProjection", projectionText);
     element(document, "toggleProjection").SetClass("chosen", flatMapActive);
     show(document, "mapLayersPanel", visible);
     if (!visible) {

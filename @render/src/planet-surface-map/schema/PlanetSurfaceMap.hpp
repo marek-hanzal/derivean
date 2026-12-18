@@ -20,6 +20,7 @@ struct PlanetSurfaceMap {
     // Pre-packed GPU Voronoi topology + BVH cached per VoronoiSphereGrid on the background map worker.
     std::shared_ptr<const PackedGlobeVoronoiTopology> packedTopology;
     std::uint64_t visualRevision = 0U;
+    std::uint64_t buildSerial = 0U;
     double meanSurfaceRadiusMeters = 6.371e6;
     double meanSurfaceTemperatureKelvin = 1350.0;
     double surfaceAtmosphericPressureScale = 0.0;
@@ -60,8 +61,25 @@ struct PlanetSurfaceMap {
     std::vector<glm::vec4> ridgePushVectors;
     std::vector<glm::vec4> mantleVelocityVectors;
     std::vector<glm::vec4> edgeOverlayColorsAndWeights;
+    std::uint8_t builtVectorOverlayMask = 0U;
     bool allDiagnosticLayersBuilt = false;
 };
+
+[[nodiscard]] inline std::uint8_t vectorOverlayBuildMaskBit(engine::camera::VectorOverlayMode mode) noexcept {
+    switch (mode) {
+    case engine::camera::VectorOverlayMode::None:
+        return 0U;
+    case engine::camera::VectorOverlayMode::PlateVelocity:
+        return 1U << 0U;
+    case engine::camera::VectorOverlayMode::SlabPull:
+        return 1U << 1U;
+    case engine::camera::VectorOverlayMode::RidgePush:
+        return 1U << 2U;
+    case engine::camera::VectorOverlayMode::MantleVelocity:
+        return 1U << 3U;
+    }
+    return 0U;
+}
 
 [[nodiscard]] inline const PlanetSurfaceMapLayer* selectPlanetSurfaceMapLayer(
     const PlanetSurfaceMap& surfaceMap, engine::camera::OrbitalDiagnosticOverlayMode mode) noexcept {
@@ -126,6 +144,9 @@ struct PlanetSurfaceMap {
 [[nodiscard]] inline bool isPlanetSurfaceMapViewReady(const PlanetSurfaceMap& surfaceMap,
                                                       engine::camera::OrbitalDiagnosticOverlayMode overlayMode,
                                                       engine::camera::VectorOverlayMode vectorOverlayMode) noexcept {
+    if (surfaceMap.allDiagnosticLayersBuilt) {
+        return true;
+    }
     if (overlayMode != engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface) {
         const auto* layer = selectPlanetSurfaceMapLayer(surfaceMap, overlayMode);
         if (layer == nullptr || layer->colorsAndScalars.empty()) {
@@ -133,8 +154,8 @@ struct PlanetSurfaceMap {
         }
     }
     if (vectorOverlayMode != engine::camera::VectorOverlayMode::None) {
-        const auto vectors = selectPlanetSurfaceMapVectorOverlay(surfaceMap, vectorOverlayMode);
-        if (vectors.empty() && surfaceMap.grid && surfaceMap.grid->totalCellCount > 0U) {
+        const std::uint8_t requiredBit = vectorOverlayBuildMaskBit(vectorOverlayMode);
+        if ((surfaceMap.builtVectorOverlayMask & requiredBit) == 0U) {
             return false;
         }
     }
