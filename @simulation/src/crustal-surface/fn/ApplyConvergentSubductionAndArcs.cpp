@@ -77,7 +77,11 @@ constexpr double referenceHangingSlabNegativeBuoyancyKilogramsPerSquareMeter = 5
 // solver residual noise from smearing trenches, volcanic arcs, and trace slab pull across rigid plate interiors.
 constexpr double minimumActiveSubductionThicknessRateMetersPerSecond = 1.0 / (1.0e6 * chronology::secondsPerJulianYear);
 constexpr double minimumActiveArcEmplacementRateMetersPerSecond = 0.1 / (1.0e6 * chronology::secondsPerJulianYear);
-constexpr double minimumActiveSlabNegativeBuoyancyKilogramsPerSquareMeter = 1.0e3;
+// Pure numerical float32 underflow floor [kg/m^2] for slab negative buoyancy memory; small positive pulses (e.g.
+// 600 + 600 kg/m^2 across split substeps) accumulate additively without premature zeroing while opposite-sign
+// cancellations also enforce a relative 1e-5 float32 noise floor (Astra S1).
+constexpr double minimumActiveSlabNegativeBuoyancyKilogramsPerSquareMeter = 1.0e-3;
+constexpr double slabCancellationRelativeFloor = 1.0e-5;
 
 struct PendingArcDeposit {
     std::uint32_t targetCellIndex = 0U;
@@ -927,7 +931,10 @@ ConvergentSubductionSummary applyConvergentSubductionAndArcMagmatism(
                     updatedNorth *= clampScale;
                     updatedMagnitude = maximumSlabNegativeBuoyancyPerArea;
                 }
-                if (updatedMagnitude >= minimumActiveSlabNegativeBuoyancyKilogramsPerSquareMeter) {
+                const double activeFloor =
+                    std::max(minimumActiveSlabNegativeBuoyancyKilogramsPerSquareMeter,
+                             slabCancellationRelativeFloor * std::max(priorMagnitude, addedSlabBuoyancyPerArea));
+                if (updatedMagnitude >= activeFloor) {
                     stateInOut.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter[currentCell] =
                         static_cast<float>(updatedMagnitude);
                     stateInOut.subductedSlabPullDirectionEast[currentCell] =

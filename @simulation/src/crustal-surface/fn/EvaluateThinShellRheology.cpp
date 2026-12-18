@@ -24,16 +24,33 @@ void evaluateThinShellTriangleRheology(const world::voronoiSphere::VoronoiSphere
     systemOut.triangleStrainRateInvariantsPerSecond.resize(triangleCount);
     systemOut.trianglePlasticYieldFractions.resize(triangleCount);
 
-    const bool useCachedStatic = reuseCachedStaticRheology &&
-                                 systemOut.triangleAsthenosphereViscositiesPascalSeconds.size() == triangleCount &&
-                                 systemOut.triangleCreepViscositiesPascalSeconds.size() == triangleCount &&
-                                 systemOut.triangleEffectiveYieldStressesPascals.size() == triangleCount &&
-                                 systemOut.triangleInternalFrictionCoefficients.size() == triangleCount;
+    const bool hasRegimeYieldInputs = inputs.intactThrustYieldStressPascals.size() == surfaceGrid.totalCellCount &&
+                                      inputs.intactStrikeSlipYieldStressPascals.size() == surfaceGrid.totalCellCount &&
+                                      inputs.intactNormalYieldStressPascals.size() == surfaceGrid.totalCellCount;
+    const bool useCachedStatic =
+        reuseCachedStaticRheology && systemOut.triangleAsthenosphereViscositiesPascalSeconds.size() == triangleCount &&
+        systemOut.triangleCreepViscositiesPascalSeconds.size() == triangleCount &&
+        systemOut.triangleEffectiveYieldStressesPascals.size() == triangleCount &&
+        systemOut.triangleInternalFrictionCoefficients.size() == triangleCount &&
+        systemOut.triangleHasRegimeSeparatedYieldStresses == hasRegimeYieldInputs &&
+        (!hasRegimeYieldInputs || (systemOut.triangleThrustYieldStressesPascals.size() == triangleCount &&
+                                   systemOut.triangleStrikeSlipYieldStressesPascals.size() == triangleCount &&
+                                   systemOut.triangleNormalYieldStressesPascals.size() == triangleCount));
     if (!useCachedStatic) {
         systemOut.triangleAsthenosphereViscositiesPascalSeconds.resize(triangleCount);
         systemOut.triangleCreepViscositiesPascalSeconds.resize(triangleCount);
         systemOut.triangleEffectiveYieldStressesPascals.resize(triangleCount);
         systemOut.triangleInternalFrictionCoefficients.resize(triangleCount);
+        systemOut.triangleHasRegimeSeparatedYieldStresses = hasRegimeYieldInputs;
+        if (hasRegimeYieldInputs) {
+            systemOut.triangleThrustYieldStressesPascals.resize(triangleCount);
+            systemOut.triangleStrikeSlipYieldStressesPascals.resize(triangleCount);
+            systemOut.triangleNormalYieldStressesPascals.resize(triangleCount);
+        } else {
+            systemOut.triangleThrustYieldStressesPascals.clear();
+            systemOut.triangleStrikeSlipYieldStressesPascals.clear();
+            systemOut.triangleNormalYieldStressesPascals.clear();
+        }
     }
 
     const double inverseRadius = 1.0 / std::max(planetRadiusMeters, 1.0);
@@ -52,15 +69,26 @@ void evaluateThinShellTriangleRheology(const world::voronoiSphere::VoronoiSphere
             double meanAsthenosphereViscosity = 0.0;
             double creepViscosity = 0.0;
             double effectiveYieldStress = 0.0;
+            double thrustYieldStress = 0.0;
+            double strikeSlipYieldStress = 0.0;
+            double normalYieldStress = 0.0;
             double meanFrictionCoefficient = defaultSilicateFrictionCoefficient;
             if (useCachedStatic) {
                 meanAsthenosphereViscosity = systemOut.triangleAsthenosphereViscositiesPascalSeconds[triangleIndex];
                 creepViscosity = systemOut.triangleCreepViscositiesPascalSeconds[triangleIndex];
                 effectiveYieldStress = systemOut.triangleEffectiveYieldStressesPascals[triangleIndex];
                 meanFrictionCoefficient = systemOut.triangleInternalFrictionCoefficients[triangleIndex];
+                if (hasRegimeYieldInputs) {
+                    thrustYieldStress = systemOut.triangleThrustYieldStressesPascals[triangleIndex];
+                    strikeSlipYieldStress = systemOut.triangleStrikeSlipYieldStressesPascals[triangleIndex];
+                    normalYieldStress = systemOut.triangleNormalYieldStressesPascals[triangleIndex];
+                }
             } else {
                 double meanIntactCreepViscosity = 0.0;
                 double meanYieldStress = 0.0;
+                double meanThrustYield = 0.0;
+                double meanStrikeSlipYield = 0.0;
+                double meanNormalYield = 0.0;
                 double meanDamage = 0.0;
                 double meanFluidMobility = 0.0;
                 double frictionSum = 0.0;
@@ -68,6 +96,11 @@ void evaluateThinShellTriangleRheology(const world::voronoiSphere::VoronoiSphere
                     meanAsthenosphereViscosity += inputs.asthenosphereViscosityPascalSeconds[cell];
                     meanIntactCreepViscosity += inputs.intactCreepViscosityPascalSeconds[cell];
                     meanYieldStress += inputs.intactYieldStressPascals[cell];
+                    if (hasRegimeYieldInputs) {
+                        meanThrustYield += inputs.intactThrustYieldStressPascals[cell];
+                        meanStrikeSlipYield += inputs.intactStrikeSlipYieldStressPascals[cell];
+                        meanNormalYield += inputs.intactNormalYieldStressPascals[cell];
+                    }
                     meanDamage += static_cast<double>(plasticDamage[cell]);
                     meanFluidMobility += inputs.fluidMobilityFactors[cell];
                     frictionSum += hasFrictionCoefficients ? std::max(inputs.internalFrictionCoefficients[cell], 0.0)
@@ -84,9 +117,10 @@ void evaluateThinShellTriangleRheology(const world::voronoiSphere::VoronoiSphere
                 // Percolation-localized grain-size reduction (Bercovici & Ricard 2014): isolated sub-yield microcracks
                 // (D << 1) leave intact plate interiors rigid while connected shear-zone damage (D -> 1) collapses
                 // viscosity, and partial-melt fluidMobility blends strictly in log-viscosity space (Costa et al. 2009).
-                // Physical pore-fluid pressure ratio lambda is integrated directly inside the 2D [0, H_lith] Byerlee
-                // yield envelope in PopulateThinShellInputs (zero post-hoc multiplier here).
+                // Physical pore-fluid pressure ratio lambda and regime-separated Mohr-Coulomb brittle vs isotropic
+                // ductile envelopes are integrated directly in PopulateThinShellInputs (Astra M2).
                 const double localizedDamage = meanDamage * meanDamage;
+                const double damageYieldFactor = 1.0 - damageYieldWeakening * localizedDamage;
                 const double cappedIntactRatio =
                     std::clamp(meanIntactCreepViscosity / meanAsthenosphereViscosity, 1.0, maximumViscosityRatio);
                 const double solidDamagedLogRatio =
@@ -94,13 +128,20 @@ void evaluateThinShellTriangleRheology(const world::voronoiSphere::VoronoiSphere
                 const double solidCoherence = 1.0 - meanFluidMobility;
                 const double blendedRatio = std::exp(solidCoherence * solidDamagedLogRatio);
                 creepViscosity = meanAsthenosphereViscosity * blendedRatio;
-                effectiveYieldStress =
-                    std::max(1.0e4, meanYieldStress * (1.0 - damageYieldWeakening * localizedDamage));
+                effectiveYieldStress = std::max(1.0e4, meanYieldStress * damageYieldFactor);
 
                 systemOut.triangleAsthenosphereViscositiesPascalSeconds[triangleIndex] = meanAsthenosphereViscosity;
                 systemOut.triangleCreepViscositiesPascalSeconds[triangleIndex] = creepViscosity;
                 systemOut.triangleEffectiveYieldStressesPascals[triangleIndex] = effectiveYieldStress;
                 systemOut.triangleInternalFrictionCoefficients[triangleIndex] = meanFrictionCoefficient;
+                if (hasRegimeYieldInputs) {
+                    thrustYieldStress = std::max(1.0e4, (meanThrustYield * oneThird) * damageYieldFactor);
+                    strikeSlipYieldStress = std::max(1.0e4, (meanStrikeSlipYield * oneThird) * damageYieldFactor);
+                    normalYieldStress = std::max(1.0e4, (meanNormalYield * oneThird) * damageYieldFactor);
+                    systemOut.triangleThrustYieldStressesPascals[triangleIndex] = thrustYieldStress;
+                    systemOut.triangleStrikeSlipYieldStressesPascals[triangleIndex] = strikeSlipYieldStress;
+                    systemOut.triangleNormalYieldStressesPascals[triangleIndex] = normalYieldStress;
+                }
             }
 
             double strainRateInvariant = 0.0;
@@ -128,12 +169,24 @@ void evaluateThinShellTriangleRheology(const world::voronoiSphere::VoronoiSphere
             }
 
             // Exact Andersonian Mohr-Coulomb differential yield stress asymmetry derived directly from local EOS
-            // internal friction coefficient mu (Anderson 1905; Sibson 1974; Byerlee 1978; Turcotte & Schubert 2014).
+            // internal friction coefficient mu (Anderson 1905; Sibson 1974; Byerlee 1978; Kohlstedt et al. 1995;
+            // Turcotte & Schubert 2014). When regime-separated yield profiles are supplied from
+            // PopulateThinShellInputs, brittle asymmetry was applied strictly to the brittle branch before min(brittle,
+            // ductile), preserving exact 1:1:1 isotropy in purely ductile hot columns (Astra M2).
             const double extensionFactor =
                 strainRateInvariant > 1.0e-30 ? std::clamp(horizontalDivergence / strainRateInvariant, -1.0, 1.0) : 0.0;
-            const double regimeYieldScale =
-                computeAndersonMohrCoulombYieldRatio(meanFrictionCoefficient, extensionFactor);
-            const double regimeEffectiveYieldStress = std::max(1.0e4, effectiveYieldStress * regimeYieldScale);
+            double regimeEffectiveYieldStress = effectiveYieldStress;
+            if (hasRegimeYieldInputs) {
+                const double interpolatedRegimeYield =
+                    extensionFactor >= 0.0
+                        ? (strikeSlipYieldStress + extensionFactor * (normalYieldStress - strikeSlipYieldStress))
+                        : (strikeSlipYieldStress + (-extensionFactor) * (thrustYieldStress - strikeSlipYieldStress));
+                regimeEffectiveYieldStress = std::max(1.0e4, interpolatedRegimeYield);
+            } else {
+                const double regimeYieldScale =
+                    computeAndersonMohrCoulombYieldRatio(meanFrictionCoefficient, extensionFactor);
+                regimeEffectiveYieldStress = std::max(1.0e4, effectiveYieldStress * regimeYieldScale);
+            }
 
             const double unconstrainedViscousStress = 2.0 * creepViscosity * strainRateInvariant;
             const double rawEffectiveViscosity =

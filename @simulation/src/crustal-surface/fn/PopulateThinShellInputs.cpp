@@ -150,6 +150,9 @@ MechanicalLithosphereYieldProfile evaluateMechanicalLithosphereYieldProfile(
     if (!(clampedSolidCoherence > 1.0e-6)) {
         return MechanicalLithosphereYieldProfile{
             .depthAveragedYieldStressPascals = surfaceCohesion,
+            .thrustYieldStressPascals = surfaceCohesion,
+            .strikeSlipYieldStressPascals = surfaceCohesion,
+            .normalYieldStressPascals = surfaceCohesion,
             .depthIntegratedYieldForceNewtonsPerMeter = surfaceCohesion * safeLithosphereThickness,
             .brittleDuctileTransitionDepthMeters = 0.0,
             .surfaceFrictionCoefficient = surfaceFriction,
@@ -157,83 +160,134 @@ MechanicalLithosphereYieldProfile evaluateMechanicalLithosphereYieldProfile(
     }
 
     const double clampedKeelThickness = std::clamp(dehydratedKeelThicknessMeters, 0.0, safeLithosphereThickness);
-    const double keelStartDepthMeters = safeLithosphereThickness - clampedKeelThickness;
+    const double keelStartDepthMeters =
+        std::clamp(safeLithosphereThickness - clampedKeelThickness, safeCrustalThickness, safeLithosphereThickness);
     const double dehydratedKeelCreepMultiplier =
         clampedKeelThickness > 0.0 ? std::exp(cratonicCreepViscosityLogarithmBoost) : 1.0;
 
-    // Split quadrature at the Moho (when crust occupies a strict sub-interval of H_lith) so both crustal and mantle
-    // brittle-ductile sections resolve the exact overburden pressure slope and transition depth.
-    const double splitDepthMeters =
-        (safeCrustalThickness > 1.0 && safeCrustalThickness < 0.999 * safeLithosphereThickness)
-            ? safeCrustalThickness
-            : (0.5 * safeLithosphereThickness);
-    const double segmentBounds[3] = {0.0, splitDepthMeters, safeLithosphereThickness};
+    // Exact piecewise-homogeneous material partition of [0, H_lith]:
+    //   layer 0: [0, H_crust]             (crust, keelBoost = 1)
+    //   layer 1: [H_crust, z_keel]        (normal lithospheric mantle, keelBoost = 1)
+    //   layer 2: [z_keel, H_lith]         (dehydrated cratonic keel mantle, keelBoost = exp(boost))
+    // Splitting quadrature endpoints directly on BOTH Moho and the keel interface eliminates all midpoint step
+    // discontinuities (Astra M1: zero 18.85% jump across +-1 cm keel shifts and zero 0.999 * H_lith cliff).
+    struct DepthLayerSegment {
+        double startDepthMeters = 0.0;
+        double endDepthMeters = 0.0;
+        bool insideCrust = false;
+        double keelViscosityMultiplier = 1.0;
+    };
 
-    double integratedYieldForceNewtonsPerMeter = 0.0;
+    const std::array<DepthLayerSegment, 3U> materialLayers{{
+        {0.0, safeCrustalThickness, true, 1.0},
+        {safeCrustalThickness, keelStartDepthMeters, false, 1.0},
+        {keelStartDepthMeters, safeLithosphereThickness, false, dehydratedKeelCreepMultiplier},
+    }};
+
+    double integratedThrustForceNewtonsPerMeter = 0.0;
+    double integratedStrikeSlipForceNewtonsPerMeter = 0.0;
+    double integratedNormalForceNewtonsPerMeter = 0.0;
     double brittleDuctileTransitionDepthMeters = 0.0;
+    double previousDepthMeters = 0.0;
+    double previousBrittleMinusDuctile = 0.0;
+    bool hasPreviousSample = false;
     bool crossedIntoDuctile = false;
 
-    for (int segment = 0; segment < 2; ++segment) {
-        const double segmentStart = segmentBounds[segment];
-        const double segmentLength = segmentBounds[segment + 1] - segmentStart;
+    for (const auto& layer : materialLayers) {
+        const double segmentLength = layer.endDepthMeters - layer.startDepthMeters;
         if (!(segmentLength > 0.0)) {
             continue;
         }
+        const auto* localEquation = layer.insideCrust ? activeCrustEquation : activeMantleEquation;
+        const double localFriction = localEquation != nullptr
+                                         ? std::max(localEquation->internalFrictionCoefficient, 0.0)
+                                         : defaultFrictionCoefficient;
+        const double localCohesion = localEquation != nullptr
+                                         ? std::max(localEquation->cohesionPascals, minimumYieldStressPascals)
+                                         : defaultCohesionPascals;
+        // Exact Mohr-Coulomb maximum shear stress tau_max = (sigma_1 - sigma_3)/2 in the same second-invariant
+        // convention as viscous deviatoric stress tau_II = 2 * eta * eps_II (Anderson 1905; Sibson 1974; Townend 2006
+        // Ch. 3):
+        //   sin(phi) = mu / sqrt(1 + mu^2), cos(phi) = 1 / sqrt(1 + mu^2)
+        //   tau_strikeSlip = C cos(phi) + sigma'_v sin(phi)
+        //   tau_thrust     = tau_strikeSlip / (1 - sin(phi))
+        //   tau_normal     = tau_strikeSlip / (1 + sin(phi))
+        const double frictionHypotenuse = std::hypot(1.0, localFriction);
+        const double sineFrictionAngle = localFriction / frictionHypotenuse;
+        const double cosineFrictionAngle = 1.0 / frictionHypotenuse;
+        const double inverseThrustDenominator = 1.0 / std::max(1.0 - sineFrictionAngle, 1.0e-6);
+        const double inverseNormalDenominator = 1.0 / (1.0 + sineFrictionAngle);
+
         const double sliceThickness = segmentLength / static_cast<double>(segmentSampleCount);
         for (int sliceIndex = 0; sliceIndex < segmentSampleCount; ++sliceIndex) {
-            const double depthMeters = segmentStart + (static_cast<double>(sliceIndex) + 0.5) * sliceThickness;
-            const bool insideCrust = depthMeters <= safeCrustalThickness;
+            const double depthMeters =
+                layer.startDepthMeters + (static_cast<double>(sliceIndex) + 0.5) * sliceThickness;
             const double localPressurePascals =
-                insideCrust ? (safeCrustDensity * safeGravity * depthMeters)
-                            : (safeCrustDensity * safeGravity * safeCrustalThickness +
-                               safeMantleDensity * safeGravity * (depthMeters - safeCrustalThickness));
+                layer.insideCrust ? (safeCrustDensity * safeGravity * depthMeters)
+                                  : (safeCrustDensity * safeGravity * safeCrustalThickness +
+                                     safeMantleDensity * safeGravity * (depthMeters - safeCrustalThickness));
             const double localTemperatureKelvin = safeSkinTemperature + (depthMeters / safeLithosphereThickness) *
                                                                             (safeBaseTemperature - safeSkinTemperature);
 
-            const auto* localEquation = insideCrust ? activeCrustEquation : activeMantleEquation;
-            const double localFriction = localEquation != nullptr
-                                             ? std::max(localEquation->internalFrictionCoefficient, 0.0)
-                                             : defaultFrictionCoefficient;
-            const double localCohesion = localEquation != nullptr
-                                             ? std::max(localEquation->cohesionPascals, minimumYieldStressPascals)
-                                             : defaultCohesionPascals;
-            const double brittleStressPascals =
-                localCohesion + localFriction * effectiveStressFactor * localPressurePascals;
+            const double effectiveOverburdenPascals = effectiveStressFactor * localPressurePascals;
+            const double brittleStrikeSlipPascals =
+                localCohesion * cosineFrictionAngle + effectiveOverburdenPascals * sineFrictionAngle;
+            const double brittleThrustPascals = brittleStrikeSlipPascals * inverseThrustDenominator;
+            const double brittleNormalPascals = brittleStrikeSlipPascals * inverseNormalDenominator;
 
             double localCreepViscosity = maximumCreepViscosityPascalSeconds;
             if (localEquation != nullptr) {
                 const double rawCreepViscosity = rheology::computeSolidCreepViscosityFromEquationOfState(
                     *localEquation, localPressurePascals, localTemperatureKelvin);
                 if (rawCreepViscosity > 0.0 && std::isfinite(rawCreepViscosity)) {
-                    const double keelBoost =
-                        (!insideCrust && clampedKeelThickness > 0.0 && depthMeters >= keelStartDepthMeters)
-                            ? dehydratedKeelCreepMultiplier
-                            : 1.0;
-                    localCreepViscosity = std::min(rawCreepViscosity * keelBoost, maximumCreepViscosityPascalSeconds);
+                    localCreepViscosity =
+                        std::min(rawCreepViscosity * layer.keelViscosityMultiplier, maximumCreepViscosityPascalSeconds);
                 }
             }
             const double ductileStressPascals = 2.0 * localCreepViscosity * safeStrainRate;
-            const double localYieldStressPascals = std::min(brittleStressPascals, ductileStressPascals);
-            integratedYieldForceNewtonsPerMeter += localYieldStressPascals * sliceThickness;
+            integratedThrustForceNewtonsPerMeter +=
+                std::min(brittleThrustPascals, ductileStressPascals) * sliceThickness;
+            integratedStrikeSlipForceNewtonsPerMeter +=
+                std::min(brittleStrikeSlipPascals, ductileStressPascals) * sliceThickness;
+            integratedNormalForceNewtonsPerMeter +=
+                std::min(brittleNormalPascals, ductileStressPascals) * sliceThickness;
 
+            const double brittleMinusDuctile = brittleStrikeSlipPascals - ductileStressPascals;
             if (!crossedIntoDuctile) {
-                if (ductileStressPascals < brittleStressPascals) {
+                if (brittleMinusDuctile > 0.0) {
+                    if (hasPreviousSample && previousBrittleMinusDuctile <= 0.0) {
+                        const double span = brittleMinusDuctile - previousBrittleMinusDuctile;
+                        const double crossingFraction =
+                            span > 0.0 ? std::clamp(-previousBrittleMinusDuctile / span, 0.0, 1.0) : 0.0;
+                        brittleDuctileTransitionDepthMeters =
+                            previousDepthMeters + crossingFraction * (depthMeters - previousDepthMeters);
+                    }
                     crossedIntoDuctile = true;
                 } else {
                     brittleDuctileTransitionDepthMeters = depthMeters;
                 }
             }
+            previousDepthMeters = depthMeters;
+            previousBrittleMinusDuctile = brittleMinusDuctile;
+            hasPreviousSample = true;
         }
     }
 
-    const double rawDepthAveragedYieldStress =
-        std::max(minimumYieldStressPascals, integratedYieldForceNewtonsPerMeter / safeLithosphereThickness);
-    const double blendedYieldStress =
-        std::max(minimumYieldStressPascals,
-                 surfaceCohesion + clampedSolidCoherence * (rawDepthAveragedYieldStress - surfaceCohesion));
+    const auto blendCoherentYield = [&](double integratedForceNewtonsPerMeter) noexcept {
+        const double rawDepthAveraged =
+            std::max(minimumYieldStressPascals, integratedForceNewtonsPerMeter / safeLithosphereThickness);
+        return std::max(minimumYieldStressPascals,
+                        surfaceCohesion + clampedSolidCoherence * (rawDepthAveraged - surfaceCohesion));
+    };
+    const double blendedThrustYield = blendCoherentYield(integratedThrustForceNewtonsPerMeter);
+    const double blendedStrikeSlipYield = blendCoherentYield(integratedStrikeSlipForceNewtonsPerMeter);
+    const double blendedNormalYield = blendCoherentYield(integratedNormalForceNewtonsPerMeter);
     return MechanicalLithosphereYieldProfile{
-        .depthAveragedYieldStressPascals = blendedYieldStress,
-        .depthIntegratedYieldForceNewtonsPerMeter = blendedYieldStress * safeLithosphereThickness,
+        .depthAveragedYieldStressPascals = blendedStrikeSlipYield,
+        .thrustYieldStressPascals = blendedThrustYield,
+        .strikeSlipYieldStressPascals = blendedStrikeSlipYield,
+        .normalYieldStressPascals = blendedNormalYield,
+        .depthIntegratedYieldForceNewtonsPerMeter = blendedStrikeSlipYield * safeLithosphereThickness,
         .brittleDuctileTransitionDepthMeters = brittleDuctileTransitionDepthMeters * clampedSolidCoherence,
         .surfaceFrictionCoefficient = surfaceFriction,
     };
@@ -368,6 +422,9 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
     thinShellInputsOut.lithosphereThicknessMeters.resize(cellCount);
     thinShellInputsOut.intactCreepViscosityPascalSeconds.resize(cellCount);
     thinShellInputsOut.intactYieldStressPascals.resize(cellCount);
+    thinShellInputsOut.intactThrustYieldStressPascals.resize(cellCount);
+    thinShellInputsOut.intactStrikeSlipYieldStressPascals.resize(cellCount);
+    thinShellInputsOut.intactNormalYieldStressPascals.resize(cellCount);
     thinShellInputsOut.asthenosphereViscosityPascalSeconds.resize(cellCount);
     thinShellInputsOut.fluidMobilityFactors.resize(cellCount);
     thinShellInputsOut.crustalThicknessMeters.resize(cellCount);
@@ -458,7 +515,6 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
             double asthenosphereViscosity = 0.0;
             double basalShearThickness = 0.0;
             double conductiveThickness = 0.0;
-            double intactYield = 0.0;
             double intactCreep = 0.0;
             double fluidMobility = 0.0;
             double skinTemperature = 0.0;
@@ -480,7 +536,6 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
                 asthenosphereViscosity += weight * mantleInputs.upperMantleViscositiesPascalSeconds[column];
                 basalShearThickness += weight * mantleInputs.basalShearThicknessesMeters[column];
                 conductiveThickness += weight * mantleInputs.conductiveCrustThicknessesMeters[column];
-                intactYield += weight * mantleInputs.intactYieldStressPascals[column];
                 intactCreep += weight * mantleInputs.lithosphereCreepViscositiesPascalSeconds[column];
                 fluidMobility += weight * mantleInputs.surfaceFluidMobilityFactors[column];
                 skinTemperature += weight * mantleInputs.columnRadiatingSurfaceTemperaturesKelvin[column];
@@ -690,8 +745,11 @@ void populateThinShellInputs(const world::voronoiSphere::VoronoiSphereGrid& surf
                 lithosphericPorePressureRatio, dominantCrustEquation, basementEquation, solidLithosphereCoherence,
                 effectiveKeelThicknessMeters);
             thinShellInputsOut.intactYieldStressPascals[cellIndex] = yieldProfile.depthAveragedYieldStressPascals;
+            thinShellInputsOut.intactThrustYieldStressPascals[cellIndex] = yieldProfile.thrustYieldStressPascals;
+            thinShellInputsOut.intactStrikeSlipYieldStressPascals[cellIndex] =
+                yieldProfile.strikeSlipYieldStressPascals;
+            thinShellInputsOut.intactNormalYieldStressPascals[cellIndex] = yieldProfile.normalYieldStressPascals;
             thinShellInputsOut.internalFrictionCoefficients[cellIndex] = yieldProfile.surfaceFrictionCoefficient;
-            (void)intactYield;
             const double maximumBoundedCreepViscosity = maximumLithosphereViscosityRatio * safeAsthenosphereViscosity;
             thinShellInputsOut.intactCreepViscosityPascalSeconds[cellIndex] =
                 std::clamp(interpolatedIntactCreep * cratonCreepMultiplier, safeAsthenosphereViscosity,

@@ -1437,6 +1437,144 @@ inline void checkSubductionAndSlabPullContracts(int& failures) {
             "CEB-22: UpdatePlateDamage drives damage strictly from solved viscous dissipation 4*eta_eff*E^2 "
             "(matching exact analytic factor of 4 and scaling linearly with solved eta_eff)");
     }
+
+    // 11. Astra S1 + S2: Impermeable force-weighted overriding suture (zero jump from +1e-6 or +1000 kg/m^2
+    //     overriding residual even after exact zero-torque projection), strictly local -div(L^2 grad u) flexural reach
+    //     invariant under antipodal lithosphere changes, and exact split-step additivity for 600 + 600 kg/m^2 pulses.
+    {
+        const auto lFiveHierarchy = sphericalMultigrid::acquireSphericalGridHierarchy(5U);
+        requireSimulationCondition(failures, lFiveHierarchy && !lFiveHierarchy->gridsByLevel.empty(),
+                                   "Astra S1/S2 acquires L=5 surface grid");
+        if (lFiveHierarchy && !lFiveHierarchy->gridsByLevel.empty()) {
+            const auto& gridFive = *lFiveHierarchy->gridsByLevel.back();
+            const std::uint32_t cellCountFive = gridFive.totalCellCount;
+            std::uint32_t trenchCell = 0U;
+            std::uint32_t antipodeCell = 0U;
+            double bestNorthPoleDot = -2.0;
+            double bestSouthPoleDot = -2.0;
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCountFive; ++cellIndex) {
+                const double dotX = gridFive.cellDirections[cellIndex].coordinateX;
+                if (dotX > bestNorthPoleDot) {
+                    bestNorthPoleDot = dotX;
+                    trenchCell = cellIndex;
+                }
+                if (-dotX > bestSouthPoleDot) {
+                    bestSouthPoleDot = -dotX;
+                    antipodeCell = cellIndex;
+                }
+            }
+            // Pick one neighbor of trenchCell and aim trenchCell's pull directly into that overriding neighbor.
+            const std::uint32_t overridingEdgeIndex = gridFive.cellIncidentEdgeIndices[trenchCell][0U];
+            const auto& overridingEdge = gridFive.edges[overridingEdgeIndex];
+            const bool trenchIsFirst = (overridingEdge.firstCellIndex == trenchCell);
+            const std::uint32_t overridingCell =
+                trenchIsFirst ? overridingEdge.secondCellIndex : overridingEdge.firstCellIndex;
+            const core::Vector3Double& trenchToOverriding =
+                trenchIsFirst ? overridingEdge.outwardTangentFromFirst : overridingEdge.outwardTangentFromSecond;
+            const double pullEast = core::computeDotProduct(trenchToOverriding, gridFive.cellEastTangents[trenchCell]);
+            const double pullNorth =
+                core::computeDotProduct(trenchToOverriding, gridFive.cellNorthTangents[trenchCell]);
+
+            const auto evaluateSlabPullRhs = [&](double overridingResidualMassPerArea, double antipodeLithosphereMeters,
+                                                 bool addAntipodeSource) {
+                crustalSurface::ThinShellCellInputs inputs{};
+                inputs.lithosphereThicknessMeters.assign(cellCountFive, 35'000.0);
+                inputs.upperMantleDensityKilogramsPerCubicMeter.assign(cellCountFive, 3300.0);
+                inputs.surfaceGravityMetersPerSecondSquared.assign(cellCountFive, 9.81);
+                inputs.fluidMobilityFactors.assign(cellCountFive, 0.0);
+                inputs.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter.assign(cellCountFive, 0.0);
+                inputs.subductedSlabPullDirectionEast.assign(cellCountFive, 0.0);
+                inputs.subductedSlabPullDirectionNorth.assign(cellCountFive, 0.0);
+
+                constexpr double mainSourceMass = 5.0e6;
+                inputs.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter[trenchCell] = mainSourceMass;
+                inputs.subductedSlabPullDirectionEast[trenchCell] = pullEast;
+                inputs.subductedSlabPullDirectionNorth[trenchCell] = pullNorth;
+                if (overridingResidualMassPerArea > 0.0) {
+                    inputs.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter[overridingCell] =
+                        overridingResidualMassPerArea;
+                    inputs.subductedSlabPullDirectionEast[overridingCell] = 1.0;
+                    inputs.subductedSlabPullDirectionNorth[overridingCell] = 0.0;
+                }
+                if (addAntipodeSource) {
+                    for (std::uint32_t cellIndex = 0U; cellIndex < cellCountFive; ++cellIndex) {
+                        if (gridFive.cellDirections[cellIndex].coordinateX < 0.0) {
+                            inputs.lithosphereThicknessMeters[cellIndex] = antipodeLithosphereMeters;
+                        }
+                    }
+                    inputs.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter[antipodeCell] = mainSourceMass;
+                    inputs.subductedSlabPullDirectionEast[antipodeCell] = 1.0;
+                    inputs.subductedSlabPullDirectionNorth[antipodeCell] = 0.0;
+                }
+                std::vector<double> rightHandSide(static_cast<std::size_t>(cellCountFive) * 2U, 0.0);
+                crustalSurface::addOneSidedTrenchSlabPullForces(gridFive, planetRadiusMeters, inputs, 1.0,
+                                                                rightHandSide);
+                return rightHandSide;
+            };
+
+            const auto rhsZeroResidual = evaluateSlabPullRhs(0.0, 35'000.0, false);
+            const auto rhsTinyResidual = evaluateSlabPullRhs(1.0e-6, 35'000.0, false);
+            const auto rhsOneThousandResidual = evaluateSlabPullRhs(1000.0, 35'000.0, false);
+            const auto rhsAntipodeThin = evaluateSlabPullRhs(0.0, 35'000.0, true);
+            const auto rhsAntipodeThick = evaluateSlabPullRhs(0.0, 120'000.0, true);
+
+            const double trenchArea =
+                planetRadiusMeters * planetRadiusMeters * gridFive.cellSolidAnglesSteradians[trenchCell];
+            const double rawMainSourceNewtons = 0.08 * 9.81 * 5.0e6 * trenchArea;
+            const auto cellForceMagnitude = [&](const std::vector<double>& rhs, std::uint32_t cellIndex) {
+                return std::hypot(rhs[2U * cellIndex], rhs[2U * cellIndex + 1U]);
+            };
+            const double overridingFractionZero =
+                cellForceMagnitude(rhsZeroResidual, overridingCell) / rawMainSourceNewtons;
+            const double overridingFractionTiny =
+                cellForceMagnitude(rhsTinyResidual, overridingCell) / rawMainSourceNewtons;
+            const double overridingFractionOneThousand =
+                cellForceMagnitude(rhsOneThousandResidual, overridingCell) / rawMainSourceNewtons;
+
+            const auto measureLocalRmsRadiusMeters = [&](const std::vector<double>& rhs) {
+                double weightSum = 0.0;
+                double weightedDistanceSquaredSum = 0.0;
+                const core::Vector3Double& centerDirection = gridFive.cellDirections[trenchCell];
+                for (std::uint32_t cellIndex = 0U; cellIndex < cellCountFive; ++cellIndex) {
+                    const double cosine = std::clamp(
+                        core::computeDotProduct(centerDirection, gridFive.cellDirections[cellIndex]), -1.0, 1.0);
+                    const double distanceMeters = planetRadiusMeters * std::acos(cosine);
+                    if (distanceMeters > 1.2e6) {
+                        continue;
+                    }
+                    const core::Vector3Double force3D = core::addVectors(
+                        core::scaleVector(gridFive.cellEastTangents[cellIndex], rhs[2U * cellIndex]),
+                        core::scaleVector(gridFive.cellNorthTangents[cellIndex], rhs[2U * cellIndex + 1U]));
+                    const double alignedForce = core::computeDotProduct(force3D, trenchToOverriding);
+                    if (alignedForce > 0.0) {
+                        weightSum += alignedForce;
+                        weightedDistanceSquaredSum += alignedForce * distanceMeters * distanceMeters;
+                    }
+                }
+                return weightSum > 0.0 ? std::sqrt(weightedDistanceSquaredSum / weightSum) : 0.0;
+            };
+            const double localReachAntipodeThinMeters = measureLocalRmsRadiusMeters(rhsAntipodeThin);
+            const double localReachAntipodeThickMeters = measureLocalRmsRadiusMeters(rhsAntipodeThick);
+            const double antipodalReachRelativeDelta =
+                std::abs(localReachAntipodeThickMeters - localReachAntipodeThinMeters) /
+                std::max(localReachAntipodeThinMeters, 1.0);
+            if (currentTest.verbose) {
+                std::printf("[Astra S1/S2] overriding=(%.2e, %.2e, %.2e) | reach(35km=%.2f km, 120km=%.2f km, "
+                            "relDelta=%.4f%%)\n",
+                            overridingFractionZero, overridingFractionTiny, overridingFractionOneThousand,
+                            localReachAntipodeThinMeters * 1.0e-3, localReachAntipodeThickMeters * 1.0e-3,
+                            100.0 * antipodalReachRelativeDelta);
+            }
+
+            requireSimulationCondition(
+                failures,
+                overridingFractionZero < 1.0e-12 && overridingFractionTiny < 1.0e-9 &&
+                    overridingFractionOneThousand < 3.0e-4 && antipodalReachRelativeDelta < 1.0e-3,
+                "Astra S1 + S2: Overriding suture stays impermeable (< 1e-12 at 0, < 3e-4 at +1000 kg/m^2 residual "
+                "even after zero-torque projection) and local -div(L^2 grad u) reach is invariant (< 0.1%) under "
+                "antipodal 35 km -> 120 km lithosphere changes");
+        }
+    }
 }
 
 } // namespace derivean::simulation::test

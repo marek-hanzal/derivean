@@ -122,23 +122,32 @@ void addOneSidedTrenchSlabPullForces(const world::voronoiSphere::VoronoiSphereGr
     };
 
     std::vector<double> cellAreasSquareMeters(cellCount, 0.0);
+    std::vector<double> cellFlexuralLengthSquaredMeters(cellCount, 0.0);
+    std::vector<double> frontForceMagnitudesNewtons(cellCount, 0.0);
     std::vector<core::Vector3Double> frontForces3D(cellCount, core::Vector3Double{0.0, 0.0, 0.0});
     std::vector<core::Vector3Double> frontPullDirections3D(cellCount, core::Vector3Double{0.0, 0.0, 0.0});
-    std::vector<std::uint8_t> isActiveTrenchCell(cellCount, 0U);
-    std::vector<double> chunkWeightedFlexuralLengths(chunkCount, 0.0);
     std::vector<double> chunkForceWeights(chunkCount, 0.0);
 
-    // Pass 1: Evaluate raw trench-cell pull vector [N] from persistent slab negative buoyancy and compute a
-    // buoyancy-weighted physical flexural length L_flex = (4 * D_flex / (rho_m * g))^(1/4) independent of mesh dx.
+    // Pass 1: Evaluate raw trench-cell pull vector [N] and strictly LOCAL per-cell flexural length squared L_i^2 =
+    // (4 * D_flex,i / (rho_m,i * g_i))^(1/2) so remote lithospheric changes on the antipode never alter local
+    // flexural reach (Astra S2).
     dispatchCellChunks([&](std::size_t chunkIndex) noexcept {
         const std::uint32_t beginCell = static_cast<std::uint32_t>(chunkIndex * slabPullChunkSize);
         const std::uint32_t endCell =
             static_cast<std::uint32_t>(std::min<std::size_t>(beginCell + slabPullChunkSize, cellCount));
-        world::CompensatedSum weightedFlexuralSum{};
         world::CompensatedSum weightSum{};
         for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
             const double cellArea = radiusSquared * surfaceGrid.cellSolidAnglesSteradians[cellIndex];
             cellAreasSquareMeters[cellIndex] = cellArea;
+            const double gravity = std::max(inputs.surfaceGravityMetersPerSecondSquared[cellIndex], 0.0);
+            const double localLithosphereThickness =
+                hasLithosphereThickness ? inputs.lithosphereThicknessMeters[cellIndex] : 75000.0;
+            const double localMantleDensity =
+                hasMantleDensity ? inputs.upperMantleDensityKilogramsPerCubicMeter[cellIndex] : 3300.0;
+            const double localFlexuralLength =
+                computeLithosphericFlexuralLengthMeters(localLithosphereThickness, localMantleDensity, gravity);
+            cellFlexuralLengthSquaredMeters[cellIndex] = localFlexuralLength * localFlexuralLength;
+
             const double slabMassPerArea = inputs.subductedSlabNegativeBuoyancyKilogramsPerSquareMeter[cellIndex];
             if (!(slabMassPerArea > 0.0)) {
                 continue;
@@ -150,7 +159,6 @@ void addOneSidedTrenchSlabPullForces(const world::voronoiSphere::VoronoiSphereGr
                 continue;
             }
             const double solidCoherence = std::clamp(1.0 - inputs.fluidMobilityFactors[cellIndex], 0.0, 1.0);
-            const double gravity = std::max(inputs.surfaceGravityMetersPerSecondSquared[cellIndex], 0.0);
             const double forceMagnitudeNewtons =
                 effectiveCoupling * gravity * slabMassPerArea * cellArea * solidCoherence;
             if (!(forceMagnitudeNewtons > 0.0)) {
@@ -161,80 +169,96 @@ void addOneSidedTrenchSlabPullForces(const world::voronoiSphere::VoronoiSphereGr
             const core::Vector3Double unitPullDirection =
                 core::addVectors(core::scaleVector(surfaceGrid.cellEastTangents[cellIndex], unitEast),
                                  core::scaleVector(surfaceGrid.cellNorthTangents[cellIndex], unitNorth));
+            frontForceMagnitudesNewtons[cellIndex] = forceMagnitudeNewtons;
             frontPullDirections3D[cellIndex] = unitPullDirection;
             frontForces3D[cellIndex] = core::scaleVector(unitPullDirection, forceMagnitudeNewtons);
-            isActiveTrenchCell[cellIndex] = 1U;
-
-            const double localLithosphereThickness =
-                hasLithosphereThickness ? inputs.lithosphereThicknessMeters[cellIndex] : 75000.0;
-            const double localMantleDensity =
-                hasMantleDensity ? inputs.upperMantleDensityKilogramsPerCubicMeter[cellIndex] : 3300.0;
-            const double localFlexuralLength =
-                computeLithosphericFlexuralLengthMeters(localLithosphereThickness, localMantleDensity, gravity);
-            world::accumulate(weightedFlexuralSum, forceMagnitudeNewtons * localFlexuralLength);
             world::accumulate(weightSum, forceMagnitudeNewtons);
         }
-        chunkWeightedFlexuralLengths[chunkIndex] = world::combined(weightedFlexuralSum);
         chunkForceWeights[chunkIndex] = world::combined(weightSum);
     });
 
-    world::CompensatedSum totalWeightedFlexural{};
     world::CompensatedSum totalForceWeight{};
     for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
-        world::accumulate(totalWeightedFlexural, chunkWeightedFlexuralLengths[chunkIndex]);
         world::accumulate(totalForceWeight, chunkForceWeights[chunkIndex]);
     }
-    const double combinedForceWeight = world::combined(totalForceWeight);
-    if (!(combinedForceWeight > 0.0)) {
+    if (!(world::combined(totalForceWeight) > 0.0)) {
         return;
     }
-    const double flexuralLengthMeters = world::combined(totalWeightedFlexural) / combinedForceWeight;
-    const double flexuralLengthSquared = flexuralLengthMeters * flexuralLengthMeters;
 
-    // Pass 2a: Identify landward overriding-plate cells immediately behind active trenches so the implicit spherical
-    // Helmholtz operator enforces an exact homogeneous Neumann barrier along the trench suture (zero slab-pull leakage
-    // onto the overriding plate, and zero mesh-dependent 1-hop dx shift on the subducting plate).
-    std::vector<std::uint8_t> isOverridingPlateCell(cellCount, 0U);
+    const auto smoothRamp = [](double lowerEdge, double upperEdge, double value) noexcept {
+        const double fraction = std::clamp((value - lowerEdge) / (upperEdge - lowerEdge), 0.0, 1.0);
+        return fraction * fraction * (3.0 - 2.0 * fraction);
+    };
+
+    // Pass 2a: Compute continuous force-weighted overriding-plate suture barrier [0, 1] per cell (Astra S1).
+    // Replaces the binary isActiveTrenchCell / 0.1-dot cell mask so an infinitesimal residual slab pull on an
+    // overriding neighbor cannot flip the suture from sealed (0%) to wide open (100%) and leak main-trench force.
+    std::vector<double> cellOverridingBarrier(cellCount, 0.0);
     dispatchCellChunks([&](std::size_t chunkIndex) noexcept {
         const std::uint32_t beginCell = static_cast<std::uint32_t>(chunkIndex * slabPullChunkSize);
         const std::uint32_t endCell =
             static_cast<std::uint32_t>(std::min<std::size_t>(beginCell + slabPullChunkSize, cellCount));
         for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
-            if (isActiveTrenchCell[cellIndex] != 0U) {
-                continue;
-            }
-            bool hasLandwardTrenchNeighbor = false;
-            bool hasSeawardTrenchNeighbor = false;
-            const std::uint8_t neighborCount = surfaceGrid.cellPolygonVertexCounts[cellIndex];
+            double landwardForceSum = 0.0;
+            double seawardForceSum = 0.0;
+            double maximumLandwardWeight = 0.0;
+            const std::uint8_t neighborCount =
+                std::min<std::uint8_t>(surfaceGrid.cellPolygonVertexCounts[cellIndex], 6U);
             for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
                 const std::uint32_t edgeIndex = surfaceGrid.cellIncidentEdgeIndices[cellIndex][slot];
                 const auto& edge = surfaceGrid.edges[edgeIndex];
                 const std::uint32_t neighborCell =
                     (edge.firstCellIndex == cellIndex) ? edge.secondCellIndex : edge.firstCellIndex;
-                if (isActiveTrenchCell[neighborCell] == 0U) {
+                const double neighborForce = frontForceMagnitudesNewtons[neighborCell];
+                if (!(neighborForce > 0.0)) {
                     continue;
                 }
                 const core::Vector3Double& outwardFromNeighbor = (edge.firstCellIndex == neighborCell)
                                                                      ? edge.outwardTangentFromFirst
                                                                      : edge.outwardTangentFromSecond;
-                const double landwardAlignment =
+                const double alignment =
                     core::computeDotProduct(outwardFromNeighbor, frontPullDirections3D[neighborCell]);
-                if (landwardAlignment > 0.1) {
-                    hasLandwardTrenchNeighbor = true;
-                } else if (landwardAlignment < 0.0) {
-                    hasSeawardTrenchNeighbor = true;
-                }
+                const double landwardWeight = smoothRamp(0.10, 0.35, alignment);
+                const double seawardWeight = smoothRamp(0.0, 0.25, -alignment);
+                landwardForceSum += neighborForce * landwardWeight;
+                seawardForceSum += neighborForce * seawardWeight;
+                maximumLandwardWeight = std::max(maximumLandwardWeight, landwardWeight);
             }
-            if (hasLandwardTrenchNeighbor && !hasSeawardTrenchNeighbor) {
-                isOverridingPlateCell[cellIndex] = 1U;
+            if (!(landwardForceSum > 0.0)) {
+                continue;
             }
+            const double selfForce = frontForceMagnitudesNewtons[cellIndex];
+            const double overridingDominance =
+                landwardForceSum / std::max(landwardForceSum + seawardForceSum + selfForce, 1.0e-30);
+            cellOverridingBarrier[cellIndex] = maximumLandwardWeight * smoothRamp(0.55, 0.90, overridingDominance);
         }
     });
 
-    // Pass 2b: Solve the mesh-independent area-weighted implicit spherical Helmholtz flexural equation
-    // (M + L_flex^2 * K) u_c = F_raw,c for c in {x, y, z}, where M_ii = A_i, K_ij = -(edgeArc / centerArc) across
-    // subducting-plate Voronoi edges (0 across overriding-plate Neumann walls), and final nodal force F_smooth,i =
-    // A_i * u_i. Solved via deterministic parallel Jacobi-PCG with canonical chunked compensated reductions (1T == NT).
+    const auto computeDirectionalEdgeBlock = [&](std::uint32_t sourceCell, std::uint32_t targetCell,
+                                                 const core::Vector3Double& outwardFromSource) noexcept -> double {
+        const double sourceForce = frontForceMagnitudesNewtons[sourceCell];
+        if (!(sourceForce > 0.0)) {
+            return 0.0;
+        }
+        const double landwardWeight =
+            smoothRamp(0.10, 0.35, core::computeDotProduct(outwardFromSource, frontPullDirections3D[sourceCell]));
+        if (!(landwardWeight > 0.0)) {
+            return 0.0;
+        }
+        const double targetForce = frontForceMagnitudesNewtons[targetCell];
+        const double coAlignedTargetForce =
+            targetForce > 0.0
+                ? (targetForce * std::max(0.0, core::computeDotProduct(frontPullDirections3D[targetCell],
+                                                                       frontPullDirections3D[sourceCell])))
+                : 0.0;
+        const double samePlateFactor = smoothRamp(0.25, 0.75, std::clamp(coAlignedTargetForce / sourceForce, 0.0, 1.0));
+        return landwardWeight * (1.0 - samePlateFactor);
+    };
+
+    // Pass 2b: Solve the strictly local, symmetric positive-definite area-weighted implicit spherical Helmholtz
+    // flexural equation (M + K(L, T)) u_c = F_raw,c for c in {x, y, z}, where M_ii = A_i,
+    // K_ij = -T_ij * 0.5*(L_i^2 + L_j^2) * (edgeArc / centerArc) with symmetric edge transmittance T_ij = T_ji in [0,1]
+    // enforcing one-sided trench sutures without binary masks or global flexural averaging (Astra S1 + S2).
     std::vector<double> inverseDiagonal(cellCount, 0.0);
     std::vector<double> diagonalEntries(cellCount, 0.0);
     std::vector<std::uint8_t> activeNeighborCounts(cellCount, 0U);
@@ -278,24 +302,43 @@ void addOneSidedTrenchSlabPullForces(const world::voronoiSphere::VoronoiSphereGr
         std::array<world::CompensatedSum, 3> localRightHandSideDotPreconditioned{};
         for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
             const double cellArea = std::max(cellAreasSquareMeters[cellIndex], 1.0);
+            const double selfBarrier = cellOverridingBarrier[cellIndex];
+            const double selfFlexuralSquared = cellFlexuralLengthSquaredMeters[cellIndex];
             double couplingSum = 0.0;
             std::uint8_t activeNeighborCount = 0U;
-            if (isOverridingPlateCell[cellIndex] == 0U) {
+            if (selfBarrier < 1.0 - 1.0e-12) {
                 const std::uint8_t neighborCount =
                     std::min<std::uint8_t>(surfaceGrid.cellPolygonVertexCounts[cellIndex], 6U);
                 for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
                     const std::uint32_t edgeIndex = surfaceGrid.cellIncidentEdgeIndices[cellIndex][slot];
                     const auto& edge = surfaceGrid.edges[edgeIndex];
-                    const std::uint32_t neighborCell =
-                        (edge.firstCellIndex == cellIndex) ? edge.secondCellIndex : edge.firstCellIndex;
-                    if (isOverridingPlateCell[neighborCell] == 0U) {
-                        const double offDiagonalMagnitude =
-                            flexuralLengthSquared * (edge.edgeArcRadians / std::max(edge.centerArcRadians, 1.0e-12));
-                        activeNeighborCells[cellIndex][activeNeighborCount] = neighborCell;
-                        activeNeighborWeights[cellIndex][activeNeighborCount] = offDiagonalMagnitude;
-                        ++activeNeighborCount;
-                        couplingSum += offDiagonalMagnitude;
+                    const bool cellIsFirst = (edge.firstCellIndex == cellIndex);
+                    const std::uint32_t neighborCell = cellIsFirst ? edge.secondCellIndex : edge.firstCellIndex;
+                    const double neighborBarrier = cellOverridingBarrier[neighborCell];
+                    const double cellBarrierTransmittance = 1.0 - std::max(selfBarrier, neighborBarrier);
+                    if (!(cellBarrierTransmittance > 1.0e-12)) {
+                        continue;
                     }
+                    const core::Vector3Double& outwardFromCell =
+                        cellIsFirst ? edge.outwardTangentFromFirst : edge.outwardTangentFromSecond;
+                    const core::Vector3Double& outwardFromNeighbor =
+                        cellIsFirst ? edge.outwardTangentFromSecond : edge.outwardTangentFromFirst;
+                    const double edgeBlock =
+                        std::max(computeDirectionalEdgeBlock(cellIndex, neighborCell, outwardFromCell),
+                                 computeDirectionalEdgeBlock(neighborCell, cellIndex, outwardFromNeighbor));
+                    const double edgeTransmittance = cellBarrierTransmittance * (1.0 - edgeBlock);
+                    if (!(edgeTransmittance > 1.0e-12)) {
+                        continue;
+                    }
+                    const double edgeFlexuralLengthSquared =
+                        0.5 * (selfFlexuralSquared + cellFlexuralLengthSquaredMeters[neighborCell]);
+                    const double offDiagonalMagnitude =
+                        edgeTransmittance * edgeFlexuralLengthSquared *
+                        (edge.edgeArcRadians / std::max(edge.centerArcRadians, 1.0e-12));
+                    activeNeighborCells[cellIndex][activeNeighborCount] = neighborCell;
+                    activeNeighborWeights[cellIndex][activeNeighborCount] = offDiagonalMagnitude;
+                    ++activeNeighborCount;
+                    couplingSum += offDiagonalMagnitude;
                 }
             }
             activeNeighborCounts[cellIndex] = activeNeighborCount;
@@ -304,9 +347,7 @@ void addOneSidedTrenchSlabPullForces(const world::voronoiSphere::VoronoiSphereGr
             diagonalEntries[cellIndex] = diagonal;
             inverseDiagonal[cellIndex] = inverseDiagonalEntry;
 
-            const core::Vector3Double rightHandSideForce = (isOverridingPlateCell[cellIndex] == 0U)
-                                                               ? frontForces3D[cellIndex]
-                                                               : core::Vector3Double{0.0, 0.0, 0.0};
+            const core::Vector3Double rightHandSideForce = frontForces3D[cellIndex];
             const std::array<double, 3> rightHandSideValues{
                 rightHandSideForce.coordinateX,
                 rightHandSideForce.coordinateY,
@@ -502,14 +543,11 @@ void addOneSidedTrenchSlabPullForces(const world::voronoiSphere::VoronoiSphereGr
         for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
             const core::Vector3Double& selfNormal = surfaceGrid.cellDirections[cellIndex];
             const double cellArea = cellAreasSquareMeters[cellIndex];
-            const core::Vector3Double nodalForce3D =
-                (isOverridingPlateCell[cellIndex] == 0U)
-                    ? core::Vector3Double{
-                          cellArea * solutionComponents[0][cellIndex],
-                          cellArea * solutionComponents[1][cellIndex],
-                          cellArea * solutionComponents[2][cellIndex],
-                      }
-                    : core::Vector3Double{0.0, 0.0, 0.0};
+            const core::Vector3Double nodalForce3D{
+                cellArea * solutionComponents[0][cellIndex],
+                cellArea * solutionComponents[1][cellIndex],
+                cellArea * solutionComponents[2][cellIndex],
+            };
             const core::Vector3Double tangentForce = core::projectOntoTangentPlane(nodalForce3D, selfNormal);
             gatheredForces3D[cellIndex] = tangentForce;
 
@@ -519,16 +557,23 @@ void addOneSidedTrenchSlabPullForces(const world::voronoiSphere::VoronoiSphereGr
             world::accumulate(torqueY, cellTorque.coordinateY);
             world::accumulate(torqueZ, cellTorque.coordinateZ);
 
-            const double areaRadiusSquared = cellArea * radiusSquared;
+            // Weight counter-torque reaction strictly by non-overriding suture openness (1 - cellOverridingBarrier)
+            // so sealed overriding-plate trench-suture cells stay impermeable even after exact global zero-torque
+            // balancing (Astra S1).
+            const double reactionWeight = std::clamp(1.0 - cellOverridingBarrier[cellIndex], 0.0, 1.0);
+            if (!(reactionWeight > 0.0)) {
+                continue;
+            }
+            const double weightedAreaRadiusSquared = reactionWeight * cellArea * radiusSquared;
             const double normalX = selfNormal.coordinateX;
             const double normalY = selfNormal.coordinateY;
             const double normalZ = selfNormal.coordinateZ;
-            world::accumulate(inertiaSums[0], areaRadiusSquared * (1.0 - normalX * normalX));
-            world::accumulate(inertiaSums[1], -areaRadiusSquared * (normalX * normalY));
-            world::accumulate(inertiaSums[2], -areaRadiusSquared * (normalX * normalZ));
-            world::accumulate(inertiaSums[3], areaRadiusSquared * (1.0 - normalY * normalY));
-            world::accumulate(inertiaSums[4], -areaRadiusSquared * (normalY * normalZ));
-            world::accumulate(inertiaSums[5], areaRadiusSquared * (1.0 - normalZ * normalZ));
+            world::accumulate(inertiaSums[0], weightedAreaRadiusSquared * (1.0 - normalX * normalX));
+            world::accumulate(inertiaSums[1], -weightedAreaRadiusSquared * (normalX * normalY));
+            world::accumulate(inertiaSums[2], -weightedAreaRadiusSquared * (normalX * normalZ));
+            world::accumulate(inertiaSums[3], weightedAreaRadiusSquared * (1.0 - normalY * normalY));
+            world::accumulate(inertiaSums[4], -weightedAreaRadiusSquared * (normalY * normalZ));
+            world::accumulate(inertiaSums[5], weightedAreaRadiusSquared * (1.0 - normalZ * normalZ));
         }
 
         chunkTorques[chunkIndex] =
@@ -558,17 +603,19 @@ void addOneSidedTrenchSlabPullForces(const world::voronoiSphere::VoronoiSphereGr
     }
     const core::Vector3Double reactionAngularScale = solveSymmetric3x3(totalInertiaUpper, totalTorque);
 
-    // Pass 4: Subtract exact uniform rigid-rotation reaction stress so global net slab-pull torque == 0.
+    // Pass 4: Subtract exact suture-respecting rigid-rotation reaction stress so global net slab-pull torque == 0
+    // while keeping sealed overriding-plate trench-suture cells completely isolated from trench pull.
     dispatchCellChunks([&](std::size_t chunkIndex) noexcept {
         const std::uint32_t beginCell = static_cast<std::uint32_t>(chunkIndex * slabPullChunkSize);
         const std::uint32_t endCell =
             static_cast<std::uint32_t>(std::min<std::size_t>(beginCell + slabPullChunkSize, cellCount));
         for (std::uint32_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
-            const double cellArea = cellAreasSquareMeters[cellIndex];
+            const double reactionWeight = std::clamp(1.0 - cellOverridingBarrier[cellIndex], 0.0, 1.0);
+            const double weightedArea = reactionWeight * cellAreasSquareMeters[cellIndex];
             const core::Vector3Double position =
                 core::scaleVector(surfaceGrid.cellDirections[cellIndex], planetRadiusMeters);
             const core::Vector3Double reactionForce =
-                core::scaleVector(core::computeCrossProduct(reactionAngularScale, position), cellArea);
+                core::scaleVector(core::computeCrossProduct(reactionAngularScale, position), weightedArea);
             const core::Vector3Double balancedForce = core::subtractVectors(gatheredForces3D[cellIndex], reactionForce);
             rightHandSideNewtonsInOut[2U * cellIndex] +=
                 core::computeDotProduct(balancedForce, surfaceGrid.cellEastTangents[cellIndex]);

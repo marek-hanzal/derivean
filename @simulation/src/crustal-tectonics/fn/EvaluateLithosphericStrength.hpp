@@ -24,10 +24,12 @@ struct LithosphericStrengthProfile {
     bool isMolten = false;
 };
 
-// Evaluates the Byerlee (1978) / Hubbert & Rubey (1959) + Karato & Wu (1993) brittle-ductile lithospheric strength
-// envelope (Kohlstedt, Evans & Mackwell 1995) by integrating min(C_0 + mu * (1 - lambda) * P(z), 2 * eta(z) * eps_dot)
-// across [0, integrationDepth] along the local conductive geotherm. When explicitLithosphereThicknessMeters > 0,
-// integrates strictly over [0, explicitLithosphereThicknessMeters] independent of 3D K-1 radial shell thickness.
+// Evaluates the intact host-rock Byerlee (1978) / Hubbert & Rubey (1959) + Karato & Wu (1993) brittle-ductile
+// lithospheric strength envelope (Kohlstedt, Evans & Mackwell 1995) across [0, integrationDepth] along the local
+// conductive geotherm. Defaults to intact dry host rock (porePressureRatio = 0.0) for unfractured magmatic dike
+// ascent barriers (Lister & Kerr 1991), distinct from the 2D plate-boundary fault-zone pore pressure (lambda = 0.85)
+// used in CrustalSurfaceConfiguration. When explicitLithosphereThicknessMeters > 0, integrates strictly over
+// [0, explicitLithosphereThicknessMeters] independent of 3D K-1 radial shell thickness.
 [[nodiscard]] std::expected<LithosphericStrengthProfile, std::string> evaluateLithosphericStrengthProfile(
     const world::MaterialFields& fields, std::span<const thermodynamics::ThermodynamicState> states,
     std::span<const thermodynamics::ComponentLaw> laws, std::uint32_t columnIndex, std::uint32_t surfaceCellIndex,

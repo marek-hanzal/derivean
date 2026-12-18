@@ -45,6 +45,13 @@ struct ThinShellCellInputs {
     std::vector<double> lithosphereThicknessMeters;
     std::vector<double> intactCreepViscosityPascalSeconds;
     std::vector<double> intactYieldStressPascals;
+    // Optional regime-separated depth-averaged intact yield stresses [Pa] in the tau_II = (sigma_1 - sigma_3)/2 =
+    // 2*eta*eps_II convention where Mohr-Coulomb asymmetry is applied strictly to the brittle branch before
+    // min(brittle, ductile) (Kohlstedt et al. 1995). When populated, EvaluateThinShellRheology interpolates across
+    // these three regimes directly so ductile creep remains strictly isotropic.
+    std::vector<double> intactThrustYieldStressPascals;
+    std::vector<double> intactStrikeSlipYieldStressPascals;
+    std::vector<double> intactNormalYieldStressPascals;
     std::vector<double> asthenosphereViscosityPascalSeconds;
     std::vector<double> fluidMobilityFactors;
     std::vector<double> crustalThicknessMeters;
@@ -75,6 +82,10 @@ struct ThinShellAssembledSystem {
     std::vector<double> triangleAsthenosphereViscositiesPascalSeconds;
     std::vector<double> triangleCreepViscositiesPascalSeconds;
     std::vector<double> triangleEffectiveYieldStressesPascals;
+    std::vector<double> triangleThrustYieldStressesPascals;
+    std::vector<double> triangleStrikeSlipYieldStressesPascals;
+    std::vector<double> triangleNormalYieldStressesPascals;
+    bool triangleHasRegimeSeparatedYieldStresses = false;
     std::vector<double> triangleInternalFrictionCoefficients;
     std::vector<double> triangleStiffnessFactors;
     std::vector<double> triangleStabilizationScales;

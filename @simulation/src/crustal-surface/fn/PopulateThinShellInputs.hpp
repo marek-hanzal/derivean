@@ -16,16 +16,21 @@ namespace derivean::simulation::crustalSurface {
 
 struct MechanicalLithosphereYieldProfile {
     double depthAveragedYieldStressPascals = 1.0e5;
+    double thrustYieldStressPascals = 1.0e5;
+    double strikeSlipYieldStressPascals = 1.0e5;
+    double normalYieldStressPascals = 1.0e5;
     double depthIntegratedYieldForceNewtonsPerMeter = 0.0;
     double brittleDuctileTransitionDepthMeters = 0.0;
     double surfaceFrictionCoefficient = 0.60;
 };
 
-// Integrates the brittle-ductile lithospheric strength envelope min(C_0 + mu * (1 - lambda) * P(z), 2 * eta(z) *
-// eps_dot) across the actual 2D mechanical lithosphere [0, H_lith] along the conductive geotherm [T_skin -> T_base]
-// (Hubbert & Rubey 1959; Byerlee 1978; Brace & Kohlstedt 1980; Kohlstedt et al. 1995), independent of 3D K-1 shell
-// thickness. Dehydrated cratonic mantle keel enters purely via [0, H_lith] depth extent and dehydrated keel creep
-// stiffening without multiplying yield stress by an ad-hoc factor.
+// Integrates the exact Andersonian Mohr-Coulomb brittle vs isotropic ductile lithospheric strength envelope
+// tau_II(z) = min(tau_MC,regime(C_0, mu, (1 - lambda) P(z)), 2 * eta(z) * eps_dot_ref) across the exact
+// material-partitioned 2D mechanical lithosphere [0, H_crust] U [H_crust, z_keel] U [z_keel, H_lith] along the
+// conductive geotherm [T_skin -> T_base] (Anderson 1905; Hubbert & Rubey 1959; Sibson 1974; Byerlee 1978; Brace &
+// Kohlstedt 1980; Kohlstedt, Evans & Mackwell 1995; Townend 2006). Brittle friction asymmetry enters strictly in the
+// brittle branch BEFORE min(brittle, ductile), preserving exact 1:1:1 isotropy in purely ductile columns and exact
+// C^1 continuity across both Moho and dehydrated cratonic keel boundaries.
 [[nodiscard]] MechanicalLithosphereYieldProfile evaluateMechanicalLithosphereYieldProfile(
     double lithosphereThicknessMeters, double crustalThicknessMeters, double crustalDensityKilogramsPerCubicMeter,
     double mantleDensityKilogramsPerCubicMeter, double gravityMetersPerSecondSquared,

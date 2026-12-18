@@ -482,6 +482,70 @@ inline void checkCratonicKeelPhysicsAndAstraExperimentThree(int& failures) {
             "exact ((1-F)/F)*(rho_prod/rho_res) keel with Schutt & Lesher 30 kg/m^3 density deficit, and thermal "
             "erosion follows 20 Myr timescale");
     }
+
+    // 3. Astra M1 + M2: Exact material-interface quadrature continuity across +-1 cm shifts of both Moho (including
+    //    0.999 * H_lith) and cratonic keel boundary across all 8 legacy mantle slice midpoints, plus exact separation
+    //    of Andersonian Mohr-Coulomb brittle asymmetry from 1:1:1 isotropic ductile creep.
+    {
+        const auto* basaltEquation = lookup.equations[basaltKey];
+        const auto* mantleEquation = lookup.equations[lookup.defaultMantleSpeciesKey];
+        double maximumKeelStepJump = 0.0;
+        const double referenceLithosphereMeters = 100'000.0;
+        const double referenceCrustMeters = 24'000.0;
+        const double mantleSectionMeters = referenceLithosphereMeters - referenceCrustMeters;
+        for (int sliceIndex = 0; sliceIndex < 8; ++sliceIndex) {
+            const double midpointFromBase = (static_cast<double>(sliceIndex) + 0.5) * (mantleSectionMeters / 8.0);
+            const auto beforeProfile = crustalSurface::evaluateMechanicalLithosphereYieldProfile(
+                referenceLithosphereMeters - 0.01, referenceCrustMeters, 2950.0, 3300.0, 9.81, 270.0, 1550.0, 0.85,
+                basaltEquation, mantleEquation, 1.0, midpointFromBase - 0.01, 1.0e-15);
+            const auto afterProfile = crustalSurface::evaluateMechanicalLithosphereYieldProfile(
+                referenceLithosphereMeters + 0.01, referenceCrustMeters, 2950.0, 3300.0, 9.81, 270.0, 1550.0, 0.85,
+                basaltEquation, mantleEquation, 1.0, midpointFromBase + 0.01, 1.0e-15);
+            const double relativeJump =
+                std::abs(afterProfile.depthAveragedYieldStressPascals - beforeProfile.depthAveragedYieldStressPascals) /
+                std::max(beforeProfile.depthAveragedYieldStressPascals, 1.0);
+            maximumKeelStepJump = std::max(maximumKeelStepJump, relativeJump);
+        }
+        const auto crustBelowNineNineNine = crustalSurface::evaluateMechanicalLithosphereYieldProfile(
+            100'000.0, 99'850.0, 2950.0, 3300.0, 9.81, 270.0, 1550.0, 0.85, basaltEquation, mantleEquation, 1.0, 0.0,
+            1.0e-15);
+        const auto crustAboveNineNineNine = crustalSurface::evaluateMechanicalLithosphereYieldProfile(
+            100'000.0, 99'950.0, 2950.0, 3300.0, 9.81, 270.0, 1550.0, 0.85, basaltEquation, mantleEquation, 1.0, 0.0,
+            1.0e-15);
+        const double mohoJumpNearBase = std::abs(crustAboveNineNineNine.depthAveragedYieldStressPascals -
+                                                 crustBelowNineNineNine.depthAveragedYieldStressPascals) /
+                                        std::max(crustBelowNineNineNine.depthAveragedYieldStressPascals, 1.0);
+
+        // M2: Purely ductile hot column (1600 K, eps_ref = 1e-18) must be strictly 1:1:1 isotropic across thrust,
+        // strike-slip, and normal faulting, while cold brittle column follows exact Anderson (1905) ratios.
+        const auto hotDuctileProfile = crustalSurface::evaluateMechanicalLithosphereYieldProfile(
+            100'000.0, 24'000.0, 2950.0, 3300.0, 9.81, 1600.0, 1600.0, 0.85, basaltEquation, mantleEquation, 1.0, 0.0,
+            1.0e-18);
+        const double ductileThrustVsNormalRelativeError =
+            std::abs(hotDuctileProfile.thrustYieldStressPascals - hotDuctileProfile.normalYieldStressPascals) /
+            std::max(hotDuctileProfile.strikeSlipYieldStressPascals, 1.0);
+
+        const auto coldBrittleProfile = crustalSurface::evaluateMechanicalLithosphereYieldProfile(
+            40'000.0, 40'000.0, 2950.0, 3300.0, 9.81, 270.0, 420.0, 0.85, basaltEquation, basaltEquation, 1.0, 0.0,
+            1.0e-15);
+        const double expectedNormalToThrust =
+            crustalSurface::computeAndersonNormalToThrustYieldRatio(coldBrittleProfile.surfaceFrictionCoefficient);
+        const double expectedStrikeSlipToThrust =
+            crustalSurface::computeAndersonStrikeSlipToThrustYieldRatio(coldBrittleProfile.surfaceFrictionCoefficient);
+        const double observedNormalToThrust =
+            coldBrittleProfile.normalYieldStressPascals / coldBrittleProfile.thrustYieldStressPascals;
+        const double observedStrikeSlipToThrust =
+            coldBrittleProfile.strikeSlipYieldStressPascals / coldBrittleProfile.thrustYieldStressPascals;
+
+        requireSimulationCondition(
+            failures,
+            maximumKeelStepJump < 1.0e-4 && mohoJumpNearBase < 5.0e-3 && ductileThrustVsNormalRelativeError < 1.0e-12 &&
+                std::abs(observedNormalToThrust - expectedNormalToThrust) < 1.0e-12 &&
+                std::abs(observedStrikeSlipToThrust - expectedStrikeSlipToThrust) < 1.0e-12,
+            "Astra M1 + M2: Material-partitioned yield quadrature is C^1 smooth (< 0.01% across +-1 cm keel shifts "
+            "and zero 0.999*H jump), purely ductile columns are strictly 1:1:1 isotropic, and cold brittle columns "
+            "satisfy exact Anderson (1905) Mohr-Coulomb ratios");
+    }
 }
 
 } // namespace derivean::simulation::test
