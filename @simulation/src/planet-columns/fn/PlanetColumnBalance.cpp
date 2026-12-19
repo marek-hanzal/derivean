@@ -160,8 +160,8 @@ std::expected<void, std::string> validatePlanetColumnsState(const PlanetColumns&
         !hasColumnCount(columns.strainRatePerSecond) || !hasColumnCount(columns.brittleDamage) ||
         !hasColumnCount(columns.slabPullLoadKilogramsPerSquareMeter) ||
         !hasColumnCount(columns.slabPullDirectionEast) || !hasColumnCount(columns.slabPullDirectionNorth) ||
-        columns.edgeFractureTimeSeconds.size() != edges || columns.edgeElasticStrain.size() != edges ||
-        columns.edgeDamage.size() != edges) {
+        columns.edgeStrengthFactor.size() != edges || columns.edgeFractureTimeSeconds.size() != edges ||
+        columns.edgeElasticStrain.size() != edges || columns.edgeDamage.size() != edges) {
         return std::unexpected("PlanetColumns SoA array sizes do not match carrier grid");
     }
     if (!std::isfinite(columns.core.massKilograms) || !(columns.core.massKilograms > 0.0) ||

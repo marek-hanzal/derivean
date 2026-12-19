@@ -61,6 +61,7 @@ struct PlanetColumns {
     std::vector<double> slabPullDirectionNorth;
 
     // --- Edge-Level Fracture State (size = grid->edges.size()) ---
+    std::vector<double> edgeStrengthFactor;
     std::vector<double> edgeFractureTimeSeconds;
     std::vector<double> edgeElasticStrain;
     std::vector<double> edgeDamage;

@@ -1,5 +1,7 @@
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
 
+#include "column-fracture/fn/ByerleeLithosphereStrength.hpp"
+#include "column-fracture/fn/EvolveColumnFracture.hpp"
 #include "column-thermal/fn/EvolveColumnThermal.hpp"
 #include "history/schema/CausalEventBatch.hpp"
 #include "history/schema/HistoryEventRecord.hpp"
@@ -9,6 +11,7 @@
 
 #include <limits>
 #include <utility>
+#include <vector>
 
 namespace derivean::simulation::planetEvolution {
 
@@ -34,12 +37,29 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
     PlanetStepResult result{};
     result.columns = committedColumns;
 
+    // Capture start-of-step effective brittle lithosphere temperatures for incremental thermal contraction strain.
+    const std::uint32_t columnCount = committedColumns.columnCount();
+    std::vector<double> previousBrittleTemperaturesKelvin(columnCount, 0.0);
+    for (std::uint32_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
+        previousBrittleTemperaturesKelvin[columnIndex] = columnFracture::computeEffectiveBrittleTemperatureKelvin(
+            committedColumns.surfaceTemperatureKelvin[columnIndex],
+            committedColumns.crustTemperatureKelvin[columnIndex], committedColumns.surfaceLiquidFraction[columnIndex]);
+    }
+
     // Engine 1 (Slice 1): Decoupled 1D radiative, conductive, latent-heat, and radiogenic column thermal solver.
     if (auto thermal =
             columnThermal::evolveColumnThermal(result.columns, interval, inputs.cancellation, inputs.workQueue);
         !thermal) {
         return std::unexpected("Column thermal: " + thermal.error());
     }
+
+    // Engine 2 (Slice 2): Decoupled matrix-free spherical lithospheric stress and brittle fracture solver.
+    auto fracture = columnFracture::evolveColumnFracture(result.columns, previousBrittleTemperaturesKelvin, interval,
+                                                         inputs.cancellation, inputs.workQueue);
+    if (!fracture) {
+        return std::unexpected("Column fracture: " + fracture.error());
+    }
+    result.fracture = *fracture;
 
     // Recompute derived isostatic topography deterministically from updated masses and thermal lithosphere.
     planetColumns::computeColumnIsostasy(result.columns);
@@ -57,19 +77,30 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
 
     if (inputs.historyLedger != nullptr) {
         history::CausalEventBatch batch{};
-        history::LocalCausalEventEntry entry{};
-        entry.record.domainKind = history::HistoryDomainKind::PlanetaryRun;
-        entry.record.eventKind = history::HistoryEventKind::IntervalCommit;
-        entry.record.position = history::HistoryPosition{
+        const history::HistoryPosition position{
             .runIdentifier = inputs.historyRunIdentifier,
             .publishSequence = inputs.historyPublishSequence,
             .exactTimeSeconds = interval.beginSeconds + interval.durationSeconds,
             .phaseIdentifier = 0U,
             .substepIndex = 0U,
         };
-        entry.record.primaryQuantity = result.balance.meanSurfaceTemperatureKelvin;
-        entry.record.secondaryQuantity = result.balance.meanMantleTemperatureKelvin;
-        batch.entries.push_back(entry);
+        history::LocalCausalEventEntry commitEntry{};
+        commitEntry.record.domainKind = history::HistoryDomainKind::PlanetaryRun;
+        commitEntry.record.eventKind = history::HistoryEventKind::IntervalCommit;
+        commitEntry.record.position = position;
+        commitEntry.record.primaryQuantity = result.balance.meanSurfaceTemperatureKelvin;
+        commitEntry.record.secondaryQuantity = result.balance.meanMantleTemperatureKelvin;
+        batch.entries.push_back(commitEntry);
+
+        if (result.fracture.newlyFracturedEdgeCount > 0U) {
+            history::LocalCausalEventEntry fractureEntry{};
+            fractureEntry.record.domainKind = history::HistoryDomainKind::CrustalSurface;
+            fractureEntry.record.eventKind = history::HistoryEventKind::FissureFormation;
+            fractureEntry.record.position = position;
+            fractureEntry.record.primaryQuantity = static_cast<double>(result.fracture.newlyFracturedEdgeCount);
+            fractureEntry.record.secondaryQuantity = result.fracture.maximumTensileStressPascals;
+            batch.entries.push_back(fractureEntry);
+        }
         if (auto recorded = inputs.historyLedger->recordEventBatch(batch, inputs.historyRunIdentifier,
                                                                    inputs.historyPublishSequence);
             !recorded) {

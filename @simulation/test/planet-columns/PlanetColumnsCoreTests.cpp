@@ -1,6 +1,9 @@
 #include "SimulationTestSupport.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
+#include "column-fracture/constant/ColumnFractureConstants.hpp"
+#include "column-fracture/fn/ByerleeLithosphereStrength.hpp"
+#include "column-fracture/fn/MatrixFreeMembraneSolver.hpp"
 #include "column-thermal/fn/RadiativeEquilibrium.hpp"
 #include "column-thermal/fn/RadiogenicHeat.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
@@ -204,12 +207,22 @@ void checkSecularTrajectoryAndLevelFiveTiming(int& failures) {
             meanMelt += state.surfaceLiquidFraction[columnIndex];
         }
         const double count = static_cast<double>(state.columnCount());
+        const std::size_t damagedEdges =
+            static_cast<std::size_t>(std::count_if(state.edgeDamage.begin(), state.edgeDamage.end(), [](double damage) {
+                return damage >= 0.05;
+            }));
+        const double maxStressMpa =
+            state.tectonicStressPascals.empty()
+                ? 0.0
+                : (*std::max_element(state.tectonicStressPascals.begin(), state.tectonicStressPascals.end())) * 1.0e-6;
         std::printf("  [L5 t=%6.1f Myr] Tsurf=[%6.1f..%6.1f] K | Tcrust=%6.1f K | Tmantle=%6.1f K | Tcore=%6.1f K | "
-                    "Hlith=%5.1f km | q=%8.4f W/m^2 | melt=%.3f | step=%.2f ms\n",
+                    "Hlith=%5.1f km | q=%7.4f | dmgEdges=%5zu | maxSig=%5.1f MPa | step=%.2f ms\n",
                     elapsedMillionYears, balance.minimumSurfaceTemperatureKelvin,
                     balance.maximumSurfaceTemperatureKelvin, meanCrustTemperature / count,
                     meanMantleTemperature / count, state.core.temperatureKelvin,
-                    (meanLithosphereMeters / count) / 1000.0, meanHeatFlux / count, meanMelt / count, stepMilliseconds);
+                    (meanLithosphereMeters / count) / 1000.0, meanHeatFlux / count, damagedEdges, maxStressMpa,
+                    stepMilliseconds);
+        (void)meanMelt;
     };
 
     reportState(0.0, 0.0);
@@ -295,6 +308,136 @@ void checkStepSizeConvergence(int& failures) {
                           coarse->lithosphereThicknessMeters[0U], fine->lithosphereThicknessMeters[0U], 500.0, "m");
 }
 
+void checkFractureMechanicsClosedFormsAndCrackTipConcentration(int& failures) {
+    // 1. Exact Anderson (1905) + Byerlee (1978) normal-faulting yield strength for 10 km basalt at 9.81 m/s^2.
+    const double mu = columnFracture::rockInternalFrictionCoefficient;
+    const double sinPhi = mu / std::sqrt(1.0 + mu * mu);
+    const double cosPhi = 1.0 / std::sqrt(1.0 + mu * mu);
+    const double expectedStrength =
+        (2.0 * columnFracture::intactRockCohesionPascals * cosPhi + 2950.0 * 9.81 * 10'000.0 * sinPhi) / (1.0 + sinPhi);
+    const double actualStrength = columnFracture::computeByerleeNormalFaultStrengthPascals(10'000.0, 2950.0, 9.81);
+    requireSimulationNear(failures, "Anderson-Byerlee 10 km normal-fault strength", actualStrength, expectedStrength,
+                          1.0e-3, "Pa");
+
+    // 2. Rigid-body rotation invariance on S^2: u_i = omega x n_i yields zero opening on every edge.
+    planetColumns::PlanetParameters parameters{};
+    parameters.seed = 0U;
+    parameters.subdivisionLevel = 3U;
+    parameters.mixingAmplitude = 0.0;
+    auto columns = planetColumns::initializePlanetColumns(parameters);
+    requireSimulationCondition(failures, columns.has_value(), "Seed 0 L=3 initializes for fracture mechanics check");
+    if (!columns) {
+        return;
+    }
+    const auto& grid = *columns->grid;
+    const core::Vector3Double omega{0.7, -1.1, 0.4};
+    double maximumRigidOpening = 0.0;
+    for (const auto& edge : grid.edges) {
+        const auto uFirst = core::computeCrossProduct(omega, grid.cellDirections[edge.firstCellIndex]);
+        const auto uSecond = core::computeCrossProduct(omega, grid.cellDirections[edge.secondCellIndex]);
+        maximumRigidOpening = std::max(maximumRigidOpening,
+                                       std::abs(columnFracture::computeEdgeNormalOpeningMeters(edge, uFirst, uSecond)));
+    }
+    requireSimulationNear(failures, "Rigid rotation invariance of edge normal opening", maximumRigidOpening, 0.0,
+                          1.0e-14, "m");
+
+    // 3. Single-crack Mode-I elastic stress concentration (crack tips spike ABOVE far-field; flanks drop BELOW).
+    const std::uint32_t cellCount = grid.totalCellCount;
+    const std::size_t edgeCount = grid.edges.size();
+    const double uniformThickness = 15'000.0;
+    const double uniformPreStrain = 2.0e-3;
+    const double farFieldStress =
+        columnFracture::biaxialMembraneFactor * columnFracture::lithosphereYoungModulusPascals * uniformPreStrain;
+    const std::size_t crackedEdgeIndex = 0U;
+    const auto& crackedEdge = grid.edges[crackedEdgeIndex];
+
+    std::vector<double> basalStiffness(cellCount, 0.0);
+    const double basalPerArea = columnFracture::referenceAsthenosphereViscosityPascalSeconds /
+                                (columnFracture::asthenosphereChannelThicknessMeters * 3.15576e13);
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        basalStiffness[cellIndex] = basalPerArea * grid.cellAreasSquareMeters[cellIndex];
+    }
+
+    std::vector<double> springStiffness(edgeCount, 0.0);
+    for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
+        const auto& edge = grid.edges[edgeIndex];
+        const double damage = (edgeIndex == crackedEdgeIndex) ? 1.0 : 0.0;
+        const double factor = columnFracture::computeDegradedStiffnessFactor(damage);
+        springStiffness[edgeIndex] = columnFracture::biaxialMembraneFactor * factor *
+                                     columnFracture::lithosphereYoungModulusPascals * uniformThickness *
+                                     (edge.edgeLengthMeters / std::max(edge.centerDistanceMeters, 1.0));
+    }
+
+    columnFracture::MembraneSolverWorkspace workspace{};
+    workspace.initializeGeometry(grid);
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        core::Vector3Double force{};
+        const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
+        for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+            const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][slot];
+            const auto& edge = grid.edges[edgeIndex];
+            const auto& tangent =
+                (edge.firstCellIndex == cellIndex) ? edge.outwardTangentFromFirst : edge.outwardTangentFromSecond;
+            force =
+                core::addVectors(force, core::scaleVector(tangent, springStiffness[edgeIndex] *
+                                                                       edge.centerDistanceMeters * uniformPreStrain));
+        }
+        const auto& normal = grid.cellDirections[cellIndex];
+        workspace.rightHandSideNewtons[cellIndex] =
+            core::subtractVectors(force, core::scaleVector(normal, core::computeDotProduct(force, normal)));
+    }
+
+    const auto report = columnFracture::solveMatrixFreeMembraneEquilibrium(grid, basalStiffness, springStiffness,
+                                                                           workspace, 120U, 1.0e-8);
+    requireSimulationCondition(failures, report.relativeResidual < 1.0e-7,
+                               "Matrix-free PCG converges cleanly around a single Mode-I crack");
+
+    const auto edgeStress = [&](std::size_t edgeIndex) noexcept -> double {
+        const auto& edge = grid.edges[edgeIndex];
+        const double opening =
+            columnFracture::computeEdgeNormalOpeningMeters(edge, workspace.displacementMeters[edge.firstCellIndex],
+                                                           workspace.displacementMeters[edge.secondCellIndex]);
+        const double damage = (edgeIndex == crackedEdgeIndex) ? 1.0 : 0.0;
+        const double factor = columnFracture::computeDegradedStiffnessFactor(damage);
+        return columnFracture::biaxialMembraneFactor * factor * columnFracture::lithosphereYoungModulusPascals *
+               (opening / edge.centerDistanceMeters + uniformPreStrain);
+    };
+
+    const double brokenEdgeStress = edgeStress(crackedEdgeIndex);
+    double minimumFlankStress = farFieldStress;
+    double maximumTipStress = 0.0;
+    const auto& crackNormal = crackedEdge.outwardTangentFromFirst;
+    for (const std::uint32_t cellIndex : {crackedEdge.firstCellIndex, crackedEdge.secondCellIndex}) {
+        const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
+        for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+            const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][slot];
+            if (edgeIndex == crackedEdgeIndex) {
+                continue;
+            }
+            const auto& edge = grid.edges[edgeIndex];
+            const double alignment = std::abs(core::computeDotProduct(edge.outwardTangentFromFirst, crackNormal));
+            const double stress = edgeStress(edgeIndex);
+            if (alignment > 0.75) {
+                minimumFlankStress = std::min(minimumFlankStress, stress);
+            } else {
+                maximumTipStress = std::max(maximumTipStress, stress);
+            }
+        }
+    }
+    if (currentTest.verbose) {
+        std::printf(
+            "  [Single-crack Mode-I] farField=%.2f MPa | broken=%.2f MPa | flankMin=%.2f MPa | tipMax=%.2f MPa | "
+            "iters=%u\n",
+            farFieldStress * 1.0e-6, brokenEdgeStress * 1.0e-6, minimumFlankStress * 1.0e-6, maximumTipStress * 1.0e-6,
+            report.iterations);
+    }
+    requireSimulationCondition(
+        failures,
+        brokenEdgeStress < 0.05 * farFieldStress && minimumFlankStress < 0.95 * farFieldStress &&
+            maximumTipStress > 1.05 * farFieldStress,
+        "Single crack drops broken stress, shadows parallel flanks, and concentrates tip stress");
+}
+
 } // namespace
 
 int runPlanetColumnsCoreTests() {
@@ -304,6 +447,7 @@ int runPlanetColumnsCoreTests() {
     checkSymmetricControlAndConservation(failures);
     checkSeededDeterminismAndParallelParity(failures);
     checkStepSizeConvergence(failures);
+    checkFractureMechanicsClosedFormsAndCrackTipConcentration(failures);
     checkSecularTrajectoryAndLevelFiveTiming(failures);
     return failures;
 }

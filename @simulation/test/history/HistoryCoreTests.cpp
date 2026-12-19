@@ -34,8 +34,10 @@ void checkColumnPlanetHistoryCommitAndRollback(int& failures) {
 
     ledger.beginCandidate();
     const auto committed = planetEvolution::advancePlanetColumns(*initialized, oneMillionYears, inputs);
-    requireSimulationCondition(failures, committed.has_value() && ledger.totalEventCount() == 1U,
-                               "advancePlanetColumns stages one IntervalCommit event in the active candidate");
+    const std::size_t expectedEvents = (committed && committed->fracture.newlyFracturedEdgeCount > 0U) ? 2U : 1U;
+    requireSimulationCondition(
+        failures, committed.has_value() && ledger.totalEventCount() == expectedEvents,
+        "advancePlanetColumns stages IntervalCommit (and FissureFormation if fractured) in active candidate");
     ledger.rollbackCandidate();
     requireSimulationCondition(failures, ledger.totalEventCount() == 0U && ledger.publishedEventCount() == 0U,
                                "Rolling back a staged planet step leaves zero ghost history events");
@@ -43,8 +45,8 @@ void checkColumnPlanetHistoryCommitAndRollback(int& failures) {
     ledger.beginCandidate();
     const auto secondCommitted = planetEvolution::advancePlanetColumns(*initialized, oneMillionYears, inputs);
     ledger.commitCandidate();
-    requireSimulationCondition(failures, secondCommitted.has_value() && ledger.publishedEventCount() == 1U,
-                               "Committing a staged planet step publishes exactly one IntervalCommit event");
+    requireSimulationCondition(failures, secondCommitted.has_value() && ledger.publishedEventCount() == expectedEvents,
+                               "Committing a staged planet step publishes exact IntervalCommit and fracture events");
 }
 
 } // namespace
