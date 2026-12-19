@@ -2,6 +2,8 @@
 
 #include "column-fracture/fn/ByerleeLithosphereStrength.hpp"
 #include "column-fracture/fn/EvolveColumnFracture.hpp"
+#include "column-mantle/fn/EvolveColumnMantle.hpp"
+#include "column-tectonics/fn/EvolveColumnTectonics.hpp"
 #include "column-thermal/fn/EvolveColumnThermal.hpp"
 #include "history/schema/CausalEventBatch.hpp"
 #include "history/schema/HistoryEventRecord.hpp"
@@ -58,10 +60,18 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
         return std::unexpected("Column thermal: " + thermal.error());
     }
 
-    // Recompute derived isostatic thicknesses and topography so fracture GPE sees updated crustal geometry.
+    // Engine 2 (Slice 3A): Decoupled 2D spherical upper-mantle poloidal convection, basal traction, and conservative
+    // horizontal mantle heat transport.
+    auto mantle = columnMantle::evolveColumnMantle(result.columns, interval, inputs.cancellation, inputs.workQueue);
+    if (!mantle) {
+        return std::unexpected("Column mantle: " + mantle.error());
+    }
+    result.mantle = *mantle;
+
+    // Refresh derived isostatic thicknesses and elevation before lithospheric stress & fracture evaluation.
     planetColumns::computeColumnIsostasy(result.columns);
 
-    // Engine 2 (Slice 2): Decoupled matrix-free spherical lithospheric stress and brittle fracture solver.
+    // Engine 3 (Slice 2): Decoupled matrix-free spherical lithospheric stress and AT1 brittle fracture solver.
     auto fracture = columnFracture::evolveColumnFracture(result.columns, previousBrittleThicknessMeters,
                                                          previousBrittleStrainIntegralsMeters, interval,
                                                          inputs.cancellation, inputs.workQueue);
@@ -69,9 +79,21 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
         return std::unexpected("Column fracture: " + fracture.error());
     }
     result.fracture = *fracture;
+
+    // Engine 4 (Slice 3B/3C): Decoupled thin-viscous-sheet plate velocity over fractured lithosphere, conservative
+    // crustal transport, mid-ocean ridge basalt emplacement, and subduction recycling + arc felsic differentiation.
+    auto tectonics =
+        columnTectonics::evolveColumnTectonics(result.columns, interval, inputs.cancellation, inputs.workQueue);
+    if (!tectonics) {
+        return std::unexpected("Column tectonics: " + tectonics.error());
+    }
+    result.tectonics = *tectonics;
+
+    // Recompute final Airy + Pratt isostasy from updated basalt, felsic, cratonic keel, and lithosphere columns.
+    planetColumns::computeColumnIsostasy(result.columns);
     result.columns.revision = committedColumns.revision + 1U;
 
-    // Enforce exact mass and energy conservation before accepting the candidate state.
+    // Enforce exact per-constituent mass and total energy conservation before accepting the candidate state.
     if (auto verified = planetColumns::verifyPlanetColumnStep(committedColumns, result.columns); !verified) {
         return std::unexpected(std::move(verified.error()));
     }
@@ -106,6 +128,15 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
             fractureEntry.record.primaryQuantity = static_cast<double>(result.fracture.newlyFracturedEdgeCount);
             fractureEntry.record.secondaryQuantity = result.fracture.maximumTensileStressPascals;
             batch.entries.push_back(fractureEntry);
+        }
+        if (result.tectonics.subductedBasaltRecycledKilograms > 0.0) {
+            history::LocalCausalEventEntry subductionEntry{};
+            subductionEntry.record.domainKind = history::HistoryDomainKind::CrustalSurface;
+            subductionEntry.record.eventKind = history::HistoryEventKind::SubductionTransfer;
+            subductionEntry.record.position = position;
+            subductionEntry.record.primaryQuantity = result.tectonics.subductedBasaltRecycledKilograms;
+            subductionEntry.record.secondaryQuantity = result.tectonics.arcFelsicProducedKilograms;
+            batch.entries.push_back(subductionEntry);
         }
         if (auto recorded = inputs.historyLedger->recordEventBatch(batch, inputs.historyRunIdentifier,
                                                                    inputs.historyPublishSequence);

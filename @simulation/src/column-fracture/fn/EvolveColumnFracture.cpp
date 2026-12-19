@@ -5,6 +5,7 @@
 #include "column-fracture/fn/MatrixFreeMembraneSolver.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnIsostasy.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -13,47 +14,6 @@
 #include <vector>
 
 namespace derivean::simulation::columnFracture {
-namespace {
-
-// Exact positive depth-integrated Gravitational Potential Energy U_GPE [N/m] down to common compensation depth Z_c:
-//   1. Pratt mantle buoyancy:  +0.5 * rho_m * g * alpha_V * (T_m - T_ref) * Z_c^2
-//   2. Linear conductive lid:  -1/6 * rho_m * g * alpha_V * max(0, T_m - T_s) * H_L^2  (Turcotte & Schubert Eq. 6.382)
-//   3. Airy crustal spreading: +0.5 * g * sum_k Delta_rho_k * (1 - Delta_rho_k/rho_m) * H_k^2 (Artyushkov 1973)
-// Higher U_GPE pushes outward toward lower U_GPE (hot plumes, thin ridges, and thick felsic continents spread outward).
-[[nodiscard]] double computeColumnGravitationalPotentialEnergyNewtonsPerMeter(
-    const planetColumns::PlanetColumns& columns, std::uint32_t columnIndex,
-    double referenceMantleTemperatureKelvin) noexcept {
-    constexpr double mantleDensity = planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
-    constexpr double alpha = planetColumns::mantleThermalExpansionCoefficientPerKelvin;
-    constexpr double compensationDepth = planetColumns::isostaticCompensationDepthMeters;
-    const double gravity = columns.parameters.surfaceGravityMetersPerSecondSquared;
-
-    const double mantleTemperature = columns.mantleTemperatureKelvin[columnIndex];
-    const double coolingContrast = std::max(0.0, mantleTemperature - columns.surfaceTemperatureKelvin[columnIndex]);
-    const double lithosphereThickness = std::min(columns.lithosphereThicknessMeters[columnIndex], compensationDepth);
-
-    const double mantlePrattPotential = 0.5 * mantleDensity * gravity * alpha *
-                                        (mantleTemperature - referenceMantleTemperatureKelvin) * compensationDepth *
-                                        compensationDepth;
-    const double conductiveLidPotential =
-        -(1.0 / 6.0) * mantleDensity * gravity * alpha * coolingContrast * lithosphereThickness * lithosphereThickness;
-
-    const double basaltDeficit = mantleDensity - planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
-    const double felsicDeficit = mantleDensity - planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
-    const double keelDeficit = planetColumns::cratonicKeelDensityDeficitKilogramsPerCubicMeter;
-    const double basaltThickness = columns.basaltThicknessMeters[columnIndex];
-    const double felsicThickness = columns.felsicThicknessMeters[columnIndex];
-    const double keelThickness = columns.cratonicKeelThicknessMeters[columnIndex];
-
-    const double crustalSpreadingPotential =
-        0.5 * gravity *
-        (basaltDeficit * (1.0 - basaltDeficit / mantleDensity) * basaltThickness * basaltThickness +
-         felsicDeficit * (1.0 - felsicDeficit / mantleDensity) * felsicThickness * felsicThickness +
-         keelDeficit * (1.0 - keelDeficit / mantleDensity) * keelThickness * keelThickness);
-    return mantlePrattPotential + conductiveLidPotential + crustalSpreadingPotential;
-}
-
-} // namespace
 
 std::expected<ColumnFractureStepSummary, std::string> evolveColumnFracture(
     planetColumns::PlanetColumns& columns, std::span<const double> previousBrittleThicknessMeters,
@@ -125,7 +85,7 @@ std::expected<ColumnFractureStepSummary, std::string> evolveColumnFracture(
         }
 
         columnGpePotential[cellIndex] =
-            computeColumnGravitationalPotentialEnergyNewtonsPerMeter(columns, cellIndex, referenceMantleTemperature);
+            planetColumns::computeColumnLithosphericGpeNewtonsPerMeter(columns, cellIndex, referenceMantleTemperature);
         // dt-independent spherical-shell membrane foundation stiffness k_shell * A = (E * H_b / l_shell^2) * A.
         cellFoundationStiffness[cellIndex] = lithosphereYoungModulusPascals * std::max(thickness, 1.0) *
                                              inverseTransferLengthSquared * grid.cellAreasSquareMeters[cellIndex];
@@ -237,6 +197,14 @@ std::expected<ColumnFractureStepSummary, std::string> evolveColumnFracture(
                         force =
                             core::addVectors(force, core::scaleVector(tangent, thermalPullNewtons + gpePushNewtons));
                     }
+                    // Include basal mantle convective shear traction from column-mantle so rising plumes stress and
+                    // rift overlying lithosphere cleanly through the position/time interface.
+                    const double area = grid.cellAreasSquareMeters[cellIndex];
+                    const double tractionEast = columns.basalTractionEastPascals[cellIndex] * area;
+                    const double tractionNorth = columns.basalTractionNorthPascals[cellIndex] * area;
+                    force = core::addVectors(
+                        force, core::addVectors(core::scaleVector(grid.cellEastTangents[cellIndex], tractionEast),
+                                                core::scaleVector(grid.cellNorthTangents[cellIndex], tractionNorth)));
                     const auto& normal = grid.cellDirections[cellIndex];
                     const double normalProjection = core::computeDotProduct(force, normal);
                     workspace.rightHandSideNewtons[cellIndex] =

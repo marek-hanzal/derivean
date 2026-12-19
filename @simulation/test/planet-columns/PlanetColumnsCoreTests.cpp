@@ -4,6 +4,8 @@
 #include "column-fracture/constant/ColumnFractureConstants.hpp"
 #include "column-fracture/fn/ByerleeLithosphereStrength.hpp"
 #include "column-fracture/fn/MatrixFreeMembraneSolver.hpp"
+#include "column-mantle/fn/EvolveColumnMantle.hpp"
+#include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
 #include "column-thermal/fn/RadiativeEquilibrium.hpp"
 #include "column-thermal/fn/RadiogenicHeat.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
@@ -244,14 +246,28 @@ void checkSecularTrajectoryAndLevelFiveTiming(int& failures) {
             state.tectonicStressPascals.empty()
                 ? 0.0
                 : (*std::max_element(state.tectonicStressPascals.begin(), state.tectonicStressPascals.end())) * 1.0e-6;
-        std::printf("  [L5 t=%6.1f Myr] Tsurf=[%6.1f..%6.1f] K | Tcrust=%6.1f K | Tmantle=%6.1f K | Tcore=%6.1f K | "
-                    "Hlith=%5.1f km | q=%7.4f | dmgEdges=%5zu | maxSig=%5.1f MPa | step=%.2f ms\n",
-                    elapsedMillionYears, balance.minimumSurfaceTemperatureKelvin,
-                    balance.maximumSurfaceTemperatureKelvin, meanCrustTemperature / count,
-                    meanMantleTemperature / count, state.core.temperatureKelvin,
-                    (meanLithosphereMeters / count) / 1000.0, meanHeatFlux / count, damagedEdges, maxStressMpa,
-                    stepMilliseconds);
+        double maxMantleCmYr = 0.0;
+        double maxPlateCmYr = 0.0;
+        double maxFelsicKm = 0.0;
+        constexpr double toCmYr = 100.0 * chronology::secondsPerJulianYear;
+        for (std::size_t index = 0U; index < state.columnCount(); ++index) {
+            maxMantleCmYr = std::max(maxMantleCmYr, std::hypot(state.mantleVelocityEastMetersPerSecond[index],
+                                                               state.mantleVelocityNorthMetersPerSecond[index]) *
+                                                        toCmYr);
+            maxPlateCmYr = std::max(maxPlateCmYr, std::hypot(state.plateVelocityEastMetersPerSecond[index],
+                                                             state.plateVelocityNorthMetersPerSecond[index]) *
+                                                      toCmYr);
+            maxFelsicKm = std::max(maxFelsicKm, state.felsicThicknessMeters[index] * 1.0e-3);
+        }
+        std::printf("  [L5 t=%6.1f Myr] Tm=%6.1f | Hl=%4.1f km | vM=%4.1f vP=%4.1f cm/yr | dmg=%4zu | "
+                    "felsicMax=%4.1f km | elev=[%6.0f..%5.0f] m | step=%.1f ms\n",
+                    elapsedMillionYears, meanMantleTemperature / count, (meanLithosphereMeters / count) / 1000.0,
+                    maxMantleCmYr, maxPlateCmYr, damagedEdges, maxFelsicKm, balance.minimumElevationMeters,
+                    balance.maximumElevationMeters, stepMilliseconds);
         (void)meanMelt;
+        (void)meanCrustTemperature;
+        (void)meanHeatFlux;
+        (void)maxStressMpa;
     };
 
     reportState(0.0, 0.0);
@@ -273,6 +289,9 @@ void checkSecularTrajectoryAndLevelFiveTiming(int& failures) {
             const auto endTime = std::chrono::steady_clock::now();
             requireSimulationCondition(failures, result.has_value(), "Seed 42 L=5 secular cooling step succeeds");
             if (!result) {
+                if (currentTest.verbose) {
+                    std::printf("  [L5 FAIL at t=%.1f Myr] %s\n", elapsedMillionYears, result.error().c_str());
+                }
                 return;
             }
             state = std::move(result->columns);
@@ -489,6 +508,69 @@ void checkFractureMechanicsClosedFormsAndCrackTipConcentration(int& failures) {
         "Single crack drops broken stress, shadows parallel flanks, and concentrates tip stress");
 }
 
+void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
+    planetColumns::PlanetParameters parameters{};
+    parameters.seed = 0U;
+    parameters.subdivisionLevel = 2U;
+    parameters.mixingAmplitude = 0.0;
+    parameters.uniformInsolationControl = true;
+    auto columns = planetColumns::initializePlanetColumns(parameters);
+    requireSimulationCondition(failures, columns.has_value(), "Seed 0 L=2 initializes for Slice 3 physics checks");
+    if (!columns) {
+        return;
+    }
+
+    // 1. Archimedes negative-buoyancy check (Cloos 1993):
+    columns->surfaceTemperatureKelvin[0U] = 260.0;
+    columns->mantleTemperatureKelvin[0U] = 1660.0;
+    columns->basaltThicknessMeters[0U] = 7000.0;
+    columns->felsicThicknessMeters[0U] = 0.0;
+    columns->cratonicKeelThicknessMeters[0U] = 0.0;
+
+    columns->lithosphereThicknessMeters[0U] = 20'000.0;
+    const double youngOceanicLoad = columnTectonics::computeColumnNegativeBuoyancyKilogramsPerSquareMeter(*columns, 0U);
+    columns->lithosphereThicknessMeters[0U] = 80'000.0;
+    const double matureOceanicLoad =
+        columnTectonics::computeColumnNegativeBuoyancyKilogramsPerSquareMeter(*columns, 0U);
+    columns->felsicThicknessMeters[0U] = 25'000.0;
+    const double continentalLoad = columnTectonics::computeColumnNegativeBuoyancyKilogramsPerSquareMeter(*columns, 0U);
+    requireSimulationCondition(failures, youngOceanicLoad == 0.0 && matureOceanicLoad > 2.0e6 && continentalLoad == 0.0,
+                               "Archimedes buoyancy: young ocean & felsic continents float; old ocean is dense");
+
+    // 2. Mantle convection plume divergence & exact zero-sum lateral energy conservation.
+    auto mantleTest = planetColumns::initializePlanetColumns(parameters);
+    if (!mantleTest) {
+        return;
+    }
+    const double addedHeat =
+        mantleTest->mantleMassKilograms[0U] * planetColumns::mantleSpecificHeatCapacityJoulesPerKilogramKelvin * 100.0;
+    mantleTest->mantleInternalEnergyJoules[0U] += addedHeat;
+    mantleTest->mantleTemperatureKelvin[0U] += 100.0;
+    const auto beforeBalance = planetColumns::computePlanetColumnBalance(*mantleTest);
+    const time::PhysicalInterval oneMyr{
+        .beginSeconds = time::ExactSeconds{0},
+        .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(1.0e6 * chronology::secondsPerJulianYear)},
+    };
+    const auto mantleSummary = columnMantle::evolveColumnMantle(*mantleTest, oneMyr);
+    requireSimulationCondition(failures,
+                               mantleSummary.has_value() && mantleSummary->maximumMantleVelocityMetersPerSecond > 0.0,
+                               "Hot mantle plume generates non-zero poloidal convective velocity");
+    const auto afterBalance = planetColumns::computePlanetColumnBalance(*mantleTest);
+    requireSimulationNear(failures, "Mantle horizontal advection exact energy conservation",
+                          afterBalance.mantleInternalEnergyJoules, beforeBalance.mantleInternalEnergyJoules,
+                          1.0e-12 * beforeBalance.mantleInternalEnergyJoules, "J");
+    requireSimulationCondition(failures, mantleTest->mantleTemperatureKelvin[0U] < 2500.0,
+                               "Hot mantle plume spreads heat outward to cooler neighbors");
+
+    // 3. Bird (1991) / McKenzie et al. (2000) Moho-temperature Arrhenian lower-crustal viscosity contrast:
+    // cold 700 K cratons remain effectively rigid (>1e23 Pa*s) while hot 1200 K thickened orogens flow (<1e20 Pa*s).
+    const double coldCratonViscosity = columnTectonics::computeLowerCrustFelsicViscosityPascalSeconds(700.0);
+    const double hotOrogenViscosity = columnTectonics::computeLowerCrustFelsicViscosityPascalSeconds(1200.0);
+    requireSimulationCondition(
+        failures, coldCratonViscosity > 1.0e23 && hotOrogenViscosity < 1.0e20,
+        "Moho Arrhenius rheology keeps cold cratonic margins sharp while relaxing hot thickened orogens");
+}
+
 } // namespace
 
 int runPlanetColumnsCoreTests() {
@@ -499,6 +581,7 @@ int runPlanetColumnsCoreTests() {
     checkSeededDeterminismAndParallelParity(failures);
     checkStepSizeConvergence(failures);
     checkFractureMechanicsClosedFormsAndCrackTipConcentration(failures);
+    checkMantleConvectionAndSlabBuoyancyPhysics(failures);
     checkSecularTrajectoryAndLevelFiveTiming(failures);
     return failures;
 }

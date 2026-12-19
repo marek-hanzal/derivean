@@ -34,7 +34,9 @@ void checkColumnPlanetHistoryCommitAndRollback(int& failures) {
 
     ledger.beginCandidate();
     const auto committed = planetEvolution::advancePlanetColumns(*initialized, oneMillionYears, inputs);
-    const std::size_t expectedEvents = (committed && committed->fracture.newlyFracturedEdgeCount > 0U) ? 2U : 1U;
+    const std::size_t expectedEvents =
+        1U + (committed && committed->fracture.newlyFracturedEdgeCount > 0U ? 1U : 0U) +
+        (committed && committed->tectonics.subductedBasaltRecycledKilograms > 0.0 ? 1U : 0U);
     requireSimulationCondition(
         failures, committed.has_value() && ledger.totalEventCount() == expectedEvents,
         "advancePlanetColumns stages IntervalCommit (and FissureFormation if fractured) in active candidate");
