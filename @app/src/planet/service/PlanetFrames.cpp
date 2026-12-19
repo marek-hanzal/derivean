@@ -167,9 +167,8 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
                 mapPreparationWorker_ = std::make_unique<PlanetMapPreparationWorker>();
             }
             if (allowAsynchronousPreparation || status.phase == engine::planetRun::Phase::running) {
-                // During live Deep-Time stepping, build ONLY the active diagnostic layer + vector overlay on
-                // low-priority Utility threads so background map generation never contends with P-core simulation
-                // stepping.
+                // During live Deep-Time stepping, build ONLY the active diagnostic layer + vector overlay so map
+                // updates stay fluid on every Deep-Time step.
                 const render::world::PlanetSurfaceMapBuildOptions liveBuildOptions{
                     .buildAllDiagnosticLayers = false,
                     .activeOverlayMode = activeOverlayMode,
@@ -194,7 +193,13 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
                 cachedPointOfInterestRevision_ = revision;
             }
         }
-        refreshUpcomingBolideForecast(*status.snapshot, status.configuration.seed);
+        // Skip 30-day local bolide bucket scans while Deep-Time is actively stepping (1 Myr/step) so rare post-Hadean
+        // impact searches never stall the main UI render thread; forecast refreshes immediately upon pause.
+        if (status.phase == engine::planetRun::Phase::running) {
+            cachedUpcomingBolide_.reset();
+        } else {
+            refreshUpcomingBolideForecast(*status.snapshot, status.configuration.seed);
+        }
     } else {
         cachedUpcomingBolide_.reset();
     }

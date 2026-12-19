@@ -4,6 +4,7 @@
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMapBuildOptions.hpp"
 
+#include <functional>
 #include <memory>
 
 namespace derivean::core {
@@ -16,6 +17,6 @@ namespace derivean::render::world {
 // from a committed Voronoi planetary snapshot.
 [[nodiscard]] std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(
     const engine::planetRun::Snapshot& snapshot, core::WorkQueue* workQueue = nullptr,
-    const PlanetSurfaceMapBuildOptions& buildOptions = {});
+    const PlanetSurfaceMapBuildOptions& buildOptions = {}, const std::function<bool()>& shouldCancel = {});
 
 } // namespace derivean::render::world

@@ -49,7 +49,7 @@ std::expected<ColumnMantleStepSummary, std::string> evolveColumnMantle(planetCol
     }
 
     // 2. Solve screened Helmholtz buoyancy potential Phi_m at whole-mantle convection wavelength l_conv =
-    // 0.65*D_mantle.
+    // 0.45*D_mantle.
     const double mantleDepthMeters =
         std::max(1000.0, columns.parameters.referenceRadiusMeters - columns.core.radiusMeters);
     const double convectionDepthMeters = std::min(referenceUpperMantleConvectionDepthMeters,
@@ -116,9 +116,56 @@ std::expected<ColumnMantleStepSummary, std::string> evolveColumnMantle(planetCol
             std::max(summary.maximumBasalTractionPascals, std::hypot(tractionEast, tractionNorth));
     }
 
-    // 4. Strictly zero-sum lateral mantle advection, mixing-length eddy diffusion, CMB overturning, and Wilson cycle.
+    // 4. Strictly zero-sum lateral mantle advection, implicit eddy diffusion, CMB overturning, and Wilson cycle.
     transportMantleThermalEnergy(columns, mantleVelocity3d, meanMantleTemperature, mantleDepthMeters,
                                  convectionDepthMeters, stokesVelocityFactor, durationSeconds, summary);
+
+    // 5. Refresh poloidal mantle velocity from post-transport T_m so column-tectonics pairs matching T_m and v_m.
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        temperatureAnomalyKelvin[cellIndex] = columns.mantleTemperatureKelvin[cellIndex] - meanMantleTemperature;
+    }
+    static_cast<void>(
+        solveScreenedHelmholtzScalar(grid, smoothingLengthMeters, temperatureAnomalyKelvin, smoothedPotentialKelvin));
+    summary.maximumMantleVelocityMetersPerSecond = 0.0;
+    summary.maximumBasalTractionPascals = 0.0;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const double area = std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
+        const double potentialSelf = smoothedPotentialKelvin[cellIndex];
+        core::Vector3Double gradient{};
+        const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
+        for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+            const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][slot];
+            const auto& edge = grid.edges[edgeIndex];
+            const bool isFirst = (edge.firstCellIndex == cellIndex);
+            const std::uint32_t neighborIndex = isFirst ? edge.secondCellIndex : edge.firstCellIndex;
+            const auto& tangent = isFirst ? edge.outwardTangentFromFirst : edge.outwardTangentFromSecond;
+            const double midpointAnomaly = 0.5 * (smoothedPotentialKelvin[neighborIndex] - potentialSelf);
+            gradient = core::addVectors(gradient, core::scaleVector(tangent, midpointAnomaly * edge.edgeLengthMeters));
+        }
+        gradient = core::scaleVector(gradient, 1.0 / area);
+        const auto& normal = grid.cellDirections[cellIndex];
+        gradient =
+            core::subtractVectors(gradient, core::scaleVector(normal, core::computeDotProduct(gradient, normal)));
+        const core::Vector3Double velocity = core::scaleVector(gradient, -stokesVelocityFactor);
+        const double velocityEast = core::computeDotProduct(velocity, grid.cellEastTangents[cellIndex]);
+        const double velocityNorth = core::computeDotProduct(velocity, grid.cellNorthTangents[cellIndex]);
+        columns.mantleVelocityEastMetersPerSecond[cellIndex] = velocityEast;
+        columns.mantleVelocityNorthMetersPerSecond[cellIndex] = velocityNorth;
+        summary.maximumMantleVelocityMetersPerSecond =
+            std::max(summary.maximumMantleVelocityMetersPerSecond, std::hypot(velocityEast, velocityNorth));
+
+        const double localAsthenosphereViscosity =
+            computeAsthenosphereViscosityPascalSeconds(columns.mantleTemperatureKelvin[cellIndex]);
+        const double tractionFactor = localAsthenosphereViscosity / asthenosphereChannelThicknessMeters;
+        const double tractionEast =
+            tractionFactor * (velocityEast - columns.plateVelocityEastMetersPerSecond[cellIndex]);
+        const double tractionNorth =
+            tractionFactor * (velocityNorth - columns.plateVelocityNorthMetersPerSecond[cellIndex]);
+        columns.basalTractionEastPascals[cellIndex] = tractionEast;
+        columns.basalTractionNorthPascals[cellIndex] = tractionNorth;
+        summary.maximumBasalTractionPascals =
+            std::max(summary.maximumBasalTractionPascals, std::hypot(tractionEast, tractionNorth));
+    }
     return summary;
 }
 

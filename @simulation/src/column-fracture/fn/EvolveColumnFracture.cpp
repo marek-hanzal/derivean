@@ -130,18 +130,11 @@ std::expected<ColumnFractureStepSummary, std::string> evolveColumnFracture(
         const double nextIntegral = previousIntegral * relaxationDecay + deltaStrainIntegral * phiOne;
         columns.edgeElasticStrain[edgeIndex] = thickness > 1.0 ? (nextIntegral / thickness) : 0.0;
 
-        // Smooth Bercovici & Ricard (2012, 2014) thermally activated damage healing with Zener pinning at the ductile
-        // shear-zone BDT root (873 K + mantle-excess coupling so early oceanic boundaries survive spin-up while
-        // inactive scars heal smoothly once unpinned).
+        // Thermal damage annealing is integrated simultaneously with active-boundary viscous dissipation inside
+        // column-tectonics (UpdatePlateBoundaryDamage.hpp) so coarse steps never pre-heal active faults before
+        // solving plate velocities.
         const double meanMantleTemp =
             0.5 * (columns.mantleTemperatureKelvin[first] + columns.mantleTemperatureKelvin[second]);
-        const double shearZoneRootTemp = std::min(meanMantleTemp, brittleDuctileTransitionTemperatureKelvin +
-                                                                      0.15 * std::max(0.0, meanMantleTemp - 1550.0));
-        const double healingSeconds =
-            computeDamageHealingTimescaleSeconds(shearZoneRootTemp, columns.edgeDamage[edgeIndex]);
-        columns.edgeDamage[edgeIndex] =
-            std::clamp(columns.edgeDamage[edgeIndex] * std::exp(-durationSeconds / std::max(healingSeconds, 1.0)), 0.0,
-                       maximumDamageValue);
 
         const double edgeCrustThickness =
             0.5 * (columnCrustThicknessMeters[first] + columnCrustThicknessMeters[second]);
@@ -163,7 +156,7 @@ std::expected<ColumnFractureStepSummary, std::string> evolveColumnFracture(
             baseByerleeStrength * cratonStrengthMultiplier * columns.edgeStrengthFactor[edgeIndex];
     }
 
-    // 4. Staggered elastic-brittle fracture cascade with Kachanov/Bourdin-Francfort-Marigo undamaged driving stress.
+    // 4. Staggered elastic-brittle fracture cascade with Bourdin-Francfort-Marigo undamaged driving stress.
     MembraneSolverWorkspace workspace{};
     workspace.initializeGeometry(grid);
     std::vector<double> edgeSpringStiffness(edgeCount, 0.0);
@@ -239,7 +232,7 @@ std::expected<ColumnFractureStepSummary, std::string> evolveColumnFracture(
 
         // Evaluate exact variational AT1 phase-field fracture driving force (Pham, Amor, Marigo & Maurini 2011;
         // Bourdin, Francfort & Marigo 2008):
-        //   W(eps, D) = 0.5 * (1 - D)^2 * E_eff * eps^2 + (sigma_y^2 / (2 E_eff)) * D
+        //   W(eps, D) = 0.5 * (1 - D)^2 * E_eff * eps^2 + (sigma_y^2 / E_eff) * D
         //   dW/dD < 0  <==>  eta = (1 - D) * (sigma_tilde / sigma_y)^2 > 1
         //   Equilibrium damage D*(eps) = 1 - (sigma_y / sigma_tilde)^2 (C^0 continuous at yield, zero hardening).
         failingEdges.clear();
@@ -341,10 +334,10 @@ std::expected<ColumnFractureStepSummary, std::string> evolveColumnFracture(
                 peakStress = std::max(peakStress, std::abs(edgeMacroscopicStressPascals[edgeIndex]));
                 peakDamage = std::max(peakDamage, columns.edgeDamage[edgeIndex]);
                 const double damageDelta = std::max(0.0, columns.edgeDamage[edgeIndex] - edgeInitialDamage[edgeIndex]);
-                const double activeOpening =
-                    columns.edgeDamage[edgeIndex] * std::max(0.0, edgeOpeningStrain[edgeIndex]);
-                const double plasticRelease = damageDelta * std::max(0.0, columns.edgeElasticStrain[edgeIndex]);
-                peakInelasticStrain = std::max(peakInelasticStrain, std::max(activeOpening, plasticRelease));
+                const double incrementalRelease =
+                    damageDelta *
+                    std::max(0.0, std::max(edgeOpeningStrain[edgeIndex], columns.edgeElasticStrain[edgeIndex]));
+                peakInelasticStrain = std::max(peakInelasticStrain, incrementalRelease);
             }
             columns.tectonicStressPascals[cellIndex] = peakStress;
             columns.brittleDamage[cellIndex] = peakDamage;

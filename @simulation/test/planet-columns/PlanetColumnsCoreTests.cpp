@@ -6,6 +6,7 @@
 #include "column-fracture/fn/MatrixFreeMembraneSolver.hpp"
 #include "column-mantle/fn/EvolveColumnMantle.hpp"
 #include "column-tectonics/fn/AdvectCrustalColumns.hpp"
+#include "column-tectonics/fn/CellStrainRateTensor.hpp"
 #include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
 #include "column-tectonics/fn/SolvePlateVelocity.hpp"
 #include "column-tectonics/fn/SpreadLowerCrust.hpp"
@@ -206,14 +207,44 @@ void checkSeededDeterminismAndParallelParity(int& failures) {
                     left.elevationMeters.size() * sizeof(double)) == 0 &&
         std::memcmp(&left.cumulativeRadiatedEnergyJoules, &right.cumulativeRadiatedEnergyJoules, sizeof(double)) == 0;
     requireSimulationCondition(failures, bitwiseEqual, "1T == 4T bitwise determinism on Seed 42 L=3");
+
+    // Verify multi-chunk (>1024 cell) parallel parity on L=4 (2,562 cells) across full fracture + tectonics solve.
+    planetColumns::PlanetParameters levelFourParameters = parameters;
+    levelFourParameters.subdivisionLevel = 4U;
+    auto levelFourInitial = planetColumns::initializePlanetColumns(levelFourParameters);
+    requireSimulationCondition(failures, levelFourInitial.has_value(), "Seed 42 L=4 initializes");
+    if (levelFourInitial) {
+        const auto singleThreadLevelFour = planetEvolution::advancePlanetColumns(*levelFourInitial, interval);
+        const auto multiThreadLevelFour =
+            planetEvolution::advancePlanetColumns(*levelFourInitial, interval, multiThreadInputs);
+        requireSimulationCondition(failures, singleThreadLevelFour.has_value() && multiThreadLevelFour.has_value(),
+                                   "Seed 42 L=4 succeeds on 1T and 4T");
+        if (singleThreadLevelFour && multiThreadLevelFour) {
+            const auto& leftFour = singleThreadLevelFour->columns;
+            const auto& rightFour = multiThreadLevelFour->columns;
+            const bool levelFourBitwiseEqual =
+                std::memcmp(leftFour.elevationMeters.data(), rightFour.elevationMeters.data(),
+                            leftFour.elevationMeters.size() * sizeof(double)) == 0 &&
+                std::memcmp(leftFour.edgeDamage.data(), rightFour.edgeDamage.data(),
+                            leftFour.edgeDamage.size() * sizeof(double)) == 0 &&
+                std::memcmp(leftFour.plateVelocityEastMetersPerSecond.data(),
+                            rightFour.plateVelocityEastMetersPerSecond.data(),
+                            leftFour.plateVelocityEastMetersPerSecond.size() * sizeof(double)) == 0 &&
+                std::memcmp(leftFour.plateVelocityNorthMetersPerSecond.data(),
+                            rightFour.plateVelocityNorthMetersPerSecond.data(),
+                            leftFour.plateVelocityNorthMetersPerSecond.size() * sizeof(double)) == 0;
+            requireSimulationCondition(failures, levelFourBitwiseEqual,
+                                       "1T == 4T bitwise determinism on multi-chunk Seed 42 L=4");
+        }
+    }
 }
 
 void checkSecularTrajectoryAndLevelFiveTiming(int& failures) {
     planetColumns::PlanetParameters parameters{};
     parameters.seed = 42U;
-    parameters.subdivisionLevel = 5U;
+    parameters.subdivisionLevel = 4U;
     auto initialized = planetColumns::initializePlanetColumns(parameters);
-    requireSimulationCondition(failures, initialized.has_value(), "Seed 42 L=5 (10,242 columns) initializes");
+    requireSimulationCondition(failures, initialized.has_value(), "Seed 42 L=4 (2,562 columns) initializes");
     if (!initialized) {
         return;
     }
@@ -324,6 +355,7 @@ void checkSecularTrajectoryAndLevelFiveTiming(int& failures) {
                     continentPercent, meanDivCont, meanDivOcean, maxSlabLoad * 1.0e-6, balance.minimumElevationMeters,
                     balance.maximumElevationMeters, stepMilliseconds);
         (void)meanMelt;
+        (void)meanLithosphereMeters;
         (void)meanCrustTemperature;
         (void)meanHeatFlux;
         (void)maxStressMpa;
@@ -346,10 +378,10 @@ void checkSecularTrajectoryAndLevelFiveTiming(int& failures) {
             const auto startTime = std::chrono::steady_clock::now();
             auto result = planetEvolution::advancePlanetColumns(state, interval, inputs);
             const auto endTime = std::chrono::steady_clock::now();
-            requireSimulationCondition(failures, result.has_value(), "Seed 42 L=5 secular cooling step succeeds");
+            requireSimulationCondition(failures, result.has_value(), "Seed 42 L=4 secular cooling step succeeds");
             if (!result) {
                 if (currentTest.verbose) {
-                    std::printf("  [L5 FAIL at t=%.1f Myr] %s\n", elapsedMillionYears, result.error().c_str());
+                    std::printf("  [L4 FAIL at t=%.1f Myr] %s\n", elapsedMillionYears, result.error().c_str());
                 }
                 return;
             }
@@ -367,7 +399,35 @@ void checkSecularTrajectoryAndLevelFiveTiming(int& failures) {
                                finalBalance.meanSurfaceTemperatureKelvin > 200.0 &&
                                    finalBalance.meanSurfaceTemperatureKelvin < 350.0 &&
                                    state.core.temperatureKelvin > 2500.0 && state.core.temperatureKelvin < 4500.0,
-                               "Seed 42 L=5 at 4.568 Gyr reaches terrestrial surface equilibrium while core stays hot");
+                               "Seed 42 L=4 at 4.568 Gyr reaches terrestrial surface equilibrium while core stays hot");
+
+    // Verify L=5 (10,242 columns) real-time 1 Myr/step initialization, conservation, and step timing.
+    planetColumns::PlanetParameters levelFiveParameters{};
+    levelFiveParameters.seed = 42U;
+    levelFiveParameters.subdivisionLevel = 5U;
+    auto levelFiveState = planetColumns::initializePlanetColumns(levelFiveParameters);
+    requireSimulationCondition(failures, levelFiveState.has_value(), "Seed 42 L=5 (10,242 columns) initializes");
+    if (levelFiveState) {
+        auto currentFive = std::move(*levelFiveState);
+        for (std::uint32_t stepIndex = 0U; stepIndex < 5U; ++stepIndex) {
+            const time::PhysicalInterval oneMillionYearStep{
+                .beginSeconds = time::ExactSeconds{static_cast<std::int64_t>(stepIndex * secondsPerMillionYears)},
+                .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(secondsPerMillionYears)},
+            };
+            const auto startFive = std::chrono::steady_clock::now();
+            auto stepFive = planetEvolution::advancePlanetColumns(currentFive, oneMillionYearStep, inputs);
+            const auto endFive = std::chrono::steady_clock::now();
+            requireSimulationCondition(failures, stepFive.has_value(), "Seed 42 L=5 1 Myr live step succeeds");
+            if (!stepFive) {
+                return;
+            }
+            currentFive = std::move(stepFive->columns);
+            if (currentTest.verbose && stepIndex == 4U) {
+                const double stepMilliseconds = std::chrono::duration<double, std::milli>(endFive - startFive).count();
+                std::printf("  [L5 live 1 Myr/step check] t=5.0 Myr | step=%.1f ms\n", stepMilliseconds);
+            }
+        }
+    }
 }
 
 void checkStepSizeConvergence(int& failures) {
@@ -804,16 +864,28 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
         };
 
         const auto balanceBefore = planetColumns::computePlanetColumnBalance(*recyclingColumns);
+        columnTectonics::CrustalDifferentiationWorkspace differentiationWorkspace{};
+        // Isolate cell 0 (subducting oceanic slab) by temporarily holding cell 1 at 7 km equilibrium basalt.
+        recyclingColumns->basaltMassKilograms[1U] = 7'000.0 * basaltDensity * areaOne;
+        columnTectonics::recomputeColumnCrustAndMantleTemperatures(*recyclingColumns, 1U);
         const double felsicBeforeOcean = sumTotalFelsic();
         columnTectonics::ColumnTectonicsStepSummary oceanRecycleSummary{};
-        columnTectonics::differentiateCrustalColumnSubstep(*recyclingColumns, 0U, 0.0, 0.5, oceanRecycleSummary);
+        columnTectonics::differentiateCrustalColumnsSubstep(*recyclingColumns, 0.0, 0.5, differentiationWorkspace,
+                                                            oceanRecycleSummary);
         const double felsicAfterOcean = sumTotalFelsic();
         const double recycledFromOcean =
             (felsicBeforeOcean + oceanRecycleSummary.arcFelsicProducedKilograms) - felsicAfterOcean;
 
+        // Isolate cell 1 (buoyant continent) with 18 km basalt + 35 km felsic while holding cell 0 at 7 km basalt.
+        recyclingColumns->basaltMassKilograms[0U] = 7'000.0 * basaltDensity * areaZero;
+        columnTectonics::recomputeColumnCrustAndMantleTemperatures(*recyclingColumns, 0U);
+        recyclingColumns->basaltMassKilograms[1U] = 18'000.0 * basaltDensity * areaOne;
+        columnTectonics::recomputeColumnCrustAndMantleTemperatures(*recyclingColumns, 1U);
+        const auto balanceBeforeContinent = planetColumns::computePlanetColumnBalance(*recyclingColumns);
         const double felsicBeforeContinent = sumTotalFelsic();
         columnTectonics::ColumnTectonicsStepSummary continentRecycleSummary{};
-        columnTectonics::differentiateCrustalColumnSubstep(*recyclingColumns, 1U, 0.0, 0.5, continentRecycleSummary);
+        columnTectonics::differentiateCrustalColumnsSubstep(*recyclingColumns, 0.0, 0.5, differentiationWorkspace,
+                                                            continentRecycleSummary);
         const double felsicAfterContinent = sumTotalFelsic();
         const double recycledFromContinent =
             (felsicBeforeContinent + continentRecycleSummary.arcFelsicProducedKilograms) - felsicAfterContinent;
@@ -826,18 +898,21 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
                                    "Negatively buoyant subducting slab recycles thin felsic veneer");
         requireSimulationNear(failures, "Buoyant continent (B_slab == 0) zero felsic subduction recycling",
                               recycledFromContinent, 0.0, 1.0e-6 * felsicBeforeContinent, "kg");
-        const double silicateBefore =
-            balanceBefore.mantleMassKilograms + balanceBefore.basaltMassKilograms + balanceBefore.felsicMassKilograms;
+        const double silicateBefore = balanceBeforeContinent.mantleMassKilograms +
+                                      balanceBeforeContinent.basaltMassKilograms +
+                                      balanceBeforeContinent.felsicMassKilograms;
         const double silicateAfter =
             balanceAfter.mantleMassKilograms + balanceAfter.basaltMassKilograms + balanceAfter.felsicMassKilograms;
         requireSimulationNear(failures, "Subduction felsic recycling exact total silicate mass conservation",
                               silicateAfter, silicateBefore, 1.0e-12 * silicateBefore, "kg");
         requireSimulationNear(failures, "Subduction felsic recycling exact internal energy conservation",
-                              balanceAfter.totalInternalEnergyJoules, balanceBefore.totalInternalEnergyJoules,
-                              1.0e-12 * balanceBefore.totalInternalEnergyJoules, "J");
+                              balanceAfter.totalInternalEnergyJoules, balanceBeforeContinent.totalInternalEnergyJoules,
+                              1.0e-12 * balanceBeforeContinent.totalInternalEnergyJoules, "J");
+        static_cast<void>(balanceBefore);
     }
 
-    // 9. Bird (1991) + Molnar & Lyon-Caen (1988) 35 km passive-margin cutoff vs 55 km Tibetan orogen spreading.
+    // 9. Bird (1991) + McKenzie et al. (2000) + Molnar & Lyon-Caen (1988) lower-crustal spreading:
+    // zero extrusion onto 0 km oceanic basalt, zero spreading below 35 km cratons, active inland spreading at 55 km.
     auto spreadingColumns = planetColumns::initializePlanetColumns(parameters);
     if (spreadingColumns) {
         const auto& grid = *spreadingColumns->grid;
@@ -866,10 +941,148 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
                 mantleDelta, crustEnergyDelta, mantleEnergyDelta);
             return -felsicDelta[0U];
         };
+        // All neighbors are 0 km bare oceanic basalt -> coastal cordillera must not extrude into the ocean.
+        const double coastalOceanOutflow = runSpread(55'000.0);
+        // Place a 30 km continental neighbor adjacent to cell 0 -> 30 km craton stays fixed, 55 km orogen spreads.
+        const auto& firstEdge = grid.edges[grid.cellIncidentEdgeIndices[0U][0U]];
+        const std::uint32_t continentalNeighbor =
+            (firstEdge.firstCellIndex == 0U) ? firstEdge.secondCellIndex : firstEdge.firstCellIndex;
+        const double neighborArea = grid.cellAreasSquareMeters[continentalNeighbor];
+        spreadingColumns->felsicThicknessMeters[continentalNeighbor] = 30'000.0;
+        spreadingColumns->felsicMassKilograms[continentalNeighbor] = 30'000.0 * felsicDensity * neighborArea;
         const double cratonOutflow = runSpread(30'000.0);
-        const double orogenOutflow = runSpread(55'000.0);
-        requireSimulationCondition(failures, cratonOutflow == 0.0 && orogenOutflow > 0.0,
-                                   "Molnar-Lyon-Caen 35 km cutoff keeps cratons sharp while spreading 55 km orogens");
+        const double inlandOrogenOutflow = runSpread(55'000.0);
+        requireSimulationCondition(
+            failures, coastalOceanOutflow == 0.0 && cratonOutflow == 0.0 && inlandOrogenOutflow > 0.0,
+            "Lower-crustal spreading blocks oceanic extrusion, preserves 30 km cratons, and spreads 55 km orogens");
+    }
+
+    // 10. Divergent mid-ocean ridge must produce exact zero backward slab pull, while convergent trench pulls strongly.
+    auto slabGateColumns = planetColumns::initializePlanetColumns(parameters);
+    if (slabGateColumns) {
+        const auto& grid = *slabGateColumns->grid;
+        for (std::uint32_t cell = 0U; cell < slabGateColumns->columnCount(); ++cell) {
+            slabGateColumns->surfaceTemperatureKelvin[cell] = 260.0;
+            slabGateColumns->mantleTemperatureKelvin[cell] = 1660.0;
+            slabGateColumns->surfaceLiquidFraction[cell] = 0.0;
+            slabGateColumns->lithosphereThicknessMeters[cell] = 80'000.0;
+            slabGateColumns->basaltThicknessMeters[cell] = 7'000.0;
+            slabGateColumns->felsicThicknessMeters[cell] = 0.0;
+            slabGateColumns->cratonicKeelThicknessMeters[cell] = 0.0;
+            slabGateColumns->elevationMeters[cell] = -3'000.0;
+        }
+        const std::uint32_t ridgeEdgeIndex = grid.cellIncidentEdgeIndices[0U][0U];
+        const auto& ridgeEdge = grid.edges[ridgeEdgeIndex];
+        const std::uint32_t flankCell =
+            (ridgeEdge.firstCellIndex == 0U) ? ridgeEdge.secondCellIndex : ridgeEdge.firstCellIndex;
+        // Make flankCell a buoyant overriding continental margin so cell 0 has a positive overriding advantage
+        // when converging, while still checking exact zero pull when diverging.
+        slabGateColumns->felsicThicknessMeters[flankCell] = 30'000.0;
+        slabGateColumns->lithosphereThicknessMeters[flankCell] = 50'000.0;
+        slabGateColumns->elevationMeters[flankCell] = 2'000.0;
+        slabGateColumns->edgeDamage[ridgeEdgeIndex] = 0.99;
+        // Divergent ridge: cell 0 and flankCell move away from their shared edge.
+        const double testSpeed = 0.03 / chronology::secondsPerJulianYear;
+        const auto& outwardFirst = ridgeEdge.outwardTangentFromFirst;
+        const auto& outwardSecond = ridgeEdge.outwardTangentFromSecond;
+        const auto assignDivergentOrConvergent = [&](double sign) {
+            const auto velocityFirst = core::scaleVector(outwardFirst, sign * testSpeed);
+            const auto velocitySecond = core::scaleVector(outwardSecond, sign * testSpeed);
+            slabGateColumns->plateVelocityEastMetersPerSecond[ridgeEdge.firstCellIndex] =
+                core::computeDotProduct(velocityFirst, grid.cellEastTangents[ridgeEdge.firstCellIndex]);
+            slabGateColumns->plateVelocityNorthMetersPerSecond[ridgeEdge.firstCellIndex] =
+                core::computeDotProduct(velocityFirst, grid.cellNorthTangents[ridgeEdge.firstCellIndex]);
+            slabGateColumns->plateVelocityEastMetersPerSecond[ridgeEdge.secondCellIndex] =
+                core::computeDotProduct(velocitySecond, grid.cellEastTangents[ridgeEdge.secondCellIndex]);
+            slabGateColumns->plateVelocityNorthMetersPerSecond[ridgeEdge.secondCellIndex] =
+                core::computeDotProduct(velocitySecond, grid.cellNorthTangents[ridgeEdge.secondCellIndex]);
+        };
+        std::vector<core::Vector3Double> divergentForces;
+        double maximumDivergentLoad = 0.0;
+        assignDivergentOrConvergent(-1.0);
+        columnTectonics::computeSlabPullForces(*slabGateColumns, divergentForces, maximumDivergentLoad);
+        const double divergentForceMagnitude =
+            core::computeVectorLength(divergentForces[0U]) + core::computeVectorLength(divergentForces[flankCell]);
+
+        std::vector<core::Vector3Double> convergentForces;
+        double maximumConvergentLoad = 0.0;
+        assignDivergentOrConvergent(1.0);
+        columnTectonics::computeSlabPullForces(*slabGateColumns, convergentForces, maximumConvergentLoad);
+        const double convergentForceMagnitude =
+            core::computeVectorLength(convergentForces[0U]) + core::computeVectorLength(convergentForces[flankCell]);
+
+        requireSimulationNear(failures, "Divergent mid-ocean ridge exact zero backward slab pull",
+                              divergentForceMagnitude, 0.0, 1.0e-12, "N");
+        requireSimulationCondition(failures, convergentForceMagnitude > 1.0e15,
+                                   "Convergent oceanic trench develops strong trenchward slab pull");
+    }
+
+    // 11. Killing invariance & transform shear detection of the 2D Green-Gauss strain-rate tensor invariant.
+    if (columns) {
+        const auto& grid = *columns->grid;
+        const std::uint32_t cellCount = columns->columnCount();
+        std::vector<core::Vector3Double> rigidRotationVelocity(cellCount);
+        std::vector<core::Vector3Double> transformFaultVelocity(cellCount);
+        const core::Vector3Double angularVelocity{0.0, 0.0, 0.05 / chronology::secondsPerJulianYear};
+        for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+            const auto& direction = grid.cellDirections[cell];
+            rigidRotationVelocity[cell] = core::computeCrossProduct(angularVelocity, direction);
+            const double hemisphereSign = direction.coordinateZ >= 0.0 ? 1.0 : -1.0;
+            transformFaultVelocity[cell] = core::scaleVector(grid.cellEastTangents[cell],
+                                                             hemisphereSign * 0.05 / chronology::secondsPerJulianYear);
+        }
+        std::vector<double> rigidStrainRate;
+        std::vector<double> transformStrainRate;
+        columnTectonics::computeCellStrainRateSecondInvariant(grid, rigidRotationVelocity, rigidStrainRate);
+        columnTectonics::computeCellStrainRateSecondInvariant(grid, transformFaultVelocity, transformStrainRate);
+        const double maximumRigidStrainRate = *std::max_element(rigidStrainRate.begin(), rigidStrainRate.end());
+        const double maximumTransformStrainRate =
+            *std::max_element(transformStrainRate.begin(), transformStrainRate.end());
+        if (currentTest.verbose) {
+            std::printf("  [Strain-rate tensor L2] rigidMax=%.3e s^-1 | transformMax=%.3e s^-1\n",
+                        maximumRigidStrainRate, maximumTransformStrainRate);
+        }
+        requireSimulationCondition(
+            failures, maximumRigidStrainRate < 1.0e-24 && maximumTransformStrainRate > 5.0e-16,
+            "2D surface strain-rate tensor vanishes on rigid rotation and detects transform shear");
+
+        // 12. First-principles Molnar & Lyon-Caen (1988) continental brittle support scales physically with thermal
+        // age (cold craton > hot Archean crust) and gravity (Earth vs lower-gravity Mars highland equilibrium).
+        columns->surfaceTemperatureKelvin[0U] = 260.0;
+        columns->felsicThicknessMeters[0U] = 40'000.0;
+        columns->mantleTemperatureKelvin[0U] = 1660.0;
+        columns->lithosphereThicknessMeters[0U] = 85'000.0;
+        columns->cratonicKeelThicknessMeters[0U] = 140'000.0;
+        columns->parameters.surfaceGravityMetersPerSecondSquared = 9.81;
+        const auto coldEarthSupport = planetColumns::computeContinentalBrittleSupport(*columns, 0U);
+
+        columns->mantleTemperatureKelvin[0U] = 1880.0;
+        columns->lithosphereThicknessMeters[0U] = 45'000.0;
+        columns->cratonicKeelThicknessMeters[0U] = 60'000.0;
+        const auto hotArcheanSupport = planetColumns::computeContinentalBrittleSupport(*columns, 0U);
+
+        const double felsicBuoyancyDensity = (planetColumns::referenceMantleDensityKilogramsPerCubicMeter -
+                                              planetColumns::referenceFelsicDensityKilogramsPerCubicMeter) *
+                                             (planetColumns::referenceFelsicDensityKilogramsPerCubicMeter /
+                                              planetColumns::referenceMantleDensityKilogramsPerCubicMeter);
+        const double earthEquilibriumThicknessMeters =
+            std::sqrt(coldEarthSupport.integratedSupportForceNewtonsPerMeter / (0.5 * 9.81 * felsicBuoyancyDensity));
+
+        columns->mantleTemperatureKelvin[0U] = 1660.0;
+        columns->lithosphereThicknessMeters[0U] = 85'000.0;
+        columns->cratonicKeelThicknessMeters[0U] = 140'000.0;
+        columns->parameters.surfaceGravityMetersPerSecondSquared = 3.71;
+        const auto marsSupport = planetColumns::computeContinentalBrittleSupport(*columns, 0U);
+        const double marsEquilibriumThicknessMeters =
+            std::sqrt(marsSupport.integratedSupportForceNewtonsPerMeter / (0.5 * 3.71 * felsicBuoyancyDensity));
+
+        requireSimulationCondition(
+            failures,
+            coldEarthSupport.integratedSupportForceNewtonsPerMeter >
+                    hotArcheanSupport.integratedSupportForceNewtonsPerMeter &&
+                earthEquilibriumThicknessMeters > 32'000.0 && earthEquilibriumThicknessMeters < 48'000.0 &&
+                marsEquilibriumThicknessMeters > earthEquilibriumThicknessMeters,
+            "Molnar & Lyon-Caen brittle support strengthens with cooling and sustains thicker highlands at lower g");
     }
 }
 

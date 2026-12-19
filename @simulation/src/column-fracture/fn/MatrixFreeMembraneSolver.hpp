@@ -141,8 +141,15 @@ inline void dispatchCellChunks(std::uint32_t cellCount, core::WorkQueue* workQue
                 std::min<std::uint32_t>(cellCount, begin + static_cast<std::uint32_t>(membraneSolverChunkSize));
             callback(chunkIndex, begin, end);
         });
-    } else if (cellCount > 0U) {
-        callback(0U, 0U, cellCount);
+    } else {
+        // Iterate the exact same chunk boundaries on 1T as on NT so CompensatedSum reductions are bitwise identical
+        // across all planetary resolutions (L1..L7).
+        for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+            const std::uint32_t begin = static_cast<std::uint32_t>(chunkIndex * membraneSolverChunkSize);
+            const std::uint32_t end =
+                std::min<std::uint32_t>(cellCount, begin + static_cast<std::uint32_t>(membraneSolverChunkSize));
+            callback(chunkIndex, begin, end);
+        }
     }
 }
 

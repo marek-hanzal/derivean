@@ -40,7 +40,8 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(pla
     computeSlabPullForces(columns, slabPullForcesNewtons, summary.maximumSlabPullLoadKilogramsPerSquareMeter);
 
     // 2. Solve matrix-free thin-viscous-sheet plate velocities in the exact No-Net-Rotation frame.
-    const auto velocityOutput = solveThinViscousSheetPlateVelocity(columns, slabPullForcesNewtons, workQueue);
+    const auto velocityOutput =
+        solveThinViscousSheetPlateVelocity(columns, slabPullForcesNewtons, durationSeconds, workQueue);
     summary.velocitySolverIterations = velocityOutput.solverIterations;
     summary.maximumPlateSpeedMetersPerSecond = velocityOutput.maximumPlateSpeedMetersPerSecond;
     if (cancellation.stop_requested()) {
@@ -71,7 +72,7 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(pla
     // 4. Strictly conservative CFL-substepped TVD crustal advection, Bird (1991) lower-crustal spreading, ridge basalt
     // emplacement, and subduction basalt recycling + arc felsic differentiation.
     const double rawSubsteps =
-        std::ceil((kinematicsAndDamage.maximumCellOutflowRatePerSecond * durationSeconds) / crustalAdvectionCflNumber);
+        std::ceil((kinematicsAndDamage.maximumCellFluxRatePerSecond * durationSeconds) / crustalAdvectionCflNumber);
     const std::uint32_t substepCount =
         static_cast<std::uint32_t>(std::clamp(rawSubsteps, 1.0, static_cast<double>(maximumCrustalAdvectionSubsteps)));
     summary.advectionSubsteps = substepCount;

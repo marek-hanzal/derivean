@@ -35,6 +35,7 @@ inline void advectAndDifferentiateCrustalColumns(planetColumns::PlanetColumns& c
     constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
 
     CrustalScalarGradients scalarGradients{};
+    CrustalDifferentiationWorkspace differentiationWorkspace{};
 
     std::vector<double> edgeRawBasaltMass(edgeCount, 0.0);
     std::vector<double> edgeRawFelsicMass(edgeCount, 0.0);
@@ -208,8 +209,9 @@ inline void advectAndDifferentiateCrustalColumns(planetColumns::PlanetColumns& c
                     std::max(0.0, (oldAgeMass + crustAgeMassDelta[cellIndex]) / newCrustMass);
             }
             recomputeColumnCrustAndMantleTemperatures(columns, cellIndex);
-            differentiateCrustalColumnSubstep(columns, cellIndex, ridgeRateFactor, subductionRateFactor, summary);
         }
+        differentiateCrustalColumnsSubstep(columns, ridgeRateFactor, subductionRateFactor, differentiationWorkspace,
+                                           summary);
     }
 }
 

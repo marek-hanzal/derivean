@@ -1,3 +1,5 @@
+// Cohesive PlanetColumns conservation ledger and full state validator (~268 lines): computes exact compensated mass,
+// enthalpy, and topography totals and enforces per-constituent mass/energy closure and finiteness invariants.
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
 
 #include "matter/fn/MaterialTotals.hpp"
@@ -186,9 +188,24 @@ std::expected<void, std::string> validatePlanetColumnsState(const PlanetColumns&
             !std::isfinite(columns.crustInternalEnergyJoules[index]) ||
             !std::isfinite(columns.lithosphereThicknessMeters[index]) ||
             !(columns.lithosphereThicknessMeters[index] > 0.0) || !std::isfinite(columns.elevationMeters[index]) ||
+            !std::isfinite(columns.cratonicKeelThicknessMeters[index]) ||
+            columns.cratonicKeelThicknessMeters[index] < 0.0 || !std::isfinite(columns.crustAgeSeconds[index]) ||
+            columns.crustAgeSeconds[index] < 0.0 || !std::isfinite(columns.brittleDamage[index]) ||
+            columns.brittleDamage[index] < 0.0 || !std::isfinite(columns.slabPullLoadKilogramsPerSquareMeter[index]) ||
+            columns.slabPullLoadKilogramsPerSquareMeter[index] < 0.0 ||
+            !std::isfinite(columns.plateVelocityEastMetersPerSecond[index]) ||
+            !std::isfinite(columns.plateVelocityNorthMetersPerSecond[index]) ||
+            !std::isfinite(columns.mantleVelocityEastMetersPerSecond[index]) ||
+            !std::isfinite(columns.mantleVelocityNorthMetersPerSecond[index]) ||
             !std::isfinite(columns.surfaceLiquidFraction[index]) || columns.surfaceLiquidFraction[index] < 0.0 ||
             columns.surfaceLiquidFraction[index] > 1.0) {
             return std::unexpected(std::format("PlanetColumns validation failed at column {}", index));
+        }
+    }
+    for (std::size_t edgeIndex = 0U; edgeIndex < edges; ++edgeIndex) {
+        if (!std::isfinite(columns.edgeDamage[edgeIndex]) || columns.edgeDamage[edgeIndex] < 0.0 ||
+            columns.edgeDamage[edgeIndex] > 1.0 || !std::isfinite(columns.edgeElasticStrain[edgeIndex])) {
+            return std::unexpected(std::format("PlanetColumns validation failed at edge {}", edgeIndex));
         }
     }
     return {};

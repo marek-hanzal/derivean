@@ -1,5 +1,6 @@
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
 
+#include "chronology/constant/JulianTime.hpp"
 #include "column-fracture/fn/ByerleeLithosphereStrength.hpp"
 #include "column-fracture/fn/EvolveColumnFracture.hpp"
 #include "column-mantle/fn/EvolveColumnMantle.hpp"
@@ -11,6 +12,8 @@
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <limits>
 #include <utility>
 #include <vector>
@@ -39,58 +42,106 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
     PlanetStepResult result{};
     result.columns = committedColumns;
 
-    // Capture start-of-step brittle thickness and depth-integrated thermal strain M_th = 0.5*alpha_L*(T_BDT-T_s)*H_b.
+    // Automatically sub-cycle coarse intervals (> 20 Myr) into equal coupled sub-intervals so mantle flow, isostasy,
+    // brittle fracture, and thin-viscous-sheet plate velocities stay tightly coupled (zero frozen-velocity drift over
+    // thousands of km) while live gameplay (1 Myr/step) executes as a single pass with zero overhead.
+    constexpr double maximumCoupledPhysicalStepSeconds = 20.0e6 * chronology::secondsPerJulianYear;
+    const double totalDurationSeconds = interval.durationSeconds.toDouble();
+    const std::uint32_t coupledSubstepCount =
+        static_cast<std::uint32_t>(std::max(1.0, std::ceil(totalDurationSeconds / maximumCoupledPhysicalStepSeconds)));
     const std::uint32_t columnCount = committedColumns.columnCount();
     std::vector<double> previousBrittleThicknessMeters(columnCount, 0.0);
     std::vector<double> previousBrittleStrainIntegralsMeters(columnCount, 0.0);
-    for (std::uint32_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
-        const double brittleThickness = columnFracture::computeBrittleLithosphereThicknessMeters(
-            committedColumns.lithosphereThicknessMeters[columnIndex],
-            committedColumns.surfaceTemperatureKelvin[columnIndex],
-            committedColumns.mantleTemperatureKelvin[columnIndex], committedColumns.surfaceLiquidFraction[columnIndex]);
-        previousBrittleThicknessMeters[columnIndex] = brittleThickness;
-        previousBrittleStrainIntegralsMeters[columnIndex] = columnFracture::computeBrittleThermalStrainIntegralMeters(
-            brittleThickness, committedColumns.surfaceTemperatureKelvin[columnIndex]);
+
+    time::ExactSeconds substepCursor = interval.beginSeconds;
+    const time::ExactSeconds intervalEnd = interval.beginSeconds + interval.durationSeconds;
+    for (std::uint32_t substepIndex = 0U; substepIndex < coupledSubstepCount; ++substepIndex) {
+        const time::ExactSeconds substepEnd =
+            (substepIndex + 1U == coupledSubstepCount)
+                ? intervalEnd
+                : (interval.beginSeconds +
+                   time::scaleExactSecondsByFraction(interval.durationSeconds, substepIndex + 1U, coupledSubstepCount));
+        const time::PhysicalInterval substepInterval{
+            .beginSeconds = substepCursor,
+            .durationSeconds = substepEnd - substepCursor,
+        };
+        substepCursor = substepEnd;
+
+        // Capture start-of-substep brittle thickness and depth-integrated thermal strain M_th =
+        // 0.5*alpha_L*(T_BDT-T_s)*H_b.
+        for (std::uint32_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
+            const double brittleThickness = columnFracture::computeBrittleLithosphereThicknessMeters(
+                result.columns.lithosphereThicknessMeters[columnIndex],
+                result.columns.surfaceTemperatureKelvin[columnIndex],
+                result.columns.mantleTemperatureKelvin[columnIndex], result.columns.surfaceLiquidFraction[columnIndex]);
+            previousBrittleThicknessMeters[columnIndex] = brittleThickness;
+            previousBrittleStrainIntegralsMeters[columnIndex] =
+                columnFracture::computeBrittleThermalStrainIntegralMeters(
+                    brittleThickness, result.columns.surfaceTemperatureKelvin[columnIndex]);
+        }
+
+        // Engine 1 (Slice 1): Decoupled 1D radiative, conductive, latent-heat, and radiogenic column thermal solver.
+        if (auto thermal = columnThermal::evolveColumnThermal(result.columns, substepInterval, inputs.cancellation,
+                                                              inputs.workQueue);
+            !thermal) {
+            return std::unexpected("Column thermal: " + thermal.error());
+        }
+
+        // Engine 2 (Slice 3A): Decoupled 2D spherical upper-mantle poloidal convection, basal traction, and
+        // conservative horizontal mantle heat transport.
+        auto mantle =
+            columnMantle::evolveColumnMantle(result.columns, substepInterval, inputs.cancellation, inputs.workQueue);
+        if (!mantle) {
+            return std::unexpected("Column mantle: " + mantle.error());
+        }
+        result.mantle.helmholtzIterations += mantle->helmholtzIterations;
+        result.mantle.advectionSubsteps += mantle->advectionSubsteps;
+        result.mantle.maximumMantleVelocityMetersPerSecond =
+            std::max(result.mantle.maximumMantleVelocityMetersPerSecond, mantle->maximumMantleVelocityMetersPerSecond);
+        result.mantle.maximumBasalTractionPascals =
+            std::max(result.mantle.maximumBasalTractionPascals, mantle->maximumBasalTractionPascals);
+
+        // Refresh derived isostatic thicknesses and elevation before lithospheric stress & fracture evaluation.
+        planetColumns::computeColumnIsostasy(result.columns);
+
+        // Engine 3 (Slice 2): Decoupled matrix-free spherical lithospheric stress and AT1 brittle fracture solver.
+        auto fracture = columnFracture::evolveColumnFracture(result.columns, previousBrittleThicknessMeters,
+                                                             previousBrittleStrainIntegralsMeters, substepInterval,
+                                                             inputs.cancellation, inputs.workQueue);
+        if (!fracture) {
+            return std::unexpected("Column fracture: " + fracture.error());
+        }
+        result.fracture.cascadePassesExecuted += fracture->cascadePassesExecuted;
+        result.fracture.totalLinearSolverIterations += fracture->totalLinearSolverIterations;
+        result.fracture.newlyFracturedEdgeCount += fracture->newlyFracturedEdgeCount;
+        result.fracture.activeDamagedEdgeCount = fracture->activeDamagedEdgeCount;
+        result.fracture.maximumTensileStressPascals =
+            std::max(result.fracture.maximumTensileStressPascals, fracture->maximumTensileStressPascals);
+        result.fracture.maximumEdgeDamage = std::max(result.fracture.maximumEdgeDamage, fracture->maximumEdgeDamage);
+        result.fracture.maximumStrainRatePerSecond =
+            std::max(result.fracture.maximumStrainRatePerSecond, fracture->maximumStrainRatePerSecond);
+
+        // Engine 4 (Slice 3B/3C): Decoupled thin-viscous-sheet plate velocity over fractured lithosphere, conservative
+        // crustal transport, mid-ocean ridge basalt emplacement, and subduction recycling + arc felsic differentiation.
+        auto tectonics = columnTectonics::evolveColumnTectonics(result.columns, substepInterval, inputs.cancellation,
+                                                                inputs.workQueue);
+        if (!tectonics) {
+            return std::unexpected("Column tectonics: " + tectonics.error());
+        }
+        result.tectonics.velocitySolverIterations += tectonics->velocitySolverIterations;
+        result.tectonics.advectionSubsteps += tectonics->advectionSubsteps;
+        result.tectonics.maximumPlateSpeedMetersPerSecond =
+            std::max(result.tectonics.maximumPlateSpeedMetersPerSecond, tectonics->maximumPlateSpeedMetersPerSecond);
+        result.tectonics.maximumSlabPullLoadKilogramsPerSquareMeter =
+            std::max(result.tectonics.maximumSlabPullLoadKilogramsPerSquareMeter,
+                     tectonics->maximumSlabPullLoadKilogramsPerSquareMeter);
+        result.tectonics.ridgeBasaltEmplacedKilograms += tectonics->ridgeBasaltEmplacedKilograms;
+        result.tectonics.subductedBasaltRecycledKilograms += tectonics->subductedBasaltRecycledKilograms;
+        result.tectonics.arcFelsicProducedKilograms += tectonics->arcFelsicProducedKilograms;
+
+        // Recompute final Airy + Pratt isostasy from updated basalt, felsic, cratonic keel, and lithosphere columns.
+        planetColumns::computeColumnIsostasy(result.columns);
     }
-
-    // Engine 1 (Slice 1): Decoupled 1D radiative, conductive, latent-heat, and radiogenic column thermal solver.
-    if (auto thermal =
-            columnThermal::evolveColumnThermal(result.columns, interval, inputs.cancellation, inputs.workQueue);
-        !thermal) {
-        return std::unexpected("Column thermal: " + thermal.error());
-    }
-
-    // Engine 2 (Slice 3A): Decoupled 2D spherical upper-mantle poloidal convection, basal traction, and conservative
-    // horizontal mantle heat transport.
-    auto mantle = columnMantle::evolveColumnMantle(result.columns, interval, inputs.cancellation, inputs.workQueue);
-    if (!mantle) {
-        return std::unexpected("Column mantle: " + mantle.error());
-    }
-    result.mantle = *mantle;
-
-    // Refresh derived isostatic thicknesses and elevation before lithospheric stress & fracture evaluation.
-    planetColumns::computeColumnIsostasy(result.columns);
-
-    // Engine 3 (Slice 2): Decoupled matrix-free spherical lithospheric stress and AT1 brittle fracture solver.
-    auto fracture = columnFracture::evolveColumnFracture(result.columns, previousBrittleThicknessMeters,
-                                                         previousBrittleStrainIntegralsMeters, interval,
-                                                         inputs.cancellation, inputs.workQueue);
-    if (!fracture) {
-        return std::unexpected("Column fracture: " + fracture.error());
-    }
-    result.fracture = *fracture;
-
-    // Engine 4 (Slice 3B/3C): Decoupled thin-viscous-sheet plate velocity over fractured lithosphere, conservative
-    // crustal transport, mid-ocean ridge basalt emplacement, and subduction recycling + arc felsic differentiation.
-    auto tectonics =
-        columnTectonics::evolveColumnTectonics(result.columns, interval, inputs.cancellation, inputs.workQueue);
-    if (!tectonics) {
-        return std::unexpected("Column tectonics: " + tectonics.error());
-    }
-    result.tectonics = *tectonics;
-
-    // Recompute final Airy + Pratt isostasy from updated basalt, felsic, cratonic keel, and lithosphere columns.
-    planetColumns::computeColumnIsostasy(result.columns);
     result.columns.revision = committedColumns.revision + 1U;
 
     // Enforce exact per-constituent mass and total energy conservation before accepting the candidate state.

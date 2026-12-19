@@ -61,13 +61,13 @@ inline constexpr double coreBoundaryPlumeExcessFraction = 0.20;
 inline constexpr double continentalBlanketingHalfThicknessMeters = 20'000.0;
 inline constexpr double continentalThermalBlanketingTimescaleSeconds = 150.0e6 * chronology::secondsPerJulianYear;
 
-// Screened Helmholtz solver parameters (well-conditioned SPD scalar solve; converges to <1e-5 in ~15-25 iterations).
-inline constexpr std::uint32_t maximumHelmholtzSolverIterations = 60U;
+// Screened Helmholtz solver parameters (well-conditioned SPD scalar solve; 120 iterations converges cleanly on L1..L7).
+inline constexpr std::uint32_t maximumHelmholtzSolverIterations = 120U;
 inline constexpr double helmholtzSolverRelativeTolerance = 1.0e-5;
 
-// CFL safety factor for strictly positivity-preserving conservative upwind advection of mantle internal energy.
+// CFL safety factor for strictly monotone upwind horizontal mantle heat advection (lateral eddy diffusion is implicit).
 inline constexpr double mantleAdvectionCflNumber = 0.40;
-inline constexpr std::uint32_t maximumMantleAdvectionSubsteps = 32U;
+inline constexpr std::uint32_t maximumMantleAdvectionSubsteps = 128U;
 
 // Arrhenian convecting upper-mantle viscosity from credited olivine EOS (Karato & Wu 1993; docs/credits.md).
 [[nodiscard]] inline double computeUpperMantleViscosityPascalSeconds(double mantleTemperatureKelvin) noexcept {

@@ -1,3 +1,5 @@
+// Cohesive 1D implicit two-node radiative-conductive-latent column thermal solver (~340 lines): solves exact coupled
+// Stefan-Boltzmann surface radiation, crust-mantle conduction, CMB adiabatic exchange, and smooth lithosphere growth.
 #pragma once
 
 #include "column-thermal/fn/RadiativeEquilibrium.hpp"
@@ -280,11 +282,16 @@ namespace detail {
 
     (void)evaluateResidualAndDerivative(crustTemperature, skinTemperature, emittedEnergy, mantleTemperature,
                                         derivative);
-    const double mantleToCrustEnergy = mantleCrustConductanceTime * (mantleTemperature - crustTemperature);
     const double coreHeatExtracted =
         coreConductanceTime * (parameters.coreTemperatureKelvin - lowerMantleAdiabatMultiplier * mantleTemperature);
-    const double finalCrustEnergy = initialCrustEnergyJoules + parameters.crustRadiogenicEnergyJoules +
-                                    solarEnergyJoules - emittedEnergy + mantleToCrustEnergy;
+    // Compute finalCrustEnergy directly from the converged implicit root to prevent catastrophic cancellation between
+    // O(1e29 J) radiative/conductive fluxes when a stretched ridge column has very thin crust mass, then close
+    // mantleToCrustEnergy algebraically from the exact crust balance so total energy is conserved to machine precision.
+    const double finalCrustEnergy = crustMass > 0.0 ? crustMass * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(
+                                                                      crustTemperature, parameters.felsicMassFraction)
+                                                    : 0.0;
+    const double mantleToCrustEnergy = (finalCrustEnergy - initialCrustEnergyJoules) -
+                                       parameters.crustRadiogenicEnergyJoules - solarEnergyJoules + emittedEnergy;
     const double finalMantleEnergy =
         initialMantleEnergyJoules + parameters.mantleRadiogenicEnergyJoules + coreHeatExtracted - mantleToCrustEnergy;
     const auto finalCrustState =

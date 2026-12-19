@@ -21,16 +21,17 @@ inline constexpr double intactLithosphereViscosityPascalSeconds = 1.0e23;
 inline constexpr double fracturedFaultViscosityRatio = 1.0e-2;
 
 // Subduction slab-pull coupling scaling (Turcotte & Schubert 2014 Eq. 6.378; Forsyth & Uyeda 1975; Conrad &
-// Lithgow-Bertelloni 2002; Cloos 1993; Ito & Kennedy 1971): net surface transmission efficiency (~8% of raw
+// Lithgow-Bertelloni 2002; Cloos 1993; Ito & Kennedy 1971): net surface transmission efficiency (7% of raw
 // upper-mantle slab negative buoyancy after bending and viscous mantle resistance; Conrad & Lithgow-Bertelloni 2002
 // report ~5-15% net surface transmission) over effective slab length L_slab = min(500 km, 0.20 * D_mantle) with
-// smooth basalt->eclogite transformation above 25 km lithospheric maturity, yielding ~1.2-2.5e12 N/m on mature
-// terrestrial oceanic trenches.
+// smooth basalt->eclogite transformation (credited eclogiteEquationOfState 3,480 kg/m^3) above 25 km lithospheric
+// maturity, gated strictly to convergent boundaries so divergent ridges and rifts never pull backward.
 inline constexpr double referenceSubductedSlabLengthMeters = 500'000.0;
 inline constexpr double slabPullTransmissionEfficiency = 0.07;
 inline constexpr double eclogitizationMaturityLithosphereScaleMeters = 25'000.0;
 inline constexpr double oceanicBathymetryContrastScaleMeters = 250.0;
 inline constexpr double mantleConvergenceSymmetryVelocityMetersPerSecond = 0.02 / chronology::secondsPerJulianYear;
+inline constexpr double slabPullConvergenceReferenceVelocityMetersPerSecond = 0.002 / chronology::secondsPerJulianYear;
 
 // Equilibrium mid-ocean ridge decompression basalt thickness (White, McKenzie & O'Nions 1992; docs/credits.md)
 // and smooth rifting emplacement timescale (~1 Myr ridge magmatism).
@@ -39,30 +40,30 @@ inline constexpr double ridgeDecompressionEmplacementTimescaleSeconds = 1.0e6 * 
 inline constexpr double youngRidgeLithosphereThicknessMeters = 6'000.0;
 
 // Oceanic subduction recycling and arc felsic differentiation (Rapp & Watson 1995; Moyen & Martin 2012; Ito &
-// Kennedy 1971): excess thickened oceanic basalt recycles into mantle over ~4 Myr while 25% of subducting mafic flux
-// differentiates into buoyant felsic arc crust (within Rapp & Watson 25-35% TTG yield).
+// Kennedy 1971; Stern 2002): excess thickened oceanic basalt recycles into mantle over ~4 Myr while 25% of subducting
+// mafic flux differentiates into buoyant felsic arc crust emplaced at the physical slab-dehydration trench-arc offset
+// d_arc ~ 140 km (z_melt ~ 110 km at ~38 deg dip), scaling resolution-independently as min(0.85, d_arc / d_e).
 inline constexpr double subductionRecyclingBasaltThresholdMeters = 9'000.0;
 inline constexpr double lowerCrustEclogiteAnatexisBasaltThresholdMeters = 16'000.0;
 inline constexpr double subductionRecyclingTimescaleSeconds = 4.0e6 * chronology::secondsPerJulianYear;
 inline constexpr double subductionArcFelsicConversionFraction = 0.25;
+inline constexpr double subductionVolcanicArcOffsetMeters = 140'000.0;
 inline constexpr double maximumFelsicCrustThicknessMeters = 65'000.0;
 
 // Lower-crustal ductile gravitational spreading of hot thickened felsic orogens (Bird 1991; McKenzie et al. 2000;
-// Molnar & Lyon-Caen 1988; Jaupart & Mareschal 2003): Poiseuille channel flow
-//   q = -(Delta_rho_eff * g * H_ductile^3 / (12 * eta_lc(T_Moho))) * grad(H_excess)
-// where H_ductile = max(0, H_f - 15 km) is the ductile lower-crustal channel below the brittle upper crust,
-// H_excess = max(0, H_f - 35 km) is the excess head above the Molnar & Lyon-Caen (1988) 35 km cratonic support limit,
-// and T_Moho includes conductive lithospheric depth plus crustal radiogenic self-heating A_rad * H_f^2 / (2 * k_c)
-// (A_rad = 0.8 uW/m^3 bulk continental crust, k_c = 2.5 W/(m*K), Jaupart & Mareschal 2003). Cold <=35 km cratons have
-// H_excess = 0 and preserve razor-sharp coastlines for billions of years, while >45 km Himalayan/Tibetan orogens reach
-// T_Moho ~ 1100-1250 K and relax smoothly into ~40-55 km plateaus instead of piling up to >100 km.
-inline constexpr double lowerCrustPlateauThresholdMeters = 35'000.0;
-inline constexpr double upperCrustBrittleLidThicknessMeters = 15'000.0;
+// Molnar & Lyon-Caen 1988; Gleason & Tullis 1995; Jaupart & Mareschal 2003): analytic exponential-viscosity Poiseuille
+// channel flow q = -(2 * Delta_rho_eff * g * h_e^3 / eta_lc(T_Moho)) * grad(H_excess) using the Arrhenian e-folding
+// channel depth h_e = R * T_Moho^2 / (Q * dT/dz), credited felsicEquationOfState rheology (5e19 Pa*s at 1200 K,
+// Q = 223 kJ/mol), and local Molnar & Lyon-Caen integrated Byerlee brittle support F_support (zero fixed km cutoff).
+inline constexpr double lowerCrustContinentalConfinementScaleMeters = 8'000.0;
 inline constexpr double bulkContinentalRadiogenicHeatProductionWattsPerCubicMeter = 0.8e-6;
 inline constexpr double continentalCrustThermalConductivityWattsPerMeterKelvin = 2.5;
-inline constexpr double lowerCrustReferenceViscosityPascalSeconds = 5.0e19;
-inline constexpr double lowerCrustReferenceTemperatureKelvin = 1050.0;
-inline constexpr double lowerCrustActivationEnergyJoulesPerMole = 240'000.0;
+inline constexpr double lowerCrustReferenceViscosityPascalSeconds =
+    thermodynamics::felsicEquationOfState.solidReferenceViscosityPascalSeconds;
+inline constexpr double lowerCrustReferenceTemperatureKelvin =
+    thermodynamics::felsicEquationOfState.solidReferenceTemperatureKelvin;
+inline constexpr double lowerCrustActivationEnergyJoulesPerMole =
+    thermodynamics::felsicEquationOfState.solidActivationEnergyJoulesPerMole;
 inline constexpr double minimumLowerCrustViscosityPascalSeconds = 1.0e19;
 inline constexpr double maximumLowerCrustViscosityPascalSeconds = 1.0e25;
 
@@ -89,16 +90,12 @@ inline constexpr double tectonicEffectiveYieldSaturationPascals = 30.0e6;
 inline constexpr double tectonicEffectiveYieldOverburdenScalePascals = 300.0e6;
 inline constexpr double tectonicDamageNucleationTimescaleSeconds = 12.0e6 * chronology::secondsPerJulianYear;
 
-// Mechanical damage maintenance along actively deforming plate boundaries vs. cold cratonic suturing (Bercovici &
-// Ricard 2012, 2014; Lenardic, Moresi & Muhlhaus 2003):
-// - activeBoundaryDamageReferenceStrainRatePerSecond = 3.0e-16 s^-1 (~0.2 cm/yr across 216 km) keeps active oceanic
-//   ridges, trenches, and continental margins razor-sharp at D -> 0.999 from early spin-up through 4.568 Gyr.
-// - cratonicSutureReferenceStrainRatePerSecond = 1.5e-15 s^-1 (~1.0 cm/yr across 216 km) and 40 Myr suture timescale
-//   smoothly weld abandoned interior scars trapped inside cold drifting cratons (min(keel_i, keel_j) > 0) unless heated
-//   by an active sub-continental Wilson-cycle plume.
-inline constexpr double activeBoundaryDamageReferenceStrainRatePerSecond = 3.0e-16;
+// Mechanical viscous-dissipation damage maintenance vs. cold cratonic suturing (Bercovici & Ricard 2012, 2014;
+// Lenardic, Moresi & Muhlhaus 2003): drive rate scales directly with dimensionless shear-zone dissipation ratio
+// Psi(D) / Psi_y = (eta_eff(D) / eta_intact) * (2 * eta_intact * eps_dot / sigma_y)^2 derived from local Byerlee
+// yield stress sigma_y and intact viscosity (zero hardcoded strain-rate threshold), keeping active plate boundaries
+// sharp while abandoned interior cracks and cold drifting cratonic sutures heal cleanly.
 inline constexpr double activeBoundaryDamageMaintenanceTimescaleSeconds = 12.0e6 * chronology::secondsPerJulianYear;
-inline constexpr double cratonicSutureReferenceStrainRatePerSecond = 1.5e-15;
 inline constexpr double cratonicSutureHealingTimescaleSeconds = 40.0e6 * chronology::secondsPerJulianYear;
 inline constexpr double cratonicSutureKeelScaleMeters = 40'000.0;
 inline constexpr double cratonicPlumeThermalWeakeningScaleKelvin = 80.0;
@@ -106,11 +103,13 @@ inline constexpr double cratonicPlumeThermalWeakeningScaleKelvin = 80.0;
 // Numerical CFL overflow guard only (must never activate on physical terrestrial runs, where v_p ~ 1-12 cm/yr).
 inline constexpr double maximumNumericalPlateSpeedMetersPerSecond = 0.50 / chronology::secondsPerJulianYear;
 
-// Matrix-free plate-velocity solver & conservative crustal advection CFL parameters.
-inline constexpr std::uint32_t maximumPlateVelocitySolverIterations = 80U;
+// Matrix-free plate-velocity solver & conservative Superbee TVD crustal advection CFL parameters (2*CFL = 0.44 < 0.45
+// max-outflow bound so coastlines advect at full speed without flux clipping; 240 PCG iterations ensure convergence on
+// high craton/asthenosphere viscosity contrasts).
+inline constexpr std::uint32_t maximumPlateVelocitySolverIterations = 240U;
 inline constexpr double plateVelocitySolverRelativeTolerance = 2.0e-4;
-inline constexpr double crustalAdvectionCflNumber = 0.35;
-inline constexpr std::uint32_t maximumCrustalAdvectionSubsteps = 32U;
+inline constexpr double crustalAdvectionCflNumber = 0.22;
+inline constexpr std::uint32_t maximumCrustalAdvectionSubsteps = 256U;
 
 [[nodiscard]] inline double computeLowerCrustFelsicViscosityPascalSeconds(double mohoTemperatureKelvin) noexcept {
     constexpr double gasConstant = material::universalGasConstantJoulesPerMoleKelvin;

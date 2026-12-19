@@ -1,4 +1,4 @@
-// Cohesive orbital globe & flat-map builder (~230 lines) directly from 2D specialized PlanetColumns.
+// Cohesive orbital globe & flat-map builder (~280 lines) directly from 2D specialized PlanetColumns.
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 
 #include "planet-surface-map/fn/BuildCoarseOrbitalExposureGrid.hpp"
@@ -38,8 +38,12 @@ void runSurfaceMapTasks(core::WorkQueue* workQueue, std::size_t taskCount, Callb
 
 std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::planetRun::Snapshot& snapshot,
                                                               core::WorkQueue* workQueue,
-                                                              const PlanetSurfaceMapBuildOptions& buildOptions) {
-    if (!engine::surfaceExplorer::hasValidSurfaceSnapshot(snapshot)) {
+                                                              const PlanetSurfaceMapBuildOptions& buildOptions,
+                                                              const std::function<bool()>& shouldCancel) {
+    const auto isCancelled = [&]() noexcept {
+        return static_cast<bool>(shouldCancel) && shouldCancel();
+    };
+    if (!engine::surfaceExplorer::hasValidSurfaceSnapshot(snapshot) || isCancelled()) {
         return nullptr;
     }
 
@@ -105,6 +109,9 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
     using engine::surfaceExplorer::ScalarDiagnosticPalette;
 
     const auto buildDiagnosticLayerByIndex = [&](std::size_t layerIndex) {
+        if (isCancelled()) {
+            return;
+        }
         switch (layerIndex) {
         case 0U:
             surfaceMap->temperatureLayer = engine::surfaceExplorer::buildScalarDiagnosticLayer(
@@ -236,21 +243,33 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
         }
     }
 
+    if (isCancelled()) {
+        return nullptr;
+    }
     if (buildOptions.buildAllDiagnosticLayers ||
         buildOptions.activeVectorOverlayMode == VectorOverlayMode::PlateVelocity) {
         surfaceMap->plateVelocityVectors =
             engine::surfaceExplorer::buildPlateVelocityVectorOverlay(surfaceGrid, &columns, workQueue);
         surfaceMap->builtVectorOverlayMask |= vectorOverlayBuildMaskBit(VectorOverlayMode::PlateVelocity);
     }
+    if (isCancelled()) {
+        return nullptr;
+    }
     if (buildOptions.buildAllDiagnosticLayers || buildOptions.activeVectorOverlayMode == VectorOverlayMode::SlabPull) {
         surfaceMap->slabPullVectors =
             engine::surfaceExplorer::buildSlabPullVectorOverlay(surfaceGrid, &columns, workQueue);
         surfaceMap->builtVectorOverlayMask |= vectorOverlayBuildMaskBit(VectorOverlayMode::SlabPull);
     }
+    if (isCancelled()) {
+        return nullptr;
+    }
     if (buildOptions.buildAllDiagnosticLayers || buildOptions.activeVectorOverlayMode == VectorOverlayMode::RidgePush) {
         surfaceMap->ridgePushVectors = engine::surfaceExplorer::buildRidgePushVectorOverlay(
             surfaceGrid, surfaceMap->meanSurfaceRadiusMeters, &columns, workQueue);
         surfaceMap->builtVectorOverlayMask |= vectorOverlayBuildMaskBit(VectorOverlayMode::RidgePush);
+    }
+    if (isCancelled()) {
+        return nullptr;
     }
     if (buildOptions.buildAllDiagnosticLayers ||
         buildOptions.activeVectorOverlayMode == VectorOverlayMode::MantleVelocity) {
@@ -258,7 +277,7 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
             engine::surfaceExplorer::buildMantleVelocityVectorOverlay(surfaceGrid, &columns, workQueue);
         surfaceMap->builtVectorOverlayMask |= vectorOverlayBuildMaskBit(VectorOverlayMode::MantleVelocity);
     }
-    return surfaceMap;
+    return isCancelled() ? nullptr : surfaceMap;
 }
 
 } // namespace derivean::render::world

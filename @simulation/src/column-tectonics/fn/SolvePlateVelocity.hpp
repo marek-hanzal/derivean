@@ -33,7 +33,7 @@ struct PlateVelocitySolveOutput {
 // Strictly SPD, rigid-rotation invariant on S^2, zero hard regime switches, bitwise 1T == NT deterministic.
 [[nodiscard]] inline PlateVelocitySolveOutput solveThinViscousSheetPlateVelocity(
     const planetColumns::PlanetColumns& columns, std::span<const core::Vector3Double> slabPullForcesNewtons,
-    core::WorkQueue* workQueue = nullptr) {
+    double durationSeconds = 0.0, core::WorkQueue* workQueue = nullptr) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
     const std::size_t edgeCount = columns.edgeCount();
@@ -51,6 +51,7 @@ struct PlateVelocitySolveOutput {
     const double referenceMantleTemperature = world::combined(weightedMantleSum) / totalSolidAngle;
 
     std::vector<double> columnGpe(cellCount, 0.0);
+    std::vector<double> columnGpeStiffness(cellCount, 0.0);
     std::vector<double> cellDragStiffness(cellCount, 0.0);
     std::vector<double> cellSolidFraction(cellCount, 0.0);
     columnFracture::MembraneSolverWorkspace workspace{};
@@ -62,6 +63,8 @@ struct PlateVelocitySolveOutput {
         cellSolidFraction[cellIndex] = solidFraction;
         columnGpe[cellIndex] = planetColumns::computeColumnLithosphericGpeNewtonsPerMeter(
             columns, cellIndex, referenceMantleTemperature, true);
+        columnGpeStiffness[cellIndex] =
+            planetColumns::computeColumnCrustalGpeStiffnessNewtonsPerMeter(columns, cellIndex, true);
 
         const double asthenosphereViscosity =
             columnMantle::computeAsthenosphereViscosityPascalSeconds(columns.mantleTemperatureKelvin[cellIndex]);
@@ -94,8 +97,15 @@ struct PlateVelocitySolveOutput {
             intactFraction * intactFraction * (1.0 - fracturedFaultViscosityRatio) + fracturedFaultViscosityRatio;
         const double effectiveViscosity =
             intactLithosphereViscosityPascalSeconds * cratonFactor * faultWeakening * meanSolid;
-        edgeViscousStiffness[edgeIndex] = 1.5 * effectiveViscosity * meanLithosphere *
-                                          (edge.edgeLengthMeters / std::max(edge.centerDistanceMeters, 1.0));
+        // Exact triangular-lattice central-force viscous shear correspondence (8/3 matches effective shear viscosity
+        // G_eff = eta_eff on hexagonal Voronoi geometry; Ostoja-Starzewski 2002; England & McKenzie 1982), paired with
+        // symmetric positive-definite Kaus, Muhlhaus & May (2010) implicit crustal-GPE stabilization (theta = 0.5).
+        const double meanGpeStiffness = 0.5 * (columnGpeStiffness[first] + columnGpeStiffness[second]);
+        const double gpeStabilizationViscosityMeters =
+            0.5 * std::max(durationSeconds, 0.0) * meanSolid * meanGpeStiffness;
+        edgeViscousStiffness[edgeIndex] =
+            ((8.0 / 3.0) * effectiveViscosity * meanLithosphere + gpeStabilizationViscosityMeters) *
+            (edge.edgeLengthMeters / std::max(edge.centerDistanceMeters, 1.0));
     }
 
     // Assemble viscous driving RHS = basal mantle drag + solid-weighted GPE gradient + slab pull.
@@ -137,6 +147,15 @@ struct PlateVelocitySolveOutput {
         grid, cellDragStiffness, edgeViscousStiffness, workspace, maximumPlateVelocitySolverIterations,
         plateVelocitySolverRelativeTolerance, workQueue);
 
+    // Apply numerical CFL overflow guard BEFORE final NNR projection so global zero angular momentum holds strictly.
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        auto& velocity = workspace.displacementMeters[cellIndex];
+        const double speed = core::computeVectorLength(velocity);
+        if (speed > maximumNumericalPlateSpeedMetersPerSecond) {
+            velocity = core::scaleVector(velocity, maximumNumericalPlateSpeedMetersPerSecond / speed);
+        }
+    }
+
     // Project resolved plate velocities into the exact area-weighted No-Net-Rotation (NNR) frame (Argus & Gordon 1991),
     // preserving every edge strain rate and relative plate velocity to machine precision.
     removeNetRigidRotationOnSphere(grid, grid.cellAreasSquareMeters, workspace.displacementMeters, false);
@@ -145,14 +164,8 @@ struct PlateVelocitySolveOutput {
     output.solverIterations = report.iterations;
     output.plateVelocity3dMetersPerSecond = std::move(workspace.displacementMeters);
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        auto& velocity = output.plateVelocity3dMetersPerSecond[cellIndex];
-        const double speed = core::computeVectorLength(velocity);
-        if (speed > maximumNumericalPlateSpeedMetersPerSecond) {
-            velocity = core::scaleVector(velocity, maximumNumericalPlateSpeedMetersPerSecond / speed);
-            output.maximumPlateSpeedMetersPerSecond = maximumNumericalPlateSpeedMetersPerSecond;
-        } else {
-            output.maximumPlateSpeedMetersPerSecond = std::max(output.maximumPlateSpeedMetersPerSecond, speed);
-        }
+        const double speed = core::computeVectorLength(output.plateVelocity3dMetersPerSecond[cellIndex]);
+        output.maximumPlateSpeedMetersPerSecond = std::max(output.maximumPlateSpeedMetersPerSecond, speed);
     }
     return output;
 }

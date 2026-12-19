@@ -1,5 +1,5 @@
-// Cohesive background planet map & POI preparation worker (~300 lines): manages low-priority Utility-QoS Phase-A
-// active-layer map generation, Phase-B idle full-layer + Stage-C POI refinement, and monotonic publication
+// Cohesive background planet map & POI preparation worker (~315 lines): manages PerformanceCore-QoS Phase-A
+// active-layer map generation, cancellable Phase-B idle full-layer + Stage-C POI refinement, and monotonic publication
 // notifications.
 #include "planet/service/PlanetMapPreparationWorker.hpp"
 
@@ -243,13 +243,17 @@ void PlanetMapPreparationWorker::runWorkerLoop() {
                 if (!request.buildOptions.buildAllDiagnosticLayers && !shouldCancelRefinement()) {
                     upgradedSurfaceMap = render::world::buildPlanetSurfaceMap(
                         *request.snapshot, preparationWorkQueue_.get(),
-                        render::world::PlanetSurfaceMapBuildOptions{.buildAllDiagnosticLayers = true});
+                        render::world::PlanetSurfaceMapBuildOptions{.buildAllDiagnosticLayers = true},
+                        shouldCancelRefinement);
                 }
-                auto refinedCatalog =
-                    std::make_shared<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog>(
-                        engine::planetPointOfInterest::extractPlanetPointsOfInterest(
-                            *request.snapshot, request.planetSeed, true, preparationWorkQueue_.get(),
-                            shouldCancelRefinement));
+                std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog> refinedCatalog;
+                if (!shouldCancelRefinement()) {
+                    refinedCatalog =
+                        std::make_shared<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog>(
+                            engine::planetPointOfInterest::extractPlanetPointsOfInterest(
+                                *request.snapshot, request.planetSeed, true, preparationWorkQueue_.get(),
+                                shouldCancelRefinement));
+                }
                 const std::lock_guard lock(mutex_);
                 refining_ = false;
                 if (!stopRequested_ && !pendingRequest_.has_value() && request.generation == generation_ &&
@@ -259,7 +263,9 @@ void PlanetMapPreparationWorker::runWorkerLoop() {
                     if (upgradedSurfaceMap) {
                         completedResult_->surfaceMap = std::move(upgradedSurfaceMap);
                     }
-                    completedResult_->pointOfInterestCatalog = std::move(refinedCatalog);
+                    if (refinedCatalog) {
+                        completedResult_->pointOfInterestCatalog = std::move(refinedCatalog);
+                    }
                     completedResult_->publicationSerial = nextPublicationSerial_++;
                 }
             } else {

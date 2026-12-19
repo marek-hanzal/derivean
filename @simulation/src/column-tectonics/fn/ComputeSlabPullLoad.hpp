@@ -31,16 +31,25 @@ namespace derivean::simulation::columnTectonics {
     const double basaltThickness = columns.basaltThicknessMeters[columnIndex];
     const double normalOceanicBasalt = std::min(basaltThickness, equilibriumRidgeBasaltThicknessMeters);
     const double plateauExcessBasalt = std::max(0.0, basaltThickness - equilibriumRidgeBasaltThicknessMeters);
-    const double maturityRatio = lithosphereThickness / eclogitizationMaturityLithosphereScaleMeters;
+    // Ito & Kennedy (1971) / Cloos (1993): basalt->eclogite transformation requires P >= 1.2-1.5 GPa (~40-50 km depth)
+    // in mature oceanic slabs, so young buoyant oceanic ridges (H_L <= 25 km) remain 0% eclogitized while 50 km plates
+    // reach 50% and 80 km plates exceed 80% eclogitization.
+    const double excessMaturityDepth =
+        std::max(0.0, lithosphereThickness - eclogitizationMaturityLithosphereScaleMeters);
+    const double maturityRatio = excessMaturityDepth / eclogitizationMaturityLithosphereScaleMeters;
     const double eclogitizedFraction = (maturityRatio * maturityRatio) / (1.0 + maturityRatio * maturityRatio);
     const double buoyantBasaltThickness = normalOceanicBasalt * (1.0 - eclogitizedFraction) + plateauExcessBasalt;
+    const double eclogitizedBasaltThickness = normalOceanicBasalt * eclogitizedFraction;
     const double basaltBuoyancy =
         (mantleDensity - planetColumns::referenceBasaltDensityKilogramsPerCubicMeter) * buoyantBasaltThickness;
+    const double eclogiteExcessLoad =
+        std::max(0.0, thermodynamics::eclogiteEquationOfState.referenceDensityKilogramsPerCubicMeter - mantleDensity) *
+        eclogitizedBasaltThickness;
     const double felsicBuoyancy = (mantleDensity - planetColumns::referenceFelsicDensityKilogramsPerCubicMeter) *
                                   columns.felsicThicknessMeters[columnIndex];
     const double keelBuoyancy = planetColumns::cratonicKeelDensityDeficitKilogramsPerCubicMeter *
                                 columns.cratonicKeelThicknessMeters[columnIndex];
-    return std::max(0.0, thermalExcessLoad - basaltBuoyancy - felsicBuoyancy - keelBuoyancy);
+    return std::max(0.0, thermalExcessLoad + eclogiteExcessLoad - basaltBuoyancy - felsicBuoyancy - keelBuoyancy);
 }
 
 // Compute trench-directed slab-pull body force b_slab [N] on each negatively buoyant column bordering a damaged
@@ -77,6 +86,9 @@ inline void computeSlabPullForces(planetColumns::PlanetColumns& columns,
             core::scaleVector(grid.cellEastTangents[cellIndex], columns.mantleVelocityEastMetersPerSecond[cellIndex]),
             core::scaleVector(grid.cellNorthTangents[cellIndex],
                               columns.mantleVelocityNorthMetersPerSecond[cellIndex]));
+        const core::Vector3Double plateVelocitySelf = core::addVectors(
+            core::scaleVector(grid.cellEastTangents[cellIndex], columns.plateVelocityEastMetersPerSecond[cellIndex]),
+            core::scaleVector(grid.cellNorthTangents[cellIndex], columns.plateVelocityNorthMetersPerSecond[cellIndex]));
         const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
         for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
             const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][slot];
@@ -88,6 +100,30 @@ inline void computeSlabPullForces(planetColumns::PlanetColumns& columns,
             const bool isFirst = (edge.firstCellIndex == cellIndex);
             const std::uint32_t neighborIndex = isFirst ? edge.secondCellIndex : edge.firstCellIndex;
             const auto& tangent = isFirst ? edge.outwardTangentFromFirst : edge.outwardTangentFromSecond;
+            const auto& neighborTangent = isFirst ? edge.outwardTangentFromSecond : edge.outwardTangentFromFirst;
+
+            // Gate slab pull strictly to convergent boundaries (positive plate or mantle convergence across the fault)
+            // so divergent mid-ocean ridges and rifting continental margins never pull oceanic flanks backward.
+            const core::Vector3Double plateVelocityNeighbor =
+                core::addVectors(core::scaleVector(grid.cellEastTangents[neighborIndex],
+                                                   columns.plateVelocityEastMetersPerSecond[neighborIndex]),
+                                 core::scaleVector(grid.cellNorthTangents[neighborIndex],
+                                                   columns.plateVelocityNorthMetersPerSecond[neighborIndex]));
+            const core::Vector3Double mantleVelocityNeighbor =
+                core::addVectors(core::scaleVector(grid.cellEastTangents[neighborIndex],
+                                                   columns.mantleVelocityEastMetersPerSecond[neighborIndex]),
+                                 core::scaleVector(grid.cellNorthTangents[neighborIndex],
+                                                   columns.mantleVelocityNorthMetersPerSecond[neighborIndex]));
+            const double plateConvergence = core::computeDotProduct(plateVelocitySelf, tangent) +
+                                            core::computeDotProduct(plateVelocityNeighbor, neighborTangent);
+            const double mantleConvergence = core::computeDotProduct(mantleVelocitySelf, tangent) +
+                                             core::computeDotProduct(mantleVelocityNeighbor, neighborTangent);
+            const double netConvergence = plateConvergence + 0.5 * mantleConvergence;
+            if (!(netConvergence > 0.0)) {
+                continue;
+            }
+            const double convergenceGate =
+                netConvergence / (netConvergence + slabPullConvergenceReferenceVelocityMetersPerSecond);
 
             // Dense oceanic lithosphere subducts beneath a less dense/higher overriding plate or into an active
             // mantle-downwelling convergence zone (breaks all-oceanic symmetry cleanly while staying 0 on Seed 0).
@@ -100,7 +136,7 @@ inline void computeSlabPullForces(planetColumns::PlanetColumns& columns,
                                elevationAdvantage / oceanicBathymetryContrastScaleMeters +
                                mantleTowardTrench / mantleConvergenceSymmetryVelocityMetersPerSecond,
                            0.0, 1.0);
-            const double weight = (damage * damage) * overridingFactor;
+            const double weight = (damage * damage) * convergenceGate * overridingFactor;
             if (weight > 0.0) {
                 // Exact slab-pull force [N] = efficiency * weight * B_slab [kg/m^2] * g [m/s^2] * L_slab [m] * L_e [m].
                 const double slabForceNewtons = slabPullTransmissionEfficiency * weight * loadSelf * gravity *
