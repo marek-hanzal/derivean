@@ -48,7 +48,7 @@ namespace {
 
 PlanetMapPreparationWorker::PlanetMapPreparationWorker()
     : preparationWorkQueue_(std::make_unique<core::WorkQueue>(computePreparationWorkerThreadCount(),
-                                                              core::threading::ThreadQualityOfService::Utility)),
+                                                              core::threading::ThreadQualityOfService::PerformanceCore)),
       workerThread_([this]() {
           runWorkerLoop();
       }) {
@@ -184,7 +184,7 @@ void PlanetMapPreparationWorker::cancelAndReset() {
 }
 
 void PlanetMapPreparationWorker::runWorkerLoop() {
-    core::threading::applyCurrentThreadQualityOfService(core::threading::ThreadQualityOfService::Utility);
+    core::threading::applyCurrentThreadQualityOfService(core::threading::ThreadQualityOfService::PerformanceCore);
     std::optional<PreparationRequest> pendingRefinementRequest;
     for (;;) {
         PreparationRequest request{};
@@ -196,9 +196,9 @@ void PlanetMapPreparationWorker::runWorkerLoop() {
                 pendingRefinementRequest.reset();
             }
             if (pendingRefinementRequest.has_value()) {
-                // Defer expensive Stage-C regional cascade POI & full diagnostic layer warm-up briefly so active
-                // Deep-Time stepping wakes immediately for the next map without starving P-cores.
-                constexpr auto refinementIdleDelay = std::chrono::milliseconds(1500);
+                // Defer background full-layer + POI refinement briefly after playback settles so live map updates stay
+                // fluid on every Deep-Time step without waiting for POI label extraction.
+                constexpr auto refinementIdleDelay = std::chrono::milliseconds(400);
                 wakeCondition_.wait_for(lock, refinementIdleDelay, [&]() noexcept {
                     return stopRequested_ || pendingRequest_.has_value() ||
                            pendingRefinementRequest->generation != generation_;
@@ -272,18 +272,26 @@ void PlanetMapPreparationWorker::runWorkerLoop() {
 
         std::shared_ptr<const render::world::PlanetSurfaceMap> builtSurfaceMap;
         std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog> builtCatalog;
+        const bool buildPointsOfInterestNow = request.buildOptions.buildAllDiagnosticLayers;
         if (request.snapshot) {
             builtSurfaceMap = render::world::buildPlanetSurfaceMap(*request.snapshot, preparationWorkQueue_.get(),
                                                                    request.buildOptions);
-            builtCatalog = std::make_shared<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog>(
-                engine::planetPointOfInterest::extractPlanetPointsOfInterest(*request.snapshot, request.planetSeed,
-                                                                             false, preparationWorkQueue_.get()));
+            if (buildPointsOfInterestNow) {
+                builtCatalog = std::make_shared<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog>(
+                    engine::planetPointOfInterest::extractPlanetPointsOfInterest(*request.snapshot, request.planetSeed,
+                                                                                 false, preparationWorkQueue_.get()));
+            }
         }
 
         {
             const std::lock_guard lock(mutex_);
             busy_ = false;
             if (!stopRequested_ && request.generation == generation_) {
+                if (!buildPointsOfInterestNow && completedResult_.has_value() &&
+                    completedResult_->generation == request.generation &&
+                    completedResult_->runIdentity == request.runIdentity) {
+                    builtCatalog = completedResult_->pointOfInterestCatalog;
+                }
                 completedResult_ = CompletedPreparation{
                     .generation = request.generation,
                     .runIdentity = request.runIdentity,

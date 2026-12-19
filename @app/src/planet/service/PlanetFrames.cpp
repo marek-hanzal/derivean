@@ -142,22 +142,26 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
                  (completedRevision == cachedMapRevision_ &&
                   completedPublicationSerial > cachedMapPublicationSerial_))) {
                 cachedSurfaceMap_ = std::move(completedSurfaceMap);
-                cachedPointOfInterestCatalog_ = std::move(completedCatalog);
                 cachedMapRunIdentity_ = status.runIdentity;
                 cachedMapRevision_ = completedRevision;
                 cachedMapPublicationSerial_ = completedPublicationSerial;
-                cachedPointOfInterestRunIdentity_ = status.runIdentity;
-                cachedPointOfInterestRevision_ = completedRevision;
+                if (completedCatalog && completedCatalog != cachedPointOfInterestCatalog_) {
+                    cachedPointOfInterestCatalog_ = std::move(completedCatalog);
+                    cachedPointOfInterestRunIdentity_ = status.runIdentity;
+                    cachedPointOfInterestRevision_ = completedRevision;
+                }
             }
         }
         const auto activeOverlayMode = engine::planetView::toOverlayMode(view_.layer);
         const bool activeMapViewReady =
             cachedSurfaceMap_ &&
             render::world::isPlanetSurfaceMapViewReady(*cachedSurfaceMap_, activeOverlayMode, view_.vectorOverlay);
+        const bool isLiveStepping = allowAsynchronousPreparation || status.phase == engine::planetRun::Phase::running;
+        const bool needsPointsOfInterestNow =
+            !isLiveStepping && (cachedPointOfInterestRunIdentity_ != status.runIdentity ||
+                                cachedPointOfInterestRevision_ != revision || !cachedPointOfInterestCatalog_);
         const bool needsPreparation = cachedMapRunIdentity_ != status.runIdentity || cachedMapRevision_ != revision ||
-                                      !cachedSurfaceMap_ || !activeMapViewReady ||
-                                      cachedPointOfInterestRunIdentity_ != status.runIdentity ||
-                                      cachedPointOfInterestRevision_ != revision || !cachedPointOfInterestCatalog_;
+                                      !cachedSurfaceMap_ || !activeMapViewReady || needsPointsOfInterestNow;
         if (needsPreparation) {
             if (!mapPreparationWorker_) {
                 mapPreparationWorker_ = std::make_unique<PlanetMapPreparationWorker>();

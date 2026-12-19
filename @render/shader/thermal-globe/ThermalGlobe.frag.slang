@@ -45,29 +45,25 @@ float3 evaluateObliqueInspectionLightDirection(float3 geometricNormal) {
     return normalize(geometricNormal * 0.86 - tangentEast * 0.36 + tangentNorth * 0.36);
 }
 
-// Evaluates diagnostic map color: applies smooth C0 barycentric hypsometric interpolation + subtle Lambertian
-// topographic hillshading on Elevation (explicitly flagged via uniforms.outputModeAndPadding.y), while preserving
-// discrete nearest-cell hues on cyclic azimuth layers (Crustal Motion) and non-elevation diagnostics.
+// Evaluates diagnostic map color: renders crisp discrete per-Voronoi-cell colors across all diagnostic layers
+// (zero blurry triangle interpolation), adding subtle per-cell oblique Lambertian topographic relief shading on
+// Elevation (flagged via uniforms.outputModeAndPadding.y) so every Voronoi column reads with exact crisp boundaries.
 float3 evaluateDiagnosticSurfaceColor(float3 geometricNormal, ThermalGlobeRegionSample regionSample,
                                       float2 pixelPosition) {
+    const GlobeCellVisualRecord nearestVisual = loadGlobeCellVisual(regionSample.nearestCell);
     const bool isElevationLayer = uniforms.outputModeAndPadding.y != 0u;
     if (!isElevationLayer) {
-        return loadGlobeCellVisual(regionSample.nearestCell).colorAndScalar.xyz;
+        return nearestVisual.colorAndScalar.xyz;
     }
-    const GlobeCellVisualRecord visual0 = loadGlobeCellVisual(regionSample.triangleVertices.x);
-    const GlobeCellVisualRecord visual1 = loadGlobeCellVisual(regionSample.triangleVertices.y);
-    const GlobeCellVisualRecord visual2 = loadGlobeCellVisual(regionSample.triangleVertices.z);
-    const float3 weights = regionSample.barycentricWeights;
-    const float3 linearBaseColor =
-        decodeSrgbToLinear(saturate(visual0.colorAndScalar.xyz)) * weights.x +
-        decodeSrgbToLinear(saturate(visual1.colorAndScalar.xyz)) * weights.y +
-        decodeSrgbToLinear(saturate(visual2.colorAndScalar.xyz)) * weights.z;
-    const float3 shadingNormal = evaluateHillshadedSurfaceNormal(geometricNormal, regionSample);
+    const float3 cellGradient = nearestVisual.surfaceElevationGradientAndMeters.xyz;
+    const float3 tangentGradient = cellGradient - geometricNormal * dot(cellGradient, geometricNormal);
+    const float3 shadingNormal = normalize(geometricNormal - tangentGradient);
     const float3 lightDirection = evaluateObliqueInspectionLightDirection(geometricNormal);
     const float flatReferenceDot = dot(geometricNormal, lightDirection);
     const float hillshadeFactor =
-        clamp(1.0 + 0.52 * (dot(shadingNormal, lightDirection) - flatReferenceDot), 0.72, 1.18);
-    return encodeLinearToDitheredSrgb(linearBaseColor * hillshadeFactor, pixelPosition);
+        clamp(1.0 + 0.45 * (dot(shadingNormal, lightDirection) - flatReferenceDot), 0.78, 1.15);
+    return encodeLinearToDitheredSrgb(decodeSrgbToLinear(saturate(nearestVisual.colorAndScalar.xyz)) * hillshadeFactor,
+                                      pixelPosition);
 }
 
 // Evaluates physical Lambertian solar irradiance + analytic lunar eclipse shadow when daylight is enabled,
