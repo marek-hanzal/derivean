@@ -42,17 +42,22 @@ inline constexpr double minimumConvectingMantleViscosityPascalSeconds = 1.0e18;
 inline constexpr double maximumConvectingMantleViscosityPascalSeconds = 1.0e24;
 
 // Molecular mantle thermal diffusivity floor (kappa_m = 1.01e-6 m^2/s) plus Prandtl mixing-length convective eddy
-// diffusivity factor alpha_eddy = 0.18 (kappa_eff = kappa_m + alpha_eddy * C_stokes * Delta T_plume; Tozer 1972;
-// Turcotte & Schubert 2014). Keeps the effective Rayleigh cutoff self-regulated around Ra_eff ~ 1 / 0.18 = 5.5 across
-// the entire Archean-to-present cooling trajectory so convection neither explodes into l >= 10 stripes nor dies into
-// a frozen l = 2 mode as the mantle cools, while still shutting off cleanly when Delta T_plume -> 0 on a cold core.
+// diffusivity factor alpha_eddy = 0.18 (kappa_eff = kappa_m + alpha_eddy * C_stokes * Delta T_conv; Tozer 1972;
+// Turcotte & Schubert 2014). Paired with exact 0.5 incompressible vertical continuity w/D = 0.5*div(v_h), keeps
+// bottom-up linear stability supercritical strictly for broad whole-mantle modes l = 2..4 (growth/damping ~ 1.5..2.2)
+// while damping compact circular l >= 5 Benard plumes so top-down linear slabs and ridges organize mantle convection.
 inline constexpr double molecularMantleThermalDiffusivitySquareMetersPerSecond = 1.01e-6;
 inline constexpr double eddyThermalDiffusivityMixingFactor = 0.18;
 
-// Superadiabatic CMB plume excess temperature fraction reaching the upper mantle after adiabatic decompression and
-// lower-mantle entrainment (Farnetani 1997; Lay, Hernlund & Buffett 2008: ~200-300 K plume excess on Earth for
-// ~1100-1400 K CMB superadiabatic jump; drops smoothly to 0 K as a small planetary core cools to the mantle adiabat).
-inline constexpr double coreBoundaryPlumeExcessFraction = 0.20;
+// Broad upper-mantle convective thermal anomaly amplitude relative to CMB superadiabatic jump (Dalton, Langmuir & Gale
+// 2014, Science: ~+-100-140 K broad upper-mantle potential temperature variation across 2,000-4,000 km cells; Farnetani
+// 1997; Lay, Hernlund & Buffett 2008). Drops smoothly to 0 K as a small planetary core cools to the mantle adiabat.
+inline constexpr double coreBoundaryPlumeExcessFraction = 0.11;
+
+// Upper-channel Couette entrainment fraction of surface plate velocity in the 670 km asthenospheric/upper-mantle layer
+// (Hager & O'Connell 1981; Turcotte & Schubert 2014 Ch. 6): moving plates shear and advect upper-mantle thermal
+// anomalies laterally, injecting toroidal plate shear and breaking stationary circular Benard plume lock-in.
+inline constexpr double upperChannelCouettePlateEntrainmentFraction = 0.35;
 
 // Continental thermal blanketing & Wilson cycle supercontinent breakup (Gurnis 1988; Coltice et al. 2007; Lenardic et
 // al. 2011): insulating mature felsic continents (quadratic response H_f^2 / (H_f^2 + (20 km)^2)) suppress

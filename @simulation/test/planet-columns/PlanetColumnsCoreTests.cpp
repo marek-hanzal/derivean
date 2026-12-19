@@ -1083,6 +1083,138 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
                 earthEquilibriumThicknessMeters > 32'000.0 && earthEquilibriumThicknessMeters < 48'000.0 &&
                 marsEquilibriumThicknessMeters > earthEquilibriumThicknessMeters,
             "Molnar & Lyon-Caen brittle support strengthens with cooling and sustains thicker highlands at lower g");
+
+        // 13. Strict monotonicity of eclogite basalt recycling across the B_slab == 0 transition (no spinodal
+        // 9 km <-> 16 km checkerboard bifurcation when thickened basalt or felsic arcs drop slab pull to zero).
+        auto monotonicColumns = planetColumns::initializePlanetColumns(parameters);
+        if (monotonicColumns) {
+            const auto& monotonicGrid = *monotonicColumns->grid;
+            constexpr double basaltDensity = planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
+            constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
+            for (std::uint32_t cell = 0U; cell < monotonicColumns->columnCount(); ++cell) {
+                monotonicColumns->surfaceTemperatureKelvin[cell] = 260.0;
+                monotonicColumns->lithosphereThicknessMeters[cell] = 55'000.0;
+                monotonicColumns->basaltMassKilograms[cell] =
+                    7'000.0 * basaltDensity * monotonicGrid.cellAreasSquareMeters[cell];
+                monotonicColumns->felsicMassKilograms[cell] = 0.0;
+                monotonicColumns->cratonicKeelThicknessMeters[cell] = 0.0;
+                columnTectonics::recomputeColumnCrustAndMantleTemperatures(*monotonicColumns, cell);
+                monotonicColumns->mantleTemperatureKelvin[cell] = 1660.0;
+                monotonicColumns->surfaceLiquidFraction[cell] = 0.0;
+            }
+            const double areaZero = monotonicGrid.cellAreasSquareMeters[0U];
+            const double areaOne = monotonicGrid.cellAreasSquareMeters[1U];
+            // Cell 0: 11 km oceanic basalt (B_slab > 0); Cell 1: 13 km basalt + 10 km felsic (B_slab == 0).
+            monotonicColumns->basaltMassKilograms[0U] = 11'000.0 * basaltDensity * areaZero;
+            monotonicColumns->basaltMassKilograms[1U] = 13'000.0 * basaltDensity * areaOne;
+            monotonicColumns->felsicMassKilograms[1U] = 10'000.0 * felsicDensity * areaOne;
+            columnTectonics::recomputeColumnCrustAndMantleTemperatures(*monotonicColumns, 0U);
+            columnTectonics::recomputeColumnCrustAndMantleTemperatures(*monotonicColumns, 1U);
+            monotonicColumns->mantleTemperatureKelvin[0U] = 1660.0;
+            monotonicColumns->mantleTemperatureKelvin[1U] = 1660.0;
+            monotonicColumns->surfaceLiquidFraction[0U] = 0.0;
+            monotonicColumns->surfaceLiquidFraction[1U] = 0.0;
+            std::vector<core::Vector3Double> monotonicSlabForces;
+            double monotonicMaxSlab = 0.0;
+            columnTectonics::computeSlabPullForces(*monotonicColumns, monotonicSlabForces, monotonicMaxSlab);
+            const double basaltBeforeZero = monotonicColumns->basaltThicknessMeters[0U];
+            const double basaltBeforeOne = monotonicColumns->basaltThicknessMeters[1U];
+            columnTectonics::CrustalDifferentiationWorkspace monotonicWorkspace{};
+            columnTectonics::ColumnTectonicsStepSummary monotonicSummary{};
+            columnTectonics::differentiateCrustalColumnsSubstep(*monotonicColumns, 0.0, 0.5, monotonicWorkspace,
+                                                                monotonicSummary);
+            const double recycledThicknessZero = basaltBeforeZero - monotonicColumns->basaltThicknessMeters[0U];
+            const double recycledThicknessOne = basaltBeforeOne - monotonicColumns->basaltThicknessMeters[1U];
+            requireSimulationCondition(
+                failures,
+                monotonicColumns->slabPullLoadKilogramsPerSquareMeter[0U] > 1.0e6 &&
+                    monotonicColumns->slabPullLoadKilogramsPerSquareMeter[1U] == 0.0 && recycledThicknessZero > 0.0 &&
+                    recycledThicknessOne > recycledThicknessZero &&
+                    columnTectonics::computeEclogitizationMaturityFraction(25'000.0) == 0.0 &&
+                    columnTectonics::computeEclogitizationMaturityFraction(80'000.0) > 0.95,
+                "Eclogite basalt recycling stays strictly monotonic across B_slab == 0 with zero spinodal jump");
+        }
+
+        // 14. Top-down plate-tectonic thermal forcing cools mantle beneath convergent slabs, warms mantle beneath
+        // divergent ridges, and conserves total mantle internal energy to machine precision; rigid rotation has exact
+        // zero discrete divergence across both pentagons and hexagons.
+        auto topDownColumns = planetColumns::initializePlanetColumns(parameters);
+        if (topDownColumns) {
+            const auto& topDownGrid = *topDownColumns->grid;
+            const std::uint32_t topDownCells = topDownColumns->columnCount();
+            const core::Vector3Double omega{0.02 / chronology::secondsPerJulianYear,
+                                            -0.03 / chronology::secondsPerJulianYear,
+                                            0.04 / chronology::secondsPerJulianYear};
+            std::vector<double> rigidDivergence(topDownCells, 0.0);
+            for (const auto& edge : topDownGrid.edges) {
+                const auto velocityFirst =
+                    core::computeCrossProduct(omega, topDownGrid.cellDirections[edge.firstCellIndex]);
+                const auto velocitySecond =
+                    core::computeCrossProduct(omega, topDownGrid.cellDirections[edge.secondCellIndex]);
+                const double normalVelocity =
+                    0.5 * (core::computeDotProduct(velocityFirst, edge.outwardTangentFromFirst) -
+                           core::computeDotProduct(velocitySecond, edge.outwardTangentFromSecond));
+                const double flux = normalVelocity * edge.edgeLengthMeters;
+                rigidDivergence[edge.firstCellIndex] += flux;
+                rigidDivergence[edge.secondCellIndex] -= flux;
+            }
+            double maximumRigidDivergence = 0.0;
+            for (std::uint32_t cell = 0U; cell < topDownCells; ++cell) {
+                maximumRigidDivergence = std::max(
+                    maximumRigidDivergence, std::abs(rigidDivergence[cell] / topDownGrid.cellAreasSquareMeters[cell]));
+            }
+            requireSimulationCondition(
+                failures, maximumRigidDivergence < 1.0e-18,
+                "Rigid plate rotation has exact zero discrete flux divergence on Voronoi sphere");
+
+            topDownColumns->core.temperatureKelvin = 3900.0;
+            for (std::uint32_t cell = 0U; cell < topDownCells; ++cell) {
+                topDownColumns->surfaceTemperatureKelvin[cell] = 260.0;
+                topDownColumns->mantleTemperatureKelvin[cell] = 1660.0;
+                topDownColumns->mantleInternalEnergyJoules[cell] =
+                    topDownColumns->mantleMassKilograms[cell] *
+                    planetColumns::mantleSpecificHeatCapacityJoulesPerKilogramKelvin * 1660.0;
+                topDownColumns->lithosphereThicknessMeters[cell] = 60'000.0;
+                topDownColumns->felsicThicknessMeters[cell] = 0.0;
+                topDownColumns->slabPullLoadKilogramsPerSquareMeter[cell] = 2.0e6;
+                // Meridional flow toward the north pole (+Y): divergent at south pole (Y < 0), convergent at north pole
+                // (Y > 0).
+                topDownColumns->plateVelocityEastMetersPerSecond[cell] = 0.0;
+                topDownColumns->plateVelocityNorthMetersPerSecond[cell] = 0.05 / chronology::secondsPerJulianYear;
+            }
+            const auto balanceBeforeTopDown = planetColumns::computePlanetColumnBalance(*topDownColumns);
+            const time::PhysicalInterval mantleInterval{
+                .beginSeconds = time::ExactSeconds{0},
+                .durationSeconds =
+                    time::ExactSeconds{static_cast<std::int64_t>(20.0e6 * chronology::secondsPerJulianYear)},
+            };
+            auto mantleResult = columnMantle::evolveColumnMantle(*topDownColumns, mantleInterval, {});
+            requireSimulationCondition(failures, mantleResult.has_value(), "Top-down mantle coupling step succeeds");
+            if (mantleResult) {
+                const auto balanceAfterTopDown = planetColumns::computePlanetColumnBalance(*topDownColumns);
+                std::uint32_t northMostCell = 0U;
+                std::uint32_t southMostCell = 0U;
+                for (std::uint32_t cell = 1U; cell < topDownCells; ++cell) {
+                    if (topDownGrid.cellDirections[cell].coordinateY >
+                        topDownGrid.cellDirections[northMostCell].coordinateY) {
+                        northMostCell = cell;
+                    }
+                    if (topDownGrid.cellDirections[cell].coordinateY <
+                        topDownGrid.cellDirections[southMostCell].coordinateY) {
+                        southMostCell = cell;
+                    }
+                }
+                requireSimulationCondition(
+                    failures,
+                    topDownColumns->mantleTemperatureKelvin[northMostCell] <
+                        topDownColumns->mantleTemperatureKelvin[southMostCell] - 5.0,
+                    "Convergent oceanic trench cools upper mantle relative to divergent spreading ridge");
+                requireSimulationNear(failures, "Top-down mantle coupling exact internal energy conservation",
+                                      balanceAfterTopDown.totalInternalEnergyJoules,
+                                      balanceBeforeTopDown.totalInternalEnergyJoules,
+                                      1.0e-12 * balanceBeforeTopDown.totalInternalEnergyJoules, "J");
+            }
+        }
     }
 }
 

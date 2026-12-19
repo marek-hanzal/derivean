@@ -13,13 +13,24 @@
 
 namespace derivean::simulation::columnTectonics {
 
+// Ito & Kennedy (1971) / Cloos (1993) smooth oceanic gabbro-to-eclogite maturity fraction as a function of thermal
+// lithosphere thickness H_L [m]: young buoyant ridges (H_L <= 25 km, < ~15-20 Myr) remain 0% eclogitized; once
+// oceanic lithosphere cools past 25 km and descends through the 40-50 km (1.2-1.5 GPa) eclogite window, normal mafic
+// crust rapidly densifies to eclogite (10 km half-width -> 33% at 32 km Archean slabs, 80% at 45 km, 97% at 80 km).
+[[nodiscard]] inline double computeEclogitizationMaturityFraction(double lithosphereThicknessMeters) noexcept {
+    constexpr double eclogitizationTransitionWidthMeters = 10'000.0;
+    const double excessMaturityDepth =
+        std::max(0.0, lithosphereThicknessMeters - eclogitizationMaturityLithosphereScaleMeters);
+    const double maturityRatio = excessMaturityDepth / eclogitizationTransitionWidthMeters;
+    return (maturityRatio * maturityRatio) / (1.0 + maturityRatio * maturityRatio);
+}
+
 // Pure Archimedes negative buoyancy load of a lithospheric column relative to underlying asthenosphere [kg/m^2]
 // (Cloos 1993; Ito & Kennedy 1971; Turcotte & Schubert 2014 Ch. 6 Eq. 6.378):
 //   B_slab = max(0, 0.5*rho_m*alpha_V*(T_m - T_s)*H_L - (rho_m - rho_b)*H_b_buoyant - (rho_m - rho_f)*H_f - dRho_k*H_k)
 // Thin oceanic basalt (<= 7 km) in mature descending oceanic lithosphere transforms to dense eclogite below ~40-60 km
-// depth (smooth maturity weighting H_L^2 / (H_L^2 + (25 km)^2)), giving Cloos (1993)'s ~20-30 Myr oceanic neutral
-// buoyancy crossover while thick oceanic plateaus (> 7 km basalt), buoyant felsic continents, and cratonic keels
-// remain permanently unsubductable (B_slab = 0).
+// depth, giving Cloos (1993)'s ~20-30 Myr oceanic neutral buoyancy crossover while thick oceanic plateaus (> 7 km
+// basalt), buoyant felsic continents, and cratonic keels remain positively buoyant (B_slab = 0).
 [[nodiscard]] inline double computeColumnNegativeBuoyancyKilogramsPerSquareMeter(
     const planetColumns::PlanetColumns& columns, std::uint32_t columnIndex) noexcept {
     constexpr double mantleDensity = planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
@@ -31,13 +42,7 @@ namespace derivean::simulation::columnTectonics {
     const double basaltThickness = columns.basaltThicknessMeters[columnIndex];
     const double normalOceanicBasalt = std::min(basaltThickness, equilibriumRidgeBasaltThicknessMeters);
     const double plateauExcessBasalt = std::max(0.0, basaltThickness - equilibriumRidgeBasaltThicknessMeters);
-    // Ito & Kennedy (1971) / Cloos (1993): basalt->eclogite transformation requires P >= 1.2-1.5 GPa (~40-50 km depth)
-    // in mature oceanic slabs, so young buoyant oceanic ridges (H_L <= 25 km) remain 0% eclogitized while 50 km plates
-    // reach 50% and 80 km plates exceed 80% eclogitization.
-    const double excessMaturityDepth =
-        std::max(0.0, lithosphereThickness - eclogitizationMaturityLithosphereScaleMeters);
-    const double maturityRatio = excessMaturityDepth / eclogitizationMaturityLithosphereScaleMeters;
-    const double eclogitizedFraction = (maturityRatio * maturityRatio) / (1.0 + maturityRatio * maturityRatio);
+    const double eclogitizedFraction = computeEclogitizationMaturityFraction(lithosphereThickness);
     const double buoyantBasaltThickness = normalOceanicBasalt * (1.0 - eclogitizedFraction) + plateauExcessBasalt;
     const double eclogitizedBasaltThickness = normalOceanicBasalt * eclogitizedFraction;
     const double basaltBuoyancy =

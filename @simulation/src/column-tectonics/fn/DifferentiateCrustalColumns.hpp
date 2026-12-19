@@ -1,9 +1,10 @@
-// Cohesive 4-pass Jacobi crustal differentiation owner (~320 lines): mid-ocean ridge decompression basalt
+// Cohesive 4-pass Jacobi crustal differentiation owner (~330 lines): mid-ocean ridge decompression basalt
 // emplacement, convergent subduction basalt recycling, resolution-independent Stern (2002) overriding-plate arc melt
 // routing, and symmetric ridge elastic-strain reset with exact per-column silicate mass and energy conservation.
 #pragma once
 
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
+#include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
 #include "column-tectonics/schema/ColumnTectonicsResult.hpp"
 #include "column-thermal/fn/ColumnThermalSolver.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
@@ -123,10 +124,15 @@ inline void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
         if (!(solidFraction > 0.05) || !(subductionRateFactor > 0.0)) {
             continue;
         }
-        const double negativeBuoyancyFraction =
-            std::clamp(columns.slabPullLoadKilogramsPerSquareMeter[cellIndex] / 5.0e5, 0.0, 1.0);
+        // Eclogite recycling threshold transitions strictly with smooth thermal lithospheric maturity (Ito & Kennedy
+        // 1971; Cloos 1993; Moyen & Martin 2012): hot young Archean lids (H_L <= 25 km) thicken to ~16 km before deep
+        // metabasalt sagduction/anatexis, while mature lithosphere (H_L > 25 km) recycles excess mafic crust above
+        // ~9 km (both oceanic subduction and thickened continental lower-crustal eclogite delamination). Independent of
+        // local H_b and H_f (dH_thresh/dH_b == 0, dH_thresh/dH_f == 0), preventing spinodal 9 km <-> 16 km checkering.
+        const double eclogiteMaturityFraction =
+            computeEclogitizationMaturityFraction(columns.lithosphereThicknessMeters[cellIndex]);
         const double effectiveThreshold = lowerCrustEclogiteAnatexisBasaltThresholdMeters +
-                                          negativeBuoyancyFraction * (subductionRecyclingBasaltThresholdMeters -
+                                          eclogiteMaturityFraction * (subductionRecyclingBasaltThresholdMeters -
                                                                       lowerCrustEclogiteAnatexisBasaltThresholdMeters);
         const double basaltThickness = columns.basaltThicknessMeters[cellIndex];
         if (!(basaltThickness > effectiveThreshold)) {
