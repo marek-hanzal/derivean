@@ -15,6 +15,9 @@ struct PlanetParameters {
     double referenceRadiusMeters = 0.0;
     double surfaceGravityMetersPerSecondSquared = 0.0;
     double presentSolarConstantWattsPerSquareMeter = 1361.0;
+    // Explicit analytical-test control flag: disables North (1975) latitude insolation variation so a uniform
+    // sphere stays spherically symmetric without special-casing seed == 0 inside physical solvers.
+    bool uniformInsolationControl = false;
 
     bool operator==(const PlanetParameters&) const = default;
 };

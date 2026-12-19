@@ -9,6 +9,10 @@
 
 namespace derivean::simulation::planetColumns {
 
+// Exact Airy + Pratt local isostatic balance down to common compensation depth Z_c = isostaticCompensationDepthMeters
+// (Turcotte & Schubert 2014 Ch. 2 & Ch. 4; Jordan 1978; Schutt & Lesher 2006).
+// Intentional simplification: local Airy-Pratt column compensation replaces full 2D flexural plate bending
+// (D * nabla^4 w), which is exact at wavelengths >> flexural wavelength (~200-400 km, i.e. L5 column scale).
 void computeColumnIsostasy(PlanetColumns& columns) noexcept {
     if (!columns.grid) {
         return;
@@ -30,9 +34,22 @@ void computeColumnIsostasy(PlanetColumns& columns) noexcept {
         referenceMantleDensityKilogramsPerCubicMeter;
     const double keelBuoyancyFactor =
         cratonicKeelDensityDeficitKilogramsPerCubicMeter / referenceMantleDensityKilogramsPerCubicMeter;
+    const double waterLoadFactor =
+        referenceWaterDensityKilogramsPerCubicMeter / referenceMantleDensityKilogramsPerCubicMeter;
+
+    // Compute solid-angle-weighted mean mantle temperature as common Pratt thermal reference at compensation depth Z_c.
+    world::CompensatedSum weightedMantleTemperatureSum{};
+    world::CompensatedSum solidAngleSum{};
+    for (std::uint32_t columnIndex = 0U; columnIndex < count; ++columnIndex) {
+        const double solidAngle = grid.cellSolidAnglesSteradians[columnIndex];
+        world::accumulate(weightedMantleTemperatureSum, solidAngle * columns.mantleTemperatureKelvin[columnIndex]);
+        world::accumulate(solidAngleSum, solidAngle);
+    }
+    const double totalSolidAngle = world::combined(solidAngleSum);
+    const double referenceMantleTemperatureKelvin =
+        totalSolidAngle > 0.0 ? (world::combined(weightedMantleTemperatureSum) / totalSolidAngle) : 1600.0;
 
     world::CompensatedSum weightedElevationSum{};
-    world::CompensatedSum solidAngleSum{};
     for (std::uint32_t columnIndex = 0U; columnIndex < count; ++columnIndex) {
         const double areaSquareMeters = grid.cellAreasSquareMeters[columnIndex];
         const double basaltThickness = areaSquareMeters > 0.0
@@ -43,26 +60,35 @@ void computeColumnIsostasy(PlanetColumns& columns) noexcept {
                                            ? columns.felsicMassKilograms[columnIndex] /
                                                  (referenceFelsicDensityKilogramsPerCubicMeter * areaSquareMeters)
                                            : 0.0;
+        const double waterThickness = areaSquareMeters > 0.0
+                                          ? columns.waterMassKilograms[columnIndex] /
+                                                (referenceWaterDensityKilogramsPerCubicMeter * areaSquareMeters)
+                                          : 0.0;
         columns.basaltThicknessMeters[columnIndex] = basaltThickness;
         columns.felsicThicknessMeters[columnIndex] = felsicThickness;
 
-        const double temperatureContrastKelvin =
-            std::max(0.0, columns.mantleTemperatureKelvin[columnIndex] - columns.surfaceTemperatureKelvin[columnIndex]);
-        const double thermalSubsidenceMeters = 0.5 * mantleThermalExpansionCoefficientPerKelvin *
-                                               temperatureContrastKelvin *
-                                               columns.lithosphereThicknessMeters[columnIndex];
+        // Pratt buoyancy integrated over [0, Z_c]:
+        //   h_th = +alpha_V * Z_c * (T_m - T_ref) - 0.5 * alpha_V * H_L * max(0, T_m - T_surf)
+        // Guarantees dh_th/dT_m = alpha_V * (Z_c - 0.5 * H_L) > 0 everywhere (hot mantle always floats higher).
+        const double mantleTemperature = columns.mantleTemperatureKelvin[columnIndex];
+        const double lithosphereThickness =
+            std::min(columns.lithosphereThicknessMeters[columnIndex], isostaticCompensationDepthMeters);
+        const double coolingContrastKelvin =
+            std::max(0.0, mantleTemperature - columns.surfaceTemperatureKelvin[columnIndex]);
+        const double thermalElevationMeters =
+            mantleThermalExpansionCoefficientPerKelvin * isostaticCompensationDepthMeters *
+                (mantleTemperature - referenceMantleTemperatureKelvin) -
+            0.5 * mantleThermalExpansionCoefficientPerKelvin * coolingContrastKelvin * lithosphereThickness;
 
-        const double rawElevationMeters =
-            basaltBuoyancyFactor * basaltThickness + felsicBuoyancyFactor * felsicThickness +
-            keelBuoyancyFactor * columns.cratonicKeelThicknessMeters[columnIndex] - thermalSubsidenceMeters;
+        const double rawElevationMeters = basaltBuoyancyFactor * basaltThickness +
+                                          felsicBuoyancyFactor * felsicThickness +
+                                          keelBuoyancyFactor * columns.cratonicKeelThicknessMeters[columnIndex] +
+                                          thermalElevationMeters - waterLoadFactor * waterThickness;
         columns.elevationMeters[columnIndex] = rawElevationMeters;
 
-        const double solidAngle = grid.cellSolidAnglesSteradians[columnIndex];
-        world::accumulate(weightedElevationSum, solidAngle * rawElevationMeters);
-        world::accumulate(solidAngleSum, solidAngle);
+        world::accumulate(weightedElevationSum, grid.cellSolidAnglesSteradians[columnIndex] * rawElevationMeters);
     }
 
-    const double totalSolidAngle = world::combined(solidAngleSum);
     const double meanElevationMeters =
         totalSolidAngle > 0.0 ? (world::combined(weightedElevationSum) / totalSolidAngle) : 0.0;
     for (std::uint32_t columnIndex = 0U; columnIndex < count; ++columnIndex) {

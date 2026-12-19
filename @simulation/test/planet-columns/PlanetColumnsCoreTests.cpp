@@ -81,6 +81,27 @@ void checkAiryAndPrattIsostasyClosedForm(int& failures) {
     const double observedContrastMeters = columns->elevationMeters[0U] - columns->elevationMeters[1U];
     requireSimulationNear(failures, "Airy felsic buoyancy contrast", observedContrastMeters, expectedContrastMeters,
                           1.0e-9, "m");
+
+    // Verify Pratt thermal isostasy sign: hotter mantle (+50 K) with identical H_L = 15 km MUST float higher (> 0).
+    columns->felsicMassKilograms[0U] = 0.0;
+    std::fill(columns->lithosphereThicknessMeters.begin(), columns->lithosphereThicknessMeters.end(), 15'000.0);
+    std::fill(columns->surfaceTemperatureKelvin.begin(), columns->surfaceTemperatureKelvin.end(), 260.0);
+    std::fill(columns->mantleTemperatureKelvin.begin(), columns->mantleTemperatureKelvin.end(), 1600.0);
+    columns->mantleTemperatureKelvin[0U] = 1650.0;
+    planetColumns::computeColumnIsostasy(*columns);
+    const double expectedPrattContrast = planetColumns::mantleThermalExpansionCoefficientPerKelvin *
+                                         (planetColumns::isostaticCompensationDepthMeters - 0.5 * 15'000.0) * 50.0;
+    requireSimulationNear(failures, "Pratt hot-mantle positive thermal buoyancy contrast",
+                          columns->elevationMeters[0U] - columns->elevationMeters[1U], expectedPrattContrast, 1.0e-9,
+                          "m");
+
+    // Verify composition-blended felsic crust enthalpy solidus/liquidus round-trip (1120..1320 K).
+    for (const double temperatureKelvin : {300.0, 1120.0, 1220.0, 1320.0, 1600.0}) {
+        const double enthalpy = planetColumns::crustSpecificEnthalpyJoulesPerKilogram(temperatureKelvin, 1.0);
+        const auto inverted = planetColumns::invertCrustSpecificEnthalpy(enthalpy, 1.0);
+        requireSimulationNear(failures, "felsic crust enthalpy inversion temperature", inverted.temperatureKelvin,
+                              temperatureKelvin, 1.0e-11, "K");
+    }
 }
 
 void checkSymmetricControlAndConservation(int& failures) {
@@ -88,6 +109,7 @@ void checkSymmetricControlAndConservation(int& failures) {
     parameters.seed = 0U;
     parameters.subdivisionLevel = 2U;
     parameters.mixingAmplitude = 0.0;
+    parameters.uniformInsolationControl = true;
     auto state = planetColumns::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, state.has_value(), "Seed 0 L=2 initializes");
     if (!state) {
@@ -128,12 +150,19 @@ void checkSymmetricControlAndConservation(int& failures) {
     requireSimulationCondition(failures, state->solidificationTimeSeconds[0U] >= 0.0,
                                "Seed 0 magma ocean solidifies within 10 Myr");
 
-    // Verify step verifier rejects artificial energy leak.
+    // Verify step verifier rejects artificial energy leak AND constituent iron->silicate swap.
     auto corrupted = *state;
     corrupted.mantleInternalEnergyJoules[0U] += 1.0e25;
     const auto rejection = planetColumns::verifyPlanetColumnStep(*state, corrupted);
     requireSimulationCondition(failures, !rejection.has_value(),
                                "verifyPlanetColumnStep rejects unbudgeted energy injection");
+
+    auto swappedConstituent = *state;
+    swappedConstituent.core.massKilograms -= 1.0e18;
+    swappedConstituent.mantleMassKilograms[0U] += 1.0e18;
+    const auto constituentRejection = planetColumns::verifyPlanetColumnStep(*state, swappedConstituent);
+    requireSimulationCondition(failures, !constituentRejection.has_value(),
+                               "verifyPlanetColumnStep rejects non-conserved iron-to-silicate mass transfer");
 }
 
 void checkSeededDeterminismAndParallelParity(int& failures) {
@@ -268,6 +297,7 @@ void checkStepSizeConvergence(int& failures) {
     parameters.seed = 0U;
     parameters.subdivisionLevel = 1U;
     parameters.mixingAmplitude = 0.0;
+    parameters.uniformInsolationControl = true;
     auto coarse = planetColumns::initializePlanetColumns(parameters);
     auto fine = planetColumns::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, coarse.has_value() && fine.has_value(),
@@ -306,16 +336,34 @@ void checkStepSizeConvergence(int& failures) {
                           coarse->mantleTemperatureKelvin[0U], fine->mantleTemperatureKelvin[0U], 30.0, "K");
     requireSimulationNear(failures, "Step-size convergence: lithosphere thickness at 2 Myr (1 Myr vs 0.1 Myr)",
                           coarse->lithosphereThicknessMeters[0U], fine->lithosphereThicknessMeters[0U], 500.0, "m");
+    requireSimulationNear(failures, "Step-size convergence: edge elastic strain at 2 Myr (1 Myr vs 0.1 Myr)",
+                          coarse->edgeElasticStrain[0U], fine->edgeElasticStrain[0U], 1.5e-4, "");
+
+    // Exact dt-independence of Maxwell exponential integrator phi_1 across hot ductile relaxation.
+    const double tauSeconds = 1.0e12;
+    const double rate = 1.0e-15;
+    const double fullDt = 3.15576e13;
+    const double singleStep = rate * fullDt * columnFracture::evaluateExponentialIntegratorPhiOne(fullDt / tauSeconds);
+    double tenSubsteps = 0.0;
+    const double subDt = fullDt / 10.0;
+    for (int index = 0; index < 10; ++index) {
+        const double x = subDt / tauSeconds;
+        tenSubsteps =
+            tenSubsteps * std::exp(-x) + rate * subDt * columnFracture::evaluateExponentialIntegratorPhiOne(x);
+    }
+    requireSimulationNear(failures, "Maxwell exponential integrator exact dt-invariance", singleStep, tenSubsteps,
+                          1.0e-14, "");
 }
 
 void checkFractureMechanicsClosedFormsAndCrackTipConcentration(int& failures) {
-    // 1. Exact Anderson (1905) + Byerlee (1978) normal-faulting yield strength for 10 km basalt at 9.81 m/s^2.
+    // 1. Exact Anderson (1905) + Byerlee (1978) normal-faulting yield strength for 10 km uniform basalt at 9.81 m/s^2.
     const double mu = columnFracture::rockInternalFrictionCoefficient;
     const double sinPhi = mu / std::sqrt(1.0 + mu * mu);
     const double cosPhi = 1.0 / std::sqrt(1.0 + mu * mu);
     const double expectedStrength =
         (2.0 * columnFracture::intactRockCohesionPascals * cosPhi + 2950.0 * 9.81 * 10'000.0 * sinPhi) / (1.0 + sinPhi);
-    const double actualStrength = columnFracture::computeByerleeNormalFaultStrengthPascals(10'000.0, 2950.0, 9.81);
+    const double actualStrength =
+        columnFracture::computeLayeredByerleeNormalFaultStrengthPascals(10'000.0, 10'000.0, 2950.0, 9.81);
     requireSimulationNear(failures, "Anderson-Byerlee 10 km normal-fault strength", actualStrength, expectedStrength,
                           1.0e-3, "Pa");
 
@@ -324,6 +372,7 @@ void checkFractureMechanicsClosedFormsAndCrackTipConcentration(int& failures) {
     parameters.seed = 0U;
     parameters.subdivisionLevel = 3U;
     parameters.mixingAmplitude = 0.0;
+    parameters.uniformInsolationControl = true;
     auto columns = planetColumns::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, columns.has_value(), "Seed 0 L=3 initializes for fracture mechanics check");
     if (!columns) {
@@ -351,11 +400,13 @@ void checkFractureMechanicsClosedFormsAndCrackTipConcentration(int& failures) {
     const std::size_t crackedEdgeIndex = 0U;
     const auto& crackedEdge = grid.edges[crackedEdgeIndex];
 
-    std::vector<double> basalStiffness(cellCount, 0.0);
-    const double basalPerArea = columnFracture::referenceAsthenosphereViscosityPascalSeconds /
-                                (columnFracture::asthenosphereChannelThicknessMeters * 3.15576e13);
+    std::vector<double> foundationStiffness(cellCount, 0.0);
+    const double transferLength =
+        columnFracture::membraneTransferLengthRadiusFraction * columns->parameters.referenceRadiusMeters;
+    const double foundationPerArea =
+        columnFracture::lithosphereYoungModulusPascals * uniformThickness / (transferLength * transferLength);
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        basalStiffness[cellIndex] = basalPerArea * grid.cellAreasSquareMeters[cellIndex];
+        foundationStiffness[cellIndex] = foundationPerArea * grid.cellAreasSquareMeters[cellIndex];
     }
 
     std::vector<double> springStiffness(edgeCount, 0.0);
@@ -387,7 +438,7 @@ void checkFractureMechanicsClosedFormsAndCrackTipConcentration(int& failures) {
             core::subtractVectors(force, core::scaleVector(normal, core::computeDotProduct(force, normal)));
     }
 
-    const auto report = columnFracture::solveMatrixFreeMembraneEquilibrium(grid, basalStiffness, springStiffness,
+    const auto report = columnFracture::solveMatrixFreeMembraneEquilibrium(grid, foundationStiffness, springStiffness,
                                                                            workspace, 120U, 1.0e-8);
     requireSimulationCondition(failures, report.relativeResidual < 1.0e-7,
                                "Matrix-free PCG converges cleanly around a single Mode-I crack");

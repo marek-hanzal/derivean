@@ -34,6 +34,7 @@ struct EdgeFabricWave {
     double amplitude = 0.0;
 };
 
+// SplitMix64 deterministic PRNG step (Steele, Lea & Flood 2014; docs/credits.md).
 [[nodiscard]] inline std::uint64_t advanceSplitMix64(std::uint64_t& state) noexcept {
     state += 0x9e3779b97f4a7c15ULL;
     std::uint64_t mixed = state;
@@ -90,7 +91,8 @@ struct EdgeFabricWave {
         return perturbationKelvin;
     }
 
-    std::uint64_t randomState = seed ^ 0xa0761d6478bd642fULL;
+    // Domain-separated seed mixing (SplitMix64 multiplier; Steele, Lea & Flood 2014).
+    std::uint64_t randomState = seed ^ 0xbf58476d1ce4e5b9ULL;
     std::vector<detail::ZonalHarmonicWave> waves;
     waves.reserve(117U);
     for (std::uint32_t degree = minimumSeedHarmonicDegree; degree <= maximumSeedHarmonicDegree; ++degree) {
@@ -122,22 +124,28 @@ struct EdgeFabricWave {
     }
 
     const double meanRaw = totalSolidAngle > 0.0 ? (world::combined(weightedRawSum) / totalSolidAngle) : 0.0;
-    double maximumAbsoluteRaw = 0.0;
-    for (double& value : perturbationKelvin) {
-        value -= meanRaw;
-        maximumAbsoluteRaw = std::max(maximumAbsoluteRaw, std::abs(value));
+    // Normalize by solid-angle-weighted RMS (rather than discrete sample maximum) so physical field amplitude is
+    // resolution-independent across subdivision levels L1..L7; 2.5 * RMS maps typical peaks to +/- peakAmplitudeKelvin.
+    world::CompensatedSum weightedSquareSum{};
+    for (std::uint32_t columnIndex = 0U; columnIndex < count; ++columnIndex) {
+        perturbationKelvin[columnIndex] -= meanRaw;
+        const double value = perturbationKelvin[columnIndex];
+        world::accumulate(weightedSquareSum, grid.cellSolidAnglesSteradians[columnIndex] * value * value);
     }
-    if (maximumAbsoluteRaw > 0.0) {
-        const double scale = peakAmplitudeKelvin / maximumAbsoluteRaw;
+    const double rootMeanSquare =
+        totalSolidAngle > 0.0 ? std::sqrt(std::max(0.0, world::combined(weightedSquareSum) / totalSolidAngle)) : 0.0;
+    if (rootMeanSquare > 0.0) {
+        const double scale = peakAmplitudeKelvin / (2.5 * rootMeanSquare);
         for (double& value : perturbationKelvin) {
-            value *= scale;
+            value = std::clamp(value * scale, -1.5 * peakAmplitudeKelvin, 1.5 * peakAmplitudeKelvin);
         }
     }
     return perturbationKelvin;
 }
 
-// Position-only isotropic spherical Griffith/Weibull rock-strength fabric on Voronoi edge midpoints (exact 1.0 for seed
-// == 0; independent of edge ordering).
+// Position-only isotropic spherical rock-strength heterogeneity fabric evaluated at Voronoi edge midpoints.
+// Intentional simplification: smooth bounded trigonometric superposition on S^2 (exact 1.0 for seed == 0, mean 1.0,
+// independent of Voronoi edge ordering and mesh resolution) replaces stochastic micro-crack Weibull sampling.
 [[nodiscard]] inline std::vector<double> buildIsotropicEdgeStrengthFactors(
     const world::voronoiSphere::VoronoiSphereGrid& grid, std::uint64_t seed) {
     const std::size_t edgeCount = grid.edges.size();
@@ -146,7 +154,8 @@ struct EdgeFabricWave {
         return factors;
     }
 
-    std::uint64_t randomState = seed ^ 0xe7037ed1a0b428dbULL;
+    // Domain-separated seed mixing (SplitMix64 Weyl increment; Steele, Lea & Flood 2014).
+    std::uint64_t randomState = seed ^ 0x9e3779b97f4a7c15ULL;
     std::array<detail::EdgeFabricWave, edgeFabricWaveCount> waves{};
     for (std::size_t waveIndex = 0U; waveIndex < edgeFabricWaveCount; ++waveIndex) {
         const double frequency = 10.0 + 38.0 * detail::sampleUniformUnit(randomState);
@@ -159,9 +168,11 @@ struct EdgeFabricWave {
     }
 
     std::vector<double> rawValues(edgeCount, 0.0);
-    world::CompensatedSum rawSum{};
+    world::CompensatedSum weightedRawSum{};
+    world::CompensatedSum edgeLengthSum{};
     for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
-        const auto& midpoint = grid.edges[edgeIndex].midpointDirection;
+        const auto& edge = grid.edges[edgeIndex];
+        const auto& midpoint = edge.midpointDirection;
         double sum = 0.0;
         for (const auto& wave : waves) {
             const double projection = midpoint.coordinateX * wave.axis.coordinateX +
@@ -170,17 +181,23 @@ struct EdgeFabricWave {
             sum += wave.amplitude * std::cos(wave.angularFrequency * projection + wave.phaseRadians);
         }
         rawValues[edgeIndex] = sum;
-        world::accumulate(rawSum, sum);
+        world::accumulate(weightedRawSum, edge.edgeLengthMeters * sum);
+        world::accumulate(edgeLengthSum, edge.edgeLengthMeters);
     }
-    const double meanRaw = world::combined(rawSum) / static_cast<double>(edgeCount);
-    double maximumAbsolute = 0.0;
-    for (double& value : rawValues) {
-        value -= meanRaw;
-        maximumAbsolute = std::max(maximumAbsolute, std::abs(value));
+    const double totalEdgeLength = world::combined(edgeLengthSum);
+    const double meanRaw = totalEdgeLength > 0.0 ? (world::combined(weightedRawSum) / totalEdgeLength) : 0.0;
+    world::CompensatedSum weightedSquareSum{};
+    for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
+        rawValues[edgeIndex] -= meanRaw;
+        world::accumulate(weightedSquareSum,
+                          grid.edges[edgeIndex].edgeLengthMeters * rawValues[edgeIndex] * rawValues[edgeIndex]);
     }
-    if (maximumAbsolute > 0.0) {
+    const double rootMeanSquare =
+        totalEdgeLength > 0.0 ? std::sqrt(std::max(0.0, world::combined(weightedSquareSum) / totalEdgeLength)) : 0.0;
+    if (rootMeanSquare > 0.0) {
         for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
-            factors[edgeIndex] = 1.0 + edgeStrengthHeterogeneityAmplitude * (rawValues[edgeIndex] / maximumAbsolute);
+            const double normalized = std::clamp(rawValues[edgeIndex] / (2.5 * rootMeanSquare), -1.0, 1.0);
+            factors[edgeIndex] = 1.0 + edgeStrengthHeterogeneityAmplitude * normalized;
         }
     }
     return factors;

@@ -87,8 +87,11 @@ std::expected<PlanetColumns, std::string> initializePlanetColumns(const PlanetPa
     columns.parameters.referenceRadiusMeters = referenceRadiusMeters;
     columns.parameters.surfaceGravityMetersPerSecondSquared = surfaceGravityMetersPerSecondSquared;
 
-    const double coreTemperatureKelvin =
-        parameters.initialPotentialTemperatureKelvin + initialCoreTemperatureExcessKelvin;
+    const double mantleDepthMeters = std::max(referenceRadiusMeters - coreRadiusMeters, 0.0);
+    const double initialAdiabaticRiseKelvin = computeMantleAdiabaticTemperatureRiseKelvin(
+        parameters.initialPotentialTemperatureKelvin, surfaceGravityMetersPerSecondSquared, mantleDepthMeters);
+    const double coreTemperatureKelvin = parameters.initialPotentialTemperatureKelvin + initialAdiabaticRiseKelvin +
+                                         initialCoreSuperheatAboveLowerMantleKelvin;
     columns.core = PlanetCoreReservoir{
         .massKilograms = coreMassKilograms,
         .radiusMeters = coreRadiusMeters,

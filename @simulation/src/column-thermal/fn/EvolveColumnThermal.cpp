@@ -1,5 +1,6 @@
 #include "column-thermal/fn/EvolveColumnThermal.hpp"
 
+#include "chronology/constant/JulianTime.hpp"
 #include "column-thermal/fn/ColumnThermalSolver.hpp"
 #include "column-thermal/fn/RadiativeEquilibrium.hpp"
 #include "column-thermal/fn/RadiogenicHeat.hpp"
@@ -20,13 +21,14 @@ namespace derivean::simulation::columnThermal {
 namespace {
 
 constexpr std::size_t parallelColumnChunkSize = 512U;
-constexpr double magmaOceanGeometricSubstepThresholdSeconds = 1.0e10; // ~317 yr
+constexpr double magmaOceanGeometricSubstepThresholdSeconds = 1.0e3 * chronology::secondsPerJulianYear;
+constexpr double largeStepDurationThresholdSeconds = 10.0e6 * chronology::secondsPerJulianYear;
 
 struct SubstepForcing {
     double beginSeconds = 0.0;
     double endSeconds = 0.0;
     double durationSeconds = 0.0;
-    double mantleRadiogenicJoulesPerKilogram = 0.0;
+    double bulkSilicateRadiogenicJoulesPerKilogram = 0.0;
     double basaltRadiogenicJoulesPerKilogram = 0.0;
     double felsicRadiogenicJoulesPerKilogram = 0.0;
     double solarConstantWattsPerSquareMeter = 0.0;
@@ -39,8 +41,6 @@ struct ColumnThermalTotals {
     double coreHeatExtractedJoules = 0.0;
 };
 
-// Build either a geometric substep grid (to resolve fast 10^3-10^4 yr magma-ocean quenching smoothly inside a 1 Myr
-// Deep Time step) or a compact uniform grid once the planet has a solid conductive lid.
 [[nodiscard]] std::vector<SubstepForcing> buildSubstepForcings(double beginSeconds, double durationSeconds,
                                                                double presentSolarConstant,
                                                                bool needsQuenchResolution) {
@@ -63,7 +63,7 @@ struct ColumnThermalTotals {
         }
         durations.back() = std::max(durationSeconds - accumulated, 1.0e-9 * durationSeconds);
     } else {
-        const std::uint32_t uniformCount = durationSeconds > 3.15576e14 ? 4U : 2U; // >10 Myr uses 4 substeps
+        const std::uint32_t uniformCount = durationSeconds > largeStepDurationThresholdSeconds ? 4U : 2U;
         durations.assign(uniformCount, durationSeconds / static_cast<double>(uniformCount));
     }
 
@@ -78,7 +78,7 @@ struct ColumnThermalTotals {
             .beginSeconds = substepBegin,
             .endSeconds = substepEnd,
             .durationSeconds = substepEnd - substepBegin,
-            .mantleRadiogenicJoulesPerKilogram = integrateRadiogenicSpecificEnergyJoulesPerKilogram(
+            .bulkSilicateRadiogenicJoulesPerKilogram = integrateRadiogenicSpecificEnergyJoulesPerKilogram(
                 thermodynamics::forsteriteEquationOfState.radiogenicIsotopes,
                 thermodynamics::forsteriteEquationOfState.radiogenicReferenceAgeSeconds, substepBegin, substepEnd),
             .basaltRadiogenicJoulesPerKilogram = integrateRadiogenicSpecificEnergyJoulesPerKilogram(
@@ -95,10 +95,10 @@ struct ColumnThermalTotals {
 }
 
 [[nodiscard]] std::vector<double> computeNormalizedLatitudeFactors(const world::voronoiSphere::VoronoiSphereGrid& grid,
-                                                                   bool symmetricControl) {
+                                                                   bool uniformInsolationControl) {
     const std::uint32_t count = grid.totalCellCount;
     std::vector<double> factors(count, 1.0);
-    if (symmetricControl || count == 0U) {
+    if (uniformInsolationControl || count == 0U) {
         return factors;
     }
     world::CompensatedSum weightedSum{};
@@ -119,10 +119,10 @@ struct ColumnThermalTotals {
     return factors;
 }
 
-[[nodiscard]] ColumnThermalTotals evolveSingleColumn(planetColumns::PlanetColumns& columns, std::uint32_t columnIndex,
-                                                     double totalSolidAngle, double coreAreaSquareMeters,
-                                                     double coreTemperatureStartKelvin, double latitudeFactor,
-                                                     std::span<const SubstepForcing> substeps) noexcept {
+[[nodiscard]] ColumnThermalTotals evolveSingleColumnSubstep(
+    planetColumns::PlanetColumns& columns, std::uint32_t columnIndex, double totalSolidAngle,
+    double coreAreaSquareMeters, double coreBoundaryLayerThicknessMeters, double mantleDepthMeters,
+    double coreTemperatureKelvin, double latitudeFactor, const SubstepForcing& substep) noexcept {
     const auto& grid = *columns.grid;
     const double areaSquareMeters = grid.cellAreasSquareMeters[columnIndex];
     const double solidAngleFraction = grid.cellSolidAnglesSteradians[columnIndex] / totalSolidAngle;
@@ -132,6 +132,7 @@ struct ColumnThermalTotals {
     const double basaltMass = columns.basaltMassKilograms[columnIndex];
     const double felsicMass = columns.felsicMassKilograms[columnIndex];
     const double crustMass = basaltMass + felsicMass;
+    const double totalSilicateMass = mantleMass + crustMass;
     const double felsicFraction = crustMass > 0.0 ? std::clamp(felsicMass / crustMass, 0.0, 1.0) : 0.0;
     const double crustThicknessMeters = std::max(
         1.0, (basaltMass / (planetColumns::referenceBasaltDensityKilogramsPerCubicMeter * areaSquareMeters)) +
@@ -145,95 +146,77 @@ struct ColumnThermalTotals {
         (1.0 - felsicFraction) * thermodynamics::basaltEquationOfState.thermalConductivityWattsPerMeterKelvin +
         felsicFraction * thermodynamics::felsicEquationOfState.thermalConductivityWattsPerMeterKelvin;
 
-    double mantleEnergy = columns.mantleInternalEnergyJoules[columnIndex];
-    double crustEnergy = columns.crustInternalEnergyJoules[columnIndex];
-    double mantleTemperature = columns.mantleTemperatureKelvin[columnIndex];
-    double crustTemperature = columns.crustTemperatureKelvin[columnIndex];
-    double liquidFraction = columns.surfaceLiquidFraction[columnIndex];
-    double skinTemperature = columns.surfaceTemperatureKelvin[columnIndex];
-    double lithosphereThickness = columns.lithosphereThicknessMeters[columnIndex];
-    double solidificationTime = columns.solidificationTimeSeconds[columnIndex];
-    double lastNetSurfaceFlux = 0.0;
-    double lastBasalFlux = 0.0;
+    // Exact depleted-mantle silicate radiogenic mass balance (Lyubetskaya & Korenaga 2007; docs/credits.md):
+    // crustal radiogenic enrichment is withdrawn strictly from the column's BSE silicate inventory (zero creation).
+    const double totalSilicateRadiogenic = totalSilicateMass * substep.bulkSilicateRadiogenicJoulesPerKilogram;
+    const double rawCrustRadiogenic =
+        basaltMass * substep.basaltRadiogenicJoulesPerKilogram + felsicMass * substep.felsicRadiogenicJoulesPerKilogram;
+    const double radiogenicCrust = std::min(rawCrustRadiogenic, totalSilicateRadiogenic);
+    const double radiogenicMantle = std::max(0.0, totalSilicateRadiogenic - radiogenicCrust);
 
-    ColumnThermalTotals totals{};
-    for (const auto& substep : substeps) {
-        const double radiogenicMantle = mantleMass * substep.mantleRadiogenicJoulesPerKilogram;
-        const double radiogenicCrust = basaltMass * substep.basaltRadiogenicJoulesPerKilogram +
-                                       felsicMass * substep.felsicRadiogenicJoulesPerKilogram;
-        const double absorbedSolarFlux =
-            0.25 * substep.solarConstantWattsPerSquareMeter * (1.0 - bondAlbedo) * latitudeFactor;
+    const double absorbedSolarFlux =
+        0.25 * substep.solarConstantWattsPerSquareMeter * (1.0 - bondAlbedo) * latitudeFactor;
 
-        const ImplicitTwoNodeParameters solverParameters{
-            .areaSquareMeters = areaSquareMeters,
-            .coreBoundaryAreaSquareMeters = columnCoreBoundaryAreaSquareMeters,
-            .durationSeconds = substep.durationSeconds,
-            .mantleMassKilograms = mantleMass,
-            .crustMassKilograms = crustMass,
-            .crustThicknessMeters = crustThicknessMeters,
-            .lithosphereThicknessMeters = lithosphereThickness,
-            .crustConductivityWattsPerMeterKelvin = crustConductivity,
-            .emissivity = emissivity,
-            .absorbedSolarFluxWattsPerSquareMeter = absorbedSolarFlux,
-            .coreTemperatureKelvin = coreTemperatureStartKelvin,
-            .mantleRadiogenicEnergyJoules = radiogenicMantle,
-            .crustRadiogenicEnergyJoules = radiogenicCrust,
-        };
-        const ImplicitTwoNodeResult solved =
-            solveImplicitTwoNodeThermalStep(mantleEnergy, crustEnergy, liquidFraction, solverParameters);
+    const ImplicitTwoNodeParameters solverParameters{
+        .areaSquareMeters = areaSquareMeters,
+        .coreBoundaryAreaSquareMeters = columnCoreBoundaryAreaSquareMeters,
+        .coreBoundaryLayerThicknessMeters = coreBoundaryLayerThicknessMeters,
+        .durationSeconds = substep.durationSeconds,
+        .mantleMassKilograms = mantleMass,
+        .crustMassKilograms = crustMass,
+        .felsicMassFraction = felsicFraction,
+        .crustThicknessMeters = crustThicknessMeters,
+        .lithosphereThicknessMeters = columns.lithosphereThicknessMeters[columnIndex],
+        .crustConductivityWattsPerMeterKelvin = crustConductivity,
+        .emissivity = emissivity,
+        .absorbedSolarFluxWattsPerSquareMeter = absorbedSolarFlux,
+        .coreTemperatureKelvin = coreTemperatureKelvin,
+        .surfaceGravityMetersPerSecondSquared = columns.parameters.surfaceGravityMetersPerSecondSquared,
+        .mantleDepthMeters = mantleDepthMeters,
+        .mantleRadiogenicEnergyJoules = radiogenicMantle,
+        .crustRadiogenicEnergyJoules = radiogenicCrust,
+    };
+    const ImplicitTwoNodeResult solved = solveImplicitTwoNodeThermalStep(
+        columns.mantleInternalEnergyJoules[columnIndex], columns.crustInternalEnergyJoules[columnIndex],
+        columns.surfaceLiquidFraction[columnIndex], solverParameters);
 
-        mantleEnergy = solved.mantleEnergyJoules;
-        mantleTemperature = solved.mantleTemperatureKelvin;
-        crustEnergy = solved.crustEnergyJoules;
-        crustTemperature = solved.crustTemperatureKelvin;
-        liquidFraction = solved.liquidFraction;
-        skinTemperature = solved.skinTemperatureKelvin;
+    columns.mantleInternalEnergyJoules[columnIndex] = solved.mantleEnergyJoules;
+    columns.mantleTemperatureKelvin[columnIndex] = solved.mantleTemperatureKelvin;
+    columns.crustInternalEnergyJoules[columnIndex] = solved.crustEnergyJoules;
+    columns.crustTemperatureKelvin[columnIndex] = solved.crustTemperatureKelvin;
+    columns.surfaceTemperatureKelvin[columnIndex] = solved.skinTemperatureKelvin;
+    columns.surfaceLiquidFraction[columnIndex] = solved.liquidFraction;
+    columns.surfaceHeatFluxWattsPerSquareMeter[columnIndex] =
+        (solved.radiatedEnergyJoules - solved.solarEnergyJoules) / (areaSquareMeters * substep.durationSeconds);
+    columns.basalHeatFluxWattsPerSquareMeter[columnIndex] =
+        solved.mantleToCrustEnergyJoules / (areaSquareMeters * substep.durationSeconds);
 
-        totals.radiogenicHeatJoules += radiogenicMantle + radiogenicCrust;
-        totals.solarInputEnergyJoules += solved.solarEnergyJoules;
-        totals.radiatedEnergyJoules += solved.radiatedEnergyJoules;
-        totals.coreHeatExtractedJoules += solved.coreHeatExtractedJoules;
-        lastNetSurfaceFlux =
-            (solved.radiatedEnergyJoules - solved.solarEnergyJoules) / (areaSquareMeters * substep.durationSeconds);
-        lastBasalFlux = solved.mantleToCrustEnergyJoules / (areaSquareMeters * substep.durationSeconds);
+    const double equilibriumThickness = computeEquilibriumLithosphereThicknessMeters(solved.mantleTemperatureKelvin);
+    columns.lithosphereThicknessMeters[columnIndex] =
+        advanceLithosphereThicknessMetersSmooth(columns.lithosphereThicknessMeters[columnIndex], equilibriumThickness,
+                                                solved.liquidFraction, substep.durationSeconds);
 
-        if (liquidFraction <= planetColumns::crustMeltPercolationThreshold) {
-            if (solidificationTime < 0.0) {
-                solidificationTime = substep.endSeconds;
-            }
-            const double equilibriumThickness = computeEquilibriumLithosphereThicknessMeters(mantleTemperature);
-            if (lithosphereThickness < equilibriumThickness) {
-                const double grownThickness = std::sqrt(
-                    lithosphereThickness * lithosphereThickness +
-                    std::numbers::pi * lithosphereThermalDiffusivitySquareMetersPerSecond * substep.durationSeconds);
-                lithosphereThickness = std::min(grownThickness, equilibriumThickness);
-            } else {
-                const double relaxationSeconds =
-                    (equilibriumThickness * equilibriumThickness) /
-                    (std::numbers::pi * lithosphereThermalDiffusivitySquareMetersPerSecond);
-                const double decayFactor = std::exp(-substep.durationSeconds / std::max(relaxationSeconds, 1.0));
-                lithosphereThickness =
-                    equilibriumThickness + (lithosphereThickness - equilibriumThickness) * decayFactor;
-            }
-        } else {
-            solidificationTime = -1.0;
-            lithosphereThickness = planetColumns::minimumLithosphereThicknessMeters;
+    // Smooth crust age accumulation: solid rock ages at rate (1 - mobility), molten rock resets smoothly on remelting.
+    const double mobility = smoothMeltMobilityFactor(solved.liquidFraction);
+    const double ageRetention =
+        std::exp(-(mobility * substep.durationSeconds) / moltenLithosphereErosionTimescaleSeconds);
+    columns.crustAgeSeconds[columnIndex] =
+        columns.crustAgeSeconds[columnIndex] * ageRetention + (1.0 - mobility) * substep.durationSeconds;
+
+    if (solved.liquidFraction <= planetColumns::crustMeltPercolationThreshold) {
+        if (columns.solidificationTimeSeconds[columnIndex] < 0.0) {
+            columns.solidificationTimeSeconds[columnIndex] = substep.endSeconds;
         }
-        lithosphereThickness = std::clamp(lithosphereThickness, planetColumns::minimumLithosphereThicknessMeters,
-                                          planetColumns::maximumLithosphereThicknessMeters);
+    } else if (mobility > 0.90) {
+        columns.solidificationTimeSeconds[columnIndex] = -1.0;
     }
 
-    columns.mantleInternalEnergyJoules[columnIndex] = mantleEnergy;
-    columns.mantleTemperatureKelvin[columnIndex] = mantleTemperature;
-    columns.crustInternalEnergyJoules[columnIndex] = crustEnergy;
-    columns.crustTemperatureKelvin[columnIndex] = crustTemperature;
-    columns.surfaceTemperatureKelvin[columnIndex] = skinTemperature;
-    columns.surfaceLiquidFraction[columnIndex] = liquidFraction;
-    columns.solidificationTimeSeconds[columnIndex] = solidificationTime;
-    columns.lithosphereThicknessMeters[columnIndex] = lithosphereThickness;
-    columns.surfaceHeatFluxWattsPerSquareMeter[columnIndex] = lastNetSurfaceFlux;
-    columns.basalHeatFluxWattsPerSquareMeter[columnIndex] = lastBasalFlux;
-    return totals;
+    return ColumnThermalTotals{
+        .radiatedEnergyJoules = solved.radiatedEnergyJoules,
+        .solarInputEnergyJoules = solved.solarEnergyJoules,
+        .radiogenicHeatJoules = radiogenicMantle + radiogenicCrust,
+        .coreHeatExtractedJoules = solved.coreHeatExtractedJoules,
+    };
 }
 
 } // namespace
@@ -252,7 +235,8 @@ std::expected<void, std::string> evolveColumnThermal(planetColumns::PlanetColumn
     const auto& grid = *columns.grid;
     const std::uint32_t count = columns.columnCount();
     const double beginSeconds = interval.beginSeconds.toDouble();
-    const std::vector<double> latitudeFactors = computeNormalizedLatitudeFactors(grid, columns.parameters.seed == 0U);
+    const std::vector<double> latitudeFactors =
+        computeNormalizedLatitudeFactors(grid, columns.parameters.uniformInsolationControl);
 
     bool needsQuenchResolution = false;
     for (std::uint32_t columnIndex = 0U; columnIndex < count; ++columnIndex) {
@@ -272,55 +256,64 @@ std::expected<void, std::string> evolveColumnThermal(planetColumns::PlanetColumn
     }
     const double totalSolidAngle = std::max(world::combined(totalSolidAngleSum), 1.0e-12);
     const double coreAreaSquareMeters = 4.0 * std::numbers::pi * columns.core.radiusMeters * columns.core.radiusMeters;
-    const double coreTemperatureStartKelvin = columns.core.temperatureKelvin;
+    const double coreBoundaryLayerThicknessMeters =
+        std::min(referenceCoreMantleBoundaryLayerThicknessMeters, std::max(1000.0, 0.5 * columns.core.radiusMeters));
+    const double mantleDepthMeters =
+        std::max(1000.0, columns.parameters.referenceRadiusMeters - columns.core.radiusMeters);
+    const double coreHeatCapacity =
+        columns.core.massKilograms * columns.core.specificHeatCapacityJoulesPerKilogramKelvin;
 
     std::vector<ColumnThermalTotals> perColumnTotals(count);
-    const auto evolveChunk = [&](std::size_t chunkIndex) noexcept {
-        const std::uint32_t beginColumn = static_cast<std::uint32_t>(chunkIndex * parallelColumnChunkSize);
-        const std::uint32_t endColumn =
-            std::min<std::uint32_t>(count, beginColumn + static_cast<std::uint32_t>(parallelColumnChunkSize));
-        for (std::uint32_t columnIndex = beginColumn; columnIndex < endColumn; ++columnIndex) {
-            if (cancellation.stop_requested()) {
-                return;
-            }
-            perColumnTotals[columnIndex] =
-                evolveSingleColumn(columns, columnIndex, totalSolidAngle, coreAreaSquareMeters,
-                                   coreTemperatureStartKelvin, latitudeFactors[columnIndex], substeps);
-            columns.crustAgeSeconds[columnIndex] += durationSeconds;
-        }
-    };
-
     const std::size_t chunkCount =
         (static_cast<std::size_t>(count) + parallelColumnChunkSize - 1U) / parallelColumnChunkSize;
-    if (workQueue != nullptr && chunkCount > 1U) {
-        workQueue->runBatch(chunkCount, evolveChunk);
-    } else {
-        for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
-            evolveChunk(chunkIndex);
+
+    // Synchronized per-substep core update prevents core-temperature overshoot even on small planetary cores.
+    for (const auto& substep : substeps) {
+        if (cancellation.stop_requested()) {
+            return std::unexpected("Column thermal evolution cancelled");
         }
-    }
-    if (cancellation.stop_requested()) {
-        return std::unexpected("Column thermal evolution cancelled");
-    }
+        const double coreTemperatureSubstepStart = columns.core.temperatureKelvin;
+        const auto evolveChunk = [&](std::size_t chunkIndex) noexcept {
+            const std::uint32_t beginColumn = static_cast<std::uint32_t>(chunkIndex * parallelColumnChunkSize);
+            const std::uint32_t endColumn =
+                std::min<std::uint32_t>(count, beginColumn + static_cast<std::uint32_t>(parallelColumnChunkSize));
+            for (std::uint32_t columnIndex = beginColumn; columnIndex < endColumn; ++columnIndex) {
+                if (cancellation.stop_requested()) {
+                    return;
+                }
+                perColumnTotals[columnIndex] = evolveSingleColumnSubstep(
+                    columns, columnIndex, totalSolidAngle, coreAreaSquareMeters, coreBoundaryLayerThicknessMeters,
+                    mantleDepthMeters, coreTemperatureSubstepStart, latitudeFactors[columnIndex], substep);
+            }
+        };
 
-    world::CompensatedSum radiatedSum{};
-    world::CompensatedSum solarSum{};
-    world::CompensatedSum radiogenicSum{};
-    world::CompensatedSum coreExtractedSum{};
-    for (const auto& totals : perColumnTotals) {
-        world::accumulate(radiatedSum, totals.radiatedEnergyJoules);
-        world::accumulate(solarSum, totals.solarInputEnergyJoules);
-        world::accumulate(radiogenicSum, totals.radiogenicHeatJoules);
-        world::accumulate(coreExtractedSum, totals.coreHeatExtractedJoules);
-    }
+        if (workQueue != nullptr && chunkCount > 1U) {
+            workQueue->runBatch(chunkCount, evolveChunk);
+        } else {
+            for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+                evolveChunk(chunkIndex);
+            }
+        }
+        if (cancellation.stop_requested()) {
+            return std::unexpected("Column thermal evolution cancelled");
+        }
 
-    columns.core.internalEnergyJoules -= world::combined(coreExtractedSum);
-    columns.core.temperatureKelvin =
-        columns.core.internalEnergyJoules /
-        (columns.core.massKilograms * columns.core.specificHeatCapacityJoulesPerKilogramKelvin);
-    columns.cumulativeRadiatedEnergyJoules += world::combined(radiatedSum);
-    columns.cumulativeSolarInputEnergyJoules += world::combined(solarSum);
-    columns.cumulativeRadiogenicHeatJoules += world::combined(radiogenicSum);
+        world::CompensatedSum radiatedSum{};
+        world::CompensatedSum solarSum{};
+        world::CompensatedSum radiogenicSum{};
+        world::CompensatedSum coreExtractedSum{};
+        for (const auto& totals : perColumnTotals) {
+            world::accumulate(radiatedSum, totals.radiatedEnergyJoules);
+            world::accumulate(solarSum, totals.solarInputEnergyJoules);
+            world::accumulate(radiogenicSum, totals.radiogenicHeatJoules);
+            world::accumulate(coreExtractedSum, totals.coreHeatExtractedJoules);
+        }
+        columns.core.internalEnergyJoules -= world::combined(coreExtractedSum);
+        columns.core.temperatureKelvin = columns.core.internalEnergyJoules / std::max(coreHeatCapacity, 1.0);
+        columns.cumulativeRadiatedEnergyJoules += world::combined(radiatedSum);
+        columns.cumulativeSolarInputEnergyJoules += world::combined(solarSum);
+        columns.cumulativeRadiogenicHeatJoules += world::combined(radiogenicSum);
+    }
     return {};
 }
 

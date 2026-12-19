@@ -37,13 +37,14 @@ struct CompactMembraneGeometry {
 };
 
 // Thread-safe cache of immutable compact unit-tangent stencils derived purely from static VoronoiSphereGrid topology.
-// Unit tangents and neighbor indices depend only on subdivision level (1..7) and total cell count.
+// Keyed on (subdivisionLevel, lloydRelaxationIterations, totalCellCount) to prevent stale-tangent collisions.
 [[nodiscard]] inline std::shared_ptr<const CompactMembraneGeometry> acquireCompactMembraneGeometry(
     const world::voronoiSphere::VoronoiSphereGrid& grid) {
     static std::mutex cacheMutex;
     static std::unordered_map<std::uint64_t, std::shared_ptr<const CompactMembraneGeometry>> geometryCache;
-    const std::uint64_t cacheKey =
-        (static_cast<std::uint64_t>(grid.subdivisionLevel) << 32U) | static_cast<std::uint64_t>(grid.totalCellCount);
+    const std::uint64_t cacheKey = (static_cast<std::uint64_t>(grid.subdivisionLevel) << 48U) ^
+                                   (static_cast<std::uint64_t>(grid.lloydRelaxationIterations) << 32U) ^
+                                   static_cast<std::uint64_t>(grid.totalCellCount);
     {
         std::scoped_lock lock(cacheMutex);
         if (const auto found = geometryCache.find(cacheKey); found != geometryCache.end()) {

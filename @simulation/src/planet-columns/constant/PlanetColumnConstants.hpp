@@ -7,33 +7,51 @@
 
 namespace derivean::simulation::planetColumns {
 
-inline constexpr std::uint32_t planetColumnsInitializationVersion = 100U;
+inline constexpr std::uint32_t planetColumnsInitializationVersion = 101U;
 
-// Self-compressed planetary mean densities (PREM, Dziewonski & Anderson 1981; docs/credits.md).
+// Intentional simplification (replaces full 1D self-gravitating Murnaghan/Birch-Murnaghan hydrostatic integration of
+// Seager et al. 2007): fixed Earth-PREM self-compressed mean densities (Dziewonski & Anderson 1981; docs/credits.md).
+// Validity range: ~0.5..2.0 Earth masses (within ~3% of full hydrostatic radius); outside this range self-compression
+// shifts planetary radius and surface gravity.
 inline constexpr double meanCompressedCoreDensityKilogramsPerCubicMeter = 10980.0;
 inline constexpr double meanCompressedSilicateDensityKilogramsPerCubicMeter = 4475.0;
 
-// Upper-mantle, basalt, and felsic reference densities directly from our credited material EOS catalog.
+// Upper-mantle, basalt, felsic, and water reference densities directly from our credited material EOS catalog.
 inline constexpr double referenceMantleDensityKilogramsPerCubicMeter =
     thermodynamics::forsteriteEquationOfState.referenceDensityKilogramsPerCubicMeter;
 inline constexpr double referenceBasaltDensityKilogramsPerCubicMeter =
     thermodynamics::basaltEquationOfState.referenceDensityKilogramsPerCubicMeter;
 inline constexpr double referenceFelsicDensityKilogramsPerCubicMeter =
     thermodynamics::felsicEquationOfState.referenceDensityKilogramsPerCubicMeter;
+inline constexpr double referenceWaterDensityKilogramsPerCubicMeter =
+    thermodynamics::waterEquationOfState.referenceDensityKilogramsPerCubicMeter;
 
-// Mantle and crustal specific heats, latent heat, thermal conductivity, and expansivity from credited EOS catalog.
+// Mantle and crustal specific heats, latent heats, conductivities, and thermal expansivity from credited EOS catalog.
 inline constexpr double coreSpecificHeatCapacityJoulesPerKilogramKelvin =
     thermodynamics::ironEquationOfState.specificHeatCapacityJoulesPerKilogramKelvin;
 inline constexpr double mantleSpecificHeatCapacityJoulesPerKilogramKelvin =
     thermodynamics::forsteriteEquationOfState.specificHeatCapacityJoulesPerKilogramKelvin;
-inline constexpr double crustSpecificHeatCapacityJoulesPerKilogramKelvin =
+inline constexpr double basaltSpecificHeatCapacityJoulesPerKilogramKelvin =
     thermodynamics::basaltEquationOfState.specificHeatCapacityJoulesPerKilogramKelvin;
-inline constexpr double crustLatentHeatOfFusionJoulesPerKilogram =
+inline constexpr double felsicSpecificHeatCapacityJoulesPerKilogramKelvin =
+    thermodynamics::felsicEquationOfState.specificHeatCapacityJoulesPerKilogramKelvin;
+inline constexpr double crustSpecificHeatCapacityJoulesPerKilogramKelvin =
+    basaltSpecificHeatCapacityJoulesPerKilogramKelvin;
+inline constexpr double basaltLatentHeatOfFusionJoulesPerKilogram =
     thermodynamics::basaltEquationOfState.latentHeatOfFusionJoulesPerKilogram;
-inline constexpr double crustSolidusTemperatureKelvin =
+inline constexpr double felsicLatentHeatOfFusionJoulesPerKilogram =
+    thermodynamics::felsicEquationOfState.latentHeatOfFusionJoulesPerKilogram;
+inline constexpr double crustLatentHeatOfFusionJoulesPerKilogram = basaltLatentHeatOfFusionJoulesPerKilogram;
+inline constexpr double basaltSolidusTemperatureKelvin =
     thermodynamics::basaltEquationOfState.solidus.referenceTemperatureKelvin;
-inline constexpr double crustLiquidusTemperatureKelvin =
+inline constexpr double basaltLiquidusTemperatureKelvin =
     thermodynamics::basaltEquationOfState.liquidus->referenceTemperatureKelvin;
+inline constexpr double felsicSolidusTemperatureKelvin =
+    thermodynamics::felsicEquationOfState.solidus.referenceTemperatureKelvin;
+inline constexpr double felsicLiquidusTemperatureKelvin =
+    thermodynamics::felsicEquationOfState.liquidus->referenceTemperatureKelvin;
+inline constexpr double crustSolidusTemperatureKelvin = basaltSolidusTemperatureKelvin;
+inline constexpr double crustLiquidusTemperatureKelvin = basaltLiquidusTemperatureKelvin;
 inline constexpr double crustMeltPercolationThreshold = thermodynamics::basaltEquationOfState.meltPercolationThreshold;
 inline constexpr double crustThermalConductivityWattsPerMeterKelvin =
     thermodynamics::basaltEquationOfState.thermalConductivityWattsPerMeterKelvin;
@@ -42,22 +60,30 @@ inline constexpr double mantleThermalConductivityWattsPerMeterKelvin =
 inline constexpr double mantleThermalExpansionCoefficientPerKelvin =
     thermodynamics::forsteriteEquationOfState.thermalExpansionCoefficientPerKelvin;
 
-// Cratonic keel compositional density deficit (Jordan 1978 isopycnic tectosphere, ~1.2% Mg# depletion).
-inline constexpr double cratonicKeelDensityDeficitKilogramsPerCubicMeter = 40.0;
+// Cratonic keel compositional density deficit reconciled with Schutt & Lesher (2006) & Jordan (1978) in
+// docs/credits.md (~30 kg/m^3, within 14..38 kg/m^3 Fe-depletion range).
+inline constexpr double cratonicKeelDensityDeficitKilogramsPerCubicMeter = 30.0;
 
-// Initial primordial basaltic surface reservoir thickness (7 km standard mafic crust, Christensen & Mooney 1995).
+// Intentional simplification (replaces magma-ocean crystallization fractional differentiation): initial uniform
+// primordial mafic crust thickness of 7.0 km matching global oceanic basalt mean (White, McKenzie & O'Nions 1992).
 inline constexpr double initialPrimordialBasaltThicknessMeters = 7000.0;
 inline constexpr double maximumInitialCrustSilicateMassFraction = 0.10;
 
-// Initial core-mantle temperature excess above upper-mantle potential temperature (adiabat + CMB superheat).
-inline constexpr double initialCoreTemperatureExcessKelvin = 1600.0;
+// Intentional simplification (replaces deep-mantle self-compressed Gruneisen integration of Anderson 1995 / Katsura
+// et al. 2010): effective depth-averaged compression reduction factor (~0.65) on surface mantle thermal expansivity
+// alpha_0 when computing the whole-mantle adiabatic temperature ratio exp(0.65 * alpha_0 * g * D_m / c_p).
+// Yields ~1.0e3 K adiabat at 1650 K Earth mantle, ~1.4e3 K at 2400 K, and scales automatically to Moon/super-Earth.
+inline constexpr double mantleAdiabatCompressionReductionFactor = 0.65;
+// Initial super-adiabatic CMB thermal excess at formation (~400 K above lower-mantle adiabat; Lay et al. 2008).
+inline constexpr double initialCoreSuperheatAboveLowerMantleKelvin = 400.0;
 
-// Maximum low-degree initial mantle thermal perturbation scale at mixingAmplitude = 1.0.
+// Maximum low-degree initial mantle thermal perturbation scale at mixingAmplitude = 1.0 (user-scaled seed amplitude).
 inline constexpr double initialThermalPerturbationAmplitudeScaleKelvin = 400.0;
 
-// Physical lithosphere thickness bounds (100 m active magma quench skin .. 250 km thick stagnant lid).
+// Physical thermal lithosphere bounds and common Pratt isostatic compensation depth (250 km cratonic tectosphere).
 inline constexpr double minimumLithosphereThicknessMeters = 100.0;
 inline constexpr double maximumLithosphereThicknessMeters = 250'000.0;
+inline constexpr double isostaticCompensationDepthMeters = maximumLithosphereThicknessMeters;
 
 // Valid planetary parameter bounds.
 inline constexpr double minimumPlanetMassKilograms = 1.0e21;

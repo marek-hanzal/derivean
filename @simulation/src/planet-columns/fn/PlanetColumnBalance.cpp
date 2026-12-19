@@ -204,11 +204,23 @@ std::expected<void, std::string> verifyPlanetColumnStep(const PlanetColumns& bef
     const auto beforeBalance = computePlanetColumnBalance(before);
     const auto afterBalance = computePlanetColumnBalance(after);
 
+    // Verify conserved constituent families individually (metallic core iron, total silicates, water) plus total mass.
+    const double coreDrift = std::abs(afterBalance.coreMassKilograms - beforeBalance.coreMassKilograms);
+    const double beforeSilicate =
+        beforeBalance.mantleMassKilograms + beforeBalance.basaltMassKilograms + beforeBalance.felsicMassKilograms;
+    const double afterSilicate =
+        afterBalance.mantleMassKilograms + afterBalance.basaltMassKilograms + afterBalance.felsicMassKilograms;
+    const double silicateDrift = std::abs(afterSilicate - beforeSilicate);
+    const double waterDrift = std::abs(afterBalance.waterMassKilograms - beforeBalance.waterMassKilograms);
     const double massDriftKilograms = std::abs(afterBalance.totalMassKilograms - beforeBalance.totalMassKilograms);
     const double massScaleKilograms = std::max(beforeBalance.totalMassKilograms, 1.0);
-    if (massDriftKilograms > massConservationRelativeTolerance * massScaleKilograms) {
-        return std::unexpected(std::format("Mass conservation violated: drift {:.6e} kg (scale {:.6e} kg)",
-                                           massDriftKilograms, massScaleKilograms));
+    if (coreDrift > massConservationRelativeTolerance * std::max(beforeBalance.coreMassKilograms, 1.0) ||
+        silicateDrift > massConservationRelativeTolerance * std::max(beforeSilicate, 1.0) ||
+        waterDrift > massConservationRelativeTolerance * std::max(beforeBalance.waterMassKilograms, 1.0) ||
+        massDriftKilograms > massConservationRelativeTolerance * massScaleKilograms) {
+        return std::unexpected(std::format(
+            "Constituent mass conservation violated: core={:.3e} silicate={:.3e} water={:.3e} total={:.3e} kg",
+            coreDrift, silicateDrift, waterDrift, massDriftKilograms));
     }
 
     const double internalEnergyChange =

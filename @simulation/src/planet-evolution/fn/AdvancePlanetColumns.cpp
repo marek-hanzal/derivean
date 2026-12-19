@@ -37,13 +37,18 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
     PlanetStepResult result{};
     result.columns = committedColumns;
 
-    // Capture start-of-step effective brittle lithosphere temperatures for incremental thermal contraction strain.
+    // Capture start-of-step brittle thickness and depth-integrated thermal strain M_th = 0.5*alpha_L*(T_BDT-T_s)*H_b.
     const std::uint32_t columnCount = committedColumns.columnCount();
-    std::vector<double> previousBrittleTemperaturesKelvin(columnCount, 0.0);
+    std::vector<double> previousBrittleThicknessMeters(columnCount, 0.0);
+    std::vector<double> previousBrittleStrainIntegralsMeters(columnCount, 0.0);
     for (std::uint32_t columnIndex = 0U; columnIndex < columnCount; ++columnIndex) {
-        previousBrittleTemperaturesKelvin[columnIndex] = columnFracture::computeEffectiveBrittleTemperatureKelvin(
+        const double brittleThickness = columnFracture::computeBrittleLithosphereThicknessMeters(
+            committedColumns.lithosphereThicknessMeters[columnIndex],
             committedColumns.surfaceTemperatureKelvin[columnIndex],
-            committedColumns.crustTemperatureKelvin[columnIndex], committedColumns.surfaceLiquidFraction[columnIndex]);
+            committedColumns.mantleTemperatureKelvin[columnIndex], committedColumns.surfaceLiquidFraction[columnIndex]);
+        previousBrittleThicknessMeters[columnIndex] = brittleThickness;
+        previousBrittleStrainIntegralsMeters[columnIndex] = columnFracture::computeBrittleThermalStrainIntegralMeters(
+            brittleThickness, committedColumns.surfaceTemperatureKelvin[columnIndex]);
     }
 
     // Engine 1 (Slice 1): Decoupled 1D radiative, conductive, latent-heat, and radiogenic column thermal solver.
@@ -53,16 +58,17 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
         return std::unexpected("Column thermal: " + thermal.error());
     }
 
+    // Recompute derived isostatic thicknesses and topography so fracture GPE sees updated crustal geometry.
+    planetColumns::computeColumnIsostasy(result.columns);
+
     // Engine 2 (Slice 2): Decoupled matrix-free spherical lithospheric stress and brittle fracture solver.
-    auto fracture = columnFracture::evolveColumnFracture(result.columns, previousBrittleTemperaturesKelvin, interval,
+    auto fracture = columnFracture::evolveColumnFracture(result.columns, previousBrittleThicknessMeters,
+                                                         previousBrittleStrainIntegralsMeters, interval,
                                                          inputs.cancellation, inputs.workQueue);
     if (!fracture) {
         return std::unexpected("Column fracture: " + fracture.error());
     }
     result.fracture = *fracture;
-
-    // Recompute derived isostatic topography deterministically from updated masses and thermal lithosphere.
-    planetColumns::computeColumnIsostasy(result.columns);
     result.columns.revision = committedColumns.revision + 1U;
 
     // Enforce exact mass and energy conservation before accepting the candidate state.
