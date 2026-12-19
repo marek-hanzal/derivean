@@ -1,16 +1,15 @@
 #include "column-tectonics/fn/EvolveColumnTectonics.hpp"
 
-#include "column-fracture/constant/ColumnFractureConstants.hpp"
 #include "column-mantle/constant/ColumnMantleConstants.hpp"
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "column-tectonics/fn/AdvectCrustalColumns.hpp"
 #include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
 #include "column-tectonics/fn/SolvePlateVelocity.hpp"
+#include "column-tectonics/fn/UpdatePlateBoundaryDamage.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -33,7 +32,6 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(pla
 
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
-    const std::size_t edgeCount = columns.edgeCount();
 
     ColumnTectonicsStepSummary summary{};
 
@@ -41,7 +39,7 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(pla
     std::vector<core::Vector3Double> slabPullForcesNewtons;
     computeSlabPullForces(columns, slabPullForcesNewtons, summary.maximumSlabPullLoadKilogramsPerSquareMeter);
 
-    // 2. Solve matrix-free thin-viscous-sheet plate velocities over fractured lithosphere.
+    // 2. Solve matrix-free thin-viscous-sheet plate velocities in the exact No-Net-Rotation frame.
     const auto velocityOutput = solveThinViscousSheetPlateVelocity(columns, slabPullForcesNewtons, workQueue);
     summary.velocitySolverIterations = velocityOutput.solverIterations;
     summary.maximumPlateSpeedMetersPerSecond = velocityOutput.maximumPlateSpeedMetersPerSecond;
@@ -66,49 +64,19 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(pla
             tractionFactor * (columns.mantleVelocityNorthMetersPerSecond[cellIndex] - velocityNorth);
     }
 
-    // 3. Evaluate edge-normal plate velocities, CFL substeps, and active-boundary strain-rate damage maintenance.
-    std::vector<double> edgeNormalVelocityMetersPerSecond(edgeCount, 0.0);
-    std::vector<double> edgeTectonicStrainRatePerSecond(edgeCount, 0.0);
-    double maximumOutflowRatePerSecond = 0.0;
-    for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
-        const auto& edge = grid.edges[edgeIndex];
-        const double velocityFromFirst = core::computeDotProduct(
-            velocityOutput.plateVelocity3dMetersPerSecond[edge.firstCellIndex], edge.outwardTangentFromFirst);
-        const double velocityFromSecond = core::computeDotProduct(
-            velocityOutput.plateVelocity3dMetersPerSecond[edge.secondCellIndex], edge.outwardTangentFromSecond);
-        const double normalVelocity = 0.5 * (velocityFromFirst - velocityFromSecond);
-        edgeNormalVelocityMetersPerSecond[edgeIndex] = normalVelocity;
+    // 3. Evaluate edge kinematics, exact per-cell CFL outflow rates, and plate-boundary damage evolution.
+    const auto kinematicsAndDamage =
+        updatePlateBoundaryKinematicsAndDamage(columns, velocityOutput.plateVelocity3dMetersPerSecond, durationSeconds);
 
-        const double convergenceSpeed = std::abs(velocityFromFirst + velocityFromSecond);
-        const double strainRate = convergenceSpeed / std::max(edge.centerDistanceMeters, 1.0);
-        edgeTectonicStrainRatePerSecond[edgeIndex] = strainRate;
-
-        // Smoothly maintain active plate-boundary weakness (Bercovici & Ricard 2012, 2014): actively shearing/rifting
-        // faults regenerate damage continuously with strainRate * currentDamage; inactive faults heal naturally.
-        const double currentDamage = columns.edgeDamage[edgeIndex];
-        if (currentDamage > 0.0 && strainRate > 0.0) {
-            const double normalizedRate = strainRate / activeBoundaryDamageReferenceStrainRatePerSecond;
-            const double regeneration = 1.0 - std::exp(-(normalizedRate * currentDamage * durationSeconds) /
-                                                       activeBoundaryDamageMaintenanceTimescaleSeconds);
-            columns.edgeDamage[edgeIndex] =
-                std::clamp(currentDamage + (columnFracture::maximumDamageValue - currentDamage) * regeneration, 0.0,
-                           columnFracture::maximumDamageValue);
-        }
-
-        const double minimumArea =
-            std::min(grid.cellAreasSquareMeters[edge.firstCellIndex], grid.cellAreasSquareMeters[edge.secondCellIndex]);
-        const double outflowRate = (std::abs(normalVelocity) * edge.edgeLengthMeters) / std::max(minimumArea, 1.0);
-        maximumOutflowRatePerSecond = std::max(maximumOutflowRatePerSecond, 6.0 * outflowRate);
-    }
-
-    // 4. Strictly conservative CFL-substepped crustal advection, Bird (1991) lower-crustal spreading, ridge basalt
+    // 4. Strictly conservative CFL-substepped TVD crustal advection, Bird (1991) lower-crustal spreading, ridge basalt
     // emplacement, and subduction basalt recycling + arc felsic differentiation.
-    const double rawSubsteps = std::ceil((maximumOutflowRatePerSecond * durationSeconds) / crustalAdvectionCflNumber);
+    const double rawSubsteps =
+        std::ceil((kinematicsAndDamage.maximumCellOutflowRatePerSecond * durationSeconds) / crustalAdvectionCflNumber);
     const std::uint32_t substepCount =
         static_cast<std::uint32_t>(std::clamp(rawSubsteps, 1.0, static_cast<double>(maximumCrustalAdvectionSubsteps)));
     summary.advectionSubsteps = substepCount;
-    advectAndDifferentiateCrustalColumns(columns, edgeNormalVelocityMetersPerSecond, durationSeconds, substepCount,
-                                         summary);
+    advectAndDifferentiateCrustalColumns(columns, kinematicsAndDamage.edgeNormalVelocityMetersPerSecond,
+                                         durationSeconds, substepCount, summary);
 
     // 5. Refresh column brittleDamage & strainRatePerSecond so live plate-boundary deformation is visible on maps.
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
@@ -118,7 +86,7 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(pla
         for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
             const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][slot];
             peakDamage = std::max(peakDamage, columns.edgeDamage[edgeIndex]);
-            peakStrainRate = std::max(peakStrainRate, edgeTectonicStrainRatePerSecond[edgeIndex]);
+            peakStrainRate = std::max(peakStrainRate, kinematicsAndDamage.edgeTectonicStrainRatePerSecond[edgeIndex]);
         }
         columns.brittleDamage[cellIndex] = peakDamage;
         columns.strainRatePerSecond[cellIndex] = peakStrainRate;

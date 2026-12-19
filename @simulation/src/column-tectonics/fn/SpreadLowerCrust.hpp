@@ -39,23 +39,36 @@ inline void accumulateLowerCrustalSpreadingFluxes(const planetColumns::PlanetCol
         const std::uint32_t second = edge.secondCellIndex;
         const double firstFelsic = columns.felsicThicknessMeters[first];
         const double secondFelsic = columns.felsicThicknessMeters[second];
-        const double meanFelsic = 0.5 * (firstFelsic + secondFelsic);
         const double felsicDifference = firstFelsic - secondFelsic;
-        if (!(meanFelsic > 100.0 && std::abs(felsicDifference) > 1.0)) {
+        if (!(std::abs(felsicDifference) > 1.0)) {
             continue;
         }
         const std::uint32_t donor = felsicDifference > 0.0 ? first : second;
         const std::uint32_t receiver = felsicDifference > 0.0 ? second : first;
-        const double donorLith = std::max(columns.lithosphereThicknessMeters[donor], 1000.0);
-        const double mohoFraction = std::clamp(columns.felsicThicknessMeters[donor] / donorLith, 0.0, 1.0);
-        const double mohoTemperature = columns.surfaceTemperatureKelvin[donor] +
-                                       mohoFraction * std::max(0.0, columns.mantleTemperatureKelvin[donor] -
-                                                                        columns.surfaceTemperatureKelvin[donor]);
+        const double donorFelsic = columns.felsicThicknessMeters[donor];
+        const double excessOrogenThickness = std::max(0.0, donorFelsic - lowerCrustPlateauThresholdMeters);
+        if (!(excessOrogenThickness > 100.0)) {
+            continue;
+        }
+        const double ductileChannelThickness = std::max(0.0, donorFelsic - upperCrustBrittleLidThicknessMeters);
+        const double donorThermalLid = std::max(
+            columns.lithosphereThicknessMeters[donor] + 0.40 * columns.cratonicKeelThicknessMeters[donor], 1000.0);
+        const double mohoFraction = std::clamp(donorFelsic / donorThermalLid, 0.0, 1.0);
+        const double conductiveMohoTemperature =
+            columns.surfaceTemperatureKelvin[donor] +
+            mohoFraction *
+                std::max(0.0, columns.mantleTemperatureKelvin[donor] - columns.surfaceTemperatureKelvin[donor]);
+        const double radiogenicSelfHeatingKelvin =
+            (bulkContinentalRadiogenicHeatProductionWattsPerCubicMeter * donorFelsic * donorFelsic) /
+            (2.0 * continentalCrustThermalConductivityWattsPerMeterKelvin);
+        const double mohoTemperature =
+            std::min(columns.mantleTemperatureKelvin[donor], conductiveMohoTemperature + radiogenicSelfHeatingKelvin);
         const double lowerCrustViscosity = computeLowerCrustFelsicViscosityPascalSeconds(mohoTemperature);
-        const double diffusivity =
-            (felsicBuoyancyDensity * gravity * meanFelsic * meanFelsic * meanFelsic) / (12.0 * lowerCrustViscosity);
-        const double rawSpreadMass = diffusivity *
-                                     (std::abs(felsicDifference) / std::max(edge.centerDistanceMeters, 1.0)) *
+        const double diffusivity = (felsicBuoyancyDensity * gravity * ductileChannelThickness *
+                                    ductileChannelThickness * ductileChannelThickness) /
+                                   (12.0 * lowerCrustViscosity);
+        const double drivingThicknessDrop = std::min(std::abs(felsicDifference), excessOrogenThickness);
+        const double rawSpreadMass = diffusivity * (drivingThicknessDrop / std::max(edge.centerDistanceMeters, 1.0)) *
                                      edge.edgeLengthMeters * substepDuration * felsicDensity;
         edgeRawSpreadMass[edgeIndex] = rawSpreadMass;
         cellOutgoingSpreadMass[donor] += rawSpreadMass;
@@ -73,7 +86,11 @@ inline void accumulateLowerCrustalSpreadingFluxes(const planetColumns::PlanetCol
         const std::uint32_t donor = firstIsDonor ? first : second;
         const std::uint32_t receiver = firstIsDonor ? second : first;
 
-        const double maxDonorFelsic = 0.25 * columns.felsicMassKilograms[donor];
+        const double donorArea = std::max(grid.cellAreasSquareMeters[donor], 1.0);
+        const double excessDonorMass =
+            std::max(0.0, columns.felsicThicknessMeters[donor] - lowerCrustPlateauThresholdMeters) * felsicDensity *
+            donorArea;
+        const double maxDonorFelsic = std::min(0.25 * columns.felsicMassKilograms[donor], 0.50 * excessDonorMass);
         const double donorLimiter =
             cellOutgoingSpreadMass[donor] > maxDonorFelsic ? (maxDonorFelsic / cellOutgoingSpreadMass[donor]) : 1.0;
         const double maxReceiverMantle = 0.15 * columns.mantleMassKilograms[receiver];

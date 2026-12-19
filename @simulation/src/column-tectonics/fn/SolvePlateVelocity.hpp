@@ -3,6 +3,7 @@
 #include "column-fracture/fn/MatrixFreeMembraneSolver.hpp"
 #include "column-mantle/constant/ColumnMantleConstants.hpp"
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
+#include "column-tectonics/fn/NoNetRotationProjection.hpp"
 #include "column-thermal/fn/ColumnThermalSolver.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
@@ -128,9 +129,17 @@ struct PlateVelocitySolveOutput {
             core::subtractVectors(force, core::scaleVector(normal, core::computeDotProduct(force, normal)));
     }
 
+    // Balance net global driving torque on the RHS before PCG so asymmetric one-sided slab pull cannot spin the
+    // rigid-rotation nullspace of the thin viscous sheet.
+    removeNetRigidRotationOnSphere(grid, cellDragStiffness, workspace.rightHandSideNewtons, true);
+
     const auto report = columnFracture::solveMatrixFreeMembraneEquilibrium(
         grid, cellDragStiffness, edgeViscousStiffness, workspace, maximumPlateVelocitySolverIterations,
         plateVelocitySolverRelativeTolerance, workQueue);
+
+    // Project resolved plate velocities into the exact area-weighted No-Net-Rotation (NNR) frame (Argus & Gordon 1991),
+    // preserving every edge strain rate and relative plate velocity to machine precision.
+    removeNetRigidRotationOnSphere(grid, grid.cellAreasSquareMeters, workspace.displacementMeters, false);
 
     PlateVelocitySolveOutput output{};
     output.solverIterations = report.iterations;

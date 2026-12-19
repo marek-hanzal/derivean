@@ -131,8 +131,8 @@ std::expected<ColumnFractureStepSummary, std::string> evolveColumnFracture(
         columns.edgeElasticStrain[edgeIndex] = thickness > 1.0 ? (nextIntegral / thickness) : 0.0;
 
         // Smooth Bercovici & Ricard (2012, 2014) thermally activated damage healing with Zener pinning at the ductile
-        // shear-zone BDT root (inactive sutures heal over ~250-500 Myr instead of remaining frozen for trillions of
-        // years, while actively deforming plate boundaries regenerate damage in column-tectonics).
+        // shear-zone BDT root (873 K + mantle-excess coupling so early oceanic boundaries survive spin-up while
+        // inactive scars heal smoothly once unpinned).
         const double meanMantleTemp =
             0.5 * (columns.mantleTemperatureKelvin[first] + columns.mantleTemperatureKelvin[second]);
         const double shearZoneRootTemp = std::min(meanMantleTemp, brittleDuctileTransitionTemperatureKelvin +
@@ -148,7 +148,19 @@ std::expected<ColumnFractureStepSummary, std::string> evolveColumnFracture(
         const double edgeCrustDensity = 0.5 * (columnCrustDensity[first] + columnCrustDensity[second]);
         const double baseByerleeStrength =
             computeLayeredByerleeNormalFaultStrengthPascals(thickness, edgeCrustThickness, edgeCrustDensity, gravity);
-        edgeYieldStrengthPascals[edgeIndex] = baseByerleeStrength * columns.edgeStrengthFactor[edgeIndex];
+
+        // Smooth Lenardic, Moresi & Muhlhaus (2003) cratonic interior brittle-yield strengthening: strictly interior
+        // craton edges (min(keel_i, keel_j) > 0) resist slicing by oceanic faults while continent-ocean coastline edges
+        // (min == 0) allow subduction zones to wrap cleanly along margins; hot sub-continental Wilson-cycle plumes
+        // thermally weaken the craton interior so supercontinents can rift apart.
+        const double interiorKeel =
+            std::min(columns.cratonicKeelThicknessMeters[first], columns.cratonicKeelThicknessMeters[second]);
+        const double cratonStrengthBonus = 1.5 * (interiorKeel / (interiorKeel + 40'000.0));
+        const double plumeExcessKelvin = std::max(0.0, meanMantleTemp - referenceMantleTemperature);
+        const double thermalWeakening = 1.0 / (1.0 + (plumeExcessKelvin / 80.0) * (plumeExcessKelvin / 80.0));
+        const double cratonStrengthMultiplier = 1.0 + cratonStrengthBonus * thermalWeakening;
+        edgeYieldStrengthPascals[edgeIndex] =
+            baseByerleeStrength * cratonStrengthMultiplier * columns.edgeStrengthFactor[edgeIndex];
     }
 
     // 4. Staggered elastic-brittle fracture cascade with Kachanov/Bourdin-Francfort-Marigo undamaged driving stress.

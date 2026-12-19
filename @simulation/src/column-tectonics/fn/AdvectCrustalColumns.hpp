@@ -17,9 +17,9 @@
 
 namespace derivean::simulation::columnTectonics {
 
-// Strictly conservative CFL-substepped second-order MUSCL (Barth-Jespersen 1989) finite-volume crustal transport,
-// Moho-temperature Arrhenius Bird (1991) lower-crustal felsic spreading, and per-substep ridge/subduction crustal
-// differentiation.
+// Strictly conservative CFL-substepped second-order unstructured TVD MUSCL (Darwish & Moukalled 2003; van Leer 1977
+// MC limiter) finite-volume crustal transport, Moho-temperature Arrhenius Bird (1991) lower-crustal felsic spreading,
+// and per-substep ridge/subduction crustal differentiation.
 inline void advectAndDifferentiateCrustalColumns(planetColumns::PlanetColumns& columns,
                                                  std::span<const double> edgeNormalVelocityMetersPerSecond,
                                                  double durationSeconds, std::uint32_t substepCount,
@@ -34,9 +34,7 @@ inline void advectAndDifferentiateCrustalColumns(planetColumns::PlanetColumns& c
     constexpr double basaltDensity = planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
     constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
 
-    LimitedScalarGradient basaltGradient{};
-    LimitedScalarGradient felsicGradient{};
-    LimitedScalarGradient keelGradient{};
+    CrustalScalarGradients scalarGradients{};
 
     std::vector<double> edgeRawBasaltMass(edgeCount, 0.0);
     std::vector<double> edgeRawFelsicMass(edgeCount, 0.0);
@@ -58,9 +56,8 @@ inline void advectAndDifferentiateCrustalColumns(planetColumns::PlanetColumns& c
     std::vector<double> crustAgeMassDelta(cellCount, 0.0);
 
     for (std::uint32_t substep = 0U; substep < substepCount; ++substep) {
-        basaltGradient.compute(grid, columns.basaltThicknessMeters);
-        felsicGradient.compute(grid, columns.felsicThicknessMeters);
-        keelGradient.compute(grid, columns.cratonicKeelThicknessMeters);
+        scalarGradients.computeFused(grid, columns.basaltThicknessMeters, columns.felsicThicknessMeters,
+                                     columns.cratonicKeelThicknessMeters);
 
         std::fill(edgeRawBasaltMass.begin(), edgeRawBasaltMass.end(), 0.0);
         std::fill(edgeRawFelsicMass.begin(), edgeRawFelsicMass.end(), 0.0);
@@ -80,12 +77,15 @@ inline void advectAndDifferentiateCrustalColumns(planetColumns::PlanetColumns& c
             const std::uint32_t downwind = normalVelocity >= 0.0 ? edge.secondCellIndex : edge.firstCellIndex;
             const double sweptArea = std::abs(normalVelocity) * edge.edgeLengthMeters * substepDuration;
 
-            const double faceBasalt =
-                basaltGradient.evaluateFaceValue(edge, upwind, columns.basaltThicknessMeters[upwind]);
-            const double faceFelsic =
-                felsicGradient.evaluateFaceValue(edge, upwind, columns.felsicThicknessMeters[upwind]);
-            const double faceKeel =
-                keelGradient.evaluateFaceValue(edge, upwind, columns.cratonicKeelThicknessMeters[upwind]);
+            const double faceBasalt = CrustalScalarGradients::evaluateUnstructuredTvdFaceValue(
+                edge, upwind, columns.basaltThicknessMeters[upwind], columns.basaltThicknessMeters[downwind],
+                scalarGradients.basaltGradientPerMeter[upwind], false);
+            const double faceFelsic = CrustalScalarGradients::evaluateUnstructuredTvdFaceValue(
+                edge, upwind, columns.felsicThicknessMeters[upwind], columns.felsicThicknessMeters[downwind],
+                scalarGradients.felsicGradientPerMeter[upwind], true);
+            const double faceKeel = CrustalScalarGradients::evaluateUnstructuredTvdFaceValue(
+                edge, upwind, columns.cratonicKeelThicknessMeters[upwind],
+                columns.cratonicKeelThicknessMeters[downwind], scalarGradients.keelGradientPerMeter[upwind], true);
 
             const double rawBasalt = sweptArea * faceBasalt * basaltDensity;
             const double rawFelsic = sweptArea * faceFelsic * felsicDensity;
@@ -155,7 +155,7 @@ inline void advectAndDifferentiateCrustalColumns(planetColumns::PlanetColumns& c
             mantleEnergyDelta[downwind] -= returnMantleEnergy;
             mantleEnergyDelta[upwind] += returnMantleEnergy;
 
-            const double movedKeelVolume = edgeRawKeelVolume[edgeIndex] * keelOutLimiter;
+            const double movedKeelVolume = edgeRawKeelVolume[edgeIndex] * std::min(keelOutLimiter, inLimiter);
             keelVolumeDelta[upwind] -= movedKeelVolume;
             keelVolumeDelta[downwind] += movedKeelVolume;
 

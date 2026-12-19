@@ -5,7 +5,10 @@
 #include "column-fracture/fn/ByerleeLithosphereStrength.hpp"
 #include "column-fracture/fn/MatrixFreeMembraneSolver.hpp"
 #include "column-mantle/fn/EvolveColumnMantle.hpp"
+#include "column-tectonics/fn/AdvectCrustalColumns.hpp"
 #include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
+#include "column-tectonics/fn/SolvePlateVelocity.hpp"
+#include "column-tectonics/fn/SpreadLowerCrust.hpp"
 #include "column-thermal/fn/RadiativeEquilibrium.hpp"
 #include "column-thermal/fn/RadiogenicHeat.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
@@ -249,6 +252,11 @@ void checkSecularTrajectoryAndLevelFiveTiming(int& failures) {
         double maxMantleCmYr = 0.0;
         double maxPlateCmYr = 0.0;
         double maxFelsicKm = 0.0;
+        double minFelsicKm = 1.0e9;
+        double sumFelsicKm = 0.0;
+        std::size_t pureOceanCells = 0U;
+        std::size_t continentCells = 0U;
+        double maxSlabLoad = 0.0;
         constexpr double toCmYr = 100.0 * chronology::secondsPerJulianYear;
         for (std::size_t index = 0U; index < state.columnCount(); ++index) {
             maxMantleCmYr = std::max(maxMantleCmYr, std::hypot(state.mantleVelocityEastMetersPerSecond[index],
@@ -257,12 +265,63 @@ void checkSecularTrajectoryAndLevelFiveTiming(int& failures) {
             maxPlateCmYr = std::max(maxPlateCmYr, std::hypot(state.plateVelocityEastMetersPerSecond[index],
                                                              state.plateVelocityNorthMetersPerSecond[index]) *
                                                       toCmYr);
-            maxFelsicKm = std::max(maxFelsicKm, state.felsicThicknessMeters[index] * 1.0e-3);
+            const double felsicKm = state.felsicThicknessMeters[index] * 1.0e-3;
+            maxFelsicKm = std::max(maxFelsicKm, felsicKm);
+            minFelsicKm = std::min(minFelsicKm, felsicKm);
+            sumFelsicKm += felsicKm;
+            if (felsicKm < 2.0) {
+                ++pureOceanCells;
+            }
+            if (felsicKm >= 15.0) {
+                ++continentCells;
+            }
+            maxSlabLoad = std::max(maxSlabLoad, state.slabPullLoadKilogramsPerSquareMeter[index]);
         }
-        std::printf("  [L5 t=%6.1f Myr] Tm=%6.1f | Hl=%4.1f km | vM=%4.1f vP=%4.1f cm/yr | dmg=%4zu | "
-                    "felsicMax=%4.1f km | elev=[%6.0f..%5.0f] m | step=%.1f ms\n",
-                    elapsedMillionYears, meanMantleTemperature / count, (meanLithosphereMeters / count) / 1000.0,
-                    maxMantleCmYr, maxPlateCmYr, damagedEdges, maxFelsicKm, balance.minimumElevationMeters,
+        double sumDivContPerGyr = 0.0;
+        double sumDivOceanPerGyr = 0.0;
+        std::size_t divContCount = 0U;
+        std::size_t divOceanCount = 0U;
+        const auto& gridRef = *state.grid;
+        std::vector<double> cellDivergence(state.columnCount(), 0.0);
+        for (const auto& edge : gridRef.edges) {
+            const core::Vector3Double vFirst =
+                core::addVectors(core::scaleVector(gridRef.cellEastTangents[edge.firstCellIndex],
+                                                   state.plateVelocityEastMetersPerSecond[edge.firstCellIndex]),
+                                 core::scaleVector(gridRef.cellNorthTangents[edge.firstCellIndex],
+                                                   state.plateVelocityNorthMetersPerSecond[edge.firstCellIndex]));
+            const core::Vector3Double vSecond =
+                core::addVectors(core::scaleVector(gridRef.cellEastTangents[edge.secondCellIndex],
+                                                   state.plateVelocityEastMetersPerSecond[edge.secondCellIndex]),
+                                 core::scaleVector(gridRef.cellNorthTangents[edge.secondCellIndex],
+                                                   state.plateVelocityNorthMetersPerSecond[edge.secondCellIndex]));
+            const double normalVelocity = 0.5 * (core::computeDotProduct(vFirst, edge.outwardTangentFromFirst) -
+                                                 core::computeDotProduct(vSecond, edge.outwardTangentFromSecond));
+            const double flux = normalVelocity * edge.edgeLengthMeters;
+            cellDivergence[edge.firstCellIndex] += flux;
+            cellDivergence[edge.secondCellIndex] -= flux;
+        }
+        for (std::size_t index = 0U; index < state.columnCount(); ++index) {
+            const double divPerGyr = (cellDivergence[index] / std::max(gridRef.cellAreasSquareMeters[index], 1.0)) *
+                                     (1.0e9 * chronology::secondsPerJulianYear);
+            const double felsicKm = state.felsicThicknessMeters[index] * 1.0e-3;
+            if (felsicKm >= 10.0) {
+                sumDivContPerGyr += divPerGyr;
+                ++divContCount;
+            } else if (felsicKm < 2.0) {
+                sumDivOceanPerGyr += divPerGyr;
+                ++divOceanCount;
+            }
+        }
+        const double meanDivCont = divContCount > 0U ? (sumDivContPerGyr / static_cast<double>(divContCount)) : 0.0;
+        const double meanDivOcean = divOceanCount > 0U ? (sumDivOceanPerGyr / static_cast<double>(divOceanCount)) : 0.0;
+        const double oceanPercent = 100.0 * static_cast<double>(pureOceanCells) / count;
+        const double continentPercent = 100.0 * static_cast<double>(continentCells) / count;
+        std::printf("  [L5 t=%6.1f Myr] Tm=%6.1f Tc=%4.0f | vM=%4.1f vP=%4.1f | dmg=%4zu | "
+                    "felsic=[%4.1f/mean=%4.1f/%4.1f] oc=%4.1f%% ct=%4.1f%% | divC=%+5.2f divO=%+5.2f/Gyr | "
+                    "slab=%4.1fe6 | elev=[%6.0f..%5.0f] | step=%.1f ms\n",
+                    elapsedMillionYears, meanMantleTemperature / count, state.core.temperatureKelvin, maxMantleCmYr,
+                    maxPlateCmYr, damagedEdges, minFelsicKm, sumFelsicKm / count, maxFelsicKm, oceanPercent,
+                    continentPercent, meanDivCont, meanDivOcean, maxSlabLoad * 1.0e-6, balance.minimumElevationMeters,
                     balance.maximumElevationMeters, stepMilliseconds);
         (void)meanMelt;
         (void)meanCrustTemperature;
@@ -271,7 +330,7 @@ void checkSecularTrajectoryAndLevelFiveTiming(int& failures) {
     };
 
     reportState(0.0, 0.0);
-    const double checkpointsMillionYears[] = {1.0, 2.0, 5.0, 10.0, 50.0, 100.0, 500.0, 1000.0, 2000.0, 4568.0};
+    const double checkpointsMillionYears[] = {1.0, 2.0, 5.0, 10.0, 50.0, 100.0, 500.0, 1000.0, 2000.0, 3000.0, 4568.0};
     double elapsedMillionYears = 0.0;
     for (const double targetMillionYears : checkpointsMillionYears) {
         while (elapsedMillionYears + 1.0e-6 < targetMillionYears) {
@@ -607,6 +666,210 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
         requireSimulationNear(failures, "Continental thermal blanketing exact energy conservation",
                               afterBlanketing.mantleInternalEnergyJoules, beforeBlanketing.mantleInternalEnergyJoules,
                               1.0e-12 * beforeBlanketing.mantleInternalEnergyJoules, "J");
+    }
+
+    // 6. Pure divergence-free rigid rotation advection sharpness & exact conservation on L4 (90 deg drift).
+    planetColumns::PlanetParameters advectionParameters{};
+    advectionParameters.seed = 0U;
+    advectionParameters.subdivisionLevel = 4U;
+    advectionParameters.mixingAmplitude = 0.0;
+    advectionParameters.uniformInsolationControl = true;
+    auto advectionColumns = planetColumns::initializePlanetColumns(advectionParameters);
+    if (advectionColumns) {
+        const auto& grid = *advectionColumns->grid;
+        constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
+        double initialFelsicMassKilograms = 0.0;
+        for (std::uint32_t cell = 0U; cell < advectionColumns->columnCount(); ++cell) {
+            advectionColumns->surfaceTemperatureKelvin[cell] = 260.0;
+            advectionColumns->mantleTemperatureKelvin[cell] = 1660.0;
+            advectionColumns->surfaceLiquidFraction[cell] = 0.0;
+            advectionColumns->lithosphereThicknessMeters[cell] = 60'000.0;
+            const double area = grid.cellAreasSquareMeters[cell];
+            const bool insideCap = grid.cellDirections[cell].coordinateX > 0.85;
+            const double felsicMeters = insideCap ? 35'000.0 : 0.0;
+            const double felsicMass = felsicMeters * felsicDensity * area;
+            advectionColumns->felsicThicknessMeters[cell] = felsicMeters;
+            advectionColumns->felsicMassKilograms[cell] = felsicMass;
+            advectionColumns->cratonicKeelThicknessMeters[cell] = insideCap ? 140'000.0 : 0.0;
+            initialFelsicMassKilograms += felsicMass;
+        }
+        const double speedEquator = 0.05 / chronology::secondsPerJulianYear;
+        const core::Vector3Double angularVelocity{0.0, 0.0, speedEquator};
+        std::vector<double> edgeNormalVelocity(grid.edges.size(), 0.0);
+        for (std::size_t edgeIndex = 0U; edgeIndex < grid.edges.size(); ++edgeIndex) {
+            const auto& edge = grid.edges[edgeIndex];
+            const auto velocityFirst =
+                core::computeCrossProduct(angularVelocity, grid.cellDirections[edge.firstCellIndex]);
+            const auto velocitySecond =
+                core::computeCrossProduct(angularVelocity, grid.cellDirections[edge.secondCellIndex]);
+            edgeNormalVelocity[edgeIndex] =
+                0.5 * (core::computeDotProduct(velocityFirst, edge.outwardTangentFromFirst) -
+                       core::computeDotProduct(velocitySecond, edge.outwardTangentFromSecond));
+        }
+        columnTectonics::ColumnTectonicsStepSummary advectionSummary{};
+        const double stepDuration = 200.0e6 * chronology::secondsPerJulianYear;
+        columnTectonics::advectAndDifferentiateCrustalColumns(*advectionColumns, edgeNormalVelocity, stepDuration, 60U,
+                                                              advectionSummary);
+        double peakFelsicKilometers = 0.0;
+        double finalFelsicMassKilograms = 0.0;
+        std::size_t leakedCells = 0U;
+        std::size_t sharpContinentCells = 0U;
+        for (std::uint32_t cell = 0U; cell < advectionColumns->columnCount(); ++cell) {
+            const double felsicKilometers = advectionColumns->felsicThicknessMeters[cell] * 1.0e-3;
+            peakFelsicKilometers = std::max(peakFelsicKilometers, felsicKilometers);
+            finalFelsicMassKilograms += advectionColumns->felsicMassKilograms[cell];
+            if (felsicKilometers > 1.0 && felsicKilometers < 15.0) {
+                ++leakedCells;
+            }
+            if (felsicKilometers >= 15.0) {
+                ++sharpContinentCells;
+            }
+        }
+        if (currentTest.verbose) {
+            std::printf("  [Pure 90-deg TVD advection L4] peak=%.1f km | sharpCont=%zu | halo(1..15km)=%zu / %u\n",
+                        peakFelsicKilometers, sharpContinentCells, leakedCells, advectionColumns->columnCount());
+        }
+        requireSimulationNear(failures, "90-deg Superbee TVD advection exact felsic mass conservation",
+                              finalFelsicMassKilograms, initialFelsicMassKilograms,
+                              1.0e-11 * initialFelsicMassKilograms, "kg");
+        requireSimulationCondition(failures, peakFelsicKilometers >= 30.0 && sharpContinentCells >= 175U,
+                                   "90-deg Superbee TVD advection preserves continental peak and sharp shelf area");
+    }
+
+    // 7. No-Net-Rotation (Argus & Gordon 1991): asymmetric one-sided slab pull cannot spin the lithosphere rigidly.
+    auto rotationColumns = planetColumns::initializePlanetColumns(parameters);
+    if (rotationColumns) {
+        const auto& grid = *rotationColumns->grid;
+        for (std::uint32_t cell = 0U; cell < rotationColumns->columnCount(); ++cell) {
+            rotationColumns->surfaceTemperatureKelvin[cell] = 260.0;
+            rotationColumns->mantleTemperatureKelvin[cell] = 1660.0;
+            rotationColumns->surfaceLiquidFraction[cell] = 0.0;
+            rotationColumns->lithosphereThicknessMeters[cell] = 60'000.0;
+        }
+        std::vector<core::Vector3Double> asymmetricSlabPull(rotationColumns->columnCount(), core::Vector3Double{});
+        asymmetricSlabPull[0U] = core::scaleVector(grid.cellEastTangents[0U], 5.0e18);
+        const auto solved = columnTectonics::solveThinViscousSheetPlateVelocity(*rotationColumns, asymmetricSlabPull);
+        core::Vector3Double netAngularMomentum{};
+        double velocityMagnitudeWeight = 0.0;
+        for (std::uint32_t cell = 0U; cell < rotationColumns->columnCount(); ++cell) {
+            const double area = grid.cellAreasSquareMeters[cell];
+            const auto cross =
+                core::computeCrossProduct(grid.cellDirections[cell], solved.plateVelocity3dMetersPerSecond[cell]);
+            netAngularMomentum = core::addVectors(netAngularMomentum, core::scaleVector(cross, area));
+            velocityMagnitudeWeight += area * core::computeVectorLength(solved.plateVelocity3dMetersPerSecond[cell]);
+        }
+        const double relativeNetRotation =
+            velocityMagnitudeWeight > 0.0 ? (core::computeVectorLength(netAngularMomentum) / velocityMagnitudeWeight)
+                                          : 0.0;
+        requireSimulationNear(failures, "No-Net-Rotation plate velocity exact zero global angular momentum",
+                              relativeNetRotation, 0.0, 1.0e-12, "");
+    }
+
+    // 8. Subduction thin-veneer felsic recycling (Cloos 1993; Clift & Vannucchi 2004; Stern & Scholl 2010):
+    // negatively buoyant oceanic column (B_slab > 0) recycles thin felsic veneer while buoyant continent (B_slab == 0)
+    // is immune, conserving exact silicate mass and internal energy.
+    auto recyclingColumns = planetColumns::initializePlanetColumns(parameters);
+    if (recyclingColumns) {
+        const auto& grid = *recyclingColumns->grid;
+        constexpr double basaltDensity = planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
+        constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
+        for (std::uint32_t cell = 0U; cell < recyclingColumns->columnCount(); ++cell) {
+            recyclingColumns->surfaceTemperatureKelvin[cell] = 260.0;
+            recyclingColumns->mantleTemperatureKelvin[cell] = 1660.0;
+            recyclingColumns->surfaceLiquidFraction[cell] = 0.0;
+            recyclingColumns->lithosphereThicknessMeters[cell] = 75'000.0;
+        }
+        // Cell 0: dense subducting oceanic column (18 km basalt + 1.5 km thin felsic veneer -> B_slab > 0).
+        const double areaZero = grid.cellAreasSquareMeters[0U];
+        recyclingColumns->basaltMassKilograms[0U] = 18'000.0 * basaltDensity * areaZero;
+        recyclingColumns->felsicMassKilograms[0U] = 1'500.0 * felsicDensity * areaZero;
+        columnTectonics::recomputeColumnCrustAndMantleTemperatures(*recyclingColumns, 0U);
+        recyclingColumns->slabPullLoadKilogramsPerSquareMeter[0U] =
+            columnTectonics::computeColumnNegativeBuoyancyKilogramsPerSquareMeter(*recyclingColumns, 0U);
+
+        // Cell 1: buoyant continent (18 km basalt + 35 km felsic -> B_slab == 0).
+        const double areaOne = grid.cellAreasSquareMeters[1U];
+        recyclingColumns->basaltMassKilograms[1U] = 18'000.0 * basaltDensity * areaOne;
+        recyclingColumns->felsicMassKilograms[1U] = 35'000.0 * felsicDensity * areaOne;
+        columnTectonics::recomputeColumnCrustAndMantleTemperatures(*recyclingColumns, 1U);
+        recyclingColumns->slabPullLoadKilogramsPerSquareMeter[1U] =
+            columnTectonics::computeColumnNegativeBuoyancyKilogramsPerSquareMeter(*recyclingColumns, 1U);
+
+        const auto sumTotalFelsic = [&]() {
+            double total = 0.0;
+            for (const double mass : recyclingColumns->felsicMassKilograms) {
+                total += mass;
+            }
+            return total;
+        };
+
+        const auto balanceBefore = planetColumns::computePlanetColumnBalance(*recyclingColumns);
+        const double felsicBeforeOcean = sumTotalFelsic();
+        columnTectonics::ColumnTectonicsStepSummary oceanRecycleSummary{};
+        columnTectonics::differentiateCrustalColumnSubstep(*recyclingColumns, 0U, 0.0, 0.5, oceanRecycleSummary);
+        const double felsicAfterOcean = sumTotalFelsic();
+        const double recycledFromOcean =
+            (felsicBeforeOcean + oceanRecycleSummary.arcFelsicProducedKilograms) - felsicAfterOcean;
+
+        const double felsicBeforeContinent = sumTotalFelsic();
+        columnTectonics::ColumnTectonicsStepSummary continentRecycleSummary{};
+        columnTectonics::differentiateCrustalColumnSubstep(*recyclingColumns, 1U, 0.0, 0.5, continentRecycleSummary);
+        const double felsicAfterContinent = sumTotalFelsic();
+        const double recycledFromContinent =
+            (felsicBeforeContinent + continentRecycleSummary.arcFelsicProducedKilograms) - felsicAfterContinent;
+        const auto balanceAfter = planetColumns::computePlanetColumnBalance(*recyclingColumns);
+
+        requireSimulationCondition(failures,
+                                   recyclingColumns->slabPullLoadKilogramsPerSquareMeter[0U] > 1.0e6 &&
+                                       recyclingColumns->slabPullLoadKilogramsPerSquareMeter[1U] == 0.0 &&
+                                       recycledFromOcean > 0.0,
+                                   "Negatively buoyant subducting slab recycles thin felsic veneer");
+        requireSimulationNear(failures, "Buoyant continent (B_slab == 0) zero felsic subduction recycling",
+                              recycledFromContinent, 0.0, 1.0e-6 * felsicBeforeContinent, "kg");
+        const double silicateBefore =
+            balanceBefore.mantleMassKilograms + balanceBefore.basaltMassKilograms + balanceBefore.felsicMassKilograms;
+        const double silicateAfter =
+            balanceAfter.mantleMassKilograms + balanceAfter.basaltMassKilograms + balanceAfter.felsicMassKilograms;
+        requireSimulationNear(failures, "Subduction felsic recycling exact total silicate mass conservation",
+                              silicateAfter, silicateBefore, 1.0e-12 * silicateBefore, "kg");
+        requireSimulationNear(failures, "Subduction felsic recycling exact internal energy conservation",
+                              balanceAfter.totalInternalEnergyJoules, balanceBefore.totalInternalEnergyJoules,
+                              1.0e-12 * balanceBefore.totalInternalEnergyJoules, "J");
+    }
+
+    // 9. Bird (1991) + Molnar & Lyon-Caen (1988) 35 km passive-margin cutoff vs 55 km Tibetan orogen spreading.
+    auto spreadingColumns = planetColumns::initializePlanetColumns(parameters);
+    if (spreadingColumns) {
+        const auto& grid = *spreadingColumns->grid;
+        constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
+        for (std::uint32_t cell = 0U; cell < spreadingColumns->columnCount(); ++cell) {
+            spreadingColumns->surfaceTemperatureKelvin[cell] = 260.0;
+            spreadingColumns->mantleTemperatureKelvin[cell] = 1700.0;
+            spreadingColumns->lithosphereThicknessMeters[cell] = 60'000.0;
+            spreadingColumns->felsicThicknessMeters[cell] = 0.0;
+            spreadingColumns->felsicMassKilograms[cell] = 0.0;
+        }
+        const double areaZero = grid.cellAreasSquareMeters[0U];
+        const auto runSpread = [&](double donorThicknessMeters) {
+            spreadingColumns->felsicThicknessMeters[0U] = donorThicknessMeters;
+            spreadingColumns->felsicMassKilograms[0U] = donorThicknessMeters * felsicDensity * areaZero;
+            spreadingColumns->cratonicKeelThicknessMeters[0U] = std::min(200'000.0, 4.0 * donorThicknessMeters);
+            std::vector<double> edgeRaw(grid.edges.size(), 0.0);
+            std::vector<double> outMass(spreadingColumns->columnCount(), 0.0);
+            std::vector<double> inMass(spreadingColumns->columnCount(), 0.0);
+            std::vector<double> felsicDelta(spreadingColumns->columnCount(), 0.0);
+            std::vector<double> mantleDelta(spreadingColumns->columnCount(), 0.0);
+            std::vector<double> crustEnergyDelta(spreadingColumns->columnCount(), 0.0);
+            std::vector<double> mantleEnergyDelta(spreadingColumns->columnCount(), 0.0);
+            columnTectonics::accumulateLowerCrustalSpreadingFluxes(
+                *spreadingColumns, 1.0e6 * chronology::secondsPerJulianYear, edgeRaw, outMass, inMass, felsicDelta,
+                mantleDelta, crustEnergyDelta, mantleEnergyDelta);
+            return -felsicDelta[0U];
+        };
+        const double cratonOutflow = runSpread(30'000.0);
+        const double orogenOutflow = runSpread(55'000.0);
+        requireSimulationCondition(failures, cratonOutflow == 0.0 && orogenOutflow > 0.0,
+                                   "Molnar-Lyon-Caen 35 km cutoff keeps cratons sharp while spreading 55 km orogens");
     }
 }
 

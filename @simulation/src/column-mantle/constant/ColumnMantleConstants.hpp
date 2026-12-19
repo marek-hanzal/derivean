@@ -55,10 +55,10 @@ inline constexpr double eddyThermalDiffusivityMixingFactor = 0.18;
 inline constexpr double coreBoundaryPlumeExcessFraction = 0.20;
 
 // Continental thermal blanketing & Wilson cycle supercontinent breakup (Gurnis 1988; Coltice et al. 2007; Lenardic et
-// al. 2011): insulating felsic continents (half-blanketing thickness 12 km) suppress sub-continental cold oceanic slab
-// downwelling and accumulate radiogenic/mantle heat beneath supercontinents over ~150 Myr, spontaneously inverting
-// downwellings into rifting mantle plumes that break apart supercontinents and reorganize plate motion.
-inline constexpr double continentalBlanketingHalfThicknessMeters = 12'000.0;
+// al. 2011): insulating mature felsic continents (quadratic response H_f^2 / (H_f^2 + (20 km)^2)) suppress
+// sub-continental cold oceanic slab downwelling and accumulate radiogenic/mantle heat beneath supercontinents over
+// ~150 Myr while leaving thin oceanic/shelf fringes (< 5 km -> < 6% blanketing) free to cool and sink.
+inline constexpr double continentalBlanketingHalfThicknessMeters = 20'000.0;
 inline constexpr double continentalThermalBlanketingTimescaleSeconds = 150.0e6 * chronology::secondsPerJulianYear;
 
 // Screened Helmholtz solver parameters (well-conditioned SPD scalar solve; converges to <1e-5 in ~15-25 iterations).

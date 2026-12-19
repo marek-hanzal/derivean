@@ -47,8 +47,8 @@ namespace {
 } // namespace
 
 PlanetMapPreparationWorker::PlanetMapPreparationWorker()
-    : preparationWorkQueue_(std::make_unique<core::WorkQueue>(computePreparationWorkerThreadCount(),
-                                                              core::threading::ThreadQualityOfService::PerformanceCore)),
+    : preparationWorkQueue_(std::make_unique<core::WorkQueue>(
+          computePreparationWorkerThreadCount(), core::threading::ThreadQualityOfService::PerformanceCore)),
       workerThread_([this]() {
           runWorkerLoop();
       }) {

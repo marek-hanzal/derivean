@@ -13,20 +13,22 @@ namespace derivean::simulation::columnTectonics {
 
 // Intentional simplification (replaces full 3D non-Newtonian power-law Stokes plate rheology):
 // 2D thin-viscous-sheet plate velocity balance (England & McKenzie 1982; Tackley 2000; Mallard et al. 2016)
-// where cold intact lithosphere has effective viscosity eta_plate = 1e23 Pa*s (governed by cold surface-to-BDT rock,
-// independent of hot asthenospheric temperature swings) and AT1 fractured plate-boundary fault zones soften by 200x
-// down to eta_fault = 5e20 Pa*s (consistent with Byerlee-yielding ~50 MPa fault strength at ~5e-14 s^-1 boundary strain
-// rate over ~150 km cell spacing), keeping plate interiors coherent while localizing divergence/convergence onto
-// faults.
+// where cold intact oceanic lithosphere has effective viscosity eta_plate = 1e23 Pa*s (rising up to 5e23 Pa*s in
+// cold dry cratons via Lenardic et al. 2003) and AT1 fractured plate-boundary fault zones soften by 100x down to
+// eta_fault = 1e21 Pa*s, keeping plate interiors rigid while allowing Earth-like 2-8 cm/yr plate speeds driven by
+// eclogitized slab pull, ridge push, and mantle drag across 0 -> 4.568 Gyr.
 inline constexpr double intactLithosphereViscosityPascalSeconds = 1.0e23;
 inline constexpr double fracturedFaultViscosityRatio = 1.0e-2;
 
 // Subduction slab-pull coupling scaling (Turcotte & Schubert 2014 Eq. 6.378; Forsyth & Uyeda 1975; Conrad &
-// Lithgow-Bertelloni 2002): net surface transmission efficiency (~12% of raw upper-mantle slab negative buoyancy after
-// bending and viscous mantle resistance) over effective slab length L_slab = min(500 km, 0.20 * D_mantle) ->
-// ~1.0-1.5e12 N/m on Earth (comparable to mid-ocean ridge push without overspeeding small micro-plates).
+// Lithgow-Bertelloni 2002; Cloos 1993; Ito & Kennedy 1971): net surface transmission efficiency (~8% of raw
+// upper-mantle slab negative buoyancy after bending and viscous mantle resistance; Conrad & Lithgow-Bertelloni 2002
+// report ~5-15% net surface transmission) over effective slab length L_slab = min(500 km, 0.20 * D_mantle) with
+// smooth basalt->eclogite transformation above 25 km lithospheric maturity, yielding ~1.2-2.5e12 N/m on mature
+// terrestrial oceanic trenches.
 inline constexpr double referenceSubductedSlabLengthMeters = 500'000.0;
-inline constexpr double slabPullTransmissionEfficiency = 0.12;
+inline constexpr double slabPullTransmissionEfficiency = 0.07;
+inline constexpr double eclogitizationMaturityLithosphereScaleMeters = 25'000.0;
 inline constexpr double oceanicBathymetryContrastScaleMeters = 250.0;
 inline constexpr double mantleConvergenceSymmetryVelocityMetersPerSecond = 0.02 / chronology::secondsPerJulianYear;
 
@@ -45,11 +47,19 @@ inline constexpr double subductionRecyclingTimescaleSeconds = 4.0e6 * chronology
 inline constexpr double subductionArcFelsicConversionFraction = 0.25;
 inline constexpr double maximumFelsicCrustThicknessMeters = 65'000.0;
 
-// Lower-crustal ductile gravitational spreading of hot thickened felsic orogens (Bird 1991; McKenzie et al. 2000):
-// Poiseuille channel flow q = -(Delta_rho_eff * g * H_f^3 / (12 * eta_lc(T_Moho))) * grad(H_f) with Arrhenian
-// Moho-temperature wet-quartz/plagioclase viscosity (E_a = 240 kJ/mol, eta_ref = 5e19 Pa*s at 1050 K). Cold 30-35 km
-// cratons (T_Moho ~ 700 K, eta_lc > 10^23 Pa*s) keep sharp continental margins for billions of years, whereas hot
-// >45 km orogens (T_Moho > 1050 K, eta_lc ~ 10^19-10^20 Pa*s) smoothly relax into ~40-55 km Tibetan plateaus.
+// Lower-crustal ductile gravitational spreading of hot thickened felsic orogens (Bird 1991; McKenzie et al. 2000;
+// Molnar & Lyon-Caen 1988; Jaupart & Mareschal 2003): Poiseuille channel flow
+//   q = -(Delta_rho_eff * g * H_ductile^3 / (12 * eta_lc(T_Moho))) * grad(H_excess)
+// where H_ductile = max(0, H_f - 15 km) is the ductile lower-crustal channel below the brittle upper crust,
+// H_excess = max(0, H_f - 35 km) is the excess head above the Molnar & Lyon-Caen (1988) 35 km cratonic support limit,
+// and T_Moho includes conductive lithospheric depth plus crustal radiogenic self-heating A_rad * H_f^2 / (2 * k_c)
+// (A_rad = 0.8 uW/m^3 bulk continental crust, k_c = 2.5 W/(m*K), Jaupart & Mareschal 2003). Cold <=35 km cratons have
+// H_excess = 0 and preserve razor-sharp coastlines for billions of years, while >45 km Himalayan/Tibetan orogens reach
+// T_Moho ~ 1100-1250 K and relax smoothly into ~40-55 km plateaus instead of piling up to >100 km.
+inline constexpr double lowerCrustPlateauThresholdMeters = 35'000.0;
+inline constexpr double upperCrustBrittleLidThicknessMeters = 15'000.0;
+inline constexpr double bulkContinentalRadiogenicHeatProductionWattsPerCubicMeter = 0.8e-6;
+inline constexpr double continentalCrustThermalConductivityWattsPerMeterKelvin = 2.5;
 inline constexpr double lowerCrustReferenceViscosityPascalSeconds = 5.0e19;
 inline constexpr double lowerCrustReferenceTemperatureKelvin = 1050.0;
 inline constexpr double lowerCrustActivationEnergyJoulesPerMole = 240'000.0;
@@ -68,9 +78,30 @@ inline constexpr double maximumCratonicKeelThicknessMeters = 200'000.0;
 inline constexpr double cratonicViscosityStiffeningFactor = 4.0;
 inline constexpr double cratonicKeelStiffeningScaleMeters = 60'000.0;
 
-// Mechanical damage maintenance along actively deforming plate boundaries (Bercovici & Ricard 2012, 2014).
+// Visco-plastic tectonic plate-boundary yield & nucleation (Tackley 2000; Mallard et al. 2016; Bercovici & Ricard
+// 2014): Effective hydrated/serpentinized fault-zone yield stress saturates smoothly from shallow cohesion (15 MPa)
+// toward Mallard et al. (2016, Nature) ~45 MPa terrestrial plate-tectonic fault-root limit via sigma_y = sigma_0 +
+// sigma_sat * (P / (P + P_sat)) (30 MPa sat, P_sat = 300 MPa -> ~30 MPa over hot 20 km plumes, ~36-40 MPa across mature
+// 35-55 km oceanic plates & margins, and 3x = ~110-120 MPa inside cold cratons via Lenardic et al. 2003), sustaining
+// active mobile-lid plates all the way to 4.568 Gyr without freezing at 3-4 Gyr.
+inline constexpr double tectonicEffectiveYieldCohesionPascals = 15.0e6;
+inline constexpr double tectonicEffectiveYieldSaturationPascals = 30.0e6;
+inline constexpr double tectonicEffectiveYieldOverburdenScalePascals = 300.0e6;
+inline constexpr double tectonicDamageNucleationTimescaleSeconds = 12.0e6 * chronology::secondsPerJulianYear;
+
+// Mechanical damage maintenance along actively deforming plate boundaries vs. cold cratonic suturing (Bercovici &
+// Ricard 2012, 2014; Lenardic, Moresi & Muhlhaus 2003):
+// - activeBoundaryDamageReferenceStrainRatePerSecond = 3.0e-16 s^-1 (~0.2 cm/yr across 216 km) keeps active oceanic
+//   ridges, trenches, and continental margins razor-sharp at D -> 0.999 from early spin-up through 4.568 Gyr.
+// - cratonicSutureReferenceStrainRatePerSecond = 1.5e-15 s^-1 (~1.0 cm/yr across 216 km) and 40 Myr suture timescale
+//   smoothly weld abandoned interior scars trapped inside cold drifting cratons (min(keel_i, keel_j) > 0) unless heated
+//   by an active sub-continental Wilson-cycle plume.
 inline constexpr double activeBoundaryDamageReferenceStrainRatePerSecond = 3.0e-16;
-inline constexpr double activeBoundaryDamageMaintenanceTimescaleSeconds = 15.0e6 * chronology::secondsPerJulianYear;
+inline constexpr double activeBoundaryDamageMaintenanceTimescaleSeconds = 12.0e6 * chronology::secondsPerJulianYear;
+inline constexpr double cratonicSutureReferenceStrainRatePerSecond = 1.5e-15;
+inline constexpr double cratonicSutureHealingTimescaleSeconds = 40.0e6 * chronology::secondsPerJulianYear;
+inline constexpr double cratonicSutureKeelScaleMeters = 40'000.0;
+inline constexpr double cratonicPlumeThermalWeakeningScaleKelvin = 80.0;
 
 // Numerical CFL overflow guard only (must never activate on physical terrestrial runs, where v_p ~ 1-12 cm/yr).
 inline constexpr double maximumNumericalPlateSpeedMetersPerSecond = 0.50 / chronology::secondsPerJulianYear;

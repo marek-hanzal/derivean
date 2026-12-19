@@ -14,20 +14,28 @@
 namespace derivean::simulation::columnTectonics {
 
 // Pure Archimedes negative buoyancy load of a lithospheric column relative to underlying asthenosphere [kg/m^2]
-// (Cloos 1993; Turcotte & Schubert 2014 Ch. 6):
-//   B_slab = max(0, 0.5*rho_m*alpha_V*(T_m - T_s)*H_L - (rho_m - rho_b)*H_b - (rho_m - rho_f)*H_f - dRho_k*H_k)
-// Young hot oceanic crust and buoyant felsic continents naturally yield 0 (never subduct); cold mature oceanic
-// lithosphere yields positive negative-buoyancy load (> 0 kg/m^2) driving subduction slab pull.
+// (Cloos 1993; Ito & Kennedy 1971; Turcotte & Schubert 2014 Ch. 6 Eq. 6.378):
+//   B_slab = max(0, 0.5*rho_m*alpha_V*(T_m - T_s)*H_L - (rho_m - rho_b)*H_b_buoyant - (rho_m - rho_f)*H_f - dRho_k*H_k)
+// Thin oceanic basalt (<= 7 km) in mature descending oceanic lithosphere transforms to dense eclogite below ~40-60 km
+// depth (smooth maturity weighting H_L^2 / (H_L^2 + (25 km)^2)), giving Cloos (1993)'s ~20-30 Myr oceanic neutral
+// buoyancy crossover while thick oceanic plateaus (> 7 km basalt), buoyant felsic continents, and cratonic keels
+// remain permanently unsubductable (B_slab = 0).
 [[nodiscard]] inline double computeColumnNegativeBuoyancyKilogramsPerSquareMeter(
     const planetColumns::PlanetColumns& columns, std::uint32_t columnIndex) noexcept {
     constexpr double mantleDensity = planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
     constexpr double alpha = planetColumns::mantleThermalExpansionCoefficientPerKelvin;
+    const double lithosphereThickness = columns.lithosphereThicknessMeters[columnIndex];
     const double coolingContrast =
         std::max(0.0, columns.mantleTemperatureKelvin[columnIndex] - columns.surfaceTemperatureKelvin[columnIndex]);
-    const double thermalExcessLoad =
-        0.5 * mantleDensity * alpha * coolingContrast * columns.lithosphereThicknessMeters[columnIndex];
-    const double basaltBuoyancy = (mantleDensity - planetColumns::referenceBasaltDensityKilogramsPerCubicMeter) *
-                                  columns.basaltThicknessMeters[columnIndex];
+    const double thermalExcessLoad = 0.5 * mantleDensity * alpha * coolingContrast * lithosphereThickness;
+    const double basaltThickness = columns.basaltThicknessMeters[columnIndex];
+    const double normalOceanicBasalt = std::min(basaltThickness, equilibriumRidgeBasaltThicknessMeters);
+    const double plateauExcessBasalt = std::max(0.0, basaltThickness - equilibriumRidgeBasaltThicknessMeters);
+    const double maturityRatio = lithosphereThickness / eclogitizationMaturityLithosphereScaleMeters;
+    const double eclogitizedFraction = (maturityRatio * maturityRatio) / (1.0 + maturityRatio * maturityRatio);
+    const double buoyantBasaltThickness = normalOceanicBasalt * (1.0 - eclogitizedFraction) + plateauExcessBasalt;
+    const double basaltBuoyancy =
+        (mantleDensity - planetColumns::referenceBasaltDensityKilogramsPerCubicMeter) * buoyantBasaltThickness;
     const double felsicBuoyancy = (mantleDensity - planetColumns::referenceFelsicDensityKilogramsPerCubicMeter) *
                                   columns.felsicThicknessMeters[columnIndex];
     const double keelBuoyancy = planetColumns::cratonicKeelDensityDeficitKilogramsPerCubicMeter *
@@ -104,9 +112,19 @@ inline void computeSlabPullForces(planetColumns::PlanetColumns& columns,
         const auto& normal = grid.cellDirections[cellIndex];
         pullForce =
             core::subtractVectors(pullForce, core::scaleVector(normal, core::computeDotProduct(pullForce, normal)));
+
+        // A single subducting oceanic column can pull at most one slab width (~sqrt(A_i)), preventing multi-edge
+        // double-counting when a column borders several adjacent damaged edges at a trench corner or triple junction.
+        const double cellWidthMeters = std::sqrt(std::max(grid.cellAreasSquareMeters[cellIndex], 1.0));
+        const double maximumSingleSlabForceNewtons =
+            slabPullTransmissionEfficiency * loadSelf * gravity * effectiveSlabLength * cellWidthMeters;
+        double pullMagnitude = core::computeVectorLength(pullForce);
+        if (pullMagnitude > maximumSingleSlabForceNewtons && maximumSingleSlabForceNewtons > 0.0) {
+            pullForce = core::scaleVector(pullForce, maximumSingleSlabForceNewtons / pullMagnitude);
+            pullMagnitude = maximumSingleSlabForceNewtons;
+        }
         outSlabPullForcesNewtons[cellIndex] = pullForce;
 
-        const double pullMagnitude = core::computeVectorLength(pullForce);
         if (pullMagnitude > 1.0e-6) {
             const core::Vector3Double unitPull = core::scaleVector(pullForce, 1.0 / pullMagnitude);
             columns.slabPullDirectionEast[cellIndex] =

@@ -141,8 +141,8 @@ inline void transportMantleThermalEnergy(planetColumns::PlanetColumns& columns,
                 // oceans (b_i = 0) permit cold slab downwelling; insulating continents attenuate cold downwelling
                 // beneath themselves and accumulate heat toward +Delta T_plume over ~150 Myr, triggering breakup.
                 const double felsicThickness = columns.felsicThicknessMeters[cellIndex];
-                const double blanketingFactor =
-                    felsicThickness / (felsicThickness + continentalBlanketingHalfThicknessMeters);
+                const double felsicRatio = felsicThickness / continentalBlanketingHalfThicknessMeters;
+                const double blanketingFactor = (felsicRatio * felsicRatio) / (1.0 + felsicRatio * felsicRatio);
 
                 double rawDelta = 0.0;
                 if (divergence > 0.0) {

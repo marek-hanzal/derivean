@@ -16,8 +16,11 @@ namespace derivean::simulation::planetColumns {
 inline constexpr std::uint32_t minimumSeedHarmonicDegree = 2U;
 inline constexpr std::uint32_t maximumSeedHarmonicDegree = 10U;
 inline constexpr double seedSpectrumAmplitudeExponent = 1.25;
-inline constexpr std::size_t edgeFabricWaveCount = 24U;
-inline constexpr double edgeStrengthHeterogeneityAmplitude = 0.18;
+inline constexpr std::size_t edgeFabricWaveCount = 36U;
+// Crustal fracture-toughness heterogeneity amplitude (+/-28% peak, ~11% RMS; Scholz 2002) deflects propagating
+// Mode-I cracks off the 60-degree icosahedral Voronoi grid axes into organic meandering fault belts without stranding
+// cracks in isolated weak pockets.
+inline constexpr double edgeStrengthHeterogeneityAmplitude = 0.28;
 
 namespace detail {
 

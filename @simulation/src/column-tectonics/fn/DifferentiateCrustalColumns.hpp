@@ -8,6 +8,7 @@
 #include "planet-columns/schema/PlanetColumns.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 
@@ -75,6 +76,7 @@ inline void differentiateCrustalColumnSubstep(planetColumns::PlanetColumns& colu
                 columns.basaltMassKilograms[cellIndex] + columns.felsicMassKilograms[cellIndex];
             const double freshFraction = std::clamp(emplacedMass / std::max(updatedCrustMass, 1.0), 0.0, 1.0);
             columns.crustAgeSeconds[cellIndex] *= (1.0 - freshFraction);
+            columns.cratonicKeelThicknessMeters[cellIndex] *= (1.0 - freshFraction);
             columns.lithosphereThicknessMeters[cellIndex] =
                 std::max(minLith, columns.lithosphereThicknessMeters[cellIndex] * (1.0 - freshFraction) +
                                       youngRidgeLithosphereThicknessMeters * freshFraction);
@@ -103,20 +105,93 @@ inline void differentiateCrustalColumnSubstep(planetColumns::PlanetColumns& colu
                 std::min(subductionArcFelsicConversionFraction * totalSubductedBasalt, felsicCapacityMass);
             const double recycledToMantleMass = totalSubductedBasalt - arcFelsicMass;
 
-            const double preSubductionCrustMass =
-                columns.basaltMassKilograms[cellIndex] + columns.felsicMassKilograms[cellIndex];
-            const double recycledEnergy =
-                preSubductionCrustMass > 0.0
-                    ? (recycledToMantleMass * (columns.crustInternalEnergyJoules[cellIndex] / preSubductionCrustMass))
-                    : 0.0;
+            const double preSubductionBasaltMass = columns.basaltMassKilograms[cellIndex];
+            const double preSubductionCrustMass = preSubductionBasaltMass + columns.felsicMassKilograms[cellIndex];
+            const double crustSpecificEnergy =
+                preSubductionCrustMass > 0.0 ? (columns.crustInternalEnergyJoules[cellIndex] / preSubductionCrustMass)
+                                             : 0.0;
+
+            // Cloos (1993) / Clift & Vannucchi (2004) / Stern & Scholl (2010) subduction erosion & thin-veneer
+            // recycling: negatively buoyant oceanic columns (B_slab > 0) drag any thin subductable felsic sediment or
+            // rifted sliver down into the mantle with the descending basalt slab, conserving exact mass and energy;
+            // buoyant continents have B_slab == 0 so felsicSubductionCoupling == 0 identically (never subduct).
+            const double slabLoad = columns.slabPullLoadKilogramsPerSquareMeter[cellIndex];
+            const double subductedBasaltFraction = totalSubductedBasalt / std::max(preSubductionBasaltMass, 1.0);
+            const double felsicSubductionCoupling = slabLoad > 0.0 ? (slabLoad / (slabLoad + 1.0e6)) : 0.0;
+            const double recycledFelsicMass =
+                columns.felsicMassKilograms[cellIndex] * subductedBasaltFraction * felsicSubductionCoupling;
+            const double recycledEnergy = (recycledToMantleMass + recycledFelsicMass) * crustSpecificEnergy;
 
             columns.basaltMassKilograms[cellIndex] -= totalSubductedBasalt;
-            columns.felsicMassKilograms[cellIndex] += arcFelsicMass;
-            columns.mantleMassKilograms[cellIndex] += recycledToMantleMass;
+            columns.felsicMassKilograms[cellIndex] -= recycledFelsicMass;
+            columns.cratonicKeelThicknessMeters[cellIndex] *=
+                (1.0 - subductedBasaltFraction * felsicSubductionCoupling);
+            columns.mantleMassKilograms[cellIndex] += recycledToMantleMass + recycledFelsicMass;
             columns.crustInternalEnergyJoules[cellIndex] -= recycledEnergy;
             columns.mantleInternalEnergyJoules[cellIndex] += recycledEnergy;
 
-            const double addedFelsicThickness = arcFelsicMass / (felsicDensity * area);
+            // Emplace 60% of arc felsic melt locally and 40% across adjacent overriding (less negatively buoyant /
+            // higher) neighbor columns to model the ~250-350 km magmatic arc belt width (Stern 2002; Rapp & Watson
+            // 1995) with exact compensating mantle return flow & energy conservation.
+            const auto& grid = *columns.grid;
+            const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
+            const double selfLoad = columns.slabPullLoadKilogramsPerSquareMeter[cellIndex];
+            double overridingWeightSum = 0.0;
+            std::array<double, 6U> overridingWeights{};
+            std::array<std::uint32_t, 6U> overridingNeighbors{};
+            for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][slot];
+                const auto& edge = grid.edges[edgeIndex];
+                const std::uint32_t neighborIndex =
+                    (edge.firstCellIndex == cellIndex) ? edge.secondCellIndex : edge.firstCellIndex;
+                const double buoyancyAdvantage =
+                    std::max(0.0, selfLoad - columns.slabPullLoadKilogramsPerSquareMeter[neighborIndex]);
+                const double elevationAdvantage =
+                    std::max(0.0, columns.elevationMeters[neighborIndex] - columns.elevationMeters[cellIndex]);
+                // Spread arc felsic melt strictly onto overriding (less negatively buoyant or higher) neighbors —
+                // never backward onto the dense subducting oceanic plate.
+                const double weight = buoyancyAdvantage / std::max(selfLoad, 1.0e5) + elevationAdvantage / 1000.0;
+                overridingWeights[slot] = weight;
+                overridingNeighbors[slot] = neighborIndex;
+                overridingWeightSum += weight;
+            }
+
+            double distributedFelsicMass = 0.0;
+            if (overridingWeightSum > 0.0 && arcFelsicMass > 0.0) {
+                const double targetDistributed = 0.40 * arcFelsicMass;
+                for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                    const std::uint32_t neighbor = overridingNeighbors[slot];
+                    const double neighborArea = std::max(grid.cellAreasSquareMeters[neighbor], 1.0);
+                    const double neighborCapacity =
+                        std::max(0.0, maximumFelsicCrustThicknessMeters - columns.felsicThicknessMeters[neighbor]) *
+                        felsicDensity * neighborArea;
+                    const double share = std::min({targetDistributed * (overridingWeights[slot] / overridingWeightSum),
+                                                   neighborCapacity, 0.05 * columns.mantleMassKilograms[neighbor]});
+                    if (!(share > 0.0)) {
+                        continue;
+                    }
+                    const double movedCrustEnergy = share * crustSpecificEnergy;
+                    const double returnMantleEnergy = share * (columns.mantleInternalEnergyJoules[neighbor] /
+                                                               std::max(columns.mantleMassKilograms[neighbor], 1.0));
+                    columns.felsicMassKilograms[neighbor] += share;
+                    columns.mantleMassKilograms[neighbor] -= share;
+                    columns.mantleMassKilograms[cellIndex] += share;
+                    columns.crustInternalEnergyJoules[cellIndex] -= movedCrustEnergy;
+                    columns.crustInternalEnergyJoules[neighbor] += movedCrustEnergy;
+                    columns.mantleInternalEnergyJoules[neighbor] -= returnMantleEnergy;
+                    columns.mantleInternalEnergyJoules[cellIndex] += returnMantleEnergy;
+                    columns.cratonicKeelThicknessMeters[neighbor] =
+                        std::min(maximumCratonicKeelThicknessMeters,
+                                 columns.cratonicKeelThicknessMeters[neighbor] +
+                                     cratonicKeelPerFelsicThicknessRatio * (share / (felsicDensity * neighborArea)));
+                    recomputeColumnCrustAndMantleTemperatures(columns, neighbor);
+                    distributedFelsicMass += share;
+                }
+            }
+
+            const double localFelsicMass = arcFelsicMass - distributedFelsicMass;
+            columns.felsicMassKilograms[cellIndex] += localFelsicMass;
+            const double addedFelsicThickness = localFelsicMass / (felsicDensity * area);
             columns.cratonicKeelThicknessMeters[cellIndex] = std::min(
                 maximumCratonicKeelThicknessMeters, columns.cratonicKeelThicknessMeters[cellIndex] +
                                                         cratonicKeelPerFelsicThicknessRatio * addedFelsicThickness);
