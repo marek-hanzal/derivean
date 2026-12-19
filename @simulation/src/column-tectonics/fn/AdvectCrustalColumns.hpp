@@ -61,6 +61,7 @@ struct CellTransferSnapshot {
     double crustSpecificEnergyJoulesPerKilogram = 0.0;
     double mantleSpecificEnergyJoulesPerKilogram = 0.0;
     double crustAgeSeconds = 0.0;
+    double relaxedCrustalMassPerAreaKilogramsPerSquareMeter = 0.0;
     double lithosphereThicknessMeters = 0.0;
     double inverseAreaPerSquareMeter = 1.0;
 };
@@ -352,6 +353,8 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
                         .mantleSpecificEnergyJoulesPerKilogram =
                             columns.mantleInternalEnergyJoules[cellIndex] / std::max(mantleMass, 1.0),
                         .crustAgeSeconds = columns.crustAgeSeconds[cellIndex],
+                        .relaxedCrustalMassPerAreaKilogramsPerSquareMeter =
+                            columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[cellIndex],
                         .lithosphereThicknessMeters = columns.lithosphereThicknessMeters[cellIndex],
                         .inverseAreaPerSquareMeter = 1.0 / cellArea,
                     };
@@ -369,6 +372,8 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
                     const double oldCrustMass =
                         columns.basaltMassKilograms[columnIndex] + columns.felsicMassKilograms[columnIndex];
                     const double oldAgeMass = oldCrustMass * selfSnapshot.crustAgeSeconds;
+                    const double oldRelaxedLoadMass =
+                        oldCrustMass * selfSnapshot.relaxedCrustalMassPerAreaKilogramsPerSquareMeter;
 
                     double basaltDelta = 0.0;
                     double felsicDelta = 0.0;
@@ -377,6 +382,7 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
                     double mantleEnergyDelta = 0.0;
                     double keelVolumeDelta = 0.0;
                     double ageMassDelta = 0.0;
+                    double relaxedLoadMassDelta = 0.0;
                     double lithosphereSquaredAreaDelta = 0.0;
 
                     const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[columnIndex];
@@ -395,6 +401,7 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
                         double signedReturnMantleEnergy = 0.0;
                         double signedKeel = 0.0;
                         double signedAge = 0.0;
+                        double signedRelaxedLoad = 0.0;
 
                         if (commitEdge.directionSign != 0.0) {
                             const bool forward = commitEdge.directionSign > 0.0;
@@ -424,6 +431,9 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
                             signedReturnMantleEnergy = commitEdge.directionSign * returnMantleEnergy;
                             signedKeel = commitEdge.directionSign * movedKeelVolume;
                             signedAge = commitEdge.directionSign * (movedCrustMass * upwindSnapshot.crustAgeSeconds);
+                            signedRelaxedLoad =
+                                commitEdge.directionSign *
+                                (movedCrustMass * upwindSnapshot.relaxedCrustalMassPerAreaKilogramsPerSquareMeter);
 
                             if (sign * commitEdge.directionSign < 0.0) {
                                 const double upwindLithosphere = upwindSnapshot.lithosphereThicknessMeters;
@@ -452,6 +462,9 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
                                 spreadDirection * (spreadMass * donorSnapshot.crustSpecificEnergyJoulesPerKilogram);
                             signedReturnMantleEnergy +=
                                 spreadDirection * (spreadMass * receiverSnapshot.mantleSpecificEnergyJoulesPerKilogram);
+                            signedRelaxedLoad +=
+                                spreadDirection *
+                                (spreadMass * donorSnapshot.relaxedCrustalMassPerAreaKilogramsPerSquareMeter);
                         }
 
                         basaltDelta -= sign * signedBasalt;
@@ -461,6 +474,7 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
                         mantleEnergyDelta += sign * signedReturnMantleEnergy;
                         keelVolumeDelta -= sign * signedKeel;
                         ageMassDelta -= sign * signedAge;
+                        relaxedLoadMassDelta -= sign * signedRelaxedLoad;
                     }
 
                     columns.basaltMassKilograms[columnIndex] =
@@ -492,6 +506,8 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
                     if (newCrustMass > 0.0) {
                         columns.crustAgeSeconds[columnIndex] =
                             std::max(0.0, (oldAgeMass + ageMassDelta) / newCrustMass);
+                        columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[columnIndex] =
+                            std::max(0.0, (oldRelaxedLoadMass + relaxedLoadMassDelta) / newCrustMass);
                     }
                     recomputeColumnCrustAndMantleTemperaturesWithInverseArea(columns, columnIndex, inverseArea);
                 }

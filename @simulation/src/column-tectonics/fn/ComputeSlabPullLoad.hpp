@@ -98,6 +98,7 @@ inline void computeSlabPullForces(planetColumns::PlanetColumns& columns,
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                 const double loadSelf = columns.slabPullLoadKilogramsPerSquareMeter[cellIndex];
                 if (!(loadSelf > 1.0)) {
+                    columns.slabPullForceNewtonsPerMeter[cellIndex] = 0.0;
                     columns.slabPullDirectionEast[cellIndex] = 0.0;
                     columns.slabPullDirectionNorth[cellIndex] = 0.0;
                     continue;
@@ -183,6 +184,8 @@ inline void computeSlabPullForces(planetColumns::PlanetColumns& columns,
                 }
                 outSlabPullForcesNewtons[cellIndex] = pullForce;
 
+                columns.slabPullForceNewtonsPerMeter[cellIndex] =
+                    cellWidthMeters > 0.0 ? (pullMagnitude / cellWidthMeters) : 0.0;
                 if (pullMagnitude > 1.0e-6) {
                     const core::Vector3Double unitPull = core::scaleVector(pullForce, 1.0 / pullMagnitude);
                     columns.slabPullDirectionEast[cellIndex] =

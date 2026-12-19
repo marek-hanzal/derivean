@@ -19,8 +19,11 @@ inline constexpr std::uint32_t coarsePlanetarySubdivisionLevel = 3U;
 // 2,562 cells — default planetary grid preset.
 inline constexpr std::uint32_t standardPlanetarySubdivisionLevel = 4U;
 
-// 10,242 cells — high-detail planetary grid preset.
+// 10,242 cells — high-detail planetary grid preset (~224 km spacing).
 inline constexpr std::uint32_t highDetailPlanetarySubdivisionLevel = 5U;
+
+// 40,962 cells — default planetary grid preset (~112 km spacing, resolving lithospheric flexure & narrow arcs).
+inline constexpr std::uint32_t ultraDetailPlanetarySubdivisionLevel = 6U;
 
 inline constexpr std::uint32_t defaultPlanetaryLloydRelaxationIterations = 16U;
 

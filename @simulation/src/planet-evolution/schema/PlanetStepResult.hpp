@@ -1,5 +1,6 @@
 #pragma once
 
+#include "column-flexure/schema/ColumnFlexureStepSummary.hpp"
 #include "column-fracture/schema/ColumnFractureResult.hpp"
 #include "column-mantle/fn/EvolveColumnMantle.hpp"
 #include "column-tectonics/schema/ColumnTectonicsResult.hpp"
@@ -14,6 +15,7 @@ struct PlanetStepResult {
     columnMantle::ColumnMantleStepSummary mantle{};
     columnFracture::ColumnFractureStepSummary fracture{};
     columnTectonics::ColumnTectonicsStepSummary tectonics{};
+    columnFlexure::ColumnFlexureStepSummary flexure{};
 };
 
 } // namespace derivean::simulation::planetEvolution

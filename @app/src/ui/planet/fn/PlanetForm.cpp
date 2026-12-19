@@ -144,7 +144,7 @@ std::expected<engine::planetRun::Configuration, std::string> readForm(Rml::Eleme
     }
     engine::planetRun::Configuration configuration{};
     configuration.seed = *seed;
-    configuration.surfaceRefinements = world::voronoiSphere::highDetailPlanetarySubdivisionLevel;
+    configuration.surfaceRefinements = world::voronoiSphere::ultraDetailPlanetarySubdivisionLevel;
     configuration.stepCount = *steps;
     configuration.targetStep = *target;
     configuration.mixingAmplitude = amplitude;

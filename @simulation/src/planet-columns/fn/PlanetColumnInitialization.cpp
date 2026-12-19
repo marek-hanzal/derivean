@@ -117,10 +117,12 @@ std::expected<PlanetColumns, std::string> initializePlanetColumns(const PlanetPa
     columns.crustTemperatureKelvin.assign(count, parameters.initialPotentialTemperatureKelvin);
     columns.crustInternalEnergyJoules.assign(count, 0.0);
     columns.crustAgeSeconds.assign(count, 0.0);
+    columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter.assign(count, 0.0);
     columns.waterMassKilograms.assign(count, 0.0);
 
     columns.basaltThicknessMeters.assign(count, 0.0);
     columns.felsicThicknessMeters.assign(count, 0.0);
+    columns.flexuralDeflectionMeters.assign(count, 0.0);
     columns.elevationMeters.assign(count, 0.0);
 
     columns.mantleVelocityEastMetersPerSecond.assign(count, 0.0);
@@ -134,6 +136,7 @@ std::expected<PlanetColumns, std::string> initializePlanetColumns(const PlanetPa
     columns.strainRatePerSecond.assign(count, 0.0);
     columns.brittleDamage.assign(count, 0.0);
     columns.slabPullLoadKilogramsPerSquareMeter.assign(count, 0.0);
+    columns.slabPullForceNewtonsPerMeter.assign(count, 0.0);
     columns.slabPullDirectionEast.assign(count, 0.0);
     columns.slabPullDirectionNorth.assign(count, 0.0);
 
@@ -170,6 +173,8 @@ std::expected<PlanetColumns, std::string> initializePlanetColumns(const PlanetPa
 
         columns.mantleMassKilograms[columnIndex] = mantleMass;
         columns.basaltMassKilograms[columnIndex] = basaltMass;
+        const double actualAreaSquareMeters = std::max(columns.grid->cellAreasSquareMeters[columnIndex], 1.0);
+        columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[columnIndex] = basaltMass / actualAreaSquareMeters;
         columns.mantleTemperatureKelvin[columnIndex] = columnTemperatureKelvin;
         columns.mantleInternalEnergyJoules[columnIndex] =
             mantleMass * mantleSpecificHeatCapacityJoulesPerKilogramKelvin * columnTemperatureKelvin;

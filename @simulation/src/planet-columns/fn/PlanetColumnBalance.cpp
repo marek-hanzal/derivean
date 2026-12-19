@@ -152,8 +152,10 @@ std::expected<void, std::string> validatePlanetColumnsState(const PlanetColumns&
         !hasColumnCount(columns.solidificationTimeSeconds) || !hasColumnCount(columns.basaltMassKilograms) ||
         !hasColumnCount(columns.felsicMassKilograms) || !hasColumnCount(columns.cratonicKeelThicknessMeters) ||
         !hasColumnCount(columns.crustTemperatureKelvin) || !hasColumnCount(columns.crustInternalEnergyJoules) ||
-        !hasColumnCount(columns.crustAgeSeconds) || !hasColumnCount(columns.waterMassKilograms) ||
-        !hasColumnCount(columns.basaltThicknessMeters) || !hasColumnCount(columns.felsicThicknessMeters) ||
+        !hasColumnCount(columns.crustAgeSeconds) ||
+        !hasColumnCount(columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter) ||
+        !hasColumnCount(columns.waterMassKilograms) || !hasColumnCount(columns.basaltThicknessMeters) ||
+        !hasColumnCount(columns.felsicThicknessMeters) || !hasColumnCount(columns.flexuralDeflectionMeters) ||
         !hasColumnCount(columns.elevationMeters) || !hasColumnCount(columns.mantleVelocityEastMetersPerSecond) ||
         !hasColumnCount(columns.mantleVelocityNorthMetersPerSecond) ||
         !hasColumnCount(columns.basalTractionEastPascals) || !hasColumnCount(columns.basalTractionNorthPascals) ||
@@ -161,9 +163,10 @@ std::expected<void, std::string> validatePlanetColumnsState(const PlanetColumns&
         !hasColumnCount(columns.plateVelocityNorthMetersPerSecond) || !hasColumnCount(columns.tectonicStressPascals) ||
         !hasColumnCount(columns.strainRatePerSecond) || !hasColumnCount(columns.brittleDamage) ||
         !hasColumnCount(columns.slabPullLoadKilogramsPerSquareMeter) ||
-        !hasColumnCount(columns.slabPullDirectionEast) || !hasColumnCount(columns.slabPullDirectionNorth) ||
-        columns.edgeStrengthFactor.size() != edges || columns.edgeFractureTimeSeconds.size() != edges ||
-        columns.edgeElasticStrain.size() != edges || columns.edgeDamage.size() != edges) {
+        !hasColumnCount(columns.slabPullForceNewtonsPerMeter) || !hasColumnCount(columns.slabPullDirectionEast) ||
+        !hasColumnCount(columns.slabPullDirectionNorth) || columns.edgeStrengthFactor.size() != edges ||
+        columns.edgeFractureTimeSeconds.size() != edges || columns.edgeElasticStrain.size() != edges ||
+        columns.edgeDamage.size() != edges) {
         return std::unexpected("PlanetColumns SoA array sizes do not match carrier grid");
     }
     if (!std::isfinite(columns.core.massKilograms) || !(columns.core.massKilograms > 0.0) ||
@@ -190,9 +193,14 @@ std::expected<void, std::string> validatePlanetColumnsState(const PlanetColumns&
             !(columns.lithosphereThicknessMeters[index] > 0.0) || !std::isfinite(columns.elevationMeters[index]) ||
             !std::isfinite(columns.cratonicKeelThicknessMeters[index]) ||
             columns.cratonicKeelThicknessMeters[index] < 0.0 || !std::isfinite(columns.crustAgeSeconds[index]) ||
-            columns.crustAgeSeconds[index] < 0.0 || !std::isfinite(columns.brittleDamage[index]) ||
+            columns.crustAgeSeconds[index] < 0.0 ||
+            !std::isfinite(columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[index]) ||
+            columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[index] < 0.0 ||
+            !std::isfinite(columns.flexuralDeflectionMeters[index]) || !std::isfinite(columns.brittleDamage[index]) ||
             columns.brittleDamage[index] < 0.0 || !std::isfinite(columns.slabPullLoadKilogramsPerSquareMeter[index]) ||
             columns.slabPullLoadKilogramsPerSquareMeter[index] < 0.0 ||
+            !std::isfinite(columns.slabPullForceNewtonsPerMeter[index]) ||
+            columns.slabPullForceNewtonsPerMeter[index] < 0.0 ||
             !std::isfinite(columns.plateVelocityEastMetersPerSecond[index]) ||
             !std::isfinite(columns.plateVelocityNorthMetersPerSecond[index]) ||
             !std::isfinite(columns.mantleVelocityEastMetersPerSecond[index]) ||

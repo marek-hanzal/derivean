@@ -21,6 +21,7 @@ void computeColumnIsostasy(PlanetColumns& columns) noexcept {
     const std::uint32_t count = grid.totalCellCount;
     columns.basaltThicknessMeters.resize(count, 0.0);
     columns.felsicThicknessMeters.resize(count, 0.0);
+    columns.flexuralDeflectionMeters.assign(count, 0.0);
     columns.elevationMeters.resize(count, 0.0);
     if (count == 0U) {
         return;

@@ -471,8 +471,15 @@ inline bool differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
                 columns.mantleInternalEnergyJoules[selfCell] =
                     std::max(1.0, columns.mantleInternalEnergyJoules[selfCell] + mantleEnergyChange);
 
+                const double inverseArea = 1.0 / std::max(grid.cellAreasSquareMeters[selfCell], 1.0);
                 if (freshRidgeFraction > 0.0) {
+                    const double updatedCrustMassPerArea =
+                        (columns.basaltMassKilograms[selfCell] + columns.felsicMassKilograms[selfCell]) * inverseArea;
                     columns.crustAgeSeconds[selfCell] *= (1.0 - freshRidgeFraction);
+                    columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[selfCell] =
+                        columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[selfCell] *
+                            (1.0 - freshRidgeFraction) +
+                        updatedCrustMassPerArea * freshRidgeFraction;
                     columns.cratonicKeelThicknessMeters[selfCell] *= (1.0 - freshRidgeFraction);
                     columns.lithosphereThicknessMeters[selfCell] =
                         std::max(minimumLithosphereMeters,
@@ -482,11 +489,20 @@ inline bool differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
                 if (recycleFraction > 0.0) {
                     columns.cratonicKeelThicknessMeters[selfCell] *= (1.0 - recycleFraction);
                 }
-                const double inverseArea = 1.0 / std::max(grid.cellAreasSquareMeters[selfCell], 1.0);
                 if (felsicChange > 0.0) {
                     const double addedFelsicMeters = (felsicChange * inverseArea) / felsicDensity;
                     const double newFelsicMeters =
                         (columns.felsicMassKilograms[selfCell] * inverseArea) / felsicDensity;
+                    const double updatedCrustMass =
+                        columns.basaltMassKilograms[selfCell] + columns.felsicMassKilograms[selfCell];
+                    // Magmatic arc emplacement partitions ~50% into deep Moho underplating (locally compensated;
+                    // Watts 2001 Ch. 5) and ~50% into upper-crustal volcanic edifice loading that flexes the plate.
+                    const double underplateBlend =
+                        0.5 * std::clamp(felsicChange / std::max(updatedCrustMass, 1.0), 0.0, 1.0);
+                    const double updatedCrustMassPerArea = updatedCrustMass * inverseArea;
+                    columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[selfCell] =
+                        columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[selfCell] * (1.0 - underplateBlend) +
+                        updatedCrustMassPerArea * underplateBlend;
                     const double maturityRatio = newFelsicMeters / cratonicKeelMaturityFelsicScaleMeters;
                     const double maturityWeight =
                         (maturityRatio * maturityRatio) / (1.0 + maturityRatio * maturityRatio);

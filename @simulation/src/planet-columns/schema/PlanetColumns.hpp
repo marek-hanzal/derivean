@@ -37,11 +37,13 @@ struct PlanetColumns {
     std::vector<double> crustTemperatureKelvin;
     std::vector<double> crustInternalEnergyJoules;
     std::vector<double> crustAgeSeconds;
+    std::vector<double> relaxedCrustalMassPerAreaKilogramsPerSquareMeter;
     std::vector<double> waterMassKilograms;
 
-    // --- Derived Column Geometry (exact Airy + Pratt isostasy from column masses & lithosphere) ---
+    // --- Derived Column Geometry (Airy + Pratt isostasy & spherical elastic lithospheric flexure) ---
     std::vector<double> basaltThicknessMeters;
     std::vector<double> felsicThicknessMeters;
+    std::vector<double> flexuralDeflectionMeters;
     std::vector<double> elevationMeters;
 
     // --- Decoupled Mantle Flow & Basal Coupling (position + time interface) ---
@@ -57,6 +59,7 @@ struct PlanetColumns {
     std::vector<double> strainRatePerSecond;
     std::vector<double> brittleDamage;
     std::vector<double> slabPullLoadKilogramsPerSquareMeter;
+    std::vector<double> slabPullForceNewtonsPerMeter;
     std::vector<double> slabPullDirectionEast;
     std::vector<double> slabPullDirectionNorth;
 

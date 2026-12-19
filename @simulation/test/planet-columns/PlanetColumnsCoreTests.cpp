@@ -1,6 +1,10 @@
 #include "SimulationTestSupport.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
+#include "column-flexure/constant/ColumnFlexureConstants.hpp"
+#include "column-flexure/fn/EffectiveElasticThickness.hpp"
+#include "column-flexure/fn/EvolveColumnFlexure.hpp"
+#include "column-flexure/fn/SolveSphericalFlexure.hpp"
 #include "column-fracture/constant/ColumnFractureConstants.hpp"
 #include "column-fracture/fn/ByerleeLithosphereStrength.hpp"
 #include "column-fracture/fn/MatrixFreeMembraneSolver.hpp"
@@ -424,7 +428,14 @@ void checkSecularTrajectoryAndLevelFiveTiming(int& failures) {
             std::memcmp(leftActive.mantleTemperatureKelvin.data(), rightActive.mantleTemperatureKelvin.data(),
                         leftActive.mantleTemperatureKelvin.size() * sizeof(double)) == 0 &&
             std::memcmp(leftActive.edgeDamage.data(), rightActive.edgeDamage.data(),
-                        leftActive.edgeDamage.size() * sizeof(double)) == 0;
+                        leftActive.edgeDamage.size() * sizeof(double)) == 0 &&
+            std::memcmp(leftActive.flexuralDeflectionMeters.data(), rightActive.flexuralDeflectionMeters.data(),
+                        leftActive.flexuralDeflectionMeters.size() * sizeof(double)) == 0 &&
+            std::memcmp(leftActive.relaxedCrustalMassPerAreaKilogramsPerSquareMeter.data(),
+                        rightActive.relaxedCrustalMassPerAreaKilogramsPerSquareMeter.data(),
+                        leftActive.relaxedCrustalMassPerAreaKilogramsPerSquareMeter.size() * sizeof(double)) == 0 &&
+            std::memcmp(leftActive.slabPullForceNewtonsPerMeter.data(), rightActive.slabPullForceNewtonsPerMeter.data(),
+                        leftActive.slabPullForceNewtonsPerMeter.size() * sizeof(double)) == 0;
         requireSimulationCondition(failures, activeBitwiseEqual,
                                    "1T == 4T exact bitwise parity on active 4.568 Gyr tectonics");
     }
@@ -1253,6 +1264,285 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
     }
 }
 
+void checkElasticLithosphericFlexurePhysics(int& failures) {
+    // 1. Exact spherical harmonic admittance closed form (Turcotte, Willemann, Haxby & Norberry 1981; Watts 2001):
+    //    For uniform rigidity D on a sphere of radius R and load q_l * P_l(cos theta),
+    //      w_exact = q_l / (rho_m * g + D * (l*(l+1)/R^2)^2) * P_l(cos theta).
+    planetColumns::PlanetParameters parameters{};
+    parameters.seed = 0U;
+    parameters.subdivisionLevel = 4U;
+    parameters.mixingAmplitude = 0.0;
+    auto sphereColumns = planetColumns::initializePlanetColumns(parameters);
+    requireSimulationCondition(failures, sphereColumns.has_value(), "Flexure spherical harmonic fixture initializes");
+    if (!sphereColumns) {
+        return;
+    }
+    const auto& grid = *sphereColumns->grid;
+    const std::uint32_t cellCount = grid.totalCellCount;
+    const double radiusMeters = grid.planetRadiusMeters;
+    const double gravity = sphereColumns->parameters.surfaceGravityMetersPerSecondSquared;
+    const double foundationStiffness = planetColumns::referenceMantleDensityKilogramsPerCubicMeter * gravity;
+    const double uniformRigidity = columnFlexure::computeIntactFlexuralRigidityNewtonMeters(45'000.0);
+    const std::vector<double> rigidities(cellCount, uniformRigidity);
+    columnFlexure::SphericalFlexureWorkspace solverWorkspace{};
+    core::WorkQueue workQueue(4U);
+
+    const auto evaluateLegendrePolynomial = [](std::uint32_t degree, double cosineTheta) noexcept {
+        if (degree == 0U) {
+            return 1.0;
+        }
+        double previous = 1.0;
+        double current = cosineTheta;
+        for (std::uint32_t order = 2U; order <= degree; ++order) {
+            const double next = ((2.0 * static_cast<double>(order) - 1.0) * cosineTheta * current -
+                                 (static_cast<double>(order) - 1.0) * previous) /
+                                static_cast<double>(order);
+            previous = current;
+            current = next;
+        }
+        return current;
+    };
+
+    for (const std::uint32_t degree : {6U, 12U, 20U}) {
+        const double wavenumberSquared =
+            (static_cast<double>(degree) * static_cast<double>(degree + 1U)) / (radiusMeters * radiusMeters);
+        const double loadAmplitudePascals = 1.0e8;
+        const double exactAmplitudeMeters =
+            loadAmplitudePascals / (foundationStiffness + uniformRigidity * wavenumberSquared * wavenumberSquared);
+
+        std::vector<double> rightHandSideNewtons(cellCount, 0.0);
+        for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+            const double harmonicValue = evaluateLegendrePolynomial(degree, grid.cellDirections[cell].coordinateY);
+            rightHandSideNewtons[cell] = grid.cellAreasSquareMeters[cell] * loadAmplitudePascals * harmonicValue;
+        }
+
+        std::vector<double> deflectionSingleThread(cellCount, 0.0);
+        std::vector<double> deflectionMultiThread(cellCount, 0.0);
+        const auto reportSingle = columnFlexure::solveSphericalElasticFlexure(
+            grid, rigidities, foundationStiffness, rightHandSideNewtons, deflectionSingleThread, solverWorkspace,
+            columnFlexure::maximumFlexureSolverIterations, 1.0e-8, nullptr);
+        const auto reportMulti = columnFlexure::solveSphericalElasticFlexure(
+            grid, rigidities, foundationStiffness, rightHandSideNewtons, deflectionMultiThread, solverWorkspace,
+            columnFlexure::maximumFlexureSolverIterations, 1.0e-8, &workQueue);
+
+        const bool bitwiseParity =
+            std::memcmp(deflectionSingleThread.data(), deflectionMultiThread.data(), cellCount * sizeof(double)) == 0;
+        requireSimulationCondition(failures, bitwiseParity && reportSingle.iterations == reportMulti.iterations,
+                                   "Spherical biharmonic flexure solver achieves exact 1T == 4T bitwise parity");
+
+        double squaredErrorSum = 0.0;
+        double squaredReferenceSum = 0.0;
+        for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+            const double exactValue =
+                exactAmplitudeMeters * evaluateLegendrePolynomial(degree, grid.cellDirections[cell].coordinateY);
+            const double error = deflectionSingleThread[cell] - exactValue;
+            const double weight = grid.cellSolidAnglesSteradians[cell];
+            squaredErrorSum += weight * error * error;
+            squaredReferenceSum += weight * exactValue * exactValue;
+        }
+        const double relativeL2Error = std::sqrt(squaredErrorSum / std::max(squaredReferenceSum, 1.0e-30));
+        requireSimulationCondition(failures, relativeL2Error < 0.025,
+                                   "Spherical biharmonic flexure matches exact Turcotte et al. (1981) Y_l admittance");
+    }
+
+    // 2. Burov & Diament (1995) / Watts (2001) effective elastic thickness regimes: young ridge, mature ocean,
+    //    decoupled hot thickened orogen, and coupled cold cratonic shield.
+    const auto setColumnState = [&](std::uint32_t cell, double surfaceKelvin, double mantleKelvin,
+                                    double lithosphereMeters, double basaltMeters, double felsicMeters,
+                                    double keelMeters) noexcept {
+        const double area = grid.cellAreasSquareMeters[cell];
+        sphereColumns->surfaceTemperatureKelvin[cell] = surfaceKelvin;
+        sphereColumns->mantleTemperatureKelvin[cell] = mantleKelvin;
+        sphereColumns->surfaceLiquidFraction[cell] = 0.0;
+        sphereColumns->lithosphereThicknessMeters[cell] = lithosphereMeters;
+        sphereColumns->basaltThicknessMeters[cell] = basaltMeters;
+        sphereColumns->felsicThicknessMeters[cell] = felsicMeters;
+        sphereColumns->basaltMassKilograms[cell] =
+            basaltMeters * planetColumns::referenceBasaltDensityKilogramsPerCubicMeter * area;
+        sphereColumns->felsicMassKilograms[cell] =
+            felsicMeters * planetColumns::referenceFelsicDensityKilogramsPerCubicMeter * area;
+        sphereColumns->cratonicKeelThicknessMeters[cell] = keelMeters;
+        sphereColumns->brittleDamage[cell] = 0.0;
+    };
+    setColumnState(0U, 270.0, 1660.0, 10'000.0, 7'000.0, 0.0, 0.0);        // Young ridge
+    setColumnState(1U, 270.0, 1660.0, 95'000.0, 7'000.0, 0.0, 0.0);        // Mature ocean
+    setColumnState(2U, 270.0, 1660.0, 55'000.0, 0.0, 55'000.0, 0.0);       // Hot thickened orogen
+    setColumnState(3U, 270.0, 1660.0, 95'000.0, 0.0, 35'000.0, 160'000.0); // Cold cratonic shield
+    const double ridgeElasticThickness = columnFlexure::computeEffectiveElasticThicknessMeters(*sphereColumns, 0U);
+    const double oceanElasticThickness = columnFlexure::computeEffectiveElasticThicknessMeters(*sphereColumns, 1U);
+    const double orogenElasticThickness = columnFlexure::computeEffectiveElasticThicknessMeters(*sphereColumns, 2U);
+    const double cratonElasticThickness = columnFlexure::computeEffectiveElasticThicknessMeters(*sphereColumns, 3U);
+    requireSimulationCondition(failures, ridgeElasticThickness > 2'000.0 && ridgeElasticThickness < 6'000.0,
+                               "Young mid-ocean ridge has thin elastic core (2-6 km)");
+    requireSimulationCondition(failures, oceanElasticThickness > 25'000.0 && oceanElasticThickness < 38'000.0,
+                               "Mature oceanic lithosphere tracks Watts (2001) 450 C elastic thickness (25-38 km)");
+    requireSimulationCondition(failures, orogenElasticThickness > 8'000.0 && orogenElasticThickness < 25'000.0,
+                               "Hot thickened orogen decouples crust and mantle per Burov & Diament (1995)");
+    requireSimulationCondition(failures,
+                               cratonElasticThickness > 45'000.0 &&
+                                   cratonElasticThickness <= columnFlexure::maximumEffectiveElasticThicknessMeters,
+                               "Cold cratonic shield couples crust and keel to high elastic thickness (45-80 km)");
+
+    // 3. Orogenic foreland basin (Beaumont 1981), rift-flank uplift shoulders (Weissel & Karner 1989), and
+    //    exact exponential viscoelastic relaxation + broken-plate subduction trench & outer rise (Caldwell et al.
+    //    1976).
+    planetColumns::PlanetParameters levelFiveParameters = parameters;
+    levelFiveParameters.subdivisionLevel = 5U;
+    auto flexureColumns = planetColumns::initializePlanetColumns(levelFiveParameters);
+    requireSimulationCondition(failures, flexureColumns.has_value(), "L=5 flexure landform fixture initializes");
+    if (!flexureColumns) {
+        return;
+    }
+    const auto& levelFiveGrid = *flexureColumns->grid;
+    const std::uint32_t levelFiveCells = levelFiveGrid.totalCellCount;
+    constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
+    constexpr double basaltDensity = planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
+
+    // 3a. Orogenic mountain belt on cold craton -> negative flexural foreland basin flanking the range.
+    const double cratonThicknessMeters = 35'000.0;
+    const double mountainExcessMeters = 15'000.0;
+    for (std::uint32_t cell = 0U; cell < levelFiveCells; ++cell) {
+        const double area = levelFiveGrid.cellAreasSquareMeters[cell];
+        const bool inMountainCap = levelFiveGrid.cellDirections[cell].coordinateY > 0.996; // ~5 deg radius cap
+        const double felsicThickness = cratonThicknessMeters + (inMountainCap ? mountainExcessMeters : 0.0);
+        flexureColumns->surfaceTemperatureKelvin[cell] = 270.0;
+        flexureColumns->mantleTemperatureKelvin[cell] = 1660.0;
+        flexureColumns->surfaceLiquidFraction[cell] = 0.0;
+        flexureColumns->lithosphereThicknessMeters[cell] = 95'000.0;
+        flexureColumns->cratonicKeelThicknessMeters[cell] = 140'000.0;
+        flexureColumns->basaltMassKilograms[cell] = 0.0;
+        flexureColumns->felsicMassKilograms[cell] = felsicThickness * felsicDensity * area;
+        flexureColumns->relaxedCrustalMassPerAreaKilogramsPerSquareMeter[cell] = cratonThicknessMeters * felsicDensity;
+        flexureColumns->brittleDamage[cell] = 0.0;
+        flexureColumns->slabPullForceNewtonsPerMeter[cell] = 0.0;
+        flexureColumns->slabPullDirectionEast[cell] = 0.0;
+        flexureColumns->slabPullDirectionNorth[cell] = 0.0;
+    }
+    planetColumns::computeColumnIsostasy(*flexureColumns);
+    const time::PhysicalInterval zeroInterval{.beginSeconds = time::ExactSeconds{0},
+                                              .durationSeconds = time::ExactSeconds{0}};
+    auto mountainFlexure = columnFlexure::evolveColumnFlexure(*flexureColumns, zeroInterval, {}, &workQueue);
+    requireSimulationCondition(failures, mountainFlexure.has_value(), "Orogenic mountain flexure step succeeds");
+    if (mountainFlexure) {
+        double minimumFlankDeflection = 0.0;
+        double maximumPeakDeflection = 0.0;
+        world::CompensatedSum meanDeflectionSum{};
+        world::CompensatedSum solidAngleSum{};
+        for (std::uint32_t cell = 0U; cell < levelFiveCells; ++cell) {
+            const double coordinateY = levelFiveGrid.cellDirections[cell].coordinateY;
+            const double deflection = flexureColumns->flexuralDeflectionMeters[cell];
+            if (coordinateY > 0.996) {
+                maximumPeakDeflection = std::max(maximumPeakDeflection, deflection);
+            } else if (coordinateY > 0.985) {
+                minimumFlankDeflection = std::min(minimumFlankDeflection, deflection);
+            }
+            world::accumulate(meanDeflectionSum, levelFiveGrid.cellSolidAnglesSteradians[cell] * deflection);
+            world::accumulate(solidAngleSum, levelFiveGrid.cellSolidAnglesSteradians[cell]);
+        }
+        const double globalMeanDeflection = world::combined(meanDeflectionSum) / world::combined(solidAngleSum);
+        requireSimulationCondition(
+            failures, maximumPeakDeflection > 100.0 && minimumFlankDeflection < -150.0,
+            "Unrelaxed continental orogen creates elastic peak support and flanking foreland basin");
+        requireSimulationNear(failures, "Flexural elevation departure preserves exact zero global mean",
+                              globalMeanDeflection, 0.0, 1.0e-10, "m");
+    }
+
+    // 3b. Continental rift unloading on cold craton -> lifted Weissel & Karner (1989) rift-flank shoulders.
+    for (std::uint32_t cell = 0U; cell < levelFiveCells; ++cell) {
+        const double area = levelFiveGrid.cellAreasSquareMeters[cell];
+        const bool inRiftFloor = std::abs(levelFiveGrid.cellDirections[cell].coordinateY) < 0.03;
+        const double felsicThickness = inRiftFloor ? 23'000.0 : cratonThicknessMeters;
+        flexureColumns->felsicMassKilograms[cell] = felsicThickness * felsicDensity * area;
+        flexureColumns->relaxedCrustalMassPerAreaKilogramsPerSquareMeter[cell] = cratonThicknessMeters * felsicDensity;
+        flexureColumns->brittleDamage[cell] = inRiftFloor ? 0.95 : 0.0;
+    }
+    planetColumns::computeColumnIsostasy(*flexureColumns);
+    auto riftFlexure = columnFlexure::evolveColumnFlexure(*flexureColumns, zeroInterval, {}, &workQueue);
+    requireSimulationCondition(failures, riftFlexure.has_value(), "Continental rift unloading flexure succeeds");
+    if (riftFlexure) {
+        double minimumRiftFloorOffset = 0.0;
+        double maximumRiftShoulderOffset = 0.0;
+        for (std::uint32_t cell = 0U; cell < levelFiveCells; ++cell) {
+            const double absoluteCoordinateY = std::abs(levelFiveGrid.cellDirections[cell].coordinateY);
+            const double deflection = flexureColumns->flexuralDeflectionMeters[cell];
+            if (absoluteCoordinateY < 0.03) {
+                minimumRiftFloorOffset = std::min(minimumRiftFloorOffset, deflection);
+            } else if (absoluteCoordinateY < 0.09) {
+                maximumRiftShoulderOffset = std::max(maximumRiftShoulderOffset, deflection);
+            }
+        }
+        requireSimulationCondition(failures, minimumRiftFloorOffset < -150.0 && maximumRiftShoulderOffset > 250.0,
+                                   "Continental rift unloading deepens rift canyon and lifts flanking rift shoulders");
+    }
+
+    // 3c. Broken-plate linear subduction trench arc + seaward outer rise (Caldwell et al. 1976; Turcotte & Schubert
+    //     2014): equatorial trench belt pulling northward creates deep trench depression & southern seaward outer rise.
+    std::vector<std::uint32_t> trenchCells;
+    for (std::uint32_t cell = 0U; cell < levelFiveCells; ++cell) {
+        const double area = levelFiveGrid.cellAreasSquareMeters[cell];
+        const double coordinateY = levelFiveGrid.cellDirections[cell].coordinateY;
+        const double coordinateX = levelFiveGrid.cellDirections[cell].coordinateX;
+        flexureColumns->lithosphereThicknessMeters[cell] = 90'000.0;
+        flexureColumns->cratonicKeelThicknessMeters[cell] = 0.0;
+        flexureColumns->basaltMassKilograms[cell] = 7'000.0 * basaltDensity * area;
+        flexureColumns->felsicMassKilograms[cell] = 0.0;
+        flexureColumns->relaxedCrustalMassPerAreaKilogramsPerSquareMeter[cell] = 7'000.0 * basaltDensity;
+        flexureColumns->brittleDamage[cell] = 0.0;
+        flexureColumns->slabPullForceNewtonsPerMeter[cell] = 0.0;
+        flexureColumns->slabPullDirectionEast[cell] = 0.0;
+        flexureColumns->slabPullDirectionNorth[cell] = 0.0;
+        if (std::abs(coordinateY) < 0.025 && coordinateX > 0.7) {
+            flexureColumns->brittleDamage[cell] = 0.99;
+            flexureColumns->slabPullForceNewtonsPerMeter[cell] = 2.0e12;
+            flexureColumns->slabPullDirectionNorth[cell] = 1.0;
+            trenchCells.push_back(cell);
+        }
+    }
+    planetColumns::computeColumnIsostasy(*flexureColumns);
+    auto trenchFlexure = columnFlexure::evolveColumnFlexure(*flexureColumns, zeroInterval, {}, &workQueue);
+    requireSimulationCondition(failures, trenchFlexure.has_value() && !trenchCells.empty(),
+                               "Subduction trench flexure step succeeds");
+    if (trenchFlexure && !trenchCells.empty()) {
+        double deepestTrenchDeflection = 0.0;
+        double maximumSeawardOuterRise = -1.0e9;
+        for (const std::uint32_t trenchCell : trenchCells) {
+            deepestTrenchDeflection =
+                std::min(deepestTrenchDeflection, flexureColumns->flexuralDeflectionMeters[trenchCell]);
+        }
+        for (std::uint32_t cell = 0U; cell < levelFiveCells; ++cell) {
+            const double coordinateY = levelFiveGrid.cellDirections[cell].coordinateY;
+            const double coordinateX = levelFiveGrid.cellDirections[cell].coordinateX;
+            if (coordinateY < -0.025 && coordinateY > -0.10 && coordinateX > 0.75) {
+                maximumSeawardOuterRise =
+                    std::max(maximumSeawardOuterRise, flexureColumns->flexuralDeflectionMeters[cell]);
+            }
+        }
+        requireSimulationCondition(failures, deepestTrenchDeflection < -600.0 && maximumSeawardOuterRise > 60.0,
+                                   "Active subduction slab pull carves deep oceanic trench and seaward outer rise");
+    }
+
+    // 3d. Viscoelastic Maxwell relaxation exact exponential decay (Beaumont 1981; Watts 2001).
+    const double elasticThicknessZero = columnFlexure::computeEffectiveElasticThicknessMeters(*flexureColumns, 0U);
+    const double expectedTauSeconds =
+        columnFlexure::computeFlexuralRelaxationTimescaleSeconds(elasticThicknessZero, 0.0);
+    const double areaZero = levelFiveGrid.cellAreasSquareMeters[0U];
+    const double actualMassPerArea = flexureColumns->basaltMassKilograms[0U] / areaZero;
+    const double initialAnomaly = 1.0e7;
+    flexureColumns->relaxedCrustalMassPerAreaKilogramsPerSquareMeter[0U] = actualMassPerArea - initialAnomaly;
+    const time::PhysicalInterval oneTauInterval{
+        .beginSeconds = time::ExactSeconds{0},
+        .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(std::llround(expectedTauSeconds))},
+    };
+    auto relaxedResult = columnFlexure::evolveColumnFlexure(*flexureColumns, oneTauInterval, {}, &workQueue);
+    requireSimulationCondition(failures, relaxedResult.has_value(), "Viscoelastic relaxation step succeeds");
+    if (relaxedResult) {
+        const double remainingAnomaly =
+            actualMassPerArea - flexureColumns->relaxedCrustalMassPerAreaKilogramsPerSquareMeter[0U];
+        requireSimulationNear(failures, "Viscoelastic crustal load anomaly decays by exact exp(-1) over one tau_flex",
+                              remainingAnomaly, initialAnomaly * std::exp(-1.0), 1.0e-5 * initialAnomaly, "kg/m^2");
+    }
+}
+
 } // namespace
 
 int runPlanetColumnsCoreTests() {
@@ -1264,6 +1554,7 @@ int runPlanetColumnsCoreTests() {
     checkStepSizeConvergence(failures);
     checkFractureMechanicsClosedFormsAndCrackTipConcentration(failures);
     checkMantleConvectionAndSlabBuoyancyPhysics(failures);
+    checkElasticLithosphericFlexurePhysics(failures);
     checkSecularTrajectoryAndLevelFiveTiming(failures);
     return failures;
 }

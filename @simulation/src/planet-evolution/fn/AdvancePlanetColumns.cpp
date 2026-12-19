@@ -1,6 +1,7 @@
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
+#include "column-flexure/fn/EvolveColumnFlexure.hpp"
 #include "column-fracture/fn/ByerleeLithosphereStrength.hpp"
 #include "column-fracture/fn/EvolveColumnFracture.hpp"
 #include "column-mantle/fn/EvolveColumnMantle.hpp"
@@ -139,8 +140,20 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
         result.tectonics.subductedBasaltRecycledKilograms += tectonics->subductedBasaltRecycledKilograms;
         result.tectonics.arcFelsicProducedKilograms += tectonics->arcFelsicProducedKilograms;
 
-        // Recompute final Airy + Pratt isostasy from updated basalt, felsic, cratonic keel, and lithosphere columns.
+        // Recompute final Airy + Pratt isostasy from updated basalt, felsic, cratonic keel, and lithosphere columns,
+        // then apply spherical elastic lithospheric flexure (foreland basins, rift shoulders, and subduction trenches).
         planetColumns::computeColumnIsostasy(result.columns);
+        auto flexure =
+            columnFlexure::evolveColumnFlexure(result.columns, substepInterval, inputs.cancellation, inputs.workQueue);
+        if (!flexure) {
+            return std::unexpected("Column flexure: " + flexure.error());
+        }
+        result.flexure.solverIterations += flexure->solverIterations;
+        result.flexure.solverRelativeResidual = flexure->solverRelativeResidual;
+        result.flexure.maximumEffectiveElasticThicknessMeters = std::max(
+            result.flexure.maximumEffectiveElasticThicknessMeters, flexure->maximumEffectiveElasticThicknessMeters);
+        result.flexure.minimumFlexuralDeflectionMeters = flexure->minimumFlexuralDeflectionMeters;
+        result.flexure.maximumFlexuralDeflectionMeters = flexure->maximumFlexuralDeflectionMeters;
     }
     result.columns.revision = committedColumns.revision + 1U;
 
