@@ -14,11 +14,23 @@ namespace derivean::simulation::columnTectonics {
 // Intentional simplification (replaces full 3D non-Newtonian power-law Stokes plate rheology):
 // 2D thin-viscous-sheet plate velocity balance (England & McKenzie 1982; Tackley 2000; Mallard et al. 2016)
 // where cold intact oceanic lithosphere has effective viscosity eta_plate = 1e23 Pa*s (rising up to 5e23 Pa*s in
-// cold dry cratons via Lenardic et al. 2003) and AT1 fractured plate-boundary fault zones soften by 100x down to
-// eta_fault = 1e21 Pa*s, keeping plate interiors rigid while allowing Earth-like 2-8 cm/yr plate speeds driven by
-// eclogitized slab pull, ridge push, and mantle drag across 0 -> 4.568 Gyr.
+// cold dry cratons via Lenardic et al. 2003) and AT1 fractured plate-boundary shear zones (physical width W_sz = 22 km,
+// shear-zone viscosity eta_sz = 1e20 Pa*s; Bercovici & Ricard 2012, 2014) combine in 1D Reuss series across each
+// Voronoi edge of spacing d_e so fault drag force per unit slip jump stays strictly resolution-independent across
+// L4..L7 (~1e21 Pa*s effective edge viscosity at L5 224 km, ~5e20 Pa*s at L6 112 km).
 inline constexpr double intactLithosphereViscosityPascalSeconds = 1.0e23;
+inline constexpr double faultShearZoneWidthMeters = 22'000.0;
+inline constexpr double faultShearZoneViscosityPascalSeconds = 1.0e20;
 inline constexpr double fracturedFaultViscosityRatio = 1.0e-2;
+
+[[nodiscard]] inline double computeEdgeFaultViscosityRatio(double edgeCenterDistanceMeters) noexcept {
+    const double clampedDistance = std::max(edgeCenterDistanceMeters, 1.0);
+    const double shearZoneWidth = std::min(faultShearZoneWidthMeters, clampedDistance);
+    const double intactWidth = std::max(0.0, clampedDistance - shearZoneWidth);
+    const double viscosityContrast = intactLithosphereViscosityPascalSeconds / faultShearZoneViscosityPascalSeconds;
+    return std::clamp(clampedDistance / (shearZoneWidth * viscosityContrast + intactWidth),
+                      faultShearZoneViscosityPascalSeconds / intactLithosphereViscosityPascalSeconds, 1.0);
+}
 
 // Subduction slab-pull coupling scaling (Turcotte & Schubert 2014 Eq. 6.378; Forsyth & Uyeda 1975; Conrad &
 // Lithgow-Bertelloni 2002; Cloos 1993; Ito & Kennedy 1971): net surface transmission efficiency (7% of raw

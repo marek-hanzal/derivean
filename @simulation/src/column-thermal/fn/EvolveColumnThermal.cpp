@@ -1,3 +1,6 @@
+// Cohesive parallel 1D radial column thermal evolution owner (~330 lines): builds adaptive magma-ocean quench vs.
+// solid-lid implicit Backward-Euler substep schedules, evolves coupled core-mantle-crust-skin thermal balances in
+// deterministic column chunks, and aggregates exact global energy ledgers with 1T == NT bitwise parity.
 #include "column-thermal/fn/EvolveColumnThermal.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -238,14 +241,18 @@ std::expected<void, std::string> evolveColumnThermal(planetColumns::PlanetColumn
     const std::vector<double> latitudeFactors =
         computeNormalizedLatitudeFactors(grid, columns.parameters.uniformInsolationControl);
 
-    bool needsQuenchResolution = false;
+    // Trigger the 48-substep geometric magma-ocean quench schedule only during a planet-scale turbulent magma ocean
+    // (>= 1% of columns above Costa et al. 2009 rheological lock-up phi_c = 0.40 or thin < 2 km global lid) so
+    // sub-lockup mushy mid-ocean ridge crust under a solid ~280 K surface skin at 2-4.5 Gyr does not force all cold
+    // solid columns into 48x redundant implicit thermal substeps (implicit Backward-Euler is unconditionally stable).
+    std::uint32_t quenchColumnCount = 0U;
     for (std::uint32_t columnIndex = 0U; columnIndex < count; ++columnIndex) {
-        if (columns.surfaceLiquidFraction[columnIndex] > 0.01 ||
+        if (columns.surfaceLiquidFraction[columnIndex] > planetColumns::crustMeltPercolationThreshold ||
             columns.lithosphereThicknessMeters[columnIndex] < 2000.0) {
-            needsQuenchResolution = true;
-            break;
+            ++quenchColumnCount;
         }
     }
+    const bool needsQuenchResolution = (quenchColumnCount * 100U >= count);
     const std::vector<SubstepForcing> substeps =
         buildSubstepForcings(beginSeconds, durationSeconds, columns.parameters.presentSolarConstantWattsPerSquareMeter,
                              needsQuenchResolution);

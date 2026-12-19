@@ -1,13 +1,18 @@
+// Cohesive matrix-free 2D-tangent Jacobi-PCG spherical membrane equilibrium solver (~490 lines): solves SPD
+// central-force elastic/viscous membrane equilibrium directly in interleaved 2D (East, North) tangent coordinates for
+// exact rigid-rotation invariance, single-load neighbor gathers, branchless 6-slot L2-resident SpMV (32 B/link), and
+// bitwise 1T == NT determinism.
 #pragma once
 
 #include "matter/fn/MaterialTotals.hpp"
+#include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "vector/schema/Vector3Double.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
-#include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -19,32 +24,51 @@
 
 namespace derivean::simulation::columnFracture {
 
-// Compact cache-contiguous per-cell neighbor entry (eliminates random 128-byte VoronoiSphereEdge pointer chasing
-// inside the PCG inner loop).
-struct CompactMembraneLink {
+// Interleaved 16-byte local tangent vector enabling single-cache-line 128-bit neighbor gathers (ARM64 ldp).
+struct alignas(16) TangentVector2D {
+    double east = 0.0;
+    double north = 0.0;
+};
+
+struct SymmetricBlock2x2 {
+    double eastEast = 0.0;
+    double eastNorth = 0.0;
+    double northNorth = 0.0;
+};
+
+// Static immutable 2D-tangent link coefficients derived purely from VoronoiSphereGrid geometry.
+struct StaticTangentMembraneLink {
     std::uint32_t neighborCellIndex = 0U;
     std::uint32_t edgeIndex = 0U;
-    double tangentSelfX = 0.0;
-    double tangentSelfY = 0.0;
-    double tangentSelfZ = 0.0;
-    double tangentNeighborX = 0.0;
-    double tangentNeighborY = 0.0;
-    double tangentNeighborZ = 0.0;
+    double tangentSelfEast = 0.0;
+    double tangentSelfNorth = 0.0;
+    double tangentNeighborEast = 0.0;
+    double tangentNeighborNorth = 0.0;
+};
+
+// Cache-aligned 32-byte active link consumed inside the hot 6-slot unrolled PCG SpMV (fits in L2 on L5/L6).
+struct alignas(32) ActiveTangentMembraneLink {
+    double scaledTangentSelfEast = 0.0;
+    double scaledTangentSelfNorth = 0.0;
+    double tangentNeighborEast = 0.0;
+    double tangentNeighborNorth = 0.0;
 };
 
 struct CompactMembraneGeometry {
-    std::vector<CompactMembraneLink> compactLinks; // size = cellCount * 6
+    std::vector<StaticTangentMembraneLink> staticLinks; // size = cellCount * 6
+    std::vector<std::uint32_t> neighborIndices;         // size = cellCount * 6 (slot 5 padded to self on pentagons)
 };
 
-// Thread-safe cache of immutable compact unit-tangent stencils derived purely from static VoronoiSphereGrid topology.
-// Keyed on (subdivisionLevel, lloydRelaxationIterations, totalCellCount) to prevent stale-tangent collisions.
+// Thread-safe cache of immutable 2D-tangent stencils keyed on grid topology and planetary radius.
 [[nodiscard]] inline std::shared_ptr<const CompactMembraneGeometry> acquireCompactMembraneGeometry(
     const world::voronoiSphere::VoronoiSphereGrid& grid) {
     static std::mutex cacheMutex;
     static std::unordered_map<std::uint64_t, std::shared_ptr<const CompactMembraneGeometry>> geometryCache;
+    const std::uint64_t radiusBits = std::bit_cast<std::uint64_t>(grid.planetRadiusMeters);
     const std::uint64_t cacheKey = (static_cast<std::uint64_t>(grid.subdivisionLevel) << 48U) ^
                                    (static_cast<std::uint64_t>(grid.lloydRelaxationIterations) << 32U) ^
-                                   static_cast<std::uint64_t>(grid.totalCellCount);
+                                   static_cast<std::uint64_t>(grid.totalCellCount) ^
+                                   (radiusBits * 0x9E3779B97F4A7C15ULL);
     {
         std::scoped_lock lock(cacheMutex);
         if (const auto found = geometryCache.find(cacheKey); found != geometryCache.end()) {
@@ -54,30 +78,53 @@ struct CompactMembraneGeometry {
 
     auto geometry = std::make_shared<CompactMembraneGeometry>();
     const std::uint32_t cellCount = grid.totalCellCount;
-    geometry->compactLinks.resize(static_cast<std::size_t>(cellCount) * 6U);
+    const std::size_t linkCount = static_cast<std::size_t>(cellCount) * 6U;
+    geometry->staticLinks.resize(linkCount);
+    geometry->neighborIndices.assign(linkCount, 0U);
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const auto& selfEast = grid.cellEastTangents[cellIndex];
+        const auto& selfNorth = grid.cellNorthTangents[cellIndex];
         const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
         const std::size_t baseSlot = static_cast<std::size_t>(cellIndex) * 6U;
-        for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+        for (std::uint8_t slot = 0U; slot < 6U; ++slot) {
+            if (slot >= neighborCount) {
+                // Pad slot 5 on the 12 icosahedral pentagons to self with zero weights for branchless 6-slot SpMV.
+                geometry->neighborIndices[baseSlot + slot] = cellIndex;
+                geometry->staticLinks[baseSlot + slot] = StaticTangentMembraneLink{
+                    .neighborCellIndex = cellIndex,
+                    .edgeIndex = 0U,
+                    .tangentSelfEast = 0.0,
+                    .tangentSelfNorth = 0.0,
+                    .tangentNeighborEast = 0.0,
+                    .tangentNeighborNorth = 0.0,
+                };
+                continue;
+            }
             const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][slot];
             const auto& edge = grid.edges[edgeIndex];
             const bool isFirst = (edge.firstCellIndex == cellIndex);
+            const std::uint32_t neighborIndex = isFirst ? edge.secondCellIndex : edge.firstCellIndex;
             const auto& tangentSelf = isFirst ? edge.outwardTangentFromFirst : edge.outwardTangentFromSecond;
             const auto& tangentNeighbor = isFirst ? edge.outwardTangentFromSecond : edge.outwardTangentFromFirst;
-            geometry->compactLinks[baseSlot + slot] = CompactMembraneLink{
-                .neighborCellIndex = isFirst ? edge.secondCellIndex : edge.firstCellIndex,
+            const auto& neighborEast = grid.cellEastTangents[neighborIndex];
+            const auto& neighborNorth = grid.cellNorthTangents[neighborIndex];
+
+            geometry->neighborIndices[baseSlot + slot] = neighborIndex;
+            geometry->staticLinks[baseSlot + slot] = StaticTangentMembraneLink{
+                .neighborCellIndex = neighborIndex,
                 .edgeIndex = edgeIndex,
-                .tangentSelfX = tangentSelf.coordinateX,
-                .tangentSelfY = tangentSelf.coordinateY,
-                .tangentSelfZ = tangentSelf.coordinateZ,
-                .tangentNeighborX = tangentNeighbor.coordinateX,
-                .tangentNeighborY = tangentNeighbor.coordinateY,
-                .tangentNeighborZ = tangentNeighbor.coordinateZ,
+                .tangentSelfEast = core::computeDotProduct(tangentSelf, selfEast),
+                .tangentSelfNorth = core::computeDotProduct(tangentSelf, selfNorth),
+                .tangentNeighborEast = core::computeDotProduct(tangentNeighbor, neighborEast),
+                .tangentNeighborNorth = core::computeDotProduct(tangentNeighbor, neighborNorth),
             };
         }
     }
 
     std::scoped_lock lock(cacheMutex);
+    if (geometryCache.size() >= 16U) {
+        geometryCache.clear();
+    }
     auto [iterator, inserted] = geometryCache.emplace(cacheKey, std::move(geometry));
     return iterator->second;
 }
@@ -86,28 +133,34 @@ struct MembraneSolverWorkspace {
     std::shared_ptr<const CompactMembraneGeometry> geometry;
     std::vector<core::Vector3Double> displacementMeters;
     std::vector<core::Vector3Double> rightHandSideNewtons;
-    std::vector<core::Vector3Double> residualNewtons;
-    std::vector<core::Vector3Double> preconditionedResidual;
-    std::vector<core::Vector3Double> searchDirection;
-    std::vector<core::Vector3Double> operatorAction;
-    std::vector<double> inverseBlockEastEast;
-    std::vector<double> inverseBlockEastNorth;
-    std::vector<double> inverseBlockNorthNorth;
-    std::vector<double> compactLinkStiffness; // size = cellCount * 6
+    std::vector<TangentVector2D> solution;
+    std::vector<TangentVector2D> residual;
+    std::vector<TangentVector2D> preconditioned;
+    std::vector<TangentVector2D> search;
+    std::vector<TangentVector2D> action;
+    std::vector<SymmetricBlock2x2> diagonalBlocks;
+    std::vector<SymmetricBlock2x2> inverseBlocks;
+    std::vector<ActiveTangentMembraneLink> activeLinks; // size = cellCount * 6
+    std::vector<double> chunkResidualSums;
+    std::vector<double> chunkRhoSums;
 
     void initializeGeometry(const world::voronoiSphere::VoronoiSphereGrid& grid) {
         geometry = acquireCompactMembraneGeometry(grid);
         const std::uint32_t cellCount = grid.totalCellCount;
+        const std::size_t chunkCount =
+            planetColumns::computeDeterministicChunkCount(cellCount, planetColumns::deterministicColumnChunkSize);
         displacementMeters.assign(cellCount, core::Vector3Double{});
         rightHandSideNewtons.assign(cellCount, core::Vector3Double{});
-        residualNewtons.assign(cellCount, core::Vector3Double{});
-        preconditionedResidual.assign(cellCount, core::Vector3Double{});
-        searchDirection.assign(cellCount, core::Vector3Double{});
-        operatorAction.assign(cellCount, core::Vector3Double{});
-        inverseBlockEastEast.assign(cellCount, 0.0);
-        inverseBlockEastNorth.assign(cellCount, 0.0);
-        inverseBlockNorthNorth.assign(cellCount, 0.0);
-        compactLinkStiffness.assign(static_cast<std::size_t>(cellCount) * 6U, 0.0);
+        solution.assign(cellCount, TangentVector2D{});
+        residual.assign(cellCount, TangentVector2D{});
+        preconditioned.assign(cellCount, TangentVector2D{});
+        search.assign(cellCount, TangentVector2D{});
+        action.assign(cellCount, TangentVector2D{});
+        diagonalBlocks.assign(cellCount, SymmetricBlock2x2{});
+        inverseBlocks.assign(cellCount, SymmetricBlock2x2{});
+        activeLinks.assign(static_cast<std::size_t>(cellCount) * 6U, ActiveTangentMembraneLink{});
+        chunkResidualSums.assign(chunkCount, 0.0);
+        chunkRhoSums.assign(chunkCount, 0.0);
     }
 };
 
@@ -128,37 +181,19 @@ struct MembraneSolveReport {
 
 namespace detail {
 
-inline constexpr std::size_t membraneSolverChunkSize = 1024U;
+inline constexpr std::size_t membraneSolverChunkSize = planetColumns::deterministicColumnChunkSize;
 
 template <typename Callback>
 inline void dispatchCellChunks(std::uint32_t cellCount, core::WorkQueue* workQueue, Callback&& callback) {
-    const std::size_t chunkCount =
-        (static_cast<std::size_t>(cellCount) + membraneSolverChunkSize - 1U) / membraneSolverChunkSize;
-    if (workQueue != nullptr && chunkCount > 1U) {
-        workQueue->runBatch(chunkCount, [&](std::size_t chunkIndex) noexcept {
-            const std::uint32_t begin = static_cast<std::uint32_t>(chunkIndex * membraneSolverChunkSize);
-            const std::uint32_t end =
-                std::min<std::uint32_t>(cellCount, begin + static_cast<std::uint32_t>(membraneSolverChunkSize));
-            callback(chunkIndex, begin, end);
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, membraneSolverChunkSize, workQueue,
+        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            callback(chunkIndex, static_cast<std::uint32_t>(beginIndex), static_cast<std::uint32_t>(endIndex));
         });
-    } else {
-        // Iterate the exact same chunk boundaries on 1T as on NT so CompensatedSum reductions are bitwise identical
-        // across all planetary resolutions (L1..L7).
-        for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
-            const std::uint32_t begin = static_cast<std::uint32_t>(chunkIndex * membraneSolverChunkSize);
-            const std::uint32_t end =
-                std::min<std::uint32_t>(cellCount, begin + static_cast<std::uint32_t>(membraneSolverChunkSize));
-            callback(chunkIndex, begin, end);
-        }
-    }
 }
 
 [[nodiscard]] inline double sumChunkReductions(std::span<const double> chunkTotals) noexcept {
-    world::CompensatedSum sum{};
-    for (const double value : chunkTotals) {
-        world::accumulate(sum, value);
-    }
-    return world::combined(sum);
+    return planetColumns::sumDeterministicChunkTotals(chunkTotals);
 }
 
 inline void refreshCompactStiffnessAndPreconditioner(const world::voronoiSphere::VoronoiSphereGrid& grid,
@@ -166,98 +201,104 @@ inline void refreshCompactStiffnessAndPreconditioner(const world::voronoiSphere:
                                                      std::span<const double> edgeSpringStiffnessNewtonsPerMeter,
                                                      MembraneSolverWorkspace& workspace, core::WorkQueue* workQueue) {
     const std::uint32_t cellCount = grid.totalCellCount;
+    const auto* staticLinks = workspace.geometry->staticLinks.data();
+    const auto* neighborCounts = grid.cellPolygonVertexCounts.data();
+    auto* activeLinks = workspace.activeLinks.data();
+    auto* diagonalPointer = workspace.diagonalBlocks.data();
+    auto* inversePointer = workspace.inverseBlocks.data();
+
     dispatchCellChunks(cellCount, workQueue, [&](std::size_t, std::uint32_t begin, std::uint32_t end) noexcept {
         for (std::uint32_t cellIndex = begin; cellIndex < end; ++cellIndex) {
             const double basalStiffness = cellBasalStiffnessNewtonsPerMeter[cellIndex];
-            const auto& east = grid.cellEastTangents[cellIndex];
-            const auto& north = grid.cellNorthTangents[cellIndex];
             double diagonalEastEast = basalStiffness;
             double diagonalEastNorth = 0.0;
             double diagonalNorthNorth = basalStiffness;
 
-            const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
+            const std::uint8_t neighborCount = neighborCounts[cellIndex];
             const std::size_t baseSlot = static_cast<std::size_t>(cellIndex) * 6U;
             for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-                const auto& link = workspace.geometry->compactLinks[baseSlot + slot];
-                const double springStiffness = edgeSpringStiffnessNewtonsPerMeter[link.edgeIndex];
-                workspace.compactLinkStiffness[baseSlot + slot] = springStiffness;
-                const double tangentEast = link.tangentSelfX * east.coordinateX + link.tangentSelfY * east.coordinateY +
-                                           link.tangentSelfZ * east.coordinateZ;
-                const double tangentNorth = link.tangentSelfX * north.coordinateX +
-                                            link.tangentSelfY * north.coordinateY +
-                                            link.tangentSelfZ * north.coordinateZ;
-                diagonalEastEast += springStiffness * tangentEast * tangentEast;
-                diagonalEastNorth += springStiffness * tangentEast * tangentNorth;
-                diagonalNorthNorth += springStiffness * tangentNorth * tangentNorth;
+                const auto& staticLink = staticLinks[baseSlot + slot];
+                const double springStiffness = edgeSpringStiffnessNewtonsPerMeter[staticLink.edgeIndex];
+                const double scaledSelfEast = springStiffness * staticLink.tangentSelfEast;
+                const double scaledSelfNorth = springStiffness * staticLink.tangentSelfNorth;
+                activeLinks[baseSlot + slot] = ActiveTangentMembraneLink{
+                    .scaledTangentSelfEast = scaledSelfEast,
+                    .scaledTangentSelfNorth = scaledSelfNorth,
+                    .tangentNeighborEast = staticLink.tangentNeighborEast,
+                    .tangentNeighborNorth = staticLink.tangentNeighborNorth,
+                };
+                diagonalEastEast += scaledSelfEast * staticLink.tangentSelfEast;
+                diagonalEastNorth += scaledSelfEast * staticLink.tangentSelfNorth;
+                diagonalNorthNorth += scaledSelfNorth * staticLink.tangentSelfNorth;
             }
+            if (neighborCount < 6U) {
+                activeLinks[baseSlot + 5U] = ActiveTangentMembraneLink{};
+            }
+
+            diagonalPointer[cellIndex] = SymmetricBlock2x2{
+                .eastEast = diagonalEastEast,
+                .eastNorth = diagonalEastNorth,
+                .northNorth = diagonalNorthNorth,
+            };
 
             const double determinant = diagonalEastEast * diagonalNorthNorth - diagonalEastNorth * diagonalEastNorth;
             if (determinant > 1.0e-30) {
                 const double inverseDeterminant = 1.0 / determinant;
-                workspace.inverseBlockEastEast[cellIndex] = diagonalNorthNorth * inverseDeterminant;
-                workspace.inverseBlockEastNorth[cellIndex] = -diagonalEastNorth * inverseDeterminant;
-                workspace.inverseBlockNorthNorth[cellIndex] = diagonalEastEast * inverseDeterminant;
+                inversePointer[cellIndex] = SymmetricBlock2x2{
+                    .eastEast = diagonalNorthNorth * inverseDeterminant,
+                    .eastNorth = -diagonalEastNorth * inverseDeterminant,
+                    .northNorth = diagonalEastEast * inverseDeterminant,
+                };
             } else {
                 const double fallback = diagonalEastEast > 1.0e-30 ? (1.0 / diagonalEastEast) : 0.0;
-                workspace.inverseBlockEastEast[cellIndex] = fallback;
-                workspace.inverseBlockEastNorth[cellIndex] = 0.0;
-                workspace.inverseBlockNorthNorth[cellIndex] = fallback;
+                inversePointer[cellIndex] = SymmetricBlock2x2{
+                    .eastEast = fallback,
+                    .eastNorth = 0.0,
+                    .northNorth = fallback,
+                };
             }
         }
     });
 }
 
-// Fused matrix-free SPD matvec + deterministic chunked dot product (p . A p).
-[[nodiscard]] inline double applyCompactOperatorAndDot(const world::voronoiSphere::VoronoiSphereGrid& grid,
-                                                       std::span<const double> cellBasalStiffnessNewtonsPerMeter,
-                                                       const MembraneSolverWorkspace& workspace,
-                                                       std::span<const core::Vector3Double> inputVector,
-                                                       std::span<core::Vector3Double> outputVector,
-                                                       std::vector<double>& chunkSums, core::WorkQueue* workQueue) {
+// Fused L2-resident branchless 6-slot 2D-tangent SPD matvec + deterministic chunked dot product (p . A p).
+[[nodiscard]] inline double applyCompactTangentOperatorAndDot(const world::voronoiSphere::VoronoiSphereGrid& grid,
+                                                              const MembraneSolverWorkspace& workspace,
+                                                              std::span<const TangentVector2D> input,
+                                                              std::span<TangentVector2D> output,
+                                                              std::vector<double>& chunkSums,
+                                                              core::WorkQueue* workQueue) {
     const std::uint32_t cellCount = grid.totalCellCount;
-    const auto* links = workspace.geometry->compactLinks.data();
-    const auto* stiffnesses = workspace.compactLinkStiffness.data();
-    const auto* input = inputVector.data();
-    auto* output = outputVector.data();
+    const auto* activeLinks = workspace.activeLinks.data();
+    const auto* neighborIndices = workspace.geometry->neighborIndices.data();
+    const auto* diagonalPointer = workspace.diagonalBlocks.data();
+    const auto* inputPointer = input.data();
+    auto* outputPointer = output.data();
 
     dispatchCellChunks(
         cellCount, workQueue, [&](std::size_t chunkIndex, std::uint32_t begin, std::uint32_t end) noexcept {
             world::CompensatedSum localDot{};
             for (std::uint32_t cellIndex = begin; cellIndex < end; ++cellIndex) {
-                const auto& self = input[cellIndex];
-                const double basal = cellBasalStiffnessNewtonsPerMeter[cellIndex];
-                double forceX = self.coordinateX * basal;
-                double forceY = self.coordinateY * basal;
-                double forceZ = self.coordinateZ * basal;
+                const auto selfVector = inputPointer[cellIndex];
+                const auto diagonal = diagonalPointer[cellIndex];
+                double forceEast = diagonal.eastEast * selfVector.east + diagonal.eastNorth * selfVector.north;
+                double forceNorth = diagonal.eastNorth * selfVector.east + diagonal.northNorth * selfVector.north;
 
-                const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
                 const std::size_t baseSlot = static_cast<std::size_t>(cellIndex) * 6U;
-                for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-                    const auto& link = links[baseSlot + slot];
-                    const auto& neighbor = input[link.neighborCellIndex];
-                    const double contraction =
-                        (self.coordinateX * link.tangentSelfX + self.coordinateY * link.tangentSelfY +
-                         self.coordinateZ * link.tangentSelfZ) +
-                        (neighbor.coordinateX * link.tangentNeighborX + neighbor.coordinateY * link.tangentNeighborY +
-                         neighbor.coordinateZ * link.tangentNeighborZ);
-                    const double coefficient = stiffnesses[baseSlot + slot] * contraction;
-                    forceX += link.tangentSelfX * coefficient;
-                    forceY += link.tangentSelfY * coefficient;
-                    forceZ += link.tangentSelfZ * coefficient;
+                const std::uint32_t* cellNeighbors = neighborIndices + baseSlot;
+                const ActiveTangentMembraneLink* cellLinks = activeLinks + baseSlot;
+
+                for (std::uint8_t slot = 0U; slot < 6U; ++slot) {
+                    const auto neighborVector = inputPointer[cellNeighbors[slot]];
+                    const auto& link = cellLinks[slot];
+                    const double neighborProjection = neighborVector.east * link.tangentNeighborEast +
+                                                      neighborVector.north * link.tangentNeighborNorth;
+                    forceEast += link.scaledTangentSelfEast * neighborProjection;
+                    forceNorth += link.scaledTangentSelfNorth * neighborProjection;
                 }
 
-                const auto& normal = grid.cellDirections[cellIndex];
-                const double normalProjection =
-                    forceX * normal.coordinateX + forceY * normal.coordinateY + forceZ * normal.coordinateZ;
-                const core::Vector3Double projected{
-                    forceX - normal.coordinateX * normalProjection,
-                    forceY - normal.coordinateY * normalProjection,
-                    forceZ - normal.coordinateZ * normalProjection,
-                };
-                output[cellIndex] = projected;
-                world::accumulate(localDot, self.coordinateX * projected.coordinateX +
-                                                self.coordinateY * projected.coordinateY +
-                                                self.coordinateZ * projected.coordinateZ);
+                outputPointer[cellIndex] = TangentVector2D{.east = forceEast, .north = forceNorth};
+                world::accumulate(localDot, selfVector.east * forceEast + selfVector.north * forceNorth);
             }
             chunkSums[chunkIndex] = world::combined(localDot);
         });
@@ -266,8 +307,9 @@ inline void refreshCompactStiffnessAndPreconditioner(const world::voronoiSphere:
 
 } // namespace detail
 
-// Matrix-free 2x2 tangent-block Jacobi-Preconditioned Conjugate Gradient solver for spherical lithospheric elasticity.
-// Uses compact contiguous stencils + fused sweeps for high cache locality and bitwise 1T == NT determinism.
+// Matrix-free 2x2 tangent-block Jacobi-Preconditioned Conjugate Gradient solver for spherical lithospheric elasticity
+// and thin-viscous-sheet plate balance. Executes purely in interleaved local 2D (East, North) tangent coordinates for
+// cache locality, single-load neighbor gathers, and bitwise 1T == NT determinism.
 [[nodiscard]] inline MembraneSolveReport solveMatrixFreeMembraneEquilibrium(
     const world::voronoiSphere::VoronoiSphereGrid& grid, std::span<const double> cellBasalStiffnessNewtonsPerMeter,
     std::span<const double> edgeSpringStiffnessNewtonsPerMeter, MembraneSolverWorkspace& workspace,
@@ -277,19 +319,35 @@ inline void refreshCompactStiffnessAndPreconditioner(const world::voronoiSphere:
         return {};
     }
     const std::size_t chunkCount =
-        (static_cast<std::size_t>(cellCount) + detail::membraneSolverChunkSize - 1U) / detail::membraneSolverChunkSize;
-    std::vector<double> chunkResidualSums(chunkCount, 0.0);
-    std::vector<double> chunkRhoSums(chunkCount, 0.0);
+        planetColumns::computeDeterministicChunkCount(cellCount, detail::membraneSolverChunkSize);
+    if (workspace.chunkResidualSums.size() != chunkCount) {
+        workspace.chunkResidualSums.assign(chunkCount, 0.0);
+        workspace.chunkRhoSums.assign(chunkCount, 0.0);
+    }
+    auto& chunkResidualSums = workspace.chunkResidualSums;
+    auto& chunkRhoSums = workspace.chunkRhoSums;
 
-    detail::dispatchCellChunks(cellCount, workQueue,
-                               [&](std::size_t chunkIndex, std::uint32_t begin, std::uint32_t end) noexcept {
-                                   world::CompensatedSum localNorm{};
-                                   for (std::uint32_t cellIndex = begin; cellIndex < end; ++cellIndex) {
-                                       const auto& rhs = workspace.rightHandSideNewtons[cellIndex];
-                                       world::accumulate(localNorm, core::computeDotProduct(rhs, rhs));
-                                   }
-                                   chunkResidualSums[chunkIndex] = world::combined(localNorm);
-                               });
+    // Project 3D tangent inputs (warm-start displacement & right-hand side force) into interleaved 2D coordinates.
+    detail::dispatchCellChunks(
+        cellCount, workQueue, [&](std::size_t chunkIndex, std::uint32_t begin, std::uint32_t end) noexcept {
+            world::CompensatedSum localNorm{};
+            for (std::uint32_t cellIndex = begin; cellIndex < end; ++cellIndex) {
+                const auto& east = grid.cellEastTangents[cellIndex];
+                const auto& north = grid.cellNorthTangents[cellIndex];
+                const auto& rightHandSide = workspace.rightHandSideNewtons[cellIndex];
+                const double rightHandEast = core::computeDotProduct(rightHandSide, east);
+                const double rightHandNorth = core::computeDotProduct(rightHandSide, north);
+                workspace.residual[cellIndex] = TangentVector2D{.east = rightHandEast, .north = rightHandNorth};
+                world::accumulate(localNorm, rightHandEast * rightHandEast + rightHandNorth * rightHandNorth);
+
+                const auto& initial = workspace.displacementMeters[cellIndex];
+                workspace.solution[cellIndex] = TangentVector2D{
+                    .east = core::computeDotProduct(initial, east),
+                    .north = core::computeDotProduct(initial, north),
+                };
+            }
+            chunkResidualSums[chunkIndex] = world::combined(localNorm);
+        });
     const double rightHandNormSquared = detail::sumChunkReductions(chunkResidualSums);
     if (!(rightHandNormSquared > 1.0e-30)) {
         std::fill(workspace.displacementMeters.begin(), workspace.displacementMeters.end(), core::Vector3Double{});
@@ -298,37 +356,41 @@ inline void refreshCompactStiffnessAndPreconditioner(const world::voronoiSphere:
 
     detail::refreshCompactStiffnessAndPreconditioner(grid, cellBasalStiffnessNewtonsPerMeter,
                                                      edgeSpringStiffnessNewtonsPerMeter, workspace, workQueue);
-    (void)detail::applyCompactOperatorAndDot(grid, cellBasalStiffnessNewtonsPerMeter, workspace,
-                                             workspace.displacementMeters, workspace.operatorAction, chunkResidualSums,
-                                             workQueue);
+    (void)detail::applyCompactTangentOperatorAndDot(grid, workspace, workspace.solution, workspace.action,
+                                                    chunkResidualSums, workQueue);
 
-    // Fused initial residual + preconditioner + initial search direction.
+    // Fused initial residual + 2x2 block-Jacobi preconditioner + initial search direction.
+    auto* solutionPointer = workspace.solution.data();
+    auto* residualPointer = workspace.residual.data();
+    auto* preconditionedPointer = workspace.preconditioned.data();
+    auto* searchPointer = workspace.search.data();
+    const auto* actionPointer = workspace.action.data();
+    const auto* inversePointer = workspace.inverseBlocks.data();
+
     detail::dispatchCellChunks(
         cellCount, workQueue, [&](std::size_t chunkIndex, std::uint32_t begin, std::uint32_t end) noexcept {
             world::CompensatedSum localResidual{};
             world::CompensatedSum localRho{};
             for (std::uint32_t cellIndex = begin; cellIndex < end; ++cellIndex) {
-                const auto residual = core::subtractVectors(workspace.rightHandSideNewtons[cellIndex],
-                                                            workspace.operatorAction[cellIndex]);
-                workspace.residualNewtons[cellIndex] = residual;
-                world::accumulate(localResidual, core::computeDotProduct(residual, residual));
+                const double residualEastValue = residualPointer[cellIndex].east - actionPointer[cellIndex].east;
+                const double residualNorthValue = residualPointer[cellIndex].north - actionPointer[cellIndex].north;
+                residualPointer[cellIndex] = TangentVector2D{.east = residualEastValue, .north = residualNorthValue};
+                world::accumulate(localResidual,
+                                  residualEastValue * residualEastValue + residualNorthValue * residualNorthValue);
 
-                const auto& east = grid.cellEastTangents[cellIndex];
-                const auto& north = grid.cellNorthTangents[cellIndex];
-                const double rEast = core::computeDotProduct(residual, east);
-                const double rNorth = core::computeDotProduct(residual, north);
-                const double zEast = workspace.inverseBlockEastEast[cellIndex] * rEast +
-                                     workspace.inverseBlockEastNorth[cellIndex] * rNorth;
-                const double zNorth = workspace.inverseBlockEastNorth[cellIndex] * rEast +
-                                      workspace.inverseBlockNorthNorth[cellIndex] * rNorth;
-                const core::Vector3Double zVec{
-                    east.coordinateX * zEast + north.coordinateX * zNorth,
-                    east.coordinateY * zEast + north.coordinateY * zNorth,
-                    east.coordinateZ * zEast + north.coordinateZ * zNorth,
+                const auto inverseBlock = inversePointer[cellIndex];
+                const double preconditionedEastValue =
+                    inverseBlock.eastEast * residualEastValue + inverseBlock.eastNorth * residualNorthValue;
+                const double preconditionedNorthValue =
+                    inverseBlock.eastNorth * residualEastValue + inverseBlock.northNorth * residualNorthValue;
+                const TangentVector2D preconditionedVector{
+                    .east = preconditionedEastValue,
+                    .north = preconditionedNorthValue,
                 };
-                workspace.preconditionedResidual[cellIndex] = zVec;
-                workspace.searchDirection[cellIndex] = zVec;
-                world::accumulate(localRho, core::computeDotProduct(residual, zVec));
+                preconditionedPointer[cellIndex] = preconditionedVector;
+                searchPointer[cellIndex] = preconditionedVector;
+                world::accumulate(localRho, residualEastValue * preconditionedEastValue +
+                                                residualNorthValue * preconditionedNorthValue);
             }
             chunkResidualSums[chunkIndex] = world::combined(localResidual);
             chunkRhoSums[chunkIndex] = world::combined(localRho);
@@ -336,83 +398,90 @@ inline void refreshCompactStiffnessAndPreconditioner(const world::voronoiSphere:
 
     double residualNormSquared = detail::sumChunkReductions(chunkResidualSums);
     const double toleranceSquared = relativeTolerance * relativeTolerance * rightHandNormSquared;
-    if (residualNormSquared <= toleranceSquared) {
-        return MembraneSolveReport{
-            .iterations = 0U,
-            .relativeResidual = std::sqrt(residualNormSquared / rightHandNormSquared),
-        };
-    }
-    double rhoCurrent = detail::sumChunkReductions(chunkRhoSums);
-
     std::uint32_t completedIterations = 0U;
-    for (std::uint32_t iteration = 0U; iteration < maximumIterations; ++iteration) {
-        if (!(rhoCurrent > 1.0e-60)) {
-            break;
-        }
-        const double denominator = detail::applyCompactOperatorAndDot(
-            grid, cellBasalStiffnessNewtonsPerMeter, workspace, workspace.searchDirection, workspace.operatorAction,
-            chunkResidualSums, workQueue);
-        if (!(denominator > 1.0e-60)) {
-            break;
-        }
-        const double stepAlpha = rhoCurrent / denominator;
 
-        // Fused update of u, r, z = M^-1 r, ||r||^2, and rhoNext = r . z in one memory sweep.
-        detail::dispatchCellChunks(
-            cellCount, workQueue, [&](std::size_t chunkIndex, std::uint32_t begin, std::uint32_t end) noexcept {
-                world::CompensatedSum localResidual{};
-                world::CompensatedSum localRho{};
-                for (std::uint32_t cellIndex = begin; cellIndex < end; ++cellIndex) {
-                    const auto& search = workspace.searchDirection[cellIndex];
-                    const auto& action = workspace.operatorAction[cellIndex];
-                    auto& displacement = workspace.displacementMeters[cellIndex];
-                    displacement.coordinateX += search.coordinateX * stepAlpha;
-                    displacement.coordinateY += search.coordinateY * stepAlpha;
-                    displacement.coordinateZ += search.coordinateZ * stepAlpha;
+    if (residualNormSquared > toleranceSquared) {
+        double rhoCurrent = detail::sumChunkReductions(chunkRhoSums);
+        for (std::uint32_t iteration = 0U; iteration < maximumIterations; ++iteration) {
+            if (!(rhoCurrent > 1.0e-60)) {
+                break;
+            }
+            const double denominator = detail::applyCompactTangentOperatorAndDot(
+                grid, workspace, workspace.search, workspace.action, chunkResidualSums, workQueue);
+            if (!(denominator > 1.0e-60)) {
+                break;
+            }
+            const double stepAlpha = rhoCurrent / denominator;
 
-                    auto& residual = workspace.residualNewtons[cellIndex];
-                    residual.coordinateX -= action.coordinateX * stepAlpha;
-                    residual.coordinateY -= action.coordinateY * stepAlpha;
-                    residual.coordinateZ -= action.coordinateZ * stepAlpha;
-                    world::accumulate(localResidual, core::computeDotProduct(residual, residual));
+            detail::dispatchCellChunks(
+                cellCount, workQueue, [&](std::size_t chunkIndex, std::uint32_t begin, std::uint32_t end) noexcept {
+                    world::CompensatedSum localResidual{};
+                    world::CompensatedSum localRho{};
+                    for (std::uint32_t cellIndex = begin; cellIndex < end; ++cellIndex) {
+                        const auto searchVector = searchPointer[cellIndex];
+                        const auto actionVector = actionPointer[cellIndex];
+                        solutionPointer[cellIndex].east += searchVector.east * stepAlpha;
+                        solutionPointer[cellIndex].north += searchVector.north * stepAlpha;
 
-                    const auto& east = grid.cellEastTangents[cellIndex];
-                    const auto& north = grid.cellNorthTangents[cellIndex];
-                    const double rEast = core::computeDotProduct(residual, east);
-                    const double rNorth = core::computeDotProduct(residual, north);
-                    const double zEast = workspace.inverseBlockEastEast[cellIndex] * rEast +
-                                         workspace.inverseBlockEastNorth[cellIndex] * rNorth;
-                    const double zNorth = workspace.inverseBlockEastNorth[cellIndex] * rEast +
-                                          workspace.inverseBlockNorthNorth[cellIndex] * rNorth;
-                    const core::Vector3Double zVec{
-                        east.coordinateX * zEast + north.coordinateX * zNorth,
-                        east.coordinateY * zEast + north.coordinateY * zNorth,
-                        east.coordinateZ * zEast + north.coordinateZ * zNorth,
-                    };
-                    workspace.preconditionedResidual[cellIndex] = zVec;
-                    world::accumulate(localRho, core::computeDotProduct(residual, zVec));
-                }
-                chunkResidualSums[chunkIndex] = world::combined(localResidual);
-                chunkRhoSums[chunkIndex] = world::combined(localRho);
-            });
-        completedIterations = iteration + 1U;
+                        const double residualEastValue =
+                            residualPointer[cellIndex].east - actionVector.east * stepAlpha;
+                        const double residualNorthValue =
+                            residualPointer[cellIndex].north - actionVector.north * stepAlpha;
+                        residualPointer[cellIndex] =
+                            TangentVector2D{.east = residualEastValue, .north = residualNorthValue};
+                        world::accumulate(localResidual, residualEastValue * residualEastValue +
+                                                             residualNorthValue * residualNorthValue);
 
-        residualNormSquared = detail::sumChunkReductions(chunkResidualSums);
-        if (residualNormSquared <= toleranceSquared) {
-            break;
-        }
-        const double rhoNext = detail::sumChunkReductions(chunkRhoSums);
-        const double beta = rhoNext / rhoCurrent;
-        rhoCurrent = rhoNext;
+                        const auto inverseBlock = inversePointer[cellIndex];
+                        const double preconditionedEastValue =
+                            inverseBlock.eastEast * residualEastValue + inverseBlock.eastNorth * residualNorthValue;
+                        const double preconditionedNorthValue =
+                            inverseBlock.eastNorth * residualEastValue + inverseBlock.northNorth * residualNorthValue;
+                        preconditionedPointer[cellIndex] = TangentVector2D{
+                            .east = preconditionedEastValue,
+                            .north = preconditionedNorthValue,
+                        };
+                        world::accumulate(localRho, residualEastValue * preconditionedEastValue +
+                                                        residualNorthValue * preconditionedNorthValue);
+                    }
+                    chunkResidualSums[chunkIndex] = world::combined(localResidual);
+                    chunkRhoSums[chunkIndex] = world::combined(localRho);
+                });
+            completedIterations = iteration + 1U;
 
-        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-            auto& search = workspace.searchDirection[cellIndex];
-            const auto& zVec = workspace.preconditionedResidual[cellIndex];
-            search.coordinateX = zVec.coordinateX + search.coordinateX * beta;
-            search.coordinateY = zVec.coordinateY + search.coordinateY * beta;
-            search.coordinateZ = zVec.coordinateZ + search.coordinateZ * beta;
+            residualNormSquared = detail::sumChunkReductions(chunkResidualSums);
+            if (residualNormSquared <= toleranceSquared) {
+                break;
+            }
+            const double rhoNext = detail::sumChunkReductions(chunkRhoSums);
+            const double beta = rhoNext / rhoCurrent;
+            rhoCurrent = rhoNext;
+
+            detail::dispatchCellChunks(
+                cellCount, workQueue, [&](std::size_t, std::uint32_t begin, std::uint32_t end) noexcept {
+                    for (std::uint32_t cellIndex = begin; cellIndex < end; ++cellIndex) {
+                        searchPointer[cellIndex].east =
+                            preconditionedPointer[cellIndex].east + searchPointer[cellIndex].east * beta;
+                        searchPointer[cellIndex].north =
+                            preconditionedPointer[cellIndex].north + searchPointer[cellIndex].north * beta;
+                    }
+                });
         }
     }
+
+    // Reconstruct exact 3D tangent displacement/velocity vectors from converged 2D (East, North) coordinates.
+    detail::dispatchCellChunks(cellCount, workQueue, [&](std::size_t, std::uint32_t begin, std::uint32_t end) noexcept {
+        for (std::uint32_t cellIndex = begin; cellIndex < end; ++cellIndex) {
+            const auto& east = grid.cellEastTangents[cellIndex];
+            const auto& north = grid.cellNorthTangents[cellIndex];
+            const auto solvedVector = solutionPointer[cellIndex];
+            workspace.displacementMeters[cellIndex] = core::Vector3Double{
+                east.coordinateX * solvedVector.east + north.coordinateX * solvedVector.north,
+                east.coordinateY * solvedVector.east + north.coordinateY * solvedVector.north,
+                east.coordinateZ * solvedVector.east + north.coordinateZ * solvedVector.north,
+            };
+        }
+    });
 
     return MembraneSolveReport{
         .iterations = completedIterations,

@@ -401,6 +401,41 @@ void checkSecularTrajectoryAndLevelFiveTiming(int& failures) {
                                    state.core.temperatureKelvin > 2500.0 && state.core.temperatureKelvin < 4500.0,
                                "Seed 42 L=4 at 4.568 Gyr reaches terrestrial surface equilibrium while core stays hot");
 
+    // Verify exact 1T == 4T bitwise determinism on an active 4.568 Gyr tectonic step (full subduction, spreading,
+    // arc differentiation, fracture, and mantle convection).
+    const time::PhysicalInterval activeParityInterval{
+        .beginSeconds = time::ExactSeconds{static_cast<std::int64_t>(elapsedMillionYears * secondsPerMillionYears)},
+        .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(15.0 * secondsPerMillionYears)},
+    };
+    const auto activeSingleThread = planetEvolution::advancePlanetColumns(state, activeParityInterval);
+    const auto activeMultiThread = planetEvolution::advancePlanetColumns(state, activeParityInterval, inputs);
+    requireSimulationCondition(failures, activeSingleThread.has_value() && activeMultiThread.has_value(),
+                               "Active 4.568 Gyr tectonic parity step succeeds on 1T and 4T");
+    if (activeSingleThread && activeMultiThread) {
+        const auto& leftActive = activeSingleThread->columns;
+        const auto& rightActive = activeMultiThread->columns;
+        const bool activeBitwiseEqual =
+            std::memcmp(leftActive.elevationMeters.data(), rightActive.elevationMeters.data(),
+                        leftActive.elevationMeters.size() * sizeof(double)) == 0 &&
+            std::memcmp(leftActive.basaltMassKilograms.data(), rightActive.basaltMassKilograms.data(),
+                        leftActive.basaltMassKilograms.size() * sizeof(double)) == 0 &&
+            std::memcmp(leftActive.felsicMassKilograms.data(), rightActive.felsicMassKilograms.data(),
+                        leftActive.felsicMassKilograms.size() * sizeof(double)) == 0 &&
+            std::memcmp(leftActive.mantleTemperatureKelvin.data(), rightActive.mantleTemperatureKelvin.data(),
+                        leftActive.mantleTemperatureKelvin.size() * sizeof(double)) == 0 &&
+            std::memcmp(leftActive.edgeDamage.data(), rightActive.edgeDamage.data(),
+                        leftActive.edgeDamage.size() * sizeof(double)) == 0;
+        requireSimulationCondition(failures, activeBitwiseEqual,
+                                   "1T == 4T exact bitwise parity on active 4.568 Gyr tectonics");
+    }
+
+    // Verify Reuss harmonic-mean fault viscosity scales inversely with d_e so fault slip drag eta_eff/d_e is
+    // resolution-invariant between L5 (224 km) and L6 (112 km).
+    const double dragPerJumpLevelFive = columnTectonics::computeEdgeFaultViscosityRatio(224'000.0) / 224'000.0;
+    const double dragPerJumpLevelSix = columnTectonics::computeEdgeFaultViscosityRatio(112'000.0) / 112'000.0;
+    requireSimulationNear(failures, "Reuss fault drag per slip jump invariance between L5 and L6", dragPerJumpLevelSix,
+                          dragPerJumpLevelFive, 0.02 * dragPerJumpLevelFive, "m^-1");
+
     // Verify L=5 (10,242 columns) real-time 1 Myr/step initialization, conservation, and step timing.
     planetColumns::PlanetParameters levelFiveParameters{};
     levelFiveParameters.seed = 42U;

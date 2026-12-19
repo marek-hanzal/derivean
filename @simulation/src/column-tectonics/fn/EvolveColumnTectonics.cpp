@@ -6,6 +6,7 @@
 #include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
 #include "column-tectonics/fn/SolvePlateVelocity.hpp"
 #include "column-tectonics/fn/UpdatePlateBoundaryDamage.hpp"
+#include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
@@ -37,7 +38,8 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(pla
 
     // 1. Evaluate Archimedes negative-buoyancy slab pull on mature dense oceanic columns bordering damaged trenches.
     std::vector<core::Vector3Double> slabPullForcesNewtons;
-    computeSlabPullForces(columns, slabPullForcesNewtons, summary.maximumSlabPullLoadKilogramsPerSquareMeter);
+    computeSlabPullForces(columns, slabPullForcesNewtons, summary.maximumSlabPullLoadKilogramsPerSquareMeter,
+                          workQueue);
 
     // 2. Solve matrix-free thin-viscous-sheet plate velocities in the exact No-Net-Rotation frame.
     const auto velocityOutput =
@@ -48,50 +50,60 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(pla
         return std::unexpected("Column tectonics evolution cancelled");
     }
 
-    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        const auto& velocity = velocityOutput.plateVelocity3dMetersPerSecond[cellIndex];
-        const double velocityEast = core::computeDotProduct(velocity, grid.cellEastTangents[cellIndex]);
-        const double velocityNorth = core::computeDotProduct(velocity, grid.cellNorthTangents[cellIndex]);
-        columns.plateVelocityEastMetersPerSecond[cellIndex] = velocityEast;
-        columns.plateVelocityNorthMetersPerSecond[cellIndex] = velocityNorth;
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+        [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                const auto& velocity = velocityOutput.plateVelocity3dMetersPerSecond[cellIndex];
+                const double velocityEast = core::computeDotProduct(velocity, grid.cellEastTangents[cellIndex]);
+                const double velocityNorth = core::computeDotProduct(velocity, grid.cellNorthTangents[cellIndex]);
+                columns.plateVelocityEastMetersPerSecond[cellIndex] = velocityEast;
+                columns.plateVelocityNorthMetersPerSecond[cellIndex] = velocityNorth;
 
-        // Keep basal traction strictly consistent with resolved (v_mantle - v_plate).
-        const double asthenosphereViscosity =
-            columnMantle::computeAsthenosphereViscosityPascalSeconds(columns.mantleTemperatureKelvin[cellIndex]);
-        const double tractionFactor = asthenosphereViscosity / columnMantle::asthenosphereChannelThicknessMeters;
-        columns.basalTractionEastPascals[cellIndex] =
-            tractionFactor * (columns.mantleVelocityEastMetersPerSecond[cellIndex] - velocityEast);
-        columns.basalTractionNorthPascals[cellIndex] =
-            tractionFactor * (columns.mantleVelocityNorthMetersPerSecond[cellIndex] - velocityNorth);
-    }
+                // Keep basal traction strictly consistent with resolved (v_mantle - v_plate).
+                const double asthenosphereViscosity = columnMantle::computeAsthenosphereViscosityPascalSeconds(
+                    columns.mantleTemperatureKelvin[cellIndex]);
+                const double tractionFactor =
+                    asthenosphereViscosity / columnMantle::asthenosphereChannelThicknessMeters;
+                columns.basalTractionEastPascals[cellIndex] =
+                    tractionFactor * (columns.mantleVelocityEastMetersPerSecond[cellIndex] - velocityEast);
+                columns.basalTractionNorthPascals[cellIndex] =
+                    tractionFactor * (columns.mantleVelocityNorthMetersPerSecond[cellIndex] - velocityNorth);
+            }
+        });
 
     // 3. Evaluate edge kinematics, exact per-cell CFL outflow rates, and plate-boundary damage evolution.
-    const auto kinematicsAndDamage =
-        updatePlateBoundaryKinematicsAndDamage(columns, velocityOutput.plateVelocity3dMetersPerSecond, durationSeconds);
+    const auto kinematicsAndDamage = updatePlateBoundaryKinematicsAndDamage(
+        columns, velocityOutput.plateVelocity3dMetersPerSecond, durationSeconds, workQueue);
 
     // 4. Strictly conservative CFL-substepped TVD crustal advection, Bird (1991) lower-crustal spreading, ridge basalt
-    // emplacement, and subduction basalt recycling + arc felsic differentiation.
+    // emplacement, and subduction recycling + arc felsic differentiation.
     const double rawSubsteps =
         std::ceil((kinematicsAndDamage.maximumCellFluxRatePerSecond * durationSeconds) / crustalAdvectionCflNumber);
     const std::uint32_t substepCount =
         static_cast<std::uint32_t>(std::clamp(rawSubsteps, 1.0, static_cast<double>(maximumCrustalAdvectionSubsteps)));
     summary.advectionSubsteps = substepCount;
     advectAndDifferentiateCrustalColumns(columns, kinematicsAndDamage.edgeNormalVelocityMetersPerSecond,
-                                         durationSeconds, substepCount, summary);
+                                         durationSeconds, substepCount, summary, workQueue);
 
     // 5. Refresh column brittleDamage & strainRatePerSecond so live plate-boundary deformation is visible on maps.
-    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        double peakDamage = columns.brittleDamage[cellIndex];
-        double peakStrainRate = columns.strainRatePerSecond[cellIndex];
-        const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
-        for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-            const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][slot];
-            peakDamage = std::max(peakDamage, columns.edgeDamage[edgeIndex]);
-            peakStrainRate = std::max(peakStrainRate, kinematicsAndDamage.edgeTectonicStrainRatePerSecond[edgeIndex]);
-        }
-        columns.brittleDamage[cellIndex] = peakDamage;
-        columns.strainRatePerSecond[cellIndex] = peakStrainRate;
-    }
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+        [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                double peakDamage = columns.brittleDamage[cellIndex];
+                double peakStrainRate = columns.strainRatePerSecond[cellIndex];
+                const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
+                for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                    const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][slot];
+                    peakDamage = std::max(peakDamage, columns.edgeDamage[edgeIndex]);
+                    peakStrainRate =
+                        std::max(peakStrainRate, kinematicsAndDamage.edgeTectonicStrainRatePerSecond[edgeIndex]);
+                }
+                columns.brittleDamage[cellIndex] = peakDamage;
+                columns.strainRatePerSecond[cellIndex] = peakStrainRate;
+            }
+        });
 
     return summary;
 }

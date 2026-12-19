@@ -1,10 +1,17 @@
+// Cohesive parallel Bird (1991) lower-crustal Poiseuille gravitational spreading owner (~265 lines): evaluates
+// per-cell Arrhenian Moho diffusivity and Molnar & Lyon-Caen brittle support once per continental column and emits
+// strictly mass-conserving, bitwise-deterministic signed edge felsic transfers via compact geometry and zero-scatter
+// gather. Exposes per-column and per-edge primitives for fused advection+spreading substeps.
 #pragma once
 
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
+#include "column-tectonics/fn/CompactTectonicsGeometry.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
+#include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
+#include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -15,8 +22,228 @@
 
 namespace derivean::simulation::columnTectonics {
 
-// Strictly conservative Bird (1991) / McKenzie et al. (2000) lower-crustal Poiseuille gravitational spreading of hot
-// thickened felsic orogens using Arrhenian Moho-temperature viscosity, with compensating mantle return flow.
+struct LowerCrustalSpreadingWorkspace {
+    std::vector<double> cellExcessOrogenThicknessMeters;
+    std::vector<double> cellBaseDiffusivitySquareMetersPerSecond;
+    std::vector<double> cellDonorLimiter;
+    std::vector<double> cellReceiverLimiter;
+    std::vector<double> edgeSignedRawSpreadMassKilograms;
+    std::vector<double> edgeSignedSpreadMassKilograms;
+    std::vector<std::uint8_t> chunkHasActiveOrogen;
+
+    void resize(std::uint32_t cellCount, std::size_t edgeCount, std::size_t cellChunkCount) {
+        if (cellExcessOrogenThicknessMeters.size() != cellCount) {
+            cellExcessOrogenThicknessMeters.resize(cellCount);
+            cellBaseDiffusivitySquareMetersPerSecond.resize(cellCount);
+            cellDonorLimiter.resize(cellCount);
+            cellReceiverLimiter.resize(cellCount);
+        }
+        if (edgeSignedRawSpreadMassKilograms.size() != edgeCount) {
+            edgeSignedRawSpreadMassKilograms.resize(edgeCount);
+            edgeSignedSpreadMassKilograms.resize(edgeCount);
+        }
+        if (chunkHasActiveOrogen.size() != cellChunkCount) {
+            chunkHasActiveOrogen.resize(cellChunkCount);
+        }
+    }
+};
+
+// Evaluates Moho temperature, brittle support, and Arrhenian Poiseuille diffusivity for one continental column.
+// Returns true iff the column exceeds brittle support and can drive lower-crustal spreading.
+[[nodiscard]] inline bool evaluateColumnLowerCrustSpreadingMetrics(
+    const planetColumns::PlanetColumns& columns, std::uint32_t columnIndex, double gravity,
+    double felsicBuoyancyDensity, double felsicFactor, double& outExcessOrogenMeters,
+    double& outBaseDiffusivitySquareMetersPerSecond) noexcept {
+    const double felsicThickness = columns.felsicThicknessMeters[columnIndex];
+    if (!(felsicThickness > 1000.0)) {
+        outExcessOrogenMeters = 0.0;
+        outBaseDiffusivitySquareMetersPerSecond = 0.0;
+        return false;
+    }
+    const auto support = planetColumns::computeContinentalBrittleSupport(columns, columnIndex);
+    const double felsicPotential = felsicFactor * felsicThickness * felsicThickness;
+    if (!(felsicPotential > support.integratedSupportForceNewtonsPerMeter)) {
+        outExcessOrogenMeters = 0.0;
+        outBaseDiffusivitySquareMetersPerSecond = 0.0;
+        return false;
+    }
+    const double supportedThickness =
+        felsicFactor > 0.0 ? std::sqrt(support.integratedSupportForceNewtonsPerMeter / felsicFactor) : 0.0;
+    const double excessOrogen = std::max(0.0, felsicThickness - supportedThickness);
+    const double ductileChannel = std::max(0.0, felsicThickness - support.brittleCrustThicknessMeters);
+    if (!(excessOrogen > 100.0) || !(ductileChannel > 100.0)) {
+        outExcessOrogenMeters = 0.0;
+        outBaseDiffusivitySquareMetersPerSecond = 0.0;
+        return false;
+    }
+    const double thermalLid = std::max(columns.lithosphereThicknessMeters[columnIndex] +
+                                           0.40 * columns.cratonicKeelThicknessMeters[columnIndex],
+                                       1000.0);
+    const double mohoFraction = std::clamp(felsicThickness / thermalLid, 0.0, 1.0);
+    const double surfaceTemperature = columns.surfaceTemperatureKelvin[columnIndex];
+    const double conductiveMoho =
+        surfaceTemperature +
+        mohoFraction * std::max(0.0, columns.mantleTemperatureKelvin[columnIndex] - surfaceTemperature);
+    const double radiogenicSelfHeating =
+        (bulkContinentalRadiogenicHeatProductionWattsPerCubicMeter * felsicThickness * felsicThickness) /
+        (2.0 * continentalCrustThermalConductivityWattsPerMeterKelvin);
+    const double mohoTemperature =
+        std::min(columns.mantleTemperatureKelvin[columnIndex], conductiveMoho + radiogenicSelfHeating);
+    const double lowerCrustViscosity = computeLowerCrustFelsicViscosityPascalSeconds(mohoTemperature);
+
+    const double thermalGradient =
+        std::max((mohoTemperature - surfaceTemperature) / std::max(felsicThickness, 1000.0), 1.0e-3);
+    const double rawEFolding = (material::universalGasConstantJoulesPerMoleKelvin * mohoTemperature * mohoTemperature) /
+                               (lowerCrustActivationEnergyJoulesPerMole * thermalGradient);
+    const double eFoldingThickness = std::clamp(rawEFolding, 500.0, 0.5 * ductileChannel);
+    const double exponentialChannelCubed = 2.0 * eFoldingThickness * eFoldingThickness * eFoldingThickness;
+    const double uniformChannelCubed = (ductileChannel * ductileChannel * ductileChannel) / 12.0;
+
+    outExcessOrogenMeters = excessOrogen;
+    outBaseDiffusivitySquareMetersPerSecond =
+        (felsicBuoyancyDensity * gravity * std::min(exponentialChannelCubed, uniformChannelCubed)) /
+        lowerCrustViscosity;
+    return true;
+}
+
+// Evaluates raw signed spreading mass transfer (+ = first -> second) across one edge using compact 32 B metrics.
+[[nodiscard]] inline double evaluateEdgeRawLowerCrustSpreadingMassKilograms(
+    const planetColumns::PlanetColumns& columns, const CompactEdgeMetrics& edgeMetrics,
+    std::span<const double> cellExcessOrogenThicknessMeters,
+    std::span<const double> cellBaseDiffusivitySquareMetersPerSecond, double substepDuration) noexcept {
+    constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
+    const std::uint32_t first = edgeMetrics.firstCellIndex;
+    const std::uint32_t second = edgeMetrics.secondCellIndex;
+    const double felsicDifference = columns.felsicThicknessMeters[first] - columns.felsicThicknessMeters[second];
+    if (!(std::abs(felsicDifference) > 1.0)) {
+        return 0.0;
+    }
+    const bool firstIsDonor = felsicDifference > 0.0;
+    const std::uint32_t donor = firstIsDonor ? first : second;
+    const std::uint32_t receiver = firstIsDonor ? second : first;
+    const double receiverFelsic = columns.felsicThicknessMeters[receiver];
+    const double donorExcess = cellExcessOrogenThicknessMeters[donor];
+    if (!(receiverFelsic > 10.0) || !(donorExcess > 0.0)) {
+        return 0.0;
+    }
+    const double continentalConfinement =
+        receiverFelsic / (receiverFelsic + lowerCrustContinentalConfinementScaleMeters);
+    const double diffusivity = continentalConfinement * cellBaseDiffusivitySquareMetersPerSecond[donor];
+    const double drivingDrop = std::min(std::abs(felsicDifference), donorExcess);
+    const double rawMass =
+        diffusivity * drivingDrop * edgeMetrics.edgeLengthOverCenterDistance * substepDuration * felsicDensity;
+    return firstIsDonor ? rawMass : -rawMass;
+}
+
+// Standalone parallel bitwise-deterministic (1T == NT) Bird (1991) lower-crustal Poiseuille spreading solver.
+inline void computeLowerCrustalSpreadingEdgeTransfers(const planetColumns::PlanetColumns& columns,
+                                                      double substepDuration, LowerCrustalSpreadingWorkspace& workspace,
+                                                      core::WorkQueue* workQueue = nullptr) {
+    const auto& grid = *columns.grid;
+    const std::uint32_t cellCount = columns.columnCount();
+    const std::size_t edgeCount = columns.edgeCount();
+    const std::size_t cellChunkCount =
+        planetColumns::computeDeterministicChunkCount(cellCount, planetColumns::deterministicColumnChunkSize);
+    workspace.resize(cellCount, edgeCount, cellChunkCount);
+    const auto compactGeometry = acquireCompactTectonicsGeometry(grid);
+
+    const double gravity = columns.parameters.surfaceGravityMetersPerSecondSquared;
+    constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
+    constexpr double mantleDensity = planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
+    const double felsicBuoyancyDensity = (mantleDensity - felsicDensity) * (felsicDensity / mantleDensity);
+    const double felsicFactor = 0.5 * gravity * felsicBuoyancyDensity;
+
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            std::uint8_t localActiveOrogen = 0U;
+            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                const std::uint32_t columnIndex = static_cast<std::uint32_t>(cellIndex);
+                if (evaluateColumnLowerCrustSpreadingMetrics(
+                        columns, columnIndex, gravity, felsicBuoyancyDensity, felsicFactor,
+                        workspace.cellExcessOrogenThicknessMeters[columnIndex],
+                        workspace.cellBaseDiffusivitySquareMetersPerSecond[columnIndex])) {
+                    localActiveOrogen = 1U;
+                }
+            }
+            workspace.chunkHasActiveOrogen[chunkIndex] = localActiveOrogen;
+        });
+
+    bool hasAnyActiveOrogen = false;
+    for (const std::uint8_t flag : workspace.chunkHasActiveOrogen) {
+        if (flag != 0U) {
+            hasAnyActiveOrogen = true;
+            break;
+        }
+    }
+    if (!hasAnyActiveOrogen) {
+        std::fill(workspace.edgeSignedSpreadMassKilograms.begin(), workspace.edgeSignedSpreadMassKilograms.end(), 0.0);
+        return;
+    }
+
+    const auto* edgeMetricsPointer = compactGeometry->edgeMetrics.data();
+    planetColumns::dispatchDeterministicChunks(
+        edgeCount, planetColumns::deterministicEdgeChunkSize, workQueue,
+        [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
+            for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
+                workspace.edgeSignedRawSpreadMassKilograms[edgeIndex] = evaluateEdgeRawLowerCrustSpreadingMassKilograms(
+                    columns, edgeMetricsPointer[edgeIndex], workspace.cellExcessOrogenThicknessMeters,
+                    workspace.cellBaseDiffusivitySquareMetersPerSecond, substepDuration);
+            }
+        });
+
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+        [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                double outgoingMass = 0.0;
+                double incomingMass = 0.0;
+                const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
+                for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                    const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][slot];
+                    const double signedMass = static_cast<double>(grid.cellIncidentEdgeSigns[cellIndex][slot]) *
+                                              workspace.edgeSignedRawSpreadMassKilograms[edgeIndex];
+                    if (signedMass > 0.0) {
+                        outgoingMass += signedMass;
+                    } else if (signedMass < 0.0) {
+                        incomingMass += -signedMass;
+                    }
+                }
+                const double cellArea = std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
+                const double excessDonorMass =
+                    workspace.cellExcessOrogenThicknessMeters[cellIndex] * felsicDensity * cellArea;
+                const double maximumDonorFelsic =
+                    std::min(0.25 * columns.felsicMassKilograms[cellIndex], 0.50 * excessDonorMass);
+                workspace.cellDonorLimiter[cellIndex] =
+                    outgoingMass > maximumDonorFelsic ? (maximumDonorFelsic / outgoingMass) : 1.0;
+                const double maximumReceiverMantle = 0.15 * columns.mantleMassKilograms[cellIndex];
+                workspace.cellReceiverLimiter[cellIndex] =
+                    incomingMass > maximumReceiverMantle ? (maximumReceiverMantle / incomingMass) : 1.0;
+            }
+        });
+
+    const auto* endpointsPointer = compactGeometry->edgeEndpoints.data();
+    planetColumns::dispatchDeterministicChunks(
+        edgeCount, planetColumns::deterministicEdgeChunkSize, workQueue,
+        [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
+            for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
+                const double rawSignedMass = workspace.edgeSignedRawSpreadMassKilograms[edgeIndex];
+                if (rawSignedMass == 0.0) {
+                    workspace.edgeSignedSpreadMassKilograms[edgeIndex] = 0.0;
+                    continue;
+                }
+                const auto endpoints = endpointsPointer[edgeIndex];
+                const std::uint32_t donor = rawSignedMass > 0.0 ? endpoints.firstCellIndex : endpoints.secondCellIndex;
+                const std::uint32_t receiver =
+                    rawSignedMass > 0.0 ? endpoints.secondCellIndex : endpoints.firstCellIndex;
+                const double limiter =
+                    std::min(workspace.cellDonorLimiter[donor], workspace.cellReceiverLimiter[receiver]);
+                workspace.edgeSignedSpreadMassKilograms[edgeIndex] = rawSignedMass * limiter;
+            }
+        });
+}
+
+// Compatibility helper for unit tests verifying isolated lower-crustal spreading fluxes and conservation.
 inline void accumulateLowerCrustalSpreadingFluxes(const planetColumns::PlanetColumns& columns, double substepDuration,
                                                   std::vector<double>& edgeRawSpreadMass,
                                                   std::vector<double>& cellOutgoingSpreadMass,
@@ -24,119 +251,22 @@ inline void accumulateLowerCrustalSpreadingFluxes(const planetColumns::PlanetCol
                                                   std::span<double> felsicDelta, std::span<double> mantleDelta,
                                                   std::span<double> crustEnergyDelta,
                                                   std::span<double> mantleEnergyDelta) {
+    LowerCrustalSpreadingWorkspace workspace{};
+    computeLowerCrustalSpreadingEdgeTransfers(columns, substepDuration, workspace, nullptr);
+    edgeRawSpreadMass = workspace.edgeSignedRawSpreadMassKilograms;
+    cellOutgoingSpreadMass.assign(columns.columnCount(), 0.0);
+    cellIncomingSpreadMass.assign(columns.columnCount(), 0.0);
+
     const auto& grid = *columns.grid;
-    const std::size_t edgeCount = columns.edgeCount();
-    const double gravity = columns.parameters.surfaceGravityMetersPerSecondSquared;
-    constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
-    constexpr double mantleDensity = planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
-    const double felsicBuoyancyDensity = (mantleDensity - felsicDensity) * (felsicDensity / mantleDensity);
-
-    std::fill(edgeRawSpreadMass.begin(), edgeRawSpreadMass.end(), 0.0);
-    std::fill(cellOutgoingSpreadMass.begin(), cellOutgoingSpreadMass.end(), 0.0);
-    std::fill(cellIncomingSpreadMass.begin(), cellIncomingSpreadMass.end(), 0.0);
-
-    for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
-        const auto& edge = grid.edges[edgeIndex];
-        const std::uint32_t first = edge.firstCellIndex;
-        const std::uint32_t second = edge.secondCellIndex;
-        const double firstFelsic = columns.felsicThicknessMeters[first];
-        const double secondFelsic = columns.felsicThicknessMeters[second];
-        const double felsicDifference = firstFelsic - secondFelsic;
-        if (!(std::abs(felsicDifference) > 1.0)) {
-            continue;
-        }
-        const std::uint32_t donor = felsicDifference > 0.0 ? first : second;
-        const std::uint32_t receiver = felsicDifference > 0.0 ? second : first;
-        const double donorFelsic = columns.felsicThicknessMeters[donor];
-        const double receiverFelsic = columns.felsicThicknessMeters[receiver];
-        // Confine lower-crustal ductile extrusion strictly to continental crust (McKenzie et al. 2000; Bird 1991)
-        // and only when donor crustal GPE exceeds its integrated Molnar & Lyon-Caen (1988) brittle support force F_b.
-        if (!(receiverFelsic > 10.0) || !(donorFelsic > 1000.0)) {
-            continue;
-        }
-        const auto donorSupport = planetColumns::computeContinentalBrittleSupport(columns, donor);
-        const double felsicFactor = 0.5 * gravity * felsicBuoyancyDensity;
-        const double donorFelsicPotential = felsicFactor * donorFelsic * donorFelsic;
-        const double excessPotential = donorFelsicPotential - donorSupport.integratedSupportForceNewtonsPerMeter;
-        if (!(excessPotential > 0.0)) {
-            continue;
-        }
-        const double supportedThicknessMeters =
-            felsicFactor > 0.0 ? std::sqrt(donorSupport.integratedSupportForceNewtonsPerMeter / felsicFactor) : 0.0;
-        const double excessOrogenThickness = std::max(0.0, donorFelsic - supportedThicknessMeters);
-        const double ductileChannelThickness = std::max(0.0, donorFelsic - donorSupport.brittleCrustThicknessMeters);
-        if (!(excessOrogenThickness > 100.0) || !(ductileChannelThickness > 100.0)) {
-            continue;
-        }
-        const double continentalConfinement =
-            receiverFelsic / (receiverFelsic + lowerCrustContinentalConfinementScaleMeters);
-        const double donorThermalLid = std::max(
-            columns.lithosphereThicknessMeters[donor] + 0.40 * columns.cratonicKeelThicknessMeters[donor], 1000.0);
-        const double mohoFraction = std::clamp(donorFelsic / donorThermalLid, 0.0, 1.0);
-        const double surfaceTemperature = columns.surfaceTemperatureKelvin[donor];
-        const double conductiveMohoTemperature =
-            surfaceTemperature +
-            mohoFraction * std::max(0.0, columns.mantleTemperatureKelvin[donor] - surfaceTemperature);
-        const double radiogenicSelfHeatingKelvin =
-            (bulkContinentalRadiogenicHeatProductionWattsPerCubicMeter * donorFelsic * donorFelsic) /
-            (2.0 * continentalCrustThermalConductivityWattsPerMeterKelvin);
-        const double mohoTemperature =
-            std::min(columns.mantleTemperatureKelvin[donor], conductiveMohoTemperature + radiogenicSelfHeatingKelvin);
-        const double lowerCrustViscosity = computeLowerCrustFelsicViscosityPascalSeconds(mohoTemperature);
-        // McKenzie et al. (2000) / Bird (1991) Arrhenian exponential-viscosity Poiseuille channel diffusivity:
-        // D = 2 * Delta_rho_eff * g * h_e^3 / eta_lc(T_Moho), bounded above by the uniform-viscosity channel H^3 / 12.
-        const double thermalGradientKelvinPerMeter =
-            std::max((mohoTemperature - surfaceTemperature) / std::max(donorFelsic, 1000.0), 1.0e-3);
-        const double rawEFoldingThicknessMeters =
-            (material::universalGasConstantJoulesPerMoleKelvin * mohoTemperature * mohoTemperature) /
-            (lowerCrustActivationEnergyJoulesPerMole * thermalGradientKelvinPerMeter);
-        const double eFoldingThicknessMeters =
-            std::clamp(rawEFoldingThicknessMeters, 500.0, 0.5 * ductileChannelThickness);
-        const double exponentialChannelCubed =
-            2.0 * eFoldingThicknessMeters * eFoldingThicknessMeters * eFoldingThicknessMeters;
-        const double uniformChannelCubed =
-            (ductileChannelThickness * ductileChannelThickness * ductileChannelThickness) / 12.0;
-        const double diffusivity =
-            continentalConfinement *
-            (felsicBuoyancyDensity * gravity * std::min(exponentialChannelCubed, uniformChannelCubed)) /
-            lowerCrustViscosity;
-        const double drivingThicknessDrop = std::min(std::abs(felsicDifference), excessOrogenThickness);
-        const double rawSpreadMass = diffusivity * (drivingThicknessDrop / std::max(edge.centerDistanceMeters, 1.0)) *
-                                     edge.edgeLengthMeters * substepDuration * felsicDensity;
-        edgeRawSpreadMass[edgeIndex] = rawSpreadMass;
-        cellOutgoingSpreadMass[donor] += rawSpreadMass;
-        cellIncomingSpreadMass[receiver] += rawSpreadMass;
-    }
-
-    for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
-        if (!(edgeRawSpreadMass[edgeIndex] > 0.0)) {
+    for (std::size_t edgeIndex = 0U; edgeIndex < columns.edgeCount(); ++edgeIndex) {
+        const double signedMass = workspace.edgeSignedSpreadMassKilograms[edgeIndex];
+        if (signedMass == 0.0) {
             continue;
         }
         const auto& edge = grid.edges[edgeIndex];
-        const std::uint32_t first = edge.firstCellIndex;
-        const std::uint32_t second = edge.secondCellIndex;
-        const bool firstIsDonor = columns.felsicThicknessMeters[first] > columns.felsicThicknessMeters[second];
-        const std::uint32_t donor = firstIsDonor ? first : second;
-        const std::uint32_t receiver = firstIsDonor ? second : first;
-
-        const double donorArea = std::max(grid.cellAreasSquareMeters[donor], 1.0);
-        const auto donorSupport = planetColumns::computeContinentalBrittleSupport(columns, donor);
-        const double felsicFactor = 0.5 * gravity * felsicBuoyancyDensity;
-        const double supportedThicknessMeters =
-            felsicFactor > 0.0 ? std::sqrt(donorSupport.integratedSupportForceNewtonsPerMeter / felsicFactor) : 0.0;
-        const double excessDonorMass =
-            std::max(0.0, columns.felsicThicknessMeters[donor] - supportedThicknessMeters) * felsicDensity * donorArea;
-        const double maxDonorFelsic = std::min(0.25 * columns.felsicMassKilograms[donor], 0.50 * excessDonorMass);
-        const double donorLimiter =
-            cellOutgoingSpreadMass[donor] > maxDonorFelsic ? (maxDonorFelsic / cellOutgoingSpreadMass[donor]) : 1.0;
-        const double maxReceiverMantle = 0.15 * columns.mantleMassKilograms[receiver];
-        const double receiverLimiter = cellIncomingSpreadMass[receiver] > maxReceiverMantle
-                                           ? (maxReceiverMantle / cellIncomingSpreadMass[receiver])
-                                           : 1.0;
-        const double spreadMass = edgeRawSpreadMass[edgeIndex] * std::min(donorLimiter, receiverLimiter);
-        if (!(spreadMass > 0.0)) {
-            continue;
-        }
+        const std::uint32_t donor = signedMass > 0.0 ? edge.firstCellIndex : edge.secondCellIndex;
+        const std::uint32_t receiver = signedMass > 0.0 ? edge.secondCellIndex : edge.firstCellIndex;
+        const double spreadMass = std::abs(signedMass);
         const double donorCrustMass =
             std::max(columns.basaltMassKilograms[donor] + columns.felsicMassKilograms[donor], 1.0);
         const double spreadCrustEnergy = spreadMass * (columns.crustInternalEnergyJoules[donor] / donorCrustMass);

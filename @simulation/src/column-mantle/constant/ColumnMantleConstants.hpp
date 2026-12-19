@@ -66,8 +66,8 @@ inline constexpr double upperChannelCouettePlateEntrainmentFraction = 0.35;
 inline constexpr double continentalBlanketingHalfThicknessMeters = 20'000.0;
 inline constexpr double continentalThermalBlanketingTimescaleSeconds = 150.0e6 * chronology::secondsPerJulianYear;
 
-// Screened Helmholtz solver parameters (well-conditioned SPD scalar solve; 120 iterations converges cleanly on L1..L7).
-inline constexpr std::uint32_t maximumHelmholtzSolverIterations = 120U;
+// Screened Helmholtz solver parameters (well-conditioned SPD scalar solve; 200 iterations converges cleanly on L1..L7).
+inline constexpr std::uint32_t maximumHelmholtzSolverIterations = 200U;
 inline constexpr double helmholtzSolverRelativeTolerance = 1.0e-5;
 
 // CFL safety factor for strictly monotone upwind horizontal mantle heat advection (lateral eddy diffusion is implicit).

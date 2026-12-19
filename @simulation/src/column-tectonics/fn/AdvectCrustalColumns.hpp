@@ -1,12 +1,21 @@
+// Cohesive parallel 4-pass fused CFL-substepped crustal transport owner (~515 lines): precomputes constant-velocity
+// compact edge transport tables once per step, fuses MUSCL TVD gradients + lower-crustal spreading + advection raw
+// edge transfers + lagged ridge elastic-strain reset, evaluates canonical antisymmetric edge transfers on the fly in
+// Cell Pass 4 (eliminating Advect Edge Pass 3, Spread Pass 4, and 7 signed edge arrays), and runs sparse crustal
+// differentiation with exact machine-precision silicate mass/energy conservation and bitwise 1T == NT parity.
 #pragma once
 
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
+#include "column-tectonics/fn/CompactTectonicsGeometry.hpp"
 #include "column-tectonics/fn/DifferentiateCrustalColumns.hpp"
 #include "column-tectonics/fn/MusclCrustalReconstruction.hpp"
 #include "column-tectonics/fn/SpreadLowerCrust.hpp"
 #include "column-tectonics/schema/ColumnTectonicsResult.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
+#include "vector/fn/Vector3DoubleOperations.hpp"
+#include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -17,202 +26,497 @@
 
 namespace derivean::simulation::columnTectonics {
 
-// Strictly conservative CFL-substepped second-order unstructured TVD MUSCL (Darwish & Moukalled 2003; van Leer 1977
-// MC limiter) finite-volume crustal transport, Moho-temperature Arrhenius Bird (1991) lower-crustal felsic spreading,
-// and per-substep ridge/subduction crustal differentiation.
-inline void advectAndDifferentiateCrustalColumns(planetColumns::PlanetColumns& columns,
-                                                 std::span<const double> edgeNormalVelocityMetersPerSecond,
-                                                 double durationSeconds, std::uint32_t substepCount,
-                                                 ColumnTectonicsStepSummary& summary) {
+// Per-edge advection geometry precomputed ONCE per tectonic step (velocity is constant across all CFL substeps).
+struct PreparedAdvectionEdge {
+    std::uint32_t upwindCellIndex = 0U;
+    std::uint32_t downwindCellIndex = 0U;
+    double sweptAreaSquareMeters = 0.0;
+    core::Vector3Double scaledUpwindTangent; // centerDistanceMeters * outwardTangentFromUpwind
+};
+
+// Compact 24-byte per-edge commit descriptors consumed by Fused Cell Pass 4.
+struct PreparedCommitEdge {
+    std::uint32_t firstCellIndex = 0U;
+    std::uint32_t secondCellIndex = 0U;
+    double directionSign = 0.0;                 // +1 = first->second, -1 = second->first, 0 = stationary
+    double downwindLithosphereAreaFactor = 0.0; // min(0.45, sweptArea / upwindArea) * upwindArea
+};
+
+// Interleaved 32-byte raw transfer packet written by Fused Edge Pass 2 and read in Fused Cell Pass 3 & Pass 4.
+struct alignas(32) EdgeRawTransferPacket {
+    double rawBasaltMassKilograms = 0.0;
+    double rawFelsicMassKilograms = 0.0;
+    double rawKeelVolumeCubicMeters = 0.0;
+    double rawSignedSpreadMassKilograms = 0.0;
+};
+
+// Immutable pre-commit column limiters and specific energies built in Fused Cell Pass 3 for zero-division Pass 4.
+struct CellTransferSnapshot {
+    double basaltOutLimiter = 1.0;
+    double felsicOutLimiter = 1.0;
+    double keelOutLimiter = 1.0;
+    double inLimiter = 1.0;
+    double spreadDonorLimiter = 1.0;
+    double spreadReceiverLimiter = 1.0;
+    double crustSpecificEnergyJoulesPerKilogram = 0.0;
+    double mantleSpecificEnergyJoulesPerKilogram = 0.0;
+    double crustAgeSeconds = 0.0;
+    double lithosphereThicknessMeters = 0.0;
+    double inverseAreaPerSquareMeter = 1.0;
+};
+
+// Reusable workspace hoisted across steps/substeps to eliminate repeated 24 MB allocation and page-fault churn.
+struct CrustalAdvectionWorkspace {
+    CrustalScalarGradients scalarGradients;
+    CrustalDifferentiationWorkspace differentiationWorkspace;
+    std::vector<PreparedAdvectionEdge> preparedAdvectionEdges;
+    std::vector<PreparedCommitEdge> preparedCommitEdges;
+    std::vector<EdgeRawTransferPacket> edgeRawTransfers;
+    std::vector<CellTransferSnapshot> cellSnapshots;
+    std::vector<double> cellExcessOrogenThicknessMeters;
+    std::vector<double> cellBaseDiffusivitySquareMetersPerSecond;
+    std::vector<std::uint8_t> chunkHasActiveOrogen;
+
+    void resize(std::uint32_t cellCount, std::size_t edgeCount, std::size_t cellChunkCount) {
+        scalarGradients.resize(cellCount);
+        differentiationWorkspace.resize(cellCount, cellChunkCount);
+        if (preparedAdvectionEdges.size() != edgeCount) {
+            preparedAdvectionEdges.resize(edgeCount);
+            preparedCommitEdges.resize(edgeCount);
+            edgeRawTransfers.resize(edgeCount);
+        }
+        if (cellSnapshots.size() != cellCount) {
+            cellSnapshots.resize(cellCount);
+            cellExcessOrogenThicknessMeters.resize(cellCount);
+            cellBaseDiffusivitySquareMetersPerSecond.resize(cellCount);
+        }
+        if (chunkHasActiveOrogen.size() != cellChunkCount) {
+            chunkHasActiveOrogen.resize(cellChunkCount);
+        }
+    }
+};
+
+// Parallel strictly conservative CFL-substepped second-order unstructured TVD MUSCL (Darwish & Moukalled 2003; van Leer
+// 1977 MC / Roe 1986 Superbee) finite-volume crustal transport, Bird (1991) lower-crustal felsic spreading, and sparse
+// per-substep ridge/subduction differentiation. Bitwise 1T == NT identical with exact mass/energy conservation.
+inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::PlanetColumns& columns,
+                                                              std::span<const double> edgeNormalVelocityMetersPerSecond,
+                                                              double durationSeconds, std::uint32_t substepCount,
+                                                              ColumnTectonicsStepSummary& summary,
+                                                              CrustalAdvectionWorkspace& workspace,
+                                                              core::WorkQueue* workQueue = nullptr) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
     const std::size_t edgeCount = columns.edgeCount();
+    if (cellCount == 0U || substepCount == 0U) {
+        return;
+    }
+
+    const std::size_t cellChunkCount =
+        planetColumns::computeDeterministicChunkCount(cellCount, planetColumns::deterministicColumnChunkSize);
+    workspace.resize(cellCount, edgeCount, cellChunkCount);
+    const auto compactGeometry = acquireCompactTectonicsGeometry(grid);
+
     const double substepDuration = durationSeconds / static_cast<double>(substepCount);
     const double ridgeRateFactor = 1.0 - std::exp(-substepDuration / ridgeDecompressionEmplacementTimescaleSeconds);
     const double subductionRateFactor = 1.0 - std::exp(-substepDuration / subductionRecyclingTimescaleSeconds);
 
+    const double gravity = columns.parameters.surfaceGravityMetersPerSecondSquared;
     constexpr double basaltDensity = planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
     constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
+    constexpr double mantleDensity = planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
+    const double felsicBuoyancyDensity = (mantleDensity - felsicDensity) * (felsicDensity / mantleDensity);
+    const double felsicPotentialFactor = 0.5 * gravity * felsicBuoyancyDensity;
 
-    CrustalScalarGradients scalarGradients{};
-    CrustalDifferentiationWorkspace differentiationWorkspace{};
+    // Precompute constant-velocity compact edge advection tables ONCE per step (eliminates 19.7 MB grid.edges scans
+    // across all CFL substeps).
+    planetColumns::dispatchDeterministicChunks(
+        edgeCount, planetColumns::deterministicEdgeChunkSize, workQueue,
+        [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
+            for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
+                const auto& edge = grid.edges[edgeIndex];
+                const double normalVelocity = edgeNormalVelocityMetersPerSecond[edgeIndex];
+                if (!(std::abs(normalVelocity) > 0.0)) {
+                    workspace.preparedAdvectionEdges[edgeIndex] = PreparedAdvectionEdge{
+                        .upwindCellIndex = edge.firstCellIndex,
+                        .downwindCellIndex = edge.secondCellIndex,
+                        .sweptAreaSquareMeters = 0.0,
+                        .scaledUpwindTangent = core::Vector3Double{},
+                    };
+                    workspace.preparedCommitEdges[edgeIndex] = PreparedCommitEdge{
+                        .firstCellIndex = edge.firstCellIndex,
+                        .secondCellIndex = edge.secondCellIndex,
+                        .directionSign = 0.0,
+                        .downwindLithosphereAreaFactor = 0.0,
+                    };
+                    continue;
+                }
+                const bool forward = normalVelocity >= 0.0;
+                const std::uint32_t upwind = forward ? edge.firstCellIndex : edge.secondCellIndex;
+                const std::uint32_t downwind = forward ? edge.secondCellIndex : edge.firstCellIndex;
+                const double sweptArea = std::abs(normalVelocity) * edge.edgeLengthMeters * substepDuration;
+                const double upwindArea = std::max(grid.cellAreasSquareMeters[upwind], 1.0);
+                const double lithosphereAdvectionFraction = std::min(0.45, sweptArea / upwindArea);
+                const auto& outwardTangent = forward ? edge.outwardTangentFromFirst : edge.outwardTangentFromSecond;
 
-    std::vector<double> edgeRawBasaltMass(edgeCount, 0.0);
-    std::vector<double> edgeRawFelsicMass(edgeCount, 0.0);
-    std::vector<double> edgeRawKeelVolume(edgeCount, 0.0);
-    std::vector<double> cellOutgoingBasaltMass(cellCount, 0.0);
-    std::vector<double> cellOutgoingFelsicMass(cellCount, 0.0);
-    std::vector<double> cellOutgoingKeelVolume(cellCount, 0.0);
-    std::vector<double> cellIncomingCrustMass(cellCount, 0.0);
-    std::vector<double> edgeRawSpreadMass(edgeCount, 0.0);
-    std::vector<double> cellOutgoingSpreadMass(cellCount, 0.0);
-    std::vector<double> cellIncomingSpreadMass(cellCount, 0.0);
-    std::vector<double> basaltDelta(cellCount, 0.0);
-    std::vector<double> felsicDelta(cellCount, 0.0);
-    std::vector<double> mantleDelta(cellCount, 0.0);
-    std::vector<double> crustEnergyDelta(cellCount, 0.0);
-    std::vector<double> mantleEnergyDelta(cellCount, 0.0);
-    std::vector<double> keelVolumeDelta(cellCount, 0.0);
-    std::vector<double> lithSquaredAreaDelta(cellCount, 0.0);
-    std::vector<double> crustAgeMassDelta(cellCount, 0.0);
+                workspace.preparedAdvectionEdges[edgeIndex] = PreparedAdvectionEdge{
+                    .upwindCellIndex = upwind,
+                    .downwindCellIndex = downwind,
+                    .sweptAreaSquareMeters = sweptArea,
+                    .scaledUpwindTangent = core::scaleVector(outwardTangent, edge.centerDistanceMeters),
+                };
+                workspace.preparedCommitEdges[edgeIndex] = PreparedCommitEdge{
+                    .firstCellIndex = edge.firstCellIndex,
+                    .secondCellIndex = edge.secondCellIndex,
+                    .directionSign = forward ? 1.0 : -1.0,
+                    .downwindLithosphereAreaFactor = lithosphereAdvectionFraction * upwindArea,
+                };
+            }
+        });
+
+    const auto* preparedAdvectionPointer = workspace.preparedAdvectionEdges.data();
+    const auto* preparedCommitPointer = workspace.preparedCommitEdges.data();
+    const auto* edgeMetricsPointer = compactGeometry->edgeMetrics.data();
+    const auto* endpointsPointer = compactGeometry->edgeEndpoints.data();
+    auto* rawTransfersPointer = workspace.edgeRawTransfers.data();
+    auto* snapshotsPointer = workspace.cellSnapshots.data();
+
+    bool pendingFreshRidgeReset = false;
 
     for (std::uint32_t substep = 0U; substep < substepCount; ++substep) {
-        scalarGradients.computeFused(grid, columns.basaltThicknessMeters, columns.felsicThicknessMeters,
-                                     columns.cratonicKeelThicknessMeters);
+        // Fused Cell Pass 1: Green-Gauss MUSCL gradients (via CompactTectonicsGeometry) + Bird lower-crustal spreading
+        // column metrics (zero mutual dependency).
+        planetColumns::dispatchDeterministicChunks(
+            cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+            [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                std::uint8_t localActiveOrogen = 0U;
+                for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                    workspace.scalarGradients.computeSingleCellFused(
+                        cellIndex, grid, *compactGeometry, columns.basaltThicknessMeters, columns.felsicThicknessMeters,
+                        columns.cratonicKeelThicknessMeters);
+                    const std::uint32_t columnIndex = static_cast<std::uint32_t>(cellIndex);
+                    if (evaluateColumnLowerCrustSpreadingMetrics(
+                            columns, columnIndex, gravity, felsicBuoyancyDensity, felsicPotentialFactor,
+                            workspace.cellExcessOrogenThicknessMeters[columnIndex],
+                            workspace.cellBaseDiffusivitySquareMetersPerSecond[columnIndex])) {
+                        localActiveOrogen = 1U;
+                    }
+                }
+                workspace.chunkHasActiveOrogen[chunkIndex] = localActiveOrogen;
+            });
 
-        std::fill(edgeRawBasaltMass.begin(), edgeRawBasaltMass.end(), 0.0);
-        std::fill(edgeRawFelsicMass.begin(), edgeRawFelsicMass.end(), 0.0);
-        std::fill(edgeRawKeelVolume.begin(), edgeRawKeelVolume.end(), 0.0);
-        std::fill(cellOutgoingBasaltMass.begin(), cellOutgoingBasaltMass.end(), 0.0);
-        std::fill(cellOutgoingFelsicMass.begin(), cellOutgoingFelsicMass.end(), 0.0);
-        std::fill(cellOutgoingKeelVolume.begin(), cellOutgoingKeelVolume.end(), 0.0);
-        std::fill(cellIncomingCrustMass.begin(), cellIncomingCrustMass.end(), 0.0);
-
-        for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
-            const auto& edge = grid.edges[edgeIndex];
-            const double normalVelocity = edgeNormalVelocityMetersPerSecond[edgeIndex];
-            if (!(std::abs(normalVelocity) > 0.0)) {
-                continue;
+        bool hasAnyActiveOrogen = false;
+        for (const std::uint8_t flag : workspace.chunkHasActiveOrogen) {
+            if (flag != 0U) {
+                hasAnyActiveOrogen = true;
+                break;
             }
-            const std::uint32_t upwind = normalVelocity >= 0.0 ? edge.firstCellIndex : edge.secondCellIndex;
-            const std::uint32_t downwind = normalVelocity >= 0.0 ? edge.secondCellIndex : edge.firstCellIndex;
-            const double sweptArea = std::abs(normalVelocity) * edge.edgeLengthMeters * substepDuration;
-
-            const double faceBasalt = CrustalScalarGradients::evaluateUnstructuredTvdFaceValue(
-                edge, upwind, columns.basaltThicknessMeters[upwind], columns.basaltThicknessMeters[downwind],
-                scalarGradients.basaltGradientPerMeter[upwind], false);
-            const double faceFelsic = CrustalScalarGradients::evaluateUnstructuredTvdFaceValue(
-                edge, upwind, columns.felsicThicknessMeters[upwind], columns.felsicThicknessMeters[downwind],
-                scalarGradients.felsicGradientPerMeter[upwind], true);
-            const double faceKeel = CrustalScalarGradients::evaluateUnstructuredTvdFaceValue(
-                edge, upwind, columns.cratonicKeelThicknessMeters[upwind],
-                columns.cratonicKeelThicknessMeters[downwind], scalarGradients.keelGradientPerMeter[upwind], true);
-
-            const double rawBasalt = sweptArea * faceBasalt * basaltDensity;
-            const double rawFelsic = sweptArea * faceFelsic * felsicDensity;
-            const double rawKeel = sweptArea * faceKeel;
-            edgeRawBasaltMass[edgeIndex] = rawBasalt;
-            edgeRawFelsicMass[edgeIndex] = rawFelsic;
-            edgeRawKeelVolume[edgeIndex] = rawKeel;
-
-            cellOutgoingBasaltMass[upwind] += rawBasalt;
-            cellOutgoingFelsicMass[upwind] += rawFelsic;
-            cellOutgoingKeelVolume[upwind] += rawKeel;
-            cellIncomingCrustMass[downwind] += rawBasalt + rawFelsic;
         }
 
-        std::fill(basaltDelta.begin(), basaltDelta.end(), 0.0);
-        std::fill(felsicDelta.begin(), felsicDelta.end(), 0.0);
-        std::fill(mantleDelta.begin(), mantleDelta.end(), 0.0);
-        std::fill(crustEnergyDelta.begin(), crustEnergyDelta.end(), 0.0);
-        std::fill(mantleEnergyDelta.begin(), mantleEnergyDelta.end(), 0.0);
-        std::fill(keelVolumeDelta.begin(), keelVolumeDelta.end(), 0.0);
-        std::fill(lithSquaredAreaDelta.begin(), lithSquaredAreaDelta.end(), 0.0);
-        std::fill(crustAgeMassDelta.begin(), crustAgeMassDelta.end(), 0.0);
+        // Fused Edge Pass 2: Division-free TVD face reconstruction + optional lower-crustal raw spreading + lagged
+        // elastic-strain reset from previous substep's ridge emplacement (eliminating 1 barrier per substep).
+        const bool applyLaggedRidgeReset = pendingFreshRidgeReset;
+        const double* previousFreshRidgePointer = workspace.differentiationWorkspace.cellFreshRidgeFraction.data();
+        double* elasticStrainPointer = columns.edgeElasticStrain.data();
+        const double* basaltThicknessPointer = columns.basaltThicknessMeters.data();
+        const double* felsicThicknessPointer = columns.felsicThicknessMeters.data();
+        const double* keelThicknessPointer = columns.cratonicKeelThicknessMeters.data();
+        const auto* basaltGradientPointer = workspace.scalarGradients.basaltGradientPerMeter.data();
+        const auto* felsicGradientPointer = workspace.scalarGradients.felsicGradientPerMeter.data();
+        const auto* keelGradientPointer = workspace.scalarGradients.keelGradientPerMeter.data();
 
-        for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
-            const auto& edge = grid.edges[edgeIndex];
-            const double normalVelocity = edgeNormalVelocityMetersPerSecond[edgeIndex];
-            if (!(std::abs(normalVelocity) > 0.0)) {
-                continue;
-            }
-            const std::uint32_t upwind = normalVelocity >= 0.0 ? edge.firstCellIndex : edge.secondCellIndex;
-            const std::uint32_t downwind = normalVelocity >= 0.0 ? edge.secondCellIndex : edge.firstCellIndex;
-            const double upwindArea = std::max(grid.cellAreasSquareMeters[upwind], 1.0);
-            const double maxOutBasalt = 0.45 * columns.basaltMassKilograms[upwind];
-            const double maxOutFelsic = 0.45 * columns.felsicMassKilograms[upwind];
-            const double maxOutKeel = 0.45 * columns.cratonicKeelThicknessMeters[upwind] * upwindArea;
-            const double maxReturnMantle = 0.20 * columns.mantleMassKilograms[downwind];
+        planetColumns::dispatchDeterministicChunks(
+            edgeCount, planetColumns::deterministicEdgeChunkSize, workQueue,
+            [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
+                for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
+                    if (applyLaggedRidgeReset) {
+                        const auto endpoints = endpointsPointer[edgeIndex];
+                        const double freshRidge = 0.5 * (previousFreshRidgePointer[endpoints.firstCellIndex] +
+                                                         previousFreshRidgePointer[endpoints.secondCellIndex]);
+                        if (freshRidge > 0.0) {
+                            elasticStrainPointer[edgeIndex] *= (1.0 - freshRidge);
+                        }
+                    }
 
-            const double inLimiter = cellIncomingCrustMass[downwind] > maxReturnMantle
-                                         ? (maxReturnMantle / cellIncomingCrustMass[downwind])
-                                         : 1.0;
-            const double basaltOutLimiter =
-                cellOutgoingBasaltMass[upwind] > maxOutBasalt ? (maxOutBasalt / cellOutgoingBasaltMass[upwind]) : 1.0;
-            const double felsicOutLimiter =
-                cellOutgoingFelsicMass[upwind] > maxOutFelsic ? (maxOutFelsic / cellOutgoingFelsicMass[upwind]) : 1.0;
-            const double keelOutLimiter =
-                cellOutgoingKeelVolume[upwind] > maxOutKeel ? (maxOutKeel / cellOutgoingKeelVolume[upwind]) : 1.0;
+                    const auto& prepared = preparedAdvectionPointer[edgeIndex];
+                    double rawBasalt = 0.0;
+                    double rawFelsic = 0.0;
+                    double rawKeel = 0.0;
+                    if (prepared.sweptAreaSquareMeters > 0.0) {
+                        const std::uint32_t upwind = prepared.upwindCellIndex;
+                        const std::uint32_t downwind = prepared.downwindCellIndex;
+                        const double faceBasalt = CrustalScalarGradients::evaluatePrecomputedTvdFaceValue(
+                            basaltThicknessPointer[upwind], basaltThicknessPointer[downwind],
+                            basaltGradientPointer[upwind], prepared.scaledUpwindTangent, false);
+                        const double faceFelsic = CrustalScalarGradients::evaluatePrecomputedTvdFaceValue(
+                            felsicThicknessPointer[upwind], felsicThicknessPointer[downwind],
+                            felsicGradientPointer[upwind], prepared.scaledUpwindTangent, true);
+                        const double faceKeel = CrustalScalarGradients::evaluatePrecomputedTvdFaceValue(
+                            keelThicknessPointer[upwind], keelThicknessPointer[downwind], keelGradientPointer[upwind],
+                            prepared.scaledUpwindTangent, true);
+                        rawBasalt = prepared.sweptAreaSquareMeters * faceBasalt * basaltDensity;
+                        rawFelsic = prepared.sweptAreaSquareMeters * faceFelsic * felsicDensity;
+                        rawKeel = prepared.sweptAreaSquareMeters * faceKeel;
+                    }
 
-            const double movedBasalt = edgeRawBasaltMass[edgeIndex] * std::min(basaltOutLimiter, inLimiter);
-            const double movedFelsic = edgeRawFelsicMass[edgeIndex] * std::min(felsicOutLimiter, inLimiter);
-            const double movedCrustMass = movedBasalt + movedFelsic;
-            const double upwindCrustMass = columns.basaltMassKilograms[upwind] + columns.felsicMassKilograms[upwind];
-            const double movedCrustEnergy =
-                upwindCrustMass > 0.0 ? (movedCrustMass * (columns.crustInternalEnergyJoules[upwind] / upwindCrustMass))
-                                      : 0.0;
-            const double downwindMantleMass = std::max(columns.mantleMassKilograms[downwind], 1.0);
-            const double returnMantleEnergy =
-                movedCrustMass * (columns.mantleInternalEnergyJoules[downwind] / downwindMantleMass);
+                    const double rawSignedSpread =
+                        hasAnyActiveOrogen
+                            ? evaluateEdgeRawLowerCrustSpreadingMassKilograms(
+                                  columns, edgeMetricsPointer[edgeIndex], workspace.cellExcessOrogenThicknessMeters,
+                                  workspace.cellBaseDiffusivitySquareMetersPerSecond, substepDuration)
+                            : 0.0;
 
-            basaltDelta[upwind] -= movedBasalt;
-            basaltDelta[downwind] += movedBasalt;
-            felsicDelta[upwind] -= movedFelsic;
-            felsicDelta[downwind] += movedFelsic;
-            mantleDelta[downwind] -= movedCrustMass;
-            mantleDelta[upwind] += movedCrustMass;
-            crustEnergyDelta[upwind] -= movedCrustEnergy;
-            crustEnergyDelta[downwind] += movedCrustEnergy;
-            mantleEnergyDelta[downwind] -= returnMantleEnergy;
-            mantleEnergyDelta[upwind] += returnMantleEnergy;
+                    rawTransfersPointer[edgeIndex] = EdgeRawTransferPacket{
+                        .rawBasaltMassKilograms = rawBasalt,
+                        .rawFelsicMassKilograms = rawFelsic,
+                        .rawKeelVolumeCubicMeters = rawKeel,
+                        .rawSignedSpreadMassKilograms = rawSignedSpread,
+                    };
+                }
+            });
+        pendingFreshRidgeReset = false;
 
-            const double movedKeelVolume = edgeRawKeelVolume[edgeIndex] * std::min(keelOutLimiter, inLimiter);
-            keelVolumeDelta[upwind] -= movedKeelVolume;
-            keelVolumeDelta[downwind] += movedKeelVolume;
+        // Fused Cell Pass 3: Gather incident raw advection & spreading fluxes to compute positivity limiters and
+        // immutable pre-commit column snapshots (eliminating all per-edge specific-energy divisions in Pass 4).
+        planetColumns::dispatchDeterministicChunks(
+            cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+            [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                    double outgoingBasalt = 0.0;
+                    double outgoingFelsic = 0.0;
+                    double outgoingKeel = 0.0;
+                    double incomingCrust = 0.0;
+                    double outgoingSpread = 0.0;
+                    double incomingSpread = 0.0;
 
-            const double lithFraction =
-                std::min(0.45, (std::abs(normalVelocity) * edge.edgeLengthMeters * substepDuration) / upwindArea);
-            const double upwindLith = columns.lithosphereThicknessMeters[upwind];
-            const double downwindLith = columns.lithosphereThicknessMeters[downwind];
-            lithSquaredAreaDelta[downwind] +=
-                lithFraction * upwindArea * (upwindLith * upwindLith - downwindLith * downwindLith);
+                    const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
+                    const auto& incidentEdges = grid.cellIncidentEdgeIndices[cellIndex];
+                    const auto& incidentSigns = grid.cellIncidentEdgeSigns[cellIndex];
+                    for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                        const std::uint32_t edgeIndex = incidentEdges[slot];
+                        const double sign = static_cast<double>(incidentSigns[slot]);
+                        const auto& raw = rawTransfersPointer[edgeIndex];
+                        const double signedDirection = sign * preparedCommitPointer[edgeIndex].directionSign;
+                        if (signedDirection > 0.0) {
+                            outgoingBasalt += raw.rawBasaltMassKilograms;
+                            outgoingFelsic += raw.rawFelsicMassKilograms;
+                            outgoingKeel += raw.rawKeelVolumeCubicMeters;
+                        } else if (signedDirection < 0.0) {
+                            incomingCrust += raw.rawBasaltMassKilograms + raw.rawFelsicMassKilograms;
+                        }
+                        if (hasAnyActiveOrogen) {
+                            const double signedSpread = sign * raw.rawSignedSpreadMassKilograms;
+                            if (signedSpread > 0.0) {
+                                outgoingSpread += signedSpread;
+                            } else if (signedSpread < 0.0) {
+                                incomingSpread += -signedSpread;
+                            }
+                        }
+                    }
 
-            const double movedAgeMass = movedCrustMass * columns.crustAgeSeconds[upwind];
-            crustAgeMassDelta[upwind] -= movedAgeMass;
-            crustAgeMassDelta[downwind] += movedAgeMass;
-        }
+                    const double cellArea = std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
+                    const double basaltMass = columns.basaltMassKilograms[cellIndex];
+                    const double felsicMass = columns.felsicMassKilograms[cellIndex];
+                    const double crustMass = basaltMass + felsicMass;
+                    const double mantleMass = columns.mantleMassKilograms[cellIndex];
 
-        accumulateLowerCrustalSpreadingFluxes(columns, substepDuration, edgeRawSpreadMass, cellOutgoingSpreadMass,
-                                              cellIncomingSpreadMass, felsicDelta, mantleDelta, crustEnergyDelta,
-                                              mantleEnergyDelta);
+                    const double maximumOutBasalt = 0.45 * basaltMass;
+                    const double maximumOutFelsic = 0.45 * felsicMass;
+                    const double maximumOutKeel = 0.45 * columns.cratonicKeelThicknessMeters[cellIndex] * cellArea;
+                    const double maximumReturnMantle = 0.20 * mantleMass;
 
-        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-            const double area = std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
-            const double oldCrustMass = columns.basaltMassKilograms[cellIndex] + columns.felsicMassKilograms[cellIndex];
-            const double oldAgeMass = oldCrustMass * columns.crustAgeSeconds[cellIndex];
+                    double spreadDonorLimiter = 1.0;
+                    double spreadReceiverLimiter = 1.0;
+                    if (hasAnyActiveOrogen) {
+                        const double excessDonorMass =
+                            workspace.cellExcessOrogenThicknessMeters[cellIndex] * felsicDensity * cellArea;
+                        const double maximumDonorFelsic = std::min(0.25 * felsicMass, 0.50 * excessDonorMass);
+                        spreadDonorLimiter =
+                            outgoingSpread > maximumDonorFelsic ? (maximumDonorFelsic / outgoingSpread) : 1.0;
+                        const double maximumReceiverMantle = 0.15 * mantleMass;
+                        spreadReceiverLimiter =
+                            incomingSpread > maximumReceiverMantle ? (maximumReceiverMantle / incomingSpread) : 1.0;
+                    }
 
-            columns.basaltMassKilograms[cellIndex] =
-                std::max(0.0, columns.basaltMassKilograms[cellIndex] + basaltDelta[cellIndex]);
-            columns.felsicMassKilograms[cellIndex] =
-                std::max(0.0, columns.felsicMassKilograms[cellIndex] + felsicDelta[cellIndex]);
-            columns.mantleMassKilograms[cellIndex] =
-                std::max(1.0, columns.mantleMassKilograms[cellIndex] + mantleDelta[cellIndex]);
-            columns.crustInternalEnergyJoules[cellIndex] =
-                std::max(0.0, columns.crustInternalEnergyJoules[cellIndex] + crustEnergyDelta[cellIndex]);
-            columns.mantleInternalEnergyJoules[cellIndex] =
-                std::max(1.0, columns.mantleInternalEnergyJoules[cellIndex] + mantleEnergyDelta[cellIndex]);
+                    snapshotsPointer[cellIndex] = CellTransferSnapshot{
+                        .basaltOutLimiter =
+                            outgoingBasalt > maximumOutBasalt ? (maximumOutBasalt / outgoingBasalt) : 1.0,
+                        .felsicOutLimiter =
+                            outgoingFelsic > maximumOutFelsic ? (maximumOutFelsic / outgoingFelsic) : 1.0,
+                        .keelOutLimiter = outgoingKeel > maximumOutKeel ? (maximumOutKeel / outgoingKeel) : 1.0,
+                        .inLimiter = incomingCrust > maximumReturnMantle ? (maximumReturnMantle / incomingCrust) : 1.0,
+                        .spreadDonorLimiter = spreadDonorLimiter,
+                        .spreadReceiverLimiter = spreadReceiverLimiter,
+                        .crustSpecificEnergyJoulesPerKilogram =
+                            crustMass > 0.0 ? (columns.crustInternalEnergyJoules[cellIndex] / crustMass) : 0.0,
+                        .mantleSpecificEnergyJoulesPerKilogram =
+                            columns.mantleInternalEnergyJoules[cellIndex] / std::max(mantleMass, 1.0),
+                        .crustAgeSeconds = columns.crustAgeSeconds[cellIndex],
+                        .lithosphereThicknessMeters = columns.lithosphereThicknessMeters[cellIndex],
+                        .inverseAreaPerSquareMeter = 1.0 / cellArea,
+                    };
+                }
+            });
 
-            columns.cratonicKeelThicknessMeters[cellIndex] =
-                std::clamp((columns.cratonicKeelThicknessMeters[cellIndex] * area + keelVolumeDelta[cellIndex]) / area,
-                           0.0, maximumCratonicKeelThicknessMeters);
+        // Fused Cell Pass 4: Evaluate exact canonical first->second advection & spreading transfers on the fly from
+        // immutable Pass-2/3 state (strict bit-for-bit antisymmetry & machine-precision conservation) and commit.
+        planetColumns::dispatchDeterministicChunks(
+            cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+            [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                    const std::uint32_t columnIndex = static_cast<std::uint32_t>(cellIndex);
+                    const auto& selfSnapshot = snapshotsPointer[columnIndex];
+                    const double oldCrustMass =
+                        columns.basaltMassKilograms[columnIndex] + columns.felsicMassKilograms[columnIndex];
+                    const double oldAgeMass = oldCrustMass * selfSnapshot.crustAgeSeconds;
 
-            const double currentLith = columns.lithosphereThicknessMeters[cellIndex];
-            const double minLith = planetColumns::minimumLithosphereThicknessMeters;
-            columns.lithosphereThicknessMeters[cellIndex] =
-                std::clamp(std::sqrt(std::max(currentLith * currentLith + lithSquaredAreaDelta[cellIndex] / area,
-                                              minLith * minLith)),
-                           minLith, planetColumns::maximumLithosphereThicknessMeters);
+                    double basaltDelta = 0.0;
+                    double felsicDelta = 0.0;
+                    double mantleDelta = 0.0;
+                    double crustEnergyDelta = 0.0;
+                    double mantleEnergyDelta = 0.0;
+                    double keelVolumeDelta = 0.0;
+                    double ageMassDelta = 0.0;
+                    double lithosphereSquaredAreaDelta = 0.0;
 
-            const double newCrustMass = columns.basaltMassKilograms[cellIndex] + columns.felsicMassKilograms[cellIndex];
-            if (newCrustMass > 0.0) {
-                columns.crustAgeSeconds[cellIndex] =
-                    std::max(0.0, (oldAgeMass + crustAgeMassDelta[cellIndex]) / newCrustMass);
-            }
-            recomputeColumnCrustAndMantleTemperatures(columns, cellIndex);
-        }
-        differentiateCrustalColumnsSubstep(columns, ridgeRateFactor, subductionRateFactor, differentiationWorkspace,
-                                           summary);
+                    const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[columnIndex];
+                    const auto& incidentEdges = grid.cellIncidentEdgeIndices[columnIndex];
+                    const auto& incidentSigns = grid.cellIncidentEdgeSigns[columnIndex];
+
+                    for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                        const std::uint32_t edgeIndex = incidentEdges[slot];
+                        const double sign = static_cast<double>(incidentSigns[slot]);
+                        const auto& raw = rawTransfersPointer[edgeIndex];
+                        const auto& commitEdge = preparedCommitPointer[edgeIndex];
+
+                        double signedBasalt = 0.0;
+                        double signedFelsic = 0.0;
+                        double signedCrustEnergy = 0.0;
+                        double signedReturnMantleEnergy = 0.0;
+                        double signedKeel = 0.0;
+                        double signedAge = 0.0;
+
+                        if (commitEdge.directionSign != 0.0) {
+                            const bool forward = commitEdge.directionSign > 0.0;
+                            const std::uint32_t upwind =
+                                forward ? commitEdge.firstCellIndex : commitEdge.secondCellIndex;
+                            const std::uint32_t downwind =
+                                forward ? commitEdge.secondCellIndex : commitEdge.firstCellIndex;
+                            const auto& upwindSnapshot = snapshotsPointer[upwind];
+                            const auto& downwindSnapshot = snapshotsPointer[downwind];
+                            const double inLimiter = downwindSnapshot.inLimiter;
+
+                            const double movedBasalt =
+                                raw.rawBasaltMassKilograms * std::min(upwindSnapshot.basaltOutLimiter, inLimiter);
+                            const double movedFelsic =
+                                raw.rawFelsicMassKilograms * std::min(upwindSnapshot.felsicOutLimiter, inLimiter);
+                            const double movedCrustMass = movedBasalt + movedFelsic;
+                            const double movedCrustEnergy =
+                                movedCrustMass * upwindSnapshot.crustSpecificEnergyJoulesPerKilogram;
+                            const double returnMantleEnergy =
+                                movedCrustMass * downwindSnapshot.mantleSpecificEnergyJoulesPerKilogram;
+                            const double movedKeelVolume =
+                                raw.rawKeelVolumeCubicMeters * std::min(upwindSnapshot.keelOutLimiter, inLimiter);
+
+                            signedBasalt = commitEdge.directionSign * movedBasalt;
+                            signedFelsic = commitEdge.directionSign * movedFelsic;
+                            signedCrustEnergy = commitEdge.directionSign * movedCrustEnergy;
+                            signedReturnMantleEnergy = commitEdge.directionSign * returnMantleEnergy;
+                            signedKeel = commitEdge.directionSign * movedKeelVolume;
+                            signedAge = commitEdge.directionSign * (movedCrustMass * upwindSnapshot.crustAgeSeconds);
+
+                            if (sign * commitEdge.directionSign < 0.0) {
+                                const double upwindLithosphere = upwindSnapshot.lithosphereThicknessMeters;
+                                const double downwindLithosphere = downwindSnapshot.lithosphereThicknessMeters;
+                                lithosphereSquaredAreaDelta +=
+                                    commitEdge.downwindLithosphereAreaFactor *
+                                    (upwindLithosphere * upwindLithosphere - downwindLithosphere * downwindLithosphere);
+                            }
+                        }
+
+                        if (raw.rawSignedSpreadMassKilograms != 0.0) {
+                            const bool firstIsDonor = raw.rawSignedSpreadMassKilograms > 0.0;
+                            const double spreadDirection = firstIsDonor ? 1.0 : -1.0;
+                            const std::uint32_t donor =
+                                firstIsDonor ? commitEdge.firstCellIndex : commitEdge.secondCellIndex;
+                            const std::uint32_t receiver =
+                                firstIsDonor ? commitEdge.secondCellIndex : commitEdge.firstCellIndex;
+                            const auto& donorSnapshot = snapshotsPointer[donor];
+                            const auto& receiverSnapshot = snapshotsPointer[receiver];
+                            const double spreadLimiter =
+                                std::min(donorSnapshot.spreadDonorLimiter, receiverSnapshot.spreadReceiverLimiter);
+                            const double spreadMass = std::abs(raw.rawSignedSpreadMassKilograms * spreadLimiter);
+
+                            signedFelsic += spreadDirection * spreadMass;
+                            signedCrustEnergy +=
+                                spreadDirection * (spreadMass * donorSnapshot.crustSpecificEnergyJoulesPerKilogram);
+                            signedReturnMantleEnergy +=
+                                spreadDirection * (spreadMass * receiverSnapshot.mantleSpecificEnergyJoulesPerKilogram);
+                        }
+
+                        basaltDelta -= sign * signedBasalt;
+                        felsicDelta -= sign * signedFelsic;
+                        mantleDelta += sign * (signedBasalt + signedFelsic);
+                        crustEnergyDelta -= sign * signedCrustEnergy;
+                        mantleEnergyDelta += sign * signedReturnMantleEnergy;
+                        keelVolumeDelta -= sign * signedKeel;
+                        ageMassDelta -= sign * signedAge;
+                    }
+
+                    columns.basaltMassKilograms[columnIndex] =
+                        std::max(0.0, columns.basaltMassKilograms[columnIndex] + basaltDelta);
+                    columns.felsicMassKilograms[columnIndex] =
+                        std::max(0.0, columns.felsicMassKilograms[columnIndex] + felsicDelta);
+                    columns.mantleMassKilograms[columnIndex] =
+                        std::max(1.0, columns.mantleMassKilograms[columnIndex] + mantleDelta);
+                    columns.crustInternalEnergyJoules[columnIndex] =
+                        std::max(0.0, columns.crustInternalEnergyJoules[columnIndex] + crustEnergyDelta);
+                    columns.mantleInternalEnergyJoules[columnIndex] =
+                        std::max(1.0, columns.mantleInternalEnergyJoules[columnIndex] + mantleEnergyDelta);
+
+                    const double inverseArea = selfSnapshot.inverseAreaPerSquareMeter;
+                    columns.cratonicKeelThicknessMeters[columnIndex] =
+                        std::clamp(columns.cratonicKeelThicknessMeters[columnIndex] + keelVolumeDelta * inverseArea,
+                                   0.0, maximumCratonicKeelThicknessMeters);
+
+                    const double currentLithosphere = selfSnapshot.lithosphereThicknessMeters;
+                    const double minimumLithosphere = planetColumns::minimumLithosphereThicknessMeters;
+                    columns.lithosphereThicknessMeters[columnIndex] =
+                        std::clamp(std::sqrt(std::max(currentLithosphere * currentLithosphere +
+                                                          lithosphereSquaredAreaDelta * inverseArea,
+                                                      minimumLithosphere * minimumLithosphere)),
+                                   minimumLithosphere, planetColumns::maximumLithosphereThicknessMeters);
+
+                    const double newCrustMass =
+                        columns.basaltMassKilograms[columnIndex] + columns.felsicMassKilograms[columnIndex];
+                    if (newCrustMass > 0.0) {
+                        columns.crustAgeSeconds[columnIndex] =
+                            std::max(0.0, (oldAgeMass + ageMassDelta) / newCrustMass);
+                    }
+                    recomputeColumnCrustAndMantleTemperaturesWithInverseArea(columns, columnIndex, inverseArea);
+                }
+            });
+
+        // Sparse differentiation pass; lag Pass 4 elastic-strain reset into next substep's Fused Edge Pass 2.
+        pendingFreshRidgeReset = differentiateCrustalColumnsSubstep(columns, ridgeRateFactor, subductionRateFactor,
+                                                                    workspace.differentiationWorkspace, summary,
+                                                                    workQueue, compactGeometry.get(), false);
     }
+
+    if (pendingFreshRidgeReset) {
+        applyFreshRidgeElasticStrainReset(columns, *compactGeometry, workspace.differentiationWorkspace, workQueue);
+    }
+}
+
+inline void advectAndDifferentiateCrustalColumns(planetColumns::PlanetColumns& columns,
+                                                 std::span<const double> edgeNormalVelocityMetersPerSecond,
+                                                 double durationSeconds, std::uint32_t substepCount,
+                                                 ColumnTectonicsStepSummary& summary,
+                                                 core::WorkQueue* workQueue = nullptr) {
+    // Thread-local persistent workspace eliminates ~24 MB heap alloc + page-fault churn on every tectonic step.
+    thread_local CrustalAdvectionWorkspace reusableWorkspace{};
+    advectAndDifferentiateCrustalColumnsWithWorkspace(columns, edgeNormalVelocityMetersPerSecond, durationSeconds,
+                                                      substepCount, summary, reusableWorkspace, workQueue);
 }
 
 } // namespace derivean::simulation::columnTectonics

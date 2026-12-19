@@ -2,9 +2,11 @@
 
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "vector/schema/Vector3Double.hpp"
+#include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -57,11 +59,11 @@ namespace derivean::simulation::columnTectonics {
     return std::max(0.0, thermalExcessLoad + eclogiteExcessLoad - basaltBuoyancy - felsicBuoyancy - keelBuoyancy);
 }
 
-// Compute trench-directed slab-pull body force b_slab [N] on each negatively buoyant column bordering a damaged
-// subduction boundary (smoothly weighted by edgeDamage^2 and positive buoyancy contrast across the boundary).
+// Compute parallel bitwise-deterministic trench-directed slab-pull body force b_slab [N] on each negatively buoyant
+// column bordering a damaged convergent subduction boundary (smoothly weighted by edgeDamage^2 and buoyancy contrast).
 inline void computeSlabPullForces(planetColumns::PlanetColumns& columns,
                                   std::vector<core::Vector3Double>& outSlabPullForcesNewtons,
-                                  double& outMaximumSlabPullLoad) {
+                                  double& outMaximumSlabPullLoad, core::WorkQueue* workQueue = nullptr) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
     outSlabPullForcesNewtons.assign(cellCount, core::Vector3Double{});
@@ -70,113 +72,129 @@ inline void computeSlabPullForces(planetColumns::PlanetColumns& columns,
     const double gravity = columns.parameters.surfaceGravityMetersPerSecondSquared;
     const double mantleDepth = std::max(1000.0, columns.parameters.referenceRadiusMeters - columns.core.radiusMeters);
     const double effectiveSlabLength = std::min(referenceSubductedSlabLengthMeters, 0.20 * mantleDepth);
+    const std::size_t chunkCount =
+        planetColumns::computeDeterministicChunkCount(cellCount, planetColumns::deterministicColumnChunkSize);
+    std::vector<double> chunkMaximumLoad(chunkCount, 0.0);
 
-    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        const double load = computeColumnNegativeBuoyancyKilogramsPerSquareMeter(columns, cellIndex);
-        columns.slabPullLoadKilogramsPerSquareMeter[cellIndex] = load;
-        outMaximumSlabPullLoad = std::max(outMaximumSlabPullLoad, load);
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            double localMaximumLoad = 0.0;
+            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                const std::uint32_t columnIndex = static_cast<std::uint32_t>(cellIndex);
+                const double load = computeColumnNegativeBuoyancyKilogramsPerSquareMeter(columns, columnIndex);
+                columns.slabPullLoadKilogramsPerSquareMeter[columnIndex] = load;
+                localMaximumLoad = std::max(localMaximumLoad, load);
+            }
+            chunkMaximumLoad[chunkIndex] = localMaximumLoad;
+        });
+    for (const double value : chunkMaximumLoad) {
+        outMaximumSlabPullLoad = std::max(outMaximumSlabPullLoad, value);
     }
 
-    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        const double loadSelf = columns.slabPullLoadKilogramsPerSquareMeter[cellIndex];
-        if (!(loadSelf > 1.0)) {
-            columns.slabPullDirectionEast[cellIndex] = 0.0;
-            columns.slabPullDirectionNorth[cellIndex] = 0.0;
-            continue;
-        }
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+        [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                const double loadSelf = columns.slabPullLoadKilogramsPerSquareMeter[cellIndex];
+                if (!(loadSelf > 1.0)) {
+                    columns.slabPullDirectionEast[cellIndex] = 0.0;
+                    columns.slabPullDirectionNorth[cellIndex] = 0.0;
+                    continue;
+                }
 
-        core::Vector3Double pullForce{};
-        const double elevationSelf = columns.elevationMeters[cellIndex];
-        const core::Vector3Double mantleVelocitySelf = core::addVectors(
-            core::scaleVector(grid.cellEastTangents[cellIndex], columns.mantleVelocityEastMetersPerSecond[cellIndex]),
-            core::scaleVector(grid.cellNorthTangents[cellIndex],
-                              columns.mantleVelocityNorthMetersPerSecond[cellIndex]));
-        const core::Vector3Double plateVelocitySelf = core::addVectors(
-            core::scaleVector(grid.cellEastTangents[cellIndex], columns.plateVelocityEastMetersPerSecond[cellIndex]),
-            core::scaleVector(grid.cellNorthTangents[cellIndex], columns.plateVelocityNorthMetersPerSecond[cellIndex]));
-        const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
-        for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-            const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][slot];
-            const double damage = columns.edgeDamage[edgeIndex];
-            if (!(damage > 1.0e-3)) {
-                continue;
+                core::Vector3Double pullForce{};
+                const double elevationSelf = columns.elevationMeters[cellIndex];
+                const core::Vector3Double mantleVelocitySelf =
+                    core::addVectors(core::scaleVector(grid.cellEastTangents[cellIndex],
+                                                       columns.mantleVelocityEastMetersPerSecond[cellIndex]),
+                                     core::scaleVector(grid.cellNorthTangents[cellIndex],
+                                                       columns.mantleVelocityNorthMetersPerSecond[cellIndex]));
+                const core::Vector3Double plateVelocitySelf =
+                    core::addVectors(core::scaleVector(grid.cellEastTangents[cellIndex],
+                                                       columns.plateVelocityEastMetersPerSecond[cellIndex]),
+                                     core::scaleVector(grid.cellNorthTangents[cellIndex],
+                                                       columns.plateVelocityNorthMetersPerSecond[cellIndex]));
+                const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
+                for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                    const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][slot];
+                    const double damage = columns.edgeDamage[edgeIndex];
+                    if (!(damage > 1.0e-3)) {
+                        continue;
+                    }
+                    const auto& edge = grid.edges[edgeIndex];
+                    const bool isFirst = (edge.firstCellIndex == cellIndex);
+                    const std::uint32_t neighborIndex = isFirst ? edge.secondCellIndex : edge.firstCellIndex;
+                    const auto& tangent = isFirst ? edge.outwardTangentFromFirst : edge.outwardTangentFromSecond;
+                    const auto& neighborTangent =
+                        isFirst ? edge.outwardTangentFromSecond : edge.outwardTangentFromFirst;
+
+                    const core::Vector3Double plateVelocityNeighbor =
+                        core::addVectors(core::scaleVector(grid.cellEastTangents[neighborIndex],
+                                                           columns.plateVelocityEastMetersPerSecond[neighborIndex]),
+                                         core::scaleVector(grid.cellNorthTangents[neighborIndex],
+                                                           columns.plateVelocityNorthMetersPerSecond[neighborIndex]));
+                    const core::Vector3Double mantleVelocityNeighbor =
+                        core::addVectors(core::scaleVector(grid.cellEastTangents[neighborIndex],
+                                                           columns.mantleVelocityEastMetersPerSecond[neighborIndex]),
+                                         core::scaleVector(grid.cellNorthTangents[neighborIndex],
+                                                           columns.mantleVelocityNorthMetersPerSecond[neighborIndex]));
+                    const double plateConvergence = core::computeDotProduct(plateVelocitySelf, tangent) +
+                                                    core::computeDotProduct(plateVelocityNeighbor, neighborTangent);
+                    const double mantleConvergence = core::computeDotProduct(mantleVelocitySelf, tangent) +
+                                                     core::computeDotProduct(mantleVelocityNeighbor, neighborTangent);
+                    const double netConvergence = plateConvergence + 0.5 * mantleConvergence;
+                    if (!(netConvergence > 0.0)) {
+                        continue;
+                    }
+                    const double convergenceGate =
+                        netConvergence / (netConvergence + slabPullConvergenceReferenceVelocityMetersPerSecond);
+
+                    const double buoyancyAdvantage =
+                        std::max(0.0, loadSelf - columns.slabPullLoadKilogramsPerSquareMeter[neighborIndex]);
+                    const double elevationAdvantage =
+                        std::max(0.0, columns.elevationMeters[neighborIndex] - elevationSelf);
+                    const double mantleTowardTrench =
+                        std::max(0.0, core::computeDotProduct(mantleVelocitySelf, tangent));
+                    const double overridingFactor =
+                        std::clamp(buoyancyAdvantage / std::max(loadSelf, 1.0) +
+                                       elevationAdvantage / oceanicBathymetryContrastScaleMeters +
+                                       mantleTowardTrench / mantleConvergenceSymmetryVelocityMetersPerSecond,
+                                   0.0, 1.0);
+                    const double weight = (damage * damage) * convergenceGate * overridingFactor;
+                    if (weight > 0.0) {
+                        const double slabForceNewtons = slabPullTransmissionEfficiency * weight * loadSelf * gravity *
+                                                        effectiveSlabLength * edge.edgeLengthMeters;
+                        pullForce = core::addVectors(pullForce, core::scaleVector(tangent, slabForceNewtons));
+                    }
+                }
+
+                const auto& normal = grid.cellDirections[cellIndex];
+                pullForce = core::subtractVectors(
+                    pullForce, core::scaleVector(normal, core::computeDotProduct(pullForce, normal)));
+
+                const double cellWidthMeters = std::sqrt(std::max(grid.cellAreasSquareMeters[cellIndex], 1.0));
+                const double maximumSingleSlabForceNewtons =
+                    slabPullTransmissionEfficiency * loadSelf * gravity * effectiveSlabLength * cellWidthMeters;
+                double pullMagnitude = core::computeVectorLength(pullForce);
+                if (pullMagnitude > maximumSingleSlabForceNewtons && maximumSingleSlabForceNewtons > 0.0) {
+                    pullForce = core::scaleVector(pullForce, maximumSingleSlabForceNewtons / pullMagnitude);
+                    pullMagnitude = maximumSingleSlabForceNewtons;
+                }
+                outSlabPullForcesNewtons[cellIndex] = pullForce;
+
+                if (pullMagnitude > 1.0e-6) {
+                    const core::Vector3Double unitPull = core::scaleVector(pullForce, 1.0 / pullMagnitude);
+                    columns.slabPullDirectionEast[cellIndex] =
+                        core::computeDotProduct(unitPull, grid.cellEastTangents[cellIndex]);
+                    columns.slabPullDirectionNorth[cellIndex] =
+                        core::computeDotProduct(unitPull, grid.cellNorthTangents[cellIndex]);
+                } else {
+                    columns.slabPullDirectionEast[cellIndex] = 0.0;
+                    columns.slabPullDirectionNorth[cellIndex] = 0.0;
+                }
             }
-            const auto& edge = grid.edges[edgeIndex];
-            const bool isFirst = (edge.firstCellIndex == cellIndex);
-            const std::uint32_t neighborIndex = isFirst ? edge.secondCellIndex : edge.firstCellIndex;
-            const auto& tangent = isFirst ? edge.outwardTangentFromFirst : edge.outwardTangentFromSecond;
-            const auto& neighborTangent = isFirst ? edge.outwardTangentFromSecond : edge.outwardTangentFromFirst;
-
-            // Gate slab pull strictly to convergent boundaries (positive plate or mantle convergence across the fault)
-            // so divergent mid-ocean ridges and rifting continental margins never pull oceanic flanks backward.
-            const core::Vector3Double plateVelocityNeighbor =
-                core::addVectors(core::scaleVector(grid.cellEastTangents[neighborIndex],
-                                                   columns.plateVelocityEastMetersPerSecond[neighborIndex]),
-                                 core::scaleVector(grid.cellNorthTangents[neighborIndex],
-                                                   columns.plateVelocityNorthMetersPerSecond[neighborIndex]));
-            const core::Vector3Double mantleVelocityNeighbor =
-                core::addVectors(core::scaleVector(grid.cellEastTangents[neighborIndex],
-                                                   columns.mantleVelocityEastMetersPerSecond[neighborIndex]),
-                                 core::scaleVector(grid.cellNorthTangents[neighborIndex],
-                                                   columns.mantleVelocityNorthMetersPerSecond[neighborIndex]));
-            const double plateConvergence = core::computeDotProduct(plateVelocitySelf, tangent) +
-                                            core::computeDotProduct(plateVelocityNeighbor, neighborTangent);
-            const double mantleConvergence = core::computeDotProduct(mantleVelocitySelf, tangent) +
-                                             core::computeDotProduct(mantleVelocityNeighbor, neighborTangent);
-            const double netConvergence = plateConvergence + 0.5 * mantleConvergence;
-            if (!(netConvergence > 0.0)) {
-                continue;
-            }
-            const double convergenceGate =
-                netConvergence / (netConvergence + slabPullConvergenceReferenceVelocityMetersPerSecond);
-
-            // Dense oceanic lithosphere subducts beneath a less dense/higher overriding plate or into an active
-            // mantle-downwelling convergence zone (breaks all-oceanic symmetry cleanly while staying 0 on Seed 0).
-            const double buoyancyAdvantage =
-                std::max(0.0, loadSelf - columns.slabPullLoadKilogramsPerSquareMeter[neighborIndex]);
-            const double elevationAdvantage = std::max(0.0, columns.elevationMeters[neighborIndex] - elevationSelf);
-            const double mantleTowardTrench = std::max(0.0, core::computeDotProduct(mantleVelocitySelf, tangent));
-            const double overridingFactor =
-                std::clamp(buoyancyAdvantage / std::max(loadSelf, 1.0) +
-                               elevationAdvantage / oceanicBathymetryContrastScaleMeters +
-                               mantleTowardTrench / mantleConvergenceSymmetryVelocityMetersPerSecond,
-                           0.0, 1.0);
-            const double weight = (damage * damage) * convergenceGate * overridingFactor;
-            if (weight > 0.0) {
-                // Exact slab-pull force [N] = efficiency * weight * B_slab [kg/m^2] * g [m/s^2] * L_slab [m] * L_e [m].
-                const double slabForceNewtons = slabPullTransmissionEfficiency * weight * loadSelf * gravity *
-                                                effectiveSlabLength * edge.edgeLengthMeters;
-                pullForce = core::addVectors(pullForce, core::scaleVector(tangent, slabForceNewtons));
-            }
-        }
-
-        const auto& normal = grid.cellDirections[cellIndex];
-        pullForce =
-            core::subtractVectors(pullForce, core::scaleVector(normal, core::computeDotProduct(pullForce, normal)));
-
-        // A single subducting oceanic column can pull at most one slab width (~sqrt(A_i)), preventing multi-edge
-        // double-counting when a column borders several adjacent damaged edges at a trench corner or triple junction.
-        const double cellWidthMeters = std::sqrt(std::max(grid.cellAreasSquareMeters[cellIndex], 1.0));
-        const double maximumSingleSlabForceNewtons =
-            slabPullTransmissionEfficiency * loadSelf * gravity * effectiveSlabLength * cellWidthMeters;
-        double pullMagnitude = core::computeVectorLength(pullForce);
-        if (pullMagnitude > maximumSingleSlabForceNewtons && maximumSingleSlabForceNewtons > 0.0) {
-            pullForce = core::scaleVector(pullForce, maximumSingleSlabForceNewtons / pullMagnitude);
-            pullMagnitude = maximumSingleSlabForceNewtons;
-        }
-        outSlabPullForcesNewtons[cellIndex] = pullForce;
-
-        if (pullMagnitude > 1.0e-6) {
-            const core::Vector3Double unitPull = core::scaleVector(pullForce, 1.0 / pullMagnitude);
-            columns.slabPullDirectionEast[cellIndex] =
-                core::computeDotProduct(unitPull, grid.cellEastTangents[cellIndex]);
-            columns.slabPullDirectionNorth[cellIndex] =
-                core::computeDotProduct(unitPull, grid.cellNorthTangents[cellIndex]);
-        } else {
-            columns.slabPullDirectionEast[cellIndex] = 0.0;
-            columns.slabPullDirectionNorth[cellIndex] = 0.0;
-        }
-    }
+        });
 }
 
 } // namespace derivean::simulation::columnTectonics

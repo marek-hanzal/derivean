@@ -5,19 +5,98 @@
 #include "column-mantle/fn/TransportMantleEnergy.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace derivean::simulation::columnMantle {
+namespace {
+
+void evaluatePoloidalMantleVelocityAndTraction(planetColumns::PlanetColumns& columns,
+                                               std::span<const double> smoothedPotentialKelvin,
+                                               double stokesVelocityFactor,
+                                               std::vector<core::Vector3Double>* outMantleVelocity3d,
+                                               ColumnMantleStepSummary& summary, core::WorkQueue* workQueue) {
+    const auto& grid = *columns.grid;
+    const std::uint32_t cellCount = columns.columnCount();
+    const std::size_t chunkCount =
+        planetColumns::computeDeterministicChunkCount(cellCount, planetColumns::deterministicColumnChunkSize);
+    std::vector<double> chunkMaximumVelocity(chunkCount, 0.0);
+    std::vector<double> chunkMaximumTraction(chunkCount, 0.0);
+
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            double localMaximumVelocity = 0.0;
+            double localMaximumTraction = 0.0;
+            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                const double area = std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
+                const double potentialSelf = smoothedPotentialKelvin[cellIndex];
+                core::Vector3Double gradient{};
+                const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
+                for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                    const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][slot];
+                    const auto& edge = grid.edges[edgeIndex];
+                    const bool isFirst = (edge.firstCellIndex == cellIndex);
+                    const std::uint32_t neighborIndex = isFirst ? edge.secondCellIndex : edge.firstCellIndex;
+                    const auto& tangent = isFirst ? edge.outwardTangentFromFirst : edge.outwardTangentFromSecond;
+                    const double midpointAnomaly = 0.5 * (smoothedPotentialKelvin[neighborIndex] - potentialSelf);
+                    gradient =
+                        core::addVectors(gradient, core::scaleVector(tangent, midpointAnomaly * edge.edgeLengthMeters));
+                }
+                gradient = core::scaleVector(gradient, 1.0 / area);
+                const auto& normal = grid.cellDirections[cellIndex];
+                gradient = core::subtractVectors(gradient,
+                                                 core::scaleVector(normal, core::computeDotProduct(gradient, normal)));
+
+                // Hot plumes (higher Phi_m) diverge outward down the gradient (-grad Phi_m).
+                const core::Vector3Double velocity = core::scaleVector(gradient, -stokesVelocityFactor);
+                if (outMantleVelocity3d != nullptr) {
+                    (*outMantleVelocity3d)[cellIndex] = velocity;
+                }
+
+                const double velocityEast = core::computeDotProduct(velocity, grid.cellEastTangents[cellIndex]);
+                const double velocityNorth = core::computeDotProduct(velocity, grid.cellNorthTangents[cellIndex]);
+                columns.mantleVelocityEastMetersPerSecond[cellIndex] = velocityEast;
+                columns.mantleVelocityNorthMetersPerSecond[cellIndex] = velocityNorth;
+                localMaximumVelocity = std::max(localMaximumVelocity, std::hypot(velocityEast, velocityNorth));
+
+                const double localAsthenosphereViscosity =
+                    computeAsthenosphereViscosityPascalSeconds(columns.mantleTemperatureKelvin[cellIndex]);
+                const double tractionFactor = localAsthenosphereViscosity / asthenosphereChannelThicknessMeters;
+                const double tractionEast =
+                    tractionFactor * (velocityEast - columns.plateVelocityEastMetersPerSecond[cellIndex]);
+                const double tractionNorth =
+                    tractionFactor * (velocityNorth - columns.plateVelocityNorthMetersPerSecond[cellIndex]);
+                columns.basalTractionEastPascals[cellIndex] = tractionEast;
+                columns.basalTractionNorthPascals[cellIndex] = tractionNorth;
+                localMaximumTraction = std::max(localMaximumTraction, std::hypot(tractionEast, tractionNorth));
+            }
+            chunkMaximumVelocity[chunkIndex] = localMaximumVelocity;
+            chunkMaximumTraction[chunkIndex] = localMaximumTraction;
+        });
+
+    summary.maximumMantleVelocityMetersPerSecond = 0.0;
+    summary.maximumBasalTractionPascals = 0.0;
+    for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+        summary.maximumMantleVelocityMetersPerSecond =
+            std::max(summary.maximumMantleVelocityMetersPerSecond, chunkMaximumVelocity[chunkIndex]);
+        summary.maximumBasalTractionPascals =
+            std::max(summary.maximumBasalTractionPascals, chunkMaximumTraction[chunkIndex]);
+    }
+}
+
+} // namespace
 
 std::expected<ColumnMantleStepSummary, std::string> evolveColumnMantle(planetColumns::PlanetColumns& columns,
                                                                        const time::PhysicalInterval& interval,
                                                                        std::stop_token cancellation,
-                                                                       core::WorkQueue* /*workQueue*/) {
+                                                                       core::WorkQueue* workQueue) {
     if (!columns.grid || columns.columnCount() == 0U) {
         return std::unexpected("Column mantle evolution requires initialized PlanetColumns");
     }
@@ -31,22 +110,38 @@ std::expected<ColumnMantleStepSummary, std::string> evolveColumnMantle(planetCol
 
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
+    const std::size_t chunkCount =
+        planetColumns::computeDeterministicChunkCount(cellCount, planetColumns::deterministicColumnChunkSize);
 
     // 1. Compute solid-angle-weighted mean mantle temperature and zero-mean thermal buoyancy anomaly.
-    world::CompensatedSum weightedTemperatureSum{};
-    world::CompensatedSum solidAngleSum{};
-    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        const double solidAngle = grid.cellSolidAnglesSteradians[cellIndex];
-        world::accumulate(weightedTemperatureSum, solidAngle * columns.mantleTemperatureKelvin[cellIndex]);
-        world::accumulate(solidAngleSum, solidAngle);
-    }
-    const double totalSolidAngle = std::max(world::combined(solidAngleSum), 1.0e-12);
-    const double meanMantleTemperature = world::combined(weightedTemperatureSum) / totalSolidAngle;
+    std::vector<double> chunkWeightedTemperature(chunkCount, 0.0);
+    std::vector<double> chunkSolidAngle(chunkCount, 0.0);
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            world::CompensatedSum localTemperature{};
+            world::CompensatedSum localSolidAngle{};
+            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                const double solidAngle = grid.cellSolidAnglesSteradians[cellIndex];
+                world::accumulate(localTemperature, solidAngle * columns.mantleTemperatureKelvin[cellIndex]);
+                world::accumulate(localSolidAngle, solidAngle);
+            }
+            chunkWeightedTemperature[chunkIndex] = world::combined(localTemperature);
+            chunkSolidAngle[chunkIndex] = world::combined(localSolidAngle);
+        });
+    const double totalSolidAngle = std::max(planetColumns::sumDeterministicChunkTotals(chunkSolidAngle), 1.0e-12);
+    const double meanMantleTemperature =
+        planetColumns::sumDeterministicChunkTotals(chunkWeightedTemperature) / totalSolidAngle;
 
     std::vector<double> temperatureAnomalyKelvin(cellCount, 0.0);
-    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        temperatureAnomalyKelvin[cellIndex] = columns.mantleTemperatureKelvin[cellIndex] - meanMantleTemperature;
-    }
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+        [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                temperatureAnomalyKelvin[cellIndex] =
+                    columns.mantleTemperatureKelvin[cellIndex] - meanMantleTemperature;
+            }
+        });
 
     // 2. Solve screened Helmholtz buoyancy potential Phi_m at whole-mantle convection wavelength l_conv =
     // 0.45*D_mantle.
@@ -58,8 +153,8 @@ std::expected<ColumnMantleStepSummary, std::string> evolveColumnMantle(planetCol
 
     ColumnMantleStepSummary summary{};
     std::vector<double> smoothedPotentialKelvin;
-    summary.helmholtzIterations =
-        solveScreenedHelmholtzScalar(grid, smoothingLengthMeters, temperatureAnomalyKelvin, smoothedPotentialKelvin);
+    summary.helmholtzIterations = solveScreenedHelmholtzScalar(grid, smoothingLengthMeters, temperatureAnomalyKelvin,
+                                                               smoothedPotentialKelvin, false, workQueue);
     if (cancellation.stop_requested()) {
         return std::unexpected("Column mantle evolution cancelled");
     }
@@ -73,99 +168,26 @@ std::expected<ColumnMantleStepSummary, std::string> evolveColumnMantle(planetCol
                                         (stokesChannelFlowGeometricFactor * meanViscosityPascalSeconds);
 
     std::vector<core::Vector3Double> mantleVelocity3d(cellCount, core::Vector3Double{});
-    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        const double area = std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
-        const double potentialSelf = smoothedPotentialKelvin[cellIndex];
-        core::Vector3Double gradient{};
-        const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
-        for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-            const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][slot];
-            const auto& edge = grid.edges[edgeIndex];
-            const bool isFirst = (edge.firstCellIndex == cellIndex);
-            const std::uint32_t neighborIndex = isFirst ? edge.secondCellIndex : edge.firstCellIndex;
-            const auto& tangent = isFirst ? edge.outwardTangentFromFirst : edge.outwardTangentFromSecond;
-            const double midpointAnomaly = 0.5 * (smoothedPotentialKelvin[neighborIndex] - potentialSelf);
-            gradient = core::addVectors(gradient, core::scaleVector(tangent, midpointAnomaly * edge.edgeLengthMeters));
-        }
-        gradient = core::scaleVector(gradient, 1.0 / area);
-        const auto& normal = grid.cellDirections[cellIndex];
-        gradient =
-            core::subtractVectors(gradient, core::scaleVector(normal, core::computeDotProduct(gradient, normal)));
-
-        // Hot plumes (higher Phi_m) diverge outward down the gradient (-grad Phi_m).
-        const core::Vector3Double velocity = core::scaleVector(gradient, -stokesVelocityFactor);
-        mantleVelocity3d[cellIndex] = velocity;
-
-        const double velocityEast = core::computeDotProduct(velocity, grid.cellEastTangents[cellIndex]);
-        const double velocityNorth = core::computeDotProduct(velocity, grid.cellNorthTangents[cellIndex]);
-        columns.mantleVelocityEastMetersPerSecond[cellIndex] = velocityEast;
-        columns.mantleVelocityNorthMetersPerSecond[cellIndex] = velocityNorth;
-        summary.maximumMantleVelocityMetersPerSecond =
-            std::max(summary.maximumMantleVelocityMetersPerSecond, std::hypot(velocityEast, velocityNorth));
-
-        const double localAsthenosphereViscosity =
-            computeAsthenosphereViscosityPascalSeconds(columns.mantleTemperatureKelvin[cellIndex]);
-        const double tractionFactor = localAsthenosphereViscosity / asthenosphereChannelThicknessMeters;
-        const double tractionEast =
-            tractionFactor * (velocityEast - columns.plateVelocityEastMetersPerSecond[cellIndex]);
-        const double tractionNorth =
-            tractionFactor * (velocityNorth - columns.plateVelocityNorthMetersPerSecond[cellIndex]);
-        columns.basalTractionEastPascals[cellIndex] = tractionEast;
-        columns.basalTractionNorthPascals[cellIndex] = tractionNorth;
-        summary.maximumBasalTractionPascals =
-            std::max(summary.maximumBasalTractionPascals, std::hypot(tractionEast, tractionNorth));
-    }
+    evaluatePoloidalMantleVelocityAndTraction(columns, smoothedPotentialKelvin, stokesVelocityFactor, &mantleVelocity3d,
+                                              summary, workQueue);
 
     // 4. Strictly zero-sum lateral mantle advection, implicit eddy diffusion, CMB overturning, and Wilson cycle.
     transportMantleThermalEnergy(columns, mantleVelocity3d, meanMantleTemperature, mantleDepthMeters,
-                                 convectionDepthMeters, stokesVelocityFactor, durationSeconds, summary);
+                                 convectionDepthMeters, stokesVelocityFactor, durationSeconds, summary, workQueue);
 
-    // 5. Refresh poloidal mantle velocity from post-transport T_m so column-tectonics pairs matching T_m and v_m.
-    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        temperatureAnomalyKelvin[cellIndex] = columns.mantleTemperatureKelvin[cellIndex] - meanMantleTemperature;
-    }
-    static_cast<void>(
-        solveScreenedHelmholtzScalar(grid, smoothingLengthMeters, temperatureAnomalyKelvin, smoothedPotentialKelvin));
-    summary.maximumMantleVelocityMetersPerSecond = 0.0;
-    summary.maximumBasalTractionPascals = 0.0;
-    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        const double area = std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
-        const double potentialSelf = smoothedPotentialKelvin[cellIndex];
-        core::Vector3Double gradient{};
-        const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
-        for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-            const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][slot];
-            const auto& edge = grid.edges[edgeIndex];
-            const bool isFirst = (edge.firstCellIndex == cellIndex);
-            const std::uint32_t neighborIndex = isFirst ? edge.secondCellIndex : edge.firstCellIndex;
-            const auto& tangent = isFirst ? edge.outwardTangentFromFirst : edge.outwardTangentFromSecond;
-            const double midpointAnomaly = 0.5 * (smoothedPotentialKelvin[neighborIndex] - potentialSelf);
-            gradient = core::addVectors(gradient, core::scaleVector(tangent, midpointAnomaly * edge.edgeLengthMeters));
-        }
-        gradient = core::scaleVector(gradient, 1.0 / area);
-        const auto& normal = grid.cellDirections[cellIndex];
-        gradient =
-            core::subtractVectors(gradient, core::scaleVector(normal, core::computeDotProduct(gradient, normal)));
-        const core::Vector3Double velocity = core::scaleVector(gradient, -stokesVelocityFactor);
-        const double velocityEast = core::computeDotProduct(velocity, grid.cellEastTangents[cellIndex]);
-        const double velocityNorth = core::computeDotProduct(velocity, grid.cellNorthTangents[cellIndex]);
-        columns.mantleVelocityEastMetersPerSecond[cellIndex] = velocityEast;
-        columns.mantleVelocityNorthMetersPerSecond[cellIndex] = velocityNorth;
-        summary.maximumMantleVelocityMetersPerSecond =
-            std::max(summary.maximumMantleVelocityMetersPerSecond, std::hypot(velocityEast, velocityNorth));
-
-        const double localAsthenosphereViscosity =
-            computeAsthenosphereViscosityPascalSeconds(columns.mantleTemperatureKelvin[cellIndex]);
-        const double tractionFactor = localAsthenosphereViscosity / asthenosphereChannelThicknessMeters;
-        const double tractionEast =
-            tractionFactor * (velocityEast - columns.plateVelocityEastMetersPerSecond[cellIndex]);
-        const double tractionNorth =
-            tractionFactor * (velocityNorth - columns.plateVelocityNorthMetersPerSecond[cellIndex]);
-        columns.basalTractionEastPascals[cellIndex] = tractionEast;
-        columns.basalTractionNorthPascals[cellIndex] = tractionNorth;
-        summary.maximumBasalTractionPascals =
-            std::max(summary.maximumBasalTractionPascals, std::hypot(tractionEast, tractionNorth));
-    }
+    // 5. Refresh poloidal mantle velocity from post-transport T_m (warm-started from pre-transport Phi_m).
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+        [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                temperatureAnomalyKelvin[cellIndex] =
+                    columns.mantleTemperatureKelvin[cellIndex] - meanMantleTemperature;
+            }
+        });
+    static_cast<void>(solveScreenedHelmholtzScalar(grid, smoothingLengthMeters, temperatureAnomalyKelvin,
+                                                   smoothedPotentialKelvin, true, workQueue));
+    evaluatePoloidalMantleVelocityAndTraction(columns, smoothedPotentialKelvin, stokesVelocityFactor, nullptr, summary,
+                                              workQueue);
     return summary;
 }
 
