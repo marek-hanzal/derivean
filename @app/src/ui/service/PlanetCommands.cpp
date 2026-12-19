@@ -1,7 +1,7 @@
 // Cohesive DiagnosticHud UI action & RmlUi click/change command router (~255 lines).
-#include "matter/fn/MaterialFields.hpp"
 #include "mcp/constant/PlanetLayers.hpp"
 #include "planet/service/PlanetControl.hpp"
+#include "surface-relief/fn/SampleAuthoritativeSurfaceElevation.hpp"
 #include "ui/planet/fn/Elements.hpp"
 #include "ui/planet/fn/PlanetForm.hpp"
 #include "ui/service/DiagnosticHud.hpp"
@@ -74,14 +74,6 @@ void DiagnosticHud::activate(const std::string& action) {
             customSetup_ = false;
             cancelPointerInteractions(true);
             updateLayout();
-        }
-        return;
-    }
-    if (action.starts_with("physicsStage_")) {
-        if (const auto parsedStage = readWholeNumber(std::string_view{action}.substr(13U), "Physics stage");
-            parsedStage && simulation::planetInitialization::isValidPhysicsStageValue(*parsedStage)) {
-            setFormPhysicsStage(*document_, static_cast<simulation::planetInitialization::PhysicsStage>(*parsedStage));
-            refreshForm(*document_, displayedRun_ != 0U);
         }
         return;
     }
@@ -180,9 +172,9 @@ void DiagnosticHud::activate(const std::string& action) {
         const auto status = planet_->read();
         const auto selection = planet_->view().selection;
         if (status.snapshot && selection) {
-            const auto surface =
-                world::querySurfaceAtDirection(*status.snapshot->sample->matter, selection->surfaceDirectionUnit);
-            outcome = planet_->setDepth(surface.surfaceRadiusMeters);
+            const auto datum = engine::surfaceExplorer::sampleAuthoritativeSurfaceDatum(
+                *status.snapshot, selection->surfaceDirectionUnit);
+            outcome = planet_->setDepth(datum.surfaceRadiusMeters);
         } else {
             outcome = std::unexpected("Select a site on the planet first.");
         }

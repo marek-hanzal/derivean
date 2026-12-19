@@ -32,7 +32,7 @@ def verify_deep_time(state):
     assert state["step"] == str(step) and state["revision"] == str(step + 1), state
     columns = expected_column_count(state["surfaceRefinements"])
     assert state["voronoiColumnCount"] == columns, state
-    assert state["radialLayerCount"] == 8, state
+    assert state["radialLayerCount"] == 1, state
     assert state["cellCount"] == columns * state["radialLayerCount"] + 1, state
     assert type(state["initializationVersion"]) is int and state["initializationVersion"] > 0, state
     age, seconds = deep_time(step, count)

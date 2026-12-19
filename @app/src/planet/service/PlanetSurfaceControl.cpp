@@ -1,8 +1,6 @@
 // Cohesive PlanetControl 3D surface landing, map sync, and teleport operations (311 lines).
 #include "camera/fn/CameraOperations.hpp"
 #include "geography/fn/GeographicCoordinates.hpp"
-#include "gravity/fn/Gravity.hpp"
-#include "matter/fn/MaterialFields.hpp"
 #include "planet/fn/BuildSurfacePlayerMarker.hpp"
 #include "planet/fn/SampleSurfaceExplorerSkinTemperature.hpp"
 #include "planet/service/PlanetControl.hpp"
@@ -13,7 +11,9 @@
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
+#include "surface-relief/fn/SampleAuthoritativeSurfaceElevation.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
+#include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -26,16 +26,9 @@ namespace {
 using namespace engine::surfaceExplorer;
 
 [[nodiscard]] double resolveLocalGravity(const engine::planetRun::Snapshot& snapshot,
-                                         const core::Vector3Double& positionMeters) noexcept {
-    if (snapshot.mechanics.field) {
-        if (const auto sample = simulation::gravity::gravityAt(snapshot.mechanics.field, positionMeters); sample) {
-            const double magnitude = core::computeVectorLength(sample->accelerationMetersPerSecondSquared);
-            if (std::isfinite(magnitude) && magnitude > 0.05) {
-                return magnitude;
-            }
-        }
-    }
-    return 9.81;
+                                         const core::Vector3Double& /*positionMeters*/) noexcept {
+    const double magnitude = snapshot.surfaceGravityMetersPerSecondSquared();
+    return (std::isfinite(magnitude) && magnitude > 0.05) ? magnitude : 9.81;
 }
 
 } // namespace
@@ -95,20 +88,19 @@ void PlanetControl::synchronizeSurfaceWithSnapshot(const engine::planetRun::Snap
 }
 
 void PlanetControl::refreshSurfaceSelection(const engine::planetRun::Snapshot& snapshot) {
-    if (!snapshot.sample || !snapshot.sample->matter) {
+    if (snapshot.surfaceGrid() == nullptr) {
         return;
     }
     const double radiusMeters = snapshot.reference.meanSurfaceRadiusMeters;
     const auto direction = surfaceExplorerDirection(surface_.explorer, radiusMeters);
-    const core::Vector3Double unitDirection{direction.x, direction.y, direction.z};
-    const auto query = world::querySurfaceAtDirection(*snapshot.sample->matter, unitDirection);
-    // Match PlanetView::surfaceContactPosition (1e-12 * radius inward) so IEEE-754 rounding never classifies
-    // the surface as vacuum while keeping depthBelowSurfaceMeters <= 1e-3 meters for outer skin queries.
-    const double sampleRadius = std::max(0.0, query.surfaceRadiusMeters * (1.0 - 1.0e-12));
+    const core::Vector3Double unitDirection = core::normalizeVector({direction.x, direction.y, direction.z});
+    const auto datum = engine::surfaceExplorer::sampleAuthoritativeSurfaceDatum(snapshot, unitDirection);
+    const std::uint32_t columnIndex = world::voronoiSphere::locateVoronoiCell(*snapshot.surfaceGrid(), unitDirection);
+    const double sampleRadius = std::max(0.0, datum.surfaceRadiusMeters * (1.0 - 1.0e-12));
     view_.selection = engine::planetView::Selection{
-        .positionMeters = core::scaleVector(query.unitDirection, sampleRadius),
-        .surfaceDirectionUnit = query.unitDirection,
-        .columnIndex = query.columnIndex,
+        .positionMeters = core::scaleVector(unitDirection, sampleRadius),
+        .surfaceDirectionUnit = unitDirection,
+        .columnIndex = columnIndex,
         .depthMeters = 0.0,
     };
 }
@@ -118,7 +110,7 @@ PlanetControl::Result PlanetControl::enterLocalSurface(std::optional<core::Vecto
                                                        std::optional<double> yawRadians,
                                                        std::optional<double> pitchRadians) {
     const auto status = read();
-    if (!status.snapshot || !status.snapshot->sample || !status.snapshot->sample->matter) {
+    if (!status.snapshot || status.snapshot->columns() == nullptr) {
         return std::unexpected("No planet available to land on.");
     }
     if (!std::isfinite(startAltitudeMeters) || startAltitudeMeters < 0.0) {
@@ -154,7 +146,7 @@ PlanetControl::Result PlanetControl::enterLocalSurface(std::optional<core::Vecto
         surfaceCollision_->invalidateTerrain();
     }
 
-    const std::uint64_t matterRevision = snapshot.sample->matter->fields->revision;
+    const std::uint64_t matterRevision = snapshot.revision();
     const bool sameFlowSession = surfaceFlowStore_ && surfaceFlowStore_->sourceRunIdentity == snapshot.runIdentity &&
                                  surfaceFlowStore_->sourceMatterRevision == matterRevision;
     surface_.active = true;

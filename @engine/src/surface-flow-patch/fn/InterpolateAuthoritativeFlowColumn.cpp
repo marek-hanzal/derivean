@@ -1,13 +1,10 @@
 // Cohesive authoritative flow column interpolator & pending-fluid EOS binder (~335 lines).
 #include "surface-flow-patch/fn/InterpolateAuthoritativeFlowColumn.hpp"
 
-#include "spherical-multigrid/fn/AcquireSphericalGridHierarchy.hpp"
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
 #include "surface-flow-patch/fn/ReadAuthoritativeFlowColumn.hpp"
 #include "surface-flow/constant/SurfaceFlowConstants.hpp"
 #include "surface-flow/fn/CellSurfaceThermodynamics.hpp"
-#include "thermodynamics/constant/ComponentKeys.hpp"
-#include "thermodynamics/fn/ComponentLaws.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
 #include <algorithm>
@@ -16,106 +13,6 @@
 #include <glm/common.hpp>
 
 namespace derivean::engine::surfaceFlowPatch {
-namespace {
-
-[[nodiscard]] const simulation::crustalSurface::PendingMobileSurfaceFluidCell* findPendingSurfaceFluidCell(
-    const simulation::crustalSurface::PendingMobileSurfaceFluidInventory& inventory, std::uint32_t cellIndex,
-    std::size_t& slotOut) noexcept {
-    const auto& cells = inventory.cells;
-    if (cells.empty()) {
-        return nullptr;
-    }
-    const auto iterator = std::ranges::lower_bound(
-        cells, cellIndex, {}, &simulation::crustalSurface::PendingMobileSurfaceFluidCell::cellIndex);
-    if (iterator != cells.end() && iterator->cellIndex == cellIndex) {
-        slotOut = static_cast<std::size_t>(iterator - cells.begin());
-        return &(*iterator);
-    }
-    for (std::size_t index = 0U; index < cells.size(); ++index) {
-        if (cells[index].cellIndex == cellIndex) {
-            slotOut = index;
-            return &cells[index];
-        }
-    }
-    return nullptr;
-}
-
-void applyPendingSurfaceFluidEosProperties(
-    const simulation::crustalSurface::PendingMobileSurfaceFluidInventory& inventory, std::size_t slotIndex,
-    const simulation::crustalSurface::PendingMobileSurfaceFluidCell& pendingCell,
-    AuthoritativeFlowColumnData& interpolatedInOut) noexcept {
-    if (pendingCell.solidusTemperatureKelvin > 0.0 &&
-        pendingCell.liquidusTemperatureKelvin > pendingCell.solidusTemperatureKelvin) {
-        interpolatedInOut.mixture.firstMeltSolidusTemperatureKelvin = pendingCell.solidusTemperatureKelvin;
-        interpolatedInOut.mixture.massWeightedSolidusTemperatureKelvin = pendingCell.solidusTemperatureKelvin;
-        interpolatedInOut.mixture.liquidusTemperatureKelvin = pendingCell.liquidusTemperatureKelvin;
-    }
-    if (pendingCell.fluidDensityKilogramsPerCubicMeter > 0.0) {
-        interpolatedInOut.mixture.densityKilogramsPerCubicMeter = pendingCell.fluidDensityKilogramsPerCubicMeter;
-    }
-    if (pendingCell.specificHeatCapacityJoulesPerKilogramKelvin > 0.0) {
-        interpolatedInOut.mixture.specificHeatCapacityJoulesPerKilogramKelvin =
-            pendingCell.specificHeatCapacityJoulesPerKilogramKelvin;
-    }
-    if (pendingCell.latentHeatOfFusionJoulesPerKilogram >= 0.0) {
-        interpolatedInOut.mixture.latentHeatOfFusionJoulesPerKilogram = pendingCell.latentHeatOfFusionJoulesPerKilogram;
-    }
-    if (pendingCell.lockupCrystalFraction > 0.05 && pendingCell.lockupCrystalFraction < 0.95) {
-        interpolatedInOut.mixture.meltPercolationThreshold =
-            std::clamp(1.0 - pendingCell.lockupCrystalFraction, 0.05, 0.95);
-    }
-    if (pendingCell.thermalEmissivity > 0.05 && pendingCell.thermalEmissivity <= 1.0) {
-        interpolatedInOut.mixture.surfaceEmissivity = pendingCell.thermalEmissivity;
-    }
-    if (std::isfinite(pendingCell.naturalLogLiquidViscosityPascalSeconds)) {
-        const double liquidViscosity =
-            std::exp(std::clamp(pendingCell.naturalLogLiquidViscosityPascalSeconds, -12.0, 20.0));
-        if (std::isfinite(liquidViscosity) && liquidViscosity > 0.0) {
-            interpolatedInOut.mixture.liquidViscosityPascalSeconds = liquidViscosity;
-        }
-    }
-
-    if (slotIndex + 1U < inventory.speciesEntryOffsets.size()) {
-        const std::uint32_t beginOffset = inventory.speciesEntryOffsets[slotIndex];
-        const std::uint32_t endOffset = inventory.speciesEntryOffsets[slotIndex + 1U];
-        if (endOffset > beginOffset && endOffset <= inventory.speciesEntries.size()) {
-            const auto laws = simulation::thermodynamics::defaultComponentLaws();
-            double thicknessSum = 0.0;
-            double ironThickness = 0.0;
-            double weightedConductivity = 0.0;
-            double weightedAlbedo = 0.0;
-            glm::vec3 weightedMatteRgb{0.0f, 0.0f, 0.0f};
-            for (std::uint32_t entryIndex = beginOffset; entryIndex < endOffset; ++entryIndex) {
-                const auto& entry = inventory.speciesEntries[entryIndex];
-                if (entry.speciesKey == 0U || !(entry.thicknessMeters > 0.0)) {
-                    continue;
-                }
-                if (const auto* equation =
-                        simulation::thermodynamics::findMaterialEquationOfState(laws, entry.speciesKey);
-                    equation != nullptr) {
-                    thicknessSum += entry.thicknessMeters;
-                    if (entry.speciesKey == simulation::thermodynamics::ironComponent) {
-                        ironThickness += entry.thicknessMeters;
-                    }
-                    weightedConductivity += entry.thicknessMeters * equation->thermalConductivityWattsPerMeterKelvin;
-                    weightedAlbedo += entry.thicknessMeters * equation->surfaceBondAlbedo;
-                    weightedMatteRgb += static_cast<float>(entry.thicknessMeters) *
-                                        glm::vec3{static_cast<float>(equation->matteAlbedoRed),
-                                                  static_cast<float>(equation->matteAlbedoGreen),
-                                                  static_cast<float>(equation->matteAlbedoBlue)};
-                }
-            }
-            if (thicknessSum > 0.0) {
-                interpolatedInOut.ironFraction = std::clamp(ironThickness / thicknessSum, 0.0, 1.0);
-                interpolatedInOut.mixture.thermalConductivityWattsPerMeterKelvin = weightedConductivity / thicknessSum;
-                interpolatedInOut.mixture.surfaceAlbedo = std::clamp(weightedAlbedo / thicknessSum, 0.0, 1.0);
-                interpolatedInOut.matteAlbedoRgb = weightedMatteRgb / static_cast<float>(thicknessSum);
-            }
-        }
-    }
-}
-
-} // namespace
 
 AuthoritativeFlowColumnData interpolateAuthoritativeFlowColumnData(
     const std::array<const AuthoritativeFlowColumnData*, 3>& vertices,
@@ -243,13 +140,13 @@ AuthoritativeFlowColumnData interpolateAuthoritativeFlowColumnData(
 AuthoritativeFlowColumnData sampleAuthoritativeFlowColumnAtDirection(
     const planetRun::Snapshot& planetSnapshot, glm::dvec3 unitDirection, std::uint32_t& triangleHintInOut,
     std::map<std::uint32_t, AuthoritativeFlowColumnData>& columnCache) {
-    if (!planetSnapshot.sample || !planetSnapshot.sample->matter || !planetSnapshot.sample->matter->grid) {
+    const auto* grid = planetSnapshot.surfaceGrid();
+    if (grid == nullptr) {
         return {};
     }
-    const auto& grid = *planetSnapshot.sample->matter->grid;
     const core::Vector3Double sphereDirection{unitDirection.x, unitDirection.y, unitDirection.z};
     const auto location =
-        world::voronoiSphere::locateDelaunayBarycentricWithHint(grid, sphereDirection, triangleHintInOut);
+        world::voronoiSphere::locateDelaunayBarycentricWithHint(*grid, sphereDirection, triangleHintInOut);
 
     std::array<const AuthoritativeFlowColumnData*, 3> vertexColumns{};
     for (std::size_t vertexIndex = 0U; vertexIndex < 3U; ++vertexIndex) {
@@ -306,94 +203,16 @@ InitialMobileLayerSample evaluateInitialMobileLayerSample(const AuthoritativeFlo
 void applyAuthoritativeElevationAndCascadeMeltToFlowColumn(
     const surfaceExplorer::UnifiedAuthoritativeElevationSampler& authoritativeElevation, glm::dvec3 unitDirection,
     std::uint32_t& authoritativeElevationHintInOut, AuthoritativeFlowColumnData& interpolatedInOut,
-    const planetRun::Snapshot* planetSnapshot) noexcept {
+    const planetRun::Snapshot* /*planetSnapshot*/) noexcept {
     double authoritativeSkinKelvin = 0.0;
     glm::vec3 authoritativeAlbedoRgb = interpolatedInOut.matteAlbedoRgb;
-    surfaceExplorer::UnifiedAuthoritativeElevationSampler::CascadeMoltenFluidSample cascadeMelt{};
     if (authoritativeElevation.active) {
         interpolatedInOut.elevationMeters = authoritativeElevation.sampleElevationMeters(
-            unitDirection, authoritativeElevationHintInOut, &authoritativeSkinKelvin, &authoritativeAlbedoRgb,
-            &cascadeMelt);
+            unitDirection, authoritativeElevationHintInOut, &authoritativeSkinKelvin, &authoritativeAlbedoRgb, nullptr);
         if (std::isfinite(authoritativeSkinKelvin) && authoritativeSkinKelvin > 0.0) {
             interpolatedInOut.surfaceSkinTemperatureKelvin = authoritativeSkinKelvin;
         }
         interpolatedInOut.matteAlbedoRgb = authoritativeAlbedoRgb;
-    }
-
-    // Resolve any authoritative CrustalSurfaceState::pendingMobileSurfaceFluid cell at unitDirection so erupted lava
-    // and impact melt carry their true surface temperature and EOS properties (never deep L=5 mantle overrides).
-    const simulation::crustalSurface::CrustalSurfaceState* crustal =
-        authoritativeElevation.crustalSurface != nullptr
-            ? authoritativeElevation.crustalSurface
-            : (planetSnapshot != nullptr ? planetSnapshot->crustalSurface.get() : nullptr);
-    const simulation::crustalSurface::PendingMobileSurfaceFluidCell* pendingCell = nullptr;
-    std::size_t pendingSlotIndex = 0U;
-    if (crustal != nullptr && !crustal->pendingMobileSurfaceFluid.cells.empty()) {
-        std::shared_ptr<const world::voronoiSphere::VoronoiSphereGrid> fallbackGrid;
-        const world::voronoiSphere::VoronoiSphereGrid* surfaceGrid = authoritativeElevation.surfaceGrid.get();
-        if (surfaceGrid == nullptr && crustal->cellCount > 0U) {
-            if (const auto hierarchy =
-                    simulation::sphericalMultigrid::acquireSphericalGridHierarchy(crustal->subdivisionLevel);
-                hierarchy && !hierarchy->gridsByLevel.empty() &&
-                hierarchy->gridsByLevel.back()->totalCellCount == crustal->cellCount) {
-                fallbackGrid = hierarchy->gridsByLevel.back();
-                surfaceGrid = fallbackGrid.get();
-            }
-        }
-        if (surfaceGrid != nullptr) {
-            std::uint32_t pendingHint = authoritativeElevationHintInOut;
-            const core::Vector3Double directionCore{unitDirection.x, unitDirection.y, unitDirection.z};
-            const auto location =
-                world::voronoiSphere::locateDelaunayBarycentricWithHint(*surfaceGrid, directionCore, pendingHint);
-            pendingCell = findPendingSurfaceFluidCell(crustal->pendingMobileSurfaceFluid, location.nearestCellIndex,
-                                                      pendingSlotIndex);
-        }
-    }
-
-    if (interpolatedInOut.availableLiquidDepthMeters > simulation::surfaceFlow::defaultWettingThresholdMeters) {
-        return;
-    }
-
-    const bool hasCascadeFluid =
-        authoritativeElevation.active && std::isfinite(cascadeMelt.mobileDepthMeters) &&
-        cascadeMelt.mobileDepthMeters > simulation::surfaceFlow::defaultWettingThresholdMeters &&
-        std::isfinite(authoritativeSkinKelvin) && authoritativeSkinKelvin >= cascadeMelt.solidusTemperatureKelvin &&
-        cascadeMelt.liquidusTemperatureKelvin > cascadeMelt.solidusTemperatureKelvin;
-    if (hasCascadeFluid) {
-        interpolatedInOut.availableLiquidDepthMeters = cascadeMelt.mobileDepthMeters;
-        // Use true surface fluid temperature (never std::max(deepMantleTemperature, authoritativeSkinKelvin)).
-        interpolatedInOut.temperatureKelvin = authoritativeSkinKelvin;
-        interpolatedInOut.mixture.firstMeltSolidusTemperatureKelvin = cascadeMelt.solidusTemperatureKelvin;
-        interpolatedInOut.mixture.massWeightedSolidusTemperatureKelvin = cascadeMelt.solidusTemperatureKelvin;
-        interpolatedInOut.mixture.liquidusTemperatureKelvin = cascadeMelt.liquidusTemperatureKelvin;
-        if (pendingCell != nullptr &&
-            pendingCell->thicknessMeters > simulation::surfaceFlow::defaultWettingThresholdMeters) {
-            applyPendingSurfaceFluidEosProperties(crustal->pendingMobileSurfaceFluid, pendingSlotIndex, *pendingCell,
-                                                  interpolatedInOut);
-            interpolatedInOut.hasAuthoritativePendingSurfaceFluid = true;
-        }
-        return;
-    }
-
-    // When the regional cascade is inactive/uniform or did not carve a sub-cell shoreline inside this cell, bind
-    // directly to authoritative pendingMobileSurfaceFluid at its true surface temperature and EOS properties.
-    const bool cascadeOwnsSubCellShoreline = authoritativeElevation.active &&
-                                             !authoritativeElevation.isUniformElevation &&
-                                             authoritativeElevation.hasAnyPotentialCascadeMobileFluid &&
-                                             authoritativeElevation.regionalCascadeCache != nullptr;
-    if (!cascadeOwnsSubCellShoreline && pendingCell != nullptr && std::isfinite(pendingCell->thicknessMeters) &&
-        pendingCell->thicknessMeters > simulation::surfaceFlow::defaultWettingThresholdMeters &&
-        std::isfinite(pendingCell->temperatureKelvin) && pendingCell->solidusTemperatureKelvin > 0.0 &&
-        pendingCell->liquidusTemperatureKelvin > pendingCell->solidusTemperatureKelvin &&
-        pendingCell->temperatureKelvin > pendingCell->solidusTemperatureKelvin) {
-        interpolatedInOut.availableLiquidDepthMeters = pendingCell->thicknessMeters;
-        interpolatedInOut.temperatureKelvin = pendingCell->temperatureKelvin;
-        interpolatedInOut.surfaceSkinTemperatureKelvin = pendingCell->temperatureKelvin;
-        interpolatedInOut.hasAuthoritativePendingSurfaceFluid = true;
-        applyPendingSurfaceFluidEosProperties(crustal->pendingMobileSurfaceFluid, pendingSlotIndex, *pendingCell,
-                                              interpolatedInOut);
-        interpolatedInOut.substrateTemperatureKelvin =
-            std::min(interpolatedInOut.substrateTemperatureKelvin, pendingCell->temperatureKelvin);
     }
 }
 

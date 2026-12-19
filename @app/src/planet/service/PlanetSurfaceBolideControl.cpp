@@ -3,7 +3,6 @@
 #include "planet/service/PlanetControl.hpp"
 
 #include "crustal-impacts/fn/GenerateBolideImpactStream.hpp"
-#include "gravity/fn/Gravity.hpp"
 #include "planet/fn/CoupleSeismicSurfaceFlow.hpp"
 #include "planet/fn/SampleSurfaceExplorerSkinTemperature.hpp"
 #include "seismic-mechanics/fn/AdvanceLiveSeismicSystem.hpp"
@@ -50,10 +49,8 @@ using namespace engine::surfaceExplorer;
     properties.planetRadiusMeters = std::max(snapshot.reference.meanSurfaceRadiusMeters, 1.0);
     properties.surfaceGravityMetersPerSecondSquared = surfaceGravityMetersPerSecondSquared;
     properties.escapeVelocityMetersPerSecond = escapeVelocityMetersPerSecond;
-    if (snapshot.sample && snapshot.sample->matter && snapshot.sample->matter->grid &&
-        snapshot.sample->matter->grid->totalCellCount > 0U) {
-        const std::uint32_t columnIndex =
-            world::voronoiSphere::locateVoronoiCell(*snapshot.sample->matter->grid, directionUnit);
+    if (const auto* grid = snapshot.surfaceGrid(); grid != nullptr && grid->totalCellCount > 0U) {
+        const std::uint32_t columnIndex = world::voronoiSphere::locateVoronoiCell(*grid, directionUnit);
         const double skinKelvin = snapshot.surfaceSkinTemperatureKelvin(columnIndex);
         if (std::isfinite(skinKelvin) && skinKelvin > 10.0) {
             properties.surfaceSkinTemperatureKelvin = skinKelvin;
@@ -75,11 +72,11 @@ ExactBolideTimestamp PlanetControl::computeEffectiveBolideTimestamp(
 
 void PlanetControl::refreshUpcomingBolideForecast(const engine::planetRun::Snapshot& snapshot,
                                                   std::uint64_t configurationSeed) {
-    if (!snapshot.sample || !snapshot.sample->matter || !snapshot.sample->matter->fields) {
+    if (snapshot.columns() == nullptr) {
         cachedUpcomingBolide_.reset();
         return;
     }
-    const std::uint64_t matterRevision = snapshot.sample->matter->fields->revision;
+    const std::uint64_t matterRevision = snapshot.revision();
     const ExactBolideTimestamp currentTimestamp = computeEffectiveBolideTimestamp(snapshot);
     const bool trackingWatchedImpact =
         cachedUpcomingBolide_.has_value() && liveBolideSystem_ != nullptr &&
@@ -123,7 +120,7 @@ void PlanetControl::refreshUpcomingBolideForecast(const engine::planetRun::Snaps
 }
 
 void PlanetControl::synchronizeLiveBolideState(const engine::planetRun::Snapshot& snapshot) {
-    if (!surface_.active || !snapshot.sample || !snapshot.sample->matter || !snapshot.sample->matter->fields) {
+    if (!surface_.active || snapshot.columns() == nullptr) {
         return;
     }
     if (!liveBolideSystem_) {
@@ -131,7 +128,7 @@ void PlanetControl::synchronizeLiveBolideState(const engine::planetRun::Snapshot
     }
     const auto status = read();
     const std::uint64_t planetSeed = snapshot.planetSeed != 0U ? snapshot.planetSeed : status.configuration.seed;
-    const std::uint64_t matterRevision = snapshot.sample->matter->fields->revision;
+    const std::uint64_t matterRevision = snapshot.revision();
     const double radiusMeters = std::max(snapshot.reference.meanSurfaceRadiusMeters, 1.0);
     const double gravityMetersPerSecondSquared = resolvePlanetSurfaceGravityMetersPerSecondSquared(snapshot);
     const double escapeVelocityMetersPerSecond =
@@ -254,7 +251,7 @@ void PlanetControl::refreshSurfaceDynamicBolidePresentation(const engine::planet
 
 PlanetControl::Result PlanetControl::watchUpcomingBolideImpact(const UpcomingBolideForecast& forecast) {
     auto status = read();
-    if (!status.snapshot || !status.snapshot->sample || !status.snapshot->sample->matter) {
+    if (!status.snapshot || status.snapshot->columns() == nullptr) {
         return std::unexpected("No planet available.");
     }
 
@@ -314,7 +311,7 @@ PlanetControl::Result PlanetControl::watchUpcomingBolideImpact(const UpcomingBol
         targetSubSecondRemainder =
             std::clamp(jumpFromSnapshotSeconds - static_cast<double>(wholeJumpSeconds), 0.0, 0.999999);
         if (wholeJumpSeconds >= 1) {
-            const std::uint64_t previousRevision = status.snapshot->sample->matter->fields->revision;
+            const std::uint64_t previousRevision = status.snapshot->revision();
             if (auto jumped = advanceDayTime(simulation::time::ExactSeconds{wholeJumpSeconds}); !jumped) {
                 return jumped;
             }
@@ -326,7 +323,7 @@ PlanetControl::Result PlanetControl::watchUpcomingBolideImpact(const UpcomingBol
                                                                 : status.error);
                 }
                 if (status.phase != engine::planetRun::Phase::running && status.snapshot &&
-                    status.snapshot->sample->matter->fields->revision != previousRevision) {
+                    status.snapshot->revision() != previousRevision) {
                     break;
                 }
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));

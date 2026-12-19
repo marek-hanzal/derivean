@@ -85,7 +85,7 @@ def verify_queries(client, state):
     assert reading["occupied"] and abs(reading["depthMeters"]) <= 1.0e-3
     assert reading["heightZero"] == "equalVolumeSphere"
     components = reading["components"]
-    assert [row["component"] for row in components] == [2, 3, 7], components
+    assert [row["component"] for row in components] == [4], components
     assert abs(math.fsum(row["massKilograms"] for row in components) - reading["massKilograms"]) <= (
         4.0 * math.ulp(reading["massKilograms"])
     ), reading
@@ -281,7 +281,7 @@ def verify_precision(binary):
         assert run != previous_run
         state = paused(client, run, 0)
         assert state["seed"] == "0" and state["stepCount"] == MAXIMUM
-        assert state["voronoiColumnCount"] == 42 and state["cellCount"] == 337 and state["mixingAmplitude"] == 0
+        assert state["voronoiColumnCount"] == 42 and state["cellCount"] == 43 and state["mixingAmplitude"] == 0
         assert math.copysign(1, state["mixingAmplitude"]) == 1, state
         assert state["ageYears"] == state["elapsedSeconds"] == "0" and "presented" not in state
         client.call("game_screenshot", expect_error=True)

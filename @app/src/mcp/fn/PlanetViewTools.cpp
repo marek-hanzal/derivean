@@ -5,7 +5,10 @@
 #include "mcp/fn/SelectPlanetSite.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
 #include "planet-view/fn/PlanetView.hpp"
-#include "sphere-bvh/fn/QuerySphereBvh.hpp"
+#include "vector/fn/Vector3DoubleOperations.hpp"
+
+#include <cmath>
+#include <vector>
 
 namespace derivean::application {
 
@@ -34,9 +37,21 @@ std::expected<nlohmann::json, std::string> queryPlanet(const PlanetControl& plan
 
     if (arguments.contains("radiusMeters")) {
         const double radius = arguments.at("radiusMeters").get<double>();
-        const auto columns = world::sphereBvh::queryColumnsInSphere(snapshot.sample->matter->surfaceBvh,
-                                                                    selected->positionMeters, radius);
-        result["sphereColumns"] = columns;
+        std::vector<std::uint32_t> matchingColumns;
+        if (const auto* columns = snapshot.columns(); columns != nullptr && columns->grid) {
+            const double radiusSquared = radius * radius;
+            const double referenceRadius = columns->parameters.referenceRadiusMeters;
+            for (std::uint32_t columnIndex = 0U; columnIndex < columns->columnCount(); ++columnIndex) {
+                const double columnRadius = referenceRadius + columns->elevationMeters[columnIndex];
+                const core::Vector3Double point =
+                    core::scaleVector(columns->grid->cellDirections[columnIndex], columnRadius);
+                const core::Vector3Double delta = core::subtractVectors(point, selected->positionMeters);
+                if (core::computeDotProduct(delta, delta) <= radiusSquared) {
+                    matchingColumns.push_back(columnIndex);
+                }
+            }
+        }
+        result["sphereColumns"] = matchingColumns;
     }
     return result;
 }

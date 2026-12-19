@@ -16,8 +16,7 @@ bool populateNeighborhoodBaseOverlay(
     LocalSurfaceFlowPatch& patch, const planetRun::Snapshot& planetSnapshot,
     std::map<std::uint32_t, AuthoritativeFlowColumnData>& columnCache,
     const surfaceExplorer::UnifiedAuthoritativeElevationSampler* sharedElevationSampler) {
-    if (!planetSnapshot.sample || !planetSnapshot.sample->matter || !planetSnapshot.sample->matter->grid ||
-        !(patch.planetRadiusMeters > 0.0)) {
+    if (planetSnapshot.surfaceGrid() == nullptr || !(patch.planetRadiusMeters > 0.0)) {
         return false;
     }
 

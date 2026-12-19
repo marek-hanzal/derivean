@@ -60,8 +60,7 @@ inline void sampleSurfaceClipmapTexel(const engine::surfaceExplorer::SurfaceReli
                 .anchorDistanceMeters = planetDistanceFromObserverMeters,
                 .forceAuthoritativeStageB = false,
                 .allowNonBlockingVisualFallback = highSpeedFlight,
-                .allowStageCVisualDetail =
-                    explorer.altitudeMeters < engine::regionalCrustCascade::stageCActivationMaximumAltitudeMeters,
+                .allowStageCVisualDetail = false,
             };
             const auto sample = samplePlanetarySurfaceWithHint(*planetary, direction, hintTriangleIndex,
                                                                &elevationMeters, &cascadeOptions);

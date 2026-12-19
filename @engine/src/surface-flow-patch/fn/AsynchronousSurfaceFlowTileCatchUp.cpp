@@ -148,12 +148,11 @@ std::expected<PreparedSurfaceFlowDomain, std::string> buildAndCatchUpSurfaceFlow
     if (cancellation.stop_requested()) {
         return std::unexpected("Surface-flow domain catch-up cancelled");
     }
-    if (!planetSnapshot.sample || !planetSnapshot.sample->matter || !planetSnapshot.sample->matter->fields ||
-        !planetSnapshot.sample->matter->grid) {
+    if (!planetSnapshot.sample || !planetSnapshot.columns() || !planetSnapshot.surfaceGrid()) {
         return std::unexpected("Cannot prepare local surface-flow domain without a valid planet snapshot");
     }
 
-    const double radiusMeters = planetSnapshot.sample->matter->reference.meanSurfaceRadiusMeters;
+    const double radiusMeters = planetSnapshot.reference.meanSurfaceRadiusMeters;
     const auto baseClock = planetSnapshot.sample->time.elapsedSeconds.toSimulationClock();
     const double safeTargetSeconds =
         std::max(0.0, std::isfinite(targetSessionElapsedSeconds) ? targetSessionElapsedSeconds : 0.0);

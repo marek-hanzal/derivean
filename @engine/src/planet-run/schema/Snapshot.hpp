@@ -1,82 +1,75 @@
 #pragma once
 
-#include "crustal-surface/schema/CrustalSurfaceState.hpp"
-#include "crustal-tectonics/schema/PlanetaryMorphologyMemory.hpp"
-#include "crustal-tectonics/schema/TectonicSurfaceState.hpp"
-#include "gravity/schema/GravityMechanics.hpp"
-#include "matter/fn/ColumnGeometry.hpp"
 #include "matter/schema/SurfaceReference.hpp"
-#include "planet-initialization/schema/PhysicsStage.hpp"
-#include "planet-initialization/schema/PlanetInitializationConfiguration.hpp"
+#include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/schema/PlanetColumnBalance.hpp"
 #include "planet-interval/schema/CommittedInterval.hpp"
 #include "planet-run/schema/PlanetSample.hpp"
-#include "planet-run/service/MaterialColumn.hpp"
-#include "sample-time/schema/SampleTime.hpp"
 
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
-#include <vector>
+#include <utility>
 
 namespace derivean::engine::planetRun {
 
-// Every column follows the Voronoi cell order (cell 0 = central core, cells 1..N = column layers).
+// Authoritative committed planetary snapshot over 2D specialized SoA columns.
 struct Snapshot {
     std::uint64_t runIdentity = 0U;
     std::shared_ptr<const PlanetSample> sample;
-    MaterialColumn material;
-    simulation::gravity::GravityMechanics mechanics;
-    world::SurfaceReference reference;
-    std::uint32_t version = simulation::planetInitialization::initializationAlgorithmVersion;
+    simulation::planetColumns::PlanetColumnBalance balance{};
+    world::SurfaceReference reference{};
+    std::uint32_t version = simulation::planetColumns::planetColumnsInitializationVersion;
     std::size_t initialPointCount = 0U;
     std::optional<planetInterval::CommittedInterval> lastInterval;
-    std::shared_ptr<const simulation::crustalTectonics::TectonicSurfaceState> tectonicSurface;
-    std::shared_ptr<const simulation::crustalSurface::CrustalSurfaceState> crustalSurface;
-    std::shared_ptr<const std::vector<double>> columnSurfaceSkinTemperaturesKelvin;
     std::uint64_t planetSeed = 0U;
-    simulation::planetInitialization::PhysicsStage physicsStage =
-        simulation::planetInitialization::PhysicsStage::FullImpacts;
+
+    [[nodiscard]] const simulation::planetColumns::PlanetColumns* columns() const noexcept {
+        return (sample && sample->columns) ? sample->columns.get() : nullptr;
+    }
+
+    [[nodiscard]] const world::voronoiSphere::VoronoiSphereGrid* surfaceGrid() const noexcept {
+        const auto* state = columns();
+        return (state != nullptr && state->grid) ? state->grid.get() : nullptr;
+    }
+
+    [[nodiscard]] std::uint64_t revision() const noexcept {
+        const auto* state = columns();
+        return state != nullptr ? state->revision : 0U;
+    }
 
     [[nodiscard]] double surfaceSkinTemperatureKelvin(std::uint32_t columnIndex) const noexcept {
-        if (columnSurfaceSkinTemperaturesKelvin && columnIndex < columnSurfaceSkinTemperaturesKelvin->size()) {
-            return (*columnSurfaceSkinTemperaturesKelvin)[columnIndex];
-        }
-        if (sample && sample->matter && sample->matter->fields && sample->matter->fields->radialLayerCount > 0U) {
-            const std::uint32_t topCell =
-                world::surfaceCellIndex(columnIndex, sample->matter->fields->radialLayerCount);
-            if (topCell < material.size()) {
-                return material[topCell].temperatureKelvin;
-            }
+        const auto* state = columns();
+        if (state != nullptr && columnIndex < state->surfaceTemperatureKelvin.size()) {
+            return state->surfaceTemperatureKelvin[columnIndex];
         }
         return 0.0;
     }
 
-    Snapshot(const Snapshot& previous, std::shared_ptr<const PlanetSample> committed)
-        : runIdentity(previous.runIdentity), sample(std::move(committed)), material(previous.material),
-          mechanics(previous.mechanics), reference(previous.reference), version(previous.version),
-          initialPointCount(previous.initialPointCount), tectonicSurface(previous.tectonicSurface),
-          crustalSurface(previous.crustalSurface),
-          columnSurfaceSkinTemperaturesKelvin(previous.columnSurfaceSkinTemperaturesKelvin),
-          planetSeed(previous.planetSeed), physicsStage(previous.physicsStage) {
+    [[nodiscard]] double surfaceGravityMetersPerSecondSquared() const noexcept {
+        const auto* state = columns();
+        return (state != nullptr && state->parameters.surfaceGravityMetersPerSecondSquared > 0.0)
+                   ? state->parameters.surfaceGravityMetersPerSecondSquared
+                   : 9.81;
     }
 
-    Snapshot(std::uint64_t identity, std::shared_ptr<const PlanetSample> committed, MaterialColumn::States states,
-             simulation::gravity::GravityMechanics gravity, world::SurfaceReference surface,
-             std::uint32_t initializationVersion = simulation::planetInitialization::initializationAlgorithmVersion,
-             std::optional<std::size_t> startingPoints = std::nullopt,
-             std::shared_ptr<const simulation::crustalTectonics::TectonicSurfaceState> tectonicDiagnostics = nullptr,
-             std::shared_ptr<const simulation::crustalSurface::CrustalSurfaceState> crustalSurfaceState = nullptr,
-             std::shared_ptr<const std::vector<double>> surfaceSkinTemperatures = nullptr, std::uint64_t seed = 0U,
-             simulation::planetInitialization::PhysicsStage stage =
-                 simulation::planetInitialization::PhysicsStage::FullImpacts)
-        : runIdentity(identity), sample(std::move(committed)),
-          material(sample && sample->matter ? sample->matter->fields : nullptr, std::move(states)),
-          mechanics(std::move(gravity)), reference(surface), version(initializationVersion),
-          initialPointCount(startingPoints.value_or(material.size())), tectonicSurface(std::move(tectonicDiagnostics)),
-          crustalSurface(std::move(crustalSurfaceState)),
-          columnSurfaceSkinTemperaturesKelvin(std::move(surfaceSkinTemperatures)), planetSeed(seed),
-          physicsStage(stage) {
+    Snapshot() = default;
+
+    Snapshot(const Snapshot& previous, std::shared_ptr<const PlanetSample> committed)
+        : runIdentity(previous.runIdentity), sample(std::move(committed)), balance(previous.balance),
+          reference(previous.reference), version(previous.version), initialPointCount(previous.initialPointCount),
+          planetSeed(previous.planetSeed) {
+    }
+
+    Snapshot(std::uint64_t identity, std::shared_ptr<const PlanetSample> committed,
+             simulation::planetColumns::PlanetColumnBalance columnBalance, world::SurfaceReference surfaceReference,
+             std::uint32_t initializationVersion = simulation::planetColumns::planetColumnsInitializationVersion,
+             std::optional<std::size_t> startingPoints = std::nullopt, std::uint64_t seed = 0U)
+        : runIdentity(identity), sample(std::move(committed)), balance(columnBalance), reference(surfaceReference),
+          version(initializationVersion),
+          initialPointCount(startingPoints.value_or(sample && sample->columns ? sample->columns->columnCount() : 0U)),
+          planetSeed(seed) {
     }
 };
 

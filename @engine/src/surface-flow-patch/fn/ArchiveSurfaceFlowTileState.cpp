@@ -104,10 +104,10 @@ bool restoreArchivedSurfaceFlowTile(
     LocalSurfaceFlowPatch& patch, const ArchivedSurfaceFlowTileState& archivedState,
     const planetRun::Snapshot& planetSnapshot, core::WorkQueue* workQueue, bool populateBaseOverlay,
     const surfaceExplorer::UnifiedAuthoritativeElevationSampler* sharedElevationSampler) {
-    if (!planetSnapshot.sample || !planetSnapshot.sample->matter) {
+    if (!planetSnapshot.sample || !planetSnapshot.columns()) {
         return false;
     }
-    const double radiusMeters = planetSnapshot.sample->matter->reference.meanSurfaceRadiusMeters;
+    const double radiusMeters = planetSnapshot.reference.meanSurfaceRadiusMeters;
     const auto baseClock = planetSnapshot.sample->time.elapsedSeconds.toSimulationClock();
     const glm::dvec3 canonicalCenter = computeWorldSurfaceFlowTileCenterDirection(archivedState.tileKey, radiusMeters);
 

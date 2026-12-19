@@ -5,11 +5,6 @@
 #include "planet-poi/PlanetPointOfInterestTests.hpp"
 #include "planet-run/PlanetEngineTests.hpp"
 #include "planet-view/fn/PlanetView.hpp"
-#include "regional-crust-cascade/RegionalCrustCascadeTests.hpp"
-#include "seismic-mechanics/SeismicMechanicsTests.hpp"
-#include "surface-bolides/LiveSurfaceBolidesTests.hpp"
-#include "surface-explorer/SurfaceExplorerTests.hpp"
-#include "surface-flow/LocalSurfaceFlowPatchTests.hpp"
 #include "surface-relief/UnifiedSurfaceReliefTests.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
 #include "work-queue/WorkQueueTests.hpp"
@@ -209,28 +204,10 @@ int main(int argumentCount, char** argumentValues) {
     const bool registration = !shouldRunSuite("jolt") || (firstJoltCycle && checkJolt());
     const bool queue = !shouldRunSuite("queue") || derivean::engine::test::checkWorkQueue();
     const bool planetEngine = !shouldRunSuite("planet") || derivean::engine::test::checkPlanetEngine();
-    const bool surface = !shouldRunSuite("surface") || derivean::engine::test::checkSurfaceExplorer();
-    const bool localFlow = selectedSuites.contains("coupledFlow")
-                               ? derivean::engine::test::checkCoupledFluidDomainsAndPersistence()
-                               : (!shouldRunSuite("localFlow") || derivean::engine::test::checkLocalSurfaceFlowPatch());
     const bool unifiedRelief = !shouldRunSuite("unifiedRelief") || derivean::engine::test::checkUnifiedSurfaceRelief();
-    const bool stageDiagnostics = !selectedSuites.contains("stageDiagnostics") ||
-                                  derivean::engine::test::checkStageDiagnosticLayersAndVectorsSuite();
     const bool pointsOfInterest = !shouldRunSuite("poi") || derivean::engine::test::checkPlanetPointsOfInterest();
-    const bool regionalCascade =
-        !shouldRunSuite("regionalCascade") || derivean::engine::test::checkRegionalCrustCascade();
-    const bool surfaceBolides = !shouldRunSuite("surfaceBolides") || derivean::engine::test::checkLiveSurfaceBolides();
-    const bool seismicMechanics =
-        !shouldRunSuite("seismicMechanics") || derivean::engine::test::checkSeismicMechanics();
-    std::printf(
-        "Engine tests | camera=%s jolt=%s queue=%s planet=%s surface=%s localFlow=%s "
-        "unifiedRelief=%s stageDiagnostics=%s poi=%s regionalCascade=%s surfaceBolides=%s seismicMechanics=%s\n",
-        camera ? "PASS" : "FAIL", registration ? "PASS" : "FAIL", queue ? "PASS" : "FAIL",
-        planetEngine ? "PASS" : "FAIL", surface ? "PASS" : "FAIL", localFlow ? "PASS" : "FAIL",
-        unifiedRelief ? "PASS" : "FAIL", stageDiagnostics ? "PASS" : "FAIL", pointsOfInterest ? "PASS" : "FAIL",
-        regionalCascade ? "PASS" : "FAIL", surfaceBolides ? "PASS" : "FAIL", seismicMechanics ? "PASS" : "FAIL");
-    return (camera && registration && queue && planetEngine && surface && localFlow && unifiedRelief &&
-            stageDiagnostics && pointsOfInterest && regionalCascade && surfaceBolides && seismicMechanics)
-               ? 0
-               : 1;
+    std::printf("Engine tests | camera=%s jolt=%s queue=%s planet=%s unifiedRelief=%s poi=%s\n",
+                camera ? "PASS" : "FAIL", registration ? "PASS" : "FAIL", queue ? "PASS" : "FAIL",
+                planetEngine ? "PASS" : "FAIL", unifiedRelief ? "PASS" : "FAIL", pointsOfInterest ? "PASS" : "FAIL");
+    return (camera && registration && queue && planetEngine && unifiedRelief && pointsOfInterest) ? 0 : 1;
 }

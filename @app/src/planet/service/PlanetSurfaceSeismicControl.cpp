@@ -22,7 +22,7 @@ using namespace engine::seismicMechanics;
 using namespace engine::surfaceExplorer;
 
 void PlanetControl::synchronizeLiveSeismicState(const engine::planetRun::Snapshot& snapshot) {
-    if (!surface_.active || !snapshot.sample || !snapshot.sample->matter || !snapshot.sample->matter->fields) {
+    if (!surface_.active || snapshot.columns() == nullptr) {
         return;
     }
     if (!liveSeismicSystem_) {
@@ -30,7 +30,7 @@ void PlanetControl::synchronizeLiveSeismicState(const engine::planetRun::Snapsho
     }
     const auto status = read();
     const std::uint64_t planetSeed = snapshot.planetSeed != 0U ? snapshot.planetSeed : status.configuration.seed;
-    const std::uint64_t matterRevision = snapshot.sample->matter->fields->revision;
+    const std::uint64_t matterRevision = snapshot.revision();
     const double radiusMeters = std::max(snapshot.reference.meanSurfaceRadiusMeters, 1.0);
     const auto effectiveTimestamp = computeEffectiveBolideTimestamp(snapshot);
     LiveSeismicStepOutcome settledOutcome{};
@@ -198,7 +198,7 @@ PlanetControl::Result PlanetControl::advanceLiveSeismicStateForStep(const engine
 
 PlanetControl::Result PlanetControl::watchNextUpcomingBolide() {
     const auto status = read();
-    if (!status.snapshot || !status.snapshot->sample || !status.snapshot->sample->matter) {
+    if (!status.snapshot || status.snapshot->columns() == nullptr) {
         return std::unexpected("No planet available.");
     }
     refreshUpcomingBolideForecast(*status.snapshot, status.configuration.seed);

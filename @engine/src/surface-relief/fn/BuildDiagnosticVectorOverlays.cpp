@@ -1,10 +1,6 @@
-// Cohesive planetary diagnostic tangent-vector overlay builder (~320 lines): packs world-space unit tangent arrows
-// for plate velocity, trench slab pull, thermal lithosphere ridge push, and 3D upper-mantle convection velocity across
-// WorkQueue with exact 1T == NT bitwise parity.
 #include "surface-relief/fn/BuildDiagnosticVectorOverlays.hpp"
 
 #include "surface-relief/fn/EvaluateVoronoiTangentGradient.hpp"
-#include "surface-relief/fn/InterpolateMantleHorizontalVelocity.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
@@ -32,6 +28,10 @@ void dispatchVectorOverlayChunks(core::WorkQueue* workQueue, std::size_t chunkCo
     workQueue->runBatch(chunkCount, std::forward<Callback>(callback));
 }
 
+[[nodiscard]] glm::dvec3 toDoubleVector(const core::Vector3Double& vector) noexcept {
+    return {vector.coordinateX, vector.coordinateY, vector.coordinateZ};
+}
+
 [[nodiscard]] glm::vec4 encodeWorldTangentArrow(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
                                                 std::size_t cellIndex, double eastComponent, double northComponent,
                                                 double normalizedStrength) noexcept {
@@ -39,9 +39,9 @@ void dispatchVectorOverlayChunks(core::WorkQueue* workQueue, std::size_t chunkCo
         !(normalizedStrength > 0.0)) {
         return glm::vec4{0.0f};
     }
-    const glm::dvec3 normalUnit = glm::normalize(toDoubleVector3(surfaceGrid.cellDirections[cellIndex]));
-    const glm::dvec3 eastUnit = toDoubleVector3(surfaceGrid.cellEastTangents[cellIndex]);
-    const glm::dvec3 northUnit = toDoubleVector3(surfaceGrid.cellNorthTangents[cellIndex]);
+    const glm::dvec3 normalUnit = glm::normalize(toDoubleVector(surfaceGrid.cellDirections[cellIndex]));
+    const glm::dvec3 eastUnit = toDoubleVector(surfaceGrid.cellEastTangents[cellIndex]);
+    const glm::dvec3 northUnit = toDoubleVector(surfaceGrid.cellNorthTangents[cellIndex]);
     glm::dvec3 tangent = eastComponent * eastUnit + northComponent * northUnit;
     tangent -= normalUnit * glm::dot(tangent, normalUnit);
     const double tangentLength = glm::length(tangent);
@@ -58,60 +58,41 @@ void dispatchVectorOverlayChunks(core::WorkQueue* workQueue, std::size_t chunkCo
 }
 
 [[nodiscard]] std::vector<glm::vec4> buildHorizontalVelocityVectorOverlay(
-    const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, std::span<const float> eastVelocitiesMetersPerSecond,
-    std::span<const float> northVelocitiesMetersPerSecond, core::WorkQueue* workQueue) {
+    const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, std::span<const double> eastVelocities,
+    std::span<const double> northVelocities, core::WorkQueue* workQueue) {
     const std::size_t cellCount = surfaceGrid.totalCellCount;
-    if (cellCount == 0U || eastVelocitiesMetersPerSecond.size() != cellCount ||
-        northVelocitiesMetersPerSecond.size() != cellCount) {
+    if (cellCount == 0U || eastVelocities.size() != cellCount || northVelocities.size() != cellCount) {
         return {};
     }
-
-    const std::size_t chunkCount = (cellCount + vectorOverlayCellChunkSize - 1U) / vectorOverlayCellChunkSize;
-    std::vector<double> chunkMaximumSpeeds(chunkCount, 0.0);
-    dispatchVectorOverlayChunks(workQueue, chunkCount, [&](std::size_t chunkIndex) noexcept {
-        const std::size_t beginCell = chunkIndex * vectorOverlayCellChunkSize;
-        const std::size_t endCell = std::min(beginCell + vectorOverlayCellChunkSize, cellCount);
-        double localMaximum = 0.0;
-        for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
-            const float rawEast = eastVelocitiesMetersPerSecond[cellIndex];
-            const float rawNorth = northVelocitiesMetersPerSecond[cellIndex];
-            if (!std::isfinite(rawEast) || !std::isfinite(rawNorth)) {
-                continue;
-            }
-            localMaximum =
-                std::max(localMaximum, std::hypot(static_cast<double>(rawEast), static_cast<double>(rawNorth)));
+    double maximumSpeed = 0.0;
+    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const double east = eastVelocities[cellIndex];
+        const double north = northVelocities[cellIndex];
+        if (std::isfinite(east) && std::isfinite(north)) {
+            maximumSpeed = std::max(maximumSpeed, std::hypot(east, north));
         }
-        chunkMaximumSpeeds[chunkIndex] = localMaximum;
-    });
-
-    double maximumSpeedMetersPerSecond = 0.0;
-    for (const double chunkMaximum : chunkMaximumSpeeds) {
-        maximumSpeedMetersPerSecond = std::max(maximumSpeedMetersPerSecond, chunkMaximum);
     }
-
     std::vector<glm::vec4> arrows(cellCount, glm::vec4{0.0f});
-    if (!(maximumSpeedMetersPerSecond > 1.0e-15)) {
+    if (!(maximumSpeed > 1.0e-15)) {
         return arrows;
     }
-
-    const double inverseReferenceSpeed = 1.0 / std::max(maximumSpeedMetersPerSecond, 1.0e-12);
+    const double inverseReferenceSpeed = 1.0 / std::max(maximumSpeed, 1.0e-12);
+    const std::size_t chunkCount = (cellCount + vectorOverlayCellChunkSize - 1U) / vectorOverlayCellChunkSize;
     dispatchVectorOverlayChunks(workQueue, chunkCount, [&](std::size_t chunkIndex) noexcept {
         const std::size_t beginCell = chunkIndex * vectorOverlayCellChunkSize;
         const std::size_t endCell = std::min(beginCell + vectorOverlayCellChunkSize, cellCount);
         for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
-            const float rawEast = eastVelocitiesMetersPerSecond[cellIndex];
-            const float rawNorth = northVelocitiesMetersPerSecond[cellIndex];
-            if (!std::isfinite(rawEast) || !std::isfinite(rawNorth)) {
+            const double east = eastVelocities[cellIndex];
+            const double north = northVelocities[cellIndex];
+            if (!std::isfinite(east) || !std::isfinite(north)) {
                 continue;
             }
-            const double eastVelocity = static_cast<double>(rawEast);
-            const double northVelocity = static_cast<double>(rawNorth);
-            const double speed = std::hypot(eastVelocity, northVelocity);
+            const double speed = std::hypot(east, north);
             if (!(speed > 1.0e-15)) {
                 continue;
             }
             const double strength = std::pow(std::clamp(speed * inverseReferenceSpeed, 0.0, 1.0), 0.55);
-            arrows[cellIndex] = encodeWorldTangentArrow(surfaceGrid, cellIndex, eastVelocity, northVelocity, strength);
+            arrows[cellIndex] = encodeWorldTangentArrow(surfaceGrid, cellIndex, east, north, strength);
         }
     });
     return arrows;
@@ -119,200 +100,120 @@ void dispatchVectorOverlayChunks(core::WorkQueue* workQueue, std::size_t chunkCo
 
 } // namespace
 
-std::vector<glm::vec4> buildPlateVelocityVectorOverlay(
-    const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
-    const simulation::crustalSurface::CrustalSurfaceState* crustalSurface, core::WorkQueue* workQueue) {
-    if (crustalSurface == nullptr) {
+std::vector<glm::vec4> buildPlateVelocityVectorOverlay(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
+                                                       const simulation::planetColumns::PlanetColumns* columns,
+                                                       core::WorkQueue* workQueue) {
+    if (columns == nullptr) {
         return {};
     }
-    return buildHorizontalVelocityVectorOverlay(surfaceGrid, crustalSurface->plateVelocityEastMetersPerSecond,
-                                                crustalSurface->plateVelocityNorthMetersPerSecond, workQueue);
+    return buildHorizontalVelocityVectorOverlay(surfaceGrid, columns->plateVelocityEastMetersPerSecond,
+                                                columns->plateVelocityNorthMetersPerSecond, workQueue);
 }
 
 std::vector<glm::vec4> buildSlabPullVectorOverlay(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
-                                                  const simulation::crustalSurface::CrustalSurfaceState* crustalSurface,
+                                                  const simulation::planetColumns::PlanetColumns* columns,
                                                   core::WorkQueue* workQueue) {
     const std::size_t cellCount = surfaceGrid.totalCellCount;
-    if (cellCount == 0U || crustalSurface == nullptr ||
-        crustalSurface->subductedSlabNegativeBuoyancyKilogramsPerSquareMeter.size() != cellCount ||
-        crustalSurface->subductedSlabPullDirectionEast.size() != cellCount ||
-        crustalSurface->subductedSlabPullDirectionNorth.size() != cellCount) {
+    if (cellCount == 0U || columns == nullptr || columns->slabPullLoadKilogramsPerSquareMeter.size() != cellCount ||
+        columns->slabPullDirectionEast.size() != cellCount || columns->slabPullDirectionNorth.size() != cellCount) {
         return {};
     }
-
-    const std::size_t chunkCount = (cellCount + vectorOverlayCellChunkSize - 1U) / vectorOverlayCellChunkSize;
-    std::vector<double> chunkMaximumBuoyancies(chunkCount, 0.0);
-    dispatchVectorOverlayChunks(workQueue, chunkCount, [&](std::size_t chunkIndex) noexcept {
-        const std::size_t beginCell = chunkIndex * vectorOverlayCellChunkSize;
-        const std::size_t endCell = std::min(beginCell + vectorOverlayCellChunkSize, cellCount);
-        double localMaximum = 0.0;
-        for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
-            const float rawBuoyancy = crustalSurface->subductedSlabNegativeBuoyancyKilogramsPerSquareMeter[cellIndex];
-            const float rawEast = crustalSurface->subductedSlabPullDirectionEast[cellIndex];
-            const float rawNorth = crustalSurface->subductedSlabPullDirectionNorth[cellIndex];
-            if (!std::isfinite(rawBuoyancy) || !std::isfinite(rawEast) || !std::isfinite(rawNorth) ||
-                !(rawBuoyancy > 0.0f)) {
-                continue;
-            }
-            if (std::hypot(static_cast<double>(rawEast), static_cast<double>(rawNorth)) > 1.0e-6) {
-                localMaximum = std::max(localMaximum, static_cast<double>(rawBuoyancy));
-            }
-        }
-        chunkMaximumBuoyancies[chunkIndex] = localMaximum;
-    });
-
     double maximumBuoyancy = 0.0;
-    for (const double chunkMaximum : chunkMaximumBuoyancies) {
-        maximumBuoyancy = std::max(maximumBuoyancy, chunkMaximum);
+    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const double load = columns->slabPullLoadKilogramsPerSquareMeter[cellIndex];
+        if (std::isfinite(load) && load > 0.0 &&
+            std::hypot(columns->slabPullDirectionEast[cellIndex], columns->slabPullDirectionNorth[cellIndex]) >
+                1.0e-6) {
+            maximumBuoyancy = std::max(maximumBuoyancy, load);
+        }
     }
-
     std::vector<glm::vec4> arrows(cellCount, glm::vec4{0.0f});
     if (!(maximumBuoyancy > 1.0e-12)) {
         return arrows;
     }
-
-    const double inverseMaximumBuoyancy = 1.0 / maximumBuoyancy;
+    const double inverseMaximum = 1.0 / maximumBuoyancy;
+    const std::size_t chunkCount = (cellCount + vectorOverlayCellChunkSize - 1U) / vectorOverlayCellChunkSize;
     dispatchVectorOverlayChunks(workQueue, chunkCount, [&](std::size_t chunkIndex) noexcept {
         const std::size_t beginCell = chunkIndex * vectorOverlayCellChunkSize;
         const std::size_t endCell = std::min(beginCell + vectorOverlayCellChunkSize, cellCount);
         for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
-            const float rawBuoyancy = crustalSurface->subductedSlabNegativeBuoyancyKilogramsPerSquareMeter[cellIndex];
-            const float rawEast = crustalSurface->subductedSlabPullDirectionEast[cellIndex];
-            const float rawNorth = crustalSurface->subductedSlabPullDirectionNorth[cellIndex];
-            if (!std::isfinite(rawBuoyancy) || !std::isfinite(rawEast) || !std::isfinite(rawNorth) ||
-                !(rawBuoyancy > 0.0f)) {
+            const double load = columns->slabPullLoadKilogramsPerSquareMeter[cellIndex];
+            const double east = columns->slabPullDirectionEast[cellIndex];
+            const double north = columns->slabPullDirectionNorth[cellIndex];
+            if (!std::isfinite(load) || !(load > 0.0) || !(std::hypot(east, north) > 1.0e-6)) {
                 continue;
             }
-            const double pullEast = static_cast<double>(rawEast);
-            const double pullNorth = static_cast<double>(rawNorth);
-            if (!(std::hypot(pullEast, pullNorth) > 1.0e-6)) {
-                continue;
-            }
-            const double strength =
-                std::pow(std::clamp(static_cast<double>(rawBuoyancy) * inverseMaximumBuoyancy, 0.0, 1.0), 0.50);
-            arrows[cellIndex] = encodeWorldTangentArrow(surfaceGrid, cellIndex, pullEast, pullNorth, strength);
+            const double strength = std::pow(std::clamp(load * inverseMaximum, 0.0, 1.0), 0.50);
+            arrows[cellIndex] = encodeWorldTangentArrow(surfaceGrid, cellIndex, east, north, strength);
         }
     });
     return arrows;
 }
 
-std::vector<glm::vec4> buildRidgePushVectorOverlay(
-    const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, double meanSurfaceRadiusMeters,
-    const simulation::crustalSurface::CrustalSurfaceState* crustalSurface, core::WorkQueue* workQueue) {
+std::vector<glm::vec4> buildRidgePushVectorOverlay(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
+                                                   double meanSurfaceRadiusMeters,
+                                                   const simulation::planetColumns::PlanetColumns* columns,
+                                                   core::WorkQueue* workQueue) {
     const std::size_t cellCount = surfaceGrid.totalCellCount;
-    if (cellCount == 0U || !(meanSurfaceRadiusMeters > 0.0) || crustalSurface == nullptr ||
-        crustalSurface->thermalLithosphereThicknessMeters.size() != cellCount) {
+    if (cellCount == 0U || !(meanSurfaceRadiusMeters > 0.0) || columns == nullptr ||
+        columns->lithosphereThicknessMeters.size() != cellCount) {
         return {};
     }
-
-    const std::size_t chunkCount = (cellCount + vectorOverlayCellChunkSize - 1U) / vectorOverlayCellChunkSize;
-    std::vector<double> squaredThicknessSquareMeters(cellCount, 0.0);
-    std::vector<double> chunkMaximumThicknesses(chunkCount, 0.0);
-    dispatchVectorOverlayChunks(workQueue, chunkCount, [&](std::size_t chunkIndex) noexcept {
-        const std::size_t beginCell = chunkIndex * vectorOverlayCellChunkSize;
-        const std::size_t endCell = std::min(beginCell + vectorOverlayCellChunkSize, cellCount);
-        double localMaximum = 0.0;
-        for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
-            const float rawThickness = crustalSurface->thermalLithosphereThicknessMeters[cellIndex];
-            const double thicknessMeters =
-                std::isfinite(rawThickness) ? std::max(0.0, static_cast<double>(rawThickness)) : 0.0;
-            squaredThicknessSquareMeters[cellIndex] = thicknessMeters * thicknessMeters;
-            localMaximum = std::max(localMaximum, thicknessMeters);
-        }
-        chunkMaximumThicknesses[chunkIndex] = localMaximum;
-    });
-
-    double maximumThicknessMeters = 0.0;
-    for (const double chunkMaximum : chunkMaximumThicknesses) {
-        maximumThicknessMeters = std::max(maximumThicknessMeters, chunkMaximum);
+    std::vector<double> squaredThickness(cellCount, 0.0);
+    double maximumThickness = 0.0;
+    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const double thickness = std::max(0.0, columns->lithosphereThicknessMeters[cellIndex]);
+        squaredThickness[cellIndex] = thickness * thickness;
+        maximumThickness = std::max(maximumThickness, thickness);
     }
-
     std::vector<glm::vec4> arrows(cellCount, glm::vec4{0.0f});
-    if (!(maximumThicknessMeters > 1.0e-6)) {
+    if (!(maximumThickness > 1.0e-6)) {
         return arrows;
     }
 
-    const bool hasDirectNeighborTable = surfaceGrid.cellNeighborIndices.size() == cellCount;
+    const bool hasDirectNeighbors = surfaceGrid.cellNeighborIndices.size() == cellCount;
     std::vector<double> eastGradients(cellCount, 0.0);
     std::vector<double> northGradients(cellCount, 0.0);
-    std::vector<double> chunkMaximumGradients(chunkCount, 0.0);
-    dispatchVectorOverlayChunks(workQueue, chunkCount, [&](std::size_t chunkIndex) noexcept {
-        const std::size_t beginCell = chunkIndex * vectorOverlayCellChunkSize;
-        const std::size_t endCell = std::min(beginCell + vectorOverlayCellChunkSize, cellCount);
-        double localMaximum = 0.0;
-        for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
-            const LocalTangentGradient gradient = evaluateVoronoiScalarTangentGradient(
-                surfaceGrid, meanSurfaceRadiusMeters, cellIndex, squaredThicknessSquareMeters, hasDirectNeighborTable);
-            if (!gradient.valid) {
-                continue;
-            }
-            eastGradients[cellIndex] = gradient.eastGradient;
-            northGradients[cellIndex] = gradient.northGradient;
-            localMaximum = std::max(localMaximum, std::hypot(gradient.eastGradient, gradient.northGradient));
+    double maximumGradient = 0.0;
+    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const LocalTangentGradient gradient = evaluateVoronoiScalarTangentGradient(
+            surfaceGrid, meanSurfaceRadiusMeters, cellIndex, squaredThickness, hasDirectNeighbors);
+        if (!gradient.valid) {
+            continue;
         }
-        chunkMaximumGradients[chunkIndex] = localMaximum;
-    });
-
-    double maximumGradientMagnitude = 0.0;
-    for (const double chunkMaximum : chunkMaximumGradients) {
-        maximumGradientMagnitude = std::max(maximumGradientMagnitude, chunkMaximum);
+        eastGradients[cellIndex] = gradient.eastGradient;
+        northGradients[cellIndex] = gradient.northGradient;
+        maximumGradient = std::max(maximumGradient, std::hypot(gradient.eastGradient, gradient.northGradient));
     }
-    if (!(maximumGradientMagnitude > 1.0e-12)) {
+    if (!(maximumGradient > 1.0e-12)) {
         return arrows;
     }
-
-    const double minimumVisibleGradient = maximumGradientMagnitude * 1.0e-6;
-    const double inverseMaximumGradient = 1.0 / maximumGradientMagnitude;
+    const double inverseMaximum = 1.0 / maximumGradient;
+    const std::size_t chunkCount = (cellCount + vectorOverlayCellChunkSize - 1U) / vectorOverlayCellChunkSize;
     dispatchVectorOverlayChunks(workQueue, chunkCount, [&](std::size_t chunkIndex) noexcept {
         const std::size_t beginCell = chunkIndex * vectorOverlayCellChunkSize;
         const std::size_t endCell = std::min(beginCell + vectorOverlayCellChunkSize, cellCount);
         for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
-            const double eastComponent = eastGradients[cellIndex];
-            const double northComponent = northGradients[cellIndex];
-            const double magnitude = std::hypot(eastComponent, northComponent);
-            if (!(magnitude > minimumVisibleGradient)) {
+            const double magnitude = std::hypot(eastGradients[cellIndex], northGradients[cellIndex]);
+            if (!(magnitude > 1.0e-12)) {
                 continue;
             }
-            const double strength = std::pow(std::clamp(magnitude * inverseMaximumGradient, 0.0, 1.0), 0.50);
-            arrows[cellIndex] =
-                encodeWorldTangentArrow(surfaceGrid, cellIndex, eastComponent, northComponent, strength);
+            const double strength = std::pow(std::clamp(magnitude * inverseMaximum, 0.0, 1.0), 0.55);
+            arrows[cellIndex] = encodeWorldTangentArrow(surfaceGrid, cellIndex, eastGradients[cellIndex],
+                                                        northGradients[cellIndex], strength);
         }
     });
     return arrows;
 }
 
-std::vector<glm::vec4> buildMantleVelocityVectorOverlay(
-    const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
-    const world::voronoiSphere::VoronoiSphereGrid& mantleGrid,
-    const simulation::sphericalMultigrid::MantleToSurfaceGridMapping* mantleMapping,
-    const simulation::crustalTectonics::TectonicSurfaceState* tectonicSurface, core::WorkQueue* workQueue) {
-    if (!hasValidMantleHorizontalVelocityField(surfaceGrid, mantleGrid, mantleMapping, tectonicSurface)) {
+std::vector<glm::vec4> buildMantleVelocityVectorOverlay(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
+                                                        const simulation::planetColumns::PlanetColumns* columns,
+                                                        core::WorkQueue* workQueue) {
+    if (columns == nullptr) {
         return {};
     }
-    if (!usesBarycentricMantleVelocityMapping(surfaceGrid, mantleGrid, mantleMapping)) {
-        return buildHorizontalVelocityVectorOverlay(
-            surfaceGrid, tectonicSurface->mantleHorizontalVelocityEastMetersPerSecond,
-            tectonicSurface->mantleHorizontalVelocityNorthMetersPerSecond, workQueue);
-    }
-
-    const std::size_t surfaceCellCount = surfaceGrid.totalCellCount;
-    const std::vector<glm::dvec3> mantleVelocityVectors =
-        reconstructMantleColumnVelocityVectors3D(mantleGrid, *tectonicSurface);
-    std::vector<float> surfaceEastMetersPerSecond(surfaceCellCount, 0.0f);
-    std::vector<float> surfaceNorthMetersPerSecond(surfaceCellCount, 0.0f);
-    const std::size_t chunkCount = (surfaceCellCount + vectorOverlayCellChunkSize - 1U) / vectorOverlayCellChunkSize;
-    dispatchVectorOverlayChunks(workQueue, chunkCount, [&](std::size_t chunkIndex) noexcept {
-        const std::size_t beginCell = chunkIndex * vectorOverlayCellChunkSize;
-        const std::size_t endCell = std::min(beginCell + vectorOverlayCellChunkSize, surfaceCellCount);
-        for (std::size_t cellIndex = beginCell; cellIndex < endCell; ++cellIndex) {
-            const auto [eastVelocity, northVelocity] = evaluateMappedMantleVelocityEastNorthAtSurfaceCell(
-                surfaceGrid, mantleVelocityVectors, *mantleMapping, cellIndex);
-            surfaceEastMetersPerSecond[cellIndex] = eastVelocity;
-            surfaceNorthMetersPerSecond[cellIndex] = northVelocity;
-        }
-    });
-    return buildHorizontalVelocityVectorOverlay(surfaceGrid, surfaceEastMetersPerSecond, surfaceNorthMetersPerSecond,
-                                                workQueue);
+    return buildHorizontalVelocityVectorOverlay(surfaceGrid, columns->mantleVelocityEastMetersPerSecond,
+                                                columns->mantleVelocityNorthMetersPerSecond, workQueue);
 }
 
 } // namespace derivean::engine::surfaceExplorer

@@ -73,19 +73,16 @@ void initializeLocalSurfaceFlowPatch(
     bool publishInitialSnapshot, bool populateBaseOverlay,
     const surfaceExplorer::UnifiedAuthoritativeElevationSampler* sharedElevationSampler) {
     resetPatchToInactive(patch);
-    if (!planetSnapshot.sample || !planetSnapshot.sample->matter || !planetSnapshot.sample->matter->fields ||
-        !planetSnapshot.sample->matter->grid) {
+    const auto* columns = planetSnapshot.columns();
+    if (columns == nullptr || !columns->grid) {
         return;
     }
 
-    const auto& matter = *planetSnapshot.sample->matter;
-    const auto& fields = *matter.fields;
-    const auto& grid = *matter.grid;
-    const double radiusMeters = matter.reference.meanSurfaceRadiusMeters;
+    const auto& grid = *columns->grid;
+    const double radiusMeters = planetSnapshot.reference.meanSurfaceRadiusMeters;
     const double directionLength = glm::length(centerDirectionUnit);
-    if (grid.totalCellCount == 0U || fields.radialLayerCount == 0U ||
-        fields.surfaceRadiusMeters.size() != grid.totalCellCount || !std::isfinite(radiusMeters) ||
-        !(radiusMeters > 0.0) || !std::isfinite(directionLength) || !(directionLength > 0.0)) {
+    if (grid.totalCellCount == 0U || !std::isfinite(radiusMeters) || !(radiusMeters > 0.0) ||
+        !std::isfinite(directionLength) || !(directionLength > 0.0)) {
         return;
     }
 
@@ -98,7 +95,7 @@ void initializeLocalSurfaceFlowPatch(
 
     patch.planetSeed = planetSnapshot.planetSeed;
     patch.sourceRunIdentity = planetSnapshot.runIdentity;
-    patch.sourceMatterRevision = fields.revision;
+    patch.sourceMatterRevision = columns->revision;
     patch.planetRadiusMeters = radiusMeters;
     patch.gridSideCells = side;
     patch.cellSpacingMeters = spacing;
@@ -136,10 +133,7 @@ void initializeLocalSurfaceFlowPatch(
         sharedElevationSampler != nullptr
             ? *sharedElevationSampler
             : (ownedElevationSampler = surfaceExplorer::UnifiedAuthoritativeElevationSampler::create(planetSnapshot));
-    const bool hasAuthoritativePendingFluid = planetSnapshot.crustalSurface != nullptr &&
-                                              !planetSnapshot.crustalSurface->pendingMobileSurfaceFluid.cells.empty();
-    if (!anyOverlappingLiquid && !authoritativeElevation.hasAnyPotentialCascadeMobileFluid &&
-        !hasAuthoritativePendingFluid && overlappingColumns.size() == 3U) {
+    if (!anyOverlappingLiquid && overlappingColumns.size() == 3U) {
         return;
     }
 

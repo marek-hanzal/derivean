@@ -135,9 +135,7 @@ SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
         double localMinimum = std::numeric_limits<double>::max();
         double localMaximum = std::numeric_limits<double>::lowest();
         const bool highSpeedFlight = isHighSpeedRegionalCascadeFlight(*explorer);
-        const bool usesRegionalCascade = planetaryUsesRegionalCascade(planetary);
-        const std::uint64_t startCascadeVersion =
-            usesRegionalCascade ? planetary->regionalCascadeCache->cacheVersion() : 0U;
+        const std::uint64_t startCascadeVersion = 0U;
         const glm::vec4 chunkHeader{static_cast<float>(chunk.westMeters), static_cast<float>(chunk.northMeters),
                                     static_cast<float>(chunk.edgeMeters), 0.0f};
         const auto evaluationMode = classifyHeightfieldCascadeBand(planetary, chunkHeader, planetRadiusMeters);
@@ -176,13 +174,7 @@ SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
         bool anyMissingTile = false;
         tileFootprint.finalize(touchedCascadeTileKeys, bakedCascadePresenceHash, anyMissingTile);
         bakedWithNonBlockingFallback = highSpeedFlight && anyMissingTile;
-        if (usesRegionalCascade) {
-            const std::uint64_t endCascadeVersion = planetary->regionalCascadeCache->cacheVersion();
-            bakedCascadeVersion = (!highSpeedFlight || (startCascadeVersion == endCascadeVersion &&
-                                                        !tileFootprint.observedInconsistentPresence))
-                                      ? endCascadeVersion
-                                      : 0U;
-        }
+        bakedCascadeVersion = startCascadeVersion;
         const double gapPadding = planetary->hasSurfaceGaps ? overhangGapVerticalPaddingMeters : 0.0;
         const double interiorReliefPadding = hasRegionalRelief ? std::clamp(0.45 * edge, 48.0, 1'200.0) : 4.0;
         double verticalMargin = std::max(interiorReliefPadding, 0.25 * (localMaximum - localMinimum)) + gapPadding;
@@ -232,10 +224,8 @@ void resolveStreamChunkCullingBounds(std::span<const engine::surfaceExplorer::Su
     std::vector<std::size_t> missingIndices;
     missingIndices.reserve(chunkCount);
     const bool useCullingCache = cullingCache != nullptr && explorer != nullptr;
-    const bool usesRegionalCascade = planetaryUsesRegionalCascade(planetary);
     const bool highSpeedFlight = explorer != nullptr && isHighSpeedRegionalCascadeFlight(*explorer);
-    const std::uint64_t snapshotCascadeVersion =
-        usesRegionalCascade ? planetary->regionalCascadeCache->cacheVersion() : 0U;
+    const std::uint64_t snapshotCascadeVersion = 0U;
     if (useCullingCache) {
         const double displayTimeSeconds = cullingCache->displayTimeSeconds;
         for (std::size_t index = 0U; index < chunkCount; ++index) {

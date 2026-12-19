@@ -147,8 +147,7 @@ std::vector<WetNeighborDomainTarget> detectWetMooreNeighborDomainsForDryPatch(co
             wetDomains.try_emplace(canonicalDomainIdentityKey(neighborKey, planetRadiusMeters), neighborKey);
         }
     }
-    if (dryPatch.neighborhoodFluidProbeCompleted || !planetSnapshot.sample || !planetSnapshot.sample->matter ||
-        !planetSnapshot.sample->matter->grid) {
+    if (dryPatch.neighborhoodFluidProbeCompleted || planetSnapshot.surfaceGrid() == nullptr) {
         return packSortedDomainTargets(wetDomains);
     }
     dryPatch.neighborhoodFluidProbeCompleted = true;
@@ -162,9 +161,7 @@ std::vector<WetNeighborDomainTarget> detectWetMooreNeighborDomainsForDryPatch(co
                               dryPatch.southAxisUnit * (southMeters / planetRadiusMeters));
     };
 
-    bool anyPotentialFluidNearby = authoritativeElevation.hasAnyPotentialCascadeMobileFluid ||
-                                   (planetSnapshot.crustalSurface != nullptr &&
-                                    !planetSnapshot.crustalSurface->pendingMobileSurfaceFluid.cells.empty());
+    bool anyPotentialFluidNearby = false;
     if (!anyPotentialFluidNearby) {
         constexpr std::array<glm::dvec2, 5U> cornerProbesMeters{
             {{0.0, 0.0}, {-124.0, -124.0}, {124.0, -124.0}, {-124.0, 124.0}, {124.0, 124.0}}};

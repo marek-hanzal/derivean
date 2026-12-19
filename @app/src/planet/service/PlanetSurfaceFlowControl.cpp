@@ -43,9 +43,8 @@ using namespace engine::surfaceFlowPatch;
 
 [[nodiscard]] bool matchesFlowStoreSnapshot(const std::shared_ptr<const engine::planetRun::Snapshot>& snapshot,
                                             const PersistentSurfaceFlowStore& store) {
-    return snapshot && snapshot->runIdentity == store.sourceRunIdentity && snapshot->sample &&
-           snapshot->sample->matter && snapshot->sample->matter->fields &&
-           snapshot->sample->matter->fields->revision == store.sourceMatterRevision;
+    return snapshot && snapshot->runIdentity == store.sourceRunIdentity && snapshot->columns() != nullptr &&
+           snapshot->revision() == store.sourceMatterRevision;
 }
 
 void attachActiveFlowState(PlanetSurfaceFrame& surface, PersistentSurfaceFlowStore& store,
@@ -156,7 +155,7 @@ void PlanetControl::refreshLocalSurfaceFlowPatch(const engine::planetRun::Snapsh
     }
     const double radiusMeters = snapshot.reference.meanSurfaceRadiusMeters;
     const glm::dvec3 currentDirection = surfaceGroundDirection(surface_.explorer, radiusMeters);
-    const std::uint64_t matterRevision = snapshot.sample->matter->fields->revision;
+    const std::uint64_t matterRevision = snapshot.revision();
     if (!surfaceFlowStore_) {
         surfaceFlowStore_ = std::make_unique<PersistentSurfaceFlowStore>();
     }

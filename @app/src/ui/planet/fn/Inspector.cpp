@@ -1,10 +1,7 @@
 #include "ui/planet/fn/Inspector.hpp"
 
-#include "matter/fn/MaterialFields.hpp"
 #include "mcp/constant/PlanetLayers.hpp"
-#include "planet-initialization/schema/PhysicsStage.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
-#include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "ui/planet/fn/Elements.hpp"
 #include "ui/planet/fn/InspectionRows.hpp"
@@ -93,13 +90,10 @@ void displayScale(Rml::ElementDocument& document, const PlanetFrame& frame) {
         case Layer::crustalStrain:
             if (surfaceCellIndex && *surfaceCellIndex < layer->colorsAndScalars.size()) {
                 const double logStrainRate = static_cast<double>(layer->colorsAndScalars[*surfaceCellIndex].w);
-                const auto* crustal =
-                    frame.status.snapshot
-                        ? engine::surfaceExplorer::findAuthoritativeCrustalSurfaceState(*frame.status.snapshot)
-                        : nullptr;
-                if (crustal != nullptr && *surfaceCellIndex < crustal->plasticDamage.size()) {
+                const auto* columns = frame.status.snapshot ? frame.status.snapshot->columns() : nullptr;
+                if (columns != nullptr && *surfaceCellIndex < columns->brittleDamage.size()) {
                     const double damagePercent =
-                        std::clamp(static_cast<double>(crustal->plasticDamage[*surfaceCellIndex]), 0.0, 1.0) * 100.0;
+                        std::clamp(columns->brittleDamage[*surfaceCellIndex], 0.0, 1.0) * 100.0;
                     selectedValue = std::format("Selected: {:.2f} log10(1/s) · {:.0f}%", logStrainRate, damagePercent);
                 } else {
                     selectedValue = std::format("Selected: {:.2f} log10(1/s)", logStrainRate);
@@ -156,7 +150,7 @@ void displayScale(Rml::ElementDocument& document, const PlanetFrame& frame) {
 
 void displayInspector(Rml::ElementDocument& document, const PlanetFrame& frame, bool interactive) {
     const auto& snapshot = *frame.status.snapshot;
-    const auto& fields = *snapshot.sample->matter->fields;
+    const auto* columns = snapshot.columns();
 
     const bool inThreeDimensionalSurface = frame.surface.active && !frame.surface.mapOverlayOpen;
     show(document, "surfaceControls", interactive);
@@ -220,16 +214,16 @@ void displayInspector(Rml::ElementDocument& document, const PlanetFrame& frame, 
     }
     markup(document, "readings", report);
 
-    const std::uint32_t columnCount = fields.grid ? fields.grid->totalCellCount : 0U;
+    const std::uint32_t columnCount = columns != nullptr ? columns->columnCount() : 0U;
     std::string planetDetails =
         row("Seed", std::to_string(frame.status.configuration.seed)) +
-        row("Physics stage", std::string{simulation::planetInitialization::physicsStageShortLabel(
-                                 frame.status.configuration.physicsStage)}) +
         row("Voronoi columns", std::to_string(columnCount)) +
-        row("Radial shells", std::format("{} + core ({} cells)", fields.radialLayerCount, world::cellCount(fields))) +
         row("Mean radius", std::format("{:.2f} km", snapshot.reference.meanSurfaceRadiusMeters * 1.0e-3)) +
+        row("Mean surface T", std::format("{:.1f} K", snapshot.balance.meanSurfaceTemperatureKelvin)) +
+        row("Mean mantle T", std::format("{:.1f} K", snapshot.balance.meanMantleTemperatureKelvin)) +
+        row("Core T", columns != nullptr ? std::format("{:.1f} K", columns->core.temperatureKelvin) : "—") +
         row("Mixing amplitude", std::format("{:g}", frame.status.configuration.mixingAmplitude)) +
-        row("Run / Revision", std::format("{} · {}", frame.status.runIdentity, fields.revision));
+        row("Run / Revision", std::format("{} · {}", frame.status.runIdentity, snapshot.revision()));
     if (frame.status.origin) {
         planetDetails += row("Loaded from", std::format("Run {} · Rev {}", frame.status.origin->runIdentity,
                                                         frame.status.origin->revision));

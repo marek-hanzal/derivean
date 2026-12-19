@@ -1,0 +1,21 @@
+#pragma once
+
+#include "matter/schema/SurfaceReference.hpp"
+#include "planet-columns/schema/PlanetColumnBalance.hpp"
+#include "planet-columns/schema/PlanetColumns.hpp"
+
+#include <expected>
+#include <string>
+
+namespace derivean::simulation::planetColumns {
+
+[[nodiscard]] PlanetColumnBalance computePlanetColumnBalance(const PlanetColumns& columns) noexcept;
+
+[[nodiscard]] world::SurfaceReference computeSurfaceReference(const PlanetColumns& columns) noexcept;
+
+[[nodiscard]] std::expected<void, std::string> validatePlanetColumnsState(const PlanetColumns& columns);
+
+[[nodiscard]] std::expected<void, std::string> verifyPlanetColumnStep(const PlanetColumns& before,
+                                                                      const PlanetColumns& after);
+
+} // namespace derivean::simulation::planetColumns

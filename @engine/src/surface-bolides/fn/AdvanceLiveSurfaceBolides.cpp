@@ -7,7 +7,6 @@
 #include "crustal-impacts/fn/EvaluateObliqueCraterGeometry.hpp"
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
 #include "history/service/CausalHistoryLedger.hpp"
-#include "regional-crust-cascade/schema/RegionalCrustTileKey.hpp"
 #include "surface-bolides/constant/SurfaceBolideConstants.hpp"
 #include "surface-bolides/fn/BuildDynamicBolideVoxels.hpp"
 #include "surface-bolides/fn/ClassifyBolideMeteorite.hpp"

@@ -85,14 +85,13 @@ bool shouldSwitchPersistentSurfaceFlowTile(const PersistentSurfaceFlowStore& sto
 std::expected<LocalSurfaceFlowPatch*, std::string> selectOrAcquirePersistentSurfaceFlowTile(
     PersistentSurfaceFlowStore& store, const planetRun::Snapshot& planetSnapshot, glm::dvec3 targetDirectionUnit,
     double currentSessionElapsedSeconds, bool /*forceCanonicalSelection*/, core::WorkQueue* workQueue) {
-    if (!planetSnapshot.sample || !planetSnapshot.sample->matter || !planetSnapshot.sample->matter->fields ||
-        !planetSnapshot.sample->matter->grid) {
+    const auto* columns = planetSnapshot.columns();
+    if (columns == nullptr || !columns->grid) {
         return std::unexpected("Cannot select local surface-flow tile without a valid planet snapshot");
     }
 
-    const auto& matter = *planetSnapshot.sample->matter;
-    const std::uint64_t matterRevision = matter.fields->revision;
-    const double radiusMeters = matter.reference.meanSurfaceRadiusMeters;
+    const std::uint64_t matterRevision = columns->revision;
+    const double radiusMeters = planetSnapshot.reference.meanSurfaceRadiusMeters;
     const bool sessionReset =
         synchronizePersistentSurfaceFlowStoreSession(store, planetSnapshot.runIdentity, matterRevision);
     const double effectiveSessionSeconds =

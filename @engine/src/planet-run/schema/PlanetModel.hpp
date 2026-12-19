@@ -3,7 +3,10 @@
 #include "planet-run/schema/Snapshot.hpp"
 #include "sample-time/schema/PreparedSample.hpp"
 #include "work-queue/service/WorkQueue.hpp"
+#include <expected>
+#include <memory>
 #include <stop_token>
+#include <string>
 
 namespace derivean::engine::planetRun {
 struct PlanetRunHistory;

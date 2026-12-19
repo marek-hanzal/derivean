@@ -1,0 +1,82 @@
+#pragma once
+
+#include "planet-columns/schema/PlanetCoreReservoir.hpp"
+#include "planet-columns/schema/PlanetParameters.hpp"
+#include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
+
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+namespace derivean::simulation::planetColumns {
+
+// Specialized 2D SoA planetary column state carried by a neutral VoronoiSphereGrid.
+// Each physical subsystem reads committed column fields by position and time and emits
+// conserved mass and energy updates verified atomically before commit.
+struct PlanetColumns {
+    std::uint64_t revision = 0U;
+    std::shared_ptr<const world::voronoiSphere::VoronoiSphereGrid> grid;
+    PlanetParameters parameters{};
+    PlanetCoreReservoir core{};
+
+    // --- Thermal & Magma State (per Voronoi column, size = columnCount) ---
+    std::vector<double> mantleMassKilograms;
+    std::vector<double> mantleTemperatureKelvin;
+    std::vector<double> mantleInternalEnergyJoules;
+    std::vector<double> surfaceTemperatureKelvin;
+    std::vector<double> surfaceHeatFluxWattsPerSquareMeter;
+    std::vector<double> basalHeatFluxWattsPerSquareMeter;
+    std::vector<double> lithosphereThicknessMeters;
+    std::vector<double> surfaceLiquidFraction;
+    std::vector<double> solidificationTimeSeconds;
+
+    // --- Specialized Crustal Stratigraphy (per Voronoi column, explicit conserved masses) ---
+    std::vector<double> basaltMassKilograms;
+    std::vector<double> felsicMassKilograms;
+    std::vector<double> cratonicKeelThicknessMeters;
+    std::vector<double> crustTemperatureKelvin;
+    std::vector<double> crustInternalEnergyJoules;
+    std::vector<double> crustAgeSeconds;
+    std::vector<double> waterMassKilograms;
+
+    // --- Derived Column Geometry (exact Airy + Pratt isostasy from column masses & lithosphere) ---
+    std::vector<double> basaltThicknessMeters;
+    std::vector<double> felsicThicknessMeters;
+    std::vector<double> elevationMeters;
+
+    // --- Decoupled Mantle Flow & Basal Coupling (position + time interface) ---
+    std::vector<double> mantleVelocityEastMetersPerSecond;
+    std::vector<double> mantleVelocityNorthMetersPerSecond;
+    std::vector<double> basalTractionEastPascals;
+    std::vector<double> basalTractionNorthPascals;
+
+    // --- Decoupled Lithospheric Mechanics, Fracture & Plate Motion (position + time interface) ---
+    std::vector<double> plateVelocityEastMetersPerSecond;
+    std::vector<double> plateVelocityNorthMetersPerSecond;
+    std::vector<double> tectonicStressPascals;
+    std::vector<double> strainRatePerSecond;
+    std::vector<double> brittleDamage;
+    std::vector<double> slabPullLoadKilogramsPerSquareMeter;
+    std::vector<double> slabPullDirectionEast;
+    std::vector<double> slabPullDirectionNorth;
+
+    // --- Edge-Level Fracture State (size = grid->edges.size()) ---
+    std::vector<double> edgeFractureTimeSeconds;
+    std::vector<double> edgeElasticStrain;
+    std::vector<double> edgeDamage;
+
+    // --- Cumulative External & Radiogenic Energy Ledger (exact step balance closure) ---
+    double cumulativeRadiatedEnergyJoules = 0.0;
+    double cumulativeSolarInputEnergyJoules = 0.0;
+    double cumulativeRadiogenicHeatJoules = 0.0;
+
+    [[nodiscard]] std::uint32_t columnCount() const noexcept {
+        return grid ? grid->totalCellCount : 0U;
+    }
+
+    [[nodiscard]] std::size_t edgeCount() const noexcept {
+        return grid ? grid->edges.size() : 0U;
+    }
+};
+
+} // namespace derivean::simulation::planetColumns

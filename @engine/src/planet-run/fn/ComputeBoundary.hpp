@@ -17,6 +17,20 @@ transitionSampleTime(const simulation::time::SampleTime& time, simulation::time:
                                                              : simulation::time::returnToDeepTime(time);
 }
 
+template <class Sample> [[nodiscard]] inline std::optional<std::uint64_t> readSampleRevision(const Sample& sample) {
+    if constexpr (requires { sample.columns->revision; }) {
+        if (!sample.columns) {
+            return std::nullopt;
+        }
+        return sample.columns->revision;
+    } else {
+        if (!sample.matter || !sample.matter->fields) {
+            return std::nullopt;
+        }
+        return sample.matter->fields->revision;
+    }
+}
+
 template <class State>
 BoundaryResult<State> verifyPublication(BoundaryResult<State> result, std::uint64_t runIdentity, std::uint64_t revision,
                                         const simulation::time::SampleTime& time) {
@@ -24,10 +38,12 @@ BoundaryResult<State> verifyPublication(BoundaryResult<State> result, std::uint6
         return result;
     }
     const auto& state = *result;
-    if (!state || state->runIdentity != runIdentity || !state->sample || !state->sample->matter ||
-        !state->sample->matter->fields || state->sample->matter->fields->revision != revision ||
-        state->sample->time != time) {
-        return std::unexpected("Missing publication of the expected run, matter revision and exact clock");
+    if (!state || state->runIdentity != runIdentity || !state->sample) {
+        return std::unexpected("Missing publication of the expected run, revision and exact clock");
+    }
+    const auto publishedRevision = readSampleRevision(*state->sample);
+    if (!publishedRevision || *publishedRevision != revision || state->sample->time != time) {
+        return std::unexpected("Missing publication of the expected run, revision and exact clock");
     }
     return result;
 }
@@ -49,6 +65,10 @@ BoundaryResult<State> computeBoundary(auto& model, core::WorkQueue& queue, const
     }
 
     const auto& sample = *previous->sample;
+    const auto currentRevision = readSampleRevision(sample);
+    if (!currentRevision) {
+        return std::unexpected("Missing committed planet state");
+    }
     if (requestedMode) {
         const auto transitioned = transitionSampleTime(sample.time, *requestedMode);
         if (!transitioned) {
@@ -68,8 +88,7 @@ BoundaryResult<State> computeBoundary(auto& model, core::WorkQueue& queue, const
                 return copy;
             }
         }();
-        auto verified = verifyPublication<State>(std::move(state), base.runIdentity, sample.matter->fields->revision,
-                                                 *transitioned);
+        auto verified = verifyPublication<State>(std::move(state), base.runIdentity, *currentRevision, *transitioned);
         if (verified && runHistory != nullptr) {
             const simulation::history::HistoryEventRecord transitionEvent{
                 .domainKind = simulation::history::HistoryDomainKind::PlanetaryRun,
@@ -101,9 +120,9 @@ BoundaryResult<State> computeBoundary(auto& model, core::WorkQueue& queue, const
     if (!prepared) {
         return std::unexpected("Invalid physical interval for this sample");
     }
-    const auto revision = sample.matter->fields->revision;
+    const auto revision = *currentRevision;
     if (revision == std::numeric_limits<std::uint64_t>::max()) {
-        return std::unexpected("Matter revision exhausted");
+        return std::unexpected("Planet revision exhausted");
     }
     auto advanced = [&]() {
         if constexpr (requires {

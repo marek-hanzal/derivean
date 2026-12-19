@@ -245,21 +245,6 @@
                     <div class="note">Choose 0 to explore from formation.</div>
                 </div>
             </div>
-            <div class="formRow">
-                <div class="field fullField">
-                    <label>Physics stage</label>
-                    <div id="physicsStageOptions" class="stageOptions">
-                        <button id="physicsStage_0" class="quiet smallChip stageChip">0: Static</button>
-                        <button id="physicsStage_1" class="quiet smallChip stageChip">1: Thermal</button>
-                        <button id="physicsStage_2" class="quiet smallChip stageChip">2: Mantle</button>
-                        <button id="physicsStage_3" class="quiet smallChip stageChip">3: Basalt</button>
-                        <button id="physicsStage_4" class="quiet smallChip stageChip">4: Plates</button>
-                        <button id="physicsStage_5" class="quiet smallChip stageChip">5: Continents</button>
-                        <button id="physicsStage_6" class="quiet smallChip stageChip chosen">6: Full</button>
-                    </div>
-                    <div id="physicsStageNote" class="note">Full production physics including bolides, impact cratering, and 3D mass/energy closure.</div>
-                </div>
-            </div>
             <div id="confirmation" class="split">
                 <div id="validation" class="note"></div>
                 <div class="line">

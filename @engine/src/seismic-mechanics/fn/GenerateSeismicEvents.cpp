@@ -219,7 +219,7 @@ std::vector<SeismicWaveEvent> generateTectonicSeismicEventsInInterval(
     using namespace simulation::crustalImpacts;
     std::vector<SeismicWaveEvent> events;
     if (!(windowStart < windowEnd) || relief == nullptr || relief->planetaryCells == nullptr ||
-        relief->planetaryCells->grid == nullptr || relief->planetaryCells->crustalSurface == nullptr) {
+        relief->planetaryCells->grid == nullptr || snapshot == nullptr || snapshot->columns() == nullptr) {
         return events;
     }
 
@@ -369,13 +369,13 @@ ActiveFaultForecast findNearestActiveFaultAndNaturalQuakeForecast(
     const surfaceBolides::ExactBolideTimestamp& currentTimestamp, double maximumLookaheadSeconds) noexcept {
     ActiveFaultForecast forecast{};
     if (relief == nullptr || relief->planetaryCells == nullptr || relief->planetaryCells->grid == nullptr ||
-        relief->planetaryCells->crustalSurface == nullptr) {
+        snapshot == nullptr || snapshot->columns() == nullptr) {
         return forecast;
     }
     const auto& surfaceGrid = *relief->planetaryCells->grid;
-    const auto& crustal = *relief->planetaryCells->crustalSurface;
+    const auto& columns = *snapshot->columns();
     const std::uint32_t cellCount = surfaceGrid.totalCellCount;
-    if (cellCount == 0U || crustal.strainRateInvariantPerSecond.size() != cellCount) {
+    if (cellCount == 0U || columns.strainRatePerSecond.size() != cellCount) {
         return forecast;
     }
     const double safeRadius = std::max(planetRadiusMeters, 10'000.0);
@@ -390,13 +390,12 @@ ActiveFaultForecast findNearestActiveFaultAndNaturalQuakeForecast(
     double bestStrainRate = 0.0;
     double bestDamage = 0.0;
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        const double strainRate =
-            std::isfinite(crustal.strainRateInvariantPerSecond[cellIndex])
-                ? std::max(0.0, static_cast<double>(crustal.strainRateInvariantPerSecond[cellIndex]))
-                : 0.0;
+        const double strainRate = std::isfinite(columns.strainRatePerSecond[cellIndex])
+                                      ? std::max(0.0, columns.strainRatePerSecond[cellIndex])
+                                      : 0.0;
         const double damage =
-            (cellIndex < crustal.plasticDamage.size() && std::isfinite(crustal.plasticDamage[cellIndex]))
-                ? std::clamp(static_cast<double>(crustal.plasticDamage[cellIndex]), 0.0, 1.0)
+            (cellIndex < columns.brittleDamage.size() && std::isfinite(columns.brittleDamage[cellIndex]))
+                ? std::clamp(columns.brittleDamage[cellIndex], 0.0, 1.0)
                 : 0.0;
         if (!(strainRate > minimumSeismicStrainRatePerSecond) || damage < 0.05) {
             continue;

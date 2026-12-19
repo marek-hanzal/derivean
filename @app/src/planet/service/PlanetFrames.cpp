@@ -25,10 +25,10 @@ namespace derivean::application {
 namespace {
 
 [[nodiscard]] double sampleSnapshotMeanSurfaceTemperatureKelvin(const engine::planetRun::Snapshot* snapshot) noexcept {
-    if (snapshot == nullptr || !snapshot->sample || !snapshot->sample->matter || !snapshot->sample->matter->grid) {
+    if (snapshot == nullptr || snapshot->surfaceGrid() == nullptr) {
         return 288.0;
     }
-    const std::uint32_t cellCount = snapshot->sample->matter->grid->totalCellCount;
+    const std::uint32_t cellCount = snapshot->surfaceGrid()->totalCellCount;
     const std::uint32_t sampleStride = std::max<std::uint32_t>(1U, cellCount / 256U);
     double temperatureSum = 0.0;
     std::size_t sampleCount = 0U;
@@ -119,10 +119,9 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
         view_ = engine::planetView::clampFlatMapView(view_, aspect);
     }
 
-    const bool hasCommittedSnapshot = status.snapshot && status.snapshot->sample && status.snapshot->sample->matter &&
-                                      status.snapshot->sample->matter->fields;
+    const bool hasCommittedSnapshot = status.snapshot && status.snapshot->columns() != nullptr;
     if (hasCommittedSnapshot) {
-        const std::uint64_t revision = status.snapshot->sample->matter->fields->revision;
+        const std::uint64_t revision = status.snapshot->revision();
         if (cachedMapRunIdentity_ != status.runIdentity) {
             cachedSurfaceMap_.reset();
             cachedPointOfInterestCatalog_.reset();

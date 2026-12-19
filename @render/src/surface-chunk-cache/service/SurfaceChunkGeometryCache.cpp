@@ -379,8 +379,7 @@ void SurfaceChunkGeometryCache::resolveStaticChunks(std::span<const glm::vec4> s
     std::vector<SurfaceChunkCacheKey> missingKeys;
     std::vector<std::size_t> staleMagmaChunkIndices;
     for (std::size_t passIndex = 0U; passIndex < maximumConsistencyPasses; ++passIndex) {
-        const std::uint64_t snapshotCascadeVersion =
-            usesRegionalCascade ? planetary->regionalCascadeCache->cacheVersion() : 0U;
+        const std::uint64_t snapshotCascadeVersion = 0U;
         missingChunks.clear();
         missingKeys.clear();
         staleMagmaChunkIndices.clear();
@@ -436,59 +435,20 @@ void SurfaceChunkGeometryCache::resolveStaticChunks(std::span<const glm::vec4> s
                 }
             } else {
                 runParallelChunkRange(missingChunks.size(), workQueue, [&](std::size_t index) {
-                    const std::uint64_t chunkStartVersion =
-                        usesRegionalCascade ? planetary->regionalCascadeCache->cacheVersion() : 0U;
                     const SurfaceChunkSampling sampling = planSurfaceChunkSampling(
                         missingChunks[index], *relief, *planetary, explorer, radiusMeters, true);
                     bakePlanetarySurfaceChunk(builtChunks[index], sampling, *relief, *planetary, explorer, radiusMeters,
                                               true);
-                    if (usesRegionalCascade) {
-                        const std::uint64_t chunkEndVersion = planetary->regionalCascadeCache->cacheVersion();
-                        const bool cleanBake =
-                            !highSpeedFlight || (chunkStartVersion == chunkEndVersion &&
-                                                 !builtChunks[index].observedInconsistentCascadeDuringBake);
-                        builtChunks[index].bakedCascadeVersion = cleanBake ? chunkEndVersion : 0U;
-                    }
                 });
-
-                if (usesRegionalCascade && highSpeedFlight &&
-                    planetary->regionalCascadeCache->cacheVersion() == snapshotCascadeVersion) {
-                    const auto sourceView = makeRegionalCrustSourceView(*planetary);
-                    for (std::size_t index = 0U; index < builtChunks.size(); ++index) {
-                        auto& built = builtChunks[index];
-                        if (built.touchedCascadeTileKeys.empty()) {
-                            continue;
-                        }
-                        bool anyMissingTile = false;
-                        const std::uint64_t mainThreadPresenceHash = computeLiveRegionalCascadePresenceHash(
-                            *planetary->regionalCascadeCache, sourceView, built.touchedCascadeTileKeys, anyMissingTile);
-                        if (built.bakedCascadeVersion == 0U ||
-                            built.bakedCascadePresenceHash != mainThreadPresenceHash) {
-                            const SurfaceChunkSampling sampling = planSurfaceChunkSampling(
-                                missingChunks[index], *relief, *planetary, explorer, radiusMeters, true);
-                            bakePlanetarySurfaceChunk(built, sampling, *relief, *planetary, explorer, radiusMeters,
-                                                      true);
-                            built.bakedCascadeVersion =
-                                (planetary->regionalCascadeCache->cacheVersion() == snapshotCascadeVersion &&
-                                 !built.observedInconsistentCascadeDuringBake)
-                                    ? snapshotCascadeVersion
-                                    : 0U;
-                        }
-                    }
-                }
             }
 
-            const std::uint64_t afterBakeVersion =
-                usesRegionalCascade ? planetary->regionalCascadeCache->cacheVersion() : 0U;
+            const std::uint64_t afterBakeVersion = 0U;
             commitRebuiltStaticChunks(missingChunks, missingKeys, builtChunks, explorer, radiusMeters,
                                       usesRegionalCascade, highSpeedFlight, afterBakeVersion);
             evictStaticEntriesIfNeeded();
         }
 
-        if (!usesRegionalCascade || !highSpeedFlight ||
-            planetary->regionalCascadeCache->cacheVersion() == snapshotCascadeVersion) {
-            break;
-        }
+        break;
     }
 
     for (const glm::vec4 chunk : staticChunks) {

@@ -1,6 +1,5 @@
 #pragma once
 
-#include "gravity/fn/Gravity.hpp"
 #include "planet-run/schema/Snapshot.hpp"
 #include "planet/schema/PlanetSurfaceFrame.hpp"
 #include "seismic-mechanics/fn/AdvanceLiveSeismicSystem.hpp"
@@ -33,17 +32,8 @@ namespace derivean::application {
 
 [[nodiscard]] inline double resolvePlanetSurfaceGravityMetersPerSecondSquared(
     const engine::planetRun::Snapshot& snapshot) noexcept {
-    const double radiusMeters = std::max(snapshot.reference.meanSurfaceRadiusMeters, 1.0);
-    if (snapshot.mechanics.field) {
-        if (const auto sample = simulation::gravity::gravityAt(snapshot.mechanics.field, {radiusMeters, 0.0, 0.0});
-            sample) {
-            const double magnitude = core::computeVectorLength(sample->accelerationMetersPerSecondSquared);
-            if (std::isfinite(magnitude) && magnitude > 0.05) {
-                return magnitude;
-            }
-        }
-    }
-    return 9.81;
+    const double gravity = snapshot.surfaceGravityMetersPerSecondSquared();
+    return (std::isfinite(gravity) && gravity > 0.05) ? gravity : 9.81;
 }
 
 inline void republishActiveSurfaceFlowSnapshot(PlanetSurfaceFrame& surface,

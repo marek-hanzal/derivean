@@ -40,12 +40,10 @@ PlanetControl::Result PlanetControl::verifyBoundary(std::optional<std::uint64_t>
         return {};
     }
     const auto status = read();
-    if (!status.snapshot || !status.snapshot->sample || !status.snapshot->sample->matter ||
-        !status.snapshot->sample->matter->fields) {
+    if (!status.snapshot || status.snapshot->columns() == nullptr) {
         return std::unexpected("No committed planet boundary available.");
     }
-    if ((runIdentity && status.runIdentity != *runIdentity) ||
-        (revision && status.snapshot->sample->matter->fields->revision != *revision)) {
+    if ((runIdentity && status.runIdentity != *runIdentity) || (revision && status.snapshot->revision() != *revision)) {
         return std::unexpected("The committed planet boundary changed before this step was requested.");
     }
     return {};

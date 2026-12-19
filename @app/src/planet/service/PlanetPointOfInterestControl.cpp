@@ -1,6 +1,7 @@
-#include "matter/fn/MaterialFields.hpp"
 #include "planet/service/PlanetControl.hpp"
+#include "surface-relief/fn/SampleAuthoritativeSurfaceElevation.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
+#include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
 #include <algorithm>
 #include <numbers>
@@ -10,16 +11,18 @@ namespace derivean::application {
 PlanetControl::Result PlanetControl::focusPointOfInterest(
     const engine::planetPointOfInterest::PlanetPointOfInterest& pointOfInterest, bool zoomCloser) {
     const auto status = read();
-    if (!status.snapshot || !status.snapshot->sample || !status.snapshot->sample->matter) {
+    if (!status.snapshot || status.snapshot->surfaceGrid() == nullptr) {
         return std::unexpected("No planet available.");
     }
-    const auto surface =
-        world::querySurfaceAtDirection(*status.snapshot->sample->matter, pointOfInterest.unitDirection);
-    const double contactRadius = std::max(0.0, surface.surfaceRadiusMeters * (1.0 - 1.0e-12));
+    const core::Vector3Double unitDirection = core::normalizeVector(pointOfInterest.unitDirection);
+    const auto datum = engine::surfaceExplorer::sampleAuthoritativeSurfaceDatum(*status.snapshot, unitDirection);
+    const std::uint32_t columnIndex =
+        world::voronoiSphere::locateVoronoiCell(*status.snapshot->surfaceGrid(), unitDirection);
+    const double contactRadius = std::max(0.0, datum.surfaceRadiusMeters * (1.0 - 1.0e-12));
     view_.selection = engine::planetView::Selection{
-        .positionMeters = core::scaleVector(surface.unitDirection, contactRadius),
-        .surfaceDirectionUnit = surface.unitDirection,
-        .columnIndex = surface.columnIndex,
+        .positionMeters = core::scaleVector(unitDirection, contactRadius),
+        .surfaceDirectionUnit = unitDirection,
+        .columnIndex = columnIndex,
         .depthMeters = 0.0,
     };
 

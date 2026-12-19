@@ -13,24 +13,10 @@ std::shared_ptr<const SurfaceRelief> prepareSurfaceRelief(const planetRun::Snaps
     if (!hasValidSurfaceSnapshot(snapshot)) {
         return nullptr;
     }
-    const auto& matter = *snapshot.sample->matter;
-    const auto& fields = *matter.fields;
-    const auto* crustalSurface = findAuthoritativeCrustalSurfaceState(snapshot);
-    const bool usesCrustalSurface = hasUsableCrustalSurfaceState(snapshot);
-    const std::uint64_t snapshotCrustalRevision =
-        (usesCrustalSurface && crustalSurface != nullptr) ? crustalSurface->revision : 0U;
-
-    const bool crustalMatches =
-        previous && previous->planetaryCells &&
-        previous->planetaryCells->usesCrustalSurfaceGrid == usesCrustalSurface &&
-        previous->planetaryCells->sourceCrustalSurfaceRevision == snapshotCrustalRevision &&
-        (!usesCrustalSurface ? (previous->planetaryCells->grid == matter.grid)
-                             : (previous->planetaryCells->grid != nullptr && crustalSurface != nullptr &&
-                                previous->planetaryCells->grid->subdivisionLevel == crustalSurface->subdivisionLevel &&
-                                previous->planetaryCells->grid->totalCellCount == crustalSurface->cellCount));
+    const auto& columns = *snapshot.columns();
     if (previous && previous->sourceRunIdentity == snapshot.runIdentity &&
-        previous->sourceMatterRevision == fields.revision &&
-        previous->planetaryCells->planetSeed == snapshot.planetSeed && crustalMatches &&
+        previous->sourceMatterRevision == columns.revision && previous->planetaryCells &&
+        previous->planetaryCells->planetSeed == snapshot.planetSeed && previous->planetaryCells->grid == columns.grid &&
         hasValidPlanetarySurfaceRelief(*previous->planetaryCells)) {
         return previous;
     }
@@ -43,10 +29,9 @@ std::shared_ptr<const SurfaceRelief> prepareSurfaceRelief(const planetRun::Snaps
     PlanetarySurfaceRelief builtPlanetary = buildPlanetarySurfaceRelief(
         extracted->surfaceGrid, extracted->meanSurfaceRadiusMeters, extracted->cellElevationsMeters,
         extracted->cellSurfaceTemperaturesKelvin, extracted->cellTopMatteAlbedosRgb, true,
-        extracted->cellHorizonElevationsMeters, extracted->cellPlasticDamages, extracted->cellStratigraphy,
-        extracted->usesCrustalSurfaceGrid, extracted->sourceCrustalSurfaceRevision, extracted->cellSlopeMagnitudes,
-        extracted->impactCatalog, extracted->impactSpatialIndex, extracted->crustalSurface, snapshot.runIdentity,
-        fields.revision, extracted->planetSeed);
+        extracted->cellHorizonElevationsMeters, extracted->cellPlasticDamages, extracted->cellStratigraphy, false,
+        columns.revision, extracted->cellSlopeMagnitudes, extracted->impactCatalog, extracted->impactSpatialIndex,
+        snapshot.runIdentity, columns.revision, extracted->planetSeed);
     if (extracted->hasAuthoritativeMoltenSurface) {
         builtPlanetary.cellMobileFluidDepthMeters = extracted->cellMobileFluidDepthMeters;
         builtPlanetary.cellLiquidMassFractions = extracted->cellLiquidMassFractions;
@@ -56,11 +41,8 @@ std::shared_ptr<const SurfaceRelief> prepareSurfaceRelief(const planetRun::Snaps
         builtPlanetary.cellHasNearbyMoltenFluid = extracted->cellHasNearbyMoltenFluid;
         refreshPlanetarySurfaceReliefBounds(builtPlanetary);
     }
-    if (builtPlanetary.regionalCascadeCache != nullptr) {
-        builtPlanetary.hasSurfaceGaps = true;
-    }
-    auto planetary = std::make_shared<const PlanetarySurfaceRelief>(std::move(builtPlanetary));
 
+    auto planetary = std::make_shared<const PlanetarySurfaceRelief>(std::move(builtPlanetary));
     const std::uint64_t nextBaseRevision = previous ? (previous->baseRevision + 1U) : 1U;
     const auto preservedBolideCraters =
         (previous && previous->sourceRunIdentity == snapshot.runIdentity) ? previous->liveBolideCraters : nullptr;
@@ -73,7 +55,7 @@ std::shared_ptr<const SurfaceRelief> prepareSurfaceRelief(const planetRun::Snaps
         .liveBolideCraters = preservedBolideCraters,
         .liveSeismicEdits = preservedSeismicEdits,
         .sourceRunIdentity = snapshot.runIdentity,
-        .sourceMatterRevision = fields.revision,
+        .sourceMatterRevision = columns.revision,
         .baseRevision = nextBaseRevision,
         .revision = previous ? (previous->revision + 1U) : 1U,
     });

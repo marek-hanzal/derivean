@@ -3,6 +3,7 @@
 #include "time/fn/ExactArithmetic.hpp"
 #include "time/schema/SimulationClock.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <compare>
 #include <cstdint>
@@ -106,6 +107,25 @@ struct ExactSeconds {
             if (total.high == 0U) {
                 return std::to_string(total.low) + "/" + std::to_string(fractionalDenominator);
             }
+            std::string decimalDigits;
+            Unsigned128 current = total;
+            while (current.high != 0U || current.low != 0U) {
+                std::uint64_t remainder = 0U;
+                const std::uint64_t highQuotient = current.high / 10U;
+                remainder = current.high % 10U;
+                std::uint64_t lowQuotient = 0U;
+                for (int shift = 63; shift >= 0; --shift) {
+                    remainder = (remainder << 1U) | ((current.low >> static_cast<unsigned>(shift)) & 1U);
+                    if (remainder >= 10U) {
+                        remainder -= 10U;
+                        lowQuotient |= (std::uint64_t{1U} << static_cast<unsigned>(shift));
+                    }
+                }
+                decimalDigits.push_back(static_cast<char>('0' + remainder));
+                current = {lowQuotient, highQuotient};
+            }
+            std::reverse(decimalDigits.begin(), decimalDigits.end());
+            return decimalDigits + "/" + std::to_string(fractionalDenominator);
         }
         return std::to_string(wholeSeconds) + "+" + std::to_string(fractionalNumerator) + "/" +
                std::to_string(fractionalDenominator);

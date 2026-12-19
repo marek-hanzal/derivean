@@ -1,13 +1,10 @@
 #include "mcp/fn/DescribePlanet.hpp"
 
-#include "matter/fn/MaterialFields.hpp"
-#include "matter/fn/MaterialTotals.hpp"
 #include "mcp/constant/PlanetLayers.hpp"
 #include "mcp/fn/DescribePlanetBoundary.hpp"
 #include "mcp/fn/DescribeReading.hpp"
 #include "mcp/fn/SurfaceMcpTools.hpp"
 #include "mcp/schema/McpTools.hpp"
-#include "planet-initialization/schema/PhysicsStage.hpp"
 #include "planet-run/fn/DescribeRevision.hpp"
 #include "planet/service/PlanetControl.hpp"
 
@@ -63,16 +60,16 @@ json describeView(const engine::planetView::View& view) {
     return data;
 }
 
-void addTotals(json& data, const world::MaterialFields& fields) {
-    world::CompensatedSum energy{};
-    for (double value : fields.internalEnergyJoules) {
-        world::accumulate(energy, value);
-    }
-    data["massKilograms"] = world::componentMassKilograms(fields.components);
-    data["internalEnergyJoules"] = world::combined(energy);
-    data["voronoiColumnCount"] = fields.grid ? fields.grid->totalCellCount : 0U;
-    data["radialLayerCount"] = fields.radialLayerCount;
-    data["cellCount"] = world::cellCount(fields);
+void addTotals(json& data, const engine::planetRun::Snapshot& snapshot) {
+    const auto* columns = snapshot.columns();
+    data["massKilograms"] = snapshot.balance.totalMassKilograms;
+    data["internalEnergyJoules"] = snapshot.balance.totalInternalEnergyJoules;
+    data["voronoiColumnCount"] = columns != nullptr ? columns->columnCount() : 0U;
+    data["radialLayerCount"] = 1U;
+    data["cellCount"] = columns != nullptr ? (static_cast<std::size_t>(columns->columnCount()) + 1U) : 0U;
+    data["meanSurfaceTemperatureKelvin"] = snapshot.balance.meanSurfaceTemperatureKelvin;
+    data["meanMantleTemperatureKelvin"] = snapshot.balance.meanMantleTemperatureKelvin;
+    data["coreTemperatureKelvin"] = columns != nullptr ? columns->core.temperatureKelvin : 0.0;
 }
 
 } // namespace
@@ -87,8 +84,6 @@ nlohmann::json describePlanet(const engine::planetRun::Status& status, const eng
     data["seed"] = std::to_string(configuration.seed);
     data["surfaceRefinements"] = configuration.surfaceRefinements;
     data["mixingAmplitude"] = configuration.mixingAmplitude;
-    data["physicsStage"] = static_cast<std::uint8_t>(configuration.physicsStage);
-    data["physicsStageName"] = simulation::planetInitialization::physicsStageKey(configuration.physicsStage);
     data["stepCount"] = std::to_string(configuration.stepCount);
     data["targetStep"] = std::to_string(status.targetStep);
     data["phase"] = phaseName(status.phase);
@@ -114,7 +109,7 @@ nlohmann::json describePlanet(const engine::planetRun::Status& status, const eng
     data["meanSurfaceRadiusMeters"] = snapshot.reference.meanSurfaceRadiusMeters;
     data["equalVolumeRadiusMeters"] = snapshot.reference.equalVolumeRadiusMeters;
     data["view"] = describeView(view);
-    addTotals(data, *snapshot.sample->matter->fields);
+    addTotals(data, snapshot);
     return data;
 }
 

@@ -1,5 +1,4 @@
 #include "SimulationTestSupport.hpp"
-#include "planet-initialization/fn/InitializePlanet.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
@@ -7,7 +6,6 @@
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
 #include "thermodynamics/fn/Mixture.hpp"
 #include "thermodynamics/fn/MixtureComposition.hpp"
-#include "thermodynamics/fn/RecoverMaterialStates.hpp"
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -391,38 +389,6 @@ void checkWarmStartBitwiseParity(int& failures) {
                     "(mismatches={})",
                     boundaryMismatchCount)
             .c_str());
-
-    // Also verify full planetary recoverMaterialStates cold == warm with perturbed warm-start pressures.
-    planetInitialization::PlanetInitializationConfiguration planetConfiguration{};
-    planetConfiguration.seed = 42U;
-    planetConfiguration.subdivisionLevel = 2U;
-    planetConfiguration.radialLayerCount = 8U;
-    auto planet = planetInitialization::initializePlanet(planetConfiguration);
-    requireSimulationCondition(failures, planet.has_value(), "Warm-start parity planet initializes");
-    if (planet) {
-        auto perturbedWarmStates = planet->material;
-        for (std::size_t cellIndex = 0U; cellIndex < perturbedWarmStates.size(); ++cellIndex) {
-            const double scale = (cellIndex % 2U == 0U) ? 0.985 : 1.015;
-            perturbedWarmStates[cellIndex].pressurePascals *= scale;
-        }
-        const auto coldStates = recoverMaterialStates(*planet->matter->fields, laws);
-        const auto warmStates = recoverMaterialStates(*planet->matter->fields, laws, nullptr, perturbedWarmStates);
-        std::size_t planetMismatches = 0U;
-        if (coldStates && warmStates && coldStates->size() == warmStates->size()) {
-            for (std::size_t cellIndex = 0U; cellIndex < coldStates->size(); ++cellIndex) {
-                if (!thermodynamicStatesBitwiseEqual((*coldStates)[cellIndex], (*warmStates)[cellIndex])) {
-                    ++planetMismatches;
-                }
-            }
-        } else {
-            planetMismatches = 1U;
-        }
-        requireSimulationCondition(
-            failures, planetMismatches == 0U,
-            std::format("recoverMaterialStates cold == warm bitwise across entire L=2 planet (mismatches={})",
-                        planetMismatches)
-                .c_str());
-    }
 }
 
 void checkMaxwellRelationAndCatalogContracts(int& failures) {

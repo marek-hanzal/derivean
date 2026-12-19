@@ -4,7 +4,6 @@
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "astronomy/schema/PlanetSkyAstronomyState.hpp"
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
-#include "radial-mechanics/constant/RadialMechanicsConstants.hpp"
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
 #include "surface-flow-patch/fn/AdvanceSurfaceFlowMomentumOperators.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowTileFrame.hpp"
@@ -129,7 +128,8 @@ LocalAstronomicalTidalForcing evaluateLocalAstronomicalTidalForcing(
     const double gravitationalConstant =
         simulation::gravity::newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared;
     const double lunarParameter = gravitationalConstant * std::max(0.0, orbitConfiguration.moonMassKilograms);
-    const double solarParameter = simulation::radialMechanics::solarGravitationalParameterCubicMetersPerSecondSquared;
+    // IAU 2015 nominal solar gravitational parameter GM_sun [m^3/s^2].
+    constexpr double solarParameter = 1.3271244e20;
     const double radiusSquared = patch.planetRadiusMeters * patch.planetRadiusMeters;
 
     const double lunarPotentialAmplitude = lunarParameter * radiusSquared * computeInverseCubed(moonDistance);

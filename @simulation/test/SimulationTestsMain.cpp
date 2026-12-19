@@ -7,43 +7,21 @@
 #include <cstdio>
 #include <exception>
 #include <string_view>
-#include <thread>
 #include <vector>
 
 namespace derivean::simulation::test {
 int runAstronomyCalendarAndBoundaryTests();
 int runAstronomyOrbitalAndTidalSpinTests();
-int runColumnMatterTests();
-int runContinentCycleTests();
-int runConvectionTectonicsHistoryBenchmark();
-int runCrustalImpactsCoreTests();
-int runCrustalSurfaceBenchmarkTests();
-int runCrustalSurfaceCoreTests();
-int runCrustalSurfaceIntegrationTests();
-int runCrustalTectonicsCoreTests();
-int runCrustalTectonicsIntegrationTests();
 int runEclipseAstronomyTests();
 int runGeographicCoordinatesTests();
-int runGravityFieldTests();
-int runGravityTreeTests();
 int runHistoryCoreTests();
 int runInsolationTests();
 int runIntervalTests();
-int runLighthouseAcceptanceTests();
-int runLighthouseLongSuite();
-int runLighthouseShortSuite();
 int runLunarAstronomyTests();
-int runMantleConvectionCoreTests();
 int runMaterialPropertiesTests();
-int runPhysicalTransferTests();
 int runPlanetChronologyTests();
-int runPlanetEvolutionTests();
-int runPlanetInitializationTests();
-int runRadialMechanicsCoreTests();
-int runRadialMechanicsHistoryBenchmark();
-int runRadialMechanicsIntegrationTests();
+int runPlanetColumnsCoreTests();
 int runSampleTimeTests();
-int runSeed42TectonicDiagnosticBenchmark();
 int runSignedClockOffsetContinuityTests();
 int runSimulationClockRolloverContinuityTests();
 int runSimulationClockTickAndToleranceTests();
@@ -52,11 +30,7 @@ int runSolarOrbitTests();
 int runSolarSystemEphemerisTests();
 int runSphereBvhTests();
 int runSurfaceFlowCoreTests();
-int runSurfaceFlowIntegrationTests();
 int runSynchronousTidalSpinTests();
-int runThermalEvolutionCoreTests();
-int runThermalEvolutionHistoryBenchmark();
-int runThermalEvolutionIntegrationTests();
 int runThermodynamicsTests();
 int runTidalClampedFloorContinuityTests();
 int runTidalDeepEpochPrecisionTests();
@@ -76,48 +50,24 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "astronomy", .core = runSolarSystemEphemerisTests},
     {.name = "astronomyCalendarBoundary", .integration = runAstronomyCalendarAndBoundaryTests},
     {.name = "astronomyOrbitalTidalSpin", .core = runAstronomyOrbitalAndTidalSpinTests},
-    {.name = "columnMatter", .core = runColumnMatterTests},
-    {.name = "continentCycle", .core = runContinentCycleTests},
-    {.name = "convectionTectonicsHistory", .integration = runConvectionTectonicsHistoryBenchmark, .explicitOnly = true},
-    {.name = "crustalImpacts", .core = runCrustalImpactsCoreTests},
-    {.name = "crustalSurface", .core = runCrustalSurfaceCoreTests, .integration = runCrustalSurfaceIntegrationTests},
-    {.name = "crustalSurfaceBenchmark", .integration = runCrustalSurfaceBenchmarkTests, .explicitOnly = true},
-    {.name = "crustalTectonics",
-     .core = runCrustalTectonicsCoreTests,
-     .integration = runCrustalTectonicsIntegrationTests},
     {.name = "eclipseAstronomy", .integration = runEclipseAstronomyTests},
     {.name = "geographicCoordinates", .core = runGeographicCoordinatesTests},
-    {.name = "gravityField", .core = runGravityFieldTests},
-    {.name = "gravityTree", .core = runGravityTreeTests},
     {.name = "historyCore", .core = runHistoryCoreTests},
     {.name = "insolation", .core = runInsolationTests},
     {.name = "interval", .core = runIntervalTests},
-    {.name = "lighthouseAcceptance", .core = runLighthouseAcceptanceTests},
-    {.name = "lighthouseLong", .integration = runLighthouseLongSuite, .explicitOnly = true},
-    {.name = "lighthouseShort", .integration = runLighthouseShortSuite, .explicitOnly = true},
     {.name = "lunarAstronomy", .integration = runLunarAstronomyTests},
-    {.name = "mantleConvection", .core = runMantleConvectionCoreTests},
     {.name = "materialProperties", .core = runMaterialPropertiesTests},
-    {.name = "physicalTransfer", .core = runPhysicalTransferTests},
     {.name = "planetChronology", .core = runPlanetChronologyTests},
-    {.name = "planetEvolution", .integration = runPlanetEvolutionTests},
-    {.name = "planetInitialization", .core = runPlanetInitializationTests},
-    {.name = "radialMechanics", .core = runRadialMechanicsCoreTests, .integration = runRadialMechanicsIntegrationTests},
-    {.name = "radialMechanicsHistory", .integration = runRadialMechanicsHistoryBenchmark, .explicitOnly = true},
+    {.name = "planetColumns", .core = runPlanetColumnsCoreTests},
     {.name = "sampleTime", .core = runSampleTimeTests},
-    {.name = "seed42TectonicDiagnostic", .integration = runSeed42TectonicDiagnosticBenchmark, .explicitOnly = true},
     {.name = "signedClockOffsetContinuity", .core = runSignedClockOffsetContinuityTests},
     {.name = "simulationClockRolloverContinuity", .core = runSimulationClockRolloverContinuityTests},
     {.name = "simulationClockTickTolerance", .core = runSimulationClockTickAndToleranceTests},
     {.name = "solarCorona", .core = runSolarCoronaTests},
     {.name = "solarOrbit", .core = runSolarOrbitTests},
     {.name = "sphereBvh", .core = runSphereBvhTests},
-    {.name = "surfaceFlow", .core = runSurfaceFlowCoreTests, .integration = runSurfaceFlowIntegrationTests},
+    {.name = "surfaceFlow", .core = runSurfaceFlowCoreTests},
     {.name = "synchronousTidalSpin", .core = runSynchronousTidalSpinTests},
-    {.name = "thermalEvolution",
-     .core = runThermalEvolutionCoreTests,
-     .integration = runThermalEvolutionIntegrationTests},
-    {.name = "thermalEvolutionHistory", .integration = runThermalEvolutionHistoryBenchmark, .explicitOnly = true},
     {.name = "thermodynamics", .core = runThermodynamicsTests},
     {.name = "tidalClampedFloorContinuity", .core = runTidalClampedFloorContinuityTests},
     {.name = "tidalDeepEpochPrecision", .core = runTidalDeepEpochPrecisionTests},

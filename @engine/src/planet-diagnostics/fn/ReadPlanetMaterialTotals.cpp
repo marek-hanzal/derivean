@@ -1,114 +1,70 @@
 #include "planet-diagnostics/fn/ReadPlanetMaterialTotals.hpp"
-#include "matter/fn/MaterialFields.hpp"
-#include "matter/fn/MaterialTotals.hpp"
-#include "planet-diagnostics/fn/ReadPlanetMaterialChange.hpp"
-#include "planet-diagnostics/fn/ReadResolvedMotion.hpp"
-#include "planet-diagnostics/fn/SumVector.hpp"
 
-#include <cmath>
-#include <map>
-#include <utility>
+#include "planet-columns/fn/PlanetColumnBalance.hpp"
+#include "planet-diagnostics/fn/ReadPlanetMaterialChange.hpp"
+#include "thermodynamics/constant/ComponentKeys.hpp"
+
+#include <vector>
 
 namespace derivean::engine::planetDiagnostics {
 namespace {
 
-struct MaterialReduction {
-    std::map<std::uint32_t, world::CompensatedSum> componentMasses;
-    world::CompensatedSum mass{};
-    world::CompensatedSum internalEnergy{};
-    detail::VectorSum<world::CompensatedSum> momentum{};
-};
-
-std::expected<void, std::string_view> validateMaterial(const world::MaterialFields& fields) {
-    const std::size_t count = world::cellCount(fields);
-    const auto& offsets = fields.componentOffsets;
-    if (count == 0U || offsets.size() != count + 1U || offsets.front() != 0U ||
-        offsets.back() != fields.components.size() || fields.internalEnergyJoules.size() != count ||
-        fields.momentumKilogramMetersPerSecond.size() != count) {
-        return std::unexpected("Incomplete material columns");
+[[nodiscard]] std::vector<world::ComponentMass> makeComponentMassList(
+    const simulation::planetColumns::PlanetColumnBalance& balance) {
+    std::vector<world::ComponentMass> masses;
+    masses.reserve(5U);
+    if (balance.coreMassKilograms > 0.0) {
+        masses.push_back({simulation::thermodynamics::ironComponent, balance.coreMassKilograms});
     }
-    for (std::size_t cellIndex = 0U; cellIndex < count; ++cellIndex) {
-        if (offsets[cellIndex + 1U] <= offsets[cellIndex] || offsets[cellIndex + 1U] > fields.components.size() ||
-            !std::isfinite(fields.internalEnergyJoules[cellIndex]) ||
-            !core::finitePosition(fields.momentumKilogramMetersPerSecond[cellIndex])) {
-            return std::unexpected("Invalid material cell");
-        }
+    if (balance.mantleMassKilograms > 0.0) {
+        masses.push_back({simulation::thermodynamics::forsteriteComponent, balance.mantleMassKilograms});
     }
-    for (const auto& component : fields.components) {
-        if (!std::isfinite(component.kilograms) || component.kilograms < 0.0) {
-            return std::unexpected("Invalid component mass");
-        }
+    if (balance.basaltMassKilograms > 0.0) {
+        masses.push_back({simulation::thermodynamics::basaltComponent, balance.basaltMassKilograms});
     }
-    return {};
-}
-
-void accumulateMaterial(MaterialReduction& totals, const world::MaterialFields& fields, double sign) {
-    for (const auto& component : fields.components) {
-        world::accumulate(totals.componentMasses[component.component], sign * component.kilograms);
-        world::accumulate(totals.mass, sign * component.kilograms);
+    if (balance.felsicMassKilograms > 0.0) {
+        masses.push_back({simulation::thermodynamics::felsicComponent, balance.felsicMassKilograms});
     }
-    for (double energy : fields.internalEnergyJoules) {
-        world::accumulate(totals.internalEnergy, sign * energy);
+    if (balance.waterMassKilograms > 0.0) {
+        masses.push_back({simulation::thermodynamics::waterComponent, balance.waterMassKilograms});
     }
-    for (const auto& momentum : fields.momentumKilogramMetersPerSecond) {
-        detail::accumulateVector(totals.momentum, momentum, sign);
-    }
+    return masses;
 }
 
 } // namespace
 
 std::expected<PlanetMaterialTotals, std::string_view> readPlanetMaterialTotals(
-    const world::MaterialFields& fields) try {
-    if (auto valid = validateMaterial(fields); !valid) {
-        return std::unexpected(valid.error());
+    const simulation::planetColumns::PlanetColumns& columns) {
+    if (!columns.grid || columns.columnCount() == 0U) {
+        return std::unexpected("No committed planet columns");
     }
-    MaterialReduction totals{};
-    accumulateMaterial(totals, fields, 1.0);
-    std::vector<world::ComponentMass> components;
-    components.reserve(totals.componentMasses.size());
-    for (const auto& [key, sum] : totals.componentMasses) {
-        const double value = world::combined(sum);
-        if (!std::isfinite(value)) {
-            return std::unexpected("Component mass total exceeds the representable range");
-        }
-        components.push_back({key, value});
-    }
-    const double totalMass = world::combined(totals.mass);
-    const double totalEnergy = world::combined(totals.internalEnergy);
-    const core::Vector3Double totalMomentum = detail::combinedVector(totals.momentum);
-    if (!(totalMass > 0.0) || !std::isfinite(totalMass) || !std::isfinite(totalEnergy) ||
-        !core::finitePosition(totalMomentum)) {
-        return std::unexpected("Material totals exceed the representable range");
-    }
-    return PlanetMaterialTotals{world::cellCount(fields), std::move(components), totalMass, totalEnergy, totalMomentum};
-} catch (...) {
-    return std::unexpected("Failed to summarize material totals");
+    const auto balance = simulation::planetColumns::computePlanetColumnBalance(columns);
+    return PlanetMaterialTotals{
+        .materialOwnerCount = static_cast<std::size_t>(columns.columnCount()) + 1U,
+        .componentMasses = makeComponentMassList(balance),
+        .massKilograms = balance.totalMassKilograms,
+        .internalEnergyJoules = balance.totalInternalEnergyJoules,
+        .momentumKilogramMetersPerSecond = {},
+    };
 }
 
 std::expected<PlanetMaterialChange, std::string_view> readPlanetMaterialChange(
-    const world::MaterialFields& before, const world::MaterialFields& after) noexcept try {
-    if (auto valid = validateMaterial(before); !valid) {
-        return std::unexpected(valid.error());
-    }
-    if (auto valid = validateMaterial(after); !valid) {
-        return std::unexpected(valid.error());
-    }
-    auto motion = detail::readResolvedMotion(after, &before);
-    if (!motion) {
-        return std::unexpected(motion.error());
-    }
-    MaterialReduction delta{};
-    accumulateMaterial(delta, before, -1.0);
-    accumulateMaterial(delta, after, 1.0);
-    std::vector<world::ComponentMass> components;
-    components.reserve(delta.componentMasses.size());
-    for (const auto& [key, sum] : delta.componentMasses) {
-        components.push_back({key, world::combined(sum)});
-    }
-    return PlanetMaterialChange{std::move(components), world::combined(delta.internalEnergy),
-                                detail::combinedVector(delta.momentum), *motion};
-} catch (...) {
-    return std::unexpected("Failed to compare material endpoints");
+    const simulation::planetColumns::PlanetColumns& before, const simulation::planetColumns::PlanetColumns& after) {
+    const auto start = simulation::planetColumns::computePlanetColumnBalance(before);
+    const auto end = simulation::planetColumns::computePlanetColumnBalance(after);
+    std::vector<world::ComponentMass> deltas{
+        {simulation::thermodynamics::ironComponent, end.coreMassKilograms - start.coreMassKilograms},
+        {simulation::thermodynamics::forsteriteComponent, end.mantleMassKilograms - start.mantleMassKilograms},
+        {simulation::thermodynamics::basaltComponent, end.basaltMassKilograms - start.basaltMassKilograms},
+        {simulation::thermodynamics::felsicComponent, end.felsicMassKilograms - start.felsicMassKilograms},
+        {simulation::thermodynamics::waterComponent, end.waterMassKilograms - start.waterMassKilograms},
+    };
+    return PlanetMaterialChange{
+        .componentMasses = std::move(deltas),
+        .internalEnergyJoules = end.totalInternalEnergyJoules - start.totalInternalEnergyJoules,
+        .momentumKilogramMetersPerSecond = {},
+        .resolvedMotion = {},
+    };
 }
 
 } // namespace derivean::engine::planetDiagnostics
