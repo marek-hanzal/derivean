@@ -56,9 +56,17 @@ inline constexpr double lowerCrustActivationEnergyJoulesPerMole = 240'000.0;
 inline constexpr double minimumLowerCrustViscosityPascalSeconds = 1.0e19;
 inline constexpr double maximumLowerCrustViscosityPascalSeconds = 1.0e25;
 
-// Depleted cratonic mantle keel formation beneath maturing felsic arcs (Jordan 1978; Schutt & Lesher 2006).
-inline constexpr double cratonicKeelPerFelsicThicknessRatio = 2.0;
-inline constexpr double maximumCratonicKeelThicknessMeters = 180'000.0;
+// Depleted cratonic mantle keel formation beneath maturing felsic arcs (Jordan 1978 Isopycnic Hypothesis; Schutt &
+// Lesher 2006): ~4x felsic crust thickness (up to 200 km cratonic tectosphere) so the 30 kg/m^3 harzburgite density
+// deficit cancels oceanic thermal subsidence beneath mature 35-45 km continents, creating a sharp bimodal shelf step.
+inline constexpr double cratonicKeelPerFelsicThicknessRatio = 4.0;
+inline constexpr double maximumCratonicKeelThicknessMeters = 200'000.0;
+
+// Smooth cratonic block stiffening (Lenardic, Moresi & Muhlhaus 2003): dry depleted cratonic tectospheres resist
+// internal viscous distortion (up to +4x stiffer intact interior, scaling smoothly via H_keel / (H_keel + 60 km))
+// so mature continents drift as coherent blocks with sharp margins instead of oozing flat.
+inline constexpr double cratonicViscosityStiffeningFactor = 4.0;
+inline constexpr double cratonicKeelStiffeningScaleMeters = 60'000.0;
 
 // Mechanical damage maintenance along actively deforming plate boundaries (Bercovici & Ricard 2012, 2014).
 inline constexpr double activeBoundaryDamageReferenceStrainRatePerSecond = 3.0e-16;

@@ -569,6 +569,45 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
     requireSimulationCondition(
         failures, coldCratonViscosity > 1.0e23 && hotOrogenViscosity < 1.0e20,
         "Moho Arrhenius rheology keeps cold cratonic margins sharp while relaxing hot thickened orogens");
+
+    // 4. Jordan (1978) isopycnic cratonic keel compensation: a 35 km felsic + 140 km keel continent cancels oceanic
+    // thermal subsidence and stands > 5.5 km above mature 7 km oceanic crust at the same thermal lithosphere depth.
+    auto isopycnicTest = planetColumns::initializePlanetColumns(parameters);
+    if (isopycnicTest) {
+        const double area = isopycnicTest->grid->cellAreasSquareMeters[0U];
+        for (std::uint32_t cell = 0U; cell < isopycnicTest->columnCount(); ++cell) {
+            isopycnicTest->surfaceTemperatureKelvin[cell] = 260.0;
+            isopycnicTest->mantleTemperatureKelvin[cell] = 1660.0;
+            isopycnicTest->lithosphereThicknessMeters[cell] = 70'000.0;
+        }
+        isopycnicTest->basaltMassKilograms[0U] = 0.0;
+        isopycnicTest->felsicMassKilograms[0U] =
+            35'000.0 * planetColumns::referenceFelsicDensityKilogramsPerCubicMeter * area;
+        isopycnicTest->cratonicKeelThicknessMeters[0U] =
+            columnTectonics::cratonicKeelPerFelsicThicknessRatio * 35'000.0;
+        planetColumns::computeColumnIsostasy(*isopycnicTest);
+        const double shelfStepMeters = isopycnicTest->elevationMeters[0U] - isopycnicTest->elevationMeters[1U];
+        requireSimulationCondition(failures, shelfStepMeters > 5500.0 && shelfStepMeters < 8000.0,
+                                   "Jordan (1978) cratonic keel produces > 5.5 km sharp ocean-to-continent step");
+
+        // 5. Gurnis (1988) / Coltice et al. (2007) continental thermal blanketing: placing a 35 km felsic continent
+        // over uniform mantle warms its underlying upper mantle while strictly conserving global mantle energy.
+        const auto beforeBlanketing = planetColumns::computePlanetColumnBalance(*isopycnicTest);
+        const time::PhysicalInterval tenMyr{
+            .beginSeconds = time::ExactSeconds{0},
+            .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(10.0e6 * chronology::secondsPerJulianYear)},
+        };
+        const auto blanketResult = columnMantle::evolveColumnMantle(*isopycnicTest, tenMyr);
+        const auto afterBlanketing = planetColumns::computePlanetColumnBalance(*isopycnicTest);
+        requireSimulationCondition(
+            failures,
+            blanketResult.has_value() && isopycnicTest->mantleTemperatureKelvin[0U] > 1660.5 &&
+                isopycnicTest->mantleTemperatureKelvin[0U] > isopycnicTest->mantleTemperatureKelvin[1U],
+            "Continental thermal blanketing warms sub-continental mantle to initiate Wilson-cycle breakup");
+        requireSimulationNear(failures, "Continental thermal blanketing exact energy conservation",
+                              afterBlanketing.mantleInternalEnergyJoules, beforeBlanketing.mantleInternalEnergyJoules,
+                              1.0e-12 * beforeBlanketing.mantleInternalEnergyJoules, "J");
+    }
 }
 
 } // namespace

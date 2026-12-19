@@ -116,9 +116,9 @@ std::expected<ColumnMantleStepSummary, std::string> evolveColumnMantle(planetCol
             std::max(summary.maximumBasalTractionPascals, std::hypot(tractionEast, tractionNorth));
     }
 
-    // 4. Strictly zero-sum lateral mantle advection, eddy diffusion, and CMB-driven vertical overturning.
+    // 4. Strictly zero-sum lateral mantle advection, mixing-length eddy diffusion, CMB overturning, and Wilson cycle.
     transportMantleThermalEnergy(columns, mantleVelocity3d, meanMantleTemperature, mantleDepthMeters,
-                                 convectionDepthMeters, durationSeconds, summary);
+                                 convectionDepthMeters, stokesVelocityFactor, durationSeconds, summary);
     return summary;
 }
 

@@ -130,10 +130,15 @@ std::expected<ColumnFractureStepSummary, std::string> evolveColumnFracture(
         const double nextIntegral = previousIntegral * relaxationDecay + deltaStrainIntegral * phiOne;
         columns.edgeElasticStrain[edgeIndex] = thickness > 1.0 ? (nextIntegral / thickness) : 0.0;
 
-        // Smooth Bercovici & Ricard (2012, 2014) thermally activated damage healing with Zener pinning (no hard
-        // zeroing).
+        // Smooth Bercovici & Ricard (2012, 2014) thermally activated damage healing with Zener pinning at the ductile
+        // shear-zone BDT root (inactive sutures heal over ~250-500 Myr instead of remaining frozen for trillions of
+        // years, while actively deforming plate boundaries regenerate damage in column-tectonics).
+        const double meanMantleTemp =
+            0.5 * (columns.mantleTemperatureKelvin[first] + columns.mantleTemperatureKelvin[second]);
+        const double shearZoneRootTemp = std::min(meanMantleTemp, brittleDuctileTransitionTemperatureKelvin +
+                                                                      0.15 * std::max(0.0, meanMantleTemp - 1550.0));
         const double healingSeconds =
-            computeDamageHealingTimescaleSeconds(meanRelaxTemp, columns.edgeDamage[edgeIndex]);
+            computeDamageHealingTimescaleSeconds(shearZoneRootTemp, columns.edgeDamage[edgeIndex]);
         columns.edgeDamage[edgeIndex] =
             std::clamp(columns.edgeDamage[edgeIndex] * std::exp(-durationSeconds / std::max(healingSeconds, 1.0)), 0.0,
                        maximumDamageValue);

@@ -59,8 +59,8 @@ struct PlateVelocitySolveOutput {
         const double solidFraction =
             1.0 - columnThermal::smoothMeltMobilityFactor(columns.surfaceLiquidFraction[cellIndex]);
         cellSolidFraction[cellIndex] = solidFraction;
-        columnGpe[cellIndex] =
-            planetColumns::computeColumnLithosphericGpeNewtonsPerMeter(columns, cellIndex, referenceMantleTemperature);
+        columnGpe[cellIndex] = planetColumns::computeColumnLithosphericGpeNewtonsPerMeter(
+            columns, cellIndex, referenceMantleTemperature, true);
 
         const double asthenosphereViscosity =
             columnMantle::computeAsthenosphereViscosityPascalSeconds(columns.mantleTemperatureKelvin[cellIndex]);
@@ -84,10 +84,15 @@ struct PlateVelocitySolveOutput {
         const double meanSolid = 0.5 * (cellSolidFraction[first] + cellSolidFraction[second]);
         const double meanLithosphere =
             0.5 * (columns.lithosphereThicknessMeters[first] + columns.lithosphereThicknessMeters[second]);
+        const double meanKeel =
+            0.5 * (columns.cratonicKeelThicknessMeters[first] + columns.cratonicKeelThicknessMeters[second]);
+        const double cratonFactor =
+            1.0 + cratonicViscosityStiffeningFactor * (meanKeel / (meanKeel + cratonicKeelStiffeningScaleMeters));
         const double intactFraction = std::clamp(1.0 - columns.edgeDamage[edgeIndex], 0.0, 1.0);
         const double faultWeakening =
             intactFraction * intactFraction * (1.0 - fracturedFaultViscosityRatio) + fracturedFaultViscosityRatio;
-        const double effectiveViscosity = intactLithosphereViscosityPascalSeconds * faultWeakening * meanSolid;
+        const double effectiveViscosity =
+            intactLithosphereViscosityPascalSeconds * cratonFactor * faultWeakening * meanSolid;
         edgeViscousStiffness[edgeIndex] = 1.5 * effectiveViscosity * meanLithosphere *
                                           (edge.edgeLengthMeters / std::max(edge.centerDistanceMeters, 1.0));
     }

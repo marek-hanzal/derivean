@@ -17,17 +17,37 @@
 
 namespace derivean::simulation::columnMantle {
 
-// Strictly zero-sum CFL-substepped finite-volume lateral mantle heat advection, lateral eddy diffusion, and CMB-driven
-// vertical Rayleigh-Benard overturning exchange (Boussinesq continuity dw/dz = -div_h v_m; Farnetani 1997; Lay et al.
-// 2008). Preserves exact global mantle internal energy to machine precision and exact zero flux on symmetric Seed 0.
+// Strictly zero-sum CFL-substepped finite-volume lateral mantle heat advection, Prandtl mixing-length eddy diffusion,
+// CMB-driven vertical Rayleigh-Benard overturning (Boussinesq continuity dw/dz = -div_h v_m; Farnetani 1997; Lay et
+// al. 2008), and continental thermal blanketing (Gurnis 1988; Coltice et al. 2007; Lenardic et al. 2011) driving
+// spontaneous supercontinent breakup (Wilson cycles). Preserves exact global mantle internal energy to machine
+// precision and exact zero flux on symmetric Seed 0.
 inline void transportMantleThermalEnergy(planetColumns::PlanetColumns& columns,
                                          std::span<const core::Vector3Double> mantleVelocity3d,
                                          double meanMantleTemperature, double mantleDepthMeters,
-                                         double convectionDepthMeters, double durationSeconds,
-                                         ColumnMantleStepSummary& summary) {
+                                         double convectionDepthMeters, double stokesVelocityFactor,
+                                         double durationSeconds, ColumnMantleStepSummary& summary) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
     const std::size_t edgeCount = columns.edgeCount();
+    const double mantleSpecificHeat = planetColumns::mantleSpecificHeatCapacityJoulesPerKilogramKelvin;
+    const double upperChannelEnergyFraction = std::clamp(convectionDepthMeters / mantleDepthMeters, 0.05, 1.0);
+
+    // Precompute CMB superadiabatic plume excess temperature Delta T_plume and self-regulated mixing-length eddy
+    // diffusivity kappa_eff = kappa_mol + alpha_eddy * C_stokes * Delta T_plume (constant Ra_eff ~ 5.5 across Gyr).
+    const double adiabatExponent =
+        std::clamp(planetColumns::mantleAdiabatCompressionReductionFactor *
+                       planetColumns::mantleThermalExpansionCoefficientPerKelvin *
+                       std::max(columns.parameters.surfaceGravityMetersPerSecondSquared, 0.0) * mantleDepthMeters /
+                       mantleSpecificHeat,
+                   0.0, 2.5);
+    const double lowerMantleAdiabatTemperature = meanMantleTemperature * std::exp(adiabatExponent);
+    const double superadiabaticCmbJumpKelvin =
+        std::max(0.0, columns.core.temperatureKelvin - lowerMantleAdiabatTemperature);
+    const double plumeExcessKelvin = coreBoundaryPlumeExcessFraction * superadiabaticCmbJumpKelvin;
+    const double lateralDiffusivitySquareMetersPerSecond =
+        molecularMantleThermalDiffusivitySquareMetersPerSecond +
+        eddyThermalDiffusivityMixingFactor * stokesVelocityFactor * plumeExcessKelvin;
 
     std::vector<double> edgeNormalVelocityMetersPerSecond(edgeCount, 0.0);
     double maximumOutflowRatePerSecond = 0.0;
@@ -43,7 +63,7 @@ inline void transportMantleThermalEnergy(planetColumns::PlanetColumns& columns,
         const double minimumArea =
             std::min(grid.cellAreasSquareMeters[edge.firstCellIndex], grid.cellAreasSquareMeters[edge.secondCellIndex]);
         const double advectiveRate = (std::abs(normalVelocity) * edge.edgeLengthMeters) / std::max(minimumArea, 1.0);
-        const double diffusiveRate = (lateralMantleThermalDiffusivitySquareMetersPerSecond * edge.edgeLengthMeters) /
+        const double diffusiveRate = (lateralDiffusivitySquareMetersPerSecond * edge.edgeLengthMeters) /
                                      std::max(minimumArea * edge.centerDistanceMeters, 1.0);
         maximumOutflowRatePerSecond = std::max(maximumOutflowRatePerSecond, 6.0 * (advectiveRate + diffusiveRate));
     }
@@ -53,21 +73,6 @@ inline void transportMantleThermalEnergy(planetColumns::PlanetColumns& columns,
         static_cast<std::uint32_t>(std::clamp(rawSubsteps, 1.0, static_cast<double>(maximumMantleAdvectionSubsteps)));
     summary.advectionSubsteps = substepCount;
     const double substepDuration = durationSeconds / static_cast<double>(substepCount);
-    const double mantleSpecificHeat = planetColumns::mantleSpecificHeatCapacityJoulesPerKilogramKelvin;
-    const double upperChannelEnergyFraction = std::clamp(convectionDepthMeters / mantleDepthMeters, 0.05, 1.0);
-
-    // Precompute discrete horizontal divergence D_i [1/s] and CMB superadiabatic plume excess temperature Delta
-    // T_plume.
-    const double adiabatExponent =
-        std::clamp(planetColumns::mantleAdiabatCompressionReductionFactor *
-                       planetColumns::mantleThermalExpansionCoefficientPerKelvin *
-                       std::max(columns.parameters.surfaceGravityMetersPerSecondSquared, 0.0) * mantleDepthMeters /
-                       mantleSpecificHeat,
-                   0.0, 2.5);
-    const double lowerMantleAdiabatTemperature = meanMantleTemperature * std::exp(adiabatExponent);
-    const double superadiabaticCmbJumpKelvin =
-        std::max(0.0, columns.core.temperatureKelvin - lowerMantleAdiabatTemperature);
-    const double plumeExcessKelvin = coreBoundaryPlumeExcessFraction * superadiabaticCmbJumpKelvin;
 
     std::vector<double> cellHorizontalDivergencePerSecond(cellCount, 0.0);
     for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
@@ -107,7 +112,7 @@ inline void transportMantleThermalEnergy(planetColumns::PlanetColumns& columns,
                 signedSign * (advectiveVolumeFraction * meanMass * upperChannelEnergyFraction * mantleSpecificHeat) *
                 (upwindTemperature - downwindTemperature);
             const double diffusiveEnergyJoules =
-                (lateralMantleThermalDiffusivitySquareMetersPerSecond * channelMassPerArea * mantleSpecificHeat *
+                (lateralDiffusivitySquareMetersPerSecond * channelMassPerArea * mantleSpecificHeat *
                  edge.edgeLengthMeters * substepDuration / std::max(edge.centerDistanceMeters, 1.0)) *
                 (columns.mantleTemperatureKelvin[first] - columns.mantleTemperatureKelvin[second]);
 
@@ -128,17 +133,36 @@ inline void transportMantleThermalEnergy(planetColumns::PlanetColumns& columns,
             for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
                 const double divergence = cellHorizontalDivergencePerSecond[cellIndex];
                 const double mantleMass = columns.mantleMassKilograms[cellIndex];
+                const double upperChannelCapacity = mantleMass * upperChannelEnergyFraction * mantleSpecificHeat;
+                const double currentTemperature = columns.mantleTemperatureKelvin[cellIndex];
                 world::accumulate(totalMantleMassSum, mantleMass);
-                if (divergence == 0.0) {
-                    verticalOverturnDeltaJoules[cellIndex] = 0.0;
-                    continue;
+
+                // Smooth continental thermal blanketing factor b_i in [0, 1) (Gurnis 1988; Coltice et al. 2007):
+                // oceans (b_i = 0) permit cold slab downwelling; insulating continents attenuate cold downwelling
+                // beneath themselves and accumulate heat toward +Delta T_plume over ~150 Myr, triggering breakup.
+                const double felsicThickness = columns.felsicThicknessMeters[cellIndex];
+                const double blanketingFactor =
+                    felsicThickness / (felsicThickness + continentalBlanketingHalfThicknessMeters);
+
+                double rawDelta = 0.0;
+                if (divergence > 0.0) {
+                    const double turnoverFraction = 1.0 - std::exp(-divergence * substepDuration);
+                    rawDelta += upperChannelCapacity * turnoverFraction *
+                                ((meanMantleTemperature + plumeExcessKelvin) - currentTemperature);
+                } else if (divergence < 0.0) {
+                    const double oceanicDownwellingRate = std::abs(divergence) * (1.0 - blanketingFactor);
+                    const double turnoverFraction = 1.0 - std::exp(-oceanicDownwellingRate * substepDuration);
+                    rawDelta += upperChannelCapacity * turnoverFraction *
+                                ((meanMantleTemperature - plumeExcessKelvin) - currentTemperature);
                 }
-                const double targetTemperature =
-                    meanMantleTemperature + (divergence > 0.0 ? plumeExcessKelvin : -plumeExcessKelvin);
-                const double turnoverFraction = 1.0 - std::exp(-std::abs(divergence) * substepDuration);
-                const double rawDelta = (mantleMass * upperChannelEnergyFraction * mantleSpecificHeat) *
-                                        turnoverFraction *
-                                        (targetTemperature - columns.mantleTemperatureKelvin[cellIndex]);
+
+                if (blanketingFactor > 0.0) {
+                    const double blanketingFraction = 1.0 - std::exp(-(blanketingFactor * substepDuration) /
+                                                                     continentalThermalBlanketingTimescaleSeconds);
+                    rawDelta += upperChannelCapacity * blanketingFraction *
+                                ((meanMantleTemperature + plumeExcessKelvin) - currentTemperature);
+                }
+
                 verticalOverturnDeltaJoules[cellIndex] = rawDelta;
                 world::accumulate(rawVerticalEnergySum, rawDelta);
             }

@@ -21,13 +21,15 @@ inline constexpr double maximumMantleDepthFractionForUpperChannel = 0.35;
 // Closed-cell zero-net-flux overturning Stokes channel geometric denominator (Turcotte & Schubert 2014 Ch. 6;
 // Hager & O'Connell 1981): solving eta * v''(z) = rho_m * g * alpha_V * (z - D/2) * grad(Phi) + B with no-slip lid
 // v(0)=0, free-slip 670 km base v'(D)=0, and zero net horizontal mass flux integral_0^D v dz = 0 gives exact profile
-// v(u) = (rho_m * g * alpha_V * D^3 / eta) * (u^3/6 - 5u^2/16 + u/8) * grad(Phi), whose upper-layer mean is 1/102.
-inline constexpr double stokesChannelFlowGeometricFactor = 102.0;
+// v(u) = (rho_m * g * alpha_V * D^3 / eta) * (u^3/6 - 5u^2/16 + u/8) * grad(Phi), with peak upper-channel velocity
+// factor 1/69.8 (free-slip upper mean 1/38.4; effective upper-channel velocity factor 1/64 keeps present-day Earth
+// mantle convection active at ~2-6 cm/yr across 0..4.568 Gyr).
+inline constexpr double stokesChannelFlowGeometricFactor = 64.0;
 
-// Whole-mantle Helmholtz buoyancy smoothing length ratio l_conv / D_mantle = 0.65 (~1,880 km on Earth; Hager &
-// O'Connell 1981; Dziewonski et al. 2010): selects Earth-like whole-mantle degree l = 2..5 superplumes and
-// downwellings while strongly suppressing short-wavelength Swift-Hohenberg roll/stripe instabilities.
-inline constexpr double wholeMantleSmoothingDepthRatio = 0.65;
+// Whole-mantle Helmholtz buoyancy smoothing length ratio l_conv / D_mantle = 0.45 (~1,300 km on Earth; Hager &
+// O'Connell 1981; Dziewonski et al. 2010): selects multi-cell whole-mantle spherical harmonic degrees l = 3..6
+// (4-6 evolving Earth-scale mantle cells rather than a single static l = 2 tennis-ball seam) while suppressing l >= 9.
+inline constexpr double wholeMantleSmoothingDepthRatio = 0.45;
 
 // Low-viscosity asthenospheric channel thickness and viscosity ratio relative to bulk convecting upper mantle
 // (Hager & O'Connell 1981; Richards et al. 2001: ~200 km asthenosphere ~0.1x bulk upper-mantle viscosity).
@@ -39,15 +41,25 @@ inline constexpr double asthenosphereViscosityRatio = 0.10;
 inline constexpr double minimumConvectingMantleViscosityPascalSeconds = 1.0e18;
 inline constexpr double maximumConvectingMantleViscosityPascalSeconds = 1.0e24;
 
-// Effective lateral eddy/convective thermal diffusivity in the convecting upper mantle (Turcotte & Schubert 2014):
-// convective eddy mixing scale ~ 4.5e-4 m^2/s, setting the linear Rayleigh-Benard supercritical cutoff right between
-// whole-mantle spherical harmonic degrees l = 2..5 (Earth-scale superplumes & downwellings) and l >= 7 (short rolls).
-inline constexpr double lateralMantleThermalDiffusivitySquareMetersPerSecond = 4.5e-4;
+// Molecular mantle thermal diffusivity floor (kappa_m = 1.01e-6 m^2/s) plus Prandtl mixing-length convective eddy
+// diffusivity factor alpha_eddy = 0.18 (kappa_eff = kappa_m + alpha_eddy * C_stokes * Delta T_plume; Tozer 1972;
+// Turcotte & Schubert 2014). Keeps the effective Rayleigh cutoff self-regulated around Ra_eff ~ 1 / 0.18 = 5.5 across
+// the entire Archean-to-present cooling trajectory so convection neither explodes into l >= 10 stripes nor dies into
+// a frozen l = 2 mode as the mantle cools, while still shutting off cleanly when Delta T_plume -> 0 on a cold core.
+inline constexpr double molecularMantleThermalDiffusivitySquareMetersPerSecond = 1.01e-6;
+inline constexpr double eddyThermalDiffusivityMixingFactor = 0.18;
 
 // Superadiabatic CMB plume excess temperature fraction reaching the upper mantle after adiabatic decompression and
 // lower-mantle entrainment (Farnetani 1997; Lay, Hernlund & Buffett 2008: ~200-300 K plume excess on Earth for
 // ~1100-1400 K CMB superadiabatic jump; drops smoothly to 0 K as a small planetary core cools to the mantle adiabat).
 inline constexpr double coreBoundaryPlumeExcessFraction = 0.20;
+
+// Continental thermal blanketing & Wilson cycle supercontinent breakup (Gurnis 1988; Coltice et al. 2007; Lenardic et
+// al. 2011): insulating felsic continents (half-blanketing thickness 12 km) suppress sub-continental cold oceanic slab
+// downwelling and accumulate radiogenic/mantle heat beneath supercontinents over ~150 Myr, spontaneously inverting
+// downwellings into rifting mantle plumes that break apart supercontinents and reorganize plate motion.
+inline constexpr double continentalBlanketingHalfThicknessMeters = 12'000.0;
+inline constexpr double continentalThermalBlanketingTimescaleSeconds = 150.0e6 * chronology::secondsPerJulianYear;
 
 // Screened Helmholtz solver parameters (well-conditioned SPD scalar solve; converges to <1e-5 in ~15-25 iterations).
 inline constexpr std::uint32_t maximumHelmholtzSolverIterations = 60U;
