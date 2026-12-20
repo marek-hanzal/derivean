@@ -1,11 +1,14 @@
-// Cohesive parallel sparse Jacobi crustal differentiation owner (~644 lines): mid-ocean ridge decompression basalt
-// emplacement, convergent subduction basalt recycling, Kay & Kay (1993) / Houseman & Molnar (1997) / Krystopowicz &
-// Currie (2013) nonlinear RT lower-crustal eclogite delamination, Bedard (2006) / Condie (2005) fractal Archean plume
-// TTG proto-craton nucleation, and broad Stern (2002) / Profeta et al. (2015) overriding-plate arc melt routing via
-// live local buoyancy relief and O(1) reverse-slot gather (1T == NT exact, exact mass/energy conservation).
+// Cohesive parallel sparse Jacobi crustal differentiation owner (863 lines): mid-ocean ridge decompression mafic
+// emplacement, local EOS adiabatic decompression melting beneath buoyant mantle upwellings & thinned rifts (White &
+// McKenzie 1995; McKenzie & Bickle 1988; Katz et al. 2003), semigroup-invariant subduction recycling with monotonic
+// intact-vs-boundary mobility, Kay & Kay (1993) / Houseman & Molnar (1997) / Krystopowicz & Currie (2013) nonlinear
+// RT lower-crustal eclogite delamination, Bedard (2006) / Condie (2005) fractal Archean TTG proto-craton nucleation,
+// and backstop-confined Stern (2002) / Profeta et al. (2015) overriding-plate arc melt routing via live local buoyancy
+// relief and O(1) reverse-slot gather (1T == NT exact, exact conservation).
 #pragma once
 
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
+#include "column-tectonics/fn/ColumnDecompressionMelting.hpp"
 #include "column-tectonics/fn/CompactTectonicsGeometry.hpp"
 #include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
 #include "column-tectonics/schema/ColumnTectonicsResult.hpp"
@@ -27,22 +30,33 @@
 namespace derivean::simulation::columnTectonics {
 
 struct CrustalDifferentiationWorkspace {
+    static constexpr std::uint8_t activityRidgeBit = 1U << 0U;
+    static constexpr std::uint8_t activitySubductionBit = 1U << 1U;
+    static constexpr std::uint8_t activityArcheanTtgBit = 1U << 2U;
+    static constexpr std::uint8_t activityDecompressionMeltBit = 1U << 3U;
+
     std::vector<double> baseBasaltDelta;
     std::vector<double> baseFelsicDelta;
     std::vector<double> baseMantleDelta;
     std::vector<double> baseCrustEnergyDelta;
     std::vector<double> baseMantleEnergyDelta;
     std::vector<double> cellFreshRidgeFraction;
+    std::vector<double> cellDecompressionMeltMass;
+    std::vector<double> cellArcheanTtgMass;
     std::vector<double> cellSubductionFelsicRecycleFraction;
     std::vector<double> cellArcFelsicMass;
+    std::vector<double> cellSelfArcCeilingMeters;
     std::vector<double> cellCrustSpecificEnergy;
     std::vector<double> cellMantleSpecificEnergy;
     std::vector<double> cellIncomingArcLimiter;
     std::vector<std::array<double, 6U>> cellRawOverridingShare;
-    std::vector<std::uint8_t> cellBaseActivityFlags; // 0 = inactive, 1 = ridge, 2 = subduction, 3 = Archean TTG
+    std::vector<std::uint8_t> cellBaseActivityFlags; // Bitmask of activity*Bit flags
     std::vector<std::uint8_t> cellHasOverridingArc;  // 0 = none, 1 = distributes positive overriding arc flux
     std::vector<std::uint8_t> chunkHasActiveArc;
     std::vector<double> chunkRidgeEmplaced;
+    std::vector<double> chunkDecompressionMeltEmplaced;
+    std::vector<double> chunkAmbientReferenceWeightedTemperature;
+    std::vector<double> chunkAmbientReferenceWeight;
     std::vector<double> chunkBasaltRecycled;
     std::vector<double> chunkArcProduced;
     std::vector<double> chunkArcheanTtgProduced;
@@ -56,8 +70,11 @@ struct CrustalDifferentiationWorkspace {
             baseCrustEnergyDelta.resize(cellCount);
             baseMantleEnergyDelta.resize(cellCount);
             cellFreshRidgeFraction.resize(cellCount);
+            cellDecompressionMeltMass.resize(cellCount);
+            cellArcheanTtgMass.resize(cellCount);
             cellSubductionFelsicRecycleFraction.resize(cellCount);
             cellArcFelsicMass.resize(cellCount);
+            cellSelfArcCeilingMeters.resize(cellCount);
             cellCrustSpecificEnergy.resize(cellCount);
             cellMantleSpecificEnergy.resize(cellCount);
             cellIncomingArcLimiter.resize(cellCount);
@@ -68,6 +85,9 @@ struct CrustalDifferentiationWorkspace {
         if (chunkRidgeEmplaced.size() != chunkCount) {
             chunkHasActiveArc.resize(chunkCount);
             chunkRidgeEmplaced.resize(chunkCount);
+            chunkDecompressionMeltEmplaced.resize(chunkCount);
+            chunkAmbientReferenceWeightedTemperature.resize(chunkCount);
+            chunkAmbientReferenceWeight.resize(chunkCount);
             chunkBasaltRecycled.resize(chunkCount);
             chunkArcProduced.resize(chunkCount);
             chunkArcheanTtgProduced.resize(chunkCount);
@@ -107,14 +127,17 @@ inline void recomputeColumnCrustAndMantleTemperatures(planetColumns::PlanetColum
     recomputeColumnCrustAndMantleTemperaturesWithInverseArea(columns, cellIndex, inverseArea);
 }
 
-// Parallel order-independent sparse Jacobi differentiation pass (White, McKenzie & O'Nions 1992; Rapp & Watson 1995;
-// Moyen & Martin 2012; Ito & Kennedy 1971; Stern 2002; Cloos 1993; Clift & Vannucchi 2004; Stern & Scholl 2010).
+// Parallel order-independent sparse Jacobi differentiation pass (White, McKenzie & O'Nions 1992; White & McKenzie
+// 1995; McKenzie & Bickle 1988; Katz, Spiegelman & Langmuir 2003; Rapp & Watson 1995; Moyen & Martin 2012; Ito &
+// Kennedy 1971; Stern 2002; Profeta et al. 2015; Cloos 1993; Clift & Vannucchi 2004; Stern & Scholl 2010; Detrick &
+// Crough 1978).
 inline void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& columns, double ridgeRateFactor,
                                                double subductionRateFactor, CrustalDifferentiationWorkspace& workspace,
                                                ColumnTectonicsStepSummary& summary,
                                                core::WorkQueue* workQueue = nullptr,
                                                const CompactTectonicsGeometry* externalGeometry = nullptr,
-                                               double archeanTtgRateFactor = 0.0) {
+                                               double archeanTtgRateFactor = 0.0,
+                                               double decompressionMeltRateFactor = 0.0) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
     const std::size_t cellChunkCount =
@@ -128,11 +151,39 @@ inline void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
         compactGeometry = ownedGeometry.get();
     }
 
-    const double meanMantleTemperature =
-        archeanTtgRateFactor > 0.0
-            ? planetColumns::computeSolidAngleWeightedMean(grid.cellSolidAnglesSteradians,
-                                                           columns.mantleTemperatureKelvin, 1600.0, workQueue)
-            : 1600.0;
+    double meanMantleTemperature = 1600.0;
+    double ambientReferenceMantleTemperature = 1600.0;
+    if (archeanTtgRateFactor > 0.0 || decompressionMeltRateFactor > 0.0) {
+        meanMantleTemperature = planetColumns::computeSolidAngleWeightedMean(
+            grid.cellSolidAnglesSteradians, columns.mantleTemperatureKelvin, 1600.0, workQueue);
+        if (decompressionMeltRateFactor > 0.0) {
+            planetColumns::dispatchDeterministicChunks(
+                cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+                [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                    world::CompensatedSum localWeightedTemperature{};
+                    world::CompensatedSum localWeight{};
+                    for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                        const double felsicRatio =
+                            columns.felsicThicknessMeters[cellIndex] / decompressionAmbientReferenceFelsicScaleMeters;
+                        const double smoothWeight =
+                            grid.cellSolidAnglesSteradians[cellIndex] / (1.0 + felsicRatio * felsicRatio);
+                        world::accumulate(localWeightedTemperature,
+                                          smoothWeight * columns.mantleTemperatureKelvin[cellIndex]);
+                        world::accumulate(localWeight, smoothWeight);
+                    }
+                    workspace.chunkAmbientReferenceWeightedTemperature[chunkIndex] =
+                        world::combined(localWeightedTemperature);
+                    workspace.chunkAmbientReferenceWeight[chunkIndex] = world::combined(localWeight);
+                });
+            const double totalReferenceWeight =
+                planetColumns::sumDeterministicChunkTotals(workspace.chunkAmbientReferenceWeight);
+            ambientReferenceMantleTemperature =
+                totalReferenceWeight > 0.0
+                    ? (planetColumns::sumDeterministicChunkTotals(workspace.chunkAmbientReferenceWeightedTemperature) /
+                       totalReferenceWeight)
+                    : meanMantleTemperature;
+        }
+    }
     const auto evaluateSmoothStep = [](double value) noexcept -> double {
         const double clamped = std::clamp(value, 0.0, 1.0);
         return clamped * clamped * (3.0 - 2.0 * clamped);
@@ -142,16 +193,30 @@ inline void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
     constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
     constexpr double minimumLithosphereMeters = planetColumns::minimumLithosphereThicknessMeters;
     constexpr double cratonicKeelMaturityFelsicScaleMeters = equilibriumRidgeBasaltThicknessMeters;
+    const double surfaceGravity = columns.parameters.surfaceGravityMetersPerSecondSquared;
     const double zeroLiquidSolidFraction = 1.0 - columnThermal::smoothMeltMobilityFactor(0.0);
 
     const std::uint32_t* incidentNeighbors = compactGeometry->cellIncidentNeighbors.data();
     const std::uint8_t* incidentReverseSlots = compactGeometry->cellIncidentReverseSlots.data();
+    const auto computeNeighborMeanFelsicMeters = [&](std::uint32_t columnIndex) noexcept -> double {
+        const std::uint8_t count = grid.cellPolygonVertexCounts[columnIndex];
+        if (count == 0U) {
+            return 0.0;
+        }
+        const std::size_t base = static_cast<std::size_t>(columnIndex) * 6U;
+        double sumMeters = 0.0;
+        for (std::uint8_t slot = 0U; slot < count; ++slot) {
+            sumMeters += columns.felsicThicknessMeters[incidentNeighbors[base + slot]];
+        }
+        return sumMeters / static_cast<double>(count);
+    };
 
-    // Pass 1 (Cells): Sparse read-only evaluation of ridge emplacement, subduction recycling, and raw arc shares.
+    // Pass 1 (Cells): Sparse read-only evaluation of ridge/decompression melt, TTG, subduction recycling, and arcs.
     planetColumns::dispatchDeterministicChunks(
         cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             world::CompensatedSum localRidgeEmplaced{};
+            world::CompensatedSum localDecompressionEmplaced{};
             world::CompensatedSum localBasaltRecycled{};
             std::uint8_t localHasActiveArc = 0U;
 
@@ -159,40 +224,50 @@ inline void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
                 workspace.cellBaseActivityFlags[cellIndex] = 0U;
                 workspace.cellHasOverridingArc[cellIndex] = 0U;
                 workspace.cellFreshRidgeFraction[cellIndex] = 0.0;
+                workspace.cellDecompressionMeltMass[cellIndex] = 0.0;
+                workspace.cellArcheanTtgMass[cellIndex] = 0.0;
+                workspace.cellSubductionFelsicRecycleFraction[cellIndex] = 0.0;
+                workspace.cellArcFelsicMass[cellIndex] = 0.0;
+                workspace.cellSelfArcCeilingMeters[cellIndex] = 0.0;
 
                 const double basaltThickness = columns.basaltThicknessMeters[cellIndex];
                 const double felsicThickness = columns.felsicThicknessMeters[cellIndex];
                 const double totalCrustThickness = basaltThickness + felsicThickness;
                 const double lithosphereThickness = columns.lithosphereThicknessMeters[cellIndex];
+                const double area = std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
+                const double mantleMass = columns.mantleMassKilograms[cellIndex];
+                const double mantleSpecificEnergy =
+                    columns.mantleInternalEnergyJoules[cellIndex] / std::max(mantleMass, 1.0);
 
+                double localBasaltDelta = 0.0;
+                double localFelsicDelta = 0.0;
+                double localMantleDelta = 0.0;
+                double localCrustEnergyDelta = 0.0;
+                double localMantleEnergyDelta = 0.0;
+                std::uint8_t activityMask = 0U;
+
+                // 1. Passive mid-ocean ridge decompression replenishment up to equilibrium 7 km baseline.
+                double postRidgeBasaltThickness = basaltThickness;
                 if (ridgeRateFactor > 0.0 && totalCrustThickness < equilibriumRidgeBasaltThicknessMeters &&
                     lithosphereThickness > 1000.0) {
-                    const double area = std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
                     const double missingThickness = equilibriumRidgeBasaltThicknessMeters - totalCrustThickness;
-                    const double mantleMass = columns.mantleMassKilograms[cellIndex];
                     const double emplacedMass =
                         std::min(ridgeRateFactor * missingThickness * basaltDensity * area, 0.10 * mantleMass);
                     if (emplacedMass > 0.0) {
-                        const double mantleSpecificEnergy =
-                            columns.mantleInternalEnergyJoules[cellIndex] / std::max(mantleMass, 1.0);
                         const double transferredEnergy = emplacedMass * mantleSpecificEnergy;
-                        workspace.baseBasaltDelta[cellIndex] = emplacedMass;
-                        workspace.baseFelsicDelta[cellIndex] = 0.0;
-                        workspace.baseMantleDelta[cellIndex] = -emplacedMass;
-                        workspace.baseCrustEnergyDelta[cellIndex] = transferredEnergy;
-                        workspace.baseMantleEnergyDelta[cellIndex] = -transferredEnergy;
-                        workspace.cellSubductionFelsicRecycleFraction[cellIndex] = 0.0;
-                        workspace.cellArcFelsicMass[cellIndex] = 0.0;
-                        workspace.cellBaseActivityFlags[cellIndex] = 1U;
+                        localBasaltDelta += emplacedMass;
+                        localMantleDelta -= emplacedMass;
+                        localCrustEnergyDelta += transferredEnergy;
+                        localMantleEnergyDelta -= transferredEnergy;
+                        activityMask |= CrustalDifferentiationWorkspace::activityRidgeBit;
                         world::accumulate(localRidgeEmplaced, emplacedMass);
 
                         const double updatedCrustMass = columns.basaltMassKilograms[cellIndex] +
                                                         columns.felsicMassKilograms[cellIndex] + emplacedMass;
-                        const double freshRidgeFraction =
+                        workspace.cellFreshRidgeFraction[cellIndex] =
                             std::clamp(emplacedMass / std::max(updatedCrustMass, 1.0), 0.0, 1.0);
-                        workspace.cellFreshRidgeFraction[cellIndex] = freshRidgeFraction;
+                        postRidgeBasaltThickness += (emplacedMass / area) / basaltDensity;
                     }
-                    continue;
                 }
 
                 const double eclogiteMaturityFraction = computeEclogitizationMaturityFraction(lithosphereThickness);
@@ -200,221 +275,321 @@ inline void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
                     lowerCrustEclogiteAnatexisBasaltThresholdMeters +
                     eclogiteMaturityFraction *
                         (subductionRecyclingBasaltThresholdMeters - lowerCrustEclogiteAnatexisBasaltThresholdMeters);
+                const double effectiveThermalLid =
+                    lithosphereThickness + columns.cratonicKeelThicknessMeters[cellIndex];
+                const double decompressionExcessMeters =
+                    (decompressionMeltRateFactor > 0.0 && lithosphereThickness > 1000.0)
+                        ? computeBuoyantDecompressionMeltExcessMeters(
+                              columns.mantleTemperatureKelvin[cellIndex], ambientReferenceMantleTemperature,
+                              effectiveThermalLid, basaltThickness, felsicThickness, surfaceGravity)
+                        : 0.0;
+                const double baselineRidgeBasaltMeters =
+                    std::max(0.0, equilibriumRidgeBasaltThicknessMeters - felsicThickness);
+                const double decompressionTargetBasaltMeters =
+                    decompressionExcessMeters > 0.0 ? (baselineRidgeBasaltMeters + decompressionExcessMeters) : 0.0;
+                const double effectiveRecyclingThreshold =
+                    std::max(effectiveThreshold, decompressionTargetBasaltMeters);
                 const bool needsBasaltSubduction =
-                    (subductionRateFactor > 0.0) && (basaltThickness > effectiveThreshold);
+                    (subductionRateFactor > 0.0) && (basaltThickness > effectiveRecyclingThreshold);
                 const bool needsFelsicDelamination =
                     (subductionRateFactor > 0.0) && (felsicThickness > lowerCrustDelaminationFelsicThresholdMeters);
-
-                if (!needsBasaltSubduction && !needsFelsicDelamination) {
-                    // Hot early-Archean plume / oceanic-plateau TTG proto-craton nucleation (Bedard 2006; Condie
-                    // 2005; Moyen & Martin 2012): strictly gated by hot Archean mantle (> 1810 K), buoyant upwelling
-                    // (> +25 K above global mean), and sharp fractal fabric peaks (> 0.40) with continuous fractal
-                    // relief modulation so compact irregular proto-cratons nucleate without flat plateau balloons.
-                    if (archeanTtgRateFactor > 0.0 && lithosphereThickness > 8'000.0) {
-                        const double mantleTemperature = columns.mantleTemperatureKelvin[cellIndex];
-                        const double archeanTemperatureGate =
-                            evaluateSmoothStep((mantleTemperature - archeanTtgMinimumMantleTemperatureKelvin) /
-                                               archeanTtgTemperatureRampKelvin);
-                        const double plumeUpwellingGate = evaluateSmoothStep(
-                            ((mantleTemperature - meanMantleTemperature) - archeanTtgPlumeExcessThresholdKelvin) /
-                            archeanTtgPlumeExcessRampKelvin);
-                        const double fabricValue = columns.lithosphereFabric[cellIndex];
-                        const double fabricGate =
-                            evaluateSmoothStep((fabricValue - archeanTtgFabricThreshold) / archeanTtgFabricRamp);
-                        const double combinedGate = archeanTemperatureGate * plumeUpwellingGate * fabricGate;
-                        if (combinedGate > 1.0e-4) {
-                            const double fractalExcess = std::clamp((fabricValue - archeanTtgFabricThreshold) /
-                                                                        std::max(1.0 - archeanTtgFabricThreshold, 0.1),
-                                                                    0.0, 1.0);
-                            const double targetTtgThickness =
-                                archeanTtgTargetThicknessMeters * fabricGate * (0.45 + 0.55 * fractalExcess);
-                            if (felsicThickness < targetTtgThickness) {
-                                const double liquidFraction = columns.surfaceLiquidFraction[cellIndex];
-                                const double solidFraction =
-                                    liquidFraction == 0.0
-                                        ? zeroLiquidSolidFraction
-                                        : (1.0 - columnThermal::smoothMeltMobilityFactor(liquidFraction));
-                                if (solidFraction > 0.25) {
-                                    const double area = std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
-                                    const double mantleMass = columns.mantleMassKilograms[cellIndex];
-                                    const double missingThickness = targetTtgThickness - felsicThickness;
-                                    const double differentiatedMass =
-                                        std::min(archeanTtgRateFactor * combinedGate * solidFraction *
-                                                     missingThickness * felsicDensity * area,
-                                                 0.05 * mantleMass);
-                                    if (differentiatedMass > 0.0) {
-                                        const double mantleSpecificEnergy =
-                                            columns.mantleInternalEnergyJoules[cellIndex] / std::max(mantleMass, 1.0);
-                                        const double transferredEnergy = differentiatedMass * mantleSpecificEnergy;
-                                        workspace.baseBasaltDelta[cellIndex] = 0.0;
-                                        workspace.baseFelsicDelta[cellIndex] = differentiatedMass;
-                                        workspace.baseMantleDelta[cellIndex] = -differentiatedMass;
-                                        workspace.baseCrustEnergyDelta[cellIndex] = transferredEnergy;
-                                        workspace.baseMantleEnergyDelta[cellIndex] = -transferredEnergy;
-                                        workspace.cellSubductionFelsicRecycleFraction[cellIndex] = 0.0;
-                                        workspace.cellArcFelsicMass[cellIndex] = 0.0;
-                                        workspace.cellBaseActivityFlags[cellIndex] = 3U;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    continue;
-                }
 
                 const double liquidFraction = columns.surfaceLiquidFraction[cellIndex];
                 const double solidFraction = liquidFraction == 0.0
                                                  ? zeroLiquidSolidFraction
                                                  : (1.0 - columnThermal::smoothMeltMobilityFactor(liquidFraction));
-                if (!(solidFraction > 0.05)) {
-                    continue;
-                }
 
-                const double area = std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
-                const double preSubductionBasaltMass = columns.basaltMassKilograms[cellIndex];
-                const double preSubductionFelsicMass = columns.felsicMassKilograms[cellIndex];
-                double totalSubductedBasalt = 0.0;
-                if (needsBasaltSubduction) {
-                    const double excessThickness = basaltThickness - effectiveThreshold;
-                    totalSubductedBasalt =
-                        std::min(preSubductionBasaltMass,
-                                 subductionRateFactor * solidFraction * excessThickness * basaltDensity * area);
-                }
-
-                const double slabLoad = columns.slabPullLoadKilogramsPerSquareMeter[cellIndex];
-                const double slabLoadCoupling = slabLoad > 0.0 ? (slabLoad / (slabLoad + 5.0e5)) : 0.0;
-                const double deepAnatexisScale =
-                    std::clamp((basaltThickness - 0.85 * lowerCrustEclogiteAnatexisBasaltThresholdMeters) /
-                                   std::max(0.25 * lowerCrustEclogiteAnatexisBasaltThresholdMeters, 1.0),
-                               0.0, 1.0);
-                const double deepAnatexisWeight =
-                    deepAnatexisScale * deepAnatexisScale * (3.0 - 2.0 * deepAnatexisScale);
-                const double effectiveArcConversion =
-                    subductionArcFelsicConversionFraction * std::max(slabLoadCoupling, deepAnatexisWeight);
-                const double arcFelsicMass = effectiveArcConversion * totalSubductedBasalt;
-                const double recycledToMantleMass = totalSubductedBasalt - arcFelsicMass;
-                const double preSubductionCrustMass = preSubductionBasaltMass + preSubductionFelsicMass;
-                const double crustSpecificEnergy =
-                    preSubductionCrustMass > 0.0
-                        ? (columns.crustInternalEnergyJoules[cellIndex] / preSubductionCrustMass)
-                        : 0.0;
-
-                const double subductedBasaltFraction = totalSubductedBasalt / std::max(preSubductionBasaltMass, 1.0);
-                constexpr double subductableVeneerThicknessLimitMeters = 2'500.0;
-                double veneerSubductability = 0.0;
-                if (needsBasaltSubduction && felsicThickness < subductableVeneerThicknessLimitMeters) {
-                    const double thinFraction = (subductableVeneerThicknessLimitMeters - felsicThickness) /
-                                                subductableVeneerThicknessLimitMeters;
-                    veneerSubductability = thinFraction * thinFraction * eclogiteMaturityFraction;
-                }
-                const double subductionFelsicRecycleFraction =
-                    needsBasaltSubduction
-                        ? std::clamp(std::max(subductedBasaltFraction * slabLoadCoupling,
-                                              0.15 * subductionRateFactor * solidFraction * veneerSubductability),
-                                     0.0, 0.95)
-                        : 0.0;
-                double recycledFelsicMass = preSubductionFelsicMass * subductionFelsicRecycleFraction;
-
-                // Kay & Kay (1993) / Houseman & Molnar (1997) / Krystopowicz & Currie (2013) conservative nonlinear
-                // Rayleigh-Taylor lower-crustal eclogite delamination above 48 km felsic crust (~55 km total crust):
-                // exact closed-form Bernoulli ODE solution for dx/du = -x * (1 + 2*(x/S)^2) with u = f_solid*dt/tau,
-                // strictly semigroup-invariant to advection substepCount.
-                if (needsFelsicDelamination) {
-                    const double excessDelaminationMeters =
-                        felsicThickness - lowerCrustDelaminationFelsicThresholdMeters;
-                    const double normalizedExcess =
-                        excessDelaminationMeters / lowerCrustDelaminationNonlinearExcessScaleMeters;
-                    const double baseRetention = std::clamp(1.0 - subductionRateFactor, 1.0e-12, 1.0);
-                    const double decayFactor = std::pow(baseRetention, solidFraction);
-                    const double decayFactorSquared = decayFactor * decayFactor;
-                    const double remainingExcessMeters =
-                        (excessDelaminationMeters * decayFactor) /
-                        std::sqrt(1.0 + 2.0 * normalizedExcess * normalizedExcess * (1.0 - decayFactorSquared));
-                    const double removedExcessMeters = std::max(0.0, excessDelaminationMeters - remainingExcessMeters);
-                    const double delaminatedFelsicMass =
-                        std::min(std::max(0.0, preSubductionFelsicMass - recycledFelsicMass),
-                                 removedExcessMeters * felsicDensity * area);
-                    recycledFelsicMass += delaminatedFelsicMass;
-                }
-                if (!(totalSubductedBasalt > 0.0) && !(recycledFelsicMass > 0.0)) {
-                    continue;
-                }
-                const double felsicRecycleFraction =
-                    preSubductionFelsicMass > 0.0 ? std::clamp(recycledFelsicMass / preSubductionFelsicMass, 0.0, 0.95)
-                                                  : 0.0;
-                const double recycledEnergy = (recycledToMantleMass + recycledFelsicMass) * crustSpecificEnergy;
-
-                workspace.baseBasaltDelta[cellIndex] = -totalSubductedBasalt;
-                workspace.baseFelsicDelta[cellIndex] = -recycledFelsicMass;
-                workspace.cellSubductionFelsicRecycleFraction[cellIndex] = felsicRecycleFraction;
-                workspace.baseMantleDelta[cellIndex] = recycledToMantleMass + recycledFelsicMass;
-                workspace.baseCrustEnergyDelta[cellIndex] = -recycledEnergy;
-                workspace.baseMantleEnergyDelta[cellIndex] = recycledEnergy;
-                workspace.cellArcFelsicMass[cellIndex] = arcFelsicMass;
-                workspace.cellCrustSpecificEnergy[cellIndex] = crustSpecificEnergy;
-                workspace.cellBaseActivityFlags[cellIndex] = 2U;
-                world::accumulate(localBasaltRecycled, recycledToMantleMass);
-
-                const auto computeLiveLocalBuoyancyHeightMeters = [&](std::uint32_t index) noexcept -> double {
-                    constexpr double mantleDensity = planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
-                    constexpr double basaltBuoyancyFactor =
-                        (mantleDensity - planetColumns::referenceBasaltDensityKilogramsPerCubicMeter) / mantleDensity;
-                    constexpr double felsicBuoyancyFactor =
-                        (mantleDensity - planetColumns::referenceFelsicDensityKilogramsPerCubicMeter) / mantleDensity;
-                    const double thermalSubsidence = 0.5 * planetColumns::mantleThermalExpansionCoefficientPerKelvin *
-                                                     std::max(0.0, columns.mantleTemperatureKelvin[index] -
-                                                                       columns.surfaceTemperatureKelvin[index]) *
-                                                     columns.lithosphereThicknessMeters[index];
-                    const double keelLift =
-                        (planetColumns::cratonicKeelDensityDeficitKilogramsPerCubicMeter / mantleDensity) *
-                        columns.cratonicKeelThicknessMeters[index];
-                    return basaltBuoyancyFactor * columns.basaltThicknessMeters[index] +
-                           felsicBuoyancyFactor * columns.felsicThicknessMeters[index] -
-                           std::max(0.0, thermalSubsidence - keelLift);
-                };
-
-                const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
-                const std::size_t baseSlot = cellIndex * 6U;
-                double overridingWeightSum = 0.0;
-                std::array<double, 6U> overridingWeights{};
-                const double selfBuoyancyHeight =
-                    computeLiveLocalBuoyancyHeightMeters(static_cast<std::uint32_t>(cellIndex));
-                const double slabLoadScale = std::max(slabLoad, 1.0e5);
-
-                for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-                    const std::uint32_t neighborIndex = incidentNeighbors[baseSlot + slot];
-                    const double buoyancyAdvantage =
-                        std::max(0.0, slabLoad - columns.slabPullLoadKilogramsPerSquareMeter[neighborIndex]);
-                    const double elevationAdvantage =
-                        std::max(0.0, computeLiveLocalBuoyancyHeightMeters(neighborIndex) - selfBuoyancyHeight);
-                    const double overridingBaseWeight = buoyancyAdvantage / slabLoadScale + elevationAdvantage / 1000.0;
-                    const double neighborFelsic = columns.felsicThicknessMeters[neighborIndex];
-                    // Bounded saturating continental focus (<= 3x) with hydrostatic magmatic arc ceiling at 36 km
-                    // felsic (~43 km total arc crust; Profeta et al. 2015; Jagoutz & Kelemen 2015; Ryan 1987) spreads
-                    // volcanic-arc magmatism across the overriding margin instead of building 14+ km single-cell arcs.
-                    const double continentalFocus =
-                        overridingBaseWeight > 0.0 ? (1.0 + 2.0 * (neighborFelsic / (neighborFelsic + 8'000.0))) : 0.0;
-                    const double capacityTaper = std::clamp((maximumArcMagmaticFelsicThicknessMeters - neighborFelsic) /
-                                                                maximumArcMagmaticFelsicThicknessMeters,
-                                                            0.0, 1.0);
-                    const double weight = overridingBaseWeight * continentalFocus * capacityTaper;
-                    overridingWeights[slot] = weight;
-                    overridingWeightSum += weight;
-                }
-                if (overridingWeightSum > 0.0 && arcFelsicMass > 0.0) {
-                    // Emplace 100% of subduction volcanic-arc magma onto the overriding plate wedge (Stern 2002)
-                    // rather than dumping un-routed remainder onto the subducting oceanic trench floor.
-                    auto& rawShares = workspace.cellRawOverridingShare[cellIndex];
-                    for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-                        rawShares[slot] = arcFelsicMass * (overridingWeights[slot] / overridingWeightSum);
+                // 2. Buoyant mantle-upwelling & thinned-rift adiabatic decompression melting (White & McKenzie 1995;
+                //    McKenzie & Bickle 1988; Katz et al. 2003): evaluated jointly with ridge replenishment (zero 7 km
+                //    rift cliff), strictly zero when sub-solidus, and semigroup-invariant in solidFraction.
+                if (!needsBasaltSubduction && !needsFelsicDelamination) {
+                    const double missingDecompressionBasalt =
+                        decompressionExcessMeters > 0.0
+                            ? std::min(decompressionExcessMeters,
+                                       std::max(0.0, decompressionTargetBasaltMeters - postRidgeBasaltThickness))
+                            : 0.0;
+                    if (missingDecompressionBasalt > 0.0 && solidFraction > 0.10) {
+                        const double remainingMantleMass = std::max(0.0, mantleMass + localMantleDelta);
+                        const double decompressionRetention =
+                            std::clamp(1.0 - decompressionMeltRateFactor, 1.0e-12, 1.0);
+                        const double effectiveDecompressionFraction =
+                            1.0 - std::pow(decompressionRetention, solidFraction);
+                        const double emplacedMass =
+                            std::min(effectiveDecompressionFraction * missingDecompressionBasalt * basaltDensity * area,
+                                     0.05 * remainingMantleMass);
+                        if (emplacedMass > 0.0) {
+                            const double transferredEnergy = emplacedMass * mantleSpecificEnergy;
+                            localBasaltDelta += emplacedMass;
+                            localMantleDelta -= emplacedMass;
+                            localCrustEnergyDelta += transferredEnergy;
+                            localMantleEnergyDelta -= transferredEnergy;
+                            workspace.cellDecompressionMeltMass[cellIndex] = emplacedMass;
+                            activityMask |= CrustalDifferentiationWorkspace::activityDecompressionMeltBit;
+                            world::accumulate(localDecompressionEmplaced, emplacedMass);
+                        }
                     }
-                    workspace.cellHasOverridingArc[cellIndex] = 1U;
-                    localHasActiveArc = 1U;
+                }
+
+                // 3. Hot early-Archean upwelling TTG proto-craton nucleation (Bedard 2006; Condie 2005; Moyen &
+                //    Martin 2012): strictly gated by hot Archean mantle (> 1810 K), buoyant upwelling (> +25 K above
+                //    global mean), and sharp fractal fabric peaks (> 0.40). Evaluated independently of
+                //    needsBasaltSubduction so relaxing Archean mafic plateaus never starve proto-craton growth.
+                if (!needsFelsicDelamination && archeanTtgRateFactor > 0.0 && lithosphereThickness > 8'000.0 &&
+                    solidFraction > 0.25) {
+                    const double mantleTemperature = columns.mantleTemperatureKelvin[cellIndex];
+                    const double archeanTemperatureGate =
+                        evaluateSmoothStep((mantleTemperature - archeanTtgMinimumMantleTemperatureKelvin) /
+                                           archeanTtgTemperatureRampKelvin);
+                    const double plumeUpwellingGate = evaluateSmoothStep(
+                        ((mantleTemperature - meanMantleTemperature) - archeanTtgPlumeExcessThresholdKelvin) /
+                        archeanTtgPlumeExcessRampKelvin);
+                    const double fabricValue = columns.lithosphereFabric[cellIndex];
+                    const double fabricGate =
+                        evaluateSmoothStep((fabricValue - archeanTtgFabricThreshold) / archeanTtgFabricRamp);
+                    const double combinedGate = archeanTemperatureGate * plumeUpwellingGate * fabricGate;
+                    if (combinedGate > 1.0e-4) {
+                        const double fractalExcess = std::clamp((fabricValue - archeanTtgFabricThreshold) /
+                                                                    std::max(1.0 - archeanTtgFabricThreshold, 0.1),
+                                                                0.0, 1.0);
+                        const double targetTtgThickness =
+                            archeanTtgTargetThicknessMeters * fabricGate * (0.45 + 0.55 * fractalExcess);
+                        if (felsicThickness < targetTtgThickness) {
+                            const double remainingMantleMass = std::max(0.0, mantleMass + localMantleDelta);
+                            const double missingThickness = targetTtgThickness - felsicThickness;
+                            const double differentiatedMass =
+                                std::min(archeanTtgRateFactor * combinedGate * solidFraction * missingThickness *
+                                             felsicDensity * area,
+                                         0.05 * remainingMantleMass);
+                            if (differentiatedMass > 0.0) {
+                                const double transferredEnergy = differentiatedMass * mantleSpecificEnergy;
+                                localFelsicDelta += differentiatedMass;
+                                localMantleDelta -= differentiatedMass;
+                                localCrustEnergyDelta += transferredEnergy;
+                                localMantleEnergyDelta -= transferredEnergy;
+                                workspace.cellArcheanTtgMass[cellIndex] = differentiatedMass;
+                                activityMask |= CrustalDifferentiationWorkspace::activityArcheanTtgBit;
+                            }
+                        }
+                    }
+                }
+
+                // 4. Convergent subduction recycling, deep-Moho eclogite anatexis, and nonlinear RT delamination.
+                if ((needsBasaltSubduction || needsFelsicDelamination) && solidFraction > 0.05) {
+                    const double preSubductionBasaltMass = columns.basaltMassKilograms[cellIndex];
+                    const double preSubductionFelsicMass = columns.felsicMassKilograms[cellIndex];
+                    const double baseRetention = std::clamp(1.0 - subductionRateFactor, 1.0e-12, 1.0);
+                    double totalSubductedBasalt = 0.0;
+                    if (needsBasaltSubduction) {
+                        const double excessThickness = basaltThickness - effectiveRecyclingThreshold;
+                        const double startMobility =
+                            computeCrustRecyclingMobility(columns.brittleDamage[cellIndex], totalCrustThickness);
+                        const double minimumPossibleTotalCrust = std::max(0.0, totalCrustThickness - excessThickness);
+                        const double endMobility =
+                            computeCrustRecyclingMobility(columns.brittleDamage[cellIndex], minimumPossibleTotalCrust);
+                        double remainingExcessMeters = excessThickness;
+                        if (std::abs(endMobility - startMobility) <= 1.0e-12) {
+                            remainingExcessMeters *= std::pow(baseRetention, startMobility * solidFraction);
+                        } else {
+                            // 4-stage 2nd-order exponential-midpoint sub-integration across the 24-34 km deep-Moho
+                            // mobility ramp keeps 1x5 Myr vs 4x1.25 Myr substep drift below ~30 m (~3 m isostatic).
+                            constexpr std::uint32_t stageCount = 4U;
+                            const double stageExponentScale = solidFraction / static_cast<double>(stageCount);
+                            const double fixedBaseCrust = totalCrustThickness - excessThickness;
+                            for (std::uint32_t stage = 0U; stage < stageCount; ++stage) {
+                                const double stageMobility = computeCrustRecyclingMobility(
+                                    columns.brittleDamage[cellIndex], fixedBaseCrust + remainingExcessMeters);
+                                const double midpointExcess =
+                                    remainingExcessMeters *
+                                    std::pow(baseRetention, 0.5 * stageMobility * stageExponentScale);
+                                const double midpointMobility = computeCrustRecyclingMobility(
+                                    columns.brittleDamage[cellIndex], fixedBaseCrust + midpointExcess);
+                                remainingExcessMeters *= std::pow(baseRetention, midpointMobility * stageExponentScale);
+                            }
+                        }
+                        const double removedExcessMeters = std::max(0.0, excessThickness - remainingExcessMeters);
+                        totalSubductedBasalt =
+                            std::min(preSubductionBasaltMass, removedExcessMeters * basaltDensity * area);
+                    }
+
+                    const double slabLoad = columns.slabPullLoadKilogramsPerSquareMeter[cellIndex];
+                    const double slabLoadCoupling = slabLoad > 0.0 ? (slabLoad / (slabLoad + 5.0e5)) : 0.0;
+                    const double damageRatio =
+                        std::clamp(columns.brittleDamage[cellIndex] / recyclingBoundaryDamageScale, 0.0, 1.0);
+                    const double boundaryDamageWeight = damageRatio * damageRatio * (3.0 - 2.0 * damageRatio);
+                    // Gate mafic arc/anatectic felsic differentiation strictly on (a) damaged convergent plate
+                    // boundaries (subducting slab pull OR thickened > 9.35-12.1 km basalt in active Archean/Proterozoic
+                    // convergent zones, both multiplied by boundaryDamageWeight) OR (b) deep eclogite Moho pressure
+                    // (> 24-34 km total crust, ~0.68-0.95 GPa; Rapp & Watson 1995), so intact drifting 10-19 km oceanic
+                    // plateaus (damage == 0, totalCrust < 24 km) produce exact 0.0 spurious arc felsic and keels.
+                    const double boundaryBasaltAnatexisScale =
+                        std::clamp((basaltThickness - 0.85 * lowerCrustEclogiteAnatexisBasaltThresholdMeters) /
+                                       std::max(0.25 * lowerCrustEclogiteAnatexisBasaltThresholdMeters, 1.0),
+                                   0.0, 1.0);
+                    const double boundaryBasaltAnatexisWeight = boundaryDamageWeight * boundaryBasaltAnatexisScale *
+                                                                boundaryBasaltAnatexisScale *
+                                                                (3.0 - 2.0 * boundaryBasaltAnatexisScale);
+                    const double deepMohoAnatexisScale =
+                        std::clamp((totalCrustThickness - deepMohoEclogiteTotalCrustThresholdMeters) /
+                                       std::max(deepMohoEclogiteTotalCrustRampMeters, 1.0),
+                                   0.0, 1.0);
+                    const double deepAnatexisWeight =
+                        deepMohoAnatexisScale * deepMohoAnatexisScale * (3.0 - 2.0 * deepMohoAnatexisScale);
+                    const double effectiveArcConversion =
+                        subductionArcFelsicConversionFraction *
+                        std::max(std::max(slabLoadCoupling * boundaryDamageWeight, boundaryBasaltAnatexisWeight),
+                                 deepAnatexisWeight);
+                    const double arcFelsicMass = effectiveArcConversion * totalSubductedBasalt;
+                    const double recycledToMantleMass = totalSubductedBasalt - arcFelsicMass;
+                    const double preSubductionCrustMass = preSubductionBasaltMass + preSubductionFelsicMass;
+                    const double crustSpecificEnergy =
+                        preSubductionCrustMass > 0.0
+                            ? (columns.crustInternalEnergyJoules[cellIndex] / preSubductionCrustMass)
+                            : 0.0;
+
+                    const double subductedBasaltFraction =
+                        totalSubductedBasalt / std::max(preSubductionBasaltMass, 1.0);
+                    constexpr double subductableVeneerThicknessLimitMeters = 2'500.0;
+                    double veneerSubductability = 0.0;
+                    if (needsBasaltSubduction && felsicThickness < subductableVeneerThicknessLimitMeters) {
+                        const double thinFraction = (subductableVeneerThicknessLimitMeters - felsicThickness) /
+                                                    subductableVeneerThicknessLimitMeters;
+                        // Pelagic veneer subduction requires active slab negative buoyancy or a damaged convergent
+                        // boundary so intact Archean upwelling proto-cratons are not recycled into the mantle.
+                        veneerSubductability = thinFraction * thinFraction * eclogiteMaturityFraction *
+                                               std::max(slabLoadCoupling, boundaryDamageWeight);
+                    }
+                    const double subductionFelsicRecycleFraction =
+                        needsBasaltSubduction
+                            ? std::clamp(std::max(subductedBasaltFraction * slabLoadCoupling,
+                                                  0.15 * subductionRateFactor * solidFraction * veneerSubductability),
+                                         0.0, 0.95)
+                            : 0.0;
+                    double recycledFelsicMass = preSubductionFelsicMass * subductionFelsicRecycleFraction;
+
+                    // Kay & Kay (1993) / Houseman & Molnar (1997) / Krystopowicz & Currie (2013) conservative nonlinear
+                    // Rayleigh-Taylor lower-crustal eclogite delamination above 48 km felsic crust (~55 km total
+                    // crust): exact closed-form Bernoulli ODE solution for dx/du = -x * (1 + 2*(x/S)^2) with
+                    // u = f_solid*dt/tau, strictly semigroup-invariant to advection substepCount.
+                    if (needsFelsicDelamination) {
+                        const double excessDelaminationMeters =
+                            felsicThickness - lowerCrustDelaminationFelsicThresholdMeters;
+                        const double normalizedExcess =
+                            excessDelaminationMeters / lowerCrustDelaminationNonlinearExcessScaleMeters;
+                        const double decayFactor = std::pow(baseRetention, solidFraction);
+                        const double decayFactorSquared = decayFactor * decayFactor;
+                        const double remainingExcessMeters =
+                            (excessDelaminationMeters * decayFactor) /
+                            std::sqrt(1.0 + 2.0 * normalizedExcess * normalizedExcess * (1.0 - decayFactorSquared));
+                        const double removedExcessMeters =
+                            std::max(0.0, excessDelaminationMeters - remainingExcessMeters);
+                        const double delaminatedFelsicMass =
+                            std::min(std::max(0.0, preSubductionFelsicMass - recycledFelsicMass),
+                                     removedExcessMeters * felsicDensity * area);
+                        recycledFelsicMass += delaminatedFelsicMass;
+                    }
+                    if (totalSubductedBasalt > 0.0 || recycledFelsicMass > 0.0) {
+                        const double felsicRecycleFraction =
+                            preSubductionFelsicMass > 0.0
+                                ? std::clamp(recycledFelsicMass / preSubductionFelsicMass, 0.0, 0.95)
+                                : 0.0;
+                        const double recycledEnergy = (recycledToMantleMass + recycledFelsicMass) * crustSpecificEnergy;
+
+                        localBasaltDelta -= totalSubductedBasalt;
+                        localFelsicDelta -= recycledFelsicMass;
+                        localMantleDelta += recycledToMantleMass + recycledFelsicMass;
+                        localCrustEnergyDelta -= recycledEnergy;
+                        localMantleEnergyDelta += recycledEnergy;
+                        workspace.cellSubductionFelsicRecycleFraction[cellIndex] = felsicRecycleFraction;
+                        workspace.cellArcFelsicMass[cellIndex] = arcFelsicMass;
+                        workspace.cellSelfArcCeilingMeters[cellIndex] =
+                            arcFelsicMass > 0.0
+                                ? computeConfinedMagmaticFelsicCeilingMeters(
+                                      computeNeighborMeanFelsicMeters(static_cast<std::uint32_t>(cellIndex)))
+                                : 0.0;
+                        workspace.cellCrustSpecificEnergy[cellIndex] = crustSpecificEnergy;
+                        activityMask |= CrustalDifferentiationWorkspace::activitySubductionBit;
+                        world::accumulate(localBasaltRecycled, recycledToMantleMass);
+
+                        const auto computeLiveLocalBuoyancyHeightMeters = [&](std::uint32_t index) noexcept -> double {
+                            constexpr double mantleDensity =
+                                planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
+                            constexpr double basaltBuoyancyFactor =
+                                (mantleDensity - planetColumns::referenceBasaltDensityKilogramsPerCubicMeter) /
+                                mantleDensity;
+                            constexpr double felsicBuoyancyFactor =
+                                (mantleDensity - planetColumns::referenceFelsicDensityKilogramsPerCubicMeter) /
+                                mantleDensity;
+                            const double thermalSubsidence =
+                                0.5 * planetColumns::mantleThermalExpansionCoefficientPerKelvin *
+                                std::max(0.0, columns.mantleTemperatureKelvin[index] -
+                                                  columns.surfaceTemperatureKelvin[index]) *
+                                columns.lithosphereThicknessMeters[index];
+                            const double keelLift =
+                                (planetColumns::cratonicKeelDensityDeficitKilogramsPerCubicMeter / mantleDensity) *
+                                columns.cratonicKeelThicknessMeters[index];
+                            return basaltBuoyancyFactor * columns.basaltThicknessMeters[index] +
+                                   felsicBuoyancyFactor * columns.felsicThicknessMeters[index] -
+                                   std::max(0.0, thermalSubsidence - keelLift);
+                        };
+
+                        const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
+                        const std::size_t baseSlot = cellIndex * 6U;
+                        double overridingWeightSum = 0.0;
+                        std::array<double, 6U> overridingWeights{};
+                        const double selfBuoyancyHeight =
+                            computeLiveLocalBuoyancyHeightMeters(static_cast<std::uint32_t>(cellIndex));
+                        const double slabLoadScale = std::max(slabLoad, 1.0e5);
+
+                        for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                            const std::uint32_t neighborIndex = incidentNeighbors[baseSlot + slot];
+                            const double buoyancyAdvantage =
+                                std::max(0.0, slabLoad - columns.slabPullLoadKilogramsPerSquareMeter[neighborIndex]);
+                            const double elevationAdvantage =
+                                std::max(0.0, computeLiveLocalBuoyancyHeightMeters(neighborIndex) - selfBuoyancyHeight);
+                            const double overridingBaseWeight =
+                                buoyancyAdvantage / slabLoadScale + elevationAdvantage / 1000.0;
+                            const double neighborFelsic = columns.felsicThicknessMeters[neighborIndex];
+                            const double neighborArcCeilingMeters = computeConfinedMagmaticFelsicCeilingMeters(
+                                computeNeighborMeanFelsicMeters(neighborIndex));
+                            // Bounded saturating continental focus (<= 3x) with lateral-backstop-confined hydrostatic
+                            // magmatic ceiling (18 km unconfined -> 30 km continental margin; Stern 2002; Profeta et
+                            // al. 2015; Ryan 1987) prevents isolated 1-cell oceanic arcs from towering to +7.5 km.
+                            const double continentalFocus =
+                                overridingBaseWeight > 0.0 ? (1.0 + 2.0 * (neighborFelsic / (neighborFelsic + 8'000.0)))
+                                                           : 0.0;
+                            const double capacityTaper = std::clamp((neighborArcCeilingMeters - neighborFelsic) /
+                                                                        std::max(neighborArcCeilingMeters, 1.0),
+                                                                    0.0, 1.0);
+                            const double weight = overridingBaseWeight * continentalFocus * capacityTaper;
+                            overridingWeights[slot] = weight;
+                            overridingWeightSum += weight;
+                        }
+                        if (overridingWeightSum > 0.0 && arcFelsicMass > 0.0) {
+                            // Emplace 100% of subduction volcanic-arc magma onto the overriding plate wedge (Stern
+                            // 2002) rather than dumping un-routed remainder onto the subducting oceanic trench floor.
+                            auto& rawShares = workspace.cellRawOverridingShare[cellIndex];
+                            for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                                rawShares[slot] = arcFelsicMass * (overridingWeights[slot] / overridingWeightSum);
+                            }
+                            workspace.cellHasOverridingArc[cellIndex] = 1U;
+                            localHasActiveArc = 1U;
+                        }
+                    }
+                }
+
+                if (activityMask != 0U) {
+                    workspace.baseBasaltDelta[cellIndex] = localBasaltDelta;
+                    workspace.baseFelsicDelta[cellIndex] = localFelsicDelta;
+                    workspace.baseMantleDelta[cellIndex] = localMantleDelta;
+                    workspace.baseCrustEnergyDelta[cellIndex] = localCrustEnergyDelta;
+                    workspace.baseMantleEnergyDelta[cellIndex] = localMantleEnergyDelta;
+                    workspace.cellBaseActivityFlags[cellIndex] = activityMask;
                 }
             }
 
             workspace.chunkHasActiveArc[chunkIndex] = localHasActiveArc;
             workspace.chunkRidgeEmplaced[chunkIndex] = world::combined(localRidgeEmplaced);
+            workspace.chunkDecompressionMeltEmplaced[chunkIndex] = world::combined(localDecompressionEmplaced);
             workspace.chunkBasaltRecycled[chunkIndex] = world::combined(localBasaltRecycled);
         });
 
@@ -447,9 +622,12 @@ inline void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
                         continue;
                     }
                     const double receiverArea = std::max(grid.cellAreasSquareMeters[receiver], 1.0);
-                    const double receiverCapacity = std::max(0.0, maximumArcMagmaticFelsicThicknessMeters -
-                                                                      columns.felsicThicknessMeters[receiver]) *
-                                                    felsicDensity * receiverArea;
+                    const double receiverArcCeilingMeters =
+                        computeConfinedMagmaticFelsicCeilingMeters(computeNeighborMeanFelsicMeters(receiver));
+                    const double receiverCapacity =
+                        std::max(0.0, (receiverArcCeilingMeters - columns.felsicThicknessMeters[receiver]) *
+                                              felsicDensity * receiverArea -
+                                          workspace.cellArcheanTtgMass[receiver]);
                     const double mantleMass = columns.mantleMassKilograms[receiver];
                     const double maximumIncoming = std::min(receiverCapacity, 0.10 * mantleMass);
                     workspace.cellIncomingArcLimiter[receiver] =
@@ -460,7 +638,8 @@ inline void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
             });
     }
 
-    // Pass 3 (Cells): Gather finalized outgoing + incoming arc transfers and atomically commit active columns.
+    // Pass 3 (Cells): Gather finalized incoming + outgoing arc transfers jointly under one ceiling and atomically
+    // commit.
     const std::uint8_t* baseFlagsPointer = workspace.cellBaseActivityFlags.data();
     const std::uint8_t* hasArcPointer = workspace.cellHasOverridingArc.data();
     planetColumns::dispatchDeterministicChunks(
@@ -479,20 +658,53 @@ inline void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
                 double crustEnergyChange = 0.0;
                 double mantleEnergyChange = 0.0;
                 double freshRidgeFraction = 0.0;
+                double decompressionMeltMass = 0.0;
                 double recycleFraction = 0.0;
+                double incomingArcFelsicMass = 0.0;
 
                 const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[selfCell];
                 const std::size_t baseSlot = cellIndex * 6U;
 
+                // Gather finalized incoming overriding arc shares FIRST so local anatexis shares the same remaining
+                // magmatic ceiling capacity without double-counting receiverCapacity.
+                if (hasAnyActiveArc) {
+                    for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                        const std::uint32_t sender = incidentNeighbors[baseSlot + slot];
+                        if (hasArcPointer[sender] == 0U) {
+                            continue;
+                        }
+                        const std::uint8_t reverseSlot = incidentReverseSlots[baseSlot + slot];
+                        const double rawShare = workspace.cellRawOverridingShare[sender][reverseSlot];
+                        if (!(rawShare > 0.0)) {
+                            continue;
+                        }
+                        const double share = rawShare * workspace.cellIncomingArcLimiter[selfCell];
+                        if (share > 0.0) {
+                            incomingArcFelsicMass += share;
+                            felsicChange += share;
+                            mantleChange -= share;
+                            crustEnergyChange += share * workspace.cellCrustSpecificEnergy[sender];
+                            mantleEnergyChange -= share * workspace.cellMantleSpecificEnergy[selfCell];
+                        }
+                    }
+                }
+
                 if (baseFlag != 0U) {
-                    basaltChange = workspace.baseBasaltDelta[selfCell];
-                    felsicChange = workspace.baseFelsicDelta[selfCell];
-                    mantleChange = workspace.baseMantleDelta[selfCell];
-                    crustEnergyChange = workspace.baseCrustEnergyDelta[selfCell];
-                    mantleEnergyChange = workspace.baseMantleEnergyDelta[selfCell];
-                    if (baseFlag == 1U) {
+                    basaltChange += workspace.baseBasaltDelta[selfCell];
+                    felsicChange += workspace.baseFelsicDelta[selfCell];
+                    mantleChange += workspace.baseMantleDelta[selfCell];
+                    crustEnergyChange += workspace.baseCrustEnergyDelta[selfCell];
+                    mantleEnergyChange += workspace.baseMantleEnergyDelta[selfCell];
+                    if ((baseFlag & CrustalDifferentiationWorkspace::activityRidgeBit) != 0U) {
                         freshRidgeFraction = workspace.cellFreshRidgeFraction[selfCell];
-                    } else if (baseFlag == 2U) {
+                    }
+                    if ((baseFlag & CrustalDifferentiationWorkspace::activityDecompressionMeltBit) != 0U) {
+                        decompressionMeltMass = workspace.cellDecompressionMeltMass[selfCell];
+                    }
+                    if ((baseFlag & CrustalDifferentiationWorkspace::activityArcheanTtgBit) != 0U) {
+                        world::accumulate(localArcheanTtgProduced, workspace.cellArcheanTtgMass[selfCell]);
+                    }
+                    if ((baseFlag & CrustalDifferentiationWorkspace::activitySubductionBit) != 0U) {
                         recycleFraction = workspace.cellSubductionFelsicRecycleFraction[selfCell];
                         const double arcFelsicMass = workspace.cellArcFelsicMass[selfCell];
                         if (arcFelsicMass > 0.0) {
@@ -517,9 +729,12 @@ inline void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
                                 }
                             }
                             const double area = std::max(grid.cellAreasSquareMeters[selfCell], 1.0);
-                            const double localCapacity = std::max(0.0, maximumArcMagmaticFelsicThicknessMeters -
-                                                                           columns.felsicThicknessMeters[selfCell]) *
-                                                         felsicDensity * area;
+                            const double selfArcCeilingMeters = workspace.cellSelfArcCeilingMeters[selfCell];
+                            const double localCapacity =
+                                std::max(0.0, selfArcCeilingMeters - columns.felsicThicknessMeters[selfCell]) *
+                                felsicDensity * area;
+                            const double remainingLocalCapacity = std::max(
+                                0.0, localCapacity - incomingArcFelsicMass - workspace.cellArcheanTtgMass[selfCell]);
                             const double remainingArc = std::max(0.0, arcFelsicMass - distributedMass);
                             // Emplace local anatectic felsic melt ONLY inside already-thickened crust (> 12 km,
                             // lower-crustal delamination/anatexis; Moyen & Martin 2012); any un-routed trench excess
@@ -527,7 +742,7 @@ inline void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
                             // felsic veneer onto the subducting ocean floor (Stern 2002; Rapp & Watson 1995).
                             const bool hasLocalAnatecticRoot = columns.felsicThicknessMeters[selfCell] > 12'000.0;
                             const double localFelsic =
-                                hasLocalAnatecticRoot ? std::min(remainingArc, localCapacity) : 0.0;
+                                hasLocalAnatecticRoot ? std::min(remainingArc, remainingLocalCapacity) : 0.0;
                             const double overflowToMantle = remainingArc - localFelsic;
                             felsicChange += localFelsic;
                             if (overflowToMantle > 0.0) {
@@ -539,35 +754,11 @@ inline void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
                             }
                             world::accumulate(localArcProduced, distributedMass + localFelsic);
                         }
-                    } else if (baseFlag == 3U) {
-                        world::accumulate(localArcheanTtgProduced, felsicChange);
-                    }
-                }
-
-                // Gather finalized incoming overriding arc shares via O(1) reverse slot using immutable Pass-1/2 data.
-                if (hasAnyActiveArc) {
-                    for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-                        const std::uint32_t sender = incidentNeighbors[baseSlot + slot];
-                        if (hasArcPointer[sender] == 0U) {
-                            continue;
-                        }
-                        const std::uint8_t reverseSlot = incidentReverseSlots[baseSlot + slot];
-                        const double rawShare = workspace.cellRawOverridingShare[sender][reverseSlot];
-                        if (!(rawShare > 0.0)) {
-                            continue;
-                        }
-                        const double share = rawShare * workspace.cellIncomingArcLimiter[selfCell];
-                        if (share > 0.0) {
-                            felsicChange += share;
-                            mantleChange -= share;
-                            crustEnergyChange += share * workspace.cellCrustSpecificEnergy[sender];
-                            mantleEnergyChange -= share * workspace.cellMantleSpecificEnergy[selfCell];
-                        }
                     }
                 }
 
                 if (basaltChange == 0.0 && felsicChange == 0.0 && mantleChange == 0.0 && freshRidgeFraction == 0.0 &&
-                    recycleFraction == 0.0) {
+                    decompressionMeltMass == 0.0 && recycleFraction == 0.0) {
                     continue;
                 }
 
@@ -583,20 +774,43 @@ inline void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
                     std::max(1.0, columns.mantleInternalEnergyJoules[selfCell] + mantleEnergyChange);
 
                 const double inverseArea = 1.0 / std::max(grid.cellAreasSquareMeters[selfCell], 1.0);
+                const double updatedCrustMassPerArea =
+                    (columns.basaltMassKilograms[selfCell] + columns.felsicMassKilograms[selfCell]) * inverseArea;
+                const double addedDecompressionMassPerArea = decompressionMeltMass * inverseArea;
                 if (freshRidgeFraction > 0.0) {
-                    const double updatedCrustMassPerArea =
-                        (columns.basaltMassKilograms[selfCell] + columns.felsicMassKilograms[selfCell]) * inverseArea;
+                    const double postRidgeCrustMassPerArea =
+                        std::max(0.0, updatedCrustMassPerArea - addedDecompressionMassPerArea);
                     columns.crustAgeSeconds[selfCell] *= (1.0 - freshRidgeFraction);
                     columns.brittleDamage[selfCell] *= (1.0 - freshRidgeFraction);
                     columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[selfCell] =
                         columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[selfCell] *
                             (1.0 - freshRidgeFraction) +
-                        updatedCrustMassPerArea * freshRidgeFraction;
+                        postRidgeCrustMassPerArea * freshRidgeFraction;
                     columns.cratonicKeelThicknessMeters[selfCell] *= (1.0 - freshRidgeFraction);
                     columns.lithosphereThicknessMeters[selfCell] =
                         std::max(minimumLithosphereMeters,
                                  columns.lithosphereThicknessMeters[selfCell] * (1.0 - freshRidgeFraction) +
                                      youngRidgeLithosphereThicknessMeters * freshRidgeFraction);
+                }
+                if (decompressionMeltMass > 0.0) {
+                    // Adiabatic decompression melt partitions strictly 35% into locally compensated Moho underplating
+                    // and 65% into unrelaxed surface volcanic edifice load flexing a Watts (2001) moat, preserving any
+                    // pre-existing Weissel & Karner (1989) flexural rift unloading (R_0 > M_0) continuously at
+                    // decompressionMeltMass -> 0^+, with exact semigroup-invariant conductive swell lid thinning
+                    // toward 25 km (Detrick & Crough 1978).
+                    columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[selfCell] +=
+                        decompressionMeltUnderplateFraction * addedDecompressionMassPerArea;
+                    if (columns.lithosphereThicknessMeters[selfCell] >
+                        decompressionMeltLithosphereThinningFloorMeters) {
+                        const double addedDecompressionBasaltMeters = addedDecompressionMassPerArea / basaltDensity;
+                        const double rejuvenationRetention = std::exp(
+                            -addedDecompressionBasaltMeters / decompressionMeltLithosphereRejuvenationScaleMeters);
+                        columns.lithosphereThicknessMeters[selfCell] =
+                            decompressionMeltLithosphereThinningFloorMeters +
+                            (columns.lithosphereThicknessMeters[selfCell] -
+                             decompressionMeltLithosphereThinningFloorMeters) *
+                                rejuvenationRetention;
+                    }
                 }
                 if (recycleFraction > 0.0) {
                     columns.cratonicKeelThicknessMeters[selfCell] *= (1.0 - recycleFraction);
@@ -608,13 +822,16 @@ inline void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
                     const double updatedCrustMass =
                         columns.basaltMassKilograms[selfCell] + columns.felsicMassKilograms[selfCell];
                     // Magmatic arc emplacement partitions ~50% into deep Moho underplating (locally compensated;
-                    // Watts 2001 Ch. 5) and ~50% into upper-crustal volcanic edifice loading that flexes the plate.
-                    const double underplateBlend =
-                        0.5 * std::clamp(felsicChange / std::max(updatedCrustMass, 1.0), 0.0, 1.0);
-                    const double updatedCrustMassPerArea = updatedCrustMass * inverseArea;
+                    // Watts 2001 Ch. 5) and ~50% into upper-crustal volcanic edifice loading that flexes the plate,
+                    // keeping any co-occurring unrelaxed decompression volcanic load strictly decoupled.
+                    const double felsicBlendDenominator = std::max(updatedCrustMass - decompressionMeltMass, 1.0);
+                    const double underplateBlend = 0.5 * std::clamp(felsicChange / felsicBlendDenominator, 0.0, 1.0);
+                    const double felsicBlendTargetMassPerArea =
+                        updatedCrustMassPerArea -
+                        (1.0 - decompressionMeltUnderplateFraction) * addedDecompressionMassPerArea;
                     columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[selfCell] =
                         columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[selfCell] * (1.0 - underplateBlend) +
-                        updatedCrustMassPerArea * underplateBlend;
+                        felsicBlendTargetMassPerArea * underplateBlend;
                     const double maturityRatio = newFelsicMeters / cratonicKeelMaturityFelsicScaleMeters;
                     const double maturityWeight =
                         (maturityRatio * maturityRatio) / (1.0 + maturityRatio * maturityRatio);
@@ -633,6 +850,8 @@ inline void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
         });
 
     summary.ridgeBasaltEmplacedKilograms += planetColumns::sumDeterministicChunkTotals(workspace.chunkRidgeEmplaced);
+    summary.decompressionMeltEmplacedKilograms +=
+        planetColumns::sumDeterministicChunkTotals(workspace.chunkDecompressionMeltEmplaced);
     summary.subductedBasaltRecycledKilograms +=
         planetColumns::sumDeterministicChunkTotals(workspace.chunkBasaltRecycled) +
         planetColumns::sumDeterministicChunkTotals(workspace.chunkOverflowRecycled);

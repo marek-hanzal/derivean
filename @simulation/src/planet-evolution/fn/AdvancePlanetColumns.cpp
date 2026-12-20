@@ -105,6 +105,7 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
             std::max(result.tectonics.maximumSlabPullLoadKilogramsPerSquareMeter,
                      tectonics->maximumSlabPullLoadKilogramsPerSquareMeter);
         result.tectonics.ridgeBasaltEmplacedKilograms += tectonics->ridgeBasaltEmplacedKilograms;
+        result.tectonics.decompressionMeltEmplacedKilograms += tectonics->decompressionMeltEmplacedKilograms;
         result.tectonics.subductedBasaltRecycledKilograms += tectonics->subductedBasaltRecycledKilograms;
         result.tectonics.arcFelsicProducedKilograms += tectonics->arcFelsicProducedKilograms;
         result.tectonics.archeanTtgFelsicProducedKilograms += tectonics->archeanTtgFelsicProducedKilograms;

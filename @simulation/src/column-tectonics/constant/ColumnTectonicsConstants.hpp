@@ -21,7 +21,6 @@ namespace derivean::simulation::columnTectonics {
 inline constexpr double intactLithosphereViscosityPascalSeconds = 2.0e23;
 inline constexpr double faultShearZoneWidthMeters = 22'000.0;
 inline constexpr double faultShearZoneViscosityPascalSeconds = 1.0e20;
-inline constexpr double fracturedFaultViscosityRatio = 1.0e-2;
 
 [[nodiscard]] inline double computeEdgeFaultViscosityRatio(double edgeCenterDistanceMeters) noexcept {
     const double clampedDistance = std::max(edgeCenterDistanceMeters, 1.0);
@@ -52,22 +51,46 @@ inline constexpr double equilibriumRidgeBasaltThicknessMeters = planetColumns::i
 inline constexpr double ridgeDecompressionEmplacementTimescaleSeconds = 1.0e6 * chronology::secondsPerJulianYear;
 inline constexpr double youngRidgeLithosphereThicknessMeters = 6'000.0;
 
-// Oceanic subduction recycling, lower-crustal eclogite delamination, and arc felsic differentiation (Rapp & Watson
-// 1995; Moyen & Martin 2012; Ito & Kennedy 1971; Stern 2002; Stern & Scholl 2010; Jagoutz & Kelemen 2015; Profeta et
-// al. 2015; Kay & Kay 1993; Houseman & Molnar 1997; Krystopowicz & Currie 2013): excess thickened basalt (> 9-11 km)
-// recycles into mantle while 9.5% of subducting mafic flux differentiates into overriding-plate volcanic arcs capped
-// hydrostatically at 36 km felsic (~43 km total arc crust; higher Himalayan roots build strictly via continental
-// collision), and overthickened collisional crust (> 48 km felsic) undergoes nonlinear Rayleigh-Taylor eclogite
-// delamination conservatively back into the mantle so peaks stay capped physically near ~7-9.5 km across L5..L6.
+// Subduction recycling, lower-crustal eclogite delamination, and arc felsic differentiation (Rapp & Watson 1995;
+// Moyen & Martin 2012; Ito & Kennedy 1971; Stern 2002 Sec. 6; Stern & Scholl 2010; Jagoutz & Kelemen 2015; Profeta et
+// al. 2015 Fig. 1; Ryan 1987; Kay & Kay 1993; Houseman & Molnar 1997; Krystopowicz & Currie 2013): excess thickened
+// mafic crust (> 9-11 km) recycles rapidly (4 Myr) along damaged convergent boundaries (brittleDamage >= 0.25) and
+// a model deep-Moho ramp (24-34 km total crust, ~0.68-0.95 GPa, bridging shallow plateaus into the Rapp & Watson 1995
+// 8-32 kbar metabasalt dehydration-melting and >= 12 kbar garnet/eclogitic restite regime) while relaxing 4x slower
+// (tau / 0.25 = 16 Myr) in intact shallow plate interiors so drifting hotspot chains persist across basins without
+// spawning spurious arc felsic differentiation. Model overriding-plate magmatic felsic ceilings saturate
+// hydrostatically with lateral continental backstop confinement: 18 km unconfined to 30 km continent-backed felsic
+// (~25-37 km total crust with 7 km mafic basement, motivated by Stern 2002 Sec. 6 ~20-35 km intra-oceanic arcs and
+// Profeta et al. 2015 Fig. 1 Moho-depth arc trends); higher collisional roots delaminate nonlinearly above 48 km.
 inline constexpr double subductionRecyclingBasaltThresholdMeters = 9'000.0;
 inline constexpr double lowerCrustEclogiteAnatexisBasaltThresholdMeters = 11'000.0;
 inline constexpr double lowerCrustDelaminationFelsicThresholdMeters = 48'000.0;
 inline constexpr double lowerCrustDelaminationNonlinearExcessScaleMeters = 8'000.0;
 inline constexpr double subductionRecyclingTimescaleSeconds = 4.0e6 * chronology::secondsPerJulianYear;
 inline constexpr double subductionArcFelsicConversionFraction = 0.095;
-inline constexpr double subductionVolcanicArcOffsetMeters = 140'000.0;
-inline constexpr double maximumArcMagmaticFelsicThicknessMeters = 36'000.0;
-inline constexpr double maximumFelsicCrustThicknessMeters = 65'000.0;
+inline constexpr double unconfinedMagmaticFelsicCeilingMeters = 18'000.0;
+inline constexpr double confinedMagmaticFelsicCeilingMeters = 30'000.0;
+inline constexpr double intactInteriorCrustRecyclingMobility = 0.25;
+inline constexpr double recyclingBoundaryDamageScale = 0.25;
+inline constexpr double deepMohoEclogiteTotalCrustThresholdMeters = 24'000.0;
+inline constexpr double deepMohoEclogiteTotalCrustRampMeters = 10'000.0;
+
+// Anhydrous peridotite adiabatic decompression melting beneath buoyant mantle upwellings and thinned rifts (White &
+// McKenzie 1995, JGR 100(B9):17543-17585; McKenzie & Bickle 1988, J. Petrol. 29:625-679; Katz, Spiegelman & Langmuir
+// 2003 Table 2 via catalog forsteriteEquationOfState; Detrick & Crough 1978; Watts 2001): integrated directly over the
+// super-solidus upwelling interval [H_lid, z_sol] up to the upper-mantle 14 GPa transition zone, strictly zero when
+// sub-solidus, partitioned 35% Moho underplating / 65% surface flexural load with semigroup-invariant lid thinning.
+inline constexpr double decompressionMeltMaximumPressurePascals = 14.0e9;
+inline constexpr double maximumDecompressionMeltExcessThicknessMeters = 12'000.0;
+inline constexpr double decompressionMeltEmplacementTimescaleSeconds = 15.0e6 * chronology::secondsPerJulianYear;
+inline constexpr double decompressionMeltUnderplateFraction = 0.35;
+inline constexpr double decompressionMeltLithosphereThinningFloorMeters = 25'000.0;
+inline constexpr double decompressionMeltLithosphereRejuvenationScaleMeters = 20'000.0;
+inline constexpr double decompressionAmbientReferenceFelsicScaleMeters = 5'000.0;
+// Model separation threshold for passive ambient upper-mantle convective scatter (+25 K within the ~250 K global
+// ridge temperature variability of Dalton, Langmuir & Gale 2014 and Farnetani 1997): prevents mild background
+// convection cells from triggering intraplate oceanic plateau volcanism while keeping genuine buoyant plumes active.
+inline constexpr double decompressionMeltAmbientScatterBandKelvin = 25.0;
 
 // Hot early-Archean plume / oceanic-plateau TTG proto-craton nucleation (Bedard 2006; Condie 2005; Moyen & Martin
 // 2012): active strictly during the hot Archean (T_m > 1810 K) over buoyant upwellings (T_m - T_mean > 25 K) and
@@ -95,6 +118,9 @@ inline constexpr double plateBoundaryPhaseFieldWidthMeters = 90'000.0;
 // abyssal ocean margins, building flat bimodal shields while active convergent orogens continue towering to +4..+7 km.
 inline constexpr double lowerCrustContinentalConfinementScaleMeters = 5'000.0;
 inline constexpr double continentalPlatformBaseThicknessMeters = 27'000.0;
+inline constexpr double trappedBasinNeighborFelsicThresholdMeters = 12'000.0;
+inline constexpr std::uint8_t trappedBasinMaximumOpenNeighbors = 1U;
+inline constexpr double trappedBasinConfinementFloor = 0.18;
 inline constexpr double continentalDenudationDiffusivitySquareMetersPerSecond = 1.6e-5;
 inline constexpr double bulkContinentalRadiogenicHeatProductionWattsPerCubicMeter = 0.8e-6;
 inline constexpr double continentalCrustThermalConductivityWattsPerMeterKelvin = 2.5;

@@ -8,6 +8,7 @@ struct ColumnTectonicsStepSummary {
     double maximumPlateSpeedMetersPerSecond = 0.0;
     double maximumSlabPullLoadKilogramsPerSquareMeter = 0.0;
     double ridgeBasaltEmplacedKilograms = 0.0;
+    double decompressionMeltEmplacedKilograms = 0.0;
     double subductedBasaltRecycledKilograms = 0.0;
     double arcFelsicProducedKilograms = 0.0;
     double archeanTtgFelsicProducedKilograms = 0.0;

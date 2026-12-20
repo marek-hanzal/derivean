@@ -1,4 +1,4 @@
-// Cohesive parallel 4-pass fused CFL-substepped crustal transport owner (~605 lines): precomputes constant-velocity
+// Cohesive parallel 4-pass fused CFL-substepped crustal transport owner (616 lines): precomputes constant-velocity
 // compact edge transport tables once per step, fuses MUSCL TVD gradients + lower-crustal spreading + advection raw
 // edge transfers, evaluates canonical antisymmetric edge transfers, 2nd-order TVD advected brittle damage & fractal
 // lithosphere fabric with local discrete maximum principle, McKenzie (1978) divergent lithospheric thinning, and live
@@ -83,6 +83,7 @@ struct CrustalAdvectionWorkspace {
     std::vector<CellTransferSnapshot> cellSnapshots;
     std::vector<double> cellExcessOrogenThicknessMeters;
     std::vector<double> cellBaseDiffusivitySquareMetersPerSecond;
+    std::vector<std::uint8_t> cellIsTrappedBasinPocket;
     std::vector<std::uint8_t> chunkHasActiveOrogen;
 
     void resize(std::uint32_t cellCount, std::size_t edgeCount, std::size_t cellChunkCount) {
@@ -99,6 +100,7 @@ struct CrustalAdvectionWorkspace {
             cellSnapshots.resize(cellCount);
             cellExcessOrogenThicknessMeters.resize(cellCount);
             cellBaseDiffusivitySquareMetersPerSecond.resize(cellCount);
+            cellIsTrappedBasinPocket.resize(cellCount);
         }
         if (chunkHasActiveOrogen.size() != cellChunkCount) {
             chunkHasActiveOrogen.resize(cellChunkCount);
@@ -132,6 +134,8 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
     const double ridgeRateFactor = 1.0 - std::exp(-substepDuration / ridgeDecompressionEmplacementTimescaleSeconds);
     const double subductionRateFactor = 1.0 - std::exp(-substepDuration / subductionRecyclingTimescaleSeconds);
     const double archeanTtgRateFactor = 1.0 - std::exp(-substepDuration / archeanTtgDifferentiationTimescaleSeconds);
+    const double decompressionMeltRateFactor =
+        1.0 - std::exp(-substepDuration / decompressionMeltEmplacementTimescaleSeconds);
 
     const double gravity = columns.parameters.surfaceGravityMetersPerSecondSquared;
     constexpr double basaltDensity = planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
@@ -207,6 +211,8 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
                         columns.cratonicKeelThicknessMeters, edgeRiftOpeningFactor, columns.lithosphereFabric,
                         columns.brittleDamage);
                     const std::uint32_t columnIndex = static_cast<std::uint32_t>(cellIndex);
+                    workspace.cellIsTrappedBasinPocket[columnIndex] =
+                        isColumnTrappedContinentalPocket(columns, *compactGeometry, columnIndex);
                     if (evaluateColumnLowerCrustSpreadingMetrics(
                             columns, columnIndex, gravity, felsicBuoyancyDensity, felsicPotentialFactor,
                             workspace.cellExcessOrogenThicknessMeters[columnIndex],
@@ -282,7 +288,8 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
                         hasAnyActiveOrogen
                             ? evaluateEdgeRawLowerCrustSpreadingMassKilograms(
                                   columns, edgeMetricsPointer[edgeIndex], workspace.cellExcessOrogenThicknessMeters,
-                                  workspace.cellBaseDiffusivitySquareMetersPerSecond, substepDuration)
+                                  workspace.cellBaseDiffusivitySquareMetersPerSecond, substepDuration,
+                                  workspace.cellIsTrappedBasinPocket)
                             : 0.0;
 
                     rawTransfersPointer[edgeIndex] = EdgeRawTransferPacket{
@@ -585,10 +592,11 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
                 }
             });
 
-        // Sparse differentiation pass (ridge decompression basalt, subduction recycling, RT delamination, Archean TTG).
+        // Sparse differentiation pass (ridge basalt, adiabatic decompression melt, subduction recycling, RT
+        // delamination, TTG).
         differentiateCrustalColumnsSubstep(columns, ridgeRateFactor, subductionRateFactor,
                                            workspace.differentiationWorkspace, summary, workQueue,
-                                           compactGeometry.get(), archeanTtgRateFactor);
+                                           compactGeometry.get(), archeanTtgRateFactor, decompressionMeltRateFactor);
     }
 }
 

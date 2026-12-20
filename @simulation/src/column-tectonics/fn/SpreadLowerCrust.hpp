@@ -1,8 +1,7 @@
 // Cohesive parallel Bird (1991) lower-crustal Poiseuille gravitational spreading & Culling (1960) / Flemings & Jordan
-// (1989) base-level continental denudation owner (~302 lines): evaluates per-cell Arrhenian Moho diffusivity and
-// Molnar & Lyon-Caen brittle support once per continental column and emits strictly mass-conserving,
-// bitwise-deterministic signed edge felsic transfers via compact geometry and zero-scatter gather. Exposes per-column
-// and per-edge primitives for fused advection+spreading substeps.
+// (1989) base-level continental denudation owner (342 lines): evaluates per-cell Arrhenian Moho diffusivity, Molnar &
+// Lyon-Caen brittle support, and trapped intra-continental foreland-pocket enclosure once per column, emitting strictly
+// mass-conserving, bitwise-deterministic signed edge felsic transfers via compact geometry and zero-scatter gather.
 #pragma once
 
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
@@ -26,6 +25,7 @@ namespace derivean::simulation::columnTectonics {
 struct LowerCrustalSpreadingWorkspace {
     std::vector<double> cellExcessOrogenThicknessMeters;
     std::vector<double> cellBaseDiffusivitySquareMetersPerSecond;
+    std::vector<std::uint8_t> cellIsTrappedBasinPocket;
     std::vector<double> cellDonorLimiter;
     std::vector<double> cellReceiverLimiter;
     std::vector<double> edgeSignedRawSpreadMassKilograms;
@@ -36,6 +36,7 @@ struct LowerCrustalSpreadingWorkspace {
         if (cellExcessOrogenThicknessMeters.size() != cellCount) {
             cellExcessOrogenThicknessMeters.resize(cellCount);
             cellBaseDiffusivitySquareMetersPerSecond.resize(cellCount);
+            cellIsTrappedBasinPocket.resize(cellCount);
             cellDonorLimiter.resize(cellCount);
             cellReceiverLimiter.resize(cellCount);
         }
@@ -121,11 +122,41 @@ struct LowerCrustalSpreadingWorkspace {
     return true;
 }
 
+// Classifies whether a column is a geometrically enclosed intermontane/foreland pocket with at most one non-continental
+// neighbor (continentalNeighbors + 1 >= neighborCount, i.e., >= 5/6 on hexagons, >= 4/5 on pentagons; >= 12 km felsic),
+// distinguishing trapped interior suture pockets from open passive margins and 2-open-side coastal fjords.
+// Early-outs strictly above the exact C^0 crossover where quadratic confinement already exceeds
+// trappedBasinConfinementFloor (~3.69 km felsic) so basin-fill diffusivity stays C^0-continuous and monotonic
+// everywhere.
+[[nodiscard]] inline std::uint8_t isColumnTrappedContinentalPocket(const planetColumns::PlanetColumns& columns,
+                                                                   const CompactTectonicsGeometry& compactGeometry,
+                                                                   std::uint32_t columnIndex) noexcept {
+    const double felsicThickness = columns.felsicThicknessMeters[columnIndex];
+    const double confinementRatio = felsicThickness / (felsicThickness + lowerCrustContinentalConfinementScaleMeters);
+    if (confinementRatio * confinementRatio >= trappedBasinConfinementFloor) {
+        return 0U;
+    }
+    const std::uint8_t neighborCount = columns.grid->cellPolygonVertexCounts[columnIndex];
+    if (neighborCount <= trappedBasinMaximumOpenNeighbors) {
+        return 0U;
+    }
+    const std::size_t baseSlot = static_cast<std::size_t>(columnIndex) * 6U;
+    std::uint8_t continentalNeighbors = 0U;
+    for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+        const std::uint32_t neighborIndex = compactGeometry.cellIncidentNeighbors[baseSlot + slot];
+        if (columns.felsicThicknessMeters[neighborIndex] >= trappedBasinNeighborFelsicThresholdMeters) {
+            ++continentalNeighbors;
+        }
+    }
+    return (continentalNeighbors + trappedBasinMaximumOpenNeighbors >= neighborCount) ? 1U : 0U;
+}
+
 // Evaluates raw signed spreading mass transfer (+ = first -> second) across one edge using compact 32 B metrics.
 [[nodiscard]] inline double evaluateEdgeRawLowerCrustSpreadingMassKilograms(
     const planetColumns::PlanetColumns& columns, const CompactEdgeMetrics& edgeMetrics,
     std::span<const double> cellExcessOrogenThicknessMeters,
-    std::span<const double> cellBaseDiffusivitySquareMetersPerSecond, double substepDuration) noexcept {
+    std::span<const double> cellBaseDiffusivitySquareMetersPerSecond, double substepDuration,
+    std::span<const std::uint8_t> cellIsTrappedBasinPocket = {}) noexcept {
     constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
     const std::uint32_t first = edgeMetrics.firstCellIndex;
     const std::uint32_t second = edgeMetrics.secondCellIndex;
@@ -138,11 +169,16 @@ struct LowerCrustalSpreadingWorkspace {
     const std::uint32_t receiver = firstIsDonor ? second : first;
     const double receiverFelsic = columns.felsicThicknessMeters[receiver];
     const double donorExcess = cellExcessOrogenThicknessMeters[donor];
-    if (!(receiverFelsic > 500.0) || !(donorExcess > 0.0)) {
+    const bool receiverIsTrappedPocket =
+        receiver < cellIsTrappedBasinPocket.size() && cellIsTrappedBasinPocket[receiver] != 0U;
+    if ((!(receiverFelsic > 500.0) && !receiverIsTrappedPocket) || !(donorExcess > 0.0)) {
         return 0.0;
     }
     const double confinementRatio = receiverFelsic / (receiverFelsic + lowerCrustContinentalConfinementScaleMeters);
-    const double continentalConfinement = confinementRatio * confinementRatio;
+    double continentalConfinement = confinementRatio * confinementRatio;
+    if (receiverIsTrappedPocket) {
+        continentalConfinement = std::max(continentalConfinement, trappedBasinConfinementFloor);
+    }
     const double diffusivity = continentalConfinement * cellBaseDiffusivitySquareMetersPerSecond[donor];
     const double drivingDrop = std::min(std::abs(felsicDifference), donorExcess);
     const double rawMass =
@@ -174,6 +210,8 @@ inline void computeLowerCrustalSpreadingEdgeTransfers(const planetColumns::Plane
             std::uint8_t localActiveOrogen = 0U;
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                 const std::uint32_t columnIndex = static_cast<std::uint32_t>(cellIndex);
+                workspace.cellIsTrappedBasinPocket[columnIndex] =
+                    isColumnTrappedContinentalPocket(columns, *compactGeometry, columnIndex);
                 if (evaluateColumnLowerCrustSpreadingMetrics(
                         columns, columnIndex, gravity, felsicBuoyancyDensity, felsicFactor,
                         workspace.cellExcessOrogenThicknessMeters[columnIndex],
@@ -203,7 +241,8 @@ inline void computeLowerCrustalSpreadingEdgeTransfers(const planetColumns::Plane
             for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
                 workspace.edgeSignedRawSpreadMassKilograms[edgeIndex] = evaluateEdgeRawLowerCrustSpreadingMassKilograms(
                     columns, edgeMetricsPointer[edgeIndex], workspace.cellExcessOrogenThicknessMeters,
-                    workspace.cellBaseDiffusivitySquareMetersPerSecond, substepDuration);
+                    workspace.cellBaseDiffusivitySquareMetersPerSecond, substepDuration,
+                    workspace.cellIsTrappedBasinPocket);
             }
         });
 

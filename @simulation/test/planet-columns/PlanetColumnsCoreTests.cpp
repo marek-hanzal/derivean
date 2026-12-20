@@ -1,4 +1,4 @@
-// Unified planet-columns physics and conservation core regression suite (~3,100 lines): verifies enthalpy, radiative
+// Unified planet-columns physics and conservation core regression suite (3,686 lines): verifies enthalpy, radiative
 // equilibrium, Airy+Pratt isostasy, GPE stiffness derivatives, mantle convection, viscoelastic flexure, visco-plastic
 // plate tectonics, nonlinear Zener damage, exact Bernoulli RT delamination, 1T == 4T bitwise parity, and secular
 // cooling.
@@ -2630,10 +2630,19 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
         const auto balanceBefore = planetColumns::computePlanetColumnBalance(*columns);
         columnTectonics::CrustalDifferentiationWorkspace workspace{};
         columnTectonics::ColumnTectonicsStepSummary summary{};
-        const double ttgRateFactor = 1.0 - std::exp(-(20.0e6 * chronology::secondsPerJulianYear) /
-                                                    columnTectonics::archeanTtgDifferentiationTimescaleSeconds);
-        columnTectonics::differentiateCrustalColumnsSubstep(*columns, 0.0, 0.0, workspace, summary, nullptr, nullptr,
-                                                            ttgRateFactor);
+        const double stepSeconds = 20.0e6 * chronology::secondsPerJulianYear;
+        const double ttgRateFactor =
+            1.0 - std::exp(-stepSeconds / columnTectonics::archeanTtgDifferentiationTimescaleSeconds);
+        const double liveSubductionRate =
+            1.0 - std::exp(-stepSeconds / columnTectonics::subductionRecyclingTimescaleSeconds);
+        const double liveDecompressionRate =
+            1.0 - std::exp(-stepSeconds / columnTectonics::decompressionMeltEmplacementTimescaleSeconds);
+        // Integrate 15 x 20 Myr (300 Myr) with live subduction + decompression melting to verify Archean TTG is never
+        // deadlocked once a mafic plateau builds and subsequently relaxes.
+        for (std::uint32_t stepIndex = 0U; stepIndex < 15U; ++stepIndex) {
+            columnTectonics::differentiateCrustalColumnsSubstep(*columns, 0.0, liveSubductionRate, workspace, summary,
+                                                                nullptr, nullptr, ttgRateFactor, liveDecompressionRate);
+        }
         const auto balanceAfter = planetColumns::computePlanetColumnBalance(*columns);
         const double relativeMassDrift = std::abs(balanceAfter.totalMassKilograms - balanceBefore.totalMassKilograms) /
                                          std::max(balanceBefore.totalMassKilograms, 1.0);
@@ -2651,11 +2660,54 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
         runArcheanTtgCheck(1840.0, 60.0, 0.0);
     requireSimulationCondition(
         failures,
-        hotFelsic > 500.0 && hotKeel > 100.0 && hotMassDrift < 1.0e-13 && hotEnergyDrift < 1.0e-13 &&
+        hotFelsic > 6'000.0 && hotKeel > 6'000.0 && hotMassDrift < 1.0e-12 && hotEnergyDrift < 1.0e-12 &&
             coolFelsic == 0.0 && coolKeel == 0.0 && uniformFelsic == 0.0 && uniformKeel == 0.0 &&
-            coolMassDrift < 1.0e-13 && uniformMassDrift < 1.0e-13,
-        "Archean fractal TTG nucleation grows proto-cratons conservatively at T_m > 1810 K with sharp fabric peaks "
-        "and shuts off cleanly in cool mantle or uniform seed==0 control");
+            coolMassDrift < 1.0e-12 && uniformMassDrift < 1.0e-12,
+        "Archean fractal TTG nucleation grows mature proto-cratons over 300 Myr alongside live decompression melt "
+        "and subduction, and shuts off cleanly in cool mantle or uniform seed==0 control");
+
+    // Verify Archean TTG continuity directly across the basalt recycling threshold (18,999 m vs 19,001 m basalt).
+    auto runTtgAcrossRecyclingThreshold = [&](double initialBasaltMeters) -> double {
+        auto columns = planetColumns::initializePlanetColumns(uniformParameters);
+        const auto& grid = *columns->grid;
+        for (std::uint32_t cellIndex = 0U; cellIndex < columns->columnCount(); ++cellIndex) {
+            const double area = grid.cellAreasSquareMeters[cellIndex];
+            const double basaltMeters = (cellIndex == 0U) ? initialBasaltMeters : 7'000.0;
+            columns->surfaceTemperatureKelvin[cellIndex] = 280.0;
+            columns->mantleTemperatureKelvin[cellIndex] = 1840.0;
+            columns->surfaceLiquidFraction[cellIndex] = 0.0;
+            columns->lithosphereThicknessMeters[cellIndex] = 45'000.0;
+            columns->basaltMassKilograms[cellIndex] = basaltMeters * basaltDensity * area;
+            columns->felsicMassKilograms[cellIndex] = 0.0;
+            columns->cratonicKeelThicknessMeters[cellIndex] = 0.0;
+            columns->lithosphereFabric[cellIndex] = (cellIndex == 0U) ? 0.80 : 0.0;
+            columns->crustInternalEnergyJoules[cellIndex] =
+                columns->basaltMassKilograms[cellIndex] * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(700.0);
+            columns->mantleInternalEnergyJoules[cellIndex] =
+                columns->mantleMassKilograms[cellIndex] *
+                planetColumns::mantleSpecificHeatCapacityJoulesPerKilogramKelvin *
+                ((cellIndex == 0U) ? 1950.0 : 1840.0);
+            columnTectonics::recomputeColumnCrustAndMantleTemperatures(*columns, cellIndex);
+        }
+        columnTectonics::CrustalDifferentiationWorkspace workspace{};
+        columnTectonics::ColumnTectonicsStepSummary summary{};
+        const double stepSeconds = 5.0e6 * chronology::secondsPerJulianYear;
+        const double ttgRate =
+            1.0 - std::exp(-stepSeconds / columnTectonics::archeanTtgDifferentiationTimescaleSeconds);
+        const double subductionRate =
+            1.0 - std::exp(-stepSeconds / columnTectonics::subductionRecyclingTimescaleSeconds);
+        const double decompressionRate =
+            1.0 - std::exp(-stepSeconds / columnTectonics::decompressionMeltEmplacementTimescaleSeconds);
+        columnTectonics::differentiateCrustalColumnsSubstep(*columns, 0.0, subductionRate, workspace, summary, nullptr,
+                                                            nullptr, ttgRate, decompressionRate);
+        return columns->felsicThicknessMeters[0U];
+    };
+    const double ttgBelowRecycling = runTtgAcrossRecyclingThreshold(18'999.0);
+    const double ttgAboveRecycling = runTtgAcrossRecyclingThreshold(19'001.0);
+    requireSimulationCondition(failures, ttgBelowRecycling > 300.0 && ttgAboveRecycling > 300.0,
+                               "Archean TTG stays active on both sides of the 19 km basalt recycling boundary");
+    requireSimulationNear(failures, "Archean TTG continuity across 19 km basalt recycling threshold", ttgAboveRecycling,
+                          ttgBelowRecycling, 1.0e-6, "m");
 
     // 6. Stokes descending-slab mantle drag (Forsyth & Uyeda 1975; Conrad & Lithgow-Bertelloni 2002; Buffett &
     //    Rowley 2006): F_slab / K_slab cancels mesh edge length L_e identically across L3 and L4, bounding terminal
@@ -2752,7 +2804,6 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
     //    cratonic keel reduces 1D mantle-to-crust basal heat flux while strictly conserving total energy.
     auto cratonThermal = planetColumns::initializePlanetColumns(uniformParameters);
     if (cratonThermal) {
-        const auto& grid = *cratonThermal->grid;
         const std::uint32_t cellCount = cratonThermal->columnCount();
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
             cratonThermal->surfaceTemperatureKelvin[cellIndex] = 270.0;
@@ -3073,6 +3124,543 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
                                    !planetColumns::validatePlanetColumnsState(badCell).has_value() &&
                                        !planetColumns::validatePlanetColumnsState(badEdge).has_value(),
                                    "validatePlanetColumnsState rejects brittleDamage > 0.999 and edgeDamage > 0.999");
+    }
+
+    // 15. Backstop-confined magmatic ceilings (Stern 2002; Profeta et al. 2015), trapped intra-continental pocket
+    //     fill (Flemings & Jordan 1989), local EOS adiabatic decompression melting (White & McKenzie 1995; McKenzie &
+    //     Bickle 1988; Katz et al. 2003; Detrick & Crough 1978), semigroup-invariant crust recycling, and joint
+    //     incoming/local arc ceiling enforcement with exact silicate mass & internal energy conservation.
+    {
+        const double unconfinedCeiling = columnTectonics::computeConfinedMagmaticFelsicCeilingMeters(0.0);
+        const double confinedCeiling = columnTectonics::computeConfinedMagmaticFelsicCeilingMeters(27'000.0);
+        const double transitionalCeiling = columnTectonics::computeConfinedMagmaticFelsicCeilingMeters(13'500.0);
+        requireSimulationNear(failures, "Unconfined intra-oceanic magmatic felsic ceiling", unconfinedCeiling,
+                              columnTectonics::unconfinedMagmaticFelsicCeilingMeters, 1.0e-9, "m");
+        requireSimulationNear(failures, "Continent-backed magmatic felsic ceiling", confinedCeiling,
+                              columnTectonics::confinedMagmaticFelsicCeilingMeters, 1.0e-9, "m");
+        requireSimulationCondition(
+            failures, transitionalCeiling > unconfinedCeiling && transitionalCeiling < confinedCeiling,
+            "Magmatic felsic ceiling transitions monotonically with lateral continental backing");
+
+        // Local EOS adiabatic decompression melting (Katz et al. 2003 / McKenzie & Bickle 1988 / White & McKenzie
+        // 1995): ambient Earth MORB ~7 km, strict 0.0 m whenever sub-solidus (including 1660 K / 120 km lid and cold
+        // 1200 K planet), strict 0.0 m on uniform ambient mantle, and larger excess under thinned rifts than old ocean.
+        constexpr double earthGravity = 9.81;
+        const double ambientRidgeDecompressionMelt =
+            columnTectonics::computeAdiabaticDecompressionMeltMeters(1600.0, 7'000.0, 7'000.0, 0.0, earthGravity);
+        const double subSolidusDeepLidExcess = columnTectonics::computeBuoyantDecompressionMeltExcessMeters(
+            1660.0, 1600.0, 120'000.0, 7'000.0, 0.0, earthGravity);
+        const double subSolidusColdPlanetExcess = columnTectonics::computeBuoyantDecompressionMeltExcessMeters(
+            1200.0, 1140.0, 20'000.0, 7'000.0, 0.0, earthGravity);
+        const double cratonSuppressedExcess = columnTectonics::computeBuoyantDecompressionMeltExcessMeters(
+            1710.0, 1600.0, 160'000.0, 7'000.0, 35'000.0, earthGravity);
+        const double uniformAmbientExcess = columnTectonics::computeBuoyantDecompressionMeltExcessMeters(
+            1860.0, 1860.0, 25'000.0, 7'000.0, 0.0, earthGravity);
+        const double ambientScatterZeroExcess = columnTectonics::computeBuoyantDecompressionMeltExcessMeters(
+            1620.0, 1600.0, 25'000.0, 7'000.0, 0.0, earthGravity);
+        const double intermediateOceanHotspotExcess = columnTectonics::computeBuoyantDecompressionMeltExcessMeters(
+            1700.0, 1600.0, 60'000.0, 7'000.0, 0.0, earthGravity);
+        const double thinnedRiftPlateauExcess = columnTectonics::computeBuoyantDecompressionMeltExcessMeters(
+            1700.0, 1600.0, 18'000.0, 7'000.0, 0.0, earthGravity);
+        requireSimulationCondition(
+            failures,
+            ambientRidgeDecompressionMelt > 6'000.0 && ambientRidgeDecompressionMelt < 8'000.0 &&
+                subSolidusDeepLidExcess == 0.0 && subSolidusColdPlanetExcess == 0.0 && cratonSuppressedExcess == 0.0 &&
+                uniformAmbientExcess == 0.0 && ambientScatterZeroExcess == 0.0 &&
+                intermediateOceanHotspotExcess > 2'000.0 &&
+                thinnedRiftPlateauExcess > intermediateOceanHotspotExcess + 2'000.0 &&
+                thinnedRiftPlateauExcess <= columnTectonics::maximumDecompressionMeltExcessThicknessMeters + 1.0e-6,
+            "Local EOS adiabatic decompression melting matches ~7 km MORB, gives exact 0 when sub-solidus or within "
+            "ambient scatter band, and increases monotonically as lid thins");
+
+        // Monotonic intact-vs-boundary crust recycling mobility and exact semigroup invariance (1x5 Myr == 5x1 Myr).
+        const double intactMobility = columnTectonics::computeCrustRecyclingMobility(0.0, 14'000.0);
+        const double trenchMobility = columnTectonics::computeCrustRecyclingMobility(0.30, 14'000.0);
+        const double deepMohoMobility = columnTectonics::computeCrustRecyclingMobility(0.0, 36'000.0);
+        requireSimulationCondition(
+            failures,
+            intactMobility > 0.0 && intactMobility <= 0.30 && trenchMobility == 1.0 && deepMohoMobility == 1.0,
+            "Intact shallow plate interiors relax 4x slower (16 Myr) while damaged boundaries/deep Moho recycle at "
+            "full 4 Myr rate");
+
+        auto integrateIntactRecycling = [&](std::uint32_t substeps) -> std::pair<double, double> {
+            auto columns = planetColumns::initializePlanetColumns(uniformParameters);
+            const auto& grid = *columns->grid;
+            const std::uint32_t cellCount = columns->columnCount();
+            for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+                const double area = grid.cellAreasSquareMeters[cell];
+                columns->surfaceTemperatureKelvin[cell] = 270.0;
+                columns->surfaceLiquidFraction[cell] = 0.0;
+                columns->lithosphereThicknessMeters[cell] = 80'000.0;
+                columns->cratonicKeelThicknessMeters[cell] = 0.0;
+                columns->brittleDamage[cell] = 0.0;
+                columns->basaltMassKilograms[cell] = 7'000.0 * basaltDensity * area;
+                columns->felsicMassKilograms[cell] = 0.0;
+                columns->crustInternalEnergyJoules[cell] =
+                    columns->basaltMassKilograms[cell] *
+                    planetColumns::crustSpecificEnthalpyJoulesPerKilogram(500.0, 0.0);
+                columns->mantleInternalEnergyJoules[cell] =
+                    columns->mantleMassKilograms[cell] *
+                    planetColumns::mantleSpecificHeatCapacityJoulesPerKilogramKelvin * 1600.0;
+                columnTectonics::recomputeColumnCrustAndMantleTemperatures(*columns, cell);
+            }
+            const double areaZero = grid.cellAreasSquareMeters[0U];
+            columns->basaltMassKilograms[0U] = 14'000.0 * basaltDensity * areaZero;
+            columns->crustInternalEnergyJoules[0U] =
+                columns->basaltMassKilograms[0U] * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(500.0, 0.0);
+            columnTectonics::recomputeColumnCrustAndMantleTemperatures(*columns, 0U);
+            columns->slabPullLoadKilogramsPerSquareMeter[0U] =
+                columnTectonics::computeColumnNegativeBuoyancyKilogramsPerSquareMeter(*columns, 0U);
+
+            const double substepDuration = (5.0e6 * chronology::secondsPerJulianYear) / static_cast<double>(substeps);
+            const double rateFactor =
+                1.0 - std::exp(-substepDuration / columnTectonics::subductionRecyclingTimescaleSeconds);
+            columnTectonics::CrustalDifferentiationWorkspace workspace{};
+            columnTectonics::ColumnTectonicsStepSummary summary{};
+            for (std::uint32_t step = 0U; step < substeps; ++step) {
+                columnTectonics::differentiateCrustalColumnsSubstep(*columns, 0.0, rateFactor, workspace, summary);
+            }
+            return {columns->basaltThicknessMeters[0U], summary.arcFelsicProducedKilograms};
+        };
+        const auto [recycledOneStep, intactPlateauArcOne] = integrateIntactRecycling(1U);
+        const auto [recycledFiveSteps, intactPlateauArcFive] = integrateIntactRecycling(5U);
+        requireSimulationNear(failures, "Intact crust recycling exact 1x5 Myr vs 5x1 Myr semigroup invariance",
+                              recycledOneStep, recycledFiveSteps, 1.0e-6, "m");
+        requireSimulationCondition(
+            failures, intactPlateauArcOne == 0.0 && intactPlateauArcFive == 0.0,
+            "Intact drifting 14 km oceanic plateau (brittleDamage == 0, totalCrust < 24 km) produces exact 0.0 arc "
+            "felsic");
+
+        // Active rift continuity across 7,000 m baseline (6,999 m vs 7,001 m basalt over hot upwelling).
+        auto runDecompressionScenario =
+            [&](double initialBasaltMeters, double initialLithosphereMeters, double plumeTemperatureKelvin,
+                std::uint32_t substeps,
+                bool includeRidge) -> std::tuple<double, double, double, double, double, double> {
+            auto columns = planetColumns::initializePlanetColumns(uniformParameters);
+            const auto& grid = *columns->grid;
+            const std::uint32_t cellCount = columns->columnCount();
+            for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+                const double area = grid.cellAreasSquareMeters[cell];
+                const double basaltMeters = (cell == 0U) ? initialBasaltMeters : 7'000.0;
+                columns->surfaceTemperatureKelvin[cell] = 270.0;
+                columns->surfaceLiquidFraction[cell] = 0.0;
+                columns->lithosphereThicknessMeters[cell] = initialLithosphereMeters;
+                columns->cratonicKeelThicknessMeters[cell] = 0.0;
+                columns->basaltMassKilograms[cell] = basaltMeters * basaltDensity * area;
+                columns->felsicMassKilograms[cell] = 0.0;
+                columns->crustInternalEnergyJoules[cell] =
+                    columns->basaltMassKilograms[cell] *
+                    planetColumns::crustSpecificEnthalpyJoulesPerKilogram(500.0, 0.0);
+                columns->mantleInternalEnergyJoules[cell] =
+                    columns->mantleMassKilograms[cell] *
+                    planetColumns::mantleSpecificHeatCapacityJoulesPerKilogramKelvin * 1600.0;
+                columns->relaxedCrustalMassPerAreaKilogramsPerSquareMeter[cell] = basaltMeters * basaltDensity;
+                columnTectonics::recomputeColumnCrustAndMantleTemperatures(*columns, cell);
+            }
+            columns->mantleInternalEnergyJoules[0U] = columns->mantleMassKilograms[0U] *
+                                                      planetColumns::mantleSpecificHeatCapacityJoulesPerKilogramKelvin *
+                                                      plumeTemperatureKelvin;
+            columnTectonics::recomputeColumnCrustAndMantleTemperatures(*columns, 0U);
+
+            const auto beforeBalance = planetColumns::computePlanetColumnBalance(*columns);
+            const double initialRelaxed = columns->relaxedCrustalMassPerAreaKilogramsPerSquareMeter[0U];
+            const double initialMassPerArea = columns->basaltMassKilograms[0U] / grid.cellAreasSquareMeters[0U];
+            const double substepDuration = (5.0e6 * chronology::secondsPerJulianYear) / static_cast<double>(substeps);
+            const double ridgeRate =
+                includeRidge ? (1.0 - std::exp(-substepDuration /
+                                               columnTectonics::ridgeDecompressionEmplacementTimescaleSeconds))
+                             : 0.0;
+            const double decompressionRate =
+                1.0 - std::exp(-substepDuration / columnTectonics::decompressionMeltEmplacementTimescaleSeconds);
+            columnTectonics::CrustalDifferentiationWorkspace workspace{};
+            columnTectonics::ColumnTectonicsStepSummary summary{};
+            for (std::uint32_t step = 0U; step < substeps; ++step) {
+                columnTectonics::differentiateCrustalColumnsSubstep(*columns, ridgeRate, 0.0, workspace, summary,
+                                                                    nullptr, nullptr, 0.0, decompressionRate);
+            }
+            const auto afterBalance = planetColumns::computePlanetColumnBalance(*columns);
+            const double silicateBefore = beforeBalance.mantleMassKilograms + beforeBalance.basaltMassKilograms +
+                                          beforeBalance.felsicMassKilograms;
+            const double silicateAfter =
+                afterBalance.mantleMassKilograms + afterBalance.basaltMassKilograms + afterBalance.felsicMassKilograms;
+            const double relativeMassDrift = std::abs(silicateAfter - silicateBefore) / std::max(silicateBefore, 1.0);
+            const double relativeEnergyDrift =
+                std::abs(afterBalance.totalInternalEnergyJoules - beforeBalance.totalInternalEnergyJoules) /
+                std::max(std::abs(beforeBalance.totalInternalEnergyJoules), 1.0);
+            const double addedMassPerArea =
+                (columns->basaltMassKilograms[0U] / grid.cellAreasSquareMeters[0U]) - initialMassPerArea;
+            const double underplateFraction =
+                addedMassPerArea > 0.0
+                    ? ((columns->relaxedCrustalMassPerAreaKilogramsPerSquareMeter[0U] - initialRelaxed) /
+                       addedMassPerArea)
+                    : 0.0;
+            return {columns->basaltThicknessMeters[0U],
+                    columns->lithosphereThicknessMeters[0U],
+                    underplateFraction,
+                    summary.decompressionMeltEmplacedKilograms,
+                    relativeMassDrift,
+                    relativeEnergyDrift};
+        };
+
+        const auto [riftBelowBasalt, riftBelowLid, riftBelowUnderplate, riftBelowEmplaced, riftBelowMassDrift,
+                    riftBelowEnergyDrift] = runDecompressionScenario(6'999.0, 25'000.0, 1700.0, 1U, true);
+        const auto [riftAboveBasalt, riftAboveLid, riftAboveUnderplate, riftAboveEmplaced, riftAboveMassDrift,
+                    riftAboveEnergyDrift] = runDecompressionScenario(7'001.0, 25'000.0, 1700.0, 1U, true);
+        requireSimulationCondition(
+            failures,
+            riftBelowEmplaced > 0.0 && riftAboveEmplaced > 0.0 && riftBelowBasalt > 8'500.0 &&
+                riftAboveBasalt > 8'500.0 && std::abs(riftBelowBasalt - riftAboveBasalt) < 5.0 &&
+                riftBelowMassDrift < 1.0e-12 && riftBelowEnergyDrift < 1.0e-12 && riftAboveMassDrift < 1.0e-12 &&
+                riftAboveEnergyDrift < 1.0e-12,
+            "Active rift decompression melting is continuous across 7,000 m baseline and conserves mass/energy");
+
+        // Exact 35% Moho underplating & Detrick & Crough (1978) conductive swell thinning across 1 vs 10 substeps at
+        // 75 km oceanic lithosphere.
+        const auto [swellBasaltOne, swellLidOne, swellUnderplateOne, swellEmplacedOne, swellMassDriftOne,
+                    swellEnergyDriftOne] = runDecompressionScenario(7'000.0, 75'000.0, 1720.0, 1U, false);
+        const auto [swellBasaltTen, swellLidTen, swellUnderplateTen, swellEmplacedTen, swellMassDriftTen,
+                    swellEnergyDriftTen] = runDecompressionScenario(7'000.0, 75'000.0, 1720.0, 10U, false);
+        requireSimulationCondition(
+            failures,
+            swellEmplacedOne > 0.0 && swellEmplacedTen > 0.0 && swellBasaltOne > 7'500.0 && swellLidOne < 74'500.0 &&
+                swellLidOne > columnTectonics::decompressionMeltLithosphereThinningFloorMeters &&
+                swellMassDriftOne < 1.0e-12 && swellEnergyDriftOne < 1.0e-12 && swellMassDriftTen < 1.0e-12 &&
+                swellEnergyDriftTen < 1.0e-12,
+            "Mature 75 km oceanic swell emplaces decompression basalt and rejuvenates thermal lid toward 25 km floor");
+        requireSimulationNear(failures, "Exact 35% decompression Moho underplate partition (1 substep)",
+                              swellUnderplateOne, columnTectonics::decompressionMeltUnderplateFraction, 1.0e-12, "");
+        requireSimulationNear(failures, "Exact 35% decompression Moho underplate partition (10 substeps)",
+                              swellUnderplateTen, columnTectonics::decompressionMeltUnderplateFraction, 1.0e-12, "");
+        requireSimulationNear(failures, "Detrick & Crough swell thinning 1 vs 10 substep agreement", swellLidOne,
+                              swellLidTen, 0.06 * (75'000.0 - swellLidTen), "m");
+
+        // End-to-end joint incoming + local magmatic ceiling enforcement in differentiateCrustalColumnsSubstep:
+        // cell 0 at 17,990 m felsic surrounded by 0 m ocean neighbors (ceiling = 18,000 m) receiving both incoming
+        // trench arc flux and local deep-Moho anatexis must never overshoot 18,000 m while conserving mass & energy.
+        auto ceilingColumns = planetColumns::initializePlanetColumns(uniformParameters);
+        if (ceilingColumns) {
+            const auto& grid = *ceilingColumns->grid;
+            const std::uint32_t cellCount = ceilingColumns->columnCount();
+            for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+                const double area = grid.cellAreasSquareMeters[cell];
+                ceilingColumns->surfaceTemperatureKelvin[cell] = 270.0;
+                ceilingColumns->surfaceLiquidFraction[cell] = 0.0;
+                ceilingColumns->lithosphereThicknessMeters[cell] = 80'000.0;
+                ceilingColumns->cratonicKeelThicknessMeters[cell] = 0.0;
+                ceilingColumns->brittleDamage[cell] = 0.0;
+                ceilingColumns->basaltMassKilograms[cell] = 7'000.0 * basaltDensity * area;
+                ceilingColumns->felsicMassKilograms[cell] = 0.0;
+                ceilingColumns->crustInternalEnergyJoules[cell] =
+                    ceilingColumns->basaltMassKilograms[cell] *
+                    planetColumns::crustSpecificEnthalpyJoulesPerKilogram(500.0, 0.0);
+                ceilingColumns->mantleInternalEnergyJoules[cell] =
+                    ceilingColumns->mantleMassKilograms[cell] *
+                    planetColumns::mantleSpecificHeatCapacityJoulesPerKilogramKelvin * 1600.0;
+                columnTectonics::recomputeColumnCrustAndMantleTemperatures(*ceilingColumns, cell);
+            }
+            const double areaZero = grid.cellAreasSquareMeters[0U];
+            ceilingColumns->felsicMassKilograms[0U] = 17'990.0 * felsicDensity * areaZero;
+            ceilingColumns->basaltMassKilograms[0U] = 18'000.0 * basaltDensity * areaZero;
+            ceilingColumns->brittleDamage[0U] = 0.85;
+            const double crustZero = ceilingColumns->basaltMassKilograms[0U] + ceilingColumns->felsicMassKilograms[0U];
+            ceilingColumns->crustInternalEnergyJoules[0U] =
+                crustZero * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(
+                                600.0, ceilingColumns->felsicMassKilograms[0U] / crustZero);
+            columnTectonics::recomputeColumnCrustAndMantleTemperatures(*ceilingColumns, 0U);
+
+            const std::uint32_t trenchNeighbor = grid.cellNeighborIndices[0U][0U];
+            const double trenchArea = grid.cellAreasSquareMeters[trenchNeighbor];
+            ceilingColumns->basaltMassKilograms[trenchNeighbor] = 20'000.0 * basaltDensity * trenchArea;
+            ceilingColumns->brittleDamage[trenchNeighbor] = 0.90;
+            ceilingColumns->crustInternalEnergyJoules[trenchNeighbor] =
+                ceilingColumns->basaltMassKilograms[trenchNeighbor] *
+                planetColumns::crustSpecificEnthalpyJoulesPerKilogram(500.0, 0.0);
+            columnTectonics::recomputeColumnCrustAndMantleTemperatures(*ceilingColumns, trenchNeighbor);
+            for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+                ceilingColumns->slabPullLoadKilogramsPerSquareMeter[cell] =
+                    columnTectonics::computeColumnNegativeBuoyancyKilogramsPerSquareMeter(*ceilingColumns, cell);
+            }
+
+            const auto beforeCeiling = planetColumns::computePlanetColumnBalance(*ceilingColumns);
+            columnTectonics::CrustalDifferentiationWorkspace ceilingWorkspace{};
+            columnTectonics::ColumnTectonicsStepSummary ceilingSummary{};
+            columnTectonics::differentiateCrustalColumnsSubstep(*ceilingColumns, 0.0, 0.8, ceilingWorkspace,
+                                                                ceilingSummary);
+            const auto afterCeiling = planetColumns::computePlanetColumnBalance(*ceilingColumns);
+            const double silicateBefore = beforeCeiling.mantleMassKilograms + beforeCeiling.basaltMassKilograms +
+                                          beforeCeiling.felsicMassKilograms;
+            const double silicateAfter =
+                afterCeiling.mantleMassKilograms + afterCeiling.basaltMassKilograms + afterCeiling.felsicMassKilograms;
+            requireSimulationCondition(
+                failures,
+                ceilingSummary.arcFelsicProducedKilograms > 0.0 &&
+                    ceilingColumns->felsicThicknessMeters[0U] <=
+                        columnTectonics::unconfinedMagmaticFelsicCeilingMeters + 1.0e-9,
+                "Joint incoming + local magmatic arc capacity never overshoots 18 km unconfined ceiling");
+            requireSimulationNear(failures, "Joint arc ceiling exact total silicate mass conservation", silicateAfter,
+                                  silicateBefore, 1.0e-12 * silicateBefore, "kg");
+            requireSimulationNear(failures, "Joint arc ceiling exact total internal energy conservation",
+                                  afterCeiling.totalInternalEnergyJoules, beforeCeiling.totalInternalEnergyJoules,
+                                  1.0e-12 * beforeCeiling.totalInternalEnergyJoules, "J");
+        }
+
+        // Trapped intra-continental pocket (<= 1 open neighbor): fills conservatively with C^0 continuity across
+        // 400 m -> 500 m -> 600 m while both open-ocean cells and 2-open-side coastal hexagons stay strictly 0.0.
+        auto runPocketSpreading = [&](double centerFelsicMeters, std::uint8_t openNeighborSlots) {
+            auto pocketColumns = planetColumns::initializePlanetColumns(uniformParameters);
+            const auto& grid = *pocketColumns->grid;
+            // Pick a hexagonal interior cell (6 neighbors) to test both enclosed (<=1 open) and 2-open fjord cases.
+            std::uint32_t targetCell = 0U;
+            for (std::uint32_t cell = 0U; cell < pocketColumns->columnCount(); ++cell) {
+                if (grid.cellPolygonVertexCounts[cell] == 6U) {
+                    targetCell = cell;
+                    break;
+                }
+            }
+            for (std::uint32_t cell = 0U; cell < pocketColumns->columnCount(); ++cell) {
+                pocketColumns->surfaceTemperatureKelvin[cell] = 270.0;
+                pocketColumns->mantleTemperatureKelvin[cell] = 1650.0;
+                pocketColumns->lithosphereThicknessMeters[cell] = 60'000.0;
+                pocketColumns->felsicThicknessMeters[cell] = 0.0;
+                pocketColumns->felsicMassKilograms[cell] = 0.0;
+            }
+            const double targetArea = grid.cellAreasSquareMeters[targetCell];
+            pocketColumns->felsicThicknessMeters[targetCell] = centerFelsicMeters;
+            pocketColumns->felsicMassKilograms[targetCell] = centerFelsicMeters * felsicDensity * targetArea;
+            const std::uint8_t ringCount = grid.cellPolygonVertexCounts[targetCell];
+            const std::uint8_t continentalCount =
+                ringCount > openNeighborSlots ? static_cast<std::uint8_t>(ringCount - openNeighborSlots) : 0U;
+            std::vector<std::uint8_t> isRingMember(pocketColumns->columnCount(), 0U);
+            isRingMember[targetCell] = 1U;
+            for (std::uint8_t slot = 0U; slot < ringCount; ++slot) {
+                const std::uint32_t neighbor = grid.cellNeighborIndices[targetCell][slot];
+                isRingMember[neighbor] = 1U;
+                if (slot < continentalCount) {
+                    const double neighborArea = grid.cellAreasSquareMeters[neighbor];
+                    pocketColumns->felsicThicknessMeters[neighbor] = 40'000.0;
+                    pocketColumns->felsicMassKilograms[neighbor] = 40'000.0 * felsicDensity * neighborArea;
+                    pocketColumns->cratonicKeelThicknessMeters[neighbor] = 160'000.0;
+                }
+            }
+            std::vector<double> edgeRaw(grid.edges.size(), 0.0);
+            std::vector<double> outgoingMass(pocketColumns->columnCount(), 0.0);
+            std::vector<double> incomingMass(pocketColumns->columnCount(), 0.0);
+            std::vector<double> felsicDelta(pocketColumns->columnCount(), 0.0);
+            std::vector<double> mantleDelta(pocketColumns->columnCount(), 0.0);
+            std::vector<double> crustEnergyDelta(pocketColumns->columnCount(), 0.0);
+            std::vector<double> mantleEnergyDelta(pocketColumns->columnCount(), 0.0);
+            columnTectonics::accumulateLowerCrustalSpreadingFluxes(
+                *pocketColumns, 1.0e6 * chronology::secondsPerJulianYear, edgeRaw, outgoingMass, incomingMass,
+                felsicDelta, mantleDelta, crustEnergyDelta, mantleEnergyDelta);
+            double sumFelsicDelta = 0.0;
+            double sumEnergyDelta = 0.0;
+            double maximumOpenOceanLeak = 0.0;
+            for (std::size_t index = 0U; index < felsicDelta.size(); ++index) {
+                sumFelsicDelta += felsicDelta[index];
+                sumEnergyDelta += crustEnergyDelta[index] + mantleEnergyDelta[index];
+                if (isRingMember[index] == 0U) {
+                    maximumOpenOceanLeak = std::max(maximumOpenOceanLeak, std::abs(felsicDelta[index]));
+                }
+            }
+            return std::tuple<double, double, double, double>{felsicDelta[targetCell], sumFelsicDelta, sumEnergyDelta,
+                                                              maximumOpenOceanLeak};
+        };
+
+        const auto [pocketZeroDelta, pocketMassSum, pocketEnergySum, openOceanLeak] = runPocketSpreading(0.0, 0U);
+        const auto [pocketOneOpenDelta, oneOpenMassSum, oneOpenEnergySum, oneOpenLeak] = runPocketSpreading(0.0, 1U);
+        const auto [pocketFourHundredDelta, massSumFourHundred, energySumFourHundred, leakFourHundred] =
+            runPocketSpreading(400.0, 0U);
+        const auto [pocketSixHundredDelta, massSumSixHundred, energySumSixHundred, leakSixHundred] =
+            runPocketSpreading(600.0, 0U);
+        const auto [coastalFjordTwoOpenDelta, fjordMassSum, fjordEnergySum, fjordLeak] = runPocketSpreading(0.0, 2U);
+        requireSimulationCondition(
+            failures,
+            pocketZeroDelta > 0.0 && pocketOneOpenDelta > 0.0 && openOceanLeak == 0.0 && oneOpenLeak == 0.0 &&
+                leakFourHundred == 0.0 && leakSixHundred == 0.0 && coastalFjordTwoOpenDelta == 0.0 &&
+                fjordLeak == 0.0 && pocketSixHundredDelta > 0.90 * pocketFourHundredDelta &&
+                pocketSixHundredDelta <= pocketFourHundredDelta,
+            "Trapped pocket (<= 1 open neighbor) fills continuously across 400..600 m while open ocean and 2-open "
+            "coastal fjords stay 0.0");
+        requireSimulationNear(failures, "Trapped pocket spreading exact zero net felsic mass delta", pocketMassSum, 0.0,
+                              1.0e-12 * std::max(pocketZeroDelta, 1.0), "kg");
+        requireSimulationNear(failures, "Trapped pocket spreading exact zero net energy delta", pocketEnergySum, 0.0,
+                              1.0e-10 * std::max(std::abs(pocketZeroDelta) * 1.0e6, 1.0), "J");
+        (void)oneOpenMassSum;
+        (void)oneOpenEnergySum;
+        (void)massSumFourHundred;
+        (void)energySumFourHundred;
+        (void)massSumSixHundred;
+        (void)energySumSixHundred;
+        (void)fjordMassSum;
+        (void)fjordEnergySum;
+
+        // 2nd-order exponential midpoint crust recycling across the 24-34 km deep-Moho transition (19 km basalt +
+        // 10 km felsic = 29 km total crust, brittleDamage == 0, 1x5 Myr vs 4x1.25 Myr agreement within < 50 m).
+        auto integrateDeepMohoTransition = [&](std::uint32_t substeps) -> double {
+            auto columns = planetColumns::initializePlanetColumns(uniformParameters);
+            const auto& grid = *columns->grid;
+            for (std::uint32_t cell = 0U; cell < columns->columnCount(); ++cell) {
+                const double area = grid.cellAreasSquareMeters[cell];
+                columns->surfaceTemperatureKelvin[cell] = 270.0;
+                columns->surfaceLiquidFraction[cell] = 0.0;
+                columns->lithosphereThicknessMeters[cell] = 80'000.0;
+                columns->cratonicKeelThicknessMeters[cell] = 0.0;
+                columns->brittleDamage[cell] = 0.0;
+                columns->basaltMassKilograms[cell] = 7'000.0 * basaltDensity * area;
+                columns->felsicMassKilograms[cell] = 0.0;
+                columns->crustInternalEnergyJoules[cell] =
+                    columns->basaltMassKilograms[cell] *
+                    planetColumns::crustSpecificEnthalpyJoulesPerKilogram(500.0, 0.0);
+                columns->mantleInternalEnergyJoules[cell] =
+                    columns->mantleMassKilograms[cell] *
+                    planetColumns::mantleSpecificHeatCapacityJoulesPerKilogramKelvin * 1600.0;
+                columnTectonics::recomputeColumnCrustAndMantleTemperatures(*columns, cell);
+            }
+            const double areaZero = grid.cellAreasSquareMeters[0U];
+            columns->basaltMassKilograms[0U] = 19'000.0 * basaltDensity * areaZero;
+            columns->felsicMassKilograms[0U] = 10'000.0 * felsicDensity * areaZero;
+            const double crustMassZero = columns->basaltMassKilograms[0U] + columns->felsicMassKilograms[0U];
+            columns->crustInternalEnergyJoules[0U] =
+                crustMassZero * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(
+                                    600.0, columns->felsicMassKilograms[0U] / crustMassZero);
+            columnTectonics::recomputeColumnCrustAndMantleTemperatures(*columns, 0U);
+            const double substepDuration = (5.0e6 * chronology::secondsPerJulianYear) / static_cast<double>(substeps);
+            const double rateFactor =
+                1.0 - std::exp(-substepDuration / columnTectonics::subductionRecyclingTimescaleSeconds);
+            columnTectonics::CrustalDifferentiationWorkspace workspace{};
+            columnTectonics::ColumnTectonicsStepSummary summary{};
+            for (std::uint32_t step = 0U; step < substeps; ++step) {
+                columnTectonics::differentiateCrustalColumnsSubstep(*columns, 0.0, rateFactor, workspace, summary);
+            }
+            return columns->basaltThicknessMeters[0U];
+        };
+        requireSimulationNear(failures, "Midpoint deep-Moho crust recycling 1x5 Myr vs 4x1.25 Myr agreement",
+                              integrateDeepMohoTransition(1U), integrateDeepMohoTransition(4U), 50.0, "m");
+
+        // Pre-unloaded Weissel & Karner rift (R_0 > M_0): decompression melt preserves exact 35% Moho underplating
+        // and C^0 continuity at decompressionExcess -> 0^+ without wiping out negative flexural unloading.
+        auto unloadedRift = planetColumns::initializePlanetColumns(uniformParameters);
+        if (unloadedRift) {
+            const auto& grid = *unloadedRift->grid;
+            for (std::uint32_t cell = 0U; cell < unloadedRift->columnCount(); ++cell) {
+                const double area = grid.cellAreasSquareMeters[cell];
+                unloadedRift->surfaceTemperatureKelvin[cell] = 270.0;
+                unloadedRift->surfaceLiquidFraction[cell] = 0.0;
+                unloadedRift->lithosphereThicknessMeters[cell] = 25'000.0;
+                unloadedRift->cratonicKeelThicknessMeters[cell] = 0.0;
+                unloadedRift->basaltMassKilograms[cell] = 7'000.0 * basaltDensity * area;
+                unloadedRift->felsicMassKilograms[cell] = 0.0;
+                unloadedRift->crustInternalEnergyJoules[cell] =
+                    unloadedRift->basaltMassKilograms[cell] *
+                    planetColumns::crustSpecificEnthalpyJoulesPerKilogram(500.0, 0.0);
+                unloadedRift->mantleInternalEnergyJoules[cell] =
+                    unloadedRift->mantleMassKilograms[cell] *
+                    planetColumns::mantleSpecificHeatCapacityJoulesPerKilogramKelvin * 1600.0;
+                unloadedRift->relaxedCrustalMassPerAreaKilogramsPerSquareMeter[cell] = 10'000.0 * basaltDensity;
+                columnTectonics::recomputeColumnCrustAndMantleTemperatures(*unloadedRift, cell);
+            }
+            // Tiny super-scatter excess (+25.1 K) tests C^0 continuity at decompressionExcess -> 0^+ with R_0 > M_0.
+            unloadedRift->mantleInternalEnergyJoules[0U] =
+                unloadedRift->mantleMassKilograms[0U] *
+                planetColumns::mantleSpecificHeatCapacityJoulesPerKilogramKelvin * 1625.1;
+            columnTectonics::recomputeColumnCrustAndMantleTemperatures(*unloadedRift, 0U);
+            const double initialRelaxedLoad = unloadedRift->relaxedCrustalMassPerAreaKilogramsPerSquareMeter[0U];
+            const double initialMassPerArea = unloadedRift->basaltMassKilograms[0U] / grid.cellAreasSquareMeters[0U];
+            columnTectonics::CrustalDifferentiationWorkspace riftWorkspace{};
+            columnTectonics::ColumnTectonicsStepSummary riftSummary{};
+            columnTectonics::differentiateCrustalColumnsSubstep(*unloadedRift, 0.0, 0.0, riftWorkspace, riftSummary,
+                                                                nullptr, nullptr, 0.0, 0.5);
+            const double addedMassPerArea =
+                (unloadedRift->basaltMassKilograms[0U] / grid.cellAreasSquareMeters[0U]) - initialMassPerArea;
+            const double observedUnderplateFraction =
+                addedMassPerArea > 0.0
+                    ? ((unloadedRift->relaxedCrustalMassPerAreaKilogramsPerSquareMeter[0U] - initialRelaxedLoad) /
+                       addedMassPerArea)
+                    : 0.0;
+            requireSimulationCondition(
+                failures,
+                addedMassPerArea > 0.0 &&
+                    unloadedRift->relaxedCrustalMassPerAreaKilogramsPerSquareMeter[0U] > initialRelaxedLoad,
+                "Pre-unloaded rift (R_0 > M_0) retains negative flexural unloading smoothly at decompression -> 0^+");
+            requireSimulationNear(failures, "Pre-unloaded rift exact 35% Moho underplate partition",
+                                  observedUnderplateFraction, columnTectonics::decompressionMeltUnderplateFraction,
+                                  1.0e-12, "");
+        }
+
+        // Joint ceiling enforcement across simultaneous Archean TTG + incoming trench arc + local anatexis:
+        // hot Archean cell 0 at 17,900 m felsic surrounded by 0 m ocean neighbors must never exceed 18,000 m.
+        auto jointTtgArcColumns = planetColumns::initializePlanetColumns(uniformParameters);
+        if (jointTtgArcColumns) {
+            const auto& grid = *jointTtgArcColumns->grid;
+            for (std::uint32_t cell = 0U; cell < jointTtgArcColumns->columnCount(); ++cell) {
+                const double area = grid.cellAreasSquareMeters[cell];
+                jointTtgArcColumns->surfaceTemperatureKelvin[cell] = 270.0;
+                jointTtgArcColumns->surfaceLiquidFraction[cell] = 0.0;
+                jointTtgArcColumns->lithosphereThicknessMeters[cell] = 45'000.0;
+                jointTtgArcColumns->cratonicKeelThicknessMeters[cell] = 0.0;
+                jointTtgArcColumns->brittleDamage[cell] = 0.0;
+                jointTtgArcColumns->lithosphereFabric[cell] = 0.0;
+                jointTtgArcColumns->basaltMassKilograms[cell] = 7'000.0 * basaltDensity * area;
+                jointTtgArcColumns->felsicMassKilograms[cell] = 0.0;
+                jointTtgArcColumns->crustInternalEnergyJoules[cell] =
+                    jointTtgArcColumns->basaltMassKilograms[cell] *
+                    planetColumns::crustSpecificEnthalpyJoulesPerKilogram(500.0, 0.0);
+                jointTtgArcColumns->mantleInternalEnergyJoules[cell] =
+                    jointTtgArcColumns->mantleMassKilograms[cell] *
+                    planetColumns::mantleSpecificHeatCapacityJoulesPerKilogramKelvin * 1840.0;
+                columnTectonics::recomputeColumnCrustAndMantleTemperatures(*jointTtgArcColumns, cell);
+            }
+            const double areaZero = grid.cellAreasSquareMeters[0U];
+            jointTtgArcColumns->felsicMassKilograms[0U] = 17'900.0 * felsicDensity * areaZero;
+            jointTtgArcColumns->basaltMassKilograms[0U] = 18'000.0 * basaltDensity * areaZero;
+            jointTtgArcColumns->brittleDamage[0U] = 0.85;
+            jointTtgArcColumns->lithosphereFabric[0U] = 1.0;
+            jointTtgArcColumns->mantleInternalEnergyJoules[0U] =
+                jointTtgArcColumns->mantleMassKilograms[0U] *
+                planetColumns::mantleSpecificHeatCapacityJoulesPerKilogramKelvin * 1950.0;
+            const double crustZero =
+                jointTtgArcColumns->basaltMassKilograms[0U] + jointTtgArcColumns->felsicMassKilograms[0U];
+            jointTtgArcColumns->crustInternalEnergyJoules[0U] =
+                crustZero * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(
+                                600.0, jointTtgArcColumns->felsicMassKilograms[0U] / crustZero);
+            columnTectonics::recomputeColumnCrustAndMantleTemperatures(*jointTtgArcColumns, 0U);
+
+            const std::uint32_t trenchNeighbor = grid.cellNeighborIndices[0U][0U];
+            const double trenchArea = grid.cellAreasSquareMeters[trenchNeighbor];
+            jointTtgArcColumns->basaltMassKilograms[trenchNeighbor] = 20'000.0 * basaltDensity * trenchArea;
+            jointTtgArcColumns->lithosphereThicknessMeters[trenchNeighbor] = 80'000.0;
+            jointTtgArcColumns->brittleDamage[trenchNeighbor] = 0.90;
+            jointTtgArcColumns->crustInternalEnergyJoules[trenchNeighbor] =
+                jointTtgArcColumns->basaltMassKilograms[trenchNeighbor] *
+                planetColumns::crustSpecificEnthalpyJoulesPerKilogram(500.0, 0.0);
+            columnTectonics::recomputeColumnCrustAndMantleTemperatures(*jointTtgArcColumns, trenchNeighbor);
+            for (std::uint32_t cell = 0U; cell < jointTtgArcColumns->columnCount(); ++cell) {
+                jointTtgArcColumns->slabPullLoadKilogramsPerSquareMeter[cell] =
+                    columnTectonics::computeColumnNegativeBuoyancyKilogramsPerSquareMeter(*jointTtgArcColumns, cell);
+            }
+
+            const auto beforeJoint = planetColumns::computePlanetColumnBalance(*jointTtgArcColumns);
+            columnTectonics::CrustalDifferentiationWorkspace jointWorkspace{};
+            columnTectonics::ColumnTectonicsStepSummary jointSummary{};
+            columnTectonics::differentiateCrustalColumnsSubstep(*jointTtgArcColumns, 0.0, 0.8, jointWorkspace,
+                                                                jointSummary, nullptr, nullptr, 0.10, 0.25);
+            const auto afterJoint = planetColumns::computePlanetColumnBalance(*jointTtgArcColumns);
+            const double silicateBefore =
+                beforeJoint.mantleMassKilograms + beforeJoint.basaltMassKilograms + beforeJoint.felsicMassKilograms;
+            const double silicateAfter =
+                afterJoint.mantleMassKilograms + afterJoint.basaltMassKilograms + afterJoint.felsicMassKilograms;
+            requireSimulationCondition(
+                failures,
+                jointSummary.archeanTtgFelsicProducedKilograms > 0.0 && jointSummary.arcFelsicProducedKilograms > 0.0 &&
+                    jointTtgArcColumns->felsicThicknessMeters[0U] <=
+                        columnTectonics::unconfinedMagmaticFelsicCeilingMeters + 1.0e-9,
+                "Simultaneous Archean TTG + incoming trench arc + local anatexis never overshoots 18 km ceiling");
+            requireSimulationNear(failures, "Joint TTG+arc ceiling exact silicate mass conservation", silicateAfter,
+                                  silicateBefore, 1.0e-12 * silicateBefore, "kg");
+            requireSimulationNear(failures, "Joint TTG+arc ceiling exact total internal energy conservation",
+                                  afterJoint.totalInternalEnergyJoules, beforeJoint.totalInternalEnergyJoules,
+                                  1.0e-12 * beforeJoint.totalInternalEnergyJoules, "J");
+        }
     }
 }
 
