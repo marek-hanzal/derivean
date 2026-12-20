@@ -37,18 +37,37 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(pla
     const std::size_t edgeCount = columns.edgeCount();
 
     ColumnTectonicsStepSummary summary{};
-    std::vector<core::Vector3Double> slabPullForcesNewtons;
-    std::vector<double> slabDragStiffnessNewtonsSecondsPerMeter;
+
+    struct ColumnTectonicsStepScratch {
+        std::vector<core::Vector3Double> slabPullForcesNewtons;
+        std::vector<double> slabDragStiffnessNewtonsSecondsPerMeter;
+        PlateVelocitySolveOutput velocityOutput;
+        std::vector<double> chunkMaximumStress;
+        std::vector<double> chunkMaximumStrainRate;
+        std::vector<std::uint32_t> chunkNewlyFractured;
+        std::vector<std::uint32_t> chunkActiveDamaged;
+        std::vector<double> chunkMaximumDamage;
+    };
+
+    thread_local ColumnTectonicsStepScratch tectonicsScratch{};
+    auto& slabPullForcesNewtons = tectonicsScratch.slabPullForcesNewtons;
+    auto& slabDragStiffnessNewtonsSecondsPerMeter = tectonicsScratch.slabDragStiffnessNewtonsSecondsPerMeter;
+    auto& velocityOutput = tectonicsScratch.velocityOutput;
+    auto& chunkMaximumStress = tectonicsScratch.chunkMaximumStress;
+    auto& chunkMaximumStrainRate = tectonicsScratch.chunkMaximumStrainRate;
+    auto& chunkNewlyFractured = tectonicsScratch.chunkNewlyFractured;
+    auto& chunkActiveDamaged = tectonicsScratch.chunkActiveDamaged;
+    auto& chunkMaximumDamage = tectonicsScratch.chunkMaximumDamage;
 
     const std::size_t cellChunkCount =
         planetColumns::computeDeterministicChunkCount(cellCount, planetColumns::deterministicColumnChunkSize);
     const std::size_t edgeChunkCount =
         planetColumns::computeDeterministicChunkCount(edgeCount, planetColumns::deterministicEdgeChunkSize);
-    std::vector<double> chunkMaximumStress(cellChunkCount, 0.0);
-    std::vector<double> chunkMaximumStrainRate(cellChunkCount, 0.0);
-    std::vector<std::uint32_t> chunkNewlyFractured(edgeChunkCount, 0U);
-    std::vector<std::uint32_t> chunkActiveDamaged(edgeChunkCount, 0U);
-    std::vector<double> chunkMaximumDamage(edgeChunkCount, 0.0);
+    chunkMaximumStress.assign(cellChunkCount, 0.0);
+    chunkMaximumStrainRate.assign(cellChunkCount, 0.0);
+    chunkNewlyFractured.assign(edgeChunkCount, 0U);
+    chunkActiveDamaged.assign(edgeChunkCount, 0U);
+    chunkMaximumDamage.assign(edgeChunkCount, 0.0);
 
     // Refresh coupled plate velocity & isostasy whenever a coarse step would advect crust across > 0.85 cell widths
     // (preserves the linearized Kaus free-surface validity bound CFL_vel < 1; zero overhead on normal 1 Myr/step runs,
@@ -68,9 +87,8 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(pla
             std::max(summary.maximumSlabPullLoadKilogramsPerSquareMeter, subcycleMaximumSlabLoad);
 
         // 2. Solve unified visco-plastic Picard thin-viscous-sheet plate velocities in the exact No-Net-Rotation frame.
-        const auto velocityOutput =
-            solveThinViscousSheetPlateVelocity(columns, slabPullForcesNewtons, remainingDurationSeconds, workQueue,
-                                               &columns, slabDragStiffnessNewtonsSecondsPerMeter);
+        solveThinViscousSheetPlateVelocityInto(columns, slabPullForcesNewtons, velocityOutput, remainingDurationSeconds,
+                                               workQueue, &columns, slabDragStiffnessNewtonsSecondsPerMeter);
         summary.velocitySolverIterations += velocityOutput.solverIterations;
         summary.maximumPlateSpeedMetersPerSecond =
             std::max(summary.maximumPlateSpeedMetersPerSecond, velocityOutput.maximumPlateSpeedMetersPerSecond);
@@ -196,7 +214,7 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(pla
         }
 
         // Refresh Airy+Pratt elevation for the next coupled subcycle and final flexure handoff.
-        planetColumns::computeColumnIsostasy(columns);
+        planetColumns::computeColumnIsostasy(columns, workQueue);
         remainingDurationSeconds -= subcycleDurationSeconds;
         currentBeginSeconds = subcycleEndSeconds;
     }

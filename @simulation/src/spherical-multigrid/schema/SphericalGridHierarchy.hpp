@@ -23,6 +23,8 @@ struct SphericalHierarchyTransfer {
     std::vector<std::array<double, 3>> barycentricWeights;
     // Exact minimal-rotation SO(2) tangent parallel-transport matrix R_{fine <- coarse} in row-major 2x2 layout.
     std::vector<std::array<double, 4>> coarseToFineTangentRotations;
+    // Compact single-precision copy of R_{fine <- coarse} (16 B/cell) for float32 multigrid restriction & prolongation.
+    std::vector<std::array<float, 4>> coarseToFineTangentRotationsFloat;
 };
 
 // Immutable cached spherical Voronoi grid hierarchy spanning subdivision levels 1 .. finestSubdivisionLevel.

@@ -17,20 +17,29 @@
 namespace derivean::simulation::columnMantle {
 namespace {
 
-void evaluatePoloidalMantleVelocityAndTraction(planetColumns::PlanetColumns& columns,
-                                               std::span<const double> smoothedPotentialKelvin,
-                                               double stokesVelocityFactor,
-                                               std::vector<core::Vector3Double>* outMantleVelocity3d,
-                                               ColumnMantleStepSummary& summary, core::WorkQueue* workQueue) {
+struct MantleEvolutionScratch {
+    std::vector<double> chunkWeightedTemperature;
+    std::vector<double> chunkSolidAngle;
+    std::vector<double> temperatureAnomalyKelvin;
+    std::vector<double> smoothedPotentialKelvin;
+    std::vector<core::Vector3Double> mantleVelocity3d;
+    std::vector<double> chunkMaximumVelocity;
+    std::vector<double> chunkMaximumTraction;
+};
+
+void evaluatePoloidalMantleVelocityAndTraction(
+    planetColumns::PlanetColumns& columns, std::span<const double> smoothedPotentialKelvin, double stokesVelocityFactor,
+    std::vector<core::Vector3Double>* outMantleVelocity3d, std::vector<double>& chunkMaximumVelocity,
+    std::vector<double>& chunkMaximumTraction, ColumnMantleStepSummary& summary, core::WorkQueue* workQueue) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
-    const std::size_t chunkCount =
-        planetColumns::computeDeterministicChunkCount(cellCount, planetColumns::deterministicColumnChunkSize);
-    std::vector<double> chunkMaximumVelocity(chunkCount, 0.0);
-    std::vector<double> chunkMaximumTraction(chunkCount, 0.0);
+    const std::size_t chunkSize = (cellCount >= 16384U) ? 2048U : planetColumns::deterministicColumnChunkSize;
+    const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
+    chunkMaximumVelocity.assign(chunkCount, 0.0);
+    chunkMaximumTraction.assign(chunkCount, 0.0);
 
     planetColumns::dispatchDeterministicChunks(
-        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+        cellCount, chunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             double localMaximumVelocity = 0.0;
             double localMaximumTraction = 0.0;
@@ -64,7 +73,8 @@ void evaluatePoloidalMantleVelocityAndTraction(planetColumns::PlanetColumns& col
                 const double velocityNorth = core::computeDotProduct(velocity, grid.cellNorthTangents[cellIndex]);
                 columns.mantleVelocityEastMetersPerSecond[cellIndex] = velocityEast;
                 columns.mantleVelocityNorthMetersPerSecond[cellIndex] = velocityNorth;
-                localMaximumVelocity = std::max(localMaximumVelocity, std::hypot(velocityEast, velocityNorth));
+                localMaximumVelocity = std::max(localMaximumVelocity,
+                                                std::sqrt(velocityEast * velocityEast + velocityNorth * velocityNorth));
 
                 const double localAsthenosphereViscosity =
                     computeAsthenosphereViscosityPascalSeconds(columns.mantleTemperatureKelvin[cellIndex]);
@@ -75,7 +85,8 @@ void evaluatePoloidalMantleVelocityAndTraction(planetColumns::PlanetColumns& col
                     tractionFactor * (velocityNorth - columns.plateVelocityNorthMetersPerSecond[cellIndex]);
                 columns.basalTractionEastPascals[cellIndex] = tractionEast;
                 columns.basalTractionNorthPascals[cellIndex] = tractionNorth;
-                localMaximumTraction = std::max(localMaximumTraction, std::hypot(tractionEast, tractionNorth));
+                localMaximumTraction = std::max(localMaximumTraction,
+                                                std::sqrt(tractionEast * tractionEast + tractionNorth * tractionNorth));
             }
             chunkMaximumVelocity[chunkIndex] = localMaximumVelocity;
             chunkMaximumTraction[chunkIndex] = localMaximumTraction;
@@ -110,14 +121,23 @@ std::expected<ColumnMantleStepSummary, std::string> evolveColumnMantle(planetCol
 
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
-    const std::size_t chunkCount =
-        planetColumns::computeDeterministicChunkCount(cellCount, planetColumns::deterministicColumnChunkSize);
+    const std::size_t chunkSize = (cellCount >= 16384U) ? 2048U : planetColumns::deterministicColumnChunkSize;
+    const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
+
+    thread_local MantleEvolutionScratch evolutionScratch{};
+    auto& chunkWeightedTemperature = evolutionScratch.chunkWeightedTemperature;
+    auto& chunkSolidAngle = evolutionScratch.chunkSolidAngle;
+    auto& temperatureAnomalyKelvin = evolutionScratch.temperatureAnomalyKelvin;
+    auto& smoothedPotentialKelvin = evolutionScratch.smoothedPotentialKelvin;
+    auto& mantleVelocity3d = evolutionScratch.mantleVelocity3d;
+    auto& chunkMaximumVelocity = evolutionScratch.chunkMaximumVelocity;
+    auto& chunkMaximumTraction = evolutionScratch.chunkMaximumTraction;
 
     // 1. Compute solid-angle-weighted mean mantle temperature and zero-mean thermal buoyancy anomaly.
-    std::vector<double> chunkWeightedTemperature(chunkCount, 0.0);
-    std::vector<double> chunkSolidAngle(chunkCount, 0.0);
+    chunkWeightedTemperature.resize(chunkCount);
+    chunkSolidAngle.resize(chunkCount);
     planetColumns::dispatchDeterministicChunks(
-        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+        cellCount, chunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             world::CompensatedSum localTemperature{};
             world::CompensatedSum localSolidAngle{};
@@ -133,10 +153,9 @@ std::expected<ColumnMantleStepSummary, std::string> evolveColumnMantle(planetCol
     const double meanMantleTemperature =
         planetColumns::sumDeterministicChunkTotals(chunkWeightedTemperature) / totalSolidAngle;
 
-    std::vector<double> temperatureAnomalyKelvin(cellCount, 0.0);
+    temperatureAnomalyKelvin.resize(cellCount);
     planetColumns::dispatchDeterministicChunks(
-        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
-        [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+        cellCount, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                 temperatureAnomalyKelvin[cellIndex] =
                     columns.mantleTemperatureKelvin[cellIndex] - meanMantleTemperature;
@@ -152,7 +171,6 @@ std::expected<ColumnMantleStepSummary, std::string> evolveColumnMantle(planetCol
     const double smoothingLengthMeters = wholeMantleSmoothingDepthRatio * mantleDepthMeters;
 
     ColumnMantleStepSummary summary{};
-    std::vector<double> smoothedPotentialKelvin;
     summary.helmholtzIterations = solveScreenedHelmholtzScalar(grid, smoothingLengthMeters, temperatureAnomalyKelvin,
                                                                smoothedPotentialKelvin, false, workQueue);
     if (cancellation.stop_requested()) {
@@ -167,9 +185,9 @@ std::expected<ColumnMantleStepSummary, std::string> evolveColumnMantle(planetCol
                                          convectionDepthMeters * convectionDepthMeters * convectionDepthMeters) /
                                         (stokesChannelFlowGeometricFactor * meanViscosityPascalSeconds);
 
-    std::vector<core::Vector3Double> mantleVelocity3d(cellCount, core::Vector3Double{});
+    mantleVelocity3d.resize(cellCount);
     evaluatePoloidalMantleVelocityAndTraction(columns, smoothedPotentialKelvin, stokesVelocityFactor, &mantleVelocity3d,
-                                              summary, workQueue);
+                                              chunkMaximumVelocity, chunkMaximumTraction, summary, workQueue);
 
     // 4. Strictly zero-sum lateral mantle advection, implicit eddy diffusion, CMB overturning, and Wilson cycle.
     transportMantleThermalEnergy(columns, mantleVelocity3d, meanMantleTemperature, mantleDepthMeters,
@@ -177,8 +195,7 @@ std::expected<ColumnMantleStepSummary, std::string> evolveColumnMantle(planetCol
 
     // 5. Refresh poloidal mantle velocity from post-transport T_m (warm-started from pre-transport Phi_m).
     planetColumns::dispatchDeterministicChunks(
-        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
-        [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+        cellCount, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                 temperatureAnomalyKelvin[cellIndex] =
                     columns.mantleTemperatureKelvin[cellIndex] - meanMantleTemperature;
@@ -186,8 +203,8 @@ std::expected<ColumnMantleStepSummary, std::string> evolveColumnMantle(planetCol
         });
     static_cast<void>(solveScreenedHelmholtzScalar(grid, smoothingLengthMeters, temperatureAnomalyKelvin,
                                                    smoothedPotentialKelvin, true, workQueue));
-    evaluatePoloidalMantleVelocityAndTraction(columns, smoothedPotentialKelvin, stokesVelocityFactor, nullptr, summary,
-                                              workQueue);
+    evaluatePoloidalMantleVelocityAndTraction(columns, smoothedPotentialKelvin, stokesVelocityFactor, nullptr,
+                                              chunkMaximumVelocity, chunkMaximumTraction, summary, workQueue);
     return summary;
 }
 

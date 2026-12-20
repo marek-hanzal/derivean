@@ -30,7 +30,7 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
     if (committedColumns.revision == std::numeric_limits<std::uint64_t>::max()) {
         return std::unexpected("Planet revision exhausted");
     }
-    if (auto valid = planetColumns::validatePlanetColumnsState(committedColumns); !valid) {
+    if (auto valid = planetColumns::validatePlanetColumnsState(committedColumns, inputs.workQueue); !valid) {
         return std::unexpected(std::move(valid.error()));
     }
     if (inputs.historyLedger && !inputs.historyLedger->hasActiveCandidate()) {
@@ -87,7 +87,7 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
             std::max(result.mantle.maximumBasalTractionPascals, mantle->maximumBasalTractionPascals);
 
         // Refresh derived isostatic thicknesses and elevation before unified visco-plastic plate evolution.
-        planetColumns::computeColumnIsostasy(result.columns);
+        planetColumns::computeColumnIsostasy(result.columns, inputs.workQueue);
 
         // Engine 3 (Unified Visco-Plastic Plate Tectonics): self-consistent Picard visco-plastic plate velocity,
         // advected strain-weakening plate-boundary damage, conservative crustal transport, ridge basalt emplacement,
@@ -128,7 +128,7 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
 
         // Recompute final Airy + Pratt isostasy from updated basalt, felsic, cratonic keel, and lithosphere columns,
         // then apply spherical elastic lithospheric flexure (foreland basins, rift shoulders, and subduction trenches).
-        planetColumns::computeColumnIsostasy(result.columns);
+        planetColumns::computeColumnIsostasy(result.columns, inputs.workQueue);
         auto flexure =
             columnFlexure::evolveColumnFlexure(result.columns, substepInterval, inputs.cancellation, inputs.workQueue);
         if (!flexure) {
@@ -144,14 +144,14 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
     result.columns.revision = committedColumns.revision + 1U;
 
     // Enforce exact per-constituent mass and total energy conservation before accepting the candidate state.
-    if (auto verified = planetColumns::verifyPlanetColumnStep(committedColumns, result.columns); !verified) {
+    if (auto verified =
+            planetColumns::verifyPlanetColumnStep(committedColumns, result.columns, inputs.workQueue, &result.balance);
+        !verified) {
         return std::unexpected(std::move(verified.error()));
     }
     if (inputs.cancellation.stop_requested()) {
         return std::unexpected("Planet calculation cancelled");
     }
-
-    result.balance = planetColumns::computePlanetColumnBalance(result.columns);
 
     if (inputs.historyLedger != nullptr) {
         history::CausalEventBatch batch{};

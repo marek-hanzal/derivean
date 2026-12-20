@@ -1,9 +1,14 @@
+// Cohesive parallel screened spherical Helmholtz solver (~345 lines): caches static Voronoi scalar Laplacian stencils,
+// routes long-wavelength whole-mantle solves (l > 3.5*dx) through a 2-slot LRU cached spherical geometric multigrid
+// V-cycle PCG solver, and handles short-wavelength eddy diffusion via branchless 6-slot warm-started Jacobi-PCG with
+// bitwise 1T == NT determinism.
 #pragma once
 
 #include "column-mantle/constant/ColumnMantleConstants.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/fn/VoronoiGridGeometryCache.hpp"
+#include "spherical-multigrid/fn/SolveScalarMultigridSystem.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -28,6 +33,10 @@ struct CompactScalarLaplacianCell {
 
 struct CompactScalarLaplacianGeometry {
     std::vector<CompactScalarLaplacianCell> cells;
+    // Immutable CSR topology for spherical geometric multigrid Helmholtz solves (built once per grid).
+    std::vector<std::size_t> csrRowOffsets;
+    std::vector<std::uint32_t> csrNeighborCells;
+    std::vector<double> csrNeighborConductances;
 };
 
 // Thread-safe cache of immutable scalar Laplacian stencils keyed on grid topology and planetary radius.
@@ -37,13 +46,23 @@ struct CompactScalarLaplacianGeometry {
         auto geometry = std::make_shared<CompactScalarLaplacianGeometry>();
         const std::uint32_t cellCount = grid.totalCellCount;
         geometry->cells.resize(cellCount);
+        geometry->csrRowOffsets.resize(static_cast<std::size_t>(cellCount) + 1U, 0U);
+        geometry->csrNeighborCells.reserve(static_cast<std::size_t>(cellCount) * 6U);
+        geometry->csrNeighborConductances.reserve(static_cast<std::size_t>(cellCount) * 6U);
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
             auto& cell = geometry->cells[cellIndex];
             cell.cellAreaSquareMeters = grid.cellAreasSquareMeters[cellIndex];
             const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
             cell.neighborCount = neighborCount;
+            geometry->csrRowOffsets[cellIndex] = geometry->csrNeighborCells.size();
             double diagonalSum = 0.0;
-            for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+            for (std::uint8_t slot = 0U; slot < 6U; ++slot) {
+                if (slot >= neighborCount) {
+                    // Pad slot 5 on the 12 icosahedral pentagons to self with zero weight for branchless 6-slot SpMV.
+                    cell.neighborCellIndices[slot] = cellIndex;
+                    cell.geometricEdgeFactors[slot] = 0.0;
+                    continue;
+                }
                 const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][slot];
                 const auto& edge = grid.edges[edgeIndex];
                 const std::uint32_t neighborIndex =
@@ -51,14 +70,41 @@ struct CompactScalarLaplacianGeometry {
                 const double geometricFactor = edge.edgeLengthMeters / std::max(edge.centerDistanceMeters, 1.0);
                 cell.neighborCellIndices[slot] = neighborIndex;
                 cell.geometricEdgeFactors[slot] = geometricFactor;
+                geometry->csrNeighborCells.push_back(neighborIndex);
+                geometry->csrNeighborConductances.push_back(geometricFactor);
                 diagonalSum += geometricFactor;
             }
             cell.geometricDiagonalSum = diagonalSum;
         }
+        geometry->csrRowOffsets[cellCount] = geometry->csrNeighborCells.size();
 
         return geometry;
     });
 }
+
+namespace detail {
+
+struct CachedScalarHelmholtzMultigrid {
+    std::uint32_t subdivisionLevel = 0U;
+    std::uint32_t cellCount = 0U;
+    double planetRadiusMeters = 0.0;
+    double smoothingLengthMeters = 0.0;
+    std::vector<double> diagonalEntries;
+    std::vector<double> weightedRightHandSide;
+    sphericalMultigrid::ScalarConjugateGradientWorkspace workspace;
+};
+
+struct ScalarJacobiScratch {
+    std::vector<double> inverseDiagonal;
+    std::vector<double> residual;
+    std::vector<double> preconditioned;
+    std::vector<double> search;
+    std::vector<double> action;
+    std::vector<double> chunkPrimarySums;
+    std::vector<double> chunkSecondarySums;
+};
+
+} // namespace detail
 
 // Matrix-free parallel Jacobi-PCG solver for scalar screened Helmholtz equation on VoronoiSphereGrid:
 //   (A_i + sum_{e=(i,j)} l_conv^2 * (L_e / d_e)) * phi_i - sum_{e=(i,j)} l_conv^2 * (L_e / d_e) * phi_j = A_i * rhs_i
@@ -82,19 +128,98 @@ struct CompactScalarLaplacianGeometry {
     const auto geometry = acquireCompactScalarLaplacianGeometry(grid);
     const auto* cells = geometry->cells.data();
     const double lengthSquared = smoothingLengthMeters * smoothingLengthMeters;
-    const std::size_t chunkCount =
-        planetColumns::computeDeterministicChunkCount(cellCount, planetColumns::deterministicColumnChunkSize);
 
-    std::vector<double> inverseDiagonal(cellCount, 0.0);
-    std::vector<double> residual(cellCount, 0.0);
-    std::vector<double> preconditioned(cellCount, 0.0);
-    std::vector<double> search(cellCount, 0.0);
-    std::vector<double> action(cellCount, 0.0);
-    std::vector<double> chunkPrimarySums(chunkCount, 0.0);
-    std::vector<double> chunkSecondarySums(chunkCount, 0.0);
+    // Long-wavelength whole-mantle screened Helmholtz solves (l_conv > 3.5*dx) use a 2-slot LRU cached spherical
+    // geometric multigrid V-cycle PCG solver so coarse-step eddy diffusion never evicts the constant whole-mantle
+    // l_conv hierarchy. Short-wavelength eddy diffusion (l_diff <= 3.5*dx) converges in a few warm-started Jacobi-PCG
+    // sweeps.
+    const std::size_t helmholtzChunkSize = (cellCount >= 16384U) ? 2048U : planetColumns::deterministicColumnChunkSize;
+    const double cellSpacingMeters = grid.meanCellSpacingKilometers * 1000.0;
+    if (grid.subdivisionLevel >= 3U && smoothingLengthMeters > 3.5 * cellSpacingMeters) {
+        thread_local std::array<detail::CachedScalarHelmholtzMultigrid, 2U> multigridCacheSlots{};
+        thread_local std::size_t nextEvictionSlot = 0U;
+        std::size_t selectedSlot = 2U;
+        for (std::size_t slot = 0U; slot < multigridCacheSlots.size(); ++slot) {
+            const auto& candidate = multigridCacheSlots[slot];
+            if (candidate.subdivisionLevel == grid.subdivisionLevel && candidate.cellCount == cellCount &&
+                candidate.planetRadiusMeters == grid.planetRadiusMeters &&
+                candidate.smoothingLengthMeters == smoothingLengthMeters &&
+                candidate.diagonalEntries.size() == cellCount && candidate.workspace.multigridHierarchy.has_value()) {
+                selectedSlot = slot;
+                break;
+            }
+        }
+        const bool operatorMatches = (selectedSlot < multigridCacheSlots.size());
+        if (!operatorMatches) {
+            selectedSlot = nextEvictionSlot;
+            nextEvictionSlot = 1U - nextEvictionSlot;
+        } else {
+            nextEvictionSlot = 1U - selectedSlot;
+        }
+        auto& multigridCache = multigridCacheSlots[selectedSlot];
+
+        auto& diagonalEntries = multigridCache.diagonalEntries;
+        auto& weightedRightHandSide = multigridCache.weightedRightHandSide;
+        weightedRightHandSide.resize(cellCount);
+        if (!operatorMatches) {
+            diagonalEntries.resize(cellCount);
+        }
+        planetColumns::dispatchDeterministicChunks(
+            cellCount, helmholtzChunkSize, workQueue,
+            [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                    const auto& cell = cells[cellIndex];
+                    weightedRightHandSide[cellIndex] = cell.cellAreaSquareMeters * rightHandSide[cellIndex];
+                    if (!operatorMatches) {
+                        diagonalEntries[cellIndex] =
+                            cell.cellAreaSquareMeters + lengthSquared * cell.geometricDiagonalSum;
+                    }
+                }
+            });
+
+        const sphericalMultigrid::ScalarMatrixView matrixView{
+            .cellCount = cellCount,
+            .columnCount = cellCount,
+            .radialLayerCount = 1U,
+            .hasCentralCore = false,
+            .conductanceScale = lengthSquared,
+            .diagonalEntries = diagonalEntries,
+            .rowOffsets = geometry->csrRowOffsets,
+            .neighborCells = geometry->csrNeighborCells,
+            .neighborConductances = geometry->csrNeighborConductances,
+        };
+        const std::uint32_t iterations = sphericalMultigrid::solveScalarMultigridConjugateGradient(
+            matrixView, grid.subdivisionLevel, weightedRightHandSide, solution, helmholtzSolverRelativeTolerance,
+            maximumHelmholtzSolverIterations, !operatorMatches, multigridCache.workspace, workQueue);
+        if (!operatorMatches) {
+            multigridCache.subdivisionLevel = grid.subdivisionLevel;
+            multigridCache.cellCount = cellCount;
+            multigridCache.planetRadiusMeters = grid.planetRadiusMeters;
+            multigridCache.smoothingLengthMeters = smoothingLengthMeters;
+        }
+        return iterations;
+    }
+
+    const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, helmholtzChunkSize);
+
+    thread_local detail::ScalarJacobiScratch jacobiScratch{};
+    auto& inverseDiagonal = jacobiScratch.inverseDiagonal;
+    auto& residual = jacobiScratch.residual;
+    auto& preconditioned = jacobiScratch.preconditioned;
+    auto& search = jacobiScratch.search;
+    auto& action = jacobiScratch.action;
+    auto& chunkPrimarySums = jacobiScratch.chunkPrimarySums;
+    auto& chunkSecondarySums = jacobiScratch.chunkSecondarySums;
+    inverseDiagonal.resize(cellCount);
+    residual.resize(cellCount);
+    preconditioned.resize(cellCount);
+    search.resize(cellCount);
+    action.resize(cellCount);
+    chunkPrimarySums.resize(chunkCount);
+    chunkSecondarySums.resize(chunkCount);
 
     planetColumns::dispatchDeterministicChunks(
-        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+        cellCount, helmholtzChunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             world::CompensatedSum localRightHandSideNorm{};
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
@@ -117,7 +242,7 @@ struct CompactScalarLaplacianGeometry {
         helmholtzSolverRelativeTolerance * helmholtzSolverRelativeTolerance * rightHandSideNormSquared;
 
     planetColumns::dispatchDeterministicChunks(
-        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+        cellCount, helmholtzChunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             world::CompensatedSum localResidualNorm{};
             world::CompensatedSum localRho{};
@@ -127,7 +252,7 @@ struct CompactScalarLaplacianGeometry {
                     const auto& cell = cells[cellIndex];
                     const double selfValue = solution[cellIndex];
                     double laplacianTerm = 0.0;
-                    for (std::uint8_t slot = 0U; slot < cell.neighborCount; ++slot) {
+                    for (std::uint8_t slot = 0U; slot < 6U; ++slot) {
                         laplacianTerm +=
                             cell.geometricEdgeFactors[slot] * (selfValue - solution[cell.neighborCellIndices[slot]]);
                     }
@@ -155,14 +280,14 @@ struct CompactScalarLaplacianGeometry {
             break;
         }
         planetColumns::dispatchDeterministicChunks(
-            cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+            cellCount, helmholtzChunkSize, workQueue,
             [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
                 world::CompensatedSum localDenominator{};
                 for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                     const auto& cell = cells[cellIndex];
                     const double selfValue = search[cellIndex];
                     double laplacianTerm = 0.0;
-                    for (std::uint8_t slot = 0U; slot < cell.neighborCount; ++slot) {
+                    for (std::uint8_t slot = 0U; slot < 6U; ++slot) {
                         laplacianTerm +=
                             cell.geometricEdgeFactors[slot] * (selfValue - search[cell.neighborCellIndices[slot]]);
                     }
@@ -180,7 +305,7 @@ struct CompactScalarLaplacianGeometry {
         const double stepAlpha = rhoCurrent / denominator;
 
         planetColumns::dispatchDeterministicChunks(
-            cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+            cellCount, helmholtzChunkSize, workQueue,
             [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
                 world::CompensatedSum localResidualNorm{};
                 world::CompensatedSum localNextRho{};
@@ -206,7 +331,7 @@ struct CompactScalarLaplacianGeometry {
         rhoCurrent = rhoNext;
 
         planetColumns::dispatchDeterministicChunks(
-            cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+            cellCount, helmholtzChunkSize, workQueue,
             [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
                 for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                     search[cellIndex] = preconditioned[cellIndex] + beta * search[cellIndex];

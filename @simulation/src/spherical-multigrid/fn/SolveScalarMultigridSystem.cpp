@@ -17,8 +17,8 @@ namespace derivean::simulation::sphericalMultigrid {
 namespace {
 namespace highway = hwy::HWY_NAMESPACE;
 
-constexpr std::size_t parallelConjugateGradientChunkSize = 4096U;
-constexpr std::size_t parallelConjugateGradientCellThreshold = 16384U;
+constexpr std::size_t parallelConjugateGradientChunkSize = 2048U;
+constexpr std::size_t parallelConjugateGradientCellThreshold = 4096U;
 
 template <typename Callback>
 void dispatchConjugateGradientChunks(std::size_t count, core::WorkQueue* workQueue, Callback&& callback) {

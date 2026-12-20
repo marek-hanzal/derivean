@@ -19,10 +19,12 @@ constexpr double scalarJacobiDampingFactor = 0.67;
 template <typename Callback>
 void dispatchScalarSmootherCells(std::size_t count, core::WorkQueue* workQueue, Callback&& callback) {
     if (workQueue != nullptr && count >= parallelScalarSmoothingCellThreshold) {
-        const std::size_t chunkCount = (count + parallelScalarSmootherChunkSize - 1U) / parallelScalarSmootherChunkSize;
+        const std::size_t chunkSize =
+            (count >= 20000U) ? parallelScalarSmootherChunkSize : ((count >= 8192U) ? 1024U : 256U);
+        const std::size_t chunkCount = (count + chunkSize - 1U) / chunkSize;
         workQueue->runBatch(chunkCount, [&](std::size_t chunkIndex) noexcept {
-            const std::size_t begin = chunkIndex * parallelScalarSmootherChunkSize;
-            const std::size_t end = std::min(begin + parallelScalarSmootherChunkSize, count);
+            const std::size_t begin = chunkIndex * chunkSize;
+            const std::size_t end = std::min(begin + chunkSize, count);
             callback(begin, end);
         });
     } else {

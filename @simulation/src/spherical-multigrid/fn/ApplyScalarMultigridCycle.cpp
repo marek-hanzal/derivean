@@ -26,9 +26,10 @@ void dispatchScalarColumns(std::size_t columnCount, std::uint32_t radialLayerCou
     const std::size_t totalCells =
         columnCount * static_cast<std::size_t>(std::max<std::uint32_t>(radialLayerCount, 1U));
     if (workQueue != nullptr && totalCells >= parallelScalarSmoothingCellThreshold) {
-        const std::size_t columnsPerChunk =
-            std::max<std::size_t>(1U, parallelScalarTransferChunkCells /
-                                          static_cast<std::size_t>(std::max<std::uint32_t>(radialLayerCount, 1U)));
+        const std::size_t chunkBudget =
+            (totalCells >= 20000U) ? parallelScalarTransferChunkCells : ((totalCells >= 8192U) ? 1024U : 256U);
+        const std::size_t columnsPerChunk = std::max<std::size_t>(
+            1U, chunkBudget / static_cast<std::size_t>(std::max<std::uint32_t>(radialLayerCount, 1U)));
         const std::size_t chunkCount = (columnCount + columnsPerChunk - 1U) / columnsPerChunk;
         if (chunkCount >= 2U) {
             workQueue->runBatch(chunkCount, [&](std::size_t chunkIndex) noexcept {

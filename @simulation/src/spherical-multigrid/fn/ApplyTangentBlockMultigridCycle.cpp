@@ -1,8 +1,9 @@
-// Cohesive mixed-precision 2x2 tangent-block multigrid V/W-cycle preconditioner (258 lines): power-of-two scales
-// right-hand sides into single precision, applies SO(2)-rotated restriction/prolongation, and unscales directly to
-// double.
+// Cohesive mixed-precision 2x2 tangent-block multigrid V/W-cycle preconditioner (~270 lines): power-of-two scales
+// right-hand sides into single precision, fuses residual + SO(2)-rotated restriction + coarse pre-smooth per level,
+// applies float32 SO(2) prolongation, and fuses finest post-smooth + unscale + optional CompensatedSum dot to double.
 #include "spherical-multigrid/fn/BuildTangentBlockMultigrid.hpp"
 
+#include "matter/fn/MaterialTotals.hpp"
 #include "spherical-multigrid/fn/SmoothTangentBlockLevel.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -23,10 +24,12 @@ constexpr float coarseCorrectionOverrelaxation = 1.8F;
 template <typename Callback>
 void dispatchBlockCells(std::size_t cellCount, core::WorkQueue* workQueue, Callback&& callback) {
     if (workQueue != nullptr && cellCount >= parallelBlockSmoothingCellThreshold) {
-        const std::size_t chunkCount = (cellCount + parallelBlockChunkSize - 1U) / parallelBlockChunkSize;
+        const std::size_t chunkSize =
+            (cellCount >= 20000U) ? parallelBlockChunkSize : ((cellCount >= 8192U) ? 1024U : 256U);
+        const std::size_t chunkCount = (cellCount + chunkSize - 1U) / chunkSize;
         workQueue->runBatch(chunkCount, [&](std::size_t chunkIndex) noexcept {
-            const std::size_t beginCell = chunkIndex * parallelBlockChunkSize;
-            const std::size_t endCell = std::min(beginCell + parallelBlockChunkSize, cellCount);
+            const std::size_t beginCell = chunkIndex * chunkSize;
+            const std::size_t endCell = std::min(beginCell + chunkSize, cellCount);
             callback(beginCell, endCell);
         });
     } else {
@@ -34,54 +37,30 @@ void dispatchBlockCells(std::size_t cellCount, core::WorkQueue* workQueue, Callb
     }
 }
 
-void restrictBlockResidual(std::span<const float> fineResidual, const SphericalHierarchyTransfer& transfer,
-                           std::span<float> coarseRightHandSide, core::WorkQueue* workQueue) {
-    const auto& childOffsets = transfer.fineChildrenOffsetsByCoarseCell;
-    const auto& fineChildren = transfer.fineChildrenByCoarseCell;
-    dispatchBlockCells(
-        transfer.coarseCellCount, workQueue, [&](std::size_t beginCoarse, std::size_t endCoarse) noexcept {
-            for (std::size_t coarseCell = beginCoarse; coarseCell < endCoarse; ++coarseCell) {
-                float sumEast = 0.0F;
-                float sumNorth = 0.0F;
-                const std::uint32_t beginSlot = childOffsets[coarseCell];
-                const std::uint32_t endSlot = childOffsets[coarseCell + 1U];
-                for (std::uint32_t slot = beginSlot; slot < endSlot; ++slot) {
-                    const std::uint32_t fineCell = fineChildren[slot];
-                    const float residualEast = fineResidual[static_cast<std::size_t>(fineCell) * 2U];
-                    const float residualNorth = fineResidual[static_cast<std::size_t>(fineCell) * 2U + 1U];
-                    const Block2x2& rotation = transfer.coarseToFineTangentRotations[fineCell];
-                    sumEast += static_cast<float>(rotation[0]) * residualEast +
-                               static_cast<float>(rotation[2]) * residualNorth;
-                    sumNorth += static_cast<float>(rotation[1]) * residualEast +
-                                static_cast<float>(rotation[3]) * residualNorth;
-                }
-                coarseRightHandSide[coarseCell * 2U] = sumEast;
-                coarseRightHandSide[coarseCell * 2U + 1U] = sumNorth;
-            }
-        });
-}
-
 void prolongAndAddBlockCorrection(std::span<const float> coarseCorrection, const SphericalHierarchyTransfer& transfer,
                                   std::span<float> fineSolution, core::WorkQueue* workQueue) {
+    const auto* parentCells = transfer.parentCoarseCellByFineCell.data();
+    const auto* rotations = transfer.coarseToFineTangentRotationsFloat.data();
+    const float* coarseData = coarseCorrection.data();
+    float* fineData = fineSolution.data();
     dispatchBlockCells(transfer.fineCellCount, workQueue, [&](std::size_t beginFine, std::size_t endFine) noexcept {
         for (std::size_t fineCell = beginFine; fineCell < endFine; ++fineCell) {
-            const std::size_t coarseBase = static_cast<std::size_t>(transfer.parentCoarseCellByFineCell[fineCell]) * 2U;
-            const float coarseEast = coarseCorrection[coarseBase];
-            const float coarseNorth = coarseCorrection[coarseBase + 1U];
-            const Block2x2& rotation = transfer.coarseToFineTangentRotations[fineCell];
-            fineSolution[fineCell * 2U] +=
-                coarseCorrectionOverrelaxation *
-                (static_cast<float>(rotation[0]) * coarseEast + static_cast<float>(rotation[1]) * coarseNorth);
-            fineSolution[fineCell * 2U + 1U] +=
-                coarseCorrectionOverrelaxation *
-                (static_cast<float>(rotation[2]) * coarseEast + static_cast<float>(rotation[3]) * coarseNorth);
+            const std::size_t coarseBase = static_cast<std::size_t>(parentCells[fineCell]) * 2U;
+            const float coarseEast = coarseData[coarseBase];
+            const float coarseNorth = coarseData[coarseBase + 1U];
+            const auto& rotation = rotations[fineCell];
+            fineData[fineCell * 2U] +=
+                coarseCorrectionOverrelaxation * (rotation[0] * coarseEast + rotation[1] * coarseNorth);
+            fineData[fineCell * 2U + 1U] +=
+                coarseCorrectionOverrelaxation * (rotation[2] * coarseEast + rotation[3] * coarseNorth);
         }
     });
 }
 
 void runCoarseBlockCycle(std::size_t coarseLevelIndex, const TangentBlockMultigridHierarchy& hierarchy,
                          std::span<const float> rightHandSide, std::vector<float>& solutionInOut,
-                         TangentBlockMultigridWorkspace& workspace, core::WorkQueue* workQueue) {
+                         bool preSmoothedByParent, TangentBlockMultigridWorkspace& workspace,
+                         core::WorkQueue* workQueue) {
     const auto& level = hierarchy.coarseLevels[coarseLevelIndex];
     if (coarseLevelIndex == 0U) {
         if (hierarchy.hasCoarsestCholesky) {
@@ -108,23 +87,40 @@ void runCoarseBlockCycle(std::size_t coarseLevelIndex, const TangentBlockMultigr
         return;
     }
 
-    applyBlockPreSmooth(level, rightHandSide, solutionInOut, workQueue);
+    const float dampingFactor = hierarchy.smootherDampingFactor;
+    if (!preSmoothedByParent) {
+        applyBlockPreSmooth(level, rightHandSide, solutionInOut, workQueue, dampingFactor);
+    }
     const std::size_t nextCoarseIndex = coarseLevelIndex - 1U;
+    const auto& nextLevel = hierarchy.coarseLevels[nextCoarseIndex];
     const auto& transfer = hierarchy.geometry->transfersToCoarser[nextCoarseIndex];
-    auto& localResidual = workspace.coarseResiduals[coarseLevelIndex];
     auto& nextRightHandSide = workspace.coarseRightHandSides[nextCoarseIndex];
     auto& nextSolution = workspace.coarseSolutions[nextCoarseIndex];
 
-    computeBlockResidual(level, rightHandSide, solutionInOut, localResidual, workQueue);
-    restrictBlockResidual(localResidual, transfer, nextRightHandSide, workQueue);
-    std::ranges::fill(nextSolution, 0.0F);
     const std::uint32_t repetitions =
         (nextCoarseIndex == 0U && hierarchy.hasCoarsestCholesky) ? 1U : hierarchy.coarseCycleCount;
+    const bool fuseChildPreSmooth =
+        (nextCoarseIndex > 0U) && (repetitions == 1U) && (nextLevel.cellCount >= parallelBlockSmoothingCellThreshold);
+    computeResidualRestrictAndPreSmooth(level, rightHandSide, solutionInOut, transfer, nextLevel, nextRightHandSide,
+                                        nextSolution, fuseChildPreSmooth, dampingFactor, workQueue);
     for (std::uint32_t cycle = 0U; cycle < repetitions; ++cycle) {
-        runCoarseBlockCycle(nextCoarseIndex, hierarchy, nextRightHandSide, nextSolution, workspace, workQueue);
+        runCoarseBlockCycle(nextCoarseIndex, hierarchy, nextRightHandSide, nextSolution,
+                            fuseChildPreSmooth && (cycle == 0U), workspace, workQueue);
     }
     prolongAndAddBlockCorrection(nextSolution, transfer, solutionInOut, workQueue);
-    applyBlockPostSmooth(level, rightHandSide, solutionInOut, workspace.smootherScratch, workQueue);
+    applyBlockPostSmooth(level, rightHandSide, solutionInOut, workspace.smootherScratch, workQueue, dampingFactor);
+}
+
+void accumulateSerialInnerProduct(std::span<const double> residualForInnerProduct, std::span<const double> solutionOut,
+                                  std::vector<double>* chunkInnerProductSumsOut) noexcept {
+    if (chunkInnerProductSumsOut == nullptr || residualForInnerProduct.size() != solutionOut.size()) {
+        return;
+    }
+    world::CompensatedSum total{};
+    for (std::size_t index = 0U; index < solutionOut.size(); ++index) {
+        world::accumulate(total, residualForInnerProduct[index] * solutionOut[index]);
+    }
+    chunkInnerProductSumsOut->assign(1U, world::combined(total));
 }
 
 } // namespace
@@ -132,7 +128,10 @@ void runCoarseBlockCycle(std::size_t coarseLevelIndex, const TangentBlockMultigr
 void applyTangentBlockMultigridPreconditioner(const TangentBlockMatrixView& finestMatrix,
                                               const TangentBlockMultigridHierarchy& hierarchy,
                                               std::span<const double> rightHandSide, std::span<double> solutionOut,
-                                              TangentBlockMultigridWorkspace& workspace, core::WorkQueue* workQueue) {
+                                              TangentBlockMultigridWorkspace& workspace, core::WorkQueue* workQueue,
+                                              double precomputedMaximumAbsoluteRightHandSide,
+                                              std::span<const double> residualForInnerProduct,
+                                              std::vector<double>* chunkInnerProductSumsOut) {
     if (finestMatrix.cellCount == 0U || hierarchy.finestLevel.cellCount != finestMatrix.cellCount) {
         return;
     }
@@ -140,37 +139,45 @@ void applyTangentBlockMultigridPreconditioner(const TangentBlockMatrixView& fine
 
     // Power-of-two scaling of the right-hand side guarantees full 24-bit float dynamic range without overflow or
     // underflow regardless of physical force magnitudes, and max-reduction is strictly 1T == NT bitwise identical.
-    constexpr std::size_t scaleChunkSize = 4096U;
-    const std::size_t scaleChunks = (finestScalars + scaleChunkSize - 1U) / scaleChunkSize;
-    workspace.scaleChunkMaxima.resize(scaleChunks);
-    const auto findMaximumChunk = [&](std::size_t chunkIndex) noexcept {
-        const std::size_t begin = chunkIndex * scaleChunkSize;
-        const std::size_t end = std::min(begin + scaleChunkSize, finestScalars);
-        double localMaximum = 0.0;
-        for (std::size_t index = begin; index < end; ++index) {
-            localMaximum = std::max(localMaximum, std::abs(rightHandSide[index]));
+    double maximumAbsoluteRightHandSide = precomputedMaximumAbsoluteRightHandSide;
+    if (!(maximumAbsoluteRightHandSide > 0.0) || !std::isfinite(maximumAbsoluteRightHandSide)) {
+        constexpr std::size_t scaleChunkSize = 4096U;
+        const std::size_t scaleChunks = (finestScalars + scaleChunkSize - 1U) / scaleChunkSize;
+        workspace.scaleChunkMaxima.resize(scaleChunks);
+        const auto findMaximumChunk = [&](std::size_t chunkIndex) noexcept {
+            const std::size_t begin = chunkIndex * scaleChunkSize;
+            const std::size_t end = std::min(begin + scaleChunkSize, finestScalars);
+            double localMaximum = 0.0;
+            for (std::size_t index = begin; index < end; ++index) {
+                localMaximum = std::max(localMaximum, std::abs(rightHandSide[index]));
+            }
+            workspace.scaleChunkMaxima[chunkIndex] = localMaximum;
+        };
+        if (workQueue != nullptr && finestMatrix.cellCount >= parallelBlockSmoothingCellThreshold &&
+            scaleChunks >= 2U) {
+            workQueue->runBatch(scaleChunks, findMaximumChunk);
+        } else {
+            for (std::size_t chunkIndex = 0U; chunkIndex < scaleChunks; ++chunkIndex) {
+                findMaximumChunk(chunkIndex);
+            }
         }
-        workspace.scaleChunkMaxima[chunkIndex] = localMaximum;
-    };
-    if (workQueue != nullptr && finestMatrix.cellCount >= parallelBlockSmoothingCellThreshold && scaleChunks >= 2U) {
-        workQueue->runBatch(scaleChunks, findMaximumChunk);
-    } else {
-        for (std::size_t chunkIndex = 0U; chunkIndex < scaleChunks; ++chunkIndex) {
-            findMaximumChunk(chunkIndex);
+        maximumAbsoluteRightHandSide = 0.0;
+        for (const double value : workspace.scaleChunkMaxima) {
+            maximumAbsoluteRightHandSide = std::max(maximumAbsoluteRightHandSide, value);
         }
-    }
-    double maximumAbsoluteRightHandSide = 0.0;
-    for (const double value : workspace.scaleChunkMaxima) {
-        maximumAbsoluteRightHandSide = std::max(maximumAbsoluteRightHandSide, value);
     }
     if (!(maximumAbsoluteRightHandSide > 0.0) || !std::isfinite(maximumAbsoluteRightHandSide)) {
         std::ranges::fill(solutionOut, 0.0);
+        if (chunkInnerProductSumsOut != nullptr) {
+            chunkInnerProductSumsOut->assign(1U, 0.0);
+        }
         return;
     }
     int rightHandSideExponent = 0;
     (void)std::frexp(maximumAbsoluteRightHandSide, &rightHandSideExponent);
     const double inverseRightHandSideScale = std::ldexp(1.0, -rightHandSideExponent);
     const double outputScale = std::ldexp(1.0, rightHandSideExponent) * hierarchy.inverseMatrixScale;
+    const float dampingFactor = hierarchy.smootherDampingFactor;
 
     workspace.finestRightHandSide.resize(finestScalars);
     workspace.finestSolution.resize(finestScalars);
@@ -182,7 +189,6 @@ void applyTangentBlockMultigridPreconditioner(const TangentBlockMatrixView& fine
         const double* rightHandSideDoubleData = rightHandSide.data();
         float* rightHandSideFloatData = workspace.finestRightHandSide.data();
         float* finestSolutionData = workspace.finestSolution.data();
-        constexpr float dampingFactor = 0.55F;
         dispatchBlockCells(finestMatrix.cellCount, workQueue, [&](std::size_t beginCell, std::size_t endCell) noexcept {
             for (std::size_t cell = beginCell; cell < endCell; ++cell) {
                 const float rightEast =
@@ -209,6 +215,7 @@ void applyTangentBlockMultigridPreconditioner(const TangentBlockMatrixView& fine
         for (std::size_t index = 0U; index < finestScalars; ++index) {
             solutionOut[index] = outputScale * static_cast<double>(workspace.finestSolution[index]);
         }
+        accumulateSerialInnerProduct(residualForInnerProduct, solutionOut, chunkInnerProductSumsOut);
         return;
     }
 
@@ -216,42 +223,45 @@ void applyTangentBlockMultigridPreconditioner(const TangentBlockMatrixView& fine
     if (workspace.coarseRightHandSides.size() != coarseCount) {
         workspace.coarseRightHandSides.resize(coarseCount);
         workspace.coarseSolutions.resize(coarseCount);
-        workspace.coarseResiduals.resize(coarseCount);
         for (std::size_t level = 0U; level < coarseCount; ++level) {
             const std::size_t scalarSize = static_cast<std::size_t>(hierarchy.coarseLevels[level].cellCount) * 2U;
             workspace.coarseRightHandSides[level].resize(scalarSize, 0.0F);
             workspace.coarseSolutions[level].resize(scalarSize, 0.0F);
-            workspace.coarseResiduals[level].resize(scalarSize, 0.0F);
         }
     }
-    workspace.finestResidual.resize(finestScalars);
 
     if (!useParallelFinest) {
-        applyBlockPreSmooth(hierarchy.finestLevel, workspace.finestRightHandSide, workspace.finestSolution, workQueue);
+        applyBlockPreSmooth(hierarchy.finestLevel, workspace.finestRightHandSide, workspace.finestSolution, workQueue,
+                            dampingFactor);
     }
     const std::size_t topCoarseIndex = coarseCount - 1U;
+    const auto& topCoarseLevel = hierarchy.coarseLevels[topCoarseIndex];
     const auto& topTransfer = hierarchy.geometry->transfersToCoarser[topCoarseIndex];
-    computeBlockResidual(hierarchy.finestLevel, workspace.finestRightHandSide, workspace.finestSolution,
-                         workspace.finestResidual, workQueue);
-    restrictBlockResidual(workspace.finestResidual, topTransfer, workspace.coarseRightHandSides[topCoarseIndex],
-                          workQueue);
-    std::ranges::fill(workspace.coarseSolutions[topCoarseIndex], 0.0F);
     const std::uint32_t repetitions =
         (topCoarseIndex == 0U && hierarchy.hasCoarsestCholesky) ? 1U : hierarchy.coarseCycleCount;
+    const bool fuseTopCoarsePreSmooth = (topCoarseIndex > 0U) && (repetitions == 1U) &&
+                                        (topCoarseLevel.cellCount >= parallelBlockSmoothingCellThreshold);
+    computeResidualRestrictAndPreSmooth(hierarchy.finestLevel, workspace.finestRightHandSide, workspace.finestSolution,
+                                        topTransfer, topCoarseLevel, workspace.coarseRightHandSides[topCoarseIndex],
+                                        workspace.coarseSolutions[topCoarseIndex], fuseTopCoarsePreSmooth,
+                                        dampingFactor, workQueue);
     for (std::uint32_t cycle = 0U; cycle < repetitions; ++cycle) {
         runCoarseBlockCycle(topCoarseIndex, hierarchy, workspace.coarseRightHandSides[topCoarseIndex],
-                            workspace.coarseSolutions[topCoarseIndex], workspace, workQueue);
+                            workspace.coarseSolutions[topCoarseIndex], fuseTopCoarsePreSmooth && (cycle == 0U),
+                            workspace, workQueue);
     }
     prolongAndAddBlockCorrection(workspace.coarseSolutions[topCoarseIndex], topTransfer, workspace.finestSolution,
                                  workQueue);
     if (useParallelFinest) {
         applyBlockPostSmoothAndUnscaleToDouble(hierarchy.finestLevel, workspace.finestRightHandSide,
-                                               workspace.finestSolution, outputScale, solutionOut, workQueue);
+                                               workspace.finestSolution, outputScale, solutionOut, workQueue,
+                                               dampingFactor, residualForInnerProduct, chunkInnerProductSumsOut);
     } else {
         runBlockGaussSeidelSweep(hierarchy.finestLevel, workspace.finestRightHandSide, workspace.finestSolution, true);
         for (std::size_t index = 0U; index < finestScalars; ++index) {
             solutionOut[index] = outputScale * static_cast<double>(workspace.finestSolution[index]);
         }
+        accumulateSerialInnerProduct(residualForInnerProduct, solutionOut, chunkInnerProductSumsOut);
     }
 }
 

@@ -18,4 +18,11 @@ namespace derivean::simulation::sphericalMultigrid {
     const TangentBlockMatrixView& fineMatrix, const SphericalHierarchyTransfer& transfer,
     core::WorkQueue* workQueue = nullptr);
 
+// Zero-allocation in-place Galerkin coarsening reusing cached static coarse CSR topology and direct fine-entry ->
+// coarse-entry slot map across Picard rebuilds (bit-for-bit identical to cold coarsenTangentBlockLevel).
+[[nodiscard]] std::expected<void, std::string> coarsenTangentBlockLevelInPlace(
+    const TangentBlockMatrixView& fineMatrix, const SphericalHierarchyTransfer& transfer,
+    TangentBlockMultigridLevel& coarseLevelInOut, std::vector<std::uint32_t>& fineSlotToCoarseEntryInOut,
+    core::WorkQueue* workQueue = nullptr);
+
 } // namespace derivean::simulation::sphericalMultigrid

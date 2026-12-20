@@ -49,12 +49,28 @@ struct ScaledFloatTangentBlockMatrix {
 struct TangentBlockMultigridHierarchy {
     std::shared_ptr<const SphericalGridHierarchy> geometry;
     std::uint32_t coarseCycleCount = 2U; // 1 = V-cycle, 2 = W-cycle
+    float smootherDampingFactor = 0.55F; // 0.55F for 3-node FEM (rho <= 3); 0.78F for Voronoi membrane (rho <= 2)
     double matrixScale = 1.0;            // Exact power-of-two s such that A_double = s * A_float
     double inverseMatrixScale = 1.0;     // Exact 1.0 / s
     ScaledFloatTangentBlockMatrix finestLevel;
     std::vector<ScaledFloatTangentBlockMatrix> coarseLevels;
     DenseCholeskyFactor coarsestCholesky;
     bool hasCoarsestCholesky = false;
+};
+
+// Reusable build scratch caching static coarse-level CSR topologies and direct fine-entry -> coarse-entry slot maps
+// for zero-allocation in-place Galerkin hierarchy rebuilds across Picard passes.
+struct TangentBlockMultigridBuildScratch {
+    std::uint32_t cachedSubdivisionLevel = 0U;
+    std::uint32_t cachedFinestCellCount = 0U;
+    std::size_t cachedFinestEntryCount = 0U;
+    std::vector<Block2x2> finestInverseDiagonalBlocks;
+    std::vector<double> chunkMaximumDiagonals;
+    std::vector<TangentBlockMultigridLevel> doubleCoarseLevels;
+    // Per coarse level: maps each fine CSR off-diagonal entry to either diagonal (0xFFFFFFFF) or coarse off-diagonal
+    // flat index, bypassing rowBuffer linear scans and sorting on every subsequent Picard rebuild.
+    std::vector<std::vector<std::uint32_t>> fineSlotToCoarseEntryByLevel;
+    std::vector<double> coarsestLowerTriangle;
 };
 
 struct TangentBlockMultigridWorkspace {

@@ -105,6 +105,7 @@ std::shared_ptr<const SphericalGridHierarchy> acquireSphericalGridHierarchy(std:
             transfer.barycentricCoarseCells.resize(fineGrid.totalCellCount);
             transfer.barycentricWeights.resize(fineGrid.totalCellCount);
             transfer.coarseToFineTangentRotations.resize(fineGrid.totalCellCount);
+            transfer.coarseToFineTangentRotationsFloat.resize(fineGrid.totalCellCount);
 
             std::vector<std::uint32_t> childCounts(coarseGrid.totalCellCount, 0U);
             std::uint32_t hintTriangle = 0U;
@@ -117,10 +118,17 @@ std::shared_ptr<const SphericalGridHierarchy> acquireSphericalGridHierarchy(std:
                 ++childCounts[coarseCell];
                 transfer.barycentricCoarseCells[fineCell] = location.vertexCellIndices;
                 transfer.barycentricWeights[fineCell] = location.barycentricWeights;
-                transfer.coarseToFineTangentRotations[fineCell] = computeParallelTransportRotation2x2(
+                const auto rotation = computeParallelTransportRotation2x2(
                     coarseGrid.cellDirections[coarseCell], coarseGrid.cellEastTangents[coarseCell],
                     coarseGrid.cellNorthTangents[coarseCell], fineDirection, fineGrid.cellEastTangents[fineCell],
                     fineGrid.cellNorthTangents[fineCell]);
+                transfer.coarseToFineTangentRotations[fineCell] = rotation;
+                transfer.coarseToFineTangentRotationsFloat[fineCell] = {
+                    static_cast<float>(rotation[0]),
+                    static_cast<float>(rotation[1]),
+                    static_cast<float>(rotation[2]),
+                    static_cast<float>(rotation[3]),
+                };
             }
             transfer.fineChildrenOffsetsByCoarseCell.assign(static_cast<std::size_t>(coarseGrid.totalCellCount) + 1U,
                                                             0U);

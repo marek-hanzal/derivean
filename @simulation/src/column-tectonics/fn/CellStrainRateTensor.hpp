@@ -1,196 +1,335 @@
+// Cohesive Killing-invariant spherical surface strain-rate & intact-weighted vorticity stencils (~335 lines):
+// caches static orthographic least-squares Gram inverses and edge-tangent shear projectors once per VoronoiSphereGrid
+// so intact plate interiors evaluate exact rigid-spin vorticity and edge transform shear with zero trig, zero sqrt,
+// and zero per-pass 2x2 matrix inversion while preserving machine-precision Killing invariance on S^2.
 #pragma once
 
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "planet-columns/fn/VoronoiGridGeometryCache.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "vector/schema/Vector3Double.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <vector>
 
 namespace derivean::simulation::columnTectonics {
 
-namespace detail {
-
-struct OrthographicVelocityGradient {
-    bool isValid = false;
-    double rateEastEast = 0.0;
-    double rateEastNorth = 0.0;
-    double rateNorthEast = 0.0;
-    double rateNorthNorth = 0.0;
+// Precomputed per-cell orthographic tangent least-squares geometry and unweighted linear gradient weights.
+struct StaticOrthographicCellStencil {
+    std::array<std::uint32_t, 6U> edgeIndices{};
+    std::array<std::uint32_t, 6U> neighborIndices{};
+    std::array<double, 6U> cosineAngles{};
+    std::array<double, 6U> displacementEast{};
+    std::array<double, 6U> displacementNorth{};
+    // Precomputed linear gradient weights for uniform-weight intact cells:
+    //   d_E f = sum_s (df_s * weightEast[s]), d_N f = sum_s (df_s * weightNorth[s]).
+    std::array<double, 6U> unweightedGradientWeightEast{};
+    std::array<double, 6U> unweightedGradientWeightNorth{};
+    std::uint8_t neighborCount = 0U;
+    std::uint8_t unweightedValid = 0U;
 };
 
-// Solves the Killing-invariant orthographic tangent least-squares gradient of (v_j - cos(theta) * v_i) against
-// x'_j = R * (r_j - cos(theta) * r_i) on column cellIndex. When edgeDamage is non-empty, weights each incident edge by
-// (1 - D_e)^2 + 1e-4 so broken faults do not contaminate rigid-spin estimates of intact plate interiors.
-[[nodiscard]] inline OrthographicVelocityGradient evaluateOrthographicVelocityGradient(
-    const world::voronoiSphere::VoronoiSphereGrid& grid, std::size_t cellIndex, double radiusMeters,
-    std::span<const core::Vector3Double> plateVelocity3dMetersPerSecond, std::span<const double> edgeDamage,
-    double minimumDeterminant) noexcept {
-    const auto& normalSelf = grid.cellDirections[cellIndex];
-    const auto& east = grid.cellEastTangents[cellIndex];
-    const auto& north = grid.cellNorthTangents[cellIndex];
-    const auto& velocitySelf = plateVelocity3dMetersPerSecond[cellIndex];
-    const double selfEast = core::computeDotProduct(velocitySelf, east);
-    const double selfNorth = core::computeDotProduct(velocitySelf, north);
+// Precomputed per-edge Killing-invariant transform-shear geometry (eliminates 3 sqrt + cross product per edge/pass).
+struct StaticEdgeShearEntry {
+    core::Vector3Double scaledEdgeTangentUnit{}; // edgeTangentUnit / (R * chordLength) [1/m]
+    double inverseChordMidpointLength = 0.0;     // 1 / |r_1 + r_2| [dimensionless]
+    std::uint8_t isValid = 0U;
+};
 
-    double gramEastEast = 0.0;
-    double gramEastNorth = 0.0;
-    double gramNorthNorth = 0.0;
-    double rightEastEast = 0.0;
-    double rightEastNorth = 0.0;
-    double rightNorthEast = 0.0;
-    double rightNorthNorth = 0.0;
+struct StaticStrainRateGeometry {
+    std::vector<StaticOrthographicCellStencil> cellStencils;
+    std::vector<StaticEdgeShearEntry> edgeShearEntries;
+};
 
-    const bool useIntactWeights = !edgeDamage.empty();
-    const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
-    for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-        const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][slot];
-        const auto& edge = grid.edges[edgeIndex];
-        const std::uint32_t neighborIndex =
-            (edge.firstCellIndex == cellIndex) ? edge.secondCellIndex : edge.firstCellIndex;
-        double weight = 1.0;
-        if (useIntactWeights) {
-            const double intactFraction = std::clamp(1.0 - edgeDamage[edgeIndex], 0.0, 1.0);
-            weight = intactFraction * intactFraction + 1.0e-4;
+// Thread-safe immutable cache of static orthographic strain/vorticity stencils keyed on VoronoiSphereGrid topology.
+[[nodiscard]] inline std::shared_ptr<const StaticStrainRateGeometry> acquireStaticStrainRateGeometry(
+    const world::voronoiSphere::VoronoiSphereGrid& grid) {
+    return planetColumns::acquireCachedVoronoiGridGeometry<StaticStrainRateGeometry>(grid, [&]() {
+        auto geometry = std::make_shared<StaticStrainRateGeometry>();
+        const std::uint32_t cellCount = grid.totalCellCount;
+        const std::size_t edgeCount = grid.edges.size();
+        const double radiusMeters = std::max(grid.planetRadiusMeters, 1.0);
+        geometry->cellStencils.resize(cellCount);
+        geometry->edgeShearEntries.resize(edgeCount);
+
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            auto& stencil = geometry->cellStencils[cellIndex];
+            const auto& normalSelf = grid.cellDirections[cellIndex];
+            const auto& east = grid.cellEastTangents[cellIndex];
+            const auto& north = grid.cellNorthTangents[cellIndex];
+            const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
+            stencil.neighborCount = neighborCount;
+
+            double gramEastEast = 0.0;
+            double gramEastNorth = 0.0;
+            double gramNorthNorth = 0.0;
+            for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][slot];
+                const auto& edge = grid.edges[edgeIndex];
+                const std::uint32_t neighborIndex =
+                    (edge.firstCellIndex == cellIndex) ? edge.secondCellIndex : edge.firstCellIndex;
+                const auto& normalNeighbor = grid.cellDirections[neighborIndex];
+                const double cosineAngle = core::computeDotProduct(normalSelf, normalNeighbor);
+                const double displacementEast = radiusMeters * core::computeDotProduct(normalNeighbor, east);
+                const double displacementNorth = radiusMeters * core::computeDotProduct(normalNeighbor, north);
+                stencil.edgeIndices[slot] = edgeIndex;
+                stencil.neighborIndices[slot] = neighborIndex;
+                stencil.cosineAngles[slot] = cosineAngle;
+                stencil.displacementEast[slot] = displacementEast;
+                stencil.displacementNorth[slot] = displacementNorth;
+                gramEastEast += displacementEast * displacementEast;
+                gramEastNorth += displacementEast * displacementNorth;
+                gramNorthNorth += displacementNorth * displacementNorth;
+            }
+            const double determinant = gramEastEast * gramNorthNorth - gramEastNorth * gramEastNorth;
+            if (determinant > 1.0e-12) {
+                stencil.unweightedValid = 1U;
+                const double inverseDeterminant = 1.0 / determinant;
+                const double inverseGramEastEast = gramNorthNorth * inverseDeterminant;
+                const double inverseGramEastNorth = -gramEastNorth * inverseDeterminant;
+                const double inverseGramNorthNorth = gramEastEast * inverseDeterminant;
+                for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                    const double displacementEastMeters = stencil.displacementEast[slot];
+                    const double displacementNorthMeters = stencil.displacementNorth[slot];
+                    stencil.unweightedGradientWeightEast[slot] =
+                        inverseGramEastEast * displacementEastMeters + inverseGramEastNorth * displacementNorthMeters;
+                    stencil.unweightedGradientWeightNorth[slot] =
+                        inverseGramEastNorth * displacementEastMeters + inverseGramNorthNorth * displacementNorthMeters;
+                }
+            }
         }
-        const auto& normalNeighbor = grid.cellDirections[neighborIndex];
-        const auto& velocityNeighbor = plateVelocity3dMetersPerSecond[neighborIndex];
-        const double cosineAngle = core::computeDotProduct(normalSelf, normalNeighbor);
 
-        const double displacementEast = radiusMeters * core::computeDotProduct(normalNeighbor, east);
-        const double displacementNorth = radiusMeters * core::computeDotProduct(normalNeighbor, north);
-        const double deltaVelocityEast = core::computeDotProduct(velocityNeighbor, east) - cosineAngle * selfEast;
-        const double deltaVelocityNorth = core::computeDotProduct(velocityNeighbor, north) - cosineAngle * selfNorth;
+        for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
+            const auto& edge = grid.edges[edgeIndex];
+            const core::Vector3Double chordVector = core::subtractVectors(grid.cellDirections[edge.secondCellIndex],
+                                                                          grid.cellDirections[edge.firstCellIndex]);
+            const double chordLength = core::computeVectorLength(chordVector);
+            if (!(chordLength > 1.0e-12)) {
+                continue;
+            }
+            const core::Vector3Double chordMidpointSum =
+                core::addVectors(grid.cellDirections[edge.firstCellIndex], grid.cellDirections[edge.secondCellIndex]);
+            const double chordMidpointLength = core::computeVectorLength(chordMidpointSum);
+            if (!(chordMidpointLength > 1.0e-12)) {
+                continue;
+            }
+            const core::Vector3Double chordMidpointUnit =
+                core::scaleVector(chordMidpointSum, 1.0 / chordMidpointLength);
+            const core::Vector3Double edgeTangentRaw = core::computeCrossProduct(chordMidpointUnit, chordVector);
+            const double edgeTangentLength = core::computeVectorLength(edgeTangentRaw);
+            if (!(edgeTangentLength > 1.0e-12)) {
+                continue;
+            }
+            const double inverseTangentialScale = 1.0 / (edgeTangentLength * radiusMeters * chordLength);
+            geometry->edgeShearEntries[edgeIndex] = StaticEdgeShearEntry{
+                .scaledEdgeTangentUnit = core::scaleVector(edgeTangentRaw, inverseTangentialScale),
+                .inverseChordMidpointLength = 1.0 / chordMidpointLength,
+                .isValid = 1U,
+            };
+        }
 
-        gramEastEast += weight * displacementEast * displacementEast;
-        gramEastNorth += weight * displacementEast * displacementNorth;
-        gramNorthNorth += weight * displacementNorth * displacementNorth;
-
-        rightEastEast += weight * deltaVelocityEast * displacementEast;
-        rightEastNorth += weight * deltaVelocityEast * displacementNorth;
-        rightNorthEast += weight * deltaVelocityNorth * displacementEast;
-        rightNorthNorth += weight * deltaVelocityNorth * displacementNorth;
-    }
-
-    const double determinant = gramEastEast * gramNorthNorth - gramEastNorth * gramEastNorth;
-    if (!(determinant > minimumDeterminant)) {
-        return {};
-    }
-    const double inverseDeterminant = 1.0 / determinant;
-    return OrthographicVelocityGradient{
-        .isValid = true,
-        .rateEastEast = (gramNorthNorth * rightEastEast - gramEastNorth * rightEastNorth) * inverseDeterminant,
-        .rateEastNorth = (gramEastEast * rightEastNorth - gramEastNorth * rightEastEast) * inverseDeterminant,
-        .rateNorthEast = (gramNorthNorth * rightNorthEast - gramEastNorth * rightNorthNorth) * inverseDeterminant,
-        .rateNorthNorth = (gramEastEast * rightNorthNorth - gramEastNorth * rightNorthEast) * inverseDeterminant,
-    };
+        return geometry;
+    });
 }
 
-} // namespace detail
-
 // Computes the rotationally isotropic, exact Killing-invariant 2D symmetric surface strain-rate second invariant
-// eps_dot_II on every Voronoi column using an orthographic tangent least-squares gradient of (v_j - cos(theta) * v_i)
-// against x'_j = R * (r_j - cos(theta) * r_i). For any rigid-body rotation v = omega x (R * r) on S^2 at any mesh
-// coarseness, v_j - cos(theta) * v_i == omega x x'_j is identically antisymmetric in T_x S^2, yielding exact zero
-// symmetric strain rate to floating-point machine precision while detecting convergence, divergence, and transform
-// shear.
+// eps_dot_II on every Voronoi column using the cached orthographic tangent least-squares stencil.
 inline void computeCellStrainRateSecondInvariant(const world::voronoiSphere::VoronoiSphereGrid& grid,
                                                  std::span<const core::Vector3Double> plateVelocity3dMetersPerSecond,
                                                  std::vector<double>& outCellStrainRatePerSecond,
                                                  core::WorkQueue* workQueue = nullptr) {
     const std::uint32_t cellCount = grid.totalCellCount;
     outCellStrainRatePerSecond.assign(cellCount, 0.0);
-    const double radiusMeters = std::max(grid.planetRadiusMeters, 1.0);
-    const std::span<const double> unweightedEdges{};
+    const auto geometry = acquireStaticStrainRateGeometry(grid);
+    const auto* stencils = geometry->cellStencils.data();
+    const auto* eastTangents = grid.cellEastTangents.data();
+    const auto* northTangents = grid.cellNorthTangents.data();
+    const auto* velocities = plateVelocity3dMetersPerSecond.data();
+    double* strainRateOut = outCellStrainRatePerSecond.data();
+    const std::size_t chunkSize = (cellCount >= 16384U) ? 2048U : planetColumns::deterministicColumnChunkSize;
 
     planetColumns::dispatchDeterministicChunks(
-        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
-        [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+        cellCount, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
-                const auto gradient = detail::evaluateOrthographicVelocityGradient(
-                    grid, cellIndex, radiusMeters, plateVelocity3dMetersPerSecond, unweightedEdges, 1.0e-12);
-                if (!gradient.isValid) {
+                const auto& stencil = stencils[cellIndex];
+                if (stencil.unweightedValid == 0U) {
                     continue;
                 }
-                const double rateShear = 0.5 * (gradient.rateEastNorth + gradient.rateNorthEast);
-                outCellStrainRatePerSecond[cellIndex] =
-                    std::sqrt(0.5 * (gradient.rateEastEast * gradient.rateEastEast +
-                                     gradient.rateNorthNorth * gradient.rateNorthNorth + 2.0 * rateShear * rateShear));
+                const auto& east = eastTangents[cellIndex];
+                const auto& north = northTangents[cellIndex];
+                const auto& velocitySelf = velocities[cellIndex];
+                const double selfEast = core::computeDotProduct(velocitySelf, east);
+                const double selfNorth = core::computeDotProduct(velocitySelf, north);
+
+                double rateEastEast = 0.0;
+                double rateEastNorth = 0.0;
+                double rateNorthEast = 0.0;
+                double rateNorthNorth = 0.0;
+                for (std::uint8_t slot = 0U; slot < stencil.neighborCount; ++slot) {
+                    const auto& velocityNeighbor = velocities[stencil.neighborIndices[slot]];
+                    const double cosineAngle = stencil.cosineAngles[slot];
+                    const double deltaEast = core::computeDotProduct(velocityNeighbor, east) - cosineAngle * selfEast;
+                    const double deltaNorth =
+                        core::computeDotProduct(velocityNeighbor, north) - cosineAngle * selfNorth;
+                    const double weightEast = stencil.unweightedGradientWeightEast[slot];
+                    const double weightNorth = stencil.unweightedGradientWeightNorth[slot];
+                    rateEastEast += deltaEast * weightEast;
+                    rateEastNorth += deltaEast * weightNorth;
+                    rateNorthEast += deltaNorth * weightEast;
+                    rateNorthNorth += deltaNorth * weightNorth;
+                }
+                const double rateShear = 0.5 * (rateEastNorth + rateNorthEast);
+                strainRateOut[cellIndex] =
+                    std::sqrt(0.5 * (rateEastEast * rateEastEast + rateNorthNorth * rateNorthNorth +
+                                     2.0 * rateShear * rateShear));
             }
         });
 }
 
 // Computes the intact-plate weighted local surface spin (vorticity Omega_i = 0.5 * (d_E v_N - d_N v_E) = omega . r_i)
-// on every Voronoi column using the exact same Killing-invariant orthographic tangent least-squares gradient weighted
-// by (1 - D_e)^2 + 1e-4 so already-broken plate-boundary faults cannot contaminate the rigid spin estimate of intact
-// plate interiors. Under any rigid-body rotation v = omega x (R * r) on S^2, Omega_i == omega . r_i to machine
-// precision regardless of damage weights.
+// on every Voronoi column using precomputed unweighted stencils on intact cells (uniform weight 1 + 1e-4 cancels
+// identically in G^{-1} R) and exact (1 - D_e)^2 + 1e-4 weighted least squares on damaged fault-adjacent cells.
 inline void computeIntactWeightedCellVorticityPerSecond(
     const world::voronoiSphere::VoronoiSphereGrid& grid,
     std::span<const core::Vector3Double> plateVelocity3dMetersPerSecond, std::span<const double> edgeDamage,
-    std::vector<double>& outCellVorticityPerSecond, core::WorkQueue* workQueue = nullptr) {
+    std::vector<double>& outCellVorticityPerSecond, core::WorkQueue* workQueue = nullptr,
+    const StaticStrainRateGeometry* cachedGeometry = nullptr) {
     const std::uint32_t cellCount = grid.totalCellCount;
-    outCellVorticityPerSecond.assign(cellCount, 0.0);
-    const double radiusMeters = std::max(grid.planetRadiusMeters, 1.0);
+    outCellVorticityPerSecond.resize(cellCount);
+    std::shared_ptr<const StaticStrainRateGeometry> ownedGeometry;
+    if (cachedGeometry == nullptr) {
+        ownedGeometry = acquireStaticStrainRateGeometry(grid);
+        cachedGeometry = ownedGeometry.get();
+    }
+    const auto* stencils = cachedGeometry->cellStencils.data();
+    const auto* eastTangents = grid.cellEastTangents.data();
+    const auto* northTangents = grid.cellNorthTangents.data();
+    const auto* velocities = plateVelocity3dMetersPerSecond.data();
+    const double* damageData = edgeDamage.empty() ? nullptr : edgeDamage.data();
+    double* vorticityOut = outCellVorticityPerSecond.data();
+    const std::size_t chunkSize = (cellCount >= 16384U) ? 2048U : planetColumns::deterministicColumnChunkSize;
 
     planetColumns::dispatchDeterministicChunks(
-        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
-        [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+        cellCount, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
-                const auto gradient = detail::evaluateOrthographicVelocityGradient(
-                    grid, cellIndex, radiusMeters, plateVelocity3dMetersPerSecond, edgeDamage, 1.0e-18);
-                if (!gradient.isValid) {
+                const auto& stencil = stencils[cellIndex];
+                const std::uint8_t neighborCount = stencil.neighborCount;
+                const auto& east = eastTangents[cellIndex];
+                const auto& north = northTangents[cellIndex];
+                const auto& velocitySelf = velocities[cellIndex];
+                const double selfEast = core::computeDotProduct(velocitySelf, east);
+                const double selfNorth = core::computeDotProduct(velocitySelf, north);
+
+                bool anyDamagedIncidentEdge = false;
+                if (damageData != nullptr) {
+                    for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                        if (damageData[stencil.edgeIndices[slot]] > 0.0) {
+                            anyDamagedIncidentEdge = true;
+                            break;
+                        }
+                    }
+                }
+
+                if (!anyDamagedIncidentEdge) {
+                    if (stencil.unweightedValid == 0U) {
+                        vorticityOut[cellIndex] = 0.0;
+                        continue;
+                    }
+                    double vorticityAccumulator = 0.0;
+                    for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                        const auto& velocityNeighbor = velocities[stencil.neighborIndices[slot]];
+                        const double cosineAngle = stencil.cosineAngles[slot];
+                        const double deltaEast =
+                            core::computeDotProduct(velocityNeighbor, east) - cosineAngle * selfEast;
+                        const double deltaNorth =
+                            core::computeDotProduct(velocityNeighbor, north) - cosineAngle * selfNorth;
+                        vorticityAccumulator += deltaNorth * stencil.unweightedGradientWeightEast[slot] -
+                                                deltaEast * stencil.unweightedGradientWeightNorth[slot];
+                    }
+                    vorticityOut[cellIndex] = 0.5 * vorticityAccumulator;
                     continue;
                 }
-                outCellVorticityPerSecond[cellIndex] = 0.5 * (gradient.rateNorthEast - gradient.rateEastNorth);
+
+                double gramEastEast = 0.0;
+                double gramEastNorth = 0.0;
+                double gramNorthNorth = 0.0;
+                double rightEastEast = 0.0;
+                double rightEastNorth = 0.0;
+                double rightNorthEast = 0.0;
+                double rightNorthNorth = 0.0;
+                for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                    const double intactFraction = std::clamp(1.0 - damageData[stencil.edgeIndices[slot]], 0.0, 1.0);
+                    const double weight = intactFraction * intactFraction + 1.0e-4;
+                    const auto& velocityNeighbor = velocities[stencil.neighborIndices[slot]];
+                    const double cosineAngle = stencil.cosineAngles[slot];
+                    const double displacementEast = stencil.displacementEast[slot];
+                    const double displacementNorth = stencil.displacementNorth[slot];
+                    const double deltaEast = core::computeDotProduct(velocityNeighbor, east) - cosineAngle * selfEast;
+                    const double deltaNorth =
+                        core::computeDotProduct(velocityNeighbor, north) - cosineAngle * selfNorth;
+                    const double weightedEast = weight * displacementEast;
+                    const double weightedNorth = weight * displacementNorth;
+                    gramEastEast += weightedEast * displacementEast;
+                    gramEastNorth += weightedEast * displacementNorth;
+                    gramNorthNorth += weightedNorth * displacementNorth;
+                    rightEastEast += deltaEast * weightedEast;
+                    rightEastNorth += deltaEast * weightedNorth;
+                    rightNorthEast += deltaNorth * weightedEast;
+                    rightNorthNorth += deltaNorth * weightedNorth;
+                }
+                const double determinant = gramEastEast * gramNorthNorth - gramEastNorth * gramEastNorth;
+                if (!(determinant > 1.0e-18)) {
+                    vorticityOut[cellIndex] = 0.0;
+                    continue;
+                }
+                const double inverseDeterminant = 1.0 / determinant;
+                const double rateNorthEast =
+                    (gramNorthNorth * rightNorthEast - gramEastNorth * rightNorthNorth) * inverseDeterminant;
+                const double rateEastNorth =
+                    (gramEastEast * rightEastNorth - gramEastNorth * rightEastEast) * inverseDeterminant;
+                vorticityOut[cellIndex] = 0.5 * (rateNorthEast - rateEastNorth);
             }
         });
 }
 
+// Fast cached Killing-invariant edge strain rate using precomputed StaticEdgeShearEntry (zero trig/cross/div).
+[[nodiscard]] inline double computeKillingInvariantEdgeStrainRateFast(
+    const StaticEdgeShearEntry& edgeShearGeometry, std::uint32_t firstCell, std::uint32_t secondCell,
+    const core::Vector3Double* plateVelocity3dMetersPerSecond, const double* intactCellVorticityPerSecond,
+    double normalStrainRatePerSecond) noexcept {
+    if (edgeShearGeometry.isValid == 0U) {
+        return normalStrainRatePerSecond;
+    }
+    const core::Vector3Double velocityDifference =
+        core::subtractVectors(plateVelocity3dMetersPerSecond[secondCell], plateVelocity3dMetersPerSecond[firstCell]);
+    const double rawTangentialShearRate =
+        core::computeDotProduct(velocityDifference, edgeShearGeometry.scaledEdgeTangentUnit);
+    const double rigidSpinRate = (intactCellVorticityPerSecond[firstCell] + intactCellVorticityPerSecond[secondCell]) *
+                                 edgeShearGeometry.inverseChordMidpointLength;
+    const double halfTransformShearRate = 0.5 * std::abs(rawTangentialShearRate - rigidSpinRate);
+    return std::sqrt(normalStrainRatePerSecond * normalStrainRatePerSecond +
+                     halfTransformShearRate * halfTransformShearRate);
+}
+
 // Evaluates the exact Killing-invariant edge-local strain rate second invariant across a single Voronoi edge (i, j)
-// combining normal convergence/divergence and rigid-spin-corrected transform shear (identically zero under any rigid
-// rotation on S^2, with zero stress leakage from neighboring fractured faults onto adjacent intact plate interiors).
+// combining normal convergence/divergence and rigid-spin-corrected transform shear.
 [[nodiscard]] inline double computeKillingInvariantEdgeStrainRatePerSecond(
     const world::voronoiSphere::VoronoiSphereGrid& grid, std::size_t edgeIndex,
     std::span<const core::Vector3Double> plateVelocity3dMetersPerSecond,
     std::span<const double> intactCellVorticityPerSecond, double normalStrainRatePerSecond) noexcept {
+    const auto geometry = acquireStaticStrainRateGeometry(grid);
     const auto& edge = grid.edges[edgeIndex];
-    const std::uint32_t firstCell = edge.firstCellIndex;
-    const std::uint32_t secondCell = edge.secondCellIndex;
-    const double radiusMeters = std::max(grid.planetRadiusMeters, 1.0);
-
-    const core::Vector3Double chordVector =
-        core::subtractVectors(grid.cellDirections[secondCell], grid.cellDirections[firstCell]);
-    const double chordLength = core::computeVectorLength(chordVector);
-    if (!(chordLength > 1.0e-12)) {
-        return normalStrainRatePerSecond;
-    }
-    const core::Vector3Double chordMidpointSum =
-        core::addVectors(grid.cellDirections[firstCell], grid.cellDirections[secondCell]);
-    const double chordMidpointLength = core::computeVectorLength(chordMidpointSum);
-    if (!(chordMidpointLength > 1.0e-12)) {
-        return normalStrainRatePerSecond;
-    }
-    const core::Vector3Double chordMidpointUnit = core::scaleVector(chordMidpointSum, 1.0 / chordMidpointLength);
-    const core::Vector3Double edgeTangentRaw = core::computeCrossProduct(chordMidpointUnit, chordVector);
-    const double edgeTangentLength = core::computeVectorLength(edgeTangentRaw);
-    if (!(edgeTangentLength > 1.0e-12)) {
-        return normalStrainRatePerSecond;
-    }
-    const core::Vector3Double edgeTangentUnit = core::scaleVector(edgeTangentRaw, 1.0 / edgeTangentLength);
-    const core::Vector3Double velocityDifference =
-        core::subtractVectors(plateVelocity3dMetersPerSecond[secondCell], plateVelocity3dMetersPerSecond[firstCell]);
-    const double rawTangentialShearRate =
-        core::computeDotProduct(velocityDifference, edgeTangentUnit) / (radiusMeters * chordLength);
-    const double rigidSpinRate =
-        (intactCellVorticityPerSecond[firstCell] + intactCellVorticityPerSecond[secondCell]) / chordMidpointLength;
-    const double transformShearRate = std::abs(rawTangentialShearRate - rigidSpinRate);
-    return std::hypot(normalStrainRatePerSecond, 0.5 * transformShearRate);
+    return computeKillingInvariantEdgeStrainRateFast(geometry->edgeShearEntries[edgeIndex], edge.firstCellIndex,
+                                                     edge.secondCellIndex, plateVelocity3dMetersPerSecond.data(),
+                                                     intactCellVorticityPerSecond.data(), normalStrainRatePerSecond);
 }
 
 } // namespace derivean::simulation::columnTectonics

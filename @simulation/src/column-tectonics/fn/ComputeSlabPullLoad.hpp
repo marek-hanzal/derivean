@@ -1,4 +1,4 @@
-// Cohesive parallel subduction buoyancy, driving-force & Stokes slab-drag owner (~345 lines): evaluates Ito & Kennedy
+// Cohesive parallel subduction buoyancy, driving-force & Stokes slab-drag owner (~365 lines): evaluates Ito & Kennedy
 // / Cloos oceanic gabbro-to-eclogite maturity, Archimedes slab negative buoyancy, strict one-sided trench-directed
 // subducting slab pull with optional mid-Picard yield engagement, resolution-independent Stokes descending-slab
 // upper-mantle viscous drag K_slab = (eta_m/H_asth)*A_slab (Forsyth & Uyeda 1975; Conrad & Lithgow-Bertelloni 2002;
@@ -169,10 +169,29 @@ inline void computeSlabPullForces(planetColumns::PlanetColumns& columns,
         outMaximumSlabPullLoad = std::max(outMaximumSlabPullLoad, value);
     }
 
+    const std::size_t slabChunkSize = (cellCount >= 16384U) ? 2048U : planetColumns::deterministicColumnChunkSize;
     planetColumns::dispatchDeterministicChunks(
-        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
-        [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+        cellCount, slabChunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
+                const auto& cellEdges = grid.cellIncidentEdgeIndices[cellIndex];
+                bool hasAnyDamagedIncidentEdge = false;
+                for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                    const std::uint32_t edgeIndex = cellEdges[slot];
+                    const double yieldFraction =
+                        edgeIndex < activeEdgeYieldFraction.size() ? activeEdgeYieldFraction[edgeIndex] : 0.0;
+                    if (std::max(columns.edgeDamage[edgeIndex], yieldFraction) > 1.0e-3) {
+                        hasAnyDamagedIncidentEdge = true;
+                        break;
+                    }
+                }
+                if (!hasAnyDamagedIncidentEdge) {
+                    columns.slabPullForceNewtonsPerMeter[cellIndex] = 0.0;
+                    columns.slabPullDirectionEast[cellIndex] = 0.0;
+                    columns.slabPullDirectionNorth[cellIndex] = 0.0;
+                    continue;
+                }
+
                 const double loadSelf = columns.slabPullLoadKilogramsPerSquareMeter[cellIndex];
                 const double elevationSelf = columns.elevationMeters[cellIndex];
                 const core::Vector3Double mantleVelocitySelf =
@@ -189,9 +208,8 @@ inline void computeSlabPullForces(planetColumns::PlanetColumns& columns,
                 core::Vector3Double subductingPullForce{};
                 core::Vector3Double overridingSuctionForce{};
                 double maximumAdjacentSlabLoad = 0.0;
-                const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
                 for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-                    const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][slot];
+                    const std::uint32_t edgeIndex = cellEdges[slot];
                     const double yieldFraction =
                         edgeIndex < activeEdgeYieldFraction.size() ? activeEdgeYieldFraction[edgeIndex] : 0.0;
                     const double damage = std::max(columns.edgeDamage[edgeIndex], yieldFraction);

@@ -10,10 +10,14 @@
 #include <cmath>
 #include <cstdint>
 
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
+
 namespace derivean::simulation::planetColumns {
 
 // Recomputes basalt/felsic thicknesses and exact Airy + Pratt isostatic elevation (zero solid-angle mean).
-void computeColumnIsostasy(PlanetColumns& columns) noexcept;
+void computeColumnIsostasy(PlanetColumns& columns, core::WorkQueue* workQueue = nullptr) noexcept;
 
 // C-infinity smooth softplus excess above a strength-supported continental plateau thickness H_eq [m]:
 //   softplus(x, s) = s * log(1 + exp(x / s)), strictly smooth and >= 0 everywhere.

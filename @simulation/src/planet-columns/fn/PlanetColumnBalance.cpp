@@ -1,9 +1,11 @@
-// Cohesive PlanetColumns conservation ledger and full state validator (~277 lines): computes exact compensated mass,
-// enthalpy, and topography totals and enforces per-constituent mass/energy closure and finiteness invariants.
+// Cohesive PlanetColumns conservation ledger and full state validator (~385 lines): computes exact deterministic
+// chunked-compensated mass, enthalpy, and topography totals and enforces per-constituent mass/energy closure and
+// finiteness invariants with bitwise 1T == NT parity.
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
 
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -11,10 +13,11 @@
 #include <format>
 #include <limits>
 #include <numbers>
+#include <vector>
 
 namespace derivean::simulation::planetColumns {
 
-PlanetColumnBalance computePlanetColumnBalance(const PlanetColumns& columns) noexcept {
+PlanetColumnBalance computePlanetColumnBalance(const PlanetColumns& columns, core::WorkQueue* workQueue) noexcept {
     PlanetColumnBalance balance{};
     balance.coreMassKilograms = columns.core.massKilograms;
     balance.coreInternalEnergyJoules = columns.core.internalEnergyJoules;
@@ -29,6 +32,82 @@ PlanetColumnBalance computePlanetColumnBalance(const PlanetColumns& columns) noe
         return balance;
     }
 
+    struct ChunkBalanceTotals {
+        double mantleMass = 0.0;
+        double basaltMass = 0.0;
+        double felsicMass = 0.0;
+        double waterMass = 0.0;
+        double mantleEnergy = 0.0;
+        double crustEnergy = 0.0;
+        double weightedSurfaceTemperature = 0.0;
+        double weightedMantleTemperature = 0.0;
+        double solidAngle = 0.0;
+        double minimumSurfaceTemperature = std::numeric_limits<double>::infinity();
+        double maximumSurfaceTemperature = -std::numeric_limits<double>::infinity();
+        double minimumElevation = std::numeric_limits<double>::infinity();
+        double maximumElevation = -std::numeric_limits<double>::infinity();
+    };
+
+    const std::size_t chunkCount = computeDeterministicChunkCount(count, deterministicColumnChunkSize);
+    std::vector<ChunkBalanceTotals> chunkTotals(chunkCount);
+    const auto& solidAngles = columns.grid->cellSolidAnglesSteradians;
+
+    dispatchDeterministicChunks(
+        count, deterministicColumnChunkSize, workQueue,
+        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            world::CompensatedSum mantleMass{};
+            world::CompensatedSum basaltMass{};
+            world::CompensatedSum felsicMass{};
+            world::CompensatedSum waterMass{};
+            world::CompensatedSum mantleEnergy{};
+            world::CompensatedSum crustEnergy{};
+            world::CompensatedSum weightedSurfaceTemperature{};
+            world::CompensatedSum weightedMantleTemperature{};
+            world::CompensatedSum solidAngleSum{};
+            double minimumSurfaceTemperature = std::numeric_limits<double>::infinity();
+            double maximumSurfaceTemperature = -std::numeric_limits<double>::infinity();
+            double minimumElevation = std::numeric_limits<double>::infinity();
+            double maximumElevation = -std::numeric_limits<double>::infinity();
+
+            for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
+                world::accumulate(mantleMass, columns.mantleMassKilograms[columnIndex]);
+                world::accumulate(basaltMass, columns.basaltMassKilograms[columnIndex]);
+                world::accumulate(felsicMass, columns.felsicMassKilograms[columnIndex]);
+                world::accumulate(waterMass, columns.waterMassKilograms[columnIndex]);
+                world::accumulate(mantleEnergy, columns.mantleInternalEnergyJoules[columnIndex]);
+                world::accumulate(crustEnergy, columns.crustInternalEnergyJoules[columnIndex]);
+
+                const double solidAngle = solidAngles[columnIndex];
+                const double surfaceTemperature = columns.surfaceTemperatureKelvin[columnIndex];
+                const double mantleTemperature = columns.mantleTemperatureKelvin[columnIndex];
+                const double elevation = columns.elevationMeters[columnIndex];
+                world::accumulate(weightedSurfaceTemperature, solidAngle * surfaceTemperature);
+                world::accumulate(weightedMantleTemperature, solidAngle * mantleTemperature);
+                world::accumulate(solidAngleSum, solidAngle);
+
+                minimumSurfaceTemperature = std::min(minimumSurfaceTemperature, surfaceTemperature);
+                maximumSurfaceTemperature = std::max(maximumSurfaceTemperature, surfaceTemperature);
+                minimumElevation = std::min(minimumElevation, elevation);
+                maximumElevation = std::max(maximumElevation, elevation);
+            }
+
+            chunkTotals[chunkIndex] = ChunkBalanceTotals{
+                .mantleMass = world::combined(mantleMass),
+                .basaltMass = world::combined(basaltMass),
+                .felsicMass = world::combined(felsicMass),
+                .waterMass = world::combined(waterMass),
+                .mantleEnergy = world::combined(mantleEnergy),
+                .crustEnergy = world::combined(crustEnergy),
+                .weightedSurfaceTemperature = world::combined(weightedSurfaceTemperature),
+                .weightedMantleTemperature = world::combined(weightedMantleTemperature),
+                .solidAngle = world::combined(solidAngleSum),
+                .minimumSurfaceTemperature = minimumSurfaceTemperature,
+                .maximumSurfaceTemperature = maximumSurfaceTemperature,
+                .minimumElevation = minimumElevation,
+                .maximumElevation = maximumElevation,
+            };
+        });
+
     world::CompensatedSum mantleMass{};
     world::CompensatedSum basaltMass{};
     world::CompensatedSum felsicMass{};
@@ -38,33 +117,25 @@ PlanetColumnBalance computePlanetColumnBalance(const PlanetColumns& columns) noe
     world::CompensatedSum weightedSurfaceTemperature{};
     world::CompensatedSum weightedMantleTemperature{};
     world::CompensatedSum solidAngleSum{};
-
     double minimumSurfaceTemperature = std::numeric_limits<double>::infinity();
     double maximumSurfaceTemperature = -std::numeric_limits<double>::infinity();
     double minimumElevation = std::numeric_limits<double>::infinity();
     double maximumElevation = -std::numeric_limits<double>::infinity();
 
-    const auto& solidAngles = columns.grid->cellSolidAnglesSteradians;
-    for (std::uint32_t columnIndex = 0U; columnIndex < count; ++columnIndex) {
-        world::accumulate(mantleMass, columns.mantleMassKilograms[columnIndex]);
-        world::accumulate(basaltMass, columns.basaltMassKilograms[columnIndex]);
-        world::accumulate(felsicMass, columns.felsicMassKilograms[columnIndex]);
-        world::accumulate(waterMass, columns.waterMassKilograms[columnIndex]);
-        world::accumulate(mantleEnergy, columns.mantleInternalEnergyJoules[columnIndex]);
-        world::accumulate(crustEnergy, columns.crustInternalEnergyJoules[columnIndex]);
-
-        const double solidAngle = solidAngles[columnIndex];
-        const double surfaceTemperature = columns.surfaceTemperatureKelvin[columnIndex];
-        const double mantleTemperature = columns.mantleTemperatureKelvin[columnIndex];
-        const double elevation = columns.elevationMeters[columnIndex];
-        world::accumulate(weightedSurfaceTemperature, solidAngle * surfaceTemperature);
-        world::accumulate(weightedMantleTemperature, solidAngle * mantleTemperature);
-        world::accumulate(solidAngleSum, solidAngle);
-
-        minimumSurfaceTemperature = std::min(minimumSurfaceTemperature, surfaceTemperature);
-        maximumSurfaceTemperature = std::max(maximumSurfaceTemperature, surfaceTemperature);
-        minimumElevation = std::min(minimumElevation, elevation);
-        maximumElevation = std::max(maximumElevation, elevation);
+    for (const auto& chunk : chunkTotals) {
+        world::accumulate(mantleMass, chunk.mantleMass);
+        world::accumulate(basaltMass, chunk.basaltMass);
+        world::accumulate(felsicMass, chunk.felsicMass);
+        world::accumulate(waterMass, chunk.waterMass);
+        world::accumulate(mantleEnergy, chunk.mantleEnergy);
+        world::accumulate(crustEnergy, chunk.crustEnergy);
+        world::accumulate(weightedSurfaceTemperature, chunk.weightedSurfaceTemperature);
+        world::accumulate(weightedMantleTemperature, chunk.weightedMantleTemperature);
+        world::accumulate(solidAngleSum, chunk.solidAngle);
+        minimumSurfaceTemperature = std::min(minimumSurfaceTemperature, chunk.minimumSurfaceTemperature);
+        maximumSurfaceTemperature = std::max(maximumSurfaceTemperature, chunk.maximumSurfaceTemperature);
+        minimumElevation = std::min(minimumElevation, chunk.minimumElevation);
+        maximumElevation = std::max(maximumElevation, chunk.maximumElevation);
     }
 
     balance.mantleMassKilograms = world::combined(mantleMass);
@@ -135,7 +206,7 @@ world::SurfaceReference computeSurfaceReference(const PlanetColumns& columns) no
     return reference;
 }
 
-std::expected<void, std::string> validatePlanetColumnsState(const PlanetColumns& columns) {
+std::expected<void, std::string> validatePlanetColumnsState(const PlanetColumns& columns, core::WorkQueue* workQueue) {
     if (!columns.grid || columns.grid->totalCellCount == 0U) {
         return std::unexpected("PlanetColumns requires a non-empty neutral VoronoiSphereGrid");
     }
@@ -177,59 +248,89 @@ std::expected<void, std::string> validatePlanetColumnsState(const PlanetColumns&
         return std::unexpected("PlanetColumns core reservoir or energy ledger is invalid");
     }
 
-    for (std::size_t index = 0U; index < count; ++index) {
-        if (!std::isfinite(columns.mantleMassKilograms[index]) || !(columns.mantleMassKilograms[index] > 0.0) ||
-            !std::isfinite(columns.basaltMassKilograms[index]) || columns.basaltMassKilograms[index] < 0.0 ||
-            !std::isfinite(columns.felsicMassKilograms[index]) || columns.felsicMassKilograms[index] < 0.0 ||
-            !std::isfinite(columns.waterMassKilograms[index]) || columns.waterMassKilograms[index] < 0.0 ||
-            !std::isfinite(columns.mantleTemperatureKelvin[index]) || !(columns.mantleTemperatureKelvin[index] > 0.0) ||
-            !std::isfinite(columns.crustTemperatureKelvin[index]) || !(columns.crustTemperatureKelvin[index] > 0.0) ||
-            !std::isfinite(columns.surfaceTemperatureKelvin[index]) ||
-            !(columns.surfaceTemperatureKelvin[index] > 0.0) ||
-            !std::isfinite(columns.mantleInternalEnergyJoules[index]) ||
-            !std::isfinite(columns.crustInternalEnergyJoules[index]) ||
-            !std::isfinite(columns.lithosphereThicknessMeters[index]) ||
-            !(columns.lithosphereThicknessMeters[index] > 0.0) || !std::isfinite(columns.elevationMeters[index]) ||
-            !std::isfinite(columns.cratonicKeelThicknessMeters[index]) ||
-            columns.cratonicKeelThicknessMeters[index] < 0.0 || !std::isfinite(columns.crustAgeSeconds[index]) ||
-            columns.crustAgeSeconds[index] < 0.0 ||
-            !std::isfinite(columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[index]) ||
-            columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[index] < 0.0 ||
-            !std::isfinite(columns.flexuralDeflectionMeters[index]) || !std::isfinite(columns.brittleDamage[index]) ||
-            columns.brittleDamage[index] < 0.0 || columns.brittleDamage[index] > maximumBrittleDamageValue ||
-            !std::isfinite(columns.lithosphereFabric[index]) || columns.lithosphereFabric[index] < -1.0 ||
-            columns.lithosphereFabric[index] > 1.0 ||
-            !std::isfinite(columns.slabPullLoadKilogramsPerSquareMeter[index]) ||
-            columns.slabPullLoadKilogramsPerSquareMeter[index] < 0.0 ||
-            !std::isfinite(columns.slabPullForceNewtonsPerMeter[index]) ||
-            columns.slabPullForceNewtonsPerMeter[index] < 0.0 ||
-            !std::isfinite(columns.plateVelocityEastMetersPerSecond[index]) ||
-            !std::isfinite(columns.plateVelocityNorthMetersPerSecond[index]) ||
-            !std::isfinite(columns.mantleVelocityEastMetersPerSecond[index]) ||
-            !std::isfinite(columns.mantleVelocityNorthMetersPerSecond[index]) ||
-            !std::isfinite(columns.surfaceLiquidFraction[index]) || columns.surfaceLiquidFraction[index] < 0.0 ||
-            columns.surfaceLiquidFraction[index] > 1.0) {
-            return std::unexpected(std::format("PlanetColumns validation failed at column {}", index));
+    const std::size_t columnChunkCount = computeDeterministicChunkCount(count, deterministicColumnChunkSize);
+    std::vector<std::size_t> chunkFirstFailedColumn(columnChunkCount, count);
+    dispatchDeterministicChunks(
+        count, deterministicColumnChunkSize, workQueue,
+        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            for (std::size_t index = beginIndex; index < endIndex; ++index) {
+                if (!std::isfinite(columns.mantleMassKilograms[index]) || !(columns.mantleMassKilograms[index] > 0.0) ||
+                    !std::isfinite(columns.basaltMassKilograms[index]) || columns.basaltMassKilograms[index] < 0.0 ||
+                    !std::isfinite(columns.felsicMassKilograms[index]) || columns.felsicMassKilograms[index] < 0.0 ||
+                    !std::isfinite(columns.waterMassKilograms[index]) || columns.waterMassKilograms[index] < 0.0 ||
+                    !std::isfinite(columns.mantleTemperatureKelvin[index]) ||
+                    !(columns.mantleTemperatureKelvin[index] > 0.0) ||
+                    !std::isfinite(columns.crustTemperatureKelvin[index]) ||
+                    !(columns.crustTemperatureKelvin[index] > 0.0) ||
+                    !std::isfinite(columns.surfaceTemperatureKelvin[index]) ||
+                    !(columns.surfaceTemperatureKelvin[index] > 0.0) ||
+                    !std::isfinite(columns.mantleInternalEnergyJoules[index]) ||
+                    !std::isfinite(columns.crustInternalEnergyJoules[index]) ||
+                    !std::isfinite(columns.lithosphereThicknessMeters[index]) ||
+                    !(columns.lithosphereThicknessMeters[index] > 0.0) ||
+                    !std::isfinite(columns.elevationMeters[index]) ||
+                    !std::isfinite(columns.cratonicKeelThicknessMeters[index]) ||
+                    columns.cratonicKeelThicknessMeters[index] < 0.0 ||
+                    !std::isfinite(columns.crustAgeSeconds[index]) || columns.crustAgeSeconds[index] < 0.0 ||
+                    !std::isfinite(columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[index]) ||
+                    columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[index] < 0.0 ||
+                    !std::isfinite(columns.flexuralDeflectionMeters[index]) ||
+                    !std::isfinite(columns.brittleDamage[index]) || columns.brittleDamage[index] < 0.0 ||
+                    columns.brittleDamage[index] > maximumBrittleDamageValue ||
+                    !std::isfinite(columns.lithosphereFabric[index]) || columns.lithosphereFabric[index] < -1.0 ||
+                    columns.lithosphereFabric[index] > 1.0 ||
+                    !std::isfinite(columns.slabPullLoadKilogramsPerSquareMeter[index]) ||
+                    columns.slabPullLoadKilogramsPerSquareMeter[index] < 0.0 ||
+                    !std::isfinite(columns.slabPullForceNewtonsPerMeter[index]) ||
+                    columns.slabPullForceNewtonsPerMeter[index] < 0.0 ||
+                    !std::isfinite(columns.plateVelocityEastMetersPerSecond[index]) ||
+                    !std::isfinite(columns.plateVelocityNorthMetersPerSecond[index]) ||
+                    !std::isfinite(columns.mantleVelocityEastMetersPerSecond[index]) ||
+                    !std::isfinite(columns.mantleVelocityNorthMetersPerSecond[index]) ||
+                    !std::isfinite(columns.surfaceLiquidFraction[index]) ||
+                    columns.surfaceLiquidFraction[index] < 0.0 || columns.surfaceLiquidFraction[index] > 1.0) {
+                    chunkFirstFailedColumn[chunkIndex] = index;
+                    return;
+                }
+            }
+        });
+    for (const std::size_t failedIndex : chunkFirstFailedColumn) {
+        if (failedIndex < count) {
+            return std::unexpected(std::format("PlanetColumns validation failed at column {}", failedIndex));
         }
     }
-    for (std::size_t edgeIndex = 0U; edgeIndex < edges; ++edgeIndex) {
-        if (!std::isfinite(columns.edgeDamage[edgeIndex]) || columns.edgeDamage[edgeIndex] < 0.0 ||
-            columns.edgeDamage[edgeIndex] > maximumBrittleDamageValue) {
-            return std::unexpected(std::format("PlanetColumns validation failed at edge {}", edgeIndex));
+    const std::size_t edgeChunkCount = computeDeterministicChunkCount(edges, deterministicEdgeChunkSize);
+    std::vector<std::size_t> chunkFirstFailedEdge(edgeChunkCount, edges);
+    dispatchDeterministicChunks(edges, deterministicEdgeChunkSize, workQueue,
+                                [&](std::size_t chunkIndex, std::size_t beginEdge, std::size_t endEdge) noexcept {
+                                    for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
+                                        if (!std::isfinite(columns.edgeDamage[edgeIndex]) ||
+                                            columns.edgeDamage[edgeIndex] < 0.0 ||
+                                            columns.edgeDamage[edgeIndex] > maximumBrittleDamageValue) {
+                                            chunkFirstFailedEdge[chunkIndex] = edgeIndex;
+                                            return;
+                                        }
+                                    }
+                                });
+    for (const std::size_t failedEdge : chunkFirstFailedEdge) {
+        if (failedEdge < edges) {
+            return std::unexpected(std::format("PlanetColumns validation failed at edge {}", failedEdge));
         }
     }
     return {};
 }
 
-std::expected<void, std::string> verifyPlanetColumnStep(const PlanetColumns& before, const PlanetColumns& after) {
-    if (auto valid = validatePlanetColumnsState(after); !valid) {
+std::expected<void, std::string> verifyPlanetColumnStep(const PlanetColumns& before, const PlanetColumns& after,
+                                                        core::WorkQueue* workQueue,
+                                                        PlanetColumnBalance* outAfterBalance) {
+    if (auto valid = validatePlanetColumnsState(after, workQueue); !valid) {
         return valid;
     }
     if (before.grid != after.grid || before.columnCount() != after.columnCount()) {
         return std::unexpected("PlanetColumns carrier grid changed across a committed step");
     }
-    const auto beforeBalance = computePlanetColumnBalance(before);
-    const auto afterBalance = computePlanetColumnBalance(after);
+    const auto beforeBalance = computePlanetColumnBalance(before, workQueue);
+    const auto afterBalance = computePlanetColumnBalance(after, workQueue);
 
     // Verify conserved constituent families individually (metallic core iron, total silicates, water) plus total mass.
     const double coreDrift = std::abs(afterBalance.coreMassKilograms - beforeBalance.coreMassKilograms);
@@ -270,6 +371,9 @@ std::expected<void, std::string> verifyPlanetColumnStep(const PlanetColumns& bef
     if (energyResidualJoules > energyConservationRelativeTolerance * energyScaleJoules) {
         return std::unexpected(std::format("Energy conservation violated: residual {:.6e} J (scale {:.6e} J)",
                                            energyResidualJoules, energyScaleJoules));
+    }
+    if (outAfterBalance != nullptr) {
+        *outAfterBalance = afterBalance;
     }
     return {};
 }

@@ -1,4 +1,4 @@
-// Cohesive parallel upper-mantle thermal energy transport owner (~324 lines): executes zero-scatter upwind advection
+// Cohesive parallel upper-mantle thermal energy transport owner (~365 lines): executes zero-scatter upwind advection
 // with Hager & O'Connell Couette plate entrainment, exact combined-rate semigroup vertical overturning & continental
 // blanketing, and implicit lateral eddy diffusion via ScreenedHelmholtzSolver with exact zero-sum mantle energy.
 #pragma once
@@ -25,16 +25,33 @@ namespace derivean::simulation::columnMantle {
 
 namespace detail {
 
+struct MantleTransportScratch {
+    std::vector<double> chunkVelocitySquaredSums;
+    std::vector<double> chunkSolidAngleSums;
+    std::vector<core::Vector3Double> plateVelocity3d;
+    std::vector<double> edgeMantleFluxSquareMetersPerSecond;
+    std::vector<double> edgePlateFluxSquareMetersPerSecond;
+    std::vector<double> edgeAdvectionFluxSquareMetersPerSecond;
+    std::vector<double> cellMantleDivergencePerSecond;
+    std::vector<double> cellPlateDivergencePerSecond;
+    std::vector<double> chunkMaximumInflowRate;
+    std::vector<double> temperatureDeltaKelvin;
+    std::vector<double> chunkEnergyDeltaSums;
+    std::vector<double> chunkMantleMassSums;
+    std::vector<double> temperatureAnomaly;
+    std::vector<double> diffusedAnomaly;
+};
+
 inline void commitZeroSumMantleTemperatureDelta(planetColumns::PlanetColumns& columns,
                                                 std::span<const double> temperatureDeltaKelvin,
                                                 std::span<const double> chunkEnergyDeltaSums,
                                                 std::span<const double> chunkMantleMassSums, double mantleSpecificHeat,
-                                                core::WorkQueue* workQueue) {
+                                                std::size_t cellChunkSize, core::WorkQueue* workQueue) {
     const double totalMantleMass = std::max(planetColumns::sumDeterministicChunkTotals(chunkMantleMassSums), 1.0);
     const double meanTemperatureCorrection =
         planetColumns::sumDeterministicChunkTotals(chunkEnergyDeltaSums) / (totalMantleMass * mantleSpecificHeat);
     planetColumns::dispatchDeterministicChunks(
-        columns.columnCount(), planetColumns::deterministicColumnChunkSize, workQueue,
+        columns.columnCount(), cellChunkSize, workQueue,
         [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                 const double mantleMass = columns.mantleMassKilograms[cellIndex];
@@ -76,16 +93,35 @@ inline void transportMantleThermalEnergy(planetColumns::PlanetColumns& columns,
     const double superadiabaticCoreBoundaryJumpKelvin =
         std::max(0.0, columns.core.temperatureKelvin - lowerMantleAdiabatTemperature);
     const double plumeExcessKelvin = coreBoundaryPlumeExcessFraction * superadiabaticCoreBoundaryJumpKelvin;
-    const std::size_t cellChunkCount =
-        planetColumns::computeDeterministicChunkCount(cellCount, planetColumns::deterministicColumnChunkSize);
+    const std::size_t cellChunkSize = (cellCount >= 16384U) ? 2048U : planetColumns::deterministicColumnChunkSize;
+    const std::size_t edgeChunkSize = (edgeCount >= 65536U) ? 8192U : planetColumns::deterministicEdgeChunkSize;
+    const std::size_t cellChunkCount = planetColumns::computeDeterministicChunkCount(cellCount, cellChunkSize);
+
+    // Reusable heap capacity cache overwritten completely on every transportMantleThermalEnergy call (zero cross-run
+    // physical state leakage; eliminates ~6.5 MB/step of temporary allocations and page faults on L6).
+    thread_local detail::MantleTransportScratch transportScratch{};
+    auto& chunkVelocitySquaredSums = transportScratch.chunkVelocitySquaredSums;
+    auto& chunkSolidAngleSums = transportScratch.chunkSolidAngleSums;
+    auto& plateVelocity3d = transportScratch.plateVelocity3d;
+    auto& edgeMantleFluxSquareMetersPerSecond = transportScratch.edgeMantleFluxSquareMetersPerSecond;
+    auto& edgePlateFluxSquareMetersPerSecond = transportScratch.edgePlateFluxSquareMetersPerSecond;
+    auto& edgeAdvectionFluxSquareMetersPerSecond = transportScratch.edgeAdvectionFluxSquareMetersPerSecond;
+    auto& cellMantleDivergencePerSecond = transportScratch.cellMantleDivergencePerSecond;
+    auto& cellPlateDivergencePerSecond = transportScratch.cellPlateDivergencePerSecond;
+    auto& chunkMaximumInflowRate = transportScratch.chunkMaximumInflowRate;
+    auto& temperatureDeltaKelvin = transportScratch.temperatureDeltaKelvin;
+    auto& chunkEnergyDeltaSums = transportScratch.chunkEnergyDeltaSums;
+    auto& chunkMantleMassSums = transportScratch.chunkMantleMassSums;
+    auto& temperatureAnomaly = transportScratch.temperatureAnomaly;
+    auto& diffusedAnomaly = transportScratch.diffusedAnomaly;
 
     // True Prandtl mixing-length convective eddy diffusivity kappa_eddy = alpha_eddy * v_rms * D_conv (Tozer 1972;
     // Turcotte & Schubert 2014): maintains temperature-invariant convective Peclet number (~16) across hot Archean
     // (1850-1900 K) and modern (1600 K) mantles without erasing Dalton et al. (2014) lateral thermal anomalies.
-    std::vector<double> chunkVelocitySquaredSums(cellChunkCount, 0.0);
-    std::vector<double> chunkSolidAngleSums(cellChunkCount, 0.0);
+    chunkVelocitySquaredSums.resize(cellChunkCount);
+    chunkSolidAngleSums.resize(cellChunkCount);
     planetColumns::dispatchDeterministicChunks(
-        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+        cellCount, cellChunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             world::CompensatedSum localVelocitySquared{};
             world::CompensatedSum localSolidAngle{};
@@ -110,10 +146,9 @@ inline void transportMantleThermalEnergy(planetColumns::PlanetColumns& columns,
         molecularMantleThermalDiffusivitySquareMetersPerSecond +
         std::max(convectiveMixingDiffusivity, wholeMantleStabilityDiffusivity);
 
-    std::vector<core::Vector3Double> plateVelocity3d(cellCount, core::Vector3Double{});
+    plateVelocity3d.resize(cellCount);
     planetColumns::dispatchDeterministicChunks(
-        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
-        [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+        cellCount, cellChunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                 plateVelocity3d[cellIndex] =
                     core::addVectors(core::scaleVector(grid.cellEastTangents[cellIndex],
@@ -123,12 +158,11 @@ inline void transportMantleThermalEnergy(planetColumns::PlanetColumns& columns,
             }
         });
 
-    std::vector<double> edgeMantleFluxSquareMetersPerSecond(edgeCount, 0.0);
-    std::vector<double> edgePlateFluxSquareMetersPerSecond(edgeCount, 0.0);
-    std::vector<double> edgeAdvectionFluxSquareMetersPerSecond(edgeCount, 0.0);
+    edgeMantleFluxSquareMetersPerSecond.resize(edgeCount);
+    edgePlateFluxSquareMetersPerSecond.resize(edgeCount);
+    edgeAdvectionFluxSquareMetersPerSecond.resize(edgeCount);
     planetColumns::dispatchDeterministicChunks(
-        edgeCount, planetColumns::deterministicEdgeChunkSize, workQueue,
-        [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
+        edgeCount, edgeChunkSize, workQueue, [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
             for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
                 const auto& edge = grid.edges[edgeIndex];
                 const std::uint32_t first = edge.firstCellIndex;
@@ -148,11 +182,11 @@ inline void transportMantleThermalEnergy(planetColumns::PlanetColumns& columns,
             }
         });
 
-    std::vector<double> cellMantleDivergencePerSecond(cellCount, 0.0);
-    std::vector<double> cellPlateDivergencePerSecond(cellCount, 0.0);
-    std::vector<double> chunkMaximumInflowRate(cellChunkCount, 0.0);
+    cellMantleDivergencePerSecond.resize(cellCount);
+    cellPlateDivergencePerSecond.resize(cellCount);
+    chunkMaximumInflowRate.resize(cellChunkCount);
     planetColumns::dispatchDeterministicChunks(
-        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+        cellCount, cellChunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             double localMaximumInflow = 0.0;
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
@@ -190,14 +224,14 @@ inline void transportMantleThermalEnergy(planetColumns::PlanetColumns& columns,
     summary.advectionSubsteps = substepCount;
     const double substepDuration = durationSeconds / static_cast<double>(substepCount);
 
-    std::vector<double> temperatureDeltaKelvin(cellCount, 0.0);
-    std::vector<double> chunkEnergyDeltaSums(cellChunkCount, 0.0);
-    std::vector<double> chunkMantleMassSums(cellChunkCount, 0.0);
+    temperatureDeltaKelvin.resize(cellCount);
+    chunkEnergyDeltaSums.resize(cellChunkCount);
+    chunkMantleMassSums.resize(cellChunkCount);
 
     // 1. Substepped O(1) monotone cell-gather upwind advection + combined bottom-up & top-down vertical overturning.
     for (std::uint32_t substep = 0U; substep < substepCount; ++substep) {
         planetColumns::dispatchDeterministicChunks(
-            cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+            cellCount, cellChunkSize, workQueue,
             [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
                 world::CompensatedSum localEnergyDelta{};
                 world::CompensatedSum localMantleMass{};
@@ -282,27 +316,29 @@ inline void transportMantleThermalEnergy(planetColumns::PlanetColumns& columns,
                 chunkEnergyDeltaSums[chunkIndex] = world::combined(localEnergyDelta);
             });
         detail::commitZeroSumMantleTemperatureDelta(columns, temperatureDeltaKelvin, chunkEnergyDeltaSums,
-                                                    chunkMantleMassSums, mantleSpecificHeat, workQueue);
+                                                    chunkMantleMassSums, mantleSpecificHeat, cellChunkSize, workQueue);
     }
 
     // 2. Unconditionally stable implicit backward-Euler lateral eddy diffusion via parallel ScreenedHelmholtzSolver.
     const double diffusionLengthSquared =
         upperChannelEnergyFraction * lateralDiffusivitySquareMetersPerSecond * durationSeconds;
     if (diffusionLengthSquared > 1.0) {
-        std::vector<double> temperatureAnomaly(cellCount, 0.0);
+        temperatureAnomaly.resize(cellCount);
+        diffusedAnomaly.resize(cellCount);
         planetColumns::dispatchDeterministicChunks(
-            cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+            cellCount, cellChunkSize, workQueue,
             [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
                 for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
-                    temperatureAnomaly[cellIndex] = columns.mantleTemperatureKelvin[cellIndex] - meanMantleTemperature;
+                    const double anomaly = columns.mantleTemperatureKelvin[cellIndex] - meanMantleTemperature;
+                    temperatureAnomaly[cellIndex] = anomaly;
+                    diffusedAnomaly[cellIndex] = anomaly;
                 }
             });
-        std::vector<double> diffusedAnomaly;
         static_cast<void>(solveScreenedHelmholtzScalar(grid, std::sqrt(diffusionLengthSquared), temperatureAnomaly,
-                                                       diffusedAnomaly, false, workQueue));
+                                                       diffusedAnomaly, true, workQueue));
 
         planetColumns::dispatchDeterministicChunks(
-            cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+            cellCount, cellChunkSize, workQueue,
             [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
                 world::CompensatedSum localEnergyDelta{};
                 world::CompensatedSum localMantleMass{};
@@ -317,7 +353,7 @@ inline void transportMantleThermalEnergy(planetColumns::PlanetColumns& columns,
                 chunkEnergyDeltaSums[chunkIndex] = world::combined(localEnergyDelta);
             });
         detail::commitZeroSumMantleTemperatureDelta(columns, temperatureDeltaKelvin, chunkEnergyDeltaSums,
-                                                    chunkMantleMassSums, mantleSpecificHeat, workQueue);
+                                                    chunkMantleMassSums, mantleSpecificHeat, cellChunkSize, workQueue);
     }
 }
 
