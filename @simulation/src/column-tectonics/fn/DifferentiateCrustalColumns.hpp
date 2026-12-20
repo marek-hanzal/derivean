@@ -1,4 +1,4 @@
-// Cohesive parallel sparse Jacobi crustal differentiation owner (~635 lines): mid-ocean ridge decompression basalt
+// Cohesive parallel sparse Jacobi crustal differentiation owner (~644 lines): mid-ocean ridge decompression basalt
 // emplacement, convergent subduction basalt recycling, Kay & Kay (1993) / Houseman & Molnar (1997) / Krystopowicz &
 // Currie (2013) nonlinear RT lower-crustal eclogite delamination, Bedard (2006) / Condie (2005) fractal Archean plume
 // TTG proto-craton nucleation, and broad Stern (2002) / Profeta et al. (2015) overriding-plate arc melt routing via
@@ -45,6 +45,7 @@ struct CrustalDifferentiationWorkspace {
     std::vector<double> chunkRidgeEmplaced;
     std::vector<double> chunkBasaltRecycled;
     std::vector<double> chunkArcProduced;
+    std::vector<double> chunkArcheanTtgProduced;
     std::vector<double> chunkOverflowRecycled;
 
     void resize(std::uint32_t cellCount, std::size_t chunkCount) {
@@ -69,6 +70,7 @@ struct CrustalDifferentiationWorkspace {
             chunkRidgeEmplaced.resize(chunkCount);
             chunkBasaltRecycled.resize(chunkCount);
             chunkArcProduced.resize(chunkCount);
+            chunkArcheanTtgProduced.resize(chunkCount);
             chunkOverflowRecycled.resize(chunkCount);
         }
     }
@@ -315,19 +317,23 @@ inline void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
 
                 // Kay & Kay (1993) / Houseman & Molnar (1997) / Krystopowicz & Currie (2013) conservative nonlinear
                 // Rayleigh-Taylor lower-crustal eclogite delamination above 48 km felsic crust (~55 km total crust):
-                // dt-invariant exponential step accelerating quadratically with excess root thickness so even intense
-                // L6 head-on collisions cap physically near ~7-9.5 km instead of piling up 15-20+ km 1-cell walls.
+                // exact closed-form Bernoulli ODE solution for dx/du = -x * (1 + 2*(x/S)^2) with u = f_solid*dt/tau,
+                // strictly semigroup-invariant to advection substepCount.
                 if (needsFelsicDelamination) {
                     const double excessDelaminationMeters =
                         felsicThickness - lowerCrustDelaminationFelsicThresholdMeters;
                     const double normalizedExcess =
                         excessDelaminationMeters / lowerCrustDelaminationNonlinearExcessScaleMeters;
                     const double baseRetention = std::clamp(1.0 - subductionRateFactor, 1.0e-12, 1.0);
-                    const double nonlinearDelaminationRate =
-                        1.0 - std::pow(baseRetention, 1.0 + 2.0 * normalizedExcess * normalizedExcess);
-                    const double delaminatedFelsicMass = std::min(
-                        std::max(0.0, preSubductionFelsicMass - recycledFelsicMass),
-                        nonlinearDelaminationRate * solidFraction * excessDelaminationMeters * felsicDensity * area);
+                    const double decayFactor = std::pow(baseRetention, solidFraction);
+                    const double decayFactorSquared = decayFactor * decayFactor;
+                    const double remainingExcessMeters =
+                        (excessDelaminationMeters * decayFactor) /
+                        std::sqrt(1.0 + 2.0 * normalizedExcess * normalizedExcess * (1.0 - decayFactorSquared));
+                    const double removedExcessMeters = std::max(0.0, excessDelaminationMeters - remainingExcessMeters);
+                    const double delaminatedFelsicMass =
+                        std::min(std::max(0.0, preSubductionFelsicMass - recycledFelsicMass),
+                                 removedExcessMeters * felsicDensity * area);
                     recycledFelsicMass += delaminatedFelsicMass;
                 }
                 if (!(totalSubductedBasalt > 0.0) && !(recycledFelsicMass > 0.0)) {
@@ -461,6 +467,7 @@ inline void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
         cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             world::CompensatedSum localArcProduced{};
+            world::CompensatedSum localArcheanTtgProduced{};
             world::CompensatedSum localOverflowRecycled{};
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                 const std::uint32_t selfCell = static_cast<std::uint32_t>(cellIndex);
@@ -533,7 +540,7 @@ inline void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
                             world::accumulate(localArcProduced, distributedMass + localFelsic);
                         }
                     } else if (baseFlag == 3U) {
-                        world::accumulate(localArcProduced, felsicChange);
+                        world::accumulate(localArcheanTtgProduced, felsicChange);
                     }
                 }
 
@@ -621,6 +628,7 @@ inline void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
                     computeColumnNegativeBuoyancyKilogramsPerSquareMeter(columns, selfCell);
             }
             workspace.chunkArcProduced[chunkIndex] = world::combined(localArcProduced);
+            workspace.chunkArcheanTtgProduced[chunkIndex] = world::combined(localArcheanTtgProduced);
             workspace.chunkOverflowRecycled[chunkIndex] = world::combined(localOverflowRecycled);
         });
 
@@ -629,6 +637,8 @@ inline void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
         planetColumns::sumDeterministicChunkTotals(workspace.chunkBasaltRecycled) +
         planetColumns::sumDeterministicChunkTotals(workspace.chunkOverflowRecycled);
     summary.arcFelsicProducedKilograms += planetColumns::sumDeterministicChunkTotals(workspace.chunkArcProduced);
+    summary.archeanTtgFelsicProducedKilograms +=
+        planetColumns::sumDeterministicChunkTotals(workspace.chunkArcheanTtgProduced);
 }
 
 } // namespace derivean::simulation::columnTectonics

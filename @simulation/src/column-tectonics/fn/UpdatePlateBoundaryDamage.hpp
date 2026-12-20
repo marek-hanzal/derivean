@@ -57,30 +57,64 @@ inline void updateAdvectedPlateDamage(planetColumns::PlanetColumns& columns,
                 const double driveRate = peakPlasticSlipSpeedMetersPerSecond / damageLocalizationSlipLengthMeters;
 
                 const double mantleTemperature = columns.mantleTemperatureKelvin[cellIndex];
-                const double shearZoneRootTemperature =
-                    std::min(mantleTemperature, columnFracture::referenceDamageHealingTemperatureKelvin +
-                                                    0.15 * std::max(0.0, mantleTemperature - 1550.0));
-                const double thermalHealSeconds =
-                    columnFracture::computeDamageHealingTimescaleSeconds(shearZoneRootTemperature, currentDamage);
-                const double thermalHealRate = 1.0 / std::max(thermalHealSeconds, 1.0);
-
-                // Cold depleted cratonic interiors suture inactive scars over ~60 Myr once deformation ceases
-                // (Lenardic, Moresi & Muhlhaus 2003), without fighting actively rifting boundaries.
                 const double keelThickness = columns.cratonicKeelThicknessMeters[cellIndex];
+                // Shallow hot asthenosphere strictly beneath thin young mid-ocean ridges (H_L + H_keel < 24 km)
+                // elevates the brittle root temperature so freshly accreted seafloor anneals into rigid oceanic plates,
+                // while intact early oceans (>= 24 km), mature slabs, and continental sutures keep exact zero boost.
+                const double thermalLidMeters = columns.lithosphereThicknessMeters[cellIndex] + keelThickness;
+                const double hotRidgeFraction =
+                    std::clamp((hotRidgeAnnealingThermalLidCutoffMeters - thermalLidMeters) /
+                                   hotRidgeAnnealingThermalLidTransitionWidthMeters,
+                               0.0, 1.0);
+                const double hotRidgeWeight = hotRidgeFraction * hotRidgeFraction * (3.0 - 2.0 * hotRidgeFraction);
+                const double baselineRootTemperature = columnFracture::referenceDamageHealingTemperatureKelvin +
+                                                       0.15 * std::max(0.0, mantleTemperature - 1550.0);
+                const double shearZoneRootTemperature =
+                    std::min(mantleTemperature,
+                             baselineRootTemperature + hotRidgeAnnealingRootTemperatureWeight * hotRidgeWeight *
+                                                           std::max(0.0, mantleTemperature - baselineRootTemperature));
+                // Integrate the nonlinear Zener-pinned damage ODE with 2nd-order exponential midpoint substeps
+                // (<= 0.5 Myr per substep) so D stays strictly bounded in [0, D_max] while eliminating frozen-healing
+                // timestep splitting bias between 1 Myr, 5 Myr, and 15 Myr intervals.
+                constexpr double maximumDamageIntegrationSubstepSeconds = 0.5e6 * chronology::secondsPerJulianYear;
+                const std::uint32_t damageSubsteps = static_cast<std::uint32_t>(
+                    std::clamp(std::ceil(durationSeconds / maximumDamageIntegrationSubstepSeconds), 1.0, 64.0));
+                const double damageSubstepDuration = durationSeconds / static_cast<double>(damageSubsteps);
+
+                // Cold depleted cratonic interiors suture inactive scars over ~30 Myr once deformation ceases
+                // (Lenardic, Moresi & Muhlhaus 2003), without fighting actively rifting boundaries.
                 const double keelFraction = keelThickness / (keelThickness + cratonicSutureKeelScaleMeters);
                 const double activitySuppression = 1.0 / (1.0 + driveRate * cratonicSutureHealingTimescaleSeconds);
                 const double cratonSutureRate =
                     (keelFraction * keelFraction * activitySuppression) / cratonicSutureHealingTimescaleSeconds;
 
-                const double healRate = thermalHealRate + cratonSutureRate;
-                const double totalRate = driveRate + healRate;
-                if (totalRate > 0.0) {
-                    const double equilibriumDamage = (driveRate * columnFracture::maximumDamageValue) / totalRate;
-                    const double updatedDamage = equilibriumDamage + (currentDamage - equilibriumDamage) *
-                                                                         std::exp(-totalRate * durationSeconds);
-                    columns.brittleDamage[cellIndex] =
-                        std::clamp(updatedDamage, 0.0, columnFracture::maximumDamageValue);
+                const auto advanceExponentialDamage = [](double startingDamage, double drive, double heal,
+                                                         double stepDuration) noexcept -> double {
+                    const double totalRate = drive + heal;
+                    if (!(totalRate > 0.0)) {
+                        return startingDamage;
+                    }
+                    const double equilibriumDamage = (drive * columnFracture::maximumDamageValue) / totalRate;
+                    return std::clamp(equilibriumDamage +
+                                          (startingDamage - equilibriumDamage) * std::exp(-totalRate * stepDuration),
+                                      0.0, columnFracture::maximumDamageValue);
+                };
+
+                double integratedDamage = currentDamage;
+                for (std::uint32_t substep = 0U; substep < damageSubsteps; ++substep) {
+                    const double startThermalHealSeconds = columnFracture::computeDamageHealingTimescaleSeconds(
+                        shearZoneRootTemperature, integratedDamage);
+                    const double startHealRate = (1.0 / std::max(startThermalHealSeconds, 1.0)) + cratonSutureRate;
+                    const double midpointDamage = advanceExponentialDamage(integratedDamage, driveRate, startHealRate,
+                                                                           0.5 * damageSubstepDuration);
+                    const double midpointThermalHealSeconds =
+                        columnFracture::computeDamageHealingTimescaleSeconds(shearZoneRootTemperature, midpointDamage);
+                    const double midpointHealRate =
+                        (1.0 / std::max(midpointThermalHealSeconds, 1.0)) + cratonSutureRate;
+                    integratedDamage =
+                        advanceExponentialDamage(integratedDamage, driveRate, midpointHealRate, damageSubstepDuration);
                 }
+                columns.brittleDamage[cellIndex] = integratedDamage;
             }
         });
 }

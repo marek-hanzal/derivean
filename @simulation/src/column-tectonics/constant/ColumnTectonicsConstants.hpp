@@ -34,8 +34,8 @@ inline constexpr double fracturedFaultViscosityRatio = 1.0e-2;
 
 // Subduction slab-pull and gentle overriding-plate trench-rollback suction (Turcotte & Schubert 2014 Eq. 6.378;
 // Forsyth & Uyeda 1975; Conrad & Lithgow-Bertelloni 2002, 2004 JGR 109 B10407; Buffett & Rowley 2006; Cloos 1993;
-// Ito & Kennedy 1971): ~5% net horizontal surface transmission of raw 500 km slab negative buoyancy (~1.0-1.5e12 N/m
-// on mature oceanic plates, driving ~3-7 cm/yr without exceeding ~20 MPa oceanic plate yield strength), with oceanic
+// Ito & Kennedy 1971): 8% net horizontal surface transmission of raw 500 km slab negative buoyancy (~1.5-2.0e12 N/m
+// on mature oceanic plates, driving ~3-7 cm/yr without exceeding mature plate yield strength), with oceanic
 // eclogitization onset at 18 km (half-width 10 km) so young < 22 km ridges stay strictly positively buoyant.
 inline constexpr double referenceSubductedSlabLengthMeters = 500'000.0;
 inline constexpr double slabPullTransmissionEfficiency = 0.08;
@@ -90,7 +90,7 @@ inline constexpr double plateBoundaryPhaseFieldWidthMeters = 90'000.0;
 // Lower-crustal ductile gravitational spreading of hot thickened felsic orogens (Bird 1991; McKenzie et al. 2000;
 // Molnar & Lyon-Caen 1988; Gleason & Tullis 1995; Jaupart & Mareschal 2003) paired with mass-conserving subaerial
 // base-level denudation & intermontane basin fill (Culling 1960; Ahnert 1970; Flemings & Jordan 1989; Montgomery &
-// Brandon 2002; Christensen & Mooney 1995): dead mountain belts above the ~32 km cratonic shield freeboard (25 km
+// Brandon 2002; Christensen & Mooney 1995): dead mountain belts above the ~34 km cratonic shield freeboard (27 km
 // felsic + 7 km lower basalt) erode into adjacent continental basins and shelves without leaking across bare 0 km
 // abyssal ocean margins, building flat bimodal shields while active convergent orogens continue towering to +4..+7 km.
 inline constexpr double lowerCrustContinentalConfinementScaleMeters = 5'000.0;
@@ -137,9 +137,9 @@ inline constexpr double cratonicFelsicStiffeningScaleMeters = 20'000.0;
 //   sigma_y(D)     = sigma_y,intact * (1 - damageYieldWeakeningFraction * D)
 //   eta_eff        = max(eta_fault_floor, (1 / eta_visc + 2 * eps_dot / sigma_y(D))^-1)
 // Solved self-consistently in warm-started Picard iterations; advected plastic damage D grows with mesh-independent
-// fault plastic slip rate v_slip = eps_dot_plastic * d_e normalized by physical weakening offset L_weak = 33 km
+// fault plastic slip rate v_slip = eps_dot_plastic * d_e normalized by physical weakening offset L_weak = 48 km
 // (canceling edge center distance d_e identically across L4..L7) and anneals thermally via Bercovici & Ricard (2014).
-inline constexpr std::uint32_t viscoPlasticPicardIterationCount = 8U;
+inline constexpr std::uint32_t viscoPlasticPicardIterationCount = 20U;
 inline constexpr double tectonicEffectiveYieldCohesionPascals = 1.45e6;
 inline constexpr double tectonicEffectiveYieldSaturationPascals = 12.8e6;
 inline constexpr double tectonicEffectiveYieldOverburdenScalePascals = 300.0e6;
@@ -149,11 +149,20 @@ inline constexpr double fractalFabricYieldStrengthAmplitude = 0.35;
 inline constexpr double damageYieldWeakeningFraction = 0.80;
 inline constexpr double damageLocalizationSlipLengthMeters = 48'000.0;
 inline constexpr double cratonicSutureHealingTimescaleSeconds = 30.0e6 * chronology::secondsPerJulianYear;
+// Shallow hot asthenosphere strictly beneath thin young mid-ocean ridges (H_L + H_keel < 24 km, smoothly ramped over
+// 14 km) shifts the brittle shear-zone root temperature by up to 25% of (T_mantle - T_root,baseline) so newly accreted
+// oceanic ridge flanks anneal rapidly into rigid plates without altering >= 24 km early oceans, slabs, or cratons.
+inline constexpr double hotRidgeAnnealingThermalLidCutoffMeters = 24'000.0;
+inline constexpr double hotRidgeAnnealingThermalLidTransitionWidthMeters = 14'000.0;
+inline constexpr double hotRidgeAnnealingRootTemperatureWeight = 0.25;
+// Half-saturation excess-crust thickness [m] gating L-stable Kaus, Muhlhaus & May (2010) theta = 1.0 free-surface GPE
+// stabilization across thickened arcs, plateaus, and orogens while leaving normal <= 7 km oceanic trenches unglued.
+inline constexpr double gpeStabilizationExcessCrustHalfScaleMeters = 2'000.0;
 
 // Numerical CFL overflow guard only (must never activate on physical terrestrial runs, where v_p ~ 1-12 cm/yr).
 inline constexpr double maximumNumericalPlateSpeedMetersPerSecond = 0.50 / chronology::secondsPerJulianYear;
 
-// Matrix-free two-level rigid-plate-preconditioned PCG & conservative Superbee TVD crustal advection CFL parameters.
+// Matrix-free two-level rigid-plate-preconditioned PCG & conservative van Leer MC TVD crustal advection CFL parameters.
 inline constexpr std::uint32_t maximumPlateVelocitySolverIterations = 400U;
 inline constexpr double plateVelocitySolverRelativeTolerance = 2.0e-4;
 inline constexpr double crustalAdvectionCflNumber = 0.22;

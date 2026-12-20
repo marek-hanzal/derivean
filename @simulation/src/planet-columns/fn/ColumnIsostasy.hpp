@@ -1,6 +1,6 @@
-// Cohesive column isostasy & lithospheric GPE owner (~291 lines): exposes Airy+Pratt isostatic elevation declaration,
+// Cohesive column isostasy & lithospheric GPE owner (~284 lines): exposes Airy+Pratt isostatic elevation declaration,
 // coupled quartz-crust + sub-Moho olivine continental brittle/Peierls support force, Jordan isopycnic conductive-lid
-// balance, depth-integrated lithospheric GPE, and exact analytic Kaus (2010) crustal GPE stiffness.
+// balance, depth-integrated lithospheric GPE, and consistent Kaus (2010) crustal GPE stiffness including support slope.
 #pragma once
 
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
@@ -37,8 +37,8 @@ struct ContinentalBrittleSupport {
     double integratedSupportForceNewtonsPerMeter = 0.0;
 };
 
-[[nodiscard]] inline ContinentalBrittleSupport computeContinentalBrittleSupport(const PlanetColumns& columns,
-                                                                                std::uint32_t columnIndex) noexcept {
+[[nodiscard]] inline ContinentalBrittleSupport computeContinentalBrittleSupportForThickness(
+    const PlanetColumns& columns, std::uint32_t columnIndex, double felsicThickness) noexcept {
     constexpr double quartzBrittleDuctileTransitionKelvin = 623.0;
     constexpr double continentalRadiogenicWattsPerCubicMeter = 0.8e-6;
     constexpr double continentalConductivityWattsPerMeterKelvin = 2.5;
@@ -46,7 +46,6 @@ struct ContinentalBrittleSupport {
     constexpr double rockCohesionPascals = 20.0e6;
     constexpr double felsicDensity = referenceFelsicDensityKilogramsPerCubicMeter;
 
-    const double felsicThickness = columns.felsicThicknessMeters[columnIndex];
     const double surfaceTemperature = columns.surfaceTemperatureKelvin[columnIndex];
     if (!(felsicThickness > 1.0) || surfaceTemperature >= quartzBrittleDuctileTransitionKelvin) {
         return {};
@@ -92,25 +91,32 @@ struct ContinentalBrittleSupport {
     };
 }
 
+[[nodiscard]] inline ContinentalBrittleSupport computeContinentalBrittleSupport(const PlanetColumns& columns,
+                                                                                std::uint32_t columnIndex) noexcept {
+    return computeContinentalBrittleSupportForThickness(columns, columnIndex,
+                                                        columns.felsicThicknessMeters[columnIndex]);
+}
+
 // Total integrated continental lithospheric normal-faulting support force F_lith [N/m] combining the upper-crust
 // quartz brittle lid (623 K BDT; Molnar & Lyon-Caen 1988) with the cold dry sub-Moho cratonic olivine lid down to the
 // 973 K olivine brittle-ductile transition capped by the 300 MPa Peierls plasticity limit (Kohlstedt, Evans & Mackwell
 // 1995; Burov & Diament 1995). Cold mature 30-40 km cratons remain intact at passive margins without oozing into
 // abyssal oceans, while hot thickened 50-60 km orogens (T_Moho > 973 K) lose sub-Moho support and collapse naturally.
-[[nodiscard]] inline double computeContinentalLithosphereSupportNewtonsPerMeter(const PlanetColumns& columns,
-                                                                                std::uint32_t columnIndex) noexcept {
+[[nodiscard]] inline double computeContinentalLithosphereSupportForThicknesses(const PlanetColumns& columns,
+                                                                               std::uint32_t columnIndex,
+                                                                               double basaltThickness,
+                                                                               double felsicThickness) noexcept {
     constexpr double olivineBrittleDuctileTransitionKelvin = 973.0;
     constexpr double continentalRadiogenicWattsPerCubicMeter = 0.8e-6;
     constexpr double continentalConductivityWattsPerMeterKelvin = 2.5;
     constexpr double mantlePeierlsYieldLimitPascals = 300.0e6;
     constexpr double normalFaultStressFactor = 0.6794; // 2*sin(atan(0.6)) / (1 + sin(atan(0.6)))
 
-    const double felsicThickness = columns.felsicThicknessMeters[columnIndex];
     const double keelThickness = columns.cratonicKeelThicknessMeters[columnIndex];
     if (!(felsicThickness > 1.0) && !(keelThickness > 1.0)) {
         return 0.0;
     }
-    const auto crustSupport = computeContinentalBrittleSupport(columns, columnIndex);
+    const auto crustSupport = computeContinentalBrittleSupportForThickness(columns, columnIndex, felsicThickness);
     double totalSupportForce = crustSupport.integratedSupportForceNewtonsPerMeter;
 
     const double surfaceTemperature = columns.surfaceTemperatureKelvin[columnIndex];
@@ -118,7 +124,7 @@ struct ContinentalBrittleSupport {
     const double thermalLidMeters = std::max(columns.lithosphereThicknessMeters[columnIndex] + keelThickness, 1000.0);
     const double mantleContrastKelvin = std::max(0.0, mantleTemperature - surfaceTemperature);
     const double mantleGeothermKelvinPerMeter = mantleContrastKelvin / thermalLidMeters;
-    const double mohoDepthMeters = felsicThickness + columns.basaltThicknessMeters[columnIndex];
+    const double mohoDepthMeters = felsicThickness + basaltThickness;
     const double mohoFraction = std::clamp(mohoDepthMeters / thermalLidMeters, 0.0, 1.0);
     const double radiogenicHeatingKelvin =
         (continentalRadiogenicWattsPerCubicMeter * felsicThickness * felsicThickness) /
@@ -140,6 +146,12 @@ struct ContinentalBrittleSupport {
     }
 
     return totalSupportForce;
+}
+
+[[nodiscard]] inline double computeContinentalLithosphereSupportNewtonsPerMeter(const PlanetColumns& columns,
+                                                                                std::uint32_t columnIndex) noexcept {
+    return computeContinentalLithosphereSupportForThicknesses(
+        columns, columnIndex, columns.basaltThicknessMeters[columnIndex], columns.felsicThicknessMeters[columnIndex]);
 }
 
 namespace detail {
@@ -180,6 +192,41 @@ struct ConductiveLidBalance {
     };
 }
 
+[[nodiscard]] inline double computeColumnCrustalAndLidGpeNewtonsPerMeter(
+    const PlanetColumns& columns, std::uint32_t columnIndex, const ConductiveLidBalance& lidBalance,
+    double basaltThickness, double felsicThickness, bool supportPassiveMarginEquilibrium) noexcept {
+    constexpr double mantleDensity = referenceMantleDensityKilogramsPerCubicMeter;
+    const double gravity = columns.parameters.surfaceGravityMetersPerSecondSquared;
+    const double basaltDeficit = mantleDensity - referenceBasaltDensityKilogramsPerCubicMeter;
+    const double felsicDeficit = mantleDensity - referenceFelsicDensityKilogramsPerCubicMeter;
+    const double basaltPotential =
+        0.5 * gravity * basaltDeficit * (1.0 - basaltDeficit / mantleDensity) * basaltThickness * basaltThickness;
+    const double felsicFactor = 0.5 * gravity * felsicDeficit * (1.0 - felsicDeficit / mantleDensity);
+    const double rawFelsicPotential = felsicFactor * felsicThickness * felsicThickness;
+    const double basaltFelsicCrossPotential = gravity * basaltDeficit *
+                                              (referenceFelsicDensityKilogramsPerCubicMeter / mantleDensity) *
+                                              basaltThickness * felsicThickness;
+
+    const double rawCrustalFelsicPotential = rawFelsicPotential + basaltFelsicCrossPotential;
+    if (!supportPassiveMarginEquilibrium) {
+        return -lidBalance.netConductiveLidDeficitNewtonsPerMeter + basaltPotential + rawCrustalFelsicPotential;
+    }
+
+    constexpr double passiveMarginSupportSmoothingFraction = 0.10;
+    const double rawContinentalBuoyancyExcess =
+        rawCrustalFelsicPotential + lidBalance.realizedKeelNeutralizationNewtonsPerMeter;
+    double effectiveContinentalPotential = 0.0;
+    if (rawContinentalBuoyancyExcess > 0.0) {
+        const double supportForce =
+            computeContinentalLithosphereSupportForThicknesses(columns, columnIndex, basaltThickness, felsicThickness);
+        const double transitionWidth = std::max(passiveMarginSupportSmoothingFraction * supportForce, 1.0);
+        effectiveContinentalPotential =
+            smoothExcessAboveThresholdMeters(rawContinentalBuoyancyExcess, supportForce, transitionWidth);
+    }
+
+    return -lidBalance.conductiveLidDeficitNewtonsPerMeter + basaltPotential + effectiveContinentalPotential;
+}
+
 } // namespace detail
 
 // Exact depth-integrated lithospheric Gravitational Potential Energy U_GPE [N/m] integrated strictly across the
@@ -207,82 +254,31 @@ struct ConductiveLidBalance {
         0.5 * mantleDensity * gravity * alpha * (mantleTemperature - referenceMantleTemperatureKelvin) *
         lidBalance.lithosphereThicknessMeters * lidBalance.lithosphereThicknessMeters;
 
-    const double basaltDeficit = mantleDensity - referenceBasaltDensityKilogramsPerCubicMeter;
-    const double felsicDeficit = mantleDensity - referenceFelsicDensityKilogramsPerCubicMeter;
-    const double basaltThickness = columns.basaltThicknessMeters[columnIndex];
-    const double felsicThickness = columns.felsicThicknessMeters[columnIndex];
-    const double basaltPotential =
-        0.5 * gravity * basaltDeficit * (1.0 - basaltDeficit / mantleDensity) * basaltThickness * basaltThickness;
-    const double felsicFactor = 0.5 * gravity * felsicDeficit * (1.0 - felsicDeficit / mantleDensity);
-    const double rawFelsicPotential = felsicFactor * felsicThickness * felsicThickness;
-    const double basaltFelsicCrossPotential = gravity * basaltDeficit *
-                                              (referenceFelsicDensityKilogramsPerCubicMeter / mantleDensity) *
-                                              basaltThickness * felsicThickness;
-
-    const double rawCrustalFelsicPotential = rawFelsicPotential + basaltFelsicCrossPotential;
-    if (!supportPassiveMarginEquilibrium) {
-        return plumeLithospherePotential - lidBalance.netConductiveLidDeficitNewtonsPerMeter + basaltPotential +
-               rawCrustalFelsicPotential;
-    }
-
-    const double rawContinentalBuoyancyExcess =
-        rawCrustalFelsicPotential + lidBalance.realizedKeelNeutralizationNewtonsPerMeter;
-    double effectiveContinentalPotential = 0.0;
-    if (rawContinentalBuoyancyExcess > 0.0) {
-        const double supportForce = computeContinentalLithosphereSupportNewtonsPerMeter(columns, columnIndex);
-        const double transitionWidth = std::max(0.03 * supportForce, 1.0);
-        effectiveContinentalPotential =
-            smoothExcessAboveThresholdMeters(rawContinentalBuoyancyExcess, supportForce, transitionWidth);
-    }
-
-    return plumeLithospherePotential - lidBalance.conductiveLidDeficitNewtonsPerMeter + basaltPotential +
-           effectiveContinentalPotential;
+    return plumeLithospherePotential + detail::computeColumnCrustalAndLidGpeNewtonsPerMeter(
+                                           columns, columnIndex, lidBalance, columns.basaltThicknessMeters[columnIndex],
+                                           columns.felsicThicknessMeters[columnIndex], supportPassiveMarginEquilibrium);
 }
 
-// Exact analytic crustal thickness stiffness H_b * (dU_GPE/dH_b) + H_f * (dU_GPE/dH_f) [N/m] for Kaus, Muhlhaus & May
-// (2010, PEPI) implicit free-surface/GPE stabilization of the thin-viscous-sheet velocity solve (eliminates explicit
-// gravity-current overshoot on thickened orogens without altering rigid-rotation invariance or supported cratons).
+// Consistent crustal thickness stiffness H_b * (dU_GPE/dH_b) + H_f * (dU_GPE/dH_f) [N/m] for Kaus, Muhlhaus & May
+// (2010, PEPI) implicit free-surface/GPE stabilization of the thin-viscous-sheet velocity solve. Evaluates the exact
+// homogeneous directional derivative d/d(lambda) U((1+lambda)H_b, (1+lambda)H_f)|_{lambda=0} so thermal weakening of
+// sub-Moho continental brittle/Peierls support F_support(H_b, H_f) is captured consistently alongside buoyancy growth.
 [[nodiscard]] inline double computeColumnCrustalGpeStiffnessNewtonsPerMeter(
     const PlanetColumns& columns, std::uint32_t columnIndex, bool supportPassiveMarginEquilibrium = true) noexcept {
-    constexpr double mantleDensity = referenceMantleDensityKilogramsPerCubicMeter;
-    const double gravity = columns.parameters.surfaceGravityMetersPerSecondSquared;
-
-    const double basaltDeficit = mantleDensity - referenceBasaltDensityKilogramsPerCubicMeter;
-    const double felsicDeficit = mantleDensity - referenceFelsicDensityKilogramsPerCubicMeter;
     const double basaltThickness = columns.basaltThicknessMeters[columnIndex];
     const double felsicThickness = columns.felsicThicknessMeters[columnIndex];
-
-    const double basaltFactor = 0.5 * gravity * basaltDeficit * (1.0 - basaltDeficit / mantleDensity);
-    const double felsicFactor = 0.5 * gravity * felsicDeficit * (1.0 - felsicDeficit / mantleDensity);
-    const double crossFactor = gravity * basaltDeficit * (referenceFelsicDensityKilogramsPerCubicMeter / mantleDensity);
-
-    double plateauSlopeWeight = 1.0;
-    if (supportPassiveMarginEquilibrium) {
-        const auto lidBalance = detail::computeConductiveLidBalance(columns, columnIndex);
-        const double rawPotential = felsicFactor * felsicThickness * felsicThickness +
-                                    crossFactor * basaltThickness * felsicThickness +
-                                    lidBalance.realizedKeelNeutralizationNewtonsPerMeter;
-        if (!(rawPotential > 0.0)) {
-            plateauSlopeWeight = 0.0;
-        } else {
-            const double supportForce = computeContinentalLithosphereSupportNewtonsPerMeter(columns, columnIndex);
-            const double transitionWidth = std::max(0.03 * supportForce, 1.0);
-            const double scaled = (rawPotential - supportForce) / transitionWidth;
-            if (scaled > 30.0) {
-                plateauSlopeWeight = 1.0;
-            } else if (scaled < -30.0) {
-                plateauSlopeWeight = 0.0;
-            } else {
-                plateauSlopeWeight = 1.0 / (1.0 + std::exp(-scaled));
-            }
-        }
+    if (!(basaltThickness > 0.0) && !(felsicThickness > 0.0)) {
+        return 0.0;
     }
-
-    const double basaltSlope =
-        2.0 * basaltFactor * basaltThickness + plateauSlopeWeight * crossFactor * felsicThickness;
-    const double felsicSlope =
-        plateauSlopeWeight * (2.0 * felsicFactor * felsicThickness + crossFactor * basaltThickness);
-    return std::max(0.0, basaltThickness * basaltSlope + felsicThickness * felsicSlope);
+    const auto lidBalance = detail::computeConductiveLidBalance(columns, columnIndex);
+    constexpr double relativePerturbation = 1.0e-5;
+    const double upperPotential = detail::computeColumnCrustalAndLidGpeNewtonsPerMeter(
+        columns, columnIndex, lidBalance, basaltThickness * (1.0 + relativePerturbation),
+        felsicThickness * (1.0 + relativePerturbation), supportPassiveMarginEquilibrium);
+    const double lowerPotential = detail::computeColumnCrustalAndLidGpeNewtonsPerMeter(
+        columns, columnIndex, lidBalance, basaltThickness * (1.0 - relativePerturbation),
+        felsicThickness * (1.0 - relativePerturbation), supportPassiveMarginEquilibrium);
+    return std::max(0.0, (upperPotential - lowerPotential) / (2.0 * relativePerturbation));
 }
 
 } // namespace derivean::simulation::planetColumns

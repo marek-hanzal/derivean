@@ -1,4 +1,4 @@
-// Cohesive parallel 4-pass fused CFL-substepped crustal transport owner (~595 lines): precomputes constant-velocity
+// Cohesive parallel 4-pass fused CFL-substepped crustal transport owner (~605 lines): precomputes constant-velocity
 // compact edge transport tables once per step, fuses MUSCL TVD gradients + lower-crustal spreading + advection raw
 // edge transfers, evaluates canonical antisymmetric edge transfers, 2nd-order TVD advected brittle damage & fractal
 // lithosphere fabric with local discrete maximum principle, McKenzie (1978) divergent lithospheric thinning, and live
@@ -262,9 +262,15 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
                         faceFabric = CrustalScalarGradients::evaluatePrecomputedSignedTvdFaceValue(
                             fabricPointer[upwind], fabricPointer[downwind], fabricGradientPointer[upwind],
                             prepared.scaledUpwindTangent, false);
-                        faceDamage = CrustalScalarGradients::evaluatePrecomputedTvdFaceValue(
-                            damagePointer[upwind], damagePointer[downwind], damageGradientPointer[upwind],
-                            prepared.scaledUpwindTangent, false);
+                        // Fresh asthenosphere upwelling across actively opening rifts/mid-ocean ridges accretes intact
+                        // (D = 0) seafloor onto separating flanks instead of spraying ridge-axis damage across oceans.
+                        const double riftRetention = edgeIndex < edgeRiftOpeningFactor.size()
+                                                         ? std::clamp(1.0 - edgeRiftOpeningFactor[edgeIndex], 0.0, 1.0)
+                                                         : 1.0;
+                        faceDamage =
+                            riftRetention * CrustalScalarGradients::evaluatePrecomputedTvdFaceValue(
+                                                damagePointer[upwind], damagePointer[downwind],
+                                                damageGradientPointer[upwind], prepared.scaledUpwindTangent, false);
                         rawBasalt = prepared.sweptAreaSquareMeters * faceBasalt * basaltDensity;
                         rawFelsic = prepared.sweptAreaSquareMeters * faceFelsic * felsicDensity;
                         rawKeel = prepared.sweptAreaSquareMeters * faceKeel;
@@ -417,7 +423,10 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
                         const std::uint32_t neighborIndex = (commitEdge.firstCellIndex == columnIndex)
                                                                 ? commitEdge.secondCellIndex
                                                                 : commitEdge.firstCellIndex;
-                        const double neighborDamage = snapshotsPointer[neighborIndex].brittleDamage;
+                        const double riftRetention = edgeIndex < edgeRiftOpeningFactor.size()
+                                                         ? std::clamp(1.0 - edgeRiftOpeningFactor[edgeIndex], 0.0, 1.0)
+                                                         : 1.0;
+                        const double neighborDamage = riftRetention * snapshotsPointer[neighborIndex].brittleDamage;
                         minimumNeighborDamage = std::min(minimumNeighborDamage, neighborDamage);
                         maximumNeighborDamage = std::max(maximumNeighborDamage, neighborDamage);
                         const double neighborFabric = snapshotsPointer[neighborIndex].lithosphereFabric;
@@ -547,10 +556,16 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
                     // 2nd-order Darwish-Moukalled MC TVD advective transport of both brittleDamage and
                     // lithosphereFabric clamped strictly to the local 1-ring discrete maximum principle (prevents
                     // 1st-order sideways fault smearing and preserves razor-sharp fractal coastlines over 4.56 Gyr).
-                    columns.brittleDamage[columnIndex] =
+                    // Pure-shear divergent asthenosphere upwelling (netAreaDivergence > 0; McKenzie 1978) dilutes
+                    // ridge-axis damage by the fraction of fresh intact lithosphere accreted in the substep.
+                    double updatedDamage =
                         std::clamp(selfSnapshot.brittleDamage + damageAdvectionAreaSum * inverseArea,
                                    std::max(0.0, minimumNeighborDamage),
                                    std::min(columnFracture::maximumDamageValue, maximumNeighborDamage));
+                    if (netAreaDivergence > 0.0) {
+                        updatedDamage *= std::exp(-netAreaDivergence);
+                    }
+                    columns.brittleDamage[columnIndex] = updatedDamage;
                     columns.lithosphereFabric[columnIndex] =
                         std::clamp(selfSnapshot.lithosphereFabric + fabricAdvectionAreaSum * inverseArea,
                                    std::max(-1.0, minimumNeighborFabric), std::min(1.0, maximumNeighborFabric));

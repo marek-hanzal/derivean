@@ -10,7 +10,9 @@ struct ColumnTectonicsStepSummary {
     double ridgeBasaltEmplacedKilograms = 0.0;
     double subductedBasaltRecycledKilograms = 0.0;
     double arcFelsicProducedKilograms = 0.0;
+    double archeanTtgFelsicProducedKilograms = 0.0;
     double maximumTectonicStressPascals = 0.0;
+    double maximumTensileStressPascals = 0.0;
     double maximumEdgeDamage = 0.0;
     double maximumStrainRatePerSecond = 0.0;
     std::uint32_t velocitySolverIterations = 0U;

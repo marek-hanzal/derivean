@@ -1,4 +1,4 @@
-// Cohesive parallel subduction buoyancy, driving-force & Stokes slab-drag owner (~312 lines): evaluates Ito & Kennedy
+// Cohesive parallel subduction buoyancy, driving-force & Stokes slab-drag owner (~345 lines): evaluates Ito & Kennedy
 // / Cloos oceanic gabbro-to-eclogite maturity, Archimedes slab negative buoyancy, strict one-sided trench-directed
 // subducting slab pull with optional mid-Picard yield engagement, resolution-independent Stokes descending-slab
 // upper-mantle viscous drag K_slab = (eta_m/H_asth)*A_slab (Forsyth & Uyeda 1975; Conrad & Lithgow-Bertelloni 2002;
@@ -65,28 +65,53 @@ namespace derivean::simulation::columnTectonics {
 
 namespace detail {
 
-[[nodiscard]] inline double computeSubductionPolarityFactor(
-    double subductingLoad, double overridingLoad, double subductingElevation, double overridingElevation,
-    const core::Vector3Double& subductingMantleVelocity, const core::Vector3Double& overridingMantleVelocity,
-    const core::Vector3Double& subductingTowardTrenchTangent,
-    const core::Vector3Double& overridingTowardTrenchTangent) noexcept {
-    // Strictly one-sided Archimedes polarity: a lighter plate cannot subduct beneath a materially denser slab,
-    // preventing symmetric head-on slab-pull stacking across broad oceanic yield bands.
-    if (overridingLoad > subductingLoad + 1.0e5) {
+// Resolves a single strictly antisymmetric signed subduction polarity in [-1, +1] for canonical edge (first, second):
+//   > 0 : firstCell subducts beneath secondCell with strength +polarity
+//   < 0 : secondCell subducts beneath firstCell with strength -polarity
+//   = 0 : exact tie or neither side is negatively buoyant
+// Guarantees that opposing sides of the same face can NEVER both subduct simultaneously, while preserving strict
+// one-sided Archimedes dominance when |loadFirst - loadSecond| > 1e5 kg/m^2.
+[[nodiscard]] inline double computeSignedFaceSubductionPolarity(
+    double loadFirst, double loadSecond, double elevationFirst, double elevationSecond,
+    const core::Vector3Double& mantleVelocityFirst, const core::Vector3Double& mantleVelocitySecond,
+    const core::Vector3Double& outwardTangentFromFirst, const core::Vector3Double& outwardTangentFromSecond) noexcept {
+    const bool firstNegativelyBuoyant = loadFirst > 1.0;
+    const bool secondNegativelyBuoyant = loadSecond > 1.0;
+    if (!firstNegativelyBuoyant && !secondNegativelyBuoyant) {
         return 0.0;
     }
-    const double buoyancyAdvantage = std::max(0.0, subductingLoad - overridingLoad);
-    const double elevationAdvantage = std::max(0.0, overridingElevation - subductingElevation);
-    const double subductingMantleInward =
-        core::computeDotProduct(subductingMantleVelocity, subductingTowardTrenchTangent);
-    const double overridingMantleInward =
-        core::computeDotProduct(overridingMantleVelocity, overridingTowardTrenchTangent);
-    // When two equal-age oceanic plates converge, only the faster-advancing side breaks symmetry into the trench.
-    const double asymmetricMantleSymmetry = std::max(0.0, subductingMantleInward - overridingMantleInward);
-    return std::clamp(buoyancyAdvantage / std::max(subductingLoad, 1.0) +
-                          elevationAdvantage / oceanicBathymetryContrastScaleMeters +
-                          asymmetricMantleSymmetry / mantleConvergenceSymmetryVelocityMetersPerSecond,
-                      0.0, 1.0);
+
+    const double firstMantleInward = core::computeDotProduct(mantleVelocityFirst, outwardTangentFromFirst);
+    const double secondMantleInward = core::computeDotProduct(mantleVelocitySecond, outwardTangentFromSecond);
+
+    const auto oneSidedMagnitude = [&](double subductingLoad, double overridingLoad, double subductingElevation,
+                                       double overridingElevation, double subductingInward,
+                                       double overridingInward) noexcept -> double {
+        const double buoyancyAdvantage = std::max(0.0, subductingLoad - overridingLoad);
+        const double elevationAdvantage = std::max(0.0, overridingElevation - subductingElevation);
+        const double mantleAdvantage = std::max(0.0, subductingInward - overridingInward);
+        return std::clamp(buoyancyAdvantage / std::max(subductingLoad, 1.0) +
+                              elevationAdvantage / oceanicBathymetryContrastScaleMeters +
+                              mantleAdvantage / mantleConvergenceSymmetryVelocityMetersPerSecond,
+                          0.0, 1.0);
+    };
+
+    if (!secondNegativelyBuoyant || loadFirst > loadSecond + 1.0e5) {
+        return oneSidedMagnitude(loadFirst, loadSecond, elevationFirst, elevationSecond, firstMantleInward,
+                                 secondMantleInward);
+    }
+    if (!firstNegativelyBuoyant || loadSecond > loadFirst + 1.0e5) {
+        return -oneSidedMagnitude(loadSecond, loadFirst, elevationSecond, elevationFirst, secondMantleInward,
+                                  firstMantleInward);
+    }
+
+    // Both plates are dense oceanic lithosphere within 1e5 kg/m^2: resolve one signed winner deterministically.
+    const double maximumLoad = std::max(loadFirst, loadSecond);
+    const double signedAdvantage =
+        (loadFirst - loadSecond) / std::max(maximumLoad, 1.0) +
+        (elevationSecond - elevationFirst) / oceanicBathymetryContrastScaleMeters +
+        (firstMantleInward - secondMantleInward) / mantleConvergenceSymmetryVelocityMetersPerSecond;
+    return std::clamp(signedAdvantage, -1.0, 1.0);
 }
 
 [[nodiscard]] inline double projectAndClampTangentForce(core::Vector3Double& forceVector,
@@ -211,41 +236,47 @@ inline void computeSlabPullForces(planetColumns::PlanetColumns& columns,
                         netConvergence / (netConvergence + slabPullConvergenceReferenceVelocityMetersPerSecond);
                     const double elevationNeighbor = columns.elevationMeters[neighborIndex];
 
-                    // Case A: self is the dense subducting oceanic plate pulled trenchward (+tangent).
-                    if (loadSelf > 1.0) {
-                        const double overridingFactor = detail::computeSubductionPolarityFactor(
-                            loadSelf, loadNeighbor, elevationSelf, elevationNeighbor, mantleVelocitySelf,
-                            mantleVelocityNeighbor, tangent, neighborTangent);
-                        const double weight = (damage * damage) * convergenceGate * overridingFactor;
+                    // Resolve one canonical signed polarity per edge in (firstCellIndex, secondCellIndex) order so
+                    // opposing sides of the same face can never both subduct simultaneously.
+                    const double canonicalPolarity =
+                        isFirst
+                            ? detail::computeSignedFaceSubductionPolarity(
+                                  loadSelf, loadNeighbor, elevationSelf, elevationNeighbor, mantleVelocitySelf,
+                                  mantleVelocityNeighbor, tangent, neighborTangent)
+                            : detail::computeSignedFaceSubductionPolarity(loadNeighbor, loadSelf, elevationNeighbor,
+                                                                          elevationSelf, mantleVelocityNeighbor,
+                                                                          mantleVelocitySelf, neighborTangent, tangent);
+                    const double selfSubductionPolarity = isFirst ? canonicalPolarity : -canonicalPolarity;
+
+                    // Case A: self is the unique winning dense subducting oceanic plate pulled trenchward (+tangent).
+                    if (selfSubductionPolarity > 0.0 && loadSelf > 1.0) {
+                        const double weight = (damage * damage) * convergenceGate * selfSubductionPolarity;
                         if (weight > 0.0) {
                             const double slabForceNewtons = slabPullTransmissionEfficiency * weight * loadSelf *
                                                             gravity * effectiveSlabLength * edge.edgeLengthMeters;
                             subductingPullForce =
                                 core::addVectors(subductingPullForce, core::scaleVector(tangent, slabForceNewtons));
                         }
-                    }
-
-                    // Case B: neighbor is a dense subducting oceanic slab pulling mature overriding continental plate
-                    // self trenchward (+tangent = self -> neighbor; Conrad & Lithgow-Bertelloni 2004 slab suction).
-                    // Smoothly gated to mature buoyant continental lithosphere (H_f scale 18 km) so deep cratonic
-                    // roots couple to wedge suction during supercontinent breakup without stretching nascent thin arcs.
-                    const double selfFelsicRatio = columns.felsicThicknessMeters[cellIndex] / 18'000.0;
-                    const double overridingPlateCoupling =
-                        (selfFelsicRatio * selfFelsicRatio) / (1.0 + selfFelsicRatio * selfFelsicRatio);
-                    if (slabSuctionToSlabPullRatio > 0.0 && overridingPlateCoupling > 1.0e-3 && loadNeighbor > 1.0 &&
-                        loadNeighbor > loadSelf) {
-                        const double neighborSubductionFactor = detail::computeSubductionPolarityFactor(
-                            loadNeighbor, loadSelf, elevationNeighbor, elevationSelf, mantleVelocityNeighbor,
-                            mantleVelocitySelf, neighborTangent, tangent);
-                        const double suctionWeight =
-                            overridingPlateCoupling * (damage * damage) * convergenceGate * neighborSubductionFactor;
-                        if (suctionWeight > 0.0) {
-                            const double suctionForceNewtons =
-                                slabSuctionToSlabPullRatio * slabPullTransmissionEfficiency * suctionWeight *
-                                loadNeighbor * gravity * effectiveSlabLength * edge.edgeLengthMeters;
-                            overridingSuctionForce = core::addVectors(overridingSuctionForce,
-                                                                      core::scaleVector(tangent, suctionForceNewtons));
-                            maximumAdjacentSlabLoad = std::max(maximumAdjacentSlabLoad, loadNeighbor);
+                    } else if (selfSubductionPolarity < 0.0 && slabSuctionToSlabPullRatio > 0.0 && loadNeighbor > 1.0 &&
+                               loadNeighbor > loadSelf) {
+                        // Case B: neighbor is the unique winning subducting slab pulling mature overriding continental
+                        // plate self trenchward (+tangent = self -> neighbor; Conrad & Lithgow-Bertelloni 2004).
+                        // Smoothly gated to mature buoyant continental lithosphere (H_f scale 18 km) so deep cratonic
+                        // roots couple to wedge suction during supercontinent breakup without stretching nascent arcs.
+                        const double selfFelsicRatio = columns.felsicThicknessMeters[cellIndex] / 18'000.0;
+                        const double overridingPlateCoupling =
+                            (selfFelsicRatio * selfFelsicRatio) / (1.0 + selfFelsicRatio * selfFelsicRatio);
+                        if (overridingPlateCoupling > 1.0e-3) {
+                            const double suctionWeight = overridingPlateCoupling * (damage * damage) * convergenceGate *
+                                                         (-selfSubductionPolarity);
+                            if (suctionWeight > 0.0) {
+                                const double suctionForceNewtons =
+                                    slabSuctionToSlabPullRatio * slabPullTransmissionEfficiency * suctionWeight *
+                                    loadNeighbor * gravity * effectiveSlabLength * edge.edgeLengthMeters;
+                                overridingSuctionForce = core::addVectors(
+                                    overridingSuctionForce, core::scaleVector(tangent, suctionForceNewtons));
+                                maximumAdjacentSlabLoad = std::max(maximumAdjacentSlabLoad, loadNeighbor);
+                            }
                         }
                     }
                 }

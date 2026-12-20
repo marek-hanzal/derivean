@@ -1,8 +1,9 @@
-// Cohesive parallel unified visco-plastic Picard thin-viscous-sheet plate velocity solver (~498 lines): solves
+// Cohesive parallel unified visco-plastic Picard thin-viscous-sheet plate velocity solver (~575 lines): solves
 // spherical plate balance (England & McKenzie 1982; Moresi & Solomatov 1998; Tackley 2000; Stadler et al. 2010;
-// Mallard et al. 2016) self-consistently via warm-started Picard iterations with two-level rigid-plate preconditioning,
-// Killing-invariant edge strain rate, advected fractal fabric yield modulation, full-substep excess-crust Kaus (2010)
-// GPE stabilization, mid-Picard live slab-pull & Stokes slab-drag coupling, exact NNR projection, and CFL bounds.
+// Mallard et al. 2016) self-consistently via warm-started adaptively damped Picard iterations with two-level
+// rigid-plate preconditioning, Killing-invariant edge strain rate, advected fractal fabric yield modulation, L-stable
+// Kaus (2010) theta = 1.0 GPE stabilization, mid-Picard live slab-pull & Stokes slab-drag coupling, exact NNR
+// projection, and CFL bounds.
 #pragma once
 
 #include "column-fracture/constant/ColumnFractureConstants.hpp"
@@ -40,6 +41,9 @@ struct PlateVelocitySolveOutput {
     std::vector<double> edgeRiftOpeningFactor;
     std::vector<double> edgeEffectiveStressPascals;
     std::uint32_t solverIterations = 0U;
+    double finalLinearRelativeResidual = 0.0;
+    double finalMaximumLogViscosityChange = 0.0;
+    double maximumTensileStressPascals = 0.0;
     double maximumPlateSpeedMetersPerSecond = 0.0;
     double maximumCellFluxRatePerSecond = 0.0;
 };
@@ -168,7 +172,7 @@ struct PlateVelocitySolveOutput {
     assembleRightHandSideWithSlabPull(slabPullForcesNewtons, slabDragStiffnessNewtonsSecondsPerMeter);
 
     // 2. Precompute per-edge static visco-plastic rheology properties (intact viscosity, Reuss shear-zone floor,
-    //    damaged yield stress, and exact Kaus, Muhlhaus & May 2010 theta = 0.5 implicit GPE stabilization weights).
+    //    damaged yield stress, and L-stable Kaus, Muhlhaus & May 2010 theta = 1.0 implicit GPE stabilization weights).
     const double gravity = columns.parameters.surfaceGravityMetersPerSecondSquared;
     const double stabilizationDurationSeconds = std::max(0.0, durationSeconds);
 
@@ -181,7 +185,7 @@ struct PlateVelocitySolveOutput {
     std::vector<double> edgeYieldStressPascals(edgeCount, 0.0);
     std::vector<double> edgeSeedDamage(edgeCount, 0.0);
     std::vector<double> edgeThickenedCrustWeight(edgeCount, 0.0);
-    std::vector<double> edgeMeanGpeStiffness(edgeCount, 0.0);
+    std::vector<double> edgeMaximumGpeStiffness(edgeCount, 0.0);
     std::vector<double> edgeGeometryFactor(edgeCount, 0.0);
 
     planetColumns::dispatchDeterministicChunks(
@@ -198,8 +202,6 @@ struct PlateVelocitySolveOutput {
                 const double meanBrittle = 0.5 * (cellBrittleThickness[first] + cellBrittleThickness[second]);
                 const double meanKeel =
                     0.5 * (columns.cratonicKeelThicknessMeters[first] + columns.cratonicKeelThicknessMeters[second]);
-                const double meanBasalt =
-                    0.5 * (columns.basaltThicknessMeters[first] + columns.basaltThicknessMeters[second]);
                 const double meanFelsic =
                     0.5 * (columns.felsicThicknessMeters[first] + columns.felsicThicknessMeters[second]);
 
@@ -240,11 +242,17 @@ struct PlateVelocitySolveOutput {
                 const double yieldStressPascals =
                     baseYieldPascals * cratonYieldMultiplier * (1.0 - damageYieldWeakeningFraction * seedDamage);
 
-                // Stabilize ANY thickened basalt plateau (> 7 km) or felsic orogen even across fractured trenches so
-                // explicit free-surface GPE collapse can never bounce/overshoot, while leaving normal <= 7 km oceanic
-                // subduction trenches completely unglued.
-                const double excessCrustMeters =
-                    std::max(0.0, meanBasalt - equilibriumRidgeBasaltThicknessMeters) + meanFelsic;
+                // Stabilize ANY thickened basalt plateau (> 7 km) or felsic orogen across steep cliff edges (using
+                // endpoint maximum rather than arithmetic average) so L-stable Kaus, Muhlhaus & May (2010) theta = 1.0
+                // implicit GPE stabilization eliminates period-2 gravity-current bouncing completely while leaving
+                // normal <= 7 km oceanic subduction trenches unglued.
+                const double excessFirst =
+                    std::max(0.0, columns.basaltThicknessMeters[first] - equilibriumRidgeBasaltThicknessMeters) +
+                    columns.felsicThicknessMeters[first];
+                const double excessSecond =
+                    std::max(0.0, columns.basaltThicknessMeters[second] - equilibriumRidgeBasaltThicknessMeters) +
+                    columns.felsicThicknessMeters[second];
+                const double maximumExcessCrustMeters = std::max(excessFirst, excessSecond);
 
                 edgeMeanSolid[edgeIndex] = meanSolid;
                 edgeMeanLithosphere[edgeIndex] = meanLithosphere;
@@ -254,8 +262,9 @@ struct PlateVelocitySolveOutput {
                 edgeFaultFloorViscosity[edgeIndex] = faultFloorViscosity;
                 edgeYieldStressPascals[edgeIndex] = yieldStressPascals;
                 edgeSeedDamage[edgeIndex] = seedDamage;
-                edgeThickenedCrustWeight[edgeIndex] = excessCrustMeters / (excessCrustMeters + 4'000.0);
-                edgeMeanGpeStiffness[edgeIndex] = 0.5 * (columnGpeStiffness[first] + columnGpeStiffness[second]);
+                edgeThickenedCrustWeight[edgeIndex] =
+                    maximumExcessCrustMeters / (maximumExcessCrustMeters + gpeStabilizationExcessCrustHalfScaleMeters);
+                edgeMaximumGpeStiffness[edgeIndex] = std::max(columnGpeStiffness[first], columnGpeStiffness[second]);
                 edgeGeometryFactor[edgeIndex] = edge.edgeLengthMeters / std::max(edge.centerDistanceMeters, 1.0);
             }
         });
@@ -279,9 +288,20 @@ struct PlateVelocitySolveOutput {
                  static_cast<std::uint32_t>(std::ceil(2.0 * std::sqrt(static_cast<double>(cellCount)))));
     constexpr double intermediatePicardSolverTolerance = 5.0e-3;
     constexpr double activeCollisionVelocityScale = 0.005 / chronology::secondsPerJulianYear;
-    constexpr double picardLogRelaxationWeight = 0.78;
+    constexpr double initialPicardLogRelaxationWeight = 0.75;
+    constexpr double dampedPicardLogRelaxationWeight = 0.50;
+    constexpr double oscillatingPicardLogRelaxationWeight = 0.35;
 
     std::uint32_t totalSolverIterations = 0U;
+    std::uint32_t consecutiveConvergedVelocityPasses = 0U;
+    double finalLinearRelativeResidual = 0.0;
+    double finalMaximumLogViscosityChange = 0.0;
+    double previousGlobalMaximumLogChange = 1.0e30;
+    double maximumTensileStressPascals = 0.0;
+    std::vector<core::Vector3Double> previousPicardVelocity(cellCount, core::Vector3Double{});
+    std::vector<double> chunkVelocityDifferenceSquared(cellChunkCount, 0.0);
+    std::vector<double> chunkVelocityNormSquared(cellChunkCount, 0.0);
+    std::vector<double> chunkMaximumTensileStress(edgeChunkCount, 0.0);
     const std::uint32_t iterationCount = std::max(1U, viscoPlasticPicardIterationCount);
 
     for (std::uint32_t picardIteration = 0U; picardIteration < iterationCount; ++picardIteration) {
@@ -297,8 +317,12 @@ struct PlateVelocitySolveOutput {
                     const double intactFraction = std::clamp(1.0 - edgeEffectiveYieldFraction[edgeIndex], 0.0, 1.0);
                     const double stabilizationGate =
                         std::max(intactFraction * intactFraction, edgeThickenedCrustWeight[edgeIndex]);
-                    const double gpeStabilizationViscosityMeters = 0.5 * stabilizationDurationSeconds * meanSolid *
-                                                                   stabilizationGate * edgeMeanGpeStiffness[edgeIndex];
+                    // L-stable backward-Euler Kaus, Muhlhaus & May (2010) theta = 1.0 free-surface GPE stabilization
+                    // (strictly monotone amplification G = 1 / (1 + lambda) in (0, 1); eliminates theta = 0.5 period-2
+                    // gravity-current ringing across steep arc/orogen margins at both 1 Myr and 5 Myr step sizes).
+                    const double gpeStabilizationViscosityMeters = stabilizationDurationSeconds * meanSolid *
+                                                                   stabilizationGate *
+                                                                   edgeMaximumGpeStiffness[edgeIndex];
                     edgeViscousStiffness[edgeIndex] =
                         ((8.0 / 3.0) * edgeEffectiveViscosity[edgeIndex] * meanSolid * edgeMeanLithosphere[edgeIndex] +
                          gpeStabilizationViscosityMeters) *
@@ -310,6 +334,7 @@ struct PlateVelocitySolveOutput {
             grid, cellTotalDragStiffness, edgeViscousStiffness, workspace, effectiveMaximumIterations, solveTolerance,
             workQueue, edgeEffectiveYieldFraction, true);
         totalSolverIterations += report.iterations;
+        finalLinearRelativeResidual = report.relativeResidual;
 
         // Guard CFL overflow and project into exact area-weighted NNR frame before evaluating Killing-invariant strain.
         planetColumns::dispatchDeterministicChunks(
@@ -326,13 +351,46 @@ struct PlateVelocitySolveOutput {
         removeNetRigidRotationOnSphere(grid, grid.cellAreasSquareMeters, workspace.displacementMeters, false,
                                        workQueue);
 
+        planetColumns::dispatchDeterministicChunks(
+            cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+            [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                double localDifferenceSquared = 0.0;
+                double localNormSquared = 0.0;
+                for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                    const auto& current = workspace.displacementMeters[cellIndex];
+                    const auto& previous = previousPicardVelocity[cellIndex];
+                    const auto difference = core::subtractVectors(current, previous);
+                    localDifferenceSquared += core::computeDotProduct(difference, difference);
+                    localNormSquared += core::computeDotProduct(current, current);
+                    previousPicardVelocity[cellIndex] = current;
+                }
+                chunkVelocityDifferenceSquared[chunkIndex] = localDifferenceSquared;
+                chunkVelocityNormSquared[chunkIndex] = localNormSquared;
+            });
+        double totalVelocityDifferenceSquared = 0.0;
+        double totalVelocityNormSquared = 0.0;
+        for (std::size_t chunkIndex = 0U; chunkIndex < cellChunkCount; ++chunkIndex) {
+            totalVelocityDifferenceSquared += chunkVelocityDifferenceSquared[chunkIndex];
+            totalVelocityNormSquared += chunkVelocityNormSquared[chunkIndex];
+        }
+        const double relativeVelocityChange =
+            totalVelocityNormSquared > 0.0 ? std::sqrt(totalVelocityDifferenceSquared / totalVelocityNormSquared) : 0.0;
+
         computeIntactWeightedCellVorticityPerSecond(grid, workspace.displacementMeters, edgeEffectiveYieldFraction,
                                                     intactCellVorticityPerSecond, workQueue);
+
+        const double picardLogRelaxationWeight =
+            (picardIteration < 6U) ? initialPicardLogRelaxationWeight
+                                   : ((previousGlobalMaximumLogChange < 1.0e20 &&
+                                       finalMaximumLogViscosityChange > 0.95 * previousGlobalMaximumLogChange)
+                                          ? oscillatingPicardLogRelaxationWeight
+                                          : dampedPicardLogRelaxationWeight);
 
         planetColumns::dispatchDeterministicChunks(
             edgeCount, planetColumns::deterministicEdgeChunkSize, workQueue,
             [&](std::size_t chunkIndex, std::size_t beginEdge, std::size_t endEdge) noexcept {
                 double localMaximumLogChange = 0.0;
+                double localMaximumTensileStress = 0.0;
                 for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
                     const auto& edge = grid.edges[edgeIndex];
                     const std::uint32_t firstCell = edge.firstCellIndex;
@@ -392,6 +450,9 @@ struct PlateVelocitySolveOutput {
                         edgePlasticStrainRatePerSecond[edgeIndex] = plasticStrainRate;
                         edgeEffectiveStressPascals[edgeIndex] = actualStressPascals;
                         const double edgeDivergence = std::max(0.0, -edgeConvergence);
+                        if (edgeDivergence > 0.0) {
+                            localMaximumTensileStress = std::max(localMaximumTensileStress, actualStressPascals);
+                        }
                         const double boundaryWeakness = edgeEffectiveYieldFraction[edgeIndex];
                         if (edgeDivergence > 0.0 && boundaryWeakness > 0.1) {
                             const double divergenceRatio =
@@ -404,15 +465,21 @@ struct PlateVelocitySolveOutput {
                     }
                 }
                 chunkMaximumLogViscosityChange[chunkIndex] = localMaximumLogChange;
+                chunkMaximumTensileStress[chunkIndex] = localMaximumTensileStress;
             });
-
-        if (isFinalPicardPass) {
-            break;
-        }
 
         double globalMaximumLogChange = 0.0;
         for (const double value : chunkMaximumLogViscosityChange) {
             globalMaximumLogChange = std::max(globalMaximumLogChange, value);
+        }
+        previousGlobalMaximumLogChange = finalMaximumLogViscosityChange;
+        finalMaximumLogViscosityChange = globalMaximumLogChange;
+
+        if (isFinalPicardPass) {
+            for (const double value : chunkMaximumTensileStress) {
+                maximumTensileStressPascals = std::max(maximumTensileStressPascals, value);
+            }
+            break;
         }
 
         // Engage newly yielded subduction trenches mid-Picard so trench slab pull acts without 1-step phase lag.
@@ -435,9 +502,16 @@ struct PlateVelocitySolveOutput {
             continue;
         }
 
-        // Skip intermediate passes when viscosity already converged (jump straight to final tight tolerance solve).
-        if (globalMaximumLogChange < 0.02 && picardIteration + 2U < iterationCount &&
-            (mutableColumnsForLiveSlabRefresh == nullptr || picardIteration >= 1U)) {
+        // Skip intermediate passes once either viscosity converged globally OR global L2 velocity converged (< 0.2%)
+        // across two consecutive damped passes (prevents wasting passes on a single isolated flip-flopping edge).
+        if (picardIteration >= 4U && relativeVelocityChange < 2.0e-3) {
+            ++consecutiveConvergedVelocityPasses;
+        } else {
+            consecutiveConvergedVelocityPasses = 0U;
+        }
+        const bool nonlinearConverged = (globalMaximumLogChange < 0.02) || (consecutiveConvergedVelocityPasses >= 2U);
+        if (nonlinearConverged && picardIteration + 2U < iterationCount &&
+            (mutableColumnsForLiveSlabRefresh == nullptr || picardIteration >= 3U)) {
             picardIteration = iterationCount - 2U;
         }
     }
@@ -478,6 +552,9 @@ struct PlateVelocitySolveOutput {
 
     PlateVelocitySolveOutput output{};
     output.solverIterations = totalSolverIterations;
+    output.finalLinearRelativeResidual = finalLinearRelativeResidual;
+    output.finalMaximumLogViscosityChange = finalMaximumLogViscosityChange;
+    output.maximumTensileStressPascals = maximumTensileStressPascals;
     output.plateVelocity3dMetersPerSecond = std::move(workspace.displacementMeters);
     output.edgeNormalVelocityMetersPerSecond = std::move(edgeNormalVelocityMetersPerSecond);
     output.edgeTectonicStrainRatePerSecond = std::move(edgeStrainRatePerSecond);

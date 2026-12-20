@@ -108,7 +108,7 @@ struct CrustalScalarGradients {
                 fabricGradientZ += halfLengthTangent.coordinateZ * fabricDifference;
             }
             if (hasDamage) {
-                const double damageDifference = brittleDamage[neighborIndex] - selfDamage;
+                const double damageDifference = (riftRetention * brittleDamage[neighborIndex]) - selfDamage;
                 damageGradientX += halfLengthTangent.coordinateX * damageDifference;
                 damageGradientY += halfLengthTangent.coordinateY * damageDifference;
                 damageGradientZ += halfLengthTangent.coordinateZ * damageDifference;

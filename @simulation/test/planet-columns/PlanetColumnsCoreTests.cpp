@@ -1,3 +1,7 @@
+// Unified planet-columns physics and conservation core regression suite (~3,100 lines): verifies enthalpy, radiative
+// equilibrium, Airy+Pratt isostasy, GPE stiffness derivatives, mantle convection, viscoelastic flexure, visco-plastic
+// plate tectonics, nonlinear Zener damage, exact Bernoulli RT delamination, 1T == 4T bitwise parity, and secular
+// cooling.
 #include "SimulationTestSupport.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -12,6 +16,7 @@
 #include "column-tectonics/fn/AdvectCrustalColumns.hpp"
 #include "column-tectonics/fn/CellStrainRateTensor.hpp"
 #include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
+#include "column-tectonics/fn/EvolveColumnTectonics.hpp"
 #include "column-tectonics/fn/SolvePlateVelocity.hpp"
 #include "column-tectonics/fn/SpreadLowerCrust.hpp"
 #include "column-tectonics/fn/UpdatePlateBoundaryDamage.hpp"
@@ -354,7 +359,7 @@ void checkSecularTrajectoryAndLevelFiveTiming(int& failures) {
         const double meanDivOcean = divOceanCount > 0U ? (sumDivOceanPerGyr / static_cast<double>(divOceanCount)) : 0.0;
         const double oceanPercent = 100.0 * static_cast<double>(pureOceanCells) / count;
         const double continentPercent = 100.0 * static_cast<double>(continentCells) / count;
-        std::printf("  [L5 t=%6.1f Myr] Tm=%6.1f Tc=%4.0f | vM=%4.1f vP=%4.1f | dmg=%4zu | "
+        std::printf("  [L4 t=%6.1f Myr] Tm=%6.1f Tc=%4.0f | vM=%4.1f vP=%4.1f | dmg=%4zu | "
                     "felsic=[%4.1f/mean=%4.1f/%4.1f] oc=%4.1f%% ct=%4.1f%% | divC=%+5.2f divO=%+5.2f/Gyr | "
                     "slab=%4.1fe6 | elev=[%6.0f..%5.0f] | step=%.1f ms\n",
                     elapsedMillionYears, meanMantleTemperature / count, state.core.temperatureKelvin, maxMantleCmYr,
@@ -438,7 +443,21 @@ void checkSecularTrajectoryAndLevelFiveTiming(int& failures) {
                         rightActive.relaxedCrustalMassPerAreaKilogramsPerSquareMeter.data(),
                         leftActive.relaxedCrustalMassPerAreaKilogramsPerSquareMeter.size() * sizeof(double)) == 0 &&
             std::memcmp(leftActive.slabPullForceNewtonsPerMeter.data(), rightActive.slabPullForceNewtonsPerMeter.data(),
-                        leftActive.slabPullForceNewtonsPerMeter.size() * sizeof(double)) == 0;
+                        leftActive.slabPullForceNewtonsPerMeter.size() * sizeof(double)) == 0 &&
+            std::memcmp(leftActive.brittleDamage.data(), rightActive.brittleDamage.data(),
+                        leftActive.brittleDamage.size() * sizeof(double)) == 0 &&
+            std::memcmp(leftActive.lithosphereFabric.data(), rightActive.lithosphereFabric.data(),
+                        leftActive.lithosphereFabric.size() * sizeof(double)) == 0 &&
+            std::memcmp(leftActive.plateVelocityEastMetersPerSecond.data(),
+                        rightActive.plateVelocityEastMetersPerSecond.data(),
+                        leftActive.plateVelocityEastMetersPerSecond.size() * sizeof(double)) == 0 &&
+            std::memcmp(leftActive.plateVelocityNorthMetersPerSecond.data(),
+                        rightActive.plateVelocityNorthMetersPerSecond.data(),
+                        leftActive.plateVelocityNorthMetersPerSecond.size() * sizeof(double)) == 0 &&
+            std::memcmp(leftActive.slabPullDirectionEast.data(), rightActive.slabPullDirectionEast.data(),
+                        leftActive.slabPullDirectionEast.size() * sizeof(double)) == 0 &&
+            std::memcmp(leftActive.slabPullDirectionNorth.data(), rightActive.slabPullDirectionNorth.data(),
+                        leftActive.slabPullDirectionNorth.size() * sizeof(double)) == 0;
         requireSimulationCondition(failures, activeBitwiseEqual,
                                    "1T == 4T exact bitwise parity on active 4.568 Gyr tectonics");
     }
@@ -2350,12 +2369,12 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
             maximumSeededFabric = std::max(maximumSeededFabric, fabricValue);
         }
         seededMean /= totalSolidAngle;
-        const double seededStdDeviation =
+        const double seededStandardDeviation =
             std::sqrt(std::max(0.0, seededSquareSum / totalSolidAngle - seededMean * seededMean));
         requireSimulationCondition(
             failures,
             maximumUniformFabric == 0.0 && minimumSeededFabric >= -1.0 && maximumSeededFabric <= 1.0 &&
-                std::abs(seededMean) < 0.05 && seededStdDeviation > 0.15,
+                std::abs(seededMean) < 0.05 && seededStandardDeviation > 0.15,
             "Fractal lithosphereFabric is exact 0.0 for seed==0 and bounded zero-mean multi-octave field when seeded");
 
         // Solid-body equatorial rotation advects both brittleDamage and lithosphereFabric monotonically without
@@ -2769,6 +2788,291 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
             cratonThermal->basalHeatFluxWattsPerSquareMeter[0U] <
                 0.55 * cratonThermal->basalHeatFluxWattsPerSquareMeter[1U],
             "150 km cratonic keel insulates mantle-to-crust basal heat flux in 1D column thermal solver");
+    }
+
+    // 9. L-stable backward-Euler Kaus, Muhlhaus & May (2010) theta = 1.0 GPE stabilization across a steep damaged
+    //    45 km felsic arc cliff: outward relaxation velocity must remain strictly monotone across consecutive 1 Myr
+    //    and 5 Myr tectonic steps (no period-2 velocity sign flipping or gravity-current overshoot) while conserving
+    //    mass and energy.
+    auto checkSteepArcMonotoneRelaxation = [&](double stepMillionYears, std::uint32_t subdivisionLevel) {
+        planetColumns::PlanetParameters steepParameters = uniformParameters;
+        steepParameters.subdivisionLevel = subdivisionLevel;
+        auto columns = planetColumns::initializePlanetColumns(steepParameters);
+        if (!columns) {
+            requireSimulationCondition(failures, false, "Steep arc fixture initializes");
+            return;
+        }
+        const auto& grid = *columns->grid;
+        const std::uint32_t cellCount = columns->columnCount();
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const double area = grid.cellAreasSquareMeters[cellIndex];
+            const bool insideArc = grid.cellDirections[cellIndex].coordinateX > 0.72;
+            columns->surfaceTemperatureKelvin[cellIndex] = 270.0;
+            columns->mantleTemperatureKelvin[cellIndex] = 1620.0;
+            columns->crustTemperatureKelvin[cellIndex] = 550.0;
+            columns->surfaceLiquidFraction[cellIndex] = 0.0;
+            columns->lithosphereThicknessMeters[cellIndex] = 65'000.0;
+            columns->basaltThicknessMeters[cellIndex] = 7'000.0;
+            columns->basaltMassKilograms[cellIndex] = 7'000.0 * basaltDensity * area;
+            columns->felsicThicknessMeters[cellIndex] = insideArc ? 45'000.0 : 0.0;
+            columns->felsicMassKilograms[cellIndex] = insideArc ? (45'000.0 * felsicDensity * area) : 0.0;
+            columns->cratonicKeelThicknessMeters[cellIndex] = insideArc ? 80'000.0 : 0.0;
+            columns->brittleDamage[cellIndex] = 0.90;
+            const double crustMass = columns->basaltMassKilograms[cellIndex] + columns->felsicMassKilograms[cellIndex];
+            const double felsicFraction = columns->felsicMassKilograms[cellIndex] / std::max(crustMass, 1.0);
+            columns->crustInternalEnergyJoules[cellIndex] =
+                crustMass * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(550.0, felsicFraction);
+            columns->mantleInternalEnergyJoules[cellIndex] =
+                columns->mantleMassKilograms[cellIndex] *
+                planetColumns::mantleSpecificHeatCapacityJoulesPerKilogramKelvin * 1620.0;
+        }
+        for (std::size_t edgeIndex = 0U; edgeIndex < grid.edges.size(); ++edgeIndex) {
+            columns->edgeDamage[edgeIndex] = 0.90;
+        }
+        planetColumns::computeColumnIsostasy(*columns);
+
+        const auto initialBalance = planetColumns::computePlanetColumnBalance(*columns);
+        const std::int64_t stepSeconds =
+            static_cast<std::int64_t>(stepMillionYears * 1.0e6 * chronology::secondsPerJulianYear);
+        std::vector<double> previousEast(cellCount, 0.0);
+        std::vector<double> previousNorth(cellCount, 0.0);
+        double minimumVelocityCorrelation = 1.0;
+        double peakFelsicMeters = 45'000.0;
+        std::uint32_t staleSlabForceColumns = 0U;
+        for (std::uint32_t stepIndex = 0U; stepIndex < 4U; ++stepIndex) {
+            planetColumns::computeColumnIsostasy(*columns);
+            const auto status = columnTectonics::evolveColumnTectonics(
+                *columns,
+                time::PhysicalInterval{
+                    .beginSeconds = time::ExactSeconds{static_cast<std::int64_t>(stepIndex) * stepSeconds},
+                    .durationSeconds = time::ExactSeconds{stepSeconds},
+                },
+                {}, nullptr);
+            requireSimulationCondition(failures, status.has_value(), "Steep arc L-stable relaxation step succeeds");
+            if (!status) {
+                return;
+            }
+            if (stepIndex > 0U) {
+                double dotProduct = 0.0;
+                double normCurrent = 0.0;
+                double normPrevious = 0.0;
+                for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                    const double velocityEast = columns->plateVelocityEastMetersPerSecond[cellIndex];
+                    const double velocityNorth = columns->plateVelocityNorthMetersPerSecond[cellIndex];
+                    dotProduct += velocityEast * previousEast[cellIndex] + velocityNorth * previousNorth[cellIndex];
+                    normCurrent += velocityEast * velocityEast + velocityNorth * velocityNorth;
+                    normPrevious += previousEast[cellIndex] * previousEast[cellIndex] +
+                                    previousNorth[cellIndex] * previousNorth[cellIndex];
+                }
+                if (normCurrent > 0.0 && normPrevious > 0.0) {
+                    minimumVelocityCorrelation =
+                        std::min(minimumVelocityCorrelation, dotProduct / std::sqrt(normCurrent * normPrevious));
+                }
+            }
+            previousEast = columns->plateVelocityEastMetersPerSecond;
+            previousNorth = columns->plateVelocityNorthMetersPerSecond;
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                peakFelsicMeters = std::max(peakFelsicMeters, columns->felsicThicknessMeters[cellIndex]);
+                if (columns->slabPullLoadKilogramsPerSquareMeter[cellIndex] <= 1.0 &&
+                    columns->slabPullForceNewtonsPerMeter[cellIndex] > 1.0) {
+                    ++staleSlabForceColumns;
+                }
+            }
+        }
+        const auto finalBalance = planetColumns::computePlanetColumnBalance(*columns);
+        const double relativeMassDrift = std::abs(finalBalance.totalMassKilograms - initialBalance.totalMassKilograms) /
+                                         std::max(initialBalance.totalMassKilograms, 1.0);
+        const double relativeEnergyDrift =
+            std::abs(finalBalance.totalInternalEnergyJoules - initialBalance.totalInternalEnergyJoules) /
+            std::max(std::abs(initialBalance.totalInternalEnergyJoules), 1.0);
+        const double minimumRequiredCorrelation = (subdivisionLevel >= 5U) ? 0.60 : 0.40;
+        requireSimulationCondition(
+            failures,
+            minimumVelocityCorrelation > minimumRequiredCorrelation && peakFelsicMeters < 46'000.0 &&
+                staleSlabForceColumns == 0U && relativeMassDrift < 1.0e-13 && relativeEnergyDrift < 1.0e-13,
+            "L-stable Kaus theta=1.0 GPE stabilization relaxes steep damaged 45 km arc monotonically with fresh slab "
+            "forces");
+    };
+    checkSteepArcMonotoneRelaxation(1.0, 3U);
+    checkSteepArcMonotoneRelaxation(5.0, 3U);
+    checkSteepArcMonotoneRelaxation(5.0, 5U);
+
+    // 10. Shallow thin-ridge thermal annealing (< 24 km) vs >= 24 km exact zero boost, plus intact-seafloor
+    //     riftRetention and McKenzie (1978) divergent damage dilution across actively opening mid-ocean ridges.
+    auto evaluateRidgeAnnealingAtLevel = [](std::uint32_t subdivisionLevel) -> std::tuple<double, double, double> {
+        planetColumns::PlanetParameters parameters{};
+        parameters.subdivisionLevel = subdivisionLevel;
+        parameters.seed = 0U;
+        parameters.mixingAmplitude = 0.0;
+        auto columns = planetColumns::initializePlanetColumns(parameters);
+        const auto& grid = *columns->grid;
+        const std::uint32_t cellCount = columns->columnCount();
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            columns->surfaceTemperatureKelvin[cellIndex] = 270.0;
+            columns->mantleTemperatureKelvin[cellIndex] = 1750.0;
+            columns->surfaceLiquidFraction[cellIndex] = 0.0;
+            columns->lithosphereThicknessMeters[cellIndex] = 45'000.0;
+            columns->cratonicKeelThicknessMeters[cellIndex] = 0.0;
+            columns->brittleDamage[cellIndex] = 0.85;
+        }
+        columns->lithosphereThicknessMeters[0U] = 12'000.0;
+        columns->lithosphereThicknessMeters[1U] = 45'000.0;
+        columns->lithosphereThicknessMeters[2U] = 80'000.0;
+        std::vector<double> zeroStrainRate(grid.edges.size(), 0.0);
+        columnTectonics::updateAdvectedPlateDamage(*columns, zeroStrainRate, 1.0e6 * chronology::secondsPerJulianYear,
+                                                   nullptr);
+        return {columns->brittleDamage[0U], columns->brittleDamage[1U], columns->brittleDamage[2U]};
+    };
+    const auto [thinRidgeLevelThree, intactOceanLevelThree, matureSlabLevelThree] = evaluateRidgeAnnealingAtLevel(3U);
+    const auto [thinRidgeLevelFour, intactOceanLevelFour, matureSlabLevelFour] = evaluateRidgeAnnealingAtLevel(4U);
+    requireSimulationCondition(
+        failures,
+        thinRidgeLevelThree < 0.70 * intactOceanLevelThree && intactOceanLevelThree == matureSlabLevelThree &&
+            thinRidgeLevelThree == thinRidgeLevelFour && intactOceanLevelThree == intactOceanLevelFour,
+        "Hot-ridge annealing heals < 24 km young seafloor rapidly while leaving >= 24 km oceans untouched across "
+        "L3/L4");
+
+    auto riftColumns = planetColumns::initializePlanetColumns(uniformParameters);
+    if (riftColumns) {
+        const auto& grid = *riftColumns->grid;
+        const std::uint32_t cellCount = riftColumns->columnCount();
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            riftColumns->surfaceTemperatureKelvin[cellIndex] = 270.0;
+            riftColumns->mantleTemperatureKelvin[cellIndex] = 1650.0;
+            riftColumns->surfaceLiquidFraction[cellIndex] = 0.0;
+            riftColumns->lithosphereThicknessMeters[cellIndex] = 20'000.0;
+            riftColumns->brittleDamage[cellIndex] = (cellIndex == 0U) ? 0.90 : 0.0;
+        }
+        std::vector<double> edgeNormalVelocity(grid.edges.size(), 0.0);
+        std::vector<double> edgeRiftOpening(grid.edges.size(), 0.0);
+        const double openingSpeed = 0.05 / chronology::secondsPerJulianYear;
+        const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[0U];
+        for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+            const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[0U][slot];
+            const auto& edge = grid.edges[edgeIndex];
+            edgeNormalVelocity[edgeIndex] = (edge.firstCellIndex == 0U) ? openingSpeed : -openingSpeed;
+            edgeRiftOpening[edgeIndex] = 1.0;
+        }
+        columnTectonics::ColumnTectonicsStepSummary riftSummary{};
+        columnTectonics::advectAndDifferentiateCrustalColumns(*riftColumns, edgeNormalVelocity,
+                                                              1.0e6 * chronology::secondsPerJulianYear, 1U, riftSummary,
+                                                              nullptr, edgeRiftOpening);
+        double maximumFlankDamage = 0.0;
+        for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+            const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[0U][slot];
+            const auto& edge = grid.edges[edgeIndex];
+            const std::uint32_t neighbor = (edge.firstCellIndex == 0U) ? edge.secondCellIndex : edge.firstCellIndex;
+            maximumFlankDamage = std::max(maximumFlankDamage, riftColumns->brittleDamage[neighbor]);
+        }
+        requireSimulationCondition(
+            failures, maximumFlankDamage == 0.0 && riftColumns->brittleDamage[0U] < 0.85,
+            "Active mid-ocean ridge opening keeps newly accreted flanks intact (D == 0) and dilutes ridge-axis damage");
+    }
+
+    // 11. Full-derivative Kaus GPE stiffness matches independent finite difference (including sub-Moho support slope).
+    auto stiffnessColumns = planetColumns::initializePlanetColumns(uniformParameters);
+    if (stiffnessColumns) {
+        stiffnessColumns->surfaceTemperatureKelvin[0U] = 270.0;
+        stiffnessColumns->mantleTemperatureKelvin[0U] = 1620.0;
+        stiffnessColumns->lithosphereThicknessMeters[0U] = 65'000.0;
+        stiffnessColumns->cratonicKeelThicknessMeters[0U] = 80'000.0;
+        stiffnessColumns->basaltThicknessMeters[0U] = 7'000.0;
+        stiffnessColumns->felsicThicknessMeters[0U] = 40'000.0;
+        const double analyticStiffness =
+            planetColumns::computeColumnCrustalGpeStiffnessNewtonsPerMeter(*stiffnessColumns, 0U, true);
+        auto evaluateAtScale = [&](double scale) {
+            auto perturbed = *stiffnessColumns;
+            perturbed.basaltThicknessMeters[0U] = 7'000.0 * scale;
+            perturbed.felsicThicknessMeters[0U] = 40'000.0 * scale;
+            return planetColumns::computeColumnLithosphericGpeNewtonsPerMeter(perturbed, 0U, 1620.0, true);
+        };
+        constexpr double perturbation = 1.0e-4;
+        const double finiteDifferenceStiffness =
+            (evaluateAtScale(1.0 + perturbation) - evaluateAtScale(1.0 - perturbation)) / (2.0 * perturbation);
+        requireSimulationNear(failures, "Consistent Kaus crustal GPE stiffness vs central difference",
+                              analyticStiffness, finiteDifferenceStiffness, 1.0e-4 * finiteDifferenceStiffness, "N/m");
+    }
+
+    // 12. Canonical antisymmetric one-sided subduction polarity: competing near-equal oceanic loads can never both
+    //     subduct across the same face.
+    {
+        const core::Vector3Double tangentFirst{1.0, 0.0, 0.0};
+        const core::Vector3Double tangentSecond{-1.0, 0.0, 0.0};
+        const core::Vector3Double mantleFirst{0.02 / chronology::secondsPerJulianYear, 0.0, 0.0};
+        const core::Vector3Double mantleSecond{-0.01 / chronology::secondsPerJulianYear, 0.0, 0.0};
+        const double forwardPolarity = columnTectonics::detail::computeSignedFaceSubductionPolarity(
+            2.228e6, 2.309e6, -2100.0, -2000.0, mantleFirst, mantleSecond, tangentFirst, tangentSecond);
+        const double reversePolarity = columnTectonics::detail::computeSignedFaceSubductionPolarity(
+            2.309e6, 2.228e6, -2000.0, -2100.0, mantleSecond, mantleFirst, tangentSecond, tangentFirst);
+        requireSimulationNear(failures, "Signed face subduction polarity exact antisymmetry",
+                              forwardPolarity + reversePolarity, 0.0, 1.0e-15, "");
+        requireSimulationCondition(
+            failures, std::abs(forwardPolarity) > 0.0,
+            "Signed face subduction polarity breaks symmetry cleanly on competing near-equal loads");
+    }
+
+    // 13. Nonlinear Zener-pinned damage ODE 1x5 Myr vs 5x1 Myr timestep agreement and exact Bernoulli RT delamination
+    //     substep invariance (1 substep == 10 substeps).
+    auto integrateFixedZener = [&](std::uint32_t steps) -> double {
+        auto columns = planetColumns::initializePlanetColumns(uniformParameters);
+        columns->surfaceTemperatureKelvin[0U] = 270.0;
+        columns->mantleTemperatureKelvin[0U] = 1804.40;
+        columns->lithosphereThicknessMeters[0U] = 39'719.55;
+        columns->cratonicKeelThicknessMeters[0U] = 0.0;
+        columns->surfaceLiquidFraction[0U] = 0.0;
+        columns->brittleDamage[0U] = 0.25698134;
+        std::vector<double> strainRate(columns->edgeCount(), 0.0);
+        const std::uint32_t edgeIndex = columns->grid->cellIncidentEdgeIndices[0U][0U];
+        strainRate[edgeIndex] = 1.18109e-9 / columns->grid->edges[edgeIndex].centerDistanceMeters;
+        const double stepDuration = (5.0e6 * chronology::secondsPerJulianYear) / static_cast<double>(steps);
+        for (std::uint32_t step = 0U; step < steps; ++step) {
+            columnTectonics::updateAdvectedPlateDamage(*columns, strainRate, stepDuration, nullptr);
+        }
+        return columns->brittleDamage[0U];
+    };
+    requireSimulationNear(failures, "Nonlinear Zener damage 1x5 Myr vs 5x1 Myr agreement", integrateFixedZener(1U),
+                          integrateFixedZener(5U), 1.0e-3, "");
+
+    auto integrateBernoulliDelamination = [&](std::uint32_t substeps) -> double {
+        auto columns = planetColumns::initializePlanetColumns(uniformParameters);
+        const double area = columns->grid->cellAreasSquareMeters[0U];
+        columns->surfaceTemperatureKelvin[0U] = 270.0;
+        columns->mantleTemperatureKelvin[0U] = 1600.0;
+        columns->surfaceLiquidFraction[0U] = 0.0;
+        columns->lithosphereThicknessMeters[0U] = 80'000.0;
+        columns->cratonicKeelThicknessMeters[0U] = 140'000.0;
+        columns->basaltThicknessMeters[0U] = 7'000.0;
+        columns->basaltMassKilograms[0U] = 7'000.0 * basaltDensity * area;
+        columns->felsicThicknessMeters[0U] = 56'000.0;
+        columns->felsicMassKilograms[0U] = 56'000.0 * felsicDensity * area;
+        const double crustMass = columns->basaltMassKilograms[0U] + columns->felsicMassKilograms[0U];
+        columns->crustInternalEnergyJoules[0U] = crustMass * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(
+                                                                 600.0, columns->felsicMassKilograms[0U] / crustMass);
+        const double substepDuration = (5.0e6 * chronology::secondsPerJulianYear) / static_cast<double>(substeps);
+        const double rateFactor =
+            1.0 - std::exp(-substepDuration / columnTectonics::subductionRecyclingTimescaleSeconds);
+        columnTectonics::CrustalDifferentiationWorkspace workspace{};
+        columnTectonics::ColumnTectonicsStepSummary summary{};
+        for (std::uint32_t step = 0U; step < substeps; ++step) {
+            columnTectonics::differentiateCrustalColumnsSubstep(*columns, 0.0, rateFactor, workspace, summary, nullptr,
+                                                                nullptr, 0.0);
+        }
+        return columns->felsicThicknessMeters[0U];
+    };
+    requireSimulationNear(failures, "Exact Bernoulli RT delamination 1 vs 10 substep invariance",
+                          integrateBernoulliDelamination(1U), integrateBernoulliDelamination(10U), 1.0e-6, "m");
+
+    // 14. Authoritative state validator rejects out-of-contract damage (> 0.999) on both columns and edges.
+    auto invalidDamageColumns = planetColumns::initializePlanetColumns(uniformParameters);
+    if (invalidDamageColumns) {
+        auto badCell = *invalidDamageColumns;
+        badCell.brittleDamage[0U] = 1.05;
+        auto badEdge = *invalidDamageColumns;
+        badEdge.edgeDamage[0U] = 1.0;
+        requireSimulationCondition(failures,
+                                   !planetColumns::validatePlanetColumnsState(badCell).has_value() &&
+                                       !planetColumns::validatePlanetColumnsState(badEdge).has_value(),
+                                   "validatePlanetColumnsState rejects brittleDamage > 0.999 and edgeDamage > 0.999");
     }
 }
 

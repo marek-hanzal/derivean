@@ -44,7 +44,7 @@ inline constexpr double membraneTransferLengthRadiusFraction = 0.40;
 // (Bourdin, Francfort & Marigo 2008). Intentional simplification: 1% residual stiffness preserves SPD matrix
 // invertibility across fully ruptured plate boundaries (replacing discontinuous contact/open-crack remeshing).
 inline constexpr double residualFracturedStiffnessFraction = 0.01;
-inline constexpr double maximumDamageValue = 0.999;
+inline constexpr double maximumDamageValue = planetColumns::maximumBrittleDamageValue;
 
 // Rate-dependent Perzyna / AT1 phase-field fracture evolution parameters (Bourdin, Francfort & Marigo 2008; Pham,
 // Amor, Marigo & Maurini 2011; Bercovici & Ricard 2014): adaptive elastic-relief sub-integration with smooth

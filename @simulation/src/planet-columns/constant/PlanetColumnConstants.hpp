@@ -93,8 +93,9 @@ inline constexpr double maximumIronMassFraction = 0.75;
 inline constexpr double minimumInitialPotentialTemperatureKelvin = 300.0;
 inline constexpr double maximumInitialPotentialTemperatureKelvin = 6000.0;
 
-// Conservation verification tolerances (Neumaier compensated double-precision sums).
+// Conservation verification tolerances (Neumaier compensated double-precision sums) and canonical damage bound.
 inline constexpr double massConservationRelativeTolerance = 1.0e-12;
 inline constexpr double energyConservationRelativeTolerance = 1.0e-11;
+inline constexpr double maximumBrittleDamageValue = 0.999;
 
 } // namespace derivean::simulation::planetColumns

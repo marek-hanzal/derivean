@@ -107,10 +107,13 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
         result.tectonics.ridgeBasaltEmplacedKilograms += tectonics->ridgeBasaltEmplacedKilograms;
         result.tectonics.subductedBasaltRecycledKilograms += tectonics->subductedBasaltRecycledKilograms;
         result.tectonics.arcFelsicProducedKilograms += tectonics->arcFelsicProducedKilograms;
+        result.tectonics.archeanTtgFelsicProducedKilograms += tectonics->archeanTtgFelsicProducedKilograms;
         result.tectonics.newlyFracturedEdgeCount += tectonics->newlyFracturedEdgeCount;
         result.tectonics.activeDamagedEdgeCount = tectonics->activeDamagedEdgeCount;
         result.tectonics.maximumTectonicStressPascals =
             std::max(result.tectonics.maximumTectonicStressPascals, tectonics->maximumTectonicStressPascals);
+        result.tectonics.maximumTensileStressPascals =
+            std::max(result.tectonics.maximumTensileStressPascals, tectonics->maximumTensileStressPascals);
         result.tectonics.maximumEdgeDamage = std::max(result.tectonics.maximumEdgeDamage, tectonics->maximumEdgeDamage);
         result.tectonics.maximumStrainRatePerSecond =
             std::max(result.tectonics.maximumStrainRatePerSecond, tectonics->maximumStrainRatePerSecond);
@@ -118,7 +121,7 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
         result.fracture.newlyFracturedEdgeCount += tectonics->newlyFracturedEdgeCount;
         result.fracture.activeDamagedEdgeCount = tectonics->activeDamagedEdgeCount;
         result.fracture.maximumTensileStressPascals =
-            std::max(result.fracture.maximumTensileStressPascals, tectonics->maximumTectonicStressPascals);
+            std::max(result.fracture.maximumTensileStressPascals, tectonics->maximumTensileStressPascals);
         result.fracture.maximumEdgeDamage = std::max(result.fracture.maximumEdgeDamage, tectonics->maximumEdgeDamage);
         result.fracture.maximumStrainRatePerSecond =
             std::max(result.fracture.maximumStrainRatePerSecond, tectonics->maximumStrainRatePerSecond);

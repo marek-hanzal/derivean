@@ -1,4 +1,4 @@
-// Cohesive PlanetColumns conservation ledger and full state validator (~268 lines): computes exact compensated mass,
+// Cohesive PlanetColumns conservation ledger and full state validator (~277 lines): computes exact compensated mass,
 // enthalpy, and topography totals and enforces per-constituent mass/energy closure and finiteness invariants.
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
 
@@ -196,8 +196,9 @@ std::expected<void, std::string> validatePlanetColumnsState(const PlanetColumns&
             !std::isfinite(columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[index]) ||
             columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[index] < 0.0 ||
             !std::isfinite(columns.flexuralDeflectionMeters[index]) || !std::isfinite(columns.brittleDamage[index]) ||
-            columns.brittleDamage[index] < 0.0 || !std::isfinite(columns.lithosphereFabric[index]) ||
-            columns.lithosphereFabric[index] < -1.0 || columns.lithosphereFabric[index] > 1.0 ||
+            columns.brittleDamage[index] < 0.0 || columns.brittleDamage[index] > maximumBrittleDamageValue ||
+            !std::isfinite(columns.lithosphereFabric[index]) || columns.lithosphereFabric[index] < -1.0 ||
+            columns.lithosphereFabric[index] > 1.0 ||
             !std::isfinite(columns.slabPullLoadKilogramsPerSquareMeter[index]) ||
             columns.slabPullLoadKilogramsPerSquareMeter[index] < 0.0 ||
             !std::isfinite(columns.slabPullForceNewtonsPerMeter[index]) ||
@@ -213,7 +214,7 @@ std::expected<void, std::string> validatePlanetColumnsState(const PlanetColumns&
     }
     for (std::size_t edgeIndex = 0U; edgeIndex < edges; ++edgeIndex) {
         if (!std::isfinite(columns.edgeDamage[edgeIndex]) || columns.edgeDamage[edgeIndex] < 0.0 ||
-            columns.edgeDamage[edgeIndex] > 1.0) {
+            columns.edgeDamage[edgeIndex] > maximumBrittleDamageValue) {
             return std::unexpected(std::format("PlanetColumns validation failed at edge {}", edgeIndex));
         }
     }
