@@ -1,5 +1,6 @@
 #include "planet-columns/fn/PlanetColumnInitialization.hpp"
 
+#include "column-impacts/fn/EvolveColumnImpacts.hpp"
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
@@ -113,6 +114,7 @@ std::expected<PlanetColumns, std::string> initializePlanetColumns(const PlanetPa
 
     columns.basaltMassKilograms.assign(count, 0.0);
     columns.felsicMassKilograms.assign(count, 0.0);
+    columns.surfaceIronMassKilograms.assign(count, 0.0);
     columns.cratonicKeelThicknessMeters.assign(count, 0.0);
     columns.crustTemperatureKelvin.assign(count, parameters.initialPotentialTemperatureKelvin);
     columns.crustInternalEnergyJoules.assign(count, 0.0);
@@ -187,6 +189,7 @@ std::expected<PlanetColumns, std::string> initializePlanetColumns(const PlanetPa
             columns.surfaceLiquidFraction[columnIndex] <= crustMeltPercolationThreshold ? 0.0 : -1.0;
     }
 
+    columnImpacts::initializeColumnImpactCatalog(columns);
     computeColumnIsostasy(columns);
     if (auto valid = validatePlanetColumnsState(columns); !valid) {
         return std::unexpected(std::move(valid.error()));

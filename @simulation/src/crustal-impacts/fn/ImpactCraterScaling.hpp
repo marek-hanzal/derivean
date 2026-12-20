@@ -1,5 +1,6 @@
 #pragma once
 
+#include "crustal-impacts/constant/ImpactScalingConstants.hpp"
 #include "crustal-impacts/schema/ImpactCraterRecord.hpp"
 
 #include <cstdint>
@@ -28,10 +29,14 @@ struct VolumeConservingCraterDimensions {
     double craterDiameterMeters, double surfaceGravityMetersPerSecondSquared) noexcept;
 
 // Computes dimensionless signed volume integral 2*pi*R^2 * integral(u * deltaH(u) du) for direct verification.
-[[nodiscard]] double computeCraterSignedVolumeCubicMeters(const ImpactCraterRecord& crater) noexcept;
+[[nodiscard]] double computeCraterSignedVolumeCubicMeters(
+    const ImpactCraterRecord& crater,
+    double surfaceGravityMetersPerSecondSquared = earthReferenceSurfaceGravityMetersPerSecondSquared) noexcept;
 
 // Computes positive rim + continuous ejecta volume integral (equal to excavated bowl volume for fresh craters).
-[[nodiscard]] double computeCraterPositiveRimVolumeCubicMeters(const ImpactCraterRecord& crater) noexcept;
+[[nodiscard]] double computeCraterPositiveRimVolumeCubicMeters(
+    const ImpactCraterRecord& crater,
+    double surfaceGravityMetersPerSecondSquared = earthReferenceSurfaceGravityMetersPerSecondSquared) noexcept;
 
 // Unified Neukum, Ivanov & Hartmann (2001) bombardment chronology Phi(t) = 1 + c * exp(-t / tau) anchored to modern
 // Earth (Phi -> 1 as t -> infinity).

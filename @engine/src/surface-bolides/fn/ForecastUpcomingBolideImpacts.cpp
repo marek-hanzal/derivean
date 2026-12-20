@@ -1,4 +1,4 @@
-// Cohesive deterministic Day-Time bolide forecast (~475 lines): integrates Brown et al. (2002) small-body flux
+// Cohesive deterministic Day-Time bolide forecast (~455 lines): integrates Brown et al. (2002) small-body flux
 // with Neukum-Ivanov-Hartmann (2001) chronology in dt-invariant 600 s buckets, merges macro stream arrivals,
 // classifies extraterrestrial meteorite species, evaluates physical crater morphometry, and derives ground-zero
 // uprange approach camera framing.
@@ -27,7 +27,6 @@ namespace {
 
 using namespace simulation::crustalImpacts;
 
-constexpr std::uint64_t fallbackLocalBolideSeed = 0x9E3779B97F4A7C15ULL;
 constexpr std::uint64_t localBucketDomainSalt = 0xD1B54A32D192ED03ULL;
 constexpr double maximumSafePitchRadians = 89.0 * std::numbers::pi / 180.0;
 
@@ -205,8 +204,12 @@ void generateLocalBolideBucket(std::uint64_t effectiveSeed, std::uint64_t bucket
     const auto geographic = simulation::sphere::computeGeographicCoordinatesDegrees(event.impactDirectionUnit);
     const double peakShockFloorTemperatureKelvin =
         computePeakShockCraterFloorTemperatureKelvin(event, response, target);
-    const bool isMetallicIron = query.speciesCatalog.metallicIronSpeciesKey != 0U &&
-                                event.projectileSpeciesKey == query.speciesCatalog.metallicIronSpeciesKey;
+    const double projectileIronMassFraction =
+        (query.speciesCatalog.metallicIronSpeciesKey != 0U &&
+         event.projectileSpeciesKey == query.speciesCatalog.metallicIronSpeciesKey)
+            ? std::clamp(query.speciesCatalog.metallicSpeciesIronMassFraction, 0.0, 1.0)
+            : std::clamp(query.speciesCatalog.silicateSpeciesIronMassFraction, 0.0, 1.0);
+    const bool isMetallicIron = projectileIronMassFraction >= 0.5;
     const double transientVolume =
         std::max(transientBowlVolumeGeometricFactor * response.transientCraterDiameterMeters *
                      response.transientCraterDiameterMeters * response.transientCraterDiameterMeters,
@@ -214,8 +217,9 @@ void generateLocalBolideBucket(std::uint64_t effectiveSeed, std::uint64_t bucket
     const double meltFraction =
         response.hitSolidCrust ? std::clamp(response.impactMeltVolumeCubicMeters / transientVolume, 0.0, 1.0) : 1.0;
 
+    const std::uint64_t canonicalSeed = canonicalizeBombardmentSeed(query.planetSeed);
     const std::uint64_t eventIdentifier =
-        computeBolideEventIdentifier(query.planetSeed, impactTimestamp, event, isMacroStreamEvent);
+        computeBolideEventIdentifier(canonicalSeed, impactTimestamp, event, isMacroStreamEvent);
     const BolideMeteoriteClass meteoriteClass = classifyBolideMeteorite(eventIdentifier, isMetallicIron);
 
     return UpcomingBolideForecast{
@@ -236,6 +240,8 @@ void generateLocalBolideBucket(std::uint64_t effectiveSeed, std::uint64_t bucket
         .impactAngleRadians = event.impactAngleRadians,
         .impactAzimuthRadians = event.impactAzimuthRadians,
         .kineticEnergyJoules = event.kineticEnergyJoules,
+        .predictedShockThermalEnergyJoules = response.shockThermalEnergyJoules,
+        .predictedAccretedVolumeCubicMeters = response.accretedVolumeCubicMeters,
         .predictedCrater = predictedCrater,
         .predictedPeakShockFloorTemperatureKelvin = peakShockFloorTemperatureKelvin,
         .predictedImpactMeltVolumeCubicMeters = response.impactMeltVolumeCubicMeters,
@@ -265,7 +271,7 @@ std::vector<LocalBolideArrivalEvent> generateLocalBolideImpactsInInterval(
     if (!(endTimestamp > beginTimestamp) || !(planetRadiusMeters > 0.0)) {
         return events;
     }
-    const std::uint64_t effectiveSeed = planetSeed != 0U ? planetSeed : fallbackLocalBolideSeed;
+    const std::uint64_t effectiveSeed = canonicalizeBombardmentSeed(planetSeed);
     const ExactBolideTimestamp clampedBegin =
         beginTimestamp.wholeSeconds < 0 ? ExactBolideTimestamp{0, 0.0} : beginTimestamp;
     const ExactBolideTimestamp clampedEnd = endTimestamp < clampedBegin ? clampedBegin : endTimestamp;
@@ -356,7 +362,7 @@ std::vector<UpcomingBolideForecast> forecastUpcomingBolideImpacts(const BolideFo
         return forecasts;
     }
 
-    const std::uint64_t effectiveSeed = query.planetSeed != 0U ? query.planetSeed : fallbackLocalBolideSeed;
+    const std::uint64_t effectiveSeed = canonicalizeBombardmentSeed(query.planetSeed);
     const ExactBolideTimestamp clampedBegin =
         query.startTimestamp.wholeSeconds < 0 ? ExactBolideTimestamp{0, 0.0} : query.startTimestamp;
     const double maximumHorizonSeconds =
@@ -384,7 +390,7 @@ std::vector<UpcomingBolideForecast> forecastUpcomingBolideImpacts(const BolideFo
             return true;
         }
         return query.forcedWatchEventIdentifier != 0U &&
-               computeBolideEventIdentifier(query.planetSeed, eventTimestamp, event, isMacroStreamEvent) ==
+               computeBolideEventIdentifier(effectiveSeed, eventTimestamp, event, isMacroStreamEvent) ==
                    query.forcedWatchEventIdentifier;
     };
 
@@ -421,21 +427,19 @@ std::vector<UpcomingBolideForecast> forecastUpcomingBolideImpacts(const BolideFo
         }
     }
 
-    const double macroBeginApproximate = clampedBegin.approximateTotalSeconds();
-    const double macroEndApproximate = effectiveMacroSearchEnd.approximateTotalSeconds();
-    const auto macroEvents =
-        macroEndApproximate > macroBeginApproximate
-            ? generateBolideImpactStream(effectiveSeed, macroBeginApproximate, macroEndApproximate,
-                                         query.planetRadiusMeters, safeEscape, query.speciesCatalog)
-            : std::vector<PhysicalBolideImpactEvent>{};
+    const auto macroEvents = clampedBegin < effectiveMacroSearchEnd
+                                 ? generateBolideImpactStreamInExactWindow(
+                                       effectiveSeed, clampedBegin.wholeSeconds, clampedBegin.fractionalSeconds,
+                                       effectiveMacroSearchEnd.wholeSeconds, effectiveMacroSearchEnd.fractionalSeconds,
+                                       query.planetRadiusMeters, safeEscape, query.speciesCatalog)
+                                 : std::vector<PhysicalBolideImpactEvent>{};
 
     forecasts.reserve(localEvents.size() + macroEvents.size());
     for (const auto& entry : localEvents) {
         forecasts.push_back(buildForecastFromEvent(query, entry.impactTimestamp, entry.impactEvent, false));
     }
     for (const auto& event : macroEvents) {
-        const double offsetFromBegin = std::max(0.0, event.impactTimeSeconds - macroBeginApproximate);
-        const ExactBolideTimestamp macroTimestamp = advanceBolideTimestamp(clampedBegin, offsetFromBegin);
+        const ExactBolideTimestamp macroTimestamp{event.impactWholeSeconds, event.impactFractionalSeconds};
         if (!passesObserverSpatialFilter(macroTimestamp, event, true)) {
             continue;
         }

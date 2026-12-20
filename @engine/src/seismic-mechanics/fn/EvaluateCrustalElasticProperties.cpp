@@ -1,4 +1,5 @@
 #include "seismic-mechanics/fn/EvaluateCrustalElasticProperties.hpp"
+#include "planet-columns/fn/ColumnCrustProperties.hpp"
 
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "seismic-mechanics/constant/SeismicMechanicsConstants.hpp"
@@ -89,14 +90,14 @@ LocalCrustalElasticProperties sampleCrustalElasticPropertiesForCell(const planet
 
     if (const auto* columns = snapshot != nullptr ? snapshot->columns() : nullptr;
         columns != nullptr && surfaceCellIndex < columns->columnCount()) {
-        const double basaltMass = columns->basaltMassKilograms[surfaceCellIndex];
-        const double felsicMass = columns->felsicMassKilograms[surfaceCellIndex];
-        const double crustMass = basaltMass + felsicMass;
-        const double felsicFraction = crustMass > 0.0 ? std::clamp(felsicMass / crustMass, 0.0, 1.0) : 0.0;
-        density = (1.0 - felsicFraction) * basalt.referenceDensityKilogramsPerCubicMeter +
-                  felsicFraction * felsic.referenceDensityKilogramsPerCubicMeter;
-        bulkModulus = (1.0 - felsicFraction) * basalt.referenceBulkModulusPascals +
-                      felsicFraction * felsic.referenceBulkModulusPascals;
+        const auto bulk = simulation::planetColumns::computeColumnCrustBulkProperties(*columns, surfaceCellIndex);
+        const auto& iron = simulation::thermodynamics::ironEquationOfState;
+        const double felsicSilicateFraction = bulk.felsicSilicateFraction;
+        const double ironFraction = bulk.ironMassFraction;
+        density = bulk.bulkDensityKilogramsPerCubicMeter;
+        const double silicateBulkModulus = (1.0 - felsicSilicateFraction) * basalt.referenceBulkModulusPascals +
+                                           felsicSilicateFraction * felsic.referenceBulkModulusPascals;
+        bulkModulus = (1.0 - ironFraction) * silicateBulkModulus + ironFraction * iron.referenceBulkModulusPascals;
         damage = std::clamp(columns->brittleDamage[surfaceCellIndex], 0.0, 1.0);
         strainRate = std::max(0.0, columns->strainRatePerSecond[surfaceCellIndex]);
         isLiquid =

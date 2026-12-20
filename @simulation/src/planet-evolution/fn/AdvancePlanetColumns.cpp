@@ -1,25 +1,173 @@
-// Planet-columns coupled time-step orchestrator: sub-cycles coarse steps into <= 5 Myr Lie-split sub-intervals
-// advancing 1D column thermal evolution, whole-mantle convection, unified visco-plastic plate tectonics (vel +
-// slip-rate damage + advection + differentiation), and viscoelastic lithospheric flexure with exact balance closure.
+// Cohesive planet-columns coupled time-step orchestrator (~504 lines): sub-cycles coarse steps into <= 5 Myr
+// coupled intervals, resolves fluid-lid solidification transitions at exact bolide arrival seconds so early impacts
+// sample their physical target phase, advances whole-mantle convection, unified visco-plastic plate tectonics, RK2
+// impact-catalog advection & relaxation, and viscoelastic flexure with per-subinterval balance closure.
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
 #include "column-flexure/fn/EvolveColumnFlexure.hpp"
+#include "column-impacts/fn/EvolveColumnImpacts.hpp"
+#include "column-impacts/fn/SampleColumnImpactProperties.hpp"
 #include "column-mantle/fn/EvolveColumnMantle.hpp"
 #include "column-tectonics/fn/EvolveColumnTectonics.hpp"
+#include "column-tectonics/schema/ColumnSurfaceResurfacingOutput.hpp"
 #include "column-thermal/fn/EvolveColumnThermal.hpp"
 #include "history/schema/CausalEventBatch.hpp"
 #include "history/schema/HistoryEventRecord.hpp"
 #include "history/service/CausalHistoryLedger.hpp"
+#include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
+#include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <utility>
 
 namespace derivean::simulation::planetEvolution {
+namespace {
+
+constexpr double thinLithosphereSubwindowThresholdSeconds = 1.0e3 * chronology::secondsPerJulianYear;
+constexpr std::int64_t activeFluidLidScanWindowWholeSeconds = 100LL * chronology::secondsPerJulianYear;
+constexpr double initialThinLithosphereSubwindowSeconds = 2.0e3 * chronology::secondsPerJulianYear;
+constexpr double thinLithosphereSubwindowGrowthRatio = 1.5;
+
+[[nodiscard]] bool hasActiveFluidLidSolidification(const planetColumns::PlanetColumns& columns) noexcept {
+    const std::uint32_t count = columns.columnCount();
+    if (count == 0U) {
+        return false;
+    }
+    std::uint32_t fluidLidCount = 0U;
+    for (std::uint32_t columnIndex = 0U; columnIndex < count; ++columnIndex) {
+        if (columnImpacts::computeColumnSolidCrustCompetence(columns, columnIndex) < 0.99) {
+            ++fluidLidCount;
+        }
+    }
+    return fluidLidCount * 100U >= count;
+}
+
+[[nodiscard]] bool requiresThinLithosphereSubwindowing(const planetColumns::PlanetColumns& columns) noexcept {
+    const std::uint32_t count = columns.columnCount();
+    if (count == 0U) {
+        return false;
+    }
+    std::uint32_t thinLidCount = 0U;
+    for (std::uint32_t columnIndex = 0U; columnIndex < count; ++columnIndex) {
+        if (columns.surfaceLiquidFraction[columnIndex] > planetColumns::crustMeltPercolationThreshold ||
+            columns.lithosphereThicknessMeters[columnIndex] < 2000.0) {
+            ++thinLidCount;
+        }
+    }
+    return thinLidCount * 100U >= count;
+}
+
+void accumulateImpactSummary(columnImpacts::ColumnImpactStepSummary& destination,
+                             const columnImpacts::ColumnImpactStepSummary& increment) noexcept {
+    destination.incomingBolideCount += increment.incomingBolideCount;
+    destination.solidCrustImpactCount += increment.solidCrustImpactCount;
+    destination.moltenTargetImpactCount += increment.moltenTargetImpactCount;
+    destination.resolvedBasinCount += increment.resolvedBasinCount;
+    destination.subResolutionCraterCount += increment.subResolutionCraterCount;
+    destination.plateCrackingImpactCount += increment.plateCrackingImpactCount;
+    destination.newlyFracturedEdgeCount += increment.newlyFracturedEdgeCount;
+    destination.incomingMassKilograms += increment.incomingMassKilograms;
+    destination.accretedCoreMassKilograms += increment.accretedCoreMassKilograms;
+    destination.accretedIronMassKilograms += increment.accretedIronMassKilograms;
+    destination.accretedSilicateMassKilograms += increment.accretedSilicateMassKilograms;
+    destination.escapedMassKilograms += increment.escapedMassKilograms;
+    destination.deliveredKineticEnergyJoules += increment.deliveredKineticEnergyJoules;
+    destination.incomingEnthalpyJoules += increment.incomingEnthalpyJoules;
+    destination.shockThermalEnergyJoules += increment.shockThermalEnergyJoules;
+    destination.impactMeltVolumeCubicMeters += increment.impactMeltVolumeCubicMeters;
+    destination.seismicRadiatedEnergyJoules += increment.seismicRadiatedEnergyJoules;
+    destination.ejectaAndExcavationEnergyJoules += increment.ejectaAndExcavationEnergyJoules;
+    destination.escapedEjectaKineticEnergyJoules += increment.escapedEjectaKineticEnergyJoules;
+    destination.excavatedCrustMassKilograms += increment.excavatedCrustMassKilograms;
+    destination.maximumCraterDiameterMeters =
+        std::max(destination.maximumCraterDiameterMeters, increment.maximumCraterDiameterMeters);
+    destination.maximumCraterExcavationDepthMeters =
+        std::max(destination.maximumCraterExcavationDepthMeters, increment.maximumCraterExcavationDepthMeters);
+    destination.incomingLinearMomentumKilogramMetersPerSecond =
+        core::addVectors(destination.incomingLinearMomentumKilogramMetersPerSecond,
+                         increment.incomingLinearMomentumKilogramMetersPerSecond);
+    destination.deliveredLinearMomentumKilogramMetersPerSecond =
+        core::addVectors(destination.deliveredLinearMomentumKilogramMetersPerSecond,
+                         increment.deliveredLinearMomentumKilogramMetersPerSecond);
+    destination.escapedLinearMomentumKilogramMetersPerSecond =
+        core::addVectors(destination.escapedLinearMomentumKilogramMetersPerSecond,
+                         increment.escapedLinearMomentumKilogramMetersPerSecond);
+    destination.escapedLinearMomentumBoundKilogramMetersPerSecond +=
+        increment.escapedLinearMomentumBoundKilogramMetersPerSecond;
+    destination.incomingAngularMomentumKilogramMetersSquaredPerSecond =
+        core::addVectors(destination.incomingAngularMomentumKilogramMetersSquaredPerSecond,
+                         increment.incomingAngularMomentumKilogramMetersSquaredPerSecond);
+    destination.deliveredAngularMomentumKilogramMetersSquaredPerSecond =
+        core::addVectors(destination.deliveredAngularMomentumKilogramMetersSquaredPerSecond,
+                         increment.deliveredAngularMomentumKilogramMetersSquaredPerSecond);
+    destination.escapedAngularMomentumKilogramMetersSquaredPerSecond =
+        core::addVectors(destination.escapedAngularMomentumKilogramMetersSquaredPerSecond,
+                         increment.escapedAngularMomentumKilogramMetersSquaredPerSecond);
+}
+
+[[nodiscard]] std::expected<void, std::string> executeStrangThermalAndBolideWindow(
+    planetColumns::PlanetColumns& columns, const time::PhysicalInterval& windowInterval, const PlanetStepInputs& inputs,
+    columnImpacts::ColumnImpactStepSummary& impactSummaryInOut, std::vector<double>& newlyCreatedArrivalTimesInOut,
+    planetColumns::PlanetColumnBalance& windowBalanceInOut, bool verifyWindowBalance) {
+    const time::ExactSeconds halfDuration = time::scaleExactSecondsByFraction(windowInterval.durationSeconds, 1U, 2U);
+    const time::ExactSeconds midpointTime = windowInterval.beginSeconds + halfDuration;
+    const time::ExactSeconds windowEnd = windowInterval.beginSeconds + windowInterval.durationSeconds;
+
+    if (halfDuration > time::ExactSeconds{0}) {
+        const time::PhysicalInterval firstThermalHalf{
+            .beginSeconds = windowInterval.beginSeconds,
+            .durationSeconds = halfDuration,
+        };
+        if (auto thermalFirst =
+                columnThermal::evolveColumnThermal(columns, firstThermalHalf, inputs.cancellation, inputs.workQueue);
+            !thermalFirst) {
+            return std::unexpected("Column thermal (first half): " + thermalFirst.error());
+        }
+    }
+
+    columnImpacts::NewlyCreatedMacroCraters windowNewlyCreated{};
+    auto impacts = columnImpacts::applyIncomingColumnBolidesToCandidate(columns, windowInterval, &windowNewlyCreated,
+                                                                        inputs.cancellation, inputs.workQueue);
+    if (!impacts) {
+        return std::unexpected("Column impacts: " + impacts.error());
+    }
+    accumulateImpactSummary(impactSummaryInOut, *impacts);
+    newlyCreatedArrivalTimesInOut.insert(newlyCreatedArrivalTimesInOut.end(),
+                                         windowNewlyCreated.arrivalTimesSeconds.begin(),
+                                         windowNewlyCreated.arrivalTimesSeconds.end());
+
+    const time::ExactSeconds secondHalfDuration = windowEnd - midpointTime;
+    if (secondHalfDuration > time::ExactSeconds{0}) {
+        const time::PhysicalInterval secondThermalHalf{
+            .beginSeconds = midpointTime,
+            .durationSeconds = secondHalfDuration,
+        };
+        if (auto thermalSecond =
+                columnThermal::evolveColumnThermal(columns, secondThermalHalf, inputs.cancellation, inputs.workQueue);
+            !thermalSecond) {
+            return std::unexpected("Column thermal (second half): " + thermalSecond.error());
+        }
+    }
+
+    if (verifyWindowBalance) {
+        planetColumns::PlanetColumnBalance windowEndBalance{};
+        if (auto verified = planetColumns::verifyPlanetColumnStepFromBalance(windowBalanceInOut, columns,
+                                                                             inputs.workQueue, &windowEndBalance);
+            !verified) {
+            return std::unexpected(std::move(verified.error()));
+        }
+        windowBalanceInOut = windowEndBalance;
+    }
+    return {};
+}
+
+} // namespace
 
 std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetColumns::PlanetColumns& committedColumns,
                                                                   const time::PhysicalInterval& interval,
@@ -40,19 +188,26 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
         return std::unexpected("Planet calculation cancelled");
     }
 
+    const planetColumns::PlanetColumnBalance committedBalance =
+        planetColumns::computePlanetColumnBalance(committedColumns, inputs.workQueue);
+    planetColumns::PlanetColumnBalance substepStartBalance = committedBalance;
+
     PlanetStepResult result{};
     result.columns = committedColumns;
 
-    // Automatically sub-cycle coarse intervals (> 5 Myr) into equal coupled sub-intervals so mantle flow, isostasy,
-    // brittle fracture, and thin-viscous-sheet plate velocities stay tightly coupled and interval-subdivision
-    // convergent while live gameplay (1 Myr/step) executes as a single pass with zero overhead.
+    // Automatically sub-cycle coarse intervals (> 5 Myr) into equal coupled sub-intervals so thermal, bombardment,
+    // mantle flow, isostasy, brittle fracture, and thin-viscous-sheet plate velocities stay tightly coupled and
+    // interval-subdivision convergent while live gameplay (1 Myr/step) executes as a single pass with zero overhead.
     constexpr double maximumCoupledPhysicalStepSeconds = 5.0e6 * chronology::secondsPerJulianYear;
     const double totalDurationSeconds = interval.durationSeconds.toDouble();
     const std::uint32_t coupledSubstepCount =
         static_cast<std::uint32_t>(std::max(1.0, std::ceil(totalDurationSeconds / maximumCoupledPhysicalStepSeconds)));
 
+    columnTectonics::ColumnSurfaceResurfacingOutput surfaceResurfacing{};
+    columnImpacts::NewlyCreatedMacroCraters newlyCreatedMacroCraters{};
     time::ExactSeconds substepCursor = interval.beginSeconds;
     const time::ExactSeconds intervalEnd = interval.beginSeconds + interval.durationSeconds;
+
     for (std::uint32_t substepIndex = 0U; substepIndex < coupledSubstepCount; ++substepIndex) {
         const time::ExactSeconds substepEnd =
             (substepIndex + 1U == coupledSubstepCount)
@@ -65,12 +220,114 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
         };
         substepCursor = substepEnd;
 
-        // Engine 1 (Slice 1): Decoupled 1D radiative, conductive, latent-heat, and radiogenic column thermal solver.
-        if (auto thermal = columnThermal::evolveColumnThermal(result.columns, substepInterval, inputs.cancellation,
-                                                              inputs.workQueue);
-            !thermal) {
-            return std::unexpected("Column thermal: " + thermal.error());
+        newlyCreatedMacroCraters.firstNewMacroCraterIndex = result.columns.impactCraters.macroCraters.size();
+        newlyCreatedMacroCraters.arrivalTimesSeconds.clear();
+        const std::uint32_t previousImpactFracturedEdges = result.impacts.newlyFracturedEdgeCount;
+
+        // Resolve planet-scale fluid-lid solidification transitions at exact bolide arrival seconds so every
+        // phase-crossing impact samples its physical molten vs. solidified target competence within <= 1 s, then step
+        // thin-lid thickening with geometric windows; fully solid planets run one fast Strang-midpoint pass.
+        const bool activeFluidLid = hasActiveFluidLidSolidification(result.columns);
+        const bool thinLidLongStep =
+            requiresThinLithosphereSubwindowing(result.columns) &&
+            substepInterval.durationSeconds.toDouble() > thinLithosphereSubwindowThresholdSeconds;
+        if (result.columns.parameters.enableBolideBombardment &&
+            ((activeFluidLid && substepInterval.durationSeconds > time::ExactSeconds{1}) || thinLidLongStep)) {
+            planetColumns::PlanetColumnBalance windowBalance = substepStartBalance;
+            time::ExactSeconds windowCursor = substepInterval.beginSeconds;
+            double candidateWindowSeconds = initialThinLithosphereSubwindowSeconds;
+            while (windowCursor < substepEnd) {
+                const time::ExactSeconds remaining = substepEnd - windowCursor;
+                if (hasActiveFluidLidSolidification(result.columns) && remaining > time::ExactSeconds{1}) {
+                    const time::ExactSeconds scanLimit{activeFluidLidScanWindowWholeSeconds};
+                    const time::ExactSeconds scanDuration = remaining < scanLimit ? remaining : scanLimit;
+                    const time::ExactSeconds scanEnd = windowCursor + scanDuration;
+                    const std::vector<std::int64_t> arrivalSeconds = columnImpacts::listExactBolideArrivalWholeSeconds(
+                        result.columns,
+                        time::PhysicalInterval{.beginSeconds = windowCursor, .durationSeconds = scanDuration});
+                    for (const std::int64_t arrivalWhole : arrivalSeconds) {
+                        const time::ExactSeconds arrivalTime{arrivalWhole};
+                        if (arrivalTime > windowCursor) {
+                            const time::PhysicalInterval preImpactThermal{
+                                .beginSeconds = windowCursor,
+                                .durationSeconds = arrivalTime - windowCursor,
+                            };
+                            if (auto thermal = columnThermal::evolveColumnThermal(
+                                    result.columns, preImpactThermal, inputs.cancellation, inputs.workQueue);
+                                !thermal) {
+                                return std::unexpected("Column thermal: " + thermal.error());
+                            }
+                            windowCursor = arrivalTime;
+                        }
+                        const time::ExactSeconds oneSecondEnd = arrivalTime + time::ExactSeconds{1};
+                        const time::ExactSeconds impactWindowEnd = oneSecondEnd < scanEnd ? oneSecondEnd : scanEnd;
+                        if (impactWindowEnd > windowCursor) {
+                            const time::PhysicalInterval impactWindow{
+                                .beginSeconds = windowCursor,
+                                .durationSeconds = impactWindowEnd - windowCursor,
+                            };
+                            windowCursor = impactWindowEnd;
+                            if (auto evolvedWindow = executeStrangThermalAndBolideWindow(
+                                    result.columns, impactWindow, inputs, result.impacts,
+                                    newlyCreatedMacroCraters.arrivalTimesSeconds, windowBalance, true);
+                                !evolvedWindow) {
+                                return std::unexpected(std::move(evolvedWindow.error()));
+                            }
+                        }
+                    }
+                    if (windowCursor < scanEnd) {
+                        const time::PhysicalInterval tailThermal{
+                            .beginSeconds = windowCursor,
+                            .durationSeconds = scanEnd - windowCursor,
+                        };
+                        if (auto thermal = columnThermal::evolveColumnThermal(result.columns, tailThermal,
+                                                                              inputs.cancellation, inputs.workQueue);
+                            !thermal) {
+                            return std::unexpected("Column thermal: " + thermal.error());
+                        }
+                        windowCursor = scanEnd;
+                        planetColumns::PlanetColumnBalance windowEndBalance{};
+                        if (auto verified = planetColumns::verifyPlanetColumnStepFromBalance(
+                                windowBalance, result.columns, inputs.workQueue, &windowEndBalance);
+                            !verified) {
+                            return std::unexpected(std::move(verified.error()));
+                        }
+                        windowBalance = windowEndBalance;
+                    }
+                    continue;
+                }
+
+                time::ExactSeconds windowDuration = remaining;
+                if (requiresThinLithosphereSubwindowing(result.columns) &&
+                    remaining.toDouble() > candidateWindowSeconds * 1.5) {
+                    const auto candidateExact = time::ExactSeconds{
+                        std::max<std::int64_t>(1, static_cast<std::int64_t>(std::llround(candidateWindowSeconds)))};
+                    windowDuration = candidateExact < remaining ? candidateExact : remaining;
+                    candidateWindowSeconds *= thinLithosphereSubwindowGrowthRatio;
+                }
+                const time::PhysicalInterval windowInterval{
+                    .beginSeconds = windowCursor,
+                    .durationSeconds = windowDuration,
+                };
+                windowCursor = windowCursor + windowDuration;
+                if (auto evolvedWindow = executeStrangThermalAndBolideWindow(
+                        result.columns, windowInterval, inputs, result.impacts,
+                        newlyCreatedMacroCraters.arrivalTimesSeconds, windowBalance, true);
+                    !evolvedWindow) {
+                    return std::unexpected(std::move(evolvedWindow.error()));
+                }
+            }
+        } else {
+            planetColumns::PlanetColumnBalance unusedWindowBalance = substepStartBalance;
+            if (auto evolvedWindow = executeStrangThermalAndBolideWindow(
+                    result.columns, substepInterval, inputs, result.impacts,
+                    newlyCreatedMacroCraters.arrivalTimesSeconds, unusedWindowBalance, false);
+                !evolvedWindow) {
+                return std::unexpected(std::move(evolvedWindow.error()));
+            }
         }
+        const std::uint32_t substepImpactFracturedEdges =
+            result.impacts.newlyFracturedEdgeCount - previousImpactFracturedEdges;
 
         // Engine 2 (Slice 3A): Decoupled 2D spherical upper-mantle poloidal convection, basal traction, and
         // conservative horizontal mantle heat transport.
@@ -91,9 +348,9 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
 
         // Engine 3 (Unified Visco-Plastic Plate Tectonics): self-consistent Picard visco-plastic plate velocity,
         // advected strain-weakening plate-boundary damage, conservative crustal transport, ridge basalt emplacement,
-        // and subduction recycling + arc felsic differentiation.
+        // subduction recycling + arc felsic differentiation, and physical surface resurfacing output.
         auto tectonics = columnTectonics::evolveColumnTectonics(result.columns, substepInterval, inputs.cancellation,
-                                                                inputs.workQueue);
+                                                                inputs.workQueue, &surfaceResurfacing);
         if (!tectonics) {
             return std::unexpected("Column tectonics: " + tectonics.error());
         }
@@ -119,7 +376,7 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
         result.tectonics.maximumStrainRatePerSecond =
             std::max(result.tectonics.maximumStrainRatePerSecond, tectonics->maximumStrainRatePerSecond);
 
-        result.fracture.newlyFracturedEdgeCount += tectonics->newlyFracturedEdgeCount;
+        result.fracture.newlyFracturedEdgeCount += tectonics->newlyFracturedEdgeCount + substepImpactFracturedEdges;
         result.fracture.activeDamagedEdgeCount = tectonics->activeDamagedEdgeCount;
         result.fracture.maximumTensileStressPascals =
             std::max(result.fracture.maximumTensileStressPascals, tectonics->maximumTensileStressPascals);
@@ -127,8 +384,21 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
         result.fracture.maximumStrainRatePerSecond =
             std::max(result.fracture.maximumStrainRatePerSecond, tectonics->maximumStrainRatePerSecond);
 
-        // Recompute final Airy + Pratt isostasy from updated basalt, felsic, cratonic keel, and lithosphere columns,
-        // then apply spherical elastic lithospheric flexure (foreland basins, rift shoulders, and subduction trenches).
+        // Post-tectonics RK2 semi-Lagrangian impact catalog advection, dt-independent resurfacing survival, volcanic
+        // burial, and causal macro-crater relaxation.
+        const columnImpacts::ColumnImpactSurfaceResurfacing impactResurfacing{
+            .cellStepResurfacingFraction = surfaceResurfacing.cellStepResurfacingFraction,
+            .cellStepEruptiveBurialMeters = surfaceResurfacing.cellStepEruptiveBurialMeters,
+        };
+        if (auto catalogEvolved = columnImpacts::advectAndRelaxColumnImpactCatalog(
+                result.columns, substepInterval, impactResurfacing, &newlyCreatedMacroCraters, inputs.cancellation,
+                inputs.workQueue);
+            !catalogEvolved) {
+            return std::unexpected("Column impacts catalog: " + catalogEvolved.error());
+        }
+
+        // Recompute final Airy + Pratt isostasy from updated basalt, felsic, surface iron, cratonic keel, and
+        // lithosphere columns, then apply spherical elastic lithospheric flexure.
         planetColumns::computeColumnIsostasy(result.columns, inputs.workQueue);
         auto flexure =
             columnFlexure::evolveColumnFlexure(result.columns, substepInterval, inputs.cancellation, inputs.workQueue);
@@ -141,12 +411,23 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
             result.flexure.maximumEffectiveElasticThicknessMeters, flexure->maximumEffectiveElasticThicknessMeters);
         result.flexure.minimumFlexuralDeflectionMeters = flexure->minimumFlexuralDeflectionMeters;
         result.flexure.maximumFlexuralDeflectionMeters = flexure->maximumFlexuralDeflectionMeters;
+
+        // Verify each physically distinct sub-interval individually before opposite errors across substeps can cancel.
+        if (coupledSubstepCount > 1U) {
+            planetColumns::PlanetColumnBalance substepEndBalance{};
+            if (auto substepVerified = planetColumns::verifyPlanetColumnStepFromBalance(
+                    substepStartBalance, result.columns, inputs.workQueue, &substepEndBalance);
+                !substepVerified) {
+                return std::unexpected(std::move(substepVerified.error()));
+            }
+            substepStartBalance = substepEndBalance;
+        }
     }
     result.columns.revision = committedColumns.revision + 1U;
 
-    // Enforce exact per-constituent mass and total energy conservation before accepting the candidate state.
-    if (auto verified =
-            planetColumns::verifyPlanetColumnStep(committedColumns, result.columns, inputs.workQueue, &result.balance);
+    // Enforce exact full-interval constituent mass, bolide KE/momentum partition, and internal energy closure.
+    if (auto verified = planetColumns::verifyPlanetColumnStepFromBalance(committedBalance, result.columns,
+                                                                         inputs.workQueue, &result.balance);
         !verified) {
         return std::unexpected(std::move(verified.error()));
     }
@@ -188,6 +469,27 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
             subductionEntry.record.primaryQuantity = result.tectonics.subductedBasaltRecycledKilograms;
             subductionEntry.record.secondaryQuantity = result.tectonics.arcFelsicProducedKilograms;
             batch.entries.push_back(subductionEntry);
+        }
+        if (result.impacts.incomingBolideCount > 0U) {
+            const std::size_t bolideEntryIndex = batch.entries.size();
+            history::LocalCausalEventEntry bolideEntry{};
+            bolideEntry.record.domainKind = history::HistoryDomainKind::CrustalImpacts;
+            bolideEntry.record.eventKind = history::HistoryEventKind::BolideEntry;
+            bolideEntry.record.position = position;
+            bolideEntry.record.primaryQuantity = static_cast<double>(result.impacts.incomingBolideCount);
+            bolideEntry.record.secondaryQuantity = result.impacts.deliveredKineticEnergyJoules;
+            batch.entries.push_back(bolideEntry);
+
+            if (result.impacts.solidCrustImpactCount > 0U) {
+                history::LocalCausalEventEntry craterEntry{};
+                craterEntry.record.domainKind = history::HistoryDomainKind::CrustalImpacts;
+                craterEntry.record.eventKind = history::HistoryEventKind::CraterFormation;
+                craterEntry.record.position = position;
+                craterEntry.record.primaryQuantity = result.impacts.maximumCraterDiameterMeters;
+                craterEntry.record.secondaryQuantity = result.impacts.maximumCraterExcavationDepthMeters;
+                craterEntry.localCauseIndex = bolideEntryIndex;
+                batch.entries.push_back(craterEntry);
+            }
         }
         if (auto recorded = inputs.historyLedger->recordEventBatch(batch, inputs.historyRunIdentifier,
                                                                    inputs.historyPublishSequence);

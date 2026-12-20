@@ -68,8 +68,13 @@ bool checkPlanetEngine() {
     }
 
     const auto steppedInventory = planetDiagnostics::readPlanetInventory(*steppedStatus.snapshot);
+    const auto* steppedColumns = steppedStatus.snapshot->columns();
+    const double expectedMass =
+        initialMass + (steppedColumns != nullptr ? (steppedColumns->bolideLedger.ironAccretedMassKilograms +
+                                                    steppedColumns->bolideLedger.silicateAccretedMassKilograms)
+                                                 : 0.0);
     if (!steppedInventory.material ||
-        std::abs(steppedInventory.material->massKilograms - initialMass) > 1.0e-12 * initialMass) {
+        std::abs(steppedInventory.material->massKilograms - expectedMass) > 1.0e-12 * initialMass) {
         std::fprintf(stderr, "[FAIL] PlanetEngineTests: mass drifted across 5 Myr run\n");
         return false;
     }

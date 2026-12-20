@@ -18,6 +18,9 @@ struct PlanetParameters {
     // Explicit analytical-test control flag: disables North (1975) latitude insolation variation so a uniform
     // sphere stays spherically symmetric without special-casing seed == 0 inside physical solvers.
     bool uniformInsolationControl = false;
+    // External heliocentric bolide bombardment boundary condition (true = Earth-like Neukum-Ivanov-Hartmann 2001
+    // flux shared with Day Time; false = isolated zero-flux control for spherical-symmetry analytical tests).
+    bool enableBolideBombardment = true;
 
     bool operator==(const PlanetParameters&) const = default;
 };

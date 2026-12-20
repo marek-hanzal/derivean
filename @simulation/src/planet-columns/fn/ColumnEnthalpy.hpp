@@ -19,27 +19,44 @@ struct CrustPhaseProperties {
     double liquidusTemperatureKelvin = basaltLiquidusTemperatureKelvin;
 };
 
-// Composition-blended crustal phase properties from credited basalt & felsic EOS catalog.
+// Composition-blended crustal phase properties from credited basalt, felsic, and metallic iron EOS catalog.
 // Intentional simplification: linear mass-fraction mixture replaces full multi-component MELTS phase equilibria
-// (Ghiorso & Sack 1995), preserving exact closed-form invertible enthalpy e(T) <-> T(e) across basalt..granite.
-[[nodiscard]] inline CrustPhaseProperties computeCrustPhaseProperties(double felsicMassFraction = 0.0) noexcept {
-    const double felsic = std::clamp(felsicMassFraction, 0.0, 1.0);
-    const double basalt = 1.0 - felsic;
+// (Ghiorso & Sack 1995), preserving exact closed-form invertible enthalpy e(T) <-> T(e) across basalt..granite..iron.
+// Metallic iron remains solid across the silicate solidus..liquidus window [1320..1520 K] (iron melts at 1811 K),
+// contributing its exact EOS heat capacity c_p,Fe without fabricating spurious silicate latent heat.
+[[nodiscard]] inline CrustPhaseProperties computeCrustPhaseProperties(double felsicMassFraction = 0.0,
+                                                                      double ironMassFraction = 0.0) noexcept {
+    const double iron = std::clamp(ironMassFraction, 0.0, 1.0);
+    const double silicate = std::max(0.0, 1.0 - iron);
+    const double felsic = std::clamp(felsicMassFraction, 0.0, silicate);
+    const double basalt = std::max(0.0, silicate - felsic);
+    const double felsicShareOfSilicate = silicate > 0.0 ? std::clamp(felsic / silicate, 0.0, 1.0) : 0.0;
+    const double basaltShareOfSilicate = 1.0 - felsicShareOfSilicate;
+    const double solidusKelvin = silicate > 0.0
+                                     ? (basaltShareOfSilicate * basaltSolidusTemperatureKelvin +
+                                        felsicShareOfSilicate * felsicSolidusTemperatureKelvin)
+                                     : thermodynamics::ironEquationOfState.solidus.referenceTemperatureKelvin;
+    const double liquidusKelvin = silicate > 0.0
+                                      ? (basaltShareOfSilicate * basaltLiquidusTemperatureKelvin +
+                                         felsicShareOfSilicate * felsicLiquidusTemperatureKelvin)
+                                      : (thermodynamics::ironEquationOfState.solidus.referenceTemperatureKelvin +
+                                         thermodynamics::ironEquationOfState.meltingBandKelvin);
     return CrustPhaseProperties{
         .specificHeatJoulesPerKilogramKelvin = basalt * basaltSpecificHeatCapacityJoulesPerKilogramKelvin +
-                                               felsic * felsicSpecificHeatCapacityJoulesPerKilogramKelvin,
+                                               felsic * felsicSpecificHeatCapacityJoulesPerKilogramKelvin +
+                                               iron * coreSpecificHeatCapacityJoulesPerKilogramKelvin,
         .latentHeatJoulesPerKilogram =
             basalt * basaltLatentHeatOfFusionJoulesPerKilogram + felsic * felsicLatentHeatOfFusionJoulesPerKilogram,
-        .solidusTemperatureKelvin = basalt * basaltSolidusTemperatureKelvin + felsic * felsicSolidusTemperatureKelvin,
-        .liquidusTemperatureKelvin =
-            basalt * basaltLiquidusTemperatureKelvin + felsic * felsicLiquidusTemperatureKelvin,
+        .solidusTemperatureKelvin = solidusKelvin,
+        .liquidusTemperatureKelvin = liquidusKelvin,
     };
 }
 
 // Exact monotonic piecewise-linear liquid fraction across [solidus, liquidus].
 [[nodiscard]] inline double crustLiquidFractionFromTemperature(double temperatureKelvin,
-                                                               double felsicMassFraction = 0.0) noexcept {
-    const auto properties = computeCrustPhaseProperties(felsicMassFraction);
+                                                               double felsicMassFraction = 0.0,
+                                                               double ironMassFraction = 0.0) noexcept {
+    const auto properties = computeCrustPhaseProperties(felsicMassFraction, ironMassFraction);
     const double spanKelvin = properties.liquidusTemperatureKelvin - properties.solidusTemperatureKelvin;
     if (!(spanKelvin > 0.0)) {
         return temperatureKelvin >= properties.solidusTemperatureKelvin ? 1.0 : 0.0;
@@ -49,21 +66,24 @@ struct CrustPhaseProperties {
 
 // Exact crustal specific enthalpy e(T) = c_p * T + phi(T) * L_fusion [J/kg].
 [[nodiscard]] inline double crustSpecificEnthalpyJoulesPerKilogram(double temperatureKelvin,
-                                                                   double felsicMassFraction = 0.0) noexcept {
-    const auto properties = computeCrustPhaseProperties(felsicMassFraction);
+                                                                   double felsicMassFraction = 0.0,
+                                                                   double ironMassFraction = 0.0) noexcept {
+    const auto properties = computeCrustPhaseProperties(felsicMassFraction, ironMassFraction);
     const double clampedTemperature = std::max(temperatureKelvin, 0.0);
-    const double liquidFraction = crustLiquidFractionFromTemperature(clampedTemperature, felsicMassFraction);
+    const double liquidFraction =
+        crustLiquidFractionFromTemperature(clampedTemperature, felsicMassFraction, ironMassFraction);
     return properties.specificHeatJoulesPerKilogramKelvin * clampedTemperature +
            liquidFraction * properties.latentHeatJoulesPerKilogram;
 }
 
 // Exact closed-form inverse T(e), phi(e) for e(T) = c_p * T + phi(T) * L_fusion.
 [[nodiscard]] inline CrustThermalState invertCrustSpecificEnthalpy(double specificEnthalpyJoulesPerKilogram,
-                                                                   double felsicMassFraction = 0.0) noexcept {
+                                                                   double felsicMassFraction = 0.0,
+                                                                   double ironMassFraction = 0.0) noexcept {
     if (!(specificEnthalpyJoulesPerKilogram > 0.0) || !std::isfinite(specificEnthalpyJoulesPerKilogram)) {
         return {0.0, 0.0};
     }
-    const auto properties = computeCrustPhaseProperties(felsicMassFraction);
+    const auto properties = computeCrustPhaseProperties(felsicMassFraction, ironMassFraction);
     const double solidusEnthalpy = properties.specificHeatJoulesPerKilogramKelvin * properties.solidusTemperatureKelvin;
     const double liquidusEnthalpy =
         properties.specificHeatJoulesPerKilogramKelvin * properties.liquidusTemperatureKelvin +

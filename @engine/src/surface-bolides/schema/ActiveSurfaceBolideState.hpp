@@ -46,6 +46,7 @@ struct ActiveIncomingBolide {
 
 struct ActiveBallisticEjectaVoxel {
     ExactBolideTimestamp launchTimestamp{};
+    ExactBolideTimestamp sourceImpactTimestamp{};
     glm::dvec3 launchWorldPositionMeters{0.0, 0.0, 0.0};
     glm::dvec3 launchVelocityWorldMetersPerSecond{0.0, 0.0, 0.0};
     glm::dvec3 gravityAccelerationWorldMetersPerSecondSquared{0.0, 0.0, 0.0};
@@ -86,6 +87,7 @@ struct ActiveBallisticEjectaVoxel {
     float secondaryTemperatureKelvin = 0.0f;
     bool pendingLiquidAbsorption = false;
     bool settled = false;
+    bool isMacroStreamEvent = false;
 };
 
 using ProcessedBolideEventHistoryChannel =

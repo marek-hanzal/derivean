@@ -3,6 +3,7 @@
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
 #include "planet-diagnostics/fn/ReadPlanetMaterialChange.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
+#include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <vector>
 
@@ -13,8 +14,9 @@ namespace {
     const simulation::planetColumns::PlanetColumnBalance& balance) {
     std::vector<world::ComponentMass> masses;
     masses.reserve(5U);
-    if (balance.coreMassKilograms > 0.0) {
-        masses.push_back({simulation::thermodynamics::ironComponent, balance.coreMassKilograms});
+    const double totalIronMass = balance.coreMassKilograms + balance.surfaceIronMassKilograms;
+    if (totalIronMass > 0.0) {
+        masses.push_back({simulation::thermodynamics::ironComponent, totalIronMass});
     }
     if (balance.mantleMassKilograms > 0.0) {
         masses.push_back({simulation::thermodynamics::forsteriteComponent, balance.mantleMassKilograms});
@@ -45,6 +47,10 @@ std::expected<PlanetMaterialTotals, std::string_view> readPlanetMaterialTotals(
         .massKilograms = balance.totalMassKilograms,
         .internalEnergyJoules = balance.totalInternalEnergyJoules,
         .momentumKilogramMetersPerSecond = {},
+        .externalLinearMomentumKilogramMetersPerSecond =
+            balance.bolideLedger.deliveredLinearMomentumKilogramMetersPerSecond,
+        .externalAngularMomentumKilogramMetersSquaredPerSecond =
+            balance.bolideLedger.deliveredAngularMomentumKilogramMetersSquaredPerSecond,
     };
 }
 
@@ -53,7 +59,8 @@ std::expected<PlanetMaterialChange, std::string_view> readPlanetMaterialChange(
     const auto start = simulation::planetColumns::computePlanetColumnBalance(before);
     const auto end = simulation::planetColumns::computePlanetColumnBalance(after);
     std::vector<world::ComponentMass> deltas{
-        {simulation::thermodynamics::ironComponent, end.coreMassKilograms - start.coreMassKilograms},
+        {simulation::thermodynamics::ironComponent, (end.coreMassKilograms + end.surfaceIronMassKilograms) -
+                                                        (start.coreMassKilograms + start.surfaceIronMassKilograms)},
         {simulation::thermodynamics::forsteriteComponent, end.mantleMassKilograms - start.mantleMassKilograms},
         {simulation::thermodynamics::basaltComponent, end.basaltMassKilograms - start.basaltMassKilograms},
         {simulation::thermodynamics::felsicComponent, end.felsicMassKilograms - start.felsicMassKilograms},
@@ -64,6 +71,12 @@ std::expected<PlanetMaterialChange, std::string_view> readPlanetMaterialChange(
         .internalEnergyJoules = end.totalInternalEnergyJoules - start.totalInternalEnergyJoules,
         .momentumKilogramMetersPerSecond = {},
         .resolvedMotion = {},
+        .externalLinearMomentumKilogramMetersPerSecond =
+            core::subtractVectors(end.bolideLedger.deliveredLinearMomentumKilogramMetersPerSecond,
+                                  start.bolideLedger.deliveredLinearMomentumKilogramMetersPerSecond),
+        .externalAngularMomentumKilogramMetersSquaredPerSecond =
+            core::subtractVectors(end.bolideLedger.deliveredAngularMomentumKilogramMetersSquaredPerSecond,
+                                  start.bolideLedger.deliveredAngularMomentumKilogramMetersSquaredPerSecond),
     };
 }
 

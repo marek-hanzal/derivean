@@ -1,4 +1,4 @@
-// Unified planet-columns physics and conservation core regression suite (3,686 lines): verifies enthalpy, radiative
+// Unified planet-columns physics and conservation core regression suite (3,692 lines): verifies enthalpy, radiative
 // equilibrium, Airy+Pratt isostasy, GPE stiffness derivatives, mantle convection, viscoelastic flexure, visco-plastic
 // plate tectonics, nonlinear Zener damage, exact Bernoulli RT delamination, 1T == 4T bitwise parity, and secular
 // cooling.
@@ -128,6 +128,7 @@ void checkSymmetricControlAndConservation(int& failures) {
     parameters.subdivisionLevel = 2U;
     parameters.mixingAmplitude = 0.0;
     parameters.uniformInsolationControl = true;
+    parameters.enableBolideBombardment = false;
     auto state = planetColumns::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, state.has_value(), "Seed 0 L=2 initializes");
     if (!state) {
@@ -457,7 +458,10 @@ void checkSecularTrajectoryAndLevelFiveTiming(int& failures) {
             std::memcmp(leftActive.slabPullDirectionEast.data(), rightActive.slabPullDirectionEast.data(),
                         leftActive.slabPullDirectionEast.size() * sizeof(double)) == 0 &&
             std::memcmp(leftActive.slabPullDirectionNorth.data(), rightActive.slabPullDirectionNorth.data(),
-                        leftActive.slabPullDirectionNorth.size() * sizeof(double)) == 0;
+                        leftActive.slabPullDirectionNorth.size() * sizeof(double)) == 0 &&
+            std::memcmp(leftActive.surfaceIronMassKilograms.data(), rightActive.surfaceIronMassKilograms.data(),
+                        leftActive.surfaceIronMassKilograms.size() * sizeof(double)) == 0 &&
+            leftActive.impactCraters == rightActive.impactCraters;
         requireSimulationCondition(failures, activeBitwiseEqual,
                                    "1T == 4T exact bitwise parity on active 4.568 Gyr tectonics");
     }
@@ -504,6 +508,7 @@ void checkStepSizeConvergence(int& failures) {
     parameters.subdivisionLevel = 1U;
     parameters.mixingAmplitude = 0.0;
     parameters.uniformInsolationControl = true;
+    parameters.enableBolideBombardment = false;
     auto coarse = planetColumns::initializePlanetColumns(parameters);
     auto fine = planetColumns::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, coarse.has_value() && fine.has_value(),
@@ -699,6 +704,7 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
     parameters.subdivisionLevel = 2U;
     parameters.mixingAmplitude = 0.0;
     parameters.uniformInsolationControl = true;
+    parameters.enableBolideBombardment = false;
     auto columns = planetColumns::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, columns.has_value(), "Seed 0 L=2 initializes for Slice 3 physics checks");
     if (!columns) {

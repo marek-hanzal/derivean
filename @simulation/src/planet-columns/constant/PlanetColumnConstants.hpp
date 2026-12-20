@@ -16,13 +16,16 @@ inline constexpr std::uint32_t planetColumnsInitializationVersion = 101U;
 inline constexpr double meanCompressedCoreDensityKilogramsPerCubicMeter = 10980.0;
 inline constexpr double meanCompressedSilicateDensityKilogramsPerCubicMeter = 4475.0;
 
-// Upper-mantle, basalt, felsic, and water reference densities directly from our credited material EOS catalog.
+// Upper-mantle, basalt, felsic, metallic iron, and water reference densities directly from our credited material EOS
+// catalog.
 inline constexpr double referenceMantleDensityKilogramsPerCubicMeter =
     thermodynamics::forsteriteEquationOfState.referenceDensityKilogramsPerCubicMeter;
 inline constexpr double referenceBasaltDensityKilogramsPerCubicMeter =
     thermodynamics::basaltEquationOfState.referenceDensityKilogramsPerCubicMeter;
 inline constexpr double referenceFelsicDensityKilogramsPerCubicMeter =
     thermodynamics::felsicEquationOfState.referenceDensityKilogramsPerCubicMeter;
+inline constexpr double referenceIronDensityKilogramsPerCubicMeter =
+    thermodynamics::ironEquationOfState.referenceDensityKilogramsPerCubicMeter;
 inline constexpr double referenceWaterDensityKilogramsPerCubicMeter =
     thermodynamics::waterEquationOfState.referenceDensityKilogramsPerCubicMeter;
 

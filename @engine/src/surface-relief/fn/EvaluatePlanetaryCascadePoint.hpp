@@ -1,9 +1,12 @@
 #pragma once
 
+#include "surface-relief/fn/ApplyAuthoritativeImpactCraterOverlay.hpp"
 #include "surface-relief/fn/EvaluateUnifiedCrustalPoint.hpp"
 #include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <glm/vec3.hpp>
 #include <vector>
@@ -61,29 +64,41 @@ struct PlanetaryCascadeTileFootprint {
     }
 };
 
+inline void applyImpactCraterCatalogEvaluation(const PlanetarySurfaceRelief& relief,
+                                               const core::Vector3Double& direction, std::uint32_t nearestCellIndex,
+                                               UnifiedCrustalPointEvaluation& evaluationInOut) noexcept {
+    if (!relief.hasImpactCraters || !relief.grid || !relief.impactCatalog || !relief.impactSpatialIndex) {
+        return;
+    }
+    applyAuthoritativeImpactCraterOverlay(*relief.grid, *relief.impactCatalog, *relief.impactSpatialIndex, direction,
+                                          nearestCellIndex, evaluationInOut.elevationMeters,
+                                          &evaluationInOut.matteAlbedoRgb);
+}
+
 [[nodiscard]] inline UnifiedCrustalPointEvaluation evaluatePlanetarySurfacePointWithCascade(
-    const PlanetarySurfaceRelief& /*relief*/, const core::Vector3Double& /*direction*/,
-    std::uint32_t /*nearestCellIndex*/, const std::array<double, 3U>& vertexElevations,
-    const std::array<double, 3U>& /*vertexDamages*/, const std::array<double, 3U>& /*vertexHorizons*/,
-    const std::array<double, 3U>& /*vertexSlopes*/,
+    const PlanetarySurfaceRelief& relief, const core::Vector3Double& direction, std::uint32_t nearestCellIndex,
+    const std::array<double, 3U>& vertexElevations, const std::array<double, 3U>& /*vertexDamages*/,
+    const std::array<double, 3U>& /*vertexHorizons*/, const std::array<double, 3U>& /*vertexSlopes*/,
     const std::array<CellStratigraphySummary, 3U>& /*vertexStratigraphy*/,
     const std::array<double, 3U>& barycentricWeights, float surfaceTemperatureKelvin, const glm::vec3& fallbackAlbedo,
     const regionalCrustCascade::RegionalCascadeSamplingOptions* /*cascadeOptions*/ = nullptr) noexcept {
-    return evaluateLinearColumnSurfacePoint(vertexElevations, barycentricWeights, surfaceTemperatureKelvin,
-                                            fallbackAlbedo);
+    auto evaluated = evaluateLinearColumnSurfacePoint(vertexElevations, barycentricWeights, surfaceTemperatureKelvin,
+                                                      fallbackAlbedo);
+    applyImpactCraterCatalogEvaluation(relief, direction, nearestCellIndex, evaluated);
+    return evaluated;
 }
 
 [[nodiscard]] inline DualStagePlanetaryPointEvaluation evaluatePlanetarySurfaceDualStagePoint(
-    const PlanetarySurfaceRelief& /*relief*/, const core::Vector3Double& /*direction*/,
-    std::uint32_t /*nearestCellIndex*/, const std::array<double, 3U>& vertexElevations,
-    const std::array<double, 3U>& /*vertexDamages*/, const std::array<double, 3U>& /*vertexHorizons*/,
-    const std::array<double, 3U>& /*vertexSlopes*/,
+    const PlanetarySurfaceRelief& relief, const core::Vector3Double& direction, std::uint32_t nearestCellIndex,
+    const std::array<double, 3U>& vertexElevations, const std::array<double, 3U>& /*vertexDamages*/,
+    const std::array<double, 3U>& /*vertexHorizons*/, const std::array<double, 3U>& /*vertexSlopes*/,
     const std::array<CellStratigraphySummary, 3U>& /*vertexStratigraphy*/,
     const std::array<double, 3U>& barycentricWeights, float surfaceTemperatureKelvin, const glm::vec3& fallbackAlbedo,
     PlanetaryCascadeEvaluationMode /*evaluationMode*/, bool /*cacheOnlyNonBlocking*/,
     PlanetaryCascadeTileFootprint* /*footprint*/ = nullptr) noexcept {
-    const auto primary = evaluateLinearColumnSurfacePoint(vertexElevations, barycentricWeights,
-                                                          surfaceTemperatureKelvin, fallbackAlbedo);
+    auto primary = evaluateLinearColumnSurfacePoint(vertexElevations, barycentricWeights, surfaceTemperatureKelvin,
+                                                    fallbackAlbedo);
+    applyImpactCraterCatalogEvaluation(relief, direction, nearestCellIndex, primary);
     return DualStagePlanetaryPointEvaluation{
         .primary = primary,
         .secondary = primary,

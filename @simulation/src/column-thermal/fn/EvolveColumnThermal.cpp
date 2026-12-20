@@ -1,5 +1,5 @@
-// Cohesive parallel 1D radial column thermal evolution owner (~330 lines): builds adaptive magma-ocean quench vs.
-// solid-lid implicit Backward-Euler substep schedules, evolves coupled core-mantle-crust-skin thermal balances in
+// Cohesive parallel 1D radial column thermal evolution owner (~375 lines): builds adaptive fluid-lid solidification
+// vs. solid-lid implicit Backward-Euler substep schedules, evolves coupled core-mantle-crust-skin thermal balances in
 // deterministic column chunks, and aggregates exact global energy ledgers with 1T == NT bitwise parity.
 #include "column-thermal/fn/EvolveColumnThermal.hpp"
 
@@ -24,10 +24,12 @@ namespace derivean::simulation::columnThermal {
 namespace {
 
 constexpr std::size_t parallelColumnChunkSize = 512U;
-constexpr double magmaOceanGeometricSubstepThresholdSeconds = 1.0e3 * chronology::secondsPerJulianYear;
-constexpr double initialMagmaOceanQuenchSubstepSeconds = 10.0 * chronology::secondsPerJulianYear;
-constexpr double magmaOceanQuenchGrowthRatio = 1.25;
-constexpr double maximumSolidThermalSubstepSeconds = 1.0e6 * chronology::secondsPerJulianYear;
+constexpr double fluidLidGeometricSubstepThresholdSeconds = 1.0e3 * chronology::secondsPerJulianYear;
+constexpr double initialFluidLidThermalSubstepSeconds = 10.0 * chronology::secondsPerJulianYear;
+constexpr double initialThinSolidLidThermalSubstepSeconds = 2.0e3 * chronology::secondsPerJulianYear;
+constexpr double maximumActiveFluidLidThermalSubstepSeconds = 5.0 * chronology::secondsPerJulianYear;
+constexpr double fluidLidThermalGrowthRatio = 1.25;
+constexpr double maximumSolidThermalSubstepSeconds = 0.5e6 * chronology::secondsPerJulianYear;
 
 struct SubstepForcing {
     double beginSeconds = 0.0;
@@ -47,14 +49,20 @@ struct ColumnThermalTotals {
 };
 
 [[nodiscard]] std::vector<SubstepForcing> buildSubstepForcings(double beginSeconds, double durationSeconds,
-                                                               double presentSolarConstant,
-                                                               bool needsQuenchResolution) {
+                                                               double presentSolarConstant, bool needsThinLidResolution,
+                                                               bool hasActiveFluidLidMelt) {
     std::vector<double> durations;
-    if (needsQuenchResolution && durationSeconds > magmaOceanGeometricSubstepThresholdSeconds) {
-        // Fixed physical geometric schedule starting at 10 yr (independent of outer durationSeconds) so magma-ocean
-        // solidification is strictly dt-invariant between 1 Myr/step and coarse multi-Myr steps.
+    if (hasActiveFluidLidMelt && durationSeconds <= fluidLidGeometricSubstepThresholdSeconds) {
+        const std::uint32_t fineCount = std::max<std::uint32_t>(
+            1U, static_cast<std::uint32_t>(std::ceil(durationSeconds / maximumActiveFluidLidThermalSubstepSeconds)));
+        durations.assign(fineCount, durationSeconds / static_cast<double>(fineCount));
+    } else if ((hasActiveFluidLidMelt || needsThinLidResolution) &&
+               durationSeconds > fluidLidGeometricSubstepThresholdSeconds) {
+        // Fixed physical geometric schedule (10 yr when turbulent fluid lid is active, 2 kyr when conductive solid
+        // crust is thickening) so solidification is dt-invariant without re-running turbulent substeps on solid rock.
         double remainingSeconds = durationSeconds;
-        double candidateStepSeconds = initialMagmaOceanQuenchSubstepSeconds;
+        double candidateStepSeconds =
+            hasActiveFluidLidMelt ? initialFluidLidThermalSubstepSeconds : initialThinSolidLidThermalSubstepSeconds;
         while (remainingSeconds > 0.0 && candidateStepSeconds < maximumSolidThermalSubstepSeconds) {
             if (remainingSeconds <= candidateStepSeconds * 1.5) {
                 durations.push_back(remainingSeconds);
@@ -63,7 +71,7 @@ struct ColumnThermalTotals {
             }
             durations.push_back(candidateStepSeconds);
             remainingSeconds -= candidateStepSeconds;
-            candidateStepSeconds *= magmaOceanQuenchGrowthRatio;
+            candidateStepSeconds *= fluidLidThermalGrowthRatio;
         }
         if (remainingSeconds > 0.0) {
             const std::uint32_t tailCount = std::max<std::uint32_t>(
@@ -73,32 +81,32 @@ struct ColumnThermalTotals {
         }
     } else {
         const std::uint32_t uniformCount = std::max<std::uint32_t>(
-            2U, static_cast<std::uint32_t>(std::ceil(durationSeconds / maximumSolidThermalSubstepSeconds)));
+            1U, static_cast<std::uint32_t>(std::ceil(durationSeconds / maximumSolidThermalSubstepSeconds)));
         durations.assign(uniformCount, durationSeconds / static_cast<double>(uniformCount));
     }
 
     std::vector<SubstepForcing> substeps(durations.size());
-    double cursor = beginSeconds;
-    const double endSeconds = beginSeconds + durationSeconds;
+    double elapsedOffsetSeconds = 0.0;
     for (std::size_t index = 0U; index < durations.size(); ++index) {
-        const double substepBegin = cursor;
-        const double substepEnd = (index + 1U == durations.size()) ? endSeconds : (substepBegin + durations[index]);
-        cursor = substepEnd;
+        const double substepDuration = durations[index];
+        const double substepBegin = beginSeconds + elapsedOffsetSeconds;
+        elapsedOffsetSeconds += substepDuration;
+        const double substepEnd = beginSeconds + elapsedOffsetSeconds;
         substeps[index] = SubstepForcing{
             .beginSeconds = substepBegin,
             .endSeconds = substepEnd,
-            .durationSeconds = substepEnd - substepBegin,
-            .bulkSilicateRadiogenicJoulesPerKilogram = integrateRadiogenicSpecificEnergyJoulesPerKilogram(
+            .durationSeconds = substepDuration,
+            .bulkSilicateRadiogenicJoulesPerKilogram = integrateRadiogenicSpecificEnergyOverDurationJoulesPerKilogram(
                 thermodynamics::forsteriteEquationOfState.radiogenicIsotopes,
-                thermodynamics::forsteriteEquationOfState.radiogenicReferenceAgeSeconds, substepBegin, substepEnd),
-            .basaltRadiogenicJoulesPerKilogram = integrateRadiogenicSpecificEnergyJoulesPerKilogram(
+                thermodynamics::forsteriteEquationOfState.radiogenicReferenceAgeSeconds, substepBegin, substepDuration),
+            .basaltRadiogenicJoulesPerKilogram = integrateRadiogenicSpecificEnergyOverDurationJoulesPerKilogram(
                 thermodynamics::basaltEquationOfState.radiogenicIsotopes,
-                thermodynamics::basaltEquationOfState.radiogenicReferenceAgeSeconds, substepBegin, substepEnd),
-            .felsicRadiogenicJoulesPerKilogram = integrateRadiogenicSpecificEnergyJoulesPerKilogram(
+                thermodynamics::basaltEquationOfState.radiogenicReferenceAgeSeconds, substepBegin, substepDuration),
+            .felsicRadiogenicJoulesPerKilogram = integrateRadiogenicSpecificEnergyOverDurationJoulesPerKilogram(
                 thermodynamics::felsicEquationOfState.radiogenicIsotopes,
-                thermodynamics::felsicEquationOfState.radiogenicReferenceAgeSeconds, substepBegin, substepEnd),
+                thermodynamics::felsicEquationOfState.radiogenicReferenceAgeSeconds, substepBegin, substepDuration),
             .solarConstantWattsPerSquareMeter =
-                solarConstantAtElapsedSeconds(presentSolarConstant, 0.5 * (substepBegin + substepEnd)),
+                solarConstantAtElapsedSeconds(presentSolarConstant, substepBegin + 0.5 * substepDuration),
         };
     }
     return substeps;
@@ -141,20 +149,27 @@ struct ColumnThermalTotals {
     const double mantleMass = columns.mantleMassKilograms[columnIndex];
     const double basaltMass = columns.basaltMassKilograms[columnIndex];
     const double felsicMass = columns.felsicMassKilograms[columnIndex];
-    const double crustMass = basaltMass + felsicMass;
-    const double totalSilicateMass = mantleMass + crustMass;
+    const double surfaceIronMass = columns.surfaceIronMassKilograms[columnIndex];
+    const double silicateCrustMass = basaltMass + felsicMass;
+    const double crustMass = silicateCrustMass + surfaceIronMass;
+    const double totalSilicateMass = mantleMass + silicateCrustMass;
     const double felsicFraction = crustMass > 0.0 ? std::clamp(felsicMass / crustMass, 0.0, 1.0) : 0.0;
+    const double ironFraction = crustMass > 0.0 ? std::clamp(surfaceIronMass / crustMass, 0.0, 1.0) : 0.0;
+    const double felsicSilicateShare =
+        silicateCrustMass > 0.0 ? std::clamp(felsicMass / silicateCrustMass, 0.0, 1.0) : 0.0;
     const double crustThicknessMeters = std::max(
         1.0, (basaltMass / (planetColumns::referenceBasaltDensityKilogramsPerCubicMeter * areaSquareMeters)) +
-                 (felsicMass / (planetColumns::referenceFelsicDensityKilogramsPerCubicMeter * areaSquareMeters)));
+                 (felsicMass / (planetColumns::referenceFelsicDensityKilogramsPerCubicMeter * areaSquareMeters)) +
+                 (surfaceIronMass / (planetColumns::referenceIronDensityKilogramsPerCubicMeter * areaSquareMeters)));
 
-    const double emissivity = (1.0 - felsicFraction) * thermodynamics::basaltEquationOfState.surfaceThermalEmissivity +
-                              felsicFraction * thermodynamics::felsicEquationOfState.surfaceThermalEmissivity;
-    const double bondAlbedo = (1.0 - felsicFraction) * thermodynamics::basaltEquationOfState.surfaceBondAlbedo +
-                              felsicFraction * thermodynamics::felsicEquationOfState.surfaceBondAlbedo;
+    const double emissivity =
+        (1.0 - felsicSilicateShare) * thermodynamics::basaltEquationOfState.surfaceThermalEmissivity +
+        felsicSilicateShare * thermodynamics::felsicEquationOfState.surfaceThermalEmissivity;
+    const double bondAlbedo = (1.0 - felsicSilicateShare) * thermodynamics::basaltEquationOfState.surfaceBondAlbedo +
+                              felsicSilicateShare * thermodynamics::felsicEquationOfState.surfaceBondAlbedo;
     const double crustConductivity =
-        (1.0 - felsicFraction) * thermodynamics::basaltEquationOfState.thermalConductivityWattsPerMeterKelvin +
-        felsicFraction * thermodynamics::felsicEquationOfState.thermalConductivityWattsPerMeterKelvin;
+        (1.0 - felsicSilicateShare) * thermodynamics::basaltEquationOfState.thermalConductivityWattsPerMeterKelvin +
+        felsicSilicateShare * thermodynamics::felsicEquationOfState.thermalConductivityWattsPerMeterKelvin;
 
     // Exact depleted-mantle silicate radiogenic mass balance (Lyubetskaya & Korenaga 2007; docs/credits.md):
     // crustal radiogenic enrichment is withdrawn strictly from the column's BSE silicate inventory (zero creation).
@@ -181,6 +196,7 @@ struct ColumnThermalTotals {
         .mantleMassKilograms = mantleMass,
         .crustMassKilograms = crustMass,
         .felsicMassFraction = felsicFraction,
+        .ironMassFraction = ironFraction,
         .crustThicknessMeters = crustThicknessMeters,
         .lithosphereThicknessMeters = thermalConductionLidMeters,
         .crustConductivityWattsPerMeterKelvin = crustConductivity,
@@ -235,6 +251,16 @@ struct ColumnThermalTotals {
     };
 }
 
+void accumulateCompensatedEnergy(double& totalJoules, double& compensationJoules, double incrementJoules) noexcept {
+    const double nextTotal = totalJoules + incrementJoules;
+    if (std::abs(totalJoules) >= std::abs(incrementJoules)) {
+        compensationJoules += (totalJoules - nextTotal) + incrementJoules;
+    } else {
+        compensationJoules += (incrementJoules - nextTotal) + totalJoules;
+    }
+    totalJoules = nextTotal;
+}
+
 } // namespace
 
 std::expected<void, std::string> evolveColumnThermal(planetColumns::PlanetColumns& columns,
@@ -254,21 +280,27 @@ std::expected<void, std::string> evolveColumnThermal(planetColumns::PlanetColumn
     const std::vector<double> latitudeFactors =
         computeNormalizedLatitudeFactors(grid, columns.parameters.uniformInsolationControl);
 
-    // Trigger the 48-substep geometric magma-ocean quench schedule only during a planet-scale turbulent magma ocean
-    // (>= 1% of columns above Costa et al. 2009 rheological lock-up phi_c = 0.40 or thin < 2 km global lid) so
-    // sub-lockup mushy mid-ocean ridge crust under a solid ~280 K surface skin at 2-4.5 Gyr does not force all cold
-    // solid columns into 48x redundant implicit thermal substeps (implicit Backward-Euler is unconditionally stable).
-    std::uint32_t quenchColumnCount = 0U;
+    // Trigger fine fluid-lid cooling resolution (<= 5 yr on short phase-transition windows, geometric 10 yr * 1.25^k on
+    // long intervals) only while >= 1% of columns are actively crossing the liquid-to-solid transition or have a thin
+    // (< 2 km) thermal lid so cold solid planets at 2-4.5 Gyr avoid redundant substeps.
+    std::uint32_t thinLidColumnCount = 0U;
+    std::uint32_t activeFluidLidColumnCount = 0U;
     for (std::uint32_t columnIndex = 0U; columnIndex < count; ++columnIndex) {
-        if (columns.surfaceLiquidFraction[columnIndex] > planetColumns::crustMeltPercolationThreshold ||
-            columns.lithosphereThicknessMeters[columnIndex] < 2000.0) {
-            ++quenchColumnCount;
+        const double liquidFraction = columns.surfaceLiquidFraction[columnIndex];
+        const double lithosphereMeters = columns.lithosphereThicknessMeters[columnIndex];
+        if (liquidFraction > planetColumns::crustMeltPercolationThreshold || lithosphereMeters < 2000.0) {
+            ++thinLidColumnCount;
+        }
+        if (smoothMeltMobilityFactor(liquidFraction) > 0.05 ||
+            columns.surfaceTemperatureKelvin[columnIndex] > planetColumns::basaltSolidusTemperatureKelvin) {
+            ++activeFluidLidColumnCount;
         }
     }
-    const bool needsQuenchResolution = (quenchColumnCount * 100U >= count);
+    const bool needsThinLidResolution = (thinLidColumnCount * 100U >= count);
+    const bool hasActiveFluidLidMelt = (activeFluidLidColumnCount * 100U >= count);
     const std::vector<SubstepForcing> substeps =
         buildSubstepForcings(beginSeconds, durationSeconds, columns.parameters.presentSolarConstantWattsPerSquareMeter,
-                             needsQuenchResolution);
+                             needsThinLidResolution, hasActiveFluidLidMelt);
 
     world::CompensatedSum totalSolidAngleSum{};
     for (const double solidAngle : grid.cellSolidAnglesSteradians) {
@@ -330,9 +362,12 @@ std::expected<void, std::string> evolveColumnThermal(planetColumns::PlanetColumn
         }
         columns.core.internalEnergyJoules -= world::combined(coreExtractedSum);
         columns.core.temperatureKelvin = columns.core.internalEnergyJoules / std::max(coreHeatCapacity, 1.0);
-        columns.cumulativeRadiatedEnergyJoules += world::combined(radiatedSum);
-        columns.cumulativeSolarInputEnergyJoules += world::combined(solarSum);
-        columns.cumulativeRadiogenicHeatJoules += world::combined(radiogenicSum);
+        accumulateCompensatedEnergy(columns.cumulativeRadiatedEnergyJoules,
+                                    columns.cumulativeRadiatedEnergyCompensationJoules, world::combined(radiatedSum));
+        accumulateCompensatedEnergy(columns.cumulativeSolarInputEnergyJoules,
+                                    columns.cumulativeSolarInputEnergyCompensationJoules, world::combined(solarSum));
+        accumulateCompensatedEnergy(columns.cumulativeRadiogenicHeatJoules,
+                                    columns.cumulativeRadiogenicHeatCompensationJoules, world::combined(radiogenicSum));
     }
     return {};
 }

@@ -1,7 +1,10 @@
 #pragma once
 
+#include "crustal-impacts/schema/ImpactCraterCatalog.hpp"
+#include "planet-columns/schema/BolideConservationLedger.hpp"
 #include "planet-columns/schema/PlanetCoreReservoir.hpp"
 #include "planet-columns/schema/PlanetParameters.hpp"
+#include "vector/schema/Vector3Double.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
 
 #include <cstdint>
@@ -33,6 +36,7 @@ struct PlanetColumns {
     // --- Specialized Crustal Stratigraphy (per Voronoi column, explicit conserved masses) ---
     std::vector<double> basaltMassKilograms;
     std::vector<double> felsicMassKilograms;
+    std::vector<double> surfaceIronMassKilograms;
     std::vector<double> cratonicKeelThicknessMeters;
     std::vector<double> crustTemperatureKelvin;
     std::vector<double> crustInternalEnergyJoules;
@@ -68,10 +72,17 @@ struct PlanetColumns {
     std::vector<double> edgeFractureTimeSeconds;
     std::vector<double> edgeDamage;
 
-    // --- Cumulative External & Radiogenic Energy Ledger (exact step balance closure) ---
+    // --- Authoritative Deep-Time Impact Crater Catalog (sub-resolution macro craters & mesoscale fluence) ---
+    crustalImpacts::ImpactCraterCatalog impactCraters{};
+
+    // --- Cumulative External & Radiogenic Mass/Energy/Momentum Ledger (exact step balance closure) ---
     double cumulativeRadiatedEnergyJoules = 0.0;
+    double cumulativeRadiatedEnergyCompensationJoules = 0.0;
     double cumulativeSolarInputEnergyJoules = 0.0;
+    double cumulativeSolarInputEnergyCompensationJoules = 0.0;
     double cumulativeRadiogenicHeatJoules = 0.0;
+    double cumulativeRadiogenicHeatCompensationJoules = 0.0;
+    BolideConservationLedger bolideLedger{};
 
     [[nodiscard]] std::uint32_t columnCount() const noexcept {
         return grid ? grid->totalCellCount : 0U;

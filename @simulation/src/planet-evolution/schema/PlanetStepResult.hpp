@@ -2,6 +2,7 @@
 
 #include "column-flexure/schema/ColumnFlexureStepSummary.hpp"
 #include "column-fracture/schema/ColumnFractureResult.hpp"
+#include "column-impacts/schema/ColumnImpactStepSummary.hpp"
 #include "column-mantle/fn/EvolveColumnMantle.hpp"
 #include "column-tectonics/schema/ColumnTectonicsResult.hpp"
 #include "planet-columns/schema/PlanetColumnBalance.hpp"
@@ -15,6 +16,7 @@ struct PlanetStepResult {
     columnMantle::ColumnMantleStepSummary mantle{};
     columnFracture::ColumnFractureStepSummary fracture{};
     columnTectonics::ColumnTectonicsStepSummary tectonics{};
+    columnImpacts::ColumnImpactStepSummary impacts{};
     columnFlexure::ColumnFlexureStepSummary flexure{};
 };
 

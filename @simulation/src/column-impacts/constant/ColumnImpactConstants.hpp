@@ -1,0 +1,53 @@
+#pragma once
+
+#include "crustal-impacts/constant/ImpactScalingConstants.hpp"
+
+#include <cstdint>
+#include <numbers>
+
+namespace derivean::simulation::columnImpacts {
+
+// Incoming heliocentric asteroid radiative equilibrium temperature near 1 AU (~255 K).
+inline constexpr double incomingBolideEquilibriumTemperatureKelvin = 255.0;
+
+// Nyquist minimum final crater rim diameter relative to local Voronoi characteristic cell spacing at which the crater
+// bowl, raised rim, and continuous r^-3 ejecta blanket are physically excavated and redistributed across PlanetColumns
+// (2.0 * h, matching crustalImpacts::defaultBakedResolutionDiameterFactor so center/edge/vertex basins never alias or
+// vanish). Smaller macro craters remain tracked analytically in ImpactCraterCatalog::macroCraters without double-count.
+inline constexpr double resolvedBasinGridSpacingMultiple = crustalImpacts::defaultBakedResolutionDiameterFactor;
+
+// Column-scale engineering reservoir floor preserving positive crustal thermal mass on thin 7 km oceanic columns while
+// allowing full 4-5 km basin excavation on 7-35 km crust. Sensitivity check [0.80..0.95] changes basin rim/bowl relief
+// < 1% on 35 km continental crust and keeps thin oceanic crust strictly positive without floor clamping artifacts.
+inline constexpr double maximumColumnExcavationCrustFraction = 0.90;
+
+// Column-scale shock-heat partitioning lower bound retaining >= 15% of local shock thermal energy inside the crustal
+// column when a giant transient cavity penetrates deep into the upper mantle (d_tc >> H_crust); the remainder directly
+// shock-heats the underlying upper mantle. Sensitivity check [0.10..0.30] changes post-step planetary mantle T < 0.2 K.
+inline constexpr double minimumThroughCrustShockHeatFraction = 0.15;
+
+// Deterministic retention bound on sub-resolution explicit macro craters in ImpactCraterCatalog::macroCraters; any
+// craters evicted beyond this ceiling are absorbed conservatively into host-cell impact gardening burial/degradation.
+inline constexpr std::uint32_t maximumRetainedSubResolutionMacroCraters = 8192U;
+
+// Byerlee frictional-brittle lithospheric strength bounds (Byerlee 1978; Brace & Kohlstedt 1980) paired with modeled
+// engineering floor/ceiling bounds [20, 500] MPa when evaluating Melosh (1989) spherical shock-wave attenuation
+// P(r) > sigma_y motivated by O'Neill et al. (2017, 2020) giant-impact subduction initiation (see docs/credits.md).
+inline constexpr double byerleeFrictionCoefficient = 0.60;
+inline constexpr double minimumLithosphericShockYieldStressPascals = 20.0e6;
+inline constexpr double maximumLithosphericShockYieldStressPascals = 500.0e6;
+
+// Mean outward cosine factor <cos(psi)> = 1 / sqrt(2) for an axisymmetric 45-degree Maxwell Z-model escaping ejecta
+// cone (Maxwell 1977; Housen & Holsapple 2011), guaranteeing |p_escaped| = sqrt(m_escaped * E_escaped) <= sqrt(2*m*E).
+inline constexpr double escapingEjectaConeMomentumFactor = 0.5 * std::numbers::sqrt2;
+
+// Physical resurfacing survival threshold below which a column's prior solid crater generation is completely replaced
+// (incrementing cellSurfaceGenerationId by 2 and resetting material origin); above this threshold survival degrades
+// multiplicatively via optical depth increment -ln(survival) with exact dt-invariance.
+inline constexpr double completeResurfacingSurvivalThreshold = 1.0e-6;
+
+// Column-scale upper bound on fractional cratonic keel disruption per through-lithosphere resolved basin excavation.
+// Sensitivity check [0.15..0.35] preserves cratonic longevity across LHB while allowing partial local root thinning.
+inline constexpr double maximumBasinCratonicKeelDisruptionFraction = 0.25;
+
+} // namespace derivean::simulation::columnImpacts

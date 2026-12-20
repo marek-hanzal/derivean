@@ -55,6 +55,7 @@ struct ImplicitTwoNodeParameters {
     double mantleMassKilograms = 0.0;
     double crustMassKilograms = 0.0;
     double felsicMassFraction = 0.0;
+    double ironMassFraction = 0.0;
     double crustThicknessMeters = 0.0;
     double lithosphereThicknessMeters = 0.0;
     double crustConductivityWattsPerMeterKelvin = 0.0;
@@ -143,7 +144,8 @@ namespace detail {
     const double mantleCapacity =
         parameters.mantleMassKilograms * planetColumns::mantleSpecificHeatCapacityJoulesPerKilogramKelvin;
     const double crustMass = parameters.crustMassKilograms;
-    const auto phase = planetColumns::computeCrustPhaseProperties(parameters.felsicMassFraction);
+    const auto phase =
+        planetColumns::computeCrustPhaseProperties(parameters.felsicMassFraction, parameters.ironMassFraction);
     const double latentSpan = std::max(phase.liquidusTemperatureKelvin - phase.solidusTemperatureKelvin, 1.0);
     const double meltingSpecificHeat =
         phase.specificHeatJoulesPerKilogramKelvin + phase.latentHeatJoulesPerKilogram / latentSpan;
@@ -204,8 +206,9 @@ namespace detail {
     auto evaluateResidualAndDerivative = [&](double trialCrustTemperature, double& outSkinTemperature,
                                              double& outEmittedEnergy, double& outMantleTemperature,
                                              double& outDerivative) noexcept -> double {
-        const double trialCrustEnergy = crustMass * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(
-                                                        trialCrustTemperature, parameters.felsicMassFraction);
+        const double trialCrustEnergy =
+            crustMass * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(
+                            trialCrustTemperature, parameters.felsicMassFraction, parameters.ironMassFraction);
         const double crustCapacityAtTemperature =
             crustMass * ((trialCrustTemperature > phase.solidusTemperatureKelvin &&
                           trialCrustTemperature < phase.liquidusTemperatureKelvin)
@@ -237,10 +240,11 @@ namespace detail {
 
     const double initialMantleTemperature = initialMantleEnergyJoules / std::max(mantleCapacity, 1.0);
     const double initialCrustTemperature =
-        crustMass > 0.0 ? planetColumns::invertCrustSpecificEnthalpy(initialCrustEnergyJoules / crustMass,
-                                                                     parameters.felsicMassFraction)
-                              .temperatureKelvin
-                        : initialMantleTemperature;
+        crustMass > 0.0
+            ? planetColumns::invertCrustSpecificEnthalpy(initialCrustEnergyJoules / crustMass,
+                                                         parameters.felsicMassFraction, parameters.ironMassFraction)
+                  .temperatureKelvin
+            : initialMantleTemperature;
 
     double lowTemperature = cosmicMicrowaveBackgroundTemperatureKelvin;
     double highTemperature =
@@ -287,17 +291,18 @@ namespace detail {
     // Compute finalCrustEnergy directly from the converged implicit root to prevent catastrophic cancellation between
     // O(1e29 J) radiative/conductive fluxes when a stretched ridge column has very thin crust mass, then close
     // mantleToCrustEnergy algebraically from the exact crust balance so total energy is conserved to machine precision.
-    const double finalCrustEnergy = crustMass > 0.0 ? crustMass * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(
-                                                                      crustTemperature, parameters.felsicMassFraction)
-                                                    : 0.0;
+    const double finalCrustEnergy =
+        crustMass > 0.0 ? crustMass * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(
+                                          crustTemperature, parameters.felsicMassFraction, parameters.ironMassFraction)
+                        : 0.0;
     const double mantleToCrustEnergy = (finalCrustEnergy - initialCrustEnergyJoules) -
                                        parameters.crustRadiogenicEnergyJoules - solarEnergyJoules + emittedEnergy;
     const double finalMantleEnergy =
         initialMantleEnergyJoules + parameters.mantleRadiogenicEnergyJoules + coreHeatExtracted - mantleToCrustEnergy;
     const auto finalCrustState =
-        crustMass > 0.0
-            ? planetColumns::invertCrustSpecificEnthalpy(finalCrustEnergy / crustMass, parameters.felsicMassFraction)
-            : planetColumns::CrustThermalState{crustTemperature, 0.0};
+        crustMass > 0.0 ? planetColumns::invertCrustSpecificEnthalpy(
+                              finalCrustEnergy / crustMass, parameters.felsicMassFraction, parameters.ironMassFraction)
+                        : planetColumns::CrustThermalState{crustTemperature, 0.0};
 
     return ImplicitTwoNodeResult{
         .mantleEnergyJoules = finalMantleEnergy,

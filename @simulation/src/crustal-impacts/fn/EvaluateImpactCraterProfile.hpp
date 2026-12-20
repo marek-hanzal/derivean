@@ -56,7 +56,8 @@ inline void evaluateCompactSmoothMaximum(double valueA, double derivativeA, doub
 // Messier-style elongated bowls (< 15 deg), downrange tongues (15-45 deg), and bilateral butterfly wings (< 15 deg).
 [[nodiscard]] inline CraterProfileEvaluation evaluateObliqueImpactCraterProfileWithGeometry(
     const ImpactCraterRecord& crater, const PreparedObliqueCraterGeometry& geometry, double downrangeMeters,
-    double crossrangeMeters) noexcept {
+    double crossrangeMeters,
+    double surfaceGravityMetersPerSecondSquared = earthReferenceSurfaceGravityMetersPerSecondSquared) noexcept {
     CraterProfileEvaluation evaluation{};
     if (!(geometry.rimRadiusMeters > 0.0) || !(geometry.semiMajorAxisMeters > 0.0) ||
         !(geometry.semiMinorAxisMeters > 0.0)) {
@@ -87,7 +88,8 @@ inline void evaluateCompactSmoothMaximum(double valueA, double derivativeA, doub
     }
 
     const double complexity = std::clamp(static_cast<double>(crater.complexityBlend), 0.0, 1.0);
-    const double peakRingBlend = computePeakRingBlend(2.0 * geometry.rimRadiusMeters);
+    const double peakRingBlend =
+        computePeakRingBlend(2.0 * geometry.rimRadiusMeters, surfaceGravityMetersPerSecondSquared);
     double rawFreshHeight = 0.0;
     double rawFreshDerivativeByNormalized = 0.0;
     evaluateFreshCraterRawProfile(ellipticalNormalizedRadius, effectiveExcavation, effectiveRim, effectiveUplift,
@@ -217,18 +219,20 @@ inline void evaluateCompactSmoothMaximum(double valueA, double derivativeA, doub
     return evaluation;
 }
 
-[[nodiscard]] inline CraterProfileEvaluation evaluateObliqueImpactCraterProfile(const ImpactCraterRecord& crater,
-                                                                                double downrangeMeters,
-                                                                                double crossrangeMeters) noexcept {
+[[nodiscard]] inline CraterProfileEvaluation evaluateObliqueImpactCraterProfile(
+    const ImpactCraterRecord& crater, double downrangeMeters, double crossrangeMeters,
+    double surfaceGravityMetersPerSecondSquared = earthReferenceSurfaceGravityMetersPerSecondSquared) noexcept {
     const PreparedObliqueCraterGeometry geometry = prepareObliqueCraterGeometry(crater);
-    return evaluateObliqueImpactCraterProfileWithGeometry(crater, geometry, downrangeMeters, crossrangeMeters);
+    return evaluateObliqueImpactCraterProfileWithGeometry(crater, geometry, downrangeMeters, crossrangeMeters,
+                                                          surfaceGravityMetersPerSecondSquared);
 }
 
 // Evaluates crater profile along the downrange axis (radialDistanceMeters, 0); exact circular profile for theta >= 45
 // deg.
-[[nodiscard]] inline CraterProfileEvaluation evaluateImpactCraterProfile(const ImpactCraterRecord& crater,
-                                                                         double radialDistanceMeters) noexcept {
-    return evaluateObliqueImpactCraterProfile(crater, radialDistanceMeters, 0.0);
+[[nodiscard]] inline CraterProfileEvaluation evaluateImpactCraterProfile(
+    const ImpactCraterRecord& crater, double radialDistanceMeters,
+    double surfaceGravityMetersPerSecondSquared = earthReferenceSurfaceGravityMetersPerSecondSquared) noexcept {
+    return evaluateObliqueImpactCraterProfile(crater, radialDistanceMeters, 0.0, surfaceGravityMetersPerSecondSquared);
 }
 
 } // namespace derivean::simulation::crustalImpacts

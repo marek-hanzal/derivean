@@ -1,4 +1,4 @@
-// Cohesive live bolide crater & deposited 0.25 m voxel ledger evaluator (355 lines): evaluates Maxwell (1977)
+// Cohesive live bolide crater & deposited 0.25 m voxel ledger evaluator (~410 lines): evaluates Maxwell (1977)
 // quantized crater excavation ramps, Stefan-Boltzmann radiative cooling, O(1)-early-out chart overlap and vertical
 // culling bounds, oblique crater excavation, and permanently landed 0.25 m grid-aligned ejecta column overlays.
 #pragma once
@@ -16,11 +16,67 @@
 #include <glm/geometric.hpp>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
+#include <memory>
 
 namespace derivean::engine::surfaceBolides {
 
 [[nodiscard]] inline bool hasActiveLiveBolideCraters(const LiveBolideCraterLedger* ledger) noexcept {
     return ledger != nullptr && (!ledger->craters.empty() || !ledger->depositedVoxelPatches.empty());
+}
+
+// Retires live Day-Time macro-stream crater overlays once the committed planetary PlanetColumns::impactCraters has
+// advanced past their impact timestamp so watched macro impacts are never double-excavated across planetary commits.
+// Sub-macro local Day-Time craters and landed 0.25 m ejecta patches remain preserved intact.
+[[nodiscard]] inline std::shared_ptr<const LiveBolideCraterLedger>
+reconcileLiveBolideCraterLedgerWithCommittedBombardment(const std::shared_ptr<const LiveBolideCraterLedger>& ledger,
+                                                        const ExactBolideTimestamp& committedBombardmentTimestamp) {
+    if (!ledger || (ledger->craters.empty() && ledger->depositedVoxelPatches.empty()) ||
+        (committedBombardmentTimestamp.wholeSeconds <= 0 && !(committedBombardmentTimestamp.fractionalSeconds > 0.0))) {
+        return ledger;
+    }
+    bool anyRetiredMacroItem = false;
+    for (const auto& craterEdit : ledger->craters) {
+        if (craterEdit.isMacroStreamEvent && craterEdit.impactTimestamp < committedBombardmentTimestamp) {
+            anyRetiredMacroItem = true;
+            break;
+        }
+    }
+    if (!anyRetiredMacroItem) {
+        for (const auto& patch : ledger->depositedVoxelPatches) {
+            if (patch.isMacroStreamEvent && patch.sourceImpactTimestamp < committedBombardmentTimestamp) {
+                anyRetiredMacroItem = true;
+                break;
+            }
+        }
+    }
+    if (!anyRetiredMacroItem) {
+        return ledger;
+    }
+    auto reconciled = std::make_shared<LiveBolideCraterLedger>();
+    reconciled->ledgerRevision = ledger->ledgerRevision + 1U;
+    reconciled->thermalBucketRevision = ledger->thermalBucketRevision;
+    reconciled->currentTimestamp = ledger->currentTimestamp;
+    reconciled->craters.setMaximumRecordCount(ledger->craters.maximumRecordCount());
+    reconciled->depositedVoxelPatches.setMaximumRecordCount(ledger->depositedVoxelPatches.maximumRecordCount());
+    for (const auto& craterEdit : ledger->craters) {
+        if (craterEdit.isMacroStreamEvent && craterEdit.impactTimestamp < committedBombardmentTimestamp) {
+            continue;
+        }
+        if (auto appended = reconciled->craters.append(craterEdit); !appended) {
+            // Preserve the last valid ledger intact rather than dropping surviving local craters on allocation failure.
+            return ledger;
+        }
+    }
+    for (const auto& patch : ledger->depositedVoxelPatches) {
+        if (patch.isMacroStreamEvent && patch.sourceImpactTimestamp < committedBombardmentTimestamp) {
+            continue;
+        }
+        if (auto appended = reconciled->depositedVoxelPatches.append(patch); !appended) {
+            // Preserve the last valid ledger intact rather than dropping surviving deposited patches on failure.
+            return ledger;
+        }
+    }
+    return hasActiveLiveBolideCraters(reconciled.get()) ? std::move(reconciled) : nullptr;
 }
 
 // Maxwell (1977) / Melosh (1989) gravity-regime excavation duration tau_exc = clamp(0.7 * sqrt(D_tc / g), 0.35, 1.40)
@@ -267,7 +323,8 @@ namespace derivean::engine::surfaceBolides {
         }
         double radialDistanceMeters = 0.0;
         const auto profile = simulation::crustalImpacts::evaluatePreparedObliqueCraterAtDirection(
-            craterEdit.crater, geometry, queryDirection, craterEdit.planetRadiusMeters, &radialDistanceMeters);
+            craterEdit.crater, geometry, queryDirection, craterEdit.planetRadiusMeters, &radialDistanceMeters,
+            craterEdit.surfaceGravityMetersPerSecondSquared);
         const double excavationProgress = evaluateBolideCraterExcavationProgress(craterEdit, ledger.currentTimestamp);
         if (profile.elevationDeltaMeters == 0.0 && profile.ejectaThicknessMeters == 0.0 &&
             profile.brecciaDamageBoost == 0.0) {

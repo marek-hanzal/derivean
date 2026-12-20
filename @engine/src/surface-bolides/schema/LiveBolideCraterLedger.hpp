@@ -23,6 +23,7 @@ struct PersistentBolideCraterEdit {
     simulation::crustalImpacts::ImpactCraterRecord crater{};
     simulation::crustalImpacts::PreparedObliqueCraterGeometry preparedGeometry{};
     double planetRadiusMeters = 6.371e6;
+    double surfaceGravityMetersPerSecondSquared = 9.81;
     double outerBoundingRadiusMeters = 0.0;
     double minimumNormalDot = -1.0;
     double peakShockFloorTemperatureKelvin = 1900.0;
@@ -36,6 +37,7 @@ struct PersistentBolideCraterEdit {
     glm::vec3 floorMatteAlbedoRgb{0.052f, 0.049f, 0.046f};
     glm::vec3 ejectaMatteAlbedoRgb{0.105f, 0.098f, 0.090f};
     bool isMetallicIron = false;
+    bool isMacroStreamEvent = false;
 };
 
 inline constexpr std::uint32_t invalidDepositedVoxelColumnIndex = 0xFFFFFFFFU;
@@ -57,6 +59,7 @@ struct DepositedBolideVoxelColumn {
 struct DepositedBolideVoxelChartPatch {
     std::uint64_t historyEventIdentifier = simulation::history::invalidHistoryEventIdentifier;
     std::uint64_t causeEventIdentifier = simulation::history::invalidHistoryEventIdentifier;
+    ExactBolideTimestamp sourceImpactTimestamp{};
     glm::dvec3 chartUpUnit{0.0, 1.0, 0.0};
     glm::dvec3 chartEastUnit{1.0, 0.0, 0.0};
     glm::dvec3 chartSouthUnit{0.0, 0.0, 1.0};
@@ -72,6 +75,7 @@ struct DepositedBolideVoxelChartPatch {
     std::vector<DepositedBolideVoxelColumn> columns;
     std::vector<std::uint32_t> cellHashSlots;
     std::vector<std::uint64_t> occupiedBlockKeys;
+    bool isMacroStreamEvent = false;
 };
 
 using BolideCraterHistoryChannel =

@@ -1,4 +1,4 @@
-// Cohesive parallel 4-pass fused CFL-substepped crustal transport owner (616 lines): precomputes constant-velocity
+// Cohesive parallel 4-pass fused CFL-substepped crustal transport owner (~657 lines): precomputes constant-velocity
 // compact edge transport tables once per step, fuses MUSCL TVD gradients + lower-crustal spreading + advection raw
 // edge transfers, evaluates canonical antisymmetric edge transfers, 2nd-order TVD advected brittle damage & fractal
 // lithosphere fabric with local discrete maximum principle, McKenzie (1978) divergent lithospheric thinning, and live
@@ -13,6 +13,7 @@
 #include "column-tectonics/fn/DifferentiateCrustalColumns.hpp"
 #include "column-tectonics/fn/MusclCrustalReconstruction.hpp"
 #include "column-tectonics/fn/SpreadLowerCrust.hpp"
+#include "column-tectonics/schema/ColumnSurfaceResurfacingOutput.hpp"
 #include "column-tectonics/schema/ColumnTectonicsResult.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
@@ -45,10 +46,11 @@ struct PreparedCommitEdge {
     double downwindLithosphereAreaFactor = 0.0; // min(0.45, sweptArea / upwindArea) * upwindArea
 };
 
-// Interleaved 32-byte raw transfer packet written by Fused Edge Pass 2 and read in Fused Cell Pass 3 & Pass 4.
+// Interleaved raw transfer packet written by Fused Edge Pass 2 and read in Fused Cell Pass 3 & Pass 4.
 struct alignas(32) EdgeRawTransferPacket {
     double rawBasaltMassKilograms = 0.0;
     double rawFelsicMassKilograms = 0.0;
+    double rawSurfaceIronMassKilograms = 0.0;
     double rawKeelVolumeCubicMeters = 0.0;
     double rawSignedSpreadMassKilograms = 0.0;
 };
@@ -57,6 +59,7 @@ struct alignas(32) EdgeRawTransferPacket {
 struct CellTransferSnapshot {
     double basaltOutLimiter = 1.0;
     double felsicOutLimiter = 1.0;
+    double surfaceIronOutLimiter = 1.0;
     double keelOutLimiter = 1.0;
     double inLimiter = 1.0;
     double spreadDonorLimiter = 1.0;
@@ -85,6 +88,7 @@ struct CrustalAdvectionWorkspace {
     std::vector<double> cellBaseDiffusivitySquareMetersPerSecond;
     std::vector<std::uint8_t> cellIsTrappedBasinPocket;
     std::vector<std::uint8_t> chunkHasActiveOrogen;
+    std::vector<std::uint8_t> chunkHasSurfaceIron;
 
     void resize(std::uint32_t cellCount, std::size_t edgeCount, std::size_t cellChunkCount) {
         scalarGradients.resize(cellCount);
@@ -104,6 +108,7 @@ struct CrustalAdvectionWorkspace {
         }
         if (chunkHasActiveOrogen.size() != cellChunkCount) {
             chunkHasActiveOrogen.resize(cellChunkCount);
+            chunkHasSurfaceIron.resize(cellChunkCount);
         }
     }
 };
@@ -111,13 +116,12 @@ struct CrustalAdvectionWorkspace {
 // Parallel strictly conservative CFL-substepped second-order unstructured TVD MUSCL (Darwish & Moukalled 2003; van Leer
 // 1977 MC / Roe 1986 Superbee) finite-volume crustal transport, Bird (1991) lower-crustal felsic spreading, and sparse
 // per-substep ridge/subduction differentiation. Bitwise 1T == NT identical with exact mass/energy conservation.
-inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::PlanetColumns& columns,
-                                                              std::span<const double> edgeNormalVelocityMetersPerSecond,
-                                                              double durationSeconds, std::uint32_t substepCount,
-                                                              ColumnTectonicsStepSummary& summary,
-                                                              CrustalAdvectionWorkspace& workspace,
-                                                              core::WorkQueue* workQueue = nullptr,
-                                                              std::span<const double> edgeRiftOpeningFactor = {}) {
+inline void advectAndDifferentiateCrustalColumnsWithWorkspace(
+    planetColumns::PlanetColumns& columns, std::span<const double> edgeNormalVelocityMetersPerSecond,
+    double durationSeconds, std::uint32_t substepCount, ColumnTectonicsStepSummary& summary,
+    CrustalAdvectionWorkspace& workspace, core::WorkQueue* workQueue = nullptr,
+    std::span<const double> edgeRiftOpeningFactor = {},
+    ColumnSurfaceResurfacingOutput* surfaceResurfacingOut = nullptr) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
     const std::size_t edgeCount = columns.edgeCount();
@@ -205,12 +209,16 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
             cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
             [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
                 std::uint8_t localActiveOrogen = 0U;
+                std::uint8_t localHasSurfaceIron = 0U;
                 for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                     workspace.scalarGradients.computeSingleCellFused(
                         cellIndex, grid, *compactGeometry, columns.basaltThicknessMeters, columns.felsicThicknessMeters,
                         columns.cratonicKeelThicknessMeters, edgeRiftOpeningFactor, columns.lithosphereFabric,
                         columns.brittleDamage);
                     const std::uint32_t columnIndex = static_cast<std::uint32_t>(cellIndex);
+                    if (columns.surfaceIronMassKilograms[columnIndex] > 0.0) {
+                        localHasSurfaceIron = 1U;
+                    }
                     workspace.cellIsTrappedBasinPocket[columnIndex] =
                         isColumnTrappedContinentalPocket(columns, *compactGeometry, columnIndex);
                     if (evaluateColumnLowerCrustSpreadingMetrics(
@@ -221,12 +229,20 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
                     }
                 }
                 workspace.chunkHasActiveOrogen[chunkIndex] = localActiveOrogen;
+                workspace.chunkHasSurfaceIron[chunkIndex] = localHasSurfaceIron;
             });
 
         bool hasAnyActiveOrogen = false;
         for (const std::uint8_t flag : workspace.chunkHasActiveOrogen) {
             if (flag != 0U) {
                 hasAnyActiveOrogen = true;
+                break;
+            }
+        }
+        bool hasAnySurfaceIron = false;
+        for (const std::uint8_t flag : workspace.chunkHasSurfaceIron) {
+            if (flag != 0U) {
+                hasAnySurfaceIron = true;
                 break;
             }
         }
@@ -250,6 +266,7 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
                     const auto& prepared = preparedAdvectionPointer[edgeIndex];
                     double rawBasalt = 0.0;
                     double rawFelsic = 0.0;
+                    double rawSurfaceIron = 0.0;
                     double rawKeel = 0.0;
                     double faceFabric = 0.0;
                     double faceDamage = 0.0;
@@ -279,6 +296,11 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
                                                 damageGradientPointer[upwind], prepared.scaledUpwindTangent, false);
                         rawBasalt = prepared.sweptAreaSquareMeters * faceBasalt * basaltDensity;
                         rawFelsic = prepared.sweptAreaSquareMeters * faceFelsic * felsicDensity;
+                        if (hasAnySurfaceIron && columns.surfaceIronMassKilograms[upwind] > 0.0) {
+                            const double upwindArea = std::max(grid.cellAreasSquareMeters[upwind], 1.0);
+                            rawSurfaceIron = (prepared.sweptAreaSquareMeters / upwindArea) *
+                                             columns.surfaceIronMassKilograms[upwind];
+                        }
                         rawKeel = prepared.sweptAreaSquareMeters * faceKeel;
                     }
                     edgeFaceFabricPointer[edgeIndex] = faceFabric;
@@ -295,6 +317,7 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
                     rawTransfersPointer[edgeIndex] = EdgeRawTransferPacket{
                         .rawBasaltMassKilograms = rawBasalt,
                         .rawFelsicMassKilograms = rawFelsic,
+                        .rawSurfaceIronMassKilograms = rawSurfaceIron,
                         .rawKeelVolumeCubicMeters = rawKeel,
                         .rawSignedSpreadMassKilograms = rawSignedSpread,
                     };
@@ -309,6 +332,7 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
                 for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                     double outgoingBasalt = 0.0;
                     double outgoingFelsic = 0.0;
+                    double outgoingSurfaceIron = 0.0;
                     double outgoingKeel = 0.0;
                     double incomingCrust = 0.0;
                     double outgoingSpread = 0.0;
@@ -325,9 +349,11 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
                         if (signedDirection > 0.0) {
                             outgoingBasalt += raw.rawBasaltMassKilograms;
                             outgoingFelsic += raw.rawFelsicMassKilograms;
+                            outgoingSurfaceIron += raw.rawSurfaceIronMassKilograms;
                             outgoingKeel += raw.rawKeelVolumeCubicMeters;
                         } else if (signedDirection < 0.0) {
-                            incomingCrust += raw.rawBasaltMassKilograms + raw.rawFelsicMassKilograms;
+                            incomingCrust += raw.rawBasaltMassKilograms + raw.rawFelsicMassKilograms +
+                                             raw.rawSurfaceIronMassKilograms;
                         }
                         if (hasAnyActiveOrogen) {
                             const double signedSpread = sign * raw.rawSignedSpreadMassKilograms;
@@ -342,11 +368,13 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
                     const double cellArea = std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
                     const double basaltMass = columns.basaltMassKilograms[cellIndex];
                     const double felsicMass = columns.felsicMassKilograms[cellIndex];
-                    const double crustMass = basaltMass + felsicMass;
+                    const double surfaceIronMass = columns.surfaceIronMassKilograms[cellIndex];
+                    const double crustMass = basaltMass + felsicMass + surfaceIronMass;
                     const double mantleMass = columns.mantleMassKilograms[cellIndex];
 
                     const double maximumOutBasalt = 0.45 * basaltMass;
                     const double maximumOutFelsic = 0.45 * felsicMass;
+                    const double maximumOutSurfaceIron = 0.45 * surfaceIronMass;
                     const double maximumOutKeel = 0.45 * columns.cratonicKeelThicknessMeters[cellIndex] * cellArea;
                     const double maximumReturnMantle = 0.20 * mantleMass;
 
@@ -368,6 +396,9 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
                             outgoingBasalt > maximumOutBasalt ? (maximumOutBasalt / outgoingBasalt) : 1.0,
                         .felsicOutLimiter =
                             outgoingFelsic > maximumOutFelsic ? (maximumOutFelsic / outgoingFelsic) : 1.0,
+                        .surfaceIronOutLimiter = outgoingSurfaceIron > maximumOutSurfaceIron
+                                                     ? (maximumOutSurfaceIron / outgoingSurfaceIron)
+                                                     : 1.0,
                         .keelOutLimiter = outgoingKeel > maximumOutKeel ? (maximumOutKeel / outgoingKeel) : 1.0,
                         .inLimiter = incomingCrust > maximumReturnMantle ? (maximumReturnMantle / incomingCrust) : 1.0,
                         .spreadDonorLimiter = spreadDonorLimiter,
@@ -395,14 +426,16 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
                 for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                     const std::uint32_t columnIndex = static_cast<std::uint32_t>(cellIndex);
                     const auto& selfSnapshot = snapshotsPointer[columnIndex];
-                    const double oldCrustMass =
-                        columns.basaltMassKilograms[columnIndex] + columns.felsicMassKilograms[columnIndex];
+                    const double oldCrustMass = columns.basaltMassKilograms[columnIndex] +
+                                                columns.felsicMassKilograms[columnIndex] +
+                                                columns.surfaceIronMassKilograms[columnIndex];
                     const double oldAgeMass = oldCrustMass * selfSnapshot.crustAgeSeconds;
                     const double oldRelaxedLoadMass =
                         oldCrustMass * selfSnapshot.relaxedCrustalMassPerAreaKilogramsPerSquareMeter;
 
                     double basaltDelta = 0.0;
                     double felsicDelta = 0.0;
+                    double surfaceIronDelta = 0.0;
                     double mantleDelta = 0.0;
                     double crustEnergyDelta = 0.0;
                     double mantleEnergyDelta = 0.0;
@@ -442,6 +475,7 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
 
                         double signedBasalt = 0.0;
                         double signedFelsic = 0.0;
+                        double signedSurfaceIron = 0.0;
                         double signedCrustEnergy = 0.0;
                         double signedReturnMantleEnergy = 0.0;
                         double signedKeel = 0.0;
@@ -462,7 +496,9 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
                                 raw.rawBasaltMassKilograms * std::min(upwindSnapshot.basaltOutLimiter, inLimiter);
                             const double movedFelsic =
                                 raw.rawFelsicMassKilograms * std::min(upwindSnapshot.felsicOutLimiter, inLimiter);
-                            const double movedCrustMass = movedBasalt + movedFelsic;
+                            const double movedSurfaceIron = raw.rawSurfaceIronMassKilograms *
+                                                            std::min(upwindSnapshot.surfaceIronOutLimiter, inLimiter);
+                            const double movedCrustMass = movedBasalt + movedFelsic + movedSurfaceIron;
                             const double movedCrustEnergy =
                                 movedCrustMass * upwindSnapshot.crustSpecificEnergyJoulesPerKilogram;
                             const double returnMantleEnergy =
@@ -472,6 +508,7 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
 
                             signedBasalt = commitEdge.directionSign * movedBasalt;
                             signedFelsic = commitEdge.directionSign * movedFelsic;
+                            signedSurfaceIron = commitEdge.directionSign * movedSurfaceIron;
                             signedCrustEnergy = commitEdge.directionSign * movedCrustEnergy;
                             signedReturnMantleEnergy = commitEdge.directionSign * returnMantleEnergy;
                             signedKeel = commitEdge.directionSign * movedKeelVolume;
@@ -522,7 +559,8 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
 
                         basaltDelta -= sign * signedBasalt;
                         felsicDelta -= sign * signedFelsic;
-                        mantleDelta += sign * (signedBasalt + signedFelsic);
+                        surfaceIronDelta -= sign * signedSurfaceIron;
+                        mantleDelta += sign * (signedBasalt + signedFelsic + signedSurfaceIron);
                         crustEnergyDelta -= sign * signedCrustEnergy;
                         mantleEnergyDelta += sign * signedReturnMantleEnergy;
                         keelVolumeDelta -= sign * signedKeel;
@@ -534,6 +572,8 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
                         std::max(0.0, columns.basaltMassKilograms[columnIndex] + basaltDelta);
                     columns.felsicMassKilograms[columnIndex] =
                         std::max(0.0, columns.felsicMassKilograms[columnIndex] + felsicDelta);
+                    columns.surfaceIronMassKilograms[columnIndex] =
+                        std::max(0.0, columns.surfaceIronMassKilograms[columnIndex] + surfaceIronDelta);
                     columns.mantleMassKilograms[columnIndex] =
                         std::max(1.0, columns.mantleMassKilograms[columnIndex] + mantleDelta);
                     columns.crustInternalEnergyJoules[columnIndex] =
@@ -577,8 +617,9 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
                         std::clamp(selfSnapshot.lithosphereFabric + fabricAdvectionAreaSum * inverseArea,
                                    std::max(-1.0, minimumNeighborFabric), std::min(1.0, maximumNeighborFabric));
 
-                    const double newCrustMass =
-                        columns.basaltMassKilograms[columnIndex] + columns.felsicMassKilograms[columnIndex];
+                    const double newCrustMass = columns.basaltMassKilograms[columnIndex] +
+                                                columns.felsicMassKilograms[columnIndex] +
+                                                columns.surfaceIronMassKilograms[columnIndex];
                     if (newCrustMass > 0.0) {
                         columns.crustAgeSeconds[columnIndex] =
                             std::max(0.0, (oldAgeMass + ageMassDelta) / newCrustMass);
@@ -594,9 +635,9 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
 
         // Sparse differentiation pass (ridge basalt, adiabatic decompression melt, subduction recycling, RT
         // delamination, TTG).
-        differentiateCrustalColumnsSubstep(columns, ridgeRateFactor, subductionRateFactor,
-                                           workspace.differentiationWorkspace, summary, workQueue,
-                                           compactGeometry.get(), archeanTtgRateFactor, decompressionMeltRateFactor);
+        differentiateCrustalColumnsSubstep(
+            columns, ridgeRateFactor, subductionRateFactor, workspace.differentiationWorkspace, summary, workQueue,
+            compactGeometry.get(), archeanTtgRateFactor, decompressionMeltRateFactor, surfaceResurfacingOut);
     }
 }
 
@@ -605,12 +646,13 @@ inline void advectAndDifferentiateCrustalColumns(planetColumns::PlanetColumns& c
                                                  double durationSeconds, std::uint32_t substepCount,
                                                  ColumnTectonicsStepSummary& summary,
                                                  core::WorkQueue* workQueue = nullptr,
-                                                 std::span<const double> edgeRiftOpeningFactor = {}) {
+                                                 std::span<const double> edgeRiftOpeningFactor = {},
+                                                 ColumnSurfaceResurfacingOutput* surfaceResurfacingOut = nullptr) {
     // Thread-local persistent workspace eliminates ~24 MB heap alloc + page-fault churn on every tectonic step.
     thread_local CrustalAdvectionWorkspace reusableWorkspace{};
     advectAndDifferentiateCrustalColumnsWithWorkspace(columns, edgeNormalVelocityMetersPerSecond, durationSeconds,
                                                       substepCount, summary, reusableWorkspace, workQueue,
-                                                      edgeRiftOpeningFactor);
+                                                      edgeRiftOpeningFactor, surfaceResurfacingOut);
 }
 
 } // namespace derivean::simulation::columnTectonics

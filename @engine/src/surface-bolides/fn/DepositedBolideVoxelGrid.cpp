@@ -71,7 +71,9 @@ std::expected<DepositedVoxelCommitResult, std::string> commitLandedVoxelIntoDepo
     std::size_t targetPatchIndex = patches.size();
     for (std::size_t patchIndex = 0U; patchIndex < patches.size(); ++patchIndex) {
         const auto& candidate = patches[patchIndex];
-        if (glm::dot(candidate.chartUpUnit, ejecta.chartUpUnit) > 0.999999999 &&
+        if (candidate.isMacroStreamEvent == ejecta.isMacroStreamEvent &&
+            (!ejecta.isMacroStreamEvent || candidate.sourceImpactTimestamp == ejecta.sourceImpactTimestamp) &&
+            glm::dot(candidate.chartUpUnit, ejecta.chartUpUnit) > 0.999999999 &&
             glm::dot(candidate.chartEastUnit, ejecta.chartEastUnit) > 0.999999999) {
             targetPatchIndex = patchIndex;
             break;
@@ -80,10 +82,12 @@ std::expected<DepositedVoxelCommitResult, std::string> commitLandedVoxelIntoDepo
     if (targetPatchIndex == patches.size()) {
         auto appended = patches.append(DepositedBolideVoxelChartPatch{
             .causeEventIdentifier = ejecta.causeHistoryEventIdentifier,
+            .sourceImpactTimestamp = ejecta.sourceImpactTimestamp,
             .chartUpUnit = ejecta.chartUpUnit,
             .chartEastUnit = ejecta.chartEastUnit,
             .chartSouthUnit = ejecta.chartSouthUnit,
             .planetRadiusMeters = safeRadiusMeters,
+            .isMacroStreamEvent = ejecta.isMacroStreamEvent,
         });
         if (!appended) {
             return std::unexpected(std::move(appended.error()));

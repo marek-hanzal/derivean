@@ -1,7 +1,8 @@
-// Cohesive PlanetControl live bolide controller (380 lines): owns deterministic upcoming bolide forecast caching,
+// Cohesive PlanetControl live bolide controller (~392 lines): owns deterministic upcoming bolide forecast caching,
 // observer-horizon-gated 3D bolide/ejecta stepping, crater ledger synchronization, and T-30s Watch Impact landing.
 #include "planet/service/PlanetControl.hpp"
 
+#include "column-impacts/fn/SampleColumnImpactProperties.hpp"
 #include "crustal-impacts/fn/GenerateBolideImpactStream.hpp"
 #include "planet/fn/CoupleSeismicSurfaceFlow.hpp"
 #include "planet/fn/SampleSurfaceExplorerSkinTemperature.hpp"
@@ -45,17 +46,16 @@ using namespace engine::surfaceExplorer;
 [[nodiscard]] simulation::crustalImpacts::LocalImpactTargetProperties sampleSnapshotImpactTargetProperties(
     const engine::planetRun::Snapshot& snapshot, double surfaceGravityMetersPerSecondSquared,
     double escapeVelocityMetersPerSecond, const core::Vector3Double& directionUnit) noexcept {
+    if (const auto* columns = snapshot.columns();
+        columns != nullptr && columns->grid != nullptr && columns->columnCount() > 0U) {
+        const std::uint32_t columnIndex = world::voronoiSphere::locateVoronoiCell(*columns->grid, directionUnit);
+        return simulation::columnImpacts::sampleColumnImpactTargetProperties(*columns, columnIndex,
+                                                                             escapeVelocityMetersPerSecond);
+    }
     simulation::crustalImpacts::LocalImpactTargetProperties properties{};
     properties.planetRadiusMeters = std::max(snapshot.reference.meanSurfaceRadiusMeters, 1.0);
     properties.surfaceGravityMetersPerSecondSquared = surfaceGravityMetersPerSecondSquared;
     properties.escapeVelocityMetersPerSecond = escapeVelocityMetersPerSecond;
-    if (const auto* grid = snapshot.surfaceGrid(); grid != nullptr && grid->totalCellCount > 0U) {
-        const std::uint32_t columnIndex = world::voronoiSphere::locateVoronoiCell(*grid, directionUnit);
-        const double skinKelvin = snapshot.surfaceSkinTemperatureKelvin(columnIndex);
-        if (std::isfinite(skinKelvin) && skinKelvin > 10.0) {
-            properties.surfaceSkinTemperatureKelvin = skinKelvin;
-        }
-    }
     return properties;
 }
 
@@ -135,10 +135,12 @@ void PlanetControl::synchronizeLiveBolideState(const engine::planetRun::Snapshot
         computePlanetEscapeVelocityMetersPerSecond(gravityMetersPerSecondSquared, radiusMeters);
     const ExactBolideTimestamp currentTimestamp = computeEffectiveBolideTimestamp(snapshot);
 
-    synchronizeLiveSurfaceBolideSystem(*liveBolideSystem_, snapshot.runIdentity, matterRevision, planetSeed,
-                                       radiusMeters, gravityMetersPerSecondSquared, escapeVelocityMetersPerSecond,
-                                       currentTimestamp);
-    if (surface_.relief && liveBolideSystem_->craterLedger) {
+    synchronizeLiveSurfaceBolideSystem(
+        *liveBolideSystem_, snapshot.runIdentity, matterRevision, planetSeed, radiusMeters,
+        gravityMetersPerSecondSquared, escapeVelocityMetersPerSecond, currentTimestamp,
+        ExactBolideTimestamp{snapshot.columns()->impactCraters.elapsedBombardmentWholeSeconds,
+                             snapshot.columns()->impactCraters.elapsedBombardmentFractionalSeconds});
+    if (surface_.relief) {
         surface_.relief = attachLiveBolideCraterLedger(surface_.relief, liveBolideSystem_->craterLedger);
     }
     refreshSurfaceDynamicBolidePresentation(snapshot);
@@ -158,10 +160,19 @@ PlanetControl::Result PlanetControl::advanceLiveBolideStateForStep(const engine:
         cachedSurfaceMap_ ? cachedSurfaceMap_->surfaceAtmosphericPressureScale : 0.0;
     const glm::dvec3 observerDirectionUnit =
         surfaceGroundDirection(surface_.explorer, snapshot.reference.meanSurfaceRadiusMeters);
+    const double radiusMeters = std::max(snapshot.reference.meanSurfaceRadiusMeters, 1.0);
+    const double gravityMetersPerSecondSquared = resolvePlanetSurfaceGravityMetersPerSecondSquared(snapshot);
+    const double escapeVelocityMetersPerSecond =
+        computePlanetEscapeVelocityMetersPerSecond(gravityMetersPerSecondSquared, radiusMeters);
+    const auto sampleTargetAtDirection = [&](const core::Vector3Double& directionUnit) {
+        return sampleSnapshotImpactTargetProperties(snapshot, gravityMetersPerSecondSquared,
+                                                    escapeVelocityMetersPerSecond, directionUnit);
+    };
+    const core::Vector3Double observerUnit{observerDirectionUnit.x, observerDirectionUnit.y, observerDirectionUnit.z};
     auto outcome = advanceLiveSurfaceBolideSystem(
-        *liveBolideSystem_, targetTimestamp, *surface_.relief,
-        simulation::crustalImpacts::LocalImpactTargetProperties{}, sharedBolideSpeciesCatalog(), observerDirectionUnit,
-        atmosphericPressureScale, liveBolideSystem_->forcedWatchEventIdentifier);
+        *liveBolideSystem_, targetTimestamp, *surface_.relief, sampleTargetAtDirection(observerUnit),
+        sharedBolideSpeciesCatalog(), observerDirectionUnit, atmosphericPressureScale,
+        liveBolideSystem_->forcedWatchEventIdentifier, nullptr, sampleTargetAtDirection);
     if (auto committed = commitLiveSurfaceBolideHistoryBatch(run_, *liveBolideSystem_, outcome); !committed) {
         return std::unexpected(std::move(committed.error()));
     }

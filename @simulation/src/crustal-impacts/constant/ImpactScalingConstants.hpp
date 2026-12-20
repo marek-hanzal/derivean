@@ -52,6 +52,7 @@ inline constexpr double maximumMacroCraterDiameterMeters = 300'000.0;
 
 // Fixed absolute physical time bucket width for exact dt-invariant bolide flux enumeration (25 kyr).
 inline constexpr double bolideFluxTimeBucketSeconds = 25'000.0 * chronology::secondsPerJulianYear;
+inline constexpr std::uint64_t fallbackNonZeroBombardmentSeed = 0x517CC1B727220A95ULL;
 
 // Unified physical incoming bolide population (Brown et al. 2002; Stuart & Binzel 2004; Neukum, Ivanov & Hartmann
 // 2001; Shoemaker 1962; Collins, Melosh & Marcus 2005): exact Brown et al. (2002) dN/dL proportional to L^-3.70 below

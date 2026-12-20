@@ -5,10 +5,13 @@
 #include "seismic-mechanics/schema/LiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-bolides/schema/LiveBolideCraterLedger.hpp"
+#include "surface-relief/fn/ApplyAuthoritativeImpactCraterOverlay.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <glm/vec3.hpp>
 #include <limits>
@@ -79,6 +82,11 @@ struct UnifiedAuthoritativeElevationSampler {
             skinKelvin += weight * cachedRelief->cellSurfaceTemperaturesKelvin[cellIndex];
             albedo += static_cast<float>(weight) * cachedRelief->cellTopMatteAlbedosRgb[cellIndex];
         }
+        if (cachedRelief->impactCatalog && cachedRelief->impactSpatialIndex) {
+            applyAuthoritativeImpactCraterOverlay(*surfaceGrid, *cachedRelief->impactCatalog,
+                                                  *cachedRelief->impactSpatialIndex, direction,
+                                                  location.nearestCellIndex, elevationMeters, &albedo);
+        }
 
         float temperatureFloat = static_cast<float>(skinKelvin);
         if (liveBolideCraters && surfaceBolides::hasActiveLiveBolideCraters(liveBolideCraters.get())) {
@@ -126,6 +134,12 @@ struct AuthoritativeSurfaceDatumSample {
         const double weight = location.barycentricWeights[corner];
         elevationMeters += weight * columns->elevationMeters[cellIndex];
         skinKelvin += weight * columns->surfaceTemperatureKelvin[cellIndex];
+    }
+    if (const auto cachedRelief = acquireAuthoritativeCrustalReliefData(snapshot);
+        cachedRelief && cachedRelief->impactCatalog && cachedRelief->impactSpatialIndex) {
+        applyAuthoritativeImpactCraterOverlay(*columns->grid, *cachedRelief->impactCatalog,
+                                              *cachedRelief->impactSpatialIndex, unitDirection,
+                                              location.nearestCellIndex, elevationMeters);
     }
     result.elevationMeters = elevationMeters;
     result.surfaceRadiusMeters = result.meanSurfaceRadiusMeters + elevationMeters;

@@ -634,6 +634,7 @@ BallisticEjectaSpawnResult spawnBallisticEjectaVoxels(
 
         ejectaVoxelsInOut.push_back(ActiveBallisticEjectaVoxel{
             .launchTimestamp = fragmentLaunchTimestamp,
+            .sourceImpactTimestamp = forecast.impactTimestamp,
             .launchWorldPositionMeters = candidate.launchWorldPositionMeters,
             .launchVelocityWorldMetersPerSecond = exactLaunchVelocity,
             .gravityAccelerationWorldMetersPerSecondSquared = gravityAcceleration,
@@ -671,6 +672,7 @@ BallisticEjectaSpawnResult spawnBallisticEjectaVoxels(
             .secondaryInitialTemperatureKelvin = candidate.material.secondaryInitialTemperatureKelvin,
             .secondaryTemperatureKelvin = candidate.material.secondaryInitialTemperatureKelvin,
             .settled = false,
+            .isMacroStreamEvent = forecast.isMacroStreamEvent,
         });
     }
     return BallisticEjectaSpawnResult{

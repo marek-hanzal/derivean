@@ -1,4 +1,4 @@
-// Cohesive parallel sparse Jacobi crustal differentiation owner (863 lines): mid-ocean ridge decompression mafic
+// Cohesive parallel sparse Jacobi crustal differentiation owner (~905 lines): mid-ocean ridge decompression mafic
 // emplacement, local EOS adiabatic decompression melting beneath buoyant mantle upwellings & thinned rifts (White &
 // McKenzie 1995; McKenzie & Bickle 1988; Katz et al. 2003), semigroup-invariant subduction recycling with monotonic
 // intact-vs-boundary mobility, Kay & Kay (1993) / Houseman & Molnar (1997) / Krystopowicz & Currie (2013) nonlinear
@@ -11,6 +11,7 @@
 #include "column-tectonics/fn/ColumnDecompressionMelting.hpp"
 #include "column-tectonics/fn/CompactTectonicsGeometry.hpp"
 #include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
+#include "column-tectonics/schema/ColumnSurfaceResurfacingOutput.hpp"
 #include "column-tectonics/schema/ColumnTectonicsResult.hpp"
 #include "column-thermal/fn/ColumnThermalSolver.hpp"
 #include "matter/fn/MaterialTotals.hpp"
@@ -44,6 +45,7 @@ struct CrustalDifferentiationWorkspace {
     std::vector<double> cellDecompressionMeltMass;
     std::vector<double> cellArcheanTtgMass;
     std::vector<double> cellSubductionFelsicRecycleFraction;
+    std::vector<double> cellSurfaceRecycleFraction;
     std::vector<double> cellArcFelsicMass;
     std::vector<double> cellSelfArcCeilingMeters;
     std::vector<double> cellCrustSpecificEnergy;
@@ -73,6 +75,7 @@ struct CrustalDifferentiationWorkspace {
             cellDecompressionMeltMass.resize(cellCount);
             cellArcheanTtgMass.resize(cellCount);
             cellSubductionFelsicRecycleFraction.resize(cellCount);
+            cellSurfaceRecycleFraction.resize(cellCount);
             cellArcFelsicMass.resize(cellCount);
             cellSelfArcCeilingMeters.resize(cellCount);
             cellCrustSpecificEnergy.resize(cellCount);
@@ -102,7 +105,8 @@ inline void recomputeColumnCrustAndMantleTemperaturesWithInverseArea(planetColum
     const double mantleMass = columns.mantleMassKilograms[cellIndex];
     const double basaltMass = columns.basaltMassKilograms[cellIndex];
     const double felsicMass = columns.felsicMassKilograms[cellIndex];
-    const double crustMass = basaltMass + felsicMass;
+    const double surfaceIronMass = columns.surfaceIronMassKilograms[cellIndex];
+    const double crustMass = basaltMass + felsicMass + surfaceIronMass;
 
     columns.mantleTemperatureKelvin[cellIndex] =
         columns.mantleInternalEnergyJoules[cellIndex] /
@@ -114,8 +118,9 @@ inline void recomputeColumnCrustAndMantleTemperaturesWithInverseArea(planetColum
 
     if (crustMass > 0.0) {
         const double felsicFraction = std::clamp(felsicMass / crustMass, 0.0, 1.0);
+        const double ironFraction = std::clamp(surfaceIronMass / crustMass, 0.0, 1.0);
         const auto state = planetColumns::invertCrustSpecificEnthalpy(
-            columns.crustInternalEnergyJoules[cellIndex] / crustMass, felsicFraction);
+            columns.crustInternalEnergyJoules[cellIndex] / crustMass, felsicFraction, ironFraction);
         columns.crustTemperatureKelvin[cellIndex] = state.temperatureKelvin;
         columns.surfaceLiquidFraction[cellIndex] = state.liquidFraction;
     }
@@ -137,7 +142,8 @@ inline void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
                                                core::WorkQueue* workQueue = nullptr,
                                                const CompactTectonicsGeometry* externalGeometry = nullptr,
                                                double archeanTtgRateFactor = 0.0,
-                                               double decompressionMeltRateFactor = 0.0) {
+                                               double decompressionMeltRateFactor = 0.0,
+                                               ColumnSurfaceResurfacingOutput* surfaceResurfacingOut = nullptr) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
     const std::size_t cellChunkCount =
@@ -227,6 +233,7 @@ inline void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
                 workspace.cellDecompressionMeltMass[cellIndex] = 0.0;
                 workspace.cellArcheanTtgMass[cellIndex] = 0.0;
                 workspace.cellSubductionFelsicRecycleFraction[cellIndex] = 0.0;
+                workspace.cellSurfaceRecycleFraction[cellIndex] = 0.0;
                 workspace.cellArcFelsicMass[cellIndex] = 0.0;
                 workspace.cellSelfArcCeilingMeters[cellIndex] = 0.0;
 
@@ -263,7 +270,8 @@ inline void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
                         world::accumulate(localRidgeEmplaced, emplacedMass);
 
                         const double updatedCrustMass = columns.basaltMassKilograms[cellIndex] +
-                                                        columns.felsicMassKilograms[cellIndex] + emplacedMass;
+                                                        columns.felsicMassKilograms[cellIndex] +
+                                                        columns.surfaceIronMassKilograms[cellIndex] + emplacedMass;
                         workspace.cellFreshRidgeFraction[cellIndex] =
                             std::clamp(emplacedMass / std::max(updatedCrustMass, 1.0), 0.0, 1.0);
                         postRidgeBasaltThickness += (emplacedMass / area) / basaltDensity;
@@ -440,7 +448,8 @@ inline void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
                                  deepAnatexisWeight);
                     const double arcFelsicMass = effectiveArcConversion * totalSubductedBasalt;
                     const double recycledToMantleMass = totalSubductedBasalt - arcFelsicMass;
-                    const double preSubductionCrustMass = preSubductionBasaltMass + preSubductionFelsicMass;
+                    const double preSubductionCrustMass =
+                        preSubductionBasaltMass + preSubductionFelsicMass + columns.surfaceIronMassKilograms[cellIndex];
                     const double crustSpecificEnergy =
                         preSubductionCrustMass > 0.0
                             ? (columns.crustInternalEnergyJoules[cellIndex] / preSubductionCrustMass)
@@ -500,6 +509,9 @@ inline void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
                         localCrustEnergyDelta -= recycledEnergy;
                         localMantleEnergyDelta += recycledEnergy;
                         workspace.cellSubductionFelsicRecycleFraction[cellIndex] = felsicRecycleFraction;
+                        workspace.cellSurfaceRecycleFraction[cellIndex] = std::clamp(
+                            (totalSubductedBasalt + recycledFelsicMass) / std::max(preSubductionCrustMass, 1.0), 0.0,
+                            1.0);
                         workspace.cellArcFelsicMass[cellIndex] = arcFelsicMass;
                         workspace.cellSelfArcCeilingMeters[cellIndex] =
                             arcFelsicMass > 0.0
@@ -660,6 +672,7 @@ inline void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
                 double freshRidgeFraction = 0.0;
                 double decompressionMeltMass = 0.0;
                 double recycleFraction = 0.0;
+                double surfaceRecycleFraction = 0.0;
                 double incomingArcFelsicMass = 0.0;
 
                 const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[selfCell];
@@ -706,6 +719,7 @@ inline void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
                     }
                     if ((baseFlag & CrustalDifferentiationWorkspace::activitySubductionBit) != 0U) {
                         recycleFraction = workspace.cellSubductionFelsicRecycleFraction[selfCell];
+                        surfaceRecycleFraction = workspace.cellSurfaceRecycleFraction[selfCell];
                         const double arcFelsicMass = workspace.cellArcFelsicMass[selfCell];
                         if (arcFelsicMass > 0.0) {
                             const double selfCrustSpecificEnergy = workspace.cellCrustSpecificEnergy[selfCell];
@@ -775,7 +789,9 @@ inline void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
 
                 const double inverseArea = 1.0 / std::max(grid.cellAreasSquareMeters[selfCell], 1.0);
                 const double updatedCrustMassPerArea =
-                    (columns.basaltMassKilograms[selfCell] + columns.felsicMassKilograms[selfCell]) * inverseArea;
+                    (columns.basaltMassKilograms[selfCell] + columns.felsicMassKilograms[selfCell] +
+                     columns.surfaceIronMassKilograms[selfCell]) *
+                    inverseArea;
                 const double addedDecompressionMassPerArea = decompressionMeltMass * inverseArea;
                 if (freshRidgeFraction > 0.0) {
                     const double postRidgeCrustMassPerArea =
@@ -819,8 +835,9 @@ inline void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
                     const double addedFelsicMeters = (felsicChange * inverseArea) / felsicDensity;
                     const double newFelsicMeters =
                         (columns.felsicMassKilograms[selfCell] * inverseArea) / felsicDensity;
-                    const double updatedCrustMass =
-                        columns.basaltMassKilograms[selfCell] + columns.felsicMassKilograms[selfCell];
+                    const double updatedCrustMass = columns.basaltMassKilograms[selfCell] +
+                                                    columns.felsicMassKilograms[selfCell] +
+                                                    columns.surfaceIronMassKilograms[selfCell];
                     // Magmatic arc emplacement partitions ~50% into deep Moho underplating (locally compensated;
                     // Watts 2001 Ch. 5) and ~50% into upper-crustal volcanic edifice loading that flexes the plate,
                     // keeping any co-occurring unrelaxed decompression volcanic load strictly decoupled.
@@ -839,6 +856,32 @@ inline void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
                         std::min(maximumCratonicKeelThicknessMeters,
                                  columns.cratonicKeelThicknessMeters[selfCell] +
                                      cratonicKeelPerFelsicThicknessRatio * maturityWeight * addedFelsicMeters);
+                }
+                if (surfaceResurfacingOut != nullptr &&
+                    selfCell < surfaceResurfacingOut->cellStepResurfacingFraction.size()) {
+                    const double substepSurvival = (1.0 - std::clamp(freshRidgeFraction, 0.0, 1.0)) *
+                                                   (1.0 - std::clamp(surfaceRecycleFraction, 0.0, 1.0));
+                    if (substepSurvival < 1.0) {
+                        const double priorSurvival = std::clamp(
+                            1.0 - static_cast<double>(surfaceResurfacingOut->cellStepResurfacingFraction[selfCell]),
+                            0.0, 1.0);
+                        surfaceResurfacingOut->cellStepResurfacingFraction[selfCell] =
+                            static_cast<float>(std::clamp(1.0 - priorSurvival * substepSurvival, 0.0, 1.0));
+                    }
+                    double eruptiveBurialMeters = 0.0;
+                    if (decompressionMeltMass > 0.0) {
+                        eruptiveBurialMeters += (1.0 - decompressionMeltUnderplateFraction) *
+                                                (addedDecompressionMassPerArea / basaltDensity);
+                    }
+                    if (felsicChange > 0.0) {
+                        eruptiveBurialMeters += 0.5 * ((felsicChange * inverseArea) / felsicDensity);
+                    }
+                    if (eruptiveBurialMeters > 0.0 &&
+                        selfCell < surfaceResurfacingOut->cellStepEruptiveBurialMeters.size()) {
+                        surfaceResurfacingOut->cellStepEruptiveBurialMeters[selfCell] = static_cast<float>(
+                            static_cast<double>(surfaceResurfacingOut->cellStepEruptiveBurialMeters[selfCell]) +
+                            eruptiveBurialMeters);
+                    }
                 }
                 recomputeColumnCrustAndMantleTemperaturesWithInverseArea(columns, selfCell, inverseArea);
                 columns.slabPullLoadKilogramsPerSquareMeter[selfCell] =

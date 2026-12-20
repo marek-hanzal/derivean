@@ -59,8 +59,8 @@ namespace derivean::simulation::crustalImpacts {
 // Evaluates a prepared oblique/grazing crater at any unit direction on the sphere via exact geodesic logarithmic map.
 [[nodiscard]] inline CraterProfileEvaluation evaluatePreparedObliqueCraterAtDirection(
     const ImpactCraterRecord& crater, const PreparedObliqueCraterGeometry& geometry,
-    const core::Vector3Double& queryDirection, double planetRadiusMeters,
-    double* radialDistanceMetersOut = nullptr) noexcept {
+    const core::Vector3Double& queryDirection, double planetRadiusMeters, double* radialDistanceMetersOut = nullptr,
+    double surfaceGravityMetersPerSecondSquared = earthReferenceSurfaceGravityMetersPerSecondSquared) noexcept {
     if (radialDistanceMetersOut != nullptr) {
         *radialDistanceMetersOut = 0.0;
     }
@@ -88,7 +88,8 @@ namespace derivean::simulation::crustalImpacts {
     }
 
     if (!geometry.isOblique) {
-        return evaluateObliqueImpactCraterProfileWithGeometry(crater, geometry, radialDistanceMeters, 0.0);
+        return evaluateObliqueImpactCraterProfileWithGeometry(crater, geometry, radialDistanceMeters, 0.0,
+                                                              surfaceGravityMetersPerSecondSquared);
     }
 
     const double rawAlong = core::computeDotProduct(queryDirection, geometry.downrangeAxis);
@@ -101,17 +102,19 @@ namespace derivean::simulation::crustalImpacts {
         downrangeMeters = rawAlong * scaleToMeters;
         crossrangeMeters = rawCross * scaleToMeters;
     }
-    return evaluateObliqueImpactCraterProfileWithGeometry(crater, geometry, downrangeMeters, crossrangeMeters);
+    return evaluateObliqueImpactCraterProfileWithGeometry(crater, geometry, downrangeMeters, crossrangeMeters,
+                                                          surfaceGravityMetersPerSecondSquared);
 }
 
-inline void accumulatePreparedCraterContribution(const ImpactCraterRecord& crater,
-                                                 const PreparedObliqueCraterGeometry& geometry,
-                                                 const core::Vector3Double& queryDirection, double planetRadiusMeters,
-                                                 ImpactCraterSample& sampleInOut,
-                                                 double& weightedEjectaDepthNumeratorInOut) noexcept {
+inline void accumulatePreparedCraterContribution(
+    const ImpactCraterRecord& crater, const PreparedObliqueCraterGeometry& geometry,
+    const core::Vector3Double& queryDirection, double planetRadiusMeters, ImpactCraterSample& sampleInOut,
+    double& weightedEjectaDepthNumeratorInOut,
+    double surfaceGravityMetersPerSecondSquared = earthReferenceSurfaceGravityMetersPerSecondSquared) noexcept {
     double radialDistanceMeters = 0.0;
-    const CraterProfileEvaluation profile = evaluatePreparedObliqueCraterAtDirection(
-        crater, geometry, queryDirection, planetRadiusMeters, &radialDistanceMeters);
+    const CraterProfileEvaluation profile =
+        evaluatePreparedObliqueCraterAtDirection(crater, geometry, queryDirection, planetRadiusMeters,
+                                                 &radialDistanceMeters, surfaceGravityMetersPerSecondSquared);
     if (profile.elevationDeltaMeters == 0.0 && profile.brecciaDamageBoost == 0.0 && profile.wallTalusFraction == 0.0 &&
         profile.ejectaThicknessMeters == 0.0) {
         return;
@@ -154,10 +157,10 @@ inline void accumulatePreparedCraterContribution(const ImpactCraterRecord& crate
     }
 }
 
-inline void accumulateSingleCraterContribution(const ImpactCraterRecord& crater,
-                                               const core::Vector3Double& queryDirection, double planetRadiusMeters,
-                                               ImpactCraterSample& sampleInOut,
-                                               double& weightedEjectaDepthNumeratorInOut) noexcept {
+inline void accumulateSingleCraterContribution(
+    const ImpactCraterRecord& crater, const core::Vector3Double& queryDirection, double planetRadiusMeters,
+    ImpactCraterSample& sampleInOut, double& weightedEjectaDepthNumeratorInOut,
+    double surfaceGravityMetersPerSecondSquared = earthReferenceSurfaceGravityMetersPerSecondSquared) noexcept {
     const double outerBoundingRadiusMeters = computeCraterMaximumBoundingRadiusMeters(crater);
     if (!(outerBoundingRadiusMeters > 0.0) || !(planetRadiusMeters > 0.0)) {
         return;
@@ -173,7 +176,7 @@ inline void accumulateSingleCraterContribution(const ImpactCraterRecord& crater,
 
     const PreparedObliqueCraterGeometry geometry = prepareObliqueCraterGeometry(crater);
     accumulatePreparedCraterContribution(crater, geometry, queryDirection, planetRadiusMeters, sampleInOut,
-                                         weightedEjectaDepthNumeratorInOut);
+                                         weightedEjectaDepthNumeratorInOut, surfaceGravityMetersPerSecondSquared);
 }
 
 [[nodiscard]] inline ImpactCraterRecord synthesizeMesoscaleCraterRecord(

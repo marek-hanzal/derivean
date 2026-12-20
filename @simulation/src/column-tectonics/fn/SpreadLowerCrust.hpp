@@ -321,8 +321,9 @@ inline void accumulateLowerCrustalSpreadingFluxes(const planetColumns::PlanetCol
         const std::uint32_t donor = signedMass > 0.0 ? edge.firstCellIndex : edge.secondCellIndex;
         const std::uint32_t receiver = signedMass > 0.0 ? edge.secondCellIndex : edge.firstCellIndex;
         const double spreadMass = std::abs(signedMass);
-        const double donorCrustMass =
-            std::max(columns.basaltMassKilograms[donor] + columns.felsicMassKilograms[donor], 1.0);
+        const double donorCrustMass = std::max(columns.basaltMassKilograms[donor] + columns.felsicMassKilograms[donor] +
+                                                   columns.surfaceIronMassKilograms[donor],
+                                               1.0);
         const double spreadCrustEnergy = spreadMass * (columns.crustInternalEnergyJoules[donor] / donorCrustMass);
         const double receiverMantleMass = std::max(columns.mantleMassKilograms[receiver], 1.0);
         const double spreadMantleEnergy =

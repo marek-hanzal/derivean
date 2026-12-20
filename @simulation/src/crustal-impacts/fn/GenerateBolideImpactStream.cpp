@@ -1,5 +1,9 @@
+// Cohesive deterministic macro bolide stream generator (~291 lines): resolves EOS projectile species composition and
+// enumerates dt-invariant Poisson arrivals in exact 788,940,000,000 s (25 kyr) integer buckets so both Deep-Time and
+// Day-Time share sub-millisecond query-independent arrival timestamps across 0..4.568 Gyr.
 #include "crustal-impacts/fn/GenerateBolideImpactStream.hpp"
 
+#include "chronology/constant/JulianTime.hpp"
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
 
@@ -12,8 +16,18 @@
 namespace derivean::simulation::crustalImpacts {
 namespace {
 
-constexpr std::uint64_t fallbackNonZeroBombardmentSeed = 0x517CC1B727220A95ULL;
 constexpr std::uint64_t bucketDomainMixingConstant = 0xA24BAED4963EE407ULL;
+constexpr std::int64_t bolideFluxTimeBucketWholeSeconds = 25'000LL * chronology::secondsPerJulianYear;
+
+[[nodiscard]] bool isTimestampBefore(std::int64_t leftWhole, double leftFractional, std::int64_t rightWhole,
+                                     double rightFractional) noexcept {
+    return leftWhole < rightWhole || (leftWhole == rightWhole && leftFractional < rightFractional);
+}
+
+[[nodiscard]] bool isTimestampAtOrAfter(std::int64_t leftWhole, double leftFractional, std::int64_t rightWhole,
+                                        double rightFractional) noexcept {
+    return !isTimestampBefore(leftWhole, leftFractional, rightWhole, rightFractional);
+}
 
 [[nodiscard]] core::Vector3Double sampleUniformSphereDirection(std::uint64_t hashFirst,
                                                                std::uint64_t hashSecond) noexcept {
@@ -79,6 +93,7 @@ BolideSpeciesCatalog resolveBolideSpeciesCatalog(std::span<const thermodynamics:
             catalog.metallicIronSolidusTemperatureKelvin = solidusKelvin;
             catalog.metallicIronSpecificHeatJoulesPerKilogramKelvin = specificHeat;
             catalog.metallicIronLatentHeatJoulesPerKilogram = latentHeat;
+            catalog.metallicSpeciesIronMassFraction = 1.0;
         } else if (equation.partialMeltProductComponent != 0U && equation.metamorphicProductComponent == 0U &&
                    density > bestPrimitiveSilicateDensity) {
             bestPrimitiveSilicateDensity = density;
@@ -87,6 +102,7 @@ BolideSpeciesCatalog resolveBolideSpeciesCatalog(std::span<const thermodynamics:
             catalog.silicateChondriticSolidusTemperatureKelvin = solidusKelvin;
             catalog.silicateChondriticSpecificHeatJoulesPerKilogramKelvin = specificHeat;
             catalog.silicateChondriticLatentHeatJoulesPerKilogram = latentHeat;
+            catalog.silicateSpeciesIronMassFraction = 0.0;
         } else if (bestPrimitiveSilicateDensity == 0.0) {
             const double distanceToChondrite = std::abs(density - 3300.0);
             if (distanceToChondrite < bestFallbackSilicateDistance) {
@@ -96,6 +112,7 @@ BolideSpeciesCatalog resolveBolideSpeciesCatalog(std::span<const thermodynamics:
                 catalog.silicateChondriticSolidusTemperatureKelvin = solidusKelvin;
                 catalog.silicateChondriticSpecificHeatJoulesPerKilogramKelvin = specificHeat;
                 catalog.silicateChondriticLatentHeatJoulesPerKilogram = latentHeat;
+                catalog.silicateSpeciesIronMassFraction = 0.0;
             }
         }
     }
@@ -107,6 +124,7 @@ BolideSpeciesCatalog resolveBolideSpeciesCatalog(std::span<const thermodynamics:
         catalog.silicateChondriticSpecificHeatJoulesPerKilogramKelvin =
             catalog.metallicIronSpecificHeatJoulesPerKilogramKelvin;
         catalog.silicateChondriticLatentHeatJoulesPerKilogram = catalog.metallicIronLatentHeatJoulesPerKilogram;
+        catalog.silicateSpeciesIronMassFraction = catalog.metallicSpeciesIronMassFraction;
     }
     if (catalog.metallicIronSpeciesKey == 0U && catalog.silicateChondriticSpeciesKey != 0U) {
         catalog.metallicIronSpeciesKey = catalog.silicateChondriticSpeciesKey;
@@ -115,38 +133,43 @@ BolideSpeciesCatalog resolveBolideSpeciesCatalog(std::span<const thermodynamics:
         catalog.metallicIronSpecificHeatJoulesPerKilogramKelvin =
             catalog.silicateChondriticSpecificHeatJoulesPerKilogramKelvin;
         catalog.metallicIronLatentHeatJoulesPerKilogram = catalog.silicateChondriticLatentHeatJoulesPerKilogram;
+        catalog.metallicSpeciesIronMassFraction = catalog.silicateSpeciesIronMassFraction;
     }
     return catalog;
 }
 
-std::vector<PhysicalBolideImpactEvent> generateBolideImpactStream(std::uint64_t bombardmentSeed, double beginSeconds,
-                                                                  double endSeconds, double planetRadiusMeters,
-                                                                  double escapeVelocityMetersPerSecond,
-                                                                  const BolideSpeciesCatalog& speciesCatalog) {
+std::vector<PhysicalBolideImpactEvent> generateBolideImpactStreamInExactWindow(
+    std::uint64_t bombardmentSeed, std::int64_t beginWholeSeconds, double beginFractionalSeconds,
+    std::int64_t endWholeSeconds, double endFractionalSeconds, double planetRadiusMeters,
+    double escapeVelocityMetersPerSecond, const BolideSpeciesCatalog& speciesCatalog) {
     std::vector<PhysicalBolideImpactEvent> events;
-    if (!(endSeconds > beginSeconds) || !(planetRadiusMeters > 0.0) || !std::isfinite(beginSeconds) ||
-        !std::isfinite(endSeconds)) {
+    if (!(planetRadiusMeters > 0.0) || !std::isfinite(beginFractionalSeconds) || !std::isfinite(endFractionalSeconds)) {
         return events;
     }
 
-    const std::uint64_t effectiveSeed = bombardmentSeed != 0U ? bombardmentSeed : fallbackNonZeroBombardmentSeed;
-    const double clampedBeginSeconds = std::max(beginSeconds, 0.0);
-    const double clampedEndSeconds = std::max(endSeconds, clampedBeginSeconds);
-    if (!(clampedEndSeconds > clampedBeginSeconds)) {
+    const double maximumFractionalSecond = std::nextafter(1.0, 0.0);
+    std::int64_t clampedBeginWhole = beginWholeSeconds < 0 ? 0 : beginWholeSeconds;
+    double clampedBeginFractional =
+        beginWholeSeconds < 0 ? 0.0 : std::clamp(beginFractionalSeconds, 0.0, maximumFractionalSecond);
+    std::int64_t clampedEndWhole = endWholeSeconds < 0 ? 0 : endWholeSeconds;
+    double clampedEndFractional =
+        endWholeSeconds < 0 ? 0.0 : std::clamp(endFractionalSeconds, 0.0, maximumFractionalSecond);
+    if (!isTimestampBefore(clampedBeginWhole, clampedBeginFractional, clampedEndWhole, clampedEndFractional)) {
         return events;
     }
 
+    const std::uint64_t effectiveSeed = canonicalizeBombardmentSeed(bombardmentSeed);
     const double safeEscapeSpeed = std::max(escapeVelocityMetersPerSecond, 0.0);
     const double escapeSpeedSquared = safeEscapeSpeed * safeEscapeSpeed;
-    const auto firstBucketIndex =
-        static_cast<std::uint64_t>(std::floor(clampedBeginSeconds / bolideFluxTimeBucketSeconds));
+    const auto firstBucketIndex = static_cast<std::uint64_t>(clampedBeginWhole / bolideFluxTimeBucketWholeSeconds);
 
     for (std::uint64_t bucketIndex = firstBucketIndex;; ++bucketIndex) {
-        const double bucketStartSeconds = static_cast<double>(bucketIndex) * bolideFluxTimeBucketSeconds;
-        if (!(bucketStartSeconds < clampedEndSeconds)) {
+        const std::int64_t bucketStartWhole = static_cast<std::int64_t>(bucketIndex) * bolideFluxTimeBucketWholeSeconds;
+        if (!isTimestampBefore(bucketStartWhole, 0.0, clampedEndWhole, clampedEndFractional)) {
             break;
         }
-        const double bucketEndSeconds = static_cast<double>(bucketIndex + 1ULL) * bolideFluxTimeBucketSeconds;
+        const double bucketStartSeconds = static_cast<double>(bucketStartWhole);
+        const double bucketEndSeconds = static_cast<double>(bucketStartWhole + bolideFluxTimeBucketWholeSeconds);
         const double expectedBucketBolides =
             integrateExpectedMacroImpactCount(bucketStartSeconds, bucketEndSeconds, planetRadiusMeters);
         if (!(expectedBucketBolides > 0.0)) {
@@ -156,7 +179,7 @@ std::vector<PhysicalBolideImpactEvent> generateBolideImpactStream(std::uint64_t 
         std::uint64_t bucketStream = advanceDeterministicImpactHash(
             effectiveSeed ^ (bucketIndex * 0x9E3779B97F4A7C15ULL) ^ bucketDomainMixingConstant);
         const std::uint32_t bucketBolideCount = sampleDeterministicPoissonCount(expectedBucketBolides, bucketStream);
-        const double upperTimeBound = std::nextafter(bucketEndSeconds, bucketStartSeconds);
+        const double upperLocalOffsetSeconds = std::nextafter(bolideFluxTimeBucketSeconds, 0.0);
 
         for (std::uint32_t localIndex = 0U; localIndex < bucketBolideCount; ++localIndex) {
             bucketStream = advanceDeterministicImpactHash(bucketStream);
@@ -176,11 +199,19 @@ std::vector<PhysicalBolideImpactEvent> generateBolideImpactStream(std::uint64_t 
             bucketStream = advanceDeterministicImpactHash(bucketStream);
             const double uniformComposition = hashToUnitOpenClosedDouble(bucketStream);
 
-            const double impactTimeSeconds = std::clamp(bucketStartSeconds + uniformTime * bolideFluxTimeBucketSeconds,
-                                                        bucketStartSeconds, upperTimeBound);
-            if (!(impactTimeSeconds >= clampedBeginSeconds && impactTimeSeconds < clampedEndSeconds)) {
+            const double localOffsetSeconds =
+                std::clamp(uniformTime * bolideFluxTimeBucketSeconds, 0.0, upperLocalOffsetSeconds);
+            const double offsetWholeFloor = std::floor(localOffsetSeconds);
+            const std::int64_t impactWholeSeconds = bucketStartWhole + static_cast<std::int64_t>(offsetWholeFloor);
+            const double impactFractionalSeconds =
+                std::clamp(localOffsetSeconds - offsetWholeFloor, 0.0, maximumFractionalSecond);
+            if (!isTimestampAtOrAfter(impactWholeSeconds, impactFractionalSeconds, clampedBeginWhole,
+                                      clampedBeginFractional) ||
+                !isTimestampBefore(impactWholeSeconds, impactFractionalSeconds, clampedEndWhole,
+                                   clampedEndFractional)) {
                 continue;
             }
+            const double impactTimeSeconds = static_cast<double>(impactWholeSeconds) + impactFractionalSeconds;
 
             const core::Vector3Double impactDirectionUnit =
                 sampleUniformSphereDirection(hashDirectionFirst, hashDirectionSecond);
@@ -216,6 +247,8 @@ std::vector<PhysicalBolideImpactEvent> generateBolideImpactStream(std::uint64_t 
 
             events.push_back(PhysicalBolideImpactEvent{
                 .impactTimeSeconds = impactTimeSeconds,
+                .impactWholeSeconds = impactWholeSeconds,
+                .impactFractionalSeconds = impactFractionalSeconds,
                 .impactDirectionUnit = impactDirectionUnit,
                 .projectileMassKilograms = projectileMassKilograms,
                 .projectileDensityKilogramsPerCubicMeter = projectileDensity,
@@ -228,12 +261,31 @@ std::vector<PhysicalBolideImpactEvent> generateBolideImpactStream(std::uint64_t 
         }
     }
 
-    std::ranges::sort(events, [](const PhysicalBolideImpactEvent& left,
-                                 const PhysicalBolideImpactEvent& right) noexcept {
-        return std::tie(left.impactTimeSeconds, left.impactDirectionUnit.coordinateX, left.projectileMassKilograms) <
-               std::tie(right.impactTimeSeconds, right.impactDirectionUnit.coordinateX, right.projectileMassKilograms);
-    });
+    std::ranges::sort(events,
+                      [](const PhysicalBolideImpactEvent& left, const PhysicalBolideImpactEvent& right) noexcept {
+                          return std::tie(left.impactWholeSeconds, left.impactFractionalSeconds,
+                                          left.impactDirectionUnit.coordinateX, left.projectileMassKilograms) <
+                                 std::tie(right.impactWholeSeconds, right.impactFractionalSeconds,
+                                          right.impactDirectionUnit.coordinateX, right.projectileMassKilograms);
+                      });
     return events;
+}
+
+std::vector<PhysicalBolideImpactEvent> generateBolideImpactStream(std::uint64_t bombardmentSeed, double beginSeconds,
+                                                                  double endSeconds, double planetRadiusMeters,
+                                                                  double escapeVelocityMetersPerSecond,
+                                                                  const BolideSpeciesCatalog& speciesCatalog) {
+    if (!(endSeconds > beginSeconds) || !std::isfinite(beginSeconds) || !std::isfinite(endSeconds)) {
+        return {};
+    }
+    const double safeBegin = std::max(beginSeconds, 0.0);
+    const double safeEnd = std::max(endSeconds, safeBegin);
+    const double beginFloor = std::floor(safeBegin);
+    const double endFloor = std::floor(safeEnd);
+    return generateBolideImpactStreamInExactWindow(bombardmentSeed, static_cast<std::int64_t>(beginFloor),
+                                                   safeBegin - beginFloor, static_cast<std::int64_t>(endFloor),
+                                                   safeEnd - endFloor, planetRadiusMeters,
+                                                   escapeVelocityMetersPerSecond, speciesCatalog);
 }
 
 } // namespace derivean::simulation::crustalImpacts

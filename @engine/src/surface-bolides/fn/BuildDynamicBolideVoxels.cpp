@@ -418,20 +418,25 @@ PersistentBolideCraterEdit buildPersistentBolideCraterEdit(const UpcomingBolideF
         .crater = forecast.predictedCrater,
         .preparedGeometry = preparedGeometry,
         .planetRadiusMeters = safeRadiusMeters,
+        .surfaceGravityMetersPerSecondSquared = std::clamp(surfaceGravityMetersPerSecondSquared, 0.1, 100.0),
         .outerBoundingRadiusMeters = outerRadiusMeters,
         .minimumNormalDot = std::cos(angularExtentRadians),
         .peakShockFloorTemperatureKelvin = forecast.predictedPeakShockFloorTemperatureKelvin,
         .ambientFloorTemperatureKelvin = std::max(ambientSurfaceTemperatureKelvin, 120.0),
         .radiativeCoolingRateCoefficient = coolingRateCoefficient,
         .impactMeltVolumeCubicMeters = forecast.predictedImpactMeltVolumeCubicMeters,
-        .shockThermalEnergyJoules = 0.35 * forecast.kineticEnergyJoules *
-                                    (0.40 + 0.60 * std::clamp(std::sin(forecast.impactAngleRadians), 0.05, 1.0)),
+        .shockThermalEnergyJoules =
+            forecast.predictedShockThermalEnergyJoules > 0.0
+                ? forecast.predictedShockThermalEnergyJoules
+                : (0.35 * forecast.kineticEnergyJoules *
+                   (0.40 + 0.60 * std::clamp(std::sin(forecast.impactAngleRadians), 0.001, 1.0))),
         .excavationDurationSeconds =
             computeMaxwellCraterExcavationDurationSeconds(rimRadiusMeters, surfaceGravityMetersPerSecondSquared),
         .lastCommittedExcavationStep = 0,
         .floorMatteAlbedoRgb = quenchedFloorAlbedo,
         .ejectaMatteAlbedoRgb = excavatedEjectaAlbedo,
         .isMetallicIron = forecast.isMetallicIron,
+        .isMacroStreamEvent = forecast.isMacroStreamEvent,
     };
 }
 

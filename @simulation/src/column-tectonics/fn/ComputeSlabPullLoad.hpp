@@ -58,9 +58,15 @@ namespace derivean::simulation::columnTectonics {
         eclogitizedBasaltThickness;
     const double felsicBuoyancy = (mantleDensity - planetColumns::referenceFelsicDensityKilogramsPerCubicMeter) *
                                   columns.felsicThicknessMeters[columnIndex];
+    const double area = std::max(columns.grid->cellAreasSquareMeters[columnIndex], 1.0);
+    const double ironThickness = columns.surfaceIronMassKilograms[columnIndex] /
+                                 (planetColumns::referenceIronDensityKilogramsPerCubicMeter * area);
+    const double ironExcessLoad =
+        std::max(0.0, planetColumns::referenceIronDensityKilogramsPerCubicMeter - mantleDensity) * ironThickness;
     const double keelBuoyancy = planetColumns::cratonicKeelDensityDeficitKilogramsPerCubicMeter *
                                 columns.cratonicKeelThicknessMeters[columnIndex];
-    return std::max(0.0, thermalExcessLoad + eclogiteExcessLoad - basaltBuoyancy - felsicBuoyancy - keelBuoyancy);
+    return std::max(0.0, thermalExcessLoad + eclogiteExcessLoad + ironExcessLoad - basaltBuoyancy - felsicBuoyancy -
+                             keelBuoyancy);
 }
 
 namespace detail {

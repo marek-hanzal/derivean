@@ -1,0 +1,388 @@
+// Cohesive parallel RK2 semi-Lagrangian impact catalog advection and dt-independent resurfacing owner (~382 lines):
+// reuses double-buffered thread-local snapshots only when plates move, advects surface generations, material origins,
+// fluence, burial, degradation, and strictly monotonic cohort history tracks with exact 1T == NT parity, then advances
+// macro craters causally via EvolveMacroCraterCatalog.
+#include "column-impacts/constant/ColumnImpactConstants.hpp"
+#include "column-impacts/fn/EvolveColumnImpacts.hpp"
+#include "column-impacts/fn/EvolveMacroCraterCatalog.hpp"
+#include "column-impacts/fn/InterpolateColumnPlateVelocity.hpp"
+#include "column-impacts/fn/SampleColumnImpactProperties.hpp"
+#include "column-impacts/fn/ValidateColumnImpactCatalog.hpp"
+#include "crustal-impacts/constant/ImpactScalingConstants.hpp"
+#include "crustal-impacts/fn/ImpactCraterScaling.hpp"
+#include "crustal-impacts/fn/MaterialCoordinateMapping.hpp"
+#include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "vector/fn/Vector3DoubleOperations.hpp"
+#include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <utility>
+#include <vector>
+
+namespace derivean::simulation::columnImpacts {
+namespace {
+
+struct CatalogAdvectionWorkspace {
+    std::vector<core::Vector3Double> cellPlateVelocityVectors;
+    std::vector<std::uint8_t> chunkHasMotion;
+    std::vector<std::uint32_t> priorGenerationIdentifier;
+    std::vector<float> priorFluence;
+    std::vector<float> priorBurial;
+    std::vector<float> priorDegradation;
+    std::vector<crustalImpacts::CellImpactHistoryTrack> priorTracks;
+    std::vector<float> priorOriginX;
+    std::vector<float> priorOriginY;
+    std::vector<float> priorOriginZ;
+};
+
+// Synchronizes an advected donor CellImpactHistoryTrack monotonically to interpolated (fluence, burial, opticalDepth)
+// so cohort queries remain strictly non-decreasing and well-defined across semi-Lagrangian float rounding.
+inline void synchronizeTrackToAdvectedEndpoints(crustalImpacts::CellImpactHistoryTrack& track, double advectedFluence,
+                                                double advectedBurial, double advectedOpticalDepth) noexcept {
+    if (!(advectedFluence > 0.0) && !(advectedBurial > 0.0) && !(advectedOpticalDepth > 0.0)) {
+        track = crustalImpacts::CellImpactHistoryTrack{};
+        return;
+    }
+    if (track.knotCount == 0U || track.knotCount > crustalImpacts::maximumCellImpactHistoryKnotCount) {
+        track = crustalImpacts::CellImpactHistoryTrack{};
+        crustalImpacts::appendCellImpactHistoryKnot(track, advectedFluence, advectedBurial, advectedOpticalDepth);
+        return;
+    }
+    const auto& last = track.knots[track.knotCount - 1U];
+    const double lastFluence = static_cast<double>(last.fluencePerSquareKilometer);
+    const double lastBurial = static_cast<double>(last.cumulativeBurialDepthMeters);
+    const double lastOptical = static_cast<double>(last.cumulativeDegradationOpticalDepth);
+    const double fluenceScale = lastFluence > 1.0e-12 ? (advectedFluence / lastFluence) : 1.0;
+    const double burialScale = lastBurial > 1.0e-12 ? (advectedBurial / lastBurial) : 1.0;
+    const double opticalScale = lastOptical > 1.0e-12 ? (advectedOpticalDepth / lastOptical) : 1.0;
+    const float endpointFluence = static_cast<float>(std::max(0.0, advectedFluence));
+    const float endpointBurial = static_cast<float>(std::max(0.0, advectedBurial));
+    const float endpointOptical = static_cast<float>(std::max(0.0, advectedOpticalDepth));
+    float runningFluence = 0.0F;
+    float runningBurial = 0.0F;
+    float runningOptical = 0.0F;
+    for (std::uint8_t slot = 0U; slot < track.knotCount; ++slot) {
+        auto& knot = track.knots[slot];
+        runningFluence = std::clamp(
+            static_cast<float>(std::max(0.0, static_cast<double>(knot.fluencePerSquareKilometer) * fluenceScale)),
+            runningFluence, endpointFluence);
+        runningBurial = std::clamp(
+            static_cast<float>(std::max(0.0, static_cast<double>(knot.cumulativeBurialDepthMeters) * burialScale)),
+            runningBurial, endpointBurial);
+        runningOptical =
+            std::clamp(static_cast<float>(
+                           std::max(0.0, static_cast<double>(knot.cumulativeDegradationOpticalDepth) * opticalScale)),
+                       runningOptical, endpointOptical);
+        knot.fluencePerSquareKilometer = runningFluence;
+        knot.cumulativeBurialDepthMeters = runningBurial;
+        knot.cumulativeDegradationOpticalDepth = runningOptical;
+    }
+    track.knots[track.knotCount - 1U] = crustalImpacts::CellImpactHistoryKnot{
+        .fluencePerSquareKilometer = endpointFluence,
+        .cumulativeBurialDepthMeters = endpointBurial,
+        .cumulativeDegradationOpticalDepth = endpointOptical,
+    };
+}
+
+} // namespace
+
+std::expected<void, std::string> advectAndRelaxColumnImpactCatalog(
+    planetColumns::PlanetColumns& columns, const time::PhysicalInterval& interval,
+    const ColumnImpactSurfaceResurfacing& surfaceResurfacing, const NewlyCreatedMacroCraters* newlyCreated,
+    std::stop_token cancellation, core::WorkQueue* workQueue) {
+    if (auto valid = validateCatalogStructureForEvolution(columns); !valid) {
+        return std::unexpected(std::move(valid.error()));
+    }
+    const double durationSeconds = interval.durationSeconds.toDouble();
+    if (!std::isfinite(durationSeconds) || !(durationSeconds > 0.0)) {
+        return std::unexpected("Column impacts catalog evolution requires a positive step duration");
+    }
+    if (cancellation.stop_requested()) {
+        return std::unexpected("Column impacts evolution cancelled");
+    }
+
+    const auto& grid = *columns.grid;
+    const std::uint32_t cellCount = grid.totalCellCount;
+    auto& catalog = columns.impactCraters;
+    const double beginSeconds = interval.beginSeconds.toDouble();
+    const double endSeconds = (interval.beginSeconds + interval.durationSeconds).toDouble();
+    const double planetRadiusMeters = std::max(columns.parameters.referenceRadiusMeters, 1.0);
+    const double gravityMetersPerSecondSquared =
+        std::clamp(columns.parameters.surfaceGravityMetersPerSecondSquared, 0.1, 100.0);
+    const double stepFluencePerSquareKilometer =
+        columns.parameters.enableBolideBombardment
+            ? crustalImpacts::integrateBombardmentFluencePerSquareKilometer(beginSeconds, endSeconds)
+            : 0.0;
+
+    thread_local CatalogAdvectionWorkspace threadLocalWorkspace{};
+    // Bind caller-thread workspace via automatic pointer so WorkQueue worker lambdas never resolve their own empty TLS.
+    CatalogAdvectionWorkspace* const workspacePointer = &threadLocalWorkspace;
+    CatalogAdvectionWorkspace& workspace = *workspacePointer;
+    workspace.cellPlateVelocityVectors.resize(cellCount);
+    const std::size_t chunkCount =
+        planetColumns::computeDeterministicChunkCount(cellCount, planetColumns::deterministicColumnChunkSize);
+    workspace.chunkHasMotion.assign(chunkCount, 0U);
+
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            std::uint8_t localMotion = 0U;
+            for (std::size_t index = beginIndex; index < endIndex; ++index) {
+                const double velocityEast = columns.plateVelocityEastMetersPerSecond[index];
+                const double velocityNorth = columns.plateVelocityNorthMetersPerSecond[index];
+                if (velocityEast != 0.0 || velocityNorth != 0.0) {
+                    localMotion = 1U;
+                    workspace.cellPlateVelocityVectors[index] =
+                        core::addVectors(core::scaleVector(grid.cellEastTangents[index], velocityEast),
+                                         core::scaleVector(grid.cellNorthTangents[index], velocityNorth));
+                } else {
+                    workspace.cellPlateVelocityVectors[index] = core::Vector3Double{};
+                }
+            }
+            workspace.chunkHasMotion[chunkIndex] = localMotion;
+        });
+    const bool hasAnyPlateMotion = std::ranges::any_of(workspace.chunkHasMotion, [](std::uint8_t flag) noexcept {
+        return flag != 0U;
+    });
+
+    // Double-buffer catalog arrays only when plates move; stationary steps update each cell strictly in place.
+    if (hasAnyPlateMotion) {
+        workspace.priorGenerationIdentifier = catalog.cellSurfaceGenerationId;
+        workspace.priorFluence = catalog.cellImpactFluencePerSquareKilometer;
+        workspace.priorBurial = catalog.cellImpactBurialDepthMeters;
+        workspace.priorDegradation = catalog.cellImpactDegradation;
+        workspace.priorTracks = catalog.cellImpactHistoryTracks;
+        workspace.priorOriginX = catalog.cellMaterialOriginX;
+        workspace.priorOriginY = catalog.cellMaterialOriginY;
+        workspace.priorOriginZ = catalog.cellMaterialOriginZ;
+    }
+
+    const auto& sourceGenerationIdentifier =
+        hasAnyPlateMotion ? workspace.priorGenerationIdentifier : catalog.cellSurfaceGenerationId;
+    const auto& sourceFluence =
+        hasAnyPlateMotion ? workspace.priorFluence : catalog.cellImpactFluencePerSquareKilometer;
+    const auto& sourceBurial = hasAnyPlateMotion ? workspace.priorBurial : catalog.cellImpactBurialDepthMeters;
+    const auto& sourceDegradation = hasAnyPlateMotion ? workspace.priorDegradation : catalog.cellImpactDegradation;
+    const auto& sourceTracks = hasAnyPlateMotion ? workspace.priorTracks : catalog.cellImpactHistoryTracks;
+    const auto& sourceOriginX = hasAnyPlateMotion ? workspace.priorOriginX : catalog.cellMaterialOriginX;
+    const auto& sourceOriginY = hasAnyPlateMotion ? workspace.priorOriginY : catalog.cellMaterialOriginY;
+    const auto& sourceOriginZ = hasAnyPlateMotion ? workspace.priorOriginZ : catalog.cellMaterialOriginZ;
+
+    const auto readSourceOrigin = [&](std::uint32_t cellIndex) noexcept -> core::Vector3Double {
+        const core::Vector3Double raw{static_cast<double>(sourceOriginX[cellIndex]),
+                                      static_cast<double>(sourceOriginY[cellIndex]),
+                                      static_cast<double>(sourceOriginZ[cellIndex])};
+        const double lengthSquared = core::computeDotProduct(raw, raw);
+        return lengthSquared > 1.0e-12 ? core::scaleVector(raw, 1.0 / std::sqrt(lengthSquared))
+                                       : grid.cellDirections[cellIndex];
+    };
+
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+        [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            std::uint32_t triangleHint = std::numeric_limits<std::uint32_t>::max();
+            for (std::size_t index = beginIndex; index < endIndex; ++index) {
+                const auto cellIndex = static_cast<std::uint32_t>(index);
+                const double competence = computeColumnSolidCrustCompetence(columns, cellIndex);
+                const auto& cellDirection = grid.cellDirections[cellIndex];
+
+                if (!(competence > 0.0)) {
+                    const std::uint32_t previousGeneration = sourceGenerationIdentifier[cellIndex];
+                    catalog.cellImpactFluencePerSquareKilometer[cellIndex] = 0.0F;
+                    catalog.cellImpactBurialDepthMeters[cellIndex] = 0.0F;
+                    catalog.cellImpactDegradation[cellIndex] = 0.0F;
+                    catalog.cellImpactHistoryTracks[cellIndex] = crustalImpacts::CellImpactHistoryTrack{};
+                    catalog.cellMaterialOriginX[cellIndex] = static_cast<float>(cellDirection.coordinateX);
+                    catalog.cellMaterialOriginY[cellIndex] = static_cast<float>(cellDirection.coordinateY);
+                    catalog.cellMaterialOriginZ[cellIndex] = static_cast<float>(cellDirection.coordinateZ);
+                    catalog.cellSurfaceGenerationId[cellIndex] =
+                        (previousGeneration & 1U) == 0U ? (previousGeneration + 1U) : previousGeneration;
+                    continue;
+                }
+
+                std::uint32_t advectedGeneration = sourceGenerationIdentifier[cellIndex];
+                if ((advectedGeneration & 1U) == 1U) {
+                    advectedGeneration += 1U;
+                }
+                core::Vector3Double advectedOrigin = readSourceOrigin(cellIndex);
+                double advectedFluence = std::max(static_cast<double>(sourceFluence[cellIndex]), 0.0);
+                double advectedBurial = std::max(static_cast<double>(sourceBurial[cellIndex]), 0.0);
+                double advectedOpticalDepth =
+                    readPriorDegradationOpticalDepth(sourceTracks[cellIndex], sourceDegradation[cellIndex]);
+                crustalImpacts::CellImpactHistoryTrack advectedTrack = sourceTracks[cellIndex];
+
+                if (hasAnyPlateMotion) {
+                    const auto& velocityStart = workspace.cellPlateVelocityVectors[cellIndex];
+                    const core::Vector3Double midpointDirection = core::normalizeVector(core::addVectors(
+                        cellDirection,
+                        core::scaleVector(velocityStart, (-0.5 * durationSeconds) / planetRadiusMeters)));
+                    const core::Vector3Double velocityMidpoint = interpolateTangentPlateVelocity(
+                        grid, workspace.cellPlateVelocityVectors, midpointDirection, triangleHint);
+                    const core::Vector3Double departureDirection = core::normalizeVector(core::addVectors(
+                        cellDirection, core::scaleVector(velocityMidpoint, (-durationSeconds) / planetRadiusMeters)));
+                    const auto departureLocation =
+                        world::voronoiSphere::locateDelaunayBarycentricWithHint(grid, departureDirection, triangleHint);
+
+                    std::uint32_t dominantSolidGeneration = std::numeric_limits<std::uint32_t>::max();
+                    double dominantWeight = -1.0;
+                    for (std::size_t corner = 0U; corner < 3U; ++corner) {
+                        const std::uint32_t vertex = departureLocation.vertexCellIndices[corner];
+                        const std::uint32_t vertexGeneration = sourceGenerationIdentifier[vertex];
+                        if ((vertexGeneration & 1U) != 0U) {
+                            continue;
+                        }
+                        double totalGenerationWeight = 0.0;
+                        for (std::size_t probe = 0U; probe < 3U; ++probe) {
+                            if (sourceGenerationIdentifier[departureLocation.vertexCellIndices[probe]] ==
+                                vertexGeneration) {
+                                totalGenerationWeight += departureLocation.barycentricWeights[probe];
+                            }
+                        }
+                        if (totalGenerationWeight > dominantWeight) {
+                            dominantWeight = totalGenerationWeight;
+                            dominantSolidGeneration = vertexGeneration;
+                        }
+                    }
+
+                    if (dominantSolidGeneration != std::numeric_limits<std::uint32_t>::max()) {
+                        advectedGeneration = dominantSolidGeneration;
+                        const bool allMatch = sourceGenerationIdentifier[departureLocation.vertexCellIndices[0U]] ==
+                                                  dominantSolidGeneration &&
+                                              sourceGenerationIdentifier[departureLocation.vertexCellIndices[1U]] ==
+                                                  dominantSolidGeneration &&
+                                              sourceGenerationIdentifier[departureLocation.vertexCellIndices[2U]] ==
+                                                  dominantSolidGeneration;
+
+                        double matchingWeightSum = 0.0;
+                        double blendedFluence = 0.0;
+                        double blendedBurial = 0.0;
+                        double blendedOptical = 0.0;
+                        core::Vector3Double blendedOrigin{};
+                        std::uint32_t anchorVertex = departureLocation.nearestCellIndex;
+                        double bestAnchorWeight = -1.0;
+                        std::uint32_t donorTrackVertex = departureLocation.nearestCellIndex;
+                        double bestDonorScore = -1.0;
+
+                        for (std::size_t corner = 0U; corner < 3U; ++corner) {
+                            const std::uint32_t vertex = departureLocation.vertexCellIndices[corner];
+                            if (sourceGenerationIdentifier[vertex] != dominantSolidGeneration) {
+                                continue;
+                            }
+                            const double weight = departureLocation.barycentricWeights[corner];
+                            matchingWeightSum += weight;
+                            const double vertexFluence = std::max(static_cast<double>(sourceFluence[vertex]), 0.0);
+                            blendedFluence += weight * vertexFluence;
+                            blendedBurial += weight * std::max(static_cast<double>(sourceBurial[vertex]), 0.0);
+                            blendedOptical += weight * readPriorDegradationOpticalDepth(sourceTracks[vertex],
+                                                                                        sourceDegradation[vertex]);
+                            const core::Vector3Double vertexOrigin = readSourceOrigin(vertex);
+                            blendedOrigin = core::addVectors(blendedOrigin, core::scaleVector(vertexOrigin, weight));
+                            if (weight > bestAnchorWeight) {
+                                bestAnchorWeight = weight;
+                                anchorVertex = vertex;
+                            }
+                            const double donorScore = weight * std::max(vertexFluence, 1.0e-12);
+                            if (donorScore > bestDonorScore) {
+                                bestDonorScore = donorScore;
+                                donorTrackVertex = vertex;
+                            }
+                        }
+
+                        if (matchingWeightSum > 1.0e-12) {
+                            advectedFluence = blendedFluence / matchingWeightSum;
+                            advectedBurial = blendedBurial / matchingWeightSum;
+                            advectedOpticalDepth = blendedOptical / matchingWeightSum;
+                            if (allMatch && core::computeDotProduct(blendedOrigin, blendedOrigin) > 1.0e-12) {
+                                advectedOrigin = core::normalizeVector(blendedOrigin);
+                            } else {
+                                advectedOrigin = crustalImpacts::rotateDirectionMinimal(
+                                    grid.cellDirections[anchorVertex], readSourceOrigin(anchorVertex),
+                                    departureDirection);
+                            }
+                            advectedTrack = sourceTracks[donorTrackVertex];
+                            synchronizeTrackToAdvectedEndpoints(advectedTrack, advectedFluence, advectedBurial,
+                                                                advectedOpticalDepth);
+                        }
+                    } else {
+                        advectedOrigin = cellDirection;
+                        advectedFluence = 0.0;
+                        advectedBurial = 0.0;
+                        advectedOpticalDepth = 0.0;
+                        advectedTrack = crustalImpacts::CellImpactHistoryTrack{};
+                    }
+                }
+
+                double resurfacingOpticalIncrement = 0.0;
+                if (cellIndex < surfaceResurfacing.cellStepResurfacingFraction.size()) {
+                    const double survival = std::clamp(
+                        1.0 - static_cast<double>(surfaceResurfacing.cellStepResurfacingFraction[cellIndex]), 0.0, 1.0);
+                    if (survival <= completeResurfacingSurvivalThreshold) {
+                        advectedGeneration += 2U;
+                        advectedOrigin = cellDirection;
+                        advectedFluence = 0.0;
+                        advectedBurial = 0.0;
+                        advectedOpticalDepth = 0.0;
+                        advectedTrack = crustalImpacts::CellImpactHistoryTrack{};
+                    } else if (survival < 1.0) {
+                        resurfacingOpticalIncrement = -std::log(survival);
+                    }
+                }
+
+                const double eruptiveBurialIncrement =
+                    cellIndex < surfaceResurfacing.cellStepEruptiveBurialMeters.size()
+                        ? std::max(0.0, static_cast<double>(surfaceResurfacing.cellStepEruptiveBurialMeters[cellIndex]))
+                        : 0.0;
+                const double addedFluence = stepFluencePerSquareKilometer * competence;
+                const double tectonicOpticalIncrement = (columns.strainRatePerSecond[cellIndex] * durationSeconds) /
+                                                        crustalImpacts::craterTectonicDegradationStrainScale;
+
+                const double updatedFluence = advectedFluence + addedFluence;
+                const double updatedBurial = std::min(advectedBurial + eruptiveBurialIncrement,
+                                                      crustalImpacts::maximumCumulativeBurialDepthMeters);
+                const double updatedOpticalDepth =
+                    advectedOpticalDepth + std::max(0.0, tectonicOpticalIncrement) + resurfacingOpticalIncrement;
+
+                catalog.cellSurfaceGenerationId[cellIndex] = advectedGeneration;
+                catalog.cellMaterialOriginX[cellIndex] = static_cast<float>(advectedOrigin.coordinateX);
+                catalog.cellMaterialOriginY[cellIndex] = static_cast<float>(advectedOrigin.coordinateY);
+                catalog.cellMaterialOriginZ[cellIndex] = static_cast<float>(advectedOrigin.coordinateZ);
+                catalog.cellImpactFluencePerSquareKilometer[cellIndex] = static_cast<float>(updatedFluence);
+                catalog.cellImpactBurialDepthMeters[cellIndex] = static_cast<float>(updatedBurial);
+                catalog.cellImpactDegradation[cellIndex] =
+                    static_cast<float>(std::clamp(1.0 - std::exp(-std::min(updatedOpticalDepth, 60.0)), 0.0, 1.0));
+                if (addedFluence > 0.0 || eruptiveBurialIncrement > 0.0 || tectonicOpticalIncrement > 0.0 ||
+                    resurfacingOpticalIncrement > 0.0) {
+                    crustalImpacts::appendCellImpactHistoryKnot(advectedTrack, updatedFluence, updatedBurial,
+                                                                updatedOpticalDepth);
+                }
+                catalog.cellImpactHistoryTracks[cellIndex] = advectedTrack;
+            }
+        });
+
+    if (cancellation.stop_requested()) {
+        return std::unexpected("Column impacts evolution cancelled");
+    }
+
+    if (auto evolvedCraters = evolveSurvivingSubResolutionMacroCraters(
+            columns, beginSeconds, endSeconds, durationSeconds, planetRadiusMeters, gravityMetersPerSecondSquared,
+            workspace.cellPlateVelocityVectors, hasAnyPlateMotion, surfaceResurfacing, newlyCreated, workQueue);
+        !evolvedCraters) {
+        return std::unexpected(std::move(evolvedCraters.error()));
+    }
+
+    const time::ExactSeconds intervalEnd = interval.beginSeconds + interval.durationSeconds;
+    catalog.elapsedBombardmentSeconds = endSeconds;
+    catalog.elapsedBombardmentWholeSeconds = intervalEnd.wholeSeconds;
+    catalog.elapsedBombardmentFractionalSeconds = intervalEnd.fractionalNumerator == 0U
+                                                      ? 0.0
+                                                      : (static_cast<double>(intervalEnd.fractionalNumerator) /
+                                                         static_cast<double>(intervalEnd.fractionalDenominator));
+    catalog.completedStepCount += 1U;
+    return {};
+}
+
+} // namespace derivean::simulation::columnImpacts

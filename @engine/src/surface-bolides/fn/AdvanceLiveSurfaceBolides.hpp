@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <glm/vec3.hpp>
 #include <optional>
 #include <span>
@@ -85,7 +86,8 @@ void synchronizeLiveSurfaceBolideSystem(LiveSurfaceBolideSystem& system, std::ui
                                         std::uint64_t matterRevision, std::uint64_t planetSeed,
                                         double planetRadiusMeters, double surfaceGravityMetersPerSecondSquared,
                                         double escapeVelocityMetersPerSecond,
-                                        const ExactBolideTimestamp& currentTimestamp);
+                                        const ExactBolideTimestamp& currentTimestamp,
+                                        const ExactBolideTimestamp& committedBombardmentTimestamp = {});
 
 // Evaluates exact gravitational ballistic position of an approaching bolide at timestamp so that
 // position(impactTimestamp) == impactGroundWorldPositionMeters identically (< 1e-6 m arrival error).
@@ -108,7 +110,9 @@ void activateIncomingBolideForForecast(LiveSurfaceBolideSystem& system, const Up
     const simulation::crustalImpacts::LocalImpactTargetProperties& defaultTarget,
     const simulation::crustalImpacts::BolideSpeciesCatalog& speciesCatalog, const glm::dvec3& observerDirectionUnit,
     double atmosphericPressureScale = 0.0, std::uint64_t forcedWatchEventIdentifier = 0U,
-    simulation::history::CausalHistoryLedger* historyLedger = nullptr);
+    simulation::history::CausalHistoryLedger* historyLedger = nullptr,
+    const std::function<simulation::crustalImpacts::LocalImpactTargetProperties(const core::Vector3Double&)>&
+        sampleTargetAtDirection = {});
 
 // Finalizes ownership handoff for landed liquid ejecta emitted by advanceLiveSurfaceBolideSystem: erases packets
 // absorbed by an active wet LocalSurfaceFlowPatch and conservatively commits every unabsorbed packet into

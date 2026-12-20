@@ -39,6 +39,7 @@ inline constexpr std::array<double, mesoscaleBandCount> mesoscaleBandSaturationF
     }
     const std::uint32_t beginOffset = spatialIndex.macroCellOffsets[nearestCellIndex];
     const std::uint32_t endOffset = spatialIndex.macroCellOffsets[nearestCellIndex + 1U];
+    const double gravityMetersPerSecondSquared = std::clamp(catalog.referenceGravityMetersPerSecondSquared, 0.1, 100.0);
     double weightedEjectaDepthNumerator = 0.0;
     for (std::uint32_t slot = beginOffset; slot < endOffset; ++slot) {
         const std::uint32_t craterIndex = spatialIndex.macroIndicesByCell[slot];
@@ -50,7 +51,7 @@ inline constexpr std::array<double, mesoscaleBandCount> mesoscaleBandSaturationF
             continue;
         }
         accumulateSingleCraterContribution(crater, unitDirection, spatialIndex.planetRadiusMeters, sample,
-                                           weightedEjectaDepthNumerator);
+                                           weightedEjectaDepthNumerator, gravityMetersPerSecondSquared);
     }
     if (sample.ejectaThicknessMeters > 0.0) {
         sample.excavatedEjectaStrataDepthMeters = weightedEjectaDepthNumerator / sample.ejectaThicknessMeters;
@@ -233,7 +234,8 @@ inline void accumulateMesoscaleImpactBandsAtDirection(const world::voronoiSphere
                             craterWorldCenter, diameterMeters, gravityMetersPerSecondSquared, burialFillMeters,
                             degradationFraction, ownerCell, impactAngleRadians, worldAzimuthRadians);
                         accumulateSingleCraterContribution(synthesized, unitDirection, planetRadiusMeters, sampleInOut,
-                                                           weightedEjectaDepthNumeratorInOut);
+                                                           weightedEjectaDepthNumeratorInOut,
+                                                           gravityMetersPerSecondSquared);
                     }
                 }
             }
@@ -251,6 +253,7 @@ inline void accumulateMesoscaleImpactBandsAtDirection(const world::voronoiSphere
     if (!spatialIndex.hasAnyActiveCraters || nearestCellIndex >= surfaceGrid.totalCellCount) {
         return sample;
     }
+    const double gravityMetersPerSecondSquared = std::clamp(catalog.referenceGravityMetersPerSecondSquared, 0.1, 100.0);
     double weightedEjectaDepthNumerator = 0.0;
     if (!catalog.macroCraters.empty() && nearestCellIndex + 1U < spatialIndex.macroCellOffsets.size()) {
         const std::uint32_t beginOffset = spatialIndex.macroCellOffsets[nearestCellIndex];
@@ -260,7 +263,7 @@ inline void accumulateMesoscaleImpactBandsAtDirection(const world::voronoiSphere
             if (craterIndex < catalog.macroCraters.size()) {
                 accumulateSingleCraterContribution(catalog.macroCraters[craterIndex], unitDirection,
                                                    spatialIndex.planetRadiusMeters, sample,
-                                                   weightedEjectaDepthNumerator);
+                                                   weightedEjectaDepthNumerator, gravityMetersPerSecondSquared);
             }
         }
     }
@@ -283,6 +286,7 @@ inline void accumulateMesoscaleImpactBandsAtDirection(const world::voronoiSphere
         return sample;
     }
 
+    const double gravityMetersPerSecondSquared = std::clamp(catalog.referenceGravityMetersPerSecondSquared, 0.1, 100.0);
     double weightedEjectaDepthNumerator = 0.0;
     if (!catalog.macroCraters.empty() && nearestCellIndex + 1U < spatialIndex.macroCellOffsets.size()) {
         const std::uint32_t beginOffset = spatialIndex.macroCellOffsets[nearestCellIndex];
@@ -292,7 +296,7 @@ inline void accumulateMesoscaleImpactBandsAtDirection(const world::voronoiSphere
             if (craterIndex < catalog.macroCraters.size()) {
                 accumulateSingleCraterContribution(catalog.macroCraters[craterIndex], unitDirection,
                                                    spatialIndex.planetRadiusMeters, sample,
-                                                   weightedEjectaDepthNumerator);
+                                                   weightedEjectaDepthNumerator, gravityMetersPerSecondSquared);
             }
         }
     }

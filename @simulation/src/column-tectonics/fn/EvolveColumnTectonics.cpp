@@ -17,10 +17,9 @@
 
 namespace derivean::simulation::columnTectonics {
 
-std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(planetColumns::PlanetColumns& columns,
-                                                                             const time::PhysicalInterval& interval,
-                                                                             std::stop_token cancellation,
-                                                                             core::WorkQueue* workQueue) {
+std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
+    planetColumns::PlanetColumns& columns, const time::PhysicalInterval& interval, std::stop_token cancellation,
+    core::WorkQueue* workQueue, ColumnSurfaceResurfacingOutput* surfaceResurfacingOut) {
     if (!columns.grid || columns.columnCount() == 0U) {
         return std::unexpected("Column tectonics evolution requires initialized PlanetColumns");
     }
@@ -37,6 +36,10 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(pla
     const std::size_t edgeCount = columns.edgeCount();
 
     ColumnTectonicsStepSummary summary{};
+    if (surfaceResurfacingOut != nullptr) {
+        surfaceResurfacingOut->cellStepResurfacingFraction.assign(cellCount, 0.0F);
+        surfaceResurfacingOut->cellStepEruptiveBurialMeters.assign(cellCount, 0.0F);
+    }
 
     struct ColumnTectonicsStepScratch {
         std::vector<core::Vector3Double> slabPullForcesNewtons;
@@ -175,7 +178,7 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(pla
         summary.advectionSubsteps += substepCount;
         advectAndDifferentiateCrustalColumns(columns, velocityOutput.edgeNormalVelocityMetersPerSecond,
                                              subcycleDurationSeconds, substepCount, summary, workQueue,
-                                             velocityOutput.edgeRiftOpeningFactor);
+                                             velocityOutput.edgeRiftOpeningFactor, surfaceResurfacingOut);
 
         // 5. Synchronize edgeDamage purely from advected cell-centered brittleDamage (geometric pair mean avoids
         //    sideways halo broadening while erasing abandoned Eulerian scars as plates drift away).

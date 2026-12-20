@@ -35,6 +35,9 @@ void computeColumnIsostasy(PlanetColumns& columns, core::WorkQueue* workQueue) n
     const double felsicBuoyancyFactor =
         (referenceMantleDensityKilogramsPerCubicMeter - referenceFelsicDensityKilogramsPerCubicMeter) /
         referenceMantleDensityKilogramsPerCubicMeter;
+    const double ironBuoyancyFactor =
+        (referenceMantleDensityKilogramsPerCubicMeter - referenceIronDensityKilogramsPerCubicMeter) /
+        referenceMantleDensityKilogramsPerCubicMeter;
     const double keelBuoyancyFactor =
         cratonicKeelDensityDeficitKilogramsPerCubicMeter / referenceMantleDensityKilogramsPerCubicMeter;
     const double waterLoadFactor =
@@ -76,6 +79,10 @@ void computeColumnIsostasy(PlanetColumns& columns, core::WorkQueue* workQueue) n
                     areaSquareMeters > 0.0 ? columns.felsicMassKilograms[columnIndex] /
                                                  (referenceFelsicDensityKilogramsPerCubicMeter * areaSquareMeters)
                                            : 0.0;
+                const double ironThickness = areaSquareMeters > 0.0
+                                                 ? columns.surfaceIronMassKilograms[columnIndex] /
+                                                       (referenceIronDensityKilogramsPerCubicMeter * areaSquareMeters)
+                                                 : 0.0;
                 const double waterThickness = areaSquareMeters > 0.0
                                                   ? columns.waterMassKilograms[columnIndex] /
                                                         (referenceWaterDensityKilogramsPerCubicMeter * areaSquareMeters)
@@ -110,7 +117,8 @@ void computeColumnIsostasy(PlanetColumns& columns, core::WorkQueue* workQueue) n
                         : thermalLidSubsidenceMeters;
 
                 const double rawElevationMeters = basaltBuoyancyFactor * basaltThickness +
-                                                  felsicBuoyancyFactor * felsicThickness + plumeThermalElevationMeters -
+                                                  felsicBuoyancyFactor * felsicThickness +
+                                                  ironBuoyancyFactor * ironThickness + plumeThermalElevationMeters -
                                                   netThermalLidSubsidenceMeters - waterLoadFactor * waterThickness;
                 columns.elevationMeters[columnIndex] = rawElevationMeters;
 

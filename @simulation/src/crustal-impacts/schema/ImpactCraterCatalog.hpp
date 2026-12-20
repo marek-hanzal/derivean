@@ -35,6 +35,8 @@ struct CellImpactHistoryTrack {
 struct ImpactCraterCatalog {
     std::uint64_t bombardmentSeed = 0U;
     double elapsedBombardmentSeconds = 0.0;
+    std::int64_t elapsedBombardmentWholeSeconds = 0;
+    double elapsedBombardmentFractionalSeconds = 0.0;
     std::uint64_t completedStepCount = 0U;
     double referenceGravityMetersPerSecondSquared = 9.81;
 

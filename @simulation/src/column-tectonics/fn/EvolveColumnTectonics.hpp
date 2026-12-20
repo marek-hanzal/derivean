@@ -1,5 +1,6 @@
 #pragma once
 
+#include "column-tectonics/schema/ColumnSurfaceResurfacingOutput.hpp"
 #include "column-tectonics/schema/ColumnTectonicsResult.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "sample-time/schema/PhysicalInterval.hpp"
@@ -17,6 +18,6 @@ namespace derivean::simulation::columnTectonics {
 // rifts, and recycles dense oceanic basalt + differentiates buoyant felsic arc crust at convergent boundaries.
 [[nodiscard]] std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
     planetColumns::PlanetColumns& columns, const time::PhysicalInterval& interval, std::stop_token cancellation = {},
-    core::WorkQueue* workQueue = nullptr);
+    core::WorkQueue* workQueue = nullptr, ColumnSurfaceResurfacingOutput* surfaceResurfacingOut = nullptr);
 
 } // namespace derivean::simulation::columnTectonics

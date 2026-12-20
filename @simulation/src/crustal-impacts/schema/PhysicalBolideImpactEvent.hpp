@@ -11,6 +11,8 @@ namespace derivean::simulation::crustalImpacts {
 // Shared contract between Deep-Time crustal bombardment and Day-Time 3D voxel bolide delivery (Phase 4G-5).
 struct PhysicalBolideImpactEvent {
     double impactTimeSeconds = 0.0;
+    std::int64_t impactWholeSeconds = 0;
+    double impactFractionalSeconds = 0.0;
     core::Vector3Double impactDirectionUnit{0.0, 1.0, 0.0};
     double projectileMassKilograms = 0.0;
     double projectileDensityKilogramsPerCubicMeter = 3300.0;
@@ -30,12 +32,14 @@ struct BolideSpeciesCatalog {
     double silicateChondriticSolidusTemperatureKelvin = 1400.0;
     double silicateChondriticSpecificHeatJoulesPerKilogramKelvin = 1200.0;
     double silicateChondriticLatentHeatJoulesPerKilogram = 4.5e5;
+    double silicateSpeciesIronMassFraction = 0.0;
 
     std::uint8_t metallicIronSpeciesKey = 0U;
     double metallicIronDensityKilogramsPerCubicMeter = 7874.0;
     double metallicIronSolidusTemperatureKelvin = 1811.0;
     double metallicIronSpecificHeatJoulesPerKilogramKelvin = 650.0;
     double metallicIronLatentHeatJoulesPerKilogram = 2.47e5;
+    double metallicSpeciesIronMassFraction = 1.0;
 
     bool operator==(const BolideSpeciesCatalog&) const = default;
 };

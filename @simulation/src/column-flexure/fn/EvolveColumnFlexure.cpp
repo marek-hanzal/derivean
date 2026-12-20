@@ -151,7 +151,9 @@ std::expected<ColumnFlexureStepSummary, std::string> evolveColumnFlexure(planetC
                     computeEffectiveFlexuralRigidityNewtonMeters(elasticThickness, flexuralDamage);
 
                 const double currentCrustMassPerArea =
-                    (columns.basaltMassKilograms[columnIndex] + columns.felsicMassKilograms[columnIndex]) / area;
+                    (columns.basaltMassKilograms[columnIndex] + columns.felsicMassKilograms[columnIndex] +
+                     columns.surfaceIronMassKilograms[columnIndex]) /
+                    area;
                 double relaxedMassPerArea = columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[columnIndex];
                 if (durationSeconds > 0.0) {
                     const double relaxationTimescale = computeFlexuralRelaxationTimescaleSeconds(

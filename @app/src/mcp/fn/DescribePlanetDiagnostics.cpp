@@ -93,7 +93,11 @@ json describeMaterial(const engine::planetDiagnostics::PlanetMaterialTotals& mat
             {"componentMasses", describeComponentMasses(material.componentMasses)},
             {"massKilograms", material.massKilograms},
             {"internalEnergyJoules", material.internalEnergyJoules},
-            {"linearMomentumKilogramMetersPerSecond", coordinates(material.momentumKilogramMetersPerSecond)}};
+            {"linearMomentumKilogramMetersPerSecond", coordinates(material.momentumKilogramMetersPerSecond)},
+            {"externalLinearMomentumKilogramMetersPerSecond",
+             coordinates(material.externalLinearMomentumKilogramMetersPerSecond)},
+            {"externalAngularMomentumKilogramMetersSquaredPerSecond",
+             coordinates(material.externalAngularMomentumKilogramMetersSquaredPerSecond)}};
 }
 
 json describeMotion(const engine::planetDiagnostics::ResolvedMotion& motion, std::string_view scope) {
@@ -148,7 +152,11 @@ json describeEndpointBalance(const EndpointBalance& balance) {
             {"linearMomentumKilogramMetersPerSecond", coordinates(balance.linearMomentumKilogramMetersPerSecond)},
             {"angularMomentumOriginMeters", {0, 0, 0}},
             {"angularMomentumKilogramMetersSquaredPerSecond",
-             coordinates(balance.angularMomentumKilogramMetersSquaredPerSecond)}};
+             coordinates(balance.angularMomentumKilogramMetersSquaredPerSecond)},
+            {"externalLinearMomentumKilogramMetersPerSecond",
+             coordinates(balance.externalLinearMomentumKilogramMetersPerSecond)},
+            {"externalAngularMomentumKilogramMetersSquaredPerSecond",
+             coordinates(balance.externalAngularMomentumKilogramMetersSquaredPerSecond)}};
 }
 
 json describePotentialChange(const CommittedInterval& interval) {

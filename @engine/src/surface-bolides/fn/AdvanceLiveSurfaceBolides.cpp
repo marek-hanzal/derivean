@@ -1,4 +1,4 @@
-// Cohesive Day-Time bolide flight & closed-form ballistic ejecta integrator (~1,010 lines): enforces strict 250 km
+// Cohesive Day-Time bolide flight & closed-form ballistic ejecta integrator (~1,023 lines): enforces strict 250 km
 // observer horizon gating, zero-rotation local voxel grid alignment, Maxwell (1977) quantized excavation ramps,
 // liquid-impact & liquid-landing conservation handoff, closed-form gravity parabolas, and Stefan-Boltzmann cooling.
 #include "surface-bolides/fn/AdvanceLiveSurfaceBolides.hpp"
@@ -166,7 +166,8 @@ void synchronizeLiveSurfaceBolideSystem(LiveSurfaceBolideSystem& system, std::ui
                                         std::uint64_t matterRevision, std::uint64_t planetSeed,
                                         double planetRadiusMeters, double surfaceGravityMetersPerSecondSquared,
                                         double escapeVelocityMetersPerSecond,
-                                        const ExactBolideTimestamp& currentTimestamp) {
+                                        const ExactBolideTimestamp& currentTimestamp,
+                                        const ExactBolideTimestamp& committedBombardmentTimestamp) {
     const bool runOrRevisionChanged =
         !system.initialized || system.sourceRunIdentity != runIdentity || system.sourceMatterRevision != matterRevision;
     const double deltaFromCurrent =
@@ -192,9 +193,15 @@ void synchronizeLiveSurfaceBolideSystem(LiveSurfaceBolideSystem& system, std::ui
             system.processedImpactEventIdentifierIndex.clear();
             system.craterLedger.reset();
         } else if (system.craterLedger && hasActiveLiveBolideCraters(system.craterLedger.get())) {
-            auto updatedLedger = std::make_shared<LiveBolideCraterLedger>(*system.craterLedger);
-            updatedLedger->currentTimestamp = system.currentTimestamp;
-            system.craterLedger = std::move(updatedLedger);
+            const auto reconciled = reconcileLiveBolideCraterLedgerWithCommittedBombardment(
+                system.craterLedger, committedBombardmentTimestamp);
+            if (reconciled) {
+                auto updatedLedger = std::make_shared<LiveBolideCraterLedger>(*reconciled);
+                updatedLedger->currentTimestamp = system.currentTimestamp;
+                system.craterLedger = std::move(updatedLedger);
+            } else {
+                system.craterLedger.reset();
+            }
         }
         system.initialized = true;
         ++system.visualRevision;
@@ -346,7 +353,9 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
     const surfaceExplorer::SurfaceRelief& relief, const LocalImpactTargetProperties& defaultTarget,
     const BolideSpeciesCatalog& speciesCatalog, const glm::dvec3& observerDirectionUnit,
     double atmosphericPressureScale, std::uint64_t forcedWatchEventIdentifier,
-    simulation::history::CausalHistoryLedger* historyLedger) {
+    simulation::history::CausalHistoryLedger* historyLedger,
+    const std::function<simulation::crustalImpacts::LocalImpactTargetProperties(const core::Vector3Double&)>&
+        sampleTargetAtDirection) {
     LiveSurfaceBolideStepOutcome outcome{};
     const double totalDeltaSeconds = bolideTimestampDifferenceSeconds(targetTimestamp, system.currentTimestamp);
     if (!system.initialized || !(totalDeltaSeconds > 0.0)) {
@@ -372,6 +381,7 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
         .escapeVelocityMetersPerSecond = system.escapeVelocityMetersPerSecond,
         .speciesCatalog = speciesCatalog,
         .defaultTargetProperties = defaultTarget,
+        .sampleTargetAtDirection = sampleTargetAtDirection,
         .filterByObserverRange = true,
         .observerDirectionUnit = {normalizedObserver.x, normalizedObserver.y, normalizedObserver.z},
         .maximumObserverSurfaceRangeMeters = activeBolideSimulationRangeMeters,
@@ -560,8 +570,10 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
                 .ambientTemperatureKelvin = ambientKelvin,
                 .peakShockTemperatureKelvin = bolide.forecast.predictedPeakShockFloorTemperatureKelvin,
                 .shockThermalEnergyJoules =
-                    0.35 * bolide.forecast.kineticEnergyJoules *
-                    (0.40 + 0.60 * std::clamp(std::sin(bolide.forecast.impactAngleRadians), 0.05, 1.0)),
+                    bolide.forecast.predictedShockThermalEnergyJoules > 0.0
+                        ? bolide.forecast.predictedShockThermalEnergyJoules
+                        : (0.35 * bolide.forecast.kineticEnergyJoules *
+                           (0.40 + 0.60 * std::clamp(std::sin(bolide.forecast.impactAngleRadians), 0.001, 1.0))),
                 .localMobileFluidDepthMeters = localMobileFluidDepthMeters,
                 .targetMatteAlbedoRgb = surfaceSample.matteAlbedoRgb,
                 .hitMobileLiquidSurface = hitMobileLiquidSurface,
@@ -680,10 +692,13 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
                 }
                 auto& committedCrater = mutableLedger->craters[*createdCraterLedgerIndex];
                 const double analyticalPositiveRimVolumeCubicMeters =
-                    simulation::crustalImpacts::computeCraterPositiveRimVolumeCubicMeters(committedCrater.crater);
+                    simulation::crustalImpacts::computeCraterPositiveRimVolumeCubicMeters(
+                        committedCrater.crater, committedCrater.surfaceGravityMetersPerSecondSquared);
                 const double projectileVolumeCubicMeters =
-                    bolide.forecast.projectileMassKilograms /
-                    std::max(bolide.forecast.projectileDensityKilogramsPerCubicMeter, 1.0);
+                    bolide.forecast.predictedAccretedVolumeCubicMeters > 0.0
+                        ? bolide.forecast.predictedAccretedVolumeCubicMeters
+                        : (bolide.forecast.projectileMassKilograms /
+                           std::max(bolide.forecast.projectileDensityKilogramsPerCubicMeter, 1.0));
                 if (analyticalPositiveRimVolumeCubicMeters > 1.0e-6) {
                     const double maximumDiscreteEjectaVolume =
                         projectileVolumeCubicMeters + 0.85 * analyticalPositiveRimVolumeCubicMeters;

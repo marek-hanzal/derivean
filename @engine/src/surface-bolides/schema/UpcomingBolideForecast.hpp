@@ -29,6 +29,8 @@ struct UpcomingBolideForecast {
     double impactAngleRadians = 0.7853981633974483;
     double impactAzimuthRadians = 0.0;
     double kineticEnergyJoules = 0.0;
+    double predictedShockThermalEnergyJoules = 0.0;
+    double predictedAccretedVolumeCubicMeters = 0.0;
     simulation::crustalImpacts::ImpactCraterRecord predictedCrater{};
     double predictedPeakShockFloorTemperatureKelvin = 1800.0;
     double predictedImpactMeltVolumeCubicMeters = 0.0;

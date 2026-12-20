@@ -1,4 +1,4 @@
-// Cohesive planet-view camera, flat-map projection, sphere picking, and 2D column inspection (~250 lines).
+// Cohesive planet-view camera, flat-map projection, sphere picking, and authoritative surface inspection (~405 lines).
 #include "planet-view/fn/PlanetView.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -6,6 +6,8 @@
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnCrustProperties.hpp"
+#include "surface-relief/fn/SampleAuthoritativeSurfaceElevation.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "vector/fn/SphericalGeometry.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
@@ -35,9 +37,17 @@ void synchronizeDerivedSphericalAngles(View& view) noexcept {
     return core::scaleVector(core::normalizeVector(unitDirection), contactRadius);
 }
 
-[[nodiscard]] double columnSurfaceRadiusMeters(const simulation::planetColumns::PlanetColumns& columns,
-                                               std::uint32_t columnIndex) noexcept {
-    return std::max(1.0, columns.parameters.referenceRadiusMeters + columns.elevationMeters[columnIndex]);
+[[nodiscard]] double authoritativeSurfaceRadiusMeters(const planetRun::Snapshot& snapshot,
+                                                      const core::Vector3Double& unitDirection,
+                                                      std::uint32_t fallbackColumnIndex) noexcept {
+    const auto datum = surfaceExplorer::sampleAuthoritativeSurfaceDatum(snapshot, unitDirection);
+    if (datum.usesCrustalSurface && datum.surfaceRadiusMeters > 1.0) {
+        return datum.surfaceRadiusMeters;
+    }
+    const auto* columns = snapshot.columns();
+    return columns != nullptr ? std::max(1.0, columns->parameters.referenceRadiusMeters +
+                                                  columns->elevationMeters[fallbackColumnIndex])
+                              : 1.0;
 }
 
 [[nodiscard]] double computeRadialGravityMetersPerSecondSquared(const simulation::planetColumns::PlanetColumns& columns,
@@ -166,7 +176,7 @@ Reading inspectPosition(const planetRun::Snapshot& snapshot, const core::Vector3
                                                   ? core::scaleVector(positionMeters, 1.0 / radiusMeters)
                                                   : core::Vector3Double{1.0, 0.0, 0.0};
     const std::uint32_t columnIndex = world::voronoiSphere::locateVoronoiCell(*columns->grid, unitDirection);
-    const double surfaceRadius = columnSurfaceRadiusMeters(*columns, columnIndex);
+    const double surfaceRadius = authoritativeSurfaceRadiusMeters(snapshot, unitDirection, columnIndex);
     const auto geographic = simulation::sphere::computeGeographicCoordinatesDegrees(
         {unitDirection.coordinateX, unitDirection.coordinateY, unitDirection.coordinateZ});
 
@@ -192,8 +202,8 @@ Reading inspectPosition(const planetRun::Snapshot& snapshot, const core::Vector3
 
     using namespace simulation::planetColumns;
     using namespace simulation::thermodynamics;
-    const double crustThickness =
-        columns->basaltThicknessMeters[columnIndex] + columns->felsicThicknessMeters[columnIndex];
+    const ColumnCrustBulkProperties crustProperties = computeColumnCrustBulkProperties(*columns, columnIndex);
+    const double crustThickness = crustProperties.totalThicknessMeters;
     const double surfaceGravity = columns->parameters.surfaceGravityMetersPerSecondSquared;
 
     if (reading.isCentralCore) {
@@ -215,21 +225,23 @@ Reading inspectPosition(const planetRun::Snapshot& snapshot, const core::Vector3
         reading.layerIndex = 2U;
         const double basaltMass = columns->basaltMassKilograms[columnIndex];
         const double felsicMass = columns->felsicMassKilograms[columnIndex];
-        const double crustMass = basaltMass + felsicMass;
+        const double surfaceIronMass = columns->surfaceIronMassKilograms[columnIndex];
+        const double crustMass = basaltMass + felsicMass + surfaceIronMass;
         const double liquidFraction = columns->surfaceLiquidFraction[columnIndex];
         const bool isOuterSkin = reading.depthBelowSurfaceMeters <= 1.0e-3;
         reading.temperatureKelvin =
             isOuterSkin ? columns->surfaceTemperatureKelvin[columnIndex] : columns->crustTemperatureKelvin[columnIndex];
-        reading.densityKilogramsPerCubicMeter =
-            crustThickness > 0.0 && columns->grid->cellAreasSquareMeters[columnIndex] > 0.0
-                ? crustMass / (crustThickness * columns->grid->cellAreasSquareMeters[columnIndex])
-                : referenceBasaltDensityKilogramsPerCubicMeter;
+        const double totalVolume = crustProperties.totalVolumeCubicMeters;
+        reading.densityKilogramsPerCubicMeter = crustProperties.bulkDensityKilogramsPerCubicMeter;
         reading.pressurePascals =
             reading.densityKilogramsPerCubicMeter * surfaceGravity * reading.depthBelowSurfaceMeters;
         reading.massKilograms = crustMass;
-        reading.volumeCubicMeters = crustThickness * columns->grid->cellAreasSquareMeters[columnIndex];
-        reading.silicateMassFraction = 1.0;
-        reading.liquidMassFraction = liquidFraction;
+        reading.volumeCubicMeters = totalVolume;
+        const double silicateMass = basaltMass + felsicMass;
+        reading.ironMassFraction = crustProperties.ironMassFraction;
+        reading.silicateMassFraction = 1.0 - reading.ironMassFraction;
+        reading.liquidMassFraction =
+            crustMass > 0.0 ? std::clamp((silicateMass * liquidFraction) / crustMass, 0.0, 1.0) : 0.0;
         if (basaltMass > 0.0) {
             reading.components.push_back(
                 {basaltComponent, basaltMass * (1.0 - liquidFraction), basaltMass * liquidFraction,
@@ -243,6 +255,11 @@ Reading inspectPosition(const planetRun::Snapshot& snapshot, const core::Vector3
                  (felsicMass * (1.0 - liquidFraction)) / referenceFelsicDensityKilogramsPerCubicMeter,
                  (felsicMass * liquidFraction) / referenceFelsicDensityKilogramsPerCubicMeter,
                  crustSpecificHeatCapacityJoulesPerKilogramKelvin * reading.temperatureKelvin});
+        }
+        if (surfaceIronMass > 0.0) {
+            reading.components.push_back({ironComponent, surfaceIronMass, 0.0,
+                                          surfaceIronMass / referenceIronDensityKilogramsPerCubicMeter, 0.0,
+                                          coreSpecificHeatCapacityJoulesPerKilogramKelvin * reading.temperatureKelvin});
         }
     } else {
         reading.layerIndex = 1U;
@@ -274,7 +291,7 @@ std::expected<Selection, std::string> selectAtPosition(const planetRun::Snapshot
                                                   ? core::scaleVector(positionMeters, 1.0 / radiusMeters)
                                                   : core::Vector3Double{1.0, 0.0, 0.0};
     const std::uint32_t columnIndex = world::voronoiSphere::locateVoronoiCell(*columns->grid, unitDirection);
-    const double surfaceRadius = columnSurfaceRadiusMeters(*columns, columnIndex);
+    const double surfaceRadius = authoritativeSurfaceRadiusMeters(snapshot, unitDirection, columnIndex);
     return Selection{
         .positionMeters = positionMeters,
         .surfaceDirectionUnit = unitDirection,
@@ -294,7 +311,7 @@ std::expected<Selection, std::string> selectAtDepth(const planetRun::Snapshot& s
     }
     const core::Vector3Double unitDirection = core::normalizeVector(selection.surfaceDirectionUnit);
     const std::uint32_t columnIndex = world::voronoiSphere::locateVoronoiCell(*columns->grid, unitDirection);
-    const double surfaceRadius = columnSurfaceRadiusMeters(*columns, columnIndex);
+    const double surfaceRadius = authoritativeSurfaceRadiusMeters(snapshot, unitDirection, columnIndex);
     if (depthMeters > surfaceRadius) {
         return std::unexpected("Depth exceeds the local radius to the planet center");
     }
@@ -341,7 +358,7 @@ std::expected<Selection, std::string> pickScreen(const planetRun::Snapshot& snap
             std::clamp(latitudeDegrees, -90.0, 90.0), longitudeDegrees);
         const core::Vector3Double unitDirection{direction.coordinateX, direction.coordinateY, direction.coordinateZ};
         const std::uint32_t columnIndex = world::voronoiSphere::locateVoronoiCell(*columns->grid, unitDirection);
-        const double surfaceRadius = columnSurfaceRadiusMeters(*columns, columnIndex);
+        const double surfaceRadius = authoritativeSurfaceRadiusMeters(snapshot, unitDirection, columnIndex);
         return Selection{
             .positionMeters = surfaceContactPosition(unitDirection, surfaceRadius),
             .surfaceDirectionUnit = unitDirection,
@@ -378,7 +395,7 @@ std::expected<Selection, std::string> pickScreen(const planetRun::Snapshot& snap
     const core::Vector3Double hitPoint = core::addVectors(originMeters, core::scaleVector(rayDirection, hitDistance));
     const core::Vector3Double unitDirection = core::normalizeVector(hitPoint);
     const std::uint32_t columnIndex = world::voronoiSphere::locateVoronoiCell(*columns->grid, unitDirection);
-    const double surfaceRadius = columnSurfaceRadiusMeters(*columns, columnIndex);
+    const double surfaceRadius = authoritativeSurfaceRadiusMeters(snapshot, unitDirection, columnIndex);
     return Selection{
         .positionMeters = surfaceContactPosition(unitDirection, surfaceRadius),
         .surfaceDirectionUnit = unitDirection,

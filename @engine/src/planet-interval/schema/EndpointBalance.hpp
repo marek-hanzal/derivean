@@ -12,6 +12,8 @@ struct EndpointBalance {
     double resolvedKineticEnergyJoules = 0;
     core::Vector3Double linearMomentumKilogramMetersPerSecond{};
     core::Vector3Double angularMomentumKilogramMetersSquaredPerSecond{};
+    core::Vector3Double externalLinearMomentumKilogramMetersPerSecond{};
+    core::Vector3Double externalAngularMomentumKilogramMetersSquaredPerSecond{};
     bool spatiallyVarying = false;
 };
 } // namespace derivean::engine::planetInterval

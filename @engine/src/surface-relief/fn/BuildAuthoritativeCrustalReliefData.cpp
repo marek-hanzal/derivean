@@ -1,5 +1,6 @@
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 
+#include "crustal-impacts/fn/BuildImpactCraterSpatialIndex.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "surface-relief/fn/ReadSurfaceColumnProperties.hpp"
 
@@ -86,13 +87,23 @@ AuthoritativeCrustalReliefData buildAuthoritativeCrustalReliefData(const planetR
             static_cast<float>(std::clamp(columns.brittleDamage[columnIndex], 0.0, 1.0));
         data.cellTopMatteAlbedosRgb[columnIndex] = properties.matteAlbedoRgb;
 
-        const double liquidFraction = std::clamp(columns.surfaceLiquidFraction[columnIndex], 0.0, 1.0);
-        data.cellLiquidMassFractions[columnIndex] = static_cast<float>(liquidFraction);
-        if (liquidFraction > simulation::planetColumns::crustMeltPercolationThreshold) {
-            const double crustThickness =
-                columns.basaltThicknessMeters[columnIndex] + columns.felsicThicknessMeters[columnIndex];
+        const auto bulkCrust = simulation::planetColumns::computeColumnCrustBulkProperties(columns, columnIndex);
+        const double silicateLiquidFraction = std::clamp(columns.surfaceLiquidFraction[columnIndex], 0.0, 1.0);
+        const double bulkLiquidMassFraction =
+            bulkCrust.totalMassKilograms > 0.0
+                ? std::clamp((bulkCrust.silicateMassKilograms * silicateLiquidFraction) / bulkCrust.totalMassKilograms,
+                             0.0, 1.0)
+                : 0.0;
+        data.cellLiquidMassFractions[columnIndex] = static_cast<float>(bulkLiquidMassFraction);
+        if (silicateLiquidFraction > simulation::planetColumns::crustMeltPercolationThreshold) {
+            const double cellAreaSquareMeters = std::max(grid.cellAreasSquareMeters[columnIndex], 1.0);
+            const double silicateThicknessMeters =
+                (columns.basaltMassKilograms[columnIndex] /
+                 (simulation::planetColumns::referenceBasaltDensityKilogramsPerCubicMeter * cellAreaSquareMeters)) +
+                (columns.felsicMassKilograms[columnIndex] /
+                 (simulation::planetColumns::referenceFelsicDensityKilogramsPerCubicMeter * cellAreaSquareMeters));
             data.cellMobileFluidDepthMeters[columnIndex] =
-                static_cast<float>(std::clamp(crustThickness * liquidFraction, 0.0, 200.0));
+                static_cast<float>(std::clamp(silicateThicknessMeters * silicateLiquidFraction, 0.0, 200.0));
             data.cellHasNearbyMoltenFluid[columnIndex] = 1U;
             anyMolten = true;
         }
@@ -116,6 +127,16 @@ AuthoritativeCrustalReliefData buildAuthoritativeCrustalReliefData(const planetR
         data.cellHasNearbyMoltenFluid = std::move(expandedMolten);
     }
     data.hasAuthoritativeMoltenSurface = anyMolten;
+    auto spatialIndex =
+        simulation::crustalImpacts::buildImpactCraterSpatialIndex(grid, meanRadiusMeters, columns.impactCraters);
+    if (spatialIndex.hasAnyActiveCraters) {
+        // Copy only the active ImpactCraterCatalog instead of aliasing snapshot.sample->columns so the static cache's
+        // weak_ptr<const void> owner expires cleanly without pinning the entire PlanetColumns snapshot in memory.
+        data.impactCatalog =
+            std::make_shared<const simulation::crustalImpacts::ImpactCraterCatalog>(columns.impactCraters);
+        data.impactSpatialIndex =
+            std::make_shared<const simulation::crustalImpacts::ImpactCraterSpatialIndex>(std::move(spatialIndex));
+    }
     return data;
 }
 

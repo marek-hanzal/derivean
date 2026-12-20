@@ -19,6 +19,9 @@ std::optional<EndpointBalance> compareMaterialEndpoints(const simulation::planet
         .linearMomentumKilogramMetersPerSecond = change->momentumKilogramMetersPerSecond,
         .angularMomentumKilogramMetersSquaredPerSecond =
             change->resolvedMotion.angularMomentumKilogramMetersSquaredPerSecond,
+        .externalLinearMomentumKilogramMetersPerSecond = change->externalLinearMomentumKilogramMetersPerSecond,
+        .externalAngularMomentumKilogramMetersSquaredPerSecond =
+            change->externalAngularMomentumKilogramMetersSquaredPerSecond,
         .spatiallyVarying = false,
     };
 }

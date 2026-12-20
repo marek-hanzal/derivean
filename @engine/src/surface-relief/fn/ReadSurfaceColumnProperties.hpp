@@ -1,6 +1,7 @@
 #pragma once
 
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnCrustProperties.hpp"
 #include "planet-run/schema/Snapshot.hpp"
 #include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
 
@@ -37,10 +38,9 @@ struct SurfaceColumnProperties {
         return properties;
     }
 
-    const double basaltMass = columns->basaltMassKilograms[columnIndex];
-    const double felsicMass = columns->felsicMassKilograms[columnIndex];
-    const double crustMass = basaltMass + felsicMass;
-    const double felsicFraction = crustMass > 0.0 ? std::clamp(felsicMass / crustMass, 0.0, 1.0) : 0.0;
+    const auto bulk = simulation::planetColumns::computeColumnCrustBulkProperties(*columns, columnIndex);
+    const double felsicFraction = bulk.felsicSilicateFraction;
+    const double ironFraction = bulk.ironMassFraction;
 
     const auto& basalt = simulation::thermodynamics::basaltEquationOfState;
     const auto& felsic = simulation::thermodynamics::felsicEquationOfState;
@@ -54,10 +54,13 @@ struct SurfaceColumnProperties {
     properties.surfaceThermalEmissivity =
         (1.0 - felsicFraction) * basalt.surfaceThermalEmissivity + felsicFraction * felsic.surfaceThermalEmissivity;
     properties.pressureGigapascals = 0.0;
-    properties.densityKilogramsPerCubicMeter = (1.0 - felsicFraction) * basalt.referenceDensityKilogramsPerCubicMeter +
-                                               felsicFraction * felsic.referenceDensityKilogramsPerCubicMeter;
-    properties.ironFraction = 0.0;
-    properties.liquidFraction = columns->surfaceLiquidFraction[columnIndex];
+    properties.densityKilogramsPerCubicMeter = bulk.bulkDensityKilogramsPerCubicMeter;
+    const double silicateLiquidFraction = std::clamp(columns->surfaceLiquidFraction[columnIndex], 0.0, 1.0);
+    properties.ironFraction = ironFraction;
+    properties.liquidFraction =
+        bulk.totalMassKilograms > 0.0
+            ? std::clamp((bulk.silicateMassKilograms * silicateLiquidFraction) / bulk.totalMassKilograms, 0.0, 1.0)
+            : 0.0;
     properties.gravityMetersPerSecondSquared = columns->parameters.surfaceGravityMetersPerSecondSquared;
     properties.matteAlbedoRgb = glm::mix(basaltAlbedo, felsicAlbedo, static_cast<float>(felsicFraction));
     return properties;

@@ -10,5 +10,7 @@ struct PlanetMaterialChange {
     double internalEnergyJoules;
     core::Vector3Double momentumKilogramMetersPerSecond;
     ResolvedMotion resolvedMotion;
+    core::Vector3Double externalLinearMomentumKilogramMetersPerSecond{};
+    core::Vector3Double externalAngularMomentumKilogramMetersSquaredPerSecond{};
 };
 } // namespace derivean::engine::planetDiagnostics

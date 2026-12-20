@@ -24,7 +24,9 @@ std::expected<PlanetThermodynamics, std::string_view> readPlanetThermodynamics(c
     const std::uint32_t count = columns->columnCount();
     for (std::uint32_t columnIndex = 0U; columnIndex < count; ++columnIndex) {
         const double mantleMass = columns->mantleMassKilograms[columnIndex];
-        const double crustMass = columns->basaltMassKilograms[columnIndex] + columns->felsicMassKilograms[columnIndex];
+        const double silicateCrustMass =
+            columns->basaltMassKilograms[columnIndex] + columns->felsicMassKilograms[columnIndex];
+        const double crustMass = silicateCrustMass + columns->surfaceIronMassKilograms[columnIndex];
         const double mantleTemperature = columns->mantleTemperatureKelvin[columnIndex];
         const double crustTemperature = columns->crustTemperatureKelvin[columnIndex];
         minimumTemperature = std::min(
@@ -32,7 +34,7 @@ std::expected<PlanetThermodynamics, std::string_view> readPlanetThermodynamics(c
         maximumTemperature = std::max(
             {maximumTemperature, mantleTemperature, crustTemperature, columns->surfaceTemperatureKelvin[columnIndex]});
         world::accumulate(weightedTemperature, mantleMass * mantleTemperature + crustMass * crustTemperature);
-        world::accumulate(liquidMass, crustMass * columns->surfaceLiquidFraction[columnIndex]);
+        world::accumulate(liquidMass, silicateCrustMass * columns->surfaceLiquidFraction[columnIndex]);
     }
 
     const double totalLiquidMass = world::combined(liquidMass);

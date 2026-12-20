@@ -1,0 +1,359 @@
+// Cohesive incoming bolide stream application and initialization owner (~365 lines): initializes ImpactCraterCatalog
+// arrays on PlanetColumns and delivers exact dt-invariant bolides with compensated mass, enthalpy, shock-energy, and
+// linear/angular momentum ledger closure, propagating catalog insertion failures atomically.
+#include "column-impacts/fn/EvolveColumnImpacts.hpp"
+
+#include "column-impacts/fn/ApplyColumnImpactBasin.hpp"
+#include "column-impacts/fn/SampleColumnImpactProperties.hpp"
+#include "column-impacts/fn/ValidateColumnImpactCatalog.hpp"
+#include "crustal-impacts/fn/BolideImpactPhysics.hpp"
+#include "crustal-impacts/fn/GenerateBolideImpactStream.hpp"
+#include "matter/fn/MaterialTotals.hpp"
+#include "thermodynamics/fn/ComponentLaws.hpp"
+#include "vector/fn/Vector3DoubleOperations.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <numbers>
+#include <utility>
+
+namespace derivean::simulation::columnImpacts {
+namespace {
+
+[[nodiscard]] const crustalImpacts::BolideSpeciesCatalog& sharedColumnBolideSpeciesCatalog() {
+    static const auto catalog = crustalImpacts::resolveBolideSpeciesCatalog(thermodynamics::defaultComponentLaws());
+    return catalog;
+}
+
+[[nodiscard]] double exactFractionalSeconds(const time::ExactSeconds& timestamp) noexcept {
+    return timestamp.fractionalNumerator == 0U ? 0.0
+                                               : (static_cast<double>(timestamp.fractionalNumerator) /
+                                                  static_cast<double>(timestamp.fractionalDenominator));
+}
+
+} // namespace
+
+void initializeColumnImpactCatalog(planetColumns::PlanetColumns& columns) noexcept {
+    if (!columns.grid || columns.columnCount() == 0U) {
+        return;
+    }
+    const auto& grid = *columns.grid;
+    const std::uint32_t cellCount = grid.totalCellCount;
+    auto& catalog = columns.impactCraters;
+    catalog.bombardmentSeed = columns.parameters.seed;
+    catalog.referenceGravityMetersPerSecondSquared = columns.parameters.surfaceGravityMetersPerSecondSquared;
+    catalog.cellImpactFluencePerSquareKilometer.assign(cellCount, 0.0F);
+    catalog.cellImpactBurialDepthMeters.assign(cellCount, 0.0F);
+    catalog.cellImpactBurialFluenceFloor.assign(cellCount, 0.0F);
+    catalog.cellImpactBurialFluenceCeiling.assign(cellCount, 0.0F);
+    catalog.cellImpactDegradation.assign(cellCount, 0.0F);
+    catalog.cellImpactHistoryTracks.assign(cellCount, crustalImpacts::CellImpactHistoryTrack{});
+    catalog.cellBakedImpactReliefMeters.assign(cellCount, 0.0F);
+    catalog.cellSurfaceGenerationId.resize(cellCount);
+    catalog.cellMaterialOriginX.resize(cellCount);
+    catalog.cellMaterialOriginY.resize(cellCount);
+    catalog.cellMaterialOriginZ.resize(cellCount);
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const double competence = computeColumnSolidCrustCompetence(columns, cellIndex);
+        catalog.cellSurfaceGenerationId[cellIndex] = competence > 0.0 ? 0U : 1U;
+        const auto& direction = grid.cellDirections[cellIndex];
+        catalog.cellMaterialOriginX[cellIndex] = static_cast<float>(direction.coordinateX);
+        catalog.cellMaterialOriginY[cellIndex] = static_cast<float>(direction.coordinateY);
+        catalog.cellMaterialOriginZ[cellIndex] = static_cast<float>(direction.coordinateZ);
+    }
+}
+
+std::vector<std::int64_t> listExactBolideArrivalWholeSeconds(const planetColumns::PlanetColumns& columns,
+                                                             const time::PhysicalInterval& interval) {
+    std::vector<std::int64_t> arrivalWholeSeconds;
+    if (!columns.parameters.enableBolideBombardment || !columns.grid || columns.columnCount() == 0U ||
+        interval.durationSeconds <= time::ExactSeconds{0}) {
+        return arrivalWholeSeconds;
+    }
+    const double planetRadiusMeters = std::max(columns.parameters.referenceRadiusMeters, 1.0);
+    const double gravityMetersPerSecondSquared =
+        std::clamp(columns.parameters.surfaceGravityMetersPerSecondSquared, 0.1, 100.0);
+    const double escapeVelocityMetersPerSecond =
+        std::sqrt(std::max(1.0, 2.0 * gravityMetersPerSecondSquared * planetRadiusMeters));
+    const time::ExactSeconds intervalEnd = interval.beginSeconds + interval.durationSeconds;
+    const auto events = crustalImpacts::generateBolideImpactStreamInExactWindow(
+        columns.parameters.seed, interval.beginSeconds.wholeSeconds, exactFractionalSeconds(interval.beginSeconds),
+        intervalEnd.wholeSeconds, exactFractionalSeconds(intervalEnd), planetRadiusMeters,
+        escapeVelocityMetersPerSecond, sharedColumnBolideSpeciesCatalog());
+    arrivalWholeSeconds.reserve(events.size());
+    for (const auto& event : events) {
+        if (arrivalWholeSeconds.empty() || arrivalWholeSeconds.back() != event.impactWholeSeconds) {
+            arrivalWholeSeconds.push_back(event.impactWholeSeconds);
+        }
+    }
+    return arrivalWholeSeconds;
+}
+
+[[nodiscard]] std::expected<ColumnImpactStepSummary, std::string> applyIncomingColumnBolidesInternal(
+    planetColumns::PlanetColumns& columns, const time::PhysicalInterval& interval,
+    NewlyCreatedMacroCraters* newlyCreatedOut, std::stop_token cancellation, bool enforceTransactionalCopy) {
+    if (auto valid = validateCatalogStructureForEvolution(columns); !valid) {
+        return std::unexpected(std::move(valid.error()));
+    }
+    const double durationSeconds = interval.durationSeconds.toDouble();
+    if (!std::isfinite(durationSeconds) || !(durationSeconds > 0.0)) {
+        return std::unexpected("Column impacts evolution requires a positive step duration");
+    }
+    if (cancellation.stop_requested()) {
+        return std::unexpected("Column impacts evolution cancelled");
+    }
+
+    ColumnImpactStepSummary summary{};
+    if (!columns.parameters.enableBolideBombardment) {
+        columns.impactCraters.bombardmentSeed = columns.parameters.seed;
+        columns.impactCraters.referenceGravityMetersPerSecondSquared =
+            columns.parameters.surfaceGravityMetersPerSecondSquared;
+        if (newlyCreatedOut != nullptr) {
+            newlyCreatedOut->firstNewMacroCraterIndex = columns.impactCraters.macroCraters.size();
+            newlyCreatedOut->arrivalTimesSeconds.clear();
+        }
+        return summary;
+    }
+
+    const std::uint32_t cellCount = columns.columnCount();
+    const time::ExactSeconds intervalEnd = interval.beginSeconds + interval.durationSeconds;
+    const double planetRadiusMeters = std::max(columns.parameters.referenceRadiusMeters, 1.0);
+    const double gravityMetersPerSecondSquared =
+        std::clamp(columns.parameters.surfaceGravityMetersPerSecondSquared, 0.1, 100.0);
+    const double escapeVelocityMetersPerSecond =
+        std::sqrt(std::max(1.0, 2.0 * gravityMetersPerSecondSquared * planetRadiusMeters));
+    const double characteristicCellSpacingMeters =
+        planetRadiusMeters * std::sqrt((4.0 * std::numbers::pi) / static_cast<double>(cellCount));
+
+    const auto& speciesCatalog = sharedColumnBolideSpeciesCatalog();
+    const auto events = crustalImpacts::generateBolideImpactStreamInExactWindow(
+        columns.parameters.seed, interval.beginSeconds.wholeSeconds, exactFractionalSeconds(interval.beginSeconds),
+        intervalEnd.wholeSeconds, exactFractionalSeconds(intervalEnd), planetRadiusMeters,
+        escapeVelocityMetersPerSecond, speciesCatalog);
+
+    const bool needsTransactionalCandidate = enforceTransactionalCopy && !events.empty();
+    planetColumns::PlanetColumns candidateStorage{};
+    if (needsTransactionalCandidate) {
+        candidateStorage = columns;
+    }
+    planetColumns::PlanetColumns& targetColumns = needsTransactionalCandidate ? candidateStorage : columns;
+    auto& targetCatalog = targetColumns.impactCraters;
+    targetCatalog.bombardmentSeed = targetColumns.parameters.seed;
+    targetCatalog.referenceGravityMetersPerSecondSquared =
+        targetColumns.parameters.surfaceGravityMetersPerSecondSquared;
+    const std::size_t initialMacroCraterIndex = targetCatalog.macroCraters.size();
+    std::vector<double> candidateArrivalTimes;
+    std::vector<double>* arrivalTimesSink = nullptr;
+    if (newlyCreatedOut != nullptr) {
+        if (needsTransactionalCandidate) {
+            arrivalTimesSink = &candidateArrivalTimes;
+        } else {
+            newlyCreatedOut->firstNewMacroCraterIndex = initialMacroCraterIndex;
+            newlyCreatedOut->arrivalTimesSeconds.clear();
+            arrivalTimesSink = &newlyCreatedOut->arrivalTimesSeconds;
+        }
+    }
+
+    thread_local ColumnImpactApplicationWorkspace threadLocalWorkspace{};
+    world::CompensatedSum incomingMassSum{};
+    world::CompensatedSum accretedCoreMassSum{};
+    world::CompensatedSum accretedIronMassSum{};
+    world::CompensatedSum accretedSilicateMassSum{};
+    world::CompensatedSum escapedMassSum{};
+    world::CompensatedSum deliveredKineticEnergySum{};
+    world::CompensatedSum incomingEnthalpySum{};
+    world::CompensatedSum shockThermalEnergySum{};
+    world::CompensatedSum impactMeltVolumeSum{};
+    world::CompensatedSum seismicEnergySum{};
+    world::CompensatedSum ejectaEnergySum{};
+    world::CompensatedSum escapedEnergySum{};
+    world::CompensatedSum excavatedCrustMassSum{};
+    world::CompensatedSum incomingLinearX{};
+    world::CompensatedSum incomingLinearY{};
+    world::CompensatedSum incomingLinearZ{};
+    world::CompensatedSum deliveredLinearX{};
+    world::CompensatedSum deliveredLinearY{};
+    world::CompensatedSum deliveredLinearZ{};
+    world::CompensatedSum escapedLinearX{};
+    world::CompensatedSum escapedLinearY{};
+    world::CompensatedSum escapedLinearZ{};
+    world::CompensatedSum escapedLinearBoundSum{};
+    world::CompensatedSum incomingAngularX{};
+    world::CompensatedSum incomingAngularY{};
+    world::CompensatedSum incomingAngularZ{};
+    world::CompensatedSum deliveredAngularX{};
+    world::CompensatedSum deliveredAngularY{};
+    world::CompensatedSum deliveredAngularZ{};
+    world::CompensatedSum escapedAngularX{};
+    world::CompensatedSum escapedAngularY{};
+    world::CompensatedSum escapedAngularZ{};
+
+    for (const auto& event : events) {
+        if (cancellation.stop_requested()) {
+            return std::unexpected("Column impacts evolution cancelled");
+        }
+        ColumnImpactStepSummary eventSummary{};
+        if (auto applied = applyBolideImpactToColumns(targetColumns, event, speciesCatalog,
+                                                      escapeVelocityMetersPerSecond, characteristicCellSpacingMeters,
+                                                      threadLocalWorkspace, eventSummary, arrivalTimesSink);
+            !applied) {
+            return std::unexpected(std::move(applied.error()));
+        }
+        summary.incomingBolideCount += eventSummary.incomingBolideCount;
+        summary.solidCrustImpactCount += eventSummary.solidCrustImpactCount;
+        summary.moltenTargetImpactCount += eventSummary.moltenTargetImpactCount;
+        summary.resolvedBasinCount += eventSummary.resolvedBasinCount;
+        summary.subResolutionCraterCount += eventSummary.subResolutionCraterCount;
+        summary.plateCrackingImpactCount += eventSummary.plateCrackingImpactCount;
+        summary.newlyFracturedEdgeCount += eventSummary.newlyFracturedEdgeCount;
+        summary.maximumCraterDiameterMeters =
+            std::max(summary.maximumCraterDiameterMeters, eventSummary.maximumCraterDiameterMeters);
+        summary.maximumCraterExcavationDepthMeters =
+            std::max(summary.maximumCraterExcavationDepthMeters, eventSummary.maximumCraterExcavationDepthMeters);
+        world::accumulate(incomingMassSum, eventSummary.incomingMassKilograms);
+        world::accumulate(accretedCoreMassSum, eventSummary.accretedCoreMassKilograms);
+        world::accumulate(accretedIronMassSum, eventSummary.accretedIronMassKilograms);
+        world::accumulate(accretedSilicateMassSum, eventSummary.accretedSilicateMassKilograms);
+        world::accumulate(escapedMassSum, eventSummary.escapedMassKilograms);
+        world::accumulate(deliveredKineticEnergySum, eventSummary.deliveredKineticEnergyJoules);
+        world::accumulate(incomingEnthalpySum, eventSummary.incomingEnthalpyJoules);
+        world::accumulate(shockThermalEnergySum, eventSummary.shockThermalEnergyJoules);
+        world::accumulate(impactMeltVolumeSum, eventSummary.impactMeltVolumeCubicMeters);
+        world::accumulate(seismicEnergySum, eventSummary.seismicRadiatedEnergyJoules);
+        world::accumulate(ejectaEnergySum, eventSummary.ejectaAndExcavationEnergyJoules);
+        world::accumulate(escapedEnergySum, eventSummary.escapedEjectaKineticEnergyJoules);
+        world::accumulate(excavatedCrustMassSum, eventSummary.excavatedCrustMassKilograms);
+        world::accumulate(incomingLinearX, eventSummary.incomingLinearMomentumKilogramMetersPerSecond.coordinateX);
+        world::accumulate(incomingLinearY, eventSummary.incomingLinearMomentumKilogramMetersPerSecond.coordinateY);
+        world::accumulate(incomingLinearZ, eventSummary.incomingLinearMomentumKilogramMetersPerSecond.coordinateZ);
+        world::accumulate(deliveredLinearX, eventSummary.deliveredLinearMomentumKilogramMetersPerSecond.coordinateX);
+        world::accumulate(deliveredLinearY, eventSummary.deliveredLinearMomentumKilogramMetersPerSecond.coordinateY);
+        world::accumulate(deliveredLinearZ, eventSummary.deliveredLinearMomentumKilogramMetersPerSecond.coordinateZ);
+        world::accumulate(escapedLinearX, eventSummary.escapedLinearMomentumKilogramMetersPerSecond.coordinateX);
+        world::accumulate(escapedLinearY, eventSummary.escapedLinearMomentumKilogramMetersPerSecond.coordinateY);
+        world::accumulate(escapedLinearZ, eventSummary.escapedLinearMomentumKilogramMetersPerSecond.coordinateZ);
+        world::accumulate(escapedLinearBoundSum, eventSummary.escapedLinearMomentumBoundKilogramMetersPerSecond);
+        world::accumulate(incomingAngularX,
+                          eventSummary.incomingAngularMomentumKilogramMetersSquaredPerSecond.coordinateX);
+        world::accumulate(incomingAngularY,
+                          eventSummary.incomingAngularMomentumKilogramMetersSquaredPerSecond.coordinateY);
+        world::accumulate(incomingAngularZ,
+                          eventSummary.incomingAngularMomentumKilogramMetersSquaredPerSecond.coordinateZ);
+        world::accumulate(deliveredAngularX,
+                          eventSummary.deliveredAngularMomentumKilogramMetersSquaredPerSecond.coordinateX);
+        world::accumulate(deliveredAngularY,
+                          eventSummary.deliveredAngularMomentumKilogramMetersSquaredPerSecond.coordinateY);
+        world::accumulate(deliveredAngularZ,
+                          eventSummary.deliveredAngularMomentumKilogramMetersSquaredPerSecond.coordinateZ);
+        world::accumulate(escapedAngularX,
+                          eventSummary.escapedAngularMomentumKilogramMetersSquaredPerSecond.coordinateX);
+        world::accumulate(escapedAngularY,
+                          eventSummary.escapedAngularMomentumKilogramMetersSquaredPerSecond.coordinateY);
+        world::accumulate(escapedAngularZ,
+                          eventSummary.escapedAngularMomentumKilogramMetersSquaredPerSecond.coordinateZ);
+    }
+
+    summary.incomingMassKilograms = world::combined(incomingMassSum);
+    summary.accretedCoreMassKilograms = world::combined(accretedCoreMassSum);
+    summary.accretedIronMassKilograms = world::combined(accretedIronMassSum);
+    summary.accretedSilicateMassKilograms = world::combined(accretedSilicateMassSum);
+    summary.escapedMassKilograms = world::combined(escapedMassSum);
+    summary.deliveredKineticEnergyJoules = world::combined(deliveredKineticEnergySum);
+    summary.incomingEnthalpyJoules = world::combined(incomingEnthalpySum);
+    summary.shockThermalEnergyJoules = world::combined(shockThermalEnergySum);
+    summary.impactMeltVolumeCubicMeters = world::combined(impactMeltVolumeSum);
+    summary.seismicRadiatedEnergyJoules = world::combined(seismicEnergySum);
+    summary.ejectaAndExcavationEnergyJoules = world::combined(ejectaEnergySum);
+    summary.escapedEjectaKineticEnergyJoules = world::combined(escapedEnergySum);
+    summary.excavatedCrustMassKilograms = world::combined(excavatedCrustMassSum);
+    summary.incomingLinearMomentumKilogramMetersPerSecond = {
+        world::combined(incomingLinearX), world::combined(incomingLinearY), world::combined(incomingLinearZ)};
+    summary.deliveredLinearMomentumKilogramMetersPerSecond = {
+        world::combined(deliveredLinearX), world::combined(deliveredLinearY), world::combined(deliveredLinearZ)};
+    summary.escapedLinearMomentumKilogramMetersPerSecond = {
+        world::combined(escapedLinearX), world::combined(escapedLinearY), world::combined(escapedLinearZ)};
+    summary.escapedLinearMomentumBoundKilogramMetersPerSecond = world::combined(escapedLinearBoundSum);
+    summary.incomingAngularMomentumKilogramMetersSquaredPerSecond = {
+        world::combined(incomingAngularX), world::combined(incomingAngularY), world::combined(incomingAngularZ)};
+    summary.deliveredAngularMomentumKilogramMetersSquaredPerSecond = {
+        world::combined(deliveredAngularX), world::combined(deliveredAngularY), world::combined(deliveredAngularZ)};
+    summary.escapedAngularMomentumKilogramMetersSquaredPerSecond = {
+        world::combined(escapedAngularX), world::combined(escapedAngularY), world::combined(escapedAngularZ)};
+
+    targetColumns.bolideLedger.incomingMassKilograms += summary.incomingMassKilograms;
+    targetColumns.bolideLedger.coreAccretedMassKilograms += summary.accretedCoreMassKilograms;
+    targetColumns.bolideLedger.ironAccretedMassKilograms += summary.accretedIronMassKilograms;
+    targetColumns.bolideLedger.silicateAccretedMassKilograms += summary.accretedSilicateMassKilograms;
+    targetColumns.bolideLedger.escapedMassKilograms += summary.escapedMassKilograms;
+    targetColumns.bolideLedger.incomingEnthalpyJoules += summary.incomingEnthalpyJoules;
+    targetColumns.bolideLedger.shockThermalEnergyJoules += summary.shockThermalEnergyJoules;
+    targetColumns.bolideLedger.seismicEnergyJoules += summary.seismicRadiatedEnergyJoules;
+    targetColumns.bolideLedger.ejectaWorkEnergyJoules += summary.ejectaAndExcavationEnergyJoules;
+    targetColumns.bolideLedger.escapedEnergyJoules += summary.escapedEjectaKineticEnergyJoules;
+    targetColumns.bolideLedger.deliveredKineticEnergyJoules += summary.deliveredKineticEnergyJoules;
+    targetColumns.bolideLedger.incomingLinearMomentumKilogramMetersPerSecond =
+        core::addVectors(targetColumns.bolideLedger.incomingLinearMomentumKilogramMetersPerSecond,
+                         summary.incomingLinearMomentumKilogramMetersPerSecond);
+    targetColumns.bolideLedger.deliveredLinearMomentumKilogramMetersPerSecond =
+        core::addVectors(targetColumns.bolideLedger.deliveredLinearMomentumKilogramMetersPerSecond,
+                         summary.deliveredLinearMomentumKilogramMetersPerSecond);
+    targetColumns.bolideLedger.escapedLinearMomentumKilogramMetersPerSecond =
+        core::addVectors(targetColumns.bolideLedger.escapedLinearMomentumKilogramMetersPerSecond,
+                         summary.escapedLinearMomentumKilogramMetersPerSecond);
+    targetColumns.bolideLedger.escapedLinearMomentumBoundKilogramMetersPerSecond +=
+        summary.escapedLinearMomentumBoundKilogramMetersPerSecond;
+    targetColumns.bolideLedger.incomingAngularMomentumKilogramMetersSquaredPerSecond =
+        core::addVectors(targetColumns.bolideLedger.incomingAngularMomentumKilogramMetersSquaredPerSecond,
+                         summary.incomingAngularMomentumKilogramMetersSquaredPerSecond);
+    targetColumns.bolideLedger.deliveredAngularMomentumKilogramMetersSquaredPerSecond =
+        core::addVectors(targetColumns.bolideLedger.deliveredAngularMomentumKilogramMetersSquaredPerSecond,
+                         summary.deliveredAngularMomentumKilogramMetersSquaredPerSecond);
+    targetColumns.bolideLedger.escapedAngularMomentumKilogramMetersSquaredPerSecond =
+        core::addVectors(targetColumns.bolideLedger.escapedAngularMomentumKilogramMetersSquaredPerSecond,
+                         summary.escapedAngularMomentumKilogramMetersSquaredPerSecond);
+
+    targetCatalog.cumulativeBolideCount += summary.incomingBolideCount;
+    targetCatalog.cumulativeImpactorAccretedMassKilograms +=
+        summary.accretedIronMassKilograms + summary.accretedSilicateMassKilograms;
+    targetCatalog.cumulativeImpactorDeliveredKineticEnergyJoules += summary.deliveredKineticEnergyJoules;
+    targetCatalog.cumulativeImpactMeltVolumeCubicMeters += summary.impactMeltVolumeCubicMeters;
+    if (needsTransactionalCandidate) {
+        columns = std::move(candidateStorage);
+        if (newlyCreatedOut != nullptr) {
+            newlyCreatedOut->firstNewMacroCraterIndex = initialMacroCraterIndex;
+            newlyCreatedOut->arrivalTimesSeconds = std::move(candidateArrivalTimes);
+        }
+    }
+    return summary;
+}
+
+std::expected<ColumnImpactStepSummary, std::string> applyIncomingColumnBolides(
+    planetColumns::PlanetColumns& columns, const time::PhysicalInterval& interval,
+    NewlyCreatedMacroCraters* newlyCreatedOut, std::stop_token cancellation, core::WorkQueue* /*workQueue*/) {
+    return applyIncomingColumnBolidesInternal(columns, interval, newlyCreatedOut, cancellation, true);
+}
+
+std::expected<ColumnImpactStepSummary, std::string> applyIncomingColumnBolidesToCandidate(
+    planetColumns::PlanetColumns& candidateColumns, const time::PhysicalInterval& interval,
+    NewlyCreatedMacroCraters* newlyCreatedOut, std::stop_token cancellation, core::WorkQueue* /*workQueue*/) {
+    return applyIncomingColumnBolidesInternal(candidateColumns, interval, newlyCreatedOut, cancellation, false);
+}
+
+std::expected<ColumnImpactStepSummary, std::string> evolveColumnImpacts(
+    planetColumns::PlanetColumns& columns, const time::PhysicalInterval& interval, std::stop_token cancellation,
+    core::WorkQueue* workQueue, const ColumnImpactSurfaceResurfacing& surfaceResurfacing) {
+    NewlyCreatedMacroCraters newlyCreated{};
+    auto summary = applyIncomingColumnBolides(columns, interval, &newlyCreated, cancellation, workQueue);
+    if (!summary) {
+        return summary;
+    }
+    if (auto evolved = advectAndRelaxColumnImpactCatalog(columns, interval, surfaceResurfacing, &newlyCreated,
+                                                         cancellation, workQueue);
+        !evolved) {
+        return std::unexpected(std::move(evolved.error()));
+    }
+    return summary;
+}
+
+} // namespace derivean::simulation::columnImpacts

@@ -1,5 +1,6 @@
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
 
+#include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/ReadSurfaceColumnProperties.hpp"
@@ -45,7 +46,12 @@ std::shared_ptr<const SurfaceRelief> prepareSurfaceRelief(const planetRun::Snaps
     auto planetary = std::make_shared<const PlanetarySurfaceRelief>(std::move(builtPlanetary));
     const std::uint64_t nextBaseRevision = previous ? (previous->baseRevision + 1U) : 1U;
     const auto preservedBolideCraters =
-        (previous && previous->sourceRunIdentity == snapshot.runIdentity) ? previous->liveBolideCraters : nullptr;
+        (previous && previous->sourceRunIdentity == snapshot.runIdentity)
+            ? surfaceBolides::reconcileLiveBolideCraterLedgerWithCommittedBombardment(
+                  previous->liveBolideCraters,
+                  surfaceBolides::ExactBolideTimestamp{columns.impactCraters.elapsedBombardmentWholeSeconds,
+                                                       columns.impactCraters.elapsedBombardmentFractionalSeconds})
+            : nullptr;
     const auto preservedSeismicEdits =
         (previous && previous->sourceRunIdentity == snapshot.runIdentity) ? previous->liveSeismicEdits : nullptr;
     return std::make_shared<const SurfaceRelief>(SurfaceRelief{
