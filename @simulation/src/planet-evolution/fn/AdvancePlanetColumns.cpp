@@ -43,10 +43,10 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
     PlanetStepResult result{};
     result.columns = committedColumns;
 
-    // Automatically sub-cycle coarse intervals (> 20 Myr) into equal coupled sub-intervals so mantle flow, isostasy,
-    // brittle fracture, and thin-viscous-sheet plate velocities stay tightly coupled (zero frozen-velocity drift over
-    // thousands of km) while live gameplay (1 Myr/step) executes as a single pass with zero overhead.
-    constexpr double maximumCoupledPhysicalStepSeconds = 20.0e6 * chronology::secondsPerJulianYear;
+    // Automatically sub-cycle coarse intervals (> 5 Myr) into equal coupled sub-intervals so mantle flow, isostasy,
+    // brittle fracture, and thin-viscous-sheet plate velocities stay tightly coupled and interval-subdivision
+    // convergent while live gameplay (1 Myr/step) executes as a single pass with zero overhead.
+    constexpr double maximumCoupledPhysicalStepSeconds = 5.0e6 * chronology::secondsPerJulianYear;
     const double totalDurationSeconds = interval.durationSeconds.toDouble();
     const std::uint32_t coupledSubstepCount =
         static_cast<std::uint32_t>(std::max(1.0, std::ceil(totalDurationSeconds / maximumCoupledPhysicalStepSeconds)));

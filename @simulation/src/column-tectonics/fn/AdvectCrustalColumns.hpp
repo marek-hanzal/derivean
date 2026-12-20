@@ -1,4 +1,4 @@
-// Cohesive parallel 4-pass fused CFL-substepped crustal transport owner (~515 lines): precomputes constant-velocity
+// Cohesive parallel 4-pass fused CFL-substepped crustal transport owner (~541 lines): precomputes constant-velocity
 // compact edge transport tables once per step, fuses MUSCL TVD gradients + lower-crustal spreading + advection raw
 // edge transfers + lagged ridge elastic-strain reset, evaluates canonical antisymmetric edge transfers on the fly in
 // Cell Pass 4 (eliminating Advect Edge Pass 3, Spread Pass 4, and 7 signed edge arrays), and runs sparse crustal
@@ -105,7 +105,8 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
                                                               double durationSeconds, std::uint32_t substepCount,
                                                               ColumnTectonicsStepSummary& summary,
                                                               CrustalAdvectionWorkspace& workspace,
-                                                              core::WorkQueue* workQueue = nullptr) {
+                                                              core::WorkQueue* workQueue = nullptr,
+                                                              std::span<const double> edgeRiftOpeningFactor = {}) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
     const std::size_t edgeCount = columns.edgeCount();
@@ -194,7 +195,7 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
                 for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                     workspace.scalarGradients.computeSingleCellFused(
                         cellIndex, grid, *compactGeometry, columns.basaltThicknessMeters, columns.felsicThicknessMeters,
-                        columns.cratonicKeelThicknessMeters);
+                        columns.cratonicKeelThicknessMeters, edgeRiftOpeningFactor);
                     const std::uint32_t columnIndex = static_cast<std::uint32_t>(cellIndex);
                     if (evaluateColumnLowerCrustSpreadingMetrics(
                             columns, columnIndex, gravity, felsicBuoyancyDensity, felsicPotentialFactor,
@@ -528,11 +529,13 @@ inline void advectAndDifferentiateCrustalColumns(planetColumns::PlanetColumns& c
                                                  std::span<const double> edgeNormalVelocityMetersPerSecond,
                                                  double durationSeconds, std::uint32_t substepCount,
                                                  ColumnTectonicsStepSummary& summary,
-                                                 core::WorkQueue* workQueue = nullptr) {
+                                                 core::WorkQueue* workQueue = nullptr,
+                                                 std::span<const double> edgeRiftOpeningFactor = {}) {
     // Thread-local persistent workspace eliminates ~24 MB heap alloc + page-fault churn on every tectonic step.
     thread_local CrustalAdvectionWorkspace reusableWorkspace{};
     advectAndDifferentiateCrustalColumnsWithWorkspace(columns, edgeNormalVelocityMetersPerSecond, durationSeconds,
-                                                      substepCount, summary, reusableWorkspace, workQueue);
+                                                      substepCount, summary, reusableWorkspace, workQueue,
+                                                      edgeRiftOpeningFactor);
 }
 
 } // namespace derivean::simulation::columnTectonics

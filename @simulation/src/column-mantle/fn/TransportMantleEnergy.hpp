@@ -1,4 +1,4 @@
-// Cohesive parallel upper-mantle thermal energy transport owner (~295 lines): executes zero-scatter upwind advection
+// Cohesive parallel upper-mantle thermal energy transport owner (~321 lines): executes zero-scatter upwind advection
 // with Hager & O'Connell Couette plate entrainment, exact combined-rate semigroup vertical overturning & continental
 // blanketing, and implicit lateral eddy diffusion via ScreenedHelmholtzSolver with exact zero-sum mantle energy.
 #pragma once
@@ -76,12 +76,36 @@ inline void transportMantleThermalEnergy(planetColumns::PlanetColumns& columns,
     const double superadiabaticCoreBoundaryJumpKelvin =
         std::max(0.0, columns.core.temperatureKelvin - lowerMantleAdiabatTemperature);
     const double plumeExcessKelvin = coreBoundaryPlumeExcessFraction * superadiabaticCoreBoundaryJumpKelvin;
-    const double lateralDiffusivitySquareMetersPerSecond =
-        molecularMantleThermalDiffusivitySquareMetersPerSecond +
-        eddyThermalDiffusivityMixingFactor * stokesVelocityFactor * plumeExcessKelvin;
-
     const std::size_t cellChunkCount =
         planetColumns::computeDeterministicChunkCount(cellCount, planetColumns::deterministicColumnChunkSize);
+
+    // True Prandtl mixing-length convective eddy diffusivity kappa_eddy = alpha_eddy * v_rms * D_conv (Tozer 1972;
+    // Turcotte & Schubert 2014): maintains temperature-invariant convective Peclet number (~16) across hot Archean
+    // (1850-1900 K) and modern (1600 K) mantles without erasing Dalton et al. (2014) lateral thermal anomalies.
+    std::vector<double> chunkVelocitySquaredSums(cellChunkCount, 0.0);
+    std::vector<double> chunkSolidAngleSums(cellChunkCount, 0.0);
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            world::CompensatedSum localVelocitySquared{};
+            world::CompensatedSum localSolidAngle{};
+            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                const double solidAngle = grid.cellSolidAnglesSteradians[cellIndex];
+                const auto& velocity = mantleVelocity3d[cellIndex];
+                const double speedSquared = core::computeDotProduct(velocity, velocity);
+                world::accumulate(localVelocitySquared, solidAngle * speedSquared);
+                world::accumulate(localSolidAngle, solidAngle);
+            }
+            chunkVelocitySquaredSums[chunkIndex] = world::combined(localVelocitySquared);
+            chunkSolidAngleSums[chunkIndex] = world::combined(localSolidAngle);
+        });
+    const double totalSolidAngle = std::max(planetColumns::sumDeterministicChunkTotals(chunkSolidAngleSums), 1.0e-12);
+    const double rootMeanSquareMantleSpeedMetersPerSecond = std::sqrt(
+        std::max(0.0, planetColumns::sumDeterministicChunkTotals(chunkVelocitySquaredSums) / totalSolidAngle));
+    const double lateralDiffusivitySquareMetersPerSecond =
+        molecularMantleThermalDiffusivitySquareMetersPerSecond +
+        eddyThermalDiffusivityMixingFactor * rootMeanSquareMantleSpeedMetersPerSecond * convectionDepthMeters;
+    (void)stokesVelocityFactor;
 
     std::vector<core::Vector3Double> plateVelocity3d(cellCount, core::Vector3Double{});
     planetColumns::dispatchDeterministicChunks(
@@ -206,6 +230,9 @@ inline void transportMantleThermalEnergy(planetColumns::PlanetColumns& columns,
                             columns.felsicThicknessMeters[cellIndex] / continentalBlanketingHalfThicknessMeters;
                         const double blanketingFactor = (felsicRatio * felsicRatio) / (1.0 + felsicRatio * felsicRatio);
 
+                        // Continental thermal blanketing (Gurnis 1988; Coltice et al. 2007): matures over ~300-500 Myr
+                        // Wilson-cycle residence beneath thick 25-35 km supercontinents without prematurely blowing
+                        // apart young 8-12 km island arcs into diffuse plumes.
                         double warmRate = blanketingFactor / continentalThermalBlanketingTimescaleSeconds;
                         double coolRate = 0.0;
                         if (mantleDivergence > 0.0) {

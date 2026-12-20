@@ -3,18 +3,16 @@
 #include "column-mantle/constant/ColumnMantleConstants.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "planet-columns/fn/VoronoiGridGeometryCache.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <mutex>
 #include <span>
-#include <unordered_map>
 #include <vector>
 
 namespace derivean::simulation::columnMantle {
@@ -35,48 +33,31 @@ struct CompactScalarLaplacianGeometry {
 // Thread-safe cache of immutable scalar Laplacian stencils keyed on grid topology and planetary radius.
 [[nodiscard]] inline std::shared_ptr<const CompactScalarLaplacianGeometry> acquireCompactScalarLaplacianGeometry(
     const world::voronoiSphere::VoronoiSphereGrid& grid) {
-    static std::mutex cacheMutex;
-    static std::unordered_map<std::uint64_t, std::shared_ptr<const CompactScalarLaplacianGeometry>> geometryCache;
-    const std::uint64_t radiusBits = std::bit_cast<std::uint64_t>(grid.planetRadiusMeters);
-    const std::uint64_t cacheKey = (static_cast<std::uint64_t>(grid.subdivisionLevel) << 48U) ^
-                                   (static_cast<std::uint64_t>(grid.lloydRelaxationIterations) << 32U) ^
-                                   static_cast<std::uint64_t>(grid.totalCellCount) ^
-                                   (radiusBits * 0x9E3779B97F4A7C15ULL);
-    {
-        std::scoped_lock lock(cacheMutex);
-        if (const auto found = geometryCache.find(cacheKey); found != geometryCache.end()) {
-            return found->second;
+    return planetColumns::acquireCachedVoronoiGridGeometry<CompactScalarLaplacianGeometry>(grid, [&]() {
+        auto geometry = std::make_shared<CompactScalarLaplacianGeometry>();
+        const std::uint32_t cellCount = grid.totalCellCount;
+        geometry->cells.resize(cellCount);
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            auto& cell = geometry->cells[cellIndex];
+            cell.cellAreaSquareMeters = grid.cellAreasSquareMeters[cellIndex];
+            const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
+            cell.neighborCount = neighborCount;
+            double diagonalSum = 0.0;
+            for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][slot];
+                const auto& edge = grid.edges[edgeIndex];
+                const std::uint32_t neighborIndex =
+                    (edge.firstCellIndex == cellIndex) ? edge.secondCellIndex : edge.firstCellIndex;
+                const double geometricFactor = edge.edgeLengthMeters / std::max(edge.centerDistanceMeters, 1.0);
+                cell.neighborCellIndices[slot] = neighborIndex;
+                cell.geometricEdgeFactors[slot] = geometricFactor;
+                diagonalSum += geometricFactor;
+            }
+            cell.geometricDiagonalSum = diagonalSum;
         }
-    }
 
-    auto geometry = std::make_shared<CompactScalarLaplacianGeometry>();
-    const std::uint32_t cellCount = grid.totalCellCount;
-    geometry->cells.resize(cellCount);
-    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        auto& cell = geometry->cells[cellIndex];
-        cell.cellAreaSquareMeters = grid.cellAreasSquareMeters[cellIndex];
-        const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
-        cell.neighborCount = neighborCount;
-        double diagonalSum = 0.0;
-        for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-            const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][slot];
-            const auto& edge = grid.edges[edgeIndex];
-            const std::uint32_t neighborIndex =
-                (edge.firstCellIndex == cellIndex) ? edge.secondCellIndex : edge.firstCellIndex;
-            const double geometricFactor = edge.edgeLengthMeters / std::max(edge.centerDistanceMeters, 1.0);
-            cell.neighborCellIndices[slot] = neighborIndex;
-            cell.geometricEdgeFactors[slot] = geometricFactor;
-            diagonalSum += geometricFactor;
-        }
-        cell.geometricDiagonalSum = diagonalSum;
-    }
-
-    std::scoped_lock lock(cacheMutex);
-    if (geometryCache.size() >= 16U) {
-        geometryCache.clear();
-    }
-    auto [iterator, inserted] = geometryCache.emplace(cacheKey, std::move(geometry));
-    return iterator->second;
+        return geometry;
+    });
 }
 
 // Matrix-free parallel Jacobi-PCG solver for scalar screened Helmholtz equation on VoronoiSphereGrid:

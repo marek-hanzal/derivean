@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <span>
+#include <vector>
 
 namespace derivean::simulation::planetColumns {
 
@@ -48,6 +49,33 @@ inline void dispatchDeterministicChunks(std::size_t itemCount, std::size_t chunk
         world::accumulate(total, value);
     }
     return world::combined(total);
+}
+
+// Computes the bitwise 1T == NT deterministic solid-angle-weighted spherical mean of a per-column scalar field.
+[[nodiscard]] inline double computeSolidAngleWeightedMean(std::span<const double> cellSolidAnglesSteradians,
+                                                          std::span<const double> values, double fallbackValue,
+                                                          core::WorkQueue* workQueue = nullptr) {
+    const std::size_t cellCount = std::min(cellSolidAnglesSteradians.size(), values.size());
+    const std::size_t chunkCount = computeDeterministicChunkCount(cellCount, deterministicColumnChunkSize);
+    if (chunkCount == 0U) {
+        return fallbackValue;
+    }
+    std::vector<double> chunkWeightedSum(chunkCount, 0.0);
+    std::vector<double> chunkSolidAngle(chunkCount, 0.0);
+    dispatchDeterministicChunks(cellCount, deterministicColumnChunkSize, workQueue,
+                                [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                                    world::CompensatedSum localWeighted{};
+                                    world::CompensatedSum localSolidAngle{};
+                                    for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                                        const double solidAngle = cellSolidAnglesSteradians[cellIndex];
+                                        world::accumulate(localWeighted, solidAngle * values[cellIndex]);
+                                        world::accumulate(localSolidAngle, solidAngle);
+                                    }
+                                    chunkWeightedSum[chunkIndex] = world::combined(localWeighted);
+                                    chunkSolidAngle[chunkIndex] = world::combined(localSolidAngle);
+                                });
+    const double totalSolidAngle = sumDeterministicChunkTotals(chunkSolidAngle);
+    return totalSolidAngle > 0.0 ? (sumDeterministicChunkTotals(chunkWeightedSum) / totalSolidAngle) : fallbackValue;
 }
 
 } // namespace derivean::simulation::planetColumns

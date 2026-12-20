@@ -25,7 +25,9 @@ namespace {
 
 constexpr std::size_t parallelColumnChunkSize = 512U;
 constexpr double magmaOceanGeometricSubstepThresholdSeconds = 1.0e3 * chronology::secondsPerJulianYear;
-constexpr double largeStepDurationThresholdSeconds = 10.0e6 * chronology::secondsPerJulianYear;
+constexpr double initialMagmaOceanQuenchSubstepSeconds = 10.0 * chronology::secondsPerJulianYear;
+constexpr double magmaOceanQuenchGrowthRatio = 1.25;
+constexpr double maximumSolidThermalSubstepSeconds = 1.0e6 * chronology::secondsPerJulianYear;
 
 struct SubstepForcing {
     double beginSeconds = 0.0;
@@ -49,24 +51,29 @@ struct ColumnThermalTotals {
                                                                bool needsQuenchResolution) {
     std::vector<double> durations;
     if (needsQuenchResolution && durationSeconds > magmaOceanGeometricSubstepThresholdSeconds) {
-        constexpr std::uint32_t quenchSubstepCount = 48U;
-        constexpr double growthRatio = 1.22;
-        double weightSum = 0.0;
-        double weight = 1.0;
-        durations.resize(quenchSubstepCount);
-        for (std::uint32_t index = 0U; index < quenchSubstepCount; ++index) {
-            durations[index] = weight;
-            weightSum += weight;
-            weight *= growthRatio;
+        // Fixed physical geometric schedule starting at 10 yr (independent of outer durationSeconds) so magma-ocean
+        // solidification is strictly dt-invariant between 1 Myr/step and coarse multi-Myr steps.
+        double remainingSeconds = durationSeconds;
+        double candidateStepSeconds = initialMagmaOceanQuenchSubstepSeconds;
+        while (remainingSeconds > 0.0 && candidateStepSeconds < maximumSolidThermalSubstepSeconds) {
+            if (remainingSeconds <= candidateStepSeconds * 1.5) {
+                durations.push_back(remainingSeconds);
+                remainingSeconds = 0.0;
+                break;
+            }
+            durations.push_back(candidateStepSeconds);
+            remainingSeconds -= candidateStepSeconds;
+            candidateStepSeconds *= magmaOceanQuenchGrowthRatio;
         }
-        double accumulated = 0.0;
-        for (std::uint32_t index = 0U; index + 1U < quenchSubstepCount; ++index) {
-            durations[index] = durationSeconds * (durations[index] / weightSum);
-            accumulated += durations[index];
+        if (remainingSeconds > 0.0) {
+            const std::uint32_t tailCount = std::max<std::uint32_t>(
+                1U, static_cast<std::uint32_t>(std::ceil(remainingSeconds / maximumSolidThermalSubstepSeconds)));
+            const double tailDuration = remainingSeconds / static_cast<double>(tailCount);
+            durations.insert(durations.end(), tailCount, tailDuration);
         }
-        durations.back() = std::max(durationSeconds - accumulated, 1.0e-9 * durationSeconds);
     } else {
-        const std::uint32_t uniformCount = durationSeconds > largeStepDurationThresholdSeconds ? 4U : 2U;
+        const std::uint32_t uniformCount = std::max<std::uint32_t>(
+            2U, static_cast<std::uint32_t>(std::ceil(durationSeconds / maximumSolidThermalSubstepSeconds)));
         durations.assign(uniformCount, durationSeconds / static_cast<double>(uniformCount));
     }
 

@@ -1,15 +1,14 @@
 #pragma once
 
+#include "planet-columns/fn/VoronoiGridGeometryCache.hpp"
 #include "vector/schema/Vector3Double.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
 
 #include <algorithm>
-#include <bit>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <mutex>
-#include <unordered_map>
 #include <vector>
 
 namespace derivean::simulation::columnTectonics {
@@ -37,97 +36,115 @@ struct CompactTectonicsGeometry {
     std::vector<core::Vector3Double> cellGradientHalfLengthTangents; // size = cellCount * 6 (0.5 * L_e * t_out)
     std::vector<CompactEdgeEndpoints> edgeEndpoints;                 // size = edgeCount (8 B/edge)
     std::vector<CompactEdgeMetrics> edgeMetrics;                     // size = edgeCount (32 B/edge)
+    // Dual Voronoi-vertex (Delaunay triangle) <-> edge incidence for exact crack-tip (deg=1) vs fault-wall (deg=2)
+    // vs triple-junction (deg=3) fracture topology.
+    std::vector<std::array<std::uint32_t, 3U>> triangleIncidentEdgeIndices; // size = triangleCount
+    std::vector<std::array<std::uint32_t, 2U>> edgeEndpointTriangleIndices; // size = edgeCount
 };
 
 // Thread-safe cache of immutable compact tectonics tables keyed on grid topology and planetary radius.
 [[nodiscard]] inline std::shared_ptr<const CompactTectonicsGeometry> acquireCompactTectonicsGeometry(
     const world::voronoiSphere::VoronoiSphereGrid& grid) {
-    static std::mutex cacheMutex;
-    static std::unordered_map<std::uint64_t, std::shared_ptr<const CompactTectonicsGeometry>> geometryCache;
-    const std::uint64_t radiusBits = std::bit_cast<std::uint64_t>(grid.planetRadiusMeters);
-    const std::uint64_t cacheKey = (static_cast<std::uint64_t>(grid.subdivisionLevel) << 48U) ^
-                                   (static_cast<std::uint64_t>(grid.lloydRelaxationIterations) << 32U) ^
-                                   static_cast<std::uint64_t>(grid.totalCellCount) ^
-                                   (radiusBits * 0x9E3779B97F4A7C15ULL);
-    {
-        std::scoped_lock lock(cacheMutex);
-        if (const auto found = geometryCache.find(cacheKey); found != geometryCache.end()) {
-            return found->second;
-        }
-    }
+    return planetColumns::acquireCachedVoronoiGridGeometry<CompactTectonicsGeometry>(grid, [&]() {
+        auto geometry = std::make_shared<CompactTectonicsGeometry>();
+        const std::uint32_t cellCount = grid.totalCellCount;
+        const std::size_t edgeCount = grid.edges.size();
+        const std::size_t slotCount = static_cast<std::size_t>(cellCount) * 6U;
 
-    auto geometry = std::make_shared<CompactTectonicsGeometry>();
-    const std::uint32_t cellCount = grid.totalCellCount;
-    const std::size_t edgeCount = grid.edges.size();
-    const std::size_t slotCount = static_cast<std::size_t>(cellCount) * 6U;
+        geometry->cellIncidentNeighbors.assign(slotCount, 0U);
+        geometry->cellIncidentReverseSlots.assign(slotCount, 0U);
+        geometry->cellIncidentCenterDistancesMeters.assign(slotCount, 1.0);
+        geometry->cellGradientHalfLengthTangents.assign(slotCount, core::Vector3Double{});
+        geometry->edgeEndpoints.resize(edgeCount);
+        geometry->edgeMetrics.resize(edgeCount);
+        const std::size_t triangleCount = grid.triangles.size();
+        geometry->triangleIncidentEdgeIndices.assign(triangleCount, {0U, 0U, 0U});
+        geometry->edgeEndpointTriangleIndices.assign(edgeCount, {0U, 0U});
+        std::vector<std::uint8_t> edgeTriangleCount(edgeCount, 0U);
 
-    geometry->cellIncidentNeighbors.assign(slotCount, 0U);
-    geometry->cellIncidentReverseSlots.assign(slotCount, 0U);
-    geometry->cellIncidentCenterDistancesMeters.assign(slotCount, 1.0);
-    geometry->cellGradientHalfLengthTangents.assign(slotCount, core::Vector3Double{});
-    geometry->edgeEndpoints.resize(edgeCount);
-    geometry->edgeMetrics.resize(edgeCount);
-
-    for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
-        const auto& edge = grid.edges[edgeIndex];
-        const double clampedDistance = std::max(edge.centerDistanceMeters, 1.0);
-        geometry->edgeEndpoints[edgeIndex] = CompactEdgeEndpoints{
-            .firstCellIndex = edge.firstCellIndex,
-            .secondCellIndex = edge.secondCellIndex,
-        };
-        geometry->edgeMetrics[edgeIndex] = CompactEdgeMetrics{
-            .firstCellIndex = edge.firstCellIndex,
-            .secondCellIndex = edge.secondCellIndex,
-            .edgeLengthMeters = edge.edgeLengthMeters,
-            .centerDistanceMeters = clampedDistance,
-            .edgeLengthOverCenterDistance = edge.edgeLengthMeters / clampedDistance,
-        };
-    }
-
-    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
-        const std::size_t baseSlot = static_cast<std::size_t>(cellIndex) * 6U;
-        for (std::uint8_t slot = 0U; slot < 6U; ++slot) {
-            if (slot >= neighborCount) {
-                geometry->cellIncidentNeighbors[baseSlot + slot] = cellIndex;
-                geometry->cellIncidentReverseSlots[baseSlot + slot] = 0U;
-                geometry->cellIncidentCenterDistancesMeters[baseSlot + slot] = 1.0;
-                geometry->cellGradientHalfLengthTangents[baseSlot + slot] = core::Vector3Double{};
-                continue;
-            }
-            const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][slot];
+        for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
             const auto& edge = grid.edges[edgeIndex];
-            const bool isFirst = (edge.firstCellIndex == cellIndex);
-            const std::uint32_t neighborIndex = isFirst ? edge.secondCellIndex : edge.firstCellIndex;
-            const auto& outwardTangent = isFirst ? edge.outwardTangentFromFirst : edge.outwardTangentFromSecond;
-            const double halfEdgeLength = 0.5 * edge.edgeLengthMeters;
-
-            geometry->cellIncidentNeighbors[baseSlot + slot] = neighborIndex;
-            geometry->cellIncidentCenterDistancesMeters[baseSlot + slot] = std::max(edge.centerDistanceMeters, 1.0);
-            geometry->cellGradientHalfLengthTangents[baseSlot + slot] = core::Vector3Double{
-                outwardTangent.coordinateX * halfEdgeLength,
-                outwardTangent.coordinateY * halfEdgeLength,
-                outwardTangent.coordinateZ * halfEdgeLength,
+            const double clampedDistance = std::max(edge.centerDistanceMeters, 1.0);
+            geometry->edgeEndpoints[edgeIndex] = CompactEdgeEndpoints{
+                .firstCellIndex = edge.firstCellIndex,
+                .secondCellIndex = edge.secondCellIndex,
             };
+            geometry->edgeMetrics[edgeIndex] = CompactEdgeMetrics{
+                .firstCellIndex = edge.firstCellIndex,
+                .secondCellIndex = edge.secondCellIndex,
+                .edgeLengthMeters = edge.edgeLengthMeters,
+                .centerDistanceMeters = clampedDistance,
+                .edgeLengthOverCenterDistance = edge.edgeLengthMeters / clampedDistance,
+            };
+        }
 
-            std::uint8_t reverseSlot = 0U;
-            const std::uint8_t neighborDegree = grid.cellPolygonVertexCounts[neighborIndex];
-            for (std::uint8_t candidateSlot = 0U; candidateSlot < neighborDegree; ++candidateSlot) {
-                if (grid.cellIncidentEdgeIndices[neighborIndex][candidateSlot] == edgeIndex) {
-                    reverseSlot = candidateSlot;
-                    break;
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
+            const std::size_t baseSlot = static_cast<std::size_t>(cellIndex) * 6U;
+            for (std::uint8_t slot = 0U; slot < 6U; ++slot) {
+                if (slot >= neighborCount) {
+                    geometry->cellIncidentNeighbors[baseSlot + slot] = cellIndex;
+                    geometry->cellIncidentReverseSlots[baseSlot + slot] = 0U;
+                    geometry->cellIncidentCenterDistancesMeters[baseSlot + slot] = 1.0;
+                    geometry->cellGradientHalfLengthTangents[baseSlot + slot] = core::Vector3Double{};
+                    continue;
+                }
+                const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][slot];
+                const auto& edge = grid.edges[edgeIndex];
+                const bool isFirst = (edge.firstCellIndex == cellIndex);
+                const std::uint32_t neighborIndex = isFirst ? edge.secondCellIndex : edge.firstCellIndex;
+                const auto& outwardTangent = isFirst ? edge.outwardTangentFromFirst : edge.outwardTangentFromSecond;
+                const double halfEdgeLength = 0.5 * edge.edgeLengthMeters;
+
+                geometry->cellIncidentNeighbors[baseSlot + slot] = neighborIndex;
+                geometry->cellIncidentCenterDistancesMeters[baseSlot + slot] = std::max(edge.centerDistanceMeters, 1.0);
+                geometry->cellGradientHalfLengthTangents[baseSlot + slot] = core::Vector3Double{
+                    outwardTangent.coordinateX * halfEdgeLength,
+                    outwardTangent.coordinateY * halfEdgeLength,
+                    outwardTangent.coordinateZ * halfEdgeLength,
+                };
+
+                std::uint8_t reverseSlot = 0U;
+                const std::uint8_t neighborDegree = grid.cellPolygonVertexCounts[neighborIndex];
+                for (std::uint8_t candidateSlot = 0U; candidateSlot < neighborDegree; ++candidateSlot) {
+                    if (grid.cellIncidentEdgeIndices[neighborIndex][candidateSlot] == edgeIndex) {
+                        reverseSlot = candidateSlot;
+                        break;
+                    }
+                }
+                geometry->cellIncidentReverseSlots[baseSlot + slot] = reverseSlot;
+            }
+        }
+
+        for (std::size_t triangleIndex = 0U; triangleIndex < triangleCount; ++triangleIndex) {
+            const auto& triangle = grid.triangles[triangleIndex];
+            for (std::uint8_t localEdge = 0U; localEdge < 3U; ++localEdge) {
+                const std::uint32_t firstVertexCellIndex = triangle.vertexIndices[localEdge];
+                const std::uint32_t secondVertexCellIndex = triangle.vertexIndices[(localEdge + 1U) % 3U];
+                std::uint32_t matchedEdge = 0U;
+                const std::uint8_t firstVertexNeighborCount = grid.cellPolygonVertexCounts[firstVertexCellIndex];
+                for (std::uint8_t slot = 0U; slot < firstVertexNeighborCount; ++slot) {
+                    const std::uint32_t candidateEdge = grid.cellIncidentEdgeIndices[firstVertexCellIndex][slot];
+                    const auto& edge = grid.edges[candidateEdge];
+                    const std::uint32_t otherCell =
+                        (edge.firstCellIndex == firstVertexCellIndex) ? edge.secondCellIndex : edge.firstCellIndex;
+                    if (otherCell == secondVertexCellIndex) {
+                        matchedEdge = candidateEdge;
+                        break;
+                    }
+                }
+                geometry->triangleIncidentEdgeIndices[triangleIndex][localEdge] = matchedEdge;
+                const std::uint8_t writeSlot = edgeTriangleCount[matchedEdge];
+                if (writeSlot < 2U) {
+                    geometry->edgeEndpointTriangleIndices[matchedEdge][writeSlot] =
+                        static_cast<std::uint32_t>(triangleIndex);
+                    edgeTriangleCount[matchedEdge] = static_cast<std::uint8_t>(writeSlot + 1U);
                 }
             }
-            geometry->cellIncidentReverseSlots[baseSlot + slot] = reverseSlot;
         }
-    }
 
-    std::scoped_lock lock(cacheMutex);
-    if (geometryCache.size() >= 16U) {
-        geometryCache.clear();
-    }
-    auto [iterator, inserted] = geometryCache.emplace(cacheKey, std::move(geometry));
-    return iterator->second;
+        return geometry;
+    });
 }
 
 } // namespace derivean::simulation::columnTectonics

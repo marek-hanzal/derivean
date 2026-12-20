@@ -38,10 +38,14 @@ struct CrustalScalarGradients {
 
     // Evaluates tangent-projected Green-Gauss gradients for one column purely from CompactTectonicsGeometry
     // (zero 160 B VoronoiSphereEdge lookups; fixed 6-slot unroll with zero-weight slot 5 on pentagons).
+    // Across actively opening fractured rifts (edgeRiftOpeningFactor in (0, 1]; McKenzie 1978; Huismans & Beaumont
+    // 2011), upwelling 0 km-felsic asthenosphere separates the diverging margins so TVD reconstruction resolves the
+    // sharp passive-margin breakup interface without stretching symmetric rifts into an exponential ocean-wide film.
     inline void computeSingleCellFused(std::size_t cellIndex, const world::voronoiSphere::VoronoiSphereGrid& grid,
                                        const CompactTectonicsGeometry& compactGeometry,
                                        std::span<const double> basaltMeters, std::span<const double> felsicMeters,
-                                       std::span<const double> keelMeters) noexcept {
+                                       std::span<const double> keelMeters,
+                                       std::span<const double> edgeRiftOpeningFactor = {}) noexcept {
         const double selfBasalt = basaltMeters[cellIndex];
         const double selfFelsic = felsicMeters[cellIndex];
         const double selfKeel = keelMeters[cellIndex];
@@ -49,6 +53,9 @@ struct CrustalScalarGradients {
         const std::size_t baseSlot = cellIndex * 6U;
         const std::uint32_t* neighborPointer = compactGeometry.cellIncidentNeighbors.data() + baseSlot;
         const core::Vector3Double* tangentPointer = compactGeometry.cellGradientHalfLengthTangents.data() + baseSlot;
+        const bool hasRiftOpening = !edgeRiftOpeningFactor.empty();
+        const auto& incidentEdges = grid.cellIncidentEdgeIndices[cellIndex];
+        const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
 
         double basaltGradientX = 0.0;
         double basaltGradientY = 0.0;
@@ -63,9 +70,12 @@ struct CrustalScalarGradients {
         for (std::uint8_t slot = 0U; slot < 6U; ++slot) {
             const std::uint32_t neighborIndex = neighborPointer[slot];
             const auto& halfLengthTangent = tangentPointer[slot];
+            const double riftRetention = (hasRiftOpening && slot < neighborCount)
+                                             ? std::clamp(1.0 - edgeRiftOpeningFactor[incidentEdges[slot]], 0.0, 1.0)
+                                             : 1.0;
             const double basaltDifference = basaltMeters[neighborIndex] - selfBasalt;
-            const double felsicDifference = felsicMeters[neighborIndex] - selfFelsic;
-            const double keelDifference = keelMeters[neighborIndex] - selfKeel;
+            const double felsicDifference = (riftRetention * felsicMeters[neighborIndex]) - selfFelsic;
+            const double keelDifference = (riftRetention * keelMeters[neighborIndex]) - selfKeel;
             basaltGradientX += halfLengthTangent.coordinateX * basaltDifference;
             basaltGradientY += halfLengthTangent.coordinateY * basaltDifference;
             basaltGradientZ += halfLengthTangent.coordinateZ * basaltDifference;

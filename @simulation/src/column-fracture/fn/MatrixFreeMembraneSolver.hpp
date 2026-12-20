@@ -6,20 +6,18 @@
 
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "planet-columns/fn/VoronoiGridGeometryCache.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "vector/schema/Vector3Double.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
-#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <mutex>
 #include <span>
-#include <unordered_map>
 #include <vector>
 
 namespace derivean::simulation::columnFracture {
@@ -62,71 +60,54 @@ struct CompactMembraneGeometry {
 // Thread-safe cache of immutable 2D-tangent stencils keyed on grid topology and planetary radius.
 [[nodiscard]] inline std::shared_ptr<const CompactMembraneGeometry> acquireCompactMembraneGeometry(
     const world::voronoiSphere::VoronoiSphereGrid& grid) {
-    static std::mutex cacheMutex;
-    static std::unordered_map<std::uint64_t, std::shared_ptr<const CompactMembraneGeometry>> geometryCache;
-    const std::uint64_t radiusBits = std::bit_cast<std::uint64_t>(grid.planetRadiusMeters);
-    const std::uint64_t cacheKey = (static_cast<std::uint64_t>(grid.subdivisionLevel) << 48U) ^
-                                   (static_cast<std::uint64_t>(grid.lloydRelaxationIterations) << 32U) ^
-                                   static_cast<std::uint64_t>(grid.totalCellCount) ^
-                                   (radiusBits * 0x9E3779B97F4A7C15ULL);
-    {
-        std::scoped_lock lock(cacheMutex);
-        if (const auto found = geometryCache.find(cacheKey); found != geometryCache.end()) {
-            return found->second;
-        }
-    }
+    return planetColumns::acquireCachedVoronoiGridGeometry<CompactMembraneGeometry>(grid, [&]() {
+        auto geometry = std::make_shared<CompactMembraneGeometry>();
+        const std::uint32_t cellCount = grid.totalCellCount;
+        const std::size_t linkCount = static_cast<std::size_t>(cellCount) * 6U;
+        geometry->staticLinks.resize(linkCount);
+        geometry->neighborIndices.assign(linkCount, 0U);
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const auto& selfEast = grid.cellEastTangents[cellIndex];
+            const auto& selfNorth = grid.cellNorthTangents[cellIndex];
+            const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
+            const std::size_t baseSlot = static_cast<std::size_t>(cellIndex) * 6U;
+            for (std::uint8_t slot = 0U; slot < 6U; ++slot) {
+                if (slot >= neighborCount) {
+                    // Pad slot 5 on the 12 icosahedral pentagons to self with zero weights for branchless 6-slot SpMV.
+                    geometry->neighborIndices[baseSlot + slot] = cellIndex;
+                    geometry->staticLinks[baseSlot + slot] = StaticTangentMembraneLink{
+                        .neighborCellIndex = cellIndex,
+                        .edgeIndex = 0U,
+                        .tangentSelfEast = 0.0,
+                        .tangentSelfNorth = 0.0,
+                        .tangentNeighborEast = 0.0,
+                        .tangentNeighborNorth = 0.0,
+                    };
+                    continue;
+                }
+                const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][slot];
+                const auto& edge = grid.edges[edgeIndex];
+                const bool isFirst = (edge.firstCellIndex == cellIndex);
+                const std::uint32_t neighborIndex = isFirst ? edge.secondCellIndex : edge.firstCellIndex;
+                const auto& tangentSelf = isFirst ? edge.outwardTangentFromFirst : edge.outwardTangentFromSecond;
+                const auto& tangentNeighbor = isFirst ? edge.outwardTangentFromSecond : edge.outwardTangentFromFirst;
+                const auto& neighborEast = grid.cellEastTangents[neighborIndex];
+                const auto& neighborNorth = grid.cellNorthTangents[neighborIndex];
 
-    auto geometry = std::make_shared<CompactMembraneGeometry>();
-    const std::uint32_t cellCount = grid.totalCellCount;
-    const std::size_t linkCount = static_cast<std::size_t>(cellCount) * 6U;
-    geometry->staticLinks.resize(linkCount);
-    geometry->neighborIndices.assign(linkCount, 0U);
-    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        const auto& selfEast = grid.cellEastTangents[cellIndex];
-        const auto& selfNorth = grid.cellNorthTangents[cellIndex];
-        const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
-        const std::size_t baseSlot = static_cast<std::size_t>(cellIndex) * 6U;
-        for (std::uint8_t slot = 0U; slot < 6U; ++slot) {
-            if (slot >= neighborCount) {
-                // Pad slot 5 on the 12 icosahedral pentagons to self with zero weights for branchless 6-slot SpMV.
-                geometry->neighborIndices[baseSlot + slot] = cellIndex;
+                geometry->neighborIndices[baseSlot + slot] = neighborIndex;
                 geometry->staticLinks[baseSlot + slot] = StaticTangentMembraneLink{
-                    .neighborCellIndex = cellIndex,
-                    .edgeIndex = 0U,
-                    .tangentSelfEast = 0.0,
-                    .tangentSelfNorth = 0.0,
-                    .tangentNeighborEast = 0.0,
-                    .tangentNeighborNorth = 0.0,
+                    .neighborCellIndex = neighborIndex,
+                    .edgeIndex = edgeIndex,
+                    .tangentSelfEast = core::computeDotProduct(tangentSelf, selfEast),
+                    .tangentSelfNorth = core::computeDotProduct(tangentSelf, selfNorth),
+                    .tangentNeighborEast = core::computeDotProduct(tangentNeighbor, neighborEast),
+                    .tangentNeighborNorth = core::computeDotProduct(tangentNeighbor, neighborNorth),
                 };
-                continue;
             }
-            const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][slot];
-            const auto& edge = grid.edges[edgeIndex];
-            const bool isFirst = (edge.firstCellIndex == cellIndex);
-            const std::uint32_t neighborIndex = isFirst ? edge.secondCellIndex : edge.firstCellIndex;
-            const auto& tangentSelf = isFirst ? edge.outwardTangentFromFirst : edge.outwardTangentFromSecond;
-            const auto& tangentNeighbor = isFirst ? edge.outwardTangentFromSecond : edge.outwardTangentFromFirst;
-            const auto& neighborEast = grid.cellEastTangents[neighborIndex];
-            const auto& neighborNorth = grid.cellNorthTangents[neighborIndex];
-
-            geometry->neighborIndices[baseSlot + slot] = neighborIndex;
-            geometry->staticLinks[baseSlot + slot] = StaticTangentMembraneLink{
-                .neighborCellIndex = neighborIndex,
-                .edgeIndex = edgeIndex,
-                .tangentSelfEast = core::computeDotProduct(tangentSelf, selfEast),
-                .tangentSelfNorth = core::computeDotProduct(tangentSelf, selfNorth),
-                .tangentNeighborEast = core::computeDotProduct(tangentNeighbor, neighborEast),
-                .tangentNeighborNorth = core::computeDotProduct(tangentNeighbor, neighborNorth),
-            };
         }
-    }
 
-    std::scoped_lock lock(cacheMutex);
-    if (geometryCache.size() >= 16U) {
-        geometryCache.clear();
-    }
-    auto [iterator, inserted] = geometryCache.emplace(cacheKey, std::move(geometry));
-    return iterator->second;
+        return geometry;
+    });
 }
 
 struct MembraneSolverWorkspace {

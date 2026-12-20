@@ -1,12 +1,13 @@
-// Cohesive parallel AT1 lithospheric membrane fracture & damage cascade owner (~430 lines): computes common-depth Pratt
-// GPE and conductive thermal stress driving forces, resolves matrix-free elastic equilibrium and Maxwell viscoelastic
-// relaxation, executes local-peak AT1 fracture cascade passes, and applies Zener-pinned thermal damage annealing with
-// exact 1T == NT bitwise parity.
+// Cohesive parallel AT1 lithospheric membrane fracture & rate-dependent visco-damage owner (~438 lines): computes
+// common-depth Pratt GPE and conductive thermal stress driving forces, resolves matrix-free elastic equilibrium and
+// Maxwell viscoelastic relaxation, integrates dt-invariant cubic-overstress AT1 damage evolution with adaptive
+// stress-relief substeps (zero 1-edge 60-degree grid locking), and projects column damage with 1T == NT parity.
 #include "column-fracture/fn/EvolveColumnFracture.hpp"
 
 #include "column-fracture/constant/ColumnFractureConstants.hpp"
 #include "column-fracture/fn/ByerleeLithosphereStrength.hpp"
 #include "column-fracture/fn/MatrixFreeMembraneSolver.hpp"
+#include "column-fracture/fn/RegionalDrivingShadow.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
@@ -45,25 +46,8 @@ std::expected<ColumnFractureStepSummary, std::string> evolveColumnFracture(
         planetColumns::computeDeterministicChunkCount(cellCount, planetColumns::deterministicColumnChunkSize);
     const std::size_t edgeChunkCount =
         planetColumns::computeDeterministicChunkCount(edgeCount, planetColumns::deterministicEdgeChunkSize);
-    std::vector<double> chunkWeightedMantle(cellChunkCount, 0.0);
-    std::vector<double> chunkSolidAngle(cellChunkCount, 0.0);
-    planetColumns::dispatchDeterministicChunks(
-        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
-        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            world::CompensatedSum localMantle{};
-            world::CompensatedSum localSolidAngle{};
-            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
-                const double solidAngle = grid.cellSolidAnglesSteradians[cellIndex];
-                world::accumulate(localMantle, solidAngle * columns.mantleTemperatureKelvin[cellIndex]);
-                world::accumulate(localSolidAngle, solidAngle);
-            }
-            chunkWeightedMantle[chunkIndex] = world::combined(localMantle);
-            chunkSolidAngle[chunkIndex] = world::combined(localSolidAngle);
-        });
-    const double totalSolidAngle = planetColumns::sumDeterministicChunkTotals(chunkSolidAngle);
-    const double referenceMantleTemperature =
-        totalSolidAngle > 0.0 ? (planetColumns::sumDeterministicChunkTotals(chunkWeightedMantle) / totalSolidAngle)
-                              : 1600.0;
+    const double referenceMantleTemperature = planetColumns::computeSolidAngleWeightedMean(
+        grid.cellSolidAnglesSteradians, columns.mantleTemperatureKelvin, 1600.0, workQueue);
 
     // 2. Evaluate smooth brittle thickness, exact depth-integrated thermal strain, GPE, and dt-free shell foundation.
     std::vector<double> brittleThicknessMeters(cellCount, 0.0);
@@ -110,7 +94,7 @@ std::expected<ColumnFractureStepSummary, std::string> evolveColumnFracture(
                 }
 
                 columnGpePotential[columnIndex] = planetColumns::computeColumnLithosphericGpeNewtonsPerMeter(
-                    columns, columnIndex, referenceMantleTemperature);
+                    columns, columnIndex, referenceMantleTemperature, true);
                 // dt-independent spherical-shell membrane foundation stiffness k_shell * A = (E * H_b / l_shell^2) * A.
                 cellFoundationStiffness[columnIndex] = lithosphereYoungModulusPascals * std::max(thickness, 1.0) *
                                                        inverseTransferLengthSquared *
@@ -192,33 +176,33 @@ std::expected<ColumnFractureStepSummary, std::string> evolveColumnFracture(
             }
         });
 
-    // 4. Staggered elastic-brittle fracture cascade with Bourdin-Francfort-Marigo undamaged driving stress.
+    // 4. Rate-dependent Perzyna / AT1 continuum damage evolution with smooth isotropic local-band localization and
+    //    adaptive elastic-relief sub-integration (Bourdin, Francfort & Marigo 2008; Pham et al. 2011).
     MembraneSolverWorkspace workspace{};
     workspace.initializeGeometry(grid);
     std::vector<double> edgeSpringStiffness(edgeCount, 0.0);
     std::vector<double> edgeUndamagedStressPascals(edgeCount, 0.0);
     std::vector<double> edgeMacroscopicStressPascals(edgeCount, 0.0);
     std::vector<double> edgeOpeningStrain(edgeCount, 0.0);
-    std::vector<double> edgeDrivingScore(edgeCount, 0.0);
-    std::vector<std::vector<std::pair<double, std::size_t>>> chunkFailingEdges(edgeChunkCount);
+    std::vector<double> edgeDrivingRatio(edgeCount, 0.0);
+    std::vector<double> edgeEquilibriumDamage(edgeCount, 0.0);
+    std::vector<double> edgeDamageRatePerSecond(edgeCount, 0.0);
+    std::vector<double> cellRegionalPeakDriving(cellCount, 0.0);
     std::vector<double> chunkMaximumDrivingRatio(edgeChunkCount, 0.0);
-    std::vector<std::pair<double, std::size_t>> failingEdges;
-    failingEdges.reserve(edgeCount / 8U);
+    std::vector<double> chunkMaximumDamageRate(edgeChunkCount, 0.0);
 
-    // 1D crack-front scaling: proportional to sqrt(edgeCount) (~1/dx), resolution-consistent across L1..L7.
-    const std::size_t maximumEdgesPerPass =
-        std::max<std::size_t>(1U, static_cast<std::size_t>(std::ceil(oneDimensionalCrackBatchFactor *
-                                                                     std::sqrt(static_cast<double>(edgeCount)))));
     const std::uint32_t effectiveMaximumIterations =
         std::max(maximumMembraneSolverIterations,
                  static_cast<std::uint32_t>(std::ceil(1.5 * std::sqrt(static_cast<double>(cellCount)))));
 
     ColumnFractureStepSummary summary{};
-    for (std::uint32_t cascadePass = 0U; cascadePass < maximumFractureCascadePasses; ++cascadePass) {
+    double remainingDurationSeconds = durationSeconds;
+    for (std::uint32_t substep = 0U; substep < maximumFractureEquilibriumSubsteps && remainingDurationSeconds > 0.0;
+         ++substep) {
         if (cancellation.stop_requested()) {
             return std::unexpected("Column fracture evolution cancelled");
         }
-        summary.cascadePassesExecuted = cascadePass + 1U;
+        summary.cascadePassesExecuted = substep + 1U;
 
         planetColumns::dispatchDeterministicChunks(
             edgeCount, planetColumns::deterministicEdgeChunkSize, workQueue,
@@ -268,7 +252,7 @@ std::expected<ColumnFractureStepSummary, std::string> evolveColumnFracture(
                 }
             });
 
-        const double solveTolerance = (cascadePass + 1U == maximumFractureCascadePasses)
+        const double solveTolerance = (substep + 1U == maximumFractureEquilibriumSubsteps)
                                           ? membraneSolverFinalTolerance
                                           : membraneSolverCascadeTolerance;
         const auto solveReport =
@@ -276,13 +260,10 @@ std::expected<ColumnFractureStepSummary, std::string> evolveColumnFracture(
                                                effectiveMaximumIterations, solveTolerance, workQueue);
         summary.totalLinearSolverIterations += solveReport.iterations;
 
-        // Evaluate exact variational AT1 phase-field fracture driving force (Pham, Amor, Marigo & Maurini 2011;
-        // Bourdin, Francfort & Marigo 2008).
+        // Pass A: Compute variational AT1 driving ratio on every edge and its global peak.
         planetColumns::dispatchDeterministicChunks(
             edgeCount, planetColumns::deterministicEdgeChunkSize, workQueue,
             [&](std::size_t chunkIndex, std::size_t beginEdge, std::size_t endEdge) noexcept {
-                auto& localFailing = chunkFailingEdges[chunkIndex];
-                localFailing.clear();
                 double localMaximumDriving = 0.0;
                 for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
                     const auto& edge = grid.edges[edgeIndex];
@@ -297,98 +278,105 @@ std::expected<ColumnFractureStepSummary, std::string> evolveColumnFracture(
                     const double stiffnessFactor = computeDegradedStiffnessFactor(columns.edgeDamage[edgeIndex]);
                     edgeUndamagedStressPascals[edgeIndex] = undamagedStress;
                     edgeMacroscopicStressPascals[edgeIndex] = stiffnessFactor * undamagedStress;
-                    edgeDrivingScore[edgeIndex] = 0.0;
+                    edgeDrivingRatio[edgeIndex] = 0.0;
 
                     const double yieldStrength = edgeYieldStrengthPascals[edgeIndex];
                     const double currentDamage = columns.edgeDamage[edgeIndex];
+                    edgeEquilibriumDamage[edgeIndex] = currentDamage;
                     if (currentDamage < maximumDamageValue - 1.0e-3 && edgeBrittleThickness[edgeIndex] > 1.0 &&
                         yieldStrength > 1.0 && undamagedStress > yieldStrength) {
                         const double stressRatio = undamagedStress / yieldStrength;
-                        const double variationalDrivingRatio = (1.0 - currentDamage) * stressRatio * stressRatio;
-                        if (variationalDrivingRatio > 1.0 + 1.0e-4) {
-                            const double equilibriumDamage =
-                                std::clamp(1.0 - 1.0 / (stressRatio * stressRatio), 0.0, maximumDamageValue);
-                            if (equilibriumDamage > currentDamage + 1.0e-4) {
-                                edgeDrivingScore[edgeIndex] = variationalDrivingRatio;
-                                localMaximumDriving = std::max(localMaximumDriving, variationalDrivingRatio);
-                                localFailing.emplace_back(variationalDrivingRatio, edgeIndex);
-                            }
+                        const double variationalDriving = (1.0 - currentDamage) * stressRatio * stressRatio;
+                        const double equilibriumDamage =
+                            std::clamp(1.0 - 1.0 / (stressRatio * stressRatio), currentDamage, maximumDamageValue);
+                        if (variationalDriving > 1.0 + 1.0e-4 && equilibriumDamage > currentDamage + 1.0e-4) {
+                            edgeDrivingRatio[edgeIndex] = variationalDriving;
+                            edgeEquilibriumDamage[edgeIndex] = equilibriumDamage;
+                            localMaximumDriving = std::max(localMaximumDriving, variationalDriving);
                         }
                     }
                 }
                 chunkMaximumDrivingRatio[chunkIndex] = localMaximumDriving;
             });
 
-        failingEdges.clear();
-        double maximumDrivingRatio = 0.0;
-        for (std::size_t chunkIndex = 0U; chunkIndex < edgeChunkCount; ++chunkIndex) {
-            maximumDrivingRatio = std::max(maximumDrivingRatio, chunkMaximumDrivingRatio[chunkIndex]);
-            const auto& localFailing = chunkFailingEdges[chunkIndex];
-            failingEdges.insert(failingEdges.end(), localFailing.begin(), localFailing.end());
+        double globalMaximumDriving = 0.0;
+        for (const double value : chunkMaximumDrivingRatio) {
+            globalMaximumDriving = std::max(globalMaximumDriving, value);
         }
-
-        if (failingEdges.empty()) {
+        if (!(globalMaximumDriving > 1.0)) {
             break;
         }
 
-        // Uniform failure check preserves exact spherical symmetry on Seed 0; on heterogeneous planets, local
-        // neighborhood peak localization prevents one sharp 1/sqrt(dx) crack tip from starving distant hemispheres.
-        const double thresholdRatio = std::max(1.0, fractureLocalizationBandFraction * maximumDrivingRatio);
-        const bool allWithinLocalizationBand =
-            std::all_of(failingEdges.begin(), failingEdges.end(), [thresholdRatio](const auto& item) noexcept {
-                return item.first >= thresholdRatio;
-            });
-
-        if (!allWithinLocalizationBand) {
-            std::ranges::sort(failingEdges, [](const auto& left, const auto& right) noexcept {
-                if (left.first != right.first) {
-                    return left.first > right.first;
-                }
-                return left.second < right.second;
-            });
-        }
-
-        const auto isLocalDrivingPeak = [&](std::size_t candidateEdge, double candidateScore) noexcept {
-            const auto& edge = grid.edges[candidateEdge];
-            const std::array<std::uint32_t, 2U> endpoints{edge.firstCellIndex, edge.secondCellIndex};
-            for (const std::uint32_t cellIndex : endpoints) {
-                const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
-                for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-                    const std::size_t adjacentEdge = grid.cellIncidentEdgeIndices[cellIndex][slot];
-                    if (adjacentEdge == candidateEdge) {
+        // Pass B: Physical-radius (~1,400 km) regional driving peak and smooth isotropic peak-band damage rate.
+        computeRegionalPeakEdgeDrivingPerCell(grid, edgeDrivingRatio, cellRegionalPeakDriving, workQueue);
+        planetColumns::dispatchDeterministicChunks(
+            edgeCount, planetColumns::deterministicEdgeChunkSize, workQueue,
+            [&](std::size_t chunkIndex, std::size_t beginEdge, std::size_t endEdge) noexcept {
+                double localMaximumRate = 0.0;
+                for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
+                    const double driving = edgeDrivingRatio[edgeIndex];
+                    edgeDamageRatePerSecond[edgeIndex] = 0.0;
+                    if (!(driving > 1.0)) {
                         continue;
                     }
-                    if (edgeDrivingScore[adjacentEdge] > candidateScore + 1.0e-12) {
-                        return false;
+                    const auto& edge = grid.edges[edgeIndex];
+                    const double regionalPeak = std::max(cellRegionalPeakDriving[edge.firstCellIndex],
+                                                         cellRegionalPeakDriving[edge.secondCellIndex]);
+                    const double smoothBandWeight = evaluateSmoothRegionalBandWeight(driving, regionalPeak);
+                    if (!(smoothBandWeight > 0.0)) {
+                        continue;
+                    }
+                    const double stressRatio =
+                        edgeUndamagedStressPascals[edgeIndex] / edgeYieldStrengthPascals[edgeIndex];
+                    const double boundedOverstress = std::min(stressRatio - 1.0, 2.0);
+                    const double ratePerSecond = (smoothBandWeight * boundedOverstress * boundedOverstress) /
+                                                 fractureDamagePropagationTimescaleSeconds;
+                    edgeDamageRatePerSecond[edgeIndex] = ratePerSecond;
+                    const double damageGap = edgeEquilibriumDamage[edgeIndex] - columns.edgeDamage[edgeIndex];
+                    localMaximumRate = std::max(localMaximumRate, ratePerSecond * damageGap);
+                }
+                chunkMaximumDamageRate[chunkIndex] = localMaximumRate;
+            });
+
+        double maximumDamageVelocityPerSecond = 0.0;
+        for (const double rate : chunkMaximumDamageRate) {
+            maximumDamageVelocityPerSecond = std::max(maximumDamageVelocityPerSecond, rate);
+        }
+        if (!(maximumDamageVelocityPerSecond > 0.0)) {
+            break;
+        }
+
+        // Advance physical time so peak damage grows by at most maximumFractureDamageIncrementPerSubstep before
+        // re-solving elastic equilibrium (never dumping un-relieved time into diffuse global slush).
+        const double adaptiveStepSeconds = std::min(remainingDurationSeconds, maximumFractureDamageIncrementPerSubstep /
+                                                                                  maximumDamageVelocityPerSecond);
+        remainingDurationSeconds = std::max(0.0, remainingDurationSeconds - adaptiveStepSeconds);
+
+        std::vector<std::uint32_t> chunkNewlyFractured(edgeChunkCount, 0U);
+        planetColumns::dispatchDeterministicChunks(
+            edgeCount, planetColumns::deterministicEdgeChunkSize, workQueue,
+            [&](std::size_t chunkIndex, std::size_t beginEdge, std::size_t endEdge) noexcept {
+                std::uint32_t localNewCount = 0U;
+                for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
+                    const double rate = edgeDamageRatePerSecond[edgeIndex];
+                    if (!(rate > 0.0)) {
+                        continue;
+                    }
+                    const double currentDamage = columns.edgeDamage[edgeIndex];
+                    const double targetDamage = edgeEquilibriumDamage[edgeIndex];
+                    const double relaxation = -std::expm1(-rate * adaptiveStepSeconds);
+                    const double updatedDamage = std::clamp(currentDamage + (targetDamage - currentDamage) * relaxation,
+                                                            currentDamage, maximumDamageValue);
+                    columns.edgeDamage[edgeIndex] = updatedDamage;
+                    if (columns.edgeFractureTimeSeconds[edgeIndex] < 0.0 && updatedDamage >= 0.50) {
+                        columns.edgeFractureTimeSeconds[edgeIndex] = endSeconds;
+                        ++localNewCount;
                     }
                 }
-            }
-            return true;
-        };
-
-        std::size_t appliedFailures = 0U;
-        for (const auto& [drivingRatio, edgeIndex] : failingEdges) {
-            if (!allWithinLocalizationBand && appliedFailures >= maximumEdgesPerPass) {
-                break;
-            }
-            if (!allWithinLocalizationBand && !isLocalDrivingPeak(edgeIndex, drivingRatio)) {
-                continue;
-            }
-            const double previousDamage = columns.edgeDamage[edgeIndex];
-            const double stressRatio = edgeUndamagedStressPascals[edgeIndex] / edgeYieldStrengthPascals[edgeIndex];
-            const double equilibriumDamage =
-                std::clamp(1.0 - 1.0 / (stressRatio * stressRatio), previousDamage, maximumDamageValue);
-            if (equilibriumDamage > previousDamage + 1.0e-5) {
-                columns.edgeDamage[edgeIndex] = equilibriumDamage;
-                if (columns.edgeFractureTimeSeconds[edgeIndex] < 0.0 && equilibriumDamage >= 0.50) {
-                    columns.edgeFractureTimeSeconds[edgeIndex] = endSeconds;
-                    ++summary.newlyFracturedEdgeCount;
-                }
-                ++appliedFailures;
-            }
-        }
-        if (appliedFailures == 0U) {
-            break;
+                chunkNewlyFractured[chunkIndex] = localNewCount;
+            });
+        for (const std::uint32_t count : chunkNewlyFractured) {
+            summary.newlyFracturedEdgeCount += count;
         }
     }
 

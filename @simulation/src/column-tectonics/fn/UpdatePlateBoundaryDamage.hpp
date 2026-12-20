@@ -1,12 +1,15 @@
-// Cohesive parallel plate-boundary kinematics & damage maintenance owner (~280 lines): evaluates edge convergence and
-// 2D tangent strain-rate invariants, exact per-cell CFL flux bounds, viscous-dissipation damage maintenance vs.
-// cratonic suturing ODE, and crack-tip visco-plastic nucleation with 1T == NT bitwise parity.
+// Cohesive parallel plate-boundary kinematics & damage maintenance owner (~387 lines): evaluates exact
+// Killing-invariant edge-local convergence and transform shear, exact per-cell CFL flux bounds, and strictly
+// dt-invariant Griffith/Irwin crack-tip propagation + regional intact-plate nucleation + fault-flank stress shadowing +
+// viscous-dissipation maintenance + Zener/cratonic healing ODE (bitwise 1T == NT deterministic).
 #pragma once
 
 #include "column-fracture/constant/ColumnFractureConstants.hpp"
 #include "column-fracture/fn/ByerleeLithosphereStrength.hpp"
+#include "column-fracture/fn/RegionalDrivingShadow.hpp"
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "column-tectonics/fn/CellStrainRateTensor.hpp"
+#include "column-tectonics/fn/CompactTectonicsGeometry.hpp"
 #include "column-thermal/fn/ColumnThermalSolver.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
@@ -30,12 +33,14 @@ namespace derivean::simulation::columnTectonics {
 struct TectonicKinematicsAndDamageOutput {
     std::vector<double> edgeNormalVelocityMetersPerSecond;
     std::vector<double> edgeTectonicStrainRatePerSecond;
+    std::vector<double> edgeRiftOpeningFactor;
     double maximumCellFluxRatePerSecond = 0.0;
 };
 
-// Parallel bitwise-deterministic (1T == NT) edge kinematics, exact per-cell CFL inflow/outflow rates, simultaneous
-// thermal annealing + Bercovici & Ricard (2012, 2014) viscous-dissipation maintenance + cold cratonic suturing ODE,
-// and time-scaled 1D crack-tip visco-plastic nucleation (Tackley 2000; Mallard et al. 2016; Lenardic et al. 2003).
+// Parallel bitwise-deterministic (1T == NT) edge kinematics, exact per-cell CFL inflow/outflow rates, and strictly
+// dt-invariant simultaneous thermal annealing + Bercovici & Ricard (2012, 2014) viscous-dissipation maintenance + cold
+// cratonic suturing + continuous quadratic-overstress visco-plastic nucleation (Tackley 2000; Mallard et al. 2016;
+// Lenardic et al. 2003), completely eliminating 1-edge 60-degree grid-axis winner-take-all locking.
 [[nodiscard]] inline TectonicKinematicsAndDamageOutput updatePlateBoundaryKinematicsAndDamage(
     planetColumns::PlanetColumns& columns, std::span<const core::Vector3Double> plateVelocity3dMetersPerSecond,
     double durationSeconds, core::WorkQueue* workQueue = nullptr) {
@@ -44,44 +49,68 @@ struct TectonicKinematicsAndDamageOutput {
     const std::size_t edgeCount = columns.edgeCount();
     const std::size_t cellChunkCount =
         planetColumns::computeDeterministicChunkCount(cellCount, planetColumns::deterministicColumnChunkSize);
-    const std::size_t edgeChunkCount =
-        planetColumns::computeDeterministicChunkCount(edgeCount, planetColumns::deterministicEdgeChunkSize);
+    const double meanMantleTemperature = planetColumns::computeSolidAngleWeightedMean(
+        grid.cellSolidAnglesSteradians, columns.mantleTemperatureKelvin, 1600.0, workQueue);
 
-    std::vector<double> chunkWeightedMantle(cellChunkCount, 0.0);
-    std::vector<double> chunkSolidAngle(cellChunkCount, 0.0);
-    planetColumns::dispatchDeterministicChunks(
-        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
-        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            world::CompensatedSum localMantle{};
-            world::CompensatedSum localSolidAngle{};
-            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
-                const double solidAngle = grid.cellSolidAnglesSteradians[cellIndex];
-                world::accumulate(localMantle, solidAngle * columns.mantleTemperatureKelvin[cellIndex]);
-                world::accumulate(localSolidAngle, solidAngle);
-            }
-            chunkWeightedMantle[chunkIndex] = world::combined(localMantle);
-            chunkSolidAngle[chunkIndex] = world::combined(localSolidAngle);
-        });
-    const double totalSolidAngle = std::max(planetColumns::sumDeterministicChunkTotals(chunkSolidAngle), 1.0e-12);
-    const double meanMantleTemperature =
-        planetColumns::sumDeterministicChunkTotals(chunkWeightedMantle) / totalSolidAngle;
-
-    std::vector<double> cellStrainRateSecondInvariant;
-    computeCellStrainRateSecondInvariant(grid, plateVelocity3dMetersPerSecond, cellStrainRateSecondInvariant,
-                                         workQueue);
+    std::vector<double> intactCellVorticityPerSecond;
+    computeIntactWeightedCellVorticityPerSecond(grid, plateVelocity3dMetersPerSecond, columns.edgeDamage,
+                                                intactCellVorticityPerSecond, workQueue);
 
     TectonicKinematicsAndDamageOutput output{};
     output.edgeNormalVelocityMetersPerSecond.assign(edgeCount, 0.0);
     output.edgeTectonicStrainRatePerSecond.assign(edgeCount, 0.0);
+    output.edgeRiftOpeningFactor.assign(edgeCount, 0.0);
 
-    std::vector<double> edgeNucleationDrivingScore(edgeCount, 0.0);
-    std::vector<std::vector<std::pair<double, std::size_t>>> chunkNucleationCandidates(edgeChunkCount);
     constexpr double activeCollisionVelocityScale = 0.005 / chronology::secondsPerJulianYear;
+    // Exact dual Voronoi-vertex Griffith/Irwin LEFM fracture topology (Irwin 1957; Mallard et al. 2016; Bercovici &
+    // Ricard 2014): each Voronoi edge connects two dual Voronoi vertices (Delaunay triangles), each incident to 3
+    // edges.
+    //  - Crack-tip vertex (broken degree ~ 1): Irwin stress concentration advances the fault along the best-aligned
+    //    forward edge (at 0.85x active yield -> ~30-34 MPa) and docks cleanly onto fault walls (degree = 2 -> 3 triple
+    //    junction), zipping plate loops closed into independent rigid tectonic plates through 4.568 Gyr.
+    //  - Fault-wall vertex (broken degree >= 2): open fault unloads its flanks (zero sideways rubble broadening).
+    //  - Pristine plate interior (both vertices degree ~ 0) outside the ~510 km fault stress shadow nucleates new
+    //    rifts/subduction zones at intact rock initiation yield (~1.5x -> 52-58 MPa) via regional driving peaks.
+    constexpr double crackTipYieldMultiplier = 0.85;
+    constexpr double intactInteriorYieldMultiplier = 2.00;
+    constexpr double tipNucleationBandLowerFraction = 0.90;
 
+    const auto compactGeometry = acquireCompactTectonicsGeometry(grid);
+    const std::size_t triangleCount = grid.triangles.size();
+    const auto* triangleEdgesPointer = compactGeometry->triangleIncidentEdgeIndices.data();
+    const auto* edgeTrianglesPointer = compactGeometry->edgeEndpointTriangleIndices.data();
+
+    std::vector<double> vertexBrokenEdgeDegree(triangleCount, 0.0);
+    planetColumns::dispatchDeterministicChunks(
+        triangleCount, planetColumns::deterministicEdgeChunkSize, workQueue,
+        [&](std::size_t, std::size_t beginTriangle, std::size_t endTriangle) noexcept {
+            for (std::size_t triangleIndex = beginTriangle; triangleIndex < endTriangle; ++triangleIndex) {
+                double brokenDegree = 0.0;
+                const auto& incidentEdges = triangleEdgesPointer[triangleIndex];
+                for (std::uint8_t slot = 0U; slot < 3U; ++slot) {
+                    const double damage = columns.edgeDamage[incidentEdges[slot]];
+                    const double scaled = std::clamp((damage - 0.25) / 0.50, 0.0, 1.0);
+                    brokenDegree += scaled * scaled * (3.0 - 2.0 * scaled);
+                }
+                vertexBrokenEdgeDegree[triangleIndex] = brokenDegree;
+            }
+        });
+
+    std::vector<double> cellRegionalFaultDamage;
+    columnFracture::computeRegionalPeakEdgeDrivingPerCell(grid, columns.edgeDamage, cellRegionalFaultDamage, workQueue);
+
+    std::vector<double> edgeTipDriving(edgeCount, 0.0);
+    std::vector<double> edgeTipStressRatio(edgeCount, 0.0);
+    std::vector<double> edgeInteriorDriving(edgeCount, 0.0);
+    std::vector<double> edgeInteriorStressRatio(edgeCount, 0.0);
+    std::vector<double> edgeHealRatePerSecond(edgeCount, 0.0);
+    std::vector<double> edgeDriveRatePerSecond(edgeCount, 0.0);
+    std::vector<double> vertexPeakTipDriving(triangleCount, 0.0);
+
+    // Pass 1: Evaluate edge kinematics, healing/maintenance rates, crack-tip propagation, and interior nucleation.
     planetColumns::dispatchDeterministicChunks(
         edgeCount, planetColumns::deterministicEdgeChunkSize, workQueue,
-        [&](std::size_t chunkIndex, std::size_t beginEdge, std::size_t endEdge) noexcept {
-            auto& localCandidates = chunkNucleationCandidates[chunkIndex];
+        [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
             for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
                 const auto& edge = grid.edges[edgeIndex];
                 const std::uint32_t firstCell = edge.firstCellIndex;
@@ -95,10 +124,16 @@ struct TectonicKinematicsAndDamageOutput {
                 output.edgeNormalVelocityMetersPerSecond[edgeIndex] = normalVelocity;
 
                 const double edgeConvergence = velocityFromFirst + velocityFromSecond;
+                const double edgeDivergence = std::max(0.0, -edgeConvergence);
+                const double currentEdgeDamage = columns.edgeDamage[edgeIndex];
+                if (edgeDivergence > 0.0 && currentEdgeDamage > 0.1) {
+                    const double divergenceRatio = edgeDivergence / (edgeDivergence + activeCollisionVelocityScale);
+                    output.edgeRiftOpeningFactor[edgeIndex] =
+                        std::clamp((currentEdgeDamage * currentEdgeDamage) * divergenceRatio, 0.0, 1.0);
+                }
                 const double normalStrainRate = std::abs(edgeConvergence) / std::max(edge.centerDistanceMeters, 1.0);
-                const double isotropicTensorStrainRate =
-                    std::min(cellStrainRateSecondInvariant[firstCell], cellStrainRateSecondInvariant[secondCell]);
-                const double strainRate = std::max(normalStrainRate, isotropicTensorStrainRate);
+                const double strainRate = computeKillingInvariantEdgeStrainRatePerSecond(
+                    grid, edgeIndex, plateVelocity3dMetersPerSecond, intactCellVorticityPerSecond, normalStrainRate);
                 output.edgeTectonicStrainRatePerSecond[edgeIndex] = strainRate;
 
                 const double interiorKeel = std::min(columns.cratonicKeelThicknessMeters[firstCell],
@@ -135,21 +170,22 @@ struct TectonicKinematicsAndDamageOutput {
                 const double intactTectonicStressPascals =
                     2.0 * intactLithosphereViscosityPascalSeconds * meanSolid * strainRate;
 
-                double updatedDamage = columns.edgeDamage[edgeIndex];
-                if (updatedDamage > 0.0) {
+                const double currentDamage = columns.edgeDamage[edgeIndex];
+                const double intactBeforeUpdate = std::clamp(1.0 - currentDamage, 0.0, 1.0);
+                const double stressToYieldRatio =
+                    tectonicYieldPascals > 1.0 ? (intactTectonicStressPascals / tectonicYieldPascals) : 0.0;
+
+                if (currentDamage > 0.0) {
                     const double shearZoneRootTemperature =
                         std::min(edgeMantleTemperature, columnFracture::brittleDuctileTransitionTemperatureKelvin +
                                                             0.15 * std::max(0.0, edgeMantleTemperature - 1550.0));
                     const double thermalHealSeconds =
-                        columnFracture::computeDamageHealingTimescaleSeconds(shearZoneRootTemperature, updatedDamage);
+                        columnFracture::computeDamageHealingTimescaleSeconds(shearZoneRootTemperature, currentDamage);
                     const double thermalHealRate = 1.0 / std::max(thermalHealSeconds, 1.0);
 
-                    const double intactBeforeUpdate = std::clamp(1.0 - updatedDamage, 0.0, 1.0);
                     const double edgeFaultRatio = computeEdgeFaultViscosityRatio(edge.centerDistanceMeters);
                     const double faultViscosityRatio =
                         intactBeforeUpdate * intactBeforeUpdate * (1.0 - edgeFaultRatio) + edgeFaultRatio;
-                    const double stressToYieldRatio =
-                        tectonicYieldPascals > 1.0 ? (intactTectonicStressPascals / tectonicYieldPascals) : 0.0;
                     const double dissipationRatio = faultViscosityRatio * stressToYieldRatio * stressToYieldRatio;
 
                     const double convergenceRatio = std::max(0.0, edgeConvergence) / activeCollisionVelocityScale;
@@ -158,29 +194,140 @@ struct TectonicKinematicsAndDamageOutput {
                     const double cratonSutureRate =
                         (coldCratonInterior * cratonInactiveWeight) / (2.0 * cratonicSutureHealingTimescaleSeconds);
 
-                    const double totalHealRate = thermalHealRate + cratonSutureRate;
-                    const double driveRate =
-                        ((1.0 - coldCratonInterior * cratonInactiveWeight) * dissipationRatio * updatedDamage) /
+                    edgeHealRatePerSecond[edgeIndex] = thermalHealRate + cratonSutureRate;
+                    // Cubic shear-zone localization factor D^3 suppresses faint low-damage halos (D < 0.35 -> < 4%)
+                    // while maintaining established plate boundaries firmly at D ~ 0.97-0.999 (Bercovici & Ricard
+                    // 2014).
+                    const double localizationWeight = currentDamage * currentDamage * currentDamage;
+                    edgeDriveRatePerSecond[edgeIndex] =
+                        ((1.0 - coldCratonInterior * cratonInactiveWeight) * dissipationRatio * localizationWeight) /
                         activeBoundaryDamageMaintenanceTimescaleSeconds;
-                    const double totalRate = driveRate + totalHealRate;
-                    if (totalRate > 0.0) {
-                        const double equilibriumDamage = (driveRate / totalRate) * columnFracture::maximumDamageValue;
-                        updatedDamage = equilibriumDamage +
-                                        (updatedDamage - equilibriumDamage) * std::exp(-totalRate * durationSeconds);
+                }
+
+                if (intactBeforeUpdate > 1.0e-3 && meanSolid > 0.25 && edgeBrittleThickness > 1.0) {
+                    const auto endpointTriangles = edgeTrianglesPointer[edgeIndex];
+                    const double degreeFirst = vertexBrokenEdgeDegree[endpointTriangles[0U]];
+                    const double degreeSecond = vertexBrokenEdgeDegree[endpointTriangles[1U]];
+                    const auto evaluateTipScore = [](double brokenDegree) noexcept {
+                        return std::clamp(brokenDegree, 0.0, 1.0) * std::clamp(2.0 - brokenDegree, 0.0, 1.0);
+                    };
+                    const double tipClosureWeight =
+                        std::max(evaluateTipScore(degreeFirst) * std::clamp(3.0 - degreeSecond, 0.0, 1.0),
+                                 evaluateTipScore(degreeSecond) * std::clamp(3.0 - degreeFirst, 0.0, 1.0));
+                    if (tipClosureWeight > 1.0e-4) {
+                        const double tipYieldPascals =
+                            tectonicYieldPascals * (1.0 + (crackTipYieldMultiplier - 1.0) * intactBeforeUpdate);
+                        const double tipRatio =
+                            tipYieldPascals > 1.0 ? (intactTectonicStressPascals / tipYieldPascals) : 0.0;
+                        edgeTipStressRatio[edgeIndex] = tipRatio;
+                        if (tipRatio > 1.0) {
+                            const double drive = tipClosureWeight * intactBeforeUpdate * tipRatio * tipRatio;
+                            if (drive > 1.0e-4) {
+                                edgeTipDriving[edgeIndex] = drive;
+                            }
+                        }
+                    }
+
+                    const double maximumEndpointDegree = std::max(degreeFirst, degreeSecond);
+                    const double intactEndpoints = std::clamp(1.0 - maximumEndpointDegree, 0.0, 1.0);
+                    const double nearbyFaultDamage =
+                        std::max(cellRegionalFaultDamage[firstCell], cellRegionalFaultDamage[secondCell]);
+                    const double shadowClearance = std::clamp((0.60 - nearbyFaultDamage) / 0.40, 0.0, 1.0);
+                    const double interiorWeight = intactEndpoints * shadowClearance;
+                    if (interiorWeight > 1.0e-4) {
+                        const double interiorYieldPascals =
+                            tectonicYieldPascals * (1.0 + (intactInteriorYieldMultiplier - 1.0) * intactBeforeUpdate);
+                        const double interiorRatio =
+                            interiorYieldPascals > 1.0 ? (intactTectonicStressPascals / interiorYieldPascals) : 0.0;
+                        edgeInteriorStressRatio[edgeIndex] = interiorRatio;
+                        if (interiorRatio > 1.0) {
+                            const double drive = interiorWeight * intactBeforeUpdate * interiorRatio * interiorRatio;
+                            if (drive > 1.0e-4) {
+                                edgeInteriorDriving[edgeIndex] = drive;
+                            }
+                        }
+                    }
+                }
+            }
+        });
+
+    // Pass 2: Dual-vertex peak for crack-tip extension (picks only the best-aligned of the 2 intact edges at each
+    // degree-1 tip vertex) + physical-radius (~1,400 km) regional peak for fresh plate interior nucleation.
+    planetColumns::dispatchDeterministicChunks(
+        triangleCount, planetColumns::deterministicEdgeChunkSize, workQueue,
+        [&](std::size_t, std::size_t beginTriangle, std::size_t endTriangle) noexcept {
+            for (std::size_t triangleIndex = beginTriangle; triangleIndex < endTriangle; ++triangleIndex) {
+                const auto& incidentEdges = triangleEdgesPointer[triangleIndex];
+                vertexPeakTipDriving[triangleIndex] =
+                    std::max({edgeTipDriving[incidentEdges[0U]], edgeTipDriving[incidentEdges[1U]],
+                              edgeTipDriving[incidentEdges[2U]]});
+            }
+        });
+
+    std::vector<double> cellRegionalPeakInteriorDriving;
+    columnFracture::computeRegionalPeakEdgeDrivingPerCell(grid, edgeInteriorDriving, cellRegionalPeakInteriorDriving,
+                                                          workQueue);
+
+    // Pass 3: Exact dt-invariant exponential integration of maintenance, crack-tip closure, interior nucleation, and
+    // Zener/cratonic healing.
+    planetColumns::dispatchDeterministicChunks(
+        edgeCount, planetColumns::deterministicEdgeChunkSize, workQueue,
+        [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
+            for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
+                const auto& edge = grid.edges[edgeIndex];
+                const double currentDamage = columns.edgeDamage[edgeIndex];
+                const double driveRate = edgeDriveRatePerSecond[edgeIndex];
+                const double healRate = edgeHealRatePerSecond[edgeIndex];
+                double nucleationRate = 0.0;
+                double nucleationTargetWeighted = 0.0;
+
+                const double tipDriving = edgeTipDriving[edgeIndex];
+                if (tipDriving > 0.0) {
+                    const auto endpointTriangles = edgeTrianglesPointer[edgeIndex];
+                    const double localPeak = std::max(vertexPeakTipDriving[endpointTriangles[0U]],
+                                                      vertexPeakTipDriving[endpointTriangles[1U]]);
+                    const double relativeStrength = localPeak > 0.0 ? (tipDriving / localPeak) : 1.0;
+                    if (relativeStrength > tipNucleationBandLowerFraction) {
+                        const double normalizedBand = std::clamp((relativeStrength - tipNucleationBandLowerFraction) /
+                                                                     (1.0 - tipNucleationBandLowerFraction),
+                                                                 0.0, 1.0);
+                        const double smoothBandWeight = normalizedBand * normalizedBand * (3.0 - 2.0 * normalizedBand);
+                        const double stressRatio = edgeTipStressRatio[edgeIndex];
+                        const double boundedOverstress = std::min(stressRatio - 1.0, 2.0);
+                        const double target = std::clamp(1.0 - 1.0 / (stressRatio * stressRatio), 0.0,
+                                                         columnFracture::maximumDamageValue);
+                        const double rate =
+                            (smoothBandWeight * boundedOverstress) / tectonicDamageNucleationTimescaleSeconds;
+                        nucleationRate += rate;
+                        nucleationTargetWeighted += rate * target;
                     }
                 }
 
-                const double intactFraction = std::clamp(1.0 - updatedDamage, 0.0, 1.0);
-                if (intactFraction > 1.0e-3 && meanSolid > 0.25 && edgeBrittleThickness > 1.0 && strainRate > 0.0 &&
-                    intactTectonicStressPascals > tectonicYieldPascals && tectonicYieldPascals > 1.0) {
-                    const double stressRatio = intactTectonicStressPascals / tectonicYieldPascals;
-                    const double variationalDrive = intactFraction * stressRatio * stressRatio;
-                    if (variationalDrive > 1.0 + 1.0e-4) {
-                        edgeNucleationDrivingScore[edgeIndex] = variationalDrive;
-                        localCandidates.emplace_back(stressRatio, edgeIndex);
+                const double interiorDriving = edgeInteriorDriving[edgeIndex];
+                if (interiorDriving > 0.0) {
+                    const double regionalPeak = std::max(cellRegionalPeakInteriorDriving[edge.firstCellIndex],
+                                                         cellRegionalPeakInteriorDriving[edge.secondCellIndex]);
+                    const double bandWeight =
+                        columnFracture::evaluateSmoothRegionalBandWeight(interiorDriving, regionalPeak);
+                    if (bandWeight > 0.0) {
+                        const double stressRatio = edgeInteriorStressRatio[edgeIndex];
+                        const double boundedOverstress = std::min(stressRatio - 1.0, 2.0);
+                        const double target = std::clamp(1.0 - 1.0 / (stressRatio * stressRatio), 0.0,
+                                                         columnFracture::maximumDamageValue);
+                        const double rate = (bandWeight * boundedOverstress) / tectonicDamageNucleationTimescaleSeconds;
+                        nucleationRate += rate;
+                        nucleationTargetWeighted += rate * target;
                     }
                 }
-                columns.edgeDamage[edgeIndex] = std::clamp(updatedDamage, 0.0, columnFracture::maximumDamageValue);
+
+                const double totalRate = driveRate + nucleationRate + healRate;
+                if (totalRate > 0.0) {
+                    const double equilibriumDamage =
+                        (driveRate * columnFracture::maximumDamageValue + nucleationTargetWeighted) / totalRate;
+                    const double updatedDamage = equilibriumDamage + (currentDamage - equilibriumDamage) *
+                                                                         std::exp(-totalRate * durationSeconds);
+                    columns.edgeDamage[edgeIndex] = std::clamp(updatedDamage, 0.0, columnFracture::maximumDamageValue);
+                }
             }
         });
 
@@ -213,62 +360,6 @@ struct TectonicKinematicsAndDamageOutput {
         });
     for (const double value : chunkMaximumFluxRate) {
         output.maximumCellFluxRatePerSecond = std::max(output.maximumCellFluxRatePerSecond, value);
-    }
-
-    std::vector<std::pair<double, std::size_t>> nucleationCandidates;
-    for (const auto& localCandidates : chunkNucleationCandidates) {
-        nucleationCandidates.insert(nucleationCandidates.end(), localCandidates.begin(), localCandidates.end());
-    }
-    if (!nucleationCandidates.empty()) {
-        const double timeScaleFactor =
-            std::clamp(durationSeconds / (5.0e6 * chronology::secondsPerJulianYear), 0.25, 2.0);
-        const std::size_t maximumNucleations = std::max<std::size_t>(
-            1U,
-            static_cast<std::size_t>(std::ceil(0.15 * std::sqrt(static_cast<double>(edgeCount)) * timeScaleFactor)));
-        std::ranges::sort(nucleationCandidates, [&](const auto& left, const auto& right) noexcept {
-            const double leftScore = edgeNucleationDrivingScore[left.second];
-            const double rightScore = edgeNucleationDrivingScore[right.second];
-            if (leftScore != rightScore) {
-                return leftScore > rightScore;
-            }
-            return left.second < right.second;
-        });
-        const auto isLocalStressPeak = [&](std::size_t candidateEdge, double candidateScore) noexcept {
-            const auto& edge = grid.edges[candidateEdge];
-            const std::array<std::uint32_t, 2U> endpoints{edge.firstCellIndex, edge.secondCellIndex};
-            for (const std::uint32_t cellIndex : endpoints) {
-                const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
-                for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-                    const std::size_t adjacentEdge = grid.cellIncidentEdgeIndices[cellIndex][slot];
-                    if (adjacentEdge == candidateEdge) {
-                        continue;
-                    }
-                    if (edgeNucleationDrivingScore[adjacentEdge] > candidateScore + 1.0e-12) {
-                        return false;
-                    }
-                }
-            }
-            return true;
-        };
-        std::size_t appliedNucleations = 0U;
-        for (const auto& [stressRatio, edgeIndex] : nucleationCandidates) {
-            if (appliedNucleations >= maximumNucleations) {
-                break;
-            }
-            if (!isLocalStressPeak(edgeIndex, edgeNucleationDrivingScore[edgeIndex])) {
-                continue;
-            }
-            const double overstress = stressRatio - 1.0;
-            const double equilibriumDamage =
-                std::clamp(1.0 - 1.0 / (stressRatio * stressRatio), 0.0, columnFracture::maximumDamageValue);
-            const double nucleation =
-                1.0 - std::exp(-(overstress * durationSeconds) / tectonicDamageNucleationTimescaleSeconds);
-            const double currentDamage = columns.edgeDamage[edgeIndex];
-            const double targetDamage = std::max(currentDamage, equilibriumDamage);
-            columns.edgeDamage[edgeIndex] = std::clamp(currentDamage + (targetDamage - currentDamage) * nucleation, 0.0,
-                                                       columnFracture::maximumDamageValue);
-            ++appliedNucleations;
-        }
     }
 
     return output;

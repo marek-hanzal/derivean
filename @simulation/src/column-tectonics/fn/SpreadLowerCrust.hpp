@@ -1,4 +1,4 @@
-// Cohesive parallel Bird (1991) lower-crustal Poiseuille gravitational spreading owner (~265 lines): evaluates
+// Cohesive parallel Bird (1991) lower-crustal Poiseuille gravitational spreading owner (~290 lines): evaluates
 // per-cell Arrhenian Moho diffusivity and Molnar & Lyon-Caen brittle support once per continental column and emits
 // strictly mass-conserving, bitwise-deterministic signed edge felsic transfers via compact geometry and zero-scatter
 // gather. Exposes per-column and per-edge primitives for fused advection+spreading substeps.
@@ -76,9 +76,10 @@ struct LowerCrustalSpreadingWorkspace {
         outBaseDiffusivitySquareMetersPerSecond = 0.0;
         return false;
     }
-    const double thermalLid = std::max(columns.lithosphereThicknessMeters[columnIndex] +
-                                           0.40 * columns.cratonicKeelThicknessMeters[columnIndex],
-                                       1000.0);
+    // Full Jordan (1978) / Jaupart & Mareschal (2003) cratonic tectosphere thermal depth H_L + H_keel keeps mature
+    // cratonic Moho temperatures cool (~400-500 C) while hot thickened 50+ km orogens spread via Bird (1991) flow.
+    const double thermalLid = std::max(
+        columns.lithosphereThicknessMeters[columnIndex] + columns.cratonicKeelThicknessMeters[columnIndex], 1000.0);
     const double mohoFraction = std::clamp(felsicThickness / thermalLid, 0.0, 1.0);
     const double surfaceTemperature = columns.surfaceTemperatureKelvin[columnIndex];
     const double conductiveMoho =

@@ -46,19 +46,27 @@ inline constexpr double membraneTransferLengthRadiusFraction = 0.40;
 inline constexpr double residualFracturedStiffnessFraction = 0.01;
 inline constexpr double maximumDamageValue = 0.999;
 
-// Converged staggered fracture-cascade parameters (scales 1D crack-tip batch as sqrt(edgeCount) ~ 1/dx).
-inline constexpr std::uint32_t maximumFractureCascadePasses = 6U;
+// Rate-dependent Perzyna / AT1 phase-field fracture evolution parameters (Bourdin, Francfort & Marigo 2008; Pham,
+// Amor, Marigo & Maurini 2011; Bercovici & Ricard 2014): adaptive elastic-relief sub-integration with smooth
+// physical-radius (~0.22 * R_planet ~ 1,400 km stress-shadowing disk, matching whole-mantle convection wavelength
+// l_conv ~ 1,300 km; Hager & O'Connell 1981; Mallard et al. 2016) peak-band competition ([0.82, 1.0]) allows oblique
+// multi-edge curved fault propagation without 1-edge 60-degree lattice locking or sub-1000 km mud-crack microplates.
+inline constexpr std::uint32_t maximumFractureEquilibriumSubsteps = 8U;
+inline constexpr double fractureDamagePropagationTimescaleSeconds = 8.0e6 * chronology::secondsPerJulianYear;
+inline constexpr double maximumFractureDamageIncrementPerSubstep = 0.25;
+inline constexpr double fractureStressShadowingRadiusFraction = 0.22;
+inline constexpr double smoothLocalizationLowerFraction = 0.82;
 inline constexpr std::uint32_t maximumMembraneSolverIterations = 120U;
 inline constexpr double membraneSolverCascadeTolerance = 5.0e-4;
 inline constexpr double membraneSolverFinalTolerance = 1.0e-4;
-inline constexpr double fractureLocalizationBandFraction = 0.90;
-inline constexpr double oneDimensionalCrackBatchFactor = 0.65;
 
-// Thermally activated lithospheric damage healing reconciled with docs/credits.md (Bercovici & Ricard 2012, 2014):
-// 35 Myr at 940 K, activation energy 180 kJ/mol, with Zener grain-growth pinning factor Z(D) = (1 - 0.9 D^3)^2.
+// Thermally activated lithospheric damage healing reconciled with Bercovici & Ricard (2012, 2014) and docs/credits.md:
+// 18 Myr base healing at 940 K (E_h = 180 kJ/mol) with Zener grain-growth pinning Z(D) = (1 - 0.65 D^3)^2 (~8.1x
+// slowdown at D = 0.999 -> ~145-230 Myr dormant shear-zone inheritance while abandoned oceanic cracks heal cleanly
+// instead of persisting for >5 Gyr).
 inline constexpr double referenceDamageHealingTemperatureKelvin = 940.0;
-inline constexpr double referenceDamageHealingTimescaleSeconds = 35.0e6 * chronology::secondsPerJulianYear;
+inline constexpr double referenceDamageHealingTimescaleSeconds = 18.0e6 * chronology::secondsPerJulianYear;
 inline constexpr double damageHealingActivationEnergyJoulesPerMole = 1.80e5;
-inline constexpr double zenerPinningCoefficient = 0.90;
+inline constexpr double zenerPinningCoefficient = 0.65;
 
 } // namespace derivean::simulation::columnFracture

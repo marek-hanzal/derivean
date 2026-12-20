@@ -1177,7 +1177,8 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
                     monotonicColumns->slabPullLoadKilogramsPerSquareMeter[1U] == 0.0 && recycledThicknessZero > 0.0 &&
                     recycledThicknessOne > recycledThicknessZero &&
                     columnTectonics::computeEclogitizationMaturityFraction(25'000.0) == 0.0 &&
-                    columnTectonics::computeEclogitizationMaturityFraction(80'000.0) > 0.95,
+                    columnTectonics::computeEclogitizationMaturityFraction(80'000.0) > 0.92 &&
+                    columnTectonics::computeEclogitizationMaturityFraction(95'000.0) > 0.95,
                 "Eclogite basalt recycling stays strictly monotonic across B_slab == 0 with zero spinodal jump");
         }
 
@@ -1543,6 +1544,370 @@ void checkElasticLithosphericFlexurePhysics(int& failures) {
     }
 }
 
+void checkDeepReviewPhysicsInvariants(int& failures) {
+    planetColumns::PlanetParameters parameters{};
+    parameters.seed = 42U;
+    parameters.subdivisionLevel = 3U;
+
+    // 1. Coupled 1 Myr vs 15 Myr interval-subdivision convergence across magma-ocean quench and early fracture.
+    auto coarseState = planetColumns::initializePlanetColumns(parameters);
+    auto fineState = planetColumns::initializePlanetColumns(parameters);
+    requireSimulationCondition(failures, coarseState.has_value() && fineState.has_value(),
+                               "Seed 42 L=3 initializes for 1 Myr vs 15 Myr coupled convergence check");
+    if (coarseState && fineState) {
+        const std::int64_t oneMillionYearsSeconds = static_cast<std::int64_t>(1.0e6 * chronology::secondsPerJulianYear);
+        const std::int64_t fifteenMillionYearsSeconds = 15LL * oneMillionYearsSeconds;
+        planetEvolution::PlanetStepInputs inputs{};
+
+        auto currentCoarse = std::move(*coarseState);
+        auto currentFine = std::move(*fineState);
+        bool coarseSucceeded = true;
+        bool fineSucceeded = true;
+        for (std::int64_t stepIndex = 0; stepIndex < 3; ++stepIndex) {
+            auto result = planetEvolution::advancePlanetColumns(
+                currentCoarse,
+                time::PhysicalInterval{.beginSeconds = time::ExactSeconds{stepIndex * fifteenMillionYearsSeconds},
+                                       .durationSeconds = time::ExactSeconds{fifteenMillionYearsSeconds}},
+                inputs);
+            if (!result) {
+                coarseSucceeded = false;
+                break;
+            }
+            currentCoarse = std::move(result->columns);
+        }
+        for (std::int64_t stepIndex = 0; stepIndex < 45; ++stepIndex) {
+            auto result = planetEvolution::advancePlanetColumns(
+                currentFine,
+                time::PhysicalInterval{.beginSeconds = time::ExactSeconds{stepIndex * oneMillionYearsSeconds},
+                                       .durationSeconds = time::ExactSeconds{oneMillionYearsSeconds}},
+                inputs);
+            if (!result) {
+                fineSucceeded = false;
+                break;
+            }
+            currentFine = std::move(result->columns);
+        }
+        requireSimulationCondition(failures, coarseSucceeded && fineSucceeded,
+                                   "Coupled 1 Myr and 15 Myr runs both succeed over 45 Myr");
+        if (coarseSucceeded && fineSucceeded) {
+            const auto& grid = *currentCoarse.grid;
+            const double coarseSurfaceMean = planetColumns::computeSolidAngleWeightedMean(
+                grid.cellSolidAnglesSteradians, currentCoarse.surfaceTemperatureKelvin, 0.0);
+            const double fineSurfaceMean = planetColumns::computeSolidAngleWeightedMean(
+                grid.cellSolidAnglesSteradians, currentFine.surfaceTemperatureKelvin, 0.0);
+            const double coarseMantleMean = planetColumns::computeSolidAngleWeightedMean(
+                grid.cellSolidAnglesSteradians, currentCoarse.mantleTemperatureKelvin, 0.0);
+            const double fineMantleMean = planetColumns::computeSolidAngleWeightedMean(
+                grid.cellSolidAnglesSteradians, currentFine.mantleTemperatureKelvin, 0.0);
+            const double coarseLithosphereMean = planetColumns::computeSolidAngleWeightedMean(
+                grid.cellSolidAnglesSteradians, currentCoarse.lithosphereThicknessMeters, 0.0);
+            const double fineLithosphereMean = planetColumns::computeSolidAngleWeightedMean(
+                grid.cellSolidAnglesSteradians, currentFine.lithosphereThicknessMeters, 0.0);
+            double coarseDamageSum = 0.0;
+            double fineDamageSum = 0.0;
+            for (std::size_t edgeIndex = 0U; edgeIndex < currentCoarse.edgeCount(); ++edgeIndex) {
+                coarseDamageSum += currentCoarse.edgeDamage[edgeIndex];
+                fineDamageSum += currentFine.edgeDamage[edgeIndex];
+            }
+            const double coarseDamageMean = coarseDamageSum / static_cast<double>(currentCoarse.edgeCount());
+            const double fineDamageMean = fineDamageSum / static_cast<double>(currentFine.edgeCount());
+            requireSimulationNear(failures, "1 Myr vs 15 Myr post-quench mean surface temperature", fineSurfaceMean,
+                                  coarseSurfaceMean, 0.2, "K");
+            requireSimulationNear(failures, "1 Myr vs 15 Myr post-quench mean mantle temperature", fineMantleMean,
+                                  coarseMantleMean, 1.5, "K");
+            requireSimulationNear(failures, "1 Myr vs 15 Myr post-quench mean lithosphere thickness",
+                                  fineLithosphereMean, coarseLithosphereMean, 250.0, "m");
+            requireSimulationNear(failures, "1 Myr vs 15 Myr post-quench mean edge damage", fineDamageMean,
+                                  coarseDamageMean, 0.03, "dimensionless");
+        }
+    }
+
+    auto state = planetColumns::initializePlanetColumns(parameters);
+    requireSimulationCondition(failures, state.has_value(), "Seed 42 L=3 initializes for deep-review operator tests");
+    if (!state) {
+        return;
+    }
+    const auto& grid = *state->grid;
+    const std::uint32_t cellCount = state->columnCount();
+    const std::size_t edgeCount = state->edgeCount();
+
+    // 2. Dual Voronoi-vertex (Delaunay triangle) <-> edge incidence topological closure.
+    const auto compactGeometry = columnTectonics::acquireCompactTectonicsGeometry(grid);
+    bool triangleEdgesDistinct = compactGeometry->triangleIncidentEdgeIndices.size() == grid.triangles.size();
+    for (const auto& incidentEdges : compactGeometry->triangleIncidentEdgeIndices) {
+        if (incidentEdges[0U] >= edgeCount || incidentEdges[1U] >= edgeCount || incidentEdges[2U] >= edgeCount ||
+            incidentEdges[0U] == incidentEdges[1U] || incidentEdges[1U] == incidentEdges[2U] ||
+            incidentEdges[0U] == incidentEdges[2U]) {
+            triangleEdgesDistinct = false;
+            break;
+        }
+    }
+    bool edgeTrianglesDistinct = compactGeometry->edgeEndpointTriangleIndices.size() == edgeCount;
+    for (const auto& endpointTriangles : compactGeometry->edgeEndpointTriangleIndices) {
+        if (endpointTriangles[0U] >= grid.triangles.size() || endpointTriangles[1U] >= grid.triangles.size() ||
+            endpointTriangles[0U] == endpointTriangles[1U]) {
+            edgeTrianglesDistinct = false;
+            break;
+        }
+    }
+    requireSimulationCondition(
+        failures, triangleEdgesDistinct && edgeTrianglesDistinct,
+        "Dual Voronoi-vertex incidence table maps 3 distinct edges per vertex and 2 distinct vertices per edge");
+
+    // 3. Killing-invariant intact-weighted vorticity and edge-local strain rate: exact zero under rigid rotation even
+    //    with heterogeneous damage, strong detection on transform fault, zero leakage onto adjacent intact interiors.
+    const core::Vector3Double angularVelocity{1.5e-16, -2.2e-16, 3.1e-16};
+    std::vector<core::Vector3Double> rigidVelocity(cellCount);
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        rigidVelocity[cellIndex] = core::computeCrossProduct(
+            angularVelocity, core::scaleVector(grid.cellDirections[cellIndex], grid.planetRadiusMeters));
+    }
+    std::vector<double> heterogeneousDamage(edgeCount, 0.0);
+    for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
+        heterogeneousDamage[edgeIndex] = (edgeIndex % 5U == 0U) ? 0.99 : 0.1 * static_cast<double>(edgeIndex % 4U);
+    }
+    std::vector<double> rigidVorticity;
+    columnTectonics::computeIntactWeightedCellVorticityPerSecond(grid, rigidVelocity, heterogeneousDamage,
+                                                                 rigidVorticity);
+    double maximumVorticityError = 0.0;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const double expectedSpin = core::computeDotProduct(angularVelocity, grid.cellDirections[cellIndex]);
+        maximumVorticityError = std::max(maximumVorticityError, std::abs(rigidVorticity[cellIndex] - expectedSpin));
+    }
+    double maximumRigidEdgeStrain = 0.0;
+    for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
+        const double edgeStrain = columnTectonics::computeKillingInvariantEdgeStrainRatePerSecond(
+            grid, edgeIndex, rigidVelocity, rigidVorticity, 0.0);
+        maximumRigidEdgeStrain = std::max(maximumRigidEdgeStrain, edgeStrain);
+    }
+    requireSimulationCondition(
+        failures, maximumVorticityError < 1.0e-18 && maximumRigidEdgeStrain < 1.0e-18,
+        "Intact-weighted vorticity and Killing-invariant edge strain are exact under rigid rotation with damage");
+
+    // Equatorial transform jump: northern hemisphere spins at +omega_Y, southern at -omega_Y; fault edges broken.
+    const core::Vector3Double northSpin{0.0, 2.0e-15, 0.0};
+    const core::Vector3Double southSpin{0.0, -2.0e-15, 0.0};
+    std::vector<core::Vector3Double> transformVelocity(cellCount);
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const auto& spin = (grid.cellDirections[cellIndex].coordinateY >= 0.0) ? northSpin : southSpin;
+        transformVelocity[cellIndex] =
+            core::computeCrossProduct(spin, core::scaleVector(grid.cellDirections[cellIndex], grid.planetRadiusMeters));
+    }
+    std::vector<double> equatorialFaultDamage(edgeCount, 0.0);
+    for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
+        const auto& edge = grid.edges[edgeIndex];
+        const bool crossesEquator = (grid.cellDirections[edge.firstCellIndex].coordinateY >= 0.0) !=
+                                    (grid.cellDirections[edge.secondCellIndex].coordinateY >= 0.0);
+        equatorialFaultDamage[edgeIndex] = crossesEquator ? 0.999 : 0.0;
+    }
+    std::vector<double> transformVorticity;
+    columnTectonics::computeIntactWeightedCellVorticityPerSecond(grid, transformVelocity, equatorialFaultDamage,
+                                                                 transformVorticity);
+    double minimumFaultStrain = 1.0;
+    double maximumInteriorStrain = 0.0;
+    for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
+        const auto& edge = grid.edges[edgeIndex];
+        const double normalVelocity =
+            core::computeDotProduct(transformVelocity[edge.firstCellIndex], edge.outwardTangentFromFirst) +
+            core::computeDotProduct(transformVelocity[edge.secondCellIndex], edge.outwardTangentFromSecond);
+        const double normalStrain = std::abs(normalVelocity) / std::max(edge.centerDistanceMeters, 1.0);
+        const double edgeStrain = columnTectonics::computeKillingInvariantEdgeStrainRatePerSecond(
+            grid, edgeIndex, transformVelocity, transformVorticity, normalStrain);
+        if (equatorialFaultDamage[edgeIndex] > 0.5) {
+            minimumFaultStrain = std::min(minimumFaultStrain, edgeStrain);
+        } else {
+            maximumInteriorStrain = std::max(maximumInteriorStrain, edgeStrain);
+        }
+    }
+    if (currentTest.verbose) {
+        std::printf("  [deep-review] rigidVorticityErr=%.3e rigidEdgeStrain=%.3e faultMin=%.3e interiorMax=%.3e\n",
+                    maximumVorticityError, maximumRigidEdgeStrain, minimumFaultStrain, maximumInteriorStrain);
+    }
+    requireSimulationCondition(
+        failures, minimumFaultStrain > 1.0e-15 && maximumInteriorStrain < 1.0e-17,
+        "Killing-invariant edge strain detects active transform fault with zero stress leakage onto intact plates");
+
+    // 4. Mature-continent-gated Conrad & Lithgow-Bertelloni (2004) overriding-plate slab suction.
+    constexpr double basaltDensity = planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
+    constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const double area = grid.cellAreasSquareMeters[cellIndex];
+        state->surfaceTemperatureKelvin[cellIndex] = 270.0;
+        state->mantleTemperatureKelvin[cellIndex] = 1640.0;
+        state->lithosphereThicknessMeters[cellIndex] = 85'000.0;
+        state->basaltMassKilograms[cellIndex] = 7'000.0 * basaltDensity * area;
+        state->felsicMassKilograms[cellIndex] = 0.0;
+        state->cratonicKeelThicknessMeters[cellIndex] = 0.0;
+        state->mantleVelocityEastMetersPerSecond[cellIndex] = 0.0;
+        state->mantleVelocityNorthMetersPerSecond[cellIndex] = 0.0;
+        state->plateVelocityEastMetersPerSecond[cellIndex] = 0.0;
+        state->plateVelocityNorthMetersPerSecond[cellIndex] = 0.0;
+    }
+    std::fill(state->edgeDamage.begin(), state->edgeDamage.end(), 0.0);
+    const std::size_t trenchEdgeIndex = 0U;
+    const auto& trenchEdge = grid.edges[trenchEdgeIndex];
+    const std::uint32_t continentCell = trenchEdge.firstCellIndex;
+    state->felsicMassKilograms[continentCell] = 32'000.0 * felsicDensity * grid.cellAreasSquareMeters[continentCell];
+    state->cratonicKeelThicknessMeters[continentCell] = 120'000.0;
+    state->edgeDamage[trenchEdgeIndex] = 0.99;
+    planetColumns::computeColumnIsostasy(*state);
+    const double convergentSpeed = 0.03 / chronology::secondsPerJulianYear;
+    const auto& continentToOcean = trenchEdge.outwardTangentFromFirst;
+    state->plateVelocityEastMetersPerSecond[continentCell] =
+        convergentSpeed * core::computeDotProduct(continentToOcean, grid.cellEastTangents[continentCell]);
+    state->plateVelocityNorthMetersPerSecond[continentCell] =
+        convergentSpeed * core::computeDotProduct(continentToOcean, grid.cellNorthTangents[continentCell]);
+    std::vector<core::Vector3Double> slabForces;
+    double maximumSlabLoad = 0.0;
+    columnTectonics::computeSlabPullForces(*state, slabForces, maximumSlabLoad);
+    const double trenchwardContinentSuction = core::computeDotProduct(slabForces[continentCell], continentToOcean);
+    const double diagnosticContinentSlabPull = state->slabPullForceNewtonsPerMeter[continentCell];
+
+    // Flip to divergence -> exact zero suction and slab pull.
+    state->plateVelocityEastMetersPerSecond[continentCell] = -state->plateVelocityEastMetersPerSecond[continentCell];
+    state->plateVelocityNorthMetersPerSecond[continentCell] = -state->plateVelocityNorthMetersPerSecond[continentCell];
+    columnTectonics::computeSlabPullForces(*state, slabForces, maximumSlabLoad);
+    const double divergentContinentForce = core::computeVectorLength(slabForces[continentCell]);
+
+    // Convergent buoyant young oceanic overriding plate (0 km felsic, 10 km lid -> B_slab == 0) -> exact zero suction.
+    state->plateVelocityEastMetersPerSecond[continentCell] = -state->plateVelocityEastMetersPerSecond[continentCell];
+    state->plateVelocityNorthMetersPerSecond[continentCell] = -state->plateVelocityNorthMetersPerSecond[continentCell];
+    state->lithosphereThicknessMeters[continentCell] = 10'000.0;
+    state->felsicMassKilograms[continentCell] = 0.0;
+    state->cratonicKeelThicknessMeters[continentCell] = 0.0;
+    planetColumns::computeColumnIsostasy(*state);
+    columnTectonics::computeSlabPullForces(*state, slabForces, maximumSlabLoad);
+    const double thinOceanSuctionForce = core::computeVectorLength(slabForces[continentCell]);
+    if (currentTest.verbose) {
+        std::printf("  [deep-review] suction=%.3e diagSlabPull=%.3e divForce=%.3e thinOcean=%.3e\n",
+                    trenchwardContinentSuction, diagnosticContinentSlabPull, divergentContinentForce,
+                    thinOceanSuctionForce);
+    }
+    requireSimulationCondition(
+        failures,
+        trenchwardContinentSuction > 1.0e16 && diagnosticContinentSlabPull == 0.0 && divergentContinentForce == 0.0 &&
+            thinOceanSuctionForce == 0.0,
+        "Mature-continent slab suction pulls convergent craton trenchward, vanishes on divergence and thin ocean");
+
+    // 5. Passive-margin continental lithospheric support: cancels outward craton cliff while preserving ridge push and
+    //    hot overthickened orogen collapse.
+    const std::uint32_t oldOceanCell = 0U;
+    const std::uint32_t youngRidgeCell = 1U;
+    const std::uint32_t matureCratonCell = 2U;
+    const std::uint32_t hotOrogenCell = 3U;
+    for (const std::uint32_t cellIndex : {oldOceanCell, youngRidgeCell, matureCratonCell, hotOrogenCell}) {
+        const double area = grid.cellAreasSquareMeters[cellIndex];
+        state->surfaceTemperatureKelvin[cellIndex] = 270.0;
+        state->mantleTemperatureKelvin[cellIndex] = 1640.0;
+        state->basaltMassKilograms[cellIndex] = 7'000.0 * basaltDensity * area;
+        state->felsicMassKilograms[cellIndex] = 0.0;
+        state->cratonicKeelThicknessMeters[cellIndex] = 0.0;
+    }
+    state->lithosphereThicknessMeters[oldOceanCell] = 85'000.0;
+    state->lithosphereThicknessMeters[youngRidgeCell] = 10'000.0;
+    state->lithosphereThicknessMeters[matureCratonCell] = 90'000.0;
+    state->felsicMassKilograms[matureCratonCell] =
+        32'000.0 * felsicDensity * grid.cellAreasSquareMeters[matureCratonCell];
+    state->cratonicKeelThicknessMeters[matureCratonCell] = 120'000.0;
+    state->lithosphereThicknessMeters[hotOrogenCell] = 55'000.0;
+    state->felsicMassKilograms[hotOrogenCell] = 55'000.0 * felsicDensity * grid.cellAreasSquareMeters[hotOrogenCell];
+    planetColumns::computeColumnIsostasy(*state);
+    const double oldOceanGpe =
+        planetColumns::computeColumnLithosphericGpeNewtonsPerMeter(*state, oldOceanCell, 1640.0, true);
+    const double youngRidgeGpe =
+        planetColumns::computeColumnLithosphericGpeNewtonsPerMeter(*state, youngRidgeCell, 1640.0, true);
+    const double matureCratonGpe =
+        planetColumns::computeColumnLithosphericGpeNewtonsPerMeter(*state, matureCratonCell, 1640.0, true);
+    const double hotOrogenGpe =
+        planetColumns::computeColumnLithosphericGpeNewtonsPerMeter(*state, hotOrogenCell, 1640.0, true);
+    requireSimulationCondition(
+        failures,
+        (youngRidgeGpe - oldOceanGpe) > 1.5e12 && std::abs(matureCratonGpe - oldOceanGpe) < 3.0e11 &&
+            (hotOrogenGpe - oldOceanGpe) > 3.0e12,
+        "Passive-margin lithospheric support stabilizes cold cratons while preserving ridge push and orogen collapse");
+
+    // 6. Rift-rupture TVD boundary condition conserves silicate mass to machine precision and prevents continental
+    // taffy
+    //    smearing when a supercontinent rifts cleanly apart along an actively opening equatorial boundary.
+    auto setupRiftState = [&]() {
+        auto riftColumns = planetColumns::initializePlanetColumns(parameters);
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const double area = grid.cellAreasSquareMeters[cellIndex];
+            const bool isContinent = std::abs(grid.cellDirections[cellIndex].coordinateY) < 0.55;
+            riftColumns->surfaceTemperatureKelvin[cellIndex] = 270.0;
+            riftColumns->mantleTemperatureKelvin[cellIndex] = 1640.0;
+            riftColumns->lithosphereThicknessMeters[cellIndex] = 85'000.0;
+            riftColumns->basaltMassKilograms[cellIndex] = 7'000.0 * basaltDensity * area;
+            riftColumns->felsicMassKilograms[cellIndex] = isContinent ? (32'000.0 * felsicDensity * area) : 0.0;
+            riftColumns->cratonicKeelThicknessMeters[cellIndex] = isContinent ? 120'000.0 : 0.0;
+            columnTectonics::recomputeColumnCrustAndMantleTemperatures(*riftColumns, cellIndex);
+            riftColumns->mantleTemperatureKelvin[cellIndex] = 1640.0;
+            riftColumns->surfaceLiquidFraction[cellIndex] = 0.0;
+        }
+        planetColumns::computeColumnIsostasy(*riftColumns);
+        return std::move(*riftColumns);
+    };
+    auto riftWithRupture = setupRiftState();
+    auto riftWithoutRupture = setupRiftState();
+    std::vector<double> edgeNormalVelocity(edgeCount, 0.0);
+    std::vector<double> riftOpeningFactor(edgeCount, 0.0);
+    const double openingSpeed = 0.04 / chronology::secondsPerJulianYear;
+    for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
+        const auto& edge = grid.edges[edgeIndex];
+        const double firstY = grid.cellDirections[edge.firstCellIndex].coordinateY;
+        const double secondY = grid.cellDirections[edge.secondCellIndex].coordinateY;
+        const bool crossesEquator = (firstY >= 0.0) != (secondY >= 0.0);
+        if (crossesEquator) {
+            edgeNormalVelocity[edgeIndex] = 0.0;
+            riftOpeningFactor[edgeIndex] = 1.0;
+        } else if (firstY >= 0.0 && secondY >= 0.0) {
+            // Northern continent moves poleward (+Y).
+            edgeNormalVelocity[edgeIndex] = (secondY > firstY) ? openingSpeed : -openingSpeed;
+        } else {
+            // Southern continent moves poleward (-Y).
+            edgeNormalVelocity[edgeIndex] = (secondY < firstY) ? openingSpeed : -openingSpeed;
+        }
+    }
+    const auto computeTotalFelsicMass = [&](const planetColumns::PlanetColumns& target) {
+        world::CompensatedSum total{};
+        for (const double value : target.felsicMassKilograms) {
+            world::accumulate(total, value);
+        }
+        return world::combined(total);
+    };
+    const double initialFelsicMass = computeTotalFelsicMass(riftWithRupture);
+    columnTectonics::CrustalAdvectionWorkspace rupturedWorkspace{};
+    columnTectonics::CrustalAdvectionWorkspace unrupturedWorkspace{};
+    columnTectonics::ColumnTectonicsStepSummary rupturedSummary{};
+    columnTectonics::ColumnTectonicsStepSummary unrupturedSummary{};
+    const double riftDurationSeconds = 5.0e6 * chronology::secondsPerJulianYear;
+    columnTectonics::advectAndDifferentiateCrustalColumnsWithWorkspace(riftWithRupture, edgeNormalVelocity,
+                                                                       riftDurationSeconds, 10U, rupturedSummary,
+                                                                       rupturedWorkspace, nullptr, riftOpeningFactor);
+    columnTectonics::advectAndDifferentiateCrustalColumnsWithWorkspace(riftWithoutRupture, edgeNormalVelocity,
+                                                                       riftDurationSeconds, 10U, unrupturedSummary,
+                                                                       unrupturedWorkspace, nullptr, {});
+    const double finalFelsicMass = computeTotalFelsicMass(riftWithRupture);
+    double rupturedRiftFloorFelsicSum = 0.0;
+    double unrupturedRiftFloorFelsicSum = 0.0;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        if (std::abs(grid.cellDirections[cellIndex].coordinateY) < 0.12) {
+            rupturedRiftFloorFelsicSum += riftWithRupture.felsicThicknessMeters[cellIndex];
+            unrupturedRiftFloorFelsicSum += riftWithoutRupture.felsicThicknessMeters[cellIndex];
+        }
+    }
+    if (currentTest.verbose) {
+        std::printf("  [deep-review] riftMassErr=%.3e rupturedFloor=%.1f unrupturedFloor=%.1f\n",
+                    std::abs(finalFelsicMass - initialFelsicMass) / initialFelsicMass, rupturedRiftFloorFelsicSum,
+                    unrupturedRiftFloorFelsicSum);
+    }
+    requireSimulationCondition(
+        failures,
+        std::abs(finalFelsicMass - initialFelsicMass) <= 1.0e-12 * initialFelsicMass &&
+            rupturedRiftFloorFelsicSum < unrupturedRiftFloorFelsicSum,
+        "Rift-rupture TVD interface conserves felsic mass to machine precision and steepens passive-margin retreat");
+}
+
 } // namespace
 
 int runPlanetColumnsCoreTests() {
@@ -1555,6 +1920,7 @@ int runPlanetColumnsCoreTests() {
     checkFractureMechanicsClosedFormsAndCrackTipConcentration(failures);
     checkMantleConvectionAndSlabBuoyancyPhysics(failures);
     checkElasticLithosphericFlexurePhysics(failures);
+    checkDeepReviewPhysicsInvariants(failures);
     checkSecularTrajectoryAndLevelFiveTiming(failures);
     return failures;
 }

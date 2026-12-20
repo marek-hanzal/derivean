@@ -42,24 +42,8 @@ struct PlateVelocitySolveOutput {
         planetColumns::computeDeterministicChunkCount(cellCount, planetColumns::deterministicColumnChunkSize);
 
     // 1. Common-depth Pratt mantle temperature reference for exact positive GPE (Turcotte & Schubert Eq. 6.382).
-    std::vector<double> chunkWeightedMantle(cellChunkCount, 0.0);
-    std::vector<double> chunkSolidAngle(cellChunkCount, 0.0);
-    planetColumns::dispatchDeterministicChunks(
-        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
-        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            world::CompensatedSum localMantle{};
-            world::CompensatedSum localSolidAngle{};
-            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
-                const double solidAngle = grid.cellSolidAnglesSteradians[cellIndex];
-                world::accumulate(localMantle, solidAngle * columns.mantleTemperatureKelvin[cellIndex]);
-                world::accumulate(localSolidAngle, solidAngle);
-            }
-            chunkWeightedMantle[chunkIndex] = world::combined(localMantle);
-            chunkSolidAngle[chunkIndex] = world::combined(localSolidAngle);
-        });
-    const double totalSolidAngle = std::max(planetColumns::sumDeterministicChunkTotals(chunkSolidAngle), 1.0e-12);
-    const double referenceMantleTemperature =
-        planetColumns::sumDeterministicChunkTotals(chunkWeightedMantle) / totalSolidAngle;
+    const double referenceMantleTemperature = planetColumns::computeSolidAngleWeightedMean(
+        grid.cellSolidAnglesSteradians, columns.mantleTemperatureKelvin, 1600.0, workQueue);
 
     std::vector<double> columnGpe(cellCount, 0.0);
     std::vector<double> columnGpeStiffness(cellCount, 0.0);
@@ -96,7 +80,11 @@ struct PlateVelocitySolveOutput {
         });
 
     std::vector<double> edgeViscousStiffness(edgeCount, 0.0);
-    const double clampedDurationSeconds = std::max(durationSeconds, 0.0);
+    // Cap Kaus, Muhlhaus & May (2010) implicit crustal-GPE stabilization timescale to the physical advection substep
+    // scale (1 Myr) and attenuate basalt-only stabilization across fractured subducting trenches so plate velocity is
+    // strictly dt-invariant between 1 Myr/step and coarse multi-Myr steps without gluing active subduction zones shut.
+    constexpr double maximumGpeStabilizationStepSeconds = 1.0e6 * chronology::secondsPerJulianYear;
+    const double stabilizationDurationSeconds = std::clamp(durationSeconds, 0.0, maximumGpeStabilizationStepSeconds);
     planetColumns::dispatchDeterministicChunks(
         edgeCount, planetColumns::deterministicEdgeChunkSize, workQueue,
         [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
@@ -109,8 +97,18 @@ struct PlateVelocitySolveOutput {
                     0.5 * (columns.lithosphereThicknessMeters[first] + columns.lithosphereThicknessMeters[second]);
                 const double meanKeel =
                     0.5 * (columns.cratonicKeelThicknessMeters[first] + columns.cratonicKeelThicknessMeters[second]);
-                const double cratonFactor = 1.0 + cratonicViscosityStiffeningFactor *
-                                                      (meanKeel / (meanKeel + cratonicKeelStiffeningScaleMeters));
+                const double meanFelsic =
+                    0.5 * (columns.felsicThicknessMeters[first] + columns.felsicThicknessMeters[second]);
+                // Young 5-15 km island arcs stay deformable so convergent collisions thicken them into 25-40 km
+                // continents, while mature cratonic shields (H_f >= 25 km or H_keel >= 80 km) stiffen to 12-18x
+                // oceanic viscosity (Lenardic, Moresi & Muhlhaus 2003) and drift rigidly without hurricane swirling.
+                const double keelRatio = meanKeel / cratonicKeelStiffeningScaleMeters;
+                const double keelStiffnessFraction = (keelRatio * keelRatio) / (1.0 + keelRatio * keelRatio);
+                const double felsicRatio = meanFelsic / cratonicFelsicStiffeningScaleMeters;
+                const double felsicFourth = (felsicRatio * felsicRatio) * (felsicRatio * felsicRatio);
+                const double felsicStiffnessFraction = felsicFourth / (1.0 + felsicFourth);
+                const double continentalRigidityFraction = std::max(keelStiffnessFraction, felsicStiffnessFraction);
+                const double cratonFactor = 1.0 + cratonicViscosityStiffeningFactor * continentalRigidityFraction;
                 const double intactFraction = std::clamp(1.0 - columns.edgeDamage[edgeIndex], 0.0, 1.0);
                 const double edgeFaultRatio = computeEdgeFaultViscosityRatio(edge.centerDistanceMeters);
                 const double faultWeakening = intactFraction * intactFraction * (1.0 - edgeFaultRatio) + edgeFaultRatio;
@@ -119,8 +117,10 @@ struct PlateVelocitySolveOutput {
                 // Exact triangular-lattice shear correspondence (8/3; Ostoja-Starzewski 2002; England & McKenzie 1982)
                 // paired with SPD Kaus, Muhlhaus & May (2010) implicit crustal-GPE stabilization (theta = 0.5).
                 const double meanGpeStiffness = 0.5 * (columnGpeStiffness[first] + columnGpeStiffness[second]);
+                const double continentalOrogenWeight = meanFelsic / (meanFelsic + 8'000.0);
+                const double stabilizationGate = std::max(intactFraction * intactFraction, continentalOrogenWeight);
                 const double gpeStabilizationViscosityMeters =
-                    0.5 * clampedDurationSeconds * meanSolid * meanGpeStiffness;
+                    0.5 * stabilizationDurationSeconds * meanSolid * stabilizationGate * meanGpeStiffness;
                 edgeViscousStiffness[edgeIndex] =
                     ((8.0 / 3.0) * effectiveViscosity * meanLithosphere + gpeStabilizationViscosityMeters) *
                     (edge.edgeLengthMeters / std::max(edge.centerDistanceMeters, 1.0));

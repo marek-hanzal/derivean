@@ -84,14 +84,15 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(pla
         static_cast<std::uint32_t>(std::clamp(rawSubsteps, 1.0, static_cast<double>(maximumCrustalAdvectionSubsteps)));
     summary.advectionSubsteps = substepCount;
     advectAndDifferentiateCrustalColumns(columns, kinematicsAndDamage.edgeNormalVelocityMetersPerSecond,
-                                         durationSeconds, substepCount, summary, workQueue);
+                                         durationSeconds, substepCount, summary, workQueue,
+                                         kinematicsAndDamage.edgeRiftOpeningFactor);
 
-    // 5. Refresh column brittleDamage & strainRatePerSecond so live plate-boundary deformation is visible on maps.
+    // 5. Refresh column brittleDamage & strainRatePerSecond from updated (healed + advected) edgeDamage.
     planetColumns::dispatchDeterministicChunks(
         cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
         [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
-                double peakDamage = columns.brittleDamage[cellIndex];
+                double peakDamage = 0.0;
                 double peakStrainRate = columns.strainRatePerSecond[cellIndex];
                 const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
                 for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {

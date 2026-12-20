@@ -36,9 +36,13 @@ inline constexpr double wholeMantleSmoothingDepthRatio = 0.45;
 inline constexpr double asthenosphereChannelThicknessMeters = 200'000.0;
 inline constexpr double asthenosphereViscosityRatio = 0.10;
 
-// Physical viscosity bounds for dry olivine diffusion creep (Karato & Wu 1993, E* = 300 kJ/mol, eta_ref = 1e21 Pa*s at
-// 1600 K, directly from credited forsteriteEquationOfState).
-inline constexpr double minimumConvectingMantleViscosityPascalSeconds = 1.0e18;
+// Physical viscosity bounds for upper-mantle (0-670 km) olivine creep (Hager & O'Connell 1981; Forte & Mitrovica 2001,
+// Nature 410, 1049; Karato & Wu 1993; Korenaga 2006): the convecting upper mantle (0-670 km) is ~0.35x the bulk/lower-
+// mantle 1e21 Pa*s forsterite reference (~3.5e20 Pa*s at 1600 K, asthenosphere ~3.5e19 Pa*s), while Archean deep
+// melting dehydration bounds the hot-mantle viscosity floor near 6e19 Pa*s so convection stays Earth-like (~2-6 cm/yr)
+// across both hot Archean (1880 K) and cool modern (1600-1680 K) epochs.
+inline constexpr double upperMantleToBulkReferenceViscosityRatio = 0.35;
+inline constexpr double minimumConvectingMantleViscosityPascalSeconds = 6.0e19;
 inline constexpr double maximumConvectingMantleViscosityPascalSeconds = 1.0e24;
 
 // Molecular mantle thermal diffusivity floor (kappa_m = 1.01e-6 m^2/s) plus Prandtl mixing-length convective eddy
@@ -59,12 +63,12 @@ inline constexpr double coreBoundaryPlumeExcessFraction = 0.11;
 // anomalies laterally, injecting toroidal plate shear and breaking stationary circular Benard plume lock-in.
 inline constexpr double upperChannelCouettePlateEntrainmentFraction = 0.35;
 
-// Continental thermal blanketing & Wilson cycle supercontinent breakup (Gurnis 1988; Coltice et al. 2007; Lenardic et
-// al. 2011): insulating mature felsic continents (quadratic response H_f^2 / (H_f^2 + (20 km)^2)) suppress
-// sub-continental cold oceanic slab downwelling and accumulate radiogenic/mantle heat beneath supercontinents over
-// ~150 Myr while leaving thin oceanic/shelf fringes (< 5 km -> < 6% blanketing) free to cool and sink.
-inline constexpr double continentalBlanketingHalfThicknessMeters = 20'000.0;
-inline constexpr double continentalThermalBlanketingTimescaleSeconds = 150.0e6 * chronology::secondsPerJulianYear;
+// Continental thermal blanketing & Wilson cycle supercontinent breakup (Gurnis 1988; Coltice et al. 2007, Geology 35,
+// 391-394; Rolf, Coltice & Tackley 2012): insulating mature felsic continents (quadratic response H_f^2 / (H_f^2 +
+// (22 km)^2), 60 Myr timescale -> ~260 Myr effective supercontinent warming) accumulate sub-continental mantle warming
+// to trigger Pangea-like rifting and breakup while leaving oceanic crust and thin arcs free to cool and subduct.
+inline constexpr double continentalBlanketingHalfThicknessMeters = 22'000.0;
+inline constexpr double continentalThermalBlanketingTimescaleSeconds = 60.0e6 * chronology::secondsPerJulianYear;
 
 // Screened Helmholtz solver parameters (well-conditioned SPD scalar solve; 200 iterations converges cleanly on L1..L7).
 inline constexpr std::uint32_t maximumHelmholtzSolverIterations = 200U;
@@ -85,8 +89,8 @@ inline constexpr std::uint32_t maximumMantleAdvectionSubsteps = 128U;
     const double clampedTemperature = std::max(mantleTemperatureKelvin, 600.0);
     const double exponent = std::clamp(
         (activationEnergy / gasConstant) * ((1.0 / clampedTemperature) - (1.0 / referenceTemperature)), -12.0, 12.0);
-    return std::clamp(referenceViscosity * std::exp(exponent), minimumConvectingMantleViscosityPascalSeconds,
-                      maximumConvectingMantleViscosityPascalSeconds);
+    return std::clamp(upperMantleToBulkReferenceViscosityRatio * referenceViscosity * std::exp(exponent),
+                      minimumConvectingMantleViscosityPascalSeconds, maximumConvectingMantleViscosityPascalSeconds);
 }
 
 [[nodiscard]] inline double computeAsthenosphereViscosityPascalSeconds(double mantleTemperatureKelvin) noexcept {

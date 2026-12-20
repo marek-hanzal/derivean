@@ -17,10 +17,11 @@ inline constexpr std::uint32_t minimumSeedHarmonicDegree = 2U;
 inline constexpr std::uint32_t maximumSeedHarmonicDegree = 10U;
 inline constexpr double seedSpectrumAmplitudeExponent = 1.25;
 inline constexpr std::size_t edgeFabricWaveCount = 36U;
-// Crustal fracture-toughness heterogeneity amplitude (+/-28% peak, ~11% RMS; Scholz 2002) deflects propagating
-// Mode-I cracks off the 60-degree icosahedral Voronoi grid axes into organic meandering fault belts without stranding
-// cracks in isolated weak pockets.
-inline constexpr double edgeStrengthHeterogeneityAmplitude = 0.28;
+inline constexpr std::size_t shortWaveEdgeFabricCount = 36U;
+// Multi-scale crustal fracture-toughness heterogeneity amplitude (+/-35% peak, ~14% RMS; Scholz 2002) spanning both
+// regional (800-4,000 km) and cell-scale (165-670 km) isotropic spherical wavelengths so propagating cracks deflect
+// organically off the 60-degree icosahedral Voronoi lattice axes across L4..L7 without mesh-index bias.
+inline constexpr double edgeStrengthHeterogeneityAmplitude = 0.35;
 
 namespace detail {
 
@@ -159,14 +160,25 @@ struct EdgeFabricWave {
 
     // Domain-separated seed mixing (SplitMix64 Weyl increment; Steele, Lea & Flood 2014).
     std::uint64_t randomState = seed ^ 0x9e3779b97f4a7c15ULL;
-    std::array<detail::EdgeFabricWave, edgeFabricWaveCount> waves{};
+    std::array<detail::EdgeFabricWave, edgeFabricWaveCount + shortWaveEdgeFabricCount> waves{};
     for (std::size_t waveIndex = 0U; waveIndex < edgeFabricWaveCount; ++waveIndex) {
         const double frequency = 10.0 + 38.0 * detail::sampleUniformUnit(randomState);
         waves[waveIndex] = detail::EdgeFabricWave{
             .axis = detail::sampleUniformSphereDirection(randomState),
             .angularFrequency = frequency,
             .phaseRadians = 2.0 * std::numbers::pi * detail::sampleUniformUnit(randomState),
-            .amplitude = detail::sampleUniformSignedUnit(randomState) / std::sqrt(frequency),
+            .amplitude = 0.55 * detail::sampleUniformSignedUnit(randomState) / std::sqrt(frequency),
+        };
+    }
+    // Cell-scale isotropic rock-toughness octave (~165-670 km wavelength on Earth) breaks 60-degree icosahedral
+    // crack-tip alignment on L6 (112 km) while staying strictly position-based and resolution-independent.
+    for (std::size_t waveIndex = 0U; waveIndex < shortWaveEdgeFabricCount; ++waveIndex) {
+        const double frequency = 60.0 + 180.0 * detail::sampleUniformUnit(randomState);
+        waves[edgeFabricWaveCount + waveIndex] = detail::EdgeFabricWave{
+            .axis = detail::sampleUniformSphereDirection(randomState),
+            .angularFrequency = frequency,
+            .phaseRadians = 2.0 * std::numbers::pi * detail::sampleUniformUnit(randomState),
+            .amplitude = 0.45 * detail::sampleUniformSignedUnit(randomState) / std::sqrt(frequency * 0.25),
         };
     }
 
