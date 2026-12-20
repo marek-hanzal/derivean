@@ -213,7 +213,8 @@ def verify_active_run(client, previous_run):
     assert entered["surface"]["streamedChunkCount"] > 50, entered["surface"]
     moved = client.call("game_move_surface", {"forward": 1.0, "durationSeconds": 0.5, "voxelGrid": True})
     assert moved["surface"]["active"] is True and moved["surface"]["voxelGrid"] is True, moved["surface"]
-    assert moved["surface"]["altitudeMeters"] < 0.25, moved["surface"]
+    # Grounded walkers straddling a 1-voxel (0.25 m) stair edge sit up to maximumWalkingStepHeightMeters (0.375 m) above center support.
+    assert moved["surface"]["altitudeMeters"] <= 0.375 + 1.0e-6, moved["surface"]
     flat = client.call("game_move_surface", {"flatMap": True})
     assert flat["surface"]["flatMap"] is True, flat["surface"]
     left = client.call("game_leave_surface")
