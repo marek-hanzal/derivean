@@ -1,4 +1,4 @@
-// Cohesive parallel upper-mantle thermal energy transport owner (~321 lines): executes zero-scatter upwind advection
+// Cohesive parallel upper-mantle thermal energy transport owner (~324 lines): executes zero-scatter upwind advection
 // with Hager & O'Connell Couette plate entrainment, exact combined-rate semigroup vertical overturning & continental
 // blanketing, and implicit lateral eddy diffusion via ScreenedHelmholtzSolver with exact zero-sum mantle energy.
 #pragma once
@@ -102,10 +102,13 @@ inline void transportMantleThermalEnergy(planetColumns::PlanetColumns& columns,
     const double totalSolidAngle = std::max(planetColumns::sumDeterministicChunkTotals(chunkSolidAngleSums), 1.0e-12);
     const double rootMeanSquareMantleSpeedMetersPerSecond = std::sqrt(
         std::max(0.0, planetColumns::sumDeterministicChunkTotals(chunkVelocitySquaredSums) / totalSolidAngle));
+    const double convectiveMixingDiffusivity =
+        eddyThermalDiffusivityMixingFactor * rootMeanSquareMantleSpeedMetersPerSecond * convectionDepthMeters;
+    const double wholeMantleStabilityDiffusivity =
+        wholeMantleLinearStabilityDiffusivityFactor * stokesVelocityFactor * plumeExcessKelvin;
     const double lateralDiffusivitySquareMetersPerSecond =
         molecularMantleThermalDiffusivitySquareMetersPerSecond +
-        eddyThermalDiffusivityMixingFactor * rootMeanSquareMantleSpeedMetersPerSecond * convectionDepthMeters;
-    (void)stokesVelocityFactor;
+        std::max(convectiveMixingDiffusivity, wholeMantleStabilityDiffusivity);
 
     std::vector<core::Vector3Double> plateVelocity3d(cellCount, core::Vector3Double{});
     planetColumns::dispatchDeterministicChunks(

@@ -161,19 +161,29 @@ struct TectonicKinematicsAndDamageOutput {
                 const double meanOverburdenPascals = 0.5 * planetColumns::referenceMantleDensityKilogramsPerCubicMeter *
                                                      columns.parameters.surfaceGravityMetersPerSecondSquared *
                                                      edgeBrittleThickness;
-                const double cratonYieldMultiplier = 1.0 + 2.0 * coldCratonInterior;
-                const double overburdenYieldPascals =
-                    tectonicEffectiveYieldSaturationPascals *
-                    (meanOverburdenPascals / (meanOverburdenPascals + tectonicEffectiveYieldOverburdenScalePascals));
-                const double tectonicYieldPascals = (tectonicEffectiveYieldCohesionPascals + overburdenYieldPascals) *
-                                                    cratonYieldMultiplier * columns.edgeStrengthFactor[edgeIndex];
+                const double meanKeel = 0.5 * (columns.cratonicKeelThicknessMeters[firstCell] +
+                                               columns.cratonicKeelThicknessMeters[secondCell]);
+                const double meanFelsic =
+                    0.5 * (columns.felsicThicknessMeters[firstCell] + columns.felsicThicknessMeters[secondCell]);
+                const double edgeCratonViscosityFactor = computeCratonViscosityFactor(meanKeel, meanFelsic);
+
+                // Cold cratons are 4x stronger against pristine nucleation (Lenardic et al. 2003), while hot
+                // sub-supercontinent Coltice plumes (T_m - T_mean > 35 K) enable Buck (2004) magmatic rifting and
+                // active Griffith/Irwin crack tips unzip through cooler craton rims instead of stalling as potholes.
+                const double baseYieldPascals =
+                    (tectonicEffectiveYieldCohesionPascals +
+                     tectonicEffectiveYieldSaturationPascals *
+                         (meanOverburdenPascals /
+                          (meanOverburdenPascals + tectonicEffectiveYieldOverburdenScalePascals))) *
+                    columns.edgeStrengthFactor[edgeIndex];
+                const double cratonYieldMultiplier = 1.0 + 3.0 * coldCratonInterior;
+                const double tipCratonYieldMultiplier = 1.0 + 0.5 * coldCratonInterior;
+                const double tectonicYieldPascals = baseYieldPascals * cratonYieldMultiplier;
                 const double intactTectonicStressPascals =
-                    2.0 * intactLithosphereViscosityPascalSeconds * meanSolid * strainRate;
+                    2.0 * intactLithosphereViscosityPascalSeconds * edgeCratonViscosityFactor * meanSolid * strainRate;
 
                 const double currentDamage = columns.edgeDamage[edgeIndex];
                 const double intactBeforeUpdate = std::clamp(1.0 - currentDamage, 0.0, 1.0);
-                const double stressToYieldRatio =
-                    tectonicYieldPascals > 1.0 ? (intactTectonicStressPascals / tectonicYieldPascals) : 0.0;
 
                 if (currentDamage > 0.0) {
                     const double shearZoneRootTemperature =
@@ -184,9 +194,21 @@ struct TectonicKinematicsAndDamageOutput {
                     const double thermalHealRate = 1.0 / std::max(thermalHealSeconds, 1.0);
 
                     const double edgeFaultRatio = computeEdgeFaultViscosityRatio(edge.centerDistanceMeters);
-                    const double faultViscosityRatio =
-                        intactBeforeUpdate * intactBeforeUpdate * (1.0 - edgeFaultRatio) + edgeFaultRatio;
-                    const double dissipationRatio = faultViscosityRatio * stressToYieldRatio * stressToYieldRatio;
+                    const double actualEdgeViscosity =
+                        intactLithosphereViscosityPascalSeconds *
+                        (intactBeforeUpdate * intactBeforeUpdate * (edgeCratonViscosityFactor - edgeFaultRatio) +
+                         edgeFaultRatio);
+                    const double actualStressRatio =
+                        tectonicYieldPascals > 1.0
+                            ? ((2.0 * actualEdgeViscosity * meanSolid * strainRate) / tectonicYieldPascals)
+                            : 0.0;
+                    const double referenceShearStressRatio =
+                        tectonicYieldPascals > 1.0
+                            ? ((2.0 * referenceShearZoneDissipationViscosityPascalSeconds * meanSolid * strainRate) /
+                               tectonicYieldPascals)
+                            : 0.0;
+                    const double dissipationRatio =
+                        actualStressRatio * std::max(referenceShearStressRatio, actualStressRatio);
 
                     const double convergenceRatio = std::max(0.0, edgeConvergence) / activeCollisionVelocityScale;
                     const double cratonInactiveWeight =
@@ -215,8 +237,8 @@ struct TectonicKinematicsAndDamageOutput {
                         std::max(evaluateTipScore(degreeFirst) * std::clamp(3.0 - degreeSecond, 0.0, 1.0),
                                  evaluateTipScore(degreeSecond) * std::clamp(3.0 - degreeFirst, 0.0, 1.0));
                     if (tipClosureWeight > 1.0e-4) {
-                        const double tipYieldPascals =
-                            tectonicYieldPascals * (1.0 + (crackTipYieldMultiplier - 1.0) * intactBeforeUpdate);
+                        const double tipYieldPascals = (baseYieldPascals * tipCratonYieldMultiplier) *
+                                                       (1.0 + (crackTipYieldMultiplier - 1.0) * intactBeforeUpdate);
                         const double tipRatio =
                             tipYieldPascals > 1.0 ? (intactTectonicStressPascals / tipYieldPascals) : 0.0;
                         edgeTipStressRatio[edgeIndex] = tipRatio;

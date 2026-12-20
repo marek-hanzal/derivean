@@ -71,20 +71,29 @@ void computeColumnIsostasy(PlanetColumns& columns) noexcept {
         // Pratt buoyancy integrated over [0, Z_c]:
         //   h_th = +alpha_V * Z_c * (T_m - T_ref) - 0.5 * alpha_V * H_L * max(0, T_m - T_surf)
         // Guarantees dh_th/dT_m = alpha_V * (Z_c - 0.5 * H_L) > 0 everywhere (hot mantle always floats higher).
+        // Under Jordan's (1978) Isopycnic Hypothesis (matching ColumnIsostasy.hpp), depleted cratonic keels neutralize
+        // the negative conductive-lid thermal subsidence without artificially levitating continents above isopycnic
+        // equilibrium when H_L < H_keel.
         const double mantleTemperature = columns.mantleTemperatureKelvin[columnIndex];
         const double lithosphereThickness =
             std::min(columns.lithosphereThicknessMeters[columnIndex], isostaticCompensationDepthMeters);
         const double coolingContrastKelvin =
             std::max(0.0, mantleTemperature - columns.surfaceTemperatureKelvin[columnIndex]);
-        const double thermalElevationMeters =
-            mantleThermalExpansionCoefficientPerKelvin * isostaticCompensationDepthMeters *
-                (mantleTemperature - referenceMantleTemperatureKelvin) -
+        const double plumeThermalElevationMeters = mantleThermalExpansionCoefficientPerKelvin *
+                                                   isostaticCompensationDepthMeters *
+                                                   (mantleTemperature - referenceMantleTemperatureKelvin);
+        const double thermalLidSubsidenceMeters =
             0.5 * mantleThermalExpansionCoefficientPerKelvin * coolingContrastKelvin * lithosphereThickness;
+        const double rawKeelUpliftMeters = keelBuoyancyFactor * columns.cratonicKeelThicknessMeters[columnIndex];
+        const double netThermalLidSubsidenceMeters =
+            (thermalLidSubsidenceMeters > 0.0 && rawKeelUpliftMeters > 0.0)
+                ? smoothExcessAboveThresholdMeters(thermalLidSubsidenceMeters, rawKeelUpliftMeters,
+                                                   0.05 * thermalLidSubsidenceMeters)
+                : thermalLidSubsidenceMeters;
 
         const double rawElevationMeters = basaltBuoyancyFactor * basaltThickness +
-                                          felsicBuoyancyFactor * felsicThickness +
-                                          keelBuoyancyFactor * columns.cratonicKeelThicknessMeters[columnIndex] +
-                                          thermalElevationMeters - waterLoadFactor * waterThickness;
+                                          felsicBuoyancyFactor * felsicThickness + plumeThermalElevationMeters -
+                                          netThermalLidSubsidenceMeters - waterLoadFactor * waterThickness;
         columns.elevationMeters[columnIndex] = rawElevationMeters;
 
         world::accumulate(weightedElevationSum, grid.cellSolidAnglesSteradians[columnIndex] * rawElevationMeters);

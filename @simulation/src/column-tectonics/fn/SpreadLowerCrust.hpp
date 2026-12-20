@@ -1,7 +1,8 @@
-// Cohesive parallel Bird (1991) lower-crustal Poiseuille gravitational spreading owner (~290 lines): evaluates
-// per-cell Arrhenian Moho diffusivity and Molnar & Lyon-Caen brittle support once per continental column and emits
-// strictly mass-conserving, bitwise-deterministic signed edge felsic transfers via compact geometry and zero-scatter
-// gather. Exposes per-column and per-edge primitives for fused advection+spreading substeps.
+// Cohesive parallel Bird (1991) lower-crustal Poiseuille gravitational spreading & Culling (1960) / Flemings & Jordan
+// (1989) base-level continental denudation owner (~302 lines): evaluates per-cell Arrhenian Moho diffusivity and
+// Molnar & Lyon-Caen brittle support once per continental column and emits strictly mass-conserving,
+// bitwise-deterministic signed edge felsic transfers via compact geometry and zero-scatter gather. Exposes per-column
+// and per-edge primitives for fused advection+spreading substeps.
 #pragma once
 
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
@@ -60,50 +61,63 @@ struct LowerCrustalSpreadingWorkspace {
         outBaseDiffusivitySquareMetersPerSecond = 0.0;
         return false;
     }
+
+    // 1. Subaerial base-level diffusive denudation above the ~34 km cratonic platform freeboard (Culling 1960;
+    //    Ahnert 1970; Flemings & Jordan 1989; Montgomery & Brandon 2002): inactive mountain belts erode into adjacent
+    //    continental basins and shelves over ~140 Myr to form flat bimodal shields while leaving 30-34 km cratons
+    //    intact.
+    const double denudationExcess = std::max(0.0, felsicThickness - continentalPlatformBaseThicknessMeters);
+    double totalExcessOrogen = denudationExcess;
+    double totalDiffusivity = denudationExcess > 100.0 ? continentalDenudationDiffusivitySquareMetersPerSecond : 0.0;
+
+    // 2. Bird (1991) ductile lower-crustal Poiseuille gravitational collapse when crustal potential exceeds Molnar &
+    //    Lyon-Caen brittle support (rapidly caps hot overthickened 50+ km Himalayan plateaus).
     const auto support = planetColumns::computeContinentalBrittleSupport(columns, columnIndex);
     const double felsicPotential = felsicFactor * felsicThickness * felsicThickness;
-    if (!(felsicPotential > support.integratedSupportForceNewtonsPerMeter)) {
+    if (felsicPotential > support.integratedSupportForceNewtonsPerMeter) {
+        const double supportedThickness =
+            felsicFactor > 0.0 ? std::sqrt(support.integratedSupportForceNewtonsPerMeter / felsicFactor) : 0.0;
+        const double lowerCrustExcess = std::max(0.0, felsicThickness - supportedThickness);
+        const double ductileChannel = std::max(0.0, felsicThickness - support.brittleCrustThicknessMeters);
+        if (lowerCrustExcess > 100.0 && ductileChannel > 100.0) {
+            const double thermalLid = std::max(columns.lithosphereThicknessMeters[columnIndex] +
+                                                   columns.cratonicKeelThicknessMeters[columnIndex],
+                                               1000.0);
+            const double mohoFraction = std::clamp(felsicThickness / thermalLid, 0.0, 1.0);
+            const double surfaceTemperature = columns.surfaceTemperatureKelvin[columnIndex];
+            const double conductiveMoho =
+                surfaceTemperature +
+                mohoFraction * std::max(0.0, columns.mantleTemperatureKelvin[columnIndex] - surfaceTemperature);
+            const double radiogenicSelfHeating =
+                (bulkContinentalRadiogenicHeatProductionWattsPerCubicMeter * felsicThickness * felsicThickness) /
+                (2.0 * continentalCrustThermalConductivityWattsPerMeterKelvin);
+            const double mohoTemperature =
+                std::min(columns.mantleTemperatureKelvin[columnIndex], conductiveMoho + radiogenicSelfHeating);
+            const double lowerCrustViscosity = computeLowerCrustFelsicViscosityPascalSeconds(mohoTemperature);
+
+            const double thermalGradient =
+                std::max((mohoTemperature - surfaceTemperature) / std::max(felsicThickness, 1000.0), 1.0e-3);
+            const double rawEFolding =
+                (material::universalGasConstantJoulesPerMoleKelvin * mohoTemperature * mohoTemperature) /
+                (lowerCrustActivationEnergyJoulesPerMole * thermalGradient);
+            const double eFoldingThickness = std::clamp(rawEFolding, 500.0, 0.5 * ductileChannel);
+            const double exponentialChannelCubed = 2.0 * eFoldingThickness * eFoldingThickness * eFoldingThickness;
+            const double uniformChannelCubed = (ductileChannel * ductileChannel * ductileChannel) / 12.0;
+
+            totalExcessOrogen = std::max(totalExcessOrogen, lowerCrustExcess);
+            totalDiffusivity +=
+                (felsicBuoyancyDensity * gravity * std::min(exponentialChannelCubed, uniformChannelCubed)) /
+                lowerCrustViscosity;
+        }
+    }
+
+    if (!(totalExcessOrogen > 100.0) || !(totalDiffusivity > 0.0)) {
         outExcessOrogenMeters = 0.0;
         outBaseDiffusivitySquareMetersPerSecond = 0.0;
         return false;
     }
-    const double supportedThickness =
-        felsicFactor > 0.0 ? std::sqrt(support.integratedSupportForceNewtonsPerMeter / felsicFactor) : 0.0;
-    const double excessOrogen = std::max(0.0, felsicThickness - supportedThickness);
-    const double ductileChannel = std::max(0.0, felsicThickness - support.brittleCrustThicknessMeters);
-    if (!(excessOrogen > 100.0) || !(ductileChannel > 100.0)) {
-        outExcessOrogenMeters = 0.0;
-        outBaseDiffusivitySquareMetersPerSecond = 0.0;
-        return false;
-    }
-    // Full Jordan (1978) / Jaupart & Mareschal (2003) cratonic tectosphere thermal depth H_L + H_keel keeps mature
-    // cratonic Moho temperatures cool (~400-500 C) while hot thickened 50+ km orogens spread via Bird (1991) flow.
-    const double thermalLid = std::max(
-        columns.lithosphereThicknessMeters[columnIndex] + columns.cratonicKeelThicknessMeters[columnIndex], 1000.0);
-    const double mohoFraction = std::clamp(felsicThickness / thermalLid, 0.0, 1.0);
-    const double surfaceTemperature = columns.surfaceTemperatureKelvin[columnIndex];
-    const double conductiveMoho =
-        surfaceTemperature +
-        mohoFraction * std::max(0.0, columns.mantleTemperatureKelvin[columnIndex] - surfaceTemperature);
-    const double radiogenicSelfHeating =
-        (bulkContinentalRadiogenicHeatProductionWattsPerCubicMeter * felsicThickness * felsicThickness) /
-        (2.0 * continentalCrustThermalConductivityWattsPerMeterKelvin);
-    const double mohoTemperature =
-        std::min(columns.mantleTemperatureKelvin[columnIndex], conductiveMoho + radiogenicSelfHeating);
-    const double lowerCrustViscosity = computeLowerCrustFelsicViscosityPascalSeconds(mohoTemperature);
-
-    const double thermalGradient =
-        std::max((mohoTemperature - surfaceTemperature) / std::max(felsicThickness, 1000.0), 1.0e-3);
-    const double rawEFolding = (material::universalGasConstantJoulesPerMoleKelvin * mohoTemperature * mohoTemperature) /
-                               (lowerCrustActivationEnergyJoulesPerMole * thermalGradient);
-    const double eFoldingThickness = std::clamp(rawEFolding, 500.0, 0.5 * ductileChannel);
-    const double exponentialChannelCubed = 2.0 * eFoldingThickness * eFoldingThickness * eFoldingThickness;
-    const double uniformChannelCubed = (ductileChannel * ductileChannel * ductileChannel) / 12.0;
-
-    outExcessOrogenMeters = excessOrogen;
-    outBaseDiffusivitySquareMetersPerSecond =
-        (felsicBuoyancyDensity * gravity * std::min(exponentialChannelCubed, uniformChannelCubed)) /
-        lowerCrustViscosity;
+    outExcessOrogenMeters = totalExcessOrogen;
+    outBaseDiffusivitySquareMetersPerSecond = totalDiffusivity;
     return true;
 }
 

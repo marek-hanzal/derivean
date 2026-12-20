@@ -1,9 +1,10 @@
-// Cohesive matrix-free 2D-tangent Jacobi-PCG spherical membrane equilibrium solver (~490 lines): solves SPD
-// central-force elastic/viscous membrane equilibrium directly in interleaved 2D (East, North) tangent coordinates for
-// exact rigid-rotation invariance, single-load neighbor gathers, branchless 6-slot L2-resident SpMV (32 B/link), and
-// bitwise 1T == NT determinism.
+// Cohesive matrix-free 2D-tangent two-level rigid-plate-preconditioned PCG spherical membrane equilibrium solver
+// (~500 lines): solves SPD central-force elastic/viscous membrane equilibrium directly in interleaved 2D (East, North)
+// tangent coordinates for exact rigid-rotation invariance, single-load neighbor gathers, branchless 6-slot L2-resident
+// SpMV (32 B/link), optional rigid-plate coarse subspace preconditioning, and bitwise 1T == NT determinism.
 #pragma once
 
+#include "column-fracture/fn/RigidPlateCoarsePreconditioner.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/fn/VoronoiGridGeometryCache.hpp"
@@ -21,12 +22,6 @@
 #include <vector>
 
 namespace derivean::simulation::columnFracture {
-
-// Interleaved 16-byte local tangent vector enabling single-cache-line 128-bit neighbor gathers (ARM64 ldp).
-struct alignas(16) TangentVector2D {
-    double east = 0.0;
-    double north = 0.0;
-};
 
 struct SymmetricBlock2x2 {
     double eastEast = 0.0;
@@ -124,6 +119,7 @@ struct MembraneSolverWorkspace {
     std::vector<ActiveTangentMembraneLink> activeLinks; // size = cellCount * 6
     std::vector<double> chunkResidualSums;
     std::vector<double> chunkRhoSums;
+    RigidPlateCoarseSpace coarseSpace;
 
     void initializeGeometry(const world::voronoiSphere::VoronoiSphereGrid& grid) {
         geometry = acquireCompactMembraneGeometry(grid);
@@ -294,7 +290,8 @@ inline void refreshCompactStiffnessAndPreconditioner(const world::voronoiSphere:
 [[nodiscard]] inline MembraneSolveReport solveMatrixFreeMembraneEquilibrium(
     const world::voronoiSphere::VoronoiSphereGrid& grid, std::span<const double> cellBasalStiffnessNewtonsPerMeter,
     std::span<const double> edgeSpringStiffnessNewtonsPerMeter, MembraneSolverWorkspace& workspace,
-    std::uint32_t maximumIterations, double relativeTolerance, core::WorkQueue* workQueue = nullptr) {
+    std::uint32_t maximumIterations, double relativeTolerance, core::WorkQueue* workQueue = nullptr,
+    std::span<const double> edgeDamageForCoarsePlates = {}, bool enableRigidPlateCoarsePreconditioner = true) {
     const std::uint32_t cellCount = grid.totalCellCount;
     if (cellCount == 0U) {
         return {};
@@ -337,10 +334,13 @@ inline void refreshCompactStiffnessAndPreconditioner(const world::voronoiSphere:
 
     detail::refreshCompactStiffnessAndPreconditioner(grid, cellBasalStiffnessNewtonsPerMeter,
                                                      edgeSpringStiffnessNewtonsPerMeter, workspace, workQueue);
-    (void)detail::applyCompactTangentOperatorAndDot(grid, workspace, workspace.solution, workspace.action,
-                                                    chunkResidualSums, workQueue);
+    if (enableRigidPlateCoarsePreconditioner) {
+        buildRigidPlateCoarseSpace(grid, cellBasalStiffnessNewtonsPerMeter, edgeSpringStiffnessNewtonsPerMeter,
+                                   edgeDamageForCoarsePlates, workspace.coarseSpace, chunkCount);
+    } else {
+        workspace.coarseSpace.reset();
+    }
 
-    // Fused initial residual + 2x2 block-Jacobi preconditioner + initial search direction.
     auto* solutionPointer = workspace.solution.data();
     auto* residualPointer = workspace.residual.data();
     auto* preconditionedPointer = workspace.preconditioned.data();
@@ -348,30 +348,57 @@ inline void refreshCompactStiffnessAndPreconditioner(const world::voronoiSphere:
     const auto* actionPointer = workspace.action.data();
     const auto* inversePointer = workspace.inverseBlocks.data();
 
+    // Exact coarse rigid-plate Euler-pole initial correction eliminates global torque imbalance before PCG iteration 1.
+    if (workspace.coarseSpace.isValid) {
+        (void)detail::applyCompactTangentOperatorAndDot(grid, workspace, workspace.solution, workspace.action,
+                                                        chunkResidualSums, workQueue);
+        detail::dispatchCellChunks(
+            cellCount, workQueue, [&](std::size_t, std::uint32_t begin, std::uint32_t end) noexcept {
+                for (std::uint32_t cellIndex = begin; cellIndex < end; ++cellIndex) {
+                    preconditionedPointer[cellIndex] = TangentVector2D{
+                        .east = residualPointer[cellIndex].east - actionPointer[cellIndex].east,
+                        .north = residualPointer[cellIndex].north - actionPointer[cellIndex].north,
+                    };
+                }
+            });
+        (void)solveCoarseRigidPlateCorrection(grid, workspace.preconditioned, workspace.coarseSpace,
+                                              detail::membraneSolverChunkSize, workQueue);
+        addCoarseRigidPlateProlongation(grid, workspace.coarseSpace, workspace.solution,
+                                        detail::membraneSolverChunkSize, workQueue);
+    }
+
+    (void)detail::applyCompactTangentOperatorAndDot(grid, workspace, workspace.solution, workspace.action,
+                                                    chunkResidualSums, workQueue);
+
+    // Shared block-Jacobi preconditioner + residual-norm accumulator for both initial residual and PCG updates.
+    const auto updateResidualAndBlockJacobi = [&](std::uint32_t cellIndex, double residualEastValue,
+                                                  double residualNorthValue, world::CompensatedSum& localResidual,
+                                                  world::CompensatedSum& localRho) noexcept {
+        residualPointer[cellIndex] = TangentVector2D{.east = residualEastValue, .north = residualNorthValue};
+        world::accumulate(localResidual,
+                          residualEastValue * residualEastValue + residualNorthValue * residualNorthValue);
+        const auto inverseBlock = inversePointer[cellIndex];
+        const double preconditionedEastValue =
+            inverseBlock.eastEast * residualEastValue + inverseBlock.eastNorth * residualNorthValue;
+        const double preconditionedNorthValue =
+            inverseBlock.eastNorth * residualEastValue + inverseBlock.northNorth * residualNorthValue;
+        preconditionedPointer[cellIndex] = TangentVector2D{
+            .east = preconditionedEastValue,
+            .north = preconditionedNorthValue,
+        };
+        world::accumulate(localRho,
+                          residualEastValue * preconditionedEastValue + residualNorthValue * preconditionedNorthValue);
+    };
+
+    // Fused initial residual + 2x2 block-Jacobi preconditioner (+ two-level rigid-plate coarse correction).
     detail::dispatchCellChunks(
         cellCount, workQueue, [&](std::size_t chunkIndex, std::uint32_t begin, std::uint32_t end) noexcept {
             world::CompensatedSum localResidual{};
             world::CompensatedSum localRho{};
             for (std::uint32_t cellIndex = begin; cellIndex < end; ++cellIndex) {
-                const double residualEastValue = residualPointer[cellIndex].east - actionPointer[cellIndex].east;
-                const double residualNorthValue = residualPointer[cellIndex].north - actionPointer[cellIndex].north;
-                residualPointer[cellIndex] = TangentVector2D{.east = residualEastValue, .north = residualNorthValue};
-                world::accumulate(localResidual,
-                                  residualEastValue * residualEastValue + residualNorthValue * residualNorthValue);
-
-                const auto inverseBlock = inversePointer[cellIndex];
-                const double preconditionedEastValue =
-                    inverseBlock.eastEast * residualEastValue + inverseBlock.eastNorth * residualNorthValue;
-                const double preconditionedNorthValue =
-                    inverseBlock.eastNorth * residualEastValue + inverseBlock.northNorth * residualNorthValue;
-                const TangentVector2D preconditionedVector{
-                    .east = preconditionedEastValue,
-                    .north = preconditionedNorthValue,
-                };
-                preconditionedPointer[cellIndex] = preconditionedVector;
-                searchPointer[cellIndex] = preconditionedVector;
-                world::accumulate(localRho, residualEastValue * preconditionedEastValue +
-                                                residualNorthValue * preconditionedNorthValue);
+                updateResidualAndBlockJacobi(cellIndex, residualPointer[cellIndex].east - actionPointer[cellIndex].east,
+                                             residualPointer[cellIndex].north - actionPointer[cellIndex].north,
+                                             localResidual, localRho);
             }
             chunkResidualSums[chunkIndex] = world::combined(localResidual);
             chunkRhoSums[chunkIndex] = world::combined(localRho);
@@ -383,6 +410,18 @@ inline void refreshCompactStiffnessAndPreconditioner(const world::voronoiSphere:
 
     if (residualNormSquared > toleranceSquared) {
         double rhoCurrent = detail::sumChunkReductions(chunkRhoSums);
+        if (workspace.coarseSpace.isValid) {
+            rhoCurrent += solveCoarseRigidPlateCorrection(grid, workspace.residual, workspace.coarseSpace,
+                                                          detail::membraneSolverChunkSize, workQueue);
+            addCoarseRigidPlateProlongation(grid, workspace.coarseSpace, workspace.preconditioned,
+                                            detail::membraneSolverChunkSize, workQueue);
+        }
+        detail::dispatchCellChunks(cellCount, workQueue,
+                                   [&](std::size_t, std::uint32_t begin, std::uint32_t end) noexcept {
+                                       for (std::uint32_t cellIndex = begin; cellIndex < end; ++cellIndex) {
+                                           searchPointer[cellIndex] = preconditionedPointer[cellIndex];
+                                       }
+                                   });
         for (std::uint32_t iteration = 0U; iteration < maximumIterations; ++iteration) {
             if (!(rhoCurrent > 1.0e-60)) {
                 break;
@@ -403,27 +442,9 @@ inline void refreshCompactStiffnessAndPreconditioner(const world::voronoiSphere:
                         const auto actionVector = actionPointer[cellIndex];
                         solutionPointer[cellIndex].east += searchVector.east * stepAlpha;
                         solutionPointer[cellIndex].north += searchVector.north * stepAlpha;
-
-                        const double residualEastValue =
-                            residualPointer[cellIndex].east - actionVector.east * stepAlpha;
-                        const double residualNorthValue =
-                            residualPointer[cellIndex].north - actionVector.north * stepAlpha;
-                        residualPointer[cellIndex] =
-                            TangentVector2D{.east = residualEastValue, .north = residualNorthValue};
-                        world::accumulate(localResidual, residualEastValue * residualEastValue +
-                                                             residualNorthValue * residualNorthValue);
-
-                        const auto inverseBlock = inversePointer[cellIndex];
-                        const double preconditionedEastValue =
-                            inverseBlock.eastEast * residualEastValue + inverseBlock.eastNorth * residualNorthValue;
-                        const double preconditionedNorthValue =
-                            inverseBlock.eastNorth * residualEastValue + inverseBlock.northNorth * residualNorthValue;
-                        preconditionedPointer[cellIndex] = TangentVector2D{
-                            .east = preconditionedEastValue,
-                            .north = preconditionedNorthValue,
-                        };
-                        world::accumulate(localRho, residualEastValue * preconditionedEastValue +
-                                                        residualNorthValue * preconditionedNorthValue);
+                        updateResidualAndBlockJacobi(
+                            cellIndex, residualPointer[cellIndex].east - actionVector.east * stepAlpha,
+                            residualPointer[cellIndex].north - actionVector.north * stepAlpha, localResidual, localRho);
                     }
                     chunkResidualSums[chunkIndex] = world::combined(localResidual);
                     chunkRhoSums[chunkIndex] = world::combined(localRho);
@@ -434,7 +455,13 @@ inline void refreshCompactStiffnessAndPreconditioner(const world::voronoiSphere:
             if (residualNormSquared <= toleranceSquared) {
                 break;
             }
-            const double rhoNext = detail::sumChunkReductions(chunkRhoSums);
+            double rhoNext = detail::sumChunkReductions(chunkRhoSums);
+            if (workspace.coarseSpace.isValid) {
+                rhoNext += solveCoarseRigidPlateCorrection(grid, workspace.residual, workspace.coarseSpace,
+                                                           detail::membraneSolverChunkSize, workQueue);
+                addCoarseRigidPlateProlongation(grid, workspace.coarseSpace, workspace.preconditioned,
+                                                detail::membraneSolverChunkSize, workQueue);
+            }
             const double beta = rhoNext / rhoCurrent;
             rhoCurrent = rhoNext;
 

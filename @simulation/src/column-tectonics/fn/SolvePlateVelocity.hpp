@@ -100,20 +100,17 @@ struct PlateVelocitySolveOutput {
                 const double meanFelsic =
                     0.5 * (columns.felsicThicknessMeters[first] + columns.felsicThicknessMeters[second]);
                 // Young 5-15 km island arcs stay deformable so convergent collisions thicken them into 25-40 km
-                // continents, while mature cratonic shields (H_f >= 25 km or H_keel >= 80 km) stiffen to 12-18x
-                // oceanic viscosity (Lenardic, Moresi & Muhlhaus 2003) and drift rigidly without hurricane swirling.
-                const double keelRatio = meanKeel / cratonicKeelStiffeningScaleMeters;
-                const double keelStiffnessFraction = (keelRatio * keelRatio) / (1.0 + keelRatio * keelRatio);
-                const double felsicRatio = meanFelsic / cratonicFelsicStiffeningScaleMeters;
-                const double felsicFourth = (felsicRatio * felsicRatio) * (felsicRatio * felsicRatio);
-                const double felsicStiffnessFraction = felsicFourth / (1.0 + felsicFourth);
-                const double continentalRigidityFraction = std::max(keelStiffnessFraction, felsicStiffnessFraction);
-                const double cratonFactor = 1.0 + cratonicViscosityStiffeningFactor * continentalRigidityFraction;
+                // continents, while mature cratonic shields (H_f >= 20 km or H_keel >= 60 km) stiffen to 17x oceanic
+                // viscosity (Lenardic, Moresi & Muhlhaus 2003) and drift rigidly without coffee-swirling.
+                const double cratonFactor = computeCratonViscosityFactor(meanKeel, meanFelsic);
                 const double intactFraction = std::clamp(1.0 - columns.edgeDamage[edgeIndex], 0.0, 1.0);
                 const double edgeFaultRatio = computeEdgeFaultViscosityRatio(edge.centerDistanceMeters);
-                const double faultWeakening = intactFraction * intactFraction * (1.0 - edgeFaultRatio) + edgeFaultRatio;
+                // Intact cratons resist internal deformation at cratonFactor * eta_intact (~6.8e24 Pa*s), while
+                // ruptured continental rifts and plate boundaries degrade cleanly all the way to the physical
+                // 1e20 Pa*s shear zone (never gluing broken continental rifts shut with 17x cratonic viscosity).
                 const double effectiveViscosity =
-                    intactLithosphereViscosityPascalSeconds * cratonFactor * faultWeakening * meanSolid;
+                    intactLithosphereViscosityPascalSeconds *
+                    (intactFraction * intactFraction * (cratonFactor - edgeFaultRatio) + edgeFaultRatio) * meanSolid;
                 // Exact triangular-lattice shear correspondence (8/3; Ostoja-Starzewski 2002; England & McKenzie 1982)
                 // paired with SPD Kaus, Muhlhaus & May (2010) implicit crustal-GPE stabilization (theta = 0.5).
                 const double meanGpeStiffness = 0.5 * (columnGpeStiffness[first] + columnGpeStiffness[second]);
@@ -171,7 +168,7 @@ struct PlateVelocitySolveOutput {
                  static_cast<std::uint32_t>(std::ceil(2.0 * std::sqrt(static_cast<double>(cellCount)))));
     const auto report = columnFracture::solveMatrixFreeMembraneEquilibrium(
         grid, cellDragStiffness, edgeViscousStiffness, workspace, effectiveMaximumIterations,
-        plateVelocitySolverRelativeTolerance, workQueue);
+        plateVelocitySolverRelativeTolerance, workQueue, columns.edgeDamage, true);
 
     // Apply numerical CFL overflow guard BEFORE final NNR projection so global zero angular momentum holds strictly.
     planetColumns::dispatchDeterministicChunks(

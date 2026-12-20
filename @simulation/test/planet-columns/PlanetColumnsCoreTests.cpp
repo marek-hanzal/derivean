@@ -1908,6 +1908,327 @@ void checkDeepReviewPhysicsInvariants(int& failures) {
         "Rift-rupture TVD interface conserves felsic mass to machine precision and steepens passive-margin retreat");
 }
 
+void checkFourPillarPlateTectonicsInvariants(int& failures) {
+    planetColumns::PlanetParameters levelThreeParameters{};
+    levelThreeParameters.seed = 42U;
+    levelThreeParameters.subdivisionLevel = 3U;
+
+    planetColumns::PlanetParameters levelFourParameters{};
+    levelFourParameters.seed = 42U;
+    levelFourParameters.subdivisionLevel = 4U;
+
+    // 1. Two-level rigid-plate AMG/deflated PCG preconditioner (Nicolaides 1987; Vanek, Mandel & Brezina 1996):
+    //    exact solution agreement, strict iteration reduction on 10^5-contrast fractured sphere, and bitwise 1T == 4T
+    //    determinism.
+    auto preconditionerColumns = planetColumns::initializePlanetColumns(levelFourParameters);
+    requireSimulationCondition(failures, preconditionerColumns.has_value(),
+                               "L=4 fixture initializes for rigid-plate coarse preconditioner check");
+    if (preconditionerColumns) {
+        const auto& grid = *preconditionerColumns->grid;
+        const std::uint32_t cellCount = grid.totalCellCount;
+        const std::size_t edgeCount = grid.edges.size();
+        std::vector<double> edgeDamage(edgeCount, 0.0);
+        std::vector<double> edgeStiffness(edgeCount, 1.0e5);
+        std::vector<double> cellDrag(cellCount, 1.0);
+        for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
+            const auto& edge = grid.edges[edgeIndex];
+            const bool crossesEquator = (grid.cellDirections[edge.firstCellIndex].coordinateY >= 0.0) !=
+                                        (grid.cellDirections[edge.secondCellIndex].coordinateY >= 0.0);
+            if (crossesEquator) {
+                edgeDamage[edgeIndex] = 0.999;
+                edgeStiffness[edgeIndex] = 1.0;
+            }
+        }
+        auto prepareWorkspace = [&]() {
+            columnFracture::MembraneSolverWorkspace workspace{};
+            workspace.initializeGeometry(grid);
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                const double hemisphereSign = (grid.cellDirections[cellIndex].coordinateY >= 0.0) ? 1.0 : -1.0;
+                workspace.rightHandSideNewtons[cellIndex] =
+                    core::scaleVector(grid.cellEastTangents[cellIndex], hemisphereSign);
+                workspace.displacementMeters[cellIndex] = core::Vector3Double{0.0, 0.0, 0.0};
+            }
+            return workspace;
+        };
+
+        core::WorkQueue workQueue(4U);
+        auto jacobiWorkspace = prepareWorkspace();
+        const auto jacobiReport = columnFracture::solveMatrixFreeMembraneEquilibrium(
+            grid, cellDrag, edgeStiffness, jacobiWorkspace, 4000U, 1.0e-7, nullptr, edgeDamage, false);
+        auto rigidSingleWorkspace = prepareWorkspace();
+        const auto rigidSingleReport = columnFracture::solveMatrixFreeMembraneEquilibrium(
+            grid, cellDrag, edgeStiffness, rigidSingleWorkspace, 4000U, 1.0e-7, nullptr, edgeDamage, true);
+        auto rigidMultiWorkspace = prepareWorkspace();
+        const auto rigidMultiReport = columnFracture::solveMatrixFreeMembraneEquilibrium(
+            grid, cellDrag, edgeStiffness, rigidMultiWorkspace, 4000U, 1.0e-7, &workQueue, edgeDamage, true);
+
+        const bool bitwiseParity =
+            std::memcmp(rigidSingleWorkspace.displacementMeters.data(), rigidMultiWorkspace.displacementMeters.data(),
+                        cellCount * sizeof(core::Vector3Double)) == 0;
+        double squaredDifferenceSum = 0.0;
+        double squaredReferenceSum = 0.0;
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const auto difference = core::subtractVectors(rigidSingleWorkspace.displacementMeters[cellIndex],
+                                                          jacobiWorkspace.displacementMeters[cellIndex]);
+            squaredDifferenceSum += core::computeDotProduct(difference, difference);
+            squaredReferenceSum += core::computeDotProduct(jacobiWorkspace.displacementMeters[cellIndex],
+                                                           jacobiWorkspace.displacementMeters[cellIndex]);
+        }
+        const double relativeError = std::sqrt(squaredDifferenceSum / std::max(squaredReferenceSum, 1.0e-30));
+        if (currentTest.verbose) {
+            std::printf("  [four-pillars] rigid-AMG iter=%u vs jacobi=%u relErr=%.3e parity=%d\n",
+                        rigidSingleReport.iterations, jacobiReport.iterations, relativeError, bitwiseParity ? 1 : 0);
+        }
+        requireSimulationCondition(failures,
+                                   bitwiseParity && rigidSingleReport.iterations == rigidMultiReport.iterations &&
+                                       rigidSingleReport.iterations < jacobiReport.iterations && relativeError < 1.0e-3,
+                                   "Two-level rigid-plate PCG matches Jacobi solution in fewer iterations with 1T==4T "
+                                   "bitwise parity");
+    }
+
+    // 2. Whole-mantle long-wavelength dispersion (Zhong et al. 2007): degree l=8 short-wavelength cells strictly decay
+    //    while degree l=2 whole-mantle convection outlives l=8 under evolveColumnMantle.
+    const auto evaluateLegendre = [](std::uint32_t degree, double cosineTheta) noexcept {
+        if (degree == 0U) {
+            return 1.0;
+        }
+        double previous = 1.0;
+        double current = cosineTheta;
+        for (std::uint32_t order = 2U; order <= degree; ++order) {
+            const double next = ((2.0 * static_cast<double>(order) - 1.0) * cosineTheta * current -
+                                 (static_cast<double>(order) - 1.0) * previous) /
+                                static_cast<double>(order);
+            previous = current;
+            current = next;
+        }
+        return current;
+    };
+    const auto measureMantleHarmonicRetention = [&](std::uint32_t harmonicDegree) -> double {
+        auto mantleColumns = planetColumns::initializePlanetColumns(levelFourParameters);
+        if (!mantleColumns) {
+            return -1.0;
+        }
+        const auto& grid = *mantleColumns->grid;
+        const std::uint32_t cellCount = grid.totalCellCount;
+        constexpr double baseTemperatureKelvin = 1680.0;
+        constexpr double perturbationAmplitudeKelvin = 20.0;
+        mantleColumns->core.temperatureKelvin = 3900.0;
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const double harmonicValue = evaluateLegendre(harmonicDegree, grid.cellDirections[cellIndex].coordinateY);
+            const double temperatureKelvin = baseTemperatureKelvin + perturbationAmplitudeKelvin * harmonicValue;
+            mantleColumns->surfaceTemperatureKelvin[cellIndex] = 270.0;
+            mantleColumns->mantleTemperatureKelvin[cellIndex] = temperatureKelvin;
+            mantleColumns->mantleInternalEnergyJoules[cellIndex] =
+                mantleColumns->mantleMassKilograms[cellIndex] *
+                planetColumns::mantleSpecificHeatCapacityJoulesPerKilogramKelvin * temperatureKelvin;
+            mantleColumns->lithosphereThicknessMeters[cellIndex] = 60'000.0;
+            mantleColumns->felsicThicknessMeters[cellIndex] = 0.0;
+            mantleColumns->plateVelocityEastMetersPerSecond[cellIndex] = 0.0;
+            mantleColumns->plateVelocityNorthMetersPerSecond[cellIndex] = 0.0;
+        }
+        const auto projectAmplitude = [&]() {
+            double numerator = 0.0;
+            double denominator = 0.0;
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                const double harmonicValue =
+                    evaluateLegendre(harmonicDegree, grid.cellDirections[cellIndex].coordinateY);
+                const double weight = grid.cellSolidAnglesSteradians[cellIndex];
+                numerator += weight * (mantleColumns->mantleTemperatureKelvin[cellIndex] - baseTemperatureKelvin) *
+                             harmonicValue;
+                denominator += weight * harmonicValue * harmonicValue;
+            }
+            return numerator / std::max(denominator, 1.0e-30);
+        };
+        const double amplitudeBefore = projectAmplitude();
+        const time::PhysicalInterval interval{
+            .beginSeconds = time::ExactSeconds{0},
+            .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(20.0e6 * chronology::secondsPerJulianYear)},
+        };
+        auto result = columnMantle::evolveColumnMantle(*mantleColumns, interval, {});
+        if (!result) {
+            return -1.0;
+        }
+        return projectAmplitude() / std::max(amplitudeBefore, 1.0e-30);
+    };
+    const double retentionDegreeTwo = measureMantleHarmonicRetention(2U);
+    const double retentionDegreeEight = measureMantleHarmonicRetention(8U);
+    if (currentTest.verbose) {
+        std::printf("  [four-pillars] mantle 20 Myr harmonic retention: l=2 %.4f vs l=8 %.4f\n", retentionDegreeTwo,
+                    retentionDegreeEight);
+    }
+    requireSimulationCondition(failures,
+                               retentionDegreeTwo > 1.02 && retentionDegreeEight > 0.0 && retentionDegreeEight < 0.92,
+                               "Whole-mantle dispersion grows l=2 whole-mantle modes while strictly damping l=8 "
+                               "Benard modes");
+
+    // 3. Base-level continental denudation (Culling 1960; Flemings & Jordan 1989): cold 45 km mountain erodes
+    //    conservatively into adjacent 18 km continental basin with exact 0.0 ocean leakage, while 24 km shield below
+    //    25 km platform base does not erode.
+    auto denudationColumns = planetColumns::initializePlanetColumns(levelThreeParameters);
+    if (denudationColumns) {
+        const auto& grid = *denudationColumns->grid;
+        const std::uint32_t cellCount = grid.totalCellCount;
+        constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            denudationColumns->surfaceTemperatureKelvin[cellIndex] = 260.0;
+            denudationColumns->mantleTemperatureKelvin[cellIndex] = 1620.0;
+            denudationColumns->lithosphereThicknessMeters[cellIndex] = 95'000.0;
+            denudationColumns->felsicThicknessMeters[cellIndex] = 0.0;
+            denudationColumns->felsicMassKilograms[cellIndex] = 0.0;
+            denudationColumns->cratonicKeelThicknessMeters[cellIndex] = 0.0;
+        }
+        const auto& firstEdge = grid.edges[grid.cellIncidentEdgeIndices[0U][0U]];
+        const std::uint32_t basinNeighbor =
+            (firstEdge.firstCellIndex == 0U) ? firstEdge.secondCellIndex : firstEdge.firstCellIndex;
+        denudationColumns->felsicThicknessMeters[basinNeighbor] = 18'000.0;
+        denudationColumns->felsicMassKilograms[basinNeighbor] =
+            18'000.0 * felsicDensity * grid.cellAreasSquareMeters[basinNeighbor];
+        denudationColumns->cratonicKeelThicknessMeters[basinNeighbor] = 72'000.0;
+
+        auto evaluateDenudation = [&](double peakFelsicMeters) {
+            denudationColumns->felsicThicknessMeters[0U] = peakFelsicMeters;
+            denudationColumns->felsicMassKilograms[0U] =
+                peakFelsicMeters * felsicDensity * grid.cellAreasSquareMeters[0U];
+            denudationColumns->cratonicKeelThicknessMeters[0U] = std::min(200'000.0, 4.0 * peakFelsicMeters);
+            std::vector<double> edgeRaw(grid.edges.size(), 0.0);
+            std::vector<double> outMass(cellCount, 0.0);
+            std::vector<double> inMass(cellCount, 0.0);
+            std::vector<double> felsicDelta(cellCount, 0.0);
+            std::vector<double> mantleDelta(cellCount, 0.0);
+            std::vector<double> crustEnergyDelta(cellCount, 0.0);
+            std::vector<double> mantleEnergyDelta(cellCount, 0.0);
+            columnTectonics::accumulateLowerCrustalSpreadingFluxes(
+                *denudationColumns, 5.0e6 * chronology::secondsPerJulianYear, edgeRaw, outMass, inMass, felsicDelta,
+                mantleDelta, crustEnergyDelta, mantleEnergyDelta);
+            return felsicDelta;
+        };
+
+        const auto mountainDelta = evaluateDenudation(45'000.0);
+        double totalDeltaMass = 0.0;
+        double maximumOceanLeakage = 0.0;
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            totalDeltaMass += mountainDelta[cellIndex];
+            if (cellIndex != 0U && cellIndex != basinNeighbor) {
+                maximumOceanLeakage = std::max(maximumOceanLeakage, std::abs(mountainDelta[cellIndex]));
+            }
+        }
+        const auto shieldDelta = evaluateDenudation(24'000.0);
+        requireSimulationCondition(
+            failures,
+            mountainDelta[0U] < -1.0e14 && mountainDelta[basinNeighbor] > 1.0e14 &&
+                std::abs(totalDeltaMass) <= 1.0e-12 * std::abs(mountainDelta[0U]) && maximumOceanLeakage == 0.0 &&
+                shieldDelta[0U] == 0.0,
+            "Base-level denudation erodes 45 km mountains into continental basins conservatively with zero ocean "
+            "leakage and preserves 24 km shields");
+    }
+
+    // 4. Jordan (1978) exact isopycnic keel neutralization in ColumnIsostasy.cpp: thick cratonic keel cancels
+    //    thermal lid subsidence smoothly without levitating cratons indefinitely above zero thermal subsidence.
+    auto isostasyColumns = planetColumns::initializePlanetColumns(levelThreeParameters);
+    if (isostasyColumns) {
+        const auto& grid = *isostasyColumns->grid;
+        constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
+        constexpr double basaltDensity = planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
+        for (std::uint32_t cellIndex = 0U; cellIndex < isostasyColumns->columnCount(); ++cellIndex) {
+            const double area = grid.cellAreasSquareMeters[cellIndex];
+            isostasyColumns->surfaceTemperatureKelvin[cellIndex] = 270.0;
+            isostasyColumns->mantleTemperatureKelvin[cellIndex] = 1660.0;
+            isostasyColumns->lithosphereThicknessMeters[cellIndex] = 60'000.0;
+            isostasyColumns->basaltMassKilograms[cellIndex] = 7'000.0 * basaltDensity * area;
+            isostasyColumns->felsicMassKilograms[cellIndex] = 0.0;
+            isostasyColumns->cratonicKeelThicknessMeters[cellIndex] = 0.0;
+        }
+        isostasyColumns->felsicMassKilograms[0U] = 30'000.0 * felsicDensity * grid.cellAreasSquareMeters[0U];
+        isostasyColumns->cratonicKeelThicknessMeters[0U] = 0.0;
+        planetColumns::computeColumnIsostasy(*isostasyColumns);
+        const double elevationNoKeel = isostasyColumns->elevationMeters[0U];
+        isostasyColumns->cratonicKeelThicknessMeters[0U] = 150'000.0;
+        planetColumns::computeColumnIsostasy(*isostasyColumns);
+        const double elevationModerateKeel = isostasyColumns->elevationMeters[0U];
+        isostasyColumns->cratonicKeelThicknessMeters[0U] = 200'000.0;
+        planetColumns::computeColumnIsostasy(*isostasyColumns);
+        const double elevationMaximumKeel = isostasyColumns->elevationMeters[0U];
+        requireSimulationCondition(
+            failures,
+            (elevationModerateKeel - elevationNoKeel) > 1'000.0 &&
+                (elevationMaximumKeel - elevationModerateKeel) < 80.0,
+            "Jordan (1978) isopycnic keel cancels thermal subsidence without uncapped freeboard levitation");
+    }
+
+    // 5. Unglued ruptured continental rift viscosity: a D=0.999 equatorial rift inside a 35 km / 140 km craton
+    //    separates freely (comparable velocity jump to an oceanic rift) while intact craton hemispheres stay much
+    //    stiffer than intact oceanic hemispheres.
+    auto solveHemisphereRift = [&](bool cratonicSphere) {
+        auto riftColumns = planetColumns::initializePlanetColumns(levelThreeParameters);
+        const auto& grid = *riftColumns->grid;
+        const std::uint32_t cellCount = grid.totalCellCount;
+        const std::size_t edgeCount = grid.edges.size();
+        constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
+        constexpr double basaltDensity = planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
+        std::vector<core::Vector3Double> zeroSlabForces(cellCount, core::Vector3Double{0.0, 0.0, 0.0});
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const double area = grid.cellAreasSquareMeters[cellIndex];
+            const double hemisphereSign = (grid.cellDirections[cellIndex].coordinateY >= 0.0) ? 1.0 : -1.0;
+            riftColumns->surfaceTemperatureKelvin[cellIndex] = 270.0;
+            riftColumns->mantleTemperatureKelvin[cellIndex] = 1640.0;
+            riftColumns->surfaceLiquidFraction[cellIndex] = 0.0;
+            riftColumns->lithosphereThicknessMeters[cellIndex] = 85'000.0;
+            riftColumns->basaltMassKilograms[cellIndex] = 7'000.0 * basaltDensity * area;
+            riftColumns->felsicMassKilograms[cellIndex] = cratonicSphere ? (35'000.0 * felsicDensity * area) : 0.0;
+            riftColumns->cratonicKeelThicknessMeters[cellIndex] = cratonicSphere ? 140'000.0 : 0.0;
+            riftColumns->mantleVelocityEastMetersPerSecond[cellIndex] =
+                hemisphereSign * (0.04 / chronology::secondsPerJulianYear);
+            riftColumns->mantleVelocityNorthMetersPerSecond[cellIndex] = 0.0;
+            riftColumns->plateVelocityEastMetersPerSecond[cellIndex] = 0.0;
+            riftColumns->plateVelocityNorthMetersPerSecond[cellIndex] = 0.0;
+        }
+        planetColumns::computeColumnIsostasy(*riftColumns);
+        for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
+            const auto& edge = grid.edges[edgeIndex];
+            const bool crossesEquator = (grid.cellDirections[edge.firstCellIndex].coordinateY >= 0.0) !=
+                                        (grid.cellDirections[edge.secondCellIndex].coordinateY >= 0.0);
+            riftColumns->edgeDamage[edgeIndex] = crossesEquator ? 0.999 : 0.0;
+        }
+        const auto velocityOutput =
+            columnTectonics::solveThinViscousSheetPlateVelocity(*riftColumns, zeroSlabForces, 0.0, nullptr);
+        double riftJumpSum = 0.0;
+        std::size_t riftEdgeCount = 0U;
+        double interiorStrainSum = 0.0;
+        std::size_t interiorEdgeCount = 0U;
+        for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
+            const auto& edge = grid.edges[edgeIndex];
+            const auto difference =
+                core::subtractVectors(velocityOutput.plateVelocity3dMetersPerSecond[edge.firstCellIndex],
+                                      velocityOutput.plateVelocity3dMetersPerSecond[edge.secondCellIndex]);
+            const double jumpSpeed = core::computeVectorLength(difference);
+            if (riftColumns->edgeDamage[edgeIndex] > 0.5) {
+                riftJumpSum += jumpSpeed;
+                ++riftEdgeCount;
+            } else {
+                const double normalVelocity =
+                    core::computeDotProduct(velocityOutput.plateVelocity3dMetersPerSecond[edge.firstCellIndex],
+                                            edge.outwardTangentFromFirst) +
+                    core::computeDotProduct(velocityOutput.plateVelocity3dMetersPerSecond[edge.secondCellIndex],
+                                            edge.outwardTangentFromSecond);
+                interiorStrainSum += std::abs(normalVelocity) / std::max(edge.centerDistanceMeters, 1.0);
+                ++interiorEdgeCount;
+            }
+        }
+        return std::pair<double, double>{riftJumpSum / std::max<std::size_t>(riftEdgeCount, 1U),
+                                         interiorStrainSum / std::max<std::size_t>(interiorEdgeCount, 1U)};
+    };
+    const auto [oceanRiftJump, oceanInteriorStrain] = solveHemisphereRift(false);
+    const auto [cratonRiftJump, cratonInteriorStrain] = solveHemisphereRift(true);
+    if (currentTest.verbose) {
+        std::printf("  [four-pillars] riftJump ocean=%.3e craton=%.3e | interiorStrain ocean=%.3e craton=%.3e\n",
+                    oceanRiftJump, cratonRiftJump, oceanInteriorStrain, cratonInteriorStrain);
+    }
+    requireSimulationCondition(
+        failures, cratonRiftJump > 0.5 * oceanRiftJump && cratonInteriorStrain < 0.35 * oceanInteriorStrain,
+        "Ruptured continental rift shears freely at shear-zone viscosity while intact cratons "
+        "stay far stiffer than oceanic plates");
+}
+
 } // namespace
 
 int runPlanetColumnsCoreTests() {
@@ -1921,6 +2242,7 @@ int runPlanetColumnsCoreTests() {
     checkMantleConvectionAndSlabBuoyancyPhysics(failures);
     checkElasticLithosphericFlexurePhysics(failures);
     checkDeepReviewPhysicsInvariants(failures);
+    checkFourPillarPlateTectonicsInvariants(failures);
     checkSecularTrajectoryAndLevelFiveTiming(failures);
     return failures;
 }

@@ -12,24 +12,23 @@
 namespace derivean::simulation::columnMantle {
 
 // Intentional simplification (replaces full 3D spherical Stokes-Boussinesq mantle convection solver):
-// 2D upper-mantle poloidal Stokes channel flow (Hager & O'Connell 1981; Turcotte & Schubert 2014 Ch. 6 Eq. 6.302)
-// over an effective convecting upper-mantle depth D_conv = min(670 km, 0.35 * mantleDepth), matching the 670 km
-// upper/lower mantle transition zone on Earth while scaling cleanly to smaller planets.
-inline constexpr double referenceUpperMantleConvectionDepthMeters = 670'000.0;
+// 2D poloidal Stokes overturning channel flow (Hager & O'Connell 1981; Turcotte & Schubert 2014 Ch. 6 Eq. 6.302)
+// over an effective whole-mantle overturning depth D_conv = min(850 km, 0.35 * mantleDepth), bridging upper-mantle
+// transition dynamics and whole-mantle l = 2..3 overturning (~2-6 cm/yr) while scaling cleanly to smaller planets.
+inline constexpr double referenceUpperMantleConvectionDepthMeters = 850'000.0;
 inline constexpr double maximumMantleDepthFractionForUpperChannel = 0.35;
 
 // Closed-cell zero-net-flux overturning Stokes channel geometric denominator (Turcotte & Schubert 2014 Ch. 6;
 // Hager & O'Connell 1981): solving eta * v''(z) = rho_m * g * alpha_V * (z - D/2) * grad(Phi) + B with no-slip lid
-// v(0)=0, free-slip 670 km base v'(D)=0, and zero net horizontal mass flux integral_0^D v dz = 0 gives exact profile
-// v(u) = (rho_m * g * alpha_V * D^3 / eta) * (u^3/6 - 5u^2/16 + u/8) * grad(Phi), with peak upper-channel velocity
-// factor 1/69.8 (free-slip upper mean 1/38.4; effective upper-channel velocity factor 1/64 keeps present-day Earth
-// mantle convection active at ~2-6 cm/yr across 0..4.568 Gyr).
-inline constexpr double stokesChannelFlowGeometricFactor = 64.0;
+// v(0)=0, free-slip 670 km base v'(D)=0, and zero net horizontal mass flux integral_0^D v dz = 0 gives the exact
+// analytical free-slip upper-channel mean velocity factor 1/38.4, driving ~2-6 cm/yr whole-mantle l=2..3 cells.
+inline constexpr double stokesChannelFlowGeometricFactor = 38.4;
 
-// Whole-mantle Helmholtz buoyancy smoothing length ratio l_conv / D_mantle = 0.45 (~1,300 km on Earth; Hager &
-// O'Connell 1981; Dziewonski et al. 2010): selects multi-cell whole-mantle spherical harmonic degrees l = 3..6
-// (4-6 evolving Earth-scale mantle cells rather than a single static l = 2 tennis-ball seam) while suppressing l >= 9.
-inline constexpr double wholeMantleSmoothingDepthRatio = 0.45;
+// Whole-mantle Helmholtz buoyancy smoothing length ratio l_conv / D_mantle = 0.85 (~2,460 km on Earth; Hager &
+// O'Connell 1981; Zhong et al. 2007; Dziewonski et al. 2010): paired with the whole-mantle linear-stability eddy
+// diffusivity floor below (alpha_lin = 0.072 -> R_crit = 6.94), peaks linear Rayleigh-Benard growth cleanly at Earth's
+// degree l = 2..3 (2-4 planetary cells) while strictly damping all high-degree l >= 6 cellular soap-bubble plumes.
+inline constexpr double wholeMantleSmoothingDepthRatio = 0.85;
 
 // Low-viscosity asthenospheric channel thickness and viscosity ratio relative to bulk convecting upper mantle
 // (Hager & O'Connell 1981; Richards et al. 2001: ~200 km asthenosphere ~0.1x bulk upper-mantle viscosity).
@@ -46,12 +45,13 @@ inline constexpr double minimumConvectingMantleViscosityPascalSeconds = 6.0e19;
 inline constexpr double maximumConvectingMantleViscosityPascalSeconds = 1.0e24;
 
 // Molecular mantle thermal diffusivity floor (kappa_m = 1.01e-6 m^2/s) plus Prandtl mixing-length convective eddy
-// diffusivity factor alpha_eddy = 0.18 (kappa_eff = kappa_m + alpha_eddy * C_stokes * Delta T_conv; Tozer 1972;
-// Turcotte & Schubert 2014). Paired with exact 0.5 incompressible vertical continuity w/D = 0.5*div(v_h), keeps
-// bottom-up linear stability supercritical strictly for broad whole-mantle modes l = 2..4 (growth/damping ~ 1.5..2.2)
-// while damping compact circular l >= 5 Benard plumes so top-down linear slabs and ridges organize mantle convection.
+// diffusivity (Tozer 1972; Turcotte & Schubert 2014): max(alpha_eddy * v_rms * D_conv, alpha_lin * C_stokes * DeltaT).
+// With l_conv = 0.85 * D_mantle and alpha_lin = 0.10 (R_crit = 5.0), linear stability peaks strictly at spherical
+// harmonic degrees l = 2..3 (2-4 Earth-scale whole-mantle cells) and turns strictly negative for all l >= 5,
+// eliminating small cellular Benard soap-bubble foam across all epochs.
 inline constexpr double molecularMantleThermalDiffusivitySquareMetersPerSecond = 1.01e-6;
 inline constexpr double eddyThermalDiffusivityMixingFactor = 0.18;
+inline constexpr double wholeMantleLinearStabilityDiffusivityFactor = 0.072;
 
 // Broad upper-mantle convective thermal anomaly amplitude relative to CMB superadiabatic jump (Dalton, Langmuir & Gale
 // 2014, Science: ~+-100-140 K broad upper-mantle potential temperature variation across 2,000-4,000 km cells; Farnetani

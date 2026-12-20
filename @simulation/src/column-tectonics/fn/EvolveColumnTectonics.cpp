@@ -1,6 +1,7 @@
 #include "column-tectonics/fn/EvolveColumnTectonics.hpp"
 
 #include "column-mantle/constant/ColumnMantleConstants.hpp"
+#include "column-mantle/fn/ScreenedHelmholtzSolver.hpp"
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "column-tectonics/fn/AdvectCrustalColumns.hpp"
 #include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
@@ -87,7 +88,9 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(pla
                                          durationSeconds, substepCount, summary, workQueue,
                                          kinematicsAndDamage.edgeRiftOpeningFactor);
 
-    // 5. Refresh column brittleDamage & strainRatePerSecond from updated (healed + advected) edgeDamage.
+    // 5. Refresh column brittleDamage via AT1 phase-field smoothing (l_0 = 90 km) so flexure and damage visuals share
+    // a single physical ~180 km boundary-width transition without 1-pixel knife-edge cliffs, plus peak strain rate.
+    std::vector<double> rawColumnDamage(cellCount, 0.0);
     planetColumns::dispatchDeterministicChunks(
         cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
         [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
@@ -101,8 +104,23 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(pla
                     peakStrainRate =
                         std::max(peakStrainRate, kinematicsAndDamage.edgeTectonicStrainRatePerSecond[edgeIndex]);
                 }
-                columns.brittleDamage[cellIndex] = peakDamage;
+                rawColumnDamage[cellIndex] = peakDamage;
                 columns.strainRatePerSecond[cellIndex] = peakStrainRate;
+            }
+        });
+    std::vector<double> phaseFieldDamage;
+    static_cast<void>(columnMantle::solveScreenedHelmholtzScalar(grid, plateBoundaryPhaseFieldWidthMeters,
+                                                                 rawColumnDamage, phaseFieldDamage, false, workQueue));
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+        [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                // Blend direct fault peak with AT1 phase-field halo so active trenches keep full broken-plate hinging
+                // while flanks transition smoothly across 1-2 L6 cells instead of a 1-pixel guillotine step.
+                columns.brittleDamage[cellIndex] =
+                    std::clamp(std::max(0.75 * rawColumnDamage[cellIndex] + 0.25 * phaseFieldDamage[cellIndex],
+                                        0.65 * phaseFieldDamage[cellIndex]),
+                               0.0, 0.999);
             }
         });
 
