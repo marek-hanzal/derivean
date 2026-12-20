@@ -1,9 +1,8 @@
-// Cohesive parallel 4-pass fused CFL-substepped crustal transport owner (~587 lines): precomputes constant-velocity
+// Cohesive parallel 4-pass fused CFL-substepped crustal transport owner (~565 lines): precomputes constant-velocity
 // compact edge transport tables once per step, fuses MUSCL TVD gradients + lower-crustal spreading + advection raw
-// edge transfers + lagged ridge elastic-strain reset, evaluates canonical antisymmetric edge transfers, monotone
-// advected brittle damage & fractal lithosphere fabric, McKenzie (1978) divergent lithospheric thinning, and live
-// substep slab-buoyancy refresh in Cell Pass 4, and runs sparse crustal differentiation with exact conservation and
-// bitwise 1T == NT parity.
+// edge transfers, evaluates canonical antisymmetric edge transfers, monotone advected brittle damage & fractal
+// lithosphere fabric, McKenzie (1978) divergent lithospheric thinning, and live substep slab-buoyancy refresh in
+// Cell Pass 4, and runs sparse crustal differentiation with exact conservation and bitwise 1T == NT parity.
 #pragma once
 
 #include "column-fracture/constant/ColumnFractureConstants.hpp"
@@ -185,11 +184,8 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
     const auto* preparedAdvectionPointer = workspace.preparedAdvectionEdges.data();
     const auto* preparedCommitPointer = workspace.preparedCommitEdges.data();
     const auto* edgeMetricsPointer = compactGeometry->edgeMetrics.data();
-    const auto* endpointsPointer = compactGeometry->edgeEndpoints.data();
     auto* rawTransfersPointer = workspace.edgeRawTransfers.data();
     auto* snapshotsPointer = workspace.cellSnapshots.data();
-
-    bool pendingFreshRidgeReset = false;
 
     for (std::uint32_t substep = 0U; substep < substepCount; ++substep) {
         // Fused Cell Pass 1: Green-Gauss MUSCL gradients (via CompactTectonicsGeometry) + Bird lower-crustal spreading
@@ -221,11 +217,7 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
             }
         }
 
-        // Fused Edge Pass 2: Division-free TVD face reconstruction + optional lower-crustal raw spreading + lagged
-        // elastic-strain reset from previous substep's ridge emplacement (eliminating 1 barrier per substep).
-        const bool applyLaggedRidgeReset = pendingFreshRidgeReset;
-        const double* previousFreshRidgePointer = workspace.differentiationWorkspace.cellFreshRidgeFraction.data();
-        double* elasticStrainPointer = columns.edgeElasticStrain.data();
+        // Fused Edge Pass 2: Division-free TVD face reconstruction + optional lower-crustal raw spreading.
         const double* basaltThicknessPointer = columns.basaltThicknessMeters.data();
         const double* felsicThicknessPointer = columns.felsicThicknessMeters.data();
         const double* keelThicknessPointer = columns.cratonicKeelThicknessMeters.data();
@@ -237,15 +229,6 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
             edgeCount, planetColumns::deterministicEdgeChunkSize, workQueue,
             [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
                 for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
-                    if (applyLaggedRidgeReset) {
-                        const auto endpoints = endpointsPointer[edgeIndex];
-                        const double freshRidge = 0.5 * (previousFreshRidgePointer[endpoints.firstCellIndex] +
-                                                         previousFreshRidgePointer[endpoints.secondCellIndex]);
-                        if (freshRidge > 0.0) {
-                            elasticStrainPointer[edgeIndex] *= (1.0 - freshRidge);
-                        }
-                    }
-
                     const auto& prepared = preparedAdvectionPointer[edgeIndex];
                     double rawBasalt = 0.0;
                     double rawFelsic = 0.0;
@@ -282,7 +265,6 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
                     };
                 }
             });
-        pendingFreshRidgeReset = false;
 
         // Fused Cell Pass 3: Gather incident raw advection & spreading fluxes to compute positivity limiters and
         // immutable pre-commit column snapshots (eliminating all per-edge specific-energy divisions in Pass 4).
@@ -556,14 +538,10 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
                 }
             });
 
-        // Sparse differentiation pass; lag Pass 4 elastic-strain reset into next substep's Fused Edge Pass 2.
-        pendingFreshRidgeReset = differentiateCrustalColumnsSubstep(
-            columns, ridgeRateFactor, subductionRateFactor, workspace.differentiationWorkspace, summary, workQueue,
-            compactGeometry.get(), false, archeanTtgRateFactor);
-    }
-
-    if (pendingFreshRidgeReset) {
-        applyFreshRidgeElasticStrainReset(columns, *compactGeometry, workspace.differentiationWorkspace, workQueue);
+        // Sparse differentiation pass (ridge decompression basalt, subduction recycling, RT delamination, Archean TTG).
+        differentiateCrustalColumnsSubstep(columns, ridgeRateFactor, subductionRateFactor,
+                                           workspace.differentiationWorkspace, summary, workQueue,
+                                           compactGeometry.get(), archeanTtgRateFactor);
     }
 }
 

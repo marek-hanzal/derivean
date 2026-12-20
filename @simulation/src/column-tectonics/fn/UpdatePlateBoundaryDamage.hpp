@@ -16,11 +16,10 @@
 
 namespace derivean::simulation::columnTectonics {
 
-// Strictly dt-invariant analytical exponential ODE evolving cell-centered advected plastic strain-weakening damage
-// columns.brittleDamage (Lavier et al. 2000; Tackley 2000; Bercovici & Ricard 2012, 2014; Lenardic et al. 2003):
-//   dD/dt = (eps_dot_plastic / gamma_weak) * (D_max - D) - (r_thermal(T, D) + r_craton(H_keel)) * D
-// Zero Eulerian heuristics or shadow bands: plate-boundary memory grows purely from converged visco-plastic shear
-// rate, anneals thermally/cratonically when inactive, and advects with moving plates in AdvectCrustalColumns.hpp.
+// Strictly dt-invariant and mesh-resolution-independent analytical exponential ODE evolving cell-centered advected
+// plastic strain-weakening damage columns.brittleDamage (Lavier et al. 2000; Tackley 2000; Bercovici & Ricard 2014):
+//   dD/dt = (v_slip_plastic / L_weak) * (D_max - D) - (r_thermal(T, D) + r_craton(H_keel)) * D
+// where v_slip_plastic = eps_dot_plastic * d_e cancels mesh edge spacing d_e identically across L4..L7.
 inline void updateAdvectedPlateDamage(planetColumns::PlanetColumns& columns,
                                       std::span<const double> edgePlasticStrainRatePerSecond, double durationSeconds,
                                       core::WorkQueue* workQueue = nullptr) {
@@ -44,16 +43,18 @@ inline void updateAdvectedPlateDamage(planetColumns::PlanetColumns& columns,
                     continue;
                 }
 
-                double peakPlasticStrainRate = 0.0;
+                double peakPlasticSlipSpeedMetersPerSecond = 0.0;
                 const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
                 for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
                     const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][slot];
-                    peakPlasticStrainRate = std::max(peakPlasticStrainRate, edgePlasticStrainRatePerSecond[edgeIndex]);
+                    const double slipSpeed =
+                        edgePlasticStrainRatePerSecond[edgeIndex] * grid.edges[edgeIndex].centerDistanceMeters;
+                    peakPlasticSlipSpeedMetersPerSecond = std::max(peakPlasticSlipSpeedMetersPerSecond, slipSpeed);
                 }
 
                 const double currentDamage =
                     std::clamp(columns.brittleDamage[cellIndex], 0.0, columnFracture::maximumDamageValue);
-                const double driveRate = peakPlasticStrainRate / damageLocalizationStrainScale;
+                const double driveRate = peakPlasticSlipSpeedMetersPerSecond / damageLocalizationSlipLengthMeters;
 
                 const double mantleTemperature = columns.mantleTemperatureKelvin[cellIndex];
                 const double shearZoneRootTemperature =

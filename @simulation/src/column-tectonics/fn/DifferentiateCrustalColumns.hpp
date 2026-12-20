@@ -1,8 +1,8 @@
-// Cohesive parallel sparse Jacobi crustal differentiation owner (~662 lines): mid-ocean ridge decompression basalt
-// emplacement, convergent subduction basalt recycling, Kay & Kay (1993) / Krystopowicz & Currie (2013) lower-crustal
-// eclogite delamination, Bedard (2006) / Condie (2005) fractal Archean plume TTG proto-craton nucleation, broad
-// Stern (2002) overriding-plate arc melt routing via live local buoyancy relief and CompactTectonicsGeometry O(1)
-// reverse-slot gather (1T == NT exact), and symmetric ridge elastic-strain reset with exact mass/energy conservation.
+// Cohesive parallel sparse Jacobi crustal differentiation owner (~625 lines): mid-ocean ridge decompression basalt
+// emplacement, convergent subduction basalt recycling, Kay & Kay (1993) / Houseman & Molnar (1997) / Krystopowicz &
+// Currie (2013) nonlinear RT lower-crustal eclogite delamination, Bedard (2006) / Condie (2005) fractal Archean plume
+// TTG proto-craton nucleation, and broad Stern (2002) / Profeta et al. (2015) overriding-plate arc melt routing via
+// live local buoyancy relief and O(1) reverse-slot gather (1T == NT exact, exact mass/energy conservation).
 #pragma once
 
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
@@ -39,10 +39,9 @@ struct CrustalDifferentiationWorkspace {
     std::vector<double> cellMantleSpecificEnergy;
     std::vector<double> cellIncomingArcLimiter;
     std::vector<std::array<double, 6U>> cellRawOverridingShare;
-    std::vector<std::uint8_t> cellBaseActivityFlags; // 0 = inactive, 1 = ridge, 2 = subduction
+    std::vector<std::uint8_t> cellBaseActivityFlags; // 0 = inactive, 1 = ridge, 2 = subduction, 3 = Archean TTG
     std::vector<std::uint8_t> cellHasOverridingArc;  // 0 = none, 1 = distributes positive overriding arc flux
     std::vector<std::uint8_t> chunkHasActiveArc;
-    std::vector<std::uint8_t> chunkHasFreshRidge;
     std::vector<double> chunkRidgeEmplaced;
     std::vector<double> chunkBasaltRecycled;
     std::vector<double> chunkArcProduced;
@@ -67,7 +66,6 @@ struct CrustalDifferentiationWorkspace {
         }
         if (chunkRidgeEmplaced.size() != chunkCount) {
             chunkHasActiveArc.resize(chunkCount);
-            chunkHasFreshRidge.resize(chunkCount);
             chunkRidgeEmplaced.resize(chunkCount);
             chunkBasaltRecycled.resize(chunkCount);
             chunkArcProduced.resize(chunkCount);
@@ -107,39 +105,13 @@ inline void recomputeColumnCrustAndMantleTemperatures(planetColumns::PlanetColum
     recomputeColumnCrustAndMantleTemperaturesWithInverseArea(columns, cellIndex, inverseArea);
 }
 
-// Standalone Pass 4 helper: symmetric elastic-strain reset across newly emplaced mid-ocean ridge crust using
-// compact 8-byte edge endpoints (20x smaller than VoronoiSphereEdge).
-inline void applyFreshRidgeElasticStrainReset(planetColumns::PlanetColumns& columns,
-                                              const CompactTectonicsGeometry& compactGeometry,
-                                              const CrustalDifferentiationWorkspace& workspace,
-                                              core::WorkQueue* workQueue = nullptr) {
-    const std::size_t edgeCount = columns.edgeCount();
-    const auto* endpointsPointer = compactGeometry.edgeEndpoints.data();
-    const double* freshRidgePointer = workspace.cellFreshRidgeFraction.data();
-    double* elasticStrainPointer = columns.edgeElasticStrain.data();
-    planetColumns::dispatchDeterministicChunks(
-        edgeCount, planetColumns::deterministicEdgeChunkSize, workQueue,
-        [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
-            for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
-                const auto endpoints = endpointsPointer[edgeIndex];
-                const double freshRidge =
-                    0.5 * (freshRidgePointer[endpoints.firstCellIndex] + freshRidgePointer[endpoints.secondCellIndex]);
-                if (freshRidge > 0.0) {
-                    elasticStrainPointer[edgeIndex] *= (1.0 - freshRidge);
-                }
-            }
-        });
-}
-
 // Parallel order-independent sparse Jacobi differentiation pass (White, McKenzie & O'Nions 1992; Rapp & Watson 1995;
 // Moyen & Martin 2012; Ito & Kennedy 1971; Stern 2002; Cloos 1993; Clift & Vannucchi 2004; Stern & Scholl 2010).
-// Returns true iff at least one column emplaced fresh ridge crust (so caller can lag or invoke Pass 4 strain reset).
-inline bool differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& columns, double ridgeRateFactor,
+inline void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& columns, double ridgeRateFactor,
                                                double subductionRateFactor, CrustalDifferentiationWorkspace& workspace,
                                                ColumnTectonicsStepSummary& summary,
                                                core::WorkQueue* workQueue = nullptr,
                                                const CompactTectonicsGeometry* externalGeometry = nullptr,
-                                               bool applyElasticStrainResetImmediately = true,
                                                double archeanTtgRateFactor = 0.0) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
@@ -180,7 +152,6 @@ inline bool differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
             world::CompensatedSum localRidgeEmplaced{};
             world::CompensatedSum localBasaltRecycled{};
             std::uint8_t localHasActiveArc = 0U;
-            std::uint8_t localHasFreshRidge = 0U;
 
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                 workspace.cellBaseActivityFlags[cellIndex] = 0U;
@@ -218,9 +189,6 @@ inline bool differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
                         const double freshRidgeFraction =
                             std::clamp(emplacedMass / std::max(updatedCrustMass, 1.0), 0.0, 1.0);
                         workspace.cellFreshRidgeFraction[cellIndex] = freshRidgeFraction;
-                        if (freshRidgeFraction > 0.0) {
-                            localHasFreshRidge = 1U;
-                        }
                     }
                     continue;
                 }
@@ -435,16 +403,13 @@ inline bool differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
             }
 
             workspace.chunkHasActiveArc[chunkIndex] = localHasActiveArc;
-            workspace.chunkHasFreshRidge[chunkIndex] = localHasFreshRidge;
             workspace.chunkRidgeEmplaced[chunkIndex] = world::combined(localRidgeEmplaced);
             workspace.chunkBasaltRecycled[chunkIndex] = world::combined(localBasaltRecycled);
         });
 
     bool hasAnyActiveArc = false;
-    bool hasAnyFreshRidge = false;
     for (std::size_t chunkIndex = 0U; chunkIndex < cellChunkCount; ++chunkIndex) {
         hasAnyActiveArc = hasAnyActiveArc || (workspace.chunkHasActiveArc[chunkIndex] != 0U);
-        hasAnyFreshRidge = hasAnyFreshRidge || (workspace.chunkHasFreshRidge[chunkIndex] != 0U);
     }
 
     // Pass 2 (Cells, skipped if no active overriding arc): O(1) reverse-slot gather of incoming arc shares.
@@ -659,11 +624,6 @@ inline bool differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
         planetColumns::sumDeterministicChunkTotals(workspace.chunkBasaltRecycled) +
         planetColumns::sumDeterministicChunkTotals(workspace.chunkOverflowRecycled);
     summary.arcFelsicProducedKilograms += planetColumns::sumDeterministicChunkTotals(workspace.chunkArcProduced);
-
-    if (applyElasticStrainResetImmediately && hasAnyFreshRidge) {
-        applyFreshRidgeElasticStrainReset(columns, *compactGeometry, workspace, workQueue);
-    }
-    return hasAnyFreshRidge;
 }
 
 } // namespace derivean::simulation::columnTectonics

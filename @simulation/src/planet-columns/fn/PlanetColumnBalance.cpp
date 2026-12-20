@@ -164,8 +164,7 @@ std::expected<void, std::string> validatePlanetColumnsState(const PlanetColumns&
         !hasColumnCount(columns.strainRatePerSecond) || !hasColumnCount(columns.brittleDamage) ||
         !hasColumnCount(columns.lithosphereFabric) || !hasColumnCount(columns.slabPullLoadKilogramsPerSquareMeter) ||
         !hasColumnCount(columns.slabPullForceNewtonsPerMeter) || !hasColumnCount(columns.slabPullDirectionEast) ||
-        !hasColumnCount(columns.slabPullDirectionNorth) || columns.edgeStrengthFactor.size() != edges ||
-        columns.edgeFractureTimeSeconds.size() != edges || columns.edgeElasticStrain.size() != edges ||
+        !hasColumnCount(columns.slabPullDirectionNorth) || columns.edgeFractureTimeSeconds.size() != edges ||
         columns.edgeDamage.size() != edges) {
         return std::unexpected("PlanetColumns SoA array sizes do not match carrier grid");
     }
@@ -214,7 +213,7 @@ std::expected<void, std::string> validatePlanetColumnsState(const PlanetColumns&
     }
     for (std::size_t edgeIndex = 0U; edgeIndex < edges; ++edgeIndex) {
         if (!std::isfinite(columns.edgeDamage[edgeIndex]) || columns.edgeDamage[edgeIndex] < 0.0 ||
-            columns.edgeDamage[edgeIndex] > 1.0 || !std::isfinite(columns.edgeElasticStrain[edgeIndex])) {
+            columns.edgeDamage[edgeIndex] > 1.0) {
             return std::unexpected(std::format("PlanetColumns validation failed at edge {}", edgeIndex));
         }
     }

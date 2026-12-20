@@ -14,6 +14,8 @@
 #include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
 #include "column-tectonics/fn/SolvePlateVelocity.hpp"
 #include "column-tectonics/fn/SpreadLowerCrust.hpp"
+#include "column-tectonics/fn/UpdatePlateBoundaryDamage.hpp"
+#include "column-thermal/fn/EvolveColumnThermal.hpp"
 #include "column-thermal/fn/RadiativeEquilibrium.hpp"
 #include "column-thermal/fn/RadiogenicHeat.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
@@ -521,8 +523,6 @@ void checkStepSizeConvergence(int& failures) {
                           coarse->mantleTemperatureKelvin[0U], fine->mantleTemperatureKelvin[0U], 30.0, "K");
     requireSimulationNear(failures, "Step-size convergence: lithosphere thickness at 2 Myr (1 Myr vs 0.1 Myr)",
                           coarse->lithosphereThicknessMeters[0U], fine->lithosphereThicknessMeters[0U], 500.0, "m");
-    requireSimulationNear(failures, "Step-size convergence: edge elastic strain at 2 Myr (1 Myr vs 0.1 Myr)",
-                          coarse->edgeElasticStrain[0U], fine->edgeElasticStrain[0U], 1.5e-4, "");
 
     // Exact dt-independence of Maxwell exponential integrator phi_1 across hot ductile relaxation.
     const double tauSeconds = 1.0e12;
@@ -2542,7 +2542,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
                                                  columnTectonics::subductionRecyclingTimescaleSeconds);
         columnTectonics::differentiateCrustalColumnsSubstep(*delaminationColumns, 0.0, rateFactor,
                                                             differentiationWorkspace, delaminationSummary, nullptr,
-                                                            nullptr, true, 0.0);
+                                                            nullptr, 0.0);
 
         const auto balanceAfter = planetColumns::computePlanetColumnBalance(*delaminationColumns);
         const double relativeMassDrift = std::abs(balanceAfter.totalMassKilograms - balanceBefore.totalMassKilograms) /
@@ -2607,7 +2607,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
         const double ttgRateFactor = 1.0 - std::exp(-(10.0e6 * chronology::secondsPerJulianYear) /
                                                     columnTectonics::archeanTtgDifferentiationTimescaleSeconds);
         columnTectonics::differentiateCrustalColumnsSubstep(*columns, 0.0, 0.0, workspace, summary, nullptr, nullptr,
-                                                            true, ttgRateFactor);
+                                                            ttgRateFactor);
         const auto balanceAfter = planetColumns::computePlanetColumnBalance(*columns);
         const double relativeMassDrift = std::abs(balanceAfter.totalMassKilograms - balanceBefore.totalMassKilograms) /
                                          std::max(balanceBefore.totalMassKilograms, 1.0);
@@ -2689,6 +2689,80 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
                           1.0e-12 * analyticalLevelThree, "m/s");
     requireSimulationNear(failures, "L4 vs L3 resolution-invariant Stokes slab terminal speed", terminalLevelFour,
                           terminalLevelThree, 1.0e-12 * analyticalLevelFour, "m/s");
+
+    // 7. Resolution-independent fault-slip plastic damage law (F1; Lavier, Buck & Poliakov 2000): the same physical
+    //    fault slip speed v_slip = eps_dot_plastic * d_e produces identical brittleDamage growth on L3 and L4.
+    auto evaluateDamageGrowthAtLevel = [](std::uint32_t subdivisionLevel) -> double {
+        planetColumns::PlanetParameters parameters{};
+        parameters.subdivisionLevel = subdivisionLevel;
+        parameters.seed = 0U;
+        parameters.mixingAmplitude = 0.0;
+        auto columns = planetColumns::initializePlanetColumns(parameters);
+        const auto& grid = *columns->grid;
+        const std::uint32_t cellCount = columns->columnCount();
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            columns->surfaceTemperatureKelvin[cellIndex] = 270.0;
+            columns->mantleTemperatureKelvin[cellIndex] = 1600.0;
+            columns->surfaceLiquidFraction[cellIndex] = 0.0;
+            columns->lithosphereThicknessMeters[cellIndex] = 80'000.0;
+            columns->brittleDamage[cellIndex] = 0.0;
+        }
+        constexpr double faultSlipSpeedMetersPerSecond = 0.05 / chronology::secondsPerJulianYear;
+        std::vector<double> edgePlasticStrainRate(grid.edges.size(), 0.0);
+        const std::uint32_t targetEdge = grid.cellIncidentEdgeIndices[0U][0U];
+        edgePlasticStrainRate[targetEdge] = faultSlipSpeedMetersPerSecond / grid.edges[targetEdge].centerDistanceMeters;
+        columnTectonics::updateAdvectedPlateDamage(*columns, edgePlasticStrainRate,
+                                                   1.0e6 * chronology::secondsPerJulianYear, nullptr);
+        return columns->brittleDamage[0U];
+    };
+    const double damageLevelThree = evaluateDamageGrowthAtLevel(3U);
+    const double damageLevelFour = evaluateDamageGrowthAtLevel(4U);
+    requireSimulationCondition(failures, damageLevelThree > 0.1,
+                               "Fault plastic slip speed drives significant damage accumulation over 1 Myr");
+    requireSimulationNear(failures, "L4 vs L3 resolution-independent fault-slip damage growth", damageLevelFour,
+                          damageLevelThree, 1.0e-12 * damageLevelThree, "");
+
+    // 8. Unified Jordan (1978) / Jaupart & Mareschal (2003) cratonic tectosphere thermal lid (F2): a mature 150 km
+    //    cratonic keel reduces 1D mantle-to-crust basal heat flux while strictly conserving total energy.
+    auto cratonThermal = planetColumns::initializePlanetColumns(uniformParameters);
+    if (cratonThermal) {
+        const auto& grid = *cratonThermal->grid;
+        const std::uint32_t cellCount = cratonThermal->columnCount();
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            cratonThermal->surfaceTemperatureKelvin[cellIndex] = 270.0;
+            cratonThermal->mantleTemperatureKelvin[cellIndex] = 1600.0;
+            cratonThermal->crustTemperatureKelvin[cellIndex] = 500.0;
+            cratonThermal->surfaceLiquidFraction[cellIndex] = 0.0;
+            cratonThermal->lithosphereThicknessMeters[cellIndex] = 80'000.0;
+            cratonThermal->cratonicKeelThicknessMeters[cellIndex] = 0.0;
+            const double crustMass =
+                cratonThermal->basaltMassKilograms[cellIndex] + cratonThermal->felsicMassKilograms[cellIndex];
+            cratonThermal->crustInternalEnergyJoules[cellIndex] =
+                crustMass * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(500.0);
+            cratonThermal->mantleInternalEnergyJoules[cellIndex] =
+                cratonThermal->mantleMassKilograms[cellIndex] *
+                planetColumns::mantleSpecificHeatCapacityJoulesPerKilogramKelvin * 1600.0;
+        }
+        cratonThermal->cratonicKeelThicknessMeters[0U] = 150'000.0;
+        const auto beforeThermal = *cratonThermal;
+        const auto thermalStatus = columnThermal::evolveColumnThermal(
+            *cratonThermal,
+            time::PhysicalInterval{
+                .beginSeconds = time::ExactSeconds{0},
+                .durationSeconds =
+                    time::ExactSeconds{static_cast<std::int64_t>(5.0e6 * chronology::secondsPerJulianYear)},
+            },
+            {}, nullptr);
+        requireSimulationCondition(failures, thermalStatus.has_value(), "Cratonic 1D thermal step succeeds");
+        const auto verifiedThermal = planetColumns::verifyPlanetColumnStep(beforeThermal, *cratonThermal);
+        requireSimulationCondition(failures, verifiedThermal.has_value(),
+                                   "Cratonic 1D thermal step conserves mass and energy exactly");
+        requireSimulationCondition(
+            failures,
+            cratonThermal->basalHeatFluxWattsPerSquareMeter[0U] <
+                0.55 * cratonThermal->basalHeatFluxWattsPerSquareMeter[1U],
+            "150 km cratonic keel insulates mantle-to-crust basal heat flux in 1D column thermal solver");
+    }
 }
 
 } // namespace

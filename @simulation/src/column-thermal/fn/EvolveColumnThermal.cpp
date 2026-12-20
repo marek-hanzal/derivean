@@ -167,6 +167,12 @@ struct ColumnThermalTotals {
     const double absorbedSolarFlux =
         0.25 * substep.solarConstantWattsPerSquareMeter * (1.0 - bondAlbedo) * latitudeFactor;
 
+    // Jordan (1978) / Jaupart & Mareschal (2003) cratonic tectosphere thermal lid (H_L + H_keel, consistent with
+    // EffectiveElasticThickness.hpp and SpreadLowerCrust.hpp): thick depleted harzburgite roots insulate sub-cratonic
+    // mantle while shallow crustal radiogenic heat conducts freely to the radiating surface.
+    const double thermalConductionLidMeters =
+        columns.lithosphereThicknessMeters[columnIndex] + columns.cratonicKeelThicknessMeters[columnIndex];
+
     const ImplicitTwoNodeParameters solverParameters{
         .areaSquareMeters = areaSquareMeters,
         .coreBoundaryAreaSquareMeters = columnCoreBoundaryAreaSquareMeters,
@@ -176,7 +182,7 @@ struct ColumnThermalTotals {
         .crustMassKilograms = crustMass,
         .felsicMassFraction = felsicFraction,
         .crustThicknessMeters = crustThicknessMeters,
-        .lithosphereThicknessMeters = columns.lithosphereThicknessMeters[columnIndex],
+        .lithosphereThicknessMeters = thermalConductionLidMeters,
         .crustConductivityWattsPerMeterKelvin = crustConductivity,
         .emissivity = emissivity,
         .absorbedSolarFluxWattsPerSquareMeter = absorbedSolarFlux,

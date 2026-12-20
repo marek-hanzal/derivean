@@ -1,6 +1,6 @@
-// Cohesive deterministic spherical initial-field generator (~297 lines): builds zero-mean solid-angle-normalized
-// spherical harmonic mantle thermal perturbations, isotropic multi-wave edge strength heterogeneity, and advected
-// 6-octave fractal lithospheric fabric (Turcotte 1989; Scholz 2002; exact 0.0 for seed == 0) with zero mesh-index bias.
+// Deterministic spherical initial-field generator: builds zero-mean solid-angle-normalized spherical harmonic mantle
+// thermal perturbations and an advected 6-octave fractal lithospheric fabric (Turcotte 1989; Scholz 2002; exact 0.0
+// for seed == 0) with zero mesh-index bias.
 #pragma once
 
 #include "matter/fn/MaterialTotals.hpp"
@@ -19,12 +19,6 @@ namespace derivean::simulation::planetColumns {
 inline constexpr std::uint32_t minimumSeedHarmonicDegree = 2U;
 inline constexpr std::uint32_t maximumSeedHarmonicDegree = 10U;
 inline constexpr double seedSpectrumAmplitudeExponent = 1.25;
-inline constexpr std::size_t edgeFabricWaveCount = 36U;
-inline constexpr std::size_t shortWaveEdgeFabricCount = 36U;
-// Subtle static deep-mantle texture (+/-15% peak) paired with the primary advected multi-octave fractal
-// lithosphereFabric (+/-32%; Turcotte 1989; Scholz 2002) so cracks and rifts follow jagged fractal structures that
-// travel with moving continents without mesh-index bias.
-inline constexpr double edgeStrengthHeterogeneityAmplitude = 0.15;
 inline constexpr std::uint32_t fractalFabricOctaveCount = 6U;
 inline constexpr std::uint32_t fractalFabricWavesPerOctave = 18U;
 inline constexpr double fractalFabricBaseAngularFrequency = 3.0;
@@ -152,77 +146,6 @@ struct EdgeFabricWave {
         }
     }
     return perturbationKelvin;
-}
-
-// Position-only isotropic spherical rock-strength heterogeneity fabric evaluated at Voronoi edge midpoints.
-// Intentional simplification: smooth bounded trigonometric superposition on S^2 (exact 1.0 for seed == 0, mean 1.0,
-// independent of Voronoi edge ordering and mesh resolution) replaces stochastic micro-crack Weibull sampling.
-[[nodiscard]] inline std::vector<double> buildIsotropicEdgeStrengthFactors(
-    const world::voronoiSphere::VoronoiSphereGrid& grid, std::uint64_t seed) {
-    const std::size_t edgeCount = grid.edges.size();
-    std::vector<double> factors(edgeCount, 1.0);
-    if (seed == 0U || edgeCount == 0U) {
-        return factors;
-    }
-
-    // Domain-separated seed mixing (SplitMix64 Weyl increment; Steele, Lea & Flood 2014).
-    std::uint64_t randomState = seed ^ 0x9e3779b97f4a7c15ULL;
-    std::array<detail::EdgeFabricWave, edgeFabricWaveCount + shortWaveEdgeFabricCount> waves{};
-    for (std::size_t waveIndex = 0U; waveIndex < edgeFabricWaveCount; ++waveIndex) {
-        const double frequency = 10.0 + 38.0 * detail::sampleUniformUnit(randomState);
-        waves[waveIndex] = detail::EdgeFabricWave{
-            .axis = detail::sampleUniformSphereDirection(randomState),
-            .angularFrequency = frequency,
-            .phaseRadians = 2.0 * std::numbers::pi * detail::sampleUniformUnit(randomState),
-            .amplitude = 0.55 * detail::sampleUniformSignedUnit(randomState) / std::sqrt(frequency),
-        };
-    }
-    // Cell-scale isotropic rock-toughness octave (~165-670 km wavelength on Earth) breaks 60-degree icosahedral
-    // crack-tip alignment on L6 (112 km) while staying strictly position-based and resolution-independent.
-    for (std::size_t waveIndex = 0U; waveIndex < shortWaveEdgeFabricCount; ++waveIndex) {
-        const double frequency = 60.0 + 180.0 * detail::sampleUniformUnit(randomState);
-        waves[edgeFabricWaveCount + waveIndex] = detail::EdgeFabricWave{
-            .axis = detail::sampleUniformSphereDirection(randomState),
-            .angularFrequency = frequency,
-            .phaseRadians = 2.0 * std::numbers::pi * detail::sampleUniformUnit(randomState),
-            .amplitude = 0.45 * detail::sampleUniformSignedUnit(randomState) / std::sqrt(frequency * 0.25),
-        };
-    }
-
-    std::vector<double> rawValues(edgeCount, 0.0);
-    world::CompensatedSum weightedRawSum{};
-    world::CompensatedSum edgeLengthSum{};
-    for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
-        const auto& edge = grid.edges[edgeIndex];
-        const auto& midpoint = edge.midpointDirection;
-        double sum = 0.0;
-        for (const auto& wave : waves) {
-            const double projection = midpoint.coordinateX * wave.axis.coordinateX +
-                                      midpoint.coordinateY * wave.axis.coordinateY +
-                                      midpoint.coordinateZ * wave.axis.coordinateZ;
-            sum += wave.amplitude * std::cos(wave.angularFrequency * projection + wave.phaseRadians);
-        }
-        rawValues[edgeIndex] = sum;
-        world::accumulate(weightedRawSum, edge.edgeLengthMeters * sum);
-        world::accumulate(edgeLengthSum, edge.edgeLengthMeters);
-    }
-    const double totalEdgeLength = world::combined(edgeLengthSum);
-    const double meanRaw = totalEdgeLength > 0.0 ? (world::combined(weightedRawSum) / totalEdgeLength) : 0.0;
-    world::CompensatedSum weightedSquareSum{};
-    for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
-        rawValues[edgeIndex] -= meanRaw;
-        world::accumulate(weightedSquareSum,
-                          grid.edges[edgeIndex].edgeLengthMeters * rawValues[edgeIndex] * rawValues[edgeIndex]);
-    }
-    const double rootMeanSquare =
-        totalEdgeLength > 0.0 ? std::sqrt(std::max(0.0, world::combined(weightedSquareSum) / totalEdgeLength)) : 0.0;
-    if (rootMeanSquare > 0.0) {
-        for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
-            const double normalized = std::clamp(rawValues[edgeIndex] / (2.5 * rootMeanSquare), -1.0, 1.0);
-            factors[edgeIndex] = 1.0 + edgeStrengthHeterogeneityAmplitude * normalized;
-        }
-    }
-    return factors;
 }
 
 // Position-only isotropic multi-octave power-law spherical fractal fabric (Turcotte 1989; Mandelbrot 1967; Scholz

@@ -231,7 +231,7 @@ struct PlateVelocitySolveOutput {
                      tectonicEffectiveYieldSaturationPascals *
                          (meanOverburdenPascals /
                           (meanOverburdenPascals + tectonicEffectiveYieldOverburdenScalePascals))) *
-                    columns.edgeStrengthFactor[edgeIndex] * fractalStrengthFactor;
+                    fractalStrengthFactor;
                 const double interiorKeel =
                     std::min(columns.cratonicKeelThicknessMeters[first], columns.cratonicKeelThicknessMeters[second]);
                 const double keelFraction = interiorKeel / (interiorKeel + cratonicSutureKeelScaleMeters);

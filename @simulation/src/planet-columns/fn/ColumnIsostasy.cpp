@@ -68,7 +68,9 @@ void computeColumnIsostasy(PlanetColumns& columns) noexcept {
         columns.basaltThicknessMeters[columnIndex] = basaltThickness;
         columns.felsicThicknessMeters[columnIndex] = felsicThickness;
 
-        // Pratt buoyancy integrated over [0, Z_c]:
+        // Vertical Pratt buoyancy integrates down to the upper-asthenosphere compensation depth Z_c = 250 km
+        // (capturing +/-0.5-1.5 km dynamic plume swells; Hager 1984; Hoggard et al. 2016), whereas horizontal plate
+        // membrane GPE in ColumnIsostasy.hpp integrates strictly over the load-bearing lithosphere [0, H_L]:
         //   h_th = +alpha_V * Z_c * (T_m - T_ref) - 0.5 * alpha_V * H_L * max(0, T_m - T_surf)
         // Guarantees dh_th/dT_m = alpha_V * (Z_c - 0.5 * H_L) > 0 everywhere (hot mantle always floats higher).
         // Under Jordan's (1978) Isopycnic Hypothesis (matching ColumnIsostasy.hpp), depleted cratonic keels neutralize

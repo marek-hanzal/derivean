@@ -141,9 +141,7 @@ std::expected<PlanetColumns, std::string> initializePlanetColumns(const PlanetPa
     columns.slabPullDirectionEast.assign(count, 0.0);
     columns.slabPullDirectionNorth.assign(count, 0.0);
 
-    columns.edgeStrengthFactor = buildIsotropicEdgeStrengthFactors(*columns.grid, parameters.seed);
     columns.edgeFractureTimeSeconds.assign(edgeCount, -1.0);
-    columns.edgeElasticStrain.assign(edgeCount, 0.0);
     columns.edgeDamage.assign(edgeCount, 0.0);
 
     world::CompensatedSum solidAngleSum{};

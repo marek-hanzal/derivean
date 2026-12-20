@@ -132,21 +132,22 @@ inline constexpr double cratonicFelsicStiffeningScaleMeters = 20'000.0;
 }
 
 // Unified visco-plastic tectonic yield & advected strain-weakening damage (Tackley 2000 Parts 1 & 2; Moresi &
-// Solomatov 1998; Mallard et al. 2016; Bercovici & Ricard 2014; Lenardic, Moresi & Muhlhaus 2003):
-//   sigma_y,intact = (sigma_0 + sigma_sat * P_b / (P_b + P_sat)) * edgeStrength * (1 + cratonBonus * f_keel^2)
+// Solomatov 1998; Mallard et al. 2016; Lavier, Buck & Poliakov 2000; Bercovici & Ricard 2014; Lenardic et al. 2003):
+//   sigma_y,intact = (sigma_0 + sigma_sat * P_b / (P_b + P_sat)) * fractalFabric * (1 + cratonBonus * f_keel^2)
 //   sigma_y(D)     = sigma_y,intact * (1 - damageYieldWeakeningFraction * D)
 //   eta_eff        = max(eta_fault_floor, (1 / eta_visc + 2 * eps_dot / sigma_y(D))^-1)
-// Solved self-consistently in warm-started Picard iterations; advected plastic damage D grows with accumulated plastic
-// strain (characteristic localization strain gamma_weak = 0.08) and anneals thermally via Bercovici & Ricard (2014).
+// Solved self-consistently in warm-started Picard iterations; advected plastic damage D grows with mesh-independent
+// fault plastic slip rate v_slip = eps_dot_plastic * d_e normalized by physical weakening offset L_weak = 33 km
+// (canceling edge center distance d_e identically across L4..L7) and anneals thermally via Bercovici & Ricard (2014).
 inline constexpr std::uint32_t viscoPlasticPicardIterationCount = 8U;
 inline constexpr double tectonicEffectiveYieldCohesionPascals = 1.7e6;
 inline constexpr double tectonicEffectiveYieldSaturationPascals = 14.5e6;
 inline constexpr double tectonicEffectiveYieldOverburdenScalePascals = 300.0e6;
 inline constexpr double cratonicYieldStiffeningFactor = 5.0;
 inline constexpr double cratonicSutureKeelScaleMeters = 40'000.0;
-inline constexpr double fractalFabricYieldStrengthAmplitude = 0.32;
+inline constexpr double fractalFabricYieldStrengthAmplitude = 0.35;
 inline constexpr double damageYieldWeakeningFraction = 0.80;
-inline constexpr double damageLocalizationStrainScale = 0.15;
+inline constexpr double damageLocalizationSlipLengthMeters = 33'000.0;
 inline constexpr double cratonicSutureHealingTimescaleSeconds = 30.0e6 * chronology::secondsPerJulianYear;
 
 // Numerical CFL overflow guard only (must never activate on physical terrestrial runs, where v_p ~ 1-12 cm/yr).

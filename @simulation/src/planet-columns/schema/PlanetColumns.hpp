@@ -64,10 +64,8 @@ struct PlanetColumns {
     std::vector<double> slabPullDirectionEast;
     std::vector<double> slabPullDirectionNorth;
 
-    // --- Edge-Level Fracture State (size = grid->edges.size()) ---
-    std::vector<double> edgeStrengthFactor;
+    // --- Edge-Level Fracture History & Derived Boundary Damage Cache (size = grid->edges.size()) ---
     std::vector<double> edgeFractureTimeSeconds;
-    std::vector<double> edgeElasticStrain;
     std::vector<double> edgeDamage;
 
     // --- Cumulative External & Radiogenic Energy Ledger (exact step balance closure) ---
