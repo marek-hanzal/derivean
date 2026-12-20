@@ -1,8 +1,9 @@
-// Cohesive parallel 4-pass fused CFL-substepped crustal transport owner (~565 lines): precomputes constant-velocity
+// Cohesive parallel 4-pass fused CFL-substepped crustal transport owner (~595 lines): precomputes constant-velocity
 // compact edge transport tables once per step, fuses MUSCL TVD gradients + lower-crustal spreading + advection raw
-// edge transfers, evaluates canonical antisymmetric edge transfers, monotone advected brittle damage & fractal
-// lithosphere fabric, McKenzie (1978) divergent lithospheric thinning, and live substep slab-buoyancy refresh in
-// Cell Pass 4, and runs sparse crustal differentiation with exact conservation and bitwise 1T == NT parity.
+// edge transfers, evaluates canonical antisymmetric edge transfers, 2nd-order TVD advected brittle damage & fractal
+// lithosphere fabric with local discrete maximum principle, McKenzie (1978) divergent lithospheric thinning, and live
+// substep slab-buoyancy refresh in Cell Pass 4, and runs sparse crustal differentiation with exact conservation and
+// bitwise 1T == NT parity.
 #pragma once
 
 #include "column-fracture/constant/ColumnFractureConstants.hpp"
@@ -77,6 +78,8 @@ struct CrustalAdvectionWorkspace {
     std::vector<PreparedAdvectionEdge> preparedAdvectionEdges;
     std::vector<PreparedCommitEdge> preparedCommitEdges;
     std::vector<EdgeRawTransferPacket> edgeRawTransfers;
+    std::vector<double> edgeFaceFabric;
+    std::vector<double> edgeFaceDamage;
     std::vector<CellTransferSnapshot> cellSnapshots;
     std::vector<double> cellExcessOrogenThicknessMeters;
     std::vector<double> cellBaseDiffusivitySquareMetersPerSecond;
@@ -89,6 +92,8 @@ struct CrustalAdvectionWorkspace {
             preparedAdvectionEdges.resize(edgeCount);
             preparedCommitEdges.resize(edgeCount);
             edgeRawTransfers.resize(edgeCount);
+            edgeFaceFabric.resize(edgeCount);
+            edgeFaceDamage.resize(edgeCount);
         }
         if (cellSnapshots.size() != cellCount) {
             cellSnapshots.resize(cellCount);
@@ -185,6 +190,8 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
     const auto* preparedCommitPointer = workspace.preparedCommitEdges.data();
     const auto* edgeMetricsPointer = compactGeometry->edgeMetrics.data();
     auto* rawTransfersPointer = workspace.edgeRawTransfers.data();
+    auto* edgeFaceFabricPointer = workspace.edgeFaceFabric.data();
+    auto* edgeFaceDamagePointer = workspace.edgeFaceDamage.data();
     auto* snapshotsPointer = workspace.cellSnapshots.data();
 
     for (std::uint32_t substep = 0U; substep < substepCount; ++substep) {
@@ -197,7 +204,8 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
                 for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                     workspace.scalarGradients.computeSingleCellFused(
                         cellIndex, grid, *compactGeometry, columns.basaltThicknessMeters, columns.felsicThicknessMeters,
-                        columns.cratonicKeelThicknessMeters, edgeRiftOpeningFactor);
+                        columns.cratonicKeelThicknessMeters, edgeRiftOpeningFactor, columns.lithosphereFabric,
+                        columns.brittleDamage);
                     const std::uint32_t columnIndex = static_cast<std::uint32_t>(cellIndex);
                     if (evaluateColumnLowerCrustSpreadingMetrics(
                             columns, columnIndex, gravity, felsicBuoyancyDensity, felsicPotentialFactor,
@@ -221,9 +229,13 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
         const double* basaltThicknessPointer = columns.basaltThicknessMeters.data();
         const double* felsicThicknessPointer = columns.felsicThicknessMeters.data();
         const double* keelThicknessPointer = columns.cratonicKeelThicknessMeters.data();
+        const double* fabricPointer = columns.lithosphereFabric.data();
+        const double* damagePointer = columns.brittleDamage.data();
         const auto* basaltGradientPointer = workspace.scalarGradients.basaltGradientPerMeter.data();
         const auto* felsicGradientPointer = workspace.scalarGradients.felsicGradientPerMeter.data();
         const auto* keelGradientPointer = workspace.scalarGradients.keelGradientPerMeter.data();
+        const auto* fabricGradientPointer = workspace.scalarGradients.fabricGradientPerMeter.data();
+        const auto* damageGradientPointer = workspace.scalarGradients.damageGradientPerMeter.data();
 
         planetColumns::dispatchDeterministicChunks(
             edgeCount, planetColumns::deterministicEdgeChunkSize, workQueue,
@@ -233,6 +245,8 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
                     double rawBasalt = 0.0;
                     double rawFelsic = 0.0;
                     double rawKeel = 0.0;
+                    double faceFabric = 0.0;
+                    double faceDamage = 0.0;
                     if (prepared.sweptAreaSquareMeters > 0.0) {
                         const std::uint32_t upwind = prepared.upwindCellIndex;
                         const std::uint32_t downwind = prepared.downwindCellIndex;
@@ -245,10 +259,18 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
                         const double faceKeel = CrustalScalarGradients::evaluatePrecomputedTvdFaceValue(
                             keelThicknessPointer[upwind], keelThicknessPointer[downwind], keelGradientPointer[upwind],
                             prepared.scaledUpwindTangent, true);
+                        faceFabric = CrustalScalarGradients::evaluatePrecomputedSignedTvdFaceValue(
+                            fabricPointer[upwind], fabricPointer[downwind], fabricGradientPointer[upwind],
+                            prepared.scaledUpwindTangent, false);
+                        faceDamage = CrustalScalarGradients::evaluatePrecomputedTvdFaceValue(
+                            damagePointer[upwind], damagePointer[downwind], damageGradientPointer[upwind],
+                            prepared.scaledUpwindTangent, false);
                         rawBasalt = prepared.sweptAreaSquareMeters * faceBasalt * basaltDensity;
                         rawFelsic = prepared.sweptAreaSquareMeters * faceFelsic * felsicDensity;
                         rawKeel = prepared.sweptAreaSquareMeters * faceKeel;
                     }
+                    edgeFaceFabricPointer[edgeIndex] = faceFabric;
+                    edgeFaceDamagePointer[edgeIndex] = faceDamage;
 
                     const double rawSignedSpread =
                         hasAnyActiveOrogen
@@ -376,9 +398,12 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
                     double relaxedLoadMassDelta = 0.0;
                     double lithosphereSquaredAreaDelta = 0.0;
                     double netOutflowAreaSquareMeters = 0.0;
-                    double incomingAreaSum = 0.0;
-                    double incomingDamageAreaSum = 0.0;
-                    double incomingFabricAreaSum = 0.0;
+                    double damageAdvectionAreaSum = 0.0;
+                    double minimumNeighborDamage = selfSnapshot.brittleDamage;
+                    double maximumNeighborDamage = selfSnapshot.brittleDamage;
+                    double fabricAdvectionAreaSum = 0.0;
+                    double minimumNeighborFabric = selfSnapshot.lithosphereFabric;
+                    double maximumNeighborFabric = selfSnapshot.lithosphereFabric;
 
                     const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[columnIndex];
                     const auto& incidentEdges = grid.cellIncidentEdgeIndices[columnIndex];
@@ -389,6 +414,15 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
                         const double sign = static_cast<double>(incidentSigns[slot]);
                         const auto& raw = rawTransfersPointer[edgeIndex];
                         const auto& commitEdge = preparedCommitPointer[edgeIndex];
+                        const std::uint32_t neighborIndex = (commitEdge.firstCellIndex == columnIndex)
+                                                                ? commitEdge.secondCellIndex
+                                                                : commitEdge.firstCellIndex;
+                        const double neighborDamage = snapshotsPointer[neighborIndex].brittleDamage;
+                        minimumNeighborDamage = std::min(minimumNeighborDamage, neighborDamage);
+                        maximumNeighborDamage = std::max(maximumNeighborDamage, neighborDamage);
+                        const double neighborFabric = snapshotsPointer[neighborIndex].lithosphereFabric;
+                        minimumNeighborFabric = std::min(minimumNeighborFabric, neighborFabric);
+                        maximumNeighborFabric = std::max(maximumNeighborFabric, neighborFabric);
 
                         double signedBasalt = 0.0;
                         double signedFelsic = 0.0;
@@ -431,17 +465,19 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
                                 (movedCrustMass * upwindSnapshot.relaxedCrustalMassPerAreaKilogramsPerSquareMeter);
 
                             const double signedFlow = sign * commitEdge.directionSign;
-                            netOutflowAreaSquareMeters +=
+                            const double signedSweptArea =
                                 signedFlow * preparedAdvectionPointer[edgeIndex].sweptAreaSquareMeters;
+                            netOutflowAreaSquareMeters += signedSweptArea;
+                            damageAdvectionAreaSum -=
+                                signedSweptArea * (edgeFaceDamagePointer[edgeIndex] - selfSnapshot.brittleDamage);
+                            fabricAdvectionAreaSum -=
+                                signedSweptArea * (edgeFaceFabricPointer[edgeIndex] - selfSnapshot.lithosphereFabric);
                             if (signedFlow < 0.0) {
                                 const double upwindLithosphere = upwindSnapshot.lithosphereThicknessMeters;
                                 const double downwindLithosphere = downwindSnapshot.lithosphereThicknessMeters;
                                 const double inflowArea = commitEdge.downwindLithosphereAreaFactor;
                                 lithosphereSquaredAreaDelta += inflowArea * (upwindLithosphere * upwindLithosphere -
                                                                              downwindLithosphere * downwindLithosphere);
-                                incomingAreaSum += inflowArea;
-                                incomingDamageAreaSum += inflowArea * upwindSnapshot.brittleDamage;
-                                incomingFabricAreaSum += inflowArea * upwindSnapshot.lithosphereFabric;
                             }
                         }
 
@@ -508,20 +544,16 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
                     columns.lithosphereThicknessMeters[columnIndex] = std::clamp(
                         updatedLithosphere, minimumLithosphere, planetColumns::maximumLithosphereThicknessMeters);
 
-                    // Monotone convex-combination upwind transport of advected plate-boundary damage (eliminates
-                    // stationary Eulerian fault cages while preserving strict [0, D_max] maximum principle).
-                    const double inflowFraction = std::clamp(incomingAreaSum * inverseArea, 0.0, 1.0);
-                    const double meanUpwindDamage =
-                        incomingAreaSum > 0.0 ? (incomingDamageAreaSum / incomingAreaSum) : selfSnapshot.brittleDamage;
-                    columns.brittleDamage[columnIndex] = std::clamp(
-                        selfSnapshot.brittleDamage + inflowFraction * (meanUpwindDamage - selfSnapshot.brittleDamage),
-                        0.0, columnFracture::maximumDamageValue);
-                    const double meanUpwindFabric = incomingAreaSum > 0.0 ? (incomingFabricAreaSum / incomingAreaSum)
-                                                                          : selfSnapshot.lithosphereFabric;
+                    // 2nd-order Darwish-Moukalled MC TVD advective transport of both brittleDamage and
+                    // lithosphereFabric clamped strictly to the local 1-ring discrete maximum principle (prevents
+                    // 1st-order sideways fault smearing and preserves razor-sharp fractal coastlines over 4.56 Gyr).
+                    columns.brittleDamage[columnIndex] =
+                        std::clamp(selfSnapshot.brittleDamage + damageAdvectionAreaSum * inverseArea,
+                                   std::max(0.0, minimumNeighborDamage),
+                                   std::min(columnFracture::maximumDamageValue, maximumNeighborDamage));
                     columns.lithosphereFabric[columnIndex] =
-                        std::clamp(selfSnapshot.lithosphereFabric +
-                                       inflowFraction * (meanUpwindFabric - selfSnapshot.lithosphereFabric),
-                                   -1.0, 1.0);
+                        std::clamp(selfSnapshot.lithosphereFabric + fabricAdvectionAreaSum * inverseArea,
+                                   std::max(-1.0, minimumNeighborFabric), std::min(1.0, maximumNeighborFabric));
 
                     const double newCrustMass =
                         columns.basaltMassKilograms[columnIndex] + columns.felsicMassKilograms[columnIndex];

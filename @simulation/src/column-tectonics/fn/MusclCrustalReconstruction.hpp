@@ -27,12 +27,16 @@ struct CrustalScalarGradients {
     std::vector<core::Vector3Double> basaltGradientPerMeter;
     std::vector<core::Vector3Double> felsicGradientPerMeter;
     std::vector<core::Vector3Double> keelGradientPerMeter;
+    std::vector<core::Vector3Double> fabricGradientPerMeter;
+    std::vector<core::Vector3Double> damageGradientPerMeter;
 
     void resize(std::uint32_t cellCount) {
         if (basaltGradientPerMeter.size() != cellCount) {
             basaltGradientPerMeter.resize(cellCount);
             felsicGradientPerMeter.resize(cellCount);
             keelGradientPerMeter.resize(cellCount);
+            fabricGradientPerMeter.resize(cellCount);
+            damageGradientPerMeter.resize(cellCount);
         }
     }
 
@@ -45,10 +49,16 @@ struct CrustalScalarGradients {
                                        const CompactTectonicsGeometry& compactGeometry,
                                        std::span<const double> basaltMeters, std::span<const double> felsicMeters,
                                        std::span<const double> keelMeters,
-                                       std::span<const double> edgeRiftOpeningFactor = {}) noexcept {
+                                       std::span<const double> edgeRiftOpeningFactor = {},
+                                       std::span<const double> lithosphereFabric = {},
+                                       std::span<const double> brittleDamage = {}) noexcept {
         const double selfBasalt = basaltMeters[cellIndex];
         const double selfFelsic = felsicMeters[cellIndex];
         const double selfKeel = keelMeters[cellIndex];
+        const bool hasFabric = !lithosphereFabric.empty();
+        const double selfFabric = hasFabric ? lithosphereFabric[cellIndex] : 0.0;
+        const bool hasDamage = !brittleDamage.empty();
+        const double selfDamage = hasDamage ? brittleDamage[cellIndex] : 0.0;
         const double inverseArea = 1.0 / std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
         const std::size_t baseSlot = cellIndex * 6U;
         const std::uint32_t* neighborPointer = compactGeometry.cellIncidentNeighbors.data() + baseSlot;
@@ -66,6 +76,12 @@ struct CrustalScalarGradients {
         double keelGradientX = 0.0;
         double keelGradientY = 0.0;
         double keelGradientZ = 0.0;
+        double fabricGradientX = 0.0;
+        double fabricGradientY = 0.0;
+        double fabricGradientZ = 0.0;
+        double damageGradientX = 0.0;
+        double damageGradientY = 0.0;
+        double damageGradientZ = 0.0;
 
         for (std::uint8_t slot = 0U; slot < 6U; ++slot) {
             const std::uint32_t neighborIndex = neighborPointer[slot];
@@ -85,6 +101,18 @@ struct CrustalScalarGradients {
             keelGradientX += halfLengthTangent.coordinateX * keelDifference;
             keelGradientY += halfLengthTangent.coordinateY * keelDifference;
             keelGradientZ += halfLengthTangent.coordinateZ * keelDifference;
+            if (hasFabric) {
+                const double fabricDifference = lithosphereFabric[neighborIndex] - selfFabric;
+                fabricGradientX += halfLengthTangent.coordinateX * fabricDifference;
+                fabricGradientY += halfLengthTangent.coordinateY * fabricDifference;
+                fabricGradientZ += halfLengthTangent.coordinateZ * fabricDifference;
+            }
+            if (hasDamage) {
+                const double damageDifference = brittleDamage[neighborIndex] - selfDamage;
+                damageGradientX += halfLengthTangent.coordinateX * damageDifference;
+                damageGradientY += halfLengthTangent.coordinateY * damageDifference;
+                damageGradientZ += halfLengthTangent.coordinateZ * damageDifference;
+            }
         }
 
         const auto& normal = grid.cellDirections[cellIndex];
@@ -95,6 +123,12 @@ struct CrustalScalarGradients {
         basaltGradientPerMeter[cellIndex] = projectTangent(basaltGradientX, basaltGradientY, basaltGradientZ);
         felsicGradientPerMeter[cellIndex] = projectTangent(felsicGradientX, felsicGradientY, felsicGradientZ);
         keelGradientPerMeter[cellIndex] = projectTangent(keelGradientX, keelGradientY, keelGradientZ);
+        if (hasFabric) {
+            fabricGradientPerMeter[cellIndex] = projectTangent(fabricGradientX, fabricGradientY, fabricGradientZ);
+        }
+        if (hasDamage) {
+            damageGradientPerMeter[cellIndex] = projectTangent(damageGradientX, damageGradientY, damageGradientZ);
+        }
     }
 
     // Fused parallel single-pass Green-Gauss gradient evaluation for basalt, felsic, and cratonic keel thicknesses.
@@ -116,23 +150,23 @@ struct CrustalScalarGradients {
             });
     }
 
-    // Division-free algebraically exact Darwish & Moukalled (2003) TVD face value for MC and Superbee limiters.
-    // Using a = |Delta_+|, b = |Delta_-| when Delta_+ * Delta_- > 0:
+    // Division-free algebraically exact Darwish & Moukalled (2003) signed TVD face value for MC and Superbee limiters.
+    // Strictly bounded inside [min(upwindValue, downwindValue), max(upwindValue, downwindValue)] for any signed scalar:
     //   0.5 * psi_MC(b/a) * Delta_+       = sign(Delta_+) * min(b, 0.25 * (a + b), a)
     //   0.5 * psi_Superbee(b/a) * Delta_+ = sign(Delta_+) * max(min(b, 0.5 * a), min(0.5 * b, a))
-    [[nodiscard]] static double evaluatePrecomputedTvdFaceValue(double upwindValue, double downwindValue,
-                                                                const core::Vector3Double& upwindGradient,
-                                                                const core::Vector3Double& scaledUpwindTangent,
-                                                                bool useCompressiveSuperbee) noexcept {
+    [[nodiscard]] static double evaluatePrecomputedSignedTvdFaceValue(double upwindValue, double downwindValue,
+                                                                      const core::Vector3Double& upwindGradient,
+                                                                      const core::Vector3Double& scaledUpwindTangent,
+                                                                      bool useCompressiveSuperbee) noexcept {
         const double downwindDifference = downwindValue - upwindValue;
         if (!(std::abs(downwindDifference) > 1.0e-30)) {
-            return std::max(0.0, upwindValue);
+            return upwindValue;
         }
         const double projectedGradientDifference = core::computeDotProduct(upwindGradient, scaledUpwindTangent);
         const double farUpwindDifference = 2.0 * projectedGradientDifference - downwindDifference;
         if (!((farUpwindDifference > 0.0 && downwindDifference > 0.0) ||
               (farUpwindDifference < 0.0 && downwindDifference < 0.0))) {
-            return std::max(0.0, upwindValue);
+            return upwindValue;
         }
         const double downwindMagnitude = std::abs(downwindDifference);
         const double farUpwindMagnitude = std::abs(farUpwindDifference);
@@ -142,7 +176,15 @@ struct CrustalScalarGradients {
                            std::min(0.5 * farUpwindMagnitude, downwindMagnitude))
                 : std::min({farUpwindMagnitude, 0.25 * (downwindMagnitude + farUpwindMagnitude), downwindMagnitude});
         const double limitedIncrement = downwindDifference > 0.0 ? limitedMagnitude : -limitedMagnitude;
-        return std::max(0.0, upwindValue + limitedIncrement);
+        return upwindValue + limitedIncrement;
+    }
+
+    [[nodiscard]] static double evaluatePrecomputedTvdFaceValue(double upwindValue, double downwindValue,
+                                                                const core::Vector3Double& upwindGradient,
+                                                                const core::Vector3Double& scaledUpwindTangent,
+                                                                bool useCompressiveSuperbee) noexcept {
+        return std::max(0.0, evaluatePrecomputedSignedTvdFaceValue(upwindValue, downwindValue, upwindGradient,
+                                                                   scaledUpwindTangent, useCompressiveSuperbee));
     }
 
     [[nodiscard]] static double evaluateUnstructuredTvdFaceValue(const world::voronoiSphere::VoronoiSphereEdge& edge,

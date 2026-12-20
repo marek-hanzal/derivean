@@ -2081,10 +2081,17 @@ void checkFourPillarPlateTectonicsInvariants(int& failures) {
         const auto& firstEdge = grid.edges[grid.cellIncidentEdgeIndices[0U][0U]];
         const std::uint32_t basinNeighbor =
             (firstEdge.firstCellIndex == 0U) ? firstEdge.secondCellIndex : firstEdge.firstCellIndex;
+        const auto& secondEdge = grid.edges[grid.cellIncidentEdgeIndices[0U][1U]];
+        const std::uint32_t thinVeneerNeighbor =
+            (secondEdge.firstCellIndex == 0U) ? secondEdge.secondCellIndex : secondEdge.firstCellIndex;
         denudationColumns->felsicThicknessMeters[basinNeighbor] = 18'000.0;
         denudationColumns->felsicMassKilograms[basinNeighbor] =
             18'000.0 * felsicDensity * grid.cellAreasSquareMeters[basinNeighbor];
         denudationColumns->cratonicKeelThicknessMeters[basinNeighbor] = 72'000.0;
+        // Thin < 500 m pelagic felsic spray on oceanic floor must receive exact 0.0 denudation leakage.
+        denudationColumns->felsicThicknessMeters[thinVeneerNeighbor] = 200.0;
+        denudationColumns->felsicMassKilograms[thinVeneerNeighbor] =
+            200.0 * felsicDensity * grid.cellAreasSquareMeters[thinVeneerNeighbor];
 
         auto evaluateDenudation = [&](double peakFelsicMeters) {
             denudationColumns->felsicThicknessMeters[0U] = peakFelsicMeters;
@@ -2566,9 +2573,9 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
             "preserves 35 km shields");
     }
 
-    // 5. Hot Archean fractal TTG proto-craton nucleation (Bedard 2006; Condie 2005; Moyen & Martin 2012):
-    //    grows felsic proto-craton conservatively over hot mantle plumes with positive fractal fabric, and shuts off
-    //    identically below 1750 K or when lithosphereFabric == 0 (uniform control).
+    // 5. Hot early-Archean fractal TTG proto-craton nucleation (Bedard 2006; Condie 2005; Moyen & Martin 2012):
+    //    grows felsic proto-craton conservatively over hot mantle plumes with sharp fractal fabric peaks, and shuts
+    //    off identically below 1810 K or when lithosphereFabric == 0 (uniform control).
     auto runArcheanTtgCheck = [&](double ambientMantleTemperature, double plumeExcessKelvin, double fabricValue) {
         auto columns = planetColumns::initializePlanetColumns(uniformParameters);
         const auto& grid = *columns->grid;
@@ -2604,7 +2611,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
         const auto balanceBefore = planetColumns::computePlanetColumnBalance(*columns);
         columnTectonics::CrustalDifferentiationWorkspace workspace{};
         columnTectonics::ColumnTectonicsStepSummary summary{};
-        const double ttgRateFactor = 1.0 - std::exp(-(10.0e6 * chronology::secondsPerJulianYear) /
+        const double ttgRateFactor = 1.0 - std::exp(-(20.0e6 * chronology::secondsPerJulianYear) /
                                                     columnTectonics::archeanTtgDifferentiationTimescaleSeconds);
         columnTectonics::differentiateCrustalColumnsSubstep(*columns, 0.0, 0.0, workspace, summary, nullptr, nullptr,
                                                             ttgRateFactor);
@@ -2619,16 +2626,16 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
                                                           relativeEnergyDrift};
     };
 
-    const auto [hotFelsic, hotKeel, hotMassDrift, hotEnergyDrift] = runArcheanTtgCheck(1810.0, 60.0, 0.60);
-    const auto [coolFelsic, coolKeel, coolMassDrift, coolEnergyDrift] = runArcheanTtgCheck(1640.0, 60.0, 0.60);
+    const auto [hotFelsic, hotKeel, hotMassDrift, hotEnergyDrift] = runArcheanTtgCheck(1840.0, 60.0, 0.80);
+    const auto [coolFelsic, coolKeel, coolMassDrift, coolEnergyDrift] = runArcheanTtgCheck(1680.0, 60.0, 0.80);
     const auto [uniformFelsic, uniformKeel, uniformMassDrift, uniformEnergyDrift] =
-        runArcheanTtgCheck(1810.0, 60.0, 0.0);
+        runArcheanTtgCheck(1840.0, 60.0, 0.0);
     requireSimulationCondition(
         failures,
         hotFelsic > 500.0 && hotKeel > 100.0 && hotMassDrift < 1.0e-13 && hotEnergyDrift < 1.0e-13 &&
             coolFelsic == 0.0 && coolKeel == 0.0 && uniformFelsic == 0.0 && uniformKeel == 0.0 &&
             coolMassDrift < 1.0e-13 && uniformMassDrift < 1.0e-13,
-        "Archean fractal TTG nucleation grows proto-cratons conservatively at T_m > 1750 K with positive fabric "
+        "Archean fractal TTG nucleation grows proto-cratons conservatively at T_m > 1810 K with sharp fabric peaks "
         "and shuts off cleanly in cool mantle or uniform seed==0 control");
 
     // 6. Stokes descending-slab mantle drag (Forsyth & Uyeda 1975; Conrad & Lithgow-Bertelloni 2002; Buffett &

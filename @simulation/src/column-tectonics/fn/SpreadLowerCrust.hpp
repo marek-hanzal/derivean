@@ -138,11 +138,11 @@ struct LowerCrustalSpreadingWorkspace {
     const std::uint32_t receiver = firstIsDonor ? second : first;
     const double receiverFelsic = columns.felsicThicknessMeters[receiver];
     const double donorExcess = cellExcessOrogenThicknessMeters[donor];
-    if (!(receiverFelsic > 10.0) || !(donorExcess > 0.0)) {
+    if (!(receiverFelsic > 500.0) || !(donorExcess > 0.0)) {
         return 0.0;
     }
-    const double continentalConfinement =
-        receiverFelsic / (receiverFelsic + lowerCrustContinentalConfinementScaleMeters);
+    const double confinementRatio = receiverFelsic / (receiverFelsic + lowerCrustContinentalConfinementScaleMeters);
+    const double continentalConfinement = confinementRatio * confinementRatio;
     const double diffusivity = continentalConfinement * cellBaseDiffusivitySquareMetersPerSecond[donor];
     const double drivingDrop = std::min(std::abs(felsicDifference), donorExcess);
     const double rawMass =

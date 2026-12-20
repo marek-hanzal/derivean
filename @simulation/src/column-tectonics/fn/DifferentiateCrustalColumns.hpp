@@ -1,4 +1,4 @@
-// Cohesive parallel sparse Jacobi crustal differentiation owner (~625 lines): mid-ocean ridge decompression basalt
+// Cohesive parallel sparse Jacobi crustal differentiation owner (~635 lines): mid-ocean ridge decompression basalt
 // emplacement, convergent subduction basalt recycling, Kay & Kay (1993) / Houseman & Molnar (1997) / Krystopowicz &
 // Currie (2013) nonlinear RT lower-crustal eclogite delamination, Bedard (2006) / Condie (2005) fractal Archean plume
 // TTG proto-craton nucleation, and broad Stern (2002) / Profeta et al. (2015) overriding-plate arc melt routing via
@@ -204,10 +204,10 @@ inline void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
                     (subductionRateFactor > 0.0) && (felsicThickness > lowerCrustDelaminationFelsicThresholdMeters);
 
                 if (!needsBasaltSubduction && !needsFelsicDelamination) {
-                    // Hot Archean plume / oceanic-plateau TTG proto-craton nucleation (Bedard 2006; Condie 2005;
-                    // Moyen & Martin 2012): strictly gated by hot Archean mantle (> 1750 K), buoyant thermal upwelling
-                    // (> +15 K above global mean), and positive fractal lithosphereFabric (> 0.12), yielding irregular
-                    // chunky Archean shields conservatively from mantle mass and shutting off as the mantle cools.
+                    // Hot early-Archean plume / oceanic-plateau TTG proto-craton nucleation (Bedard 2006; Condie
+                    // 2005; Moyen & Martin 2012): strictly gated by hot Archean mantle (> 1810 K), buoyant upwelling
+                    // (> +25 K above global mean), and sharp fractal fabric peaks (> 0.40) with continuous fractal
+                    // relief modulation so compact irregular proto-cratons nucleate without flat plateau balloons.
                     if (archeanTtgRateFactor > 0.0 && lithosphereThickness > 8'000.0) {
                         const double mantleTemperature = columns.mantleTemperatureKelvin[cellIndex];
                         const double archeanTemperatureGate =
@@ -216,11 +216,16 @@ inline void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
                         const double plumeUpwellingGate = evaluateSmoothStep(
                             ((mantleTemperature - meanMantleTemperature) - archeanTtgPlumeExcessThresholdKelvin) /
                             archeanTtgPlumeExcessRampKelvin);
-                        const double fabricGate = evaluateSmoothStep(
-                            (columns.lithosphereFabric[cellIndex] - archeanTtgFabricThreshold) / archeanTtgFabricRamp);
+                        const double fabricValue = columns.lithosphereFabric[cellIndex];
+                        const double fabricGate =
+                            evaluateSmoothStep((fabricValue - archeanTtgFabricThreshold) / archeanTtgFabricRamp);
                         const double combinedGate = archeanTemperatureGate * plumeUpwellingGate * fabricGate;
                         if (combinedGate > 1.0e-4) {
-                            const double targetTtgThickness = archeanTtgTargetThicknessMeters * fabricGate;
+                            const double fractalExcess = std::clamp((fabricValue - archeanTtgFabricThreshold) /
+                                                                        std::max(1.0 - archeanTtgFabricThreshold, 0.1),
+                                                                    0.0, 1.0);
+                            const double targetTtgThickness =
+                                archeanTtgTargetThicknessMeters * fabricGate * (0.45 + 0.55 * fractalExcess);
                             if (felsicThickness < targetTtgThickness) {
                                 const double liquidFraction = columns.surfaceLiquidFraction[cellIndex];
                                 const double solidFraction =

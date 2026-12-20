@@ -55,7 +55,7 @@ inline constexpr double youngRidgeLithosphereThicknessMeters = 6'000.0;
 // Oceanic subduction recycling, lower-crustal eclogite delamination, and arc felsic differentiation (Rapp & Watson
 // 1995; Moyen & Martin 2012; Ito & Kennedy 1971; Stern 2002; Stern & Scholl 2010; Jagoutz & Kelemen 2015; Profeta et
 // al. 2015; Kay & Kay 1993; Houseman & Molnar 1997; Krystopowicz & Currie 2013): excess thickened basalt (> 9-11 km)
-// recycles into mantle while 11% of subducting mafic flux differentiates into overriding-plate volcanic arcs capped
+// recycles into mantle while 9.5% of subducting mafic flux differentiates into overriding-plate volcanic arcs capped
 // hydrostatically at 36 km felsic (~43 km total arc crust; higher Himalayan roots build strictly via continental
 // collision), and overthickened collisional crust (> 48 km felsic) undergoes nonlinear Rayleigh-Taylor eclogite
 // delamination conservatively back into the mantle so peaks stay capped physically near ~7-9.5 km across L5..L6.
@@ -64,23 +64,23 @@ inline constexpr double lowerCrustEclogiteAnatexisBasaltThresholdMeters = 11'000
 inline constexpr double lowerCrustDelaminationFelsicThresholdMeters = 48'000.0;
 inline constexpr double lowerCrustDelaminationNonlinearExcessScaleMeters = 8'000.0;
 inline constexpr double subductionRecyclingTimescaleSeconds = 4.0e6 * chronology::secondsPerJulianYear;
-inline constexpr double subductionArcFelsicConversionFraction = 0.11;
+inline constexpr double subductionArcFelsicConversionFraction = 0.095;
 inline constexpr double subductionVolcanicArcOffsetMeters = 140'000.0;
 inline constexpr double maximumArcMagmaticFelsicThicknessMeters = 36'000.0;
 inline constexpr double maximumFelsicCrustThicknessMeters = 65'000.0;
 
-// Hot Archean plume / oceanic-plateau TTG proto-craton differentiation (Bedard 2006; Condie 2005; Moyen & Martin
-// 2012): active strictly while mantle potential temperature exceeds 1750 K over buoyant upwellings (T_m - T_mean > 15
-// K) modulated by the advected Turcotte (1989) fractal lithosphereFabric, growing irregular chunky Archean proto-craton
-// cores conservatively from mantle mass before secular cooling hands crustal growth over to modern subduction arcs.
-inline constexpr double archeanTtgMinimumMantleTemperatureKelvin = 1750.0;
-inline constexpr double archeanTtgTemperatureRampKelvin = 80.0;
-inline constexpr double archeanTtgPlumeExcessThresholdKelvin = 15.0;
-inline constexpr double archeanTtgPlumeExcessRampKelvin = 35.0;
-inline constexpr double archeanTtgFabricThreshold = 0.12;
-inline constexpr double archeanTtgFabricRamp = 0.30;
-inline constexpr double archeanTtgTargetThicknessMeters = 24'000.0;
-inline constexpr double archeanTtgDifferentiationTimescaleSeconds = 120.0e6 * chronology::secondsPerJulianYear;
+// Hot early-Archean plume / oceanic-plateau TTG proto-craton nucleation (Bedard 2006; Condie 2005; Moyen & Martin
+// 2012): active strictly during the hot Archean (T_m > 1810 K) over buoyant upwellings (T_m - T_mean > 25 K) and
+// sharp fractal peaks (lithosphereFabric > 0.40), seeding compact irregular proto-craton terranes conservatively from
+// mantle mass without sealing rifting plumes or growing smooth Proterozoic plateau balloons.
+inline constexpr double archeanTtgMinimumMantleTemperatureKelvin = 1810.0;
+inline constexpr double archeanTtgTemperatureRampKelvin = 50.0;
+inline constexpr double archeanTtgPlumeExcessThresholdKelvin = 25.0;
+inline constexpr double archeanTtgPlumeExcessRampKelvin = 30.0;
+inline constexpr double archeanTtgFabricThreshold = 0.40;
+inline constexpr double archeanTtgFabricRamp = 0.16;
+inline constexpr double archeanTtgTargetThicknessMeters = 18'000.0;
+inline constexpr double archeanTtgDifferentiationTimescaleSeconds = 180.0e6 * chronology::secondsPerJulianYear;
 
 // Bourdin-Francfort-Marigo (2000, 2008) AT1 phase-field plate-boundary regularization length l_0 = 90 km: distributes
 // flexural trench/orogen damage transitions smoothly across ~150-220 km boundary belts (~1-2 L6 cells, matching
@@ -93,9 +93,9 @@ inline constexpr double plateBoundaryPhaseFieldWidthMeters = 90'000.0;
 // Brandon 2002; Christensen & Mooney 1995): dead mountain belts above the ~32 km cratonic shield freeboard (25 km
 // felsic + 7 km lower basalt) erode into adjacent continental basins and shelves without leaking across bare 0 km
 // abyssal ocean margins, building flat bimodal shields while active convergent orogens continue towering to +4..+7 km.
-inline constexpr double lowerCrustContinentalConfinementScaleMeters = 4'000.0;
-inline constexpr double continentalPlatformBaseThicknessMeters = 25'000.0;
-inline constexpr double continentalDenudationDiffusivitySquareMetersPerSecond = 4.5e-5;
+inline constexpr double lowerCrustContinentalConfinementScaleMeters = 5'000.0;
+inline constexpr double continentalPlatformBaseThicknessMeters = 27'000.0;
+inline constexpr double continentalDenudationDiffusivitySquareMetersPerSecond = 1.6e-5;
 inline constexpr double bulkContinentalRadiogenicHeatProductionWattsPerCubicMeter = 0.8e-6;
 inline constexpr double continentalCrustThermalConductivityWattsPerMeterKelvin = 2.5;
 inline constexpr double lowerCrustReferenceViscosityPascalSeconds =
@@ -140,14 +140,14 @@ inline constexpr double cratonicFelsicStiffeningScaleMeters = 20'000.0;
 // fault plastic slip rate v_slip = eps_dot_plastic * d_e normalized by physical weakening offset L_weak = 33 km
 // (canceling edge center distance d_e identically across L4..L7) and anneals thermally via Bercovici & Ricard (2014).
 inline constexpr std::uint32_t viscoPlasticPicardIterationCount = 8U;
-inline constexpr double tectonicEffectiveYieldCohesionPascals = 1.7e6;
-inline constexpr double tectonicEffectiveYieldSaturationPascals = 14.5e6;
+inline constexpr double tectonicEffectiveYieldCohesionPascals = 1.45e6;
+inline constexpr double tectonicEffectiveYieldSaturationPascals = 12.8e6;
 inline constexpr double tectonicEffectiveYieldOverburdenScalePascals = 300.0e6;
-inline constexpr double cratonicYieldStiffeningFactor = 5.0;
+inline constexpr double cratonicYieldStiffeningFactor = 4.5;
 inline constexpr double cratonicSutureKeelScaleMeters = 40'000.0;
 inline constexpr double fractalFabricYieldStrengthAmplitude = 0.35;
 inline constexpr double damageYieldWeakeningFraction = 0.80;
-inline constexpr double damageLocalizationSlipLengthMeters = 33'000.0;
+inline constexpr double damageLocalizationSlipLengthMeters = 48'000.0;
 inline constexpr double cratonicSutureHealingTimescaleSeconds = 30.0e6 * chronology::secondsPerJulianYear;
 
 // Numerical CFL overflow guard only (must never activate on physical terrestrial runs, where v_p ~ 1-12 cm/yr).

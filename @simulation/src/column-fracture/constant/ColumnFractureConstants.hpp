@@ -61,12 +61,12 @@ inline constexpr double membraneSolverCascadeTolerance = 5.0e-4;
 inline constexpr double membraneSolverFinalTolerance = 1.0e-4;
 
 // Thermally activated lithospheric damage healing reconciled with Bercovici & Ricard (2012, 2014) and docs/credits.md:
-// 18 Myr base healing at 940 K (E_h = 180 kJ/mol) with Zener grain-growth pinning Z(D) = (1 - 0.65 D^3)^2 (~8.1x
-// slowdown at D = 0.999 -> ~145-230 Myr dormant shear-zone inheritance while abandoned oceanic cracks heal cleanly
-// instead of persisting for >5 Gyr).
+// 18 Myr base healing at 940 K (E_h = 180 kJ/mol) with Zener grain-growth pinning Z(D) = (1 - 0.50 D^3)^2 (4.0x
+// slowdown at D = 0.999 -> ~72 Myr dormant shear-zone inheritance while abandoned oceanic cracks heal cleanly
+// instead of persisting across entire ocean basins).
 inline constexpr double referenceDamageHealingTemperatureKelvin = 940.0;
 inline constexpr double referenceDamageHealingTimescaleSeconds = 18.0e6 * chronology::secondsPerJulianYear;
 inline constexpr double damageHealingActivationEnergyJoulesPerMole = 1.80e5;
-inline constexpr double zenerPinningCoefficient = 0.65;
+inline constexpr double zenerPinningCoefficient = 0.50;
 
 } // namespace derivean::simulation::columnFracture

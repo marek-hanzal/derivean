@@ -21,8 +21,8 @@ inline constexpr std::uint32_t maximumSeedHarmonicDegree = 10U;
 inline constexpr double seedSpectrumAmplitudeExponent = 1.25;
 inline constexpr std::uint32_t fractalFabricOctaveCount = 6U;
 inline constexpr std::uint32_t fractalFabricWavesPerOctave = 18U;
-inline constexpr double fractalFabricBaseAngularFrequency = 3.0;
-inline constexpr double fractalFabricHurstExponent = 0.70;
+inline constexpr double fractalFabricBaseAngularFrequency = 6.0;
+inline constexpr double fractalFabricHurstExponent = 0.45;
 
 namespace detail {
 
