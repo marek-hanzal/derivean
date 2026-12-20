@@ -6,10 +6,10 @@ PlanetControl::Result PlanetControl::play() {
     engine::planetRun::Configuration defaults{};
     auto started = start(defaults);
     if (started) {
-        // Opening orbital viewpoint frames the sunlit hemisphere and hot-vs-cooler thermal contrast cleanly.
+        // Opening orbital viewpoint frames the sunlit hemisphere with elevation map active by default.
         view_ = engine::planetView::setViewSphericalAngles(view_, 0.55, 0.28);
         view_.zoom = 1.0;
-        view_.layer = engine::planetView::Layer::natural;
+        view_.layer = engine::planetView::Layer::elevation;
         view_.daylight = true;
     }
     return started;

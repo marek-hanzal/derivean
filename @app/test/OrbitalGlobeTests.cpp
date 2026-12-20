@@ -97,8 +97,8 @@ bool verifyOrbitalGlobe(render::device::GraphicsDevice&) {
             return frame.download();
         };
 
-        // 1. Natural orbital globe defaults to daylight=true with matte reflectance + Planck blackbody emission.
-        passed = scene.planet.view().daylight;
+        // 1. Natural orbital globe with daylight=true shows matte reflectance + Planck blackbody emission.
+        passed = scene.planet.view().daylight && scene.planet.setLayer(engine::planetView::Layer::natural).has_value();
         const auto naturalSurface = renderAndCheck("natural-globe");
         passed &= (naturalSurface != nullptr);
         if (passed) {

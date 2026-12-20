@@ -76,31 +76,25 @@ bool runMapPointOfInterestVerification(render::device::GraphicsDevice& graphics)
         return fail("Failed to initialize and evolve Seed 42 planet.");
     }
 
-    // 1. P toggles Globe -> 2:1 Flat Map in Orbital view with ZERO bottom hint blurb and live POI pins + Atlas labels.
+    // 1. P toggles Globe -> 2:1 Flat Map in Orbital view with ZERO bottom hint blurb and clean default map
+    //    (POI pins, bolide markers, and cartographic atlas labels OFF by default; elevation layer active by default).
     sendKeyDown(desktop, SDLK_P, SDL_KMOD_NONE, SDL_SCANCODE_P);
     if (!scene.planet.view().flatMap || !drawTestFrame(graphics, desktop, scene)) {
         return fail("P failed to switch Orbital Globe to 2:1 Flat Map.");
+    }
+    if (scene.planet.view().layer != engine::planetView::Layer::elevation) {
+        return fail("Expected default map layer to be Elevation.");
     }
     auto* terrainStatus = desktop.document()->GetElementById("localTerrainStatus");
     if (terrainStatus != nullptr && (terrainStatus->IsVisible(true) || !terrainStatus->GetInnerRML().empty())) {
         return fail("Bottom map hint blurb must be completely removed on 2:1 map.");
     }
-    if (desktop.visiblePointOfInterestClusterCount() == 0U || !desktop.atlasLabelsVisible() ||
-        desktop.visibleAtlasLabelCount() == 0U) {
-        return fail("Expected visible POI pins and cartographic atlas labels on 2:1 map.");
+    if (desktop.visiblePointOfInterestClusterCount() != 0U || desktop.atlasLabelsVisible() ||
+        desktop.bolideMarkersVisible()) {
+        return fail("Expected POI pins, bolide markers, and atlas labels to start OFF by default on 2:1 map.");
     }
 
-    // 2. A toggles cartographic atlas labels OFF and back ON cleanly.
-    sendKeyDown(desktop, SDLK_A, SDL_KMOD_NONE, SDL_SCANCODE_A);
-    if (desktop.atlasLabelsVisible() || desktop.document()->GetElementById("atlasLabelLayer")->IsVisible(true)) {
-        return fail("A failed to hide cartographic atlas labels.");
-    }
-    sendKeyDown(desktop, SDLK_A, SDL_KMOD_NONE, SDL_SCANCODE_A);
-    if (!desktop.atlasLabelsVisible() || !desktop.document()->GetElementById("atlasLabelLayer")->IsVisible(true)) {
-        return fail("Second A failed to restore cartographic atlas labels.");
-    }
-
-    // 3. L opens Map Legend showing all 5 categories (including 0-count rows) and working All/None/category filters.
+    // 2. L opens Map Legend showing all 5 categories (including 0-count rows) and working All/None/category filters.
     sendKeyDown(desktop, SDLK_L, SDL_KMOD_NONE, SDL_SCANCODE_L);
     if (!desktop.legendPanelVisible() || !desktop.document()->GetElementById("legendPanel")->IsVisible(true)) {
         return fail("L failed to open #legendPanel.");
@@ -111,9 +105,12 @@ bool runMapPointOfInterestVerification(render::device::GraphicsDevice& graphics)
             return fail("Missing POI category filter row in #legendPanel (0-count rows must remain visible).");
         }
     }
-    if (!desktop.bolideMarkersVisible() || !clickElementByIdentifier(desktop, "poiFilter_bolides") ||
-        desktop.bolideMarkersVisible() || !clickElementByIdentifier(desktop, "poiFilter_bolides") ||
+    if (!clickElementByIdentifier(desktop, "poiFilterAll") || desktop.visiblePointOfInterestClusterCount() == 0U ||
         !desktop.bolideMarkersVisible()) {
+        return fail("All quick filter did not enable POI pins and bolide markers in 1 click.");
+    }
+    if (!clickElementByIdentifier(desktop, "poiFilter_bolides") || desktop.bolideMarkersVisible() ||
+        !clickElementByIdentifier(desktop, "poiFilter_bolides") || !desktop.bolideMarkersVisible()) {
         return fail("poiFilter_bolides failed to toggle bolide marker visibility.");
     }
     if (!clickElementByIdentifier(desktop, "poiFilterNone") || desktop.visiblePointOfInterestClusterCount() != 0U ||
@@ -123,6 +120,21 @@ bool runMapPointOfInterestVerification(render::device::GraphicsDevice& graphics)
     if (!clickElementByIdentifier(desktop, "poiFilterAll") || desktop.visiblePointOfInterestClusterCount() == 0U ||
         !desktop.bolideMarkersVisible()) {
         return fail("All quick filter did not restore POI pins and bolide markers in 1 click.");
+    }
+
+    // 3. A toggles cartographic atlas labels ON and back OFF cleanly.
+    sendKeyDown(desktop, SDLK_A, SDL_KMOD_NONE, SDL_SCANCODE_A);
+    if (!desktop.atlasLabelsVisible() || desktop.visibleAtlasLabelCount() == 0U ||
+        !desktop.document()->GetElementById("atlasLabelLayer")->IsVisible(true)) {
+        return fail("A failed to show cartographic atlas labels.");
+    }
+    sendKeyDown(desktop, SDLK_A, SDL_KMOD_NONE, SDL_SCANCODE_A);
+    if (desktop.atlasLabelsVisible() || desktop.document()->GetElementById("atlasLabelLayer")->IsVisible(true)) {
+        return fail("Second A failed to hide cartographic atlas labels.");
+    }
+    sendKeyDown(desktop, SDLK_A, SDL_KMOD_NONE, SDL_SCANCODE_A);
+    if (!desktop.atlasLabelsVisible() || !desktop.document()->GetElementById("atlasLabelLayer")->IsVisible(true)) {
+        return fail("Third A failed to restore cartographic atlas labels.");
     }
 
     // Center flat map on the active volcanic/tectonic hemisphere so Volcanoes, Faults, Peaks & Basins cluster cleanly.

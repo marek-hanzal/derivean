@@ -191,8 +191,10 @@ class DiagnosticHud final : public Rml::EventListener {
     bool surfaceLookCaptured_ = false;
     bool legendPanelVisible_ = false;
     bool mapLayersPanelVisible_ = false;
-    bool atlasLabelsVisible_ = true;
-    engine::planetPointOfInterest::PointOfInterestFilter pointOfInterestFilter_{};
+    bool atlasLabelsVisible_ = false;
+    engine::planetPointOfInterest::PointOfInterestFilter pointOfInterestFilter_{
+        .enabledCategories = {{false, false, false, false, false}},
+    };
     std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog> lastPointOfInterestCatalog_;
     engine::planetView::View lastOverlayView_{};
     std::optional<std::uint32_t> lastSelectedColumnIndex_;
@@ -204,7 +206,7 @@ class DiagnosticHud final : public Rml::EventListener {
     std::optional<engine::surfaceBolides::UpcomingBolideForecast> lastUpcomingBolide_;
     engine::surfaceBolides::ExactBolideTimestamp lastEffectiveBolideTimestamp_{};
     bool incomingBolideMarkerVisible_ = false;
-    bool bolideMarkersVisible_ = true;
+    bool bolideMarkersVisible_ = false;
     bool bolidePopoverOpen_ = false;
     std::uint64_t lastBolidePinClickNanoseconds_ = 0U;
     bool dragging_ = false;
