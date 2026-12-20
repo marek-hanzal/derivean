@@ -69,10 +69,10 @@ bool runMapPointOfInterestVerification(render::device::GraphicsDevice& graphics)
     configuration.seed = 42U;
     configuration.surfaceRefinements = 4U;
     configuration.stepCount = 4568U;
-    configuration.targetStep = 0U;
+    configuration.targetStep = 150U;
     configuration.mixingAmplitude = 0.05;
-    if (!scene.planet.start(configuration) || !waitPlanetReady(scene.planet) || !scene.planet.advance(2U) ||
-        !waitPlanetReady(scene.planet) || !drawTestFrame(graphics, desktop, scene)) {
+    if (!scene.planet.start(configuration) || !waitPlanetReady(scene.planet) ||
+        !drawTestFrame(graphics, desktop, scene)) {
         return fail("Failed to initialize and evolve Seed 42 planet.");
     }
 

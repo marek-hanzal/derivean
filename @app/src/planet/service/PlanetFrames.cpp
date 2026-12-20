@@ -156,7 +156,7 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
         const bool activeMapViewReady =
             cachedSurfaceMap_ &&
             render::world::isPlanetSurfaceMapViewReady(*cachedSurfaceMap_, activeOverlayMode, view_.vectorOverlay);
-        const bool isLiveStepping = allowAsynchronousPreparation || status.phase == engine::planetRun::Phase::running;
+        const bool isLiveStepping = status.phase == engine::planetRun::Phase::running;
         const bool needsPointsOfInterestNow =
             !isLiveStepping && (cachedPointOfInterestRunIdentity_ != status.runIdentity ||
                                 cachedPointOfInterestRevision_ != revision || !cachedPointOfInterestCatalog_);
@@ -166,16 +166,17 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
             if (!mapPreparationWorker_) {
                 mapPreparationWorker_ = std::make_unique<PlanetMapPreparationWorker>();
             }
-            if (allowAsynchronousPreparation || status.phase == engine::planetRun::Phase::running) {
+            if (allowAsynchronousPreparation || isLiveStepping) {
                 // During live Deep-Time stepping, build ONLY the active diagnostic layer + vector overlay so map
-                // updates stay fluid on every Deep-Time step.
-                const render::world::PlanetSurfaceMapBuildOptions liveBuildOptions{
-                    .buildAllDiagnosticLayers = false,
+                // updates stay fluid on every Deep-Time step. Once paused, build all layers and POIs immediately on
+                // the background worker without waiting for an idle refinement delay.
+                const render::world::PlanetSurfaceMapBuildOptions asyncBuildOptions{
+                    .buildAllDiagnosticLayers = !isLiveStepping,
                     .activeOverlayMode = activeOverlayMode,
                     .activeVectorOverlayMode = view_.vectorOverlay,
                 };
                 mapPreparationWorker_->requestLatest(status.runIdentity, revision, status.configuration.seed,
-                                                     status.snapshot, liveBuildOptions);
+                                                     status.snapshot, asyncBuildOptions);
             } else {
                 const render::world::PlanetSurfaceMapBuildOptions exactBuildOptions{
                     .buildAllDiagnosticLayers = true,

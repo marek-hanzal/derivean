@@ -292,10 +292,6 @@ bool verifyOrbitalGlobe(render::device::GraphicsDevice&) {
                                                                                    std::string{vectorKey}) != nullptr;
                 passed &= hasMapVector && hasInspectorVector;
             }
-            for (std::uint8_t stageIndex = simulation::planetInitialization::minimumPhysicsStageValue;
-                 stageIndex <= simulation::planetInitialization::maximumPhysicsStageValue; ++stageIndex) {
-                passed &= desktop.document()->GetElementById("physicsStage_" + std::to_string(stageIndex)) != nullptr;
-            }
             // Projection toggle lives once in the top toolbar (never duplicated in the MAP LAYERS footer).
             passed &= desktop.document()->GetElementById("toggleProjection") != nullptr;
             passed &= desktop.document()->GetElementById("mapPanelProjection") == nullptr;

@@ -261,9 +261,9 @@ bool verifyVolumetricPlumeGpu(render::device::GraphicsDevice& graphicsDevice) {
         const std::vector<double> flatElevations(cellCount, 0.0);
         const std::vector<double> hotDryTemperatures(cellCount, 1'340.0);
         const std::vector<glm::vec3> rockAlbedos(cellCount, glm::vec3{0.22f, 0.20f, 0.18f});
-        PlanetarySurfaceRelief dryPlanetary = buildPlanetarySurfaceRelief(
-            crustGrid, plumeTestPlanetRadiusMeters, flatElevations, hotDryTemperatures, rockAlbedos, true, {}, {}, {},
-            false, 0U, {}, nullptr, nullptr, nullptr, 1U, 7U, 42U);
+        PlanetarySurfaceRelief dryPlanetary =
+            buildPlanetarySurfaceRelief(crustGrid, plumeTestPlanetRadiusMeters, flatElevations, hotDryTemperatures,
+                                        rockAlbedos, true, {}, {}, {}, false, 0U, {}, nullptr, nullptr, 1U, 7U, 42U);
         SurfaceRelief dryRelief{};
         dryRelief.planetaryCells = std::make_shared<const PlanetarySurfaceRelief>(dryPlanetary);
         const auto dryContext = render::world::makeChunkMagmaCrustContext(dryRelief, dryRelief.planetaryCells.get(),

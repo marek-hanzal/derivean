@@ -6,7 +6,6 @@
 #include "desktop/schema/DesktopScene.hpp"
 #include "frame-capture/service/PresentedFrame.hpp"
 #include "geography/fn/GeographicCoordinates.hpp"
-#include "matter/fn/ColumnGeometry.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-walls/fn/MergeRegionalSurfaceWalls.hpp"
@@ -124,67 +123,41 @@ void saveProofPng(const PresentedFrame::Surface& surface, const std::filesystem:
 }
 
 void logCrustalSurfaceDiagnostics(const engine::planetRun::Snapshot& snapshot) {
-    if (!snapshot.crustalSurface) {
+    const auto* columns = snapshot.columns();
+    if (columns == nullptr || columns->columnCount() == 0U) {
         return;
     }
-    const auto& crustal = *snapshot.crustalSurface;
-    float minimumElevation = 1.0e9f;
-    float maximumElevation = -1.0e9f;
-    float minimumSkin = 1.0e9f;
-    float maximumSkin = -1.0e9f;
-    float maximumDamage = 0.0f;
-    float maximumLavaThickness = 0.0f;
+    double minimumElevation = 1.0e9;
+    double maximumElevation = -1.0e9;
+    double minimumSkin = 1.0e9;
+    double maximumSkin = -1.0e9;
+    double maximumDamage = 0.0;
+    double maximumBasaltMeters = 0.0;
+    double maximumFelsicMeters = 0.0;
     std::uint32_t hotSkinCells = 0U;
-    std::array<float, 4U> maximumLayerThicknessMeters{};
-    std::array<std::uint32_t, 8U> topSpeciesCounts{};
-    std::array<std::uint32_t, 8U> lowerSpeciesCounts{};
-    std::array<std::uint32_t, 8U> upperSpeciesCounts{};
-    std::uint32_t lavaCells = 0U;
-    for (std::uint32_t cell = 0U; cell < crustal.cellCount; ++cell) {
-        minimumElevation = std::min(minimumElevation, crustal.surfaceElevationMeters[cell]);
-        maximumElevation = std::max(maximumElevation, crustal.surfaceElevationMeters[cell]);
-        minimumSkin = std::min(minimumSkin, crustal.surfaceSkinTemperatureKelvin[cell]);
-        maximumSkin = std::max(maximumSkin, crustal.surfaceSkinTemperatureKelvin[cell]);
-        if (crustal.surfaceSkinTemperatureKelvin[cell] > 700.0f) {
+    std::uint32_t felsicCells = 0U;
+    const std::uint32_t cellCount = columns->columnCount();
+    for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
+        minimumElevation = std::min(minimumElevation, columns->elevationMeters[cell]);
+        maximumElevation = std::max(maximumElevation, columns->elevationMeters[cell]);
+        minimumSkin = std::min(minimumSkin, columns->surfaceTemperatureKelvin[cell]);
+        maximumSkin = std::max(maximumSkin, columns->surfaceTemperatureKelvin[cell]);
+        if (columns->surfaceTemperatureKelvin[cell] > 700.0) {
             ++hotSkinCells;
         }
-        maximumDamage = std::max(maximumDamage, crustal.plasticDamage[cell]);
-        maximumLavaThickness = std::max(maximumLavaThickness, crustal.emplacedSurfaceFluidThicknessMeters[cell]);
-        if (crustal.emplacedSurfaceFluidThicknessMeters[cell] > 0.1f) {
-            ++lavaCells;
-        }
-        std::uint8_t topSpecies = 0U;
-        for (int layer = 3; layer >= 0; --layer) {
-            const auto layerIndex = static_cast<std::size_t>(layer);
-            const float thickness = crustal.layerThicknessMeters[layerIndex][cell];
-            maximumLayerThicknessMeters[layerIndex] = std::max(maximumLayerThicknessMeters[layerIndex], thickness);
-            if (thickness > 1.0f && topSpecies == 0U) {
-                topSpecies = crustal.layerPrimarySpeciesKeys[layerIndex][cell];
-            }
-        }
-        if (topSpecies < topSpeciesCounts.size()) {
-            ++topSpeciesCounts[topSpecies];
-        }
-        if (crustal.layerThicknessMeters[1U][cell] > 1.0f &&
-            crustal.layerPrimarySpeciesKeys[1U][cell] < lowerSpeciesCounts.size()) {
-            ++lowerSpeciesCounts[crustal.layerPrimarySpeciesKeys[1U][cell]];
-        }
-        if (crustal.layerThicknessMeters[2U][cell] > 1.0f &&
-            crustal.layerPrimarySpeciesKeys[2U][cell] < upperSpeciesCounts.size()) {
-            ++upperSpeciesCounts[crustal.layerPrimarySpeciesKeys[2U][cell]];
+        maximumDamage = std::max(maximumDamage, columns->brittleDamage[cell]);
+        maximumBasaltMeters = std::max(maximumBasaltMeters, columns->basaltThicknessMeters[cell]);
+        maximumFelsicMeters = std::max(maximumFelsicMeters, columns->felsicThicknessMeters[cell]);
+        if (columns->felsicThicknessMeters[cell] > 1'000.0) {
+            ++felsicCells;
         }
     }
-    std::printf(
-        "[unified-terrain] crustal-diagnostics level=%u cells=%u plateness=%.3f rigid=%.3f elevation=[%.0f, %.0f] m "
-        "skin=[%.0f, %.0f] K hot(>700K)=%u maximumDamage=%.3f maximumLava=%.1f m (cells=%u) "
-        "maximumThickness=%.0f/%.0f/%.0f/%.0f m topSpecies=%u/%u/%u/%u/%u/%u "
-        "lowerEclogite=%u upperFelsic=%u macroCraters=%zu\n",
-        crustal.subdivisionLevel, crustal.cellCount, crustal.platenessMetric, crustal.rigidInteriorAreaFraction,
-        minimumElevation, maximumElevation, minimumSkin, maximumSkin, hotSkinCells, maximumDamage, maximumLavaThickness,
-        lavaCells, maximumLayerThicknessMeters[0U], maximumLayerThicknessMeters[1U], maximumLayerThicknessMeters[2U],
-        maximumLayerThicknessMeters[3U], topSpeciesCounts[2U], topSpeciesCounts[3U], topSpeciesCounts[4U],
-        topSpeciesCounts[5U], topSpeciesCounts[6U], topSpeciesCounts[7U], lowerSpeciesCounts[6U],
-        upperSpeciesCounts[5U], crustal.impactCatalog.macroCraters.size());
+    std::printf("[unified-terrain] column-diagnostics level=%u cells=%u elevation=[%.0f, %.0f] m "
+                "skin=[%.0f, %.0f] K hot(>700K)=%u maximumDamage=%.3f maximumBasalt=%.0f m maximumFelsic=%.0f m "
+                "felsicCells=%u\n",
+                columns->grid ? columns->grid->subdivisionLevel : 0U, cellCount, minimumElevation, maximumElevation,
+                minimumSkin, maximumSkin, hotSkinCells, maximumDamage, maximumBasaltMeters, maximumFelsicMeters,
+                felsicCells);
 }
 
 [[nodiscard]] EscarpmentSite findSunlitEscarpmentSite(const engine::planetRun::Snapshot& snapshot,
@@ -197,7 +170,7 @@ void logCrustalSurfaceDiagnostics(const engine::planetRun::Snapshot& snapshot) {
     }
     const auto& cells = *relief->planetaryCells;
     const auto& grid = *cells.grid;
-    const auto* crustal = snapshot.crustalSurface.get();
+    const auto* columns = snapshot.columns();
 
     double bestScore = -1.0e9;
     std::uint32_t probeHint = engine::surfaceExplorer::invalidDelaunayTriangleHint;
@@ -256,7 +229,7 @@ void logCrustalSurfaceDiagnostics(const engine::planetRun::Snapshot& snapshot) {
         double score = heightJumpMeters * 0.0025 + edgeDamage * 10.0 + 3.5 * cliffFaceSunDot +
                        2.0 * (1.0 - std::abs(sunDot - 0.60));
 
-        if (preferLavaAndCanyon && crustal != nullptr && highCell < crustal->cellCount) {
+        if (preferLavaAndCanyon && columns != nullptr && highCell < columns->columnCount()) {
             // Require a tall (> 1.8 km) sunlit mountain/canyon escarpment with strong rock contrast and an active
             // glowing volcanic fissure along the rim or basin floor (not directly beneath the camera).
             const float lowSkin = cells.cellSurfaceTemperaturesKelvin[lowCell];
@@ -264,8 +237,6 @@ void logCrustalSurfaceDiagnostics(const engine::planetRun::Snapshot& snapshot) {
             if (highSkin > 450.0f || lowSkin > 500.0f || heightJumpMeters < 1800.0) {
                 continue;
             }
-            double nearbyLavaThickness = std::max(crustal->emplacedSurfaceFluidThicknessMeters[firstIndex],
-                                                  crustal->emplacedSurfaceFluidThicknessMeters[secondIndex]);
             double nearbyHotLava = 0.0;
             const double albedoContrast =
                 glm::length(cells.cellMatteAlbedoRgb[highCell] - cells.cellMatteAlbedoRgb[lowCell]);
@@ -276,9 +247,7 @@ void logCrustalSurfaceDiagnostics(const engine::planetRun::Snapshot& snapshot) {
                 const std::uint8_t count = std::min<std::uint8_t>(grid.cellPolygonVertexCounts[centerCell], 6U);
                 for (std::uint8_t slot = 0U; slot < count; ++slot) {
                     const std::uint32_t neighbor = grid.cellNeighborIndices[centerCell][slot];
-                    if (neighbor < crustal->cellCount) {
-                        nearbyLavaThickness = std::max<double>(nearbyLavaThickness,
-                                                               crustal->emplacedSurfaceFluidThicknessMeters[neighbor]);
+                    if (neighbor < columns->columnCount()) {
                         nearbyHotLava = std::max<double>(nearbyHotLava, cells.cellSurfaceTemperaturesKelvin[neighbor]);
                     }
                 }
@@ -288,8 +257,7 @@ void logCrustalSurfaceDiagnostics(const engine::planetRun::Snapshot& snapshot) {
             if (!(nearbyHotLava > 800.0)) {
                 continue;
             }
-            score += heightJumpMeters * 0.006 + std::min(nearbyLavaThickness * 0.05, 18.0) + 45.0 +
-                     albedoContrast * 65.0 + (cliffFaceSunDot > 0.45 ? 14.0 : 0.0);
+            score += heightJumpMeters * 0.006 + 45.0 + albedoContrast * 65.0 + (cliffFaceSunDot > 0.45 ? 14.0 : 0.0);
         }
 
         if (preferStratifiedCliff) {
@@ -411,7 +379,7 @@ void logCrustalSurfaceDiagnostics(const engine::planetRun::Snapshot& snapshot) {
     passed &= scene.planet.start(configuration) && waitPlanetReadyWithTimeout(scene.planet, 180);
     const auto preparedFourMyr = scene.planet.prepare();
     const auto snapshotFourMyr = scene.planet.read().snapshot;
-    if (!passed || !preparedFourMyr || !snapshotFourMyr || !snapshotFourMyr->crustalSurface) {
+    if (!passed || !preparedFourMyr || !snapshotFourMyr || snapshotFourMyr->columns() == nullptr) {
         return false;
     }
     logCrustalSurfaceDiagnostics(*snapshotFourMyr);
@@ -423,6 +391,7 @@ void logCrustalSurfaceDiagnostics(const engine::planetRun::Snapshot& snapshot) {
     if (!reliefFour || !reliefFour->planetaryCells || !reliefFour->planetaryCells->grid) {
         return false;
     }
+    const auto* columnsFourMyr = snapshotFourMyr->columns();
 
     // Prefer exact user mid-plate site (1.25 S, 54.34 E) if in grazing daylight; otherwise pick same latitude -1.25 deg
     // on the sunlit low-damage mid-plate grazing band (sunDot ~= 0.28) so crater rims cast dramatic long shadows.
@@ -439,13 +408,11 @@ void logCrustalSurfaceDiagnostics(const engine::planetRun::Snapshot& snapshot) {
             }
             const auto probe = engine::surfaceExplorer::sampleSurfaceReliefWithHint(*reliefFour, candidate, probeHint);
             const std::uint32_t cell = probe.nearestColumnIndex;
-            if (probe.surfaceTemperatureKelvin > 450.0f || cell >= snapshotFourMyr->crustalSurface->cellCount) {
+            if (probe.surfaceTemperatureKelvin > 450.0f || cell >= columnsFourMyr->columnCount()) {
                 continue;
             }
-            const float damage = snapshotFourMyr->crustalSurface->plasticDamage[cell];
-            const float fluence =
-                snapshotFourMyr->crustalSurface->impactCatalog.cellImpactFluencePerSquareKilometer[cell];
-            if (damage > 0.08f || !(fluence > 0.01f)) {
+            const float damage = static_cast<float>(columnsFourMyr->brittleDamage[cell]);
+            if (damage > 0.08f) {
                 continue;
             }
             // Measure local crater elevation span within 1.5 km to confirm generic mid-plate crater relief.
@@ -481,14 +448,14 @@ void logCrustalSurfaceDiagnostics(const engine::planetRun::Snapshot& snapshot) {
         const auto centerSample =
             engine::surfaceExplorer::sampleSurfaceReliefWithHint(*reliefFour, fourMyrSiteUnit, diagnosticHint);
         const std::uint32_t siteCell = centerSample.nearestColumnIndex;
+        const auto& impactCatalog = reliefFour->planetaryCells->impactCatalog;
         const float siteFluence =
-            siteCell < snapshotFourMyr->crustalSurface->cellCount
-                ? snapshotFourMyr->crustalSurface->impactCatalog.cellImpactFluencePerSquareKilometer[siteCell]
+            (impactCatalog && siteCell < impactCatalog->cellImpactFluencePerSquareKilometer.size())
+                ? impactCatalog->cellImpactFluencePerSquareKilometer[siteCell]
                 : 0.0F;
-        const float siteBurial =
-            siteCell < snapshotFourMyr->crustalSurface->cellCount
-                ? snapshotFourMyr->crustalSurface->impactCatalog.cellImpactBurialDepthMeters[siteCell]
-                : 0.0F;
+        const float siteBurial = (impactCatalog && siteCell < impactCatalog->cellImpactBurialDepthMeters.size())
+                                     ? impactCatalog->cellImpactBurialDepthMeters[siteCell]
+                                     : 0.0F;
         const glm::dvec3 eastAxis = glm::normalize(glm::cross(glm::dvec3{0.0, 1.0, 0.0}, fourMyrSiteUnit));
         const glm::dvec3 northAxis = glm::normalize(glm::cross(fourMyrSiteUnit, eastAxis));
         double minRelief = 1.0e9;
@@ -559,46 +526,17 @@ void logCrustalSurfaceDiagnostics(const engine::planetRun::Snapshot& snapshot) {
     }
     const auto prepared150 = scene.planet.prepare();
     const auto snapshot150 = scene.planet.read().snapshot;
-    if (!passed || !prepared150 || !snapshot150 || !snapshot150->crustalSurface) {
+    if (!passed || !prepared150 || !snapshot150 || snapshot150->columns() == nullptr) {
         return false;
     }
     logCrustalSurfaceDiagnostics(*snapshot150);
-    const auto& crustal150 = *snapshot150->crustalSurface;
     const auto sun150 = (*prepared150)->spaceSky.sunDirectionAndIrradianceScale;
     const glm::dvec3 sunUnit150 = glm::normalize(glm::dvec3{sun150.x, sun150.y, sun150.z});
     const double radius150 = snapshot150->reference.meanSurfaceRadiusMeters;
 
-    // Proof 04: Orbital globe at 150 Myr framed on sunlit giant impact basins & 6-rock tectonic plates.
+    // Proof 04: Orbital globe at 150 Myr framed on sunlit tectonic plates.
     glm::dvec3 orbitalFocusUnit = sunUnit150;
-    double bestBasinScore = -1.0;
-    double largestBasinDiameterMeters = 0.0;
-    std::size_t giantBasinCount = 0U;
-    for (const auto& crater : crustal150.impactCatalog.macroCraters) {
-        const double diameterMeters = 2.0 * static_cast<double>(crater.rimRadiusMeters);
-        largestBasinDiameterMeters = std::max(largestBasinDiameterMeters, diameterMeters);
-        if (diameterMeters >= 80'000.0) {
-            ++giantBasinCount;
-        }
-        if (diameterMeters < 80'000.0) {
-            continue;
-        }
-        const glm::dvec3 centerUnit = glm::normalize(glm::dvec3{
-            static_cast<double>(crater.centerDirectionX),
-            static_cast<double>(crater.centerDirectionY),
-            static_cast<double>(crater.centerDirectionZ),
-        });
-        const double sunDot = glm::dot(centerUnit, sunUnit150);
-        if (sunDot < 0.22) {
-            continue;
-        }
-        const double score = diameterMeters * (1.0 - std::abs(sunDot - 0.50));
-        if (score > bestBasinScore) {
-            bestBasinScore = score;
-            orbitalFocusUnit = glm::normalize(0.45 * sunUnit150 + 0.55 * centerUnit);
-        }
-    }
-    std::printf("[unified-terrain] phase4g3b-150myr macroCraters=%zu giantBasins(>=80km)=%zu largestBasin=%.1f km\n",
-                crustal150.impactCatalog.macroCraters.size(), giantBasinCount, largestBasinDiameterMeters * 0.001);
+    std::printf("[unified-terrain] phase4g3b-150myr radius=%.1f km\n", radius150 * 0.001);
     {
         auto globeView = scene.planet.view();
         globeView.daylight = true;
@@ -616,49 +554,52 @@ void logCrustalSurfaceDiagnostics(const engine::planetRun::Snapshot& snapshot) {
         saveProofPng(frame.download(), proofDirectory, "04_150myr_orbital_globe_basins_and_plates.png", passed);
     }
 
-    // Proof 03: Alt 14 km regional view showing sunlit complex craters + tectonic ridges + long shadows.
+    // Proof 03: Alt 14 km regional view showing sunlit tectonic ridges and craters.
     const auto relief150 = engine::surfaceExplorer::prepareSurfaceRelief(*snapshot150);
-    if (relief150 && relief150->planetaryCells && relief150->planetaryCells->grid) {
+    const auto* columns150 = snapshot150->columns();
+    if (relief150 && relief150->planetaryCells && relief150->planetaryCells->grid && columns150 != nullptr) {
         const auto& grid150 = *relief150->planetaryCells->grid;
         glm::dvec3 bestRegionalTarget = sunUnit150;
         double bestRegionalRadiusMeters = 12'000.0;
         double bestRegionalScore = -1.0e9;
-        for (const auto& crater : crustal150.impactCatalog.macroCraters) {
-            const double diameterMeters = 2.0 * static_cast<double>(crater.rimRadiusMeters);
-            if (diameterMeters < 10'000.0 || diameterMeters > 65'000.0 ||
-                crater.hostCellIndex >= crustal150.cellCount) {
-                continue;
-            }
-            const glm::dvec3 centerUnit = glm::normalize(glm::dvec3{
-                static_cast<double>(crater.centerDirectionX),
-                static_cast<double>(crater.centerDirectionY),
-                static_cast<double>(crater.centerDirectionZ),
-            });
-            const double sunDot = glm::dot(centerUnit, sunUnit150);
-            if (sunDot < 0.20 || sunDot > 0.55 ||
-                crustal150.surfaceSkinTemperatureKelvin[crater.hostCellIndex] > 450.0f) {
-                continue;
-            }
-            double localReliefMeters = 0.0;
-            const double hostElevation = static_cast<double>(crustal150.surfaceElevationMeters[crater.hostCellIndex]);
-            const std::uint8_t neighborCount =
-                std::min<std::uint8_t>(grid150.cellPolygonVertexCounts[crater.hostCellIndex], 6U);
-            for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-                const std::uint32_t neighbor = grid150.cellNeighborIndices[crater.hostCellIndex][slot];
-                if (neighbor < crustal150.cellCount) {
-                    localReliefMeters = std::max(
-                        localReliefMeters,
-                        std::abs(static_cast<double>(crustal150.surfaceElevationMeters[neighbor]) - hostElevation));
+        const auto& impactCatalog150 = relief150->planetaryCells->impactCatalog;
+        if (impactCatalog150) {
+            for (const auto& crater : impactCatalog150->macroCraters) {
+                const double diameterMeters = 2.0 * static_cast<double>(crater.rimRadiusMeters);
+                if (diameterMeters < 10'000.0 || diameterMeters > 65'000.0 ||
+                    crater.hostCellIndex >= columns150->columnCount()) {
+                    continue;
                 }
-            }
-            const double score = std::min(localReliefMeters, 5000.0) * 0.01 +
-                                 (1.0 - static_cast<double>(crater.degradationFraction)) * 25.0 +
-                                 (1.0 - std::abs(sunDot - 0.34)) * 30.0 +
-                                 (1.0 - std::abs(diameterMeters - 26'000.0) / 30'000.0) * 20.0;
-            if (score > bestRegionalScore) {
-                bestRegionalScore = score;
-                bestRegionalTarget = centerUnit;
-                bestRegionalRadiusMeters = static_cast<double>(crater.rimRadiusMeters);
+                const glm::dvec3 centerUnit = glm::normalize(glm::dvec3{
+                    static_cast<double>(crater.centerDirectionX),
+                    static_cast<double>(crater.centerDirectionY),
+                    static_cast<double>(crater.centerDirectionZ),
+                });
+                const double sunDot = glm::dot(centerUnit, sunUnit150);
+                if (sunDot < 0.20 || sunDot > 0.55 ||
+                    columns150->surfaceTemperatureKelvin[crater.hostCellIndex] > 450.0) {
+                    continue;
+                }
+                double localReliefMeters = 0.0;
+                const double hostElevation = columns150->elevationMeters[crater.hostCellIndex];
+                const std::uint8_t neighborCount =
+                    std::min<std::uint8_t>(grid150.cellPolygonVertexCounts[crater.hostCellIndex], 6U);
+                for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                    const std::uint32_t neighbor = grid150.cellNeighborIndices[crater.hostCellIndex][slot];
+                    if (neighbor < columns150->columnCount()) {
+                        localReliefMeters = std::max(localReliefMeters,
+                                                     std::abs(columns150->elevationMeters[neighbor] - hostElevation));
+                    }
+                }
+                const double score = std::min(localReliefMeters, 5000.0) * 0.01 +
+                                     (1.0 - static_cast<double>(crater.degradationFraction)) * 25.0 +
+                                     (1.0 - std::abs(sunDot - 0.34)) * 30.0 +
+                                     (1.0 - std::abs(diameterMeters - 26'000.0) / 30'000.0) * 20.0;
+                if (score > bestRegionalScore) {
+                    bestRegionalScore = score;
+                    bestRegionalTarget = centerUnit;
+                    bestRegionalRadiusMeters = static_cast<double>(crater.rimRadiusMeters);
+                }
             }
         }
         const glm::dvec3 sunTangent =
@@ -729,7 +670,7 @@ void logCrustalSurfaceDiagnostics(const engine::planetRun::Snapshot& snapshot) {
     passed &= scene.planet.start(configuration) && waitPlanetReadyWithTimeout(scene.planet, 180);
     const auto preparedFourMyr = scene.planet.prepare();
     const auto snapshotFourMyr = scene.planet.read().snapshot;
-    if (!passed || !preparedFourMyr || !snapshotFourMyr || !snapshotFourMyr->crustalSurface) {
+    if (!passed || !preparedFourMyr || !snapshotFourMyr || snapshotFourMyr->columns() == nullptr) {
         return false;
     }
     logCrustalSurfaceDiagnostics(*snapshotFourMyr);
@@ -741,6 +682,7 @@ void logCrustalSurfaceDiagnostics(const engine::planetRun::Snapshot& snapshot) {
     if (!reliefFour || !reliefFour->planetaryCells || !reliefFour->planetaryCells->grid) {
         return false;
     }
+    const auto* columnsFourMyr = snapshotFourMyr->columns();
 
     glm::dvec3 fourMyrSiteUnit = geographicDegreesToUnitDirection(-1.25, 54.34);
     const double userSiteSunDot = glm::dot(fourMyrSiteUnit, sunUnitFour);
@@ -760,13 +702,11 @@ void logCrustalSurfaceDiagnostics(const engine::planetRun::Snapshot& snapshot) {
             const auto probe = engine::surfaceExplorer::sampleSurfaceReliefWithHint(*reliefFour, candidate, probeHint,
                                                                                     nullptr, &scoutOptions);
             const std::uint32_t cell = probe.nearestColumnIndex;
-            if (probe.surfaceTemperatureKelvin > 450.0f || cell >= snapshotFourMyr->crustalSurface->cellCount) {
+            if (probe.surfaceTemperatureKelvin > 450.0f || cell >= columnsFourMyr->columnCount()) {
                 continue;
             }
-            const float damage = snapshotFourMyr->crustalSurface->plasticDamage[cell];
-            const float fluence =
-                snapshotFourMyr->crustalSurface->impactCatalog.cellImpactFluencePerSquareKilometer[cell];
-            if (damage > 0.08f || !(fluence > 0.01f)) {
+            const float damage = static_cast<float>(columnsFourMyr->brittleDamage[cell]);
+            if (damage > 0.08f) {
                 continue;
             }
             const glm::dvec3 eastAxis = glm::normalize(glm::cross(glm::dvec3{0.0, 1.0, 0.0}, candidate));
@@ -842,7 +782,7 @@ void logCrustalSurfaceDiagnostics(const engine::planetRun::Snapshot& snapshot) {
 
     const auto prepared150 = scene.planet.prepare();
     const auto snapshot150 = scene.planet.read().snapshot;
-    if (!passed || !prepared150 || !snapshot150 || !snapshot150->crustalSurface) {
+    if (!passed || !prepared150 || !snapshot150 || snapshot150->columns() == nullptr) {
         return false;
     }
     logCrustalSurfaceDiagnostics(*snapshot150);

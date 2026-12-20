@@ -5,7 +5,6 @@
 #include "desktop/fn/DrawDesktop.hpp"
 #include "desktop/schema/DesktopScene.hpp"
 #include "frame-capture/service/PresentedFrame.hpp"
-#include "matter/fn/ColumnGeometry.hpp"
 #include "planet-surface-map/fn/ComputeGlobeReliefGradients.hpp"
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-walls/fn/AppendRegionalSurfaceWall.hpp"
@@ -214,7 +213,7 @@ struct SunlitMountainJunction {
         }
         return bestDirection;
     }
-    return snapshot.sample->matter->grid->cellDirections.front();
+    return snapshot.surfaceGrid()->cellDirections.front();
 }
 
 [[nodiscard]] SunlitMountainJunction findSunlitMountainJunction(const engine::planetRun::Snapshot& snapshot,
@@ -275,16 +274,14 @@ struct SunlitMountainJunction {
 
 [[nodiscard]] core::Vector3Double findSunlitMoltenSite(const engine::planetRun::Snapshot& snapshot,
                                                        glm::dvec3 sunDirectionUnit) {
-    const auto& grid = *snapshot.sample->matter->grid;
-    const auto& fields = *snapshot.sample->matter->fields;
+    const auto& grid = *snapshot.surfaceGrid();
     core::Vector3Double bestDirection = grid.cellDirections.front();
     double bestScore = -1.0e9;
     for (std::uint32_t columnIndex = 0U; columnIndex < grid.totalCellCount; ++columnIndex) {
         const auto& direction = grid.cellDirections[columnIndex];
         const double sunDot = direction.coordinateX * sunDirectionUnit.x + direction.coordinateY * sunDirectionUnit.y +
                               direction.coordinateZ * sunDirectionUnit.z;
-        const double temperatureKelvin =
-            snapshot.material[world::surfaceCellIndex(columnIndex, fields.radialLayerCount)].temperatureKelvin;
+        const double temperatureKelvin = snapshot.surfaceSkinTemperatureKelvin(columnIndex);
         const double score = temperatureKelvin + 180.0 * std::clamp(sunDot, -0.1, 0.75);
         if (sunDot > 0.15 && score > bestScore) {
             bestScore = score;
@@ -297,15 +294,12 @@ struct SunlitMountainJunction {
 [[nodiscard]] core::Vector3Double findCoolingShorelineSite(const engine::planetRun::Snapshot& snapshot,
                                                            glm::dvec3 sunDirectionUnit,
                                                            double targetTemperatureKelvin) {
-    const auto& grid = *snapshot.sample->matter->grid;
-    const auto& fields = *snapshot.sample->matter->fields;
+    const auto& grid = *snapshot.surfaceGrid();
     core::Vector3Double bestDirection = grid.cellDirections.front();
     double bestScore = -1.0e9;
     for (const auto& edge : grid.edges) {
-        const double firstTemperature =
-            snapshot.material[world::surfaceCellIndex(edge.firstCellIndex, fields.radialLayerCount)].temperatureKelvin;
-        const double secondTemperature =
-            snapshot.material[world::surfaceCellIndex(edge.secondCellIndex, fields.radialLayerCount)].temperatureKelvin;
+        const double firstTemperature = snapshot.surfaceSkinTemperatureKelvin(edge.firstCellIndex);
+        const double secondTemperature = snapshot.surfaceSkinTemperatureKelvin(edge.secondCellIndex);
         const double minimumTemperature = std::min(firstTemperature, secondTemperature);
         const double maximumTemperature = std::max(firstTemperature, secondTemperature);
         if (targetTemperatureKelvin < minimumTemperature || targetTemperatureKelvin > maximumTemperature ||

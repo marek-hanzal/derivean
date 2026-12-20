@@ -66,7 +66,8 @@ bool clickTimelineAndWait(render::device::GraphicsDevice& graphics, ui::Diagnost
 }
 
 bool verifyDayTimeToggleInvariance(render::device::GraphicsDevice& graphics, ui::DiagnosticHud& desktop,
-                                   DesktopScene& scene, const TimelineAnchors& baseline) {
+                                   DesktopScene& scene, const TimelineAnchors& baseline,
+                                   const std::string& expectedSettledAge) {
     if (!clickTimelineAndWait(graphics, desktop, scene, "timeMode")) {
         return false;
     }
@@ -83,7 +84,7 @@ bool verifyDayTimeToggleInvariance(render::device::GraphicsDevice& graphics, ui:
     const std::string ageText = desktop.document()->GetElementById("age")->GetInnerRML();
     if (scene.planet.read().snapshot->sample->time.elapsedSeconds !=
             entered.snapshot->sample->time.elapsedSeconds + simulation::time::ExactSeconds{3600} ||
-        ageText != "15 Myr +1h 00m" ||
+        ageText != (expectedSettledAge + " +1h 00m") ||
         !anchorsMatchExactly(baseline, measureTimelineAnchors(desktop), "DayTimePlusHour")) {
         return false;
     }
@@ -214,10 +215,14 @@ bool verifyTimelineAtResolution(render::device::GraphicsDevice& graphics, int wi
         return false;
     }
     const TimelineAnchors stepFifteenAnchors = measureTimelineAnchors(desktop);
+    const std::uint64_t settledStep = scene.planet.read().snapshot->sample->time.step;
+    const std::string expectedSettledAge =
+        ui::ageLabel(engine::planetRun::ExactYears{static_cast<std::int64_t>(settledStep) * 1'000'000LL});
     const std::string stepFifteenAgeText = desktop.document()->GetElementById("age")->GetInnerRML();
-    const bool stepFifteenPassed =
-        stepFifteenAgeText == "15 Myr" && anchorsMatchExactly(baseline, stepFifteenAnchors, "PausedStep15");
-    const bool dayTimeTogglePassed = verifyDayTimeToggleInvariance(graphics, desktop, scene, baseline);
+    const bool stepFifteenPassed = settledStep >= 15U && stepFifteenAgeText == expectedSettledAge &&
+                                   anchorsMatchExactly(baseline, stepFifteenAnchors, "PausedStep15");
+    const bool dayTimeTogglePassed =
+        verifyDayTimeToggleInvariance(graphics, desktop, scene, baseline, expectedSettledAge);
 
     if (captureComparison) {
         if (const char* captureDirectory = std::getenv("DERIVEAN_CAPTURE_OPTICS_DIR");

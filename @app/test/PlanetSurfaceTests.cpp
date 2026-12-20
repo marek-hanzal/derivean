@@ -3,7 +3,6 @@
 #include "desktop/fn/DrawDesktop.hpp"
 #include "desktop/schema/DesktopScene.hpp"
 #include "frame-capture/service/PresentedFrame.hpp"
-#include "matter/fn/ColumnGeometry.hpp"
 #include "planet-surface/fn/SelectVisibleSurfaceChunks.hpp"
 #include "planet-surface/schema/SurfaceFlashlightMode.hpp"
 #include "regional-surface-geometry/fn/BuildRegionalSurfaceGeometry.hpp"
@@ -181,13 +180,11 @@ bool verifyPlanetSurface(render::device::GraphicsDevice&) {
 
         // 3. Verify flashlight illuminates dark matte terrain (Off vs Searchlight).
         const auto snapshot = scene.planet.read().snapshot;
-        const auto& grid = *snapshot->sample->matter->grid;
-        const auto& fields = *snapshot->sample->matter->fields;
+        const auto& grid = *snapshot->surfaceGrid();
         core::Vector3Double darkSite = grid.cellDirections.front();
         double lowestTemperature = 1.0e9;
         for (std::uint32_t column = 0U; column < grid.totalCellCount; ++column) {
-            const double temperature =
-                snapshot->material[world::surfaceCellIndex(column, fields.radialLayerCount)].temperatureKelvin;
+            const double temperature = snapshot->surfaceSkinTemperatureKelvin(column);
             if (temperature < lowestTemperature) {
                 lowestTemperature = temperature;
                 darkSite = grid.cellDirections[column];

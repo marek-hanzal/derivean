@@ -118,7 +118,9 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
         }
         homeMenuVisible_ = false;
         closeAllMapOverlays();
-        pointOfInterestFilter_ = {};
+        pointOfInterestFilter_.enabledCategories.fill(false);
+        atlasLabelsVisible_ = false;
+        bolideMarkersVisible_ = false;
         lastPointOfInterestCatalog_.reset();
         lastUpcomingBolide_.reset();
         showSetup(false);

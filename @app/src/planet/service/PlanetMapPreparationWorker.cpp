@@ -306,7 +306,8 @@ void PlanetMapPreparationWorker::runWorkerLoop() {
                     .surfaceMap = std::move(builtSurfaceMap),
                     .pointOfInterestCatalog = std::move(builtCatalog),
                 };
-                if (!pendingRequest_.has_value() && request.snapshot) {
+                if (!pendingRequest_.has_value() && request.snapshot &&
+                    !request.buildOptions.buildAllDiagnosticLayers) {
                     pendingRefinementRequest = std::move(request);
                 }
             }

@@ -8,7 +8,6 @@
 #include "desktop/fn/DrawDesktop.hpp"
 #include "desktop/schema/DesktopScene.hpp"
 #include "frame-capture/service/PresentedFrame.hpp"
-#include "matter/fn/ColumnGeometry.hpp"
 #include "planet-surface/fn/EvaluatePlanetSurfaceExposure.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-flow-patch/fn/InterpolateAuthoritativeFlowColumn.hpp"
@@ -150,16 +149,14 @@ struct ImageRegionStatistics {
 
 [[nodiscard]] core::Vector3Double findSunlitSiteByTemperature(const engine::planetRun::Snapshot& snapshot,
                                                               glm::dvec3 sunDirectionUnit, bool wantHottest) {
-    const auto& grid = *snapshot.sample->matter->grid;
-    const auto& fields = *snapshot.sample->matter->fields;
+    const auto& grid = *snapshot.surfaceGrid();
     core::Vector3Double bestDirection = grid.cellDirections.front();
     double bestScore = -1.0e9;
     for (std::uint32_t column = 0U; column < grid.totalCellCount; ++column) {
         const auto& direction = grid.cellDirections[column];
         const double sunDot = direction.coordinateX * sunDirectionUnit.x + direction.coordinateY * sunDirectionUnit.y +
                               direction.coordinateZ * sunDirectionUnit.z;
-        const double temperature =
-            snapshot.material[world::surfaceCellIndex(column, fields.radialLayerCount)].temperatureKelvin;
+        const double temperature = snapshot.surfaceSkinTemperatureKelvin(column);
         const double temperatureScore = wantHottest ? temperature : -temperature;
         const double score = temperatureScore + 180.0 * std::clamp(sunDot, -0.1, 0.75);
         if (sunDot > 0.15 && score > bestScore) {
@@ -172,7 +169,7 @@ struct ImageRegionStatistics {
 
 [[nodiscard]] core::Vector3Double findRealPlanetaryShorelineSite(const engine::planetRun::Snapshot& snapshot,
                                                                  glm::dvec3 sunDirectionUnit) {
-    const auto& grid = *snapshot.sample->matter->grid;
+    const auto& grid = *snapshot.surfaceGrid();
     std::vector<engine::surfaceFlowPatch::AuthoritativeFlowColumnData> columns(grid.totalCellCount);
     for (std::uint32_t column = 0U; column < grid.totalCellCount; ++column) {
         columns[column] = engine::surfaceFlowPatch::readAuthoritativeFlowColumnData(snapshot, column);
@@ -486,7 +483,7 @@ bool verifySurfaceFlowStress(render::device::GraphicsDevice&) {
         {
             const double radiusMeters = snapshot->reference.meanSurfaceRadiusMeters;
             const auto initialKey = engine::surfaceFlowPatch::quantizeWorldSurfaceFlowTileKey(
-                snapshot->runIdentity, snapshot->sample->matter->fields->revision,
+                snapshot->runIdentity, snapshot->revision(),
                 glm::dvec3{moltenSite.coordinateX, moltenSite.coordinateY, moltenSite.coordinateZ}, radiusMeters);
             const auto domainKeys = engine::surfaceFlowPatch::resolveCanonicalDomainTileKeys(initialKey, radiusMeters);
             if (domainKeys.size() == 9U) {

@@ -3,7 +3,6 @@
 #include "desktop/fn/DrawDesktop.hpp"
 #include "desktop/schema/DesktopScene.hpp"
 #include "frame-capture/service/PresentedFrame.hpp"
-#include "matter/fn/ColumnGeometry.hpp"
 #include "planet-surface/fn/ComputeSurfaceChunkCullingBounds.hpp"
 #include "surface-chunk-cache/fn/BakePlanetarySurfaceChunk.hpp"
 #include "surface-chunk-cache/fn/PlanSurfaceChunkSampling.hpp"
@@ -62,16 +61,14 @@ struct FlightBenchmarkSummary {
 
 [[nodiscard]] core::Vector3Double findHottestSunlitSite(const engine::planetRun::Snapshot& snapshot,
                                                         glm::dvec3 sunDirectionUnit) {
-    const auto& grid = *snapshot.sample->matter->grid;
-    const auto& fields = *snapshot.sample->matter->fields;
+    const auto& grid = *snapshot.surfaceGrid();
     core::Vector3Double bestDirection = grid.cellDirections.front();
     double bestScore = -1.0e9;
     for (std::uint32_t column = 0U; column < grid.totalCellCount; ++column) {
         const auto& direction = grid.cellDirections[column];
         const double sunDot = direction.coordinateX * sunDirectionUnit.x + direction.coordinateY * sunDirectionUnit.y +
                               direction.coordinateZ * sunDirectionUnit.z;
-        const double temperature =
-            snapshot.material[world::surfaceCellIndex(column, fields.radialLayerCount)].temperatureKelvin;
+        const double temperature = snapshot.surfaceSkinTemperatureKelvin(column);
         const double score = temperature + 120.0 * std::clamp(sunDot, -0.1, 0.75);
         if (sunDot > 0.15 && score > bestScore) {
             bestScore = score;
@@ -381,7 +378,7 @@ bool verifyHighSpeedFlight2000MetersPerSecond(render::device::GraphicsDevice&) {
             if (committedFlow != nullptr) {
                 engine::surfaceFlowPatch::PersistentSurfaceFlowStore referenceStore{};
                 static_cast<void>(engine::surfaceFlowPatch::synchronizePersistentSurfaceFlowStoreSession(
-                    referenceStore, moltenSnapshot->runIdentity, moltenSnapshot->sample->matter->fields->revision));
+                    referenceStore, moltenSnapshot->runIdentity, moltenSnapshot->revision()));
                 auto referenceTile = engine::surfaceFlowPatch::selectOrAcquirePersistentSurfaceFlowTile(
                     referenceStore, *moltenSnapshot, freshWetDirection, targetSessionSeconds, false, nullptr);
                 checkStep(referenceTile.has_value() && (*referenceTile)->snapshot != nullptr,
