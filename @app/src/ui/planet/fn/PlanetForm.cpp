@@ -5,6 +5,7 @@
 #include "ui/planet/fn/Elements.hpp"
 #include "voronoi-sphere/constant/PlanetaryGridResolution.hpp"
 
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <format>
@@ -106,6 +107,18 @@ std::expected<std::uint64_t, std::string> readWholeNumber(std::string_view text,
     return value;
 }
 
+std::expected<std::uint64_t, std::string> readClampedTargetStep(std::string_view text, std::uint64_t maximumStep) {
+    std::uint64_t value = 0U;
+    const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
+    if (parsed.ec == std::errc::result_out_of_range && parsed.ptr == text.data() + text.size()) {
+        return maximumStep;
+    }
+    if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size()) {
+        return std::unexpected("Target step must be a whole number using digits 0–9.");
+    }
+    return std::min(value, maximumStep);
+}
+
 std::expected<double, std::string> readDepth(std::string_view text) {
     double depth = 0.0;
     const auto parsed = std::from_chars(text.data(), text.data() + text.size(), depth);
@@ -193,8 +206,8 @@ void updateRunToButtonState(Rml::ElementDocument& document, const engine::planet
     const std::uint64_t stepCount = status.configuration.stepCount;
     bool enabled = available && paused && !dayTime && currentStep < stepCount;
     if (enabled) {
-        const auto target = readWholeNumber(field(document, "destination").GetValue(), "Target step");
-        enabled = target.has_value() && *target > currentStep && *target <= stepCount;
+        const auto target = readClampedTargetStep(field(document, "destination").GetValue(), stepCount);
+        enabled = target.has_value() && *target > currentStep;
     }
     element(document, "runTo").SetClass("inactive", !enabled);
 }

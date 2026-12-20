@@ -48,8 +48,20 @@ bool verifyDisabledStatesAndNotices(render::device::GraphicsDevice& graphics) {
         return false;
     }
     replaceFieldText(desktop, "destination", "99");
+    if (runToButton->IsClassSet("inactive")) {
+        std::fprintf(stderr, "[ui-test] Expected #runTo active for target step 99 (clamped to maximum on launch).\n");
+        scene.releaseRenderResources();
+        return false;
+    }
+    replaceFieldText(desktop, "destination", "999999999999999999999999");
+    if (runToButton->IsClassSet("inactive")) {
+        std::fprintf(stderr, "[ui-test] Expected #runTo active for overflowing digit target step.\n");
+        scene.releaseRenderResources();
+        return false;
+    }
+    replaceFieldText(desktop, "destination", "abc");
     if (!runToButton->IsClassSet("inactive")) {
-        std::fprintf(stderr, "[ui-test] Expected #runTo inactive for out-of-range target step 99.\n");
+        std::fprintf(stderr, "[ui-test] Expected #runTo inactive for non-numeric destination.\n");
         scene.releaseRenderResources();
         return false;
     }
@@ -113,9 +125,10 @@ bool verifyDisabledStatesAndNotices(render::device::GraphicsDevice& graphics) {
         return false;
     }
 
-    // Trigger a real #feedback error via out-of-range target step submit, verify horizontal width >= 300dp & dismisses.
+    // Trigger a real #feedback error via non-advancing target step submit, verify horizontal width >= 300dp &
+    // dismisses.
     auto triggerFeedbackError = [&]() {
-        replaceFieldText(desktop, "destination", "99");
+        replaceFieldText(desktop, "destination", "0");
         sendKeyDown(desktop, SDLK_RETURN);
         desktop.document()->Focus();
     };
@@ -165,6 +178,50 @@ bool verifyDisabledStatesAndNotices(render::device::GraphicsDevice& graphics) {
         scene.releaseRenderResources();
         return false;
     }
+
+    // 3. Submitting a valid target via Enter drops focus immediately so subsequent typing cannot mutate #destination.
+    auto* destinationInput =
+        static_cast<Rml::ElementFormControlInput*>(desktop.document()->GetElementById("destination"));
+    replaceFieldText(desktop, "destination", "10");
+    sendKeyDown(desktop, SDLK_RETURN);
+    sendTextInput(desktop, "xyz");
+    if (desktop.document()->GetContext()->GetFocusElement() == destinationInput ||
+        destinationInput->GetValue() != "10" || scene.planet.read().targetStep != 10U) {
+        std::fprintf(stderr,
+                     "[ui-test] Expected Enter in #destination to drop focus and launch target 10 (value='%s' "
+                     "target=%llu).\n",
+                     destinationInput->GetValue().c_str(),
+                     static_cast<unsigned long long>(scene.planet.read().targetStep));
+        scene.releaseRenderResources();
+        return false;
+    }
+    static_cast<void>(scene.planet.pause());
+    if (!waitPlanetReady(scene.planet) || !drawTestFrame(graphics, desktop, scene)) {
+        scene.releaseRenderResources();
+        return false;
+    }
+
+    // 4. Launching a target above stepCount via clicking #runTo clamps #destination to stepCount and drops focus.
+    replaceFieldText(desktop, "destination", "99");
+    const auto runToBounds = readElementBoundsLogical(desktop, "runTo");
+    const float runToCenterX = runToBounds.left + runToBounds.width * 0.5f;
+    const float runToCenterY = runToBounds.top + runToBounds.height * 0.5f;
+    sendMouseMotion(desktop, runToCenterX, runToCenterY);
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, runToCenterX, runToCenterY);
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, runToCenterX, runToCenterY);
+    sendTextInput(desktop, "xyz");
+    if (desktop.document()->GetContext()->GetFocusElement() == destinationInput ||
+        destinationInput->GetValue() != "50" || scene.planet.read().targetStep != 50U) {
+        std::fprintf(stderr,
+                     "[ui-test] Expected clicking #runTo with 99 to clamp to 50 and drop focus (value='%s' "
+                     "target=%llu).\n",
+                     destinationInput->GetValue().c_str(),
+                     static_cast<unsigned long long>(scene.planet.read().targetStep));
+        scene.releaseRenderResources();
+        return false;
+    }
+    static_cast<void>(scene.planet.pause());
+    static_cast<void>(waitPlanetReady(scene.planet));
 
     scene.releaseRenderResources();
     return true;

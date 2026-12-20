@@ -127,8 +127,19 @@ void DiagnosticHud::activate(const std::string& action) {
     } else if (action == "timeMode") {
         outcome = dayTime ? planet_->returnToDeepTime() : planet_->enterDayTime();
     } else if (action == "runTo") {
-        auto target = readWholeNumber(field(*document_, "destination").GetValue(), "Target step");
-        outcome = target ? planet_->runTo(*target) : std::unexpected(target.error());
+        const auto target =
+            readClampedTargetStep(field(*document_, "destination").GetValue(), currentStatus.configuration.stepCount);
+        if (target) {
+            outcome = planet_->runTo(*target);
+            if (outcome) {
+                field(*document_, "destination").SetValue(std::to_string(*target));
+                displayedTarget_ = *target;
+                updateRunToButtonState(*document_, planet_->read());
+                document_->Focus();
+            }
+        } else {
+            outcome = std::unexpected(target.error());
+        }
     } else if (action == "zoomIn") {
         outcome = planet_->zoom(1.3);
     } else if (action == "zoomOut") {
