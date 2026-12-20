@@ -1,3 +1,6 @@
+// Cohesive deterministic spherical initial-field generator (~297 lines): builds zero-mean solid-angle-normalized
+// spherical harmonic mantle thermal perturbations, isotropic multi-wave edge strength heterogeneity, and advected
+// 6-octave fractal lithospheric fabric (Turcotte 1989; Scholz 2002; exact 0.0 for seed == 0) with zero mesh-index bias.
 #pragma once
 
 #include "matter/fn/MaterialTotals.hpp"
@@ -18,10 +21,14 @@ inline constexpr std::uint32_t maximumSeedHarmonicDegree = 10U;
 inline constexpr double seedSpectrumAmplitudeExponent = 1.25;
 inline constexpr std::size_t edgeFabricWaveCount = 36U;
 inline constexpr std::size_t shortWaveEdgeFabricCount = 36U;
-// Multi-scale crustal fracture-toughness heterogeneity amplitude (+/-35% peak, ~14% RMS; Scholz 2002) spanning both
-// regional (800-4,000 km) and cell-scale (165-670 km) isotropic spherical wavelengths so propagating cracks deflect
-// organically off the 60-degree icosahedral Voronoi lattice axes across L4..L7 without mesh-index bias.
-inline constexpr double edgeStrengthHeterogeneityAmplitude = 0.35;
+// Subtle static deep-mantle texture (+/-15% peak) paired with the primary advected multi-octave fractal
+// lithosphereFabric (+/-32%; Turcotte 1989; Scholz 2002) so cracks and rifts follow jagged fractal structures that
+// travel with moving continents without mesh-index bias.
+inline constexpr double edgeStrengthHeterogeneityAmplitude = 0.15;
+inline constexpr std::uint32_t fractalFabricOctaveCount = 6U;
+inline constexpr std::uint32_t fractalFabricWavesPerOctave = 18U;
+inline constexpr double fractalFabricBaseAngularFrequency = 3.0;
+inline constexpr double fractalFabricHurstExponent = 0.70;
 
 namespace detail {
 
@@ -216,6 +223,75 @@ struct EdgeFabricWave {
         }
     }
     return factors;
+}
+
+// Position-only isotropic multi-octave power-law spherical fractal fabric (Turcotte 1989; Mandelbrot 1967; Scholz
+// 2002) initialized strictly at t = 0 from seed (exact 0.0 for seed == 0, zero mean, normalized to [-1, +1]) and
+// advected with moving plates so continental cores, fractal coastlines, and inherited suture weaknesses travel with
+// the lithosphere across all scales from ~4,000 km down to ~110 km without mid-run randomness.
+[[nodiscard]] inline std::vector<double> buildIsotropicFractalLithosphereFabric(
+    const world::voronoiSphere::VoronoiSphereGrid& grid, std::uint64_t seed) {
+    const std::uint32_t cellCount = grid.totalCellCount;
+    std::vector<double> fabric(cellCount, 0.0);
+    if (seed == 0U || cellCount == 0U) {
+        return fabric;
+    }
+
+    std::uint64_t randomState = seed ^ 0x94d049bb133111ebULL;
+    constexpr std::size_t totalWaveCount =
+        static_cast<std::size_t>(fractalFabricOctaveCount) * fractalFabricWavesPerOctave;
+    std::array<detail::EdgeFabricWave, totalWaveCount> waves{};
+    std::size_t writeIndex = 0U;
+    for (std::uint32_t octave = 0U; octave < fractalFabricOctaveCount; ++octave) {
+        const double octaveBaseFrequency =
+            fractalFabricBaseAngularFrequency * std::pow(2.0, static_cast<double>(octave));
+        const double octaveAmplitude = std::pow(octaveBaseFrequency, -fractalFabricHurstExponent);
+        for (std::uint32_t mode = 0U; mode < fractalFabricWavesPerOctave; ++mode) {
+            const double jitteredFrequency =
+                octaveBaseFrequency * (0.75 + 0.50 * detail::sampleUniformUnit(randomState));
+            waves[writeIndex++] = detail::EdgeFabricWave{
+                .axis = detail::sampleUniformSphereDirection(randomState),
+                .angularFrequency = jitteredFrequency,
+                .phaseRadians = 2.0 * std::numbers::pi * detail::sampleUniformUnit(randomState),
+                .amplitude = octaveAmplitude * detail::sampleUniformSignedUnit(randomState),
+            };
+        }
+    }
+
+    world::CompensatedSum weightedSum{};
+    world::CompensatedSum solidAngleSum{};
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const auto& direction = grid.cellDirections[cellIndex];
+        double raw = 0.0;
+        for (const auto& wave : waves) {
+            const double projection = direction.coordinateX * wave.axis.coordinateX +
+                                      direction.coordinateY * wave.axis.coordinateY +
+                                      direction.coordinateZ * wave.axis.coordinateZ;
+            raw += wave.amplitude * std::cos(wave.angularFrequency * projection + wave.phaseRadians);
+        }
+        fabric[cellIndex] = raw;
+        const double solidAngle = grid.cellSolidAnglesSteradians[cellIndex];
+        world::accumulate(weightedSum, solidAngle * raw);
+        world::accumulate(solidAngleSum, solidAngle);
+    }
+
+    const double totalSolidAngle = world::combined(solidAngleSum);
+    const double meanRaw = totalSolidAngle > 0.0 ? (world::combined(weightedSum) / totalSolidAngle) : 0.0;
+    world::CompensatedSum weightedSquareSum{};
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        fabric[cellIndex] -= meanRaw;
+        world::accumulate(weightedSquareSum,
+                          grid.cellSolidAnglesSteradians[cellIndex] * fabric[cellIndex] * fabric[cellIndex]);
+    }
+    const double rootMeanSquare =
+        totalSolidAngle > 0.0 ? std::sqrt(std::max(0.0, world::combined(weightedSquareSum) / totalSolidAngle)) : 0.0;
+    if (rootMeanSquare > 0.0) {
+        const double inverseScale = 1.0 / (2.2 * rootMeanSquare);
+        for (double& value : fabric) {
+            value = std::clamp(value * inverseScale, -1.0, 1.0);
+        }
+    }
+    return fabric;
 }
 
 } // namespace derivean::simulation::planetColumns

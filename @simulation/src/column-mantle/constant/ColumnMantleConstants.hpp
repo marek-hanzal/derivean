@@ -24,16 +24,18 @@ inline constexpr double maximumMantleDepthFractionForUpperChannel = 0.35;
 // analytical free-slip upper-channel mean velocity factor 1/38.4, driving ~2-6 cm/yr whole-mantle l=2..3 cells.
 inline constexpr double stokesChannelFlowGeometricFactor = 38.4;
 
-// Whole-mantle Helmholtz buoyancy smoothing length ratio l_conv / D_mantle = 0.85 (~2,460 km on Earth; Hager &
+// Whole-mantle Helmholtz buoyancy smoothing length ratio l_conv / D_mantle = 0.60 (~1,734 km on Earth; Hager &
 // O'Connell 1981; Zhong et al. 2007; Dziewonski et al. 2010): paired with the whole-mantle linear-stability eddy
-// diffusivity floor below (alpha_lin = 0.072 -> R_crit = 6.94), peaks linear Rayleigh-Benard growth cleanly at Earth's
-// degree l = 2..3 (2-4 planetary cells) while strictly damping all high-degree l >= 6 cellular soap-bubble plumes.
-inline constexpr double wholeMantleSmoothingDepthRatio = 0.85;
+// diffusivity floor below (alpha_lin = 0.14), places the exact Rayleigh-Benard growth peak at l = 3 (supporting 4-8
+// dynamic Earth-scale l = 2..4 cells instead of 2 static l=2 circular blobs) while strictly damping all l >= 6 foam.
+inline constexpr double wholeMantleSmoothingDepthRatio = 0.60;
 
 // Low-viscosity asthenospheric channel thickness and viscosity ratio relative to bulk convecting upper mantle
-// (Hager & O'Connell 1981; Richards et al. 2001: ~200 km asthenosphere ~0.1x bulk upper-mantle viscosity).
+// (Hager & O'Connell 1981; Forte & Mitrovica 2001; Richards et al. 2001: ~200 km asthenosphere at ~1.5e19-4e19 Pa*s,
+// i.e. 0.25x upper-mantle viscosity, transmitting realistic ~0.2-0.5 MPa convective basal tractions to the
+// lithosphere).
 inline constexpr double asthenosphereChannelThicknessMeters = 200'000.0;
-inline constexpr double asthenosphereViscosityRatio = 0.10;
+inline constexpr double asthenosphereViscosityRatio = 0.25;
 
 // Physical viscosity bounds for upper-mantle (0-670 km) olivine creep (Hager & O'Connell 1981; Forte & Mitrovica 2001,
 // Nature 410, 1049; Karato & Wu 1993; Korenaga 2006): the convecting upper mantle (0-670 km) is ~0.35x the bulk/lower-
@@ -46,12 +48,12 @@ inline constexpr double maximumConvectingMantleViscosityPascalSeconds = 1.0e24;
 
 // Molecular mantle thermal diffusivity floor (kappa_m = 1.01e-6 m^2/s) plus Prandtl mixing-length convective eddy
 // diffusivity (Tozer 1972; Turcotte & Schubert 2014): max(alpha_eddy * v_rms * D_conv, alpha_lin * C_stokes * DeltaT).
-// With l_conv = 0.85 * D_mantle and alpha_lin = 0.10 (R_crit = 5.0), linear stability peaks strictly at spherical
-// harmonic degrees l = 2..3 (2-4 Earth-scale whole-mantle cells) and turns strictly negative for all l >= 5,
-// eliminating small cellular Benard soap-bubble foam across all epochs.
+// With l_conv = 0.60 * D_mantle and alpha_lin = 0.14 (0.5 / alpha_lin = 3.57), linear stability peaks strictly at
+// spherical harmonic degree l = 3 (l = 2..4 growing) and turns strictly negative for all l >= 6 (zero soap-bubble
+// foam across all epochs without collapsing into 2 static circular potatoes).
 inline constexpr double molecularMantleThermalDiffusivitySquareMetersPerSecond = 1.01e-6;
 inline constexpr double eddyThermalDiffusivityMixingFactor = 0.18;
-inline constexpr double wholeMantleLinearStabilityDiffusivityFactor = 0.072;
+inline constexpr double wholeMantleLinearStabilityDiffusivityFactor = 0.14;
 
 // Broad upper-mantle convective thermal anomaly amplitude relative to CMB superadiabatic jump (Dalton, Langmuir & Gale
 // 2014, Science: ~+-100-140 K broad upper-mantle potential temperature variation across 2,000-4,000 km cells; Farnetani
@@ -63,12 +65,11 @@ inline constexpr double coreBoundaryPlumeExcessFraction = 0.11;
 // anomalies laterally, injecting toroidal plate shear and breaking stationary circular Benard plume lock-in.
 inline constexpr double upperChannelCouettePlateEntrainmentFraction = 0.35;
 
-// Continental thermal blanketing & Wilson cycle supercontinent breakup (Gurnis 1988; Coltice et al. 2007, Geology 35,
-// 391-394; Rolf, Coltice & Tackley 2012): insulating mature felsic continents (quadratic response H_f^2 / (H_f^2 +
-// (22 km)^2), 60 Myr timescale -> ~260 Myr effective supercontinent warming) accumulate sub-continental mantle warming
-// to trigger Pangea-like rifting and breakup while leaving oceanic crust and thin arcs free to cool and subduct.
+// Continental thermal blanketing & secular Wilson cycle insulation (Gurnis 1988; Coltice et al. 2007, Geology 35,
+// 391-394; Rolf, Coltice & Tackley 2012): insulating mature felsic continents suppress sub-continental downwelling and
+// accumulate gentle secular sub-supercontinent warming over ~350 Myr (never a fast 60 Myr radial explosion oscillator).
 inline constexpr double continentalBlanketingHalfThicknessMeters = 22'000.0;
-inline constexpr double continentalThermalBlanketingTimescaleSeconds = 60.0e6 * chronology::secondsPerJulianYear;
+inline constexpr double continentalThermalBlanketingTimescaleSeconds = 350.0e6 * chronology::secondsPerJulianYear;
 
 // Screened Helmholtz solver parameters (well-conditioned SPD scalar solve; 200 iterations converges cleanly on L1..L7).
 inline constexpr std::uint32_t maximumHelmholtzSolverIterations = 200U;

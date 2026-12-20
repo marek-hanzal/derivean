@@ -196,16 +196,16 @@ struct ConductiveLidBalance {
     bool supportPassiveMarginEquilibrium = false) noexcept {
     constexpr double mantleDensity = referenceMantleDensityKilogramsPerCubicMeter;
     constexpr double alpha = mantleThermalExpansionCoefficientPerKelvin;
-    constexpr double compensationDepth = isostaticCompensationDepthMeters;
     const double gravity = columns.parameters.surfaceGravityMetersPerSecondSquared;
     const double mantleTemperature = columns.mantleTemperatureKelvin[columnIndex];
     const auto lidBalance = detail::computeConductiveLidBalance(columns, columnIndex);
 
-    // Exact integral of Pratt mantle pressure anomaly Delta p(z) = rho_m g alpha (T_m - T_ref) (Z_c - z) over [0, H_L]:
-    //   int_0^{H_L} Delta p(z) dz = rho_m g alpha (T_m - T_ref) H_L (Z_c - 0.5 H_L)
+    // Exact integral of lithospheric mantle thermal density anomaly Delta p(z) = rho_m g alpha (T_m - T_ref) (H_L - z)
+    // strictly inside the load-bearing lithosphere [0, H_L] (never integrating fluid asthenosphere down to 250 km):
+    //   int_0^{H_L} Delta p(z) dz = 0.5 * rho_m * g * alpha * (T_m - T_ref) * H_L^2
     const double plumeLithospherePotential =
-        mantleDensity * gravity * alpha * (mantleTemperature - referenceMantleTemperatureKelvin) *
-        lidBalance.lithosphereThicknessMeters * (compensationDepth - 0.5 * lidBalance.lithosphereThicknessMeters);
+        0.5 * mantleDensity * gravity * alpha * (mantleTemperature - referenceMantleTemperatureKelvin) *
+        lidBalance.lithosphereThicknessMeters * lidBalance.lithosphereThicknessMeters;
 
     const double basaltDeficit = mantleDensity - referenceBasaltDensityKilogramsPerCubicMeter;
     const double felsicDeficit = mantleDensity - referenceFelsicDensityKilogramsPerCubicMeter;

@@ -135,6 +135,7 @@ std::expected<PlanetColumns, std::string> initializePlanetColumns(const PlanetPa
     columns.tectonicStressPascals.assign(count, 0.0);
     columns.strainRatePerSecond.assign(count, 0.0);
     columns.brittleDamage.assign(count, 0.0);
+    columns.lithosphereFabric = buildIsotropicFractalLithosphereFabric(*columns.grid, parameters.seed);
     columns.slabPullLoadKilogramsPerSquareMeter.assign(count, 0.0);
     columns.slabPullForceNewtonsPerMeter.assign(count, 0.0);
     columns.slabPullDirectionEast.assign(count, 0.0);

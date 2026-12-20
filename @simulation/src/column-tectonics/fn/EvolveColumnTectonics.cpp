@@ -1,7 +1,7 @@
 #include "column-tectonics/fn/EvolveColumnTectonics.hpp"
 
+#include "column-fracture/constant/ColumnFractureConstants.hpp"
 #include "column-mantle/constant/ColumnMantleConstants.hpp"
-#include "column-mantle/fn/ScreenedHelmholtzSolver.hpp"
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "column-tectonics/fn/AdvectCrustalColumns.hpp"
 #include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
@@ -34,26 +34,36 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(pla
 
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
+    const std::size_t edgeCount = columns.edgeCount();
+    const double endSeconds = interval.beginSeconds.toDouble() + durationSeconds;
 
     ColumnTectonicsStepSummary summary{};
 
-    // 1. Evaluate Archimedes negative-buoyancy slab pull on mature dense oceanic columns bordering damaged trenches.
+    // 1. Evaluate Archimedes negative-buoyancy slab pull & descending-slab Stokes drag on mature oceanic trenches.
     std::vector<core::Vector3Double> slabPullForcesNewtons;
-    computeSlabPullForces(columns, slabPullForcesNewtons, summary.maximumSlabPullLoadKilogramsPerSquareMeter,
-                          workQueue);
+    std::vector<double> slabDragStiffnessNewtonsSecondsPerMeter;
+    computeSlabPullForces(columns, slabPullForcesNewtons, summary.maximumSlabPullLoadKilogramsPerSquareMeter, workQueue,
+                          {}, &slabDragStiffnessNewtonsSecondsPerMeter);
 
-    // 2. Solve matrix-free thin-viscous-sheet plate velocities in the exact No-Net-Rotation frame.
-    const auto velocityOutput =
-        solveThinViscousSheetPlateVelocity(columns, slabPullForcesNewtons, durationSeconds, workQueue);
+    // 2. Solve unified visco-plastic Picard thin-viscous-sheet plate velocities in the exact No-Net-Rotation frame.
+    const auto velocityOutput = solveThinViscousSheetPlateVelocity(
+        columns, slabPullForcesNewtons, durationSeconds, workQueue, &columns, slabDragStiffnessNewtonsSecondsPerMeter);
     summary.velocitySolverIterations = velocityOutput.solverIterations;
     summary.maximumPlateSpeedMetersPerSecond = velocityOutput.maximumPlateSpeedMetersPerSecond;
     if (cancellation.stop_requested()) {
         return std::unexpected("Column tectonics evolution cancelled");
     }
 
+    const std::size_t cellChunkCount =
+        planetColumns::computeDeterministicChunkCount(cellCount, planetColumns::deterministicColumnChunkSize);
+    std::vector<double> chunkMaximumStress(cellChunkCount, 0.0);
+    std::vector<double> chunkMaximumStrainRate(cellChunkCount, 0.0);
+
     planetColumns::dispatchDeterministicChunks(
         cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
-        [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            double localMaximumStress = 0.0;
+            double localMaximumStrainRate = 0.0;
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                 const auto& velocity = velocityOutput.plateVelocity3dMetersPerSecond[cellIndex];
                 const double velocityEast = core::computeDotProduct(velocity, grid.cellEastTangents[cellIndex]);
@@ -70,59 +80,90 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(pla
                     tractionFactor * (columns.mantleVelocityEastMetersPerSecond[cellIndex] - velocityEast);
                 columns.basalTractionNorthPascals[cellIndex] =
                     tractionFactor * (columns.mantleVelocityNorthMetersPerSecond[cellIndex] - velocityNorth);
-            }
-        });
 
-    // 3. Evaluate edge kinematics, exact per-cell CFL outflow rates, and plate-boundary damage evolution.
-    const auto kinematicsAndDamage = updatePlateBoundaryKinematicsAndDamage(
-        columns, velocityOutput.plateVelocity3dMetersPerSecond, durationSeconds, workQueue);
-
-    // 4. Strictly conservative CFL-substepped TVD crustal advection, Bird (1991) lower-crustal spreading, ridge basalt
-    // emplacement, and subduction recycling + arc felsic differentiation.
-    const double rawSubsteps =
-        std::ceil((kinematicsAndDamage.maximumCellFluxRatePerSecond * durationSeconds) / crustalAdvectionCflNumber);
-    const std::uint32_t substepCount =
-        static_cast<std::uint32_t>(std::clamp(rawSubsteps, 1.0, static_cast<double>(maximumCrustalAdvectionSubsteps)));
-    summary.advectionSubsteps = substepCount;
-    advectAndDifferentiateCrustalColumns(columns, kinematicsAndDamage.edgeNormalVelocityMetersPerSecond,
-                                         durationSeconds, substepCount, summary, workQueue,
-                                         kinematicsAndDamage.edgeRiftOpeningFactor);
-
-    // 5. Refresh column brittleDamage via AT1 phase-field smoothing (l_0 = 90 km) so flexure and damage visuals share
-    // a single physical ~180 km boundary-width transition without 1-pixel knife-edge cliffs, plus peak strain rate.
-    std::vector<double> rawColumnDamage(cellCount, 0.0);
-    planetColumns::dispatchDeterministicChunks(
-        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
-        [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
-                double peakDamage = 0.0;
-                double peakStrainRate = columns.strainRatePerSecond[cellIndex];
+                double peakStress = 0.0;
+                double peakStrainRate = 0.0;
                 const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
                 for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
                     const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][slot];
-                    peakDamage = std::max(peakDamage, columns.edgeDamage[edgeIndex]);
+                    peakStress = std::max(peakStress, velocityOutput.edgeEffectiveStressPascals[edgeIndex]);
                     peakStrainRate =
-                        std::max(peakStrainRate, kinematicsAndDamage.edgeTectonicStrainRatePerSecond[edgeIndex]);
+                        std::max(peakStrainRate, velocityOutput.edgeTectonicStrainRatePerSecond[edgeIndex]);
                 }
-                rawColumnDamage[cellIndex] = peakDamage;
+                columns.tectonicStressPascals[cellIndex] = peakStress;
                 columns.strainRatePerSecond[cellIndex] = peakStrainRate;
+                localMaximumStress = std::max(localMaximumStress, peakStress);
+                localMaximumStrainRate = std::max(localMaximumStrainRate, peakStrainRate);
             }
+            chunkMaximumStress[chunkIndex] = localMaximumStress;
+            chunkMaximumStrainRate[chunkIndex] = localMaximumStrainRate;
         });
-    std::vector<double> phaseFieldDamage;
-    static_cast<void>(columnMantle::solveScreenedHelmholtzScalar(grid, plateBoundaryPhaseFieldWidthMeters,
-                                                                 rawColumnDamage, phaseFieldDamage, false, workQueue));
+
+    for (std::size_t chunkIndex = 0U; chunkIndex < cellChunkCount; ++chunkIndex) {
+        summary.maximumTectonicStressPascals =
+            std::max(summary.maximumTectonicStressPascals, chunkMaximumStress[chunkIndex]);
+        summary.maximumStrainRatePerSecond =
+            std::max(summary.maximumStrainRatePerSecond, chunkMaximumStrainRate[chunkIndex]);
+    }
+
+    // Refresh trench flexural slab-pull diagnostics against the converged plate velocity & active yield zones.
+    computeSlabPullForces(columns, slabPullForcesNewtons, summary.maximumSlabPullLoadKilogramsPerSquareMeter, workQueue,
+                          velocityOutput.edgeYieldFraction);
+
+    // 3. Integrate strictly dt-invariant cell-centered plastic strain-weakening damage & thermal/cratonic healing ODE.
+    updateAdvectedPlateDamage(columns, velocityOutput.edgePlasticStrainRatePerSecond, durationSeconds, workQueue);
+
+    // 4. Strictly conservative CFL-substepped TVD crustal advection (including monotone brittleDamage transport &
+    //    McKenzie 1978 divergent lithospheric thinning), Bird (1991) lower-crustal spreading, ridge basalt emplacement,
+    //    and subduction recycling + arc felsic differentiation.
+    const double rawSubsteps =
+        std::ceil((velocityOutput.maximumCellFluxRatePerSecond * durationSeconds) / crustalAdvectionCflNumber);
+    const std::uint32_t substepCount =
+        static_cast<std::uint32_t>(std::clamp(rawSubsteps, 1.0, static_cast<double>(maximumCrustalAdvectionSubsteps)));
+    summary.advectionSubsteps = substepCount;
+    advectAndDifferentiateCrustalColumns(columns, velocityOutput.edgeNormalVelocityMetersPerSecond, durationSeconds,
+                                         substepCount, summary, workQueue, velocityOutput.edgeRiftOpeningFactor);
+
+    // 5. Synchronize edgeDamage purely from advected cell-centered brittleDamage (geometric pair mean avoids sideways
+    //    halo broadening while erasing abandoned Eulerian scars as plates drift away).
+    const std::size_t edgeChunkCount =
+        planetColumns::computeDeterministicChunkCount(edgeCount, planetColumns::deterministicEdgeChunkSize);
+    std::vector<std::uint32_t> chunkNewlyFractured(edgeChunkCount, 0U);
+    std::vector<std::uint32_t> chunkActiveDamaged(edgeChunkCount, 0U);
+    std::vector<double> chunkMaximumDamage(edgeChunkCount, 0.0);
+
     planetColumns::dispatchDeterministicChunks(
-        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
-        [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
-                // Blend direct fault peak with AT1 phase-field halo so active trenches keep full broken-plate hinging
-                // while flanks transition smoothly across 1-2 L6 cells instead of a 1-pixel guillotine step.
-                columns.brittleDamage[cellIndex] =
-                    std::clamp(std::max(0.75 * rawColumnDamage[cellIndex] + 0.25 * phaseFieldDamage[cellIndex],
-                                        0.65 * phaseFieldDamage[cellIndex]),
-                               0.0, 0.999);
+        edgeCount, planetColumns::deterministicEdgeChunkSize, workQueue,
+        [&](std::size_t chunkIndex, std::size_t beginEdge, std::size_t endEdge) noexcept {
+            std::uint32_t localNewCount = 0U;
+            std::uint32_t localActiveCount = 0U;
+            double localMaximumDamage = 0.0;
+            for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
+                const auto& edge = grid.edges[edgeIndex];
+                const double advectedPairDamage =
+                    std::clamp(std::sqrt(std::max(0.0, columns.brittleDamage[edge.firstCellIndex] *
+                                                           columns.brittleDamage[edge.secondCellIndex])),
+                               0.0, columnFracture::maximumDamageValue);
+                columns.edgeDamage[edgeIndex] = advectedPairDamage;
+                localMaximumDamage = std::max(localMaximumDamage, advectedPairDamage);
+                if (advectedPairDamage >= 0.10) {
+                    ++localActiveCount;
+                }
+                if (columns.edgeFractureTimeSeconds[edgeIndex] < 0.0 && advectedPairDamage >= 0.50) {
+                    columns.edgeFractureTimeSeconds[edgeIndex] = endSeconds;
+                    ++localNewCount;
+                }
             }
+            chunkNewlyFractured[chunkIndex] = localNewCount;
+            chunkActiveDamaged[chunkIndex] = localActiveCount;
+            chunkMaximumDamage[chunkIndex] = localMaximumDamage;
         });
+
+    for (std::size_t chunkIndex = 0U; chunkIndex < edgeChunkCount; ++chunkIndex) {
+        summary.newlyFracturedEdgeCount += chunkNewlyFractured[chunkIndex];
+        summary.activeDamagedEdgeCount += chunkActiveDamaged[chunkIndex];
+        summary.maximumEdgeDamage = std::max(summary.maximumEdgeDamage, chunkMaximumDamage[chunkIndex]);
+    }
 
     return summary;
 }

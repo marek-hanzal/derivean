@@ -162,7 +162,7 @@ std::expected<void, std::string> validatePlanetColumnsState(const PlanetColumns&
         !hasColumnCount(columns.plateVelocityEastMetersPerSecond) ||
         !hasColumnCount(columns.plateVelocityNorthMetersPerSecond) || !hasColumnCount(columns.tectonicStressPascals) ||
         !hasColumnCount(columns.strainRatePerSecond) || !hasColumnCount(columns.brittleDamage) ||
-        !hasColumnCount(columns.slabPullLoadKilogramsPerSquareMeter) ||
+        !hasColumnCount(columns.lithosphereFabric) || !hasColumnCount(columns.slabPullLoadKilogramsPerSquareMeter) ||
         !hasColumnCount(columns.slabPullForceNewtonsPerMeter) || !hasColumnCount(columns.slabPullDirectionEast) ||
         !hasColumnCount(columns.slabPullDirectionNorth) || columns.edgeStrengthFactor.size() != edges ||
         columns.edgeFractureTimeSeconds.size() != edges || columns.edgeElasticStrain.size() != edges ||
@@ -197,7 +197,9 @@ std::expected<void, std::string> validatePlanetColumnsState(const PlanetColumns&
             !std::isfinite(columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[index]) ||
             columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[index] < 0.0 ||
             !std::isfinite(columns.flexuralDeflectionMeters[index]) || !std::isfinite(columns.brittleDamage[index]) ||
-            columns.brittleDamage[index] < 0.0 || !std::isfinite(columns.slabPullLoadKilogramsPerSquareMeter[index]) ||
+            columns.brittleDamage[index] < 0.0 || !std::isfinite(columns.lithosphereFabric[index]) ||
+            columns.lithosphereFabric[index] < -1.0 || columns.lithosphereFabric[index] > 1.0 ||
+            !std::isfinite(columns.slabPullLoadKilogramsPerSquareMeter[index]) ||
             columns.slabPullLoadKilogramsPerSquareMeter[index] < 0.0 ||
             !std::isfinite(columns.slabPullForceNewtonsPerMeter[index]) ||
             columns.slabPullForceNewtonsPerMeter[index] < 0.0 ||

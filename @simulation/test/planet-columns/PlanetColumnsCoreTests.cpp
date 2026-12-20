@@ -31,6 +31,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <tuple>
 
 namespace derivean::simulation::test {
 namespace {
@@ -1176,7 +1177,7 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
                 monotonicColumns->slabPullLoadKilogramsPerSquareMeter[0U] > 1.0e6 &&
                     monotonicColumns->slabPullLoadKilogramsPerSquareMeter[1U] == 0.0 && recycledThicknessZero > 0.0 &&
                     recycledThicknessOne > recycledThicknessZero &&
-                    columnTectonics::computeEclogitizationMaturityFraction(25'000.0) == 0.0 &&
+                    columnTectonics::computeEclogitizationMaturityFraction(18'000.0) == 0.0 &&
                     columnTectonics::computeEclogitizationMaturityFraction(80'000.0) > 0.92 &&
                     columnTectonics::computeEclogitizationMaturityFraction(95'000.0) > 0.95,
                 "Eclogite basalt recycling stays strictly monotonic across B_slab == 0 with zero spinodal jump");
@@ -2229,6 +2230,467 @@ void checkFourPillarPlateTectonicsInvariants(int& failures) {
         "stay far stiffer than oceanic plates");
 }
 
+void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
+    planetColumns::PlanetParameters uniformParameters{};
+    uniformParameters.subdivisionLevel = 3U;
+    uniformParameters.seed = 0U;
+    uniformParameters.mixingAmplitude = 0.0;
+
+    planetColumns::PlanetParameters seededParameters = uniformParameters;
+    seededParameters.seed = 42U;
+    seededParameters.mixingAmplitude = 0.05;
+
+    constexpr double basaltDensity = planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
+    constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
+
+    // 1. Unified visco-plastic Picard solver (Tackley 2000; Moresi & Solomatov 1998): exact rigid lock below yield,
+    //    spontaneous yielding along high-stress shear zones above yield, and exact 1T == 4T bitwise parity.
+    auto uniformColumns = planetColumns::initializePlanetColumns(uniformParameters);
+    requireSimulationCondition(failures, uniformColumns.has_value(), "Initialize L3 columns for visco-plastic check");
+    if (uniformColumns) {
+        const auto& grid = *uniformColumns->grid;
+        const std::uint32_t cellCount = uniformColumns->columnCount();
+        const std::size_t edgeCount = uniformColumns->edgeCount();
+        std::vector<core::Vector3Double> zeroSlabForces(cellCount, core::Vector3Double{0.0, 0.0, 0.0});
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            uniformColumns->surfaceTemperatureKelvin[cellIndex] = 270.0;
+            uniformColumns->mantleTemperatureKelvin[cellIndex] = 1650.0;
+            uniformColumns->surfaceLiquidFraction[cellIndex] = 0.0;
+            uniformColumns->lithosphereThicknessMeters[cellIndex] = 75'000.0;
+            uniformColumns->brittleDamage[cellIndex] = 0.0;
+            const double hemisphereSign = (grid.cellDirections[cellIndex].coordinateY >= 0.0) ? 1.0 : -1.0;
+            uniformColumns->mantleVelocityEastMetersPerSecond[cellIndex] =
+                hemisphereSign * (0.0005 / chronology::secondsPerJulianYear);
+            uniformColumns->mantleVelocityNorthMetersPerSecond[cellIndex] = 0.0;
+        }
+        std::fill(uniformColumns->edgeDamage.begin(), uniformColumns->edgeDamage.end(), 0.0);
+        planetColumns::computeColumnIsostasy(*uniformColumns);
+
+        const auto weakOutput = columnTectonics::solveThinViscousSheetPlateVelocity(
+            *uniformColumns, zeroSlabForces, 5.0e6 * chronology::secondsPerJulianYear, nullptr);
+        double weakMaximumYieldFraction = 0.0;
+        double weakMaximumPlasticStrain = 0.0;
+        for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
+            weakMaximumYieldFraction = std::max(weakMaximumYieldFraction, weakOutput.edgeYieldFraction[edgeIndex]);
+            weakMaximumPlasticStrain =
+                std::max(weakMaximumPlasticStrain, weakOutput.edgePlasticStrainRatePerSecond[edgeIndex]);
+        }
+        requireSimulationCondition(
+            failures, weakMaximumYieldFraction == 0.0 && weakMaximumPlasticStrain == 0.0,
+            "Unified visco-plastic solver stays strictly locked with zero plastic strain below yield stress");
+
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const double hemisphereSign = (grid.cellDirections[cellIndex].coordinateY >= 0.0) ? 1.0 : -1.0;
+            uniformColumns->mantleVelocityEastMetersPerSecond[cellIndex] =
+                hemisphereSign * (0.18 / chronology::secondsPerJulianYear);
+        }
+        core::WorkQueue parallelQueue(4U);
+        const auto strongSingleThread = columnTectonics::solveThinViscousSheetPlateVelocity(
+            *uniformColumns, zeroSlabForces, 5.0e6 * chronology::secondsPerJulianYear, nullptr);
+        const auto strongFourThreads = columnTectonics::solveThinViscousSheetPlateVelocity(
+            *uniformColumns, zeroSlabForces, 5.0e6 * chronology::secondsPerJulianYear, &parallelQueue);
+
+        std::size_t yieldingEdgeCount = 0U;
+        double maximumPlasticStrainRate = 0.0;
+        bool bitwiseParity =
+            strongSingleThread.plateVelocity3dMetersPerSecond.size() ==
+                strongFourThreads.plateVelocity3dMetersPerSecond.size() &&
+            strongSingleThread.edgeEffectiveStressPascals.size() == strongFourThreads.edgeEffectiveStressPascals.size();
+        for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
+            if (strongSingleThread.edgeYieldFraction[edgeIndex] > 0.05) {
+                ++yieldingEdgeCount;
+            }
+            maximumPlasticStrainRate =
+                std::max(maximumPlasticStrainRate, strongSingleThread.edgePlasticStrainRatePerSecond[edgeIndex]);
+            if (std::memcmp(&strongSingleThread.edgeEffectiveStressPascals[edgeIndex],
+                            &strongFourThreads.edgeEffectiveStressPascals[edgeIndex], sizeof(double)) != 0) {
+                bitwiseParity = false;
+            }
+        }
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            if (std::memcmp(&strongSingleThread.plateVelocity3dMetersPerSecond[cellIndex],
+                            &strongFourThreads.plateVelocity3dMetersPerSecond[cellIndex],
+                            sizeof(core::Vector3Double)) != 0) {
+                bitwiseParity = false;
+            }
+        }
+        requireSimulationCondition(
+            failures, yieldingEdgeCount > 0U && maximumPlasticStrainRate > 0.0 && bitwiseParity,
+            "Unified visco-plastic solver yields spontaneously above yield with exact 1T == 4T bitwise parity");
+    }
+
+    // 2. Advected fractal lithospheric fabric (Turcotte 1989; Scholz 2002) and monotone advected damage.
+    auto seededColumns = planetColumns::initializePlanetColumns(seededParameters);
+    requireSimulationCondition(failures, seededColumns.has_value(), "Initialize seeded L3 columns for fractal check");
+    if (uniformColumns && seededColumns) {
+        const auto& grid = *seededColumns->grid;
+        const std::uint32_t cellCount = seededColumns->columnCount();
+        double maximumUniformFabric = 0.0;
+        double seededMean = 0.0;
+        double seededSquareSum = 0.0;
+        double totalSolidAngle = 0.0;
+        double minimumSeededFabric = 1.0;
+        double maximumSeededFabric = -1.0;
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            maximumUniformFabric =
+                std::max(maximumUniformFabric, std::abs(uniformColumns->lithosphereFabric[cellIndex]));
+            const double fabricValue = seededColumns->lithosphereFabric[cellIndex];
+            const double solidAngle = grid.cellSolidAnglesSteradians[cellIndex];
+            seededMean += fabricValue * solidAngle;
+            seededSquareSum += fabricValue * fabricValue * solidAngle;
+            totalSolidAngle += solidAngle;
+            minimumSeededFabric = std::min(minimumSeededFabric, fabricValue);
+            maximumSeededFabric = std::max(maximumSeededFabric, fabricValue);
+        }
+        seededMean /= totalSolidAngle;
+        const double seededStdDeviation =
+            std::sqrt(std::max(0.0, seededSquareSum / totalSolidAngle - seededMean * seededMean));
+        requireSimulationCondition(
+            failures,
+            maximumUniformFabric == 0.0 && minimumSeededFabric >= -1.0 && maximumSeededFabric <= 1.0 &&
+                std::abs(seededMean) < 0.05 && seededStdDeviation > 0.15,
+            "Fractal lithosphereFabric is exact 0.0 for seed==0 and bounded zero-mean multi-octave field when seeded");
+
+        // Solid-body equatorial rotation advects both brittleDamage and lithosphereFabric monotonically without
+        // Eulerian lock and preserves lithosphereThicknessMeters (zero divergence => zero McKenzie thinning).
+        const double angularSpeedRadiansPerSecond = 0.06 / (chronology::secondsPerJulianYear * grid.planetRadiusMeters);
+        std::vector<double> rotationEdgeNormalVelocity(grid.edges.size(), 0.0);
+        std::vector<core::Vector3Double> rotationCellVelocity(cellCount);
+        double initialDamageCentroidZ = 0.0;
+        double initialDamageWeight = 0.0;
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const auto& direction = grid.cellDirections[cellIndex];
+            rotationCellVelocity[cellIndex] = core::Vector3Double{
+                -angularSpeedRadiansPerSecond * grid.planetRadiusMeters * direction.coordinateZ,
+                0.0,
+                angularSpeedRadiansPerSecond * grid.planetRadiusMeters * direction.coordinateX,
+            };
+            seededColumns->lithosphereThicknessMeters[cellIndex] = 80'000.0;
+            seededColumns->felsicMassKilograms[cellIndex] = 0.0;
+            seededColumns->felsicThicknessMeters[cellIndex] = 0.0;
+            seededColumns->cratonicKeelThicknessMeters[cellIndex] = 0.0;
+            seededColumns->mantleTemperatureKelvin[cellIndex] = 1600.0;
+            const bool inEquatorialPatch = (direction.coordinateX > 0.85 && std::abs(direction.coordinateY) < 0.35);
+            seededColumns->brittleDamage[cellIndex] = inEquatorialPatch ? 0.90 : 0.0;
+            if (inEquatorialPatch) {
+                initialDamageCentroidZ += direction.coordinateZ * seededColumns->brittleDamage[cellIndex];
+                initialDamageWeight += seededColumns->brittleDamage[cellIndex];
+            }
+        }
+        initialDamageCentroidZ /= std::max(initialDamageWeight, 1.0e-12);
+        for (std::size_t edgeIndex = 0U; edgeIndex < grid.edges.size(); ++edgeIndex) {
+            const auto& edge = grid.edges[edgeIndex];
+            rotationEdgeNormalVelocity[edgeIndex] =
+                0.5 *
+                (core::computeDotProduct(rotationCellVelocity[edge.firstCellIndex], edge.outwardTangentFromFirst) -
+                 core::computeDotProduct(rotationCellVelocity[edge.secondCellIndex], edge.outwardTangentFromSecond));
+        }
+
+        columnTectonics::CrustalAdvectionWorkspace advectionWorkspace{};
+        columnTectonics::ColumnTectonicsStepSummary rotationSummary{};
+        columnTectonics::advectAndDifferentiateCrustalColumnsWithWorkspace(
+            *seededColumns, rotationEdgeNormalVelocity, 5.0e6 * chronology::secondsPerJulianYear, 4U, rotationSummary,
+            advectionWorkspace, nullptr);
+
+        double maximumDamageAfter = 0.0;
+        double minimumDamageAfter = 1.0;
+        double minimumFabricAfter = 2.0;
+        double maximumFabricAfter = -2.0;
+        double maximumLithosphereDrift = 0.0;
+        double finalDamageCentroidZ = 0.0;
+        double finalDamageWeight = 0.0;
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            maximumDamageAfter = std::max(maximumDamageAfter, seededColumns->brittleDamage[cellIndex]);
+            minimumDamageAfter = std::min(minimumDamageAfter, seededColumns->brittleDamage[cellIndex]);
+            minimumFabricAfter = std::min(minimumFabricAfter, seededColumns->lithosphereFabric[cellIndex]);
+            maximumFabricAfter = std::max(maximumFabricAfter, seededColumns->lithosphereFabric[cellIndex]);
+            maximumLithosphereDrift = std::max(
+                maximumLithosphereDrift, std::abs(seededColumns->lithosphereThicknessMeters[cellIndex] - 80'000.0));
+            finalDamageCentroidZ +=
+                grid.cellDirections[cellIndex].coordinateZ * seededColumns->brittleDamage[cellIndex];
+            finalDamageWeight += seededColumns->brittleDamage[cellIndex];
+        }
+        finalDamageCentroidZ /= std::max(finalDamageWeight, 1.0e-12);
+        requireSimulationCondition(
+            failures,
+            minimumDamageAfter >= 0.0 && maximumDamageAfter <= 0.900001 &&
+                minimumFabricAfter >= minimumSeededFabric - 1.0e-12 &&
+                maximumFabricAfter <= maximumSeededFabric + 1.0e-12 &&
+                finalDamageCentroidZ > initialDamageCentroidZ + 0.01 && maximumLithosphereDrift < 500.0,
+            "Solid-body rotation advects brittleDamage and lithosphereFabric monotonically downstream while "
+            "preserving lithosphereThicknessMeters");
+    }
+
+    // 3. McKenzie (1978) exact substep-invariant divergent lithospheric thinning + live substep slab-pull refresh.
+    auto divergentColumns = planetColumns::initializePlanetColumns(uniformParameters);
+    if (divergentColumns) {
+        const auto& grid = *divergentColumns->grid;
+        const std::uint32_t cellCount = divergentColumns->columnCount();
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const double area = grid.cellAreasSquareMeters[cellIndex];
+            divergentColumns->surfaceTemperatureKelvin[cellIndex] = 270.0;
+            divergentColumns->mantleTemperatureKelvin[cellIndex] = 1600.0;
+            divergentColumns->lithosphereThicknessMeters[cellIndex] = 80'000.0;
+            divergentColumns->basaltThicknessMeters[cellIndex] = 7'000.0;
+            divergentColumns->basaltMassKilograms[cellIndex] = 7'000.0 * basaltDensity * area;
+            divergentColumns->felsicThicknessMeters[cellIndex] = 0.0;
+            divergentColumns->felsicMassKilograms[cellIndex] = 0.0;
+            divergentColumns->cratonicKeelThicknessMeters[cellIndex] = 0.0;
+            divergentColumns->slabPullLoadKilogramsPerSquareMeter[cellIndex] =
+                columnTectonics::computeColumnNegativeBuoyancyKilogramsPerSquareMeter(*divergentColumns, cellIndex);
+        }
+        // Cell 0 opens outward across all its incident edges (pure divergence), while Cell 1 receives buoyant
+        // continental crust from a neighboring cell and must immediately drop its stale oceanic slabPullLoad to 0.
+        std::vector<double> edgeNormalVelocity(grid.edges.size(), 0.0);
+        const std::uint32_t divergentCell = 0U;
+        for (const std::uint32_t edgeIndex : grid.cellIncidentEdgeIndices[divergentCell]) {
+            const auto& edge = grid.edges[edgeIndex];
+            const double outwardSign = (edge.firstCellIndex == divergentCell) ? 1.0 : -1.0;
+            edgeNormalVelocity[edgeIndex] = outwardSign * (0.04 / chronology::secondsPerJulianYear);
+        }
+        // Pick an independent edge away from cell 0 to advect thick buoyant continent into a formerly oceanic cell.
+        std::uint32_t donorContinentCell = cellCount;
+        std::uint32_t targetOceanCell = cellCount;
+        for (std::size_t edgeIndex = 0U; edgeIndex < grid.edges.size(); ++edgeIndex) {
+            const auto& edge = grid.edges[edgeIndex];
+            if (edge.firstCellIndex != divergentCell && edge.secondCellIndex != divergentCell &&
+                edgeNormalVelocity[edgeIndex] == 0.0) {
+                donorContinentCell = edge.firstCellIndex;
+                targetOceanCell = edge.secondCellIndex;
+                edgeNormalVelocity[edgeIndex] = 0.08 / chronology::secondsPerJulianYear;
+                break;
+            }
+        }
+        requireSimulationCondition(failures, donorContinentCell < cellCount && targetOceanCell < cellCount,
+                                   "Found independent continent-to-ocean edge for live slab-pull refresh test");
+        if (donorContinentCell < cellCount && targetOceanCell < cellCount) {
+            const double donorArea = grid.cellAreasSquareMeters[donorContinentCell];
+            divergentColumns->felsicThicknessMeters[donorContinentCell] = 45'000.0;
+            divergentColumns->felsicMassKilograms[donorContinentCell] = 45'000.0 * felsicDensity * donorArea;
+            divergentColumns->cratonicKeelThicknessMeters[donorContinentCell] = 180'000.0;
+            divergentColumns->slabPullLoadKilogramsPerSquareMeter[donorContinentCell] = 0.0;
+            const double staleOceanSlabLoad = divergentColumns->slabPullLoadKilogramsPerSquareMeter[targetOceanCell];
+
+            columnTectonics::CrustalAdvectionWorkspace advectionWorkspace{};
+            columnTectonics::ColumnTectonicsStepSummary stepSummary{};
+            columnTectonics::advectAndDifferentiateCrustalColumnsWithWorkspace(
+                *divergentColumns, edgeNormalVelocity, 8.0e6 * chronology::secondsPerJulianYear, 4U, stepSummary,
+                advectionWorkspace, nullptr);
+
+            const double thinnedLithosphere = divergentColumns->lithosphereThicknessMeters[divergentCell];
+            const double expectedRefreshedSlabLoad =
+                columnTectonics::computeColumnNegativeBuoyancyKilogramsPerSquareMeter(*divergentColumns,
+                                                                                      targetOceanCell);
+            requireSimulationCondition(
+                failures,
+                thinnedLithosphere < 75'000.0 && staleOceanSlabLoad > 0.0 &&
+                    divergentColumns->slabPullLoadKilogramsPerSquareMeter[targetOceanCell] < staleOceanSlabLoad &&
+                    std::abs(divergentColumns->slabPullLoadKilogramsPerSquareMeter[targetOceanCell] -
+                             expectedRefreshedSlabLoad) <= 1.0e-9 * std::max(1.0, expectedRefreshedSlabLoad),
+                "McKenzie divergent thinning reduces lithosphereThicknessMeters and Pass 4 refreshes slabPullLoad "
+                "live as buoyant continent advects");
+        }
+    }
+
+    // 4. Lower-crustal eclogite delamination (Kay & Kay 1993; Krystopowicz & Currie 2013): overthickened >48 km
+    //    orogen recycles excess felsic root conservatively back to mantle while normal 35 km shield is untouched.
+    auto delaminationColumns = planetColumns::initializePlanetColumns(uniformParameters);
+    if (delaminationColumns) {
+        const auto& grid = *delaminationColumns->grid;
+        const std::uint32_t cellCount = delaminationColumns->columnCount();
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            delaminationColumns->surfaceTemperatureKelvin[cellIndex] = 270.0;
+            delaminationColumns->mantleTemperatureKelvin[cellIndex] = 1600.0;
+            delaminationColumns->surfaceLiquidFraction[cellIndex] = 0.0;
+            delaminationColumns->lithosphereThicknessMeters[cellIndex] = 90'000.0;
+            delaminationColumns->felsicMassKilograms[cellIndex] = 0.0;
+            delaminationColumns->felsicThicknessMeters[cellIndex] = 0.0;
+            delaminationColumns->cratonicKeelThicknessMeters[cellIndex] = 0.0;
+        }
+        const double orogenArea = grid.cellAreasSquareMeters[0U];
+        const double shieldArea = grid.cellAreasSquareMeters[1U];
+        const double mildOrogenArea = grid.cellAreasSquareMeters[2U];
+        delaminationColumns->felsicThicknessMeters[0U] = 60'000.0;
+        delaminationColumns->felsicMassKilograms[0U] = 60'000.0 * felsicDensity * orogenArea;
+        delaminationColumns->cratonicKeelThicknessMeters[0U] = 200'000.0;
+        delaminationColumns->felsicThicknessMeters[1U] = 35'000.0;
+        delaminationColumns->felsicMassKilograms[1U] = 35'000.0 * felsicDensity * shieldArea;
+        delaminationColumns->cratonicKeelThicknessMeters[1U] = 140'000.0;
+        delaminationColumns->felsicThicknessMeters[2U] = 52'000.0;
+        delaminationColumns->felsicMassKilograms[2U] = 52'000.0 * felsicDensity * mildOrogenArea;
+        delaminationColumns->cratonicKeelThicknessMeters[2U] = 200'000.0;
+        // Recompute crust internal energies consistently with the assigned felsic masses before measuring balance.
+        for (const std::uint32_t cellIndex : {0U, 1U, 2U}) {
+            const double crustMass = delaminationColumns->basaltMassKilograms[cellIndex] +
+                                     delaminationColumns->felsicMassKilograms[cellIndex];
+            const double meanCrustTemperature = 0.5 * (delaminationColumns->surfaceTemperatureKelvin[cellIndex] +
+                                                       delaminationColumns->mantleTemperatureKelvin[cellIndex]);
+            delaminationColumns->crustInternalEnergyJoules[cellIndex] =
+                crustMass * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(meanCrustTemperature);
+        }
+
+        const auto balanceBefore = planetColumns::computePlanetColumnBalance(*delaminationColumns);
+        const double orogenFelsicBefore = delaminationColumns->felsicMassKilograms[0U];
+        const double orogenKeelBefore = delaminationColumns->cratonicKeelThicknessMeters[0U];
+        const double shieldFelsicBefore = delaminationColumns->felsicMassKilograms[1U];
+        const double mildOrogenExcessBefore = 4'000.0 * felsicDensity * mildOrogenArea;
+        const double severeOrogenExcessBefore = 12'000.0 * felsicDensity * orogenArea;
+
+        columnTectonics::CrustalDifferentiationWorkspace differentiationWorkspace{};
+        columnTectonics::ColumnTectonicsStepSummary delaminationSummary{};
+        const double rateFactor = 1.0 - std::exp(-(1.0e6 * chronology::secondsPerJulianYear) /
+                                                 columnTectonics::subductionRecyclingTimescaleSeconds);
+        columnTectonics::differentiateCrustalColumnsSubstep(*delaminationColumns, 0.0, rateFactor,
+                                                            differentiationWorkspace, delaminationSummary, nullptr,
+                                                            nullptr, true, 0.0);
+
+        const auto balanceAfter = planetColumns::computePlanetColumnBalance(*delaminationColumns);
+        const double relativeMassDrift = std::abs(balanceAfter.totalMassKilograms - balanceBefore.totalMassKilograms) /
+                                         std::max(balanceBefore.totalMassKilograms, 1.0);
+        const double relativeEnergyDrift =
+            std::abs(balanceAfter.totalInternalEnergyJoules - balanceBefore.totalInternalEnergyJoules) /
+            std::max(std::abs(balanceBefore.totalInternalEnergyJoules), 1.0);
+        const double mildExcessFractionRemoved =
+            (52'000.0 * felsicDensity * mildOrogenArea - delaminationColumns->felsicMassKilograms[2U]) /
+            mildOrogenExcessBefore;
+        const double severeExcessFractionRemoved =
+            (orogenFelsicBefore - delaminationColumns->felsicMassKilograms[0U]) / severeOrogenExcessBefore;
+        requireSimulationCondition(
+            failures,
+            delaminationColumns->felsicMassKilograms[0U] < orogenFelsicBefore &&
+                delaminationColumns->cratonicKeelThicknessMeters[0U] < orogenKeelBefore &&
+                severeExcessFractionRemoved > 1.5 * mildExcessFractionRemoved &&
+                delaminationColumns->felsicMassKilograms[1U] == shieldFelsicBefore && relativeMassDrift < 1.0e-13 &&
+                relativeEnergyDrift < 1.0e-13,
+            "Nonlinear RT eclogite delamination accelerates on severe >48 km roots, conserves mass/energy, and "
+            "preserves 35 km shields");
+    }
+
+    // 5. Hot Archean fractal TTG proto-craton nucleation (Bedard 2006; Condie 2005; Moyen & Martin 2012):
+    //    grows felsic proto-craton conservatively over hot mantle plumes with positive fractal fabric, and shuts off
+    //    identically below 1750 K or when lithosphereFabric == 0 (uniform control).
+    auto runArcheanTtgCheck = [&](double ambientMantleTemperature, double plumeExcessKelvin, double fabricValue) {
+        auto columns = planetColumns::initializePlanetColumns(uniformParameters);
+        const auto& grid = *columns->grid;
+        const std::uint32_t cellCount = columns->columnCount();
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const double area = grid.cellAreasSquareMeters[cellIndex];
+            columns->surfaceTemperatureKelvin[cellIndex] = 280.0;
+            columns->mantleTemperatureKelvin[cellIndex] = ambientMantleTemperature;
+            columns->surfaceLiquidFraction[cellIndex] = 0.0;
+            columns->lithosphereThicknessMeters[cellIndex] = 45'000.0;
+            columns->basaltThicknessMeters[cellIndex] = 8'000.0;
+            columns->basaltMassKilograms[cellIndex] = 8'000.0 * basaltDensity * area;
+            columns->felsicThicknessMeters[cellIndex] = 0.0;
+            columns->felsicMassKilograms[cellIndex] = 0.0;
+            columns->cratonicKeelThicknessMeters[cellIndex] = 0.0;
+            columns->lithosphereFabric[cellIndex] = 0.0;
+            const double meanCrustTemperature =
+                0.5 * (columns->surfaceTemperatureKelvin[cellIndex] + columns->mantleTemperatureKelvin[cellIndex]);
+            columns->crustInternalEnergyJoules[cellIndex] =
+                columns->basaltMassKilograms[cellIndex] *
+                planetColumns::crustSpecificEnthalpyJoulesPerKilogram(meanCrustTemperature);
+            columns->mantleInternalEnergyJoules[cellIndex] =
+                columns->mantleMassKilograms[cellIndex] *
+                planetColumns::mantleSpecificHeatCapacityJoulesPerKilogramKelvin *
+                columns->mantleTemperatureKelvin[cellIndex];
+        }
+        columns->mantleTemperatureKelvin[0U] = ambientMantleTemperature + plumeExcessKelvin;
+        columns->mantleInternalEnergyJoules[0U] = columns->mantleMassKilograms[0U] *
+                                                  planetColumns::mantleSpecificHeatCapacityJoulesPerKilogramKelvin *
+                                                  columns->mantleTemperatureKelvin[0U];
+        columns->lithosphereFabric[0U] = fabricValue;
+
+        const auto balanceBefore = planetColumns::computePlanetColumnBalance(*columns);
+        columnTectonics::CrustalDifferentiationWorkspace workspace{};
+        columnTectonics::ColumnTectonicsStepSummary summary{};
+        const double ttgRateFactor = 1.0 - std::exp(-(10.0e6 * chronology::secondsPerJulianYear) /
+                                                    columnTectonics::archeanTtgDifferentiationTimescaleSeconds);
+        columnTectonics::differentiateCrustalColumnsSubstep(*columns, 0.0, 0.0, workspace, summary, nullptr, nullptr,
+                                                            true, ttgRateFactor);
+        const auto balanceAfter = planetColumns::computePlanetColumnBalance(*columns);
+        const double relativeMassDrift = std::abs(balanceAfter.totalMassKilograms - balanceBefore.totalMassKilograms) /
+                                         std::max(balanceBefore.totalMassKilograms, 1.0);
+        const double relativeEnergyDrift =
+            std::abs(balanceAfter.totalInternalEnergyJoules - balanceBefore.totalInternalEnergyJoules) /
+            std::max(std::abs(balanceBefore.totalInternalEnergyJoules), 1.0);
+        return std::tuple<double, double, double, double>{columns->felsicThicknessMeters[0U],
+                                                          columns->cratonicKeelThicknessMeters[0U], relativeMassDrift,
+                                                          relativeEnergyDrift};
+    };
+
+    const auto [hotFelsic, hotKeel, hotMassDrift, hotEnergyDrift] = runArcheanTtgCheck(1810.0, 60.0, 0.60);
+    const auto [coolFelsic, coolKeel, coolMassDrift, coolEnergyDrift] = runArcheanTtgCheck(1640.0, 60.0, 0.60);
+    const auto [uniformFelsic, uniformKeel, uniformMassDrift, uniformEnergyDrift] =
+        runArcheanTtgCheck(1810.0, 60.0, 0.0);
+    requireSimulationCondition(
+        failures,
+        hotFelsic > 500.0 && hotKeel > 100.0 && hotMassDrift < 1.0e-13 && hotEnergyDrift < 1.0e-13 &&
+            coolFelsic == 0.0 && coolKeel == 0.0 && uniformFelsic == 0.0 && uniformKeel == 0.0 &&
+            coolMassDrift < 1.0e-13 && uniformMassDrift < 1.0e-13,
+        "Archean fractal TTG nucleation grows proto-cratons conservatively at T_m > 1750 K with positive fabric "
+        "and shuts off cleanly in cool mantle or uniform seed==0 control");
+
+    // 6. Stokes descending-slab mantle drag (Forsyth & Uyeda 1975; Conrad & Lithgow-Bertelloni 2002; Buffett &
+    //    Rowley 2006): F_slab / K_slab cancels mesh edge length L_e identically across L3 and L4, bounding terminal
+    //    subduction speed physically to eff * B_slab * g * H_asth / (2 * eta_mantle) (~6-10 cm/yr).
+    auto evaluateTerminalSlabSpeed = [](std::uint32_t subdivisionLevel) -> std::pair<double, double> {
+        planetColumns::PlanetParameters parameters{};
+        parameters.subdivisionLevel = subdivisionLevel;
+        parameters.seed = 0U;
+        parameters.mixingAmplitude = 0.0;
+        auto columns = planetColumns::initializePlanetColumns(parameters);
+        const auto& grid = *columns->grid;
+        const std::uint32_t cellCount = columns->columnCount();
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const double area = grid.cellAreasSquareMeters[cellIndex];
+            const bool northernContinent = grid.cellDirections[cellIndex].coordinateY >= 0.0;
+            columns->surfaceTemperatureKelvin[cellIndex] = 270.0;
+            columns->mantleTemperatureKelvin[cellIndex] = 1600.0;
+            columns->surfaceLiquidFraction[cellIndex] = 0.0;
+            columns->lithosphereThicknessMeters[cellIndex] = 80'000.0;
+            columns->basaltThicknessMeters[cellIndex] = 7'000.0;
+            columns->basaltMassKilograms[cellIndex] = 7'000.0 * basaltDensity * area;
+            columns->felsicThicknessMeters[cellIndex] = northernContinent ? 35'000.0 : 0.0;
+            columns->felsicMassKilograms[cellIndex] = northernContinent ? (35'000.0 * felsicDensity * area) : 0.0;
+            columns->cratonicKeelThicknessMeters[cellIndex] = northernContinent ? 140'000.0 : 0.0;
+            columns->plateVelocityNorthMetersPerSecond[cellIndex] =
+                northernContinent ? 0.0 : (0.04 / chronology::secondsPerJulianYear);
+            columns->plateVelocityEastMetersPerSecond[cellIndex] = 0.0;
+        }
+        planetColumns::computeColumnIsostasy(*columns);
+        for (std::size_t edgeIndex = 0U; edgeIndex < grid.edges.size(); ++edgeIndex) {
+            const auto& edge = grid.edges[edgeIndex];
+            const bool crossesEquator = (grid.cellDirections[edge.firstCellIndex].coordinateY >= 0.0) !=
+                                        (grid.cellDirections[edge.secondCellIndex].coordinateY >= 0.0);
+            columns->edgeDamage[edgeIndex] = crossesEquator ? 0.999 : 0.0;
+        }
+        std::vector<core::Vector3Double> slabForces;
+        std::vector<double> slabDrag;
+        double maximumSlabLoad = 0.0;
+        columnTectonics::computeSlabPullForces(*columns, slabForces, maximumSlabLoad, nullptr, {}, &slabDrag);
+        double peakTerminalSpeed = 0.0;
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            if (columns->slabPullLoadKilogramsPerSquareMeter[cellIndex] > 1.0 && slabDrag[cellIndex] > 0.0) {
+                peakTerminalSpeed =
+                    std::max(peakTerminalSpeed, core::computeVectorLength(slabForces[cellIndex]) / slabDrag[cellIndex]);
+            }
+        }
+        const double mantleViscosity = columnMantle::computeUpperMantleViscosityPascalSeconds(1600.0);
+        const double analyticalTerminalSpeed = (columnTectonics::slabPullTransmissionEfficiency * maximumSlabLoad *
+                                                columns->parameters.surfaceGravityMetersPerSecondSquared *
+                                                columnMantle::asthenosphereChannelThicknessMeters) /
+                                               mantleViscosity;
+        return {peakTerminalSpeed, analyticalTerminalSpeed};
+    };
+    const auto [terminalLevelThree, analyticalLevelThree] = evaluateTerminalSlabSpeed(3U);
+    const auto [terminalLevelFour, analyticalLevelFour] = evaluateTerminalSlabSpeed(4U);
+    requireSimulationNear(failures, "L3 Stokes slab terminal speed", terminalLevelThree, analyticalLevelThree,
+                          1.0e-12 * analyticalLevelThree, "m/s");
+    requireSimulationNear(failures, "L4 vs L3 resolution-invariant Stokes slab terminal speed", terminalLevelFour,
+                          terminalLevelThree, 1.0e-12 * analyticalLevelFour, "m/s");
+}
+
 } // namespace
 
 int runPlanetColumnsCoreTests() {
@@ -2243,6 +2705,7 @@ int runPlanetColumnsCoreTests() {
     checkElasticLithosphericFlexurePhysics(failures);
     checkDeepReviewPhysicsInvariants(failures);
     checkFourPillarPlateTectonicsInvariants(failures);
+    checkUnifiedViscoPlasticAndVariantAPhysics(failures);
     checkSecularTrajectoryAndLevelFiveTiming(failures);
     return failures;
 }

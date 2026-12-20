@@ -1,12 +1,15 @@
-// Cohesive parallel 4-pass fused CFL-substepped crustal transport owner (~541 lines): precomputes constant-velocity
+// Cohesive parallel 4-pass fused CFL-substepped crustal transport owner (~587 lines): precomputes constant-velocity
 // compact edge transport tables once per step, fuses MUSCL TVD gradients + lower-crustal spreading + advection raw
-// edge transfers + lagged ridge elastic-strain reset, evaluates canonical antisymmetric edge transfers on the fly in
-// Cell Pass 4 (eliminating Advect Edge Pass 3, Spread Pass 4, and 7 signed edge arrays), and runs sparse crustal
-// differentiation with exact machine-precision silicate mass/energy conservation and bitwise 1T == NT parity.
+// edge transfers + lagged ridge elastic-strain reset, evaluates canonical antisymmetric edge transfers, monotone
+// advected brittle damage & fractal lithosphere fabric, McKenzie (1978) divergent lithospheric thinning, and live
+// substep slab-buoyancy refresh in Cell Pass 4, and runs sparse crustal differentiation with exact conservation and
+// bitwise 1T == NT parity.
 #pragma once
 
+#include "column-fracture/constant/ColumnFractureConstants.hpp"
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "column-tectonics/fn/CompactTectonicsGeometry.hpp"
+#include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
 #include "column-tectonics/fn/DifferentiateCrustalColumns.hpp"
 #include "column-tectonics/fn/MusclCrustalReconstruction.hpp"
 #include "column-tectonics/fn/SpreadLowerCrust.hpp"
@@ -63,6 +66,8 @@ struct CellTransferSnapshot {
     double crustAgeSeconds = 0.0;
     double relaxedCrustalMassPerAreaKilogramsPerSquareMeter = 0.0;
     double lithosphereThicknessMeters = 0.0;
+    double brittleDamage = 0.0;
+    double lithosphereFabric = 0.0;
     double inverseAreaPerSquareMeter = 1.0;
 };
 
@@ -122,6 +127,7 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
     const double substepDuration = durationSeconds / static_cast<double>(substepCount);
     const double ridgeRateFactor = 1.0 - std::exp(-substepDuration / ridgeDecompressionEmplacementTimescaleSeconds);
     const double subductionRateFactor = 1.0 - std::exp(-substepDuration / subductionRecyclingTimescaleSeconds);
+    const double archeanTtgRateFactor = 1.0 - std::exp(-substepDuration / archeanTtgDifferentiationTimescaleSeconds);
 
     const double gravity = columns.parameters.surfaceGravityMetersPerSecondSquared;
     constexpr double basaltDensity = planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
@@ -357,6 +363,8 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
                         .relaxedCrustalMassPerAreaKilogramsPerSquareMeter =
                             columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[cellIndex],
                         .lithosphereThicknessMeters = columns.lithosphereThicknessMeters[cellIndex],
+                        .brittleDamage = columns.brittleDamage[cellIndex],
+                        .lithosphereFabric = columns.lithosphereFabric[cellIndex],
                         .inverseAreaPerSquareMeter = 1.0 / cellArea,
                     };
                 }
@@ -385,6 +393,10 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
                     double ageMassDelta = 0.0;
                     double relaxedLoadMassDelta = 0.0;
                     double lithosphereSquaredAreaDelta = 0.0;
+                    double netOutflowAreaSquareMeters = 0.0;
+                    double incomingAreaSum = 0.0;
+                    double incomingDamageAreaSum = 0.0;
+                    double incomingFabricAreaSum = 0.0;
 
                     const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[columnIndex];
                     const auto& incidentEdges = grid.cellIncidentEdgeIndices[columnIndex];
@@ -436,12 +448,18 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
                                 commitEdge.directionSign *
                                 (movedCrustMass * upwindSnapshot.relaxedCrustalMassPerAreaKilogramsPerSquareMeter);
 
-                            if (sign * commitEdge.directionSign < 0.0) {
+                            const double signedFlow = sign * commitEdge.directionSign;
+                            netOutflowAreaSquareMeters +=
+                                signedFlow * preparedAdvectionPointer[edgeIndex].sweptAreaSquareMeters;
+                            if (signedFlow < 0.0) {
                                 const double upwindLithosphere = upwindSnapshot.lithosphereThicknessMeters;
                                 const double downwindLithosphere = downwindSnapshot.lithosphereThicknessMeters;
-                                lithosphereSquaredAreaDelta +=
-                                    commitEdge.downwindLithosphereAreaFactor *
-                                    (upwindLithosphere * upwindLithosphere - downwindLithosphere * downwindLithosphere);
+                                const double inflowArea = commitEdge.downwindLithosphereAreaFactor;
+                                lithosphereSquaredAreaDelta += inflowArea * (upwindLithosphere * upwindLithosphere -
+                                                                             downwindLithosphere * downwindLithosphere);
+                                incomingAreaSum += inflowArea;
+                                incomingDamageAreaSum += inflowArea * upwindSnapshot.brittleDamage;
+                                incomingFabricAreaSum += inflowArea * upwindSnapshot.lithosphereFabric;
                             }
                         }
 
@@ -496,11 +514,32 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
 
                     const double currentLithosphere = selfSnapshot.lithosphereThicknessMeters;
                     const double minimumLithosphere = planetColumns::minimumLithosphereThicknessMeters;
-                    columns.lithosphereThicknessMeters[columnIndex] =
-                        std::clamp(std::sqrt(std::max(currentLithosphere * currentLithosphere +
-                                                          lithosphereSquaredAreaDelta * inverseArea,
-                                                      minimumLithosphere * minimumLithosphere)),
-                                   minimumLithosphere, planetColumns::maximumLithosphereThicknessMeters);
+                    double updatedLithosphere = std::sqrt(
+                        std::max(currentLithosphere * currentLithosphere + lithosphereSquaredAreaDelta * inverseArea,
+                                 minimumLithosphere * minimumLithosphere));
+                    // Pure-shear McKenzie (1978) divergent lithospheric thinning along actively rifting zones
+                    // (exact zero under rigid-body rotation on S^2, substep-invariant via exp(-div(v) * dt_sub)).
+                    const double netAreaDivergence = netOutflowAreaSquareMeters * inverseArea;
+                    if (netAreaDivergence > 0.0) {
+                        updatedLithosphere *= std::exp(-netAreaDivergence);
+                    }
+                    columns.lithosphereThicknessMeters[columnIndex] = std::clamp(
+                        updatedLithosphere, minimumLithosphere, planetColumns::maximumLithosphereThicknessMeters);
+
+                    // Monotone convex-combination upwind transport of advected plate-boundary damage (eliminates
+                    // stationary Eulerian fault cages while preserving strict [0, D_max] maximum principle).
+                    const double inflowFraction = std::clamp(incomingAreaSum * inverseArea, 0.0, 1.0);
+                    const double meanUpwindDamage =
+                        incomingAreaSum > 0.0 ? (incomingDamageAreaSum / incomingAreaSum) : selfSnapshot.brittleDamage;
+                    columns.brittleDamage[columnIndex] = std::clamp(
+                        selfSnapshot.brittleDamage + inflowFraction * (meanUpwindDamage - selfSnapshot.brittleDamage),
+                        0.0, columnFracture::maximumDamageValue);
+                    const double meanUpwindFabric = incomingAreaSum > 0.0 ? (incomingFabricAreaSum / incomingAreaSum)
+                                                                          : selfSnapshot.lithosphereFabric;
+                    columns.lithosphereFabric[columnIndex] =
+                        std::clamp(selfSnapshot.lithosphereFabric +
+                                       inflowFraction * (meanUpwindFabric - selfSnapshot.lithosphereFabric),
+                                   -1.0, 1.0);
 
                     const double newCrustMass =
                         columns.basaltMassKilograms[columnIndex] + columns.felsicMassKilograms[columnIndex];
@@ -511,13 +550,16 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(planetColumns::Pla
                             std::max(0.0, (oldRelaxedLoadMass + relaxedLoadMassDelta) / newCrustMass);
                     }
                     recomputeColumnCrustAndMantleTemperaturesWithInverseArea(columns, columnIndex, inverseArea);
+                    // Keep negative slab buoyancy live inside every CFL substep before arc differentiation reads it.
+                    columns.slabPullLoadKilogramsPerSquareMeter[columnIndex] =
+                        computeColumnNegativeBuoyancyKilogramsPerSquareMeter(columns, columnIndex);
                 }
             });
 
         // Sparse differentiation pass; lag Pass 4 elastic-strain reset into next substep's Fused Edge Pass 2.
-        pendingFreshRidgeReset = differentiateCrustalColumnsSubstep(columns, ridgeRateFactor, subductionRateFactor,
-                                                                    workspace.differentiationWorkspace, summary,
-                                                                    workQueue, compactGeometry.get(), false);
+        pendingFreshRidgeReset = differentiateCrustalColumnsSubstep(
+            columns, ridgeRateFactor, subductionRateFactor, workspace.differentiationWorkspace, summary, workQueue,
+            compactGeometry.get(), false, archeanTtgRateFactor);
     }
 
     if (pendingFreshRidgeReset) {

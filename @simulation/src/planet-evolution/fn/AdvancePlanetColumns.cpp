@@ -1,9 +1,12 @@
+// Cohesive planet-columns time-step orchestrator (~292 lines): advances conductive/radiative thermal evolution,
+// dt-invariant Maxwell viscoelastic edge thermal eigenstrain, whole-mantle convection, unified visco-plastic plate
+// tectonics (vel + damage + advection + differentiation), and viscoelastic lithospheric flexure, followed by exact
+// mass/energy balance verification and causal history event recording.
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
 #include "column-flexure/fn/EvolveColumnFlexure.hpp"
 #include "column-fracture/fn/ByerleeLithosphereStrength.hpp"
-#include "column-fracture/fn/EvolveColumnFracture.hpp"
 #include "column-mantle/fn/EvolveColumnMantle.hpp"
 #include "column-tectonics/fn/EvolveColumnTectonics.hpp"
 #include "column-thermal/fn/EvolveColumnThermal.hpp"
@@ -11,6 +14,7 @@
 #include "history/schema/HistoryEventRecord.hpp"
 #include "history/service/CausalHistoryLedger.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
+#include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
 
 #include <algorithm>
@@ -20,6 +24,75 @@
 #include <vector>
 
 namespace derivean::simulation::planetEvolution {
+namespace {
+
+// Exact dt-invariant Maxwell viscoelastic exponential integration of conductive lithospheric thermal eigenstrain on
+// Voronoi edges (preserving continuous cooling strain diagnostics without running a competing fracture damage solver).
+void integrateMaxwellEdgeThermalStrain(planetColumns::PlanetColumns& columns,
+                                       std::span<const double> previousBrittleThicknessMeters,
+                                       std::span<const double> previousBrittleStrainIntegralsMeters,
+                                       double durationSeconds, core::WorkQueue* workQueue) {
+    const auto& grid = *columns.grid;
+    const std::uint32_t cellCount = columns.columnCount();
+    const std::size_t edgeCount = columns.edgeCount();
+
+    std::vector<double> currentBrittleThicknessMeters(cellCount, 0.0);
+    std::vector<double> currentBrittleStrainIntegralsMeters(cellCount, 0.0);
+    std::vector<double> relaxationTemperaturesKelvin(cellCount,
+                                                     columnFracture::brittleDuctileTransitionTemperatureKelvin);
+
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+        [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                const double thickness = columnFracture::computeBrittleLithosphereThicknessMeters(
+                    columns.lithosphereThicknessMeters[cellIndex], columns.surfaceTemperatureKelvin[cellIndex],
+                    columns.mantleTemperatureKelvin[cellIndex], columns.surfaceLiquidFraction[cellIndex]);
+                currentBrittleThicknessMeters[cellIndex] = thickness;
+                currentBrittleStrainIntegralsMeters[cellIndex] =
+                    columnFracture::computeBrittleThermalStrainIntegralMeters(
+                        thickness, columns.surfaceTemperatureKelvin[cellIndex]);
+                relaxationTemperaturesKelvin[cellIndex] = columnFracture::computeBrittleRelaxationTemperatureKelvin(
+                    columns.surfaceTemperatureKelvin[cellIndex], columns.mantleTemperatureKelvin[cellIndex],
+                    columns.surfaceLiquidFraction[cellIndex]);
+            }
+        });
+
+    planetColumns::dispatchDeterministicChunks(
+        edgeCount, planetColumns::deterministicEdgeChunkSize, workQueue,
+        [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
+            for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
+                const auto& edge = grid.edges[edgeIndex];
+                const std::uint32_t first = edge.firstCellIndex;
+                const std::uint32_t second = edge.secondCellIndex;
+                const double thickness =
+                    0.5 * (currentBrittleThicknessMeters[first] + currentBrittleThicknessMeters[second]);
+                if (!(thickness > 1.0)) {
+                    columns.edgeElasticStrain[edgeIndex] = 0.0;
+                    continue;
+                }
+                const double meanRelaxationTemperature =
+                    0.5 * (relaxationTemperaturesKelvin[first] + relaxationTemperaturesKelvin[second]);
+                const double maxwellSeconds =
+                    columnFracture::computeMaxwellRelaxationSeconds(meanRelaxationTemperature);
+                const double dimensionlessMaxwell = durationSeconds / std::max(maxwellSeconds, 1.0);
+                const double relaxationDecay = std::exp(-dimensionlessMaxwell);
+                const double phiOne = columnFracture::evaluateExponentialIntegratorPhiOne(dimensionlessMaxwell);
+
+                const double previousEdgeThickness =
+                    0.5 * (previousBrittleThicknessMeters[first] + previousBrittleThicknessMeters[second]);
+                const double deltaStrainIntegral =
+                    0.5 *
+                    ((currentBrittleStrainIntegralsMeters[first] - previousBrittleStrainIntegralsMeters[first]) +
+                     (currentBrittleStrainIntegralsMeters[second] - previousBrittleStrainIntegralsMeters[second]));
+                const double previousIntegral = columns.edgeElasticStrain[edgeIndex] * previousEdgeThickness;
+                const double nextIntegral = previousIntegral * relaxationDecay + deltaStrainIntegral * phiOne;
+                columns.edgeElasticStrain[edgeIndex] = nextIntegral / thickness;
+            }
+        });
+}
+
+} // namespace
 
 std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetColumns::PlanetColumns& committedColumns,
                                                                   const time::PhysicalInterval& interval,
@@ -102,28 +175,18 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
         result.mantle.maximumBasalTractionPascals =
             std::max(result.mantle.maximumBasalTractionPascals, mantle->maximumBasalTractionPascals);
 
-        // Refresh derived isostatic thicknesses and elevation before lithospheric stress & fracture evaluation.
+        // Refresh derived isostatic thicknesses and elevation before lithospheric stress & unified visco-plastic plate
+        // evolution.
         planetColumns::computeColumnIsostasy(result.columns);
 
-        // Engine 3 (Slice 2): Decoupled matrix-free spherical lithospheric stress and AT1 brittle fracture solver.
-        auto fracture = columnFracture::evolveColumnFracture(result.columns, previousBrittleThicknessMeters,
-                                                             previousBrittleStrainIntegralsMeters, substepInterval,
-                                                             inputs.cancellation, inputs.workQueue);
-        if (!fracture) {
-            return std::unexpected("Column fracture: " + fracture.error());
-        }
-        result.fracture.cascadePassesExecuted += fracture->cascadePassesExecuted;
-        result.fracture.totalLinearSolverIterations += fracture->totalLinearSolverIterations;
-        result.fracture.newlyFracturedEdgeCount += fracture->newlyFracturedEdgeCount;
-        result.fracture.activeDamagedEdgeCount = fracture->activeDamagedEdgeCount;
-        result.fracture.maximumTensileStressPascals =
-            std::max(result.fracture.maximumTensileStressPascals, fracture->maximumTensileStressPascals);
-        result.fracture.maximumEdgeDamage = std::max(result.fracture.maximumEdgeDamage, fracture->maximumEdgeDamage);
-        result.fracture.maximumStrainRatePerSecond =
-            std::max(result.fracture.maximumStrainRatePerSecond, fracture->maximumStrainRatePerSecond);
+        // Integrate Maxwell viscoelastic thermal eigenstrain along edges without running a competing fracture cascade.
+        integrateMaxwellEdgeThermalStrain(result.columns, previousBrittleThicknessMeters,
+                                          previousBrittleStrainIntegralsMeters,
+                                          substepInterval.durationSeconds.toDouble(), inputs.workQueue);
 
-        // Engine 4 (Slice 3B/3C): Decoupled thin-viscous-sheet plate velocity over fractured lithosphere, conservative
-        // crustal transport, mid-ocean ridge basalt emplacement, and subduction recycling + arc felsic differentiation.
+        // Engine 3 (Unified Visco-Plastic Plate Tectonics): self-consistent Picard visco-plastic plate velocity,
+        // advected strain-weakening plate-boundary damage, conservative crustal transport, ridge basalt emplacement,
+        // and subduction recycling + arc felsic differentiation.
         auto tectonics = columnTectonics::evolveColumnTectonics(result.columns, substepInterval, inputs.cancellation,
                                                                 inputs.workQueue);
         if (!tectonics) {
@@ -139,6 +202,21 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
         result.tectonics.ridgeBasaltEmplacedKilograms += tectonics->ridgeBasaltEmplacedKilograms;
         result.tectonics.subductedBasaltRecycledKilograms += tectonics->subductedBasaltRecycledKilograms;
         result.tectonics.arcFelsicProducedKilograms += tectonics->arcFelsicProducedKilograms;
+        result.tectonics.newlyFracturedEdgeCount += tectonics->newlyFracturedEdgeCount;
+        result.tectonics.activeDamagedEdgeCount = tectonics->activeDamagedEdgeCount;
+        result.tectonics.maximumTectonicStressPascals =
+            std::max(result.tectonics.maximumTectonicStressPascals, tectonics->maximumTectonicStressPascals);
+        result.tectonics.maximumEdgeDamage = std::max(result.tectonics.maximumEdgeDamage, tectonics->maximumEdgeDamage);
+        result.tectonics.maximumStrainRatePerSecond =
+            std::max(result.tectonics.maximumStrainRatePerSecond, tectonics->maximumStrainRatePerSecond);
+
+        result.fracture.newlyFracturedEdgeCount += tectonics->newlyFracturedEdgeCount;
+        result.fracture.activeDamagedEdgeCount = tectonics->activeDamagedEdgeCount;
+        result.fracture.maximumTensileStressPascals =
+            std::max(result.fracture.maximumTensileStressPascals, tectonics->maximumTectonicStressPascals);
+        result.fracture.maximumEdgeDamage = std::max(result.fracture.maximumEdgeDamage, tectonics->maximumEdgeDamage);
+        result.fracture.maximumStrainRatePerSecond =
+            std::max(result.fracture.maximumStrainRatePerSecond, tectonics->maximumStrainRatePerSecond);
 
         // Recompute final Airy + Pratt isostasy from updated basalt, felsic, cratonic keel, and lithosphere columns,
         // then apply spherical elastic lithospheric flexure (foreland basins, rift shoulders, and subduction trenches).

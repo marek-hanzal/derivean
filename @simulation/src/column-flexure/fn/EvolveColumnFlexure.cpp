@@ -1,13 +1,16 @@
-// Cohesive parallel viscoelastic elastoplastic lithospheric flexure evolution owner (~360 lines): relaxes reference
-// crustal load over Maxwell flexural timescale tau_flex(T_e), assembles zero-scatter unrelaxed orogenic/rift loads plus
-// active subduction trench vertical force and seaward bending-moment dipoles, solves spherical SPD biharmonic flexure
-// with Goetze-Evans / Burov-Diament yield-curvature softening, and updates zero-mean flexuralDeflectionMeters and
-// elevationMeters with bitwise 1T == NT parity.
+// Cohesive parallel viscoelastic elastoplastic lithospheric flexure evolution owner (~395 lines): relaxes reference
+// crustal load over Maxwell flexural timescale tau_flex(T_e), applies AT1 phase-field smoothing (l_0 = 90 km) to a
+// transient flexural damage copy without blurring advected brittleDamage, assembles zero-scatter unrelaxed orogenic/
+// rift loads plus active subduction trench vertical force and seaward bending-moment dipoles, solves spherical SPD
+// biharmonic flexure with Goetze-Evans / Burov-Diament yield-curvature softening, and updates zero-mean
+// flexuralDeflectionMeters and elevationMeters with bitwise 1T == NT parity.
 #include "column-flexure/fn/EvolveColumnFlexure.hpp"
 
 #include "column-flexure/constant/ColumnFlexureConstants.hpp"
 #include "column-flexure/fn/EffectiveElasticThickness.hpp"
 #include "column-flexure/fn/SolveSphericalFlexure.hpp"
+#include "column-mantle/fn/ScreenedHelmholtzSolver.hpp"
+#include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "column-tectonics/fn/CompactTectonicsGeometry.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
@@ -27,6 +30,7 @@ namespace {
 
 struct ColumnFlexureEvolutionWorkspace {
     SphericalFlexureWorkspace solverWorkspace;
+    std::vector<double> phaseFieldDamage;
     std::vector<double> elasticThicknessMeters;
     std::vector<double> flexuralRigidityNewtonMeters;
     std::vector<double> unrelaxedLoadPascals;
@@ -46,6 +50,7 @@ struct ColumnFlexureEvolutionWorkspace {
 
     void resize(std::uint32_t cellCount, std::size_t chunkCount) {
         if (flexuralRigidityNewtonMeters.size() != cellCount) {
+            phaseFieldDamage.resize(cellCount);
             elasticThicknessMeters.resize(cellCount);
             flexuralRigidityNewtonMeters.resize(cellCount);
             unrelaxedLoadPascals.resize(cellCount);
@@ -102,6 +107,23 @@ std::expected<ColumnFlexureStepSummary, std::string> evolveColumnFlexure(planetC
     const double* incidentCenterDistances = compactGeometry->cellIncidentCenterDistancesMeters.data();
     const core::Vector3Double* halfLengthTangents = compactGeometry->cellGradientHalfLengthTangents.data();
 
+    // Apply transient Bourdin-Francfort-Marigo AT1 phase-field smoothing (l_0 = 90 km) ONLY for flexural rigidity so
+    // trenches and rift hinges transition smoothly across ~180 km without diffusing advected columns.brittleDamage.
+    bool hasAnyBrittleDamage = false;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        if (columns.brittleDamage[cellIndex] > 1.0e-6) {
+            hasAnyBrittleDamage = true;
+            break;
+        }
+    }
+    if (hasAnyBrittleDamage) {
+        static_cast<void>(columnMantle::solveScreenedHelmholtzScalar(
+            grid, columnTectonics::plateBoundaryPhaseFieldWidthMeters, columns.brittleDamage,
+            workspace.phaseFieldDamage, false, workQueue));
+    } else {
+        std::fill(workspace.phaseFieldDamage.begin(), workspace.phaseFieldDamage.end(), 0.0);
+    }
+
     // Pass 1 (Cells): Compute T_e and flexural rigidity D_i, integrate viscoelastic load relaxation over duration,
     // and evaluate trench vertical slab-pull force + seaward slab-hinge bending-moment dipole shares.
     planetColumns::dispatchDeterministicChunks(
@@ -118,8 +140,15 @@ std::expected<ColumnFlexureStepSummary, std::string> evolveColumnFlexure(planetC
                 localMaximumElasticThickness = std::max(localMaximumElasticThickness, elasticThickness);
 
                 const double intactRigidity = computeIntactFlexuralRigidityNewtonMeters(elasticThickness);
+                const double rawDamage = columns.brittleDamage[columnIndex];
+                const double smoothedDamage = workspace.phaseFieldDamage[columnIndex];
+                const double flexuralDamage =
+                    hasAnyBrittleDamage
+                        ? std::clamp(std::max(0.75 * rawDamage + 0.25 * smoothedDamage, 0.65 * smoothedDamage), 0.0,
+                                     0.999)
+                        : 0.0;
                 workspace.flexuralRigidityNewtonMeters[columnIndex] =
-                    computeEffectiveFlexuralRigidityNewtonMeters(elasticThickness, columns.brittleDamage[columnIndex]);
+                    computeEffectiveFlexuralRigidityNewtonMeters(elasticThickness, flexuralDamage);
 
                 const double currentCrustMassPerArea =
                     (columns.basaltMassKilograms[columnIndex] + columns.felsicMassKilograms[columnIndex]) / area;

@@ -58,6 +58,7 @@ struct PlanetColumns {
     std::vector<double> tectonicStressPascals;
     std::vector<double> strainRatePerSecond;
     std::vector<double> brittleDamage;
+    std::vector<double> lithosphereFabric;
     std::vector<double> slabPullLoadKilogramsPerSquareMeter;
     std::vector<double> slabPullForceNewtonsPerMeter;
     std::vector<double> slabPullDirectionEast;

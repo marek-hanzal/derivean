@@ -1,8 +1,11 @@
-// Cohesive parallel subduction buoyancy & driving-force owner (~265 lines): evaluates Ito & Kennedy / Cloos oceanic
-// gabbro-to-eclogite maturity, Archimedes slab negative buoyancy, trench-directed subducting slab pull, and mature-
-// continent-gated Conrad & Lithgow-Bertelloni (2004) overriding-plate slab suction (bitwise 1T == NT deterministic).
+// Cohesive parallel subduction buoyancy, driving-force & Stokes slab-drag owner (~312 lines): evaluates Ito & Kennedy
+// / Cloos oceanic gabbro-to-eclogite maturity, Archimedes slab negative buoyancy, strict one-sided trench-directed
+// subducting slab pull with optional mid-Picard yield engagement, resolution-independent Stokes descending-slab
+// upper-mantle viscous drag K_slab = (eta_m/H_asth)*A_slab (Forsyth & Uyeda 1975; Conrad & Lithgow-Bertelloni 2002;
+// Buffett & Rowley 2006), and mature-continent-gated overriding-plate slab suction (bitwise 1T == NT).
 #pragma once
 
+#include "column-mantle/constant/ColumnMantleConstants.hpp"
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
@@ -19,13 +22,12 @@
 namespace derivean::simulation::columnTectonics {
 
 // Ito & Kennedy (1971) / Cloos (1993) smooth oceanic gabbro-to-eclogite maturity fraction as a function of thermal
-// lithosphere thickness H_L [m]: onset at 25 km (half-width 15 km), preserving Cloos's ~15-20 Myr oceanic neutral
-// buoyancy crossover while preventing hot thin Archean lids (< 30 km) from choking the entire ocean with thin 6 km
-// protocrust before mature cold-lid subduction ignites (Condie & Kroner 2008; Korenaga 2013).
+// lithosphere thickness H_L [m]: onset at eclogitizationMaturityLithosphereScaleMeters (18 km, transition width 10 km),
+// preserving Cloos's ~15-20 Myr oceanic neutral-buoyancy crossover while keeping nascent ridge lids (< 18 km) buoyant.
 [[nodiscard]] inline double computeEclogitizationMaturityFraction(double lithosphereThicknessMeters) noexcept {
     const double excessMaturityDepth =
         std::max(0.0, lithosphereThicknessMeters - eclogitizationMaturityLithosphereScaleMeters);
-    const double maturityRatio = excessMaturityDepth / 15'000.0;
+    const double maturityRatio = excessMaturityDepth / eclogitizationMaturityTransitionWidthMeters;
     return (maturityRatio * maturityRatio) / (1.0 + maturityRatio * maturityRatio);
 }
 
@@ -63,17 +65,27 @@ namespace derivean::simulation::columnTectonics {
 
 namespace detail {
 
-[[nodiscard]] inline double computeSubductionPolarityFactor(double subductingLoad, double overridingLoad,
-                                                            double subductingElevation, double overridingElevation,
-                                                            const core::Vector3Double& subductingMantleVelocity,
-                                                            const core::Vector3Double& trenchOutwardTangent) noexcept {
+[[nodiscard]] inline double computeSubductionPolarityFactor(
+    double subductingLoad, double overridingLoad, double subductingElevation, double overridingElevation,
+    const core::Vector3Double& subductingMantleVelocity, const core::Vector3Double& overridingMantleVelocity,
+    const core::Vector3Double& subductingTowardTrenchTangent,
+    const core::Vector3Double& overridingTowardTrenchTangent) noexcept {
+    // Strictly one-sided Archimedes polarity: a lighter plate cannot subduct beneath a materially denser slab,
+    // preventing symmetric head-on slab-pull stacking across broad oceanic yield bands.
+    if (overridingLoad > subductingLoad + 1.0e5) {
+        return 0.0;
+    }
     const double buoyancyAdvantage = std::max(0.0, subductingLoad - overridingLoad);
     const double elevationAdvantage = std::max(0.0, overridingElevation - subductingElevation);
-    const double mantleTowardTrench =
-        std::max(0.0, core::computeDotProduct(subductingMantleVelocity, trenchOutwardTangent));
+    const double subductingMantleInward =
+        core::computeDotProduct(subductingMantleVelocity, subductingTowardTrenchTangent);
+    const double overridingMantleInward =
+        core::computeDotProduct(overridingMantleVelocity, overridingTowardTrenchTangent);
+    // When two equal-age oceanic plates converge, only the faster-advancing side breaks symmetry into the trench.
+    const double asymmetricMantleSymmetry = std::max(0.0, subductingMantleInward - overridingMantleInward);
     return std::clamp(buoyancyAdvantage / std::max(subductingLoad, 1.0) +
                           elevationAdvantage / oceanicBathymetryContrastScaleMeters +
-                          mantleTowardTrench / mantleConvergenceSymmetryVelocityMetersPerSecond,
+                          asymmetricMantleSymmetry / mantleConvergenceSymmetryVelocityMetersPerSecond,
                       0.0, 1.0);
 }
 
@@ -98,10 +110,15 @@ namespace detail {
 // trenches (zero on divergent ridges, 1T == NT deterministic).
 inline void computeSlabPullForces(planetColumns::PlanetColumns& columns,
                                   std::vector<core::Vector3Double>& outSlabPullForcesNewtons,
-                                  double& outMaximumSlabPullLoad, core::WorkQueue* workQueue = nullptr) {
+                                  double& outMaximumSlabPullLoad, core::WorkQueue* workQueue = nullptr,
+                                  std::span<const double> activeEdgeYieldFraction = {},
+                                  std::vector<double>* outSlabDragStiffnessNewtonsSecondsPerMeter = nullptr) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
     outSlabPullForcesNewtons.assign(cellCount, core::Vector3Double{});
+    if (outSlabDragStiffnessNewtonsSecondsPerMeter != nullptr) {
+        outSlabDragStiffnessNewtonsSecondsPerMeter->assign(cellCount, 0.0);
+    }
     outMaximumSlabPullLoad = 0.0;
 
     const double gravity = columns.parameters.surfaceGravityMetersPerSecondSquared;
@@ -150,7 +167,9 @@ inline void computeSlabPullForces(planetColumns::PlanetColumns& columns,
                 const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
                 for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
                     const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][slot];
-                    const double damage = columns.edgeDamage[edgeIndex];
+                    const double yieldFraction =
+                        edgeIndex < activeEdgeYieldFraction.size() ? activeEdgeYieldFraction[edgeIndex] : 0.0;
+                    const double damage = std::max(columns.edgeDamage[edgeIndex], yieldFraction);
                     if (!(damage > 1.0e-3)) {
                         continue;
                     }
@@ -179,7 +198,12 @@ inline void computeSlabPullForces(planetColumns::PlanetColumns& columns,
                                                     core::computeDotProduct(plateVelocityNeighbor, neighborTangent);
                     const double mantleConvergence = core::computeDotProduct(mantleVelocitySelf, tangent) +
                                                      core::computeDotProduct(mantleVelocityNeighbor, neighborTangent);
-                    const double netConvergence = plateConvergence + 0.5 * mantleConvergence;
+                    // Require actual non-divergent plate motion so stationary cells inside broad mantle downwellings
+                    // cannot stack parallel phantom slab pulls; gentle 0.15 * mantleConvergence seeds nascent trenches.
+                    if (plateConvergence < -1.0e-12) {
+                        continue;
+                    }
+                    const double netConvergence = plateConvergence + 0.15 * std::max(0.0, mantleConvergence);
                     if (!(netConvergence > 0.0)) {
                         continue;
                     }
@@ -190,7 +214,8 @@ inline void computeSlabPullForces(planetColumns::PlanetColumns& columns,
                     // Case A: self is the dense subducting oceanic plate pulled trenchward (+tangent).
                     if (loadSelf > 1.0) {
                         const double overridingFactor = detail::computeSubductionPolarityFactor(
-                            loadSelf, loadNeighbor, elevationSelf, elevationNeighbor, mantleVelocitySelf, tangent);
+                            loadSelf, loadNeighbor, elevationSelf, elevationNeighbor, mantleVelocitySelf,
+                            mantleVelocityNeighbor, tangent, neighborTangent);
                         const double weight = (damage * damage) * convergenceGate * overridingFactor;
                         if (weight > 0.0) {
                             const double slabForceNewtons = slabPullTransmissionEfficiency * weight * loadSelf *
@@ -211,7 +236,7 @@ inline void computeSlabPullForces(planetColumns::PlanetColumns& columns,
                         loadNeighbor > loadSelf) {
                         const double neighborSubductionFactor = detail::computeSubductionPolarityFactor(
                             loadNeighbor, loadSelf, elevationNeighbor, elevationSelf, mantleVelocityNeighbor,
-                            neighborTangent);
+                            mantleVelocitySelf, neighborTangent, tangent);
                         const double suctionWeight =
                             overridingPlateCoupling * (damage * damage) * convergenceGate * neighborSubductionFactor;
                         if (suctionWeight > 0.0) {
@@ -235,8 +260,34 @@ inline void computeSlabPullForces(planetColumns::PlanetColumns& columns,
                 const double maximumSingleSuctionForceNewtons =
                     slabSuctionToSlabPullRatio * slabPullTransmissionEfficiency * maximumAdjacentSlabLoad * gravity *
                     effectiveSlabLength * cellWidthMeters;
-                static_cast<void>(detail::projectAndClampTangentForce(overridingSuctionForce, normal,
-                                                                      maximumSingleSuctionForceNewtons));
+                const double overridingSuctionMagnitude = detail::projectAndClampTangentForce(
+                    overridingSuctionForce, normal, maximumSingleSuctionForceNewtons);
+
+                if (outSlabDragStiffnessNewtonsSecondsPerMeter != nullptr) {
+                    // Stokes viscous upper-mantle drag on both faces of the descending 660 km slab across a ~400 km
+                    // upper-mantle shear boundary layer (2 * eta_m / (2 * H_asth) = eta_m / H_asth; Forsyth & Uyeda
+                    // 1975; Conrad & Lithgow-Bertelloni 2002; Buffett & Rowley 2006): cancels mesh edge length L_e
+                    // identically across L4..L7, preventing 1/dx trench runaway while preserving active Earth-like
+                    // ~4-12 cm/yr subduction across all epochs.
+                    const double subductingSlabAreaMetersSquared =
+                        (loadSelf > 1.0 && subductingPullMagnitude > 0.0)
+                            ? (subductingPullMagnitude / (slabPullTransmissionEfficiency * loadSelf * gravity))
+                            : 0.0;
+                    const double overridingWedgeAreaMetersSquared =
+                        (maximumAdjacentSlabLoad > 1.0 && overridingSuctionMagnitude > 0.0)
+                            ? (overridingSuctionMagnitude /
+                               (slabPullTransmissionEfficiency * maximumAdjacentSlabLoad * gravity))
+                            : 0.0;
+                    const double totalSlabAreaMetersSquared =
+                        subductingSlabAreaMetersSquared + overridingWedgeAreaMetersSquared;
+                    if (totalSlabAreaMetersSquared > 0.0) {
+                        const double mantleViscosity = columnMantle::computeUpperMantleViscosityPascalSeconds(
+                            columns.mantleTemperatureKelvin[cellIndex]);
+                        (*outSlabDragStiffnessNewtonsSecondsPerMeter)[cellIndex] =
+                            (mantleViscosity / columnMantle::asthenosphereChannelThicknessMeters) *
+                            totalSlabAreaMetersSquared;
+                    }
+                }
 
                 const core::Vector3Double totalDrivingForce =
                     core::addVectors(subductingPullForce, overridingSuctionForce);

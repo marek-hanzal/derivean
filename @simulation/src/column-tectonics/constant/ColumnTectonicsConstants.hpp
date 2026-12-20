@@ -12,14 +12,13 @@
 namespace derivean::simulation::columnTectonics {
 
 // Intentional simplification (replaces full 3D non-Newtonian power-law Stokes plate rheology):
-// 2D thin-viscous-sheet plate velocity balance (England & McKenzie 1982; Tackley 2000; Stadler et al. 2010; Mallard
-// et al. 2016) where cold intact oceanic lithosphere has effective viscosity eta_plate = 4e23 Pa*s (rising up to
-// ~6.8e24 Pa*s in mature dry cratons via Lenardic et al. 2003 so plates and continents rotate as quasi-rigid caps with
-// minimal internal distortion) and AT1 fractured plate-boundary shear zones (physical width W_sz = 22 km, shear-zone
-// viscosity eta_sz = 1e20 Pa*s; Bercovici & Ricard 2012, 2014) combine in 1D Reuss series across each Voronoi edge of
-// spacing d_e so fault drag force per unit slip jump stays strictly resolution-independent across L4..L7.
-inline constexpr double intactLithosphereViscosityPascalSeconds = 4.0e23;
-inline constexpr double referenceShearZoneDissipationViscosityPascalSeconds = 1.0e23;
+// Unified 2D spherical thin-viscous-sheet visco-plastic plate rheology (England & McKenzie 1982; Moresi & Solomatov
+// 1998; Tackley 2000; Stadler et al. 2010; Mallard et al. 2016) solved self-consistently via warm-started Picard
+// iterations: intact oceanic lithosphere has viscosity eta_plate = 2e23 Pa*s (rising 16x to ~3.2e24 Pa*s inside mature
+// dry cratons via Lenardic et al. 2003), yielding continuously to eta_eff = (1/eta_visc + 2*eps_dot/sigma_y(D))^-1 down
+// to the resolution-invariant 1D Reuss plate-boundary shear-zone floor (W_sz = 22 km, eta_sz = 1e20 Pa*s; Bercovici &
+// Ricard 2012, 2014).
+inline constexpr double intactLithosphereViscosityPascalSeconds = 2.0e23;
 inline constexpr double faultShearZoneWidthMeters = 22'000.0;
 inline constexpr double faultShearZoneViscosityPascalSeconds = 1.0e20;
 inline constexpr double fracturedFaultViscosityRatio = 1.0e-2;
@@ -33,17 +32,16 @@ inline constexpr double fracturedFaultViscosityRatio = 1.0e-2;
                       faultShearZoneViscosityPascalSeconds / intactLithosphereViscosityPascalSeconds, 1.0);
 }
 
-// Subduction slab-pull and overriding-plate slab-suction coupling (Turcotte & Schubert 2014 Eq. 6.378; Forsyth &
-// Uyeda 1975; Conrad & Lithgow-Bertelloni 2002, 2004 JGR 109 B10407; Cloos 1993; Ito & Kennedy 1971): net surface
-// transmission efficiency (11% of raw upper-mantle slab negative buoyancy) over effective slab length L_slab =
-// min(500 km, 0.20 * D_mantle), paired with mature-continent-gated overriding-plate trench-rollback slab suction (35%
-// of slab pull, smoothly coupled to buoyant continental lithosphere with H_f scale 18 km per Conrad &
-// Lithgow-Bertelloni 2004), pulling overriding continents trenchward during supercontinent breakup instead of
-// bulldozing them inward.
+// Subduction slab-pull and gentle overriding-plate trench-rollback suction (Turcotte & Schubert 2014 Eq. 6.378;
+// Forsyth & Uyeda 1975; Conrad & Lithgow-Bertelloni 2002, 2004 JGR 109 B10407; Buffett & Rowley 2006; Cloos 1993;
+// Ito & Kennedy 1971): ~5% net horizontal surface transmission of raw 500 km slab negative buoyancy (~1.0-1.5e12 N/m
+// on mature oceanic plates, driving ~3-7 cm/yr without exceeding ~20 MPa oceanic plate yield strength), with oceanic
+// eclogitization onset at 18 km (half-width 10 km) so young < 22 km ridges stay strictly positively buoyant.
 inline constexpr double referenceSubductedSlabLengthMeters = 500'000.0;
-inline constexpr double slabPullTransmissionEfficiency = 0.11;
-inline constexpr double slabSuctionToSlabPullRatio = 0.35;
-inline constexpr double eclogitizationMaturityLithosphereScaleMeters = 25'000.0;
+inline constexpr double slabPullTransmissionEfficiency = 0.08;
+inline constexpr double slabSuctionToSlabPullRatio = 0.12;
+inline constexpr double eclogitizationMaturityLithosphereScaleMeters = 18'000.0;
+inline constexpr double eclogitizationMaturityTransitionWidthMeters = 10'000.0;
 inline constexpr double oceanicBathymetryContrastScaleMeters = 250.0;
 inline constexpr double mantleConvergenceSymmetryVelocityMetersPerSecond = 0.02 / chronology::secondsPerJulianYear;
 inline constexpr double slabPullConvergenceReferenceVelocityMetersPerSecond = 0.002 / chronology::secondsPerJulianYear;
@@ -54,16 +52,35 @@ inline constexpr double equilibriumRidgeBasaltThicknessMeters = planetColumns::i
 inline constexpr double ridgeDecompressionEmplacementTimescaleSeconds = 1.0e6 * chronology::secondsPerJulianYear;
 inline constexpr double youngRidgeLithosphereThicknessMeters = 6'000.0;
 
-// Oceanic subduction recycling and arc felsic differentiation (Rapp & Watson 1995; Moyen & Martin 2012; Ito &
-// Kennedy 1971; Stern 2002; Stern & Scholl 2010): excess thickened oceanic basalt recycles into mantle over ~4 Myr
-// while 19% of subducting mafic flux differentiates into buoyant felsic arc crust emplaced onto the overriding plate
-// wedge at the physical slab-dehydration trench-arc offset d_arc ~ 140 km (z_melt ~ 110 km at ~38 deg dip).
+// Oceanic subduction recycling, lower-crustal eclogite delamination, and arc felsic differentiation (Rapp & Watson
+// 1995; Moyen & Martin 2012; Ito & Kennedy 1971; Stern 2002; Stern & Scholl 2010; Jagoutz & Kelemen 2015; Profeta et
+// al. 2015; Kay & Kay 1993; Houseman & Molnar 1997; Krystopowicz & Currie 2013): excess thickened basalt (> 9-11 km)
+// recycles into mantle while 11% of subducting mafic flux differentiates into overriding-plate volcanic arcs capped
+// hydrostatically at 36 km felsic (~43 km total arc crust; higher Himalayan roots build strictly via continental
+// collision), and overthickened collisional crust (> 48 km felsic) undergoes nonlinear Rayleigh-Taylor eclogite
+// delamination conservatively back into the mantle so peaks stay capped physically near ~7-9.5 km across L5..L6.
 inline constexpr double subductionRecyclingBasaltThresholdMeters = 9'000.0;
-inline constexpr double lowerCrustEclogiteAnatexisBasaltThresholdMeters = 16'000.0;
+inline constexpr double lowerCrustEclogiteAnatexisBasaltThresholdMeters = 11'000.0;
+inline constexpr double lowerCrustDelaminationFelsicThresholdMeters = 48'000.0;
+inline constexpr double lowerCrustDelaminationNonlinearExcessScaleMeters = 8'000.0;
 inline constexpr double subductionRecyclingTimescaleSeconds = 4.0e6 * chronology::secondsPerJulianYear;
-inline constexpr double subductionArcFelsicConversionFraction = 0.19;
+inline constexpr double subductionArcFelsicConversionFraction = 0.11;
 inline constexpr double subductionVolcanicArcOffsetMeters = 140'000.0;
+inline constexpr double maximumArcMagmaticFelsicThicknessMeters = 36'000.0;
 inline constexpr double maximumFelsicCrustThicknessMeters = 65'000.0;
+
+// Hot Archean plume / oceanic-plateau TTG proto-craton differentiation (Bedard 2006; Condie 2005; Moyen & Martin
+// 2012): active strictly while mantle potential temperature exceeds 1750 K over buoyant upwellings (T_m - T_mean > 15
+// K) modulated by the advected Turcotte (1989) fractal lithosphereFabric, growing irregular chunky Archean proto-craton
+// cores conservatively from mantle mass before secular cooling hands crustal growth over to modern subduction arcs.
+inline constexpr double archeanTtgMinimumMantleTemperatureKelvin = 1750.0;
+inline constexpr double archeanTtgTemperatureRampKelvin = 80.0;
+inline constexpr double archeanTtgPlumeExcessThresholdKelvin = 15.0;
+inline constexpr double archeanTtgPlumeExcessRampKelvin = 35.0;
+inline constexpr double archeanTtgFabricThreshold = 0.12;
+inline constexpr double archeanTtgFabricRamp = 0.30;
+inline constexpr double archeanTtgTargetThicknessMeters = 24'000.0;
+inline constexpr double archeanTtgDifferentiationTimescaleSeconds = 120.0e6 * chronology::secondsPerJulianYear;
 
 // Bourdin-Francfort-Marigo (2000, 2008) AT1 phase-field plate-boundary regularization length l_0 = 90 km: distributes
 // flexural trench/orogen damage transitions smoothly across ~150-220 km boundary belts (~1-2 L6 cells, matching
@@ -78,7 +95,7 @@ inline constexpr double plateBoundaryPhaseFieldWidthMeters = 90'000.0;
 // abyssal ocean margins, building flat bimodal shields while active convergent orogens continue towering to +4..+7 km.
 inline constexpr double lowerCrustContinentalConfinementScaleMeters = 4'000.0;
 inline constexpr double continentalPlatformBaseThicknessMeters = 25'000.0;
-inline constexpr double continentalDenudationDiffusivitySquareMetersPerSecond = 1.4e-5;
+inline constexpr double continentalDenudationDiffusivitySquareMetersPerSecond = 4.5e-5;
 inline constexpr double bulkContinentalRadiogenicHeatProductionWattsPerCubicMeter = 0.8e-6;
 inline constexpr double continentalCrustThermalConductivityWattsPerMeterKelvin = 2.5;
 inline constexpr double lowerCrustReferenceViscosityPascalSeconds =
@@ -97,9 +114,9 @@ inline constexpr double cratonicKeelPerFelsicThicknessRatio = 4.0;
 inline constexpr double maximumCratonicKeelThicknessMeters = 200'000.0;
 
 // Smooth cratonic block stiffening (Lenardic, Moresi & Muhlhaus 2003, JGR 108, 2303: cold dry cratonic blocks are
-// ~15-30x more viscous than ambient oceanic lithosphere, preventing viscous spiral coffee-swirling so mature continents
+// ~16x more viscous than ambient oceanic lithosphere, preventing viscous spiral coffee-swirling so mature continents
 // drift as coherent rigid puzzle blocks while splitting cleanly along localized rifts).
-inline constexpr double cratonicViscosityStiffeningFactor = 16.0;
+inline constexpr double cratonicViscosityStiffeningFactor = 15.0;
 inline constexpr double cratonicKeelStiffeningScaleMeters = 60'000.0;
 inline constexpr double cratonicFelsicStiffeningScaleMeters = 20'000.0;
 
@@ -114,26 +131,23 @@ inline constexpr double cratonicFelsicStiffeningScaleMeters = 20'000.0;
     return 1.0 + cratonicViscosityStiffeningFactor * std::max(keelStiffnessFraction, felsicStiffnessFraction);
 }
 
-// Visco-plastic tectonic plate-boundary yield & nucleation (Tackley 2000; Mallard et al. 2016; Bercovici & Ricard
-// 2014): Effective hydrated/serpentinized fault-zone yield stress saturates smoothly from shallow cohesion (15 MPa)
-// toward Mallard et al. (2016, Nature) ~45 MPa terrestrial plate-tectonic fault-root limit via sigma_y = sigma_0 +
-// sigma_sat * (P / (P + P_sat)) (30 MPa sat, P_sat = 300 MPa -> ~30 MPa over hot 20 km plumes, ~36-40 MPa across mature
-// 35-55 km oceanic plates & margins, and 3x = ~110-120 MPa inside cold cratons via Lenardic et al. 2003), sustaining
-// active mobile-lid plates all the way to 4.568 Gyr without freezing at 3-4 Gyr.
-inline constexpr double tectonicEffectiveYieldCohesionPascals = 15.0e6;
-inline constexpr double tectonicEffectiveYieldSaturationPascals = 30.0e6;
+// Unified visco-plastic tectonic yield & advected strain-weakening damage (Tackley 2000 Parts 1 & 2; Moresi &
+// Solomatov 1998; Mallard et al. 2016; Bercovici & Ricard 2014; Lenardic, Moresi & Muhlhaus 2003):
+//   sigma_y,intact = (sigma_0 + sigma_sat * P_b / (P_b + P_sat)) * edgeStrength * (1 + cratonBonus * f_keel^2)
+//   sigma_y(D)     = sigma_y,intact * (1 - damageYieldWeakeningFraction * D)
+//   eta_eff        = max(eta_fault_floor, (1 / eta_visc + 2 * eps_dot / sigma_y(D))^-1)
+// Solved self-consistently in warm-started Picard iterations; advected plastic damage D grows with accumulated plastic
+// strain (characteristic localization strain gamma_weak = 0.08) and anneals thermally via Bercovici & Ricard (2014).
+inline constexpr std::uint32_t viscoPlasticPicardIterationCount = 8U;
+inline constexpr double tectonicEffectiveYieldCohesionPascals = 1.7e6;
+inline constexpr double tectonicEffectiveYieldSaturationPascals = 14.5e6;
 inline constexpr double tectonicEffectiveYieldOverburdenScalePascals = 300.0e6;
-inline constexpr double tectonicDamageNucleationTimescaleSeconds = 12.0e6 * chronology::secondsPerJulianYear;
-
-// Mechanical viscous-dissipation damage maintenance vs. cold cratonic suturing (Bercovici & Ricard 2012, 2014;
-// Lenardic, Moresi & Muhlhaus 2003): drive rate scales directly with dimensionless shear-zone dissipation ratio
-// Psi(D) / Psi_y = (eta_eff(D) / eta_intact) * (2 * eta_intact * eps_dot / sigma_y)^2 derived from local Byerlee
-// yield stress sigma_y and intact viscosity (zero hardcoded strain-rate threshold), keeping active plate boundaries
-// sharp while abandoned interior cracks and cold drifting cratonic sutures heal cleanly.
-inline constexpr double activeBoundaryDamageMaintenanceTimescaleSeconds = 18.0e6 * chronology::secondsPerJulianYear;
-inline constexpr double cratonicSutureHealingTimescaleSeconds = 40.0e6 * chronology::secondsPerJulianYear;
+inline constexpr double cratonicYieldStiffeningFactor = 5.0;
 inline constexpr double cratonicSutureKeelScaleMeters = 40'000.0;
-inline constexpr double cratonicPlumeThermalWeakeningScaleKelvin = 35.0;
+inline constexpr double fractalFabricYieldStrengthAmplitude = 0.32;
+inline constexpr double damageYieldWeakeningFraction = 0.80;
+inline constexpr double damageLocalizationStrainScale = 0.15;
+inline constexpr double cratonicSutureHealingTimescaleSeconds = 30.0e6 * chronology::secondsPerJulianYear;
 
 // Numerical CFL overflow guard only (must never activate on physical terrestrial runs, where v_p ~ 1-12 cm/yr).
 inline constexpr double maximumNumericalPlateSpeedMetersPerSecond = 0.50 / chronology::secondsPerJulianYear;

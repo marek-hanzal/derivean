@@ -10,8 +10,13 @@ struct ColumnTectonicsStepSummary {
     double ridgeBasaltEmplacedKilograms = 0.0;
     double subductedBasaltRecycledKilograms = 0.0;
     double arcFelsicProducedKilograms = 0.0;
+    double maximumTectonicStressPascals = 0.0;
+    double maximumEdgeDamage = 0.0;
+    double maximumStrainRatePerSecond = 0.0;
     std::uint32_t velocitySolverIterations = 0U;
     std::uint32_t advectionSubsteps = 0U;
+    std::uint32_t newlyFracturedEdgeCount = 0U;
+    std::uint32_t activeDamagedEdgeCount = 0U;
 };
 
 } // namespace derivean::simulation::columnTectonics
