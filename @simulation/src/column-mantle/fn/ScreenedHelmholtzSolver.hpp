@@ -133,7 +133,7 @@ struct ScalarJacobiScratch {
     // geometric multigrid V-cycle PCG solver so coarse-step eddy diffusion never evicts the constant whole-mantle
     // l_conv hierarchy. Short-wavelength eddy diffusion (l_diff <= 3.5*dx) converges in a few warm-started Jacobi-PCG
     // sweeps.
-    const std::size_t helmholtzChunkSize = (cellCount >= 16384U) ? 2048U : planetColumns::deterministicColumnChunkSize;
+    const std::size_t helmholtzChunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
     const double cellSpacingMeters = grid.meanCellSpacingKilometers * 1000.0;
     if (grid.subdivisionLevel >= 3U && smoothingLengthMeters > 3.5 * cellSpacingMeters) {
         thread_local std::array<detail::CachedScalarHelmholtzMultigrid, 2U> multigridCacheSlots{};
@@ -190,7 +190,8 @@ struct ScalarJacobiScratch {
         };
         const std::uint32_t iterations = sphericalMultigrid::solveScalarMultigridConjugateGradient(
             matrixView, grid.subdivisionLevel, weightedRightHandSide, solution, helmholtzSolverRelativeTolerance,
-            maximumHelmholtzSolverIterations, !operatorMatches, multigridCache.workspace, workQueue);
+            maximumHelmholtzSolverIterations, !operatorMatches, multigridCache.workspace, workQueue, !useWarmStart,
+            !operatorMatches);
         if (!operatorMatches) {
             multigridCache.subdivisionLevel = grid.subdivisionLevel;
             multigridCache.cellCount = cellCount;

@@ -161,19 +161,42 @@ void checkRadiativeTransferSmoothnessAndControls(int& failures) {
 
     double maximumOneKelvinJump = 0.0;
     double minimumHabitableSlope = 1.0e9;
+    double minimumOverallSlope = 1.0e9;
     double previousOutgoing = evaluateOutgoingFlux(4.0e-4, 200.0);
     for (int temperatureStep = 201; temperatureStep <= 500; ++temperatureStep) {
         const double currentOutgoing = evaluateOutgoingFlux(4.0e-4, static_cast<double>(temperatureStep));
         const double deltaOutgoing = currentOutgoing - previousOutgoing;
         maximumOneKelvinJump = std::max(maximumOneKelvinJump, std::abs(deltaOutgoing));
+        minimumOverallSlope = std::min(minimumOverallSlope, deltaOutgoing);
         if (temperatureStep >= 260 && temperatureStep <= 315) {
             minimumHabitableSlope = std::min(minimumHabitableSlope, deltaOutgoing);
         }
         previousOutgoing = currentOutgoing;
     }
-    requireSimulationCondition(failures, maximumOneKelvinJump < 5.0 && minimumHabitableSlope > 1.0,
-                               "Outgoing longwave radiation is C-infinity smooth across 200..500 K with positive "
-                               "feedback across 260..315 K");
+    requireSimulationCondition(
+        failures, maximumOneKelvinJump < 5.0 && minimumHabitableSlope > 1.0 && minimumOverallSlope >= -1.0e-6,
+        "Outgoing longwave radiation is C-infinity smooth and strictly monotonic across 200..500 K with positive "
+        "feedback across 260..315 K");
+
+    // Water specific enthalpies have strictly positive heat capacities dh_vap/dT > 0 and dh_cond/dT > 0 across
+    // 10..1500 K with exact h_vap - h_cond == L_v(T) and zero phase jump at T_c = 647.096 K.
+    bool positiveWaterHeatCapacity = true;
+    for (int temperatureStep = 10; temperatureStep <= 1490; temperatureStep += 10) {
+        const double temperatureLow = static_cast<double>(temperatureStep);
+        const double temperatureHigh = temperatureLow + 1.0;
+        const double vaporSlope =
+            columnAtmosphere::computeWaterVaporSpecificEnthalpyJoulesPerKilogram(temperatureHigh) -
+            columnAtmosphere::computeWaterVaporSpecificEnthalpyJoulesPerKilogram(temperatureLow);
+        const double condensedSlope =
+            columnAtmosphere::computeCondensedWaterSpecificEnthalpyJoulesPerKilogram(temperatureHigh) -
+            columnAtmosphere::computeCondensedWaterSpecificEnthalpyJoulesPerKilogram(temperatureLow);
+        if (!(vaporSlope > 1000.0) || !(condensedSlope > 1000.0)) {
+            positiveWaterHeatCapacity = false;
+            break;
+        }
+    }
+    requireSimulationCondition(failures, positiveWaterHeatCapacity,
+                               "Water vapor and condensed specific enthalpies have strictly positive dH/dT everywhere");
 
     // Exact self-consistent radiative equilibrium OLR(T_eq) == S_abs(T_eq) by bisection.
     double lowerTemperature = 150.0;
@@ -938,6 +961,7 @@ void checkLongTermClimateTrajectoryWeatheringAndMarsEscape(int& failures) {
                bitwiseVectorEqual(left.felsicThicknessMeters, right.felsicThicknessMeters) &&
                bitwiseVectorEqual(left.flexuralDeflectionMeters, right.flexuralDeflectionMeters) &&
                bitwiseVectorEqual(left.elevationMeters, right.elevationMeters) &&
+               bitwiseVectorEqual(left.mantleBuoyancyPotentialKelvin, right.mantleBuoyancyPotentialKelvin) &&
                bitwiseVectorEqual(left.mantleVelocityEastMetersPerSecond, right.mantleVelocityEastMetersPerSecond) &&
                bitwiseVectorEqual(left.mantleVelocityNorthMetersPerSecond, right.mantleVelocityNorthMetersPerSecond) &&
                bitwiseVectorEqual(left.basalTractionEastPascals, right.basalTractionEastPascals) &&

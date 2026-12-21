@@ -16,10 +16,14 @@ namespace derivean::simulation::planetColumns {
 [[nodiscard]] PlanetColumnBalance computePlanetColumnBalance(const PlanetColumns& columns,
                                                              core::WorkQueue* workQueue = nullptr) noexcept;
 
-[[nodiscard]] world::SurfaceReference computeSurfaceReference(const PlanetColumns& columns) noexcept;
+[[nodiscard]] world::SurfaceReference computeSurfaceReference(const PlanetColumns& columns,
+                                                              core::WorkQueue* workQueue = nullptr) noexcept;
 
 [[nodiscard]] std::expected<void, std::string> validatePlanetColumnsState(const PlanetColumns& columns,
                                                                           core::WorkQueue* workQueue = nullptr);
+
+[[nodiscard]] std::expected<PlanetColumnBalance, std::string> validateAndComputePlanetColumnBalance(
+    const PlanetColumns& columns, core::WorkQueue* workQueue = nullptr);
 
 [[nodiscard]] std::expected<void, std::string> verifyPlanetColumnStepFromBalance(
     const PlanetColumnBalance& beforeBalance, const PlanetColumns& after, core::WorkQueue* workQueue = nullptr,

@@ -22,7 +22,8 @@ struct DelaunayWalkResult {
 
 DelaunayWalkResult walkDelaunayFromStartingTriangle(const VoronoiSphereGrid& grid,
                                                     const core::Vector3Double& unitDirection,
-                                                    std::uint32_t startingTriangleIndex) noexcept {
+                                                    std::uint32_t startingTriangleIndex,
+                                                    bool computeNearestCell = true) noexcept {
     std::uint32_t currentTriangleIndex = startingTriangleIndex;
     double signedVolume0 = 0.0;
     double signedVolume1 = 0.0;
@@ -76,36 +77,38 @@ DelaunayWalkResult walkDelaunayFromStartingTriangle(const VoronoiSphereGrid& gri
     };
 
     std::uint32_t nearestCellIndex = matchedTriangle.vertexIndices[0];
-    double bestVertexDot = computeDotProduct(unitDirection, grid.cellDirections[nearestCellIndex]);
-    for (std::uint32_t cornerSlot = 1U; cornerSlot < 3U; ++cornerSlot) {
-        const std::uint32_t candidateCell = matchedTriangle.vertexIndices[cornerSlot];
-        const double candidateDot = computeDotProduct(unitDirection, grid.cellDirections[candidateCell]);
-        if (isBetterNearestCell(candidateDot, candidateCell, bestVertexDot, nearestCellIndex)) {
-            bestVertexDot = candidateDot;
-            nearestCellIndex = candidateCell;
+    if (computeNearestCell) {
+        double bestVertexDot = computeDotProduct(unitDirection, grid.cellDirections[nearestCellIndex]);
+        for (std::uint32_t cornerSlot = 1U; cornerSlot < 3U; ++cornerSlot) {
+            const std::uint32_t candidateCell = matchedTriangle.vertexIndices[cornerSlot];
+            const double candidateDot = computeDotProduct(unitDirection, grid.cellDirections[candidateCell]);
+            if (isBetterNearestCell(candidateDot, candidateCell, bestVertexDot, nearestCellIndex)) {
+                bestVertexDot = candidateDot;
+                nearestCellIndex = candidateCell;
+            }
         }
-    }
 
-    if (grid.cellPolygonVertexCounts.size() == grid.totalCellCount &&
-        grid.cellNeighborIndices.size() == grid.totalCellCount) {
-        for (std::uint32_t ascentStep = 0U; ascentStep < 8U; ++ascentStep) {
-            std::uint32_t improvedCell = nearestCellIndex;
-            double improvedDot = bestVertexDot;
-            const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[nearestCellIndex];
-            const auto& neighbors = grid.cellNeighborIndices[nearestCellIndex];
-            for (std::uint8_t neighborSlot = 0U; neighborSlot < neighborCount; ++neighborSlot) {
-                const std::uint32_t neighborCell = neighbors[neighborSlot];
-                const double neighborDot = computeDotProduct(unitDirection, grid.cellDirections[neighborCell]);
-                if (isBetterNearestCell(neighborDot, neighborCell, improvedDot, improvedCell)) {
-                    improvedDot = neighborDot;
-                    improvedCell = neighborCell;
+        if (grid.cellPolygonVertexCounts.size() == grid.totalCellCount &&
+            grid.cellNeighborIndices.size() == grid.totalCellCount) {
+            for (std::uint32_t ascentStep = 0U; ascentStep < 8U; ++ascentStep) {
+                std::uint32_t improvedCell = nearestCellIndex;
+                double improvedDot = bestVertexDot;
+                const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[nearestCellIndex];
+                const auto& neighbors = grid.cellNeighborIndices[nearestCellIndex];
+                for (std::uint8_t neighborSlot = 0U; neighborSlot < neighborCount; ++neighborSlot) {
+                    const std::uint32_t neighborCell = neighbors[neighborSlot];
+                    const double neighborDot = computeDotProduct(unitDirection, grid.cellDirections[neighborCell]);
+                    if (isBetterNearestCell(neighborDot, neighborCell, improvedDot, improvedCell)) {
+                        improvedDot = neighborDot;
+                        improvedCell = neighborCell;
+                    }
                 }
+                if (improvedCell == nearestCellIndex) {
+                    break;
+                }
+                nearestCellIndex = improvedCell;
+                bestVertexDot = improvedDot;
             }
-            if (improvedCell == nearestCellIndex) {
-                break;
-            }
-            nearestCellIndex = improvedCell;
-            bestVertexDot = improvedDot;
         }
     }
 
@@ -182,11 +185,13 @@ DelaunayBarycentricLocation locateDelaunayBarycentric(const VoronoiSphereGrid& g
 
 DelaunayBarycentricLocation locateDelaunayBarycentricWithHint(const VoronoiSphereGrid& grid,
                                                               const core::Vector3Double& unitDirection,
-                                                              std::uint32_t& hintTriangleIndex) noexcept {
+                                                              std::uint32_t& hintTriangleIndex,
+                                                              bool computeNearestCell) noexcept {
     if (hintTriangleIndex < static_cast<std::uint32_t>(grid.triangles.size())) {
         const double alignment = computeDotProduct(unitDirection, grid.triangles[hintTriangleIndex].centroidDirection);
         if (alignment > 0.85) {
-            const DelaunayWalkResult walk = walkDelaunayFromStartingTriangle(grid, unitDirection, hintTriangleIndex);
+            const DelaunayWalkResult walk =
+                walkDelaunayFromStartingTriangle(grid, unitDirection, hintTriangleIndex, computeNearestCell);
             if (walk.converged) {
                 hintTriangleIndex = walk.location.triangleIndex;
                 return walk.location;

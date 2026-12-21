@@ -1,4 +1,4 @@
-// Cohesive parallel sub-resolution macro-crater relaxation and conservative host-cell gardening eviction (~365 lines):
+// Cohesive parallel sub-resolution macro-crater relaxation and conservative host-cell gardening eviction (~396 lines):
 // advances explicit macro craters causally over their exact remaining lifetime with RK2 plate advection, dt-independent
 // resurfacing survival, volcanic burial, tectonic strain degradation, and Solomon-Comer-Head viscoelastic relaxation,
 // then absorbs excess craters beyond the retention ceiling into host-cell gardening burial and optical depth in O(1)
@@ -17,6 +17,7 @@
 #include "crustal-impacts/fn/MaterialCoordinateMapping.hpp"
 #include "planet-columns/fn/ColumnCrustProperties.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "planet-columns/fn/VoronoiGridGeometryCache.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -24,6 +25,7 @@
 #include <cstdint>
 #include <expected>
 #include <limits>
+#include <memory>
 #include <numbers>
 #include <span>
 #include <string>
@@ -31,6 +33,29 @@
 
 namespace derivean::simulation::columnImpacts {
 namespace detail {
+
+struct CachedCellIncidentTriangles {
+    std::vector<std::uint32_t> cellIncidentTriangleIndex;
+};
+
+[[nodiscard]] inline std::shared_ptr<const CachedCellIncidentTriangles> acquireCellIncidentTriangles(
+    const world::voronoiSphere::VoronoiSphereGrid& grid) {
+    return planetColumns::acquireCachedVoronoiGridGeometry<CachedCellIncidentTriangles>(grid, [&]() {
+        auto cached = std::make_shared<CachedCellIncidentTriangles>();
+        cached->cellIncidentTriangleIndex.assign(grid.totalCellCount, std::numeric_limits<std::uint32_t>::max());
+        const std::uint32_t triangleCount = static_cast<std::uint32_t>(grid.triangles.size());
+        for (std::uint32_t triangleIndex = 0U; triangleIndex < triangleCount; ++triangleIndex) {
+            const auto& vertices = grid.triangles[triangleIndex].vertexIndices;
+            for (const std::uint32_t vertex : vertices) {
+                if (vertex < grid.totalCellCount &&
+                    cached->cellIncidentTriangleIndex[vertex] == std::numeric_limits<std::uint32_t>::max()) {
+                    cached->cellIncidentTriangleIndex[vertex] = triangleIndex;
+                }
+            }
+        }
+        return cached;
+    });
+}
 
 struct PositiveRimVolumeBasisFactors {
     double simpleFactor = 0.0;
@@ -151,6 +176,8 @@ struct MacroCraterEvolutionWorkspace {
     workspace.evolvedRecords.resize(inputCount);
     workspace.survivedFlags.assign(inputCount, 0U);
 
+    const auto incidentTriangles = detail::acquireCellIncidentTriangles(grid);
+    const std::uint32_t* cellIncidentTrianglePointer = incidentTriangles->cellIncidentTriangleIndex.data();
     constexpr std::size_t macroCraterChunkSize = 256U;
     planetColumns::dispatchDeterministicChunks(
         inputCount, macroCraterChunkSize, workQueue,
@@ -176,7 +203,7 @@ struct MacroCraterEvolutionWorkspace {
                     const core::Vector3Double currentDirection{static_cast<double>(crater.centerDirectionX),
                                                                static_cast<double>(crater.centerDirectionY),
                                                                static_cast<double>(crater.centerDirectionZ)};
-                    std::uint32_t triangleHint = std::numeric_limits<std::uint32_t>::max();
+                    std::uint32_t triangleHint = cellIncidentTrianglePointer[hostCell];
                     const core::Vector3Double velocityStart =
                         interpolateTangentPlateVelocity(grid, cellPlateVelocityVectors, currentDirection, triangleHint);
                     const core::Vector3Double midpointDirection = core::normalizeVector(core::addVectors(
@@ -206,13 +233,16 @@ struct MacroCraterEvolutionWorkspace {
                 if (hostCell < surfaceResurfacing.cellStepResurfacingFraction.size() && timeFraction > 0.0) {
                     const double stepSurvival = std::clamp(
                         1.0 - static_cast<double>(surfaceResurfacing.cellStepResurfacingFraction[hostCell]), 0.0, 1.0);
-                    const double effectiveSurvival = stepSurvival <= completeResurfacingSurvivalThreshold
-                                                         ? 0.0
-                                                         : std::pow(stepSurvival, timeFraction);
-                    if (effectiveSurvival <= completeResurfacingSurvivalThreshold) {
-                        continue;
+                    if (stepSurvival < 1.0) {
+                        const double effectiveSurvival =
+                            stepSurvival <= completeResurfacingSurvivalThreshold
+                                ? 0.0
+                                : (timeFraction == 1.0 ? stepSurvival : std::pow(stepSurvival, timeFraction));
+                        if (effectiveSurvival <= completeResurfacingSurvivalThreshold) {
+                            continue;
+                        }
+                        retentionFactor *= effectiveSurvival;
                     }
-                    retentionFactor *= effectiveSurvival;
                 }
                 if (hostCell < surfaceResurfacing.cellStepEruptiveBurialMeters.size() && timeFraction > 0.0) {
                     const double burialIncrement =

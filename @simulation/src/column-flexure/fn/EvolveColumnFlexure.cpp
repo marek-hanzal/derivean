@@ -32,6 +32,7 @@ struct ColumnFlexureEvolutionWorkspace {
     SphericalFlexureWorkspace solverWorkspace;
     std::vector<double> phaseFieldDamage;
     std::vector<double> elasticThicknessMeters;
+    std::vector<double> baseFlexuralRigidityNewtonMeters;
     std::vector<double> flexuralRigidityNewtonMeters;
     std::vector<double> unrelaxedLoadPascals;
     std::vector<double> trenchDownwardForceNewtons;
@@ -52,6 +53,7 @@ struct ColumnFlexureEvolutionWorkspace {
         if (flexuralRigidityNewtonMeters.size() != cellCount) {
             phaseFieldDamage.resize(cellCount);
             elasticThicknessMeters.resize(cellCount);
+            baseFlexuralRigidityNewtonMeters.resize(cellCount);
             flexuralRigidityNewtonMeters.resize(cellCount);
             unrelaxedLoadPascals.resize(cellCount);
             trenchDownwardForceNewtons.resize(cellCount);
@@ -92,8 +94,8 @@ std::expected<ColumnFlexureStepSummary, std::string> evolveColumnFlexure(planetC
 
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
-    const std::size_t chunkCount =
-        planetColumns::computeDeterministicChunkCount(cellCount, planetColumns::deterministicColumnChunkSize);
+    const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
+    const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
 
     thread_local ColumnFlexureEvolutionWorkspace threadLocalWorkspace{};
     ColumnFlexureEvolutionWorkspace& workspace = threadLocalWorkspace;
@@ -117,9 +119,10 @@ std::expected<ColumnFlexureStepSummary, std::string> evolveColumnFlexure(planetC
         }
     }
     if (hasAnyBrittleDamage) {
+        std::copy(columns.brittleDamage.begin(), columns.brittleDamage.end(), workspace.phaseFieldDamage.begin());
         static_cast<void>(columnMantle::solveScreenedHelmholtzScalar(
             grid, columnTectonics::plateBoundaryPhaseFieldWidthMeters, columns.brittleDamage,
-            workspace.phaseFieldDamage, false, workQueue));
+            workspace.phaseFieldDamage, true, workQueue));
     } else {
         std::fill(workspace.phaseFieldDamage.begin(), workspace.phaseFieldDamage.end(), 0.0);
     }
@@ -127,7 +130,7 @@ std::expected<ColumnFlexureStepSummary, std::string> evolveColumnFlexure(planetC
     // Pass 1 (Cells): Compute T_e and flexural rigidity D_i, integrate viscoelastic load relaxation over duration,
     // and evaluate trench vertical slab-pull force + seaward slab-hinge bending-moment dipole shares.
     planetColumns::dispatchDeterministicChunks(
-        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+        cellCount, chunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             double localMaximumElasticThickness = 0.0;
             std::uint8_t localHasSeawardMoment = 0U;
@@ -147,8 +150,10 @@ std::expected<ColumnFlexureStepSummary, std::string> evolveColumnFlexure(planetC
                         ? std::clamp(std::max(0.75 * rawDamage + 0.25 * smoothedDamage, 0.65 * smoothedDamage), 0.0,
                                      0.999)
                         : 0.0;
-                workspace.flexuralRigidityNewtonMeters[columnIndex] =
+                const double baseRigidity =
                     computeEffectiveFlexuralRigidityNewtonMeters(elasticThickness, flexuralDamage);
+                workspace.baseFlexuralRigidityNewtonMeters[columnIndex] = baseRigidity;
+                workspace.flexuralRigidityNewtonMeters[columnIndex] = baseRigidity;
 
                 const double currentCrustMassPerArea =
                     (columns.basaltMassKilograms[columnIndex] + columns.felsicMassKilograms[columnIndex] +
@@ -248,8 +253,7 @@ std::expected<ColumnFlexureStepSummary, std::string> evolveColumnFlexure(planetC
     // Pass 2 (Cells): Assemble total vertical downward force right-hand side via zero-scatter O(1) reverse-slot gather.
     const std::uint8_t* hasSeawardMomentPointer = workspace.cellHasSeawardMoment.data();
     planetColumns::dispatchDeterministicChunks(
-        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
-        [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+        cellCount, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                 const double area = std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
                 double totalDownwardForce =
@@ -292,12 +296,13 @@ std::expected<ColumnFlexureStepSummary, std::string> evolveColumnFlexure(planetC
         for (std::uint32_t yieldPass = 0U; yieldPass < maximumElastoplasticPicardPasses; ++yieldPass) {
             const double* deflectionPointer = workspace.downwardDeflectionMeters.data();
             planetColumns::dispatchDeterministicChunks(
-                cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+                cellCount, chunkSize, workQueue,
                 [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
                     std::uint8_t localYielding = 0U;
                     for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                         const double elasticThickness = workspace.elasticThicknessMeters[cellIndex];
-                        if (!(elasticThickness > 1.0) || !(workspace.flexuralRigidityNewtonMeters[cellIndex] > 0.0)) {
+                        const double baseRigidity = workspace.baseFlexuralRigidityNewtonMeters[cellIndex];
+                        if (!(elasticThickness > 1.0) || !(baseRigidity > 0.0)) {
                             continue;
                         }
                         const auto& cell = laplacianCells[cellIndex];
@@ -315,8 +320,10 @@ std::expected<ColumnFlexureStepSummary, std::string> evolveColumnFlexure(planetC
                             const double yieldSofteningFactor =
                                 std::max(minimumFlexuralDamageRigidityFactor,
                                          lithosphericFlexuralYieldStressPascals / fiberBendingStressPascals);
-                            workspace.flexuralRigidityNewtonMeters[cellIndex] *= yieldSofteningFactor;
+                            workspace.flexuralRigidityNewtonMeters[cellIndex] = baseRigidity * yieldSofteningFactor;
                             localYielding = 1U;
+                        } else {
+                            workspace.flexuralRigidityNewtonMeters[cellIndex] = baseRigidity;
                         }
                     }
                     workspace.chunkHasYieldingFlexure[chunkIndex] = localYielding;
@@ -343,7 +350,7 @@ std::expected<ColumnFlexureStepSummary, std::string> evolveColumnFlexure(planetC
 
     // Pass 4 (Cells): Convert flexural deflection to exact zero-mean elevation departure and apply to elevationMeters.
     planetColumns::dispatchDeterministicChunks(
-        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+        cellCount, chunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             world::CompensatedSum localWeightedOffset{};
             world::CompensatedSum localSolidAngle{};
@@ -366,7 +373,7 @@ std::expected<ColumnFlexureStepSummary, std::string> evolveColumnFlexure(planetC
             : 0.0;
 
     planetColumns::dispatchDeterministicChunks(
-        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+        cellCount, chunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             double localMinimum = std::numeric_limits<double>::infinity();
             double localMaximum = -std::numeric_limits<double>::infinity();

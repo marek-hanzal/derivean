@@ -87,6 +87,9 @@ PlanetSurfaceSkyUniforms buildPlanetSurfaceSkyUniforms(
     const glm::dvec3& viewUp, double radiusMeters, float tangentHalfAngle, float aspectRatio,
     const SpaceSkyLayout& skyLayout, const PlanetSurfaceDrawOptions& options, float cameraExposureScale) noexcept {
     const glm::dvec3 localObserverFromCenter = view.eyeMeters + glm::dvec3{0.0, radiusMeters, 0.0};
+    // Match ThermalGlobe, PlanetSurface, and EvaluatePlanetSurfaceExposure: inspection floodlight mode
+    // (daylightEnabled == false) disables atmospheric shell scattering, clouds, and thermal underglow consistently.
+    const float effectiveSkyPressureScale = options.daylightEnabled ? options.surfaceAtmosphericPressureScale : 0.0f;
     return PlanetSurfaceSkyUniforms{
         .worldLookAndExposure = {glm::vec3(engine::surfaceExplorer::surfaceDirectionToWorld(explorer, view.look)),
                                  cameraExposureScale},
@@ -98,11 +101,10 @@ PlanetSurfaceSkyUniforms buildPlanetSurfaceSkyUniforms(
         .observerPositionMeters = {glm::vec3(engine::surfaceExplorer::surfaceDirectionToWorld(explorer,
                                                                                               localObserverFromCenter)),
                                    0.0f},
-        .atmosphericShellParameters = {options.surfaceAtmosphericPressureScale, options.atmosphericScaleHeightMeters,
+        .atmosphericShellParameters = {effectiveSkyPressureScale, options.atmosphericScaleHeightMeters,
                                        static_cast<float>(radiusMeters), 0.0f},
         .layout = skyLayout,
-        .atmosphericOptics =
-            resolveAtmosphericOpticalUniforms(options.surfaceAtmosphericPressureScale, options.atmosphericOptics),
+        .atmosphericOptics = resolveAtmosphericOpticalUniforms(effectiveSkyPressureScale, options.atmosphericOptics),
     };
 }
 

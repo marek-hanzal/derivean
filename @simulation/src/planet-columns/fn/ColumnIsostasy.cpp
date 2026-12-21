@@ -5,8 +5,10 @@
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace derivean::simulation::planetColumns {
@@ -29,6 +31,10 @@ void computeColumnIsostasy(PlanetColumns& columns, core::WorkQueue* workQueue) n
         return;
     }
 
+    constexpr double inverseBasaltDensity = 1.0 / referenceBasaltDensityKilogramsPerCubicMeter;
+    constexpr double inverseFelsicDensity = 1.0 / referenceFelsicDensityKilogramsPerCubicMeter;
+    constexpr double inverseIronDensity = 1.0 / referenceIronDensityKilogramsPerCubicMeter;
+    constexpr double inverseWaterDensity = 1.0 / referenceWaterDensityKilogramsPerCubicMeter;
     const double basaltBuoyancyFactor =
         (referenceMantleDensityKilogramsPerCubicMeter - referenceBasaltDensityKilogramsPerCubicMeter) /
         referenceMantleDensityKilogramsPerCubicMeter;
@@ -43,11 +49,28 @@ void computeColumnIsostasy(PlanetColumns& columns, core::WorkQueue* workQueue) n
     const double waterLoadFactor =
         referenceWaterDensityKilogramsPerCubicMeter / referenceMantleDensityKilogramsPerCubicMeter;
 
-    const std::size_t chunkCount = computeDeterministicChunkCount(count, deterministicColumnChunkSize);
-    std::vector<double> chunkWeightedMantleTemperature(chunkCount, 0.0);
-    std::vector<double> chunkSolidAngle(chunkCount, 0.0);
+    const std::size_t chunkSize = chooseDeterministicColumnChunkSize(count);
+    const std::size_t chunkCount = computeDeterministicChunkCount(count, chunkSize);
+    std::array<double, deterministicStackChunkCapacity> stackWeightedMantleTemperature{};
+    std::array<double, deterministicStackChunkCapacity> stackSolidAngle{};
+    std::array<double, deterministicStackChunkCapacity> stackWeightedElevation{};
+    std::vector<double> heapWeightedMantleTemperature;
+    std::vector<double> heapSolidAngle;
+    std::vector<double> heapWeightedElevation;
+    double* chunkWeightedMantleTemperature = stackWeightedMantleTemperature.data();
+    double* chunkSolidAngle = stackSolidAngle.data();
+    double* chunkWeightedElevation = stackWeightedElevation.data();
+    if (chunkCount > deterministicStackChunkCapacity) {
+        heapWeightedMantleTemperature.assign(chunkCount, 0.0);
+        heapSolidAngle.assign(chunkCount, 0.0);
+        heapWeightedElevation.assign(chunkCount, 0.0);
+        chunkWeightedMantleTemperature = heapWeightedMantleTemperature.data();
+        chunkSolidAngle = heapSolidAngle.data();
+        chunkWeightedElevation = heapWeightedElevation.data();
+    }
+
     dispatchDeterministicChunks(
-        count, deterministicColumnChunkSize, workQueue,
+        count, chunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             world::CompensatedSum localWeightedTemperature{};
             world::CompensatedSum localSolidAngle{};
@@ -59,34 +82,32 @@ void computeColumnIsostasy(PlanetColumns& columns, core::WorkQueue* workQueue) n
             chunkWeightedMantleTemperature[chunkIndex] = world::combined(localWeightedTemperature);
             chunkSolidAngle[chunkIndex] = world::combined(localSolidAngle);
         });
-    const double totalSolidAngle = sumDeterministicChunkTotals(chunkSolidAngle);
+    const double totalSolidAngle = sumDeterministicChunkTotals(std::span<const double>(chunkSolidAngle, chunkCount));
     const double referenceMantleTemperatureKelvin =
-        totalSolidAngle > 0.0 ? (sumDeterministicChunkTotals(chunkWeightedMantleTemperature) / totalSolidAngle)
-                              : 1600.0;
+        totalSolidAngle > 0.0
+            ? (sumDeterministicChunkTotals(std::span<const double>(chunkWeightedMantleTemperature, chunkCount)) /
+               totalSolidAngle)
+            : 1600.0;
 
-    std::vector<double> chunkWeightedElevation(chunkCount, 0.0);
+    const bool hasInverseAreas = grid.cellInverseAreasPerSquareMeter.size() == count;
+    const double* inverseAreas = grid.cellInverseAreasPerSquareMeter.data();
     dispatchDeterministicChunks(
-        count, deterministicColumnChunkSize, workQueue,
+        count, chunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             world::CompensatedSum localWeightedElevation{};
             for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
-                const double areaSquareMeters = grid.cellAreasSquareMeters[columnIndex];
+                const double inverseArea = hasInverseAreas ? inverseAreas[columnIndex]
+                                                           : (grid.cellAreasSquareMeters[columnIndex] > 0.0
+                                                                  ? (1.0 / grid.cellAreasSquareMeters[columnIndex])
+                                                                  : 0.0);
                 const double basaltThickness =
-                    areaSquareMeters > 0.0 ? columns.basaltMassKilograms[columnIndex] /
-                                                 (referenceBasaltDensityKilogramsPerCubicMeter * areaSquareMeters)
-                                           : 0.0;
+                    columns.basaltMassKilograms[columnIndex] * inverseArea * inverseBasaltDensity;
                 const double felsicThickness =
-                    areaSquareMeters > 0.0 ? columns.felsicMassKilograms[columnIndex] /
-                                                 (referenceFelsicDensityKilogramsPerCubicMeter * areaSquareMeters)
-                                           : 0.0;
-                const double ironThickness = areaSquareMeters > 0.0
-                                                 ? columns.surfaceIronMassKilograms[columnIndex] /
-                                                       (referenceIronDensityKilogramsPerCubicMeter * areaSquareMeters)
-                                                 : 0.0;
-                const double waterThickness = areaSquareMeters > 0.0
-                                                  ? columns.waterMassKilograms[columnIndex] /
-                                                        (referenceWaterDensityKilogramsPerCubicMeter * areaSquareMeters)
-                                                  : 0.0;
+                    columns.felsicMassKilograms[columnIndex] * inverseArea * inverseFelsicDensity;
+                const double ironThickness =
+                    columns.surfaceIronMassKilograms[columnIndex] * inverseArea * inverseIronDensity;
+                const double waterThickness =
+                    columns.waterMassKilograms[columnIndex] * inverseArea * inverseWaterDensity;
                 columns.basaltThicknessMeters[columnIndex] = basaltThickness;
                 columns.felsicThicknessMeters[columnIndex] = felsicThickness;
 
@@ -129,8 +150,11 @@ void computeColumnIsostasy(PlanetColumns& columns, core::WorkQueue* workQueue) n
         });
 
     const double meanElevationMeters =
-        totalSolidAngle > 0.0 ? (sumDeterministicChunkTotals(chunkWeightedElevation) / totalSolidAngle) : 0.0;
-    dispatchDeterministicChunks(count, deterministicColumnChunkSize, workQueue,
+        totalSolidAngle > 0.0
+            ? (sumDeterministicChunkTotals(std::span<const double>(chunkWeightedElevation, chunkCount)) /
+               totalSolidAngle)
+            : 0.0;
+    dispatchDeterministicChunks(count, chunkSize, workQueue,
                                 [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
                                     for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
                                         columns.elevationMeters[columnIndex] -= meanElevationMeters;

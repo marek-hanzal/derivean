@@ -1,4 +1,4 @@
-// Cohesive planet frame builder (~260 lines): synchronizes live PlanetState snapshots, astronomy illumination,
+// Cohesive planet frame builder (~279 lines): synchronizes live PlanetState snapshots, astronomy illumination,
 // active-layer-only background map preparation requests, and UI frame telemetry for PlanetControl.
 #include "planet/service/PlanetControl.hpp"
 
@@ -253,6 +253,17 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
             evaluateSpaceSky(status.snapshot->sample->time, view_, surface_,
                              status.snapshot->reference.meanSurfaceRadiusMeters, astronomySeed, earthshineState);
         if (view_.selection) {
+            if (view_.selection->followsSurfaceDepth) {
+                // Re-project surface/depth-anchored selections against the latest committed surface radius so evolving
+                // topography never leaves the inspector floating above ground or shifted in depth, while preserving
+                // explicit fixed 3D position probes (including exterior vacuum coordinates).
+                const auto reprojectedSelection =
+                    engine::planetView::selectAtDepth(*status.snapshot, *view_.selection, view_.selection->depthMeters);
+                if (reprojectedSelection) {
+                    view_.selection = *reprojectedSelection;
+                    frame->view.selection = *reprojectedSelection;
+                }
+            }
             frame->selection = engine::planetView::inspectPosition(*status.snapshot, view_.selection->positionMeters);
         }
     } else {

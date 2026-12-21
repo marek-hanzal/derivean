@@ -125,6 +125,42 @@ MoonDiscSample evaluateMoonDisc(float3 direction, float pixelAngle, SpaceSkyLayo
     return sample;
 }
 
+float3 evaluateSolarDiscAndCorona(float3 unnormalizedRay, float3 rightRayStep, float3 downRayStep,
+    float3 direction, float pixelAngle, float moonCoverage, SpaceSkyLayout layout,
+    float sunHeightAboveHorizonRadians, float3 horizonUpDirection) {
+    float3 photosphereRadiance = float3(0.0);
+    float3 glareRadiance = float3(0.0);
+    float3 corona = float3(0.0);
+    const float solarIrradianceScale = layout.sunDirectionAndIrradianceScale.w;
+    if (solarIrradianceScale > 0.0) {
+        const float sunAlignment = dot(direction, layout.sunDirectionAndIrradianceScale.xyz);
+        if (sunAlignment > 0.0) {
+            const float solarSineRadius = layout.solarDiscAndEclipseModes.x;
+            const float maximumCoronaRadius = layout.solarOptics.maximumCoronaRadiusAndSolarRadiusMeters.x;
+            const float maximumSolarAngleRadians =
+                max(0.25, maximumCoronaRadius * max(solarSineRadius, kSolarAngularRadiusRadians) + 0.04 + 0.5 * pixelAngle);
+            if (sunAlignment > cos(min(maximumSolarAngleRadians, 1.55))) {
+                const DisplayedSolarVisibility visibility =
+                    evaluateDisplayedSolarVisibility(layout, sunHeightAboveHorizonRadians, horizonUpDirection);
+                if (solarSineRadius > 0.0) {
+                    const SolarPhotosphereSample photosphere = evaluateSolarPhotosphere(
+                        unnormalizedRay, rightRayStep, downRayStep, pixelAngle, moonCoverage, layout);
+                    photosphereRadiance = photosphere.radiance;
+                    glareRadiance = evaluateSolarOpticalGlare(direction, moonCoverage, layout, visibility);
+                } else {
+                    photosphereRadiance = (1.0 - moonCoverage) * solarIrradianceScale *
+                        drawPreviewSun(direction, layout.sunDirectionAndIrradianceScale.xyz, pixelAngle);
+                }
+                if (visibility.lunarVisibleFraction < 0.999) {
+                    corona = evaluateSolarCorona(unnormalizedRay, rightRayStep, downRayStep, pixelAngle, moonCoverage,
+                        visibility.lunarVisibleFraction, layout);
+                }
+            }
+        }
+    }
+    return photosphereRadiance + glareRadiance + corona;
+}
+
 float3 compositeSpaceSky(float3 unnormalizedRay, float3 rightRayStep, float3 downRayStep,
     float pixelAngle, MoonDiscSample moon, SpaceSkyLayout layout, float sunHeightAboveHorizonRadians = skyPi,
     float3 horizonUpDirection = float3(0.0)) {
@@ -154,37 +190,21 @@ float3 compositeSpaceSky(float3 unnormalizedRay, float3 rightRayStep, float3 dow
     }
     background += evaluateSolarSystemPlanets(direction, pixelAngle, layout.solarSystem);
 
-    float3 photosphereRadiance = float3(0.0);
-    float3 glareRadiance = float3(0.0);
-    float3 corona = float3(0.0);
-    const float solarIrradianceScale = layout.sunDirectionAndIrradianceScale.w;
-    if (solarIrradianceScale > 0.0) {
-        const float sunAlignment = dot(direction, layout.sunDirectionAndIrradianceScale.xyz);
-        if (sunAlignment > 0.0) {
-            const float solarSineRadius = layout.solarDiscAndEclipseModes.x;
-            const float maximumCoronaRadius = layout.solarOptics.maximumCoronaRadiusAndSolarRadiusMeters.x;
-            const float maximumSolarAngleRadians =
-                max(0.25, maximumCoronaRadius * max(solarSineRadius, kSolarAngularRadiusRadians) + 0.04 + 0.5 * pixelAngle);
-            if (sunAlignment > cos(min(maximumSolarAngleRadians, 1.55))) {
-                const DisplayedSolarVisibility visibility =
-                    evaluateDisplayedSolarVisibility(layout, sunHeightAboveHorizonRadians, horizonUpDirection);
-                if (solarSineRadius > 0.0) {
-                    const SolarPhotosphereSample photosphere = evaluateSolarPhotosphere(
-                        unnormalizedRay, rightRayStep, downRayStep, pixelAngle, moon.coverage, layout);
-                    photosphereRadiance = photosphere.radiance;
-                    glareRadiance = evaluateSolarOpticalGlare(direction, moon.coverage, layout, visibility);
-                } else {
-                    photosphereRadiance = (1.0 - moon.coverage) * solarIrradianceScale *
-                        drawPreviewSun(direction, layout.sunDirectionAndIrradianceScale.xyz, pixelAngle);
-                }
-                if (visibility.lunarVisibleFraction < 0.999) {
-                    corona = evaluateSolarCorona(unnormalizedRay, rightRayStep, downRayStep, pixelAngle, moon.coverage,
-                        visibility.lunarVisibleFraction, layout);
-                }
-            }
-        }
-    }
-    return lerp(background, moon.radiance, moon.coverage) + photosphereRadiance + glareRadiance + corona;
+    return lerp(background, moon.radiance, moon.coverage) + evaluateSolarDiscAndCorona(
+        unnormalizedRay, rightRayStep, downRayStep, direction, pixelAngle, moon.coverage, layout,
+        sunHeightAboveHorizonRadians, horizonUpDirection);
+}
+
+// Fast bright-daytime path evaluating only Moon disc and Solar photosphere/glare/corona when faint stars and Milky Way
+// are physically overwhelmed by bright sunlit atmospheric scattering (> 500:1 luminance ratio).
+float3 evaluateDaytimeSunAndMoonSky(float3 unnormalizedRay, float3 rightRayStep, float3 downRayStep,
+    SpaceSkyLayout layout, float sunHeightAboveHorizonRadians = skyPi, float3 horizonUpDirection = float3(0.0)) {
+    const float3 direction = normalize(unnormalizedRay);
+    const float pixelAngle = max(length(rightRayStep), length(downRayStep)) / length(unnormalizedRay);
+    const MoonDiscSample moon = evaluateMoonDisc(direction, pixelAngle, layout);
+    return moon.radiance * moon.coverage + evaluateSolarDiscAndCorona(
+        unnormalizedRay, rightRayStep, downRayStep, direction, pixelAngle, moon.coverage, layout,
+        sunHeightAboveHorizonRadians, horizonUpDirection);
 }
 
 float3 evaluateSpaceSky(float3 unnormalizedRay, float3 rightRayStep, float3 downRayStep, SpaceSkyLayout layout,

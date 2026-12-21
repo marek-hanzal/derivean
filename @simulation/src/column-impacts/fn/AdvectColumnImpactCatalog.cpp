@@ -123,12 +123,12 @@ std::expected<void, std::string> advectAndRelaxColumnImpactCatalog(
     CatalogAdvectionWorkspace* const workspacePointer = &threadLocalWorkspace;
     CatalogAdvectionWorkspace& workspace = *workspacePointer;
     workspace.cellPlateVelocityVectors.resize(cellCount);
-    const std::size_t chunkCount =
-        planetColumns::computeDeterministicChunkCount(cellCount, planetColumns::deterministicColumnChunkSize);
+    const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
+    const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
     workspace.chunkHasMotion.assign(chunkCount, 0U);
 
     planetColumns::dispatchDeterministicChunks(
-        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+        cellCount, chunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             std::uint8_t localMotion = 0U;
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
@@ -186,12 +186,13 @@ std::expected<void, std::string> advectAndRelaxColumnImpactCatalog(
         return lengthSquared > 1.0e-12 ? core::scaleVector(raw, 1.0 / std::sqrt(lengthSquared)) : worldDirection;
     };
 
+    const auto incidentTriangles = detail::acquireCellIncidentTriangles(grid);
+    const std::uint32_t* cellIncidentTrianglePointer = incidentTriangles->cellIncidentTriangleIndex.data();
     planetColumns::dispatchDeterministicChunks(
-        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
-        [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            std::uint32_t triangleHint = std::numeric_limits<std::uint32_t>::max();
+        cellCount, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
                 const auto cellIndex = static_cast<std::uint32_t>(index);
+                std::uint32_t triangleHint = cellIncidentTrianglePointer[cellIndex];
                 const double competence = computeColumnSolidCrustCompetence(columns, cellIndex);
                 const auto& cellDirection = grid.cellDirections[cellIndex];
 

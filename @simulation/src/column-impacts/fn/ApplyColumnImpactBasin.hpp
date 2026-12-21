@@ -179,7 +179,9 @@ inline void applyGiantImpactPlateCracking(planetColumns::PlanetColumns& columns,
     planetColumns::PlanetColumns& columns, const crustalImpacts::PhysicalBolideImpactEvent& bolide,
     const crustalImpacts::BolideSpeciesCatalog& speciesCatalog, double escapeVelocityMetersPerSecond,
     double characteristicCellSpacingMeters, ColumnImpactApplicationWorkspace& workspace,
-    ColumnImpactStepSummary& summaryInOut, std::vector<double>* newMacroCraterArrivalTimesOut = nullptr) {
+    ColumnImpactStepSummary& summaryInOut, std::vector<double>* newMacroCraterArrivalTimesOut = nullptr,
+    double globalMeanSurfaceTemperatureKelvin = -1.0, bool deferAtmosphereRadiativeRefresh = false,
+    bool* atmosphereMutatedOut = nullptr) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = grid.totalCellCount;
     if (cellCount == 0U || !(bolide.projectileMassKilograms > 0.0)) {
@@ -241,7 +243,21 @@ inline void applyGiantImpactPlateCracking(planetColumns::PlanetColumns& columns,
 
     const auto depositBolideVolatilesAndErodeAtmosphere =
         [&]() noexcept -> columnAtmosphere::ImpactAtmosphericErosionResult {
-        if (accretedVolatileMass > 0.0 || volatileIncomingEnthalpyJoules > 0.0) {
+        const double effectiveTemperature =
+            std::clamp(globalMeanSurfaceTemperatureKelvin > 0.0 ? globalMeanSurfaceTemperatureKelvin
+                                                                : columns.surfaceTemperatureKelvin[hostCell],
+                       50.0, 6000.0);
+        const double projectileRadiusMeters = 0.5 * std::max(response.projectileDiameterMeters, 0.0);
+        // Erode pre-impact ambient atmosphere FIRST so the impact blowoff plume removes existing air rather than the
+        // bolide's own newly delivered volatiles (Shuvalov 2009 / Schlichting et al. 2015), allocating mechanical
+        // escape work strictly out of impact shock energy (capped at 50% of shock thermal energy).
+        const double availableAtmosphericEscapeKineticEnergyJoules =
+            0.5 * std::max(response.shockThermalEnergyJoules, 0.0);
+        const auto erosion = columnAtmosphere::applyImpactAtmosphericErosion(
+            columns, projectileRadiusMeters, bolide.impactSpeedMetersPerSecond, escapeVelocityMetersPerSecond,
+            availableAtmosphericEscapeKineticEnergyJoules, effectiveTemperature, deferAtmosphereRadiativeRefresh);
+        const bool volatilesDelivered = accretedVolatileMass > 0.0 || volatileIncomingEnthalpyJoules > 0.0;
+        if (volatilesDelivered) {
             columns.atmosphere.atmosphericWaterVaporMassKilograms += accretedWaterMass;
             columns.atmosphere.atmosphericCarbonDioxideMassKilograms += accretedCarbonDioxideMass;
             columns.atmosphere.atmosphericNitrogenMassKilograms += accretedNitrogenMass;
@@ -250,27 +266,22 @@ inline void applyGiantImpactPlateCracking(planetColumns::PlanetColumns& columns,
             columns.atmosphere.cumulativeBolideDeliveredNitrogenMassKilograms += accretedNitrogenMass;
             columns.atmosphere.volatileAndAtmosphereInternalEnergyJoules += volatileIncomingEnthalpyJoules;
         }
-        const double projectileRadiusMeters = 0.5 * std::max(response.projectileDiameterMeters, 0.0);
-        // Allocate atmospheric mechanical escape work strictly out of impact shock energy (capped at 50% of shock
-        // thermal energy so crust heating and atmospheric blowoff partition delivered kinetic energy identically).
-        const double availableAtmosphericEscapeKineticEnergyJoules =
-            0.5 * std::max(response.shockThermalEnergyJoules, 0.0);
-        const auto erosion = columnAtmosphere::applyImpactAtmosphericErosion(
-            columns, projectileRadiusMeters, bolide.impactSpeedMetersPerSecond, escapeVelocityMetersPerSecond,
-            availableAtmosphericEscapeKineticEnergyJoules);
-        if (columns.parameters.enableAtmosphere && !(erosion.erodedMassKilograms > 0.0) &&
-            (accretedVolatileMass > 0.0 || volatileIncomingEnthalpyJoules > 0.0)) {
-            const double surfaceGravity = columns.parameters.surfaceGravityMetersPerSecondSquared;
-            const double surfaceArea = 4.0 * std::numbers::pi * planetRadiusMeters * planetRadiusMeters;
-            const double priorTemperature =
-                (columns.atmosphere.scaleHeightMeters > 0.0 && columns.atmosphere.meanMolarMassKilogramsPerMole > 0.0)
-                    ? ((columns.atmosphere.scaleHeightMeters * columns.atmosphere.meanMolarMassKilogramsPerMole *
-                        surfaceGravity) /
-                       material::universalGasConstantJoulesPerMoleKelvin)
-                    : columns.surfaceTemperatureKelvin[hostCell];
-            const double effectiveTemperature = std::clamp(priorTemperature, 50.0, 6000.0);
-            columnAtmosphere::refreshDerivedAtmosphereState(columns.atmosphere, surfaceGravity, surfaceArea,
-                                                            effectiveTemperature);
+        const bool atmosphereChanged = erosion.erodedMassKilograms > 0.0 || volatilesDelivered;
+        if (columns.parameters.enableAtmosphere && atmosphereChanged) {
+            if (atmosphereMutatedOut != nullptr) {
+                *atmosphereMutatedOut = true;
+            }
+            if (volatilesDelivered) {
+                const double surfaceGravity = columns.parameters.surfaceGravityMetersPerSecondSquared;
+                const double surfaceArea = 4.0 * std::numbers::pi * planetRadiusMeters * planetRadiusMeters;
+                if (deferAtmosphereRadiativeRefresh) {
+                    columnAtmosphere::refreshHydrostaticAtmosphereState(columns.atmosphere, surfaceGravity, surfaceArea,
+                                                                        effectiveTemperature);
+                } else {
+                    columnAtmosphere::refreshDerivedAtmosphereState(columns.atmosphere, surfaceGravity, surfaceArea,
+                                                                    effectiveTemperature);
+                }
+            }
         }
         return erosion;
     };
@@ -283,7 +294,12 @@ inline void applyGiantImpactPlateCracking(planetColumns::PlanetColumns& columns,
         summaryInOut.atmosphericEscapeMassKilograms += erosion.erodedMassKilograms;
         summaryInOut.deliveredKineticEnergyJoules += response.deliveredKineticEnergyJoules;
         summaryInOut.shockThermalEnergyJoules += netShockThermalEnergyJoules;
-        summaryInOut.impactMeltVolumeCubicMeters += response.impactMeltVolumeCubicMeters;
+        const double shockThermalRetentionFraction =
+            response.shockThermalEnergyJoules > 0.0
+                ? std::clamp(netShockThermalEnergyJoules / response.shockThermalEnergyJoules, 0.0, 1.0)
+                : 1.0;
+        summaryInOut.impactMeltVolumeCubicMeters +=
+            response.impactMeltVolumeCubicMeters * shockThermalRetentionFraction;
         summaryInOut.seismicRadiatedEnergyJoules += response.seismicRadiatedEnergyJoules;
         summaryInOut.ejectaAndExcavationEnergyJoules += response.ejectaAndExcavationEnergyJoules;
         summaryInOut.escapedEjectaKineticEnergyJoules += response.escapedEjectaKineticEnergyJoules;

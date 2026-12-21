@@ -72,8 +72,8 @@ struct SphericalFlexureWorkspace {
         return {};
     }
     const double foundationStiffnessDensity = std::max(foundationDensityTimesGravityNewtonsPerCubicMeter, 1.0e-12);
-    const std::size_t chunkCount =
-        planetColumns::computeDeterministicChunkCount(cellCount, planetColumns::deterministicColumnChunkSize);
+    const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
+    const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
     workspace.resize(cellCount, chunkCount);
     const bool useWarmStart = warmStartFromDeflection && downwardDeflectionMeters.size() == cellCount;
     if (downwardDeflectionMeters.size() != cellCount) {
@@ -85,7 +85,7 @@ struct SphericalFlexureWorkspace {
 
     // Pass 1: Precompute D_i / A_i, foundation diagonal A_i * rho_m * g, and check if rigidity is nonzero anywhere.
     planetColumns::dispatchDeterministicChunks(
-        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+        cellCount, chunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             double localMaximumRigidity = 0.0;
             world::CompensatedSum localRightHandNorm{};
@@ -115,8 +115,7 @@ struct SphericalFlexureWorkspace {
     if (!(globalMaximumRigidity > 0.0)) {
         // Exact local isostasy limit (zero elastic rigidity): direct diagonal division in 0 PCG iterations.
         planetColumns::dispatchDeterministicChunks(
-            cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
-            [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            cellCount, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
                 for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                     downwardDeflectionMeters[cellIndex] =
                         rightHandSideNewtons[cellIndex] / workspace.foundationStiffnessNewtonsPerMeter[cellIndex];
@@ -131,14 +130,13 @@ struct SphericalFlexureWorkspace {
     const double* bendingWeightPointer = workspace.bendingWeightNewtonsPerMeter.data();
     const double* foundationPointer = workspace.foundationStiffnessNewtonsPerMeter.data();
     planetColumns::dispatchDeterministicChunks(
-        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
-        [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+        cellCount, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                 const auto& cell = cells[cellIndex];
                 const double selfDiagonalSum = cell.geometricDiagonalSum;
                 double diagonal =
                     foundationPointer[cellIndex] + bendingWeightPointer[cellIndex] * selfDiagonalSum * selfDiagonalSum;
-                for (std::uint8_t slot = 0U; slot < cell.neighborCount; ++slot) {
+                for (std::uint8_t slot = 0U; slot < 6U; ++slot) {
                     const double factor = cell.geometricEdgeFactors[slot];
                     diagonal += bendingWeightPointer[cell.neighborCellIndices[slot]] * factor * factor;
                 }
@@ -155,15 +153,14 @@ struct SphericalFlexureWorkspace {
         double* momentPointer = workspace.bendingMoment.data();
         double* outputPointer = output.data();
 
-        // Sweep A: moment_i = (D_i / A_i) * (L * input)_i
+        // Sweep A: moment_i = (D_i / A_i) * (L * input)_i (branchless 6-slot unroll; pentagon slot 5 has weight 0.0).
         planetColumns::dispatchDeterministicChunks(
-            cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
-            [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            cellCount, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
                 for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                     const auto& cell = cells[cellIndex];
                     const double selfValue = inputPointer[cellIndex];
                     double laplacianValue = cell.geometricDiagonalSum * selfValue;
-                    for (std::uint8_t slot = 0U; slot < cell.neighborCount; ++slot) {
+                    for (std::uint8_t slot = 0U; slot < 6U; ++slot) {
                         laplacianValue -=
                             cell.geometricEdgeFactors[slot] * inputPointer[cell.neighborCellIndices[slot]];
                     }
@@ -174,14 +171,14 @@ struct SphericalFlexureWorkspace {
         // Sweep B: output_i = (L * moment)_i + f_i * input_i, fused with deterministic chunked dot product (input .
         // output).
         planetColumns::dispatchDeterministicChunks(
-            cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+            cellCount, chunkSize, workQueue,
             [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
                 world::CompensatedSum localDot{};
                 for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                     const auto& cell = cells[cellIndex];
                     const double selfMoment = momentPointer[cellIndex];
                     double bendingForce = cell.geometricDiagonalSum * selfMoment;
-                    for (std::uint8_t slot = 0U; slot < cell.neighborCount; ++slot) {
+                    for (std::uint8_t slot = 0U; slot < 6U; ++slot) {
                         bendingForce -= cell.geometricEdgeFactors[slot] * momentPointer[cell.neighborCellIndices[slot]];
                     }
                     const double selfInput = inputPointer[cellIndex];
@@ -197,7 +194,7 @@ struct SphericalFlexureWorkspace {
     // Initial residual r_0 = b - K * w_0 and initial Jacobi preconditioned search direction.
     (void)applyBiharmonicOperatorAndDot(downwardDeflectionMeters, workspace.action);
     planetColumns::dispatchDeterministicChunks(
-        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+        cellCount, chunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             world::CompensatedSum localResidual{};
             world::CompensatedSum localRho{};
@@ -230,7 +227,7 @@ struct SphericalFlexureWorkspace {
             }
             const double stepAlpha = rhoCurrent / denominator;
             planetColumns::dispatchDeterministicChunks(
-                cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+                cellCount, chunkSize, workQueue,
                 [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
                     world::CompensatedSum localResidual{};
                     world::CompensatedSum localRho{};
@@ -258,7 +255,7 @@ struct SphericalFlexureWorkspace {
             rhoCurrent = rhoNext;
 
             planetColumns::dispatchDeterministicChunks(
-                cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+                cellCount, chunkSize, workQueue,
                 [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
                     for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                         workspace.search[cellIndex] =

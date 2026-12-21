@@ -67,7 +67,7 @@ struct CellTransferSnapshot {
     double crustSpecificEnergyJoulesPerKilogram = 0.0;
     double mantleSpecificEnergyJoulesPerKilogram = 0.0;
     double crustAgeSeconds = 0.0;
-    double relaxedCrustalMassPerAreaKilogramsPerSquareMeter = 0.0;
+    double relaxedMassPerCrustMass = 1.0;
     double lithosphereThicknessMeters = 0.0;
     double brittleDamage = 0.0;
     double lithosphereFabric = 0.0;
@@ -129,8 +129,9 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(
         return;
     }
 
-    const std::size_t cellChunkCount =
-        planetColumns::computeDeterministicChunkCount(cellCount, planetColumns::deterministicColumnChunkSize);
+    const std::size_t cellChunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
+    const std::size_t edgeChunkSize = planetColumns::chooseDeterministicEdgeChunkSize(edgeCount);
+    const std::size_t cellChunkCount = planetColumns::computeDeterministicChunkCount(cellCount, cellChunkSize);
     workspace.resize(cellCount, edgeCount, cellChunkCount);
     const auto compactGeometry = acquireCompactTectonicsGeometry(grid);
 
@@ -151,8 +152,7 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(
     // Precompute constant-velocity compact edge advection tables ONCE per step (eliminates 19.7 MB grid.edges scans
     // across all CFL substeps).
     planetColumns::dispatchDeterministicChunks(
-        edgeCount, planetColumns::deterministicEdgeChunkSize, workQueue,
-        [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
+        edgeCount, edgeChunkSize, workQueue, [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
             for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
                 const auto& edge = grid.edges[edgeIndex];
                 const double normalVelocity = edgeNormalVelocityMetersPerSecond[edgeIndex];
@@ -206,7 +206,7 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(
         // Fused Cell Pass 1: Green-Gauss MUSCL gradients (via CompactTectonicsGeometry) + Bird lower-crustal spreading
         // column metrics (zero mutual dependency).
         planetColumns::dispatchDeterministicChunks(
-            cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+            cellCount, cellChunkSize, workQueue,
             [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
                 std::uint8_t localActiveOrogen = 0U;
                 std::uint8_t localHasSurfaceIron = 0U;
@@ -260,8 +260,7 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(
         const auto* damageGradientPointer = workspace.scalarGradients.damageGradientPerMeter.data();
 
         planetColumns::dispatchDeterministicChunks(
-            edgeCount, planetColumns::deterministicEdgeChunkSize, workQueue,
-            [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
+            edgeCount, edgeChunkSize, workQueue, [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
                 for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
                     const auto& prepared = preparedAdvectionPointer[edgeIndex];
                     double rawBasalt = 0.0;
@@ -327,7 +326,7 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(
         // Fused Cell Pass 3: Gather incident raw advection & spreading fluxes to compute positivity limiters and
         // immutable pre-commit column snapshots (eliminating all per-edge specific-energy divisions in Pass 4).
         planetColumns::dispatchDeterministicChunks(
-            cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+            cellCount, cellChunkSize, workQueue,
             [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
                 for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                     double outgoingBasalt = 0.0;
@@ -408,8 +407,12 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(
                         .mantleSpecificEnergyJoulesPerKilogram =
                             columns.mantleInternalEnergyJoules[cellIndex] / std::max(mantleMass, 1.0),
                         .crustAgeSeconds = columns.crustAgeSeconds[cellIndex],
-                        .relaxedCrustalMassPerAreaKilogramsPerSquareMeter =
-                            columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[cellIndex],
+                        .relaxedMassPerCrustMass =
+                            crustMass > 0.0
+                                ? std::max(0.0, (columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[cellIndex] *
+                                                 cellArea) /
+                                                    crustMass)
+                                : 1.0,
                         .lithosphereThicknessMeters = columns.lithosphereThicknessMeters[cellIndex],
                         .brittleDamage = columns.brittleDamage[cellIndex],
                         .lithosphereFabric = columns.lithosphereFabric[cellIndex],
@@ -421,7 +424,7 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(
         // Fused Cell Pass 4: Evaluate exact canonical first->second advection & spreading transfers on the fly from
         // immutable Pass-2/3 state (strict bit-for-bit antisymmetry & machine-precision conservation) and commit.
         planetColumns::dispatchDeterministicChunks(
-            cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+            cellCount, cellChunkSize, workQueue,
             [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
                 for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                     const std::uint32_t columnIndex = static_cast<std::uint32_t>(cellIndex);
@@ -430,8 +433,9 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(
                                                 columns.felsicMassKilograms[columnIndex] +
                                                 columns.surfaceIronMassKilograms[columnIndex];
                     const double oldAgeMass = oldCrustMass * selfSnapshot.crustAgeSeconds;
-                    const double oldRelaxedLoadMass =
-                        oldCrustMass * selfSnapshot.relaxedCrustalMassPerAreaKilogramsPerSquareMeter;
+                    const double oldRelaxedMass =
+                        columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[columnIndex] /
+                        selfSnapshot.inverseAreaPerSquareMeter;
 
                     double basaltDelta = 0.0;
                     double felsicDelta = 0.0;
@@ -441,7 +445,7 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(
                     double mantleEnergyDelta = 0.0;
                     double keelVolumeDelta = 0.0;
                     double ageMassDelta = 0.0;
-                    double relaxedLoadMassDelta = 0.0;
+                    double relaxedMassDelta = 0.0;
                     double lithosphereSquaredAreaDelta = 0.0;
                     double netOutflowAreaSquareMeters = 0.0;
                     double damageAdvectionAreaSum = 0.0;
@@ -480,7 +484,7 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(
                         double signedReturnMantleEnergy = 0.0;
                         double signedKeel = 0.0;
                         double signedAge = 0.0;
-                        double signedRelaxedLoad = 0.0;
+                        double signedRelaxedMass = 0.0;
 
                         if (commitEdge.directionSign != 0.0) {
                             const bool forward = commitEdge.directionSign > 0.0;
@@ -513,9 +517,8 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(
                             signedReturnMantleEnergy = commitEdge.directionSign * returnMantleEnergy;
                             signedKeel = commitEdge.directionSign * movedKeelVolume;
                             signedAge = commitEdge.directionSign * (movedCrustMass * upwindSnapshot.crustAgeSeconds);
-                            signedRelaxedLoad =
-                                commitEdge.directionSign *
-                                (movedCrustMass * upwindSnapshot.relaxedCrustalMassPerAreaKilogramsPerSquareMeter);
+                            signedRelaxedMass =
+                                commitEdge.directionSign * (movedCrustMass * upwindSnapshot.relaxedMassPerCrustMass);
 
                             const double signedFlow = sign * commitEdge.directionSign;
                             const double signedSweptArea =
@@ -552,9 +555,8 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(
                                 spreadDirection * (spreadMass * donorSnapshot.crustSpecificEnergyJoulesPerKilogram);
                             signedReturnMantleEnergy +=
                                 spreadDirection * (spreadMass * receiverSnapshot.mantleSpecificEnergyJoulesPerKilogram);
-                            signedRelaxedLoad +=
-                                spreadDirection *
-                                (spreadMass * donorSnapshot.relaxedCrustalMassPerAreaKilogramsPerSquareMeter);
+                            signedAge += spreadDirection * (spreadMass * donorSnapshot.crustAgeSeconds);
+                            signedRelaxedMass += spreadDirection * (spreadMass * donorSnapshot.relaxedMassPerCrustMass);
                         }
 
                         basaltDelta -= sign * signedBasalt;
@@ -565,7 +567,7 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(
                         mantleEnergyDelta += sign * signedReturnMantleEnergy;
                         keelVolumeDelta -= sign * signedKeel;
                         ageMassDelta -= sign * signedAge;
-                        relaxedLoadMassDelta -= sign * signedRelaxedLoad;
+                        relaxedMassDelta -= sign * signedRelaxedMass;
                     }
 
                     columns.basaltMassKilograms[columnIndex] =
@@ -594,8 +596,9 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(
                     // Pure-shear McKenzie (1978) divergent lithospheric thinning along actively rifting zones
                     // (exact zero under rigid-body rotation on S^2, substep-invariant via exp(-div(v) * dt_sub)).
                     const double netAreaDivergence = netOutflowAreaSquareMeters * inverseArea;
+                    const double divergenceThinning = netAreaDivergence > 0.0 ? std::exp(-netAreaDivergence) : 1.0;
                     if (netAreaDivergence > 0.0) {
-                        updatedLithosphere *= std::exp(-netAreaDivergence);
+                        updatedLithosphere *= divergenceThinning;
                     }
                     columns.lithosphereThicknessMeters[columnIndex] = std::clamp(
                         updatedLithosphere, minimumLithosphere, planetColumns::maximumLithosphereThicknessMeters);
@@ -610,7 +613,7 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(
                                    std::max(0.0, minimumNeighborDamage),
                                    std::min(columnFracture::maximumDamageValue, maximumNeighborDamage));
                     if (netAreaDivergence > 0.0) {
-                        updatedDamage *= std::exp(-netAreaDivergence);
+                        updatedDamage *= divergenceThinning;
                     }
                     columns.brittleDamage[columnIndex] = updatedDamage;
                     columns.lithosphereFabric[columnIndex] =
@@ -624,7 +627,7 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(
                         columns.crustAgeSeconds[columnIndex] =
                             std::max(0.0, (oldAgeMass + ageMassDelta) / newCrustMass);
                         columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[columnIndex] =
-                            std::max(0.0, (oldRelaxedLoadMass + relaxedLoadMassDelta) / newCrustMass);
+                            std::max(0.0, (oldRelaxedMass + relaxedMassDelta) * inverseArea);
                     }
                     recomputeColumnCrustAndMantleTemperaturesWithInverseArea(columns, columnIndex, inverseArea);
                     // Keep negative slab buoyancy live inside every CFL substep before arc differentiation reads it.

@@ -492,7 +492,7 @@ void checkMaxwellRelationAndCatalogContracts(int& failures) {
             std::abs(waterEquationOfState.solidus.referenceTemperatureKelvin - 273.15) < 1.0e-9 &&
             std::abs(waterEquationOfState.volatileCondensationTemperatureKelvin - 373.15) < 1.0e-9 &&
             std::abs(waterEquationOfState.specificHeatCapacityJoulesPerKilogramKelvin - 4184.0) < 1.0e-9 &&
-            std::abs(waterEquationOfState.referenceDensityKilogramsPerCubicMeter - 1000.0) < 1.0e-9,
+            std::abs(waterEquationOfState.referenceDensityKilogramsPerCubicMeter - 916.7) < 1.0e-9,
         "Water (H2O) EOS registers hydrousChemicalFamily = 4U and obeys T_melt (273.15 K) < "
         "T_boil (373.15 K)");
     // Verify Katz, Spiegelman & Langmuir (2003, Eq. 16-17) & Grove et al. (2006) hydrous solidus depression law:
@@ -547,8 +547,10 @@ void checkMaxwellRelationAndCatalogContracts(int& failures) {
         requireSimulationCondition(
             failures,
             waterEquationOfState.meltingExpansionFraction < -0.07 && iceProperties.liquidMassFraction == 0.0 &&
-                liquidWaterProperties.liquidMassFraction == 1.0 && iceDensity < 0.95 * liquidWaterDensity,
-            "Solid H2O ice has lower density than liquid H2O at 1 bar / 273 K (ice floats!)");
+                liquidWaterProperties.liquidMassFraction == 1.0 && iceDensity < 0.95 * liquidWaterDensity &&
+                std::abs(iceDensity - 916.7) < 10.0 && std::abs(liquidWaterDensity - 999.7) < 10.0,
+            "Solid H2O ice (~916.7 kg/m^3) has lower density than liquid H2O (~999.7 kg/m^3) at 1 bar / 273 K "
+            "(ice floats!)");
 
         auto invalidContraction = waterEquationOfState;
         invalidContraction.meltingExpansionFraction = -0.55;
@@ -607,7 +609,7 @@ void checkMaxwellRelationAndCatalogContracts(int& failures) {
     requireSimulationCondition(failures, !validateClosedComponentLawCatalog(incompleteCatalog).has_value(),
                                "validateClosedComponentLawCatalog rejects missing partial-melt product target");
     auto badLiquidus = basaltEquationOfState;
-    badLiquidus.liquidus->exponent = 0.30;
+    badLiquidus.liquidus->exponent = 0.15;
     requireSimulationCondition(failures, !isValidMaterialEquationOfState(badLiquidus),
                                "isValidMaterialEquationOfState rejects crossing high-P liquidus < solidus");
     auto badSulfur = sulfurEquationOfState;

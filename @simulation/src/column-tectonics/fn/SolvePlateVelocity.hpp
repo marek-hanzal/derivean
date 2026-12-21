@@ -1,5 +1,5 @@
 // Cohesive parallel unified visco-plastic Aitken-accelerated Picard thin-viscous-sheet plate velocity solver
-// (~755 lines): solves spherical plate balance (England & McKenzie 1982; Moresi & Solomatov 1998; Tackley 2000;
+// (~887 lines): solves spherical plate balance (England & McKenzie 1982; Moresi & Solomatov 1998; Tackley 2000;
 // Stadler et al. 2010; Mallard et al. 2016) via Eisenstat-Walker (1996) inexact Picard with per-edge safeguarded
 // Aitken/secant relaxation on log(eta_eff) (Aitken 1926), hybrid spherical 2x2-block multigrid + rigid-plate coarse
 // preconditioning, cached Killing-invariant edge strain rate, advected fractal fabric yield modulation, L-stable Kaus
@@ -94,6 +94,9 @@ struct PlateVelocitySolverScratch {
     std::vector<double> refreshedSlabDragStiffness;
 
     std::vector<double> chunkMaximumLogViscosityChange;
+    std::vector<std::uint32_t> chunkShiftedEdgeCount;
+    std::vector<std::uint32_t> chunkDragChangedCellCount;
+    std::vector<double> edgeLogViscosityAtLastPreconditionerBuild;
     std::vector<double> chunkVelocityDifferenceSquared;
     std::vector<double> chunkVelocityNormSquared;
     std::vector<double> chunkMaximumTensileStress;
@@ -122,9 +125,8 @@ inline void solveThinViscousSheetPlateVelocityInto(
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
     const std::size_t edgeCount = columns.edgeCount();
-    const std::size_t adaptiveCellChunkSize =
-        (cellCount >= 16384U) ? 2048U : planetColumns::deterministicColumnChunkSize;
-    const std::size_t adaptiveEdgeChunkSize = (edgeCount >= 65536U) ? 8192U : planetColumns::deterministicEdgeChunkSize;
+    const std::size_t adaptiveCellChunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
+    const std::size_t adaptiveEdgeChunkSize = planetColumns::chooseDeterministicEdgeChunkSize(edgeCount);
     const std::size_t cellChunkCount = planetColumns::computeDeterministicChunkCount(cellCount, adaptiveCellChunkSize);
     const std::size_t edgeChunkCount = planetColumns::computeDeterministicChunkCount(edgeCount, adaptiveEdgeChunkSize);
     const auto strainRateGeometry = acquireStaticStrainRateGeometry(grid);
@@ -153,9 +155,20 @@ inline void solveThinViscousSheetPlateVelocityInto(
     baseRightHandSideNoSlab.resize(cellCount);
     workspace.ensureGeometry(grid);
 
+    std::array<std::uint8_t, planetColumns::deterministicStackChunkCapacity> stackChunkHasMotion{};
+    std::vector<std::uint8_t> heapChunkHasMotion;
+    std::uint8_t* chunkHasCommittedMotion = stackChunkHasMotion.data();
+    if (cellChunkCount > planetColumns::deterministicStackChunkCapacity) {
+        heapChunkHasMotion.assign(cellChunkCount, 0U);
+        chunkHasCommittedMotion = heapChunkHasMotion.data();
+    } else {
+        std::fill_n(chunkHasCommittedMotion, cellChunkCount, std::uint8_t{0U});
+    }
+
     planetColumns::dispatchDeterministicChunks(
-        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
-        [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+        cellCount, adaptiveCellChunkSize, workQueue,
+        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            std::uint8_t localHasMotion = 0U;
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                 const std::uint32_t columnIndex = static_cast<std::uint32_t>(cellIndex);
                 const double solidFraction =
@@ -175,17 +188,30 @@ inline void solveThinViscousSheetPlateVelocityInto(
                     (asthenosphereViscosity / columnMantle::asthenosphereChannelThicknessMeters) *
                     grid.cellAreasSquareMeters[columnIndex];
 
+                const double velocityEast = columns.plateVelocityEastMetersPerSecond[columnIndex];
+                const double velocityNorth = columns.plateVelocityNorthMetersPerSecond[columnIndex];
+                if (velocityEast != 0.0 || velocityNorth != 0.0) {
+                    localHasMotion = 1U;
+                }
                 const auto& east = grid.cellEastTangents[columnIndex];
                 const auto& north = grid.cellNorthTangents[columnIndex];
                 workspace.displacementMeters[columnIndex] =
-                    core::addVectors(core::scaleVector(east, columns.plateVelocityEastMetersPerSecond[columnIndex]),
-                                     core::scaleVector(north, columns.plateVelocityNorthMetersPerSecond[columnIndex]));
+                    core::addVectors(core::scaleVector(east, velocityEast), core::scaleVector(north, velocityNorth));
             }
+            chunkHasCommittedMotion[chunkIndex] = localHasMotion;
         });
+
+    bool hasCommittedPlateVelocity = false;
+    for (std::size_t chunkIndex = 0U; chunkIndex < cellChunkCount; ++chunkIndex) {
+        if (chunkHasCommittedMotion[chunkIndex] != 0U) {
+            hasCommittedPlateVelocity = true;
+            break;
+        }
+    }
 
     // Assemble basal mantle drag + solid-weighted GPE gradient once (constant across Picard iterations).
     planetColumns::dispatchDeterministicChunks(
-        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+        cellCount, adaptiveCellChunkSize, workQueue,
         [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                 const auto& east = grid.cellEastTangents[cellIndex];
@@ -214,11 +240,16 @@ inline void solveThinViscousSheetPlateVelocityInto(
             }
         });
 
+    auto& chunkDragChangedCellCount = scratch.chunkDragChangedCellCount;
+    chunkDragChangedCellCount.resize(cellChunkCount);
+
     const auto assembleRightHandSideWithSlabPull = [&](std::span<const core::Vector3Double> activeSlabPullForces,
-                                                       std::span<const double> activeSlabDragStiffness) {
+                                                       std::span<const double> activeSlabDragStiffness,
+                                                       bool detectSignificantDragChange = false) -> bool {
         planetColumns::dispatchDeterministicChunks(
-            cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
-            [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            cellCount, adaptiveCellChunkSize, workQueue,
+            [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                std::uint32_t localDragChangedCount = 0U;
                 for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                     core::Vector3Double force = baseRightHandSideNoSlab[cellIndex];
                     const double solidWeight = cellSolidFraction[cellIndex];
@@ -232,16 +263,34 @@ inline void solveThinViscousSheetPlateVelocityInto(
                             slabDrag = solidWeight * activeSlabDragStiffness[cellIndex];
                         }
                     }
-                    cellTotalDragStiffness[cellIndex] = cellDragStiffness[cellIndex] + slabDrag;
+                    const double nextTotalDrag = cellDragStiffness[cellIndex] + slabDrag;
+                    if (detectSignificantDragChange) {
+                        const double previousTotalDrag = cellTotalDragStiffness[cellIndex];
+                        if (nextTotalDrag > 2.0 * previousTotalDrag || previousTotalDrag > 2.0 * nextTotalDrag) {
+                            ++localDragChangedCount;
+                        }
+                    }
+                    cellTotalDragStiffness[cellIndex] = nextTotalDrag;
                     const auto& normal = grid.cellDirections[cellIndex];
                     workspace.rightHandSideNewtons[cellIndex] =
                         core::subtractVectors(force, core::scaleVector(normal, core::computeDotProduct(force, normal)));
                 }
+                if (detectSignificantDragChange) {
+                    chunkDragChangedCellCount[chunkIndex] = localDragChangedCount;
+                }
             });
         // Balance net global driving torque before PCG so asymmetric one-sided slab pull cannot spin S^2.
         removeNetRigidRotationOnSphere(grid, cellTotalDragStiffness, workspace.rightHandSideNewtons, true, workQueue);
+        if (!detectSignificantDragChange) {
+            return false;
+        }
+        std::size_t totalDragChangedCells = 0U;
+        for (std::size_t chunkIndex = 0U; chunkIndex < cellChunkCount; ++chunkIndex) {
+            totalDragChangedCells += chunkDragChangedCellCount[chunkIndex];
+        }
+        return totalDragChangedCells * 400U > static_cast<std::size_t>(cellCount);
     };
-    assembleRightHandSideWithSlabPull(slabPullForcesNewtons, slabDragStiffnessNewtonsSecondsPerMeter);
+    (void)assembleRightHandSideWithSlabPull(slabPullForcesNewtons, slabDragStiffnessNewtonsSecondsPerMeter, false);
 
     // 2. Precompute per-edge static visco-plastic rheology properties (intact viscosity, Reuss shear-zone floor,
     //    damaged yield stress, and L-stable Kaus, Muhlhaus & May 2010 theta = 1.0 implicit GPE stabilization weights).
@@ -376,6 +425,8 @@ inline void solveThinViscousSheetPlateVelocityInto(
     auto& edgeEffectiveStressPascals = scratch.edgeEffectiveStressPascals;
     auto& intactCellVorticityPerSecond = scratch.intactCellVorticityPerSecond;
     auto& chunkMaximumLogViscosityChange = scratch.chunkMaximumLogViscosityChange;
+    auto& chunkShiftedEdgeCount = scratch.chunkShiftedEdgeCount;
+    auto& edgeLogViscosityAtLastPreconditionerBuild = scratch.edgeLogViscosityAtLastPreconditionerBuild;
     auto& refreshedSlabPullForces = scratch.refreshedSlabPullForces;
     auto& refreshedSlabDragStiffness = scratch.refreshedSlabDragStiffness;
     auto& previousPicardVelocity = scratch.previousPicardVelocity;
@@ -390,21 +441,95 @@ inline void solveThinViscousSheetPlateVelocityInto(
     edgeEffectiveYieldFraction.resize(edgeCount);
     edgeViscousStiffness.resize(edgeCount);
     edgeStrainRatePerSecond.resize(edgeCount);
-    edgePlasticStrainRatePerSecond.assign(edgeCount, 0.0);
+    edgePlasticStrainRatePerSecond.resize(edgeCount);
     edgeNormalVelocityMetersPerSecond.resize(edgeCount);
-    edgeRiftOpeningFactor.assign(edgeCount, 0.0);
+    edgeRiftOpeningFactor.resize(edgeCount);
     edgeEffectiveStressPascals.resize(edgeCount);
     chunkMaximumLogViscosityChange.resize(edgeChunkCount);
+    chunkShiftedEdgeCount.resize(edgeChunkCount);
+    edgeLogViscosityAtLastPreconditionerBuild.resize(edgeCount);
     chunkVelocityDifferenceSquared.resize(cellChunkCount);
     chunkVelocityNormSquared.resize(cellChunkCount);
     chunkMaximumTensileStress.resize(edgeChunkCount);
     edgePreviousResidualLog.assign(edgeCount, 0.0);
     edgePreviousStepLog.assign(edgeCount, 0.0);
 
+    // L-stable backward-Euler Kaus, Muhlhaus & May (2010) theta = 1.0 free-surface GPE stabilization
+    // (strictly monotone amplification G = 1 / (1 + lambda) in (0, 1); eliminates theta = 0.5 period-2
+    // gravity-current ringing across steep arc/orogen margins at both 1 Myr and 5 Myr step sizes).
+    const auto computeEdgeViscousStiffness = [&](std::size_t edgeIndex) noexcept {
+        const double meanSolid = edgeMeanSolid[edgeIndex];
+        const double intactFraction = std::clamp(1.0 - edgeEffectiveYieldFraction[edgeIndex], 0.0, 1.0);
+        const double stabilizationGate = std::max(intactFraction * intactFraction, edgeThickenedCrustWeight[edgeIndex]);
+        const double gpeStabilizationViscosityMeters =
+            stabilizationDurationSeconds * meanSolid * stabilizationGate * edgeMaximumGpeStiffness[edgeIndex];
+        return ((8.0 / 3.0) * edgeEffectiveViscosity[edgeIndex] * meanSolid * edgeMeanLithosphere[edgeIndex] +
+                gpeStabilizationViscosityMeters) *
+               edgeGeometryFactor[edgeIndex];
+    };
+
     previousPicardVelocity.assign(cellCount, core::Vector3Double{});
-    std::copy(edgeDamagedViscosity.begin(), edgeDamagedViscosity.end(), edgeEffectiveViscosity.begin());
-    std::copy(edgeLogDamagedViscosity.begin(), edgeLogDamagedViscosity.end(), edgeLogEffectiveViscosity.begin());
-    std::copy(edgeSeedDamage.begin(), edgeSeedDamage.end(), edgeEffectiveYieldFraction.begin());
+    if (hasCommittedPlateVelocity) {
+        // Seed pass-0 effective viscosity directly on the committed step's yield surface so the warm-started
+        // displacementMeters initial guess stays consistent with active yielded plate boundaries instead of spiking
+        // residuals 100x on pass 0.
+        computeIntactWeightedCellVorticityPerSecond(grid, workspace.displacementMeters, edgeSeedDamage,
+                                                    intactCellVorticityPerSecond, workQueue, strainRateGeometry.get());
+        const auto* velocityData = workspace.displacementMeters.data();
+        const double* vorticityData = intactCellVorticityPerSecond.data();
+        planetColumns::dispatchDeterministicChunks(
+            edgeCount, adaptiveEdgeChunkSize, workQueue,
+            [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
+                for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
+                    const auto& edge = grid.edges[edgeIndex];
+                    const std::uint32_t firstCell = edge.firstCellIndex;
+                    const std::uint32_t secondCell = edge.secondCellIndex;
+                    const double velocityFromFirst =
+                        core::computeDotProduct(velocityData[firstCell], edge.outwardTangentFromFirst);
+                    const double velocityFromSecond =
+                        core::computeDotProduct(velocityData[secondCell], edge.outwardTangentFromSecond);
+                    const double normalStrainRate =
+                        std::abs(velocityFromFirst + velocityFromSecond) / std::max(edge.centerDistanceMeters, 1.0);
+                    const double strainRate =
+                        computeKillingInvariantEdgeStrainRateFast(edgeShearEntries[edgeIndex], firstCell, secondCell,
+                                                                  velocityData, vorticityData, normalStrainRate);
+                    const double intactViscosity = edgeIntactViscosity[edgeIndex];
+                    const double damagedViscosity = edgeDamagedViscosity[edgeIndex];
+                    const double faultFloorViscosity = edgeFaultFloorViscosity[edgeIndex];
+                    const double meanSolid = edgeMeanSolid[edgeIndex];
+                    double seededViscosity = damagedViscosity;
+                    double seededLogViscosity = edgeLogDamagedViscosity[edgeIndex];
+                    if (meanSolid > 0.25 && edgeMeanBrittle[edgeIndex] > 1.0 && strainRate > 1.0e-22) {
+                        const double yieldStressPascals = edgeYieldStressPascals[edgeIndex];
+                        const double trialStressPascals = 2.0 * damagedViscosity * meanSolid * strainRate;
+                        if (trialStressPascals > yieldStressPascals) {
+                            seededViscosity = std::clamp(yieldStressPascals / (2.0 * meanSolid * strainRate),
+                                                         faultFloorViscosity, damagedViscosity);
+                            seededLogViscosity = (seededViscosity == faultFloorViscosity)
+                                                     ? edgeLogFaultFloorViscosity[edgeIndex]
+                                                     : std::log(std::max(seededViscosity, 1.0));
+                        }
+                    }
+                    edgeEffectiveViscosity[edgeIndex] = seededViscosity;
+                    edgeLogEffectiveViscosity[edgeIndex] = seededLogViscosity;
+                    const double yieldedRatio = 1.0 - seededViscosity / std::max(intactViscosity, 1.0);
+                    edgeEffectiveYieldFraction[edgeIndex] = std::clamp(
+                        std::max(edgeSeedDamage[edgeIndex], yieldedRatio), 0.0, columnFracture::maximumDamageValue);
+                    edgeViscousStiffness[edgeIndex] = computeEdgeViscousStiffness(edgeIndex);
+                }
+            });
+    } else {
+        planetColumns::dispatchDeterministicChunks(
+            edgeCount, adaptiveEdgeChunkSize, workQueue,
+            [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
+                for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
+                    edgeEffectiveViscosity[edgeIndex] = edgeDamagedViscosity[edgeIndex];
+                    edgeLogEffectiveViscosity[edgeIndex] = edgeLogDamagedViscosity[edgeIndex];
+                    edgeEffectiveYieldFraction[edgeIndex] = edgeSeedDamage[edgeIndex];
+                    edgeViscousStiffness[edgeIndex] = computeEdgeViscousStiffness(edgeIndex);
+                }
+            });
+    }
 
     const std::uint32_t effectiveMaximumIterations =
         std::max(maximumPlateVelocitySolverIterations,
@@ -423,9 +548,12 @@ inline void solveThinViscousSheetPlateVelocityInto(
     const std::uint32_t aitkenStartIteration = (mutableColumnsForLiveSlabRefresh != nullptr) ? 3U : 2U;
 
     std::uint32_t totalSolverIterations = 0U;
+    std::uint32_t lastLinearSolverIterations = 0U;
     std::uint32_t consecutiveConvergedVelocityPasses = 0U;
+    std::size_t shiftedEdgesSinceRebuild = 0U;
     double finalLinearRelativeResidual = 0.0;
     double finalMaximumLogViscosityChange = 0.0;
+    bool slabRefreshModifiedDrag = false;
     double lastRelativeVelocityChange = 1.0;
     double maximumTensileStressPascals = 0.0;
     const std::uint32_t iterationCount = std::max(1U, viscoPlasticPicardIterationCount);
@@ -438,33 +566,25 @@ inline void solveThinViscousSheetPlateVelocityInto(
                               : std::clamp(0.25 * lastRelativeVelocityChange, minimumIntermediatePicardTolerance,
                                            maximumIntermediatePicardTolerance);
 
-        planetColumns::dispatchDeterministicChunks(
-            edgeCount, adaptiveEdgeChunkSize, workQueue,
-            [&](std::size_t, std::size_t beginEdge, std::size_t endEdge) noexcept {
-                for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
-                    const double meanSolid = edgeMeanSolid[edgeIndex];
-                    const double intactFraction = std::clamp(1.0 - edgeEffectiveYieldFraction[edgeIndex], 0.0, 1.0);
-                    const double stabilizationGate =
-                        std::max(intactFraction * intactFraction, edgeThickenedCrustWeight[edgeIndex]);
-                    // L-stable backward-Euler Kaus, Muhlhaus & May (2010) theta = 1.0 free-surface GPE stabilization
-                    // (strictly monotone amplification G = 1 / (1 + lambda) in (0, 1); eliminates theta = 0.5 period-2
-                    // gravity-current ringing across steep arc/orogen margins at both 1 Myr and 5 Myr step sizes).
-                    const double gpeStabilizationViscosityMeters = stabilizationDurationSeconds * meanSolid *
-                                                                   stabilizationGate *
-                                                                   edgeMaximumGpeStiffness[edgeIndex];
-                    edgeViscousStiffness[edgeIndex] =
-                        ((8.0 / 3.0) * edgeEffectiveViscosity[edgeIndex] * meanSolid * edgeMeanLithosphere[edgeIndex] +
-                         gpeStabilizationViscosityMeters) *
-                        edgeGeometryFactor[edgeIndex];
-                }
-            });
-
-        // Always rebuild the SPD multigrid hierarchy on every Picard pass: reusing a stale hierarchy across sharp
-        // 10^4-contrast viscosity updates doubles PCG iteration count (measured 1059 vs 520 iters on L6).
+        // Rebuild the SPD multigrid hierarchy & rigid-plate coarse space on pass 0, when a mid-Picard slab-drag refresh
+        // shifts > 0.25% of cells by > 2x, when > 2% of edges shifted > 0.75 log-units since the last build, or
+        // reactively if PCG took >= 8 iterations. Skip pass-1 rebuild when a mid-Picard slab refresh follows. Because
+        // multigrid is strictly a Krylov preconditioner, exact linear residual convergence is unaffected while
+        // eliminating redundant ~4 ms hierarchy rebuilds on settled Picard iterations.
+        const bool allowIntermediateRebuild = (mutableColumnsForLiveSlabRefresh == nullptr) || (picardIteration != 1U);
+        const bool shouldRebuildPreconditioner =
+            (picardIteration == 0U) || (picardIteration == 2U && slabRefreshModifiedDrag) ||
+            (allowIntermediateRebuild &&
+             ((shiftedEdgesSinceRebuild * 50U > edgeCount) || (lastLinearSolverIterations >= 8U)));
+        if (shouldRebuildPreconditioner) {
+            std::copy(edgeLogEffectiveViscosity.begin(), edgeLogEffectiveViscosity.end(),
+                      edgeLogViscosityAtLastPreconditionerBuild.begin());
+        }
         const auto report = columnFracture::solveMatrixFreeMembraneEquilibrium(
             grid, cellTotalDragStiffness, edgeViscousStiffness, workspace, effectiveMaximumIterations, solveTolerance,
-            workQueue, edgeEffectiveYieldFraction, true, true);
+            workQueue, edgeEffectiveYieldFraction, true, shouldRebuildPreconditioner);
         totalSolverIterations += report.iterations;
+        lastLinearSolverIterations = report.iterations;
         finalLinearRelativeResidual = report.relativeResidual;
 
         // Guard CFL overflow and project into exact area-weighted NNR frame before evaluating Killing-invariant strain.
@@ -482,34 +602,38 @@ inline void solveThinViscousSheetPlateVelocityInto(
         removeNetRigidRotationOnSphere(grid, grid.cellAreasSquareMeters, workspace.displacementMeters, false,
                                        workQueue);
 
-        planetColumns::dispatchDeterministicChunks(
-            cellCount, adaptiveCellChunkSize, workQueue,
-            [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
-                double localDifferenceSquared = 0.0;
-                double localNormSquared = 0.0;
-                for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
-                    const auto& current = workspace.displacementMeters[cellIndex];
-                    const auto& previous = previousPicardVelocity[cellIndex];
-                    const auto difference = core::subtractVectors(current, previous);
-                    localDifferenceSquared += core::computeDotProduct(difference, difference);
-                    localNormSquared += core::computeDotProduct(current, current);
-                    previousPicardVelocity[cellIndex] = current;
-                }
-                chunkVelocityDifferenceSquared[chunkIndex] = localDifferenceSquared;
-                chunkVelocityNormSquared[chunkIndex] = localNormSquared;
-            });
-        double totalVelocityDifferenceSquared = 0.0;
-        double totalVelocityNormSquared = 0.0;
-        for (std::size_t chunkIndex = 0U; chunkIndex < cellChunkCount; ++chunkIndex) {
-            totalVelocityDifferenceSquared += chunkVelocityDifferenceSquared[chunkIndex];
-            totalVelocityNormSquared += chunkVelocityNormSquared[chunkIndex];
+        double relativeVelocityChange = 0.0;
+        if (!isFinalPicardPass) {
+            planetColumns::dispatchDeterministicChunks(
+                cellCount, adaptiveCellChunkSize, workQueue,
+                [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                    double localDifferenceSquared = 0.0;
+                    double localNormSquared = 0.0;
+                    for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                        const auto& current = workspace.displacementMeters[cellIndex];
+                        const auto& previous = previousPicardVelocity[cellIndex];
+                        const auto difference = core::subtractVectors(current, previous);
+                        localDifferenceSquared += core::computeDotProduct(difference, difference);
+                        localNormSquared += core::computeDotProduct(current, current);
+                        previousPicardVelocity[cellIndex] = current;
+                    }
+                    chunkVelocityDifferenceSquared[chunkIndex] = localDifferenceSquared;
+                    chunkVelocityNormSquared[chunkIndex] = localNormSquared;
+                });
+            double totalVelocityDifferenceSquared = 0.0;
+            double totalVelocityNormSquared = 0.0;
+            for (std::size_t chunkIndex = 0U; chunkIndex < cellChunkCount; ++chunkIndex) {
+                totalVelocityDifferenceSquared += chunkVelocityDifferenceSquared[chunkIndex];
+                totalVelocityNormSquared += chunkVelocityNormSquared[chunkIndex];
+            }
+            relativeVelocityChange = totalVelocityNormSquared > 0.0
+                                         ? std::sqrt(totalVelocityDifferenceSquared / totalVelocityNormSquared)
+                                         : 0.0;
+            lastRelativeVelocityChange = relativeVelocityChange;
         }
-        const double relativeVelocityChange =
-            totalVelocityNormSquared > 0.0 ? std::sqrt(totalVelocityDifferenceSquared / totalVelocityNormSquared) : 0.0;
 
         computeIntactWeightedCellVorticityPerSecond(grid, workspace.displacementMeters, edgeEffectiveYieldFraction,
                                                     intactCellVorticityPerSecond, workQueue, strainRateGeometry.get());
-        lastRelativeVelocityChange = relativeVelocityChange;
 
         const auto* velocityData = workspace.displacementMeters.data();
         const double* vorticityData = intactCellVorticityPerSecond.data();
@@ -521,6 +645,7 @@ inline void solveThinViscousSheetPlateVelocityInto(
             [&](std::size_t chunkIndex, std::size_t beginEdge, std::size_t endEdge) noexcept {
                 double localMaximumLogChange = 0.0;
                 double localMaximumTensileStress = 0.0;
+                std::uint32_t localShiftedEdgeCount = 0U;
                 for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
                     const auto& edge = grid.edges[edgeIndex];
                     const std::uint32_t firstCell = edge.firstCellIndex;
@@ -606,6 +731,10 @@ inline void solveThinViscousSheetPlateVelocityInto(
                             const double yieldedRatio = 1.0 - updatedViscosity / std::max(intactViscosity, 1.0);
                             edgeEffectiveYieldFraction[edgeIndex] =
                                 std::clamp(yieldedRatio, 0.0, columnFracture::maximumDamageValue);
+                            edgeViscousStiffness[edgeIndex] = computeEdgeViscousStiffness(edgeIndex);
+                        }
+                        if (std::abs(nextLogViscosity - edgeLogViscosityAtLastPreconditionerBuild[edgeIndex]) > 0.75) {
+                            ++localShiftedEdgeCount;
                         }
                     } else {
                         edgePlasticStrainRatePerSecond[edgeIndex] = plasticStrainRate;
@@ -627,13 +756,17 @@ inline void solveThinViscousSheetPlateVelocityInto(
                 }
                 chunkMaximumLogViscosityChange[chunkIndex] = localMaximumLogChange;
                 chunkMaximumTensileStress[chunkIndex] = localMaximumTensileStress;
+                chunkShiftedEdgeCount[chunkIndex] = localShiftedEdgeCount;
             });
 
         double globalMaximumLogChange = 0.0;
-        for (const double value : chunkMaximumLogViscosityChange) {
-            globalMaximumLogChange = std::max(globalMaximumLogChange, value);
+        std::size_t currentShiftedEdges = 0U;
+        for (std::size_t chunkIndex = 0U; chunkIndex < edgeChunkCount; ++chunkIndex) {
+            globalMaximumLogChange = std::max(globalMaximumLogChange, chunkMaximumLogViscosityChange[chunkIndex]);
+            currentShiftedEdges += chunkShiftedEdgeCount[chunkIndex];
         }
         finalMaximumLogViscosityChange = globalMaximumLogChange;
+        shiftedEdgesSinceRebuild = currentShiftedEdges;
 
         if (isFinalPicardPass) {
             for (const double value : chunkMaximumTensileStress) {
@@ -658,8 +791,9 @@ inline void solveThinViscousSheetPlateVelocityInto(
                 });
             double refreshedMaximumSlabLoad = 0.0;
             computeSlabPullForces(*mutableColumnsForLiveSlabRefresh, refreshedSlabPullForces, refreshedMaximumSlabLoad,
-                                  workQueue, edgeEffectiveYieldFraction, &refreshedSlabDragStiffness);
-            assembleRightHandSideWithSlabPull(refreshedSlabPullForces, refreshedSlabDragStiffness);
+                                  workQueue, edgeEffectiveYieldFraction, &refreshedSlabDragStiffness, false);
+            slabRefreshModifiedDrag =
+                assembleRightHandSideWithSlabPull(refreshedSlabPullForces, refreshedSlabDragStiffness, true);
             std::fill(edgePreviousStepLog.begin(), edgePreviousStepLog.end(), 0.0);
             continue;
         }
@@ -720,16 +854,13 @@ inline void solveThinViscousSheetPlateVelocityInto(
     output.maximumTensileStressPascals = maximumTensileStressPascals;
     output.maximumPlateSpeedMetersPerSecond = 0.0;
     output.maximumCellFluxRatePerSecond = 0.0;
-    output.plateVelocity3dMetersPerSecond.assign(workspace.displacementMeters.begin(),
-                                                 workspace.displacementMeters.end());
-    output.edgeNormalVelocityMetersPerSecond.assign(edgeNormalVelocityMetersPerSecond.begin(),
-                                                    edgeNormalVelocityMetersPerSecond.end());
-    output.edgeTectonicStrainRatePerSecond.assign(edgeStrainRatePerSecond.begin(), edgeStrainRatePerSecond.end());
-    output.edgePlasticStrainRatePerSecond.assign(edgePlasticStrainRatePerSecond.begin(),
-                                                 edgePlasticStrainRatePerSecond.end());
-    output.edgeYieldFraction.assign(edgeEffectiveYieldFraction.begin(), edgeEffectiveYieldFraction.end());
-    output.edgeRiftOpeningFactor.assign(edgeRiftOpeningFactor.begin(), edgeRiftOpeningFactor.end());
-    output.edgeEffectiveStressPascals.assign(edgeEffectiveStressPascals.begin(), edgeEffectiveStressPascals.end());
+    output.plateVelocity3dMetersPerSecond.swap(workspace.displacementMeters);
+    output.edgeNormalVelocityMetersPerSecond.swap(edgeNormalVelocityMetersPerSecond);
+    output.edgeTectonicStrainRatePerSecond.swap(edgeStrainRatePerSecond);
+    output.edgePlasticStrainRatePerSecond.swap(edgePlasticStrainRatePerSecond);
+    output.edgeYieldFraction.swap(edgeEffectiveYieldFraction);
+    output.edgeRiftOpeningFactor.swap(edgeRiftOpeningFactor);
+    output.edgeEffectiveStressPascals.swap(edgeEffectiveStressPascals);
     for (std::size_t chunkIndex = 0U; chunkIndex < cellChunkCount; ++chunkIndex) {
         output.maximumPlateSpeedMetersPerSecond =
             std::max(output.maximumPlateSpeedMetersPerSecond, chunkMaximumSpeed[chunkIndex]);

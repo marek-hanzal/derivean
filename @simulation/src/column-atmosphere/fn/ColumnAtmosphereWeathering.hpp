@@ -157,8 +157,9 @@ inline double solveCoupledCarbonateSilicateWeathering(planetColumns::PlanetColum
         const double seafloorThermalFactor = std::exp(std::clamp(
             (equilibriumTemperature - weatheringReferenceTemperatureKelvin) / seafloorWeatheringTemperatureScaleKelvin,
             -8.0, 8.0));
+        const double seafloorReferenceOceanFraction = std::max(1.0 - continentalWeatheringReferenceLandFraction, 0.05);
         const double seafloorRate = seafloorLiquidGate * seafloorWeatheringReferenceRateKilogramsPerYear * areaScale *
-                                    (1.0 - surface.continentalAreaFraction) *
+                                    ((1.0 - surface.continentalAreaFraction) / seafloorReferenceOceanFraction) *
                                     std::pow(pressureRatio, seafloorWeatheringPressureExponent) * seafloorThermalFactor;
 
         const double rawTotalRate = continentalRate + seafloorRate;

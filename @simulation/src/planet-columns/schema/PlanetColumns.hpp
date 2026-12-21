@@ -52,6 +52,7 @@ struct PlanetColumns {
     std::vector<double> elevationMeters;
 
     // --- Decoupled Mantle Flow & Basal Coupling (position + time interface) ---
+    std::vector<double> mantleBuoyancyPotentialKelvin;
     std::vector<double> mantleVelocityEastMetersPerSecond;
     std::vector<double> mantleVelocityNorthMetersPerSecond;
     std::vector<double> basalTractionEastPascals;

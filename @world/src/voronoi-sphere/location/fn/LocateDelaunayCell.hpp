@@ -13,9 +13,12 @@ struct VoronoiSphereGrid;
 [[nodiscard]] DelaunayBarycentricLocation locateDelaunayBarycentric(const VoronoiSphereGrid& grid,
                                                                     const core::Vector3Double& unitDirection) noexcept;
 
+// When computeNearestCell is false, the caller uses only triangle/barycentric weights and nearestCellIndex is
+// unspecified (vertex 0 of the matched triangle), skipping the 1-ring Voronoi nearest-vertex ascent.
 [[nodiscard]] DelaunayBarycentricLocation locateDelaunayBarycentricWithHint(const VoronoiSphereGrid& grid,
                                                                             const core::Vector3Double& unitDirection,
-                                                                            std::uint32_t& hintTriangleIndex) noexcept;
+                                                                            std::uint32_t& hintTriangleIndex,
+                                                                            bool computeNearestCell = true) noexcept;
 
 [[nodiscard]] std::uint32_t locateVoronoiCell(const VoronoiSphereGrid& grid,
                                               const core::Vector3Double& unitDirection) noexcept;

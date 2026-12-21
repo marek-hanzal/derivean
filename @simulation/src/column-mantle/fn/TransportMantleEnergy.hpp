@@ -93,8 +93,8 @@ inline void transportMantleThermalEnergy(planetColumns::PlanetColumns& columns,
     const double superadiabaticCoreBoundaryJumpKelvin =
         std::max(0.0, columns.core.temperatureKelvin - lowerMantleAdiabatTemperature);
     const double plumeExcessKelvin = coreBoundaryPlumeExcessFraction * superadiabaticCoreBoundaryJumpKelvin;
-    const std::size_t cellChunkSize = (cellCount >= 16384U) ? 2048U : planetColumns::deterministicColumnChunkSize;
-    const std::size_t edgeChunkSize = (edgeCount >= 65536U) ? 8192U : planetColumns::deterministicEdgeChunkSize;
+    const std::size_t cellChunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
+    const std::size_t edgeChunkSize = planetColumns::chooseDeterministicEdgeChunkSize(edgeCount);
     const std::size_t cellChunkCount = planetColumns::computeDeterministicChunkCount(cellCount, cellChunkSize);
 
     // Reusable heap capacity cache overwritten completely on every transportMantleThermalEnergy call (zero cross-run

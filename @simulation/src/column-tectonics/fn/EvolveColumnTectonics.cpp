@@ -62,10 +62,12 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
     auto& chunkActiveDamaged = tectonicsScratch.chunkActiveDamaged;
     auto& chunkMaximumDamage = tectonicsScratch.chunkMaximumDamage;
 
-    const std::size_t cellChunkCount =
-        planetColumns::computeDeterministicChunkCount(cellCount, planetColumns::deterministicColumnChunkSize);
-    const std::size_t edgeChunkCount =
-        planetColumns::computeDeterministicChunkCount(edgeCount, planetColumns::deterministicEdgeChunkSize);
+    const std::size_t cellChunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
+    const std::size_t edgeChunkSize = planetColumns::chooseDeterministicEdgeChunkSize(edgeCount);
+    const std::size_t cellChunkCount = planetColumns::computeDeterministicChunkCount(cellCount, cellChunkSize);
+    const std::size_t edgeChunkCount = planetColumns::computeDeterministicChunkCount(edgeCount, edgeChunkSize);
+    const auto compactGeometry = acquireCompactTectonicsGeometry(grid);
+    const auto* edgeEndpointsPointer = compactGeometry->edgeEndpoints.data();
     chunkMaximumStress.assign(cellChunkCount, 0.0);
     chunkMaximumStrainRate.assign(cellChunkCount, 0.0);
     chunkNewlyFractured.assign(edgeChunkCount, 0U);
@@ -106,7 +108,7 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
         }
 
         planetColumns::dispatchDeterministicChunks(
-            cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
+            cellCount, cellChunkSize, workQueue,
             [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
                 double localMaximumStress = 0.0;
                 double localMaximumStrainRate = 0.0;
@@ -183,25 +185,28 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
         // 5. Synchronize edgeDamage purely from advected cell-centered brittleDamage (geometric pair mean avoids
         //    sideways halo broadening while erasing abandoned Eulerian scars as plates drift away).
         planetColumns::dispatchDeterministicChunks(
-            edgeCount, planetColumns::deterministicEdgeChunkSize, workQueue,
+            edgeCount, edgeChunkSize, workQueue,
             [&](std::size_t chunkIndex, std::size_t beginEdge, std::size_t endEdge) noexcept {
                 std::uint32_t localNewCount = 0U;
                 std::uint32_t localActiveCount = 0U;
                 double localMaximumDamage = 0.0;
                 for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
-                    const auto& edge = grid.edges[edgeIndex];
+                    const auto endpoints = edgeEndpointsPointer[edgeIndex];
+                    const double firstDamage = columns.brittleDamage[endpoints.firstCellIndex];
+                    const double secondDamage = columns.brittleDamage[endpoints.secondCellIndex];
+                    const double product = firstDamage * secondDamage;
                     const double advectedPairDamage =
-                        std::clamp(std::sqrt(std::max(0.0, columns.brittleDamage[edge.firstCellIndex] *
-                                                               columns.brittleDamage[edge.secondCellIndex])),
-                                   0.0, columnFracture::maximumDamageValue);
+                        product > 0.0 ? std::clamp(std::sqrt(product), 0.0, columnFracture::maximumDamageValue) : 0.0;
                     columns.edgeDamage[edgeIndex] = advectedPairDamage;
-                    localMaximumDamage = std::max(localMaximumDamage, advectedPairDamage);
-                    if (advectedPairDamage >= 0.10) {
-                        ++localActiveCount;
-                    }
-                    if (columns.edgeFractureTimeSeconds[edgeIndex] < 0.0 && advectedPairDamage >= 0.50) {
-                        columns.edgeFractureTimeSeconds[edgeIndex] = subcycleEndSeconds;
-                        ++localNewCount;
+                    if (advectedPairDamage > 0.0) {
+                        localMaximumDamage = std::max(localMaximumDamage, advectedPairDamage);
+                        if (advectedPairDamage >= 0.10) {
+                            ++localActiveCount;
+                        }
+                        if (columns.edgeFractureTimeSeconds[edgeIndex] < 0.0 && advectedPairDamage >= 0.50) {
+                            columns.edgeFractureTimeSeconds[edgeIndex] = subcycleEndSeconds;
+                            ++localNewCount;
+                        }
                     }
                 }
                 chunkNewlyFractured[chunkIndex] = localNewCount;

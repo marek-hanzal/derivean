@@ -1,14 +1,16 @@
-// Cohesive incoming bolide stream application and initialization owner (~372 lines): initializes ImpactCraterCatalog
+// Cohesive incoming bolide stream application and initialization owner (~409 lines): initializes ImpactCraterCatalog
 // arrays on PlanetColumns and delivers exact dt-invariant bolides with compensated mass, enthalpy, shock-energy, and
 // linear/angular momentum ledger closure, propagating catalog insertion failures atomically.
 #include "column-impacts/fn/EvolveColumnImpacts.hpp"
 
+#include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
 #include "column-impacts/fn/ApplyColumnImpactBasin.hpp"
 #include "column-impacts/fn/SampleColumnImpactProperties.hpp"
 #include "column-impacts/fn/ValidateColumnImpactCatalog.hpp"
 #include "crustal-impacts/fn/BolideImpactPhysics.hpp"
 #include "crustal-impacts/fn/GenerateBolideImpactStream.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
@@ -64,12 +66,11 @@ void initializeColumnImpactCatalog(planetColumns::PlanetColumns& columns) noexce
     }
 }
 
-std::vector<std::int64_t> listExactBolideArrivalWholeSeconds(const planetColumns::PlanetColumns& columns,
-                                                             const time::PhysicalInterval& interval) {
-    std::vector<std::int64_t> arrivalWholeSeconds;
+std::vector<crustalImpacts::PhysicalBolideImpactEvent> generateColumnBolideEventsInInterval(
+    const planetColumns::PlanetColumns& columns, const time::PhysicalInterval& interval) {
     if (!columns.parameters.enableBolideBombardment || !columns.grid || columns.columnCount() == 0U ||
         interval.durationSeconds <= time::ExactSeconds{0}) {
-        return arrivalWholeSeconds;
+        return {};
     }
     const double planetRadiusMeters = std::max(columns.parameters.referenceRadiusMeters, 1.0);
     const double gravityMetersPerSecondSquared =
@@ -77,10 +78,16 @@ std::vector<std::int64_t> listExactBolideArrivalWholeSeconds(const planetColumns
     const double escapeVelocityMetersPerSecond =
         std::sqrt(std::max(1.0, 2.0 * gravityMetersPerSecondSquared * planetRadiusMeters));
     const time::ExactSeconds intervalEnd = interval.beginSeconds + interval.durationSeconds;
-    const auto events = crustalImpacts::generateBolideImpactStreamInExactWindow(
+    return crustalImpacts::generateBolideImpactStreamInExactWindow(
         columns.parameters.seed, interval.beginSeconds.wholeSeconds, exactFractionalSeconds(interval.beginSeconds),
         intervalEnd.wholeSeconds, exactFractionalSeconds(intervalEnd), planetRadiusMeters,
         escapeVelocityMetersPerSecond, sharedColumnBolideSpeciesCatalog());
+}
+
+std::vector<std::int64_t> listExactBolideArrivalWholeSeconds(const planetColumns::PlanetColumns& columns,
+                                                             const time::PhysicalInterval& interval) {
+    const auto events = generateColumnBolideEventsInInterval(columns, interval);
+    std::vector<std::int64_t> arrivalWholeSeconds;
     arrivalWholeSeconds.reserve(events.size());
     for (const auto& event : events) {
         if (arrivalWholeSeconds.empty() || arrivalWholeSeconds.back() != event.impactWholeSeconds) {
@@ -90,22 +97,19 @@ std::vector<std::int64_t> listExactBolideArrivalWholeSeconds(const planetColumns
     return arrivalWholeSeconds;
 }
 
-[[nodiscard]] std::expected<ColumnImpactStepSummary, std::string> applyIncomingColumnBolidesInternal(
-    planetColumns::PlanetColumns& columns, const time::PhysicalInterval& interval,
-    NewlyCreatedMacroCraters* newlyCreatedOut, std::stop_token cancellation, bool enforceTransactionalCopy) {
+[[nodiscard]] std::expected<ColumnImpactStepSummary, std::string> applyColumnBolideEventsInternal(
+    planetColumns::PlanetColumns& columns, std::span<const crustalImpacts::PhysicalBolideImpactEvent> events,
+    NewlyCreatedMacroCraters* newlyCreatedOut, std::stop_token cancellation, core::WorkQueue* workQueue,
+    bool enforceTransactionalCopy) {
     if (auto valid = validateCatalogStructureForEvolution(columns); !valid) {
         return std::unexpected(std::move(valid.error()));
-    }
-    const double durationSeconds = interval.durationSeconds.toDouble();
-    if (!std::isfinite(durationSeconds) || !(durationSeconds > 0.0)) {
-        return std::unexpected("Column impacts evolution requires a positive step duration");
     }
     if (cancellation.stop_requested()) {
         return std::unexpected("Column impacts evolution cancelled");
     }
 
     ColumnImpactStepSummary summary{};
-    if (!columns.parameters.enableBolideBombardment) {
+    if (!columns.parameters.enableBolideBombardment || events.empty()) {
         columns.impactCraters.bombardmentSeed = columns.parameters.seed;
         columns.impactCraters.referenceGravityMetersPerSecondSquared =
             columns.parameters.surfaceGravityMetersPerSecondSquared;
@@ -117,7 +121,6 @@ std::vector<std::int64_t> listExactBolideArrivalWholeSeconds(const planetColumns
     }
 
     const std::uint32_t cellCount = columns.columnCount();
-    const time::ExactSeconds intervalEnd = interval.beginSeconds + interval.durationSeconds;
     const double planetRadiusMeters = std::max(columns.parameters.referenceRadiusMeters, 1.0);
     const double gravityMetersPerSecondSquared =
         std::clamp(columns.parameters.surfaceGravityMetersPerSecondSquared, 0.1, 100.0);
@@ -125,12 +128,7 @@ std::vector<std::int64_t> listExactBolideArrivalWholeSeconds(const planetColumns
         std::sqrt(std::max(1.0, 2.0 * gravityMetersPerSecondSquared * planetRadiusMeters));
     const double characteristicCellSpacingMeters =
         planetRadiusMeters * std::sqrt((4.0 * std::numbers::pi) / static_cast<double>(cellCount));
-
     const auto& speciesCatalog = sharedColumnBolideSpeciesCatalog();
-    const auto events = crustalImpacts::generateBolideImpactStreamInExactWindow(
-        columns.parameters.seed, interval.beginSeconds.wholeSeconds, exactFractionalSeconds(interval.beginSeconds),
-        intervalEnd.wholeSeconds, exactFractionalSeconds(intervalEnd), planetRadiusMeters,
-        escapeVelocityMetersPerSecond, speciesCatalog);
 
     const bool needsTransactionalCandidate = enforceTransactionalCopy && !events.empty();
     planetColumns::PlanetColumns candidateStorage{};
@@ -154,6 +152,13 @@ std::vector<std::int64_t> listExactBolideArrivalWholeSeconds(const planetColumns
             arrivalTimesSink = &newlyCreatedOut->arrivalTimesSeconds;
         }
     }
+
+    const double globalMeanSurfaceTemperature =
+        targetColumns.parameters.enableAtmosphere
+            ? planetColumns::computeSolidAngleWeightedMean(targetColumns.grid->cellSolidAnglesSteradians,
+                                                           targetColumns.surfaceTemperatureKelvin, 288.0, workQueue)
+            : -1.0;
+    bool atmosphereMutatedInBatch = false;
 
     thread_local ColumnImpactApplicationWorkspace threadLocalWorkspace{};
     world::CompensatedSum incomingMassSum{};
@@ -199,7 +204,8 @@ std::vector<std::int64_t> listExactBolideArrivalWholeSeconds(const planetColumns
         ColumnImpactStepSummary eventSummary{};
         if (auto applied = applyBolideImpactToColumns(targetColumns, event, speciesCatalog,
                                                       escapeVelocityMetersPerSecond, characteristicCellSpacingMeters,
-                                                      threadLocalWorkspace, eventSummary, arrivalTimesSink);
+                                                      threadLocalWorkspace, eventSummary, arrivalTimesSink,
+                                                      globalMeanSurfaceTemperature, true, &atmosphereMutatedInBatch);
             !applied) {
             return std::unexpected(std::move(applied.error()));
         }
@@ -331,6 +337,14 @@ std::vector<std::int64_t> listExactBolideArrivalWholeSeconds(const planetColumns
                                                              summary.accretedVolatileMassKilograms;
     targetCatalog.cumulativeImpactorDeliveredKineticEnergyJoules += summary.deliveredKineticEnergyJoules;
     targetCatalog.cumulativeImpactMeltVolumeCubicMeters += summary.impactMeltVolumeCubicMeters;
+    if (atmosphereMutatedInBatch && targetColumns.parameters.enableAtmosphere) {
+        const double finalMeanSurfaceTemperature = planetColumns::computeSolidAngleWeightedMean(
+            targetColumns.grid->cellSolidAnglesSteradians, targetColumns.surfaceTemperatureKelvin,
+            globalMeanSurfaceTemperature, workQueue);
+        columnAtmosphere::refreshRadiativeAtmosphereState(targetColumns.atmosphere,
+                                                          targetColumns.parameters.surfaceGravityMetersPerSecondSquared,
+                                                          std::clamp(finalMeanSurfaceTemperature, 50.0, 6000.0));
+    }
     if (needsTransactionalCandidate) {
         columns = std::move(candidateStorage);
         if (newlyCreatedOut != nullptr) {
@@ -341,16 +355,39 @@ std::vector<std::int64_t> listExactBolideArrivalWholeSeconds(const planetColumns
     return summary;
 }
 
+[[nodiscard]] std::expected<ColumnImpactStepSummary, std::string> applyIncomingColumnBolidesInternal(
+    planetColumns::PlanetColumns& columns, const time::PhysicalInterval& interval,
+    NewlyCreatedMacroCraters* newlyCreatedOut, std::stop_token cancellation, core::WorkQueue* workQueue,
+    bool enforceTransactionalCopy) {
+    if (auto valid = validateCatalogStructureForEvolution(columns); !valid) {
+        return std::unexpected(std::move(valid.error()));
+    }
+    const double durationSeconds = interval.durationSeconds.toDouble();
+    if (!std::isfinite(durationSeconds) || !(durationSeconds > 0.0)) {
+        return std::unexpected("Column impacts evolution requires a positive step duration");
+    }
+    const auto events = generateColumnBolideEventsInInterval(columns, interval);
+    return applyColumnBolideEventsInternal(columns, events, newlyCreatedOut, cancellation, workQueue,
+                                           enforceTransactionalCopy);
+}
+
 std::expected<ColumnImpactStepSummary, std::string> applyIncomingColumnBolides(
     planetColumns::PlanetColumns& columns, const time::PhysicalInterval& interval,
-    NewlyCreatedMacroCraters* newlyCreatedOut, std::stop_token cancellation, core::WorkQueue* /*workQueue*/) {
-    return applyIncomingColumnBolidesInternal(columns, interval, newlyCreatedOut, cancellation, true);
+    NewlyCreatedMacroCraters* newlyCreatedOut, std::stop_token cancellation, core::WorkQueue* workQueue) {
+    return applyIncomingColumnBolidesInternal(columns, interval, newlyCreatedOut, cancellation, workQueue, true);
 }
 
 std::expected<ColumnImpactStepSummary, std::string> applyIncomingColumnBolidesToCandidate(
     planetColumns::PlanetColumns& candidateColumns, const time::PhysicalInterval& interval,
-    NewlyCreatedMacroCraters* newlyCreatedOut, std::stop_token cancellation, core::WorkQueue* /*workQueue*/) {
-    return applyIncomingColumnBolidesInternal(candidateColumns, interval, newlyCreatedOut, cancellation, false);
+    NewlyCreatedMacroCraters* newlyCreatedOut, std::stop_token cancellation, core::WorkQueue* workQueue) {
+    return applyIncomingColumnBolidesInternal(candidateColumns, interval, newlyCreatedOut, cancellation, workQueue,
+                                              false);
+}
+
+std::expected<ColumnImpactStepSummary, std::string> applyBolideImpactEventsToCandidate(
+    planetColumns::PlanetColumns& candidateColumns, std::span<const crustalImpacts::PhysicalBolideImpactEvent> events,
+    NewlyCreatedMacroCraters* newlyCreatedOut, std::stop_token cancellation, core::WorkQueue* workQueue) {
+    return applyColumnBolideEventsInternal(candidateColumns, events, newlyCreatedOut, cancellation, workQueue, false);
 }
 
 std::expected<ColumnImpactStepSummary, std::string> evolveColumnImpacts(

@@ -63,10 +63,8 @@ std::expected<PlanetMaterialTotals, std::string_view> readPlanetMaterialTotals(
     };
 }
 
-std::expected<PlanetMaterialChange, std::string_view> readPlanetMaterialChange(
-    const simulation::planetColumns::PlanetColumns& before, const simulation::planetColumns::PlanetColumns& after) {
-    const auto start = simulation::planetColumns::computePlanetColumnBalance(before);
-    const auto end = simulation::planetColumns::computePlanetColumnBalance(after);
+PlanetMaterialChange readPlanetMaterialChangeFromBalances(const simulation::planetColumns::PlanetColumnBalance& start,
+                                                          const simulation::planetColumns::PlanetColumnBalance& end) {
     std::vector<world::ComponentMass> deltas{
         {simulation::thermodynamics::ironComponent, (end.coreMassKilograms + end.surfaceIronMassKilograms) -
                                                         (start.coreMassKilograms + start.surfaceIronMassKilograms)},
@@ -94,6 +92,13 @@ std::expected<PlanetMaterialChange, std::string_view> readPlanetMaterialChange(
             core::subtractVectors(end.bolideLedger.deliveredAngularMomentumKilogramMetersSquaredPerSecond,
                                   start.bolideLedger.deliveredAngularMomentumKilogramMetersSquaredPerSecond),
     };
+}
+
+std::expected<PlanetMaterialChange, std::string_view> readPlanetMaterialChange(
+    const simulation::planetColumns::PlanetColumns& before, const simulation::planetColumns::PlanetColumns& after) {
+    const auto start = simulation::planetColumns::computePlanetColumnBalance(before);
+    const auto end = simulation::planetColumns::computePlanetColumnBalance(after);
+    return readPlanetMaterialChangeFromBalances(start, end);
 }
 
 } // namespace derivean::engine::planetDiagnostics

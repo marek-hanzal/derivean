@@ -15,6 +15,7 @@
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <vector>
@@ -143,39 +144,47 @@ inline void computeSlabPullForces(planetColumns::PlanetColumns& columns,
                                   std::vector<core::Vector3Double>& outSlabPullForcesNewtons,
                                   double& outMaximumSlabPullLoad, core::WorkQueue* workQueue = nullptr,
                                   std::span<const double> activeEdgeYieldFraction = {},
-                                  std::vector<double>* outSlabDragStiffnessNewtonsSecondsPerMeter = nullptr) {
+                                  std::vector<double>* outSlabDragStiffnessNewtonsSecondsPerMeter = nullptr,
+                                  bool recomputeBuoyancyLoad = true) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
     outSlabPullForcesNewtons.assign(cellCount, core::Vector3Double{});
     if (outSlabDragStiffnessNewtonsSecondsPerMeter != nullptr) {
         outSlabDragStiffnessNewtonsSecondsPerMeter->assign(cellCount, 0.0);
     }
-    outMaximumSlabPullLoad = 0.0;
 
     const double gravity = columns.parameters.surfaceGravityMetersPerSecondSquared;
     const double mantleDepth = std::max(1000.0, columns.parameters.referenceRadiusMeters - columns.core.radiusMeters);
     const double effectiveSlabLength = std::min(referenceSubductedSlabLengthMeters, 0.20 * mantleDepth);
-    const std::size_t chunkCount =
-        planetColumns::computeDeterministicChunkCount(cellCount, planetColumns::deterministicColumnChunkSize);
-    std::vector<double> chunkMaximumLoad(chunkCount, 0.0);
+    const std::size_t slabChunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
+    const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, slabChunkSize);
 
-    planetColumns::dispatchDeterministicChunks(
-        cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
-        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            double localMaximumLoad = 0.0;
-            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
-                const std::uint32_t columnIndex = static_cast<std::uint32_t>(cellIndex);
-                const double load = computeColumnNegativeBuoyancyKilogramsPerSquareMeter(columns, columnIndex);
-                columns.slabPullLoadKilogramsPerSquareMeter[columnIndex] = load;
-                localMaximumLoad = std::max(localMaximumLoad, load);
-            }
-            chunkMaximumLoad[chunkIndex] = localMaximumLoad;
-        });
-    for (const double value : chunkMaximumLoad) {
-        outMaximumSlabPullLoad = std::max(outMaximumSlabPullLoad, value);
+    if (recomputeBuoyancyLoad) {
+        outMaximumSlabPullLoad = 0.0;
+        std::array<double, planetColumns::deterministicStackChunkCapacity> stackMaximumLoad{};
+        std::vector<double> heapMaximumLoad;
+        double* chunkMaximumLoad = stackMaximumLoad.data();
+        if (chunkCount > planetColumns::deterministicStackChunkCapacity) {
+            heapMaximumLoad.assign(chunkCount, 0.0);
+            chunkMaximumLoad = heapMaximumLoad.data();
+        }
+        planetColumns::dispatchDeterministicChunks(
+            cellCount, slabChunkSize, workQueue,
+            [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                double localMaximumLoad = 0.0;
+                for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                    const std::uint32_t columnIndex = static_cast<std::uint32_t>(cellIndex);
+                    const double load = computeColumnNegativeBuoyancyKilogramsPerSquareMeter(columns, columnIndex);
+                    columns.slabPullLoadKilogramsPerSquareMeter[columnIndex] = load;
+                    localMaximumLoad = std::max(localMaximumLoad, load);
+                }
+                chunkMaximumLoad[chunkIndex] = localMaximumLoad;
+            });
+        for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+            outMaximumSlabPullLoad = std::max(outMaximumSlabPullLoad, chunkMaximumLoad[chunkIndex]);
+        }
     }
 
-    const std::size_t slabChunkSize = (cellCount >= 16384U) ? 2048U : planetColumns::deterministicColumnChunkSize;
     planetColumns::dispatchDeterministicChunks(
         cellCount, slabChunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {

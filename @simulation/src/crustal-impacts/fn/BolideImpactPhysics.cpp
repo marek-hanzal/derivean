@@ -67,6 +67,17 @@ double computeCrustalRelaxationViscosityPascalSeconds(double targetRockDensityKi
     const auto blendLogViscosity = [&](const thermodynamics::MaterialEquationOfState& firstEquation,
                                        const thermodynamics::MaterialEquationOfState& secondEquation,
                                        double weight) noexcept -> double {
+        const double clampedWeight = std::clamp(weight, 0.0, 1.0);
+        if (clampedWeight <= 1.0e-6) {
+            return evaluateEquationRelaxationViscosityPascalSeconds(firstEquation, pressurePascals, temperatureKelvin,
+                                                                    solidusTemperatureKelvin, liquidusTemperatureKelvin,
+                                                                    surfaceFluidMobilityFactor);
+        }
+        if (clampedWeight >= 1.0 - 1.0e-6) {
+            return evaluateEquationRelaxationViscosityPascalSeconds(secondEquation, pressurePascals, temperatureKelvin,
+                                                                    solidusTemperatureKelvin, liquidusTemperatureKelvin,
+                                                                    surfaceFluidMobilityFactor);
+        }
         const double firstViscosity = evaluateEquationRelaxationViscosityPascalSeconds(
             firstEquation, pressurePascals, temperatureKelvin, solidusTemperatureKelvin, liquidusTemperatureKelvin,
             surfaceFluidMobilityFactor);
@@ -75,7 +86,6 @@ double computeCrustalRelaxationViscosityPascalSeconds(double targetRockDensityKi
             surfaceFluidMobilityFactor);
         const double safeFirst = std::max(firstViscosity, 1.0e-3);
         const double safeSecond = std::max(secondViscosity, 1.0e-3);
-        const double clampedWeight = std::clamp(weight, 0.0, 1.0);
         const double blended =
             std::exp((1.0 - clampedWeight) * std::log(safeFirst) + clampedWeight * std::log(safeSecond));
         return std::isfinite(blended) ? std::min(blended, rheology::maximumShearViscosityPascalSeconds)

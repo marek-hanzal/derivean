@@ -1,4 +1,4 @@
-// Cohesive 1D implicit two-node radiative-conductive-latent column thermal solver (~360 lines): solves exact coupled
+// Cohesive 1D implicit two-node radiative-conductive-latent column thermal solver (~392 lines): solves exact coupled
 // Stefan-Boltzmann surface radiation, crust-mantle conduction, CMB adiabatic exchange, and smooth lithosphere growth.
 #pragma once
 
@@ -7,6 +7,7 @@
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
+#include "thermodynamics/fn/MaterialEvaluation.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -82,11 +83,22 @@ struct ImplicitTwoNodeResult {
     double solarEnergyJoules = 0.0;
     double coreHeatExtractedJoules = 0.0;
     double mantleToCrustEnergyJoules = 0.0;
+    double endMeltMobility = 0.0;
 };
 
 // C-infinity smooth rheological solid-to-liquid mobility transition centered at Costa et al. (2009) percolation
 // threshold (phi_c = 0.40, width 0.08; reconciled with docs/credits.md).
 [[nodiscard]] inline double smoothMeltMobilityFactor(double liquidFraction) noexcept {
+    if (liquidFraction == 0.0) {
+        static const double mobilityAtZero =
+            0.5 * (1.0 + std::erf(-planetColumns::crustMeltPercolationThreshold / meltMobilityTransitionWidth));
+        return mobilityAtZero;
+    }
+    if (liquidFraction == 1.0) {
+        static const double mobilityAtOne =
+            0.5 * (1.0 + std::erf((1.0 - planetColumns::crustMeltPercolationThreshold) / meltMobilityTransitionWidth));
+        return mobilityAtOne;
+    }
     return 0.5 * (1.0 + std::erf((liquidFraction - planetColumns::crustMeltPercolationThreshold) /
                                  meltMobilityTransitionWidth));
 }
@@ -110,11 +122,10 @@ struct ImplicitTwoNodeResult {
 //   Solid regime:  d(H^2)/dt = pi * kappa * (1 - H^2 / H_eq^2)
 //   Molten regime: smooth convective erosion toward minimumLithosphereThicknessMeters weighted by melt mobility.
 // Eliminates both the H == H_eq slope kink and any discontinuous teleportation at phi == 0.40.
-[[nodiscard]] inline double advanceLithosphereThicknessMetersSmooth(double currentThicknessMeters,
-                                                                    double equilibriumThicknessMeters,
-                                                                    double liquidFraction,
-                                                                    double durationSeconds) noexcept {
-    const double mobility = smoothMeltMobilityFactor(liquidFraction);
+[[nodiscard]] inline double advanceLithosphereThicknessMetersSmoothWithMobility(double currentThicknessMeters,
+                                                                                double equilibriumThicknessMeters,
+                                                                                double mobility,
+                                                                                double durationSeconds) noexcept {
     const double solidWeight = 1.0 - mobility;
     const double minimumSquared =
         planetColumns::minimumLithosphereThicknessMeters * planetColumns::minimumLithosphereThicknessMeters;
@@ -134,6 +145,14 @@ struct ImplicitTwoNodeResult {
     return std::clamp(std::sqrt(std::max(nextSquared, minimumSquared)),
                       planetColumns::minimumLithosphereThicknessMeters,
                       planetColumns::maximumLithosphereThicknessMeters);
+}
+
+[[nodiscard]] inline double advanceLithosphereThicknessMetersSmooth(double currentThicknessMeters,
+                                                                    double equilibriumThicknessMeters,
+                                                                    double liquidFraction,
+                                                                    double durationSeconds) noexcept {
+    return advanceLithosphereThicknessMetersSmoothWithMobility(
+        currentThicknessMeters, equilibriumThicknessMeters, smoothMeltMobilityFactor(liquidFraction), durationSeconds);
 }
 
 namespace detail {
@@ -174,17 +193,18 @@ namespace detail {
         planetColumns::mantleThermalConductivityWattsPerMeterKelvin / moltenBoundaryLayerThicknessMeters;
 
     const double initialMantleTemperatureForMobility = initialMantleEnergyJoules / std::max(mantleCapacity, 1.0);
-    // Mantle rheological lock-up derived from catalog forsteriteEquationOfState solidus/liquidus (Katz et al. 2003)
-    // and Costa et al. (2009) smooth percolation mobility (phi_c = 0.40): once bulk mantle solidifies into creeping
-    // peridotite, turbulent 10 mm magma-ocean coupling ceases even under a warm greenhouse blanket.
-    const double mantleSolidusKelvin = thermodynamics::forsteriteEquationOfState.solidus.referenceTemperatureKelvin;
-    const double mantleLiquidusKelvin =
-        thermodynamics::forsteriteEquationOfState.liquidus.has_value()
-            ? thermodynamics::forsteriteEquationOfState.liquidus->referenceTemperatureKelvin
-            : (mantleSolidusKelvin + thermodynamics::forsteriteEquationOfState.meltingBandKelvin);
-    const double mantleLiquidFraction = std::clamp((initialMantleTemperatureForMobility - mantleSolidusKelvin) /
-                                                       std::max(mantleLiquidusKelvin - mantleSolidusKelvin, 1.0),
-                                                   0.0, 1.0);
+    // Mantle rheological lock-up derived from catalog forsteriteEquationOfState solidus/liquidus at upper-mantle
+    // pressure (3 GPa, ~90 km base of lithosphere; Katz et al. 2003) and Costa et al. (2009) smooth percolation
+    // mobility (phi_c = 0.40): once bulk upper mantle solidifies into creeping peridotite (T_m < ~1900 K), turbulent
+    // 10 mm magma-ocean coupling ceases even under a warm greenhouse blanket.
+    static const double upperMantleSolidusKelvin =
+        thermodynamics::solidusTemperatureKelvin(thermodynamics::forsteriteEquationOfState, 3.0e9);
+    static const double upperMantleLiquidusKelvin =
+        thermodynamics::liquidusTemperatureKelvin(thermodynamics::forsteriteEquationOfState, 3.0e9);
+    const double mantleLiquidFraction =
+        std::clamp((initialMantleTemperatureForMobility - upperMantleSolidusKelvin) /
+                       std::max(upperMantleLiquidusKelvin - upperMantleSolidusKelvin, 1.0),
+                   0.0, 1.0);
     const double mantleMeltMobility = smoothMeltMobilityFactor(mantleLiquidFraction);
     const double effectiveMantleCrustMobility = meltMobility * mantleMeltMobility;
 
@@ -217,10 +237,12 @@ namespace detail {
                                        coreConductanceTime * parameters.coreTemperatureKelvin;
     const double mantleTemperatureSlope = mantleCrustConductanceTime / mantleDenominator;
 
+    constexpr double cosmicBackgroundFourthPower =
+        cosmicMicrowaveBackgroundTemperatureKelvin * cosmicMicrowaveBackgroundTemperatureKelvin *
+        cosmicMicrowaveBackgroundTemperatureKelvin * cosmicMicrowaveBackgroundTemperatureKelvin;
     const double effectiveEmissivity =
         parameters.effectiveRadiativeEmissivity > 0.0 ? parameters.effectiveRadiativeEmissivity : parameters.emissivity;
-    const double spaceFlux =
-        effectiveEmissivity * stefanBoltzmann * std::pow(cosmicMicrowaveBackgroundTemperatureKelvin, 4.0);
+    const double spaceFlux = effectiveEmissivity * stefanBoltzmann * cosmicBackgroundFourthPower;
     const double totalDownwellingFlux = parameters.absorbedSolarFluxWattsPerSquareMeter + spaceFlux;
     const double solarEnergyJoules = parameters.absorbedSolarFluxWattsPerSquareMeter * area * duration;
 
@@ -228,8 +250,7 @@ namespace detail {
                                              double& outEmittedEnergy, double& outMantleTemperature,
                                              double& outDerivative) noexcept -> double {
         const double trialCrustEnergy =
-            crustMass * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(
-                            trialCrustTemperature, parameters.felsicMassFraction, parameters.ironMassFraction);
+            crustMass * planetColumns::crustSpecificEnthalpyWithProperties(trialCrustTemperature, phase);
         const double crustCapacityAtTemperature =
             crustMass * ((trialCrustTemperature > phase.solidusTemperatureKelvin &&
                           trialCrustTemperature < phase.liquidusTemperatureKelvin)
@@ -240,8 +261,8 @@ namespace detail {
                                                                totalDownwellingFlux, effectiveEmissivity);
         const double skinThirdPower = outSkinTemperature * outSkinTemperature * outSkinTemperature;
         const double skinFourthPower = skinThirdPower * outSkinTemperature;
-        const double netRadiationFlux = effectiveEmissivity * stefanBoltzmann *
-                                        (skinFourthPower - std::pow(cosmicMicrowaveBackgroundTemperatureKelvin, 4.0));
+        const double netRadiationFlux =
+            effectiveEmissivity * stefanBoltzmann * (skinFourthPower - cosmicBackgroundFourthPower);
         outEmittedEnergy = netRadiationFlux * area * duration;
 
         const double linearizedRadiation = 4.0 * effectiveEmissivity * stefanBoltzmann * skinThirdPower;
@@ -262,8 +283,7 @@ namespace detail {
     const double initialMantleTemperature = initialMantleEnergyJoules / std::max(mantleCapacity, 1.0);
     const double initialCrustTemperature =
         crustMass > 0.0
-            ? planetColumns::invertCrustSpecificEnthalpy(initialCrustEnergyJoules / crustMass,
-                                                         parameters.felsicMassFraction, parameters.ironMassFraction)
+            ? planetColumns::invertCrustSpecificEnthalpyWithProperties(initialCrustEnergyJoules / crustMass, phase)
                   .temperatureKelvin
             : initialMantleTemperature;
 
@@ -275,21 +295,31 @@ namespace detail {
     double mantleTemperature = initialMantleTemperature;
     double derivative = 1.0;
 
-    while (evaluateResidualAndDerivative(highTemperature, skinTemperature, emittedEnergy, mantleTemperature,
-                                         derivative) < 0.0 &&
-           highTemperature < 1.0e5) {
-        highTemperature *= 2.0;
-    }
-
     double crustTemperature = std::clamp(initialCrustTemperature, lowTemperature, highTemperature);
     const double energyScale = std::max({initialCrustEnergyJoules, initialMantleEnergyJoules * 1.0e-4, 1.0});
+    bool evaluatedAtCurrentTemperature = false;
+    bool highBoundVerified = false;
     for (int iteration = 0; iteration < 32; ++iteration) {
         const double residual = evaluateResidualAndDerivative(crustTemperature, skinTemperature, emittedEnergy,
                                                               mantleTemperature, derivative);
+        evaluatedAtCurrentTemperature = true;
         if (residual < 0.0) {
             lowTemperature = crustTemperature;
+            if (!highBoundVerified) {
+                double boundSkinTemperature = 0.0;
+                double boundEmittedEnergy = 0.0;
+                double boundMantleTemperature = 0.0;
+                double boundDerivative = 1.0;
+                while (evaluateResidualAndDerivative(highTemperature, boundSkinTemperature, boundEmittedEnergy,
+                                                     boundMantleTemperature, boundDerivative) < 0.0 &&
+                       highTemperature < 1.0e5) {
+                    highTemperature *= 2.0;
+                }
+                highBoundVerified = true;
+            }
         } else {
             highTemperature = crustTemperature;
+            highBoundVerified = true;
         }
         if (std::abs(residual) <= 1.0e-13 * energyScale ||
             (highTemperature - lowTemperature) <= 1.0e-12 * std::max(1.0, crustTemperature)) {
@@ -303,26 +333,26 @@ namespace detail {
             candidate = 0.5 * (lowTemperature + highTemperature);
         }
         crustTemperature = candidate;
+        evaluatedAtCurrentTemperature = false;
     }
 
-    (void)evaluateResidualAndDerivative(crustTemperature, skinTemperature, emittedEnergy, mantleTemperature,
-                                        derivative);
+    if (!evaluatedAtCurrentTemperature) {
+        (void)evaluateResidualAndDerivative(crustTemperature, skinTemperature, emittedEnergy, mantleTemperature,
+                                            derivative);
+    }
     const double coreHeatExtracted =
         coreConductanceTime * (parameters.coreTemperatureKelvin - lowerMantleAdiabatMultiplier * mantleTemperature);
     // Compute finalCrustEnergy directly from the converged implicit root to prevent catastrophic cancellation between
     // O(1e29 J) radiative/conductive fluxes when a stretched ridge column has very thin crust mass, then close
     // mantleToCrustEnergy algebraically from the exact crust balance so total energy is conserved to machine precision.
     const double finalCrustEnergy =
-        crustMass > 0.0 ? crustMass * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(
-                                          crustTemperature, parameters.felsicMassFraction, parameters.ironMassFraction)
-                        : 0.0;
+        crustMass > 0.0 ? crustMass * planetColumns::crustSpecificEnthalpyWithProperties(crustTemperature, phase) : 0.0;
     const double mantleToCrustEnergy = (finalCrustEnergy - initialCrustEnergyJoules) -
                                        parameters.crustRadiogenicEnergyJoules - solarEnergyJoules + emittedEnergy;
     const double finalMantleEnergy =
         initialMantleEnergyJoules + parameters.mantleRadiogenicEnergyJoules + coreHeatExtracted - mantleToCrustEnergy;
     const auto finalCrustState =
-        crustMass > 0.0 ? planetColumns::invertCrustSpecificEnthalpy(
-                              finalCrustEnergy / crustMass, parameters.felsicMassFraction, parameters.ironMassFraction)
+        crustMass > 0.0 ? planetColumns::invertCrustSpecificEnthalpyWithProperties(finalCrustEnergy / crustMass, phase)
                         : planetColumns::CrustThermalState{crustTemperature, 0.0};
 
     return ImplicitTwoNodeResult{
@@ -355,6 +385,9 @@ namespace detail {
         const double midpointMobility = 0.5 * (startMobility + endMobility);
         solved = detail::solveImplicitTwoNodeFixedMobility(initialMantleEnergyJoules, initialCrustEnergyJoules,
                                                            midpointMobility, parameters);
+        solved.endMeltMobility = smoothMeltMobilityFactor(solved.liquidFraction);
+    } else {
+        solved.endMeltMobility = endMobility;
     }
     return solved;
 }

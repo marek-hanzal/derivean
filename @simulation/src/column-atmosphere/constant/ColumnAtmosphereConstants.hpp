@@ -30,13 +30,15 @@ inline constexpr double waterBoilingPointTemperatureKelvin = 373.15;
 inline constexpr double waterCriticalPointTemperatureKelvin = 647.096;
 inline constexpr double waterCriticalPointPressurePascals = 22.064e6;
 inline constexpr double waterLatentHeatAtBoilingJoulesPerKilogram = 2.2564e6;
-// Continuous critical-point water enthalpy spine & Watson (1943) latent-heat exponent anchored to NIST/IAPWS-95
-// saturation tables (Wagner & Pruss 2002; NIST Table 1): h_vap(T) - h_cond(T) = L_v(T) = L_v(373.15 K) *
-// ((T_c - T) / (T_c - 373.15))^0.38 vanishes continuously at T_c = 647.096 K so supercritical fluid transition carries
-// zero enthalpy discontinuity.
-inline constexpr double waterSaturationSpineSlopeJoulesPerKilogramKelvin = 2241.0;
-inline constexpr double waterSaturationSpineOffsetJoulesPerKilogram = 1.60e6;
+// Continuous positive-heat-capacity water enthalpy spine & regularized Watson (1943) latent heat anchored to
+// NIST/IAPWS-95 saturation tables (Wagner & Pruss 2002):
+//   L_v(T) = L_v(373.15 K) * ((u + eps)^0.38 - eps^0.38) / ((1 + eps)^0.38 - eps^0.38),  u = (T_c - T)/(T_c - 373.15)
+//   h_vap(T)  = h_0 + c_p,vap * T  (strictly positive dh_vap/dT = +1996 J/(kg*K) everywhere)
+//   h_cond(T) = h_vap(T) - L_v(T)  (strictly positive dh_cond/dT > +4100 J/(kg*K) below T_c, > +4960 J/(kg*K) across
+//                                   273..647 K, and +1996 J/(kg*K) above T_c, with exact 0 J/kg jump at T_c)
+inline constexpr double waterVaporEnthalpyZeroOffsetJoulesPerKilogram = 3.45e6;
 inline constexpr double waterWatsonLatentHeatExponent = 0.38;
+inline constexpr double waterWatsonRegularizationOffset = 0.005;
 
 // Three-parameter Kirchhoff-Clausius-Clapeyron silicate saturation law anchored to Stewart et al. (2019) M-ANEOS
 // forsterite liquid-vapor table (ANEOS.OUTPUT v1.0.0: 2389.37 K -> 55.3708 Pa, 3375.69 K -> 100.000 kPa [1 bar],
@@ -79,9 +81,9 @@ inline constexpr double maximumEquilibratingMagmaOceanMantleFraction = 0.45;
 // Semi-gray radiative-convective greenhouse & shortwave Rayleigh transfer constants (Lacis & Hansen 1974; Abe & Matsui
 // 1985; Nakajima, Hayashi & Abe 1992; Myhre et al. 1998; Wordsworth et al. 2010; Pierrehumbert 2010; Robinson & Catling
 // 2012; Shine, Ptashnik & Radel 2012; Goldblatt et al. 2013; Kopparapu et al. 2013; docs/credits.md).
-inline constexpr double waterVaporLogarithmicBandStrength = 0.165;
-inline constexpr double waterVaporLogarithmicReferencePressurePascals = 10.0;
-inline constexpr double waterVaporSelfContinuumOpacitySquareMetersPerKilogram = 0.012;
+inline constexpr double waterVaporLogarithmicBandStrength = 0.40;
+inline constexpr double waterVaporLogarithmicReferencePressurePascals = 140.0;
+inline constexpr double waterVaporSelfContinuumOpacitySquareMetersPerKilogram = 0.035;
 inline constexpr double carbonDioxideContinuumOpacitySquareMetersPerKilogram = 5.0e-5;
 inline constexpr double carbonDioxideLogarithmicBandStrength = 0.072;
 inline constexpr double carbonDioxideLogarithmicReferencePressurePascals = 2.0;

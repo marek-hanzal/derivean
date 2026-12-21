@@ -17,14 +17,14 @@
 namespace derivean::simulation::sphericalMultigrid {
 namespace {
 
-constexpr std::uint32_t parallelBuildCellThreshold = 2048U;
+constexpr std::uint32_t parallelBuildCellThreshold = 4096U;
 
 [[nodiscard]] constexpr std::uint32_t computeBuildChunkSize(std::uint32_t cellCount) noexcept {
     if (cellCount >= 16384U) {
-        return 2048U;
+        return 1707U;
     }
     if (cellCount >= 8192U) {
-        return 1024U;
+        return 854U;
     }
     return 256U;
 }
@@ -73,21 +73,27 @@ void packScaledFloatLevelInPlace(const TangentBlockMatrixView& matrix, std::span
         const std::uint32_t begin = static_cast<std::uint32_t>(chunkIndex * chunkSize);
         const std::uint32_t end =
             static_cast<std::uint32_t>(std::min<std::size_t>(static_cast<std::size_t>(begin) + chunkSize, cellCount));
-        for (std::uint32_t cell = begin; cell < end; ++cell) {
-            diagonalDestination[cell] = scaleBlockToFloat(diagonalSource[cell], inverseMatrixScale);
-            inverseDestination[cell] = scaleBlockToFloat(inverseSource[cell], matrixScale);
-            const std::size_t rowBegin = rowOffsetSource[cell];
-            const std::size_t rowEnd = rowOffsetSource[static_cast<std::size_t>(cell) + 1U];
-            if (needTopologyCopy) {
+        if (needTopologyCopy) {
+            for (std::uint32_t cell = begin; cell < end; ++cell) {
+                diagonalDestination[cell] = scaleBlockToFloat(diagonalSource[cell], inverseMatrixScale);
+                inverseDestination[cell] = scaleBlockToFloat(inverseSource[cell], matrixScale);
+                const std::size_t rowBegin = rowOffsetSource[cell];
+                const std::size_t rowEnd = rowOffsetSource[static_cast<std::size_t>(cell) + 1U];
                 rowOffsetDestination[cell] = static_cast<std::uint32_t>(rowBegin);
                 for (std::size_t slot = rowBegin; slot < rowEnd; ++slot) {
                     neighborDestination[slot] = neighborSource[slot];
                     offDiagonalDestination[slot] = scaleBlockToFloat(offDiagonalSource[slot], inverseMatrixScale);
                 }
-            } else {
-                for (std::size_t slot = rowBegin; slot < rowEnd; ++slot) {
-                    offDiagonalDestination[slot] = scaleBlockToFloat(offDiagonalSource[slot], inverseMatrixScale);
-                }
+            }
+        } else {
+            for (std::uint32_t cell = begin; cell < end; ++cell) {
+                diagonalDestination[cell] = scaleBlockToFloat(diagonalSource[cell], inverseMatrixScale);
+                inverseDestination[cell] = scaleBlockToFloat(inverseSource[cell], matrixScale);
+            }
+            const std::size_t entryBegin = rowOffsetSource[begin];
+            const std::size_t entryEnd = rowOffsetSource[end];
+            for (std::size_t slot = entryBegin; slot < entryEnd; ++slot) {
+                offDiagonalDestination[slot] = scaleBlockToFloat(offDiagonalSource[slot], inverseMatrixScale);
             }
         }
     };

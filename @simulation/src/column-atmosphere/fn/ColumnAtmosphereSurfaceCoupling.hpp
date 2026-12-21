@@ -1,3 +1,6 @@
+// Cohesive atmosphere-to-column surface coupling owner (~300 lines): computes deterministic parallel global surface
+// summaries (temperature, melt, land/seafloor fraction) and applies exact mass/energy-conserving silicate vapor
+// condensation/vaporization and uniform atmospheric thermal exchange across Voronoi columns.
 #pragma once
 
 #include "column-atmosphere/schema/GlobalColumnSurfaceSummary.hpp"
@@ -10,8 +13,10 @@
 #include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace derivean::simulation::columnAtmosphere {
@@ -26,25 +31,35 @@ namespace derivean::simulation::columnAtmosphere {
 
 [[nodiscard]] inline GlobalColumnSurfaceSummary summarizeGlobalSurfaceColumns(
     const planetColumns::PlanetColumns& columns, core::WorkQueue* workQueue) {
+    struct ChunkSurfaceTotals {
+        double solidAngle = 0.0;
+        double area = 0.0;
+        double mantleMass = 0.0;
+        double basaltMass = 0.0;
+        double crustEnergy = 0.0;
+        double weightedSurfaceTemperature = 0.0;
+        double weightedMantleTemperature = 0.0;
+        double weightedLiquidFraction = 0.0;
+        double weightedAlbedo = 0.0;
+        double weightedEmissivity = 0.0;
+        double continentalSolidAngle = 0.0;
+    };
+
     const std::uint32_t count = columns.columnCount();
     const auto& grid = *columns.grid;
-    const std::size_t chunkCount =
-        planetColumns::computeDeterministicChunkCount(count, planetColumns::deterministicColumnChunkSize);
+    const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(count);
+    const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(count, chunkSize);
 
-    std::vector<double> chunkSolidAngle(chunkCount, 0.0);
-    std::vector<double> chunkArea(chunkCount, 0.0);
-    std::vector<double> chunkMantleMass(chunkCount, 0.0);
-    std::vector<double> chunkBasaltMass(chunkCount, 0.0);
-    std::vector<double> chunkCrustEnergy(chunkCount, 0.0);
-    std::vector<double> chunkWeightedSurfaceTemperature(chunkCount, 0.0);
-    std::vector<double> chunkWeightedMantleTemperature(chunkCount, 0.0);
-    std::vector<double> chunkWeightedLiquidFraction(chunkCount, 0.0);
-    std::vector<double> chunkWeightedAlbedo(chunkCount, 0.0);
-    std::vector<double> chunkWeightedEmissivity(chunkCount, 0.0);
-    std::vector<double> chunkContinentalSolidAngle(chunkCount, 0.0);
+    std::array<ChunkSurfaceTotals, planetColumns::deterministicStackChunkCapacity> stackChunks{};
+    std::vector<ChunkSurfaceTotals> heapChunks;
+    ChunkSurfaceTotals* chunkTotals = stackChunks.data();
+    if (chunkCount > planetColumns::deterministicStackChunkCapacity) {
+        heapChunks.resize(chunkCount);
+        chunkTotals = heapChunks.data();
+    }
 
     planetColumns::dispatchDeterministicChunks(
-        count, planetColumns::deterministicColumnChunkSize, workQueue,
+        count, chunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             world::CompensatedSum solidAngleSum{};
             world::CompensatedSum areaSum{};
@@ -86,37 +101,62 @@ namespace derivean::simulation::columnAtmosphere {
                 world::accumulate(continentalSolidAngleSum, solidAngle * landWeight);
             }
 
-            chunkSolidAngle[chunkIndex] = world::combined(solidAngleSum);
-            chunkArea[chunkIndex] = world::combined(areaSum);
-            chunkMantleMass[chunkIndex] = world::combined(mantleMassSum);
-            chunkBasaltMass[chunkIndex] = world::combined(basaltMassSum);
-            chunkCrustEnergy[chunkIndex] = world::combined(crustEnergySum);
-            chunkWeightedSurfaceTemperature[chunkIndex] = world::combined(surfaceTemperatureSum);
-            chunkWeightedMantleTemperature[chunkIndex] = world::combined(mantleTemperatureSum);
-            chunkWeightedLiquidFraction[chunkIndex] = world::combined(liquidFractionSum);
-            chunkWeightedAlbedo[chunkIndex] = world::combined(albedoSum);
-            chunkWeightedEmissivity[chunkIndex] = world::combined(emissivitySum);
-            chunkContinentalSolidAngle[chunkIndex] = world::combined(continentalSolidAngleSum);
+            chunkTotals[chunkIndex] = ChunkSurfaceTotals{
+                .solidAngle = world::combined(solidAngleSum),
+                .area = world::combined(areaSum),
+                .mantleMass = world::combined(mantleMassSum),
+                .basaltMass = world::combined(basaltMassSum),
+                .crustEnergy = world::combined(crustEnergySum),
+                .weightedSurfaceTemperature = world::combined(surfaceTemperatureSum),
+                .weightedMantleTemperature = world::combined(mantleTemperatureSum),
+                .weightedLiquidFraction = world::combined(liquidFractionSum),
+                .weightedAlbedo = world::combined(albedoSum),
+                .weightedEmissivity = world::combined(emissivitySum),
+                .continentalSolidAngle = world::combined(continentalSolidAngleSum),
+            };
         });
 
+    world::CompensatedSum solidAngleSum{};
+    world::CompensatedSum areaSum{};
+    world::CompensatedSum mantleMassSum{};
+    world::CompensatedSum basaltMassSum{};
+    world::CompensatedSum crustEnergySum{};
+    world::CompensatedSum surfaceTemperatureSum{};
+    world::CompensatedSum mantleTemperatureSum{};
+    world::CompensatedSum liquidFractionSum{};
+    world::CompensatedSum albedoSum{};
+    world::CompensatedSum emissivitySum{};
+    world::CompensatedSum continentalSolidAngleSum{};
+    for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+        const auto& chunk = chunkTotals[chunkIndex];
+        world::accumulate(solidAngleSum, chunk.solidAngle);
+        world::accumulate(areaSum, chunk.area);
+        world::accumulate(mantleMassSum, chunk.mantleMass);
+        world::accumulate(basaltMassSum, chunk.basaltMass);
+        world::accumulate(crustEnergySum, chunk.crustEnergy);
+        world::accumulate(surfaceTemperatureSum, chunk.weightedSurfaceTemperature);
+        world::accumulate(mantleTemperatureSum, chunk.weightedMantleTemperature);
+        world::accumulate(liquidFractionSum, chunk.weightedLiquidFraction);
+        world::accumulate(albedoSum, chunk.weightedAlbedo);
+        world::accumulate(emissivitySum, chunk.weightedEmissivity);
+        world::accumulate(continentalSolidAngleSum, chunk.continentalSolidAngle);
+    }
+
     GlobalColumnSurfaceSummary summary{};
-    summary.totalSolidAngle = std::max(planetColumns::sumDeterministicChunkTotals(chunkSolidAngle), 1.0e-12);
-    summary.totalSurfaceAreaSquareMeters = std::max(planetColumns::sumDeterministicChunkTotals(chunkArea), 1.0);
-    summary.totalMantleMassKilograms = planetColumns::sumDeterministicChunkTotals(chunkMantleMass);
-    summary.totalBasaltMassKilograms = planetColumns::sumDeterministicChunkTotals(chunkBasaltMass);
-    summary.totalCrustEnergyJoules = planetColumns::sumDeterministicChunkTotals(chunkCrustEnergy);
-    summary.meanSurfaceTemperatureKelvin =
-        planetColumns::sumDeterministicChunkTotals(chunkWeightedSurfaceTemperature) / summary.totalSolidAngle;
-    summary.meanMantleTemperatureKelvin =
-        planetColumns::sumDeterministicChunkTotals(chunkWeightedMantleTemperature) / summary.totalSolidAngle;
-    summary.meanSurfaceLiquidFraction = std::clamp(
-        planetColumns::sumDeterministicChunkTotals(chunkWeightedLiquidFraction) / summary.totalSolidAngle, 0.0, 1.0);
-    summary.meanBareBondAlbedo =
-        std::clamp(planetColumns::sumDeterministicChunkTotals(chunkWeightedAlbedo) / summary.totalSolidAngle, 0.0, 0.9);
-    summary.meanSurfaceThermalEmissivity = std::clamp(
-        planetColumns::sumDeterministicChunkTotals(chunkWeightedEmissivity) / summary.totalSolidAngle, 0.1, 1.0);
-    summary.continentalAreaFraction = std::clamp(
-        planetColumns::sumDeterministicChunkTotals(chunkContinentalSolidAngle) / summary.totalSolidAngle, 0.0, 1.0);
+    summary.totalSolidAngle = std::max(world::combined(solidAngleSum), 1.0e-12);
+    summary.totalSurfaceAreaSquareMeters = std::max(world::combined(areaSum), 1.0);
+    summary.totalMantleMassKilograms = world::combined(mantleMassSum);
+    summary.totalBasaltMassKilograms = world::combined(basaltMassSum);
+    summary.totalCrustEnergyJoules = world::combined(crustEnergySum);
+    summary.meanSurfaceTemperatureKelvin = world::combined(surfaceTemperatureSum) / summary.totalSolidAngle;
+    summary.meanMantleTemperatureKelvin = world::combined(mantleTemperatureSum) / summary.totalSolidAngle;
+    summary.meanSurfaceLiquidFraction =
+        std::clamp(world::combined(liquidFractionSum) / summary.totalSolidAngle, 0.0, 1.0);
+    summary.meanBareBondAlbedo = std::clamp(world::combined(albedoSum) / summary.totalSolidAngle, 0.0, 0.9);
+    summary.meanSurfaceThermalEmissivity =
+        std::clamp(world::combined(emissivitySum) / summary.totalSolidAngle, 0.1, 1.0);
+    summary.continentalAreaFraction =
+        std::clamp(world::combined(continentalSolidAngleSum) / summary.totalSolidAngle, 0.0, 1.0);
     return summary;
 }
 
@@ -130,13 +170,19 @@ inline double transferGlobalCrustBasaltMass(planetColumns::PlanetColumns& column
     }
     const std::uint32_t count = columns.columnCount();
     const auto& grid = *columns.grid;
-    const std::size_t chunkCount =
-        planetColumns::computeDeterministicChunkCount(count, planetColumns::deterministicColumnChunkSize);
-    std::vector<double> chunkAppliedMass(chunkCount, 0.0);
+    const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(count);
+    const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(count, chunkSize);
+    std::array<double, planetColumns::deterministicStackChunkCapacity> stackAppliedMass{};
+    std::vector<double> heapAppliedMass;
+    double* chunkAppliedMass = stackAppliedMass.data();
+    if (chunkCount > planetColumns::deterministicStackChunkCapacity) {
+        heapAppliedMass.assign(chunkCount, 0.0);
+        chunkAppliedMass = heapAppliedMass.data();
+    }
 
     if (signedBasaltMassDeltaKilograms > 0.0) {
         planetColumns::dispatchDeterministicChunks(
-            count, planetColumns::deterministicColumnChunkSize, workQueue,
+            count, chunkSize, workQueue,
             [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
                 world::CompensatedSum applied{};
                 for (std::size_t index = beginIndex; index < endIndex; ++index) {
@@ -147,7 +193,7 @@ inline double transferGlobalCrustBasaltMass(planetColumns::PlanetColumns& column
                 }
                 chunkAppliedMass[chunkIndex] = world::combined(applied);
             });
-        return planetColumns::sumDeterministicChunkTotals(chunkAppliedMass);
+        return planetColumns::sumDeterministicChunkTotals(std::span<const double>(chunkAppliedMass, chunkCount));
     }
 
     const double requestedRemoval = -signedBasaltMassDeltaKilograms;
@@ -156,7 +202,7 @@ inline double transferGlobalCrustBasaltMass(planetColumns::PlanetColumns& column
     }
     const double removalFraction = std::clamp(requestedRemoval / totalBasaltMassKilograms, 0.0, 0.50);
     planetColumns::dispatchDeterministicChunks(
-        count, planetColumns::deterministicColumnChunkSize, workQueue,
+        count, chunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             world::CompensatedSum removed{};
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
@@ -166,7 +212,7 @@ inline double transferGlobalCrustBasaltMass(planetColumns::PlanetColumns& column
             }
             chunkAppliedMass[chunkIndex] = world::combined(removed);
         });
-    return -planetColumns::sumDeterministicChunkTotals(chunkAppliedMass);
+    return -planetColumns::sumDeterministicChunkTotals(std::span<const double>(chunkAppliedMass, chunkCount));
 }
 
 inline void refreshColumnCrustTemperatureAfterEnergyTransfer(planetColumns::PlanetColumns& columns, std::size_t index,
@@ -178,8 +224,9 @@ inline void refreshColumnCrustTemperatureAfterEnergyTransfer(planetColumns::Plan
     }
     const double felsicFraction = std::clamp(columns.felsicMassKilograms[index] / crustMass, 0.0, 1.0);
     const double ironFraction = std::clamp(columns.surfaceIronMassKilograms[index] / crustMass, 0.0, 1.0);
-    const auto inverted = planetColumns::invertCrustSpecificEnthalpy(
-        columns.crustInternalEnergyJoules[index] / crustMass, felsicFraction, ironFraction);
+    const auto phase = planetColumns::computeCrustPhaseProperties(felsicFraction, ironFraction);
+    const auto inverted = planetColumns::invertCrustSpecificEnthalpyWithProperties(
+        columns.crustInternalEnergyJoules[index] / crustMass, phase);
     columns.crustTemperatureKelvin[index] = inverted.temperatureKelvin;
     columns.surfaceLiquidFraction[index] = inverted.liquidFraction;
     const double deltaTemperature = inverted.temperatureKelvin - previousCrustTemperature;
@@ -200,13 +247,19 @@ inline double transferGlobalCrustThermalEnergy(planetColumns::PlanetColumns& col
     }
     const std::uint32_t count = columns.columnCount();
     const auto& grid = *columns.grid;
-    const std::size_t chunkCount =
-        planetColumns::computeDeterministicChunkCount(count, planetColumns::deterministicColumnChunkSize);
-    std::vector<double> chunkTransferred(chunkCount, 0.0);
+    const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(count);
+    const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(count, chunkSize);
+    std::array<double, planetColumns::deterministicStackChunkCapacity> stackTransferred{};
+    std::vector<double> heapTransferred;
+    double* chunkTransferred = stackTransferred.data();
+    if (chunkCount > planetColumns::deterministicStackChunkCapacity) {
+        heapTransferred.assign(chunkCount, 0.0);
+        chunkTransferred = heapTransferred.data();
+    }
 
     if (signedEnergyIntoCrustJoules > 0.0) {
         planetColumns::dispatchDeterministicChunks(
-            count, planetColumns::deterministicColumnChunkSize, workQueue,
+            count, chunkSize, workQueue,
             [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
                 world::CompensatedSum transferred{};
                 for (std::size_t index = beginIndex; index < endIndex; ++index) {
@@ -219,7 +272,7 @@ inline double transferGlobalCrustThermalEnergy(planetColumns::PlanetColumns& col
                 }
                 chunkTransferred[chunkIndex] = world::combined(transferred);
             });
-        return planetColumns::sumDeterministicChunkTotals(chunkTransferred);
+        return planetColumns::sumDeterministicChunkTotals(std::span<const double>(chunkTransferred, chunkCount));
     }
 
     const double requestedWithdrawal = -signedEnergyIntoCrustJoules;
@@ -228,7 +281,7 @@ inline double transferGlobalCrustThermalEnergy(planetColumns::PlanetColumns& col
     }
     const double withdrawalFraction = std::clamp(requestedWithdrawal / totalCrustEnergyJoules, 0.0, 0.50);
     planetColumns::dispatchDeterministicChunks(
-        count, planetColumns::deterministicColumnChunkSize, workQueue,
+        count, chunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             world::CompensatedSum transferred{};
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
@@ -240,7 +293,7 @@ inline double transferGlobalCrustThermalEnergy(planetColumns::PlanetColumns& col
             }
             chunkTransferred[chunkIndex] = world::combined(transferred);
         });
-    return -planetColumns::sumDeterministicChunkTotals(chunkTransferred);
+    return -planetColumns::sumDeterministicChunkTotals(std::span<const double>(chunkTransferred, chunkCount));
 }
 
 } // namespace derivean::simulation::columnAtmosphere

@@ -52,11 +52,9 @@ struct CrustPhaseProperties {
     };
 }
 
-// Exact monotonic piecewise-linear liquid fraction across [solidus, liquidus].
-[[nodiscard]] inline double crustLiquidFractionFromTemperature(double temperatureKelvin,
-                                                               double felsicMassFraction = 0.0,
-                                                               double ironMassFraction = 0.0) noexcept {
-    const auto properties = computeCrustPhaseProperties(felsicMassFraction, ironMassFraction);
+// Exact monotonic piecewise-linear liquid fraction across [solidus, liquidus] using precomputed phase properties.
+[[nodiscard]] inline double crustLiquidFractionWithProperties(double temperatureKelvin,
+                                                              const CrustPhaseProperties& properties) noexcept {
     const double spanKelvin = properties.liquidusTemperatureKelvin - properties.solidusTemperatureKelvin;
     if (!(spanKelvin > 0.0)) {
         return temperatureKelvin >= properties.solidusTemperatureKelvin ? 1.0 : 0.0;
@@ -64,26 +62,37 @@ struct CrustPhaseProperties {
     return std::clamp((temperatureKelvin - properties.solidusTemperatureKelvin) / spanKelvin, 0.0, 1.0);
 }
 
-// Exact crustal specific enthalpy e(T) = c_p * T + phi(T) * L_fusion [J/kg].
-[[nodiscard]] inline double crustSpecificEnthalpyJoulesPerKilogram(double temperatureKelvin,
-                                                                   double felsicMassFraction = 0.0,
-                                                                   double ironMassFraction = 0.0) noexcept {
-    const auto properties = computeCrustPhaseProperties(felsicMassFraction, ironMassFraction);
+// Exact monotonic piecewise-linear liquid fraction across [solidus, liquidus].
+[[nodiscard]] inline double crustLiquidFractionFromTemperature(double temperatureKelvin,
+                                                               double felsicMassFraction = 0.0,
+                                                               double ironMassFraction = 0.0) noexcept {
+    return crustLiquidFractionWithProperties(temperatureKelvin,
+                                             computeCrustPhaseProperties(felsicMassFraction, ironMassFraction));
+}
+
+// Exact crustal specific enthalpy e(T) = c_p * T + phi(T) * L_fusion [J/kg] using precomputed phase properties.
+[[nodiscard]] inline double crustSpecificEnthalpyWithProperties(double temperatureKelvin,
+                                                                const CrustPhaseProperties& properties) noexcept {
     const double clampedTemperature = std::max(temperatureKelvin, 0.0);
-    const double liquidFraction =
-        crustLiquidFractionFromTemperature(clampedTemperature, felsicMassFraction, ironMassFraction);
+    const double liquidFraction = crustLiquidFractionWithProperties(clampedTemperature, properties);
     return properties.specificHeatJoulesPerKilogramKelvin * clampedTemperature +
            liquidFraction * properties.latentHeatJoulesPerKilogram;
 }
 
-// Exact closed-form inverse T(e), phi(e) for e(T) = c_p * T + phi(T) * L_fusion.
-[[nodiscard]] inline CrustThermalState invertCrustSpecificEnthalpy(double specificEnthalpyJoulesPerKilogram,
+// Exact crustal specific enthalpy e(T) = c_p * T + phi(T) * L_fusion [J/kg].
+[[nodiscard]] inline double crustSpecificEnthalpyJoulesPerKilogram(double temperatureKelvin,
                                                                    double felsicMassFraction = 0.0,
                                                                    double ironMassFraction = 0.0) noexcept {
+    return crustSpecificEnthalpyWithProperties(temperatureKelvin,
+                                               computeCrustPhaseProperties(felsicMassFraction, ironMassFraction));
+}
+
+// Exact closed-form inverse T(e), phi(e) for e(T) = c_p * T + phi(T) * L_fusion using precomputed phase properties.
+[[nodiscard]] inline CrustThermalState invertCrustSpecificEnthalpyWithProperties(
+    double specificEnthalpyJoulesPerKilogram, const CrustPhaseProperties& properties) noexcept {
     if (!(specificEnthalpyJoulesPerKilogram > 0.0) || !std::isfinite(specificEnthalpyJoulesPerKilogram)) {
         return {0.0, 0.0};
     }
-    const auto properties = computeCrustPhaseProperties(felsicMassFraction, ironMassFraction);
     const double solidusEnthalpy = properties.specificHeatJoulesPerKilogramKelvin * properties.solidusTemperatureKelvin;
     const double liquidusEnthalpy =
         properties.specificHeatJoulesPerKilogramKelvin * properties.liquidusTemperatureKelvin +
@@ -106,6 +115,14 @@ struct CrustPhaseProperties {
     const double liquidFraction =
         std::clamp((temperatureKelvin - properties.solidusTemperatureKelvin) / spanKelvin, 0.0, 1.0);
     return {temperatureKelvin, liquidFraction};
+}
+
+// Exact closed-form inverse T(e), phi(e) for e(T) = c_p * T + phi(T) * L_fusion.
+[[nodiscard]] inline CrustThermalState invertCrustSpecificEnthalpy(double specificEnthalpyJoulesPerKilogram,
+                                                                   double felsicMassFraction = 0.0,
+                                                                   double ironMassFraction = 0.0) noexcept {
+    return invertCrustSpecificEnthalpyWithProperties(specificEnthalpyJoulesPerKilogram,
+                                                     computeCrustPhaseProperties(felsicMassFraction, ironMassFraction));
 }
 
 // Planet-scaled whole-mantle adiabatic temperature rise Delta T_ad = T_p * (exp(0.65 * alpha_0 * g * D_m / c_p) - 1)

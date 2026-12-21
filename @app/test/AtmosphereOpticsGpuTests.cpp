@@ -1,7 +1,9 @@
-// Cohesive headless Metal GPU atmosphere-optics verification suite (~438 lines): validates vacuum invariance, modern
-// 1 bar N2 blue Rayleigh sky/limb, particle-free CO2 optical control, total solar eclipse sky darkening, shadow-
-// boundary terrain aerial perspective, orbital/flat-map solar-path attenuation consistency, dense Hadean CO2/steam
-// optically-thick sky/limb, and 4000 K silicate rock-vapor sky optics.
+// Cohesive headless Metal GPU atmosphere-optics verification suite (~555 lines): validates vacuum invariance, modern
+// 1 bar N2 blue Rayleigh sky/limb, particle-free CO2 optical control & Eddington zenith-to-horizon contrast, total
+// solar eclipse sky darkening, shadow-boundary terrain aerial perspective, orbital/flat-map solar-path attenuation
+// consistency, orbital solid-disc contrast & high-altitude fog stability, dense Hadean CO2/steam optically-thick
+// sky/limb & volumetric clouds/fog, 2405 K magma-ocean day/night thermal underglow & floodlight-mode parity, and
+// 4000 K silicate rock-vapor sky optics.
 #include "GpuContractTests.hpp"
 #include "SurfaceLightingFixtures.hpp"
 
@@ -96,7 +98,7 @@ namespace {
     const render::world::SpaceSkyTextures& skyTextures, const engine::surfaceExplorer::SurfaceExplorer& explorer,
     const engine::surfaceExplorer::SurfaceRelief& relief, const render::world::SpaceSkyLayout& skyLayout,
     const simulation::columnAtmosphere::PlanetAtmosphereState& atmosphereState,
-    const render::world::AtmosphericOpticalUniforms& atmosphericOptics) {
+    const render::world::AtmosphericOpticalUniforms& atmosphericOptics, bool daylightEnabled = true) {
     constexpr double planetRadiusMeters = 6'371'000.0;
     constexpr std::uint32_t widthPixels = 320U;
     constexpr std::uint32_t heightPixels = 200U;
@@ -104,7 +106,7 @@ namespace {
     engine::surfaceExplorer::SurfaceChunkStream stream{};
     engine::surfaceExplorer::updateSurfaceChunkStream(stream, explorer.chartMeters, explorer.altitudeMeters);
     render::world::PlanetSurfaceDrawOptions options{};
-    options.daylightEnabled = true;
+    options.daylightEnabled = daylightEnabled;
     options.exposureAdaptationDeltaSeconds = 0.0f;
     options.surfaceAtmosphericPressureScale = static_cast<float>(
         atmosphereState.surfacePressurePascals / simulation::columnAtmosphere::standardAtmospherePascals);
@@ -137,9 +139,10 @@ namespace {
     constexpr std::uint32_t heightPixels = 512U;
 
     const auto grid = world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(1U, 6'371'000.0);
+    static std::uint64_t nextSyntheticBuildSerial = 1U;
     render::world::PlanetSurfaceMap syntheticMap{};
-    syntheticMap.visualRevision = 1U;
-    syntheticMap.buildSerial = 1U;
+    syntheticMap.visualRevision = nextSyntheticBuildSerial;
+    syntheticMap.buildSerial = nextSyntheticBuildSerial++;
     syntheticMap.grid = grid;
     syntheticMap.meanSurfaceRadiusMeters = 6'371'000.0;
     syntheticMap.meanSurfaceTemperatureKelvin = 285.0;
@@ -216,26 +219,32 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                     albedo = {0.14f, 0.14f, 0.14f};
                 });
             const auto daySunLayout = buildRealisticSpaceSkyLayoutWithSun({0.74, 0.67, 0.0}, false);
+            const auto nightSunLayout = buildRealisticSpaceSkyLayoutWithSun({0.0, -0.80, 0.60}, false);
             const auto eclipseSunLayout = buildRealisticSpaceSkyLayoutWithSun({0.74, 0.67, 0.0}, true);
             // Camera at +X looks along -X; screen right is -Z, so sun at (0.30, 0.0, -0.95) lights the +X right limb!
             const auto orbitalSunLayout = buildRealisticSpaceSkyLayoutWithSun({0.30, 0.0, -0.95}, false);
+            const auto lowHorizonExplorer = makeTestSurfaceExplorer(true, 20.0, 0.0, 0.08);
+            const auto highZenithExplorer = makeTestSurfaceExplorer(true, 20.0, 0.0, 1.15);
 
             const PlanetAtmosphereState vacuumState{};
             const auto modernEarthState = buildSyntheticAtmosphereState(0.79, 0.0004, 0.012, 0.0, 288.0, 1.0);
             const auto particleFreeCarbonDioxideState = buildSyntheticAtmosphereState(0.0, 55.0, 0.0, 0.0, 400.0, 0.0);
             const auto hadeanSteamState = buildSyntheticAtmosphereState(0.93, 64.0, 4.3, 0.0, 453.0, 1.03);
+            const auto magmaOcean2405KelvinState = buildSyntheticAtmosphereState(0.91, 55.0, 0.7, 0.001, 2405.0, 0.0);
             const auto silicateVaporState = buildSyntheticAtmosphereState(0.91, 55.0, 0.7, 13.0, 4000.0, 0.0);
 
             const auto vacuumOptics = render::world::computeAtmosphericOpticalUniformsFromPlanet(
-                vacuumState, earthReferenceSurfaceGravityMetersPerSecondSquared);
+                vacuumState, earthReferenceSurfaceGravityMetersPerSecondSquared, 0.0);
             const auto modernOptics = render::world::computeAtmosphericOpticalUniformsFromPlanet(
-                modernEarthState, earthReferenceSurfaceGravityMetersPerSecondSquared);
+                modernEarthState, earthReferenceSurfaceGravityMetersPerSecondSquared, 288.0);
             const auto pureCarbonDioxideOptics = render::world::computeAtmosphericOpticalUniformsFromPlanet(
-                particleFreeCarbonDioxideState, earthReferenceSurfaceGravityMetersPerSecondSquared);
+                particleFreeCarbonDioxideState, earthReferenceSurfaceGravityMetersPerSecondSquared, 400.0);
             const auto hadeanOptics = render::world::computeAtmosphericOpticalUniformsFromPlanet(
-                hadeanSteamState, earthReferenceSurfaceGravityMetersPerSecondSquared);
+                hadeanSteamState, earthReferenceSurfaceGravityMetersPerSecondSquared, 453.0);
+            const auto magmaOcean2405KelvinOptics = render::world::computeAtmosphericOpticalUniformsFromPlanet(
+                magmaOcean2405KelvinState, earthReferenceSurfaceGravityMetersPerSecondSquared, 2405.0);
             const auto silicateOptics = render::world::computeAtmosphericOpticalUniformsFromPlanet(
-                silicateVaporState, earthReferenceSurfaceGravityMetersPerSecondSquared);
+                silicateVaporState, earthReferenceSurfaceGravityMetersPerSecondSquared, 4000.0);
 
             const auto vacuumSky = renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, explorer,
                                                                   relief, daySunLayout, vacuumState, vacuumOptics);
@@ -247,16 +256,57 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
             const auto pureCarbonDioxideSky =
                 renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, explorer, relief, daySunLayout,
                                                particleFreeCarbonDioxideState, pureCarbonDioxideOptics);
+            const auto pureCarbonDioxideHorizonSky =
+                renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, lowHorizonExplorer, relief,
+                                               daySunLayout, particleFreeCarbonDioxideState, pureCarbonDioxideOptics);
+            const auto pureCarbonDioxideZenithSky =
+                renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, highZenithExplorer, relief,
+                                               daySunLayout, particleFreeCarbonDioxideState, pureCarbonDioxideOptics);
             const auto hadeanSky = renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, explorer,
                                                                   relief, daySunLayout, hadeanSteamState, hadeanOptics);
+            const auto magmaOceanDaySky =
+                renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, explorer, relief, daySunLayout,
+                                               magmaOcean2405KelvinState, magmaOcean2405KelvinOptics);
+            const auto magmaOceanNightSky =
+                renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, explorer, relief, nightSunLayout,
+                                               magmaOcean2405KelvinState, magmaOcean2405KelvinOptics);
+            const auto magmaOceanFloodlightSky =
+                renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, explorer, relief, daySunLayout,
+                                               magmaOcean2405KelvinState, magmaOcean2405KelvinOptics, false);
             const auto silicateSky =
                 renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, explorer, relief, daySunLayout,
                                                silicateVaporState, silicateOptics);
+
+            // High-altitude flight (115 km on modern Earth; 110 km vs 120 km straddling Hadean 114.91 km atmosphere
+            // top, past float32 exp(h/H_fog) overflow) looking down at sunlit terrain verifies overflow-free ground fog
+            // stability and C0 continuity across the 12 * H atmosphere top without snapping an opaque wall or popping.
+            const auto highAltitudeExplorer = makeTestSurfaceExplorer(true, 115'000.0, 0.0, -0.95);
+            const auto hadeanBelowTopExplorer = makeTestSurfaceExplorer(true, 110'000.0, 0.0, -0.95);
+            const auto hadeanAboveTopExplorer = makeTestSurfaceExplorer(true, 120'000.0, 0.0, -0.95);
+            const auto brightRelief = buildSyntheticSurfaceRelief(
+                highAltitudeExplorer, planetRadiusMeters, 2.0, 32U, 1U,
+                [](double, double, double& elevation, float& temperature, glm::vec3& albedo) {
+                    elevation = 0.0;
+                    temperature = 285.0f;
+                    albedo = {0.42f, 0.42f, 0.42f};
+                });
+            const auto highAltitudeModernTerrain =
+                renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, highAltitudeExplorer,
+                                               brightRelief, daySunLayout, modernEarthState, modernOptics);
+            const auto hadeanBelowTopTerrain =
+                renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, hadeanBelowTopExplorer,
+                                               brightRelief, daySunLayout, hadeanSteamState, hadeanOptics);
+            const auto hadeanAboveTopTerrain =
+                renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, hadeanAboveTopExplorer,
+                                               brightRelief, daySunLayout, hadeanSteamState, hadeanOptics);
 
             const auto vacuumGlobe = renderOrbitalGlobeWithAtmosphere(
                 headless, globePipeline, skyTextures, globeBuffers, orbitalSunLayout, vacuumState, vacuumOptics);
             const auto modernGlobe = renderOrbitalGlobeWithAtmosphere(
                 headless, globePipeline, skyTextures, globeBuffers, orbitalSunLayout, modernEarthState, modernOptics);
+            const auto modernBrightGlobe =
+                renderOrbitalGlobeWithAtmosphere(headless, globePipeline, skyTextures, globeBuffers, orbitalSunLayout,
+                                                 modernEarthState, modernOptics, false, {0.48f, 0.48f, 0.48f});
             const auto hadeanGlobe = renderOrbitalGlobeWithAtmosphere(
                 headless, globePipeline, skyTextures, globeBuffers, orbitalSunLayout, hadeanSteamState, hadeanOptics);
 
@@ -330,23 +380,40 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                 renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, boundaryExplorer, boundaryRelief,
                                                fullUmbraBoundaryLayout, modernEarthState, modernOptics);
 
-            if (vacuumSky && modernSky && eclipsedModernSky && pureCarbonDioxideSky && hadeanSky && silicateSky &&
-                vacuumGlobe && modernGlobe && hadeanGlobe && vacuumFlatSurface && pureCarbonDioxideFlatSurface &&
-                flatUmbraSurface && backSlopeUmbraSurface && boundaryVacuumTerrain && boundaryModernTerrain &&
-                fullUmbraModernTerrain) {
+            if (vacuumSky && modernSky && eclipsedModernSky && pureCarbonDioxideSky && pureCarbonDioxideHorizonSky &&
+                pureCarbonDioxideZenithSky && hadeanSky && magmaOceanDaySky && magmaOceanNightSky &&
+                magmaOceanFloodlightSky && silicateSky && highAltitudeModernTerrain && hadeanBelowTopTerrain &&
+                hadeanAboveTopTerrain && vacuumGlobe && modernGlobe && modernBrightGlobe && hadeanGlobe &&
+                vacuumFlatSurface && pureCarbonDioxideFlatSurface && flatUmbraSurface && backSlopeUmbraSurface &&
+                boundaryVacuumTerrain && boundaryModernTerrain && fullUmbraModernTerrain) {
                 const auto vacuumPatch = measureSurfacePatchColor(*vacuumSky, 100, 40, 120, 80);
                 const auto modernPatch = measureSurfacePatchColor(*modernSky, 100, 40, 120, 80);
                 const auto eclipsedPatch = measureSurfacePatchColor(*eclipsedModernSky, 100, 40, 120, 80);
                 const auto pureCarbonDioxidePatch = measureSurfacePatchColor(*pureCarbonDioxideSky, 100, 40, 120, 80);
+                const auto pureCarbonDioxideHorizonPatch =
+                    measureSurfacePatchColor(*pureCarbonDioxideHorizonSky, 100, 40, 120, 40);
+                const auto pureCarbonDioxideZenithPatch =
+                    measureSurfacePatchColor(*pureCarbonDioxideZenithSky, 100, 40, 120, 80);
                 const auto hadeanPatch = measureSurfacePatchColor(*hadeanSky, 100, 40, 120, 80);
+                const auto magmaDayPatch = measureSurfacePatchColor(*magmaOceanDaySky, 100, 40, 120, 80);
+                const auto magmaNightPatch = measureSurfacePatchColor(*magmaOceanNightSky, 100, 40, 120, 80);
+                const auto magmaFloodlightPatch = measureSurfacePatchColor(*magmaOceanFloodlightSky, 100, 40, 120, 80);
                 const auto silicatePatch = measureSurfacePatchColor(*silicateSky, 100, 40, 120, 80);
+                const auto highAltitudeTerrainPatch =
+                    measureSurfacePatchColor(*highAltitudeModernTerrain, 100, 90, 120, 80);
+                const auto hadeanBelowTopPatch = measureSurfacePatchColor(*hadeanBelowTopTerrain, 100, 90, 120, 80);
+                const auto hadeanAboveTopPatch = measureSurfacePatchColor(*hadeanAboveTopTerrain, 100, 90, 120, 80);
 
                 // Globe edge at 3.0 R_planet with 0.80 rad vertical FOV projects to 256 * tan(asin(1/3)) / tan(0.40) =
-                // 214.1 px from center (256). Measure peak atmospheric halo outside the solid limb (r = 215..220 px).
+                // 214.1 px from center (256). Measure peak atmospheric halo outside the solid limb (r = 215..220 px)
+                // AND interior sunlit solid-disc contrast (x = 310..370, y = 232..280) to prove zero fog overflow.
                 const auto vacuumLimb = measureOrbitalSunlitLimbPeak(*vacuumGlobe, 256, 256, 215, 220);
                 const auto vacuumSpace = measureOrbitalSunlitLimbPeak(*vacuumGlobe, 256, 256, 226, 232);
                 const auto modernLimb = measureOrbitalSunlitLimbPeak(*modernGlobe, 256, 256, 215, 220);
                 const auto hadeanLimb = measureOrbitalSunlitLimbPeak(*hadeanGlobe, 256, 256, 215, 220);
+                const auto modernDarkDisc = measureSurfacePatchColor(*modernGlobe, 310, 232, 60, 48);
+                const auto modernBrightDisc = measureSurfacePatchColor(*modernBrightGlobe, 310, 232, 60, 48);
+                const auto hadeanDisc = measureSurfacePatchColor(*hadeanGlobe, 310, 232, 60, 48);
                 const auto vacuumSubsolar = measureSurfacePatchColor(*vacuumFlatSurface, 232, 232, 48, 48);
                 const auto pureCarbonDioxideSubsolar =
                     measureSurfacePatchColor(*pureCarbonDioxideFlatSurface, 232, 232, 48, 48);
@@ -358,40 +425,61 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
 
                 std::printf("[atmosphere-optics] sky3D vacuum=(%.1f,%.1f,%.1f L=%.1f) "
                             "modernN2=(%.1f,%.1f,%.1f L=%.1f) eclipseN2=(L=%.1f) "
-                            "pureCO2=(%.1f,%.1f,%.1f L=%.1f) hadeanSteam=(%.1f,%.1f,%.1f L=%.1f) "
+                            "pureCO2=(%.1f,%.1f,%.1f L=%.1f horL=%.1f zenL=%.1f) hadeanSteam=(%.1f,%.1f,%.1f L=%.1f) "
+                            "magma2405KDay=(%.1f,%.1f,%.1f L=%.1f) magma2405KNight=(%.1f,%.1f,%.1f L=%.1f) "
                             "silicate4000K=(%.1f,%.1f,%.1f L=%.1f)\n",
                             vacuumPatch.meanRed, vacuumPatch.meanGreen, vacuumPatch.meanBlue, vacuumPatch.meanLuminance,
                             modernPatch.meanRed, modernPatch.meanGreen, modernPatch.meanBlue, modernPatch.meanLuminance,
                             eclipsedPatch.meanLuminance, pureCarbonDioxidePatch.meanRed,
                             pureCarbonDioxidePatch.meanGreen, pureCarbonDioxidePatch.meanBlue,
-                            pureCarbonDioxidePatch.meanLuminance, hadeanPatch.meanRed, hadeanPatch.meanGreen,
-                            hadeanPatch.meanBlue, hadeanPatch.meanLuminance, silicatePatch.meanRed,
-                            silicatePatch.meanGreen, silicatePatch.meanBlue, silicatePatch.meanLuminance);
+                            pureCarbonDioxidePatch.meanLuminance, pureCarbonDioxideHorizonPatch.meanLuminance,
+                            pureCarbonDioxideZenithPatch.meanLuminance, hadeanPatch.meanRed, hadeanPatch.meanGreen,
+                            hadeanPatch.meanBlue, hadeanPatch.meanLuminance, magmaDayPatch.meanRed,
+                            magmaDayPatch.meanGreen, magmaDayPatch.meanBlue, magmaDayPatch.meanLuminance,
+                            magmaNightPatch.meanRed, magmaNightPatch.meanGreen, magmaNightPatch.meanBlue,
+                            magmaNightPatch.meanLuminance, silicatePatch.meanRed, silicatePatch.meanGreen,
+                            silicatePatch.meanBlue, silicatePatch.meanLuminance);
                 std::printf("[atmosphere-optics] limb vacuum=(%.1f,%.1f,%.1f L=%.1f spaceL=%.1f) "
                             "modernN2=(%.1f,%.1f,%.1f L=%.1f) hadeanSteam=(%.1f,%.1f,%.1f L=%.1f)\n",
                             vacuumLimb.meanRed, vacuumLimb.meanGreen, vacuumLimb.meanBlue, vacuumLimb.meanLuminance,
                             vacuumSpace.meanLuminance, modernLimb.meanRed, modernLimb.meanGreen, modernLimb.meanBlue,
                             modernLimb.meanLuminance, hadeanLimb.meanRed, hadeanLimb.meanGreen, hadeanLimb.meanBlue,
                             hadeanLimb.meanLuminance);
-                std::printf("[atmosphere-optics] orbital-attenuation vacuumSubsolarL=%.1f pureCO2SubsolarL=%.1f "
-                            "flatUmbraL=%.1f backSlopeUmbraL=%.1f | eclipse-boundary terrainVacL=%.1f fullUmbraL=%.1f "
-                            "sunlitPathL=%.1f (R=%.1f B=%.1f)\n",
-                            vacuumSubsolar.meanLuminance, pureCarbonDioxideSubsolar.meanLuminance,
-                            flatUmbraPatch.meanLuminance, backSlopeUmbraPatch.meanLuminance,
-                            boundaryVacuumPatch.meanLuminance, fullUmbraModernPatch.meanLuminance,
-                            boundaryModernPatch.meanLuminance, boundaryModernPatch.meanRed,
-                            boundaryModernPatch.meanBlue);
+                std::printf(
+                    "[atmosphere-optics] orbital-attenuation vacuumSubsolarL=%.1f pureCO2SubsolarL=%.1f "
+                    "flatUmbraL=%.1f backSlopeUmbraL=%.1f | disc modernDarkL=%.1f modernBrightL=%.1f "
+                    "hadeanDiscL=%.1f alt115kmL=%.1f hadean110kmL=%.1f hadean120kmL=%.1f "
+                    "floodlight2405KL=%.1f | eclipse-boundary terrainVacL=%.1f "
+                    "fullUmbraL=%.1f sunlitPathL=%.1f (R=%.1f B=%.1f)\n",
+                    vacuumSubsolar.meanLuminance, pureCarbonDioxideSubsolar.meanLuminance, flatUmbraPatch.meanLuminance,
+                    backSlopeUmbraPatch.meanLuminance, modernDarkDisc.meanLuminance, modernBrightDisc.meanLuminance,
+                    hadeanDisc.meanLuminance, highAltitudeTerrainPatch.meanLuminance, hadeanBelowTopPatch.meanLuminance,
+                    hadeanAboveTopPatch.meanLuminance, magmaFloodlightPatch.meanLuminance,
+                    boundaryVacuumPatch.meanLuminance, fullUmbraModernPatch.meanLuminance,
+                    boundaryModernPatch.meanLuminance, boundaryModernPatch.meanRed, boundaryModernPatch.meanBlue);
 
+                const auto isZeroThermalRadiance =
+                    [](const render::world::AtmosphericOpticalUniforms& optics) noexcept {
+                        return optics.lowerBoundaryThermalRadianceAndFogExtinction.x == 0.0f &&
+                               optics.lowerBoundaryThermalRadianceAndFogExtinction.y == 0.0f &&
+                               optics.lowerBoundaryThermalRadianceAndFogExtinction.z == 0.0f;
+                    };
+                const bool coldWorldsZeroThermalRadiance =
+                    isZeroThermalRadiance(vacuumOptics) && isZeroThermalRadiance(modernOptics) &&
+                    isZeroThermalRadiance(pureCarbonDioxideOptics) && isZeroThermalRadiance(hadeanOptics);
                 const bool vacuumExactDark = vacuumOptics.rayleighOpticalDepthAndMieAsymmetry.x == 0.0f &&
                                              vacuumOptics.mieOpticalDepthAndMultiScatterWeight.w == 0.0f &&
+                                             vacuumOptics.lowerBoundaryThermalRadianceAndFogExtinction.w == 0.0f &&
+                                             vacuumOptics.cloudDeckAltitudeCoverageAndExtinction.z == 0.0f &&
                                              vacuumPatch.meanLuminance < 4.0 &&
                                              std::abs(vacuumLimb.meanLuminance - vacuumSpace.meanLuminance) < 4.0;
                 const bool modernBlueSky =
                     modernPatch.meanLuminance > 40.0 && modernPatch.meanBlue > modernPatch.meanRed * 1.25;
                 // Sample-level lunar eclipse occlusion darkens daytime sky strongly during totality.
                 const bool eclipseDarkensDaytimeSky = eclipsedPatch.meanLuminance < modernPatch.meanLuminance * 0.20;
-                // Particle-free pure CO2 has zero fabricated Mie aerosols, zero fabricated UV absorption, true
-                // Beer-Lambert direct transmittance (<< 0.24), and neutral conservative multi-scattered radiance.
+                // Particle-free pure CO2 has zero fabricated Mie aerosols, zero fabricated UV absorption, zero clouds
+                // or ground fog, true Beer-Lambert direct transmittance (<< 0.24), neutral conservative multi-scattered
+                // radiance, and a Chandrasekhar/Eddington zenith-to-horizon diffuse transmission gradient.
                 const bool particleFreeCarbonDioxideHonest =
                     pureCarbonDioxideOptics.mieOpticalDepthAndMultiScatterWeight.x == 0.0f &&
                     pureCarbonDioxideOptics.mieOpticalDepthAndMultiScatterWeight.y == 0.0f &&
@@ -399,16 +487,32 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                     pureCarbonDioxideOptics.absorptionOpticalDepthAndSkyIrradianceBoost.x == 0.0f &&
                     pureCarbonDioxideOptics.absorptionOpticalDepthAndSkyIrradianceBoost.y == 0.0f &&
                     pureCarbonDioxideOptics.absorptionOpticalDepthAndSkyIrradianceBoost.z == 0.0f &&
+                    pureCarbonDioxideOptics.lowerBoundaryThermalRadianceAndFogExtinction.w == 0.0f &&
+                    pureCarbonDioxideOptics.cloudDeckAltitudeCoverageAndExtinction.z == 0.0f &&
                     pureCarbonDioxideOptics.multiScatterTintAndSurfaceSunTransmittance.w < 0.01f &&
                     pureCarbonDioxidePatch.meanLuminance > 40.0 &&
+                    pureCarbonDioxideZenithPatch.meanLuminance > pureCarbonDioxideHorizonPatch.meanLuminance * 1.15 &&
                     std::abs(pureCarbonDioxidePatch.meanRed - pureCarbonDioxidePatch.meanBlue) <
                         0.25 * pureCarbonDioxidePatch.meanLuminance;
-                const bool hadeanLuminousThickSky = hadeanPatch.meanLuminance > 60.0;
+                const bool hadeanLuminousThickSky = hadeanPatch.meanLuminance > 60.0 &&
+                                                    hadeanOptics.cloudDeckAltitudeCoverageAndExtinction.z > 0.30f &&
+                                                    hadeanOptics.lowerBoundaryThermalRadianceAndFogExtinction.w > 0.0f;
+                const bool magmaOceanWarmUnderglow =
+                    magmaDayPatch.meanLuminance > 20.0 && magmaDayPatch.meanRed > magmaDayPatch.meanBlue * 1.40 &&
+                    magmaNightPatch.meanLuminance > 20.0 && magmaNightPatch.meanRed > magmaNightPatch.meanBlue * 1.40 &&
+                    magmaFloodlightPatch.meanLuminance < 4.0;
                 const bool silicateWarmCondensateSky =
-                    silicatePatch.meanLuminance > 40.0 && silicatePatch.meanRed > silicatePatch.meanBlue * 1.20;
+                    silicatePatch.meanLuminance > 40.0 && silicatePatch.meanRed > silicatePatch.meanBlue * 1.20 &&
+                    silicateOptics.cloudDeckAltitudeCoverageAndExtinction.z > 0.30f &&
+                    silicateOptics.lowerBoundaryThermalRadianceAndFogExtinction.w > 0.0f;
                 const bool orbitalLimbVisible = modernLimb.meanLuminance > vacuumLimb.meanLuminance + 20.0 &&
                                                 modernLimb.meanBlue > modernLimb.meanRed * 1.30 &&
                                                 hadeanLimb.meanLuminance > vacuumLimb.meanLuminance + 60.0;
+                const bool orbitalDiscAndHighAltitudeFogClean =
+                    modernBrightDisc.meanLuminance > modernDarkDisc.meanLuminance + 25.0 &&
+                    hadeanDisc.meanLuminance > 60.0 && highAltitudeTerrainPatch.meanLuminance > 40.0 &&
+                    hadeanBelowTopPatch.meanLuminance > 40.0 && hadeanAboveTopPatch.meanLuminance > 40.0 &&
+                    std::abs(hadeanAboveTopPatch.meanLuminance - hadeanBelowTopPatch.meanLuminance) < 8.0;
                 const bool orbitalSolarPathAttenuated =
                     vacuumSubsolar.meanLuminance > pureCarbonDioxideSubsolar.meanLuminance + 15.0 &&
                     pureCarbonDioxideSubsolar.meanLuminance > 40.0;
@@ -421,9 +525,10 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                     boundaryModernPatch.meanLuminance > fullUmbraModernPatch.meanLuminance + 20.0 &&
                     boundaryModernPatch.meanBlue > boundaryModernPatch.meanRed * 1.20;
 
-                passed = vacuumExactDark && modernBlueSky && eclipseDarkensDaytimeSky &&
-                         particleFreeCarbonDioxideHonest && hadeanLuminousThickSky && silicateWarmCondensateSky &&
-                         orbitalLimbVisible && orbitalSolarPathAttenuated && backSlopeUmbraDark &&
+                passed = coldWorldsZeroThermalRadiance && vacuumExactDark && modernBlueSky &&
+                         eclipseDarkensDaytimeSky && particleFreeCarbonDioxideHonest && hadeanLuminousThickSky &&
+                         magmaOceanWarmUnderglow && silicateWarmCondensateSky && orbitalLimbVisible &&
+                         orbitalDiscAndHighAltitudeFogClean && orbitalSolarPathAttenuated && backSlopeUmbraDark &&
                          shadowBoundaryAerialPerspectiveLit;
             }
         }

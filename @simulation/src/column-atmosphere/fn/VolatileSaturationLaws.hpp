@@ -50,8 +50,9 @@ namespace derivean::simulation::columnAtmosphere {
     return std::exp(std::clamp(logPressure, -200.0, 20.0));
 }
 
-// Continuous Watson (1943) / IAPWS-95 latent heat of vaporization L_v(T) [J/kg] vanishing identically at T_c = 647.096
-// K (matches NIST saturation table within ~2% across 273..647 K and equals 2.2564 MJ/kg at 373.15 K).
+// Continuous regularized Watson (1943) / IAPWS-95 latent heat of vaporization L_v(T) [J/kg]: exact 2.2564 MJ/kg at
+// 373.15 K, vanishes continuously at T_c = 647.096 K with bounded critical-point derivative so condensed specific heat
+// dh_cond/dT = c_p,vap - dL_v/dT remains strictly finite and positive up to T_c.
 [[nodiscard]] inline double computeWaterLatentHeatOfVaporizationJoulesPerKilogram(double temperatureKelvin) noexcept {
     if (!std::isfinite(temperatureKelvin) || temperatureKelvin >= waterCriticalPointTemperatureKelvin) {
         return 0.0;
@@ -60,40 +61,32 @@ namespace derivean::simulation::columnAtmosphere {
     const double reducedDistance =
         std::max(0.0, (waterCriticalPointTemperatureKelvin - clampedTemperature) /
                           (waterCriticalPointTemperatureKelvin - waterBoilingPointTemperatureKelvin));
-    return waterLatentHeatAtBoilingJoulesPerKilogram * std::pow(reducedDistance, waterWatsonLatentHeatExponent);
+    const double offsetPower = std::pow(waterWatsonRegularizationOffset, waterWatsonLatentHeatExponent);
+    const double normalization =
+        std::pow(1.0 + waterWatsonRegularizationOffset, waterWatsonLatentHeatExponent) - offsetPower;
+    const double scaledPower =
+        std::pow(reducedDistance + waterWatsonRegularizationOffset, waterWatsonLatentHeatExponent) - offsetPower;
+    return waterLatentHeatAtBoilingJoulesPerKilogram * std::max(0.0, scaledPower / normalization);
 }
 
-// Continuous specific enthalpy of condensed liquid/ice surface water [J/kg], meeting supercritical vapor continuously
-// at T_c = 647.096 K with zero phase-boundary jump.
-[[nodiscard]] inline double computeCondensedWaterSpecificEnthalpyJoulesPerKilogram(double temperatureKelvin) noexcept {
-    const double clampedTemperature = std::max(temperatureKelvin, 0.0);
-    if (clampedTemperature >= waterCriticalPointTemperatureKelvin) {
-        const double criticalSpineEnthalpy =
-            waterSaturationSpineOffsetJoulesPerKilogram +
-            waterSaturationSpineSlopeJoulesPerKilogramKelvin * waterCriticalPointTemperatureKelvin;
-        return criticalSpineEnthalpy + waterVaporSpecificHeatJoulesPerKilogramKelvin *
-                                           (clampedTemperature - waterCriticalPointTemperatureKelvin);
-    }
-    const double spineEnthalpy = waterSaturationSpineOffsetJoulesPerKilogram +
-                                 waterSaturationSpineSlopeJoulesPerKilogramKelvin * clampedTemperature;
-    return std::max(0.0,
-                    spineEnthalpy - 0.5 * computeWaterLatentHeatOfVaporizationJoulesPerKilogram(clampedTemperature));
-}
-
-// Continuous specific enthalpy of water vapor / supercritical fluid [J/kg], satisfying h_vap(T) - h_cond(T) == L_v(T)
-// for all T <= T_c and smoothly continuing with c_p,vap above T_c = 647.096 K.
+// Continuous specific enthalpy of water vapor / supercritical fluid [J/kg] with strictly positive constant vapor heat
+// capacity c_p,vap = 1996 J/(kg*K) across all temperatures (zero unphysical negative c_p near T_c).
 [[nodiscard]] inline double computeWaterVaporSpecificEnthalpyJoulesPerKilogram(double temperatureKelvin) noexcept {
     const double clampedTemperature = std::max(temperatureKelvin, 0.0);
+    return waterVaporEnthalpyZeroOffsetJoulesPerKilogram +
+           waterVaporSpecificHeatJoulesPerKilogramKelvin * clampedTemperature;
+}
+
+// Continuous specific enthalpy of condensed liquid/ice surface water [J/kg], satisfying h_vap(T) - h_cond(T) == L_v(T)
+// for all T <= T_c with strictly positive dh_cond/dT everywhere and exact 0 J/kg phase-boundary jump at T_c = 647.096
+// K.
+[[nodiscard]] inline double computeCondensedWaterSpecificEnthalpyJoulesPerKilogram(double temperatureKelvin) noexcept {
+    const double clampedTemperature = std::max(temperatureKelvin, 0.0);
+    const double vaporEnthalpy = computeWaterVaporSpecificEnthalpyJoulesPerKilogram(clampedTemperature);
     if (clampedTemperature >= waterCriticalPointTemperatureKelvin) {
-        const double criticalSpineEnthalpy =
-            waterSaturationSpineOffsetJoulesPerKilogram +
-            waterSaturationSpineSlopeJoulesPerKilogramKelvin * waterCriticalPointTemperatureKelvin;
-        return criticalSpineEnthalpy + waterVaporSpecificHeatJoulesPerKilogramKelvin *
-                                           (clampedTemperature - waterCriticalPointTemperatureKelvin);
+        return vaporEnthalpy;
     }
-    const double spineEnthalpy = waterSaturationSpineOffsetJoulesPerKilogram +
-                                 waterSaturationSpineSlopeJoulesPerKilogramKelvin * clampedTemperature;
-    return spineEnthalpy + 0.5 * computeWaterLatentHeatOfVaporizationJoulesPerKilogram(clampedTemperature);
+    return std::max(0.0, vaporEnthalpy - computeWaterLatentHeatOfVaporizationJoulesPerKilogram(clampedTemperature));
 }
 
 // Three-parameter Kirchhoff-Clausius-Clapeyron silicate vapor saturation pressure [Pa] anchored to Stewart et al.

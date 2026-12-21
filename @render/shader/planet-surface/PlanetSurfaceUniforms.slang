@@ -57,7 +57,8 @@ struct PlanetSurfaceSkyUniforms {
     float4 worldRight;
     float4 worldUp;
     float4 observerPositionMeters;
-    // x: surfacePressureScale (0.0 for airless Year-0 world), y: scaleHeightMeters, z: planetRadiusMeters, w: reserved.
+    // x: surfacePressureScale (0.0 for airless Year-0 world), y: scaleHeightMeters, z: planetRadiusMeters,
+    // w: linear HDR radiance output (>0.5).
     float4 atmosphericShellParameters;
     SpaceSkyLayout layout;
     AtmosphericOpticalUniforms atmosphericOptics;

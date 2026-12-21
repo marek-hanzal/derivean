@@ -1,3 +1,6 @@
+// Cohesive planetary atmospheric escape owner (~260 lines): computes Ribas et al. (2005) solar XUV flux, cold-trap-
+// gated energy-limited hydrodynamic escape, thermal Jeans & non-thermal escape, and tangent-plane hypervelocity
+// impact atmospheric erosion with exact conserved mass/energy ledger updates.
 #pragma once
 
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
@@ -111,6 +114,10 @@ inline double applySecularAtmosphericEscape(planetColumns::PlanetColumns& column
         }
     }
 
+    const double remainingWaterMoles =
+        std::max(0.0, atmosphere.atmosphericWaterVaporMassKilograms) / waterMolarMassKilogramsPerMole;
+    const double remainingTotalMoles =
+        std::max(remainingWaterMoles + carbonDioxideMoles + nitrogenMoles + silicateMoles, 1.0e-30);
     const double totalHeavyMass = std::max(atmosphere.totalAtmosphericGasMassKilograms(), 1.0);
     const auto applyHeavyGasEscape = [&](double& speciesMassKilograms, double& escapedLedgerKilograms,
                                          double speciesMoleFraction, double molarMassKilogramsPerMole,
@@ -142,10 +149,10 @@ inline double applySecularAtmosphericEscape(planetColumns::PlanetColumns& column
 
     applyHeavyGasEscape(atmosphere.atmosphericCarbonDioxideMassKilograms,
                         atmosphere.cumulativeEscapedCarbonDioxideMassKilograms,
-                        std::clamp(carbonDioxideMoles / totalMoles, 0.0, 1.0), carbonDioxideMolarMassKilogramsPerMole,
-                        carbonDioxideGasSpecificHeatJoulesPerKilogramKelvin);
+                        std::clamp(carbonDioxideMoles / remainingTotalMoles, 0.0, 1.0),
+                        carbonDioxideMolarMassKilogramsPerMole, carbonDioxideGasSpecificHeatJoulesPerKilogramKelvin);
     applyHeavyGasEscape(atmosphere.atmosphericNitrogenMassKilograms, atmosphere.cumulativeEscapedNitrogenMassKilograms,
-                        std::clamp(nitrogenMoles / totalMoles, 0.0, 1.0), nitrogenMolarMassKilogramsPerMole,
+                        std::clamp(nitrogenMoles / remainingTotalMoles, 0.0, 1.0), nitrogenMolarMassKilogramsPerMole,
                         nitrogenGasSpecificHeatJoulesPerKilogramKelvin);
 
     const double clampedEscapedEnergy =
@@ -164,7 +171,8 @@ inline double applySecularAtmosphericEscape(planetColumns::PlanetColumns& column
 // radial torque r x p_atm = 0 about the planetary center).
 [[nodiscard]] inline ImpactAtmosphericErosionResult applyImpactAtmosphericErosionKernel(
     planetColumns::PlanetColumns& columns, double projectileRadiusMeters, double impactSpeedMetersPerSecond,
-    double escapeVelocityMetersPerSecond, double availableKineticEnergyJoules) noexcept {
+    double escapeVelocityMetersPerSecond, double availableKineticEnergyJoules,
+    double effectiveAtmosphereTemperatureKelvin = -1.0, bool deferRadiativeRefresh = false) noexcept {
     ImpactAtmosphericErosionResult result{};
     auto& atmosphere = columns.atmosphere;
     if (!columns.parameters.enableAtmosphere || !(projectileRadiusMeters > 0.0) ||
@@ -209,10 +217,11 @@ inline double applySecularAtmosphericEscape(planetColumns::PlanetColumns& column
 
     const double gravity = std::max(columns.parameters.surfaceGravityMetersPerSecondSquared, 0.1);
     const double surfaceArea = 4.0 * std::numbers::pi * planetRadiusMeters * planetRadiusMeters;
-    const double meanAtmosphereTemperature =
-        std::clamp((scaleHeightMeters * atmosphere.meanMolarMassKilogramsPerMole * gravity) /
-                       material::universalGasConstantJoulesPerMoleKelvin,
-                   50.0, 6000.0);
+    const double derivedTemperature = effectiveAtmosphereTemperatureKelvin > 0.0
+                                          ? effectiveAtmosphereTemperatureKelvin
+                                          : ((scaleHeightMeters * atmosphere.meanMolarMassKilogramsPerMole * gravity) /
+                                             material::universalGasConstantJoulesPerMoleKelvin);
+    const double meanAtmosphereTemperature = std::clamp(derivedTemperature, 50.0, 6000.0);
     const double removedEnthalpy =
         removedWater * computeWaterVaporSpecificEnthalpyJoulesPerKilogram(meanAtmosphereTemperature) +
         removedCarbonDioxide * carbonDioxideGasSpecificHeatJoulesPerKilogramKelvin * meanAtmosphereTemperature +
@@ -232,7 +241,11 @@ inline double applySecularAtmosphericEscape(planetColumns::PlanetColumns& column
     atmosphere.cumulativeEscapedSilicateVaporMassKilograms += removedSilicate;
     atmosphere.cumulativeEscapedAtmosphericEnergyJoules += clampedRemovedEnergy;
 
-    refreshDerivedAtmosphereState(atmosphere, gravity, surfaceArea, meanAtmosphereTemperature);
+    if (deferRadiativeRefresh) {
+        refreshHydrostaticAtmosphereState(atmosphere, gravity, surfaceArea, meanAtmosphereTemperature);
+    } else {
+        refreshDerivedAtmosphereState(atmosphere, gravity, surfaceArea, meanAtmosphereTemperature);
+    }
 
     result.erodedMassKilograms = actualRemovedMass;
     result.removedThermalEnthalpyJoules = clampedRemovedEnergy;

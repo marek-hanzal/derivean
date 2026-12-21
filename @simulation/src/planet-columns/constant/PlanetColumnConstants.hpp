@@ -28,7 +28,8 @@ inline constexpr double referenceFelsicDensityKilogramsPerCubicMeter =
 inline constexpr double referenceIronDensityKilogramsPerCubicMeter =
     thermodynamics::ironEquationOfState.referenceDensityKilogramsPerCubicMeter;
 inline constexpr double referenceWaterDensityKilogramsPerCubicMeter =
-    thermodynamics::waterEquationOfState.referenceDensityKilogramsPerCubicMeter;
+    thermodynamics::waterEquationOfState.referenceDensityKilogramsPerCubicMeter /
+    (1.0 + thermodynamics::waterEquationOfState.meltingExpansionFraction);
 
 // Mantle and crustal specific heats, latent heats, conductivities, and thermal expansivity from credited EOS catalog.
 inline constexpr double coreSpecificHeatCapacityJoulesPerKilogramKelvin =

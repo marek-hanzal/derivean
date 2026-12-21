@@ -28,6 +28,7 @@ namespace derivean::simulation::columnAtmosphere {
 // escape work and momentum for impact ledger closure while keeping derived atmospheric state immediately synchronized.
 [[nodiscard]] ImpactAtmosphericErosionResult applyImpactAtmosphericErosion(
     planetColumns::PlanetColumns& columns, double projectileRadiusMeters, double impactSpeedMetersPerSecond,
-    double escapeVelocityMetersPerSecond, double availableKineticEnergyJoules) noexcept;
+    double escapeVelocityMetersPerSecond, double availableKineticEnergyJoules,
+    double effectiveAtmosphereTemperatureKelvin = -1.0, bool deferRadiativeRefresh = false) noexcept;
 
 } // namespace derivean::simulation::columnAtmosphere

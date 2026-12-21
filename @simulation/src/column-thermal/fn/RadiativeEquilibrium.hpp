@@ -44,7 +44,7 @@ namespace derivean::simulation::columnThermal {
         return 0.0;
     }
 
-    const double radiativeUpperBound = std::pow(rightHandSide / radiationFactor, 0.25);
+    const double radiativeUpperBound = std::sqrt(std::sqrt(rightHandSide / radiationFactor));
     double temperatureKelvin =
         conductance > 0.0 ? std::min(radiativeUpperBound, rightHandSide / conductance) : radiativeUpperBound;
     temperatureKelvin = std::max(temperatureKelvin, 1.0);

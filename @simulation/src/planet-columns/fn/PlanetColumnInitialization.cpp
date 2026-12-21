@@ -137,6 +137,7 @@ std::expected<PlanetColumns, std::string> initializePlanetColumns(const PlanetPa
     columns.flexuralDeflectionMeters.assign(count, 0.0);
     columns.elevationMeters.assign(count, 0.0);
 
+    columns.mantleBuoyancyPotentialKelvin.assign(count, 0.0);
     columns.mantleVelocityEastMetersPerSecond.assign(count, 0.0);
     columns.mantleVelocityNorthMetersPerSecond.assign(count, 0.0);
     columns.basalTractionEastPascals.assign(count, 0.0);

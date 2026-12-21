@@ -36,9 +36,9 @@ namespace derivean::simulation::thermodynamics {
 // across 0..1000 GPa without crossing.
 inline constexpr MaterialEquationOfState basaltEquationOfState{
     .component = basaltComponent,
-    .solidus = {.referenceTemperatureKelvin = 1320.0, .pressureScalePascals = 12.0e9, .exponent = 0.70},
+    .solidus = {.referenceTemperatureKelvin = 1320.0, .pressureScalePascals = 3.2e9, .exponent = 0.30},
     .liquidus =
-        SimonGlatzelCurve{.referenceTemperatureKelvin = 1520.0, .pressureScalePascals = 14.0e9, .exponent = 0.70},
+        SimonGlatzelCurve{.referenceTemperatureKelvin = 1520.0, .pressureScalePascals = 3.6e9, .exponent = 0.30},
     .meltingBandKelvin = 50.0,
     // High-temperature Dulong-Petit mafic silicate specific heat (~1,250 J/(kg*K); Richet & Bottinga 1986; Lesher &
     // Spera 2015).

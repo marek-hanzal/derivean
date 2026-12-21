@@ -17,23 +17,26 @@ namespace derivean::simulation::sphericalMultigrid {
 namespace {
 namespace highway = hwy::HWY_NAMESPACE;
 
-constexpr std::size_t parallelConjugateGradientChunkSize = 2048U;
 constexpr std::size_t parallelConjugateGradientCellThreshold = 4096U;
+
+[[nodiscard]] constexpr std::size_t chooseConjugateGradientChunkSize(std::size_t count) noexcept {
+    return count >= 16384U ? 1281U : 2048U;
+}
 
 template <typename Callback>
 void dispatchConjugateGradientChunks(std::size_t count, core::WorkQueue* workQueue, Callback&& callback) {
-    const std::size_t chunkCount = std::max<std::size_t>(1U, (count + parallelConjugateGradientChunkSize - 1U) /
-                                                                 parallelConjugateGradientChunkSize);
+    const std::size_t chunkSize = chooseConjugateGradientChunkSize(count);
+    const std::size_t chunkCount = std::max<std::size_t>(1U, (count + chunkSize - 1U) / chunkSize);
     if (workQueue != nullptr && count >= parallelConjugateGradientCellThreshold && chunkCount >= 2U) {
         workQueue->runBatch(chunkCount, [&](std::size_t chunkIndex) noexcept {
-            const std::size_t begin = chunkIndex * parallelConjugateGradientChunkSize;
-            const std::size_t end = std::min(begin + parallelConjugateGradientChunkSize, count);
+            const std::size_t begin = chunkIndex * chunkSize;
+            const std::size_t end = std::min(begin + chunkSize, count);
             callback(chunkIndex, begin, end);
         });
     } else {
         for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
-            const std::size_t begin = chunkIndex * parallelConjugateGradientChunkSize;
-            const std::size_t end = std::min(begin + parallelConjugateGradientChunkSize, count);
+            const std::size_t begin = chunkIndex * chunkSize;
+            const std::size_t end = std::min(begin + chunkSize, count);
             callback(chunkIndex, begin, end);
         }
     }
@@ -42,8 +45,8 @@ void dispatchConjugateGradientChunks(std::size_t count, core::WorkQueue* workQue
 [[nodiscard]] double computeDeterministicSimdDotProduct(std::span<const double> left, std::span<const double> right,
                                                         std::vector<double>& chunkSums, core::WorkQueue* workQueue) {
     const std::size_t count = left.size();
-    const std::size_t chunkCount = std::max<std::size_t>(1U, (count + parallelConjugateGradientChunkSize - 1U) /
-                                                                 parallelConjugateGradientChunkSize);
+    const std::size_t chunkSize = chooseConjugateGradientChunkSize(count);
+    const std::size_t chunkCount = std::max<std::size_t>(1U, (count + chunkSize - 1U) / chunkSize);
     chunkSums.resize(chunkCount);
     const double* leftData = left.data();
     const double* rightData = right.data();
@@ -100,8 +103,8 @@ ActiveSetSignTransitionCounts summarizeActiveSetSignTransition(std::span<const s
                                                                std::span<const std::int8_t> hierarchyBuiltSigns,
                                                                core::WorkQueue* workQueue) {
     const std::size_t edgeCount = currentSigns.size();
-    const std::size_t chunkCount = std::max<std::size_t>(1U, (edgeCount + parallelConjugateGradientChunkSize - 1U) /
-                                                                 parallelConjugateGradientChunkSize);
+    const std::size_t chunkSize = chooseConjugateGradientChunkSize(edgeCount);
+    const std::size_t chunkCount = std::max<std::size_t>(1U, (edgeCount + chunkSize - 1U) / chunkSize);
     std::vector<ActiveSetSignTransitionCounts> chunkCounts(chunkCount);
     const std::int8_t* currentData = currentSigns.data();
     const std::int8_t* previousData = previousSigns.data();
@@ -137,7 +140,8 @@ std::uint32_t solveScalarMultigridConjugateGradient(const ScalarMatrixView& matr
                                                     std::span<double> solutionInOut, double relativeResidualTolerance,
                                                     std::uint32_t maximumIterations, bool rebuildHierarchy,
                                                     ScalarConjugateGradientWorkspace& workspaceInOut,
-                                                    core::WorkQueue* workQueue) {
+                                                    core::WorkQueue* workQueue, bool initialSolutionIsZero,
+                                                    bool diagonalChanged) {
     const std::size_t count = matrixView.cellCount;
     if (count == 0U || rightHandSide.size() != count || solutionInOut.size() != count) {
         return 0U;
@@ -154,21 +158,29 @@ std::uint32_t solveScalarMultigridConjugateGradient(const ScalarMatrixView& matr
     auto& matrixProduct = workspaceInOut.matrixProduct;
     auto& dotScratch = workspaceInOut.chunkDotSums;
 
-    multiplyScalarMatrix(matrixView, solutionInOut, matrixProduct, workQueue);
     const double* rightHandSideData = rightHandSide.data();
     const double* productData = matrixProduct.data();
     double* residualData = residual.data();
-    dispatchConjugateGradientChunks(count, workQueue,
-                                    [&](std::size_t /*chunkIndex*/, std::size_t begin, std::size_t end) noexcept {
-                                        for (std::size_t index = begin; index < end; ++index) {
-                                            residualData[index] = rightHandSideData[index] - productData[index];
-                                        }
-                                    });
-
-    const double rightHandSideNorm = std::sqrt(
-        std::max(0.0, computeDeterministicSimdDotProduct(rightHandSide, rightHandSide, dotScratch, workQueue)));
-    const double initialResidualNorm =
-        std::sqrt(std::max(0.0, computeDeterministicSimdDotProduct(residual, residual, dotScratch, workQueue)));
+    double rightHandSideNorm = 0.0;
+    double initialResidualNorm = 0.0;
+    if (initialSolutionIsZero) {
+        std::copy(rightHandSide.begin(), rightHandSide.end(), residual.begin());
+        rightHandSideNorm = std::sqrt(
+            std::max(0.0, computeDeterministicSimdDotProduct(rightHandSide, rightHandSide, dotScratch, workQueue)));
+        initialResidualNorm = rightHandSideNorm;
+    } else {
+        multiplyScalarMatrix(matrixView, solutionInOut, matrixProduct, workQueue);
+        dispatchConjugateGradientChunks(count, workQueue,
+                                        [&](std::size_t /*chunkIndex*/, std::size_t begin, std::size_t end) noexcept {
+                                            for (std::size_t index = begin; index < end; ++index) {
+                                                residualData[index] = rightHandSideData[index] - productData[index];
+                                            }
+                                        });
+        rightHandSideNorm = std::sqrt(
+            std::max(0.0, computeDeterministicSimdDotProduct(rightHandSide, rightHandSide, dotScratch, workQueue)));
+        initialResidualNorm =
+            std::sqrt(std::max(0.0, computeDeterministicSimdDotProduct(residual, residual, dotScratch, workQueue)));
+    }
     const double targetResidualNorm = relativeResidualTolerance * rightHandSideNorm;
     if (!(rightHandSideNorm > 0.0) || initialResidualNorm <= targetResidualNorm) {
         return 0U;
@@ -184,7 +196,7 @@ std::uint32_t solveScalarMultigridConjugateGradient(const ScalarMatrixView& matr
             } else {
                 workspaceInOut.multigridHierarchy.reset();
             }
-        } else {
+        } else if (diagonalChanged) {
             refreshScalarMultigridFinestInverseDiagonals(matrixView, *workspaceInOut.multigridHierarchy, workQueue);
         }
     } else {
@@ -229,8 +241,8 @@ std::uint32_t solveScalarMultigridConjugateGradient(const ScalarMatrixView& matr
             break;
         }
         const double stepLength = residualDotPreconditioned / denominator;
-        const std::size_t chunkCount = std::max<std::size_t>(1U, (count + parallelConjugateGradientChunkSize - 1U) /
-                                                                     parallelConjugateGradientChunkSize);
+        const std::size_t chunkSize = chooseConjugateGradientChunkSize(count);
+        const std::size_t chunkCount = std::max<std::size_t>(1U, (count + chunkSize - 1U) / chunkSize);
         dotScratch.resize(chunkCount);
         dispatchConjugateGradientChunks(
             count, workQueue, [&](std::size_t chunkIndex, std::size_t begin, std::size_t end) noexcept {

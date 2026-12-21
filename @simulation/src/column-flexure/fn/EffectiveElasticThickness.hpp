@@ -59,7 +59,6 @@ namespace derivean::simulation::columnFlexure {
 
     const auto brittleSupport = planetColumns::computeContinentalBrittleSupport(columns, columnIndex);
     const double crustElasticMeters = solidFraction * brittleSupport.brittleCrustThicknessMeters;
-    const double mantleElasticMeters = std::max(0.0, oceanicElasticThickness - totalCrustThickness);
 
     const double mohoDepthFraction = std::clamp(totalCrustThickness / std::max(thermalLidMeters, 1000.0), 0.0, 1.0);
     const double conductiveMohoKelvin =
@@ -70,6 +69,17 @@ namespace derivean::simulation::columnFlexure {
         (2.0 * columnTectonics::continentalCrustThermalConductivityWattsPerMeterKelvin);
     const double mohoTemperatureKelvin =
         std::min(mantleTemperature, conductiveMohoKelvin + radiogenicSelfHeatingKelvin);
+
+    // Sub-Moho mantle elastic core thickness follows the continuous radiogenic geotherm from T_Moho to T_mantle
+    // across (H_L - H_crust), collapsing smoothly to 0 in hot thickened radiogenic orogens where T_Moho >= T_e,mantle
+    // while reducing identically to max(0, oceanicElasticThickness - H_crust) when radiogenic self-heating is zero.
+    const double mantleLidThicknessMeters = std::max(0.0, thermalLidMeters - totalCrustThickness);
+    const double subMohoTemperatureSpan = std::max(0.0, mantleTemperature - mohoTemperatureKelvin);
+    const double mantleElasticMeters =
+        (mohoTemperatureKelvin < mantleElasticIsothermKelvin && subMohoTemperatureSpan > 1.0)
+            ? (solidFraction * mantleLidThicknessMeters *
+               std::clamp((mantleElasticIsothermKelvin - mohoTemperatureKelvin) / subMohoTemperatureSpan, 0.0, 1.0))
+            : 0.0;
 
     const double mohoCouplingFraction =
         0.5 * (1.0 - std::tanh((mohoTemperatureKelvin - mohoMechanicalDecouplingMidpointKelvin) /
@@ -109,7 +119,7 @@ namespace derivean::simulation::columnFlexure {
     if (!(flexuralRigidityNewtonMeters > 0.0)) {
         return 0.0;
     }
-    return std::pow((4.0 * flexuralRigidityNewtonMeters) / restoringStiffness, 0.25);
+    return std::sqrt(std::sqrt((4.0 * flexuralRigidityNewtonMeters) / restoringStiffness));
 }
 
 // Smooth viscoelastic Maxwell flexural relaxation timescale tau_flex [s] (Beaumont 1981; Watts 2001 Ch. 6).

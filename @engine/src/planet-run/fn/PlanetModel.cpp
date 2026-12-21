@@ -29,7 +29,7 @@ PlanetModel::Result publishSnapshot(Snapshot state, const Snapshot* previous = n
 } // namespace
 
 PlanetModel::Result PlanetModel::initialize(Configuration configuration, std::uint64_t runIdentity,
-                                            std::stop_token cancellation, core::WorkQueue& /*queue*/) try {
+                                            std::stop_token cancellation, core::WorkQueue& queue) try {
     if (auto valid = checkConfiguration(configuration); !valid) {
         return std::unexpected(std::move(valid.error()));
     }
@@ -43,8 +43,8 @@ PlanetModel::Result PlanetModel::initialize(Configuration configuration, std::ui
         return std::unexpected(std::move(initialized.error()));
     }
 
-    const auto balance = simulation::planetColumns::computePlanetColumnBalance(*initialized);
-    const auto reference = simulation::planetColumns::computeSurfaceReference(*initialized);
+    const auto balance = simulation::planetColumns::computePlanetColumnBalance(*initialized, &queue);
+    const auto reference = simulation::planetColumns::computeSurfaceReference(*initialized, &queue);
     auto sharedColumns = std::make_shared<const simulation::planetColumns::PlanetColumns>(std::move(*initialized));
     auto sample = std::make_shared<const PlanetSample>(PlanetSample{std::move(sharedColumns), *boundary});
     return publishSnapshot(Snapshot{runIdentity, std::move(sample), balance, reference,
@@ -70,6 +70,7 @@ PlanetModel::Result PlanetModel::advance(const Snapshot& base, const simulation:
         .historyLedger = runHistory ? &runHistory->ledger : nullptr,
         .historyRunIdentifier = base.runIdentity,
         .historyPublishSequence = nextPublishSequence,
+        .precomputedCommittedBalance = &base.balance,
     };
     auto step = simulation::planetEvolution::advancePlanetColumns(*base.sample->columns, prepared.physical, inputs);
     if (!step) {
@@ -78,7 +79,7 @@ PlanetModel::Result PlanetModel::advance(const Snapshot& base, const simulation:
                                            prepared.physical.durationSeconds.str(), step.error()));
     }
 
-    const auto reference = simulation::planetColumns::computeSurfaceReference(step->columns);
+    const auto reference = simulation::planetColumns::computeSurfaceReference(step->columns, &queue);
     auto sharedColumns = std::make_shared<const simulation::planetColumns::PlanetColumns>(std::move(step->columns));
     auto sample = std::make_shared<const PlanetSample>(PlanetSample{std::move(sharedColumns), prepared.after});
     return publishSnapshot(Snapshot{base.runIdentity, std::move(sample), step->balance, reference, base.version,

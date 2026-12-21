@@ -14,10 +14,10 @@ void recordCommittedInterval(const planetRun::Snapshot& before, planetRun::Snaps
         after.lastInterval.reset();
         return;
     }
-    after.lastInterval.emplace(planetRun::describeRevision(before), planetRun::describeRevision(after),
-                               static_cast<std::size_t>(original->columnCount()) + 1U,
-                               static_cast<std::size_t>(candidate->columnCount()) + 1U,
-                               compareMaterialEndpoints(*original, *candidate), 0.0, remapAllowanceJoules);
+    after.lastInterval.emplace(
+        planetRun::describeRevision(before), planetRun::describeRevision(after),
+        static_cast<std::size_t>(original->columnCount()) + 1U, static_cast<std::size_t>(candidate->columnCount()) + 1U,
+        compareMaterialEndpointsFromBalances(before.balance, after.balance), 0.0, remapAllowanceJoules);
 } catch (...) {
     after.lastInterval.reset();
 }

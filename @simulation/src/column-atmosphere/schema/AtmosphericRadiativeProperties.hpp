@@ -6,6 +6,7 @@ namespace derivean::simulation::columnAtmosphere {
 struct AtmosphericRadiativeProperties {
     double infraredOpticalDepth = 0.0;
     double greenhouseBlanketingFactor = 1.0;
+    double atmosphericShortwaveAlbedo = 0.0;
     double effectiveBondAlbedo = 0.08;
     double meridionalHeatTransportFactor = 0.0;
     double steamSaturationFraction = 0.0;

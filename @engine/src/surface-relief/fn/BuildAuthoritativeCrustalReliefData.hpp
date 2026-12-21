@@ -45,9 +45,10 @@ struct AuthoritativeCrustalReliefData {
 };
 
 [[nodiscard]] AuthoritativeCrustalReliefData buildAuthoritativeCrustalReliefData(const planetRun::Snapshot& snapshot,
-                                                                                 core::WorkQueue* workQueue = nullptr);
+                                                                                 core::WorkQueue* workQueue = nullptr,
+                                                                                 bool buildImpactSpatialIndex = true);
 
 [[nodiscard]] std::shared_ptr<const AuthoritativeCrustalReliefData> acquireAuthoritativeCrustalReliefData(
-    const planetRun::Snapshot& snapshot, core::WorkQueue* workQueue = nullptr);
+    const planetRun::Snapshot& snapshot, core::WorkQueue* workQueue = nullptr, bool requireImpactSpatialIndex = true);
 
 } // namespace derivean::engine::surfaceExplorer

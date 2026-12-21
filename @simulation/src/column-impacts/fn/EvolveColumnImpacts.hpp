@@ -3,11 +3,13 @@
 #include "column-impacts/schema/ColumnImpactStepSummary.hpp"
 #include "column-impacts/schema/ColumnImpactSurfaceResurfacing.hpp"
 #include "column-impacts/schema/NewlyCreatedMacroCraters.hpp"
+#include "crustal-impacts/schema/PhysicalBolideImpactEvent.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "sample-time/schema/PhysicalInterval.hpp"
 
 #include <cstdint>
 #include <expected>
+#include <span>
 #include <stop_token>
 #include <string>
 #include <vector>
@@ -21,6 +23,11 @@ namespace derivean::simulation::columnImpacts {
 // Initializes ImpactCraterCatalog arrays on PlanetColumns to match the carrier VoronoiSphereGrid and initial thermal
 // competence (even generation for solid crust, odd generation for super-solidus magma ocean).
 void initializeColumnImpactCatalog(planetColumns::PlanetColumns& columns) noexcept;
+
+// Generates the sorted deterministic stream of incoming bolide events inside exact [begin, end) once per coupled step
+// so sub-windowed magma-ocean evolution can slice contiguous arrival spans without regenerating 25 kyr stream buckets.
+[[nodiscard]] std::vector<crustalImpacts::PhysicalBolideImpactEvent> generateColumnBolideEventsInInterval(
+    const planetColumns::PlanetColumns& columns, const time::PhysicalInterval& interval);
 
 // Enumerates sorted unique whole-second arrival timestamps of incoming bolides inside exact [begin, end) so rapid
 // fluid-lid solidification sub-windows can advance thermal state cleanly to each phase-crossing impact's arrival time.
@@ -40,6 +47,13 @@ void initializeColumnImpactCatalog(planetColumns::PlanetColumns& columns) noexce
 // PlanetColumns copy and discard it entirely on error or cancellation, avoiding redundant candidate cloning.
 [[nodiscard]] std::expected<ColumnImpactStepSummary, std::string> applyIncomingColumnBolidesToCandidate(
     planetColumns::PlanetColumns& candidateColumns, const time::PhysicalInterval& interval,
+    NewlyCreatedMacroCraters* newlyCreatedOut = nullptr, std::stop_token cancellation = {},
+    core::WorkQueue* workQueue = nullptr);
+
+// Applies a pre-generated span of bolide impact events directly to a disposable candidate PlanetColumns, refreshing
+// hydrostatic atmosphere pressures per bolide and radiative transfer once at the end of the batch.
+[[nodiscard]] std::expected<ColumnImpactStepSummary, std::string> applyBolideImpactEventsToCandidate(
+    planetColumns::PlanetColumns& candidateColumns, std::span<const crustalImpacts::PhysicalBolideImpactEvent> events,
     NewlyCreatedMacroCraters* newlyCreatedOut = nullptr, std::stop_token cancellation = {},
     core::WorkQueue* workQueue = nullptr);
 

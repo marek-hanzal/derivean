@@ -4,6 +4,7 @@
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <span>
 #include <vector>
@@ -12,6 +13,19 @@ namespace derivean::simulation::planetColumns {
 
 inline constexpr std::size_t deterministicColumnChunkSize = 512U;
 inline constexpr std::size_t deterministicEdgeChunkSize = 1024U;
+inline constexpr std::size_t deterministicLargeColumnChunkSize = 1281U;
+inline constexpr std::size_t deterministicLargeEdgeChunkSize = 3840U;
+inline constexpr std::size_t deterministicStackChunkCapacity = 128U;
+
+// Selects a chunk size solely from itemCount (independent of thread count) so L6 (40,962 cells / 122,880 edges)
+// divides cleanly into 32 balanced work chunks with zero tail imbalance while preserving bitwise 1T == NT parity.
+[[nodiscard]] inline std::size_t chooseDeterministicColumnChunkSize(std::size_t cellCount) noexcept {
+    return cellCount >= 16384U ? deterministicLargeColumnChunkSize : deterministicColumnChunkSize;
+}
+
+[[nodiscard]] inline std::size_t chooseDeterministicEdgeChunkSize(std::size_t edgeCount) noexcept {
+    return edgeCount >= 49152U ? deterministicLargeEdgeChunkSize : deterministicEdgeChunkSize;
+}
 
 [[nodiscard]] inline std::size_t computeDeterministicChunkCount(std::size_t itemCount, std::size_t chunkSize) noexcept {
     if (itemCount == 0U || chunkSize == 0U) {
@@ -56,13 +70,24 @@ inline void dispatchDeterministicChunks(std::size_t itemCount, std::size_t chunk
                                                           std::span<const double> values, double fallbackValue,
                                                           core::WorkQueue* workQueue = nullptr) {
     const std::size_t cellCount = std::min(cellSolidAnglesSteradians.size(), values.size());
-    const std::size_t chunkCount = computeDeterministicChunkCount(cellCount, deterministicColumnChunkSize);
+    const std::size_t chunkSize = chooseDeterministicColumnChunkSize(cellCount);
+    const std::size_t chunkCount = computeDeterministicChunkCount(cellCount, chunkSize);
     if (chunkCount == 0U) {
         return fallbackValue;
     }
-    std::vector<double> chunkWeightedSum(chunkCount, 0.0);
-    std::vector<double> chunkSolidAngle(chunkCount, 0.0);
-    dispatchDeterministicChunks(cellCount, deterministicColumnChunkSize, workQueue,
+    std::array<double, deterministicStackChunkCapacity> stackWeightedSum{};
+    std::array<double, deterministicStackChunkCapacity> stackSolidAngle{};
+    std::vector<double> heapWeightedSum;
+    std::vector<double> heapSolidAngle;
+    double* chunkWeightedSum = stackWeightedSum.data();
+    double* chunkSolidAngle = stackSolidAngle.data();
+    if (chunkCount > deterministicStackChunkCapacity) {
+        heapWeightedSum.assign(chunkCount, 0.0);
+        heapSolidAngle.assign(chunkCount, 0.0);
+        chunkWeightedSum = heapWeightedSum.data();
+        chunkSolidAngle = heapSolidAngle.data();
+    }
+    dispatchDeterministicChunks(cellCount, chunkSize, workQueue,
                                 [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
                                     world::CompensatedSum localWeighted{};
                                     world::CompensatedSum localSolidAngle{};
@@ -74,8 +99,10 @@ inline void dispatchDeterministicChunks(std::size_t itemCount, std::size_t chunk
                                     chunkWeightedSum[chunkIndex] = world::combined(localWeighted);
                                     chunkSolidAngle[chunkIndex] = world::combined(localSolidAngle);
                                 });
-    const double totalSolidAngle = sumDeterministicChunkTotals(chunkSolidAngle);
-    return totalSolidAngle > 0.0 ? (sumDeterministicChunkTotals(chunkWeightedSum) / totalSolidAngle) : fallbackValue;
+    const double totalSolidAngle = sumDeterministicChunkTotals(std::span<const double>(chunkSolidAngle, chunkCount));
+    return totalSolidAngle > 0.0
+               ? (sumDeterministicChunkTotals(std::span<const double>(chunkWeightedSum, chunkCount)) / totalSolidAngle)
+               : fallbackValue;
 }
 
 } // namespace derivean::simulation::planetColumns

@@ -17,6 +17,6 @@ struct alignas(16) PlanetSurfaceSkyUniforms {
     AtmosphericOpticalUniforms atmosphericOptics{};
 };
 
-static_assert(sizeof(PlanetSurfaceSkyUniforms) == 832U);
+static_assert(sizeof(PlanetSurfaceSkyUniforms) == 896U);
 
 } // namespace derivean::render::world

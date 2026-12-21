@@ -11,7 +11,7 @@ class WorkQueue;
 
 namespace derivean::simulation::sphericalMultigrid {
 
-inline constexpr std::uint32_t parallelBlockSmoothingCellThreshold = 2048U;
+inline constexpr std::uint32_t parallelBlockSmoothingCellThreshold = 4096U;
 
 void runBlockGaussSeidelSweep(const ScaledFloatTangentBlockMatrix& matrix, std::span<const float> rightHandSide,
                               std::span<float> solution, bool reverse) noexcept;

@@ -15,7 +15,7 @@ namespace derivean::simulation::columnImpacts {
     const world::voronoiSphere::VoronoiSphereGrid& grid, std::span<const core::Vector3Double> cellPlateVelocityVectors,
     const core::Vector3Double& unitDirection, std::uint32_t& triangleHintInOut) noexcept {
     const auto location =
-        world::voronoiSphere::locateDelaunayBarycentricWithHint(grid, unitDirection, triangleHintInOut);
+        world::voronoiSphere::locateDelaunayBarycentricWithHint(grid, unitDirection, triangleHintInOut, false);
     core::Vector3Double blendedVelocity{};
     core::Vector3Double blendedPosition{};
     for (std::size_t corner = 0U; corner < 3U; ++corner) {

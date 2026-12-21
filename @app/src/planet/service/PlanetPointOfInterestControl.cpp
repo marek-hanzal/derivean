@@ -24,6 +24,7 @@ PlanetControl::Result PlanetControl::focusPointOfInterest(
         .surfaceDirectionUnit = unitDirection,
         .columnIndex = columnIndex,
         .depthMeters = 0.0,
+        .followsSurfaceDepth = true,
     };
 
     constexpr double radiansPerDegree = std::numbers::pi / 180.0;

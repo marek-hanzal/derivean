@@ -39,6 +39,12 @@ namespace derivean::simulation::columnImpacts {
 
 [[nodiscard]] inline double computeColumnSolidCrustCompetence(const planetColumns::PlanetColumns& columns,
                                                               std::uint32_t cellIndex) noexcept {
+    // Minimum possible solidus across basalt (1320 K), felsic (1120 K), and iron (1811 K) is felsicSolidus;
+    // at liquidFraction == 0.0, smoothMeltMobilityFactor(0.0) = 7.69e-13 < 0.25 -> competence is identically 1.0.
+    if (columns.surfaceTemperatureKelvin[cellIndex] <= planetColumns::felsicSolidusTemperatureKelvin &&
+        columns.surfaceLiquidFraction[cellIndex] == 0.0) {
+        return 1.0;
+    }
     const auto bulk = planetColumns::computeColumnCrustBulkProperties(columns, cellIndex);
     const auto phase = planetColumns::computeCrustPhaseProperties(bulk.felsicMassFraction, bulk.ironMassFraction);
     const double fluidMobility = columnThermal::smoothMeltMobilityFactor(columns.surfaceLiquidFraction[cellIndex]);
@@ -67,6 +73,8 @@ namespace derivean::simulation::columnImpacts {
     target.surfaceFluidMobilityFactor =
         columnThermal::smoothMeltMobilityFactor(columns.surfaceLiquidFraction[cellIndex]);
     target.lithosphereThicknessMeters = columns.lithosphereThicknessMeters[cellIndex];
+    target.localPlasticDamage =
+        cellIndex < columns.brittleDamage.size() ? std::clamp(columns.brittleDamage[cellIndex], 0.0, 1.0) : 0.0;
     return target;
 }
 

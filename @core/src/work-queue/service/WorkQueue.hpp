@@ -79,12 +79,12 @@ class WorkQueue final {
         std::mutex failureMutex;
         std::exception_ptr failure;
         const auto consume = [&]() noexcept {
-            auto index = next.load(std::memory_order_relaxed);
-            while (index < count) {
-                const auto end = index + std::min(count - index, claim);
-                if (!next.compare_exchange_weak(index, end, std::memory_order_relaxed)) {
-                    continue;
+            for (;;) {
+                auto index = next.fetch_add(claim, std::memory_order_relaxed);
+                if (index >= count) {
+                    return;
                 }
+                const auto end = std::min(count, index + claim);
                 try {
                     for (; index < end; ++index) {
                         if (index >= failedIndex.load(std::memory_order_relaxed)) {
@@ -103,7 +103,6 @@ class WorkQueue final {
                     }
                     return;
                 }
-                index = next.load(std::memory_order_relaxed);
             }
         };
         dispatch(consume);

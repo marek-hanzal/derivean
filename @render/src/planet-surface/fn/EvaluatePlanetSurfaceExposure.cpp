@@ -3,6 +3,7 @@
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "work-queue/service/WorkQueue.hpp"
+#include "world/fn/ComputeAtmosphericOpticalUniforms.hpp"
 #include "world/fn/PhysicalCameraExposure.hpp"
 
 #include <algorithm>
@@ -71,6 +72,33 @@ float evaluatePlanetSurfaceCameraExposure(
                                                                   skyLayout.sunDirectionAndIrradianceScale.y,
                                                                   skyLayout.sunDirectionAndIrradianceScale.z});
     const double solarIrradianceScale = std::max(0.0, static_cast<double>(skyLayout.sunDirectionAndIrradianceScale.w));
+
+    // Include atmospheric lower-boundary thermal underglow in sky metering so incandescent magma-ocean skies
+    // (T > 550 K) stop down smoothly without clipping to white; strictly 0.0 for cold or airless worlds.
+    double atmosphericSkyThermalLuminance = 0.0;
+    if (options.daylightEnabled && options.surfaceAtmosphericPressureScale > 0.0f) {
+        const auto resolvedOptics =
+            resolveAtmosphericOpticalUniforms(options.surfaceAtmosphericPressureScale, options.atmosphericOptics);
+        const glm::vec3 lowerThermalRadiance =
+            glm::max(glm::vec3(resolvedOptics.lowerBoundaryThermalRadianceAndFogExtinction), glm::vec3{0.0f});
+        if (std::max({lowerThermalRadiance.x, lowerThermalRadiance.y, lowerThermalRadiance.z}) > 1.0e-5f) {
+            const glm::vec3 rayleigh =
+                glm::max(glm::vec3(resolvedOptics.rayleighOpticalDepthAndMieAsymmetry), glm::vec3{0.0f});
+            const glm::vec3 mie =
+                glm::max(glm::vec3(resolvedOptics.mieOpticalDepthAndMultiScatterWeight), glm::vec3{0.0f});
+            const glm::vec3 absorption =
+                glm::max(glm::vec3(resolvedOptics.absorptionOpticalDepthAndSkyIrradianceBoost), glm::vec3{0.0f});
+            const glm::vec3 extinction = rayleigh + mie + absorption;
+            const glm::vec3 singleScatterAlbedo = (rayleigh + mie) / glm::max(extinction, glm::vec3{1.0e-6f});
+            const double meanExtinction = (static_cast<double>(extinction.x) + static_cast<double>(extinction.y) +
+                                           static_cast<double>(extinction.z)) /
+                                          3.0;
+            const double skyScatteringOpacity = 1.0 - std::exp(-meanExtinction);
+            atmosphericSkyThermalLuminance =
+                0.45 * skyScatteringOpacity * computeRec709LinearLuminance(lowerThermalRadiance * singleScatterAlbedo);
+        }
+    }
+    const double meteredSkyLuminance = backgroundSpaceSkyLuminance + atmosphericSkyThermalLuminance;
 
     const double halfFieldOfViewRadians = std::atan(static_cast<double>(tangentHalfFieldOfView));
     const double maximumVerticalAngleRadians =
@@ -164,7 +192,7 @@ float evaluatePlanetSurfaceCameraExposure(
 
             const double skyWeight = std::max(0.0, bandTotalWeight - groundWeight);
             if (skyWeight > 0.0) {
-                localLuminanceSum += skyWeight * backgroundSpaceSkyLuminance;
+                localLuminanceSum += skyWeight * meteredSkyLuminance;
             }
             localWeightSum += groundWeight + skyWeight;
         }

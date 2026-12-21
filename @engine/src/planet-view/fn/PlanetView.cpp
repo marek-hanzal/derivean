@@ -1,4 +1,4 @@
-// Cohesive planet-view camera, flat-map projection, sphere picking, and authoritative surface inspection (~419 lines).
+// Cohesive planet-view camera, flat-map projection, sphere picking, and authoritative surface inspection (~425 lines).
 #include "planet-view/fn/PlanetView.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -258,14 +258,16 @@ Reading inspectPosition(const planetRun::Snapshot& snapshot, const core::Vector3
                 {basaltComponent, basaltMass * (1.0 - liquidFraction), basaltMass * liquidFraction,
                  (basaltMass * (1.0 - liquidFraction)) / referenceBasaltDensityKilogramsPerCubicMeter,
                  (basaltMass * liquidFraction) / referenceBasaltDensityKilogramsPerCubicMeter,
-                 crustSpecificHeatCapacityJoulesPerKilogramKelvin * reading.temperatureKelvin});
+                 crustSpecificHeatCapacityJoulesPerKilogramKelvin * reading.temperatureKelvin +
+                     liquidFraction * basaltLatentHeatOfFusionJoulesPerKilogram});
         }
         if (felsicMass > 0.0) {
             reading.components.push_back(
                 {felsicComponent, felsicMass * (1.0 - liquidFraction), felsicMass * liquidFraction,
                  (felsicMass * (1.0 - liquidFraction)) / referenceFelsicDensityKilogramsPerCubicMeter,
                  (felsicMass * liquidFraction) / referenceFelsicDensityKilogramsPerCubicMeter,
-                 crustSpecificHeatCapacityJoulesPerKilogramKelvin * reading.temperatureKelvin});
+                 crustSpecificHeatCapacityJoulesPerKilogramKelvin * reading.temperatureKelvin +
+                     liquidFraction * felsicLatentHeatOfFusionJoulesPerKilogram});
         }
         if (surfaceIronMass > 0.0) {
             reading.components.push_back({ironComponent, surfaceIronMass, 0.0,
@@ -309,6 +311,7 @@ std::expected<Selection, std::string> selectAtPosition(const planetRun::Snapshot
         .surfaceDirectionUnit = unitDirection,
         .columnIndex = columnIndex,
         .depthMeters = radiusMeters <= surfaceRadius ? (surfaceRadius - radiusMeters) : 0.0,
+        .followsSurfaceDepth = false,
     };
 }
 
@@ -334,6 +337,7 @@ std::expected<Selection, std::string> selectAtDepth(const planetRun::Snapshot& s
         .surfaceDirectionUnit = unitDirection,
         .columnIndex = columnIndex,
         .depthMeters = depthMeters,
+        .followsSurfaceDepth = true,
     };
 }
 
@@ -376,6 +380,7 @@ std::expected<Selection, std::string> pickScreen(const planetRun::Snapshot& snap
             .surfaceDirectionUnit = unitDirection,
             .columnIndex = columnIndex,
             .depthMeters = 0.0,
+            .followsSurfaceDepth = true,
         };
     }
 
@@ -413,6 +418,7 @@ std::expected<Selection, std::string> pickScreen(const planetRun::Snapshot& snap
         .surfaceDirectionUnit = unitDirection,
         .columnIndex = columnIndex,
         .depthMeters = 0.0,
+        .followsSurfaceDepth = true,
     };
 }
 

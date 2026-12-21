@@ -141,14 +141,17 @@ struct LowerCrustalSpreadingWorkspace {
         return 0U;
     }
     const std::size_t baseSlot = static_cast<std::size_t>(columnIndex) * 6U;
-    std::uint8_t continentalNeighbors = 0U;
+    std::uint8_t openNeighbors = 0U;
     for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
         const std::uint32_t neighborIndex = compactGeometry.cellIncidentNeighbors[baseSlot + slot];
-        if (columns.felsicThicknessMeters[neighborIndex] >= trappedBasinNeighborFelsicThresholdMeters) {
-            ++continentalNeighbors;
+        if (columns.felsicThicknessMeters[neighborIndex] < trappedBasinNeighborFelsicThresholdMeters) {
+            ++openNeighbors;
+            if (openNeighbors > trappedBasinMaximumOpenNeighbors) {
+                return 0U;
+            }
         }
     }
-    return (continentalNeighbors + trappedBasinMaximumOpenNeighbors >= neighborCount) ? 1U : 0U;
+    return 1U;
 }
 
 // Evaluates raw signed spreading mass transfer (+ = first -> second) across one edge using compact 32 B metrics.

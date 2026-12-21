@@ -47,6 +47,7 @@ struct ActiveSetSignTransitionCounts {
 [[nodiscard]] std::uint32_t solveScalarMultigridConjugateGradient(
     const ScalarMatrixView& matrixView, std::uint32_t subdivisionLevel, std::span<const double> rightHandSide,
     std::span<double> solutionInOut, double relativeResidualTolerance, std::uint32_t maximumIterations,
-    bool rebuildHierarchy, ScalarConjugateGradientWorkspace& workspaceInOut, core::WorkQueue* workQueue = nullptr);
+    bool rebuildHierarchy, ScalarConjugateGradientWorkspace& workspaceInOut, core::WorkQueue* workQueue = nullptr,
+    bool initialSolutionIsZero = false, bool diagonalChanged = true);
 
 } // namespace derivean::simulation::sphericalMultigrid

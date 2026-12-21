@@ -2,6 +2,7 @@
 
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
 #include "column-atmosphere/schema/PlanetAtmosphereState.hpp"
+#include "world/fn/PhysicalCameraExposure.hpp"
 #include "world/schema/AtmosphericOpticalUniforms.hpp"
 
 #include <algorithm>
@@ -11,14 +12,27 @@
 
 namespace derivean::render::world {
 
-// Computes composition-driven atmospheric scattering, real condensate Mie optical depth, and multiple-scattering tint
-// strictly from authoritative PlanetAtmosphereState partial pressures, gravity, molar mass, and condensate fractions
-// (zero fabricated particulate aerosols for particle-free CO2/N2 gas).
-// References: Sneep & Ubachs (2005) Table 2 (N2, CO2); Harvey, Gallagher & Levelt Sengers (1998) (H2O refractivity);
-// Bruneton & Neyret (2008); Hillaire (2020) multi-scattering approximation (docs/credits.md).
+namespace detail {
+
+[[nodiscard]] inline double smoothOpticalStep(double edgeZero, double edgeOne, double value) noexcept {
+    if (edgeOne <= edgeZero) {
+        return value >= edgeOne ? 1.0 : 0.0;
+    }
+    const double normalized = std::clamp((value - edgeZero) / (edgeOne - edgeZero), 0.0, 1.0);
+    return normalized * normalized * (3.0 - 2.0 * normalized);
+}
+
+} // namespace detail
+
+// Computes composition-driven atmospheric scattering, real condensate Mie optical depth, multiple-scattering tint,
+// lower-boundary Planck magma-ocean underglow, height-stratified volumetric ground fog, and authoritative H2O /
+// silicate volumetric cloud deck parameters strictly from PlanetAtmosphereState and mean surface temperature
+// (strictly 0.0 in vacuum or particle-free dry air).
+// References: Sneep & Ubachs (2005) Table 2; Harvey, Gallagher & Levelt Sengers (1998); Bruneton & Neyret (2008);
+// Hillaire (2020); Chandrasekhar (1960); Eddington (1916); Schneider & Vos (2015) (docs/credits.md).
 [[nodiscard]] inline AtmosphericOpticalUniforms computeAtmosphericOpticalUniformsFromPlanet(
-    const simulation::columnAtmosphere::PlanetAtmosphereState& atmosphere,
-    double surfaceGravityMetersPerSecondSquared) noexcept {
+    const simulation::columnAtmosphere::PlanetAtmosphereState& atmosphere, double surfaceGravityMetersPerSecondSquared,
+    double meanSurfaceTemperatureKelvin = 0.0) noexcept {
     using namespace simulation::columnAtmosphere;
     AtmosphericOpticalUniforms uniforms{};
     const double totalPressure = atmosphere.surfacePressurePascals;
@@ -35,9 +49,7 @@ namespace derivean::render::world {
     const double silicateFraction =
         std::clamp(atmosphere.silicateVaporPartialPressurePascals / totalPressure, 0.0, 1.0);
 
-    // Composition-weighted molecular Rayleigh scattering cross-section relative to N2 (Sneep & Ubachs 2005 Table 2 for
-    // N2 = 1.00x and CO2 = 2.50x; Harvey et al. 1998 refractivity scaling for H2O = 0.72x; high-T polarizability
-    // estimate 3.20x with +/-50% uncertainty for silicate vapor), scaled by column number density P / (mu * g).
+    // Composition-weighted molecular Rayleigh scattering cross-section relative to N2 scaled by P / (mu * g).
     const double relativeCrossSection = nitrogenFraction * nitrogenRelativeRayleighCrossSection +
                                         carbonDioxideFraction * carbonDioxideRelativeRayleighCrossSection +
                                         waterFraction * waterVaporRelativeRayleighCrossSection +
@@ -47,14 +59,11 @@ namespace derivean::render::world {
         (earthReferenceAirMolarMassKilogramsPerMole / std::max(atmosphere.meanMolarMassKilogramsPerMole, 0.002));
     const double rayleighMultiplier = std::max(0.0, columnNumberRatio * relativeCrossSection);
 
-    // Earth 1-bar reference vertical Rayleigh optical depths at RGB wavelengths (Bruneton & Neyret 2008).
     const glm::vec3 baseEarthRayleigh{0.04872f, 0.11340f, 0.27804f};
     const glm::vec3 rayleighOpticalDepth = baseEarthRayleigh * static_cast<float>(rayleighMultiplier);
 
     // Authoritative condensate Mie scattering ONLY when real condensable species are present (zero fabricated CO2/dry
-    // particulate aerosols):
-    // - Condensing H2O steam / clouds: neutral white cloud droplet scattering (g ~ 0.78)
-    // - Condensing silicate rock vapor (> 2200 K): high-temperature mineral condensate droplets
+    // particulate aerosols).
     const double steamWeight = std::clamp(atmosphere.steamSaturationFraction, 0.0, 1.0);
     const double silicateCondensate = std::clamp(atmosphere.silicateCondensateFraction, 0.0, 1.0);
     const double steamMieScale = 0.55 * steamWeight * std::min(1.0, pressureScale * 0.5);
@@ -70,16 +79,9 @@ namespace derivean::render::world {
         static_cast<float>(totalMieScalar);
 
     const float mieAsymmetry = static_cast<float>(std::clamp(0.78 - 0.14 * silicateSpectrumBlend, 0.60, 0.80));
-
-    // Abiotic particle-free N2/CO2/H2O atmospheres carry zero O3 or fabricated UV-absorbing aerosols; only genuine
-    // condensing silicate mineral droplets introduce short-wavelength mineral absorption.
     const glm::vec3 condensateAbsorption =
         glm::vec3{0.015f, 0.055f, 0.19f} * static_cast<float>(0.85 * silicateCondensate);
 
-    // Physical multiple-scattering optical weight and conservative-scattering color (Hillaire 2020):
-    // - Optically thin pure gas (tau << 1): Rayleigh blue multiple-scattering fill
-    // - Optically thick conservative Rayleigh gas or H2O steam clouds (tau_R,red >> 1): approaches neutral white
-    // - Condensing high-temperature silicate vapor (> 2200 K): warm mineral-tinted condensate scatter
     const glm::vec3 totalVerticalExtinction = rayleighOpticalDepth + mieOpticalDepth + condensateAbsorption;
     const double meanVerticalOpticalDepth =
         (static_cast<double>(totalVerticalExtinction.x) + static_cast<double>(totalVerticalExtinction.y) +
@@ -98,11 +100,71 @@ namespace derivean::render::world {
     multiScatterTint = glm::mix(multiScatterTint, silicateCondensateTint,
                                 static_cast<float>(std::clamp(0.90 * silicateCondensate, 0.0, 0.92)));
 
-    // Exact Beer-Lambert direct solar beam transmittance exp(-tau_mean) (zero artificial transmission floor) paired
-    // with diffuse multiple-scattered sky-dome irradiance for optically thick atmospheres.
     const double skyIrradianceBoost =
         std::clamp(0.08 * std::min(pressureScale, 1.0) + 0.56 * multiScatterWeight, 0.0, 0.64);
     const double surfaceDirectSunTransmittance = std::clamp(std::exp(-meanVerticalOpticalDepth), 0.0, 1.0);
+
+    // Lower-boundary Planck blackbody thermal emission matching terrain emission units (strictly 0 when T <= 550 K).
+    // Modulates by the effective open-radiator fraction of a partially crusted magma ocean (Hon et al. 1994; Davies
+    // 1996), rising smoothly to 1.0 above 3200 K where stable solid crust plates cannot persist.
+    constexpr float referenceSilicateEmissivity = 0.94f;
+    const float effectiveThermalRadiatorFraction =
+        static_cast<float>(0.25 + 0.75 * detail::smoothOpticalStep(1800.0, 3200.0, meanSurfaceTemperatureKelvin));
+    const glm::vec3 lowerBoundaryThermalRadiance =
+        meanSurfaceTemperatureKelvin > 550.0 ? (computePhysicalBlackbodyLinearColor(meanSurfaceTemperatureKelvin) *
+                                                (referenceSilicateEmissivity * effectiveThermalRadiatorFraction))
+                                             : glm::vec3{0.0f, 0.0f, 0.0f};
+
+    // Height-stratified volumetric ground fog strictly from real H2O / silicate condensates (0 in vacuum or dry air).
+    const double scaleHeightMeters = std::clamp(atmosphere.scaleHeightMeters, 1000.0, 250'000.0);
+    const double waterPartialPressure = std::max(0.0, atmosphere.waterVaporPartialPressurePascals);
+    const double waterVaporFogLoading = detail::smoothOpticalStep(0.0, 1500.0, waterPartialPressure);
+    const double denseSteamBoost = std::clamp(std::log1p(waterPartialPressure / 2000.0) / 6.0, 0.0, 1.0);
+    const double waterFogExtinctionPerMeter = steamWeight * waterVaporFogLoading * (1.4e-5 + 1.3e-4 * denseSteamBoost);
+    const double silicateFogExtinctionPerMeter = 2.2e-4 * silicateCondensate;
+    const double groundFogExtinctionPerMeter =
+        std::clamp(waterFogExtinctionPerMeter + silicateFogExtinctionPerMeter, 0.0, 4.0e-4);
+    const float silicateFogShare =
+        groundFogExtinctionPerMeter > 0.0
+            ? static_cast<float>(std::clamp(silicateFogExtinctionPerMeter / groundFogExtinctionPerMeter, 0.0, 1.0))
+            : 0.0f;
+    const glm::vec3 groundFogAlbedo =
+        glm::mix(glm::vec3{0.92f, 0.96f, 1.00f}, glm::vec3{0.95f, 0.62f, 0.36f}, silicateFogShare);
+    const float groundFogScaleHeightMeters = static_cast<float>(std::clamp(0.14 * scaleHeightMeters, 350.0, 4500.0));
+
+    // Authoritative 3D volumetric cloud deck (H2O clouds below T_c = 647 K; silicate mineral clouds > 2200 K).
+    // Strictly 0.0 in vacuum or dry particle-free atmospheres (e.g., 55 bar dry CO2).
+    const double waterCloudCoverage =
+        steamWeight * detail::smoothOpticalStep(0.0, 0.25 * standardAtmospherePascals, totalPressure) *
+        detail::smoothOpticalStep(0.0, 250.0, waterPartialPressure) * (0.38 + 0.54 * denseSteamBoost);
+    const double silicateCloudCoverage = 0.82 * silicateCondensate;
+    const double totalCloudCoverage = std::clamp(std::max(waterCloudCoverage, silicateCloudCoverage), 0.0, 0.96);
+
+    float cloudBaseAltitudeMeters = 0.0f;
+    float cloudThicknessMeters = 0.0f;
+    float cloudPeakExtinctionPerMeter = 0.0f;
+    glm::vec3 cloudAlbedo{0.96f, 0.98f, 1.00f};
+    float cloudPhaseAsymmetry = 0.76f;
+    if (totalCloudCoverage > 1.0e-4) {
+        const double cloudSum = waterCloudCoverage + silicateCloudCoverage;
+        const double silicateCloudShare = cloudSum > 0.0 ? std::clamp(silicateCloudCoverage / cloudSum, 0.0, 1.0) : 0.0;
+        const double waterBaseAltitude = std::clamp(0.22 * scaleHeightMeters, 1500.0, 12'000.0);
+        const double waterThickness = std::clamp((0.28 + 0.35 * denseSteamBoost) * scaleHeightMeters, 1600.0, 18'000.0);
+        const double waterExtinction = (0.0042 + 0.0088 * denseSteamBoost) * (2500.0 / waterThickness);
+        const double silicateBaseAltitude = std::clamp(0.65 * scaleHeightMeters, 8000.0, 60'000.0);
+        const double silicateThickness = std::clamp(0.55 * scaleHeightMeters, 6000.0, 45'000.0);
+        const double silicateExtinction = 0.0018 * (10'000.0 / silicateThickness);
+
+        cloudBaseAltitudeMeters = static_cast<float>((1.0 - silicateCloudShare) * waterBaseAltitude +
+                                                     silicateCloudShare * silicateBaseAltitude);
+        cloudThicknessMeters =
+            static_cast<float>((1.0 - silicateCloudShare) * waterThickness + silicateCloudShare * silicateThickness);
+        cloudPeakExtinctionPerMeter =
+            static_cast<float>((1.0 - silicateCloudShare) * waterExtinction + silicateCloudShare * silicateExtinction);
+        cloudAlbedo = glm::mix(glm::vec3{0.96f, 0.98f, 1.00f}, glm::vec3{1.00f, 0.62f, 0.34f},
+                               static_cast<float>(silicateCloudShare));
+        cloudPhaseAsymmetry = static_cast<float>(0.76 - 0.14 * silicateCloudShare);
+    }
 
     uniforms.rayleighOpticalDepthAndMieAsymmetry = glm::vec4{rayleighOpticalDepth, mieAsymmetry};
     uniforms.mieOpticalDepthAndMultiScatterWeight = glm::vec4{mieOpticalDepth, static_cast<float>(multiScatterWeight)};
@@ -110,6 +172,13 @@ namespace derivean::render::world {
         glm::vec4{condensateAbsorption, static_cast<float>(skyIrradianceBoost)};
     uniforms.multiScatterTintAndSurfaceSunTransmittance =
         glm::vec4{multiScatterTint, static_cast<float>(surfaceDirectSunTransmittance)};
+    uniforms.lowerBoundaryThermalRadianceAndFogExtinction =
+        glm::vec4{lowerBoundaryThermalRadiance, static_cast<float>(groundFogExtinctionPerMeter)};
+    uniforms.groundFogAlbedoAndScaleHeightMeters = glm::vec4{groundFogAlbedo, groundFogScaleHeightMeters};
+    uniforms.cloudDeckAltitudeCoverageAndExtinction =
+        glm::vec4{cloudBaseAltitudeMeters, cloudThicknessMeters, static_cast<float>(totalCloudCoverage),
+                  cloudPeakExtinctionPerMeter};
+    uniforms.cloudAlbedoAndPhaseAsymmetry = glm::vec4{cloudAlbedo, cloudPhaseAsymmetry};
     return uniforms;
 }
 

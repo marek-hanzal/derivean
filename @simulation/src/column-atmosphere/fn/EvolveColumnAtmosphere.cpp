@@ -113,12 +113,15 @@ VaporPhaseEquilibriumDelta equilibrateAtmosphericVaporPhases(planetColumns::Plan
 }
 
 double closeVolatileEnthalpyWithCrust(planetColumns::PlanetColumns& columns, const GlobalColumnSurfaceSummary& surface,
-                                      bool crustBasaltMassChanged, core::WorkQueue* workQueue) {
+                                      bool crustBasaltMassChanged, core::WorkQueue* workQueue,
+                                      double pendingAtmosphericCarbonDioxideKilograms = 0.0) {
     auto& atmosphere = columns.atmosphere;
     const double meanSurfaceTemperature = std::max(surface.meanSurfaceTemperatureKelvin, 10.0);
     const double meanMantleTemperature = std::max(surface.meanMantleTemperatureKelvin, 10.0);
     const double targetVolatileEnergy =
-        computeVolatileReservoirTargetEnergyJoules(atmosphere, meanSurfaceTemperature, meanMantleTemperature);
+        computeVolatileReservoirTargetEnergyJoules(atmosphere, meanSurfaceTemperature, meanMantleTemperature) +
+        std::max(0.0, pendingAtmosphericCarbonDioxideKilograms) * carbonDioxideGasSpecificHeatJoulesPerKilogramKelvin *
+            meanSurfaceTemperature;
     const double rawEnergyIntoCrust = atmosphere.volatileAndAtmosphereInternalEnergyJoules - targetVolatileEnergy;
     const double desiredEnergyIntoCrust =
         rawEnergyIntoCrust > 0.0
@@ -132,9 +135,9 @@ double closeVolatileEnthalpyWithCrust(planetColumns::PlanetColumns& columns, con
     }
     if (crustBasaltMassChanged) {
         const std::uint32_t count = columns.columnCount();
+        const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(count);
         planetColumns::dispatchDeterministicChunks(
-            count, planetColumns::deterministicColumnChunkSize, workQueue,
-            [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            count, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
                 for (std::size_t index = beginIndex; index < endIndex; ++index) {
                     refreshColumnCrustTemperatureAfterEnergyTransfer(columns, index,
                                                                      columns.crustTemperatureKelvin[index]);
@@ -146,13 +149,13 @@ double closeVolatileEnthalpyWithCrust(planetColumns::PlanetColumns& columns, con
 
 } // namespace
 
-ImpactAtmosphericErosionResult applyImpactAtmosphericErosion(planetColumns::PlanetColumns& columns,
-                                                             double projectileRadiusMeters,
-                                                             double impactSpeedMetersPerSecond,
-                                                             double escapeVelocityMetersPerSecond,
-                                                             double availableKineticEnergyJoules) noexcept {
+ImpactAtmosphericErosionResult applyImpactAtmosphericErosion(
+    planetColumns::PlanetColumns& columns, double projectileRadiusMeters, double impactSpeedMetersPerSecond,
+    double escapeVelocityMetersPerSecond, double availableKineticEnergyJoules,
+    double effectiveAtmosphereTemperatureKelvin, bool deferRadiativeRefresh) noexcept {
     return applyImpactAtmosphericErosionKernel(columns, projectileRadiusMeters, impactSpeedMetersPerSecond,
-                                               escapeVelocityMetersPerSecond, availableKineticEnergyJoules);
+                                               escapeVelocityMetersPerSecond, availableKineticEnergyJoules,
+                                               effectiveAtmosphereTemperatureKelvin, deferRadiativeRefresh);
 }
 
 std::expected<ColumnAtmosphereStepSummary, std::string> evolveColumnAtmosphere(
@@ -311,29 +314,39 @@ std::expected<ColumnAtmosphereStepSummary, std::string> evolveColumnAtmosphere(
         }
     }
 
+    // When secular weathering is disabled (Strang phase sync), commit any degassed CO2 immediately so pre-closure
+    // Dalton equilibrium and volatile enthalpy see the complete gas column without temporary in-flight mass.
+    if (!applySecularWeatheringAndEscape && stepCarbonDioxideSupplyKilograms > 0.0) {
+        atmosphere.atmosphericCarbonDioxideMassKilograms += stepCarbonDioxideSupplyKilograms;
+        stepCarbonDioxideSupplyKilograms = 0.0;
+    }
+
     // 4 & 5. Pre-escape Dalton H2O/silicate phase equilibration so weathering and space escape act on true gas phases.
+    bool columnsMutatedInPrePhase = false;
     {
         const VaporPhaseEquilibriumDelta preDelta =
             equilibrateAtmosphericVaporPhases(columns, surface, gravity, workQueue);
         summary.condensedWaterMassChangeKilograms += preDelta.condensedWaterMassChangeKilograms;
         summary.condensedSilicateRainMassKilograms += preDelta.condensedSilicateRainMassKilograms;
         summary.vaporizedSilicateMassKilograms += preDelta.vaporizedSilicateMassKilograms;
-        closeVolatileEnthalpyWithCrust(columns, surface, preDelta.crustBasaltMassChanged, workQueue);
+        const double preTransferredEnergy = closeVolatileEnthalpyWithCrust(
+            columns, surface, preDelta.crustBasaltMassChanged, workQueue, stepCarbonDioxideSupplyKilograms);
+        columnsMutatedInPrePhase = preDelta.crustBasaltMassChanged || std::abs(preTransferredEnergy) > 0.0;
     }
 
     // 6. Coupled carbonate-silicate weathering thermostat & 7. Secular atmospheric escape to space.
+    // Neither weathering nor space escape mutates column arrays, so postPhaseSurface remains valid directly into
+    // step 8.
+    GlobalColumnSurfaceSummary updatedSurface =
+        columnsMutatedInPrePhase ? summarizeGlobalSurfaceColumns(columns, workQueue) : surface;
     if (applySecularWeatheringAndEscape) {
-        const GlobalColumnSurfaceSummary postPhaseSurface = summarizeGlobalSurfaceColumns(columns, workQueue);
         summary.weatheredCarbonDioxideMassKilograms = solveCoupledCarbonateSilicateWeathering(
-            columns, postPhaseSurface, interval, stepCarbonDioxideSupplyKilograms);
-        summary.spaceEscapedMassKilograms = applySecularAtmosphericEscape(columns, postPhaseSurface, interval);
-    } else {
-        atmosphere.atmosphericCarbonDioxideMassKilograms += stepCarbonDioxideSupplyKilograms;
+            columns, updatedSurface, interval, stepCarbonDioxideSupplyKilograms);
+        summary.spaceEscapedMassKilograms = applySecularAtmosphericEscape(columns, updatedSurface, interval);
     }
 
     // 8. Self-consistent coupled phase + enthalpy fixed-point closure so committed gas partial pressures and stored
     //    volatile internal energy match the final post-latent-heat surface temperature without lag.
-    GlobalColumnSurfaceSummary updatedSurface = summarizeGlobalSurfaceColumns(columns, workQueue);
     for (int closureIteration = 0; closureIteration < 5; ++closureIteration) {
         const VaporPhaseEquilibriumDelta phaseDelta =
             equilibrateAtmosphericVaporPhases(columns, updatedSurface, gravity, workQueue);
@@ -342,7 +355,10 @@ std::expected<ColumnAtmosphereStepSummary, std::string> evolveColumnAtmosphere(
         summary.vaporizedSilicateMassKilograms += phaseDelta.vaporizedSilicateMassKilograms;
         const double transferredEnergy =
             closeVolatileEnthalpyWithCrust(columns, updatedSurface, phaseDelta.crustBasaltMassChanged, workQueue);
-        updatedSurface = summarizeGlobalSurfaceColumns(columns, workQueue);
+        const bool columnsMutated = phaseDelta.crustBasaltMassChanged || std::abs(transferredEnergy) > 0.0;
+        if (columnsMutated) {
+            updatedSurface = summarizeGlobalSurfaceColumns(columns, workQueue);
+        }
         const double phaseMassMoved = std::abs(phaseDelta.condensedWaterMassChangeKilograms) +
                                       phaseDelta.condensedSilicateRainMassKilograms +
                                       phaseDelta.vaporizedSilicateMassKilograms;
@@ -351,9 +367,10 @@ std::expected<ColumnAtmosphereStepSummary, std::string> evolveColumnAtmosphere(
             std::max(updatedSurface.meanMantleTemperatureKelvin, 10.0));
         const double residualEnergy =
             std::abs(atmosphere.volatileAndAtmosphereInternalEnergyJoules - targetVolatileEnergy);
-        if (phaseMassMoved <= 1.0e-12 * std::max(atmosphere.totalPlanetaryVolatileMassKilograms(), 1.0) &&
-            std::abs(transferredEnergy) <= 1.0e-10 * std::max(targetVolatileEnergy, 1.0) &&
-            residualEnergy <= 1.0e-9 * std::max(targetVolatileEnergy, 1.0)) {
+        if (!columnsMutated ||
+            (phaseMassMoved <= 1.0e-12 * std::max(atmosphere.totalPlanetaryVolatileMassKilograms(), 1.0) &&
+             std::abs(transferredEnergy) <= 1.0e-10 * std::max(targetVolatileEnergy, 1.0) &&
+             residualEnergy <= 1.0e-9 * std::max(targetVolatileEnergy, 1.0))) {
             break;
         }
     }

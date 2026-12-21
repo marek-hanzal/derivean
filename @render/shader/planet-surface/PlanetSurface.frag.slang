@@ -130,11 +130,19 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float directSunAtmosphericTransmittance =
         atmospherePressureScale > 0.0 ? uniforms.atmosphericOptics.multiScatterTintAndSurfaceSunTransmittance.w : 1.0;
     const float solarElevationFactor = smoothstep(-0.14, 0.22, dot(radialUp, sunDirection)) * solarEclipseVisibility;
+    const float3 thermalSkyDomeAmbient =
+        (daylightEnabled && atmospherePressureScale > 0.0)
+            ? (max(uniforms.atmosphericOptics.lowerBoundaryThermalRadianceAndFogExtinction.xyz, float3(0.0, 0.0, 0.0)) *
+               (0.18 * saturate(uniforms.atmosphericOptics.mieOpticalDepthAndMultiScatterWeight.w) *
+                effectiveAmbientOcclusion * (1.0 - 0.50 * roofOcclusion)))
+            : float3(0.0, 0.0, 0.0);
     const float3 atmosphericSkyDomeBoost =
         (daylightEnabled && atmospherePressureScale > 0.0)
             ? (uniforms.atmosphericOptics.multiScatterTintAndSurfaceSunTransmittance.xyz *
-               (uniforms.atmosphericOptics.absorptionOpticalDepthAndSkyIrradianceBoost.w * solarElevationFactor *
-                uniforms.solarIrradianceAndLightingOptions.x * effectiveAmbientOcclusion * (1.0 - 0.50 * roofOcclusion)))
+                   (uniforms.atmosphericOptics.absorptionOpticalDepthAndSkyIrradianceBoost.w * solarElevationFactor *
+                    uniforms.solarIrradianceAndLightingOptions.x * effectiveAmbientOcclusion *
+                    (1.0 - 0.50 * roofOcclusion)) +
+               thermalSkyDomeAmbient)
             : float3(0.0, 0.0, 0.0);
     const float3 directAndSkyIrradiance = daylightEnabled
         ? (float3(baseAmbientIrradiance + daylightSkyDomeIrradiance +

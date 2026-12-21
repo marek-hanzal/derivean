@@ -1,5 +1,5 @@
 // Cohesive matrix-free 2D-tangent hybrid multigrid + rigid-plate PCG spherical membrane equilibrium solver
-// (~875 lines): solves SPD central-force elastic/viscous membrane equilibrium directly in interleaved 2D (East, North)
+// (~907 lines): solves SPD central-force elastic/viscous membrane equilibrium directly in interleaved 2D (East, North)
 // tangent coordinates for exact rigid-rotation invariance, single-load neighbor gathers, branchless 6-slot L2-resident
 // SpMV (32 B/link), additive spherical 2x2-block V-cycle multigrid + compact rigid-plate Euler-pole coarse deflation
 // on L5+, fused 3-barrier block-Jacobi + coarse PCG fallback on L1-L4, and bitwise 1T == NT determinism.
@@ -173,7 +173,7 @@ struct MembraneSolverWorkspace {
         geometry = acquireCompactMembraneGeometry(grid);
         const std::uint32_t cellCount = grid.totalCellCount;
         const std::size_t linkCount = static_cast<std::size_t>(cellCount) * 6U;
-        const std::size_t chunkSize = (cellCount >= 16384U) ? 2048U : planetColumns::deterministicColumnChunkSize;
+        const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
         const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
         if (displacementMeters.size() != cellCount) {
             displacementMeters.resize(cellCount);
@@ -197,7 +197,7 @@ struct MembraneSolverWorkspace {
     void initializeGeometry(const world::voronoiSphere::VoronoiSphereGrid& grid) {
         geometry = acquireCompactMembraneGeometry(grid);
         const std::uint32_t cellCount = grid.totalCellCount;
-        const std::size_t chunkSize = (cellCount >= 16384U) ? 2048U : planetColumns::deterministicColumnChunkSize;
+        const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
         const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
         displacementMeters.assign(cellCount, core::Vector3Double{});
         rightHandSideNewtons.assign(cellCount, core::Vector3Double{});
@@ -232,10 +232,10 @@ struct MembraneSolveReport {
 
 namespace detail {
 
-// Deterministic cell-count-only chunk size: 2048 on L6+ (20 chunks on 40k cells, cuts WorkQueue & coarse-torque
-// overhead 4x) and 512 on L4/L5 (keeps full parallelism on smaller grids) while preserving exact 1T == NT parity.
+// Deterministic cell-count-only chunk size: 1281 on L6+ (32 balanced chunks on 40,962 cells = 2 exact 16-core waves)
+// and 512 on L4/L5 while preserving exact 1T == NT bitwise parity.
 [[nodiscard]] inline constexpr std::size_t computeMembraneSolverChunkSize(std::uint32_t cellCount) noexcept {
-    return (cellCount >= 16384U) ? 2048U : planetColumns::deterministicColumnChunkSize;
+    return planetColumns::chooseDeterministicColumnChunkSize(cellCount);
 }
 
 inline constexpr std::size_t membraneSolverChunkSize = 2048U;
@@ -253,10 +253,39 @@ inline void dispatchCellChunks(std::uint32_t cellCount, core::WorkQueue* workQue
     return planetColumns::sumDeterministicChunkTotals(chunkTotals);
 }
 
+inline void computeBlockJacobiInverseBlocks(std::uint32_t cellCount, MembraneSolverWorkspace& workspace,
+                                            core::WorkQueue* workQueue) {
+    const auto* diagonalPointer = workspace.diagonalBlocks.data();
+    auto* inversePointer = workspace.inverseBlocks.data();
+    dispatchCellChunks(cellCount, workQueue, [&](std::size_t, std::uint32_t begin, std::uint32_t end) noexcept {
+        for (std::uint32_t cellIndex = begin; cellIndex < end; ++cellIndex) {
+            const auto diagonal = diagonalPointer[cellIndex];
+            const double determinant =
+                diagonal.eastEast * diagonal.northNorth - diagonal.eastNorth * diagonal.eastNorth;
+            if (determinant > 1.0e-30) {
+                const double inverseDeterminant = 1.0 / determinant;
+                inversePointer[cellIndex] = SymmetricBlock2x2{
+                    .eastEast = diagonal.northNorth * inverseDeterminant,
+                    .eastNorth = -diagonal.eastNorth * inverseDeterminant,
+                    .northNorth = diagonal.eastEast * inverseDeterminant,
+                };
+            } else {
+                const double fallback = diagonal.eastEast > 1.0e-30 ? (1.0 / diagonal.eastEast) : 0.0;
+                inversePointer[cellIndex] = SymmetricBlock2x2{
+                    .eastEast = fallback,
+                    .eastNorth = 0.0,
+                    .northNorth = fallback,
+                };
+            }
+        }
+    });
+}
+
 inline void refreshCompactStiffnessAndPreconditioner(const world::voronoiSphere::VoronoiSphereGrid& grid,
                                                      std::span<const double> cellBasalStiffnessNewtonsPerMeter,
                                                      std::span<const double> edgeSpringStiffnessNewtonsPerMeter,
-                                                     MembraneSolverWorkspace& workspace, core::WorkQueue* workQueue) {
+                                                     MembraneSolverWorkspace& workspace, bool computeInverseBlocks,
+                                                     core::WorkQueue* workQueue) {
     const std::uint32_t cellCount = grid.totalCellCount;
     const auto* staticLinks = workspace.geometry->staticLinks.data();
     const auto* neighborCounts = grid.cellPolygonVertexCounts.data();
@@ -298,21 +327,24 @@ inline void refreshCompactStiffnessAndPreconditioner(const world::voronoiSphere:
                 .northNorth = diagonalNorthNorth,
             };
 
-            const double determinant = diagonalEastEast * diagonalNorthNorth - diagonalEastNorth * diagonalEastNorth;
-            if (determinant > 1.0e-30) {
-                const double inverseDeterminant = 1.0 / determinant;
-                inversePointer[cellIndex] = SymmetricBlock2x2{
-                    .eastEast = diagonalNorthNorth * inverseDeterminant,
-                    .eastNorth = -diagonalEastNorth * inverseDeterminant,
-                    .northNorth = diagonalEastEast * inverseDeterminant,
-                };
-            } else {
-                const double fallback = diagonalEastEast > 1.0e-30 ? (1.0 / diagonalEastEast) : 0.0;
-                inversePointer[cellIndex] = SymmetricBlock2x2{
-                    .eastEast = fallback,
-                    .eastNorth = 0.0,
-                    .northNorth = fallback,
-                };
+            if (computeInverseBlocks) {
+                const double determinant =
+                    diagonalEastEast * diagonalNorthNorth - diagonalEastNorth * diagonalEastNorth;
+                if (determinant > 1.0e-30) {
+                    const double inverseDeterminant = 1.0 / determinant;
+                    inversePointer[cellIndex] = SymmetricBlock2x2{
+                        .eastEast = diagonalNorthNorth * inverseDeterminant,
+                        .eastNorth = -diagonalEastNorth * inverseDeterminant,
+                        .northNorth = diagonalEastEast * inverseDeterminant,
+                    };
+                } else {
+                    const double fallback = diagonalEastEast > 1.0e-30 ? (1.0 / diagonalEastEast) : 0.0;
+                    inversePointer[cellIndex] = SymmetricBlock2x2{
+                        .eastEast = fallback,
+                        .eastNorth = 0.0,
+                        .northNorth = fallback,
+                    };
+                }
             }
         }
     });
@@ -449,15 +481,16 @@ inline void packTangentBlockMultigridEntries(const world::voronoiSphere::Voronoi
         return MembraneSolveReport{.iterations = 0U, .relativeResidual = 0.0};
     }
 
-    detail::refreshCompactStiffnessAndPreconditioner(grid, cellBasalStiffnessNewtonsPerMeter,
-                                                     edgeSpringStiffnessNewtonsPerMeter, workspace, workQueue);
-
     // Activate hybrid spherical 2x2-block V-cycle multigrid + unbisected rigid-plate coarse deflation on L5+ (10k+
     // cells); keep fast lightweight block-Jacobi + capped rigid-plate coarse PCG on smaller L1-L4 grids.
     // Exact central-force membrane satisfies v^T(2D - A)v >= 0 on all Galerkin levels, so rho(D^{-1}A) <= 2 and
     // omega = 0.78F is strictly SPD while doubling high-frequency smoothing per V-cycle.
     constexpr float membraneMultigridSmootherDampingFactor = 0.78F;
     const bool useMultigridPreconditioner = enableRigidPlateCoarsePreconditioner && grid.subdivisionLevel >= 5U;
+    detail::refreshCompactStiffnessAndPreconditioner(grid, cellBasalStiffnessNewtonsPerMeter,
+                                                     edgeSpringStiffnessNewtonsPerMeter, workspace,
+                                                     !useMultigridPreconditioner, workQueue);
+
     bool hasValidMultigrid = false;
     if (useMultigridPreconditioner) {
         const bool existingHierarchyMatches =
@@ -482,6 +515,7 @@ inline void packTangentBlockMultigridEntries(const world::voronoiSphere::Voronoi
                 hasValidMultigrid = true;
             } else {
                 workspace.hasValidMultigridHierarchy = false;
+                detail::computeBlockJacobiInverseBlocks(cellCount, workspace, workQueue);
             }
             // Pair geometric V-cycle multigrid with lightweight unbisected rigid-plate coarse deflation (<= 24 true
             // connected plates, dim <= 72): multigrid eliminates intra-plate bending while the exact algebraic coarse

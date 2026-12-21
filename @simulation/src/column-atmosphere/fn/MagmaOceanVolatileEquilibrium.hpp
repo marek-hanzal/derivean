@@ -32,7 +32,8 @@ namespace derivean::simulation::columnAtmosphere {
         equilibratingMeltMassKilograms * waterMeltSolubilityPerRootPascal *
         std::sqrt((surfaceGravityMetersPerSecondSquared / surfaceAreaSquareMeters) * molarRatio);
     const double discriminant = linearCoefficient * linearCoefficient + 4.0 * accessibleWaterMassKilograms;
-    const double rootAtmosphereMass = 0.5 * (-linearCoefficient + std::sqrt(std::max(discriminant, 0.0)));
+    const double denominator = linearCoefficient + std::sqrt(std::max(discriminant, 0.0));
+    const double rootAtmosphereMass = denominator > 0.0 ? ((2.0 * accessibleWaterMassKilograms) / denominator) : 0.0;
     return std::clamp(rootAtmosphereMass * rootAtmosphereMass, 0.0, accessibleWaterMassKilograms);
 }
 

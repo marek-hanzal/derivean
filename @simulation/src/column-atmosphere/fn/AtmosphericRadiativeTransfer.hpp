@@ -1,4 +1,4 @@
-// Cohesive semi-gray atmospheric radiative transfer, Bond albedo, and Dalton state derivation (~327 lines):
+// Cohesive semi-gray atmospheric radiative transfer, Bond albedo, and Dalton state derivation (~356 lines):
 // evaluates C-infinity H2O/CO2/N2/SiO infrared blanketing, Simpson-Nakajima steam limit, Rayleigh + condensing cloud
 // albedo, North meridional transport, and exact Dalton mole-fraction partial pressures.
 #pragma once
@@ -59,17 +59,23 @@ namespace detail {
 
     // Coupled instantaneous Clausius-Clapeyron ceilings for both silicate rock vapor and H2O vapor using exact Dalton
     // mole-fraction closure (preventing coarse thermal-substep ghost rock-vapor or ghost steam blanketing even before
-    // the first condensed ocean reserve forms).
+    // the first condensed ocean reserve forms). When no silicate vapor is active, 1 pass is algebraically exact.
     double silicateVaporMass = rawSilicateVaporMass;
-    for (int phaseIteration = 0; phaseIteration < 3; ++phaseIteration) {
-        const double nonSilicateMass = carbonDioxideMass + nitrogenMass + effectiveWaterVaporMass;
-        const double nonSilicateMoles = (carbonDioxideMass / carbonDioxideMolarMassKilogramsPerMole) +
-                                        (nitrogenMass / nitrogenMolarMassKilogramsPerMole) +
-                                        (effectiveWaterVaporMass / waterMolarMassKilogramsPerMole);
-        const double silicateSaturationMass = solveDaltonSpeciesMassForPartialPressureKilograms(
-            nonSilicateMass, nonSilicateMoles, silicateVaporMolarMassKilogramsPerMole, silicateSaturationPressure,
-            effectiveSurfaceAreaSquareMeters, gravity);
-        silicateVaporMass = std::min(rawSilicateVaporMass, silicateSaturationMass);
+    const bool hasActiveSilicateVapor = (rawSilicateVaporMass > 0.0 && temperature >= 1200.0);
+    const int phaseIterationCount = hasActiveSilicateVapor ? 3 : 1;
+    for (int phaseIteration = 0; phaseIteration < phaseIterationCount; ++phaseIteration) {
+        if (hasActiveSilicateVapor) {
+            const double nonSilicateMass = carbonDioxideMass + nitrogenMass + effectiveWaterVaporMass;
+            const double nonSilicateMoles = (carbonDioxideMass / carbonDioxideMolarMassKilogramsPerMole) +
+                                            (nitrogenMass / nitrogenMolarMassKilogramsPerMole) +
+                                            (effectiveWaterVaporMass / waterMolarMassKilogramsPerMole);
+            const double silicateSaturationMass = solveDaltonSpeciesMassForPartialPressureKilograms(
+                nonSilicateMass, nonSilicateMoles, silicateVaporMolarMassKilogramsPerMole, silicateSaturationPressure,
+                effectiveSurfaceAreaSquareMeters, gravity);
+            silicateVaporMass = std::min(rawSilicateVaporMass, silicateSaturationMass);
+        } else {
+            silicateVaporMass = 0.0;
+        }
 
         const double dryMass = carbonDioxideMass + nitrogenMass + silicateVaporMass;
         const double dryMoles = (carbonDioxideMass / carbonDioxideMolarMassKilogramsPerMole) +
@@ -186,7 +192,7 @@ namespace detail {
         simpsonNakajimaReferenceOutgoingLongwaveRadiationWattsPerSquareMeter *
         std::pow(gravity / earthReferenceSurfaceGravityMetersPerSecondSquared, 0.06);
     const double steamPhotosphereWeight = (waterVaporContinuumOpticalDepth * waterVaporContinuumOpticalDepth) /
-                                          (waterVaporContinuumOpticalDepth * waterVaporContinuumOpticalDepth + 1.0);
+                                          (waterVaporContinuumOpticalDepth * waterVaporContinuumOpticalDepth + 0.25);
     const double fluxDeficit = simpsonNakajimaLimitFlux - fullOutgoingFlux;
     const double smoothPositiveDeficit = 0.5 * (fluxDeficit + std::sqrt(fluxDeficit * fluxDeficit + 16.0));
     const double steamClampedOutgoingFlux = fullOutgoingFlux + steamPhotosphereWeight * smoothPositiveDeficit;
@@ -202,15 +208,19 @@ namespace detail {
     const double greenhouseBlanketing = std::max(1.0, surfaceBlackbodyFlux / std::max(effectiveOutgoingFlux, 1.0e-6));
 
     // Authoritative subcritical condensate diagnostics: in a global-mean 1D column, adiabatic lifting condensation
-    // (LCL) aloft begins forming clouds smoothly across 50%..98% global-mean surface relative saturation, and remains
-    // strictly zero below 50% relative saturation or above water's 647.096 K critical point (no liquid/vapor boundary).
+    // (LCL) aloft begins forming clouds smoothly across 50%..98% global-mean surface relative saturation, tapers
+    // smoothly to zero approaching water's 647.096 K critical point (zero discontinuous albedo/cloud cliff), and stays
+    // strictly zero below 50% relative saturation or above 647.096 K (no liquid/vapor phase boundary).
     double steamSaturation = 0.0;
     if (std::isfinite(waterSaturationPressure) && waterSaturationPressure > 0.0 && waterVaporPartialPressure > 0.0) {
         const double columnFactor =
             computeWaterVaporColumnCompressionFactor(dryHydrostaticPressure, waterSaturationPressure);
         const double relativeHumidity =
             waterVaporPartialPressure / std::max(columnFactor * waterSaturationPressure, 1.0);
-        steamSaturation = detail::radiativeSmoothStep(0.50, 0.98, relativeHumidity);
+        const double criticalApproachTaper =
+            1.0 - detail::radiativeSmoothStep(waterCriticalPointTemperatureKelvin - 32.0,
+                                              waterCriticalPointTemperatureKelvin, temperature);
+        steamSaturation = detail::radiativeSmoothStep(0.50, 0.98, relativeHumidity) * criticalApproachTaper;
     }
     // No unmodeled particulate aerosol inventory exists in Slice A1; keep hazeOpticalFraction strictly zero so
     // rendering reflects only authoritative gas Rayleigh scattering and real H2O / silicate condensates.
@@ -255,6 +265,7 @@ namespace detail {
 
     properties.infraredOpticalDepth = totalOpticalDepth;
     properties.greenhouseBlanketingFactor = greenhouseBlanketing;
+    properties.atmosphericShortwaveAlbedo = atmosphericShortwaveAlbedo;
     properties.effectiveBondAlbedo = effectiveBondAlbedo;
     properties.meridionalHeatTransportFactor = meridionalHeatTransport;
     properties.steamSaturationFraction = steamSaturation;
@@ -263,11 +274,11 @@ namespace detail {
     return properties;
 }
 
-// Recomputes all derived hydrostatic pressures using exact Dalton mole fractions (p_i = x_i * P_total), molar mass,
-// scale height, and radiative properties from authoritative gas masses.
-inline void refreshDerivedAtmosphereState(PlanetAtmosphereState& state, double surfaceGravityMetersPerSecondSquared,
-                                          double surfaceAreaSquareMeters, double meanSurfaceTemperatureKelvin,
-                                          double bareSurfaceBondAlbedo = 0.09) noexcept {
+// Recomputes pure hydrostatic surface pressure, exact Dalton mole-fraction partial pressures (p_i = x_i * P_total),
+// mean molar mass, and scale height from authoritative gas masses (zero radiative/transcendental work).
+inline void refreshHydrostaticAtmosphereState(PlanetAtmosphereState& state, double surfaceGravityMetersPerSecondSquared,
+                                              double surfaceAreaSquareMeters,
+                                              double meanSurfaceTemperatureKelvin) noexcept {
     const double gravity = std::max(surfaceGravityMetersPerSecondSquared, 0.1);
     const double area = std::max(surfaceAreaSquareMeters, 1.0);
     const double temperature = std::max(meanSurfaceTemperatureKelvin, 10.0);
@@ -313,7 +324,14 @@ inline void refreshDerivedAtmosphereState(PlanetAtmosphereState& state, double s
         state.meanMolarMassKilogramsPerMole = earthReferenceAirMolarMassKilogramsPerMole;
         state.scaleHeightMeters = 8400.0;
     }
+}
 
+// Recomputes derived radiative and condensate properties from already-synchronized hydrostatic state.
+inline void refreshRadiativeAtmosphereState(PlanetAtmosphereState& state, double surfaceGravityMetersPerSecondSquared,
+                                            double meanSurfaceTemperatureKelvin,
+                                            double bareSurfaceBondAlbedo = 0.09) noexcept {
+    const double gravity = std::max(surfaceGravityMetersPerSecondSquared, 0.1);
+    const double temperature = std::max(meanSurfaceTemperatureKelvin, 10.0);
     const auto radiative = evaluateAtmosphericRadiativeProperties(state, gravity, temperature, bareSurfaceBondAlbedo);
     state.infraredOpticalDepth = radiative.infraredOpticalDepth;
     state.greenhouseBlanketingFactor = radiative.greenhouseBlanketingFactor;
@@ -322,6 +340,17 @@ inline void refreshDerivedAtmosphereState(PlanetAtmosphereState& state, double s
     state.steamSaturationFraction = radiative.steamSaturationFraction;
     state.hazeOpticalFraction = radiative.hazeOpticalFraction;
     state.silicateCondensateFraction = radiative.silicateCondensateFraction;
+}
+
+// Recomputes all derived hydrostatic pressures using exact Dalton mole fractions (p_i = x_i * P_total), molar mass,
+// scale height, and radiative properties from authoritative gas masses.
+inline void refreshDerivedAtmosphereState(PlanetAtmosphereState& state, double surfaceGravityMetersPerSecondSquared,
+                                          double surfaceAreaSquareMeters, double meanSurfaceTemperatureKelvin,
+                                          double bareSurfaceBondAlbedo = 0.09) noexcept {
+    refreshHydrostaticAtmosphereState(state, surfaceGravityMetersPerSecondSquared, surfaceAreaSquareMeters,
+                                      meanSurfaceTemperatureKelvin);
+    refreshRadiativeAtmosphereState(state, surfaceGravityMetersPerSecondSquared, meanSurfaceTemperatureKelvin,
+                                    bareSurfaceBondAlbedo);
 }
 
 } // namespace derivean::simulation::columnAtmosphere

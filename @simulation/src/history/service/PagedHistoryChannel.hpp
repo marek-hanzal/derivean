@@ -1,4 +1,4 @@
-// Cohesive pointer-stable 64-byte-aligned paged history channel (~370 lines): append-only pages backed by a
+// Cohesive pointer-stable 64-byte-aligned paged history channel (~464 lines): append-only pages backed by a
 // non-reallocating power-of-2 bucket directory for lock-free concurrent published reads, O(1) candidate rollback,
 // O(log pages) binary seek, consumer cursor reads, and ASan slot poisoning.
 #pragma once
@@ -13,6 +13,7 @@
 #include <atomic>
 #include <bit>
 #include <cstddef>
+#include <cstring>
 #include <expected>
 #include <memory>
 #include <new>
@@ -47,10 +48,28 @@ class PagedHistoryChannel final {
 
     PagedHistoryChannel(const PagedHistoryChannel& other)
         : maximumRecordCount_(other.maximumRecordCount_), candidateActive_(other.candidateActive_) {
-        for (std::size_t index = 0U; index < other.totalCount_; ++index) {
-            if (!appendInternal(other[index])) {
-                releaseAllPages();
-                throw std::bad_alloc();
+        if constexpr (std::is_trivially_copyable_v<Record>) {
+            const std::size_t sourceCount = other.totalCount_;
+            const std::size_t fullPages = (sourceCount + RecordsPerPage - 1U) / RecordsPerPage;
+            for (std::size_t pageIndex = 0U; pageIndex < fullPages; ++pageIndex) {
+                if (!ensurePageAllocated(pageIndex)) {
+                    releaseAllPages();
+                    throw std::bad_alloc();
+                }
+                const std::size_t pageRecordsCount = std::min(RecordsPerPage, sourceCount - pageIndex * RecordsPerPage);
+                const std::size_t copyBytes = pageRecordsCount * sizeof(Record);
+                Record* destination = loadPageRecords(pageIndex);
+                const Record* source = other.loadPageRecords(pageIndex);
+                unpoisonMemoryRegion(destination, copyBytes);
+                std::memcpy(destination, source, copyBytes);
+            }
+            totalCount_ = sourceCount;
+        } else {
+            for (std::size_t index = 0U; index < other.totalCount_; ++index) {
+                if (!appendInternal(other[index])) {
+                    releaseAllPages();
+                    throw std::bad_alloc();
+                }
             }
         }
         publishedCount_.store(other.publishedCount_.load(std::memory_order_acquire), std::memory_order_release);

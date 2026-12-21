@@ -102,6 +102,7 @@ void PlanetControl::refreshSurfaceSelection(const engine::planetRun::Snapshot& s
         .surfaceDirectionUnit = unitDirection,
         .columnIndex = columnIndex,
         .depthMeters = 0.0,
+        .followsSurfaceDepth = true,
     };
 }
 

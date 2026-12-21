@@ -11,7 +11,7 @@ class WorkQueue;
 
 namespace derivean::simulation::sphericalMultigrid {
 
-inline constexpr std::size_t parallelScalarSmoothingCellThreshold = 2048U;
+inline constexpr std::size_t parallelScalarSmoothingCellThreshold = 4096U;
 
 void runScalarGaussSeidelSweep(const ScalarMatrixView& matrix, std::span<const double> inverseDiagonals,
                                std::span<const double> rightHandSide, std::span<double> solution,

@@ -22,7 +22,7 @@ inline constexpr MaterialEquationOfState waterEquationOfState{
     .meltingBandKelvin = 20.0,
     .specificHeatCapacityJoulesPerKilogramKelvin = 4184.0,
     .latentHeatOfFusionJoulesPerKilogram = 3.335e5,
-    .referenceDensityKilogramsPerCubicMeter = 1000.0,
+    .referenceDensityKilogramsPerCubicMeter = 916.7,
     .referenceBulkModulusPascals = 2.2e9,
     .bulkModulusPressureDerivative = 5.0,
     .thermalExpansionCoefficientPerKelvin = 2.1e-4,
