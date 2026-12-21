@@ -1,4 +1,4 @@
-// Cohesive fluence-gated, material-bound impact-gardened regolith evaluator (~490 lines): integrates surviving
+// Cohesive fluence-gated, material-bound impact-gardened regolith evaluator (620 lines): integrates surviving
 // gardening fluence piecewise across CellImpactHistoryTrack knots per Voronoi vertex before barycentric weighting,
 // applies a strictly C^0-continuous per-generation material-origin map across all Delaunay edges and internal
 // bisectors, and adds C^2 3D spherical churn + O(1) compact-support micro-craters & angular cleaved boulders.
@@ -38,9 +38,21 @@ namespace detail {
     return 2.0 * hashToUnitOpenClosedDouble(advanceDeterministicImpactHash(mixed)) - 1.0;
 }
 
-// Globally C^2-smooth, isotropic, zero-mean 3D quintic value noise on the planetary sphere (zero polar/face seams).
-[[nodiscard]] inline double evaluateThreeDimensionalQuinticNoise(double coordinateX, double coordinateY,
-                                                                 double coordinateZ, std::uint64_t seed) noexcept {
+// Globally C^2-smooth, isotropic, zero-mean 3D quintic value noise on the planetary sphere (zero polar/face seams),
+// with a 1-entry pure-function thread-local lattice cache per octave slot (bit-exact across threads and replay).
+template <std::size_t octaveSlot>
+[[nodiscard]] inline double evaluateThreeDimensionalQuinticNoiseCached(double coordinateX, double coordinateY,
+                                                                       double coordinateZ,
+                                                                       std::uint64_t seed) noexcept {
+    struct QuinticLatticeCacheEntry {
+        std::uint64_t seed = 0U;
+        std::int64_t baseX = 0;
+        std::int64_t baseY = 0;
+        std::int64_t baseZ = 0;
+        std::array<double, 8U> cornerValues{};
+        bool valid = false;
+    };
+
     const double floorX = std::floor(coordinateX);
     const double floorY = std::floor(coordinateY);
     const double floorZ = std::floor(coordinateZ);
@@ -51,13 +63,32 @@ namespace detail {
     const double weightY = quinticInterpolationWeight(coordinateY - floorY);
     const double weightZ = quinticInterpolationWeight(coordinateZ - floorZ);
 
-    const auto interpolateX = [&](std::int64_t offsetY, std::int64_t offsetZ) noexcept {
-        const double lowValue = hashLatticeCornerSigned(baseX, baseY + offsetY, baseZ + offsetZ, seed);
-        const double highValue = hashLatticeCornerSigned(baseX + 1, baseY + offsetY, baseZ + offsetZ, seed);
-        return lowValue + weightX * (highValue - lowValue);
-    };
-    const double lowZ = interpolateX(0, 0) + weightY * (interpolateX(1, 0) - interpolateX(0, 0));
-    const double highZ = interpolateX(0, 1) + weightY * (interpolateX(1, 1) - interpolateX(0, 1));
+    thread_local QuinticLatticeCacheEntry cache{};
+    if (!cache.valid || cache.seed != seed || cache.baseX != baseX || cache.baseY != baseY || cache.baseZ != baseZ) {
+        cache.seed = seed;
+        cache.baseX = baseX;
+        cache.baseY = baseY;
+        cache.baseZ = baseZ;
+        cache.cornerValues = {
+            hashLatticeCornerSigned(baseX, baseY, baseZ, seed),
+            hashLatticeCornerSigned(baseX + 1, baseY, baseZ, seed),
+            hashLatticeCornerSigned(baseX, baseY + 1, baseZ, seed),
+            hashLatticeCornerSigned(baseX + 1, baseY + 1, baseZ, seed),
+            hashLatticeCornerSigned(baseX, baseY, baseZ + 1, seed),
+            hashLatticeCornerSigned(baseX + 1, baseY, baseZ + 1, seed),
+            hashLatticeCornerSigned(baseX, baseY + 1, baseZ + 1, seed),
+            hashLatticeCornerSigned(baseX + 1, baseY + 1, baseZ + 1, seed),
+        };
+        cache.valid = true;
+    }
+
+    const auto& corners = cache.cornerValues;
+    const double lowYLowZ = corners[0U] + weightX * (corners[1U] - corners[0U]);
+    const double highYLowZ = corners[2U] + weightX * (corners[3U] - corners[2U]);
+    const double lowZ = lowYLowZ + weightY * (highYLowZ - lowYLowZ);
+    const double lowYHighZ = corners[4U] + weightX * (corners[5U] - corners[4U]);
+    const double highYHighZ = corners[6U] + weightX * (corners[7U] - corners[6U]);
+    const double highZ = lowYHighZ + weightY * (highYHighZ - lowYHighZ);
     return lowZ + weightZ * (highZ - lowZ);
 }
 
@@ -166,123 +197,150 @@ namespace detail {
            computeVertexGardenedRegolithStrengthForBurialScale(catalog, cellIndex, postFloodBlanketingDepthMeters);
 }
 
-// Locates the enclosing Delaunay triangle (fast 1-ring check with global fallback) for C^0 barycentric weights.
-inline void locateEnclosingDelaunayTriangle(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
-                                            const core::Vector3Double& unitDirection, std::uint32_t nearestCellIndex,
-                                            std::array<std::uint32_t, 3U>& vertexCellsOut,
-                                            std::array<double, 3U>& vertexWeightsOut) noexcept {
-    const std::uint32_t cellCount = surfaceGrid.totalCellCount;
-    const std::uint8_t degree = std::min<std::uint8_t>(surfaceGrid.cellPolygonVertexCounts[nearestCellIndex], 6U);
-    const core::Vector3Double centerVector = surfaceGrid.cellDirections[nearestCellIndex];
-    for (std::uint8_t slot = 0U; slot < degree; ++slot) {
-        const std::uint32_t firstNeighbor = surfaceGrid.cellNeighborIndices[nearestCellIndex][slot];
-        const std::uint32_t secondNeighbor = surfaceGrid.cellNeighborIndices[nearestCellIndex][(slot + 1U) % degree];
-        if (firstNeighbor >= cellCount || secondNeighbor >= cellCount) {
-            continue;
-        }
-        const core::Vector3Double firstVector = surfaceGrid.cellDirections[firstNeighbor];
-        const core::Vector3Double secondVector = surfaceGrid.cellDirections[secondNeighbor];
-        const double determinant =
-            core::computeDotProduct(centerVector, core::computeCrossProduct(firstVector, secondVector));
-        if (!(std::abs(determinant) > 1.0e-14)) {
-            continue;
-        }
-        const double sign = determinant >= 0.0 ? 1.0 : -1.0;
-        const double volumeCenter =
-            sign * core::computeDotProduct(unitDirection, core::computeCrossProduct(firstVector, secondVector));
-        const double volumeFirst =
-            sign * core::computeDotProduct(unitDirection, core::computeCrossProduct(secondVector, centerVector));
-        const double volumeSecond =
-            sign * core::computeDotProduct(unitDirection, core::computeCrossProduct(centerVector, firstVector));
-        const double tolerance = -1.0e-11 * std::abs(determinant);
-        if (volumeCenter >= tolerance && volumeFirst >= tolerance && volumeSecond >= tolerance) {
-            const double weightCenter = std::max(0.0, volumeCenter);
-            const double weightFirst = std::max(0.0, volumeFirst);
-            const double weightSecond = std::max(0.0, volumeSecond);
-            const double weightSum = weightCenter + weightFirst + weightSecond;
-            if (weightSum > 1.0e-18) {
-                const double inverseSum = 1.0 / weightSum;
-                vertexCellsOut = {nearestCellIndex, firstNeighbor, secondNeighbor};
-                vertexWeightsOut = {weightCenter * inverseSum, weightFirst * inverseSum, weightSecond * inverseSum};
-                return;
-            }
-        }
-    }
-
-    const auto fallbackLocation = world::voronoiSphere::locateDelaunayBarycentric(surfaceGrid, unitDirection);
-    vertexCellsOut = fallbackLocation.vertexCellIndices;
-    vertexWeightsOut = fallbackLocation.barycentricWeights;
-}
-
 // Single-cell O(1) zero-net-volume micro-crater / angular field-boulder layer strictly contained inside each
-// equal-angle cube-sphere cell (exact C^1 zero before every cell and cube-face edge, zero neighbor loops).
-inline void accumulateCubeSphereRegolithFeatureLayer(const CubeSphereFaceCoordinate& faceCoordinate,
-                                                     double planetRadiusMeters, double targetCellWidthMeters,
-                                                     std::uint64_t layerSeed, double occupancyProbability,
-                                                     double boulderProbability, double minimumDiameterMeters,
-                                                     double maximumDiameterMeters, double regolithStrength,
-                                                     GardenedRegolithEvaluation& evaluationInOut) noexcept {
+// equal-angle cube-sphere cell (exact C^1 zero before every cell and cube-face edge, zero neighbor loops),
+// with pure-function thread-local cell memoization per layer slot (bit-exact across threads and replay).
+template <std::size_t layerSlot>
+inline void accumulateCubeSphereRegolithFeatureLayer(
+    const CubeSphereFaceCoordinate& faceCoordinate, double planetRadiusMeters, double targetCellWidthMeters,
+    std::uint64_t layerSeed, double occupancyProbability, double boulderProbability, double minimumDiameterMeters,
+    double maximumDiameterMeters, double regolithStrength, GardenedRegolithEvaluation& evaluationInOut,
+    std::uint32_t precomputedGridResolution = 0U, double precomputedCellWidthMeters = 0.0,
+    bool elevationOnly = false) noexcept {
     if (!(planetRadiusMeters > 0.0) || !(targetCellWidthMeters > 0.0) || !(regolithStrength > 0.0)) {
         return;
     }
     const double faceArcLengthMeters = 0.5 * std::numbers::pi * planetRadiusMeters;
-    const std::uint32_t gridResolution = std::max<std::uint32_t>(
-        64U, static_cast<std::uint32_t>(std::lround(faceArcLengthMeters / targetCellWidthMeters)));
+    const std::uint32_t gridResolution =
+        precomputedGridResolution > 0U
+            ? precomputedGridResolution
+            : std::max<std::uint32_t>(
+                  64U, static_cast<std::uint32_t>(std::lround(faceArcLengthMeters / targetCellWidthMeters)));
     const CubeSphereTileCoordinate tileCoordinate = quantizeCubeSphereFaceCoordinate(faceCoordinate, gridResolution);
 
-    const std::uint64_t cellKey = layerSeed ^ (static_cast<std::uint64_t>(tileCoordinate.faceIndex) << 48U) ^
-                                  (static_cast<std::uint64_t>(tileCoordinate.tileX) * 0x9E3779B97F4A7C15ULL) ^
-                                  (static_cast<std::uint64_t>(tileCoordinate.tileY) * 0xBF58476D1CE4E5B9ULL);
-    const std::uint64_t hashZero = advanceDeterministicImpactHash(cellKey);
-    if (hashToUnitOpenClosedDouble(hashZero) >= occupancyProbability) {
+    const double actualCellWidthMeters = precomputedCellWidthMeters > 0.0
+                                             ? precomputedCellWidthMeters
+                                             : (faceArcLengthMeters / static_cast<double>(gridResolution));
+
+    struct RegolithFeatureCellCacheEntry {
+        std::uint64_t layerSeed = 0U;
+        std::uint32_t gridResolution = 0U;
+        std::uint32_t tileX = 0U;
+        std::uint32_t tileY = 0U;
+        std::uint8_t faceIndex = 0U;
+        double actualCellWidthMeters = 0.0;
+        double occupancyProbability = 0.0;
+        double boulderProbability = 0.0;
+        double minimumDiameterMeters = 0.0;
+        double maximumDiameterMeters = 0.0;
+        bool valid = false;
+        bool occupied = false;
+        bool isBoulder = false;
+        double centerU = 0.0;
+        double centerV = 0.0;
+        double supportCells = 0.0;
+        double supportCellsSquared = 0.0;
+        double inverseSupportCells = 0.0;
+        double coreFraction = 0.0;
+        double actualDiameterMeters = 0.0;
+        std::uint64_t hashThird = 0U;
+    };
+
+    thread_local RegolithFeatureCellCacheEntry cellCache{};
+    if (!cellCache.valid || cellCache.layerSeed != layerSeed || cellCache.gridResolution != gridResolution ||
+        cellCache.faceIndex != tileCoordinate.faceIndex || cellCache.tileX != tileCoordinate.tileX ||
+        cellCache.tileY != tileCoordinate.tileY || cellCache.actualCellWidthMeters != actualCellWidthMeters ||
+        cellCache.occupancyProbability != occupancyProbability || cellCache.boulderProbability != boulderProbability ||
+        cellCache.minimumDiameterMeters != minimumDiameterMeters ||
+        cellCache.maximumDiameterMeters != maximumDiameterMeters) {
+        cellCache = RegolithFeatureCellCacheEntry{
+            .layerSeed = layerSeed,
+            .gridResolution = gridResolution,
+            .tileX = tileCoordinate.tileX,
+            .tileY = tileCoordinate.tileY,
+            .faceIndex = tileCoordinate.faceIndex,
+            .actualCellWidthMeters = actualCellWidthMeters,
+            .occupancyProbability = occupancyProbability,
+            .boulderProbability = boulderProbability,
+            .minimumDiameterMeters = minimumDiameterMeters,
+            .maximumDiameterMeters = maximumDiameterMeters,
+            .valid = true,
+            .occupied = false,
+        };
+        const std::uint64_t cellKey = layerSeed ^ (static_cast<std::uint64_t>(tileCoordinate.faceIndex) << 48U) ^
+                                      (static_cast<std::uint64_t>(tileCoordinate.tileX) * 0x9E3779B97F4A7C15ULL) ^
+                                      (static_cast<std::uint64_t>(tileCoordinate.tileY) * 0xBF58476D1CE4E5B9ULL);
+        const std::uint64_t hashZero = advanceDeterministicImpactHash(cellKey);
+        if (hashToUnitOpenClosedDouble(hashZero) < occupancyProbability) {
+            const std::uint64_t hashFirst = advanceDeterministicImpactHash(hashZero);
+            const std::uint64_t hashSecond = advanceDeterministicImpactHash(hashFirst);
+            const double centerU = 0.28 + 0.44 * hashToUnitOpenClosedDouble(hashFirst);
+            const double centerV = 0.28 + 0.44 * hashToUnitOpenClosedDouble(hashSecond);
+            const double maximumSafeSupport = 0.94 * std::min({centerU, 1.0 - centerU, centerV, 1.0 - centerV});
+            if (maximumSafeSupport > 1.0e-6) {
+                const std::uint64_t hashThird = advanceDeterministicImpactHash(hashSecond);
+                const bool isBoulder = hashToUnitOpenClosedDouble(hashThird) < boulderProbability;
+                const double sizeDraw = hashToUnitOpenClosedDouble(advanceDeterministicImpactHash(hashThird));
+                const double featureDiameterMeters =
+                    minimumDiameterMeters + (maximumDiameterMeters - minimumDiameterMeters) * std::pow(sizeDraw, 1.45);
+                const double coreFraction = isBoulder ? 0.44 : 0.50;
+                const double targetSupport = (0.5 * featureDiameterMeters / actualCellWidthMeters) / coreFraction;
+                const double supportCells = std::min(targetSupport, maximumSafeSupport);
+                if (supportCells > 1.0e-6) {
+                    cellCache.occupied = true;
+                    cellCache.isBoulder = isBoulder;
+                    cellCache.centerU = centerU;
+                    cellCache.centerV = centerV;
+                    cellCache.supportCells = supportCells;
+                    cellCache.supportCellsSquared = supportCells * supportCells;
+                    cellCache.inverseSupportCells = 1.0 / supportCells;
+                    cellCache.coreFraction = coreFraction;
+                    cellCache.actualDiameterMeters = 2.0 * coreFraction * supportCells * actualCellWidthMeters;
+                    cellCache.hashThird = hashThird;
+                }
+            }
+        }
+    }
+
+    if (!cellCache.occupied) {
+        return;
+    }
+    const double deltaU = tileCoordinate.localFractionX - cellCache.centerU;
+    const double deltaV = tileCoordinate.localFractionY - cellCache.centerV;
+    const double cellOffsetSquared = deltaU * deltaU + deltaV * deltaV;
+    if (!(cellOffsetSquared < cellCache.supportCellsSquared)) {
         return;
     }
 
-    const std::uint64_t hashFirst = advanceDeterministicImpactHash(hashZero);
-    const std::uint64_t hashSecond = advanceDeterministicImpactHash(hashFirst);
-    const std::uint64_t hashThird = advanceDeterministicImpactHash(hashSecond);
-    const double centerU = 0.28 + 0.44 * hashToUnitOpenClosedDouble(hashFirst);
-    const double centerV = 0.28 + 0.44 * hashToUnitOpenClosedDouble(hashSecond);
-    const double deltaU = tileCoordinate.localFractionX - centerU;
-    const double deltaV = tileCoordinate.localFractionY - centerV;
-    const double maximumSafeSupport = 0.94 * std::min({centerU, 1.0 - centerU, centerV, 1.0 - centerV});
-    const double actualCellWidthMeters = faceArcLengthMeters / static_cast<double>(gridResolution);
-
-    const bool isBoulder = hashToUnitOpenClosedDouble(hashThird) < boulderProbability;
-    const double sizeDraw = hashToUnitOpenClosedDouble(advanceDeterministicImpactHash(hashThird));
-    const double featureDiameterMeters =
-        minimumDiameterMeters + (maximumDiameterMeters - minimumDiameterMeters) * std::pow(sizeDraw, 1.45);
-    const double coreFraction = isBoulder ? 0.44 : 0.50;
-    const double targetSupport = (0.5 * featureDiameterMeters / actualCellWidthMeters) / coreFraction;
-    const double supportCells = std::min(targetSupport, maximumSafeSupport);
-    if (!(supportCells > 1.0e-6)) {
-        return;
-    }
-
-    const double actualDiameterMeters = 2.0 * coreFraction * supportCells * actualCellWidthMeters;
-    if (isBoulder) {
+    if (cellCache.isBoulder) {
         double blockHeightFactor = 0.0;
         double rockInterior = 0.0;
-        evaluateAngularCleavedBlockKernel(deltaU / supportCells, deltaV / supportCells, coreFraction, hashThird,
-                                          blockHeightFactor, rockInterior);
+        evaluateAngularCleavedBlockKernel(deltaU * cellCache.inverseSupportCells,
+                                          deltaV * cellCache.inverseSupportCells, cellCache.coreFraction,
+                                          cellCache.hashThird, blockHeightFactor, rockInterior);
         if (blockHeightFactor == 0.0 && rockInterior == 0.0) {
             return;
         }
-        const double rockHeightMeters = 0.34 * actualDiameterMeters * regolithStrength;
+        const double rockHeightMeters = 0.34 * cellCache.actualDiameterMeters * regolithStrength;
         evaluationInOut.elevationDeltaMeters += rockHeightMeters * blockHeightFactor;
-        evaluationInOut.boulderCoverage =
-            std::max(evaluationInOut.boulderCoverage, std::clamp(rockInterior * regolithStrength, 0.0, 1.0));
+        if (!elevationOnly) {
+            evaluationInOut.boulderCoverage =
+                std::max(evaluationInOut.boulderCoverage, std::clamp(rockInterior * regolithStrength, 0.0, 1.0));
+        }
         return;
     }
 
-    const double distanceSquared = (deltaU * deltaU + deltaV * deltaV) / (supportCells * supportCells);
+    const double distanceSquared = cellOffsetSquared / cellCache.supportCellsSquared;
     if (!(distanceSquared < 1.0)) {
         return;
     }
-    const double kernel = evaluateZeroNetVolumeRadialKernel(distanceSquared, coreFraction);
-    const double pitDepthMeters = 0.155 * actualDiameterMeters * regolithStrength;
+    const double kernel = evaluateZeroNetVolumeRadialKernel(distanceSquared, cellCache.coreFraction);
+    const double pitDepthMeters = 0.155 * cellCache.actualDiameterMeters * regolithStrength;
     evaluationInOut.elevationDeltaMeters -= pitDepthMeters * kernel;
-    const double coreSquared = coreFraction * coreFraction;
+    if (elevationOnly) {
+        return;
+    }
+    const double coreSquared = cellCache.coreFraction * cellCache.coreFraction;
     if (distanceSquared < coreSquared) {
         const double pitInterior = 1.0 - distanceSquared / coreSquared;
         evaluationInOut.brecciaDamageBoost =
@@ -310,7 +368,9 @@ inline void evaluateChronologicalImpactGardenedRegolithAtDirection(
     const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, const ImpactCraterCatalog& catalog,
     const ImpactCraterSpatialIndex& spatialIndex, const core::Vector3Double& unitDirection,
     std::uint32_t nearestCellIndex, double floodBurialDepthMeters, GardenedRegolithEvaluation& totalEvaluationOut,
-    GardenedRegolithEvaluation& postFloodEvaluationOut) noexcept {
+    GardenedRegolithEvaluation& postFloodEvaluationOut,
+    const std::array<std::uint32_t, 3U>* preLocatedVertices = nullptr,
+    const std::array<double, 3U>* preLocatedWeights = nullptr, bool elevationOnly = false) noexcept {
     totalEvaluationOut = GardenedRegolithEvaluation{};
     postFloodEvaluationOut = GardenedRegolithEvaluation{};
     if (nearestCellIndex >= spatialIndex.cellMaximumOneRingFluence.size() ||
@@ -322,7 +382,31 @@ inline void evaluateChronologicalImpactGardenedRegolithAtDirection(
 
     std::array<std::uint32_t, 3U> vertexCells{};
     std::array<double, 3U> vertexWeights{};
-    detail::locateEnclosingDelaunayTriangle(surfaceGrid, unitDirection, nearestCellIndex, vertexCells, vertexWeights);
+    if (preLocatedVertices != nullptr && preLocatedWeights != nullptr) {
+        vertexCells = *preLocatedVertices;
+        vertexWeights = *preLocatedWeights;
+    } else {
+        locateEnclosingDelaunayTriangleFast(surfaceGrid, unitDirection, nearestCellIndex, vertexCells, vertexWeights);
+    }
+
+    // Canonicalize tiny barycentric weights inside the Delaunay walk tolerance band so shared edges never depend on
+    // which incident triangle a marching locator hint happened to select.
+    constexpr double activeBarycentricWeightThreshold = 1.0e-8;
+    double activeWeightSum = 0.0;
+    std::array<double, 3U> canonicalWeights = vertexWeights;
+    for (std::size_t corner = 0U; corner < 3U; ++corner) {
+        if (canonicalWeights[corner] <= activeBarycentricWeightThreshold) {
+            canonicalWeights[corner] = 0.0;
+        } else {
+            activeWeightSum += canonicalWeights[corner];
+        }
+    }
+    if (activeWeightSum > 1.0e-12) {
+        const double inverseActiveSum = 1.0 / activeWeightSum;
+        for (std::size_t corner = 0U; corner < 3U; ++corner) {
+            vertexWeights[corner] = canonicalWeights[corner] * inverseActiveSum;
+        }
+    }
 
     const bool splitChronology = floodBurialDepthMeters > 0.0;
     std::array<std::uint32_t, 3U> uniqueGenerations{};
@@ -331,7 +415,9 @@ inline void evaluateChronologicalImpactGardenedRegolithAtDirection(
     std::uint32_t activeGenerationCount = 0U;
     for (std::size_t corner = 0U; corner < 3U; ++corner) {
         const std::uint32_t cellIndex = vertexCells[corner];
-        const double totalVertexStrength = detail::computeVertexGardenedRegolithStrength(catalog, cellIndex);
+        const double totalVertexStrength = cellIndex < spatialIndex.cellGardenedRegolithStrength.size()
+                                               ? spatialIndex.cellGardenedRegolithStrength[cellIndex]
+                                               : detail::computeVertexGardenedRegolithStrength(catalog, cellIndex);
         if (!(totalVertexStrength > 0.0)) {
             continue;
         }
@@ -381,44 +467,78 @@ inline void evaluateChronologicalImpactGardenedRegolithAtDirection(
             // generationIdentifier and applies rotateDirectionMinimal(centroidWorld, centroidOrigin, unitDirection).
             // On homogeneous triangles (all 3 corners in generationIdentifier), centroidWorld == unitDirection so this
             // reduces identically to barycentric origin interpolation with zero edge or bisector discontinuities.
-            core::Vector3Double weightedWorld{};
-            core::Vector3Double weightedOrigin{};
-            std::uint32_t matchingCornerCount = 0U;
-            bool anyCornerDrifted = false;
-            for (std::size_t corner = 0U; corner < 3U; ++corner) {
-                const std::uint32_t cellIndex = vertexCells[corner];
-                if (readCellSurfaceGenerationId(catalog, cellIndex) != generationIdentifier) {
-                    continue;
+            const bool allCornersMatch =
+                (!(vertexWeights[0U] > 0.0) ||
+                 readCellSurfaceGenerationId(catalog, vertexCells[0U]) == generationIdentifier) &&
+                (!(vertexWeights[1U] > 0.0) ||
+                 readCellSurfaceGenerationId(catalog, vertexCells[1U]) == generationIdentifier) &&
+                (!(vertexWeights[2U] > 0.0) ||
+                 readCellSurfaceGenerationId(catalog, vertexCells[2U]) == generationIdentifier);
+            const auto readOrigin = [&](std::uint32_t cellIndex) noexcept -> core::Vector3Double {
+                return cellIndex < spatialIndex.cellMaterialOriginUnitDirections.size()
+                           ? spatialIndex.cellMaterialOriginUnitDirections[cellIndex]
+                           : readCellMaterialOriginDirection(surfaceGrid, catalog, cellIndex);
+            };
+            if (allCornersMatch) {
+                const core::Vector3Double& world0 = surfaceGrid.cellDirections[vertexCells[0U]];
+                const core::Vector3Double& world1 = surfaceGrid.cellDirections[vertexCells[1U]];
+                const core::Vector3Double& world2 = surfaceGrid.cellDirections[vertexCells[2U]];
+                const core::Vector3Double origin0 = readOrigin(vertexCells[0U]);
+                const core::Vector3Double origin1 = readOrigin(vertexCells[1U]);
+                const core::Vector3Double origin2 = readOrigin(vertexCells[2U]);
+                const bool anyCornerDrifted =
+                    origin0.coordinateX != world0.coordinateX || origin0.coordinateY != world0.coordinateY ||
+                    origin0.coordinateZ != world0.coordinateZ || origin1.coordinateX != world1.coordinateX ||
+                    origin1.coordinateY != world1.coordinateY || origin1.coordinateZ != world1.coordinateZ ||
+                    origin2.coordinateX != world2.coordinateX || origin2.coordinateY != world2.coordinateY ||
+                    origin2.coordinateZ != world2.coordinateZ;
+                if (anyCornerDrifted) {
+                    const core::Vector3Double weightedOrigin{
+                        vertexWeights[0U] * origin0.coordinateX + vertexWeights[1U] * origin1.coordinateX +
+                            vertexWeights[2U] * origin2.coordinateX,
+                        vertexWeights[0U] * origin0.coordinateY + vertexWeights[1U] * origin1.coordinateY +
+                            vertexWeights[2U] * origin2.coordinateY,
+                        vertexWeights[0U] * origin0.coordinateZ + vertexWeights[1U] * origin1.coordinateZ +
+                            vertexWeights[2U] * origin2.coordinateZ,
+                    };
+                    const double originLengthSquared = core::computeDotProduct(weightedOrigin, weightedOrigin);
+                    if (originLengthSquared > 1.0e-12) {
+                        materialDirection = core::scaleVector(weightedOrigin, 1.0 / std::sqrt(originLengthSquared));
+                    }
                 }
-                ++matchingCornerCount;
-                const double weight = vertexWeights[corner];
-                if (!(weight > 0.0)) {
-                    continue;
+            } else {
+                core::Vector3Double weightedWorld{};
+                core::Vector3Double weightedOrigin{};
+                bool anyCornerDrifted = false;
+                for (std::size_t corner = 0U; corner < 3U; ++corner) {
+                    const std::uint32_t cellIndex = vertexCells[corner];
+                    if (readCellSurfaceGenerationId(catalog, cellIndex) != generationIdentifier) {
+                        continue;
+                    }
+                    const double weight = vertexWeights[corner];
+                    if (!(weight > 0.0)) {
+                        continue;
+                    }
+                    const core::Vector3Double cornerWorld = surfaceGrid.cellDirections[cellIndex];
+                    const core::Vector3Double cornerOrigin = readOrigin(cellIndex);
+                    if (cornerOrigin.coordinateX != cornerWorld.coordinateX ||
+                        cornerOrigin.coordinateY != cornerWorld.coordinateY ||
+                        cornerOrigin.coordinateZ != cornerWorld.coordinateZ) {
+                        anyCornerDrifted = true;
+                    }
+                    weightedWorld.coordinateX += weight * cornerWorld.coordinateX;
+                    weightedWorld.coordinateY += weight * cornerWorld.coordinateY;
+                    weightedWorld.coordinateZ += weight * cornerWorld.coordinateZ;
+                    weightedOrigin.coordinateX += weight * cornerOrigin.coordinateX;
+                    weightedOrigin.coordinateY += weight * cornerOrigin.coordinateY;
+                    weightedOrigin.coordinateZ += weight * cornerOrigin.coordinateZ;
                 }
-                const core::Vector3Double cornerWorld = surfaceGrid.cellDirections[cellIndex];
-                const core::Vector3Double cornerOrigin =
-                    readCellMaterialOriginDirection(surfaceGrid, catalog, cellIndex);
-                if (cornerOrigin.coordinateX != cornerWorld.coordinateX ||
-                    cornerOrigin.coordinateY != cornerWorld.coordinateY ||
-                    cornerOrigin.coordinateZ != cornerWorld.coordinateZ) {
-                    anyCornerDrifted = true;
-                }
-                weightedWorld.coordinateX += weight * cornerWorld.coordinateX;
-                weightedWorld.coordinateY += weight * cornerWorld.coordinateY;
-                weightedWorld.coordinateZ += weight * cornerWorld.coordinateZ;
-                weightedOrigin.coordinateX += weight * cornerOrigin.coordinateX;
-                weightedOrigin.coordinateY += weight * cornerOrigin.coordinateY;
-                weightedOrigin.coordinateZ += weight * cornerOrigin.coordinateZ;
-            }
-            if (anyCornerDrifted) {
-                const double worldLengthSquared = core::computeDotProduct(weightedWorld, weightedWorld);
-                const double originLengthSquared = core::computeDotProduct(weightedOrigin, weightedOrigin);
-                if (worldLengthSquared > 1.0e-12 && originLengthSquared > 1.0e-12) {
-                    const core::Vector3Double originCentroid =
-                        core::scaleVector(weightedOrigin, 1.0 / std::sqrt(originLengthSquared));
-                    if (matchingCornerCount == 3U) {
-                        materialDirection = originCentroid;
-                    } else {
+                if (anyCornerDrifted) {
+                    const double worldLengthSquared = core::computeDotProduct(weightedWorld, weightedWorld);
+                    const double originLengthSquared = core::computeDotProduct(weightedOrigin, weightedOrigin);
+                    if (worldLengthSquared > 1.0e-12 && originLengthSquared > 1.0e-12) {
+                        const core::Vector3Double originCentroid =
+                            core::scaleVector(weightedOrigin, 1.0 / std::sqrt(originLengthSquared));
                         const core::Vector3Double worldCentroid =
                             core::scaleVector(weightedWorld, 1.0 / std::sqrt(worldLengthSquared));
                         materialDirection = rotateDirectionMinimal(worldCentroid, originCentroid, unitDirection);
@@ -432,37 +552,46 @@ inline void evaluateChronologicalImpactGardenedRegolithAtDirection(
         const double worldY = materialDirection.coordinateY * spatialIndex.planetRadiusMeters;
         const double worldZ = materialDirection.coordinateZ * spatialIndex.planetRadiusMeters;
 
-        const double broadChurn =
-            detail::evaluateThreeDimensionalQuinticNoise(worldX / 38.0, worldY / 38.0, worldZ / 38.0, generationSeed);
-        const double mediumChurn = detail::evaluateThreeDimensionalQuinticNoise(
-            worldX / 13.5, worldY / 13.5, worldZ / 13.5, generationSeed ^ 0x9E3779B97F4A7C15ULL);
-        const double fineChurn = detail::evaluateThreeDimensionalQuinticNoise(worldX / 4.8, worldY / 4.8, worldZ / 4.8,
-                                                                              generationSeed ^ 0xBF58476D1CE4E5B9ULL);
+        const double broadChurn = detail::evaluateThreeDimensionalQuinticNoiseCached<0U>(
+            worldX * (1.0 / 38.0), worldY * (1.0 / 38.0), worldZ * (1.0 / 38.0), generationSeed);
+        const double mediumChurn = detail::evaluateThreeDimensionalQuinticNoiseCached<1U>(
+            worldX * (1.0 / 13.5), worldY * (1.0 / 13.5), worldZ * (1.0 / 13.5),
+            generationSeed ^ 0x9E3779B97F4A7C15ULL);
+        const double fineChurn = detail::evaluateThreeDimensionalQuinticNoiseCached<2U>(
+            worldX * (1.0 / 4.8), worldY * (1.0 / 4.8), worldZ * (1.0 / 4.8), generationSeed ^ 0xBF58476D1CE4E5B9ULL);
         GardenedRegolithEvaluation unitEvaluation{};
         unitEvaluation.elevationDeltaMeters = 0.50 * broadChurn + 0.24 * mediumChurn + 0.10 * fineChurn;
-        unitEvaluation.roughnessVariation = 0.65 * broadChurn + 0.35 * mediumChurn;
+        if (!elevationOnly) {
+            unitEvaluation.roughnessVariation = 0.65 * broadChurn + 0.35 * mediumChurn;
+        }
 
         const CubeSphereFaceCoordinate faceCoordinate = projectUnitDirectionToCubeSphereFace(materialDirection);
-        detail::accumulateCubeSphereRegolithFeatureLayer(faceCoordinate, spatialIndex.planetRadiusMeters, 67.0,
-                                                         generationSeed ^ 0x517CC1B727220A95ULL, 0.56, 0.08, 10.0, 30.0,
-                                                         1.0, unitEvaluation);
-        detail::accumulateCubeSphereRegolithFeatureLayer(faceCoordinate, spatialIndex.planetRadiusMeters, 29.0,
-                                                         generationSeed ^ 0x94D049BB133111EBULL, 0.52, 0.42, 2.2, 10.5,
-                                                         1.0, unitEvaluation);
+        detail::accumulateCubeSphereRegolithFeatureLayer<0U>(
+            faceCoordinate, spatialIndex.planetRadiusMeters, 67.0, generationSeed ^ 0x517CC1B727220A95ULL, 0.56, 0.08,
+            10.0, 30.0, 1.0, unitEvaluation, spatialIndex.broadRegolithGridResolution,
+            spatialIndex.broadRegolithCellWidthMeters, elevationOnly);
+        detail::accumulateCubeSphereRegolithFeatureLayer<1U>(
+            faceCoordinate, spatialIndex.planetRadiusMeters, 29.0, generationSeed ^ 0x94D049BB133111EBULL, 0.52, 0.42,
+            2.2, 10.5, 1.0, unitEvaluation, spatialIndex.fineRegolithGridResolution,
+            spatialIndex.fineRegolithCellWidthMeters, elevationOnly);
 
         const auto accumulateScaled = [&](double strength, GardenedRegolithEvaluation& destination) noexcept {
             if (!(strength > 0.0)) {
                 return;
             }
             destination.elevationDeltaMeters += unitEvaluation.elevationDeltaMeters * strength;
-            destination.boulderCoverage =
-                std::max(destination.boulderCoverage, std::clamp(unitEvaluation.boulderCoverage * strength, 0.0, 1.0));
-            destination.ejectaRayIntensity = std::max(
-                destination.ejectaRayIntensity, std::clamp(unitEvaluation.ejectaRayIntensity * strength, 0.0, 0.55));
-            destination.brecciaDamageBoost = std::max(
-                destination.brecciaDamageBoost, std::clamp(unitEvaluation.brecciaDamageBoost * strength, 0.0, 0.55));
-            destination.roughnessVariation =
-                std::clamp(destination.roughnessVariation + unitEvaluation.roughnessVariation * strength, -1.0, 1.0);
+            if (!elevationOnly) {
+                destination.boulderCoverage = std::max(destination.boulderCoverage,
+                                                       std::clamp(unitEvaluation.boulderCoverage * strength, 0.0, 1.0));
+                destination.ejectaRayIntensity =
+                    std::max(destination.ejectaRayIntensity,
+                             std::clamp(unitEvaluation.ejectaRayIntensity * strength, 0.0, 0.55));
+                destination.brecciaDamageBoost =
+                    std::max(destination.brecciaDamageBoost,
+                             std::clamp(unitEvaluation.brecciaDamageBoost * strength, 0.0, 0.55));
+                destination.roughnessVariation = std::clamp(
+                    destination.roughnessVariation + unitEvaluation.roughnessVariation * strength, -1.0, 1.0);
+            }
         };
         accumulateScaled(totalSlotStrength, totalEvaluationOut);
         if (splitChronology) {
@@ -478,11 +607,13 @@ inline void evaluateChronologicalImpactGardenedRegolithAtDirection(
 [[nodiscard]] inline GardenedRegolithEvaluation evaluateImpactGardenedRegolithAtDirection(
     const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, const ImpactCraterCatalog& catalog,
     const ImpactCraterSpatialIndex& spatialIndex, const core::Vector3Double& unitDirection,
-    std::uint32_t nearestCellIndex) noexcept {
+    std::uint32_t nearestCellIndex, const std::array<std::uint32_t, 3U>* preLocatedVertices = nullptr,
+    const std::array<double, 3U>* preLocatedWeights = nullptr, bool elevationOnly = false) noexcept {
     GardenedRegolithEvaluation unusedPreFlood{};
     GardenedRegolithEvaluation totalEvaluation{};
     evaluateChronologicalImpactGardenedRegolithAtDirection(surfaceGrid, catalog, spatialIndex, unitDirection,
-                                                           nearestCellIndex, 0.0, unusedPreFlood, totalEvaluation);
+                                                           nearestCellIndex, 0.0, unusedPreFlood, totalEvaluation,
+                                                           preLocatedVertices, preLocatedWeights, elevationOnly);
     return totalEvaluation;
 }
 

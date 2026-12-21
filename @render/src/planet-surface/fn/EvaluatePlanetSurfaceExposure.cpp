@@ -2,9 +2,11 @@
 
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "work-queue/service/WorkQueue.hpp"
 #include "world/fn/PhysicalCameraExposure.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <glm/geometric.hpp>
@@ -33,13 +35,11 @@ constexpr double maximumVerticalMeteringHalfAngleRadians = 1.25;
 
 } // namespace
 
-float evaluatePlanetSurfaceCameraExposure(const engine::surfaceExplorer::SurfaceExplorer& explorer,
-                                          const engine::surfaceExplorer::SurfaceExplorerView& view,
-                                          const glm::dvec3& viewUp, double planetRadiusMeters,
-                                          float tangentHalfFieldOfView, float aspectRatio,
-                                          const SpaceSkyLayout& skyLayout,
-                                          const engine::surfaceExplorer::SurfaceRelief* relief,
-                                          const PlanetSurfaceDrawOptions& options) noexcept {
+float evaluatePlanetSurfaceCameraExposure(
+    const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceExplorerView& view,
+    const glm::dvec3& viewUp, double planetRadiusMeters, float tangentHalfFieldOfView, float aspectRatio,
+    const SpaceSkyLayout& skyLayout, const engine::surfaceExplorer::SurfaceRelief* relief,
+    const PlanetSurfaceDrawOptions& options, core::WorkQueue* workQueue) noexcept {
     if (relief == nullptr || !(planetRadiusMeters > 0.0) || !(tangentHalfFieldOfView > 0.0f) || !(aspectRatio > 0.0f)) {
         return nominalCameraExposureScale;
     }
@@ -59,8 +59,9 @@ float evaluatePlanetSurfaceCameraExposure(const engine::surfaceExplorer::Surface
         .allowNonBlockingVisualFallback = true,
     };
     double referenceGroundElevationMeters = 0.0;
-    static_cast<void>(engine::surfaceExplorer::sampleSurfaceReliefWithHint(
-        *relief, nadirWorldDirection, triangleHint, &referenceGroundElevationMeters, &nadirCascadeOptions));
+    static_cast<void>(engine::surfaceExplorer::sampleSurfaceReliefWithHint(*relief, nadirWorldDirection, triangleHint,
+                                                                           &referenceGroundElevationMeters,
+                                                                           &nadirCascadeOptions, nullptr, true));
     const double referenceSphereRadiusMeters =
         std::min(planetRadiusMeters + referenceGroundElevationMeters, observerRadiusMeters - 0.05);
     const double radiusRatio = std::clamp(referenceSphereRadiusMeters / observerRadiusMeters, 0.0, 1.0);
@@ -79,7 +80,7 @@ float evaluatePlanetSurfaceCameraExposure(const engine::surfaceExplorer::Surface
     const glm::dvec3 columnUpUnit = glm::normalize(viewUp);
     const double upRadialDot = glm::dot(radialUpUnit, columnUpUnit);
 
-    const auto evaluateGroundRayLuminance = [&](const glm::dvec3& localRay) noexcept {
+    const auto evaluateGroundRayLuminance = [&](const glm::dvec3& localRay, std::uint32_t& localTriangleHint) noexcept {
         double hitDistanceMeters =
             computeReferenceSphereHitDistanceMeters(observerFromCenter, localRay, referenceSphereRadiusMeters);
         glm::dvec3 hitWorldDirection = engine::surfaceExplorer::surfaceDirectionToWorld(
@@ -90,8 +91,8 @@ float evaluatePlanetSurfaceCameraExposure(const engine::surfaceExplorer::Surface
             .forceAuthoritativeStageB = false,
             .allowNonBlockingVisualFallback = true,
         };
-        auto sample = engine::surfaceExplorer::sampleSurfaceReliefWithHint(*relief, hitWorldDirection, triangleHint,
-                                                                           &sampledElevationMeters, &rayCascadeOptions);
+        auto sample = engine::surfaceExplorer::sampleSurfaceReliefWithHint(
+            *relief, hitWorldDirection, localTriangleHint, &sampledElevationMeters, &rayCascadeOptions);
         const double refinedRadiusMeters =
             std::min(planetRadiusMeters + sampledElevationMeters, observerRadiusMeters - 0.05);
         if (std::abs(refinedRadiusMeters - referenceSphereRadiusMeters) > 2.0 &&
@@ -99,7 +100,7 @@ float evaluatePlanetSurfaceCameraExposure(const engine::surfaceExplorer::Surface
             hitWorldDirection = engine::surfaceExplorer::surfaceDirectionToWorld(
                 explorer, glm::normalize(observerFromCenter + localRay * hitDistanceMeters));
             rayCascadeOptions.anchorDistanceMeters = std::max(0.0, hitDistanceMeters);
-            sample = engine::surfaceExplorer::sampleSurfaceReliefWithHint(*relief, hitWorldDirection, triangleHint,
+            sample = engine::surfaceExplorer::sampleSurfaceReliefWithHint(*relief, hitWorldDirection, localTriangleHint,
                                                                           &sampledElevationMeters, &rayCascadeOptions);
         }
 
@@ -113,9 +114,11 @@ float evaluatePlanetSurfaceCameraExposure(const engine::surfaceExplorer::Surface
         return reflectedLuminance + emissionLuminance;
     };
 
-    double weightedLuminanceSum = 0.0;
-    double totalWeight = 0.0;
-    for (int columnIndex = 0; columnIndex < horizontalMeteringColumnCount; ++columnIndex) {
+    std::array<double, static_cast<std::size_t>(horizontalMeteringColumnCount)> columnLuminanceSums{};
+    std::array<double, static_cast<std::size_t>(horizontalMeteringColumnCount)> columnWeightSums{};
+    const auto evaluateMeteringColumn = [&](std::size_t columnSlot) noexcept {
+        const int columnIndex = static_cast<int>(columnSlot);
+        std::uint32_t localTriangleHint = triangleHint;
         const double horizontalNormalized =
             -horizontalMeteringHalfSpan +
             (2.0 * horizontalMeteringHalfSpan) *
@@ -130,6 +133,8 @@ float evaluatePlanetSurfaceCameraExposure(const engine::surfaceExplorer::Surface
         const double groundHalfArcAngleRadians =
             columnCanHitPlanet ? std::acos(std::clamp(horizonDipSine / projectionAmplitude, -1.0, 1.0)) : 0.0;
 
+        double localLuminanceSum = 0.0;
+        double localWeightSum = 0.0;
         for (int bandIndex = 0; bandIndex < verticalMeteringBandCount; ++bandIndex) {
             const double bandStartAngleRadians =
                 -maximumVerticalAngleRadians + static_cast<double>(bandIndex) * bandStepAngleRadians;
@@ -153,16 +158,35 @@ float evaluatePlanetSurfaceCameraExposure(const engine::surfaceExplorer::Surface
                     const glm::dvec3 groundRayUnit =
                         glm::normalize(columnForwardUnit * std::cos(groundCenterAngleRadians) +
                                        columnUpUnit * std::sin(groundCenterAngleRadians));
-                    weightedLuminanceSum += groundWeight * evaluateGroundRayLuminance(groundRayUnit);
+                    localLuminanceSum += groundWeight * evaluateGroundRayLuminance(groundRayUnit, localTriangleHint);
                 }
             }
 
             const double skyWeight = std::max(0.0, bandTotalWeight - groundWeight);
             if (skyWeight > 0.0) {
-                weightedLuminanceSum += skyWeight * backgroundSpaceSkyLuminance;
+                localLuminanceSum += skyWeight * backgroundSpaceSkyLuminance;
             }
-            totalWeight += groundWeight + skyWeight;
+            localWeightSum += groundWeight + skyWeight;
         }
+        columnLuminanceSums[columnSlot] = localLuminanceSum;
+        columnWeightSums[columnSlot] = localWeightSum;
+    };
+
+    if (workQueue != nullptr) {
+        workQueue->runBatch(static_cast<std::size_t>(horizontalMeteringColumnCount), evaluateMeteringColumn);
+    } else {
+        for (std::size_t columnSlot = 0U; columnSlot < static_cast<std::size_t>(horizontalMeteringColumnCount);
+             ++columnSlot) {
+            evaluateMeteringColumn(columnSlot);
+        }
+    }
+
+    double weightedLuminanceSum = 0.0;
+    double totalWeight = 0.0;
+    for (std::size_t columnSlot = 0U; columnSlot < static_cast<std::size_t>(horizontalMeteringColumnCount);
+         ++columnSlot) {
+        weightedLuminanceSum += columnLuminanceSums[columnSlot];
+        totalWeight += columnWeightSums[columnSlot];
     }
 
     const double meteredLinearLuminance = totalWeight > 0.0 ? (weightedLuminanceSum / totalWeight) : 0.0;
@@ -174,9 +198,10 @@ float resolveAdaptedPlanetSurfaceCameraExposure(
     const engine::surfaceExplorer::SurfaceExplorerView& view, const glm::dvec3& viewUp, double planetRadiusMeters,
     float tangentHalfFieldOfView, float aspectRatio, const SpaceSkyLayout& skyLayout,
     const engine::surfaceExplorer::SurfaceRelief* relief, const PlanetSurfaceDrawOptions& options,
-    double frameDeltaSeconds, float& targetExposureScaleOut) noexcept {
-    targetExposureScaleOut = evaluatePlanetSurfaceCameraExposure(
-        explorer, view, viewUp, planetRadiusMeters, tangentHalfFieldOfView, aspectRatio, skyLayout, relief, options);
+    double frameDeltaSeconds, float& targetExposureScaleOut, core::WorkQueue* workQueue) noexcept {
+    targetExposureScaleOut =
+        evaluatePlanetSurfaceCameraExposure(explorer, view, viewUp, planetRadiusMeters, tangentHalfFieldOfView,
+                                            aspectRatio, skyLayout, relief, options, workQueue);
     const glm::dvec3 observerFromCenter = view.eyeMeters + glm::dvec3{0.0, planetRadiusMeters, 0.0};
     const double observerRadiusMeters = glm::length(observerFromCenter);
     const glm::dvec3 observerWorldPositionMeters =

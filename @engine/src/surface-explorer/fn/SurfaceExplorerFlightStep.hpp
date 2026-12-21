@@ -77,7 +77,9 @@ namespace derivean::engine::surfaceExplorer {
             if (highSpeedFlight) {
                 std::uint32_t hint = invalidDelaunayTriangleHint;
                 sampleGround = surfaceVoxelColumnElevationMeters(
-                    sampleSurfaceReliefWithHint(*relief, sampleDirection, hint, nullptr, &highSpeedOptions).column);
+                    sampleSurfaceReliefWithHint(*relief, sampleDirection, hint, nullptr, &highSpeedOptions, nullptr,
+                                                true)
+                        .column);
             } else {
                 sampleGround = sampleSurfaceReliefElevationMeters(*relief, sampleDirection, radiusMeters);
             }

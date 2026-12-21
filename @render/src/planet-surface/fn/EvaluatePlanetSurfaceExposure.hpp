@@ -8,17 +8,19 @@
 
 #include <glm/vec3.hpp>
 
+namespace derivean::core {
+class WorkQueue;
+}
+
 namespace derivean::render::world {
 
 // Meters center-weighted physical scene luminance across the 3D surface camera frustum from the
 // authoritative surface relief, local surface flow snapshot, and solar illumination.
-[[nodiscard]] float evaluatePlanetSurfaceCameraExposure(const engine::surfaceExplorer::SurfaceExplorer& explorer,
-                                                        const engine::surfaceExplorer::SurfaceExplorerView& view,
-                                                        const glm::dvec3& viewUp, double planetRadiusMeters,
-                                                        float tangentHalfFieldOfView, float aspectRatio,
-                                                        const SpaceSkyLayout& skyLayout,
-                                                        const engine::surfaceExplorer::SurfaceRelief* relief,
-                                                        const PlanetSurfaceDrawOptions& options) noexcept;
+[[nodiscard]] float evaluatePlanetSurfaceCameraExposure(
+    const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceExplorerView& view,
+    const glm::dvec3& viewUp, double planetRadiusMeters, float tangentHalfFieldOfView, float aspectRatio,
+    const SpaceSkyLayout& skyLayout, const engine::surfaceExplorer::SurfaceRelief* relief,
+    const PlanetSurfaceDrawOptions& options, core::WorkQueue* workQueue = nullptr) noexcept;
 
 // Evaluates continuous target exposure and advances base-2 logarithmic temporal eye adaptation.
 [[nodiscard]] float resolveAdaptedPlanetSurfaceCameraExposure(
@@ -26,6 +28,6 @@ namespace derivean::render::world {
     const engine::surfaceExplorer::SurfaceExplorerView& view, const glm::dvec3& viewUp, double planetRadiusMeters,
     float tangentHalfFieldOfView, float aspectRatio, const SpaceSkyLayout& skyLayout,
     const engine::surfaceExplorer::SurfaceRelief* relief, const PlanetSurfaceDrawOptions& options,
-    double frameDeltaSeconds, float& targetExposureScaleOut) noexcept;
+    double frameDeltaSeconds, float& targetExposureScaleOut, core::WorkQueue* workQueue = nullptr) noexcept;
 
 } // namespace derivean::render::world

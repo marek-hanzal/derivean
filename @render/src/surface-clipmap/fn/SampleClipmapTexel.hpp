@@ -1,5 +1,6 @@
 #pragma once
 
+#include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-chunk-cache/fn/PlanSurfaceChunkSampling.hpp"
 #include "surface-clipmap/constant/SurfaceClipmapSettings.hpp"
 #include "surface-clipmap/fn/EncodeHalfFloat.hpp"
@@ -28,19 +29,33 @@ namespace derivean::render::world {
 }
 
 // Samples authoritative terrain elevation, strictly matte linear diffuse albedo, and physical Planck blackbody
-// emission directly from SurfaceRelief (unified L_surface crustal relief plus active LocalSurfaceFlowSnapshot).
-inline void sampleSurfaceClipmapTexel(const engine::surfaceExplorer::SurfaceRelief* relief,
-                                      const engine::surfaceExplorer::PlanetarySurfaceRelief* planetary,
-                                      const engine::surfaceExplorer::LocalSurfaceFlowSnapshot* activeFlow,
-                                      bool sampleActiveFlow, const engine::surfaceExplorer::SurfaceExplorer& explorer,
-                                      double radiusMeters, glm::dvec2 chartMeters, double baseElevationMeters,
-                                      std::uint32_t& hintTriangleIndex, std::uint16_t* destinationFourHalfs,
-                                      std::uint8_t* destinationAlbedoFourBytes) noexcept {
+// emission directly from SurfaceRelief (unified L_surface crustal relief, active LocalSurfaceFlowSnapshot, and
+// active live bolide craters).
+inline void sampleSurfaceClipmapTexel(
+    const engine::surfaceExplorer::SurfaceRelief* relief,
+    const engine::surfaceExplorer::PlanetarySurfaceRelief* planetary,
+    const engine::surfaceExplorer::LocalSurfaceFlowSnapshot* activeFlow, bool sampleActiveFlow,
+    const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters, glm::dvec2 chartMeters,
+    double baseElevationMeters, std::uint32_t& hintTriangleIndex, std::uint16_t* destinationFourHalfs,
+    std::uint8_t* destinationAlbedoFourBytes,
+    const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters = nullptr,
+    const engine::surfaceExplorer::SingleDelaunayTriangleRegion* singleTriangleRegion = nullptr,
+    bool sampleLiveBolides = true) noexcept {
     using namespace engine::surfaceExplorer;
 
     double elevationMeters = relief != nullptr ? surfaceVoxelColumnElevationMeters(relief->reference) : 0.0;
     float skinTemperatureKelvin = 0.0f;
     glm::vec3 matteAlbedo{0.18f, 0.17f, 0.16f};
+    ImpactCraterOpticalState impactCraterOptical{};
+    glm::dvec3 cachedDirection{0.0};
+    bool hasDirection = false;
+    const auto resolveDirection = [&]() noexcept -> glm::dvec3 {
+        if (!hasDirection) {
+            cachedDirection = computeSurfaceChartDirection(explorer, chartMeters, radiusMeters);
+            hasDirection = true;
+        }
+        return cachedDirection;
+    };
 
     if (planetary != nullptr) {
         const bool hasAlbedos = planetary->cellMatteAlbedoRgb.size() == planetary->cellElevationsMeters.size();
@@ -49,41 +64,46 @@ inline void sampleSurfaceClipmapTexel(const engine::surfaceExplorer::SurfaceReli
             elevationMeters = planetary->cellElevationsMeters.front();
             skinTemperatureKelvin = readPlanetaryCellTemperatureKelvin(*planetary, 0U);
         } else {
-            const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartMeters, radiusMeters);
-            const bool highSpeedFlight =
-                explorer.flying && std::hypot(explorer.lastObservedFlightVelocityMetersPerSecond.x,
-                                              explorer.lastObservedFlightVelocityMetersPerSecond.y) > 150.0;
-            const double planetDistanceFromObserverMeters =
-                glm::length(projectSurfaceChart(chartMeters, radiusMeters) -
-                            projectSurfaceChart(explorer.chartMeters, radiusMeters));
-            const engine::regionalCrustCascade::RegionalCascadeSamplingOptions cascadeOptions{
-                .anchorDistanceMeters = planetDistanceFromObserverMeters,
-                .forceAuthoritativeStageB = false,
-                .allowNonBlockingVisualFallback = highSpeedFlight,
-                .allowStageCVisualDetail = false,
-            };
-            const auto sample = samplePlanetarySurfaceWithHint(*planetary, direction, hintTriangleIndex,
-                                                               &elevationMeters, &cascadeOptions);
+            const glm::dvec3 direction = resolveDirection();
+            const auto sample =
+                samplePlanetarySurfaceWithHint(*planetary, direction, hintTriangleIndex, &elevationMeters, nullptr,
+                                               regionalImpactCraters, false, singleTriangleRegion);
             skinTemperatureKelvin = sample.surfaceTemperatureKelvin;
             matteAlbedo = sample.matteAlbedoRgb;
+            impactCraterOptical = sample.impactCraterOptical;
         }
     }
 
     if (activeFlow != nullptr) {
         skinTemperatureKelvin = evaluateAmbientQuiescentSkinTemperatureKelvin(*activeFlow, skinTemperatureKelvin);
         if (sampleActiveFlow) {
-            const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartMeters, radiusMeters);
+            const glm::dvec3 direction = resolveDirection();
             double blendedElevationMeters = elevationMeters;
             float blendedTemperatureKelvin = skinTemperatureKelvin;
             glm::vec3 blendedAlbedo = matteAlbedo;
+            double flowBlendWeight = 0.0;
+            glm::vec3 flowPatchAlbedo{0.0f};
             if (sampleLocalSurfaceFlowOverlay(*activeFlow, direction, elevationMeters, skinTemperatureKelvin,
                                               matteAlbedo, blendedElevationMeters, blendedTemperatureKelvin,
-                                              blendedAlbedo)) {
+                                              blendedAlbedo, 0.25, false, &flowBlendWeight, &flowPatchAlbedo)) {
                 elevationMeters = blendedElevationMeters;
                 skinTemperatureKelvin = blendedTemperatureKelvin;
                 matteAlbedo = blendedAlbedo;
+                if (impactCraterOptical.active) {
+                    impactCraterOptical.overlayBlendWeight =
+                        std::clamp(static_cast<float>(flowBlendWeight), 0.0f, 1.0f);
+                    impactCraterOptical.overlayAlbedoRgb = flowPatchAlbedo;
+                }
             }
         }
+    }
+
+    if (sampleLiveBolides && relief != nullptr && relief->liveBolideCraters &&
+        engine::surfaceBolides::hasActiveLiveBolideCraters(relief->liveBolideCraters.get())) {
+        const glm::dvec3 direction = resolveDirection();
+        static_cast<void>(engine::surfaceBolides::applyLiveBolideCraterLedgerOverlay(
+            *relief->liveBolideCraters, direction, elevationMeters, skinTemperatureKelvin, matteAlbedo, false,
+            &impactCraterOptical));
     }
 
     glm::vec3 emissionRadiance{0.0f, 0.0f, 0.0f};

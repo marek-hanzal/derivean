@@ -1,5 +1,5 @@
 // Cohesive unified surface-relief, live Day-Time bolide parity, mixed-crust phase consistency, and external bolide
-// momentum diagnostics regression suite (~950 lines).
+// momentum diagnostics regression suite (1170 lines).
 #include "surface-relief/UnifiedSurfaceReliefTests.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -7,6 +7,7 @@
 #include "column-impacts/fn/SampleColumnImpactProperties.hpp"
 #include "crustal-impacts/fn/GenerateBolideImpactStream.hpp"
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
+#include "jolt/service/JoltLibrary.hpp"
 #include "planet-columns/fn/ColumnCrustProperties.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-diagnostics/fn/ReadPlanetInventory.hpp"
@@ -19,10 +20,13 @@
 #include "surface-bolides/fn/BuildDynamicBolideVoxels.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-bolides/fn/ForecastUpcomingBolideImpacts.hpp"
+#include "surface-collision-tile/fn/BuildSurfaceCollisionTile.hpp"
+#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-flow-patch/fn/InterpolateAuthoritativeFlowColumn.hpp"
 #include "surface-flow-patch/fn/ReadAuthoritativeFlowColumn.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "surface-relief/fn/PrepareChartRegionImpactCraters.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
 #include "surface-relief/fn/ReadSurfaceColumnProperties.hpp"
 #include "surface-relief/fn/SampleAuthoritativeSurfaceElevation.hpp"
@@ -30,6 +34,13 @@
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "work-queue/service/WorkQueue.hpp"
+
+#include <Jolt/Jolt.h>
+#include <Jolt/Physics/Collision/CollideShape.h>
+#include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
+#include <Jolt/Physics/Collision/CollisionDispatch.h>
+#include <Jolt/Physics/Collision/Shape/MeshShape.h>
+#include <Jolt/Physics/Collision/Shape/SphereShape.h>
 
 #include <array>
 #include <cmath>
@@ -864,6 +875,216 @@ bool checkImpactCraterSamplerParityAndReconciliation(const planetRun::Snapshot& 
                      std::abs(watchedElevationAtCenter - unwatchedElevationAtCenter),
                      std::abs(watchedElevationAtEjecta - unwatchedElevationAtEjecta));
         return false;
+    }
+
+    // Verify SingleDelaunayTriangleRegion fast path and deduplicated rebuildSurfaceCollisionPatchTiles match unhoisted
+    // planetary sampling bit-for-bit across elevation, matte albedo, and collision voxel columns.
+    {
+        const auto& solidPlanetary = *solidOneRelief->planetaryCells;
+        const auto& triangle = solidPlanetary.grid->triangles[0U];
+        const core::Vector3Double interiorCenter = core::normalizeVector(core::addVectors(
+            core::scaleVector(solidPlanetary.grid->cellDirections[triangle.vertexIndices[0U]], 0.70),
+            core::addVectors(
+                core::scaleVector(solidPlanetary.grid->cellDirections[triangle.vertexIndices[1U]], 0.15),
+                core::scaleVector(solidPlanetary.grid->cellDirections[triangle.vertexIndices[2U]], 0.15))));
+        core::Vector3Double eastTangent{};
+        core::Vector3Double northTangent{};
+        core::computeLocalEastNorthTangents(interiorCenter, eastTangent, northTangent);
+        surfaceExplorer::SurfaceExplorer chartExplorer{};
+        chartExplorer.up =
+            glm::dvec3{interiorCenter.coordinateX, interiorCenter.coordinateY, interiorCenter.coordinateZ};
+        chartExplorer.east = glm::dvec3{eastTangent.coordinateX, eastTangent.coordinateY, eastTangent.coordinateZ};
+
+        simulation::crustalImpacts::RegionalImpactCraterSet chartRegionCraters{};
+        surfaceExplorer::SingleDelaunayTriangleRegion singleTriangle{};
+        surfaceExplorer::prepareChartRegionImpactCraters(solidPlanetary, chartExplorer, radiusMeters, {-8.0, -8.0},
+                                                         {8.0, 8.0}, chartRegionCraters, nullptr, &singleTriangle);
+        if (!singleTriangle.valid || !chartRegionCraters.valid) {
+            std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: expected valid SingleDelaunayTriangleRegion & "
+                                 "RegionalImpactCraterSet on interior triangle patch\n");
+            return false;
+        }
+        for (int southIndex = -4; southIndex <= 4; ++southIndex) {
+            for (int eastIndex = -4; eastIndex <= 4; ++eastIndex) {
+                const glm::dvec2 chartPoint{2.0 * static_cast<double>(eastIndex),
+                                            2.0 * static_cast<double>(southIndex)};
+                const glm::dvec2 slope = chartPoint / radiusMeters;
+                const glm::dvec3 direction =
+                    glm::normalize(surfaceExplorer::surfaceDirectionToWorld(chartExplorer, {slope.x, 1.0, slope.y}));
+                std::uint32_t directHint = surfaceExplorer::invalidDelaunayTriangleHint;
+                std::uint32_t fastHint = surfaceExplorer::invalidDelaunayTriangleHint;
+                std::uint32_t elevationOnlyHint = surfaceExplorer::invalidDelaunayTriangleHint;
+                double directElevation = 0.0;
+                double fastElevation = 0.0;
+                double elevationOnlyMeters = 0.0;
+                const auto directSample = surfaceExplorer::samplePlanetarySurfaceWithHint(solidPlanetary, direction,
+                                                                                          directHint, &directElevation);
+                const auto fastSample = surfaceExplorer::samplePlanetarySurfaceWithHint(
+                    solidPlanetary, direction, fastHint, &fastElevation, nullptr, &chartRegionCraters, false,
+                    &singleTriangle);
+                const auto elevationOnlySample = surfaceExplorer::samplePlanetarySurfaceWithHint(
+                    solidPlanetary, direction, elevationOnlyHint, &elevationOnlyMeters, nullptr, &chartRegionCraters,
+                    true, &singleTriangle);
+                if (std::abs(fastElevation - directElevation) > 1.0e-12 ||
+                    std::abs(elevationOnlyMeters - directElevation) > 1.0e-12 ||
+                    fastSample.column != directSample.column || elevationOnlySample.column != directSample.column ||
+                    fastSample.nearestColumnIndex != directSample.nearestColumnIndex ||
+                    fastSample.triangleIndex != directSample.triangleIndex ||
+                    glm::length(fastSample.matteAlbedoRgb - directSample.matteAlbedoRgb) > 1.0e-6f) {
+                    std::fprintf(stderr,
+                                 "[FAIL] UnifiedSurfaceReliefTests: SingleDelaunayTriangleRegion parity mismatch "
+                                 "(elevDiff=%.12f elevOnlyDiff=%.12f albedoDiff=%.6f)\n",
+                                 std::abs(fastElevation - directElevation),
+                                 std::abs(elevationOnlyMeters - directElevation),
+                                 glm::length(fastSample.matteAlbedoRgb - directSample.matteAlbedoRgb));
+                    return false;
+                }
+            }
+        }
+
+        // Verify batched 3x3 collision patch rebuild matches per-tile readSurfaceCollisionTile shapes.
+        const auto joltLibrary = jolt::acquireSharedJoltLibrary();
+        constexpr int patchWidth = surfaceExplorer::SurfaceCollisionPatch::width;
+        std::array<std::array<bool, patchWidth>, patchWidth> fullMask{};
+        for (auto& row : fullMask) {
+            row.fill(true);
+        }
+        surfaceExplorer::SurfaceCollisionPatch batchedPatch{};
+        surfaceExplorer::rebuildSurfaceCollisionPatchTiles(chartExplorer, solidOneRelief.get(), radiusMeters, {-1, -1},
+                                                           fullMask, batchedPatch, &chartRegionCraters,
+                                                           &singleTriangle);
+        for (int south = 0; south < patchWidth; ++south) {
+            for (int east = 0; east < patchWidth; ++east) {
+                const glm::ivec2 minimumCell =
+                    static_cast<int>(surfaceExplorer::cellsPerSurfaceChunkSide) * glm::ivec2{east - 1, south - 1};
+                const auto directTile = surfaceExplorer::readSurfaceCollisionTile(chartExplorer, solidOneRelief.get(),
+                                                                                  radiusMeters, minimumCell);
+                const auto& batchedTile =
+                    batchedPatch.tiles[static_cast<std::size_t>(south)][static_cast<std::size_t>(east)];
+                if (batchedTile.index() != directTile.index()) {
+                    std::fprintf(
+                        stderr,
+                        "[FAIL] UnifiedSurfaceReliefTests: batched collision tile variant mismatch at (%d,%d)\n", east,
+                        south);
+                    return false;
+                }
+                if (const auto* directColumn = std::get_if<surfaceExplorer::SurfaceVoxelColumn>(&directTile)) {
+                    if (std::get<surfaceExplorer::SurfaceVoxelColumn>(batchedTile) != *directColumn) {
+                        std::fprintf(stderr,
+                                     "[FAIL] UnifiedSurfaceReliefTests: batched uniform collision column mismatch\n");
+                        return false;
+                    }
+                } else {
+                    const auto& directShape = std::get<JPH::RefConst<JPH::Shape>>(directTile);
+                    const auto& batchedShape = std::get<JPH::RefConst<JPH::Shape>>(batchedTile);
+                    const auto directBounds = directShape->GetLocalBounds();
+                    const auto batchedBounds = batchedShape->GetLocalBounds();
+                    if ((directBounds.mMin - batchedBounds.mMin).Length() > 1.0e-6f ||
+                        (directBounds.mMax - batchedBounds.mMax).Length() > 1.0e-6f) {
+                        std::fprintf(stderr,
+                                     "[FAIL] UnifiedSurfaceReliefTests: batched mixed collision bounds mismatch\n");
+                        return false;
+                    }
+                }
+            }
+        }
+
+        // Verify mixed collision tile vertex interning welds coplanar adjacent voxel quads so Jolt marks internal
+        // flat seams inactive (zero ghost horizontal snagging during active-edge sphere slide).
+        auto steppedColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*baseSnapshot.sample->columns);
+        steppedColumns->revision = modifiedColumns->revision + 2U;
+        steppedColumns->impactCraters.macroCraters = {};
+        steppedColumns->impactCraters.cellImpactFluencePerSquareKilometer.assign(steppedColumns->columnCount(), 0.0F);
+        for (std::uint32_t cellIndex = 0U; cellIndex < steppedColumns->columnCount(); ++cellIndex) {
+            steppedColumns->surfaceTemperatureKelvin[cellIndex] = 290.0;
+            steppedColumns->surfaceLiquidFraction[cellIndex] = 0.0;
+        }
+        // Build a synthetic planetary relief with a steep 100 m north-south cliff across the equator so a tile near
+        // the cliff contains both stepped vertical walls and coplanar flat neighbor cells.
+        const auto& stepGrid = *steppedColumns->grid;
+        std::vector<double> cliffElevations(stepGrid.totalCellCount, 0.0);
+        for (std::uint32_t cellIndex = 0U; cellIndex < stepGrid.totalCellCount; ++cellIndex) {
+            cliffElevations[cellIndex] = stepGrid.cellDirections[cellIndex].coordinateY >= 0.0 ? 0.0 : -80'000.0;
+        }
+        surfaceExplorer::PlanetarySurfaceRelief cliffPlanetary = surfaceExplorer::buildPlanetarySurfaceRelief(
+            steppedColumns->grid, radiusMeters, cliffElevations, {}, {}, true);
+        surfaceExplorer::SurfaceRelief cliffRelief{
+            .reference = {},
+            .planetaryCells =
+                std::make_shared<const surfaceExplorer::PlanetarySurfaceRelief>(std::move(cliffPlanetary)),
+            .baseRevision = 99U,
+            .revision = 99U,
+        };
+        surfaceExplorer::SurfaceExplorer cliffExplorer = surfaceExplorer::placeSurfaceExplorer({1.0, 0.0, 0.0});
+        // Search nearby tiles for one that is mixed AND contains two adjacent coplanar flat cells along east.
+        bool verifiedCoplanarActiveEdgeSlide = false;
+        for (int tileSouth = -16; tileSouth <= 16 && !verifiedCoplanarActiveEdgeSlide; ++tileSouth) {
+            const glm::ivec2 minimumCell{0, tileSouth * static_cast<int>(surfaceExplorer::cellsPerSurfaceChunkSide)};
+            const auto tileVariant =
+                surfaceExplorer::readSurfaceCollisionTile(cliffExplorer, &cliffRelief, radiusMeters, minimumCell);
+            const auto* meshShapeRef = std::get_if<JPH::RefConst<JPH::Shape>>(&tileVariant);
+            if (meshShapeRef == nullptr || !*meshShapeRef ||
+                (*meshShapeRef)->GetSubType() != JPH::EShapeSubType::Mesh) {
+                continue;
+            }
+            // Locate two horizontally adjacent interior cells inside this mixed tile sharing identical topLayer.
+            constexpr int side = static_cast<int>(surfaceExplorer::cellsPerSurfaceChunkSide);
+            for (int localSouth = 2; localSouth < side - 2 && !verifiedCoplanarActiveEdgeSlide; ++localSouth) {
+                for (int localEast = 2; localEast < side - 3 && !verifiedCoplanarActiveEdgeSlide; ++localEast) {
+                    const auto sampleTop = [&](int offsetEast, int offsetSouth) {
+                        const auto center = surfaceExplorer::readSurfaceVoxelCellCenterMeters(
+                                                minimumCell + glm::ivec2{offsetEast, offsetSouth}) /
+                                            radiusMeters;
+                        const auto direction = glm::normalize(
+                            surfaceExplorer::surfaceDirectionToWorld(cliffExplorer, {center.x, 1.0, center.y}));
+                        return surfaceExplorer::sampleSurfaceVoxelColumn(cliffRelief, direction).topLayer;
+                    };
+                    const std::int32_t leftLayer = sampleTop(localEast, localSouth);
+                    const std::int32_t rightLayer = sampleTop(localEast + 1, localSouth);
+                    if (leftLayer != rightLayer || sampleTop(localEast, localSouth - 1) != leftLayer ||
+                        sampleTop(localEast + 1, localSouth - 1) != leftLayer ||
+                        sampleTop(localEast, localSouth + 1) != leftLayer ||
+                        sampleTop(localEast + 1, localSouth + 1) != leftLayer) {
+                        continue;
+                    }
+                    const float seamX = static_cast<float>(localEast + 1) * 0.25f;
+                    const float seamZ = (static_cast<float>(localSouth) + 0.5f) * 0.25f;
+                    const float surfaceY = static_cast<float>(leftLayer * surfaceExplorer::surfaceVoxelHeightMeters);
+                    const JPH::SphereShape sphere(0.20f);
+                    JPH::CollideShapeSettings settings{};
+                    settings.mActiveEdgeMode = JPH::EActiveEdgeMode::CollideOnlyWithActive;
+                    settings.mActiveEdgeMovementDirection = JPH::Vec3(1.0f, 0.0f, 0.0f);
+                    JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> collector;
+                    // Position sphere slightly penetrating the coplanar top surface right on the shared internal seam.
+                    const JPH::Mat44 sphereTransform =
+                        JPH::Mat44::sTranslation(JPH::Vec3(seamX - 0.01f, surfaceY + 0.19f, seamZ));
+                    JPH::CollisionDispatch::sCollideShapeVsShape(&sphere, meshShapeRef->GetPtr(), JPH::Vec3::sOne(),
+                                                                 JPH::Vec3::sOne(), sphereTransform,
+                                                                 JPH::Mat44::sIdentity(), JPH::SubShapeIDCreator(),
+                                                                 JPH::SubShapeIDCreator(), settings, collector);
+                    if (collector.mHits.empty()) {
+                        continue;
+                    }
+                    for (const auto& hit : collector.mHits) {
+                        // Penetration axis points from shape 1 (sphere) toward shape 2 (mesh) -> strictly downward.
+                        const JPH::Vec3 contactNormal = -hit.mPenetrationAxis.Normalized();
+                        if (std::abs(contactNormal.GetX()) > 1.0e-3f || contactNormal.GetY() < 0.999f) {
+                            std::fprintf(stderr,
+                                         "[FAIL] UnifiedSurfaceReliefTests: unwelded mixed-tile internal seam snagged "
+                                         "active-edge slide (normal=%.4f, %.4f, %.4f)\n",
+                                         contactNormal.GetX(), contactNormal.GetY(), contactNormal.GetZ());
+                            return false;
+                        }
+                    }
+                    verifiedCoplanarActiveEdgeSlide = true;
+                }
+            }
+        }
+        if (!verifiedCoplanarActiveEdgeSlide) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: failed to locate coplanar interior seam on mixed tile\n");
+            return false;
+        }
     }
 
     // Verify authoritative diagnostics readback exposes external bolide linear & angular momentum separately from

@@ -1,6 +1,8 @@
-// Cohesive 4-ring toroidal terrain & emission clipmap updater (~268 lines): coordinates ring scrolling,
-// parallel row baking, active local-flow dirty regions, and self-healing after high-speed cascade fallback.
+// Cohesive 4-ring toroidal terrain & emission clipmap updater (~356 lines): coordinates ring scrolling,
+// parallel tile baking, active local-flow & live bolide dirty regions, and self-healing after cascade fallback.
 #include "surface-clipmap/fn/UpdateSurfaceClipmapRings.hpp"
+
+#include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 
 #include "surface-chunk-cache/fn/CheckWarmRegionalCascade.hpp"
 #include "surface-chunk-cache/fn/HashSurfaceChunkKeys.hpp"
@@ -8,6 +10,7 @@
 #include "surface-clipmap/fn/SurfaceClipmapRegionMath.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "surface-relief/fn/PrepareChartRegionImpactCraters.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -35,33 +38,70 @@ constexpr double ambientSkinRefreshDeltaKelvin = 15.0;
 void executeGridRegionTasks(std::span<const GridRegionTask> tasks,
                             std::array<SurfaceClipmapRingState, surfaceClipmapRingCount>& rings,
                             const SurfaceRelief* relief, const PlanetarySurfaceRelief* planetary,
-                            const LocalSurfaceFlowSnapshot* activeFlow, const SurfaceExplorer& explorer,
-                            double radiusMeters, core::WorkQueue* workQueue) {
-    struct RowJob {
+                            const LocalSurfaceFlowSnapshot* activeFlow,
+                            const engine::surfaceBolides::LiveBolideCraterLedger* activeLiveBolides,
+                            const SurfaceExplorer& explorer, double radiusMeters, core::WorkQueue* workQueue) {
+    struct TileJob {
         std::size_t taskIndex = 0U;
-        std::uint32_t rowOffset = 0U;
+        std::uint32_t offsetX = 0U;
+        std::uint32_t offsetY = 0U;
+        std::uint32_t widthTexels = 0U;
+        std::uint32_t heightTexels = 0U;
     };
 
-    std::vector<RowJob> rowJobs;
-    std::size_t totalRows = 0U;
-    for (const GridRegionTask& task : tasks) {
-        totalRows += task.heightTexels;
-    }
-    rowJobs.reserve(totalRows);
-    for (std::size_t taskIndex = 0U; taskIndex < tasks.size(); ++taskIndex) {
-        for (std::uint32_t rowOffset = 0U; rowOffset < tasks[taskIndex].heightTexels; ++rowOffset) {
-            rowJobs.push_back({taskIndex, rowOffset});
+    // Emit heaviest rings first (Ring 3 -> Ring 2 -> Ring 1 -> Ring 0) and dispatch tile jobs directly to WorkQueue
+    // without outer double-chunking so slow coarse tiles never stall a single worker at the tail.
+    constexpr std::array<std::uint32_t, surfaceClipmapRingCount> tileEdgeTexelsByRing{16U, 8U, 8U, 4U};
+    std::vector<TileJob> tileJobs;
+    for (std::uint32_t ringCursor = surfaceClipmapRingCount; ringCursor > 0U; --ringCursor) {
+        const std::uint32_t targetRingIndex = ringCursor - 1U;
+        for (std::size_t taskIndex = 0U; taskIndex < tasks.size(); ++taskIndex) {
+            const GridRegionTask& task = tasks[taskIndex];
+            if (task.ringIndex != targetRingIndex) {
+                continue;
+            }
+            const std::uint32_t tileEdge = tileEdgeTexelsByRing[task.ringIndex];
+            for (std::uint32_t offsetY = 0U; offsetY < task.heightTexels; offsetY += tileEdge) {
+                const std::uint32_t tileHeight = std::min(tileEdge, task.heightTexels - offsetY);
+                for (std::uint32_t offsetX = 0U; offsetX < task.widthTexels; offsetX += tileEdge) {
+                    const std::uint32_t tileWidth = std::min(tileEdge, task.widthTexels - offsetX);
+                    tileJobs.push_back({taskIndex, offsetX, offsetY, tileWidth, tileHeight});
+                }
+            }
         }
     }
 
-    const auto evaluateRowBatch = [&](std::size_t beginJob, std::size_t endJob) noexcept {
-        std::uint32_t hintTriangleIndex = invalidDelaunayTriangleHint;
-        for (std::size_t jobIndex = beginJob; jobIndex < endJob; ++jobIndex) {
-            const RowJob& job = rowJobs[jobIndex];
-            const GridRegionTask& task = tasks[job.taskIndex];
-            auto& ring = rings[task.ringIndex];
-            const double spacingMeters = surfaceClipmapTexelSpacingsMeters[task.ringIndex];
-            const std::int64_t gridY = task.startGridY + static_cast<std::int64_t>(job.rowOffset);
+    const auto evaluateTileJob = [&](std::size_t jobIndex) noexcept {
+        thread_local std::uint32_t hintTriangleIndex = invalidDelaunayTriangleHint;
+        thread_local simulation::crustalImpacts::RegionalImpactCraterSet regionalImpactCraters{};
+        const TileJob& job = tileJobs[jobIndex];
+        const GridRegionTask& task = tasks[job.taskIndex];
+        auto& ring = rings[task.ringIndex];
+        const double spacingMeters = surfaceClipmapTexelSpacingsMeters[task.ringIndex];
+        const std::int64_t tileStartGridX = task.startGridX + static_cast<std::int64_t>(job.offsetX);
+        const std::int64_t tileStartGridY = task.startGridY + static_cast<std::int64_t>(job.offsetY);
+        const glm::dvec2 minimumChartMeters{static_cast<double>(tileStartGridX) * spacingMeters,
+                                            static_cast<double>(tileStartGridY) * spacingMeters};
+        const glm::dvec2 maximumChartMeters{
+            static_cast<double>(tileStartGridX + static_cast<std::int64_t>(job.widthTexels)) * spacingMeters,
+            static_cast<double>(tileStartGridY + static_cast<std::int64_t>(job.heightTexels)) * spacingMeters};
+        regionalImpactCraters.valid = false;
+        SingleDelaunayTriangleRegion singleTriangleRegion{};
+        if (planetary != nullptr) {
+            prepareChartRegionImpactCraters(*planetary, explorer, radiusMeters, minimumChartMeters, maximumChartMeters,
+                                            regionalImpactCraters, &hintTriangleIndex, &singleTriangleRegion);
+        }
+        const simulation::crustalImpacts::RegionalImpactCraterSet* activeRegionalCraters =
+            regionalImpactCraters.valid ? &regionalImpactCraters : nullptr;
+        const SingleDelaunayTriangleRegion* activeSingleTriangle =
+            singleTriangleRegion.valid ? &singleTriangleRegion : nullptr;
+        const bool tileOverlapsLiveBolides =
+            activeLiveBolides != nullptr &&
+            engine::surfaceBolides::chartBoundsOverlapLiveBolideCraters(*activeLiveBolides, explorer, radiusMeters,
+                                                                        minimumChartMeters, maximumChartMeters, false);
+
+        for (std::uint32_t localY = 0U; localY < job.heightTexels; ++localY) {
+            const std::int64_t gridY = tileStartGridY + static_cast<std::int64_t>(localY);
             const std::uint32_t texelY = static_cast<std::uint32_t>(gridY) & surfaceClipmapResolutionMask;
             const double chartSouthMeters = (static_cast<double>(gridY) + 0.5) * spacingMeters;
             std::uint16_t* rowPointer = ring.texelsHalfFloat.data() +
@@ -69,28 +109,25 @@ void executeGridRegionTasks(std::span<const GridRegionTask> tasks,
             std::uint8_t* albedoRowPointer = ring.albedoRgba8.data() + static_cast<std::size_t>(texelY) *
                                                                            surfaceClipmapResolution * channelsPerTexel;
 
-            for (std::uint32_t columnOffset = 0U; columnOffset < task.widthTexels; ++columnOffset) {
-                const std::int64_t gridX = task.startGridX + static_cast<std::int64_t>(columnOffset);
+            for (std::uint32_t localX = 0U; localX < job.widthTexels; ++localX) {
+                const std::int64_t gridX = tileStartGridX + static_cast<std::int64_t>(localX);
                 const std::uint32_t texelX = static_cast<std::uint32_t>(gridX) & surfaceClipmapResolutionMask;
                 const double chartEastMeters = (static_cast<double>(gridX) + 0.5) * spacingMeters;
                 const std::size_t texelOffset = static_cast<std::size_t>(texelX) * channelsPerTexel;
                 sampleSurfaceClipmapTexel(relief, planetary, activeFlow, task.sampleActiveFlow, explorer, radiusMeters,
                                           {chartEastMeters, chartSouthMeters}, ring.baseElevationMeters,
-                                          hintTriangleIndex, rowPointer + texelOffset, albedoRowPointer + texelOffset);
+                                          hintTriangleIndex, rowPointer + texelOffset, albedoRowPointer + texelOffset,
+                                          activeRegionalCraters, activeSingleTriangle, tileOverlapsLiveBolides);
             }
         }
     };
 
-    constexpr std::size_t rowsPerParallelBatch = 16U;
-    if (workQueue != nullptr && rowJobs.size() >= 2U * rowsPerParallelBatch) {
-        const std::size_t batchCount = (rowJobs.size() + rowsPerParallelBatch - 1U) / rowsPerParallelBatch;
-        workQueue->runBatch(batchCount, [&](std::size_t batchIndex) noexcept {
-            const std::size_t beginJob = batchIndex * rowsPerParallelBatch;
-            const std::size_t endJob = std::min(beginJob + rowsPerParallelBatch, rowJobs.size());
-            evaluateRowBatch(beginJob, endJob);
-        });
+    if (workQueue != nullptr && tileJobs.size() >= 2U) {
+        workQueue->runBatch(tileJobs.size(), evaluateTileJob);
     } else {
-        evaluateRowBatch(0U, rowJobs.size());
+        for (std::size_t jobIndex = 0U; jobIndex < tileJobs.size(); ++jobIndex) {
+            evaluateTileJob(jobIndex);
+        }
     }
 }
 
@@ -107,6 +144,11 @@ SurfaceClipmapUpdateResult updateSurfaceClipmapRings(
     const LocalSurfaceFlowSnapshot* activeFlow =
         relief != nullptr && relief->localFlow && hasValidLocalSurfaceFlowSnapshot(*relief->localFlow)
             ? relief->localFlow.get()
+            : nullptr;
+    const engine::surfaceBolides::LiveBolideCraterLedger* activeLiveBolides =
+        relief != nullptr && relief->liveBolideCraters &&
+                engine::surfaceBolides::hasActiveLiveBolideCraters(relief->liveBolideCraters.get())
+            ? relief->liveBolideCraters.get()
             : nullptr;
 
     const SurfaceChunkCacheIdentity currentBaseIdentity = makeSurfaceChunkCacheIdentity(explorer, radiusMeters, relief);
@@ -130,6 +172,19 @@ SurfaceClipmapUpdateResult updateSurfaceClipmapRings(
         tracking.hasFlowAnchorIdentity = false;
         tracking.lastFlowPatchRevision = 0U;
     }
+    const bool liveBolidePresenceChanged = tracking.hadActiveLiveBolides != (activeLiveBolides != nullptr);
+    const std::uint64_t currentLiveBolideLedgerRevision =
+        activeLiveBolides != nullptr ? activeLiveBolides->ledgerRevision : 0U;
+    const std::uint64_t currentLiveBolideThermalRevision =
+        activeLiveBolides != nullptr ? activeLiveBolides->thermalBucketRevision : 0U;
+    const bool liveBolideLedgerChanged =
+        liveBolidePresenceChanged ||
+        (activeLiveBolides != nullptr && currentLiveBolideLedgerRevision != tracking.lastLiveBolideLedgerRevision);
+    const bool liveBolideThermalChanged =
+        activeLiveBolides != nullptr && currentLiveBolideThermalRevision != tracking.lastLiveBolideThermalRevision;
+    tracking.hadActiveLiveBolides = (activeLiveBolides != nullptr);
+    tracking.lastLiveBolideLedgerRevision = currentLiveBolideLedgerRevision;
+    tracking.lastLiveBolideThermalRevision = currentLiveBolideThermalRevision;
 
     const bool fullResetRequired = baseChanged || ambientSkinShifted;
     const bool flowOverlayInvalidated = activeFlowPresenceChanged || flowAnchorChanged;
@@ -178,9 +233,17 @@ SurfaceClipmapUpdateResult updateSurfaceClipmapRings(
         const bool elevationRebaseRequired =
             !ring.initialized || std::abs(observerElevationMeters - ring.baseElevationMeters) >
                                      surfaceClipmapBaseElevationRebaseThresholdMeters;
-        const std::int64_t deltaX = targetOriginX - ring.originGridX;
-        const std::int64_t deltaY = targetOriginY - ring.originGridY;
+        const bool liveBolideThermalRefresh =
+            !liveBolideLedgerChanged && liveBolideThermalChanged &&
+            (ring.hasEmission ||
+             engine::surfaceBolides::chartBoundsOverlapLiveBolideCraters(*activeLiveBolides, explorer, radiusMeters,
+                                                                         ringMinimumMeters, ringMaximumMeters, true));
+        const std::int64_t oldOriginX = ring.originGridX;
+        const std::int64_t oldOriginY = ring.originGridY;
+        const std::int64_t deltaX = targetOriginX - oldOriginX;
+        const std::int64_t deltaY = targetOriginY - oldOriginY;
         const bool fullRingRebuild = fullResetRequired || elevationRebaseRequired || fallbackRingNeedsHeal ||
+                                     liveBolideLedgerChanged || liveBolideThermalRefresh ||
                                      (flowOverlayInvalidated && ringIndex <= 1U) ||
                                      std::abs(deltaX) >= static_cast<std::int64_t>(surfaceClipmapResolution) ||
                                      std::abs(deltaY) >= static_cast<std::int64_t>(surfaceClipmapResolution);
@@ -210,21 +273,23 @@ SurfaceClipmapUpdateResult updateSurfaceClipmapRings(
             }
             ring.originGridX = targetOriginX;
             ring.originGridY = targetOriginY;
+            const std::uint32_t verticalStripHeight = deltaY != 0 ? static_cast<std::uint32_t>(std::abs(deltaY)) : 0U;
             if (deltaY != 0) {
-                const std::uint32_t stripHeight = static_cast<std::uint32_t>(std::abs(deltaY));
                 const std::int64_t stripStartY =
                     deltaY > 0 ? (targetOriginY + static_cast<std::int64_t>(surfaceClipmapResolution) - deltaY)
                                : targetOriginY;
-                enqueueWrappedRegion(targetOriginX, stripStartY, surfaceClipmapResolution, stripHeight,
+                enqueueWrappedRegion(targetOriginX, stripStartY, surfaceClipmapResolution, verticalStripHeight,
                                      ringCanOverlapFlow);
             }
-            if (deltaX != 0) {
+            if (deltaX != 0 && verticalStripHeight < surfaceClipmapResolution) {
                 const std::uint32_t stripWidth = static_cast<std::uint32_t>(std::abs(deltaX));
                 const std::int64_t stripStartX =
                     deltaX > 0 ? (targetOriginX + static_cast<std::int64_t>(surfaceClipmapResolution) - deltaX)
                                : targetOriginX;
-                enqueueWrappedRegion(stripStartX, targetOriginY, stripWidth, surfaceClipmapResolution,
-                                     ringCanOverlapFlow);
+                const std::int64_t stripStartY =
+                    deltaY < 0 ? (targetOriginY + static_cast<std::int64_t>(verticalStripHeight)) : targetOriginY;
+                const std::uint32_t remainingHeight = surfaceClipmapResolution - verticalStripHeight;
+                enqueueWrappedRegion(stripStartX, stripStartY, stripWidth, remainingHeight, ringCanOverlapFlow);
             }
         }
 
@@ -235,13 +300,34 @@ SurfaceClipmapUpdateResult updateSurfaceClipmapRings(
             std::uint32_t flowHeight = 0U;
             if (computeLocalFlowClipmapGridRange(*activeFlow, explorer, radiusMeters, ring, spacingMeters, flowStartX,
                                                  flowStartY, flowWidth, flowHeight)) {
-                enqueueWrappedRegion(flowStartX, flowStartY, flowWidth, flowHeight, true);
+                // Clip the local-flow dirty rectangle to the retained (unscrolled) ring interior so scroll strips
+                // (which already bake with sampleFlow = true) and flow updates never write overlapping texels
+                // concurrently inside the parallel WorkQueue tile batch.
+                const std::int64_t resolutionSigned = static_cast<std::int64_t>(surfaceClipmapResolution);
+                const std::int64_t retainedStartX = std::max(targetOriginX, oldOriginX);
+                const std::int64_t retainedEndX =
+                    std::min(targetOriginX + resolutionSigned, oldOriginX + resolutionSigned);
+                const std::int64_t retainedStartY = std::max(targetOriginY, oldOriginY);
+                const std::int64_t retainedEndY =
+                    std::min(targetOriginY + resolutionSigned, oldOriginY + resolutionSigned);
+                const std::int64_t clippedStartX = std::max(flowStartX, retainedStartX);
+                const std::int64_t clippedEndX =
+                    std::min(flowStartX + static_cast<std::int64_t>(flowWidth), retainedEndX);
+                const std::int64_t clippedStartY = std::max(flowStartY, retainedStartY);
+                const std::int64_t clippedEndY =
+                    std::min(flowStartY + static_cast<std::int64_t>(flowHeight), retainedEndY);
+                if (clippedStartX < clippedEndX && clippedStartY < clippedEndY) {
+                    enqueueWrappedRegion(clippedStartX, clippedStartY,
+                                         static_cast<std::uint32_t>(clippedEndX - clippedStartX),
+                                         static_cast<std::uint32_t>(clippedEndY - clippedStartY), true);
+                }
             }
         }
     }
 
     if (!tasks.empty()) {
-        executeGridRegionTasks(tasks, rings, relief, planetary, activeFlow, explorer, radiusMeters, workQueue);
+        executeGridRegionTasks(tasks, rings, relief, planetary, activeFlow, activeLiveBolides, explorer, radiusMeters,
+                               workQueue);
         for (std::uint32_t ringIndex = 0U; ringIndex < surfaceClipmapRingCount; ++ringIndex) {
             bool ringUpdated = false;
             for (const GridRegionTask& task : tasks) {

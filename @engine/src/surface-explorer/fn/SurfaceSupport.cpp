@@ -263,7 +263,8 @@ void applySurfaceContact(SurfaceExplorer& explorer, double radiusMeters, const S
                 .forceAuthoritativeStageB = false,
                 .allowNonBlockingVisualFallback = true,
             };
-            column = sampleSurfaceReliefWithHint(*relief, direction, hint, nullptr, &nonBlockingOptions).column;
+            column = sampleSurfaceReliefWithHint(*relief, direction, hint, nullptr, &nonBlockingOptions, nullptr, true)
+                         .column;
         } else {
             column = sampleSurfaceVoxelColumn(*relief, direction);
         }

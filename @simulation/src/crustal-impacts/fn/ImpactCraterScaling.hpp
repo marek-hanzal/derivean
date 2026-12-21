@@ -1,8 +1,11 @@
 #pragma once
 
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
+#include "crustal-impacts/fn/EvaluateFreshCraterShape.hpp"
 #include "crustal-impacts/schema/ImpactCraterRecord.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 
 namespace derivean::simulation::crustalImpacts {
@@ -17,11 +20,24 @@ struct VolumeConservingCraterDimensions {
 };
 
 // Simple-to-complex gravity transition diameter D_sc = 3.2 km * (9.81 / g) (Melosh 1989; Pike 1977).
-[[nodiscard]] double computeSimpleToComplexTransitionDiameterMeters(
-    double surfaceGravityMetersPerSecondSquared) noexcept;
+[[nodiscard]] inline double computeSimpleToComplexTransitionDiameterMeters(
+    double surfaceGravityMetersPerSecondSquared) noexcept {
+    const double safeGravity = std::clamp(surfaceGravityMetersPerSecondSquared, 0.1, 100.0);
+    return simpleToComplexReferenceDiameterMeters * (earthReferenceSurfaceGravityMetersPerSecondSquared / safeGravity);
+}
 
-[[nodiscard]] double computeCraterComplexityBlend(double craterDiameterMeters,
-                                                  double surfaceGravityMetersPerSecondSquared) noexcept;
+[[nodiscard]] inline double computeCraterComplexityBlend(double craterDiameterMeters,
+                                                         double surfaceGravityMetersPerSecondSquared) noexcept {
+    const double transitionDiameter =
+        computeSimpleToComplexTransitionDiameterMeters(surfaceGravityMetersPerSecondSquared);
+    const double safeDiameter = std::max(craterDiameterMeters, 1.0);
+    // log2(safeDiameter / transitionDiameter) <= -0.5 iff safeDiameter^2 <= 0.5 * transitionDiameter^2.
+    if (safeDiameter * safeDiameter <= 0.5 * transitionDiameter * transitionDiameter) {
+        return 0.0;
+    }
+    const double logRatio = std::log2(safeDiameter / transitionDiameter);
+    return evaluateCubicSmoothstep(-0.5, 1.0, logRatio);
+}
 
 // Computes exact volume-conserving bowl depth, rim height, and central uplift for any diameter [40 m, 300 km]
 // and gravity using high-order Gauss-Legendre radial integration (relative volume residual < 1e-11).
@@ -65,9 +81,17 @@ struct VolumeConservingCraterDimensions {
                                                        double planetRadiusMeters) noexcept;
 
 // Deterministic SplitMix64 hash and unit-interval double conversion (100% platform- and thread-independent).
-[[nodiscard]] std::uint64_t advanceDeterministicImpactHash(std::uint64_t value) noexcept;
+[[nodiscard]] inline std::uint64_t advanceDeterministicImpactHash(std::uint64_t value) noexcept {
+    std::uint64_t state = value + 0x9E3779B97F4A7C15ULL;
+    state = (state ^ (state >> 30U)) * 0xBF58476D1CE4E5B9ULL;
+    state = (state ^ (state >> 27U)) * 0x94D049BB133111EBULL;
+    return state ^ (state >> 31U);
+}
 
-[[nodiscard]] double hashToUnitOpenClosedDouble(std::uint64_t hashValue) noexcept;
+[[nodiscard]] inline double hashToUnitOpenClosedDouble(std::uint64_t hashValue) noexcept {
+    constexpr double inverseScale = 1.0 / static_cast<double>(1ULL << 53U);
+    return (static_cast<double>(hashValue >> 11U) + 0.5) * inverseScale;
+}
 
 // Samples diameter from exact inverse CDF of dN/dD proportional to D^-alpha on [minimumDiameter, maximumDiameter].
 [[nodiscard]] double samplePowerLawCraterDiameterMeters(double uniformUnitSample, double minimumDiameterMeters,

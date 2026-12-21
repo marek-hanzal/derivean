@@ -143,29 +143,13 @@ struct CubeSphereFaceCoordinate {
     return quantizeCubeSphereFaceCoordinate(projectUnitDirectionToCubeSphereFace(unitDirection), gridResolution);
 }
 
-// Collects all neighbor cube-sphere tiles that can contain a crater whose ejecta disk touches the query point.
-// Uses an exact 2x2 same-face stencil on >99% interior tiles and a deduplicated 3x3 cross-face stencil on edges.
-[[nodiscard]] inline std::uint32_t collectCubeSphereNeighborTiles(
+// Collects the full deduplicated 3x3 cross-face tile neighborhood surrounding coordinate on any cube face.
+[[nodiscard]] inline std::uint32_t collectCubeSphereThreeByThreeTiles(
     const CubeSphereTileCoordinate& coordinate, std::uint32_t gridResolution,
     std::array<CubeSphereTileKey, 9U>& tilesOut) noexcept {
     if (gridResolution == 0U) {
         return 0U;
     }
-    const bool isInteriorTile = coordinate.tileX > 0U && (coordinate.tileX + 1U) < gridResolution &&
-                                coordinate.tileY > 0U && (coordinate.tileY + 1U) < gridResolution;
-    if (isInteriorTile) {
-        const std::int32_t stepX = coordinate.localFractionX < 0.5 ? -1 : 1;
-        const std::int32_t stepY = coordinate.localFractionY < 0.5 ? -1 : 1;
-        const std::uint32_t neighborX = static_cast<std::uint32_t>(static_cast<std::int32_t>(coordinate.tileX) + stepX);
-        const std::uint32_t neighborY = static_cast<std::uint32_t>(static_cast<std::int32_t>(coordinate.tileY) + stepY);
-        tilesOut[0] = {coordinate.faceIndex, coordinate.tileX, coordinate.tileY};
-        tilesOut[1] = {coordinate.faceIndex, neighborX, coordinate.tileY};
-        tilesOut[2] = {coordinate.faceIndex, coordinate.tileX, neighborY};
-        tilesOut[3] = {coordinate.faceIndex, neighborX, neighborY};
-        return 4U;
-    }
-
-    // Face-edge or cube-corner strip (<0.8% of surface): probe 3x3 extended tangent centers and deduplicate.
     std::uint32_t uniqueCount = 0U;
     const double inverseResolution = 1.0 / static_cast<double>(gridResolution);
     for (std::int32_t deltaY = -1; deltaY <= 1; ++deltaY) {
@@ -198,6 +182,61 @@ struct CubeSphereFaceCoordinate {
         }
     }
     return uniqueCount;
+}
+
+// Collects all neighbor cube-sphere tiles that can contain a crater whose ejecta disk touches the query point.
+// Uses an exact 2x2 same-face stencil on >99% interior tiles and a deduplicated 3x3 cross-face stencil on edges.
+[[nodiscard]] inline std::uint32_t collectCubeSphereNeighborTiles(
+    const CubeSphereTileCoordinate& coordinate, std::uint32_t gridResolution,
+    std::array<CubeSphereTileKey, 9U>& tilesOut) noexcept {
+    if (gridResolution == 0U) {
+        return 0U;
+    }
+    const bool isInteriorTile = coordinate.tileX > 0U && (coordinate.tileX + 1U) < gridResolution &&
+                                coordinate.tileY > 0U && (coordinate.tileY + 1U) < gridResolution;
+    if (isInteriorTile) {
+        const std::int32_t stepX = coordinate.localFractionX < 0.5 ? -1 : 1;
+        const std::int32_t stepY = coordinate.localFractionY < 0.5 ? -1 : 1;
+        const std::uint32_t neighborX = static_cast<std::uint32_t>(static_cast<std::int32_t>(coordinate.tileX) + stepX);
+        const std::uint32_t neighborY = static_cast<std::uint32_t>(static_cast<std::int32_t>(coordinate.tileY) + stepY);
+        tilesOut[0] = {coordinate.faceIndex, coordinate.tileX, coordinate.tileY};
+        tilesOut[1] = {coordinate.faceIndex, neighborX, coordinate.tileY};
+        tilesOut[2] = {coordinate.faceIndex, coordinate.tileX, neighborY};
+        tilesOut[3] = {coordinate.faceIndex, neighborX, neighborY};
+        return 4U;
+    }
+    return collectCubeSphereThreeByThreeTiles(coordinate, gridResolution, tilesOut);
+}
+
+// Exact O(1) membership test matching collectCubeSphereNeighborTiles without constructing the full tile array on
+// interior tiles (>99% of surface), falling back cleanly to the exact 3x3 cross-face stencil on face edges.
+[[nodiscard]] inline bool isTileInCubeSphereNeighborStencil(const CubeSphereTileCoordinate& coordinate,
+                                                            std::uint32_t gridResolution,
+                                                            const CubeSphereTileKey& candidateTile) noexcept {
+    if (gridResolution == 0U) {
+        return false;
+    }
+    const bool isInteriorTile = coordinate.tileX > 0U && (coordinate.tileX + 1U) < gridResolution &&
+                                coordinate.tileY > 0U && (coordinate.tileY + 1U) < gridResolution;
+    if (isInteriorTile) {
+        if (candidateTile.faceIndex != coordinate.faceIndex) {
+            return false;
+        }
+        const std::int32_t stepX = coordinate.localFractionX < 0.5 ? -1 : 1;
+        const std::int32_t stepY = coordinate.localFractionY < 0.5 ? -1 : 1;
+        const std::uint32_t neighborX = static_cast<std::uint32_t>(static_cast<std::int32_t>(coordinate.tileX) + stepX);
+        const std::uint32_t neighborY = static_cast<std::uint32_t>(static_cast<std::int32_t>(coordinate.tileY) + stepY);
+        return (candidateTile.tileX == coordinate.tileX || candidateTile.tileX == neighborX) &&
+               (candidateTile.tileY == coordinate.tileY || candidateTile.tileY == neighborY);
+    }
+    std::array<CubeSphereTileKey, 9U> edgeNeighbors{};
+    const std::uint32_t count = collectCubeSphereThreeByThreeTiles(coordinate, gridResolution, edgeNeighbors);
+    for (std::uint32_t index = 0U; index < count; ++index) {
+        if (edgeNeighbors[index] == candidateTile) {
+            return true;
+        }
+    }
+    return false;
 }
 
 } // namespace derivean::simulation::crustalImpacts

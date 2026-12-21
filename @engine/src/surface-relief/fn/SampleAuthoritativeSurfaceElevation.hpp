@@ -86,7 +86,9 @@ struct UnifiedAuthoritativeElevationSampler {
         if (cachedRelief->impactCatalog && cachedRelief->impactSpatialIndex) {
             applyAuthoritativeImpactCraterOverlay(
                 *surfaceGrid, *cachedRelief->impactCatalog, *cachedRelief->impactSpatialIndex, direction,
-                location.nearestCellIndex, elevationMeters, &albedo, &craterOpticalState);
+                location.nearestCellIndex, elevationMeters, matteAlbedoRgbOut != nullptr ? &albedo : nullptr,
+                matteAlbedoRgbOut != nullptr ? &craterOpticalState : nullptr, nullptr, &location.vertexCellIndices,
+                &location.barycentricWeights);
         }
 
         float temperatureFloat = static_cast<float>(skinKelvin);
@@ -141,7 +143,8 @@ struct AuthoritativeSurfaceDatumSample {
         cachedRelief && cachedRelief->impactCatalog && cachedRelief->impactSpatialIndex) {
         applyAuthoritativeImpactCraterOverlay(*columns->grid, *cachedRelief->impactCatalog,
                                               *cachedRelief->impactSpatialIndex, unitDirection,
-                                              location.nearestCellIndex, elevationMeters);
+                                              location.nearestCellIndex, elevationMeters, nullptr, nullptr, nullptr,
+                                              &location.vertexCellIndices, &location.barycentricWeights);
     }
     result.elevationMeters = elevationMeters;
     result.surfaceRadiusMeters = result.meanSurfaceRadiusMeters + elevationMeters;

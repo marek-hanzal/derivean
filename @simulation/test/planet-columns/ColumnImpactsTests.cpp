@@ -1,4 +1,4 @@
-// Cohesive deep-time column-impacts regression suite (~3000 lines): verifies gravity-consistent crater volume
+// Cohesive deep-time column-impacts regression suite (3995 lines): verifies gravity-consistent crater volume
 // conservation, molten-vs-solid metallic iron constituent conservation, kinetic-energy/momentum/escaped-mass closure,
 // magma-ocean Step 0 phase transition coupling, Nyquist center/edge/vertex basin excavation, O'Neill plate cracking
 // timestamps and fracture history emission, smooth shock-skin continuity, >120 deg 1T==4T RK2 rigid-rotation advection,
@@ -18,6 +18,7 @@
 #include "crustal-impacts/fn/EvaluateImpactGardenedRegolith.hpp"
 #include "crustal-impacts/fn/GenerateBolideImpactStream.hpp"
 #include "crustal-impacts/fn/MaterialCoordinateMapping.hpp"
+#include "crustal-impacts/fn/PrepareRegionalImpactCraterSet.hpp"
 #include "history/schema/HistoryEventRecord.hpp"
 #include "history/service/CausalHistoryLedger.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
@@ -29,6 +30,7 @@
 #include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
+#include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
@@ -37,6 +39,7 @@
 #include <cstdint>
 #include <cstring>
 #include <numbers>
+#include <thread>
 #include <vector>
 
 namespace derivean::simulation::test {
@@ -2981,6 +2984,993 @@ void checkWithheldCraterAftermathValidationAndSensitivity(int& failures) {
                                blanketingDiagnostic);
 }
 
+void checkRegionalImpactCraterSetExactParityAcrossShearedAndFloodedRegimes(int& failures) {
+    planetColumns::PlanetParameters parameters{};
+    parameters.seed = 42U;
+    parameters.subdivisionLevel = 3U;
+    parameters.mixingAmplitude = 0.0;
+    parameters.uniformInsolationControl = true;
+    auto state = planetColumns::initializePlanetColumns(parameters);
+    requireSimulationCondition(failures, state.has_value(), "L3 initializes for regional crater hoisting parity");
+    if (!state) {
+        return;
+    }
+
+    const auto& grid = *state->grid;
+    const double planetRadiusMeters = state->parameters.referenceRadiusMeters;
+    const double gravityMetersPerSecondSquared = state->parameters.surfaceGravityMetersPerSecondSquared;
+    const double cellSpacingMeters =
+        planetRadiusMeters * std::sqrt((4.0 * std::numbers::pi) / static_cast<double>(grid.totalCellCount));
+
+    auto makeLocalPatchDirections = [&](const core::Vector3Double& centerUnit, double halfWidthMeters,
+                                        std::array<core::Vector3Double, 4U>& cornersOut,
+                                        std::vector<core::Vector3Double>& interiorGridOut) {
+        core::Vector3Double eastAxis{};
+        core::Vector3Double northAxis{};
+        core::computeLocalEastNorthTangents(centerUnit, eastAxis, northAxis);
+        const auto pointAt = [&](double eastMeters, double northMeters) noexcept {
+            return core::normalizeVector(core::addVectors(
+                centerUnit, core::addVectors(core::scaleVector(eastAxis, eastMeters / planetRadiusMeters),
+                                             core::scaleVector(northAxis, northMeters / planetRadiusMeters))));
+        };
+        cornersOut = {
+            pointAt(-halfWidthMeters, -halfWidthMeters),
+            pointAt(halfWidthMeters, -halfWidthMeters),
+            pointAt(-halfWidthMeters, halfWidthMeters),
+            pointAt(halfWidthMeters, halfWidthMeters),
+        };
+        interiorGridOut.clear();
+        interiorGridOut.reserve(81U);
+        for (int southIndex = -4; southIndex <= 4; ++southIndex) {
+            for (int eastIndex = -4; eastIndex <= 4; ++eastIndex) {
+                interiorGridOut.push_back(pointAt(0.25 * static_cast<double>(eastIndex) * halfWidthMeters,
+                                                  0.25 * static_cast<double>(southIndex) * halfWidthMeters));
+            }
+        }
+    };
+
+    auto verifyPatchParity = [&](const char* caseLabel, const crustalImpacts::ImpactCraterCatalog& catalog,
+                                 const crustalImpacts::ImpactCraterSpatialIndex& spatialIndex,
+                                 const core::Vector3Double& centerUnit, double halfWidthMeters,
+                                 bool expectValidHoisting, bool expectAllBandsHoisted) {
+        std::array<core::Vector3Double, 4U> corners{};
+        std::vector<core::Vector3Double> probeDirections;
+        makeLocalPatchDirections(centerUnit, halfWidthMeters, corners, probeDirections);
+        const std::uint32_t centerCell = world::voronoiSphere::locateVoronoiCell(grid, centerUnit);
+        const double regionRadiusMeters = std::sqrt(2.0) * halfWidthMeters * 1.02;
+
+        crustalImpacts::RegionalImpactCraterSet regionSet{};
+        crustalImpacts::prepareRegionalImpactCraterSet(grid, catalog, spatialIndex, centerUnit, regionRadiusMeters,
+                                                       corners, centerCell, regionSet);
+        if (expectValidHoisting) {
+            requireSimulationCondition(failures, regionSet.valid, caseLabel);
+        }
+        if (expectAllBandsHoisted) {
+            requireSimulationCondition(failures, regionSet.hoistedEndBandIndex == crustalImpacts::mesoscaleBandCount,
+                                       caseLabel);
+        }
+
+        double maximumElevationError = 0.0;
+        double maximumOpticalError = 0.0;
+        double maximumElevationOnlyError = 0.0;
+        for (const auto& probeDirection : probeDirections) {
+            const auto location = world::voronoiSphere::locateDelaunayBarycentric(grid, probeDirection);
+            const auto referenceSample = crustalImpacts::evaluateImpactCraterCatalogAtDirection(
+                grid, catalog, spatialIndex, probeDirection, location.nearestCellIndex, false, false,
+                &location.vertexCellIndices, &location.barycentricWeights);
+            const auto hoistedSample = crustalImpacts::evaluateRegionalImpactCraterSetAtDirection(
+                grid, catalog, spatialIndex, regionSet, probeDirection, location.nearestCellIndex,
+                &location.vertexCellIndices, &location.barycentricWeights, crustalImpacts::mesoscaleBandCount, true,
+                false, false);
+            const auto elevationOnlySample = crustalImpacts::evaluateRegionalImpactCraterSetAtDirection(
+                grid, catalog, spatialIndex, regionSet, probeDirection, location.nearestCellIndex,
+                &location.vertexCellIndices, &location.barycentricWeights, crustalImpacts::mesoscaleBandCount, true,
+                false, true);
+
+            maximumElevationError = std::max(maximumElevationError, std::abs(hoistedSample.elevationDeltaMeters -
+                                                                             referenceSample.elevationDeltaMeters));
+            maximumElevationOnlyError =
+                std::max(maximumElevationOnlyError,
+                         std::abs(elevationOnlySample.elevationDeltaMeters - referenceSample.elevationDeltaMeters));
+            const double opticalDifference = std::max({
+                std::abs(hoistedSample.excavationDepthMeters - referenceSample.excavationDepthMeters),
+                std::abs(hoistedSample.exposedOpticalExcavationDepthMeters -
+                         referenceSample.exposedOpticalExcavationDepthMeters),
+                std::abs(hoistedSample.wallTalusFraction - referenceSample.wallTalusFraction),
+                std::abs(hoistedSample.ejectaThicknessMeters - referenceSample.ejectaThicknessMeters),
+                std::abs(hoistedSample.excavatedEjectaStrataDepthMeters -
+                         referenceSample.excavatedEjectaStrataDepthMeters),
+                std::abs(hoistedSample.ejectaRayIntensity - referenceSample.ejectaRayIntensity),
+                std::abs(hoistedSample.boulderCoverage - referenceSample.boulderCoverage),
+                std::abs(hoistedSample.brecciaDamageBoost - referenceSample.brecciaDamageBoost),
+                std::abs(hoistedSample.regolithRoughnessVariation - referenceSample.regolithRoughnessVariation),
+            });
+            maximumOpticalError = std::max(maximumOpticalError, opticalDifference);
+        }
+        requireSimulationNear(failures, caseLabel, maximumElevationError, 0.0, 1.0e-12, "m");
+        requireSimulationNear(failures, caseLabel, maximumOpticalError, 0.0, 1.0e-12, "optical");
+        requireSimulationNear(failures, caseLabel, maximumElevationOnlyError, 0.0, 1.0e-12, "m");
+    };
+
+    auto makeBaseCatalog = [&]() {
+        crustalImpacts::ImpactCraterCatalog catalog = state->impactCraters;
+        catalog.bombardmentSeed = 0x517CC1B727220A95ULL;
+        catalog.referenceGravityMetersPerSecondSquared = gravityMetersPerSecondSquared;
+        catalog.cellImpactFluencePerSquareKilometer.assign(grid.totalCellCount, 0.008F);
+        catalog.cellSurfaceGenerationId.assign(grid.totalCellCount, 1U);
+        catalog.cellImpactBurialDepthMeters.assign(grid.totalCellCount, 0.0F);
+        catalog.cellImpactDegradation.assign(grid.totalCellCount, 0.0F);
+        catalog.cellImpactHistoryTracks.assign(grid.totalCellCount, {});
+        catalog.cellMaterialOriginX.resize(grid.totalCellCount);
+        catalog.cellMaterialOriginY.resize(grid.totalCellCount);
+        catalog.cellMaterialOriginZ.resize(grid.totalCellCount);
+        for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
+            catalog.cellMaterialOriginX[cellIndex] = static_cast<float>(grid.cellDirections[cellIndex].coordinateX);
+            catalog.cellMaterialOriginY[cellIndex] = static_cast<float>(grid.cellDirections[cellIndex].coordinateY);
+            catalog.cellMaterialOriginZ[cellIndex] = static_cast<float>(grid.cellDirections[cellIndex].coordinateZ);
+        }
+        return catalog;
+    };
+
+    // Case A: Drifted & strongly sheared (~9x stretch) homogeneous triangle exercising 2D cube-face tile-box hoisting.
+    {
+        auto catalog = makeBaseCatalog();
+        const auto& triangle = grid.triangles[0U];
+        const std::uint32_t vertexZero = triangle.vertexIndices[0U];
+        const std::uint32_t vertexOne = triangle.vertexIndices[1U];
+        const std::uint32_t vertexTwo = triangle.vertexIndices[2U];
+        const core::Vector3Double originAnchor = core::normalizeVector(core::Vector3Double{0.35, 0.86, 0.37});
+        core::Vector3Double tangentEast{};
+        core::Vector3Double tangentNorth{};
+        core::computeLocalEastNorthTangents(originAnchor, tangentEast, tangentNorth);
+        const core::Vector3Double interiorWorldCenter = core::normalizeVector(
+            core::addVectors(core::scaleVector(grid.cellDirections[vertexZero], 0.50),
+                             core::addVectors(core::scaleVector(grid.cellDirections[vertexOne], 0.25),
+                                              core::scaleVector(grid.cellDirections[vertexTwo], 0.25))));
+        const double triangleArcRadians = std::acos(std::clamp(
+            core::computeDotProduct(grid.cellDirections[vertexZero], grid.cellDirections[vertexOne]), -1.0, 1.0));
+        const core::Vector3Double shearedOriginZero = originAnchor;
+        const core::Vector3Double shearedOriginOne = core::normalizeVector(
+            core::addVectors(originAnchor, core::scaleVector(tangentEast, 9.0 * triangleArcRadians)));
+        const core::Vector3Double shearedOriginTwo = core::normalizeVector(
+            core::addVectors(originAnchor, core::scaleVector(tangentNorth, 4.0 * triangleArcRadians)));
+        const auto writeOrigin = [&](std::uint32_t cellIndex, const core::Vector3Double& originUnit) {
+            catalog.cellMaterialOriginX[cellIndex] = static_cast<float>(originUnit.coordinateX);
+            catalog.cellMaterialOriginY[cellIndex] = static_cast<float>(originUnit.coordinateY);
+            catalog.cellMaterialOriginZ[cellIndex] = static_cast<float>(originUnit.coordinateZ);
+        };
+        writeOrigin(vertexZero, shearedOriginZero);
+        writeOrigin(vertexOne, shearedOriginOne);
+        writeOrigin(vertexTwo, shearedOriginTwo);
+
+        const auto macroDimensions =
+            crustalImpacts::computeVolumeConservingCraterDimensions(18'000.0, gravityMetersPerSecondSquared);
+        static_cast<void>(catalog.macroCraters.append(crustalImpacts::ImpactCraterRecord{
+            .centerDirectionX = static_cast<float>(interiorWorldCenter.coordinateX),
+            .centerDirectionY = static_cast<float>(interiorWorldCenter.coordinateY),
+            .centerDirectionZ = static_cast<float>(interiorWorldCenter.coordinateZ),
+            .rimRadiusMeters = static_cast<float>(macroDimensions.rimRadiusMeters),
+            .excavationDepthMeters = static_cast<float>(macroDimensions.excavationDepthMeters),
+            .rimHeightMeters = static_cast<float>(macroDimensions.rimHeightMeters),
+            .centralUpliftHeightMeters = static_cast<float>(macroDimensions.centralUpliftHeightMeters),
+            .complexityBlend = static_cast<float>(macroDimensions.complexityBlend),
+            .impactAngleRadians = static_cast<float>(0.18),
+            .impactAzimuthRadians = 0.75F,
+            .hostCellIndex = vertexZero,
+        }));
+        const auto spatialIndex = crustalImpacts::buildImpactCraterSpatialIndex(grid, planetRadiusMeters, catalog);
+        verifyPatchParity("Regional crater set exact parity on 9x sheared homogeneous triangle (2D tile-box hoisting)",
+                          catalog, spatialIndex, interiorWorldCenter, 128.0, true, true);
+    }
+
+    // Case B: Mixed-generation remelt seam crossing inside a drifted region.
+    {
+        auto catalog = makeBaseCatalog();
+        const auto& triangle = grid.triangles[0U];
+        const std::uint32_t vertexZero = triangle.vertexIndices[0U];
+        const std::uint32_t vertexOne = triangle.vertexIndices[1U];
+        const std::uint32_t vertexTwo = triangle.vertexIndices[2U];
+        catalog.cellSurfaceGenerationId[vertexTwo] = 2U;
+        catalog.cellImpactFluencePerSquareKilometer[vertexTwo] = 0.005F;
+        const core::Vector3Double seamCenter = core::normalizeVector(
+            core::addVectors(core::scaleVector(grid.cellDirections[vertexZero], 0.40),
+                             core::addVectors(core::scaleVector(grid.cellDirections[vertexOne], 0.25),
+                                              core::scaleVector(grid.cellDirections[vertexTwo], 0.35))));
+        for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
+            const core::Vector3Double drifted = crustalImpacts::rotateDirectionMinimal(
+                core::Vector3Double{0.0, 1.0, 0.0}, core::normalizeVector(core::Vector3Double{0.12, 0.99, 0.07}),
+                grid.cellDirections[cellIndex]);
+            catalog.cellMaterialOriginX[cellIndex] = static_cast<float>(drifted.coordinateX);
+            catalog.cellMaterialOriginY[cellIndex] = static_cast<float>(drifted.coordinateY);
+            catalog.cellMaterialOriginZ[cellIndex] = static_cast<float>(drifted.coordinateZ);
+        }
+        const auto spatialIndex = crustalImpacts::buildImpactCraterSpatialIndex(grid, planetRadiusMeters, catalog);
+        verifyPatchParity("Regional crater set exact parity across mixed-generation remelt seam", catalog, spatialIndex,
+                          seamCenter, 64.0, true, false);
+    }
+
+    // Case C: Cube-sphere face seam straddling +X/+Y boundary.
+    {
+        auto catalog = makeBaseCatalog();
+        const core::Vector3Double cubeSeamCenter = core::normalizeVector(core::Vector3Double{1.0, 1.0, 0.15});
+        const auto spatialIndex = crustalImpacts::buildImpactCraterSpatialIndex(grid, planetRadiusMeters, catalog);
+        verifyPatchParity("Regional crater set exact parity across cube-sphere face seam", catalog, spatialIndex,
+                          cubeSeamCenter, 128.0, true, false);
+    }
+
+    // Case D: Flooded macro basin with split pre-flood/post-flood mesoscale cohorts & chronological regolith.
+    {
+        auto catalog = makeBaseCatalog();
+        const core::Vector3Double basinCenter = grid.cellDirections[0U];
+        for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
+            auto& track = catalog.cellImpactHistoryTracks[cellIndex];
+            crustalImpacts::appendCellImpactHistoryKnot(track, 0.0, 0.0, 0.0);
+            crustalImpacts::appendCellImpactHistoryKnot(track, 0.004, 450.0, 0.15);
+            crustalImpacts::appendCellImpactHistoryKnot(track, 0.008, 450.0, 0.20);
+            catalog.cellImpactBurialDepthMeters[cellIndex] = 450.0F;
+        }
+        const auto basinDimensions =
+            crustalImpacts::computeVolumeConservingCraterDimensions(30'000.0, gravityMetersPerSecondSquared);
+        static_cast<void>(catalog.macroCraters.append(crustalImpacts::ImpactCraterRecord{
+            .centerDirectionX = static_cast<float>(basinCenter.coordinateX),
+            .centerDirectionY = static_cast<float>(basinCenter.coordinateY),
+            .centerDirectionZ = static_cast<float>(basinCenter.coordinateZ),
+            .rimRadiusMeters = static_cast<float>(basinDimensions.rimRadiusMeters),
+            .excavationDepthMeters = static_cast<float>(basinDimensions.excavationDepthMeters),
+            .rimHeightMeters = static_cast<float>(basinDimensions.rimHeightMeters),
+            .centralUpliftHeightMeters = static_cast<float>(basinDimensions.centralUpliftHeightMeters),
+            .burialFillMeters = 450.0F,
+            .complexityBlend = static_cast<float>(basinDimensions.complexityBlend),
+            .impactAngleRadians = static_cast<float>(0.45 * std::numbers::pi),
+            .impactAzimuthRadians = 0.25F,
+            .hostCellIndex = 0U,
+        }));
+        const auto spatialIndex = crustalImpacts::buildImpactCraterSpatialIndex(grid, planetRadiusMeters, catalog);
+        verifyPatchParity("Regional crater set exact parity inside flooded macro basin with split-cohort regolith",
+                          catalog, spatialIndex, basinCenter, 128.0, true, false);
+
+        // Case E: Oversized horizon region fallback + smaller endBandIndex fallback guard.
+        std::array<core::Vector3Double, 4U> corners{};
+        std::vector<core::Vector3Double> probes;
+        makeLocalPatchDirections(basinCenter, 128.0, corners, probes);
+        crustalImpacts::RegionalImpactCraterSet oversizedRegion{};
+        crustalImpacts::prepareRegionalImpactCraterSet(grid, catalog, spatialIndex, basinCenter,
+                                                       0.35 * cellSpacingMeters, corners, 0U, oversizedRegion);
+        requireSimulationCondition(failures, !oversizedRegion.valid,
+                                   "Regional crater set rejects oversized horizon regions cleanly");
+        const auto oversizedSample = crustalImpacts::evaluateRegionalImpactCraterSetAtDirection(
+            grid, catalog, spatialIndex, oversizedRegion, basinCenter, 0U);
+        const auto directSample =
+            crustalImpacts::evaluateImpactCraterCatalogAtDirection(grid, catalog, spatialIndex, basinCenter, 0U);
+        requireSimulationNear(failures, "Oversized horizon region fallback parity",
+                              oversizedSample.elevationDeltaMeters, directSample.elevationDeltaMeters, 1.0e-12, "m");
+
+        crustalImpacts::RegionalImpactCraterSet fullBandRegion{};
+        crustalImpacts::prepareRegionalImpactCraterSet(grid, catalog, spatialIndex, basinCenter, 200.0, corners, 0U,
+                                                       fullBandRegion);
+        const auto bandZeroViaRegional = crustalImpacts::evaluateRegionalImpactCraterSetAtDirection(
+            grid, catalog, spatialIndex, fullBandRegion, basinCenter, 0U, nullptr, nullptr, 1U, false, false, false);
+        const auto bandZeroDirect = crustalImpacts::evaluateImpactCraterBandsAtDirection(
+            grid, catalog, spatialIndex, basinCenter, 0U, 1U, false, false, false);
+        requireSimulationNear(failures, "Regional crater set endBandIndex < hoistedEndBandIndex fallback parity",
+                              bandZeroViaRegional.elevationDeltaMeters, bandZeroDirect.elevationDeltaMeters, 1.0e-12,
+                              "m");
+    }
+
+    // Case F (Codex P1 counterexample): 8.5x stretched Band-4 crater where world distance (12 m) passes world-space
+    // bounding sphere while material distance (~102 m) exceeds the 89.05 m material cutoff, tested unflooded & flooded.
+    {
+        auto catalog = makeBaseCatalog();
+        const std::uint32_t bandIndex = 4U;
+        const std::uint32_t gridResolution =
+            crustalImpacts::computeMesoscaleBandGridResolutions(planetRadiusMeters)[bandIndex];
+        const auto metrics =
+            crustalImpacts::computeMesoscaleBandTileMetrics(bandIndex, gridResolution, planetRadiusMeters, 1.18);
+        const crustalImpacts::CubeSphereTileKey targetTile{0U, 4705U, 4752U};
+        const std::uint64_t generationSeed = catalog.bombardmentSeed ^ (1ULL * 0xBF58476D1CE4E5B9ULL);
+        const std::array<std::uint64_t, 1U> singleBin{0U};
+        core::Vector3Double targetMaterialCenter{};
+        double bestDiameterMeters = 0.0;
+        crustalImpacts::forEachActiveMesoscaleTileSlot(
+            targetTile, generationSeed, bandIndex, std::span<const std::uint64_t>{singleBin}, metrics.saturationFluence,
+            1.0e-5,
+            [&](std::uint64_t /*binIndex*/, double /*arrivalFluence*/, std::uint64_t hashFirst,
+                std::uint64_t /*hashThird*/, double craterScaledU, double craterScaledV) {
+                const double uniformDiameter =
+                    std::clamp(crustalImpacts::hashToUnitOpenClosedDouble(hashFirst), 1.0e-12, 1.0 - 1.0e-12);
+                const double inverseDiameterSquared =
+                    metrics.inverseMinimumDiameterSquared + uniformDiameter * metrics.inverseDiameterSquaredSpan;
+                const double diameterMeters = std::clamp(1.0 / std::sqrt(inverseDiameterSquared),
+                                                         metrics.minimumDiameterMeters, metrics.maximumDiameterMeters);
+                if (diameterMeters > bestDiameterMeters) {
+                    bestDiameterMeters = diameterMeters;
+                    const double centerU = -1.0 + 2.0 * craterScaledU * metrics.inverseResolution;
+                    const double centerV = -1.0 + 2.0 * craterScaledV * metrics.inverseResolution;
+                    targetMaterialCenter =
+                        crustalImpacts::cubeSphereCoordinateToUnitDirection(targetTile.faceIndex, centerU, centerV);
+                }
+            });
+        const bool foundTargetSlot = bestDiameterMeters > 40.0;
+        requireSimulationCondition(failures, foundTargetSlot,
+                                   "Found exact Band-4 ~43.1 m crater on tile (0, 4705, 4752) for 8.5x stretch check");
+        if (foundTargetSlot) {
+            catalog.cellImpactFluencePerSquareKilometer.assign(grid.totalCellCount, 1.0e-5F);
+            const auto& triangle = grid.triangles[0U];
+            const std::uint32_t vertexZero = triangle.vertexIndices[0U];
+            const std::uint32_t vertexOne = triangle.vertexIndices[1U];
+            const std::uint32_t vertexTwo = triangle.vertexIndices[2U];
+            const core::Vector3Double worldZero = grid.cellDirections[vertexZero];
+            const core::Vector3Double worldOne = grid.cellDirections[vertexOne];
+            const core::Vector3Double worldTwo = grid.cellDirections[vertexTwo];
+            const core::Vector3Double worldCenter = core::normalizeVector(core::addVectors(
+                core::scaleVector(worldZero, 0.50),
+                core::addVectors(core::scaleVector(worldOne, 0.25), core::scaleVector(worldTwo, 0.25))));
+            core::Vector3Double stretchEast{};
+            core::Vector3Double stretchNorth{};
+            core::computeLocalEastNorthTangents(worldCenter, stretchEast, stretchNorth);
+            const auto projectWorldToStretchedMaterial = [&](const core::Vector3Double& worldPoint) {
+                const double eastRadians = core::computeDotProduct(worldPoint, stretchEast);
+                const double northRadians = core::computeDotProduct(worldPoint, stretchNorth);
+                const core::Vector3Double localStretched = core::normalizeVector(
+                    core::addVectors(worldCenter, core::addVectors(core::scaleVector(stretchEast, 8.5 * eastRadians),
+                                                                   core::scaleVector(stretchNorth, northRadians))));
+                return crustalImpacts::rotateDirectionMinimal(worldCenter, targetMaterialCenter, localStretched);
+            };
+            const auto setOrigin = [&](std::uint32_t cellIndex, const core::Vector3Double& originUnit) {
+                catalog.cellMaterialOriginX[cellIndex] = static_cast<float>(originUnit.coordinateX);
+                catalog.cellMaterialOriginY[cellIndex] = static_cast<float>(originUnit.coordinateY);
+                catalog.cellMaterialOriginZ[cellIndex] = static_cast<float>(originUnit.coordinateZ);
+            };
+            for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
+                setOrigin(cellIndex, projectWorldToStretchedMaterial(grid.cellDirections[cellIndex]));
+            }
+            const core::Vector3Double exactCraterWorldCenter = crustalImpacts::mapMaterialDirectionToWorldDirection(
+                grid, catalog, targetMaterialCenter, 1U, vertexZero, true);
+
+            const auto checkShearedRegime = [&](const char* regimeLabel, bool floodBasin) {
+                auto regimeCatalog = catalog;
+                if (floodBasin) {
+                    for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
+                        auto& track = regimeCatalog.cellImpactHistoryTracks[cellIndex];
+                        crustalImpacts::appendCellImpactHistoryKnot(track, 0.0, 0.0, 0.0);
+                        crustalImpacts::appendCellImpactHistoryKnot(track, 5.0e-6, 400.0, 0.10);
+                        crustalImpacts::appendCellImpactHistoryKnot(track, 1.0e-5, 400.0, 0.15);
+                        regimeCatalog.cellImpactBurialDepthMeters[cellIndex] = 400.0F;
+                    }
+                    const auto basinDimensions = crustalImpacts::computeVolumeConservingCraterDimensions(
+                        30'000.0, gravityMetersPerSecondSquared);
+                    static_cast<void>(regimeCatalog.macroCraters.append(crustalImpacts::ImpactCraterRecord{
+                        .centerDirectionX = static_cast<float>(exactCraterWorldCenter.coordinateX),
+                        .centerDirectionY = static_cast<float>(exactCraterWorldCenter.coordinateY),
+                        .centerDirectionZ = static_cast<float>(exactCraterWorldCenter.coordinateZ),
+                        .rimRadiusMeters = static_cast<float>(basinDimensions.rimRadiusMeters),
+                        .excavationDepthMeters = static_cast<float>(basinDimensions.excavationDepthMeters),
+                        .rimHeightMeters = static_cast<float>(basinDimensions.rimHeightMeters),
+                        .centralUpliftHeightMeters = static_cast<float>(basinDimensions.centralUpliftHeightMeters),
+                        .burialFillMeters = 400.0F,
+                        .complexityBlend = static_cast<float>(basinDimensions.complexityBlend),
+                        .impactAngleRadians = static_cast<float>(0.45 * std::numbers::pi),
+                        .impactAzimuthRadians = 0.25F,
+                        .hostCellIndex = vertexZero,
+                    }));
+                }
+                const auto spatialIndex =
+                    crustalImpacts::buildImpactCraterSpatialIndex(grid, planetRadiusMeters, regimeCatalog);
+                verifyPatchParity(regimeLabel, regimeCatalog, spatialIndex, exactCraterWorldCenter, 32.0, true, true);
+
+                // Explicitly probe center (confirming active Band-4 crater) AND 12 m along 8.5x stretch axis (~102 m
+                // in material space > 89.05 m cutoff).
+                std::array<core::Vector3Double, 4U> corners{};
+                std::vector<core::Vector3Double> unusedGrid;
+                makeLocalPatchDirections(exactCraterWorldCenter, 32.0, corners, unusedGrid);
+                crustalImpacts::RegionalImpactCraterSet regionSet{};
+                crustalImpacts::prepareRegionalImpactCraterSet(
+                    grid, regimeCatalog, spatialIndex, exactCraterWorldCenter, std::sqrt(2.0) * 32.0 * 1.02, corners,
+                    world::voronoiSphere::locateVoronoiCell(grid, exactCraterWorldCenter), regionSet);
+                const core::Vector3Double twelveMeterStretchedProbe = core::normalizeVector(core::addVectors(
+                    exactCraterWorldCenter, core::scaleVector(stretchEast, 12.0 / planetRadiusMeters)));
+                const auto probeLocation =
+                    world::voronoiSphere::locateDelaunayBarycentric(grid, twelveMeterStretchedProbe);
+                const auto directAtTwelve = crustalImpacts::evaluateImpactCraterCatalogAtDirection(
+                    grid, regimeCatalog, spatialIndex, twelveMeterStretchedProbe, probeLocation.nearestCellIndex, false,
+                    false, &probeLocation.vertexCellIndices, &probeLocation.barycentricWeights);
+                const auto hoistedAtTwelve = crustalImpacts::evaluateRegionalImpactCraterSetAtDirection(
+                    grid, regimeCatalog, spatialIndex, regionSet, twelveMeterStretchedProbe,
+                    probeLocation.nearestCellIndex, &probeLocation.vertexCellIndices, &probeLocation.barycentricWeights,
+                    crustalImpacts::mesoscaleBandCount, true, false, false);
+                requireSimulationNear(failures, regimeLabel, hoistedAtTwelve.elevationDeltaMeters,
+                                      directAtTwelve.elevationDeltaMeters, 1.0e-12, "m");
+                if (!floodBasin) {
+                    const auto centerLocation =
+                        world::voronoiSphere::locateDelaunayBarycentric(grid, exactCraterWorldCenter);
+                    const auto centerSample = crustalImpacts::evaluateImpactCraterBandsAtDirection(
+                        grid, regimeCatalog, spatialIndex, exactCraterWorldCenter, centerLocation.nearestCellIndex,
+                        crustalImpacts::mesoscaleBandCount, false, false, false, &centerLocation.vertexCellIndices,
+                        &centerLocation.barycentricWeights);
+                    requireSimulationCondition(failures, std::abs(centerSample.elevationDeltaMeters) > 0.1,
+                                               "8.5x stretched Band-4 crater produces active topography at center");
+                }
+            };
+            checkShearedRegime("8.5x stretched Band-4 material-cutoff parity (unflooded)", false);
+            checkShearedRegime("8.5x stretched Band-4 material-cutoff parity (flooded)", true);
+        }
+    }
+
+    // Case G (Local P1-2): 2-hop remelt seam where centerCell (cellA) has all-Gen-1 1-ring while a patch corner crosses
+    // into neighbor cellB whose 1-ring contains fresh Gen-2 cellC (2 hops from cellA).
+    {
+        auto catalog = makeBaseCatalog();
+        const std::uint32_t cellA = 0U;
+        const std::uint32_t cellB = grid.cellNeighborIndices[cellA][0U];
+        std::uint32_t cellC = grid.totalCellCount;
+        const std::uint8_t degreeA = std::min<std::uint8_t>(grid.cellPolygonVertexCounts[cellA], 6U);
+        const std::uint8_t degreeB = std::min<std::uint8_t>(grid.cellPolygonVertexCounts[cellB], 6U);
+        for (std::uint8_t slotB = 0U; slotB < degreeB; ++slotB) {
+            const std::uint32_t candidate = grid.cellNeighborIndices[cellB][slotB];
+            if (candidate == cellA || candidate >= grid.totalCellCount) {
+                continue;
+            }
+            bool inOneRingA = false;
+            for (std::uint8_t slotA = 0U; slotA < degreeA; ++slotA) {
+                if (grid.cellNeighborIndices[cellA][slotA] == candidate) {
+                    inOneRingA = true;
+                    break;
+                }
+            }
+            if (!inOneRingA) {
+                cellC = candidate;
+                break;
+            }
+        }
+        requireSimulationCondition(failures, cellC < grid.totalCellCount, "Found 2-hop cellC for remelt seam check");
+        if (cellC < grid.totalCellCount) {
+            for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
+                const core::Vector3Double drifted = crustalImpacts::rotateDirectionMinimal(
+                    core::Vector3Double{0.0, 1.0, 0.0}, core::normalizeVector(core::Vector3Double{0.25, 0.96, 0.12}),
+                    grid.cellDirections[cellIndex]);
+                catalog.cellMaterialOriginX[cellIndex] = static_cast<float>(drifted.coordinateX);
+                catalog.cellMaterialOriginY[cellIndex] = static_cast<float>(drifted.coordinateY);
+                catalog.cellMaterialOriginZ[cellIndex] = static_cast<float>(drifted.coordinateZ);
+            }
+            catalog.cellSurfaceGenerationId[cellC] = 2U;
+            catalog.cellImpactFluencePerSquareKilometer[cellC] = 0.008F;
+            catalog.cellMaterialOriginX[cellC] = static_cast<float>(grid.cellDirections[cellC].coordinateX);
+            catalog.cellMaterialOriginY[cellC] = static_cast<float>(grid.cellDirections[cellC].coordinateY);
+            catalog.cellMaterialOriginZ[cellC] = static_cast<float>(grid.cellDirections[cellC].coordinateZ);
+
+            // Center 10 m on the cellA side of the cellA|cellB Voronoi bisector with a 128 m half-width patch so
+            // centerCell == cellA while corners fall cleanly inside cellB.
+            const core::Vector3Double midpoint =
+                core::normalizeVector(core::addVectors(grid.cellDirections[cellA], grid.cellDirections[cellB]));
+            const core::Vector3Double towardA = core::normalizeVector(core::subtractVectors(
+                grid.cellDirections[cellA],
+                core::scaleVector(midpoint, core::computeDotProduct(grid.cellDirections[cellA], midpoint))));
+            const core::Vector3Double biasedCenter = core::normalizeVector(
+                core::addVectors(midpoint, core::scaleVector(towardA, 10.0 / planetRadiusMeters)));
+            const auto spatialIndex = crustalImpacts::buildImpactCraterSpatialIndex(grid, planetRadiusMeters, catalog);
+            verifyPatchParity("2-hop remelt seam exact parity across cellA|cellB boundary", catalog, spatialIndex,
+                              biasedCenter, 128.0, true, false);
+        }
+    }
+
+    // Case H (Local P1-3): 45-degree rotated quad straddling a Delaunay edge near a Band-3 tile midpoint (tx+0.499,
+    // ty+0.499) so the multi-point 3x3 cross-face tile union captures diagonal neighbor (tx+1, ty+1).
+    {
+        auto catalog = makeBaseCatalog();
+        const auto spatialIndex = crustalImpacts::buildImpactCraterSpatialIndex(grid, planetRadiusMeters, catalog);
+        const std::uint32_t bandThreeResolution = spatialIndex.mesoscaleBandGridResolutions[3U];
+        const auto& triangle = grid.triangles[0U];
+        const core::Vector3Double edgeStart = grid.cellDirections[triangle.vertexIndices[0U]];
+        const core::Vector3Double edgeEnd = grid.cellDirections[triangle.vertexIndices[1U]];
+        const core::Vector3Double edgeMidpoint = core::normalizeVector(core::addVectors(edgeStart, edgeEnd));
+        const auto midpointFaceCoordinate = crustalImpacts::projectUnitDirectionToCubeSphereFace(edgeMidpoint);
+        const auto midpointTileCoordinate =
+            crustalImpacts::quantizeCubeSphereFaceCoordinate(midpointFaceCoordinate, bandThreeResolution);
+        const double targetScaledU = static_cast<double>(midpointTileCoordinate.tileX) + 0.499;
+        const double targetScaledV = static_cast<double>(midpointTileCoordinate.tileY) + 0.499;
+        const core::Vector3Double nearMidpointDirection = crustalImpacts::cubeSphereCoordinateToUnitDirection(
+            midpointTileCoordinate.faceIndex, -1.0 + 2.0 * targetScaledU / static_cast<double>(bandThreeResolution),
+            -1.0 + 2.0 * targetScaledV / static_cast<double>(bandThreeResolution));
+        core::Vector3Double eastAxis{};
+        core::Vector3Double northAxis{};
+        core::computeLocalEastNorthTangents(nearMidpointDirection, eastAxis, northAxis);
+        const double halfDiagonalMeters = 200.0;
+        const double cosineFortyFiveDegrees = std::sqrt(0.5);
+        const auto rotatedPoint = [&](double localX, double localY) noexcept {
+            const double eastMeters = cosineFortyFiveDegrees * (localX - localY);
+            const double northMeters = cosineFortyFiveDegrees * (localX + localY);
+            return core::normalizeVector(
+                core::addVectors(nearMidpointDirection,
+                                 core::addVectors(core::scaleVector(eastAxis, eastMeters / planetRadiusMeters),
+                                                  core::scaleVector(northAxis, northMeters / planetRadiusMeters))));
+        };
+        const std::array<core::Vector3Double, 4U> rotatedCorners{
+            rotatedPoint(-halfDiagonalMeters, -halfDiagonalMeters),
+            rotatedPoint(halfDiagonalMeters, -halfDiagonalMeters),
+            rotatedPoint(-halfDiagonalMeters, halfDiagonalMeters),
+            rotatedPoint(halfDiagonalMeters, halfDiagonalMeters),
+        };
+        crustalImpacts::RegionalImpactCraterSet rotatedRegion{};
+        crustalImpacts::prepareRegionalImpactCraterSet(
+            grid, catalog, spatialIndex, nearMidpointDirection, std::sqrt(2.0) * halfDiagonalMeters * 1.02,
+            rotatedCorners, world::voronoiSphere::locateVoronoiCell(grid, nearMidpointDirection), rotatedRegion);
+        requireSimulationCondition(failures, rotatedRegion.valid, "45-deg rotated tile-midpoint quad hoists validly");
+        double maximumRotatedError = 0.0;
+        for (int southIndex = -4; southIndex <= 4; ++southIndex) {
+            for (int eastIndex = -4; eastIndex <= 4; ++eastIndex) {
+                const core::Vector3Double probe =
+                    rotatedPoint(0.25 * static_cast<double>(eastIndex) * halfDiagonalMeters,
+                                 0.25 * static_cast<double>(southIndex) * halfDiagonalMeters);
+                const auto location = world::voronoiSphere::locateDelaunayBarycentric(grid, probe);
+                const auto direct = crustalImpacts::evaluateImpactCraterCatalogAtDirection(
+                    grid, catalog, spatialIndex, probe, location.nearestCellIndex, false, false,
+                    &location.vertexCellIndices, &location.barycentricWeights);
+                const auto hoisted = crustalImpacts::evaluateRegionalImpactCraterSetAtDirection(
+                    grid, catalog, spatialIndex, rotatedRegion, probe, location.nearestCellIndex,
+                    &location.vertexCellIndices, &location.barycentricWeights, crustalImpacts::mesoscaleBandCount, true,
+                    false, false);
+                maximumRotatedError =
+                    std::max(maximumRotatedError, std::abs(hoisted.elevationDeltaMeters - direct.elevationDeltaMeters));
+            }
+        }
+        requireSimulationNear(failures, "45-deg rotated quad crossing (tx+0.499, ty+0.499) 3x3 union parity",
+                              maximumRotatedError, 0.0, 1.0e-12, "m");
+    }
+
+    // Case I (Local P1-4B): Homogeneous single-cell 2-hop isolation AND adjacent-chunk shared-edge parity across a
+    // heterogeneous Voronoi fluence/generation boundary.
+    {
+        auto catalog = makeBaseCatalog();
+        const std::uint32_t cellA = 0U;
+        const std::uint32_t cellB = grid.cellNeighborIndices[cellA][0U];
+        std::uint32_t cellTwoHop = grid.totalCellCount;
+        const std::uint8_t degreeA = std::min<std::uint8_t>(grid.cellPolygonVertexCounts[cellA], 6U);
+        const std::uint8_t degreeB = std::min<std::uint8_t>(grid.cellPolygonVertexCounts[cellB], 6U);
+        for (std::uint8_t slotB = 0U; slotB < degreeB; ++slotB) {
+            const std::uint32_t candidate = grid.cellNeighborIndices[cellB][slotB];
+            if (candidate == cellA || candidate >= grid.totalCellCount) {
+                continue;
+            }
+            bool inOneRingA = false;
+            for (std::uint8_t slotA = 0U; slotA < degreeA; ++slotA) {
+                if (grid.cellNeighborIndices[cellA][slotA] == candidate) {
+                    inOneRingA = true;
+                    break;
+                }
+            }
+            if (!inOneRingA) {
+                cellTwoHop = candidate;
+                break;
+            }
+        }
+        if (cellTwoHop < grid.totalCellCount) {
+            // Give 2-hop neighbor a 50x higher fluence and distinct generation: a chunk strictly inside cellA must
+            // NEVER leak cellTwoHop's bins/generation through cellA's Delaunay triangle vertex cellB.
+            catalog.cellImpactFluencePerSquareKilometer[cellTwoHop] = 0.40F;
+            catalog.cellSurfaceGenerationId[cellTwoHop] = 3U;
+            const auto spatialIndex = crustalImpacts::buildImpactCraterSpatialIndex(grid, planetRadiusMeters, catalog);
+            const core::Vector3Double strictInteriorCenter =
+                core::normalizeVector(core::addVectors(core::scaleVector(grid.cellDirections[cellA], 0.90),
+                                                       core::scaleVector(grid.cellDirections[cellB], 0.10)));
+            verifyPatchParity("Homogeneous single-cell chunk isolates 2-hop high-fluence/generation neighbor", catalog,
+                              spatialIndex, strictInteriorCenter, 64.0, true, true);
+
+            // Two adjacent chunks meeting right on the heterogeneous cellA|cellB Voronoi boundary must agree with each
+            // other and with direct evaluation to <= 1e-12 m along their entire shared edge.
+            const core::Vector3Double boundaryMidpoint =
+                core::normalizeVector(core::addVectors(grid.cellDirections[cellA], grid.cellDirections[cellB]));
+            const core::Vector3Double axisAcross = core::normalizeVector(core::subtractVectors(
+                grid.cellDirections[cellB],
+                core::scaleVector(boundaryMidpoint,
+                                  core::computeDotProduct(grid.cellDirections[cellB], boundaryMidpoint))));
+            const core::Vector3Double axisAlong =
+                core::normalizeVector(core::computeCrossProduct(boundaryMidpoint, axisAcross));
+            const auto buildChunkAtOffset = [&](double acrossCenterMeters) {
+                const auto point = [&](double acrossMeters, double alongMeters) noexcept {
+                    return core::normalizeVector(core::addVectors(
+                        boundaryMidpoint,
+                        core::addVectors(core::scaleVector(axisAcross, acrossMeters / planetRadiusMeters),
+                                         core::scaleVector(axisAlong, alongMeters / planetRadiusMeters))));
+                };
+                const core::Vector3Double chunkCenter = point(acrossCenterMeters, 0.0);
+                const std::array<core::Vector3Double, 4U> corners{
+                    point(acrossCenterMeters - 64.0, -64.0),
+                    point(acrossCenterMeters + 64.0, -64.0),
+                    point(acrossCenterMeters - 64.0, 64.0),
+                    point(acrossCenterMeters + 64.0, 64.0),
+                };
+                crustalImpacts::RegionalImpactCraterSet region{};
+                crustalImpacts::prepareRegionalImpactCraterSet(
+                    grid, catalog, spatialIndex, chunkCenter, std::sqrt(2.0) * 64.0 * 1.02, corners,
+                    world::voronoiSphere::locateVoronoiCell(grid, chunkCenter), region);
+                return region;
+            };
+            const auto leftChunkRegion = buildChunkAtOffset(-64.0);
+            const auto rightChunkRegion = buildChunkAtOffset(64.0);
+            double maximumSharedEdgeMismatch = 0.0;
+            for (int stepIndex = -8; stepIndex <= 8; ++stepIndex) {
+                const double alongMeters = 8.0 * static_cast<double>(stepIndex);
+                const core::Vector3Double edgePoint = core::normalizeVector(
+                    core::addVectors(boundaryMidpoint, core::scaleVector(axisAlong, alongMeters / planetRadiusMeters)));
+                const auto location = world::voronoiSphere::locateDelaunayBarycentric(grid, edgePoint);
+                const auto leftSample = crustalImpacts::evaluateRegionalImpactCraterSetAtDirection(
+                    grid, catalog, spatialIndex, leftChunkRegion, edgePoint, location.nearestCellIndex,
+                    &location.vertexCellIndices, &location.barycentricWeights);
+                const auto rightSample = crustalImpacts::evaluateRegionalImpactCraterSetAtDirection(
+                    grid, catalog, spatialIndex, rightChunkRegion, edgePoint, location.nearestCellIndex,
+                    &location.vertexCellIndices, &location.barycentricWeights);
+                const auto directSample = crustalImpacts::evaluateImpactCraterCatalogAtDirection(
+                    grid, catalog, spatialIndex, edgePoint, location.nearestCellIndex, false, false,
+                    &location.vertexCellIndices, &location.barycentricWeights);
+                maximumSharedEdgeMismatch = std::max(
+                    maximumSharedEdgeMismatch,
+                    std::max({std::abs(leftSample.elevationDeltaMeters - rightSample.elevationDeltaMeters),
+                              std::abs(leftSample.elevationDeltaMeters - directSample.elevationDeltaMeters),
+                              std::abs(rightSample.elevationDeltaMeters - directSample.elevationDeltaMeters)}));
+            }
+            requireSimulationNear(failures, "Adjacent chunks across heterogeneous Voronoi boundary share exact edge",
+                                  maximumSharedEdgeMismatch, 0.0, 1.0e-12, "m");
+        }
+    }
+
+    // Case J (Codex R2 P1 #1 counterexample): Edge-discovery neighbor order on Cell 0 must never fabricate phantom
+    // Delaunay triangle (0, 14, 22); standalone, prelocated direct, regional, and elevation-only paths must all match
+    // and retain the active ~52.87 m Band-4 crater (~ -8.01 m).
+    {
+        constexpr double codexRadiusMeters = 6'371'000.0;
+        auto catalog = makeBaseCatalog();
+        catalog.bombardmentSeed = 0xbf58476d1ce4e5bbULL;
+        catalog.referenceGravityMetersPerSecondSquared = 9.81;
+        catalog.cellSurfaceGenerationId.assign(grid.totalCellCount, 0U);
+        catalog.cellImpactFluencePerSquareKilometer.assign(grid.totalCellCount, 0.0006F);
+        const core::Vector3Double shiftedCellFourteenOrigin =
+            core::normalizeVector(core::Vector3Double{-0.5889837145805359, -0.6794232130050659, -0.43758684396743774});
+        catalog.cellMaterialOriginX[14U] = static_cast<float>(shiftedCellFourteenOrigin.coordinateX);
+        catalog.cellMaterialOriginY[14U] = static_cast<float>(shiftedCellFourteenOrigin.coordinateY);
+        catalog.cellMaterialOriginZ[14U] = static_cast<float>(shiftedCellFourteenOrigin.coordinateZ);
+
+        const core::Vector3Double patchCenter =
+            core::normalizeVector(core::Vector3Double{-0.64138871932506, -0.5654713250750607, -0.5185197115254294});
+        const auto spatialIndex = crustalImpacts::buildImpactCraterSpatialIndex(grid, codexRadiusMeters, catalog);
+        core::Vector3Double eastAxis{};
+        core::Vector3Double northAxis{};
+        core::computeLocalEastNorthTangents(patchCenter, eastAxis, northAxis);
+        const auto pointAt = [&](double eastMeters, double northMeters) noexcept {
+            return core::normalizeVector(core::addVectors(
+                patchCenter, core::addVectors(core::scaleVector(eastAxis, eastMeters / codexRadiusMeters),
+                                              core::scaleVector(northAxis, northMeters / codexRadiusMeters))));
+        };
+        const std::array<core::Vector3Double, 4U> corners{
+            pointAt(-8.0, -8.0),
+            pointAt(8.0, -8.0),
+            pointAt(-8.0, 8.0),
+            pointAt(8.0, 8.0),
+        };
+        crustalImpacts::RegionalImpactCraterSet regionSet{};
+        crustalImpacts::prepareRegionalImpactCraterSet(
+            grid, catalog, spatialIndex, patchCenter, std::sqrt(2.0) * 8.0 * 1.02, corners,
+            world::voronoiSphere::locateVoronoiCell(grid, patchCenter), regionSet);
+        requireSimulationCondition(
+            failures, regionSet.valid && regionSet.hoistedEndBandIndex == crustalImpacts::mesoscaleBandCount,
+            "Codex R2 P1 #1 hoists all mesoscale bands on authoritative Delaunay triangle");
+        double maximumError = 0.0;
+        for (int southIndex = -4; southIndex <= 4; ++southIndex) {
+            for (int eastIndex = -4; eastIndex <= 4; ++eastIndex) {
+                const core::Vector3Double probe =
+                    pointAt(2.0 * static_cast<double>(eastIndex), 2.0 * static_cast<double>(southIndex));
+                const auto location = world::voronoiSphere::locateDelaunayBarycentric(grid, probe);
+                const auto direct = crustalImpacts::evaluateImpactCraterCatalogAtDirection(
+                    grid, catalog, spatialIndex, probe, location.nearestCellIndex, false, false,
+                    &location.vertexCellIndices, &location.barycentricWeights);
+                const auto standalone = crustalImpacts::evaluateImpactCraterCatalogAtDirection(
+                    grid, catalog, spatialIndex, probe, location.nearestCellIndex, false, false, nullptr, nullptr);
+                const auto regional = crustalImpacts::evaluateRegionalImpactCraterSetAtDirection(
+                    grid, catalog, spatialIndex, regionSet, probe, location.nearestCellIndex,
+                    &location.vertexCellIndices, &location.barycentricWeights, crustalImpacts::mesoscaleBandCount, true,
+                    false, false);
+                const auto elevationOnly = crustalImpacts::evaluateRegionalImpactCraterSetAtDirection(
+                    grid, catalog, spatialIndex, regionSet, probe, location.nearestCellIndex,
+                    &location.vertexCellIndices, &location.barycentricWeights, crustalImpacts::mesoscaleBandCount, true,
+                    false, true);
+                maximumError =
+                    std::max(maximumError,
+                             std::max({std::abs(standalone.elevationDeltaMeters - direct.elevationDeltaMeters),
+                                       std::abs(regional.elevationDeltaMeters - direct.elevationDeltaMeters),
+                                       std::abs(elevationOnly.elevationDeltaMeters - direct.elevationDeltaMeters)}));
+            }
+        }
+        requireSimulationNear(failures, "Codex R2 P1 #1 non-CCW neighbor order authoritative Delaunay parity",
+                              maximumError, 0.0, 1.0e-12, "m");
+        const auto centerLocation = world::voronoiSphere::locateDelaunayBarycentric(grid, patchCenter);
+        const auto prelocatedDirect = crustalImpacts::evaluateImpactCraterCatalogAtDirection(
+            grid, catalog, spatialIndex, patchCenter, centerLocation.nearestCellIndex, false, false,
+            &centerLocation.vertexCellIndices, &centerLocation.barycentricWeights);
+        requireSimulationCondition(failures, prelocatedDirect.elevationDeltaMeters < -5.0,
+                                   "Codex R2 P1 #1 retains active Band-4 crater (~ -8.01 m) at patch center");
+    }
+
+    // Case K (Codex R2 P1 #2 counterexample): Disconnected same-generation cells (14 & 33 on gen 0 separated by gen-1
+    // cell 0) across a Voronoi bisector must preserve exact inverse-map seed semantics between direct, regional, and
+    // elevation-only evaluation and retain the active ~122.59 m Band-4 crater (~ -18.56 m).
+    {
+        constexpr double codexRadiusMeters = 6'371'000.0;
+        auto catalog = makeBaseCatalog();
+        catalog.bombardmentSeed = 0xbf58476d1ce4e6cdULL;
+        catalog.referenceGravityMetersPerSecondSquared = 9.81;
+        catalog.cellSurfaceGenerationId.assign(grid.totalCellCount, 1U);
+        catalog.cellImpactFluencePerSquareKilometer.assign(grid.totalCellCount, 0.0F);
+        catalog.cellSurfaceGenerationId[14U] = 0U;
+        catalog.cellImpactFluencePerSquareKilometer[14U] = 0.0006F;
+        catalog.cellSurfaceGenerationId[33U] = 0U;
+        catalog.cellImpactFluencePerSquareKilometer[33U] = 0.0006F;
+        const core::Vector3Double shiftedCellThirtyThreeOrigin =
+            core::normalizeVector(core::Vector3Double{-0.7526981830596924, -0.4777087867259979, -0.4530339241027832});
+        catalog.cellMaterialOriginX[33U] = static_cast<float>(shiftedCellThirtyThreeOrigin.coordinateX);
+        catalog.cellMaterialOriginY[33U] = static_cast<float>(shiftedCellThirtyThreeOrigin.coordinateY);
+        catalog.cellMaterialOriginZ[33U] = static_cast<float>(shiftedCellThirtyThreeOrigin.coordinateZ);
+
+        const core::Vector3Double bisectorMidpoint =
+            core::normalizeVector(core::addVectors(grid.cellDirections[0U], grid.cellDirections[14U]));
+        const core::Vector3Double towardZero = core::normalizeVector(core::subtractVectors(
+            grid.cellDirections[0U],
+            core::scaleVector(bisectorMidpoint, core::computeDotProduct(grid.cellDirections[0U], bisectorMidpoint))));
+        const core::Vector3Double patchCenter = core::normalizeVector(
+            core::addVectors(bisectorMidpoint, core::scaleVector(towardZero, 8.0 / codexRadiusMeters)));
+        const core::Vector3Double queryTowardFourteen = core::normalizeVector(
+            core::addVectors(bisectorMidpoint, core::scaleVector(towardZero, -8.0 / codexRadiusMeters)));
+
+        const auto spatialIndex = crustalImpacts::buildImpactCraterSpatialIndex(grid, codexRadiusMeters, catalog);
+        core::Vector3Double eastAxis{};
+        core::Vector3Double northAxis{};
+        core::computeLocalEastNorthTangents(patchCenter, eastAxis, northAxis);
+        const auto pointAt = [&](double eastMeters, double northMeters) noexcept {
+            return core::normalizeVector(core::addVectors(
+                patchCenter, core::addVectors(core::scaleVector(eastAxis, eastMeters / codexRadiusMeters),
+                                              core::scaleVector(northAxis, northMeters / codexRadiusMeters))));
+        };
+        const std::array<core::Vector3Double, 4U> corners{
+            pointAt(-32.0, -32.0),
+            pointAt(32.0, -32.0),
+            pointAt(-32.0, 32.0),
+            pointAt(32.0, 32.0),
+        };
+        crustalImpacts::RegionalImpactCraterSet regionSet{};
+        crustalImpacts::prepareRegionalImpactCraterSet(
+            grid, catalog, spatialIndex, patchCenter, std::sqrt(2.0) * 32.0 * 1.02, corners,
+            world::voronoiSphere::locateVoronoiCell(grid, patchCenter), regionSet);
+        const auto queryLocation = world::voronoiSphere::locateDelaunayBarycentric(grid, queryTowardFourteen);
+        const auto prelocatedDirect = crustalImpacts::evaluateImpactCraterCatalogAtDirection(
+            grid, catalog, spatialIndex, queryTowardFourteen, queryLocation.nearestCellIndex, false, false,
+            &queryLocation.vertexCellIndices, &queryLocation.barycentricWeights);
+        const auto standaloneDirect = crustalImpacts::evaluateImpactCraterCatalogAtDirection(
+            grid, catalog, spatialIndex, queryTowardFourteen, queryLocation.nearestCellIndex, false, false, nullptr,
+            nullptr);
+        const auto regionalSample = crustalImpacts::evaluateRegionalImpactCraterSetAtDirection(
+            grid, catalog, spatialIndex, regionSet, queryTowardFourteen, queryLocation.nearestCellIndex,
+            &queryLocation.vertexCellIndices, &queryLocation.barycentricWeights, crustalImpacts::mesoscaleBandCount,
+            true, false, false);
+        const auto regionalElevationOnly = crustalImpacts::evaluateRegionalImpactCraterSetAtDirection(
+            grid, catalog, spatialIndex, regionSet, queryTowardFourteen, queryLocation.nearestCellIndex,
+            &queryLocation.vertexCellIndices, &queryLocation.barycentricWeights, crustalImpacts::mesoscaleBandCount,
+            true, false, true);
+        requireSimulationCondition(failures, prelocatedDirect.elevationDeltaMeters < -10.0,
+                                   "Codex R2 P1 #2 retains active Band-4 crater (~ -18.56 m) at cell-14 query");
+        requireSimulationNear(failures, "Codex R2 P1 #2 standalone vs prelocated direct parity",
+                              standaloneDirect.elevationDeltaMeters, prelocatedDirect.elevationDeltaMeters, 1.0e-12,
+                              "m");
+        requireSimulationNear(failures, "Codex R2 P1 #2 regional vs direct parity", regionalSample.elevationDeltaMeters,
+                              prelocatedDirect.elevationDeltaMeters, 1.0e-12, "m");
+        requireSimulationNear(failures, "Codex R2 P1 #2 elevation-only regional vs direct parity",
+                              regionalElevationOnly.elevationDeltaMeters, prelocatedDirect.elevationDeltaMeters,
+                              1.0e-12, "m");
+    }
+
+    // Case L (Codex R3 P1 counterexample): Shared Delaunay edge (0, 41) bounded by homogeneous gen-0 triangle and
+    // mixed-generation triangle (0, 41, 43) must be strictly invariant to incoming Delaunay hint, opposite-side
+    // approaches, and unhinted lookup across direct, regional, and elevation-only sampling.
+    {
+        constexpr double codexRadiusMeters = 6'371'000.0;
+        const auto l4Grid =
+            world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(4U, codexRadiusMeters, 16U);
+        const auto& gridL4 = *l4Grid;
+        crustalImpacts::ImpactCraterCatalog catalog{};
+        catalog.bombardmentSeed = 0x88ULL;
+        catalog.referenceGravityMetersPerSecondSquared = 9.81;
+        catalog.cellSurfaceGenerationId.assign(gridL4.totalCellCount, 0U);
+        catalog.cellSurfaceGenerationId[43U] = 1U;
+        catalog.cellImpactFluencePerSquareKilometer.assign(gridL4.totalCellCount, 0.0006F);
+        catalog.cellImpactBurialDepthMeters.assign(gridL4.totalCellCount, 0.0F);
+        catalog.cellImpactDegradation.assign(gridL4.totalCellCount, 0.0F);
+        catalog.cellImpactHistoryTracks.assign(gridL4.totalCellCount, {});
+        catalog.cellMaterialOriginX.resize(gridL4.totalCellCount);
+        catalog.cellMaterialOriginY.resize(gridL4.totalCellCount);
+        catalog.cellMaterialOriginZ.resize(gridL4.totalCellCount);
+        for (std::uint32_t cellIndex = 0U; cellIndex < gridL4.totalCellCount; ++cellIndex) {
+            catalog.cellMaterialOriginX[cellIndex] = static_cast<float>(gridL4.cellDirections[cellIndex].coordinateX);
+            catalog.cellMaterialOriginY[cellIndex] = static_cast<float>(gridL4.cellDirections[cellIndex].coordinateY);
+            catalog.cellMaterialOriginZ[cellIndex] = static_cast<float>(gridL4.cellDirections[cellIndex].coordinateZ);
+        }
+        const core::Vector3Double directionA = gridL4.cellDirections[0U];
+        const core::Vector3Double directionB = gridL4.cellDirections[41U];
+        const core::Vector3Double shiftAxis = core::normalizeVector(core::subtractVectors(directionB, directionA));
+        const core::Vector3Double shiftedOriginFortyOne = core::normalizeVector(
+            core::addVectors(directionB, core::scaleVector(shiftAxis, 2'000.0 / codexRadiusMeters)));
+        catalog.cellMaterialOriginX[41U] = static_cast<float>(shiftedOriginFortyOne.coordinateX);
+        catalog.cellMaterialOriginY[41U] = static_cast<float>(shiftedOriginFortyOne.coordinateY);
+        catalog.cellMaterialOriginZ[41U] = static_cast<float>(shiftedOriginFortyOne.coordinateZ);
+
+        const core::Vector3Double edgeQuery = core::normalizeVector(
+            core::addVectors(core::scaleVector(directionA, 0.7), core::scaleVector(directionB, 0.3)));
+        const core::Vector3Double edgeNormal = core::normalizeVector(core::computeCrossProduct(directionA, directionB));
+        const core::Vector3Double sidePositive = core::normalizeVector(
+            core::addVectors(edgeQuery, core::scaleVector(edgeNormal, 0.125 / codexRadiusMeters)));
+        const core::Vector3Double sideNegative = core::normalizeVector(
+            core::addVectors(edgeQuery, core::scaleVector(edgeNormal, -0.125 / codexRadiusMeters)));
+
+        std::uint32_t hintPositive =
+            world::voronoiSphere::locateDelaunayBarycentric(gridL4, sidePositive).triangleIndex;
+        std::uint32_t hintNegative =
+            world::voronoiSphere::locateDelaunayBarycentric(gridL4, sideNegative).triangleIndex;
+        const auto locationPositive =
+            world::voronoiSphere::locateDelaunayBarycentricWithHint(gridL4, edgeQuery, hintPositive);
+        const auto locationNegative =
+            world::voronoiSphere::locateDelaunayBarycentricWithHint(gridL4, edgeQuery, hintNegative);
+        const auto locationUnhinted = world::voronoiSphere::locateDelaunayBarycentric(gridL4, edgeQuery);
+        requireSimulationCondition(failures, locationPositive.triangleIndex != locationNegative.triangleIndex,
+                                   "Codex R3 P1 opposite-side hints land on distinct triangles sharing edge (0, 41)");
+
+        const auto spatialIndex = crustalImpacts::buildImpactCraterSpatialIndex(gridL4, codexRadiusMeters, catalog);
+        core::Vector3Double eastAxis{};
+        core::Vector3Double northAxis{};
+        core::computeLocalEastNorthTangents(edgeQuery, eastAxis, northAxis);
+        const auto patchCorner = [&](double eastMeters, double northMeters) noexcept {
+            return core::normalizeVector(core::addVectors(
+                edgeQuery, core::addVectors(core::scaleVector(eastAxis, eastMeters / codexRadiusMeters),
+                                            core::scaleVector(northAxis, northMeters / codexRadiusMeters))));
+        };
+        const std::array<core::Vector3Double, 4U> corners{
+            patchCorner(-32.0, -32.0),
+            patchCorner(32.0, -32.0),
+            patchCorner(-32.0, 32.0),
+            patchCorner(32.0, 32.0),
+        };
+        crustalImpacts::RegionalImpactCraterSet regionSet{};
+        crustalImpacts::prepareRegionalImpactCraterSet(gridL4, catalog, spatialIndex, edgeQuery,
+                                                       std::sqrt(2.0) * 32.0 * 1.02, corners,
+                                                       locationUnhinted.nearestCellIndex, regionSet);
+
+        const auto directPositive = crustalImpacts::evaluateImpactCraterCatalogAtDirection(
+            gridL4, catalog, spatialIndex, edgeQuery, locationPositive.nearestCellIndex, false, false,
+            &locationPositive.vertexCellIndices, &locationPositive.barycentricWeights);
+        const auto directNegative = crustalImpacts::evaluateImpactCraterCatalogAtDirection(
+            gridL4, catalog, spatialIndex, edgeQuery, locationNegative.nearestCellIndex, false, false,
+            &locationNegative.vertexCellIndices, &locationNegative.barycentricWeights);
+        const auto directUnhinted = crustalImpacts::evaluateImpactCraterCatalogAtDirection(
+            gridL4, catalog, spatialIndex, edgeQuery, locationUnhinted.nearestCellIndex, false, false, nullptr,
+            nullptr);
+        const auto regionalPositive = crustalImpacts::evaluateRegionalImpactCraterSetAtDirection(
+            gridL4, catalog, spatialIndex, regionSet, edgeQuery, locationPositive.nearestCellIndex,
+            &locationPositive.vertexCellIndices, &locationPositive.barycentricWeights,
+            crustalImpacts::mesoscaleBandCount, true, false, false);
+        const auto regionalNegative = crustalImpacts::evaluateRegionalImpactCraterSetAtDirection(
+            gridL4, catalog, spatialIndex, regionSet, edgeQuery, locationNegative.nearestCellIndex,
+            &locationNegative.vertexCellIndices, &locationNegative.barycentricWeights,
+            crustalImpacts::mesoscaleBandCount, true, false, false);
+        const auto elevationOnlyPositive = crustalImpacts::evaluateRegionalImpactCraterSetAtDirection(
+            gridL4, catalog, spatialIndex, regionSet, edgeQuery, locationPositive.nearestCellIndex,
+            &locationPositive.vertexCellIndices, &locationPositive.barycentricWeights,
+            crustalImpacts::mesoscaleBandCount, true, false, true);
+        const auto elevationOnlyNegative = crustalImpacts::evaluateRegionalImpactCraterSetAtDirection(
+            gridL4, catalog, spatialIndex, regionSet, edgeQuery, locationNegative.nearestCellIndex,
+            &locationNegative.vertexCellIndices, &locationNegative.barycentricWeights,
+            crustalImpacts::mesoscaleBandCount, true, false, true);
+
+        const double maximumHintElevationDrift = std::max({
+            std::abs(directPositive.elevationDeltaMeters - directNegative.elevationDeltaMeters),
+            std::abs(directPositive.elevationDeltaMeters - directUnhinted.elevationDeltaMeters),
+            std::abs(regionalPositive.elevationDeltaMeters - directPositive.elevationDeltaMeters),
+            std::abs(regionalNegative.elevationDeltaMeters - directPositive.elevationDeltaMeters),
+            std::abs(elevationOnlyPositive.elevationDeltaMeters - directPositive.elevationDeltaMeters),
+            std::abs(elevationOnlyNegative.elevationDeltaMeters - directPositive.elevationDeltaMeters),
+        });
+        const double maximumHintOpticalDrift = std::max({
+            std::abs(directPositive.ejectaThicknessMeters - directNegative.ejectaThicknessMeters),
+            std::abs(directPositive.excavationDepthMeters - directNegative.excavationDepthMeters),
+            std::abs(directPositive.boulderCoverage - directNegative.boulderCoverage),
+            std::abs(directPositive.brecciaDamageBoost - directNegative.brecciaDamageBoost),
+            std::abs(regionalPositive.ejectaThicknessMeters - regionalNegative.ejectaThicknessMeters),
+            std::abs(regionalPositive.boulderCoverage - regionalNegative.boulderCoverage),
+        });
+        requireSimulationNear(failures, "Codex R3 P1 shared Delaunay edge hint-invariance elevation parity",
+                              maximumHintElevationDrift, 0.0, 1.0e-12, "m");
+        requireSimulationNear(failures, "Codex R3 P1 shared Delaunay edge hint-invariance optical parity",
+                              maximumHintOpticalDrift, 0.0, 1.0e-12, "optical");
+    }
+}
+
+void checkGardenedRegolithThreadLocalRadiusShiftParity(int& failures) {
+    // Codex P2 / Local P1-1 regression: two planets with R_A = 6,371,000 m and R_B = 6,371,001 m quantize to the
+    // exact same regolith gridResolution (149366), so thread-local feature caches must key on actualCellWidthMeters
+    // and layer parameters rather than serving stale micro-crater depths across radius changes.
+    planetColumns::PlanetParameters parametersA{};
+    parametersA.seed = 42U;
+    parametersA.subdivisionLevel = 3U;
+    parametersA.mixingAmplitude = 0.0;
+    parametersA.referenceRadiusMeters = 6'371'000.0;
+    auto stateA = planetColumns::initializePlanetColumns(parametersA);
+    requireSimulationCondition(failures, stateA.has_value(), "State A initializes for regolith radius-shift parity");
+    if (!stateA) {
+        return;
+    }
+
+    const auto& grid = *stateA->grid;
+    crustalImpacts::ImpactCraterCatalog catalog = stateA->impactCraters;
+    catalog.bombardmentSeed = 42U;
+    catalog.cellImpactFluencePerSquareKilometer.assign(grid.totalCellCount, 12.0F);
+    catalog.cellSurfaceGenerationId.assign(grid.totalCellCount, 0U);
+    catalog.cellImpactBurialDepthMeters.assign(grid.totalCellCount, 0.0F);
+    catalog.cellImpactDegradation.assign(grid.totalCellCount, 0.0F);
+    catalog.cellImpactHistoryTracks.assign(grid.totalCellCount, {});
+    const auto indexA = crustalImpacts::buildImpactCraterSpatialIndex(grid, 6'371'000.0, catalog);
+    const auto indexB = crustalImpacts::buildImpactCraterSpatialIndex(grid, 6'371'001.0, catalog);
+    requireSimulationCondition(failures,
+                               indexA.broadRegolithGridResolution == indexB.broadRegolithGridResolution &&
+                                   indexA.broadRegolithCellWidthMeters != indexB.broadRegolithCellWidthMeters,
+                               "6,371,000 m and 6,371,001 m share identical quantized broad regolith gridResolution");
+
+    // Locate a probe direction inside an occupied regolith micro-crater cell where R_A and R_B genuinely differ.
+    core::Vector3Double activeProbeDirection{};
+    std::uint32_t activeProbeCell = 0U;
+    bool foundDifferingProbe = false;
+    const core::Vector3Double baseAxis = grid.cellDirections[0U];
+    core::Vector3Double eastAxis{};
+    core::Vector3Double northAxis{};
+    core::computeLocalEastNorthTangents(baseAxis, eastAxis, northAxis);
+    for (int sampleIndex = 0; sampleIndex < 256 && !foundDifferingProbe; ++sampleIndex) {
+        const double eastMeters = 3.7 * static_cast<double>(sampleIndex % 16);
+        const double northMeters = 3.7 * static_cast<double>(sampleIndex / 16);
+        const core::Vector3Double candidate = core::normalizeVector(
+            core::addVectors(baseAxis, core::addVectors(core::scaleVector(eastAxis, eastMeters / 6'371'000.0),
+                                                        core::scaleVector(northAxis, northMeters / 6'371'000.0))));
+        const std::uint32_t cell = world::voronoiSphere::locateVoronoiCell(grid, candidate);
+        const auto sampleA =
+            crustalImpacts::evaluateImpactGardenedRegolithAtDirection(grid, catalog, indexA, candidate, cell);
+        const auto sampleB =
+            crustalImpacts::evaluateImpactGardenedRegolithAtDirection(grid, catalog, indexB, candidate, cell);
+        if (std::abs(sampleA.elevationDeltaMeters - sampleB.elevationDeltaMeters) > 1.0e-9) {
+            activeProbeDirection = candidate;
+            activeProbeCell = cell;
+            foundDifferingProbe = true;
+        }
+    }
+    requireSimulationCondition(failures, foundDifferingProbe,
+                               "Located active regolith cell whose depth shifts across 6,371,000 m -> 6,371,001 m");
+    if (!foundDifferingProbe) {
+        return;
+    }
+
+    // Warm thread_local cache on indexA, then immediately evaluate indexB on the SAME thread, and compare bit-for-bit
+    // against a cold evaluation of indexB on a fresh thread.
+    static_cast<void>(crustalImpacts::evaluateImpactGardenedRegolithAtDirection(grid, catalog, indexA,
+                                                                                activeProbeDirection, activeProbeCell));
+    const auto warmResultB = crustalImpacts::evaluateImpactGardenedRegolithAtDirection(
+        grid, catalog, indexB, activeProbeDirection, activeProbeCell);
+    crustalImpacts::GardenedRegolithEvaluation coldResultB{};
+    std::thread coldThread([&]() {
+        coldResultB = crustalImpacts::evaluateImpactGardenedRegolithAtDirection(grid, catalog, indexB,
+                                                                                activeProbeDirection, activeProbeCell);
+    });
+    coldThread.join();
+
+    requireSimulationCondition(failures,
+                               warmResultB.elevationDeltaMeters == coldResultB.elevationDeltaMeters &&
+                                   warmResultB.boulderCoverage == coldResultB.boulderCoverage &&
+                                   warmResultB.ejectaRayIntensity == coldResultB.ejectaRayIntensity &&
+                                   warmResultB.brecciaDamageBoost == coldResultB.brecciaDamageBoost &&
+                                   warmResultB.roughnessVariation == coldResultB.roughnessVariation,
+                               "Gardened regolith thread_local cache produces bit-exact output across radius shift");
+}
+
 } // namespace
 
 int runColumnImpactsTests() {
@@ -2997,6 +3987,8 @@ int runColumnImpactsTests() {
     checkLateEpochShortStepsAndPhaseCrossingProjectileRefinement(failures);
     checkCraterAftermathMorphologyVolumeAndGardenedRegolith(failures);
     checkWithheldCraterAftermathValidationAndSensitivity(failures);
+    checkRegionalImpactCraterSetExactParityAcrossShearedAndFloodedRegimes(failures);
+    checkGardenedRegolithThreadLocalRadiusShiftParity(failures);
     return failures;
 }
 

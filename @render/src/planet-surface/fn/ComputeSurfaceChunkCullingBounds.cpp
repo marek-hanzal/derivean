@@ -1,4 +1,4 @@
-// Cohesive surface chunk culling bounds evaluator (~346 lines): owns dual-stage elevation envelope bounds,
+// Cohesive surface chunk culling bounds evaluator (347 lines): owns dual-stage elevation envelope bounds,
 // regional cascade tile-footprint self-healing invalidation, display-time transition envelope unioning, and
 // parallel LRU-cached culling resolution.
 #include "planet-surface/fn/ComputeSurfaceChunkCullingBounds.hpp"
@@ -10,6 +10,7 @@
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "surface-relief/fn/PrepareChartRegionImpactCraters.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
@@ -24,11 +25,68 @@ namespace derivean::render::world {
 namespace {
 
 constexpr std::size_t maximumCullingCacheEntries = 16'384U;
-constexpr std::size_t cullingBoundsParallelBatchSize = 32U;
+constexpr std::size_t cullingBoundsParallelBatchSize = 8U;
 constexpr double overhangGapVerticalPaddingMeters = 24.0;
 
 [[nodiscard]] glm::dvec3 chartRadialDirection(glm::dvec2 chartMeters, double radiusMeters) noexcept {
     return glm::normalize(glm::dvec3{chartMeters.x / radiusMeters, 1.0, chartMeters.y / radiusMeters});
+}
+
+void computeChunkBoundingSphereForElevations(const engine::surfaceExplorer::SurfaceChunk& chunk,
+                                             double planetRadiusMeters, double minimumElevationMeters,
+                                             double maximumElevationMeters, glm::dvec3& boundingCenterMetersOut,
+                                             double& boundingRadiusMetersOut) noexcept {
+    std::array<glm::dvec2, 5U> chartPoints{};
+    std::array<glm::dvec3, 5U> sampleDirections{};
+    computeChunkChartSampleDirections(chunk, planetRadiusMeters, chartPoints, sampleDirections);
+    computeChunkBoundingSphereForSamples(chartPoints, sampleDirections, planetRadiusMeters, minimumElevationMeters,
+                                         maximumElevationMeters, boundingCenterMetersOut, boundingRadiusMetersOut);
+}
+
+void evictStaleCullingBounds(SurfaceChunkCullingCache& cache) {
+    if (cache.entries.size() <= maximumCullingCacheEntries) {
+        return;
+    }
+    const std::size_t targetEntries = (maximumCullingCacheEntries * 3U) / 4U;
+    evictLeastRecentlyUsedEntries(
+        cache.entries, cache.frameCounter,
+        [&]() noexcept {
+            return cache.entries.size() <= targetEntries;
+        },
+        [](const SurfaceChunkCullingBounds&) noexcept {
+        });
+}
+
+} // namespace
+
+void computeChunkChartSampleDirections(const engine::surfaceExplorer::SurfaceChunk& chunk, double planetRadiusMeters,
+                                       std::array<glm::dvec2, 5U>& chartPointsOut,
+                                       std::array<glm::dvec3, 5U>& sampleDirectionsOut,
+                                       double* chunkAngularRadiusOut) noexcept {
+    const double edge = static_cast<double>(chunk.edgeMeters);
+    const double halfEdge = 0.5 * edge;
+    const double west = static_cast<double>(chunk.westMeters);
+    const double north = static_cast<double>(chunk.northMeters);
+    chartPointsOut = {{
+        {west + halfEdge, north + halfEdge},
+        {west, north},
+        {west + edge, north},
+        {west, north + edge},
+        {west + edge, north + edge},
+    }};
+    sampleDirectionsOut[0U] = chartRadialDirection(chartPointsOut[0U], planetRadiusMeters);
+    double maximumAngularRadius = 0.0;
+    for (std::size_t sampleIndex = 1U; sampleIndex < chartPointsOut.size(); ++sampleIndex) {
+        sampleDirectionsOut[sampleIndex] = chartRadialDirection(chartPointsOut[sampleIndex], planetRadiusMeters);
+        if (chunkAngularRadiusOut != nullptr) {
+            maximumAngularRadius = std::max(
+                maximumAngularRadius,
+                std::acos(std::clamp(glm::dot(sampleDirectionsOut[0U], sampleDirectionsOut[sampleIndex]), -1.0, 1.0)));
+        }
+    }
+    if (chunkAngularRadiusOut != nullptr) {
+        *chunkAngularRadiusOut = maximumAngularRadius;
+    }
 }
 
 void computeChunkBoundingSphereForSamples(const std::array<glm::dvec2, 5U>& chartPoints,
@@ -59,45 +117,6 @@ void computeChunkBoundingSphereForSamples(const std::array<glm::dvec2, 5U>& char
     boundingRadiusMetersOut = std::sqrt(boundingRadiusSquared);
 }
 
-void computeChunkBoundingSphereForElevations(const engine::surfaceExplorer::SurfaceChunk& chunk,
-                                             double planetRadiusMeters, double minimumElevationMeters,
-                                             double maximumElevationMeters, glm::dvec3& boundingCenterMetersOut,
-                                             double& boundingRadiusMetersOut) noexcept {
-    const double edge = static_cast<double>(chunk.edgeMeters);
-    const double halfEdge = 0.5 * edge;
-    const double west = static_cast<double>(chunk.westMeters);
-    const double north = static_cast<double>(chunk.northMeters);
-    const std::array<glm::dvec2, 5U> chartPoints{{
-        {west + halfEdge, north + halfEdge},
-        {west, north},
-        {west + edge, north},
-        {west, north + edge},
-        {west + edge, north + edge},
-    }};
-    std::array<glm::dvec3, 5U> sampleDirections{};
-    for (std::size_t sampleIndex = 0U; sampleIndex < chartPoints.size(); ++sampleIndex) {
-        sampleDirections[sampleIndex] = chartRadialDirection(chartPoints[sampleIndex], planetRadiusMeters);
-    }
-    computeChunkBoundingSphereForSamples(chartPoints, sampleDirections, planetRadiusMeters, minimumElevationMeters,
-                                         maximumElevationMeters, boundingCenterMetersOut, boundingRadiusMetersOut);
-}
-
-void evictStaleCullingBounds(SurfaceChunkCullingCache& cache) {
-    if (cache.entries.size() <= maximumCullingCacheEntries) {
-        return;
-    }
-    const std::size_t targetEntries = (maximumCullingCacheEntries * 3U) / 4U;
-    evictLeastRecentlyUsedEntries(
-        cache.entries, cache.frameCounter,
-        [&]() noexcept {
-            return cache.entries.size() <= targetEntries;
-        },
-        [](const SurfaceChunkCullingBounds&) noexcept {
-        });
-}
-
-} // namespace
-
 SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
     const engine::surfaceExplorer::SurfaceChunk& chunk, double planetRadiusMeters, double globalMinimumElevation,
     double globalMaximumElevation, const engine::surfaceExplorer::PlanetarySurfaceRelief* planetary,
@@ -106,24 +125,11 @@ SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
     const double halfEdge = 0.5 * edge;
     const double west = static_cast<double>(chunk.westMeters);
     const double north = static_cast<double>(chunk.northMeters);
-    const std::array<glm::dvec2, 5U> chartPoints{{
-        {west + halfEdge, north + halfEdge},
-        {west, north},
-        {west + edge, north},
-        {west, north + edge},
-        {west + edge, north + edge},
-    }};
-
-    const glm::dvec3 centerDirection = chartRadialDirection(chartPoints[0], planetRadiusMeters);
-    double chunkAngularRadius = 0.0;
+    std::array<glm::dvec2, 5U> chartPoints{};
     std::array<glm::dvec3, 5U> sampleDirections{};
-    sampleDirections[0] = centerDirection;
-    for (std::size_t sampleIndex = 1U; sampleIndex < chartPoints.size(); ++sampleIndex) {
-        sampleDirections[sampleIndex] = chartRadialDirection(chartPoints[sampleIndex], planetRadiusMeters);
-        chunkAngularRadius =
-            std::max(chunkAngularRadius,
-                     std::acos(std::clamp(glm::dot(centerDirection, sampleDirections[sampleIndex]), -1.0, 1.0)));
-    }
+    double chunkAngularRadius = 0.0;
+    computeChunkChartSampleDirections(chunk, planetRadiusMeters, chartPoints, sampleDirections, &chunkAngularRadius);
+    const glm::dvec3 centerDirection = sampleDirections[0U];
 
     double chunkMinimumElevation = globalMinimumElevation;
     double chunkMaximumElevation = globalMaximumElevation;
@@ -141,13 +147,20 @@ SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
         const auto evaluationMode = classifyHeightfieldCascadeBand(planetary, chunkHeader, planetRadiusMeters);
         const double spacingMeters = edge / static_cast<double>(engine::surfaceExplorer::cellsPerSurfaceChunkSide);
         engine::surfaceExplorer::PlanetaryCascadeTileFootprint tileFootprint{};
+        thread_local simulation::crustalImpacts::RegionalImpactCraterSet regionalImpactCraters{};
+        engine::surfaceExplorer::prepareChartRegionImpactCraters(*planetary, *explorer, planetRadiusMeters,
+                                                                 {west, north}, {west + edge, north + edge},
+                                                                 regionalImpactCraters, &triangleHint);
+        const simulation::crustalImpacts::RegionalImpactCraterSet* activeRegionalCraters =
+            regionalImpactCraters.valid ? &regionalImpactCraters : nullptr;
         const auto sampleElevationAtChart = [&](glm::dvec2 chartPoint, const glm::dvec3& localDirection) noexcept {
             const auto vertexEvaluationMode =
                 refineCascadeEvaluationModeForVertex(evaluationMode, chartPoint, spacingMeters, planetRadiusMeters);
             const glm::dvec3 worldDirection =
                 glm::normalize(engine::surfaceExplorer::surfaceDirectionToWorld(*explorer, localDirection));
             const auto dualSample = engine::surfaceExplorer::samplePlanetarySurfaceDualStageWithHint(
-                *planetary, worldDirection, triangleHint, vertexEvaluationMode, highSpeedFlight, &tileFootprint);
+                *planetary, worldDirection, triangleHint, vertexEvaluationMode, highSpeedFlight, &tileFootprint,
+                activeRegionalCraters, true);
             localMinimum = std::min(localMinimum, dualSample.primaryElevationMeters);
             localMaximum = std::max(localMaximum, dualSample.primaryElevationMeters);
             if (dualSample.hasDistinctSecondary) {

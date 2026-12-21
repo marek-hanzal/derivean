@@ -1,4 +1,4 @@
-// Cohesive crater morphometry quadrature & unified broken power-law impact flux scaling (~425 lines): exact Brown
+// Cohesive crater morphometry quadrature & unified broken power-law impact flux scaling (~400 lines): exact Brown
 // (2002) scaling below 100 m joined continuously in cumulative rate to Stuart & Binzel (2004) / Neukum (2001) above,
 // with exact Gauss-Legendre linearity factorization for complex and peak-ring crater dimensions (< 1e-14 residual).
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
@@ -173,23 +173,6 @@ struct ComplexCraterBasisIntegrals {
 }
 
 } // namespace
-
-double computeSimpleToComplexTransitionDiameterMeters(double surfaceGravityMetersPerSecondSquared) noexcept {
-    const double safeGravity = std::clamp(surfaceGravityMetersPerSecondSquared, 0.1, 100.0);
-    return simpleToComplexReferenceDiameterMeters * (earthReferenceSurfaceGravityMetersPerSecondSquared / safeGravity);
-}
-
-double computeCraterComplexityBlend(double craterDiameterMeters, double surfaceGravityMetersPerSecondSquared) noexcept {
-    const double transitionDiameter =
-        computeSimpleToComplexTransitionDiameterMeters(surfaceGravityMetersPerSecondSquared);
-    const double safeDiameter = std::max(craterDiameterMeters, 1.0);
-    // log2(safeDiameter / transitionDiameter) <= -0.5 iff safeDiameter^2 <= 0.5 * transitionDiameter^2.
-    if (safeDiameter * safeDiameter <= 0.5 * transitionDiameter * transitionDiameter) {
-        return 0.0;
-    }
-    const double logRatio = std::log2(safeDiameter / transitionDiameter);
-    return evaluateCubicSmoothstep(-0.5, 1.0, logRatio);
-}
 
 VolumeConservingCraterDimensions computeVolumeConservingCraterDimensions(
     double craterDiameterMeters, double surfaceGravityMetersPerSecondSquared) noexcept {
@@ -368,18 +351,6 @@ double integrateExpectedMacroImpactCount(double beginSeconds, double endSeconds,
     return integrateExpectedProjectileImpactCount(minimumExplicitBolideDiameterMeters,
                                                   maximumExplicitBolideDiameterMeters, beginSeconds, endSeconds,
                                                   planetRadiusMeters);
-}
-
-std::uint64_t advanceDeterministicImpactHash(std::uint64_t value) noexcept {
-    std::uint64_t state = value + 0x9E3779B97F4A7C15ULL;
-    state = (state ^ (state >> 30U)) * 0xBF58476D1CE4E5B9ULL;
-    state = (state ^ (state >> 27U)) * 0x94D049BB133111EBULL;
-    return state ^ (state >> 31U);
-}
-
-double hashToUnitOpenClosedDouble(std::uint64_t hashValue) noexcept {
-    constexpr double inverseScale = 1.0 / static_cast<double>(1ULL << 53U);
-    return (static_cast<double>(hashValue >> 11U) + 0.5) * inverseScale;
 }
 
 double samplePowerLawCraterDiameterMeters(double uniformUnitSample, double minimumDiameterMeters,

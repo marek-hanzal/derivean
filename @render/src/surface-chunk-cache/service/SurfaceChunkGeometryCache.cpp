@@ -1,4 +1,4 @@
-// Cohesive static & dynamic surface chunk LRU geometry cache (655 lines): owns identity synchronization,
+// Cohesive static & dynamic surface chunk LRU geometry cache (627 lines): owns identity synchronization,
 // selective live bolide & seismic invalidation, atomic cascade-version tile-footprint invalidation, lockstep
 // display-time temporal heightfield cross-fading, dynamic flow base caching, and memory-bounded LRU eviction.
 #include "surface-chunk-cache/service/SurfaceChunkGeometryCache.hpp"
@@ -434,11 +434,23 @@ void SurfaceChunkGeometryCache::resolveStaticChunks(std::span<const glm::vec4> s
                     bakeUniformSurfaceChunk(builtChunks[index], missingChunks[index], uniformCell);
                 }
             } else {
-                runParallelChunkRange(missingChunks.size(), workQueue, [&](std::size_t index) {
+                // Schedule coarsest (slowest) chunks first (LPT) so worker tails stay balanced on reanchor spikes
+                // while still writing each output to its deterministic chunkIndex slot.
+                std::vector<std::size_t> scheduledIndices(missingChunks.size());
+                for (std::size_t slot = 0U; slot < missingChunks.size(); ++slot) {
+                    scheduledIndices[slot] = slot;
+                }
+                if (missingChunks.size() >= 8U) {
+                    std::ranges::sort(scheduledIndices, [&](std::size_t firstIndex, std::size_t secondIndex) noexcept {
+                        return missingChunks[firstIndex].z > missingChunks[secondIndex].z;
+                    });
+                }
+                runParallelChunkRange(scheduledIndices.size(), workQueue, [&](std::size_t slot) {
+                    const std::size_t chunkIndex = scheduledIndices[slot];
                     const SurfaceChunkSampling sampling = planSurfaceChunkSampling(
-                        missingChunks[index], *relief, *planetary, explorer, radiusMeters, true);
-                    bakePlanetarySurfaceChunk(builtChunks[index], sampling, *relief, *planetary, explorer, radiusMeters,
-                                              true);
+                        missingChunks[chunkIndex], *relief, *planetary, explorer, radiusMeters, true);
+                    bakePlanetarySurfaceChunk(builtChunks[chunkIndex], sampling, *relief, *planetary, explorer,
+                                              radiusMeters, true);
                 });
             }
 

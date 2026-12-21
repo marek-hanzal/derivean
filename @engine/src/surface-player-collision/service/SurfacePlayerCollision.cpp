@@ -10,6 +10,8 @@
 #include "surface-player-collision/constant/SurfacePlayerCollisionSettings.hpp"
 #include "surface-player-collision/fn/StepJoltSurfaceCharacter.hpp"
 #include "surface-player-collision/service/JoltSurfaceWorldLayers.hpp"
+#include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
+#include "surface-relief/fn/PrepareChartRegionImpactCraters.hpp"
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 
@@ -29,7 +31,6 @@ namespace derivean::engine::surfaceExplorer {
 namespace {
 
 constexpr double tileWidthMeters = smallestSurfaceChunkMeters;
-constexpr int tileWidthCells = static_cast<int>(cellsPerSurfaceChunkSide);
 
 } // namespace
 
@@ -112,6 +113,8 @@ struct SurfacePlayerCollision::Resources {
         SurfaceCollisionPatch next;
         constexpr int width = SurfaceCollisionPatch::width;
         bool anyTileRebuilt = !sameFrameAndBase || minimum != firstTile;
+        std::array<std::array<bool, width>, width> rebuildMask{};
+        bool anyDirtyTile = false;
         for (int south = 0; south < width; ++south) {
             for (int east = 0; east < width; ++east) {
                 const auto coordinates = minimum + glm::ivec2{east, south};
@@ -134,10 +137,28 @@ struct SurfacePlayerCollision::Resources {
                 if (inPreviousWindow && !tileTouchedByFlowChange && !tileTouchedByBolideChange) {
                     tile = patch.tiles[static_cast<std::size_t>(previous.y)][static_cast<std::size_t>(previous.x)];
                 } else {
-                    tile = readSurfaceCollisionTile(explorer, relief, radiusMeters, tileWidthCells * coordinates);
+                    rebuildMask[static_cast<std::size_t>(south)][static_cast<std::size_t>(east)] = true;
+                    anyDirtyTile = true;
                     anyTileRebuilt = true;
                 }
             }
+        }
+        if (anyDirtyTile) {
+            thread_local simulation::crustalImpacts::RegionalImpactCraterSet patchRegionalCraters{};
+            patchRegionalCraters.valid = false;
+            SingleDelaunayTriangleRegion patchSingleTriangle{};
+            if (relief != nullptr && relief->planetaryCells &&
+                hasValidPlanetarySurfaceRelief(*relief->planetaryCells)) {
+                const glm::dvec2 patchMinimumMeters = glm::dvec2(minimum) * tileWidthMeters - 0.5;
+                const glm::dvec2 patchMaximumMeters =
+                    glm::dvec2(minimum + glm::ivec2{width, width}) * tileWidthMeters + 0.5;
+                prepareChartRegionImpactCraters(*relief->planetaryCells, explorer, radiusMeters, patchMinimumMeters,
+                                                patchMaximumMeters, patchRegionalCraters, nullptr,
+                                                &patchSingleTriangle);
+            }
+            rebuildSurfaceCollisionPatchTiles(explorer, relief, radiusMeters, minimum, rebuildMask, next,
+                                              patchRegionalCraters.valid ? &patchRegionalCraters : nullptr,
+                                              patchSingleTriangle.valid ? &patchSingleTriangle : nullptr);
         }
         if (!anyTileRebuilt) {
             currentRelief = relief;

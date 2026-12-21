@@ -1,4 +1,4 @@
-// Cohesive single-crater evaluation & sample accumulation helper (~255 lines): maps geodesic sphere queries onto
+// Cohesive single-crater evaluation & sample accumulation helper (278 lines): maps geodesic sphere queries onto
 // prepared oblique crater geometry, merges weighted elevation/slope/optical fields, and synthesizes mesoscale records.
 #pragma once
 
@@ -65,8 +65,8 @@ namespace derivean::simulation::crustalImpacts {
     const ImpactCraterRecord& crater, const PreparedObliqueCraterGeometry& geometry,
     const core::Vector3Double& queryDirection, double planetRadiusMeters, double* radialDistanceMetersOut = nullptr,
     double surfaceGravityMetersPerSecondSquared = earthReferenceSurfaceGravityMetersPerSecondSquared,
-    bool includeAftermathMorphology = true, double positiveEjectaVolumeScale = 1.0,
-    bool computeTangentSlopes = true) noexcept {
+    bool includeAftermathMorphology = true, double positiveEjectaVolumeScale = 1.0, bool computeTangentSlopes = true,
+    bool elevationOnly = false) noexcept {
     if (radialDistanceMetersOut != nullptr) {
         *radialDistanceMetersOut = 0.0;
     }
@@ -94,13 +94,32 @@ namespace derivean::simulation::crustalImpacts {
     }
 
     if (!includeAftermathMorphology && !geometry.isOblique) {
-        return evaluateObliqueImpactCraterProfileWithGeometry(crater, geometry, radialDistanceMeters, 0.0,
-                                                              surfaceGravityMetersPerSecondSquared);
+        return evaluateObliqueImpactCraterProfileWithGeometry(
+            crater, geometry, radialDistanceMeters, 0.0, surfaceGravityMetersPerSecondSquared, computeTangentSlopes);
     }
 
     const double rawAlong = core::computeDotProduct(queryDirection, geometry.downrangeAxis);
     const double rawCross = core::computeDotProduct(queryDirection, geometry.crossrangeAxis);
-    const double projectedSine = std::hypot(rawAlong, rawCross);
+    const double projectedSine = std::sqrt(rawAlong * rawAlong + rawCross * rawCross);
+    if (includeAftermathMorphology && !computeTangentSlopes && !geometry.isElliptical) {
+        const double inverseRim =
+            geometry.inverseRimRadiusMeters > 0.0 ? geometry.inverseRimRadiusMeters : (1.0 / geometry.rimRadiusMeters);
+        const double ellipticalNormalizedRadius = radialDistanceMeters * inverseRim;
+        if (ellipticalNormalizedRadius >= geometry.outerMultiple) {
+            return {};
+        }
+        double cosineAngle = 1.0;
+        double sineAngle = 0.0;
+        if (projectedSine > 1.0e-15 && ellipticalNormalizedRadius > 1.0e-12) {
+            const double inverseProjectedSine = 1.0 / projectedSine;
+            cosineAngle = rawAlong * inverseProjectedSine;
+            sineAngle = rawCross * inverseProjectedSine;
+        }
+        return detail::evaluateCraterAftermathCoreAtPolar(crater, geometry, ellipticalNormalizedRadius, cosineAngle,
+                                                          sineAngle, surfaceGravityMetersPerSecondSquared,
+                                                          positiveEjectaVolumeScale, elevationOnly);
+    }
+
     double downrangeMeters = 0.0;
     double crossrangeMeters = 0.0;
     if (projectedSine > 1.0e-15) {
@@ -109,12 +128,12 @@ namespace derivean::simulation::crustalImpacts {
         crossrangeMeters = rawCross * scaleToMeters;
     }
     if (includeAftermathMorphology) {
-        return evaluateCraterAftermathProfileWithGeometry(crater, geometry, downrangeMeters, crossrangeMeters,
-                                                          surfaceGravityMetersPerSecondSquared,
-                                                          positiveEjectaVolumeScale, computeTangentSlopes);
+        return evaluateCraterAftermathProfileWithGeometry(
+            crater, geometry, downrangeMeters, crossrangeMeters, surfaceGravityMetersPerSecondSquared,
+            positiveEjectaVolumeScale, computeTangentSlopes, elevationOnly);
     }
     return evaluateObliqueImpactCraterProfileWithGeometry(crater, geometry, downrangeMeters, crossrangeMeters,
-                                                          surfaceGravityMetersPerSecondSquared);
+                                                          surfaceGravityMetersPerSecondSquared, computeTangentSlopes);
 }
 
 inline void mergeCraterProfileIntoSample(const ImpactCraterRecord& crater,
@@ -166,16 +185,20 @@ inline void accumulatePreparedCraterContribution(
     const core::Vector3Double& queryDirection, double planetRadiusMeters, ImpactCraterSample& sampleInOut,
     double& weightedEjectaDepthNumeratorInOut,
     double surfaceGravityMetersPerSecondSquared = earthReferenceSurfaceGravityMetersPerSecondSquared,
-    InteriorCraterFloodConstraint* interiorFloodConstraintOut = nullptr) noexcept {
+    InteriorCraterFloodConstraint* interiorFloodConstraintOut = nullptr, bool computeTangentSlopes = true,
+    bool elevationOnly = false) noexcept {
     if (interiorFloodConstraintOut != nullptr) {
         *interiorFloodConstraintOut = InteriorCraterFloodConstraint{};
     }
     double radialDistanceMeters = 0.0;
-    const CraterProfileEvaluation profile =
-        evaluatePreparedObliqueCraterAtDirection(crater, geometry, queryDirection, planetRadiusMeters,
-                                                 &radialDistanceMeters, surfaceGravityMetersPerSecondSquared);
-    if (profile.elevationDeltaMeters == 0.0 && profile.brecciaDamageBoost == 0.0 && profile.wallTalusFraction == 0.0 &&
-        profile.ejectaThicknessMeters == 0.0 && profile.ejectaRayIntensity == 0.0 && profile.boulderCoverage == 0.0 &&
+    const CraterProfileEvaluation profile = evaluatePreparedObliqueCraterAtDirection(
+        crater, geometry, queryDirection, planetRadiusMeters, &radialDistanceMeters,
+        surfaceGravityMetersPerSecondSquared, true, 1.0, computeTangentSlopes, elevationOnly);
+    if (profile.elevationDeltaMeters == 0.0 &&
+        (!computeTangentSlopes ||
+         (profile.downrangeSlopeMetersPerMeter == 0.0 && profile.crossrangeSlopeMetersPerMeter == 0.0)) &&
+        profile.brecciaDamageBoost == 0.0 && profile.wallTalusFraction == 0.0 && profile.ejectaThicknessMeters == 0.0 &&
+        profile.ejectaRayIntensity == 0.0 && profile.boulderCoverage == 0.0 &&
         !(profile.interiorFlood.interiorFloodWeight > 0.0)) {
         return;
     }
@@ -190,7 +213,8 @@ inline void accumulateSingleCraterContribution(
     const ImpactCraterRecord& crater, const core::Vector3Double& queryDirection, double planetRadiusMeters,
     ImpactCraterSample& sampleInOut, double& weightedEjectaDepthNumeratorInOut,
     double surfaceGravityMetersPerSecondSquared = earthReferenceSurfaceGravityMetersPerSecondSquared,
-    InteriorCraterFloodConstraint* interiorFloodConstraintOut = nullptr) noexcept {
+    InteriorCraterFloodConstraint* interiorFloodConstraintOut = nullptr, bool computeTangentSlopes = true,
+    bool elevationOnly = false) noexcept {
     if (interiorFloodConstraintOut != nullptr) {
         *interiorFloodConstraintOut = InteriorCraterFloodConstraint{};
     }
@@ -210,7 +234,7 @@ inline void accumulateSingleCraterContribution(
     const PreparedObliqueCraterGeometry geometry = prepareObliqueCraterGeometry(crater);
     accumulatePreparedCraterContribution(crater, geometry, queryDirection, planetRadiusMeters, sampleInOut,
                                          weightedEjectaDepthNumeratorInOut, surfaceGravityMetersPerSecondSquared,
-                                         interiorFloodConstraintOut);
+                                         interiorFloodConstraintOut, computeTangentSlopes, elevationOnly);
 }
 
 [[nodiscard]] inline ImpactCraterRecord synthesizeMesoscaleCraterRecord(

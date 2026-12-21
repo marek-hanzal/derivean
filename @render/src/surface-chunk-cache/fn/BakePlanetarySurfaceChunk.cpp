@@ -13,6 +13,7 @@
 #include "surface-chunk-cache/schema/SurfaceChunkBorderLine.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "surface-relief/fn/PrepareChartRegionImpactCraters.hpp"
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 
 #include <algorithm>
@@ -96,13 +97,22 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
     }
 
     bool appliedAnyMagmaCrust = false;
+    thread_local simulation::crustalImpacts::RegionalImpactCraterSet regionalImpactCraters{};
+    SingleDelaunayTriangleRegion singleTriangleRegion{};
+    prepareChartRegionImpactCraters(planetary, explorer, radiusMeters, origin - glm::dvec2{borderPaddingMeters},
+                                    origin + glm::dvec2{static_cast<double>(chunk.z) + borderPaddingMeters},
+                                    regionalImpactCraters, &hintTriangleIndex, &singleTriangleRegion);
+    const simulation::crustalImpacts::RegionalImpactCraterSet* activeRegionalCraters =
+        regionalImpactCraters.valid ? &regionalImpactCraters : nullptr;
+    const SingleDelaunayTriangleRegion* activeSingleTriangle =
+        singleTriangleRegion.valid ? &singleTriangleRegion : nullptr;
     const auto readSurfaceCell = [&](glm::dvec2 centerCell) {
         const glm::dvec2 chartPoint = origin + centerCell * spacingMeters;
         const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
         const auto dualSample = sampleStaticPlanetaryDualStageWithMagmaCrust(
             *activeRelief, planetary, direction, hintTriangleIndex, PlanetaryCascadeEvaluationMode::StageCOnly,
             highSpeedFlight, &tileFootprint, usesReliefOverlay, magmaCrustContext, spacingMeters, true,
-            appliedAnyMagmaCrust);
+            appliedAnyMagmaCrust, activeRegionalCraters, false, activeSingleTriangle);
         const auto& sample = dualSample.primary;
         return SampledSurfaceCell{
             .column = sample.column,
@@ -132,7 +142,7 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
             const auto dualSample = sampleStaticPlanetaryDualStageWithMagmaCrust(
                 *activeRelief, planetary, direction, hintTriangleIndex, PlanetaryCascadeEvaluationMode::StageCOnly,
                 highSpeedFlight, &tileFootprint, usesReliefOverlay, magmaCrustContext, spacingMeters, false,
-                appliedAnyMagmaCrust);
+                appliedAnyMagmaCrust, activeRegionalCraters, true, activeSingleTriangle);
             continuousGrid.cornerElevationsMeters[row * heightfieldVerticesPerSide + column] =
                 static_cast<float>(dualSample.primaryElevationMeters);
         }
@@ -153,7 +163,7 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
             if (surfaceBorderSideIsOwned(edgeFlags, descriptor.sideBit) && (edgeFlags & descriptor.sideBit) != 0U) {
                 appendHeightfieldSeamSkirt(output.wallWords, chunk, descriptor, &cells, nullptr, *activeRelief,
                                            planetary, explorer, radiusMeters, usesReliefOverlay, hintTriangleIndex,
-                                           &continuousGrid, &tileFootprint, &magmaCrustContext);
+                                           &continuousGrid, &tileFootprint, &magmaCrustContext, activeRegionalCraters);
             }
         }
     }

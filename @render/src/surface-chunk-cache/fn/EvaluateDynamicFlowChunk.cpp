@@ -12,6 +12,7 @@
 #include "surface-chunk-cache/schema/SurfaceChunkBorderLine.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "surface-relief/fn/PrepareChartRegionImpactCraters.hpp"
 #include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 
 #include <algorithm>
@@ -37,16 +38,28 @@ void buildDynamicChunkBase(CachedDynamicChunkBase& baseOutput, glm::vec4 chunk, 
     const double spacingMeters = static_cast<double>(chunk.z) / cellsPerSide;
     const glm::dvec2 origin(chunk.x, chunk.y);
     std::uint32_t hintTriangleIndex = invalidDelaunayTriangleHint;
+    thread_local simulation::crustalImpacts::RegionalImpactCraterSet regionalImpactCraters{};
+    regionalImpactCraters.valid = false;
+    if (planetary != nullptr) {
+        const double borderPaddingMeters = 2.0 * spacingMeters;
+        prepareChartRegionImpactCraters(*planetary, explorer, radiusMeters, origin - glm::dvec2{borderPaddingMeters},
+                                        origin + glm::dvec2{static_cast<double>(chunk.z) + borderPaddingMeters},
+                                        regionalImpactCraters, &hintTriangleIndex);
+    }
+    const simulation::crustalImpacts::RegionalImpactCraterSet* activeRegionalCraters =
+        regionalImpactCraters.valid ? &regionalImpactCraters : nullptr;
 
-    const auto sampleStaticBase = [&](glm::dvec2 centerCell, bool includeDepositedBolideVoxels, double& elevationOut,
-                                      SampledSurfaceCell& cellOut, DynamicFlowCellTemplate& templateOut) {
+    const auto sampleStaticBase = [&](glm::dvec2 centerCell, bool includeDepositedBolideVoxels, bool elevationOnly,
+                                      double& elevationOut, SampledSurfaceCell& cellOut,
+                                      DynamicFlowCellTemplate& templateOut) {
         const glm::dvec3 direction =
             computeSurfaceChartDirection(explorer, origin + centerCell * spacingMeters, radiusMeters);
         float blendBaseTemperature = 0.0f;
         float blendBaseMoltenBulkTemperature = 0.0f;
         engine::surfaceExplorer::ImpactCraterOpticalState craterOpticalState{};
         if (planetary != nullptr) {
-            const auto sample = samplePlanetarySurfaceWithHint(*planetary, direction, hintTriangleIndex, &elevationOut);
+            const auto sample = samplePlanetarySurfaceWithHint(*planetary, direction, hintTriangleIndex, &elevationOut,
+                                                               nullptr, activeRegionalCraters, elevationOnly);
             blendBaseTemperature = sample.surfaceTemperatureKelvin;
             blendBaseMoltenBulkTemperature =
                 static_cast<float>(resolvePlanetarySampleMoltenBulkTemperatureKelvin(sample, &localFlow));
@@ -99,7 +112,7 @@ void buildDynamicChunkBase(CachedDynamicChunkBase& baseOutput, glm::vec4 chunk, 
         const std::size_t column = cellIndex % sideCells;
         const std::size_t row = cellIndex / sideCells;
         double continuousElevation = 0.0;
-        sampleStaticBase(glm::dvec2{static_cast<double>(column), static_cast<double>(row)} + 0.5, true,
+        sampleStaticBase(glm::dvec2{static_cast<double>(column), static_cast<double>(row)} + 0.5, true, false,
                          continuousElevation, baseOutput.baseCells[cellIndex], baseOutput.interiorTemplates[cellIndex]);
     }
     for (std::size_t row = 0U; row < heightfieldVerticesPerSide; ++row) {
@@ -107,7 +120,7 @@ void buildDynamicChunkBase(CachedDynamicChunkBase& baseOutput, glm::vec4 chunk, 
             const std::size_t cornerIndex = row * heightfieldVerticesPerSide + column;
             double continuousElevation = 0.0;
             SampledSurfaceCell unusedCornerCell{};
-            sampleStaticBase(glm::dvec2{static_cast<double>(column), static_cast<double>(row)}, false,
+            sampleStaticBase(glm::dvec2{static_cast<double>(column), static_cast<double>(row)}, false, true,
                              continuousElevation, unusedCornerCell, baseOutput.cornerTemplates[cornerIndex]);
         }
     }
@@ -128,7 +141,7 @@ void buildDynamicChunkBase(CachedDynamicChunkBase& baseOutput, glm::vec4 chunk, 
                                                                                       descriptor.outwardDirection);
             DynamicFlowBorderTemplate borderEntry{};
             double continuousElevation = 0.0;
-            sampleStaticBase(center, true, continuousElevation, borderEntry.baseCell, borderEntry.flowTemplate);
+            sampleStaticBase(center, true, false, continuousElevation, borderEntry.baseCell, borderEntry.flowTemplate);
             baseOutput.borderTemplates.push_back(borderEntry);
         }
     }

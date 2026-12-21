@@ -1,4 +1,4 @@
-// Cohesive crater aftermath harmonic & zero-net-volume kernel utilities (~255 lines): owns the 32-entry unit-circle
+// Cohesive crater aftermath harmonic & zero-net-volume kernel utilities (299 lines): owns the 32-entry unit-circle
 // phase table, Chebyshev azimuthal harmonic basis, immutable drift-invariant crater birth seeding, compact-support
 // zero-net-volume radial kernels, and 32-ray volume-balanced 5-plane angular cleaved rock blocks.
 #pragma once
@@ -98,17 +98,32 @@ constexpr std::array<double, 32U> unitCirclePhaseSines{
     return cosineMode * unitCirclePhaseCosines[phaseSlot] + sineMode * unitCirclePhaseSines[phaseSlot];
 }
 
-[[nodiscard]] inline AzimuthalHarmonicBasis buildAzimuthalHarmonicBasis(double cosineAngle, double sineAngle) noexcept {
+[[nodiscard]] inline AzimuthalHarmonicBasis buildAzimuthalHarmonicBasisUpToSeven(double cosineAngle,
+                                                                                 double sineAngle) noexcept {
     AzimuthalHarmonicBasis basis{};
     basis.cosines[0U] = 1.0;
     basis.sines[0U] = 0.0;
     basis.cosines[1U] = cosineAngle;
     basis.sines[1U] = sineAngle;
     const double twiceCosine = 2.0 * cosineAngle;
-    for (std::size_t order = 2U; order < basis.cosines.size(); ++order) {
+    for (std::size_t order = 2U; order <= 7U; ++order) {
         basis.cosines[order] = twiceCosine * basis.cosines[order - 1U] - basis.cosines[order - 2U];
         basis.sines[order] = twiceCosine * basis.sines[order - 1U] - basis.sines[order - 2U];
     }
+    return basis;
+}
+
+inline void extendAzimuthalHarmonicBasisToThirteen(AzimuthalHarmonicBasis& basis) noexcept {
+    const double twiceCosine = 2.0 * basis.cosines[1U];
+    for (std::size_t order = 8U; order < basis.cosines.size(); ++order) {
+        basis.cosines[order] = twiceCosine * basis.cosines[order - 1U] - basis.cosines[order - 2U];
+        basis.sines[order] = twiceCosine * basis.sines[order - 1U] - basis.sines[order - 2U];
+    }
+}
+
+[[nodiscard]] inline AzimuthalHarmonicBasis buildAzimuthalHarmonicBasis(double cosineAngle, double sineAngle) noexcept {
+    AzimuthalHarmonicBasis basis = buildAzimuthalHarmonicBasisUpToSeven(cosineAngle, sineAngle);
+    extendAzimuthalHarmonicBasisToThirteen(basis);
     return basis;
 }
 
@@ -194,17 +209,16 @@ inline void evaluateAngularCleavedBlockKernel(double normalizedX, double normali
     // guaranteeing D(theta) >= 0.6903 and edgeRadius <= 0.46 / 0.6903 = 0.666 < 1.0 for every possible seed.
     constexpr std::array<std::size_t, 5U> basePlaneOffsets{0U, 6U, 13U, 19U, 26U};
     const std::size_t baseSlot = static_cast<std::size_t>(blockSeed & 31ULL);
-    std::array<double, 5U> planeCosines{};
-    std::array<double, 5U> planeSines{};
+    std::array<std::size_t, 5U> planeSlots{};
     std::array<double, 5U> facetScales{};
     double polygonDistance = 0.0;
     for (std::size_t planeIndex = 0U; planeIndex < 5U; ++planeIndex) {
         const std::size_t jitter = static_cast<std::size_t>((blockSeed >> (5U + planeIndex)) & 1ULL);
         const std::size_t slot = (baseSlot + basePlaneOffsets[planeIndex] + jitter) & 31ULL;
-        planeCosines[planeIndex] = detail::unitCirclePhaseCosines[slot];
-        planeSines[planeIndex] = detail::unitCirclePhaseSines[slot];
+        planeSlots[planeIndex] = slot;
         facetScales[planeIndex] = 0.88 + 0.08 * static_cast<double>((blockSeed >> (16U + 2U * planeIndex)) & 3ULL);
-        const double projection = normalizedX * planeCosines[planeIndex] + normalizedY * planeSines[planeIndex];
+        const double projection =
+            normalizedX * detail::unitCirclePhaseCosines[slot] + normalizedY * detail::unitCirclePhaseSines[slot];
         polygonDistance = std::max(polygonDistance, projection * facetScales[planeIndex]);
     }
 
@@ -214,39 +228,69 @@ inline void evaluateAngularCleavedBlockKernel(double normalizedX, double normali
 
     const double circularDistance = std::sqrt(radiusSquared);
     const double blendedDistance = 0.82 * polygonDistance + 0.18 * circularDistance;
-    const double normalizedCoreCoordinate = blendedDistance / coreRadiusFraction;
+    const double inverseCoreRadiusFraction = 1.0 / coreRadiusFraction;
+    const double normalizedCoreCoordinate = blendedDistance * inverseCoreRadiusFraction;
 
     double rockBody = 0.0;
     if (normalizedCoreCoordinate < 1.0) {
         const double squared = normalizedCoreCoordinate * normalizedCoreCoordinate;
         const double quartic = squared * squared;
         const double plateau = 1.0 - quartic;
-        const double roofTilt = (normalizedX * tiltCosine + normalizedY * tiltSine) / coreRadiusFraction;
+        const double roofTilt = (normalizedX * tiltCosine + normalizedY * tiltSine) * inverseCoreRadiusFraction;
         rockBody = plateau * plateau * (1.0 + 0.24 * roofTilt);
         rockInteriorOut = std::clamp(1.30 * plateau, 0.0, 1.0);
     }
 
-    // Exact per-seed 32-ray polar quadrature of rockBody: integral_0^R (1 - (r/R)^4)^2 * (1 + alpha*r/c) r dr =
-    // R^2 * (4/15 + (32/231) * alpha * R/c), balanced against outer collar integral_0^1 (1 - s^2)^2 s ds = 1/6.
-    constexpr double radialUniformMoment = 4.0 / 15.0;
-    constexpr double radialLinearMoment = 32.0 / 231.0;
-    double rockIntegralSum = 0.0;
-    for (std::size_t raySlot = 0U; raySlot < 32U; ++raySlot) {
-        const double rayX = detail::unitCirclePhaseCosines[raySlot];
-        const double rayY = detail::unitCirclePhaseSines[raySlot];
-        double rayPolygon = 0.0;
-        for (std::size_t planeIndex = 0U; planeIndex < 5U; ++planeIndex) {
-            const double projection = rayX * planeCosines[planeIndex] + rayY * planeSines[planeIndex];
-            rayPolygon = std::max(rayPolygon, projection * facetScales[planeIndex]);
+    // Pure-function thread-local memoization for the 32-ray per-seed collarRatio quadrature (adjacent chunk/tile
+    // vertices hit the same boulder seed >95% of the time; deterministic across threads and replay).
+    struct CleavedBlockCollarCacheEntry {
+        std::uint64_t seedBits = 0U;
+        double coreRadiusFraction = 0.0;
+        double collarRatio = 0.0;
+        bool valid = false;
+    };
+
+    constexpr std::size_t collarCacheSlots = 16U;
+    thread_local std::array<CleavedBlockCollarCacheEntry, collarCacheSlots> collarCache{};
+    const std::uint64_t relevantSeedBits = blockSeed & 0x00000001FFFFFFFFULL;
+    const std::size_t cacheIndex =
+        static_cast<std::size_t>((relevantSeedBits ^ (relevantSeedBits >> 11U)) & (collarCacheSlots - 1U));
+    auto& cacheEntry = collarCache[cacheIndex];
+
+    double collarRatio = 0.0;
+    if (cacheEntry.valid && cacheEntry.seedBits == relevantSeedBits &&
+        cacheEntry.coreRadiusFraction == coreRadiusFraction) {
+        collarRatio = cacheEntry.collarRatio;
+    } else {
+        // Exact per-seed 32-ray polar quadrature of rockBody: integral_0^R (1 - (r/R)^4)^2 * (1 + alpha*r/c) r dr =
+        // R^2 * (4/15 + (32/231) * alpha * R/c), balanced against outer collar integral_0^1 (1 - s^2)^2 s ds = 1/6.
+        // Because raySlot and planeSlot lie on the exact 32-step unit circle, cos(theta_ray - theta_plane) is an
+        // exact table lookup at (raySlot - planeSlot) & 31.
+        constexpr double radialUniformMoment = 4.0 / 15.0;
+        constexpr double radialLinearMoment = 32.0 / 231.0;
+        const double coreRadiusSquared = coreRadiusFraction * coreRadiusFraction;
+        double rockIntegralSum = 0.0;
+        for (std::size_t raySlot = 0U; raySlot < 32U; ++raySlot) {
+            double rayPolygon = 0.0;
+            for (std::size_t planeIndex = 0U; planeIndex < 5U; ++planeIndex) {
+                const double projection = detail::unitCirclePhaseCosines[(raySlot - planeSlots[planeIndex]) & 31U];
+                rayPolygon = std::max(rayPolygon, projection * facetScales[planeIndex]);
+            }
+            const double inverseRayDistance = 1.0 / (0.82 * rayPolygon + 0.18);
+            const double tiltProjection = detail::unitCirclePhaseCosines[(raySlot - tiltSlot) & 31U];
+            rockIntegralSum +=
+                (inverseRayDistance * inverseRayDistance) *
+                (radialUniformMoment + radialLinearMoment * (0.24 * tiltProjection * inverseRayDistance));
         }
-        const double rayDistance = 0.82 * rayPolygon + 0.18;
-        const double edgeRadius = coreRadiusFraction / rayDistance;
-        const double tiltProjection = rayX * tiltCosine + rayY * tiltSine;
-        rockIntegralSum +=
-            edgeRadius * edgeRadius *
-            (radialUniformMoment + radialLinearMoment * (0.24 * tiltProjection * edgeRadius / coreRadiusFraction));
+        collarRatio = (6.0 / 32.0) * coreRadiusSquared * rockIntegralSum;
+        cacheEntry = CleavedBlockCollarCacheEntry{
+            .seedBits = relevantSeedBits,
+            .coreRadiusFraction = coreRadiusFraction,
+            .collarRatio = collarRatio,
+            .valid = true,
+        };
     }
-    const double collarRatio = (6.0 / 32.0) * rockIntegralSum;
+
     const double outerDelta = 1.0 - radiusSquared;
     const double outerCollar = outerDelta * outerDelta;
     heightFactorOut = (rockBody - collarRatio * outerCollar) / std::max(1.0 - collarRatio, 0.25);

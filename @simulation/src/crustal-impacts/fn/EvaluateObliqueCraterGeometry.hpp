@@ -1,8 +1,13 @@
+// Cohesive oblique crater geometry helper (264 lines): owns Shoemaker (1962) impact-angle sampling, grazing
+// ellipticity and azimuthal ejecta harmonics, parallel azimuth transport, and prepared geometry/aftermath scalars.
 #pragma once
 
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
+#include "crustal-impacts/fn/EvaluateAftermathHarmonics.hpp"
 #include "crustal-impacts/fn/EvaluateFreshCraterShape.hpp"
 #include "crustal-impacts/schema/ImpactCraterRecord.hpp"
+#include "crustal-impacts/schema/ObliqueEjectaHarmonicCoefficients.hpp"
+#include "crustal-impacts/schema/PreparedObliqueCraterGeometry.hpp"
 #include "vector/fn/SphericalGeometry.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
@@ -11,25 +16,6 @@
 #include <numbers>
 
 namespace derivean::simulation::crustalImpacts {
-
-struct ObliqueEjectaHarmonicCoefficients {
-    double dipoleCoefficient = 0.0;
-    double quadrupoleCoefficient = 0.0;
-};
-
-struct PreparedObliqueCraterGeometry {
-    core::Vector3Double centerDirection{0.0, 1.0, 0.0};
-    core::Vector3Double downrangeAxis{1.0, 0.0, 0.0};
-    core::Vector3Double crossrangeAxis{0.0, 0.0, 1.0};
-    double rimRadiusMeters = 0.0;
-    double semiMajorAxisMeters = 0.0;
-    double semiMinorAxisMeters = 0.0;
-    double outerMultiple = simpleEjectaOuterRadiusMultiple;
-    double outerBoundingRadiusMeters = 0.0;
-    ObliqueEjectaHarmonicCoefficients harmonics{};
-    bool isOblique = false;
-    bool isElliptical = false;
-};
 
 // Exact Shoemaker (1962) inverse CDF for isotropic incoming impact angles p(theta) = sin(2*theta) on (0, pi/2),
 // yielding ~6.7% grazing impacts below 15 degrees and median 45 degrees.
@@ -184,7 +170,8 @@ inline void computeImpactDownrangeAxes(const core::Vector3Double& centerDirectio
 }
 
 [[nodiscard]] inline PreparedObliqueCraterGeometry prepareObliqueCraterGeometry(
-    const ImpactCraterRecord& crater) noexcept {
+    const ImpactCraterRecord& crater,
+    double surfaceGravityMetersPerSecondSquared = earthReferenceSurfaceGravityMetersPerSecondSquared) noexcept {
     PreparedObliqueCraterGeometry prepared{};
     const double rimRadiusMeters = static_cast<double>(crater.rimRadiusMeters);
     if (!(rimRadiusMeters > 0.0)) {
@@ -203,6 +190,7 @@ inline void computeImpactDownrangeAxes(const core::Vector3Double& centerDirectio
     const double impactAngleRadians = static_cast<double>(crater.impactAngleRadians);
     const double complexityBlend = std::clamp(static_cast<double>(crater.complexityBlend), 0.0, 1.0);
     prepared.rimRadiusMeters = rimRadiusMeters;
+    prepared.inverseRimRadiusMeters = 1.0 / rimRadiusMeters;
     prepared.outerMultiple = computeEjectaOuterRadiusMultiple(complexityBlend);
     prepared.isOblique = impactAngleRadians < obliqueEjectaThresholdRadians;
     prepared.isElliptical = impactAngleRadians < grazingEllipticityThresholdRadians;
@@ -211,7 +199,57 @@ inline void computeImpactDownrangeAxes(const core::Vector3Double& centerDirectio
         prepared.isElliptical ? computeObliqueCraterSemiMajorFactor(impactAngleRadians, complexityBlend) : 1.0;
     prepared.semiMajorAxisMeters = rimRadiusMeters * semiMajorFactor;
     prepared.semiMinorAxisMeters = rimRadiusMeters / semiMajorFactor;
+    prepared.inverseSemiMajorAxisMeters = 1.0 / prepared.semiMajorAxisMeters;
+    prepared.inverseSemiMinorAxisMeters = 1.0 / prepared.semiMinorAxisMeters;
     prepared.outerBoundingRadiusMeters = prepared.semiMajorAxisMeters * prepared.outerMultiple;
+    prepared.warpOuterLimit = 0.94 * prepared.outerMultiple;
+    prepared.inverseWarpOuterSpan = 1.0 / std::max(prepared.warpOuterLimit - 1.15, 0.45);
+    prepared.inverseEjectaSpan = 1.0 / std::max(prepared.outerMultiple - 1.0, 1.0e-6);
+    prepared.maximumBoulderDiameterMeters =
+        std::min(ejectedBoulderMaximumDiameterCoefficient * std::pow(2.0 * rimRadiusMeters, 2.0 / 3.0),
+                 ejectedBoulderMaximumRimRadiusFraction * rimRadiusMeters);
+
+    const double degradation = std::clamp(static_cast<double>(crater.degradationFraction), 0.0, 1.0);
+    const double freshness = std::max(1.0 - degradation, 0.0);
+    const double obliqueDepthScale = prepared.isElliptical ? (prepared.semiMinorAxisMeters / rimRadiusMeters) : 1.0;
+    const double effectiveExcavation =
+        static_cast<double>(crater.excavationDepthMeters) * freshness * obliqueDepthScale;
+    const double effectiveRim = static_cast<double>(crater.rimHeightMeters) * freshness * obliqueDepthScale;
+    const double effectiveUplift =
+        static_cast<double>(crater.centralUpliftHeightMeters) * freshness * obliqueDepthScale;
+    const double burialFill = std::max(static_cast<double>(crater.burialFillMeters), 0.0);
+    const double totalRelief = effectiveExcavation + effectiveRim;
+    prepared.freshness = freshness;
+    prepared.effectiveExcavationMeters = effectiveExcavation;
+    prepared.effectiveRimMeters = effectiveRim;
+    prepared.effectiveUpliftMeters = effectiveUplift;
+    prepared.complexityBlend = complexityBlend;
+    prepared.peakRingBlend = computePeakRingBlend(2.0 * rimRadiusMeters, surfaceGravityMetersPerSecondSquared);
+    prepared.burialFillMeters = burialFill;
+    prepared.totalReliefMeters = totalRelief;
+    if (totalRelief > 0.0 && burialFill < totalRelief) {
+        prepared.burialExposure = std::clamp(1.0 - burialFill / totalRelief, 0.0, 1.0);
+        prepared.topCapFade = burialFill > 0.0 ? evaluateQuinticSmoothstep(0.0, std::max(0.25 * effectiveRim, 1.0e-6),
+                                                                           totalRelief - burialFill)
+                                               : 1.0;
+        prepared.reliefExposure = freshness * prepared.topCapFade;
+        prepared.opticalFreshness =
+            freshness > 0.0 ? (prepared.burialExposure * (freshness >= 1.0 ? 1.0 : std::pow(freshness, 0.65))) : 0.0;
+    }
+    prepared.craterAftermathSeed = computeCraterAftermathSeed(crater);
+    prepared.secondaryAftermathSeed =
+        advanceDeterministicImpactHash(prepared.craterAftermathSeed ^ 0x6A09E667F3BCC909ULL);
+    prepared.tertiaryAftermathSeed =
+        advanceDeterministicImpactHash(prepared.secondaryAftermathSeed ^ 0xBB67AE8584CAA73BULL);
+    prepared.preparedMorphologySeed = crater.morphologySeed;
+    prepared.preparedGravityMetersPerSecondSquared = surfaceGravityMetersPerSecondSquared;
+    prepared.preparedExcavationDepthMeters = crater.excavationDepthMeters;
+    prepared.preparedRimHeightMeters = crater.rimHeightMeters;
+    prepared.preparedCentralUpliftHeightMeters = crater.centralUpliftHeightMeters;
+    prepared.preparedBurialFillMeters = crater.burialFillMeters;
+    prepared.preparedDegradationFraction = crater.degradationFraction;
+    prepared.preparedComplexityBlend = crater.complexityBlend;
+    prepared.hasPrecomputedAftermath = true;
 
     // Always construct the deterministic local tangent frame so both oblique (< 45 deg) and steep (>= 45 deg) craters
     // orient polygonal rim harmonics, radial ejecta lobes, boulders, and secondary scours identically in world space.

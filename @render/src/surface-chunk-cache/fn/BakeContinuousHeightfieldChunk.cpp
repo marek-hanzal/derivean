@@ -8,6 +8,7 @@
 #include "surface-chunk-cache/fn/PlanSurfaceChunkSampling.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "surface-relief/fn/PrepareChartRegionImpactCraters.hpp"
 #include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 
 #include <algorithm>
@@ -70,6 +71,15 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
                                                     : makeChunkMagmaCrustContext(relief, &planetary, radiusMeters);
     bool appliedAnyMagmaCrust = false;
     PlanetaryCascadeTileFootprint tileFootprint{};
+    thread_local simulation::crustalImpacts::RegionalImpactCraterSet regionalImpactCraters{};
+    SingleDelaunayTriangleRegion singleTriangleRegion{};
+    prepareChartRegionImpactCraters(planetary, explorer, radiusMeters, origin - glm::dvec2{spacingMeters},
+                                    origin + glm::dvec2{static_cast<double>(chunk.z) + spacingMeters},
+                                    regionalImpactCraters, &hintTriangleIndex, &singleTriangleRegion);
+    const simulation::crustalImpacts::RegionalImpactCraterSet* activeRegionalCraters =
+        regionalImpactCraters.valid ? &regionalImpactCraters : nullptr;
+    const SingleDelaunayTriangleRegion* activeSingleTriangle =
+        singleTriangleRegion.valid ? &singleTriangleRegion : nullptr;
 
     for (std::size_t paddedRow = 0U; paddedRow < heightfieldPaddedVerticesPerSide; ++paddedRow) {
         const int gridRow = static_cast<int>(paddedRow) - 1;
@@ -80,6 +90,7 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
             if (!interiorRow && !interiorColumn) {
                 continue;
             }
+            const bool ghostBorderOnly = !(interiorRow && interiorColumn);
             const glm::dvec2 chartPoint = origin + glm::dvec2{static_cast<double>(gridColumn) * spacingMeters,
                                                               static_cast<double>(gridRow) * spacingMeters};
             const PlanetaryCascadeEvaluationMode vertexEvaluationMode =
@@ -87,7 +98,8 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
             const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
             const auto sample = sampleStaticPlanetaryDualStageWithMagmaCrust(
                 relief, planetary, direction, hintTriangleIndex, vertexEvaluationMode, highSpeedFlight, &tileFootprint,
-                usesLocalFlow, crustContext, spacingMeters, false, appliedAnyMagmaCrust);
+                usesLocalFlow, crustContext, spacingMeters, false, appliedAnyMagmaCrust, activeRegionalCraters,
+                ghostBorderOnly, activeSingleTriangle);
             const std::size_t paddedIndex = paddedRow * heightfieldPaddedVerticesPerSide + paddedColumn;
             primaryElevations[paddedIndex] = static_cast<float>(sample.primaryElevationMeters);
             if (storeSecondaryStage) {
@@ -128,10 +140,10 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
                 const auto sample =
                     usesLocalFlow ? sampleSurfaceReliefDualStageWithHint(relief, direction, hintTriangleIndex,
                                                                          vertexEvaluationMode, highSpeedFlight,
-                                                                         &tileFootprint, false)
+                                                                         &tileFootprint, false, activeRegionalCraters)
                                   : samplePlanetarySurfaceDualStageWithHint(planetary, direction, hintTriangleIndex,
                                                                             vertexEvaluationMode, highSpeedFlight,
-                                                                            &tileFootprint);
+                                                                            &tileFootprint, activeRegionalCraters);
                 if (hasSurfaceGap(sample.primary.column)) {
                     const std::size_t cellIndex =
                         static_cast<std::size_t>(row) * cellsPerSurfaceChunkSide + static_cast<std::size_t>(column);
@@ -163,7 +175,8 @@ void appendHeightfieldSeamSkirt(std::vector<glm::vec4>& wallWords, glm::vec4 chu
                                 double radiusMeters, bool usesLocalFlow, std::uint32_t& hintTriangleIndex,
                                 const SurfaceChunkContinuousGrid* continuousGrid,
                                 PlanetaryCascadeTileFootprint* tileFootprint,
-                                const ChunkMagmaCrustContext* magmaCrustOverride) {
+                                const ChunkMagmaCrustContext* magmaCrustOverride,
+                                const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters) {
     const double spacingMeters = static_cast<double>(chunk.z) / cellsPerSide;
     const glm::dvec2 origin(chunk.x, chunk.y);
     const bool highSpeedFlight = isHighSpeedRegionalCascadeFlight(explorer);
@@ -176,8 +189,8 @@ void appendHeightfieldSeamSkirt(std::vector<glm::vec4>& wallWords, glm::vec4 chu
         const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
         const auto sample = sampleStaticPlanetaryDualStageWithMagmaCrust(
             relief, planetary, direction, hintTriangleIndex, PlanetaryCascadeEvaluationMode::StageCOnly,
-            highSpeedFlight, tileFootprint, usesLocalFlow, crustContext, spacingMeters * 2.0, false,
-            unusedAppliedCrust);
+            highSpeedFlight, tileFootprint, usesLocalFlow, crustContext, spacingMeters * 2.0, false, unusedAppliedCrust,
+            regionalImpactCraters);
         temperatureOut = sample.primary.surfaceTemperatureKelvin;
         packedAlbedoOut = packSurfaceMatteAlbedoToSafeFloat(sample.primary.matteAlbedoRgb);
         return static_cast<float>(sample.primaryElevationMeters);

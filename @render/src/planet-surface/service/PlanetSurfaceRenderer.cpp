@@ -1,4 +1,4 @@
-// Cohesive 3D planetary surface renderer (322 lines): owns chunk geometry caches, clipmap lighting updates,
+// Cohesive 3D planetary surface renderer (323 lines): owns chunk geometry caches, clipmap lighting updates,
 // reversed-Z linear HDR surface/sky/volumetric-plume pass recording, and pre-AgX Jimenez (2014) optical bloom resolve.
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 
@@ -141,8 +141,9 @@ bool PlanetSurfaceRenderer::initialize(const device::GraphicsDevice& graphicsDev
     if (!workQueue_) {
         const std::size_t hardwareThreads = std::thread::hardware_concurrency();
         const std::size_t workerThreadCount =
-            std::clamp<std::size_t>(hardwareThreads > 2U ? (hardwareThreads - 2U) : 1U, 1U, 8U);
-        workQueue_ = std::make_unique<core::WorkQueue>(workerThreadCount);
+            std::clamp<std::size_t>(hardwareThreads > 2U ? (hardwareThreads - 2U) : 1U, 1U, 12U);
+        workQueue_ = std::make_unique<core::WorkQueue>(workerThreadCount,
+                                                       core::threading::ThreadQualityOfService::PerformanceCore);
     }
     return true;
 }
@@ -181,7 +182,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     hasExposureFrameTimestamp_ = true;
     lastCameraExposureScale_ = resolveAdaptedPlanetSurfaceCameraExposure(
         exposureAdaptationState_, explorer, view, viewUp, radiusMeters, tangentHalfAngle, aspectRatio, skyLayout,
-        relief, options, exposureDeltaSeconds, lastTargetCameraExposureScale_);
+        relief, options, exposureDeltaSeconds, lastTargetCameraExposureScale_, workQueue_.get());
     PlanetSurfaceUniforms surface =
         buildPlanetSurfaceUniforms(explorer, view, viewUp, radiusMeters, aspectRatio, verticalFieldOfView, skyLayout,
                                    options, lastCameraExposureScale_);

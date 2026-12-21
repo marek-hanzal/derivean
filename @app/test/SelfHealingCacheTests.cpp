@@ -1,4 +1,4 @@
-// Cohesive CPU contract verification suite (~590 lines): covers PlanetColumns chunk geometry cache hit stability and
+// Cohesive CPU contract verification suite (965 lines): covers PlanetColumns chunk geometry cache hit stability and
 // culling bounds, HDR bloom prefilter separation, alignTerrainChart rebase continuity, symmetric 19x19 ghost-border
 // normal continuity, crisp dynamic-flow shoreline separation, and live bolide selective chunk invalidation.
 #include "GpuContractTests.hpp"
@@ -9,16 +9,20 @@
 #include "crustal-impacts/schema/ImpactCraterCatalog.hpp"
 #include "hdr-bloom/fn/EvaluateHdrBloomPrefilter.hpp"
 #include "planet-surface/fn/ComputeSurfaceChunkCullingBounds.hpp"
+#include "planet-surface/fn/SelectVisibleSurfaceChunks.hpp"
 #include "regional-surface-geometry/fn/EvaluateHeightfieldChunkVertex.hpp"
 #include "surface-bolides/fn/BuildDynamicBolideVoxels.hpp"
 #include "surface-bolides/fn/ForecastUpcomingBolideImpacts.hpp"
 #include "surface-chart/fn/TerrainChart.hpp"
 #include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
 #include "surface-chunk-cache/fn/CheckWarmRegionalCascade.hpp"
+#include "surface-chunk-cache/fn/HashSurfaceChunkKeys.hpp"
 #include "surface-chunk-cache/fn/PlanSurfaceChunkSampling.hpp"
 #include "surface-chunk-cache/fn/SampleDynamicFlowCell.hpp"
 #include "surface-chunk-cache/service/SurfaceChunkGeometryCache.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
+#include "surface-clipmap/fn/SampleClipmapTexel.hpp"
+#include "surface-clipmap/fn/UpdateSurfaceClipmapRings.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
@@ -500,6 +504,375 @@ struct SharedEdgeAuditMetrics {
     return passed;
 }
 
+[[nodiscard]] float decodeHalfBitsToSinglePrecision(std::uint16_t halfBits) noexcept {
+    const std::uint32_t sign = (static_cast<std::uint32_t>(halfBits) & 0x8000U) << 16U;
+    const std::uint32_t exponent = (halfBits >> 10U) & 0x1FU;
+    const std::uint32_t mantissa = halfBits & 0x03FFU;
+    if (exponent == 0U) {
+        if (mantissa == 0U) {
+            return std::bit_cast<float>(sign);
+        }
+        const float signedScale = (sign != 0U) ? -1.0f : 1.0f;
+        return signedScale * std::ldexp(static_cast<float>(mantissa), -24);
+    }
+    if (exponent == 31U) {
+        return 0.0f;
+    }
+    const std::uint32_t singleBits = sign | ((exponent + 112U) << 23U) | (mantissa << 13U);
+    return std::bit_cast<float>(singleBits);
+}
+
+// Verifies Pass 3 Round 1 fixes:
+//  1) Disjoint clipmap dirty updates under simultaneous scroll + flow patchRevision bump (zero parallel race/overlap).
+//  2) Live bolide craters reflected in clipmap elevation & emission with revision-gated invalidation.
+//  3) SurfaceChunkCacheIdentity distinguishes distinct planets sharing identical baseRevision == 1.
+[[nodiscard]] bool verifyClipmapDisjointScrollLiveBolidesAndCacheIdentity(HighReliefColumnFixture& fixture) {
+    SurfaceExplorer explorer = placeSurfaceExplorer(fixture.siteDirection);
+    alignTerrainChart(explorer, fixture.radiusMeters);
+    explorer.chartMeters = {128.0, 0.0};
+
+    auto flowSnapshot = std::make_shared<LocalSurfaceFlowSnapshot>();
+    flowSnapshot->centerDirectionUnit = explorer.up;
+    flowSnapshot->eastAxisUnit = explorer.east;
+    flowSnapshot->southAxisUnit = explorer.south;
+    flowSnapshot->planetRadiusMeters = fixture.radiusMeters;
+    flowSnapshot->gridSideCells = 128U;
+    flowSnapshot->cellSpacingMeters = 2.0;
+    flowSnapshot->halfExtentMeters = 128.0;
+    flowSnapshot->hasActiveMobileFlow = true;
+    flowSnapshot->ambientSkinTemperatureKelvin = 320.0;
+    flowSnapshot->patchRevision = 1U;
+    const std::size_t flowCellCount =
+        static_cast<std::size_t>(flowSnapshot->gridSideCells) * flowSnapshot->gridSideCells;
+    flowSnapshot->surfaceElevationMeters.assign(flowCellCount, 120.0);
+    flowSnapshot->mobileDepthMeters.assign(flowCellCount, 0.5f);
+    flowSnapshot->temperatureKelvin.assign(flowCellCount, 1'480.0f);
+    flowSnapshot->matteAlbedoRgb.assign(flowCellCount, glm::vec3{0.05f, 0.048f, 0.045f});
+
+    SurfaceRelief flowRelief = fixture.relief;
+    flowRelief.localFlow = flowSnapshot;
+
+    std::array<SurfaceClipmapRingState, surfaceClipmapRingCount> rings{};
+    SurfaceClipmapTrackingState tracking{};
+    core::WorkQueue workQueue(4U);
+    static_cast<void>(
+        updateSurfaceClipmapRings(rings, tracking, explorer, fixture.radiusMeters, &flowRelief, &workQueue));
+
+    // Simultaneous Ring-0 scroll (X = 128 m -> 124 m) + local-flow patchRevision bump: scroll strip & flow rect must
+    // remain strictly pairwise disjoint in toroidal wrapped texel memory across parallel tile jobs.
+    auto updatedFlow = std::make_shared<LocalSurfaceFlowSnapshot>(*flowSnapshot);
+    updatedFlow->patchRevision = 2U;
+    flowRelief.localFlow = updatedFlow;
+    explorer.chartMeters = {124.0, 0.0};
+    const auto scrollAndFlowResult =
+        updateSurfaceClipmapRings(rings, tracking, explorer, fixture.radiusMeters, &flowRelief, &workQueue);
+
+    std::array<std::vector<std::uint8_t>, surfaceClipmapRingCount> texelWriteCounts{};
+    for (auto& counts : texelWriteCounts) {
+        counts.assign(static_cast<std::size_t>(surfaceClipmapResolution) * surfaceClipmapResolution, 0U);
+    }
+    std::size_t duplicateTexelCount = 0U;
+    std::size_t uniqueDirtyTexelCount = 0U;
+    for (const auto& rectangle : scrollAndFlowResult.dirtyRectangles) {
+        auto& counts = texelWriteCounts[rectangle.ringIndex];
+        for (std::uint32_t offsetY = 0U; offsetY < rectangle.heightTexels; ++offsetY) {
+            const std::uint32_t texelY = (rectangle.originTexelY + offsetY) & surfaceClipmapResolutionMask;
+            for (std::uint32_t offsetX = 0U; offsetX < rectangle.widthTexels; ++offsetX) {
+                const std::uint32_t texelX = (rectangle.originTexelX + offsetX) & surfaceClipmapResolutionMask;
+                auto& counter = counts[static_cast<std::size_t>(texelY) * surfaceClipmapResolution + texelX];
+                if (counter == 0U) {
+                    ++uniqueDirtyTexelCount;
+                } else {
+                    ++duplicateTexelCount;
+                }
+                ++counter;
+            }
+        }
+    }
+    if (duplicateTexelCount != 0U || scrollAndFlowResult.updatedTexelCount != uniqueDirtyTexelCount ||
+        uniqueDirtyTexelCount == 0U) {
+        std::fprintf(stderr,
+                     "[clipmap-disjoint] FAILED scroll+flow disjointness (duplicates=%zu unique=%zu reported=%zu)\n",
+                     duplicateTexelCount, uniqueDirtyTexelCount, scrollAndFlowResult.updatedTexelCount);
+        return false;
+    }
+
+    // Verify live bolide craters bake into clipmap elevation + emission and invalidate strictly on ledger/thermal bump.
+    SurfaceExplorer bolideExplorer = placeSurfaceExplorer(fixture.siteDirection);
+    alignTerrainChart(bolideExplorer, fixture.radiusMeters);
+    std::array<SurfaceClipmapRingState, surfaceClipmapRingCount> bolideRings{};
+    SurfaceClipmapTrackingState bolideTracking{};
+    auto bolideRelief = std::make_shared<const SurfaceRelief>(fixture.relief);
+    static_cast<void>(updateSurfaceClipmapRings(bolideRings, bolideTracking, bolideExplorer, fixture.radiusMeters,
+                                                bolideRelief.get(), &workQueue));
+
+    const auto readRingZeroElevationAtOrigin = [&]() noexcept -> float {
+        const auto& ringZero = bolideRings[0U];
+        const std::uint32_t texelX = static_cast<std::uint32_t>(0) & surfaceClipmapResolutionMask;
+        const std::uint32_t texelY = static_cast<std::uint32_t>(0) & surfaceClipmapResolutionMask;
+        const std::size_t offset = (static_cast<std::size_t>(texelY) * surfaceClipmapResolution + texelX) * 4U;
+        return static_cast<float>(ringZero.baseElevationMeters) +
+               decodeHalfBitsToSinglePrecision(ringZero.texelsHalfFloat[offset]);
+    };
+    const float uncrateredElevation = readRingZeroElevationAtOrigin();
+    const bool uncrateredHadEmission = bolideRings[0U].hasEmission;
+
+    const auto catalog =
+        simulation::crustalImpacts::resolveBolideSpeciesCatalog(simulation::thermodynamics::defaultComponentLaws());
+    engine::surfaceBolides::UpcomingBolideForecast forecast{};
+    forecast.eventIdentifier = 9055U;
+    forecast.impactTimestamp = engine::surfaceBolides::ExactBolideTimestamp{10'000, 0.0};
+    forecast.impactTimeSeconds = 10'000.0;
+    forecast.impactDirectionUnit = {fixture.siteDirection.x, fixture.siteDirection.y, fixture.siteDirection.z};
+    forecast.projectileDiameterMeters = 4.0;
+    forecast.projectileDensityKilogramsPerCubicMeter = 7870.0;
+    forecast.projectileMassKilograms = 263'728.0;
+    forecast.isMetallicIron = true;
+    forecast.impactSpeedMetersPerSecond = 18'000.0;
+    forecast.impactAngleRadians = 0.5 * std::numbers::pi;
+    forecast.predictedCrater.centerDirectionX = static_cast<float>(forecast.impactDirectionUnit.coordinateX);
+    forecast.predictedCrater.centerDirectionY = static_cast<float>(forecast.impactDirectionUnit.coordinateY);
+    forecast.predictedCrater.centerDirectionZ = static_cast<float>(forecast.impactDirectionUnit.coordinateZ);
+    forecast.predictedCrater.rimRadiusMeters = 28.0f;
+    forecast.predictedCrater.excavationDepthMeters = 8.4f;
+    forecast.predictedCrater.rimHeightMeters = 2.2f;
+    forecast.predictedCrater.impactAngleRadians = static_cast<float>(forecast.impactAngleRadians);
+    forecast.predictedPeakShockFloorTemperatureKelvin = 1'950.0;
+
+    auto ledger = std::make_shared<engine::surfaceBolides::LiveBolideCraterLedger>();
+    ledger->ledgerRevision = 1U;
+    ledger->thermalBucketRevision = 1U;
+    ledger->currentTimestamp = engine::surfaceBolides::advanceBolideTimestamp(forecast.impactTimestamp, 2.0);
+    static_cast<void>(ledger->craters.append(
+        engine::surfaceBolides::buildPersistentBolideCraterEdit(forecast, fixture.radiusMeters, 290.0, catalog)));
+
+    bolideRelief = attachLiveBolideCraterLedger(bolideRelief, ledger);
+    const auto impactClipmapUpdate = updateSurfaceClipmapRings(bolideRings, bolideTracking, bolideExplorer,
+                                                               fixture.radiusMeters, bolideRelief.get(), &workQueue);
+    const float crateredElevation = readRingZeroElevationAtOrigin();
+    const bool crateredHasEmission = bolideRings[0U].hasEmission;
+
+    const auto steadyClipmapUpdate = updateSurfaceClipmapRings(bolideRings, bolideTracking, bolideExplorer,
+                                                               fixture.radiusMeters, bolideRelief.get(), &workQueue);
+
+    auto cooledLedger = std::make_shared<engine::surfaceBolides::LiveBolideCraterLedger>(*ledger);
+    cooledLedger->thermalBucketRevision = 2U;
+    // Advance to T + 10,000 s so floor cools to ~529 K (< 540 K invalidation hysteresis and < 650 K emission cutoff),
+    // verifying ring.hasEmission extinction refresh clears emission channels completely and stops steady refreshes.
+    cooledLedger->currentTimestamp = engine::surfaceBolides::advanceBolideTimestamp(forecast.impactTimestamp, 10'000.0);
+    bolideRelief = attachLiveBolideCraterLedger(bolideRelief, cooledLedger);
+    const auto cooledClipmapUpdate = updateSurfaceClipmapRings(bolideRings, bolideTracking, bolideExplorer,
+                                                               fixture.radiusMeters, bolideRelief.get(), &workQueue);
+    const auto postExtinctionSteadyUpdate = updateSurfaceClipmapRings(
+        bolideRings, bolideTracking, bolideExplorer, fixture.radiusMeters, bolideRelief.get(), &workQueue);
+
+    const auto& ringZeroTexels = bolideRings[0U].texelsHalfFloat;
+    const std::size_t originOffset = 0U;
+    const bool originEmissionCleared = ringZeroTexels[originOffset + 1U] == 0U &&
+                                       ringZeroTexels[originOffset + 2U] == 0U &&
+                                       ringZeroTexels[originOffset + 3U] == 0U;
+    if (impactClipmapUpdate.updatedTexelCount == 0U || !(crateredElevation < uncrateredElevation - 1.0f) ||
+        uncrateredHadEmission || !crateredHasEmission || steadyClipmapUpdate.updatedTexelCount != 0U ||
+        cooledClipmapUpdate.updatedTexelCount == 0U || bolideRings[0U].hasEmission || !originEmissionCleared ||
+        postExtinctionSteadyUpdate.updatedTexelCount != 0U) {
+        std::fprintf(stderr,
+                     "[clipmap-bolide] FAILED live bolide clipmap overlay/extinction (impactTexels=%zu "
+                     "steadyTexels=%zu cooledTexels=%zu postExtinctionTexels=%zu uncratered=%.2f cratered=%.2f "
+                     "emission=%d->%d->%d originCleared=%d)\n",
+                     impactClipmapUpdate.updatedTexelCount, steadyClipmapUpdate.updatedTexelCount,
+                     cooledClipmapUpdate.updatedTexelCount, postExtinctionSteadyUpdate.updatedTexelCount,
+                     uncrateredElevation, crateredElevation, uncrateredHadEmission ? 1 : 0, crateredHasEmission ? 1 : 0,
+                     bolideRings[0U].hasEmission ? 1 : 0, originEmissionCleared ? 1 : 0);
+        return false;
+    }
+
+    // Verify SurfaceChunkCacheIdentity distinguishes two distinct planets sharing baseRevision == 1.
+    auto planetaryOne = std::make_shared<PlanetarySurfaceRelief>(*fixture.relief.planetaryCells);
+    planetaryOne->planetSeed = 42U;
+    planetaryOne->sourceRunIdentity = 1U;
+    planetaryOne->sourceMatterRevision = 10U;
+    planetaryOne->sourceCrustalSurfaceRevision = 10U;
+    auto planetaryTwo = std::make_shared<PlanetarySurfaceRelief>(*planetaryOne);
+    planetaryTwo->planetSeed = 99U;
+    planetaryTwo->sourceRunIdentity = 2U;
+    SurfaceRelief reliefPlanetOne = fixture.relief;
+    reliefPlanetOne.planetaryCells = planetaryOne;
+    reliefPlanetOne.sourceRunIdentity = 1U;
+    reliefPlanetOne.sourceMatterRevision = 10U;
+    SurfaceRelief reliefPlanetTwo = fixture.relief;
+    reliefPlanetTwo.planetaryCells = planetaryTwo;
+    reliefPlanetTwo.sourceRunIdentity = 2U;
+    reliefPlanetTwo.sourceMatterRevision = 10U;
+    const auto identityOne = makeSurfaceChunkCacheIdentity(bolideExplorer, fixture.radiusMeters, &reliefPlanetOne);
+    const auto identityTwo = makeSurfaceChunkCacheIdentity(bolideExplorer, fixture.radiusMeters, &reliefPlanetTwo);
+    if (identityOne == identityTwo) {
+        std::fprintf(stderr, "[cache-identity] FAILED: distinct planets aliased SurfaceChunkCacheIdentity\n");
+        return false;
+    }
+
+    std::printf("  [clipmap+identity] scroll+flow duplicates=0 unique=%zu | bolideDepth=%.2f m emission=%d->%d->%d | "
+                "distinctPlanets=1\n",
+                uniqueDirtyTexelCount, uncrateredElevation - crateredElevation, uncrateredHadEmission ? 1 : 0,
+                crateredHasEmission ? 1 : 0, bolideRings[0U].hasEmission ? 1 : 0);
+    return true;
+}
+
+// Codex R3 P1 regression: verifies that a shared Delaunay edge bounded by a homogeneous gen-0 triangle and a
+// mixed-generation triangle produces identical elevation (<= 1e-12 m), collision column, linear albedo, and
+// retained-vs-fresh clipmap texels across warmed opposite-side hints, unhinted lookup, and opposite scroll routes.
+[[nodiscard]] bool verifyClipmapAndSurfaceHintInvarianceOnMixedGenerationEdge() {
+    constexpr double radiusMeters = 6'371'000.0;
+    const auto grid =
+        derivean::world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(4U, radiusMeters, 16U);
+    const std::size_t cellCount = grid->totalCellCount;
+    std::vector<double> elevations(cellCount, 0.0);
+    std::vector<double> temperatures(cellCount, 290.0);
+    std::vector<glm::vec3> albedos(cellCount, glm::vec3{0.32f, 0.30f, 0.28f});
+    std::vector<float> damages(cellCount, 0.0f);
+    std::vector<CellStratigraphySummary> stratigraphy(cellCount);
+
+    auto catalog = std::make_shared<simulation::crustalImpacts::ImpactCraterCatalog>();
+    catalog->bombardmentSeed = 0x88ULL;
+    catalog->referenceGravityMetersPerSecondSquared = 9.81;
+    catalog->cellSurfaceGenerationId.assign(cellCount, 0U);
+    catalog->cellSurfaceGenerationId[43U] = 1U;
+    catalog->cellImpactFluencePerSquareKilometer.assign(cellCount, 0.0006F);
+    catalog->cellImpactBurialDepthMeters.assign(cellCount, 0.0F);
+    catalog->cellImpactBurialFluenceCeiling.assign(cellCount, 0.0F);
+    catalog->cellImpactDegradation.assign(cellCount, 0.0F);
+    catalog->cellImpactHistoryTracks.assign(cellCount, {});
+    catalog->cellMaterialOriginX.resize(cellCount);
+    catalog->cellMaterialOriginY.resize(cellCount);
+    catalog->cellMaterialOriginZ.resize(cellCount);
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        catalog->cellMaterialOriginX[cellIndex] = static_cast<float>(grid->cellDirections[cellIndex].coordinateX);
+        catalog->cellMaterialOriginY[cellIndex] = static_cast<float>(grid->cellDirections[cellIndex].coordinateY);
+        catalog->cellMaterialOriginZ[cellIndex] = static_cast<float>(grid->cellDirections[cellIndex].coordinateZ);
+    }
+    const core::Vector3Double directionA = grid->cellDirections[0U];
+    const core::Vector3Double directionB = grid->cellDirections[41U];
+    const core::Vector3Double shiftAxis = core::normalizeVector(core::subtractVectors(directionB, directionA));
+    const core::Vector3Double shiftedOriginFortyOne =
+        core::normalizeVector(core::addVectors(directionB, core::scaleVector(shiftAxis, 2'000.0 / radiusMeters)));
+    catalog->cellMaterialOriginX[41U] = static_cast<float>(shiftedOriginFortyOne.coordinateX);
+    catalog->cellMaterialOriginY[41U] = static_cast<float>(shiftedOriginFortyOne.coordinateY);
+    catalog->cellMaterialOriginZ[41U] = static_cast<float>(shiftedOriginFortyOne.coordinateZ);
+
+    auto spatialIndex = std::make_shared<simulation::crustalImpacts::ImpactCraterSpatialIndex>(
+        simulation::crustalImpacts::buildImpactCraterSpatialIndex(*grid, radiusMeters, *catalog));
+    PlanetarySurfaceRelief planetary =
+        buildPlanetarySurfaceRelief(grid, radiusMeters, elevations, temperatures, albedos, true, elevations, damages,
+                                    stratigraphy, true, 0x88U, {}, catalog, spatialIndex);
+    const SurfaceRelief relief{
+        .reference = {},
+        .planetaryCells = std::make_shared<const PlanetarySurfaceRelief>(std::move(planetary)),
+        .baseRevision = 1U,
+        .revision = 1U,
+    };
+
+    const core::Vector3Double edgeQueryCore =
+        core::normalizeVector(core::addVectors(core::scaleVector(directionA, 0.7), core::scaleVector(directionB, 0.3)));
+    const core::Vector3Double edgeNormalCore = core::normalizeVector(core::computeCrossProduct(directionA, directionB));
+    const core::Vector3Double sidePositiveCore =
+        core::normalizeVector(core::addVectors(edgeQueryCore, core::scaleVector(edgeNormalCore, 0.125 / radiusMeters)));
+    const core::Vector3Double sideNegativeCore = core::normalizeVector(
+        core::addVectors(edgeQueryCore, core::scaleVector(edgeNormalCore, -0.125 / radiusMeters)));
+
+    const glm::dvec3 edgeQuery{edgeQueryCore.coordinateX, edgeQueryCore.coordinateY, edgeQueryCore.coordinateZ};
+    const glm::dvec3 sidePositive{sidePositiveCore.coordinateX, sidePositiveCore.coordinateY,
+                                  sidePositiveCore.coordinateZ};
+    const glm::dvec3 sideNegative{sideNegativeCore.coordinateX, sideNegativeCore.coordinateY,
+                                  sideNegativeCore.coordinateZ};
+
+    // 1. Warm samplePlanetarySurfaceWithHint from opposite sides (+/- 0.125 m) and compare against unhinted lookup.
+    std::uint32_t hintPositive = invalidDelaunayTriangleHint;
+    std::uint32_t hintNegative = invalidDelaunayTriangleHint;
+    std::uint32_t hintUnhinted = invalidDelaunayTriangleHint;
+    static_cast<void>(samplePlanetarySurfaceWithHint(*relief.planetaryCells, sidePositive, hintPositive));
+    static_cast<void>(samplePlanetarySurfaceWithHint(*relief.planetaryCells, sideNegative, hintNegative));
+    double elevationPositive = 0.0;
+    double elevationNegative = 0.0;
+    double elevationUnhinted = 0.0;
+    const auto samplePositive =
+        samplePlanetarySurfaceWithHint(*relief.planetaryCells, edgeQuery, hintPositive, &elevationPositive);
+    const auto sampleNegative =
+        samplePlanetarySurfaceWithHint(*relief.planetaryCells, edgeQuery, hintNegative, &elevationNegative);
+    const auto sampleUnhinted =
+        samplePlanetarySurfaceWithHint(*relief.planetaryCells, edgeQuery, hintUnhinted, &elevationUnhinted);
+    if (samplePositive.triangleIndex == sampleNegative.triangleIndex ||
+        std::abs(elevationPositive - elevationNegative) > 1.0e-12 ||
+        std::abs(elevationPositive - elevationUnhinted) > 1.0e-12 || samplePositive.column != sampleNegative.column ||
+        samplePositive.column != sampleUnhinted.column ||
+        glm::length(samplePositive.matteAlbedoRgb - sampleNegative.matteAlbedoRgb) > 1.0e-6f ||
+        glm::length(samplePositive.matteAlbedoRgb - sampleUnhinted.matteAlbedoRgb) > 1.0e-6f) {
+        std::fprintf(stderr,
+                     "[edge-hint-invariance] FAILED surface sample parity (tri=%u/%u elev=%.6f/%.6f/%.6f "
+                     "col=%d/%d/%d albedoDiff=%.6f)\n",
+                     samplePositive.triangleIndex, sampleNegative.triangleIndex, elevationPositive, elevationNegative,
+                     elevationUnhinted, samplePositive.column.topLayer, sampleNegative.column.topLayer,
+                     sampleUnhinted.column.topLayer,
+                     glm::length(samplePositive.matteAlbedoRgb - sampleNegative.matteAlbedoRgb));
+        return false;
+    }
+
+    // 2. Place edgeQuery directly at Ring-0 texel (0, 0) center ((2 m, 2 m)) and compare fresh init vs west->east
+    //    retained scroll vs east->west retained scroll at 50 m altitude, 2,000 m/s flight velocity.
+    SurfaceExplorer baseExplorer = placeSurfaceExplorer(edgeQuery);
+    const glm::dvec2 ringZeroTexelCenterMeters{0.5 * surfaceClipmapTexelSpacingsMeters[0U],
+                                               0.5 * surfaceClipmapTexelSpacingsMeters[0U]};
+    const glm::dvec3 shiftedOriginUp =
+        glm::normalize(edgeQuery - (ringZeroTexelCenterMeters.x / radiusMeters) * baseExplorer.east -
+                       (ringZeroTexelCenterMeters.y / radiusMeters) * baseExplorer.south);
+    baseExplorer = placeSurfaceExplorer(shiftedOriginUp);
+    baseExplorer.flying = true;
+    baseExplorer.altitudeMeters = 50.0;
+    baseExplorer.lastObservedFlightVelocityMetersPerSecond = {2'000.0, 0.0};
+
+    core::WorkQueue workQueue(4U);
+    const auto evaluateClipmapRoute = [&](double initialEastMeters) {
+        std::array<SurfaceClipmapRingState, surfaceClipmapRingCount> rings{};
+        SurfaceClipmapTrackingState tracking{};
+        SurfaceExplorer routeExplorer = baseExplorer;
+        routeExplorer.chartMeters = {initialEastMeters, 0.0};
+        static_cast<void>(updateSurfaceClipmapRings(rings, tracking, routeExplorer, radiusMeters, &relief, &workQueue));
+        if (initialEastMeters != 0.0) {
+            routeExplorer.chartMeters = {0.0, 0.0};
+            static_cast<void>(
+                updateSurfaceClipmapRings(rings, tracking, routeExplorer, radiusMeters, &relief, &workQueue));
+        }
+        return rings[0U];
+    };
+
+    const auto ringDirect = evaluateClipmapRoute(0.0);
+    const auto ringFromWest = evaluateClipmapRoute(-4.0);
+    const auto ringFromEast = evaluateClipmapRoute(4.0);
+    const float heightDirect = static_cast<float>(ringDirect.baseElevationMeters) +
+                               decodeHalfBitsToSinglePrecision(ringDirect.texelsHalfFloat[0U]);
+    const float heightFromWest = static_cast<float>(ringFromWest.baseElevationMeters) +
+                                 decodeHalfBitsToSinglePrecision(ringFromWest.texelsHalfFloat[0U]);
+    const float heightFromEast = static_cast<float>(ringFromEast.baseElevationMeters) +
+                                 decodeHalfBitsToSinglePrecision(ringFromEast.texelsHalfFloat[0U]);
+    const bool albedoMatches = ringDirect.albedoRgba8[0U] == ringFromWest.albedoRgba8[0U] &&
+                               ringDirect.albedoRgba8[1U] == ringFromWest.albedoRgba8[1U] &&
+                               ringDirect.albedoRgba8[2U] == ringFromWest.albedoRgba8[2U] &&
+                               ringDirect.albedoRgba8[0U] == ringFromEast.albedoRgba8[0U] &&
+                               ringDirect.albedoRgba8[1U] == ringFromEast.albedoRgba8[1U] &&
+                               ringDirect.albedoRgba8[2U] == ringFromEast.albedoRgba8[2U];
+    if (std::abs(heightDirect - heightFromWest) > 1.0e-3f || std::abs(heightDirect - heightFromEast) > 1.0e-3f ||
+        !albedoMatches) {
+        std::fprintf(stderr,
+                     "[edge-hint-invariance] FAILED clipmap route parity (direct=%.6f fromWest=%.6f fromEast=%.6f "
+                     "albedoMatch=%d)\n",
+                     heightDirect, heightFromWest, heightFromEast, albedoMatches ? 1 : 0);
+        return false;
+    }
+
+    std::printf("  [edge-hint-invariance] tri=%u/%u elev=%.6f m col=%d | clipmap(direct=%.4f west=%.4f east=%.4f)\n",
+                samplePositive.triangleIndex, sampleNegative.triangleIndex, elevationPositive,
+                samplePositive.column.topLayer, heightDirect, heightFromWest, heightFromEast);
+    return true;
+}
+
 } // namespace
 
 bool verifySelfHealingChunkCacheAndCullingBounds(render::device::GraphicsDevice& /*graphicsDevice*/) {
@@ -580,10 +953,13 @@ bool verifySelfHealingChunkCacheAndCullingBounds(render::device::GraphicsDevice&
                 resolvedBounds[0U].maximumElevationMeters - resolvedBounds[0U].minimumElevationMeters, remeshedCount,
                 incandescent1800KelvinBloom.r);
 
-    // 4. Run chart rebase continuity, symmetric ghost-border normals, crisp shoreline, and selective bolide cache.
+    // 4. Run chart rebase continuity, symmetric ghost-border normals, crisp shoreline, selective bolide cache, and
+    //    clipmap disjoint scroll / live bolide / cache identity checks.
     HighReliefColumnFixture highReliefFixture = buildHighReliefColumnFixture();
     return verifyChartRebaseContinuityAndGhostBorderNormals(highReliefFixture) &&
-           verifyDynamicFlowCellCrispShoreline() && verifyLiveBolideSelectiveChunkInvalidation(highReliefFixture);
+           verifyDynamicFlowCellCrispShoreline() && verifyLiveBolideSelectiveChunkInvalidation(highReliefFixture) &&
+           verifyClipmapDisjointScrollLiveBolidesAndCacheIdentity(highReliefFixture) &&
+           verifyClipmapAndSurfaceHintInvarianceOnMixedGenerationEdge();
 }
 
 } // namespace derivean::application::test

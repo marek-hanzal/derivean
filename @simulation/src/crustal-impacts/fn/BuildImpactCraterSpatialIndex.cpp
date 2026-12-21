@@ -2,6 +2,7 @@
 
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
 #include "crustal-impacts/fn/EvaluateImpactCraterProfile.hpp"
+#include "crustal-impacts/fn/EvaluateImpactGardenedRegolith.hpp"
 #include "crustal-impacts/fn/EvaluateObliqueCraterGeometry.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
@@ -52,8 +53,16 @@ ImpactCraterSpatialIndex buildImpactCraterSpatialIndex(const world::voronoiSpher
     const std::uint32_t cellCount = surfaceGrid.totalCellCount;
     index.planetRadiusMeters = std::max(planetRadiusMeters, 1.0);
     index.mesoscaleBandGridResolutions = computeMesoscaleBandGridResolutions(index.planetRadiusMeters);
+    const double faceArcLengthMeters = 0.5 * std::numbers::pi * index.planetRadiusMeters;
+    index.broadRegolithGridResolution =
+        std::max<std::uint32_t>(64U, static_cast<std::uint32_t>(std::lround(faceArcLengthMeters / 67.0)));
+    index.fineRegolithGridResolution =
+        std::max<std::uint32_t>(64U, static_cast<std::uint32_t>(std::lround(faceArcLengthMeters / 29.0)));
+    index.broadRegolithCellWidthMeters = faceArcLengthMeters / static_cast<double>(index.broadRegolithGridResolution);
+    index.fineRegolithCellWidthMeters = faceArcLengthMeters / static_cast<double>(index.fineRegolithGridResolution);
     index.macroCellOffsets.assign(static_cast<std::size_t>(cellCount) + 1U, 0U);
     index.cellMaximumOneRingFluence.assign(cellCount, 0.0F);
+    index.cellGardenedRegolithStrength.assign(cellCount, 0.0);
     if (cellCount == 0U) {
         return index;
     }
@@ -67,6 +76,13 @@ ImpactCraterSpatialIndex buildImpactCraterSpatialIndex(const world::voronoiSpher
                 catalog.cellMaterialOriginZ[cellIndex] != static_cast<float>(direction.coordinateZ)) {
                 index.hasAnyMaterialOriginDrift = true;
                 break;
+            }
+        }
+        if (index.hasAnyMaterialOriginDrift) {
+            index.cellMaterialOriginUnitDirections.resize(cellCount);
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                index.cellMaterialOriginUnitDirections[cellIndex] =
+                    readCellMaterialOriginDirection(surfaceGrid, catalog, cellIndex);
             }
         }
     }
@@ -93,12 +109,18 @@ ImpactCraterSpatialIndex buildImpactCraterSpatialIndex(const world::voronoiSpher
                 }
             }
             index.cellMaximumOneRingFluence[cellIndex] = maximumFluence;
+            index.cellGardenedRegolithStrength[cellIndex] =
+                detail::computeVertexGardenedRegolithStrength(catalog, cellIndex);
             anyFluence = anyFluence || (maximumFluence > 0.0F);
         }
     }
 
     bool anyMacroCrater = false;
     if (!catalog.macroCraters.empty()) {
+        const double gravityMetersPerSecondSquared =
+            std::clamp(catalog.referenceGravityMetersPerSecondSquared, 0.1, 100.0);
+        index.preparedMacroCraters.resize(catalog.macroCraters.size());
+        index.macroMaximumChordSquared.assign(catalog.macroCraters.size(), 0.0);
         const double cellMarginMeters = computeMaximumCellCircumradiusMeters(surfaceGrid, index.planetRadiusMeters);
         std::vector<std::uint32_t> countsByCell(cellCount, 0U);
         std::vector<std::pair<std::uint32_t, std::uint32_t>> cellCraterPairs;
@@ -123,7 +145,12 @@ ImpactCraterSpatialIndex buildImpactCraterSpatialIndex(const world::voronoiSpher
                 continue;
             }
             anyMacroCrater = true;
-            const double searchRadiusMeters = computeCraterMaximumBoundingRadiusMeters(crater) + cellMarginMeters;
+            const PreparedObliqueCraterGeometry preparedGeometry =
+                prepareObliqueCraterGeometry(crater, gravityMetersPerSecondSquared);
+            index.preparedMacroCraters[craterIndex] = preparedGeometry;
+            const double maximumArcRadians = preparedGeometry.outerBoundingRadiusMeters / index.planetRadiusMeters;
+            index.macroMaximumChordSquared[craterIndex] = maximumArcRadians * maximumArcRadians * 1.02;
+            const double searchRadiusMeters = preparedGeometry.outerBoundingRadiusMeters + cellMarginMeters;
             const double searchArcRadians = std::min(searchRadiusMeters / index.planetRadiusMeters, std::numbers::pi);
             const double minimumCosine = std::cos(searchArcRadians);
             const core::Vector3Double craterDirection{static_cast<double>(crater.centerDirectionX),

@@ -5,14 +5,29 @@
 #include <Jolt/Core/TempAllocator.h>
 #include <glm/vec2.hpp>
 
+namespace derivean::simulation::crustalImpacts {
+struct RegionalImpactCraterSet;
+}
+
 namespace derivean::engine::surfaceExplorer {
 
+struct SingleDelaunayTriangleRegion;
 struct SurfaceExplorer;
 struct SurfaceRelief;
 
-[[nodiscard]] SurfaceCollisionTile readSurfaceCollisionTile(const SurfaceExplorer& explorer,
-                                                            const SurfaceRelief* relief, double radiusMeters,
-                                                            glm::ivec2 minimumCell);
+[[nodiscard]] SurfaceCollisionTile readSurfaceCollisionTile(
+    const SurfaceExplorer& explorer, const SurfaceRelief* relief, double radiusMeters, glm::ivec2 minimumCell,
+    const simulation::crustalImpacts::RegionalImpactCraterSet* sharedRegionalCraters = nullptr,
+    const SingleDelaunayTriangleRegion* sharedSingleTriangle = nullptr);
+
+// Rebuilds every tile flagged true in rebuildMask using a single deduplicated padded cell grid across the dirty
+// patch sub-box and indexed Jolt mesh shapes so multi-tile refreshes avoid duplicate border samples.
+void rebuildSurfaceCollisionPatchTiles(
+    const SurfaceExplorer& explorer, const SurfaceRelief* relief, double radiusMeters, glm::ivec2 firstTileCoordinates,
+    const std::array<std::array<bool, SurfaceCollisionPatch::width>, SurfaceCollisionPatch::width>& rebuildMask,
+    SurfaceCollisionPatch& patchInOut,
+    const simulation::crustalImpacts::RegionalImpactCraterSet* sharedRegionalCraters = nullptr,
+    const SingleDelaunayTriangleRegion* sharedSingleTriangle = nullptr);
 [[nodiscard]] JPH::RefConst<JPH::Shape> buildSurfaceCollisionPatch(const SurfaceCollisionPatch& patch,
                                                                    JPH::TempAllocator& allocator);
 [[nodiscard]] JPH::RefConst<JPH::Shape> buildSurfaceCollisionTile(const SurfaceExplorer& explorer,

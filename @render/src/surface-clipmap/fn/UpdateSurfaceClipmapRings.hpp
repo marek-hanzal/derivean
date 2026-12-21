@@ -23,6 +23,9 @@ struct SurfaceClipmapTrackingState {
     bool hasFlowAnchorIdentity = false;
     bool hadActiveFlow = false;
     std::uint64_t lastFlowPatchRevision = 0U;
+    bool hadActiveLiveBolides = false;
+    std::uint64_t lastLiveBolideLedgerRevision = 0U;
+    std::uint64_t lastLiveBolideThermalRevision = 0U;
     double lastBakedAmbientSkinTemperatureKelvin = 0.0;
 };
 
@@ -33,7 +36,7 @@ struct SurfaceClipmapUpdateResult {
 };
 
 // Incrementally updates the concentric four-ring authoritative heightfield and thermal emission clipmap
-// using toroidal strip updates (Losasso & Hoppe 2004) and WorkQueue row parallelism.
+// using toroidal strip updates (Losasso & Hoppe 2004) and WorkQueue tile parallelism.
 [[nodiscard]] SurfaceClipmapUpdateResult updateSurfaceClipmapRings(
     std::array<SurfaceClipmapRingState, surfaceClipmapRingCount>& rings, SurfaceClipmapTrackingState& tracking,
     const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,

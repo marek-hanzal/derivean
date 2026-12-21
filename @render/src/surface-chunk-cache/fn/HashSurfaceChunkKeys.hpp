@@ -53,9 +53,18 @@ struct SurfaceChunkBoundsKeyHash {
 [[nodiscard]] inline SurfaceChunkCacheIdentity makeSurfaceChunkCacheIdentity(
     const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
     const engine::surfaceExplorer::SurfaceRelief* relief) noexcept {
+    const auto* planetary = (relief != nullptr && relief->planetaryCells) ? relief->planetaryCells.get() : nullptr;
     return SurfaceChunkCacheIdentity{
         .hasRelief = relief != nullptr,
         .baseRevision = relief != nullptr ? relief->baseRevision : 0U,
+        .planetSeed = planetary != nullptr ? planetary->planetSeed : 0U,
+        .sourceRunIdentity = planetary != nullptr && planetary->sourceRunIdentity != 0U
+                                 ? planetary->sourceRunIdentity
+                                 : (relief != nullptr ? relief->sourceRunIdentity : 0U),
+        .sourceMatterRevision = planetary != nullptr && planetary->sourceMatterRevision != 0U
+                                    ? planetary->sourceMatterRevision
+                                    : (relief != nullptr ? relief->sourceMatterRevision : 0U),
+        .sourceCrustalSurfaceRevision = planetary != nullptr ? planetary->sourceCrustalSurfaceRevision : 0U,
         .explorerUp = explorer.up,
         .explorerEast = explorer.east,
         .radiusMeters = radiusMeters,

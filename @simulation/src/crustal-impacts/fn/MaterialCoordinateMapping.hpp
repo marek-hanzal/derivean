@@ -1,4 +1,4 @@
-// Cohesive material-bound impact coordinate mapping & monotonic arrival-fluence cohort history header (~635 lines):
+// Cohesive material-bound impact coordinate mapping & monotonic arrival-fluence cohort history header (873 lines):
 // owns minimal SO(3) rotations, 1-ring surface generation enumeration, forward/inverse Lagrangian maps, exact
 // post-arrival burial & unclamped degradation optical-depth cohort queries (K1), and baked relief sampling.
 #pragma once
@@ -292,6 +292,28 @@ inline void evaluateCellImpactHistoryTrackAtArrival(const CellImpactHistoryTrack
                : 0.0;
 }
 
+// Combined single-lookup cohort burial [m] and degradation fraction D(F_arrival) in [0, 1] (halves knot scans).
+inline void evaluateBurialAndDegradationForArrivalFluence(const ImpactCraterCatalog& catalog, std::uint32_t cellIndex,
+                                                          double arrivalFluence, double& burialFillMetersOut,
+                                                          double& degradationFractionOut) noexcept {
+    if (cellIndex < catalog.cellImpactHistoryTracks.size() &&
+        catalog.cellImpactHistoryTracks[cellIndex].knotCount >= 1U) {
+        double postArrivalOpticalDepth = 0.0;
+        evaluateCellImpactHistoryTrackAtArrival(catalog.cellImpactHistoryTracks[cellIndex], arrivalFluence,
+                                                burialFillMetersOut, postArrivalOpticalDepth);
+        if (!(postArrivalOpticalDepth > 0.0)) {
+            degradationFractionOut = 0.0;
+        } else if (postArrivalOpticalDepth >= 40.0) {
+            degradationFractionOut = 1.0;
+        } else {
+            degradationFractionOut = std::clamp(-std::expm1(-postArrivalOpticalDepth), 0.0, 1.0);
+        }
+        return;
+    }
+    burialFillMetersOut = evaluateBurialFillForArrivalFluence(catalog, cellIndex, arrivalFluence);
+    degradationFractionOut = evaluateDegradationForArrivalFluence(catalog, cellIndex, arrivalFluence);
+}
+
 inline constexpr double mesoscaleGardeningFadeStartSaturationMultiple = 0.5;
 inline constexpr double mesoscaleGardeningHorizonSaturationMultiple = 2.0;
 inline constexpr std::uint32_t mesoscaleSlotsPerFluenceBin = 6U;
@@ -366,6 +388,47 @@ inline constexpr std::size_t maximumOneRingActiveFluenceBinCount = 32U;
     return count;
 }
 
+// Exact membership test matching collectOneRingActiveSurfaceGenerations + collectOneRingActiveFluenceBins for a
+// single cell's Voronoi 1-ring without building arrays.
+[[nodiscard]] inline bool hasOneRingGenerationAndFluenceBin(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
+                                                            const ImpactCraterCatalog& catalog,
+                                                            std::uint32_t nearestCellIndex,
+                                                            std::uint32_t generationIdentifier,
+                                                            double saturationFluence,
+                                                            std::uint64_t targetBinIndex) noexcept {
+    if (!(saturationFluence > 0.0) || nearestCellIndex >= surfaceGrid.totalCellCount ||
+        catalog.cellImpactFluencePerSquareKilometer.size() != surfaceGrid.totalCellCount) {
+        return false;
+    }
+    const double horizonFluence = mesoscaleGardeningHorizonSaturationMultiple * saturationFluence;
+    const auto cellMatches = [&](std::uint32_t cellIndex) noexcept -> bool {
+        if (cellIndex >= surfaceGrid.totalCellCount ||
+            readCellSurfaceGenerationId(catalog, cellIndex) != generationIdentifier) {
+            return false;
+        }
+        const double cellFluence = static_cast<double>(catalog.cellImpactFluencePerSquareKilometer[cellIndex]);
+        if (!(cellFluence > 0.0)) {
+            return false;
+        }
+        const double minimumActiveFluence = std::max(0.0, cellFluence - horizonFluence);
+        const std::uint64_t minimumBin =
+            static_cast<std::uint64_t>(std::floor(minimumActiveFluence / saturationFluence));
+        const std::uint64_t maximumBin = static_cast<std::uint64_t>(std::floor(cellFluence / saturationFluence));
+        return targetBinIndex >= minimumBin && targetBinIndex <= maximumBin;
+    };
+    if (cellMatches(nearestCellIndex)) {
+        return true;
+    }
+    const std::uint8_t neighborCount =
+        std::min<std::uint8_t>(surfaceGrid.cellPolygonVertexCounts[nearestCellIndex], 6U);
+    for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+        if (cellMatches(surfaceGrid.cellNeighborIndices[nearestCellIndex][slot])) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Minimal SO(3) rotation mapping fromUnit -> toUnit applied to vectorToRotate (zero trig, zero small-angle dead-zone).
 [[nodiscard]] inline core::Vector3Double rotateDirectionMinimal(const core::Vector3Double& fromUnit,
                                                                 const core::Vector3Double& toUnit,
@@ -435,93 +498,33 @@ inline constexpr std::size_t maximumOneRingActiveFluenceBinCount = 32U;
     return uniqueCount;
 }
 
-// Forward Lagrangian map: maps current world-space unitDirection to its advected material-origin direction for
-// targetGenerationId (exact C^0 barycentric interpolation inside homogeneous plates; minimal rotation across remelt
-// seams).
-[[nodiscard]] inline core::Vector3Double evaluateWorldToMaterialDirectionForGeneration(
-    const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, const ImpactCraterCatalog& catalog,
-    const core::Vector3Double& worldUnitDirection, std::uint32_t nearestCellIndex, std::uint32_t targetGenerationId,
-    bool hasMaterialOriginDrift) noexcept {
-    const std::uint32_t cellCount = surfaceGrid.totalCellCount;
-    if (!hasMaterialOriginDrift || catalog.cellMaterialOriginX.size() != cellCount ||
-        catalog.cellMaterialOriginY.size() != cellCount || catalog.cellMaterialOriginZ.size() != cellCount) {
-        return worldUnitDirection;
+// Tests whether two Voronoi cells share an actual Delaunay edge (required because cellNeighborIndices is populated in
+// edge-discovery order rather than cyclic CCW order around each vertex).
+[[nodiscard]] inline bool areVoronoiCellsAdjacent(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
+                                                  std::uint32_t firstCellIndex,
+                                                  std::uint32_t secondCellIndex) noexcept {
+    if (firstCellIndex >= surfaceGrid.totalCellCount || secondCellIndex >= surfaceGrid.totalCellCount ||
+        firstCellIndex == secondCellIndex) {
+        return false;
     }
-
-    const auto location = world::voronoiSphere::locateDelaunayBarycentric(surfaceGrid, worldUnitDirection);
-    const bool allVerticesMatchGeneration =
-        readCellSurfaceGenerationId(catalog, location.vertexCellIndices[0U]) == targetGenerationId &&
-        readCellSurfaceGenerationId(catalog, location.vertexCellIndices[1U]) == targetGenerationId &&
-        readCellSurfaceGenerationId(catalog, location.vertexCellIndices[2U]) == targetGenerationId;
-    if (allVerticesMatchGeneration) {
-        const core::Vector3Double origin0 =
-            readCellMaterialOriginDirection(surfaceGrid, catalog, location.vertexCellIndices[0U]);
-        const core::Vector3Double origin1 =
-            readCellMaterialOriginDirection(surfaceGrid, catalog, location.vertexCellIndices[1U]);
-        const core::Vector3Double origin2 =
-            readCellMaterialOriginDirection(surfaceGrid, catalog, location.vertexCellIndices[2U]);
-        const core::Vector3Double blended{
-            location.barycentricWeights[0U] * origin0.coordinateX +
-                location.barycentricWeights[1U] * origin1.coordinateX +
-                location.barycentricWeights[2U] * origin2.coordinateX,
-            location.barycentricWeights[0U] * origin0.coordinateY +
-                location.barycentricWeights[1U] * origin1.coordinateY +
-                location.barycentricWeights[2U] * origin2.coordinateY,
-            location.barycentricWeights[0U] * origin0.coordinateZ +
-                location.barycentricWeights[1U] * origin1.coordinateZ +
-                location.barycentricWeights[2U] * origin2.coordinateZ,
-        };
-        if (core::computeDotProduct(blended, blended) > 1.0e-12) {
-            return core::normalizeVector(blended);
+    const std::uint8_t degree = std::min<std::uint8_t>(surfaceGrid.cellPolygonVertexCounts[firstCellIndex], 6U);
+    for (std::uint8_t slot = 0U; slot < degree; ++slot) {
+        if (surfaceGrid.cellNeighborIndices[firstCellIndex][slot] == secondCellIndex) {
+            return true;
         }
     }
-
-    // Remelt boundary triangle: anchor on the nearest cell in the 1-ring matching targetGenerationId.
-    std::uint32_t anchorCell = cellCount;
-    double bestDot = -2.0;
-    const auto considerAnchor = [&](std::uint32_t candidateCell) noexcept {
-        if (candidateCell >= cellCount || readCellSurfaceGenerationId(catalog, candidateCell) != targetGenerationId) {
-            return;
-        }
-        const double candidateDot =
-            core::computeDotProduct(surfaceGrid.cellDirections[candidateCell], worldUnitDirection);
-        if (candidateDot > bestDot) {
-            bestDot = candidateDot;
-            anchorCell = candidateCell;
-        }
-    };
-    considerAnchor(nearestCellIndex);
-    for (std::uint32_t vertexCell : location.vertexCellIndices) {
-        considerAnchor(vertexCell);
-    }
-    if (nearestCellIndex < cellCount) {
-        const std::uint8_t neighborCount =
-            std::min<std::uint8_t>(surfaceGrid.cellPolygonVertexCounts[nearestCellIndex], 6U);
-        for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-            considerAnchor(surfaceGrid.cellNeighborIndices[nearestCellIndex][slot]);
-        }
-    }
-    if (anchorCell < cellCount) {
-        return rotateDirectionMinimal(surfaceGrid.cellDirections[anchorCell],
-                                      readCellMaterialOriginDirection(surfaceGrid, catalog, anchorCell),
-                                      worldUnitDirection);
-    }
-    return worldUnitDirection;
+    return false;
 }
 
-// Tile-independent exact inverse Lagrangian map: maps a candidate crater's material-space center back to its exact
-// current world-space direction via steepest-ascent in material space + incident Delaunay barycentric inversion.
-[[nodiscard]] inline core::Vector3Double mapMaterialDirectionToWorldDirection(
+// Single-owner inverse Lagrangian seed cell selector shared by mapMaterialDirectionToWorldDirection and
+// prepareRegionalImpactCraterSet so hoisted gathers preserve exact direct-sampler seed semantics.
+[[nodiscard]] inline std::uint32_t resolveMaterialInverseSeedCell(
     const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, const ImpactCraterCatalog& catalog,
-    const core::Vector3Double& materialUnitDirection, std::uint32_t targetGenerationId,
-    std::uint32_t worldHintCellIndex, bool hasMaterialOriginDrift) noexcept {
+    std::uint32_t targetGenerationId, std::uint32_t worldHintCellIndex) noexcept {
     const std::uint32_t cellCount = surfaceGrid.totalCellCount;
-    if (!hasMaterialOriginDrift || cellCount == 0U || catalog.cellMaterialOriginX.size() != cellCount ||
-        catalog.cellMaterialOriginY.size() != cellCount || catalog.cellMaterialOriginZ.size() != cellCount) {
-        return materialUnitDirection;
+    if (cellCount == 0U) {
+        return 0U;
     }
-
-    // Seed greedy walk on a cell matching targetGenerationId in the 1-ring around worldHintCellIndex.
     std::uint32_t currentCell = worldHintCellIndex < cellCount ? worldHintCellIndex : 0U;
     if (readCellSurfaceGenerationId(catalog, currentCell) != targetGenerationId) {
         const std::uint8_t neighborCount = std::min<std::uint8_t>(surfaceGrid.cellPolygonVertexCounts[currentCell], 6U);
@@ -533,9 +536,241 @@ inline constexpr std::size_t maximumOneRingActiveFluenceBinCount = 32U;
             }
         }
     }
+    return currentCell;
+}
 
-    double bestDot = core::computeDotProduct(readCellMaterialOriginDirection(surfaceGrid, catalog, currentCell),
-                                             materialUnitDirection);
+// Locates the authoritative enclosing Delaunay triangle for C^0 barycentric interpolation across Voronoi cells,
+// delegating directly to locateDelaunayBarycentric so standalone and prelocated samplers agree bit-for-bit.
+inline void locateEnclosingDelaunayTriangleFast(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
+                                                const core::Vector3Double& unitDirection,
+                                                std::uint32_t nearestCellIndex,
+                                                std::array<std::uint32_t, 3U>& vertexCellsOut,
+                                                std::array<double, 3U>& vertexWeightsOut) noexcept {
+    if (!surfaceGrid.hierarchyNodes.empty() && !surfaceGrid.triangles.empty()) {
+        const auto location = world::voronoiSphere::locateDelaunayBarycentric(surfaceGrid, unitDirection);
+        vertexCellsOut = location.vertexCellIndices;
+        vertexWeightsOut = location.barycentricWeights;
+        return;
+    }
+
+    const std::uint32_t cellCount = surfaceGrid.totalCellCount;
+    if (nearestCellIndex < cellCount) {
+        const std::uint8_t degree = std::min<std::uint8_t>(surfaceGrid.cellPolygonVertexCounts[nearestCellIndex], 6U);
+        const core::Vector3Double centerVector = surfaceGrid.cellDirections[nearestCellIndex];
+        for (std::uint8_t firstSlot = 0U; firstSlot < degree; ++firstSlot) {
+            const std::uint32_t firstNeighbor = surfaceGrid.cellNeighborIndices[nearestCellIndex][firstSlot];
+            for (std::uint8_t secondSlot = static_cast<std::uint8_t>(firstSlot + 1U); secondSlot < degree;
+                 ++secondSlot) {
+                const std::uint32_t secondNeighbor = surfaceGrid.cellNeighborIndices[nearestCellIndex][secondSlot];
+                if (!areVoronoiCellsAdjacent(surfaceGrid, firstNeighbor, secondNeighbor)) {
+                    continue;
+                }
+                const core::Vector3Double firstVector = surfaceGrid.cellDirections[firstNeighbor];
+                const core::Vector3Double secondVector = surfaceGrid.cellDirections[secondNeighbor];
+                const double determinant =
+                    core::computeDotProduct(centerVector, core::computeCrossProduct(firstVector, secondVector));
+                if (!(std::abs(determinant) > 1.0e-14)) {
+                    continue;
+                }
+                const double sign = determinant >= 0.0 ? 1.0 : -1.0;
+                const double volumeCenter =
+                    sign * core::computeDotProduct(unitDirection, core::computeCrossProduct(firstVector, secondVector));
+                const double volumeFirst =
+                    sign *
+                    core::computeDotProduct(unitDirection, core::computeCrossProduct(secondVector, centerVector));
+                const double volumeSecond =
+                    sign * core::computeDotProduct(unitDirection, core::computeCrossProduct(centerVector, firstVector));
+                const double tolerance = -1.0e-11 * std::abs(determinant);
+                if (volumeCenter >= tolerance && volumeFirst >= tolerance && volumeSecond >= tolerance) {
+                    const double weightCenter = std::max(0.0, volumeCenter);
+                    const double weightFirst = std::max(0.0, volumeFirst);
+                    const double weightSecond = std::max(0.0, volumeSecond);
+                    const double weightSum = weightCenter + weightFirst + weightSecond;
+                    if (weightSum > 1.0e-18) {
+                        const double inverseSum = 1.0 / weightSum;
+                        vertexCellsOut = {nearestCellIndex, firstNeighbor, secondNeighbor};
+                        vertexWeightsOut = {weightCenter * inverseSum, weightFirst * inverseSum,
+                                            weightSecond * inverseSum};
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    vertexCellsOut = {nearestCellIndex, nearestCellIndex, nearestCellIndex};
+    vertexWeightsOut = {1.0, 0.0, 0.0};
+}
+
+// Forward Lagrangian map: maps current world-space unitDirection to its advected material-origin direction for
+// targetGenerationId (exact C^0 barycentric interpolation inside homogeneous plates; minimal rotation across remelt
+// seams).
+[[nodiscard]] inline core::Vector3Double evaluateWorldToMaterialDirectionForGeneration(
+    const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, const ImpactCraterCatalog& catalog,
+    const core::Vector3Double& worldUnitDirection, std::uint32_t nearestCellIndex, std::uint32_t targetGenerationId,
+    bool hasMaterialOriginDrift, const std::vector<core::Vector3Double>* preNormalizedOrigins = nullptr,
+    const std::array<std::uint32_t, 3U>* preLocatedVertices = nullptr,
+    const std::array<double, 3U>* preLocatedWeights = nullptr) noexcept {
+    const std::uint32_t cellCount = surfaceGrid.totalCellCount;
+    if (!hasMaterialOriginDrift || catalog.cellMaterialOriginX.size() != cellCount ||
+        catalog.cellMaterialOriginY.size() != cellCount || catalog.cellMaterialOriginZ.size() != cellCount) {
+        return worldUnitDirection;
+    }
+
+    const auto readOrigin = [&](std::uint32_t cellIndex) noexcept -> core::Vector3Double {
+        if (preNormalizedOrigins != nullptr && cellIndex < preNormalizedOrigins->size()) {
+            return (*preNormalizedOrigins)[cellIndex];
+        }
+        return readCellMaterialOriginDirection(surfaceGrid, catalog, cellIndex);
+    };
+
+    std::array<std::uint32_t, 3U> vertexCells{};
+    std::array<double, 3U> barycentricWeights{};
+    if (preLocatedVertices != nullptr && preLocatedWeights != nullptr) {
+        vertexCells = *preLocatedVertices;
+        barycentricWeights = *preLocatedWeights;
+    } else {
+        locateEnclosingDelaunayTriangleFast(surfaceGrid, worldUnitDirection, nearestCellIndex, vertexCells,
+                                            barycentricWeights);
+    }
+
+    // Canonicalize tiny barycentric weights inside the Delaunay walk tolerance band (|signedVolume| <= 1e-13 ->
+    // weight <= ~1e-9 at L6) so shared Delaunay edges and vertices never depend on which incident triangle a
+    // marching locator hint happened to select.
+    constexpr double activeBarycentricWeightThreshold = 1.0e-8;
+    std::array<double, 3U> canonicalWeights = barycentricWeights;
+    double activeWeightSum = 0.0;
+    for (std::size_t corner = 0U; corner < 3U; ++corner) {
+        if (canonicalWeights[corner] <= activeBarycentricWeightThreshold) {
+            canonicalWeights[corner] = 0.0;
+        } else {
+            activeWeightSum += canonicalWeights[corner];
+        }
+    }
+    if (activeWeightSum > 1.0e-12) {
+        const double inverseActiveSum = 1.0 / activeWeightSum;
+        for (double& weight : canonicalWeights) {
+            weight *= inverseActiveSum;
+        }
+    } else {
+        canonicalWeights = barycentricWeights;
+    }
+
+    bool hasActiveCorner = false;
+    bool allActiveCornersMatchGeneration = true;
+    for (std::size_t corner = 0U; corner < 3U; ++corner) {
+        if (!(canonicalWeights[corner] > 0.0)) {
+            continue;
+        }
+        hasActiveCorner = true;
+        if (readCellSurfaceGenerationId(catalog, vertexCells[corner]) != targetGenerationId) {
+            allActiveCornersMatchGeneration = false;
+        }
+    }
+    if (hasActiveCorner && allActiveCornersMatchGeneration) {
+        core::Vector3Double blended{};
+        for (std::size_t corner = 0U; corner < 3U; ++corner) {
+            const double weight = canonicalWeights[corner];
+            if (!(weight > 0.0)) {
+                continue;
+            }
+            const core::Vector3Double origin = readOrigin(vertexCells[corner]);
+            blended.coordinateX += weight * origin.coordinateX;
+            blended.coordinateY += weight * origin.coordinateY;
+            blended.coordinateZ += weight * origin.coordinateZ;
+        }
+        if (core::computeDotProduct(blended, blended) > 1.0e-12) {
+            return core::normalizeVector(blended);
+        }
+    }
+
+    // Mixed-generation boundary triangle with >= 1 active corner in targetGenerationId: C^0-continuous centroid
+    // rotation that converges smoothly to exact edge barycentric interpolation as the mismatched corner's weight -> 0.
+    core::Vector3Double weightedWorld{};
+    core::Vector3Double weightedOrigin{};
+    bool hasMatchingActiveCorner = false;
+    for (std::size_t corner = 0U; corner < 3U; ++corner) {
+        const double weight = canonicalWeights[corner];
+        if (!(weight > 0.0) || readCellSurfaceGenerationId(catalog, vertexCells[corner]) != targetGenerationId) {
+            continue;
+        }
+        const core::Vector3Double& cornerWorld = surfaceGrid.cellDirections[vertexCells[corner]];
+        const core::Vector3Double cornerOrigin = readOrigin(vertexCells[corner]);
+        weightedWorld.coordinateX += weight * cornerWorld.coordinateX;
+        weightedWorld.coordinateY += weight * cornerWorld.coordinateY;
+        weightedWorld.coordinateZ += weight * cornerWorld.coordinateZ;
+        weightedOrigin.coordinateX += weight * cornerOrigin.coordinateX;
+        weightedOrigin.coordinateY += weight * cornerOrigin.coordinateY;
+        weightedOrigin.coordinateZ += weight * cornerOrigin.coordinateZ;
+        hasMatchingActiveCorner = true;
+    }
+    if (hasMatchingActiveCorner) {
+        const double worldLengthSquared = core::computeDotProduct(weightedWorld, weightedWorld);
+        const double originLengthSquared = core::computeDotProduct(weightedOrigin, weightedOrigin);
+        if (worldLengthSquared > 1.0e-12 && originLengthSquared > 1.0e-12) {
+            const core::Vector3Double worldCentroid =
+                core::scaleVector(weightedWorld, 1.0 / std::sqrt(worldLengthSquared));
+            const core::Vector3Double originCentroid =
+                core::scaleVector(weightedOrigin, 1.0 / std::sqrt(originLengthSquared));
+            return rotateDirectionMinimal(worldCentroid, originCentroid, worldUnitDirection);
+        }
+    }
+
+    // Fallback when targetGenerationId only appears in nearestCellIndex's 1-ring (not on active triangle corners):
+    // anchor deterministically on nearestCellIndex's 1-ring, strictly independent of inactive triangle vertices.
+    std::uint32_t anchorCell = cellCount;
+    double bestDot = -2.0;
+    const auto considerAnchor = [&](std::uint32_t candidateCell) noexcept {
+        if (candidateCell >= cellCount || readCellSurfaceGenerationId(catalog, candidateCell) != targetGenerationId) {
+            return;
+        }
+        const double candidateDot =
+            core::computeDotProduct(surfaceGrid.cellDirections[candidateCell], worldUnitDirection);
+        if (candidateDot > bestDot || (candidateDot == bestDot && candidateCell < anchorCell)) {
+            bestDot = candidateDot;
+            anchorCell = candidateCell;
+        }
+    };
+    considerAnchor(nearestCellIndex);
+    if (nearestCellIndex < cellCount) {
+        const std::uint8_t neighborCount =
+            std::min<std::uint8_t>(surfaceGrid.cellPolygonVertexCounts[nearestCellIndex], 6U);
+        for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+            considerAnchor(surfaceGrid.cellNeighborIndices[nearestCellIndex][slot]);
+        }
+    }
+    if (anchorCell < cellCount) {
+        return rotateDirectionMinimal(surfaceGrid.cellDirections[anchorCell], readOrigin(anchorCell),
+                                      worldUnitDirection);
+    }
+    return worldUnitDirection;
+}
+
+// Tile-independent exact inverse Lagrangian map: maps a candidate crater's material-space center back to its exact
+// current world-space direction via steepest-ascent in material space + incident Delaunay barycentric inversion.
+[[nodiscard]] inline core::Vector3Double mapMaterialDirectionToWorldDirection(
+    const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, const ImpactCraterCatalog& catalog,
+    const core::Vector3Double& materialUnitDirection, std::uint32_t targetGenerationId,
+    std::uint32_t worldHintCellIndex, bool hasMaterialOriginDrift,
+    const std::vector<core::Vector3Double>* preNormalizedOrigins = nullptr) noexcept {
+    const std::uint32_t cellCount = surfaceGrid.totalCellCount;
+    if (!hasMaterialOriginDrift || cellCount == 0U || catalog.cellMaterialOriginX.size() != cellCount ||
+        catalog.cellMaterialOriginY.size() != cellCount || catalog.cellMaterialOriginZ.size() != cellCount) {
+        return materialUnitDirection;
+    }
+
+    const auto readOrigin = [&](std::uint32_t cellIndex) noexcept -> core::Vector3Double {
+        if (preNormalizedOrigins != nullptr && cellIndex < preNormalizedOrigins->size()) {
+            return (*preNormalizedOrigins)[cellIndex];
+        }
+        return readCellMaterialOriginDirection(surfaceGrid, catalog, cellIndex);
+    };
+
+    // Seed greedy walk on a cell matching targetGenerationId in the 1-ring around worldHintCellIndex.
+    std::uint32_t currentCell =
+        resolveMaterialInverseSeedCell(surfaceGrid, catalog, targetGenerationId, worldHintCellIndex);
+
+    double bestDot = core::computeDotProduct(readOrigin(currentCell), materialUnitDirection);
     for (std::uint32_t walkStep = 0U; walkStep < 12U; ++walkStep) {
         std::uint32_t improvedCell = currentCell;
         const std::uint8_t neighborCount = std::min<std::uint8_t>(surfaceGrid.cellPolygonVertexCounts[currentCell], 6U);
@@ -544,8 +779,7 @@ inline constexpr std::size_t maximumOneRingActiveFluenceBinCount = 32U;
             if (neighbor >= cellCount || readCellSurfaceGenerationId(catalog, neighbor) != targetGenerationId) {
                 continue;
             }
-            const double neighborDot = core::computeDotProduct(
-                readCellMaterialOriginDirection(surfaceGrid, catalog, neighbor), materialUnitDirection);
+            const double neighborDot = core::computeDotProduct(readOrigin(neighbor), materialUnitDirection);
             if (neighborDot > bestDot) {
                 bestDot = neighborDot;
                 improvedCell = neighbor;
@@ -557,54 +791,60 @@ inline constexpr std::size_t maximumOneRingActiveFluenceBinCount = 32U;
         currentCell = improvedCell;
     }
 
-    // Invert the enclosing material-space Delaunay triangle incident to currentCell.
+    // Invert the actual enclosing material-space Delaunay triangle incident to currentCell (verifying adjacency
+    // because cellNeighborIndices is stored in edge-discovery order rather than cyclic CCW order).
     const std::uint8_t degree = std::min<std::uint8_t>(surfaceGrid.cellPolygonVertexCounts[currentCell], 6U);
-    const core::Vector3Double originCenter = readCellMaterialOriginDirection(surfaceGrid, catalog, currentCell);
-    for (std::uint8_t slot = 0U; slot < degree; ++slot) {
-        const std::uint32_t firstNeighbor = surfaceGrid.cellNeighborIndices[currentCell][slot];
-        const std::uint32_t secondNeighbor = surfaceGrid.cellNeighborIndices[currentCell][(slot + 1U) % degree];
-        if (firstNeighbor >= cellCount || secondNeighbor >= cellCount ||
-            readCellSurfaceGenerationId(catalog, firstNeighbor) != targetGenerationId ||
-            readCellSurfaceGenerationId(catalog, secondNeighbor) != targetGenerationId) {
+    const core::Vector3Double originCenter = readOrigin(currentCell);
+    for (std::uint8_t firstSlot = 0U; firstSlot < degree; ++firstSlot) {
+        const std::uint32_t firstNeighbor = surfaceGrid.cellNeighborIndices[currentCell][firstSlot];
+        if (firstNeighbor >= cellCount || readCellSurfaceGenerationId(catalog, firstNeighbor) != targetGenerationId) {
             continue;
         }
-        const core::Vector3Double originFirst = readCellMaterialOriginDirection(surfaceGrid, catalog, firstNeighbor);
-        const core::Vector3Double originSecond = readCellMaterialOriginDirection(surfaceGrid, catalog, secondNeighbor);
-        const double determinant =
-            core::computeDotProduct(originCenter, core::computeCrossProduct(originFirst, originSecond));
-        if (!(std::abs(determinant) > 1.0e-14)) {
-            continue;
-        }
-        const double orientationSign = determinant >= 0.0 ? 1.0 : -1.0;
-        const double volumeCenter =
-            orientationSign *
-            core::computeDotProduct(materialUnitDirection, core::computeCrossProduct(originFirst, originSecond));
-        const double volumeFirst =
-            orientationSign *
-            core::computeDotProduct(materialUnitDirection, core::computeCrossProduct(originSecond, originCenter));
-        const double volumeSecond =
-            orientationSign *
-            core::computeDotProduct(materialUnitDirection, core::computeCrossProduct(originCenter, originFirst));
-        const double tolerance = -1.0e-11 * std::abs(determinant);
-        if (volumeCenter >= tolerance && volumeFirst >= tolerance && volumeSecond >= tolerance) {
-            const double weightCenter = std::max(0.0, volumeCenter);
-            const double weightFirst = std::max(0.0, volumeFirst);
-            const double weightSecond = std::max(0.0, volumeSecond);
-            const double weightSum = weightCenter + weightFirst + weightSecond;
-            if (weightSum > 1.0e-18) {
-                const auto& worldCenter = surfaceGrid.cellDirections[currentCell];
-                const auto& worldFirst = surfaceGrid.cellDirections[firstNeighbor];
-                const auto& worldSecond = surfaceGrid.cellDirections[secondNeighbor];
-                const core::Vector3Double worldBlended{
-                    weightCenter * worldCenter.coordinateX + weightFirst * worldFirst.coordinateX +
-                        weightSecond * worldSecond.coordinateX,
-                    weightCenter * worldCenter.coordinateY + weightFirst * worldFirst.coordinateY +
-                        weightSecond * worldSecond.coordinateY,
-                    weightCenter * worldCenter.coordinateZ + weightFirst * worldFirst.coordinateZ +
-                        weightSecond * worldSecond.coordinateZ,
-                };
-                if (core::computeDotProduct(worldBlended, worldBlended) > 1.0e-12) {
-                    return core::normalizeVector(worldBlended);
+        for (std::uint8_t secondSlot = static_cast<std::uint8_t>(firstSlot + 1U); secondSlot < degree; ++secondSlot) {
+            const std::uint32_t secondNeighbor = surfaceGrid.cellNeighborIndices[currentCell][secondSlot];
+            if (secondNeighbor >= cellCount ||
+                readCellSurfaceGenerationId(catalog, secondNeighbor) != targetGenerationId ||
+                !areVoronoiCellsAdjacent(surfaceGrid, firstNeighbor, secondNeighbor)) {
+                continue;
+            }
+            const core::Vector3Double originFirst = readOrigin(firstNeighbor);
+            const core::Vector3Double originSecond = readOrigin(secondNeighbor);
+            const double determinant =
+                core::computeDotProduct(originCenter, core::computeCrossProduct(originFirst, originSecond));
+            if (!(std::abs(determinant) > 1.0e-14)) {
+                continue;
+            }
+            const double orientationSign = determinant >= 0.0 ? 1.0 : -1.0;
+            const double volumeCenter =
+                orientationSign *
+                core::computeDotProduct(materialUnitDirection, core::computeCrossProduct(originFirst, originSecond));
+            const double volumeFirst =
+                orientationSign *
+                core::computeDotProduct(materialUnitDirection, core::computeCrossProduct(originSecond, originCenter));
+            const double volumeSecond =
+                orientationSign *
+                core::computeDotProduct(materialUnitDirection, core::computeCrossProduct(originCenter, originFirst));
+            const double tolerance = -1.0e-11 * std::abs(determinant);
+            if (volumeCenter >= tolerance && volumeFirst >= tolerance && volumeSecond >= tolerance) {
+                const double weightCenter = std::max(0.0, volumeCenter);
+                const double weightFirst = std::max(0.0, volumeFirst);
+                const double weightSecond = std::max(0.0, volumeSecond);
+                const double weightSum = weightCenter + weightFirst + weightSecond;
+                if (weightSum > 1.0e-18) {
+                    const auto& worldCenter = surfaceGrid.cellDirections[currentCell];
+                    const auto& worldFirst = surfaceGrid.cellDirections[firstNeighbor];
+                    const auto& worldSecond = surfaceGrid.cellDirections[secondNeighbor];
+                    const core::Vector3Double worldBlended{
+                        weightCenter * worldCenter.coordinateX + weightFirst * worldFirst.coordinateX +
+                            weightSecond * worldSecond.coordinateX,
+                        weightCenter * worldCenter.coordinateY + weightFirst * worldFirst.coordinateY +
+                            weightSecond * worldSecond.coordinateY,
+                        weightCenter * worldCenter.coordinateZ + weightFirst * worldFirst.coordinateZ +
+                            weightSecond * worldSecond.coordinateZ,
+                    };
+                    if (core::computeDotProduct(worldBlended, worldBlended) > 1.0e-12) {
+                        return core::normalizeVector(worldBlended);
+                    }
                 }
             }
         }

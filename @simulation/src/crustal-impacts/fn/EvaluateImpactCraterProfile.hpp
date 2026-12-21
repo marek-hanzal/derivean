@@ -1,4 +1,4 @@
-// Cohesive analytical oblique impact crater profile evaluator (~270 lines): owns compact-support C^2 smooth-max
+// Cohesive analytical oblique impact crater profile evaluator (~275 lines): owns compact-support C^2 smooth-max
 // flooding, oblique elliptical axes & dipole/quadrupole ejecta harmonics, and exposed optical excavation/talus masks.
 #pragma once
 
@@ -64,7 +64,8 @@ inline void evaluateCompactSmoothMaximum(double valueA, double derivativeA, doub
 [[nodiscard]] inline CraterProfileEvaluation evaluateObliqueImpactCraterProfileWithGeometry(
     const ImpactCraterRecord& crater, const PreparedObliqueCraterGeometry& geometry, double downrangeMeters,
     double crossrangeMeters,
-    double surfaceGravityMetersPerSecondSquared = earthReferenceSurfaceGravityMetersPerSecondSquared) noexcept {
+    double surfaceGravityMetersPerSecondSquared = earthReferenceSurfaceGravityMetersPerSecondSquared,
+    bool computeTangentSlopes = true, bool elevationOnly = false) noexcept {
     CraterProfileEvaluation evaluation{};
     if (!(geometry.rimRadiusMeters > 0.0) || !(geometry.semiMajorAxisMeters > 0.0) ||
         !(geometry.semiMinorAxisMeters > 0.0)) {
@@ -73,7 +74,8 @@ inline void evaluateCompactSmoothMaximum(double valueA, double derivativeA, doub
 
     const double normalizedAlong = downrangeMeters / geometry.semiMajorAxisMeters;
     const double normalizedCross = crossrangeMeters / geometry.semiMinorAxisMeters;
-    const double ellipticalNormalizedRadius = std::hypot(normalizedAlong, normalizedCross);
+    const double ellipticalNormalizedRadius =
+        std::sqrt(normalizedAlong * normalizedAlong + normalizedCross * normalizedCross);
     if (ellipticalNormalizedRadius >= geometry.outerMultiple) {
         return evaluation;
     }
@@ -190,13 +192,12 @@ inline void evaluateCompactSmoothMaximum(double valueA, double derivativeA, doub
         }
     }
 
-    const double finalDerivativeByEllipticalRadius = derivativeByEllipticalRadius * burialDerivativeMultiplier;
-    const double finalDerivativeByEllipticalAngle = derivativeByEllipticalAngle * burialDerivativeMultiplier;
-
     double downrangeSlope = 0.0;
     double crossrangeSlope = 0.0;
     double radialSlope = 0.0;
-    if (ellipticalNormalizedRadius > 1.0e-12) {
+    if (computeTangentSlopes && ellipticalNormalizedRadius > 1.0e-12) {
+        const double finalDerivativeByEllipticalRadius = derivativeByEllipticalRadius * burialDerivativeMultiplier;
+        const double finalDerivativeByEllipticalAngle = derivativeByEllipticalAngle * burialDerivativeMultiplier;
         const double inverseEllipticalRadius = 1.0 / ellipticalNormalizedRadius;
         const double inverseEllipticalRadiusSquared = inverseEllipticalRadius * inverseEllipticalRadius;
         downrangeSlope = (finalDerivativeByEllipticalRadius * (normalizedAlong * inverseEllipticalRadius) -
@@ -221,6 +222,9 @@ inline void evaluateCompactSmoothMaximum(double valueA, double derivativeA, doub
     evaluation.crossrangeSlopeMetersPerMeter = crossrangeSlope;
     evaluation.excavationDepthMeters = std::max(0.0, -finalHeight);
     evaluation.exposedOpticalExcavationDepthMeters = evaluation.excavationDepthMeters * burialDerivativeMultiplier;
+    if (elevationOnly) {
+        return evaluation;
+    }
 
     // Smooth C^1 inner-rim ramp (0.84..1.08 R) eliminates coarse-grid binary-step aliasing and fades ejecta cleanly
     // with tectonic degradation and volcanic burial (finalHeight already carries effectiveEjectaModulation).

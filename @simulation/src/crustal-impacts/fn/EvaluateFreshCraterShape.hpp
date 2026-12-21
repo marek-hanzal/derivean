@@ -1,3 +1,5 @@
+// Cohesive fresh impact crater profile evaluator (297 lines): owns quintic/cubic smoothstep tapers, volume-conserving
+// simple/complex/peak-ring radial height laws, and derivative-free fast elevation evaluation.
 #pragma once
 
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
@@ -102,11 +104,13 @@ inline void evaluateCraterInteriorWallShape(double normalizedRadius, double comp
 
 // Even C^2 central uplift peak transitioning smoothly to an axisymmetric peak ring for D > 60-120 km (Melosh 1989).
 inline void evaluateCentralUpliftShape(double normalizedRadius, double peakRingBlend, double& upliftHeightOut,
-                                       double& upliftDerivativeOut) noexcept {
+                                       double* upliftDerivativeOut = nullptr) noexcept {
     constexpr double upliftCutoffNormalizedRadius = 0.50;
     if (normalizedRadius >= upliftCutoffNormalizedRadius) {
         upliftHeightOut = 0.0;
-        upliftDerivativeOut = 0.0;
+        if (upliftDerivativeOut != nullptr) {
+            *upliftDerivativeOut = 0.0;
+        }
         return;
     }
     const double ringCenter = peakRingNormalizedRadius * peakRingBlend;
@@ -120,15 +124,24 @@ inline void evaluateCentralUpliftShape(double normalizedRadius, double peakRingB
 
     const double normalization = 1.0 + std::exp(-(2.0 * ringCenter) * (2.0 * ringCenter) * inverseTwoSigmaSquared);
     const double rawSymmetric = (expMinus + expPlus) / normalization;
-    const double rawDerivative =
-        (-2.0 * inverseTwoSigmaSquared * (minusShift * expMinus + plusShift * expPlus)) / normalization;
 
-    double taperDerivative = 0.0;
-    const double taper = evaluateQuinticTaper(normalizedRadius / upliftCutoffNormalizedRadius, &taperDerivative);
-    const double taperDerivativeByRadius = taperDerivative / upliftCutoffNormalizedRadius;
-
+    if (upliftDerivativeOut != nullptr) {
+        const double rawDerivative =
+            (-2.0 * inverseTwoSigmaSquared * (minusShift * expMinus + plusShift * expPlus)) / normalization;
+        double taperDerivative = 0.0;
+        const double taper = evaluateQuinticTaper(normalizedRadius / upliftCutoffNormalizedRadius, &taperDerivative);
+        const double taperDerivativeByRadius = taperDerivative / upliftCutoffNormalizedRadius;
+        upliftHeightOut = rawSymmetric * taper;
+        *upliftDerivativeOut = rawDerivative * taper + rawSymmetric * taperDerivativeByRadius;
+        return;
+    }
+    const double taper = evaluateQuinticTaper(normalizedRadius * (1.0 / upliftCutoffNormalizedRadius));
     upliftHeightOut = rawSymmetric * taper;
-    upliftDerivativeOut = rawDerivative * taper + rawSymmetric * taperDerivativeByRadius;
+}
+
+inline void evaluateCentralUpliftShape(double normalizedRadius, double peakRingBlend, double& upliftHeightOut,
+                                       double& upliftDerivativeOut) noexcept {
+    evaluateCentralUpliftShape(normalizedRadius, peakRingBlend, upliftHeightOut, &upliftDerivativeOut);
 }
 
 // Continuous ejecta blanket shape E(u) = u^-3 * w_taper((u - 1) / (u_outer - 1)) on [1, u_outer] (Melosh 1989).
@@ -168,7 +181,7 @@ inline void evaluateFreshCraterRawProfile(double normalizedRadius, double excava
         double upliftShape = 0.0;
         double upliftDerivative = 0.0;
         if (centralUpliftHeightMeters > 0.0) {
-            evaluateCentralUpliftShape(radiusRatio, peakRingBlend, upliftShape, upliftDerivative);
+            evaluateCentralUpliftShape(radiusRatio, peakRingBlend, upliftShape, &upliftDerivative);
         }
         const double totalRelief = excavationDepthMeters + rimHeightMeters;
         heightOut = -excavationDepthMeters + totalRelief * wallShape + centralUpliftHeightMeters * upliftShape;
@@ -221,6 +234,64 @@ inline void evaluateFreshCraterRawProfile(double normalizedRadius, double excava
     derivativeByNormalizedRadiusOut = (derivativeH00 * leftHeight + derivativeH10 * (bridgeWidth * leftSlope) +
                                        derivativeH01 * rightHeight + derivativeH11 * (bridgeWidth * rightSlope)) /
                                       bridgeWidth;
+}
+
+// Derivative-free height-only evaluation of evaluateFreshCraterRawProfile for tangent-slope-free callers (exact parity
+// on interior, exterior, and rim-crest Hermite bridge while skipping unused derivative terms and divisions).
+[[nodiscard]] inline double evaluateFreshCraterRawHeightOnly(double normalizedRadius, double excavationDepthMeters,
+                                                             double rimHeightMeters, double centralUpliftHeightMeters,
+                                                             double complexityBlend, double peakRingBlend,
+                                                             double outerRadiusMultiple,
+                                                             double inverseEjectaSpan) noexcept {
+    if (normalizedRadius >= outerRadiusMultiple) {
+        return 0.0;
+    }
+
+    constexpr double rimRoundingHalfWidth = 0.04;
+    constexpr double leftEndpoint = 1.0 - rimRoundingHalfWidth;
+    constexpr double rightEndpoint = 1.0 + rimRoundingHalfWidth;
+    if (normalizedRadius >= rightEndpoint) {
+        const double inverseRadius = 1.0 / normalizedRadius;
+        const double inverseCubed = inverseRadius * inverseRadius * inverseRadius;
+        const double taper = evaluateQuinticTaper((normalizedRadius - 1.0) * inverseEjectaSpan);
+        return rimHeightMeters * inverseCubed * taper;
+    }
+
+    if (normalizedRadius <= leftEndpoint) {
+        const double clampedRadius = std::clamp(normalizedRadius, 0.0, 1.0);
+        const double simpleWall = clampedRadius * clampedRadius;
+        double wallShape = simpleWall;
+        if (complexityBlend > 0.0) {
+            constexpr double floorEndNormalizedRadius = 0.48;
+            constexpr double inverseWallSpan = 1.0 / (1.0 - floorEndNormalizedRadius);
+            double complexWall = 0.0;
+            if (clampedRadius > floorEndNormalizedRadius) {
+                const double rampCoordinate = (clampedRadius - floorEndNormalizedRadius) * inverseWallSpan;
+                const double terraceCycles = peakRingBlend > 0.5 ? 3.0 : 2.0;
+                const double terraceAmplitude = 0.42 * complexityBlend;
+                const double twoPiCycles = 2.0 * std::numbers::pi * terraceCycles;
+                const double terracedCoordinate =
+                    rampCoordinate - (terraceAmplitude / twoPiCycles) * std::sin(twoPiCycles * rampCoordinate);
+                const double squared = terracedCoordinate * terracedCoordinate;
+                complexWall = squared * terracedCoordinate * (2.5 - 1.5 * terracedCoordinate);
+            }
+            wallShape = (1.0 - complexityBlend) * simpleWall + complexityBlend * complexWall;
+        }
+        double upliftHeight = 0.0;
+        if (centralUpliftHeightMeters > 0.0 && normalizedRadius < 0.50) {
+            double upliftShape = 0.0;
+            evaluateCentralUpliftShape(normalizedRadius, peakRingBlend, upliftShape);
+            upliftHeight = centralUpliftHeightMeters * upliftShape;
+        }
+        return -excavationDepthMeters + (excavationDepthMeters + rimHeightMeters) * wallShape + upliftHeight;
+    }
+
+    // Rim-crest Hermite bridge [0.96, 1.04]: reuse exact boundary height & slope evaluation.
+    double heightMeters = 0.0;
+    double unusedDerivative = 0.0;
+    evaluateFreshCraterRawProfile(normalizedRadius, excavationDepthMeters, rimHeightMeters, centralUpliftHeightMeters,
+                                  complexityBlend, peakRingBlend, outerRadiusMultiple, heightMeters, unusedDerivative);
+    return heightMeters;
 }
 
 } // namespace derivean::simulation::crustalImpacts

@@ -19,13 +19,8 @@ void runParallelChunkRange(std::size_t itemCount, core::WorkQueue* workQueue, co
         }
         return;
     }
-    const std::size_t batchCount = std::clamp<std::size_t>(itemCount / 4U, 2U, 32U);
-    workQueue->runBatch(batchCount, [&](std::size_t batchIndex) {
-        const std::size_t beginIndex = (batchIndex * itemCount) / batchCount;
-        const std::size_t endIndex = ((batchIndex + 1U) * itemCount) / batchCount;
-        for (std::size_t index = beginIndex; index < endIndex; ++index) {
-            processItem(index);
-        }
+    workQueue->runBatch(itemCount, [&](std::size_t index) {
+        processItem(index);
     });
 }
 
