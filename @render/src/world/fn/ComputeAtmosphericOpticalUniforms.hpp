@@ -129,7 +129,7 @@ namespace detail {
             ? static_cast<float>(std::clamp(silicateFogExtinctionPerMeter / groundFogExtinctionPerMeter, 0.0, 1.0))
             : 0.0f;
     const glm::vec3 groundFogAlbedo =
-        glm::mix(glm::vec3{0.92f, 0.96f, 1.00f}, glm::vec3{0.95f, 0.62f, 0.36f}, silicateFogShare);
+        glm::mix(glm::vec3{0.97f, 0.98f, 0.99f}, glm::vec3{0.95f, 0.62f, 0.36f}, silicateFogShare);
     const float groundFogScaleHeightMeters = static_cast<float>(std::clamp(0.14 * scaleHeightMeters, 350.0, 4500.0));
 
     // Authoritative 3D volumetric cloud deck (H2O clouds below T_c = 647 K; silicate mineral clouds > 2200 K).

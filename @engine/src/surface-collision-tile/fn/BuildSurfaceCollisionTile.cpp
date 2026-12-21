@@ -35,7 +35,7 @@ using TileColumns = std::array<std::array<SurfaceVoxelColumn, width + 2>, width 
     if (planetary.isUniformElevation) {
         return planetary.cellColumns.front();
     }
-    if (planetary.hasSurfaceGaps || planetary.hasImpactCraters) {
+    if (planetary.hasSurfaceGaps || planetary.hasImpactCraters || planetary.hasSolidifiedBasaltCrust) {
         return std::nullopt;
     }
     const auto worldCorner = [&](int east, int south) {

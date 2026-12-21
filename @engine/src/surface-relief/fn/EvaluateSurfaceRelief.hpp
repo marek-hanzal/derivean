@@ -275,7 +275,8 @@ struct DualStageSurfaceMaterialSample {
     double* continuousElevationOut = nullptr,
     const regionalCrustCascade::RegionalCascadeSamplingOptions* cascadeOptions = nullptr,
     const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters = nullptr,
-    bool elevationOnly = false, const SingleDelaunayTriangleRegion* singleTriangleRegion = nullptr) noexcept {
+    bool elevationOnly = false, const SingleDelaunayTriangleRegion* singleTriangleRegion = nullptr,
+    double filterWidthMeters = 0.25) noexcept {
     SurfaceMaterialSample sample{};
     if (!hasValidPlanetarySurfaceRelief(relief)) {
         if (continuousElevationOut != nullptr) {
@@ -309,7 +310,7 @@ struct DualStageSurfaceMaterialSample {
         relief, located.direction, located.nearestCellIndex, located.vertexElevations, located.vertexDamages,
         located.vertexHorizons, located.vertexSlopes, located.vertexStratigraphy, located.barycentricWeights,
         located.surfaceTemperatureKelvin, located.fallbackAlbedo, cascadeOptions, regionalImpactCraters,
-        &located.vertexCellIndices, elevationOnly);
+        &located.vertexCellIndices, elevationOnly, filterWidthMeters);
     if (continuousElevationOut != nullptr) {
         *continuousElevationOut = evaluated.elevationMeters;
     }
@@ -321,7 +322,8 @@ struct DualStageSurfaceMaterialSample {
     PlanetaryCascadeEvaluationMode evaluationMode, bool cacheOnlyNonBlocking,
     PlanetaryCascadeTileFootprint* footprint = nullptr,
     const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters = nullptr,
-    bool elevationOnly = false, const SingleDelaunayTriangleRegion* singleTriangleRegion = nullptr) {
+    bool elevationOnly = false, const SingleDelaunayTriangleRegion* singleTriangleRegion = nullptr,
+    double filterWidthMeters = 0.25) {
     DualStageSurfaceMaterialSample output{};
     if (!hasValidPlanetarySurfaceRelief(relief)) {
         return output;
@@ -352,7 +354,7 @@ struct DualStageSurfaceMaterialSample {
         relief, located.direction, located.nearestCellIndex, located.vertexElevations, located.vertexDamages,
         located.vertexHorizons, located.vertexSlopes, located.vertexStratigraphy, located.barycentricWeights,
         located.surfaceTemperatureKelvin, located.fallbackAlbedo, evaluationMode, cacheOnlyNonBlocking, footprint,
-        regionalImpactCraters, &located.vertexCellIndices, elevationOnly);
+        regionalImpactCraters, &located.vertexCellIndices, elevationOnly, filterWidthMeters);
     output.primaryElevationMeters = evaluated.primary.elevationMeters;
     output.secondaryElevationMeters = evaluated.secondary.elevationMeters;
     output.primary = buildPlanetaryMaterialSample(relief, evaluated.primary, located);
@@ -491,8 +493,7 @@ struct DualStageSurfaceMaterialSample {
         if (canEvaluateMagmaOceanCrust(resolvedBulkTemperatureKelvin, resolvedSolidusKelvin, resolvedLiquidusKelvin,
                                        static_cast<double>(sample.mobileFluidDepthMeters),
                                        sample.hasNearbyMoltenFluid)) {
-            const std::uint64_t planetarySeed =
-                (0x4D41474D413031ULL ^ planetary.planetSeed) ^ (planetary.sourceMatterRevision * 0x9E3779B97F4A7C15ULL);
+            const std::uint64_t planetarySeed = derivePlanetaryBasaltCrustSeed(planetary.planetSeed);
             const MagmaOceanCrustSample crust = evaluateMagmaOceanCrust(
                 MagmaOceanCrustQuery{
                     .surfaceDirectionUnit = surfaceDirection,

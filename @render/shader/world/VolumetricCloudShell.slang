@@ -1,4 +1,4 @@
-// Cohesive seamless 3D spherical volumetric cloud shell (~425 lines): shares band-limited 4-octave Coriolis-sheared
+// Cohesive seamless 3D spherical volumetric cloud shell (~435 lines): shares band-limited 4-octave Coriolis-sheared
 // macro/meso/micro cloud fields across Day-Time sky raymarching (5-8 adaptive steps with dual-lobe Henyey-Greenstein,
 // 1-tap Beer-Powder self-shadowing, dual-crossing shell intersection for high-altitude limb flight, and magma-ocean
 // belly underglow) and orbital 3D globe cloud deck & parallax cloud shadows, strictly driven by authoritative H2O /
@@ -234,10 +234,18 @@ VolumetricCloudSample evaluateVolumetricCloudDeck3D(
     const float midpointRadiusMeters = sqrt(midpointRadiusSquared);
     const float midpointDensity = exp(-max(0.0, midpointRadiusMeters - planetRadiusMeters) / safeScaleHeightMeters);
     const float atmosphereRadiusMeters = planetRadiusMeters + atmosphereTopInScaleHeights * safeScaleHeightMeters;
-    const float3 physicalExtinction =
-        max(optics.rayleighOpticalDepthAndMieAsymmetry.xyz, float3(0.0, 0.0, 0.0)) +
-        max(optics.mieOpticalDepthAndMultiScatterWeight.xyz, float3(0.0, 0.0, 0.0)) +
+    const float3 physicalRayleigh = max(optics.rayleighOpticalDepthAndMieAsymmetry.xyz, float3(0.0, 0.0, 0.0));
+    const float3 physicalMie = max(optics.mieOpticalDepthAndMultiScatterWeight.xyz, float3(0.0, 0.0, 0.0));
+    const float3 physicalExtinction = physicalRayleigh + physicalMie +
         max(optics.absorptionOpticalDepthAndSkyIrradianceBoost.xyz, float3(0.0, 0.0, 0.0));
+    const float mieAsymmetry = clamp(optics.rayleighOpticalDepthAndMieAsymmetry.w, 0.0, 0.90);
+    const float multiScatterWeight = saturate(optics.mieOpticalDepthAndMultiScatterWeight.w);
+    const float3 cloudTransportAbove = (physicalRayleigh + physicalMie * (1.0 - mieAsymmetry)) * midpointDensity;
+    const float3 cloudTopDownPenetration = lerp(
+        float3(1.0, 1.0, 1.0),
+        1.35 / (float3(1.0, 1.0, 1.0) + 0.09 * cloudTransportAbove),
+        multiScatterWeight
+    );
 
     float lunarSolarVisibility = 1.0;
     if (enableLunarEclipse && solarLuminosityScale > 0.0) {
@@ -316,7 +324,8 @@ VolumetricCloudSample evaluateVolumetricCloudDeck3D(
         const float multiScatterSun = max(exp(-shadowOpticalDepth) * powderFactor, 0.55 * exp(-0.28 * shadowOpticalDepth));
 
         float3 localScattering = directSunlight * (multiScatterSun * phaseTerm) +
-            skyAmbientTint * ((0.18 + 0.24 * heightFraction) * diffuseSolarVisibility * solarLuminosityScale);
+            (skyAmbientTint * cloudTopDownPenetration) *
+                ((0.15 + 0.21 * heightFraction) * diffuseSolarVisibility * solarLuminosityScale);
         if (hasThermalUnderglow) {
             localScattering += lowerThermalRadiance * (0.42 * (1.0 - 0.65 * heightFraction) * exp(-1.2 * heightFraction));
         }

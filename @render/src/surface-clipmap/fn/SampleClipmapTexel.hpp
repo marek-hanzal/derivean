@@ -40,7 +40,7 @@ inline void sampleSurfaceClipmapTexel(
     std::uint8_t* destinationAlbedoFourBytes,
     const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters = nullptr,
     const engine::surfaceExplorer::SingleDelaunayTriangleRegion* singleTriangleRegion = nullptr,
-    bool sampleLiveBolides = true) noexcept {
+    bool sampleLiveBolides = true, double filterWidthMeters = 0.25) noexcept {
     using namespace engine::surfaceExplorer;
 
     double elevationMeters = relief != nullptr ? surfaceVoxelColumnElevationMeters(relief->reference) : 0.0;
@@ -60,14 +60,14 @@ inline void sampleSurfaceClipmapTexel(
     if (planetary != nullptr) {
         const bool hasAlbedos = planetary->cellMatteAlbedoRgb.size() == planetary->cellElevationsMeters.size();
         if (planetary->isUniformElevation && planetary->isUniformTemperature && !hasAlbedos &&
-            !planetary->hasImpactCraters) {
+            !planetary->hasImpactCraters && !planetary->hasSolidifiedBasaltCrust) {
             elevationMeters = planetary->cellElevationsMeters.front();
             skinTemperatureKelvin = readPlanetaryCellTemperatureKelvin(*planetary, 0U);
         } else {
             const glm::dvec3 direction = resolveDirection();
             const auto sample =
                 samplePlanetarySurfaceWithHint(*planetary, direction, hintTriangleIndex, &elevationMeters, nullptr,
-                                               regionalImpactCraters, false, singleTriangleRegion);
+                                               regionalImpactCraters, false, singleTriangleRegion, filterWidthMeters);
             skinTemperatureKelvin = sample.surfaceTemperatureKelvin;
             matteAlbedo = sample.matteAlbedoRgb;
             impactCraterOptical = sample.impactCraterOptical;

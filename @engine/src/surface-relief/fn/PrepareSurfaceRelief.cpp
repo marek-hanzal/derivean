@@ -33,6 +33,7 @@ std::shared_ptr<const SurfaceRelief> prepareSurfaceRelief(const planetRun::Snaps
         extracted->cellHorizonElevationsMeters, extracted->cellPlasticDamages, extracted->cellStratigraphy, false,
         columns.revision, extracted->cellSlopeMagnitudes, extracted->impactCatalog, extracted->impactSpatialIndex,
         snapshot.runIdentity, columns.revision, extracted->planetSeed);
+    bool needsBoundsRefresh = false;
     if (extracted->hasAuthoritativeMoltenSurface) {
         builtPlanetary.cellMobileFluidDepthMeters = extracted->cellMobileFluidDepthMeters;
         builtPlanetary.cellLiquidMassFractions = extracted->cellLiquidMassFractions;
@@ -40,6 +41,17 @@ std::shared_ptr<const SurfaceRelief> prepareSurfaceRelief(const planetRun::Snaps
         builtPlanetary.cellLiquidusTemperaturesKelvin = extracted->cellLiquidusTemperaturesKelvin;
         builtPlanetary.cellMeltPercolationThresholds = extracted->cellMeltPercolationThresholds;
         builtPlanetary.cellHasNearbyMoltenFluid = extracted->cellHasNearbyMoltenFluid;
+        needsBoundsRefresh = true;
+    }
+    if (extracted->hasSolidifiedBasaltCrust) {
+        builtPlanetary.cellSolidifiedBasaltCrustWeight = extracted->cellSolidifiedBasaltCrustWeight;
+        if (extracted->hasAnyPartialMelt && !extracted->hasAuthoritativeMoltenSurface) {
+            builtPlanetary.cellLiquidMassFractions = extracted->cellLiquidMassFractions;
+            builtPlanetary.cellMeltPercolationThresholds = extracted->cellMeltPercolationThresholds;
+        }
+        needsBoundsRefresh = true;
+    }
+    if (needsBoundsRefresh) {
         refreshPlanetarySurfaceReliefBounds(builtPlanetary);
     }
 

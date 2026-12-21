@@ -1,6 +1,7 @@
 #pragma once
 
 #include "surface-relief/fn/ApplyAuthoritativeImpactCraterOverlay.hpp"
+#include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
 #include "surface-relief/fn/EvaluateUnifiedCrustalPoint.hpp"
 #include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
 
@@ -88,9 +89,18 @@ inline void applyImpactCraterCatalogEvaluation(
     const std::array<double, 3U>& barycentricWeights, float surfaceTemperatureKelvin, const glm::vec3& fallbackAlbedo,
     const regionalCrustCascade::RegionalCascadeSamplingOptions* /*cascadeOptions*/ = nullptr,
     const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters = nullptr,
-    const std::array<std::uint32_t, 3U>* vertexCellIndices = nullptr, bool elevationOnly = false) noexcept {
+    const std::array<std::uint32_t, 3U>* vertexCellIndices = nullptr, bool elevationOnly = false,
+    double filterWidthMeters = 0.25) noexcept {
     auto evaluated = evaluateLinearColumnSurfacePoint(vertexElevations, barycentricWeights, surfaceTemperatureKelvin,
                                                       fallbackAlbedo);
+    if (relief.hasSolidifiedBasaltCrust && vertexCellIndices != nullptr) {
+        applySolidifiedBasaltCrustOverlay(
+            relief.cellSolidifiedBasaltCrustWeight, *vertexCellIndices, barycentricWeights,
+            glm::dvec3{direction.coordinateX, direction.coordinateY, direction.coordinateZ},
+            relief.referenceRadiusMeters, relief.planetSeed, evaluated.elevationMeters,
+            elevationOnly ? nullptr : &evaluated.matteAlbedoRgb, filterWidthMeters, relief.cellLiquidMassFractions,
+            relief.cellMeltPercolationThresholds);
+    }
     applyImpactCraterCatalogEvaluation(relief, direction, nearestCellIndex, evaluated, regionalImpactCraters,
                                        vertexCellIndices, &barycentricWeights, elevationOnly);
     return evaluated;
@@ -105,9 +115,18 @@ inline void applyImpactCraterCatalogEvaluation(
     PlanetaryCascadeEvaluationMode /*evaluationMode*/, bool /*cacheOnlyNonBlocking*/,
     PlanetaryCascadeTileFootprint* /*footprint*/ = nullptr,
     const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters = nullptr,
-    const std::array<std::uint32_t, 3U>* vertexCellIndices = nullptr, bool elevationOnly = false) noexcept {
+    const std::array<std::uint32_t, 3U>* vertexCellIndices = nullptr, bool elevationOnly = false,
+    double filterWidthMeters = 0.25) noexcept {
     auto primary = evaluateLinearColumnSurfacePoint(vertexElevations, barycentricWeights, surfaceTemperatureKelvin,
                                                     fallbackAlbedo);
+    if (relief.hasSolidifiedBasaltCrust && vertexCellIndices != nullptr) {
+        applySolidifiedBasaltCrustOverlay(
+            relief.cellSolidifiedBasaltCrustWeight, *vertexCellIndices, barycentricWeights,
+            glm::dvec3{direction.coordinateX, direction.coordinateY, direction.coordinateZ},
+            relief.referenceRadiusMeters, relief.planetSeed, primary.elevationMeters,
+            elevationOnly ? nullptr : &primary.matteAlbedoRgb, filterWidthMeters, relief.cellLiquidMassFractions,
+            relief.cellMeltPercolationThresholds);
+    }
     applyImpactCraterCatalogEvaluation(relief, direction, nearestCellIndex, primary, regionalImpactCraters,
                                        vertexCellIndices, &barycentricWeights, elevationOnly);
     return DualStagePlanetaryPointEvaluation{

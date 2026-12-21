@@ -45,10 +45,9 @@ struct ChunkMagmaCrustContext {
         localFlow->sessionElapsedSeconds > 0.0) {
         context.elapsedSeconds = localFlow->sessionElapsedSeconds;
     }
-    // Derive the world-fixed basalt crust seed strictly from persistent planetSeed + matterRevision (never
-    // process-local sourceRunIdentity), matching PublishLocalSurfaceFlowSnapshot identically across save/load.
-    const std::uint64_t planetarySeed =
-        (0x4D41474D413031ULL ^ planetary->planetSeed) ^ (planetary->sourceMatterRevision * 0x9E3779B97F4A7C15ULL);
+    // Derive the world-fixed basalt crust seed strictly from persistent planetSeed (never process-local
+    // sourceRunIdentity or transient revision), so molten magma-ocean plates freeze in place upon solidification.
+    const std::uint64_t planetarySeed = engine::surfaceExplorer::derivePlanetaryBasaltCrustSeed(planetary->planetSeed);
     context.worldCrustSeed =
         (localFlow != nullptr && localFlow->worldCrustSeed != 0U) ? localFlow->worldCrustSeed : planetarySeed;
     context.enabled = planetary->hasAuthoritativeMoltenSurface ||
@@ -145,7 +144,7 @@ sampleStaticPlanetaryDualStageWithMagmaCrust(
     const engine::surfaceExplorer::SingleDelaunayTriangleRegion* singleTriangleRegion = nullptr) {
     auto dualSample = engine::surfaceExplorer::samplePlanetarySurfaceDualStageWithHint(
         planetary, surfaceDirectionUnit, hintTriangleIndex, evaluationMode, cacheOnlyNonBlocking, tileFootprint,
-        regionalImpactCraters, elevationOnly, singleTriangleRegion);
+        regionalImpactCraters, elevationOnly, singleTriangleRegion, filterWidthMeters);
     const bool hasLiveFlowOverlay = usesReliefOverlay && relief.localFlow && !relief.localFlow->ambientOnly &&
                                     engine::surfaceExplorer::hasValidLocalSurfaceFlowSnapshot(*relief.localFlow);
     bool appliedLocalFlow = false;

@@ -8,6 +8,7 @@
 #include "surface-flow-patch/fn/SolveTwoLayerThermalCell.hpp"
 #include "surface-flow/constant/SurfaceFlowConstants.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
+#include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -34,8 +35,7 @@ std::shared_ptr<surfaceExplorer::LocalSurfaceFlowSnapshot> allocateLocalSurfaceF
     snapshot->halfExtentMeters = halfExtent;
     snapshot->edgeBlendMarginMeters = patch.edgeBlendMarginMeters;
     snapshot->sessionElapsedSeconds = std::max(0.0, patch.localElapsedSeconds);
-    snapshot->worldCrustSeed =
-        (0x4D41474D413031ULL ^ patch.planetSeed) ^ (patch.sourceMatterRevision * 0x9E3779B97F4A7C15ULL);
+    snapshot->worldCrustSeed = surfaceExplorer::derivePlanetaryBasaltCrustSeed(patch.planetSeed);
     patch.patchRevision = explicitPatchRevision != 0U ? explicitPatchRevision : (patch.patchRevision + 1U);
     snapshot->patchRevision = patch.patchRevision;
     snapshot->hasActiveMobileFlow = true;

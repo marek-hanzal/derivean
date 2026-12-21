@@ -1,4 +1,4 @@
-// Cohesive headless Metal GPU atmosphere-optics verification suite (~555 lines): validates vacuum invariance, modern
+// Cohesive headless Metal GPU atmosphere-optics verification suite (~575 lines): validates vacuum invariance, modern
 // 1 bar N2 blue Rayleigh sky/limb, particle-free CO2 optical control & Eddington zenith-to-horizon contrast, total
 // solar eclipse sky darkening, shadow-boundary terrain aerial perspective, orbital/flat-map solar-path attenuation
 // consistency, orbital solid-disc contrast & high-altitude fog stability, dense Hadean CO2/steam optically-thick
@@ -299,6 +299,18 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
             const auto hadeanAboveTopTerrain =
                 renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, hadeanAboveTopExplorer,
                                                brightRelief, daySunLayout, hadeanSteamState, hadeanOptics);
+            // Horizon continuity & dense-overcast non-blue-haze regression probe: at Alt 1.7 m under 64 bar Hadean
+            // steam, distant horizon terrain must fade smoothly into the horizon sky (no black/orange rim and no fake
+            // cyan-blue ground fog spike), and elevated flight (Alt 1.92 km) must show zero brightness step across
+            // viewUpCosine == 0.0.
+            const auto hadeanHorizonExplorer = makeTestSurfaceExplorer(true, 1.7, 0.0, 0.0);
+            const auto hadeanFlightHorizonExplorer = makeTestSurfaceExplorer(true, 1920.0, 0.0, 0.0);
+            const auto hadeanHorizonFrame =
+                renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, hadeanHorizonExplorer,
+                                               brightRelief, daySunLayout, hadeanSteamState, hadeanOptics);
+            const auto hadeanFlightHorizonFrame =
+                renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, hadeanFlightHorizonExplorer,
+                                               brightRelief, daySunLayout, hadeanSteamState, hadeanOptics);
 
             const auto vacuumGlobe = renderOrbitalGlobeWithAtmosphere(
                 headless, globePipeline, skyTextures, globeBuffers, orbitalSunLayout, vacuumState, vacuumOptics);
@@ -383,9 +395,10 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
             if (vacuumSky && modernSky && eclipsedModernSky && pureCarbonDioxideSky && pureCarbonDioxideHorizonSky &&
                 pureCarbonDioxideZenithSky && hadeanSky && magmaOceanDaySky && magmaOceanNightSky &&
                 magmaOceanFloodlightSky && silicateSky && highAltitudeModernTerrain && hadeanBelowTopTerrain &&
-                hadeanAboveTopTerrain && vacuumGlobe && modernGlobe && modernBrightGlobe && hadeanGlobe &&
-                vacuumFlatSurface && pureCarbonDioxideFlatSurface && flatUmbraSurface && backSlopeUmbraSurface &&
-                boundaryVacuumTerrain && boundaryModernTerrain && fullUmbraModernTerrain) {
+                hadeanAboveTopTerrain && hadeanHorizonFrame && hadeanFlightHorizonFrame && vacuumGlobe && modernGlobe &&
+                modernBrightGlobe && hadeanGlobe && vacuumFlatSurface && pureCarbonDioxideFlatSurface &&
+                flatUmbraSurface && backSlopeUmbraSurface && boundaryVacuumTerrain && boundaryModernTerrain &&
+                fullUmbraModernTerrain) {
                 const auto vacuumPatch = measureSurfacePatchColor(*vacuumSky, 100, 40, 120, 80);
                 const auto modernPatch = measureSurfacePatchColor(*modernSky, 100, 40, 120, 80);
                 const auto eclipsedPatch = measureSurfacePatchColor(*eclipsedModernSky, 100, 40, 120, 80);
@@ -403,6 +416,12 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                     measureSurfacePatchColor(*highAltitudeModernTerrain, 100, 90, 120, 80);
                 const auto hadeanBelowTopPatch = measureSurfacePatchColor(*hadeanBelowTopTerrain, 100, 90, 120, 80);
                 const auto hadeanAboveTopPatch = measureSurfacePatchColor(*hadeanAboveTopTerrain, 100, 90, 120, 80);
+                const auto hadeanHorizonSkyPatch = measureSurfacePatchColor(*hadeanHorizonFrame, 100, 92, 120, 4);
+                const auto hadeanHorizonTerrainPatch = measureSurfacePatchColor(*hadeanHorizonFrame, 100, 101, 120, 3);
+                const auto hadeanFlightAboveZeroPatch =
+                    measureSurfacePatchColor(*hadeanFlightHorizonFrame, 100, 93, 120, 5);
+                const auto hadeanFlightBelowZeroPatch =
+                    measureSurfacePatchColor(*hadeanFlightHorizonFrame, 100, 101, 120, 4);
 
                 // Globe edge at 3.0 R_planet with 0.80 rad vertical FOV projects to 256 * tan(asin(1/3)) / tan(0.40) =
                 // 214.1 px from center (256). Measure peak atmospheric halo outside the solid limb (r = 215..220 px)
@@ -449,12 +468,16 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                     "[atmosphere-optics] orbital-attenuation vacuumSubsolarL=%.1f pureCO2SubsolarL=%.1f "
                     "flatUmbraL=%.1f backSlopeUmbraL=%.1f | disc modernDarkL=%.1f modernBrightL=%.1f "
                     "hadeanDiscL=%.1f alt115kmL=%.1f hadean110kmL=%.1f hadean120kmL=%.1f "
+                    "hadeanHorSkyL=%.1f hadeanHorTer=(R=%.1f B=%.1f L=%.1f) flightHor=(above=%.1f below=%.1f) "
                     "floodlight2405KL=%.1f | eclipse-boundary terrainVacL=%.1f "
                     "fullUmbraL=%.1f sunlitPathL=%.1f (R=%.1f B=%.1f)\n",
                     vacuumSubsolar.meanLuminance, pureCarbonDioxideSubsolar.meanLuminance, flatUmbraPatch.meanLuminance,
                     backSlopeUmbraPatch.meanLuminance, modernDarkDisc.meanLuminance, modernBrightDisc.meanLuminance,
                     hadeanDisc.meanLuminance, highAltitudeTerrainPatch.meanLuminance, hadeanBelowTopPatch.meanLuminance,
-                    hadeanAboveTopPatch.meanLuminance, magmaFloodlightPatch.meanLuminance,
+                    hadeanAboveTopPatch.meanLuminance, hadeanHorizonSkyPatch.meanLuminance,
+                    hadeanHorizonTerrainPatch.meanRed, hadeanHorizonTerrainPatch.meanBlue,
+                    hadeanHorizonTerrainPatch.meanLuminance, hadeanFlightAboveZeroPatch.meanLuminance,
+                    hadeanFlightBelowZeroPatch.meanLuminance, magmaFloodlightPatch.meanLuminance,
                     boundaryVacuumPatch.meanLuminance, fullUmbraModernPatch.meanLuminance,
                     boundaryModernPatch.meanLuminance, boundaryModernPatch.meanRed, boundaryModernPatch.meanBlue);
 
@@ -478,8 +501,9 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                 // Sample-level lunar eclipse occlusion darkens daytime sky strongly during totality.
                 const bool eclipseDarkensDaytimeSky = eclipsedPatch.meanLuminance < modernPatch.meanLuminance * 0.20;
                 // Particle-free pure CO2 has zero fabricated Mie aerosols, zero fabricated UV absorption, zero clouds
-                // or ground fog, true Beer-Lambert direct transmittance (<< 0.24), neutral conservative multi-scattered
-                // radiance, and a Chandrasekhar/Eddington zenith-to-horizon diffuse transmission gradient.
+                // or ground fog, true Beer-Lambert direct transmittance (<< 0.24), conservative Chandrasekhar Rayleigh
+                // diffuse transmission (backscattering blue preferentially to space so surface sky is warm-neutral
+                // R >= B without fabricated aerosol orange), and an Eddington zenith-to-horizon brightness gradient.
                 const bool particleFreeCarbonDioxideHonest =
                     pureCarbonDioxideOptics.mieOpticalDepthAndMultiScatterWeight.x == 0.0f &&
                     pureCarbonDioxideOptics.mieOpticalDepthAndMultiScatterWeight.y == 0.0f &&
@@ -492,8 +516,8 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                     pureCarbonDioxideOptics.multiScatterTintAndSurfaceSunTransmittance.w < 0.01f &&
                     pureCarbonDioxidePatch.meanLuminance > 40.0 &&
                     pureCarbonDioxideZenithPatch.meanLuminance > pureCarbonDioxideHorizonPatch.meanLuminance * 1.15 &&
-                    std::abs(pureCarbonDioxidePatch.meanRed - pureCarbonDioxidePatch.meanBlue) <
-                        0.25 * pureCarbonDioxidePatch.meanLuminance;
+                    pureCarbonDioxidePatch.meanRed >= pureCarbonDioxidePatch.meanBlue &&
+                    pureCarbonDioxidePatch.meanRed < pureCarbonDioxidePatch.meanBlue * 1.80;
                 const bool hadeanLuminousThickSky = hadeanPatch.meanLuminance > 60.0 &&
                                                     hadeanOptics.cloudDeckAltitudeCoverageAndExtinction.z > 0.30f &&
                                                     hadeanOptics.lowerBoundaryThermalRadianceAndFogExtinction.w > 0.0f;
@@ -512,7 +536,12 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                     modernBrightDisc.meanLuminance > modernDarkDisc.meanLuminance + 25.0 &&
                     hadeanDisc.meanLuminance > 60.0 && highAltitudeTerrainPatch.meanLuminance > 40.0 &&
                     hadeanBelowTopPatch.meanLuminance > 40.0 && hadeanAboveTopPatch.meanLuminance > 40.0 &&
-                    std::abs(hadeanAboveTopPatch.meanLuminance - hadeanBelowTopPatch.meanLuminance) < 8.0;
+                    std::abs(hadeanAboveTopPatch.meanLuminance - hadeanBelowTopPatch.meanLuminance) < 8.0 &&
+                    hadeanHorizonTerrainPatch.meanLuminance > 40.0 &&
+                    std::abs(hadeanHorizonTerrainPatch.meanLuminance - hadeanHorizonSkyPatch.meanLuminance) < 25.0 &&
+                    hadeanHorizonTerrainPatch.meanBlue <= hadeanHorizonTerrainPatch.meanRed * 1.10 &&
+                    std::abs(hadeanFlightBelowZeroPatch.meanLuminance - hadeanFlightAboveZeroPatch.meanLuminance) <
+                        12.0;
                 const bool orbitalSolarPathAttenuated =
                     vacuumSubsolar.meanLuminance > pureCarbonDioxideSubsolar.meanLuminance + 15.0 &&
                     pureCarbonDioxideSubsolar.meanLuminance > 40.0;

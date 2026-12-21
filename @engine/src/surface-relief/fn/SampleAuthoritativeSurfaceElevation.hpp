@@ -8,6 +8,7 @@
 #include "surface-relief/fn/ApplyAuthoritativeImpactCraterOverlay.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
+#include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
 #include <algorithm>
@@ -82,6 +83,13 @@ struct UnifiedAuthoritativeElevationSampler {
             skinKelvin += weight * cachedRelief->cellSurfaceTemperaturesKelvin[cellIndex];
             albedo += static_cast<float>(weight) * cachedRelief->cellTopMatteAlbedosRgb[cellIndex];
         }
+        if (cachedRelief->hasSolidifiedBasaltCrust) {
+            applySolidifiedBasaltCrustOverlay(
+                cachedRelief->cellSolidifiedBasaltCrustWeight, location.vertexCellIndices, location.barycentricWeights,
+                unitDirection, meanSurfaceRadiusMeters, cachedRelief->planetSeed, elevationMeters,
+                matteAlbedoRgbOut != nullptr ? &albedo : nullptr, 0.25, cachedRelief->cellLiquidMassFractions,
+                cachedRelief->cellMeltPercolationThresholds);
+        }
         ImpactCraterOpticalState craterOpticalState{};
         if (cachedRelief->impactCatalog && cachedRelief->impactSpatialIndex) {
             applyAuthoritativeImpactCraterOverlay(
@@ -139,12 +147,20 @@ struct AuthoritativeSurfaceDatumSample {
         elevationMeters += weight * columns->elevationMeters[cellIndex];
         skinKelvin += weight * columns->surfaceTemperatureKelvin[cellIndex];
     }
-    if (const auto cachedRelief = acquireAuthoritativeCrustalReliefData(snapshot);
-        cachedRelief && cachedRelief->impactCatalog && cachedRelief->impactSpatialIndex) {
-        applyAuthoritativeImpactCraterOverlay(*columns->grid, *cachedRelief->impactCatalog,
-                                              *cachedRelief->impactSpatialIndex, unitDirection,
-                                              location.nearestCellIndex, elevationMeters, nullptr, nullptr, nullptr,
-                                              &location.vertexCellIndices, &location.barycentricWeights);
+    if (const auto cachedRelief = acquireAuthoritativeCrustalReliefData(snapshot); cachedRelief) {
+        if (cachedRelief->hasSolidifiedBasaltCrust) {
+            applySolidifiedBasaltCrustOverlay(
+                cachedRelief->cellSolidifiedBasaltCrustWeight, location.vertexCellIndices, location.barycentricWeights,
+                glm::dvec3{unitDirection.coordinateX, unitDirection.coordinateY, unitDirection.coordinateZ},
+                result.meanSurfaceRadiusMeters, cachedRelief->planetSeed, elevationMeters, nullptr, 0.25,
+                cachedRelief->cellLiquidMassFractions, cachedRelief->cellMeltPercolationThresholds);
+        }
+        if (cachedRelief->impactCatalog && cachedRelief->impactSpatialIndex) {
+            applyAuthoritativeImpactCraterOverlay(*columns->grid, *cachedRelief->impactCatalog,
+                                                  *cachedRelief->impactSpatialIndex, unitDirection,
+                                                  location.nearestCellIndex, elevationMeters, nullptr, nullptr, nullptr,
+                                                  &location.vertexCellIndices, &location.barycentricWeights);
+        }
     }
     result.elevationMeters = elevationMeters;
     result.surfaceRadiusMeters = result.meanSurfaceRadiusMeters + elevationMeters;

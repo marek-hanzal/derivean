@@ -64,10 +64,15 @@ inline void refreshPlanetarySurfaceReliefBounds(PlanetarySurfaceRelief& relief) 
     relief.hasSurfaceGaps = hasGaps;
     relief.hasImpactCraters = relief.impactCatalog != nullptr && relief.impactSpatialIndex != nullptr &&
                               relief.impactSpatialIndex->hasAnyActiveCraters;
-    relief.isUniformElevation =
-        !hasGaps && !relief.hasImpactCraters && relief.minimumTopLayer == relief.maximumTopLayer;
-
     const std::size_t cellCount = relief.cellColumns.size();
+    relief.hasSolidifiedBasaltCrust =
+        relief.cellSolidifiedBasaltCrustWeight.size() == cellCount &&
+        std::ranges::any_of(relief.cellSolidifiedBasaltCrustWeight, [](float weight) noexcept {
+            return weight > 1.0e-4f;
+        });
+    relief.isUniformElevation = !hasGaps && !relief.hasImpactCraters && !relief.hasSolidifiedBasaltCrust &&
+                                relief.minimumTopLayer == relief.maximumTopLayer;
+
     relief.hasPlasticDamage = relief.cellPlasticDamages.size() == cellCount &&
                               std::ranges::any_of(relief.cellPlasticDamages, [](float damage) noexcept {
                                   return damage > 0.0f;
@@ -96,7 +101,8 @@ inline void refreshPlanetarySurfaceReliefBounds(PlanetarySurfaceRelief& relief) 
 
     if (relief.cellMatteAlbedoRgb.empty()) {
         relief.isUniformAlbedo = true;
-    } else if (relief.hasImpactCraters || (relief.hasStratigraphy && !relief.isUniformElevation)) {
+    } else if (relief.hasImpactCraters || relief.hasSolidifiedBasaltCrust ||
+               (relief.hasStratigraphy && !relief.isUniformElevation)) {
         relief.isUniformAlbedo = false;
     } else {
         const glm::vec3 firstAlbedo = relief.cellMatteAlbedoRgb.front();

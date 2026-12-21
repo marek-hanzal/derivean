@@ -26,6 +26,8 @@ struct AuthoritativeCrustalReliefData {
     std::uint64_t sourceCrustalSurfaceRevision = 0U;
     bool usesCrustalSurfaceGrid = false;
     bool hasAuthoritativeMoltenSurface = false;
+    bool hasAnyPartialMelt = false;
+    bool hasSolidifiedBasaltCrust = false;
 
     std::vector<double> cellElevationsMeters;
     std::vector<double> cellHorizonElevationsMeters;
@@ -36,6 +38,7 @@ struct AuthoritativeCrustalReliefData {
     std::vector<float> cellLiquidusTemperaturesKelvin;
     std::vector<float> cellMeltPercolationThresholds;
     std::vector<std::uint8_t> cellHasNearbyMoltenFluid;
+    std::vector<float> cellSolidifiedBasaltCrustWeight;
     std::vector<float> cellPlasticDamages;
     std::vector<float> cellSlopeMagnitudes;
     std::vector<glm::vec3> cellTopMatteAlbedosRgb;

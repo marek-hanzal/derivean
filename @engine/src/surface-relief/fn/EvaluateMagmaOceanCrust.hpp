@@ -1,9 +1,14 @@
+// Cohesive horizon-unified basaltic magma-ocean and inherited solidified basalt crust header (~296 lines):
+// defines query/sample schemas, world-fixed 3D splitmix/value-noise primitives, continuous solidus bulk recovery,
+// mutually exclusive molten-vs-solidified phase gating, and the zero-drift solidified basalt overlay helper.
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <glm/common.hpp>
 #include <glm/vec3.hpp>
+#include <span>
 
 namespace derivean::engine::surfaceExplorer {
 
@@ -33,6 +38,17 @@ struct MagmaOceanCrustSample {
     float crustActivityWeight = 0.0f;
     float exposedMagmaFraction = 0.0f;
 };
+
+struct SolidifiedBasaltCrustSample {
+    double elevationDeltaMeters = 0.0;
+    glm::vec3 matteAlbedoRgb{0.052f, 0.048f, 0.045f};
+};
+
+// Derives the persistent world-fixed basalt crust seed strictly from planetSeed so molten magma-ocean plates freeze
+// in place at their exact spherical coordinates upon solidification without shifting across simulation revisions.
+[[nodiscard]] inline std::uint64_t derivePlanetaryBasaltCrustSeed(std::uint64_t planetSeed) noexcept {
+    return 0x4D41474D413031ULL ^ planetSeed;
+}
 
 // Default silicate solidus/liquidus window [K] used when a static planetary chunk has no active localFlow EOS cache.
 // Silicate solidus floor (800 K) strictly excludes volatile liquids (e.g., 290 K liquid water oceans, T_melt = 273 K)
@@ -205,5 +221,76 @@ struct MagmaCrustScaleEvaluation {
 // Davies et al. 2006). Strictly 0.000000 m and unmodified temperature/albedo on cold solid rock.
 [[nodiscard]] MagmaOceanCrustSample evaluateMagmaOceanCrust(const MagmaOceanCrustQuery& query,
                                                             glm::vec3 baseMatteAlbedoRgb) noexcept;
+
+// Evaluates the solidified, non-glowing basaltic plate/raft microrelief inherited directly from frozen magma-ocean
+// crust (buckled pressure ridges, recessed quenched contraction seams, and regional mare wrinkle ridges) using the
+// exact same 3D warped Voronoi plate geometry frozen in place (zero animation, zero thermal glow, zero-mean elevation
+// balance). Strictly 0.000000 m and unmodified albedo when solidifiedWeight <= 0.
+[[nodiscard]] SolidifiedBasaltCrustSample evaluateSolidifiedBasaltCrust(
+    glm::dvec3 surfaceDirectionUnit, double planetRadiusMeters, std::uint64_t worldCrustSeed, double solidifiedWeight,
+    glm::vec3 baseMatteAlbedoRgb, double filterWidthMeters = 0.25, bool elevationOnly = false) noexcept;
+
+// Single zero-drift helper applying solidified basalt crust relief across EvaluatePlanetaryCascadePoint,
+// UnifiedAuthoritativeElevationSampler, and sampleAuthoritativeSurfaceDatum. When cellLiquidMassFractions is
+// populated (mixed molten/solidified planet), applies the exact complementary interpolated percolation phase ramp
+// ending at (percolationThreshold - 0.02) so solidified basalt and active molten magma crust are strictly mutually
+// exclusive everywhere, including inside cooling shoreline Delaunay triangles.
+inline void applySolidifiedBasaltCrustOverlay(std::span<const float> cellSolidifiedBasaltCrustWeight,
+                                              const std::array<std::uint32_t, 3U>& vertexCellIndices,
+                                              const std::array<double, 3U>& barycentricWeights,
+                                              glm::dvec3 surfaceDirectionUnit, double planetRadiusMeters,
+                                              std::uint64_t planetSeed, double& elevationMetersInOut,
+                                              glm::vec3* matteAlbedoRgbInOut = nullptr, double filterWidthMeters = 0.25,
+                                              std::span<const float> cellLiquidMassFractions = {},
+                                              std::span<const float> cellMeltPercolationThresholds = {}) noexcept {
+    if (cellSolidifiedBasaltCrustWeight.empty()) {
+        return;
+    }
+    const std::size_t cellCount = cellSolidifiedBasaltCrustWeight.size();
+    if (vertexCellIndices[0U] >= cellCount || vertexCellIndices[1U] >= cellCount ||
+        vertexCellIndices[2U] >= cellCount) {
+        return;
+    }
+    const double retentionWeight =
+        barycentricWeights[0U] * static_cast<double>(cellSolidifiedBasaltCrustWeight[vertexCellIndices[0U]]) +
+        barycentricWeights[1U] * static_cast<double>(cellSolidifiedBasaltCrustWeight[vertexCellIndices[1U]]) +
+        barycentricWeights[2U] * static_cast<double>(cellSolidifiedBasaltCrustWeight[vertexCellIndices[2U]]);
+    if (!(retentionWeight > 1.0e-4)) {
+        return;
+    }
+    double solidPhaseWeight = 1.0;
+    if (cellLiquidMassFractions.size() == cellCount) {
+        const double interpolatedLiquidFraction = std::clamp(
+            barycentricWeights[0U] * static_cast<double>(cellLiquidMassFractions[vertexCellIndices[0U]]) +
+                barycentricWeights[1U] * static_cast<double>(cellLiquidMassFractions[vertexCellIndices[1U]]) +
+                barycentricWeights[2U] * static_cast<double>(cellLiquidMassFractions[vertexCellIndices[2U]]),
+            0.0, 1.0);
+        double percolationThreshold = 0.40;
+        if (cellMeltPercolationThresholds.size() == cellCount) {
+            percolationThreshold = std::clamp(
+                barycentricWeights[0U] * static_cast<double>(cellMeltPercolationThresholds[vertexCellIndices[0U]]) +
+                    barycentricWeights[1U] * static_cast<double>(cellMeltPercolationThresholds[vertexCellIndices[1U]]) +
+                    barycentricWeights[2U] * static_cast<double>(cellMeltPercolationThresholds[vertexCellIndices[2U]]),
+                0.05, 0.95);
+        }
+        const double moltenPercolationOnset = std::max(0.0, percolationThreshold - 0.02);
+        const double rampStart = std::max(0.0, moltenPercolationOnset - 0.14);
+        solidPhaseWeight = 1.0 - magmaCrustSmoothRamp(interpolatedLiquidFraction, rampStart, moltenPercolationOnset);
+    }
+    const double solidifiedWeight = retentionWeight * solidPhaseWeight;
+    if (!(solidifiedWeight > 1.0e-4)) {
+        return;
+    }
+    const bool elevationOnly = (matteAlbedoRgbInOut == nullptr);
+    const glm::vec3 baseAlbedo =
+        matteAlbedoRgbInOut != nullptr ? *matteAlbedoRgbInOut : glm::vec3{0.052f, 0.048f, 0.045f};
+    const SolidifiedBasaltCrustSample frozenSample = evaluateSolidifiedBasaltCrust(
+        surfaceDirectionUnit, planetRadiusMeters, derivePlanetaryBasaltCrustSeed(planetSeed), solidifiedWeight,
+        baseAlbedo, filterWidthMeters, elevationOnly);
+    elevationMetersInOut += frozenSample.elevationDeltaMeters;
+    if (matteAlbedoRgbInOut != nullptr) {
+        *matteAlbedoRgbInOut = frozenSample.matteAlbedoRgb;
+    }
+}
 
 } // namespace derivean::engine::surfaceExplorer

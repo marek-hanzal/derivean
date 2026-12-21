@@ -117,7 +117,8 @@ void executeGridRegionTasks(std::span<const GridRegionTask> tasks,
                 sampleSurfaceClipmapTexel(relief, planetary, activeFlow, task.sampleActiveFlow, explorer, radiusMeters,
                                           {chartEastMeters, chartSouthMeters}, ring.baseElevationMeters,
                                           hintTriangleIndex, rowPointer + texelOffset, albedoRowPointer + texelOffset,
-                                          activeRegionalCraters, activeSingleTriangle, tileOverlapsLiveBolides);
+                                          activeRegionalCraters, activeSingleTriangle, tileOverlapsLiveBolides,
+                                          spacingMeters);
             }
         }
     };

@@ -1,5 +1,5 @@
-// Cohesive unified surface-relief, live Day-Time bolide parity, mixed-crust phase consistency, and external bolide
-// momentum diagnostics regression suite (1170 lines).
+// Cohesive unified surface-relief, live Day-Time bolide parity, solidified basalt crust inheritance, mixed-crust phase
+// consistency, and external bolide momentum diagnostics regression suite (~1470 lines).
 #include "surface-relief/UnifiedSurfaceReliefTests.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -21,6 +21,7 @@
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-bolides/fn/ForecastUpcomingBolideImpacts.hpp"
 #include "surface-collision-tile/fn/BuildSurfaceCollisionTile.hpp"
+#include "surface-explorer/fn/SurfaceExplorerFlightStep.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-flow-patch/fn/InterpolateAuthoritativeFlowColumn.hpp"
 #include "surface-flow-patch/fn/ReadAuthoritativeFlowColumn.hpp"
@@ -1124,6 +1125,321 @@ bool checkImpactCraterSamplerParityAndReconciliation(const planetRun::Snapshot& 
     return true;
 }
 
+bool checkSolidifiedBasaltCrustInheritanceAndParity(const planetRun::Snapshot& baseSnapshot) {
+    if (!baseSnapshot.sample || !baseSnapshot.sample->columns) {
+        std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: missing columns for solidified basalt check\n");
+        return false;
+    }
+
+    auto solidifiedColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*baseSnapshot.sample->columns);
+    solidifiedColumns->revision += 10U;
+    std::fill(solidifiedColumns->elevationMeters.begin(), solidifiedColumns->elevationMeters.end(), 0.0);
+    std::fill(solidifiedColumns->surfaceTemperatureKelvin.begin(), solidifiedColumns->surfaceTemperatureKelvin.end(),
+              424.0);
+    std::fill(solidifiedColumns->surfaceLiquidFraction.begin(), solidifiedColumns->surfaceLiquidFraction.end(), 0.0);
+    std::fill(solidifiedColumns->solidificationTimeSeconds.begin(), solidifiedColumns->solidificationTimeSeconds.end(),
+              1.0e13);
+    std::fill(solidifiedColumns->felsicMassKilograms.begin(), solidifiedColumns->felsicMassKilograms.end(), 0.0);
+    std::fill(solidifiedColumns->brittleDamage.begin(), solidifiedColumns->brittleDamage.end(), 0.0);
+    solidifiedColumns->impactCraters.macroCraters.clear();
+    std::fill(solidifiedColumns->impactCraters.cellImpactFluencePerSquareKilometer.begin(),
+              solidifiedColumns->impactCraters.cellImpactFluencePerSquareKilometer.end(), 0.0F);
+
+    auto solidifiedSample = std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
+    solidifiedSample->columns = solidifiedColumns;
+    planetRun::Snapshot solidifiedSnapshot = baseSnapshot;
+    solidifiedSnapshot.sample = solidifiedSample;
+
+    const auto solidifiedRelief = surfaceExplorer::prepareSurfaceRelief(solidifiedSnapshot);
+    if (!solidifiedRelief || !solidifiedRelief->planetaryCells ||
+        !solidifiedRelief->planetaryCells->hasSolidifiedBasaltCrust) {
+        std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: solidified basalt crust did not activate\n");
+        return false;
+    }
+
+    const auto& grid = *solidifiedColumns->grid;
+    const double radiusMeters = solidifiedColumns->parameters.referenceRadiusMeters;
+    const core::Vector3Double origin = grid.cellDirections[0U];
+    const core::Vector3Double east = grid.cellEastTangents[0U];
+    const auto unifiedSampler = surfaceExplorer::UnifiedAuthoritativeElevationSampler::create(solidifiedSnapshot);
+
+    double minimumElevation = 1.0e9;
+    double maximumElevation = -1.0e9;
+    float minimumAlbedoRed = 1.0f;
+    float maximumAlbedoRed = 0.0f;
+    for (int stepIndex = 0; stepIndex < 40; ++stepIndex) {
+        const double offsetMeters = static_cast<double>(stepIndex) * 0.9;
+        const core::Vector3Double direction =
+            core::normalizeVector(core::addVectors(origin, core::scaleVector(east, offsetMeters / radiusMeters)));
+        const glm::dvec3 directionGlm{direction.coordinateX, direction.coordinateY, direction.coordinateZ};
+        std::uint32_t planetaryHint = surfaceExplorer::invalidDelaunayTriangleHint;
+        double planetaryElevation = 0.0;
+        const auto planetarySample = surfaceExplorer::samplePlanetarySurfaceWithHint(
+            *solidifiedRelief->planetaryCells, directionGlm, planetaryHint, &planetaryElevation);
+        std::uint32_t unifiedHint = surfaceExplorer::invalidDelaunayTriangleHint;
+        double unifiedTemperature = 0.0;
+        glm::vec3 unifiedAlbedo{0.0f};
+        const double unifiedElevation =
+            unifiedSampler.sampleElevationMeters(directionGlm, unifiedHint, &unifiedTemperature, &unifiedAlbedo);
+        const auto datum = surfaceExplorer::sampleAuthoritativeSurfaceDatum(solidifiedSnapshot, direction);
+
+        if (std::abs(planetaryElevation - unifiedElevation) > 1.0e-6 ||
+            std::abs(planetaryElevation - datum.elevationMeters) > 1.0e-6 ||
+            std::abs(static_cast<double>(planetarySample.surfaceTemperatureKelvin) - 424.0) > 1.0e-3 ||
+            std::abs(unifiedTemperature - 424.0) > 1.0e-3 ||
+            glm::length(planetarySample.matteAlbedoRgb - unifiedAlbedo) > 1.0e-5f) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: solidified basalt sampler parity mismatch "
+                         "planetary=%.6f unified=%.6f datum=%.6f temp=%.3f\n",
+                         planetaryElevation, unifiedElevation, datum.elevationMeters,
+                         static_cast<double>(planetarySample.surfaceTemperatureKelvin));
+            return false;
+        }
+        // Watertight quadtree LOD parity: coarse heightfield filter widths (32 m vs 64 m, 256 m vs 512 m) MUST
+        // evaluate bit-identical elevationDeltaMeters to canonical 0.25 m (zero inter-LOD cracks).
+        double elevationFilter32 = 0.0;
+        double elevationFilter64 = 0.0;
+        double elevationFilter256 = 0.0;
+        double elevationFilter512 = 0.0;
+        std::uint32_t hintCoarse = planetaryHint;
+        static_cast<void>(surfaceExplorer::samplePlanetarySurfaceWithHint(*solidifiedRelief->planetaryCells,
+                                                                          directionGlm, hintCoarse, &elevationFilter32,
+                                                                          nullptr, nullptr, false, nullptr, 32.0));
+        static_cast<void>(surfaceExplorer::samplePlanetarySurfaceWithHint(*solidifiedRelief->planetaryCells,
+                                                                          directionGlm, hintCoarse, &elevationFilter64,
+                                                                          nullptr, nullptr, false, nullptr, 64.0));
+        static_cast<void>(surfaceExplorer::samplePlanetarySurfaceWithHint(*solidifiedRelief->planetaryCells,
+                                                                          directionGlm, hintCoarse, &elevationFilter256,
+                                                                          nullptr, nullptr, false, nullptr, 256.0));
+        static_cast<void>(surfaceExplorer::samplePlanetarySurfaceWithHint(*solidifiedRelief->planetaryCells,
+                                                                          directionGlm, hintCoarse, &elevationFilter512,
+                                                                          nullptr, nullptr, false, nullptr, 512.0));
+        if (elevationFilter32 != planetaryElevation || elevationFilter64 != planetaryElevation ||
+            elevationFilter256 != planetaryElevation || elevationFilter512 != planetaryElevation) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: solidified basalt LOD elevation crack "
+                         "e0.25=%.6f e32=%.6f e64=%.6f e256=%.6f e512=%.6f\n",
+                         planetaryElevation, elevationFilter32, elevationFilter64, elevationFilter256,
+                         elevationFilter512);
+            return false;
+        }
+        minimumElevation = std::min(minimumElevation, planetaryElevation);
+        maximumElevation = std::max(maximumElevation, planetaryElevation);
+        minimumAlbedoRed = std::min(minimumAlbedoRed, planetarySample.matteAlbedoRgb.r);
+        maximumAlbedoRed = std::max(maximumAlbedoRed, planetarySample.matteAlbedoRgb.r);
+    }
+    if (!((maximumElevation - minimumElevation) > 0.50) || !((maximumAlbedoRed - minimumAlbedoRed) > 0.005f)) {
+        std::fprintf(stderr,
+                     "[FAIL] UnifiedSurfaceReliefTests: solidified basalt relief/albedo contrast too weak "
+                     "elevSpan=%.3f m albedoSpan=%.5f\n",
+                     maximumElevation - minimumElevation, static_cast<double>(maximumAlbedoRed - minimumAlbedoRed));
+        return false;
+    }
+
+    // Flight safety ceiling must strictly enclose solidified basalt peaks on a flat crater-free basalt plain.
+    if (surfaceExplorer::maximumReliefElevationMeters(solidifiedRelief.get()) < maximumElevation) {
+        std::fprintf(stderr,
+                     "[FAIL] UnifiedSurfaceReliefTests: flight ceiling %.3f m below solidified basalt peak %.3f m\n",
+                     surfaceExplorer::maximumReliefElevationMeters(solidifiedRelief.get()), maximumElevation);
+        return false;
+    }
+
+    // Jolt collision uniform-tile fast path must not collapse crater-free solidified basalt tiles to a flat plane.
+    {
+        const jolt::JoltLibrary joltLibrary;
+        surfaceExplorer::SurfaceExplorer basaltExplorer{};
+        basaltExplorer.up = glm::dvec3{origin.coordinateX, origin.coordinateY, origin.coordinateZ};
+        basaltExplorer.east = glm::dvec3{east.coordinateX, east.coordinateY, east.coordinateZ};
+        basaltExplorer.south = glm::normalize(glm::cross(basaltExplorer.up, basaltExplorer.east));
+        basaltExplorer.flying = true;
+        basaltExplorer.altitudeMeters = 2.0;
+        bool observedMixedCollisionTile = false;
+        for (int tileX = 0; tileX < 6 && !observedMixedCollisionTile; ++tileX) {
+            const auto tile = surfaceExplorer::buildSurfaceCollisionTile(basaltExplorer, solidifiedRelief.get(),
+                                                                         radiusMeters, glm::ivec2{tileX, 0});
+            if (tile != nullptr && tile->GetSubType() == JPH::EShapeSubType::Mesh) {
+                observedMixedCollisionTile = true;
+            }
+        }
+        if (!observedMixedCollisionTile) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: Jolt collision collapsed crater-free solidified basalt\n");
+            return false;
+        }
+    }
+
+    // Cooling shoreline Delaunay triangle mutual-exclusion & continuity check: vertex 0 molten (phi = 0.95, T = 2000
+    // K), all neighbors solid basalt (phi = 0.0, T = 1000 K). At NO barycentric point may both solidified basalt AND
+    // active molten magma crust activate simultaneously.
+    {
+        auto shorelineColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*solidifiedColumns);
+        shorelineColumns->revision += 1U;
+        std::fill(shorelineColumns->surfaceTemperatureKelvin.begin(), shorelineColumns->surfaceTemperatureKelvin.end(),
+                  1000.0);
+        shorelineColumns->surfaceTemperatureKelvin[0U] = 2000.0;
+        shorelineColumns->surfaceLiquidFraction[0U] = 0.95;
+        shorelineColumns->solidificationTimeSeconds[0U] = -1.0;
+
+        auto shorelineSample =
+            std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
+        shorelineSample->columns = shorelineColumns;
+        planetRun::Snapshot shorelineSnapshot = baseSnapshot;
+        shorelineSnapshot.sample = shorelineSample;
+        const auto shorelineRelief = surfaceExplorer::prepareSurfaceRelief(shorelineSnapshot);
+        if (!shorelineRelief || !shorelineRelief->planetaryCells ||
+            !shorelineRelief->planetaryCells->hasAuthoritativeMoltenSurface ||
+            !shorelineRelief->planetaryCells->hasSolidifiedBasaltCrust) {
+            std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: shoreline snapshot missing mixed phases\n");
+            return false;
+        }
+        const auto& shorelinePlanetary = *shorelineRelief->planetaryCells;
+        const std::uint32_t neighborIndex = grid.cellNeighborIndices[0U][0U];
+        const core::Vector3Double neighborDirection = grid.cellDirections[neighborIndex];
+        for (int fractionIndex = 0; fractionIndex <= 40; ++fractionIndex) {
+            const double moltenWeight = static_cast<double>(fractionIndex) / 40.0;
+            const core::Vector3Double probeDirection = core::normalizeVector(core::addVectors(
+                core::scaleVector(origin, moltenWeight), core::scaleVector(neighborDirection, 1.0 - moltenWeight)));
+            const glm::dvec3 probeGlm{probeDirection.coordinateX, probeDirection.coordinateY,
+                                      probeDirection.coordinateZ};
+            std::uint32_t hint = surfaceExplorer::invalidDelaunayTriangleHint;
+            double planetaryElevation = 0.0;
+            const auto sample = surfaceExplorer::samplePlanetarySurfaceWithHint(shorelinePlanetary, probeGlm, hint,
+                                                                                &planetaryElevation);
+            const double resolvedBulkTemperature = surfaceExplorer::resolveAuthoritativeMoltenBulkTemperatureKelvin(
+                static_cast<double>(sample.surfaceTemperatureKelvin),
+                static_cast<double>(sample.solidusTemperatureKelvin),
+                static_cast<double>(sample.liquidusTemperatureKelvin),
+                static_cast<double>(sample.mobileFluidDepthMeters), static_cast<double>(sample.liquidMassFraction),
+                static_cast<double>(sample.meltPercolationThreshold));
+            const auto moltenCrust = surfaceExplorer::evaluateMagmaOceanCrust(
+                surfaceExplorer::MagmaOceanCrustQuery{
+                    .surfaceDirectionUnit = probeGlm,
+                    .planetRadiusMeters = radiusMeters,
+                    .bulkTemperatureKelvin = resolvedBulkTemperature,
+                    .solidusTemperatureKelvin = static_cast<double>(sample.solidusTemperatureKelvin),
+                    .liquidusTemperatureKelvin = static_cast<double>(sample.liquidusTemperatureKelvin),
+                    .mobileDepthMeters = static_cast<double>(sample.mobileFluidDepthMeters),
+                    .liquidMassFraction = static_cast<double>(sample.liquidMassFraction),
+                    .meltPercolationThreshold = static_cast<double>(sample.meltPercolationThreshold),
+                    .worldCrustSeed = surfaceExplorer::derivePlanetaryBasaltCrustSeed(shorelinePlanetary.planetSeed),
+                    .hasNearbyMoltenFluid = sample.hasNearbyMoltenFluid,
+                },
+                sample.matteAlbedoRgb);
+            const bool activeMoltenRelief = std::abs(moltenCrust.elevationDeltaMeters) > 1.0e-6;
+            const bool activeSolidifiedRelief = std::abs(planetaryElevation) > 1.0e-6;
+            if (activeMoltenRelief && activeSolidifiedRelief) {
+                std::fprintf(stderr,
+                             "[FAIL] UnifiedSurfaceReliefTests: shoreline double-application at w=%.3f "
+                             "phi=%.3f solidified=%.4f m molten=%.4f m\n",
+                             moltenWeight, static_cast<double>(sample.liquidMassFraction), planetaryElevation,
+                             moltenCrust.elevationDeltaMeters);
+                return false;
+            }
+        }
+    }
+
+    // Sub-percolation mush phase-ramp locality check: even when hasAuthoritativeMoltenSurface == false (no cell >
+    // 0.40), cooling mush cells must still obey the [0.24, 0.38] phase ramp with zero global snap when a distant cell
+    // cools from 0.45 (hasAuthoritativeMoltenSurface == true) to 0.39 (hasAuthoritativeMoltenSurface == false).
+    {
+        auto mushOnlyColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*solidifiedColumns);
+        mushOnlyColumns->revision += 2U;
+        std::fill(mushOnlyColumns->surfaceLiquidFraction.begin(), mushOnlyColumns->surfaceLiquidFraction.end(), 0.35);
+        mushOnlyColumns->surfaceLiquidFraction[0U] = 0.39;
+        const std::uint32_t distantCellIndex = static_cast<std::uint32_t>(mushOnlyColumns->columnCount() - 1U);
+        mushOnlyColumns->surfaceLiquidFraction[distantCellIndex] = 0.39;
+
+        auto mushWithDistantMoltenColumns =
+            std::make_shared<simulation::planetColumns::PlanetColumns>(*mushOnlyColumns);
+        mushWithDistantMoltenColumns->revision += 1U;
+        mushWithDistantMoltenColumns->surfaceLiquidFraction[distantCellIndex] = 0.45;
+        mushWithDistantMoltenColumns->surfaceTemperatureKelvin[distantCellIndex] = 1750.0;
+
+        auto mushOnlySample =
+            std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
+        mushOnlySample->columns = mushOnlyColumns;
+        planetRun::Snapshot mushOnlySnapshot = baseSnapshot;
+        mushOnlySnapshot.sample = mushOnlySample;
+
+        auto mushMoltenSample =
+            std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
+        mushMoltenSample->columns = mushWithDistantMoltenColumns;
+        planetRun::Snapshot mushMoltenSnapshot = baseSnapshot;
+        mushMoltenSnapshot.sample = mushMoltenSample;
+
+        const auto mushOnlyRelief = surfaceExplorer::prepareSurfaceRelief(mushOnlySnapshot);
+        const auto mushMoltenRelief = surfaceExplorer::prepareSurfaceRelief(mushMoltenSnapshot);
+        if (!mushOnlyRelief || !mushOnlyRelief->planetaryCells || !mushMoltenRelief ||
+            !mushMoltenRelief->planetaryCells || mushOnlyRelief->planetaryCells->hasAuthoritativeMoltenSurface ||
+            !mushMoltenRelief->planetaryCells->hasAuthoritativeMoltenSurface) {
+            std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: unexpected molten flag on mush locality check\n");
+            return false;
+        }
+
+        const auto mushOriginDatum = surfaceExplorer::sampleAuthoritativeSurfaceDatum(mushOnlySnapshot, origin);
+        if (std::abs(mushOriginDatum.elevationMeters) > 1.0e-9) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: phi=0.39 mush cell snapped to non-zero relief (%.6f m)\n",
+                         mushOriginDatum.elevationMeters);
+            return false;
+        }
+        const std::uint32_t probeCellIndex = grid.cellNeighborIndices[0U][0U];
+        const core::Vector3Double probeDirection = grid.cellDirections[probeCellIndex];
+        const glm::dvec3 probeGlm{probeDirection.coordinateX, probeDirection.coordinateY, probeDirection.coordinateZ};
+        std::uint32_t hintOnly = surfaceExplorer::invalidDelaunayTriangleHint;
+        std::uint32_t hintMolten = surfaceExplorer::invalidDelaunayTriangleHint;
+        double elevationOnly = 0.0;
+        double elevationMolten = 0.0;
+        static_cast<void>(surfaceExplorer::samplePlanetarySurfaceWithHint(*mushOnlyRelief->planetaryCells, probeGlm,
+                                                                          hintOnly, &elevationOnly));
+        static_cast<void>(surfaceExplorer::samplePlanetarySurfaceWithHint(*mushMoltenRelief->planetaryCells, probeGlm,
+                                                                          hintMolten, &elevationMolten));
+        const auto datumOnly = surfaceExplorer::sampleAuthoritativeSurfaceDatum(mushOnlySnapshot, probeDirection);
+        const auto datumMolten = surfaceExplorer::sampleAuthoritativeSurfaceDatum(mushMoltenSnapshot, probeDirection);
+        const auto unifiedOnly = surfaceExplorer::UnifiedAuthoritativeElevationSampler::create(mushOnlySnapshot);
+        const auto unifiedMolten = surfaceExplorer::UnifiedAuthoritativeElevationSampler::create(mushMoltenSnapshot);
+        std::uint32_t unifiedHintOnly = surfaceExplorer::invalidDelaunayTriangleHint;
+        std::uint32_t unifiedHintMolten = surfaceExplorer::invalidDelaunayTriangleHint;
+        const double unifiedElevationOnly = unifiedOnly.sampleElevationMeters(probeGlm, unifiedHintOnly);
+        const double unifiedElevationMolten = unifiedMolten.sampleElevationMeters(probeGlm, unifiedHintMolten);
+        if (std::abs(elevationOnly - elevationMolten) > 1.0e-9 ||
+            std::abs(datumOnly.elevationMeters - datumMolten.elevationMeters) > 1.0e-9 ||
+            std::abs(elevationOnly - datumOnly.elevationMeters) > 1.0e-9 ||
+            std::abs(unifiedElevationOnly - unifiedElevationMolten) > 1.0e-9 ||
+            std::abs(elevationOnly - unifiedElevationOnly) > 1.0e-9) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: non-local mush phase snap only=%.6f molten=%.6f "
+                         "datumOnly=%.6f unifiedOnly=%.6f\n",
+                         elevationOnly, elevationMolten, datumOnly.elevationMeters, unifiedElevationOnly);
+            return false;
+        }
+    }
+
+    // Differentiated felsic continental crust (felsicSilicateFraction > 0.55) must receive exact zero basalt plates.
+    auto felsicColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*solidifiedColumns);
+    felsicColumns->revision += 1U;
+    for (std::size_t index = 0U; index < felsicColumns->felsicMassKilograms.size(); ++index) {
+        felsicColumns->felsicMassKilograms[index] = 3.0 * std::max(felsicColumns->basaltMassKilograms[index], 1.0);
+    }
+    auto felsicSample = std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
+    felsicSample->columns = felsicColumns;
+    planetRun::Snapshot felsicSnapshot = baseSnapshot;
+    felsicSnapshot.sample = felsicSample;
+    const auto felsicRelief = surfaceExplorer::prepareSurfaceRelief(felsicSnapshot);
+    if (!felsicRelief || !felsicRelief->planetaryCells || felsicRelief->planetaryCells->hasSolidifiedBasaltCrust) {
+        std::fprintf(stderr,
+                     "[FAIL] UnifiedSurfaceReliefTests: felsic continent unexpectedly activated basalt rafts\n");
+        return false;
+    }
+    const auto felsicDatum = surfaceExplorer::sampleAuthoritativeSurfaceDatum(felsicSnapshot, origin);
+    if (std::abs(felsicDatum.elevationMeters) > 1.0e-9) {
+        std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: felsic continent elevation perturbed (%.6f m)\n",
+                     felsicDatum.elevationMeters);
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 bool checkUnifiedSurfaceRelief() {
@@ -1164,7 +1480,8 @@ bool checkUnifiedSurfaceRelief() {
         std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: non-deterministic elevation sampling\n");
         return false;
     }
-    return checkImpactCraterSamplerParityAndReconciliation(**snapshot);
+    return checkImpactCraterSamplerParityAndReconciliation(**snapshot) &&
+           checkSolidifiedBasaltCrustInheritanceAndParity(**snapshot);
 }
 
 } // namespace derivean::engine::test

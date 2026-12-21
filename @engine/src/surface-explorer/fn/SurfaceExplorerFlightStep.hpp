@@ -27,6 +27,8 @@ namespace derivean::engine::surfaceExplorer {
         // skips terrain collision checks above elevated regional relief.
         if (planetary.hasImpactCraters || (planetary.usesCrustalSurfaceGrid && !planetary.isUniformElevation)) {
             maximumElevation += 2'500.0;
+        } else if (planetary.hasSolidifiedBasaltCrust) {
+            maximumElevation += 12.0;
         }
     }
     if (relief->localFlow && hasValidLocalSurfaceFlowSnapshot(*relief->localFlow)) {

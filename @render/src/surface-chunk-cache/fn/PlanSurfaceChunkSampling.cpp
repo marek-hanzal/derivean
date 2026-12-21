@@ -68,7 +68,8 @@ SurfaceChunkSampling planSurfaceChunkSampling(glm::vec4 chunk, const SurfaceReli
     // chunks, non-uniform crustal planets, craters, gaps, or local flow) so distant chunks never trigger wasted Stage
     // A/B/C tile solves only to discard the sample and keep the Delaunay triangle hint.
     if (planetary.hasSurfaceGaps || chunk.z >= continuousHeightfieldMinimumChunkMeters ||
-        ((planetary.hasImpactCraters || (planetary.usesCrustalSurfaceGrid && !planetary.isUniformElevation)) &&
+        ((planetary.hasImpactCraters || planetary.hasSolidifiedBasaltCrust ||
+          (planetary.usesCrustalSurfaceGrid && !planetary.isUniformElevation)) &&
          chunk.z >= static_cast<float>(smallestSurfaceChunkMeters))) {
         return {chunk, computeCornerTriangleHint(), std::nullopt};
     }

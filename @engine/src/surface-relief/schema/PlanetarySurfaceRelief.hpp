@@ -32,6 +32,7 @@ struct PlanetarySurfaceRelief {
     std::vector<float> cellLiquidusTemperaturesKelvin;
     std::vector<float> cellMeltPercolationThresholds;
     std::vector<std::uint8_t> cellHasNearbyMoltenFluid;
+    std::vector<float> cellSolidifiedBasaltCrustWeight;
     std::vector<float> cellPlasticDamages;
     std::vector<float> cellSlopeMagnitudes;
     std::vector<glm::vec3> cellMatteAlbedoRgb;
@@ -48,6 +49,7 @@ struct PlanetarySurfaceRelief {
     bool hasStratigraphy = false;
     bool hasImpactCraters = false;
     bool hasAuthoritativeMoltenSurface = false;
+    bool hasSolidifiedBasaltCrust = false;
     bool usesCrustalSurfaceGrid = false;
     bool interpolateDelaunay = true;
 };

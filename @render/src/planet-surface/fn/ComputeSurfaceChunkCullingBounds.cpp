@@ -189,7 +189,8 @@ SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
         bakedWithNonBlockingFallback = highSpeedFlight && anyMissingTile;
         bakedCascadeVersion = startCascadeVersion;
         const double gapPadding = planetary->hasSurfaceGaps ? overhangGapVerticalPaddingMeters : 0.0;
-        const double interiorReliefPadding = hasRegionalRelief ? std::clamp(0.45 * edge, 48.0, 1'200.0) : 4.0;
+        const double interiorReliefPadding = hasRegionalRelief ? std::clamp(0.45 * edge, 48.0, 1'200.0)
+                                                               : (planetary->hasSolidifiedBasaltCrust ? 16.0 : 4.0);
         double verticalMargin = std::max(interiorReliefPadding, 0.25 * (localMaximum - localMinimum)) + gapPadding;
         if (bakedWithNonBlockingFallback) {
             verticalMargin = std::max(verticalMargin, 1'600.0);

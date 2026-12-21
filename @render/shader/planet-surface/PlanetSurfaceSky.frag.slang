@@ -59,19 +59,17 @@ float4 fragmentMain(PlanetSurfaceSkyVertexOutput input) : SV_Target {
                 );
                 float3 transmittanceBelow = float3(1.0, 1.0, 1.0);
                 float3 transmittanceAbove = float3(1.0, 1.0, 1.0);
-                float unusedVisibility = 0.0;
-                float3 unusedSunlight = float3(0.0, 0.0, 0.0);
                 const float3 inscatterBelow = evaluateAtmosphericShellSegment(
                     viewDirectionUnit, sunDirectionUnit, solarLuminosityScale, closestPointMeters,
                     impactDistanceSquared, startMeters, splitMeters, planetRadiusMeters, densityScaleHeightMeters,
                     solarAngularRadiusRadians, uniforms.atmosphericOptics, 4, true, transmittanceBelow,
-                    unusedVisibility, unusedSunlight, uniforms.layout.eclipseGeometry, enableLunarEclipse
+                    uniforms.layout.eclipseGeometry, enableLunarEclipse, true
                 );
                 const float3 inscatterAbove = evaluateAtmosphericShellSegment(
                     viewDirectionUnit, sunDirectionUnit, solarLuminosityScale, closestPointMeters,
                     impactDistanceSquared, splitMeters, endMeters, planetRadiusMeters, densityScaleHeightMeters,
                     solarAngularRadiusRadians, uniforms.atmosphericOptics, 4, true, transmittanceAbove,
-                    unusedVisibility, unusedSunlight, uniforms.layout.eclipseGeometry, enableLunarEclipse
+                    uniforms.layout.eclipseGeometry, enableLunarEclipse, true
                 );
                 totalTransmittance = transmittanceBelow * cloudSample.transmittance * transmittanceAbove;
                 totalInscatter =
