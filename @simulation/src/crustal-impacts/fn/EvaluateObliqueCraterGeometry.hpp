@@ -213,10 +213,12 @@ inline void computeImpactDownrangeAxes(const core::Vector3Double& centerDirectio
     prepared.semiMinorAxisMeters = rimRadiusMeters / semiMajorFactor;
     prepared.outerBoundingRadiusMeters = prepared.semiMajorAxisMeters * prepared.outerMultiple;
 
+    // Always construct the deterministic local tangent frame so both oblique (< 45 deg) and steep (>= 45 deg) craters
+    // orient polygonal rim harmonics, radial ejecta lobes, boulders, and secondary scours identically in world space.
+    computeImpactDownrangeAxes(prepared.centerDirection, static_cast<double>(crater.impactAzimuthRadians),
+                               prepared.downrangeAxis, prepared.crossrangeAxis);
     if (prepared.isOblique) {
         prepared.harmonics = computeObliqueEjectaHarmonicCoefficients(impactAngleRadians);
-        computeImpactDownrangeAxes(prepared.centerDirection, static_cast<double>(crater.impactAzimuthRadians),
-                                   prepared.downrangeAxis, prepared.crossrangeAxis);
     }
     return prepared;
 }

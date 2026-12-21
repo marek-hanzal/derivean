@@ -1,4 +1,4 @@
-// Cohesive deterministic Day-Time bolide forecast (~455 lines): integrates Brown et al. (2002) small-body flux
+// Cohesive deterministic Day-Time bolide forecast (~465 lines): integrates Brown et al. (2002) small-body flux
 // with Neukum-Ivanov-Hartmann (2001) chronology in dt-invariant 600 s buckets, merges macro stream arrivals,
 // classifies extraterrestrial meteorite species, evaluates physical crater morphometry, and derives ground-zero
 // uprange approach camera framing.
@@ -6,6 +6,7 @@
 
 #include "chronology/constant/JulianTime.hpp"
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
+#include "crustal-impacts/fn/EvaluateAftermathHarmonics.hpp"
 #include "crustal-impacts/fn/EvaluateFreshCraterShape.hpp"
 #include "crustal-impacts/fn/EvaluateObliqueCraterGeometry.hpp"
 #include "crustal-impacts/fn/GenerateBolideImpactStream.hpp"
@@ -190,6 +191,8 @@ void generateLocalBolideBucket(std::uint64_t effectiveSeed, std::uint64_t bucket
             .impactAngleRadians = static_cast<float>(event.impactAngleRadians),
             .impactAzimuthRadians = static_cast<float>(event.impactAzimuthRadians),
             .hostCellIndex = 0U,
+            .morphologySeed = computeImmutableBirthMorphologySeed(event.impactDirectionUnit, dimensions.rimRadiusMeters,
+                                                                  event.impactAngleRadians, event.impactAzimuthRadians),
         };
     }
 

@@ -148,7 +148,7 @@ inline void depositAccretedProjectileMassOnCell(planetColumns::PlanetColumns& co
         const auto samplePoint = [&](const core::Vector3Double& sampleDirection, double weight) noexcept {
             const auto profile = crustalImpacts::evaluatePreparedObliqueCraterAtDirection(
                 freshCrater, preparedGeometry, sampleDirection, planetRadiusMeters, nullptr,
-                surfaceGravityMetersPerSecondSquared);
+                surfaceGravityMetersPerSecondSquared, false);
             weightSum += weight;
             elevationSum += weight * profile.elevationDeltaMeters;
         };

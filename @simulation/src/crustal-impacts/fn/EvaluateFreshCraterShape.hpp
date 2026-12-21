@@ -17,15 +17,15 @@ namespace derivean::simulation::crustalImpacts {
 }
 
 // Quintic C^2 taper: 1 at s = 0, 0 at s = 1, zero first and second derivatives at both endpoints.
+// Factored as (1 - s)^3 * (1 + 3 s + 6 s^2) to eliminate catastrophic cancellation near s = 1.
 [[nodiscard]] inline double evaluateQuinticTaper(double fraction, double* derivativeOut = nullptr) noexcept {
     const double clamped = std::clamp(fraction, 0.0, 1.0);
+    const double remaining = 1.0 - clamped;
     const double squared = clamped * clamped;
-    const double cubed = squared * clamped;
     if (derivativeOut != nullptr) {
-        *derivativeOut =
-            (fraction > 0.0 && fraction < 1.0) ? (-30.0 * squared + 60.0 * cubed - 30.0 * squared * squared) : 0.0;
+        *derivativeOut = (fraction > 0.0 && fraction < 1.0) ? (-30.0 * squared * remaining * remaining) : 0.0;
     }
-    return 1.0 - 10.0 * cubed + 15.0 * squared * squared - 6.0 * cubed * squared;
+    return remaining * remaining * remaining * (1.0 + clamped * (3.0 + 6.0 * clamped));
 }
 
 // Quintic C^2 smoothstep: 0 at edgeLow, 1 at edgeHigh, zero first and second derivatives at both endpoints.

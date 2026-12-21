@@ -1,5 +1,5 @@
 // Cohesive unified surface-relief, live Day-Time bolide parity, mixed-crust phase consistency, and external bolide
-// momentum diagnostics regression suite (~615 lines).
+// momentum diagnostics regression suite (~950 lines).
 #include "surface-relief/UnifiedSurfaceReliefTests.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -138,6 +138,336 @@ bool checkImpactCraterSamplerParityAndReconciliation(const planetRun::Snapshot& 
 
     if (!verifyPointParity("crater center", craterCenter, true) ||
         !verifyPointParity("crater rim", rimDirection, false)) {
+        return false;
+    }
+
+    // Verify proximal ejecta ray/aftermath point maintains exact 3-sampler elevation parity and visible albedo
+    // contrast.
+    const core::Vector3Double proximalEjectaDirection = core::normalizeVector(core::addVectors(
+        craterCenter,
+        core::addVectors(
+            core::scaleVector(grid.cellEastTangents[0U], (1.15 * dimensions.rimRadiusMeters) / radiusMeters),
+            core::scaleVector(grid.cellNorthTangents[0U], (0.65 * dimensions.rimRadiusMeters) / radiusMeters))));
+    if (!verifyPointParity("crater proximal ejecta", proximalEjectaDirection, false)) {
+        return false;
+    }
+    std::uint32_t ejectaHint = surfaceExplorer::invalidDelaunayTriangleHint;
+    glm::vec3 ejectaAlbedo{0.0f};
+    static_cast<void>(unifiedSampler.sampleElevationMeters(glm::dvec3{proximalEjectaDirection.coordinateX,
+                                                                      proximalEjectaDirection.coordinateY,
+                                                                      proximalEjectaDirection.coordinateZ},
+                                                           ejectaHint, nullptr, &ejectaAlbedo));
+    const auto baseUnifiedSampler = surfaceExplorer::UnifiedAuthoritativeElevationSampler::create(baseSnapshot);
+    std::uint32_t baseEjectaHint = surfaceExplorer::invalidDelaunayTriangleHint;
+    glm::vec3 baseEjectaAlbedo{0.0f};
+    static_cast<void>(baseUnifiedSampler.sampleElevationMeters(glm::dvec3{proximalEjectaDirection.coordinateX,
+                                                                          proximalEjectaDirection.coordinateY,
+                                                                          proximalEjectaDirection.coordinateZ},
+                                                               baseEjectaHint, nullptr, &baseEjectaAlbedo));
+    if (glm::length(ejectaAlbedo - baseEjectaAlbedo) <= 0.01f) {
+        std::fprintf(
+            stderr,
+            "[FAIL] UnifiedSurfaceReliefTests: expected visible fresh ejecta albedo contrast on crater apron\n");
+        return false;
+    }
+
+    // Verify live Day-Time crater overlay matches committed planetary crater overlay across BOTH single and overlapping
+    // craters (elevation & matte RGB albedo) AND stays optically continuous across u = 0.96 at scale = 0.15.
+    auto overlappingCrater = modifiedColumns->impactCraters.macroCraters[0U];
+    const auto secondCenter = core::normalizeVector(
+        core::addVectors(craterCenter, core::scaleVector(grid.cellEastTangents[0U], 120.0 / radiusMeters)));
+    overlappingCrater.centerDirectionX = static_cast<float>(secondCenter.coordinateX);
+    overlappingCrater.centerDirectionY = static_cast<float>(secondCenter.coordinateY);
+    overlappingCrater.centerDirectionZ = static_cast<float>(secondCenter.coordinateZ);
+    overlappingCrater.morphologySeed = simulation::crustalImpacts::computeImmutableBirthMorphologySeed(
+        secondCenter, overlappingCrater.rimRadiusMeters, overlappingCrater.impactAngleRadians, 1.35);
+    auto overlapColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*modifiedColumns);
+    static_cast<void>(overlapColumns->impactCraters.macroCraters.append(overlappingCrater));
+    overlapColumns->revision += 1U;
+    auto overlapSample = std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
+    overlapSample->columns = overlapColumns;
+    planetRun::Snapshot overlapSnapshot = baseSnapshot;
+    overlapSnapshot.sample = overlapSample;
+    const auto overlapSampler = surfaceExplorer::UnifiedAuthoritativeElevationSampler::create(overlapSnapshot);
+    std::uint32_t overlapHint = surfaceExplorer::invalidDelaunayTriangleHint;
+    glm::vec3 planetaryOverlapAlbedo{0.0f};
+    const double planetaryOverlapElevation = overlapSampler.sampleElevationMeters(
+        glm::dvec3{proximalEjectaDirection.coordinateX, proximalEjectaDirection.coordinateY,
+                   proximalEjectaDirection.coordinateZ},
+        overlapHint, nullptr, &planetaryOverlapAlbedo);
+
+    surfaceBolides::LiveBolideCraterLedger liveOpticalLedger{};
+    liveOpticalLedger.currentTimestamp = surfaceBolides::ExactBolideTimestamp{1000LL, 0.0};
+    for (const auto& macroCrater : overlapColumns->impactCraters.macroCraters) {
+        surfaceBolides::PersistentBolideCraterEdit liveOpticalEdit{};
+        liveOpticalEdit.crater = macroCrater;
+        liveOpticalEdit.preparedGeometry =
+            simulation::crustalImpacts::prepareObliqueCraterGeometry(liveOpticalEdit.crater);
+        liveOpticalEdit.planetRadiusMeters = radiusMeters;
+        liveOpticalEdit.surfaceGravityMetersPerSecondSquared = gravity;
+        liveOpticalEdit.outerBoundingRadiusMeters = liveOpticalEdit.preparedGeometry.outerBoundingRadiusMeters;
+        liveOpticalEdit.minimumNormalDot = -1.0;
+        liveOpticalEdit.impactTimestamp = surfaceBolides::ExactBolideTimestamp{0LL, 0.0};
+        liveOpticalEdit.excavationDurationSeconds = 1.0;
+        liveOpticalEdit.analyticalEjectaVolumeScale = 1.0;
+        static_cast<void>(liveOpticalLedger.craters.append(liveOpticalEdit));
+    }
+
+    double liveElevationMeters = 0.0;
+    float liveTemperatureKelvin = 290.0f;
+    glm::vec3 liveAlbedo = baseEjectaAlbedo;
+    static_cast<void>(surfaceBolides::applyLiveBolideCraterLedgerOverlay(
+        liveOpticalLedger,
+        glm::dvec3{proximalEjectaDirection.coordinateX, proximalEjectaDirection.coordinateY,
+                   proximalEjectaDirection.coordinateZ},
+        liveElevationMeters, liveTemperatureKelvin, liveAlbedo, false));
+    const double baseEjectaElevation =
+        surfaceExplorer::sampleAuthoritativeSurfaceDatum(baseSnapshot, proximalEjectaDirection).elevationMeters;
+    const double planetaryOverlapDelta = planetaryOverlapElevation - baseEjectaElevation;
+    if (std::abs(liveElevationMeters - planetaryOverlapDelta) > 1.0e-6 ||
+        glm::length(liveAlbedo - planetaryOverlapAlbedo) > 1.0e-5f) {
+        std::fprintf(stderr,
+                     "[FAIL] UnifiedSurfaceReliefTests: overlapping live vs planetary crater handoff mismatch "
+                     "(liveElev=%.6f planetaryElev=%.6f albedoDiff=%.6f)\n",
+                     liveElevationMeters, planetaryOverlapDelta, glm::length(liveAlbedo - planetaryOverlapAlbedo));
+        return false;
+    }
+
+    // Codex P2 #4: verify mixed (1 committed planetary crater + 1 overlapping live bolide crater) matches
+    // (2 committed planetary craters) identically in elevation & matte RGB albedo across both unified sampler and
+    // solid-crust SurfaceRelief (tested at craterCenter and proximalEjectaDirection).
+    auto solidOneCraterColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*modifiedColumns);
+    std::fill(solidOneCraterColumns->crustTemperatureKelvin.begin(),
+              solidOneCraterColumns->crustTemperatureKelvin.end(), 280.0);
+    std::fill(solidOneCraterColumns->surfaceLiquidFraction.begin(), solidOneCraterColumns->surfaceLiquidFraction.end(),
+              0.0);
+    solidOneCraterColumns->revision += 1U;
+    auto solidOneSample = std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
+    solidOneSample->columns = solidOneCraterColumns;
+    planetRun::Snapshot solidOneSnapshot = baseSnapshot;
+    solidOneSnapshot.sample = solidOneSample;
+
+    auto solidTwoCraterColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*solidOneCraterColumns);
+    static_cast<void>(solidTwoCraterColumns->impactCraters.macroCraters.append(overlappingCrater));
+    solidTwoCraterColumns->revision += 1U;
+    auto solidTwoSample = std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
+    solidTwoSample->columns = solidTwoCraterColumns;
+    planetRun::Snapshot solidTwoSnapshot = baseSnapshot;
+    solidTwoSnapshot.sample = solidTwoSample;
+
+    auto singleLiveLedger = std::make_shared<surfaceBolides::LiveBolideCraterLedger>();
+    singleLiveLedger->currentTimestamp = surfaceBolides::ExactBolideTimestamp{1000LL, 0.0};
+    static_cast<void>(singleLiveLedger->craters.append(liveOpticalLedger.craters[1U]));
+    const auto solidBothSampler = surfaceExplorer::UnifiedAuthoritativeElevationSampler::create(solidTwoSnapshot);
+    auto solidMixedSampler = surfaceExplorer::UnifiedAuthoritativeElevationSampler::create(solidOneSnapshot);
+    solidMixedSampler.liveBolideCraters = singleLiveLedger;
+    const auto solidOneRelief = surfaceExplorer::prepareSurfaceRelief(solidOneSnapshot);
+    const auto mixedRelief = surfaceExplorer::attachLiveBolideCraterLedger(solidOneRelief, singleLiveLedger);
+    const auto bothPlanetaryRelief = surfaceExplorer::prepareSurfaceRelief(solidTwoSnapshot);
+    for (const auto& probeDirection : {craterCenter, proximalEjectaDirection}) {
+        const glm::dvec3 probeDirectionVector{probeDirection.coordinateX, probeDirection.coordinateY,
+                                              probeDirection.coordinateZ};
+        std::uint32_t hintBoth = surfaceExplorer::invalidDelaunayTriangleHint;
+        std::uint32_t hintMixed = surfaceExplorer::invalidDelaunayTriangleHint;
+        glm::vec3 bothAlbedo{0.0f};
+        glm::vec3 mixedAlbedo{0.0f};
+        const double bothElevation =
+            solidBothSampler.sampleElevationMeters(probeDirectionVector, hintBoth, nullptr, &bothAlbedo);
+        const double mixedElevation =
+            solidMixedSampler.sampleElevationMeters(probeDirectionVector, hintMixed, nullptr, &mixedAlbedo);
+
+        std::uint32_t reliefHintBoth = surfaceExplorer::invalidDelaunayTriangleHint;
+        std::uint32_t reliefHintMixed = surfaceExplorer::invalidDelaunayTriangleHint;
+        double reliefBothElevationMeters = 0.0;
+        double reliefMixedElevationMeters = 0.0;
+        const auto reliefBothSample = surfaceExplorer::sampleSurfaceReliefWithHint(
+            *bothPlanetaryRelief, probeDirectionVector, reliefHintBoth, &reliefBothElevationMeters);
+        const auto reliefMixedSample = surfaceExplorer::sampleSurfaceReliefWithHint(
+            *mixedRelief, probeDirectionVector, reliefHintMixed, &reliefMixedElevationMeters);
+        if (std::abs(mixedElevation - bothElevation) > 1.0e-6 || glm::length(mixedAlbedo - bothAlbedo) > 1.0e-5f ||
+            std::abs(reliefMixedElevationMeters - reliefBothElevationMeters) > 1.0e-6 ||
+            glm::length(reliefMixedSample.matteAlbedoRgb - reliefBothSample.matteAlbedoRgb) > 1.0e-5f) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: mixed (1 planetary + 1 live) vs (2 planetary) handoff "
+                         "mismatch (elevDiff=%.6f albedoDiff=%.6f reliefAlbedoDiff=%.6f)\n",
+                         std::abs(mixedElevation - bothElevation), glm::length(mixedAlbedo - bothAlbedo),
+                         glm::length(reliefMixedSample.matteAlbedoRgb - reliefBothSample.matteAlbedoRgb));
+            return false;
+        }
+    }
+
+    // Codex P2 #3: verify zero matte RGB seam across the 64 m boundary of a local surface-flow patch when a
+    // committed planetary crater overlaps an active live bolide crater.
+    auto boundaryFlowPatch = std::make_shared<surfaceExplorer::LocalSurfaceFlowSnapshot>();
+    boundaryFlowPatch->centerDirectionUnit =
+        glm::dvec3{craterCenter.coordinateX, craterCenter.coordinateY, craterCenter.coordinateZ};
+    boundaryFlowPatch->eastAxisUnit = glm::dvec3{
+        grid.cellEastTangents[0U].coordinateX,
+        grid.cellEastTangents[0U].coordinateY,
+        grid.cellEastTangents[0U].coordinateZ,
+    };
+    boundaryFlowPatch->southAxisUnit = glm::dvec3{
+        -grid.cellNorthTangents[0U].coordinateX,
+        -grid.cellNorthTangents[0U].coordinateY,
+        -grid.cellNorthTangents[0U].coordinateZ,
+    };
+    boundaryFlowPatch->planetRadiusMeters = radiusMeters;
+    boundaryFlowPatch->minimumNormalDot = 0.0;
+    boundaryFlowPatch->gridSideCells = 16U;
+    boundaryFlowPatch->cellSpacingMeters = 8.0;
+    boundaryFlowPatch->halfExtentMeters = 64.0;
+    boundaryFlowPatch->edgeBlendMarginMeters = 8.0;
+    boundaryFlowPatch->ambientOnly = false;
+    boundaryFlowPatch->ambientSkinTemperatureKelvin = 280.0;
+    boundaryFlowPatch->ambientSkinSolidusKelvin = 1280.0;
+    boundaryFlowPatch->ambientSkinLiquidusKelvin = 1480.0;
+    const std::size_t flowCellCount =
+        static_cast<std::size_t>(boundaryFlowPatch->gridSideCells) * boundaryFlowPatch->gridSideCells;
+    boundaryFlowPatch->surfaceElevationMeters.assign(flowCellCount, 0.0);
+    boundaryFlowPatch->mobileDepthMeters.assign(flowCellCount, 0.0f);
+    boundaryFlowPatch->temperatureKelvin.assign(flowCellCount, 280.0f);
+    boundaryFlowPatch->bulkTemperatureKelvin.assign(flowCellCount, 280.0f);
+    boundaryFlowPatch->liquidMassFraction.assign(flowCellCount, 0.0f);
+    boundaryFlowPatch->matteAlbedoRgb.assign(flowCellCount, glm::vec3{0.08f, 0.075f, 0.07f});
+    auto flowBoundaryRelief = std::make_shared<surfaceExplorer::SurfaceRelief>(*mixedRelief);
+    flowBoundaryRelief->localFlow = boundaryFlowPatch;
+
+    const auto insideFlowDirection = core::normalizeVector(
+        core::addVectors(craterCenter, core::scaleVector(grid.cellEastTangents[0U], 63.9999 / radiusMeters)));
+    const auto outsideFlowDirection = core::normalizeVector(
+        core::addVectors(craterCenter, core::scaleVector(grid.cellEastTangents[0U], 64.0001 / radiusMeters)));
+    std::uint32_t insideHint = surfaceExplorer::invalidDelaunayTriangleHint;
+    std::uint32_t outsideHint = surfaceExplorer::invalidDelaunayTriangleHint;
+    const auto insideFlowSample = surfaceExplorer::sampleSurfaceReliefWithHint(
+        *flowBoundaryRelief,
+        glm::dvec3{insideFlowDirection.coordinateX, insideFlowDirection.coordinateY, insideFlowDirection.coordinateZ},
+        insideHint);
+    const auto outsideFlowSample = surfaceExplorer::sampleSurfaceReliefWithHint(
+        *flowBoundaryRelief,
+        glm::dvec3{outsideFlowDirection.coordinateX, outsideFlowDirection.coordinateY,
+                   outsideFlowDirection.coordinateZ},
+        outsideHint);
+    if (glm::length(insideFlowSample.matteAlbedoRgb - outsideFlowSample.matteAlbedoRgb) > 1.0e-3f) {
+        std::fprintf(stderr,
+                     "[FAIL] UnifiedSurfaceReliefTests: local-flow boundary optical seam with overlapping planetary "
+                     "and live craters (albedoDiff=%.6f)\n",
+                     glm::length(insideFlowSample.matteAlbedoRgb - outsideFlowSample.matteAlbedoRgb));
+        return false;
+    }
+
+    // Local R5 P2-1: verify zero matte RGB seam across the 64 m boundary of a MOLTEN local surface-flow patch when
+    // planetary crater ejecta overlaps an active live bolide crater (outer crust weight + albedo carried smoothly).
+    auto moltenFlowPatch = std::make_shared<surfaceExplorer::LocalSurfaceFlowSnapshot>(*boundaryFlowPatch);
+    moltenFlowPatch->ambientSkinTemperatureKelvin = 1550.0;
+    moltenFlowPatch->mobileDepthMeters.assign(flowCellCount, 0.5f);
+    moltenFlowPatch->temperatureKelvin.assign(flowCellCount, 1550.0f);
+    moltenFlowPatch->bulkTemperatureKelvin.assign(flowCellCount, 1550.0f);
+    moltenFlowPatch->liquidMassFraction.assign(flowCellCount, 0.7f);
+    auto moltenPlanetaryColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*solidOneCraterColumns);
+    std::fill(moltenPlanetaryColumns->surfaceTemperatureKelvin.begin(),
+              moltenPlanetaryColumns->surfaceTemperatureKelvin.end(), 1550.0);
+    std::fill(moltenPlanetaryColumns->surfaceLiquidFraction.begin(),
+              moltenPlanetaryColumns->surfaceLiquidFraction.end(), 0.7);
+    moltenPlanetaryColumns->revision += 1U;
+    auto moltenPlanetarySample =
+        std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
+    moltenPlanetarySample->columns = moltenPlanetaryColumns;
+    planetRun::Snapshot moltenPlanetarySnapshot = baseSnapshot;
+    moltenPlanetarySnapshot.sample = moltenPlanetarySample;
+    const auto moltenBaseRelief = surfaceExplorer::prepareSurfaceRelief(moltenPlanetarySnapshot);
+    const auto moltenAttachedRelief = surfaceExplorer::attachLiveBolideCraterLedger(moltenBaseRelief, singleLiveLedger);
+    auto moltenBoundaryRelief = std::make_shared<surfaceExplorer::SurfaceRelief>(*moltenAttachedRelief);
+    moltenBoundaryRelief->localFlow = moltenFlowPatch;
+    std::uint32_t moltenInsideHint = surfaceExplorer::invalidDelaunayTriangleHint;
+    std::uint32_t moltenOutsideHint = surfaceExplorer::invalidDelaunayTriangleHint;
+    const auto moltenInsideSample = surfaceExplorer::sampleSurfaceReliefWithHint(
+        *moltenBoundaryRelief,
+        glm::dvec3{insideFlowDirection.coordinateX, insideFlowDirection.coordinateY, insideFlowDirection.coordinateZ},
+        moltenInsideHint);
+    const auto moltenOutsideSample = surfaceExplorer::sampleSurfaceReliefWithHint(
+        *moltenBoundaryRelief,
+        glm::dvec3{outsideFlowDirection.coordinateX, outsideFlowDirection.coordinateY,
+                   outsideFlowDirection.coordinateZ},
+        moltenOutsideHint);
+    if (glm::length(moltenInsideSample.matteAlbedoRgb - moltenOutsideSample.matteAlbedoRgb) > 1.0e-3f) {
+        std::fprintf(stderr,
+                     "[FAIL] UnifiedSurfaceReliefTests: molten local-flow boundary optical seam with overlapping "
+                     "planetary and live craters (albedoDiff=%.6f)\n",
+                     glm::length(moltenInsideSample.matteAlbedoRgb - moltenOutsideSample.matteAlbedoRgb));
+        return false;
+    }
+
+    // Codex P2 #4: verify a flooded crater floor emits zero exposed optical darkening (preserves base matte albedo).
+    auto floodedSolidColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*solidOneCraterColumns);
+    floodedSolidColumns->impactCraters.macroCraters[0U].burialFillMeters = 100.0F;
+    floodedSolidColumns->revision += 1U;
+    auto floodedSolidSample =
+        std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
+    floodedSolidSample->columns = floodedSolidColumns;
+    planetRun::Snapshot floodedSolidSnapshot = baseSnapshot;
+    floodedSolidSnapshot.sample = floodedSolidSample;
+    auto uncrateredSolidColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*solidOneCraterColumns);
+    uncrateredSolidColumns->impactCraters.macroCraters.clear();
+    uncrateredSolidColumns->revision += 1U;
+    auto uncrateredSolidSample =
+        std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
+    uncrateredSolidSample->columns = uncrateredSolidColumns;
+    planetRun::Snapshot uncrateredSolidSnapshot = baseSnapshot;
+    uncrateredSolidSnapshot.sample = uncrateredSolidSample;
+    const auto floodedSolidSampler =
+        surfaceExplorer::UnifiedAuthoritativeElevationSampler::create(floodedSolidSnapshot);
+    const auto uncrateredSolidSampler =
+        surfaceExplorer::UnifiedAuthoritativeElevationSampler::create(uncrateredSolidSnapshot);
+    const auto floodedFloorProbe = core::normalizeVector(
+        core::addVectors(craterCenter, core::scaleVector(grid.cellEastTangents[0U], 9000.0 / radiusMeters)));
+    const glm::dvec3 floodedFloorVector{floodedFloorProbe.coordinateX, floodedFloorProbe.coordinateY,
+                                        floodedFloorProbe.coordinateZ};
+    std::uint32_t floodedHint = surfaceExplorer::invalidDelaunayTriangleHint;
+    std::uint32_t uncrateredHint = surfaceExplorer::invalidDelaunayTriangleHint;
+    glm::vec3 floodedFloorAlbedo{0.0f};
+    glm::vec3 uncrateredFloorAlbedo{0.0f};
+    static_cast<void>(
+        floodedSolidSampler.sampleElevationMeters(floodedFloorVector, floodedHint, nullptr, &floodedFloorAlbedo));
+    static_cast<void>(uncrateredSolidSampler.sampleElevationMeters(floodedFloorVector, uncrateredHint, nullptr,
+                                                                   &uncrateredFloorAlbedo));
+    if (glm::length(floodedFloorAlbedo - uncrateredFloorAlbedo) > 1.0e-4f) {
+        std::fprintf(stderr,
+                     "[FAIL] UnifiedSurfaceReliefTests: flooded crater lake retained optical darkening (diff=%.6f)\n",
+                     glm::length(floodedFloorAlbedo - uncrateredFloorAlbedo));
+        return false;
+    }
+
+    // Verify scale = 0.15 live bolide ejecta matte albedo is continuous across u = 0.96 (no rim optical cliff).
+    surfaceBolides::LiveBolideCraterLedger scaledLedger{};
+    scaledLedger.currentTimestamp = surfaceBolides::ExactBolideTimestamp{1000LL, 0.0};
+    surfaceBolides::PersistentBolideCraterEdit scaledEdit = liveOpticalLedger.craters[0U];
+    scaledEdit.analyticalEjectaVolumeScale = 0.15;
+    static_cast<void>(scaledLedger.craters.append(scaledEdit));
+    const double scaledRimMeters = scaledEdit.preparedGeometry.rimRadiusMeters;
+    glm::vec3 previousScaledAlbedo{0.0f};
+    float maximumScaledAlbedoStep = 0.0f;
+    for (int stepIndex = 0; stepIndex <= 20; ++stepIndex) {
+        const double radiusFraction = 0.95 + 0.001 * static_cast<double>(stepIndex);
+        const auto probeDirection = core::normalizeVector(
+            core::addVectors(craterCenter, core::scaleVector(grid.cellEastTangents[0U],
+                                                             (radiusFraction * scaledRimMeters) / radiusMeters)));
+        double probeElevation = 0.0;
+        float probeTemperature = 290.0f;
+        glm::vec3 probeAlbedo{0.12f, 0.12f, 0.12f};
+        static_cast<void>(surfaceBolides::applyLiveBolideCraterLedgerOverlay(
+            scaledLedger,
+            glm::dvec3{probeDirection.coordinateX, probeDirection.coordinateY, probeDirection.coordinateZ},
+            probeElevation, probeTemperature, probeAlbedo, false));
+        if (stepIndex > 0) {
+            maximumScaledAlbedoStep =
+                std::max(maximumScaledAlbedoStep, glm::length(probeAlbedo - previousScaledAlbedo));
+        }
+        previousScaledAlbedo = probeAlbedo;
+    }
+    if (maximumScaledAlbedoStep > 0.01f) {
+        std::fprintf(stderr,
+                     "[FAIL] UnifiedSurfaceReliefTests: live scale=0.15 rim optical discontinuity (step=%.6f)\n",
+                     maximumScaledAlbedoStep);
         return false;
     }
 
@@ -443,8 +773,8 @@ bool checkImpactCraterSamplerParityAndReconciliation(const planetRun::Snapshot& 
     grazingForecast.impactAngleRadians = grazingEvent.impactAngleRadians;
     grazingForecast.kineticEnergyJoules = grazingEvent.kineticEnergyJoules;
     grazingForecast.predictedShockThermalEnergyJoules = grazingResponse.shockThermalEnergyJoules;
-    const auto grazingCraterEdit = surfaceBolides::buildPersistentBolideCraterEdit(
-        grazingForecast, radiusMeters, 290.0, glm::vec3{0.12f}, speciesCatalog, gravity);
+    const auto grazingCraterEdit =
+        surfaceBolides::buildPersistentBolideCraterEdit(grazingForecast, radiusMeters, 290.0, speciesCatalog, gravity);
     if (std::abs(grazingCraterEdit.shockThermalEnergyJoules - grazingResponse.shockThermalEnergyJoules) >
         1.0e-9 * std::max(grazingResponse.shockThermalEnergyJoules, 1.0)) {
         std::fprintf(

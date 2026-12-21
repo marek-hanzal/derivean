@@ -1,4 +1,4 @@
-// Cohesive unified surface relief sampler (526 lines): owns Delaunay triangle barycentric gathering, single- and
+// Cohesive unified surface relief sampler (~590 lines): owns Delaunay triangle barycentric gathering, single- and
 // dual-stage planetary cascade sampling, local surface-flow, magma-ocean crust parity, live bolide crater, and
 // live seismic overlay composition.
 #pragma once
@@ -176,6 +176,7 @@ struct LocatedPlanetaryDelaunayTriangle {
     sample.liquidusTemperatureKelvin = located.liquidusTemperatureKelvin;
     sample.meltPercolationThreshold = located.meltPercolationThreshold;
     sample.hasNearbyMoltenFluid = located.hasNearbyMoltenFluid;
+    sample.impactCraterOptical = evaluated.impactCraterOptical;
     if (evaluated.hasOverhangGap && evaluated.overhangCeilingElevationMeters > evaluated.overhangFloorElevationMeters) {
         constexpr std::int32_t minimumRoofSlabLayers = 4; // >= 1.0 m solid intact bedrock roof slab
         const std::int32_t floorLayer =
@@ -376,14 +377,23 @@ struct DualStageSurfaceMaterialSample {
         double blendedElevation = elevationMeters;
         float blendedTemperature = sample.surfaceTemperatureKelvin;
         glm::vec3 blendedAlbedo = sample.matteAlbedoRgb;
+        double flowBlendWeight = 0.0;
+        glm::vec3 flowPatchAlbedo{0.0f};
+        float crustActivityWeight = 0.0f;
         if (sampleLocalSurfaceFlowOverlay(*relief.localFlow, surfaceDirection, elevationMeters,
                                           sample.surfaceTemperatureKelvin, sample.matteAlbedoRgb, blendedElevation,
-                                          blendedTemperature, blendedAlbedo, 0.25, usePhotometricAreaAverage)) {
+                                          blendedTemperature, blendedAlbedo, 0.25, usePhotometricAreaAverage,
+                                          &flowBlendWeight, &flowPatchAlbedo)) {
             elevationMeters = blendedElevation;
             sample.column = makeSurfaceVoxelColumn(elevationMeters);
             sample.surfaceTemperatureKelvin = blendedTemperature;
             sample.matteAlbedoRgb = blendedAlbedo;
             sample.stratigraphy.valid = false;
+            if (sample.impactCraterOptical.active) {
+                sample.impactCraterOptical.overlayBlendWeight =
+                    std::clamp(static_cast<float>(flowBlendWeight), 0.0f, 1.0f);
+                sample.impactCraterOptical.overlayAlbedoRgb = flowPatchAlbedo;
+            }
         } else if (applyMagmaOceanCrustToFlowOverlay(
                        *relief.localFlow, surfaceDirection, 0.25,
                        resolvePlanetarySampleMoltenBulkTemperatureKelvin(
@@ -393,11 +403,15 @@ struct DualStageSurfaceMaterialSample {
                        blendedAlbedo, sample.hasNearbyMoltenFluid, usePhotometricAreaAverage,
                        static_cast<double>(sample.solidusTemperatureKelvin),
                        static_cast<double>(sample.liquidusTemperatureKelvin),
-                       static_cast<double>(sample.meltPercolationThreshold))) {
+                       static_cast<double>(sample.meltPercolationThreshold), &crustActivityWeight)) {
             sample.column = makeSurfaceVoxelColumn(elevationMeters);
             sample.surfaceTemperatureKelvin = blendedTemperature;
             sample.matteAlbedoRgb = blendedAlbedo;
             sample.stratigraphy.valid = false;
+            if (sample.impactCraterOptical.active) {
+                sample.impactCraterOptical.overlayBlendWeight = std::clamp(crustActivityWeight, 0.0f, 1.0f);
+                sample.impactCraterOptical.overlayAlbedoRgb = blendedAlbedo;
+            }
         }
     } else if (relief.planetaryCells && relief.planetaryCells->hasAuthoritativeMoltenSurface) {
         const auto& planetary = *relief.planetaryCells;
@@ -443,9 +457,9 @@ struct DualStageSurfaceMaterialSample {
         }
     }
     if (relief.liveBolideCraters && surfaceBolides::hasActiveLiveBolideCraters(relief.liveBolideCraters.get())) {
-        if (surfaceBolides::applyLiveBolideCraterLedgerOverlay(*relief.liveBolideCraters, surfaceDirection,
-                                                               elevationMeters, sample.surfaceTemperatureKelvin,
-                                                               sample.matteAlbedoRgb)) {
+        if (surfaceBolides::applyLiveBolideCraterLedgerOverlay(
+                *relief.liveBolideCraters, surfaceDirection, elevationMeters, sample.surfaceTemperatureKelvin,
+                sample.matteAlbedoRgb, true, &sample.impactCraterOptical)) {
             sample.column = makeSurfaceVoxelColumn(elevationMeters);
             sample.stratigraphy.valid = false;
         }
@@ -492,14 +506,23 @@ struct DualStageSurfaceMaterialSample {
                 double blendedElevation = stageElevationMeters;
                 float blendedTemperature = stageSample.surfaceTemperatureKelvin;
                 glm::vec3 blendedAlbedo = stageSample.matteAlbedoRgb;
+                double flowBlendWeight = 0.0;
+                glm::vec3 flowPatchAlbedo{0.0f};
+                float crustActivityWeight = 0.0f;
                 if (sampleLocalSurfaceFlowOverlay(*relief.localFlow, surfaceDirection, stageElevationMeters,
                                                   stageSample.surfaceTemperatureKelvin, stageSample.matteAlbedoRgb,
-                                                  blendedElevation, blendedTemperature, blendedAlbedo)) {
+                                                  blendedElevation, blendedTemperature, blendedAlbedo, 0.25, false,
+                                                  &flowBlendWeight, &flowPatchAlbedo)) {
                     stageElevationMeters = blendedElevation;
                     stageSample.column = makeSurfaceVoxelColumn(blendedElevation);
                     stageSample.surfaceTemperatureKelvin = blendedTemperature;
                     stageSample.matteAlbedoRgb = blendedAlbedo;
                     stageSample.stratigraphy.valid = false;
+                    if (stageSample.impactCraterOptical.active) {
+                        stageSample.impactCraterOptical.overlayBlendWeight =
+                            std::clamp(static_cast<float>(flowBlendWeight), 0.0f, 1.0f);
+                        stageSample.impactCraterOptical.overlayAlbedoRgb = flowPatchAlbedo;
+                    }
                 } else if (applyMagmaOceanCrustToFlowOverlay(
                                *relief.localFlow, surfaceDirection, 0.25,
                                resolvePlanetarySampleMoltenBulkTemperatureKelvin(
@@ -510,17 +533,22 @@ struct DualStageSurfaceMaterialSample {
                                blendedTemperature, blendedAlbedo, stageSample.hasNearbyMoltenFluid, false,
                                static_cast<double>(stageSample.solidusTemperatureKelvin),
                                static_cast<double>(stageSample.liquidusTemperatureKelvin),
-                               static_cast<double>(stageSample.meltPercolationThreshold))) {
+                               static_cast<double>(stageSample.meltPercolationThreshold), &crustActivityWeight)) {
                     stageSample.column = makeSurfaceVoxelColumn(stageElevationMeters);
                     stageSample.surfaceTemperatureKelvin = blendedTemperature;
                     stageSample.matteAlbedoRgb = blendedAlbedo;
                     stageSample.stratigraphy.valid = false;
+                    if (stageSample.impactCraterOptical.active) {
+                        stageSample.impactCraterOptical.overlayBlendWeight =
+                            std::clamp(crustActivityWeight, 0.0f, 1.0f);
+                        stageSample.impactCraterOptical.overlayAlbedoRgb = blendedAlbedo;
+                    }
                 }
             }
-            if (hasLiveBolideCraters &&
-                surfaceBolides::applyLiveBolideCraterLedgerOverlay(
-                    *relief.liveBolideCraters, surfaceDirection, stageElevationMeters,
-                    stageSample.surfaceTemperatureKelvin, stageSample.matteAlbedoRgb, includeDepositedBolideVoxels)) {
+            if (hasLiveBolideCraters && surfaceBolides::applyLiveBolideCraterLedgerOverlay(
+                                            *relief.liveBolideCraters, surfaceDirection, stageElevationMeters,
+                                            stageSample.surfaceTemperatureKelvin, stageSample.matteAlbedoRgb,
+                                            includeDepositedBolideVoxels, &stageSample.impactCraterOptical)) {
                 stageSample.column = makeSurfaceVoxelColumn(stageElevationMeters);
                 stageSample.stratigraphy.valid = false;
             }

@@ -1,4 +1,4 @@
-// Cohesive CPU contract verification suite (~420 lines): covers PlanetColumns chunk geometry cache hit stability and
+// Cohesive CPU contract verification suite (~590 lines): covers PlanetColumns chunk geometry cache hit stability and
 // culling bounds, HDR bloom prefilter separation, alignTerrainChart rebase continuity, symmetric 19x19 ghost-border
 // normal continuity, crisp dynamic-flow shoreline separation, and live bolide selective chunk invalidation.
 #include "GpuContractTests.hpp"
@@ -471,8 +471,8 @@ struct SharedEdgeAuditMetrics {
     ledger->ledgerRevision = 1U;
     ledger->thermalBucketRevision = 1U;
     ledger->currentTimestamp = forecast.impactTimestamp;
-    static_cast<void>(ledger->craters.append(engine::surfaceBolides::buildPersistentBolideCraterEdit(
-        forecast, fixture.radiusMeters, 290.0, {0.14f, 0.13f, 0.12f}, catalog)));
+    static_cast<void>(ledger->craters.append(
+        engine::surfaceBolides::buildPersistentBolideCraterEdit(forecast, fixture.radiusMeters, 290.0, catalog)));
 
     relief = attachLiveBolideCraterLedger(relief, ledger);
     cache.beginFrame();

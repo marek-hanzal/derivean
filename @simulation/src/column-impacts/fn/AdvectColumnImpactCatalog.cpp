@@ -1,4 +1,4 @@
-// Cohesive parallel RK2 semi-Lagrangian impact catalog advection and dt-independent resurfacing owner (~382 lines):
+// Cohesive parallel RK2 semi-Lagrangian impact catalog advection and dt-independent resurfacing owner (~415 lines):
 // reuses double-buffered thread-local snapshots only when plates move, advects surface generations, material origins,
 // fluence, burial, degradation, and strictly monotonic cohort history tracks with exact 1T == NT parity, then advances
 // macro craters causally via EvolveMacroCraterCatalog.
@@ -173,12 +173,17 @@ std::expected<void, std::string> advectAndRelaxColumnImpactCatalog(
     const auto& sourceOriginZ = hasAnyPlateMotion ? workspace.priorOriginZ : catalog.cellMaterialOriginZ;
 
     const auto readSourceOrigin = [&](std::uint32_t cellIndex) noexcept -> core::Vector3Double {
+        const auto& worldDirection = grid.cellDirections[cellIndex];
+        if (sourceOriginX[cellIndex] == static_cast<float>(worldDirection.coordinateX) &&
+            sourceOriginY[cellIndex] == static_cast<float>(worldDirection.coordinateY) &&
+            sourceOriginZ[cellIndex] == static_cast<float>(worldDirection.coordinateZ)) {
+            return worldDirection;
+        }
         const core::Vector3Double raw{static_cast<double>(sourceOriginX[cellIndex]),
                                       static_cast<double>(sourceOriginY[cellIndex]),
                                       static_cast<double>(sourceOriginZ[cellIndex])};
         const double lengthSquared = core::computeDotProduct(raw, raw);
-        return lengthSquared > 1.0e-12 ? core::scaleVector(raw, 1.0 / std::sqrt(lengthSquared))
-                                       : grid.cellDirections[cellIndex];
+        return lengthSquared > 1.0e-12 ? core::scaleVector(raw, 1.0 / std::sqrt(lengthSquared)) : worldDirection;
     };
 
     planetColumns::dispatchDeterministicChunks(
@@ -209,6 +214,7 @@ std::expected<void, std::string> advectAndRelaxColumnImpactCatalog(
                     advectedGeneration += 1U;
                 }
                 core::Vector3Double advectedOrigin = readSourceOrigin(cellIndex);
+                bool originModified = false;
                 double advectedFluence = std::max(static_cast<double>(sourceFluence[cellIndex]), 0.0);
                 double advectedBurial = std::max(static_cast<double>(sourceBurial[cellIndex]), 0.0);
                 double advectedOpticalDepth =
@@ -217,102 +223,109 @@ std::expected<void, std::string> advectAndRelaxColumnImpactCatalog(
 
                 if (hasAnyPlateMotion) {
                     const auto& velocityStart = workspace.cellPlateVelocityVectors[cellIndex];
-                    const core::Vector3Double midpointDirection = core::normalizeVector(core::addVectors(
-                        cellDirection,
-                        core::scaleVector(velocityStart, (-0.5 * durationSeconds) / planetRadiusMeters)));
-                    const core::Vector3Double velocityMidpoint = interpolateTangentPlateVelocity(
-                        grid, workspace.cellPlateVelocityVectors, midpointDirection, triangleHint);
-                    const core::Vector3Double departureDirection = core::normalizeVector(core::addVectors(
-                        cellDirection, core::scaleVector(velocityMidpoint, (-durationSeconds) / planetRadiusMeters)));
-                    const auto departureLocation =
-                        world::voronoiSphere::locateDelaunayBarycentricWithHint(grid, departureDirection, triangleHint);
+                    const bool cellHasMotion = velocityStart.coordinateX != 0.0 || velocityStart.coordinateY != 0.0 ||
+                                               velocityStart.coordinateZ != 0.0;
+                    if (cellHasMotion) {
+                        originModified = true;
+                        const core::Vector3Double midpointDirection = core::normalizeVector(core::addVectors(
+                            cellDirection,
+                            core::scaleVector(velocityStart, (-0.5 * durationSeconds) / planetRadiusMeters)));
+                        const core::Vector3Double velocityMidpoint = interpolateTangentPlateVelocity(
+                            grid, workspace.cellPlateVelocityVectors, midpointDirection, triangleHint);
+                        const core::Vector3Double departureDirection = core::normalizeVector(core::addVectors(
+                            cellDirection,
+                            core::scaleVector(velocityMidpoint, (-durationSeconds) / planetRadiusMeters)));
+                        const auto departureLocation = world::voronoiSphere::locateDelaunayBarycentricWithHint(
+                            grid, departureDirection, triangleHint);
 
-                    std::uint32_t dominantSolidGeneration = std::numeric_limits<std::uint32_t>::max();
-                    double dominantWeight = -1.0;
-                    for (std::size_t corner = 0U; corner < 3U; ++corner) {
-                        const std::uint32_t vertex = departureLocation.vertexCellIndices[corner];
-                        const std::uint32_t vertexGeneration = sourceGenerationIdentifier[vertex];
-                        if ((vertexGeneration & 1U) != 0U) {
-                            continue;
-                        }
-                        double totalGenerationWeight = 0.0;
-                        for (std::size_t probe = 0U; probe < 3U; ++probe) {
-                            if (sourceGenerationIdentifier[departureLocation.vertexCellIndices[probe]] ==
-                                vertexGeneration) {
-                                totalGenerationWeight += departureLocation.barycentricWeights[probe];
-                            }
-                        }
-                        if (totalGenerationWeight > dominantWeight) {
-                            dominantWeight = totalGenerationWeight;
-                            dominantSolidGeneration = vertexGeneration;
-                        }
-                    }
-
-                    if (dominantSolidGeneration != std::numeric_limits<std::uint32_t>::max()) {
-                        advectedGeneration = dominantSolidGeneration;
-                        const bool allMatch = sourceGenerationIdentifier[departureLocation.vertexCellIndices[0U]] ==
-                                                  dominantSolidGeneration &&
-                                              sourceGenerationIdentifier[departureLocation.vertexCellIndices[1U]] ==
-                                                  dominantSolidGeneration &&
-                                              sourceGenerationIdentifier[departureLocation.vertexCellIndices[2U]] ==
-                                                  dominantSolidGeneration;
-
-                        double matchingWeightSum = 0.0;
-                        double blendedFluence = 0.0;
-                        double blendedBurial = 0.0;
-                        double blendedOptical = 0.0;
-                        core::Vector3Double blendedOrigin{};
-                        std::uint32_t anchorVertex = departureLocation.nearestCellIndex;
-                        double bestAnchorWeight = -1.0;
-                        std::uint32_t donorTrackVertex = departureLocation.nearestCellIndex;
-                        double bestDonorScore = -1.0;
-
+                        std::uint32_t dominantSolidGeneration = std::numeric_limits<std::uint32_t>::max();
+                        double dominantWeight = -1.0;
                         for (std::size_t corner = 0U; corner < 3U; ++corner) {
                             const std::uint32_t vertex = departureLocation.vertexCellIndices[corner];
-                            if (sourceGenerationIdentifier[vertex] != dominantSolidGeneration) {
+                            const std::uint32_t vertexGeneration = sourceGenerationIdentifier[vertex];
+                            if ((vertexGeneration & 1U) != 0U) {
                                 continue;
                             }
-                            const double weight = departureLocation.barycentricWeights[corner];
-                            matchingWeightSum += weight;
-                            const double vertexFluence = std::max(static_cast<double>(sourceFluence[vertex]), 0.0);
-                            blendedFluence += weight * vertexFluence;
-                            blendedBurial += weight * std::max(static_cast<double>(sourceBurial[vertex]), 0.0);
-                            blendedOptical += weight * readPriorDegradationOpticalDepth(sourceTracks[vertex],
-                                                                                        sourceDegradation[vertex]);
-                            const core::Vector3Double vertexOrigin = readSourceOrigin(vertex);
-                            blendedOrigin = core::addVectors(blendedOrigin, core::scaleVector(vertexOrigin, weight));
-                            if (weight > bestAnchorWeight) {
-                                bestAnchorWeight = weight;
-                                anchorVertex = vertex;
+                            double totalGenerationWeight = 0.0;
+                            for (std::size_t probe = 0U; probe < 3U; ++probe) {
+                                if (sourceGenerationIdentifier[departureLocation.vertexCellIndices[probe]] ==
+                                    vertexGeneration) {
+                                    totalGenerationWeight += departureLocation.barycentricWeights[probe];
+                                }
                             }
-                            const double donorScore = weight * std::max(vertexFluence, 1.0e-12);
-                            if (donorScore > bestDonorScore) {
-                                bestDonorScore = donorScore;
-                                donorTrackVertex = vertex;
+                            if (totalGenerationWeight > dominantWeight) {
+                                dominantWeight = totalGenerationWeight;
+                                dominantSolidGeneration = vertexGeneration;
                             }
                         }
 
-                        if (matchingWeightSum > 1.0e-12) {
-                            advectedFluence = blendedFluence / matchingWeightSum;
-                            advectedBurial = blendedBurial / matchingWeightSum;
-                            advectedOpticalDepth = blendedOptical / matchingWeightSum;
-                            if (allMatch && core::computeDotProduct(blendedOrigin, blendedOrigin) > 1.0e-12) {
-                                advectedOrigin = core::normalizeVector(blendedOrigin);
-                            } else {
-                                advectedOrigin = crustalImpacts::rotateDirectionMinimal(
-                                    grid.cellDirections[anchorVertex], readSourceOrigin(anchorVertex),
-                                    departureDirection);
+                        if (dominantSolidGeneration != std::numeric_limits<std::uint32_t>::max()) {
+                            advectedGeneration = dominantSolidGeneration;
+                            const bool allMatch = sourceGenerationIdentifier[departureLocation.vertexCellIndices[0U]] ==
+                                                      dominantSolidGeneration &&
+                                                  sourceGenerationIdentifier[departureLocation.vertexCellIndices[1U]] ==
+                                                      dominantSolidGeneration &&
+                                                  sourceGenerationIdentifier[departureLocation.vertexCellIndices[2U]] ==
+                                                      dominantSolidGeneration;
+
+                            double matchingWeightSum = 0.0;
+                            double blendedFluence = 0.0;
+                            double blendedBurial = 0.0;
+                            double blendedOptical = 0.0;
+                            core::Vector3Double blendedOrigin{};
+                            std::uint32_t anchorVertex = departureLocation.nearestCellIndex;
+                            double bestAnchorWeight = -1.0;
+                            std::uint32_t donorTrackVertex = departureLocation.nearestCellIndex;
+                            double bestDonorScore = -1.0;
+
+                            for (std::size_t corner = 0U; corner < 3U; ++corner) {
+                                const std::uint32_t vertex = departureLocation.vertexCellIndices[corner];
+                                if (sourceGenerationIdentifier[vertex] != dominantSolidGeneration) {
+                                    continue;
+                                }
+                                const double weight = departureLocation.barycentricWeights[corner];
+                                matchingWeightSum += weight;
+                                const double vertexFluence = std::max(static_cast<double>(sourceFluence[vertex]), 0.0);
+                                blendedFluence += weight * vertexFluence;
+                                blendedBurial += weight * std::max(static_cast<double>(sourceBurial[vertex]), 0.0);
+                                blendedOptical += weight * readPriorDegradationOpticalDepth(sourceTracks[vertex],
+                                                                                            sourceDegradation[vertex]);
+                                const core::Vector3Double vertexOrigin = readSourceOrigin(vertex);
+                                blendedOrigin =
+                                    core::addVectors(blendedOrigin, core::scaleVector(vertexOrigin, weight));
+                                if (weight > bestAnchorWeight) {
+                                    bestAnchorWeight = weight;
+                                    anchorVertex = vertex;
+                                }
+                                const double donorScore = weight * std::max(vertexFluence, 1.0e-12);
+                                if (donorScore > bestDonorScore) {
+                                    bestDonorScore = donorScore;
+                                    donorTrackVertex = vertex;
+                                }
                             }
-                            advectedTrack = sourceTracks[donorTrackVertex];
-                            synchronizeTrackToAdvectedEndpoints(advectedTrack, advectedFluence, advectedBurial,
-                                                                advectedOpticalDepth);
+
+                            if (matchingWeightSum > 1.0e-12) {
+                                advectedFluence = blendedFluence / matchingWeightSum;
+                                advectedBurial = blendedBurial / matchingWeightSum;
+                                advectedOpticalDepth = blendedOptical / matchingWeightSum;
+                                if (allMatch && core::computeDotProduct(blendedOrigin, blendedOrigin) > 1.0e-12) {
+                                    advectedOrigin = core::normalizeVector(blendedOrigin);
+                                } else {
+                                    advectedOrigin = crustalImpacts::rotateDirectionMinimal(
+                                        grid.cellDirections[anchorVertex], readSourceOrigin(anchorVertex),
+                                        departureDirection);
+                                }
+                                advectedTrack = sourceTracks[donorTrackVertex];
+                                synchronizeTrackToAdvectedEndpoints(advectedTrack, advectedFluence, advectedBurial,
+                                                                    advectedOpticalDepth);
+                            }
+                        } else {
+                            advectedOrigin = cellDirection;
+                            advectedFluence = 0.0;
+                            advectedBurial = 0.0;
+                            advectedOpticalDepth = 0.0;
+                            advectedTrack = crustalImpacts::CellImpactHistoryTrack{};
                         }
-                    } else {
-                        advectedOrigin = cellDirection;
-                        advectedFluence = 0.0;
-                        advectedBurial = 0.0;
-                        advectedOpticalDepth = 0.0;
-                        advectedTrack = crustalImpacts::CellImpactHistoryTrack{};
                     }
                 }
 
@@ -323,6 +336,7 @@ std::expected<void, std::string> advectAndRelaxColumnImpactCatalog(
                     if (survival <= completeResurfacingSurvivalThreshold) {
                         advectedGeneration += 2U;
                         advectedOrigin = cellDirection;
+                        originModified = true;
                         advectedFluence = 0.0;
                         advectedBurial = 0.0;
                         advectedOpticalDepth = 0.0;
@@ -347,15 +361,26 @@ std::expected<void, std::string> advectAndRelaxColumnImpactCatalog(
                     advectedOpticalDepth + std::max(0.0, tectonicOpticalIncrement) + resurfacingOpticalIncrement;
 
                 catalog.cellSurfaceGenerationId[cellIndex] = advectedGeneration;
-                catalog.cellMaterialOriginX[cellIndex] = static_cast<float>(advectedOrigin.coordinateX);
-                catalog.cellMaterialOriginY[cellIndex] = static_cast<float>(advectedOrigin.coordinateY);
-                catalog.cellMaterialOriginZ[cellIndex] = static_cast<float>(advectedOrigin.coordinateZ);
+                if (originModified) {
+                    catalog.cellMaterialOriginX[cellIndex] = static_cast<float>(advectedOrigin.coordinateX);
+                    catalog.cellMaterialOriginY[cellIndex] = static_cast<float>(advectedOrigin.coordinateY);
+                    catalog.cellMaterialOriginZ[cellIndex] = static_cast<float>(advectedOrigin.coordinateZ);
+                } else {
+                    catalog.cellMaterialOriginX[cellIndex] = sourceOriginX[cellIndex];
+                    catalog.cellMaterialOriginY[cellIndex] = sourceOriginY[cellIndex];
+                    catalog.cellMaterialOriginZ[cellIndex] = sourceOriginZ[cellIndex];
+                }
                 catalog.cellImpactFluencePerSquareKilometer[cellIndex] = static_cast<float>(updatedFluence);
                 catalog.cellImpactBurialDepthMeters[cellIndex] = static_cast<float>(updatedBurial);
                 catalog.cellImpactDegradation[cellIndex] =
                     static_cast<float>(std::clamp(1.0 - std::exp(-std::min(updatedOpticalDepth, 60.0)), 0.0, 1.0));
                 if (addedFluence > 0.0 || eruptiveBurialIncrement > 0.0 || tectonicOpticalIncrement > 0.0 ||
                     resurfacingOpticalIncrement > 0.0) {
+                    if (advectedTrack.knotCount == 0U &&
+                        (advectedFluence > 0.0 || advectedBurial > 0.0 || advectedOpticalDepth > 0.0)) {
+                        crustalImpacts::appendCellImpactHistoryKnot(advectedTrack, advectedFluence, advectedBurial,
+                                                                    advectedOpticalDepth);
+                    }
                     crustalImpacts::appendCellImpactHistoryKnot(advectedTrack, updatedFluence, updatedBurial,
                                                                 updatedOpticalDepth);
                 }

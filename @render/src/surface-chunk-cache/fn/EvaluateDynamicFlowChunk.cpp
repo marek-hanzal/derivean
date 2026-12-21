@@ -44,11 +44,13 @@ void buildDynamicChunkBase(CachedDynamicChunkBase& baseOutput, glm::vec4 chunk, 
             computeSurfaceChartDirection(explorer, origin + centerCell * spacingMeters, radiusMeters);
         float blendBaseTemperature = 0.0f;
         float blendBaseMoltenBulkTemperature = 0.0f;
+        engine::surfaceExplorer::ImpactCraterOpticalState craterOpticalState{};
         if (planetary != nullptr) {
             const auto sample = samplePlanetarySurfaceWithHint(*planetary, direction, hintTriangleIndex, &elevationOut);
             blendBaseTemperature = sample.surfaceTemperatureKelvin;
             blendBaseMoltenBulkTemperature =
                 static_cast<float>(resolvePlanetarySampleMoltenBulkTemperatureKelvin(sample, &localFlow));
+            craterOpticalState = sample.impactCraterOptical;
             cellOut = {sample.column, sample.surfaceTemperatureKelvin, sample.matteAlbedoRgb,
                        packSurfaceMatteAlbedoToSafeFloat(sample.matteAlbedoRgb),
                        makeStratigraphicWallProfile(sample.stratigraphy)};
@@ -63,7 +65,7 @@ void buildDynamicChunkBase(CachedDynamicChunkBase& baseOutput, glm::vec4 chunk, 
             glm::vec3 craterAlbedoRgb = cellOut.matteAlbedoRgb;
             if (engine::surfaceBolides::applyLiveBolideCraterLedgerOverlay(
                     *relief.liveBolideCraters, direction, elevationOut, craterTemperatureKelvin, craterAlbedoRgb,
-                    includeDepositedBolideVoxels)) {
+                    includeDepositedBolideVoxels, &craterOpticalState)) {
                 blendBaseTemperature = craterTemperatureKelvin;
                 cellOut.column = makeSurfaceVoxelColumn(elevationOut);
                 cellOut.surfaceTemperatureKelvin = craterTemperatureKelvin;

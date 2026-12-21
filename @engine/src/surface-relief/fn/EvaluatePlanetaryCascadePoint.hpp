@@ -72,7 +72,7 @@ inline void applyImpactCraterCatalogEvaluation(const PlanetarySurfaceRelief& rel
     }
     applyAuthoritativeImpactCraterOverlay(*relief.grid, *relief.impactCatalog, *relief.impactSpatialIndex, direction,
                                           nearestCellIndex, evaluationInOut.elevationMeters,
-                                          &evaluationInOut.matteAlbedoRgb);
+                                          &evaluationInOut.matteAlbedoRgb, &evaluationInOut.impactCraterOptical);
 }
 
 [[nodiscard]] inline UnifiedCrustalPointEvaluation evaluatePlanetarySurfacePointWithCascade(

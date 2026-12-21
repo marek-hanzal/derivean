@@ -21,6 +21,7 @@ struct ImpactCraterRecord {
     float impactAngleRadians = 0.78539819F;
     float impactAzimuthRadians = 0.0F;
     std::uint32_t hostCellIndex = 0U;
+    std::uint64_t morphologySeed = 0U;
     std::uint64_t historyEventIdentifier = 0U;
     std::uint64_t causeEventIdentifier = 0U;
 

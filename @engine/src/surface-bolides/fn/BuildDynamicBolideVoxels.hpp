@@ -22,7 +22,7 @@ namespace derivean::engine::surfaceBolides {
 // and Maxwell (1977) gravity-regime excavation duration.
 [[nodiscard]] PersistentBolideCraterEdit buildPersistentBolideCraterEdit(
     const UpcomingBolideForecast& forecast, double planetRadiusMeters, double ambientSurfaceTemperatureKelvin,
-    const glm::vec3& targetMatteAlbedoRgb, const simulation::crustalImpacts::BolideSpeciesCatalog& speciesCatalog,
+    const simulation::crustalImpacts::BolideSpeciesCatalog& speciesCatalog,
     double surfaceGravityMetersPerSecondSquared = 9.81) noexcept;
 
 // Exact index range of newly spawned ejecta after any cap-driven pruning of older active fragments (E1).

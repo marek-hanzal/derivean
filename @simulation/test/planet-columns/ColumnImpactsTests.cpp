@@ -1,8 +1,9 @@
-// Cohesive deep-time column-impacts regression suite (~1438 lines): verifies gravity-consistent crater volume
+// Cohesive deep-time column-impacts regression suite (~3000 lines): verifies gravity-consistent crater volume
 // conservation, molten-vs-solid metallic iron constituent conservation, kinetic-energy/momentum/escaped-mass closure,
 // magma-ocean Step 0 phase transition coupling, Nyquist center/edge/vertex basin excavation, O'Neill plate cracking
 // timestamps and fracture history emission, smooth shock-skin continuity, >120 deg 1T==4T RK2 rigid-rotation advection,
-// dt-independent physical resurfacing, strict malformed catalog & zero-capacity rejection, and Stage 1/2 eviction.
+// dt-independent physical resurfacing, strict malformed catalog & zero-capacity rejection, Stage 1/2 eviction, and
+// volume-conserving physical crater aftermath morphology & fluence-gated gardened regolith continuity.
 #include "SimulationTestSupport.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -11,6 +12,10 @@
 #include "column-impacts/fn/EvolveColumnImpacts.hpp"
 #include "column-impacts/fn/EvolveMacroCraterCatalog.hpp"
 #include "column-thermal/fn/EvolveColumnThermal.hpp"
+#include "crustal-impacts/fn/BuildImpactCraterSpatialIndex.hpp"
+#include "crustal-impacts/fn/EvaluateCraterAftermathMorphology.hpp"
+#include "crustal-impacts/fn/EvaluateImpactCraterCatalog.hpp"
+#include "crustal-impacts/fn/EvaluateImpactGardenedRegolith.hpp"
 #include "crustal-impacts/fn/GenerateBolideImpactStream.hpp"
 #include "crustal-impacts/fn/MaterialCoordinateMapping.hpp"
 #include "history/schema/HistoryEventRecord.hpp"
@@ -1417,6 +1422,1565 @@ void checkLateEpochShortStepsAndPhaseCrossingProjectileRefinement(int& failures)
         "Seed-42 projectile #14 at 2164.972 yr forms a ~25 km load-bearing solid crater matching refined control");
 }
 
+void checkCraterAftermathMorphologyVolumeAndGardenedRegolith(int& failures) {
+    // 1. Exact analytical zero-net-volume radial kernel & multi-seed (32 seeds) angular cleaved rock block balance.
+    double radialKernelIntegral = 0.0;
+    constexpr std::uint32_t radialSampleCount = 128U;
+    for (std::uint32_t sampleIndex = 0U; sampleIndex < radialSampleCount; ++sampleIndex) {
+        const double radius = (static_cast<double>(sampleIndex) + 0.5) / static_cast<double>(radialSampleCount);
+        radialKernelIntegral += crustalImpacts::evaluateZeroNetVolumeRadialKernel(radius * radius, 0.48) * radius /
+                                static_cast<double>(radialSampleCount);
+    }
+    requireSimulationNear(failures, "Zero-net-volume radial kernel polar integral", radialKernelIntegral, 0.0, 1.0e-4,
+                          "dimensionless");
+    requireSimulationNear(failures, "Zero-net-volume radial kernel center peak",
+                          crustalImpacts::evaluateZeroNetVolumeRadialKernel(0.0, 0.48), 1.0, 1.0e-12, "dimensionless");
+    requireSimulationCondition(failures, crustalImpacts::evaluateZeroNetVolumeRadialKernel(1.0, 0.48) == 0.0,
+                               "Zero-net-volume radial kernel vanishes identically at support edge");
+
+    double worstRelativeBlockVolumeError = 0.0;
+    double meanRelativeBlockVolumeError = 0.0;
+    double worstBoundaryValue = 0.0;
+    constexpr std::uint32_t blockSeedCount = 32U;
+    constexpr std::uint32_t gridSide = 64U;
+    const double cellStep = 2.0 / static_cast<double>(gridSide);
+    const double cellArea = cellStep * cellStep;
+    for (std::uint32_t seedIndex = 0U; seedIndex < blockSeedCount; ++seedIndex) {
+        const std::uint64_t seed = crustalImpacts::advanceDeterministicImpactHash(
+            0x123456789ABCDEF0ULL ^ (static_cast<std::uint64_t>(seedIndex) * 0x9E3779B97F4A7C15ULL));
+        double blockNetVolume = 0.0;
+        double blockPositiveVolume = 0.0;
+        for (std::uint32_t row = 0U; row < gridSide; ++row) {
+            const double coordinateY = -1.0 + (static_cast<double>(row) + 0.5) * cellStep;
+            for (std::uint32_t column = 0U; column < gridSide; ++column) {
+                const double coordinateX = -1.0 + (static_cast<double>(column) + 0.5) * cellStep;
+                double heightFactor = 0.0;
+                double interior = 0.0;
+                crustalImpacts::evaluateAngularCleavedBlockKernel(coordinateX, coordinateY, 0.46, seed, heightFactor,
+                                                                  interior);
+                blockNetVolume += heightFactor * cellArea;
+                if (heightFactor > 0.0) {
+                    blockPositiveVolume += heightFactor * cellArea;
+                }
+            }
+        }
+        const double relativeError = blockPositiveVolume > 0.0 ? (blockNetVolume / blockPositiveVolume) : 1.0;
+        worstRelativeBlockVolumeError = std::max(worstRelativeBlockVolumeError, std::abs(relativeError));
+        meanRelativeBlockVolumeError += relativeError / static_cast<double>(blockSeedCount);
+        for (std::uint32_t rayIndex = 0U; rayIndex < 32U; ++rayIndex) {
+            const double angle = (2.0 * std::numbers::pi * static_cast<double>(rayIndex)) / 32.0;
+            double edgeHeight = 0.0;
+            double edgeInterior = 0.0;
+            crustalImpacts::evaluateAngularCleavedBlockKernel(0.999999 * std::cos(angle), 0.999999 * std::sin(angle),
+                                                              0.46, seed, edgeHeight, edgeInterior);
+            worstBoundaryValue = std::max(worstBoundaryValue, std::abs(edgeHeight));
+        }
+    }
+    requireSimulationCondition(
+        failures,
+        worstRelativeBlockVolumeError < 0.015 && std::abs(meanRelativeBlockVolumeError) < 0.005 &&
+            worstBoundaryValue < 1.0e-6,
+        "32-seed angular cleaved rock blocks balance 2D volume (< 1.5% worst, < 0.5% mean) with zero edge cliff");
+
+    // 2. Non-axisymmetry, pullback-Jacobian volume conservation (< 0.3%), secondary-pit azimuth continuity, burial
+    //    continuity across 0+ and effectiveExcavation+, advection invariance, and live ejecta-scale conservation.
+    constexpr double gravity = crustalImpacts::earthReferenceSurfaceGravityMetersPerSecondSquared;
+    const auto verifyAftermathCrater = [&](double diameterMeters, double impactAngleRadians,
+                                           bool checkVerticalNonAxisymmetry) {
+        const auto dimensions = crustalImpacts::computeVolumeConservingCraterDimensions(diameterMeters, gravity);
+        const core::Vector3Double birthDirection{0.0, 1.0, 0.0};
+        const crustalImpacts::ImpactCraterRecord crater{
+            .centerDirectionX = 0.0F,
+            .centerDirectionY = 1.0F,
+            .centerDirectionZ = 0.0F,
+            .rimRadiusMeters = static_cast<float>(dimensions.rimRadiusMeters),
+            .excavationDepthMeters = static_cast<float>(dimensions.excavationDepthMeters),
+            .rimHeightMeters = static_cast<float>(dimensions.rimHeightMeters),
+            .centralUpliftHeightMeters = static_cast<float>(dimensions.centralUpliftHeightMeters),
+            .complexityBlend = static_cast<float>(dimensions.complexityBlend),
+            .impactAngleRadians = static_cast<float>(impactAngleRadians),
+            .impactAzimuthRadians = 0.73F,
+            .morphologySeed = crustalImpacts::computeImmutableBirthMorphologySeed(
+                birthDirection, dimensions.rimRadiusMeters, impactAngleRadians, 0.73),
+        };
+        const auto geometry = crustalImpacts::prepareObliqueCraterGeometry(crater);
+
+        if (checkVerticalNonAxisymmetry) {
+            double minimumRimElevation = 1.0e9;
+            double maximumRimElevation = -1.0e9;
+            for (std::uint32_t sampleIndex = 0U; sampleIndex < 64U; ++sampleIndex) {
+                const double angle = (2.0 * std::numbers::pi * static_cast<double>(sampleIndex)) / 64.0;
+                const auto rimSample = crustalImpacts::evaluateCraterAftermathProfileWithGeometry(
+                    crater, geometry, dimensions.rimRadiusMeters * std::cos(angle),
+                    dimensions.rimRadiusMeters * std::sin(angle), gravity);
+                minimumRimElevation = std::min(minimumRimElevation, rimSample.elevationDeltaMeters);
+                maximumRimElevation = std::max(maximumRimElevation, rimSample.elevationDeltaMeters);
+            }
+            requireSimulationCondition(failures,
+                                       (maximumRimElevation - minimumRimElevation) > 0.25 * dimensions.rimHeightMeters,
+                                       "Vertical 90-degree crater exhibits polygonal rim irregularity around azimuth");
+            const auto verifyFiniteDifferenceSlopes = [&](double probeAlongMeters, double probeCrossMeters) {
+                const auto slopeProbe = crustalImpacts::evaluateCraterAftermathProfileWithGeometry(
+                    crater, geometry, probeAlongMeters, probeCrossMeters, gravity);
+                constexpr double stepMeters = 2.0e-3;
+                const double elevationPlusX =
+                    crustalImpacts::evaluateCraterAftermathProfileWithGeometry(
+                        crater, geometry, probeAlongMeters + stepMeters, probeCrossMeters, gravity, 1.0, false)
+                        .elevationDeltaMeters;
+                const double elevationMinusX =
+                    crustalImpacts::evaluateCraterAftermathProfileWithGeometry(
+                        crater, geometry, probeAlongMeters - stepMeters, probeCrossMeters, gravity, 1.0, false)
+                        .elevationDeltaMeters;
+                const double elevationPlusY =
+                    crustalImpacts::evaluateCraterAftermathProfileWithGeometry(
+                        crater, geometry, probeAlongMeters, probeCrossMeters + stepMeters, gravity, 1.0, false)
+                        .elevationDeltaMeters;
+                const double elevationMinusY =
+                    crustalImpacts::evaluateCraterAftermathProfileWithGeometry(
+                        crater, geometry, probeAlongMeters, probeCrossMeters - stepMeters, gravity, 1.0, false)
+                        .elevationDeltaMeters;
+                const double finiteAlongSlope = (elevationPlusX - elevationMinusX) / (2.0 * stepMeters);
+                const double finiteCrossSlope = (elevationPlusY - elevationMinusY) / (2.0 * stepMeters);
+                requireSimulationNear(failures, "Aftermath downrange slope matches independent central difference",
+                                      slopeProbe.downrangeSlopeMetersPerMeter, finiteAlongSlope, 1.0e-2, "m/m");
+                requireSimulationNear(failures, "Aftermath crossrange slope matches independent central difference",
+                                      slopeProbe.crossrangeSlopeMetersPerMeter, finiteCrossSlope, 1.0e-2, "m/m");
+            };
+            verifyFiniteDifferenceSlopes(66.0, 0.0);
+            verifyFiniteDifferenceSlopes(50.0, 18.0);
+
+            // Codex P1 #1 exact repro: flooded simple crater floor stays strictly level across azimuth (zero warp).
+            auto floodedSimple = crater;
+            floodedSimple.burialFillMeters = 10.0F;
+            const auto floodedA = crustalImpacts::evaluateCraterAftermathProfileWithGeometry(
+                floodedSimple, geometry, 16.2 * std::cos(1.4), 16.2 * std::sin(1.4), gravity, 1.0, false);
+            const auto floodedB = crustalImpacts::evaluateCraterAftermathProfileWithGeometry(
+                floodedSimple, geometry, 16.2 * std::cos(2.1), 16.2 * std::sin(2.1), gravity, 1.0, false);
+            requireSimulationNear(failures, "Flooded 120 m crater floor stays strictly level across azimuth",
+                                  floodedA.elevationDeltaMeters, floodedB.elevationDeltaMeters, 1.0e-5, "m");
+            requireSimulationNear(failures, "Flooded 120 m crater floor matches exact analytical flood level",
+                                  floodedA.elevationDeltaMeters, -dimensions.excavationDepthMeters + 10.0, 1.0e-3, "m");
+        } else {
+            // Local P1 #1 & P3 #5 exact repros: complex crater floor never plunges > 1.12x depth and 50%/85%/90%
+            // mare-flooded floors (including u = 0.85 inner wall at 90% flood) stay strictly level without leakage.
+            const double effectiveComplexDepth =
+                dimensions.excavationDepthMeters *
+                (geometry.isElliptical ? (geometry.semiMinorAxisMeters / geometry.rimRadiusMeters) : 1.0);
+            double minimumUnburiedInterior = 0.0;
+            for (int radiusPercent = 15; radiusPercent <= 45; radiusPercent += 5) {
+                const double radiusFraction = 0.01 * static_cast<double>(radiusPercent);
+                for (int angleIndex = 0; angleIndex < 16; ++angleIndex) {
+                    const double angle = (2.0 * std::numbers::pi * static_cast<double>(angleIndex)) / 16.0;
+                    const auto interiorSample = crustalImpacts::evaluateCraterAftermathProfileWithGeometry(
+                        crater, geometry, radiusFraction * geometry.semiMajorAxisMeters * std::cos(angle),
+                        radiusFraction * geometry.semiMinorAxisMeters * std::sin(angle), gravity, 1.0, false);
+                    minimumUnburiedInterior = std::min(minimumUnburiedInterior, interiorSample.elevationDeltaMeters);
+                }
+            }
+            requireSimulationCondition(failures, minimumUnburiedInterior >= -1.12 * effectiveComplexDepth,
+                                       "Unburied complex crater interior avoids radial-Jacobian floor trenching");
+
+            for (const double floodFraction : {0.50, 0.85, 0.90}) {
+                auto floodedComplex = crater;
+                const double floodMeters = floodFraction * effectiveComplexDepth;
+                floodedComplex.burialFillMeters = static_cast<float>(floodMeters);
+                const double expectedFloodLevel = -effectiveComplexDepth + floodMeters;
+                double maximumFloodDeviation = 0.0;
+                const std::array<double, 4U> probeRadii = floodFraction >= 0.89
+                                                              ? std::array<double, 4U>{0.20, 0.35, 0.55, 0.68}
+                                                              : std::array<double, 4U>{0.18, 0.28, 0.38, 0.44};
+                for (const double probeRadius : probeRadii) {
+                    for (int angleIndex = 0; angleIndex < 16; ++angleIndex) {
+                        const double angle = (2.0 * std::numbers::pi * static_cast<double>(angleIndex)) / 16.0;
+                        const auto floodSample = crustalImpacts::evaluateCraterAftermathProfileWithGeometry(
+                            floodedComplex, geometry, probeRadius * geometry.semiMajorAxisMeters * std::cos(angle),
+                            probeRadius * geometry.semiMinorAxisMeters * std::sin(angle), gravity, 1.0, false);
+                        maximumFloodDeviation = std::max(
+                            maximumFloodDeviation, std::abs(floodSample.elevationDeltaMeters - expectedFloodLevel));
+                    }
+                }
+                requireSimulationCondition(
+                    failures, maximumFloodDeviation < 0.5,
+                    "Mare-flooded 20 km complex crater lake stays level without warp or rim-crest leakage");
+            }
+
+            // Codex P1 #1 & P3: shallow 1 m, 5 m, 10 m flooding on 20 km oblique complex crater must NEVER dip below
+            // the lava lake level, adds strictly positive monotonic fill volume (integrated as flooded - unburied at
+            // identical grid points so it is refinement-invariant), and clears exposedOpticalExcavationDepthMeters on
+            // submerged floors (Codex P2 #4).
+            double previousAddedLavaVolume = 0.0;
+            for (const double shallowFloodMeters : {1.0, 5.0, 10.0}) {
+                auto shallowCrater = crater;
+                shallowCrater.burialFillMeters = static_cast<float>(shallowFloodMeters);
+                const double expectedFloodLevel = -effectiveComplexDepth + shallowFloodMeters;
+                double minimumFloodHeight = 1.0e9;
+                double maximumSubmergedOpticalDepth = 0.0;
+                for (const auto& [probeAlong, probeCross] :
+                     std::array<std::pair<double, double>, 2U>{{{4242.14, -1888.72}, {4669.25, -203.86}}}) {
+                    const auto sample = crustalImpacts::evaluateCraterAftermathProfileWithGeometry(
+                        shallowCrater, geometry, probeAlong, probeCross, gravity, 1.0, false);
+                    minimumFloodHeight = std::min(minimumFloodHeight, sample.elevationDeltaMeters);
+                    if (shallowFloodMeters >= 5.0) {
+                        maximumSubmergedOpticalDepth =
+                            std::max(maximumSubmergedOpticalDepth, sample.exposedOpticalExcavationDepthMeters);
+                    }
+                }
+                double addedLavaFillVolume = 0.0;
+                constexpr std::uint32_t floodRadialBins = 96U;
+                constexpr std::uint32_t floodAzimuthBins = 96U;
+                const double floodRadialStep = geometry.outerMultiple / static_cast<double>(floodRadialBins);
+                const double floodAzimuthStep = (2.0 * std::numbers::pi) / static_cast<double>(floodAzimuthBins);
+                for (std::uint32_t radialIndex = 0U; radialIndex < floodRadialBins; ++radialIndex) {
+                    const double radius = (static_cast<double>(radialIndex) + 0.5) * floodRadialStep;
+                    const double area = geometry.rimRadiusMeters * geometry.rimRadiusMeters * radius * floodRadialStep *
+                                        floodAzimuthStep;
+                    for (std::uint32_t azimuthIndex = 0U; azimuthIndex < floodAzimuthBins; ++azimuthIndex) {
+                        const double angle = (static_cast<double>(azimuthIndex) + 0.5) * floodAzimuthStep;
+                        const double downrange = radius * geometry.semiMajorAxisMeters * std::cos(angle);
+                        const double crossrange = radius * geometry.semiMinorAxisMeters * std::sin(angle);
+                        const auto floodedSample = crustalImpacts::evaluateCraterAftermathProfileWithGeometry(
+                            shallowCrater, geometry, downrange, crossrange, gravity, 1.0, false);
+                        const auto unburiedSample = crustalImpacts::evaluateCraterAftermathProfileWithGeometry(
+                            crater, geometry, downrange, crossrange, gravity, 1.0, false);
+                        addedLavaFillVolume +=
+                            (floodedSample.elevationDeltaMeters - unburiedSample.elevationDeltaMeters) * area;
+                        if (radius < 0.85) {
+                            minimumFloodHeight = std::min(minimumFloodHeight, floodedSample.elevationDeltaMeters);
+                        }
+                    }
+                }
+                requireSimulationCondition(failures, minimumFloodHeight >= expectedFloodLevel - 1.0e-5,
+                                           "Shallow 1/5/10 m mare flooding never dips below analytical flood surface");
+                requireSimulationCondition(
+                    failures, addedLavaFillVolume > 0.0 && addedLavaFillVolume > previousAddedLavaVolume,
+                    "Shallow 1/5/10 m mare flooding adds strictly positive monotonic lava fill volume vs V(0)");
+                if (shallowFloodMeters >= 5.0) {
+                    requireSimulationCondition(
+                        failures, maximumSubmergedOpticalDepth < 1.0e-6,
+                        "Submerged flooded crater floor emits zero exposed optical excavation darkening");
+                }
+                previousAddedLavaVolume = addedLavaFillVolume;
+            }
+
+            // Codex P2 #5: small degraded crater (D = 50 m, degradation = 0.95 -> totalRelief < 1.0 m) fades ALL
+            // optical channels smoothly to zero as burialFill -> totalRelief (no max(totalRelief, 1.0) cliff).
+            const auto smallDimensions = crustalImpacts::computeVolumeConservingCraterDimensions(50.0, gravity);
+            crustalImpacts::ImpactCraterRecord degradedSmallCrater{};
+            degradedSmallCrater.centerDirectionY = 1.0F;
+            degradedSmallCrater.rimRadiusMeters = static_cast<float>(smallDimensions.rimRadiusMeters);
+            degradedSmallCrater.excavationDepthMeters = static_cast<float>(smallDimensions.excavationDepthMeters);
+            degradedSmallCrater.rimHeightMeters = static_cast<float>(smallDimensions.rimHeightMeters);
+            degradedSmallCrater.impactAngleRadians = static_cast<float>(0.5 * std::numbers::pi);
+            degradedSmallCrater.degradationFraction = 0.95F;
+            degradedSmallCrater.morphologySeed = 0x55AA33CC11EE7799ULL;
+            const double smallTotalRelief =
+                (smallDimensions.excavationDepthMeters + smallDimensions.rimHeightMeters) * 0.05;
+            degradedSmallCrater.burialFillMeters = static_cast<float>(smallTotalRelief - 1.0e-3);
+            const auto smallGeometry = crustalImpacts::prepareObliqueCraterGeometry(degradedSmallCrater);
+            const auto justBeforeFullBurial = crustalImpacts::evaluateCraterAftermathProfileWithGeometry(
+                degradedSmallCrater, smallGeometry, 0.70 * smallGeometry.rimRadiusMeters, 0.0, gravity, 1.0, false);
+            degradedSmallCrater.burialFillMeters = static_cast<float>(smallTotalRelief + 1.0e-3);
+            const auto justAfterFullBurial = crustalImpacts::evaluateCraterAftermathProfileWithGeometry(
+                degradedSmallCrater, smallGeometry, 0.70 * smallGeometry.rimRadiusMeters, 0.0, gravity, 1.0, false);
+            requireSimulationCondition(
+                failures,
+                justBeforeFullBurial.wallTalusFraction < 0.01 && justBeforeFullBurial.boulderCoverage < 0.01 &&
+                    justBeforeFullBurial.brecciaDamageBoost < 0.01 && justAfterFullBurial.wallTalusFraction == 0.0 &&
+                    justAfterFullBurial.elevationDeltaMeters == 0.0,
+                "Sub-meter remaining-relief degraded crater vanishes optically without jump at full burial");
+        }
+
+        // Local P2 #3 & Codex P2 #4: ejectaThicknessMeters is continuous across u = 0.96 & 0.94*outer at scale = 0.15.
+        double maximumScaledEjectaStep = 0.0;
+        const std::array<double, 2U> ejectaCenters{0.96, 0.94 * geometry.outerMultiple};
+        for (const double centerFraction : ejectaCenters) {
+            double previousThickness = -1.0;
+            for (int stepIndex = -10; stepIndex <= 10; ++stepIndex) {
+                const double radiusFraction = centerFraction + 0.001 * static_cast<double>(stepIndex);
+                const auto scaledProbe = crustalImpacts::evaluateCraterAftermathProfileWithGeometry(
+                    crater, geometry, radiusFraction * geometry.semiMajorAxisMeters, 0.0, gravity, 0.15, false);
+                if (previousThickness >= 0.0) {
+                    maximumScaledEjectaStep = std::max(maximumScaledEjectaStep,
+                                                       std::abs(scaledProbe.ejectaThicknessMeters - previousThickness));
+                }
+                previousThickness = scaledProbe.ejectaThicknessMeters;
+            }
+        }
+        requireSimulationCondition(
+            failures, maximumScaledEjectaStep < 0.05 * dimensions.rimHeightMeters,
+            "Live positiveEjectaVolumeScale=0.15 keeps ejectaThicknessMeters continuous across apron boundaries");
+
+        // Codex P2 #6: boulders and wall talus fade smoothly to near-zero as degradation -> 1.0 (no retirement pop).
+        auto retiringCrater = crater;
+        retiringCrater.degradationFraction = 0.999F;
+        double maximumRetiringOptical = 0.0;
+        for (const double probeRadius : {0.55, 0.78, 1.05, 1.35}) {
+            for (int angleIndex = 0; angleIndex < 12; ++angleIndex) {
+                const double angle = (2.0 * std::numbers::pi * static_cast<double>(angleIndex)) / 12.0;
+                const auto retiringSample = crustalImpacts::evaluateCraterAftermathProfileWithGeometry(
+                    retiringCrater, geometry, probeRadius * geometry.semiMajorAxisMeters * std::cos(angle),
+                    probeRadius * geometry.semiMinorAxisMeters * std::sin(angle), gravity, 1.0, false);
+                maximumRetiringOptical = std::max(
+                    {maximumRetiringOptical, retiringSample.boulderCoverage, retiringSample.wallTalusFraction});
+            }
+        }
+        requireSimulationCondition(failures, maximumRetiringOptical < 0.01,
+                                   "Degraded crater boulders and wall talus fade smoothly to zero before retirement");
+
+        // Exact pullback-Jacobian 2D volume conservation for both unscaled (1.0) and live scaled (0.45) ejecta.
+        constexpr std::uint32_t radialBins = 128U;
+        constexpr std::uint32_t azimuthBins = 128U;
+        const double radialStep = geometry.outerMultiple / static_cast<double>(radialBins);
+        const double azimuthStep = (2.0 * std::numbers::pi) / static_cast<double>(azimuthBins);
+        const double smoothPositiveRimVolume =
+            crustalImpacts::computeCraterPositiveRimVolumeCubicMeters(crater, gravity);
+        double signedVolume = 0.0;
+        double scaledSignedVolume = 0.0;
+        double maximumBoulderCoverage = 0.0;
+        double maximumRayIntensity = 0.0;
+        constexpr double liveRimScale = 0.45;
+        for (std::uint32_t radialIndex = 0U; radialIndex < radialBins; ++radialIndex) {
+            const double normalizedRadius = (static_cast<double>(radialIndex) + 0.5) * radialStep;
+            const double areaElement =
+                geometry.rimRadiusMeters * geometry.rimRadiusMeters * normalizedRadius * radialStep * azimuthStep;
+            for (std::uint32_t azimuthIndex = 0U; azimuthIndex < azimuthBins; ++azimuthIndex) {
+                const double angle = (static_cast<double>(azimuthIndex) + 0.5) * azimuthStep;
+                const double downrange = normalizedRadius * geometry.semiMajorAxisMeters * std::cos(angle);
+                const double crossrange = normalizedRadius * geometry.semiMinorAxisMeters * std::sin(angle);
+                const auto sample = crustalImpacts::evaluateCraterAftermathProfileWithGeometry(
+                    crater, geometry, downrange, crossrange, gravity, 1.0);
+                const auto scaledSample = crustalImpacts::evaluateCraterAftermathProfileWithGeometry(
+                    crater, geometry, downrange, crossrange, gravity, liveRimScale);
+                signedVolume += sample.elevationDeltaMeters * areaElement;
+                scaledSignedVolume += scaledSample.elevationDeltaMeters * areaElement;
+                maximumBoulderCoverage = std::max(maximumBoulderCoverage, sample.boulderCoverage);
+                maximumRayIntensity = std::max(maximumRayIntensity, sample.ejectaRayIntensity);
+            }
+        }
+        const double expectedScaledSignedVolume = (liveRimScale - 1.0) * smoothPositiveRimVolume;
+        requireSimulationCondition(
+            failures,
+            smoothPositiveRimVolume > 0.0 && std::abs(signedVolume) < 0.003 * smoothPositiveRimVolume &&
+                std::abs(scaledSignedVolume - expectedScaledSignedVolume) < 0.003 * smoothPositiveRimVolume &&
+                maximumBoulderCoverage > 0.5 && maximumRayIntensity > 0.3,
+            "Pullback-Jacobian aftermath conserves 2D displaced volume (< 0.3%) across full and live-scaled ejecta");
+
+        // Fine-azimuth continuity scan across outer secondary crater rings (zero vertical azimuth cliffs).
+        double maximumSecondaryJumpMeters = 0.0;
+        constexpr std::array<double, 4U> probeRadii{1.44, 1.78, 2.25, 2.68};
+        for (const double probeRadius : probeRadii) {
+            if (probeRadius >= geometry.outerMultiple) {
+                continue;
+            }
+            for (std::uint32_t step = 0U; step < 512U; ++step) {
+                const double angleA = (2.0 * std::numbers::pi * static_cast<double>(step)) / 512.0;
+                const double angleB = angleA + 1.0e-5;
+                const auto sampleA = crustalImpacts::evaluateCraterAftermathProfileWithGeometry(
+                    crater, geometry, probeRadius * geometry.semiMajorAxisMeters * std::cos(angleA),
+                    probeRadius * geometry.semiMinorAxisMeters * std::sin(angleA), gravity);
+                const auto sampleB = crustalImpacts::evaluateCraterAftermathProfileWithGeometry(
+                    crater, geometry, probeRadius * geometry.semiMajorAxisMeters * std::cos(angleB),
+                    probeRadius * geometry.semiMinorAxisMeters * std::sin(angleB), gravity);
+                maximumSecondaryJumpMeters = std::max(
+                    maximumSecondaryJumpMeters, std::abs(sampleB.elevationDeltaMeters - sampleA.elevationDeltaMeters));
+            }
+        }
+        requireSimulationCondition(failures, maximumSecondaryJumpMeters < 0.02 * dimensions.rimHeightMeters,
+                                   "Outer secondary crater rings are azimuthally continuous without vertical cliffs");
+
+        // Rigid tectonic drift invariance: moving centerDirection and azimuth preserves local aftermath identically.
+        auto driftedCrater = crater;
+        const core::Vector3Double driftedCenter = core::normalizeVector({0.0001, 1.0, -0.0002});
+        driftedCrater.centerDirectionX = static_cast<float>(driftedCenter.coordinateX);
+        driftedCrater.centerDirectionY = static_cast<float>(driftedCenter.coordinateY);
+        driftedCrater.centerDirectionZ = static_cast<float>(driftedCenter.coordinateZ);
+        driftedCrater.impactAzimuthRadians = 1.91F;
+        const auto driftedGeometry = crustalImpacts::prepareObliqueCraterGeometry(driftedCrater);
+        const auto localBeforeDrift = crustalImpacts::evaluateCraterAftermathProfileWithGeometry(
+            crater, geometry, 0.9 * geometry.semiMajorAxisMeters, 0.0, gravity);
+        const auto localAfterDrift = crustalImpacts::evaluateCraterAftermathProfileWithGeometry(
+            driftedCrater, driftedGeometry, 0.9 * driftedGeometry.semiMajorAxisMeters, 0.0, gravity);
+        requireSimulationNear(failures, "Crater aftermath morphology is invariant under tectonic plate drift",
+                              localAfterDrift.elevationDeltaMeters, localBeforeDrift.elevationDeltaMeters, 1.0e-9, "m");
+
+        // Vanishing-fillet burial continuity at both burialFill = 0 -> 1 mm and effectiveExcavation -> +1 mm.
+        auto floorBuriedCrater = crater;
+        floorBuriedCrater.burialFillMeters = 1.0e-3F;
+        const auto floorUnburied = crustalImpacts::evaluateCraterAftermathProfileWithGeometry(
+            crater, geometry, 0.46 * geometry.semiMajorAxisMeters * std::cos(2.775074),
+            0.46 * geometry.semiMinorAxisMeters * std::sin(2.775074), gravity);
+        const auto floorTinyBurial = crustalImpacts::evaluateCraterAftermathProfileWithGeometry(
+            floorBuriedCrater, geometry, 0.46 * geometry.semiMajorAxisMeters * std::cos(2.775074),
+            0.46 * geometry.semiMinorAxisMeters * std::sin(2.775074), gravity);
+        requireSimulationNear(failures, "Floor aftermath is continuous across burialFill = 0+",
+                              floorTinyBurial.elevationDeltaMeters, floorUnburied.elevationDeltaMeters, 0.05, "m");
+
+        auto rimThresholdLow = crater;
+        auto rimThresholdHigh = crater;
+        const double depthThreshold =
+            dimensions.excavationDepthMeters *
+            (geometry.isElliptical ? (geometry.semiMinorAxisMeters / geometry.rimRadiusMeters) : 1.0);
+        rimThresholdLow.burialFillMeters = static_cast<float>(depthThreshold);
+        rimThresholdHigh.burialFillMeters = static_cast<float>(depthThreshold + 1.0e-3);
+        const auto rimBeforeExcess = crustalImpacts::evaluateCraterAftermathProfileWithGeometry(
+            rimThresholdLow, geometry, 1.97 * geometry.semiMajorAxisMeters * std::cos(4.607669),
+            1.97 * geometry.semiMinorAxisMeters * std::sin(4.607669), gravity);
+        const auto rimAfterExcess = crustalImpacts::evaluateCraterAftermathProfileWithGeometry(
+            rimThresholdHigh, geometry, 1.97 * geometry.semiMajorAxisMeters * std::cos(4.607669),
+            1.97 * geometry.semiMinorAxisMeters * std::sin(4.607669), gravity);
+        requireSimulationNear(failures, "Rim/apron aftermath is continuous across burialFill == effectiveExcavation",
+                              rimAfterExcess.elevationDeltaMeters, rimBeforeExcess.elevationDeltaMeters, 0.05, "m");
+
+        const auto outerEdgeSample = crustalImpacts::evaluateCraterAftermathProfileWithGeometry(
+            crater, geometry, geometry.outerBoundingRadiusMeters, 0.0, gravity);
+        requireSimulationCondition(failures,
+                                   outerEdgeSample.elevationDeltaMeters == 0.0 &&
+                                       outerEdgeSample.boulderCoverage == 0.0 &&
+                                       outerEdgeSample.ejectaRayIntensity == 0.0,
+                                   "Aftermath crater vanishes identically at outerBoundingRadiusMeters");
+
+        auto fullyBuried = crater;
+        fullyBuried.burialFillMeters =
+            static_cast<float>(dimensions.excavationDepthMeters + dimensions.rimHeightMeters);
+        const auto buriedSample = crustalImpacts::evaluateCraterAftermathProfileWithGeometry(
+            fullyBuried, geometry, dimensions.rimRadiusMeters, 0.0, gravity);
+        requireSimulationCondition(failures,
+                                   buriedSample.elevationDeltaMeters == 0.0 && buriedSample.boulderCoverage == 0.0 &&
+                                       buriedSample.ejectaRayIntensity == 0.0,
+                                   "Fully buried crater emits zero aftermath elevation, boulders, or rays");
+    };
+    verifyAftermathCrater(120.0, 0.5 * std::numbers::pi, true);
+    verifyAftermathCrater(20'000.0, (25.0 / 180.0) * std::numbers::pi, false);
+
+    // 3. Fluence-gated, material-bound impact-gardened regolith: exact zero when unbombarded, linear boundary decay
+    //    without bleeding into F == 0 cells, rigid plate advection, full burial attenuation, and cube-face continuity.
+    planetColumns::PlanetParameters parameters{};
+    parameters.seed = 42U;
+    parameters.subdivisionLevel = 3U;
+    parameters.mixingAmplitude = 0.0;
+    parameters.uniformInsolationControl = true;
+    auto state = planetColumns::initializePlanetColumns(parameters);
+    requireSimulationCondition(failures, state.has_value(), "L3 initializes for gardened regolith test");
+    if (!state) {
+        return;
+    }
+    const auto& grid = *state->grid;
+    const double radiusMeters = state->parameters.referenceRadiusMeters;
+    const auto emptyIndex = crustalImpacts::buildImpactCraterSpatialIndex(grid, radiusMeters, state->impactCraters);
+    const auto unbombarded = crustalImpacts::evaluateImpactGardenedRegolithAtDirection(
+        grid, state->impactCraters, emptyIndex, grid.cellDirections[0U], 0U);
+    requireSimulationCondition(failures,
+                               unbombarded.elevationDeltaMeters == 0.0 && unbombarded.boulderCoverage == 0.0 &&
+                                   unbombarded.ejectaRayIntensity == 0.0 && unbombarded.roughnessVariation == 0.0,
+                               "Unbombarded surface has strictly zero impact-gardened regolith relief");
+
+    // Boundary-triangle test: high-fluence cell 0 (F = 6.0) next to unbombarded cell (F = 0.0) must not bleed > 99%.
+    const std::uint32_t unbombardedNeighbor = grid.cellNeighborIndices[0U][0U];
+    state->impactCraters.cellImpactFluencePerSquareKilometer[0U] = 6.0F;
+    const auto boundaryIndex = crustalImpacts::buildImpactCraterSpatialIndex(grid, radiusMeters, state->impactCraters);
+    const core::Vector3Double nearUnbombarded =
+        core::normalizeVector(core::addVectors(core::scaleVector(grid.cellDirections[0U], 0.01),
+                                               core::scaleVector(grid.cellDirections[unbombardedNeighbor], 0.99)));
+    const auto boundarySample = crustalImpacts::evaluateImpactGardenedRegolithAtDirection(
+        grid, state->impactCraters, boundaryIndex, nearUnbombarded, unbombardedNeighbor);
+    requireSimulationCondition(
+        failures, std::abs(boundarySample.elevationDeltaMeters) < 0.05 && boundarySample.boulderCoverage < 0.02,
+        "High-fluence regolith decays linearly across boundary triangles without saturating F == 0 cells");
+
+    // Uniform bombarded field: relief, boulders, rigid plate advection, 1000 m burial extinction, & cube-face seam.
+    std::fill(state->impactCraters.cellImpactFluencePerSquareKilometer.begin(),
+              state->impactCraters.cellImpactFluencePerSquareKilometer.end(), 1.0F);
+    const auto bombardedIndex = crustalImpacts::buildImpactCraterSpatialIndex(grid, radiusMeters, state->impactCraters);
+    double minimumRegolithMeters = 1.0e9;
+    double maximumRegolithMeters = -1.0e9;
+    double maximumFieldBoulderCoverage = 0.0;
+    core::Vector3Double boulderWorldDirection = grid.cellDirections[0U];
+    double boulderElevationAtBirth = 0.0;
+    const core::Vector3Double anchor = grid.cellDirections[0U];
+    const core::Vector3Double east = grid.cellEastTangents[0U];
+    const core::Vector3Double north = grid.cellNorthTangents[0U];
+    for (int sampleY = -8; sampleY < 8; ++sampleY) {
+        for (int sampleX = -8; sampleX < 8; ++sampleX) {
+            const core::Vector3Double direction = core::normalizeVector(core::addVectors(
+                anchor,
+                core::addVectors(core::scaleVector(east, (static_cast<double>(sampleX) * 12.0) / radiusMeters),
+                                 core::scaleVector(north, (static_cast<double>(sampleY) * 12.0) / radiusMeters))));
+            const auto sample = crustalImpacts::evaluateImpactGardenedRegolithAtDirection(
+                grid, state->impactCraters, bombardedIndex, direction, 0U);
+            minimumRegolithMeters = std::min(minimumRegolithMeters, sample.elevationDeltaMeters);
+            maximumRegolithMeters = std::max(maximumRegolithMeters, sample.elevationDeltaMeters);
+            if (sample.boulderCoverage > maximumFieldBoulderCoverage) {
+                maximumFieldBoulderCoverage = sample.boulderCoverage;
+                boulderWorldDirection = direction;
+                boulderElevationAtBirth = sample.elevationDeltaMeters;
+            }
+        }
+    }
+    requireSimulationCondition(
+        failures, (maximumRegolithMeters - minimumRegolithMeters) > 0.5 && maximumFieldBoulderCoverage > 0.25,
+        "Bombarded surface develops impact-gardened regolith relief and field boulders");
+
+    // Material-bound rigid plate drift: rotating all material origins by -angle moves the boulder rigidly by +angle.
+    // Note: float32 cellMaterialOrigin storage has ~0.38 m unit-sphere quantization on Earth radius, bounding elevation
+    // deviation to < 0.25 m across tilted boulders/fine churn while moving the boulder completely off its old site.
+    auto driftedRegolithCatalog = state->impactCraters;
+    const core::Vector3Double driftAxis = core::normalizeVector({0.3, -0.5, 0.8});
+    const double driftAngleRadians = 1000.0 / radiusMeters;
+    for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
+        const core::Vector3Double origin =
+            rotateVectorRodrigues(grid.cellDirections[cellIndex], driftAxis, -driftAngleRadians);
+        driftedRegolithCatalog.cellMaterialOriginX[cellIndex] = static_cast<float>(origin.coordinateX);
+        driftedRegolithCatalog.cellMaterialOriginY[cellIndex] = static_cast<float>(origin.coordinateY);
+        driftedRegolithCatalog.cellMaterialOriginZ[cellIndex] = static_cast<float>(origin.coordinateZ);
+    }
+    const auto driftedRegolithIndex =
+        crustalImpacts::buildImpactCraterSpatialIndex(grid, radiusMeters, driftedRegolithCatalog);
+    const core::Vector3Double transportedBoulderDirection =
+        rotateVectorRodrigues(boulderWorldDirection, driftAxis, driftAngleRadians);
+    const std::uint32_t transportedCell = world::voronoiSphere::locateVoronoiCell(grid, transportedBoulderDirection);
+    const auto transportedBoulderSample = crustalImpacts::evaluateImpactGardenedRegolithAtDirection(
+        grid, driftedRegolithCatalog, driftedRegolithIndex, transportedBoulderDirection, transportedCell);
+    const auto oldSiteAfterDriftSample = crustalImpacts::evaluateImpactGardenedRegolithAtDirection(
+        grid, driftedRegolithCatalog, driftedRegolithIndex, boulderWorldDirection, 0U);
+    requireSimulationNear(failures, "Gardened regolith boulder advects rigidly with material-origin coordinates",
+                          transportedBoulderSample.elevationDeltaMeters, boulderElevationAtBirth, 0.25, "m");
+    requireSimulationNear(failures, "Gardened regolith boulder coverage advects rigidly with plate drift",
+                          transportedBoulderSample.boulderCoverage, maximumFieldBoulderCoverage, 0.05, "dimensionless");
+    requireSimulationCondition(failures, oldSiteAfterDriftSample.boulderCoverage < 0.25,
+                               "Drifted plate carries field boulder away from its former world-space coordinates");
+
+    // Verify smooth C^2 micro-crater halo continuity across rim crest (zero albedo cliff across 2 mm steps).
+    double maximumMicroHaloStep = 0.0;
+    double maximumMicroHaloIntensity = 0.0;
+    for (int sampleIndex = 0; sampleIndex < 400; ++sampleIndex) {
+        const double offsetMeters = static_cast<double>(sampleIndex) * 0.5;
+        const core::Vector3Double probeA =
+            core::normalizeVector(core::addVectors(anchor, core::scaleVector(east, offsetMeters / radiusMeters)));
+        const core::Vector3Double probeB = core::normalizeVector(
+            core::addVectors(anchor, core::scaleVector(east, (offsetMeters + 0.002) / radiusMeters)));
+        const auto sampleA = crustalImpacts::evaluateImpactGardenedRegolithAtDirection(grid, state->impactCraters,
+                                                                                       bombardedIndex, probeA, 0U);
+        const auto sampleB = crustalImpacts::evaluateImpactGardenedRegolithAtDirection(grid, state->impactCraters,
+                                                                                       bombardedIndex, probeB, 0U);
+        maximumMicroHaloIntensity = std::max(maximumMicroHaloIntensity, sampleA.ejectaRayIntensity);
+        maximumMicroHaloStep =
+            std::max(maximumMicroHaloStep, std::abs(sampleB.ejectaRayIntensity - sampleA.ejectaRayIntensity));
+    }
+    requireSimulationCondition(failures, maximumMicroHaloIntensity > 0.05 && maximumMicroHaloStep < 0.01,
+                               "Gardened regolith micro-crater ejecta halo is continuous across 2 mm rim steps");
+
+    // Codex P1 #2: verify small 50 m rigid drift (below legacy 64 m threshold) activates material-origin mapping.
+    auto smallDriftCatalog = state->impactCraters;
+    const double smallDriftAngleRadians = 50.0 / radiusMeters;
+    for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
+        const core::Vector3Double origin =
+            rotateVectorRodrigues(grid.cellDirections[cellIndex], driftAxis, -smallDriftAngleRadians);
+        smallDriftCatalog.cellMaterialOriginX[cellIndex] = static_cast<float>(origin.coordinateX);
+        smallDriftCatalog.cellMaterialOriginY[cellIndex] = static_cast<float>(origin.coordinateY);
+        smallDriftCatalog.cellMaterialOriginZ[cellIndex] = static_cast<float>(origin.coordinateZ);
+    }
+    const auto smallDriftIndex = crustalImpacts::buildImpactCraterSpatialIndex(grid, radiusMeters, smallDriftCatalog);
+    const core::Vector3Double smallDriftedBoulderDirection =
+        rotateVectorRodrigues(boulderWorldDirection, driftAxis, smallDriftAngleRadians);
+    const std::uint32_t smallDriftedCell = world::voronoiSphere::locateVoronoiCell(grid, smallDriftedBoulderDirection);
+    const auto smallDriftedBoulderSample = crustalImpacts::evaluateImpactGardenedRegolithAtDirection(
+        grid, smallDriftCatalog, smallDriftIndex, smallDriftedBoulderDirection, smallDriftedCell);
+    const auto smallDriftOldSiteSample = crustalImpacts::evaluateImpactGardenedRegolithAtDirection(
+        grid, smallDriftCatalog, smallDriftIndex, boulderWorldDirection, 0U);
+    requireSimulationCondition(failures, smallDriftIndex.hasAnyMaterialOriginDrift,
+                               "50 m rigid plate drift activates hasAnyMaterialOriginDrift immediately");
+    requireSimulationNear(failures, "50 m rigid plate drift advects gardened regolith boulder",
+                          smallDriftedBoulderSample.elevationDeltaMeters, boulderElevationAtBirth, 0.25, "m");
+    requireSimulationCondition(failures, smallDriftOldSiteSample.boulderCoverage < 0.25,
+                               "50 m rigid plate drift moves boulder off former world coordinates");
+
+    // Local P1 #2 & Codex P1 #2: verify strict C^0 continuity across mixed-generation remelt edge & Voronoi bisector
+    // under 50 km rigid tectonic drift (1 mm step across both shared (V0, V1) edge and internal (V0, V1) bisector).
+    auto mixedGenerationCatalog = state->impactCraters;
+    const std::uint32_t secondNeighbor = grid.cellNeighborIndices[0U][1U];
+    mixedGenerationCatalog.cellSurfaceGenerationId[secondNeighbor] = 1U;
+    const double fiftyKilometerDriftRadians = 50'000.0 / radiusMeters;
+    for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
+        const core::Vector3Double origin =
+            rotateVectorRodrigues(grid.cellDirections[cellIndex], driftAxis, -fiftyKilometerDriftRadians);
+        mixedGenerationCatalog.cellMaterialOriginX[cellIndex] = static_cast<float>(origin.coordinateX);
+        mixedGenerationCatalog.cellMaterialOriginY[cellIndex] = static_cast<float>(origin.coordinateY);
+        mixedGenerationCatalog.cellMaterialOriginZ[cellIndex] = static_cast<float>(origin.coordinateZ);
+    }
+    const auto mixedGenerationIndex =
+        crustalImpacts::buildImpactCraterSpatialIndex(grid, radiusMeters, mixedGenerationCatalog);
+    const core::Vector3Double edgeMidpoint =
+        core::normalizeVector(core::addVectors(grid.cellDirections[0U], grid.cellDirections[unbombardedNeighbor]));
+    const core::Vector3Double edgeNormalInward = core::normalizeVector(core::subtractVectors(
+        grid.cellDirections[secondNeighbor],
+        core::scaleVector(edgeMidpoint, core::computeDotProduct(grid.cellDirections[secondNeighbor], edgeMidpoint))));
+    const double oneMillimeterRadians = 1.0e-3 / radiusMeters;
+    const core::Vector3Double mixedEdgeSideA = core::normalizeVector(
+        core::addVectors(edgeMidpoint, core::scaleVector(edgeNormalInward, oneMillimeterRadians)));
+    const core::Vector3Double mixedEdgeSideB = core::normalizeVector(
+        core::subtractVectors(edgeMidpoint, core::scaleVector(edgeNormalInward, oneMillimeterRadians)));
+    const auto mixedEdgeSampleA = crustalImpacts::evaluateImpactGardenedRegolithAtDirection(
+        grid, mixedGenerationCatalog, mixedGenerationIndex, mixedEdgeSideA,
+        world::voronoiSphere::locateVoronoiCell(grid, mixedEdgeSideA));
+    const auto mixedEdgeSampleB = crustalImpacts::evaluateImpactGardenedRegolithAtDirection(
+        grid, mixedGenerationCatalog, mixedGenerationIndex, mixedEdgeSideB,
+        world::voronoiSphere::locateVoronoiCell(grid, mixedEdgeSideB));
+    requireSimulationNear(failures, "Gardened regolith elevation is C^0 continuous across drifted mixed-gen edge",
+                          mixedEdgeSampleA.elevationDeltaMeters, mixedEdgeSampleB.elevationDeltaMeters, 5.0e-3, "m");
+    requireSimulationNear(failures, "Gardened regolith boulders are C^0 continuous across drifted mixed-gen edge",
+                          mixedEdgeSampleA.boulderCoverage, mixedEdgeSampleB.boulderCoverage, 0.01, "dimensionless");
+
+    const core::Vector3Double mixedInterior = core::normalizeVector(
+        core::addVectors(core::scaleVector(grid.cellDirections[0U], 0.42),
+                         core::addVectors(core::scaleVector(grid.cellDirections[unbombardedNeighbor], 0.42),
+                                          core::scaleVector(grid.cellDirections[secondNeighbor], 0.16))));
+    const core::Vector3Double bisectorTangent =
+        core::normalizeVector(core::subtractVectors(grid.cellDirections[unbombardedNeighbor], grid.cellDirections[0U]));
+    const core::Vector3Double bisectorSideA = core::normalizeVector(
+        core::addVectors(mixedInterior, core::scaleVector(bisectorTangent, oneMillimeterRadians)));
+    const core::Vector3Double bisectorSideB = core::normalizeVector(
+        core::subtractVectors(mixedInterior, core::scaleVector(bisectorTangent, oneMillimeterRadians)));
+    const auto bisectorSampleA = crustalImpacts::evaluateImpactGardenedRegolithAtDirection(
+        grid, mixedGenerationCatalog, mixedGenerationIndex, bisectorSideA,
+        world::voronoiSphere::locateVoronoiCell(grid, bisectorSideA));
+    const auto bisectorSampleB = crustalImpacts::evaluateImpactGardenedRegolithAtDirection(
+        grid, mixedGenerationCatalog, mixedGenerationIndex, bisectorSideB,
+        world::voronoiSphere::locateVoronoiCell(grid, bisectorSideB));
+    requireSimulationNear(failures, "Gardened regolith elevation is continuous across mixed-gen Voronoi bisector",
+                          bisectorSampleA.elevationDeltaMeters, bisectorSampleB.elevationDeltaMeters, 5.0e-3, "m");
+    requireSimulationNear(failures, "Gardened regolith boulders are continuous across mixed-gen Voronoi bisector",
+                          bisectorSampleA.boulderCoverage, bisectorSampleB.boulderCoverage, 0.01, "dimensionless");
+
+    // Local P2 #4: verify piecewise cohort burial regrowth is continuous across zero-fluence volcanic burial jumps.
+    auto cohortTrackCatalog = state->impactCraters;
+    const auto evaluateCohortTrackStrength = [&](double postBurialFluence) {
+        cohortTrackCatalog.cellImpactFluencePerSquareKilometer[0U] = static_cast<float>(postBurialFluence);
+        auto& track = cohortTrackCatalog.cellImpactHistoryTracks[0U];
+        track.knotCount = 4U;
+        track.knots[0U] = {0.0F, 0.0F, 0.0F};
+        track.knots[1U] = {0.01F, 0.0F, 0.0F};
+        track.knots[2U] = {0.01F, 500.0F, 0.0F};
+        track.knots[3U] = {static_cast<float>(postBurialFluence), 500.0F, 0.0F};
+        return crustalImpacts::detail::computeVertexGardenedRegolithStrength(cohortTrackCatalog, 0U);
+    };
+    const double strengthImmediatelyAfterBurial = evaluateCohortTrackStrength(0.01);
+    const double strengthBeforeOldLagCutoff = evaluateCohortTrackStrength(0.010799);
+    const double strengthAfterOldLagCutoff = evaluateCohortTrackStrength(0.010801);
+    const double strengthAfterRegrowth = evaluateCohortTrackStrength(0.0112);
+    requireSimulationCondition(
+        failures,
+        strengthImmediatelyAfterBurial < 1.0e-6 && strengthBeforeOldLagCutoff > 0.55 &&
+            std::abs(strengthAfterOldLagCutoff - strengthBeforeOldLagCutoff) < 0.005 &&
+            strengthAfterRegrowth > strengthAfterOldLagCutoff,
+        "Piecewise cohort burial integration regrows gardened regolith smoothly across zero-fluence burial jumps");
+
+    // Codex P1 #2: verify sub-meter (0.75 m) rigid drift has zero mixed-generation edge cliff (no 0.905 m dead-zone).
+    auto tinyDriftMixedCatalog = state->impactCraters;
+    tinyDriftMixedCatalog.cellSurfaceGenerationId[secondNeighbor] = 1U;
+    const double tinyDriftRadians = 0.75 / radiusMeters;
+    const core::Vector3Double xAxis{1.0, 0.0, 0.0};
+    for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
+        const core::Vector3Double origin =
+            rotateVectorRodrigues(grid.cellDirections[cellIndex], xAxis, -tinyDriftRadians);
+        tinyDriftMixedCatalog.cellMaterialOriginX[cellIndex] = static_cast<float>(origin.coordinateX);
+        tinyDriftMixedCatalog.cellMaterialOriginY[cellIndex] = static_cast<float>(origin.coordinateY);
+        tinyDriftMixedCatalog.cellMaterialOriginZ[cellIndex] = static_cast<float>(origin.coordinateZ);
+    }
+    const auto tinyDriftMixedIndex =
+        crustalImpacts::buildImpactCraterSpatialIndex(grid, radiusMeters, tinyDriftMixedCatalog);
+    const auto tinyEdgeA = crustalImpacts::evaluateImpactGardenedRegolithAtDirection(
+        grid, tinyDriftMixedCatalog, tinyDriftMixedIndex, mixedEdgeSideA,
+        world::voronoiSphere::locateVoronoiCell(grid, mixedEdgeSideA));
+    const auto tinyEdgeB = crustalImpacts::evaluateImpactGardenedRegolithAtDirection(
+        grid, tinyDriftMixedCatalog, tinyDriftMixedIndex, mixedEdgeSideB,
+        world::voronoiSphere::locateVoronoiCell(grid, mixedEdgeSideB));
+    requireSimulationNear(failures, "0.75 m rigid drift stays C^0 continuous across mixed-generation edge",
+                          tinyEdgeA.elevationDeltaMeters, tinyEdgeB.elevationDeltaMeters, 5.0e-3, "m");
+
+    // Local P1 #1 & Codex P1 #3: real appendCellImpactHistoryKnot + advectAndRelaxColumnImpactCatalog 1 -> 2 knot
+    // transition starting from empty track (no synthetic (0,0) knot) must NEVER resurrect 500 m-buried regolith.
+    auto realTrackCatalog = state->impactCraters;
+    realTrackCatalog.cellImpactFluencePerSquareKilometer[0U] = 0.01F;
+    realTrackCatalog.cellImpactBurialDepthMeters[0U] = 500.0F;
+    realTrackCatalog.cellImpactHistoryTracks[0U] = {};
+    crustalImpacts::appendCellImpactHistoryKnot(realTrackCatalog.cellImpactHistoryTracks[0U], 0.01, 500.0, 0.0);
+    const double strengthAtOneKnot =
+        crustalImpacts::detail::computeVertexGardenedRegolithStrength(realTrackCatalog, 0U);
+    realTrackCatalog.cellImpactBurialDepthMeters[0U] = 501.0F;
+    crustalImpacts::appendCellImpactHistoryKnot(realTrackCatalog.cellImpactHistoryTracks[0U], 0.01, 501.0, 0.0);
+    const double strengthAtTwoKnotsMoreBurial =
+        crustalImpacts::detail::computeVertexGardenedRegolithStrength(realTrackCatalog, 0U);
+    realTrackCatalog.cellImpactFluencePerSquareKilometer[0U] = 0.010001F;
+    crustalImpacts::appendCellImpactHistoryKnot(realTrackCatalog.cellImpactHistoryTracks[0U], 0.010001, 501.0, 0.0);
+    const double strengthAtTinyPostBurialFluence =
+        crustalImpacts::detail::computeVertexGardenedRegolithStrength(realTrackCatalog, 0U);
+    requireSimulationCondition(
+        failures,
+        strengthAtOneKnot < 1.0e-6 && strengthAtTwoKnotsMoreBurial <= strengthAtOneKnot &&
+            strengthAtTwoKnotsMoreBurial < 1.0e-6 && strengthAtTinyPostBurialFluence > 0.0 &&
+            strengthAtTinyPostBurialFluence < 0.01,
+        "Real 1->2 history-knot transition preserves burial attenuation without resurrecting buried regolith");
+
+    auto advectedTrackState = *state;
+    configureColdSolidPlanetColumns(advectedTrackState, 20'000.0, 7'000.0, 275.0, 100'000.0);
+    advectedTrackState.impactCraters.cellImpactFluencePerSquareKilometer.assign(grid.totalCellCount, 0.01F);
+    advectedTrackState.impactCraters.cellImpactBurialDepthMeters.assign(grid.totalCellCount, 0.0F);
+    advectedTrackState.impactCraters.cellImpactHistoryTracks.assign(grid.totalCellCount, {});
+    const std::vector<float> heavyBurialMeters(grid.totalCellCount, 500.0F);
+    const std::vector<float> lightBurialMeters(grid.totalCellCount, 1.0F);
+    const std::vector<float> zeroResurfacing(grid.totalCellCount, 0.0F);
+    const columnImpacts::ColumnImpactSurfaceResurfacing heavyStepSurface{
+        .cellStepResurfacingFraction = zeroResurfacing,
+        .cellStepEruptiveBurialMeters = heavyBurialMeters,
+    };
+    const columnImpacts::ColumnImpactSurfaceResurfacing lightStepSurface{
+        .cellStepResurfacingFraction = zeroResurfacing,
+        .cellStepEruptiveBurialMeters = lightBurialMeters,
+    };
+    const std::uint64_t modernEpochStartSeconds = 4'000ULL * 31'557'600'000'000ULL;
+    const std::uint64_t oneKiloyearSeconds = 31'557'600'000ULL;
+    const time::PhysicalInterval firstInterval{.beginSeconds = time::ExactSeconds{modernEpochStartSeconds},
+                                               .durationSeconds = time::ExactSeconds{oneKiloyearSeconds}};
+    const time::PhysicalInterval secondInterval{.beginSeconds =
+                                                    time::ExactSeconds{modernEpochStartSeconds + oneKiloyearSeconds},
+                                                .durationSeconds = time::ExactSeconds{oneKiloyearSeconds}};
+    const time::PhysicalInterval thirdInterval{
+        .beginSeconds = time::ExactSeconds{modernEpochStartSeconds + 2ULL * oneKiloyearSeconds},
+        .durationSeconds = time::ExactSeconds{oneKiloyearSeconds}};
+    const auto firstAdvectResult =
+        columnImpacts::advectAndRelaxColumnImpactCatalog(advectedTrackState, firstInterval, heavyStepSurface);
+    const double strengthAfterFirstAdvect =
+        crustalImpacts::detail::computeVertexGardenedRegolithStrength(advectedTrackState.impactCraters, 0U);
+    const auto secondAdvectResult =
+        columnImpacts::advectAndRelaxColumnImpactCatalog(advectedTrackState, secondInterval, lightStepSurface);
+    const double strengthAfterSecondAdvect =
+        crustalImpacts::detail::computeVertexGardenedRegolithStrength(advectedTrackState.impactCraters, 0U);
+    const auto thirdAdvectResult =
+        columnImpacts::advectAndRelaxColumnImpactCatalog(advectedTrackState, thirdInterval, lightStepSurface);
+    const double strengthAfterThirdAdvect =
+        crustalImpacts::detail::computeVertexGardenedRegolithStrength(advectedTrackState.impactCraters, 0U);
+    requireSimulationCondition(
+        failures,
+        firstAdvectResult.has_value() && secondAdvectResult.has_value() && thirdAdvectResult.has_value() &&
+            advectedTrackState.impactCraters.cellImpactHistoryTracks[0U].knotCount >= 2U &&
+            strengthAfterFirstAdvect < 1.0e-4 && strengthAfterSecondAdvect < 1.0e-4 &&
+            strengthAfterThirdAdvect < 1.0e-4,
+        "advectAndRelaxColumnImpactCatalog preserves regolith burial attenuation across multi-step knot growth");
+
+    // Codex P1 #2: motionless surface must stay bitwise invariant across zero-velocity
+    // advectAndRelaxColumnImpactCatalog AND immune to distant-cell drift flipping hasAnyMaterialOriginDrift globally.
+    auto motionlessState = *state;
+    configureColdSolidPlanetColumns(motionlessState, 20'000.0, 7'000.0, 275.0, 100'000.0);
+    motionlessState.impactCraters.cellImpactFluencePerSquareKilometer.assign(grid.totalCellCount, 0.002F);
+    motionlessState.impactCraters.cellImpactBurialDepthMeters.assign(grid.totalCellCount, 0.0F);
+    motionlessState.impactCraters.cellImpactHistoryTracks.assign(grid.totalCellCount, {});
+    const auto motionlessBeforeIndex =
+        crustalImpacts::buildImpactCraterSpatialIndex(grid, radiusMeters, motionlessState.impactCraters);
+    const auto motionlessBeforeSample = crustalImpacts::evaluateImpactGardenedRegolithAtDirection(
+        grid, motionlessState.impactCraters, motionlessBeforeIndex, boulderWorldDirection, 0U);
+    const columnImpacts::ColumnImpactSurfaceResurfacing zeroSurface{
+        .cellStepResurfacingFraction = zeroResurfacing,
+        .cellStepEruptiveBurialMeters = zeroResurfacing,
+    };
+    const auto motionlessAdvectResult =
+        columnImpacts::advectAndRelaxColumnImpactCatalog(motionlessState, firstInterval, zeroSurface);
+    const auto motionlessAfterIndex =
+        crustalImpacts::buildImpactCraterSpatialIndex(grid, radiusMeters, motionlessState.impactCraters);
+    const auto motionlessAfterSample = crustalImpacts::evaluateImpactGardenedRegolithAtDirection(
+        grid, motionlessState.impactCraters, motionlessAfterIndex, boulderWorldDirection, 0U);
+    requireSimulationCondition(failures,
+                               motionlessAdvectResult.has_value() && !motionlessAfterIndex.hasAnyMaterialOriginDrift,
+                               "Zero-velocity advection preserves motionless cellMaterialOrigin bitwise");
+    requireSimulationNear(failures, "Motionless regolith elevation stays invariant across zero-velocity step",
+                          motionlessAfterSample.elevationDeltaMeters, motionlessBeforeSample.elevationDeltaMeters,
+                          1.0e-6, "m");
+    for (const std::uint32_t distantCell : {332U, 567U}) {
+        if (distantCell < grid.totalCellCount) {
+            const core::Vector3Double drifted =
+                rotateVectorRodrigues(grid.cellDirections[distantCell], driftAxis, 10'000.0 / radiusMeters);
+            motionlessState.impactCraters.cellMaterialOriginX[distantCell] = static_cast<float>(drifted.coordinateX);
+            motionlessState.impactCraters.cellMaterialOriginY[distantCell] = static_cast<float>(drifted.coordinateY);
+            motionlessState.impactCraters.cellMaterialOriginZ[distantCell] = static_cast<float>(drifted.coordinateZ);
+        }
+    }
+    const auto remoteDriftIndex =
+        crustalImpacts::buildImpactCraterSpatialIndex(grid, radiusMeters, motionlessState.impactCraters);
+    const auto remoteDriftCellZeroSample = crustalImpacts::evaluateImpactGardenedRegolithAtDirection(
+        grid, motionlessState.impactCraters, remoteDriftIndex, boulderWorldDirection, 0U);
+    requireSimulationCondition(failures, remoteDriftIndex.hasAnyMaterialOriginDrift,
+                               "Distant cell drift activates global hasAnyMaterialOriginDrift flag");
+    requireSimulationNear(failures, "Distant cell drift causes zero regolith shift on motionless local plate",
+                          remoteDriftCellZeroSample.elevationDeltaMeters, motionlessAfterSample.elevationDeltaMeters,
+                          1.0e-12, "m");
+
+    // Codex P1 #1: full-catalog flooded 20 km crater + pre-existing 0.001 km^-2 regolith & mesoscale craters must not
+    // dip below the lava lake across 1 m / 5 m / 10 m burial (including floor grid & rim boundary continuity), while
+    // later post-flood impacts genuinely re-garden the solidified mare lake.
+    const auto floodCraterDimensions = crustalImpacts::computeVolumeConservingCraterDimensions(20'000.0, gravity);
+    const core::Vector3Double floodCraterCenter = grid.cellDirections[0U];
+    const crustalImpacts::ImpactCraterRecord floodCatalogCrater{
+        .centerDirectionX = static_cast<float>(floodCraterCenter.coordinateX),
+        .centerDirectionY = static_cast<float>(floodCraterCenter.coordinateY),
+        .centerDirectionZ = static_cast<float>(floodCraterCenter.coordinateZ),
+        .rimRadiusMeters = static_cast<float>(floodCraterDimensions.rimRadiusMeters),
+        .excavationDepthMeters = static_cast<float>(floodCraterDimensions.excavationDepthMeters),
+        .rimHeightMeters = static_cast<float>(floodCraterDimensions.rimHeightMeters),
+        .centralUpliftHeightMeters = static_cast<float>(floodCraterDimensions.centralUpliftHeightMeters),
+        .burialFillMeters = 0.0F,
+        .complexityBlend = static_cast<float>(floodCraterDimensions.complexityBlend),
+        .impactAngleRadians = static_cast<float>((25.0 / 180.0) * std::numbers::pi),
+        .impactAzimuthRadians = 0.73F,
+        .hostCellIndex = 0U,
+        .morphologySeed = crustalImpacts::computeImmutableBirthMorphologySeed(
+            floodCraterCenter, floodCraterDimensions.rimRadiusMeters, (25.0 / 180.0) * std::numbers::pi, 0.73),
+    };
+    planetColumns::PlanetColumns fiveMeterFloodedState = *state;
+    for (const double burialMeters : {1.0, 5.0, 10.0}) {
+        auto floodedCatalogState = *state;
+        configureColdSolidPlanetColumns(floodedCatalogState, 20'000.0, 7'000.0, 275.0, 100'000.0);
+        floodedCatalogState.impactCraters.referenceGravityMetersPerSecondSquared = gravity;
+        floodedCatalogState.impactCraters.cellImpactFluencePerSquareKilometer.assign(grid.totalCellCount, 0.001F);
+        floodedCatalogState.impactCraters.cellImpactBurialDepthMeters.assign(grid.totalCellCount, 0.0F);
+        floodedCatalogState.impactCraters.cellImpactHistoryTracks.assign(grid.totalCellCount, {});
+        static_cast<void>(floodedCatalogState.impactCraters.macroCraters.append(floodCatalogCrater));
+        const std::vector<float> stepBurialVector(grid.totalCellCount, static_cast<float>(burialMeters));
+        const columnImpacts::ColumnImpactSurfaceResurfacing stepSurface{
+            .cellStepResurfacingFraction = zeroResurfacing,
+            .cellStepEruptiveBurialMeters = stepBurialVector,
+        };
+        const auto floodedCatalogAdvect =
+            columnImpacts::advectAndRelaxColumnImpactCatalog(floodedCatalogState, firstInterval, stepSurface);
+        const auto floodedCatalogIndex =
+            crustalImpacts::buildImpactCraterSpatialIndex(grid, radiusMeters, floodedCatalogState.impactCraters);
+        const auto floodedCatalogGeometry =
+            crustalImpacts::prepareObliqueCraterGeometry(floodedCatalogState.impactCraters.macroCraters[0U]);
+        const double floodedCatalogGravity =
+            std::clamp(floodedCatalogState.impactCraters.referenceGravityMetersPerSecondSquared, 0.1, 100.0);
+        const double expectedFloorElevation =
+            -static_cast<double>(floodedCatalogState.impactCraters.macroCraters[0U].excavationDepthMeters) +
+            burialMeters;
+        requireSimulationCondition(failures, floodedCatalogAdvect.has_value(),
+                                   "Full-catalog shallow crater flooding step succeeds");
+        for (const std::pair<double, double> probeOffset :
+             std::array<std::pair<double, double>, 2U>{{{4669.25, -203.86}, {4621.25, -209.86}}}) {
+            const core::Vector3Double floodProbeDirection = core::normalizeVector(core::addVectors(
+                floodCraterCenter,
+                core::addVectors(
+                    core::scaleVector(floodedCatalogGeometry.downrangeAxis, probeOffset.first / radiusMeters),
+                    core::scaleVector(floodedCatalogGeometry.crossrangeAxis, probeOffset.second / radiusMeters))));
+            const auto fullCatalogFloodSample = crustalImpacts::evaluateImpactCraterCatalogAtDirection(
+                grid, floodedCatalogState.impactCraters, floodedCatalogIndex, floodProbeDirection, 0U);
+            const auto macroOnlyFloodSample = crustalImpacts::evaluatePreparedObliqueCraterAtDirection(
+                floodedCatalogState.impactCraters.macroCraters[0U], floodedCatalogGeometry, floodProbeDirection,
+                radiusMeters, nullptr, floodedCatalogGravity, true, 1.0, false);
+            if (burialMeters >= 5.0) {
+                requireSimulationNear(
+                    failures, "Full-catalog flooded crater holds exact lava lake level at floor probes",
+                    fullCatalogFloodSample.elevationDeltaMeters, macroOnlyFloodSample.elevationDeltaMeters, 0.01, "m");
+            } else {
+                requireSimulationCondition(
+                    failures, fullCatalogFloodSample.elevationDeltaMeters >= expectedFloorElevation - 1.0e-3,
+                    "Full-catalog 1 m flooded crater never dips below lava lake level at floor probes");
+            }
+            requireSimulationCondition(failures, fullCatalogFloodSample.exposedOpticalExcavationDepthMeters < 1.0e-6,
+                                       "Full-catalog flooded crater emits zero exposed optical floor darkening");
+        }
+        // Check a dense 65x65 grid across the flooded crater interior: zero sub-lake dips below expectedFloorElevation!
+        double worstSubLakeDipMeters = 0.0;
+        std::uint32_t floodedFloorProbeCount = 0U;
+        for (int rowIndex = -32; rowIndex <= 32; ++rowIndex) {
+            for (int columnIndex = -32; columnIndex <= 32; ++columnIndex) {
+                const double alongOffsetMeters = static_cast<double>(rowIndex) * 150.0;
+                const double crossOffsetMeters = static_cast<double>(columnIndex) * 150.0;
+                if (alongOffsetMeters * alongOffsetMeters + crossOffsetMeters * crossOffsetMeters > 4800.0 * 4800.0) {
+                    continue;
+                }
+                const core::Vector3Double gridProbe = core::normalizeVector(core::addVectors(
+                    floodCraterCenter,
+                    core::addVectors(
+                        core::scaleVector(floodedCatalogGeometry.downrangeAxis, alongOffsetMeters / radiusMeters),
+                        core::scaleVector(floodedCatalogGeometry.crossrangeAxis, crossOffsetMeters / radiusMeters))));
+                const auto sampleAtGridPoint = crustalImpacts::evaluateImpactCraterCatalogAtDirection(
+                    grid, floodedCatalogState.impactCraters, floodedCatalogIndex, gridProbe, 0U);
+                worstSubLakeDipMeters =
+                    std::max(worstSubLakeDipMeters, expectedFloorElevation - sampleAtGridPoint.elevationDeltaMeters);
+                ++floodedFloorProbeCount;
+            }
+        }
+        requireSimulationCondition(
+            failures, floodedFloorProbeCount > 1000U && worstSubLakeDipMeters < 1.0e-3,
+            "Full-catalog flooded crater has zero pre-flood regolith or mesoscale dips below lava lake");
+        // Verify C^0/C^2 continuity across the flooded crater rim (warpedRadius == 1.0, 1 mm step).
+        const double rimStepOffsetMeters = floodedCatalogGeometry.semiMajorAxisMeters;
+        const core::Vector3Double insideRimDirection = core::normalizeVector(
+            core::addVectors(floodCraterCenter, core::scaleVector(floodedCatalogGeometry.downrangeAxis,
+                                                                  (rimStepOffsetMeters - 1.0e-3) / radiusMeters)));
+        const core::Vector3Double outsideRimDirection = core::normalizeVector(
+            core::addVectors(floodCraterCenter, core::scaleVector(floodedCatalogGeometry.downrangeAxis,
+                                                                  (rimStepOffsetMeters + 1.0e-3) / radiusMeters)));
+        const auto insideRimSample = crustalImpacts::evaluateImpactCraterCatalogAtDirection(
+            grid, floodedCatalogState.impactCraters, floodedCatalogIndex, insideRimDirection,
+            world::voronoiSphere::locateVoronoiCell(grid, insideRimDirection));
+        const auto outsideRimSample = crustalImpacts::evaluateImpactCraterCatalogAtDirection(
+            grid, floodedCatalogState.impactCraters, floodedCatalogIndex, outsideRimDirection,
+            world::voronoiSphere::locateVoronoiCell(grid, outsideRimDirection));
+        requireSimulationNear(failures, "Full-catalog flooded crater stays continuous across rim boundary",
+                              insideRimSample.elevationDeltaMeters, outsideRimSample.elevationDeltaMeters, 0.01, "m");
+        if (burialMeters == 5.0) {
+            fiveMeterFloodedState = std::move(floodedCatalogState);
+        }
+    }
+    const auto floodedCatalogGeometry =
+        crustalImpacts::prepareObliqueCraterGeometry(fiveMeterFloodedState.impactCraters.macroCraters[0U]);
+    const double floodedCatalogGravity =
+        std::clamp(fiveMeterFloodedState.impactCraters.referenceGravityMetersPerSecondSquared, 0.1, 100.0);
+    fiveMeterFloodedState.impactCraters.cellImpactFluencePerSquareKilometer.assign(grid.totalCellCount, 0.002F);
+    for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
+        crustalImpacts::appendCellImpactHistoryKnot(
+            fiveMeterFloodedState.impactCraters.cellImpactHistoryTracks[cellIndex], 0.002, 5.0, 0.0);
+    }
+    const auto postFloodIndex =
+        crustalImpacts::buildImpactCraterSpatialIndex(grid, radiusMeters, fiveMeterFloodedState.impactCraters);
+    double maximumPostFloodGardeningDelta = 0.0;
+    for (int offsetIndex = -4; offsetIndex <= 4; ++offsetIndex) {
+        const core::Vector3Double postFloodProbe = core::normalizeVector(core::addVectors(
+            floodCraterCenter,
+            core::addVectors(core::scaleVector(floodedCatalogGeometry.downrangeAxis,
+                                               (4621.25 + static_cast<double>(offsetIndex) * 8.0) / radiusMeters),
+                             core::scaleVector(floodedCatalogGeometry.crossrangeAxis, -209.86 / radiusMeters))));
+        const auto postSample = crustalImpacts::evaluateImpactCraterCatalogAtDirection(
+            grid, fiveMeterFloodedState.impactCraters, postFloodIndex, postFloodProbe, 0U);
+        const auto macroControl = crustalImpacts::evaluatePreparedObliqueCraterAtDirection(
+            fiveMeterFloodedState.impactCraters.macroCraters[0U], floodedCatalogGeometry, postFloodProbe, radiusMeters,
+            nullptr, floodedCatalogGravity, true, 1.0, false);
+        maximumPostFloodGardeningDelta =
+            std::max(maximumPostFloodGardeningDelta,
+                     std::abs(postSample.elevationDeltaMeters - macroControl.elevationDeltaMeters));
+    }
+    requireSimulationCondition(failures, maximumPostFloodGardeningDelta > 0.05,
+                               "Post-flood impacts chronologically re-garden the top of a solidified flood basin");
+
+    // Local R5 P1-1 + R6 P3 non-vacuous hardening: Stage-2 flooded degraded crater (degradationFraction = 0.98,
+    // burialFill > effectiveExcavation while remaining in shallow burial so unflooded pre-flood mesoscale & regolith
+    // depressions exceed 0.5 m) must suppress all sub-surface dips below 0.0 m across inner-wall/rim radii.
+    {
+        auto stageTwoState = *state;
+        configureColdSolidPlanetColumns(stageTwoState, 20'000.0, 7'000.0, 275.0, 100'000.0);
+        stageTwoState.impactCraters.referenceGravityMetersPerSecondSquared = gravity;
+        stageTwoState.impactCraters.cellImpactFluencePerSquareKilometer.assign(grid.totalCellCount, 0.002F);
+        stageTwoState.impactCraters.cellImpactBurialDepthMeters.assign(grid.totalCellCount, 0.0F);
+        stageTwoState.impactCraters.cellImpactHistoryTracks.assign(grid.totalCellCount, {});
+        auto degradedStageTwoCrater = floodCatalogCrater;
+        degradedStageTwoCrater.degradationFraction = 0.98F;
+        const double degradedFreshness = 1.0 - static_cast<double>(degradedStageTwoCrater.degradationFraction);
+        const double degradedEffectiveExcavation =
+            static_cast<double>(degradedStageTwoCrater.excavationDepthMeters) * degradedFreshness;
+        const double degradedEffectiveRim =
+            static_cast<double>(degradedStageTwoCrater.rimHeightMeters) * degradedFreshness;
+        const double stageTwoBurialMeters = degradedEffectiveExcavation + 0.20 * degradedEffectiveRim;
+        auto stageTwoControlState = stageTwoState;
+        static_cast<void>(stageTwoState.impactCraters.macroCraters.append(degradedStageTwoCrater));
+        const std::vector<float> stageTwoBurialVector(grid.totalCellCount, static_cast<float>(stageTwoBurialMeters));
+        const columnImpacts::ColumnImpactSurfaceResurfacing stageTwoSurface{
+            .cellStepResurfacingFraction = zeroResurfacing,
+            .cellStepEruptiveBurialMeters = stageTwoBurialVector,
+        };
+        const auto stageTwoAdvect =
+            columnImpacts::advectAndRelaxColumnImpactCatalog(stageTwoState, firstInterval, stageTwoSurface);
+        const auto stageTwoControlAdvect =
+            columnImpacts::advectAndRelaxColumnImpactCatalog(stageTwoControlState, firstInterval, stageTwoSurface);
+        const auto stageTwoIndex =
+            crustalImpacts::buildImpactCraterSpatialIndex(grid, radiusMeters, stageTwoState.impactCraters);
+        const auto stageTwoControlIndex =
+            crustalImpacts::buildImpactCraterSpatialIndex(grid, radiusMeters, stageTwoControlState.impactCraters);
+        const auto stageTwoGeometry =
+            crustalImpacts::prepareObliqueCraterGeometry(stageTwoState.impactCraters.macroCraters[0U]);
+        double minimumUnfloodedPreFloodDeltaMeters = 0.0;
+        double worstStageTwoDipMeters = 0.0;
+        for (int radiusStep = 1; radiusStep <= 18; ++radiusStep) {
+            const double normalizedRadius = 0.05 * static_cast<double>(radiusStep);
+            const double probeOffsetMeters = normalizedRadius * stageTwoGeometry.semiMajorAxisMeters;
+            for (int azimuthStep = 0; azimuthStep < 12; ++azimuthStep) {
+                const double angleRadians = (2.0 * std::numbers::pi * static_cast<double>(azimuthStep)) / 12.0;
+                const core::Vector3Double stageTwoProbe = core::normalizeVector(core::addVectors(
+                    floodCraterCenter,
+                    core::addVectors(core::scaleVector(stageTwoGeometry.downrangeAxis,
+                                                       (probeOffsetMeters * std::cos(angleRadians)) / radiusMeters),
+                                     core::scaleVector(stageTwoGeometry.crossrangeAxis,
+                                                       (probeOffsetMeters * std::sin(angleRadians)) / radiusMeters))));
+                const std::uint32_t probeCellIndex = world::voronoiSphere::locateVoronoiCell(grid, stageTwoProbe);
+                const auto unfloodedControlSample = crustalImpacts::evaluateImpactCraterCatalogAtDirection(
+                    grid, stageTwoControlState.impactCraters, stageTwoControlIndex, stageTwoProbe, probeCellIndex);
+                const auto stageTwoSample = crustalImpacts::evaluateImpactCraterCatalogAtDirection(
+                    grid, stageTwoState.impactCraters, stageTwoIndex, stageTwoProbe, probeCellIndex);
+                minimumUnfloodedPreFloodDeltaMeters =
+                    std::min(minimumUnfloodedPreFloodDeltaMeters, unfloodedControlSample.elevationDeltaMeters);
+                worstStageTwoDipMeters = std::max(worstStageTwoDipMeters, -stageTwoSample.elevationDeltaMeters);
+            }
+        }
+        requireSimulationCondition(
+            failures,
+            stageTwoAdvect.has_value() && stageTwoControlAdvect.has_value() &&
+                stageTwoState.impactCraters.macroCraters.size() == 1U && minimumUnfloodedPreFloodDeltaMeters < -0.5 &&
+                worstStageTwoDipMeters < 1.0e-3,
+            "Stage-2 flooded crater suppresses genuinely active (< -0.5 m) pre-flood dips below 0.0 m");
+    }
+
+    // Local R5 P1-2: localized single-cell volcanic burial (cell 0 buried 5 m, neighbors 0 m) must not leak
+    // unflooded regolith dips from non-erupting Delaunay neighbor corners into cell 0's flooded crater bowl.
+    {
+        auto localizedFloodState = *state;
+        configureColdSolidPlanetColumns(localizedFloodState, 20'000.0, 7'000.0, 275.0, 100'000.0);
+        localizedFloodState.impactCraters.referenceGravityMetersPerSecondSquared = gravity;
+        localizedFloodState.impactCraters.cellImpactFluencePerSquareKilometer.assign(grid.totalCellCount, 0.001F);
+        localizedFloodState.impactCraters.cellImpactBurialDepthMeters.assign(grid.totalCellCount, 0.0F);
+        localizedFloodState.impactCraters.cellImpactHistoryTracks.assign(grid.totalCellCount, {});
+        static_cast<void>(localizedFloodState.impactCraters.macroCraters.append(floodCatalogCrater));
+        std::vector<float> singleCellBurial(grid.totalCellCount, 0.0F);
+        singleCellBurial[0U] = 5.0F;
+        const columnImpacts::ColumnImpactSurfaceResurfacing localizedSurface{
+            .cellStepResurfacingFraction = zeroResurfacing,
+            .cellStepEruptiveBurialMeters = singleCellBurial,
+        };
+        const auto localizedAdvect =
+            columnImpacts::advectAndRelaxColumnImpactCatalog(localizedFloodState, firstInterval, localizedSurface);
+        const auto localizedIndex =
+            crustalImpacts::buildImpactCraterSpatialIndex(grid, radiusMeters, localizedFloodState.impactCraters);
+        const auto localizedGeometry =
+            crustalImpacts::prepareObliqueCraterGeometry(localizedFloodState.impactCraters.macroCraters[0U]);
+        const double localizedFloodLevel =
+            -static_cast<double>(localizedFloodState.impactCraters.macroCraters[0U].excavationDepthMeters) + 5.0;
+        double worstLocalizedDipMeters = 0.0;
+        for (int rowIndex = -24; rowIndex <= 24; ++rowIndex) {
+            for (int columnIndex = -24; columnIndex <= 24; ++columnIndex) {
+                const double alongOffsetMeters = static_cast<double>(rowIndex) * 200.0;
+                const double crossOffsetMeters = static_cast<double>(columnIndex) * 200.0;
+                if (alongOffsetMeters * alongOffsetMeters + crossOffsetMeters * crossOffsetMeters > 4800.0 * 4800.0) {
+                    continue;
+                }
+                const core::Vector3Double localizedProbe = core::normalizeVector(core::addVectors(
+                    floodCraterCenter,
+                    core::addVectors(
+                        core::scaleVector(localizedGeometry.downrangeAxis, alongOffsetMeters / radiusMeters),
+                        core::scaleVector(localizedGeometry.crossrangeAxis, crossOffsetMeters / radiusMeters))));
+                const auto localizedSample = crustalImpacts::evaluateImpactCraterCatalogAtDirection(
+                    grid, localizedFloodState.impactCraters, localizedIndex, localizedProbe, 0U);
+                worstLocalizedDipMeters =
+                    std::max(worstLocalizedDipMeters, localizedFloodLevel - localizedSample.elevationDeltaMeters);
+            }
+        }
+        requireSimulationCondition(failures, localizedAdvect.has_value() && worstLocalizedDipMeters < 1.0e-3,
+                                   "Localized single-cell volcanic flood leaks zero regolith dips from dry neighbors");
+    }
+
+    // Local R5 P1-3: active remote plate motion (>90 deg away) must preserve motionless cells' cellMaterialOrigin
+    // bitwise and produce zero regolith shift (< 1e-12 m) on stationary plates.
+    {
+        auto remoteMotionState = *state;
+        configureColdSolidPlanetColumns(remoteMotionState, 20'000.0, 7'000.0, 275.0, 100'000.0);
+        remoteMotionState.impactCraters.cellImpactFluencePerSquareKilometer.assign(grid.totalCellCount, 0.002F);
+        remoteMotionState.impactCraters.cellImpactBurialDepthMeters.assign(grid.totalCellCount, 0.0F);
+        remoteMotionState.impactCraters.cellImpactHistoryTracks.assign(grid.totalCellCount, {});
+        for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
+            const bool isStationaryProbeCell = (cellIndex == 0U || cellIndex == 332U || cellIndex == 567U);
+            const double hemisphereDot =
+                core::computeDotProduct(grid.cellDirections[cellIndex], grid.cellDirections[0U]);
+            if (!isStationaryProbeCell && hemisphereDot < -0.1) {
+                remoteMotionState.plateVelocityEastMetersPerSecond[cellIndex] = 0.05;
+            } else {
+                remoteMotionState.plateVelocityEastMetersPerSecond[cellIndex] = 0.0;
+                remoteMotionState.plateVelocityNorthMetersPerSecond[cellIndex] = 0.0;
+            }
+        }
+        const auto remoteMotionAdvect =
+            columnImpacts::advectAndRelaxColumnImpactCatalog(remoteMotionState, firstInterval, zeroSurface);
+        const auto afterRemoteMotionIndex =
+            crustalImpacts::buildImpactCraterSpatialIndex(grid, radiusMeters, remoteMotionState.impactCraters);
+        const auto afterRemoteMotionSample = crustalImpacts::evaluateImpactGardenedRegolithAtDirection(
+            grid, remoteMotionState.impactCraters, afterRemoteMotionIndex, boulderWorldDirection, 0U);
+        bool allStationaryOriginsBitExact = true;
+        for (const std::uint32_t stationaryCell : {0U, 332U, 567U}) {
+            if (stationaryCell < grid.totalCellCount) {
+                const auto& worldDirection = grid.cellDirections[stationaryCell];
+                if (remoteMotionState.impactCraters.cellMaterialOriginX[stationaryCell] !=
+                        static_cast<float>(worldDirection.coordinateX) ||
+                    remoteMotionState.impactCraters.cellMaterialOriginY[stationaryCell] !=
+                        static_cast<float>(worldDirection.coordinateY) ||
+                    remoteMotionState.impactCraters.cellMaterialOriginZ[stationaryCell] !=
+                        static_cast<float>(worldDirection.coordinateZ)) {
+                    allStationaryOriginsBitExact = false;
+                }
+            }
+        }
+        requireSimulationCondition(failures,
+                                   remoteMotionAdvect.has_value() && afterRemoteMotionIndex.hasAnyMaterialOriginDrift &&
+                                       allStationaryOriginsBitExact,
+                                   "Active remote plate motion preserves motionless cellMaterialOrigin bitwise");
+        requireSimulationNear(failures, "Active remote plate motion causes zero regolith shift on stationary plate",
+                              afterRemoteMotionSample.elevationDeltaMeters, motionlessAfterSample.elevationDeltaMeters,
+                              1.0e-12, "m");
+    }
+
+    // Codex R5 P1 + Local R6 P3 non-vacuous hardening: 8 inline flooded basins (0..7) shifted ~7.5 km away so the
+    // probe sits on their dry inner walls (interiorFloodWeight > 0.5, floodHead < -20 m — occupying all 8 inline slots
+    // without clamping negative pre-flood depressions) while the 9th basin (slot 8, overflow vector) carries the
+    // active 10 m floor flood that lifts genuine pre-flood dips (< -0.15 m on the 8-basin control) back to the lake.
+    {
+        auto eightInlineState = *state;
+        configureColdSolidPlanetColumns(eightInlineState, 20'000.0, 7'000.0, 275.0, 100'000.0);
+        eightInlineState.impactCraters.referenceGravityMetersPerSecondSquared = gravity;
+        eightInlineState.impactCraters.cellImpactFluencePerSquareKilometer.assign(grid.totalCellCount, 0.002F);
+        eightInlineState.impactCraters.cellImpactBurialDepthMeters.assign(grid.totalCellCount, 10.0F);
+        eightInlineState.impactCraters.cellImpactHistoryTracks.assign(grid.totalCellCount, {});
+        for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
+            crustalImpacts::appendCellImpactHistoryKnot(
+                eightInlineState.impactCraters.cellImpactHistoryTracks[cellIndex], 0.002, 10.0, 0.0);
+        }
+        const core::Vector3Double eastAxis = grid.cellEastTangents[0U];
+        const core::Vector3Double northAxis = grid.cellNorthTangents[0U];
+        // Probe on the 9th basin's flat floor annulus (+3.5 km east, outside its central uplift peak) while all 8
+        // inline basins sit ~7.5 km further east (+11.0 km from center) so the probe lies on their dry inner walls.
+        const core::Vector3Double flatFloorAnchor = core::normalizeVector(
+            core::addVectors(floodCraterCenter, core::scaleVector(eastAxis, 3'500.0 / radiusMeters)));
+        for (std::uint32_t basinIndex = 0U; basinIndex < 8U; ++basinIndex) {
+            auto dryWallBasin = floodCatalogCrater;
+            const double centerOffsetMeters = 11'000.0 + 40.0 * static_cast<double>(basinIndex);
+            const core::Vector3Double shiftedCenter = core::normalizeVector(
+                core::addVectors(floodCraterCenter, core::scaleVector(eastAxis, centerOffsetMeters / radiusMeters)));
+            dryWallBasin.centerDirectionX = static_cast<float>(shiftedCenter.coordinateX);
+            dryWallBasin.centerDirectionY = static_cast<float>(shiftedCenter.coordinateY);
+            dryWallBasin.centerDirectionZ = static_cast<float>(shiftedCenter.coordinateZ);
+            dryWallBasin.burialFillMeters = 0.4F;
+            dryWallBasin.impactAzimuthRadians = 0.73F + 0.17F * static_cast<float>(basinIndex);
+            dryWallBasin.morphologySeed = crustalImpacts::advanceDeterministicImpactHash(
+                floodCatalogCrater.morphologySeed ^
+                (static_cast<std::uint64_t>(basinIndex + 1U) * 0x9E3779B97F4A7C15ULL));
+            static_cast<void>(eightInlineState.impactCraters.macroCraters.append(dryWallBasin));
+        }
+        auto nineOverlapState = eightInlineState;
+        auto overflowBasin = floodCatalogCrater;
+        overflowBasin.burialFillMeters = 10.0F;
+        overflowBasin.impactAzimuthRadians = 0.73F + 0.17F * 8.0F;
+        overflowBasin.morphologySeed =
+            crustalImpacts::advanceDeterministicImpactHash(floodCatalogCrater.morphologySeed ^ 0xA5A5A5A5A5A5A5A5ULL);
+        static_cast<void>(nineOverlapState.impactCraters.macroCraters.append(overflowBasin));
+
+        const auto eightInlineIndex =
+            crustalImpacts::buildImpactCraterSpatialIndex(grid, radiusMeters, eightInlineState.impactCraters);
+        const auto nineOverlapIndex =
+            crustalImpacts::buildImpactCraterSpatialIndex(grid, radiusMeters, nineOverlapState.impactCraters);
+
+        bool foundNonVacuousOverflowProbe = false;
+        bool overflowClampHeldOnAllProbes = true;
+        std::uint32_t validDryWallProbeCount = 0U;
+        double deepestEightInlineDipMeters = 0.0;
+        double worstNineOverlapDipMeters = 0.0;
+        for (int eastStep = -4; eastStep <= 4; ++eastStep) {
+            for (int northStep = -6; northStep <= 6; ++northStep) {
+                const core::Vector3Double overlapProbe = core::normalizeVector(core::addVectors(
+                    flatFloorAnchor,
+                    core::addVectors(
+                        core::scaleVector(eastAxis, (static_cast<double>(eastStep) * 150.0) / radiusMeters),
+                        core::scaleVector(northAxis, (static_cast<double>(northStep) * 150.0) / radiusMeters))));
+                double macroSumEight = 0.0;
+                bool allEightInlineActiveDryWall = true;
+                for (std::size_t basinIndex = 0U; basinIndex < 8U; ++basinIndex) {
+                    const auto& basinRecord = nineOverlapState.impactCraters.macroCraters[basinIndex];
+                    const auto basinGeometry = crustalImpacts::prepareObliqueCraterGeometry(basinRecord);
+                    const auto basinEvaluation = crustalImpacts::evaluatePreparedObliqueCraterAtDirection(
+                        basinRecord, basinGeometry, overlapProbe, radiusMeters, nullptr, gravity, true, 1.0, false);
+                    macroSumEight += basinEvaluation.elevationDeltaMeters;
+                    if (!(basinEvaluation.interiorFlood.interiorFloodWeight > 0.5 &&
+                          basinEvaluation.interiorFlood.floodHeadAboveUnburiedMeters < -20.0)) {
+                        allEightInlineActiveDryWall = false;
+                    }
+                }
+                if (!allEightInlineActiveDryWall) {
+                    continue;
+                }
+                const auto& ninthRecord = nineOverlapState.impactCraters.macroCraters[8U];
+                const auto ninthGeometry = crustalImpacts::prepareObliqueCraterGeometry(ninthRecord);
+                const auto ninthEvaluation = crustalImpacts::evaluatePreparedObliqueCraterAtDirection(
+                    ninthRecord, ninthGeometry, overlapProbe, radiusMeters, nullptr, gravity, true, 1.0, false);
+                if (!(ninthEvaluation.interiorFlood.interiorFloodWeight > 0.9 &&
+                      ninthEvaluation.interiorFlood.floodHeadAboveUnburiedMeters > 5.0)) {
+                    continue;
+                }
+                ++validDryWallProbeCount;
+                const double macroSumNine = macroSumEight + ninthEvaluation.elevationDeltaMeters;
+                const std::uint32_t probeCellIndex = world::voronoiSphere::locateVoronoiCell(grid, overlapProbe);
+                const auto eightInlineFull = crustalImpacts::evaluateImpactCraterCatalogAtDirection(
+                    grid, eightInlineState.impactCraters, eightInlineIndex, overlapProbe, probeCellIndex);
+                deepestEightInlineDipMeters =
+                    std::min(deepestEightInlineDipMeters, eightInlineFull.elevationDeltaMeters - macroSumEight);
+                if (eightInlineFull.elevationDeltaMeters < macroSumEight - 0.15) {
+                    foundNonVacuousOverflowProbe = true;
+                    const auto nineOverlapFull = crustalImpacts::evaluateImpactCraterCatalogAtDirection(
+                        grid, nineOverlapState.impactCraters, nineOverlapIndex, overlapProbe, probeCellIndex);
+                    worstNineOverlapDipMeters =
+                        std::min(worstNineOverlapDipMeters, nineOverlapFull.elevationDeltaMeters - macroSumNine);
+                    if (nineOverlapFull.elevationDeltaMeters < macroSumNine - 1.0e-3) {
+                        overflowClampHeldOnAllProbes = false;
+                    }
+                }
+            }
+        }
+        char overflowDiagnostic[256];
+        std::snprintf(overflowDiagnostic, sizeof(overflowDiagnostic),
+                      "Ninth overflow basin clamp (validProbes=%u deepestEightDip=%.4f m worstNineDip=%.6f m)",
+                      validDryWallProbeCount, deepestEightInlineDipMeters, worstNineOverlapDipMeters);
+        requireSimulationCondition(failures, foundNonVacuousOverflowProbe && overflowClampHeldOnAllProbes,
+                                   overflowDiagnostic);
+    }
+
+    // Local R5 P2-2 + R6 P3 non-vacuous hardening: binary-search per azimuth for the EXACT polygonally warped radius
+    // where interiorFloodWeight transitions > 0 -> == 0 across all 72 azimuths, straddle by +/- 1 mm, confirm genuine
+    // nonzero optical signal (> 0.05) and zero jump (< 0.01) across split-cohort rim transitions.
+    {
+        auto splitRimState = *state;
+        configureColdSolidPlanetColumns(splitRimState, 20'000.0, 7'000.0, 275.0, 100'000.0);
+        splitRimState.impactCraters.referenceGravityMetersPerSecondSquared = gravity;
+        splitRimState.impactCraters.cellImpactFluencePerSquareKilometer.assign(grid.totalCellCount, 0.002F);
+        splitRimState.impactCraters.cellImpactBurialDepthMeters.assign(grid.totalCellCount, 20.0F);
+        splitRimState.impactCraters.cellImpactHistoryTracks.assign(grid.totalCellCount, {});
+        for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
+            auto& track = splitRimState.impactCraters.cellImpactHistoryTracks[cellIndex];
+            crustalImpacts::appendCellImpactHistoryKnot(track, 0.0, 0.0, 0.0);
+            crustalImpacts::appendCellImpactHistoryKnot(track, 0.002, 10.0, 0.0);
+        }
+        auto deepFloodedCrater = floodCatalogCrater;
+        deepFloodedCrater.burialFillMeters = 20.0F;
+        static_cast<void>(splitRimState.impactCraters.macroCraters.append(deepFloodedCrater));
+        const auto splitRimIndex =
+            crustalImpacts::buildImpactCraterSpatialIndex(grid, radiusMeters, splitRimState.impactCraters);
+        const auto splitRimGeometry = crustalImpacts::prepareObliqueCraterGeometry(deepFloodedCrater);
+        std::uint32_t verifiedTransitionCount = 0U;
+        double maximumObservedRimOpticalSignal = 0.0;
+        double maximumRimOpticalJump = 0.0;
+        for (int azimuthStep = 0; azimuthStep < 72; ++azimuthStep) {
+            const double angleRadians = (2.0 * std::numbers::pi * static_cast<double>(azimuthStep)) / 72.0;
+            const double radiusAtAngle = std::hypot(splitRimGeometry.semiMajorAxisMeters * std::cos(angleRadians),
+                                                    splitRimGeometry.semiMinorAxisMeters * std::sin(angleRadians));
+            const core::Vector3Double radialDirection = core::normalizeVector(
+                core::addVectors(core::scaleVector(splitRimGeometry.downrangeAxis, std::cos(angleRadians)),
+                                 core::scaleVector(splitRimGeometry.crossrangeAxis, std::sin(angleRadians))));
+            double lowerOffsetMeters = 0.75 * radiusAtAngle;
+            double upperOffsetMeters = 1.25 * radiusAtAngle;
+            for (int bisectionStep = 0; bisectionStep < 32; ++bisectionStep) {
+                const double midpointOffsetMeters = 0.5 * (lowerOffsetMeters + upperOffsetMeters);
+                const core::Vector3Double midpointDirection = core::normalizeVector(core::addVectors(
+                    floodCraterCenter, core::scaleVector(radialDirection, midpointOffsetMeters / radiusMeters)));
+                const auto midpointEvaluation = crustalImpacts::evaluatePreparedObliqueCraterAtDirection(
+                    deepFloodedCrater, splitRimGeometry, midpointDirection, radiusMeters, nullptr, gravity, true, 1.0,
+                    false);
+                if (midpointEvaluation.interiorFlood.interiorFloodWeight > 0.0) {
+                    lowerOffsetMeters = midpointOffsetMeters;
+                } else {
+                    upperOffsetMeters = midpointOffsetMeters;
+                }
+            }
+            const double boundaryOffsetMeters = 0.5 * (lowerOffsetMeters + upperOffsetMeters);
+            const core::Vector3Double innerEdgeDirection = core::normalizeVector(core::addVectors(
+                floodCraterCenter, core::scaleVector(radialDirection, (boundaryOffsetMeters - 1.0e-3) / radiusMeters)));
+            const core::Vector3Double outerEdgeDirection = core::normalizeVector(core::addVectors(
+                floodCraterCenter, core::scaleVector(radialDirection, (boundaryOffsetMeters + 1.0e-3) / radiusMeters)));
+            const auto innerMacroEvaluation = crustalImpacts::evaluatePreparedObliqueCraterAtDirection(
+                deepFloodedCrater, splitRimGeometry, innerEdgeDirection, radiusMeters, nullptr, gravity, true, 1.0,
+                false);
+            const auto outerMacroEvaluation = crustalImpacts::evaluatePreparedObliqueCraterAtDirection(
+                deepFloodedCrater, splitRimGeometry, outerEdgeDirection, radiusMeters, nullptr, gravity, true, 1.0,
+                false);
+            if (innerMacroEvaluation.interiorFlood.interiorFloodWeight > 0.0 &&
+                outerMacroEvaluation.interiorFlood.interiorFloodWeight == 0.0) {
+                ++verifiedTransitionCount;
+            }
+            const auto innerSample = crustalImpacts::evaluateImpactCraterCatalogAtDirection(
+                grid, splitRimState.impactCraters, splitRimIndex, innerEdgeDirection,
+                world::voronoiSphere::locateVoronoiCell(grid, innerEdgeDirection));
+            const auto outerSample = crustalImpacts::evaluateImpactCraterCatalogAtDirection(
+                grid, splitRimState.impactCraters, splitRimIndex, outerEdgeDirection,
+                world::voronoiSphere::locateVoronoiCell(grid, outerEdgeDirection));
+            maximumObservedRimOpticalSignal = std::max(
+                {maximumObservedRimOpticalSignal, innerSample.boulderCoverage, outerSample.boulderCoverage,
+                 innerSample.ejectaRayIntensity, outerSample.ejectaRayIntensity, innerSample.brecciaDamageBoost,
+                 outerSample.brecciaDamageBoost, innerSample.wallTalusFraction, outerSample.wallTalusFraction});
+            maximumRimOpticalJump =
+                std::max({maximumRimOpticalJump, std::abs(innerSample.boulderCoverage - outerSample.boulderCoverage),
+                          std::abs(innerSample.ejectaRayIntensity - outerSample.ejectaRayIntensity),
+                          std::abs(innerSample.brecciaDamageBoost - outerSample.brecciaDamageBoost),
+                          std::abs(innerSample.wallTalusFraction - outerSample.wallTalusFraction)});
+        }
+        char rimDiagnostic[256];
+        std::snprintf(rimDiagnostic, sizeof(rimDiagnostic),
+                      "Split-cohort rim transitions (verified=%u/72 maximumSignal=%.4f maximumJump=%.6f)",
+                      verifiedTransitionCount, maximumObservedRimOpticalSignal, maximumRimOpticalJump);
+        requireSimulationCondition(failures,
+                                   verifiedTransitionCount == 72U && maximumObservedRimOpticalSignal > 0.05 &&
+                                       maximumRimOpticalJump < 0.01,
+                                   rimDiagnostic);
+    }
+
+    // 1000 m fresh volcanic burial must extinguish gardened regolith and boulders cleanly (no hardcoded 30% floor).
+    auto buriedRegolithCatalog = state->impactCraters;
+    std::fill(buriedRegolithCatalog.cellImpactBurialDepthMeters.begin(),
+              buriedRegolithCatalog.cellImpactBurialDepthMeters.end(), 1000.0F);
+    const auto buriedRegolithIndex =
+        crustalImpacts::buildImpactCraterSpatialIndex(grid, radiusMeters, buriedRegolithCatalog);
+    const auto buriedRegolithSample = crustalImpacts::evaluateImpactGardenedRegolithAtDirection(
+        grid, buriedRegolithCatalog, buriedRegolithIndex, boulderWorldDirection, 0U);
+    requireSimulationCondition(failures,
+                               std::abs(buriedRegolithSample.elevationDeltaMeters) < 1.0e-6 &&
+                                   buriedRegolithSample.boulderCoverage < 1.0e-6,
+                               "1000 m fresh burial extinguishes gardened regolith and field boulders completely");
+
+    // Verify C^0 seam continuity across the +X/+Y cube-sphere face seam (~6 mm separation across x == y).
+    const core::Vector3Double leftOfSeam = core::normalizeVector({1.0, 1.0 - 1.0e-9, 0.23});
+    const core::Vector3Double rightOfSeam = core::normalizeVector({1.0 - 1.0e-9, 1.0, 0.23});
+    const std::uint32_t seamCell = world::voronoiSphere::locateVoronoiCell(grid, leftOfSeam);
+    const auto seamSampleLeft = crustalImpacts::evaluateImpactGardenedRegolithAtDirection(
+        grid, state->impactCraters, bombardedIndex, leftOfSeam, seamCell);
+    const auto seamSampleRight = crustalImpacts::evaluateImpactGardenedRegolithAtDirection(
+        grid, state->impactCraters, bombardedIndex, rightOfSeam, seamCell);
+    requireSimulationNear(failures, "Gardened regolith is continuous across cube-sphere face seam",
+                          seamSampleLeft.elevationDeltaMeters, seamSampleRight.elevationDeltaMeters, 1.0e-3, "m");
+}
+
+void checkWithheldCraterAftermathValidationAndSensitivity(int& failures) {
+    // 1. Withheld post-2007 LROC NAC boulder validation (independent of Bart & Melosh 2007's 18-crater fit):
+    //    - Censorinus Crater (D = 3,800 m, Krishna & Kumar 2016, Icarus 264, 274-299): observed max boulder ~78 m.
+    //    - Cone Crater (D = 340 m, Watkins et al. 2019, JGR Planets 124, 2754-2771): observed boulders up to ~8 m
+    //      concentrated predominantly within 2 crater radii of the rim.
+    constexpr double lunarGravityMetersPerSecondSquared = 1.62;
+    const auto computeModelMaximumBoulderDiameterMeters = [](double craterDiameterMeters) noexcept {
+        const double rimRadiusMeters = 0.5 * craterDiameterMeters;
+        return std::min(crustalImpacts::ejectedBoulderMaximumDiameterCoefficient *
+                            std::pow(craterDiameterMeters, 2.0 / 3.0),
+                        crustalImpacts::ejectedBoulderMaximumRimRadiusFraction * rimRadiusMeters);
+    };
+    const double censorinusPredictedBoulderMeters = computeModelMaximumBoulderDiameterMeters(3'800.0);
+    const double conePredictedBoulderMeters = computeModelMaximumBoulderDiameterMeters(340.0);
+    requireSimulationNear(
+        failures,
+        "Bart & Melosh (2007) Eq. 2 matches withheld LROC NAC Censorinus (D=3.8 km, observed ~78 m) within 15%",
+        censorinusPredictedBoulderMeters, 78.0, 0.15 * 78.0, "m");
+    requireSimulationCondition(
+        failures, conePredictedBoulderMeters >= 6.0 && conePredictedBoulderMeters <= 16.0,
+        "Bart & Melosh (2007) Eq. 2 stays within factor < 2 of withheld LROC NAC Cone Crater (D=340 m, observed ~8 m)");
+
+    // Verify real aftermath morphology concentrates ejecta boulders within <= 2.0 R vs outer apron 2.3..3.0 R on BOTH
+    // withheld LROC NAC crater scales (Cone 340 m & Censorinus 3,800 m) at lunar gravity.
+    constexpr double lunarRadiusMeters = 1'737'400.0;
+    const core::Vector3Double craterCenter{0.0, 1.0, 0.0};
+    for (const double withheldDiameterMeters : {340.0, 3'800.0}) {
+        const auto dimensions = crustalImpacts::computeVolumeConservingCraterDimensions(
+            withheldDiameterMeters, lunarGravityMetersPerSecondSquared);
+        const crustalImpacts::ImpactCraterRecord crater{
+            .centerDirectionX = 0.0F,
+            .centerDirectionY = 1.0F,
+            .centerDirectionZ = 0.0F,
+            .rimRadiusMeters = static_cast<float>(dimensions.rimRadiusMeters),
+            .excavationDepthMeters = static_cast<float>(dimensions.excavationDepthMeters),
+            .rimHeightMeters = static_cast<float>(dimensions.rimHeightMeters),
+            .centralUpliftHeightMeters = static_cast<float>(dimensions.centralUpliftHeightMeters),
+            .complexityBlend = static_cast<float>(dimensions.complexityBlend),
+            .impactAngleRadians = static_cast<float>(0.5 * std::numbers::pi),
+            .impactAzimuthRadians = 0.42F,
+            .morphologySeed = crustalImpacts::computeImmutableBirthMorphologySeed(
+                craterCenter, dimensions.rimRadiusMeters, 0.5 * std::numbers::pi, 0.42),
+        };
+        const auto geometry = crustalImpacts::prepareObliqueCraterGeometry(crater);
+        double proximalBoulderSum = 0.0;
+        double distalBoulderSum = 0.0;
+        std::uint32_t proximalSampleCount = 0U;
+        std::uint32_t distalSampleCount = 0U;
+        for (int radiusStep = 0; radiusStep < 16; ++radiusStep) {
+            const double normalizedRadius = 1.05 + 0.12 * static_cast<double>(radiusStep);
+            const double offsetMeters = normalizedRadius * geometry.rimRadiusMeters;
+            for (int azimuthStep = 0; azimuthStep < 256; ++azimuthStep) {
+                const double angleRadians = (2.0 * std::numbers::pi * static_cast<double>(azimuthStep)) / 256.0;
+                const core::Vector3Double probeDirection = core::normalizeVector(core::addVectors(
+                    craterCenter,
+                    core::addVectors(core::scaleVector(geometry.downrangeAxis,
+                                                       (offsetMeters * std::cos(angleRadians)) / lunarRadiusMeters),
+                                     core::scaleVector(geometry.crossrangeAxis,
+                                                       (offsetMeters * std::sin(angleRadians)) / lunarRadiusMeters))));
+                const auto evaluation = crustalImpacts::evaluatePreparedObliqueCraterAtDirection(
+                    crater, geometry, probeDirection, lunarRadiusMeters, nullptr, lunarGravityMetersPerSecondSquared,
+                    true, 1.0, false);
+                if (normalizedRadius <= 1.95) {
+                    proximalBoulderSum += evaluation.boulderCoverage;
+                    ++proximalSampleCount;
+                } else if (normalizedRadius >= 2.25) {
+                    distalBoulderSum += evaluation.boulderCoverage;
+                    ++distalSampleCount;
+                }
+            }
+        }
+        const double proximalMeanBoulder = proximalBoulderSum / static_cast<double>(proximalSampleCount);
+        const double distalMeanBoulder = distalBoulderSum / static_cast<double>(distalSampleCount);
+        char boulderDiagnostic[256];
+        std::snprintf(boulderDiagnostic, sizeof(boulderDiagnostic),
+                      "Withheld LROC crater boulder concentration (D=%.0f m proximal=%.5f distal=%.5f)",
+                      withheldDiameterMeters, proximalMeanBoulder, distalMeanBoulder);
+        requireSimulationCondition(
+            failures, proximalMeanBoulder > 1.0e-3 && proximalMeanBoulder > 2.0 * distalMeanBoulder, boulderDiagnostic);
+    }
+
+    // 2. Withheld LROC lunar mare (~2-4 m) vs ancient highlands (~6-8 m) regolith contrast (Bart et al. 2011,
+    //    Icarus 215(2), 485-490) AND reproducible 0.5x / 1.0x / 2.0x sensitivity sweep across all 3 uncalibrated
+    //    continuum parameters: gardenedRegolithSaturationFluencePerSquareKilometer,
+    //    gardenedRegolithBurialAttenuationDepthMeters, and ejectaOpticalBlanketingScaleMeters.
+    planetColumns::PlanetParameters parameters{};
+    parameters.seed = 42U;
+    parameters.subdivisionLevel = 2U;
+    parameters.mixingAmplitude = 0.0;
+    parameters.uniformInsolationControl = true;
+    const auto state = planetColumns::initializePlanetColumns(parameters);
+    requireSimulationCondition(failures, state.has_value(), "Validation fixture initializes PlanetColumns");
+    if (!state.has_value()) {
+        return;
+    }
+    const auto& grid = *state->grid;
+    const double planetRadiusMeters = state->parameters.referenceRadiusMeters;
+
+    const auto measureRegolithPatch = [&](double fluencePerSquareKilometer, double burialDepthMeters,
+                                          double& meanElevationOut, double& rootMeanSquareElevationOut) {
+        auto catalog = state->impactCraters;
+        catalog.cellImpactFluencePerSquareKilometer.assign(grid.totalCellCount,
+                                                           static_cast<float>(fluencePerSquareKilometer));
+        catalog.cellImpactBurialDepthMeters.assign(grid.totalCellCount, static_cast<float>(burialDepthMeters));
+        catalog.cellImpactHistoryTracks.assign(grid.totalCellCount, {});
+        const auto spatialIndex = crustalImpacts::buildImpactCraterSpatialIndex(grid, planetRadiusMeters, catalog);
+        const core::Vector3Double patchCenter = grid.cellDirections[0U];
+        const core::Vector3Double eastAxis = grid.cellEastTangents[0U];
+        const core::Vector3Double northAxis = grid.cellNorthTangents[0U];
+        double elevationSum = 0.0;
+        double elevationSquaredSum = 0.0;
+        constexpr int patchSide = 16;
+        for (int rowIndex = 0; rowIndex < patchSide; ++rowIndex) {
+            for (int columnIndex = 0; columnIndex < patchSide; ++columnIndex) {
+                const double eastMeters = (static_cast<double>(columnIndex) - 7.5) * 19.0;
+                const double northMeters = (static_cast<double>(rowIndex) - 7.5) * 19.0;
+                const core::Vector3Double probeDirection = core::normalizeVector(core::addVectors(
+                    patchCenter, core::addVectors(core::scaleVector(eastAxis, eastMeters / planetRadiusMeters),
+                                                  core::scaleVector(northAxis, northMeters / planetRadiusMeters))));
+                const auto sample = crustalImpacts::evaluateImpactGardenedRegolithAtDirection(
+                    grid, catalog, spatialIndex, probeDirection, 0U);
+                elevationSum += sample.elevationDeltaMeters;
+                elevationSquaredSum += sample.elevationDeltaMeters * sample.elevationDeltaMeters;
+            }
+        }
+        const double sampleCount = static_cast<double>(patchSide * patchSide);
+        meanElevationOut = elevationSum / sampleCount;
+        rootMeanSquareElevationOut = std::sqrt(elevationSquaredSum / sampleCount);
+    };
+
+    // 2a. Withheld mare (0.0006 km^-2 fluence, 8 m flood burial) vs highlands (0.010 km^-2, 0 m burial) contrast.
+    double mareMeanElevationMeters = 0.0;
+    double mareRootMeanSquareElevationMeters = 0.0;
+    double highlandsMeanElevationMeters = 0.0;
+    double highlandsRootMeanSquareElevationMeters = 0.0;
+    measureRegolithPatch(0.0006, 8.0, mareMeanElevationMeters, mareRootMeanSquareElevationMeters);
+    measureRegolithPatch(0.010, 0.0, highlandsMeanElevationMeters, highlandsRootMeanSquareElevationMeters);
+    requireSimulationCondition(
+        failures,
+        mareRootMeanSquareElevationMeters > 0.05 &&
+            highlandsRootMeanSquareElevationMeters > 1.8 * mareRootMeanSquareElevationMeters &&
+            std::abs(mareMeanElevationMeters) < 0.25 * mareRootMeanSquareElevationMeters &&
+            std::abs(highlandsMeanElevationMeters) < 0.25 * highlandsRootMeanSquareElevationMeters,
+        "Gardened regolith reproduces Bart et al. (2011) mare < highlands maturity contrast with zero-mean balance");
+
+    // 2b. Reproducible 0.5x / 1.0x / 2.0x sensitivity sweep for gardenedRegolithSaturationFluencePerSquareKilometer
+    //     (scaling saturation fluence by k is algebraically identical to scaling input fluence by 1/k).
+    std::array<double, 3U> saturationSweepRootMeanSquareMeters{};
+    constexpr std::array<double, 3U> sensitivityFactors{0.5, 1.0, 2.0};
+    for (std::size_t factorIndex = 0U; factorIndex < sensitivityFactors.size(); ++factorIndex) {
+        double unusedMeanMeters = 0.0;
+        measureRegolithPatch(0.0006 / sensitivityFactors[factorIndex], 0.0, unusedMeanMeters,
+                             saturationSweepRootMeanSquareMeters[factorIndex]);
+    }
+    requireSimulationCondition(
+        failures,
+        saturationSweepRootMeanSquareMeters[0U] > saturationSweepRootMeanSquareMeters[1U] &&
+            saturationSweepRootMeanSquareMeters[1U] > saturationSweepRootMeanSquareMeters[2U] &&
+            saturationSweepRootMeanSquareMeters[2U] > 0.05 &&
+            saturationSweepRootMeanSquareMeters[0U] < 3.0 * saturationSweepRootMeanSquareMeters[2U],
+        "gardenedRegolithSaturationFluencePerSquareKilometer 0.5x/1.0x/2.0x sweep stays strictly monotonic & bounded");
+
+    // 2c. Reproducible 0.5x / 1.0x / 2.0x sensitivity sweep for gardenedRegolithBurialAttenuationDepthMeters
+    //     evaluated directly on a 10 m buried mare-like surface (0.001 km^-2) vs unburied highlands (0.010 km^-2).
+    auto burialSensitivityCatalog = state->impactCraters;
+    burialSensitivityCatalog.cellImpactFluencePerSquareKilometer.assign(grid.totalCellCount, 0.001F);
+    burialSensitivityCatalog.cellImpactBurialDepthMeters.assign(grid.totalCellCount, 10.0F);
+    burialSensitivityCatalog.cellImpactHistoryTracks.assign(grid.totalCellCount, {});
+    burialSensitivityCatalog.cellImpactFluencePerSquareKilometer[1U] = 0.010F;
+    burialSensitivityCatalog.cellImpactBurialDepthMeters[1U] = 0.0F;
+    std::array<double, 3U> burialSweepMareStrength{};
+    bool mareBelowHighlandsAcrossAllBurialScales = true;
+    for (std::size_t factorIndex = 0U; factorIndex < sensitivityFactors.size(); ++factorIndex) {
+        const double burialScaleMeters =
+            crustalImpacts::gardenedRegolithBurialAttenuationDepthMeters * sensitivityFactors[factorIndex];
+        burialSweepMareStrength[factorIndex] =
+            crustalImpacts::detail::computeVertexGardenedRegolithStrengthForBurialScale(burialSensitivityCatalog, 0U,
+                                                                                        burialScaleMeters);
+        const double highlandsStrength = crustalImpacts::detail::computeVertexGardenedRegolithStrengthForBurialScale(
+            burialSensitivityCatalog, 1U, burialScaleMeters);
+        if (!(burialSweepMareStrength[factorIndex] < 0.75 * highlandsStrength)) {
+            mareBelowHighlandsAcrossAllBurialScales = false;
+        }
+    }
+    requireSimulationCondition(
+        failures,
+        burialSweepMareStrength[0U] > 0.10 && burialSweepMareStrength[0U] < burialSweepMareStrength[1U] &&
+            burialSweepMareStrength[1U] < burialSweepMareStrength[2U] && burialSweepMareStrength[2U] < 0.90 &&
+            mareBelowHighlandsAcrossAllBurialScales,
+        "gardenedRegolithBurialAttenuationDepthMeters 0.5x/1.0x/2.0x sweep stays monotonic & preserves mare<highlands");
+
+    // 2d. Reproducible 0.5x / 1.0x / 2.0x sensitivity sweep for ejectaOpticalBlanketingScaleMeters evaluated on the
+    //     authoritative continuous ejecta thickness of a 200 m simple crater at 2.40 R (zero geometry/volume impact).
+    const auto smallCraterDimensions = crustalImpacts::computeVolumeConservingCraterDimensions(
+        200.0, crustalImpacts::earthReferenceSurfaceGravityMetersPerSecondSquared);
+    const crustalImpacts::ImpactCraterRecord smallCrater{
+        .centerDirectionX = 0.0F,
+        .centerDirectionY = 1.0F,
+        .centerDirectionZ = 0.0F,
+        .rimRadiusMeters = static_cast<float>(smallCraterDimensions.rimRadiusMeters),
+        .excavationDepthMeters = static_cast<float>(smallCraterDimensions.excavationDepthMeters),
+        .rimHeightMeters = static_cast<float>(smallCraterDimensions.rimHeightMeters),
+        .centralUpliftHeightMeters = static_cast<float>(smallCraterDimensions.centralUpliftHeightMeters),
+        .complexityBlend = static_cast<float>(smallCraterDimensions.complexityBlend),
+        .impactAngleRadians = static_cast<float>(0.5 * std::numbers::pi),
+        .impactAzimuthRadians = 0.0F,
+        .morphologySeed = crustalImpacts::computeImmutableBirthMorphologySeed(
+            craterCenter, smallCraterDimensions.rimRadiusMeters, 0.5 * std::numbers::pi, 0.0),
+    };
+    const auto smallGeometry = crustalImpacts::prepareObliqueCraterGeometry(smallCrater);
+    const core::Vector3Double ejectaProbeDirection = core::normalizeVector(
+        core::addVectors(craterCenter, core::scaleVector(smallGeometry.downrangeAxis,
+                                                         (2.40 * smallGeometry.rimRadiusMeters) / planetRadiusMeters)));
+    const auto smallCraterSample = crustalImpacts::evaluatePreparedObliqueCraterAtDirection(
+        smallCrater, smallGeometry, ejectaProbeDirection, planetRadiusMeters, nullptr,
+        crustalImpacts::earthReferenceSurfaceGravityMetersPerSecondSquared, true, 1.0, false);
+    std::array<double, 3U> opticalBlanketSweep{};
+    for (std::size_t factorIndex = 0U; factorIndex < sensitivityFactors.size(); ++factorIndex) {
+        const double blanketingScaleMeters =
+            crustalImpacts::ejectaOpticalBlanketingScaleMeters * sensitivityFactors[factorIndex];
+        opticalBlanketSweep[factorIndex] =
+            -std::expm1(-std::min(smallCraterSample.ejectaThicknessMeters / blanketingScaleMeters, 24.0));
+    }
+    char blanketingDiagnostic[256];
+    std::snprintf(blanketingDiagnostic, sizeof(blanketingDiagnostic),
+                  "ejectaOpticalBlanketingScaleMeters 0.5x/1x/2x sweep (ejecta=%.4f m blankets=%.4f/%.4f/%.4f)",
+                  smallCraterSample.ejectaThicknessMeters, opticalBlanketSweep[0U], opticalBlanketSweep[1U],
+                  opticalBlanketSweep[2U]);
+    requireSimulationCondition(failures,
+                               smallCraterSample.ejectaThicknessMeters > 0.05 &&
+                                   opticalBlanketSweep[0U] > opticalBlanketSweep[1U] &&
+                                   opticalBlanketSweep[1U] > opticalBlanketSweep[2U] &&
+                                   opticalBlanketSweep[2U] > 0.10 && opticalBlanketSweep[0U] < 0.999,
+                               blanketingDiagnostic);
+}
+
 } // namespace
 
 int runColumnImpactsTests() {
@@ -1431,6 +2995,8 @@ int runColumnImpactsTests() {
     checkEvictedCraterPositiveRimVolumeBasisAccuracy(failures);
     checkMagmaOceanQuenchPhaseCouplingAndStrictFaultRejection(failures);
     checkLateEpochShortStepsAndPhaseCrossingProjectileRefinement(failures);
+    checkCraterAftermathMorphologyVolumeAndGardenedRegolith(failures);
+    checkWithheldCraterAftermathValidationAndSensitivity(failures);
     return failures;
 }
 

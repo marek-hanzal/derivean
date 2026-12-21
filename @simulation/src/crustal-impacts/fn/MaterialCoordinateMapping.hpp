@@ -1,4 +1,4 @@
-// Cohesive material-bound impact coordinate mapping & monotonic arrival-fluence cohort history header (~620 lines):
+// Cohesive material-bound impact coordinate mapping & monotonic arrival-fluence cohort history header (~635 lines):
 // owns minimal SO(3) rotations, 1-ring surface generation enumeration, forward/inverse Lagrangian maps, exact
 // post-arrival burial & unclamped degradation optical-depth cohort queries (K1), and baked relief sampling.
 #pragma once
@@ -19,8 +19,16 @@ namespace derivean::simulation::crustalImpacts {
 [[nodiscard]] inline core::Vector3Double readCellMaterialOriginDirection(
     const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, const ImpactCraterCatalog& catalog,
     std::uint32_t cellIndex) noexcept {
+    const core::Vector3Double& worldDirection = surfaceGrid.cellDirections[cellIndex];
     if (cellIndex < catalog.cellMaterialOriginX.size() && cellIndex < catalog.cellMaterialOriginY.size() &&
         cellIndex < catalog.cellMaterialOriginZ.size()) {
+        // Preserve exact 53-bit double worldDirection for motionless cells so remote plate drift never introduces
+        // float32 quantization shifts onto stationary surfaces.
+        if (catalog.cellMaterialOriginX[cellIndex] == static_cast<float>(worldDirection.coordinateX) &&
+            catalog.cellMaterialOriginY[cellIndex] == static_cast<float>(worldDirection.coordinateY) &&
+            catalog.cellMaterialOriginZ[cellIndex] == static_cast<float>(worldDirection.coordinateZ)) {
+            return worldDirection;
+        }
         const core::Vector3Double origin{
             static_cast<double>(catalog.cellMaterialOriginX[cellIndex]),
             static_cast<double>(catalog.cellMaterialOriginY[cellIndex]),
@@ -31,7 +39,7 @@ namespace derivean::simulation::crustalImpacts {
             return core::scaleVector(origin, 1.0 / std::sqrt(lengthSquared));
         }
     }
-    return surfaceGrid.cellDirections[cellIndex];
+    return worldDirection;
 }
 
 [[nodiscard]] inline std::uint32_t readCellSurfaceGenerationId(const ImpactCraterCatalog& catalog,
@@ -230,7 +238,7 @@ inline void evaluateCellImpactHistoryTrackAtArrival(const CellImpactHistoryTrack
                                                                 std::uint32_t cellIndex,
                                                                 double arrivalFluence) noexcept {
     if (cellIndex < catalog.cellImpactHistoryTracks.size() &&
-        catalog.cellImpactHistoryTracks[cellIndex].knotCount >= 2U) {
+        catalog.cellImpactHistoryTracks[cellIndex].knotCount >= 1U) {
         double postArrivalBurialMeters = 0.0;
         double postArrivalOpticalDepth = 0.0;
         evaluateCellImpactHistoryTrackAtArrival(catalog.cellImpactHistoryTracks[cellIndex], arrivalFluence,
@@ -266,7 +274,7 @@ inline void evaluateCellImpactHistoryTrackAtArrival(const CellImpactHistoryTrack
                                                                  std::uint32_t cellIndex,
                                                                  double arrivalFluence) noexcept {
     if (cellIndex < catalog.cellImpactHistoryTracks.size() &&
-        catalog.cellImpactHistoryTracks[cellIndex].knotCount >= 2U) {
+        catalog.cellImpactHistoryTracks[cellIndex].knotCount >= 1U) {
         double postArrivalBurialMeters = 0.0;
         double postArrivalOpticalDepth = 0.0;
         evaluateCellImpactHistoryTrackAtArrival(catalog.cellImpactHistoryTracks[cellIndex], arrivalFluence,
@@ -358,14 +366,16 @@ inline constexpr std::size_t maximumOneRingActiveFluenceBinCount = 32U;
     return count;
 }
 
-// Minimal SO(3) rotation mapping fromUnit -> toUnit applied to vectorToRotate (zero trig, zero sqrt).
+// Minimal SO(3) rotation mapping fromUnit -> toUnit applied to vectorToRotate (zero trig, zero small-angle dead-zone).
 [[nodiscard]] inline core::Vector3Double rotateDirectionMinimal(const core::Vector3Double& fromUnit,
                                                                 const core::Vector3Double& toUnit,
                                                                 const core::Vector3Double& vectorToRotate) noexcept {
-    const double cosineAngle = std::clamp(core::computeDotProduct(fromUnit, toUnit), -1.0, 1.0);
-    if (cosineAngle > 1.0 - 1.0e-14) {
+    const core::Vector3Double delta = core::subtractVectors(toUnit, fromUnit);
+    const double deltaLengthSquared = core::computeDotProduct(delta, delta);
+    if (deltaLengthSquared == 0.0) {
         return vectorToRotate;
     }
+    const double cosineAngle = std::clamp(1.0 - 0.5 * deltaLengthSquared, -1.0, 1.0);
     if (cosineAngle < -1.0 + 1.0e-10) {
         // Near-antipodal fallback: 180-degree rotation around an axis orthogonal to fromUnit.
         const core::Vector3Double referenceAxis = std::abs(fromUnit.coordinateX) < 0.9

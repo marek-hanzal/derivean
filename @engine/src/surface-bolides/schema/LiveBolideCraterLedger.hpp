@@ -34,8 +34,6 @@ struct PersistentBolideCraterEdit {
     double analyticalEjectaVolumeScale = 1.0;
     double excavationDurationSeconds = 0.0;
     int lastCommittedExcavationStep = 6;
-    glm::vec3 floorMatteAlbedoRgb{0.052f, 0.049f, 0.046f};
-    glm::vec3 ejectaMatteAlbedoRgb{0.105f, 0.098f, 0.090f};
     bool isMetallicIron = false;
     bool isMacroStreamEvent = false;
 };

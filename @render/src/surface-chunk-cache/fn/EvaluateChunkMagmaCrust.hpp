@@ -122,6 +122,10 @@ struct ChunkMagmaCrustContext {
     sample.surfaceTemperatureKelvin = crust.surfaceTemperatureKelvin;
     sample.matteAlbedoRgb = crust.matteAlbedoRgb;
     sample.stratigraphy.valid = false;
+    if (sample.impactCraterOptical.active) {
+        sample.impactCraterOptical.overlayBlendWeight = std::clamp(crust.crustActivityWeight, 0.0f, 1.0f);
+        sample.impactCraterOptical.overlayAlbedoRgb = crust.matteAlbedoRgb;
+    }
     return true;
 }
 
@@ -149,10 +153,12 @@ sampleStaticPlanetaryDualStageWithMagmaCrust(const engine::surfaceExplorer::Surf
             double blendedElevation = stageElevationMeters;
             float blendedTemperature = stageSample.surfaceTemperatureKelvin;
             glm::vec3 blendedAlbedo = stageSample.matteAlbedoRgb;
+            double flowBlendWeight = 0.0;
+            glm::vec3 flowPatchAlbedo{0.0f};
             if (!engine::surfaceExplorer::sampleLocalSurfaceFlowOverlay(
                     *relief.localFlow, surfaceDirectionUnit, stageElevationMeters, stageSample.surfaceTemperatureKelvin,
-                    stageSample.matteAlbedoRgb, blendedElevation, blendedTemperature, blendedAlbedo,
-                    filterWidthMeters)) {
+                    stageSample.matteAlbedoRgb, blendedElevation, blendedTemperature, blendedAlbedo, filterWidthMeters,
+                    false, &flowBlendWeight, &flowPatchAlbedo)) {
                 return false;
             }
             stageElevationMeters = blendedElevation;
@@ -160,6 +166,11 @@ sampleStaticPlanetaryDualStageWithMagmaCrust(const engine::surfaceExplorer::Surf
             stageSample.surfaceTemperatureKelvin = blendedTemperature;
             stageSample.matteAlbedoRgb = blendedAlbedo;
             stageSample.stratigraphy.valid = false;
+            if (stageSample.impactCraterOptical.active) {
+                stageSample.impactCraterOptical.overlayBlendWeight =
+                    std::clamp(static_cast<float>(flowBlendWeight), 0.0f, 1.0f);
+                stageSample.impactCraterOptical.overlayAlbedoRgb = flowPatchAlbedo;
+            }
             return true;
         };
         appliedLocalFlow = applyFlowOverlay(dualSample.primary, dualSample.primaryElevationMeters);
@@ -194,7 +205,8 @@ sampleStaticPlanetaryDualStageWithMagmaCrust(const engine::surfaceExplorer::Surf
                                             double& stageElevationMeters) noexcept {
             if (engine::surfaceBolides::applyLiveBolideCraterLedgerOverlay(
                     *relief.liveBolideCraters, surfaceDirectionUnit, stageElevationMeters,
-                    stageSample.surfaceTemperatureKelvin, stageSample.matteAlbedoRgb, includeDepositedBolideVoxels)) {
+                    stageSample.surfaceTemperatureKelvin, stageSample.matteAlbedoRgb, includeDepositedBolideVoxels,
+                    &stageSample.impactCraterOptical)) {
                 stageSample.column = engine::surfaceExplorer::makeSurfaceVoxelColumn(stageElevationMeters);
                 stageSample.stratigraphy.valid = false;
             }

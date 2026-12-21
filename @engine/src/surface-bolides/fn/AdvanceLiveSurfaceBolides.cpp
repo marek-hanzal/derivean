@@ -590,9 +590,9 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
             std::size_t craterBatchIndex = simulation::history::noLocalCauseEventIndex;
             if (!hitMobileLiquidSurface && bolide.forecast.hitsSolidCrust &&
                 bolide.forecast.predictedCrater.rimRadiusMeters > 0.0f) {
-                PersistentBolideCraterEdit craterEdit = buildPersistentBolideCraterEdit(
-                    bolide.forecast, system.planetRadiusMeters, ambientKelvin, surfaceSample.matteAlbedoRgb,
-                    speciesCatalog, system.surfaceGravityMetersPerSecondSquared);
+                PersistentBolideCraterEdit craterEdit =
+                    buildPersistentBolideCraterEdit(bolide.forecast, system.planetRadiusMeters, ambientKelvin,
+                                                    speciesCatalog, system.surfaceGravityMetersPerSecondSquared);
                 craterEdit.lastCommittedExcavationStep =
                     evaluateBolideCraterExcavationStep(craterEdit, system.currentTimestamp);
                 auto& ledger = ensureMutableLedger();

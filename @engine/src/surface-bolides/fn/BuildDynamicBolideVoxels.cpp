@@ -377,7 +377,6 @@ std::vector<BolideClusterVoxelOffset> buildBolideClusterVoxels(std::uint64_t see
 PersistentBolideCraterEdit buildPersistentBolideCraterEdit(const UpcomingBolideForecast& forecast,
                                                            double planetRadiusMeters,
                                                            double ambientSurfaceTemperatureKelvin,
-                                                           const glm::vec3& targetMatteAlbedoRgb,
                                                            const BolideSpeciesCatalog& speciesCatalog,
                                                            double surfaceGravityMetersPerSecondSquared) noexcept {
     const PreparedObliqueCraterGeometry preparedGeometry = prepareObliqueCraterGeometry(forecast.predictedCrater);
@@ -406,12 +405,6 @@ PersistentBolideCraterEdit buildPersistentBolideCraterEdit(const UpcomingBolideF
         (emissivity * stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth) /
         (std::max(floorDensity, 1000.0) * std::max(floorSpecificHeat, 300.0) * effectiveRadiatingCrustMeters);
 
-    const glm::vec3 baseQuenchedFloorAlbedo =
-        glm::clamp(targetMatteAlbedoRgb * 0.46f, glm::vec3{0.042f, 0.040f, 0.038f}, glm::vec3{0.074f, 0.070f, 0.066f});
-    const glm::vec3 quenchedFloorAlbedo = glm::mix(baseQuenchedFloorAlbedo, meteoriteProfile.matteAlbedoRgb, 0.22f);
-    const glm::vec3 excavatedEjectaAlbedo =
-        glm::clamp(targetMatteAlbedoRgb * 0.82f, glm::vec3{0.060f}, glm::vec3{0.24f});
-
     return PersistentBolideCraterEdit{
         .eventIdentifier = forecast.eventIdentifier,
         .impactTimestamp = forecast.impactTimestamp,
@@ -433,8 +426,6 @@ PersistentBolideCraterEdit buildPersistentBolideCraterEdit(const UpcomingBolideF
         .excavationDurationSeconds =
             computeMaxwellCraterExcavationDurationSeconds(rimRadiusMeters, surfaceGravityMetersPerSecondSquared),
         .lastCommittedExcavationStep = 0,
-        .floorMatteAlbedoRgb = quenchedFloorAlbedo,
-        .ejectaMatteAlbedoRgb = excavatedEjectaAlbedo,
         .isMetallicIron = forecast.isMetallicIron,
         .isMacroStreamEvent = forecast.isMacroStreamEvent,
     };

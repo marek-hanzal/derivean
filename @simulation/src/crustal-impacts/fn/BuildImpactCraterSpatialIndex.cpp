@@ -62,10 +62,9 @@ ImpactCraterSpatialIndex buildImpactCraterSpatialIndex(const world::voronoiSpher
         catalog.cellMaterialOriginZ.size() == cellCount) {
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
             const auto& direction = surfaceGrid.cellDirections[cellIndex];
-            const double deltaX = static_cast<double>(catalog.cellMaterialOriginX[cellIndex]) - direction.coordinateX;
-            const double deltaY = static_cast<double>(catalog.cellMaterialOriginY[cellIndex]) - direction.coordinateY;
-            const double deltaZ = static_cast<double>(catalog.cellMaterialOriginZ[cellIndex]) - direction.coordinateZ;
-            if ((deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ) > 1.0e-10) {
+            if (catalog.cellMaterialOriginX[cellIndex] != static_cast<float>(direction.coordinateX) ||
+                catalog.cellMaterialOriginY[cellIndex] != static_cast<float>(direction.coordinateY) ||
+                catalog.cellMaterialOriginZ[cellIndex] != static_cast<float>(direction.coordinateZ)) {
                 index.hasAnyMaterialOriginDrift = true;
                 break;
             }

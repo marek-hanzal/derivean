@@ -82,16 +82,18 @@ struct UnifiedAuthoritativeElevationSampler {
             skinKelvin += weight * cachedRelief->cellSurfaceTemperaturesKelvin[cellIndex];
             albedo += static_cast<float>(weight) * cachedRelief->cellTopMatteAlbedosRgb[cellIndex];
         }
+        ImpactCraterOpticalState craterOpticalState{};
         if (cachedRelief->impactCatalog && cachedRelief->impactSpatialIndex) {
-            applyAuthoritativeImpactCraterOverlay(*surfaceGrid, *cachedRelief->impactCatalog,
-                                                  *cachedRelief->impactSpatialIndex, direction,
-                                                  location.nearestCellIndex, elevationMeters, &albedo);
+            applyAuthoritativeImpactCraterOverlay(
+                *surfaceGrid, *cachedRelief->impactCatalog, *cachedRelief->impactSpatialIndex, direction,
+                location.nearestCellIndex, elevationMeters, &albedo, &craterOpticalState);
         }
 
         float temperatureFloat = static_cast<float>(skinKelvin);
         if (liveBolideCraters && surfaceBolides::hasActiveLiveBolideCraters(liveBolideCraters.get())) {
-            static_cast<void>(surfaceBolides::applyLiveBolideCraterLedgerOverlay(
-                *liveBolideCraters, unitDirection, elevationMeters, temperatureFloat, albedo));
+            static_cast<void>(surfaceBolides::applyLiveBolideCraterLedgerOverlay(*liveBolideCraters, unitDirection,
+                                                                                 elevationMeters, temperatureFloat,
+                                                                                 albedo, true, &craterOpticalState));
         }
         if (liveSeismicEdits && seismicMechanics::hasActiveLiveSeismicEdits(liveSeismicEdits.get())) {
             static_cast<void>(seismicMechanics::applyLiveSeismicLedgerOverlay(

@@ -11,6 +11,7 @@
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
 #include "crustal-impacts/fn/BolideImpactPhysics.hpp"
 #include "crustal-impacts/fn/CollectImpactFootprintCells.hpp"
+#include "crustal-impacts/fn/EvaluateAftermathHarmonics.hpp"
 #include "crustal-impacts/fn/EvaluateObliqueCraterGeometry.hpp"
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
 #include "crustal-impacts/schema/ImpactCraterRecord.hpp"
@@ -253,6 +254,9 @@ inline void applyGiantImpactPlateCracking(planetColumns::PlanetColumns& columns,
         .impactAngleRadians = static_cast<float>(bolide.impactAngleRadians),
         .impactAzimuthRadians = static_cast<float>(bolide.impactAzimuthRadians),
         .hostCellIndex = hostCell,
+        .morphologySeed =
+            crustalImpacts::computeImmutableBirthMorphologySeed(bolide.impactDirectionUnit, dimensions.rimRadiusMeters,
+                                                                bolide.impactAngleRadians, bolide.impactAzimuthRadians),
     };
 
     const bool isResolvedOnGrid =

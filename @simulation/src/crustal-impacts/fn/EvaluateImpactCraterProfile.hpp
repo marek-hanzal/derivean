@@ -1,9 +1,12 @@
+// Cohesive analytical oblique impact crater profile evaluator (~270 lines): owns compact-support C^2 smooth-max
+// flooding, oblique elliptical axes & dipole/quadrupole ejecta harmonics, and exposed optical excavation/talus masks.
 #pragma once
 
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
 #include "crustal-impacts/fn/EvaluateFreshCraterShape.hpp"
 #include "crustal-impacts/fn/EvaluateObliqueCraterGeometry.hpp"
 #include "crustal-impacts/schema/ImpactCraterRecord.hpp"
+#include "crustal-impacts/schema/InteriorCraterFloodConstraint.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -17,9 +20,13 @@ struct CraterProfileEvaluation {
     double downrangeSlopeMetersPerMeter = 0.0;
     double crossrangeSlopeMetersPerMeter = 0.0;
     double excavationDepthMeters = 0.0;
+    double exposedOpticalExcavationDepthMeters = 0.0;
+    InteriorCraterFloodConstraint interiorFlood{};
     double ejectaThicknessMeters = 0.0;
     double brecciaDamageBoost = 0.0;
     double wallTalusFraction = 0.0;
+    double ejectaRayIntensity = 0.0;
+    double boulderCoverage = 0.0;
 };
 
 // Compact-support C^2 polynomial smooth-max(valueA, valueB) with half-width filletHalfWidth >= 0.
@@ -141,22 +148,45 @@ inline void evaluateCompactSmoothMaximum(double valueA, double derivativeA, doub
 
         double filledHeight = finalHeight;
         double filledMultiplier = 1.0;
+        double activeFloorFillet = 0.0;
+        const double unburiedHeight = finalHeight;
         if (ellipticalNormalizedRadius < 1.0) {
-            const double floorFillet =
-                std::min({baseFilletScale, 0.35 * burialFill, std::max(0.35 * effectiveRim, 0.0)});
-            evaluateCompactSmoothMaximum(finalHeight, 1.0, floodedFloorElevation, floorFillet, filledHeight,
+            activeFloorFillet = std::min({baseFilletScale, 0.35 * burialFill, std::max(0.35 * effectiveRim, 0.0)});
+            evaluateCompactSmoothMaximum(finalHeight, 1.0, floodedFloorElevation, activeFloorFillet, filledHeight,
                                          filledMultiplier);
         }
 
+        double activeSubmergenceFillet = activeFloorFillet;
+        double stageTwoRelease = 0.0;
         if (excessSheetAboveDatum > 0.0) {
             const double remainingProtrusion = std::max(0.0, effectiveRim - excessSheetAboveDatum);
-            const double submergenceFillet =
+            activeSubmergenceFillet =
                 std::min({baseFilletScale, 0.35 * excessSheetAboveDatum, 0.45 * remainingProtrusion});
-            evaluateCompactSmoothMaximum(filledHeight - excessSheetAboveDatum, filledMultiplier, 0.0, submergenceFillet,
-                                         finalHeight, burialDerivativeMultiplier);
+            stageTwoRelease = evaluateQuinticSmoothstep(0.0, std::max(std::min(0.005 * effectiveRim, 0.25), 1.0e-6),
+                                                        excessSheetAboveDatum);
+            evaluateCompactSmoothMaximum(filledHeight - excessSheetAboveDatum, filledMultiplier, 0.0,
+                                         activeSubmergenceFillet, finalHeight, burialDerivativeMultiplier);
         } else {
             finalHeight = filledHeight;
             burialDerivativeMultiplier = filledMultiplier;
+        }
+
+        if (ellipticalNormalizedRadius < 1.0) {
+            const double stageOneRelease = evaluateQuinticSmoothstep(
+                0.0, std::max(std::min(0.005 * effectiveExcavation, 0.25), 1.0e-6), burialFill);
+            const double interiorContainment =
+                evaluateQuinticTaper((ellipticalNormalizedRadius - 0.94) / (0.998 - 0.94));
+            const double topCapFade =
+                evaluateQuinticSmoothstep(0.0, std::max(0.25 * effectiveRim, 1.0e-6), totalRelief - burialFill);
+            const double floodSurfaceElevation = -effectiveExcavation + burialFill;
+            const double activeShorelineFillet =
+                activeFloorFillet + stageTwoRelease * (activeSubmergenceFillet - activeFloorFillet);
+            evaluation.interiorFlood = InteriorCraterFloodConstraint{
+                .interiorFloodWeight = stageOneRelease * interiorContainment * topCapFade,
+                .floodHeadAboveUnburiedMeters = floodSurfaceElevation - unburiedHeight,
+                .shorelineFilletMeters = activeShorelineFillet,
+                .craterBurialDepthMeters = burialFill,
+            };
         }
     }
 
@@ -183,13 +213,14 @@ inline void evaluateCompactSmoothMaximum(double valueA, double derivativeA, doub
     }
 
     const double freshness = std::max(1.0 - degradation, 0.0);
-    const double burialExposure =
-        std::clamp(1.0 - burialFill / std::max(effectiveExcavation + effectiveRim, 1.0), 0.0, 1.0);
+    const double totalRelief = effectiveExcavation + effectiveRim;
+    const double burialExposure = totalRelief > 0.0 ? std::clamp(1.0 - burialFill / totalRelief, 0.0, 1.0) : 0.0;
     evaluation.elevationDeltaMeters = finalHeight;
     evaluation.radialSlopeMetersPerMeter = radialSlope;
     evaluation.downrangeSlopeMetersPerMeter = downrangeSlope;
     evaluation.crossrangeSlopeMetersPerMeter = crossrangeSlope;
     evaluation.excavationDepthMeters = std::max(0.0, -finalHeight);
+    evaluation.exposedOpticalExcavationDepthMeters = evaluation.excavationDepthMeters * burialDerivativeMultiplier;
 
     // Smooth C^1 inner-rim ramp (0.84..1.08 R) eliminates coarse-grid binary-step aliasing and fades ejecta cleanly
     // with tectonic degradation and volcanic burial (finalHeight already carries effectiveEjectaModulation).
@@ -211,10 +242,12 @@ inline void evaluateCompactSmoothMaximum(double valueA, double derivativeA, doub
     evaluation.brecciaDamageBoost =
         std::clamp(freshness * burialExposure * (0.88 * rimAndEjectaFocus + upliftFocus), 0.0, 0.95);
 
-    if (ellipticalNormalizedRadius < 0.98 && burialExposure > 0.15) {
+    if (ellipticalNormalizedRadius < 0.98 && burialExposure > 0.0 && freshness > 0.0) {
         const double innerBand = evaluateCubicSmoothstep(0.35, 0.65, ellipticalNormalizedRadius) *
                                  (1.0 - evaluateCubicSmoothstep(0.88, 0.98, ellipticalNormalizedRadius));
-        evaluation.wallTalusFraction = std::clamp(innerBand * burialExposure * (0.55 + 0.35 * degradation), 0.0, 1.0);
+        const double talusBurialRamp = evaluateCubicSmoothstep(0.05, 0.25, burialExposure);
+        const double talusMaturity = freshness * (0.55 + 0.85 * degradation);
+        evaluation.wallTalusFraction = std::clamp(innerBand * talusBurialRamp * talusMaturity, 0.0, 1.0);
     }
     return evaluation;
 }

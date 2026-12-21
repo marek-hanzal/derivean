@@ -42,7 +42,22 @@ inline constexpr double grazingButterflyQuadrupoleExcess = 0.29;
 inline constexpr double maximumObliqueHarmonicCoefficientSum = 0.92;
 inline constexpr double ejectaThicknessRampStartNormalizedRadius = 0.84;
 inline constexpr double ejectaThicknessRampEndNormalizedRadius = 1.08;
-inline constexpr double ejectaOpticalBlanketingScaleMeters = 14.0;
+// DeRivean continuum optical blanketing scale [m] for fresh pulverized ejecta (unvalidated continuum choice motivated
+// by Melosh 1989 Ch. 6 decimeter-scale continuous ejecta albedo contrast; sensitivity verified across 0.5x..2.0x).
+inline constexpr double ejectaOpticalBlanketingScaleMeters = 0.30;
+// Maximum ejected primary boulder scaling B_max = 0.29 * D^(2/3) (Bart & Melosh 2007, GRL 34, L07203, Eq. 2 & Fig. 3,
+// fitted on 18 lunar craters; validated against withheld post-2007 LROC NAC measurements of Censorinus D = 3.8 km
+// [Krishna & Kumar 2016, max boulder ~78 m] and Cone Crater D = 340 m [Watkins et al. 2019, boulders up to ~8 m within
+// 2 R] in ColumnImpactsTests.cpp; spatial decay from Bart & Melosh 2010, Icarus 209, 337-357).
+// Rim-radius geometric cap (0.18 * R_rim) and extension across non-lunar gravities/lithologies are uncalibrated bounds.
+inline constexpr double ejectedBoulderMaximumDiameterCoefficient = 0.29;
+inline constexpr double ejectedBoulderMaximumRimRadiusFraction = 0.18;
+// DeRivean continuum impact-gardened regolith saturation fluence [craters >= 1 km per km^2] and recent-burial
+// attenuation depth [m] (uncalibrated continuum parameters motivated by Melosh 1989 Ch. 10, Fassett & Thomson 2014,
+// and Bart et al. 2011 LROC lunar mare ~2-4 m vs highlands ~6-8 m regolith contrast; sensitivity verified across
+// 0.5x..2.0x in ColumnImpactsTests.cpp; non-lunar gravity/atmosphere/lithology scaling remains an unmeasured gap).
+inline constexpr double gardenedRegolithSaturationFluencePerSquareKilometer = 0.0008;
+inline constexpr double gardenedRegolithBurialAttenuationDepthMeters = 15.0;
 
 // Authoritative diameter bounds spanning eye-level mesoscale bowls to giant orbital basins.
 inline constexpr double minimumMesoscaleCraterDiameterMeters = 40.0;

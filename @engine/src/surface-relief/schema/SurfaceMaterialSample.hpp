@@ -1,5 +1,6 @@
 #pragma once
 
+#include "surface-relief/schema/ImpactCraterOpticalState.hpp"
 #include "surface-relief/schema/SurfaceStratigraphyColumn.hpp"
 #include "surface-relief/schema/SurfaceVoxelColumn.hpp"
 
@@ -21,6 +22,7 @@ struct SurfaceMaterialSample {
     bool hasNearbyMoltenFluid = false;
     std::uint32_t nearestColumnIndex = 0U;
     std::uint32_t triangleIndex = 0U;
+    ImpactCraterOpticalState impactCraterOptical{};
 };
 
 } // namespace derivean::engine::surfaceExplorer

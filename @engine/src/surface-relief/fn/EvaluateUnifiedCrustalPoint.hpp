@@ -1,5 +1,6 @@
 #pragma once
 
+#include "surface-relief/schema/ImpactCraterOpticalState.hpp"
 #include "surface-relief/schema/SurfaceMaterialSample.hpp"
 #include "surface-relief/schema/SurfaceStratigraphyColumn.hpp"
 
@@ -18,6 +19,7 @@ struct UnifiedCrustalPointEvaluation {
     float overhangCeilingElevationMeters = 0.0f;
     float overhangRoofElevationMeters = 0.0f;
     bool hasOverhangGap = false;
+    ImpactCraterOpticalState impactCraterOptical{};
 };
 
 // Direct linear barycentric evaluation of authoritative 2D column elevation, skin temperature, and matte rock albedo.

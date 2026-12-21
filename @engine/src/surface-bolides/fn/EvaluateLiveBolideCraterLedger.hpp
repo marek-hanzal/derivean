@@ -1,4 +1,4 @@
-// Cohesive live bolide crater & deposited 0.25 m voxel ledger evaluator (~410 lines): evaluates Maxwell (1977)
+// Cohesive live bolide crater & deposited 0.25 m voxel ledger evaluator (~440 lines): evaluates Maxwell (1977)
 // quantized crater excavation ramps, Stefan-Boltzmann radiative cooling, O(1)-early-out chart overlap and vertical
 // culling bounds, oblique crater excavation, and permanently landed 0.25 m grid-aligned ejecta column overlays.
 #pragma once
@@ -9,6 +9,7 @@
 #include "surface-bolides/fn/DepositedBolideVoxelGrid.hpp"
 #include "surface-bolides/schema/LiveBolideCraterLedger.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
+#include "surface-relief/fn/EvaluateImpactCraterOpticalOverlay.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -284,9 +285,9 @@ reconcileLiveBolideCraterLedgerWithCommittedBombardment(const std::shared_ptr<co
         if (chartBoundsOverlapSphericalCap(explorer, radiusMeters, craterEdit.preparedGeometry.centerDirection,
                                            craterEdit.outerBoundingRadiusMeters, minimumChartMeters,
                                            maximumChartMeters)) {
-            const double reliefExtent = std::max(static_cast<double>(craterEdit.crater.excavationDepthMeters),
-                                                 static_cast<double>(craterEdit.crater.rimHeightMeters)) +
-                                        2.0;
+            const double reliefExtent = 1.25 * std::max(static_cast<double>(craterEdit.crater.excavationDepthMeters),
+                                                        static_cast<double>(craterEdit.crater.rimHeightMeters)) +
+                                        4.0;
             maximumExpansionMeters = std::max(maximumExpansionMeters, reliefExtent);
         }
     }
@@ -304,16 +305,22 @@ reconcileLiveBolideCraterLedgerWithCommittedBombardment(const std::shared_ptr<co
 // temperature, and optionally permanently landed 0.25 m grid-aligned ejecta columns onto any sampled surface point.
 // Continuous heightfield and geomorph corner samplers pass includeDepositedVoxels = false so discrete 0.25 m
 // boulders never corner-tilt mixed roofs or create single-vertex triangular spikes on coarser LOD heightfields.
-[[nodiscard]] inline bool applyLiveBolideCraterLedgerOverlay(const LiveBolideCraterLedger& ledger,
-                                                             glm::dvec3 surfaceDirection, double& elevationMetersInOut,
-                                                             float& surfaceTemperatureKelvinInOut,
-                                                             glm::vec3& matteAlbedoRgbInOut,
-                                                             bool includeDepositedVoxels = true) noexcept {
+[[nodiscard]] inline bool applyLiveBolideCraterLedgerOverlay(
+    const LiveBolideCraterLedger& ledger, glm::dvec3 surfaceDirection, double& elevationMetersInOut,
+    float& surfaceTemperatureKelvinInOut, glm::vec3& matteAlbedoRgbInOut, bool includeDepositedVoxels = true,
+    surfaceExplorer::ImpactCraterOpticalState* sharedOpticalStateInOut = nullptr) noexcept {
     if (ledger.craters.empty() && (!includeDepositedVoxels || ledger.depositedVoxelPatches.empty())) {
         return false;
     }
     const core::Vector3Double queryDirection{surfaceDirection.x, surfaceDirection.y, surfaceDirection.z};
     bool modified = false;
+    double aggregatedExcavationDepthMeters = 0.0;
+    double aggregatedWallTalusFraction = 0.0;
+    double aggregatedEjectaThicknessMeters = 0.0;
+    double aggregatedEjectaRayIntensity = 0.0;
+    double aggregatedBrecciaDamageBoost = 0.0;
+    double aggregatedBoulderCoverage = 0.0;
+    bool hasOpticalOverlay = false;
 
     for (const auto& craterEdit : ledger.craters) {
         const auto& geometry = craterEdit.preparedGeometry;
@@ -324,18 +331,16 @@ reconcileLiveBolideCraterLedgerWithCommittedBombardment(const std::shared_ptr<co
         double radialDistanceMeters = 0.0;
         const auto profile = simulation::crustalImpacts::evaluatePreparedObliqueCraterAtDirection(
             craterEdit.crater, geometry, queryDirection, craterEdit.planetRadiusMeters, &radialDistanceMeters,
-            craterEdit.surfaceGravityMetersPerSecondSquared);
+            craterEdit.surfaceGravityMetersPerSecondSquared, true,
+            std::max(craterEdit.analyticalEjectaVolumeScale, 0.0), false);
         const double excavationProgress = evaluateBolideCraterExcavationProgress(craterEdit, ledger.currentTimestamp);
         if (profile.elevationDeltaMeters == 0.0 && profile.ejectaThicknessMeters == 0.0 &&
-            profile.brecciaDamageBoost == 0.0) {
+            profile.brecciaDamageBoost == 0.0 && profile.wallTalusFraction == 0.0 &&
+            profile.ejectaRayIntensity == 0.0 && profile.boulderCoverage == 0.0) {
             continue;
         }
         if (excavationProgress > 0.0) {
-            const double conservedElevationDelta =
-                profile.elevationDeltaMeters > 0.0
-                    ? (profile.elevationDeltaMeters * std::max(craterEdit.analyticalEjectaVolumeScale, 0.0))
-                    : profile.elevationDeltaMeters;
-            elevationMetersInOut += conservedElevationDelta * excavationProgress;
+            elevationMetersInOut += profile.elevationDeltaMeters * excavationProgress;
             modified = true;
         }
 
@@ -368,17 +373,35 @@ reconcileLiveBolideCraterLedgerWithCommittedBombardment(const std::shared_ptr<co
             modified = true;
         }
 
-        const float progressFloat = static_cast<float>(excavationProgress);
-        if (ellipticalNormalizedRadius < 0.96 && progressFloat > 0.0f) {
-            const float floorWeight = static_cast<float>(
-                1.0 - simulation::crustalImpacts::evaluateCubicSmoothstep(0.62, 0.96, ellipticalNormalizedRadius));
-            matteAlbedoRgbInOut =
-                glm::mix(matteAlbedoRgbInOut, craterEdit.floorMatteAlbedoRgb, 0.88f * floorWeight * progressFloat);
+        if (excavationProgress > 0.0) {
+            // Aggregate optical channels identically to AccumulateImpactCraterSample before applying the nonlinear
+            // matte albedo overlay once so overlapping live craters are order-independent and match planetary handoff.
+            aggregatedExcavationDepthMeters = std::max(
+                aggregatedExcavationDepthMeters, profile.exposedOpticalExcavationDepthMeters * excavationProgress);
+            aggregatedWallTalusFraction =
+                std::max(aggregatedWallTalusFraction, profile.wallTalusFraction * excavationProgress);
+            aggregatedEjectaThicknessMeters += profile.ejectaThicknessMeters * excavationProgress;
+            aggregatedEjectaRayIntensity =
+                std::max(aggregatedEjectaRayIntensity, profile.ejectaRayIntensity * excavationProgress);
+            aggregatedBrecciaDamageBoost =
+                std::max(aggregatedBrecciaDamageBoost, profile.brecciaDamageBoost * excavationProgress);
+            aggregatedBoulderCoverage =
+                std::max(aggregatedBoulderCoverage, profile.boulderCoverage * excavationProgress);
+            hasOpticalOverlay = true;
         }
-        if (profile.ejectaThicknessMeters > 0.0 && progressFloat > 0.0f) {
-            const float ejectaOpacity = static_cast<float>(
-                -std::expm1(-std::min((profile.ejectaThicknessMeters * excavationProgress) / 0.85, 24.0)));
-            matteAlbedoRgbInOut = glm::mix(matteAlbedoRgbInOut, craterEdit.ejectaMatteAlbedoRgb, 0.78f * ejectaOpacity);
+    }
+
+    if (hasOpticalOverlay) {
+        if (sharedOpticalStateInOut != nullptr) {
+            surfaceExplorer::composeImpactCraterOpticalWithLiveOverlay(
+                *sharedOpticalStateInOut, matteAlbedoRgbInOut, aggregatedExcavationDepthMeters,
+                aggregatedWallTalusFraction, aggregatedEjectaThicknessMeters, aggregatedEjectaRayIntensity,
+                aggregatedBrecciaDamageBoost, aggregatedBoulderCoverage);
+        } else {
+            surfaceExplorer::applyImpactCraterOpticalOverlay(
+                aggregatedExcavationDepthMeters, aggregatedWallTalusFraction, aggregatedEjectaThicknessMeters,
+                aggregatedEjectaRayIntensity, aggregatedBrecciaDamageBoost, aggregatedBoulderCoverage, 0.0,
+                matteAlbedoRgbInOut);
         }
     }
 
