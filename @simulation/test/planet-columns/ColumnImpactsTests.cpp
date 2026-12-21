@@ -90,12 +90,15 @@ void commitSummaryLedgers(planetColumns::PlanetColumns& columns,
     columns.bolideLedger.coreAccretedMassKilograms += summary.accretedCoreMassKilograms;
     columns.bolideLedger.ironAccretedMassKilograms += summary.accretedIronMassKilograms;
     columns.bolideLedger.silicateAccretedMassKilograms += summary.accretedSilicateMassKilograms;
+    columns.bolideLedger.volatileAccretedMassKilograms += summary.accretedVolatileMassKilograms;
     columns.bolideLedger.escapedMassKilograms += summary.escapedMassKilograms;
+    columns.bolideLedger.atmosphericEscapeMassKilograms += summary.atmosphericEscapeMassKilograms;
     columns.bolideLedger.incomingEnthalpyJoules += summary.incomingEnthalpyJoules;
     columns.bolideLedger.shockThermalEnergyJoules += summary.shockThermalEnergyJoules;
     columns.bolideLedger.seismicEnergyJoules += summary.seismicRadiatedEnergyJoules;
     columns.bolideLedger.ejectaWorkEnergyJoules += summary.ejectaAndExcavationEnergyJoules;
     columns.bolideLedger.escapedEnergyJoules += summary.escapedEjectaKineticEnergyJoules;
+    columns.bolideLedger.atmosphericEscapeKineticEnergyJoules += summary.atmosphericEscapeKineticEnergyJoules;
     columns.bolideLedger.deliveredKineticEnergyJoules += summary.deliveredKineticEnergyJoules;
     columns.bolideLedger.incomingLinearMomentumKilogramMetersPerSecond =
         core::addVectors(columns.bolideLedger.incomingLinearMomentumKilogramMetersPerSecond,
@@ -162,6 +165,7 @@ void checkMagmaOceanAndSolidIronConstituentConservation(int& failures) {
     parameters.subdivisionLevel = 3U;
     parameters.mixingAmplitude = 0.0;
     parameters.uniformInsolationControl = true;
+    parameters.enableAtmosphere = false;
     auto state = planetColumns::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, state.has_value(), "L3 magma ocean initializes for bolide accretion test");
     if (!state) {
@@ -308,6 +312,7 @@ void checkResolvedBasinCenterEdgeVertexAndNoVanishingCraters(int& failures) {
     parameters.subdivisionLevel = 6U; // cell spacing ~112 km -> Nyquist 2*h ~224 km
     parameters.mixingAmplitude = 0.0;
     parameters.uniformInsolationControl = true;
+    parameters.enableAtmosphere = false;
     auto baseState = planetColumns::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, baseState.has_value(),
                                "L6 initializes for Nyquist resolved impact basin test");
@@ -438,6 +443,7 @@ void checkSubResolutionCraterPlateCrackingAndSmoothSkinBlend(int& failures) {
     parameters.subdivisionLevel = 4U; // cell spacing ~446 km
     parameters.mixingAmplitude = 0.0;
     parameters.uniformInsolationControl = true;
+    parameters.enableAtmosphere = false;
     auto state = planetColumns::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, state.has_value(), "L4 initializes for crater & plate cracking gating test");
     if (!state) {
@@ -557,6 +563,7 @@ void checkSecondOrderRungeKuttaSemiLagrangianRigidRotationAdvection(int& failure
     parameters.subdivisionLevel = 4U;
     parameters.mixingAmplitude = 0.0;
     parameters.uniformInsolationControl = true;
+    parameters.enableAtmosphere = false;
     parameters.enableBolideBombardment = false;
     auto state = planetColumns::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, state.has_value(), "L4 initializes for >120 deg RK2 rotation test");
@@ -680,6 +687,7 @@ void checkStationaryOceanicSurvivalAndResurfacingSemigroup(int& failures) {
     parameters.subdivisionLevel = 3U;
     parameters.mixingAmplitude = 0.0;
     parameters.uniformInsolationControl = true;
+    parameters.enableAtmosphere = false;
     parameters.enableBolideBombardment = false;
     auto initial = planetColumns::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, initial.has_value(), "L3 initializes for stationary oceanic survival check");
@@ -985,6 +993,7 @@ void checkMagmaOceanQuenchPhaseCouplingAndStrictFaultRejection(int& failures) {
     parameters.subdivisionLevel = 3U;
     parameters.mixingAmplitude = 0.0;
     parameters.uniformInsolationControl = true;
+    parameters.enableAtmosphere = false;
     auto initial = planetColumns::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, initial.has_value(), "L3 initializes for magma-ocean quench coupling test");
     if (!initial) {
@@ -1265,6 +1274,7 @@ void checkLateEpochShortStepsAndPhaseCrossingProjectileRefinement(int& failures)
     parameters.subdivisionLevel = 3U;
     parameters.mixingAmplitude = 0.0;
     parameters.uniformInsolationControl = true;
+    parameters.enableAtmosphere = false;
     auto initial = planetColumns::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, initial.has_value(), "L3 initializes for late-epoch & phase-crossing test");
     if (!initial) {
@@ -1862,6 +1872,7 @@ void checkCraterAftermathMorphologyVolumeAndGardenedRegolith(int& failures) {
     parameters.subdivisionLevel = 3U;
     parameters.mixingAmplitude = 0.0;
     parameters.uniformInsolationControl = true;
+    parameters.enableAtmosphere = false;
     auto state = planetColumns::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, state.has_value(), "L3 initializes for gardened regolith test");
     if (!state) {
@@ -2838,6 +2849,7 @@ void checkWithheldCraterAftermathValidationAndSensitivity(int& failures) {
     parameters.subdivisionLevel = 2U;
     parameters.mixingAmplitude = 0.0;
     parameters.uniformInsolationControl = true;
+    parameters.enableAtmosphere = false;
     const auto state = planetColumns::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, state.has_value(), "Validation fixture initializes PlanetColumns");
     if (!state.has_value()) {
@@ -2990,6 +3002,7 @@ void checkRegionalImpactCraterSetExactParityAcrossShearedAndFloodedRegimes(int& 
     parameters.subdivisionLevel = 3U;
     parameters.mixingAmplitude = 0.0;
     parameters.uniformInsolationControl = true;
+    parameters.enableAtmosphere = false;
     auto state = planetColumns::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, state.has_value(), "L3 initializes for regional crater hoisting parity");
     if (!state) {

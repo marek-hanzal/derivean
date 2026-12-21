@@ -1,4 +1,4 @@
-// Cohesive resolved impact-basin crustal excavation and thermal refresh owner (~380 lines): computes post-impact
+// Cohesive resolved impact-basin crustal excavation and thermal refresh owner (~391 lines): computes post-impact
 // column enthalpy inversion with smooth melt-mobility skin blending, and executes mass- and enthalpy-conserving
 // basalt/felsic/surface-iron bowl excavation, rim/ejecta redistribution, and cratonic keel disruption across columns.
 #pragma once
@@ -111,9 +111,10 @@ inline void depositAccretedProjectileMassOnCell(planetColumns::PlanetColumns& co
 [[nodiscard]] inline bool excavateResolvedColumnImpactBasin(
     planetColumns::PlanetColumns& columns, std::uint32_t hostCell,
     const crustalImpacts::ImpactCraterRecord& freshCrater, const crustalImpacts::BolideImpactSurfaceResponse& response,
-    const ProjectileMaterialComposition& projectileMaterial, double incomingEnthalpyJoules,
-    double surfaceGravityMetersPerSecondSquared, double characteristicCellSpacingMeters,
-    ColumnImpactApplicationWorkspace& workspace, ColumnImpactStepSummary& summaryInOut) {
+    const ProjectileMaterialComposition& projectileMaterial, double solidAccretedMassKilograms,
+    double solidIncomingEnthalpyJoules, double surfaceGravityMetersPerSecondSquared,
+    double characteristicCellSpacingMeters, ColumnImpactApplicationWorkspace& workspace,
+    ColumnImpactStepSummary& summaryInOut, double& meltWeightSumOut) {
     const auto& grid = *columns.grid;
     const double planetRadiusMeters = columns.parameters.referenceRadiusMeters;
     const auto preparedGeometry = crustalImpacts::prepareObliqueCraterGeometry(freshCrater);
@@ -333,45 +334,58 @@ inline void depositAccretedProjectileMassOnCell(planetColumns::PlanetColumns& co
         refreshColumnThermalStateAfterImpact(columns, cellIndex, 0.0, 0.0);
     }
 
-    // Distribute accreted projectile mass + incoming enthalpy conservatively across proximal basin footprint.
+    // Distribute accreted solid projectile mass + incoming enthalpy conservatively across proximal basin footprint.
     if (workspace.accretionCells.empty() || !(accretionWeightSum > 0.0)) {
-        depositAccretedProjectileMassOnCell(columns, hostCell, projectileMaterial, response.accretedMassKilograms,
-                                            incomingEnthalpyJoules);
+        depositAccretedProjectileMassOnCell(columns, hostCell, projectileMaterial, solidAccretedMassKilograms,
+                                            solidIncomingEnthalpyJoules);
     } else {
-        double remainingMass = response.accretedMassKilograms;
-        double remainingEnthalpy = incomingEnthalpyJoules;
+        double remainingMass = solidAccretedMassKilograms;
+        double remainingEnthalpy = solidIncomingEnthalpyJoules;
         const std::size_t lastIndex = workspace.accretionCells.size() - 1U;
         for (std::size_t slot = 0U; slot <= lastIndex; ++slot) {
             const std::uint32_t cellIndex = workspace.accretionCells[slot];
             const double share = workspace.accretionWeights[slot] / accretionWeightSum;
             const double massShare =
-                (slot == lastIndex) ? remainingMass : std::min(remainingMass, response.accretedMassKilograms * share);
-            const double enthalpyShare =
-                (slot == lastIndex) ? remainingEnthalpy : std::min(remainingEnthalpy, incomingEnthalpyJoules * share);
+                (slot == lastIndex) ? remainingMass : std::min(remainingMass, solidAccretedMassKilograms * share);
+            const double enthalpyShare = (slot == lastIndex)
+                                             ? remainingEnthalpy
+                                             : std::min(remainingEnthalpy, solidIncomingEnthalpyJoules * share);
             remainingMass -= massShare;
             remainingEnthalpy -= enthalpyShare;
             depositAccretedProjectileMassOnCell(columns, cellIndex, projectileMaterial, massShare, enthalpyShare);
         }
     }
 
-    // Distribute shock thermal energy conservatively across the crater interior melt sheet.
+    meltWeightSumOut = meltWeightSum;
+    return true;
+}
+
+// Distributes remaining shock thermal energy (after deducting atmospheric mechanical escape work) conservatively
+// across the resolved crater interior melt sheet.
+inline void depositResolvedBasinShockHeat(planetColumns::PlanetColumns& columns, std::uint32_t hostCell,
+                                          const crustalImpacts::BolideImpactSurfaceResponse& response,
+                                          double shockThermalEnergyJoules,
+                                          const ColumnImpactApplicationWorkspace& workspace,
+                                          double meltWeightSum) noexcept {
+    if (!(shockThermalEnergyJoules > 0.0)) {
+        return;
+    }
     if (workspace.meltCells.empty() || !(meltWeightSum > 0.0)) {
-        depositShockHeatConservativelyOnCell(columns, hostCell, response.shockThermalEnergyJoules,
+        depositShockHeatConservativelyOnCell(columns, hostCell, shockThermalEnergyJoules,
                                              response.transientCraterDiameterMeters);
     } else {
-        double remainingShockHeat = response.shockThermalEnergyJoules;
+        double remainingShockHeat = shockThermalEnergyJoules;
         const std::size_t lastIndex = workspace.meltCells.size() - 1U;
         for (std::size_t slot = 0U; slot <= lastIndex; ++slot) {
             const std::uint32_t cellIndex = workspace.meltCells[slot];
             const double share = workspace.meltWeights[slot] / meltWeightSum;
             const double heatShare = (slot == lastIndex)
                                          ? remainingShockHeat
-                                         : std::min(remainingShockHeat, response.shockThermalEnergyJoules * share);
+                                         : std::min(remainingShockHeat, shockThermalEnergyJoules * share);
             remainingShockHeat -= heatShare;
             depositShockHeatConservativelyOnCell(columns, cellIndex, heatShare, response.transientCraterDiameterMeters);
         }
     }
-    return true;
 }
 
 } // namespace derivean::simulation::columnImpacts

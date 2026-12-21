@@ -28,10 +28,11 @@ float4 fragmentMain(DynamicSurfaceVoxelVertexOutput input) : SV_Target {
     const float horizonFraction = hasSolarDisc
         ? evaluateSolarDiscHorizonFraction(toSun, uniforms.localEclipseGeometry.sunCenterAndRadius.w, radialUp)
         : (dot(radialUp, sunDirection) > 0.0 ? 1.0 : 0.0);
-    float sunlight = horizonFraction * saturate(dot(surfaceNormal, sunDirection));
-    if (sunlight > 0.0 && uniforms.regionalGeometry.y != 0u) {
-        sunlight *= evaluatePlanetSolarVisibility(input.planetCenteredPosition, radialUp, uniforms.localEclipseGeometry);
-    }
+    const float solarEclipseVisibility =
+        (horizonFraction > 0.0 && uniforms.regionalGeometry.y != 0u)
+            ? evaluatePlanetSolarVisibility(input.planetCenteredPosition, radialUp, uniforms.localEclipseGeometry)
+            : 1.0;
+    float sunlight = horizonFraction * saturate(dot(surfaceNormal, sunDirection)) * solarEclipseVisibility;
 
     const bool daylightEnabled = uniforms.solarIrradianceAndLightingOptions.y > 0.5;
     float3 directMoonIrradiance = float3(0.0, 0.0, 0.0);
@@ -47,10 +48,20 @@ float4 fragmentMain(DynamicSurfaceVoxelVertexOutput input) : SV_Target {
     const float baseAmbientIrradiance = 0.022 + 0.018 * upwardFacing;
     const float daylightSkyDomeIrradiance =
         daylightEnabled ? (0.024 * horizonFraction * uniforms.solarIrradianceAndLightingOptions.x) : 0.0;
+    const float atmospherePressureScale = uniforms.solarIrradianceAndLightingOptions.z;
+    const float directSunAtmosphericTransmittance =
+        atmospherePressureScale > 0.0 ? uniforms.atmosphericOptics.multiScatterTintAndSurfaceSunTransmittance.w : 1.0;
+    const float solarElevationFactor = smoothstep(-0.14, 0.22, dot(radialUp, sunDirection)) * solarEclipseVisibility;
+    const float3 atmosphericSkyDomeBoost =
+        (daylightEnabled && atmospherePressureScale > 0.0)
+            ? (uniforms.atmosphericOptics.multiScatterTintAndSurfaceSunTransmittance.xyz *
+               (uniforms.atmosphericOptics.absorptionOpticalDepthAndSkyIrradianceBoost.w * solarElevationFactor *
+                uniforms.solarIrradianceAndLightingOptions.x))
+            : float3(0.0, 0.0, 0.0);
     const float3 directAndSkyIrradiance = daylightEnabled
         ? (float3(baseAmbientIrradiance + daylightSkyDomeIrradiance +
-                  1.15 * sunlight * uniforms.solarIrradianceAndLightingOptions.x) +
-           directMoonIrradiance)
+                  1.15 * sunlight * directSunAtmosphericTransmittance * uniforms.solarIrradianceAndLightingOptions.x) +
+           atmosphericSkyDomeBoost + directMoonIrradiance)
         : float3(baseAmbientIrradiance);
 
     const float3 flashlightIrradiance = evaluateSurfaceFlashlightIrradiance(
@@ -77,7 +88,6 @@ float4 fragmentMain(DynamicSurfaceVoxelVertexOutput input) : SV_Target {
     float3 voxelRadiance = reflectedRadiance + input.emissionRadianceAndTemperature.xyz;
 
     // Optional physical atmospheric aerial perspective (strictly 0.0 on airless worlds).
-    const float atmospherePressureScale = uniforms.solarIrradianceAndLightingOptions.z;
     if (atmospherePressureScale > 0.0 && daylightEnabled) {
         const float3 voxelWorldMeters = input.planetCenteredPosition * planetRadiusMeters;
         const float3 viewOffsetMeters = voxelWorldMeters - uniforms.localObserverAndSolarRadiusRadians.xyz;
@@ -93,8 +103,11 @@ float4 fragmentMain(DynamicSurfaceVoxelVertexOutput input) : SV_Target {
                 uniforms.solarIrradianceAndLightingOptions.w,
                 atmospherePressureScale,
                 uniforms.localObserverAndSolarRadiusRadians.w,
+                uniforms.atmosphericOptics,
                 transmittance,
-                viewDistanceMeters);
+                viewDistanceMeters,
+                uniforms.localEclipseGeometry,
+                uniforms.regionalGeometry.y != 0u);
             voxelRadiance = voxelRadiance * transmittance + inscatter;
         }
     }

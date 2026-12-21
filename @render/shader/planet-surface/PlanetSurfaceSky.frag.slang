@@ -32,8 +32,11 @@ float4 fragmentMain(PlanetSurfaceSkyVertexOutput input) : SV_Target {
             uniforms.atmosphericShellParameters.y,
             atmospherePressureScale,
             asin(clamp(uniforms.layout.solarDiscAndEclipseModes.x, 0.0, 1.0)),
+            uniforms.atmosphericOptics,
             transmittance,
-            -1.0);
+            -1.0,
+            uniforms.layout.eclipseGeometry,
+            uniforms.layout.solarDiscAndEclipseModes.w > 0.5);
         radiance = radiance * transmittance + inscatter;
     }
     if (uniforms.atmosphericShellParameters.w > 0.5) {

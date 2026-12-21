@@ -12,11 +12,28 @@ struct PlanetColumnBalance {
     double basaltMassKilograms = 0.0;
     double felsicMassKilograms = 0.0;
     double waterMassKilograms = 0.0;
+    double atmosphereGasMassKilograms = 0.0;
+    double atmosphericSilicateVaporMassKilograms = 0.0;
+    double mantleVolatileMassKilograms = 0.0;
+    double crustCarbonateMassKilograms = 0.0;
+    double condensedSurfaceWaterMassKilograms = 0.0;
+    double totalConservedWaterMassKilograms = 0.0;
+    double totalConservedCarbonDioxideMassKilograms = 0.0;
+    double totalConservedNitrogenMassKilograms = 0.0;
+    double cumulativeEscapedWaterMassKilograms = 0.0;
+    double cumulativeEscapedCarbonDioxideMassKilograms = 0.0;
+    double cumulativeEscapedNitrogenMassKilograms = 0.0;
+    double cumulativeEscapedSilicateVaporMassKilograms = 0.0;
+    double cumulativeBolideDeliveredWaterMassKilograms = 0.0;
+    double cumulativeBolideDeliveredCarbonDioxideMassKilograms = 0.0;
+    double cumulativeBolideDeliveredNitrogenMassKilograms = 0.0;
     double totalMassKilograms = 0.0;
 
     double coreInternalEnergyJoules = 0.0;
     double mantleInternalEnergyJoules = 0.0;
     double crustInternalEnergyJoules = 0.0;
+    double volatileAndAtmosphereInternalEnergyJoules = 0.0;
+    double cumulativeEscapedAtmosphericEnergyJoules = 0.0;
     double totalInternalEnergyJoules = 0.0;
 
     double cumulativeRadiatedEnergyJoules = 0.0;
@@ -27,6 +44,7 @@ struct PlanetColumnBalance {
     double cumulativeRadiogenicHeatCompensationJoules = 0.0;
     BolideConservationLedger bolideLedger{};
 
+    double surfaceAtmosphericPressurePascals = 0.0;
     double minimumSurfaceTemperatureKelvin = 0.0;
     double meanSurfaceTemperatureKelvin = 0.0;
     double maximumSurfaceTemperatureKelvin = 0.0;

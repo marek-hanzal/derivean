@@ -6,6 +6,7 @@
 #include "surface-location-marker/fn/ProjectFlatSurfaceMarker.hpp"
 #include "thermal-globe/fn/EvaluateOrbitalGlobeExposure.hpp"
 #include "thermal-globe/schema/ThermalGlobeUniforms.hpp"
+#include "world/fn/ComputeAtmosphericOpticalUniforms.hpp"
 
 #include <cmath>
 #include <glm/gtc/matrix_inverse.hpp>
@@ -137,6 +138,10 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
         .regionalGridCountsAndFlags = {0U, 0U, 0U, 0U},
         .rootHierarchyNodeIndices = {},
         .outputModeAndPadding = {outputLinearHdr ? 1U : 0U, isElevationLayer ? 1U : 0U, 0U, 0U},
+        .atmosphericOptics = hasPlanet ? resolveAtmosphericOpticalUniforms(
+                                             static_cast<float>(regionalMap->surfaceAtmosphericPressureScale),
+                                             regionalMap->atmosphericOptics)
+                                       : AtmosphericOpticalUniforms{},
     };
 
     if (hasPlanet && marker) {

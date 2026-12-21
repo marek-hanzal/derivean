@@ -49,11 +49,68 @@ bool checkPlanetEngine() {
     }
 
     const auto initialInventory = planetDiagnostics::readPlanetInventory(*initialStatus.snapshot);
-    if (!initialInventory.material) {
-        std::fprintf(stderr, "[FAIL] PlanetEngineTests: initial material inventory unavailable\n");
+    if (!initialInventory.material || !initialInventory.thermodynamics) {
+        std::fprintf(stderr, "[FAIL] PlanetEngineTests: initial material or thermodynamics inventory unavailable\n");
         return false;
     }
     const double initialMass = initialInventory.material->massKilograms;
+    double initialComponentSum = 0.0;
+    for (const auto& component : initialInventory.material->componentMasses) {
+        initialComponentSum += component.kilograms;
+    }
+    if (std::abs(initialComponentSum - initialMass) > 1.0e-12 * initialMass) {
+        std::fprintf(stderr,
+                     "[FAIL] PlanetEngineTests: initial component sum (%.6e) disagrees with total mass (%.6e)\n",
+                     initialComponentSum, initialMass);
+        return false;
+    }
+
+    const auto computeExpectedMassWeightedTemperature = [](const simulation::planetColumns::PlanetColumns& columns,
+                                                           double totalMassKilograms) noexcept {
+        double weightedTemperature = columns.core.massKilograms * columns.core.temperatureKelvin;
+        double weightedSurfaceTemperature = 0.0;
+        double weightedMantleTemperature = 0.0;
+        double totalSolidAngle = 0.0;
+        const auto& solidAngles = columns.grid->cellSolidAnglesSteradians;
+        for (std::uint32_t columnIndex = 0U; columnIndex < columns.columnCount(); ++columnIndex) {
+            const double crustMass = columns.basaltMassKilograms[columnIndex] +
+                                     columns.felsicMassKilograms[columnIndex] +
+                                     columns.surfaceIronMassKilograms[columnIndex];
+            weightedTemperature +=
+                columns.mantleMassKilograms[columnIndex] * columns.mantleTemperatureKelvin[columnIndex] +
+                crustMass * columns.crustTemperatureKelvin[columnIndex] +
+                columns.waterMassKilograms[columnIndex] * columns.surfaceTemperatureKelvin[columnIndex];
+            weightedSurfaceTemperature += solidAngles[columnIndex] * columns.surfaceTemperatureKelvin[columnIndex];
+            weightedMantleTemperature += solidAngles[columnIndex] * columns.mantleTemperatureKelvin[columnIndex];
+            totalSolidAngle += solidAngles[columnIndex];
+        }
+        const double meanSurfaceTemperature =
+            totalSolidAngle > 0.0 ? (weightedSurfaceTemperature / totalSolidAngle) : 0.0;
+        const double meanMantleTemperature =
+            totalSolidAngle > 0.0 ? (weightedMantleTemperature / totalSolidAngle) : 0.0;
+        const auto& atmosphere = columns.atmosphere;
+        const double mantleVolatileMass = atmosphere.mantleWaterMassKilograms +
+                                          atmosphere.mantleCarbonDioxideMassKilograms +
+                                          atmosphere.mantleNitrogenMassKilograms;
+        const double surfaceVolatileAndGasMass = atmosphere.crustCarbonateCarbonDioxideMassKilograms +
+                                                 atmosphere.condensedSurfaceWaterMassKilograms +
+                                                 atmosphere.totalAtmosphericGasMassKilograms();
+        weightedTemperature +=
+            mantleVolatileMass * meanMantleTemperature + surfaceVolatileAndGasMass * meanSurfaceTemperature;
+        return weightedTemperature / totalMassKilograms;
+    };
+    const double expectedInitialMeanTemperature =
+        computeExpectedMassWeightedTemperature(*initialStatus.snapshot->columns(), initialMass);
+    const double observedInitialMeanTemperature = initialInventory.thermodynamics->temperatureKelvin.massWeightedMean;
+    if (std::abs(observedInitialMeanTemperature - expectedInitialMeanTemperature) > 1.0e-6 ||
+        observedInitialMeanTemperature < initialInventory.thermodynamics->temperatureKelvin.minimum ||
+        observedInitialMeanTemperature > initialInventory.thermodynamics->temperatureKelvin.maximum) {
+        std::fprintf(stderr,
+                     "[FAIL] PlanetEngineTests: initial mass-weighted mean temperature (%.6f K) disagrees with "
+                     "all-reservoir sum (%.6f K)\n",
+                     observedInitialMeanTemperature, expectedInitialMeanTemperature);
+        return false;
+    }
 
     // Advance 5 Deep Time steps (5 Myr).
     if (!run.runTo(5U)) {
@@ -70,12 +127,44 @@ bool checkPlanetEngine() {
     const auto steppedInventory = planetDiagnostics::readPlanetInventory(*steppedStatus.snapshot);
     const auto* steppedColumns = steppedStatus.snapshot->columns();
     const double expectedMass =
-        initialMass + (steppedColumns != nullptr ? (steppedColumns->bolideLedger.ironAccretedMassKilograms +
-                                                    steppedColumns->bolideLedger.silicateAccretedMassKilograms)
-                                                 : 0.0);
+        initialMass + (steppedColumns != nullptr
+                           ? ((steppedColumns->bolideLedger.ironAccretedMassKilograms +
+                               steppedColumns->bolideLedger.silicateAccretedMassKilograms +
+                               steppedColumns->bolideLedger.volatileAccretedMassKilograms) -
+                              (steppedColumns->atmosphere.cumulativeEscapedWaterMassKilograms +
+                               steppedColumns->atmosphere.cumulativeEscapedCarbonDioxideMassKilograms +
+                               steppedColumns->atmosphere.cumulativeEscapedNitrogenMassKilograms +
+                               steppedColumns->atmosphere.cumulativeEscapedSilicateVaporMassKilograms))
+                           : 0.0);
     if (!steppedInventory.material ||
         std::abs(steppedInventory.material->massKilograms - expectedMass) > 1.0e-12 * initialMass) {
         std::fprintf(stderr, "[FAIL] PlanetEngineTests: mass drifted across 5 Myr run\n");
+        return false;
+    }
+    double steppedComponentSum = 0.0;
+    for (const auto& component : steppedInventory.material->componentMasses) {
+        steppedComponentSum += component.kilograms;
+    }
+    if (std::abs(steppedComponentSum - steppedInventory.material->massKilograms) > 1.0e-12 * initialMass) {
+        std::fprintf(stderr,
+                     "[FAIL] PlanetEngineTests: stepped component sum (%.6e) disagrees with total mass (%.6e)\n",
+                     steppedComponentSum, steppedInventory.material->massKilograms);
+        return false;
+    }
+    if (!steppedInventory.thermodynamics || steppedColumns == nullptr) {
+        std::fprintf(stderr, "[FAIL] PlanetEngineTests: stepped thermodynamics unavailable\n");
+        return false;
+    }
+    const double expectedSteppedMeanTemperature =
+        computeExpectedMassWeightedTemperature(*steppedColumns, steppedInventory.material->massKilograms);
+    const double observedSteppedMeanTemperature = steppedInventory.thermodynamics->temperatureKelvin.massWeightedMean;
+    if (std::abs(observedSteppedMeanTemperature - expectedSteppedMeanTemperature) > 1.0e-6 ||
+        observedSteppedMeanTemperature < steppedInventory.thermodynamics->temperatureKelvin.minimum ||
+        observedSteppedMeanTemperature > steppedInventory.thermodynamics->temperatureKelvin.maximum) {
+        std::fprintf(stderr,
+                     "[FAIL] PlanetEngineTests: stepped mass-weighted mean temperature (%.6f K) disagrees with "
+                     "all-reservoir sum (%.6f K)\n",
+                     observedSteppedMeanTemperature, expectedSteppedMeanTemperature);
         return false;
     }
 

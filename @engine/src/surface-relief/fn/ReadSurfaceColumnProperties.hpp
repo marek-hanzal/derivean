@@ -53,7 +53,16 @@ struct SurfaceColumnProperties {
     properties.temperatureKelvin = columns->surfaceTemperatureKelvin[columnIndex];
     properties.surfaceThermalEmissivity =
         (1.0 - felsicFraction) * basalt.surfaceThermalEmissivity + felsicFraction * felsic.surfaceThermalEmissivity;
-    properties.pressureGigapascals = 0.0;
+    // Barometric surface atmospheric pressure P(h) = P_0 * exp(-h / H) from authoritative PlanetColumns::atmosphere.
+    const double referenceSurfacePressurePascals =
+        columns->parameters.enableAtmosphere ? std::max(0.0, columns->atmosphere.surfacePressurePascals) : 0.0;
+    const double scaleHeightMeters = std::max(columns->atmosphere.scaleHeightMeters, 1000.0);
+    const double localSurfacePressurePascals =
+        referenceSurfacePressurePascals > 0.0
+            ? (referenceSurfacePressurePascals *
+               std::exp(std::clamp(-properties.elevationMeters / scaleHeightMeters, -20.0, 20.0)))
+            : 0.0;
+    properties.pressureGigapascals = localSurfacePressurePascals * 1.0e-9;
     properties.densityKilogramsPerCubicMeter = bulk.bulkDensityKilogramsPerCubicMeter;
     const double silicateLiquidFraction = std::clamp(columns->surfaceLiquidFraction[columnIndex], 0.0, 1.0);
     properties.ironFraction = ironFraction;

@@ -16,6 +16,7 @@
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "work-queue/service/WorkQueue.hpp"
+#include "world/schema/AtmosphericOpticalUniforms.hpp"
 #include "world/schema/CameraExposureAdaptationState.hpp"
 
 #include <SDL3/SDL_gpu.h>
@@ -44,6 +45,7 @@ struct PlanetSurfaceDrawOptions {
     SurfaceFlashlightMode flashlightMode = SurfaceFlashlightMode::Off;
     float surfaceAtmosphericPressureScale = 0.0f;
     float atmosphericScaleHeightMeters = 8400.0f;
+    AtmosphericOpticalUniforms atmosphericOptics{};
     std::optional<SDL_Rect> viewport{};
     // Optional explicit frame delta [seconds] for base-2 logarithmic temporal eye adaptation:
     // negative uses measured wall-clock frame intervals, zero snaps directly to target exposure,

@@ -1,8 +1,9 @@
-// Cohesive PlanetColumns conservation ledger and full state validator (~740 lines): computes exact deterministic
+// Cohesive PlanetColumns conservation ledger and full state validator (~999 lines): computes exact deterministic
 // chunked-compensated mass, enthalpy, and topography totals and enforces per-constituent mass/energy/bolide-partition
 // closure, ImpactCraterCatalog structural integrity, and finiteness invariants with bitwise 1T == NT parity.
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
 
+#include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
@@ -213,6 +214,34 @@ PlanetColumnBalance computePlanetColumnBalance(const PlanetColumns& columns, cor
     balance.surfaceIronMassKilograms = world::combined(surfaceIronMass);
     balance.waterMassKilograms = world::combined(waterMass);
 
+    const auto& atmosphere = columns.atmosphere;
+    balance.atmosphereGasMassKilograms = atmosphere.totalAtmosphericGasMassKilograms();
+    balance.atmosphericSilicateVaporMassKilograms = atmosphere.atmosphericSilicateVaporMassKilograms;
+    balance.mantleVolatileMassKilograms = atmosphere.mantleWaterMassKilograms +
+                                          atmosphere.mantleCarbonDioxideMassKilograms +
+                                          atmosphere.mantleNitrogenMassKilograms;
+    balance.crustCarbonateMassKilograms = atmosphere.crustCarbonateCarbonDioxideMassKilograms;
+    balance.condensedSurfaceWaterMassKilograms = atmosphere.condensedSurfaceWaterMassKilograms;
+    balance.totalConservedWaterMassKilograms = balance.waterMassKilograms + atmosphere.mantleWaterMassKilograms +
+                                               atmosphere.condensedSurfaceWaterMassKilograms +
+                                               atmosphere.atmosphericWaterVaporMassKilograms;
+    balance.totalConservedCarbonDioxideMassKilograms = atmosphere.mantleCarbonDioxideMassKilograms +
+                                                       atmosphere.crustCarbonateCarbonDioxideMassKilograms +
+                                                       atmosphere.atmosphericCarbonDioxideMassKilograms;
+    balance.totalConservedNitrogenMassKilograms =
+        atmosphere.mantleNitrogenMassKilograms + atmosphere.atmosphericNitrogenMassKilograms;
+    balance.cumulativeEscapedWaterMassKilograms = atmosphere.cumulativeEscapedWaterMassKilograms;
+    balance.cumulativeEscapedCarbonDioxideMassKilograms = atmosphere.cumulativeEscapedCarbonDioxideMassKilograms;
+    balance.cumulativeEscapedNitrogenMassKilograms = atmosphere.cumulativeEscapedNitrogenMassKilograms;
+    balance.cumulativeEscapedSilicateVaporMassKilograms = atmosphere.cumulativeEscapedSilicateVaporMassKilograms;
+    balance.cumulativeBolideDeliveredWaterMassKilograms = atmosphere.cumulativeBolideDeliveredWaterMassKilograms;
+    balance.cumulativeBolideDeliveredCarbonDioxideMassKilograms =
+        atmosphere.cumulativeBolideDeliveredCarbonDioxideMassKilograms;
+    balance.cumulativeBolideDeliveredNitrogenMassKilograms = atmosphere.cumulativeBolideDeliveredNitrogenMassKilograms;
+    balance.volatileAndAtmosphereInternalEnergyJoules = atmosphere.volatileAndAtmosphereInternalEnergyJoules;
+    balance.cumulativeEscapedAtmosphericEnergyJoules = atmosphere.cumulativeEscapedAtmosphericEnergyJoules;
+    balance.surfaceAtmosphericPressurePascals = atmosphere.surfacePressurePascals;
+
     world::CompensatedSum totalMass{};
     world::accumulate(totalMass, balance.coreMassKilograms);
     world::accumulate(totalMass, balance.surfaceIronMassKilograms);
@@ -220,6 +249,10 @@ PlanetColumnBalance computePlanetColumnBalance(const PlanetColumns& columns, cor
     world::accumulate(totalMass, balance.basaltMassKilograms);
     world::accumulate(totalMass, balance.felsicMassKilograms);
     world::accumulate(totalMass, balance.waterMassKilograms);
+    world::accumulate(totalMass, balance.atmosphereGasMassKilograms);
+    world::accumulate(totalMass, balance.mantleVolatileMassKilograms);
+    world::accumulate(totalMass, balance.crustCarbonateMassKilograms);
+    world::accumulate(totalMass, balance.condensedSurfaceWaterMassKilograms);
     balance.totalMassKilograms = world::combined(totalMass);
 
     balance.mantleInternalEnergyJoules = world::combined(mantleEnergy);
@@ -229,6 +262,7 @@ PlanetColumnBalance computePlanetColumnBalance(const PlanetColumns& columns, cor
     world::accumulate(totalEnergy, balance.coreInternalEnergyJoules);
     world::accumulate(totalEnergy, balance.mantleInternalEnergyJoules);
     world::accumulate(totalEnergy, balance.crustInternalEnergyJoules);
+    world::accumulate(totalEnergy, balance.volatileAndAtmosphereInternalEnergyJoules);
     balance.totalInternalEnergyJoules = world::combined(totalEnergy);
 
     const double totalSolidAngle = world::combined(solidAngleSum);
@@ -327,7 +361,11 @@ std::expected<void, std::string> validatePlanetColumnsState(const PlanetColumns&
         columns.bolideLedger.ironAccretedMassKilograms < 0.0 ||
         !std::isfinite(columns.bolideLedger.silicateAccretedMassKilograms) ||
         columns.bolideLedger.silicateAccretedMassKilograms < 0.0 ||
+        !std::isfinite(columns.bolideLedger.volatileAccretedMassKilograms) ||
+        columns.bolideLedger.volatileAccretedMassKilograms < 0.0 ||
         !std::isfinite(columns.bolideLedger.escapedMassKilograms) || columns.bolideLedger.escapedMassKilograms < 0.0 ||
+        !std::isfinite(columns.bolideLedger.atmosphericEscapeMassKilograms) ||
+        columns.bolideLedger.atmosphericEscapeMassKilograms < 0.0 ||
         !std::isfinite(columns.bolideLedger.incomingEnthalpyJoules) ||
         columns.bolideLedger.incomingEnthalpyJoules < 0.0 ||
         !std::isfinite(columns.bolideLedger.shockThermalEnergyJoules) ||
@@ -336,6 +374,8 @@ std::expected<void, std::string> validatePlanetColumnsState(const PlanetColumns&
         !std::isfinite(columns.bolideLedger.ejectaWorkEnergyJoules) ||
         columns.bolideLedger.ejectaWorkEnergyJoules < 0.0 || !std::isfinite(columns.bolideLedger.escapedEnergyJoules) ||
         columns.bolideLedger.escapedEnergyJoules < 0.0 ||
+        !std::isfinite(columns.bolideLedger.atmosphericEscapeKineticEnergyJoules) ||
+        columns.bolideLedger.atmosphericEscapeKineticEnergyJoules < 0.0 ||
         !std::isfinite(columns.bolideLedger.deliveredKineticEnergyJoules) ||
         columns.bolideLedger.deliveredKineticEnergyJoules < 0.0 ||
         !isFiniteVector3(columns.bolideLedger.incomingLinearMomentumKilogramMetersPerSecond) ||
@@ -350,6 +390,125 @@ std::expected<void, std::string> validatePlanetColumnsState(const PlanetColumns&
     }
     if (auto validCatalog = validateImpactCraterCatalogState(columns.impactCraters, count); !validCatalog) {
         return validCatalog;
+    }
+    const auto& atmosphere = columns.atmosphere;
+    if (!std::isfinite(atmosphere.mantleWaterMassKilograms) || atmosphere.mantleWaterMassKilograms < 0.0 ||
+        !std::isfinite(atmosphere.mantleCarbonDioxideMassKilograms) ||
+        atmosphere.mantleCarbonDioxideMassKilograms < 0.0 || !std::isfinite(atmosphere.mantleNitrogenMassKilograms) ||
+        atmosphere.mantleNitrogenMassKilograms < 0.0 ||
+        !std::isfinite(atmosphere.crustCarbonateCarbonDioxideMassKilograms) ||
+        atmosphere.crustCarbonateCarbonDioxideMassKilograms < 0.0 ||
+        !std::isfinite(atmosphere.condensedSurfaceWaterMassKilograms) ||
+        atmosphere.condensedSurfaceWaterMassKilograms < 0.0 ||
+        !std::isfinite(atmosphere.atmosphericWaterVaporMassKilograms) ||
+        atmosphere.atmosphericWaterVaporMassKilograms < 0.0 ||
+        !std::isfinite(atmosphere.atmosphericCarbonDioxideMassKilograms) ||
+        atmosphere.atmosphericCarbonDioxideMassKilograms < 0.0 ||
+        !std::isfinite(atmosphere.atmosphericNitrogenMassKilograms) ||
+        atmosphere.atmosphericNitrogenMassKilograms < 0.0 ||
+        !std::isfinite(atmosphere.atmosphericSilicateVaporMassKilograms) ||
+        atmosphere.atmosphericSilicateVaporMassKilograms < 0.0 ||
+        !std::isfinite(atmosphere.volatileAndAtmosphereInternalEnergyJoules) ||
+        atmosphere.volatileAndAtmosphereInternalEnergyJoules < 0.0 ||
+        !std::isfinite(atmosphere.cumulativeEscapedWaterMassKilograms) ||
+        atmosphere.cumulativeEscapedWaterMassKilograms < 0.0 ||
+        !std::isfinite(atmosphere.cumulativeEscapedCarbonDioxideMassKilograms) ||
+        atmosphere.cumulativeEscapedCarbonDioxideMassKilograms < 0.0 ||
+        !std::isfinite(atmosphere.cumulativeEscapedNitrogenMassKilograms) ||
+        atmosphere.cumulativeEscapedNitrogenMassKilograms < 0.0 ||
+        !std::isfinite(atmosphere.cumulativeEscapedSilicateVaporMassKilograms) ||
+        atmosphere.cumulativeEscapedSilicateVaporMassKilograms < 0.0 ||
+        !std::isfinite(atmosphere.cumulativeEscapedAtmosphericEnergyJoules) ||
+        atmosphere.cumulativeEscapedAtmosphericEnergyJoules < 0.0 ||
+        !std::isfinite(atmosphere.cumulativeBolideDeliveredWaterMassKilograms) ||
+        atmosphere.cumulativeBolideDeliveredWaterMassKilograms < 0.0 ||
+        !std::isfinite(atmosphere.cumulativeBolideDeliveredCarbonDioxideMassKilograms) ||
+        atmosphere.cumulativeBolideDeliveredCarbonDioxideMassKilograms < 0.0 ||
+        !std::isfinite(atmosphere.cumulativeBolideDeliveredNitrogenMassKilograms) ||
+        atmosphere.cumulativeBolideDeliveredNitrogenMassKilograms < 0.0 ||
+        !std::isfinite(atmosphere.surfacePressurePascals) || atmosphere.surfacePressurePascals < 0.0 ||
+        !std::isfinite(atmosphere.waterVaporPartialPressurePascals) ||
+        atmosphere.waterVaporPartialPressurePascals < 0.0 ||
+        !std::isfinite(atmosphere.carbonDioxidePartialPressurePascals) ||
+        atmosphere.carbonDioxidePartialPressurePascals < 0.0 ||
+        !std::isfinite(atmosphere.nitrogenPartialPressurePascals) || atmosphere.nitrogenPartialPressurePascals < 0.0 ||
+        !std::isfinite(atmosphere.silicateVaporPartialPressurePascals) ||
+        atmosphere.silicateVaporPartialPressurePascals < 0.0 ||
+        !std::isfinite(atmosphere.meanMolarMassKilogramsPerMole) || !(atmosphere.meanMolarMassKilogramsPerMole > 0.0) ||
+        !std::isfinite(atmosphere.scaleHeightMeters) || !(atmosphere.scaleHeightMeters > 0.0) ||
+        !std::isfinite(atmosphere.infraredOpticalDepth) || atmosphere.infraredOpticalDepth < 0.0 ||
+        !std::isfinite(atmosphere.greenhouseBlanketingFactor) || !(atmosphere.greenhouseBlanketingFactor >= 1.0) ||
+        !std::isfinite(atmosphere.effectiveBondAlbedo) || atmosphere.effectiveBondAlbedo < 0.0 ||
+        atmosphere.effectiveBondAlbedo > 1.0 || !std::isfinite(atmosphere.meridionalHeatTransportFactor) ||
+        atmosphere.meridionalHeatTransportFactor < 0.0 || atmosphere.meridionalHeatTransportFactor > 1.0 ||
+        !std::isfinite(atmosphere.steamSaturationFraction) || atmosphere.steamSaturationFraction < 0.0 ||
+        atmosphere.steamSaturationFraction > 1.0 || !std::isfinite(atmosphere.hazeOpticalFraction) ||
+        atmosphere.hazeOpticalFraction < 0.0 || atmosphere.hazeOpticalFraction > 1.0 ||
+        !std::isfinite(atmosphere.silicateCondensateFraction) || atmosphere.silicateCondensateFraction < 0.0 ||
+        atmosphere.silicateCondensateFraction > 1.0 || !std::isfinite(atmosphere.minimumObservedMagmaOceanFraction) ||
+        atmosphere.minimumObservedMagmaOceanFraction < 0.0 || atmosphere.minimumObservedMagmaOceanFraction > 1.0) {
+        return std::unexpected("PlanetColumns atmospheric & volatile state is invalid");
+    }
+
+    // Enforce exact hydrostatic and Dalton partial-pressure agreement between authoritative gas masses and derived
+    // pressures/mean molar mass so internally contradictory atmospheric states can never be published.
+    const double totalGasMassKilograms = atmosphere.totalAtmosphericGasMassKilograms();
+    if (!columns.parameters.enableAtmosphere) {
+        if (totalGasMassKilograms > 0.0 || atmosphere.surfacePressurePascals > 0.0 ||
+            atmosphere.waterVaporPartialPressurePascals > 0.0 || atmosphere.carbonDioxidePartialPressurePascals > 0.0 ||
+            atmosphere.nitrogenPartialPressurePascals > 0.0 || atmosphere.silicateVaporPartialPressurePascals > 0.0) {
+            return std::unexpected("Airless PlanetColumns carries non-zero atmospheric gas or pressure");
+        }
+    } else {
+        const double gravity = std::max(columns.parameters.surfaceGravityMetersPerSecondSquared, 0.1);
+        const double planetRadius = std::max(columns.parameters.referenceRadiusMeters, 1.0);
+        const double surfaceArea = 4.0 * std::numbers::pi * planetRadius * planetRadius;
+        const double expectedSurfacePressure = totalGasMassKilograms * (gravity / surfaceArea);
+        const double pressureTolerance = 1.0e-8 * std::max(expectedSurfacePressure, 1.0) + 1.0e-6;
+        if (std::abs(atmosphere.surfacePressurePascals - expectedSurfacePressure) > pressureTolerance) {
+            return std::unexpected("PlanetColumns surfacePressurePascals disagrees with hydrostatic gas mass");
+        }
+        if (!(totalGasMassKilograms > 0.0)) {
+            if (atmosphere.waterVaporPartialPressurePascals > 1.0e-6 ||
+                atmosphere.carbonDioxidePartialPressurePascals > 1.0e-6 ||
+                atmosphere.nitrogenPartialPressurePascals > 1.0e-6 ||
+                atmosphere.silicateVaporPartialPressurePascals > 1.0e-6) {
+                return std::unexpected("Empty PlanetColumns atmosphere carries non-zero species partial pressure");
+            }
+        } else {
+            const double waterMoles =
+                atmosphere.atmosphericWaterVaporMassKilograms / columnAtmosphere::waterMolarMassKilogramsPerMole;
+            const double carbonDioxideMoles = atmosphere.atmosphericCarbonDioxideMassKilograms /
+                                              columnAtmosphere::carbonDioxideMolarMassKilogramsPerMole;
+            const double nitrogenMoles =
+                atmosphere.atmosphericNitrogenMassKilograms / columnAtmosphere::nitrogenMolarMassKilogramsPerMole;
+            const double silicateMoles = atmosphere.atmosphericSilicateVaporMassKilograms /
+                                         columnAtmosphere::silicateVaporMolarMassKilogramsPerMole;
+            const double totalMoles = waterMoles + carbonDioxideMoles + nitrogenMoles + silicateMoles;
+            const double expectedMeanMolarMass = totalMoles > 0.0
+                                                     ? std::clamp(totalGasMassKilograms / totalMoles, 0.002, 0.10)
+                                                     : columnAtmosphere::earthReferenceAirMolarMassKilogramsPerMole;
+            if (std::abs(atmosphere.meanMolarMassKilogramsPerMole - expectedMeanMolarMass) >
+                1.0e-8 * expectedMeanMolarMass + 1.0e-12) {
+                return std::unexpected("PlanetColumns meanMolarMassKilogramsPerMole disagrees with gas mole fractions");
+            }
+            const double expectedWaterPressure =
+                totalMoles > 0.0 ? ((waterMoles / totalMoles) * expectedSurfacePressure) : 0.0;
+            const double expectedCarbonDioxidePressure =
+                totalMoles > 0.0 ? ((carbonDioxideMoles / totalMoles) * expectedSurfacePressure) : 0.0;
+            const double expectedNitrogenPressure =
+                totalMoles > 0.0 ? ((nitrogenMoles / totalMoles) * expectedSurfacePressure) : 0.0;
+            const double expectedSilicatePressure =
+                totalMoles > 0.0 ? ((silicateMoles / totalMoles) * expectedSurfacePressure) : 0.0;
+            if (std::abs(atmosphere.waterVaporPartialPressurePascals - expectedWaterPressure) > pressureTolerance ||
+                std::abs(atmosphere.carbonDioxidePartialPressurePascals - expectedCarbonDioxidePressure) >
+                    pressureTolerance ||
+                std::abs(atmosphere.nitrogenPartialPressurePascals - expectedNitrogenPressure) > pressureTolerance ||
+                std::abs(atmosphere.silicateVaporPartialPressurePascals - expectedSilicatePressure) >
+                    pressureTolerance) {
+                return std::unexpected("PlanetColumns species partial pressures disagree with Dalton mole fractions");
+            }
+        }
     }
 
     const auto& catalog = columns.impactCraters;
@@ -496,24 +655,30 @@ std::expected<void, std::string> verifyPlanetColumnStepFromBalance(const PlanetC
     const double expectedIronAccretion = afterBolide.ironAccretedMassKilograms - beforeBolide.ironAccretedMassKilograms;
     const double expectedSilicateAccretion =
         afterBolide.silicateAccretedMassKilograms - beforeBolide.silicateAccretedMassKilograms;
+    const double expectedVolatileAccretion =
+        afterBolide.volatileAccretedMassKilograms - beforeBolide.volatileAccretedMassKilograms;
     const double escapedMassDelta = afterBolide.escapedMassKilograms - beforeBolide.escapedMassKilograms;
+    const double atmosphericEscapeMassDelta =
+        afterBolide.atmosphericEscapeMassKilograms - beforeBolide.atmosphericEscapeMassKilograms;
     const double escapedMomentumBoundDelta = afterBolide.escapedLinearMomentumBoundKilogramMetersPerSecond -
                                              beforeBolide.escapedLinearMomentumBoundKilogramMetersPerSecond;
     if (incomingMassDelta < -1.0 || expectedCoreAccretion < -1.0 || expectedIronAccretion < -1.0 ||
-        expectedSilicateAccretion < -1.0 || escapedMassDelta < -1.0 || escapedMomentumBoundDelta < -1.0) {
+        expectedSilicateAccretion < -1.0 || expectedVolatileAccretion < -1.0 || escapedMassDelta < -1.0 ||
+        atmosphericEscapeMassDelta < -1.0 || escapedMomentumBoundDelta < -1.0) {
         return std::unexpected("Cumulative bolide mass or momentum-bound ledger decreased across a step");
     }
 
-    // Verify complete incoming projectile mass closure (incoming == accretedIron + accretedSilicate + escaped)
-    // both cumulatively and across this step so clearing escaped mass is immediately rejected.
-    const double cumulativeAccountedBolideMass = afterBolide.ironAccretedMassKilograms +
-                                                 afterBolide.silicateAccretedMassKilograms +
-                                                 afterBolide.escapedMassKilograms;
+    // Verify complete incoming projectile mass closure (incoming == accretedIron + accretedSilicate + accretedVolatile
+    // + escaped) both cumulatively and across this step so clearing escaped mass is immediately rejected.
+    const double cumulativeAccountedBolideMass =
+        afterBolide.ironAccretedMassKilograms + afterBolide.silicateAccretedMassKilograms +
+        afterBolide.volatileAccretedMassKilograms + afterBolide.escapedMassKilograms;
     const double cumulativeBolideMassScale =
         std::max({afterBolide.incomingMassKilograms, cumulativeAccountedBolideMass, 1.0});
     const double cumulativeBolideMassResidual =
         std::abs(afterBolide.incomingMassKilograms - cumulativeAccountedBolideMass);
-    const double stepAccountedBolideMass = expectedIronAccretion + expectedSilicateAccretion + escapedMassDelta;
+    const double stepAccountedBolideMass =
+        expectedIronAccretion + expectedSilicateAccretion + expectedVolatileAccretion + escapedMassDelta;
     const double stepBolideMassResidual = std::abs(incomingMassDelta - stepAccountedBolideMass);
     const double stepBolideMassTolerance =
         massConservationRelativeTolerance * std::max({incomingMassDelta, stepAccountedBolideMass, 1.0}) +
@@ -554,11 +719,17 @@ std::expected<void, std::string> verifyPlanetColumnStepFromBalance(const PlanetC
     const double cumulativeEscapedLinearMagnitude =
         core::computeVectorLength(afterBolide.escapedLinearMomentumKilogramMetersPerSecond);
     const double bolideEscapedEnergyForMomentum =
-        std::max(0.0, afterBolide.escapedEnergyJoules - beforeBolide.escapedEnergyJoules);
+        std::max(0.0, (afterBolide.escapedEnergyJoules - beforeBolide.escapedEnergyJoules) +
+                          (afterBolide.atmosphericEscapeKineticEnergyJoules -
+                           beforeBolide.atmosphericEscapeKineticEnergyJoules));
+    const double cumulativeTotalEscapedMassForMomentum =
+        afterBolide.escapedMassKilograms + afterBolide.atmosphericEscapeMassKilograms;
+    const double cumulativeTotalEscapedEnergyForMomentum =
+        afterBolide.escapedEnergyJoules + afterBolide.atmosphericEscapeKineticEnergyJoules;
     const double independentCumulativeEscapedMomentumLimit =
-        std::sqrt(std::max(0.0, 2.0 * afterBolide.escapedMassKilograms * afterBolide.escapedEnergyJoules));
-    const double independentStepEscapedMomentumLimit =
-        std::sqrt(std::max(0.0, 2.0 * std::max(0.0, escapedMassDelta) * bolideEscapedEnergyForMomentum));
+        std::sqrt(std::max(0.0, 2.0 * cumulativeTotalEscapedMassForMomentum * cumulativeTotalEscapedEnergyForMomentum));
+    const double independentStepEscapedMomentumLimit = std::sqrt(std::max(
+        0.0, 2.0 * std::max(0.0, escapedMassDelta + atmosphericEscapeMassDelta) * bolideEscapedEnergyForMomentum));
     const double effectiveCumulativeEscapedLimit = std::min(
         afterBolide.escapedLinearMomentumBoundKilogramMetersPerSecond, independentCumulativeEscapedMomentumLimit);
     const double effectiveStepEscapedLimit =
@@ -633,29 +804,82 @@ std::expected<void, std::string> verifyPlanetColumnStepFromBalance(const PlanetC
             stepAngularResidual, cumulativeAngularResidual));
     }
 
+    const double escapedWaterDelta =
+        afterBalance.cumulativeEscapedWaterMassKilograms - beforeBalance.cumulativeEscapedWaterMassKilograms;
+    const double escapedCarbonDioxideDelta = afterBalance.cumulativeEscapedCarbonDioxideMassKilograms -
+                                             beforeBalance.cumulativeEscapedCarbonDioxideMassKilograms;
+    const double escapedNitrogenDelta =
+        afterBalance.cumulativeEscapedNitrogenMassKilograms - beforeBalance.cumulativeEscapedNitrogenMassKilograms;
+    const double escapedSilicateVaporDelta = afterBalance.cumulativeEscapedSilicateVaporMassKilograms -
+                                             beforeBalance.cumulativeEscapedSilicateVaporMassKilograms;
+    const double bolideWaterDelta = afterBalance.cumulativeBolideDeliveredWaterMassKilograms -
+                                    beforeBalance.cumulativeBolideDeliveredWaterMassKilograms;
+    const double bolideCarbonDioxideDelta = afterBalance.cumulativeBolideDeliveredCarbonDioxideMassKilograms -
+                                            beforeBalance.cumulativeBolideDeliveredCarbonDioxideMassKilograms;
+    const double bolideNitrogenDelta = afterBalance.cumulativeBolideDeliveredNitrogenMassKilograms -
+                                       beforeBalance.cumulativeBolideDeliveredNitrogenMassKilograms;
+    if (escapedWaterDelta < -1.0 || escapedCarbonDioxideDelta < -1.0 || escapedNitrogenDelta < -1.0 ||
+        escapedSilicateVaporDelta < -1.0 || bolideWaterDelta < -1.0 || bolideCarbonDioxideDelta < -1.0 ||
+        bolideNitrogenDelta < -1.0) {
+        return std::unexpected("Cumulative atmospheric escape or volatile delivery ledger decreased across a step");
+    }
+    const double cumulativeBolideVolatileSpeciesSum = afterBalance.cumulativeBolideDeliveredWaterMassKilograms +
+                                                      afterBalance.cumulativeBolideDeliveredCarbonDioxideMassKilograms +
+                                                      afterBalance.cumulativeBolideDeliveredNitrogenMassKilograms;
+    const double cumulativeBolideVolatileScale =
+        std::max({afterBolide.volatileAccretedMassKilograms, cumulativeBolideVolatileSpeciesSum, 1.0});
+    const double stepBolideVolatileSpeciesSum = bolideWaterDelta + bolideCarbonDioxideDelta + bolideNitrogenDelta;
+    const double stepBolideVolatileTolerance =
+        massConservationRelativeTolerance * std::max({expectedVolatileAccretion, stepBolideVolatileSpeciesSum, 1.0}) +
+        1.0e-13 * cumulativeBolideVolatileScale;
+    if (std::abs(cumulativeBolideVolatileSpeciesSum - afterBolide.volatileAccretedMassKilograms) >
+            massConservationRelativeTolerance * cumulativeBolideVolatileScale ||
+        std::abs(stepBolideVolatileSpeciesSum - expectedVolatileAccretion) > stepBolideVolatileTolerance) {
+        return std::unexpected("Bolide volatile accretion ledger does not match per-species volatile delivery sum");
+    }
+
     const double beforeIron = beforeBalance.coreMassKilograms + beforeBalance.surfaceIronMassKilograms;
     const double afterIron = afterBalance.coreMassKilograms + afterBalance.surfaceIronMassKilograms;
     const double coreDrift =
         std::abs((afterBalance.coreMassKilograms - beforeBalance.coreMassKilograms) - expectedCoreAccretion);
     const double ironDrift = std::abs((afterIron - beforeIron) - expectedIronAccretion);
-    const double beforeSilicate =
-        beforeBalance.mantleMassKilograms + beforeBalance.basaltMassKilograms + beforeBalance.felsicMassKilograms;
-    const double afterSilicate =
-        afterBalance.mantleMassKilograms + afterBalance.basaltMassKilograms + afterBalance.felsicMassKilograms;
-    const double silicateDrift = std::abs((afterSilicate - beforeSilicate) - expectedSilicateAccretion);
-    const double waterDrift = std::abs(afterBalance.waterMassKilograms - beforeBalance.waterMassKilograms);
-    const double massDriftKilograms = std::abs((afterBalance.totalMassKilograms - beforeBalance.totalMassKilograms) -
-                                               (expectedIronAccretion + expectedSilicateAccretion));
+    const double beforeSilicate = beforeBalance.mantleMassKilograms + beforeBalance.basaltMassKilograms +
+                                  beforeBalance.felsicMassKilograms +
+                                  beforeBalance.atmosphericSilicateVaporMassKilograms;
+    const double afterSilicate = afterBalance.mantleMassKilograms + afterBalance.basaltMassKilograms +
+                                 afterBalance.felsicMassKilograms + afterBalance.atmosphericSilicateVaporMassKilograms;
+    const double silicateDrift =
+        std::abs((afterSilicate - beforeSilicate) + escapedSilicateVaporDelta - expectedSilicateAccretion);
+    const double waterDrift =
+        std::abs((afterBalance.totalConservedWaterMassKilograms - beforeBalance.totalConservedWaterMassKilograms) +
+                 escapedWaterDelta - bolideWaterDelta);
+    const double carbonDioxideDrift = std::abs((afterBalance.totalConservedCarbonDioxideMassKilograms -
+                                                beforeBalance.totalConservedCarbonDioxideMassKilograms) +
+                                               escapedCarbonDioxideDelta - bolideCarbonDioxideDelta);
+    const double nitrogenDrift = std::abs(
+        (afterBalance.totalConservedNitrogenMassKilograms - beforeBalance.totalConservedNitrogenMassKilograms) +
+        escapedNitrogenDelta - bolideNitrogenDelta);
+    const double totalAtmosphericEscapedMassDelta =
+        escapedWaterDelta + escapedCarbonDioxideDelta + escapedNitrogenDelta + escapedSilicateVaporDelta;
+    const double massDriftKilograms = std::abs(
+        (afterBalance.totalMassKilograms - beforeBalance.totalMassKilograms) + totalAtmosphericEscapedMassDelta -
+        (expectedIronAccretion + expectedSilicateAccretion + expectedVolatileAccretion));
     const double massScaleKilograms = std::max(beforeBalance.totalMassKilograms, 1.0);
     if (coreDrift > massConservationRelativeTolerance * std::max(beforeBalance.coreMassKilograms, 1.0) ||
         ironDrift > massConservationRelativeTolerance * std::max(beforeIron, 1.0) ||
         silicateDrift > massConservationRelativeTolerance * std::max(beforeSilicate, 1.0) ||
-        waterDrift > massConservationRelativeTolerance * std::max(beforeBalance.waterMassKilograms, 1.0) ||
+        waterDrift > massConservationRelativeTolerance *
+                         std::max({beforeBalance.totalConservedWaterMassKilograms, bolideWaterDelta, 1.0}) ||
+        carbonDioxideDrift >
+            massConservationRelativeTolerance *
+                std::max({beforeBalance.totalConservedCarbonDioxideMassKilograms, bolideCarbonDioxideDelta, 1.0}) ||
+        nitrogenDrift > massConservationRelativeTolerance *
+                            std::max({beforeBalance.totalConservedNitrogenMassKilograms, bolideNitrogenDelta, 1.0}) ||
         massDriftKilograms > massConservationRelativeTolerance * massScaleKilograms) {
         return std::unexpected(std::format(
-            "Constituent mass conservation violated: core={:.3e} iron={:.3e} silicate={:.3e} water={:.3e} total={:.3e} "
-            "kg",
-            coreDrift, ironDrift, silicateDrift, waterDrift, massDriftKilograms));
+            "Constituent mass conservation violated: core={:.3e} iron={:.3e} silicate={:.3e} water={:.3e} co2={:.3e} "
+            "n2={:.3e} total={:.3e} kg",
+            coreDrift, ironDrift, silicateDrift, waterDrift, carbonDioxideDrift, nitrogenDrift, massDriftKilograms));
     }
 
     const double radiogenicInput =
@@ -671,29 +895,64 @@ std::expected<void, std::string> verifyPlanetColumnStepFromBalance(const PlanetC
     const double bolideSeismic = afterBolide.seismicEnergyJoules - beforeBolide.seismicEnergyJoules;
     const double bolideEjectaWork = afterBolide.ejectaWorkEnergyJoules - beforeBolide.ejectaWorkEnergyJoules;
     const double bolideEscapedEnergy = afterBolide.escapedEnergyJoules - beforeBolide.escapedEnergyJoules;
+    const double bolideAtmosphericEscapeKineticEnergy =
+        afterBolide.atmosphericEscapeKineticEnergyJoules - beforeBolide.atmosphericEscapeKineticEnergyJoules;
     const double bolideDeliveredKineticEnergy =
         afterBolide.deliveredKineticEnergyJoules - beforeBolide.deliveredKineticEnergyJoules;
     const double radiatedOutput =
         (afterBalance.cumulativeRadiatedEnergyJoules - beforeBalance.cumulativeRadiatedEnergyJoules) +
         (afterBalance.cumulativeRadiatedEnergyCompensationJoules -
          beforeBalance.cumulativeRadiatedEnergyCompensationJoules);
+    const double escapedAtmosphericEnergy =
+        afterBalance.cumulativeEscapedAtmosphericEnergyJoules - beforeBalance.cumulativeEscapedAtmosphericEnergyJoules;
     if (radiogenicInput < -1.0 || solarInput < -1.0 || bolideIncomingEnthalpy < -1.0 || bolideShockThermal < -1.0 ||
         bolideSeismic < -1.0 || bolideEjectaWork < -1.0 || bolideEscapedEnergy < -1.0 ||
-        bolideDeliveredKineticEnergy < -1.0 || radiatedOutput < -1.0) {
+        bolideAtmosphericEscapeKineticEnergy < -1.0 || bolideDeliveredKineticEnergy < -1.0 || radiatedOutput < -1.0 ||
+        escapedAtmosphericEnergy < -1.0) {
         return std::unexpected("Cumulative planetary energy ledger decreased across a step");
+    }
+
+    // Reconcile impact-driven atmospheric escape mass against both constituent escape ledgers (must not exceed total
+    // escaped atmospheric gas) and gravitational mechanical escape work (E_atm == m_atm * g * R_p).
+    const double cumulativeEscapedGasConstituents =
+        afterBalance.cumulativeEscapedWaterMassKilograms + afterBalance.cumulativeEscapedCarbonDioxideMassKilograms +
+        afterBalance.cumulativeEscapedNitrogenMassKilograms + afterBalance.cumulativeEscapedSilicateVaporMassKilograms;
+    const double stepEscapedGasConstituents =
+        escapedWaterDelta + escapedCarbonDioxideDelta + escapedNitrogenDelta + escapedSilicateVaporDelta;
+    if (afterBolide.atmosphericEscapeMassKilograms >
+            cumulativeEscapedGasConstituents * (1.0 + massConservationRelativeTolerance) + 1.0e-6 ||
+        atmosphericEscapeMassDelta > stepEscapedGasConstituents * (1.0 + massConservationRelativeTolerance) +
+                                         1.0e-12 * std::max(cumulativeEscapedGasConstituents, 1.0)) {
+        return std::unexpected("Bolide impact atmospheric escape mass exceeds escaped gas constituent ledgers");
+    }
+    const double specificEscapeEnergyJoulesPerKilogram =
+        std::clamp(after.parameters.surfaceGravityMetersPerSecondSquared, 0.1, 100.0) * planetRadiusMeters;
+    const double expectedCumulativeAtmosphericEscapeWork =
+        afterBolide.atmosphericEscapeMassKilograms * specificEscapeEnergyJoulesPerKilogram;
+    const double expectedStepAtmosphericEscapeWork = atmosphericEscapeMassDelta * specificEscapeEnergyJoulesPerKilogram;
+    const double cumulativeAtmosphericEscapeWorkScale =
+        std::max({afterBolide.atmosphericEscapeKineticEnergyJoules, expectedCumulativeAtmosphericEscapeWork, 1.0});
+    const double stepAtmosphericEscapeWorkScale =
+        std::max({bolideAtmosphericEscapeKineticEnergy, expectedStepAtmosphericEscapeWork, 1.0});
+    if (std::abs(afterBolide.atmosphericEscapeKineticEnergyJoules - expectedCumulativeAtmosphericEscapeWork) >
+            energyConservationRelativeTolerance * cumulativeAtmosphericEscapeWorkScale + 1.0 ||
+        std::abs(bolideAtmosphericEscapeKineticEnergy - expectedStepAtmosphericEscapeWork) >
+            energyConservationRelativeTolerance * stepAtmosphericEscapeWorkScale +
+                1.0e-12 * cumulativeAtmosphericEscapeWorkScale + 1.0) {
+        return std::unexpected("Bolide impact atmospheric escape mass disagrees with mechanical escape work ledger");
     }
 
     // Verify 100% bolide kinetic-energy partition closure on both the cumulative ledger (free of subtraction noise)
     // and the step increment (accounting for IEEE-754 ULP cancellation when step KE << cumulative Hadean KE).
     const double cumulativePartitionedBolideKineticEnergy =
         afterBolide.shockThermalEnergyJoules + afterBolide.seismicEnergyJoules + afterBolide.ejectaWorkEnergyJoules +
-        afterBolide.escapedEnergyJoules;
+        afterBolide.escapedEnergyJoules + afterBolide.atmosphericEscapeKineticEnergyJoules;
     const double cumulativeBolideKineticResidual =
         std::abs(afterBolide.deliveredKineticEnergyJoules - cumulativePartitionedBolideKineticEnergy);
     const double cumulativeBolideKineticScale =
         std::max({afterBolide.deliveredKineticEnergyJoules, cumulativePartitionedBolideKineticEnergy, 1.0});
-    const double partitionedBolideKineticEnergy =
-        bolideShockThermal + bolideSeismic + bolideEjectaWork + bolideEscapedEnergy;
+    const double partitionedBolideKineticEnergy = bolideShockThermal + bolideSeismic + bolideEjectaWork +
+                                                  bolideEscapedEnergy + bolideAtmosphericEscapeKineticEnergy;
     const double bolideKineticResidual = std::abs(bolideDeliveredKineticEnergy - partitionedBolideKineticEnergy);
     const double bolideKineticTolerance =
         energyConservationRelativeTolerance *
@@ -709,13 +968,13 @@ std::expected<void, std::string> verifyPlanetColumnStepFromBalance(const PlanetC
 
     const double internalEnergyChange =
         afterBalance.totalInternalEnergyJoules - beforeBalance.totalInternalEnergyJoules;
-    const double expectedInternalEnergyChange =
-        radiogenicInput + solarInput + bolideIncomingEnthalpy + bolideShockThermal - radiatedOutput;
+    const double expectedInternalEnergyChange = radiogenicInput + solarInput + bolideIncomingEnthalpy +
+                                                bolideShockThermal - radiatedOutput - escapedAtmosphericEnergy;
     const double energyResidualJoules = std::abs(internalEnergyChange - expectedInternalEnergyChange);
     const double energyScaleJoules =
         std::max({std::abs(beforeBalance.totalInternalEnergyJoules), std::abs(afterBalance.totalInternalEnergyJoules),
                   std::abs(radiogenicInput) + std::abs(solarInput) + std::abs(bolideIncomingEnthalpy) +
-                      std::abs(bolideShockThermal) + std::abs(radiatedOutput),
+                      std::abs(bolideShockThermal) + std::abs(radiatedOutput) + std::abs(escapedAtmosphericEnergy),
                   1.0});
     if (energyResidualJoules > energyConservationRelativeTolerance * energyScaleJoules) {
         return std::unexpected(std::format("Energy conservation violated: residual {:.6e} J (scale {:.6e} J)",

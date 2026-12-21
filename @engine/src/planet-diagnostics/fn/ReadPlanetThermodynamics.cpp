@@ -19,23 +19,47 @@ std::expected<PlanetThermodynamics, std::string_view> readPlanetThermodynamics(c
     double maximumTemperature = columns->core.temperatureKelvin;
     world::CompensatedSum weightedTemperature{};
     world::CompensatedSum liquidMass{};
+    world::CompensatedSum weightedSurfaceTemperature{};
+    world::CompensatedSum weightedMantleTemperature{};
+    world::CompensatedSum totalSolidAngle{};
     world::accumulate(weightedTemperature, columns->core.massKilograms * columns->core.temperatureKelvin);
 
+    const auto& solidAngles = columns->grid->cellSolidAnglesSteradians;
     const std::uint32_t count = columns->columnCount();
     for (std::uint32_t columnIndex = 0U; columnIndex < count; ++columnIndex) {
         const double mantleMass = columns->mantleMassKilograms[columnIndex];
         const double silicateCrustMass =
             columns->basaltMassKilograms[columnIndex] + columns->felsicMassKilograms[columnIndex];
         const double crustMass = silicateCrustMass + columns->surfaceIronMassKilograms[columnIndex];
+        const double waterMass = columns->waterMassKilograms[columnIndex];
         const double mantleTemperature = columns->mantleTemperatureKelvin[columnIndex];
         const double crustTemperature = columns->crustTemperatureKelvin[columnIndex];
-        minimumTemperature = std::min(
-            {minimumTemperature, mantleTemperature, crustTemperature, columns->surfaceTemperatureKelvin[columnIndex]});
-        maximumTemperature = std::max(
-            {maximumTemperature, mantleTemperature, crustTemperature, columns->surfaceTemperatureKelvin[columnIndex]});
-        world::accumulate(weightedTemperature, mantleMass * mantleTemperature + crustMass * crustTemperature);
+        const double surfaceTemperature = columns->surfaceTemperatureKelvin[columnIndex];
+        minimumTemperature = std::min({minimumTemperature, mantleTemperature, crustTemperature, surfaceTemperature});
+        maximumTemperature = std::max({maximumTemperature, mantleTemperature, crustTemperature, surfaceTemperature});
+        world::accumulate(weightedTemperature, mantleMass * mantleTemperature + crustMass * crustTemperature +
+                                                   waterMass * surfaceTemperature);
         world::accumulate(liquidMass, silicateCrustMass * columns->surfaceLiquidFraction[columnIndex]);
+        const double solidAngle = solidAngles[columnIndex];
+        world::accumulate(weightedSurfaceTemperature, solidAngle * surfaceTemperature);
+        world::accumulate(weightedMantleTemperature, solidAngle * mantleTemperature);
+        world::accumulate(totalSolidAngle, solidAngle);
     }
+
+    const double solidAngleTotal = world::combined(totalSolidAngle);
+    const double meanSurfaceTemperature =
+        solidAngleTotal > 0.0 ? (world::combined(weightedSurfaceTemperature) / solidAngleTotal) : 0.0;
+    const double meanMantleTemperature =
+        solidAngleTotal > 0.0 ? (world::combined(weightedMantleTemperature) / solidAngleTotal) : 0.0;
+    const auto& atmosphere = columns->atmosphere;
+    const double mantleVolatileMass = atmosphere.mantleWaterMassKilograms +
+                                      atmosphere.mantleCarbonDioxideMassKilograms +
+                                      atmosphere.mantleNitrogenMassKilograms;
+    const double surfaceVolatileAndGasMass = atmosphere.crustCarbonateCarbonDioxideMassKilograms +
+                                             atmosphere.condensedSurfaceWaterMassKilograms +
+                                             atmosphere.totalAtmosphericGasMassKilograms();
+    world::accumulate(weightedTemperature,
+                      mantleVolatileMass * meanMantleTemperature + surfaceVolatileAndGasMass * meanSurfaceTemperature);
 
     const double totalLiquidMass = world::combined(liquidMass);
     return PlanetThermodynamics{

@@ -5,6 +5,7 @@
 #include "planet-surface-map/schema/PlanetSurfaceMapLayer.hpp"
 #include "thermal-globe/schema/PackedGlobeVoronoiTopology.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
+#include "world/schema/AtmosphericOpticalUniforms.hpp"
 
 #include <cstdint>
 #include <glm/vec2.hpp>
@@ -25,6 +26,7 @@ struct PlanetSurfaceMap {
     double meanSurfaceTemperatureKelvin = 1350.0;
     double surfaceAtmosphericPressureScale = 0.0;
     double atmosphericScaleHeightMeters = 8400.0;
+    AtmosphericOpticalUniforms atmosphericOptics{};
 
     // Natural surface per-column visual data: xyz = matte linear diffuse albedoRGB, w = temperatureKelvin.
     std::vector<glm::vec4> naturalAlbedoAndTemperature;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "space-sky/schema/SpaceSkyLayout.hpp"
+#include "world/schema/AtmosphericOpticalUniforms.hpp"
 
 #include <array>
 #include <glm/mat4x4.hpp>
@@ -26,8 +27,9 @@ struct alignas(16) ThermalGlobeUniforms {
     std::array<glm::uvec4, 5U> rootHierarchyNodeIndices{};
     // x: linear HDR radiance output (>0), y: scalar Elevation diagnostic layer (>0), zw: reserved.
     glm::uvec4 outputModeAndPadding{0U};
+    AtmosphericOpticalUniforms atmosphericOptics{};
 };
 
-static_assert(sizeof(ThermalGlobeUniforms) == 1024U);
+static_assert(sizeof(ThermalGlobeUniforms) == 1088U);
 
 } // namespace derivean::render::world

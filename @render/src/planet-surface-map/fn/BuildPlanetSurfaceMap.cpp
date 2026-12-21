@@ -1,6 +1,7 @@
-// Cohesive orbital globe & flat-map builder (~280 lines) directly from 2D specialized PlanetColumns.
+// Cohesive orbital globe & flat-map builder (~295 lines) directly from 2D specialized PlanetColumns.
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 
+#include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
 #include "planet-surface-map/fn/BuildCoarseOrbitalExposureGrid.hpp"
 #include "planet-surface-map/fn/ComputeGlobeReliefGradients.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
@@ -9,6 +10,7 @@
 #include "surface-relief/fn/ReadSurfaceColumnProperties.hpp"
 #include "thermal-globe/fn/PackGlobeVoronoiTopology.hpp"
 #include "work-queue/service/WorkQueue.hpp"
+#include "world/fn/ComputeAtmosphericOpticalUniforms.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -61,13 +63,23 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
     surfaceMap->packedTopology = acquirePackedGlobeVoronoiTopology(extracted.surfaceGrid);
     surfaceMap->visualRevision = columns.revision;
     surfaceMap->meanSurfaceRadiusMeters = extracted.meanSurfaceRadiusMeters;
-    surfaceMap->surfaceAtmosphericPressureScale = 0.0;
+    if (columns.parameters.enableAtmosphere && columns.atmosphere.surfacePressurePascals > 0.0) {
+        surfaceMap->surfaceAtmosphericPressureScale =
+            columns.atmosphere.surfacePressurePascals / simulation::columnAtmosphere::standardAtmospherePascals;
+        surfaceMap->atmosphericScaleHeightMeters = std::clamp(columns.atmosphere.scaleHeightMeters, 1500.0, 120'000.0);
+        surfaceMap->atmosphericOptics = computeAtmosphericOpticalUniformsFromPlanet(
+            columns.atmosphere, columns.parameters.surfaceGravityMetersPerSecondSquared);
+    } else {
+        surfaceMap->surfaceAtmosphericPressureScale = 0.0;
+        surfaceMap->atmosphericScaleHeightMeters = 8400.0;
+        surfaceMap->atmosphericOptics = AtmosphericOpticalUniforms{};
+    }
     surfaceMap->naturalAlbedoAndTemperature.resize(cellCount);
 
     std::vector<double> temperatures(cellCount, 0.0);
     std::vector<double> surfaceHeatFluxes(cellCount, 0.0);
     std::vector<double> ironFractions(cellCount, 0.0);
-    std::vector<double> pressuresGigapascals(cellCount, 0.0);
+    std::vector<double> pressuresBars(cellCount, 0.0);
     std::vector<double> densities(cellCount, 0.0);
     std::vector<double> liquidFractions(cellCount, 0.0);
     std::vector<double> gravities(cellCount, 0.0);
@@ -81,7 +93,7 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
         surfaceMap->naturalAlbedoAndTemperature[cellIndex] =
             glm::vec4{extracted.cellTopMatteAlbedosRgb[cellIndex], static_cast<float>(skinKelvin)};
         ironFractions[cellIndex] = properties.ironFraction;
-        pressuresGigapascals[cellIndex] = properties.pressureGigapascals;
+        pressuresBars[cellIndex] = properties.pressureGigapascals * 1.0e4;
         densities[cellIndex] = properties.densityKilogramsPerCubicMeter;
         liquidFractions[cellIndex] = properties.liquidFraction;
         gravities[cellIndex] = properties.gravityMetersPerSecondSquared;
@@ -123,7 +135,7 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
             break;
         case 2U:
             surfaceMap->pressureLayer = engine::surfaceExplorer::buildScalarDiagnosticLayer(
-                "Surface pressure", "GPa", pressuresGigapascals, ScalarDiagnosticPalette::Pressure);
+                "Surface pressure", "bar", pressuresBars, ScalarDiagnosticPalette::Pressure);
             break;
         case 3U:
             surfaceMap->densityLayer = engine::surfaceExplorer::buildScalarDiagnosticLayer(

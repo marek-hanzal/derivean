@@ -1,4 +1,4 @@
-// Cohesive planet-view camera, flat-map projection, sphere picking, and authoritative surface inspection (~405 lines).
+// Cohesive planet-view camera, flat-map projection, sphere picking, and authoritative surface inspection (~419 lines).
 #include "planet-view/fn/PlanetView.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -206,12 +206,22 @@ Reading inspectPosition(const planetRun::Snapshot& snapshot, const core::Vector3
     const double crustThickness = crustProperties.totalThicknessMeters;
     const double surfaceGravity = columns->parameters.surfaceGravityMetersPerSecondSquared;
 
+    const double referenceAtmosphericPressurePascals =
+        columns->parameters.enableAtmosphere ? std::max(0.0, columns->atmosphere.surfacePressurePascals) : 0.0;
+    const double atmosphericScaleHeightMeters = std::max(columns->atmosphere.scaleHeightMeters, 1000.0);
+    const double localSurfaceAtmosphericPressurePascals =
+        referenceAtmosphericPressurePascals > 0.0
+            ? (referenceAtmosphericPressurePascals *
+               std::exp(std::clamp(-columns->elevationMeters[columnIndex] / atmosphericScaleHeightMeters, -20.0, 20.0)))
+            : 0.0;
+
     if (reading.isCentralCore) {
         reading.cellIndex = 0U;
         reading.layerIndex = 0U;
         reading.temperatureKelvin = columns->core.temperatureKelvin;
         reading.densityKilogramsPerCubicMeter = meanCompressedCoreDensityKilogramsPerCubicMeter;
-        reading.pressurePascals = meanCompressedSilicateDensityKilogramsPerCubicMeter * surfaceGravity *
+        reading.pressurePascals = localSurfaceAtmosphericPressurePascals +
+                                  meanCompressedSilicateDensityKilogramsPerCubicMeter * surfaceGravity *
                                       std::max(0.0, surfaceRadius - columns->core.radiusMeters) +
                                   meanCompressedCoreDensityKilogramsPerCubicMeter * surfaceGravity *
                                       std::max(0.0, columns->core.radiusMeters - radiusMeters);
@@ -233,8 +243,9 @@ Reading inspectPosition(const planetRun::Snapshot& snapshot, const core::Vector3
             isOuterSkin ? columns->surfaceTemperatureKelvin[columnIndex] : columns->crustTemperatureKelvin[columnIndex];
         const double totalVolume = crustProperties.totalVolumeCubicMeters;
         reading.densityKilogramsPerCubicMeter = crustProperties.bulkDensityKilogramsPerCubicMeter;
-        reading.pressurePascals =
-            reading.densityKilogramsPerCubicMeter * surfaceGravity * reading.depthBelowSurfaceMeters;
+        reading.pressurePascals = localSurfaceAtmosphericPressurePascals + reading.densityKilogramsPerCubicMeter *
+                                                                               surfaceGravity *
+                                                                               reading.depthBelowSurfaceMeters;
         reading.massKilograms = crustMass;
         reading.volumeCubicMeters = totalVolume;
         const double silicateMass = basaltMass + felsicMass;
@@ -267,6 +278,7 @@ Reading inspectPosition(const planetRun::Snapshot& snapshot, const core::Vector3
         reading.temperatureKelvin = columns->mantleTemperatureKelvin[columnIndex];
         reading.densityKilogramsPerCubicMeter = meanCompressedSilicateDensityKilogramsPerCubicMeter;
         reading.pressurePascals =
+            localSurfaceAtmosphericPressurePascals +
             meanCompressedSilicateDensityKilogramsPerCubicMeter * surfaceGravity * reading.depthBelowSurfaceMeters;
         reading.massKilograms = mantleMass;
         reading.volumeCubicMeters = mantleMass / meanCompressedSilicateDensityKilogramsPerCubicMeter;

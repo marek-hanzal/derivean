@@ -7,7 +7,8 @@
 
 namespace derivean::simulation::planetColumns {
 
-inline constexpr std::uint32_t planetColumnsInitializationVersion = 101U;
+// Bumped to 102U for Slice A1 authoritative PlanetColumns::atmosphere volatile & radiative state.
+inline constexpr std::uint32_t planetColumnsInitializationVersion = 102U;
 
 // Intentional simplification (replaces full 1D self-gravitating Murnaghan/Birch-Murnaghan hydrostatic integration of
 // Seager et al. 2007): fixed Earth-PREM self-compressed mean densities (Dziewonski & Anderson 1981; docs/credits.md).

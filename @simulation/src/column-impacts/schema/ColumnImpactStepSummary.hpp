@@ -19,7 +19,9 @@ struct ColumnImpactStepSummary {
     double accretedCoreMassKilograms = 0.0;
     double accretedIronMassKilograms = 0.0;
     double accretedSilicateMassKilograms = 0.0;
+    double accretedVolatileMassKilograms = 0.0;
     double escapedMassKilograms = 0.0;
+    double atmosphericEscapeMassKilograms = 0.0;
 
     double deliveredKineticEnergyJoules = 0.0;
     double incomingEnthalpyJoules = 0.0;
@@ -28,6 +30,7 @@ struct ColumnImpactStepSummary {
     double seismicRadiatedEnergyJoules = 0.0;
     double ejectaAndExcavationEnergyJoules = 0.0;
     double escapedEjectaKineticEnergyJoules = 0.0;
+    double atmosphericEscapeKineticEnergyJoules = 0.0;
 
     double excavatedCrustMassKilograms = 0.0;
     double maximumCraterDiameterMeters = 0.0;

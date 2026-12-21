@@ -80,6 +80,7 @@ bool drawOrbitalScene(render::device::GraphicsDevice& graphicsDevice, SDL_GPUCom
             .flashlightMode = frame.surface.flashlightMode,
             .surfaceAtmosphericPressureScale = static_cast<float>(frame.surfaceMap->surfaceAtmosphericPressureScale),
             .atmosphericScaleHeightMeters = static_cast<float>(frame.surfaceMap->atmosphericScaleHeightMeters),
+            .atmosphericOptics = frame.surfaceMap->atmosphericOptics,
             .viewport = frame.viewport,
             .dynamicVoxels =
                 frame.surface.dynamicVoxels

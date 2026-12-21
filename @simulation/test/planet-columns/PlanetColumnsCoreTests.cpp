@@ -129,6 +129,7 @@ void checkSymmetricControlAndConservation(int& failures) {
     parameters.mixingAmplitude = 0.0;
     parameters.uniformInsolationControl = true;
     parameters.enableBolideBombardment = false;
+    parameters.enableAtmosphere = false;
     auto state = planetColumns::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, state.has_value(), "Seed 0 L=2 initializes");
     if (!state) {
@@ -509,6 +510,7 @@ void checkStepSizeConvergence(int& failures) {
     parameters.mixingAmplitude = 0.0;
     parameters.uniformInsolationControl = true;
     parameters.enableBolideBombardment = false;
+    parameters.enableAtmosphere = false;
     auto coarse = planetColumns::initializePlanetColumns(parameters);
     auto fine = planetColumns::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, coarse.has_value() && fine.has_value(),
@@ -705,6 +707,7 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
     parameters.mixingAmplitude = 0.0;
     parameters.uniformInsolationControl = true;
     parameters.enableBolideBombardment = false;
+    parameters.enableAtmosphere = false;
     auto columns = planetColumns::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, columns.has_value(), "Seed 0 L=2 initializes for Slice 3 physics checks");
     if (!columns) {
@@ -1637,6 +1640,16 @@ void checkDeepReviewPhysicsInvariants(int& failures) {
             }
             const double coarseDamageMean = coarseDamageSum / static_cast<double>(currentCoarse.edgeCount());
             const double fineDamageMean = fineDamageSum / static_cast<double>(currentFine.edgeCount());
+            if (currentTest.verbose) {
+                std::printf("  [1 vs 15 Myr @ 45 Myr] coarse: T=%.3f K P_CO2=%.3f bar P_H2O=%.4f bar condH2O=%.3e kg | "
+                            "fine: T=%.3f K P_CO2=%.3f bar P_H2O=%.4f bar condH2O=%.3e kg\n",
+                            coarseSurfaceMean, currentCoarse.atmosphere.carbonDioxidePartialPressurePascals * 1.0e-5,
+                            currentCoarse.atmosphere.waterVaporPartialPressurePascals * 1.0e-5,
+                            currentCoarse.atmosphere.condensedSurfaceWaterMassKilograms, fineSurfaceMean,
+                            currentFine.atmosphere.carbonDioxidePartialPressurePascals * 1.0e-5,
+                            currentFine.atmosphere.waterVaporPartialPressurePascals * 1.0e-5,
+                            currentFine.atmosphere.condensedSurfaceWaterMassKilograms);
+            }
             requireSimulationNear(failures, "1 Myr vs 15 Myr post-quench mean surface temperature", fineSurfaceMean,
                                   coarseSurfaceMean, 0.2, "K");
             requireSimulationNear(failures, "1 Myr vs 15 Myr post-quench mean mantle temperature", fineMantleMean,

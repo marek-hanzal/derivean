@@ -7,6 +7,7 @@
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/schema/LocalSurfaceFlowSnapshot.hpp"
+#include "world/fn/ComputeAtmosphericOpticalUniforms.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -76,6 +77,8 @@ PlanetSurfaceUniforms buildPlanetSurfaceUniforms(const engine::surfaceExplorer::
     };
     const glm::dvec3 cascadeAnchorSurfacePoint = projectSurfaceChart(explorer.chartMeters, radiusMeters);
     surface.cascadeAnchorSurfacePointAndReserved = {glm::vec3(cascadeAnchorSurfacePoint), 0.0f};
+    surface.atmosphericOptics =
+        resolveAtmosphericOpticalUniforms(options.surfaceAtmosphericPressureScale, options.atmosphericOptics);
     return surface;
 }
 
@@ -98,6 +101,8 @@ PlanetSurfaceSkyUniforms buildPlanetSurfaceSkyUniforms(
         .atmosphericShellParameters = {options.surfaceAtmosphericPressureScale, options.atmosphericScaleHeightMeters,
                                        static_cast<float>(radiusMeters), 0.0f},
         .layout = skyLayout,
+        .atmosphericOptics =
+            resolveAtmosphericOpticalUniforms(options.surfaceAtmosphericPressureScale, options.atmosphericOptics),
     };
 }
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "space-sky/SpaceSkyLayout.slang"
+#include "world/AtmosphericOpticalUniforms.slang"
 
 struct SurfaceClipmapUniforms {
     // Per ring: (minimumValidEastMeters, minimumValidSouthMeters, maximumValidEastMeters, maximumValidSouthMeters).
@@ -37,6 +38,7 @@ struct PlanetSurfaceUniforms {
     float4 geomorphAndOutputParameters;
     // xyz: observer surface footprint projectChart(explorer.chartMeters, radius) for rebase-invariant cascade blending.
     float4 cascadeAnchorSurfacePointAndReserved;
+    AtmosphericOpticalUniforms atmosphericOptics;
 };
 
 struct PlanetSurfaceVertexOutput {
@@ -58,6 +60,7 @@ struct PlanetSurfaceSkyUniforms {
     // x: surfacePressureScale (0.0 for airless Year-0 world), y: scaleHeightMeters, z: planetRadiusMeters, w: reserved.
     float4 atmosphericShellParameters;
     SpaceSkyLayout layout;
+    AtmosphericOpticalUniforms atmosphericOptics;
 };
 
 struct PlanetSurfaceSkyVertexOutput {

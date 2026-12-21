@@ -2,6 +2,7 @@
 
 #include "eclipse-light/schema/EclipseGeometry.hpp"
 #include "surface-clipmap/schema/SurfaceClipmapUniforms.hpp"
+#include "world/schema/AtmosphericOpticalUniforms.hpp"
 
 #include <cstdint>
 #include <glm/mat4x4.hpp>
@@ -36,8 +37,9 @@ struct alignas(16) PlanetSurfaceUniforms {
     // xyz: observer surface footprint projectSurfaceChart(explorer.chartMeters, radiusMeters) for camera-anchored
     //      cascade blending invariant to local chart reanchoring, w: reserved.
     glm::vec4 cascadeAnchorSurfacePointAndReserved{};
+    AtmosphericOpticalUniforms atmosphericOptics{};
 };
 
-static_assert(sizeof(PlanetSurfaceUniforms) == 448U);
+static_assert(sizeof(PlanetSurfaceUniforms) == 512U);
 
 } // namespace derivean::render::world

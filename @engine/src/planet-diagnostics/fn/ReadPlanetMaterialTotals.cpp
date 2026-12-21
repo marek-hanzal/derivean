@@ -13,7 +13,7 @@ namespace {
 [[nodiscard]] std::vector<world::ComponentMass> makeComponentMassList(
     const simulation::planetColumns::PlanetColumnBalance& balance) {
     std::vector<world::ComponentMass> masses;
-    masses.reserve(5U);
+    masses.reserve(7U);
     const double totalIronMass = balance.coreMassKilograms + balance.surfaceIronMassKilograms;
     if (totalIronMass > 0.0) {
         masses.push_back({simulation::thermodynamics::ironComponent, totalIronMass});
@@ -21,14 +21,23 @@ namespace {
     if (balance.mantleMassKilograms > 0.0) {
         masses.push_back({simulation::thermodynamics::forsteriteComponent, balance.mantleMassKilograms});
     }
-    if (balance.basaltMassKilograms > 0.0) {
-        masses.push_back({simulation::thermodynamics::basaltComponent, balance.basaltMassKilograms});
+    const double totalBasaltAndSilicateVaporMass =
+        balance.basaltMassKilograms + balance.atmosphericSilicateVaporMassKilograms;
+    if (totalBasaltAndSilicateVaporMass > 0.0) {
+        masses.push_back({simulation::thermodynamics::basaltComponent, totalBasaltAndSilicateVaporMass});
     }
     if (balance.felsicMassKilograms > 0.0) {
         masses.push_back({simulation::thermodynamics::felsicComponent, balance.felsicMassKilograms});
     }
-    if (balance.waterMassKilograms > 0.0) {
-        masses.push_back({simulation::thermodynamics::waterComponent, balance.waterMassKilograms});
+    if (balance.totalConservedWaterMassKilograms > 0.0) {
+        masses.push_back({simulation::thermodynamics::waterComponent, balance.totalConservedWaterMassKilograms});
+    }
+    if (balance.totalConservedCarbonDioxideMassKilograms > 0.0) {
+        masses.push_back(
+            {simulation::thermodynamics::carbonDioxideComponent, balance.totalConservedCarbonDioxideMassKilograms});
+    }
+    if (balance.totalConservedNitrogenMassKilograms > 0.0) {
+        masses.push_back({simulation::thermodynamics::nitrogenComponent, balance.totalConservedNitrogenMassKilograms});
     }
     return masses;
 }
@@ -62,9 +71,16 @@ std::expected<PlanetMaterialChange, std::string_view> readPlanetMaterialChange(
         {simulation::thermodynamics::ironComponent, (end.coreMassKilograms + end.surfaceIronMassKilograms) -
                                                         (start.coreMassKilograms + start.surfaceIronMassKilograms)},
         {simulation::thermodynamics::forsteriteComponent, end.mantleMassKilograms - start.mantleMassKilograms},
-        {simulation::thermodynamics::basaltComponent, end.basaltMassKilograms - start.basaltMassKilograms},
+        {simulation::thermodynamics::basaltComponent,
+         (end.basaltMassKilograms + end.atmosphericSilicateVaporMassKilograms) -
+             (start.basaltMassKilograms + start.atmosphericSilicateVaporMassKilograms)},
         {simulation::thermodynamics::felsicComponent, end.felsicMassKilograms - start.felsicMassKilograms},
-        {simulation::thermodynamics::waterComponent, end.waterMassKilograms - start.waterMassKilograms},
+        {simulation::thermodynamics::waterComponent,
+         end.totalConservedWaterMassKilograms - start.totalConservedWaterMassKilograms},
+        {simulation::thermodynamics::carbonDioxideComponent,
+         end.totalConservedCarbonDioxideMassKilograms - start.totalConservedCarbonDioxideMassKilograms},
+        {simulation::thermodynamics::nitrogenComponent,
+         end.totalConservedNitrogenMassKilograms - start.totalConservedNitrogenMassKilograms},
     };
     return PlanetMaterialChange{
         .componentMasses = std::move(deltas),

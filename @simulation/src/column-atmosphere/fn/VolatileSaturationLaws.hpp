@@ -1,0 +1,205 @@
+#pragma once
+
+#include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
+#include "column-atmosphere/schema/PlanetAtmosphereState.hpp"
+#include "planet-columns/fn/ColumnEnthalpy.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+namespace derivean::simulation::columnAtmosphere {
+
+// Saturation vapor pressure of H2O [Pa]:
+// - [273.16, 647.096] K: Wagner & Pruss (2002) IAPWS-95 Eq. 2.5 (within 0.025% of measurements).
+// - [110, 273.16) K:     Murphy & Koop (2005) Eq. 7 hexagonal water ice sublimation curve.
+// - < 110 K:             Continuous Clausius-Clapeyron continuation down to cosmic microwave background temperature.
+// - >= 647.096 K:        Supercritical fluid (+infinity; no liquid condensation boundary).
+[[nodiscard]] inline double computeWaterSaturationVaporPressurePascals(double temperatureKelvin) noexcept {
+    if (!std::isfinite(temperatureKelvin) || !(temperatureKelvin > 0.0)) {
+        return 0.0;
+    }
+    if (temperatureKelvin >= waterCriticalPointTemperatureKelvin) {
+        return std::numeric_limits<double>::infinity();
+    }
+    if (temperatureKelvin >= waterTriplePointTemperatureKelvin) {
+        const double criticalTemperature = waterCriticalPointTemperatureKelvin;
+        const double reducedComplement = std::clamp(1.0 - temperatureKelvin / criticalTemperature, 0.0, 1.0);
+        const double rootComplement = std::sqrt(reducedComplement);
+        const double cubeComplement = reducedComplement * reducedComplement * reducedComplement;
+        const double fourthComplement = cubeComplement * reducedComplement;
+        const double polynomial = (-7.85951783 * reducedComplement) +
+                                  (1.84408259 * reducedComplement * rootComplement) + (-11.7866497 * cubeComplement) +
+                                  (22.6807411 * cubeComplement * rootComplement) + (-15.9618719 * fourthComplement) +
+                                  (1.80122502 * fourthComplement * cubeComplement * rootComplement);
+        const double logRatio = (criticalTemperature / temperatureKelvin) * polynomial;
+        return waterCriticalPointPressurePascals * std::exp(std::clamp(logRatio, -80.0, 0.0));
+    }
+    if (temperatureKelvin >= 110.0) {
+        const double logPressure = 9.550426 - (5723.265 / temperatureKelvin) + (3.53068 * std::log(temperatureKelvin)) -
+                                   (0.00728332 * temperatureKelvin);
+        return std::exp(std::clamp(logPressure, -120.0, 20.0));
+    }
+    constexpr double anchorTemperature = 110.0;
+    const double anchorLogPressure = 9.550426 - (5723.265 / anchorTemperature) +
+                                     (3.53068 * std::log(anchorTemperature)) - (0.00728332 * anchorTemperature);
+    const double anchorSlope =
+        5723.265 + 3.53068 * anchorTemperature - 0.00728332 * anchorTemperature * anchorTemperature;
+    const double logPressure =
+        anchorLogPressure - anchorSlope * ((1.0 / temperatureKelvin) - (1.0 / anchorTemperature));
+    return std::exp(std::clamp(logPressure, -200.0, 20.0));
+}
+
+// Continuous Watson (1943) / IAPWS-95 latent heat of vaporization L_v(T) [J/kg] vanishing identically at T_c = 647.096
+// K (matches NIST saturation table within ~2% across 273..647 K and equals 2.2564 MJ/kg at 373.15 K).
+[[nodiscard]] inline double computeWaterLatentHeatOfVaporizationJoulesPerKilogram(double temperatureKelvin) noexcept {
+    if (!std::isfinite(temperatureKelvin) || temperatureKelvin >= waterCriticalPointTemperatureKelvin) {
+        return 0.0;
+    }
+    const double clampedTemperature = std::max(temperatureKelvin, 0.0);
+    const double reducedDistance =
+        std::max(0.0, (waterCriticalPointTemperatureKelvin - clampedTemperature) /
+                          (waterCriticalPointTemperatureKelvin - waterBoilingPointTemperatureKelvin));
+    return waterLatentHeatAtBoilingJoulesPerKilogram * std::pow(reducedDistance, waterWatsonLatentHeatExponent);
+}
+
+// Continuous specific enthalpy of condensed liquid/ice surface water [J/kg], meeting supercritical vapor continuously
+// at T_c = 647.096 K with zero phase-boundary jump.
+[[nodiscard]] inline double computeCondensedWaterSpecificEnthalpyJoulesPerKilogram(double temperatureKelvin) noexcept {
+    const double clampedTemperature = std::max(temperatureKelvin, 0.0);
+    if (clampedTemperature >= waterCriticalPointTemperatureKelvin) {
+        const double criticalSpineEnthalpy =
+            waterSaturationSpineOffsetJoulesPerKilogram +
+            waterSaturationSpineSlopeJoulesPerKilogramKelvin * waterCriticalPointTemperatureKelvin;
+        return criticalSpineEnthalpy + waterVaporSpecificHeatJoulesPerKilogramKelvin *
+                                           (clampedTemperature - waterCriticalPointTemperatureKelvin);
+    }
+    const double spineEnthalpy = waterSaturationSpineOffsetJoulesPerKilogram +
+                                 waterSaturationSpineSlopeJoulesPerKilogramKelvin * clampedTemperature;
+    return std::max(0.0,
+                    spineEnthalpy - 0.5 * computeWaterLatentHeatOfVaporizationJoulesPerKilogram(clampedTemperature));
+}
+
+// Continuous specific enthalpy of water vapor / supercritical fluid [J/kg], satisfying h_vap(T) - h_cond(T) == L_v(T)
+// for all T <= T_c and smoothly continuing with c_p,vap above T_c = 647.096 K.
+[[nodiscard]] inline double computeWaterVaporSpecificEnthalpyJoulesPerKilogram(double temperatureKelvin) noexcept {
+    const double clampedTemperature = std::max(temperatureKelvin, 0.0);
+    if (clampedTemperature >= waterCriticalPointTemperatureKelvin) {
+        const double criticalSpineEnthalpy =
+            waterSaturationSpineOffsetJoulesPerKilogram +
+            waterSaturationSpineSlopeJoulesPerKilogramKelvin * waterCriticalPointTemperatureKelvin;
+        return criticalSpineEnthalpy + waterVaporSpecificHeatJoulesPerKilogramKelvin *
+                                           (clampedTemperature - waterCriticalPointTemperatureKelvin);
+    }
+    const double spineEnthalpy = waterSaturationSpineOffsetJoulesPerKilogram +
+                                 waterSaturationSpineSlopeJoulesPerKilogramKelvin * clampedTemperature;
+    return spineEnthalpy + 0.5 * computeWaterLatentHeatOfVaporizationJoulesPerKilogram(clampedTemperature);
+}
+
+// Three-parameter Kirchhoff-Clausius-Clapeyron silicate vapor saturation pressure [Pa] anchored to Stewart et al.
+// (2019) M-ANEOS forsterite liquid-vapor table (2389.37 K -> 55.3708 Pa, 3375.69 K -> 100.0 kPa, 4491.35 K ->
+// 5.30295 MPa; verified <= 5.1% across held-out rows in 2350..4600 K including 3973.94 K -> 1.1313 MPa).
+[[nodiscard]] inline double computeSilicateSaturationVaporPressurePascals(double temperatureKelvin) noexcept {
+    if (!std::isfinite(temperatureKelvin) || temperatureKelvin < 1200.0) {
+        return 0.0;
+    }
+    const double exponent =
+        std::clamp(silicateVaporKirchhoffIntercept - (silicateVaporKirchhoffSlopeKelvin / temperatureKelvin) +
+                       (silicateVaporKirchhoffLogTerm * std::log(temperatureKelvin)),
+                   -60.0, 22.0);
+    return std::exp(exponent);
+}
+
+// Kirchhoff-consistent specific enthalpy of silicate rock vapor [J/kg] anchored at 2500 K with L_v = 8.96 MJ/kg above
+// molten basalt crust specific enthalpy so rock-rain condensation closes energy identically.
+[[nodiscard]] inline double computeSilicateVaporSpecificEnthalpyJoulesPerKilogram(double temperatureKelvin) noexcept {
+    const double referenceCrustEnthalpy =
+        planetColumns::crustSpecificEnthalpyJoulesPerKilogram(silicateVaporReferenceTemperatureKelvin, 0.0, 0.0);
+    const double vaporOffset =
+        referenceCrustEnthalpy + silicateVaporLatentHeatJoulesPerKilogram -
+        silicateVaporSpecificHeatJoulesPerKilogramKelvin * silicateVaporReferenceTemperatureKelvin;
+    return silicateVaporSpecificHeatJoulesPerKilogramKelvin * std::max(temperatureKelvin, 0.0) + vaporOffset;
+}
+
+// Hydrostatic column-averaged H2O vapor mass fraction multiplier relative to surface saturation (Pierrehumbert 2010
+// Ch. 2.7): minor steam in a dry background atmosphere has a compressed scale height (~0.35x dry air), approaching 1.0
+// when water vapor dominates total atmospheric pressure.
+[[nodiscard]] inline double computeWaterVaporColumnCompressionFactor(double dryAtmospherePressurePascals,
+                                                                     double waterSaturationPressurePascals) noexcept {
+    if (!std::isfinite(waterSaturationPressurePascals)) {
+        return 1.0;
+    }
+    const double clampedDry = std::max(dryAtmospherePressurePascals, 0.0);
+    const double clampedSaturation = std::max(waterSaturationPressurePascals, 0.0);
+    const double denominator = clampedDry + clampedSaturation;
+    return denominator > 0.0 ? ((0.35 * clampedDry + clampedSaturation) / denominator) : 1.0;
+}
+
+// Exact closed-form hydrostatic Dalton gas mass [kg] of a condensable species (H2O or silicate vapor) whose
+// mole-fraction partial pressure equals targetPartialPressurePascals:
+//   x_s * P_total = ((m_s / mu_s) / (n_other + m_s / mu_s)) * ((M_other + m_s) * g / A) = p_target
+// Reduces to m_s^2 + (M_other - p*) * m_s - mu_s * n_other * p* = 0 with p* = p_target * A / g.
+// Uses cancellation-free rationalized root when M_other >= p* so trace vapor solutions retain full float64 precision.
+[[nodiscard]] inline double solveDaltonSpeciesMassForPartialPressureKilograms(
+    double otherMassKilograms, double otherMoles, double speciesMolarMassKilogramsPerMole,
+    double targetPartialPressurePascals, double surfaceAreaSquareMeters,
+    double surfaceGravityMetersPerSecondSquared) noexcept {
+    if (!std::isfinite(targetPartialPressurePascals) || !(targetPartialPressurePascals > 0.0) ||
+        !(speciesMolarMassKilogramsPerMole > 0.0) || !(surfaceAreaSquareMeters > 0.0) ||
+        !(surfaceGravityMetersPerSecondSquared > 0.0)) {
+        return 0.0;
+    }
+    const double clampedOtherMass = std::max(otherMassKilograms, 0.0);
+    const double clampedOtherMoles = std::max(otherMoles, 0.0);
+    const double pressureMassEquivalent =
+        targetPartialPressurePascals * (surfaceAreaSquareMeters / surfaceGravityMetersPerSecondSquared);
+    if (!(clampedOtherMass > 0.0) || !(clampedOtherMoles > 0.0)) {
+        return pressureMassEquivalent;
+    }
+    const double linearTerm = clampedOtherMass - pressureMassEquivalent;
+    const double constantTerm = speciesMolarMassKilogramsPerMole * clampedOtherMoles * pressureMassEquivalent;
+    const double rootDiscriminant = std::sqrt(std::max(linearTerm * linearTerm + 4.0 * constantTerm, 0.0));
+    if (linearTerm >= 0.0) {
+        const double denominator = linearTerm + rootDiscriminant;
+        return denominator > 0.0 ? std::max(0.0, (2.0 * constantTerm) / denominator) : 0.0;
+    }
+    return std::max(0.0, 0.5 * (-linearTerm + rootDiscriminant));
+}
+
+// Convenience wrapper specializing solveDaltonSpeciesMassForPartialPressureKilograms for atmospheric H2O vapor.
+[[nodiscard]] inline double solveDaltonSaturatedWaterVaporMassKilograms(
+    double dryMassKilograms, double dryMoles, double targetWaterPartialPressurePascals, double surfaceAreaSquareMeters,
+    double surfaceGravityMetersPerSecondSquared) noexcept {
+    return solveDaltonSpeciesMassForPartialPressureKilograms(dryMassKilograms, dryMoles, waterMolarMassKilogramsPerMole,
+                                                             targetWaterPartialPressurePascals, surfaceAreaSquareMeters,
+                                                             surfaceGravityMetersPerSecondSquared);
+}
+
+// Exact target sensible + latent internal energy [J] of all volatile and atmospheric gas reservoirs at (T_surf,
+// T_mantle).
+[[nodiscard]] inline double computeVolatileReservoirTargetEnergyJoules(const PlanetAtmosphereState& state,
+                                                                       double meanSurfaceTemperatureKelvin,
+                                                                       double meanMantleTemperatureKelvin) noexcept {
+    const double clampedSurface = std::max(meanSurfaceTemperatureKelvin, 1.0);
+    const double clampedMantle = std::max(meanMantleTemperatureKelvin, 1.0);
+    const double mantleVolatileMass =
+        state.mantleWaterMassKilograms + state.mantleCarbonDioxideMassKilograms + state.mantleNitrogenMassKilograms;
+    const double mantleVolatileEnergy =
+        mantleVolatileMass * mantleDissolvedVolatileSpecificHeatJoulesPerKilogramKelvin * clampedMantle;
+    const double carbonateEnergy = state.crustCarbonateCarbonDioxideMassKilograms *
+                                   crustalCarbonateSpecificHeatJoulesPerKilogramKelvin * clampedSurface;
+    const double condensedWaterEnergy = state.condensedSurfaceWaterMassKilograms *
+                                        computeCondensedWaterSpecificEnthalpyJoulesPerKilogram(clampedSurface);
+    const double waterVaporEnergy =
+        state.atmosphericWaterVaporMassKilograms * computeWaterVaporSpecificEnthalpyJoulesPerKilogram(clampedSurface);
+    const double carbonDioxideEnergy = state.atmosphericCarbonDioxideMassKilograms *
+                                       carbonDioxideGasSpecificHeatJoulesPerKilogramKelvin * clampedSurface;
+    const double nitrogenEnergy =
+        state.atmosphericNitrogenMassKilograms * nitrogenGasSpecificHeatJoulesPerKilogramKelvin * clampedSurface;
+    const double silicateVaporEnergy = state.atmosphericSilicateVaporMassKilograms *
+                                       computeSilicateVaporSpecificEnthalpyJoulesPerKilogram(clampedSurface);
+    return mantleVolatileEnergy + carbonateEnergy + condensedWaterEnergy + waterVaporEnergy + carbonDioxideEnergy +
+           nitrogenEnergy + silicateVaporEnergy;
+}
+
+} // namespace derivean::simulation::columnAtmosphere

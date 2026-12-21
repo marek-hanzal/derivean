@@ -28,6 +28,10 @@ inline std::string componentName(std::uint32_t component) {
         return "Sulfur";
     case simulation::thermodynamics::waterComponent:
         return "Water";
+    case simulation::thermodynamics::carbonDioxideComponent:
+        return "Carbon dioxide";
+    case simulation::thermodynamics::nitrogenComponent:
+        return "Nitrogen";
     default:
         return std::format("Component {}", component);
     }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "space-sky/schema/SpaceSkyLayout.hpp"
+#include "world/schema/AtmosphericOpticalUniforms.hpp"
 
 #include <glm/vec4.hpp>
 
@@ -13,8 +14,9 @@ struct alignas(16) PlanetSurfaceSkyUniforms {
     glm::vec4 observerPositionMeters;
     glm::vec4 atmosphericShellParameters;
     SpaceSkyLayout layout;
+    AtmosphericOpticalUniforms atmosphericOptics{};
 };
 
-static_assert(sizeof(PlanetSurfaceSkyUniforms) == 768U);
+static_assert(sizeof(PlanetSurfaceSkyUniforms) == 832U);
 
 } // namespace derivean::render::world

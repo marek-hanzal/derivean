@@ -89,13 +89,29 @@ void DiagnosticHud::updateSurfaceStatus(const PlanetFrame& frame) {
                                            : (frame.surface.groundElevationMeters + explorer.altitudeMeters);
     const double radialDistanceFromCenterMeters = std::max(0.0, radiusMeters + feetElevationMeters);
 
+    std::string atmosphereSummary = "Vacuum";
+    if (const auto* columns = frame.status.snapshot->columns(); columns != nullptr &&
+                                                                columns->parameters.enableAtmosphere &&
+                                                                columns->atmosphere.surfacePressurePascals > 0.0) {
+        const double scaleHeightMeters = std::max(columns->atmosphere.scaleHeightMeters, 1000.0);
+        const double exponent = std::clamp(-feetElevationMeters / scaleHeightMeters, -40.0, 20.0);
+        const double pressurePascals = columns->atmosphere.surfacePressurePascals * std::exp(exponent);
+        if (pressurePascals >= 1.0e4) {
+            atmosphereSummary = std::format("{:.2f} bar", pressurePascals * 1.0e-5);
+        } else if (pressurePascals >= 100.0) {
+            atmosphereSummary = std::format("{:.1f} kPa", pressurePascals * 1.0e-3);
+        } else {
+            atmosphereSummary = std::format("{:.1f} Pa", pressurePascals);
+        }
+    }
+
     label(document, "localTerrainStatus",
-          std::format("{}  |  {}  |  Alt {} · R {}  |  {} m/s  |  {} {}  |  {}{}  |  {}", liveSegment,
+          std::format("{}  |  {}  |  Alt {} · R {}  |  {} m/s  |  {} {}  |  {} · {}{}  |  {}", liveSegment,
                       flying ? "FLY" : "WALK", formatDistance(explorer.altitudeMeters),
                       formatRadialDistanceKilometers(radialDistanceFromCenterMeters),
                       static_cast<int>(std::lround(frame.surface.cruiseMetersPerSecond)),
                       formatLatitude(geographic.latitudeDegrees), formatLongitude(geographic.longitudeDegrees),
-                      materialSummary, flashlightSegment, chunkText));
+                      materialSummary, atmosphereSummary, flashlightSegment, chunkText));
 }
 
 void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {

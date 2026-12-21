@@ -1,8 +1,12 @@
-// Cohesive single-bolide column impact applicator (~306 lines): resolves Holsapple/Melosh crater scaling, shock
+// Cohesive single-bolide column impact applicator (~413 lines): resolves Holsapple/Melosh crater scaling, shock
 // heating, data-driven projectile EOS composition and enthalpy, exact incoming/escaped/recoil linear and angular
 // momentum closure, Nyquist resolved-basin excavation with atomic sub-resolution fallback, and O'Neill plate cracking.
 #pragma once
 
+#include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
+
+#include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
+#include "column-atmosphere/fn/EvolveColumnAtmosphere.hpp"
 #include "column-impacts/constant/ColumnImpactConstants.hpp"
 #include "column-impacts/fn/ColumnImpactExcavation.hpp"
 #include "column-impacts/fn/SampleColumnImpactProperties.hpp"
@@ -44,11 +48,16 @@ namespace derivean::simulation::columnImpacts {
                                                           std::bit_cast<std::uint64_t>(bolide.projectileMassKilograms));
 }
 
-// Closes incoming, escaping-ejecta, and planetary recoil linear/angular momentum consistently with kinetic energy:
-//   p_incoming = m_projectile * v_incoming,  |p_escaped| = (1/sqrt(2)) * sqrt(2 * m_escaped * E_escaped) <= bound,
-//   p_planet = p_incoming - p_escaped,       L_planet = r x p_incoming - r x p_escaped.
+// Closes incoming, escaping-rock + escaping-atmosphere, and planetary recoil linear/angular momentum consistently with
+// kinetic energy:
+//   p_incoming = m_projectile * v_incoming,
+//   p_escaped = r_hat * ((1/sqrt(2)) * sqrt(2 * m_rock * E_rock) + p_atm_radial),
+//   p_planet = p_incoming - p_escaped,   L_planet = r x p_incoming - r x p_escaped (r x r_hat == 0 for radial plume).
 inline void accumulateBolideImpactMomentum(const crustalImpacts::PhysicalBolideImpactEvent& bolide,
-                                           double escapedMassKilograms, double escapedEjectaKineticEnergyJoules,
+                                           double escapedRockMassKilograms, double escapedRockKineticEnergyJoules,
+                                           double escapedAtmosphereMassKilograms,
+                                           double escapedAtmosphereKineticEnergyJoules,
+                                           double escapedAtmosphereMomentumMagnitudeKilogramMetersPerSecond,
                                            double planetRadiusMeters, ColumnImpactStepSummary& summaryInOut) noexcept {
     core::Vector3Double downrangeAxis{};
     core::Vector3Double crossrangeAxis{};
@@ -61,10 +70,15 @@ inline void accumulateBolideImpactMomentum(const crustalImpacts::PhysicalBolideI
 
     const core::Vector3Double incomingImpulse =
         core::scaleVector(velocityDirection, bolide.projectileMassKilograms * bolide.impactSpeedMetersPerSecond);
-    const double escapedMomentumBound =
-        std::sqrt(std::max(0.0, 2.0 * escapedMassKilograms * escapedEjectaKineticEnergyJoules));
-    const core::Vector3Double escapedImpulse =
-        core::scaleVector(bolide.impactDirectionUnit, escapingEjectaConeMomentumFactor * escapedMomentumBound);
+    const double escapedRockMomentumBound =
+        std::sqrt(std::max(0.0, 2.0 * escapedRockMassKilograms * escapedRockKineticEnergyJoules));
+    const double escapedAtmosphereMomentumBound =
+        std::sqrt(std::max(0.0, 2.0 * escapedAtmosphereMassKilograms * escapedAtmosphereKineticEnergyJoules));
+    const double escapedMomentumBound = escapedRockMomentumBound + escapedAtmosphereMomentumBound;
+    const double totalRadialEscapedImpulse =
+        escapingEjectaConeMomentumFactor * escapedRockMomentumBound +
+        std::min(escapedAtmosphereMomentumMagnitudeKilogramMetersPerSecond, escapedAtmosphereMomentumBound);
+    const core::Vector3Double escapedImpulse = core::scaleVector(bolide.impactDirectionUnit, totalRadialEscapedImpulse);
     const core::Vector3Double deliveredImpulse = core::subtractVectors(incomingImpulse, escapedImpulse);
 
     const core::Vector3Double impactPosition = core::scaleVector(bolide.impactDirectionUnit, planetRadiusMeters);
@@ -189,32 +203,111 @@ inline void applyGiantImpactPlateCracking(planetColumns::PlanetColumns& columns,
                                           projectileMaterial.specificHeatCapacityJoulesPerKilogramKelvin *
                                           incomingBolideEquilibriumTemperatureKelvin;
     const double accretedIronMass = response.accretedMassKilograms * projectileMaterial.ironMassFraction;
-    const double accretedSilicateMass = response.accretedMassKilograms - accretedIronMass;
+    const double rawSilicatePortionMass = response.accretedMassKilograms - accretedIronMass;
+    // Carbonaceous/chondritic silicate bolides deliver conserved H2O, CO2, and N2 volatiles when atmosphere is active
+    // (Alexander et al. 2012; Marty 2012); metallic iron bolides and airless vacuum controls carry 0% volatiles.
+    const double chondriticVolatileFraction = columns.parameters.enableAtmosphere
+                                                  ? (columnAtmosphere::chondriticBolideWaterMassFraction +
+                                                     columnAtmosphere::chondriticBolideCarbonDioxideMassFraction +
+                                                     columnAtmosphere::chondriticBolideNitrogenMassFraction)
+                                                  : 0.0;
+    const double accretedWaterMass =
+        columns.parameters.enableAtmosphere
+            ? (rawSilicatePortionMass * columnAtmosphere::chondriticBolideWaterMassFraction)
+            : 0.0;
+    const double accretedCarbonDioxideMass =
+        columns.parameters.enableAtmosphere
+            ? (rawSilicatePortionMass * columnAtmosphere::chondriticBolideCarbonDioxideMassFraction)
+            : 0.0;
+    const double accretedNitrogenMass =
+        columns.parameters.enableAtmosphere
+            ? (rawSilicatePortionMass * columnAtmosphere::chondriticBolideNitrogenMassFraction)
+            : 0.0;
+    const double accretedVolatileMass = accretedWaterMass + accretedCarbonDioxideMass + accretedNitrogenMass;
+    const double accretedSilicateMass = std::max(0.0, rawSilicatePortionMass - accretedVolatileMass);
+    const double solidAccretedMass = accretedIronMass + accretedSilicateMass;
+    const double volatileEnthalpyShare =
+        (response.accretedMassKilograms > 0.0 && chondriticVolatileFraction > 0.0)
+            ? std::clamp(accretedVolatileMass / response.accretedMassKilograms, 0.0, 1.0)
+            : 0.0;
+    const double volatileIncomingEnthalpyJoules = incomingEnthalpyJoules * volatileEnthalpyShare;
+    const double solidIncomingEnthalpyJoules = incomingEnthalpyJoules - volatileIncomingEnthalpyJoules;
+    const ProjectileMaterialComposition solidProjectileMaterial{
+        .ironMassFraction = solidAccretedMass > 0.0 ? std::clamp(accretedIronMass / solidAccretedMass, 0.0, 1.0) : 0.0,
+        .silicateMassFraction =
+            solidAccretedMass > 0.0 ? std::clamp(accretedSilicateMass / solidAccretedMass, 0.0, 1.0) : 1.0,
+        .specificHeatCapacityJoulesPerKilogramKelvin = projectileMaterial.specificHeatCapacityJoulesPerKilogramKelvin,
+    };
 
-    const auto recordBolideLedgerSummary = [&]() noexcept {
+    const auto depositBolideVolatilesAndErodeAtmosphere =
+        [&]() noexcept -> columnAtmosphere::ImpactAtmosphericErosionResult {
+        if (accretedVolatileMass > 0.0 || volatileIncomingEnthalpyJoules > 0.0) {
+            columns.atmosphere.atmosphericWaterVaporMassKilograms += accretedWaterMass;
+            columns.atmosphere.atmosphericCarbonDioxideMassKilograms += accretedCarbonDioxideMass;
+            columns.atmosphere.atmosphericNitrogenMassKilograms += accretedNitrogenMass;
+            columns.atmosphere.cumulativeBolideDeliveredWaterMassKilograms += accretedWaterMass;
+            columns.atmosphere.cumulativeBolideDeliveredCarbonDioxideMassKilograms += accretedCarbonDioxideMass;
+            columns.atmosphere.cumulativeBolideDeliveredNitrogenMassKilograms += accretedNitrogenMass;
+            columns.atmosphere.volatileAndAtmosphereInternalEnergyJoules += volatileIncomingEnthalpyJoules;
+        }
+        const double projectileRadiusMeters = 0.5 * std::max(response.projectileDiameterMeters, 0.0);
+        // Allocate atmospheric mechanical escape work strictly out of impact shock energy (capped at 50% of shock
+        // thermal energy so crust heating and atmospheric blowoff partition delivered kinetic energy identically).
+        const double availableAtmosphericEscapeKineticEnergyJoules =
+            0.5 * std::max(response.shockThermalEnergyJoules, 0.0);
+        const auto erosion = columnAtmosphere::applyImpactAtmosphericErosion(
+            columns, projectileRadiusMeters, bolide.impactSpeedMetersPerSecond, escapeVelocityMetersPerSecond,
+            availableAtmosphericEscapeKineticEnergyJoules);
+        if (columns.parameters.enableAtmosphere && !(erosion.erodedMassKilograms > 0.0) &&
+            (accretedVolatileMass > 0.0 || volatileIncomingEnthalpyJoules > 0.0)) {
+            const double surfaceGravity = columns.parameters.surfaceGravityMetersPerSecondSquared;
+            const double surfaceArea = 4.0 * std::numbers::pi * planetRadiusMeters * planetRadiusMeters;
+            const double priorTemperature =
+                (columns.atmosphere.scaleHeightMeters > 0.0 && columns.atmosphere.meanMolarMassKilogramsPerMole > 0.0)
+                    ? ((columns.atmosphere.scaleHeightMeters * columns.atmosphere.meanMolarMassKilogramsPerMole *
+                        surfaceGravity) /
+                       material::universalGasConstantJoulesPerMoleKelvin)
+                    : columns.surfaceTemperatureKelvin[hostCell];
+            const double effectiveTemperature = std::clamp(priorTemperature, 50.0, 6000.0);
+            columnAtmosphere::refreshDerivedAtmosphereState(columns.atmosphere, surfaceGravity, surfaceArea,
+                                                            effectiveTemperature);
+        }
+        return erosion;
+    };
+
+    const auto recordBolideLedgerSummary = [&](const columnAtmosphere::ImpactAtmosphericErosionResult& erosion,
+                                               double netShockThermalEnergyJoules) noexcept {
         ++summaryInOut.incomingBolideCount;
         summaryInOut.incomingMassKilograms += bolide.projectileMassKilograms;
         summaryInOut.escapedMassKilograms += response.escapedMassKilograms;
+        summaryInOut.atmosphericEscapeMassKilograms += erosion.erodedMassKilograms;
         summaryInOut.deliveredKineticEnergyJoules += response.deliveredKineticEnergyJoules;
-        summaryInOut.shockThermalEnergyJoules += response.shockThermalEnergyJoules;
+        summaryInOut.shockThermalEnergyJoules += netShockThermalEnergyJoules;
         summaryInOut.impactMeltVolumeCubicMeters += response.impactMeltVolumeCubicMeters;
         summaryInOut.seismicRadiatedEnergyJoules += response.seismicRadiatedEnergyJoules;
         summaryInOut.ejectaAndExcavationEnergyJoules += response.ejectaAndExcavationEnergyJoules;
         summaryInOut.escapedEjectaKineticEnergyJoules += response.escapedEjectaKineticEnergyJoules;
+        summaryInOut.atmosphericEscapeKineticEnergyJoules += erosion.mechanicalEscapeWorkJoules;
         summaryInOut.incomingEnthalpyJoules += incomingEnthalpyJoules;
         summaryInOut.accretedIronMassKilograms += accretedIronMass;
         summaryInOut.accretedSilicateMassKilograms += accretedSilicateMass;
+        summaryInOut.accretedVolatileMassKilograms += accretedVolatileMass;
         accumulateBolideImpactMomentum(bolide, response.escapedMassKilograms, response.escapedEjectaKineticEnergyJoules,
+                                       erosion.erodedMassKilograms, erosion.mechanicalEscapeWorkJoules,
+                                       erosion.escapedLinearMomentumMagnitudeKilogramMetersPerSecond,
                                        planetRadiusMeters, summaryInOut);
     };
 
     // 1. Molten target splash: zero solid topography; metallic iron constituent rains diapirically into the core
     // (Rubie et al. 2003), silicate constituent accretes into molten basalt crust, and shock heat warms the column.
     if (!response.hitSolidCrust || !(response.finalRimDiameterMeters > 0.0)) {
-        recordBolideLedgerSummary();
+        const auto erosion = depositBolideVolatilesAndErodeAtmosphere();
+        const double netShockThermalEnergyJoules =
+            std::max(0.0, response.shockThermalEnergyJoules - erosion.mechanicalEscapeWorkJoules);
+        recordBolideLedgerSummary(erosion, netShockThermalEnergyJoules);
         ++summaryInOut.moltenTargetImpactCount;
-        const double ironEnthalpyJoules = incomingEnthalpyJoules * projectileMaterial.ironMassFraction;
-        const double silicateEnthalpyJoules = incomingEnthalpyJoules - ironEnthalpyJoules;
+        const double ironEnthalpyJoules = solidIncomingEnthalpyJoules * solidProjectileMaterial.ironMassFraction;
+        const double silicateEnthalpyJoules = solidIncomingEnthalpyJoules - ironEnthalpyJoules;
         if (accretedIronMass > 0.0) {
             columns.core.massKilograms += accretedIronMass;
             columns.core.internalEnergyJoules += ironEnthalpyJoules;
@@ -233,7 +326,7 @@ inline void applyGiantImpactPlateCracking(planetColumns::PlanetColumns& columns,
             depositAccretedProjectileMassOnCell(columns, hostCell, silicateOnly, accretedSilicateMass,
                                                 silicateEnthalpyJoules);
         }
-        depositShockHeatConservativelyOnCell(columns, hostCell, response.shockThermalEnergyJoules,
+        depositShockHeatConservativelyOnCell(columns, hostCell, netShockThermalEnergyJoules,
                                              response.projectileDiameterMeters * 4.0);
         return {};
     }
@@ -262,14 +355,21 @@ inline void applyGiantImpactPlateCracking(planetColumns::PlanetColumns& columns,
     const bool isResolvedOnGrid =
         response.finalRimDiameterMeters >= resolvedBasinGridSpacingMultiple * characteristicCellSpacingMeters;
     bool excavatedOnGrid = false;
+    double resolvedMeltWeightSum = 0.0;
     if (isResolvedOnGrid) {
         excavatedOnGrid = excavateResolvedColumnImpactBasin(
-            columns, hostCell, freshCrater, response, projectileMaterial, incomingEnthalpyJoules,
-            target.surfaceGravityMetersPerSecondSquared, characteristicCellSpacingMeters, workspace, summaryInOut);
+            columns, hostCell, freshCrater, response, solidProjectileMaterial, solidAccretedMass,
+            solidIncomingEnthalpyJoules, target.surfaceGravityMetersPerSecondSquared, characteristicCellSpacingMeters,
+            workspace, summaryInOut, resolvedMeltWeightSum);
     }
 
     if (excavatedOnGrid) {
-        recordBolideLedgerSummary();
+        const auto erosion = depositBolideVolatilesAndErodeAtmosphere();
+        const double netShockThermalEnergyJoules =
+            std::max(0.0, response.shockThermalEnergyJoules - erosion.mechanicalEscapeWorkJoules);
+        recordBolideLedgerSummary(erosion, netShockThermalEnergyJoules);
+        depositResolvedBasinShockHeat(columns, hostCell, response, netShockThermalEnergyJoules, workspace,
+                                      resolvedMeltWeightSum);
         ++summaryInOut.solidCrustImpactCount;
         ++summaryInOut.resolvedBasinCount;
         summaryInOut.maximumCraterDiameterMeters =
@@ -289,16 +389,19 @@ inline void applyGiantImpactPlateCracking(planetColumns::PlanetColumns& columns,
                 newMacroCraterArrivalTimesOut->push_back(bolide.impactTimeSeconds);
             }
         }
-        recordBolideLedgerSummary();
+        const auto erosion = depositBolideVolatilesAndErodeAtmosphere();
+        const double netShockThermalEnergyJoules =
+            std::max(0.0, response.shockThermalEnergyJoules - erosion.mechanicalEscapeWorkJoules);
+        recordBolideLedgerSummary(erosion, netShockThermalEnergyJoules);
         ++summaryInOut.solidCrustImpactCount;
         ++summaryInOut.subResolutionCraterCount;
         summaryInOut.maximumCraterDiameterMeters =
             std::max(summaryInOut.maximumCraterDiameterMeters, response.finalRimDiameterMeters);
         summaryInOut.maximumCraterExcavationDepthMeters =
             std::max(summaryInOut.maximumCraterExcavationDepthMeters, dimensions.excavationDepthMeters);
-        depositAccretedProjectileMassOnCell(columns, hostCell, projectileMaterial, response.accretedMassKilograms,
-                                            incomingEnthalpyJoules);
-        depositShockHeatConservativelyOnCell(columns, hostCell, response.shockThermalEnergyJoules,
+        depositAccretedProjectileMassOnCell(columns, hostCell, solidProjectileMaterial, solidAccretedMass,
+                                            solidIncomingEnthalpyJoules);
+        depositShockHeatConservativelyOnCell(columns, hostCell, netShockThermalEnergyJoules,
                                              response.transientCraterDiameterMeters);
     }
 

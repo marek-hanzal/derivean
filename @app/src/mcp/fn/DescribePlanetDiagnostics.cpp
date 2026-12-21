@@ -1,3 +1,5 @@
+// Cohesive MCP planet diagnostics serializer (~258 lines): encodes authoritative planetary inventory, thermal/tectonic
+// bounds, and live atmospheric partial-pressure/greenhouse/volatile reservoirs into deterministic JSON.
 #include "mcp/fn/DescribePlanetDiagnostics.hpp"
 #include "mcp/fn/DescribePlanetBoundary.hpp"
 #include "mcp/fn/DescribeReading.hpp"
@@ -121,6 +123,38 @@ json describeThermodynamics(const engine::planetDiagnostics::PlanetThermodynamic
             {"liquidMassFraction", thermodynamics.liquidMassFraction}};
 }
 
+json describeAtmosphere(const engine::planetRun::Snapshot& snapshot) {
+    const auto* columns = snapshot.columns();
+    if (columns == nullptr) {
+        return unavailableDiagnostic("noPlanetColumns");
+    }
+    const auto& atmosphere = columns->atmosphere;
+    return {{"availability", "available"},
+            {"enabled", columns->parameters.enableAtmosphere},
+            {"surfacePressurePascals", atmosphere.surfacePressurePascals},
+            {"scaleHeightMeters", atmosphere.scaleHeightMeters},
+            {"meanMolarMassKilogramsPerMole", atmosphere.meanMolarMassKilogramsPerMole},
+            {"infraredOpticalDepth", atmosphere.infraredOpticalDepth},
+            {"greenhouseBlanketingFactor", atmosphere.greenhouseBlanketingFactor},
+            {"effectiveBondAlbedo", atmosphere.effectiveBondAlbedo},
+            {"partialPressuresPascals",
+             {{"carbonDioxide", atmosphere.carbonDioxidePartialPressurePascals},
+              {"waterVapor", atmosphere.waterVaporPartialPressurePascals},
+              {"nitrogen", atmosphere.nitrogenPartialPressurePascals},
+              {"silicateVapor", atmosphere.silicateVaporPartialPressurePascals}}},
+            {"reservoirsKilograms",
+             {{"atmosphericGasTotal", atmosphere.totalAtmosphericGasMassKilograms()},
+              {"condensedSurfaceWater", atmosphere.condensedSurfaceWaterMassKilograms},
+              {"crustCarbonateCarbonDioxide", atmosphere.crustCarbonateCarbonDioxideMassKilograms},
+              {"mantleWater", atmosphere.mantleWaterMassKilograms},
+              {"mantleCarbonDioxide", atmosphere.mantleCarbonDioxideMassKilograms},
+              {"mantleNitrogen", atmosphere.mantleNitrogenMassKilograms},
+              {"cumulativeEscapedTotal", atmosphere.cumulativeEscapedWaterMassKilograms +
+                                             atmosphere.cumulativeEscapedCarbonDioxideMassKilograms +
+                                             atmosphere.cumulativeEscapedNitrogenMassKilograms +
+                                             atmosphere.cumulativeEscapedSilicateVaporMassKilograms}}}};
+}
+
 json describeInventory(const engine::planetRun::Snapshot& snapshot) {
     const auto inventory = engine::planetDiagnostics::readPlanetInventory(snapshot);
     const auto& potential = inventory.gravitationalPotentialEnergyJoules;
@@ -215,6 +249,7 @@ nlohmann::json describePlanetDiagnostics(const engine::planetRun::Status& status
             {"instant",
              {{"step", std::to_string(boundary.time.step)},
               {"elapsedSeconds", boundary.time.elapsedSeconds.str()},
+              {"atmosphere", describeAtmosphere(snapshot)},
               {"inventory", describeInventory(snapshot)}}},
             {"continuity", describeContinuity(previous, current, interval)},
             {"lastInterval",

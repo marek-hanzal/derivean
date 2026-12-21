@@ -1,5 +1,8 @@
+// Cohesive planetary inspector UI formatter (~300 lines): formats active planetary state, atmosphere composition and
+// greenhouse diagnostics, bolide activity, selected column readout, and layer-legend text for RmlUi.
 #include "ui/planet/fn/Inspector.hpp"
 
+#include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
 #include "mcp/constant/PlanetLayers.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
@@ -21,6 +24,29 @@ using engine::planetView::Layer;
 
 std::string formatPercent(double fraction) {
     return std::format("{:.2f}%", std::clamp(fraction, 0.0, 1.0) * 100.0);
+}
+
+std::string formatAtmosphericPressure(double pressurePascals) {
+    if (!(pressurePascals > 0.0)) {
+        return "Vacuum";
+    }
+    if (pressurePascals >= 1.0e4) {
+        return std::format("{:.2f} bar", pressurePascals * 1.0e-5);
+    }
+    if (pressurePascals >= 100.0) {
+        return std::format("{:.2f} kPa", pressurePascals * 1.0e-3);
+    }
+    return std::format("{:.2f} Pa", pressurePascals);
+}
+
+std::string formatMaterialPressure(double pressurePascals) {
+    if (pressurePascals >= 1.0e8) {
+        return std::format("{:.3f} GPa", pressurePascals * 1.0e-9);
+    }
+    if (pressurePascals >= 1.0e6) {
+        return std::format("{:.2f} MPa", pressurePascals * 1.0e-6);
+    }
+    return formatAtmosphericPressure(pressurePascals);
 }
 
 [[nodiscard]] std::optional<std::uint32_t> locateSelectedSurfaceCell(const PlanetFrame& frame) noexcept {
@@ -62,7 +88,7 @@ void displayScale(Rml::ElementDocument& document, const PlanetFrame& frame) {
             selectedValue = std::format("Selected: {}", formatPercent(reading.ironMassFraction));
             break;
         case Layer::pressure:
-            selectedValue = std::format("Selected: {:.3g} GPa", reading.pressurePascals * 1.0e-9);
+            selectedValue = std::format("Selected: {}", formatAtmosphericPressure(reading.pressurePascals));
             break;
         case Layer::density:
             selectedValue = std::format("Selected: {:.1f} kg/m³", reading.densityKilogramsPerCubicMeter);
@@ -196,7 +222,7 @@ void displayInspector(Rml::ElementDocument& document, const PlanetFrame& frame, 
         if (reading.occupied) {
             std::string materialRows;
             materialRows += row("Temperature", std::format("{:.1f} K", reading.temperatureKelvin));
-            materialRows += row("Pressure", std::format("{:.3f} GPa", reading.pressurePascals * 1.0e-9));
+            materialRows += row("Pressure", formatMaterialPressure(reading.pressurePascals));
             materialRows += row("Density", std::format("{:.1f} kg/m³", reading.densityKilogramsPerCubicMeter));
             materialRows += row("Liquid melt", formatPercent(reading.liquidMassFraction));
             for (const auto& component : reading.components) {
@@ -228,7 +254,42 @@ void displayInspector(Rml::ElementDocument& document, const PlanetFrame& frame, 
         planetDetails += row("Loaded from", std::format("Run {} · Rev {}", frame.status.origin->runIdentity,
                                                         frame.status.origin->revision));
     }
-    markup(document, "runDetails", group("Planet", planetDetails));
+    std::string runDetailsMarkup = group("Planet", planetDetails);
+    if (columns != nullptr) {
+        const auto& atmosphere = columns->atmosphere;
+        std::string atmosphereRows;
+        if (columns->parameters.enableAtmosphere && atmosphere.surfacePressurePascals > 0.0) {
+            const double totalPressure = atmosphere.surfacePressurePascals;
+            atmosphereRows += row("Surface pressure", formatAtmosphericPressure(totalPressure));
+            atmosphereRows += row("CO₂ / H₂O / N₂",
+                                  std::format("{:.1f}% / {:.1f}% / {:.1f}%",
+                                              (atmosphere.carbonDioxidePartialPressurePascals / totalPressure) * 100.0,
+                                              (atmosphere.waterVaporPartialPressurePascals / totalPressure) * 100.0,
+                                              (atmosphere.nitrogenPartialPressurePascals / totalPressure) * 100.0));
+            if (atmosphere.silicateVaporPartialPressurePascals > 1.0) {
+                atmosphereRows +=
+                    row("Silicate vapor",
+                        std::format("{} ({:.3f}%)",
+                                    formatAtmosphericPressure(atmosphere.silicateVaporPartialPressurePascals),
+                                    (atmosphere.silicateVaporPartialPressurePascals / totalPressure) * 100.0));
+            }
+            atmosphereRows +=
+                row("Scale height · μ", std::format("{:.1f} km · {:.1f} g/mol", atmosphere.scaleHeightMeters * 1.0e-3,
+                                                    atmosphere.meanMolarMassKilogramsPerMole * 1.0e3));
+            atmosphereRows += row("Greenhouse (τ / G)", std::format("{:.2f} · {:.2f}×", atmosphere.infraredOpticalDepth,
+                                                                    atmosphere.greenhouseBlanketingFactor));
+            atmosphereRows +=
+                row("Condensed H₂O", std::format("{:.2f} Earth oceans",
+                                                 atmosphere.condensedSurfaceWaterMassKilograms /
+                                                     simulation::columnAtmosphere::earthReferenceOceanMassKilograms));
+            atmosphereRows +=
+                row("Carbonate CO₂", std::format("{:.2e} kg", atmosphere.crustCarbonateCarbonDioxideMassKilograms));
+        } else {
+            atmosphereRows += row("Surface pressure", "Vacuum");
+        }
+        runDetailsMarkup += group("Atmosphere", atmosphereRows);
+    }
+    markup(document, "runDetails", runDetailsMarkup);
 }
 
 } // namespace derivean::application::ui

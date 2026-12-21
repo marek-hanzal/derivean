@@ -1,6 +1,7 @@
 #pragma once
 
 #include "space-sky/SpaceSkyLayout.slang"
+#include "world/AtmosphericOpticalUniforms.slang"
 
 // Matches GlobeVoronoiCellRecord.hpp, GlobeDelaunayTriangleRecord.hpp, GlobeHierarchyNodeRecord.hpp,
 // GlobeCellVisualRecord.hpp, GlobeEdgeOverlayRecord.hpp, and ThermalGlobeUniforms.hpp.
@@ -54,6 +55,7 @@ struct ThermalGlobeUniforms {
     uint4 rootHierarchyNodeIndices[5];
     // x: linear HDR radiance output (>0), y: scalar Elevation diagnostic layer (>0), zw: reserved.
     uint4 outputModeAndPadding;
+    AtmosphericOpticalUniforms atmosphericOptics;
 };
 
 struct ThermalGlobeVertexOutput {

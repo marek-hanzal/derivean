@@ -1,4 +1,4 @@
-// Cohesive 1D implicit two-node radiative-conductive-latent column thermal solver (~340 lines): solves exact coupled
+// Cohesive 1D implicit two-node radiative-conductive-latent column thermal solver (~360 lines): solves exact coupled
 // Stefan-Boltzmann surface radiation, crust-mantle conduction, CMB adiabatic exchange, and smooth lithosphere growth.
 #pragma once
 
@@ -60,6 +60,9 @@ struct ImplicitTwoNodeParameters {
     double lithosphereThicknessMeters = 0.0;
     double crustConductivityWattsPerMeterKelvin = 0.0;
     double emissivity = 0.94;
+    // Effective outgoing longwave radiative emissivity after atmospheric greenhouse blanketing (equals emissivity in
+    // vacuum when enableAtmosphere == false or tau_IR == 0).
+    double effectiveRadiativeEmissivity = 0.0;
     double absorbedSolarFluxWattsPerSquareMeter = 0.0;
     double coreTemperatureKelvin = 0.0;
     double surfaceGravityMetersPerSecondSquared = 9.81;
@@ -170,12 +173,28 @@ namespace detail {
     const double moltenMantleCrustConductance =
         planetColumns::mantleThermalConductivityWattsPerMeterKelvin / moltenBoundaryLayerThicknessMeters;
 
+    const double initialMantleTemperatureForMobility = initialMantleEnergyJoules / std::max(mantleCapacity, 1.0);
+    // Mantle rheological lock-up derived from catalog forsteriteEquationOfState solidus/liquidus (Katz et al. 2003)
+    // and Costa et al. (2009) smooth percolation mobility (phi_c = 0.40): once bulk mantle solidifies into creeping
+    // peridotite, turbulent 10 mm magma-ocean coupling ceases even under a warm greenhouse blanket.
+    const double mantleSolidusKelvin = thermodynamics::forsteriteEquationOfState.solidus.referenceTemperatureKelvin;
+    const double mantleLiquidusKelvin =
+        thermodynamics::forsteriteEquationOfState.liquidus.has_value()
+            ? thermodynamics::forsteriteEquationOfState.liquidus->referenceTemperatureKelvin
+            : (mantleSolidusKelvin + thermodynamics::forsteriteEquationOfState.meltingBandKelvin);
+    const double mantleLiquidFraction = std::clamp((initialMantleTemperatureForMobility - mantleSolidusKelvin) /
+                                                       std::max(mantleLiquidusKelvin - mantleSolidusKelvin, 1.0),
+                                                   0.0, 1.0);
+    const double mantleMeltMobility = smoothMeltMobilityFactor(mantleLiquidFraction);
+    const double effectiveMantleCrustMobility = meltMobility * mantleMeltMobility;
+
     const double surfaceConductance =
         solidSurfaceConductance *
         std::pow(std::max(1.0, moltenSurfaceConductance / solidSurfaceConductance), meltMobility);
     const double mantleCrustConductancePerArea =
         solidMantleCrustConductance *
-        std::pow(std::max(1.0, moltenMantleCrustConductance / solidMantleCrustConductance), meltMobility);
+        std::pow(std::max(1.0, moltenMantleCrustConductance / solidMantleCrustConductance),
+                 effectiveMantleCrustMobility);
 
     // Planet-scaled lower-mantle adiabat multiplier: T_lower_mantle = (1 + adiabatFactor) * T_m.
     const double adiabatExponent = std::clamp(planetColumns::mantleAdiabatCompressionReductionFactor *
@@ -198,8 +217,10 @@ namespace detail {
                                        coreConductanceTime * parameters.coreTemperatureKelvin;
     const double mantleTemperatureSlope = mantleCrustConductanceTime / mantleDenominator;
 
+    const double effectiveEmissivity =
+        parameters.effectiveRadiativeEmissivity > 0.0 ? parameters.effectiveRadiativeEmissivity : parameters.emissivity;
     const double spaceFlux =
-        parameters.emissivity * stefanBoltzmann * std::pow(cosmicMicrowaveBackgroundTemperatureKelvin, 4.0);
+        effectiveEmissivity * stefanBoltzmann * std::pow(cosmicMicrowaveBackgroundTemperatureKelvin, 4.0);
     const double totalDownwellingFlux = parameters.absorbedSolarFluxWattsPerSquareMeter + spaceFlux;
     const double solarEnergyJoules = parameters.absorbedSolarFluxWattsPerSquareMeter * area * duration;
 
@@ -216,14 +237,14 @@ namespace detail {
                              : phase.specificHeatJoulesPerKilogramKelvin);
 
         outSkinTemperature = solveSurfaceSkinTemperatureKelvin(trialCrustTemperature, surfaceConductance,
-                                                               totalDownwellingFlux, parameters.emissivity);
+                                                               totalDownwellingFlux, effectiveEmissivity);
         const double skinThirdPower = outSkinTemperature * outSkinTemperature * outSkinTemperature;
         const double skinFourthPower = skinThirdPower * outSkinTemperature;
-        const double netRadiationFlux = parameters.emissivity * stefanBoltzmann *
+        const double netRadiationFlux = effectiveEmissivity * stefanBoltzmann *
                                         (skinFourthPower - std::pow(cosmicMicrowaveBackgroundTemperatureKelvin, 4.0));
         outEmittedEnergy = netRadiationFlux * area * duration;
 
-        const double linearizedRadiation = 4.0 * parameters.emissivity * stefanBoltzmann * skinThirdPower;
+        const double linearizedRadiation = 4.0 * effectiveEmissivity * stefanBoltzmann * skinThirdPower;
         const double emittedDerivative =
             (area * duration) *
             ((linearizedRadiation * surfaceConductance) / std::max(linearizedRadiation + surfaceConductance, 1.0e-30));

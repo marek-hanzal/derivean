@@ -21,6 +21,11 @@ struct PlanetParameters {
     // External heliocentric bolide bombardment boundary condition (true = Earth-like Neukum-Ivanov-Hartmann 2001
     // flux shared with Day Time; false = isolated zero-flux control for spherical-symmetry analytical tests).
     bool enableBolideBombardment = true;
+    // Coupled volatile & atmosphere evolution (true = terrestrial H2O/CO2/N2/silicate-vapor reservoirs, magma-ocean
+    // partitioning, greenhouse transfer, weathering, and space escape; false = isolated vacuum analytical control).
+    bool enableAtmosphere = true;
+    // Multiplier on Earth-reference accessible volatile mass fractions (1.0 = Earth-like inventory, valid in [0, 10]).
+    double volatileInventoryScale = 1.0;
 
     bool operator==(const PlanetParameters&) const = default;
 };
