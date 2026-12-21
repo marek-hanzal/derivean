@@ -33,6 +33,7 @@ class SurfaceLightingClipmap {
                               double radiusMeters, const engine::surfaceExplorer::SurfaceRelief* relief,
                               const glm::vec4& localSunDirectionAndIrradiance,
                               const glm::vec4& localMoonDirectionAndIrradiance, core::WorkQueue* workQueue);
+    void finishSubmission(bool wasSubmitted) noexcept;
 
     void bind(SDL_GPURenderPass* renderPass) const noexcept;
 
@@ -68,6 +69,7 @@ class SurfaceLightingClipmap {
     glm::vec4 lastBakedSunDirectionAndIrradiance_{0.0f, 0.0f, 0.0f, -1.0f};
     glm::vec4 lastBakedMoonDirectionAndIrradiance_{0.0f, 0.0f, 0.0f, -1.0f};
     bool hasBakedLighting_ = false;
+    bool hasPendingGpuUpdate_ = false;
     double lastUpdateMilliseconds_ = 0.0;
     std::size_t lastUpdatedTexelCount_ = 0U;
 };

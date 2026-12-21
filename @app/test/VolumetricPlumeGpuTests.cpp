@@ -1,4 +1,4 @@
-// Cohesive volumetric plume GPU and static-chunk magma crust parity tests (375 lines): verifies zero-leakage idle
+// Cohesive volumetric plume GPU and static-chunk magma crust parity tests (383 lines): verifies zero-leakage idle
 // invariance, incandescent impact plasma, sunlit rockfall dust, inside-box right-handed fissure plume rendering,
 // cold dry fissure zero-radiance emission, depth occlusion, GPU budget, and static-chunk magma crust seed/dry gating.
 #include "GpuContractTests.hpp"
@@ -48,12 +48,14 @@ constexpr double plumeTestPlanetRadiusMeters = 6'371'000.0;
     if (depthTarget == nullptr) {
         return PresentedFrame::Surface{nullptr, SDL_DestroySurface};
     }
-    return readGpuImage(graphicsDevice, 320U, 200U, {0.0f, 0.0f, 0.0f, 1.0f},
-                        [&](SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget) {
-                            return renderer.draw(commands, colorTarget, depthTarget, skyTextures, explorer, stream,
-                                                 plumeTestPlanetRadiusMeters, 320.0f / 200.0f, skyLayout, &relief,
-                                                 options);
-                        });
+    auto image = readGpuImage(graphicsDevice, 320U, 200U, {0.0f, 0.0f, 0.0f, 1.0f},
+                              [&](SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget) {
+                                  return renderer.draw(commands, colorTarget, depthTarget, skyTextures, explorer,
+                                                       stream, plumeTestPlanetRadiusMeters, 320.0f / 200.0f, skyLayout,
+                                                       &relief, options);
+                              });
+    renderer.finishSubmission(static_cast<bool>(image));
+    return image;
 }
 
 [[nodiscard]] std::size_t countDifferingPixels(const SDL_Surface& first, const SDL_Surface& second) noexcept {
@@ -113,14 +115,20 @@ constexpr double plumeTestPlanetRadiusMeters = 6'371'000.0;
     options.volumetricPlumes = plumes;
     const auto submitOne = [&](bool waitFence) {
         SDL_GPUCommandBuffer* commands = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-        static_cast<void>(renderer.draw(commands, colorTarget, depthTarget, skyTextures, explorer, stream,
-                                        plumeTestPlanetRadiusMeters, 640.0f / 360.0f, skyLayout, &relief, options));
-        if (waitFence) {
+        const bool drawn = renderer.draw(commands, colorTarget, depthTarget, skyTextures, explorer, stream,
+                                         plumeTestPlanetRadiusMeters, 640.0f / 360.0f, skyLayout, &relief, options);
+        if (!drawn) {
+            SDL_CancelGPUCommandBuffer(commands);
+            renderer.finishSubmission(false);
+        } else if (waitFence) {
             SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commands);
-            SDL_WaitForGPUFences(graphicsDevice.deviceHandle(), true, &fence, 1U);
-            SDL_ReleaseGPUFence(graphicsDevice.deviceHandle(), fence);
+            renderer.finishSubmission(fence != nullptr);
+            if (fence != nullptr) {
+                SDL_WaitForGPUFences(graphicsDevice.deviceHandle(), true, &fence, 1U);
+                SDL_ReleaseGPUFence(graphicsDevice.deviceHandle(), fence);
+            }
         } else {
-            SDL_SubmitGPUCommandBuffer(commands);
+            renderer.finishSubmission(SDL_SubmitGPUCommandBuffer(commands));
         }
     };
     for (int warmup = 0; warmup < 6; ++warmup) {

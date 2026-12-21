@@ -132,6 +132,7 @@ inline bool verifyDeluxeSkyFrameBudgetAndSurfaceStar(render::device::GraphicsDev
                                                                    nightLayout, nullptr, options);
                                    })
                     : PresentedFrame::Surface{nullptr, SDL_DestroySurface};
+            surfaceRenderer.finishSubmission(static_cast<bool>(surfaceImage));
             if (surfaceImage) {
                 const PixelRgbSample surfaceCore = sampleBoxRgb(*surfaceImage, 160, 100, 1);
                 const double surfaceRing = sampleAnnulusMeanLuminance(*surfaceImage, 160, 100, 10.0, 20.0);
@@ -164,6 +165,7 @@ inline bool verifyDeluxeSkyFrameBudgetAndSurfaceStar(render::device::GraphicsDev
                     if (!surfaceDrawnAll) {
                         SDL_CancelGPUCommandBuffer(surfaceCommandBuffer);
                     }
+                    surfaceRenderer.finishSubmission(surfaceFence != nullptr);
                     if (surfaceFence == nullptr) {
                         return false;
                     }

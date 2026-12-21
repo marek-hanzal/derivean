@@ -209,6 +209,7 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
     if (scene) {
         identity.frameNumber = scene->planet.publish(scene->prepared, visible, submit);
         scene->globeBuffers.finishSubmission(submitted);
+        scene->surfaceRenderer.finishSubmission(submitted);
     } else {
         submit(true);
     }

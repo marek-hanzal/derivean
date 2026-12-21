@@ -1,4 +1,4 @@
-// Cohesive static & dynamic surface chunk LRU geometry cache (627 lines): owns identity synchronization,
+// Cohesive static & dynamic surface chunk LRU geometry cache (662 lines): owns identity synchronization,
 // selective live bolide & seismic invalidation, atomic cascade-version tile-footprint invalidation, lockstep
 // display-time temporal heightfield cross-fading, dynamic flow base caching, and memory-bounded LRU eviction.
 #include "surface-chunk-cache/service/SurfaceChunkGeometryCache.hpp"
@@ -68,6 +68,7 @@ void applySelectiveOverlayCacheInvalidation(
     std::unordered_map<SurfaceChunkCacheKey, CachedDynamicChunkBase, SurfaceChunkCacheKeyHash>& dynamicBases,
     std::vector<SurfaceChunkCacheKey>& lastDynamicKeys, std::size_t& totalStaticEstimatedBytes, bool& hasDynamicBaked,
     std::uint64_t& cacheEpoch, bool hasActiveOverlay, bool hadOverlayPreviously,
+    bool CachedSurfaceChunkGeometry::* staticIncandescentFlag, bool CachedDynamicChunkBase::* dynamicIncandescentFlag,
     OverlapPredicate&& keyOverlapsOverlay) noexcept {
     if (!hasActiveOverlay) {
         if (hadOverlayPreviously) {
@@ -84,7 +85,7 @@ void applySelectiveOverlayCacheInvalidation(
 
     bool anyInvalidated = false;
     for (auto iterator = staticEntries.begin(); iterator != staticEntries.end();) {
-        if (keyOverlapsOverlay(iterator->first)) {
+        if (iterator->second.*staticIncandescentFlag || keyOverlapsOverlay(iterator->first)) {
             totalStaticEstimatedBytes -= std::min(totalStaticEstimatedBytes, iterator->second.estimatedBytes);
             activeTransitionKeys.erase(iterator->first);
             iterator = staticEntries.erase(iterator);
@@ -95,7 +96,7 @@ void applySelectiveOverlayCacheInvalidation(
     }
     bool anyDynamicInvalidated = false;
     for (auto iterator = dynamicBases.begin(); iterator != dynamicBases.end();) {
-        if (keyOverlapsOverlay(iterator->first)) {
+        if (iterator->second.*dynamicIncandescentFlag || keyOverlapsOverlay(iterator->first)) {
             iterator = dynamicBases.erase(iterator);
             anyDynamicInvalidated = true;
             anyInvalidated = true;
@@ -122,6 +123,28 @@ void computePaddedChunkChartBounds(const SurfaceChunkCacheKey& key, glm::dvec2& 
                   static_cast<double>(key.northMeters) + edgeMeters + borderPaddingMeters};
 }
 
+template <typename CachedEntry>
+void tagBakedIncandescentLiveOverlays(CachedEntry& entry, const SurfaceChunkCacheKey& key, const SurfaceRelief& relief,
+                                      const SurfaceExplorer& explorer, double radiusMeters, bool hasLiveBolideCraters,
+                                      bool hasLiveSeismicEdits) noexcept {
+    entry.bakedWithIncandescentLiveBolide = false;
+    entry.bakedWithIncandescentLiveSeismic = false;
+    if (!hasLiveBolideCraters && !hasLiveSeismicEdits) {
+        return;
+    }
+    glm::dvec2 minimumChart{};
+    glm::dvec2 maximumChart{};
+    computePaddedChunkChartBounds(key, minimumChart, maximumChart);
+    if (hasLiveBolideCraters) {
+        entry.bakedWithIncandescentLiveBolide = engine::surfaceBolides::chartBoundsOverlapLiveBolideCraters(
+            *relief.liveBolideCraters, explorer, radiusMeters, minimumChart, maximumChart, true);
+    }
+    if (hasLiveSeismicEdits) {
+        entry.bakedWithIncandescentLiveSeismic = engine::seismicMechanics::chartBoundsOverlapLiveSeismicEdits(
+            *relief.liveSeismicEdits, explorer, radiusMeters, minimumChart, maximumChart, true);
+    }
+}
+
 } // namespace
 
 void SurfaceChunkGeometryCache::synchronizeLiveBolideCraters(const SurfaceExplorer& explorer, double radiusMeters,
@@ -135,14 +158,16 @@ void SurfaceChunkGeometryCache::synchronizeLiveBolideCraters(const SurfaceExplor
         return;
     }
     const bool incandescentOnly = (currentLedgerRevision == lastLiveBolideLedgerRevision_);
-    const bool hadCratersPreviously = lastLiveBolideLedgerRevision_ != 0U;
+    const bool hadCratersPreviously = lastLiveBolideLedgerRevision_ != 0U || lastLiveBolideThermalRevision_ != 0U;
     lastLiveBolideLedgerRevision_ = currentLedgerRevision;
     lastLiveBolideThermalRevision_ = currentThermalRevision;
 
     const bool hasActive = ledger != nullptr && engine::surfaceBolides::hasActiveLiveBolideCraters(ledger);
     applySelectiveOverlayCacheInvalidation(
         staticEntries_, activeTransitionKeys_, dynamicBases_, lastDynamicKeys_, totalStaticEstimatedBytes_,
-        hasDynamicBaked_, cacheEpoch_, hasActive, hadCratersPreviously, [&](const SurfaceChunkCacheKey& key) noexcept {
+        hasDynamicBaked_, cacheEpoch_, hasActive, hadCratersPreviously,
+        &CachedSurfaceChunkGeometry::bakedWithIncandescentLiveBolide,
+        &CachedDynamicChunkBase::bakedWithIncandescentLiveBolide, [&](const SurfaceChunkCacheKey& key) noexcept {
             glm::dvec2 minimumChart{};
             glm::dvec2 maximumChart{};
             computePaddedChunkChartBounds(key, minimumChart, maximumChart);
@@ -162,14 +187,16 @@ void SurfaceChunkGeometryCache::synchronizeLiveSeismicEdits(const SurfaceExplore
         return;
     }
     const bool incandescentOnly = (currentLedgerRevision == lastLiveSeismicLedgerRevision_);
-    const bool hadEditsPreviously = lastLiveSeismicLedgerRevision_ != 0U;
+    const bool hadEditsPreviously = lastLiveSeismicLedgerRevision_ != 0U || lastLiveSeismicThermalRevision_ != 0U;
     lastLiveSeismicLedgerRevision_ = currentLedgerRevision;
     lastLiveSeismicThermalRevision_ = currentThermalRevision;
 
     const bool hasActive = ledger != nullptr && engine::seismicMechanics::hasActiveLiveSeismicEdits(ledger);
     applySelectiveOverlayCacheInvalidation(
         staticEntries_, activeTransitionKeys_, dynamicBases_, lastDynamicKeys_, totalStaticEstimatedBytes_,
-        hasDynamicBaked_, cacheEpoch_, hasActive, hadEditsPreviously, [&](const SurfaceChunkCacheKey& key) noexcept {
+        hasDynamicBaked_, cacheEpoch_, hasActive, hadEditsPreviously,
+        &CachedSurfaceChunkGeometry::bakedWithIncandescentLiveSeismic,
+        &CachedDynamicChunkBase::bakedWithIncandescentLiveSeismic, [&](const SurfaceChunkCacheKey& key) noexcept {
             glm::dvec2 minimumChart{};
             glm::dvec2 maximumChart{};
             computePaddedChunkChartBounds(key, minimumChart, maximumChart);
@@ -451,6 +478,8 @@ void SurfaceChunkGeometryCache::resolveStaticChunks(std::span<const glm::vec4> s
                         missingChunks[chunkIndex], *relief, *planetary, explorer, radiusMeters, true);
                     bakePlanetarySurfaceChunk(builtChunks[chunkIndex], sampling, *relief, *planetary, explorer,
                                               radiusMeters, true);
+                    tagBakedIncandescentLiveOverlays(builtChunks[chunkIndex], missingKeys[chunkIndex], *relief,
+                                                     explorer, radiusMeters, hasLiveBolideCraters, hasLiveSeismicEdits);
                 });
             }
 
@@ -533,10 +562,16 @@ void SurfaceChunkGeometryCache::resolveDynamicChunks(
         relief.planetaryCells && hasValidPlanetarySurfaceRelief(*relief.planetaryCells) ? &*relief.planetaryCells
                                                                                         : nullptr;
     if (!missingChunks.empty()) {
+        const bool hasLiveBolideCraters =
+            engine::surfaceBolides::hasActiveLiveBolideCraters(relief.liveBolideCraters.get());
+        const bool hasLiveSeismicEdits =
+            engine::seismicMechanics::hasActiveLiveSeismicEdits(relief.liveSeismicEdits.get());
         std::vector<CachedDynamicChunkBase> builtBases(missingChunks.size());
         runParallelChunkRange(missingChunks.size(), workQueue, [&](std::size_t index) {
             buildDynamicChunkBase(builtBases[index], missingChunks[index], relief, planetary, localFlow, explorer,
                                   radiusMeters);
+            tagBakedIncandescentLiveOverlays(builtBases[index], missingKeys[index], relief, explorer, radiusMeters,
+                                             hasLiveBolideCraters, hasLiveSeismicEdits);
         });
         dynamicBases_.reserve(dynamicBases_.size() + missingChunks.size());
         for (std::size_t index = 0U; index < missingChunks.size(); ++index) {

@@ -22,6 +22,8 @@ struct CachedDynamicChunkBase {
     std::array<DynamicFlowCellTemplate, heightfieldVerticesPerSide * heightfieldVerticesPerSide> cornerTemplates{};
     std::vector<DynamicFlowBorderTemplate> borderTemplates;
     bool hasAnyBlendedCell = false;
+    bool bakedWithIncandescentLiveBolide = false;
+    bool bakedWithIncandescentLiveSeismic = false;
     std::uint64_t lastUsedFrame = 0U;
 };
 

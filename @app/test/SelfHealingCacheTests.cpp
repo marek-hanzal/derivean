@@ -1,7 +1,9 @@
-// Cohesive CPU contract verification suite (965 lines): covers PlanetColumns chunk geometry cache hit stability and
-// culling bounds, HDR bloom prefilter separation, alignTerrainChart rebase continuity, symmetric 19x19 ghost-border
-// normal continuity, crisp dynamic-flow shoreline separation, and live bolide selective chunk invalidation.
+// Cohesive CPU/Metal contract verification suite (1463 lines): covers PlanetColumns chunk geometry cache hit stability
+// and culling bounds, HDR bloom prefilter separation, alignTerrainChart rebase continuity, symmetric 19x19 ghost-border
+// normal continuity, crisp dynamic-flow shoreline separation, live bolide/seismic thermal extinction invalidation, and
+// PlanetSurfaceRenderer failed-submission GPU upload recovery.
 #include "GpuContractTests.hpp"
+#include "SurfaceLightingFixtures.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
 #include "crustal-impacts/fn/BuildImpactCraterSpatialIndex.hpp"
@@ -11,7 +13,9 @@
 #include "planet-surface/fn/ComputeSurfaceChunkCullingBounds.hpp"
 #include "planet-surface/fn/SelectVisibleSurfaceChunks.hpp"
 #include "regional-surface-geometry/fn/EvaluateHeightfieldChunkVertex.hpp"
+#include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/BuildDynamicBolideVoxels.hpp"
+#include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-bolides/fn/ForecastUpcomingBolideImpacts.hpp"
 #include "surface-chart/fn/TerrainChart.hpp"
 #include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
@@ -38,6 +42,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <glm/geometric.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/vec3.hpp>
@@ -430,6 +435,50 @@ struct SharedEdgeAuditMetrics {
     return passed;
 }
 
+[[nodiscard]] bool cachedChunkGeometryMatchesBitExact(const CachedSurfaceChunkGeometry& first,
+                                                      const CachedSurfaceChunkGeometry& second) noexcept {
+    const auto geometryWordBuffersMatchBitExact = [](const std::vector<glm::vec4>& left,
+                                                     const std::vector<glm::vec4>& right) noexcept {
+        if (left.size() != right.size()) {
+            return false;
+        }
+        return left.empty() || std::memcmp(left.data(), right.data(), left.size() * sizeof(glm::vec4)) == 0;
+    };
+    return first.roofKind == second.roofKind &&
+           std::memcmp(first.uniformRoofWords.data(), second.uniformRoofWords.data(),
+                       first.uniformRoofWords.size() * sizeof(glm::vec4)) == 0 &&
+           geometryWordBuffersMatchBitExact(first.mixedRoofWords, second.mixedRoofWords) &&
+           geometryWordBuffersMatchBitExact(first.heightfieldRoofWords, second.heightfieldRoofWords) &&
+           geometryWordBuffersMatchBitExact(first.gapWords, second.gapWords) &&
+           geometryWordBuffersMatchBitExact(first.wallWords, second.wallWords);
+}
+
+[[nodiscard]] engine::surfaceBolides::UpcomingBolideForecast makeTestBolideCraterForecast(
+    glm::dvec3 siteDirection, std::uint64_t eventIdentifier, float rimRadiusMeters, float excavationDepthMeters,
+    float rimHeightMeters, double impactAngleRadians, double projectileDiameterMeters,
+    double projectileMassKilograms) noexcept {
+    engine::surfaceBolides::UpcomingBolideForecast forecast{};
+    forecast.eventIdentifier = eventIdentifier;
+    forecast.impactTimestamp = engine::surfaceBolides::ExactBolideTimestamp{10'000, 0.0};
+    forecast.impactTimeSeconds = 10'000.0;
+    forecast.impactDirectionUnit = {siteDirection.x, siteDirection.y, siteDirection.z};
+    forecast.projectileDiameterMeters = projectileDiameterMeters;
+    forecast.projectileDensityKilogramsPerCubicMeter = 7870.0;
+    forecast.projectileMassKilograms = projectileMassKilograms;
+    forecast.isMetallicIron = true;
+    forecast.impactSpeedMetersPerSecond = 18'000.0;
+    forecast.impactAngleRadians = impactAngleRadians;
+    forecast.predictedCrater.centerDirectionX = static_cast<float>(forecast.impactDirectionUnit.coordinateX);
+    forecast.predictedCrater.centerDirectionY = static_cast<float>(forecast.impactDirectionUnit.coordinateY);
+    forecast.predictedCrater.centerDirectionZ = static_cast<float>(forecast.impactDirectionUnit.coordinateZ);
+    forecast.predictedCrater.rimRadiusMeters = rimRadiusMeters;
+    forecast.predictedCrater.excavationDepthMeters = excavationDepthMeters;
+    forecast.predictedCrater.rimHeightMeters = rimHeightMeters;
+    forecast.predictedCrater.impactAngleRadians = static_cast<float>(impactAngleRadians);
+    forecast.predictedPeakShockFloorTemperatureKelvin = 1'950.0;
+    return forecast;
+}
+
 [[nodiscard]] bool verifyLiveBolideSelectiveChunkInvalidation(HighReliefColumnFixture& fixture) {
     SurfaceExplorer explorer = placeSurfaceExplorer(fixture.siteDirection);
     alignTerrainChart(explorer, fixture.radiusMeters);
@@ -451,55 +500,290 @@ struct SharedEdgeAuditMetrics {
 
     const auto catalog =
         simulation::crustalImpacts::resolveBolideSpeciesCatalog(simulation::thermodynamics::defaultComponentLaws());
-    engine::surfaceBolides::UpcomingBolideForecast forecast{};
-    forecast.eventIdentifier = 9001U;
-    forecast.impactTimestamp = engine::surfaceBolides::ExactBolideTimestamp{10'000, 0.0};
-    forecast.impactTimeSeconds = 10'000.0;
-    forecast.impactDirectionUnit = {fixture.siteDirection.x, fixture.siteDirection.y, fixture.siteDirection.z};
-    forecast.projectileDiameterMeters = 2.0;
-    forecast.projectileDensityKilogramsPerCubicMeter = 7870.0;
-    forecast.projectileMassKilograms = 32'966.0;
-    forecast.isMetallicIron = true;
-    forecast.impactSpeedMetersPerSecond = 18'000.0;
-    forecast.impactAngleRadians = 0.25 * std::numbers::pi;
-    forecast.predictedCrater.centerDirectionX = static_cast<float>(forecast.impactDirectionUnit.coordinateX);
-    forecast.predictedCrater.centerDirectionY = static_cast<float>(forecast.impactDirectionUnit.coordinateY);
-    forecast.predictedCrater.centerDirectionZ = static_cast<float>(forecast.impactDirectionUnit.coordinateZ);
-    forecast.predictedCrater.rimRadiusMeters = 14.0f;
-    forecast.predictedCrater.excavationDepthMeters = 4.2f;
-    forecast.predictedCrater.rimHeightMeters = 1.1f;
-    forecast.predictedCrater.impactAngleRadians = static_cast<float>(forecast.impactAngleRadians);
-    forecast.predictedPeakShockFloorTemperatureKelvin = 1950.0;
+    const auto forecast = makeTestBolideCraterForecast(fixture.siteDirection, 9001U, 14.0f, 4.2f, 1.1f,
+                                                       0.25 * std::numbers::pi, 2.0, 32'966.0);
 
     auto ledger = std::make_shared<engine::surfaceBolides::LiveBolideCraterLedger>();
     ledger->ledgerRevision = 1U;
     ledger->thermalBucketRevision = 1U;
-    ledger->currentTimestamp = forecast.impactTimestamp;
-    static_cast<void>(ledger->craters.append(
-        engine::surfaceBolides::buildPersistentBolideCraterEdit(forecast, fixture.radiusMeters, 290.0, catalog)));
+    ledger->currentTimestamp = engine::surfaceBolides::advanceBolideTimestamp(forecast.impactTimestamp, 2.0);
+    if (!ledger->craters.append(
+            engine::surfaceBolides::buildPersistentBolideCraterEdit(forecast, fixture.radiusMeters, 290.0, catalog)) ||
+        ledger->craters.empty()) {
+        std::fprintf(stderr, "[overlay-cache] Failed to append bolide crater fixture.\n");
+        return false;
+    }
 
     relief = attachLiveBolideCraterLedger(relief, ledger);
     cache.beginFrame();
     cache.resolveStaticChunks(chunks, explorer, fixture.radiusMeters, relief.get(), nullptr, resolved, remeshedCount);
     const std::size_t impactRemeshed = remeshedCount;
+    const bool hotFlagOnCraterChunk = resolved.size() == 2U && resolved[0U]->bakedWithIncandescentLiveBolide &&
+                                      !resolved[1U]->bakedWithIncandescentLiveBolide;
 
     cache.beginFrame();
     cache.resolveStaticChunks(chunks, explorer, fixture.radiusMeters, relief.get(), nullptr, resolved, remeshedCount);
     const std::size_t steadyRemeshed = remeshedCount;
 
-    auto cooledLedger = std::make_shared<engine::surfaceBolides::LiveBolideCraterLedger>(*ledger);
-    cooledLedger->thermalBucketRevision = 2U;
-    cooledLedger->currentTimestamp = engine::surfaceBolides::advanceBolideTimestamp(forecast.impactTimestamp, 60.0);
-    relief = attachLiveBolideCraterLedger(relief, cooledLedger);
+    auto warmCooledLedger = std::make_shared<engine::surfaceBolides::LiveBolideCraterLedger>(*ledger);
+    warmCooledLedger->thermalBucketRevision = 2U;
+    warmCooledLedger->currentTimestamp = engine::surfaceBolides::advanceBolideTimestamp(forecast.impactTimestamp, 60.0);
+    relief = attachLiveBolideCraterLedger(relief, warmCooledLedger);
     cache.beginFrame();
     cache.resolveStaticChunks(chunks, explorer, fixture.radiusMeters, relief.get(), nullptr, resolved, remeshedCount);
     const std::size_t coolingRemeshed = remeshedCount;
+    if (resolved.size() != 2U) {
+        std::fprintf(stderr, "[overlay-cache] Expected 2 resolved static bolide chunks, got %zu.\n", resolved.size());
+        return false;
+    }
+    const CachedSurfaceChunkGeometry hotStaticChunkSnapshot = *resolved[0U];
 
-    const bool passed = impactRemeshed == 1U && steadyRemeshed == 0U && coolingRemeshed == 1U;
-    std::printf("  [bolide-cache] impactRemesh=%zu/2 | steadyRemesh=%zu/2 | coolingRemesh=%zu/2\n", impactRemeshed,
-                steadyRemeshed, coolingRemeshed);
+    // Jump straight across the 540 K invalidation hysteresis threshold (580 K visible threshold - 40 K hysteresis)
+    // with ledgerRevision unchanged: the previously incandescent chunk must invalidate once, match a freshly built
+    // cold cache bit-for-bit, clear its incandescent flag, and skip subsequent cold thermalBucketRevision bumps.
+    auto extinguishedLedger = std::make_shared<engine::surfaceBolides::LiveBolideCraterLedger>(*ledger);
+    extinguishedLedger->thermalBucketRevision = 3U;
+    extinguishedLedger->currentTimestamp =
+        engine::surfaceBolides::advanceBolideTimestamp(forecast.impactTimestamp, 10'000.0);
+    const double hotFloorKelvin = engine::surfaceBolides::evaluateBolideCraterFloorTemperatureKelvin(
+        *ledger->craters.begin(), warmCooledLedger->currentTimestamp);
+    const double coldFloorKelvin = engine::surfaceBolides::evaluateBolideCraterFloorTemperatureKelvin(
+        *extinguishedLedger->craters.begin(), extinguishedLedger->currentTimestamp);
+    const double bolideMinimumInvalidationKelvin =
+        engine::surfaceBolides::craterFloorVisibleIncandescenceThresholdKelvin -
+        engine::surfaceBolides::craterFloorThermalInvalidationHysteresisKelvin;
+
+    relief = attachLiveBolideCraterLedger(relief, extinguishedLedger);
+    cache.beginFrame();
+    cache.resolveStaticChunks(chunks, explorer, fixture.radiusMeters, relief.get(), nullptr, resolved, remeshedCount);
+    const std::size_t extinctionRemeshed = remeshedCount;
+    const bool coldFlagCleared = resolved.size() == 2U && !resolved[0U]->bakedWithIncandescentLiveBolide &&
+                                 !resolved[1U]->bakedWithIncandescentLiveBolide;
+
+    SurfaceChunkGeometryCache freshColdCache;
+    std::vector<const CachedSurfaceChunkGeometry*> freshColdResolved;
+    std::size_t freshColdRemeshed = 0U;
+    freshColdCache.beginFrame();
+    freshColdCache.resolveStaticChunks(chunks, explorer, fixture.radiusMeters, relief.get(), nullptr, freshColdResolved,
+                                       freshColdRemeshed);
+    const bool hotDiffersFromCold = freshColdResolved.size() == 2U &&
+                                    !cachedChunkGeometryMatchesBitExact(hotStaticChunkSnapshot, *freshColdResolved[0U]);
+    const bool extinctionMatchesFreshColdBitExact =
+        resolved.size() == 2U && freshColdResolved.size() == 2U &&
+        cachedChunkGeometryMatchesBitExact(*resolved[0U], *freshColdResolved[0U]);
+
+    auto postExtinctionLedger = std::make_shared<engine::surfaceBolides::LiveBolideCraterLedger>(*extinguishedLedger);
+    postExtinctionLedger->thermalBucketRevision = 4U;
+    postExtinctionLedger->currentTimestamp =
+        engine::surfaceBolides::advanceBolideTimestamp(forecast.impactTimestamp, 10'100.0);
+    relief = attachLiveBolideCraterLedger(relief, postExtinctionLedger);
+    cache.beginFrame();
+    cache.resolveStaticChunks(chunks, explorer, fixture.radiusMeters, relief.get(), nullptr, resolved, remeshedCount);
+    const std::size_t postExtinctionRemeshed = remeshedCount;
+
+    // Also verify CachedDynamicChunkBase invalidates once on live bolide thermal extinction using a 4 m fine mixed-roof
+    // chunk (< continuousHeightfieldMinimumChunkMeters) straddling the flow boundary so bakeDynamicFlowChunkFromBase
+    // reads cached baseCells directly instead of resampling relief.
+    auto flowSnapshot = std::make_shared<LocalSurfaceFlowSnapshot>();
+    const glm::dvec3 flowCenterDirection =
+        computeSurfaceChartDirection(explorer, glm::dvec2{4.0, 0.0}, fixture.radiusMeters);
+    const SurfaceExplorer flowFrame = placeSurfaceExplorer(flowCenterDirection);
+    flowSnapshot->centerDirectionUnit = flowFrame.up;
+    flowSnapshot->eastAxisUnit = flowFrame.east;
+    flowSnapshot->southAxisUnit = flowFrame.south;
+    flowSnapshot->planetRadiusMeters = fixture.radiusMeters;
+    flowSnapshot->gridSideCells = 4U;
+    flowSnapshot->cellSpacingMeters = 2.0;
+    flowSnapshot->halfExtentMeters = 4.0;
+    flowSnapshot->hasActiveMobileFlow = true;
+    flowSnapshot->ambientSkinTemperatureKelvin = 290.0;
+    flowSnapshot->patchRevision = 1U;
+    const std::size_t flowCellCount =
+        static_cast<std::size_t>(flowSnapshot->gridSideCells) * flowSnapshot->gridSideCells;
+    flowSnapshot->surfaceElevationMeters.assign(flowCellCount, 100.0);
+    flowSnapshot->mobileDepthMeters.assign(flowCellCount, 0.5f);
+    flowSnapshot->temperatureKelvin.assign(flowCellCount, 320.0f);
+    flowSnapshot->matteAlbedoRgb.assign(flowCellCount, glm::vec3{0.18f, 0.18f, 0.20f});
+
+    auto dynamicHotRelief = attachLocalSurfaceFlowSnapshot(
+        attachLiveBolideCraterLedger(std::make_shared<const SurfaceRelief>(fixture.relief), warmCooledLedger),
+        flowSnapshot);
+    auto dynamicColdRelief = attachLocalSurfaceFlowSnapshot(
+        attachLiveBolideCraterLedger(std::make_shared<const SurfaceRelief>(fixture.relief), extinguishedLedger),
+        flowSnapshot);
+    auto dynamicPostColdRelief = attachLocalSurfaceFlowSnapshot(
+        attachLiveBolideCraterLedger(std::make_shared<const SurfaceRelief>(fixture.relief), postExtinctionLedger),
+        flowSnapshot);
+
+    const std::array<glm::vec4, 1U> dynamicChunks{glm::vec4{-2.0f, -2.0f, 4.0f, 0.0f}};
+    SurfaceChunkGeometryCache dynamicCache;
+    std::vector<glm::vec4> staticFallbackChunks;
+    std::vector<CachedSurfaceChunkGeometry> dynamicBakedStorage;
+    std::vector<const CachedSurfaceChunkGeometry*> dynamicResolved;
+    std::size_t dynamicRemeshed = 0U;
+    bool dynamicChanged = false;
+    dynamicCache.beginFrame();
+    dynamicCache.resolveDynamicChunks(dynamicChunks, explorer, fixture.radiusMeters, *dynamicHotRelief, *flowSnapshot,
+                                      nullptr, staticFallbackChunks, dynamicBakedStorage, dynamicResolved,
+                                      dynamicRemeshed, dynamicChanged);
+    const bool dynamicHotBaked = dynamicRemeshed == 1U && dynamicChanged && dynamicBakedStorage.size() == 1U &&
+                                 dynamicBakedStorage[0U].roofKind == SurfaceChunkRoofKind::Mixed &&
+                                 !dynamicBakedStorage[0U].mixedRoofWords.empty();
+    const CachedSurfaceChunkGeometry hotDynamicSnapshot =
+        dynamicBakedStorage.empty() ? CachedSurfaceChunkGeometry{} : dynamicBakedStorage[0U];
+
+    dynamicCache.beginFrame();
+    dynamicCache.resolveDynamicChunks(dynamicChunks, explorer, fixture.radiusMeters, *dynamicColdRelief, *flowSnapshot,
+                                      nullptr, staticFallbackChunks, dynamicBakedStorage, dynamicResolved,
+                                      dynamicRemeshed, dynamicChanged);
+    const bool dynamicExtinctionRemeshed = dynamicRemeshed == 1U && dynamicChanged &&
+                                           dynamicBakedStorage.size() == 1U &&
+                                           dynamicBakedStorage[0U].roofKind == SurfaceChunkRoofKind::Mixed &&
+                                           !dynamicBakedStorage[0U].mixedRoofWords.empty();
+
+    SurfaceChunkGeometryCache freshColdDynamicCache;
+    std::vector<glm::vec4> freshStaticFallback;
+    std::vector<CachedSurfaceChunkGeometry> freshColdDynamicStorage;
+    std::vector<const CachedSurfaceChunkGeometry*> freshColdDynamicResolved;
+    std::size_t freshDynamicRemeshed = 0U;
+    bool freshDynamicChanged = false;
+    freshColdDynamicCache.beginFrame();
+    freshColdDynamicCache.resolveDynamicChunks(dynamicChunks, explorer, fixture.radiusMeters, *dynamicColdRelief,
+                                               *flowSnapshot, nullptr, freshStaticFallback, freshColdDynamicStorage,
+                                               freshColdDynamicResolved, freshDynamicRemeshed, freshDynamicChanged);
+    const bool dynamicHotDiffersFromCold =
+        freshColdDynamicStorage.size() == 1U &&
+        !cachedChunkGeometryMatchesBitExact(hotDynamicSnapshot, freshColdDynamicStorage[0U]);
+    const bool dynamicExtinctionMatchesFreshCold =
+        dynamicBakedStorage.size() == 1U && freshColdDynamicStorage.size() == 1U &&
+        cachedChunkGeometryMatchesBitExact(dynamicBakedStorage[0U], freshColdDynamicStorage[0U]);
+
+    dynamicCache.beginFrame();
+    dynamicCache.resolveDynamicChunks(dynamicChunks, explorer, fixture.radiusMeters, *dynamicPostColdRelief,
+                                      *flowSnapshot, nullptr, staticFallbackChunks, dynamicBakedStorage,
+                                      dynamicResolved, dynamicRemeshed, dynamicChanged);
+    const bool dynamicPostExtinctionIdle = dynamicRemeshed == 0U && !dynamicChanged;
+
+    // Also verify live seismic emergent-melt fissure thermal extinction invalidation across a large time jump.
+    engine::seismicMechanics::PersistentSeismicFissureEdit fissure{};
+    fissure.eventIdentifier = 7001U;
+    fissure.ruptureTimestamp = engine::surfaceBolides::ExactBolideTimestamp{20'000, 0.0};
+    fissure.centerDirectionUnit = explorer.up;
+    fissure.strikeAxisUnit = explorer.east;
+    fissure.crossAxisUnit = explorer.south;
+    fissure.boundingCenterDirection = {explorer.up.x, explorer.up.y, explorer.up.z};
+    fissure.planetRadiusMeters = fixture.radiusMeters;
+    fissure.boundingRadiusMeters = 22.0;
+    fissure.minimumNormalDot = std::cos(28.0 / fixture.radiusMeters);
+    fissure.halfLengthMeters = 10.0;
+    fissure.maximumHalfWidthMeters = 3.0;
+    fissure.maximumDepthMeters = 3.25;
+    fissure.hasEmergentMelt = true;
+    fissure.meltTransferredToSurfaceFlow = false;
+    fissure.emergentMeltInitialTemperatureKelvin = 1'500.0;
+    fissure.ambientFloorTemperatureKelvin = 290.0;
+    fissure.radiativeCoolingRateCoefficient = 5.0e-12;
+    fissure.emergentMeltFillDepthMeters = 1.0;
+
+    auto seismicHotLedger = std::make_shared<engine::seismicMechanics::LiveSeismicLedger>();
+    seismicHotLedger->ledgerRevision = 1U;
+    seismicHotLedger->thermalBucketRevision = 1U;
+    seismicHotLedger->currentTimestamp = engine::surfaceBolides::advanceBolideTimestamp(fissure.ruptureTimestamp, 2.0);
+    if (!seismicHotLedger->fissures.append(fissure) || seismicHotLedger->fissures.empty()) {
+        std::fprintf(stderr, "[overlay-cache] Failed to append seismic fissure fixture.\n");
+        return false;
+    }
+
+    auto seismicRelief = std::make_shared<const SurfaceRelief>(fixture.relief);
+    SurfaceChunkGeometryCache seismicCache;
+    seismicCache.beginFrame();
+    seismicCache.resolveStaticChunks(chunks, explorer, fixture.radiusMeters, seismicRelief.get(), nullptr, resolved,
+                                     remeshedCount);
+    const bool seismicInitialBaked = remeshedCount == 2U;
+
+    seismicRelief = attachLiveSeismicLedger(seismicRelief, seismicHotLedger);
+    seismicCache.beginFrame();
+    seismicCache.resolveStaticChunks(chunks, explorer, fixture.radiusMeters, seismicRelief.get(), nullptr, resolved,
+                                     remeshedCount);
+    const std::size_t seismicRuptureRemeshed = remeshedCount;
+    if (resolved.size() != 2U) {
+        std::fprintf(stderr, "[overlay-cache] Expected 2 resolved static seismic chunks, got %zu.\n", resolved.size());
+        return false;
+    }
+    const bool seismicHotFlagged =
+        resolved[0U]->bakedWithIncandescentLiveSeismic && !resolved[1U]->bakedWithIncandescentLiveSeismic;
+    const CachedSurfaceChunkGeometry hotSeismicChunkSnapshot = *resolved[0U];
+
+    auto seismicColdLedger = std::make_shared<engine::seismicMechanics::LiveSeismicLedger>(*seismicHotLedger);
+    seismicColdLedger->thermalBucketRevision = 2U;
+    seismicColdLedger->currentTimestamp =
+        engine::surfaceBolides::advanceBolideTimestamp(fissure.ruptureTimestamp, 20'000.0);
+    const double seismicHotKelvin = engine::seismicMechanics::evaluateFissureEmergentMeltTemperatureKelvin(
+        fissure, seismicHotLedger->currentTimestamp);
+    const double seismicColdKelvin = engine::seismicMechanics::evaluateFissureEmergentMeltTemperatureKelvin(
+        fissure, seismicColdLedger->currentTimestamp);
+    const double seismicMinimumInvalidationKelvin =
+        engine::seismicMechanics::fissureVisibleIncandescenceThresholdKelvin -
+        engine::seismicMechanics::fissureThermalInvalidationHysteresisKelvin;
+
+    seismicRelief = attachLiveSeismicLedger(seismicRelief, seismicColdLedger);
+    seismicCache.beginFrame();
+    seismicCache.resolveStaticChunks(chunks, explorer, fixture.radiusMeters, seismicRelief.get(), nullptr, resolved,
+                                     remeshedCount);
+    const std::size_t seismicExtinctionRemeshed = remeshedCount;
+    const bool seismicColdFlagCleared = resolved.size() == 2U && !resolved[0U]->bakedWithIncandescentLiveSeismic &&
+                                        !resolved[1U]->bakedWithIncandescentLiveSeismic;
+
+    SurfaceChunkGeometryCache freshColdSeismicCache;
+    std::vector<const CachedSurfaceChunkGeometry*> freshColdSeismicResolved;
+    std::size_t freshColdSeismicRemeshed = 0U;
+    freshColdSeismicCache.beginFrame();
+    freshColdSeismicCache.resolveStaticChunks(chunks, explorer, fixture.radiusMeters, seismicRelief.get(), nullptr,
+                                              freshColdSeismicResolved, freshColdSeismicRemeshed);
+    const bool seismicHotDiffersFromCold =
+        freshColdSeismicResolved.size() == 2U &&
+        !cachedChunkGeometryMatchesBitExact(hotSeismicChunkSnapshot, *freshColdSeismicResolved[0U]);
+    const bool seismicExtinctionMatchesFreshCold =
+        resolved.size() == 2U && freshColdSeismicResolved.size() == 2U &&
+        cachedChunkGeometryMatchesBitExact(*resolved[0U], *freshColdSeismicResolved[0U]);
+
+    auto seismicPostColdLedger = std::make_shared<engine::seismicMechanics::LiveSeismicLedger>(*seismicColdLedger);
+    seismicPostColdLedger->thermalBucketRevision = 3U;
+    seismicPostColdLedger->currentTimestamp =
+        engine::surfaceBolides::advanceBolideTimestamp(fissure.ruptureTimestamp, 20'100.0);
+    seismicRelief = attachLiveSeismicLedger(seismicRelief, seismicPostColdLedger);
+    seismicCache.beginFrame();
+    seismicCache.resolveStaticChunks(chunks, explorer, fixture.radiusMeters, seismicRelief.get(), nullptr, resolved,
+                                     remeshedCount);
+    const std::size_t seismicPostExtinctionRemeshed = remeshedCount;
+
+    const bool bolidePassed =
+        impactRemeshed == 1U && hotFlagOnCraterChunk && steadyRemeshed == 0U && coolingRemeshed == 1U &&
+        hotFloorKelvin >= engine::surfaceBolides::craterFloorVisibleIncandescenceThresholdKelvin &&
+        coldFloorKelvin < bolideMinimumInvalidationKelvin && extinctionRemeshed == 1U && coldFlagCleared &&
+        hotDiffersFromCold && extinctionMatchesFreshColdBitExact && postExtinctionRemeshed == 0U;
+    const bool dynamicPassed = dynamicHotBaked && dynamicExtinctionRemeshed && dynamicHotDiffersFromCold &&
+                               dynamicExtinctionMatchesFreshCold && dynamicPostExtinctionIdle;
+    const bool seismicPassed =
+        seismicInitialBaked && seismicRuptureRemeshed == 1U && seismicHotFlagged &&
+        seismicHotKelvin >= engine::seismicMechanics::fissureVisibleIncandescenceThresholdKelvin &&
+        seismicColdKelvin < seismicMinimumInvalidationKelvin && seismicExtinctionRemeshed == 1U &&
+        seismicColdFlagCleared && seismicHotDiffersFromCold && seismicExtinctionMatchesFreshCold &&
+        seismicPostExtinctionRemeshed == 0U;
+    const bool passed = bolidePassed && dynamicPassed && seismicPassed;
+    std::printf("  [overlay-cache] bolide(impact=%zu/2 steady=%zu/2 cool=%zu/2 ext=%zu/2 post=%zu/2 T=%.1f->%.1fK "
+                "bitExact=%d) | dynamic(ext=%d bitExact=%d postIdle=%d) | seismic(rupture=%zu/2 ext=%zu/2 post=%zu/2 "
+                "T=%.1f->%.1fK bitExact=%d)\n",
+                impactRemeshed, steadyRemeshed, coolingRemeshed, extinctionRemeshed, postExtinctionRemeshed,
+                hotFloorKelvin, coldFloorKelvin, extinctionMatchesFreshColdBitExact ? 1 : 0,
+                dynamicExtinctionRemeshed ? 1 : 0, dynamicExtinctionMatchesFreshCold ? 1 : 0,
+                dynamicPostExtinctionIdle ? 1 : 0, seismicRuptureRemeshed, seismicExtinctionRemeshed,
+                seismicPostExtinctionRemeshed, seismicHotKelvin, seismicColdKelvin,
+                seismicExtinctionMatchesFreshCold ? 1 : 0);
     if (!passed) {
-        std::fprintf(stderr, "[bolide-cache] Selective live bolide chunk invalidation FAILED.\n");
+        std::fprintf(
+            stderr, "[overlay-cache] Thermal extinction cache invalidation FAILED (bolide=%d dynamic=%d seismic=%d).\n",
+            bolidePassed ? 1 : 0, dynamicPassed ? 1 : 0, seismicPassed ? 1 : 0);
     }
     return passed;
 }
@@ -619,25 +903,8 @@ struct SharedEdgeAuditMetrics {
 
     const auto catalog =
         simulation::crustalImpacts::resolveBolideSpeciesCatalog(simulation::thermodynamics::defaultComponentLaws());
-    engine::surfaceBolides::UpcomingBolideForecast forecast{};
-    forecast.eventIdentifier = 9055U;
-    forecast.impactTimestamp = engine::surfaceBolides::ExactBolideTimestamp{10'000, 0.0};
-    forecast.impactTimeSeconds = 10'000.0;
-    forecast.impactDirectionUnit = {fixture.siteDirection.x, fixture.siteDirection.y, fixture.siteDirection.z};
-    forecast.projectileDiameterMeters = 4.0;
-    forecast.projectileDensityKilogramsPerCubicMeter = 7870.0;
-    forecast.projectileMassKilograms = 263'728.0;
-    forecast.isMetallicIron = true;
-    forecast.impactSpeedMetersPerSecond = 18'000.0;
-    forecast.impactAngleRadians = 0.5 * std::numbers::pi;
-    forecast.predictedCrater.centerDirectionX = static_cast<float>(forecast.impactDirectionUnit.coordinateX);
-    forecast.predictedCrater.centerDirectionY = static_cast<float>(forecast.impactDirectionUnit.coordinateY);
-    forecast.predictedCrater.centerDirectionZ = static_cast<float>(forecast.impactDirectionUnit.coordinateZ);
-    forecast.predictedCrater.rimRadiusMeters = 28.0f;
-    forecast.predictedCrater.excavationDepthMeters = 8.4f;
-    forecast.predictedCrater.rimHeightMeters = 2.2f;
-    forecast.predictedCrater.impactAngleRadians = static_cast<float>(forecast.impactAngleRadians);
-    forecast.predictedPeakShockFloorTemperatureKelvin = 1'950.0;
+    const auto forecast = makeTestBolideCraterForecast(fixture.siteDirection, 9055U, 28.0f, 8.4f, 2.2f,
+                                                       0.5 * std::numbers::pi, 4.0, 263'728.0);
 
     auto ledger = std::make_shared<engine::surfaceBolides::LiveBolideCraterLedger>();
     ledger->ledgerRevision = 1U;
@@ -873,9 +1140,239 @@ struct SharedEdgeAuditMetrics {
     return true;
 }
 
+[[nodiscard]] bool verifySurfaceRendererFailedSubmissionRecovery(render::device::GraphicsDevice& graphicsDevice,
+                                                                 HighReliefColumnFixture& fixture) {
+    SDL_GPUDevice* device = graphicsDevice.deviceHandle();
+    if (device == nullptr) {
+        return false;
+    }
+
+    constexpr std::uint32_t widthPixels = 160U;
+    constexpr std::uint32_t heightPixels = 96U;
+    SDL_GPUTexture* depthTarget = graphicsDevice.prepareDepthTarget(widthPixels, heightPixels);
+    if (depthTarget == nullptr) {
+        return false;
+    }
+
+    PlanetSurfaceRenderer renderer;
+    SpaceSkyTextures skyTextures;
+    if (!renderer.initialize(graphicsDevice) || !skyTextures.initialize(graphicsDevice)) {
+        skyTextures.release();
+        renderer.release();
+        return false;
+    }
+
+    SurfaceExplorer explorer = placeSurfaceExplorer(fixture.siteDirection);
+    alignTerrainChart(explorer, fixture.radiusMeters);
+    explorer.flying = true;
+    explorer.altitudeMeters = 24.0;
+    explorer.pitchRadians = -1.25;
+    explorer.yawRadians = 0.0;
+
+    SurfaceChunkStream stream{};
+    updateSurfaceChunkStream(stream, explorer.chartMeters, explorer.altitudeMeters);
+
+    const auto catalog =
+        simulation::crustalImpacts::resolveBolideSpeciesCatalog(simulation::thermodynamics::defaultComponentLaws());
+    const auto forecast = makeTestBolideCraterForecast(fixture.siteDirection, 9101U, 14.0f, 4.2f, 1.1f,
+                                                       0.25 * std::numbers::pi, 2.0, 32'966.0);
+
+    auto hotLedger = std::make_shared<engine::surfaceBolides::LiveBolideCraterLedger>();
+    hotLedger->ledgerRevision = 1U;
+    hotLedger->thermalBucketRevision = 1U;
+    hotLedger->currentTimestamp = engine::surfaceBolides::advanceBolideTimestamp(forecast.impactTimestamp, 60.0);
+    if (!hotLedger->craters.append(
+            engine::surfaceBolides::buildPersistentBolideCraterEdit(forecast, fixture.radiusMeters, 290.0, catalog))) {
+        skyTextures.release();
+        renderer.release();
+        return false;
+    }
+
+    auto coldLedger = std::make_shared<engine::surfaceBolides::LiveBolideCraterLedger>(*hotLedger);
+    coldLedger->thermalBucketRevision = 2U;
+    coldLedger->currentTimestamp = engine::surfaceBolides::advanceBolideTimestamp(forecast.impactTimestamp, 10'000.0);
+
+    // Offset flow patch onto the east side of the crater so both static (west crater) and dynamic (east crater)
+    // GPU geometry buffers carry incandescent crater geometry that extinguishes across the same thermal step.
+    auto flowSnapshot = std::make_shared<LocalSurfaceFlowSnapshot>();
+    const glm::dvec3 flowCenterDirection =
+        computeSurfaceChartDirection(explorer, glm::dvec2{8.0, 0.0}, fixture.radiusMeters);
+    const SurfaceExplorer flowFrame = placeSurfaceExplorer(flowCenterDirection);
+    flowSnapshot->centerDirectionUnit = flowFrame.up;
+    flowSnapshot->eastAxisUnit = flowFrame.east;
+    flowSnapshot->southAxisUnit = flowFrame.south;
+    flowSnapshot->planetRadiusMeters = fixture.radiusMeters;
+    flowSnapshot->gridSideCells = 6U;
+    flowSnapshot->cellSpacingMeters = 2.0;
+    flowSnapshot->halfExtentMeters = 6.0;
+    flowSnapshot->edgeBlendMarginMeters = 4.0;
+    flowSnapshot->minimumNormalDot = std::cos(16.0 / fixture.radiusMeters);
+    flowSnapshot->hasActiveMobileFlow = true;
+    flowSnapshot->ambientOnly = false;
+    flowSnapshot->ambientSkinTemperatureKelvin = 290.0;
+    flowSnapshot->patchRevision = 1U;
+    const std::size_t flowCellCount =
+        static_cast<std::size_t>(flowSnapshot->gridSideCells) * flowSnapshot->gridSideCells;
+    flowSnapshot->surfaceElevationMeters.assign(flowCellCount, 100.0);
+    flowSnapshot->mobileDepthMeters.assign(flowCellCount, 0.5f);
+    flowSnapshot->temperatureKelvin.assign(flowCellCount, 320.0f);
+    flowSnapshot->matteAlbedoRgb.assign(flowCellCount, glm::vec3{0.18f, 0.18f, 0.20f});
+
+    auto baseRelief = std::make_shared<const SurfaceRelief>(fixture.relief);
+    auto hotRelief = attachLocalSurfaceFlowSnapshot(attachLiveBolideCraterLedger(baseRelief, hotLedger), flowSnapshot);
+    auto coldRelief =
+        attachLocalSurfaceFlowSnapshot(attachLiveBolideCraterLedger(baseRelief, coldLedger), flowSnapshot);
+
+    PresentedFrame frame;
+    SDL_GPUTexture* colorTarget = frame.prepare(device, graphicsDevice.swapchainFormat(), widthPixels, heightPixels);
+    if (colorTarget == nullptr) {
+        skyTextures.release();
+        renderer.release();
+        return false;
+    }
+
+    PlanetSurfaceDrawOptions options{};
+    options.daylightEnabled = false;
+    options.exposureAdaptationDeltaSeconds = 0.0f;
+    options.depthTargetWidthPixels = widthPixels;
+    options.depthTargetHeightPixels = heightPixels;
+    const SpaceSkyLayout skyLayout = makeDirectionalSunSkyLayout(-explorer.up);
+    const float aspectRatio = static_cast<float>(widthPixels) / static_cast<float>(heightPixels);
+
+    const auto runSurfaceFrame = [&](const SurfaceRelief& activeRelief, bool cancelSubmission,
+                                     PresentedFrame::Surface* captureOut) -> bool {
+        SDL_GPUCommandBuffer* commands = SDL_AcquireGPUCommandBuffer(device);
+        if (commands == nullptr) {
+            return false;
+        }
+        const bool drawn = renderer.draw(commands, colorTarget, depthTarget, skyTextures, explorer, stream,
+                                         fixture.radiusMeters, aspectRatio, skyLayout, &activeRelief, options);
+        if (!drawn) {
+            SDL_CancelGPUCommandBuffer(commands);
+            renderer.finishSubmission(false);
+            return false;
+        }
+        if (cancelSubmission) {
+            SDL_CancelGPUCommandBuffer(commands);
+            renderer.finishSubmission(false);
+            return true;
+        }
+        const bool submitted = SDL_SubmitGPUCommandBuffer(commands);
+        renderer.finishSubmission(submitted);
+        if (!submitted) {
+            return false;
+        }
+        if (captureOut != nullptr) {
+            frame.publish({});
+            *captureOut = frame.download();
+            if (!*captureOut || (*captureOut)->format != SDL_PIXELFORMAT_RGB24) {
+                return false;
+            }
+        }
+        return true;
+    };
+
+    PresentedFrame::Surface hotImage{nullptr, SDL_DestroySurface};
+    const bool hotDrawn = runSurfaceFrame(*hotRelief, false, &hotImage);
+    const std::size_t hotUploadBytes = renderer.lastUploadedGeometryBytes();
+    const std::size_t dynamicChunkCount = renderer.dynamicFlowChunkCount();
+    const PatchColorStatistics hotCenter =
+        hotImage
+            ? measureSurfacePatchColor(*hotImage, 0, 0, static_cast<int>(widthPixels), static_cast<int>(heightPixels))
+            : PatchColorStatistics{};
+
+    const bool steadyHotDrawn = hotDrawn && runSurfaceFrame(*hotRelief, false, nullptr);
+    const std::size_t steadyHotUploadBytes = renderer.lastUploadedGeometryBytes();
+    const std::size_t steadyHotClipmapTexels = renderer.lastClipmapUpdatedTexelCount();
+
+    const bool failedColdDrawn = steadyHotDrawn && runSurfaceFrame(*coldRelief, true, nullptr);
+    const std::size_t failedColdUploadBytes = renderer.lastUploadedGeometryBytes();
+    const std::size_t failedColdStaticRemeshed = renderer.lastRemeshedStaticChunkCount();
+    const std::size_t failedColdDynamicRemeshed = renderer.lastRemeshedDynamicChunkCount();
+
+    PresentedFrame::Surface recoveredImage{nullptr, SDL_DestroySurface};
+    const bool retryColdDrawn = failedColdDrawn && runSurfaceFrame(*coldRelief, false, &recoveredImage);
+    const std::size_t retryColdUploadBytes = renderer.lastUploadedGeometryBytes();
+    const std::size_t retryColdClipmapTexels = renderer.lastClipmapUpdatedTexelCount();
+
+    const bool postRecoverySteadyDrawn = retryColdDrawn && runSurfaceFrame(*coldRelief, false, nullptr);
+    const std::size_t postRecoverySteadyUploadBytes = renderer.lastUploadedGeometryBytes();
+    const std::size_t postRecoverySteadyClipmapTexels = renderer.lastClipmapUpdatedTexelCount();
+
+    // Render a fresh cold control with a brand-new PlanetSurfaceRenderer so pixel comparison requires zero thresholds.
+    PlanetSurfaceRenderer freshColdRenderer;
+    PresentedFrame::Surface freshColdImage{nullptr, SDL_DestroySurface};
+    bool freshColdDrawn = false;
+    if (freshColdRenderer.initialize(graphicsDevice)) {
+        SDL_GPUCommandBuffer* commands = SDL_AcquireGPUCommandBuffer(device);
+        if (commands != nullptr) {
+            const bool drawn =
+                freshColdRenderer.draw(commands, colorTarget, depthTarget, skyTextures, explorer, stream,
+                                       fixture.radiusMeters, aspectRatio, skyLayout, coldRelief.get(), options);
+            if (!drawn) {
+                SDL_CancelGPUCommandBuffer(commands);
+                freshColdRenderer.finishSubmission(false);
+            } else {
+                const bool submitted = SDL_SubmitGPUCommandBuffer(commands);
+                freshColdRenderer.finishSubmission(submitted);
+                if (submitted) {
+                    frame.publish({});
+                    freshColdImage = frame.download();
+                    freshColdDrawn =
+                        static_cast<bool>(freshColdImage) && freshColdImage->format == SDL_PIXELFORMAT_RGB24;
+                }
+            }
+        }
+        freshColdRenderer.release();
+    }
+    const PatchColorStatistics freshColdCenter =
+        freshColdImage ? measureSurfacePatchColor(*freshColdImage, 0, 0, static_cast<int>(widthPixels),
+                                                  static_cast<int>(heightPixels))
+                       : PatchColorStatistics{};
+    bool recoveredMatchesFreshColdPixelExact = recoveredImage && freshColdImage &&
+                                               recoveredImage->w == freshColdImage->w &&
+                                               recoveredImage->h == freshColdImage->h;
+    if (recoveredMatchesFreshColdPixelExact) {
+        const std::size_t rowBytes = static_cast<std::size_t>(recoveredImage->w) * 3U;
+        for (int row = 0; row < recoveredImage->h; ++row) {
+            const auto* recoveredRow =
+                static_cast<const std::uint8_t*>(recoveredImage->pixels) + row * recoveredImage->pitch;
+            const auto* freshRow =
+                static_cast<const std::uint8_t*>(freshColdImage->pixels) + row * freshColdImage->pitch;
+            if (std::memcmp(recoveredRow, freshRow, rowBytes) != 0) {
+                recoveredMatchesFreshColdPixelExact = false;
+                break;
+            }
+        }
+    }
+
+    skyTextures.release();
+    renderer.release();
+
+    const bool passed = hotDrawn && hotUploadBytes > 0U && dynamicChunkCount > 0U &&
+                        hotCenter.meanRed > freshColdCenter.meanRed + 25.0 && steadyHotDrawn &&
+                        steadyHotUploadBytes == 0U && steadyHotClipmapTexels == 0U && failedColdDrawn &&
+                        failedColdUploadBytes > 0U && failedColdStaticRemeshed > 0U && failedColdDynamicRemeshed > 0U &&
+                        retryColdDrawn && retryColdUploadBytes == failedColdUploadBytes &&
+                        retryColdClipmapTexels > 0U && freshColdDrawn && recoveredMatchesFreshColdPixelExact &&
+                        postRecoverySteadyDrawn && postRecoverySteadyUploadBytes == 0U &&
+                        postRecoverySteadyClipmapTexels == 0U;
+    std::printf("  [submit-retry] hotBytes=%zu dynChunks=%zu hotRed=%.1f coldRed=%.2f | steadyHot=%zu | "
+                "failedCold=%zu (static=%zu dyn=%zu) | retryBytes=%zu retryClipmap=%zu pixelExact=%d | "
+                "postSteady=%zu/%zu\n",
+                hotUploadBytes, dynamicChunkCount, hotCenter.meanRed, freshColdCenter.meanRed, steadyHotUploadBytes,
+                failedColdUploadBytes, failedColdStaticRemeshed, failedColdDynamicRemeshed, retryColdUploadBytes,
+                retryColdClipmapTexels, recoveredMatchesFreshColdPixelExact ? 1 : 0, postRecoverySteadyUploadBytes,
+                postRecoverySteadyClipmapTexels);
+    if (!passed) {
+        std::fprintf(stderr, "[submit-retry] PlanetSurfaceRenderer failed-submission recovery FAILED.\n");
+    }
+    return passed;
+}
+
 } // namespace
 
-bool verifySelfHealingChunkCacheAndCullingBounds(render::device::GraphicsDevice& /*graphicsDevice*/) {
+bool verifySelfHealingChunkCacheAndCullingBounds(render::device::GraphicsDevice& graphicsDevice) {
     constexpr double radiusMeters = 6'371'000.0;
     auto grid = derivean::world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(2U, radiusMeters);
     std::vector<double> elevations(grid->totalCellCount, 0.0);
@@ -959,7 +1456,8 @@ bool verifySelfHealingChunkCacheAndCullingBounds(render::device::GraphicsDevice&
     return verifyChartRebaseContinuityAndGhostBorderNormals(highReliefFixture) &&
            verifyDynamicFlowCellCrispShoreline() && verifyLiveBolideSelectiveChunkInvalidation(highReliefFixture) &&
            verifyClipmapDisjointScrollLiveBolidesAndCacheIdentity(highReliefFixture) &&
-           verifyClipmapAndSurfaceHintInvarianceOnMixedGenerationEdge();
+           verifyClipmapAndSurfaceHintInvarianceOnMixedGenerationEdge() &&
+           verifySurfaceRendererFailedSubmissionRecovery(graphicsDevice, highReliefFixture);
 }
 
 } // namespace derivean::application::test

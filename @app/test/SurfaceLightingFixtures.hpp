@@ -190,11 +190,14 @@ inline void savePhaseProofImage(const PresentedFrame::Surface& surface, const st
         return PresentedFrame::Surface{nullptr, SDL_DestroySurface};
     }
     const float aspectRatio = static_cast<float>(widthPixels) / static_cast<float>(heightPixels);
-    return readGpuImage(graphicsDevice, widthPixels, heightPixels, {0.0f, 0.0f, 0.0f, 1.0f},
-                        [&](SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget) {
-                            return renderer.draw(commands, colorTarget, depthTarget, skyTextures, explorer, stream,
-                                                 planetRadiusMeters, aspectRatio, skyLayout, &relief, options);
-                        });
+    auto image =
+        readGpuImage(graphicsDevice, widthPixels, heightPixels, {0.0f, 0.0f, 0.0f, 1.0f},
+                     [&](SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget) {
+                         return renderer.draw(commands, colorTarget, depthTarget, skyTextures, explorer, stream,
+                                              planetRadiusMeters, aspectRatio, skyLayout, &relief, options);
+                     });
+    renderer.finishSubmission(static_cast<bool>(image));
+    return image;
 }
 
 } // namespace derivean::application::test

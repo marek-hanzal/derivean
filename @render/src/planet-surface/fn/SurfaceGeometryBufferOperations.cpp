@@ -100,8 +100,8 @@ bool uploadCachedSurfaceChunksToGpuBuffer(SDL_GPUDevice* device, SDL_GPUCommandB
                                           std::size_t& uploadedBytesOut) {
     uploadedBytesOut = 0U;
     const SurfaceGeometryDrawCounts counts = computeDrawCounts(chunks);
-    buffer.drawCounts = counts;
     if (counts.totalWordCount == 0U) {
+        buffer.drawCounts = counts;
         return true;
     }
 
@@ -178,6 +178,7 @@ bool uploadCachedSurfaceChunksToGpuBuffer(SDL_GPUDevice* device, SDL_GPUCommandB
     const SDL_GPUBufferRegion destination{buffer.storageBuffer, 0U, byteCount};
     SDL_UploadToGPUBuffer(copyPass, &source, &destination, true);
     SDL_EndGPUCopyPass(copyPass);
+    buffer.drawCounts = counts;
     uploadedBytesOut = byteCount;
     return true;
 }

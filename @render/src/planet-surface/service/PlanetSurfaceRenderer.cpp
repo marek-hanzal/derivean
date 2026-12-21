@@ -1,4 +1,4 @@
-// Cohesive 3D planetary surface renderer (323 lines): owns chunk geometry caches, clipmap lighting updates,
+// Cohesive 3D planetary surface renderer (366 lines): owns chunk geometry caches, clipmap lighting updates,
 // reversed-Z linear HDR surface/sky/volumetric-plume pass recording, and pre-AgX Jimenez (2014) optical bloom resolve.
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 
@@ -49,7 +49,11 @@ void PlanetSurfaceRenderer::release() noexcept {
     cullingCache_ = {};
     chunkCache_.clear();
     lastUploadedStaticChunks_.clear();
-    hasUploadedStaticBuffer_ = hasUploadedDynamicBuffer_ = hasDisplayClockOrigin_ = hasExposureFrameTimestamp_ = false;
+    pendingUploadedStaticChunks_.clear();
+    lastUploadedStaticEpoch_ = 0U;
+    pendingUploadedStaticEpoch_ = 0U;
+    hasUploadedStaticBuffer_ = hasUploadedDynamicBuffer_ = hasPendingStaticUpload_ = hasPendingDynamicUpload_ =
+        hasDisplayClockOrigin_ = hasExposureFrameTimestamp_ = false;
     exposureAdaptationState_ = {};
     lastTargetCameraExposureScale_ = lastCameraExposureScale_ = nominalCameraExposureScale;
 }
@@ -74,6 +78,7 @@ void PlanetSurfaceRenderer::prepareSurfaceGeometry(const SurfaceExplorer& explor
         staticChunks_.assign(visibleChunks_.begin(), visibleChunks_.end());
         dynamicBuffer_.drawCounts = {};
         hasUploadedDynamicBuffer_ = false;
+        hasPendingDynamicUpload_ = false;
         dynamicUploadRequiredOut = false;
     } else {
         for (const glm::vec4 chunk : visibleChunks_) {
@@ -97,6 +102,7 @@ void PlanetSurfaceRenderer::prepareSurfaceGeometry(const SurfaceExplorer& explor
         if (resolvedDynamicEntries_.empty()) {
             dynamicBuffer_.drawCounts = {};
             hasUploadedDynamicBuffer_ = false;
+            hasPendingDynamicUpload_ = false;
             dynamicUploadRequiredOut = false;
         } else {
             dynamicUploadRequiredOut = dynamicChanged || !hasUploadedDynamicBuffer_;
@@ -203,29 +209,37 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     const auto gpuEncodeStarted = std::chrono::steady_clock::now();
     lastUploadedGeometryBytes_ = 0U;
     if (staticUploadRequired) {
+        hasUploadedStaticBuffer_ = false;
+        hasPendingStaticUpload_ = false;
+    }
+    if (dynamicUploadRequired) {
+        hasUploadedDynamicBuffer_ = false;
+        hasPendingDynamicUpload_ = false;
+    }
+    if (staticUploadRequired) {
         std::size_t uploadedBytes = 0U;
         if (!uploadCachedSurfaceChunksToGpuBuffer(device_, commands, staticBuffer_, resolvedStaticEntries_,
                                                   uploadedBytes)) {
+            surfaceClipmap_.finishSubmission(false);
             return false;
         }
         lastUploadedGeometryBytes_ += uploadedBytes;
-        lastUploadedStaticChunks_ = staticChunks_;
-        lastUploadedStaticEpoch_ = chunkCache_.cacheEpoch();
-        hasUploadedStaticBuffer_ = true;
     }
     if (dynamicUploadRequired) {
         std::size_t uploadedBytes = 0U;
         if (!uploadCachedSurfaceChunksToGpuBuffer(device_, commands, dynamicBuffer_, resolvedDynamicEntries_,
                                                   uploadedBytes)) {
+            surfaceClipmap_.finishSubmission(false);
             return false;
         }
         lastUploadedGeometryBytes_ += uploadedBytes;
-        hasUploadedDynamicBuffer_ = true;
     }
     if (!dynamicVoxelRenderer_.uploadInstances(commands, explorer, view, radiusMeters, options.dynamicVoxels)) {
+        surfaceClipmap_.finishSubmission(false);
         return false;
     }
     if (!volumetricPlumeRenderer_.uploadInstances(commands, explorer, view, radiusMeters, options.volumetricPlumes)) {
+        surfaceClipmap_.finishSubmission(false);
         return false;
     }
 
@@ -268,6 +282,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
                                             hasVolumetricPlumes ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE};
     auto* pass = SDL_BeginGPURenderPass(commands, &color, 1U, &depth);
     if (pass == nullptr) {
+        surfaceClipmap_.finishSubmission(false);
         return false;
     }
     if (options.viewport && options.viewport->w > 0 && options.viewport->h > 0) {
@@ -307,17 +322,45 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
                                                depthTarget, resolvedDepthWidthPixels, resolvedDepthHeightPixels,
                                                surface, view, 0.06f, farPlaneMeters, useLinearHdrPipeline,
                                                options.viewport)) {
+            surfaceClipmap_.finishSubmission(false);
             return false;
         }
     }
 
     if (useLinearHdrPipeline &&
         !hdrBloom_.applyBloomAndResolve(commands, colorTarget, swapchainFormat_, options.viewport)) {
+        surfaceClipmap_.finishSubmission(false);
         return false;
+    }
+    if (staticUploadRequired) {
+        pendingUploadedStaticChunks_ = staticChunks_;
+        pendingUploadedStaticEpoch_ = chunkCache_.cacheEpoch();
+        hasPendingStaticUpload_ = true;
+    }
+    if (dynamicUploadRequired) {
+        hasPendingDynamicUpload_ = true;
     }
     lastGpuEncodeMilliseconds_ =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - gpuEncodeStarted).count();
     return true;
+}
+
+void PlanetSurfaceRenderer::finishSubmission(bool wasSubmitted) noexcept {
+    if (wasSubmitted) {
+        if (hasPendingStaticUpload_) {
+            lastUploadedStaticChunks_ = std::move(pendingUploadedStaticChunks_);
+            lastUploadedStaticEpoch_ = pendingUploadedStaticEpoch_;
+            hasUploadedStaticBuffer_ = true;
+        }
+        if (hasPendingDynamicUpload_) {
+            hasUploadedDynamicBuffer_ = true;
+        }
+    }
+    pendingUploadedStaticChunks_.clear();
+    pendingUploadedStaticEpoch_ = 0U;
+    hasPendingStaticUpload_ = false;
+    hasPendingDynamicUpload_ = false;
+    surfaceClipmap_.finishSubmission(wasSubmitted);
 }
 
 } // namespace derivean::render::world

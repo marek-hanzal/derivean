@@ -1,3 +1,5 @@
+// Cohesive four-ring GPU lighting clipmap service (260 lines): manages 2D array texture storage, dirty-region
+// staging uploads, two-pass outgoing-radiance and indirect-GI compute bakes, and failed-submission rollback.
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
 
 #include "surface-clipmap/fn/DispatchSurfaceClipmapBake.hpp"
@@ -136,6 +138,7 @@ void SurfaceLightingClipmap::release() noexcept {
     tracking_ = {};
     uniforms_ = {};
     hasBakedLighting_ = false;
+    hasPendingGpuUpdate_ = false;
     lastUpdateMilliseconds_ = 0.0;
     lastUpdatedTexelCount_ = 0U;
 }
@@ -184,6 +187,11 @@ bool SurfaceLightingClipmap::update(SDL_GPUCommandBuffer* commands,
                 !uploadSurfaceClipmapDirtyRectangles(device_, commands, heightEmissionTexture_, albedoTexture_,
                                                      transferBuffer_, rings_, updateResult.dirtyRectangles,
                                                      rectangleOffsets)) {
+                for (auto& ring : rings_) {
+                    ring.initialized = false;
+                }
+                hasBakedLighting_ = false;
+                hasPendingGpuUpdate_ = false;
                 return false;
             }
             bakeRequired = true;
@@ -206,16 +214,34 @@ bool SurfaceLightingClipmap::update(SDL_GPUCommandBuffer* commands,
         if (!dispatchSurfaceClipmapUnifiedBake(commands, bakeResources, rings_, uniforms_, highestDirtyRing,
                                                radiusMeters, localSunDirectionAndIrradiance,
                                                localMoonDirectionAndIrradiance)) {
+            for (auto& ring : rings_) {
+                ring.initialized = false;
+            }
+            hasBakedLighting_ = false;
+            hasPendingGpuUpdate_ = false;
             return false;
         }
         lastBakedSunDirectionAndIrradiance_ = localSunDirectionAndIrradiance;
         lastBakedMoonDirectionAndIrradiance_ = localMoonDirectionAndIrradiance;
         hasBakedLighting_ = true;
     }
+    if (!updateResult.dirtyRectangles.empty() || bakeRequired) {
+        hasPendingGpuUpdate_ = true;
+    }
 
     lastUpdateMilliseconds_ =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - updateStarted).count();
     return true;
+}
+
+void SurfaceLightingClipmap::finishSubmission(bool wasSubmitted) noexcept {
+    if (!wasSubmitted && hasPendingGpuUpdate_) {
+        for (auto& ring : rings_) {
+            ring.initialized = false;
+        }
+        hasBakedLighting_ = false;
+    }
+    hasPendingGpuUpdate_ = false;
 }
 
 void SurfaceLightingClipmap::bind(SDL_GPURenderPass* renderPass) const noexcept {

@@ -77,6 +77,7 @@ class PlanetSurfaceRenderer {
                             float aspectRatio, const SpaceSkyLayout& skyLayout,
                             const engine::surfaceExplorer::SurfaceRelief* relief = nullptr,
                             const PlanetSurfaceDrawOptions& options = {});
+    void finishSubmission(bool wasSubmitted) noexcept;
 
     [[nodiscard]] std::size_t visibleChunkCount() const noexcept {
         return visibleChunks_.size();
@@ -173,6 +174,10 @@ class PlanetSurfaceRenderer {
     std::uint64_t lastUploadedStaticEpoch_ = 0U;
     bool hasUploadedStaticBuffer_ = false;
     bool hasUploadedDynamicBuffer_ = false;
+    std::vector<glm::vec4> pendingUploadedStaticChunks_;
+    std::uint64_t pendingUploadedStaticEpoch_ = 0U;
+    bool hasPendingStaticUpload_ = false;
+    bool hasPendingDynamicUpload_ = false;
     std::vector<const CachedSurfaceChunkGeometry*> resolvedStaticEntries_;
     std::vector<CachedSurfaceChunkGeometry> dynamicBakedChunks_;
     std::vector<const CachedSurfaceChunkGeometry*> resolvedDynamicEntries_;

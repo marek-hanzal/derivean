@@ -148,6 +148,7 @@ inline bool verifyComputedMilkyWayAndSolarSystemSky(render::device::GraphicsDevi
                                                                    modernLayout, nullptr, options);
                                    })
                     : PresentedFrame::Surface{nullptr, SDL_DestroySurface};
+            surfaceRenderer.finishSubmission(static_cast<bool>(surfaceImage));
             if (surfaceImage) {
                 const PixelRgbSample surfaceCore = sampleBoxRgb(*surfaceImage, static_cast<int>(surfaceWidth / 2U),
                                                                 static_cast<int>(surfaceHeight / 2U), 1);

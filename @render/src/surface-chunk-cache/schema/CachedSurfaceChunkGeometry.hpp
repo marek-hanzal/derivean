@@ -37,6 +37,8 @@ struct CachedSurfaceChunkGeometry {
     bool bakedWithNonBlockingFallback = false;
     bool observedInconsistentCascadeDuringBake = false;
     bool bakedWithMagmaCrust = false;
+    bool bakedWithIncandescentLiveBolide = false;
+    bool bakedWithIncandescentLiveSeismic = false;
     bool transitionActive = false;
 };
 
