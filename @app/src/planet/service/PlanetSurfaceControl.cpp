@@ -1,4 +1,4 @@
-// Cohesive PlanetControl 3D surface landing, map sync, and teleport operations (311 lines).
+// Cohesive PlanetControl 3D surface landing, map sync, and teleport operations (308 lines).
 #include "camera/fn/CameraOperations.hpp"
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "planet/fn/BuildSurfacePlayerMarker.hpp"
@@ -223,9 +223,10 @@ PlanetControl::Result PlanetControl::setSurfaceMapOverlay(bool open) {
             view_ = engine::planetView::setViewSphericalAngles(view_, -geographic.longitudeDegrees * radiansPerDegree,
                                                                geographic.latitudeDegrees * radiansPerDegree);
         }
-        view_.flatMap = true;
-        view_ = engine::planetView::clampFlatMapView(view_, currentViewportAspectRatio());
-        surface_.flatMap = true;
+        if (view_.flatMap) {
+            view_ = engine::planetView::clampFlatMapView(view_, currentViewportAspectRatio());
+        }
+        surface_.flatMap = view_.flatMap;
     } else {
         surface_.flatMap = false;
     }
@@ -239,6 +240,9 @@ PlanetControl::Result PlanetControl::toggleSurfaceMapOverlay() {
 }
 
 PlanetControl::Result PlanetControl::setSurfaceFlatMap(bool enabled) {
+    if (surface_.active && enabled) {
+        view_.flatMap = true;
+    }
     return setSurfaceMapOverlay(enabled);
 }
 

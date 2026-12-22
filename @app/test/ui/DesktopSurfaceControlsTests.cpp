@@ -1,4 +1,4 @@
-// Cohesive 3D surface controls and in-game map test (~290 lines): double-click landing, compact HUD altitude
+// Cohesive 3D surface controls and in-game map test (315 lines): double-click landing, compact HUD altitude
 // and planet-center radial distance telemetry, flight/look controls, 2:1 map teleport, and Home/Help overlays.
 #include "camera/fn/OrbitalGlobeConstants.hpp"
 #include "planet-surface/schema/SurfaceFlashlightMode.hpp"
@@ -205,10 +205,37 @@ bool verifySurfaceControlsAndMapInteractions(render::device::GraphicsDevice& gra
         return fail("Second Double-Space failed to turn flight OFF.");
     }
 
-    // 8. Tab <-> Tab toggles In-Game 2:1 cover Map with zero black void, wheel zoom, 1:1 pan, & double-click teleport.
+    // 8. Tab <-> Tab cycles 3D <-> last-used map projection (Globe when landing from Globe, Flat Map after P),
+    //    with zero black void, wheel zoom, 1:1 pan, & double-click teleport.
     sendKeyDown(desktop, SDLK_TAB, SDL_KMOD_NONE, SDL_SCANCODE_TAB);
-    if (!scene.planet.surfaceFlatMap() || desktop.setupVisible() || !drawTestFrame(graphics, desktop, scene)) {
-        return fail("Tab failed to open In-Game 2:1 Map without touching setup.");
+    if (!scene.planet.surfaceMapOverlayOpen() || scene.planet.view().flatMap || scene.planet.surfaceState().flatMap ||
+        desktop.setupVisible() || !drawTestFrame(graphics, desktop, scene)) {
+        return fail("Tab after landing from Orbital Globe did not reopen Globe map overlay.");
+    }
+    sendKeyDown(desktop, SDLK_I, SDL_KMOD_NONE, SDL_SCANCODE_I);
+    if (!drawTestFrame(graphics, desktop, scene) ||
+        desktop.document()->GetElementById("mapMode")->GetInnerRML() != "Globe") {
+        return fail("Inspector #mapMode label did not reflect active Globe map projection.");
+    }
+    sendKeyDown(desktop, SDLK_I, SDL_KMOD_NONE, SDL_SCANCODE_I);
+    sendKeyDown(desktop, SDLK_TAB, SDL_KMOD_NONE, SDL_SCANCODE_TAB);
+    if (scene.planet.surfaceMapOverlayOpen() || !scene.planet.surfaceActive()) {
+        return fail("Tab from Globe map overlay failed to return to 3D surface.");
+    }
+    sendKeyDown(desktop, SDLK_TAB, SDL_KMOD_NONE, SDL_SCANCODE_TAB);
+    if (!scene.planet.surfaceMapOverlayOpen() || scene.planet.view().flatMap) {
+        return fail("Second Tab cycle failed to remember Globe projection.");
+    }
+    sendKeyDown(desktop, SDLK_P, SDL_KMOD_NONE, SDL_SCANCODE_P);
+    sendKeyDown(desktop, SDLK_I, SDL_KMOD_NONE, SDL_SCANCODE_I);
+    if (!scene.planet.surfaceFlatMap() || !scene.planet.surfaceState().flatMap || desktop.setupVisible() ||
+        !drawTestFrame(graphics, desktop, scene) ||
+        desktop.document()->GetElementById("mapMode")->GetInnerRML() != "Flat map") {
+        return fail("P inside Tab map overlay failed to switch to In-Game 2:1 Map.");
+    }
+    sendKeyDown(desktop, SDLK_I, SDL_KMOD_NONE, SDL_SCANCODE_I);
+    if (!drawTestFrame(graphics, desktop, scene)) {
+        return fail("Failed to close Inspector before 2:1 map interaction check.");
     }
     const auto mapViewport = desktop.planetViewport();
     const float aspectRatio = static_cast<float>(mapViewport.w) / static_cast<float>(std::max(1, mapViewport.h));

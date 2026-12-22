@@ -1,4 +1,4 @@
-// Cohesive planetary inspector UI formatter (~300 lines): formats active planetary state, atmosphere composition and
+// Cohesive planetary inspector UI formatter (296 lines): formats active planetary state, atmosphere composition and
 // greenhouse diagnostics, bolide activity, selected column readout, and layer-legend text for RmlUi.
 #include "ui/planet/fn/Inspector.hpp"
 
@@ -188,6 +188,7 @@ void displayInspector(Rml::ElementDocument& document, const PlanetFrame& frame, 
     element(document, "mapMode")
         .SetClass("chosen", frame.surface.active ? frame.surface.mapOverlayOpen : frame.view.flatMap);
     label(document, "globeMode", frame.surface.active ? "3D Surface" : "Globe");
+    label(document, "mapMode", frame.surface.active ? (frame.view.flatMap ? "Flat map" : "Globe") : "Flat map");
     for (const auto& [layer, layerKey] : planetLayers) {
         element(document, std::string{layerKey}).SetClass("chosen", frame.view.layer == layer);
     }

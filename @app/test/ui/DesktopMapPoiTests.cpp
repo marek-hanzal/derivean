@@ -1,4 +1,4 @@
-// Cohesive map POI, atlas labels, layers panel, Tab In-Game Map, and Incoming Bolide Watch Impact UI test (~375 lines).
+// Cohesive map POI, atlas labels, layers panel, Tab In-Game Map, and Incoming Bolide Watch Impact UI test (404 lines).
 #include "planet-poi/fn/ProjectPointsOfInterest.hpp"
 #include "ui/DesktopUiTestHelpers.hpp"
 
@@ -294,13 +294,26 @@ bool runMapPointOfInterestVerification(render::device::GraphicsDevice& graphics)
     }
     sendKeyDown(desktop, SDLK_F1, SDL_KMOD_NONE, SDL_SCANCODE_F1);
 
-    // 9. Incoming Bolide tracker on 2:1 Flat Map & Orbital Globe + popover + 1-click "Watch Impact (T-25s)" ->
+    // 9. Tab from 3D after teleporting from 3D Globe remembers Globe across Tab <-> Tab cycles; pressing P switches
+    //    back to 2:1 Flat Map for Incoming Bolide tracker verification + popover + 1-click "Watch Impact (T-25s)" ->
     //    Day-Time 3D lookout, live HUD countdown pill, 3D bolide voxel cluster, and permanent crater excavation!
     sendKeyDown(desktop, SDLK_TAB, SDL_KMOD_NONE, SDL_SCANCODE_TAB);
+    if (!scene.planet.surfaceMapOverlayOpen() || scene.planet.view().flatMap) {
+        return fail("Tab from 3D after 3D Globe teleport failed to remember Globe projection.");
+    }
+    sendKeyDown(desktop, SDLK_TAB, SDL_KMOD_NONE, SDL_SCANCODE_TAB);
+    if (scene.planet.surfaceMapOverlayOpen() || !scene.planet.surfaceActive()) {
+        return fail("Tab from remembered Globe map failed to return to 3D.");
+    }
+    sendKeyDown(desktop, SDLK_TAB, SDL_KMOD_NONE, SDL_SCANCODE_TAB);
+    if (!scene.planet.surfaceMapOverlayOpen() || scene.planet.view().flatMap) {
+        return fail("Tab cycle failed to keep remembered Globe projection.");
+    }
+    sendKeyDown(desktop, SDLK_P, SDL_KMOD_NONE, SDL_SCANCODE_P);
     sendKeyDown(desktop, SDLK_R, SDL_KMOD_NONE, SDL_SCANCODE_R);
     if (!scene.planet.surfaceMapOverlayOpen() || !scene.planet.view().flatMap ||
         !drawTestFrame(graphics, desktop, scene)) {
-        return fail("Failed to reopen 2:1 Flat Map for Incoming Bolide verification.");
+        return fail("Failed to switch to 2:1 Flat Map for Incoming Bolide verification.");
     }
     if (!desktop.incomingBolideMarkerVisible() || !desktop.document()->GetElementById("incomingBolidePin") ||
         !desktop.document()->GetElementById("incomingBolidePin")->IsVisible(true)) {
