@@ -11,16 +11,6 @@
 namespace derivean::simulation::crustalImpacts {
 namespace detail {
 
-// Disjoint-window evaluation of W(v) = innerSmoothstep(0.05, 0.65, v) * outerTaper((v - 1.15) / span).
-void evaluatePolygonalWarpWindow(double warpedRadius, double warpOuterLimit, double inverseWarpOuterSpan,
-                                 double& windowOut, double& derivativeOut) noexcept;
-
-// Inverts the exact area-linear forward radial map u^2 = v^2 * (1 + 2 * W(v) * P(theta)) and returns its polar
-// Jacobian J(u, theta) = (v/u) * (dv/du) so unmultiplied base crater height preserves flat floors and exact 2D volume.
-void invertAreaLinearPolygonalWarp(double ellipticalNormalizedRadius, double warpOuterLimit,
-                                   double inverseWarpOuterSpan, double scaledPolygonal, double& warpedRadiusOut,
-                                   double& radialPullbackJacobianOut) noexcept;
-
 [[nodiscard]] CraterProfileEvaluation evaluateCraterAftermathCoreAtPolar(
     const ImpactCraterRecord& crater, const PreparedObliqueCraterGeometry& geometry, double ellipticalNormalizedRadius,
     double cosineAngle, double sineAngle, double surfaceGravityMetersPerSecondSquared, double positiveEjectaVolumeScale,

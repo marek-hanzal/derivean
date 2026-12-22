@@ -80,4 +80,19 @@ inline void depositConservedFluidMassAndEnthalpyIntoCell(LocalSurfaceFlowPatch& 
     }
 }
 
+inline void writeOptionalFluidConservationOutputs(double netVolumeChangeCubicMeters, double netMassChangeKilograms,
+                                                  double netEnthalpyChangeJoules, double* netVolumeChangeCubicMetersOut,
+                                                  double* netMassChangeKilogramsOut,
+                                                  double* netEnthalpyChangeJoulesOut) noexcept {
+    if (netVolumeChangeCubicMetersOut != nullptr) {
+        *netVolumeChangeCubicMetersOut = netVolumeChangeCubicMeters;
+    }
+    if (netMassChangeKilogramsOut != nullptr) {
+        *netMassChangeKilogramsOut = netMassChangeKilograms;
+    }
+    if (netEnthalpyChangeJoulesOut != nullptr) {
+        *netEnthalpyChangeJoulesOut = netEnthalpyChangeJoules;
+    }
+}
+
 } // namespace derivean::engine::surfaceFlowPatch

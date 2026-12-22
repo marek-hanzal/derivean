@@ -1,58 +1,14 @@
-// Cohesive single-tile Arakawa C-grid momentum pre-step operators (~330 lines): cached per-edge Coriolis
-// rotation, Courant-bounded upwind momentum advection, and row-strip dispatch helpers.
 #include "surface-flow-patch/fn/AdvanceSurfaceFlowMomentumOperators.hpp"
 
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
-#include "surface-flow/constant/SurfaceFlowConstants.hpp"
+#include "surface-flow-patch/fn/SampleCenteredOrthogonalDischarge.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 
 namespace derivean::engine::surfaceFlowPatch {
 namespace {
-
-[[nodiscard]] double sampleCenteredOrthogonalDischarge(bool horizontalEdge, std::uint32_t row, std::uint32_t column,
-                                                       std::uint32_t side, std::span<const double> discharges,
-                                                       const TileFourBorderDischarges& borders) noexcept {
-    double sum = 0.0;
-    int count = 0;
-    if (horizontalEdge) {
-        if (row > 0U) {
-            sum += discharges[verticalInternalEdgeIndex(row - 1U, column, side)] +
-                   discharges[verticalInternalEdgeIndex(row - 1U, column + 1U, side)];
-            count += 2;
-        } else if (borders.north.valid()) {
-            sum += borders.north.readAxisAlignedDischarge(column) + borders.north.readAxisAlignedDischarge(column + 1U);
-            count += 2;
-        }
-        if (row + 1U < side) {
-            sum += discharges[verticalInternalEdgeIndex(row, column, side)] +
-                   discharges[verticalInternalEdgeIndex(row, column + 1U, side)];
-            count += 2;
-        } else if (borders.south.valid()) {
-            sum += borders.south.readAxisAlignedDischarge(column) + borders.south.readAxisAlignedDischarge(column + 1U);
-            count += 2;
-        }
-    } else {
-        if (column > 0U) {
-            sum += discharges[horizontalInternalEdgeIndex(row, column - 1U, side)] +
-                   discharges[horizontalInternalEdgeIndex(row + 1U, column - 1U, side)];
-            count += 2;
-        } else if (borders.west.valid()) {
-            sum += borders.west.readAxisAlignedDischarge(row) + borders.west.readAxisAlignedDischarge(row + 1U);
-            count += 2;
-        }
-        if (column + 1U < side) {
-            sum += discharges[horizontalInternalEdgeIndex(row, column, side)] +
-                   discharges[horizontalInternalEdgeIndex(row + 1U, column, side)];
-            count += 2;
-        } else if (borders.east.valid()) {
-            sum += borders.east.readAxisAlignedDischarge(row) + borders.east.readAxisAlignedDischarge(row + 1U);
-            count += 2;
-        }
-    }
-    return count > 0 ? (sum / static_cast<double>(count)) : 0.0;
-}
 
 [[nodiscard]] double evaluateUpwindDifference(double centerValue, double courantNumber, bool hasBackward,
                                               double backwardValue, bool hasForward, double forwardValue) noexcept {
@@ -67,68 +23,6 @@ namespace {
 
 } // namespace
 
-double computePairCellsWetDepthMeters(const simulation::surfaceFlow::SurfaceFlowCellState& firstCell,
-                                      const simulation::surfaceFlow::SurfaceFlowCellState& secondCell) noexcept {
-    if (firstCell.mobileDepthMeters <= simulation::surfaceFlow::defaultWettingThresholdMeters ||
-        secondCell.mobileDepthMeters <= simulation::surfaceFlow::defaultWettingThresholdMeters) {
-        return 0.0;
-    }
-    const double sill = std::max(firstCell.bedElevationMeters, secondCell.bedElevationMeters);
-    const double highestSurface = std::max(firstCell.bedElevationMeters + firstCell.mobileDepthMeters,
-                                           secondCell.bedElevationMeters + secondCell.mobileDepthMeters);
-    if (!(highestSurface > sill)) {
-        return 0.0;
-    }
-    return std::min(0.5 * (firstCell.mobileDepthMeters + secondCell.mobileDepthMeters), highestSurface - sill);
-}
-
-double computeSurfaceFlowEdgeWetDepth(const LocalSurfaceFlowPatch& patch, std::size_t firstIndex,
-                                      std::size_t secondIndex) noexcept {
-    return computePairCellsWetDepthMeters(patch.state.cells[firstIndex], patch.state.cells[secondIndex]);
-}
-
-void ensureTileCoriolisRotationCache(std::span<const glm::dvec3> cellDirectionsUnit, std::uint32_t gridSideCells,
-                                     std::size_t internalEdgeCount, double planetSpinAngularVelocityRadiansPerSecond,
-                                     double substepSeconds, TileCoriolisRotationCache& cacheInOut) {
-    if (gridSideCells < 2U || cellDirectionsUnit.size() < static_cast<std::size_t>(gridSideCells) * gridSideCells) {
-        return;
-    }
-    if (cacheInOut.gridSideCells == gridSideCells &&
-        cacheInOut.spinAngularVelocityRadiansPerSecond == planetSpinAngularVelocityRadiansPerSecond &&
-        cacheInOut.substepSeconds == substepSeconds && cacheInOut.edgeCosineFactors.size() == internalEdgeCount &&
-        cacheInOut.edgeSineFactors.size() == internalEdgeCount) {
-        return;
-    }
-    cacheInOut.gridSideCells = gridSideCells;
-    cacheInOut.spinAngularVelocityRadiansPerSecond = planetSpinAngularVelocityRadiansPerSecond;
-    cacheInOut.substepSeconds = substepSeconds;
-    cacheInOut.edgeCosineFactors.resize(internalEdgeCount);
-    cacheInOut.edgeSineFactors.resize(internalEdgeCount);
-    const std::uint32_t side = gridSideCells;
-    for (std::uint32_t row = 0U; row < side; ++row) {
-        const std::size_t rowOffset = static_cast<std::size_t>(row) * side;
-        for (std::uint32_t column = 0U; column < side; ++column) {
-            const std::size_t cellIndex = rowOffset + column;
-            if (column + 1U < side) {
-                const std::size_t edgeIndex = horizontalInternalEdgeIndex(row, column, side);
-                const double latitudeSine =
-                    0.5 * (cellDirectionsUnit[cellIndex].y + cellDirectionsUnit[cellIndex + 1U].y);
-                const double angle = 2.0 * planetSpinAngularVelocityRadiansPerSecond * latitudeSine * substepSeconds;
-                cacheInOut.edgeCosineFactors[edgeIndex] = std::cos(angle);
-                cacheInOut.edgeSineFactors[edgeIndex] = std::sin(angle);
-            }
-            if (row + 1U < side) {
-                const std::size_t edgeIndex = verticalInternalEdgeIndex(row, column, side);
-                const double latitudeSine =
-                    0.5 * (cellDirectionsUnit[cellIndex].y + cellDirectionsUnit[cellIndex + side].y);
-                const double angle = 2.0 * planetSpinAngularVelocityRadiansPerSecond * latitudeSine * substepSeconds;
-                cacheInOut.edgeCosineFactors[edgeIndex] = std::cos(angle);
-                cacheInOut.edgeSineFactors[edgeIndex] = std::sin(angle);
-            }
-        }
-    }
-}
-
 void advanceTileRowStripMomentumOperators(std::span<const simulation::surfaceFlow::SurfaceFlowCellState> tileCells,
                                           std::span<const glm::dvec3> cellDirectionsUnit,
                                           std::span<const simulation::surfaceFlow::SurfaceFlowEdge> tileInternalEdges,
@@ -142,61 +36,10 @@ void advanceTileRowStripMomentumOperators(std::span<const simulation::surfaceFlo
     const std::uint32_t side = gridSideCells;
     const std::uint32_t clampedEndRow = std::min(endRow, side);
     if (runCoriolisPhase) {
-        if (!applyCoriolis) {
-            return;
-        }
-        const bool useCachedRotationFactors =
-            coriolisCache != nullptr && coriolisCache->gridSideCells == side &&
-            coriolisCache->spinAngularVelocityRadiansPerSecond == planetSpinAngularVelocityRadiansPerSecond &&
-            coriolisCache->substepSeconds == substepSeconds &&
-            coriolisCache->edgeCosineFactors.size() == readInternalDischarges.size() &&
-            coriolisCache->edgeSineFactors.size() == readInternalDischarges.size();
-        for (std::uint32_t row = beginRow; row < clampedEndRow; ++row) {
-            for (std::uint32_t column = 0U; column < side; ++column) {
-                const std::size_t cellIndex = static_cast<std::size_t>(row) * side + column;
-                if (column + 1U < side &&
-                    computePairCellsWetDepthMeters(tileCells[cellIndex], tileCells[cellIndex + 1U]) > 0.0) {
-                    const std::size_t edgeIndex = horizontalInternalEdgeIndex(row, column, side);
-                    double cosineFactor = 1.0;
-                    double sineFactor = 0.0;
-                    if (useCachedRotationFactors) {
-                        cosineFactor = coriolisCache->edgeCosineFactors[edgeIndex];
-                        sineFactor = coriolisCache->edgeSineFactors[edgeIndex];
-                    } else {
-                        const double latitudeSine =
-                            0.5 * (cellDirectionsUnit[cellIndex].y + cellDirectionsUnit[cellIndex + 1U].y);
-                        const double angle =
-                            2.0 * planetSpinAngularVelocityRadiansPerSecond * latitudeSine * substepSeconds;
-                        cosineFactor = std::cos(angle);
-                        sineFactor = std::sin(angle);
-                    }
-                    const double eastDischarge = readInternalDischarges[edgeIndex];
-                    const double southDischarge = sampleCenteredOrthogonalDischarge(
-                        true, row, column, side, readInternalDischarges, borderDischarges);
-                    writeInternalDischarges[edgeIndex] = cosineFactor * eastDischarge - sineFactor * southDischarge;
-                }
-                if (row + 1U < side &&
-                    computePairCellsWetDepthMeters(tileCells[cellIndex], tileCells[cellIndex + side]) > 0.0) {
-                    const std::size_t edgeIndex = verticalInternalEdgeIndex(row, column, side);
-                    double cosineFactor = 1.0;
-                    double sineFactor = 0.0;
-                    if (useCachedRotationFactors) {
-                        cosineFactor = coriolisCache->edgeCosineFactors[edgeIndex];
-                        sineFactor = coriolisCache->edgeSineFactors[edgeIndex];
-                    } else {
-                        const double latitudeSine =
-                            0.5 * (cellDirectionsUnit[cellIndex].y + cellDirectionsUnit[cellIndex + side].y);
-                        const double angle =
-                            2.0 * planetSpinAngularVelocityRadiansPerSecond * latitudeSine * substepSeconds;
-                        cosineFactor = std::cos(angle);
-                        sineFactor = std::sin(angle);
-                    }
-                    const double southDischarge = readInternalDischarges[edgeIndex];
-                    const double eastDischarge = sampleCenteredOrthogonalDischarge(
-                        false, row, column, side, readInternalDischarges, borderDischarges);
-                    writeInternalDischarges[edgeIndex] = sineFactor * eastDischarge + cosineFactor * southDischarge;
-                }
-            }
+        if (applyCoriolis) {
+            advanceTileRowStripCoriolisRotation(
+                tileCells, cellDirectionsUnit, readInternalDischarges, writeInternalDischarges, borderDischarges, side,
+                beginRow, clampedEndRow, planetSpinAngularVelocityRadiansPerSecond, substepSeconds, coriolisCache);
         }
         return;
     }
@@ -207,7 +50,8 @@ void advanceTileRowStripMomentumOperators(std::span<const simulation::surfaceFlo
             const std::size_t cellIndex = static_cast<std::size_t>(row) * side + column;
             if (column + 1U < side) {
                 const std::size_t edgeIndex = horizontalInternalEdgeIndex(row, column, side);
-                const double wetDepth = computePairCellsWetDepthMeters(tileCells[cellIndex], tileCells[cellIndex + 1U]);
+                const double wetDepth =
+                    computePairCellsWetDepthMetersInline(tileCells[cellIndex], tileCells[cellIndex + 1U]);
                 if (wetDepth > 0.0) {
                     const double spacing = std::max(tileInternalEdges[edgeIndex].centerDistanceMeters, 1.0e-3);
                     const double eastDischarge = readInternalDischarges[edgeIndex];
@@ -244,7 +88,7 @@ void advanceTileRowStripMomentumOperators(std::span<const simulation::surfaceFlo
             if (row + 1U < side) {
                 const std::size_t edgeIndex = verticalInternalEdgeIndex(row, column, side);
                 const double wetDepth =
-                    computePairCellsWetDepthMeters(tileCells[cellIndex], tileCells[cellIndex + side]);
+                    computePairCellsWetDepthMetersInline(tileCells[cellIndex], tileCells[cellIndex + side]);
                 if (wetDepth > 0.0) {
                     const double spacing = std::max(tileInternalEdges[edgeIndex].centerDistanceMeters, 1.0e-3);
                     const double southDischarge = readInternalDischarges[edgeIndex];

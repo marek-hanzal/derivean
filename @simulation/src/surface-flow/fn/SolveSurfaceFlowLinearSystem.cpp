@@ -1,10 +1,9 @@
-// Cohesive SPD PCG solver (~303 lines): flat CSR SpMV+dot fusion, Notay (2010) algebraic aggregation
-// multigrid dispatch for stiff high-contrast matrices, and deterministic fixed-chunk reductions (1T == NT).
 #include "surface-flow/fn/SolveSurfaceFlowLinearSystem.hpp"
 
 #include "matter/fn/MaterialTotals.hpp"
 #include "surface-flow/constant/SurfaceFlowConstants.hpp"
 #include "surface-flow/fn/SurfaceFlowAlgebraicMultigrid.hpp"
+#include "surface-flow/fn/SurfaceFlowCompressedMatrix.hpp"
 #include "surface-flow/fn/SurfaceFlowDispatch.hpp"
 
 #include <algorithm>
@@ -13,108 +12,6 @@
 #include <format>
 
 namespace derivean::simulation::surfaceFlow {
-namespace {
-
-[[nodiscard]] double sumChunkPartials(std::span<const double> chunkPartials) noexcept {
-    // Strict ordered reduction across fixed chunks guarantees bitwise 1T == NT equality.
-    world::CompensatedSum total{};
-    for (double value : chunkPartials) {
-        world::accumulate(total, value);
-    }
-    return world::combined(total);
-}
-
-void ensurePreparedCompressedMatrix(const SurfaceFlowGraph& graph, std::span<const double> edgeWeights,
-                                    SurfaceFlowWorkspace& workspace, core::WorkQueue* workQueue) {
-    const std::size_t cellCount = graph.cellAreasSquareMeters.size();
-    const std::size_t totalIncidences = graph.cellEdgeIndices.size();
-    if (workspace.hasPreparedCompressedMatrix && workspace.compressedRowOffsets.size() == cellCount + 1U &&
-        workspace.compressedNeighborCells.size() == totalIncidences &&
-        workspace.compressedNeighborWeights.size() == totalIncidences) {
-        return;
-    }
-    workspace.compressedRowOffsets.resize(cellCount + 1U);
-    workspace.compressedNeighborCells.resize(totalIncidences);
-    workspace.compressedNeighborWeights.resize(totalIncidences);
-
-    const auto* edgesData = graph.edges.data();
-    const auto* offsetsData = graph.cellEdgeOffsets.data();
-    const auto* edgeIndicesData = graph.cellEdgeIndices.data();
-    dispatchSurfaceFlowChunks(cellCount, parallelCellChunkSize, workQueue, [&](std::size_t chunkIndex) {
-        const std::size_t begin = chunkIndex * parallelCellChunkSize;
-        const std::size_t end = std::min(begin + parallelCellChunkSize, cellCount);
-        for (std::size_t row = begin; row < end; ++row) {
-            const std::uint32_t incidenceBegin = offsetsData[row];
-            const std::uint32_t incidenceEnd = offsetsData[row + 1U];
-            workspace.compressedRowOffsets[row] = static_cast<std::size_t>(incidenceBegin);
-            for (std::uint32_t incidence = incidenceBegin; incidence < incidenceEnd; ++incidence) {
-                const std::uint32_t edgeIndex = edgeIndicesData[incidence];
-                const auto& edge = edgesData[edgeIndex];
-                workspace.compressedNeighborCells[incidence] =
-                    edge.firstCellIndex == static_cast<std::uint32_t>(row) ? edge.secondCellIndex : edge.firstCellIndex;
-                workspace.compressedNeighborWeights[incidence] = edgeWeights[edgeIndex];
-            }
-            std::uint32_t* rowNeighbors = workspace.compressedNeighborCells.data() + incidenceBegin;
-            double* rowWeights = workspace.compressedNeighborWeights.data() + incidenceBegin;
-            const std::size_t rowDegree = static_cast<std::size_t>(incidenceEnd - incidenceBegin);
-            for (std::size_t index = 1U; index < rowDegree; ++index) {
-                const std::uint32_t keyCell = rowNeighbors[index];
-                const double keyWeight = rowWeights[index];
-                std::size_t position = index;
-                while (position > 0U && rowNeighbors[position - 1U] > keyCell) {
-                    rowNeighbors[position] = rowNeighbors[position - 1U];
-                    rowWeights[position] = rowWeights[position - 1U];
-                    --position;
-                }
-                rowNeighbors[position] = keyCell;
-                rowWeights[position] = keyWeight;
-            }
-        }
-    });
-    workspace.compressedRowOffsets[cellCount] = totalIncidences;
-}
-
-[[nodiscard]] double multiplyCompressedSystemMatrixAndDot(
-    std::span<const double> diagonalEntries, std::span<const std::size_t> rowOffsets,
-    std::span<const std::uint32_t> neighborCells, std::span<const double> neighborWeights,
-    std::span<const double> inputVector, std::span<double> outputVector, std::vector<double>* chunkPartials,
-    core::WorkQueue* workQueue) {
-    const std::size_t cellCount = diagonalEntries.size();
-    if (chunkPartials != nullptr) {
-        const std::size_t chunkCount = (cellCount + parallelCellChunkSize - 1U) / parallelCellChunkSize;
-        chunkPartials->resize(chunkCount);
-    }
-    const double* diagonals = diagonalEntries.data();
-    const std::size_t* offsets = rowOffsets.data();
-    const std::uint32_t* neighbors = neighborCells.data();
-    const double* weights = neighborWeights.data();
-    const double* input = inputVector.data();
-    double* output = outputVector.data();
-
-    dispatchSurfaceFlowChunks(cellCount, parallelCellChunkSize, workQueue, [&](std::size_t chunkIndex) {
-        const std::size_t begin = chunkIndex * parallelCellChunkSize;
-        const std::size_t end = std::min(begin + parallelCellChunkSize, cellCount);
-        world::CompensatedSum localDot{};
-        for (std::size_t row = begin; row < end; ++row) {
-            double rowValue = diagonals[row] * input[row];
-            const std::size_t slotBegin = offsets[row];
-            const std::size_t slotEnd = offsets[row + 1U];
-            for (std::size_t slot = slotBegin; slot < slotEnd; ++slot) {
-                rowValue -= weights[slot] * input[neighbors[slot]];
-            }
-            output[row] = rowValue;
-            if (chunkPartials != nullptr) {
-                world::accumulate(localDot, input[row] * rowValue);
-            }
-        }
-        if (chunkPartials != nullptr) {
-            (*chunkPartials)[chunkIndex] = world::combined(localDot);
-        }
-    });
-    return chunkPartials != nullptr ? sumChunkPartials(*chunkPartials) : 0.0;
-}
-
-} // namespace
 
 std::expected<std::uint32_t, std::string> solveSurfaceFlowLinearSystem(
     const SurfaceFlowGraph& graph, std::span<const double> diagonalEntriesSquareMeters,
@@ -129,7 +26,7 @@ std::expected<std::uint32_t, std::string> solveSurfaceFlowLinearSystem(
     }
     // Avoid thread-pool dispatch overhead on tiny grids while keeping identical fixed-chunk summation order (1T == NT).
     core::WorkQueue* activeWorkQueue = cellCount >= 8192U ? workQueue : nullptr;
-    ensurePreparedCompressedMatrix(graph, edgeMatrixWeightsSquareMeters, workspace, activeWorkQueue);
+    detail::ensurePreparedCompressedMatrix(graph, edgeMatrixWeightsSquareMeters, workspace, activeWorkQueue);
     workspace.hasPreparedCompressedMatrix = false;
 
     workspace.deltaDepthMeters.assign(cellCount, 0.0);
@@ -199,7 +96,7 @@ std::expected<std::uint32_t, std::string> solveSurfaceFlowLinearSystem(
         }
         workspace.chunkPartialSums[chunkIndex] = world::combined(localDot);
     });
-    const double initialResidualMagnitudeSquared = sumChunkPartials(workspace.chunkPartialSums);
+    const double initialResidualMagnitudeSquared = detail::sumSurfaceFlowChunkPartials(workspace.chunkPartialSums);
     if (!std::isfinite(initialResidualMagnitudeSquared) || initialResidualMagnitudeSquared < 0.0) {
         return std::unexpected("Surface-flow linear solver encountered non-finite initial residual magnitude");
     }
@@ -218,10 +115,10 @@ std::expected<std::uint32_t, std::string> solveSurfaceFlowLinearSystem(
         }
         if (iteration > 0U && (iteration % 128U) == 0U) {
             // Periodic exact residual refresh and restart eliminate binary64 drift on stiff heterogeneous graphs.
-            (void)multiplyCompressedSystemMatrixAndDot(diagonalEntriesSquareMeters, workspace.compressedRowOffsets,
-                                                       workspace.compressedNeighborCells,
-                                                       workspace.compressedNeighborWeights, workspace.deltaDepthMeters,
-                                                       workspace.matrixProduct, nullptr, activeWorkQueue);
+            (void)detail::multiplyCompressedSystemMatrixAndDot(
+                diagonalEntriesSquareMeters, workspace.compressedRowOffsets, workspace.compressedNeighborCells,
+                workspace.compressedNeighborWeights, workspace.deltaDepthMeters, workspace.matrixProduct, nullptr,
+                activeWorkQueue);
             dispatchSurfaceFlowChunks(cellCount, parallelCellChunkSize, activeWorkQueue, [&](std::size_t chunkIndex) {
                 const std::size_t begin = chunkIndex * parallelCellChunkSize;
                 const std::size_t end = std::min(begin + parallelCellChunkSize, cellCount);
@@ -236,7 +133,7 @@ std::expected<std::uint32_t, std::string> solveSurfaceFlowLinearSystem(
                 }
                 workspace.chunkPartialSums[chunkIndex] = world::combined(localDot);
             });
-            residualPreconditionedDot = sumChunkPartials(workspace.chunkPartialSums);
+            residualPreconditionedDot = detail::sumSurfaceFlowChunkPartials(workspace.chunkPartialSums);
             if (!std::isfinite(residualPreconditionedDot) || residualPreconditionedDot < 0.0) {
                 return std::unexpected("Surface-flow linear solver encountered invalid refreshed residual");
             }
@@ -245,7 +142,7 @@ std::expected<std::uint32_t, std::string> solveSurfaceFlowLinearSystem(
             }
         }
 
-        const double curvature = multiplyCompressedSystemMatrixAndDot(
+        const double curvature = detail::multiplyCompressedSystemMatrixAndDot(
             diagonalEntriesSquareMeters, workspace.compressedRowOffsets, workspace.compressedNeighborCells,
             workspace.compressedNeighborWeights, workspace.searchDirection, workspace.matrixProduct,
             &workspace.chunkPartialSums, activeWorkQueue);
@@ -271,7 +168,7 @@ std::expected<std::uint32_t, std::string> solveSurfaceFlowLinearSystem(
             }
             workspace.chunkPartialSums[chunkIndex] = world::combined(localDot);
         });
-        const double nextResidualDot = sumChunkPartials(workspace.chunkPartialSums);
+        const double nextResidualDot = detail::sumSurfaceFlowChunkPartials(workspace.chunkPartialSums);
         if (!std::isfinite(nextResidualDot) || nextResidualDot < 0.0) {
             return std::unexpected("Surface-flow linear solver encountered invalid preconditioned residual");
         }

@@ -1,0 +1,135 @@
+#include "surface-flow-patch/fn/InjectSeismicFlowCoupling.hpp"
+
+#include "matter/fn/MaterialTotals.hpp"
+#include "surface-bolides/fn/DepositedBolideVoxelGrid.hpp"
+#include "surface-flow-patch/fn/InterDomainSeamFluxExchange.hpp"
+#include "surface-flow-patch/fn/TransferSurfaceFlowCellMassAndEnthalpy.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <glm/vec2.hpp>
+#include <vector>
+
+namespace derivean::engine::surfaceFlowPatch {
+
+bool injectEmergentFissureMeltAcrossSurfaceFlowPatches(
+    std::span<LocalSurfaceFlowPatch*> patches, const seismicMechanics::PersistentSeismicFissureEdit& fissure,
+    const seismicMechanics::ConservedFissureMeltTransaction& transaction, double* transferredMassKilogramsOut,
+    double* transferredEnthalpyJoulesOut,
+    std::unordered_map<std::uint32_t, seismicMechanics::SubsurfaceMeltDonorReservoir>* donorLedgerForRollback) {
+    if (transferredMassKilogramsOut != nullptr) {
+        *transferredMassKilogramsOut = 0.0;
+    }
+    if (transferredEnthalpyJoulesOut != nullptr) {
+        *transferredEnthalpyJoulesOut = 0.0;
+    }
+    if (fissure.meltTransferredToSurfaceFlow || !transaction.authorized ||
+        !(transaction.withdrawnVolumeCubicMeters > 0.0) || !(transaction.withdrawnMassKilograms > 0.0)) {
+        return false;
+    }
+    const auto rejectAndRollback = [&]() -> bool {
+        if (donorLedgerForRollback != nullptr) {
+            seismicMechanics::rollbackSubsurfaceMeltToDonorLedger(*donorLedgerForRollback, transaction);
+        }
+        return false;
+    };
+    if (!fissure.hasEmergentMelt || !(transaction.meltTemperatureKelvin >= transaction.solidusTemperatureKelvin)) {
+        return rejectAndRollback();
+    }
+    const std::vector<LocalSurfaceFlowPatch*> activePatches = collectUniqueActiveSurfaceFlowPatches(patches);
+    if (activePatches.empty()) {
+        return rejectAndRollback();
+    }
+
+    struct FootprintCell {
+        std::size_t patchIndex = 0U;
+        std::size_t cellIndex = 0U;
+        double weightedArea = 0.0;
+    };
+
+    std::vector<FootprintCell> footprintCells;
+    world::CompensatedSum totalWeightedAreaSum{};
+    for (std::size_t patchIndex = 0U; patchIndex < activePatches.size(); ++patchIndex) {
+        LocalSurfaceFlowPatch& patch = *activePatches[patchIndex];
+        const std::size_t cellCount = patch.state.cells.size();
+        for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            glm::dvec2 localTangentMeters{0.0, 0.0};
+            if (!surfaceBolides::projectDirectionToPatchChartMeters(
+                    fissure.strikeAxisUnit, fissure.centerDirectionUnit, fissure.crossAxisUnit,
+                    patch.cellDirectionsUnit[cellIndex], fissure.planetRadiusMeters, localTangentMeters)) {
+                continue;
+            }
+            const double normalizedAlong = std::abs(localTangentMeters.x) / std::max(fissure.halfLengthMeters, 1.0);
+            const double crossThreshold = std::max(fissure.maximumHalfWidthMeters, 0.65 * patch.cellSpacingMeters);
+            if (normalizedAlong >= 1.0 || std::abs(localTangentMeters.y) > crossThreshold) {
+                continue;
+            }
+            const double tipWeight = std::sqrt(std::max(0.0, 1.0 - normalizedAlong * normalizedAlong));
+            const double weightedArea = tipWeight * patch.sharedGraph->cellAreasSquareMeters[cellIndex];
+            if (weightedArea > 0.0) {
+                world::accumulate(totalWeightedAreaSum, weightedArea);
+                footprintCells.push_back({patchIndex, cellIndex, weightedArea});
+            }
+        }
+    }
+
+    const double totalWeightedArea = world::combined(totalWeightedAreaSum);
+    if (!(totalWeightedArea > 0.0) || footprintCells.empty()) {
+        return rejectAndRollback();
+    }
+
+    std::vector<bool> patchModified(activePatches.size(), false);
+    world::CompensatedSum transferredMassCheck{};
+    world::CompensatedSum transferredEnthalpyCheck{};
+    for (const auto& entry : footprintCells) {
+        LocalSurfaceFlowPatch& patch = *activePatches[entry.patchIndex];
+        auto& cell = patch.state.cells[entry.cellIndex];
+        const double share = entry.weightedArea / totalWeightedArea;
+        const double preMass = computeSurfaceFlowCellMassKilograms(patch, entry.cellIndex);
+        const double preEnthalpy = computeSurfaceFlowCellEnthalpyJoules(patch, entry.cellIndex);
+        if (!(preMass > 0.0)) {
+            cell.solidusTemperatureKelvin = transaction.solidusTemperatureKelvin;
+            cell.liquidusTemperatureKelvin =
+                std::max(transaction.liquidusTemperatureKelvin, transaction.solidusTemperatureKelvin + 50.0);
+            cell.specificHeatCapacityJoulesPerKilogramKelvin = transaction.specificHeatJoulesPerKilogramKelvin;
+            cell.latentHeatOfFusionJoulesPerKilogram = transaction.latentHeatOfFusionJoulesPerKilogram;
+            cell.densityKilogramsPerCubicMeter = transaction.densityKilogramsPerCubicMeter;
+        }
+        depositConservedFluidMassAndEnthalpyIntoCell(
+            patch, entry.cellIndex, transaction.withdrawnVolumeCubicMeters * share,
+            transaction.withdrawnMassKilograms * share, transaction.withdrawnEnthalpyJoules * share);
+        const double postMass = computeSurfaceFlowCellMassKilograms(patch, entry.cellIndex);
+        const double postEnthalpy = computeSurfaceFlowCellEnthalpyJoules(patch, entry.cellIndex);
+        world::accumulate(transferredMassCheck, postMass - preMass);
+        world::accumulate(transferredEnthalpyCheck, postEnthalpy - preEnthalpy);
+        patchModified[entry.patchIndex] = true;
+    }
+
+    for (std::size_t patchIndex = 0U; patchIndex < activePatches.size(); ++patchIndex) {
+        if (patchModified[patchIndex]) {
+            activePatches[patchIndex]->hasExternalPhysicalInput = true;
+            markCommittedTileStateDigest(*activePatches[patchIndex]);
+        }
+    }
+    if (transferredMassKilogramsOut != nullptr) {
+        *transferredMassKilogramsOut = world::combined(transferredMassCheck);
+    }
+    if (transferredEnthalpyJoulesOut != nullptr) {
+        *transferredEnthalpyJoulesOut = world::combined(transferredEnthalpyCheck);
+    }
+    return true;
+}
+
+bool injectEmergentFissureMeltIntoSurfaceFlowPatch(
+    LocalSurfaceFlowPatch& patch, const seismicMechanics::PersistentSeismicFissureEdit& fissure,
+    const seismicMechanics::ConservedFissureMeltTransaction& transaction, double* transferredMassKilogramsOut,
+    double* transferredEnthalpyJoulesOut,
+    std::unordered_map<std::uint32_t, seismicMechanics::SubsurfaceMeltDonorReservoir>* donorLedgerForRollback) {
+    LocalSurfaceFlowPatch* singlePatch = &patch;
+    return injectEmergentFissureMeltAcrossSurfaceFlowPatches(std::span{&singlePatch, 1U}, fissure, transaction,
+                                                             transferredMassKilogramsOut, transferredEnthalpyJoulesOut,
+                                                             donorLedgerForRollback);
+}
+
+} // namespace derivean::engine::surfaceFlowPatch

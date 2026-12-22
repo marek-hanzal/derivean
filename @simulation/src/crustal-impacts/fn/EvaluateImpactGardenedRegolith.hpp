@@ -24,11 +24,6 @@ namespace detail {
 [[nodiscard]] double computeVertexGardenedRegolithStrength(const ImpactCraterCatalog& catalog,
                                                            std::uint32_t cellIndex) noexcept;
 
-// Computes the fraction of surviving gardened regolith formed strictly AFTER a surface flood of floodBurialDepthMeters.
-[[nodiscard]] double computeVertexPostFloodGardenedRegolithStrength(const ImpactCraterCatalog& catalog,
-                                                                    std::uint32_t cellIndex,
-                                                                    double floodBurialDepthMeters) noexcept;
-
 } // namespace detail
 
 using detail::computeVertexGardenedRegolithStrength;

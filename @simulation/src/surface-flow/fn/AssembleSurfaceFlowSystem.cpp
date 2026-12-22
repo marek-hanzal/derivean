@@ -3,6 +3,7 @@
 #include "matter/fn/MaterialTotals.hpp"
 #include "rheology/fn/ShearViscosity.hpp"
 #include "surface-flow/constant/SurfaceFlowConstants.hpp"
+#include "surface-flow/fn/SurfaceFlowCompressedMatrix.hpp"
 #include "surface-flow/fn/SurfaceFlowDispatch.hpp"
 
 #include <algorithm>
@@ -15,21 +16,6 @@ namespace {
 [[nodiscard]] double computeCellHeadMeters(const SurfaceFlowCellState& cell) noexcept {
     const double safeGravity = std::max(cell.gravityMetersPerSecondSquared, 1.0e-6);
     return cell.bedElevationMeters + cell.mobileDepthMeters + cell.tidalPotentialJoulesPerKilogram / safeGravity;
-}
-
-void sortCompressedRowEntries(std::uint32_t* neighborCells, double* neighborWeights, std::size_t count) noexcept {
-    for (std::size_t index = 1U; index < count; ++index) {
-        const std::uint32_t keyCell = neighborCells[index];
-        const double keyWeight = neighborWeights[index];
-        std::size_t position = index;
-        while (position > 0U && neighborCells[position - 1U] > keyCell) {
-            neighborCells[position] = neighborCells[position - 1U];
-            neighborWeights[position] = neighborWeights[position - 1U];
-            --position;
-        }
-        neighborCells[position] = keyCell;
-        neighborWeights[position] = keyWeight;
-    }
 }
 
 } // namespace
@@ -239,9 +225,9 @@ void assembleSurfaceFlowSystem(const SurfaceFlowGraph& graph, const SurfaceFlowS
                                                                                  : edge.firstCellIndex;
                 workspace.compressedNeighborWeights[incidence] = weight;
             }
-            sortCompressedRowEntries(workspace.compressedNeighborCells.data() + incidenceBegin,
-                                     workspace.compressedNeighborWeights.data() + incidenceBegin,
-                                     static_cast<std::size_t>(incidenceEnd - incidenceBegin));
+            detail::sortCompressedRowEntries(workspace.compressedNeighborCells.data() + incidenceBegin,
+                                             workspace.compressedNeighborWeights.data() + incidenceBegin,
+                                             static_cast<std::size_t>(incidenceEnd - incidenceBegin));
             workspace.diagonalEntriesSquareMeters[cellIndex] = diagonal;
             workspace.rightHandSideCubicMeters[cellIndex] = rightHandSide;
         }

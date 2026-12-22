@@ -11,11 +11,9 @@
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <vector>
 
 namespace derivean::simulation::columnTectonics::detail {
 
@@ -55,15 +53,8 @@ PlateDrivingForcePreparation preparePlateDrivingForcesAndWarmStart(const planetC
     workspace.chunkDragChangedCellCount.resize(cellChunkCount);
     workspace.membraneWorkspace.ensureGeometry(grid);
 
-    std::array<std::uint8_t, planetColumns::deterministicStackChunkCapacity> stackChunkHasMotion{};
-    std::vector<std::uint8_t> heapChunkHasMotion;
-    std::uint8_t* chunkHasCommittedMotion = stackChunkHasMotion.data();
-    if (cellChunkCount > planetColumns::deterministicStackChunkCapacity) {
-        heapChunkHasMotion.assign(cellChunkCount, 0U);
-        chunkHasCommittedMotion = heapChunkHasMotion.data();
-    } else {
-        std::fill_n(chunkHasCommittedMotion, cellChunkCount, std::uint8_t{0U});
-    }
+    planetColumns::DeterministicChunkBuffer<std::uint8_t> chunkHasCommittedMotionBuffer(cellChunkCount, 0U);
+    std::uint8_t* chunkHasCommittedMotion = chunkHasCommittedMotionBuffer.data();
 
     planetColumns::dispatchDeterministicChunks(
         cellCount, adaptiveCellChunkSize, workQueue,

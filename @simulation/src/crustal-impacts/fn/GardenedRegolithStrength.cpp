@@ -1,4 +1,5 @@
 #include "crustal-impacts/fn/EvaluateImpactGardenedRegolith.hpp"
+#include "crustal-impacts/fn/GardenedRegolithInternal.hpp"
 
 #include "crustal-impacts/fn/EvaluateFreshCraterShape.hpp"
 

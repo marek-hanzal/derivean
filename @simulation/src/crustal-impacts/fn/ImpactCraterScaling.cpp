@@ -1,61 +1,15 @@
-// Cohesive crater morphometry quadrature & unified broken power-law impact flux scaling (398 lines): exact Brown
-// (2002) scaling below 100 m joined continuously in cumulative rate to Stuart & Binzel (2004) / Neukum (2001) above,
-// Safronov gravitational focusing relative to Earth, and exact Gauss-Legendre linearity factorization (< 1e-14).
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
 
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
-#include "crustal-impacts/fn/EvaluateImpactCraterProfile.hpp"
+#include "crustal-impacts/fn/EvaluateFreshCraterShape.hpp"
+#include "crustal-impacts/fn/ImpactCraterQuadratureInternal.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <numbers>
 
 namespace derivean::simulation::crustalImpacts {
 namespace {
-
-// 16-point Gauss-Legendre quadrature nodes and weights on [-1, 1] (Abramowitz & Stegun Table 25.4).
-constexpr std::array<double, 16U> gaussLegendreNodes{
-    -0.98940093499164993260, -0.94457502307323257608, -0.86563120238783174388, -0.75540440835500303390,
-    -0.61787624440264374845, -0.45801677765722738634, -0.28160355077925891323, -0.09501250983763744019,
-    0.09501250983763744019,  0.28160355077925891323,  0.45801677765722738634,  0.61787624440264374845,
-    0.75540440835500303390,  0.86563120238783174388,  0.94457502307323257608,  0.98940093499164993260,
-};
-constexpr std::array<double, 16U> gaussLegendreWeights{
-    0.02715245941175409485, 0.06225352393864789286, 0.09515851168249278481, 0.12462897125553387205,
-    0.14959598881657673208, 0.16915651939500253819, 0.18260341504492358887, 0.18945061045506849629,
-    0.18945061045506849629, 0.18260341504492358887, 0.16915651939500253819, 0.14959598881657673208,
-    0.12462897125553387205, 0.09515851168249278481, 0.06225352393864789286, 0.02715245941175409485,
-};
-
-// Piecewise-smooth Gauss-Legendre integration across each C^infinity subinterval of the crater profile:
-// [0, 0.48], [0.48, 0.50], [0.50, 0.96], [0.96, 1.00], [1.00, 1.04], [1.04, 1.15], [1.15, outerRadiusMultiple].
-template <typename Integrand>
-[[nodiscard]] double integrateRadialProfileSegments(double outerRadiusMultiple, Integrand&& integrand) noexcept {
-    const std::array<double, 8U> breakPoints{0.0, 0.48, 0.50, 0.96, 1.00, 1.04, 1.15, outerRadiusMultiple};
-    double integralSum = 0.0;
-    for (std::size_t segment = 0U; segment + 1U < breakPoints.size(); ++segment) {
-        const double lower = breakPoints[segment];
-        const double upper = breakPoints[segment + 1U];
-        if (!(upper > lower)) {
-            continue;
-        }
-        const double midpoint = 0.5 * (lower + upper);
-        const double halfLength = 0.5 * (upper - lower);
-        double segmentSum = 0.0;
-        for (std::size_t nodeIndex = 0U; nodeIndex < gaussLegendreNodes.size(); ++nodeIndex) {
-            const double normalizedRadius = midpoint + halfLength * gaussLegendreNodes[nodeIndex];
-            segmentSum += gaussLegendreWeights[nodeIndex] * normalizedRadius * integrand(normalizedRadius);
-        }
-        integralSum += halfLength * segmentSum;
-    }
-    return integralSum;
-}
-
-// Modern Earth cumulative projectile arrival rate coefficient C_0 / secondsPerJulianYear [s^-1 * m^2.70].
-[[nodiscard]] double modernEarthCumulativeRateCoefficientPerSecond() noexcept {
-    return brownModernEarthCumulativeRateAtOneMeterPerYear / static_cast<double>(chronology::secondsPerJulianYear);
-}
 
 struct ComplexCraterBasisIntegrals {
     double excavationBasis = 0.0;
@@ -66,29 +20,18 @@ struct ComplexCraterBasisIntegrals {
 // Exact radial integral of the C^2 central-uplift / peak-ring basis on [0, 0.50] (identically 0 for u >= 0.50).
 [[nodiscard]] double integrateCentralUpliftBasis(double peakRingBlend) noexcept {
     constexpr std::array<double, 3U> upliftBreakPoints{0.0, 0.48, 0.50};
-    double integralSum = 0.0;
-    for (std::size_t segment = 0U; segment + 1U < upliftBreakPoints.size(); ++segment) {
-        const double lower = upliftBreakPoints[segment];
-        const double upper = upliftBreakPoints[segment + 1U];
-        const double midpoint = 0.5 * (lower + upper);
-        const double halfLength = 0.5 * (upper - lower);
-        double segmentSum = 0.0;
-        for (std::size_t nodeIndex = 0U; nodeIndex < gaussLegendreNodes.size(); ++nodeIndex) {
-            const double normalizedRadius = midpoint + halfLength * gaussLegendreNodes[nodeIndex];
-            double upliftHeight = 0.0;
-            double upliftDerivative = 0.0;
-            evaluateCentralUpliftShape(normalizedRadius, peakRingBlend, upliftHeight, upliftDerivative);
-            segmentSum += gaussLegendreWeights[nodeIndex] * normalizedRadius * upliftHeight;
-        }
-        integralSum += halfLength * segmentSum;
-    }
-    return integralSum;
+    return detail::integrateRadialSegments(upliftBreakPoints, [peakRingBlend](double normalizedRadius) noexcept {
+        double upliftHeight = 0.0;
+        double upliftDerivative = 0.0;
+        evaluateCentralUpliftShape(normalizedRadius, peakRingBlend, upliftHeight, upliftDerivative);
+        return upliftHeight;
+    });
 }
 
 [[nodiscard]] ComplexCraterBasisIntegrals computeFullComplexBasisIntegrals(
     double representativePeakRingBlend) noexcept {
     const auto integrateProfile = [&](double excavation, double rim) noexcept -> double {
-        return integrateRadialProfileSegments(
+        return detail::integrateRadialProfileSegments(
             complexEjectaOuterRadiusMultiple, [&](double normalizedRadius) noexcept -> double {
                 double height = 0.0;
                 double derivative = 0.0;
@@ -108,7 +51,7 @@ struct ComplexCraterBasisIntegrals {
     constexpr double unitTotalDepth = 1.0;
     const auto evaluateUnitVolume = [&](double candidateRimFraction) noexcept -> double {
         const double candidateExcavation = unitTotalDepth - candidateRimFraction;
-        return integrateRadialProfileSegments(
+        return detail::integrateRadialProfileSegments(
             simpleEjectaOuterRadiusMultiple, [&](double normalizedRadius) noexcept -> double {
                 double height = 0.0;
                 double derivative = 0.0;
@@ -121,44 +64,6 @@ struct ComplexCraterBasisIntegrals {
     const double volumeAtReferenceRim = evaluateUnitVolume(0.25);
     const double volumeSlope = (volumeAtReferenceRim - volumeAtZeroRim) / 0.25;
     return std::abs(volumeSlope) > 1.0e-18 ? std::clamp(-volumeAtZeroRim / volumeSlope, 0.02, 0.55) : 0.20;
-}
-
-// Integrates signed or positive-only (rim + continuous ejecta) crater volume in exact elliptical coordinates (u, psi)
-// where dA = a * b * u * du * dpsi == R_rim^2 * u * du * dpsi (8 azimuthal samples integrate harmonics <= degree 3).
-[[nodiscard]] double integrateCraterVolumeCubicMeters(const ImpactCraterRecord& crater, bool positiveOnly,
-                                                      double surfaceGravityMetersPerSecondSquared) noexcept {
-    const PreparedObliqueCraterGeometry geometry =
-        prepareObliqueCraterGeometry(crater, surfaceGravityMetersPerSecondSquared);
-    if (!(geometry.rimRadiusMeters > 0.0)) {
-        return 0.0;
-    }
-    const auto transformDelta = [positiveOnly](double elevationDelta) noexcept -> double {
-        return positiveOnly ? std::max(0.0, elevationDelta) : elevationDelta;
-    };
-    const double dimensionlessIntegral =
-        integrateRadialProfileSegments(geometry.outerMultiple, [&](double normalizedRadius) noexcept -> double {
-            if (!geometry.isOblique) {
-                return transformDelta(evaluateObliqueImpactCraterProfileWithGeometry(
-                                          crater, geometry, normalizedRadius * geometry.rimRadiusMeters, 0.0,
-                                          surfaceGravityMetersPerSecondSquared)
-                                          .elevationDeltaMeters);
-            }
-            constexpr std::uint32_t azimuthSampleCount = 8U;
-            double azimuthSum = 0.0;
-            for (std::uint32_t sampleIndex = 0U; sampleIndex < azimuthSampleCount; ++sampleIndex) {
-                const double angleRadians = (2.0 * std::numbers::pi * static_cast<double>(sampleIndex)) /
-                                            static_cast<double>(azimuthSampleCount);
-                const double downrangeMeters = normalizedRadius * geometry.semiMajorAxisMeters * std::cos(angleRadians);
-                const double crossrangeMeters =
-                    normalizedRadius * geometry.semiMinorAxisMeters * std::sin(angleRadians);
-                azimuthSum += transformDelta(
-                    evaluateObliqueImpactCraterProfileWithGeometry(crater, geometry, downrangeMeters, crossrangeMeters,
-                                                                   surfaceGravityMetersPerSecondSquared)
-                        .elevationDeltaMeters);
-            }
-            return azimuthSum / static_cast<double>(azimuthSampleCount);
-        });
-    return 2.0 * std::numbers::pi * geometry.rimRadiusMeters * geometry.rimRadiusMeters * dimensionlessIntegral;
 }
 
 } // namespace
@@ -236,7 +141,7 @@ VolumeConservingCraterDimensions computeVolumeConservingCraterDimensions(
     // two quadrature evaluations solve integral(u * deltaH(u) du) == 0 to machine precision (< 1e-13).
     const auto evaluateDimensionlessVolume = [&](double candidateRimHeightMeters) noexcept -> double {
         const double candidateExcavationMeters = totalDepthMeters - candidateRimHeightMeters;
-        return integrateRadialProfileSegments(outerMultiple, [&](double normalizedRadius) noexcept -> double {
+        return detail::integrateRadialProfileSegments(outerMultiple, [&](double normalizedRadius) noexcept -> double {
             double height = 0.0;
             double derivative = 0.0;
             evaluateFreshCraterRawProfile(normalizedRadius, candidateExcavationMeters, candidateRimHeightMeters,
@@ -264,135 +169,6 @@ VolumeConservingCraterDimensions computeVolumeConservingCraterDimensions(
         .complexityBlend = complexityBlend,
         .outerRadiusMultiple = outerMultiple,
     };
-}
-
-double computeCraterSignedVolumeCubicMeters(const ImpactCraterRecord& crater,
-                                            double surfaceGravityMetersPerSecondSquared) noexcept {
-    return integrateCraterVolumeCubicMeters(crater, false, surfaceGravityMetersPerSecondSquared);
-}
-
-double computeCraterPositiveRimVolumeCubicMeters(const ImpactCraterRecord& crater,
-                                                 double surfaceGravityMetersPerSecondSquared) noexcept {
-    return integrateCraterVolumeCubicMeters(crater, true, surfaceGravityMetersPerSecondSquared);
-}
-
-double computeBombardmentChronologyFactor(double planetAgeSeconds) noexcept {
-    const double safeAgeSeconds = std::max(planetAgeSeconds, 0.0);
-    return 1.0 + hadeanToPresentFluxContrastRatio * std::exp(-safeAgeSeconds / earlyBombardmentDecayTimescaleSeconds);
-}
-
-double integrateBombardmentChronologySeconds(double beginSeconds, double endSeconds) noexcept {
-    if (!(endSeconds > beginSeconds) || !std::isfinite(beginSeconds) || !std::isfinite(endSeconds)) {
-        return 0.0;
-    }
-    const double safeBegin = std::max(beginSeconds, 0.0);
-    const double safeEnd = std::max(endSeconds, safeBegin);
-    const double linearSeconds = safeEnd - safeBegin;
-    const double exponentialSeconds = hadeanToPresentFluxContrastRatio * earlyBombardmentDecayTimescaleSeconds *
-                                      (std::exp(-safeBegin / earlyBombardmentDecayTimescaleSeconds) -
-                                       std::exp(-safeEnd / earlyBombardmentDecayTimescaleSeconds));
-    return linearSeconds + exponentialSeconds;
-}
-
-double evaluateProjectileDifferentialFluxPerMeterPerSecond(double projectileDiameterMeters, double planetAgeSeconds,
-                                                           double planetRadiusMeters,
-                                                           double escapeVelocityMetersPerSecond) noexcept {
-    if (!(projectileDiameterMeters > 0.0) || !(planetRadiusMeters > 0.0) || !std::isfinite(projectileDiameterMeters) ||
-        !std::isfinite(planetRadiusMeters)) {
-        return 0.0;
-    }
-    const double areaRatio =
-        (4.0 * std::numbers::pi * planetRadiusMeters * planetRadiusMeters) / earthReferenceSurfaceAreaSquareMeters;
-    const double gravitationalFocusingFactor =
-        computeGravitationalFocusingFactorRelativeToEarth(escapeVelocityMetersPerSecond);
-    const double slope = projectileDiameterMeters <= bolideSizeFrequencyBreakDiameterMeters
-                             ? bolideDiameterCumulativeSlope
-                             : largeBolideDiameterCumulativeSlope;
-    const double modernDifferentialRate = modernEarthCumulativeRateCoefficientPerSecond() * slope *
-                                          evaluateModernEarthNormalizedCumulativeRate(projectileDiameterMeters) /
-                                          projectileDiameterMeters;
-    return modernDifferentialRate * areaRatio * gravitationalFocusingFactor *
-           computeBombardmentChronologyFactor(planetAgeSeconds);
-}
-
-double integrateExpectedProjectileImpactCount(double minimumProjectileDiameterMeters,
-                                              double maximumProjectileDiameterMeters, double beginSeconds,
-                                              double endSeconds, double planetRadiusMeters,
-                                              double escapeVelocityMetersPerSecond) noexcept {
-    if (!(minimumProjectileDiameterMeters > 0.0) ||
-        !(maximumProjectileDiameterMeters > minimumProjectileDiameterMeters) || !(planetRadiusMeters > 0.0)) {
-        return 0.0;
-    }
-    const double areaRatio =
-        (4.0 * std::numbers::pi * planetRadiusMeters * planetRadiusMeters) / earthReferenceSurfaceAreaSquareMeters;
-    const double gravitationalFocusingFactor =
-        computeGravitationalFocusingFactorRelativeToEarth(escapeVelocityMetersPerSecond);
-    const double cumulativeSpan = evaluateModernEarthNormalizedCumulativeRate(minimumProjectileDiameterMeters) -
-                                  evaluateModernEarthNormalizedCumulativeRate(maximumProjectileDiameterMeters);
-    if (!(cumulativeSpan > 0.0)) {
-        return 0.0;
-    }
-    return modernEarthCumulativeRateCoefficientPerSecond() * cumulativeSpan * areaRatio * gravitationalFocusingFactor *
-           integrateBombardmentChronologySeconds(beginSeconds, endSeconds);
-}
-
-double integrateBombardmentFluencePerSquareKilometer(double beginSeconds, double endSeconds,
-                                                     double escapeVelocityMetersPerSecond) noexcept {
-    const double focusedOneKilometerCount = integrateExpectedProjectileImpactCount(
-        nominalOneKilometerCraterProjectileDiameterMeters, maximumExplicitBolideDiameterMeters, beginSeconds,
-        endSeconds, earthReferenceRadiusMeters, escapeVelocityMetersPerSecond);
-    return focusedOneKilometerCount / earthReferenceSurfaceAreaSquareKilometers;
-}
-
-double integrateExpectedMacroImpactCount(double beginSeconds, double endSeconds, double planetRadiusMeters,
-                                         double escapeVelocityMetersPerSecond) noexcept {
-    return integrateExpectedProjectileImpactCount(minimumExplicitBolideDiameterMeters,
-                                                  maximumExplicitBolideDiameterMeters, beginSeconds, endSeconds,
-                                                  planetRadiusMeters, escapeVelocityMetersPerSecond);
-}
-
-double samplePowerLawCraterDiameterMeters(double uniformUnitSample, double minimumDiameterMeters,
-                                          double maximumDiameterMeters, double differentialExponent) noexcept {
-    const double safeUniform = std::clamp(uniformUnitSample, 0.0, 1.0);
-    const double cumulativeExponent = std::max(differentialExponent - 1.0, 0.25);
-    const double minPower = std::pow(minimumDiameterMeters, -cumulativeExponent);
-    const double maxPower = std::pow(maximumDiameterMeters, -cumulativeExponent);
-    const double interpolated = minPower + safeUniform * (maxPower - minPower);
-    return std::clamp(std::pow(interpolated, -1.0 / cumulativeExponent), minimumDiameterMeters, maximumDiameterMeters);
-}
-
-double sampleUnifiedProjectileDiameterMeters(double uniformUnitSample, double minimumDiameterMeters,
-                                             double maximumDiameterMeters) noexcept {
-    if (!(maximumDiameterMeters > minimumDiameterMeters) || !(minimumDiameterMeters > 0.0)) {
-        return std::max(minimumDiameterMeters, 0.0);
-    }
-    if (maximumDiameterMeters <= bolideSizeFrequencyBreakDiameterMeters) {
-        return samplePowerLawCraterDiameterMeters(uniformUnitSample, minimumDiameterMeters, maximumDiameterMeters,
-                                                  bolideDiameterDifferentialSlope);
-    }
-    if (minimumDiameterMeters >= bolideSizeFrequencyBreakDiameterMeters) {
-        return samplePowerLawCraterDiameterMeters(uniformUnitSample, minimumDiameterMeters, maximumDiameterMeters,
-                                                  largeBolideDiameterDifferentialSlope);
-    }
-    const double safeUniform = std::clamp(uniformUnitSample, 0.0, 1.0);
-    const double minimumCumulative = evaluateModernEarthNormalizedCumulativeRate(minimumDiameterMeters);
-    const double breakCumulative = evaluateModernEarthNormalizedCumulativeRate(bolideSizeFrequencyBreakDiameterMeters);
-    const double maximumCumulative = evaluateModernEarthNormalizedCumulativeRate(maximumDiameterMeters);
-    const double totalSpan = minimumCumulative - maximumCumulative;
-    const double lowerSpan = minimumCumulative - breakCumulative;
-    if (!(totalSpan > 0.0)) {
-        return minimumDiameterMeters;
-    }
-    const double lowerProbability = std::clamp(lowerSpan / totalSpan, 0.0, 1.0);
-    if (safeUniform <= lowerProbability && lowerProbability > 0.0) {
-        return samplePowerLawCraterDiameterMeters(safeUniform / lowerProbability, minimumDiameterMeters,
-                                                  bolideSizeFrequencyBreakDiameterMeters,
-                                                  bolideDiameterDifferentialSlope);
-    }
-    const double upperProbability = std::max(1.0 - lowerProbability, 1.0e-12);
-    return samplePowerLawCraterDiameterMeters((safeUniform - lowerProbability) / upperProbability,
-                                              bolideSizeFrequencyBreakDiameterMeters, maximumDiameterMeters,
-                                              largeBolideDiameterDifferentialSlope);
 }
 
 } // namespace derivean::simulation::crustalImpacts

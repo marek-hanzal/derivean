@@ -1,5 +1,5 @@
 // Cohesive unified surface-relief, live Day-Time bolide parity, solidified basalt crust inheritance, mixed-crust phase
-// consistency, and external bolide momentum diagnostics regression suite (2,286 lines).
+// consistency, and external bolide momentum diagnostics regression suite (2,287 lines).
 #include "surface-relief/UnifiedSurfaceReliefTests.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -7,6 +7,7 @@
 #include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
 #include "column-impacts/fn/EvolveColumnImpacts.hpp"
 #include "column-impacts/fn/SampleColumnImpactProperties.hpp"
+#include "crustal-impacts/fn/EvaluateAftermathHarmonics.hpp"
 #include "crustal-impacts/fn/EvaluateFreshCraterShape.hpp"
 #include "crustal-impacts/fn/GenerateBolideImpactStream.hpp"
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"

@@ -1,15 +1,13 @@
-// Cohesive coupled column-tectonics subcycle driver (260 lines): orchestrates slab pull, visco-plastic plate
-// velocity, plastic damage evolution, TVD crustal advection/differentiation, edge damage sync, and Airy+Pratt
-// isostasy across Kaus-stabilized coupled subcycles.
 #include "column-tectonics/fn/EvolveColumnTectonics.hpp"
 
-#include "column-fracture/constant/ColumnFractureConstants.hpp"
 #include "column-mantle/constant/ColumnMantleConstants.hpp"
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "column-tectonics/fn/AdvectCrustalColumns.hpp"
 #include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
 #include "column-tectonics/fn/SolvePlateVelocity.hpp"
+#include "column-tectonics/fn/SynchronizeAdvectedEdgeDamage.hpp"
 #include "column-tectonics/fn/UpdatePlateBoundaryDamage.hpp"
+#include "column-tectonics/schema/ColumnTectonicsStepScratch.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
@@ -17,8 +15,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
-#include <vector>
 
 namespace derivean::simulation::columnTectonics {
 
@@ -46,38 +44,23 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
         surfaceResurfacingOut->cellStepEruptiveBurialMeters.assign(cellCount, 0.0F);
     }
 
-    struct ColumnTectonicsStepScratch {
-        std::vector<core::Vector3Double> slabPullForcesNewtons;
-        std::vector<double> slabDragStiffnessNewtonsSecondsPerMeter;
-        PlateVelocitySolveOutput velocityOutput;
-        std::vector<double> chunkMaximumStress;
-        std::vector<double> chunkMaximumStrainRate;
-        std::vector<std::uint32_t> chunkNewlyFractured;
-        std::vector<std::uint32_t> chunkActiveDamaged;
-        std::vector<double> chunkMaximumDamage;
-    };
-
     thread_local ColumnTectonicsStepScratch tectonicsScratch{};
     auto& slabPullForcesNewtons = tectonicsScratch.slabPullForcesNewtons;
     auto& slabDragStiffnessNewtonsSecondsPerMeter = tectonicsScratch.slabDragStiffnessNewtonsSecondsPerMeter;
     auto& velocityOutput = tectonicsScratch.velocityOutput;
     auto& chunkMaximumStress = tectonicsScratch.chunkMaximumStress;
     auto& chunkMaximumStrainRate = tectonicsScratch.chunkMaximumStrainRate;
-    auto& chunkNewlyFractured = tectonicsScratch.chunkNewlyFractured;
-    auto& chunkActiveDamaged = tectonicsScratch.chunkActiveDamaged;
-    auto& chunkMaximumDamage = tectonicsScratch.chunkMaximumDamage;
 
     const std::size_t cellChunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
     const std::size_t edgeChunkSize = planetColumns::chooseDeterministicEdgeChunkSize(edgeCount);
     const std::size_t cellChunkCount = planetColumns::computeDeterministicChunkCount(cellCount, cellChunkSize);
     const std::size_t edgeChunkCount = planetColumns::computeDeterministicChunkCount(edgeCount, edgeChunkSize);
     const auto compactGeometry = planetColumns::acquireCompactColumnGridGeometry(grid);
-    const auto* edgeEndpointsPointer = compactGeometry->edgeEndpoints.data();
     chunkMaximumStress.assign(cellChunkCount, 0.0);
     chunkMaximumStrainRate.assign(cellChunkCount, 0.0);
-    chunkNewlyFractured.assign(edgeChunkCount, 0U);
-    chunkActiveDamaged.assign(edgeChunkCount, 0U);
-    chunkMaximumDamage.assign(edgeChunkCount, 0.0);
+    tectonicsScratch.chunkNewlyFractured.assign(edgeChunkCount, 0U);
+    tectonicsScratch.chunkActiveDamaged.assign(edgeChunkCount, 0U);
+    tectonicsScratch.chunkMaximumDamage.assign(edgeChunkCount, 0.0);
 
     // Refresh coupled plate velocity & isostasy whenever a coarse step would advect crust across > 0.40 cell widths
     // (preserves the linearized Kaus free-surface monotonicity bound with bounded <= 2 Myr stabilization duration;
@@ -187,10 +170,8 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
         updateAdvectedPlateDamage(columns, velocityOutput.edgePlasticStrainRatePerSecond, subcycleDurationSeconds,
                                   workQueue);
 
-        // 4. Strictly conservative CFL-substepped TVD crustal advection (including intact-seafloor ridge rift
-        //    retention, 2nd-order TVD brittleDamage & lithosphereFabric transport, McKenzie 1978 divergent
-        //    lithospheric thinning & damage dilution), Bird (1991) lower-crustal spreading, ridge basalt emplacement,
-        //    and subduction recycling + arc felsic differentiation.
+        // 4. Strictly conservative CFL-substepped TVD crustal advection, Bird (1991) lower-crustal spreading, ridge
+        //    basalt emplacement, and subduction recycling + arc felsic differentiation.
         const double rawSubsteps = std::ceil((velocityOutput.maximumCellFluxRatePerSecond * subcycleDurationSeconds) /
                                              crustalAdvectionCflNumber);
         const std::uint32_t substepCount = static_cast<std::uint32_t>(
@@ -200,44 +181,9 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
                                              subcycleDurationSeconds, substepCount, summary, workQueue,
                                              velocityOutput.edgeRiftOpeningFactor, surfaceResurfacingOut);
 
-        // 5. Synchronize edgeDamage purely from advected cell-centered brittleDamage (geometric pair mean avoids
-        //    sideways halo broadening while erasing abandoned Eulerian scars as plates drift away).
-        planetColumns::dispatchDeterministicChunks(
-            edgeCount, edgeChunkSize, workQueue,
-            [&](std::size_t chunkIndex, std::size_t beginEdge, std::size_t endEdge) noexcept {
-                std::uint32_t localNewCount = 0U;
-                std::uint32_t localActiveCount = 0U;
-                double localMaximumDamage = 0.0;
-                for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
-                    const auto endpoints = edgeEndpointsPointer[edgeIndex];
-                    const double firstDamage = columns.brittleDamage[endpoints.firstCellIndex];
-                    const double secondDamage = columns.brittleDamage[endpoints.secondCellIndex];
-                    const double product = firstDamage * secondDamage;
-                    const double advectedPairDamage =
-                        product > 0.0 ? std::clamp(std::sqrt(product), 0.0, columnFracture::maximumDamageValue) : 0.0;
-                    columns.edgeDamage[edgeIndex] = advectedPairDamage;
-                    if (advectedPairDamage > 0.0) {
-                        localMaximumDamage = std::max(localMaximumDamage, advectedPairDamage);
-                        if (advectedPairDamage >= 0.10) {
-                            ++localActiveCount;
-                        }
-                        if (columns.edgeFractureTimeSeconds[edgeIndex] < 0.0 && advectedPairDamage >= 0.50) {
-                            columns.edgeFractureTimeSeconds[edgeIndex] = subcycleEndSeconds;
-                            ++localNewCount;
-                        }
-                    }
-                }
-                chunkNewlyFractured[chunkIndex] = localNewCount;
-                chunkActiveDamaged[chunkIndex] = localActiveCount;
-                chunkMaximumDamage[chunkIndex] = localMaximumDamage;
-            });
-
-        summary.activeDamagedEdgeCount = 0U;
-        for (std::size_t chunkIndex = 0U; chunkIndex < edgeChunkCount; ++chunkIndex) {
-            summary.newlyFracturedEdgeCount += chunkNewlyFractured[chunkIndex];
-            summary.activeDamagedEdgeCount += chunkActiveDamaged[chunkIndex];
-            summary.maximumEdgeDamage = std::max(summary.maximumEdgeDamage, chunkMaximumDamage[chunkIndex]);
-        }
+        // 5. Synchronize edgeDamage purely from advected cell-centered brittleDamage.
+        detail::synchronizeAdvectedEdgeDamage(columns, *compactGeometry, subcycleEndSeconds, edgeChunkSize,
+                                              edgeChunkCount, tectonicsScratch, summary, workQueue);
 
         // Refresh Airy+Pratt elevation for the next coupled subcycle and final flexure handoff.
         planetColumns::computeColumnIsostasy(columns, workQueue);

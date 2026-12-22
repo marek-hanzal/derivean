@@ -1,11 +1,14 @@
 #include "crustal-impacts/fn/CraterAftermathInternal.hpp"
-#include "crustal-impacts/fn/EvaluateCraterAftermathMorphology.hpp"
+
+#include "crustal-impacts/fn/EvaluateAftermathHarmonics.hpp"
+#include "crustal-impacts/fn/EvaluateFreshCraterShape.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 
 namespace derivean::simulation::crustalImpacts::detail {
+namespace {
 
 // Disjoint-window evaluation of W(v) = innerSmoothstep(0.05, 0.65, v) * outerTaper((v - 1.15) / span) with zero
 // divisions: [0.05, 0.65] and [1.15, warpOuterLimit] never overlap, and W(v) == 1 on [0.65, 1.15].
@@ -95,6 +98,8 @@ void invertAreaLinearPolygonalWarp(double ellipticalNormalizedRadius, double war
     warpedRadiusOut = warpedRadius;
     radialPullbackJacobianOut = 1.0 / lastAreaDenominator;
 }
+
+} // namespace
 
 bool applyPolygonalCraterRimWarp(const PreparedObliqueCraterGeometry& geometry, const AzimuthalHarmonicBasis& harmonics,
                                  const CraterAftermathState& state, double ellipticalNormalizedRadius,

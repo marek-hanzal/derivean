@@ -4,7 +4,6 @@
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -32,14 +31,8 @@ std::expected<void, std::string> evolveColumnThermal(planetColumns::PlanetColumn
 
     const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(count);
     const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(count, chunkSize);
-    std::array<ColumnThermalTotals, planetColumns::deterministicStackChunkCapacity> stackChunkTotals{};
-    std::vector<ColumnThermalTotals> heapChunkTotals;
-    ColumnThermalTotals* chunkTotalsPointer = stackChunkTotals.data();
-    if (chunkCount > planetColumns::deterministicStackChunkCapacity) {
-        heapChunkTotals.resize(chunkCount);
-        chunkTotalsPointer = heapChunkTotals.data();
-    }
-    const std::span<ColumnThermalTotals> chunkTotals{chunkTotalsPointer, chunkCount};
+    planetColumns::DeterministicChunkBuffer<ColumnThermalTotals> chunkTotalsBuffer(chunkCount);
+    const std::span<ColumnThermalTotals> chunkTotals = chunkTotalsBuffer.span();
 
     if (context.hasHotAtmosphericMagmaSkin && durationSeconds > detail::initialHotAtmosphericSkinSubstepSeconds) {
         // Above ~2000 K (or P_SiO > 100 Pa) with an active atmosphere, rapid radiative quench can collapse silicate
