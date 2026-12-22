@@ -1,8 +1,8 @@
-// Cohesive parallel sub-resolution macro-crater relaxation and conservative host-cell gardening eviction (407 lines):
-// advances explicit macro craters causally over their exact remaining lifetime with RK2 plate advection, dt-independent
-// resurfacing survival, volcanic burial, tectonic strain degradation, and Solomon-Comer-Head viscoelastic relaxation,
-// then absorbs excess craters beyond the retention ceiling into host-cell gardening burial and optical depth in O(1)
-// (falling back to exact Gauss-Legendre quadrature for rare Stage-2 partially submerged rims) with atomic error checks.
+// Cohesive parallel sub-resolution macro-crater relaxation and conservative host-cell gardening eviction (415 lines):
+// advances explicit macro craters causally over their exact remaining lifetime with RK2 plate advection and exact
+// Delaunay barycentric cell location, dt-independent resurfacing survival, volcanic burial, tectonic strain
+// degradation, and composition-aware Solomon-Comer-Head viscoelastic relaxation, then absorbs excess craters beyond
+// the retention ceiling into host-cell gardening burial and optical depth in O(1) with atomic error checks.
 #pragma once
 
 #include "column-impacts/constant/ColumnImpactConstants.hpp"
@@ -18,6 +18,7 @@
 #include "planet-columns/fn/ColumnCrustProperties.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/fn/VoronoiGridGeometryCache.hpp"
+#include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -113,7 +114,7 @@ struct MacroCraterEvolutionWorkspace {
 // quadrature whenever Stage 2 burial submerges any portion of the raised rim above the pre-impact datum.
 [[nodiscard]] inline double computeEvictedCraterPositiveRimVolumeCubicMeters(
     const crustalImpacts::ImpactCraterRecord& record, double gravityMetersPerSecondSquared) noexcept {
-    const auto geometry = crustalImpacts::prepareObliqueCraterGeometry(record);
+    const auto geometry = crustalImpacts::prepareObliqueCraterGeometry(record, gravityMetersPerSecondSquared);
     if (!(geometry.rimRadiusMeters > 0.0)) {
         return 0.0;
     }
@@ -184,7 +185,8 @@ struct MacroCraterEvolutionWorkspace {
         [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
                 crustalImpacts::ImpactCraterRecord crater = priorMacroCraters[index];
-                if (!(crater.rimRadiusMeters > 0.0F) || crater.hostCellIndex >= cellCount) {
+                if (!(crater.rimRadiusMeters > 0.0F) || crater.hostCellIndex >= cellCount ||
+                    crater.degradationFraction >= 1.0F) {
                     continue;
                 }
                 double effectiveDurationSeconds = durationSeconds;
@@ -219,7 +221,12 @@ struct MacroCraterEvolutionWorkspace {
                     crater.centerDirectionX = static_cast<float>(advected.coordinateX);
                     crater.centerDirectionY = static_cast<float>(advected.coordinateY);
                     crater.centerDirectionZ = static_cast<float>(advected.coordinateZ);
-                    hostCell = crustalImpacts::locateNearestVoronoiCellFromHint(grid, advected, hostCell);
+                    const core::Vector3Double storedDirection = core::normalizeVector(
+                        {static_cast<double>(crater.centerDirectionX), static_cast<double>(crater.centerDirectionY),
+                         static_cast<double>(crater.centerDirectionZ)});
+                    hostCell =
+                        world::voronoiSphere::locateDelaunayBarycentricWithHint(grid, storedDirection, triangleHint)
+                            .nearestCellIndex;
                     crater.hostCellIndex = hostCell;
                 }
 
@@ -270,33 +277,15 @@ struct MacroCraterEvolutionWorkspace {
                     retentionFactor *= std::exp(-std::min(aeolianOpticalDepth, 60.0));
                 }
 
-                // Solomon, Comer & Head (1982) viscoelastic relaxation using authoritative ShearViscosity.cpp rheology.
+                // Solomon, Comer & Head (1982) viscoelastic relaxation using two-segment crustal/Moho geotherm and
+                // composition-aware ShearViscosity.cpp rheology (explicit felsic + iron mass fractions).
                 if (effectiveDurationSeconds > 0.0) {
                     const double craterDiameterMeters = 2.0 * static_cast<double>(crater.rimRadiusMeters);
-                    const double flowDepthMeters =
-                        std::min(crustalImpacts::craterViscousRelaxationDepthToDiameterRatio * craterDiameterMeters,
-                                 crustalImpacts::craterViscousRelaxationMaximumFlowDepthMeters);
-                    const auto bulk = planetColumns::computeColumnCrustBulkProperties(columns, hostCell);
-                    const double hostDensity = bulk.bulkDensityKilogramsPerCubicMeter;
-                    const auto phase =
-                        planetColumns::computeCrustPhaseProperties(bulk.felsicMassFraction, bulk.ironMassFraction);
-                    const double skinKelvin = columns.surfaceTemperatureKelvin[hostCell];
-                    const double depthFraction = std::clamp(
-                        flowDepthMeters / std::max(columns.lithosphereThicknessMeters[hostCell], 1000.0), 0.0, 1.0);
-                    const double flowTemperatureKelvin =
-                        skinKelvin + depthFraction * std::max(phase.solidusTemperatureKelvin - skinKelvin, 0.0);
-                    const double flowPressurePascals = hostDensity * gravityMetersPerSecondSquared * flowDepthMeters;
-                    const double fluidMobility =
-                        columnThermal::smoothMeltMobilityFactor(columns.surfaceLiquidFraction[hostCell]);
-                    const double effectiveViscosity = crustalImpacts::computeCrustalRelaxationViscosityPascalSeconds(
-                        hostDensity, flowPressurePascals, flowTemperatureKelvin, phase.solidusTemperatureKelvin,
-                        phase.liquidusTemperatureKelvin, fluidMobility);
-                    const double relaxationTimescaleSeconds =
-                        (4.0 * std::numbers::pi * effectiveViscosity) /
-                        std::max(hostDensity * gravityMetersPerSecondSquared * craterDiameterMeters, 1.0);
-                    if (relaxationTimescaleSeconds > 0.0 && std::isfinite(relaxationTimescaleSeconds)) {
+                    const double relaxationRatePerSecond = computeColumnCraterViscousRelaxationRatePerSecond(
+                        columns, hostCell, craterDiameterMeters, gravityMetersPerSecondSquared);
+                    if (relaxationRatePerSecond > 0.0 && std::isfinite(relaxationRatePerSecond)) {
                         retentionFactor *=
-                            std::exp(-std::min(effectiveDurationSeconds / relaxationTimescaleSeconds, 60.0));
+                            std::exp(-std::min(effectiveDurationSeconds * relaxationRatePerSecond, 60.0));
                     }
                 }
 
@@ -379,6 +368,10 @@ struct MacroCraterEvolutionWorkspace {
         workspace.cellOpticalDelta[hostCell] += gardeningOpticalIncrement;
     }
 
+    const bool hasBandArrays = catalog.cellMesoscaleBandFluencePerSquareKilometer.size() == cellCount &&
+                               catalog.cellMesoscaleBandReferenceFluencePerSquareKilometer.size() == cellCount &&
+                               catalog.cellMesoscaleBandHistoryTracks.size() == cellCount;
+
     for (const std::uint32_t hostCell : workspace.touchedCells) {
         const double updatedBurial = std::min(static_cast<double>(catalog.cellImpactBurialDepthMeters[hostCell]) +
                                                   workspace.cellBurialDeltaMeters[hostCell],
@@ -392,6 +385,22 @@ struct MacroCraterEvolutionWorkspace {
         crustalImpacts::appendCellImpactHistoryKnot(
             catalog.cellImpactHistoryTracks[hostCell],
             static_cast<double>(catalog.cellImpactFluencePerSquareKilometer[hostCell]), updatedBurial, updatedOptical);
+        if (hasBandArrays && crustalImpacts::hasCellSynchronizedMesoscaleBandData(catalog, hostCell)) {
+            for (std::uint32_t bandIndex = 0U; bandIndex < crustalImpacts::mesoscaleBandCount; ++bandIndex) {
+                const double bandFluence = std::max(
+                    static_cast<double>(catalog.cellMesoscaleBandFluencePerSquareKilometer[hostCell][bandIndex]), 0.0);
+                auto& bandTrack = catalog.cellMesoscaleBandHistoryTracks[hostCell][bandIndex];
+                const double priorBandOpticalDepth =
+                    bandTrack.knotCount > 0U
+                        ? readPriorDegradationOpticalDepth(bandTrack, catalog.cellImpactDegradation[hostCell])
+                        : priorOptical;
+                crustalImpacts::appendCellImpactHistoryKnot(bandTrack, bandFluence, updatedBurial,
+                                                            priorBandOpticalDepth +
+                                                                workspace.cellOpticalDelta[hostCell]);
+            }
+            catalog.cellMesoscaleBandReferenceFluencePerSquareKilometer[hostCell] =
+                catalog.cellImpactFluencePerSquareKilometer[hostCell];
+        }
     }
 
     for (std::uint32_t slot = 0U; slot < maximumRetainedSubResolutionMacroCraters; ++slot) {

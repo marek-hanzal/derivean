@@ -1,4 +1,4 @@
-// Cohesive deterministic Day-Time bolide forecast (492 lines): integrates Brown et al. (2002) small-body flux
+// Cohesive deterministic Day-Time bolide forecast (502 lines): integrates Brown et al. (2002) small-body flux
 // with Neukum-Ivanov-Hartmann (2001) chronology in dt-invariant 600 s buckets, merges macro stream arrivals,
 // classifies extraterrestrial meteorite species, evaluates physical crater morphometry, and derives ground-zero
 // uprange approach camera framing.
@@ -69,6 +69,14 @@ constexpr double maximumSafePitchRadians = 89.0 * std::numbers::pi / 180.0;
 
 constexpr std::uint64_t localBucketWidthWholeSeconds = 600ULL;
 
+[[nodiscard]] double integrateExpectedLocalBolideCountForEscapeSpeed(double beginSeconds, double endSeconds,
+                                                                     double planetRadiusMeters,
+                                                                     double escapeVelocityMetersPerSecond) noexcept {
+    return integrateExpectedProjectileImpactCount(localBolideMinimumDiameterMeters, localBolideMaximumDiameterMeters,
+                                                  beginSeconds, endSeconds, planetRadiusMeters,
+                                                  escapeVelocityMetersPerSecond);
+}
+
 void generateLocalBolideBucket(std::uint64_t effectiveSeed, std::uint64_t bucketIndex,
                                const ExactBolideTimestamp& clampedBegin, const ExactBolideTimestamp& clampedEnd,
                                double planetRadiusMeters, double escapeSpeedSquared,
@@ -76,8 +84,10 @@ void generateLocalBolideBucket(std::uint64_t effectiveSeed, std::uint64_t bucket
                                std::vector<LocalBolideArrivalEvent>& eventsOut) {
     const std::int64_t bucketStartWholeSeconds = static_cast<std::int64_t>(bucketIndex * localBucketWidthWholeSeconds);
     const double bucketStartApproximate = static_cast<double>(bucketStartWholeSeconds);
-    const double expectedCount = integrateExpectedLocalBolideCount(
-        bucketStartApproximate, bucketStartApproximate + localBolideTimeBucketSeconds, planetRadiusMeters);
+    const double escapeVelocityMetersPerSecond = std::sqrt(std::max(escapeSpeedSquared, 0.0));
+    const double expectedCount = integrateExpectedLocalBolideCountForEscapeSpeed(
+        bucketStartApproximate, bucketStartApproximate + localBolideTimeBucketSeconds, planetRadiusMeters,
+        escapeVelocityMetersPerSecond);
     if (!(expectedCount > 0.0)) {
         return;
     }
@@ -280,8 +290,8 @@ double computeImpactorFluxRateFactor(double planetAgeSeconds) noexcept {
 }
 
 double integrateExpectedLocalBolideCount(double beginSeconds, double endSeconds, double planetRadiusMeters) noexcept {
-    return integrateExpectedProjectileImpactCount(localBolideMinimumDiameterMeters, localBolideMaximumDiameterMeters,
-                                                  beginSeconds, endSeconds, planetRadiusMeters);
+    return integrateExpectedLocalBolideCountForEscapeSpeed(beginSeconds, endSeconds, planetRadiusMeters,
+                                                           earthReferenceEscapeVelocityMetersPerSecond);
 }
 
 std::vector<LocalBolideArrivalEvent> generateLocalBolideImpactsInInterval(

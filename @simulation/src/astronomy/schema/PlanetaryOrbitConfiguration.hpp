@@ -1,5 +1,6 @@
 #pragma once
 
+#include "astronomy/solar/constant/ReferenceSolarConstant.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "solar-orbit/schema/SolarOrbitElements.hpp"
 
@@ -17,7 +18,7 @@ struct PlanetaryOrbitConfiguration {
 
     // Present-day total solar irradiance at 1 AU [W/m^2] (Kopp & Lean 2011) and solar age [s] (Gough 1981),
     // derived from the single unified 4.568 billion Julian year planetary horizon.
-    double presentSolarConstantWattsPerSquareMeter = 1361.0;
+    double presentSolarConstantWattsPerSquareMeter = referencePresentSolarConstantWattsPerSquareMeter;
     double solarMainSequenceAgeSeconds = chronology::planetGenerationEnd.epochSeconds;
 
     // At one astronomical unit, the reference flux grows from about 972 to 1361 W/m².

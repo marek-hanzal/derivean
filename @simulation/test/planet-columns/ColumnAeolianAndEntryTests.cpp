@@ -1,22 +1,28 @@
-// Cohesive Slice A2 verification suite (749 lines): validates Collins/Chyba/Hills atmospheric bolide entry & airburst
+// Cohesive Slice A2 verification suite (1635 lines): validates Collins/Chyba/Hills atmospheric bolide entry & airburst
 // filtering (Tunguska, Barringer, Chicxulub, Venusian screening, sub-hypervelocity falls), exact vacuum invariance,
-// Shao & Lu (2000) / Kok et al. (2012) aeolian thresholds & saltation flux, conservative zero-scatter Voronoi wind
-// transport with 1T == NT parity, semigroup-invariant aeolian crater abrasion, and coupled end-to-end evolution.
+// Shao & Lu (2000) / Kok et al. (2012) aeolian thresholds, Golombek et al. (2014) Mars & Venus regimes, P -> 0+
+// continuity, coastal Hermite taper & shallow hypsometric ocean/sea-ice gating, Pratt mixed-crust uphill guard, 500 m
+// bedrock floor, CMB energy clamp, high-iron stability & iron immobility, surface-skin enthalpy conservation with
+// 1T == NT parity, semigroup-invariant aeolian crater abrasion, and coupled evolution.
 #include "SimulationTestSupport.hpp"
 #include "chronology/constant/JulianTime.hpp"
 #include "column-aeolian/constant/ColumnAeolianConstants.hpp"
+#include "column-aeolian/fn/EvaluateAeolianSubaerialExposure.hpp"
 #include "column-aeolian/fn/EvaluateAeolianTransportPhysics.hpp"
 #include "column-aeolian/fn/EvolveColumnAeolian.hpp"
 #include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
 #include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
 #include "column-impacts/fn/ApplyColumnImpactBasin.hpp"
 #include "column-impacts/fn/EvolveColumnImpacts.hpp"
+#include "column-thermal/fn/ColumnThermalSolver.hpp"
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
 #include "crustal-impacts/fn/BolideImpactPhysics.hpp"
 #include "crustal-impacts/fn/EvaluateBolideAtmosphericEntry.hpp"
 #include "crustal-impacts/fn/GenerateBolideImpactStream.hpp"
 #include "history/schema/HistoryEventRecord.hpp"
 #include "history/service/CausalHistoryLedger.hpp"
+#include "matter/fn/MaterialTotals.hpp"
+#include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-columns/fn/ColumnCrustProperties.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
@@ -24,12 +30,14 @@
 #include "planet-columns/fn/PlanetColumnInitialization.hpp"
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
+#include "vector/fn/Vector3DoubleOperations.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <numbers>
 #include <vector>
 
@@ -58,35 +66,63 @@ namespace {
 
 void commitSummaryToLedger(planetColumns::PlanetColumns& target,
                            const columnImpacts::ColumnImpactStepSummary& summary) noexcept {
-    target.bolideLedger.incomingMassKilograms += summary.incomingMassKilograms;
-    target.bolideLedger.coreAccretedMassKilograms += summary.accretedCoreMassKilograms;
-    target.bolideLedger.ironAccretedMassKilograms += summary.accretedIronMassKilograms;
-    target.bolideLedger.silicateAccretedMassKilograms += summary.accretedSilicateMassKilograms;
-    target.bolideLedger.volatileAccretedMassKilograms += summary.accretedVolatileMassKilograms;
-    target.bolideLedger.escapedMassKilograms += summary.escapedMassKilograms;
-    target.bolideLedger.atmosphericEscapeMassKilograms += summary.atmosphericEscapeMassKilograms;
-    target.bolideLedger.incomingEnthalpyJoules += summary.incomingEnthalpyJoules;
-    target.bolideLedger.atmosphericHeatingEnergyJoules += summary.atmosphericHeatingEnergyJoules;
-    target.bolideLedger.shockThermalEnergyJoules += summary.shockThermalEnergyJoules;
-    target.bolideLedger.seismicEnergyJoules += summary.seismicRadiatedEnergyJoules;
-    target.bolideLedger.ejectaWorkEnergyJoules += summary.ejectaAndExcavationEnergyJoules;
-    target.bolideLedger.escapedEnergyJoules += summary.escapedEjectaKineticEnergyJoules;
-    target.bolideLedger.atmosphericEscapeKineticEnergyJoules += summary.atmosphericEscapeKineticEnergyJoules;
-    target.bolideLedger.deliveredKineticEnergyJoules += summary.deliveredKineticEnergyJoules;
-    target.bolideLedger.incomingLinearMomentumKilogramMetersPerSecond =
-        summary.incomingLinearMomentumKilogramMetersPerSecond;
-    target.bolideLedger.deliveredLinearMomentumKilogramMetersPerSecond =
-        summary.deliveredLinearMomentumKilogramMetersPerSecond;
-    target.bolideLedger.escapedLinearMomentumKilogramMetersPerSecond =
-        summary.escapedLinearMomentumKilogramMetersPerSecond;
-    target.bolideLedger.escapedLinearMomentumBoundKilogramMetersPerSecond +=
-        summary.escapedLinearMomentumBoundKilogramMetersPerSecond;
-    target.bolideLedger.incomingAngularMomentumKilogramMetersSquaredPerSecond =
-        summary.incomingAngularMomentumKilogramMetersSquaredPerSecond;
-    target.bolideLedger.deliveredAngularMomentumKilogramMetersSquaredPerSecond =
-        summary.deliveredAngularMomentumKilogramMetersSquaredPerSecond;
-    target.bolideLedger.escapedAngularMomentumKilogramMetersSquaredPerSecond =
-        summary.escapedAngularMomentumKilogramMetersSquaredPerSecond;
+    auto& ledger = target.bolideLedger;
+    planetColumns::accumulateCompensatedScalar(ledger.incomingMassKilograms, ledger.incomingMassCompensationKilograms,
+                                               summary.incomingMassKilograms);
+    planetColumns::accumulateCompensatedScalar(ledger.coreAccretedMassKilograms,
+                                               ledger.coreAccretedMassCompensationKilograms,
+                                               summary.accretedCoreMassKilograms);
+    planetColumns::accumulateCompensatedScalar(ledger.ironAccretedMassKilograms,
+                                               ledger.ironAccretedMassCompensationKilograms,
+                                               summary.accretedIronMassKilograms);
+    planetColumns::accumulateCompensatedScalar(ledger.silicateAccretedMassKilograms,
+                                               ledger.silicateAccretedMassCompensationKilograms,
+                                               summary.accretedSilicateMassKilograms);
+    planetColumns::accumulateCompensatedScalar(ledger.volatileAccretedMassKilograms,
+                                               ledger.volatileAccretedMassCompensationKilograms,
+                                               summary.accretedVolatileMassKilograms);
+    planetColumns::accumulateCompensatedScalar(ledger.escapedMassKilograms, ledger.escapedMassCompensationKilograms,
+                                               summary.escapedMassKilograms);
+    planetColumns::accumulateCompensatedScalar(ledger.atmosphericEscapeMassKilograms,
+                                               ledger.atmosphericEscapeMassCompensationKilograms,
+                                               summary.atmosphericEscapeMassKilograms);
+    planetColumns::accumulateCompensatedScalar(ledger.incomingEnthalpyJoules, ledger.incomingEnthalpyCompensationJoules,
+                                               summary.incomingEnthalpyJoules);
+    planetColumns::accumulateCompensatedScalar(ledger.atmosphericHeatingEnergyJoules,
+                                               ledger.atmosphericHeatingEnergyCompensationJoules,
+                                               summary.atmosphericHeatingEnergyJoules);
+    planetColumns::accumulateCompensatedScalar(
+        ledger.shockThermalEnergyJoules, ledger.shockThermalEnergyCompensationJoules, summary.shockThermalEnergyJoules);
+    planetColumns::accumulateCompensatedScalar(ledger.seismicEnergyJoules, ledger.seismicEnergyCompensationJoules,
+                                               summary.seismicRadiatedEnergyJoules);
+    planetColumns::accumulateCompensatedScalar(ledger.ejectaWorkEnergyJoules, ledger.ejectaWorkEnergyCompensationJoules,
+                                               summary.ejectaAndExcavationEnergyJoules);
+    planetColumns::accumulateCompensatedScalar(ledger.escapedEnergyJoules, ledger.escapedEnergyCompensationJoules,
+                                               summary.escapedEjectaKineticEnergyJoules);
+    planetColumns::accumulateCompensatedScalar(ledger.atmosphericEscapeKineticEnergyJoules,
+                                               ledger.atmosphericEscapeKineticEnergyCompensationJoules,
+                                               summary.atmosphericEscapeKineticEnergyJoules);
+    planetColumns::accumulateCompensatedScalar(ledger.deliveredKineticEnergyJoules,
+                                               ledger.deliveredKineticEnergyCompensationJoules,
+                                               summary.deliveredKineticEnergyJoules);
+    ledger.incomingLinearMomentumKilogramMetersPerSecond = core::addVectors(
+        ledger.incomingLinearMomentumKilogramMetersPerSecond, summary.incomingLinearMomentumKilogramMetersPerSecond);
+    ledger.deliveredLinearMomentumKilogramMetersPerSecond = core::addVectors(
+        ledger.deliveredLinearMomentumKilogramMetersPerSecond, summary.deliveredLinearMomentumKilogramMetersPerSecond);
+    ledger.escapedLinearMomentumKilogramMetersPerSecond = core::addVectors(
+        ledger.escapedLinearMomentumKilogramMetersPerSecond, summary.escapedLinearMomentumKilogramMetersPerSecond);
+    planetColumns::accumulateCompensatedScalar(ledger.escapedLinearMomentumBoundKilogramMetersPerSecond,
+                                               ledger.escapedLinearMomentumBoundCompensationKilogramMetersPerSecond,
+                                               summary.escapedLinearMomentumBoundKilogramMetersPerSecond);
+    ledger.incomingAngularMomentumKilogramMetersSquaredPerSecond =
+        core::addVectors(ledger.incomingAngularMomentumKilogramMetersSquaredPerSecond,
+                         summary.incomingAngularMomentumKilogramMetersSquaredPerSecond);
+    ledger.deliveredAngularMomentumKilogramMetersSquaredPerSecond =
+        core::addVectors(ledger.deliveredAngularMomentumKilogramMetersSquaredPerSecond,
+                         summary.deliveredAngularMomentumKilogramMetersSquaredPerSecond);
+    ledger.escapedAngularMomentumKilogramMetersSquaredPerSecond =
+        core::addVectors(ledger.escapedAngularMomentumKilogramMetersSquaredPerSecond,
+                         summary.escapedAngularMomentumKilogramMetersSquaredPerSecond);
 }
 
 [[nodiscard]] std::expected<planetColumns::PlanetColumns, std::string> buildSolidOneBarPlanet(
@@ -393,45 +429,106 @@ void checkSingleBolideEntryConservation(int& failures) {
 }
 
 void checkAeolianTransportLawsAndConservation(int& failures) {
-    // 1. Shao & Lu (2000) and Kok et al. (2012) primary controls: Earth vs Mars vs Vacuum.
+    // 1. Shao & Lu (2000) fluid threshold, Kok et al. (2012) impact threshold (0.80 * u_*ft) & saltation flux,
+    //    Golombek et al. (2014) Mars calibration (~1e-6 m^2/yr), cold-Mars monotonicity, and P -> 0+ continuity.
     const double earthAirDensity =
         columnAeolian::computeAtmosphericSurfaceDensityKilogramsPerCubicMeter(101'325.0, 0.02897, 288.0);
     const double earthOptimalGrainDiameter =
         columnAeolian::computeShaoLuOptimalGrainDiameterMeters(2750.0, earthAirDensity, 9.81);
-    const double earthThreshold = columnAeolian::computeShaoLuThresholdFrictionVelocityMetersPerSecond(
+    const double earthFluidThreshold = columnAeolian::computeShaoLuThresholdFrictionVelocityMetersPerSecond(
         earthOptimalGrainDiameter, 2750.0, earthAirDensity, 9.81);
+    const double earthImpactThreshold =
+        columnAeolian::computeKokImpactThresholdFrictionVelocityMetersPerSecond(earthFluidThreshold);
     const double earthWindFrictionVelocity =
         columnAeolian::computePlanetaryWindFrictionVelocityMetersPerSecond(101'325.0, earthAirDensity, 238.0, 1.0);
     const double earthSaltation = columnAeolian::computeKokRayleighSaltationMassFluxKilogramsPerMeterSecond(
-        earthAirDensity, 9.81, earthWindFrictionVelocity, earthThreshold);
+        earthAirDensity, 9.81, earthWindFrictionVelocity, earthImpactThreshold);
 
     const double marsAirDensity =
         columnAeolian::computeAtmosphericSurfaceDensityKilogramsPerCubicMeter(600.0, 0.04401, 215.0);
     const double marsOptimalGrainDiameter =
         columnAeolian::computeShaoLuOptimalGrainDiameterMeters(2750.0, marsAirDensity, 3.72);
-    const double marsThreshold = columnAeolian::computeShaoLuThresholdFrictionVelocityMetersPerSecond(
+    const double marsFluidThreshold = columnAeolian::computeShaoLuThresholdFrictionVelocityMetersPerSecond(
         marsOptimalGrainDiameter, 2750.0, marsAirDensity, 3.72);
+    const double marsImpactThreshold =
+        columnAeolian::computeKokImpactThresholdFrictionVelocityMetersPerSecond(marsFluidThreshold);
     const double marsWindFrictionVelocity =
         columnAeolian::computePlanetaryWindFrictionVelocityMetersPerSecond(600.0, marsAirDensity, 110.0, 0.15);
     const double marsSaltation = columnAeolian::computeKokRayleighSaltationMassFluxKilogramsPerMeterSecond(
-        marsAirDensity, 3.72, marsWindFrictionVelocity, marsThreshold);
+        marsAirDensity, 3.72, marsWindFrictionVelocity, marsImpactThreshold);
+    const double marsCraterDiffusivityPerYear =
+        (marsSaltation / columnAeolian::referenceSilicateGrainDensityKilogramsPerCubicMeter) *
+        columnAeolian::aeolianCraterAbrasionEfficiency * chronology::secondsPerJulianYear;
+    const double marsMacroDiffusivityPerYear =
+        (marsSaltation / columnAeolian::referenceSilicateGrainDensityKilogramsPerCubicMeter) *
+        columnAeolian::aeolianMacroReliefTransportEfficiency * chronology::secondsPerJulianYear;
 
-    const double vacuumThreshold =
+    const double coldMarsAirDensity =
+        columnAeolian::computeAtmosphericSurfaceDensityKilogramsPerCubicMeter(600.0, 0.04401, 190.0);
+    const double coldMarsOptimalGrainDiameter =
+        columnAeolian::computeShaoLuOptimalGrainDiameterMeters(2750.0, coldMarsAirDensity, 3.72);
+    const double coldMarsFluidThreshold = columnAeolian::computeShaoLuThresholdFrictionVelocityMetersPerSecond(
+        coldMarsOptimalGrainDiameter, 2750.0, coldMarsAirDensity, 3.72);
+    const double coldMarsImpactThreshold =
+        columnAeolian::computeKokImpactThresholdFrictionVelocityMetersPerSecond(coldMarsFluidThreshold);
+    const double coldMarsWindFrictionVelocity =
+        columnAeolian::computePlanetaryWindFrictionVelocityMetersPerSecond(600.0, coldMarsAirDensity, 110.0, 0.15);
+    const double coldMarsSaltation = columnAeolian::computeKokRayleighSaltationMassFluxKilogramsPerMeterSecond(
+        coldMarsAirDensity, 3.72, coldMarsWindFrictionVelocity, coldMarsImpactThreshold);
+
+    const double vacuumFluidThreshold =
         columnAeolian::computeShaoLuThresholdFrictionVelocityMetersPerSecond(1.0e-4, 2750.0, 0.0, 9.81);
+    const double vacuumImpactThreshold =
+        columnAeolian::computeKokImpactThresholdFrictionVelocityMetersPerSecond(vacuumFluidThreshold);
     const double vacuumSaltation =
-        columnAeolian::computeKokRayleighSaltationMassFluxKilogramsPerMeterSecond(0.0, 9.81, 0.5, earthThreshold);
+        columnAeolian::computeKokRayleighSaltationMassFluxKilogramsPerMeterSecond(0.0, 9.81, 0.5, earthImpactThreshold);
 
     requireSimulationCondition(
         failures,
-        earthOptimalGrainDiameter >= 90.0e-6 && earthOptimalGrainDiameter <= 120.0e-6 && earthThreshold >= 0.20 &&
-            earthThreshold <= 0.28 && earthWindFrictionVelocity >= 0.30 && earthWindFrictionVelocity <= 0.55 &&
-            earthSaltation > 1.0e-3 && marsOptimalGrainDiameter >= 150.0e-6 && marsOptimalGrainDiameter <= 200.0e-6 &&
-            marsThreshold > 4.5 * earthThreshold && marsSaltation < earthSaltation && std::isinf(vacuumThreshold) &&
-            vacuumSaltation == 0.0,
-        "Shao & Lu (2000) thresholds and Kok et al. (2012) saltation flux match Earth, Mars, and exact vacuum limits");
+        earthOptimalGrainDiameter >= 90.0e-6 && earthOptimalGrainDiameter <= 120.0e-6 && earthFluidThreshold >= 0.20 &&
+            earthFluidThreshold <= 0.28 &&
+            std::abs(earthImpactThreshold - columnAeolian::kokImpactToFluidThresholdRatio * earthFluidThreshold) <=
+                1.0e-12 &&
+            earthWindFrictionVelocity >= 0.30 && earthWindFrictionVelocity <= 0.55 && earthSaltation > 1.0e-3 &&
+            marsOptimalGrainDiameter >= 150.0e-6 && marsOptimalGrainDiameter <= 200.0e-6 &&
+            marsFluidThreshold > 4.5 * earthFluidThreshold && marsWindFrictionVelocity >= 0.35 &&
+            marsWindFrictionVelocity <= 0.65 && marsSaltation > 0.0 && marsSaltation < earthSaltation &&
+            marsCraterDiffusivityPerYear >= 3.0e-7 && marsCraterDiffusivityPerYear <= 3.0e-6 &&
+            marsCraterDiffusivityPerYear >= marsMacroDiffusivityPerYear &&
+            coldMarsWindFrictionVelocity < marsWindFrictionVelocity && coldMarsSaltation > 0.0 &&
+            coldMarsSaltation < marsSaltation && std::isinf(vacuumFluidThreshold) &&
+            std::isinf(vacuumImpactThreshold) && vacuumSaltation == 0.0,
+        "Shao & Lu (2000) / Kok et al. (2012) thresholds & saltation match Earth, Golombek Mars (~1e-6 m^2/yr), "
+        "cold-Mars monotonicity, and exact vacuum limits");
 
-    // 1b. Sensitivity check across [0.5x..2.0x] on bedrock abrasion & macro relief transport efficiencies:
-    //     both diffusivities remain strictly well below technical upper caps on 1 bar Earth and scale monotonically.
+    // 1a. P -> 0+ continuity: friction velocity vanishes continuously with zero step cliff and saltation vanishes.
+    const auto evaluateThinMarsFrictionVelocity = [](double pressurePascals) noexcept {
+        const double density =
+            columnAeolian::computeAtmosphericSurfaceDensityKilogramsPerCubicMeter(pressurePascals, 0.04401, 215.0);
+        return columnAeolian::computePlanetaryWindFrictionVelocityMetersPerSecond(pressurePascals, density, 110.0, 0.0);
+    };
+    const double windAtHundredPascals = evaluateThinMarsFrictionVelocity(100.0);
+    const double windAtOnePascal = evaluateThinMarsFrictionVelocity(1.0);
+    const double windAtMillipascal = evaluateThinMarsFrictionVelocity(1.0e-3);
+    const double windAtMicropascal = evaluateThinMarsFrictionVelocity(1.0e-6);
+    const double windAtZeroPressure = evaluateThinMarsFrictionVelocity(0.0);
+    const double microPascalDensity =
+        columnAeolian::computeAtmosphericSurfaceDensityKilogramsPerCubicMeter(1.0e-6, 0.04401, 215.0);
+    const double microPascalImpactThreshold = columnAeolian::computeKokImpactThresholdFrictionVelocityMetersPerSecond(
+        columnAeolian::computeShaoLuThresholdFrictionVelocityMetersPerSecond(
+            columnAeolian::computeShaoLuOptimalGrainDiameterMeters(2750.0, microPascalDensity, 3.72), 2750.0,
+            microPascalDensity, 3.72));
+    const double microPascalSaltation = columnAeolian::computeKokRayleighSaltationMassFluxKilogramsPerMeterSecond(
+        microPascalDensity, 3.72, windAtMicropascal, microPascalImpactThreshold);
+    requireSimulationCondition(
+        failures,
+        windAtHundredPascals > windAtOnePascal && windAtOnePascal > windAtMillipascal &&
+            windAtMillipascal > windAtMicropascal && windAtMicropascal > 0.0 && windAtMicropascal < 1.0e-3 &&
+            windAtZeroPressure == 0.0 && microPascalSaltation == 0.0,
+        "Planetary wind friction velocity vanishes continuously as P -> 0+ with zero vacuum cliff and zero saltation");
+
+    // 1b. Unified crater-abrasion >= macro-relief diffusivity hierarchy, [0.5x..2.0x] sensitivity, and shared 0.0008
+    //     impact-gardened regolith saturation fluence.
     const double looseVolumetricDiffusivity =
         earthSaltation / columnAeolian::referenceSilicateGrainDensityKilogramsPerCubicMeter;
     const double lowMacroDiffusivity =
@@ -444,11 +541,80 @@ void checkAeolianTransportLawsAndConservation(int& failures) {
         looseVolumetricDiffusivity * (2.0 * columnAeolian::aeolianCraterAbrasionEfficiency);
     requireSimulationCondition(
         failures,
-        lowMacroDiffusivity > 0.0 && highMacroDiffusivity == 4.0 * lowMacroDiffusivity &&
+        columnAeolian::aeolianCraterAbrasionEfficiency >= columnAeolian::aeolianMacroReliefTransportEfficiency &&
+            columnAeolian::maximumAeolianCraterDiffusivitySquareMetersPerSecond >=
+                columnAeolian::maximumAeolianMacroDiffusivitySquareMetersPerSecond &&
+            columnAeolian::aeolianRegolithSaturationFluencePerSquareKilometer ==
+                crustalImpacts::gardenedRegolithSaturationFluencePerSquareKilometer &&
+            lowMacroDiffusivity > 0.0 && highMacroDiffusivity == 4.0 * lowMacroDiffusivity &&
             highMacroDiffusivity < columnAeolian::maximumAeolianMacroDiffusivitySquareMetersPerSecond &&
-            lowCraterDiffusivity > 0.0 && highCraterDiffusivity == 4.0 * lowCraterDiffusivity &&
+            lowCraterDiffusivity >= lowMacroDiffusivity && highCraterDiffusivity == 4.0 * lowCraterDiffusivity &&
             highCraterDiffusivity < columnAeolian::maximumAeolianCraterDiffusivitySquareMetersPerSecond,
-        "Aeolian macro & crater abrasion efficiencies vary linearly across [0.5x..2.0x] well below stability caps");
+        "Aeolian crater-abrasion >= macro-relief diffusivity hierarchy, [0.5x..2.0x] sensitivity, and 0.0008 "
+        "regolith saturation fluence hold consistently");
+
+    // 1c. Dense optically-thick Venusian regime (92 bar, 735 K, tau_IR = 100): positive wind & saltation flux and
+    //     craterAbrasion >= macro > 0 through evaluatePlanetaryAeolianRegime.
+    auto venusRegimePlanet = buildSolidOneBarPlanet(2U, 9.2e6, true);
+    if (venusRegimePlanet) {
+        venusRegimePlanet->parameters.surfaceGravityMetersPerSecondSquared = 8.87;
+        venusRegimePlanet->parameters.presentSolarConstantWattsPerSquareMeter = 2601.3;
+        venusRegimePlanet->atmosphere.surfacePressurePascals = 9.2e6;
+        venusRegimePlanet->atmosphere.meanMolarMassKilogramsPerMole = 0.04345;
+        venusRegimePlanet->atmosphere.infraredOpticalDepth = 100.0;
+        venusRegimePlanet->atmosphere.effectiveBondAlbedo = 0.76;
+        const auto venusRegime = columnAeolian::evaluatePlanetaryAeolianRegime(
+            *venusRegimePlanet, static_cast<double>(chronology::planetGenerationEnd.epochSeconds), 735.0);
+        requireSimulationCondition(
+            failures,
+            venusRegime.surfaceAirDensityKilogramsPerCubicMeter >= 60.0 &&
+                venusRegime.surfaceAirDensityKilogramsPerCubicMeter <= 70.0 &&
+                venusRegime.optimalGrainDiameterMeters >= 100.0e-6 &&
+                venusRegime.optimalGrainDiameterMeters <= 125.0e-6 &&
+                venusRegime.characteristicWindFrictionVelocityMetersPerSecond > 0.0 &&
+                venusRegime.characteristicWindFrictionVelocityMetersPerSecond < earthWindFrictionVelocity &&
+                venusRegime.saltationMassFluxKilogramsPerMeterSecond > 0.0 &&
+                venusRegime.macroTopographicDiffusivitySquareMetersPerSecond > 0.0 &&
+                venusRegime.craterAbrasionDiffusivitySquareMetersPerSecond >=
+                    venusRegime.macroTopographicDiffusivitySquareMetersPerSecond,
+            "Venus 92 bar, 735 K, tau_IR = 100 evaluatePlanetaryAeolianRegime yields positive wind/saltation and "
+            "craterAbrasion >= macro > 0");
+    }
+
+    // 1d. Coastal 50 m C^1 Hermite shoreline exposure taper and non-finite sentinel semantics (-inf -> 1.0,
+    //     +inf / NaN -> 0.0).
+    {
+        constexpr double shorelineSeaLevelMeters = 100.0;
+        const double negativeInfinity = -std::numeric_limits<double>::infinity();
+        const double positiveInfinity = std::numeric_limits<double>::infinity();
+        const double quietNotANumber = std::numeric_limits<double>::quiet_NaN();
+        const double exposureBelowShore = columnAeolian::computeSubaerialShorelineExposureFactor(
+            shorelineSeaLevelMeters - 1.0, shorelineSeaLevelMeters);
+        const double exposureAtShore =
+            columnAeolian::computeSubaerialShorelineExposureFactor(shorelineSeaLevelMeters, shorelineSeaLevelMeters);
+        const double exposureQuarterTaper = columnAeolian::computeSubaerialShorelineExposureFactor(
+            shorelineSeaLevelMeters + 12.5, shorelineSeaLevelMeters);
+        const double exposureHalfTaper = columnAeolian::computeSubaerialShorelineExposureFactor(
+            shorelineSeaLevelMeters + 25.0, shorelineSeaLevelMeters);
+        const double exposureAtTaperTop = columnAeolian::computeSubaerialShorelineExposureFactor(
+            shorelineSeaLevelMeters + 50.0, shorelineSeaLevelMeters);
+        const double exposureAboveTaper = columnAeolian::computeSubaerialShorelineExposureFactor(
+            shorelineSeaLevelMeters + 100.0, shorelineSeaLevelMeters);
+        const double exposureDrySentinel =
+            columnAeolian::computeSubaerialShorelineExposureFactor(0.0, negativeInfinity);
+        const double exposurePositiveInfinity =
+            columnAeolian::computeSubaerialShorelineExposureFactor(0.0, positiveInfinity);
+        const double exposureNotANumber = columnAeolian::computeSubaerialShorelineExposureFactor(0.0, quietNotANumber);
+        requireSimulationCondition(failures,
+                                   exposureBelowShore == 0.0 && exposureAtShore == 0.0 && exposureAtTaperTop == 1.0 &&
+                                       exposureAboveTaper == 1.0 && exposureDrySentinel == 1.0 &&
+                                       exposurePositiveInfinity == 0.0 && exposureNotANumber == 0.0,
+                                   "Coastal shoreline exposure taper obeys exact endpoints and non-finite sentinels");
+        requireSimulationNear(failures, "Coastal 50 m C^1 Hermite taper equals 0.15625 at 12.5 m freeboard",
+                              exposureQuarterTaper, 0.15625, 1.0e-15, "");
+        requireSimulationNear(failures, "Coastal 50 m C^1 Hermite taper equals 0.5 at 25 m freeboard",
+                              exposureHalfTaper, 0.5, 1.0e-15, "");
+    }
 
     // 2. Conservative zero-scatter Voronoi wind transport, downslope relief beveling, 1T == 4T bitwise parity,
     //    exact vacuum invariance, and zero molten-ocean transport.
@@ -459,13 +625,21 @@ void checkAeolianTransportLawsAndConservation(int& failures) {
         return;
     }
 
-    // Build a synthetic felsic highland plateau on cell 0 (plus its immediate neighbors) to create strong dry relief.
+    // Build a synthetic felsic highland plateau on cell 0 to create strong dry crustal Airy relief while keeping
+    // (crustInternalEnergyJoules <-> crustTemperatureKelvin, surfaceLiquidFraction) strictly enthalpy-consistent.
     const auto addFelsicHighland = [](planetColumns::PlanetColumns& columns) {
         const double cellArea = columns.grid->cellAreasSquareMeters[0U];
-        const double addedMass = 12'000.0 * 2700.0 * cellArea;
-        const double addedEnergy = addedMass * 1150.0 * 290.0;
+        const double addedMass = 12'000.0 * planetColumns::referenceFelsicDensityKilogramsPerCubicMeter * cellArea;
+        const double addedEnergy = addedMass * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(290.0, 1.0, 0.0);
         columns.felsicMassKilograms[0U] += addedMass;
         columns.crustInternalEnergyJoules[0U] += addedEnergy;
+        const auto bulk = planetColumns::computeColumnCrustBulkProperties(columns, 0U);
+        const double specificEnthalpy =
+            bulk.totalMassKilograms > 0.0 ? (columns.crustInternalEnergyJoules[0U] / bulk.totalMassKilograms) : 0.0;
+        const auto invertedThermalState = planetColumns::invertCrustSpecificEnthalpy(
+            specificEnthalpy, bulk.felsicMassFraction, bulk.ironMassFraction);
+        columns.crustTemperatureKelvin[0U] = invertedThermalState.temperatureKelvin;
+        columns.surfaceLiquidFraction[0U] = invertedThermalState.liquidFraction;
         columns.brittleDamage[0U] = 0.8;
         planetColumns::computeColumnIsostasy(columns);
     };
@@ -503,14 +677,714 @@ void checkAeolianTransportLawsAndConservation(int& failures) {
         failures,
         singleResult.has_value() && multiResult.has_value() && verified.has_value() &&
             singleResult->transportedCrustMassKilograms > 0.0 &&
+            singleResult->craterAbrasionDiffusivitySquareMetersPerSecond >=
+                singleResult->macroTopographicDiffusivitySquareMetersPerSecond &&
             singleThreadState.elevationMeters[0U] < peakElevationBefore &&
             singleThreadState.felsicMassKilograms[0U] < beforeAeolian.felsicMassKilograms[0U] &&
             singleThreadState.felsicMassKilograms == multiThreadState.felsicMassKilograms &&
             singleThreadState.basaltMassKilograms == multiThreadState.basaltMassKilograms &&
             singleThreadState.surfaceIronMassKilograms == multiThreadState.surfaceIronMassKilograms &&
             singleThreadState.crustInternalEnergyJoules == multiThreadState.crustInternalEnergyJoules &&
+            singleThreadState.crustTemperatureKelvin == multiThreadState.crustTemperatureKelvin &&
             singleThreadState.elevationMeters == multiThreadState.elevationMeters,
         "evolveColumnAeolian bevels highland relief downslope with exact mass/energy conservation and 1T == 4T parity");
+
+    // Controlled fixture helper: levels mantle temperature and primordial 7 km basalt thickness cleanly across all
+    // columns so isolated ocean, Pratt-plume, high-iron, enthalpy, and regolith tests have exact analytical baselines.
+    const auto normalizeUniformCrustAndMantle = [](planetColumns::PlanetColumns& columns, double crustTemperatureKelvin,
+                                                   double surfaceTemperatureKelvin) {
+        const auto& grid = *columns.grid;
+        for (std::uint32_t cellIndex = 0U; cellIndex < columns.columnCount(); ++cellIndex) {
+            const double cellArea = grid.cellAreasSquareMeters[cellIndex];
+            columns.basaltMassKilograms[cellIndex] = planetColumns::initialPrimordialBasaltThicknessMeters *
+                                                     planetColumns::referenceBasaltDensityKilogramsPerCubicMeter *
+                                                     cellArea;
+            columns.felsicMassKilograms[cellIndex] = 0.0;
+            columns.surfaceIronMassKilograms[cellIndex] = 0.0;
+            columns.mantleTemperatureKelvin[cellIndex] = 1150.0;
+            columns.mantleInternalEnergyJoules[cellIndex] =
+                columns.mantleMassKilograms[cellIndex] * planetColumns::mantleSpecificEnthalpyJoulesPerKilogram(1150.0);
+            columns.surfaceTemperatureKelvin[cellIndex] = surfaceTemperatureKelvin;
+            columns.crustTemperatureKelvin[cellIndex] = crustTemperatureKelvin;
+            columns.surfaceLiquidFraction[cellIndex] = 0.0;
+            columns.brittleDamage[cellIndex] = 0.0;
+            columns.crustInternalEnergyJoules[cellIndex] =
+                columns.basaltMassKilograms[cellIndex] *
+                planetColumns::crustSpecificEnthalpyJoulesPerKilogram(crustTemperatureKelvin, 0.0, 0.0);
+        }
+    };
+
+    // 2a. Surface-skin enthalpy transfer (not deep 900 K interior crust) and < 1e-13 constituent mass & energy closure.
+    auto deepWarmCrustPlanet = buildSolidOneBarPlanet(2U, 101'325.0, true);
+    if (deepWarmCrustPlanet) {
+        normalizeUniformCrustAndMantle(*deepWarmCrustPlanet, 900.0, 290.0);
+        const double cellZeroArea = deepWarmCrustPlanet->grid->cellAreasSquareMeters[0U];
+        deepWarmCrustPlanet->felsicMassKilograms[0U] +=
+            12'000.0 * planetColumns::referenceFelsicDensityKilogramsPerCubicMeter * cellZeroArea;
+        deepWarmCrustPlanet->brittleDamage[0U] = 0.8;
+        const auto initializedBulkZero = planetColumns::computeColumnCrustBulkProperties(*deepWarmCrustPlanet, 0U);
+        deepWarmCrustPlanet->crustInternalEnergyJoules[0U] =
+            initializedBulkZero.totalMassKilograms *
+            planetColumns::crustSpecificEnthalpyJoulesPerKilogram(900.0, initializedBulkZero.felsicMassFraction,
+                                                                  initializedBulkZero.ironMassFraction);
+        planetColumns::computeColumnIsostasy(*deepWarmCrustPlanet);
+
+        const time::PhysicalInterval fiveHundredMillionYearInterval{
+            .beginSeconds = time::ExactSeconds{0},
+            .durationSeconds =
+                time::ExactSeconds{static_cast<std::int64_t>(500'000'000.0 * chronology::secondsPerJulianYear)},
+        };
+        const auto beforeWarmState = *deepWarmCrustPlanet;
+        const auto beforeWarmBalance = planetColumns::computePlanetColumnBalance(beforeWarmState);
+        const auto beforeBulkZero = planetColumns::computeColumnCrustBulkProperties(beforeWarmState, 0U);
+        const double expectedSurfaceSpecificEnthalpy =
+            planetColumns::crustSpecificEnthalpyJoulesPerKilogram(290.0, beforeBulkZero.felsicSilicateFraction, 0.0);
+        const double deepInteriorSpecificEnthalpy =
+            planetColumns::crustSpecificEnthalpyJoulesPerKilogram(900.0, beforeBulkZero.felsicSilicateFraction, 0.0);
+
+        auto warmSingle = beforeWarmState;
+        auto warmMulti = beforeWarmState;
+        const auto warmSingleResult = columnAeolian::evolveColumnAeolian(warmSingle, fiveHundredMillionYearInterval);
+        const auto warmMultiResult =
+            columnAeolian::evolveColumnAeolian(warmMulti, fiveHundredMillionYearInterval, {}, &workQueue);
+        const auto warmVerified = planetColumns::verifyPlanetColumnStep(beforeWarmState, warmSingle);
+        const auto afterWarmBalance = planetColumns::computePlanetColumnBalance(warmSingle);
+
+        const double movedMassZero =
+            (beforeWarmState.basaltMassKilograms[0U] + beforeWarmState.felsicMassKilograms[0U]) -
+            (warmSingle.basaltMassKilograms[0U] + warmSingle.felsicMassKilograms[0U]);
+        const double movedEnergyZero =
+            beforeWarmState.crustInternalEnergyJoules[0U] - warmSingle.crustInternalEnergyJoules[0U];
+        const double transferredSpecificEnthalpy = movedMassZero > 0.0 ? (movedEnergyZero / movedMassZero) : 0.0;
+
+        const auto afterBulkZero = planetColumns::computeColumnCrustBulkProperties(warmSingle, 0U);
+        const auto expectedThermalZero = planetColumns::invertCrustSpecificEnthalpy(
+            warmSingle.crustInternalEnergyJoules[0U] / std::max(afterBulkZero.totalMassKilograms, 1.0),
+            afterBulkZero.felsicMassFraction, afterBulkZero.ironMassFraction);
+
+        const double basaltRelativeError =
+            std::abs(afterWarmBalance.basaltMassKilograms - beforeWarmBalance.basaltMassKilograms) /
+            std::max(beforeWarmBalance.basaltMassKilograms, 1.0);
+        const double felsicRelativeError =
+            std::abs(afterWarmBalance.felsicMassKilograms - beforeWarmBalance.felsicMassKilograms) /
+            std::max(beforeWarmBalance.felsicMassKilograms, 1.0);
+        const double energyRelativeError =
+            std::abs(afterWarmBalance.crustInternalEnergyJoules - beforeWarmBalance.crustInternalEnergyJoules) /
+            std::max(beforeWarmBalance.crustInternalEnergyJoules, 1.0);
+
+        requireSimulationNear(failures, "Aeolian wind transfers surface-skin enthalpy rather than deep 900 K crust",
+                              transferredSpecificEnthalpy, expectedSurfaceSpecificEnthalpy,
+                              1.0e-4 * expectedSurfaceSpecificEnthalpy, "J/kg");
+        requireSimulationCondition(
+            failures,
+            warmSingleResult.has_value() && warmMultiResult.has_value() && warmVerified.has_value() &&
+                movedMassZero > 0.0 && transferredSpecificEnthalpy < 0.5 * deepInteriorSpecificEnthalpy &&
+                warmSingle.surfaceTemperatureKelvin[0U] == 290.0 &&
+                std::abs(warmSingle.crustTemperatureKelvin[0U] - expectedThermalZero.temperatureKelvin) <= 1.0e-9 &&
+                basaltRelativeError < 1.0e-13 && felsicRelativeError < 1.0e-13 &&
+                warmSingle.surfaceIronMassKilograms == beforeWarmState.surfaceIronMassKilograms &&
+                energyRelativeError < 1.0e-13 &&
+                warmSingle.crustInternalEnergyJoules == warmMulti.crustInternalEnergyJoules &&
+                warmSingle.crustTemperatureKelvin == warmMulti.crustTemperatureKelvin,
+            "Aeolian surface-skin enthalpy transfer preserves < 1e-13 constituent/energy conservation and 1T == 4T");
+    }
+
+    // 2b. Ocean-submerged columns experience strictly zero dry aeolian erosion while subaerial continents erode
+    // cleanly.
+    auto oceanPlanet = buildSolidOneBarPlanet(2U, 101'325.0, true);
+    if (oceanPlanet) {
+        normalizeUniformCrustAndMantle(*oceanPlanet, 500.0, 290.0);
+        const auto& grid = *oceanPlanet->grid;
+        const std::uint32_t firstEdgeIndex = grid.cellIncidentEdgeIndices[0U][0U];
+        const auto& firstEdge = grid.edges[firstEdgeIndex];
+        const std::uint32_t subaerialNeighborCell =
+            firstEdge.firstCellIndex == 0U ? firstEdge.secondCellIndex : firstEdge.firstCellIndex;
+
+        std::uint32_t submarineSeamountCell = 0U;
+        for (std::uint32_t candidate = 1U; candidate < oceanPlanet->columnCount(); ++candidate) {
+            if (candidate == subaerialNeighborCell) {
+                continue;
+            }
+            bool touchesContinent = false;
+            const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[candidate];
+            for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                const auto& incidentEdge = grid.edges[grid.cellIncidentEdgeIndices[candidate][slot]];
+                const std::uint32_t neighbor = incidentEdge.firstCellIndex == candidate ? incidentEdge.secondCellIndex
+                                                                                        : incidentEdge.firstCellIndex;
+                if (neighbor == 0U || neighbor == subaerialNeighborCell) {
+                    touchesContinent = true;
+                    break;
+                }
+            }
+            if (!touchesContinent) {
+                submarineSeamountCell = candidate;
+                break;
+            }
+        }
+
+        const auto addColumnFelsic = [&](std::uint32_t cellIndex, double thicknessMeters) {
+            const double mass = thicknessMeters * planetColumns::referenceFelsicDensityKilogramsPerCubicMeter *
+                                grid.cellAreasSquareMeters[cellIndex];
+            oceanPlanet->felsicMassKilograms[cellIndex] += mass;
+            oceanPlanet->crustInternalEnergyJoules[cellIndex] +=
+                mass * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(500.0, 1.0, 0.0);
+        };
+        const auto addColumnBasalt = [&](std::uint32_t cellIndex, double thicknessMeters) {
+            const double mass = thicknessMeters * planetColumns::referenceBasaltDensityKilogramsPerCubicMeter *
+                                grid.cellAreasSquareMeters[cellIndex];
+            oceanPlanet->basaltMassKilograms[cellIndex] += mass;
+            oceanPlanet->crustInternalEnergyJoules[cellIndex] +=
+                mass * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(500.0, 0.0, 0.0);
+        };
+        addColumnFelsic(0U, 16'000.0);
+        addColumnFelsic(subaerialNeighborCell, 10'000.0);
+        addColumnBasalt(submarineSeamountCell, 3'000.0);
+        planetColumns::computeColumnIsostasy(*oceanPlanet);
+
+        double totalSurfaceArea = 0.0;
+        for (const double area : grid.cellAreasSquareMeters) {
+            totalSurfaceArea += area;
+        }
+        const double oceanWaterMassKilograms =
+            900.0 * totalSurfaceArea * planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+        oceanPlanet->atmosphere.condensedSurfaceWaterMassKilograms = oceanWaterMassKilograms;
+        oceanPlanet->atmosphere.volatileAndAtmosphereInternalEnergyJoules =
+            columnAtmosphere::computeVolatileReservoirTargetEnergyJoules(oceanPlanet->atmosphere, 290.0, 1150.0);
+
+        const double seaLevelSingle = columnAeolian::computeHydrostaticSeaLevelElevationMeters(*oceanPlanet);
+        const double seaLevelMulti = columnAeolian::computeHydrostaticSeaLevelElevationMeters(*oceanPlanet, &workQueue);
+        double pooledWaterVolume = 0.0;
+        for (std::uint32_t cellIndex = 0U; cellIndex < oceanPlanet->columnCount(); ++cellIndex) {
+            if (oceanPlanet->elevationMeters[cellIndex] < seaLevelSingle) {
+                pooledWaterVolume +=
+                    grid.cellAreasSquareMeters[cellIndex] * (seaLevelSingle - oceanPlanet->elevationMeters[cellIndex]);
+            }
+        }
+        const double targetWaterVolume =
+            oceanWaterMassKilograms / planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+        requireSimulationNear(failures, "Hypsometric sea-level solver pools exact target ocean volume",
+                              pooledWaterVolume, targetWaterVolume, 1.0e-6 * targetWaterVolume, "m^3");
+
+        auto oceanSingleState = *oceanPlanet;
+        auto oceanMultiState = *oceanPlanet;
+        const auto oceanBefore = *oceanPlanet;
+        const auto oceanSingleResult = columnAeolian::evolveColumnAeolian(oceanSingleState, tenMillionYearInterval);
+        const auto oceanMultiResult =
+            columnAeolian::evolveColumnAeolian(oceanMultiState, tenMillionYearInterval, {}, &workQueue);
+        const auto oceanVerified = planetColumns::verifyPlanetColumnStep(oceanBefore, oceanSingleState);
+
+        bool allSubmergedUnchanged = true;
+        std::uint32_t submergedColumnCount = 0U;
+        for (std::uint32_t cellIndex = 0U; cellIndex < oceanBefore.columnCount(); ++cellIndex) {
+            if (oceanBefore.elevationMeters[cellIndex] <= seaLevelSingle) {
+                ++submergedColumnCount;
+                if (oceanSingleState.basaltMassKilograms[cellIndex] != oceanBefore.basaltMassKilograms[cellIndex] ||
+                    oceanSingleState.felsicMassKilograms[cellIndex] != oceanBefore.felsicMassKilograms[cellIndex] ||
+                    oceanSingleState.crustInternalEnergyJoules[cellIndex] !=
+                        oceanBefore.crustInternalEnergyJoules[cellIndex]) {
+                    allSubmergedUnchanged = false;
+                }
+            }
+        }
+        requireSimulationCondition(
+            failures,
+            seaLevelSingle == seaLevelMulti && oceanSingleResult.has_value() && oceanMultiResult.has_value() &&
+                oceanVerified.has_value() && oceanBefore.elevationMeters[0U] > seaLevelSingle + 50.0 &&
+                oceanBefore.elevationMeters[subaerialNeighborCell] > seaLevelSingle + 50.0 &&
+                oceanBefore.elevationMeters[submarineSeamountCell] < seaLevelSingle && submergedColumnCount > 100U &&
+                allSubmergedUnchanged && oceanSingleResult->transportedCrustMassKilograms > 0.0 &&
+                oceanSingleState.felsicMassKilograms[0U] < oceanBefore.felsicMassKilograms[0U] &&
+                oceanSingleState.felsicMassKilograms[subaerialNeighborCell] >
+                    oceanBefore.felsicMassKilograms[subaerialNeighborCell] &&
+                oceanSingleState.felsicMassKilograms == oceanMultiState.felsicMassKilograms &&
+                oceanSingleState.basaltMassKilograms == oceanMultiState.basaltMassKilograms &&
+                oceanSingleState.crustInternalEnergyJoules == oceanMultiState.crustInternalEnergyJoules,
+            "Ocean-submerged columns (including submarine seamounts) experience zero dry aeolian erosion while "
+            "subaerial continents erode cleanly with 1T == 4T parity");
+
+        // Fully submerged global ocean world: zero dry transport and zero exported dry crater abrasion diffusivity.
+        auto waterworld = *oceanPlanet;
+        waterworld.atmosphere.condensedSurfaceWaterMassKilograms =
+            6'000.0 * totalSurfaceArea * planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+        waterworld.atmosphere.volatileAndAtmosphereInternalEnergyJoules =
+            columnAtmosphere::computeVolatileReservoirTargetEnergyJoules(waterworld.atmosphere, 290.0, 1150.0);
+        const auto waterworldBefore = waterworld;
+        const auto waterworldResult = columnAeolian::evolveColumnAeolian(waterworld, tenMillionYearInterval);
+        requireSimulationCondition(
+            failures,
+            waterworldResult.has_value() && waterworldResult->transportedCrustMassKilograms == 0.0 &&
+                waterworldResult->transportSubsteps == 0U &&
+                waterworldResult->craterAbrasionDiffusivitySquareMetersPerSecond == 0.0 &&
+                waterworldResult->macroTopographicDiffusivitySquareMetersPerSecond == 0.0 &&
+                waterworld.felsicMassKilograms == waterworldBefore.felsicMassKilograms &&
+                waterworld.basaltMassKilograms == waterworldBefore.basaltMassKilograms,
+            "Fully submerged global ocean world suppresses dry aeolian transport and crater abrasion to exact zero");
+
+        // Partial subaerial solid-angle scaling of exported crater abrasion & macro diffusivities on oceanPlanet.
+        world::CompensatedSum expectedSubaerialSolidAngleSum{};
+        world::CompensatedSum expectedTotalSolidAngleSum{};
+        for (std::uint32_t cellIndex = 0U; cellIndex < oceanBefore.columnCount(); ++cellIndex) {
+            const double solidAngle = grid.cellSolidAnglesSteradians[cellIndex];
+            const double exposure = columnAeolian::computeSubaerialShorelineExposureFactor(
+                oceanBefore.elevationMeters[cellIndex], seaLevelSingle);
+            world::accumulate(expectedSubaerialSolidAngleSum, solidAngle * exposure);
+            world::accumulate(expectedTotalSolidAngleSum, solidAngle);
+        }
+        const double expectedSubaerialSolidAngleFraction =
+            world::combined(expectedSubaerialSolidAngleSum) / world::combined(expectedTotalSolidAngleSum);
+        const double oceanMidpointSeconds = 0.5 * tenMillionYearInterval.durationSeconds.toDouble();
+        const auto dryOceanRegime =
+            columnAeolian::evaluatePlanetaryAeolianRegime(oceanBefore, oceanMidpointSeconds, 290.0);
+        const double dryCraterDiffusivity = dryOceanRegime.craterAbrasionDiffusivitySquareMetersPerSecond;
+        const double dryMacroDiffusivity = dryOceanRegime.macroTopographicDiffusivitySquareMetersPerSecond;
+        requireSimulationCondition(
+            failures,
+            oceanSingleResult.has_value() && expectedSubaerialSolidAngleFraction > 0.0 &&
+                expectedSubaerialSolidAngleFraction < 0.05 && dryCraterDiffusivity > 0.0 &&
+                oceanSingleResult->craterAbrasionDiffusivitySquareMetersPerSecond > 0.0 &&
+                oceanSingleResult->craterAbrasionDiffusivitySquareMetersPerSecond < dryCraterDiffusivity &&
+                oceanSingleResult->macroTopographicDiffusivitySquareMetersPerSecond > 0.0 &&
+                oceanSingleResult->macroTopographicDiffusivitySquareMetersPerSecond < dryMacroDiffusivity,
+            "Partial ocean planet scales crater abrasion and macro diffusivities strictly between 0 and dry values");
+        if (oceanSingleResult.has_value()) {
+            requireSimulationNear(
+                failures, "Ocean crater abrasion diffusivity scales by subaerial solid-angle fraction",
+                oceanSingleResult->craterAbrasionDiffusivitySquareMetersPerSecond,
+                dryCraterDiffusivity * expectedSubaerialSolidAngleFraction, 1.0e-12 * dryCraterDiffusivity, "m^2/s");
+            requireSimulationNear(failures, "Ocean macro diffusivity scales by subaerial solid-angle fraction",
+                                  oceanSingleResult->macroTopographicDiffusivitySquareMetersPerSecond,
+                                  dryMacroDiffusivity * expectedSubaerialSolidAngleFraction,
+                                  1.0e-12 * dryMacroDiffusivity, "m^2/s");
+        }
+
+        // Shallow 1 mm and 1 um incipient global oceans converge accurately (< 1e-6 relative volume error, 1T == 4T).
+        auto shallowOneMillimeterOcean = *oceanPlanet;
+        const double shallowOneMillimeterWaterMassKilograms =
+            1.0e-3 * totalSurfaceArea * planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+        shallowOneMillimeterOcean.atmosphere.condensedSurfaceWaterMassKilograms =
+            shallowOneMillimeterWaterMassKilograms;
+        const double seaLevelOneMillimeterSingle =
+            columnAeolian::computeHydrostaticSeaLevelElevationMeters(shallowOneMillimeterOcean);
+        const double seaLevelOneMillimeterMulti =
+            columnAeolian::computeHydrostaticSeaLevelElevationMeters(shallowOneMillimeterOcean, &workQueue);
+        world::CompensatedSum pooledOneMillimeterVolumeSum{};
+        for (std::uint32_t cellIndex = 0U; cellIndex < shallowOneMillimeterOcean.columnCount(); ++cellIndex) {
+            if (shallowOneMillimeterOcean.elevationMeters[cellIndex] < seaLevelOneMillimeterSingle) {
+                world::accumulate(
+                    pooledOneMillimeterVolumeSum,
+                    grid.cellAreasSquareMeters[cellIndex] *
+                        (seaLevelOneMillimeterSingle - shallowOneMillimeterOcean.elevationMeters[cellIndex]));
+            }
+        }
+        const double targetOneMillimeterVolumeCubicMeters =
+            shallowOneMillimeterWaterMassKilograms / planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+        requireSimulationCondition(failures, seaLevelOneMillimeterSingle == seaLevelOneMillimeterMulti,
+                                   "Shallow 1 mm hydrostatic sea level preserves exact 1T == 4T parity");
+        requireSimulationNear(failures, "Shallow 1 mm global ocean closes target volume to < 1e-6",
+                              world::combined(pooledOneMillimeterVolumeSum), targetOneMillimeterVolumeCubicMeters,
+                              1.0e-6 * targetOneMillimeterVolumeCubicMeters, "m^3");
+
+        auto shallowOneMicrometerOcean = *oceanPlanet;
+        const double shallowOneMicrometerWaterMassKilograms =
+            1.0e-6 * totalSurfaceArea * planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+        shallowOneMicrometerOcean.atmosphere.condensedSurfaceWaterMassKilograms =
+            shallowOneMicrometerWaterMassKilograms;
+        const double seaLevelOneMicrometerSingle =
+            columnAeolian::computeHydrostaticSeaLevelElevationMeters(shallowOneMicrometerOcean);
+        const double seaLevelOneMicrometerMulti =
+            columnAeolian::computeHydrostaticSeaLevelElevationMeters(shallowOneMicrometerOcean, &workQueue);
+        world::CompensatedSum pooledOneMicrometerVolumeSum{};
+        for (std::uint32_t cellIndex = 0U; cellIndex < shallowOneMicrometerOcean.columnCount(); ++cellIndex) {
+            if (shallowOneMicrometerOcean.elevationMeters[cellIndex] < seaLevelOneMicrometerSingle) {
+                world::accumulate(
+                    pooledOneMicrometerVolumeSum,
+                    grid.cellAreasSquareMeters[cellIndex] *
+                        (seaLevelOneMicrometerSingle - shallowOneMicrometerOcean.elevationMeters[cellIndex]));
+            }
+        }
+        const double targetOneMicrometerVolumeCubicMeters =
+            shallowOneMicrometerWaterMassKilograms / planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+        requireSimulationCondition(failures, seaLevelOneMicrometerSingle == seaLevelOneMicrometerMulti,
+                                   "Shallow 1 um hydrostatic sea level preserves exact 1T == 4T parity");
+        requireSimulationNear(failures, "Shallow 1 um incipient ocean closes target volume to < 1e-6",
+                              world::combined(pooledOneMicrometerVolumeSum), targetOneMicrometerVolumeCubicMeters,
+                              1.0e-6 * targetOneMicrometerVolumeCubicMeters, "m^3");
+
+        // Frozen 230 K sea-ice ocean planet suppresses submarine erosion to exact 0.0 while dry continents still erode.
+        auto frozenSeaIcePlanet = *oceanPlanet;
+        for (std::uint32_t cellIndex = 0U; cellIndex < frozenSeaIcePlanet.columnCount(); ++cellIndex) {
+            frozenSeaIcePlanet.surfaceTemperatureKelvin[cellIndex] = 230.0;
+        }
+        const double frozenGravity = frozenSeaIcePlanet.parameters.surfaceGravityMetersPerSecondSquared;
+        frozenSeaIcePlanet.atmosphere.volatileAndAtmosphereInternalEnergyJoules =
+            columnAtmosphere::computeVolatileReservoirTargetEnergyJoules(frozenSeaIcePlanet.atmosphere, 230.0, 1150.0);
+        columnAtmosphere::refreshDerivedAtmosphereState(frozenSeaIcePlanet.atmosphere, frozenGravity, totalSurfaceArea,
+                                                        230.0);
+        planetColumns::computeColumnIsostasy(frozenSeaIcePlanet);
+        const auto frozenBefore = frozenSeaIcePlanet;
+        const double frozenSeaLevel = columnAeolian::computeHydrostaticSeaLevelElevationMeters(frozenBefore);
+        const auto frozenResult = columnAeolian::evolveColumnAeolian(frozenSeaIcePlanet, tenMillionYearInterval);
+        const auto frozenVerified = planetColumns::verifyPlanetColumnStep(frozenBefore, frozenSeaIcePlanet);
+        bool allFrozenSubmergedUnchanged = true;
+        for (std::uint32_t cellIndex = 0U; cellIndex < frozenBefore.columnCount(); ++cellIndex) {
+            if (frozenBefore.elevationMeters[cellIndex] <= frozenSeaLevel) {
+                if (frozenSeaIcePlanet.basaltMassKilograms[cellIndex] != frozenBefore.basaltMassKilograms[cellIndex] ||
+                    frozenSeaIcePlanet.felsicMassKilograms[cellIndex] != frozenBefore.felsicMassKilograms[cellIndex] ||
+                    frozenSeaIcePlanet.crustInternalEnergyJoules[cellIndex] !=
+                        frozenBefore.crustInternalEnergyJoules[cellIndex]) {
+                    allFrozenSubmergedUnchanged = false;
+                }
+            }
+        }
+        requireSimulationCondition(
+            failures,
+            frozenResult.has_value() && frozenVerified.has_value() && allFrozenSubmergedUnchanged &&
+                frozenBefore.elevationMeters[submarineSeamountCell] < frozenSeaLevel &&
+                frozenResult->transportedCrustMassKilograms > 0.0 &&
+                frozenSeaIcePlanet.felsicMassKilograms[0U] < frozenBefore.felsicMassKilograms[0U],
+            "Frozen 230 K sea-ice planet suppresses submarine erosion to exact zero while subaerial continents erode");
+    }
+
+    // 2c. Deep-mantle Pratt thermal swell over uniform thin basalt crust must NOT strip basalt down to bare mantle.
+    auto plumeSwellPlanet = buildSolidOneBarPlanet(2U, 101'325.0, true);
+    if (plumeSwellPlanet) {
+        normalizeUniformCrustAndMantle(*plumeSwellPlanet, 500.0, 290.0);
+        plumeSwellPlanet->mantleTemperatureKelvin[0U] += 350.0;
+        plumeSwellPlanet->mantleInternalEnergyJoules[0U] =
+            plumeSwellPlanet->mantleMassKilograms[0U] *
+            planetColumns::mantleSpecificEnthalpyJoulesPerKilogram(plumeSwellPlanet->mantleTemperatureKelvin[0U]);
+        planetColumns::computeColumnIsostasy(*plumeSwellPlanet);
+        const auto plumeBefore = *plumeSwellPlanet;
+        const double plumeReliefMeters = plumeBefore.elevationMeters[0U] - plumeBefore.elevationMeters[1U];
+        const auto plumeResult = columnAeolian::evolveColumnAeolian(*plumeSwellPlanet, tenMillionYearInterval);
+        requireSimulationCondition(
+            failures,
+            plumeResult.has_value() && plumeReliefMeters > 1'000.0 &&
+                plumeResult->transportedCrustMassKilograms == 0.0 && plumeResult->transportSubsteps == 0U &&
+                plumeSwellPlanet->basaltMassKilograms == plumeBefore.basaltMassKilograms,
+            "Pratt mantle-plume swell on uniform thin basalt crust triggers zero aeolian crust stripping");
+    }
+
+    // 2c-ii. Pratt mixed-crust uphill guard: hot-plume thin-basalt column standing higher in total elevation than
+    //        adjacent colder thicker felsic columns (h_total_hot > h_total_felsic, h_Airy_hot < h_Airy_felsic)
+    //        produces exact 0.0 uphill transport and zero thin-basalt stripping.
+    auto mixedPrattPlanet = buildSolidOneBarPlanet(2U, 101'325.0, true);
+    if (mixedPrattPlanet) {
+        normalizeUniformCrustAndMantle(*mixedPrattPlanet, 500.0, 290.0);
+        const auto& grid = *mixedPrattPlanet->grid;
+        for (std::uint32_t cellIndex = 1U; cellIndex < mixedPrattPlanet->columnCount(); ++cellIndex) {
+            const double addedFelsicMass = 4'000.0 * planetColumns::referenceFelsicDensityKilogramsPerCubicMeter *
+                                           grid.cellAreasSquareMeters[cellIndex];
+            mixedPrattPlanet->felsicMassKilograms[cellIndex] += addedFelsicMass;
+            mixedPrattPlanet->crustInternalEnergyJoules[cellIndex] +=
+                addedFelsicMass * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(500.0, 1.0, 0.0);
+        }
+        mixedPrattPlanet->mantleTemperatureKelvin[0U] += 500.0;
+        mixedPrattPlanet->mantleInternalEnergyJoules[0U] =
+            mixedPrattPlanet->mantleMassKilograms[0U] *
+            planetColumns::mantleSpecificEnthalpyJoulesPerKilogram(mixedPrattPlanet->mantleTemperatureKelvin[0U]);
+        planetColumns::computeColumnIsostasy(*mixedPrattPlanet);
+
+        const auto& incidentEdge = grid.edges[grid.cellIncidentEdgeIndices[0U][0U]];
+        const std::uint32_t felsicNeighborCell =
+            incidentEdge.firstCellIndex == 0U ? incidentEdge.secondCellIndex : incidentEdge.firstCellIndex;
+        constexpr double mantleDensity = planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
+        constexpr double basaltBuoyancy =
+            (mantleDensity - planetColumns::referenceBasaltDensityKilogramsPerCubicMeter) / mantleDensity;
+        constexpr double felsicBuoyancy =
+            (mantleDensity - planetColumns::referenceFelsicDensityKilogramsPerCubicMeter) / mantleDensity;
+        const double hotPlumeAiryElevationMeters = basaltBuoyancy * mixedPrattPlanet->basaltThicknessMeters[0U] +
+                                                   felsicBuoyancy * mixedPrattPlanet->felsicThicknessMeters[0U];
+        const double felsicNeighborAiryElevationMeters =
+            basaltBuoyancy * mixedPrattPlanet->basaltThicknessMeters[felsicNeighborCell] +
+            felsicBuoyancy * mixedPrattPlanet->felsicThicknessMeters[felsicNeighborCell];
+
+        const auto mixedPrattBefore = *mixedPrattPlanet;
+        const double hotPlumeTotalElevationMeters = mixedPrattBefore.elevationMeters[0U];
+        const double felsicNeighborTotalElevationMeters = mixedPrattBefore.elevationMeters[felsicNeighborCell];
+        const auto mixedPrattResult = columnAeolian::evolveColumnAeolian(*mixedPrattPlanet, tenMillionYearInterval);
+        const auto mixedPrattVerified = planetColumns::verifyPlanetColumnStep(mixedPrattBefore, *mixedPrattPlanet);
+        requireSimulationCondition(
+            failures,
+            mixedPrattResult.has_value() && mixedPrattVerified.has_value() &&
+                hotPlumeTotalElevationMeters > felsicNeighborTotalElevationMeters + 1'000.0 &&
+                hotPlumeAiryElevationMeters < felsicNeighborAiryElevationMeters - 500.0 &&
+                mixedPrattResult->transportedCrustMassKilograms == 0.0 && mixedPrattResult->transportSubsteps == 0U &&
+                mixedPrattPlanet->basaltMassKilograms == mixedPrattBefore.basaltMassKilograms &&
+                mixedPrattPlanet->felsicMassKilograms == mixedPrattBefore.felsicMassKilograms,
+            "Pratt mixed-crust uphill guard blocks both uphill felsic transport and hot-plume thin-basalt stripping");
+    }
+
+    // 2c-iii. Consolidated 500 m silicate bedrock floor: <= 500 m donor next to bare mantle yields exact 0.0
+    //         transport, 600 m donor erodes smoothly while staying >= 500 m, and a donor just above 500 m saturates
+    //         the floor limiter without ever eroding below minimumErodibleSilicateCrustThicknessMeters.
+    auto bedrockFloorPlanet = buildSolidOneBarPlanet(2U, 101'325.0, true);
+    if (bedrockFloorPlanet) {
+        normalizeUniformCrustAndMantle(*bedrockFloorPlanet, 500.0, 290.0);
+        const auto& grid = *bedrockFloorPlanet->grid;
+        for (std::uint32_t cellIndex = 0U; cellIndex < bedrockFloorPlanet->columnCount(); ++cellIndex) {
+            bedrockFloorPlanet->basaltMassKilograms[cellIndex] = 0.0;
+            bedrockFloorPlanet->felsicMassKilograms[cellIndex] = 0.0;
+            bedrockFloorPlanet->surfaceIronMassKilograms[cellIndex] = 0.0;
+            bedrockFloorPlanet->crustInternalEnergyJoules[cellIndex] = 0.0;
+            bedrockFloorPlanet->crustTemperatureKelvin[cellIndex] = 500.0;
+            bedrockFloorPlanet->surfaceLiquidFraction[cellIndex] = 0.0;
+        }
+        const double cellZeroArea = grid.cellAreasSquareMeters[0U];
+        const auto setCellZeroFelsicThickness = [&](planetColumns::PlanetColumns& planet, double thicknessMeters) {
+            const double mass =
+                thicknessMeters * planetColumns::referenceFelsicDensityKilogramsPerCubicMeter * cellZeroArea;
+            planet.felsicMassKilograms[0U] = mass;
+            planet.crustInternalEnergyJoules[0U] =
+                mass * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(500.0, 1.0, 0.0);
+            planet.crustTemperatureKelvin[0U] = 500.0;
+            planet.surfaceLiquidFraction[0U] = 0.0;
+            planet.brittleDamage[0U] = 0.8;
+            planetColumns::computeColumnIsostasy(planet);
+        };
+
+        auto atFloorPlanet = *bedrockFloorPlanet;
+        setCellZeroFelsicThickness(atFloorPlanet, columnAeolian::minimumErodibleSilicateCrustThicknessMeters - 1.0e-3);
+        const auto atFloorBefore = atFloorPlanet;
+        const auto atFloorResult = columnAeolian::evolveColumnAeolian(atFloorPlanet, tenMillionYearInterval);
+
+        const time::PhysicalInterval fiveHundredMillionYearInterval{
+            .beginSeconds = time::ExactSeconds{0},
+            .durationSeconds =
+                time::ExactSeconds{static_cast<std::int64_t>(500'000'000.0 * chronology::secondsPerJulianYear)},
+        };
+        auto aboveFloorPlanet = *bedrockFloorPlanet;
+        setCellZeroFelsicThickness(aboveFloorPlanet, 600.0);
+        const auto aboveFloorBefore = aboveFloorPlanet;
+        const auto aboveFloorResult =
+            columnAeolian::evolveColumnAeolian(aboveFloorPlanet, fiveHundredMillionYearInterval);
+        const auto aboveFloorVerified = planetColumns::verifyPlanetColumnStep(aboveFloorBefore, aboveFloorPlanet);
+        const double aboveFloorThicknessAfterMeters =
+            aboveFloorPlanet.felsicMassKilograms[0U] /
+            (planetColumns::referenceFelsicDensityKilogramsPerCubicMeter * cellZeroArea);
+
+        auto clampedFloorPlanet = *bedrockFloorPlanet;
+        setCellZeroFelsicThickness(clampedFloorPlanet,
+                                   columnAeolian::minimumErodibleSilicateCrustThicknessMeters + 1.0e-5);
+        const auto clampedFloorBefore = clampedFloorPlanet;
+        const auto clampedFloorResult =
+            columnAeolian::evolveColumnAeolian(clampedFloorPlanet, fiveHundredMillionYearInterval);
+        const auto clampedFloorVerified = planetColumns::verifyPlanetColumnStep(clampedFloorBefore, clampedFloorPlanet);
+        const double clampedFloorThicknessAfterMeters =
+            clampedFloorPlanet.felsicMassKilograms[0U] /
+            (planetColumns::referenceFelsicDensityKilogramsPerCubicMeter * cellZeroArea);
+
+        requireSimulationCondition(
+            failures,
+            atFloorResult.has_value() && atFloorResult->transportedCrustMassKilograms == 0.0 &&
+                atFloorResult->transportSubsteps == 0U &&
+                atFloorPlanet.felsicMassKilograms == atFloorBefore.felsicMassKilograms &&
+                aboveFloorResult.has_value() && aboveFloorVerified.has_value() &&
+                aboveFloorResult->transportedCrustMassKilograms > 0.0 && aboveFloorThicknessAfterMeters < 600.0 &&
+                aboveFloorThicknessAfterMeters >= columnAeolian::minimumErodibleSilicateCrustThicknessMeters &&
+                clampedFloorResult.has_value() && clampedFloorVerified.has_value() &&
+                clampedFloorResult->transportedCrustMassKilograms > 0.0 &&
+                clampedFloorThicknessAfterMeters <
+                    (columnAeolian::minimumErodibleSilicateCrustThicknessMeters + 1.0e-5) &&
+                clampedFloorThicknessAfterMeters >= columnAeolian::minimumErodibleSilicateCrustThicknessMeters &&
+                clampedFloorResult->transportedCrustMassKilograms <
+                    0.5 * aboveFloorResult->transportedCrustMassKilograms,
+            "500 m consolidated bedrock floor blocks <= 500 m transport, erodes 600 m smoothly, and clamps >= 500 m");
+    }
+
+    // 2c-iv. CMB internal energy floor clamp: cold 20 K crust with warm 600 K surface skin triggers the CMB energy
+    //        withdrawal clamp across multi-substep erosion while conserving energy to < 1e-13 and keeping every
+    //        column strictly >= cosmicMicrowaveBackgroundTemperatureKelvin with exact 1T == 4T parity.
+    {
+        planetColumns::PlanetParameters coldCrustParameters{};
+        coldCrustParameters.seed = 42U;
+        coldCrustParameters.subdivisionLevel = 3U;
+        coldCrustParameters.totalMassKilograms = planetColumns::minimumPlanetMassKilograms;
+        coldCrustParameters.initialPotentialTemperatureKelvin = 1150.0;
+        coldCrustParameters.presentSolarConstantWattsPerSquareMeter = 4000.0;
+        coldCrustParameters.enableAtmosphere = true;
+        coldCrustParameters.enableBolideBombardment = false;
+        auto coldCrustPlanet = planetColumns::initializePlanetColumns(coldCrustParameters);
+        requireSimulationCondition(failures, coldCrustPlanet.has_value(),
+                                   "Cold-crust CMB clamp test planet initializes");
+        if (coldCrustPlanet) {
+            const auto& grid = *coldCrustPlanet->grid;
+            for (std::uint32_t cellIndex = 0U; cellIndex < coldCrustPlanet->columnCount(); ++cellIndex) {
+                const double cellArea = grid.cellAreasSquareMeters[cellIndex];
+                const double floorBasaltMass = columnAeolian::minimumErodibleSilicateCrustThicknessMeters *
+                                               planetColumns::referenceBasaltDensityKilogramsPerCubicMeter * cellArea;
+                coldCrustPlanet->basaltMassKilograms[cellIndex] = floorBasaltMass;
+                coldCrustPlanet->felsicMassKilograms[cellIndex] = 0.0;
+                coldCrustPlanet->surfaceIronMassKilograms[cellIndex] = 0.0;
+                coldCrustPlanet->mantleTemperatureKelvin[cellIndex] = 1150.0;
+                coldCrustPlanet->mantleInternalEnergyJoules[cellIndex] =
+                    coldCrustPlanet->mantleMassKilograms[cellIndex] *
+                    planetColumns::mantleSpecificEnthalpyJoulesPerKilogram(1150.0);
+                coldCrustPlanet->surfaceTemperatureKelvin[cellIndex] = 600.0;
+                coldCrustPlanet->crustTemperatureKelvin[cellIndex] = 20.0;
+                coldCrustPlanet->surfaceLiquidFraction[cellIndex] = 0.0;
+                coldCrustPlanet->lithosphereThicknessMeters[cellIndex] = 60'000.0;
+                coldCrustPlanet->brittleDamage[cellIndex] = 0.0;
+                coldCrustPlanet->crustInternalEnergyJoules[cellIndex] =
+                    floorBasaltMass * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(20.0, 0.0, 0.0);
+                coldCrustPlanet->impactCraters.cellSurfaceGenerationId[cellIndex] = 0U;
+            }
+            const double cellZeroArea = grid.cellAreasSquareMeters[0U];
+            const double coldHighlandMass =
+                12'000.0 * planetColumns::referenceFelsicDensityKilogramsPerCubicMeter * cellZeroArea;
+            coldCrustPlanet->felsicMassKilograms[0U] = coldHighlandMass;
+            const auto coldBulkZero = planetColumns::computeColumnCrustBulkProperties(*coldCrustPlanet, 0U);
+            coldCrustPlanet->crustInternalEnergyJoules[0U] =
+                coldBulkZero.totalMassKilograms *
+                planetColumns::crustSpecificEnthalpyJoulesPerKilogram(20.0, coldBulkZero.felsicMassFraction,
+                                                                      coldBulkZero.ironMassFraction);
+            coldCrustPlanet->brittleDamage[0U] = 0.95;
+            coldCrustPlanet->impactCraters.cellImpactFluencePerSquareKilometer[0U] = 0.01F;
+            coldCrustPlanet->impactCraters.cellImpactBurialDepthMeters[0U] = 0.0F;
+
+            const double radius = coldCrustPlanet->parameters.referenceRadiusMeters;
+            const double surfaceArea = 4.0 * std::numbers::pi * radius * radius;
+            const double gravity = coldCrustPlanet->parameters.surfaceGravityMetersPerSecondSquared;
+            coldCrustPlanet->atmosphere.atmosphericCarbonDioxideMassKilograms = 0.0;
+            coldCrustPlanet->atmosphere.atmosphericWaterVaporMassKilograms = 0.0;
+            coldCrustPlanet->atmosphere.atmosphericSilicateVaporMassKilograms = 0.0;
+            coldCrustPlanet->atmosphere.atmosphericNitrogenMassKilograms = (101'325.0 * surfaceArea) / gravity;
+            coldCrustPlanet->atmosphere.condensedSurfaceWaterMassKilograms = 0.0;
+            coldCrustPlanet->atmosphere.crustCarbonateCarbonDioxideMassKilograms = 0.0;
+            coldCrustPlanet->atmosphere.volatileAndAtmosphereInternalEnergyJoules =
+                columnAtmosphere::computeVolatileReservoirTargetEnergyJoules(coldCrustPlanet->atmosphere, 600.0,
+                                                                             1150.0);
+            columnAtmosphere::refreshDerivedAtmosphereState(coldCrustPlanet->atmosphere, gravity, surfaceArea, 600.0);
+            planetColumns::computeColumnIsostasy(*coldCrustPlanet);
+
+            const time::PhysicalInterval twoHundredBillionYearInterval{
+                .beginSeconds = time::ExactSeconds{0},
+                .durationSeconds =
+                    time::ExactSeconds{static_cast<std::int64_t>(200'000'000'000.0 * chronology::secondsPerJulianYear)},
+            };
+            const auto beforeColdState = *coldCrustPlanet;
+            const auto beforeColdBalance = planetColumns::computePlanetColumnBalance(beforeColdState);
+            auto coldSingle = beforeColdState;
+            auto coldMulti = beforeColdState;
+            const auto coldSingleResult = columnAeolian::evolveColumnAeolian(coldSingle, twoHundredBillionYearInterval);
+            const auto coldMultiResult =
+                columnAeolian::evolveColumnAeolian(coldMulti, twoHundredBillionYearInterval, {}, &workQueue);
+            const auto coldVerified = planetColumns::verifyPlanetColumnStep(beforeColdState, coldSingle);
+            const auto afterColdBalance = planetColumns::computePlanetColumnBalance(coldSingle);
+
+            const double coldMovedMassZero =
+                (beforeColdState.basaltMassKilograms[0U] + beforeColdState.felsicMassKilograms[0U]) -
+                (coldSingle.basaltMassKilograms[0U] + coldSingle.felsicMassKilograms[0U]);
+            const double coldMovedEnergyZero =
+                beforeColdState.crustInternalEnergyJoules[0U] - coldSingle.crustInternalEnergyJoules[0U];
+            const double coldTransferredSpecificEnthalpy =
+                coldMovedMassZero > 0.0 ? (coldMovedEnergyZero / coldMovedMassZero) : 0.0;
+            const double coldRawSurfaceSpecificEnthalpy =
+                planetColumns::crustSpecificEnthalpyJoulesPerKilogram(600.0, coldBulkZero.felsicSilicateFraction, 0.0);
+            const double coldEnergyRelativeError =
+                std::abs(afterColdBalance.crustInternalEnergyJoules - beforeColdBalance.crustInternalEnergyJoules) /
+                std::max(beforeColdBalance.crustInternalEnergyJoules, 1.0);
+            bool allColumnsAboveCosmicMicrowaveBackground = true;
+            for (std::uint32_t cellIndex = 0U; cellIndex < coldSingle.columnCount(); ++cellIndex) {
+                if (!(coldSingle.crustTemperatureKelvin[cellIndex] >=
+                      columnThermal::cosmicMicrowaveBackgroundTemperatureKelvin)) {
+                    allColumnsAboveCosmicMicrowaveBackground = false;
+                }
+            }
+            requireSimulationCondition(
+                failures,
+                coldSingleResult.has_value() && coldMultiResult.has_value() && coldVerified.has_value() &&
+                    coldSingleResult->transportSubsteps > 1U && coldMovedMassZero > 0.0 &&
+                    coldTransferredSpecificEnthalpy > 0.0 &&
+                    coldTransferredSpecificEnthalpy < 0.75 * coldRawSurfaceSpecificEnthalpy &&
+                    coldSingle.crustTemperatureKelvin[0U] < 10.0 && allColumnsAboveCosmicMicrowaveBackground &&
+                    coldEnergyRelativeError < 1.0e-13 &&
+                    coldSingle.crustInternalEnergyJoules == coldMulti.crustInternalEnergyJoules &&
+                    coldSingle.crustTemperatureKelvin == coldMulti.crustTemperatureKelvin &&
+                    coldSingle.basaltMassKilograms == coldMulti.basaltMassKilograms &&
+                    coldSingle.felsicMassKilograms == coldMulti.felsicMassKilograms,
+                "Cold 20 K crust with 600 K skin triggers CMB energy clamp with < 1e-13 energy conservation, T >= "
+                "T_CMB, and 1T == 4T parity");
+        }
+    }
+
+    // 2d. High-iron (> 30% Fe) crust remains strictly stable (zero anti-diffusive blowup, exact surfaceIron
+    // invariance).
+    auto highIronPlanet = buildSolidOneBarPlanet(2U, 101'325.0, true);
+    if (highIronPlanet) {
+        normalizeUniformCrustAndMantle(*highIronPlanet, 500.0, 290.0);
+        for (std::uint32_t cellIndex = 0U; cellIndex < highIronPlanet->columnCount(); ++cellIndex) {
+            const double cellArea = highIronPlanet->grid->cellAreasSquareMeters[cellIndex];
+            const double plainIronMass = 2'500.0 * planetColumns::referenceIronDensityKilogramsPerCubicMeter * cellArea;
+            highIronPlanet->surfaceIronMassKilograms[cellIndex] += plainIronMass;
+            if (cellIndex == 0U) {
+                highIronPlanet->felsicMassKilograms[0U] +=
+                    12'000.0 * planetColumns::referenceFelsicDensityKilogramsPerCubicMeter * cellArea;
+                highIronPlanet->surfaceIronMassKilograms[0U] +=
+                    500.0 * planetColumns::referenceIronDensityKilogramsPerCubicMeter * cellArea;
+            }
+            const auto bulk = planetColumns::computeColumnCrustBulkProperties(*highIronPlanet, cellIndex);
+            highIronPlanet->crustInternalEnergyJoules[cellIndex] =
+                bulk.totalMassKilograms * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(
+                                              500.0, bulk.felsicMassFraction, bulk.ironMassFraction);
+        }
+        planetColumns::computeColumnIsostasy(*highIronPlanet);
+
+        const auto highIronBulkZero = planetColumns::computeColumnCrustBulkProperties(*highIronPlanet, 0U);
+        const auto highIronBefore = *highIronPlanet;
+        const double peakIronElevationBefore = highIronBefore.elevationMeters[0U];
+        auto highIronSingle = highIronBefore;
+        auto highIronMulti = highIronBefore;
+        const auto highIronSingleResult = columnAeolian::evolveColumnAeolian(highIronSingle, tenMillionYearInterval);
+        const auto highIronMultiResult =
+            columnAeolian::evolveColumnAeolian(highIronMulti, tenMillionYearInterval, {}, &workQueue);
+        const auto highIronVerified = planetColumns::verifyPlanetColumnStep(highIronBefore, highIronSingle);
+
+        requireSimulationCondition(
+            failures,
+            highIronBulkZero.ironMassFraction > 0.30 && highIronSingleResult.has_value() &&
+                highIronMultiResult.has_value() && highIronVerified.has_value() &&
+                highIronSingleResult->transportedCrustMassKilograms > 0.0 &&
+                highIronSingle.elevationMeters[0U] < peakIronElevationBefore &&
+                highIronSingle.surfaceIronMassKilograms == highIronBefore.surfaceIronMassKilograms &&
+                highIronSingle.basaltMassKilograms == highIronMulti.basaltMassKilograms &&
+                highIronSingle.felsicMassKilograms == highIronMulti.felsicMassKilograms &&
+                highIronSingle.crustInternalEnergyJoules == highIronMulti.crustInternalEnergyJoules,
+            "High-iron (>30% Fe) crust remains strictly diffusive with exact immobile surfaceIron lag and 1T == 4T");
+    }
+
+    // 2e. Unburied impact-gardened regolith fluence (0.0008 saturation) boosts aeolian transport while deep volcanic
+    //     burial suppresses the boost back to bare bedrock.
+    auto bareRegolithPlanet = buildSolidOneBarPlanet(2U, 101'325.0, true);
+    if (bareRegolithPlanet) {
+        normalizeUniformCrustAndMantle(*bareRegolithPlanet, 500.0, 290.0);
+        const double cellZeroArea = bareRegolithPlanet->grid->cellAreasSquareMeters[0U];
+        const double addedFelsic =
+            12'000.0 * planetColumns::referenceFelsicDensityKilogramsPerCubicMeter * cellZeroArea;
+        bareRegolithPlanet->felsicMassKilograms[0U] += addedFelsic;
+        bareRegolithPlanet->crustInternalEnergyJoules[0U] +=
+            addedFelsic * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(500.0, 1.0, 0.0);
+        planetColumns::computeColumnIsostasy(*bareRegolithPlanet);
+
+        auto unburiedRegolithPlanet = *bareRegolithPlanet;
+        unburiedRegolithPlanet.impactCraters.cellImpactFluencePerSquareKilometer[0U] = 0.002F;
+        unburiedRegolithPlanet.impactCraters.cellImpactBurialDepthMeters[0U] = 0.0F;
+
+        auto buriedRegolithPlanet = unburiedRegolithPlanet;
+        buriedRegolithPlanet.impactCraters.cellImpactBurialDepthMeters[0U] = 200.0F;
+
+        const auto bareResult = columnAeolian::evolveColumnAeolian(*bareRegolithPlanet, tenMillionYearInterval);
+        const auto unburiedResult = columnAeolian::evolveColumnAeolian(unburiedRegolithPlanet, tenMillionYearInterval);
+        const auto buriedResult = columnAeolian::evolveColumnAeolian(buriedRegolithPlanet, tenMillionYearInterval);
+        requireSimulationCondition(
+            failures,
+            bareResult.has_value() && unburiedResult.has_value() && buriedResult.has_value() &&
+                bareResult->transportedCrustMassKilograms > 0.0 &&
+                unburiedResult->transportedCrustMassKilograms > 1.5 * bareResult->transportedCrustMassKilograms &&
+                std::abs(buriedResult->transportedCrustMassKilograms - bareResult->transportedCrustMassKilograms) <=
+                    0.01 * bareResult->transportedCrustMassKilograms,
+            "Unburied impact-gardened regolith fluence boosts aeolian transport while volcanic burial suppresses it");
+    }
 
     // Molten magma ocean control: zero solid competence -> strictly zero aeolian transport.
     planetColumns::PlanetParameters magmaParameters{};
@@ -621,16 +1495,25 @@ int runColumnAeolianAndEntryIntegrationTests() {
     atmospherePlanet->parameters.enableBolideBombardment = true;
     vacuumPlanet->parameters.enableBolideBombardment = true;
 
-    // Give both planets identical highland relief so aeolian crust transport is strongly observable.
+    // Give both planets identical highland relief so aeolian crust transport is strongly observable, keeping stored
+    // (crustInternalEnergyJoules <-> crustTemperatureKelvin, surfaceLiquidFraction) strictly enthalpy-consistent.
     const double cellArea = atmospherePlanet->grid->cellAreasSquareMeters[0U];
     const double highlandMass = 10'000.0 * 2700.0 * cellArea;
-    const double highlandEnergy = highlandMass * 1150.0 * 290.0;
-    atmospherePlanet->felsicMassKilograms[0U] += highlandMass;
-    atmospherePlanet->crustInternalEnergyJoules[0U] += highlandEnergy;
-    vacuumPlanet->felsicMassKilograms[0U] += highlandMass;
-    vacuumPlanet->crustInternalEnergyJoules[0U] += highlandEnergy;
-    planetColumns::computeColumnIsostasy(*atmospherePlanet);
-    planetColumns::computeColumnIsostasy(*vacuumPlanet);
+    const double highlandEnergy = highlandMass * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(290.0, 1.0, 0.0);
+    const auto addThermodynamicallyConsistentHighland = [&](planetColumns::PlanetColumns& planet) noexcept {
+        planet.felsicMassKilograms[0U] += highlandMass;
+        planet.crustInternalEnergyJoules[0U] += highlandEnergy;
+        const auto bulk = planetColumns::computeColumnCrustBulkProperties(planet, 0U);
+        const double specificEnthalpy =
+            bulk.totalMassKilograms > 0.0 ? (planet.crustInternalEnergyJoules[0U] / bulk.totalMassKilograms) : 0.0;
+        const auto inverted = planetColumns::invertCrustSpecificEnthalpy(specificEnthalpy, bulk.felsicMassFraction,
+                                                                         bulk.ironMassFraction);
+        planet.crustTemperatureKelvin[0U] = inverted.temperatureKelvin;
+        planet.surfaceLiquidFraction[0U] = inverted.liquidFraction;
+        planetColumns::computeColumnIsostasy(planet);
+    };
+    addThermodynamicallyConsistentHighland(*atmospherePlanet);
+    addThermodynamicallyConsistentHighland(*vacuumPlanet);
 
     const time::PhysicalInterval stepInterval{
         .beginSeconds = time::ExactSeconds{static_cast<std::int64_t>(100'000'000.0 * chronology::secondsPerJulianYear)},

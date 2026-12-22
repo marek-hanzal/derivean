@@ -1,4 +1,4 @@
-// Cohesive fluence-gated, material-bound impact-gardened regolith evaluator (620 lines): integrates surviving
+// Cohesive fluence-gated, material-bound impact-gardened regolith evaluator (622 lines): integrates surviving
 // gardening fluence piecewise across CellImpactHistoryTrack knots per Voronoi vertex before barycentric weighting,
 // applies a strictly C^0-continuous per-generation material-origin map across all Delaunay edges and internal
 // bisectors, and adds C^2 3D spherical churn + O(1) compact-support micro-craters & angular cleaved boulders.
@@ -359,6 +359,8 @@ inline void accumulateCubeSphereRegolithFeatureLayer(
 }
 
 } // namespace detail
+
+using detail::computeVertexGardenedRegolithStrength;
 
 // Evaluates fluence-gated, material-bound, strictly zero-mean impact-gardened regolith in one single pass, returning
 // BOTH the full unflooded regolith (identical to activeFloodCount == 0 on every homogeneous and mixed-generation

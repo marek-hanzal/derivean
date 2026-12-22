@@ -170,8 +170,8 @@ std::vector<PhysicalBolideImpactEvent> generateBolideImpactStreamInExactWindow(
         }
         const double bucketStartSeconds = static_cast<double>(bucketStartWhole);
         const double bucketEndSeconds = static_cast<double>(bucketStartWhole + bolideFluxTimeBucketWholeSeconds);
-        const double expectedBucketBolides =
-            integrateExpectedMacroImpactCount(bucketStartSeconds, bucketEndSeconds, planetRadiusMeters);
+        const double expectedBucketBolides = integrateExpectedMacroImpactCount(bucketStartSeconds, bucketEndSeconds,
+                                                                               planetRadiusMeters, safeEscapeSpeed);
         if (!(expectedBucketBolides > 0.0)) {
             continue;
         }

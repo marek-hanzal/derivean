@@ -1,6 +1,6 @@
-// Cohesive impact crater catalog point evaluator (~688 lines): combines explicit macro craters with material-bound,
-// multi-generation Neukum-Ivanov-Hartmann (2001) mesoscale bands (40 m-30 km), unified chronological basin flood-fill
-// clamping across pre-flood mesoscale & gardened regolith topography, and post-flood regolith gardening.
+// Cohesive impact crater catalog point evaluator (704 lines): combines explicit macro craters with material-bound,
+// per-band atmospheric-screened Neukum-Ivanov-Hartmann (2001) mesoscale bands (40 m-30 km, exact D^-2 SFD
+// normalization), unified chronological basin flood-fill clamping, and post-flood regolith gardening.
 #pragma once
 
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
@@ -25,13 +25,6 @@
 #include <vector>
 
 namespace derivean::simulation::crustalImpacts {
-
-inline constexpr std::array<double, mesoscaleBandCount> mesoscaleBandMinimumDiameterMeters{4000.0, 1200.0, 400.0, 130.0,
-                                                                                           40.0};
-inline constexpr std::array<double, mesoscaleBandCount> mesoscaleBandMaximumDiameterMeters{30000.0, 4000.0, 1200.0,
-                                                                                           400.0, 130.0};
-inline constexpr std::array<double, mesoscaleBandCount> mesoscaleBandSaturationFluence{0.0132, 0.0170, 0.0042, 0.0020,
-                                                                                       0.0012};
 
 // Evaluates a single indexed macro crater using its precomputed spatial-index geometry and chord reject when present.
 inline void accumulateIndexedMacroCrater(const ImpactCraterCatalog& catalog,
@@ -70,6 +63,18 @@ inline void accumulateIndexedMacroCrater(const ImpactCraterCatalog& catalog,
     const double maximumDiameter = mesoscaleBandMaximumDiameterMeters[bandIndex];
     const double inverseMinimumDiameterSquared = 1.0 / (minimumDiameter * minimumDiameter);
     const double inverseMaximumDiameterSquared = 1.0 / (maximumDiameter * maximumDiameter);
+    // Exact Neukum D^-2 SFD bin-width normalization: slotsPerBin / (meanTileArea_km2 * ((1000/D_min)^2 -
+    // (1000/D_max)^2)) guarantees each band's generated crater density equals F * ((1000/D_min)^2 - (1000/D_max)^2)
+    // craters/km^2 across all 5 bands and all planet radii (eliminating the prior 66x inter-band SFD distortion).
+    constexpr double referenceCraterDiameterMeters = 1000.0;
+    const double neukumBandDensityPerUnitFluence = (referenceCraterDiameterMeters * referenceCraterDiameterMeters) *
+                                                   (inverseMinimumDiameterSquared - inverseMaximumDiameterSquared);
+    const double meanTileAreaSquareKilometers =
+        (4.0 * std::numbers::pi * planetRadiusMeters * planetRadiusMeters) /
+        (6.0 * static_cast<double>(gridResolution) * static_cast<double>(gridResolution) * 1.0e6);
+    const double normalizedSaturationFluence =
+        static_cast<double>(mesoscaleBandSlotsPerFluenceBin[bandIndex]) /
+        std::max(meanTileAreaSquareKilometers * neukumBandDensityPerUnitFluence, 1.0e-12);
     const double conservativeTileWidthMeters = 0.92 * planetRadiusMeters * inverseResolution;
     const double inverseConservativeTileWidth = 1.0 / conservativeTileWidthMeters;
     const double circularTileRadiusCoefficient =
@@ -80,7 +85,7 @@ inline void accumulateIndexedMacroCrater(const ImpactCraterCatalog& catalog,
         .inverseResolution = inverseResolution,
         .minimumDiameterMeters = minimumDiameter,
         .maximumDiameterMeters = maximumDiameter,
-        .saturationFluence = mesoscaleBandSaturationFluence[bandIndex],
+        .saturationFluence = normalizedSaturationFluence,
         .inverseMinimumDiameterSquared = inverseMinimumDiameterSquared,
         .inverseDiameterSquaredSpan = inverseMaximumDiameterSquared - inverseMinimumDiameterSquared,
         .inverseConservativeTileWidth = inverseConservativeTileWidth,
@@ -122,9 +127,11 @@ inline void forEachActiveMesoscaleTileSlot(const CubeSphereTileKey& tile, std::u
                                            std::uint32_t bandIndex, std::span<const std::uint64_t> activeFluenceBins,
                                            double saturationFluence, double maximumFluence, SlotCallback&& callback) {
     const std::uint64_t tileKeySeed = computeMesoscaleTileKeySeed(generationSeed, bandIndex, tile);
+    const std::uint32_t slotsPerBin =
+        bandIndex < mesoscaleBandCount ? mesoscaleBandSlotsPerFluenceBin[bandIndex] : mesoscaleSlotsPerFluenceBin;
     for (const std::uint64_t binIndex : activeFluenceBins) {
         const std::uint64_t binTileSeed = tileKeySeed ^ (binIndex * 0x94D049BB133111EBULL);
-        for (std::uint32_t slotIndex = 0U; slotIndex < mesoscaleSlotsPerFluenceBin; ++slotIndex) {
+        for (std::uint32_t slotIndex = 0U; slotIndex < slotsPerBin; ++slotIndex) {
             const std::uint64_t hashZero =
                 advanceDeterministicImpactHash(binTileSeed ^ (slotIndex * 0xD1B54A32D192ED03ULL));
             const double arrivalFluence =
@@ -148,12 +155,13 @@ inline void forEachActiveMesoscaleTileSlot(const CubeSphereTileKey& tile, std::u
     const core::Vector3Double& craterWorldCenter, std::uint32_t generationIdentifier, std::uint32_t hintCellIndex,
     double arrivalFluence, double saturationFluence, std::uint64_t hashFourth, double diameterMeters,
     double impactAngleRadians, double gravityMetersPerSecondSquared, ImpactCraterRecord& synthesizedOut,
-    PreparedObliqueCraterGeometry& geometryOut, double& burialFillMetersOut) noexcept {
+    PreparedObliqueCraterGeometry& geometryOut, double& burialFillMetersOut,
+    std::uint32_t bandIndex = mesoscaleBandCount) noexcept {
     const std::uint32_t ownerCell = locateNearestVoronoiCellFromHint(surfaceGrid, craterWorldCenter, hintCellIndex);
     if (readCellSurfaceGenerationId(catalog, ownerCell) != generationIdentifier) {
         return false;
     }
-    const double ownerFluence = static_cast<double>(catalog.cellImpactFluencePerSquareKilometer[ownerCell]);
+    const double ownerFluence = readCellMesoscaleBandFluence(catalog, ownerCell, bandIndex);
     const double gardeningRetention =
         evaluateMesoscaleImpactGardeningRetention(ownerFluence - arrivalFluence, saturationFluence);
     if (!(gardeningRetention > 0.0)) {
@@ -169,8 +177,8 @@ inline void forEachActiveMesoscaleTileSlot(const CubeSphereTileKey& tile, std::u
 
     double burialFillMeters = 0.0;
     double cohortDegradation = 0.0;
-    evaluateBurialAndDegradationForArrivalFluence(catalog, ownerCell, arrivalFluence, burialFillMeters,
-                                                  cohortDegradation);
+    evaluateBurialAndDegradationForBandArrivalFluence(catalog, ownerCell, bandIndex, arrivalFluence, burialFillMeters,
+                                                      cohortDegradation);
     const double totalRetention = (1.0 - cohortDegradation) * gardeningRetention;
     if (!(totalRetention > 0.0)) {
         return false;
@@ -330,6 +338,13 @@ inline void accumulateMesoscaleImpactBandsAtDirection(
             if (gridResolution == 0U) {
                 continue;
             }
+            const double maximumLocalBandFluence =
+                nearestCellIndex < spatialIndex.cellMaximumOneRingBandFluence.size()
+                    ? static_cast<double>(spatialIndex.cellMaximumOneRingBandFluence[nearestCellIndex][bandIndex])
+                    : maximumLocalFluence;
+            if (!(maximumLocalBandFluence > 0.0)) {
+                continue;
+            }
             const auto tileCoordinate = quantizeCubeSphereFaceCoordinate(faceCoordinate, gridResolution);
             const std::uint32_t tileCount =
                 collectCubeSphereNeighborTiles(tileCoordinate, gridResolution, neighborTiles);
@@ -338,7 +353,7 @@ inline void accumulateMesoscaleImpactBandsAtDirection(
             std::array<std::uint64_t, maximumOneRingActiveFluenceBinCount> activeFluenceBins{};
             const std::uint32_t activeFluenceBinCount =
                 collectOneRingActiveFluenceBins(surfaceGrid, catalog, nearestCellIndex, generationIdentifier,
-                                                metrics.saturationFluence, activeFluenceBins);
+                                                metrics.saturationFluence, activeFluenceBins, bandIndex);
             if (activeFluenceBinCount == 0U) {
                 continue;
             }
@@ -355,7 +370,7 @@ inline void accumulateMesoscaleImpactBandsAtDirection(
                 forEachActiveMesoscaleTileSlot(
                     tile, generationSeed, bandIndex,
                     std::span<const std::uint64_t>(activeFluenceBins.data(), activeFluenceBinCount),
-                    metrics.saturationFluence, maximumLocalFluence,
+                    metrics.saturationFluence, maximumLocalBandFluence,
                     [&](std::uint64_t /*binIndex*/, double arrivalFluence, std::uint64_t hashFirst,
                         std::uint64_t hashThird, double craterScaledU, double craterScaledV) noexcept {
                         const double deltaTileU = craterScaledU - queryScaledU;
@@ -430,7 +445,7 @@ inline void accumulateMesoscaleImpactBandsAtDirection(
                                 surfaceGrid, catalog, spatialIndex, craterMaterialCenter, craterWorldCenter,
                                 generationIdentifier, nearestCellIndex, arrivalFluence, metrics.saturationFluence,
                                 hashFourth, diameterMeters, impactAngleRadians, gravityMetersPerSecondSquared,
-                                synthesized, geometry, burialFillMeters)) {
+                                synthesized, geometry, burialFillMeters, bandIndex)) {
                             return;
                         }
                         accumulateSplitCohortPreparedCrater(

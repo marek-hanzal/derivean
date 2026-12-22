@@ -1,5 +1,6 @@
 #pragma once
 
+#include "crustal-impacts/constant/ImpactScalingConstants.hpp"
 #include "crustal-impacts/schema/ImpactCraterRecord.hpp"
 #include "history/service/PagedHistoryChannel.hpp"
 
@@ -56,6 +57,13 @@ struct ImpactCraterCatalog {
     std::vector<float> cellImpactBurialFluenceCeiling;
     std::vector<float> cellImpactDegradation;
     std::vector<CellImpactHistoryTrack> cellImpactHistoryTracks;
+    // Per-band transmitted fluence [N(>=1 km)/km^2 equivalent] and arrival-fluence cohort history tracks encoding
+    // per-band atmospheric entry screening, band-radius-scaled aeolian abrasion (~R_band^-2), and Solomon-Comer-Head
+    // viscoelastic relaxation. cellMesoscaleBandReferenceFluencePerSquareKilometer mirrors
+    // cellImpactFluencePerSquareKilometer so manual scalar fluence overrides automatically fall back without staleness.
+    std::vector<std::array<float, mesoscaleBandCount>> cellMesoscaleBandFluencePerSquareKilometer;
+    std::vector<float> cellMesoscaleBandReferenceFluencePerSquareKilometer;
+    std::vector<std::array<CellImpactHistoryTrack, mesoscaleBandCount>> cellMesoscaleBandHistoryTracks;
     std::vector<float> cellBakedImpactReliefMeters;
     // Parity-encoded remelt generation: even = active solid crust generation, odd = currently super-solidus molten.
     std::vector<std::uint32_t> cellSurfaceGenerationId;

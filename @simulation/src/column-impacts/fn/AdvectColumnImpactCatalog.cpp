@@ -1,7 +1,7 @@
-// Cohesive parallel RK2 semi-Lagrangian impact catalog advection and dt-independent resurfacing owner (437 lines):
+// Cohesive parallel RK2 semi-Lagrangian impact catalog advection and dt-independent resurfacing owner (583 lines):
 // reuses double-buffered thread-local snapshots only when plates move, advects surface generations, material origins,
-// fluence, burial, degradation, and strictly monotonic cohort history tracks with exact 1T == NT parity, then advances
-// macro craters causally via EvolveMacroCraterCatalog.
+// overall and per-band atmospheric-screened fluences, burial, R_band^-2 aeolian abrasion, large-band viscoelastic
+// relaxation, and strictly monotonic cohort history tracks with exact 1T == NT parity, then advances macro craters.
 #include "column-impacts/constant/ColumnImpactConstants.hpp"
 #include "column-impacts/fn/EvolveColumnImpacts.hpp"
 #include "column-impacts/fn/EvolveMacroCraterCatalog.hpp"
@@ -12,11 +12,13 @@
 #include "crustal-impacts/fn/EvaluateBolideAtmosphericEntry.hpp"
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
 #include "crustal-impacts/fn/MaterialCoordinateMapping.hpp"
+#include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -35,6 +37,8 @@ struct CatalogAdvectionWorkspace {
     std::vector<float> priorBurial;
     std::vector<float> priorDegradation;
     std::vector<crustalImpacts::CellImpactHistoryTrack> priorTracks;
+    std::vector<std::array<float, crustalImpacts::mesoscaleBandCount>> priorBandFluence;
+    std::vector<std::array<crustalImpacts::CellImpactHistoryTrack, crustalImpacts::mesoscaleBandCount>> priorBandTracks;
     std::vector<float> priorOriginX;
     std::vector<float> priorOriginY;
     std::vector<float> priorOriginZ;
@@ -117,6 +121,8 @@ std::expected<void, std::string> advectAndRelaxColumnImpactCatalog(
     const double escapeVelocityMetersPerSecond =
         std::sqrt(std::max(1.0, 2.0 * gravityMetersPerSecondSquared * planetRadiusMeters));
     double atmosphericMesoscaleTransmission = 1.0;
+    std::array<double, crustalImpacts::mesoscaleBandCount> bandAtmosphericTransmissions{};
+    bandAtmosphericTransmissions.fill(1.0);
     if (columns.parameters.enableAtmosphere && columns.atmosphere.surfacePressurePascals > 0.0) {
         const double meanSurfaceTemperature = planetColumns::computeSolidAngleWeightedMean(
             grid.cellSolidAnglesSteradians, columns.surfaceTemperatureKelvin, 288.0, workQueue);
@@ -125,12 +131,18 @@ std::expected<void, std::string> advectAndRelaxColumnImpactCatalog(
         resolveColumnAtmosphericEntryProfile(columns, meanSurfaceTemperature, surfaceAirDensity, scaleHeight);
         atmosphericMesoscaleTransmission = crustalImpacts::computeAtmosphericMesoscaleFluenceTransmission(
             surfaceAirDensity, scaleHeight, escapeVelocityMetersPerSecond);
+        bandAtmosphericTransmissions = crustalImpacts::computeAtmosphericMesoscaleBandFluenceTransmissions(
+            surfaceAirDensity, scaleHeight, escapeVelocityMetersPerSecond, gravityMetersPerSecondSquared,
+            planetColumns::referenceBasaltDensityKilogramsPerCubicMeter);
     }
-    const double stepFluencePerSquareKilometer =
-        columns.parameters.enableBolideBombardment
-            ? (crustalImpacts::integrateBombardmentFluencePerSquareKilometer(beginSeconds, endSeconds) *
-               atmosphericMesoscaleTransmission)
-            : 0.0;
+    const double baseStepFluencePerSquareKilometer =
+        columns.parameters.enableBolideBombardment ? crustalImpacts::integrateBombardmentFluencePerSquareKilometer(
+                                                         beginSeconds, endSeconds, escapeVelocityMetersPerSecond)
+                                                   : 0.0;
+    const double stepFluencePerSquareKilometer = baseStepFluencePerSquareKilometer * atmosphericMesoscaleTransmission;
+    std::array<double, crustalImpacts::mesoscaleBandCount> stepBandFluencePerSquareKilometer{};
+    std::array<double, crustalImpacts::mesoscaleBandCount> bandCharacteristicDiameterMeters{};
+    std::array<double, crustalImpacts::mesoscaleBandCount> bandAeolianBaseOpticalIncrement{};
     const double aeolianCraterDiffusivity =
         std::max(surfaceResurfacing.aeolianCraterDiffusivitySquareMetersPerSecond, 0.0);
     constexpr double mesoscaleReferenceRadiusMeters =
@@ -139,6 +151,39 @@ std::expected<void, std::string> advectAndRelaxColumnImpactCatalog(
                                                    ? ((4.0 * aeolianCraterDiffusivity * durationSeconds) /
                                                       (mesoscaleReferenceRadiusMeters * mesoscaleReferenceRadiusMeters))
                                                    : 0.0;
+    for (std::uint32_t bandIndex = 0U; bandIndex < crustalImpacts::mesoscaleBandCount; ++bandIndex) {
+        stepBandFluencePerSquareKilometer[bandIndex] =
+            baseStepFluencePerSquareKilometer * bandAtmosphericTransmissions[bandIndex];
+        const double characteristicDiameterMeters =
+            std::sqrt(crustalImpacts::mesoscaleBandMinimumDiameterMeters[bandIndex] *
+                      crustalImpacts::mesoscaleBandMaximumDiameterMeters[bandIndex]);
+        bandCharacteristicDiameterMeters[bandIndex] = characteristicDiameterMeters;
+        const double bandRadiusMeters = 0.5 * characteristicDiameterMeters;
+        bandAeolianBaseOpticalIncrement[bandIndex] =
+            aeolianCraterDiffusivity > 0.0
+                ? ((4.0 * aeolianCraterDiffusivity * durationSeconds) / (bandRadiusMeters * bandRadiusMeters))
+                : 0.0;
+    }
+
+    // Ensure per-band fluence and cohort history arrays exist and re-sync any cell whose scalar fluence was overridden.
+    const bool hadUninitializedBandArrays =
+        catalog.cellMesoscaleBandFluencePerSquareKilometer.size() != cellCount ||
+        catalog.cellMesoscaleBandReferenceFluencePerSquareKilometer.size() != cellCount ||
+        catalog.cellMesoscaleBandHistoryTracks.size() != cellCount;
+    if (hadUninitializedBandArrays) {
+        catalog.cellMesoscaleBandFluencePerSquareKilometer.resize(cellCount);
+        catalog.cellMesoscaleBandReferenceFluencePerSquareKilometer.resize(cellCount);
+        catalog.cellMesoscaleBandHistoryTracks.resize(cellCount);
+    }
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const float currentScalarFluence = catalog.cellImpactFluencePerSquareKilometer[cellIndex];
+        if (hadUninitializedBandArrays ||
+            catalog.cellMesoscaleBandReferenceFluencePerSquareKilometer[cellIndex] != currentScalarFluence) {
+            catalog.cellMesoscaleBandFluencePerSquareKilometer[cellIndex].fill(currentScalarFluence);
+            catalog.cellMesoscaleBandReferenceFluencePerSquareKilometer[cellIndex] = currentScalarFluence;
+            catalog.cellMesoscaleBandHistoryTracks[cellIndex].fill(catalog.cellImpactHistoryTracks[cellIndex]);
+        }
+    }
 
     thread_local CatalogAdvectionWorkspace threadLocalWorkspace{};
     // Bind caller-thread workspace via automatic pointer so WorkQueue worker lambdas never resolve their own empty TLS.
@@ -178,6 +223,8 @@ std::expected<void, std::string> advectAndRelaxColumnImpactCatalog(
         workspace.priorBurial = catalog.cellImpactBurialDepthMeters;
         workspace.priorDegradation = catalog.cellImpactDegradation;
         workspace.priorTracks = catalog.cellImpactHistoryTracks;
+        workspace.priorBandFluence = catalog.cellMesoscaleBandFluencePerSquareKilometer;
+        workspace.priorBandTracks = catalog.cellMesoscaleBandHistoryTracks;
         workspace.priorOriginX = catalog.cellMaterialOriginX;
         workspace.priorOriginY = catalog.cellMaterialOriginY;
         workspace.priorOriginZ = catalog.cellMaterialOriginZ;
@@ -190,6 +237,10 @@ std::expected<void, std::string> advectAndRelaxColumnImpactCatalog(
     const auto& sourceBurial = hasAnyPlateMotion ? workspace.priorBurial : catalog.cellImpactBurialDepthMeters;
     const auto& sourceDegradation = hasAnyPlateMotion ? workspace.priorDegradation : catalog.cellImpactDegradation;
     const auto& sourceTracks = hasAnyPlateMotion ? workspace.priorTracks : catalog.cellImpactHistoryTracks;
+    const auto& sourceBandFluence =
+        hasAnyPlateMotion ? workspace.priorBandFluence : catalog.cellMesoscaleBandFluencePerSquareKilometer;
+    const auto& sourceBandTracks =
+        hasAnyPlateMotion ? workspace.priorBandTracks : catalog.cellMesoscaleBandHistoryTracks;
     const auto& sourceOriginX = hasAnyPlateMotion ? workspace.priorOriginX : catalog.cellMaterialOriginX;
     const auto& sourceOriginY = hasAnyPlateMotion ? workspace.priorOriginY : catalog.cellMaterialOriginY;
     const auto& sourceOriginZ = hasAnyPlateMotion ? workspace.priorOriginZ : catalog.cellMaterialOriginZ;
@@ -224,6 +275,9 @@ std::expected<void, std::string> advectAndRelaxColumnImpactCatalog(
                     catalog.cellImpactBurialDepthMeters[cellIndex] = 0.0F;
                     catalog.cellImpactDegradation[cellIndex] = 0.0F;
                     catalog.cellImpactHistoryTracks[cellIndex] = crustalImpacts::CellImpactHistoryTrack{};
+                    catalog.cellMesoscaleBandFluencePerSquareKilometer[cellIndex].fill(0.0F);
+                    catalog.cellMesoscaleBandReferenceFluencePerSquareKilometer[cellIndex] = 0.0F;
+                    catalog.cellMesoscaleBandHistoryTracks[cellIndex].fill(crustalImpacts::CellImpactHistoryTrack{});
                     catalog.cellMaterialOriginX[cellIndex] = static_cast<float>(cellDirection.coordinateX);
                     catalog.cellMaterialOriginY[cellIndex] = static_cast<float>(cellDirection.coordinateY);
                     catalog.cellMaterialOriginZ[cellIndex] = static_cast<float>(cellDirection.coordinateZ);
@@ -243,6 +297,19 @@ std::expected<void, std::string> advectAndRelaxColumnImpactCatalog(
                 double advectedOpticalDepth =
                     readPriorDegradationOpticalDepth(sourceTracks[cellIndex], sourceDegradation[cellIndex]);
                 crustalImpacts::CellImpactHistoryTrack advectedTrack = sourceTracks[cellIndex];
+                std::array<double, crustalImpacts::mesoscaleBandCount> advectedBandFluence{};
+                std::array<double, crustalImpacts::mesoscaleBandCount> advectedBandOpticalDepth{};
+                std::array<crustalImpacts::CellImpactHistoryTrack, crustalImpacts::mesoscaleBandCount>
+                    advectedBandTracks = sourceBandTracks[cellIndex];
+                for (std::uint32_t bandIndex = 0U; bandIndex < crustalImpacts::mesoscaleBandCount; ++bandIndex) {
+                    advectedBandFluence[bandIndex] =
+                        std::max(static_cast<double>(sourceBandFluence[cellIndex][bandIndex]), 0.0);
+                    advectedBandOpticalDepth[bandIndex] =
+                        advectedBandTracks[bandIndex].knotCount > 0U
+                            ? readPriorDegradationOpticalDepth(advectedBandTracks[bandIndex],
+                                                               sourceDegradation[cellIndex])
+                            : advectedOpticalDepth;
+                }
 
                 if (hasAnyPlateMotion) {
                     const auto& velocityStart = workspace.cellPlateVelocityVectors[cellIndex];
@@ -295,6 +362,12 @@ std::expected<void, std::string> advectAndRelaxColumnImpactCatalog(
                             double blendedFluence = 0.0;
                             double blendedBurial = 0.0;
                             double blendedOptical = 0.0;
+                            std::array<double, crustalImpacts::mesoscaleBandCount> blendedBandFluence{};
+                            std::array<double, crustalImpacts::mesoscaleBandCount> blendedBandOptical{};
+                            std::array<std::uint32_t, crustalImpacts::mesoscaleBandCount> donorBandTrackVertex{};
+                            donorBandTrackVertex.fill(departureLocation.nearestCellIndex);
+                            std::array<double, crustalImpacts::mesoscaleBandCount> bestBandDonorScore{};
+                            bestBandDonorScore.fill(-1.0);
                             core::Vector3Double blendedOrigin{};
                             std::uint32_t anchorVertex = departureLocation.nearestCellIndex;
                             double bestAnchorWeight = -1.0;
@@ -309,10 +382,28 @@ std::expected<void, std::string> advectAndRelaxColumnImpactCatalog(
                                 const double weight = departureLocation.barycentricWeights[corner];
                                 matchingWeightSum += weight;
                                 const double vertexFluence = std::max(static_cast<double>(sourceFluence[vertex]), 0.0);
+                                const double vertexOptical =
+                                    readPriorDegradationOpticalDepth(sourceTracks[vertex], sourceDegradation[vertex]);
                                 blendedFluence += weight * vertexFluence;
                                 blendedBurial += weight * std::max(static_cast<double>(sourceBurial[vertex]), 0.0);
-                                blendedOptical += weight * readPriorDegradationOpticalDepth(sourceTracks[vertex],
-                                                                                            sourceDegradation[vertex]);
+                                blendedOptical += weight * vertexOptical;
+                                for (std::uint32_t bandIndex = 0U; bandIndex < crustalImpacts::mesoscaleBandCount;
+                                     ++bandIndex) {
+                                    const double vertexBandFluence =
+                                        std::max(static_cast<double>(sourceBandFluence[vertex][bandIndex]), 0.0);
+                                    const double vertexBandOptical =
+                                        sourceBandTracks[vertex][bandIndex].knotCount > 0U
+                                            ? readPriorDegradationOpticalDepth(sourceBandTracks[vertex][bandIndex],
+                                                                               sourceDegradation[vertex])
+                                            : vertexOptical;
+                                    blendedBandFluence[bandIndex] += weight * vertexBandFluence;
+                                    blendedBandOptical[bandIndex] += weight * vertexBandOptical;
+                                    const double bandDonorScore = weight * std::max(vertexBandFluence, 1.0e-12);
+                                    if (bandDonorScore > bestBandDonorScore[bandIndex]) {
+                                        bestBandDonorScore[bandIndex] = bandDonorScore;
+                                        donorBandTrackVertex[bandIndex] = vertex;
+                                    }
+                                }
                                 const core::Vector3Double vertexOrigin = readSourceOrigin(vertex);
                                 blendedOrigin =
                                     core::addVectors(blendedOrigin, core::scaleVector(vertexOrigin, weight));
@@ -341,6 +432,17 @@ std::expected<void, std::string> advectAndRelaxColumnImpactCatalog(
                                 advectedTrack = sourceTracks[donorTrackVertex];
                                 synchronizeTrackToAdvectedEndpoints(advectedTrack, advectedFluence, advectedBurial,
                                                                     advectedOpticalDepth);
+                                for (std::uint32_t bandIndex = 0U; bandIndex < crustalImpacts::mesoscaleBandCount;
+                                     ++bandIndex) {
+                                    advectedBandFluence[bandIndex] = blendedBandFluence[bandIndex] / matchingWeightSum;
+                                    advectedBandOpticalDepth[bandIndex] =
+                                        blendedBandOptical[bandIndex] / matchingWeightSum;
+                                    advectedBandTracks[bandIndex] =
+                                        sourceBandTracks[donorBandTrackVertex[bandIndex]][bandIndex];
+                                    synchronizeTrackToAdvectedEndpoints(advectedBandTracks[bandIndex],
+                                                                        advectedBandFluence[bandIndex], advectedBurial,
+                                                                        advectedBandOpticalDepth[bandIndex]);
+                                }
                             }
                         } else {
                             advectedOrigin = cellDirection;
@@ -348,6 +450,9 @@ std::expected<void, std::string> advectAndRelaxColumnImpactCatalog(
                             advectedBurial = 0.0;
                             advectedOpticalDepth = 0.0;
                             advectedTrack = crustalImpacts::CellImpactHistoryTrack{};
+                            advectedBandFluence.fill(0.0);
+                            advectedBandOpticalDepth.fill(0.0);
+                            advectedBandTracks.fill(crustalImpacts::CellImpactHistoryTrack{});
                         }
                     }
                 }
@@ -364,6 +469,9 @@ std::expected<void, std::string> advectAndRelaxColumnImpactCatalog(
                         advectedBurial = 0.0;
                         advectedOpticalDepth = 0.0;
                         advectedTrack = crustalImpacts::CellImpactHistoryTrack{};
+                        advectedBandFluence.fill(0.0);
+                        advectedBandOpticalDepth.fill(0.0);
+                        advectedBandTracks.fill(crustalImpacts::CellImpactHistoryTrack{});
                     } else if (survival < 1.0) {
                         resurfacingOpticalIncrement = -std::log(survival);
                     }
@@ -409,6 +517,42 @@ std::expected<void, std::string> advectAndRelaxColumnImpactCatalog(
                                                                 updatedOpticalDepth);
                 }
                 catalog.cellImpactHistoryTracks[cellIndex] = advectedTrack;
+
+                // Per-band transmitted fluence, band-radius-scaled aeolian abrasion (~R_band^-2), and
+                // Solomon-Comer-Head viscoelastic relaxation on large mesoscale bands (Band 0: 4-30 km, Band 1: 1.2-4
+                // km).
+                for (std::uint32_t bandIndex = 0U; bandIndex < crustalImpacts::mesoscaleBandCount; ++bandIndex) {
+                    const double bandAddedFluence = stepBandFluencePerSquareKilometer[bandIndex] * competence;
+                    const double bandAeolianOpticalIncrement = bandAeolianBaseOpticalIncrement[bandIndex] * competence;
+                    const double bandViscousOpticalIncrement =
+                        bandIndex <= 1U ? (computeColumnCraterViscousRelaxationRatePerSecond(
+                                               columns, cellIndex, bandCharacteristicDiameterMeters[bandIndex],
+                                               gravityMetersPerSecondSquared) *
+                                           durationSeconds)
+                                        : 0.0;
+                    const double updatedBandFluence = advectedBandFluence[bandIndex] + bandAddedFluence;
+                    const double updatedBandOpticalDepth =
+                        advectedBandOpticalDepth[bandIndex] + std::max(0.0, tectonicOpticalIncrement) +
+                        resurfacingOpticalIncrement + bandAeolianOpticalIncrement + bandViscousOpticalIncrement;
+                    catalog.cellMesoscaleBandFluencePerSquareKilometer[cellIndex][bandIndex] =
+                        static_cast<float>(updatedBandFluence);
+                    if (bandAddedFluence > 0.0 || eruptiveBurialIncrement > 0.0 || tectonicOpticalIncrement > 0.0 ||
+                        resurfacingOpticalIncrement > 0.0 || bandAeolianOpticalIncrement > 0.0 ||
+                        bandViscousOpticalIncrement > 0.0) {
+                        if (advectedBandTracks[bandIndex].knotCount == 0U &&
+                            (advectedBandFluence[bandIndex] > 0.0 || advectedBurial > 0.0 ||
+                             advectedBandOpticalDepth[bandIndex] > 0.0)) {
+                            crustalImpacts::appendCellImpactHistoryKnot(advectedBandTracks[bandIndex],
+                                                                        advectedBandFluence[bandIndex], advectedBurial,
+                                                                        advectedBandOpticalDepth[bandIndex]);
+                        }
+                        crustalImpacts::appendCellImpactHistoryKnot(advectedBandTracks[bandIndex], updatedBandFluence,
+                                                                    updatedBurial, updatedBandOpticalDepth);
+                    }
+                    catalog.cellMesoscaleBandHistoryTracks[cellIndex][bandIndex] = advectedBandTracks[bandIndex];
+                }
+                catalog.cellMesoscaleBandReferenceFluencePerSquareKilometer[cellIndex] =
+                    catalog.cellImpactFluencePerSquareKilometer[cellIndex];
             }
         });
 

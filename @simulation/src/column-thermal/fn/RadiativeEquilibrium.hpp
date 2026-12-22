@@ -1,5 +1,6 @@
 #pragma once
 
+#include "astronomy/solar/fn/EvaluateGoughSolarConstant.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 
@@ -11,12 +12,9 @@ namespace derivean::simulation::columnThermal {
 // Gough (1981) standard solar model luminosity evolution S(t) = S_0 / [1 + 0.4 * (1 - t / t_present)].
 [[nodiscard]] inline double solarConstantAtElapsedSeconds(double presentSolarConstantWattsPerSquareMeter,
                                                           double elapsedSeconds) noexcept {
-    if (!(presentSolarConstantWattsPerSquareMeter > 0.0)) {
-        return 0.0;
-    }
-    const double presentAgeSeconds = static_cast<double>(chronology::planetGenerationEnd.epochSeconds);
-    const double normalizedAge = std::clamp(elapsedSeconds / presentAgeSeconds, 0.0, 1.5);
-    return presentSolarConstantWattsPerSquareMeter / (1.0 + 0.4 * (1.0 - normalizedAge));
+    return astronomy::evaluateGoughSolarConstantWattsPerSquareMeter(
+        presentSolarConstantWattsPerSquareMeter, elapsedSeconds,
+        static_cast<double>(chronology::planetGenerationEnd.epochSeconds));
 }
 
 // Annual-mean obliquity insolation latitude factor f(sin(phi)) = 1 + s_2 * P_2(sin(phi)), s_2 = -0.477

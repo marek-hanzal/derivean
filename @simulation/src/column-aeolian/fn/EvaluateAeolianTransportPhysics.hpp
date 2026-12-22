@@ -41,8 +41,9 @@ namespace derivean::simulation::columnAeolian {
 [[nodiscard]] inline double computeShaoLuThresholdFrictionVelocityMetersPerSecond(
     double grainDiameterMeters, double particleDensityKilogramsPerCubicMeter, double airDensityKilogramsPerCubicMeter,
     double surfaceGravityMetersPerSecondSquared) noexcept {
-    if (!(airDensityKilogramsPerCubicMeter > 0.0) || !(grainDiameterMeters > 0.0) ||
-        !(surfaceGravityMetersPerSecondSquared > 0.0)) {
+    if (!std::isfinite(airDensityKilogramsPerCubicMeter) || !(airDensityKilogramsPerCubicMeter > 0.0) ||
+        !std::isfinite(grainDiameterMeters) || !(grainDiameterMeters > 0.0) ||
+        !std::isfinite(surfaceGravityMetersPerSecondSquared) || !(surfaceGravityMetersPerSecondSquared > 0.0)) {
         return std::numeric_limits<double>::infinity();
     }
     const double buoyancyDensity =
@@ -54,55 +55,93 @@ namespace derivean::simulation::columnAeolian {
     return std::sqrt(shaoLuFluidThresholdCoefficient * (gravityTerm + cohesionTerm));
 }
 
+// Bagnold (1941) / Kok et al. (2012) §2.3.2 impact saltation threshold friction velocity u_*it = 0.80 * u_*ft [m/s]
+// governing sustained splash-driven saltation flux. Returns +infinity in vacuum.
+[[nodiscard]] inline double computeKokImpactThresholdFrictionVelocityMetersPerSecond(
+    double fluidThresholdFrictionVelocityMetersPerSecond) noexcept {
+    if (!std::isfinite(fluidThresholdFrictionVelocityMetersPerSecond) ||
+        !(fluidThresholdFrictionVelocityMetersPerSecond > 0.0)) {
+        return std::numeric_limits<double>::infinity();
+    }
+    return kokImpactToFluidThresholdRatio * fluidThresholdFrictionVelocityMetersPerSecond;
+}
+
 // Characteristic planetary boundary-layer wind friction velocity u_* [m/s] from solar-driven atmospheric heat-engine
 // mechanical dissipation P_mech = rho_a * u_*^3 / sqrt(C_d) = eta_eff * F_surface_solar (Lorenz 1967; Peixoto & Oort
-// 1992; Pierrehumbert 2010), accounting for thin-atmosphere radiative damping and dense-atmosphere solar attenuation.
+// 1992; Pierrehumbert 2010), incorporating:
+//   1. Quadratic thin-atmosphere radiative damping & surface-air coupling (P / (P + P_0))^2 so u_* ~ P^(1/3) -> 0
+//      continuously as P -> 0+ with zero vacuum-limit step discontinuity.
+//   2. Smooth baroclinic thermal-wind enthalpy scaling from ideal-gas c_iso^2 = P / rho_a = R * T_s / M_bar
+//      (exact 1.0 at Earth reference 288 K air, smoothly saturating toward 2.0 in hot atmospheres) so wind stress
+//      and saltation decrease monotonically in colder atmospheres rather than growing inversely with air density.
+//   3. Smooth shortwave attenuation under optically thick cloud/greenhouse decks.
 [[nodiscard]] inline double computePlanetaryWindFrictionVelocityMetersPerSecond(
     double surfacePressurePascals, double airDensityKilogramsPerCubicMeter,
     double globalAbsorbedSolarFluxWattsPerSquareMeter, double atmosphericInfraredOpticalDepth) noexcept {
-    if (!(surfacePressurePascals > 0.0) || !(airDensityKilogramsPerCubicMeter > 0.0) ||
+    if (!std::isfinite(surfacePressurePascals) || !(surfacePressurePascals > 0.0) ||
+        !std::isfinite(airDensityKilogramsPerCubicMeter) || !(airDensityKilogramsPerCubicMeter > 0.0) ||
+        !std::isfinite(globalAbsorbedSolarFluxWattsPerSquareMeter) ||
         !(globalAbsorbedSolarFluxWattsPerSquareMeter > 0.0)) {
         return 0.0;
     }
-    const double thinColumnEfficiency =
+    const double pressureRatio =
         surfacePressurePascals / (surfacePressurePascals + thinAtmosphereRadiativeDampingPressurePascals);
-    // Optically thick atmospheres (Venus / dense Hadean steam) absorb/scatter most shortwave sunlight aloft, damping
-    // deep surface boundary-layer wind speeds smoothly without inventing a hard pressure cutoff.
-    const double surfaceShortwavePenetration = 1.0 / (1.0 + atmosphericShortwaveSurfaceWindAttenuationCoefficient *
-                                                                std::max(atmosphericInfraredOpticalDepth, 0.0));
+    const double thinColumnEfficiency = pressureRatio * pressureRatio;
+    const double safeOpticalDepth =
+        std::isfinite(atmosphericInfraredOpticalDepth) ? std::max(atmosphericInfraredOpticalDepth, 0.0) : 0.0;
+    const double surfaceShortwavePenetration =
+        1.0 / (1.0 + atmosphericShortwaveSurfaceWindAttenuationCoefficient * safeOpticalDepth);
+    const double isothermalSoundSpeedSquared = surfacePressurePascals / airDensityKilogramsPerCubicMeter;
+    const double thermalScaleRatio =
+        isothermalSoundSpeedSquared / referenceEarthIsothermalSoundSpeedSquaredMetersSquaredPerSecondSquared;
+    double baroclinicThermalCoupling = 0.0;
+    if (!std::isfinite(thermalScaleRatio) || thermalScaleRatio > 1.0e12) {
+        baroclinicThermalCoupling = 2.0;
+    } else if (thermalScaleRatio > 1.0) {
+        baroclinicThermalCoupling = 2.0 / (1.0 + 1.0 / thermalScaleRatio);
+    } else if (thermalScaleRatio > 0.0) {
+        baroclinicThermalCoupling = (2.0 * thermalScaleRatio) / (1.0 + thermalScaleRatio);
+    }
     const double surfaceMechanicalPowerWattsPerSquareMeter = planetaryWindMechanicalEfficiency * thinColumnEfficiency *
-                                                             surfaceShortwavePenetration *
+                                                             surfaceShortwavePenetration * baroclinicThermalCoupling *
                                                              globalAbsorbedSolarFluxWattsPerSquareMeter;
     const double cubedFrictionVelocity =
         (surfaceMechanicalPowerWattsPerSquareMeter * std::sqrt(surfaceAerodynamicDragCoefficient)) /
         airDensityKilogramsPerCubicMeter;
-    return std::clamp(std::cbrt(std::max(cubedFrictionVelocity, 0.0)), 0.0,
-                      maximumCharacteristicWindFrictionVelocityMetersPerSecond);
+    if (!std::isfinite(cubedFrictionVelocity) || !(cubedFrictionVelocity > 0.0)) {
+        return 0.0;
+    }
+    return std::clamp(std::cbrt(cubedFrictionVelocity), 0.0, maximumCharacteristicWindFrictionVelocityMetersPerSecond);
 }
 
-// Kok et al. (2012) linear excess-stress saltation mass flux integrated analytically over a Rayleigh synoptic gust
-// distribution with exact mean friction velocity u_* (scale s^2 = (4 / pi) * u_*^2):
-//   <max(0, u^2 - u_*t^2)> = s^2 * exp(-u_*t^2 / s^2)
-//   Q_salt = C_salt * (rho_a / g) * u_*t * s^2 * exp(-u_*t^2 / s^2)   [kg/(m*s)].
+// Kok et al. (2012) Eq. 2.21 linear excess-stress saltation mass flux integrated analytically over a Rayleigh synoptic
+// gust distribution with exact mean friction velocity u_* (scale s^2 = (4 / pi) * u_*^2) above the impact threshold
+// u_*it:
+//   <max(0, u^2 - u_*it^2)> = s^2 * exp(-u_*it^2 / s^2)
+//   Q_salt = C_salt * (rho_a / g) * u_*it * s^2 * exp(-u_*it^2 / s^2)   [kg/(m*s)].
 [[nodiscard]] inline double computeKokRayleighSaltationMassFluxKilogramsPerMeterSecond(
     double airDensityKilogramsPerCubicMeter, double surfaceGravityMetersPerSecondSquared,
     double characteristicWindFrictionVelocityMetersPerSecond,
-    double thresholdFrictionVelocityMetersPerSecond) noexcept {
-    if (!(airDensityKilogramsPerCubicMeter > 0.0) || !(surfaceGravityMetersPerSecondSquared > 0.0) ||
+    double impactThresholdFrictionVelocityMetersPerSecond) noexcept {
+    if (!std::isfinite(airDensityKilogramsPerCubicMeter) || !(airDensityKilogramsPerCubicMeter > 0.0) ||
+        !std::isfinite(surfaceGravityMetersPerSecondSquared) || !(surfaceGravityMetersPerSecondSquared > 0.0) ||
+        !std::isfinite(characteristicWindFrictionVelocityMetersPerSecond) ||
         !(characteristicWindFrictionVelocityMetersPerSecond > 0.0) ||
-        !std::isfinite(thresholdFrictionVelocityMetersPerSecond) || !(thresholdFrictionVelocityMetersPerSecond > 0.0)) {
+        !std::isfinite(impactThresholdFrictionVelocityMetersPerSecond) ||
+        !(impactThresholdFrictionVelocityMetersPerSecond > 0.0)) {
         return 0.0;
     }
     const double rayleighScaleSquared = (4.0 / std::numbers::pi) * characteristicWindFrictionVelocityMetersPerSecond *
                                         characteristicWindFrictionVelocityMetersPerSecond;
     const double thresholdRatioSquared =
-        (thresholdFrictionVelocityMetersPerSecond * thresholdFrictionVelocityMetersPerSecond) / rayleighScaleSquared;
-    if (thresholdRatioSquared >= 80.0) {
+        (impactThresholdFrictionVelocityMetersPerSecond * impactThresholdFrictionVelocityMetersPerSecond) /
+        rayleighScaleSquared;
+    if (!std::isfinite(thresholdRatioSquared) || thresholdRatioSquared >= 80.0) {
         return 0.0;
     }
     const double excessSpeedSquared = rayleighScaleSquared * std::exp(-thresholdRatioSquared);
     return kokSaltationMassFluxCoefficient * (airDensityKilogramsPerCubicMeter / surfaceGravityMetersPerSecondSquared) *
-           thresholdFrictionVelocityMetersPerSecond * excessSpeedSquared;
+           impactThresholdFrictionVelocityMetersPerSecond * excessSpeedSquared;
 }
 
 [[nodiscard]] inline PlanetaryAeolianRegime evaluatePlanetaryAeolianRegime(
@@ -123,8 +162,10 @@ namespace derivean::simulation::columnAeolian {
 
     const double optimalDiameter = computeShaoLuOptimalGrainDiameterMeters(
         referenceSilicateGrainDensityKilogramsPerCubicMeter, airDensity, gravity);
-    const double thresholdFrictionVelocity = computeShaoLuThresholdFrictionVelocityMetersPerSecond(
+    const double fluidThresholdFrictionVelocity = computeShaoLuThresholdFrictionVelocityMetersPerSecond(
         optimalDiameter, referenceSilicateGrainDensityKilogramsPerCubicMeter, airDensity, gravity);
+    const double impactThresholdFrictionVelocity =
+        computeKokImpactThresholdFrictionVelocityMetersPerSecond(fluidThresholdFrictionVelocity);
 
     const double solarConstant = columnThermal::solarConstantAtElapsedSeconds(
         columns.parameters.presentSolarConstantWattsPerSquareMeter, elapsedMidpointSeconds);
@@ -134,20 +175,21 @@ namespace derivean::simulation::columnAeolian {
         computePlanetaryWindFrictionVelocityMetersPerSecond(columns.atmosphere.surfacePressurePascals, airDensity,
                                                             absorbedSolarFlux, columns.atmosphere.infraredOpticalDepth);
     const double saltationFlux = computeKokRayleighSaltationMassFluxKilogramsPerMeterSecond(
-        airDensity, gravity, windFrictionVelocity, thresholdFrictionVelocity);
+        airDensity, gravity, windFrictionVelocity, impactThresholdFrictionVelocity);
 
     const double looseVolumetricDiffusivity = saltationFlux / referenceSilicateGrainDensityKilogramsPerCubicMeter;
     regime.surfaceAirDensityKilogramsPerCubicMeter = airDensity;
     regime.optimalGrainDiameterMeters = optimalDiameter;
-    regime.thresholdFrictionVelocityMetersPerSecond = thresholdFrictionVelocity;
+    regime.thresholdFrictionVelocityMetersPerSecond = fluidThresholdFrictionVelocity;
+    regime.impactThresholdFrictionVelocityMetersPerSecond = impactThresholdFrictionVelocity;
     regime.characteristicWindFrictionVelocityMetersPerSecond = windFrictionVelocity;
     regime.saltationMassFluxKilogramsPerMeterSecond = saltationFlux;
-    regime.macroTopographicDiffusivitySquareMetersPerSecond =
-        std::min(looseVolumetricDiffusivity * aeolianMacroReliefTransportEfficiency,
-                 maximumAeolianMacroDiffusivitySquareMetersPerSecond);
     regime.craterAbrasionDiffusivitySquareMetersPerSecond =
         std::min(looseVolumetricDiffusivity * aeolianCraterAbrasionEfficiency,
                  maximumAeolianCraterDiffusivitySquareMetersPerSecond);
+    regime.macroTopographicDiffusivitySquareMetersPerSecond =
+        std::min(looseVolumetricDiffusivity * aeolianMacroReliefTransportEfficiency,
+                 maximumAeolianMacroDiffusivitySquareMetersPerSecond);
     return regime;
 }
 

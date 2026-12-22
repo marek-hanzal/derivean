@@ -8,6 +8,7 @@ struct PlanetaryAeolianRegime {
     double surfaceAirDensityKilogramsPerCubicMeter = 0.0;
     double optimalGrainDiameterMeters = 0.0;
     double thresholdFrictionVelocityMetersPerSecond = 0.0;
+    double impactThresholdFrictionVelocityMetersPerSecond = 0.0;
     double characteristicWindFrictionVelocityMetersPerSecond = 0.0;
     double saltationMassFluxKilogramsPerMeterSecond = 0.0;
     double macroTopographicDiffusivitySquareMetersPerSecond = 0.0;

@@ -22,7 +22,13 @@ namespace derivean::simulation::columnImpacts {
         catalog.cellImpactDegradation.size() != cellCount || catalog.cellImpactHistoryTracks.size() != cellCount ||
         catalog.cellBakedImpactReliefMeters.size() != cellCount ||
         catalog.cellSurfaceGenerationId.size() != cellCount || catalog.cellMaterialOriginX.size() != cellCount ||
-        catalog.cellMaterialOriginY.size() != cellCount || catalog.cellMaterialOriginZ.size() != cellCount) {
+        catalog.cellMaterialOriginY.size() != cellCount || catalog.cellMaterialOriginZ.size() != cellCount ||
+        (!catalog.cellMesoscaleBandFluencePerSquareKilometer.empty() &&
+         catalog.cellMesoscaleBandFluencePerSquareKilometer.size() != cellCount) ||
+        (!catalog.cellMesoscaleBandReferenceFluencePerSquareKilometer.empty() &&
+         catalog.cellMesoscaleBandReferenceFluencePerSquareKilometer.size() != cellCount) ||
+        (!catalog.cellMesoscaleBandHistoryTracks.empty() &&
+         catalog.cellMesoscaleBandHistoryTracks.size() != cellCount)) {
         return std::unexpected("Column impacts catalog arrays do not match carrier VoronoiSphereGrid");
     }
     return {};

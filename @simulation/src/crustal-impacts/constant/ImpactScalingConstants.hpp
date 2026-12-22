@@ -3,6 +3,7 @@
 #include "chronology/constant/JulianTime.hpp"
 #include "history/constant/HistoryConstants.hpp"
 
+#include <array>
 #include <cstdint>
 #include <numbers>
 
@@ -63,7 +64,12 @@ inline constexpr double gardenedRegolithBurialAttenuationDepthMeters = 15.0;
 inline constexpr double minimumMesoscaleCraterDiameterMeters = 40.0;
 inline constexpr double maximumMesoscaleCraterDiameterMeters = 4000.0;
 inline constexpr double minimumMacroCraterDiameterMeters = 4000.0;
-inline constexpr double maximumMacroCraterDiameterMeters = 300'000.0;
+// Physical upper bound on resolved planetary impact basin rim diameter relative to planetary radius (0.45 * R_planet,
+// ~2,867 km on Earth: unlocks resolved L5/L6 giant basins without artificial 300 km censoring while keeping continuous
+// 3 * R_rim ejecta blankets strictly within one hemisphere). Sub-resolution analytical catalog records stay capped at
+// 0.25 * R_planet so a single sub-resolution crater on a coarse grid never swallows the globe.
+inline constexpr double maximumPlanetaryBasinDiameterRadiusFraction = 0.45;
+inline constexpr double maximumSubResolutionMacroCraterDiameterRadiusFraction = 0.25;
 
 // Fixed absolute physical time bucket width for exact dt-invariant bolide flux enumeration (25 kyr).
 inline constexpr double bolideFluxTimeBucketSeconds = 25'000.0 * chronology::secondsPerJulianYear;
@@ -85,6 +91,8 @@ inline constexpr double largeBolideDiameterDifferentialSlope = 3.08;
 inline constexpr double earthReferenceSurfaceAreaSquareMeters = 5.100644719e14;
 inline constexpr double earthReferenceSurfaceAreaSquareKilometers = 5.100644719e8;
 inline constexpr double earthReferenceRadiusMeters = 6.371e6;
+inline constexpr double earthReferenceEscapeVelocityMetersPerSecond = 11'186.0;
+inline constexpr double referenceBolideApproachSpeedMetersPerSecond = 12'400.0;
 inline constexpr double nominalOneKilometerCraterProjectileDiameterMeters = 37.3;
 inline constexpr double differentialSizeFrequencyExponent = 3.0;
 
@@ -110,6 +118,9 @@ inline constexpr double bolideYieldStrengthDensityRootCoefficient = 0.0624;
 // Below ~500 m/s surface arrival speed, decelerated meteorites produce strewn-field impact pits rather than
 // hypervelocity shock-excavated craters (Collins, Melosh & Marcus 2005; Melosh 1989).
 inline constexpr double minimumCrateringSurfaceSpeedMetersPerSecond = 500.0;
+// Altitude fraction of atmospheric scale height over which a near-ground pancake breakup (z_b in [0, 0.25 * H])
+// transitions smoothly from a fragmented surface impact into a complete atmospheric airburst (zero cliff at z_b == 0).
+inline constexpr double airburstCompleteTransitionScaleHeightFraction = 0.25;
 
 // Holsapple (1993) Table 1 competent-rock / Schmidt & Housen (1987) / Collins, Melosh & Marcus (2005) Pi-group scaling.
 // Uses Holsapple's exact radius-based pi_2 = g * a / v^2 (a = L / 2) paired directly with Table 1 hard-rock K_2 = 1.0,
@@ -136,12 +147,11 @@ inline constexpr double shockMeltingOnsetEffectiveSpeedMetersPerSecond = 4'500.0
 inline constexpr double shockMeltingFullEffectiveSpeedMetersPerSecond = 14'500.0;
 inline constexpr double solidCrustMobilityCompetenceStart = 0.25;
 inline constexpr double solidCrustMobilityCompetenceEnd = 0.75;
-// Melosh (1989, Ch. 5 & 7) through-lithosphere transient-cavity penetration (d_tc / D_tc ~= 1 / (2*sqrt(2)),
-// D_final ~= 1.9 * D_tc => d_tc >= H_lith requires D_final >= ~6.0 * H_lith) and O'Neill et al. (2017, Nature
-// Geoscience 10, 793-797) giant Hadean basin-forming impactor scale (>= 380-500 km basins).
-inline constexpr double giantImpactPlateCrackingMinimumDiameterMeters = 380'000.0;
-inline constexpr double giantImpactPlateCrackingFullDiameterMeters = 500'000.0;
-inline constexpr double giantImpactPlateCrackingMinimumDiameterToLithosphereRatio = 6.0;
+// Melosh (1989, Ch. 5 & 7) and O'Neill et al. (2017, Nature Geoscience 10, 793-797) physical through-lithosphere
+// transient-cavity penetration gate: lithosphericPenetrationRatio = transientDepthMeters / lithosphereThicknessMeters,
+// where transientDepthMeters = D_tc / (2 * sqrt(2)). Smooth C^1 onset from 0.0 at ratio 1.0 to full plate cracking at
+// 1.45 so thin Hadean lithosphere cracks cleanly for smaller basin impactors while thick cratonic keels resist.
+inline constexpr double minimumPlateCrackingLithosphereThicknessMeters = 2'000.0;
 inline constexpr double giantImpactPlateCrackingFullPenetrationRatio = 1.45;
 inline constexpr double giantImpactShockPressureOnsetPascals = 2.0e9;
 inline constexpr double giantImpactShockPressureFullPascals = 10.0e9;
@@ -157,8 +167,14 @@ inline constexpr std::uint32_t defaultMaximumTechnicalMacroCraterCount =
 
 // Continuous mesoscale diameter bands bridging 40 m up to the 30 km explicit macro bolide boundary:
 // Band 0: 4-30 km (Stage A & far Base LOD), Band 1: 1.2-4 km, Band 2: 400-1200 m, Band 3: 130-400 m, Band 4: 40-130 m.
+// Per-band slot counts per fluence bin keep Hartmann geometric area per bin uniform (~2.0-2.3%) across all 5 bands
+// while normalizing each band's fluence bin width to the exact Neukum D^-2 cumulative integral over [D_min, D_max].
 inline constexpr std::uint32_t mesoscaleBandCount = 5U;
-inline constexpr std::uint32_t mesoscaleSlotsPerTile = 8U;
+inline constexpr std::array<double, mesoscaleBandCount> mesoscaleBandMinimumDiameterMeters{4000.0, 1200.0, 400.0, 130.0,
+                                                                                           40.0};
+inline constexpr std::array<double, mesoscaleBandCount> mesoscaleBandMaximumDiameterMeters{30000.0, 4000.0, 1200.0,
+                                                                                           400.0, 130.0};
+inline constexpr std::array<std::uint32_t, mesoscaleBandCount> mesoscaleBandSlotsPerFluenceBin{24U, 6U, 6U, 6U, 6U};
 
 // Tectonic, dt-independent resurfacing, and Solomon, Comer & Head (1982) viscoelastic relaxation parameters
 // (effective viscosity is evaluated directly from authoritative ShearViscosity.cpp EOS rheology).

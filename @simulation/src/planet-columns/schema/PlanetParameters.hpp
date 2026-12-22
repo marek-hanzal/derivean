@@ -1,5 +1,7 @@
 #pragma once
 
+#include "astronomy/solar/constant/ReferenceSolarConstant.hpp"
+
 #include <cstdint>
 
 namespace derivean::simulation::planetColumns {
@@ -14,7 +16,7 @@ struct PlanetParameters {
     double mixingAmplitude = 0.05;
     double referenceRadiusMeters = 0.0;
     double surfaceGravityMetersPerSecondSquared = 0.0;
-    double presentSolarConstantWattsPerSquareMeter = 1361.0;
+    double presentSolarConstantWattsPerSquareMeter = astronomy::referencePresentSolarConstantWattsPerSquareMeter;
     // Explicit analytical-test control flag: disables North (1975) latitude insolation variation so a uniform
     // sphere stays spherically symmetric without special-casing seed == 0 inside physical solvers.
     bool uniformInsolationControl = false;

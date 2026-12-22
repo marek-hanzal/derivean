@@ -171,14 +171,7 @@ inline constexpr std::array<SolarSystemPlanetElements, 7U> solarSystemPlanetElem
     },
 }};
 
-// Deterministic Halley-class periodic Great Comet elements anchored so perihelion passages
-// naturally cross the inner Solar System around modern and periodic deep-time epochs.
-inline constexpr double periodicCometPerihelionDistanceAstronomicalUnits = 0.586;
-inline constexpr double periodicCometEccentricity = 0.925;
-inline constexpr double periodicCometInclinationDegrees = 28.5;
-inline constexpr double periodicCometAscendingNodeDegrees = 148.0;
-inline constexpr double periodicCometArgumentOfPerihelionDegrees = 112.0;
-inline constexpr double periodicCometPerihelionLeadBeforeGenerationEndDays = 22.0;
+// Whipple (1950) water-ice sublimation onset heliocentric cutoff for active periodic Great Comet coma/tail outgassing.
 inline constexpr double periodicCometSublimationCutoffAstronomicalUnits = 3.2;
 
 } // namespace derivean::simulation::astronomy

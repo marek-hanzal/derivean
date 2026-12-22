@@ -70,10 +70,11 @@ struct BolideImpactSurfaceResponse {
                                                        double structuralLiquidusTemperatureKelvin,
                                                        double surfaceFluidMobilityFactor) noexcept;
 
-// Evaluates authoritative crustal/lithospheric effective shear viscosity [Pa*s] directly via ShearViscosity.cpp
-// (Karato & Wu 1993 + Costa et al. 2009) from local rock density, pressure, temperature, solidus/liquidus, and
-// surface fluid mobility (eliminates ad-hoc crater relaxation viscosity laws).
-[[nodiscard]] double computeCrustalRelaxationViscosityPascalSeconds(double targetRockDensityKilogramsPerCubicMeter,
+// Evaluates authoritative composition-aware crustal effective shear viscosity [Pa*s] directly via ShearViscosity.cpp
+// (Gleason & Tullis 1995 felsic, Mackwell et al. 1998 basalt, Frost & Ashby 1982 iron, and Costa et al. 2009 melt
+// softening) from explicit felsic and iron mass fractions rather than bulk density, preventing iron-enriched felsic
+// crust from ever being misclassified as dry basalt.
+[[nodiscard]] double computeCrustalRelaxationViscosityPascalSeconds(double felsicMassFraction, double ironMassFraction,
                                                                     double pressurePascals, double temperatureKelvin,
                                                                     double solidusTemperatureKelvin,
                                                                     double liquidusTemperatureKelvin,

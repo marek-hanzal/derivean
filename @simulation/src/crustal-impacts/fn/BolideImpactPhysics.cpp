@@ -1,7 +1,7 @@
-// Cohesive bolide impact physics module (381 lines): smooth C^1 solid-crust load-bearing competence, authoritative
-// ShearViscosity.cpp crustal relaxation viscosity, Collins (2005) atmospheric entry deceleration & airburst screening,
+// Cohesive bolide impact physics module (356 lines): smooth C^1 solid-crust load-bearing competence, composition-aware
+// ShearViscosity.cpp crustal relaxation viscosity, Collins (2005) atmospheric entry with smooth z_b = 0 transition,
 // reconciled Holsapple (1993) / Collins (2005) Pi-group scaling, exact 100% mass & kinetic-energy partition, and
-// axisymmetric Melosh (1989) shock-pressure fracture attenuation.
+// physical d_tc / H_lith Melosh (1989) / O'Neill et al. (2017) shock-pressure fracture attenuation.
 #include "crustal-impacts/fn/BolideImpactPhysics.hpp"
 
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
@@ -30,18 +30,17 @@ namespace {
     const double safeTemperature = std::max(temperatureKelvin, rheology::minimumArrheniusTemperatureKelvin);
     const auto [equationSolidus, equationLiquidus] =
         thermodynamics::solidusAndLiquidusTemperaturesKelvin(equation, clampedPressure);
-    const double thermalLiquidFraction =
-        std::clamp((safeTemperature - solidusTemperatureKelvin) /
-                       std::max(liquidusTemperatureKelvin - solidusTemperatureKelvin, 50.0),
-                   0.0, 1.0);
-    const double equationLiquidFraction =
-        std::clamp((safeTemperature - equationSolidus) / std::max(equationLiquidus - equationSolidus, 50.0), 0.0, 1.0);
+    // Use the pressure-consistent Simon-Glatzel equation solidus/liquidus at flow depth (falling back to caller
+    // surface solidus/liquidus only when degenerate) so hydrostatic depth stiffening is not discarded.
+    const double effectiveSolidus = equationLiquidus > equationSolidus ? equationSolidus : solidusTemperatureKelvin;
+    const double effectiveLiquidus = equationLiquidus > equationSolidus ? equationLiquidus : liquidusTemperatureKelvin;
+    const double equationLiquidFraction = std::clamp(
+        (safeTemperature - effectiveSolidus) / std::max(effectiveLiquidus - effectiveSolidus, 50.0), 0.0, 1.0);
     // Map surfaceFluidMobilityFactor (0.5 at crystal percolation threshold 0.40) continuously into equivalent
     // liquid fraction so Costa et al. (2009) erf softening in ShearViscosity.cpp matches surface mush mobility.
     const double mobilityEquivalentLiquidFraction = std::clamp(
         2.0 * equation.meltPercolationThreshold * std::clamp(surfaceFluidMobilityFactor, 0.0, 1.0), 0.0, 1.0);
-    const double effectiveLiquidFraction =
-        std::max({thermalLiquidFraction, equationLiquidFraction, mobilityEquivalentLiquidFraction});
+    const double effectiveLiquidFraction = std::max(equationLiquidFraction, mobilityEquivalentLiquidFraction);
     return rheology::computeEffectiveShearViscosityFromEquationOfState(equation, clampedPressure, safeTemperature,
                                                                        effectiveLiquidFraction);
 }
@@ -61,59 +60,38 @@ double computeSolidCrustCompetenceFactor(double surfaceSkinTemperatureKelvin, do
     return std::clamp(thermalCompetence * mobilityCompetence, 0.0, 1.0);
 }
 
-double computeCrustalRelaxationViscosityPascalSeconds(double targetRockDensityKilogramsPerCubicMeter,
+double computeCrustalRelaxationViscosityPascalSeconds(double felsicMassFraction, double ironMassFraction,
                                                       double pressurePascals, double temperatureKelvin,
                                                       double solidusTemperatureKelvin, double liquidusTemperatureKelvin,
                                                       double surfaceFluidMobilityFactor) noexcept {
-    const double density = std::clamp(targetRockDensityKilogramsPerCubicMeter, 2000.0, 4000.0);
-    const auto blendLogViscosity = [&](const thermodynamics::MaterialEquationOfState& firstEquation,
-                                       const thermodynamics::MaterialEquationOfState& secondEquation,
-                                       double weight) noexcept -> double {
-        const double clampedWeight = std::clamp(weight, 0.0, 1.0);
-        if (clampedWeight <= 1.0e-6) {
-            return evaluateEquationRelaxationViscosityPascalSeconds(firstEquation, pressurePascals, temperatureKelvin,
-                                                                    solidusTemperatureKelvin, liquidusTemperatureKelvin,
-                                                                    surfaceFluidMobilityFactor);
+    const double clampedFelsic = std::clamp(felsicMassFraction, 0.0, 1.0);
+    const double clampedIron = std::clamp(ironMassFraction, 0.0, 1.0 - clampedFelsic);
+    const double clampedBasalt = std::max(0.0, 1.0 - clampedFelsic - clampedIron);
+    double weightedLogViscositySum = 0.0;
+    double totalWeight = 0.0;
+    const auto accumulateConstituent = [&](const thermodynamics::MaterialEquationOfState& equation,
+                                           double weight) noexcept {
+        if (!(weight > 1.0e-6)) {
+            return;
         }
-        if (clampedWeight >= 1.0 - 1.0e-6) {
-            return evaluateEquationRelaxationViscosityPascalSeconds(secondEquation, pressurePascals, temperatureKelvin,
-                                                                    solidusTemperatureKelvin, liquidusTemperatureKelvin,
-                                                                    surfaceFluidMobilityFactor);
-        }
-        const double firstViscosity = evaluateEquationRelaxationViscosityPascalSeconds(
-            firstEquation, pressurePascals, temperatureKelvin, solidusTemperatureKelvin, liquidusTemperatureKelvin,
+        const double constituentViscosity = evaluateEquationRelaxationViscosityPascalSeconds(
+            equation, pressurePascals, temperatureKelvin, solidusTemperatureKelvin, liquidusTemperatureKelvin,
             surfaceFluidMobilityFactor);
-        const double secondViscosity = evaluateEquationRelaxationViscosityPascalSeconds(
-            secondEquation, pressurePascals, temperatureKelvin, solidusTemperatureKelvin, liquidusTemperatureKelvin,
-            surfaceFluidMobilityFactor);
-        const double safeFirst = std::max(firstViscosity, 1.0e-3);
-        const double safeSecond = std::max(secondViscosity, 1.0e-3);
-        const double blended =
-            std::exp((1.0 - clampedWeight) * std::log(safeFirst) + clampedWeight * std::log(safeSecond));
-        return std::isfinite(blended) ? std::min(blended, rheology::maximumShearViscosityPascalSeconds)
-                                      : rheology::maximumShearViscosityPascalSeconds;
+        weightedLogViscositySum += weight * std::log(std::max(constituentViscosity, 1.0e-3));
+        totalWeight += weight;
     };
 
-    const double felsicDensity = thermodynamics::felsicEquationOfState.referenceDensityKilogramsPerCubicMeter;
-    const double basaltDensity = thermodynamics::basaltEquationOfState.referenceDensityKilogramsPerCubicMeter;
-    const double forsteriteDensity = thermodynamics::forsteriteEquationOfState.referenceDensityKilogramsPerCubicMeter;
-    const double eclogiteDensity = thermodynamics::eclogiteEquationOfState.referenceDensityKilogramsPerCubicMeter;
-
-    if (density <= felsicDensity) {
-        return evaluateEquationRelaxationViscosityPascalSeconds(thermodynamics::felsicEquationOfState, pressurePascals,
+    accumulateConstituent(thermodynamics::felsicEquationOfState, clampedFelsic);
+    accumulateConstituent(thermodynamics::basaltEquationOfState, clampedBasalt);
+    accumulateConstituent(thermodynamics::ironEquationOfState, clampedIron);
+    if (!(totalWeight > 0.0)) {
+        return evaluateEquationRelaxationViscosityPascalSeconds(thermodynamics::basaltEquationOfState, pressurePascals,
                                                                 temperatureKelvin, solidusTemperatureKelvin,
                                                                 liquidusTemperatureKelvin, surfaceFluidMobilityFactor);
     }
-    if (density <= basaltDensity) {
-        return blendLogViscosity(thermodynamics::felsicEquationOfState, thermodynamics::basaltEquationOfState,
-                                 (density - felsicDensity) / (basaltDensity - felsicDensity));
-    }
-    if (density <= forsteriteDensity) {
-        return blendLogViscosity(thermodynamics::basaltEquationOfState, thermodynamics::forsteriteEquationOfState,
-                                 (density - basaltDensity) / (forsteriteDensity - basaltDensity));
-    }
-    return blendLogViscosity(thermodynamics::forsteriteEquationOfState, thermodynamics::eclogiteEquationOfState,
-                             (density - forsteriteDensity) / (eclogiteDensity - forsteriteDensity));
+    const double blended = std::exp(weightedLogViscositySum / totalWeight);
+    return std::isfinite(blended) ? std::min(blended, rheology::maximumShearViscosityPascalSeconds)
+                                  : rheology::maximumShearViscosityPascalSeconds;
 }
 
 BolideImpactSurfaceResponse computeBolideImpactResponse(const PhysicalBolideImpactEvent& bolide,
@@ -204,7 +182,7 @@ BolideImpactSurfaceResponse computeBolideImpactResponse(const PhysicalBolideImpa
     response.solidCrustCompetenceFactor = solidCrustCompetenceFactor;
     response.hitSolidCrust = (solidCrustCompetenceFactor > 0.0);
     response.airburstOccurred = false;
-    response.airburstAltitudeMeters = 0.0;
+    response.airburstAltitudeMeters = std::max(0.0, atmosphericEntry.airburstAltitudeMeters);
     response.surfaceImpactSpeedMetersPerSecond = effectiveImpactSpeedMetersPerSecond;
     response.projectileDiameterMeters = projectileDiameterMeters;
     response.escapeMassFraction = escapeMassFraction;
@@ -260,10 +238,10 @@ BolideImpactSurfaceResponse computeBolideImpactResponse(const PhysicalBolideImpa
     const double fullSolidRawFinalRimDiameterMeters =
         (1.0 - complexityBlend) * simpleFinalDiameterMeters +
         complexityBlend * std::max(complexFinalDiameterMeters, simpleFinalDiameterMeters);
-    // Catalog/mesh macro-basin diameter cap (300 km on Earth-sized planets) bounds baked/cataloged topography without
-    // censoring the physical uncapped rawFinalRimDiameterMeters used for through-lithosphere plate cracking below.
+    // Physical planetary basin diameter bound (0.45 * R_planet, ~2,867 km on Earth): unlocks resolved L5/L6 giant
+    // impact basins without the artificial 300 km ceiling while preventing single basins from swallowing the globe.
     const double maximumPlanetaryBasinDiameterMeters =
-        std::min(maximumMacroCraterDiameterMeters, 0.45 * std::max(target.planetRadiusMeters, 10'000.0));
+        maximumPlanetaryBasinDiameterRadiusFraction * std::max(target.planetRadiusMeters, 10'000.0);
     const double fullSolidFinalRimDiameterMeters =
         std::clamp(fullSolidRawFinalRimDiameterMeters, 1.0, std::max(maximumPlanetaryBasinDiameterMeters, 1.0));
 
@@ -318,13 +296,14 @@ BolideImpactSurfaceResponse computeBolideImpactResponse(const PhysicalBolideImpa
         splashDispersalRadiusMeters +
         solidCrustCompetenceFactor * (fullSolidDispersalRadiusMeters - splashDispersalRadiusMeters);
 
-    // Smooth through-lithosphere penetration ratio evaluated against uncapped rawFinalRimDiameterMeters:
-    // triggersLithosphericPlateCracking is strictly a non-zero activation flag; actual damage starts smoothly at 0.0.
-    const double minimumPenetrationDiameterMeters = giantImpactPlateCrackingMinimumDiameterToLithosphereRatio *
-                                                    std::max(target.lithosphereThicknessMeters, 10'000.0);
-    response.lithosphericPenetrationRatio = rawFinalRimDiameterMeters / std::max(minimumPenetrationDiameterMeters, 1.0);
+    // Physical through-lithosphere transient-cavity penetration ratio d_tc / H_lith (Melosh 1989 Ch. 5 & 7; O'Neill
+    // et al. 2017): thin Hadean lithosphere cracks cleanly for smaller basin impactors while thick cratonic keels
+    // resist without a hardcoded Earth-only 380-500 km threshold.
+    const double transientDepthMeters = transientCraterDiameterMeters / (2.0 * std::numbers::sqrt2);
+    response.lithosphericPenetrationRatio =
+        transientDepthMeters /
+        std::max(target.lithosphereThicknessMeters, minimumPlateCrackingLithosphereThicknessMeters);
     response.triggersLithosphericPlateCracking =
-        rawFinalRimDiameterMeters > giantImpactPlateCrackingMinimumDiameterMeters &&
         response.lithosphericPenetrationRatio > 1.0 && peakShockPressurePascals > giantImpactShockPressureOnsetPascals;
     return response;
 }
@@ -343,16 +322,13 @@ double evaluateGiantImpactCookieCrackDamage(double radialDistanceMeters, double 
         return 0.0;
     }
 
-    // Smooth C^1 through-lithosphere onset starting continuously from exact 0.0 (eliminates 0 -> 0.98 cliff at 250 km
-    // and 0.54 -> 0 cliff at D / (3.5 * H_lith) == 1.0).
-    const double diameterRamp =
-        evaluateCubicSmoothstep(giantImpactPlateCrackingMinimumDiameterMeters,
-                                giantImpactPlateCrackingFullDiameterMeters, 2.0 * rimRadiusMeters);
+    // Smooth C^1 physical through-lithosphere onset gated on transient-cavity penetration ratio d_tc / H_lith
+    // (1.0 -> 1.45) and peak shock pressure (2 -> 10 GPa), starting continuously from exact 0.0.
     const double penetrationRamp =
         evaluateCubicSmoothstep(1.0, giantImpactPlateCrackingFullPenetrationRatio, lithosphericPenetrationRatio);
     const double peakShockRamp = evaluateCubicSmoothstep(giantImpactShockPressureOnsetPascals,
                                                          giantImpactShockPressureFullPascals, peakShockPressurePascals);
-    const double throughLithosphereWeight = clampedCompetence * diameterRamp * penetrationRamp * peakShockRamp;
+    const double throughLithosphereWeight = clampedCompetence * penetrationRamp * peakShockRamp;
     if (!(throughLithosphereWeight > 0.0)) {
         return 0.0;
     }

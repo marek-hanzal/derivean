@@ -1,5 +1,6 @@
 #pragma once
 
+#include "crustal-impacts/schema/ImpactCraterRecord.hpp"
 #include "crustal-impacts/schema/ImpactFootprintScratch.hpp"
 
 #include <cstdint>
@@ -19,6 +20,7 @@ struct ColumnImpactApplicationWorkspace {
     std::vector<std::uint32_t> meltCells;
     std::vector<double> meltWeights;
     std::vector<std::uint32_t> fractureCells;
+    std::vector<crustalImpacts::ImpactCraterRecord> survivingMacroCraters;
 };
 
 } // namespace derivean::simulation::columnImpacts

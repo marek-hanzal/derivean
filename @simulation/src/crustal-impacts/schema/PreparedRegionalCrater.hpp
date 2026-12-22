@@ -26,6 +26,7 @@ struct PreparedRegionalCrater {
     double saturationFluence = 0.0;
     std::uint64_t fluenceBinIndex = 0U;
     std::uint32_t surfaceGenerationIdentifier = 0U;
+    std::uint32_t bandIndex = 0U;
     std::uint32_t gridResolution = 0U;
     std::uint32_t tileX = 0U;
     std::uint32_t tileY = 0U;

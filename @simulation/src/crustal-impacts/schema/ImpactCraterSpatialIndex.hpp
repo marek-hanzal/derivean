@@ -24,6 +24,7 @@ struct ImpactCraterSpatialIndex {
     std::vector<PreparedObliqueCraterGeometry> preparedMacroCraters;
     std::vector<double> macroMaximumChordSquared;
     std::vector<float> cellMaximumOneRingFluence;
+    std::vector<std::array<float, mesoscaleBandCount>> cellMaximumOneRingBandFluence;
     std::vector<double> cellGardenedRegolithStrength;
     std::vector<core::Vector3Double> cellMaterialOriginUnitDirections;
     bool hasAnyActiveCraters = false;

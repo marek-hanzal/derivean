@@ -15,10 +15,6 @@
 namespace derivean::simulation::crustalImpacts {
 namespace {
 
-constexpr std::array<double, mesoscaleBandCount> bandMaximumDiameterMeters{
-    30000.0, 4000.0, 1200.0, 400.0, 130.0,
-};
-
 [[nodiscard]] double computeMaximumCellCircumradiusMeters(const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid,
                                                           double planetRadiusMeters) noexcept {
     if (surfaceGrid.totalCellCount == 0U || !(planetRadiusMeters > 0.0)) {
@@ -39,8 +35,8 @@ std::array<std::uint32_t, mesoscaleBandCount> computeMesoscaleBandGridResolution
     constexpr double safetyCoefficient = std::numbers::pi / (2.0 * std::numbers::sqrt2 * 2.15);
     const double maximumObliqueFactor = computeMaximumObliqueBoundingRadiusFactor();
     for (std::uint32_t bandIndex = 0U; bandIndex < mesoscaleBandCount; ++bandIndex) {
-        const double maximumEjectaRadius =
-            0.5 * bandMaximumDiameterMeters[bandIndex] * simpleEjectaOuterRadiusMultiple * maximumObliqueFactor;
+        const double maximumEjectaRadius = 0.5 * mesoscaleBandMaximumDiameterMeters[bandIndex] *
+                                           simpleEjectaOuterRadiusMultiple * maximumObliqueFactor;
         const double rawCount = std::floor((safetyCoefficient * safeRadius) / std::max(maximumEjectaRadius, 1.0));
         resolutions[bandIndex] = static_cast<std::uint32_t>(std::clamp(rawCount, 4.0, 32768.0));
     }
@@ -62,6 +58,7 @@ ImpactCraterSpatialIndex buildImpactCraterSpatialIndex(const world::voronoiSpher
     index.fineRegolithCellWidthMeters = faceArcLengthMeters / static_cast<double>(index.fineRegolithGridResolution);
     index.macroCellOffsets.assign(static_cast<std::size_t>(cellCount) + 1U, 0U);
     index.cellMaximumOneRingFluence.assign(cellCount, 0.0F);
+    index.cellMaximumOneRingBandFluence.assign(cellCount, {});
     index.cellGardenedRegolithStrength.assign(cellCount, 0.0);
     if (cellCount == 0U) {
         return index;
@@ -99,16 +96,28 @@ ImpactCraterSpatialIndex buildImpactCraterSpatialIndex(const world::voronoiSpher
     bool anyFluence = false;
     if (catalog.cellImpactFluencePerSquareKilometer.size() == cellCount) {
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-            float maximumFluence = std::max(catalog.cellImpactFluencePerSquareKilometer[cellIndex], 0.0F);
+            std::array<float, mesoscaleBandCount> maximumBandFluence{};
+            float maximumFluence = static_cast<float>(readCellMaximumActiveFluence(catalog, cellIndex));
+            for (std::uint32_t bandIndex = 0U; bandIndex < mesoscaleBandCount; ++bandIndex) {
+                maximumBandFluence[bandIndex] =
+                    static_cast<float>(readCellMesoscaleBandFluence(catalog, cellIndex, bandIndex));
+            }
             const std::uint8_t neighborCount =
                 std::min<std::uint8_t>(surfaceGrid.cellPolygonVertexCounts[cellIndex], 6U);
             for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
                 const std::uint32_t neighbor = surfaceGrid.cellNeighborIndices[cellIndex][slot];
                 if (neighbor < cellCount) {
-                    maximumFluence = std::max(maximumFluence, catalog.cellImpactFluencePerSquareKilometer[neighbor]);
+                    maximumFluence =
+                        std::max(maximumFluence, static_cast<float>(readCellMaximumActiveFluence(catalog, neighbor)));
+                    for (std::uint32_t bandIndex = 0U; bandIndex < mesoscaleBandCount; ++bandIndex) {
+                        maximumBandFluence[bandIndex] =
+                            std::max(maximumBandFluence[bandIndex],
+                                     static_cast<float>(readCellMesoscaleBandFluence(catalog, neighbor, bandIndex)));
+                    }
                 }
             }
             index.cellMaximumOneRingFluence[cellIndex] = maximumFluence;
+            index.cellMaximumOneRingBandFluence[cellIndex] = maximumBandFluence;
             index.cellGardenedRegolithStrength[cellIndex] =
                 detail::computeVertexGardenedRegolithStrength(catalog, cellIndex);
             anyFluence = anyFluence || (maximumFluence > 0.0F);

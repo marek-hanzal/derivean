@@ -1,4 +1,4 @@
-// Cohesive single-crater evaluation & sample accumulation helper (278 lines): maps geodesic sphere queries onto
+// Cohesive single-crater evaluation & sample accumulation helper (279 lines): maps geodesic sphere queries onto
 // prepared oblique crater geometry, merges weighted elevation/slope/optical fields, and synthesizes mesoscale records.
 #pragma once
 
@@ -231,7 +231,8 @@ inline void accumulateSingleCraterContribution(
         return;
     }
 
-    const PreparedObliqueCraterGeometry geometry = prepareObliqueCraterGeometry(crater);
+    const PreparedObliqueCraterGeometry geometry =
+        prepareObliqueCraterGeometry(crater, surfaceGravityMetersPerSecondSquared);
     accumulatePreparedCraterContribution(crater, geometry, queryDirection, planetRadiusMeters, sampleInOut,
                                          weightedEjectaDepthNumeratorInOut, surfaceGravityMetersPerSecondSquared,
                                          interiorFloodConstraintOut, computeTangentSlopes, elevationOnly);

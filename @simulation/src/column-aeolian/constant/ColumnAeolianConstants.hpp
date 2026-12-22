@@ -1,5 +1,9 @@
 #pragma once
 
+#include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
+#include "crustal-impacts/constant/ImpactScalingConstants.hpp"
+#include "material/constant/ThermodynamicConstants.hpp"
+
 #include <cstdint>
 
 namespace derivean::simulation::columnAeolian {
@@ -11,42 +15,64 @@ inline constexpr double shaoLuFluidThresholdCoefficient = 0.0123;
 inline constexpr double shaoLuInterparticleCohesionKilogramsPerSecondSquared = 3.0e-4;
 inline constexpr double referenceSilicateGrainDensityKilogramsPerCubicMeter = 2750.0;
 
-// Kok et al. (2012) Rep. Prog. Phys. 75 106901 steady-state linear excess-stress saltation mass flux prefactor:
-//   Q_salt = C_salt * (rho_a / g) * u_*t * <max(0, u^2 - u_*t^2)>  [kg/(m*s)].
+// Bagnold (1941) / Kok et al. (2012) Rep. Prog. Phys. 75 106901 §2.3.2 & Eq. 2.21 impact-to-fluid threshold ratio and
+// steady-state linear excess-stress saltation mass flux prefactor:
+//   u_*it = 0.80 * u_*ft
+//   Q_salt = C_salt * (rho_a / g) * u_*it * <max(0, u^2 - u_*it^2)>  [kg/(m*s)].
+// Documented simplification: 0.80 is Earth's Bagnold (1941) / Kok et al. (2012 §2.3.2) ratio, whereas on low-density
+// Mars u_*it / u_*ft ~ 0.1-0.2 (Kok 2010, reviewed in Kok et al. 2012 §2.3.2) and on dense Venus u_*it ~= u_*ft.
+// Adopting the global Earth ratio keeps the threshold law single-parameter across planetary pressures, and its Mars
+// flux scaling is calibrated against Golombek et al. (2014).
+inline constexpr double kokImpactToFluidThresholdRatio = 0.80;
 inline constexpr double kokSaltationMassFluxCoefficient = 5.0;
 
 // Planetary boundary-layer wind heat-engine dissipation constants (Lorenz 1967; Peixoto & Oort 1992; Pierrehumbert
 // 2010; Greeley & Iversen 1985; docs/credits.md): ~0.8% of absorbed surface-reaching solar flux drives synoptic
-// boundary-layer wind friction against surface aerodynamic drag C_d = 2.5e-3, attenuated in thin (< 20 mbar)
-// radiatively-damped atmospheres and under optically thick cloud/greenhouse decks.
+// boundary-layer wind friction against surface aerodynamic drag C_d = 2.5e-3, attenuated quadratically as P -> 0+
+// across thin (< 17.5 mbar) radiatively-damped atmospheres (eliminating the P -> 0+ friction-velocity jump), modulated
+// smoothly by baroclinic thermal-wind enthalpy scaling (c_iso^2 = P / rho_a = R * T_s / M_bar, normalized to 1.0 on
+// 288 K Earth air), and damped under optically thick cloud/greenhouse decks.
 inline constexpr double planetaryWindMechanicalEfficiency = 0.008;
 inline constexpr double surfaceAerodynamicDragCoefficient = 2.5e-3;
-inline constexpr double thinAtmosphereRadiativeDampingPressurePascals = 2000.0;
+inline constexpr double thinAtmosphereRadiativeDampingPressurePascals = 1750.0;
+inline constexpr double referenceEarthSurfaceTemperatureKelvin = 288.0;
+inline constexpr double referenceEarthIsothermalSoundSpeedSquaredMetersSquaredPerSecondSquared =
+    (material::universalGasConstantJoulesPerMoleKelvin * referenceEarthSurfaceTemperatureKelvin) /
+    columnAtmosphere::earthReferenceAirMolarMassKilogramsPerMole;
 // Dimensionless deep-atmosphere shortwave attenuation coefficient per unit thermal infrared optical depth: smoothly
 // damps surface boundary-layer wind speeds under optically thick Venusian/Hadean cloud and greenhouse decks
 // (1 / (1 + 0.12 * tau_IR)) without introducing a hard pressure cutoff.
 inline constexpr double atmosphericShortwaveSurfaceWindAttenuationCoefficient = 0.12;
 inline constexpr double maximumCharacteristicWindFrictionVelocityMetersPerSecond = 8.0;
 
-// Bedrock-coupled aeolian abrasion & macro-scale topographic diffusivity calibration constants (Bagnold 1941; Greeley
-// & Iversen 1985; Golombek et al. 2006, 2014; Fassett & Thomson 2014; docs/credits.md):
-// - Small-crater abrasion ratio (craterAbrasionDiffusivity = (Q_salt / rho_p) * aeolianCraterAbrasionEfficiency):
-//   gives ~3e-11 m^2/s (~1e-3 m^2/yr) on arid 1 bar Earth and ~2e-12 m^2/s (~6.8e-5 m^2/yr) on warm 215 K Mars
-//   (dropping toward Golombek et al. 2014's ~1e-6 m^2/yr under colder/lower-insolation or higher-cohesion regimes).
-// - Macro Voronoi relief smoothing ratio (macroDiffusivity = (Q_salt / rho_p) * aeolianMacroReliefTransportEfficiency):
-//   gives ~1.8e-8 m^2/s (~0.57 m^2/yr) on dry 1 bar Earth (~900x weaker than humid fluvial continental denudation in
-//   SpreadLowerCrust.hpp), gently beveling sharp scarps & impact rims over 100 Myr-1 Gyr without erasing continents.
+// Unified bedrock-coupled aeolian crater abrasion & macro-scale topographic diffusivity calibration constants (Bagnold
+// 1941; Greeley & Iversen 1985; Golombek et al. 2006, 2014; Fassett & Thomson 2014; docs/credits.md):
+// Both diffusivities derive from the same Kok/Shao-Lu loose-sand volumetric saltation flux (Q_salt / rho_p) [m^2/s]
+// with sharp unconsolidated crater rims abrading faster than consolidated continental bedrock shields
+// (craterAbrasionDiffusivity >= macroTopographicDiffusivity):
+// - Crater rim abrasion efficiency: yields ~1.0e-6 m^2/yr (~3.2e-14 m^2/s) on 6 mbar 215 K Mars matching Golombek et
+//   al. (2014) Amazonian Meridiani Planum degradation (~8.5e-7 m^2/yr at colder 190 K, ~6.0e-8 m^2/yr at lower cold
+//   insolation) and ~8.5e-4 m^2/yr (~2.7e-11 m^2/s) on dry 1 bar Earth.
+// - Macro landscape relief smoothing efficiency: consolidated bedrock diffusivity (~0.43x loose crater-rim regolith),
+//   yielding ~3.6e-4 m^2/yr (~1.15e-11 m^2/s) on dry 1 bar Earth and ~4.3e-7 m^2/yr on 6 mbar Mars.
 // Sensitivity range [0.5x..2.0x] verified in ColumnAeolianAndEntryTests.cpp; uncalibrated outside dry rocky
 // atmospheres.
 inline constexpr double aeolianCraterAbrasionEfficiency = 3.5e-6;
-inline constexpr double aeolianMacroReliefTransportEfficiency = 2.0e-3;
-inline constexpr double maximumAeolianMacroDiffusivitySquareMetersPerSecond = 2.0e-7;
+inline constexpr double aeolianMacroReliefTransportEfficiency = 1.5e-6;
 inline constexpr double maximumAeolianCraterDiffusivitySquareMetersPerSecond = 5.0e-10;
+inline constexpr double maximumAeolianMacroDiffusivitySquareMetersPerSecond = 2.5e-10;
+
+// Coastal subaerial exposure shoreline transition width and consolidated silicate bedrock floor preventing aeolian
+// wind transport from stripping thin oceanic/primordial basalt down to bare exposed mantle.
+inline constexpr double aeolianCoastalShorelineTaperMeters = 50.0;
+inline constexpr double minimumErodibleSilicateCrustThicknessMeters = 500.0;
 
 // Local column fracture/regolith erodibility modulation and explicit finite-volume CFL positivity guard.
+// Shares the authoritative 0.0008 craters/km^2 impact-gardened regolith saturation fluence with crustalImpacts.
 inline constexpr double aeolianBrittleDamageErodibilityGain = 1.5;
 inline constexpr double aeolianRegolithFluenceErodibilityGain = 1.0;
-inline constexpr double aeolianRegolithSaturationFluencePerSquareKilometer = 0.001;
+inline constexpr double aeolianRegolithSaturationFluencePerSquareKilometer =
+    crustalImpacts::gardenedRegolithSaturationFluencePerSquareKilometer;
 inline constexpr double aeolianExplicitStabilityNumber = 0.20;
 inline constexpr double maximumAeolianDonorCrustFractionPerSubstep = 0.10;
 inline constexpr std::uint32_t maximumAeolianSubstepCount = 32U;

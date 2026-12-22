@@ -15,9 +15,12 @@ class WorkQueue;
 namespace derivean::simulation::columnAeolian {
 
 // Advances dry planetary aeolian wind transport & eolian relief smoothing across solid subaerial Voronoi columns
-// (Shao & Lu 2000; Kok et al. 2012; Golombek et al. 2006, 2014). Strictly conserves basalt, felsic, surface-iron mass
-// and crustal internal energy with exact 1T == NT bitwise parity and exact zero-cost invariance in vacuum or on fully
-// molten magma oceans.
+// (Shao & Lu 2000; Kok et al. 2012; Golombek et al. 2006, 2014). Suppresses dry erosion on ocean/sea-ice-submerged
+// columns via exact hypsometric sea-level filling, drives transport off crustal Airy relief above a consolidated
+// bedrock floor (preventing Pratt mantle-plume crust stripping), transports silicate regolith (basalt + felsic) with
+// surface-skin enthalpy while leaving dense metallic iron lag immobile, and strictly conserves basalt, felsic,
+// surface-iron mass and crustal internal energy with exact 1T == NT bitwise parity and zero-cost vacuum/magma-ocean
+// invariance.
 [[nodiscard]] std::expected<ColumnAeolianStepSummary, std::string> evolveColumnAeolian(
     planetColumns::PlanetColumns& columns, const time::PhysicalInterval& interval, std::stop_token cancellation = {},
     core::WorkQueue* workQueue = nullptr);

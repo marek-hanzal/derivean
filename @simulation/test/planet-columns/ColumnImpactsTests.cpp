@@ -1,4 +1,4 @@
-// Cohesive deep-time column-impacts regression suite (3995 lines): verifies gravity-consistent crater volume
+// Cohesive deep-time column-impacts regression suite (5,580 lines): verifies gravity-consistent crater volume
 // conservation, molten-vs-solid metallic iron constituent conservation, kinetic-energy/momentum/escaped-mass closure,
 // magma-ocean Step 0 phase transition coupling, Nyquist center/edge/vertex basin excavation, O'Neill plate cracking
 // timestamps and fracture history emission, smooth shock-skin continuity, >120 deg 1T==4T RK2 rigid-rotation advection,
@@ -7,12 +7,18 @@
 #include "SimulationTestSupport.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
+#include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
+#include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
+#include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
 #include "column-flexure/fn/EvolveColumnFlexure.hpp"
 #include "column-impacts/fn/ApplyColumnImpactBasin.hpp"
 #include "column-impacts/fn/EvolveColumnImpacts.hpp"
 #include "column-impacts/fn/EvolveMacroCraterCatalog.hpp"
+#include "column-impacts/fn/SampleColumnImpactProperties.hpp"
 #include "column-thermal/fn/EvolveColumnThermal.hpp"
+#include "crustal-impacts/fn/BolideImpactPhysics.hpp"
 #include "crustal-impacts/fn/BuildImpactCraterSpatialIndex.hpp"
+#include "crustal-impacts/fn/EvaluateBolideAtmosphericEntry.hpp"
 #include "crustal-impacts/fn/EvaluateCraterAftermathMorphology.hpp"
 #include "crustal-impacts/fn/EvaluateImpactCraterCatalog.hpp"
 #include "crustal-impacts/fn/EvaluateImpactGardenedRegolith.hpp"
@@ -27,8 +33,11 @@
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
 #include "planet-columns/fn/PlanetColumnInitialization.hpp"
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
+#include "rheology/fn/ShearViscosity.hpp"
 #include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
+#include "thermodynamics/constant/MaterialEquationsOfState.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
+#include "thermodynamics/fn/MaterialEvaluation.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -86,39 +95,62 @@ void configureColdSolidPlanetColumns(planetColumns::PlanetColumns& columns, doub
 
 void commitSummaryLedgers(planetColumns::PlanetColumns& columns,
                           const columnImpacts::ColumnImpactStepSummary& summary) noexcept {
-    columns.bolideLedger.incomingMassKilograms += summary.incomingMassKilograms;
-    columns.bolideLedger.coreAccretedMassKilograms += summary.accretedCoreMassKilograms;
-    columns.bolideLedger.ironAccretedMassKilograms += summary.accretedIronMassKilograms;
-    columns.bolideLedger.silicateAccretedMassKilograms += summary.accretedSilicateMassKilograms;
-    columns.bolideLedger.volatileAccretedMassKilograms += summary.accretedVolatileMassKilograms;
-    columns.bolideLedger.escapedMassKilograms += summary.escapedMassKilograms;
-    columns.bolideLedger.atmosphericEscapeMassKilograms += summary.atmosphericEscapeMassKilograms;
-    columns.bolideLedger.incomingEnthalpyJoules += summary.incomingEnthalpyJoules;
-    columns.bolideLedger.shockThermalEnergyJoules += summary.shockThermalEnergyJoules;
-    columns.bolideLedger.seismicEnergyJoules += summary.seismicRadiatedEnergyJoules;
-    columns.bolideLedger.ejectaWorkEnergyJoules += summary.ejectaAndExcavationEnergyJoules;
-    columns.bolideLedger.escapedEnergyJoules += summary.escapedEjectaKineticEnergyJoules;
-    columns.bolideLedger.atmosphericEscapeKineticEnergyJoules += summary.atmosphericEscapeKineticEnergyJoules;
-    columns.bolideLedger.deliveredKineticEnergyJoules += summary.deliveredKineticEnergyJoules;
-    columns.bolideLedger.incomingLinearMomentumKilogramMetersPerSecond =
-        core::addVectors(columns.bolideLedger.incomingLinearMomentumKilogramMetersPerSecond,
-                         summary.incomingLinearMomentumKilogramMetersPerSecond);
-    columns.bolideLedger.deliveredLinearMomentumKilogramMetersPerSecond =
-        core::addVectors(columns.bolideLedger.deliveredLinearMomentumKilogramMetersPerSecond,
-                         summary.deliveredLinearMomentumKilogramMetersPerSecond);
-    columns.bolideLedger.escapedLinearMomentumKilogramMetersPerSecond =
-        core::addVectors(columns.bolideLedger.escapedLinearMomentumKilogramMetersPerSecond,
-                         summary.escapedLinearMomentumKilogramMetersPerSecond);
-    columns.bolideLedger.escapedLinearMomentumBoundKilogramMetersPerSecond +=
-        summary.escapedLinearMomentumBoundKilogramMetersPerSecond;
-    columns.bolideLedger.incomingAngularMomentumKilogramMetersSquaredPerSecond =
-        core::addVectors(columns.bolideLedger.incomingAngularMomentumKilogramMetersSquaredPerSecond,
+    auto& ledger = columns.bolideLedger;
+    planetColumns::accumulateCompensatedScalar(ledger.incomingMassKilograms, ledger.incomingMassCompensationKilograms,
+                                               summary.incomingMassKilograms);
+    planetColumns::accumulateCompensatedScalar(ledger.coreAccretedMassKilograms,
+                                               ledger.coreAccretedMassCompensationKilograms,
+                                               summary.accretedCoreMassKilograms);
+    planetColumns::accumulateCompensatedScalar(ledger.ironAccretedMassKilograms,
+                                               ledger.ironAccretedMassCompensationKilograms,
+                                               summary.accretedIronMassKilograms);
+    planetColumns::accumulateCompensatedScalar(ledger.silicateAccretedMassKilograms,
+                                               ledger.silicateAccretedMassCompensationKilograms,
+                                               summary.accretedSilicateMassKilograms);
+    planetColumns::accumulateCompensatedScalar(ledger.volatileAccretedMassKilograms,
+                                               ledger.volatileAccretedMassCompensationKilograms,
+                                               summary.accretedVolatileMassKilograms);
+    planetColumns::accumulateCompensatedScalar(ledger.escapedMassKilograms, ledger.escapedMassCompensationKilograms,
+                                               summary.escapedMassKilograms);
+    planetColumns::accumulateCompensatedScalar(ledger.atmosphericEscapeMassKilograms,
+                                               ledger.atmosphericEscapeMassCompensationKilograms,
+                                               summary.atmosphericEscapeMassKilograms);
+    planetColumns::accumulateCompensatedScalar(ledger.incomingEnthalpyJoules, ledger.incomingEnthalpyCompensationJoules,
+                                               summary.incomingEnthalpyJoules);
+    planetColumns::accumulateCompensatedScalar(ledger.atmosphericHeatingEnergyJoules,
+                                               ledger.atmosphericHeatingEnergyCompensationJoules,
+                                               summary.atmosphericHeatingEnergyJoules);
+    planetColumns::accumulateCompensatedScalar(
+        ledger.shockThermalEnergyJoules, ledger.shockThermalEnergyCompensationJoules, summary.shockThermalEnergyJoules);
+    planetColumns::accumulateCompensatedScalar(ledger.seismicEnergyJoules, ledger.seismicEnergyCompensationJoules,
+                                               summary.seismicRadiatedEnergyJoules);
+    planetColumns::accumulateCompensatedScalar(ledger.ejectaWorkEnergyJoules, ledger.ejectaWorkEnergyCompensationJoules,
+                                               summary.ejectaAndExcavationEnergyJoules);
+    planetColumns::accumulateCompensatedScalar(ledger.escapedEnergyJoules, ledger.escapedEnergyCompensationJoules,
+                                               summary.escapedEjectaKineticEnergyJoules);
+    planetColumns::accumulateCompensatedScalar(ledger.atmosphericEscapeKineticEnergyJoules,
+                                               ledger.atmosphericEscapeKineticEnergyCompensationJoules,
+                                               summary.atmosphericEscapeKineticEnergyJoules);
+    planetColumns::accumulateCompensatedScalar(ledger.deliveredKineticEnergyJoules,
+                                               ledger.deliveredKineticEnergyCompensationJoules,
+                                               summary.deliveredKineticEnergyJoules);
+    ledger.incomingLinearMomentumKilogramMetersPerSecond = core::addVectors(
+        ledger.incomingLinearMomentumKilogramMetersPerSecond, summary.incomingLinearMomentumKilogramMetersPerSecond);
+    ledger.deliveredLinearMomentumKilogramMetersPerSecond = core::addVectors(
+        ledger.deliveredLinearMomentumKilogramMetersPerSecond, summary.deliveredLinearMomentumKilogramMetersPerSecond);
+    ledger.escapedLinearMomentumKilogramMetersPerSecond = core::addVectors(
+        ledger.escapedLinearMomentumKilogramMetersPerSecond, summary.escapedLinearMomentumKilogramMetersPerSecond);
+    planetColumns::accumulateCompensatedScalar(ledger.escapedLinearMomentumBoundKilogramMetersPerSecond,
+                                               ledger.escapedLinearMomentumBoundCompensationKilogramMetersPerSecond,
+                                               summary.escapedLinearMomentumBoundKilogramMetersPerSecond);
+    ledger.incomingAngularMomentumKilogramMetersSquaredPerSecond =
+        core::addVectors(ledger.incomingAngularMomentumKilogramMetersSquaredPerSecond,
                          summary.incomingAngularMomentumKilogramMetersSquaredPerSecond);
-    columns.bolideLedger.deliveredAngularMomentumKilogramMetersSquaredPerSecond =
-        core::addVectors(columns.bolideLedger.deliveredAngularMomentumKilogramMetersSquaredPerSecond,
+    ledger.deliveredAngularMomentumKilogramMetersSquaredPerSecond =
+        core::addVectors(ledger.deliveredAngularMomentumKilogramMetersSquaredPerSecond,
                          summary.deliveredAngularMomentumKilogramMetersSquaredPerSecond);
-    columns.bolideLedger.escapedAngularMomentumKilogramMetersSquaredPerSecond =
-        core::addVectors(columns.bolideLedger.escapedAngularMomentumKilogramMetersSquaredPerSecond,
+    ledger.escapedAngularMomentumKilogramMetersSquaredPerSecond =
+        core::addVectors(ledger.escapedAngularMomentumKilogramMetersSquaredPerSecond,
                          summary.escapedAngularMomentumKilogramMetersSquaredPerSecond);
 }
 
@@ -1418,6 +1450,11 @@ void checkLateEpochShortStepsAndPhaseCrossingProjectileRefinement(int& failures)
     requireSimulationNear(failures, "Coupled fluid-lid crust temperature at projectile #14 vs 0.25 yr control",
                           coupledCrustTemperatureKelvin, refinedCrustTemperatureKelvin, 2.0, "K");
 
+    const auto projectileFourteenTarget =
+        columnImpacts::sampleColumnImpactTargetProperties(beforeImpactStep->columns, targetCell, escapeSpeed);
+    const double expectedProjectileFourteenDiameterMeters =
+        crustalImpacts::computeBolideImpactResponse(projectileFourteen, projectileFourteenTarget)
+            .finalRimDiameterMeters;
     bool matchedProjectileFourteenCrater = false;
     for (const auto& crater : throughImpactStep->columns.impactCraters.macroCraters) {
         const core::Vector3Double craterDirection{crater.centerDirectionX, crater.centerDirectionY,
@@ -1425,7 +1462,9 @@ void checkLateEpochShortStepsAndPhaseCrossingProjectileRefinement(int& failures)
         const double cosineSeparation =
             core::computeDotProduct(craterDirection, projectileFourteen.impactDirectionUnit);
         const double diameterMeters = 2.0 * static_cast<double>(crater.rimRadiusMeters);
-        if (cosineSeparation > 0.9999 && diameterMeters >= 20'000.0 && diameterMeters <= 30'000.0) {
+        if (cosineSeparation > 0.9999 && expectedProjectileFourteenDiameterMeters > 0.0 &&
+            std::abs(diameterMeters - expectedProjectileFourteenDiameterMeters) <=
+                0.15 * expectedProjectileFourteenDiameterMeters) {
             matchedProjectileFourteenCrater = true;
             break;
         }
@@ -3284,9 +3323,10 @@ void checkRegionalImpactCraterSetExactParityAcrossShearedAndFloodedRegimes(int& 
         const std::array<std::uint64_t, 1U> singleBin{0U};
         core::Vector3Double targetMaterialCenter{};
         double bestDiameterMeters = 0.0;
+        const double stretchedBandFourFluence = 0.009 * metrics.saturationFluence;
         crustalImpacts::forEachActiveMesoscaleTileSlot(
             targetTile, generationSeed, bandIndex, std::span<const std::uint64_t>{singleBin}, metrics.saturationFluence,
-            1.0e-5,
+            stretchedBandFourFluence,
             [&](std::uint64_t /*binIndex*/, double /*arrivalFluence*/, std::uint64_t hashFirst,
                 std::uint64_t /*hashThird*/, double craterScaledU, double craterScaledV) {
                 const double uniformDiameter =
@@ -3307,7 +3347,8 @@ void checkRegionalImpactCraterSetExactParityAcrossShearedAndFloodedRegimes(int& 
         requireSimulationCondition(failures, foundTargetSlot,
                                    "Found exact Band-4 ~43.1 m crater on tile (0, 4705, 4752) for 8.5x stretch check");
         if (foundTargetSlot) {
-            catalog.cellImpactFluencePerSquareKilometer.assign(grid.totalCellCount, 1.0e-5F);
+            catalog.cellImpactFluencePerSquareKilometer.assign(grid.totalCellCount,
+                                                               static_cast<float>(stretchedBandFourFluence));
             const auto& triangle = grid.triangles[0U];
             const std::uint32_t vertexZero = triangle.vertexIndices[0U];
             const std::uint32_t vertexOne = triangle.vertexIndices[1U];
@@ -3346,8 +3387,8 @@ void checkRegionalImpactCraterSetExactParityAcrossShearedAndFloodedRegimes(int& 
                     for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
                         auto& track = regimeCatalog.cellImpactHistoryTracks[cellIndex];
                         crustalImpacts::appendCellImpactHistoryKnot(track, 0.0, 0.0, 0.0);
-                        crustalImpacts::appendCellImpactHistoryKnot(track, 5.0e-6, 400.0, 0.10);
-                        crustalImpacts::appendCellImpactHistoryKnot(track, 1.0e-5, 400.0, 0.15);
+                        crustalImpacts::appendCellImpactHistoryKnot(track, 0.5 * stretchedBandFourFluence, 400.0, 0.10);
+                        crustalImpacts::appendCellImpactHistoryKnot(track, stretchedBandFourFluence, 400.0, 0.15);
                         regimeCatalog.cellImpactBurialDepthMeters[cellIndex] = 400.0F;
                     }
                     const auto basinDimensions = crustalImpacts::computeVolumeConservingCraterDimensions(
@@ -3631,11 +3672,16 @@ void checkRegionalImpactCraterSetExactParityAcrossShearedAndFloodedRegimes(int& 
     // and retain the active ~52.87 m Band-4 crater (~ -8.01 m).
     {
         constexpr double codexRadiusMeters = 6'371'000.0;
+        const std::uint32_t bandFourResolution =
+            crustalImpacts::computeMesoscaleBandGridResolutions(codexRadiusMeters)[4U];
+        const float halfBandFourSaturationFluence = static_cast<float>(
+            0.5 * crustalImpacts::computeMesoscaleBandTileMetrics(4U, bandFourResolution, codexRadiusMeters, 1.02)
+                      .saturationFluence);
         auto catalog = makeBaseCatalog();
         catalog.bombardmentSeed = 0xbf58476d1ce4e5bbULL;
         catalog.referenceGravityMetersPerSecondSquared = 9.81;
         catalog.cellSurfaceGenerationId.assign(grid.totalCellCount, 0U);
-        catalog.cellImpactFluencePerSquareKilometer.assign(grid.totalCellCount, 0.0006F);
+        catalog.cellImpactFluencePerSquareKilometer.assign(grid.totalCellCount, halfBandFourSaturationFluence);
         const core::Vector3Double shiftedCellFourteenOrigin =
             core::normalizeVector(core::Vector3Double{-0.5889837145805359, -0.6794232130050659, -0.43758684396743774});
         catalog.cellMaterialOriginX[14U] = static_cast<float>(shiftedCellFourteenOrigin.coordinateX);
@@ -3707,15 +3753,20 @@ void checkRegionalImpactCraterSetExactParityAcrossShearedAndFloodedRegimes(int& 
     // elevation-only evaluation and retain the active ~122.59 m Band-4 crater (~ -18.56 m).
     {
         constexpr double codexRadiusMeters = 6'371'000.0;
+        const std::uint32_t bandFourResolution =
+            crustalImpacts::computeMesoscaleBandGridResolutions(codexRadiusMeters)[4U];
+        const float halfBandFourSaturationFluence = static_cast<float>(
+            0.5 * crustalImpacts::computeMesoscaleBandTileMetrics(4U, bandFourResolution, codexRadiusMeters, 1.02)
+                      .saturationFluence);
         auto catalog = makeBaseCatalog();
         catalog.bombardmentSeed = 0xbf58476d1ce4e6cdULL;
         catalog.referenceGravityMetersPerSecondSquared = 9.81;
         catalog.cellSurfaceGenerationId.assign(grid.totalCellCount, 1U);
         catalog.cellImpactFluencePerSquareKilometer.assign(grid.totalCellCount, 0.0F);
         catalog.cellSurfaceGenerationId[14U] = 0U;
-        catalog.cellImpactFluencePerSquareKilometer[14U] = 0.0006F;
+        catalog.cellImpactFluencePerSquareKilometer[14U] = halfBandFourSaturationFluence;
         catalog.cellSurfaceGenerationId[33U] = 0U;
-        catalog.cellImpactFluencePerSquareKilometer[33U] = 0.0006F;
+        catalog.cellImpactFluencePerSquareKilometer[33U] = halfBandFourSaturationFluence;
         const core::Vector3Double shiftedCellThirtyThreeOrigin =
             core::normalizeVector(core::Vector3Double{-0.7526981830596924, -0.4777087867259979, -0.4530339241027832});
         catalog.cellMaterialOriginX[33U] = static_cast<float>(shiftedCellThirtyThreeOrigin.coordinateX);
@@ -3783,6 +3834,11 @@ void checkRegionalImpactCraterSetExactParityAcrossShearedAndFloodedRegimes(int& 
     // approaches, and unhinted lookup across direct, regional, and elevation-only sampling.
     {
         constexpr double codexRadiusMeters = 6'371'000.0;
+        const std::uint32_t bandFourResolution =
+            crustalImpacts::computeMesoscaleBandGridResolutions(codexRadiusMeters)[4U];
+        const float halfBandFourSaturationFluence = static_cast<float>(
+            0.5 * crustalImpacts::computeMesoscaleBandTileMetrics(4U, bandFourResolution, codexRadiusMeters, 1.02)
+                      .saturationFluence);
         const auto l4Grid =
             world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(4U, codexRadiusMeters, 16U);
         const auto& gridL4 = *l4Grid;
@@ -3791,7 +3847,7 @@ void checkRegionalImpactCraterSetExactParityAcrossShearedAndFloodedRegimes(int& 
         catalog.referenceGravityMetersPerSecondSquared = 9.81;
         catalog.cellSurfaceGenerationId.assign(gridL4.totalCellCount, 0U);
         catalog.cellSurfaceGenerationId[43U] = 1U;
-        catalog.cellImpactFluencePerSquareKilometer.assign(gridL4.totalCellCount, 0.0006F);
+        catalog.cellImpactFluencePerSquareKilometer.assign(gridL4.totalCellCount, halfBandFourSaturationFluence);
         catalog.cellImpactBurialDepthMeters.assign(gridL4.totalCellCount, 0.0F);
         catalog.cellImpactDegradation.assign(gridL4.totalCellCount, 0.0F);
         catalog.cellImpactHistoryTracks.assign(gridL4.totalCellCount, {});
@@ -3984,6 +4040,1523 @@ void checkGardenedRegolithThreadLocalRadiusShiftParity(int& failures) {
                                "Gardened regolith thread_local cache produces bit-exact output across radius shift");
 }
 
+void checkBatchCImpactsEnergyVolatileBasinsPerBandAdvectionAndRheology(int& failures) {
+    const auto speciesCatalog = crustalImpacts::resolveBolideSpeciesCatalog(thermodynamics::defaultComponentLaws());
+
+    // 1. P1-I1 & P1-T5: 100% non-escaping KE thermalization (ground impact heats >= airburst minus escaped KE) and
+    //    enthalpy-datum-consistent volatile H2O accretion without artificial refrigeration.
+    {
+        planetColumns::PlanetParameters parameters{};
+        parameters.seed = 42U;
+        parameters.subdivisionLevel = 2U;
+        parameters.mixingAmplitude = 0.0;
+        parameters.uniformInsolationControl = true;
+        parameters.enableAtmosphere = true;
+        parameters.enableBolideBombardment = false;
+        auto basePlanet = planetColumns::initializePlanetColumns(parameters);
+        requireSimulationCondition(failures, basePlanet.has_value(), "L2 atmospheric planet initializes for Batch C");
+        if (basePlanet) {
+            configureColdSolidPlanetColumns(*basePlanet, 20'000.0, 7'000.0, 288.0, 80'000.0);
+            const double radiusMeters = basePlanet->parameters.referenceRadiusMeters;
+            const double gravity = basePlanet->parameters.surfaceGravityMetersPerSecondSquared;
+            const double escapeVelocity = std::sqrt(2.0 * gravity * radiusMeters);
+            const double surfaceArea = 4.0 * std::numbers::pi * radiusMeters * radiusMeters;
+            const double cellSpacing =
+                radiusMeters * std::sqrt((4.0 * std::numbers::pi) / static_cast<double>(basePlanet->columnCount()));
+            const double oneBarNitrogenMass = (101'325.0 * surfaceArea) / gravity;
+            basePlanet->atmosphere.atmosphericWaterVaporMassKilograms = 0.0;
+            basePlanet->atmosphere.atmosphericCarbonDioxideMassKilograms = 0.0;
+            basePlanet->atmosphere.atmosphericNitrogenMassKilograms = oneBarNitrogenMass;
+            basePlanet->atmosphere.atmosphericSilicateVaporMassKilograms = 0.0;
+            basePlanet->atmosphere.condensedSurfaceWaterMassKilograms = 0.0;
+            basePlanet->atmosphere.crustCarbonateCarbonDioxideMassKilograms = 0.0;
+            basePlanet->atmosphere.mantleWaterMassKilograms = 0.0;
+            basePlanet->atmosphere.mantleCarbonDioxideMassKilograms = 0.0;
+            basePlanet->atmosphere.mantleNitrogenMassKilograms = 0.0;
+            basePlanet->atmosphere.volatileAndAtmosphereInternalEnergyJoules =
+                oneBarNitrogenMass * columnAtmosphere::nitrogenGasSpecificHeatJoulesPerKilogramKelvin * 288.0;
+            columnAtmosphere::refreshDerivedAtmosphereState(basePlanet->atmosphere, gravity, surfaceArea, 288.0);
+
+            // Equal-KE 50 m stony airburst vs 50 m iron ground impact on 1-bar Earth (both ~15 km/s, 45 deg,
+            // v < 1.4*v_esc so escaped rock KE is negligible, proving ground impact thermalizes 100% of retained KE).
+            const double stonyVolume = (std::numbers::pi / 6.0) * 50.0 * 50.0 * 50.0;
+            const double stonyMass = speciesCatalog.silicateChondriticDensityKilogramsPerCubicMeter * stonyVolume;
+            const double sharedKineticEnergyJoules = 0.5 * stonyMass * 15'000.0 * 15'000.0;
+            const double ironVolume = (std::numbers::pi / 6.0) * 50.0 * 50.0 * 50.0;
+            const double ironMass = speciesCatalog.metallicIronDensityKilogramsPerCubicMeter * ironVolume;
+            const double equalEnergyIronSpeed = std::sqrt((2.0 * sharedKineticEnergyJoules) / ironMass);
+
+            crustalImpacts::PhysicalBolideImpactEvent airburstBolide{
+                .impactTimeSeconds = 100.0,
+                .impactDirectionUnit = basePlanet->grid->cellDirections[0U],
+                .projectileMassKilograms = stonyMass,
+                .projectileDensityKilogramsPerCubicMeter =
+                    speciesCatalog.silicateChondriticDensityKilogramsPerCubicMeter,
+                .projectileSpeciesKey = speciesCatalog.silicateChondriticSpeciesKey,
+                .impactSpeedMetersPerSecond = 15'000.0,
+                .impactAngleRadians = 0.25 * std::numbers::pi,
+                .impactAzimuthRadians = 0.0,
+                .kineticEnergyJoules = sharedKineticEnergyJoules,
+            };
+            crustalImpacts::PhysicalBolideImpactEvent groundBolide{
+                .impactTimeSeconds = 100.0,
+                .impactDirectionUnit = basePlanet->grid->cellDirections[0U],
+                .projectileMassKilograms = ironMass,
+                .projectileDensityKilogramsPerCubicMeter = speciesCatalog.metallicIronDensityKilogramsPerCubicMeter,
+                .projectileSpeciesKey = speciesCatalog.metallicIronSpeciesKey,
+                .impactSpeedMetersPerSecond = equalEnergyIronSpeed,
+                .impactAngleRadians = 0.25 * std::numbers::pi,
+                .impactAzimuthRadians = 0.0,
+                .kineticEnergyJoules = sharedKineticEnergyJoules,
+            };
+
+            auto airburstState = *basePlanet;
+            auto groundState = *basePlanet;
+            columnImpacts::ColumnImpactApplicationWorkspace workspace{};
+            columnImpacts::ColumnImpactStepSummary airburstSummary{};
+            columnImpacts::ColumnImpactStepSummary groundSummary{};
+            const auto airburstApplied = columnImpacts::applyBolideImpactToColumns(
+                airburstState, airburstBolide, speciesCatalog, escapeVelocity, cellSpacing, workspace, airburstSummary);
+            const auto groundApplied = columnImpacts::applyBolideImpactToColumns(
+                groundState, groundBolide, speciesCatalog, escapeVelocity, cellSpacing, workspace, groundSummary);
+            if (airburstApplied) {
+                commitSummaryLedgers(airburstState, airburstSummary);
+            }
+            if (groundApplied) {
+                commitSummaryLedgers(groundState, groundSummary);
+            }
+            const auto airburstVerified = planetColumns::verifyPlanetColumnStep(*basePlanet, airburstState);
+            const auto groundVerified = planetColumns::verifyPlanetColumnStep(*basePlanet, groundState);
+            // Measure kinetic heating directly from crust + mantle + core + atmosphere deltas rather than subtracting
+            // ~1.6e31 J total planet energy (whose IEEE-754 double ULP is 2^51 = 2.25e15 J, drowning 2.4e16 J impacts).
+            const auto computeLocalInternalEnergyDelta = [&](const planetColumns::PlanetColumns& afterState) noexcept {
+                double crustDelta = 0.0;
+                double mantleDelta = 0.0;
+                for (std::uint32_t cell = 0U; cell < afterState.columnCount(); ++cell) {
+                    crustDelta +=
+                        afterState.crustInternalEnergyJoules[cell] - basePlanet->crustInternalEnergyJoules[cell];
+                    mantleDelta +=
+                        afterState.mantleInternalEnergyJoules[cell] - basePlanet->mantleInternalEnergyJoules[cell];
+                }
+                const double coreDelta = afterState.core.internalEnergyJoules - basePlanet->core.internalEnergyJoules;
+                const double atmosphereDelta = afterState.atmosphere.volatileAndAtmosphereInternalEnergyJoules -
+                                               basePlanet->atmosphere.volatileAndAtmosphereInternalEnergyJoules;
+                return crustDelta + mantleDelta + coreDelta + atmosphereDelta;
+            };
+            const double airburstKineticHeating =
+                computeLocalInternalEnergyDelta(airburstState) - airburstSummary.incomingEnthalpyJoules;
+            const double groundKineticHeating = computeLocalInternalEnergyDelta(groundState) -
+                                                groundSummary.incomingEnthalpyJoules +
+                                                (groundState.atmosphere.cumulativeEscapedAtmosphericEnergyJoules -
+                                                 basePlanet->atmosphere.cumulativeEscapedAtmosphericEnergyJoules);
+            const double expectedGroundKineticHeating = sharedKineticEnergyJoules -
+                                                        groundSummary.escapedEjectaKineticEnergyJoules -
+                                                        groundSummary.atmosphericEscapeKineticEnergyJoules;
+            requireSimulationCondition(
+                failures,
+                airburstApplied.has_value() && groundApplied.has_value() && airburstVerified.has_value() &&
+                    groundVerified.has_value() && airburstSummary.airburstBolideCount == 1U &&
+                    groundSummary.solidCrustImpactCount == 1U &&
+                    groundSummary.shockThermalEnergyJoules + groundSummary.seismicRadiatedEnergyJoules +
+                            groundSummary.ejectaAndExcavationEnergyJoules >
+                        0.0 &&
+                    groundKineticHeating >= 0.99 * expectedGroundKineticHeating &&
+                    groundKineticHeating >= 0.95 * airburstKineticHeating,
+                "Ground impact thermalizes 100% of non-escaping KE (matches equal-KE airburst minus escaped KE)");
+            // Exact within single-cell crustInternalEnergyJoules IEEE-754 double ULP (~1.7e10 J at ~5e25 J).
+            requireSimulationNear(failures, "Ground impact kinetic heating matches exact non-escaping KE",
+                                  groundKineticHeating, expectedGroundKineticHeating,
+                                  1.0e-6 * std::max(sharedKineticEnergyJoules, 1.0), "J");
+
+            // Verify P1-T5 volatile H2O incoming enthalpy uses PlanetAtmosphereState's exact condensed water datum
+            // (eliminating the -1.0..-6.1 MJ/kg artificial refrigeration from bare rocky c_p * 255 K).
+            const double expectedSolidEnthalpy =
+                (airburstSummary.accretedIronMassKilograms + airburstSummary.accretedSilicateMassKilograms) *
+                speciesCatalog.silicateChondriticSpecificHeatJoulesPerKilogramKelvin *
+                columnImpacts::incomingBolideEquilibriumTemperatureKelvin;
+            const double expectedVolatileEnthalpy =
+                airburstState.atmosphere.cumulativeBolideDeliveredWaterMassKilograms *
+                    columnAtmosphere::computeCondensedWaterSpecificEnthalpyJoulesPerKilogram(
+                        columnImpacts::incomingBolideEquilibriumTemperatureKelvin) +
+                airburstState.atmosphere.cumulativeBolideDeliveredCarbonDioxideMassKilograms *
+                    columnAtmosphere::carbonDioxideGasSpecificHeatJoulesPerKilogramKelvin *
+                    columnImpacts::incomingBolideEquilibriumTemperatureKelvin +
+                airburstState.atmosphere.cumulativeBolideDeliveredNitrogenMassKilograms *
+                    columnAtmosphere::nitrogenGasSpecificHeatJoulesPerKilogramKelvin *
+                    columnImpacts::incomingBolideEquilibriumTemperatureKelvin;
+            requireSimulationCondition(
+                failures,
+                airburstSummary.accretedVolatileMassKilograms > 0.0 &&
+                    expectedVolatileEnthalpy >
+                        3.0 * airburstSummary.accretedVolatileMassKilograms *
+                            speciesCatalog.silicateChondriticSpecificHeatJoulesPerKilogramKelvin *
+                            columnImpacts::incomingBolideEquilibriumTemperatureKelvin,
+                "Chondritic bolide H2O accretion uses condensed water enthalpy datum (~1.35 MJ/kg, no refrigeration)");
+            requireSimulationNear(
+                failures, "Bolide incoming enthalpy equals solid + datum-consistent volatile enthalpy",
+                airburstSummary.incomingEnthalpyJoules, expectedSolidEnthalpy + expectedVolatileEnthalpy,
+                1.0e-12 * (expectedSolidEnthalpy + expectedVolatileEnthalpy), "J");
+
+            // Verify Shuvalov impact atmospheric erosion receives true projectileMassKilograms (denser iron removes
+            // strictly more atmosphere than equal-radius chondrite).
+            const double equalRadiusVolume = (4.0 / 3.0) * std::numbers::pi * std::pow(10'000.0, 3);
+            crustalImpacts::PhysicalBolideImpactEvent rockyErosionBolide{
+                .impactTimeSeconds = 200.0,
+                .impactDirectionUnit = basePlanet->grid->cellDirections[1U],
+                .projectileMassKilograms =
+                    equalRadiusVolume * speciesCatalog.silicateChondriticDensityKilogramsPerCubicMeter,
+                .projectileDensityKilogramsPerCubicMeter =
+                    speciesCatalog.silicateChondriticDensityKilogramsPerCubicMeter,
+                .projectileSpeciesKey = speciesCatalog.silicateChondriticSpeciesKey,
+                .impactSpeedMetersPerSecond = 22'000.0,
+                .impactAngleRadians = 0.25 * std::numbers::pi,
+                .impactAzimuthRadians = 0.0,
+                .kineticEnergyJoules = 0.5 * equalRadiusVolume *
+                                       speciesCatalog.silicateChondriticDensityKilogramsPerCubicMeter * 22'000.0 *
+                                       22'000.0,
+            };
+            crustalImpacts::PhysicalBolideImpactEvent ironErosionBolide = rockyErosionBolide;
+            ironErosionBolide.projectileMassKilograms =
+                equalRadiusVolume * speciesCatalog.metallicIronDensityKilogramsPerCubicMeter;
+            ironErosionBolide.projectileDensityKilogramsPerCubicMeter =
+                speciesCatalog.metallicIronDensityKilogramsPerCubicMeter;
+            ironErosionBolide.projectileSpeciesKey = speciesCatalog.metallicIronSpeciesKey;
+            ironErosionBolide.kineticEnergyJoules =
+                0.5 * ironErosionBolide.projectileMassKilograms * 22'000.0 * 22'000.0;
+            auto rockyErosionState = *basePlanet;
+            auto ironErosionState = *basePlanet;
+            columnImpacts::ColumnImpactStepSummary rockyErosionSummary{};
+            columnImpacts::ColumnImpactStepSummary ironErosionSummary{};
+            const auto rockyErosionApplied =
+                columnImpacts::applyBolideImpactToColumns(rockyErosionState, rockyErosionBolide, speciesCatalog,
+                                                          escapeVelocity, cellSpacing, workspace, rockyErosionSummary);
+            const auto ironErosionApplied =
+                columnImpacts::applyBolideImpactToColumns(ironErosionState, ironErosionBolide, speciesCatalog,
+                                                          escapeVelocity, cellSpacing, workspace, ironErosionSummary);
+            requireSimulationCondition(
+                failures,
+                rockyErosionApplied.has_value() && ironErosionApplied.has_value() &&
+                    rockyErosionSummary.atmosphericEscapeMassKilograms > 0.0 &&
+                    ironErosionSummary.atmosphericEscapeMassKilograms >
+                        1.5 * rockyErosionSummary.atmosphericEscapeMassKilograms,
+                "Shuvalov impact atmospheric erosion uses true projectileMassKilograms (iron erodes > 1.5x chondrite)");
+        }
+    }
+
+    // 2. P1-I2 & P2: L5 resolved basin (D >= 450 km > 2*h = 446 km) excavates directly and overprints prior craters.
+    {
+        planetColumns::PlanetParameters parameters{};
+        parameters.seed = 42U;
+        parameters.subdivisionLevel = 5U;
+        parameters.mixingAmplitude = 0.0;
+        parameters.uniformInsolationControl = true;
+        parameters.enableAtmosphere = false;
+        parameters.enableBolideBombardment = false;
+        auto state = planetColumns::initializePlanetColumns(parameters);
+        requireSimulationCondition(failures, state.has_value(),
+                                   "L5 planet initializes for resolved basin overprinting");
+        if (state) {
+            configureColdSolidPlanetColumns(*state, 30'000.0, 7'000.0, 280.0, 100'000.0);
+            const auto& grid = *state->grid;
+            const double radiusMeters = state->parameters.referenceRadiusMeters;
+            const double gravity = state->parameters.surfaceGravityMetersPerSecondSquared;
+            const double escapeVelocity = std::sqrt(2.0 * gravity * radiusMeters);
+            const double cellSpacing =
+                radiusMeters * std::sqrt((4.0 * std::numbers::pi) / static_cast<double>(state->columnCount()));
+
+            const core::Vector3Double basinCenter = grid.cellDirections[0U];
+            core::Vector3Double eastAxis{};
+            core::Vector3Double northAxis{};
+            core::computeLocalEastNorthTangents(basinCenter, eastAxis, northAxis);
+            const auto directionAtOffsetMeters = [&](double eastMeters, double northMeters) noexcept {
+                return core::normalizeVector(core::addVectors(
+                    basinCenter, core::addVectors(core::scaleVector(eastAxis, eastMeters / radiusMeters),
+                                                  core::scaleVector(northAxis, northMeters / radiusMeters))));
+            };
+            const auto makePriorMacroCrater = [&](const core::Vector3Double& centerDirection, double diameterMeters) {
+                const auto dimensions =
+                    crustalImpacts::computeVolumeConservingCraterDimensions(diameterMeters, gravity);
+                return crustalImpacts::ImpactCraterRecord{
+                    .centerDirectionX = static_cast<float>(centerDirection.coordinateX),
+                    .centerDirectionY = static_cast<float>(centerDirection.coordinateY),
+                    .centerDirectionZ = static_cast<float>(centerDirection.coordinateZ),
+                    .rimRadiusMeters = static_cast<float>(dimensions.rimRadiusMeters),
+                    .excavationDepthMeters = static_cast<float>(dimensions.excavationDepthMeters),
+                    .rimHeightMeters = static_cast<float>(dimensions.rimHeightMeters),
+                    .centralUpliftHeightMeters = static_cast<float>(dimensions.centralUpliftHeightMeters),
+                    .burialFillMeters = 0.0F,
+                    .degradationFraction = 0.0F,
+                    .complexityBlend = static_cast<float>(dimensions.complexityBlend),
+                    .impactAngleRadians = static_cast<float>(0.35 * std::numbers::pi),
+                    .impactAzimuthRadians = 0.0F,
+                    .hostCellIndex = world::voronoiSphere::locateVoronoiCell(grid, centerDirection),
+                };
+            };
+
+            // Pre-existing macro craters: one inside the 500+ km bowl, one on the ejecta blanket (~340 km), one remote.
+            const core::Vector3Double insideBowlDirection = directionAtOffsetMeters(80'000.0, 0.0);
+            const core::Vector3Double ejectaBlanketDirection = directionAtOffsetMeters(340'000.0, 0.0);
+            const core::Vector3Double remoteAntipodalDirection = core::scaleVector(basinCenter, -1.0);
+            static_cast<void>(
+                state->impactCraters.macroCraters.append(makePriorMacroCrater(insideBowlDirection, 40'000.0)));
+            static_cast<void>(
+                state->impactCraters.macroCraters.append(makePriorMacroCrater(ejectaBlanketDirection, 80'000.0)));
+            static_cast<void>(
+                state->impactCraters.macroCraters.append(makePriorMacroCrater(remoteAntipodalDirection, 50'000.0)));
+            state->impactCraters.cellImpactFluencePerSquareKilometer.assign(grid.totalCellCount, 0.01F);
+            state->impactCraters.cellMesoscaleBandReferenceFluencePerSquareKilometer.assign(grid.totalCellCount, 0.01F);
+            for (auto& cellBands : state->impactCraters.cellMesoscaleBandFluencePerSquareKilometer) {
+                cellBands.fill(0.01F);
+            }
+            const std::uint32_t generationBeforeAtZero = state->impactCraters.cellSurfaceGenerationId[0U];
+
+            // 28 km metallic iron impactor @ 25 km/s -> D_raw ~ 500+ km >= 2 * 223 km (resolved on L5!).
+            const double giantMass = speciesCatalog.metallicIronDensityKilogramsPerCubicMeter *
+                                     (std::numbers::pi / 6.0) * std::pow(28'000.0, 3);
+            const crustalImpacts::PhysicalBolideImpactEvent giantBasinBolide{
+                .impactTimeSeconds = 1.0e14,
+                .impactDirectionUnit = basinCenter,
+                .projectileMassKilograms = giantMass,
+                .projectileDensityKilogramsPerCubicMeter = speciesCatalog.metallicIronDensityKilogramsPerCubicMeter,
+                .projectileSpeciesKey = speciesCatalog.metallicIronSpeciesKey,
+                .impactSpeedMetersPerSecond = 25'000.0,
+                .impactAngleRadians = 0.42 * std::numbers::pi,
+                .impactAzimuthRadians = 0.0,
+                .kineticEnergyJoules = 0.5 * giantMass * 25'000.0 * 25'000.0,
+            };
+            const auto beforeBasinState = *state;
+            columnImpacts::ColumnImpactApplicationWorkspace workspace{};
+            columnImpacts::ColumnImpactStepSummary summary{};
+            const auto applied = columnImpacts::applyBolideImpactToColumns(
+                *state, giantBasinBolide, speciesCatalog, escapeVelocity, cellSpacing, workspace, summary);
+            if (applied) {
+                commitSummaryLedgers(*state, summary);
+            }
+            const auto basinVerified = planetColumns::verifyPlanetColumnStep(beforeBasinState, *state);
+            bool foundInsideBowlSurvivor = false;
+            bool foundBuriedEjectaCrater = false;
+            bool foundUnmodifiedRemoteCrater = false;
+            for (std::size_t index = 0U; index < state->impactCraters.macroCraters.size(); ++index) {
+                const auto& record = state->impactCraters.macroCraters[index];
+                const core::Vector3Double direction{record.centerDirectionX, record.centerDirectionY,
+                                                    record.centerDirectionZ};
+                if (core::computeDotProduct(direction, insideBowlDirection) > 0.9999) {
+                    foundInsideBowlSurvivor = true;
+                } else if (core::computeDotProduct(direction, ejectaBlanketDirection) > 0.9999) {
+                    foundBuriedEjectaCrater = (record.burialFillMeters > 0.0F && record.degradationFraction > 0.0F);
+                } else if (core::computeDotProduct(direction, remoteAntipodalDirection) > 0.9999) {
+                    foundUnmodifiedRemoteCrater =
+                        (record.burialFillMeters == 0.0F && record.degradationFraction == 0.0F);
+                }
+            }
+            const std::uint32_t ejectaCell = world::voronoiSphere::locateVoronoiCell(grid, ejectaBlanketDirection);
+            requireSimulationCondition(
+                failures,
+                applied.has_value() && basinVerified.has_value() && summary.resolvedBasinCount == 1U &&
+                    summary.maximumCraterDiameterMeters >= 450'000.0 && !foundInsideBowlSurvivor &&
+                    foundBuriedEjectaCrater && foundUnmodifiedRemoteCrater &&
+                    state->impactCraters.cellImpactFluencePerSquareKilometer[0U] == 0.0F &&
+                    state->impactCraters.cellSurfaceGenerationId[0U] == generationBeforeAtZero + 2U &&
+                    state->impactCraters.cellImpactBurialDepthMeters[ejectaCell] > 0.0F,
+                "L5 resolved basin (D >= 450 km) excavates on grid, erases bowl craters, buries ejecta craters, and "
+                "resets bowl mesoscale fluence");
+        }
+    }
+
+    // 3. P1-I4 & P2: Per-band atmospheric screening (1-bar Earth & 90-bar Venus), exact Neukum D^-2 normalization,
+    //    band-scaled aeolian abrasion (~R_band^-2), and large-band viscoelastic relaxation.
+    {
+        const auto vacuumTransmissions =
+            crustalImpacts::computeAtmosphericMesoscaleBandFluenceTransmissions(0.0, 8'400.0, 11'186.0, 9.81);
+        const auto earthTransmissions =
+            crustalImpacts::computeAtmosphericMesoscaleBandFluenceTransmissions(1.225, 8'400.0, 11'186.0, 9.81);
+        const auto venusTransmissions =
+            crustalImpacts::computeAtmosphericMesoscaleBandFluenceTransmissions(65.0, 15'900.0, 10'360.0, 8.87);
+        requireSimulationCondition(
+            failures,
+            vacuumTransmissions[0U] == 1.0 && vacuumTransmissions[4U] == 1.0 && earthTransmissions[4U] == 0.0 &&
+                earthTransmissions[3U] == 0.0 && earthTransmissions[0U] > 0.85 &&
+                earthTransmissions[0U] > earthTransmissions[1U] && earthTransmissions[1U] > earthTransmissions[2U] &&
+                venusTransmissions[4U] == 0.0 && venusTransmissions[3U] == 0.0 && venusTransmissions[2U] == 0.0 &&
+                venusTransmissions[1U] == 0.0 && venusTransmissions[0U] > 0.0 &&
+                venusTransmissions[0U] < earthTransmissions[0U],
+            "Per-band atmospheric transmission screens 40-130 m craters 100% on Earth & Venus while preserving 4-30 km "
+            "craters on 1-bar Earth monotonically across bands");
+
+        // Verify exact Neukum D^-2 cumulative normalization across all 5 bands.
+        constexpr double testRadiusMeters = 6'371'000.0;
+        const auto resolutions = crustalImpacts::computeMesoscaleBandGridResolutions(testRadiusMeters);
+        for (std::uint32_t bandIndex = 0U; bandIndex < crustalImpacts::mesoscaleBandCount; ++bandIndex) {
+            const auto metrics = crustalImpacts::computeMesoscaleBandTileMetrics(bandIndex, resolutions[bandIndex],
+                                                                                 testRadiusMeters, 1.02);
+            const double meanTileAreaSquareKilometers = (4.0 * std::numbers::pi * testRadiusMeters * testRadiusMeters) /
+                                                        (6.0 * static_cast<double>(resolutions[bandIndex]) *
+                                                         static_cast<double>(resolutions[bandIndex]) * 1.0e6);
+            const double generatedDensityPerUnitFluence =
+                static_cast<double>(crustalImpacts::mesoscaleBandSlotsPerFluenceBin[bandIndex]) /
+                (meanTileAreaSquareKilometers * metrics.saturationFluence);
+            const double expectedNeukumDensityPerUnitFluence =
+                (1000.0 * 1000.0) * (1.0 / (crustalImpacts::mesoscaleBandMinimumDiameterMeters[bandIndex] *
+                                            crustalImpacts::mesoscaleBandMinimumDiameterMeters[bandIndex]) -
+                                     1.0 / (crustalImpacts::mesoscaleBandMaximumDiameterMeters[bandIndex] *
+                                            crustalImpacts::mesoscaleBandMaximumDiameterMeters[bandIndex]));
+            requireSimulationNear(failures, "Mesoscale band bin width matches exact Neukum D^-2 SFD integral",
+                                  generatedDensityPerUnitFluence, expectedNeukumDensityPerUnitFluence,
+                                  1.0e-11 * expectedNeukumDensityPerUnitFluence, "km^-2");
+        }
+
+        // Verify band-scaled aeolian abrasion (Band 4 degrades > 100x faster than Band 0) and Band 0/1 relaxation.
+        planetColumns::PlanetParameters parameters{};
+        parameters.seed = 42U;
+        parameters.subdivisionLevel = 2U;
+        parameters.mixingAmplitude = 0.0;
+        parameters.uniformInsolationControl = true;
+        parameters.enableAtmosphere = false;
+        parameters.enableBolideBombardment = true;
+        auto aeolianPlanet = planetColumns::initializePlanetColumns(parameters);
+        if (aeolianPlanet) {
+            configureColdSolidPlanetColumns(*aeolianPlanet, 30'000.0, 5'000.0, 280.0, 100'000.0);
+            const columnImpacts::ColumnImpactSurfaceResurfacing windyResurfacing{
+                .aeolianCraterDiffusivitySquareMetersPerSecond = 1.0e-9,
+            };
+            const time::PhysicalInterval stepInterval{
+                .beginSeconds = time::ExactSeconds{0},
+                .durationSeconds =
+                    time::ExactSeconds{static_cast<std::int64_t>(1.0e6 * chronology::secondsPerJulianYear)},
+            };
+            const auto advected =
+                columnImpacts::advectAndRelaxColumnImpactCatalog(*aeolianPlanet, stepInterval, windyResurfacing);
+            const auto& bandZeroTrack = aeolianPlanet->impactCraters.cellMesoscaleBandHistoryTracks[0U][0U];
+            const auto& bandFourTrack = aeolianPlanet->impactCraters.cellMesoscaleBandHistoryTracks[0U][4U];
+            const double bandZeroOptical =
+                bandZeroTrack.knotCount > 0U
+                    ? static_cast<double>(
+                          bandZeroTrack.knots[bandZeroTrack.knotCount - 1U].cumulativeDegradationOpticalDepth)
+                    : 0.0;
+            const double bandFourOptical =
+                bandFourTrack.knotCount > 0U
+                    ? static_cast<double>(
+                          bandFourTrack.knots[bandFourTrack.knotCount - 1U].cumulativeDegradationOpticalDepth)
+                    : 0.0;
+            requireSimulationCondition(
+                failures, advected.has_value() && bandZeroOptical > 0.0 && bandFourOptical > 100.0 * bandZeroOptical,
+                "Mesoscale aeolian abrasion scales with physical R_band^-2 (Band 4 degrades > 100x faster than Band "
+                "0)");
+
+            // Hot thin Hadean felsic crust (T_skin = 750 K, T_crust = 1000 K, H_crust = 10 km) relaxes Band 0
+            // (4-30 km) viscously while cold crust preserves Band 0.
+            auto hotFelsicPlanet = planetColumns::initializePlanetColumns(parameters);
+            if (hotFelsicPlanet) {
+                configureColdSolidPlanetColumns(*hotFelsicPlanet, 10'000.0, 0.0, 750.0, 15'000.0);
+                const auto hotAdvected = columnImpacts::advectAndRelaxColumnImpactCatalog(
+                    *hotFelsicPlanet, stepInterval, columnImpacts::ColumnImpactSurfaceResurfacing{});
+                const auto& hotBandZeroTrack = hotFelsicPlanet->impactCraters.cellMesoscaleBandHistoryTracks[0U][0U];
+                const double hotBandZeroOptical =
+                    hotBandZeroTrack.knotCount > 0U
+                        ? static_cast<double>(
+                              hotBandZeroTrack.knots[hotBandZeroTrack.knotCount - 1U].cumulativeDegradationOpticalDepth)
+                        : 0.0;
+                requireSimulationCondition(
+                    failures, hotAdvected.has_value() && hotBandZeroOptical > 0.01,
+                    "Large mesoscale Band 0 (4-30 km) undergoes Solomon viscoelastic relaxation on hot felsic crust");
+            }
+        }
+    }
+
+    // 4. P1-I6: L6 fast-advected macro crater (> 12 Voronoi cells in 1 step) persists cleanly in spatial index.
+    {
+        planetColumns::PlanetParameters parameters{};
+        parameters.seed = 42U;
+        parameters.subdivisionLevel = 6U; // ~112 km cell spacing
+        parameters.mixingAmplitude = 0.0;
+        parameters.uniformInsolationControl = true;
+        parameters.enableAtmosphere = false;
+        parameters.enableBolideBombardment = false;
+        auto state = planetColumns::initializePlanetColumns(parameters);
+        requireSimulationCondition(failures, state.has_value(),
+                                   "L6 planet initializes for fast macro-crater advection");
+        if (state) {
+            configureColdSolidPlanetColumns(*state, 20'000.0, 7'000.0, 280.0, 100'000.0);
+            const auto& grid = *state->grid;
+            const double radiusMeters = state->parameters.referenceRadiusMeters;
+            const double gravity = state->parameters.surfaceGravityMetersPerSecondSquared;
+            // Rigid rotation around Y-axis moving equatorial cells by ~1,800 km (~16 Voronoi cells on L6) in 1 step.
+            constexpr double targetArcMeters = 1'800'000.0;
+            const double durationSeconds = 10.0e6 * chronology::secondsPerJulianYear;
+            const double angularSpeedRadiansPerSecond = (targetArcMeters / radiusMeters) / durationSeconds;
+            std::uint32_t equatorialCell = 0U;
+            double smallestAbsoluteLatitude = 2.0;
+            for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
+                const auto& direction = grid.cellDirections[cellIndex];
+                const double absoluteLatitude = std::abs(direction.coordinateY);
+                if (absoluteLatitude < smallestAbsoluteLatitude) {
+                    smallestAbsoluteLatitude = absoluteLatitude;
+                    equatorialCell = cellIndex;
+                }
+                const core::Vector3Double omegaCrossDirection{
+                    angularSpeedRadiansPerSecond * direction.coordinateZ,
+                    0.0,
+                    -angularSpeedRadiansPerSecond * direction.coordinateX,
+                };
+                const core::Vector3Double tangentVelocity = core::scaleVector(omegaCrossDirection, radiusMeters);
+                state->plateVelocityEastMetersPerSecond[cellIndex] =
+                    core::computeDotProduct(tangentVelocity, grid.cellEastTangents[cellIndex]);
+                state->plateVelocityNorthMetersPerSecond[cellIndex] =
+                    core::computeDotProduct(tangentVelocity, grid.cellNorthTangents[cellIndex]);
+            }
+            const auto dimensions = crustalImpacts::computeVolumeConservingCraterDimensions(60'000.0, gravity);
+            const core::Vector3Double initialDirection = grid.cellDirections[equatorialCell];
+            static_cast<void>(state->impactCraters.macroCraters.append(crustalImpacts::ImpactCraterRecord{
+                .centerDirectionX = static_cast<float>(initialDirection.coordinateX),
+                .centerDirectionY = static_cast<float>(initialDirection.coordinateY),
+                .centerDirectionZ = static_cast<float>(initialDirection.coordinateZ),
+                .rimRadiusMeters = static_cast<float>(dimensions.rimRadiusMeters),
+                .excavationDepthMeters = static_cast<float>(dimensions.excavationDepthMeters),
+                .rimHeightMeters = static_cast<float>(dimensions.rimHeightMeters),
+                .centralUpliftHeightMeters = static_cast<float>(dimensions.centralUpliftHeightMeters),
+                .burialFillMeters = 0.0F,
+                .degradationFraction = 0.0F,
+                .complexityBlend = static_cast<float>(dimensions.complexityBlend),
+                .impactAngleRadians = static_cast<float>(0.35 * std::numbers::pi),
+                .impactAzimuthRadians = 0.0F,
+                .hostCellIndex = equatorialCell,
+            }));
+            const auto advected = columnImpacts::advectAndRelaxColumnImpactCatalog(
+                *state, time::PhysicalInterval{
+                            .beginSeconds = time::ExactSeconds{0},
+                            .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(durationSeconds)},
+                        });
+            requireSimulationCondition(failures, advected.has_value() && state->impactCraters.macroCraters.size() == 1U,
+                                       "L6 fast-advected macro crater survives 16-cell single-step drift");
+            if (advected && state->impactCraters.macroCraters.size() == 1U) {
+                const auto& moved = state->impactCraters.macroCraters[0U];
+                const core::Vector3Double movedDirection =
+                    core::normalizeVector({moved.centerDirectionX, moved.centerDirectionY, moved.centerDirectionZ});
+                const std::uint32_t authoritativeNearestCell =
+                    world::voronoiSphere::locateVoronoiCell(grid, movedDirection);
+                const auto spatialIndex =
+                    crustalImpacts::buildImpactCraterSpatialIndex(grid, radiusMeters, state->impactCraters);
+                const auto sampleAtCenter = crustalImpacts::evaluateMacroImpactCratersAtDirection(
+                    state->impactCraters, spatialIndex, movedDirection, authoritativeNearestCell);
+                // Complex 60 km crater has central uplift at r = 0 (~-426 m); verify negative crater basin depression
+                // at center (< -300 m) and exact Delaunay hostCellIndex update after 16-cell single-step drift.
+                requireSimulationCondition(
+                    failures,
+                    moved.hostCellIndex == authoritativeNearestCell && moved.hostCellIndex != equatorialCell &&
+                        sampleAtCenter.elevationDeltaMeters < -300.0,
+                    "L6 fast-advected macro crater updates exact Delaunay hostCellIndex and stays visible in spatial "
+                    "index");
+            }
+        }
+    }
+
+    // 5. P2 physics checks: iron-rich felsic Solomon viscosity, smooth z_b = 0 Mars entry, Safronov gravitational
+    //    focusing, and physical d_tc / H_lith plate-cracking gate.
+    {
+        // 85% felsic + 15% metallic iron has bulk density ~2995 kg/m^3 (> basalt 2950 kg/m^3), yet must retain
+        // felsic-regime relaxation viscosity rather than jumping 69,000x into dry basalt.
+        constexpr double testPressurePascals = 2.0e8;
+        constexpr double testTemperatureKelvin = 850.0;
+        const double pureFelsicViscosity = crustalImpacts::computeCrustalRelaxationViscosityPascalSeconds(
+            1.0, 0.0, testPressurePascals, testTemperatureKelvin, 1120.0, 1320.0, 0.0);
+        const double ironRichFelsicViscosity = crustalImpacts::computeCrustalRelaxationViscosityPascalSeconds(
+            0.85, 0.15, testPressurePascals, testTemperatureKelvin, 1120.0, 1320.0, 0.0);
+        const double pureBasaltViscosity = crustalImpacts::computeCrustalRelaxationViscosityPascalSeconds(
+            0.0, 0.0, testPressurePascals, testTemperatureKelvin, 1320.0, 1520.0, 0.0);
+        requireSimulationCondition(
+            failures,
+            ironRichFelsicViscosity < 5.0 * pureFelsicViscosity &&
+                pureBasaltViscosity > 100.0 * ironRichFelsicViscosity,
+            "Iron-rich felsic crust (85% felsic + 15% iron) keeps felsic Solomon viscosity instead of dry basalt");
+
+        // Smooth z_b = 0 airburst-to-ground transition on Mars (rho_0 = 0.015 kg/m^3, H = 11.1 km): no 0 -> 63.5%
+        // cliff.
+        constexpr double marsAirDensity = 0.015;
+        constexpr double marsScaleHeight = 11'100.0;
+        auto evaluateMarsStonyAtDiameter = [&](double diameterMeters) noexcept {
+            const double mass = 3300.0 * (std::numbers::pi / 6.0) * diameterMeters * diameterMeters * diameterMeters;
+            crustalImpacts::PhysicalBolideImpactEvent probe{};
+            probe.projectileMassKilograms = mass;
+            probe.projectileDensityKilogramsPerCubicMeter = 3300.0;
+            probe.impactSpeedMetersPerSecond = 15'000.0;
+            probe.impactAngleRadians = 0.25 * std::numbers::pi;
+            probe.kineticEnergyJoules = 0.5 * mass * 15'000.0 * 15'000.0;
+            return crustalImpacts::evaluateBolideAtmosphericEntry(probe, marsAirDensity, marsScaleHeight);
+        };
+        double lowDiameter = 1.0;
+        double highDiameter = 20.0;
+        for (int iteration = 0; iteration < 48; ++iteration) {
+            const double midpoint = 0.5 * (lowDiameter + highDiameter);
+            if (evaluateMarsStonyAtDiameter(midpoint).airburstAltitudeMeters > 0.0) {
+                lowDiameter = midpoint;
+            } else {
+                highDiameter = midpoint;
+            }
+        }
+        const double crossingDiameter = 0.5 * (lowDiameter + highDiameter);
+        const auto justAboveBurst = evaluateMarsStonyAtDiameter(crossingDiameter * 0.999);
+        const auto justBelowBurst = evaluateMarsStonyAtDiameter(crossingDiameter * 1.001);
+        const double aboveKineticEnergyFraction =
+            justAboveBurst.surfaceDeliveredKineticEnergyJoules /
+            std::max(justAboveBurst.surfaceDeliveredKineticEnergyJoules + justAboveBurst.atmosphericHeatingEnergyJoules,
+                     1.0);
+        const double belowKineticEnergyFraction =
+            justBelowBurst.surfaceDeliveredKineticEnergyJoules /
+            std::max(justBelowBurst.surfaceDeliveredKineticEnergyJoules + justBelowBurst.atmosphericHeatingEnergyJoules,
+                     1.0);
+        requireSimulationCondition(
+            failures,
+            justAboveBurst.airburstAltitudeMeters > 0.0 && justBelowBurst.airburstAltitudeMeters < 0.0 &&
+                !justAboveBurst.airburstOccurred &&
+                std::abs(belowKineticEnergyFraction - aboveKineticEnergyFraction) < 0.02,
+            "Mars grazing airburst transitions smoothly across z_b == 0 without a discontinuous KE cliff");
+
+        // Safronov gravitational focusing relative to Earth: exact 1.0 at Earth, Moon < Mars < Earth < Super-Earth.
+        const double moonFocus = crustalImpacts::computeGravitationalFocusingFactorRelativeToEarth(2'380.0);
+        const double marsFocus = crustalImpacts::computeGravitationalFocusingFactorRelativeToEarth(5'027.0);
+        const double earthFocus = crustalImpacts::computeGravitationalFocusingFactorRelativeToEarth(
+            crustalImpacts::earthReferenceEscapeVelocityMetersPerSecond);
+        const double superEarthFocus = crustalImpacts::computeGravitationalFocusingFactorRelativeToEarth(16'000.0);
+        requireSimulationNear(failures, "Safronov gravitational focusing equals exact 1.0 on Earth", earthFocus, 1.0,
+                              1.0e-15, "");
+        requireSimulationCondition(
+            failures, moonFocus > 0.50 && moonFocus < marsFocus && marsFocus < earthFocus && superEarthFocus > 1.40,
+            "Safronov gravitational focusing scales monotonically across Moon < Mars < Earth < Super-Earth");
+
+        // Physical d_tc / H_lith plate-cracking gate: thin 12 km Hadean lithosphere cracks for an 8 km impactor
+        // (D < 380 km), whereas a thick 150 km cratonic keel resists a 15 km impactor.
+        auto makeSilicateBolide = [&](double diameterMeters) noexcept {
+            const double mass = 3300.0 * (std::numbers::pi / 6.0) * diameterMeters * diameterMeters * diameterMeters;
+            crustalImpacts::PhysicalBolideImpactEvent event{};
+            event.projectileMassKilograms = mass;
+            event.projectileDensityKilogramsPerCubicMeter = 3300.0;
+            event.projectileSpeciesKey = speciesCatalog.silicateChondriticSpeciesKey;
+            event.impactSpeedMetersPerSecond = 20'000.0;
+            event.impactAngleRadians = 0.35 * std::numbers::pi;
+            event.kineticEnergyJoules = 0.5 * mass * 20'000.0 * 20'000.0;
+            return event;
+        };
+        crustalImpacts::LocalImpactTargetProperties thinHadeanTarget{};
+        thinHadeanTarget.lithosphereThicknessMeters = 12'000.0;
+        crustalImpacts::LocalImpactTargetProperties thickCratonTarget{};
+        thickCratonTarget.lithosphereThicknessMeters = 150'000.0;
+        const auto thinResponse =
+            crustalImpacts::computeBolideImpactResponse(makeSilicateBolide(8'000.0), thinHadeanTarget);
+        const auto thickResponse =
+            crustalImpacts::computeBolideImpactResponse(makeSilicateBolide(15'000.0), thickCratonTarget);
+        const double thinCrackDamage = crustalImpacts::evaluateGiantImpactCookieCrackDamage(
+            0.5 * thinResponse.rawFinalRimDiameterMeters, 0.0, 0.5 * thinResponse.rawFinalRimDiameterMeters,
+            thinResponse.projectileDiameterMeters, thinResponse.peakShockPressurePascals, 50.0e6, 42ULL,
+            thinResponse.lithosphericPenetrationRatio, thinResponse.solidCrustCompetenceFactor);
+        requireSimulationCondition(
+            failures,
+            thinResponse.rawFinalRimDiameterMeters < 380'000.0 && thinResponse.triggersLithosphericPlateCracking &&
+                thinCrackDamage > 0.1 && !thickResponse.triggersLithosphericPlateCracking,
+            "Physical d_tc / H_lith gate cracks thin 12 km Hadean lithosphere (< 380 km basin) while 150 km craton "
+            "resists");
+    }
+
+    // 6. Wave-2 review regression suite:
+    //    (a) Per-band atmospheric transmission vs 1,000-bin discrete quadrature on Mars, near-vacuum, & Hadean steam;
+    //    (b) Closed-form Cathles/Solomon two-layer viscosity continuity across flowDepth == H_crust & r >> 1 check;
+    //    (c) Deferred compaction & firstNewMacroCraterIndex alignment + oblique grazing (10 deg) resolved basin;
+    //    (d) Direct vs region-hoisted parity with synchronized divergent per-band fluences & history tracks;
+    //    (e) 1T == 4T bitwise parity for fast-advected L6 macro craters + Dunavant 3-point quadratic exactness;
+    //    (f) Heavy atmospheric blowoff with erosion mechanical work > shock thermal energy & exact step conservation.
+    {
+        // 6a. Per-band atmospheric transmission vs 1,000-bin discrete quadrature.
+        const auto computeDiscreteSpeciesTransmission =
+            [](double surfaceAirDensity, double scaleHeight, double nominalSpeed, double entryAngleRadians,
+               double projectileDensity, double minimumDiameterMeters, double maximumDiameterMeters,
+               double minimumCraterDiameterMeters, double surfaceGravity, double targetDensity) noexcept -> double {
+            const double totalSpan =
+                crustalImpacts::evaluateModernEarthNormalizedCumulativeRate(minimumDiameterMeters) -
+                crustalImpacts::evaluateModernEarthNormalizedCumulativeRate(maximumDiameterMeters);
+            if (!(totalSpan > 0.0)) {
+                return 0.0;
+            }
+            constexpr std::uint32_t quadratureBinCount = 1000U;
+            const double lowerLogarithm = std::log(minimumDiameterMeters);
+            const double upperLogarithm = std::log(maximumDiameterMeters);
+            const double binStepLogarithm = (upperLogarithm - lowerLogarithm) / static_cast<double>(quadratureBinCount);
+            const double sineAngle = std::sin(entryAngleRadians);
+            double survivingWeight = 0.0;
+            for (std::uint32_t binIndex = 0U; binIndex < quadratureBinCount; ++binIndex) {
+                const double binLowLogarithm = lowerLogarithm + static_cast<double>(binIndex) * binStepLogarithm;
+                const double binHighLogarithm = lowerLogarithm + static_cast<double>(binIndex + 1U) * binStepLogarithm;
+                const double binLowerDiameter = std::exp(binLowLogarithm);
+                const double binUpperDiameter = std::exp(binHighLogarithm);
+                const double binMidpointDiameter = std::exp(0.5 * (binLowLogarithm + binHighLogarithm));
+                const double binWeight = crustalImpacts::evaluateModernEarthNormalizedCumulativeRate(binLowerDiameter) -
+                                         crustalImpacts::evaluateModernEarthNormalizedCumulativeRate(binUpperDiameter);
+                const double projectileMass = projectileDensity * (std::numbers::pi / 6.0) * binMidpointDiameter *
+                                              binMidpointDiameter * binMidpointDiameter;
+                crustalImpacts::PhysicalBolideImpactEvent probe{};
+                probe.projectileMassKilograms = projectileMass;
+                probe.projectileDensityKilogramsPerCubicMeter = projectileDensity;
+                probe.impactSpeedMetersPerSecond = nominalSpeed;
+                probe.impactAngleRadians = entryAngleRadians;
+                probe.kineticEnergyJoules = 0.5 * projectileMass * nominalSpeed * nominalSpeed;
+                const auto entry =
+                    crustalImpacts::evaluateBolideAtmosphericEntry(probe, surfaceAirDensity, scaleHeight);
+                if (entry.airburstOccurred || entry.surfaceImpactSpeedMetersPerSecond <
+                                                  crustalImpacts::minimumCrateringSurfaceSpeedMetersPerSecond) {
+                    continue;
+                }
+                const double finalCraterDiameter = crustalImpacts::computeVacuumCraterFinalDiameterMeters(
+                    binMidpointDiameter, projectileDensity, targetDensity, surfaceGravity,
+                    entry.surfaceImpactSpeedMetersPerSecond, sineAngle);
+                if (finalCraterDiameter >= minimumCraterDiameterMeters) {
+                    survivingWeight += binWeight;
+                }
+            }
+            return std::clamp(survivingWeight / totalSpan, 0.0, 1.0);
+        };
+
+        constexpr double medianEntryAngle = 0.25 * std::numbers::pi;
+        const double medianSineAngle = std::sin(medianEntryAngle);
+        constexpr double referenceTargetDensity = 2950.0;
+        constexpr double silicateDensity = 3300.0;
+        constexpr double metallicDensity = 7874.0;
+
+        // Present-day Mars (rho_0 = 0.015, H = 11.1 km, g = 3.72, v_esc = 5,027 m/s).
+        constexpr double marsAirDensity = 0.015;
+        constexpr double marsScaleHeight = 11'100.0;
+        constexpr double marsGravity = 3.72;
+        constexpr double marsEscapeSpeed = 5'027.0;
+        const double marsNominalSpeed = std::sqrt(marsEscapeSpeed * marsEscapeSpeed +
+                                                  crustalImpacts::referenceBolideApproachSpeedMetersPerSecond *
+                                                      crustalImpacts::referenceBolideApproachSpeedMetersPerSecond);
+        const auto marsAnalyticalBands = crustalImpacts::computeAtmosphericMesoscaleBandFluenceTransmissions(
+            marsAirDensity, marsScaleHeight, marsEscapeSpeed, marsGravity, referenceTargetDensity, silicateDensity,
+            metallicDensity);
+        double marsMaximumBandDiscrepancy = 0.0;
+        double marsBandThreeIronAnalytical = 0.0;
+        double marsBandThreeIronDiscrete = 0.0;
+        for (std::uint32_t bandIndex = 0U; bandIndex < crustalImpacts::mesoscaleBandCount; ++bandIndex) {
+            const double minimumCrater = crustalImpacts::mesoscaleBandMinimumDiameterMeters[bandIndex];
+            const double maximumCrater = crustalImpacts::mesoscaleBandMaximumDiameterMeters[bandIndex];
+            const double silicateMinimumDiameter = crustalImpacts::solveProjectileDiameterForCraterDiameterMeters(
+                minimumCrater, silicateDensity, referenceTargetDensity, marsGravity, marsNominalSpeed, medianSineAngle);
+            const double silicateMaximumDiameter = crustalImpacts::solveProjectileDiameterForCraterDiameterMeters(
+                maximumCrater, silicateDensity, referenceTargetDensity, marsGravity, marsNominalSpeed, medianSineAngle);
+            const double ironMinimumDiameter = crustalImpacts::solveProjectileDiameterForCraterDiameterMeters(
+                minimumCrater, metallicDensity, referenceTargetDensity, marsGravity, marsNominalSpeed, medianSineAngle);
+            const double ironMaximumDiameter = crustalImpacts::solveProjectileDiameterForCraterDiameterMeters(
+                maximumCrater, metallicDensity, referenceTargetDensity, marsGravity, marsNominalSpeed, medianSineAngle);
+            const double discreteSilicate = computeDiscreteSpeciesTransmission(
+                marsAirDensity, marsScaleHeight, marsNominalSpeed, medianEntryAngle, silicateDensity,
+                silicateMinimumDiameter, silicateMaximumDiameter, minimumCrater, marsGravity, referenceTargetDensity);
+            const double discreteIron = computeDiscreteSpeciesTransmission(
+                marsAirDensity, marsScaleHeight, marsNominalSpeed, medianEntryAngle, metallicDensity,
+                ironMinimumDiameter, ironMaximumDiameter, minimumCrater, marsGravity, referenceTargetDensity);
+            const double discreteBlended = (1.0 - crustalImpacts::metallicBolidePopulationFraction) * discreteSilicate +
+                                           crustalImpacts::metallicBolidePopulationFraction * discreteIron;
+            marsMaximumBandDiscrepancy =
+                std::max(marsMaximumBandDiscrepancy, std::abs(marsAnalyticalBands[bandIndex] - discreteBlended));
+            if (bandIndex == 3U) {
+                marsBandThreeIronAnalytical = crustalImpacts::computeSpeciesAtmosphericTransmissionOnProjectileRange(
+                    marsAirDensity, marsScaleHeight, marsNominalSpeed, medianEntryAngle, metallicDensity,
+                    ironMinimumDiameter, ironMaximumDiameter, minimumCrater, marsGravity, referenceTargetDensity);
+                marsBandThreeIronDiscrete = discreteIron;
+            }
+        }
+        requireSimulationCondition(
+            failures,
+            marsMaximumBandDiscrepancy < 0.01 && marsBandThreeIronAnalytical > 0.95 &&
+                std::abs(marsBandThreeIronAnalytical - marsBandThreeIronDiscrete) < 0.01,
+            "Mars per-band atmospheric transmission & Band-3 intact iron match 1,000-bin quadrature within < 0.01");
+
+        // Near-vacuum continuity (rho_0 = 1e-6 kg/m^3 -> > 0.999 across all 5 bands, zero vacuum cliff).
+        const auto earthNearVacuumBands = crustalImpacts::computeAtmosphericMesoscaleBandFluenceTransmissions(
+            1.0e-6, 8'400.0, crustalImpacts::earthReferenceEscapeVelocityMetersPerSecond,
+            crustalImpacts::earthReferenceSurfaceGravityMetersPerSecondSquared);
+        const auto marsNearVacuumBands = crustalImpacts::computeAtmosphericMesoscaleBandFluenceTransmissions(
+            1.0e-6, marsScaleHeight, marsEscapeSpeed, marsGravity);
+        bool allNearVacuumContinuous = true;
+        for (std::uint32_t bandIndex = 0U; bandIndex < crustalImpacts::mesoscaleBandCount; ++bandIndex) {
+            if (!(earthNearVacuumBands[bandIndex] > 0.999 && earthNearVacuumBands[bandIndex] <= 1.0 &&
+                  marsNearVacuumBands[bandIndex] > 0.999 && marsNearVacuumBands[bandIndex] <= 1.0)) {
+                allNearVacuumContinuous = false;
+            }
+        }
+        requireSimulationCondition(
+            failures, allNearVacuumContinuous,
+            "Near-vacuum per-band atmospheric transmission (rho_0 = 1e-6) stays > 0.999 across all 5 bands");
+
+        // Hadean steam (rho_0 = 0.5 & 0.45 kg/m^3, H = 150 km): verify Band-1/2 iron intact boundary & unimodal island.
+        const double earthNominalSpeed = std::sqrt(crustalImpacts::earthReferenceEscapeVelocityMetersPerSecond *
+                                                       crustalImpacts::earthReferenceEscapeVelocityMetersPerSecond +
+                                                   crustalImpacts::referenceBolideApproachSpeedMetersPerSecond *
+                                                       crustalImpacts::referenceBolideApproachSpeedMetersPerSecond);
+        constexpr double hadeanScaleHeight = 150'000.0;
+        const auto verifyHadeanSteamCase = [&](double steamAirDensity, bool requireBandOnePositive) {
+            const auto analyticalBands = crustalImpacts::computeAtmosphericMesoscaleBandFluenceTransmissions(
+                steamAirDensity, hadeanScaleHeight, crustalImpacts::earthReferenceEscapeVelocityMetersPerSecond,
+                crustalImpacts::earthReferenceSurfaceGravityMetersPerSecondSquared, referenceTargetDensity,
+                silicateDensity, metallicDensity);
+            double maximumBandDiscrepancy = 0.0;
+            double bandOneIronDiscrepancy = 0.0;
+            double bandTwoIronDiscrepancy = 0.0;
+            double bandOneIronAnalytical = 0.0;
+            double bandTwoIronAnalytical = 0.0;
+            for (std::uint32_t bandIndex = 0U; bandIndex < crustalImpacts::mesoscaleBandCount; ++bandIndex) {
+                const double minimumCrater = crustalImpacts::mesoscaleBandMinimumDiameterMeters[bandIndex];
+                const double maximumCrater = crustalImpacts::mesoscaleBandMaximumDiameterMeters[bandIndex];
+                const double silicateMinimumDiameter = crustalImpacts::solveProjectileDiameterForCraterDiameterMeters(
+                    minimumCrater, silicateDensity, referenceTargetDensity,
+                    crustalImpacts::earthReferenceSurfaceGravityMetersPerSecondSquared, earthNominalSpeed,
+                    medianSineAngle);
+                const double silicateMaximumDiameter = crustalImpacts::solveProjectileDiameterForCraterDiameterMeters(
+                    maximumCrater, silicateDensity, referenceTargetDensity,
+                    crustalImpacts::earthReferenceSurfaceGravityMetersPerSecondSquared, earthNominalSpeed,
+                    medianSineAngle);
+                const double ironMinimumDiameter = crustalImpacts::solveProjectileDiameterForCraterDiameterMeters(
+                    minimumCrater, metallicDensity, referenceTargetDensity,
+                    crustalImpacts::earthReferenceSurfaceGravityMetersPerSecondSquared, earthNominalSpeed,
+                    medianSineAngle);
+                const double ironMaximumDiameter = crustalImpacts::solveProjectileDiameterForCraterDiameterMeters(
+                    maximumCrater, metallicDensity, referenceTargetDensity,
+                    crustalImpacts::earthReferenceSurfaceGravityMetersPerSecondSquared, earthNominalSpeed,
+                    medianSineAngle);
+                const double discreteSilicate = computeDiscreteSpeciesTransmission(
+                    steamAirDensity, hadeanScaleHeight, earthNominalSpeed, medianEntryAngle, silicateDensity,
+                    silicateMinimumDiameter, silicateMaximumDiameter, minimumCrater,
+                    crustalImpacts::earthReferenceSurfaceGravityMetersPerSecondSquared, referenceTargetDensity);
+                const double discreteIron = computeDiscreteSpeciesTransmission(
+                    steamAirDensity, hadeanScaleHeight, earthNominalSpeed, medianEntryAngle, metallicDensity,
+                    ironMinimumDiameter, ironMaximumDiameter, minimumCrater,
+                    crustalImpacts::earthReferenceSurfaceGravityMetersPerSecondSquared, referenceTargetDensity);
+                const double discreteBlended =
+                    (1.0 - crustalImpacts::metallicBolidePopulationFraction) * discreteSilicate +
+                    crustalImpacts::metallicBolidePopulationFraction * discreteIron;
+                maximumBandDiscrepancy =
+                    std::max(maximumBandDiscrepancy, std::abs(analyticalBands[bandIndex] - discreteBlended));
+                if (bandIndex == 1U || bandIndex == 2U) {
+                    const double analyticalIron =
+                        crustalImpacts::computeSpeciesAtmosphericTransmissionOnProjectileRange(
+                            steamAirDensity, hadeanScaleHeight, earthNominalSpeed, medianEntryAngle, metallicDensity,
+                            ironMinimumDiameter, ironMaximumDiameter, minimumCrater,
+                            crustalImpacts::earthReferenceSurfaceGravityMetersPerSecondSquared, referenceTargetDensity);
+                    if (bandIndex == 1U) {
+                        bandOneIronAnalytical = analyticalIron;
+                        bandOneIronDiscrepancy = std::abs(analyticalIron - discreteIron);
+                    } else {
+                        bandTwoIronAnalytical = analyticalIron;
+                        bandTwoIronDiscrepancy = std::abs(analyticalIron - discreteIron);
+                    }
+                }
+            }
+            requireSimulationCondition(
+                failures,
+                maximumBandDiscrepancy < 0.01 && bandOneIronDiscrepancy < 0.01 && bandTwoIronDiscrepancy < 0.01 &&
+                    bandTwoIronAnalytical > 0.05 && (!requireBandOnePositive || bandOneIronAnalytical > 0.05),
+                "Hadean steam per-band transmission & Band-1/2 iron match 1,000-bin quadrature within < 0.01");
+        };
+        verifyHadeanSteamCase(0.5, false);
+        verifyHadeanSteamCase(0.30, true);
+        verifyHadeanSteamCase(0.25, true);
+
+        // 6b. Closed-form Cathles/Solomon two-layer relaxation viscosity continuity across flowDepth == H_crust
+        //     and weak-crust-over-stiff-mantle Stokes channel-flow check (r = eta_m / eta_c >> 1).
+        {
+            planetColumns::PlanetParameters parameters{};
+            parameters.seed = 42U;
+            parameters.subdivisionLevel = 2U;
+            parameters.mixingAmplitude = 0.0;
+            parameters.uniformInsolationControl = true;
+            parameters.enableAtmosphere = false;
+            parameters.enableBolideBombardment = false;
+            auto continuityPlanet = planetColumns::initializePlanetColumns(parameters);
+            requireSimulationCondition(failures, continuityPlanet.has_value(),
+                                       "L2 planet initializes for Solomon two-layer continuity check");
+            if (continuityPlanet) {
+                configureColdSolidPlanetColumns(*continuityPlanet, 0.0, 20'000.0, 300.0, 22'000.0);
+                continuityPlanet->crustTemperatureKelvin[0U] = 700.0;
+                continuityPlanet->mantleTemperatureKelvin[0U] = 1650.0;
+                const double gravity = continuityPlanet->parameters.surfaceGravityMetersPerSecondSquared;
+                const double crossingDiameterMeters =
+                    20'000.0 / crustalImpacts::craterViscousRelaxationDepthToDiameterRatio;
+                const double rateBelow = columnImpacts::computeColumnCraterViscousRelaxationRatePerSecond(
+                    *continuityPlanet, 0U, 0.9999 * crossingDiameterMeters, gravity);
+                const double rateAbove = columnImpacts::computeColumnCraterViscousRelaxationRatePerSecond(
+                    *continuityPlanet, 0U, 1.0001 * crossingDiameterMeters, gravity);
+                const double jumpRatio = (rateBelow > 0.0 && rateAbove > 0.0)
+                                             ? (std::max(rateBelow, rateAbove) / std::min(rateBelow, rateAbove))
+                                             : 1.0e9;
+                requireSimulationCondition(failures, rateBelow > 0.0 && rateAbove > 0.0 && jumpRatio < 1.02,
+                                           "Solomon two-layer relaxation rate stays continuous (< 1.02x across "
+                                           "+/-0.01% of flowDepth == H_crust)");
+
+                // Weak felsic crust (H_c = 35 km) over stiff cold forsterite Moho (r = eta_m / eta_c >> 1).
+                configureColdSolidPlanetColumns(*continuityPlanet, 35'000.0, 0.0, 450.0, 100'000.0);
+                continuityPlanet->crustTemperatureKelvin[0U] = 750.0;
+                continuityPlanet->mantleTemperatureKelvin[0U] = 1600.0;
+                continuityPlanet->surfaceLiquidFraction[0U] = 0.0;
+                constexpr double basinDiameterMeters = 200'000.0;
+                const double actualRate = columnImpacts::computeColumnCraterViscousRelaxationRatePerSecond(
+                    *continuityPlanet, 0U, basinDiameterMeters, gravity);
+                const auto bulk = planetColumns::computeColumnCrustBulkProperties(*continuityPlanet, 0U);
+                const auto phase =
+                    planetColumns::computeCrustPhaseProperties(bulk.felsicMassFraction, bulk.ironMassFraction);
+                const double mohoTemperatureKelvin = 2.0 * 750.0 - 450.0;
+                const double mohoPressurePascals =
+                    bulk.bulkDensityKilogramsPerCubicMeter * gravity * bulk.totalThicknessMeters;
+                const double crustViscosity = crustalImpacts::computeCrustalRelaxationViscosityPascalSeconds(
+                    bulk.felsicMassFraction, bulk.ironMassFraction, mohoPressurePascals, mohoTemperatureKelvin,
+                    phase.solidusTemperatureKelvin, phase.liquidusTemperatureKelvin,
+                    columnThermal::smoothMeltMobilityFactor(0.0));
+                const auto [mantleSolidus, mantleLiquidus] = thermodynamics::solidusAndLiquidusTemperaturesKelvin(
+                    thermodynamics::forsteriteEquationOfState, mohoPressurePascals);
+                const double mantleLiquidFraction = std::clamp(
+                    (mohoTemperatureKelvin - mantleSolidus) / std::max(mantleLiquidus - mantleSolidus, 50.0), 0.0, 1.0);
+                const double mantleViscosity = rheology::computeEffectiveShearViscosityFromEquationOfState(
+                    thermodynamics::forsteriteEquationOfState, mohoPressurePascals, mohoTemperatureKelvin,
+                    mantleLiquidFraction);
+                const double viscosityContrast = mantleViscosity / std::max(crustViscosity, 1.0e-30);
+                const double wavenumberThickness =
+                    (2.0 * std::numbers::pi * bulk.totalThicknessMeters) / basinDiameterMeters;
+                const double hyperbolicSine = std::sinh(wavenumberThickness);
+                const double hyperbolicCosine = std::cosh(wavenumberThickness);
+                const double expectedNumerator =
+                    viscosityContrast * viscosityContrast *
+                        (hyperbolicCosine * hyperbolicCosine + wavenumberThickness * wavenumberThickness) +
+                    2.0 * viscosityContrast * hyperbolicSine * hyperbolicCosine +
+                    (hyperbolicSine * hyperbolicSine - wavenumberThickness * wavenumberThickness);
+                const double expectedDenominator =
+                    viscosityContrast * viscosityContrast * (hyperbolicSine * hyperbolicCosine - wavenumberThickness) +
+                    viscosityContrast * (hyperbolicCosine * hyperbolicCosine + hyperbolicSine * hyperbolicSine) +
+                    (hyperbolicSine * hyperbolicCosine + wavenumberThickness);
+                const double expectedEffectiveRatio = expectedNumerator / expectedDenominator;
+                const double actualEffectiveViscosity =
+                    actualRate > 0.0 ? ((bulk.bulkDensityKilogramsPerCubicMeter * gravity * basinDiameterMeters) /
+                                        (4.0 * std::numbers::pi * actualRate))
+                                     : 0.0;
+                const double actualEffectiveRatio = actualEffectiveViscosity / std::max(crustViscosity, 1.0e-30);
+                requireSimulationCondition(
+                    failures, viscosityContrast > 1000.0 && actualRate > 0.0 && actualEffectiveRatio < 20.0,
+                    "Weak felsic crust over stiff mantle enters Stokes channel-flow regime (r > 1000, eta_eff/eta_c < "
+                    "20)");
+                requireSimulationNear(
+                    failures, "Weak-crust-over-stiff-mantle eta_eff/eta_c matches analytical Cathles/Solomon within 1%",
+                    actualEffectiveRatio, expectedEffectiveRatio, 0.01 * expectedEffectiveRatio, "");
+            }
+        }
+
+        // 6c. Deferred compaction + firstNewMacroCraterIndex alignment AND oblique grazing (10 deg) resolved basin.
+        {
+            planetColumns::PlanetParameters parameters{};
+            parameters.seed = 42U;
+            parameters.subdivisionLevel = 5U;
+            parameters.mixingAmplitude = 0.0;
+            parameters.uniformInsolationControl = true;
+            parameters.enableAtmosphere = false;
+            parameters.enableBolideBombardment = true;
+            auto deferredState = planetColumns::initializePlanetColumns(parameters);
+            requireSimulationCondition(failures, deferredState.has_value(),
+                                       "L5 planet initializes for deferred compaction and oblique basin checks");
+            if (deferredState) {
+                configureColdSolidPlanetColumns(*deferredState, 30'000.0, 7'000.0, 280.0, 100'000.0);
+                const auto& grid = *deferredState->grid;
+                const double radiusMeters = deferredState->parameters.referenceRadiusMeters;
+                const double gravity = deferredState->parameters.surfaceGravityMetersPerSecondSquared;
+                const double escapeVelocity = std::sqrt(2.0 * gravity * radiusMeters);
+                const double cellSpacing = radiusMeters * std::sqrt((4.0 * std::numbers::pi) /
+                                                                    static_cast<double>(deferredState->columnCount()));
+                const core::Vector3Double basinCenter = grid.cellDirections[0U];
+                core::Vector3Double eastAxis{};
+                core::Vector3Double northAxis{};
+                core::computeLocalEastNorthTangents(basinCenter, eastAxis, northAxis);
+                const auto directionAlongTangent = [&](const core::Vector3Double& tangentUnit,
+                                                       double arcMeters) noexcept {
+                    const double angleRadians = arcMeters / radiusMeters;
+                    return core::normalizeVector(
+                        core::addVectors(core::scaleVector(basinCenter, std::cos(angleRadians)),
+                                         core::scaleVector(tangentUnit, std::sin(angleRadians))));
+                };
+                const auto makeMacroRecord = [&](const core::Vector3Double& centerDirection, double diameterMeters) {
+                    const auto dimensions =
+                        crustalImpacts::computeVolumeConservingCraterDimensions(diameterMeters, gravity);
+                    return crustalImpacts::ImpactCraterRecord{
+                        .centerDirectionX = static_cast<float>(centerDirection.coordinateX),
+                        .centerDirectionY = static_cast<float>(centerDirection.coordinateY),
+                        .centerDirectionZ = static_cast<float>(centerDirection.coordinateZ),
+                        .rimRadiusMeters = static_cast<float>(dimensions.rimRadiusMeters),
+                        .excavationDepthMeters = static_cast<float>(dimensions.excavationDepthMeters),
+                        .rimHeightMeters = static_cast<float>(dimensions.rimHeightMeters),
+                        .centralUpliftHeightMeters = static_cast<float>(dimensions.centralUpliftHeightMeters),
+                        .burialFillMeters = 0.0F,
+                        .degradationFraction = 0.0F,
+                        .complexityBlend = static_cast<float>(dimensions.complexityBlend),
+                        .impactAngleRadians = static_cast<float>(0.35 * std::numbers::pi),
+                        .impactAzimuthRadians = 0.0F,
+                        .hostCellIndex = world::voronoiSphere::locateVoronoiCell(grid, centerDirection),
+                    };
+                };
+
+                // Part 1: deferred compaction + firstNewMacroCraterIndex alignment across resolved basin.
+                const core::Vector3Double remoteAntipode = core::scaleVector(basinCenter, -1.0);
+                const core::Vector3Double earlyNewDirection = directionAlongTangent(northAxis, 1'800'000.0);
+                const core::Vector3Double lateNewDirection =
+                    directionAlongTangent(core::scaleVector(northAxis, -1.0), 1'800'000.0);
+                static_cast<void>(
+                    deferredState->impactCraters.macroCraters.append(makeMacroRecord(basinCenter, 40'000.0)));
+                static_cast<void>(
+                    deferredState->impactCraters.macroCraters.append(makeMacroRecord(remoteAntipode, 50'000.0)));
+
+                const double stepDurationSeconds = 1.0e6 * chronology::secondsPerJulianYear;
+                const double subResolutionMass = speciesCatalog.silicateChondriticDensityKilogramsPerCubicMeter *
+                                                 (std::numbers::pi / 6.0) * std::pow(4'000.0, 3);
+                const double giantIronMass = speciesCatalog.metallicIronDensityKilogramsPerCubicMeter *
+                                             (std::numbers::pi / 6.0) * std::pow(28'000.0, 3);
+                const std::array<crustalImpacts::PhysicalBolideImpactEvent, 3U> orderedEvents{
+                    crustalImpacts::PhysicalBolideImpactEvent{
+                        .impactTimeSeconds = 0.1 * stepDurationSeconds,
+                        .impactDirectionUnit = earlyNewDirection,
+                        .projectileMassKilograms = subResolutionMass,
+                        .projectileDensityKilogramsPerCubicMeter =
+                            speciesCatalog.silicateChondriticDensityKilogramsPerCubicMeter,
+                        .projectileSpeciesKey = speciesCatalog.silicateChondriticSpeciesKey,
+                        .impactSpeedMetersPerSecond = 20'000.0,
+                        .impactAngleRadians = 0.35 * std::numbers::pi,
+                        .impactAzimuthRadians = 0.0,
+                        .kineticEnergyJoules = 0.5 * subResolutionMass * 20'000.0 * 20'000.0,
+                    },
+                    crustalImpacts::PhysicalBolideImpactEvent{
+                        .impactTimeSeconds = 0.5 * stepDurationSeconds,
+                        .impactDirectionUnit = basinCenter,
+                        .projectileMassKilograms = giantIronMass,
+                        .projectileDensityKilogramsPerCubicMeter =
+                            speciesCatalog.metallicIronDensityKilogramsPerCubicMeter,
+                        .projectileSpeciesKey = speciesCatalog.metallicIronSpeciesKey,
+                        .impactSpeedMetersPerSecond = 25'000.0,
+                        .impactAngleRadians = 0.42 * std::numbers::pi,
+                        .impactAzimuthRadians = 0.0,
+                        .kineticEnergyJoules = 0.5 * giantIronMass * 25'000.0 * 25'000.0,
+                    },
+                    crustalImpacts::PhysicalBolideImpactEvent{
+                        .impactTimeSeconds = 0.9 * stepDurationSeconds,
+                        .impactDirectionUnit = lateNewDirection,
+                        .projectileMassKilograms = subResolutionMass,
+                        .projectileDensityKilogramsPerCubicMeter =
+                            speciesCatalog.silicateChondriticDensityKilogramsPerCubicMeter,
+                        .projectileSpeciesKey = speciesCatalog.silicateChondriticSpeciesKey,
+                        .impactSpeedMetersPerSecond = 20'000.0,
+                        .impactAngleRadians = 0.35 * std::numbers::pi,
+                        .impactAzimuthRadians = 0.0,
+                        .kineticEnergyJoules = 0.5 * subResolutionMass * 20'000.0 * 20'000.0,
+                    },
+                };
+                columnImpacts::NewlyCreatedMacroCraters newlyCreated{};
+                const auto batchApplied =
+                    columnImpacts::applyBolideImpactEventsToCandidate(*deferredState, orderedEvents, &newlyCreated);
+                const bool deferredLayoutIntact =
+                    batchApplied.has_value() && batchApplied->resolvedBasinCount == 1U &&
+                    batchApplied->subResolutionCraterCount == 2U && newlyCreated.firstNewMacroCraterIndex == 2U &&
+                    newlyCreated.arrivalTimesSeconds.size() == 2U &&
+                    deferredState->impactCraters.macroCraters.size() == 4U &&
+                    deferredState->impactCraters.macroCraters[0U].degradationFraction >= 1.0F;
+                const time::PhysicalInterval stepInterval{
+                    .beginSeconds = time::ExactSeconds{0},
+                    .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(stepDurationSeconds)},
+                };
+                const auto relaxed = columnImpacts::advectAndRelaxColumnImpactCatalog(
+                    *deferredState, stepInterval,
+                    columnImpacts::ColumnImpactSurfaceResurfacing{
+                        .aeolianCraterDiffusivitySquareMetersPerSecond = 1.0e-6,
+                    },
+                    &newlyCreated);
+                float earlyDegradation = -1.0F;
+                float lateDegradation = -1.0F;
+                bool obliteratedStillPresent = false;
+                for (std::size_t index = 0U; index < deferredState->impactCraters.macroCraters.size(); ++index) {
+                    const auto& record = deferredState->impactCraters.macroCraters[index];
+                    const core::Vector3Double direction{record.centerDirectionX, record.centerDirectionY,
+                                                        record.centerDirectionZ};
+                    if (core::computeDotProduct(direction, basinCenter) > 0.9999) {
+                        obliteratedStillPresent = true;
+                    } else if (core::computeDotProduct(direction, earlyNewDirection) > 0.9999) {
+                        earlyDegradation = record.degradationFraction;
+                    } else if (core::computeDotProduct(direction, lateNewDirection) > 0.9999) {
+                        lateDegradation = record.degradationFraction;
+                    }
+                }
+                requireSimulationCondition(
+                    failures,
+                    deferredLayoutIntact && relaxed.has_value() && !obliteratedStillPresent &&
+                        deferredState->impactCraters.macroCraters.size() == 3U && earlyDegradation > 0.0F &&
+                        lateDegradation > 0.0F && earlyDegradation > 3.0F * lateDegradation,
+                    "Deferred resolved-basin compaction preserves firstNewMacroCraterIndex alignment through "
+                    "advectAndRelaxColumnImpactCatalog");
+
+                // Part 2: oblique grazing resolved basin (theta = 10 deg).
+                auto grazingState = planetColumns::initializePlanetColumns(parameters);
+                if (grazingState) {
+                    grazingState->parameters.enableBolideBombardment = false;
+                    configureColdSolidPlanetColumns(*grazingState, 30'000.0, 7'000.0, 280.0, 100'000.0);
+                    const double grazingMass = speciesCatalog.metallicIronDensityKilogramsPerCubicMeter *
+                                               (std::numbers::pi / 6.0) * std::pow(55'000.0, 3);
+                    const crustalImpacts::PhysicalBolideImpactEvent grazingBasinBolide{
+                        .impactTimeSeconds = 1.0e14,
+                        .impactDirectionUnit = basinCenter,
+                        .projectileMassKilograms = grazingMass,
+                        .projectileDensityKilogramsPerCubicMeter =
+                            speciesCatalog.metallicIronDensityKilogramsPerCubicMeter,
+                        .projectileSpeciesKey = speciesCatalog.metallicIronSpeciesKey,
+                        .impactSpeedMetersPerSecond = 25'000.0,
+                        .impactAngleRadians = (10.0 / 180.0) * std::numbers::pi,
+                        .impactAzimuthRadians = 0.0,
+                        .kineticEnergyJoules = 0.5 * grazingMass * 25'000.0 * 25'000.0,
+                    };
+                    const auto grazingTarget =
+                        columnImpacts::sampleColumnImpactTargetProperties(*grazingState, 0U, escapeVelocity);
+                    const auto grazingResponse =
+                        crustalImpacts::computeBolideImpactResponse(grazingBasinBolide, grazingTarget);
+                    const double resolvedBasinDiameter =
+                        std::clamp(grazingResponse.rawFinalRimDiameterMeters, 0.0,
+                                   crustalImpacts::maximumPlanetaryBasinDiameterRadiusFraction * radiusMeters);
+                    const auto resolvedDimensions =
+                        crustalImpacts::computeVolumeConservingCraterDimensions(resolvedBasinDiameter, gravity);
+                    crustalImpacts::ImpactCraterRecord previewBasin{};
+                    previewBasin.centerDirectionX = static_cast<float>(basinCenter.coordinateX);
+                    previewBasin.centerDirectionY = static_cast<float>(basinCenter.coordinateY);
+                    previewBasin.centerDirectionZ = static_cast<float>(basinCenter.coordinateZ);
+                    previewBasin.rimRadiusMeters = static_cast<float>(resolvedDimensions.rimRadiusMeters);
+                    previewBasin.excavationDepthMeters = static_cast<float>(resolvedDimensions.excavationDepthMeters);
+                    previewBasin.rimHeightMeters = static_cast<float>(resolvedDimensions.rimHeightMeters);
+                    previewBasin.centralUpliftHeightMeters =
+                        static_cast<float>(resolvedDimensions.centralUpliftHeightMeters);
+                    previewBasin.complexityBlend = static_cast<float>(resolvedDimensions.complexityBlend);
+                    previewBasin.impactAngleRadians = static_cast<float>(grazingBasinBolide.impactAngleRadians);
+                    previewBasin.impactAzimuthRadians = static_cast<float>(grazingBasinBolide.impactAzimuthRadians);
+                    const auto preparedGrazingGeometry =
+                        crustalImpacts::prepareObliqueCraterGeometry(previewBasin, gravity);
+
+                    // Downrange crater strictly in (R_rim, a); crossrange crater strictly in (b, R_rim).
+                    const double downrangeDistanceMeters =
+                        0.5 * (preparedGrazingGeometry.rimRadiusMeters + preparedGrazingGeometry.semiMajorAxisMeters);
+                    const double crossrangeDistanceMeters =
+                        0.5 * (preparedGrazingGeometry.semiMinorAxisMeters + preparedGrazingGeometry.rimRadiusMeters);
+                    const core::Vector3Double downrangeBowlDirection =
+                        directionAlongTangent(preparedGrazingGeometry.downrangeAxis, downrangeDistanceMeters);
+                    const core::Vector3Double crossrangeRimDirection =
+                        directionAlongTangent(preparedGrazingGeometry.crossrangeAxis, crossrangeDistanceMeters);
+                    static_cast<void>(grazingState->impactCraters.macroCraters.append(
+                        makeMacroRecord(downrangeBowlDirection, 40'000.0)));
+                    static_cast<void>(grazingState->impactCraters.macroCraters.append(
+                        makeMacroRecord(crossrangeRimDirection, 150'000.0)));
+
+                    columnImpacts::ColumnImpactApplicationWorkspace workspace{};
+                    columnImpacts::ColumnImpactStepSummary grazingSummary{};
+                    const auto grazingApplied = columnImpacts::applyBolideImpactToColumns(
+                        *grazingState, grazingBasinBolide, speciesCatalog, escapeVelocity, cellSpacing, workspace,
+                        grazingSummary);
+                    bool foundDownrangeBowlSurvivor = false;
+                    bool foundBuriedCrossrangeRimCrater = false;
+                    for (std::size_t index = 0U; index < grazingState->impactCraters.macroCraters.size(); ++index) {
+                        const auto& record = grazingState->impactCraters.macroCraters[index];
+                        const core::Vector3Double direction{record.centerDirectionX, record.centerDirectionY,
+                                                            record.centerDirectionZ};
+                        if (core::computeDotProduct(direction, downrangeBowlDirection) > 0.9999) {
+                            foundDownrangeBowlSurvivor = true;
+                        } else if (core::computeDotProduct(direction, crossrangeRimDirection) > 0.9999) {
+                            foundBuriedCrossrangeRimCrater =
+                                (record.burialFillMeters > 0.0F && record.degradationFraction > 0.0F &&
+                                 record.degradationFraction < 1.0F);
+                        }
+                    }
+                    requireSimulationCondition(
+                        failures,
+                        preparedGrazingGeometry.isElliptical &&
+                            downrangeDistanceMeters > preparedGrazingGeometry.rimRadiusMeters &&
+                            downrangeDistanceMeters < preparedGrazingGeometry.semiMajorAxisMeters &&
+                            crossrangeDistanceMeters > preparedGrazingGeometry.semiMinorAxisMeters &&
+                            crossrangeDistanceMeters < preparedGrazingGeometry.rimRadiusMeters &&
+                            grazingApplied.has_value() && grazingSummary.resolvedBasinCount == 1U &&
+                            !foundDownrangeBowlSurvivor && foundBuriedCrossrangeRimCrater,
+                        "Oblique grazing (10 deg) resolved basin erases downrange bowl (R_rim < r < a) and buries "
+                        "crossrange rim (b < r < R_rim)");
+                }
+            }
+        }
+
+        // 6d. Direct vs region-hoisted evaluator parity with synchronized divergent per-band fluences & history tracks.
+        {
+            planetColumns::PlanetParameters parameters{};
+            parameters.seed = 42U;
+            parameters.subdivisionLevel = 3U;
+            parameters.mixingAmplitude = 0.0;
+            parameters.uniformInsolationControl = true;
+            parameters.enableAtmosphere = false;
+            auto parityState = planetColumns::initializePlanetColumns(parameters);
+            requireSimulationCondition(failures, parityState.has_value(),
+                                       "L3 planet initializes for divergent per-band hoisted parity check");
+            if (parityState) {
+                configureColdSolidPlanetColumns(*parityState, 20'000.0, 7'000.0, 280.0, 100'000.0);
+                const auto& grid = *parityState->grid;
+                const double radiusMeters = parityState->parameters.referenceRadiusMeters;
+                auto& catalog = parityState->impactCraters;
+                catalog.bombardmentSeed = 0x517CC1B727220A95ULL;
+                catalog.referenceGravityMetersPerSecondSquared =
+                    parityState->parameters.surfaceGravityMetersPerSecondSquared;
+                for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
+                    const float cellScale = 0.80F + 0.08F * static_cast<float>(cellIndex % 5U);
+                    const float scalarReference = 0.005F * cellScale;
+                    catalog.cellImpactFluencePerSquareKilometer[cellIndex] = scalarReference;
+                    catalog.cellMesoscaleBandReferenceFluencePerSquareKilometer[cellIndex] = scalarReference;
+                    catalog.cellImpactBurialDepthMeters[cellIndex] = 12.0F;
+                    catalog.cellImpactDegradation[cellIndex] = 0.20F;
+                    crustalImpacts::appendCellImpactHistoryKnot(catalog.cellImpactHistoryTracks[cellIndex], 0.0, 0.0,
+                                                                0.0);
+                    crustalImpacts::appendCellImpactHistoryKnot(catalog.cellImpactHistoryTracks[cellIndex],
+                                                                0.5 * scalarReference, 4.0, 0.08);
+                    crustalImpacts::appendCellImpactHistoryKnot(catalog.cellImpactHistoryTracks[cellIndex],
+                                                                scalarReference, 12.0, 0.22);
+
+                    const std::array<float, crustalImpacts::mesoscaleBandCount> divergentBandFluences{
+                        0.020F * cellScale, 0.011F * cellScale, 0.004F * cellScale, 0.0012F * cellScale, 0.0F,
+                    };
+                    const std::array<double, crustalImpacts::mesoscaleBandCount> bandOpticalMultipliers{
+                        0.06, 0.15, 0.45, 1.40, 2.50,
+                    };
+                    catalog.cellMesoscaleBandFluencePerSquareKilometer[cellIndex] = divergentBandFluences;
+                    for (std::uint32_t bandIndex = 0U; bandIndex < crustalImpacts::mesoscaleBandCount; ++bandIndex) {
+                        auto& bandTrack = catalog.cellMesoscaleBandHistoryTracks[cellIndex][bandIndex];
+                        const double finalBandFluence = static_cast<double>(divergentBandFluences[bandIndex]);
+                        crustalImpacts::appendCellImpactHistoryKnot(bandTrack, 0.0, 0.0, 0.0);
+                        crustalImpacts::appendCellImpactHistoryKnot(bandTrack, 0.5 * finalBandFluence, 4.0,
+                                                                    0.4 * bandOpticalMultipliers[bandIndex]);
+                        crustalImpacts::appendCellImpactHistoryKnot(bandTrack, finalBandFluence, 12.0,
+                                                                    bandOpticalMultipliers[bandIndex]);
+                    }
+                }
+                const auto spatialIndex = crustalImpacts::buildImpactCraterSpatialIndex(grid, radiusMeters, catalog);
+                const std::uint32_t firstNeighbor = grid.cellNeighborIndices[0U][0U];
+                const std::array<core::Vector3Double, 2U> patchCenters{
+                    grid.cellDirections[0U],
+                    core::normalizeVector(
+                        core::addVectors(grid.cellDirections[0U], grid.cellDirections[firstNeighbor])),
+                };
+                double maximumElevationError = 0.0;
+                double maximumOpticalError = 0.0;
+                double maximumSignal = 0.0;
+                bool bothRegionsHoisted = true;
+                for (const auto& centerUnit : patchCenters) {
+                    constexpr double halfWidthMeters = 12'000.0;
+                    core::Vector3Double eastAxis{};
+                    core::Vector3Double northAxis{};
+                    core::computeLocalEastNorthTangents(centerUnit, eastAxis, northAxis);
+                    const auto pointAt = [&](double eastMeters, double northMeters) noexcept {
+                        return core::normalizeVector(core::addVectors(
+                            centerUnit, core::addVectors(core::scaleVector(eastAxis, eastMeters / radiusMeters),
+                                                         core::scaleVector(northAxis, northMeters / radiusMeters))));
+                    };
+                    const std::array<core::Vector3Double, 4U> corners{
+                        pointAt(-halfWidthMeters, -halfWidthMeters),
+                        pointAt(halfWidthMeters, -halfWidthMeters),
+                        pointAt(-halfWidthMeters, halfWidthMeters),
+                        pointAt(halfWidthMeters, halfWidthMeters),
+                    };
+                    const std::uint32_t centerCell = world::voronoiSphere::locateVoronoiCell(grid, centerUnit);
+                    crustalImpacts::RegionalImpactCraterSet regionSet{};
+                    crustalImpacts::prepareRegionalImpactCraterSet(grid, catalog, spatialIndex, centerUnit,
+                                                                   std::sqrt(2.0) * halfWidthMeters * 1.02, corners,
+                                                                   centerCell, regionSet);
+                    if (!regionSet.valid || regionSet.hoistedEndBandIndex == 0U) {
+                        bothRegionsHoisted = false;
+                    }
+                    for (int southIndex = -4; southIndex <= 4; ++southIndex) {
+                        for (int eastIndex = -4; eastIndex <= 4; ++eastIndex) {
+                            const core::Vector3Double probeDirection =
+                                pointAt(0.25 * static_cast<double>(eastIndex) * halfWidthMeters,
+                                        0.25 * static_cast<double>(southIndex) * halfWidthMeters);
+                            const auto location = world::voronoiSphere::locateDelaunayBarycentric(grid, probeDirection);
+                            const auto referenceSample = crustalImpacts::evaluateImpactCraterCatalogAtDirection(
+                                grid, catalog, spatialIndex, probeDirection, location.nearestCellIndex, false, false,
+                                &location.vertexCellIndices, &location.barycentricWeights);
+                            const auto hoistedSample = crustalImpacts::evaluateRegionalImpactCraterSetAtDirection(
+                                grid, catalog, spatialIndex, regionSet, probeDirection, location.nearestCellIndex,
+                                &location.vertexCellIndices, &location.barycentricWeights,
+                                crustalImpacts::mesoscaleBandCount, true, false, false);
+                            maximumSignal = std::max(maximumSignal, std::abs(referenceSample.elevationDeltaMeters));
+                            maximumElevationError =
+                                std::max(maximumElevationError, std::abs(hoistedSample.elevationDeltaMeters -
+                                                                         referenceSample.elevationDeltaMeters));
+                            maximumOpticalError = std::max(
+                                maximumOpticalError,
+                                std::max({
+                                    std::abs(hoistedSample.excavationDepthMeters -
+                                             referenceSample.excavationDepthMeters),
+                                    std::abs(hoistedSample.exposedOpticalExcavationDepthMeters -
+                                             referenceSample.exposedOpticalExcavationDepthMeters),
+                                    std::abs(hoistedSample.wallTalusFraction - referenceSample.wallTalusFraction),
+                                    std::abs(hoistedSample.ejectaThicknessMeters -
+                                             referenceSample.ejectaThicknessMeters),
+                                    std::abs(hoistedSample.excavatedEjectaStrataDepthMeters -
+                                             referenceSample.excavatedEjectaStrataDepthMeters),
+                                    std::abs(hoistedSample.ejectaRayIntensity - referenceSample.ejectaRayIntensity),
+                                    std::abs(hoistedSample.boulderCoverage - referenceSample.boulderCoverage),
+                                    std::abs(hoistedSample.brecciaDamageBoost - referenceSample.brecciaDamageBoost),
+                                    std::abs(hoistedSample.regolithRoughnessVariation -
+                                             referenceSample.regolithRoughnessVariation),
+                                }));
+                        }
+                    }
+                }
+                requireSimulationCondition(
+                    failures, bothRegionsHoisted && maximumSignal > 0.0,
+                    "Divergent per-band hoisted regions are active with non-zero crater elevation signal");
+                requireSimulationNear(failures, "Divergent per-band direct vs region-hoisted elevation parity",
+                                      maximumElevationError, 0.0, 1.0e-12, "m");
+                requireSimulationNear(failures, "Divergent per-band direct vs region-hoisted optical parity",
+                                      maximumOpticalError, 0.0, 1.0e-12, "optical");
+            }
+        }
+
+        // 6e. 1T == 4T bitwise parity for fast-advected L6 macro craters AND 3-point Dunavant quadratic exactness.
+        {
+            planetColumns::PlanetParameters parameters{};
+            parameters.seed = 42U;
+            parameters.subdivisionLevel = 6U;
+            parameters.mixingAmplitude = 0.0;
+            parameters.uniformInsolationControl = true;
+            parameters.enableAtmosphere = false;
+            parameters.enableBolideBombardment = false;
+            auto singleThreadState = planetColumns::initializePlanetColumns(parameters);
+            requireSimulationCondition(failures, singleThreadState.has_value(),
+                                       "L6 planet initializes for 1T==4T macro-crater advection parity");
+            if (singleThreadState) {
+                configureColdSolidPlanetColumns(*singleThreadState, 20'000.0, 7'000.0, 280.0, 100'000.0);
+                const auto& grid = *singleThreadState->grid;
+                const double radiusMeters = singleThreadState->parameters.referenceRadiusMeters;
+                const double gravity = singleThreadState->parameters.surfaceGravityMetersPerSecondSquared;
+                constexpr double targetArcMeters = 1'800'000.0;
+                const double durationSeconds = 10.0e6 * chronology::secondsPerJulianYear;
+                const double angularSpeedRadiansPerSecond = (targetArcMeters / radiusMeters) / durationSeconds;
+                for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
+                    const auto& direction = grid.cellDirections[cellIndex];
+                    const core::Vector3Double omegaCrossDirection{
+                        angularSpeedRadiansPerSecond * direction.coordinateZ,
+                        0.0,
+                        -angularSpeedRadiansPerSecond * direction.coordinateX,
+                    };
+                    const core::Vector3Double tangentVelocity = core::scaleVector(omegaCrossDirection, radiusMeters);
+                    singleThreadState->plateVelocityEastMetersPerSecond[cellIndex] =
+                        core::computeDotProduct(tangentVelocity, grid.cellEastTangents[cellIndex]);
+                    singleThreadState->plateVelocityNorthMetersPerSecond[cellIndex] =
+                        core::computeDotProduct(tangentVelocity, grid.cellNorthTangents[cellIndex]);
+                }
+                const auto dimensions = crustalImpacts::computeVolumeConservingCraterDimensions(60'000.0, gravity);
+                constexpr std::uint32_t parallelCraterCount = 600U;
+                const std::uint32_t cellStride = std::max<std::uint32_t>(1U, grid.totalCellCount / parallelCraterCount);
+                for (std::uint32_t slot = 0U; slot < parallelCraterCount; ++slot) {
+                    const std::uint32_t hostCell = (slot * cellStride) % grid.totalCellCount;
+                    const auto& initialDirection = grid.cellDirections[hostCell];
+                    static_cast<void>(
+                        singleThreadState->impactCraters.macroCraters.append(crustalImpacts::ImpactCraterRecord{
+                            .centerDirectionX = static_cast<float>(initialDirection.coordinateX),
+                            .centerDirectionY = static_cast<float>(initialDirection.coordinateY),
+                            .centerDirectionZ = static_cast<float>(initialDirection.coordinateZ),
+                            .rimRadiusMeters = static_cast<float>(dimensions.rimRadiusMeters),
+                            .excavationDepthMeters = static_cast<float>(dimensions.excavationDepthMeters),
+                            .rimHeightMeters = static_cast<float>(dimensions.rimHeightMeters),
+                            .centralUpliftHeightMeters = static_cast<float>(dimensions.centralUpliftHeightMeters),
+                            .burialFillMeters = 0.0F,
+                            .degradationFraction = 0.0F,
+                            .complexityBlend = static_cast<float>(dimensions.complexityBlend),
+                            .impactAngleRadians = static_cast<float>(0.35 * std::numbers::pi),
+                            .impactAzimuthRadians = static_cast<float>(0.01 * static_cast<double>(slot)),
+                            .hostCellIndex = hostCell,
+                        }));
+                }
+                auto fourThreadState = *singleThreadState;
+                const time::PhysicalInterval advectionInterval{
+                    .beginSeconds = time::ExactSeconds{0},
+                    .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(durationSeconds)},
+                };
+                core::WorkQueue fourThreadQueue(4U);
+                const auto singleThreadResult =
+                    columnImpacts::advectAndRelaxColumnImpactCatalog(*singleThreadState, advectionInterval);
+                const auto fourThreadResult = columnImpacts::advectAndRelaxColumnImpactCatalog(
+                    fourThreadState, advectionInterval, columnImpacts::ColumnImpactSurfaceResurfacing{}, nullptr, {},
+                    &fourThreadQueue);
+                bool macroRecordsBitwiseEqual =
+                    singleThreadResult.has_value() && fourThreadResult.has_value() &&
+                    singleThreadState->impactCraters.macroCraters.size() == parallelCraterCount &&
+                    fourThreadState.impactCraters.macroCraters.size() == parallelCraterCount;
+                for (std::size_t index = 0U; macroRecordsBitwiseEqual && index < parallelCraterCount; ++index) {
+                    const auto& leftRecord = singleThreadState->impactCraters.macroCraters[index];
+                    const auto& rightRecord = fourThreadState.impactCraters.macroCraters[index];
+                    if (std::memcmp(&leftRecord, &rightRecord, sizeof(crustalImpacts::ImpactCraterRecord)) != 0) {
+                        macroRecordsBitwiseEqual = false;
+                    }
+                }
+                requireSimulationCondition(
+                    failures, macroRecordsBitwiseEqual,
+                    "L6 fast-advected 600-crater catalog achieves exact 1T == 4T bitwise parity");
+
+                // 3-point degree-2 Dunavant/Hammer-Stroud triangle quadrature exactness on Voronoi fan polygon.
+                const auto evaluateQuadraticField = [](double coordinateX, double coordinateY) noexcept -> double {
+                    return 1.7 - 0.9 * coordinateX + 2.3 * coordinateY + 3.1 * coordinateX * coordinateX -
+                           1.4 * coordinateX * coordinateY + 2.7 * coordinateY * coordinateY;
+                };
+                const auto& centerDirection = grid.cellDirections[0U];
+                const auto& eastAxis = grid.cellEastTangents[0U];
+                const auto& northAxis = grid.cellNorthTangents[0U];
+                const std::uint8_t cornerCount = std::min<std::uint8_t>(grid.cellPolygonVertexCounts[0U], 6U);
+                const auto& corners = grid.cellPolygonCornerDirections[0U];
+                constexpr double majorBarycentricWeight = 2.0 / 3.0;
+                constexpr double minorBarycentricWeight = 1.0 / 6.0;
+                double dunavantIntegral = 0.0;
+                double analyticalIntegral = 0.0;
+                double totalPolygonArea = 0.0;
+                for (std::uint8_t slot = 0U; slot < cornerCount; ++slot) {
+                    const auto& firstCorner = corners[slot];
+                    const auto& secondCorner = corners[(slot + 1U) % cornerCount];
+                    const core::Vector3Double firstEdge = core::subtractVectors(firstCorner, centerDirection);
+                    const core::Vector3Double secondEdge = core::subtractVectors(secondCorner, centerDirection);
+                    const double firstCoordinateX =
+                        core::computeDotProduct(firstEdge, eastAxis) * radiusMeters * 1.0e-5;
+                    const double firstCoordinateY =
+                        core::computeDotProduct(firstEdge, northAxis) * radiusMeters * 1.0e-5;
+                    const double secondCoordinateX =
+                        core::computeDotProduct(secondEdge, eastAxis) * radiusMeters * 1.0e-5;
+                    const double secondCoordinateY =
+                        core::computeDotProduct(secondEdge, northAxis) * radiusMeters * 1.0e-5;
+                    const double triangleArea =
+                        0.5 * std::abs(firstCoordinateX * secondCoordinateY - firstCoordinateY * secondCoordinateX);
+                    totalPolygonArea += triangleArea;
+                    const double sampleWeight = triangleArea / 3.0;
+                    const double sampleZeroCoordinateX =
+                        minorBarycentricWeight * (firstCoordinateX + secondCoordinateX);
+                    const double sampleZeroCoordinateY =
+                        minorBarycentricWeight * (firstCoordinateY + secondCoordinateY);
+                    const double sampleOneCoordinateX =
+                        majorBarycentricWeight * firstCoordinateX + minorBarycentricWeight * secondCoordinateX;
+                    const double sampleOneCoordinateY =
+                        majorBarycentricWeight * firstCoordinateY + minorBarycentricWeight * secondCoordinateY;
+                    const double sampleTwoCoordinateX =
+                        minorBarycentricWeight * firstCoordinateX + majorBarycentricWeight * secondCoordinateX;
+                    const double sampleTwoCoordinateY =
+                        minorBarycentricWeight * firstCoordinateY + majorBarycentricWeight * secondCoordinateY;
+                    dunavantIntegral +=
+                        sampleWeight * (evaluateQuadraticField(sampleZeroCoordinateX, sampleZeroCoordinateY) +
+                                        evaluateQuadraticField(sampleOneCoordinateX, sampleOneCoordinateY) +
+                                        evaluateQuadraticField(sampleTwoCoordinateX, sampleTwoCoordinateY));
+                    const double meanCoordinateX = (firstCoordinateX + secondCoordinateX) / 3.0;
+                    const double meanCoordinateY = (firstCoordinateY + secondCoordinateY) / 3.0;
+                    const double integralCoordinateXSquared =
+                        (triangleArea / 6.0) *
+                        (firstCoordinateX * firstCoordinateX + secondCoordinateX * secondCoordinateX +
+                         firstCoordinateX * secondCoordinateX);
+                    const double integralCoordinateYSquared =
+                        (triangleArea / 6.0) *
+                        (firstCoordinateY * firstCoordinateY + secondCoordinateY * secondCoordinateY +
+                         firstCoordinateY * secondCoordinateY);
+                    const double integralCoordinateProduct =
+                        (triangleArea / 12.0) *
+                        (2.0 * (firstCoordinateX * firstCoordinateY + secondCoordinateX * secondCoordinateY) +
+                         firstCoordinateX * secondCoordinateY + secondCoordinateX * firstCoordinateY);
+                    analyticalIntegral += 1.7 * triangleArea - 0.9 * triangleArea * meanCoordinateX +
+                                          2.3 * triangleArea * meanCoordinateY + 3.1 * integralCoordinateXSquared -
+                                          1.4 * integralCoordinateProduct + 2.7 * integralCoordinateYSquared;
+                }
+                requireSimulationCondition(failures, totalPolygonArea > 0.0,
+                                           "Voronoi fan polygon has strictly positive tangent area");
+                requireSimulationNear(
+                    failures, "3-point Dunavant triangle quadrature integrates general quadratic fields exactly",
+                    dunavantIntegral, analyticalIntegral, 1.0e-13 * std::max(std::abs(analyticalIntegral), 1.0), "");
+            }
+        }
+
+        // 6f. Heavy atmospheric blowoff where erosion.mechanicalEscapeWorkJoules > response.shockThermalEnergyJoules.
+        {
+            planetColumns::PlanetParameters parameters{};
+            parameters.seed = 42U;
+            parameters.subdivisionLevel = 2U;
+            parameters.mixingAmplitude = 0.0;
+            parameters.uniformInsolationControl = true;
+            parameters.enableAtmosphere = true;
+            parameters.enableBolideBombardment = false;
+            auto blowoffBasePlanet = planetColumns::initializePlanetColumns(parameters);
+            requireSimulationCondition(failures, blowoffBasePlanet.has_value(),
+                                       "L2 planet initializes for heavy atmospheric blowoff partition test");
+            if (blowoffBasePlanet) {
+                configureColdSolidPlanetColumns(*blowoffBasePlanet, 20'000.0, 7'000.0, 288.0, 80'000.0);
+                const double radiusMeters = blowoffBasePlanet->parameters.referenceRadiusMeters;
+                const double gravity = blowoffBasePlanet->parameters.surfaceGravityMetersPerSecondSquared;
+                const double escapeVelocity = std::sqrt(2.0 * gravity * radiusMeters);
+                const double surfaceArea = 4.0 * std::numbers::pi * radiusMeters * radiusMeters;
+                const double cellSpacing =
+                    radiusMeters *
+                    std::sqrt((4.0 * std::numbers::pi) / static_cast<double>(blowoffBasePlanet->columnCount()));
+                const double tenBarNitrogenMass = (10.0 * 101'325.0 * surfaceArea) / gravity;
+                blowoffBasePlanet->atmosphere.atmosphericWaterVaporMassKilograms = 0.0;
+                blowoffBasePlanet->atmosphere.atmosphericCarbonDioxideMassKilograms = 0.0;
+                blowoffBasePlanet->atmosphere.atmosphericNitrogenMassKilograms = tenBarNitrogenMass;
+                blowoffBasePlanet->atmosphere.atmosphericSilicateVaporMassKilograms = 0.0;
+                blowoffBasePlanet->atmosphere.condensedSurfaceWaterMassKilograms = 0.0;
+                blowoffBasePlanet->atmosphere.crustCarbonateCarbonDioxideMassKilograms = 0.0;
+                blowoffBasePlanet->atmosphere.mantleWaterMassKilograms = 0.0;
+                blowoffBasePlanet->atmosphere.mantleCarbonDioxideMassKilograms = 0.0;
+                blowoffBasePlanet->atmosphere.mantleNitrogenMassKilograms = 0.0;
+                blowoffBasePlanet->atmosphere.volatileAndAtmosphereInternalEnergyJoules =
+                    tenBarNitrogenMass * columnAtmosphere::nitrogenGasSpecificHeatJoulesPerKilogramKelvin * 288.0;
+                columnAtmosphere::refreshDerivedAtmosphereState(blowoffBasePlanet->atmosphere, gravity, surfaceArea,
+                                                                288.0);
+
+                const double ironProjectileVolume = (std::numbers::pi / 6.0) * std::pow(10'000.0, 3);
+                const double ironProjectileMass =
+                    speciesCatalog.metallicIronDensityKilogramsPerCubicMeter * ironProjectileVolume;
+                const double nominalKineticEnergyJoules = 0.5 * ironProjectileMass * 25'000.0 * 25'000.0;
+                crustalImpacts::PhysicalBolideImpactEvent blowoffBolide{
+                    .impactTimeSeconds = 100.0,
+                    .impactDirectionUnit = blowoffBasePlanet->grid->cellDirections[0U],
+                    .projectileMassKilograms = ironProjectileMass,
+                    .projectileDensityKilogramsPerCubicMeter = speciesCatalog.metallicIronDensityKilogramsPerCubicMeter,
+                    .projectileSpeciesKey = speciesCatalog.metallicIronSpeciesKey,
+                    .impactSpeedMetersPerSecond = 25'000.0,
+                    .impactAngleRadians = (15.0 / 180.0) * std::numbers::pi,
+                    .impactAzimuthRadians = 0.0,
+                    .kineticEnergyJoules = 0.05 * nominalKineticEnergyJoules,
+                };
+                const auto blowoffTarget =
+                    columnImpacts::sampleColumnImpactTargetProperties(*blowoffBasePlanet, 0U, escapeVelocity);
+                const auto rawBlowoffResponse =
+                    crustalImpacts::computeBolideImpactResponse(blowoffBolide, blowoffTarget);
+                auto blowoffState = *blowoffBasePlanet;
+                columnImpacts::ColumnImpactApplicationWorkspace workspace{};
+                columnImpacts::ColumnImpactStepSummary blowoffSummary{};
+                const auto blowoffApplied =
+                    columnImpacts::applyBolideImpactToColumns(blowoffState, blowoffBolide, speciesCatalog,
+                                                              escapeVelocity, cellSpacing, workspace, blowoffSummary);
+                if (blowoffApplied) {
+                    commitSummaryLedgers(blowoffState, blowoffSummary);
+                }
+                const auto blowoffVerified = planetColumns::verifyPlanetColumnStep(*blowoffBasePlanet, blowoffState);
+                const double summedPartitionEnergy =
+                    blowoffSummary.atmosphericHeatingEnergyJoules + blowoffSummary.shockThermalEnergyJoules +
+                    blowoffSummary.seismicRadiatedEnergyJoules + blowoffSummary.ejectaAndExcavationEnergyJoules +
+                    blowoffSummary.escapedEjectaKineticEnergyJoules +
+                    blowoffSummary.atmosphericEscapeKineticEnergyJoules;
+                requireSimulationCondition(
+                    failures,
+                    blowoffApplied.has_value() && blowoffVerified.has_value() &&
+                        blowoffSummary.atmosphericEscapeKineticEnergyJoules >
+                            rawBlowoffResponse.shockThermalEnergyJoules &&
+                        blowoffSummary.shockThermalEnergyJoules >= 0.0 &&
+                        blowoffSummary.seismicRadiatedEnergyJoules >= 0.0 &&
+                        blowoffSummary.ejectaAndExcavationEnergyJoules >= 0.0,
+                    "Heavy atmospheric blowoff (mechanical escape work > shock thermal energy) keeps net shock, "
+                    "seismic, and ejecta terms non-negative with exact PlanetColumns conservation");
+                requireSimulationNear(failures, "Heavy atmospheric blowoff 6-term KE partition closes identically",
+                                      summedPartitionEnergy, blowoffSummary.deliveredKineticEnergyJoules,
+                                      1.0e-12 * std::max(blowoffSummary.deliveredKineticEnergyJoules, 1.0), "J");
+            }
+        }
+    }
+}
+
 } // namespace
 
 int runColumnImpactsTests() {
@@ -4002,6 +5575,7 @@ int runColumnImpactsTests() {
     checkWithheldCraterAftermathValidationAndSensitivity(failures);
     checkRegionalImpactCraterSetExactParityAcrossShearedAndFloodedRegimes(failures);
     checkGardenedRegolithThreadLocalRadiusShiftParity(failures);
+    checkBatchCImpactsEnergyVolatileBasinsPerBandAdvectionAndRheology(failures);
     return failures;
 }
 

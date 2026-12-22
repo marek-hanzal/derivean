@@ -1,7 +1,8 @@
-// Cohesive planet-columns coupled time-step orchestrator (975 lines): sub-cycles coarse steps into <= 5 Myr
+// Cohesive planet-columns coupled time-step orchestrator (1,118 lines): sub-cycles coarse steps into <= 5 Myr
 // coupled intervals, resolves fluid-lid solidification transitions at exact bolide arrival seconds so early impacts
-// sample their physical target phase, advances whole-mantle convection, unified visco-plastic plate tectonics, RK2
-// impact-catalog advection & relaxation, and viscoelastic flexure with per-subinterval balance closure.
+// sample their physical target phase, advances whole-mantle convection, unified visco-plastic plate tectonics,
+// atmosphere/volatile equilibrium, aeolian transport, RK2 impact-catalog advection & relaxation, deferred thermal
+// parity synchronization, and viscoelastic flexure with per-subinterval balance closure.
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -20,15 +21,18 @@
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
+#include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <limits>
 #include <span>
 #include <utility>
+#include <vector>
 
 namespace derivean::simulation::planetEvolution {
 namespace {
@@ -297,11 +301,135 @@ void accumulateAeolianSummary(columnAeolian::ColumnAeolianStepSummary& destinati
     destination.transportSubsteps += increment.transportSubsteps;
 }
 
+// Determines whether atmospheric phase equilibrium, weathering, or silicate-vapor coupling is physically active on
+// this state so completely airless, volatile-free, sub-2000 K runs avoid unnecessary Strang thermal deferral.
+[[nodiscard]] bool hasActiveAtmospherePath(const planetColumns::PlanetColumns& columns) noexcept {
+    if (!columns.parameters.enableAtmosphere) {
+        return false;
+    }
+    if (columns.atmosphere.totalAtmosphericGasMassKilograms() > 0.0 ||
+        columns.atmosphere.totalPlanetaryVolatileMassKilograms() > 0.0) {
+        return true;
+    }
+    const std::uint32_t count = columns.columnCount();
+    for (std::uint32_t columnIndex = 0U; columnIndex < count; ++columnIndex) {
+        if (columns.surfaceTemperatureKelvin[columnIndex] > hotSilicateRockRainTemperatureThresholdKelvin ||
+            columns.crustTemperatureKelvin[columnIndex] > hotSilicateRockRainTemperatureThresholdKelvin) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Reconciles ImpactCraterCatalog cellSurfaceGenerationId solid/molten parity after deferred post-catalog thermal
+// evolution so no solidified cell ends a committed step with an odd/molten generation identifier, and any remelted
+// cell clears stale solid crater tracks, burial fluence bounds, per-band mesoscale tracks, and molten-host macro
+// craters while advancing cleanly to an odd molten generation.
+[[nodiscard]] std::expected<void, std::string> synchronizeSurfaceGenerationParityAfterThermal(
+    planetColumns::PlanetColumns& columns, core::WorkQueue* workQueue) {
+    if (!columns.grid) {
+        return {};
+    }
+    const auto& grid = *columns.grid;
+    const std::uint32_t cellCount = columns.columnCount();
+    auto& catalog = columns.impactCraters;
+    if (cellCount == 0U || catalog.cellSurfaceGenerationId.size() != cellCount) {
+        return {};
+    }
+    const bool hasBandFluence = catalog.cellMesoscaleBandFluencePerSquareKilometer.size() == cellCount;
+    const bool hasBandReferenceFluence =
+        catalog.cellMesoscaleBandReferenceFluencePerSquareKilometer.size() == cellCount;
+    const bool hasBandHistoryTracks = catalog.cellMesoscaleBandHistoryTracks.size() == cellCount;
+    const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
+    const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
+    std::array<std::uint8_t, planetColumns::deterministicStackChunkCapacity> stackChunkRemeltedFlags{};
+    std::vector<std::uint8_t> heapChunkRemeltedFlags;
+    std::uint8_t* chunkRemeltedFlags = stackChunkRemeltedFlags.data();
+    if (chunkCount > planetColumns::deterministicStackChunkCapacity) {
+        heapChunkRemeltedFlags.assign(chunkCount, 0U);
+        chunkRemeltedFlags = heapChunkRemeltedFlags.data();
+    } else {
+        std::fill_n(chunkRemeltedFlags, chunkCount, 0U);
+    }
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, chunkSize, workQueue,
+        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            bool chunkHasRemeltedCell = false;
+            for (std::size_t index = beginIndex; index < endIndex; ++index) {
+                const auto cellIndex = static_cast<std::uint32_t>(index);
+                const double competence = columnImpacts::computeColumnSolidCrustCompetence(columns, cellIndex);
+                const std::uint32_t generation = catalog.cellSurfaceGenerationId[cellIndex];
+                if (competence > 0.0) {
+                    if ((generation & 1U) != 0U) {
+                        catalog.cellSurfaceGenerationId[cellIndex] = generation + 1U;
+                    }
+                } else if ((generation & 1U) == 0U) {
+                    const auto& cellDirection = grid.cellDirections[cellIndex];
+                    catalog.cellImpactFluencePerSquareKilometer[cellIndex] = 0.0F;
+                    catalog.cellImpactBurialDepthMeters[cellIndex] = 0.0F;
+                    catalog.cellImpactBurialFluenceFloor[cellIndex] = 0.0F;
+                    catalog.cellImpactBurialFluenceCeiling[cellIndex] = 0.0F;
+                    catalog.cellImpactDegradation[cellIndex] = 0.0F;
+                    catalog.cellImpactHistoryTracks[cellIndex] = crustalImpacts::CellImpactHistoryTrack{};
+                    if (hasBandFluence) {
+                        catalog.cellMesoscaleBandFluencePerSquareKilometer[cellIndex].fill(0.0F);
+                    }
+                    if (hasBandReferenceFluence) {
+                        catalog.cellMesoscaleBandReferenceFluencePerSquareKilometer[cellIndex] = 0.0F;
+                    }
+                    if (hasBandHistoryTracks) {
+                        catalog.cellMesoscaleBandHistoryTracks[cellIndex].fill(
+                            crustalImpacts::CellImpactHistoryTrack{});
+                    }
+                    catalog.cellMaterialOriginX[cellIndex] = static_cast<float>(cellDirection.coordinateX);
+                    catalog.cellMaterialOriginY[cellIndex] = static_cast<float>(cellDirection.coordinateY);
+                    catalog.cellMaterialOriginZ[cellIndex] = static_cast<float>(cellDirection.coordinateZ);
+                    catalog.cellSurfaceGenerationId[cellIndex] = generation + 1U;
+                    chunkHasRemeltedCell = true;
+                }
+            }
+            if (chunkHasRemeltedCell) {
+                chunkRemeltedFlags[chunkIndex] = 1U;
+            }
+        });
+
+    bool anyCellRemelted = false;
+    for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+        if (chunkRemeltedFlags[chunkIndex] != 0U) {
+            anyCellRemelted = true;
+            break;
+        }
+    }
+    if (anyCellRemelted && !catalog.macroCraters.empty()) {
+        std::vector<crustalImpacts::ImpactCraterRecord> survivingMacroCraters;
+        survivingMacroCraters.reserve(catalog.macroCraters.size());
+        bool erasedAnyMacroCrater = false;
+        for (std::size_t craterIndex = 0U; craterIndex < catalog.macroCraters.size(); ++craterIndex) {
+            const auto& crater = catalog.macroCraters[craterIndex];
+            if (crater.hostCellIndex < cellCount &&
+                columnImpacts::computeColumnSolidCrustCompetence(columns, crater.hostCellIndex) > 0.0) {
+                survivingMacroCraters.push_back(crater);
+            } else {
+                erasedAnyMacroCrater = true;
+            }
+        }
+        if (erasedAnyMacroCrater) {
+            catalog.macroCraters.clear();
+            for (const auto& crater : survivingMacroCraters) {
+                if (auto appended = catalog.macroCraters.append(crater); !appended) {
+                    return std::unexpected("Post-thermal macro crater compaction failed: " + appended.error());
+                }
+            }
+        }
+    }
+    return {};
+}
+
 [[nodiscard]] std::expected<void, std::string> synchronizeAtmosphericPhasesAfterThermal(
     planetColumns::PlanetColumns& columns, const time::PhysicalInterval& thermalInterval,
     const PlanetStepInputs& inputs, columnAtmosphere::ColumnAtmosphereStepSummary& atmosphereSummaryInOut,
     const char* stageLabel) {
-    if (!columns.parameters.enableAtmosphere) {
+    if (!hasActiveAtmospherePath(columns)) {
         return {};
     }
     const columnTectonics::ColumnTectonicsStepSummary emptyTectonics{};
@@ -439,8 +567,9 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
     while (substepCursor < intervalEnd) {
         const time::ExactSeconds remainingInterval = intervalEnd - substepCursor;
         const double remainingSeconds = remainingInterval.toDouble();
+        const bool atmospherePathActiveAtStart = hasActiveAtmospherePath(result.columns);
         const bool needsRapidAtmosphereSubstep =
-            result.columns.parameters.enableAtmosphere &&
+            atmospherePathActiveAtStart &&
             (hasActiveFluidLidSolidification(result.columns) || requiresThinLithosphereSubwindowing(result.columns) ||
              result.columns.atmosphere.carbonDioxidePartialPressurePascals > 2.0e5) &&
             remainingSeconds > maximumRapidAtmosphereCoupledStepSeconds;
@@ -477,7 +606,7 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
             requiresThinLithosphereSubwindowing(result.columns) &&
             substepInterval.durationSeconds.toDouble() > thinLithosphereSubwindowThresholdSeconds;
         const bool usedSubwindowedThermalBolidePath =
-            (result.columns.parameters.enableBolideBombardment || result.columns.parameters.enableAtmosphere) &&
+            (result.columns.parameters.enableBolideBombardment || atmospherePathActiveAtStart) &&
             ((activeFluidLid && substepInterval.durationSeconds > time::ExactSeconds{1}) || thinLidLongStep);
         const time::ExactSeconds substepHalfDuration =
             time::scaleExactSecondsByFraction(substepInterval.durationSeconds, 1U, 2U);
@@ -493,7 +622,7 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
             while (windowCursor < substepEnd) {
                 const bool currentlyActiveFluidLid = hasActiveFluidLidSolidification(result.columns);
                 const bool currentlyThinLid = requiresThinLithosphereSubwindowing(result.columns);
-                if (result.columns.parameters.enableAtmosphere && windowCursor >= substepMidpoint &&
+                if (hasActiveAtmospherePath(result.columns) && windowCursor >= substepMidpoint &&
                     !currentlyActiveFluidLid && !currentlyThinLid) {
                     const auto remainingEvents = sliceBolideEventsUpTo(substepBolides, bolideCursor, substepEnd);
                     if (!remainingEvents.empty()) {
@@ -662,7 +791,7 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
                     candidateWindowSeconds *= thinLithosphereSubwindowGrowthRatio;
                 }
                 // Land cleanly on substepMidpoint once solid so atmospheric weathering gets the trailing thermal half.
-                if (result.columns.parameters.enableAtmosphere && !currentlyActiveFluidLid &&
+                if (hasActiveAtmospherePath(result.columns) && !currentlyActiveFluidLid &&
                     windowCursor < substepMidpoint && (windowCursor + windowDuration) > substepMidpoint) {
                     windowDuration = substepMidpoint - windowCursor;
                 }
@@ -734,7 +863,7 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
                 .beginSeconds = substepMidpoint,
                 .durationSeconds = substepEnd - substepMidpoint,
             };
-            if (result.columns.parameters.enableAtmosphere) {
+            if (hasActiveAtmospherePath(result.columns)) {
                 deferredSecondThermalHalf = secondHalfInterval;
             } else if (secondHalfInterval.durationSeconds > time::ExactSeconds{0}) {
                 // Airless control runs complete the second thermal half immediately (exact pre-A1 operator order).
@@ -803,11 +932,26 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
         result.fracture.maximumStrainRatePerSecond =
             std::max(result.fracture.maximumStrainRatePerSecond, tectonics->maximumStrainRatePerSecond);
 
-        // Engine 3b (Slice A2): Physical aeolian wind transport & eolian crater abrasion coupled to atmospheric density
-        // and solar boundary-layer dissipation (exact zero-cost vacuum invariance when enableAtmosphere == false).
-        double substepAeolianCraterDiffusivity = 0.0;
-        if (result.columns.parameters.enableAtmosphere && result.columns.atmosphere.surfacePressurePascals > 0.0) {
+        // Engine 4 (Coupled Volatile & Atmosphere Evolution): run right after tectonics so magma-ocean exsolution,
+        // volcanic outgassing, subduction carbonate recycling, weathering, H2O/silicate condensation, and space escape
+        // refresh surfacePressurePascals, surface density, scaleHeightMeters, and condensedSurfaceWaterMassKilograms
+        // BEFORE aeolian wind transport and impact-catalog atmospheric screening/relaxation read them.
+        if (hasActiveAtmospherePath(result.columns)) {
+            auto atmosphereStep = columnAtmosphere::evolveColumnAtmosphere(result.columns, substepInterval, *tectonics,
+                                                                           inputs.cancellation, inputs.workQueue);
+            if (!atmosphereStep) {
+                return std::unexpected("Column atmosphere: " + atmosphereStep.error());
+            }
+            accumulateAtmosphereSummary(result.atmosphere, *atmosphereStep);
             planetColumns::computeColumnIsostasy(result.columns, inputs.workQueue);
+        }
+
+        // Engine 3b (Slice A2): Physical aeolian wind transport & eolian crater abrasion reading the fresh post-
+        // atmosphere surface pressure, air density, albedo, ocean water state, and refreshed isostatic elevation
+        // (exact zero-cost vacuum invariance when enableAtmosphere == false or surfacePressurePascals == 0).
+        double substepAeolianCraterDiffusivity = 0.0;
+        double substepAeolianTransportedMassKilograms = 0.0;
+        if (result.columns.parameters.enableAtmosphere && result.columns.atmosphere.surfacePressurePascals > 0.0) {
             auto aeolian = columnAeolian::evolveColumnAeolian(result.columns, substepInterval, inputs.cancellation,
                                                               inputs.workQueue);
             if (!aeolian) {
@@ -815,12 +959,13 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
             }
             accumulateAeolianSummary(result.aeolian, *aeolian);
             substepAeolianCraterDiffusivity = aeolian->craterAbrasionDiffusivitySquareMetersPerSecond;
+            substepAeolianTransportedMassKilograms = aeolian->transportedCrustMassKilograms;
         } else {
             accumulateAeolianSummary(result.aeolian, columnAeolian::ColumnAeolianStepSummary{});
         }
 
         // Post-tectonics RK2 semi-Lagrangian impact catalog advection, dt-independent resurfacing survival, volcanic
-        // burial, and causal macro-crater relaxation (including aeolian crater abrasion diffusion).
+        // burial, and causal macro-crater relaxation using fresh post-atmosphere screening & aeolian crater abrasion.
         const columnImpacts::ColumnImpactSurfaceResurfacing impactResurfacing{
             .cellStepResurfacingFraction = surfaceResurfacing.cellStepResurfacingFraction,
             .cellStepEruptiveBurialMeters = surfaceResurfacing.cellStepEruptiveBurialMeters,
@@ -833,20 +978,9 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
             return std::unexpected("Column impacts catalog: " + catalogEvolved.error());
         }
 
-        // Engine 4 (Coupled Volatile & Atmosphere Evolution): magma-ocean exsolution, volcanic outgassing tied to
-        // emplaced basalt/felsic masses, subduction carbonate recycling, seafloor & continental carbonate-silicate
-        // weathering, H2O & silicate-vapor condensation with exact latent heat transfer, and XUV/Jeans space escape.
-        if (result.columns.parameters.enableAtmosphere) {
-            auto atmosphereStep = columnAtmosphere::evolveColumnAtmosphere(result.columns, substepInterval, *tectonics,
-                                                                           inputs.cancellation, inputs.workQueue);
-            if (!atmosphereStep) {
-                return std::unexpected("Column atmosphere: " + atmosphereStep.error());
-            }
-            accumulateAtmosphereSummary(result.atmosphere, *atmosphereStep);
-        }
-
         // Complete symmetric Strang thermal half-step AFTER atmospheric CO2/H2O/albedo evolution so surface skin
-        // temperatures and latent heat release reach exact radiative equilibrium with the end-of-substep atmosphere.
+        // temperatures and latent heat release reach exact radiative equilibrium with the end-of-substep atmosphere,
+        // then synchronize lightweight H2O/SiO vapor phases and cellSurfaceGenerationId solid/molten parity.
         if (deferredSecondThermalHalf.durationSeconds > time::ExactSeconds{0}) {
             if (auto thermalSecond = columnThermal::evolveColumnThermal(result.columns, deferredSecondThermalHalf,
                                                                         inputs.cancellation, inputs.workQueue);
@@ -858,6 +992,21 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
                                                                        "Column atmosphere (post-thermal phase sync)");
                 !synced) {
                 return std::unexpected(std::move(synced.error()));
+            }
+            if (auto paritySynced = synchronizeSurfaceGenerationParityAfterThermal(result.columns, inputs.workQueue);
+                !paritySynced) {
+                return std::unexpected(std::move(paritySynced.error()));
+            }
+        } else if (substepAeolianTransportedMassKilograms > 0.0 && hasActiveAtmospherePath(result.columns)) {
+            if (auto synced =
+                    synchronizeAtmosphericPhasesAfterThermal(result.columns, substepInterval, inputs, result.atmosphere,
+                                                             "Column atmosphere (post-aeolian phase sync)");
+                !synced) {
+                return std::unexpected(std::move(synced.error()));
+            }
+            if (auto paritySynced = synchronizeSurfaceGenerationParityAfterThermal(result.columns, inputs.workQueue);
+                !paritySynced) {
+                return std::unexpected(std::move(paritySynced.error()));
             }
         }
 

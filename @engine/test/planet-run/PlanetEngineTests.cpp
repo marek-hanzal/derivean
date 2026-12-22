@@ -128,9 +128,9 @@ bool checkPlanetEngine() {
     const auto* steppedColumns = steppedStatus.snapshot->columns();
     const double expectedMass =
         initialMass + (steppedColumns != nullptr
-                           ? ((steppedColumns->bolideLedger.ironAccretedMassKilograms +
-                               steppedColumns->bolideLedger.silicateAccretedMassKilograms +
-                               steppedColumns->bolideLedger.volatileAccretedMassKilograms) -
+                           ? ((steppedColumns->bolideLedger.totalIronAccretedMassKilograms() +
+                               steppedColumns->bolideLedger.totalSilicateAccretedMassKilograms() +
+                               steppedColumns->bolideLedger.totalVolatileAccretedMassKilograms()) -
                               (steppedColumns->atmosphere.cumulativeEscapedWaterMassKilograms +
                                steppedColumns->atmosphere.cumulativeEscapedCarbonDioxideMassKilograms +
                                steppedColumns->atmosphere.cumulativeEscapedNitrogenMassKilograms +

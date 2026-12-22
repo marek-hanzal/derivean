@@ -1,8 +1,9 @@
-// Cohesive planetary atmospheric escape owner (340 lines): computes Ribas et al. (2005) solar XUV flux, cold-trap-
+// Cohesive planetary atmospheric escape owner (338 lines): computes Ribas et al. (2005) solar XUV flux, cold-trap-
 // gated dt-invariant hydrodynamic H2O escape, energy-bounded thermal Jeans & non-thermal escape (CO2, N2, SiO), and
 // Shuvalov (2009) oblique impact atmospheric blowoff capped by Schlichting, Sari & Yalinewich (2015) tangent-plane cap.
 #pragma once
 
+#include "astronomy/solar/constant/ReferenceSolarConstant.hpp"
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
 #include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
 #include "column-atmosphere/fn/ColumnAtmosphereSurfaceCoupling.hpp"
@@ -30,7 +31,7 @@ namespace derivean::simulation::columnAtmosphere {
     const double effectiveAgeSeconds = std::max(elapsedSeconds, extremeUltravioletSaturationAgeSeconds);
     const double ageRatio = std::clamp(effectiveAgeSeconds / presentAgeSeconds, 1.0e-3, 10.0);
     return modernSolarExtremeUltravioletFluxAtOneAstronomicalUnitWattsPerSquareMeter *
-           (presentSolarConstantWattsPerSquareMeter / 1361.0) *
+           (presentSolarConstantWattsPerSquareMeter / astronomy::referencePresentSolarConstantWattsPerSquareMeter) *
            std::pow(ageRatio, -extremeUltravioletEvolutionPowerLawExponent);
 }
 

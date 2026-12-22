@@ -1,6 +1,6 @@
-// Cohesive incoming bolide stream application and initialization owner (414 lines): initializes ImpactCraterCatalog
-// arrays on PlanetColumns and delivers exact dt-invariant bolides with compensated mass, enthalpy, shock-energy, and
-// linear/angular momentum ledger closure, propagating catalog insertion failures atomically.
+// Cohesive incoming bolide stream application and initialization owner (441 lines): initializes ImpactCraterCatalog
+// arrays on PlanetColumns and delivers exact dt-invariant bolides with Neumaier-compensated mass, enthalpy,
+// thermalized-KE, and linear/angular momentum ledger closure, propagating catalog insertion failures atomically.
 #include "column-impacts/fn/EvolveColumnImpacts.hpp"
 
 #include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
@@ -51,6 +51,9 @@ void initializeColumnImpactCatalog(planetColumns::PlanetColumns& columns) noexce
     catalog.cellImpactBurialFluenceCeiling.assign(cellCount, 0.0F);
     catalog.cellImpactDegradation.assign(cellCount, 0.0F);
     catalog.cellImpactHistoryTracks.assign(cellCount, crustalImpacts::CellImpactHistoryTrack{});
+    catalog.cellMesoscaleBandFluencePerSquareKilometer.assign(cellCount, {});
+    catalog.cellMesoscaleBandReferenceFluencePerSquareKilometer.assign(cellCount, 0.0F);
+    catalog.cellMesoscaleBandHistoryTracks.assign(cellCount, {});
     catalog.cellBakedImpactReliefMeters.assign(cellCount, 0.0F);
     catalog.cellSurfaceGenerationId.resize(cellCount);
     catalog.cellMaterialOriginX.resize(cellCount);
@@ -300,40 +303,62 @@ std::vector<std::int64_t> listExactBolideArrivalWholeSeconds(const planetColumns
     summary.escapedAngularMomentumKilogramMetersSquaredPerSecond = {
         world::combined(escapedAngularX), world::combined(escapedAngularY), world::combined(escapedAngularZ)};
 
-    targetColumns.bolideLedger.incomingMassKilograms += summary.incomingMassKilograms;
-    targetColumns.bolideLedger.coreAccretedMassKilograms += summary.accretedCoreMassKilograms;
-    targetColumns.bolideLedger.ironAccretedMassKilograms += summary.accretedIronMassKilograms;
-    targetColumns.bolideLedger.silicateAccretedMassKilograms += summary.accretedSilicateMassKilograms;
-    targetColumns.bolideLedger.volatileAccretedMassKilograms += summary.accretedVolatileMassKilograms;
-    targetColumns.bolideLedger.escapedMassKilograms += summary.escapedMassKilograms;
-    targetColumns.bolideLedger.atmosphericEscapeMassKilograms += summary.atmosphericEscapeMassKilograms;
-    targetColumns.bolideLedger.incomingEnthalpyJoules += summary.incomingEnthalpyJoules;
-    targetColumns.bolideLedger.atmosphericHeatingEnergyJoules += summary.atmosphericHeatingEnergyJoules;
-    targetColumns.bolideLedger.shockThermalEnergyJoules += summary.shockThermalEnergyJoules;
-    targetColumns.bolideLedger.seismicEnergyJoules += summary.seismicRadiatedEnergyJoules;
-    targetColumns.bolideLedger.ejectaWorkEnergyJoules += summary.ejectaAndExcavationEnergyJoules;
-    targetColumns.bolideLedger.escapedEnergyJoules += summary.escapedEjectaKineticEnergyJoules;
-    targetColumns.bolideLedger.atmosphericEscapeKineticEnergyJoules += summary.atmosphericEscapeKineticEnergyJoules;
-    targetColumns.bolideLedger.deliveredKineticEnergyJoules += summary.deliveredKineticEnergyJoules;
-    targetColumns.bolideLedger.incomingLinearMomentumKilogramMetersPerSecond =
-        core::addVectors(targetColumns.bolideLedger.incomingLinearMomentumKilogramMetersPerSecond,
-                         summary.incomingLinearMomentumKilogramMetersPerSecond);
-    targetColumns.bolideLedger.deliveredLinearMomentumKilogramMetersPerSecond =
-        core::addVectors(targetColumns.bolideLedger.deliveredLinearMomentumKilogramMetersPerSecond,
-                         summary.deliveredLinearMomentumKilogramMetersPerSecond);
-    targetColumns.bolideLedger.escapedLinearMomentumKilogramMetersPerSecond =
-        core::addVectors(targetColumns.bolideLedger.escapedLinearMomentumKilogramMetersPerSecond,
-                         summary.escapedLinearMomentumKilogramMetersPerSecond);
-    targetColumns.bolideLedger.escapedLinearMomentumBoundKilogramMetersPerSecond +=
-        summary.escapedLinearMomentumBoundKilogramMetersPerSecond;
-    targetColumns.bolideLedger.incomingAngularMomentumKilogramMetersSquaredPerSecond =
-        core::addVectors(targetColumns.bolideLedger.incomingAngularMomentumKilogramMetersSquaredPerSecond,
+    auto& ledger = targetColumns.bolideLedger;
+    planetColumns::accumulateCompensatedScalar(ledger.incomingMassKilograms, ledger.incomingMassCompensationKilograms,
+                                               summary.incomingMassKilograms);
+    planetColumns::accumulateCompensatedScalar(ledger.coreAccretedMassKilograms,
+                                               ledger.coreAccretedMassCompensationKilograms,
+                                               summary.accretedCoreMassKilograms);
+    planetColumns::accumulateCompensatedScalar(ledger.ironAccretedMassKilograms,
+                                               ledger.ironAccretedMassCompensationKilograms,
+                                               summary.accretedIronMassKilograms);
+    planetColumns::accumulateCompensatedScalar(ledger.silicateAccretedMassKilograms,
+                                               ledger.silicateAccretedMassCompensationKilograms,
+                                               summary.accretedSilicateMassKilograms);
+    planetColumns::accumulateCompensatedScalar(ledger.volatileAccretedMassKilograms,
+                                               ledger.volatileAccretedMassCompensationKilograms,
+                                               summary.accretedVolatileMassKilograms);
+    planetColumns::accumulateCompensatedScalar(ledger.escapedMassKilograms, ledger.escapedMassCompensationKilograms,
+                                               summary.escapedMassKilograms);
+    planetColumns::accumulateCompensatedScalar(ledger.atmosphericEscapeMassKilograms,
+                                               ledger.atmosphericEscapeMassCompensationKilograms,
+                                               summary.atmosphericEscapeMassKilograms);
+    planetColumns::accumulateCompensatedScalar(ledger.incomingEnthalpyJoules, ledger.incomingEnthalpyCompensationJoules,
+                                               summary.incomingEnthalpyJoules);
+    planetColumns::accumulateCompensatedScalar(ledger.atmosphericHeatingEnergyJoules,
+                                               ledger.atmosphericHeatingEnergyCompensationJoules,
+                                               summary.atmosphericHeatingEnergyJoules);
+    planetColumns::accumulateCompensatedScalar(
+        ledger.shockThermalEnergyJoules, ledger.shockThermalEnergyCompensationJoules, summary.shockThermalEnergyJoules);
+    planetColumns::accumulateCompensatedScalar(ledger.seismicEnergyJoules, ledger.seismicEnergyCompensationJoules,
+                                               summary.seismicRadiatedEnergyJoules);
+    planetColumns::accumulateCompensatedScalar(ledger.ejectaWorkEnergyJoules, ledger.ejectaWorkEnergyCompensationJoules,
+                                               summary.ejectaAndExcavationEnergyJoules);
+    planetColumns::accumulateCompensatedScalar(ledger.escapedEnergyJoules, ledger.escapedEnergyCompensationJoules,
+                                               summary.escapedEjectaKineticEnergyJoules);
+    planetColumns::accumulateCompensatedScalar(ledger.atmosphericEscapeKineticEnergyJoules,
+                                               ledger.atmosphericEscapeKineticEnergyCompensationJoules,
+                                               summary.atmosphericEscapeKineticEnergyJoules);
+    planetColumns::accumulateCompensatedScalar(ledger.deliveredKineticEnergyJoules,
+                                               ledger.deliveredKineticEnergyCompensationJoules,
+                                               summary.deliveredKineticEnergyJoules);
+    ledger.incomingLinearMomentumKilogramMetersPerSecond = core::addVectors(
+        ledger.incomingLinearMomentumKilogramMetersPerSecond, summary.incomingLinearMomentumKilogramMetersPerSecond);
+    ledger.deliveredLinearMomentumKilogramMetersPerSecond = core::addVectors(
+        ledger.deliveredLinearMomentumKilogramMetersPerSecond, summary.deliveredLinearMomentumKilogramMetersPerSecond);
+    ledger.escapedLinearMomentumKilogramMetersPerSecond = core::addVectors(
+        ledger.escapedLinearMomentumKilogramMetersPerSecond, summary.escapedLinearMomentumKilogramMetersPerSecond);
+    planetColumns::accumulateCompensatedScalar(ledger.escapedLinearMomentumBoundKilogramMetersPerSecond,
+                                               ledger.escapedLinearMomentumBoundCompensationKilogramMetersPerSecond,
+                                               summary.escapedLinearMomentumBoundKilogramMetersPerSecond);
+    ledger.incomingAngularMomentumKilogramMetersSquaredPerSecond =
+        core::addVectors(ledger.incomingAngularMomentumKilogramMetersSquaredPerSecond,
                          summary.incomingAngularMomentumKilogramMetersSquaredPerSecond);
-    targetColumns.bolideLedger.deliveredAngularMomentumKilogramMetersSquaredPerSecond =
-        core::addVectors(targetColumns.bolideLedger.deliveredAngularMomentumKilogramMetersSquaredPerSecond,
+    ledger.deliveredAngularMomentumKilogramMetersSquaredPerSecond =
+        core::addVectors(ledger.deliveredAngularMomentumKilogramMetersSquaredPerSecond,
                          summary.deliveredAngularMomentumKilogramMetersSquaredPerSecond);
-    targetColumns.bolideLedger.escapedAngularMomentumKilogramMetersSquaredPerSecond =
-        core::addVectors(targetColumns.bolideLedger.escapedAngularMomentumKilogramMetersSquaredPerSecond,
+    ledger.escapedAngularMomentumKilogramMetersSquaredPerSecond =
+        core::addVectors(ledger.escapedAngularMomentumKilogramMetersSquaredPerSecond,
                          summary.escapedAngularMomentumKilogramMetersSquaredPerSecond);
 
     targetCatalog.cumulativeBolideCount += summary.incomingBolideCount;

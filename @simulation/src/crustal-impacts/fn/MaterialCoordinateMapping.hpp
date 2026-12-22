@@ -1,6 +1,6 @@
-// Cohesive material-bound impact coordinate mapping & monotonic arrival-fluence cohort history header (873 lines):
-// owns minimal SO(3) rotations, 1-ring surface generation enumeration, forward/inverse Lagrangian maps, exact
-// post-arrival burial & unclamped degradation optical-depth cohort queries (K1), and baked relief sampling.
+// Cohesive material-bound impact coordinate mapping & monotonic arrival-fluence cohort history header (942 lines):
+// owns minimal SO(3) rotations, 1-ring surface generation enumeration, forward/inverse Lagrangian maps, per-band
+// fluence & post-arrival burial/optical-depth cohort queries (K1), and baked relief sampling.
 #pragma once
 
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
@@ -45,6 +45,48 @@ namespace derivean::simulation::crustalImpacts {
 [[nodiscard]] inline std::uint32_t readCellSurfaceGenerationId(const ImpactCraterCatalog& catalog,
                                                                std::uint32_t cellIndex) noexcept {
     return cellIndex < catalog.cellSurfaceGenerationId.size() ? catalog.cellSurfaceGenerationId[cellIndex] : 0U;
+}
+
+// Returns true when per-band mesoscale fluence and history arrays are present and synchronized with the cell's scalar
+// cellImpactFluencePerSquareKilometer (detects external manual scalar overrides in tests so fallback stays exact).
+[[nodiscard]] inline bool hasCellSynchronizedMesoscaleBandData(const ImpactCraterCatalog& catalog,
+                                                               std::uint32_t cellIndex) noexcept {
+    return cellIndex < catalog.cellImpactFluencePerSquareKilometer.size() &&
+           cellIndex < catalog.cellMesoscaleBandFluencePerSquareKilometer.size() &&
+           cellIndex < catalog.cellMesoscaleBandReferenceFluencePerSquareKilometer.size() &&
+           catalog.cellImpactFluencePerSquareKilometer[cellIndex] ==
+               catalog.cellMesoscaleBandReferenceFluencePerSquareKilometer[cellIndex];
+}
+
+// Reads the authoritative transmitted fluence [N(>=1 km)/km^2 equivalent] for a single mesoscale diameter band
+// (falling back cleanly to scalar cellImpactFluencePerSquareKilometer on legacy or manually overridden catalogs).
+[[nodiscard]] inline double readCellMesoscaleBandFluence(const ImpactCraterCatalog& catalog, std::uint32_t cellIndex,
+                                                         std::uint32_t bandIndex) noexcept {
+    if (bandIndex < mesoscaleBandCount && hasCellSynchronizedMesoscaleBandData(catalog, cellIndex)) {
+        return std::max(static_cast<double>(catalog.cellMesoscaleBandFluencePerSquareKilometer[cellIndex][bandIndex]),
+                        0.0);
+    }
+    return cellIndex < catalog.cellImpactFluencePerSquareKilometer.size()
+               ? std::max(static_cast<double>(catalog.cellImpactFluencePerSquareKilometer[cellIndex]), 0.0)
+               : 0.0;
+}
+
+// Returns the maximum active fluence across the scalar reference channel and all 5 mesoscale bands at cellIndex.
+[[nodiscard]] inline double readCellMaximumActiveFluence(const ImpactCraterCatalog& catalog,
+                                                         std::uint32_t cellIndex) noexcept {
+    double maximumFluence =
+        cellIndex < catalog.cellImpactFluencePerSquareKilometer.size()
+            ? std::max(static_cast<double>(catalog.cellImpactFluencePerSquareKilometer[cellIndex]), 0.0)
+            : 0.0;
+    if (hasCellSynchronizedMesoscaleBandData(catalog, cellIndex)) {
+        for (std::uint32_t bandIndex = 0U; bandIndex < mesoscaleBandCount; ++bandIndex) {
+            maximumFluence = std::max(
+                maximumFluence,
+                std::max(static_cast<double>(catalog.cellMesoscaleBandFluencePerSquareKilometer[cellIndex][bandIndex]),
+                         0.0));
+        }
+    }
+    return maximumFluence;
 }
 
 // Appends a monotonic arrival-fluence cohort knot (fluence, cumulativeBurialDepthMeters, cumulativeOpticalDepth) to a
@@ -314,6 +356,31 @@ inline void evaluateBurialAndDegradationForArrivalFluence(const ImpactCraterCata
     degradationFractionOut = evaluateDegradationForArrivalFluence(catalog, cellIndex, arrivalFluence);
 }
 
+// Per-band cohort burial [m] and degradation fraction D(F_arrival) in [0, 1] reflecting band-radius-scaled aeolian
+// abrasion and viscoelastic relaxation, falling back seamlessly to overall cellImpactHistoryTracks when unsynchronized.
+inline void evaluateBurialAndDegradationForBandArrivalFluence(const ImpactCraterCatalog& catalog,
+                                                              std::uint32_t cellIndex, std::uint32_t bandIndex,
+                                                              double arrivalFluence, double& burialFillMetersOut,
+                                                              double& degradationFractionOut) noexcept {
+    if (bandIndex < mesoscaleBandCount && hasCellSynchronizedMesoscaleBandData(catalog, cellIndex) &&
+        cellIndex < catalog.cellMesoscaleBandHistoryTracks.size() &&
+        catalog.cellMesoscaleBandHistoryTracks[cellIndex][bandIndex].knotCount >= 1U) {
+        double postArrivalOpticalDepth = 0.0;
+        evaluateCellImpactHistoryTrackAtArrival(catalog.cellMesoscaleBandHistoryTracks[cellIndex][bandIndex],
+                                                arrivalFluence, burialFillMetersOut, postArrivalOpticalDepth);
+        if (!(postArrivalOpticalDepth > 0.0)) {
+            degradationFractionOut = 0.0;
+        } else if (postArrivalOpticalDepth >= 40.0) {
+            degradationFractionOut = 1.0;
+        } else {
+            degradationFractionOut = std::clamp(-std::expm1(-postArrivalOpticalDepth), 0.0, 1.0);
+        }
+        return;
+    }
+    evaluateBurialAndDegradationForArrivalFluence(catalog, cellIndex, arrivalFluence, burialFillMetersOut,
+                                                  degradationFractionOut);
+}
+
 inline constexpr double mesoscaleGardeningFadeStartSaturationMultiple = 0.5;
 inline constexpr double mesoscaleGardeningHorizonSaturationMultiple = 2.0;
 inline constexpr std::uint32_t mesoscaleSlotsPerFluenceBin = 6U;
@@ -345,7 +412,8 @@ inline constexpr std::size_t maximumOneRingActiveFluenceBinCount = 32U;
 [[nodiscard]] inline std::uint32_t collectOneRingActiveFluenceBins(
     const world::voronoiSphere::VoronoiSphereGrid& surfaceGrid, const ImpactCraterCatalog& catalog,
     std::uint32_t nearestCellIndex, std::uint32_t generationId, double saturationFluence,
-    std::array<std::uint64_t, maximumOneRingActiveFluenceBinCount>& activeBinsOut) noexcept {
+    std::array<std::uint64_t, maximumOneRingActiveFluenceBinCount>& activeBinsOut,
+    std::uint32_t bandIndex = mesoscaleBandCount) noexcept {
     std::uint32_t count = 0U;
     if (!(saturationFluence > 0.0) || nearestCellIndex >= surfaceGrid.totalCellCount ||
         catalog.cellImpactFluencePerSquareKilometer.size() != surfaceGrid.totalCellCount) {
@@ -357,7 +425,7 @@ inline constexpr std::size_t maximumOneRingActiveFluenceBinCount = 32U;
             readCellSurfaceGenerationId(catalog, cellIndex) != generationId) {
             return;
         }
-        const double cellFluence = static_cast<double>(catalog.cellImpactFluencePerSquareKilometer[cellIndex]);
+        const double cellFluence = readCellMesoscaleBandFluence(catalog, cellIndex, bandIndex);
         if (!(cellFluence > 0.0)) {
             return;
         }
@@ -394,8 +462,8 @@ inline constexpr std::size_t maximumOneRingActiveFluenceBinCount = 32U;
                                                             const ImpactCraterCatalog& catalog,
                                                             std::uint32_t nearestCellIndex,
                                                             std::uint32_t generationIdentifier,
-                                                            double saturationFluence,
-                                                            std::uint64_t targetBinIndex) noexcept {
+                                                            double saturationFluence, std::uint64_t targetBinIndex,
+                                                            std::uint32_t bandIndex = mesoscaleBandCount) noexcept {
     if (!(saturationFluence > 0.0) || nearestCellIndex >= surfaceGrid.totalCellCount ||
         catalog.cellImpactFluencePerSquareKilometer.size() != surfaceGrid.totalCellCount) {
         return false;
@@ -406,7 +474,7 @@ inline constexpr std::size_t maximumOneRingActiveFluenceBinCount = 32U;
             readCellSurfaceGenerationId(catalog, cellIndex) != generationIdentifier) {
             return false;
         }
-        const double cellFluence = static_cast<double>(catalog.cellImpactFluencePerSquareKilometer[cellIndex]);
+        const double cellFluence = readCellMesoscaleBandFluence(catalog, cellIndex, bandIndex);
         if (!(cellFluence > 0.0)) {
             return false;
         }
@@ -475,7 +543,7 @@ inline constexpr std::size_t maximumOneRingActiveFluenceBinCount = 32U;
     std::uint32_t uniqueCount = 0U;
     const auto tryInsertCellGeneration = [&](std::uint32_t cellIndex) noexcept {
         if (cellIndex >= cellCount || cellIndex >= catalog.cellImpactFluencePerSquareKilometer.size() ||
-            !(catalog.cellImpactFluencePerSquareKilometer[cellIndex] > 0.0F)) {
+            !(readCellMaximumActiveFluence(catalog, cellIndex) > 0.0)) {
             return;
         }
         const std::uint32_t generation = catalog.cellSurfaceGenerationId[cellIndex];

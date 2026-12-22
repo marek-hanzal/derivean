@@ -1,8 +1,8 @@
-// Cohesive region-hoisted impact crater gather & evaluator (~1014 lines): collects a strict conservative superset of
-// overlapping explicit macro craters and material-bound mesoscale craters once per surface chunk, clipmap tile, or
-// collision tile using exact same-face 2D tile-box hoisting (under tectonic shear) or 3x3 cross-face tile unions with
-// overflow fallback, and applies exact per-vertex material-space & 1-ring gating after 32-byte SoA bounding-sphere
-// culling so every vertex achieves exact parity with evaluateImpactCraterCatalogAtDirection.
+// Cohesive region-hoisted impact crater gather & evaluator (1,035 lines): collects a strict conservative superset of
+// overlapping explicit macro craters and per-band material-bound mesoscale craters once per surface chunk, clipmap
+// tile, or collision tile using exact same-face 2D tile-box hoisting (under tectonic shear) or 3x3 cross-face tile
+// unions with overflow fallback, and applies exact per-vertex material-space & 1-ring gating after 32-byte SoA
+// bounding-sphere culling so every vertex achieves exact parity with evaluateImpactCraterCatalogAtDirection.
 #pragma once
 
 #include "crustal-impacts/fn/EvaluateImpactCraterCatalog.hpp"
@@ -287,7 +287,7 @@ inline void prepareRegionalImpactCraterSet(const world::voronoiSphere::VoronoiSp
     bool generationOverflow = false;
     const auto recordCellAndGeneration = [&](std::uint32_t candidateCell) noexcept {
         if (candidateCell >= surfaceGrid.totalCellCount ||
-            !(catalog.cellImpactFluencePerSquareKilometer[candidateCell] > 0.0F)) {
+            !(readCellMaximumActiveFluence(catalog, candidateCell) > 0.0)) {
             return;
         }
         const std::uint32_t candidateGeneration = readCellSurfaceGenerationId(catalog, candidateCell);
@@ -323,14 +323,14 @@ inline void prepareRegionalImpactCraterSet(const world::voronoiSphere::VoronoiSp
         if (queryCell >= surfaceGrid.totalCellCount) {
             return false;
         }
-        if (catalog.cellImpactFluencePerSquareKilometer[queryCell] > 0.0F &&
+        if (readCellMaximumActiveFluence(catalog, queryCell) > 0.0 &&
             readCellSurfaceGenerationId(catalog, queryCell) == generationIdentifier) {
             return true;
         }
         const std::uint8_t neighborCount = std::min<std::uint8_t>(surfaceGrid.cellPolygonVertexCounts[queryCell], 6U);
         for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
             const std::uint32_t neighbor = surfaceGrid.cellNeighborIndices[queryCell][slot];
-            if (neighbor < surfaceGrid.totalCellCount && catalog.cellImpactFluencePerSquareKilometer[neighbor] > 0.0F &&
+            if (neighbor < surfaceGrid.totalCellCount && readCellMaximumActiveFluence(catalog, neighbor) > 0.0 &&
                 readCellSurfaceGenerationId(catalog, neighbor) == generationIdentifier) {
                 return true;
             }
@@ -533,6 +533,21 @@ inline void prepareRegionalImpactCraterSet(const world::voronoiSphere::VoronoiSp
         if (gridResolution == 0U) {
             continue;
         }
+        double maximumRegionBandFluence = 0.0;
+        for (std::uint32_t cellSlot = 0U; cellSlot < uniqueCellCount; ++cellSlot) {
+            const std::uint32_t cellIndex = uniqueRegionCells[cellSlot];
+            if (cellIndex < spatialIndex.cellMaximumOneRingBandFluence.size()) {
+                maximumRegionBandFluence =
+                    std::max(maximumRegionBandFluence,
+                             static_cast<double>(spatialIndex.cellMaximumOneRingBandFluence[cellIndex][bandIndex]));
+            } else if (cellIndex < spatialIndex.cellMaximumOneRingFluence.size()) {
+                maximumRegionBandFluence = std::max(
+                    maximumRegionBandFluence, static_cast<double>(spatialIndex.cellMaximumOneRingFluence[cellIndex]));
+            }
+        }
+        if (!(maximumRegionBandFluence > 0.0)) {
+            continue;
+        }
         const std::size_t bandStartCraterCount = regionSetOut.mesoscaleCraters.size();
         const double resolutionDouble = static_cast<double>(gridResolution);
         const MesoscaleBandTileMetrics metrics =
@@ -552,9 +567,9 @@ inline void prepareRegionalImpactCraterSet(const world::voronoiSphere::VoronoiSp
             std::uint32_t activeFluenceBinCount = 0U;
             for (std::uint32_t cellSlot = 0U; cellSlot < uniqueCellCount && !bandOverflowed; ++cellSlot) {
                 std::array<std::uint64_t, maximumOneRingActiveFluenceBinCount> cellBins{};
-                const std::uint32_t cellBinCount =
-                    collectOneRingActiveFluenceBins(surfaceGrid, catalog, uniqueRegionCells[cellSlot],
-                                                    generationIdentifier, metrics.saturationFluence, cellBins);
+                const std::uint32_t cellBinCount = collectOneRingActiveFluenceBins(
+                    surfaceGrid, catalog, uniqueRegionCells[cellSlot], generationIdentifier, metrics.saturationFluence,
+                    cellBins, bandIndex);
                 for (std::uint32_t binSlot = 0U; binSlot < cellBinCount; ++binSlot) {
                     bool present = false;
                     for (std::uint32_t existing = 0U; existing < activeFluenceBinCount; ++existing) {
@@ -682,7 +697,7 @@ inline void prepareRegionalImpactCraterSet(const world::voronoiSphere::VoronoiSp
             for (std::uint32_t tileCursor = 0U; tileCursor < uniqueTileCount; ++tileCursor) {
                 const auto& tile = uniqueTiles[tileCursor];
                 forEachActiveMesoscaleTileSlot(
-                    tile, generationSeed, bandIndex, activeBinSpan, metrics.saturationFluence, maximumRegionFluence,
+                    tile, generationSeed, bandIndex, activeBinSpan, metrics.saturationFluence, maximumRegionBandFluence,
                     [&](std::uint64_t binIndex, double arrivalFluence, std::uint64_t hashFirst, std::uint64_t hashThird,
                         double craterScaledU, double craterScaledV) {
                         double boxDistanceSquared = 0.0;
@@ -771,7 +786,7 @@ inline void prepareRegionalImpactCraterSet(const world::voronoiSphere::VoronoiSp
                                 surfaceGrid, catalog, spatialIndex, craterMaterialCenter, craterWorldCenter,
                                 generationIdentifier, witnessCellIndex, arrivalFluence, metrics.saturationFluence,
                                 hashFourth, diameterMeters, impactAngleRadians, gravityMetersPerSecondSquared,
-                                synthesized, preparedGeometry, burialFillMeters)) {
+                                synthesized, preparedGeometry, burialFillMeters, bandIndex)) {
                             return;
                         }
                         appendBound(regionSetOut.mesoscaleBounds, preparedGeometry);
@@ -791,6 +806,7 @@ inline void prepareRegionalImpactCraterSet(const world::voronoiSphere::VoronoiSp
                             .saturationFluence = metrics.saturationFluence,
                             .fluenceBinIndex = binIndex,
                             .surfaceGenerationIdentifier = generationIdentifier,
+                            .bandIndex = bandIndex,
                             .gridResolution = gridResolution,
                             .tileX = tile.tileX,
                             .tileY = tile.tileY,
@@ -905,12 +921,18 @@ inline void prepareRegionalImpactCraterSet(const world::voronoiSphere::VoronoiSp
 
     const auto passesExactMesoscaleSelection = [&](const PreparedRegionalCrater& candidate) noexcept -> bool {
         if (!regionSet.homogeneousOneRing || nearestCellIndex != regionSet.homogeneousCellIndex) {
-            if (!(maximumLocalFluence > 0.0) || candidate.arrivalFluence >= maximumLocalFluence) {
+            const double maximumBandLocalFluence =
+                (nearestCellIndex < spatialIndex.cellMaximumOneRingBandFluence.size() &&
+                 candidate.bandIndex < mesoscaleBandCount)
+                    ? static_cast<double>(
+                          spatialIndex.cellMaximumOneRingBandFluence[nearestCellIndex][candidate.bandIndex])
+                    : maximumLocalFluence;
+            if (!(maximumBandLocalFluence > 0.0) || candidate.arrivalFluence >= maximumBandLocalFluence) {
                 return false;
             }
             if (!hasOneRingGenerationAndFluenceBin(surfaceGrid, catalog, nearestCellIndex,
                                                    candidate.surfaceGenerationIdentifier, candidate.saturationFluence,
-                                                   candidate.fluenceBinIndex)) {
+                                                   candidate.fluenceBinIndex, candidate.bandIndex)) {
                 return false;
             }
         }

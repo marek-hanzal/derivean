@@ -9,6 +9,7 @@
 #include "astronomy/fn/TidalSpin.hpp"
 #include "astronomy/solar/constant/OrbitalRevolutionRadians.hpp"
 #include "astronomy/solar/fn/ComputeRightAscensionReduction.hpp"
+#include "astronomy/solar/fn/EvaluateGoughSolarConstant.hpp"
 #include "lunar-orbit/fn/EvaluateLunarOrbit.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "solar-corona/fn/EvaluateSolarCorona.hpp"
@@ -38,13 +39,13 @@ PlanetaryAstronomyState evaluatePlanetaryGeometry(const PlanetaryOrbitConfigurat
         addDoubleDouble(initialEpochAgeDoubleDouble, elapsedSecondsDoubleDouble);
     state.geologicalAgeSeconds = toDoubleValue(geologicalAgeDoubleDouble);
 
-    // Gough (1981) continuous main-sequence solar luminosity evolution: S(t) = S_now / (1 + 0.4 * (1 - t / t_sun)).
-    const double normalizedSolarAge =
-        state.geologicalAgeSeconds / std::max(configuration.solarMainSequenceAgeSeconds, 1.0);
-    const double goughFactor = std::max(0.1, 1.0 + 0.4 * (1.0 - normalizedSolarAge));
+    // Gough (1981) continuous main-sequence solar luminosity evolution with unified normalized-age clamp [0.0, 1.5].
     state.referenceSolarIrradianceWattsPerSquareMeter =
-        configuration.enableSolarInsolation ? (configuration.presentSolarConstantWattsPerSquareMeter / goughFactor)
-                                            : 0.0;
+        configuration.enableSolarInsolation
+            ? evaluateGoughSolarConstantWattsPerSquareMeter(configuration.presentSolarConstantWattsPerSquareMeter,
+                                                            state.geologicalAgeSeconds,
+                                                            configuration.solarMainSequenceAgeSeconds)
+            : 0.0;
 
     // Unified 106-bit double-word tidal spin & orbital phase evaluation (#132):
     // Combining (epochSeconds, localSeconds) via exact Knuth TwoSum makes wrapped spin phase,

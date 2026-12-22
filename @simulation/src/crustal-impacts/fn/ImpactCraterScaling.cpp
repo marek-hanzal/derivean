@@ -1,6 +1,6 @@
-// Cohesive crater morphometry quadrature & unified broken power-law impact flux scaling (388 lines): exact Brown
+// Cohesive crater morphometry quadrature & unified broken power-law impact flux scaling (398 lines): exact Brown
 // (2002) scaling below 100 m joined continuously in cumulative rate to Stuart & Binzel (2004) / Neukum (2001) above,
-// with exact Gauss-Legendre linearity factorization for complex and peak-ring crater dimensions (< 1e-14 residual).
+// Safronov gravitational focusing relative to Earth, and exact Gauss-Legendre linearity factorization (< 1e-14).
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
 
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
@@ -127,7 +127,8 @@ struct ComplexCraterBasisIntegrals {
 // where dA = a * b * u * du * dpsi == R_rim^2 * u * du * dpsi (8 azimuthal samples integrate harmonics <= degree 3).
 [[nodiscard]] double integrateCraterVolumeCubicMeters(const ImpactCraterRecord& crater, bool positiveOnly,
                                                       double surfaceGravityMetersPerSecondSquared) noexcept {
-    const PreparedObliqueCraterGeometry geometry = prepareObliqueCraterGeometry(crater);
+    const PreparedObliqueCraterGeometry geometry =
+        prepareObliqueCraterGeometry(crater, surfaceGravityMetersPerSecondSquared);
     if (!(geometry.rimRadiusMeters > 0.0)) {
         return 0.0;
     }
@@ -294,51 +295,60 @@ double integrateBombardmentChronologySeconds(double beginSeconds, double endSeco
 }
 
 double evaluateProjectileDifferentialFluxPerMeterPerSecond(double projectileDiameterMeters, double planetAgeSeconds,
-                                                           double planetRadiusMeters) noexcept {
+                                                           double planetRadiusMeters,
+                                                           double escapeVelocityMetersPerSecond) noexcept {
     if (!(projectileDiameterMeters > 0.0) || !(planetRadiusMeters > 0.0) || !std::isfinite(projectileDiameterMeters) ||
         !std::isfinite(planetRadiusMeters)) {
         return 0.0;
     }
     const double areaRatio =
         (4.0 * std::numbers::pi * planetRadiusMeters * planetRadiusMeters) / earthReferenceSurfaceAreaSquareMeters;
+    const double gravitationalFocusingFactor =
+        computeGravitationalFocusingFactorRelativeToEarth(escapeVelocityMetersPerSecond);
     const double slope = projectileDiameterMeters <= bolideSizeFrequencyBreakDiameterMeters
                              ? bolideDiameterCumulativeSlope
                              : largeBolideDiameterCumulativeSlope;
     const double modernDifferentialRate = modernEarthCumulativeRateCoefficientPerSecond() * slope *
                                           evaluateModernEarthNormalizedCumulativeRate(projectileDiameterMeters) /
                                           projectileDiameterMeters;
-    return modernDifferentialRate * areaRatio * computeBombardmentChronologyFactor(planetAgeSeconds);
+    return modernDifferentialRate * areaRatio * gravitationalFocusingFactor *
+           computeBombardmentChronologyFactor(planetAgeSeconds);
 }
 
 double integrateExpectedProjectileImpactCount(double minimumProjectileDiameterMeters,
                                               double maximumProjectileDiameterMeters, double beginSeconds,
-                                              double endSeconds, double planetRadiusMeters) noexcept {
+                                              double endSeconds, double planetRadiusMeters,
+                                              double escapeVelocityMetersPerSecond) noexcept {
     if (!(minimumProjectileDiameterMeters > 0.0) ||
         !(maximumProjectileDiameterMeters > minimumProjectileDiameterMeters) || !(planetRadiusMeters > 0.0)) {
         return 0.0;
     }
     const double areaRatio =
         (4.0 * std::numbers::pi * planetRadiusMeters * planetRadiusMeters) / earthReferenceSurfaceAreaSquareMeters;
+    const double gravitationalFocusingFactor =
+        computeGravitationalFocusingFactorRelativeToEarth(escapeVelocityMetersPerSecond);
     const double cumulativeSpan = evaluateModernEarthNormalizedCumulativeRate(minimumProjectileDiameterMeters) -
                                   evaluateModernEarthNormalizedCumulativeRate(maximumProjectileDiameterMeters);
     if (!(cumulativeSpan > 0.0)) {
         return 0.0;
     }
-    return modernEarthCumulativeRateCoefficientPerSecond() * cumulativeSpan * areaRatio *
+    return modernEarthCumulativeRateCoefficientPerSecond() * cumulativeSpan * areaRatio * gravitationalFocusingFactor *
            integrateBombardmentChronologySeconds(beginSeconds, endSeconds);
 }
 
-double integrateBombardmentFluencePerSquareKilometer(double beginSeconds, double endSeconds) noexcept {
-    const double earthOneKilometerCount = integrateExpectedProjectileImpactCount(
+double integrateBombardmentFluencePerSquareKilometer(double beginSeconds, double endSeconds,
+                                                     double escapeVelocityMetersPerSecond) noexcept {
+    const double focusedOneKilometerCount = integrateExpectedProjectileImpactCount(
         nominalOneKilometerCraterProjectileDiameterMeters, maximumExplicitBolideDiameterMeters, beginSeconds,
-        endSeconds, earthReferenceRadiusMeters);
-    return earthOneKilometerCount / earthReferenceSurfaceAreaSquareKilometers;
+        endSeconds, earthReferenceRadiusMeters, escapeVelocityMetersPerSecond);
+    return focusedOneKilometerCount / earthReferenceSurfaceAreaSquareKilometers;
 }
 
-double integrateExpectedMacroImpactCount(double beginSeconds, double endSeconds, double planetRadiusMeters) noexcept {
+double integrateExpectedMacroImpactCount(double beginSeconds, double endSeconds, double planetRadiusMeters,
+                                         double escapeVelocityMetersPerSecond) noexcept {
     return integrateExpectedProjectileImpactCount(minimumExplicitBolideDiameterMeters,
                                                   maximumExplicitBolideDiameterMeters, beginSeconds, endSeconds,
-                                                  planetRadiusMeters);
+                                                  planetRadiusMeters, escapeVelocityMetersPerSecond);
 }
 
 double samplePowerLawCraterDiameterMeters(double uniformUnitSample, double minimumDiameterMeters,

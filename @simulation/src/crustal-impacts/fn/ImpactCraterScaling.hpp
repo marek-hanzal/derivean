@@ -39,7 +39,7 @@ struct VolumeConservingCraterDimensions {
     return evaluateCubicSmoothstep(-0.5, 1.0, logRatio);
 }
 
-// Computes exact volume-conserving bowl depth, rim height, and central uplift for any diameter [40 m, 300 km]
+// Computes exact volume-conserving bowl depth, rim height, and central uplift for any diameter [40 m, 0.45 * R_planet]
 // and gravity using high-order Gauss-Legendre radial integration (relative volume residual < 1e-11).
 [[nodiscard]] VolumeConservingCraterDimensions computeVolumeConservingCraterDimensions(
     double craterDiameterMeters, double surfaceGravityMetersPerSecondSquared) noexcept;
@@ -73,24 +73,48 @@ struct VolumeConservingCraterDimensions {
                                       -largeBolideDiameterCumulativeSlope);
 }
 
+// Safronov (1969) gravitational focusing factor relative to modern Earth's Neukum/Brown flux reference:
+//   (1 + v_esc^2 / v_infinity^2) / (1 + v_esc,Earth^2 / v_infinity^2)
+// Equals exact 1.0 at Earth reference escape velocity (11,186 m/s) while scaling Moon, Mars, and Super-Earth fluxes.
+[[nodiscard]] inline double computeGravitationalFocusingFactorRelativeToEarth(
+    double escapeVelocityMetersPerSecond) noexcept {
+    if (!std::isfinite(escapeVelocityMetersPerSecond)) {
+        return 1.0;
+    }
+    const double safeEscapeSpeed = std::max(escapeVelocityMetersPerSecond, 0.0);
+    constexpr double approachSpeedSquared =
+        referenceBolideApproachSpeedMetersPerSecond * referenceBolideApproachSpeedMetersPerSecond;
+    constexpr double earthFocusingDenominator =
+        1.0 + (earthReferenceEscapeVelocityMetersPerSecond * earthReferenceEscapeVelocityMetersPerSecond) /
+                  approachSpeedSquared;
+    const double planetFocusingNumerator = 1.0 + (safeEscapeSpeed * safeEscapeSpeed) / approachSpeedSquared;
+    return planetFocusingNumerator / earthFocusingDenominator;
+}
+
 // Evaluates unified broken power-law projectile differential flux d(N_dot)/dL [m^-1 s^-1] combining exact Brown et al.
-// (2002) scaling (< 100 m) with Stuart & Binzel (2004) / Neukum, Ivanov & Hartmann (2001) km-scale scaling (> 100 m).
-[[nodiscard]] double evaluateProjectileDifferentialFluxPerMeterPerSecond(double projectileDiameterMeters,
-                                                                         double planetAgeSeconds,
-                                                                         double planetRadiusMeters) noexcept;
+// (2002) scaling (< 100 m) with Stuart & Binzel (2004) / Neukum, Ivanov & Hartmann (2001) km-scale scaling (> 100 m),
+// scaled by planetary surface area and Safronov gravitational focusing relative to Earth.
+[[nodiscard]] double evaluateProjectileDifferentialFluxPerMeterPerSecond(
+    double projectileDiameterMeters, double planetAgeSeconds, double planetRadiusMeters,
+    double escapeVelocityMetersPerSecond = earthReferenceEscapeVelocityMetersPerSecond) noexcept;
 
 // Integrates expected planetary impact count for any projectile band [minimumDiameter, maximumDiameter] over
 // [beginSeconds, endSeconds] from the unified broken power-law population (exact integral of differential flux).
-[[nodiscard]] double integrateExpectedProjectileImpactCount(double minimumProjectileDiameterMeters,
-                                                            double maximumProjectileDiameterMeters, double beginSeconds,
-                                                            double endSeconds, double planetRadiusMeters) noexcept;
+[[nodiscard]] double integrateExpectedProjectileImpactCount(
+    double minimumProjectileDiameterMeters, double maximumProjectileDiameterMeters, double beginSeconds,
+    double endSeconds, double planetRadiusMeters,
+    double escapeVelocityMetersPerSecond = earthReferenceEscapeVelocityMetersPerSecond) noexcept;
 
-// Integrates cumulative D >= 1 km crater fluence [km^-2] over [beginSeconds, endSeconds] from the unified population.
-[[nodiscard]] double integrateBombardmentFluencePerSquareKilometer(double beginSeconds, double endSeconds) noexcept;
+// Integrates cumulative D >= 1 km crater fluence [km^-2] over [beginSeconds, endSeconds] from the unified population,
+// scaled by Safronov gravitational focusing relative to Earth.
+[[nodiscard]] double integrateBombardmentFluencePerSquareKilometer(
+    double beginSeconds, double endSeconds,
+    double escapeVelocityMetersPerSecond = earthReferenceEscapeVelocityMetersPerSecond) noexcept;
 
 // Integrates expected planetary explicit macro impact count (L = 2.2..30 km) over [beginSeconds, endSeconds].
-[[nodiscard]] double integrateExpectedMacroImpactCount(double beginSeconds, double endSeconds,
-                                                       double planetRadiusMeters) noexcept;
+[[nodiscard]] double integrateExpectedMacroImpactCount(
+    double beginSeconds, double endSeconds, double planetRadiusMeters,
+    double escapeVelocityMetersPerSecond = earthReferenceEscapeVelocityMetersPerSecond) noexcept;
 
 // Deterministic SplitMix64 hash and unit-interval double conversion (100% platform- and thread-independent).
 [[nodiscard]] inline std::uint64_t advanceDeterministicImpactHash(std::uint64_t value) noexcept {

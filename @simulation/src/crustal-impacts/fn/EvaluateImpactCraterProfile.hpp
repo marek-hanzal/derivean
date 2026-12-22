@@ -259,7 +259,8 @@ inline void evaluateCompactSmoothMaximum(double valueA, double derivativeA, doub
 [[nodiscard]] inline CraterProfileEvaluation evaluateObliqueImpactCraterProfile(
     const ImpactCraterRecord& crater, double downrangeMeters, double crossrangeMeters,
     double surfaceGravityMetersPerSecondSquared = earthReferenceSurfaceGravityMetersPerSecondSquared) noexcept {
-    const PreparedObliqueCraterGeometry geometry = prepareObliqueCraterGeometry(crater);
+    const PreparedObliqueCraterGeometry geometry =
+        prepareObliqueCraterGeometry(crater, surfaceGravityMetersPerSecondSquared);
     return evaluateObliqueImpactCraterProfileWithGeometry(crater, geometry, downrangeMeters, crossrangeMeters,
                                                           surfaceGravityMetersPerSecondSquared);
 }

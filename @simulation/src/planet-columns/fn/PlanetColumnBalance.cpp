@@ -1,11 +1,13 @@
-// Cohesive PlanetColumns conservation ledger and full state validator (1,172 lines): computes exact deterministic
+// Cohesive PlanetColumns conservation ledger and full state validator (1,337 lines): computes exact deterministic
 // chunked-compensated mass, enthalpy, and topography totals and enforces per-constituent mass/energy/bolide-partition
-// closure, ImpactCraterCatalog structural integrity, and finiteness invariants with bitwise 1T == NT parity.
+// closure, (E <-> T, phi) thermodynamic consistency, ImpactCraterCatalog structural integrity, and finiteness
+// invariants with bitwise 1T == NT parity.
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
 
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
@@ -43,9 +45,7 @@ struct ChunkBalanceTotals {
     return std::isfinite(vector.coordinateX) && std::isfinite(vector.coordinateY) && std::isfinite(vector.coordinateZ);
 }
 
-[[nodiscard]] bool isValidColumnAtIndex(const PlanetColumns& columns, std::size_t index) noexcept {
-    const auto& catalog = columns.impactCraters;
-    const auto& track = catalog.cellImpactHistoryTracks[index];
+[[nodiscard]] bool isValidImpactHistoryTrack(const crustalImpacts::CellImpactHistoryTrack& track) noexcept {
     if (track.knotCount > crustalImpacts::maximumCellImpactHistoryKnotCount) {
         return false;
     }
@@ -65,6 +65,28 @@ struct ChunkBalanceTotals {
             }
         }
     }
+    return true;
+}
+
+[[nodiscard]] bool isValidColumnAtIndex(const PlanetColumns& columns, std::size_t index) noexcept {
+    const auto& catalog = columns.impactCraters;
+    if (!isValidImpactHistoryTrack(catalog.cellImpactHistoryTracks[index])) {
+        return false;
+    }
+    if (!catalog.cellMesoscaleBandFluencePerSquareKilometer.empty()) {
+        const float referenceFluence = catalog.cellMesoscaleBandReferenceFluencePerSquareKilometer[index];
+        if (!std::isfinite(referenceFluence) || referenceFluence < 0.0F) {
+            return false;
+        }
+        const auto& bandFluences = catalog.cellMesoscaleBandFluencePerSquareKilometer[index];
+        const auto& bandTracks = catalog.cellMesoscaleBandHistoryTracks[index];
+        for (std::uint32_t bandIndex = 0U; bandIndex < crustalImpacts::mesoscaleBandCount; ++bandIndex) {
+            if (!std::isfinite(bandFluences[bandIndex]) || bandFluences[bandIndex] < 0.0F ||
+                !isValidImpactHistoryTrack(bandTracks[bandIndex])) {
+                return false;
+            }
+        }
+    }
     const float burialFluenceFloor = catalog.cellImpactBurialFluenceFloor[index];
     const float burialFluenceCeiling = catalog.cellImpactBurialFluenceCeiling[index];
     if (!std::isfinite(burialFluenceFloor) || burialFluenceFloor < 0.0F || !std::isfinite(burialFluenceCeiling) ||
@@ -79,47 +101,91 @@ struct ChunkBalanceTotals {
         !(materialOriginLengthSquared >= 0.98 && materialOriginLengthSquared <= 1.02)) {
         return false;
     }
-    return std::isfinite(columns.mantleMassKilograms[index]) && (columns.mantleMassKilograms[index] > 0.0) &&
-           std::isfinite(columns.basaltMassKilograms[index]) && columns.basaltMassKilograms[index] >= 0.0 &&
-           std::isfinite(columns.felsicMassKilograms[index]) && columns.felsicMassKilograms[index] >= 0.0 &&
-           std::isfinite(columns.surfaceIronMassKilograms[index]) && columns.surfaceIronMassKilograms[index] >= 0.0 &&
-           std::isfinite(columns.waterMassKilograms[index]) && columns.waterMassKilograms[index] >= 0.0 &&
-           std::isfinite(columns.mantleTemperatureKelvin[index]) && (columns.mantleTemperatureKelvin[index] > 0.0) &&
-           std::isfinite(columns.crustTemperatureKelvin[index]) && (columns.crustTemperatureKelvin[index] > 0.0) &&
-           std::isfinite(columns.surfaceTemperatureKelvin[index]) && (columns.surfaceTemperatureKelvin[index] > 0.0) &&
-           std::isfinite(columns.mantleInternalEnergyJoules[index]) &&
-           columns.mantleInternalEnergyJoules[index] >= 0.0 &&
-           std::isfinite(columns.crustInternalEnergyJoules[index]) && columns.crustInternalEnergyJoules[index] >= 0.0 &&
-           std::isfinite(columns.surfaceHeatFluxWattsPerSquareMeter[index]) &&
-           std::isfinite(columns.basalHeatFluxWattsPerSquareMeter[index]) &&
-           std::isfinite(columns.lithosphereThicknessMeters[index]) &&
-           (columns.lithosphereThicknessMeters[index] > 0.0) && std::isfinite(columns.elevationMeters[index]) &&
-           std::isfinite(columns.cratonicKeelThicknessMeters[index]) &&
-           columns.cratonicKeelThicknessMeters[index] >= 0.0 && std::isfinite(columns.crustAgeSeconds[index]) &&
-           columns.crustAgeSeconds[index] >= 0.0 &&
-           std::isfinite(columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[index]) &&
-           columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[index] >= 0.0 &&
-           std::isfinite(columns.flexuralDeflectionMeters[index]) && std::isfinite(columns.brittleDamage[index]) &&
-           columns.brittleDamage[index] >= 0.0 && columns.brittleDamage[index] <= maximumBrittleDamageValue &&
-           std::isfinite(columns.lithosphereFabric[index]) && columns.lithosphereFabric[index] >= -1.0 &&
-           columns.lithosphereFabric[index] <= 1.0 &&
-           std::isfinite(columns.slabPullLoadKilogramsPerSquareMeter[index]) &&
-           columns.slabPullLoadKilogramsPerSquareMeter[index] >= 0.0 &&
-           std::isfinite(columns.slabPullForceNewtonsPerMeter[index]) &&
-           columns.slabPullForceNewtonsPerMeter[index] >= 0.0 &&
-           std::isfinite(columns.plateVelocityEastMetersPerSecond[index]) &&
-           std::isfinite(columns.plateVelocityNorthMetersPerSecond[index]) &&
-           std::isfinite(columns.mantleBuoyancyPotentialKelvin[index]) &&
-           std::isfinite(columns.mantleVelocityEastMetersPerSecond[index]) &&
-           std::isfinite(columns.mantleVelocityNorthMetersPerSecond[index]) &&
-           std::isfinite(columns.surfaceLiquidFraction[index]) && columns.surfaceLiquidFraction[index] >= 0.0 &&
-           columns.surfaceLiquidFraction[index] <= 1.0 &&
-           std::isfinite(catalog.cellImpactFluencePerSquareKilometer[index]) &&
-           catalog.cellImpactFluencePerSquareKilometer[index] >= 0.0F &&
-           std::isfinite(catalog.cellImpactBurialDepthMeters[index]) &&
-           catalog.cellImpactBurialDepthMeters[index] >= 0.0F && std::isfinite(catalog.cellImpactDegradation[index]) &&
-           catalog.cellImpactDegradation[index] >= 0.0F && catalog.cellImpactDegradation[index] <= 1.0F &&
-           std::isfinite(catalog.cellBakedImpactReliefMeters[index]);
+    const bool fieldsValid =
+        std::isfinite(columns.mantleMassKilograms[index]) && (columns.mantleMassKilograms[index] > 0.0) &&
+        std::isfinite(columns.basaltMassKilograms[index]) && columns.basaltMassKilograms[index] >= 0.0 &&
+        std::isfinite(columns.felsicMassKilograms[index]) && columns.felsicMassKilograms[index] >= 0.0 &&
+        std::isfinite(columns.surfaceIronMassKilograms[index]) && columns.surfaceIronMassKilograms[index] >= 0.0 &&
+        std::isfinite(columns.waterMassKilograms[index]) && columns.waterMassKilograms[index] >= 0.0 &&
+        std::isfinite(columns.mantleTemperatureKelvin[index]) && (columns.mantleTemperatureKelvin[index] > 0.0) &&
+        std::isfinite(columns.crustTemperatureKelvin[index]) && (columns.crustTemperatureKelvin[index] > 0.0) &&
+        std::isfinite(columns.surfaceTemperatureKelvin[index]) && (columns.surfaceTemperatureKelvin[index] > 0.0) &&
+        std::isfinite(columns.mantleInternalEnergyJoules[index]) && columns.mantleInternalEnergyJoules[index] >= 0.0 &&
+        std::isfinite(columns.crustInternalEnergyJoules[index]) && columns.crustInternalEnergyJoules[index] >= 0.0 &&
+        std::isfinite(columns.surfaceHeatFluxWattsPerSquareMeter[index]) &&
+        std::isfinite(columns.basalHeatFluxWattsPerSquareMeter[index]) &&
+        std::isfinite(columns.lithosphereThicknessMeters[index]) && (columns.lithosphereThicknessMeters[index] > 0.0) &&
+        std::isfinite(columns.solidificationTimeSeconds[index]) &&
+        std::isfinite(columns.basaltThicknessMeters[index]) && columns.basaltThicknessMeters[index] >= 0.0 &&
+        std::isfinite(columns.felsicThicknessMeters[index]) && columns.felsicThicknessMeters[index] >= 0.0 &&
+        std::isfinite(columns.elevationMeters[index]) && std::isfinite(columns.cratonicKeelThicknessMeters[index]) &&
+        columns.cratonicKeelThicknessMeters[index] >= 0.0 && std::isfinite(columns.crustAgeSeconds[index]) &&
+        columns.crustAgeSeconds[index] >= 0.0 &&
+        std::isfinite(columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[index]) &&
+        columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[index] >= 0.0 &&
+        std::isfinite(columns.flexuralDeflectionMeters[index]) && std::isfinite(columns.brittleDamage[index]) &&
+        columns.brittleDamage[index] >= 0.0 && columns.brittleDamage[index] <= maximumBrittleDamageValue &&
+        std::isfinite(columns.lithosphereFabric[index]) && columns.lithosphereFabric[index] >= -1.0 &&
+        columns.lithosphereFabric[index] <= 1.0 && std::isfinite(columns.tectonicStressPascals[index]) &&
+        columns.tectonicStressPascals[index] >= 0.0 && std::isfinite(columns.strainRatePerSecond[index]) &&
+        columns.strainRatePerSecond[index] >= 0.0 &&
+        std::isfinite(columns.slabPullLoadKilogramsPerSquareMeter[index]) &&
+        columns.slabPullLoadKilogramsPerSquareMeter[index] >= 0.0 &&
+        std::isfinite(columns.slabPullForceNewtonsPerMeter[index]) &&
+        columns.slabPullForceNewtonsPerMeter[index] >= 0.0 && std::isfinite(columns.slabPullDirectionEast[index]) &&
+        std::isfinite(columns.slabPullDirectionNorth[index]) &&
+        std::isfinite(columns.basalTractionEastPascals[index]) &&
+        std::isfinite(columns.basalTractionNorthPascals[index]) &&
+        std::isfinite(columns.plateVelocityEastMetersPerSecond[index]) &&
+        std::isfinite(columns.plateVelocityNorthMetersPerSecond[index]) &&
+        std::isfinite(columns.mantleBuoyancyPotentialKelvin[index]) &&
+        std::isfinite(columns.mantleVelocityEastMetersPerSecond[index]) &&
+        std::isfinite(columns.mantleVelocityNorthMetersPerSecond[index]) &&
+        std::isfinite(columns.surfaceLiquidFraction[index]) && columns.surfaceLiquidFraction[index] >= 0.0 &&
+        columns.surfaceLiquidFraction[index] <= 1.0 &&
+        std::isfinite(catalog.cellImpactFluencePerSquareKilometer[index]) &&
+        catalog.cellImpactFluencePerSquareKilometer[index] >= 0.0F &&
+        std::isfinite(catalog.cellImpactBurialDepthMeters[index]) &&
+        catalog.cellImpactBurialDepthMeters[index] >= 0.0F && std::isfinite(catalog.cellImpactDegradation[index]) &&
+        catalog.cellImpactDegradation[index] >= 0.0F && catalog.cellImpactDegradation[index] <= 1.0F &&
+        std::isfinite(catalog.cellBakedImpactReliefMeters[index]);
+    if (!fieldsValid) {
+        return false;
+    }
+
+    // Enforce invertible enthalpy-temperature-melt thermodynamic consistency (E <-> T, phi) on both mantle and crust.
+    constexpr double thermodynamicRelativeTolerance = 1.0e-4;
+    constexpr double thermodynamicAbsoluteTemperatureToleranceKelvin = 1.0e-6;
+    constexpr double liquidFractionConsistencyTolerance = 1.0e-4;
+
+    const auto expectedMantleThermalState =
+        invertMantleSpecificEnthalpy(columns.mantleInternalEnergyJoules[index] / columns.mantleMassKilograms[index]);
+    if (std::abs(columns.mantleTemperatureKelvin[index] - expectedMantleThermalState.temperatureKelvin) >
+        thermodynamicRelativeTolerance * std::max(expectedMantleThermalState.temperatureKelvin, 1.0) +
+            thermodynamicAbsoluteTemperatureToleranceKelvin) {
+        return false;
+    }
+
+    const double totalCrustMassKilograms = columns.basaltMassKilograms[index] + columns.felsicMassKilograms[index] +
+                                           columns.surfaceIronMassKilograms[index];
+    if (totalCrustMassKilograms > 0.0) {
+        const double felsicMassFraction =
+            std::clamp(columns.felsicMassKilograms[index] / totalCrustMassKilograms, 0.0, 1.0);
+        const double ironMassFraction =
+            std::clamp(columns.surfaceIronMassKilograms[index] / totalCrustMassKilograms, 0.0, 1.0);
+        const auto expectedCrustThermalState = invertCrustSpecificEnthalpy(
+            columns.crustInternalEnergyJoules[index] / totalCrustMassKilograms, felsicMassFraction, ironMassFraction);
+        if (std::abs(columns.crustTemperatureKelvin[index] - expectedCrustThermalState.temperatureKelvin) >
+                thermodynamicRelativeTolerance * std::max(expectedCrustThermalState.temperatureKelvin, 1.0) +
+                    thermodynamicAbsoluteTemperatureToleranceKelvin ||
+            std::abs(columns.surfaceLiquidFraction[index] - expectedCrustThermalState.liquidFraction) >
+                liquidFractionConsistencyTolerance) {
+            return false;
+        }
+    } else if (columns.crustInternalEnergyJoules[index] > 0.0) {
+        return false;
+    }
+    return true;
 }
 
 [[nodiscard]] std::expected<void, std::string> validateImpactCraterCatalogState(
@@ -146,6 +212,17 @@ struct ChunkBalanceTotals {
         catalog.cellSurfaceGenerationId.size() != cellCount || catalog.cellMaterialOriginX.size() != cellCount ||
         catalog.cellMaterialOriginY.size() != cellCount || catalog.cellMaterialOriginZ.size() != cellCount) {
         return std::unexpected("PlanetColumns ImpactCraterCatalog per-cell array sizes do not match carrier grid");
+    }
+    const bool allMesoscaleBandArraysEmpty = catalog.cellMesoscaleBandFluencePerSquareKilometer.empty() &&
+                                             catalog.cellMesoscaleBandReferenceFluencePerSquareKilometer.empty() &&
+                                             catalog.cellMesoscaleBandHistoryTracks.empty();
+    const bool allMesoscaleBandArraysMatched =
+        catalog.cellMesoscaleBandFluencePerSquareKilometer.size() == cellCount &&
+        catalog.cellMesoscaleBandReferenceFluencePerSquareKilometer.size() == cellCount &&
+        catalog.cellMesoscaleBandHistoryTracks.size() == cellCount;
+    if (!allMesoscaleBandArraysEmpty && !allMesoscaleBandArraysMatched) {
+        return std::unexpected(
+            "PlanetColumns ImpactCraterCatalog per-band mesoscale arrays must be all empty or match carrier grid");
     }
     const std::size_t craterCount = catalog.macroCraters.size();
     const auto isValidCrater = [&](std::size_t index) noexcept -> bool {
@@ -425,7 +502,24 @@ void accumulatePlanetColumnBalanceChunks(const PlanetColumns& columns, std::size
         columns.edgeDamage.size() != edges) {
         return std::unexpected("PlanetColumns SoA array sizes do not match carrier grid");
     }
-    if (!std::isfinite(columns.core.massKilograms) || !(columns.core.massKilograms > 0.0) ||
+    if (!std::isfinite(columns.parameters.referenceRadiusMeters) || !(columns.parameters.referenceRadiusMeters > 0.0) ||
+        !std::isfinite(columns.parameters.surfaceGravityMetersPerSecondSquared) ||
+        !(columns.parameters.surfaceGravityMetersPerSecondSquared > 0.0) ||
+        !std::isfinite(columns.parameters.totalMassKilograms) || !(columns.parameters.totalMassKilograms > 0.0) ||
+        !std::isfinite(columns.parameters.presentSolarConstantWattsPerSquareMeter) ||
+        columns.parameters.presentSolarConstantWattsPerSquareMeter < 0.0) {
+        return std::unexpected("PlanetColumns scalar planet parameters are invalid");
+    }
+    const auto isValidNonNegativeCompensatedScalar = [](double value, double compensation, double total) noexcept {
+        return std::isfinite(value) && value >= 0.0 && std::isfinite(compensation) && std::isfinite(total) &&
+               total >= 0.0;
+    };
+    const auto& bolideLedger = columns.bolideLedger;
+    if (!std::isfinite(columns.core.radiusMeters) || !(columns.core.radiusMeters > 0.0) ||
+        !(columns.core.radiusMeters < columns.parameters.referenceRadiusMeters) ||
+        !std::isfinite(columns.core.massKilograms) || !(columns.core.massKilograms > 0.0) ||
+        !std::isfinite(columns.core.specificHeatCapacityJoulesPerKilogramKelvin) ||
+        !(columns.core.specificHeatCapacityJoulesPerKilogramKelvin > 0.0) ||
         !std::isfinite(columns.core.temperatureKelvin) || !(columns.core.temperatureKelvin > 0.0) ||
         !std::isfinite(columns.core.internalEnergyJoules) || !(columns.core.internalEnergyJoules >= 0.0) ||
         !std::isfinite(columns.cumulativeRadiatedEnergyJoules) ||
@@ -434,42 +528,68 @@ void accumulatePlanetColumnBalanceChunks(const PlanetColumns& columns, std::size
         !std::isfinite(columns.cumulativeSolarInputEnergyCompensationJoules) ||
         !std::isfinite(columns.cumulativeRadiogenicHeatJoules) ||
         !std::isfinite(columns.cumulativeRadiogenicHeatCompensationJoules) ||
-        !std::isfinite(columns.bolideLedger.incomingMassKilograms) ||
-        columns.bolideLedger.incomingMassKilograms < 0.0 ||
-        !std::isfinite(columns.bolideLedger.coreAccretedMassKilograms) ||
-        columns.bolideLedger.coreAccretedMassKilograms < 0.0 ||
-        !std::isfinite(columns.bolideLedger.ironAccretedMassKilograms) ||
-        columns.bolideLedger.ironAccretedMassKilograms < 0.0 ||
-        !std::isfinite(columns.bolideLedger.silicateAccretedMassKilograms) ||
-        columns.bolideLedger.silicateAccretedMassKilograms < 0.0 ||
-        !std::isfinite(columns.bolideLedger.volatileAccretedMassKilograms) ||
-        columns.bolideLedger.volatileAccretedMassKilograms < 0.0 ||
-        !std::isfinite(columns.bolideLedger.escapedMassKilograms) || columns.bolideLedger.escapedMassKilograms < 0.0 ||
-        !std::isfinite(columns.bolideLedger.atmosphericEscapeMassKilograms) ||
-        columns.bolideLedger.atmosphericEscapeMassKilograms < 0.0 ||
-        !std::isfinite(columns.bolideLedger.incomingEnthalpyJoules) ||
-        columns.bolideLedger.incomingEnthalpyJoules < 0.0 ||
-        !std::isfinite(columns.bolideLedger.atmosphericHeatingEnergyJoules) ||
-        columns.bolideLedger.atmosphericHeatingEnergyJoules < 0.0 ||
-        !std::isfinite(columns.bolideLedger.shockThermalEnergyJoules) ||
-        columns.bolideLedger.shockThermalEnergyJoules < 0.0 ||
-        !std::isfinite(columns.bolideLedger.seismicEnergyJoules) || columns.bolideLedger.seismicEnergyJoules < 0.0 ||
-        !std::isfinite(columns.bolideLedger.ejectaWorkEnergyJoules) ||
-        columns.bolideLedger.ejectaWorkEnergyJoules < 0.0 || !std::isfinite(columns.bolideLedger.escapedEnergyJoules) ||
-        columns.bolideLedger.escapedEnergyJoules < 0.0 ||
-        !std::isfinite(columns.bolideLedger.atmosphericEscapeKineticEnergyJoules) ||
-        columns.bolideLedger.atmosphericEscapeKineticEnergyJoules < 0.0 ||
-        !std::isfinite(columns.bolideLedger.deliveredKineticEnergyJoules) ||
-        columns.bolideLedger.deliveredKineticEnergyJoules < 0.0 ||
-        !isFiniteVector3(columns.bolideLedger.incomingLinearMomentumKilogramMetersPerSecond) ||
-        !isFiniteVector3(columns.bolideLedger.deliveredLinearMomentumKilogramMetersPerSecond) ||
-        !isFiniteVector3(columns.bolideLedger.escapedLinearMomentumKilogramMetersPerSecond) ||
-        !std::isfinite(columns.bolideLedger.escapedLinearMomentumBoundKilogramMetersPerSecond) ||
-        columns.bolideLedger.escapedLinearMomentumBoundKilogramMetersPerSecond < 0.0 ||
-        !isFiniteVector3(columns.bolideLedger.incomingAngularMomentumKilogramMetersSquaredPerSecond) ||
-        !isFiniteVector3(columns.bolideLedger.deliveredAngularMomentumKilogramMetersSquaredPerSecond) ||
-        !isFiniteVector3(columns.bolideLedger.escapedAngularMomentumKilogramMetersSquaredPerSecond)) {
+        !isValidNonNegativeCompensatedScalar(bolideLedger.incomingMassKilograms,
+                                             bolideLedger.incomingMassCompensationKilograms,
+                                             bolideLedger.totalIncomingMassKilograms()) ||
+        !isValidNonNegativeCompensatedScalar(bolideLedger.coreAccretedMassKilograms,
+                                             bolideLedger.coreAccretedMassCompensationKilograms,
+                                             bolideLedger.totalCoreAccretedMassKilograms()) ||
+        !isValidNonNegativeCompensatedScalar(bolideLedger.ironAccretedMassKilograms,
+                                             bolideLedger.ironAccretedMassCompensationKilograms,
+                                             bolideLedger.totalIronAccretedMassKilograms()) ||
+        !isValidNonNegativeCompensatedScalar(bolideLedger.silicateAccretedMassKilograms,
+                                             bolideLedger.silicateAccretedMassCompensationKilograms,
+                                             bolideLedger.totalSilicateAccretedMassKilograms()) ||
+        !isValidNonNegativeCompensatedScalar(bolideLedger.volatileAccretedMassKilograms,
+                                             bolideLedger.volatileAccretedMassCompensationKilograms,
+                                             bolideLedger.totalVolatileAccretedMassKilograms()) ||
+        !isValidNonNegativeCompensatedScalar(bolideLedger.escapedMassKilograms,
+                                             bolideLedger.escapedMassCompensationKilograms,
+                                             bolideLedger.totalEscapedMassKilograms()) ||
+        !isValidNonNegativeCompensatedScalar(bolideLedger.atmosphericEscapeMassKilograms,
+                                             bolideLedger.atmosphericEscapeMassCompensationKilograms,
+                                             bolideLedger.totalAtmosphericEscapeMassKilograms()) ||
+        !isValidNonNegativeCompensatedScalar(bolideLedger.incomingEnthalpyJoules,
+                                             bolideLedger.incomingEnthalpyCompensationJoules,
+                                             bolideLedger.totalIncomingEnthalpyJoules()) ||
+        !isValidNonNegativeCompensatedScalar(bolideLedger.atmosphericHeatingEnergyJoules,
+                                             bolideLedger.atmosphericHeatingEnergyCompensationJoules,
+                                             bolideLedger.totalAtmosphericHeatingEnergyJoules()) ||
+        !isValidNonNegativeCompensatedScalar(bolideLedger.shockThermalEnergyJoules,
+                                             bolideLedger.shockThermalEnergyCompensationJoules,
+                                             bolideLedger.totalShockThermalEnergyJoules()) ||
+        !isValidNonNegativeCompensatedScalar(bolideLedger.seismicEnergyJoules,
+                                             bolideLedger.seismicEnergyCompensationJoules,
+                                             bolideLedger.totalSeismicEnergyJoules()) ||
+        !isValidNonNegativeCompensatedScalar(bolideLedger.ejectaWorkEnergyJoules,
+                                             bolideLedger.ejectaWorkEnergyCompensationJoules,
+                                             bolideLedger.totalEjectaWorkEnergyJoules()) ||
+        !isValidNonNegativeCompensatedScalar(bolideLedger.escapedEnergyJoules,
+                                             bolideLedger.escapedEnergyCompensationJoules,
+                                             bolideLedger.totalEscapedEnergyJoules()) ||
+        !isValidNonNegativeCompensatedScalar(bolideLedger.atmosphericEscapeKineticEnergyJoules,
+                                             bolideLedger.atmosphericEscapeKineticEnergyCompensationJoules,
+                                             bolideLedger.totalAtmosphericEscapeKineticEnergyJoules()) ||
+        !isValidNonNegativeCompensatedScalar(bolideLedger.deliveredKineticEnergyJoules,
+                                             bolideLedger.deliveredKineticEnergyCompensationJoules,
+                                             bolideLedger.totalDeliveredKineticEnergyJoules()) ||
+        !isFiniteVector3(bolideLedger.incomingLinearMomentumKilogramMetersPerSecond) ||
+        !isFiniteVector3(bolideLedger.deliveredLinearMomentumKilogramMetersPerSecond) ||
+        !isFiniteVector3(bolideLedger.escapedLinearMomentumKilogramMetersPerSecond) ||
+        !isValidNonNegativeCompensatedScalar(bolideLedger.escapedLinearMomentumBoundKilogramMetersPerSecond,
+                                             bolideLedger.escapedLinearMomentumBoundCompensationKilogramMetersPerSecond,
+                                             bolideLedger.totalEscapedLinearMomentumBoundKilogramMetersPerSecond()) ||
+        !isFiniteVector3(bolideLedger.incomingAngularMomentumKilogramMetersSquaredPerSecond) ||
+        !isFiniteVector3(bolideLedger.deliveredAngularMomentumKilogramMetersSquaredPerSecond) ||
+        !isFiniteVector3(bolideLedger.escapedAngularMomentumKilogramMetersSquaredPerSecond)) {
         return std::unexpected("PlanetColumns core reservoir or external ledger is invalid");
+    }
+    const double coreHeatCapacity =
+        columns.core.massKilograms * columns.core.specificHeatCapacityJoulesPerKilogramKelvin;
+    const double expectedCoreTemperature = columns.core.internalEnergyJoules / coreHeatCapacity;
+    if (!std::isfinite(expectedCoreTemperature) || std::abs(columns.core.temperatureKelvin - expectedCoreTemperature) >
+                                                       1.0e-4 * std::max(expectedCoreTemperature, 1.0) + 1.0e-6) {
+        return std::unexpected("PlanetColumns core reservoir temperature disagrees with internal energy");
     }
     if (auto validCatalog = validateImpactCraterCatalogState(columns.impactCraters, count, workQueue); !validCatalog) {
         return validCatalog;
@@ -613,7 +733,8 @@ void accumulatePlanetColumnBalanceChunks(const PlanetColumns& columns, std::size
     dispatchDeterministicChunks(edges, edgeChunkSize, workQueue,
                                 [&](std::size_t chunkIndex, std::size_t beginEdge, std::size_t endEdge) noexcept {
                                     for (std::size_t edgeIndex = beginEdge; edgeIndex < endEdge; ++edgeIndex) {
-                                        if (!std::isfinite(columns.edgeDamage[edgeIndex]) ||
+                                        if (!std::isfinite(columns.edgeFractureTimeSeconds[edgeIndex]) ||
+                                            !std::isfinite(columns.edgeDamage[edgeIndex]) ||
                                             columns.edgeDamage[edgeIndex] < 0.0 ||
                                             columns.edgeDamage[edgeIndex] > maximumBrittleDamageValue) {
                                             chunkFirstFailedEdge[chunkIndex] = edgeIndex;
@@ -817,18 +938,32 @@ std::expected<void, std::string> verifyPlanetColumnStepFromBalance(const PlanetC
     // total silicates = mantle + basalt + felsic, water) plus total mass, accounting for external bolide accretion.
     const auto& beforeBolide = beforeBalance.bolideLedger;
     const auto& afterBolide = afterBalance.bolideLedger;
-    const double incomingMassDelta = afterBolide.incomingMassKilograms - beforeBolide.incomingMassKilograms;
-    const double expectedCoreAccretion = afterBolide.coreAccretedMassKilograms - beforeBolide.coreAccretedMassKilograms;
-    const double expectedIronAccretion = afterBolide.ironAccretedMassKilograms - beforeBolide.ironAccretedMassKilograms;
-    const double expectedSilicateAccretion =
-        afterBolide.silicateAccretedMassKilograms - beforeBolide.silicateAccretedMassKilograms;
-    const double expectedVolatileAccretion =
-        afterBolide.volatileAccretedMassKilograms - beforeBolide.volatileAccretedMassKilograms;
-    const double escapedMassDelta = afterBolide.escapedMassKilograms - beforeBolide.escapedMassKilograms;
-    const double atmosphericEscapeMassDelta =
-        afterBolide.atmosphericEscapeMassKilograms - beforeBolide.atmosphericEscapeMassKilograms;
-    const double escapedMomentumBoundDelta = afterBolide.escapedLinearMomentumBoundKilogramMetersPerSecond -
-                                             beforeBolide.escapedLinearMomentumBoundKilogramMetersPerSecond;
+    const double incomingMassDelta = computeCompensatedScalarDelta(
+        beforeBolide.incomingMassKilograms, beforeBolide.incomingMassCompensationKilograms,
+        afterBolide.incomingMassKilograms, afterBolide.incomingMassCompensationKilograms);
+    const double expectedCoreAccretion = computeCompensatedScalarDelta(
+        beforeBolide.coreAccretedMassKilograms, beforeBolide.coreAccretedMassCompensationKilograms,
+        afterBolide.coreAccretedMassKilograms, afterBolide.coreAccretedMassCompensationKilograms);
+    const double expectedIronAccretion = computeCompensatedScalarDelta(
+        beforeBolide.ironAccretedMassKilograms, beforeBolide.ironAccretedMassCompensationKilograms,
+        afterBolide.ironAccretedMassKilograms, afterBolide.ironAccretedMassCompensationKilograms);
+    const double expectedSilicateAccretion = computeCompensatedScalarDelta(
+        beforeBolide.silicateAccretedMassKilograms, beforeBolide.silicateAccretedMassCompensationKilograms,
+        afterBolide.silicateAccretedMassKilograms, afterBolide.silicateAccretedMassCompensationKilograms);
+    const double expectedVolatileAccretion = computeCompensatedScalarDelta(
+        beforeBolide.volatileAccretedMassKilograms, beforeBolide.volatileAccretedMassCompensationKilograms,
+        afterBolide.volatileAccretedMassKilograms, afterBolide.volatileAccretedMassCompensationKilograms);
+    const double escapedMassDelta =
+        computeCompensatedScalarDelta(beforeBolide.escapedMassKilograms, beforeBolide.escapedMassCompensationKilograms,
+                                      afterBolide.escapedMassKilograms, afterBolide.escapedMassCompensationKilograms);
+    const double atmosphericEscapeMassDelta = computeCompensatedScalarDelta(
+        beforeBolide.atmosphericEscapeMassKilograms, beforeBolide.atmosphericEscapeMassCompensationKilograms,
+        afterBolide.atmosphericEscapeMassKilograms, afterBolide.atmosphericEscapeMassCompensationKilograms);
+    const double escapedMomentumBoundDelta =
+        computeCompensatedScalarDelta(beforeBolide.escapedLinearMomentumBoundKilogramMetersPerSecond,
+                                      beforeBolide.escapedLinearMomentumBoundCompensationKilogramMetersPerSecond,
+                                      afterBolide.escapedLinearMomentumBoundKilogramMetersPerSecond,
+                                      afterBolide.escapedLinearMomentumBoundCompensationKilogramMetersPerSecond);
     if (incomingMassDelta < -1.0 || expectedCoreAccretion < -1.0 || expectedIronAccretion < -1.0 ||
         expectedSilicateAccretion < -1.0 || expectedVolatileAccretion < -1.0 || escapedMassDelta < -1.0 ||
         atmosphericEscapeMassDelta < -1.0 || escapedMomentumBoundDelta < -1.0) {
@@ -837,13 +972,13 @@ std::expected<void, std::string> verifyPlanetColumnStepFromBalance(const PlanetC
 
     // Verify complete incoming projectile mass closure (incoming == accretedIron + accretedSilicate + accretedVolatile
     // + escaped) both cumulatively and across this step so clearing escaped mass is immediately rejected.
+    const double cumulativeIncomingBolideMass = afterBolide.totalIncomingMassKilograms();
     const double cumulativeAccountedBolideMass =
-        afterBolide.ironAccretedMassKilograms + afterBolide.silicateAccretedMassKilograms +
-        afterBolide.volatileAccretedMassKilograms + afterBolide.escapedMassKilograms;
+        afterBolide.totalIronAccretedMassKilograms() + afterBolide.totalSilicateAccretedMassKilograms() +
+        afterBolide.totalVolatileAccretedMassKilograms() + afterBolide.totalEscapedMassKilograms();
     const double cumulativeBolideMassScale =
-        std::max({afterBolide.incomingMassKilograms, cumulativeAccountedBolideMass, 1.0});
-    const double cumulativeBolideMassResidual =
-        std::abs(afterBolide.incomingMassKilograms - cumulativeAccountedBolideMass);
+        std::max({cumulativeIncomingBolideMass, cumulativeAccountedBolideMass, 1.0});
+    const double cumulativeBolideMassResidual = std::abs(cumulativeIncomingBolideMass - cumulativeAccountedBolideMass);
     const double stepAccountedBolideMass =
         expectedIronAccretion + expectedSilicateAccretion + expectedVolatileAccretion + escapedMassDelta;
     const double stepBolideMassResidual = std::abs(incomingMassDelta - stepAccountedBolideMass);
@@ -885,32 +1020,38 @@ std::expected<void, std::string> verifyPlanetColumnStepFromBalance(const PlanetC
     const double stepEscapedLinearMagnitude = core::computeVectorLength(stepEscapedLinear);
     const double cumulativeEscapedLinearMagnitude =
         core::computeVectorLength(afterBolide.escapedLinearMomentumKilogramMetersPerSecond);
+    const double bolideEscapedEnergy =
+        computeCompensatedScalarDelta(beforeBolide.escapedEnergyJoules, beforeBolide.escapedEnergyCompensationJoules,
+                                      afterBolide.escapedEnergyJoules, afterBolide.escapedEnergyCompensationJoules);
+    const double bolideAtmosphericEscapeKineticEnergy = computeCompensatedScalarDelta(
+        beforeBolide.atmosphericEscapeKineticEnergyJoules,
+        beforeBolide.atmosphericEscapeKineticEnergyCompensationJoules, afterBolide.atmosphericEscapeKineticEnergyJoules,
+        afterBolide.atmosphericEscapeKineticEnergyCompensationJoules);
     const double bolideEscapedEnergyForMomentum =
-        std::max(0.0, (afterBolide.escapedEnergyJoules - beforeBolide.escapedEnergyJoules) +
-                          (afterBolide.atmosphericEscapeKineticEnergyJoules -
-                           beforeBolide.atmosphericEscapeKineticEnergyJoules));
+        std::max(0.0, bolideEscapedEnergy + bolideAtmosphericEscapeKineticEnergy);
     const double cumulativeTotalEscapedMassForMomentum =
-        afterBolide.escapedMassKilograms + afterBolide.atmosphericEscapeMassKilograms;
+        afterBolide.totalEscapedMassKilograms() + afterBolide.totalAtmosphericEscapeMassKilograms();
     const double cumulativeTotalEscapedEnergyForMomentum =
-        afterBolide.escapedEnergyJoules + afterBolide.atmosphericEscapeKineticEnergyJoules;
+        afterBolide.totalEscapedEnergyJoules() + afterBolide.totalAtmosphericEscapeKineticEnergyJoules();
     const double independentCumulativeEscapedMomentumLimit =
         std::sqrt(std::max(0.0, 2.0 * cumulativeTotalEscapedMassForMomentum * cumulativeTotalEscapedEnergyForMomentum));
     const double independentStepEscapedMomentumLimit = std::sqrt(std::max(
         0.0, 2.0 * std::max(0.0, escapedMassDelta + atmosphericEscapeMassDelta) * bolideEscapedEnergyForMomentum));
-    const double effectiveCumulativeEscapedLimit = std::min(
-        afterBolide.escapedLinearMomentumBoundKilogramMetersPerSecond, independentCumulativeEscapedMomentumLimit);
+    const double cumulativeEscapedMomentumBound = afterBolide.totalEscapedLinearMomentumBoundKilogramMetersPerSecond();
+    const double effectiveCumulativeEscapedLimit =
+        std::min(cumulativeEscapedMomentumBound, independentCumulativeEscapedMomentumLimit);
     const double effectiveStepEscapedLimit =
         std::min(std::max(0.0, escapedMomentumBoundDelta), independentStepEscapedMomentumLimit);
     const double cumulativeEscapedAllowance =
         independentCumulativeEscapedMomentumLimit > 0.0 ? (1.0e-12 * cumulativeLinearScale) : 0.0;
     const double beforeEscapedLinearScale =
         std::max(core::computeVectorLength(beforeBolide.escapedLinearMomentumKilogramMetersPerSecond),
-                 beforeBolide.escapedLinearMomentumBoundKilogramMetersPerSecond);
+                 beforeBolide.totalEscapedLinearMomentumBoundKilogramMetersPerSecond());
     const double stepEscapedAllowance =
         independentStepEscapedMomentumLimit > 0.0 ? (1.0e-12 * beforeEscapedLinearScale) : 0.0;
     if (cumulativeLinearResidual > energyConservationRelativeTolerance * cumulativeLinearScale ||
         stepLinearResidual > stepLinearTolerance ||
-        afterBolide.escapedLinearMomentumBoundKilogramMetersPerSecond >
+        cumulativeEscapedMomentumBound >
             independentCumulativeEscapedMomentumLimit * (1.0 + 1.0e-10) + cumulativeEscapedAllowance ||
         escapedMomentumBoundDelta > independentStepEscapedMomentumLimit * (1.0 + 1.0e-10) + stepEscapedAllowance ||
         cumulativeEscapedLinearMagnitude >
@@ -993,13 +1134,14 @@ std::expected<void, std::string> verifyPlanetColumnStepFromBalance(const PlanetC
     const double cumulativeBolideVolatileSpeciesSum = afterBalance.cumulativeBolideDeliveredWaterMassKilograms +
                                                       afterBalance.cumulativeBolideDeliveredCarbonDioxideMassKilograms +
                                                       afterBalance.cumulativeBolideDeliveredNitrogenMassKilograms;
+    const double cumulativeBolideVolatileAccreted = afterBolide.totalVolatileAccretedMassKilograms();
     const double cumulativeBolideVolatileScale =
-        std::max({afterBolide.volatileAccretedMassKilograms, cumulativeBolideVolatileSpeciesSum, 1.0});
+        std::max({cumulativeBolideVolatileAccreted, cumulativeBolideVolatileSpeciesSum, 1.0});
     const double stepBolideVolatileSpeciesSum = bolideWaterDelta + bolideCarbonDioxideDelta + bolideNitrogenDelta;
     const double stepBolideVolatileTolerance =
         massConservationRelativeTolerance * std::max({expectedVolatileAccretion, stepBolideVolatileSpeciesSum, 1.0}) +
         1.0e-13 * cumulativeBolideVolatileScale;
-    if (std::abs(cumulativeBolideVolatileSpeciesSum - afterBolide.volatileAccretedMassKilograms) >
+    if (std::abs(cumulativeBolideVolatileSpeciesSum - cumulativeBolideVolatileAccreted) >
             massConservationRelativeTolerance * cumulativeBolideVolatileScale ||
         std::abs(stepBolideVolatileSpeciesSum - expectedVolatileAccretion) > stepBolideVolatileTolerance) {
         return std::unexpected("Bolide volatile accretion ledger does not match per-species volatile delivery sum");
@@ -1049,29 +1191,33 @@ std::expected<void, std::string> verifyPlanetColumnStepFromBalance(const PlanetC
             coreDrift, ironDrift, silicateDrift, waterDrift, carbonDioxideDrift, nitrogenDrift, massDriftKilograms));
     }
 
-    const double radiogenicInput =
-        (afterBalance.cumulativeRadiogenicHeatJoules - beforeBalance.cumulativeRadiogenicHeatJoules) +
-        (afterBalance.cumulativeRadiogenicHeatCompensationJoules -
-         beforeBalance.cumulativeRadiogenicHeatCompensationJoules);
-    const double solarInput =
-        (afterBalance.cumulativeSolarInputEnergyJoules - beforeBalance.cumulativeSolarInputEnergyJoules) +
-        (afterBalance.cumulativeSolarInputEnergyCompensationJoules -
-         beforeBalance.cumulativeSolarInputEnergyCompensationJoules);
-    const double bolideIncomingEnthalpy = afterBolide.incomingEnthalpyJoules - beforeBolide.incomingEnthalpyJoules;
-    const double bolideAtmosphericHeating =
-        afterBolide.atmosphericHeatingEnergyJoules - beforeBolide.atmosphericHeatingEnergyJoules;
-    const double bolideShockThermal = afterBolide.shockThermalEnergyJoules - beforeBolide.shockThermalEnergyJoules;
-    const double bolideSeismic = afterBolide.seismicEnergyJoules - beforeBolide.seismicEnergyJoules;
-    const double bolideEjectaWork = afterBolide.ejectaWorkEnergyJoules - beforeBolide.ejectaWorkEnergyJoules;
-    const double bolideEscapedEnergy = afterBolide.escapedEnergyJoules - beforeBolide.escapedEnergyJoules;
-    const double bolideAtmosphericEscapeKineticEnergy =
-        afterBolide.atmosphericEscapeKineticEnergyJoules - beforeBolide.atmosphericEscapeKineticEnergyJoules;
-    const double bolideDeliveredKineticEnergy =
-        afterBolide.deliveredKineticEnergyJoules - beforeBolide.deliveredKineticEnergyJoules;
-    const double radiatedOutput =
-        (afterBalance.cumulativeRadiatedEnergyJoules - beforeBalance.cumulativeRadiatedEnergyJoules) +
-        (afterBalance.cumulativeRadiatedEnergyCompensationJoules -
-         beforeBalance.cumulativeRadiatedEnergyCompensationJoules);
+    const double radiogenicInput = computeCompensatedScalarDelta(
+        beforeBalance.cumulativeRadiogenicHeatJoules, beforeBalance.cumulativeRadiogenicHeatCompensationJoules,
+        afterBalance.cumulativeRadiogenicHeatJoules, afterBalance.cumulativeRadiogenicHeatCompensationJoules);
+    const double solarInput = computeCompensatedScalarDelta(
+        beforeBalance.cumulativeSolarInputEnergyJoules, beforeBalance.cumulativeSolarInputEnergyCompensationJoules,
+        afterBalance.cumulativeSolarInputEnergyJoules, afterBalance.cumulativeSolarInputEnergyCompensationJoules);
+    const double bolideIncomingEnthalpy = computeCompensatedScalarDelta(
+        beforeBolide.incomingEnthalpyJoules, beforeBolide.incomingEnthalpyCompensationJoules,
+        afterBolide.incomingEnthalpyJoules, afterBolide.incomingEnthalpyCompensationJoules);
+    const double bolideAtmosphericHeating = computeCompensatedScalarDelta(
+        beforeBolide.atmosphericHeatingEnergyJoules, beforeBolide.atmosphericHeatingEnergyCompensationJoules,
+        afterBolide.atmosphericHeatingEnergyJoules, afterBolide.atmosphericHeatingEnergyCompensationJoules);
+    const double bolideShockThermal = computeCompensatedScalarDelta(
+        beforeBolide.shockThermalEnergyJoules, beforeBolide.shockThermalEnergyCompensationJoules,
+        afterBolide.shockThermalEnergyJoules, afterBolide.shockThermalEnergyCompensationJoules);
+    const double bolideSeismic =
+        computeCompensatedScalarDelta(beforeBolide.seismicEnergyJoules, beforeBolide.seismicEnergyCompensationJoules,
+                                      afterBolide.seismicEnergyJoules, afterBolide.seismicEnergyCompensationJoules);
+    const double bolideEjectaWork = computeCompensatedScalarDelta(
+        beforeBolide.ejectaWorkEnergyJoules, beforeBolide.ejectaWorkEnergyCompensationJoules,
+        afterBolide.ejectaWorkEnergyJoules, afterBolide.ejectaWorkEnergyCompensationJoules);
+    const double bolideDeliveredKineticEnergy = computeCompensatedScalarDelta(
+        beforeBolide.deliveredKineticEnergyJoules, beforeBolide.deliveredKineticEnergyCompensationJoules,
+        afterBolide.deliveredKineticEnergyJoules, afterBolide.deliveredKineticEnergyCompensationJoules);
+    const double radiatedOutput = computeCompensatedScalarDelta(
+        beforeBalance.cumulativeRadiatedEnergyJoules, beforeBalance.cumulativeRadiatedEnergyCompensationJoules,
+        afterBalance.cumulativeRadiatedEnergyJoules, afterBalance.cumulativeRadiatedEnergyCompensationJoules);
     const double escapedAtmosphericEnergy =
         afterBalance.cumulativeEscapedAtmosphericEnergyJoules - beforeBalance.cumulativeEscapedAtmosphericEnergyJoules;
     if (radiogenicInput < -1.0 || solarInput < -1.0 || bolideIncomingEnthalpy < -1.0 ||
@@ -1088,7 +1234,8 @@ std::expected<void, std::string> verifyPlanetColumnStepFromBalance(const PlanetC
         afterBalance.cumulativeEscapedNitrogenMassKilograms + afterBalance.cumulativeEscapedSilicateVaporMassKilograms;
     const double stepEscapedGasConstituents =
         escapedWaterDelta + escapedCarbonDioxideDelta + escapedNitrogenDelta + escapedSilicateVaporDelta;
-    if (afterBolide.atmosphericEscapeMassKilograms >
+    const double cumulativeBolideAtmosphericEscapeMass = afterBolide.totalAtmosphericEscapeMassKilograms();
+    if (cumulativeBolideAtmosphericEscapeMass >
             cumulativeEscapedGasConstituents * (1.0 + massConservationRelativeTolerance) + 1.0e-6 ||
         atmosphericEscapeMassDelta > stepEscapedGasConstituents * (1.0 + massConservationRelativeTolerance) +
                                          1.0e-12 * std::max(cumulativeEscapedGasConstituents, 1.0)) {
@@ -1096,14 +1243,15 @@ std::expected<void, std::string> verifyPlanetColumnStepFromBalance(const PlanetC
     }
     const double specificEscapeEnergyJoulesPerKilogram =
         std::clamp(after.parameters.surfaceGravityMetersPerSecondSquared, 0.1, 100.0) * planetRadiusMeters;
+    const double cumulativeBolideAtmosphericEscapeWork = afterBolide.totalAtmosphericEscapeKineticEnergyJoules();
     const double expectedCumulativeAtmosphericEscapeWork =
-        afterBolide.atmosphericEscapeMassKilograms * specificEscapeEnergyJoulesPerKilogram;
+        cumulativeBolideAtmosphericEscapeMass * specificEscapeEnergyJoulesPerKilogram;
     const double expectedStepAtmosphericEscapeWork = atmosphericEscapeMassDelta * specificEscapeEnergyJoulesPerKilogram;
     const double cumulativeAtmosphericEscapeWorkScale =
-        std::max({afterBolide.atmosphericEscapeKineticEnergyJoules, expectedCumulativeAtmosphericEscapeWork, 1.0});
+        std::max({cumulativeBolideAtmosphericEscapeWork, expectedCumulativeAtmosphericEscapeWork, 1.0});
     const double stepAtmosphericEscapeWorkScale =
         std::max({bolideAtmosphericEscapeKineticEnergy, expectedStepAtmosphericEscapeWork, 1.0});
-    if (std::abs(afterBolide.atmosphericEscapeKineticEnergyJoules - expectedCumulativeAtmosphericEscapeWork) >
+    if (std::abs(cumulativeBolideAtmosphericEscapeWork - expectedCumulativeAtmosphericEscapeWork) >
             energyConservationRelativeTolerance * cumulativeAtmosphericEscapeWorkScale + 1.0 ||
         std::abs(bolideAtmosphericEscapeKineticEnergy - expectedStepAtmosphericEscapeWork) >
             energyConservationRelativeTolerance * stepAtmosphericEscapeWorkScale +
@@ -1113,14 +1261,15 @@ std::expected<void, std::string> verifyPlanetColumnStepFromBalance(const PlanetC
 
     // Verify 100% bolide kinetic-energy partition closure on both the cumulative ledger (free of subtraction noise)
     // and the step increment (accounting for IEEE-754 ULP cancellation when step KE << cumulative Hadean KE).
+    const double cumulativeDeliveredBolideKineticEnergy = afterBolide.totalDeliveredKineticEnergyJoules();
     const double cumulativePartitionedBolideKineticEnergy =
-        afterBolide.atmosphericHeatingEnergyJoules + afterBolide.shockThermalEnergyJoules +
-        afterBolide.seismicEnergyJoules + afterBolide.ejectaWorkEnergyJoules + afterBolide.escapedEnergyJoules +
-        afterBolide.atmosphericEscapeKineticEnergyJoules;
+        afterBolide.totalAtmosphericHeatingEnergyJoules() + afterBolide.totalShockThermalEnergyJoules() +
+        afterBolide.totalSeismicEnergyJoules() + afterBolide.totalEjectaWorkEnergyJoules() +
+        afterBolide.totalEscapedEnergyJoules() + cumulativeBolideAtmosphericEscapeWork;
     const double cumulativeBolideKineticResidual =
-        std::abs(afterBolide.deliveredKineticEnergyJoules - cumulativePartitionedBolideKineticEnergy);
+        std::abs(cumulativeDeliveredBolideKineticEnergy - cumulativePartitionedBolideKineticEnergy);
     const double cumulativeBolideKineticScale =
-        std::max({afterBolide.deliveredKineticEnergyJoules, cumulativePartitionedBolideKineticEnergy, 1.0});
+        std::max({cumulativeDeliveredBolideKineticEnergy, cumulativePartitionedBolideKineticEnergy, 1.0});
     const double partitionedBolideKineticEnergy = bolideAtmosphericHeating + bolideShockThermal + bolideSeismic +
                                                   bolideEjectaWork + bolideEscapedEnergy +
                                                   bolideAtmosphericEscapeKineticEnergy;
@@ -1137,21 +1286,33 @@ std::expected<void, std::string> verifyPlanetColumnStepFromBalance(const PlanetC
             bolideKineticResidual, bolideKineticTolerance, cumulativeBolideKineticResidual));
     }
 
+    // Account for 100% of non-escaping bolide kinetic energy inside planetary internal energy:
+    // atmosphericEscapeKineticEnergyJoules is deducted proportionally across (shockThermal, seismic, ejectaWork) in
+    // ApplyColumnImpactBasin.hpp, so (atmosphericHeating + shockThermal + seismic + ejectaWork) equals
+    // deliveredKineticEnergy - escapedEnergy - atmosphericEscapeKineticEnergy.
     const double internalEnergyChange =
         afterBalance.totalInternalEnergyJoules - beforeBalance.totalInternalEnergyJoules;
     const double expectedInternalEnergyChange = radiogenicInput + solarInput + bolideIncomingEnthalpy +
-                                                bolideAtmosphericHeating + bolideShockThermal - radiatedOutput -
-                                                escapedAtmosphericEnergy;
+                                                bolideAtmosphericHeating + bolideShockThermal + bolideSeismic +
+                                                bolideEjectaWork - radiatedOutput - escapedAtmosphericEnergy;
     const double energyResidualJoules = std::abs(internalEnergyChange - expectedInternalEnergyChange);
-    const double energyScaleJoules =
-        std::max({std::abs(beforeBalance.totalInternalEnergyJoules), std::abs(afterBalance.totalInternalEnergyJoules),
-                  std::abs(radiogenicInput) + std::abs(solarInput) + std::abs(bolideIncomingEnthalpy) +
-                      std::abs(bolideAtmosphericHeating) + std::abs(bolideShockThermal) + std::abs(radiatedOutput) +
-                      std::abs(escapedAtmosphericEnergy),
-                  1.0});
-    if (energyResidualJoules > energyConservationRelativeTolerance * energyScaleJoules) {
-        return std::unexpected(std::format("Energy conservation violated: residual {:.6e} J (scale {:.6e} J)",
-                                           energyResidualJoules, energyScaleJoules));
+    constexpr double storedEnergyRelativeTolerance = 1.0e-13;
+    constexpr double stepEnergyExchangeRelativeTolerance = 2.0e-13;
+    constexpr double minimumAbsoluteEnergyToleranceJoules = 1.0e12;
+    const double storedEnergyScaleJoules = std::max(
+        {std::abs(beforeBalance.totalInternalEnergyJoules), std::abs(afterBalance.totalInternalEnergyJoules), 1.0});
+    const double stepEnergyExchangeScaleJoules =
+        std::abs(radiogenicInput) + std::abs(solarInput) + std::abs(bolideIncomingEnthalpy) +
+        std::abs(bolideAtmosphericHeating) + std::abs(bolideShockThermal) + std::abs(bolideSeismic) +
+        std::abs(bolideEjectaWork) + std::abs(radiatedOutput) + std::abs(escapedAtmosphericEnergy);
+    const double energyToleranceJoules = std::max({storedEnergyRelativeTolerance * storedEnergyScaleJoules,
+                                                   stepEnergyExchangeRelativeTolerance * stepEnergyExchangeScaleJoules,
+                                                   minimumAbsoluteEnergyToleranceJoules});
+    if (energyResidualJoules > energyToleranceJoules) {
+        return std::unexpected(std::format(
+            "Energy conservation violated: residual {:.6e} J (tolerance {:.6e} J, stored scale {:.6e} J, "
+            "step exchange {:.6e} J)",
+            energyResidualJoules, energyToleranceJoules, storedEnergyScaleJoules, stepEnergyExchangeScaleJoules));
     }
     if (outAfterBalance != nullptr) {
         *outAfterBalance = afterBalance;

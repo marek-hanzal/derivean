@@ -1,4 +1,4 @@
-// Cohesive planetary atmosphere & volatile physics test suite (1,513 lines): verifies IAPWS-95/Murphy-Koop/Stewart
+// Cohesive planetary atmosphere & volatile physics test suite (1,545 lines): verifies IAPWS-95/Murphy-Koop/Stewart
 // saturation curves, Dalton partial pressures, C-infinity radiative controls, thermal decarbonation routing,
 // unit-Knudsen Jeans escape, impact erosion, 4000 K silicate rock rain, 4.568 Gyr thermostat, step convergence,
 // 1T==4T parity, and Mars escape.
@@ -579,34 +579,64 @@ void checkDecarbonationRoutingJeansEscapeAndImpactErosion(int& failures) {
 
         const auto commitBolideSummary = [](planetColumns::PlanetColumns& target,
                                             const columnImpacts::ColumnImpactStepSummary& summary) {
-            target.bolideLedger.incomingMassKilograms += summary.incomingMassKilograms;
-            target.bolideLedger.coreAccretedMassKilograms += summary.accretedCoreMassKilograms;
-            target.bolideLedger.ironAccretedMassKilograms += summary.accretedIronMassKilograms;
-            target.bolideLedger.silicateAccretedMassKilograms += summary.accretedSilicateMassKilograms;
-            target.bolideLedger.volatileAccretedMassKilograms += summary.accretedVolatileMassKilograms;
-            target.bolideLedger.escapedMassKilograms += summary.escapedMassKilograms;
-            target.bolideLedger.atmosphericEscapeMassKilograms += summary.atmosphericEscapeMassKilograms;
-            target.bolideLedger.incomingEnthalpyJoules += summary.incomingEnthalpyJoules;
-            target.bolideLedger.atmosphericHeatingEnergyJoules += summary.atmosphericHeatingEnergyJoules;
-            target.bolideLedger.shockThermalEnergyJoules += summary.shockThermalEnergyJoules;
-            target.bolideLedger.seismicEnergyJoules += summary.seismicRadiatedEnergyJoules;
-            target.bolideLedger.ejectaWorkEnergyJoules += summary.ejectaAndExcavationEnergyJoules;
-            target.bolideLedger.escapedEnergyJoules += summary.escapedEjectaKineticEnergyJoules;
-            target.bolideLedger.atmosphericEscapeKineticEnergyJoules += summary.atmosphericEscapeKineticEnergyJoules;
-            target.bolideLedger.deliveredKineticEnergyJoules += summary.deliveredKineticEnergyJoules;
-            target.bolideLedger.incomingLinearMomentumKilogramMetersPerSecond =
+            auto& ledger = target.bolideLedger;
+            planetColumns::accumulateCompensatedScalar(
+                ledger.incomingMassKilograms, ledger.incomingMassCompensationKilograms, summary.incomingMassKilograms);
+            planetColumns::accumulateCompensatedScalar(ledger.coreAccretedMassKilograms,
+                                                       ledger.coreAccretedMassCompensationKilograms,
+                                                       summary.accretedCoreMassKilograms);
+            planetColumns::accumulateCompensatedScalar(ledger.ironAccretedMassKilograms,
+                                                       ledger.ironAccretedMassCompensationKilograms,
+                                                       summary.accretedIronMassKilograms);
+            planetColumns::accumulateCompensatedScalar(ledger.silicateAccretedMassKilograms,
+                                                       ledger.silicateAccretedMassCompensationKilograms,
+                                                       summary.accretedSilicateMassKilograms);
+            planetColumns::accumulateCompensatedScalar(ledger.volatileAccretedMassKilograms,
+                                                       ledger.volatileAccretedMassCompensationKilograms,
+                                                       summary.accretedVolatileMassKilograms);
+            planetColumns::accumulateCompensatedScalar(
+                ledger.escapedMassKilograms, ledger.escapedMassCompensationKilograms, summary.escapedMassKilograms);
+            planetColumns::accumulateCompensatedScalar(ledger.atmosphericEscapeMassKilograms,
+                                                       ledger.atmosphericEscapeMassCompensationKilograms,
+                                                       summary.atmosphericEscapeMassKilograms);
+            planetColumns::accumulateCompensatedScalar(ledger.incomingEnthalpyJoules,
+                                                       ledger.incomingEnthalpyCompensationJoules,
+                                                       summary.incomingEnthalpyJoules);
+            planetColumns::accumulateCompensatedScalar(ledger.atmosphericHeatingEnergyJoules,
+                                                       ledger.atmosphericHeatingEnergyCompensationJoules,
+                                                       summary.atmosphericHeatingEnergyJoules);
+            planetColumns::accumulateCompensatedScalar(ledger.shockThermalEnergyJoules,
+                                                       ledger.shockThermalEnergyCompensationJoules,
+                                                       summary.shockThermalEnergyJoules);
+            planetColumns::accumulateCompensatedScalar(ledger.seismicEnergyJoules,
+                                                       ledger.seismicEnergyCompensationJoules,
+                                                       summary.seismicRadiatedEnergyJoules);
+            planetColumns::accumulateCompensatedScalar(ledger.ejectaWorkEnergyJoules,
+                                                       ledger.ejectaWorkEnergyCompensationJoules,
+                                                       summary.ejectaAndExcavationEnergyJoules);
+            planetColumns::accumulateCompensatedScalar(ledger.escapedEnergyJoules,
+                                                       ledger.escapedEnergyCompensationJoules,
+                                                       summary.escapedEjectaKineticEnergyJoules);
+            planetColumns::accumulateCompensatedScalar(ledger.atmosphericEscapeKineticEnergyJoules,
+                                                       ledger.atmosphericEscapeKineticEnergyCompensationJoules,
+                                                       summary.atmosphericEscapeKineticEnergyJoules);
+            planetColumns::accumulateCompensatedScalar(ledger.deliveredKineticEnergyJoules,
+                                                       ledger.deliveredKineticEnergyCompensationJoules,
+                                                       summary.deliveredKineticEnergyJoules);
+            ledger.incomingLinearMomentumKilogramMetersPerSecond =
                 summary.incomingLinearMomentumKilogramMetersPerSecond;
-            target.bolideLedger.deliveredLinearMomentumKilogramMetersPerSecond =
+            ledger.deliveredLinearMomentumKilogramMetersPerSecond =
                 summary.deliveredLinearMomentumKilogramMetersPerSecond;
-            target.bolideLedger.escapedLinearMomentumKilogramMetersPerSecond =
-                summary.escapedLinearMomentumKilogramMetersPerSecond;
-            target.bolideLedger.escapedLinearMomentumBoundKilogramMetersPerSecond +=
-                summary.escapedLinearMomentumBoundKilogramMetersPerSecond;
-            target.bolideLedger.incomingAngularMomentumKilogramMetersSquaredPerSecond =
+            ledger.escapedLinearMomentumKilogramMetersPerSecond = summary.escapedLinearMomentumKilogramMetersPerSecond;
+            planetColumns::accumulateCompensatedScalar(
+                ledger.escapedLinearMomentumBoundKilogramMetersPerSecond,
+                ledger.escapedLinearMomentumBoundCompensationKilogramMetersPerSecond,
+                summary.escapedLinearMomentumBoundKilogramMetersPerSecond);
+            ledger.incomingAngularMomentumKilogramMetersSquaredPerSecond =
                 summary.incomingAngularMomentumKilogramMetersSquaredPerSecond;
-            target.bolideLedger.deliveredAngularMomentumKilogramMetersSquaredPerSecond =
+            ledger.deliveredAngularMomentumKilogramMetersSquaredPerSecond =
                 summary.deliveredAngularMomentumKilogramMetersSquaredPerSecond;
-            target.bolideLedger.escapedAngularMomentumKilogramMetersSquaredPerSecond =
+            ledger.escapedAngularMomentumKilogramMetersSquaredPerSecond =
                 summary.escapedAngularMomentumKilogramMetersSquaredPerSecond;
         };
 
@@ -647,12 +677,11 @@ void checkDecarbonationRoutingJeansEscapeAndImpactErosion(int& failures) {
             rockyApplied.has_value() && ironApplied.has_value() && rockyVerified.has_value() &&
                 ironVerified.has_value() && rockySummary.atmosphericEscapeMassKilograms > 1.0e12 &&
                 rockySummary.atmosphericEscapeKineticEnergyJoules > 1.0e20 &&
-                ironSummary.atmosphericEscapeMassKilograms > rockySummary.atmosphericEscapeMassKilograms &&
-                ironSummary.atmosphericEscapeMassKilograms < 1.05 * rockySummary.atmosphericEscapeMassKilograms &&
+                ironSummary.atmosphericEscapeMassKilograms > 1.3 * rockySummary.atmosphericEscapeMassKilograms &&
                 rockyDragFraction > ironDragFraction && rockySummary.atmosphericHeatingEnergyJoules > 0.0,
-            "Single-bolide impact erosion scales primarily with projectile radius (2.38x denser iron differs only by "
-            "its smaller ~2-3% atmospheric drag loss), allocates mechanical escape work, deposits drag heat, refreshes "
-            "derived state, and closes full mass/energy/momentum ledgers");
+            "Single-bolide Shuvalov (2009) impact erosion passes true projectile mass (2.38x denser iron erodes "
+            "substantially more atmosphere than equal-radius chondrite), allocates mechanical escape work, deposits "
+            "drag heat, refreshes derived state, and closes full mass/energy/momentum ledgers");
 
         // Ledger fault injections: perturbing atmosphericEscapeMassKilograms, atmosphericEscapeKineticEnergyJoules, or
         // atmosphericHeatingEnergyJoules must be rejected by verifyPlanetColumnStep.
