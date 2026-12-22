@@ -85,7 +85,6 @@ class SurfaceChunkGeometryCache {
                                    std::vector<CachedSurfaceChunkGeometry>& builtChunks,
                                    const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters);
     void evictStaticEntriesIfNeeded();
-    void evictDynamicBasesIfNeeded();
 
     SurfaceChunkCacheIdentity baseIdentity_{};
     bool hasBaseIdentity_ = false;

@@ -1,14 +1,8 @@
-// Cohesive surface explorer motion integrator (~255 lines): owns chart reanchoring, free-air absolute-elevation
-// flight stepping, Jolt collision substeps with tangent sliding, and grounded walking feel updates.
-// Cohesive surface explorer motion integrator (~259 lines): owns horizontal/vertical walking, jumping, free-air
-// flight stepping, chart reanchoring, and Jolt collision fallback resolution.
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 
 #include "surface-chart/fn/EquiangularChartAnchor.hpp"
 #include "surface-chart/fn/TerrainChart.hpp"
-#include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
-#include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-explorer/fn/SurfaceExplorerFlightStep.hpp"
 #include "surface-explorer/fn/SurfaceExplorerSmoothing.hpp"
 #include "surface-explorer/fn/SurfaceSupport.hpp"
@@ -18,36 +12,11 @@
 #include "surface-relief/constant/SurfaceVoxelHeight.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <glm/geometric.hpp>
 
 namespace derivean::engine::surfaceExplorer {
 namespace {
-
-bool reanchorSurfaceExplorer(SurfaceExplorer& explorer, double radiusMeters, const SurfaceRelief* relief) noexcept {
-    if (explorer.terrainChartYawOffsetRadians || hasPlanetarySurfaceRelief(relief)) {
-        return alignTerrainChart(explorer, radiusMeters);
-    }
-    if (glm::length(explorer.chartMeters) < reanchorDistanceMeters) {
-        return false;
-    }
-    const auto positionUp = surfaceChartUp(explorer.chartMeters, radiusMeters);
-    const auto anchorCells = glm::ivec2(glm::round(explorer.chartMeters * static_cast<double>(surfaceCellsPerMeter)));
-    const auto anchorMeters = glm::dvec2(anchorCells) / static_cast<double>(surfaceCellsPerMeter);
-    const auto newUp = surfaceChartUp(anchorMeters, radiusMeters);
-    const auto newEast = surfaceChartEast(newUp);
-    const auto newSouth = glm::cross(newEast, newUp);
-    const auto worldUp = surfaceDirectionToWorld(explorer, newUp);
-    const auto worldEast = surfaceDirectionToWorld(explorer, newEast);
-    explorer.south = surfaceDirectionToWorld(explorer, newSouth);
-    explorer.up = worldUp;
-    explorer.east = worldEast;
-    explorer.surfaceGridOriginCells += glm::uvec2(anchorCells);
-    explorer.chartMeters = radiusMeters * glm::dvec2{glm::dot(positionUp, newEast), glm::dot(positionUp, newSouth)} /
-                           glm::dot(positionUp, newUp);
-    return true;
-}
 
 bool resolveSurfaceStep(const SurfaceExplorer& explorer, SurfaceExplorer& candidate, double radiusMeters,
                         const SurfaceRelief* relief, double startFeetMeters, bool jumping,
@@ -154,21 +123,9 @@ void advanceSurfaceExplorer(SurfacePlayerCollision& collision, SurfaceExplorer& 
                 : explorer.radialVelocityMetersPerSecond;
         const auto feet = glm::dvec3{explorer.chartMeters.x, feetElevationMeters, explorer.chartMeters.y};
 
-        if (const auto freeAirStep =
-                computeFreeAirFlightStepSeconds(explorer, relief, radiusMeters, feet.y, freeAirFloorElevationMeters,
-                                                projectedVelocity, verticalSpeed + radialMotion, remaining)) {
-            remaining -= *freeAirStep;
-            const double targetFeetElevationMeters = feet.y + (verticalSpeed + radialMotion) * (*freeAirStep);
-            const bool highSpeedFlight =
-                explorer.hasAbsoluteFlightElevation &&
-                glm::length(projectedVelocity) > highSpeedFlightNonBlockingSpeedMetersPerSecond;
-            explorer.chartMeters += projectedVelocity * (*freeAirStep);
-            reanchorSurfaceExplorer(explorer, radiusMeters, relief);
-            applySurfaceContact(explorer, radiusMeters, relief, targetFeetElevationMeters, false, highSpeedFlight);
-            synchronizeFlightElevationState(explorer, explorer.absoluteFlightElevationMeters, maximumAltitudeMeters);
-            explorer.grounded = false;
-            resetSurfaceExplorerMotionState(explorer);
-            explorer.lastObservedFlightVelocityMetersPerSecond = projectedVelocity;
+        if (tryAdvanceFreeAirFlightSubstep(explorer, relief, radiusMeters, feet.y, freeAirFloorElevationMeters,
+                                           projectedVelocity, verticalSpeed + radialMotion, maximumAltitudeMeters,
+                                           remaining)) {
             motion.jump = false;
             continue;
         }

@@ -1,0 +1,118 @@
+#include "planet-surface/fn/PreparePlanetSurfaceFrame.hpp"
+
+#include "planet-surface/fn/BuildPlanetSurfaceUniforms.hpp"
+#include "planet-surface/fn/EvaluatePlanetSurfaceExposure.hpp"
+#include "planet-surface/fn/SelectVisibleSurfaceChunks.hpp"
+#include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
+#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <glm/geometric.hpp>
+#include <glm/vec2.hpp>
+#include <glm/vec3.hpp>
+#include <numbers>
+#include <thread>
+
+namespace derivean::render::world {
+
+std::unique_ptr<core::WorkQueue> createPlanetSurfaceWorkQueue() {
+    const std::size_t hardwareThreads = std::thread::hardware_concurrency();
+    const std::size_t workerThreadCount =
+        std::clamp<std::size_t>(hardwareThreads > 2U ? (hardwareThreads - 2U) : 1U, 1U, 12U);
+    return std::make_unique<core::WorkQueue>(workerThreadCount,
+                                             core::threading::ThreadQualityOfService::PerformanceCore);
+}
+
+void partitionVisibleSurfaceChunksByLocalFlow(std::span<const glm::vec4> visibleChunks,
+                                              const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& activeFlow,
+                                              const engine::surfaceExplorer::SurfaceExplorer& explorer,
+                                              double radiusMeters, std::vector<glm::vec4>& staticChunksOut,
+                                              std::vector<glm::vec4>& dynamicCandidatesOut) {
+    for (const glm::vec4 chunk : visibleChunks) {
+        const double spacingMeters =
+            static_cast<double>(chunk.z) / static_cast<double>(engine::surfaceExplorer::cellsPerSurfaceChunkSide);
+        const double borderPaddingMeters = 2.0 * spacingMeters;
+        const glm::dvec2 minimum{static_cast<double>(chunk.x) - borderPaddingMeters,
+                                 static_cast<double>(chunk.y) - borderPaddingMeters};
+        const glm::dvec2 maximum{static_cast<double>(chunk.x) + static_cast<double>(chunk.z) + borderPaddingMeters,
+                                 static_cast<double>(chunk.y) + static_cast<double>(chunk.z) + borderPaddingMeters};
+        if (engine::surfaceExplorer::chartBoundsOverlapLocalSurfaceFlow(activeFlow, explorer, radiusMeters, minimum,
+                                                                        maximum)) {
+            dynamicCandidatesOut.push_back(chunk);
+        } else {
+            staticChunksOut.push_back(chunk);
+        }
+    }
+}
+
+bool preparePlanetSurfaceFrame(
+    SDL_GPUCommandBuffer* commandBuffer, const engine::surfaceExplorer::SurfaceExplorer& explorer,
+    const engine::surfaceExplorer::SurfaceChunkStream& stream, double radiusMeters, float aspectRatio,
+    const SpaceSkyLayout& skyLayout, const engine::surfaceExplorer::SurfaceRelief* relief,
+    const PlanetSurfaceDrawOptions& options, core::WorkQueue* workQueue, SurfaceChunkCullingCache& cullingCache,
+    SurfaceLightingClipmap& surfaceClipmap, CameraExposureAdaptationState& exposureAdaptationState,
+    std::chrono::steady_clock::time_point& displayClockOrigin, bool& hasDisplayClockOrigin,
+    std::chrono::steady_clock::time_point& lastExposureFrameTimestamp, bool& hasExposureFrameTimestamp,
+    float& lastTargetCameraExposureScaleOut, float& lastCameraExposureScaleOut,
+    std::vector<glm::vec4>& visibleChunksOut, PlanetSurfacePreparedFrame& preparedFrameOut) {
+    constexpr float verticalFieldOfView = 62.0f * std::numbers::pi_v<float> / 180.0f;
+    const float tangentHalfAngle = std::tan(0.5f * verticalFieldOfView);
+    const auto frameTimestamp = std::chrono::steady_clock::now();
+    if (!hasDisplayClockOrigin) {
+        displayClockOrigin = frameTimestamp;
+        hasDisplayClockOrigin = true;
+    }
+    const double displayTimeSeconds = std::chrono::duration<double>(frameTimestamp - displayClockOrigin).count();
+    cullingCache.displayTimeSeconds = displayTimeSeconds;
+
+    auto explorerView = engine::surfaceExplorer::readSurfaceExplorerView(explorer, radiusMeters, relief);
+    explorerView.eyeMeters += options.seismicCameraDisplacementChartMeters;
+    selectVisibleSurfaceChunks(stream, explorerView, radiusMeters, tangentHalfAngle, aspectRatio, visibleChunksOut,
+                               relief, &explorer, &cullingCache, workQueue);
+
+    const glm::dvec3 viewUp = glm::cross(explorerView.right, explorerView.look);
+    const double exposureDeltaSeconds =
+        options.exposureAdaptationDeltaSeconds >= 0.0f
+            ? static_cast<double>(options.exposureAdaptationDeltaSeconds)
+            : (hasExposureFrameTimestamp
+                   ? std::chrono::duration<double>(frameTimestamp - lastExposureFrameTimestamp).count()
+                   : 0.0);
+    lastExposureFrameTimestamp = frameTimestamp;
+    hasExposureFrameTimestamp = true;
+    lastCameraExposureScaleOut = resolveAdaptedPlanetSurfaceCameraExposure(
+        exposureAdaptationState, explorer, explorerView, viewUp, radiusMeters, tangentHalfAngle, aspectRatio, skyLayout,
+        relief, options, exposureDeltaSeconds, lastTargetCameraExposureScaleOut, workQueue);
+
+    PlanetSurfaceUniforms surfaceUniforms =
+        buildPlanetSurfaceUniforms(explorer, explorerView, viewUp, radiusMeters, aspectRatio, verticalFieldOfView,
+                                   skyLayout, options, lastCameraExposureScaleOut);
+    const glm::vec4 clipmapSun{glm::vec3(surfaceUniforms.localSunAndCellsPerSide),
+                               options.daylightEnabled ? surfaceUniforms.solarIrradianceAndLightingOptions.x : 0.0f};
+    const glm::vec4 clipmapMoon{glm::vec3(surfaceUniforms.localMoonDirectionAndIrradianceScale),
+                                options.daylightEnabled ? surfaceUniforms.localMoonDirectionAndIrradianceScale.w
+                                                        : 0.0f};
+    const glm::vec4 clipmapAtmosphericShellParameters{
+        options.daylightEnabled ? options.surfaceAtmosphericPressureScale : 0.0f,
+        surfaceUniforms.solarIrradianceAndLightingOptions.w,
+        surfaceUniforms.localObserverAndSolarRadiusRadians.w,
+        0.0f,
+    };
+    if (!surfaceClipmap.update(commandBuffer, explorer, radiusMeters, relief, clipmapSun, clipmapMoon, workQueue,
+                               clipmapAtmosphericShellParameters, surfaceUniforms.atmosphericOptics)) {
+        return false;
+    }
+    surfaceUniforms.surfaceClipmap = surfaceClipmap.uniforms();
+
+    preparedFrameOut.displayTimeSeconds = displayTimeSeconds;
+    preparedFrameOut.explorerView = explorerView;
+    preparedFrameOut.surfaceUniforms = surfaceUniforms;
+    preparedFrameOut.skyUniforms =
+        buildPlanetSurfaceSkyUniforms(explorer, explorerView, viewUp, radiusMeters, tangentHalfAngle, aspectRatio,
+                                      skyLayout, options, lastCameraExposureScaleOut, relief);
+    return true;
+}
+
+} // namespace derivean::render::world

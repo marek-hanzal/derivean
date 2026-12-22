@@ -10,8 +10,10 @@ namespace derivean::application::ui {
 
 void DiagnosticHud::updateFeedback() {
     const std::string_view message =
-        !feedback_.empty() ? std::string_view{feedback_}
-                           : (!calculationErrorDismissed_ ? std::string_view{calculationError_} : std::string_view{});
+        !noticeBanner_.feedback.empty()
+            ? std::string_view{noticeBanner_.feedback}
+            : (!noticeBanner_.calculationErrorDismissed ? std::string_view{noticeBanner_.calculationError}
+                                                        : std::string_view{});
     show(*document_, "feedback", !message.empty());
     label(*document_, "feedbackText", std::string(message));
     if (context_ != nullptr) {
@@ -20,11 +22,11 @@ void DiagnosticHud::updateFeedback() {
 }
 
 void DiagnosticHud::setFeedback(std::string message) {
-    feedback_ = std::move(message);
-    if (feedback_.empty()) {
-        feedbackDeadlineNanoseconds_.reset();
+    noticeBanner_.feedback = std::move(message);
+    if (noticeBanner_.feedback.empty()) {
+        noticeBanner_.feedbackDeadlineNanoseconds.reset();
     } else {
-        feedbackDeadlineNanoseconds_ = SDL_GetTicksNS() + errorNoticeDurationNanoseconds;
+        noticeBanner_.feedbackDeadlineNanoseconds = SDL_GetTicksNS() + errorNoticeDurationNanoseconds;
     }
     updateFeedback();
 }
@@ -35,24 +37,24 @@ void DiagnosticHud::dismissBanner(std::string_view bannerIdentifier) {
         return;
     }
     if (bannerIdentifier == "feedback") {
-        if (!feedback_.empty()) {
-            feedback_.clear();
-            feedbackDeadlineNanoseconds_.reset();
+        if (!noticeBanner_.feedback.empty()) {
+            noticeBanner_.feedback.clear();
+            noticeBanner_.feedbackDeadlineNanoseconds.reset();
         }
-        if (!calculationError_.empty()) {
-            calculationErrorDismissed_ = true;
-            calculationErrorDeadlineNanoseconds_.reset();
+        if (!noticeBanner_.calculationError.empty()) {
+            noticeBanner_.calculationErrorDismissed = true;
+            noticeBanner_.calculationErrorDeadlineNanoseconds.reset();
         }
         updateFeedback();
     }
 }
 
 void DiagnosticHud::clearTransientNotices() {
-    feedback_.clear();
-    feedbackDeadlineNanoseconds_.reset();
-    calculationError_.clear();
-    calculationErrorDismissed_ = false;
-    calculationErrorDeadlineNanoseconds_.reset();
+    noticeBanner_.feedback.clear();
+    noticeBanner_.feedbackDeadlineNanoseconds.reset();
+    noticeBanner_.calculationError.clear();
+    noticeBanner_.calculationErrorDismissed = false;
+    noticeBanner_.calculationErrorDeadlineNanoseconds.reset();
     updateFeedback();
     clearStorageNotice();
 }
@@ -63,14 +65,15 @@ bool DiagnosticHud::pollNotices(std::optional<std::uint64_t> nowNanoseconds) {
     }
     const std::uint64_t now = nowNanoseconds.value_or(SDL_GetTicksNS());
     bool feedbackChanged = false;
-    if (feedbackDeadlineNanoseconds_ && now >= *feedbackDeadlineNanoseconds_) {
-        feedback_.clear();
-        feedbackDeadlineNanoseconds_.reset();
+    if (noticeBanner_.feedbackDeadlineNanoseconds && now >= *noticeBanner_.feedbackDeadlineNanoseconds) {
+        noticeBanner_.feedback.clear();
+        noticeBanner_.feedbackDeadlineNanoseconds.reset();
         feedbackChanged = true;
     }
-    if (calculationErrorDeadlineNanoseconds_ && now >= *calculationErrorDeadlineNanoseconds_) {
-        calculationErrorDismissed_ = true;
-        calculationErrorDeadlineNanoseconds_.reset();
+    if (noticeBanner_.calculationErrorDeadlineNanoseconds &&
+        now >= *noticeBanner_.calculationErrorDeadlineNanoseconds) {
+        noticeBanner_.calculationErrorDismissed = true;
+        noticeBanner_.calculationErrorDeadlineNanoseconds.reset();
         feedbackChanged = true;
     }
     if (feedbackChanged) {
@@ -91,8 +94,8 @@ int DiagnosticHud::noticeWaitTimeoutMilliseconds(int maximumWaitMilliseconds,
             earliestDeadline = deadline;
         }
     };
-    consider(feedbackDeadlineNanoseconds_);
-    consider(calculationErrorDeadlineNanoseconds_);
+    consider(noticeBanner_.feedbackDeadlineNanoseconds);
+    consider(noticeBanner_.calculationErrorDeadlineNanoseconds);
     if (!earliestDeadline) {
         return maximumWaitMilliseconds;
     }

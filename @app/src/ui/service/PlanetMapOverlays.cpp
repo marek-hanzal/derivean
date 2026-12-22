@@ -35,61 +35,61 @@ using engine::planetPointOfInterest::PointOfInterestCluster;
 } // namespace
 
 void DiagnosticHud::closePointOfInterestPopover() {
-    if (!openPopoverPointIdentifier_.empty()) {
-        openPopoverPointIdentifier_.clear();
-        lastFocusedPopoverCatalogIndex_.reset();
+    if (!mapOverlay_.openPopoverPointIdentifier.empty()) {
+        mapOverlay_.openPopoverPointIdentifier.clear();
+        mapOverlay_.lastFocusedPopoverCatalogIndex.reset();
         refreshMapOverlays();
     }
 }
 
 void DiagnosticHud::closeBolidePopover() {
-    if (bolidePopoverOpen_) {
-        bolidePopoverOpen_ = false;
+    if (mapOverlay_.bolidePopoverOpen) {
+        mapOverlay_.bolidePopoverOpen = false;
         refreshMapOverlays();
     }
 }
 
 void DiagnosticHud::closeAllMapOverlays() {
-    legendPanelVisible_ = false;
-    mapLayersPanelVisible_ = false;
-    openPopoverPointIdentifier_.clear();
-    lastFocusedPopoverCatalogIndex_.reset();
-    bolidePopoverOpen_ = false;
+    panelVisibility_.legendPanelVisible = false;
+    panelVisibility_.mapLayersPanelVisible = false;
+    mapOverlay_.openPopoverPointIdentifier.clear();
+    mapOverlay_.lastFocusedPopoverCatalogIndex.reset();
+    mapOverlay_.bolidePopoverOpen = false;
 }
 
 void DiagnosticHud::toggleLegendPanel() {
-    legendPanelVisible_ = !legendPanelVisible_;
-    if (legendPanelVisible_) {
-        mapLayersPanelVisible_ = false;
+    panelVisibility_.legendPanelVisible = !panelVisibility_.legendPanelVisible;
+    if (panelVisibility_.legendPanelVisible) {
+        panelVisibility_.mapLayersPanelVisible = false;
     }
     refreshMapOverlays();
 }
 
 void DiagnosticHud::toggleMapLayersPanel() {
-    mapLayersPanelVisible_ = !mapLayersPanelVisible_;
-    if (mapLayersPanelVisible_) {
-        legendPanelVisible_ = false;
+    panelVisibility_.mapLayersPanelVisible = !panelVisibility_.mapLayersPanelVisible;
+    if (panelVisibility_.mapLayersPanelVisible) {
+        panelVisibility_.legendPanelVisible = false;
     }
     refreshMapOverlays();
 }
 
 void DiagnosticHud::toggleAtlasLabels() {
-    atlasLabelsVisible_ = !atlasLabelsVisible_;
+    panelVisibility_.atlasLabelsVisible = !panelVisibility_.atlasLabelsVisible;
     refreshMapOverlays();
 }
 
 void DiagnosticHud::updateMapOverlays(const PlanetFrame& frame) {
-    lastPointOfInterestCatalog_ = frame.pointOfInterestCatalog;
-    lastOverlayView_ = frame.view;
-    lastUpcomingBolide_ = frame.upcomingBolide;
-    lastEffectiveBolideTimestamp_ = frame.effectivePhysicalTimestamp;
-    if (!lastUpcomingBolide_) {
-        bolidePopoverOpen_ = false;
+    mapOverlay_.lastPointOfInterestCatalog = frame.pointOfInterestCatalog;
+    mapOverlay_.lastOverlayView = frame.view;
+    mapOverlay_.lastUpcomingBolide = frame.upcomingBolide;
+    mapOverlay_.lastEffectiveBolideTimestamp = frame.effectivePhysicalTimestamp;
+    if (!mapOverlay_.lastUpcomingBolide) {
+        mapOverlay_.bolidePopoverOpen = false;
     }
     if (frame.selection && frame.selection->occupied && !frame.selection->isCentralCore) {
-        lastSelectedColumnIndex_ = frame.selection->columnIndex;
+        mapOverlay_.lastSelectedColumnIndex = frame.selection->columnIndex;
     } else {
-        lastSelectedColumnIndex_.reset();
+        mapOverlay_.lastSelectedColumnIndex.reset();
     }
     refreshMapOverlays();
 }
@@ -98,20 +98,23 @@ void DiagnosticHud::refreshMapOverlays() {
     if (document_ == nullptr) {
         return;
     }
-    const bool inMapOrOrbital = globeAvailable_ && !setupVisible_ && (!surfaceModeActive_ || surfaceMapOverlayOpen_);
+    const auto& visibility = panelVisibility_;
+    auto& overlay = mapOverlay_;
+    const bool inMapOrOrbital = visibility.globeAvailable && !visibility.setupVisible &&
+                                (!visibility.surfaceModeActive || visibility.surfaceMapOverlayOpen);
     if (!inMapOrOrbital) {
-        visibleClusters_.clear();
-        visibleAtlasLabels_.clear();
-        incomingBolideMarkerVisible_ = false;
+        overlay.visibleClusters.clear();
+        overlay.visibleAtlasLabels.clear();
+        overlay.incomingBolideMarkerVisible = false;
         renderAtlasLabelLayer(*document_, {}, false);
         renderPointOfInterestLayer(*document_, {}, {}, false);
         renderPointOfInterestPopover(*document_, nullptr, nullptr, 0.0, 0.0, false);
         renderIncomingBolideMarkerLayer(*document_, nullptr, nullptr, {}, 0.0, 0.0, false, false);
         renderIncomingBolidePopover(*document_, nullptr, nullptr, {}, 0.0, 0.0, false);
-        renderLegendPanel(*document_, nullptr, pointOfInterestFilter_, atlasLabelsVisible_, bolideMarkersVisible_,
-                          false, std::nullopt, false);
-        renderMapLayersPanel(*document_, lastOverlayView_.layer, lastOverlayView_.vectorOverlay,
-                             lastOverlayView_.flatMap, false);
+        renderLegendPanel(*document_, nullptr, overlay.pointOfInterestFilter, visibility.atlasLabelsVisible,
+                          overlay.bolideMarkersVisible, false, std::nullopt, false);
+        renderMapLayersPanel(*document_, overlay.lastOverlayView.layer, overlay.lastOverlayView.vectorOverlay,
+                             overlay.lastOverlayView.flatMap, false);
         return;
     }
 
@@ -121,68 +124,73 @@ void DiagnosticHud::refreshMapOverlays() {
     const double stageHeightLogical = static_cast<double>(viewport.h) / safeDensity;
 
     if (planet_ != nullptr) {
-        lastOverlayView_ = planet_->view();
+        overlay.lastOverlayView = planet_->view();
     }
 
-    if (lastPointOfInterestCatalog_ != nullptr && !lastPointOfInterestCatalog_->pointsOfInterest.empty()) {
+    if (overlay.lastPointOfInterestCatalog != nullptr &&
+        !overlay.lastPointOfInterestCatalog->pointsOfInterest.empty()) {
         const auto projected = engine::planetPointOfInterest::projectPointsOfInterest(
-            *lastPointOfInterestCatalog_, pointOfInterestFilter_, lastOverlayView_, stageWidthLogical,
-            stageHeightLogical);
-        visibleClusters_ = engine::planetPointOfInterest::clusterProjectedPointsOfInterest(
-            projected, *lastPointOfInterestCatalog_,
+            *overlay.lastPointOfInterestCatalog, overlay.pointOfInterestFilter, overlay.lastOverlayView,
+            stageWidthLogical, stageHeightLogical);
+        overlay.visibleClusters = engine::planetPointOfInterest::clusterProjectedPointsOfInterest(
+            projected, *overlay.lastPointOfInterestCatalog,
             engine::planetPointOfInterest::defaultPointOfInterestClusterRadiusPixels);
-        const double leftClearance = legendPanelVisible_
-                                         ? (stageWidthLogical < 768.0 ? 226.0 : 272.0)
-                                         : (mapLayersPanelVisible_ ? (stageWidthLogical < 768.0 ? 216.0 : 260.0) : 0.0);
-        const double leftClearanceBottom = legendPanelVisible_ ? 520.0 : (mapLayersPanelVisible_ ? 520.0 : 0.0);
-        visibleAtlasLabels_ =
-            engine::planetPointOfInterest::layoutAtlasLabels(projected, *lastPointOfInterestCatalog_, stageWidthLogical,
-                                                             stageHeightLogical, leftClearance, leftClearanceBottom);
+        const double leftClearance =
+            visibility.legendPanelVisible
+                ? (stageWidthLogical < 768.0 ? 226.0 : 272.0)
+                : (visibility.mapLayersPanelVisible ? (stageWidthLogical < 768.0 ? 216.0 : 260.0) : 0.0);
+        const double leftClearanceBottom =
+            visibility.legendPanelVisible ? 520.0 : (visibility.mapLayersPanelVisible ? 520.0 : 0.0);
+        overlay.visibleAtlasLabels = engine::planetPointOfInterest::layoutAtlasLabels(
+            projected, *overlay.lastPointOfInterestCatalog, stageWidthLogical, stageHeightLogical, leftClearance,
+            leftClearanceBottom);
     } else {
-        visibleClusters_.clear();
-        visibleAtlasLabels_.clear();
+        overlay.visibleClusters.clear();
+        overlay.visibleAtlasLabels.clear();
     }
 
-    const PointOfInterestCluster* activeCluster =
-        findClusterContainingPoint(visibleClusters_, lastPointOfInterestCatalog_.get(), openPopoverPointIdentifier_);
+    const PointOfInterestCluster* activeCluster = findClusterContainingPoint(
+        overlay.visibleClusters, overlay.lastPointOfInterestCatalog.get(), overlay.openPopoverPointIdentifier);
     if (activeCluster == nullptr) {
-        openPopoverPointIdentifier_.clear();
+        overlay.openPopoverPointIdentifier.clear();
     }
 
-    element(*document_, "toggleLegendPanel").SetClass("chosen", legendPanelVisible_);
-    element(*document_, "toggleMapLayersPanel").SetClass("chosen", mapLayersPanelVisible_);
+    element(*document_, "toggleLegendPanel").SetClass("chosen", visibility.legendPanelVisible);
+    element(*document_, "toggleMapLayersPanel").SetClass("chosen", visibility.mapLayersPanelVisible);
 
-    renderAtlasLabelLayer(*document_, visibleAtlasLabels_, atlasLabelsVisible_);
-    renderPointOfInterestLayer(*document_, visibleClusters_,
+    renderAtlasLabelLayer(*document_, overlay.visibleAtlasLabels, visibility.atlasLabelsVisible);
+    renderPointOfInterestLayer(*document_, overlay.visibleClusters,
                                activeCluster != nullptr ? activeCluster->stableIdentifier : std::string_view{}, true);
-    renderPointOfInterestPopover(*document_, lastPointOfInterestCatalog_.get(), activeCluster, stageWidthLogical,
-                                 stageHeightLogical, surfaceModeActive_);
+    renderPointOfInterestPopover(*document_, overlay.lastPointOfInterestCatalog.get(), activeCluster, stageWidthLogical,
+                                 stageHeightLogical, visibility.surfaceModeActive);
 
     std::optional<engine::surfaceBolides::ProjectedBolideMapMarker> projectedBolide{};
-    if (lastUpcomingBolide_.has_value()) {
+    if (overlay.lastUpcomingBolide.has_value()) {
         projectedBolide = engine::surfaceBolides::projectBolideMapMarker(
-            lastUpcomingBolide_->impactDirectionUnit, lastUpcomingBolide_->latitudeDegrees,
-            lastUpcomingBolide_->longitudeDegrees, lastOverlayView_, stageWidthLogical, stageHeightLogical);
+            overlay.lastUpcomingBolide->impactDirectionUnit, overlay.lastUpcomingBolide->latitudeDegrees,
+            overlay.lastUpcomingBolide->longitudeDegrees, overlay.lastOverlayView, stageWidthLogical,
+            stageHeightLogical);
     }
-    incomingBolideMarkerVisible_ =
-        bolideMarkersVisible_ && lastUpcomingBolide_.has_value() && projectedBolide.has_value();
-    if (!incomingBolideMarkerVisible_) {
-        bolidePopoverOpen_ = false;
+    overlay.incomingBolideMarkerVisible =
+        overlay.bolideMarkersVisible && overlay.lastUpcomingBolide.has_value() && projectedBolide.has_value();
+    if (!overlay.incomingBolideMarkerVisible) {
+        overlay.bolidePopoverOpen = false;
     }
-    renderIncomingBolideMarkerLayer(*document_, lastUpcomingBolide_ ? &*lastUpcomingBolide_ : nullptr,
-                                    projectedBolide ? &*projectedBolide : nullptr, lastEffectiveBolideTimestamp_,
-                                    stageWidthLogical, stageHeightLogical, bolidePopoverOpen_,
-                                    incomingBolideMarkerVisible_);
-    renderIncomingBolidePopover(*document_, lastUpcomingBolide_ ? &*lastUpcomingBolide_ : nullptr,
-                                projectedBolide ? &*projectedBolide : nullptr, lastEffectiveBolideTimestamp_,
+    renderIncomingBolideMarkerLayer(*document_, overlay.lastUpcomingBolide ? &*overlay.lastUpcomingBolide : nullptr,
+                                    projectedBolide ? &*projectedBolide : nullptr, overlay.lastEffectiveBolideTimestamp,
+                                    stageWidthLogical, stageHeightLogical, overlay.bolidePopoverOpen,
+                                    overlay.incomingBolideMarkerVisible);
+    renderIncomingBolidePopover(*document_, overlay.lastUpcomingBolide ? &*overlay.lastUpcomingBolide : nullptr,
+                                projectedBolide ? &*projectedBolide : nullptr, overlay.lastEffectiveBolideTimestamp,
                                 stageWidthLogical, stageHeightLogical,
-                                bolidePopoverOpen_ && incomingBolideMarkerVisible_);
+                                overlay.bolidePopoverOpen && overlay.incomingBolideMarkerVisible);
 
-    renderLegendPanel(*document_, lastPointOfInterestCatalog_.get(), pointOfInterestFilter_, atlasLabelsVisible_,
-                      bolideMarkersVisible_, lastUpcomingBolide_.has_value(), lastSelectedColumnIndex_,
-                      legendPanelVisible_);
-    renderMapLayersPanel(*document_, lastOverlayView_.layer, lastOverlayView_.vectorOverlay, lastOverlayView_.flatMap,
-                         mapLayersPanelVisible_);
+    renderLegendPanel(*document_, overlay.lastPointOfInterestCatalog.get(), overlay.pointOfInterestFilter,
+                      visibility.atlasLabelsVisible, overlay.bolideMarkersVisible,
+                      overlay.lastUpcomingBolide.has_value(), overlay.lastSelectedColumnIndex,
+                      visibility.legendPanelVisible);
+    renderMapLayersPanel(*document_, overlay.lastOverlayView.layer, overlay.lastOverlayView.vectorOverlay,
+                         overlay.lastOverlayView.flatMap, visibility.mapLayersPanelVisible);
     if (context_ != nullptr) {
         context_->Update();
     }

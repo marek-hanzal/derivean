@@ -2,6 +2,7 @@
 
 #include "ballistic-voxels/schema/ActiveBallisticVoxel.hpp"
 #include "deposited-voxel-grid/schema/DepositedVoxelChartPatch.hpp"
+#include "deposited-voxel-grid/schema/DepositedVoxelCommitResult.hpp"
 #include "history/schema/CausalEventBatch.hpp"
 #include "history/schema/HistoryEventRecord.hpp"
 

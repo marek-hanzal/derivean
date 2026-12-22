@@ -3,8 +3,11 @@
 #include "seismic-mechanics/fn/AdvanceLiveSeismicSystem.hpp"
 #include "seismic-mechanics/fn/TriggerCoseismicFissureAndRockfall.hpp"
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <glm/geometric.hpp>
+#include <glm/vec3.hpp>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -33,6 +36,14 @@ struct SeismicStepRollbackSnapshot {
     std::vector<std::uint64_t> newlyProcessedTectonicIdentifiers;
     bool openedProcessedCandidate = false;
 };
+
+[[nodiscard]] inline glm::dvec3 buildPerpendicularStrikeAxis(const glm::dvec3& normalUnit,
+                                                             double azimuthRadians) noexcept {
+    const glm::dvec3 reference = std::abs(normalUnit.y) < 0.9 ? glm::dvec3{0.0, 1.0, 0.0} : glm::dvec3{1.0, 0.0, 0.0};
+    const glm::dvec3 tangentFirst = glm::normalize(glm::cross(reference, normalUnit));
+    const glm::dvec3 tangentSecond = glm::cross(normalUnit, tangentFirst);
+    return glm::normalize(tangentFirst * std::cos(azimuthRadians) + tangentSecond * std::sin(azimuthRadians));
+}
 
 [[nodiscard]] SeismicStepRollbackSnapshot captureSeismicStepRollbackSnapshot(LiveSeismicSystem& system);
 

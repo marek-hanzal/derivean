@@ -1,17 +1,25 @@
-// Cohesive deep-time PlanetRun worker controller (~260 lines): owns background simulation thread lifecycle,
-// WorkQueue headroom policy, pause/step/seek coordination, and atomic snapshot publication.
 #pragma once
+
 #include "history/schema/CausalEventBatch.hpp"
 #include "planet-run/fn/CheckConfiguration.hpp"
 #include "planet-run/fn/ComputeBoundary.hpp"
+#include "planet-run/fn/RunControllerTransitions.hpp"
+#include "planet-run/schema/RunControllerControlState.hpp"
 #include "planet-run/schema/StepInput.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
-#include <algorithm>
+
+#include <concepts>
 #include <condition_variable>
+#include <cstdint>
+#include <limits>
+#include <memory>
 #include <mutex>
+#include <stop_token>
 #include <thread>
+#include <utility>
 
 namespace derivean::engine::planetRun {
+
 // Commands and boundary publication share a lock. No calculation, cancellation or join runs under it.
 template <class Model> class RunController final {
   public:
@@ -27,9 +35,9 @@ template <class Model> class RunController final {
     ~RunController() {
         {
             const std::lock_guard lock(mutex);
-            closing = true;
+            control.closing = true;
         }
-        cancellation.request_stop();
+        control.cancellation.request_stop();
         changed.notify_one();
         // The last member joins before the model, queue and synchronization objects are destroyed.
     }
@@ -57,7 +65,8 @@ template <class Model> class RunController final {
             next.runIdentity = status.runIdentity + 1;
             replacementHistory->runIdentifier = next.runIdentity;
             next.history = makeHistoryView(replacementHistory, 0U);
-            replaceStatus(next, replacement, replacementHistory);
+            std::swap(status, next);
+            detail::swapRunControllerControlState(control, replacement, replacementHistory);
         }
         replacement.request_stop();
         changed.notify_one();
@@ -69,14 +78,8 @@ template <class Model> class RunController final {
             return std::unexpected("Jump requires a positive step count");
         }
         const std::lock_guard lock(mutex);
-        if (!status.snapshot) {
-            return std::unexpected("No committed planet");
-        }
-        const auto target = simulation::time::deepTimeTarget(status.snapshot->sample->time, steps.value);
-        if (!target) {
-            return std::unexpected("Jump requires Deep Time");
-        }
-        return setTarget(*target);
+        const auto target = detail::validateDeepTimeJumpTarget(steps, currentSampleTimeLocked());
+        return target ? setTarget(*target) : std::unexpected(target.error());
     }
 
     [[nodiscard]] CommandResult runTo(const StepInput& targetStep) {
@@ -89,21 +92,20 @@ template <class Model> class RunController final {
 
     [[nodiscard]] CommandResult pause() {
         const std::lock_guard lock(mutex);
-        if (status.phase != Phase::initializing && status.phase != Phase::running) {
-            return std::unexpected("No active planet calculation to pause");
+        const auto nextPhase =
+            detail::resolvePauseTargetPhase(control, status.phase, static_cast<bool>(status.snapshot));
+        if (!nextPhase) {
+            return std::unexpected(nextPhase.error());
         }
-        status.phase =
-            computing || !status.snapshot || requestedMode || dayDuration ? Phase::pauseRequested : Phase::paused;
+        status.phase = *nextPhase;
         return {};
     }
 
     [[nodiscard]] CommandResult resume() {
         const std::lock_guard lock(mutex);
-        if (status.phase != Phase::failed &&
-            (status.phase != Phase::paused || !status.snapshot ||
-             status.snapshot->sample->time.mode != simulation::time::TimeMode::DeepTime ||
-             status.snapshot->sample->time.step >= status.targetStep)) {
-            return std::unexpected("No unfinished request to resume");
+        if (auto valid = detail::validateResumeRunRequest(status.phase, currentSampleTimeLocked(), status.targetStep);
+            !valid) {
+            return valid;
         }
         schedule();
         return {};
@@ -119,13 +121,13 @@ template <class Model> class RunController final {
 
     [[nodiscard]] CommandResult advanceDayTime(simulation::time::ExactSeconds durationSeconds) {
         const std::lock_guard lock(mutex);
-        // A shorter request can replace a failed interval at its unchanged committed start.
-        if ((status.phase != Phase::paused && status.phase != Phase::failed) || !status.snapshot ||
-            !simulation::time::prepareDayTimeSample(status.snapshot->sample->time, durationSeconds)) {
-            return std::unexpected("A positive duration and an idle Day Time sample are required");
+        if (auto valid =
+                detail::validateAdvanceDayTimeRequest(status.phase, currentSampleTimeLocked(), durationSeconds);
+            !valid) {
+            return valid;
         }
-        requestedMode.reset();
-        dayDuration = durationSeconds;
+        control.requestedMode.reset();
+        control.dayDuration = durationSeconds;
         schedule();
         return {};
     }
@@ -133,71 +135,38 @@ template <class Model> class RunController final {
     CommandResult advanceDayTime(std::floating_point auto) = delete;
 
     // Single-writer thread-safe commit of a Day-Time live causal event batch into the active run's PlanetRunHistory.
-    // Rejects stale writes after run restart, refuses to entangle live events inside an active Deep-Time candidate
-    // rollback, works while Deep-Time is paused, and atomically publishes the updated immutable HistoryView.
     [[nodiscard]] std::expected<simulation::history::CommittedEventBatchResult, std::string> commitLiveEventsBatch(
         std::uint64_t expectedRunIdentity, const simulation::history::CausalEventBatch& eventBatch) {
         const std::lock_guard lock(mutex);
-        if (closing || !activeRunHistory || expectedRunIdentity == 0U || status.runIdentity != expectedRunIdentity) {
-            return std::unexpected("Rejected stale live history event batch after planet run change");
-        }
-        if (computing || activeRunHistory->ledger.hasActiveCandidate()) {
-            return std::unexpected("Cannot commit live history event batch while a planetary boundary candidate is "
-                                   "active");
-        }
-        if (eventBatch.empty()) {
-            return simulation::history::CommittedEventBatchResult{.publishSequence = publishSequence};
-        }
-        const std::uint64_t nextPublishSequence = publishSequence + 1U;
-        auto committed =
-            activeRunHistory->ledger.recordEventBatch(eventBatch, expectedRunIdentity, nextPublishSequence);
-        if (!committed) {
-            return std::unexpected(std::move(committed.error()));
-        }
-        publishSequence = nextPublishSequence;
-        status.history = makeHistoryView(activeRunHistory, publishSequence);
-        return committed;
+        return detail::commitLiveEventsBatchLocked(control, status.runIdentity, status.history, expectedRunIdentity,
+                                                   eventBatch);
     }
 
   private:
-    // The caller owns retirement of the superseded status, history, and cancellation outside the lock.
-    void replaceStatus(RunStatus<State>& next, std::stop_source& replacement,
-                       std::shared_ptr<PlanetRunHistory>& nextHistory) {
-        std::swap(status, next);
-        std::swap(activeRunHistory, nextHistory);
-        cancellation.swap(replacement);
-        publishSequence = 0U;
-        computing = false;
-        requestedMode.reset();
-        dayDuration.reset();
+    [[nodiscard]] const simulation::time::SampleTime* currentSampleTimeLocked() const noexcept {
+        return status.snapshot ? &status.snapshot->sample->time : nullptr;
     }
 
     CommandResult requestTimeMode(simulation::time::TimeMode targetMode) {
         const std::lock_guard lock(mutex);
-        if ((status.phase != Phase::paused && status.phase != Phase::failed) || !status.snapshot ||
-            !transitionSampleTime(status.snapshot->sample->time, targetMode)) {
-            return std::unexpected(targetMode == simulation::time::TimeMode::DayTime
-                                       ? "Entering Day Time requires a paused Deep Time planet"
-                                       : "Returning to Deep Time requires a paused Day Time planet");
+        if (auto valid = detail::validateTimeModeTransitionRequest(status.phase, currentSampleTimeLocked(), targetMode);
+            !valid) {
+            return valid;
         }
-        dayDuration.reset();
-        requestedMode = targetMode;
+        control.dayDuration.reset();
+        control.requestedMode = targetMode;
         schedule();
         return {};
     }
 
     CommandResult setTarget(std::uint64_t targetStep) {
-        if (status.phase != Phase::paused && status.phase != Phase::failed) {
-            return std::unexpected("Wait for a paused planet before changing the target");
+        if (auto valid = detail::validateTargetStepRequest(status.phase, currentSampleTimeLocked(), targetStep,
+                                                           status.configuration.stepCount);
+            !valid) {
+            return valid;
         }
-        if (!status.snapshot || status.snapshot->sample->time.mode != simulation::time::TimeMode::DeepTime) {
-            return std::unexpected("A committed Deep Time sample is required");
-        }
-        if (targetStep <= status.snapshot->sample->time.step || targetStep > status.configuration.stepCount) {
-            return std::unexpected("Target must be ahead of the committed step and within the step count");
-        }
-        requestedMode.reset();
-        dayDuration.reset();
+        control.requestedMode.reset();
+        control.dayDuration.reset();
         status.targetStep = targetStep;
         schedule();
         return {};
@@ -210,23 +179,22 @@ template <class Model> class RunController final {
     }
 
     void work() {
-        core::threading::applyCurrentThreadQualityOfService(deepTimeWorkerQualityOfService());
+        core::threading::applyCurrentThreadQualityOfService(detail::selectDeepTimeWorkerQualityOfService());
         for (;;) {
             std::unique_lock lock(mutex);
             changed.wait(lock, [this] {
-                return closing || status.phase == Phase::initializing || status.phase == Phase::running ||
-                       status.phase == Phase::pauseRequested;
+                return detail::isWorkerWakeablePhase(control.closing, status.phase);
             });
-            if (closing) {
+            if (control.closing) {
                 return;
             }
-            computing = true;
+            control.computing = true;
             const auto base = status;
-            const auto token = cancellation.get_token();
-            const auto duration = dayDuration;
-            const auto transition = requestedMode;
-            auto runHistory = activeRunHistory;
-            const std::uint64_t nextPublishSequence = publishSequence + 1U;
+            const auto token = control.cancellation.get_token();
+            const auto duration = control.dayDuration;
+            const auto transition = control.requestedMode;
+            auto runHistory = control.activeRunHistory;
+            const std::uint64_t nextPublishSequence = control.publishSequence + 1U;
             lock.unlock();
 
             if (runHistory) {
@@ -235,27 +203,15 @@ template <class Model> class RunController final {
             auto result =
                 computeBoundary(model, queue, base, token, duration, transition, runHistory.get(), nextPublishSequence);
             lock.lock();
-            if (!closing && status.runIdentity == base.runIdentity) {
-                computing = false;
+            if (!control.closing && status.runIdentity == base.runIdentity) {
                 if (!result) {
-                    if (runHistory) {
-                        runHistory->rollbackCandidate();
-                    }
-                    status.phase = Phase::failed;
-                    status.error = std::move(result.error());
+                    detail::commitBoundaryFailureLocked(control, status.phase, status.error, runHistory,
+                                                        std::move(result.error()));
                 } else {
-                    if (runHistory) {
-                        runHistory->commitCandidate();
-                    }
-                    publishSequence = nextPublishSequence;
                     status.snapshot = std::move(*result);
-                    status.history = makeHistoryView(runHistory, publishSequence);
-                    requestedMode.reset();
-                    dayDuration.reset();
-                    const std::uint64_t step = status.snapshot->sample->time.step;
-                    status.targetStep = transition ? step : status.targetStep;
-                    const bool reached = transition || duration || step >= status.targetStep;
-                    status.phase = reached || status.phase == Phase::pauseRequested ? Phase::paused : Phase::running;
+                    detail::commitBoundarySuccessLocked(
+                        control, status.phase, status.targetStep, status.history, runHistory, nextPublishSequence,
+                        status.snapshot->sample->time.step, transition.has_value(), duration.has_value());
                 }
             } else if (runHistory) {
                 runHistory->rollbackCandidate();
@@ -265,37 +221,13 @@ template <class Model> class RunController final {
         }
     }
 
-    [[nodiscard]] static std::size_t computeWorkerThreadCount() noexcept {
-        const auto hardwareConcurrency = static_cast<std::size_t>(std::thread::hardware_concurrency());
-        // Reserve two hardware threads for the UI and Metal/render main loop while scaling Deep Time cleanly.
-        const std::size_t reservedCount = hardwareConcurrency > 2U ? (hardwareConcurrency - 2U) : 1U;
-        return std::clamp<std::size_t>(reservedCount, 2U, 10U);
-    }
-
-    [[nodiscard]] static constexpr core::threading::ThreadQualityOfService deepTimeWorkerQualityOfService() noexcept {
-#if defined(__APPLE__)
-        // PerformanceCore maps to QOS_CLASS_USER_INITIATED on macOS: keeps full P-core throughput across sustained
-        // multi-step runs (XNU demotes QOS_CLASS_UTILITY to E-cores after ~1 s, regressing steps ~4x) while remaining
-        // strictly below the QOS_CLASS_USER_INTERACTIVE UI/Metal main thread.
-        return core::threading::ThreadQualityOfService::PerformanceCore;
-#else
-        // Utility keeps Deep Time workers below the normal-priority UI thread on Windows/other hosts.
-        return core::threading::ThreadQualityOfService::Utility;
-#endif
-    }
-
     Model model;
-    core::WorkQueue queue{computeWorkerThreadCount(), deepTimeWorkerQualityOfService()};
+    core::WorkQueue queue{detail::computeDeepTimeWorkerThreadCount(), detail::selectDeepTimeWorkerQualityOfService()};
     mutable std::mutex mutex;
     std::condition_variable changed;
     RunStatus<State> status;
-    std::shared_ptr<PlanetRunHistory> activeRunHistory{};
-    std::uint64_t publishSequence = 0U;
-    std::stop_source cancellation;
-    std::optional<simulation::time::ExactSeconds> dayDuration;
-    std::optional<simulation::time::TimeMode> requestedMode;
-    bool computing = false;
-    bool closing = false;
+    RunControllerControlState control{};
     std::jthread worker;
 };
+
 } // namespace derivean::engine::planetRun

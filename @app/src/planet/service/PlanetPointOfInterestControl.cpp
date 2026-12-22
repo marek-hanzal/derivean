@@ -19,7 +19,7 @@ PlanetControl::Result PlanetControl::focusPointOfInterest(
     const std::uint32_t columnIndex =
         world::voronoiSphere::locateVoronoiCell(*status.snapshot->surfaceGrid(), unitDirection);
     const double contactRadius = std::max(0.0, datum.surfaceRadiusMeters * (1.0 - 1.0e-12));
-    view_.selection = engine::planetView::Selection{
+    viewport_.view.selection = engine::planetView::Selection{
         .positionMeters = core::scaleVector(unitDirection, contactRadius),
         .surfaceDirectionUnit = unitDirection,
         .columnIndex = columnIndex,
@@ -32,25 +32,25 @@ PlanetControl::Result PlanetControl::focusPointOfInterest(
     const double latitudeRadians = pointOfInterest.latitudeDegrees * radiansPerDegree;
 
     if (isFlatMapActive()) {
-        view_.flatCenterLongitudeRadians = longitudeRadians;
-        view_.flatCenterLatitudeRadians = latitudeRadians;
+        viewport_.view.flatCenterLongitudeRadians = longitudeRadians;
+        viewport_.view.flatCenterLatitudeRadians = latitudeRadians;
         if (zoomCloser) {
-            view_.flatZoom = std::max(view_.flatZoom, 2.8);
+            viewport_.view.flatZoom = std::max(viewport_.view.flatZoom, 2.8);
         }
-        view_ = engine::planetView::clampFlatMapView(view_, currentViewportAspectRatio());
+        viewport_.view = engine::planetView::clampFlatMapView(viewport_.view, currentViewportAspectRatio());
     } else {
-        view_ = engine::planetView::setViewSphericalAngles(view_, -longitudeRadians, latitudeRadians);
+        viewport_.view = engine::planetView::setViewSphericalAngles(viewport_.view, -longitudeRadians, latitudeRadians);
         if (zoomCloser) {
-            view_.zoom = std::max(view_.zoom, 1.8);
+            viewport_.view.zoom = std::max(viewport_.view.zoom, 1.8);
         }
     }
-    prepared_.reset();
+    presentation_.prepared.reset();
     return {};
 }
 
 PlanetControl::Result PlanetControl::travelToPointOfInterest(
     const engine::planetPointOfInterest::PlanetPointOfInterest& pointOfInterest) {
-    if (surface_.active) {
+    if (surfaceSession_.surface.active) {
         return teleportSurface(pointOfInterest.unitDirection);
     }
     return enterLocalSurface(pointOfInterest.unitDirection);

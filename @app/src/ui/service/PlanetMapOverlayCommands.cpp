@@ -31,12 +31,13 @@ using engine::planetPointOfInterest::pointOfInterestCategoryFromKey;
 } // namespace
 
 bool DiagnosticHud::handleMapOverlayAction(const std::string& action) {
+    auto& overlay = mapOverlay_;
     if (action == "toggleLegendPanel") {
         toggleLegendPanel();
         return true;
     }
     if (action == "closeLegendPanel") {
-        legendPanelVisible_ = false;
+        panelVisibility_.legendPanelVisible = false;
         refreshMapOverlays();
         return true;
     }
@@ -45,7 +46,7 @@ bool DiagnosticHud::handleMapOverlayAction(const std::string& action) {
         return true;
     }
     if (action == "closeMapLayersPanel") {
-        mapLayersPanelVisible_ = false;
+        panelVisibility_.mapLayersPanelVisible = false;
         refreshMapOverlays();
         return true;
     }
@@ -62,13 +63,13 @@ bool DiagnosticHud::handleMapOverlayAction(const std::string& action) {
         return true;
     }
     const auto triggerWatchUpcomingBolide = [this]() {
-        if (planet_ == nullptr || !lastUpcomingBolide_.has_value()) {
+        if (planet_ == nullptr || !mapOverlay_.lastUpcomingBolide.has_value()) {
             return;
         }
-        auto outcome = planet_->watchUpcomingBolideImpact(*lastUpcomingBolide_);
+        auto outcome = planet_->watchUpcomingBolideImpact(*mapOverlay_.lastUpcomingBolide);
         if (outcome) {
-            surfaceModeActive_ = planet_->surfaceActive();
-            surfaceMapOverlayOpen_ = planet_->surfaceMapOverlayOpen();
+            panelVisibility_.surfaceModeActive = planet_->surfaceActive();
+            panelVisibility_.surfaceMapOverlayOpen = planet_->surfaceMapOverlayOpen();
             closeAllMapOverlays();
             updateLayout();
         }
@@ -79,20 +80,20 @@ bool DiagnosticHud::handleMapOverlayAction(const std::string& action) {
         return true;
     }
     if (action == "incomingBolidePin") {
-        if (lastUpcomingBolide_.has_value()) {
+        if (overlay.lastUpcomingBolide.has_value()) {
             const std::uint64_t nowNanoseconds = SDL_GetTicksNS();
             constexpr std::uint64_t doubleClickWindowNanoseconds = 380'000'000U;
             const bool isDoubleActivation =
-                lastBolidePinClickNanoseconds_ > 0U && nowNanoseconds >= lastBolidePinClickNanoseconds_ &&
-                (nowNanoseconds - lastBolidePinClickNanoseconds_) <= doubleClickWindowNanoseconds;
+                overlay.lastBolidePinClickNanoseconds > 0U && nowNanoseconds >= overlay.lastBolidePinClickNanoseconds &&
+                (nowNanoseconds - overlay.lastBolidePinClickNanoseconds) <= doubleClickWindowNanoseconds;
             if (isDoubleActivation) {
-                lastBolidePinClickNanoseconds_ = 0U;
+                overlay.lastBolidePinClickNanoseconds = 0U;
                 triggerWatchUpcomingBolide();
             } else {
-                lastBolidePinClickNanoseconds_ = nowNanoseconds;
-                openPopoverPointIdentifier_.clear();
-                lastFocusedPopoverCatalogIndex_.reset();
-                bolidePopoverOpen_ = !bolidePopoverOpen_;
+                overlay.lastBolidePinClickNanoseconds = nowNanoseconds;
+                overlay.openPopoverPointIdentifier.clear();
+                overlay.lastFocusedPopoverCatalogIndex.reset();
+                overlay.bolidePopoverOpen = !overlay.bolidePopoverOpen;
                 refreshMapOverlays();
             }
         }
@@ -101,26 +102,26 @@ bool DiagnosticHud::handleMapOverlayAction(const std::string& action) {
     if (action == "poiFilterAll" || action == "poiFilterNone") {
         const bool enableAll = action == "poiFilterAll";
         for (const PointOfInterestCategory category : orderedPointOfInterestCategories) {
-            pointOfInterestFilter_.setEnabled(category, enableAll);
+            overlay.pointOfInterestFilter.setEnabled(category, enableAll);
         }
-        bolideMarkersVisible_ = enableAll;
-        if (!bolideMarkersVisible_) {
-            bolidePopoverOpen_ = false;
+        overlay.bolideMarkersVisible = enableAll;
+        if (!overlay.bolideMarkersVisible) {
+            overlay.bolidePopoverOpen = false;
         }
         refreshMapOverlays();
         return true;
     }
     if (action == "toggleBolideMarkers" || action == "poiFilter_bolides") {
-        bolideMarkersVisible_ = !bolideMarkersVisible_;
-        if (!bolideMarkersVisible_) {
-            bolidePopoverOpen_ = false;
+        overlay.bolideMarkersVisible = !overlay.bolideMarkersVisible;
+        if (!overlay.bolideMarkersVisible) {
+            overlay.bolidePopoverOpen = false;
         }
         refreshMapOverlays();
         return true;
     }
     if (action.starts_with("poiFilter_")) {
         if (const auto category = pointOfInterestCategoryFromKey(std::string_view{action}.substr(10U)); category) {
-            pointOfInterestFilter_.setEnabled(*category, !pointOfInterestFilter_.isEnabled(*category));
+            overlay.pointOfInterestFilter.setEnabled(*category, !overlay.pointOfInterestFilter.isEnabled(*category));
             refreshMapOverlays();
         }
         return true;
@@ -155,15 +156,16 @@ bool DiagnosticHud::handleMapOverlayAction(const std::string& action) {
         }
     }
     if (const auto clusterIndex = parseIndexSuffix(action, "poiPin_"); clusterIndex) {
-        if (*clusterIndex < visibleClusters_.size() && lastPointOfInterestCatalog_ != nullptr) {
-            const auto& cluster = visibleClusters_[*clusterIndex];
+        if (*clusterIndex < overlay.visibleClusters.size() && overlay.lastPointOfInterestCatalog != nullptr) {
+            const auto& cluster = overlay.visibleClusters[*clusterIndex];
             if (!cluster.memberIndices.empty()) {
-                const auto& primaryPoint = lastPointOfInterestCatalog_->pointsOfInterest[cluster.memberIndices.front()];
-                if (openPopoverPointIdentifier_ == primaryPoint.stableIdentifier) {
-                    openPopoverPointIdentifier_.clear();
+                const auto& primaryPoint =
+                    overlay.lastPointOfInterestCatalog->pointsOfInterest[cluster.memberIndices.front()];
+                if (overlay.openPopoverPointIdentifier == primaryPoint.stableIdentifier) {
+                    overlay.openPopoverPointIdentifier.clear();
                 } else {
-                    openPopoverPointIdentifier_ = primaryPoint.stableIdentifier;
-                    bolidePopoverOpen_ = false;
+                    overlay.openPopoverPointIdentifier = primaryPoint.stableIdentifier;
+                    overlay.bolidePopoverOpen = false;
                 }
                 refreshMapOverlays();
             }
@@ -171,36 +173,37 @@ bool DiagnosticHud::handleMapOverlayAction(const std::string& action) {
         return true;
     }
     const auto travelToCatalogIndex = [this](std::size_t catalogIndex) {
-        if (planet_ == nullptr || lastPointOfInterestCatalog_ == nullptr ||
-            catalogIndex >= lastPointOfInterestCatalog_->pointsOfInterest.size()) {
+        if (planet_ == nullptr || mapOverlay_.lastPointOfInterestCatalog == nullptr ||
+            catalogIndex >= mapOverlay_.lastPointOfInterestCatalog->pointsOfInterest.size()) {
             return;
         }
-        auto outcome = planet_->travelToPointOfInterest(lastPointOfInterestCatalog_->pointsOfInterest[catalogIndex]);
+        auto outcome =
+            planet_->travelToPointOfInterest(mapOverlay_.lastPointOfInterestCatalog->pointsOfInterest[catalogIndex]);
         if (outcome) {
-            surfaceModeActive_ = planet_->surfaceActive();
-            surfaceMapOverlayOpen_ = planet_->surfaceMapOverlayOpen();
+            panelVisibility_.surfaceModeActive = planet_->surfaceActive();
+            panelVisibility_.surfaceMapOverlayOpen = planet_->surfaceMapOverlayOpen();
             closeAllMapOverlays();
             updateLayout();
         }
         setFeedback(outcome ? std::string{} : outcome.error());
     };
     if (const auto catalogIndex = parseIndexSuffix(action, "poiFocus_"); catalogIndex) {
-        if (planet_ != nullptr && lastPointOfInterestCatalog_ != nullptr &&
-            *catalogIndex < lastPointOfInterestCatalog_->pointsOfInterest.size()) {
-            const auto& point = lastPointOfInterestCatalog_->pointsOfInterest[*catalogIndex];
+        if (planet_ != nullptr && overlay.lastPointOfInterestCatalog != nullptr &&
+            *catalogIndex < overlay.lastPointOfInterestCatalog->pointsOfInterest.size()) {
+            const auto& point = overlay.lastPointOfInterestCatalog->pointsOfInterest[*catalogIndex];
             const std::uint64_t nowNanoseconds = SDL_GetTicksNS();
             constexpr std::uint64_t doubleClickWindowNanoseconds = 380'000'000U;
             const bool isDoubleActivation =
-                lastFocusedPopoverCatalogIndex_ == *catalogIndex && lastFocusedPopoverNanoseconds_ > 0U &&
-                nowNanoseconds >= lastFocusedPopoverNanoseconds_ &&
-                (nowNanoseconds - lastFocusedPopoverNanoseconds_) <= doubleClickWindowNanoseconds;
+                overlay.lastFocusedPopoverCatalogIndex == *catalogIndex && overlay.lastFocusedPopoverNanoseconds > 0U &&
+                nowNanoseconds >= overlay.lastFocusedPopoverNanoseconds &&
+                (nowNanoseconds - overlay.lastFocusedPopoverNanoseconds) <= doubleClickWindowNanoseconds;
             if (isDoubleActivation) {
-                lastFocusedPopoverCatalogIndex_.reset();
+                overlay.lastFocusedPopoverCatalogIndex.reset();
                 travelToCatalogIndex(*catalogIndex);
             } else {
-                lastFocusedPopoverCatalogIndex_ = catalogIndex;
-                lastFocusedPopoverNanoseconds_ = nowNanoseconds;
-                openPopoverPointIdentifier_ = point.stableIdentifier;
+                overlay.lastFocusedPopoverCatalogIndex = catalogIndex;
+                overlay.lastFocusedPopoverNanoseconds = nowNanoseconds;
+                overlay.openPopoverPointIdentifier = point.stableIdentifier;
                 auto outcome = planet_->focusPointOfInterest(point, true);
                 setFeedback(outcome ? std::string{} : outcome.error());
                 refreshMapOverlays();
@@ -213,10 +216,10 @@ bool DiagnosticHud::handleMapOverlayAction(const std::string& action) {
         return true;
     }
     if (const auto catalogIndex = parseIndexSuffix(action, "legendPoi_"); catalogIndex) {
-        if (planet_ != nullptr && lastPointOfInterestCatalog_ != nullptr &&
-            *catalogIndex < lastPointOfInterestCatalog_->pointsOfInterest.size()) {
-            const auto& point = lastPointOfInterestCatalog_->pointsOfInterest[*catalogIndex];
-            openPopoverPointIdentifier_.clear();
+        if (planet_ != nullptr && overlay.lastPointOfInterestCatalog != nullptr &&
+            *catalogIndex < overlay.lastPointOfInterestCatalog->pointsOfInterest.size()) {
+            const auto& point = overlay.lastPointOfInterestCatalog->pointsOfInterest[*catalogIndex];
+            overlay.openPopoverPointIdentifier.clear();
             auto outcome = planet_->focusPointOfInterest(point, false);
             setFeedback(outcome ? std::string{} : outcome.error());
             refreshMapOverlays();

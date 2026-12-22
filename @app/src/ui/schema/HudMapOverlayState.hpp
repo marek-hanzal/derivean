@@ -1,0 +1,40 @@
+#pragma once
+
+#include "planet-poi/schema/PlacedAtlasLabel.hpp"
+#include "planet-poi/schema/PlanetPointOfInterestCatalog.hpp"
+#include "planet-poi/schema/PointOfInterestCluster.hpp"
+#include "planet-poi/schema/PointOfInterestFilter.hpp"
+#include "planet-view/schema/View.hpp"
+#include "surface-bolides/schema/ExactBolideTimestamp.hpp"
+#include "surface-bolides/schema/UpcomingBolideForecast.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace derivean::application::ui {
+
+struct HudMapOverlayState {
+    engine::planetPointOfInterest::PointOfInterestFilter pointOfInterestFilter{
+        .enabledCategories = {{false, false, false, false, false}},
+    };
+    std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog> lastPointOfInterestCatalog;
+    engine::planetView::View lastOverlayView{};
+    std::optional<std::uint32_t> lastSelectedColumnIndex;
+    std::vector<engine::planetPointOfInterest::PointOfInterestCluster> visibleClusters;
+    std::vector<engine::planetPointOfInterest::PlacedAtlasLabel> visibleAtlasLabels;
+    std::string openPopoverPointIdentifier;
+    std::optional<std::size_t> lastFocusedPopoverCatalogIndex;
+    std::uint64_t lastFocusedPopoverNanoseconds = 0U;
+    std::optional<engine::surfaceBolides::UpcomingBolideForecast> lastUpcomingBolide;
+    engine::surfaceBolides::ExactBolideTimestamp lastEffectiveBolideTimestamp{};
+    bool incomingBolideMarkerVisible = false;
+    bool bolideMarkersVisible = false;
+    bool bolidePopoverOpen = false;
+    std::uint64_t lastBolidePinClickNanoseconds = 0U;
+};
+
+} // namespace derivean::application::ui

@@ -5,26 +5,28 @@
 namespace derivean::application {
 
 bool PlanetControl::authorizePresentation(const Frame& frame, bool) {
-    return frame && frame == prepared_;
+    return frame && frame == presentation_.prepared;
 }
 
 std::uint64_t PlanetControl::recordSubmission(Frame frame, bool visible) {
-    submitted_ = std::move(frame);
-    planetVisible_ = visible;
-    return ++submittedFrameNumber_;
+    presentation_.submitted = std::move(frame);
+    presentation_.planetVisible = visible;
+    return ++presentation_.submittedFrameNumber;
 }
 
 const PlanetFrame* PlanetControl::presented() const {
-    return (planetVisible_ && submitted_ && submitted_->surfaceMap != nullptr) ? submitted_.get() : nullptr;
+    return (presentation_.planetVisible && presentation_.submitted && presentation_.submitted->surfaceMap != nullptr)
+               ? presentation_.submitted.get()
+               : nullptr;
 }
 
 std::optional<std::uint64_t> PlanetControl::presentedFrameNumber() const {
-    return presented() ? std::optional{submittedFrameNumber_} : std::nullopt;
+    return presented() ? std::optional{presentation_.submittedFrameNumber} : std::nullopt;
 }
 
 void PlanetControl::invalidatePresentation() noexcept {
-    planetVisible_ = false;
-    submitted_.reset();
+    presentation_.planetVisible = false;
+    presentation_.submitted.reset();
 }
 
 } // namespace derivean::application

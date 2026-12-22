@@ -1,16 +1,12 @@
-// Cohesive MCP surface entry, navigation, live-time, read-only fault forecast, and telemetry serializer (262 lines).
 #include "mcp/fn/SurfaceMcpTools.hpp"
 
 #include "geography/fn/GeographicCoordinates.hpp"
-#include "lunar-observation/fn/ObserveMoon.hpp"
 #include "planet-surface/fn/SurfaceFlashlightSettings.hpp"
-#include "planet/fn/EvaluatePlanetSpaceSky.hpp"
-#include "surface-destination/fn/SurfaceDestination.hpp"
-#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 
 #include <cmath>
-#include <cstdint>
 #include <optional>
+#include <string>
+#include <utility>
 
 namespace derivean::application {
 namespace {
@@ -174,89 +170,6 @@ PlanetControl::Result handleMoveSurfaceMcp(PlanetControl& planet, const nlohmann
         }
     }
     return {};
-}
-
-nlohmann::json describeSurfaceStateMcp(const PlanetControl& planet,
-                                       const std::shared_ptr<const engine::planetRun::Snapshot>& snapshot) {
-    const auto& surface = planet.surfaceState();
-    nlohmann::json data{
-        {"active", surface.active},
-        {"flatMap", surface.flatMap},
-        {"flying", surface.explorer.flying},
-        {"voxelGrid", surface.showVoxelGrid},
-        {"flashlightMode", std::string{render::world::surfaceFlashlightModeIdentifier(surface.flashlightMode)}},
-        {"altitudeMeters", surface.explorer.altitudeMeters},
-        {"groundElevationMeters", surface.groundElevationMeters},
-        {"cruiseMetersPerSecond", surface.cruiseMetersPerSecond},
-        {"streamedChunkCount", surface.chunkStream.chunks.size()},
-        {"visibleChunkCount", planet.surfaceVisibleChunkCount()},
-        {"mixedChunkCount", planet.surfaceMixedChunkCount()},
-        {"wallCount", planet.surfaceWallCount()},
-    };
-    if (surface.active && snapshot) {
-        const double radiusMeters = snapshot->reference.meanSurfaceRadiusMeters;
-        const auto direction = engine::surfaceExplorer::surfaceExplorerDirection(surface.explorer, radiusMeters);
-        const auto geographic =
-            simulation::sphere::computeGeographicCoordinatesDegrees({direction.x, direction.y, direction.z});
-        const auto view =
-            engine::surfaceExplorer::readSurfaceExplorerView(surface.explorer, radiusMeters, surface.relief.get());
-        const auto lookWorld = engine::surfaceExplorer::surfaceDirectionToWorld(surface.explorer, view.look);
-        data["latitudeDegrees"] = geographic.latitudeDegrees;
-        data["longitudeDegrees"] = geographic.longitudeDegrees;
-        data["yawRadians"] = surface.explorer.yawRadians;
-        data["pitchRadians"] = surface.explorer.pitchRadians;
-        data["chartYawRadians"] = engine::surfaceExplorer::surfaceChartYawRadians(surface.explorer);
-        data["chartMeters"] = {surface.explorer.chartMeters.x, surface.explorer.chartMeters.y};
-        data["surfaceGridOriginCells"] = {surface.explorer.surfaceGridOriginCells.x,
-                                          surface.explorer.surfaceGridOriginCells.y};
-        data["unitDirection"] = {direction.x, direction.y, direction.z};
-        data["lookDirectionUnit"] = {lookWorld.x, lookWorld.y, lookWorld.z};
-        const std::uint64_t astronomySeed =
-            snapshot->planetSeed != 0U ? snapshot->planetSeed : planet.read().configuration.seed;
-        const auto sampleTime = snapshot->sample ? snapshot->sample->time : simulation::time::SampleTime{};
-        const auto sky =
-            evaluatePlanetSkyAstronomy(sampleTime, surface.active, surface.localElapsedSeconds, astronomySeed);
-        const auto observerPositionMeters =
-            computeSurfaceObserverPositionMeters(surface.explorer, view.eyeMeters, radiusMeters);
-        const auto moon = simulation::astronomy::observeMoon(sky, observerPositionMeters);
-        data["sunDirectionUnit"] = {sky.planet.sunDirectionUnit.coordinateX, sky.planet.sunDirectionUnit.coordinateY,
-                                    sky.planet.sunDirectionUnit.coordinateZ};
-        data["moonDirectionUnit"] = {moon.directionUnit.coordinateX, moon.directionUnit.coordinateY,
-                                     moon.directionUnit.coordinateZ};
-        data["localElapsedSeconds"] = surface.localElapsedSeconds;
-        data["surfaceSkinTemperatureKelvin"] = surface.surfaceSkinTemperatureKelvin;
-        data["hasActiveSurfaceFlow"] = surface.hasActiveSurfaceFlow;
-        data["dynamicVoxelCount"] = surface.dynamicVoxels ? surface.dynamicVoxels->size() : 0U;
-        data["volumetricPlumeCount"] = surface.activeVolumetricPlumeCount;
-        data["activeSeismicWaveCount"] = surface.activeSeismicWaveCount;
-        data["activeFissureCount"] = surface.activeFissureCount;
-        data["activeRockfallBoulderCount"] = surface.activeRockfallBoulderCount;
-        data["seismicPeakGroundAccelerationMetersPerSecondSquared"] =
-            surface.seismicPeakGroundAccelerationMetersPerSecondSquared;
-        data["latestSeismicMagnitude"] = surface.latestSeismicMagnitude;
-        if (surface.activeInboundBolide) {
-            data["inboundBolideRemainingSeconds"] = surface.activeInboundBolide->remainingSeconds;
-            data["inboundBolideDistanceMeters"] = surface.activeInboundBolide->surfaceDistanceMeters;
-        }
-        if (surface.nearestActiveFault && surface.nearestActiveFault->foundActiveFault) {
-            const auto& fault = *surface.nearestActiveFault;
-            nlohmann::json faultJson{
-                {"latitudeDegrees", fault.latitudeDegrees},
-                {"longitudeDegrees", fault.longitudeDegrees},
-                {"unitDirection", {fault.unitDirection.x, fault.unitDirection.y, fault.unitDirection.z}},
-                {"greatCircleDistanceMeters", fault.greatCircleDistanceMeters},
-                {"strainRatePerSecond", fault.strainRatePerSecond},
-                {"plasticDamage", fault.plasticDamage},
-                {"hasUpcomingNaturalQuake", fault.hasUpcomingNaturalQuake},
-            };
-            if (fault.hasUpcomingNaturalQuake) {
-                faultJson["nextNaturalQuakeEtaSeconds"] = fault.nextNaturalQuakeEtaSeconds;
-                faultJson["nextNaturalQuakeMomentMagnitude"] = fault.nextNaturalQuakeMomentMagnitude;
-            }
-            data["nearestActiveFault"] = std::move(faultJson);
-        }
-    }
-    return data;
 }
 
 } // namespace derivean::application

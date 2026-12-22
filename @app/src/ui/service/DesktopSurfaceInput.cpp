@@ -7,8 +7,10 @@
 namespace derivean::application::ui {
 
 void DiagnosticHud::acquireSurfacePointerLock(bool allowWithInspector) noexcept {
-    if (!interactive_ || !surfaceModeActive_ || surfaceMapOverlayOpen_ || setupVisible_ || helpVisible_ ||
-        homeMenuVisible_ || (!allowWithInspector && inspectorVisible()) || surfaceLookCaptured_ || window_ == nullptr) {
+    if (!panelVisibility_.interactive || !panelVisibility_.surfaceModeActive ||
+        panelVisibility_.surfaceMapOverlayOpen || panelVisibility_.setupVisible || panelVisibility_.helpVisible ||
+        panelVisibility_.homeMenuVisible || (!allowWithInspector && inspectorVisible()) ||
+        pointerInput_.surfaceLookCaptured || window_ == nullptr) {
         return;
     }
     const bool hiddenWindow = (SDL_GetWindowFlags(window_) & SDL_WINDOW_HIDDEN) != 0U;
@@ -16,28 +18,29 @@ void DiagnosticHud::acquireSurfacePointerLock(bool allowWithInspector) noexcept 
         return;
     }
     cancelPointerInteractions(true);
-    surfaceLookCaptured_ = true;
+    pointerInput_.surfaceLookCaptured = true;
 }
 
 void DiagnosticHud::releaseSurfacePointerLock() noexcept {
-    if (surfaceLookCaptured_ && window_ != nullptr) {
+    if (pointerInput_.surfaceLookCaptured && window_ != nullptr) {
         const bool hiddenWindow = (SDL_GetWindowFlags(window_) & SDL_WINDOW_HIDDEN) != 0U;
         if (!hiddenWindow) {
             SDL_SetWindowRelativeMouseMode(window_, false);
         }
     }
-    surfaceLookCaptured_ = false;
+    pointerInput_.surfaceLookCaptured = false;
 }
 
 engine::surfaceExplorer::SurfaceMotion DiagnosticHud::consumeSurfaceMotion() noexcept {
-    const bool jump = std::exchange(pendingSurfaceJump_, false);
-    if (!interactive_ || !context_ || !surfaceModeActive_ || surfaceMapOverlayOpen_ || setupVisible_ || helpVisible_ ||
-        homeMenuVisible_ || input::editing(*context_)) {
+    const bool jump = std::exchange(pointerInput_.pendingSurfaceJump, false);
+    if (!panelVisibility_.interactive || !context_ || !panelVisibility_.surfaceModeActive ||
+        panelVisibility_.surfaceMapOverlayOpen || panelVisibility_.setupVisible || panelVisibility_.helpVisible ||
+        panelVisibility_.homeMenuVisible || input::editing(*context_)) {
         return {};
     }
     const auto held = [&](SDL_Scancode code) noexcept {
         const auto index = static_cast<std::size_t>(code);
-        return index < heldKeys_.size() && heldKeys_[index];
+        return index < pointerInput_.heldKeys.size() && pointerInput_.heldKeys[index];
     };
     const double ascend = held(SDL_SCANCODE_SPACE) ? 1.0 : 0.0;
     const double descend = (held(SDL_SCANCODE_LCTRL) || held(SDL_SCANCODE_RCTRL)) ? 1.0 : 0.0;
@@ -55,7 +58,7 @@ engine::surfaceExplorer::SurfaceMotion DiagnosticHud::consumeSurfaceMotion() noe
 void DiagnosticHud::handleSurfacePointer(const SDL_Event& event) {
     constexpr double radiansPerMouseUnit = 0.0025;
     if (event.type == SDL_EVENT_MOUSE_WHEEL) {
-        if (!surfaceLookCaptured_) {
+        if (!pointerInput_.surfaceLookCaptured) {
             const float amount = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -event.wheel.y : event.wheel.y;
             movePointer(event.wheel.mouse_x, event.wheel.mouse_y);
             if (!isPointerOverPlanetCanvas(event.wheel.mouse_x, event.wheel.mouse_y)) {
@@ -66,7 +69,7 @@ void DiagnosticHud::handleSurfacePointer(const SDL_Event& event) {
     }
 
     if (event.type == SDL_EVENT_MOUSE_MOTION) {
-        if (surfaceLookCaptured_) {
+        if (pointerInput_.surfaceLookCaptured) {
             if (planet_) {
                 if (const auto turned =
                         planet_->turnSurface(static_cast<double>(event.motion.xrel) * radiansPerMouseUnit,
@@ -81,7 +84,7 @@ void DiagnosticHud::handleSurfacePointer(const SDL_Event& event) {
         return;
     }
 
-    if (event.button.button == SDL_BUTTON_LEFT && !surfaceLookCaptured_) {
+    if (event.button.button == SDL_BUTTON_LEFT && !pointerInput_.surfaceLookCaptured) {
         const SDL_FPoint point{event.button.x, event.button.y};
         movePointer(point.x, point.y);
         if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
@@ -114,15 +117,15 @@ void DiagnosticHud::handleSurfaceKeyboard(const SDL_KeyboardEvent& event) {
         }
         constexpr std::uint64_t doublePressWindowNanoseconds = 380'000'000U;
         const std::uint64_t now = event.timestamp == 0U ? SDL_GetTicksNS() : event.timestamp;
-        if (lastSurfaceSpaceNanoseconds_ > 0U && now >= lastSurfaceSpaceNanoseconds_ &&
-            now - lastSurfaceSpaceNanoseconds_ <= doublePressWindowNanoseconds) {
+        if (pointerInput_.lastSurfaceSpaceNanoseconds > 0U && now >= pointerInput_.lastSurfaceSpaceNanoseconds &&
+            now - pointerInput_.lastSurfaceSpaceNanoseconds <= doublePressWindowNanoseconds) {
             reportIfFailed(planet_->toggleSurfaceFlight());
-            lastSurfaceSpaceNanoseconds_ = 0U;
-            pendingSurfaceJump_ = false;
+            pointerInput_.lastSurfaceSpaceNanoseconds = 0U;
+            pointerInput_.pendingSurfaceJump = false;
         } else {
-            lastSurfaceSpaceNanoseconds_ = now;
+            pointerInput_.lastSurfaceSpaceNanoseconds = now;
             if (!planet_->surfaceState().explorer.flying) {
-                pendingSurfaceJump_ = true;
+                pointerInput_.pendingSurfaceJump = true;
             }
         }
         return;

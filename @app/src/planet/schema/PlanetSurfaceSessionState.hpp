@@ -1,0 +1,27 @@
+#pragma once
+
+#include "planet/schema/PlanetSurfaceFrame.hpp"
+#include "surface-player-collision/service/SurfacePlayerCollision.hpp"
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+
+namespace derivean::application {
+
+struct PlanetSurfaceSessionState {
+    PlanetSurfaceFrame surface{};
+    std::unique_ptr<engine::surfaceExplorer::SurfacePlayerCollision> surfaceCollision;
+    std::uint64_t surfaceRevision = 0U;
+    std::size_t lastVisibleChunkCount = 0U;
+    std::uint32_t lastMixedChunkCount = 0U;
+    std::uint32_t lastWallCount = 0U;
+    double lastSurfaceCollisionMilliseconds = 0.0;
+    bool motionSteppedSinceLiveStep = false;
+    double lastHorizontalSpeedMetersPerSecond = 0.0;
+    std::chrono::steady_clock::time_point lastHorizontalMotionTimestamp{};
+    bool hasHorizontalMotionTimestamp = false;
+};
+
+} // namespace derivean::application

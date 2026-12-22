@@ -1,14 +1,8 @@
-// Cohesive background planet map & POI preparation worker (~315 lines): manages PerformanceCore-QoS Phase-A
-// active-layer map generation, cancellable Phase-B idle full-layer + Stage-C POI refinement, and monotonic publication
-// notifications.
 #include "planet/service/PlanetMapPreparationWorker.hpp"
 
-#include "planet-poi/fn/ExtractPlanetPointsOfInterest.hpp"
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
-#include "threading/fn/ApplyThreadQualityOfService.hpp"
 
 #include <algorithm>
-#include <chrono>
 #include <utility>
 
 namespace derivean::application {
@@ -181,139 +175,6 @@ void PlanetMapPreparationWorker::cancelAndReset() {
     }
     wakeCondition_.notify_all();
     completedCondition_.notify_all();
-}
-
-void PlanetMapPreparationWorker::runWorkerLoop() {
-    core::threading::applyCurrentThreadQualityOfService(core::threading::ThreadQualityOfService::PerformanceCore);
-    std::optional<PreparationRequest> pendingRefinementRequest;
-    for (;;) {
-        PreparationRequest request{};
-        bool runRefinementPass = false;
-        {
-            std::unique_lock lock(mutex_);
-            if (pendingRefinementRequest.has_value() &&
-                (pendingRefinementRequest->generation != generation_ || pendingRequest_.has_value())) {
-                pendingRefinementRequest.reset();
-            }
-            if (pendingRefinementRequest.has_value()) {
-                // Defer background full-layer + POI refinement briefly after playback settles so live map updates stay
-                // fluid on every Deep-Time step without waiting for POI label extraction.
-                constexpr auto refinementIdleDelay = std::chrono::milliseconds(400);
-                wakeCondition_.wait_for(lock, refinementIdleDelay, [&]() noexcept {
-                    return stopRequested_ || pendingRequest_.has_value() ||
-                           pendingRefinementRequest->generation != generation_;
-                });
-            } else {
-                wakeCondition_.wait(lock, [&]() noexcept {
-                    return stopRequested_ || pendingRequest_.has_value();
-                });
-            }
-            if (stopRequested_) {
-                return;
-            }
-            if (pendingRequest_.has_value()) {
-                pendingRefinementRequest.reset();
-                request = std::move(*pendingRequest_);
-                pendingRequest_.reset();
-                busy_ = true;
-                activeRunIdentity_ = request.runIdentity;
-                activeRevision_ = request.revision;
-                activeBuildOptions_ = request.buildOptions;
-            } else if (pendingRefinementRequest.has_value()) {
-                if (pendingRefinementRequest->generation != generation_) {
-                    pendingRefinementRequest.reset();
-                    continue;
-                }
-                request = std::move(*pendingRefinementRequest);
-                pendingRefinementRequest.reset();
-                refining_ = true;
-                runRefinementPass = true;
-            } else {
-                continue;
-            }
-        }
-
-        if (runRefinementPass) {
-            if (request.snapshot) {
-                const auto shouldCancelRefinement = [&]() noexcept {
-                    const std::lock_guard lock(mutex_);
-                    return stopRequested_ || pendingRequest_.has_value() || request.generation != generation_;
-                };
-                std::shared_ptr<const render::world::PlanetSurfaceMap> upgradedSurfaceMap;
-                if (!request.buildOptions.buildAllDiagnosticLayers && !shouldCancelRefinement()) {
-                    upgradedSurfaceMap = render::world::buildPlanetSurfaceMap(
-                        *request.snapshot, preparationWorkQueue_.get(),
-                        render::world::PlanetSurfaceMapBuildOptions{.buildAllDiagnosticLayers = true},
-                        shouldCancelRefinement);
-                }
-                std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog> refinedCatalog;
-                if (!shouldCancelRefinement()) {
-                    refinedCatalog =
-                        std::make_shared<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog>(
-                            engine::planetPointOfInterest::extractPlanetPointsOfInterest(
-                                *request.snapshot, request.planetSeed, true, preparationWorkQueue_.get(),
-                                shouldCancelRefinement));
-                }
-                const std::lock_guard lock(mutex_);
-                refining_ = false;
-                if (!stopRequested_ && !pendingRequest_.has_value() && request.generation == generation_ &&
-                    completedResult_.has_value() && completedResult_->generation == request.generation &&
-                    completedResult_->runIdentity == request.runIdentity &&
-                    completedResult_->revision == request.revision) {
-                    if (upgradedSurfaceMap) {
-                        completedResult_->surfaceMap = std::move(upgradedSurfaceMap);
-                    }
-                    if (refinedCatalog) {
-                        completedResult_->pointOfInterestCatalog = std::move(refinedCatalog);
-                    }
-                    completedResult_->publicationSerial = nextPublicationSerial_++;
-                }
-            } else {
-                const std::lock_guard lock(mutex_);
-                refining_ = false;
-            }
-            completedCondition_.notify_all();
-            continue;
-        }
-
-        std::shared_ptr<const render::world::PlanetSurfaceMap> builtSurfaceMap;
-        std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog> builtCatalog;
-        const bool buildPointsOfInterestNow = request.buildOptions.buildAllDiagnosticLayers;
-        if (request.snapshot) {
-            builtSurfaceMap = render::world::buildPlanetSurfaceMap(*request.snapshot, preparationWorkQueue_.get(),
-                                                                   request.buildOptions);
-            if (buildPointsOfInterestNow) {
-                builtCatalog = std::make_shared<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog>(
-                    engine::planetPointOfInterest::extractPlanetPointsOfInterest(*request.snapshot, request.planetSeed,
-                                                                                 false, preparationWorkQueue_.get()));
-            }
-        }
-
-        {
-            const std::lock_guard lock(mutex_);
-            busy_ = false;
-            if (!stopRequested_ && request.generation == generation_) {
-                if (!buildPointsOfInterestNow && completedResult_.has_value() &&
-                    completedResult_->generation == request.generation &&
-                    completedResult_->runIdentity == request.runIdentity) {
-                    builtCatalog = completedResult_->pointOfInterestCatalog;
-                }
-                completedResult_ = CompletedPreparation{
-                    .generation = request.generation,
-                    .runIdentity = request.runIdentity,
-                    .revision = request.revision,
-                    .publicationSerial = nextPublicationSerial_++,
-                    .surfaceMap = std::move(builtSurfaceMap),
-                    .pointOfInterestCatalog = std::move(builtCatalog),
-                };
-                if (!pendingRequest_.has_value() && request.snapshot &&
-                    !request.buildOptions.buildAllDiagnosticLayers) {
-                    pendingRefinementRequest = std::move(request);
-                }
-            }
-        }
-        completedCondition_.notify_all();
-    }
 }
 
 } // namespace derivean::application

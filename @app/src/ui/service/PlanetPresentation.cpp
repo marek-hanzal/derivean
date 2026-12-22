@@ -49,7 +49,7 @@ void DiagnosticHud::updateSurfaceStatus(const PlanetFrame& frame) {
         return;
     }
 
-    if (frame.surface.activeInboundBolide.has_value() && !setupVisible_) {
+    if (frame.surface.activeInboundBolide.has_value() && !panelVisibility_.setupVisible) {
         label(document, "bolideCountdownPill", formatInboundBolideHudSummary(*frame.surface.activeInboundBolide));
         show(document, "bolideCountdownPill", true);
     } else {
@@ -119,77 +119,79 @@ void DiagnosticHud::updateSurfaceStatus(const PlanetFrame& frame) {
 
 void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
     const auto& status = frame.status;
-    const bool runChanged = displayedRun_ != status.runIdentity;
+    auto& visibility = panelVisibility_;
+    const bool runChanged = visibility.displayedRun != status.runIdentity;
     if (runChanged) {
-        displayedRun_ = status.runIdentity;
-        displayedTarget_.reset();
+        visibility.displayedRun = status.runIdentity;
+        visibility.displayedTarget.reset();
         field(*document_, "depth").SetValue("");
         updateDepthButtonState(*document_);
         element(*document_, "details").SetScrollTop(0);
-        feedback_.clear();
-        feedbackDeadlineNanoseconds_.reset();
-        calculationError_.clear();
-        calculationErrorDismissed_ = false;
-        calculationErrorDeadlineNanoseconds_.reset();
+        noticeBanner_.feedback.clear();
+        noticeBanner_.feedbackDeadlineNanoseconds.reset();
+        noticeBanner_.calculationError.clear();
+        noticeBanner_.calculationErrorDismissed = false;
+        noticeBanner_.calculationErrorDeadlineNanoseconds.reset();
         updateFeedback();
-        if (interactive_) {
-            openForm(*document_, status.configuration, displayedRun_ != 0U);
+        if (visibility.interactive) {
+            openForm(*document_, status.configuration, visibility.displayedRun != 0U);
         }
-        homeMenuVisible_ = false;
+        visibility.homeMenuVisible = false;
         closeAllMapOverlays();
-        pointOfInterestFilter_.enabledCategories.fill(false);
-        atlasLabelsVisible_ = false;
-        bolideMarkersVisible_ = false;
-        lastPointOfInterestCatalog_.reset();
-        lastUpcomingBolide_.reset();
+        mapOverlay_.pointOfInterestFilter.enabledCategories.fill(false);
+        visibility.atlasLabelsVisible = false;
+        mapOverlay_.bolideMarkersVisible = false;
+        mapOverlay_.lastPointOfInterestCatalog.reset();
+        mapOverlay_.lastUpcomingBolide.reset();
         showSetup(false);
     }
     const bool available = status.snapshot != nullptr;
-    const bool requested = planet_ && helpVisible_ ? planet_->inspectorVisible() : frame.inspectorVisible;
-    const bool surfaceChanged =
-        surfaceModeActive_ != frame.surface.active || surfaceMapOverlayOpen_ != frame.surface.mapOverlayOpen;
-    if (inspectorVisible_ != requested || globeAvailable_ != available || surfaceChanged || runChanged || !available) {
+    const bool requested = planet_ && visibility.helpVisible ? planet_->inspectorVisible() : frame.inspectorVisible;
+    const bool surfaceChanged = visibility.surfaceModeActive != frame.surface.active ||
+                                visibility.surfaceMapOverlayOpen != frame.surface.mapOverlayOpen;
+    if (visibility.inspectorVisible != requested || visibility.globeAvailable != available || surfaceChanged ||
+        runChanged || !available) {
         if (surfaceChanged) {
             cancelPointerInteractions(true);
             if (frame.surface.active && !frame.surface.mapOverlayOpen) {
                 closeAllMapOverlays();
             }
         }
-        inspectorVisible_ = requested;
-        globeAvailable_ = available;
-        surfaceModeActive_ = frame.surface.active;
-        surfaceMapOverlayOpen_ = frame.surface.mapOverlayOpen;
+        visibility.inspectorVisible = requested;
+        visibility.globeAvailable = available;
+        visibility.surfaceModeActive = frame.surface.active;
+        visibility.surfaceMapOverlayOpen = frame.surface.mapOverlayOpen;
         updateLayout();
     }
-    if (interactive_) {
+    if (visibility.interactive) {
         updateStorageButtons();
         if (runChanged) {
             clearStorageNotice();
         }
     }
-    if (displayedRun_ == 0U) {
+    if (visibility.displayedRun == 0U) {
         return;
     }
 
     auto& document = *document_;
-    if (status.error != calculationError_) {
-        calculationError_ = status.error;
-        calculationErrorDismissed_ = false;
-        if (!calculationError_.empty()) {
-            calculationErrorDeadlineNanoseconds_ = SDL_GetTicksNS() + errorNoticeDurationNanoseconds;
+    if (status.error != noticeBanner_.calculationError) {
+        noticeBanner_.calculationError = status.error;
+        noticeBanner_.calculationErrorDismissed = false;
+        if (!noticeBanner_.calculationError.empty()) {
+            noticeBanner_.calculationErrorDeadlineNanoseconds = SDL_GetTicksNS() + errorNoticeDurationNanoseconds;
         } else {
-            calculationErrorDeadlineNanoseconds_.reset();
+            noticeBanner_.calculationErrorDeadlineNanoseconds.reset();
         }
         updateFeedback();
     }
 
     label(document, "identity", std::format("·  Seed {}", status.configuration.seed));
 
-    if (displayedTarget_ != status.targetStep) {
+    if (visibility.displayedTarget != status.targetStep) {
         field(document, "destination").SetValue(std::to_string(status.targetStep));
-        displayedTarget_ = status.targetStep;
+        visibility.displayedTarget = status.targetStep;
     }
-    displayTimeline(document, frame, interactive_);
+    displayTimeline(document, frame, visibility.interactive);
     if (!available) {
         label(document, "status", phaseLabel(status));
         label(document, "reason", "Building Voronoi planet…");
@@ -203,8 +205,8 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
         displayScale(document, frame);
     }
     updateMapOverlays(frame);
-    if (inspectorVisible_) {
-        displayInspector(document, frame, interactive_);
+    if (visibility.inspectorVisible) {
+        displayInspector(document, frame, visibility.interactive);
     }
 }
 

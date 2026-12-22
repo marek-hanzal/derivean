@@ -42,7 +42,7 @@ bool DiagnosticHud::initialize(const render::device::GraphicsDevice& graphicsDev
     }
 
     window_ = graphicsDevice.windowHandle();
-    interactive_ = window_ != nullptr;
+    panelVisibility_.interactive = window_ != nullptr;
     systemBackend_.setWindow(window_);
     Rml::SetSystemInterface(&systemBackend_);
     Rml::SetFileInterface(&fileBackend_);
@@ -80,13 +80,13 @@ bool DiagnosticHud::initialize(const render::device::GraphicsDevice& graphicsDev
     const auto* driver = SDL_GetGPUDeviceDriver(graphicsDevice.deviceHandle());
     label(*document_, "renderer", driver ? driver : "Unknown");
     label(*document_, "connection", localControl ? "Listening" : "Off");
-    if (interactive_) {
+    if (panelVisibility_.interactive) {
         document_->AddEventListener(Rml::EventId::Click, this);
         document_->AddEventListener(Rml::EventId::Change, this);
         openForm(*document_, {}, false);
     }
-    inspectorVisible_ = inspectorVisible;
-    setupVisible_ = interactive_;
+    panelVisibility_.inspectorVisible = inspectorVisible;
+    panelVisibility_.setupVisible = panelVisibility_.interactive;
     updateLayout();
     updateFeedback();
     updateStorageButtons();
@@ -94,7 +94,7 @@ bool DiagnosticHud::initialize(const render::device::GraphicsDevice& graphicsDev
     clearStorageNotice();
     document_->Show();
     context_->Update();
-    if (interactive_) {
+    if (panelVisibility_.interactive) {
         element(*document_, "play").Focus(true);
     }
     return true;

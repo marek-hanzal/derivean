@@ -1,22 +1,13 @@
 #include "seismic-mechanics/fn/GenerateSeismicEvents.hpp"
 
 #include "seismic-mechanics/constant/SeismicMechanicsConstants.hpp"
+#include "seismic-mechanics/fn/InternalLiveSeismicHelpers.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <glm/geometric.hpp>
 
 namespace derivean::engine::seismicMechanics {
-namespace {
-
-[[nodiscard]] glm::dvec3 buildPerpendicularStrikeAxis(const glm::dvec3& normalUnit, double azimuthRadians) noexcept {
-    const glm::dvec3 reference = std::abs(normalUnit.y) < 0.9 ? glm::dvec3{0.0, 1.0, 0.0} : glm::dvec3{1.0, 0.0, 0.0};
-    const glm::dvec3 tangentFirst = glm::normalize(glm::cross(reference, normalUnit));
-    const glm::dvec3 tangentSecond = glm::cross(normalUnit, tangentFirst);
-    return glm::normalize(tangentFirst * std::cos(azimuthRadians) + tangentSecond * std::sin(azimuthRadians));
-}
-
-} // namespace
 
 double computeKanamoriMomentMagnitude(double seismicMomentNewtonMeters) noexcept {
     if (!(seismicMomentNewtonMeters > 1.0)) {
@@ -91,7 +82,7 @@ SeismicWaveEvent buildSeismicWaveFromImpactSource(const ImpactSeismicSourceDescr
         .sourceKind = SeismicEventSourceKind::BolideImpact,
         .originTimestamp = impactSource.impactTimestamp,
         .epicenterDirectionUnit = epicenterUnit,
-        .strikeAxisUnit = buildPerpendicularStrikeAxis(epicenterUnit, impactSource.impactAzimuthRadians),
+        .strikeAxisUnit = detail::buildPerpendicularStrikeAxis(epicenterUnit, impactSource.impactAzimuthRadians),
         .planetRadiusMeters = std::max(planetRadiusMeters, 10'000.0),
         .hypocenterDepthMeters = hypocenterDepthMeters,
         .seismicMomentNewtonMeters = seismicMomentNewtonMeters,
@@ -122,8 +113,9 @@ SeismicWaveEvent buildTectonicSeismicWaveEvent(std::uint64_t eventIdentifier,
                                                double planetRadiusMeters) noexcept {
     const glm::dvec3 normalUnit = glm::normalize(epicenterDirectionUnit);
     const glm::dvec3 projectedStrike = strikeAxisUnit - glm::dot(strikeAxisUnit, normalUnit) * normalUnit;
-    const glm::dvec3 safeStrike = glm::length(projectedStrike) > 1.0e-6 ? glm::normalize(projectedStrike)
-                                                                        : buildPerpendicularStrikeAxis(normalUnit, 0.0);
+    const glm::dvec3 safeStrike = glm::length(projectedStrike) > 1.0e-6
+                                      ? glm::normalize(projectedStrike)
+                                      : detail::buildPerpendicularStrikeAxis(normalUnit, 0.0);
     const double clampedMagnitude = std::clamp(momentMagnitude, 1.5, 8.8);
     const double seismicMomentNewtonMeters = computeSeismicMomentFromMagnitude(clampedMagnitude);
     const double radiatedEnergyJoules = seismicMomentNewtonMeters / seismicEnergyToMomentRatio;

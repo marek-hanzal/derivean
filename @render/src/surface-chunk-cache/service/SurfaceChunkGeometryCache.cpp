@@ -219,8 +219,4 @@ void SurfaceChunkGeometryCache::evictStaticEntriesIfNeeded() {
                                            frameCounter_);
 }
 
-void SurfaceChunkGeometryCache::evictDynamicBasesIfNeeded() {
-    evictDynamicSurfaceChunkBasesIfNeeded(dynamicBases_, frameCounter_);
-}
-
 } // namespace derivean::render::world

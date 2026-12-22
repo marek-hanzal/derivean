@@ -1,11 +1,6 @@
-// Cohesive periodic 3D Perlin-Worley volumetric cloud noise volume generator (362 lines): synthesizes seamlessly
-// tileable mipmapped 64^3 RGBA8 shape (7 mips: [cauliflowerCumulus, softStratiform, cellularBank, reserved]) and
-// 64^3 RGBA8 detail (7 mips: [cauliflowerWorleyFractal, reserved, wispyPerlin, reserved]) volumes with strictly
-// Nyquist-clean coprime base periods (2/4/8, 3/6/12, 4/8/16, 7/14/28), per-lattice salted hashes, full-dynamic-range
-// Worley cauliflower stretching, and exact 2x2x2 box-filtered mip chains preserving mesoscale contrast down to MIP 4.
-// References: Perlin (2002); Worley (1996); Jarzynski & Olano (2020); Schneider & Vos (2015) (docs/credits.md).
 #include "planet-surface/fn/BuildVolumetricCloudNoiseData.hpp"
 
+#include "planet-surface/fn/SamplePeriodicCloudNoise.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
@@ -13,192 +8,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
+#include <utility>
 #include <vector>
 
 namespace derivean::render::world {
 namespace {
-
-struct Vector3Float {
-    float coordinateX = 0.0f;
-    float coordinateY = 0.0f;
-    float coordinateZ = 0.0f;
-};
-
-[[nodiscard]] Vector3Float evaluatePermutedCongruentialHash3d(std::uint32_t latticeX, std::uint32_t latticeY,
-                                                              std::uint32_t latticeZ) noexcept {
-    std::uint32_t stateX = latticeX * 1664525U + 1013904223U;
-    std::uint32_t stateY = latticeY * 1664525U + 1013904223U;
-    std::uint32_t stateZ = latticeZ * 1664525U + 1013904223U;
-    stateX += stateY * stateZ;
-    stateY += stateZ * stateX;
-    stateZ += stateX * stateY;
-    stateX ^= stateX >> 16U;
-    stateY ^= stateY >> 16U;
-    stateZ ^= stateZ >> 16U;
-    stateX += stateY * stateZ;
-    stateY += stateZ * stateX;
-    stateZ += stateX * stateY;
-    constexpr float inverseMaximumUnsigned32Bit = 1.0f / 4294967295.0f;
-    return {static_cast<float>(stateX) * inverseMaximumUnsigned32Bit,
-            static_cast<float>(stateY) * inverseMaximumUnsigned32Bit,
-            static_cast<float>(stateZ) * inverseMaximumUnsigned32Bit};
-}
-
-struct PeriodicSampleCoordinates {
-    int baseCellX = 0;
-    int baseCellY = 0;
-    int baseCellZ = 0;
-    float fractionX = 0.0f;
-    float fractionY = 0.0f;
-    float fractionZ = 0.0f;
-};
-
-struct PeriodicNoiseLattice {
-    int periodCells = 1;
-    std::vector<Vector3Float> featurePoints;
-    std::vector<Vector3Float> unitGradients;
-
-    explicit PeriodicNoiseLattice(int period)
-        : periodCells(period), featurePoints(static_cast<std::size_t>(period) * static_cast<std::size_t>(period) *
-                                             static_cast<std::size_t>(period)),
-          unitGradients(featurePoints.size()) {
-        const std::uint32_t latticeSalt = static_cast<std::uint32_t>(periodCells) * 2654435761U;
-        const std::uint32_t gradientSalt = latticeSalt ^ 2246822519U;
-        for (int cellZ = 0; cellZ < periodCells; ++cellZ) {
-            for (int cellY = 0; cellY < periodCells; ++cellY) {
-                for (int cellX = 0; cellX < periodCells; ++cellX) {
-                    const std::size_t flatIndex =
-                        (static_cast<std::size_t>(cellZ) * static_cast<std::size_t>(periodCells) +
-                         static_cast<std::size_t>(cellY)) *
-                            static_cast<std::size_t>(periodCells) +
-                        static_cast<std::size_t>(cellX);
-                    featurePoints[flatIndex] =
-                        evaluatePermutedCongruentialHash3d(static_cast<std::uint32_t>(cellX) ^ latticeSalt,
-                                                           static_cast<std::uint32_t>(cellY) + latticeSalt,
-                                                           static_cast<std::uint32_t>(cellZ) ^ (latticeSalt >> 7U));
-                    const Vector3Float gradientHash =
-                        evaluatePermutedCongruentialHash3d(static_cast<std::uint32_t>(cellX) + gradientSalt,
-                                                           static_cast<std::uint32_t>(cellY) ^ gradientSalt,
-                                                           static_cast<std::uint32_t>(cellZ) + (gradientSalt >> 11U));
-                    const float gradientX = gradientHash.coordinateX * 2.0f - 1.0f;
-                    const float gradientY = gradientHash.coordinateY * 2.0f - 1.0f;
-                    const float gradientZ = gradientHash.coordinateZ * 2.0f - 1.0f;
-                    const float inverseLength =
-                        1.0f /
-                        std::max(std::sqrt(gradientX * gradientX + gradientY * gradientY + gradientZ * gradientZ),
-                                 1.0e-6f);
-                    unitGradients[flatIndex] = {gradientX * inverseLength, gradientY * inverseLength,
-                                                gradientZ * inverseLength};
-                }
-            }
-        }
-    }
-
-    [[nodiscard]] int wrapCell(int coordinate) const noexcept {
-        const int remainder = coordinate % periodCells;
-        return remainder < 0 ? (remainder + periodCells) : remainder;
-    }
-
-    [[nodiscard]] PeriodicSampleCoordinates decomposePeriodicCoordinates(float normalizedX, float normalizedY,
-                                                                         float normalizedZ) const noexcept {
-        const float scaledX = normalizedX * static_cast<float>(periodCells);
-        const float scaledY = normalizedY * static_cast<float>(periodCells);
-        const float scaledZ = normalizedZ * static_cast<float>(periodCells);
-        const int baseCellX = static_cast<int>(std::floor(scaledX));
-        const int baseCellY = static_cast<int>(std::floor(scaledY));
-        const int baseCellZ = static_cast<int>(std::floor(scaledZ));
-        return PeriodicSampleCoordinates{
-            .baseCellX = baseCellX,
-            .baseCellY = baseCellY,
-            .baseCellZ = baseCellZ,
-            .fractionX = scaledX - static_cast<float>(baseCellX),
-            .fractionY = scaledY - static_cast<float>(baseCellY),
-            .fractionZ = scaledZ - static_cast<float>(baseCellZ),
-        };
-    }
-
-    [[nodiscard]] float sampleWorley(float normalizedX, float normalizedY, float normalizedZ) const noexcept {
-        const PeriodicSampleCoordinates sample = decomposePeriodicCoordinates(normalizedX, normalizedY, normalizedZ);
-        float minimumSquaredDistance = 1.0f;
-        for (int offsetZ = -1; offsetZ <= 1; ++offsetZ) {
-            const std::size_t zOffset =
-                static_cast<std::size_t>(wrapCell(sample.baseCellZ + offsetZ)) * static_cast<std::size_t>(periodCells);
-            for (int offsetY = -1; offsetY <= 1; ++offsetY) {
-                const std::size_t yzOffset =
-                    (zOffset + static_cast<std::size_t>(wrapCell(sample.baseCellY + offsetY))) *
-                    static_cast<std::size_t>(periodCells);
-                for (int offsetX = -1; offsetX <= 1; ++offsetX) {
-                    const Vector3Float& feature =
-                        featurePoints[yzOffset + static_cast<std::size_t>(wrapCell(sample.baseCellX + offsetX))];
-                    const float deltaX = feature.coordinateX + static_cast<float>(offsetX) - sample.fractionX;
-                    const float deltaY = feature.coordinateY + static_cast<float>(offsetY) - sample.fractionY;
-                    const float deltaZ = feature.coordinateZ + static_cast<float>(offsetZ) - sample.fractionZ;
-                    const float squaredDistance = deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ;
-                    if (squaredDistance < minimumSquaredDistance) {
-                        minimumSquaredDistance = squaredDistance;
-                    }
-                }
-            }
-        }
-        return 1.0f - std::min(std::sqrt(minimumSquaredDistance), 1.0f);
-    }
-
-    [[nodiscard]] float samplePerlin(float normalizedX, float normalizedY, float normalizedZ) const noexcept {
-        const PeriodicSampleCoordinates sample = decomposePeriodicCoordinates(normalizedX, normalizedY, normalizedZ);
-        const auto quinticEase = [](float value) noexcept {
-            return value * value * value * (value * (value * 6.0f - 15.0f) + 10.0f);
-        };
-        const float easedX = quinticEase(sample.fractionX);
-        const float easedY = quinticEase(sample.fractionY);
-        const float easedZ = quinticEase(sample.fractionZ);
-
-        const int wrappedX[2] = {wrapCell(sample.baseCellX), wrapCell(sample.baseCellX + 1)};
-        const int wrappedY[2] = {wrapCell(sample.baseCellY), wrapCell(sample.baseCellY + 1)};
-        const int wrappedZ[2] = {wrapCell(sample.baseCellZ), wrapCell(sample.baseCellZ + 1)};
-        const float weightsX[2] = {1.0f - easedX, easedX};
-        const float weightsY[2] = {1.0f - easedY, easedY};
-        const float weightsZ[2] = {1.0f - easedZ, easedZ};
-
-        float accumulated = 0.0f;
-        for (int cornerZ = 0; cornerZ <= 1; ++cornerZ) {
-            const std::size_t zOffset =
-                static_cast<std::size_t>(wrappedZ[cornerZ]) * static_cast<std::size_t>(periodCells);
-            for (int cornerY = 0; cornerY <= 1; ++cornerY) {
-                const std::size_t yzOffset =
-                    (zOffset + static_cast<std::size_t>(wrappedY[cornerY])) * static_cast<std::size_t>(periodCells);
-                for (int cornerX = 0; cornerX <= 1; ++cornerX) {
-                    const Vector3Float& gradient =
-                        unitGradients[yzOffset + static_cast<std::size_t>(wrappedX[cornerX])];
-                    const float dotProduct = gradient.coordinateX * (sample.fractionX - static_cast<float>(cornerX)) +
-                                             gradient.coordinateY * (sample.fractionY - static_cast<float>(cornerY)) +
-                                             gradient.coordinateZ * (sample.fractionZ - static_cast<float>(cornerZ));
-                    accumulated += weightsX[cornerX] * weightsY[cornerY] * weightsZ[cornerZ] * dotProduct;
-                }
-            }
-        }
-        return accumulated;
-    }
-};
-
-[[nodiscard]] float sampleWorleyThreeOctaves(float normalizedX, float normalizedY, float normalizedZ,
-                                             const PeriodicNoiseLattice& octaveLow,
-                                             const PeriodicNoiseLattice& octaveMiddle,
-                                             const PeriodicNoiseLattice& octaveHigh) noexcept {
-    return octaveLow.sampleWorley(normalizedX, normalizedY, normalizedZ) * 0.625f +
-           octaveMiddle.sampleWorley(normalizedX, normalizedY, normalizedZ) * 0.25f +
-           octaveHigh.sampleWorley(normalizedX, normalizedY, normalizedZ) * 0.125f;
-}
-
-[[nodiscard]] float samplePerlinThreeOctaves(float normalizedX, float normalizedY, float normalizedZ,
-                                             const PeriodicNoiseLattice& octaveLow,
-                                             const PeriodicNoiseLattice& octaveMiddle,
-                                             const PeriodicNoiseLattice& octaveHigh,
-                                             float contrastScale = 1.15f) noexcept {
-    const float sum = octaveLow.samplePerlin(normalizedX, normalizedY, normalizedZ) +
-                      octaveMiddle.samplePerlin(normalizedX, normalizedY, normalizedZ) * 0.5f +
-                      octaveHigh.samplePerlin(normalizedX, normalizedY, normalizedZ) * 0.25f;
-    return std::clamp(sum * contrastScale + 0.5f, 0.0f, 1.0f);
-}
 
 [[nodiscard]] std::uint8_t quantizeNormalizedByte(float value) noexcept {
     return static_cast<std::uint8_t>(
@@ -251,16 +65,17 @@ struct PeriodicNoiseLattice {
 [[nodiscard]] VolumetricCloudNoiseData generateVolumetricCloudNoiseData(core::WorkQueue* workQueue) {
     // Strictly Nyquist-clean base periods (2/4/8 low-frequency mesoscale banks plus coprime 3/6/12 and 7/14/28)
     // preserve strong horizon contrast through MIP 3-4 while eliminating periodic moire and voxel aliasing.
-    const PeriodicNoiseLattice lattice2(2);
-    const PeriodicNoiseLattice lattice3(3);
-    const PeriodicNoiseLattice lattice6(6);
-    const PeriodicNoiseLattice lattice12(12);
-    const PeriodicNoiseLattice lattice4(4);
-    const PeriodicNoiseLattice lattice8(8);
-    const PeriodicNoiseLattice lattice16(16);
-    const PeriodicNoiseLattice lattice7(7);
-    const PeriodicNoiseLattice lattice14(14);
-    const PeriodicNoiseLattice lattice28(28);
+    // References: Perlin (2002); Worley (1996); Jarzynski & Olano (2020); Schneider & Vos (2015) (docs/credits.md).
+    const PeriodicNoiseLattice lattice2 = buildPeriodicNoiseLattice(2);
+    const PeriodicNoiseLattice lattice3 = buildPeriodicNoiseLattice(3);
+    const PeriodicNoiseLattice lattice6 = buildPeriodicNoiseLattice(6);
+    const PeriodicNoiseLattice lattice12 = buildPeriodicNoiseLattice(12);
+    const PeriodicNoiseLattice lattice4 = buildPeriodicNoiseLattice(4);
+    const PeriodicNoiseLattice lattice8 = buildPeriodicNoiseLattice(8);
+    const PeriodicNoiseLattice lattice16 = buildPeriodicNoiseLattice(16);
+    const PeriodicNoiseLattice lattice7 = buildPeriodicNoiseLattice(7);
+    const PeriodicNoiseLattice lattice14 = buildPeriodicNoiseLattice(14);
+    const PeriodicNoiseLattice lattice28 = buildPeriodicNoiseLattice(28);
 
     VolumetricCloudNoiseData data{};
     constexpr std::uint32_t shapeSize = 64U;
@@ -286,7 +101,7 @@ struct PeriodicNoiseLattice {
                 const float rawWorleyBase =
                     sampleWorleyThreeOctaves(normalizedX, normalizedY, normalizedZ, lattice4, lattice8, lattice16);
                 const float worleyBase = std::clamp((rawWorleyBase - 0.30f) / 0.56f, 0.0f, 1.0f);
-                const float worleyMedium = lattice7.sampleWorley(normalizedX, normalizedY, normalizedZ);
+                const float worleyMedium = samplePeriodicLatticeWorley(lattice7, normalizedX, normalizedY, normalizedZ);
                 const float cellularBank = std::clamp(
                     (softStratiform * 0.46f + worleyBase * 0.54f + (worleyMedium - 0.5f) * 0.14f - 0.06f) / 0.88f, 0.0f,
                     1.0f);

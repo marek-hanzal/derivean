@@ -1,6 +1,6 @@
-#include "planet/service/PlanetControl.hpp"
-
 #include "planet/fn/EvaluatePlanetSpaceSky.hpp"
+#include "planet/fn/PlanetMapCacheOperations.hpp"
+#include "planet/service/PlanetControl.hpp"
 #include "space-sky/fn/ExtractPlanetEarthshineState.hpp"
 #include "ui/planet/fn/PlanetViewport.hpp"
 
@@ -30,33 +30,33 @@ namespace {
 void PlanetControl::resizeViewport(std::uint32_t widthPixels, std::uint32_t heightPixels, float pixelDensity,
                                    bool guideVisible) {
     const float safeDensity = pixelDensity > 0.0f ? pixelDensity : 1.0f;
-    if (widthPixels_ != widthPixels || heightPixels_ != heightPixels || pixelDensity_ != safeDensity ||
-        guideVisible_ != guideVisible) {
-        widthPixels_ = std::max(widthPixels, 1U);
-        heightPixels_ = std::max(heightPixels, 1U);
-        pixelDensity_ = safeDensity;
-        guideVisible_ = guideVisible;
-        view_ = engine::planetView::clampFlatMapView(view_, currentViewportAspectRatio());
-        prepared_.reset();
+    if (viewport_.widthPixels != widthPixels || viewport_.heightPixels != heightPixels ||
+        viewport_.pixelDensity != safeDensity || viewport_.guideVisible != guideVisible) {
+        viewport_.widthPixels = std::max(widthPixels, 1U);
+        viewport_.heightPixels = std::max(heightPixels, 1U);
+        viewport_.pixelDensity = safeDensity;
+        viewport_.guideVisible = guideVisible;
+        viewport_.view = engine::planetView::clampFlatMapView(viewport_.view, currentViewportAspectRatio());
+        presentation_.prepared.reset();
     }
 }
 
 bool PlanetControl::hasCompletedMapPreparation() const noexcept {
-    if (!mapPreparationWorker_) {
+    if (!mapCache_.mapPreparationWorker) {
         return false;
     }
     const auto status = read();
     if (status.runIdentity == 0U) {
         return false;
     }
-    const bool hasCachedForRun = cachedSurfaceMap_ != nullptr && cachedMapRunIdentity_ == status.runIdentity;
-    return mapPreparationWorker_->hasCompletedNewerThan(status.runIdentity, hasCachedForRun ? cachedMapRevision_ : 0U,
-                                                        hasCachedForRun ? cachedMapPublicationSerial_ : 0U,
-                                                        hasCachedForRun);
+    const bool hasCachedForRun = mapCache_.surfaceMap != nullptr && mapCache_.mapRunIdentity == status.runIdentity;
+    return mapCache_.mapPreparationWorker->hasCompletedNewerThan(
+        status.runIdentity, hasCachedForRun ? mapCache_.mapRevision : 0U,
+        hasCachedForRun ? mapCache_.mapPublicationSerial : 0U, hasCachedForRun);
 }
 
 bool PlanetControl::hasMapPreparationInFlight() const noexcept {
-    return mapPreparationWorker_ && mapPreparationWorker_->isWorkInFlight();
+    return mapCache_.mapPreparationWorker && mapCache_.mapPreparationWorker->isWorkInFlight();
 }
 
 std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool allowAsynchronousPreparation) {
@@ -65,163 +65,98 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
     const SDL_Rect viewport = currentPlanetViewport();
     const double aspect = viewport.h > 0 ? static_cast<double>(viewport.w) / static_cast<double>(viewport.h) : 1.6;
     if (isFlatMapActive()) {
-        view_ = engine::planetView::clampFlatMapView(view_, aspect);
+        viewport_.view = engine::planetView::clampFlatMapView(viewport_.view, aspect);
     }
 
     const bool hasCommittedSnapshot = status.snapshot && status.snapshot->columns() != nullptr;
     if (hasCommittedSnapshot) {
-        const std::uint64_t revision = status.snapshot->revision();
-        if (cachedMapRunIdentity_ != status.runIdentity) {
-            cachedSurfaceMap_.reset();
-            cachedPointOfInterestCatalog_.reset();
-            cachedMapRunIdentity_ = 0U;
-            cachedMapRevision_ = 0U;
-            cachedMapPublicationSerial_ = 0U;
-            cachedPointOfInterestRunIdentity_ = 0U;
-            cachedPointOfInterestRevision_ = 0U;
-        }
-        if (mapPreparationWorker_) {
-            std::uint64_t completedRevision = 0U;
-            std::uint64_t completedPublicationSerial = 0U;
-            std::shared_ptr<const render::world::PlanetSurfaceMap> completedSurfaceMap;
-            std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog> completedCatalog;
-            if (mapPreparationWorker_->pollCompleted(status.runIdentity, completedRevision, completedPublicationSerial,
-                                                     completedSurfaceMap, completedCatalog) &&
-                (!cachedSurfaceMap_ || completedRevision > cachedMapRevision_ ||
-                 (completedRevision == cachedMapRevision_ &&
-                  completedPublicationSerial > cachedMapPublicationSerial_))) {
-                cachedSurfaceMap_ = std::move(completedSurfaceMap);
-                cachedMapRunIdentity_ = status.runIdentity;
-                cachedMapRevision_ = completedRevision;
-                cachedMapPublicationSerial_ = completedPublicationSerial;
-                if (completedCatalog && completedCatalog != cachedPointOfInterestCatalog_) {
-                    cachedPointOfInterestCatalog_ = std::move(completedCatalog);
-                    cachedPointOfInterestRunIdentity_ = status.runIdentity;
-                    cachedPointOfInterestRevision_ = completedRevision;
-                }
-            }
-        }
-        const auto activeOverlayMode = engine::planetView::toOverlayMode(view_.layer);
-        const bool activeMapViewReady =
-            cachedSurfaceMap_ &&
-            render::world::isPlanetSurfaceMapViewReady(*cachedSurfaceMap_, activeOverlayMode, view_.vectorOverlay);
-        const bool isLiveStepping = status.phase == engine::planetRun::Phase::running;
-        const bool needsPointsOfInterestNow =
-            !isLiveStepping && (cachedPointOfInterestRunIdentity_ != status.runIdentity ||
-                                cachedPointOfInterestRevision_ != revision || !cachedPointOfInterestCatalog_);
-        const bool needsPreparation = cachedMapRunIdentity_ != status.runIdentity || cachedMapRevision_ != revision ||
-                                      !cachedSurfaceMap_ || !activeMapViewReady || needsPointsOfInterestNow;
-        if (needsPreparation) {
-            if (!mapPreparationWorker_) {
-                mapPreparationWorker_ = std::make_unique<PlanetMapPreparationWorker>();
-            }
-            if (allowAsynchronousPreparation || isLiveStepping) {
-                // During live Deep-Time stepping, build ONLY the active diagnostic layer + vector overlay so map
-                // updates stay fluid on every Deep-Time step. Once paused, build all layers and POIs immediately on
-                // the background worker without waiting for an idle refinement delay.
-                const render::world::PlanetSurfaceMapBuildOptions asyncBuildOptions{
-                    .buildAllDiagnosticLayers = !isLiveStepping,
-                    .activeOverlayMode = activeOverlayMode,
-                    .activeVectorOverlayMode = view_.vectorOverlay,
-                };
-                mapPreparationWorker_->requestLatest(status.runIdentity, revision, status.configuration.seed,
-                                                     status.snapshot, asyncBuildOptions);
-            } else {
-                const render::world::PlanetSurfaceMapBuildOptions exactBuildOptions{
-                    .buildAllDiagnosticLayers = true,
-                    .activeOverlayMode = activeOverlayMode,
-                    .activeVectorOverlayMode = view_.vectorOverlay,
-                };
-                std::uint64_t exactPublicationSerial = 0U;
-                mapPreparationWorker_->waitForExact(status.runIdentity, revision, status.configuration.seed,
-                                                    status.snapshot, cachedSurfaceMap_, cachedPointOfInterestCatalog_,
-                                                    &exactPublicationSerial, exactBuildOptions);
-                cachedMapRunIdentity_ = status.runIdentity;
-                cachedMapRevision_ = revision;
-                cachedMapPublicationSerial_ = exactPublicationSerial;
-                cachedPointOfInterestRunIdentity_ = status.runIdentity;
-                cachedPointOfInterestRevision_ = revision;
-            }
-        }
+        synchronizePlanetMapCache(mapCache_, status, viewport_.view, allowAsynchronousPreparation);
         // Skip 30-day local bolide bucket scans while Deep-Time is actively stepping (1 Myr/step) so rare post-Hadean
         // impact searches never stall the main UI render thread; forecast refreshes immediately upon pause.
         if (status.phase == engine::planetRun::Phase::running) {
-            cachedUpcomingBolide_.reset();
+            liveHazards_.cachedUpcomingBolide.reset();
         } else {
             refreshUpcomingBolideForecast(*status.snapshot, status.configuration.seed);
         }
     } else {
-        cachedUpcomingBolide_.reset();
+        liveHazards_.cachedUpcomingBolide.reset();
     }
 
     const auto samePrepared = [&] {
-        if (!prepared_) {
+        if (!presentation_.prepared) {
             return false;
         }
         const bool sameBolideForecast =
-            (!prepared_->upcomingBolide && !cachedUpcomingBolide_) ||
-            (prepared_->upcomingBolide && cachedUpcomingBolide_ &&
-             prepared_->upcomingBolide->eventIdentifier == cachedUpcomingBolide_->eventIdentifier);
-        return prepared_->status.runIdentity == status.runIdentity && prepared_->status.phase == status.phase &&
-               prepared_->status.targetStep == status.targetStep && prepared_->status.error == status.error &&
-               prepared_->status.snapshot == status.snapshot && prepared_->view == view_ &&
-               prepared_->surfaceMap == cachedSurfaceMap_ &&
-               prepared_->pointOfInterestCatalog == cachedPointOfInterestCatalog_ && sameBolideForecast &&
-               prepared_->surface.surfaceRevision == surfaceRevision_ && prepared_->viewport.x == viewport.x &&
-               prepared_->viewport.y == viewport.y && prepared_->viewport.w == viewport.w &&
-               prepared_->viewport.h == viewport.h && prepared_->pixelDensity == pixelDensity_ &&
-               prepared_->inspectorVisible == inspectorVisible_;
+            (!presentation_.prepared->upcomingBolide && !liveHazards_.cachedUpcomingBolide) ||
+            (presentation_.prepared->upcomingBolide && liveHazards_.cachedUpcomingBolide &&
+             presentation_.prepared->upcomingBolide->eventIdentifier ==
+                 liveHazards_.cachedUpcomingBolide->eventIdentifier);
+        return presentation_.prepared->status.runIdentity == status.runIdentity &&
+               presentation_.prepared->status.phase == status.phase &&
+               presentation_.prepared->status.targetStep == status.targetStep &&
+               presentation_.prepared->status.error == status.error &&
+               presentation_.prepared->status.snapshot == status.snapshot &&
+               presentation_.prepared->view == viewport_.view &&
+               presentation_.prepared->surfaceMap == mapCache_.surfaceMap &&
+               presentation_.prepared->pointOfInterestCatalog == mapCache_.pointOfInterestCatalog &&
+               sameBolideForecast &&
+               presentation_.prepared->surface.surfaceRevision == surfaceSession_.surfaceRevision &&
+               presentation_.prepared->viewport.x == viewport.x && presentation_.prepared->viewport.y == viewport.y &&
+               presentation_.prepared->viewport.w == viewport.w && presentation_.prepared->viewport.h == viewport.h &&
+               presentation_.prepared->pixelDensity == viewport_.pixelDensity &&
+               presentation_.prepared->inspectorVisible == viewport_.inspectorVisible;
     };
     if (samePrepared()) {
-        return prepared_;
+        return presentation_.prepared;
     }
 
     auto frame = std::make_shared<PlanetFrame>();
     frame->status = status;
-    frame->view = view_;
+    frame->view = viewport_.view;
     frame->viewport = viewport;
-    frame->pixelDensity = pixelDensity_;
+    frame->pixelDensity = viewport_.pixelDensity;
     frame->aspectRatio = aspect;
-    frame->inspectorVisible = inspectorVisible_;
+    frame->inspectorVisible = viewport_.inspectorVisible;
 
     if (hasCommittedSnapshot) {
-        if (surface_.active) {
+        if (surfaceSession_.surface.active) {
             synchronizeSurfaceWithSnapshot(*status.snapshot);
         }
-        frame->surfaceMap = cachedSurfaceMap_;
-        frame->pointOfInterestCatalog = cachedPointOfInterestCatalog_;
+        frame->surfaceMap = mapCache_.surfaceMap;
+        frame->pointOfInterestCatalog = mapCache_.pointOfInterestCatalog;
         frame->effectivePhysicalTimestamp = computeEffectiveBolideTimestamp(*status.snapshot);
-        frame->upcomingBolide = cachedUpcomingBolide_;
-        frame->surface = surface_;
-        frame->surface.surfaceRevision = surfaceRevision_;
+        frame->upcomingBolide = liveHazards_.cachedUpcomingBolide;
+        frame->surface = surfaceSession_.surface;
+        frame->surface.surfaceRevision = surfaceSession_.surfaceRevision;
         const std::uint64_t astronomySeed =
             status.snapshot->planetSeed != 0U ? status.snapshot->planetSeed : status.configuration.seed;
         const auto earthshineState = render::world::extractPlanetEarthshineState(
-            cachedSurfaceMap_.get(), sampleSnapshotMeanSurfaceTemperatureKelvin(status.snapshot.get()));
-        frame->spaceSky = evaluatePlanetSpaceSkyLayout(status.snapshot->sample->time, view_, surface_,
-                                                       status.snapshot->reference.meanSurfaceRadiusMeters,
-                                                       astronomySeed, earthshineState);
-        if (view_.selection) {
-            if (view_.selection->followsSurfaceDepth) {
+            mapCache_.surfaceMap.get(), sampleSnapshotMeanSurfaceTemperatureKelvin(status.snapshot.get()));
+        frame->spaceSky = evaluatePlanetSpaceSkyLayout(
+            status.snapshot->sample->time, viewport_.view, surfaceSession_.surface,
+            status.snapshot->reference.meanSurfaceRadiusMeters, astronomySeed, earthshineState);
+        if (viewport_.view.selection) {
+            if (viewport_.view.selection->followsSurfaceDepth) {
                 // Re-project surface/depth-anchored selections against the latest committed surface radius so evolving
                 // topography never leaves the inspector floating above ground or shifted in depth, while preserving
                 // explicit fixed 3D position probes (including exterior vacuum coordinates).
-                const auto reprojectedSelection =
-                    engine::planetView::selectAtDepth(*status.snapshot, *view_.selection, view_.selection->depthMeters);
+                const auto reprojectedSelection = engine::planetView::selectAtDepth(
+                    *status.snapshot, *viewport_.view.selection, viewport_.view.selection->depthMeters);
                 if (reprojectedSelection) {
-                    view_.selection = *reprojectedSelection;
+                    viewport_.view.selection = *reprojectedSelection;
                     frame->view.selection = *reprojectedSelection;
                 }
             }
-            frame->selection = engine::planetView::inspectPosition(*status.snapshot, view_.selection->positionMeters);
+            frame->selection =
+                engine::planetView::inspectPosition(*status.snapshot, viewport_.view.selection->positionMeters);
         }
     } else {
-        frame->surface = surface_;
-        frame->surface.surfaceRevision = surfaceRevision_;
-        frame->spaceSky = evaluatePlanetSpaceSkyLayout({}, view_, surface_, 6.371e6, 0U, {});
+        frame->surface = surfaceSession_.surface;
+        frame->surface.surfaceRevision = surfaceSession_.surfaceRevision;
+        frame->spaceSky = evaluatePlanetSpaceSkyLayout({}, viewport_.view, surfaceSession_.surface, 6.371e6, 0U, {});
     }
 
-    prepared_ = frame;
+    presentation_.prepared = frame;
     return frame;
 }
 

@@ -7,10 +7,10 @@ PlanetControl::Result PlanetControl::play() {
     auto started = start(defaults);
     if (started) {
         // Opening orbital viewpoint frames the sunlit hemisphere with elevation map active by default.
-        view_ = engine::planetView::setViewSphericalAngles(view_, 0.55, 0.28);
-        view_.zoom = 1.0;
-        view_.layer = engine::planetView::Layer::elevation;
-        view_.daylight = true;
+        viewport_.view = engine::planetView::setViewSphericalAngles(viewport_.view, 0.55, 0.28);
+        viewport_.view.zoom = 1.0;
+        viewport_.view.layer = engine::planetView::Layer::elevation;
+        viewport_.view.daylight = true;
     }
     return started;
 }

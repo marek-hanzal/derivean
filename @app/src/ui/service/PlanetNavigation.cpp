@@ -37,9 +37,9 @@ void DiagnosticHud::selectPlace(float horizontal, float vertical) {
     }
     closePointOfInterestPopover();
     closeBolidePopover();
-    const double scaledX = static_cast<double>(horizontal) * static_cast<double>(displayDensityScale_);
-    const double scaledY = static_cast<double>(vertical) * static_cast<double>(displayDensityScale_);
-    auto outcome = planet_->pickPixel(scaledX, scaledY);
+    const double scaledHorizontal = static_cast<double>(horizontal) * static_cast<double>(displayDensityScale_);
+    const double scaledVertical = static_cast<double>(vertical) * static_cast<double>(displayDensityScale_);
+    auto outcome = planet_->pickPixel(scaledHorizontal, scaledVertical);
     setFeedback((outcome || isEmptySpacePickMiss(outcome.error())) ? std::string{} : outcome.error());
 }
 
@@ -49,17 +49,17 @@ void DiagnosticHud::landOrTeleportAtPlace(float horizontal, float vertical) {
     }
     closePointOfInterestPopover();
     closeBolidePopover();
-    const double scaledX = static_cast<double>(horizontal) * static_cast<double>(displayDensityScale_);
-    const double scaledY = static_cast<double>(vertical) * static_cast<double>(displayDensityScale_);
-    auto outcome = planet_->surfaceMapOverlayOpen() ? planet_->teleportSurfacePixel(scaledX, scaledY)
-                                                    : planet_->landAtPixel(scaledX, scaledY);
+    const double scaledHorizontal = static_cast<double>(horizontal) * static_cast<double>(displayDensityScale_);
+    const double scaledVertical = static_cast<double>(vertical) * static_cast<double>(displayDensityScale_);
+    auto outcome = planet_->surfaceMapOverlayOpen() ? planet_->teleportSurfacePixel(scaledHorizontal, scaledVertical)
+                                                    : planet_->landAtPixel(scaledHorizontal, scaledVertical);
     if (outcome) {
-        surfaceModeActive_ = planet_->surfaceActive();
-        surfaceMapOverlayOpen_ = planet_->surfaceMapOverlayOpen();
-        if (surfaceModeActive_ && !surfaceMapOverlayOpen_) {
+        panelVisibility_.surfaceModeActive = planet_->surfaceActive();
+        panelVisibility_.surfaceMapOverlayOpen = planet_->surfaceMapOverlayOpen();
+        if (panelVisibility_.surfaceModeActive && !panelVisibility_.surfaceMapOverlayOpen) {
             closeAllMapOverlays();
         }
-        homeMenuVisible_ = false;
+        panelVisibility_.homeMenuVisible = false;
         updateLayout();
     }
     setFeedback((outcome || isEmptySpacePickMiss(outcome.error())) ? std::string{} : outcome.error());

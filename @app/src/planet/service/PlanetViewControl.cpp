@@ -1,0 +1,205 @@
+#include "mcp/constant/PlanetLayers.hpp"
+#include "planet/service/PlanetControl.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <utility>
+
+namespace derivean::application {
+
+PlanetControl::Result PlanetControl::rotate(double deltaHorizontalRadians, double deltaVerticalRadians) {
+    const bool savedOrbitalFlatMap = viewport_.view.flatMap;
+    auto effectiveView = viewport_.view;
+    effectiveView.flatMap = isFlatMapActive();
+    effectiveView = engine::planetView::rotateView(effectiveView, deltaHorizontalRadians, deltaVerticalRadians,
+                                                   currentViewportAspectRatio());
+    effectiveView.flatMap = savedOrbitalFlatMap;
+    viewport_.view = effectiveView;
+    presentation_.prepared.reset();
+    return {};
+}
+
+PlanetControl::Result PlanetControl::panFlatMapPixels(double deltaHorizontalPixels, double deltaVerticalPixels) {
+    if (!std::isfinite(deltaHorizontalPixels) || !std::isfinite(deltaVerticalPixels)) {
+        return std::unexpected("Map pan delta must be finite.");
+    }
+    const SDL_Rect viewport = currentPlanetViewport();
+    const double viewportWidth = static_cast<double>(std::max(1, viewport.w));
+    const double viewportHeight = static_cast<double>(std::max(1, viewport.h));
+    const double aspectRatio = viewportWidth / viewportHeight;
+    const double horizontalClipDelta = 2.0 * deltaHorizontalPixels / viewportWidth;
+    const double verticalClipDelta = -2.0 * deltaVerticalPixels / viewportHeight;
+    viewport_.view =
+        engine::planetView::panFlatMapView(viewport_.view, aspectRatio, horizontalClipDelta, verticalClipDelta);
+    presentation_.prepared.reset();
+    return {};
+}
+
+PlanetControl::Result PlanetControl::zoom(double factor) {
+    const bool savedOrbitalFlatMap = viewport_.view.flatMap;
+    auto effectiveView = viewport_.view;
+    effectiveView.flatMap = isFlatMapActive();
+    effectiveView = engine::planetView::zoomView(effectiveView, factor, currentViewportAspectRatio());
+    effectiveView.flatMap = savedOrbitalFlatMap;
+    viewport_.view = effectiveView;
+    presentation_.prepared.reset();
+    return {};
+}
+
+PlanetControl::Result PlanetControl::resetCamera() {
+    viewport_.view = engine::planetView::resetViewCamera(viewport_.view);
+    presentation_.prepared.reset();
+    return {};
+}
+
+PlanetControl::Result PlanetControl::setDaylight(bool daylight) {
+    viewport_.view.daylight = daylight;
+    presentation_.prepared.reset();
+    return {};
+}
+
+PlanetControl::Result PlanetControl::setFlatMap(bool enabled) {
+    const bool wasFlatMap = viewport_.view.flatMap;
+    viewport_.view.flatMap = enabled;
+    if (enabled) {
+        viewport_.view = engine::planetView::clampFlatMapView(viewport_.view, currentViewportAspectRatio());
+    } else if (wasFlatMap) {
+        viewport_.view = engine::planetView::setViewSphericalAngles(
+            viewport_.view, -viewport_.view.flatCenterLongitudeRadians, viewport_.view.flatCenterLatitudeRadians);
+    }
+    if (surfaceSession_.surface.active && surfaceSession_.surface.mapOverlayOpen) {
+        surfaceSession_.surface.flatMap = enabled;
+        ++surfaceSession_.surfaceRevision;
+    }
+    presentation_.prepared.reset();
+    return {};
+}
+
+PlanetControl::Result PlanetControl::toggleFlatMap() {
+    return setFlatMap(!viewport_.view.flatMap);
+}
+
+PlanetControl::Result PlanetControl::setShowGrid(bool showGrid) {
+    viewport_.view.showGrid = showGrid;
+    presentation_.prepared.reset();
+    return {};
+}
+
+PlanetControl::Result PlanetControl::toggleShowGrid() {
+    return setShowGrid(!viewport_.view.showGrid);
+}
+
+PlanetControl::Result PlanetControl::setLayer(engine::planetView::Layer layer) {
+    viewport_.view.layer = layer;
+    presentation_.prepared.reset();
+    return {};
+}
+
+PlanetControl::Result PlanetControl::cycleLayer() {
+    for (std::size_t index = 0U; index < planetLayers.size(); ++index) {
+        if (planetLayers[index].first == viewport_.view.layer) {
+            return setLayer(planetLayers[(index + 1U) % planetLayers.size()].first);
+        }
+    }
+    return setLayer(engine::planetView::Layer::natural);
+}
+
+PlanetControl::Result PlanetControl::setVectorOverlay(engine::planetView::VectorOverlayMode vectorOverlay) {
+    viewport_.view.vectorOverlay = vectorOverlay;
+    presentation_.prepared.reset();
+    return {};
+}
+
+PlanetControl::Result PlanetControl::cycleVectorOverlay() {
+    for (std::size_t index = 0U; index < planetVectorOverlays.size(); ++index) {
+        if (planetVectorOverlays[index].first == viewport_.view.vectorOverlay) {
+            return setVectorOverlay(planetVectorOverlays[(index + 1U) % planetVectorOverlays.size()].first);
+        }
+    }
+    return setVectorOverlay(engine::planetView::VectorOverlayMode::None);
+}
+
+PlanetControl::Result PlanetControl::setDepth(double depthMeters) {
+    const auto status = read();
+    if (!status.snapshot || !viewport_.view.selection) {
+        return std::unexpected("Select a location on the planet first.");
+    }
+    auto selected = engine::planetView::selectAtDepth(*status.snapshot, *viewport_.view.selection, depthMeters);
+    if (!selected) {
+        return std::unexpected(std::move(selected.error()));
+    }
+    viewport_.view.selection = *selected;
+    presentation_.prepared.reset();
+    return {};
+}
+
+PlanetControl::Result PlanetControl::selectPosition(core::Vector3Double positionMeters) {
+    const auto status = read();
+    if (!status.snapshot) {
+        return std::unexpected("No planet available.");
+    }
+    auto selected = engine::planetView::selectAtPosition(*status.snapshot, positionMeters);
+    if (!selected) {
+        return std::unexpected(std::move(selected.error()));
+    }
+    viewport_.view.selection = *selected;
+    presentation_.prepared.reset();
+    return {};
+}
+
+PlanetControl::Result PlanetControl::pick(double normalizedHorizontal, double normalizedVertical) {
+    const auto status = read();
+    if (!status.snapshot) {
+        return std::unexpected("No planet on screen.");
+    }
+    const double aspect = presentation_.prepared ? presentation_.prepared->aspectRatio : currentViewportAspectRatio();
+    auto effectiveView = viewport_.view;
+    effectiveView.flatMap = isFlatMapActive();
+    auto selected = engine::planetView::pickScreen(*status.snapshot, effectiveView, aspect, normalizedHorizontal,
+                                                   normalizedVertical);
+    if (!selected) {
+        return std::unexpected(std::move(selected.error()));
+    }
+    viewport_.view.selection = *selected;
+    presentation_.prepared.reset();
+    return {};
+}
+
+PlanetControl::Result PlanetControl::pickPixel(double horizontal, double vertical) {
+    const auto* frame = presented();
+    if (!frame) {
+        frame = presentation_.prepared.get();
+    }
+    if (!frame || frame->viewport.w <= 0 || frame->viewport.h <= 0) {
+        return std::unexpected("No planet on screen.");
+    }
+    const double normalizedHorizontal = (horizontal - static_cast<double>(frame->viewport.x)) / frame->viewport.w;
+    const double normalizedVertical = (vertical - static_cast<double>(frame->viewport.y)) / frame->viewport.h;
+    if (!(normalizedHorizontal >= 0.0 && normalizedHorizontal <= 1.0 && normalizedVertical >= 0.0 &&
+          normalizedVertical <= 1.0)) {
+        return std::unexpected("The pixel is outside the planet viewport.");
+    }
+    return pick(normalizedHorizontal, normalizedVertical);
+}
+
+PlanetControl::Result PlanetControl::landAtPixel(double horizontal, double vertical) {
+    if (auto picked = pickPixel(horizontal, vertical); !picked) {
+        return picked;
+    }
+    if (!viewport_.view.selection) {
+        return std::unexpected("No planet surface under the selected screen coordinate");
+    }
+    return enterLocalSurface(viewport_.view.selection->surfaceDirectionUnit);
+}
+
+PlanetControl::Result PlanetControl::applyView(engine::planetView::View nextView) {
+    viewport_.view = engine::planetView::clampFlatMapView(nextView, currentViewportAspectRatio());
+    if (surfaceSession_.surface.active && surfaceSession_.surface.mapOverlayOpen) {
+        surfaceSession_.surface.flatMap = viewport_.view.flatMap;
+        ++surfaceSession_.surfaceRevision;
+    }
+    presentation_.prepared.reset();
+    return {};
+}
+
+} // namespace derivean::application

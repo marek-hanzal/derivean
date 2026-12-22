@@ -2,12 +2,10 @@
 
 #include "deposited-voxel-grid/constant/DepositedVoxelGridConstants.hpp"
 #include "history/constant/HistoryConstants.hpp"
-#include "history/schema/CausalEventBatch.hpp"
 #include "history/service/PagedHistoryChannel.hpp"
 #include "live-surface-time/schema/ExactLiveSurfaceTimestamp.hpp"
 #include "vector/schema/Vector3Double.hpp"
 
-#include <cstddef>
 #include <cstdint>
 #include <glm/vec3.hpp>
 #include <vector>
@@ -51,11 +49,5 @@ struct DepositedVoxelChartPatch {
 
 using DepositedVoxelPatchHistoryChannel =
     simulation::history::PagedHistoryChannel<DepositedVoxelChartPatch, depositedVoxelPatchHistoryRecordsPerPage>;
-
-struct DepositedVoxelCommitResult {
-    std::size_t patchIndex = 0U;
-    std::size_t historyBatchIndex = simulation::history::noLocalCauseEventIndex;
-    bool emittedHistoryEvent = false;
-};
 
 } // namespace derivean::engine::depositedVoxelGrid

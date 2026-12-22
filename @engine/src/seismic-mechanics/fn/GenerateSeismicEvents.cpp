@@ -2,6 +2,7 @@
 
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
 #include "seismic-mechanics/constant/SeismicMechanicsConstants.hpp"
+#include "seismic-mechanics/fn/InternalLiveSeismicHelpers.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
 #include <algorithm>
@@ -15,13 +16,6 @@ namespace {
 
 constexpr std::uint64_t tectonicBucketWidthWholeSeconds = 60ULL;
 constexpr std::uint64_t tectonicSeismicDomainSalt = 0x5E15A1C47B29F311ULL;
-
-[[nodiscard]] glm::dvec3 buildPerpendicularStrikeAxis(const glm::dvec3& normalUnit, double azimuthRadians) noexcept {
-    const glm::dvec3 reference = std::abs(normalUnit.y) < 0.9 ? glm::dvec3{0.0, 1.0, 0.0} : glm::dvec3{1.0, 0.0, 0.0};
-    const glm::dvec3 tangentFirst = glm::normalize(glm::cross(reference, normalUnit));
-    const glm::dvec3 tangentSecond = glm::cross(normalUnit, tangentFirst);
-    return glm::normalize(tangentFirst * std::cos(azimuthRadians) + tangentSecond * std::sin(azimuthRadians));
-}
 
 [[nodiscard]] std::vector<std::uint32_t> collectHorizonVoronoiCellIndices(
     const world::voronoiSphere::VoronoiSphereGrid& grid, const glm::dvec3& normalizedObserver,
@@ -181,7 +175,8 @@ std::vector<SeismicWaveEvent> generateTectonicSeismicEventsInInterval(
                 hashState = advanceDeterministicImpactHash(hashState);
                 const double hypocenterDepthMeters = 800.0 + 9'000.0 * hashToUnitOpenClosedDouble(hashState);
 
-                const glm::dvec3 radialOffsetAxis = buildPerpendicularStrikeAxis(cellCenterUnit, azimuthRadians);
+                const glm::dvec3 radialOffsetAxis =
+                    detail::buildPerpendicularStrikeAxis(cellCenterUnit, azimuthRadians);
                 const double angularDistance = offsetDistanceMeters / safePlanetRadiusMeters;
                 const glm::dvec3 epicenterUnit = glm::normalize(cellCenterUnit * std::cos(angularDistance) +
                                                                 radialOffsetAxis * std::sin(angularDistance));
@@ -192,7 +187,7 @@ std::vector<SeismicWaveEvent> generateTectonicSeismicEventsInInterval(
                     continue;
                 }
 
-                const glm::dvec3 strikeAxisUnit = buildPerpendicularStrikeAxis(epicenterUnit, strikeRadians);
+                const glm::dvec3 strikeAxisUnit = detail::buildPerpendicularStrikeAxis(epicenterUnit, strikeRadians);
                 const std::uint64_t eventIdentifier = advanceDeterministicImpactHash(
                     hashState ^ static_cast<std::uint64_t>(originTimestamp.wholeSeconds) ^
                     (static_cast<std::uint64_t>(eventIndex) * 0x517CC1B727220A95ULL));

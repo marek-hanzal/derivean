@@ -1,24 +1,16 @@
-// Cohesive PlanetControl application controller (262 lines): declares authoritative planet run lifecycle,
-// orbital/flat-map navigation, 3D surface exploration, local surface flow, live bolides, and physical seismics.
 #pragma once
 
-#include "planet-poi/schema/PlanetPointOfInterestCatalog.hpp"
 #include "planet-run/service/PlanetRun.hpp"
 #include "planet-view/fn/PlanetView.hpp"
-#include "planet/schema/PlanetFrame.hpp"
-#include "planet/service/PlanetMapPreparationWorker.hpp"
-#include "seismic-mechanics/schema/LiveSeismicSystem.hpp"
+#include "planet/schema/PlanetLiveHazardSession.hpp"
+#include "planet/schema/PlanetMapCacheState.hpp"
+#include "planet/schema/PlanetPresentationState.hpp"
+#include "planet/schema/PlanetSurfaceFlowSession.hpp"
+#include "planet/schema/PlanetSurfaceSessionState.hpp"
+#include "planet/schema/PlanetViewportState.hpp"
 #include "surface-bolides/fn/AdvanceLiveSurfaceBolides.hpp"
-#include "surface-bolides/schema/ActiveSurfaceBolideState.hpp"
-#include "surface-bolides/schema/ExactBolideTimestamp.hpp"
-#include "surface-bolides/schema/UpcomingBolideForecast.hpp"
 #include "surface-explorer/schema/SurfaceMotion.hpp"
-#include "surface-flow-patch/schema/PersistentSurfaceFlowStore.hpp"
-#include "surface-flow-patch/service/SurfaceFlowTileCatchUpWorker.hpp"
-#include "surface-player-collision/service/SurfacePlayerCollision.hpp"
-#include "work-queue/service/WorkQueue.hpp"
 
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -120,50 +112,50 @@ class PlanetControl final {
     [[nodiscard]] Result stepSurfaceMotion(const engine::surfaceExplorer::SurfaceMotion& motion, double deltaSeconds);
 
     [[nodiscard]] bool surfaceActive() const noexcept {
-        return surface_.active;
+        return surfaceSession_.surface.active;
     }
 
     [[nodiscard]] bool surfaceMapOverlayOpen() const noexcept {
-        return surface_.active && surface_.mapOverlayOpen;
+        return surfaceSession_.surface.active && surfaceSession_.surface.mapOverlayOpen;
     }
 
     [[nodiscard]] bool surfaceFlatMap() const noexcept {
-        return surface_.active && surface_.mapOverlayOpen && view_.flatMap;
+        return surfaceSession_.surface.active && surfaceSession_.surface.mapOverlayOpen && viewport_.view.flatMap;
     }
 
     [[nodiscard]] bool isFlatMapActive() const noexcept {
-        return (!surface_.active || surface_.mapOverlayOpen) && view_.flatMap;
+        return (!surfaceSession_.surface.active || surfaceSession_.surface.mapOverlayOpen) && viewport_.view.flatMap;
     }
 
     [[nodiscard]] const PlanetSurfaceFrame& surfaceState() const noexcept {
-        return surface_;
+        return surfaceSession_.surface;
     }
 
     void recordSurfaceRenderStats(std::size_t visibleChunkCount, std::uint32_t mixedChunkCount,
                                   std::uint32_t wallCount) noexcept {
-        lastVisibleChunkCount_ = visibleChunkCount;
-        lastMixedChunkCount_ = mixedChunkCount;
-        lastWallCount_ = wallCount;
+        surfaceSession_.lastVisibleChunkCount = visibleChunkCount;
+        surfaceSession_.lastMixedChunkCount = mixedChunkCount;
+        surfaceSession_.lastWallCount = wallCount;
     }
 
     [[nodiscard]] std::size_t surfaceVisibleChunkCount() const noexcept {
-        return lastVisibleChunkCount_;
+        return surfaceSession_.lastVisibleChunkCount;
     }
 
     [[nodiscard]] std::uint32_t surfaceMixedChunkCount() const noexcept {
-        return lastMixedChunkCount_;
+        return surfaceSession_.lastMixedChunkCount;
     }
 
     [[nodiscard]] std::uint32_t surfaceWallCount() const noexcept {
-        return lastWallCount_;
+        return surfaceSession_.lastWallCount;
     }
 
     [[nodiscard]] double lastSurfaceFlowMilliseconds() const noexcept {
-        return lastSurfaceFlowMilliseconds_;
+        return surfaceFlow_.lastStepMilliseconds;
     }
 
     [[nodiscard]] double lastSurfaceCollisionMilliseconds() const noexcept {
-        return lastSurfaceCollisionMilliseconds_;
+        return surfaceSession_.lastSurfaceCollisionMilliseconds;
     }
 
     [[nodiscard]] bool surfaceFlowCatchUpPending() const noexcept;
@@ -213,50 +205,12 @@ class PlanetControl final {
     [[nodiscard]] std::uint64_t recordSubmission(Frame frame, bool visible);
 
     engine::planetRun::PlanetRun run_;
-
-    engine::planetView::View view_{};
-    std::uint64_t viewRunIdentity_ = 0U;
-    bool inspectorVisible_ = false;
-    bool guideVisible_ = false;
-    std::uint32_t widthPixels_ = 1440U;
-    std::uint32_t heightPixels_ = 900U;
-    float pixelDensity_ = 1.0f;
-
-    std::uint64_t cachedMapRunIdentity_ = 0U;
-    std::uint64_t cachedMapRevision_ = 0U;
-    std::uint64_t cachedMapPublicationSerial_ = 0U;
-    std::shared_ptr<const render::world::PlanetSurfaceMap> cachedSurfaceMap_;
-    std::uint64_t cachedPointOfInterestRunIdentity_ = 0U;
-    std::uint64_t cachedPointOfInterestRevision_ = 0U;
-    std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog> cachedPointOfInterestCatalog_;
-    std::unique_ptr<PlanetMapPreparationWorker> mapPreparationWorker_;
-
-    PlanetSurfaceFrame surface_{};
-    std::unique_ptr<engine::surfaceExplorer::SurfacePlayerCollision> surfaceCollision_;
-    std::unique_ptr<engine::surfaceFlowPatch::PersistentSurfaceFlowStore> surfaceFlowStore_;
-    std::unique_ptr<core::WorkQueue> surfaceFlowWorkQueue_;
-    std::unique_ptr<engine::surfaceFlowPatch::SurfaceFlowTileCatchUpWorker> surfaceFlowCatchUpWorker_;
-    std::unique_ptr<engine::surfaceBolides::LiveSurfaceBolideSystem> liveBolideSystem_;
-    std::unique_ptr<engine::seismicMechanics::LiveSeismicSystem> liveSeismicSystem_;
-    std::uint64_t cachedBolideForecastRunIdentity_ = 0U;
-    std::uint64_t cachedBolideForecastMatterRevision_ = 0U;
-    engine::surfaceBolides::ExactBolideTimestamp cachedBolideForecastTimestamp_{};
-    std::optional<engine::surfaceBolides::UpcomingBolideForecast> cachedUpcomingBolide_;
-    std::uint64_t surfaceRevision_ = 0U;
-    std::size_t lastVisibleChunkCount_ = 0U;
-    std::uint32_t lastMixedChunkCount_ = 0U;
-    std::uint32_t lastWallCount_ = 0U;
-    double lastSurfaceFlowMilliseconds_ = 0.0;
-    double lastSurfaceCollisionMilliseconds_ = 0.0;
-    bool surfaceMotionSteppedSinceLiveStep_ = false;
-    double lastSurfaceHorizontalSpeedMetersPerSecond_ = 0.0;
-    std::chrono::steady_clock::time_point lastSurfaceHorizontalMotionTimestamp_{};
-    bool hasSurfaceHorizontalMotionTimestamp_ = false;
-
-    Frame prepared_;
-    Frame submitted_;
-    bool planetVisible_ = false;
-    std::uint64_t submittedFrameNumber_ = 0U;
+    PlanetViewportState viewport_{};
+    PlanetMapCacheState mapCache_{};
+    PlanetSurfaceSessionState surfaceSession_{};
+    PlanetSurfaceFlowSession surfaceFlow_{};
+    PlanetLiveHazardSession liveHazards_{};
+    PlanetPresentationState presentation_{};
 };
 
 } // namespace derivean::application

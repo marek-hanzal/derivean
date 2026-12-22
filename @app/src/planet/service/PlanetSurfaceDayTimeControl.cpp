@@ -19,20 +19,22 @@ namespace {
 } // namespace
 
 PlanetControl::Result PlanetControl::stepSurfaceDayTimeJumpPreset(int deltaSteps) {
-    if (!surface_.active) {
+    auto& surface = surfaceSession_.surface;
+    if (!surface.active) {
         return std::unexpected("Not in 3D surface mode.");
     }
-    const std::size_t nextIndex = stepSurfaceDayTimeJumpPresetIndex(surface_.dayTimeJumpPresetIndex, deltaSteps);
-    if (nextIndex != surface_.dayTimeJumpPresetIndex) {
-        surface_.dayTimeJumpPresetIndex = nextIndex;
-        surface_.surfaceRevision = ++surfaceRevision_;
-        prepared_.reset();
+    const std::size_t nextIndex = stepSurfaceDayTimeJumpPresetIndex(surface.dayTimeJumpPresetIndex, deltaSteps);
+    if (nextIndex != surface.dayTimeJumpPresetIndex) {
+        surface.dayTimeJumpPresetIndex = nextIndex;
+        surface.surfaceRevision = ++surfaceSession_.surfaceRevision;
+        presentation_.prepared.reset();
     }
     return {};
 }
 
 PlanetControl::Result PlanetControl::jumpSurfaceDayTime() {
-    if (!surface_.active || surface_.mapOverlayOpen) {
+    auto& surface = surfaceSession_.surface;
+    if (!surface.active || surface.mapOverlayOpen) {
         return std::unexpected("Not in active 3D surface mode.");
     }
     auto status = read();
@@ -79,8 +81,8 @@ PlanetControl::Result PlanetControl::jumpSurfaceDayTime() {
     }
 
     // Drop stale local elapsed seconds if a Deep-Time step committed before the run paused.
-    if (!surface_.relief || surface_.relief->sourceRunIdentity != status.snapshot->runIdentity ||
-        surface_.relief->sourceMatterRevision != status.snapshot->revision()) {
+    if (!surface.relief || surface.relief->sourceRunIdentity != status.snapshot->runIdentity ||
+        surface.relief->sourceMatterRevision != status.snapshot->revision()) {
         synchronizeSurfaceWithSnapshot(*status.snapshot);
     }
 
@@ -112,16 +114,15 @@ PlanetControl::Result PlanetControl::jumpSurfaceDayTime() {
     }
 
     const double safeLocalElapsedSeconds =
-        (std::isfinite(surface_.localElapsedSeconds) && surface_.localElapsedSeconds > 0.0)
-            ? surface_.localElapsedSeconds
-            : 0.0;
+        (std::isfinite(surface.localElapsedSeconds) && surface.localElapsedSeconds > 0.0) ? surface.localElapsedSeconds
+                                                                                          : 0.0;
     if (safeLocalElapsedSeconds > 1.0e15) {
         return std::unexpected("Local elapsed surface time exceeds safe Day Time jump range.");
     }
     const auto carriedWholeSeconds = static_cast<std::int64_t>(std::floor(safeLocalElapsedSeconds));
     const double subSecondRemainder =
         std::clamp(safeLocalElapsedSeconds - static_cast<double>(carriedWholeSeconds), 0.0, 0.999999);
-    const std::int64_t jumpSeconds = surfaceDayTimeJumpSeconds(surface_.dayTimeJumpPresetIndex);
+    const std::int64_t jumpSeconds = surfaceDayTimeJumpSeconds(surface.dayTimeJumpPresetIndex);
     const std::int64_t totalWholeAdvanceSeconds = carriedWholeSeconds + jumpSeconds;
     const std::uint64_t previousRevision = status.snapshot->revision();
 
@@ -153,18 +154,18 @@ PlanetControl::Result PlanetControl::jumpSurfaceDayTime() {
     // Seed the new flow session, sub-second clock remainder, and cleared seismic displacement BEFORE synchronizing
     // so flow catch-up, bolide timestamps, and seismic forecasts all initialize coherently at {T_after, remainder}.
     cancelAsynchronousSurfaceFlowCatchUp();
-    if (!surfaceFlowStore_) {
-        surfaceFlowStore_ = std::make_unique<engine::surfaceFlowPatch::PersistentSurfaceFlowStore>();
+    if (!surfaceFlow_.store) {
+        surfaceFlow_.store = std::make_unique<engine::surfaceFlowPatch::PersistentSurfaceFlowStore>();
     }
     static_cast<void>(engine::surfaceFlowPatch::synchronizePersistentSurfaceFlowStoreSession(
-        *surfaceFlowStore_, status.snapshot->runIdentity, status.snapshot->revision()));
-    surfaceFlowStore_->sessionElapsedSeconds = subSecondRemainder;
-    surface_.localElapsedSeconds = subSecondRemainder;
-    surface_.seismicCameraDisplacementChartMeters = {0.0, 0.0, 0.0};
+        *surfaceFlow_.store, status.snapshot->runIdentity, status.snapshot->revision()));
+    surfaceFlow_.store->sessionElapsedSeconds = subSecondRemainder;
+    surface.localElapsedSeconds = subSecondRemainder;
+    surface.seismicCameraDisplacementChartMeters = {0.0, 0.0, 0.0};
     synchronizeSurfaceWithSnapshot(*status.snapshot);
     refreshSurfaceSelection(*status.snapshot);
-    surface_.surfaceRevision = ++surfaceRevision_;
-    prepared_.reset();
+    surface.surfaceRevision = ++surfaceSession_.surfaceRevision;
+    presentation_.prepared.reset();
     return {};
 }
 

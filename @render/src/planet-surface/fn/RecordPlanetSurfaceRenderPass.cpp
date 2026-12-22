@@ -1,0 +1,171 @@
+#include "planet-surface/fn/RecordPlanetSurfaceRenderPass.hpp"
+
+#include "device/service/GraphicsDevice.hpp"
+#include "hdr-bloom/service/HdrBloomPostProcess.hpp"
+#include "planet-surface/fn/BuildPlanetSurfaceUniforms.hpp"
+#include "planet-surface/fn/SurfaceGeometryBufferOperations.hpp"
+#include "planet-surface/schema/PlanetSurfacePreparedFrame.hpp"
+#include "planet-surface/service/DynamicSurfaceVoxelRenderer.hpp"
+#include "planet-surface/service/VolumetricCloudNoiseTextures.hpp"
+#include "planet-surface/service/VolumetricPlumeRenderer.hpp"
+#include "space-sky/service/SpaceSkyTextures.hpp"
+#include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
+#include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
+
+#include <algorithm>
+#include <cstdint>
+
+namespace derivean::render::world {
+namespace {
+
+[[nodiscard]] bool resolveDepthTargetExtent(const device::GraphicsDevice* graphicsDevice,
+                                            const PlanetSurfaceDrawOptions& options, std::uint32_t& depthWidthPixelsOut,
+                                            std::uint32_t& depthHeightPixelsOut) noexcept {
+    depthWidthPixelsOut =
+        options.depthTargetWidthPixels > 0U
+            ? options.depthTargetWidthPixels
+            : (graphicsDevice != nullptr && graphicsDevice->depthWidthPixels() > 0U
+                   ? graphicsDevice->depthWidthPixels()
+                   : (options.viewport ? static_cast<std::uint32_t>(std::max(options.viewport->w, 0)) : 0U));
+    depthHeightPixelsOut =
+        options.depthTargetHeightPixels > 0U
+            ? options.depthTargetHeightPixels
+            : (graphicsDevice != nullptr && graphicsDevice->depthHeightPixels() > 0U
+                   ? graphicsDevice->depthHeightPixels()
+                   : (options.viewport ? static_cast<std::uint32_t>(std::max(options.viewport->h, 0)) : 0U));
+    return graphicsDevice != nullptr &&
+           ((graphicsDevice->depthWidthPixels() > 0U && graphicsDevice->depthHeightPixels() > 0U) ||
+            (options.depthTargetWidthPixels > 0U && options.depthTargetHeightPixels > 0U));
+}
+
+} // namespace
+
+bool uploadPlanetSurfaceFrameResources(
+    SDL_GPUDevice* device, SDL_GPUCommandBuffer* commandBuffer, bool staticUploadRequired, bool dynamicUploadRequired,
+    SurfaceGeometryGpuBuffer& staticGeometryBuffer, SurfaceGeometryGpuBuffer& dynamicGeometryBuffer,
+    std::span<const CachedSurfaceChunkGeometry* const> resolvedStaticEntries,
+    std::span<const CachedSurfaceChunkGeometry* const> resolvedDynamicEntries,
+    DynamicSurfaceVoxelRenderer& dynamicVoxelRenderer, VolumetricPlumeRenderer& volumetricPlumeRenderer,
+    const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceExplorerView& view,
+    double radiusMeters, const PlanetSurfaceDrawOptions& options, std::size_t& uploadedGeometryBytesOut) {
+    uploadedGeometryBytesOut = 0U;
+    if (staticUploadRequired) {
+        std::size_t uploadedBytes = 0U;
+        if (!uploadCachedSurfaceChunksToGpuBuffer(device, commandBuffer, staticGeometryBuffer, resolvedStaticEntries,
+                                                  uploadedBytes)) {
+            return false;
+        }
+        uploadedGeometryBytesOut += uploadedBytes;
+    }
+    if (dynamicUploadRequired) {
+        std::size_t uploadedBytes = 0U;
+        if (!uploadCachedSurfaceChunksToGpuBuffer(device, commandBuffer, dynamicGeometryBuffer, resolvedDynamicEntries,
+                                                  uploadedBytes)) {
+            return false;
+        }
+        uploadedGeometryBytesOut += uploadedBytes;
+    }
+    if (!dynamicVoxelRenderer.uploadInstances(commandBuffer, explorer, view, radiusMeters, options.dynamicVoxels)) {
+        return false;
+    }
+    if (!volumetricPlumeRenderer.uploadInstances(commandBuffer, explorer, view, radiusMeters,
+                                                 options.volumetricPlumes)) {
+        return false;
+    }
+    return true;
+}
+
+bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noexcept {
+    const PlanetSurfaceDrawOptions& options = *inputs.drawOptions;
+    const PlanetSurfacePreparedFrame& preparedFrame = *inputs.preparedFrame;
+
+    std::uint32_t resolvedDepthWidthPixels = 0U;
+    std::uint32_t resolvedDepthHeightPixels = 0U;
+    const bool hdrTargetEligible =
+        resolveDepthTargetExtent(inputs.graphicsDevice, options, resolvedDepthWidthPixels, resolvedDepthHeightPixels);
+    SDL_GPUTexture* hdrSceneTarget =
+        hdrTargetEligible
+            ? inputs.hdrBloomPostProcess->prepareSceneTarget(resolvedDepthWidthPixels, resolvedDepthHeightPixels)
+            : nullptr;
+    const bool useLinearHdrPipeline = hdrSceneTarget != nullptr;
+
+    PlanetSurfaceUniforms surfaceUniforms = preparedFrame.surfaceUniforms;
+    PlanetSurfaceSkyUniforms skyUniforms = preparedFrame.skyUniforms;
+    if (useLinearHdrPipeline) {
+        surfaceUniforms.geomorphAndOutputParameters.z = 1.0f;
+        skyUniforms.atmosphericShellParameters.w = 1.0f;
+    }
+
+    const bool hasVolumetricPlumes = inputs.volumetricPlumeRenderer->uploadedInstanceCount() != 0U;
+    SDL_GPUColorTargetInfo colorTargetInformation{
+        .texture = useLinearHdrPipeline ? hdrSceneTarget : inputs.colorTarget,
+        .clear_color =
+            useLinearHdrPipeline ? SDL_FColor{0.0f, 0.0f, 0.0f, 1.0f} : SDL_FColor{0.010f, 0.012f, 0.018f, 1.0f},
+        .load_op = SDL_GPU_LOADOP_CLEAR,
+        .store_op = SDL_GPU_STOREOP_STORE,
+    };
+    SDL_GPUDepthStencilTargetInfo depthTargetInformation{
+        .texture = inputs.depthTarget,
+        .load_op = SDL_GPU_LOADOP_CLEAR,
+        .store_op = hasVolumetricPlumes ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE,
+    };
+    SDL_GPURenderPass* renderPass =
+        SDL_BeginGPURenderPass(inputs.commandBuffer, &colorTargetInformation, 1U, &depthTargetInformation);
+    if (renderPass == nullptr) {
+        return false;
+    }
+    if (options.viewport && options.viewport->w > 0 && options.viewport->h > 0) {
+        const SDL_Rect& viewportRectangle = *options.viewport;
+        const SDL_GPUViewport gpuViewport{static_cast<float>(viewportRectangle.x),
+                                          static_cast<float>(viewportRectangle.y),
+                                          static_cast<float>(viewportRectangle.w),
+                                          static_cast<float>(viewportRectangle.h),
+                                          0.0f,
+                                          1.0f};
+        SDL_SetGPUViewport(renderPass, &gpuViewport);
+        SDL_SetGPUScissor(renderPass, &viewportRectangle);
+    }
+
+    if (inputs.staticGeometryBuffer->drawCounts.totalWordCount != 0U ||
+        inputs.dynamicGeometryBuffer->drawCounts.totalWordCount != 0U) {
+        SDL_BindGPUGraphicsPipeline(renderPass,
+                                    useLinearHdrPipeline ? inputs.surfacePipeline : inputs.sdrSurfacePipeline);
+        inputs.surfaceClipmap->bind(renderPass);
+        const SDL_GPUBufferBinding indexBinding{inputs.indexBuffer, 0U};
+        SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
+        drawSurfaceGeometryGpuBuffer(renderPass, inputs.commandBuffer,
+                                     withAmbientMoltenSkinUniforms(surfaceUniforms, inputs.relief),
+                                     *inputs.staticGeometryBuffer);
+        drawSurfaceGeometryGpuBuffer(renderPass, inputs.commandBuffer, surfaceUniforms, *inputs.dynamicGeometryBuffer);
+    }
+    if (inputs.dynamicVoxelRenderer->uploadedInstanceCount() != 0U) {
+        inputs.dynamicVoxelRenderer->draw(renderPass, inputs.commandBuffer, surfaceUniforms, useLinearHdrPipeline);
+    }
+
+    SDL_BindGPUGraphicsPipeline(renderPass, useLinearHdrPipeline ? inputs.skyPipeline : inputs.sdrSkyPipeline);
+    inputs.skyTextures->bind(renderPass);
+    inputs.volumetricCloudNoise->bind(renderPass, 3U);
+    SDL_PushGPUVertexUniformData(inputs.commandBuffer, 0U, &skyUniforms, sizeof(skyUniforms));
+    SDL_PushGPUFragmentUniformData(inputs.commandBuffer, 0U, &skyUniforms, sizeof(skyUniforms));
+    SDL_DrawGPUPrimitives(renderPass, 3U, 1U, 0U, 0U);
+    SDL_EndGPURenderPass(renderPass);
+
+    if (hasVolumetricPlumes) {
+        const float farPlaneMeters = 4.0f * static_cast<float>(engine::surfaceExplorer::outerSurfaceChartExtentMeters);
+        if (!inputs.volumetricPlumeRenderer->drawPass(
+                inputs.commandBuffer, useLinearHdrPipeline ? hdrSceneTarget : inputs.colorTarget, inputs.depthTarget,
+                resolvedDepthWidthPixels, resolvedDepthHeightPixels, surfaceUniforms, preparedFrame.explorerView, 0.06f,
+                farPlaneMeters, useLinearHdrPipeline, options.viewport)) {
+            return false;
+        }
+    }
+
+    if (useLinearHdrPipeline &&
+        !inputs.hdrBloomPostProcess->applyBloomAndResolve(inputs.commandBuffer, inputs.colorTarget,
+                                                          inputs.swapchainFormat, options.viewport)) {
+        return false;
+    }
+    return true;
+}
+
+} // namespace derivean::render::world

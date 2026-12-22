@@ -1,83 +1,15 @@
-// Cohesive four-ring GPU lighting clipmap service (311 lines): manages 2D array texture storage, dirty-region
-// staging uploads, two-pass outgoing-radiance and indirect-GI compute bakes, and failed-submission rollback.
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
 
 #include "surface-clipmap/fn/DispatchSurfaceClipmapBake.hpp"
+#include "surface-clipmap/fn/SurfaceClipmapGpuResources.hpp"
 #include "surface-clipmap/fn/UploadSurfaceClipmapRegions.hpp"
 
 #include <array>
 #include <bit>
 #include <chrono>
-#include <cmath>
-#include <glm/geometric.hpp>
 #include <vector>
 
 namespace derivean::render::world {
-namespace {
-
-constexpr float celestialLightingChangeThreshold = 2.0e-3f;
-
-[[nodiscard]] SDL_GPUTexture* createClipmapTextureArray(SDL_GPUDevice* device, SDL_GPUTextureFormat format,
-                                                        SDL_GPUTextureUsageFlags usageFlags) noexcept {
-    SDL_GPUTextureCreateInfo textureInformation{};
-    textureInformation.type = SDL_GPU_TEXTURETYPE_2D_ARRAY;
-    textureInformation.format = format;
-    textureInformation.usage = usageFlags;
-    textureInformation.width = surfaceClipmapResolution;
-    textureInformation.height = surfaceClipmapResolution;
-    textureInformation.layer_count_or_depth = surfaceClipmapRingCount;
-    textureInformation.num_levels = 1U;
-    textureInformation.sample_count = SDL_GPU_SAMPLECOUNT_1;
-    return SDL_CreateGPUTexture(device, &textureInformation);
-}
-
-[[nodiscard]] bool celestialVectorChanged(const glm::vec4& previous, const glm::vec4& current) noexcept {
-    return std::abs(previous.w - current.w) > celestialLightingChangeThreshold ||
-           ((current.w > 1.0e-5f || previous.w > 1.0e-5f) &&
-            glm::length(glm::vec3(previous) - glm::vec3(current)) > celestialLightingChangeThreshold);
-}
-
-[[nodiscard]] bool atmosphericTransmittanceStateChanged(const glm::vec4& previousShellParameters,
-                                                        const AtmosphericOpticalUniforms& previousOptics,
-                                                        const glm::vec4& currentShellParameters,
-                                                        const AtmosphericOpticalUniforms& currentOptics) noexcept {
-    const bool previousHasAtmosphere = previousShellParameters.x > 0.0f;
-    const bool currentHasAtmosphere = currentShellParameters.x > 0.0f;
-    if (previousHasAtmosphere != currentHasAtmosphere ||
-        std::abs(previousShellParameters.z - currentShellParameters.z) > 1.0e-4f) {
-        return true;
-    }
-    if (!currentHasAtmosphere) {
-        return false;
-    }
-    if (std::abs(previousShellParameters.x - currentShellParameters.x) > celestialLightingChangeThreshold ||
-        std::abs(previousShellParameters.y - currentShellParameters.y) > 5.0f) {
-        return true;
-    }
-    const auto vectorChanged = [](const glm::vec4& first, const glm::vec4& second) noexcept {
-        return glm::length(glm::vec3(first) - glm::vec3(second)) > celestialLightingChangeThreshold ||
-               std::abs(first.w - second.w) > celestialLightingChangeThreshold;
-    };
-    return vectorChanged(previousOptics.rayleighOpticalDepthAndMieAsymmetry,
-                         currentOptics.rayleighOpticalDepthAndMieAsymmetry) ||
-           vectorChanged(previousOptics.mieOpticalDepthAndMultiScatterWeight,
-                         currentOptics.mieOpticalDepthAndMultiScatterWeight) ||
-           vectorChanged(previousOptics.absorptionOpticalDepthAndSkyIrradianceBoost,
-                         currentOptics.absorptionOpticalDepthAndSkyIrradianceBoost) ||
-           std::abs(previousOptics.lowerBoundaryThermalRadianceAndFogExtinction.w -
-                    currentOptics.lowerBoundaryThermalRadianceAndFogExtinction.w) > 1.0e-6f ||
-           std::abs(previousOptics.groundFogAlbedoAndScaleHeightMeters.w -
-                    currentOptics.groundFogAlbedoAndScaleHeightMeters.w) > 5.0f;
-}
-
-void releaseTextureHandle(SDL_GPUDevice* device, SDL_GPUTexture*& texture) noexcept {
-    if (texture != nullptr) {
-        SDL_ReleaseGPUTexture(device, texture);
-        texture = nullptr;
-    }
-}
-
-} // namespace
 
 SurfaceLightingClipmap::~SurfaceLightingClipmap() {
     release();
@@ -92,53 +24,25 @@ bool SurfaceLightingClipmap::initialize(const device::GraphicsDevice& graphicsDe
         return SDL_SetError("SurfaceLightingClipmap requires an initialized graphics device");
     }
     device_ = gpuDevice;
-    outgoingRadiancePipeline_ = graphicsDevice.acquireCachedComputePipeline({
-        .resourcePath = "shader/planet-surface/BakeClipmapOutgoingRadiance.comp",
-        .readWriteStorageTextureCount = 1U,
-        .uniformBufferCount = 1U,
-        .threadCountX = surfaceClipmapBakeThreadGroupSize,
-        .threadCountY = surfaceClipmapBakeThreadGroupSize,
-        .threadCountZ = 1U,
-        .samplerCount = 2U,
-    });
-    indirectLightingPipeline_ = graphicsDevice.acquireCachedComputePipeline({
-        .resourcePath = "shader/planet-surface/BakeSurfaceClipmapLighting.comp",
-        .readWriteStorageTextureCount = 2U,
-        .uniformBufferCount = 1U,
-        .threadCountX = surfaceClipmapBakeThreadGroupSize,
-        .threadCountY = surfaceClipmapBakeThreadGroupSize,
-        .threadCountZ = 1U,
-        .samplerCount = 1U,
-    });
 
-    const SDL_GPUTextureUsageFlags bakedUsage =
-        SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
-    heightEmissionTexture_ =
-        createClipmapTextureArray(device_, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTUREUSAGE_SAMPLER);
-    albedoTexture_ =
-        createClipmapTextureArray(device_, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER);
-    heightRadianceTexture_ = createClipmapTextureArray(device_, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, bakedUsage);
-    indirectIrradianceTexture_ =
-        createClipmapTextureArray(device_, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, bakedUsage);
-    lightingDirectionTexture_ =
-        createClipmapTextureArray(device_, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, bakedUsage);
-
-    SDL_GPUSamplerCreateInfo samplerInformation{};
-    samplerInformation.min_filter = SDL_GPU_FILTER_LINEAR;
-    samplerInformation.mag_filter = SDL_GPU_FILTER_LINEAR;
-    samplerInformation.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
-    samplerInformation.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
-    samplerInformation.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
-    samplerInformation.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-    sampler_ = SDL_CreateGPUSampler(device_, &samplerInformation);
+    SurfaceClipmapBakeResources createdResources{};
+    if (!createSurfaceClipmapBakeResources(graphicsDevice, createdResources)) {
+        release();
+        return false;
+    }
+    outgoingRadiancePipeline_ = createdResources.outgoingRadiancePipeline;
+    indirectLightingPipeline_ = createdResources.indirectLightingPipeline;
+    heightEmissionTexture_ = createdResources.heightEmissionTexture;
+    albedoTexture_ = createdResources.albedoTexture;
+    heightRadianceTexture_ = createdResources.heightRadianceTexture;
+    indirectIrradianceTexture_ = createdResources.indirectIrradianceTexture;
+    lightingDirectionTexture_ = createdResources.lightingDirectionTexture;
+    sampler_ = createdResources.sampler;
 
     const std::uint32_t initialTransferBytes =
         surfaceClipmapRingCount * surfaceClipmapResolution * surfaceClipmapResolution *
         (surfaceClipmapBytesPerHalfFloatTexel + surfaceClipmapBytesPerAlbedoTexel);
-    if (outgoingRadiancePipeline_ == nullptr || indirectLightingPipeline_ == nullptr ||
-        heightEmissionTexture_ == nullptr || albedoTexture_ == nullptr || heightRadianceTexture_ == nullptr ||
-        indirectIrradianceTexture_ == nullptr || lightingDirectionTexture_ == nullptr || sampler_ == nullptr ||
-        !ensureTransferBufferCapacity(initialTransferBytes)) {
+    if (!ensureTransferBufferCapacity(initialTransferBytes)) {
         release();
         return false;
     }
@@ -150,18 +54,20 @@ void SurfaceLightingClipmap::release() noexcept {
         if (transferBuffer_ != nullptr) {
             SDL_ReleaseGPUTransferBuffer(device_, transferBuffer_);
         }
-        if (sampler_ != nullptr) {
-            SDL_ReleaseGPUSampler(device_, sampler_);
-        }
-        releaseTextureHandle(device_, lightingDirectionTexture_);
-        releaseTextureHandle(device_, indirectIrradianceTexture_);
-        releaseTextureHandle(device_, heightRadianceTexture_);
-        releaseTextureHandle(device_, albedoTexture_);
-        releaseTextureHandle(device_, heightEmissionTexture_);
+        SurfaceClipmapBakeResources resources{
+            outgoingRadiancePipeline_, indirectLightingPipeline_,  heightEmissionTexture_,    albedoTexture_,
+            heightRadianceTexture_,    indirectIrradianceTexture_, lightingDirectionTexture_, sampler_,
+        };
+        releaseSurfaceClipmapBakeResources(device_, resources);
     }
     device_ = nullptr;
     outgoingRadiancePipeline_ = nullptr;
     indirectLightingPipeline_ = nullptr;
+    heightEmissionTexture_ = nullptr;
+    albedoTexture_ = nullptr;
+    heightRadianceTexture_ = nullptr;
+    indirectIrradianceTexture_ = nullptr;
+    lightingDirectionTexture_ = nullptr;
     sampler_ = nullptr;
     transferBuffer_ = nullptr;
     transferBufferCapacityBytes_ = 0U;
@@ -213,6 +119,14 @@ bool SurfaceLightingClipmap::update(SDL_GPUCommandBuffer* commands,
     uniforms_ = updateResult.uniforms;
     lastUpdatedTexelCount_ = updateResult.updatedTexelCount;
 
+    const auto invalidateAfterGpuFailure = [&]() noexcept {
+        for (auto& ring : rings_) {
+            ring.initialized = false;
+        }
+        hasBakedLighting_ = false;
+        hasPendingGpuUpdate_ = false;
+    };
+
     bool bakeRequired = false;
     std::uint32_t highestDirtyRing = 0U;
     if (!updateResult.dirtyRectangles.empty()) {
@@ -224,32 +138,19 @@ bool SurfaceLightingClipmap::update(SDL_GPUCommandBuffer* commands,
                 !uploadSurfaceClipmapDirtyRectangles(device_, commands, heightEmissionTexture_, albedoTexture_,
                                                      transferBuffer_, rings_, updateResult.dirtyRectangles,
                                                      rectangleOffsets)) {
-                for (auto& ring : rings_) {
-                    ring.initialized = false;
-                }
-                hasBakedLighting_ = false;
-                hasPendingGpuUpdate_ = false;
+                invalidateAfterGpuFailure();
                 return false;
             }
             bakeRequired = true;
         }
     }
 
-    const glm::vec4 sanitizedAtmosphericShellParameters{
-        std::isfinite(atmosphericShellParameters.x) ? std::max(0.0f, atmosphericShellParameters.x) : 0.0f,
-        std::isfinite(atmosphericShellParameters.y) ? std::max(1.0f, atmosphericShellParameters.y) : 8400.0f,
-        std::isfinite(atmosphericShellParameters.z) ? std::max(0.0f, atmosphericShellParameters.z) : 0.00465f,
-        0.0f,
-    };
-    const bool atmosphereChanged =
-        localSunDirectionAndIrradiance.w > 1.0e-5f &&
-        atmosphericTransmittanceStateChanged(lastBakedAtmosphericShellParameters_, lastBakedAtmosphericOptics_,
-                                             sanitizedAtmosphericShellParameters, atmosphericOptics);
-    const bool lightingChanged =
-        !hasBakedLighting_ ||
-        celestialVectorChanged(lastBakedSunDirectionAndIrradiance_, localSunDirectionAndIrradiance) ||
-        celestialVectorChanged(lastBakedMoonDirectionAndIrradiance_, localMoonDirectionAndIrradiance) ||
-        atmosphereChanged;
+    const glm::vec4 sanitizedAtmosphericShellParameters =
+        sanitizeSurfaceClipmapAtmosphericShellParameters(atmosphericShellParameters);
+    const bool lightingChanged = didSurfaceClipmapLightingStateChange(
+        hasBakedLighting_, lastBakedSunDirectionAndIrradiance_, lastBakedMoonDirectionAndIrradiance_,
+        lastBakedAtmosphericShellParameters_, lastBakedAtmosphericOptics_, localSunDirectionAndIrradiance,
+        localMoonDirectionAndIrradiance, sanitizedAtmosphericShellParameters, atmosphericOptics);
     if (lightingChanged) {
         bakeRequired = true;
         highestDirtyRing = surfaceClipmapRingCount - 1U;
@@ -258,16 +159,13 @@ bool SurfaceLightingClipmap::update(SDL_GPUCommandBuffer* commands,
     if (bakeRequired) {
         const SurfaceClipmapBakeResources bakeResources{
             outgoingRadiancePipeline_, indirectLightingPipeline_,  heightEmissionTexture_,    albedoTexture_,
-            heightRadianceTexture_,    indirectIrradianceTexture_, lightingDirectionTexture_, sampler_};
+            heightRadianceTexture_,    indirectIrradianceTexture_, lightingDirectionTexture_, sampler_,
+        };
         if (!dispatchSurfaceClipmapUnifiedBake(commands, bakeResources, rings_, uniforms_, highestDirtyRing,
                                                radiusMeters, localSunDirectionAndIrradiance,
                                                localMoonDirectionAndIrradiance, sanitizedAtmosphericShellParameters,
                                                atmosphericOptics)) {
-            for (auto& ring : rings_) {
-                ring.initialized = false;
-            }
-            hasBakedLighting_ = false;
-            hasPendingGpuUpdate_ = false;
+            invalidateAfterGpuFailure();
             return false;
         }
         lastBakedSunDirectionAndIrradiance_ = localSunDirectionAndIrradiance;

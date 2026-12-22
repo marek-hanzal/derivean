@@ -1,16 +1,11 @@
-// Cohesive DiagnosticHud desktop UI controller (~265 lines): owns RmlUi document lifecycle, pointer/keyboard
-// dispatch, orbital/map POI and incoming bolide overlays, inspector panels, and 3D surface HUD telemetry.
 #pragma once
 
-#include "planet-poi/schema/PlacedAtlasLabel.hpp"
-#include "planet-poi/schema/PlanetPointOfInterestCatalog.hpp"
-#include "planet-poi/schema/PointOfInterestCluster.hpp"
-#include "planet-poi/schema/PointOfInterestFilter.hpp"
-#include "planet-view/schema/View.hpp"
-#include "surface-bolides/schema/ExactBolideTimestamp.hpp"
-#include "surface-bolides/schema/UpcomingBolideForecast.hpp"
 #include "surface-explorer/schema/SurfaceMotion.hpp"
 #include "ui/planet/fn/PlanetViewport.hpp"
+#include "ui/schema/HudMapOverlayState.hpp"
+#include "ui/schema/HudNoticeBannerState.hpp"
+#include "ui/schema/HudPanelVisibilityState.hpp"
+#include "ui/schema/HudPointerInputState.hpp"
 #include "ui/schema/InterfaceResourceFunctions.hpp"
 #include "ui/service/InterfaceFileBackend.hpp"
 #include "ui/service/InterfaceRenderBackend.hpp"
@@ -19,16 +14,11 @@
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/EventListener.h>
-#include <SDL3/SDL.h>
-#include <bitset>
 #include <cstddef>
 #include <cstdint>
-#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
-#include <utility>
-#include <vector>
 
 namespace derivean::application {
 class PlanetControl;
@@ -78,55 +68,56 @@ class DiagnosticHud final : public Rml::EventListener {
     }
 
     [[nodiscard]] bool inspectorVisible() const noexcept {
-        return inspectorVisible_ && !helpVisible_ && !(setupVisible_ && displayedRun_);
+        return panelVisibility_.inspectorVisible && !panelVisibility_.helpVisible &&
+               !(panelVisibility_.setupVisible && panelVisibility_.displayedRun);
     }
 
     [[nodiscard]] bool setupVisible() const noexcept {
-        return setupVisible_;
+        return panelVisibility_.setupVisible;
     }
 
     [[nodiscard]] bool homeMenuVisible() const noexcept {
-        return homeMenuVisible_;
+        return panelVisibility_.homeMenuVisible;
     }
 
     [[nodiscard]] bool helpVisible(std::optional<std::uint64_t> runIdentity = {}) const noexcept {
-        return helpVisible_ && (!runIdentity || *runIdentity == displayedRun_);
+        return panelVisibility_.helpVisible && (!runIdentity || *runIdentity == panelVisibility_.displayedRun);
     }
 
     [[nodiscard]] bool legendPanelVisible() const noexcept {
-        return legendPanelVisible_;
+        return panelVisibility_.legendPanelVisible;
     }
 
     [[nodiscard]] bool mapLayersPanelVisible() const noexcept {
-        return mapLayersPanelVisible_;
+        return panelVisibility_.mapLayersPanelVisible;
     }
 
     [[nodiscard]] bool atlasLabelsVisible() const noexcept {
-        return atlasLabelsVisible_;
+        return panelVisibility_.atlasLabelsVisible;
     }
 
     [[nodiscard]] bool pointOfInterestPopoverVisible() const noexcept {
-        return !openPopoverPointIdentifier_.empty();
+        return !mapOverlay_.openPopoverPointIdentifier.empty();
     }
 
     [[nodiscard]] bool bolidePopoverVisible() const noexcept {
-        return bolidePopoverOpen_;
+        return mapOverlay_.bolidePopoverOpen;
     }
 
     [[nodiscard]] bool bolideMarkersVisible() const noexcept {
-        return bolideMarkersVisible_;
+        return mapOverlay_.bolideMarkersVisible;
     }
 
     [[nodiscard]] bool incomingBolideMarkerVisible() const noexcept {
-        return incomingBolideMarkerVisible_;
+        return mapOverlay_.incomingBolideMarkerVisible;
     }
 
     [[nodiscard]] std::size_t visiblePointOfInterestClusterCount() const noexcept {
-        return visibleClusters_.size();
+        return mapOverlay_.visibleClusters.size();
     }
 
     [[nodiscard]] std::size_t visibleAtlasLabelCount() const noexcept {
-        return visibleAtlasLabels_.size();
+        return mapOverlay_.visibleAtlasLabels.size();
     }
 
     [[nodiscard]] float displayDensityScale() const noexcept {
@@ -180,57 +171,10 @@ class DiagnosticHud final : public Rml::EventListener {
     void closeBolidePopover();
     void closeAllMapOverlays();
 
-    bool interactive_ = false;
-    bool setupVisible_ = false;
-    bool customSetup_ = false;
-    bool homeMenuVisible_ = false;
-    bool helpVisible_ = false;
-    bool globeAvailable_ = false;
-    bool surfaceModeActive_ = false;
-    bool surfaceMapOverlayOpen_ = false;
-    bool surfaceLookCaptured_ = false;
-    bool legendPanelVisible_ = false;
-    bool mapLayersPanelVisible_ = false;
-    bool atlasLabelsVisible_ = false;
-    engine::planetPointOfInterest::PointOfInterestFilter pointOfInterestFilter_{
-        .enabledCategories = {{false, false, false, false, false}},
-    };
-    std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog> lastPointOfInterestCatalog_;
-    engine::planetView::View lastOverlayView_{};
-    std::optional<std::uint32_t> lastSelectedColumnIndex_;
-    std::vector<engine::planetPointOfInterest::PointOfInterestCluster> visibleClusters_;
-    std::vector<engine::planetPointOfInterest::PlacedAtlasLabel> visibleAtlasLabels_;
-    std::string openPopoverPointIdentifier_;
-    std::optional<std::size_t> lastFocusedPopoverCatalogIndex_;
-    std::uint64_t lastFocusedPopoverNanoseconds_ = 0U;
-    std::optional<engine::surfaceBolides::UpcomingBolideForecast> lastUpcomingBolide_;
-    engine::surfaceBolides::ExactBolideTimestamp lastEffectiveBolideTimestamp_{};
-    bool incomingBolideMarkerVisible_ = false;
-    bool bolideMarkersVisible_ = false;
-    bool bolidePopoverOpen_ = false;
-    std::uint64_t lastBolidePinClickNanoseconds_ = 0U;
-    bool dragging_ = false;
-    std::optional<std::uint8_t> dragButton_;
-    std::optional<SDL_FPoint> dragOrigin_;
-    std::uint8_t dragClickCount_ = 0U;
-    SDL_FPoint lastPosition_{};
-    std::uint64_t lastCanvasClickNanoseconds_ = 0U;
-    SDL_FPoint lastCanvasClickPosition_{};
-    std::string pressedButtonIdentifier_;
-    std::string pressedBannerIdentifier_;
-    bool buttonCommandHandled_ = false;
-    bool dispatchingMouseButtonUp_ = false;
-    bool pendingPointerRelease_ = false;
-    std::bitset<SDL_SCANCODE_COUNT> heldKeys_{};
-    bool pendingSurfaceJump_ = false;
-    std::uint64_t lastSurfaceSpaceNanoseconds_ = 0U;
-    std::uint64_t displayedRun_ = 0U;
-    std::optional<std::uint64_t> displayedTarget_;
-    std::string feedback_;
-    std::optional<std::uint64_t> feedbackDeadlineNanoseconds_;
-    std::string calculationError_;
-    bool calculationErrorDismissed_ = false;
-    std::optional<std::uint64_t> calculationErrorDeadlineNanoseconds_;
+    HudPanelVisibilityState panelVisibility_{};
+    HudMapOverlayState mapOverlay_{};
+    HudPointerInputState pointerInput_{};
+    HudNoticeBannerState noticeBanner_{};
 
     SDL_Window* window_ = nullptr;
     PlanetControl* planet_ = nullptr;
@@ -240,7 +184,6 @@ class DiagnosticHud final : public Rml::EventListener {
     Rml::Context* context_ = nullptr;
     Rml::ElementDocument* document_ = nullptr;
     bool interfaceLibraryInitialized_ = false;
-    bool inspectorVisible_ = false;
     bool running_ = true;
     std::uint32_t viewportWidthPixels_ = 0U;
     std::uint32_t viewportHeightPixels_ = 0U;

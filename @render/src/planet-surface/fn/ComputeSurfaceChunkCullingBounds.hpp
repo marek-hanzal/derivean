@@ -1,5 +1,6 @@
 #pragma once
 
+#include "planet-surface/fn/ResolveStreamChunkCullingBounds.hpp"
 #include "surface-chunk-cache/schema/SurfaceChunkCullingCache.hpp"
 #include "surface-chunk-stream/schema/SurfaceChunk.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
@@ -9,12 +10,6 @@
 #include <cstdint>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
-#include <span>
-#include <vector>
-
-namespace derivean::core {
-class WorkQueue;
-}
 
 namespace derivean::render::world {
 
@@ -39,15 +34,5 @@ void computeChunkBoundingSphereForSamples(const std::array<glm::dvec2, 5U>& char
     const engine::surfaceExplorer::SurfaceChunk& chunk, double planetRadiusMeters, double globalMinimumElevation,
     double globalMaximumElevation, const engine::surfaceExplorer::PlanetarySurfaceRelief* planetary,
     const engine::surfaceExplorer::SurfaceExplorer* explorer, std::uint32_t& triangleHint) noexcept;
-
-// Resolves culling bounds for every chunk in streamChunks, parallelizing cold-cache misses across workQueue
-// so 4,096 m chart reanchors incur zero single-threaded culling stalls.
-void resolveStreamChunkCullingBounds(std::span<const engine::surfaceExplorer::SurfaceChunk> streamChunks,
-                                     double planetRadiusMeters, double staticGlobalMinimumElevation,
-                                     double staticGlobalMaximumElevation,
-                                     const engine::surfaceExplorer::PlanetarySurfaceRelief* planetary,
-                                     const engine::surfaceExplorer::SurfaceExplorer* explorer,
-                                     SurfaceChunkCullingCache* cullingCache, core::WorkQueue* workQueue,
-                                     std::vector<SurfaceChunkCullingBounds>& resolvedBoundsOut);
 
 } // namespace derivean::render::world

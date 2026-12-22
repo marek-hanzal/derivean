@@ -9,7 +9,7 @@
 namespace derivean::application::ui {
 
 void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
-    if (!interactive_ || !context_ || !document_) {
+    if (!panelVisibility_.interactive || !context_ || !document_) {
         return;
     }
     const SDL_Keycode key = event.key;
@@ -20,30 +20,30 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
         if (event.repeat) {
             return;
         }
-        if (helpVisible_) {
+        if (panelVisibility_.helpVisible) {
             showHelp(false);
-        } else if (setupVisible_) {
-            if (displayedRun_ != 0U) {
+        } else if (panelVisibility_.setupVisible) {
+            if (panelVisibility_.displayedRun != 0U) {
                 showSetup(false);
-            } else if (customSetup_) {
-                customSetup_ = false;
+            } else if (panelVisibility_.customSetup) {
+                panelVisibility_.customSetup = false;
                 updateLayout();
             }
-        } else if (homeMenuVisible_) {
+        } else if (panelVisibility_.homeMenuVisible) {
             showHomeMenu(false);
         } else if (inField) {
             document_->Focus();
-        } else if (bolidePopoverOpen_) {
+        } else if (mapOverlay_.bolidePopoverOpen) {
             closeBolidePopover();
-        } else if (!openPopoverPointIdentifier_.empty()) {
+        } else if (!mapOverlay_.openPopoverPointIdentifier.empty()) {
             closePointOfInterestPopover();
-        } else if (legendPanelVisible_ || mapLayersPanelVisible_) {
-            legendPanelVisible_ = false;
-            mapLayersPanelVisible_ = false;
+        } else if (panelVisibility_.legendPanelVisible || panelVisibility_.mapLayersPanelVisible) {
+            panelVisibility_.legendPanelVisible = false;
+            panelVisibility_.mapLayersPanelVisible = false;
             refreshMapOverlays();
-        } else if (inspectorVisible() && !surfaceModeActive_) {
+        } else if (inspectorVisible() && !panelVisibility_.surfaceModeActive) {
             showInspector(false);
-        } else if (displayedRun_ != 0U) {
+        } else if (panelVisibility_.displayedRun != 0U) {
             releaseSurfacePointerLock();
             showHomeMenu(true);
         }
@@ -53,7 +53,8 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
         if (event.repeat) {
             return;
         }
-        if (!inField && !setupVisible_ && !helpVisible_ && !homeMenuVisible_ && globeAvailable_) {
+        if (!inField && !panelVisibility_.setupVisible && !panelVisibility_.helpVisible &&
+            !panelVisibility_.homeMenuVisible && panelVisibility_.globeAvailable) {
             releaseSurfacePointerLock();
             activate("flatMap");
         } else {
@@ -63,12 +64,14 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
     }
     if (key == SDLK_F1) {
         if (!event.repeat) {
-            showHelp(!helpVisible_);
+            showHelp(!panelVisibility_.helpVisible);
         }
         return;
     }
     if (key == SDLK_PAGEUP || key == SDLK_PAGEDOWN) {
-        auto& panel = element(*document_, helpVisible_ ? "guide" : setupVisible_ ? "setup" : "details");
+        auto& panel = element(*document_, panelVisibility_.helpVisible    ? "guide"
+                                          : panelVisibility_.setupVisible ? "setup"
+                                                                          : "details");
         const float amount = (key == SDLK_PAGEUP ? -0.8f : 0.8f) * panel.GetClientHeight();
         panel.SetScrollTop(panel.GetScrollTop() + amount);
         return;
@@ -77,7 +80,7 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
         if (enter) {
             if (!event.repeat) {
                 const auto& identifier = context_->GetFocusElement()->GetId();
-                activate(setupVisible_ ? "start" : identifier == "depth" ? "applyDepth" : "runTo");
+                activate(panelVisibility_.setupVisible ? "start" : identifier == "depth" ? "applyDepth" : "runTo");
             }
         } else if (const auto identifier = input::editingKey(key); identifier != Rml::Input::KI_UNKNOWN) {
             context_->ProcessKeyDown(identifier, input::modifiers(event.mod));
@@ -100,21 +103,22 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
         auto* focus = context_->GetFocusElement();
         if (focus && focus->GetTagName() == "button" && focus->IsVisible(true)) {
             context_->ProcessKeyDown(Rml::Input::KI_RETURN, 0);
-        } else if (setupVisible_ && !helpVisible_) {
-            activate(customSetup_ ? "start" : "play");
+        } else if (panelVisibility_.setupVisible && !panelVisibility_.helpVisible) {
+            activate(panelVisibility_.customSetup ? "start" : "play");
         }
         return;
     }
-    if (key == SDLK_I && !homeMenuVisible_ && !setupVisible_ && globeAvailable_) {
+    if (key == SDLK_I && !panelVisibility_.homeMenuVisible && !panelVisibility_.setupVisible &&
+        panelVisibility_.globeAvailable) {
         if (!event.repeat) {
             showInspector(!inspectorVisible());
         }
         return;
     }
-    if (setupVisible_ || helpVisible_ || homeMenuVisible_ || !planet_) {
+    if (panelVisibility_.setupVisible || panelVisibility_.helpVisible || panelVisibility_.homeMenuVisible || !planet_) {
         return;
     }
-    if (surfaceModeActive_ && !surfaceMapOverlayOpen_) {
+    if (panelVisibility_.surfaceModeActive && !panelVisibility_.surfaceMapOverlayOpen) {
         handleSurfaceKeyboard(event);
         return;
     }

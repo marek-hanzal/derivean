@@ -1,4 +1,3 @@
-// Cohesive DiagnosticHud UI action & RmlUi click/change command router (~255 lines).
 #include "mcp/constant/PlanetLayers.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "surface-relief/fn/SampleAuthoritativeSurfaceElevation.hpp"
@@ -6,8 +5,6 @@
 #include "ui/planet/fn/PlanetForm.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
-#include <RmlUi/Core/Element.h>
-#include <RmlUi/Core/Event.h>
 #include <string_view>
 
 namespace derivean::application::ui {
@@ -35,11 +32,11 @@ void DiagnosticHud::activate(const std::string& action) {
         return;
     }
     if (action == "openMenu") {
-        showHomeMenu(!homeMenuVisible_);
+        showHomeMenu(!panelVisibility_.homeMenuVisible);
         return;
     }
     if (action == "help") {
-        showHelp(!helpVisible_);
+        showHelp(!panelVisibility_.helpVisible);
         return;
     }
     if (action == "menuHelp") {
@@ -59,19 +56,19 @@ void DiagnosticHud::activate(const std::string& action) {
         return;
     }
     if (action == "customPlanet") {
-        customSetup_ = true;
+        panelVisibility_.customSetup = true;
         if (planet_) {
-            openForm(*document_, planet_->read().configuration, displayedRun_ != 0U);
+            openForm(*document_, planet_->read().configuration, panelVisibility_.displayedRun != 0U);
         }
         cancelPointerInteractions(true);
         updateLayout();
         return;
     }
     if (action == "cancel") {
-        if (displayedRun_ != 0U) {
+        if (panelVisibility_.displayedRun != 0U) {
             showSetup(false);
         } else {
-            customSetup_ = false;
+            panelVisibility_.customSetup = false;
             cancelPointerInteractions(true);
             updateLayout();
         }
@@ -97,12 +94,12 @@ void DiagnosticHud::activate(const std::string& action) {
         return;
     }
     if (action == "start") {
-        auto config = readForm(*document_);
-        if (!config) {
-            setFeedback(config.error());
+        auto configuration = readForm(*document_);
+        if (!configuration) {
+            setFeedback(configuration.error());
             return;
         }
-        if (auto started = planet_->start(*config); !started) {
+        if (auto started = planet_->start(*configuration); !started) {
             setFeedback(started.error());
         } else {
             clearTransientNotices();
@@ -133,7 +130,7 @@ void DiagnosticHud::activate(const std::string& action) {
             outcome = planet_->runTo(*target);
             if (outcome) {
                 field(*document_, "destination").SetValue(std::to_string(*target));
-                displayedTarget_ = *target;
+                panelVisibility_.displayedTarget = *target;
                 updateRunToButtonState(*document_, planet_->read());
                 document_->Focus();
             }
@@ -157,9 +154,9 @@ void DiagnosticHud::activate(const std::string& action) {
                 planet_->surfaceActive() ? planet_->setSurfaceMapOverlay(enableMap) : planet_->setFlatMap(enableMap);
         }
         if (outcome && planet_->surfaceActive()) {
-            surfaceModeActive_ = planet_->surfaceActive();
-            surfaceMapOverlayOpen_ = planet_->surfaceMapOverlayOpen();
-            if (!surfaceMapOverlayOpen_) {
+            panelVisibility_.surfaceModeActive = planet_->surfaceActive();
+            panelVisibility_.surfaceMapOverlayOpen = planet_->surfaceMapOverlayOpen();
+            if (!panelVisibility_.surfaceMapOverlayOpen) {
                 closeAllMapOverlays();
             }
             updateLayout();
@@ -209,43 +206,6 @@ void DiagnosticHud::activate(const std::string& action) {
     }
 
     setFeedback(outcome ? std::string{} : outcome.error());
-}
-
-void DiagnosticHud::ProcessEvent(Rml::Event& event) {
-    auto* target = event.GetTargetElement();
-    if (!target) {
-        return;
-    }
-    if (event.GetId() == Rml::EventId::Change) {
-        if (setupVisible_ && customSetup_) {
-            refreshForm(*document_, displayedRun_ != 0U);
-        } else if (target->GetId() == "destination" && planet_ != nullptr) {
-            updateRunToButtonState(*document_, planet_->read());
-        } else if (target->GetId() == "depth") {
-            updateDepthButtonState(*document_);
-        }
-        return;
-    }
-    if (event.GetId() == Rml::EventId::Click) {
-        for (auto* current = target; current != nullptr; current = current->GetParentNode()) {
-            const auto& identifier = current->GetId();
-            if (!identifier.empty() && current->GetTagName() == "button") {
-                buttonCommandHandled_ = true;
-                if (!current->IsClassSet("inactive") && !current->IsPseudoClassSet("disabled") &&
-                    current->IsVisible(true)) {
-                    activate(identifier);
-                }
-                return;
-            }
-            if (identifier == "storageNotice" || identifier == "feedback") {
-                buttonCommandHandled_ = true;
-                if (current->IsVisible(true)) {
-                    dismissBanner(identifier);
-                }
-                return;
-            }
-        }
-    }
 }
 
 } // namespace derivean::application::ui

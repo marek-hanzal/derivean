@@ -1,179 +1,18 @@
-// Cohesive planetary inspector UI formatter (299 lines): formats active planetary state, atmosphere composition and
-// greenhouse diagnostics, bolide activity, selected column readout, and layer-legend text for RmlUi.
 #include "ui/planet/fn/Inspector.hpp"
 
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
 #include "mcp/constant/PlanetLayers.hpp"
-#include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
 #include "planet/fn/SurfaceDayTimeJumpPresets.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "ui/planet/fn/Elements.hpp"
 #include "ui/planet/fn/InspectionRows.hpp"
+#include "ui/planet/fn/InspectorFormatting.hpp"
 #include "ui/planet/fn/PlanetForm.hpp"
-#include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
-#include <algorithm>
-#include <cmath>
 #include <format>
-#include <optional>
 #include <string>
 
 namespace derivean::application::ui {
-namespace {
-
-using engine::planetView::Layer;
-
-std::string formatPercent(double fraction) {
-    return std::format("{:.2f}%", std::clamp(fraction, 0.0, 1.0) * 100.0);
-}
-
-std::string formatAtmosphericPressure(double pressurePascals) {
-    if (!(pressurePascals > 0.0)) {
-        return "Vacuum";
-    }
-    if (pressurePascals >= 1.0e4) {
-        return std::format("{:.2f} bar", pressurePascals * 1.0e-5);
-    }
-    if (pressurePascals >= 100.0) {
-        return std::format("{:.2f} kPa", pressurePascals * 1.0e-3);
-    }
-    return std::format("{:.2f} Pa", pressurePascals);
-}
-
-std::string formatMaterialPressure(double pressurePascals) {
-    if (pressurePascals >= 1.0e8) {
-        return std::format("{:.3f} GPa", pressurePascals * 1.0e-9);
-    }
-    if (pressurePascals >= 1.0e6) {
-        return std::format("{:.2f} MPa", pressurePascals * 1.0e-6);
-    }
-    return formatAtmosphericPressure(pressurePascals);
-}
-
-[[nodiscard]] std::optional<std::uint32_t> locateSelectedSurfaceCell(const PlanetFrame& frame) noexcept {
-    if (!frame.selection || !frame.surfaceMap || !frame.surfaceMap->grid ||
-        frame.surfaceMap->grid->totalCellCount == 0U) {
-        return std::nullopt;
-    }
-    const std::uint32_t surfaceCellIndex =
-        world::voronoiSphere::locateVoronoiCell(*frame.surfaceMap->grid, frame.selection->unitDirection);
-    return surfaceCellIndex < frame.surfaceMap->grid->totalCellCount ? std::optional<std::uint32_t>{surfaceCellIndex}
-                                                                     : std::nullopt;
-}
-
-} // namespace
-
-void displayScale(Rml::ElementDocument& document, const PlanetFrame& frame) {
-    const auto* layer = frame.surfaceMap ? render::world::selectPlanetSurfaceMapLayer(
-                                               *frame.surfaceMap, engine::planetView::toOverlayMode(frame.view.layer))
-                                         : nullptr;
-    show(document, "legend", layer != nullptr);
-    if (!layer) {
-        return;
-    }
-    const std::string title = layer->unit.empty() ? layer->label : std::format("{} ({})", layer->label, layer->unit);
-    label(document, "legendTitle", title);
-    label(document, "low", std::format("{:.4g}", layer->minimumValue));
-    label(document, "middle", std::format("{:.4g}", 0.5 * (layer->minimumValue + layer->maximumValue)));
-    label(document, "high", std::format("{:.4g}", layer->maximumValue));
-
-    std::string selectedValue;
-    if (frame.selection && frame.selection->occupied) {
-        const auto& reading = *frame.selection;
-        const auto surfaceCellIndex = locateSelectedSurfaceCell(frame);
-        switch (frame.view.layer) {
-        case Layer::temperature:
-            selectedValue = std::format("Selected: {:.1f} K", reading.temperatureKelvin);
-            break;
-        case Layer::iron:
-            selectedValue = std::format("Selected: {}", formatPercent(reading.ironMassFraction));
-            break;
-        case Layer::pressure:
-            selectedValue = std::format("Selected: {}", formatAtmosphericPressure(reading.pressurePascals));
-            break;
-        case Layer::density:
-            selectedValue = std::format("Selected: {:.1f} kg/m³", reading.densityKilogramsPerCubicMeter);
-            break;
-        case Layer::liquid:
-            selectedValue = std::format("Selected: {}", formatPercent(reading.liquidMassFraction));
-            break;
-        case Layer::gravity:
-            selectedValue = std::format("Selected: {:.3f} m/s²", reading.gravityMetersPerSecondSquared);
-            break;
-        case Layer::elevation: {
-            const double elevationMeters = (surfaceCellIndex && *surfaceCellIndex < layer->colorsAndScalars.size())
-                                               ? static_cast<double>(layer->colorsAndScalars[*surfaceCellIndex].w)
-                                               : reading.signedHeightMeters;
-            selectedValue = std::format("Selected: {:+.0f} m", elevationMeters);
-            break;
-        }
-        case Layer::crustalMotion:
-        case Layer::mantleFlow:
-            if (surfaceCellIndex && *surfaceCellIndex < layer->colorsAndScalars.size()) {
-                selectedValue = std::format("Selected: {:.2f} cm/yr",
-                                            static_cast<double>(layer->colorsAndScalars[*surfaceCellIndex].w));
-            }
-            break;
-        case Layer::crustalStrain:
-            if (surfaceCellIndex && *surfaceCellIndex < layer->colorsAndScalars.size()) {
-                const double logStrainRate = static_cast<double>(layer->colorsAndScalars[*surfaceCellIndex].w);
-                const auto* columns = frame.status.snapshot ? frame.status.snapshot->columns() : nullptr;
-                if (columns != nullptr && *surfaceCellIndex < columns->brittleDamage.size()) {
-                    const double damagePercent =
-                        std::clamp(columns->brittleDamage[*surfaceCellIndex], 0.0, 1.0) * 100.0;
-                    selectedValue = std::format("Selected: {:.2f} log10(1/s) · {:.0f}%", logStrainRate, damagePercent);
-                } else {
-                    selectedValue = std::format("Selected: {:.2f} log10(1/s)", logStrainRate);
-                }
-            }
-            break;
-        case Layer::heatFlux:
-            if (surfaceCellIndex && *surfaceCellIndex < layer->colorsAndScalars.size()) {
-                selectedValue = std::format("Selected: {:.3g} W/m²",
-                                            static_cast<double>(layer->colorsAndScalars[*surfaceCellIndex].w));
-            }
-            break;
-        case Layer::lowerCrustBasalt:
-        case Layer::upperCrustFelsic:
-            if (surfaceCellIndex && *surfaceCellIndex < layer->colorsAndScalars.size()) {
-                selectedValue = std::format("Selected: {:.2f} km",
-                                            static_cast<double>(layer->colorsAndScalars[*surfaceCellIndex].w));
-            }
-            break;
-        case Layer::thermalLithosphere:
-        case Layer::cratonicKeel:
-            if (surfaceCellIndex && *surfaceCellIndex < layer->colorsAndScalars.size()) {
-                selectedValue = std::format("Selected: {:.1f} km",
-                                            static_cast<double>(layer->colorsAndScalars[*surfaceCellIndex].w));
-            }
-            break;
-        case Layer::plasticDamage:
-            if (surfaceCellIndex && *surfaceCellIndex < layer->colorsAndScalars.size()) {
-                selectedValue = std::format(
-                    "Selected: {}", formatPercent(static_cast<double>(layer->colorsAndScalars[*surfaceCellIndex].w)));
-            }
-            break;
-        case Layer::slabPull:
-            if (surfaceCellIndex && *surfaceCellIndex < layer->colorsAndScalars.size()) {
-                selectedValue = std::format("Selected: {:.3g} t/m²",
-                                            static_cast<double>(layer->colorsAndScalars[*surfaceCellIndex].w));
-            }
-            break;
-        case Layer::natural:
-            break;
-        }
-    }
-    label(document, "layerValue", selectedValue);
-
-    std::string swatches;
-    for (const glm::vec3& swatchColor : layer->legendSwatchColors) {
-        const auto redByte = static_cast<int>(std::lround(std::clamp(swatchColor.r, 0.0f, 1.0f) * 255.0f));
-        const auto greenByte = static_cast<int>(std::lround(std::clamp(swatchColor.g, 0.0f, 1.0f) * 255.0f));
-        const auto blueByte = static_cast<int>(std::lround(std::clamp(swatchColor.b, 0.0f, 1.0f) * 255.0f));
-        swatches += std::format("<div style='background-color: rgb({},{},{});'></div>", redByte, greenByte, blueByte);
-    }
-    markup(document, "colors", swatches);
-}
 
 void displayInspector(Rml::ElementDocument& document, const PlanetFrame& frame, bool interactive) {
     const auto& snapshot = *frame.status.snapshot;

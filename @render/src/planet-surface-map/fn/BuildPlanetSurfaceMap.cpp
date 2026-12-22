@@ -1,13 +1,12 @@
-// Cohesive orbital globe & flat-map builder (~354 lines) directly from 2D specialized PlanetColumns.
 #include "planet-surface-map/fn/BuildPlanetSurfaceMap.hpp"
 
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-surface-map/fn/BuildCoarseOrbitalExposureGrid.hpp"
 #include "planet-surface-map/fn/ComputeGlobeReliefGradients.hpp"
+#include "planet-surface-map/fn/EncodePlanetSurfaceMapLayers.hpp"
+#include "planet-surface-map/schema/PlanetSurfaceMapScalarBuffers.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
-#include "surface-relief/fn/BuildDiagnosticSurfaceMapLayers.hpp"
-#include "surface-relief/fn/BuildDiagnosticVectorOverlays.hpp"
 #include "surface-relief/fn/ReadSurfaceColumnProperties.hpp"
 #include "thermal-globe/fn/PackGlobeVoronoiTopology.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -16,29 +15,12 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <cmath>
-#include <glm/vec3.hpp>
-#include <mutex>
-#include <span>
-#include <thread>
-#include <utility>
+#include <cstddef>
+#include <cstdint>
+#include <glm/vec4.hpp>
 #include <vector>
 
 namespace derivean::render::world {
-namespace {
-
-template <typename Callback>
-void runSurfaceMapTasks(core::WorkQueue* workQueue, std::size_t taskCount, Callback&& callback) {
-    if (workQueue == nullptr || taskCount <= 1U) {
-        for (std::size_t taskIndex = 0U; taskIndex < taskCount; ++taskIndex) {
-            callback(taskIndex);
-        }
-        return;
-    }
-    workQueue->runBatch(taskCount, std::forward<Callback>(callback));
-}
-
-} // namespace
 
 std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::planetRun::Snapshot& snapshot,
                                                               core::WorkQueue* workQueue,
@@ -69,9 +51,6 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
     surfaceMap->naturalAlbedoAndTemperature.resize(cellCount);
 
     using engine::camera::OrbitalDiagnosticOverlayMode;
-    using engine::camera::VectorOverlayMode;
-    using engine::surfaceExplorer::ScalarDiagnosticPalette;
-
     const bool buildAll = buildOptions.buildAllDiagnosticLayers;
     const bool needTemperatures =
         buildAll || buildOptions.activeOverlayMode == OrbitalDiagnosticOverlayMode::Temperature;
@@ -83,13 +62,15 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
     const bool needGravity = buildAll || buildOptions.activeOverlayMode == OrbitalDiagnosticOverlayMode::Gravity;
     const bool needColumnProperties = needIron || needPressure || needDensity || needLiquid || needGravity;
 
-    std::vector<double> temperatures(needTemperatures ? cellCount : 0U, 0.0);
-    std::vector<double> surfaceHeatFluxes(needHeatFlux ? cellCount : 0U, 0.0);
-    std::vector<double> ironFractions(needIron ? cellCount : 0U, 0.0);
-    std::vector<double> pressuresBars(needPressure ? cellCount : 0U, 0.0);
-    std::vector<double> densities(needDensity ? cellCount : 0U, 0.0);
-    std::vector<double> liquidFractions(needLiquid ? cellCount : 0U, 0.0);
-    std::vector<double> gravities(needGravity ? cellCount : 0U, 0.0);
+    PlanetSurfaceMapScalarBuffers scalarBuffers{
+        .temperaturesKelvin = std::vector<double>(needTemperatures ? cellCount : 0U, 0.0),
+        .surfaceHeatFluxesWattsPerSquareMeter = std::vector<double>(needHeatFlux ? cellCount : 0U, 0.0),
+        .ironFractions = std::vector<double>(needIron ? cellCount : 0U, 0.0),
+        .pressuresBars = std::vector<double>(needPressure ? cellCount : 0U, 0.0),
+        .densitiesKilogramsPerCubicMeter = std::vector<double>(needDensity ? cellCount : 0U, 0.0),
+        .liquidFractions = std::vector<double>(needLiquid ? cellCount : 0U, 0.0),
+        .gravitiesMetersPerSecondSquared = std::vector<double>(needGravity ? cellCount : 0U, 0.0),
+    };
 
     const std::size_t chunkSize = simulation::planetColumns::chooseDeterministicColumnChunkSize(cellCount);
     const std::size_t chunkCount = simulation::planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
@@ -117,27 +98,30 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
                 surfaceMap->naturalAlbedoAndTemperature[cellIndex] =
                     glm::vec4{extracted.cellTopMatteAlbedosRgb[cellIndex], static_cast<float>(skinKelvin)};
                 if (needTemperatures) {
-                    temperatures[cellIndex] = skinKelvin;
+                    scalarBuffers.temperaturesKelvin[cellIndex] = skinKelvin;
                 }
                 if (needHeatFlux) {
-                    surfaceHeatFluxes[cellIndex] = std::max(0.0, columns.surfaceHeatFluxWattsPerSquareMeter[cellIndex]);
+                    scalarBuffers.surfaceHeatFluxesWattsPerSquareMeter[cellIndex] =
+                        std::max(0.0, columns.surfaceHeatFluxWattsPerSquareMeter[cellIndex]);
                 }
                 if (needColumnProperties) {
                     const auto properties = engine::surfaceExplorer::readSurfaceColumnProperties(snapshot, cellIndex);
                     if (needIron) {
-                        ironFractions[cellIndex] = properties.ironFraction;
+                        scalarBuffers.ironFractions[cellIndex] = properties.ironFraction;
                     }
                     if (needPressure) {
-                        pressuresBars[cellIndex] = properties.pressureGigapascals * 1.0e4;
+                        scalarBuffers.pressuresBars[cellIndex] = properties.pressureGigapascals * 1.0e4;
                     }
                     if (needDensity) {
-                        densities[cellIndex] = properties.densityKilogramsPerCubicMeter;
+                        scalarBuffers.densitiesKilogramsPerCubicMeter[cellIndex] =
+                            properties.densityKilogramsPerCubicMeter;
                     }
                     if (needLiquid) {
-                        liquidFractions[cellIndex] = properties.liquidFraction;
+                        scalarBuffers.liquidFractions[cellIndex] = properties.liquidFraction;
                     }
                     if (needGravity) {
-                        gravities[cellIndex] = properties.gravityMetersPerSecondSquared;
+                        scalarBuffers.gravitiesMetersPerSecondSquared[cellIndex] =
+                            properties.gravityMetersPerSecondSquared;
                     }
                 }
                 const double solidAngle = surfaceGrid.cellSolidAnglesSteradians[cellIndex];
@@ -180,176 +164,11 @@ std::shared_ptr<const PlanetSurfaceMap> buildPlanetSurfaceMap(const engine::plan
     surfaceMap->buildSerial = nextSurfaceMapBuildSerial.fetch_add(1U, std::memory_order_relaxed);
     surfaceMap->allDiagnosticLayersBuilt = buildOptions.buildAllDiagnosticLayers;
 
-    const auto buildDiagnosticLayerByIndex = [&](std::size_t layerIndex) {
-        if (isCancelled()) {
-            return;
-        }
-        switch (layerIndex) {
-        case 0U:
-            surfaceMap->temperatureLayer = engine::surfaceExplorer::buildScalarDiagnosticLayer(
-                "Temperature", "K", temperatures, ScalarDiagnosticPalette::Thermal);
-            break;
-        case 1U:
-            surfaceMap->ironFractionLayer = engine::surfaceExplorer::buildScalarDiagnosticLayer(
-                "Iron fraction", "", ironFractions, ScalarDiagnosticPalette::Mineral);
-            break;
-        case 2U:
-            surfaceMap->pressureLayer = engine::surfaceExplorer::buildScalarDiagnosticLayer(
-                "Surface pressure", "bar", pressuresBars, ScalarDiagnosticPalette::Pressure);
-            break;
-        case 3U:
-            surfaceMap->densityLayer = engine::surfaceExplorer::buildScalarDiagnosticLayer(
-                "Density", "kg/m^3", densities, ScalarDiagnosticPalette::Mineral);
-            break;
-        case 4U:
-            surfaceMap->liquidFractionLayer = engine::surfaceExplorer::buildScalarDiagnosticLayer(
-                "Liquid melt fraction", "", liquidFractions, ScalarDiagnosticPalette::Liquid);
-            break;
-        case 5U:
-            surfaceMap->gravityLayer = engine::surfaceExplorer::buildScalarDiagnosticLayer(
-                "Surface gravity", "m/s^2", gravities, ScalarDiagnosticPalette::Pressure);
-            break;
-        case 6U:
-            surfaceMap->elevationLayer =
-                engine::surfaceExplorer::buildElevationDiagnosticLayer(extracted.cellElevationsMeters);
-            break;
-        case 7U:
-            surfaceMap->crustalMotionLayer =
-                engine::surfaceExplorer::buildCrustalMotionDiagnosticLayer(&columns, cellCount);
-            break;
-        case 8U:
-            surfaceMap->crustalStrainLayer =
-                engine::surfaceExplorer::buildCrustalStrainDiagnosticLayer(&columns, cellCount);
-            break;
-        case 9U:
-            surfaceMap->heatFluxLayer = engine::surfaceExplorer::buildHeatFluxDiagnosticLayer(surfaceHeatFluxes);
-            break;
-        case 10U:
-            surfaceMap->lowerCrustBasaltLayer =
-                engine::surfaceExplorer::buildLowerCrustBasaltDiagnosticLayer(&columns, cellCount);
-            break;
-        case 11U:
-            surfaceMap->upperCrustFelsicLayer =
-                engine::surfaceExplorer::buildUpperCrustFelsicDiagnosticLayer(&columns, cellCount);
-            break;
-        case 12U:
-            surfaceMap->thermalLithosphereLayer =
-                engine::surfaceExplorer::buildThermalLithosphereDiagnosticLayer(&columns, cellCount);
-            break;
-        case 13U:
-            surfaceMap->plasticDamageLayer =
-                engine::surfaceExplorer::buildPlasticDamageDiagnosticLayer(&columns, cellCount);
-            break;
-        case 14U:
-            surfaceMap->cratonicKeelLayer =
-                engine::surfaceExplorer::buildCratonicKeelDiagnosticLayer(&columns, cellCount);
-            break;
-        case 15U:
-            surfaceMap->slabPullLayer = engine::surfaceExplorer::buildSlabPullDiagnosticLayer(&columns, cellCount);
-            break;
-        case 16U:
-            surfaceMap->mantleFlowLayer = engine::surfaceExplorer::buildMantleFlowDiagnosticLayer(&columns, cellCount);
-            break;
-        default:
-            break;
-        }
-    };
-
-    if (buildOptions.buildAllDiagnosticLayers) {
-        runSurfaceMapTasks(workQueue, 17U, buildDiagnosticLayerByIndex);
-    } else {
-        switch (buildOptions.activeOverlayMode) {
-        case OrbitalDiagnosticOverlayMode::NaturalSurface:
-            break;
-        case OrbitalDiagnosticOverlayMode::Temperature:
-            buildDiagnosticLayerByIndex(0U);
-            break;
-        case OrbitalDiagnosticOverlayMode::IronFraction:
-            buildDiagnosticLayerByIndex(1U);
-            break;
-        case OrbitalDiagnosticOverlayMode::Pressure:
-            buildDiagnosticLayerByIndex(2U);
-            break;
-        case OrbitalDiagnosticOverlayMode::Density:
-            buildDiagnosticLayerByIndex(3U);
-            break;
-        case OrbitalDiagnosticOverlayMode::LiquidFraction:
-            buildDiagnosticLayerByIndex(4U);
-            break;
-        case OrbitalDiagnosticOverlayMode::Gravity:
-            buildDiagnosticLayerByIndex(5U);
-            break;
-        case OrbitalDiagnosticOverlayMode::Elevation:
-            buildDiagnosticLayerByIndex(6U);
-            break;
-        case OrbitalDiagnosticOverlayMode::CrustalMotion:
-            buildDiagnosticLayerByIndex(7U);
-            break;
-        case OrbitalDiagnosticOverlayMode::CrustalStrain:
-            buildDiagnosticLayerByIndex(8U);
-            break;
-        case OrbitalDiagnosticOverlayMode::HeatFlux:
-            buildDiagnosticLayerByIndex(9U);
-            break;
-        case OrbitalDiagnosticOverlayMode::LowerCrustBasalt:
-            buildDiagnosticLayerByIndex(10U);
-            break;
-        case OrbitalDiagnosticOverlayMode::UpperCrustFelsic:
-            buildDiagnosticLayerByIndex(11U);
-            break;
-        case OrbitalDiagnosticOverlayMode::ThermalLithosphere:
-            buildDiagnosticLayerByIndex(12U);
-            break;
-        case OrbitalDiagnosticOverlayMode::PlasticDamage:
-            buildDiagnosticLayerByIndex(13U);
-            break;
-        case OrbitalDiagnosticOverlayMode::CratonicKeel:
-            buildDiagnosticLayerByIndex(14U);
-            break;
-        case OrbitalDiagnosticOverlayMode::SlabPull:
-            buildDiagnosticLayerByIndex(15U);
-            break;
-        case OrbitalDiagnosticOverlayMode::MantleFlow:
-            buildDiagnosticLayerByIndex(16U);
-            break;
-        }
-    }
-
-    if (isCancelled()) {
+    if (!populatePlanetSurfaceMapDiagnosticLayers(*surfaceMap, columns, extracted, scalarBuffers, buildOptions,
+                                                  workQueue, shouldCancel)) {
         return nullptr;
     }
-    if (buildOptions.buildAllDiagnosticLayers ||
-        buildOptions.activeVectorOverlayMode == VectorOverlayMode::PlateVelocity) {
-        surfaceMap->plateVelocityVectors =
-            engine::surfaceExplorer::buildPlateVelocityVectorOverlay(surfaceGrid, &columns, workQueue);
-        surfaceMap->builtVectorOverlayMask |= vectorOverlayBuildMaskBit(VectorOverlayMode::PlateVelocity);
-    }
-    if (isCancelled()) {
-        return nullptr;
-    }
-    if (buildOptions.buildAllDiagnosticLayers || buildOptions.activeVectorOverlayMode == VectorOverlayMode::SlabPull) {
-        surfaceMap->slabPullVectors =
-            engine::surfaceExplorer::buildSlabPullVectorOverlay(surfaceGrid, &columns, workQueue);
-        surfaceMap->builtVectorOverlayMask |= vectorOverlayBuildMaskBit(VectorOverlayMode::SlabPull);
-    }
-    if (isCancelled()) {
-        return nullptr;
-    }
-    if (buildOptions.buildAllDiagnosticLayers || buildOptions.activeVectorOverlayMode == VectorOverlayMode::RidgePush) {
-        surfaceMap->ridgePushVectors = engine::surfaceExplorer::buildRidgePushVectorOverlay(
-            surfaceGrid, surfaceMap->meanSurfaceRadiusMeters, &columns, workQueue);
-        surfaceMap->builtVectorOverlayMask |= vectorOverlayBuildMaskBit(VectorOverlayMode::RidgePush);
-    }
-    if (isCancelled()) {
-        return nullptr;
-    }
-    if (buildOptions.buildAllDiagnosticLayers ||
-        buildOptions.activeVectorOverlayMode == VectorOverlayMode::MantleVelocity) {
-        surfaceMap->mantleVelocityVectors =
-            engine::surfaceExplorer::buildMantleVelocityVectorOverlay(surfaceGrid, &columns, workQueue);
-        surfaceMap->builtVectorOverlayMask |= vectorOverlayBuildMaskBit(VectorOverlayMode::MantleVelocity);
-    }
-    return isCancelled() ? nullptr : surfaceMap;
+    return surfaceMap;
 }
 
 } // namespace derivean::render::world

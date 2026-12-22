@@ -1,5 +1,3 @@
-// Cohesive diagnostic planetary map-layer colorizer (~360 lines): builds sea-level-anchored hypsometric elevation,
-// scalar diagnostic layers, adaptive-log heat flux, OKLab motion/mantle flow, and strain directly from PlanetColumns.
 #include "surface-relief/fn/BuildDiagnosticSurfaceMapLayers.hpp"
 
 #include "surface-relief/fn/DiagnosticSurfacePalettes.hpp"
@@ -9,17 +7,12 @@
 #include <cmath>
 #include <cstddef>
 #include <glm/common.hpp>
-#include <numbers>
 #include <utility>
 #include <vector>
 
 namespace derivean::engine::surfaceExplorer {
 namespace {
 
-constexpr double metersPerSecondToCentimetersPerYear = 3.15576e9;
-constexpr double minimumLogStrainRatePerSecond = -18.0;
-constexpr double referenceUpperLogStrainRatePerSecond = -13.0;
-constexpr double minimumStrainRatePerSecond = 1.0e-18;
 constexpr double minimumNegativeHypsometricScaleMeters = -1500.0;
 constexpr double minimumPositiveHypsometricScaleMeters = 2500.0;
 
@@ -142,113 +135,6 @@ constexpr std::array<HypsometricColorStop, 8U> seaLevelAnchoredHypsometricStops{
     return layer;
 }
 
-[[nodiscard]] DiagnosticSurfaceLayerData buildHorizontalMotionDiagnosticLayer(
-    std::string label, std::span<const double> eastVelocitiesMetersPerSecond,
-    std::span<const double> northVelocitiesMetersPerSecond, std::uint32_t cellCount) {
-    DiagnosticSurfaceLayerData layer{};
-    layer.label = std::move(label);
-    layer.unit = "cm/yr";
-    constexpr glm::vec3 staticSlateColor{0.10f, 0.12f, 0.16f};
-    for (std::size_t swatchIndex = 0U; swatchIndex < diagnosticLegendSwatchCount; ++swatchIndex) {
-        const double fraction =
-            static_cast<double>(swatchIndex) / static_cast<double>(diagnosticLegendSwatchCount - 1U);
-        const double azimuth = -std::numbers::pi + 2.0 * std::numbers::pi * fraction;
-        const float visibility = static_cast<float>(std::pow(fraction, 0.55));
-        layer.legendSwatchColors[swatchIndex] =
-            glm::mix(staticSlateColor, detail::evaluateCyclicAzimuthSrgb(azimuth), visibility);
-    }
-    if (cellCount == 0U) {
-        return layer;
-    }
-    layer.colorsAndScalars.assign(cellCount, glm::vec4{staticSlateColor, 0.0f});
-    if (eastVelocitiesMetersPerSecond.size() != cellCount || northVelocitiesMetersPerSecond.size() != cellCount) {
-        return layer;
-    }
-
-    std::vector<double> speedsCentimetersPerYear(cellCount, 0.0);
-    double maximumSpeed = 0.0;
-    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        const double east =
-            std::isfinite(eastVelocitiesMetersPerSecond[cellIndex]) ? eastVelocitiesMetersPerSecond[cellIndex] : 0.0;
-        const double north =
-            std::isfinite(northVelocitiesMetersPerSecond[cellIndex]) ? northVelocitiesMetersPerSecond[cellIndex] : 0.0;
-        const double speed = std::hypot(east, north) * metersPerSecondToCentimetersPerYear;
-        speedsCentimetersPerYear[cellIndex] = speed;
-        maximumSpeed = std::max(maximumSpeed, speed);
-    }
-
-    layer.maximumValue = maximumSpeed;
-    const double inverseReferenceMaximum = 1.0 / std::max(maximumSpeed, 0.25);
-    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        const double speed = speedsCentimetersPerYear[cellIndex];
-        if (!(speed > 1.0e-6)) {
-            continue;
-        }
-        const double azimuth =
-            std::atan2(northVelocitiesMetersPerSecond[cellIndex], eastVelocitiesMetersPerSecond[cellIndex]);
-        const float visibility =
-            static_cast<float>(std::pow(std::clamp(speed * inverseReferenceMaximum, 0.0, 1.0), 0.55));
-        layer.colorsAndScalars[cellIndex] =
-            glm::vec4{glm::mix(staticSlateColor, detail::evaluateCyclicAzimuthSrgb(azimuth), visibility),
-                      static_cast<float>(speed)};
-    }
-    return layer;
-}
-
-[[nodiscard]] DiagnosticSurfaceLayerData buildScaledColumnFieldLayer(std::string label, std::string unit,
-                                                                     std::span<const double> fieldValues,
-                                                                     std::uint32_t cellCount, double scaleFactor,
-                                                                     bool clampUnitRange,
-                                                                     ScalarDiagnosticPalette palette) {
-    DiagnosticSurfaceLayerData layer{};
-    layer.label = std::move(label);
-    layer.unit = std::move(unit);
-    const auto stops = detail::selectPaletteStops(palette);
-    detail::fillLegendSwatchesFromStops(stops, layer.legendSwatchColors);
-    if (cellCount == 0U) {
-        return layer;
-    }
-    layer.colorsAndScalars.assign(cellCount, glm::vec4{stops.front(), 0.0f});
-    if (fieldValues.size() != cellCount) {
-        return layer;
-    }
-
-    const auto sanitizeScaledValue = [&](double rawValue) noexcept -> double {
-        if (!std::isfinite(rawValue)) {
-            return 0.0;
-        }
-        const double scaled = std::max(0.0, rawValue * scaleFactor);
-        return clampUnitRange ? std::clamp(scaled, 0.0, 1.0) : scaled;
-    };
-
-    double rawMinimum = 0.0;
-    double rawMaximum = 0.0;
-    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        const double scaled = sanitizeScaledValue(fieldValues[cellIndex]);
-        if (cellIndex == 0U) {
-            rawMinimum = scaled;
-            rawMaximum = scaled;
-        } else {
-            rawMinimum = std::min(rawMinimum, scaled);
-            rawMaximum = std::max(rawMaximum, scaled);
-        }
-    }
-    layer.minimumValue = rawMinimum;
-    layer.maximumValue = rawMaximum;
-    if (!(rawMaximum > 1.0e-12)) {
-        return layer;
-    }
-    const double span = rawMaximum - rawMinimum;
-    const double inverseSpan = span > 1.0e-12 ? (1.0 / span) : 0.0;
-    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        const double scaled = sanitizeScaledValue(fieldValues[cellIndex]);
-        const double normalized = inverseSpan > 0.0 ? std::clamp((scaled - rawMinimum) * inverseSpan, 0.0, 1.0) : 0.5;
-        layer.colorsAndScalars[cellIndex] =
-            glm::vec4{detail::sampleColorStops(stops, normalized), static_cast<float>(scaled)};
-    }
-    return layer;
-}
-
 } // namespace
 
 DiagnosticSurfaceLayerData buildScalarDiagnosticLayer(std::string label, std::string unit,
@@ -348,125 +234,6 @@ DiagnosticSurfaceLayerData buildHeatFluxDiagnosticLayer(std::span<const double> 
         }
     }
     return layer;
-}
-
-DiagnosticSurfaceLayerData buildCrustalMotionDiagnosticLayer(const simulation::planetColumns::PlanetColumns* columns,
-                                                             std::uint32_t cellCount) {
-    return buildHorizontalMotionDiagnosticLayer(
-        "Crustal motion",
-        columns != nullptr ? std::span<const double>(columns->plateVelocityEastMetersPerSecond)
-                           : std::span<const double>{},
-        columns != nullptr ? std::span<const double>(columns->plateVelocityNorthMetersPerSecond)
-                           : std::span<const double>{},
-        cellCount);
-}
-
-DiagnosticSurfaceLayerData buildCrustalStrainDiagnosticLayer(const simulation::planetColumns::PlanetColumns* columns,
-                                                             std::uint32_t cellCount) {
-    DiagnosticSurfaceLayerData layer{};
-    layer.label = "Crustal strain rate";
-    layer.unit = "log10(1/s)";
-    layer.minimumValue = minimumLogStrainRatePerSecond;
-    layer.maximumValue = minimumLogStrainRatePerSecond;
-    detail::fillLegendSwatchesFromStops(detail::strainAndDamageStops, layer.legendSwatchColors);
-    if (cellCount == 0U) {
-        return layer;
-    }
-    layer.colorsAndScalars.assign(
-        cellCount, glm::vec4{detail::strainAndDamageStops.front(), static_cast<float>(minimumLogStrainRatePerSecond)});
-    if (columns == nullptr || columns->strainRatePerSecond.size() != cellCount) {
-        return layer;
-    }
-
-    double maximumObservedLogStrain = minimumLogStrainRatePerSecond;
-    double minimumObservedLogStrain = referenceUpperLogStrainRatePerSecond;
-    bool anyActiveStrain = false;
-    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        const double rawRate = columns->strainRatePerSecond[cellIndex];
-        if (std::isfinite(rawRate) && rawRate > minimumStrainRatePerSecond) {
-            const double logRate = std::log10(rawRate);
-            maximumObservedLogStrain = std::max(maximumObservedLogStrain, logRate);
-            minimumObservedLogStrain = std::min(minimumObservedLogStrain, logRate);
-            anyActiveStrain = true;
-        }
-    }
-    const double upperLogRange = std::max(maximumObservedLogStrain, referenceUpperLogStrainRatePerSecond);
-    const double inverseLogSpan = 1.0 / std::max(upperLogRange - minimumLogStrainRatePerSecond, 1.0);
-    layer.minimumValue = anyActiveStrain ? std::max(minimumObservedLogStrain, minimumLogStrainRatePerSecond)
-                                         : minimumLogStrainRatePerSecond;
-    layer.maximumValue = anyActiveStrain ? maximumObservedLogStrain : minimumLogStrainRatePerSecond;
-    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        double logStrain = minimumLogStrainRatePerSecond;
-        double signal = 0.0;
-        const double rawRate = columns->strainRatePerSecond[cellIndex];
-        if (std::isfinite(rawRate) && rawRate > minimumStrainRatePerSecond) {
-            logStrain = std::log10(rawRate);
-            signal = std::clamp((logStrain - minimumLogStrainRatePerSecond) * inverseLogSpan, 0.0, 1.0);
-        }
-        layer.colorsAndScalars[cellIndex] =
-            glm::vec4{detail::sampleColorStops(detail::strainAndDamageStops, signal), static_cast<float>(logStrain)};
-    }
-    return layer;
-}
-
-DiagnosticSurfaceLayerData buildLowerCrustBasaltDiagnosticLayer(const simulation::planetColumns::PlanetColumns* columns,
-                                                                std::uint32_t cellCount) {
-    return buildScaledColumnFieldLayer("Lower crust (basalt)", "km",
-                                       columns != nullptr ? std::span<const double>(columns->basaltThicknessMeters)
-                                                          : std::span<const double>{},
-                                       cellCount, 1.0e-3, false, ScalarDiagnosticPalette::BasaltCrust);
-}
-
-DiagnosticSurfaceLayerData buildUpperCrustFelsicDiagnosticLayer(const simulation::planetColumns::PlanetColumns* columns,
-                                                                std::uint32_t cellCount) {
-    return buildScaledColumnFieldLayer("Upper crust (felsic)", "km",
-                                       columns != nullptr ? std::span<const double>(columns->felsicThicknessMeters)
-                                                          : std::span<const double>{},
-                                       cellCount, 1.0e-3, false, ScalarDiagnosticPalette::FelsicCrust);
-}
-
-DiagnosticSurfaceLayerData buildThermalLithosphereDiagnosticLayer(
-    const simulation::planetColumns::PlanetColumns* columns, std::uint32_t cellCount) {
-    return buildScaledColumnFieldLayer("Thermal lithosphere", "km",
-                                       columns != nullptr ? std::span<const double>(columns->lithosphereThicknessMeters)
-                                                          : std::span<const double>{},
-                                       cellCount, 1.0e-3, false, ScalarDiagnosticPalette::LithosphereThickness);
-}
-
-DiagnosticSurfaceLayerData buildPlasticDamageDiagnosticLayer(const simulation::planetColumns::PlanetColumns* columns,
-                                                             std::uint32_t cellCount) {
-    return buildScaledColumnFieldLayer("Plastic damage", "",
-                                       columns != nullptr ? std::span<const double>(columns->brittleDamage)
-                                                          : std::span<const double>{},
-                                       cellCount, 1.0, true, ScalarDiagnosticPalette::StrainAndDamage);
-}
-
-DiagnosticSurfaceLayerData buildCratonicKeelDiagnosticLayer(const simulation::planetColumns::PlanetColumns* columns,
-                                                            std::uint32_t cellCount) {
-    return buildScaledColumnFieldLayer(
-        "Cratonic keel", "km",
-        columns != nullptr ? std::span<const double>(columns->cratonicKeelThicknessMeters) : std::span<const double>{},
-        cellCount, 1.0e-3, false, ScalarDiagnosticPalette::CratonicKeel);
-}
-
-DiagnosticSurfaceLayerData buildSlabPullDiagnosticLayer(const simulation::planetColumns::PlanetColumns* columns,
-                                                        std::uint32_t cellCount) {
-    return buildScaledColumnFieldLayer("Slab pull load", "t/m^2",
-                                       columns != nullptr
-                                           ? std::span<const double>(columns->slabPullLoadKilogramsPerSquareMeter)
-                                           : std::span<const double>{},
-                                       cellCount, 1.0e-3, false, ScalarDiagnosticPalette::SlabPull);
-}
-
-DiagnosticSurfaceLayerData buildMantleFlowDiagnosticLayer(const simulation::planetColumns::PlanetColumns* columns,
-                                                          std::uint32_t cellCount) {
-    return buildHorizontalMotionDiagnosticLayer(
-        "Mantle convection",
-        columns != nullptr ? std::span<const double>(columns->mantleVelocityEastMetersPerSecond)
-                           : std::span<const double>{},
-        columns != nullptr ? std::span<const double>(columns->mantleVelocityNorthMetersPerSecond)
-                           : std::span<const double>{},
-        cellCount);
 }
 
 } // namespace derivean::engine::surfaceExplorer
