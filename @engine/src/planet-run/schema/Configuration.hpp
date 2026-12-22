@@ -15,6 +15,7 @@ struct Configuration {
     double massKilograms = 5.97217e24;
     double ironMassFraction = 0.30;
     double potentialTemperatureKelvin = 2400.0;
+    bool enableAtmosphere = true;
 
     bool operator==(const Configuration&) const = default;
 };

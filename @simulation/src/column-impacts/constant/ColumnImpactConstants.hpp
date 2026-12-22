@@ -26,12 +26,12 @@ inline constexpr double maximumColumnExcavationCrustFraction = 0.90;
 // shock-heats the underlying upper mantle. Sensitivity check [0.10..0.30] changes post-step planetary mantle T < 0.2 K.
 inline constexpr double minimumThroughCrustShockHeatFraction = 0.15;
 
-// Deterministic runaway safety retention bound on sub-resolution explicit macro craters in
-// ImpactCraterCatalog::macroCraters (unified with crustalImpacts::defaultMaximumTechnicalMacroCraterCount, eliminating
-// the stale artificial 8192 cap); any craters evicted beyond this ceiling are absorbed conservatively into host-cell
-// impact gardening burial/degradation.
-inline constexpr std::uint32_t maximumRetainedSubResolutionMacroCraters =
-    crustalImpacts::defaultMaximumTechnicalMacroCraterCount;
+// Deterministic Hartmann-saturation retention bound on explicit sub-resolution macro craters in
+// ImpactCraterCatalog::macroCraters (~8,192 largest/freshest surviving bowls, leaving the channel's technical
+// runaway ceiling defaultMaximumTechnicalMacroCraterCount intact for single-step batch insertion). Any excess
+// saturated craters beyond 8,192 are conservatively absorbed into host-cell impact gardening burial depth and
+// optical degradation in EvolveMacroCraterCatalog.hpp rather than piling up 300k+ overprinted Hadean records.
+inline constexpr std::uint32_t maximumRetainedSubResolutionMacroCraters = 8192U;
 
 // Byerlee frictional-brittle lithospheric strength bounds (Byerlee 1978; Brace & Kohlstedt 1980) paired with modeled
 // engineering floor/ceiling bounds [20, 500] MPa when evaluating Melosh (1989) spherical shock-wave attenuation

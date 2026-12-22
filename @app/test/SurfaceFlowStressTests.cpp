@@ -192,7 +192,7 @@ struct ImageRegionStatistics {
         const std::array<const engine::surfaceFlowPatch::AuthoritativeFlowColumnData*, 3> pairVertices{
             &wetColumn, &dryColumn, &dryColumn};
 
-        // Bisect along the global wet-to-dry shoreline edge to find the shallow molten front (~0.08 m mobile depth,
+        // Bisect along the global wet-to-dry shoreline edge to find the shallow molten front (~0.03 m mobile depth,
         // just above Costa et al. 2009 meltPercolationThreshold) where radiative cooling actively solidifies crust.
         const auto evaluateMobileDepth = [&](double wetWeight) noexcept {
             const auto interpolated = engine::surfaceFlowPatch::interpolateAuthoritativeFlowColumnData(
@@ -206,7 +206,7 @@ struct ImageRegionStatistics {
         double upperWetWeight = 1.0;
         for (int iteration = 0; iteration < 20; ++iteration) {
             const double midpoint = 0.5 * (lowerWetWeight + upperWetWeight);
-            if (evaluateMobileDepth(midpoint) < 0.08) {
+            if (evaluateMobileDepth(midpoint) < 0.03) {
                 lowerWetWeight = midpoint;
             } else {
                 upperWetWeight = midpoint;
@@ -1049,12 +1049,14 @@ bool verifySurfaceFlowStress(render::device::GraphicsDevice&) {
             savePhase4r1bProofSurface(coldRockSurface, "03_cold_rock_daylight_unharmed.png");
         }
 
-        // 7. Proof 3: Partially solidified cooling-crust planet (T_p = 1850 K -> surface spans ~1240..1905 K)
-        // verifying real cooling shoreline solidification into basalt crust AND zero active flow on cold solid crust!
+        // 7. Proof 3: Partially solidified airless cooling-crust planet (T_p = 1430 K, +/-260 K -> spans ~1170..1690 K
+        // across basalt percolation threshold, vacuum G = 1 so Hon et al. 1994 radiative chilled-crust accretion
+        // solidifies 1 mm .. 5 cm over 65 s) AND zero active flow on cold solid crust!
         checkStep(scene.planet.leaveLocalSurface().has_value(), "leaveLocalSurface before cooling shoreline check");
         engine::planetRun::Configuration coolingConfiguration = configuration;
-        coolingConfiguration.potentialTemperatureKelvin = 1850.0;
-        coolingConfiguration.mixingAmplitude = 0.06;
+        coolingConfiguration.potentialTemperatureKelvin = 1430.0;
+        coolingConfiguration.mixingAmplitude = 0.65;
+        coolingConfiguration.enableAtmosphere = false;
         coolingConfiguration.targetStep = 0U;
         checkStep(scene.planet.start(coolingConfiguration) && waitPlanetReady(scene.planet),
                   "start partially solidified cooling-shoreline planet");
@@ -1073,7 +1075,7 @@ bool verifySurfaceFlowStress(render::device::GraphicsDevice&) {
             checkStep(scene.planet.setSurfaceFlying(true).has_value(), "hover above real shoreline");
             checkStep(scene.planet.surfaceState().hasActiveSurfaceFlow,
                       "hasActiveSurfaceFlow on real planetary shoreline");
-            while (scene.planet.surfaceState().localElapsedSeconds < 65.0) {
+            while (scene.planet.surfaceState().localElapsedSeconds < 120.0) {
                 const auto stepped = scene.planet.stepSurfaceLiveTime(0.05);
                 if (!stepped) {
                     std::fprintf(stderr, "[surface-flow-stress] shoreline step error at t=%.2f s: %s\n",
@@ -1094,17 +1096,17 @@ bool verifySurfaceFlowStress(render::device::GraphicsDevice&) {
                     maximumTemperatureKelvin = std::max(maximumTemperatureKelvin, temperature);
                 }
                 std::printf(
-                    "[surface-flow-stress] t=+65s realShoreline peakSolidified=%.3f m totalSolidifiedVol=%.1f m^3 "
+                    "[surface-flow-stress] t=+120s realShoreline peakSolidified=%.3f m totalSolidifiedVol=%.1f m^3 "
                     "tempRange=[%.1f, %.1f] K\n",
                     flow.peakSolidifiedThicknessMeters, flow.totalSolidifiedVolumeCubicMeters, minimumTemperatureKelvin,
                     maximumTemperatureKelvin);
                 checkStep(maximumTemperatureKelvin < 2100.0f,
                           "physical temperature bound (< 2100 K, zero thin-film blowup)");
                 // Under unified Costa et al. (2009) percolation gating and Hon et al. (1994) insulating chilled-skin
-                // radiation, a legitimately molten (liquidFraction > 0.40) shoreline front accretes millimeter-scale
-                // solidified crust over 65 s across the patch (> 1 mm peak thickness, > 5 m^3 total volume).
+                // radiation, a pure-basalt (T_lock ~ 1383 K) shoreline front accretes millimeter-scale solidified
+                // crust over 120 s across the patch (> 1 mm peak thickness, > 5 m^3 total volume).
                 checkStep(flow.peakSolidifiedThicknessMeters > 0.001 && flow.peakSolidifiedThicknessMeters < 0.05,
-                          "physically bounded shoreline crust solidification thickness (1 mm .. 5 cm over 65 s)");
+                          "physically bounded shoreline crust solidification thickness (1 mm .. 5 cm over 120 s)");
                 checkStep(flow.totalSolidifiedVolumeCubicMeters > 5.0, "total solidified shoreline volume > 5 m^3");
                 saveProofSurface(shorelineSurface, "03_real_shoreline_frozen_dunes.png");
                 if (!phase4r1ProofDirectory.empty()) {

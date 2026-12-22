@@ -1,4 +1,4 @@
-// Cohesive renderer frame-time and relief gradient performance test suite (612 lines): benchmarks orbital globe,
+// Cohesive renderer frame-time and relief gradient performance test suite (608 lines): benchmarks orbital globe,
 // flat-map, hillshade relief, and 3D terrain rendering budgets across representative planetary epochs.
 #include "GpuContractTests.hpp"
 
@@ -418,13 +418,14 @@ bool verifyRendererPerformance(render::device::GraphicsDevice&) {
             desktop.bindPlanet(scene.planet);
             PresentedFrame frame;
 
-            // Production 2,562-column convective rocky alpine planet for Proof 3 (orbital relief hillshading) and
-            // Proof 2 (Alt 14 km).
+            // Production 2,562-column convective rocky alpine planet (~1.5 Gyr so primordial greenhouse clears to
+            // modern ~0.8 bar air and mature continental alpine mountains form) for Proof 3 (orbital relief
+            // hillshading) and Proof 2 (Alt 14 km).
             engine::planetRun::Configuration detailedAlpineConfiguration{};
             detailedAlpineConfiguration.seed = 42U;
             detailedAlpineConfiguration.surfaceRefinements = 4U;
-            detailedAlpineConfiguration.stepCount = 4568U;
-            detailedAlpineConfiguration.targetStep = 20U;
+            detailedAlpineConfiguration.stepCount = 228U;
+            detailedAlpineConfiguration.targetStep = 75U;
             detailedAlpineConfiguration.mixingAmplitude = 0.08;
             passed &= scene.planet.start(detailedAlpineConfiguration) && waitPlanetReady(scene.planet);
             const auto detailedPrepared = scene.planet.prepare();
@@ -572,8 +573,9 @@ bool verifyRendererPerformance(render::device::GraphicsDevice&) {
                 // Proof 1: Crisp 0.125 m stepped glowing orange magma waves along a cooling shoreline (zero fake
                 // jitter).
                 engine::planetRun::Configuration shorelineConfiguration = magmaConfiguration;
-                shorelineConfiguration.potentialTemperatureKelvin = 1850.0;
-                shorelineConfiguration.mixingAmplitude = 0.06;
+                shorelineConfiguration.potentialTemperatureKelvin = 1430.0;
+                shorelineConfiguration.mixingAmplitude = 0.65;
+                shorelineConfiguration.enableAtmosphere = false;
                 passed &= scene.planet.start(shorelineConfiguration) && waitPlanetReady(scene.planet);
                 const auto shorelineSnapshot = scene.planet.read().snapshot;
                 if (passed && shorelineSnapshot) {

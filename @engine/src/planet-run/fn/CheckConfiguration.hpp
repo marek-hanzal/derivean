@@ -21,6 +21,7 @@ using CommandResult = std::expected<void, std::string>;
         .ironMassFraction = configuration.ironMassFraction,
         .initialPotentialTemperatureKelvin = configuration.potentialTemperatureKelvin,
         .mixingAmplitude = configuration.mixingAmplitude,
+        .enableAtmosphere = configuration.enableAtmosphere,
     };
 }
 

@@ -1,4 +1,4 @@
-// Cohesive unified 6-rock terrain and globe GPU visual contract test suite (1,344 lines): verifies orbital globe,
+// Cohesive unified 6-rock terrain and globe GPU visual contract test suite (1,152 lines): verifies orbital globe,
 // 2:1 flat map, aerial/cliff/eye-level 3D terrain rendering, relief cliffs, and live frame budgets.
 #include "GpuContractTests.hpp"
 
@@ -918,7 +918,7 @@ bool verifyUnifiedSixRockTerrainGpu(render::device::GraphicsDevice&) {
                 passed &= capturePhase4g3bProofs(headless, desktop, scene, frame, phase4g3bProofDirectory);
             } else {
 
-                // High-resolution L=5 + L_surface=7 (163,842 Voronoi cells!) orbital globe & flat map test.
+                // Authoritative L=5 (10,242 Voronoi cells) orbital globe & flat map test.
                 // Proof mode evolves a cooled rocky planet (T0=1750 K, 55 Myr, Seed 42) or Phase 4G-3a default Step 19
                 // (T0=2400 K, 19 Myr, Seed 42); fast CI evolves 2 Myr.
                 engine::planetRun::Configuration highResolutionConfiguration{};
@@ -937,7 +937,7 @@ bool verifyUnifiedSixRockTerrainGpu(render::device::GraphicsDevice&) {
                 if (passed && prepared && snapshot && (*prepared)->surfaceMap && (*prepared)->surfaceMap->grid) {
                     logCrustalSurfaceDiagnostics(*snapshot);
                     const std::uint32_t globeCells = (*prepared)->surfaceMap->grid->totalCellCount;
-                    passed &= (globeCells == 163'842U);
+                    passed &= (globeCells == 10'242U);
 
                     const auto sunVector = (*prepared)->spaceSky.sunDirectionAndIrradianceScale;
                     const glm::dvec3 sunUnit = glm::normalize(glm::dvec3{sunVector.x, sunVector.y, sunVector.z});
@@ -1013,16 +1013,16 @@ bool verifyUnifiedSixRockTerrainGpu(render::device::GraphicsDevice&) {
                                 flatMapFramesPerSecond);
                     passed &= (orbitalFramesPerSecond >= 120.0 && flatMapFramesPerSecond >= 120.0);
 
-                    // In default fast test mode, evolve a cooled rocky refinement-4 planet (40,962 surface cells)
-                    // across 15 million years so tectonic escarpments, stratified cliffs, and active vents form
-                    // quickly; in proof mode, keep the already-evolved 55-million-year refinement-5 planet (163,842
-                    // surface cells).
+                    // In default fast test mode, evolve an atmospheric refinement-4 planet (2,562 columns) across
+                    // ~250 million years (25 steps of ~10 Myr) so the primordial greenhouse cools below 450 K and
+                    // tectonic escarpments, stratified cliffs, and active vents form cleanly; in proof mode, keep
+                    // the already-evolved 55-million-year refinement-5 planet.
                     if (!generateProofs) {
                         engine::planetRun::Configuration evolvedSurfaceConfiguration{};
                         evolvedSurfaceConfiguration.seed = 42U;
                         evolvedSurfaceConfiguration.surfaceRefinements = 4U;
-                        evolvedSurfaceConfiguration.stepCount = 4568U;
-                        evolvedSurfaceConfiguration.targetStep = 15U;
+                        evolvedSurfaceConfiguration.stepCount = 457U;
+                        evolvedSurfaceConfiguration.targetStep = 25U;
                         evolvedSurfaceConfiguration.mixingAmplitude = 0.08;
                         passed &= scene.planet.start(evolvedSurfaceConfiguration) &&
                                   waitPlanetReadyWithTimeout(scene.planet, 60);

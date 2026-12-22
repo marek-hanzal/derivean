@@ -1,4 +1,4 @@
-// Cohesive 3D surface controls and in-game map test (474 lines): double-click landing, compact HUD altitude
+// Cohesive 3D surface controls and in-game map test (477 lines): double-click landing, compact HUD altitude
 // and planet-center radial distance telemetry, flight/look controls, Day-Time jump controls, 2:1 map teleport, and
 // Home/Help overlays.
 #include "camera/fn/OrbitalGlobeConstants.hpp"
@@ -293,6 +293,9 @@ bool verifySurfaceControlsAndMapInteractions(render::device::GraphicsDevice& gra
     }
 
     // 5. Double-Space + hold 2nd Space enters flight AND immediately ascends continuously while Space stays held.
+    // Measure grounded radial distance right before ascending so Deep-Time thermal contraction in step 4 does not
+    // pollute the flight-ascent delta check.
+    const double preAscendRadialDistanceMeters = computeRadialDistanceFromCenterMeters();
     sendKeyDown(desktop, SDLK_SPACE, SDL_KMOD_NONE, SDL_SCANCODE_SPACE, 1'000'000'000U);
     sendKeyUp(desktop, SDLK_SPACE, SDL_SCANCODE_SPACE, 1'060'000'000U);
     sendKeyDown(desktop, SDLK_SPACE, SDL_KMOD_NONE, SDL_SCANCODE_SPACE, 1'180'000'000U);
@@ -314,7 +317,7 @@ bool verifySurfaceControlsAndMapInteractions(render::device::GraphicsDevice& gra
     const double flyingRadialDistanceMeters = computeRadialDistanceFromCenterMeters();
     const std::string expectedFlyingRadialToken = std::format("· R {:.3f} km", flyingRadialDistanceMeters * 1.0e-3);
     const std::string flyingTerrainStatus = desktop.document()->GetElementById("localTerrainStatus")->GetInnerRML();
-    if (flyingRadialDistanceMeters <= groundedRadialDistanceMeters + 1.0 ||
+    if (flyingRadialDistanceMeters <= preAscendRadialDistanceMeters + 1.0 ||
         flyingTerrainStatus.find("Alt ") == std::string::npos ||
         flyingTerrainStatus.find(expectedFlyingRadialToken) == std::string::npos) {
         return fail("Flying HUD status bar missing updated altitude or planet-center radial distance.");
