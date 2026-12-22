@@ -1,4 +1,4 @@
-// Cohesive 3D planetary surface renderer (~385 lines): owns chunk geometry caches, clipmap lighting updates,
+// Cohesive 3D planetary surface renderer (386 lines): owns chunk geometry caches, clipmap lighting updates,
 // reversed-Z linear HDR surface/sky/volumetric-plume pass recording, and pre-AgX Jimenez (2014) optical bloom resolve.
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 
@@ -34,6 +34,7 @@ PlanetSurfaceRenderer::~PlanetSurfaceRenderer() {
 }
 
 void PlanetSurfaceRenderer::release() noexcept {
+    volumetricCloudNoise_.release();
     volumetricPlumeRenderer_.release();
     dynamicVoxelRenderer_.release();
     hdrBloom_.release();
@@ -138,19 +139,20 @@ bool PlanetSurfaceRenderer::initialize(const device::GraphicsDevice& graphicsDev
     sdrSkyPipeline_ = acquirePlanetSurfacePipeline(graphicsDevice, true, swapchainFormat_);
     constexpr auto indices = buildSurfaceIndexGrid();
     indices_ = device::uploadGpuBuffer(device_, SDL_GPU_BUFFERUSAGE_INDEX, std::as_bytes(std::span{indices}));
-    if (surfacePipeline_ == nullptr || skyPipeline_ == nullptr || sdrSurfacePipeline_ == nullptr ||
-        sdrSkyPipeline_ == nullptr || indices_ == nullptr || !surfaceClipmap_.initialize(graphicsDevice) ||
-        !hdrBloom_.initialize(graphicsDevice) || !dynamicVoxelRenderer_.initialize(graphicsDevice) ||
-        !volumetricPlumeRenderer_.initialize(graphicsDevice)) {
-        release();
-        return false;
-    }
     if (!workQueue_) {
         const std::size_t hardwareThreads = std::thread::hardware_concurrency();
         const std::size_t workerThreadCount =
             std::clamp<std::size_t>(hardwareThreads > 2U ? (hardwareThreads - 2U) : 1U, 1U, 12U);
         workQueue_ = std::make_unique<core::WorkQueue>(workerThreadCount,
                                                        core::threading::ThreadQualityOfService::PerformanceCore);
+    }
+    if (surfacePipeline_ == nullptr || skyPipeline_ == nullptr || sdrSurfacePipeline_ == nullptr ||
+        sdrSkyPipeline_ == nullptr || indices_ == nullptr || !surfaceClipmap_.initialize(graphicsDevice) ||
+        !hdrBloom_.initialize(graphicsDevice) || !dynamicVoxelRenderer_.initialize(graphicsDevice) ||
+        !volumetricPlumeRenderer_.initialize(graphicsDevice) ||
+        !volumetricCloudNoise_.initialize(device_, workQueue_.get())) {
+        release();
+        return false;
     }
     return true;
 }
@@ -328,6 +330,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
 
     SDL_BindGPUGraphicsPipeline(pass, useLinearHdrPipeline ? skyPipeline_ : sdrSkyPipeline_);
     skyTextures.bind(pass);
+    volumetricCloudNoise_.bind(pass, 3U);
     SDL_PushGPUVertexUniformData(commands, 0U, &sky, sizeof(sky));
     SDL_PushGPUFragmentUniformData(commands, 0U, &sky, sizeof(sky));
     SDL_DrawGPUPrimitives(pass, 3U, 1U, 0U, 0U);

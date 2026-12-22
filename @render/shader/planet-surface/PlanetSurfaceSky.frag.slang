@@ -11,6 +11,9 @@ ConstantBuffer<PlanetSurfaceSkyUniforms> uniforms : register(b0, space3);
 ConstantBuffer<PlanetSurfaceSkyUniforms> uniforms;
 #endif
 
+[[vk::binding(3, 2)]] Sampler3D volumetricCloudShapeTexture : register(t3, space2) : register(s3, space2);
+[[vk::binding(4, 2)]] Sampler3D volumetricCloudDetailTexture : register(t4, space2) : register(s4, space2);
+
 [shader("fragment")]
 float4 fragmentMain(PlanetSurfaceSkyVertexOutput input) : SV_Target {
     const float3 rightRayStep = ddx(input.worldRay);
@@ -45,9 +48,11 @@ float4 fragmentMain(PlanetSurfaceSkyVertexOutput input) : SV_Target {
         const bool enableLunarEclipse = uniforms.layout.solarDiscAndEclipseModes.w > 0.5;
 
         const VolumetricCloudSample cloudSample = evaluateVolumetricCloudDeck3D(
-            viewDirectionUnit, sunDirectionUnit, solarLuminosityScale, observerPositionMeters, planetRadiusMeters,
-            densityScaleHeightMeters, solarAngularRadiusRadians, uniforms.atmosphericOptics, input.clipPosition.xy,
-            uniforms.layout.eclipseGeometry, enableLunarEclipse
+            volumetricCloudShapeTexture, volumetricCloudDetailTexture,
+            viewDirectionUnit, sunDirectionUnit, solarLuminosityScale,
+            uniforms.layout.moonDirectionAndAngularRadius.xyz, uniforms.worldRight.w,
+            observerPositionMeters, planetRadiusMeters, densityScaleHeightMeters, solarAngularRadiusRadians,
+            uniforms.atmosphericOptics, input.clipPosition.xy, uniforms.layout.eclipseGeometry, enableLunarEclipse
         );
         const HighCirrusDualCrossingSample cirrusSample = evaluateHighCirrusCloudSheet(
             viewDirectionUnit, sunDirectionUnit, solarLuminosityScale, observerPositionMeters, planetRadiusMeters,

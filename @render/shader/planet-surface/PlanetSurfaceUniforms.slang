@@ -54,6 +54,7 @@ struct PlanetSurfaceVertexOutput {
 
 struct PlanetSurfaceSkyUniforms {
     float4 worldLookAndExposure;
+    // xyz: screen right basis vector, w: physical dark-adapted lunar display irradiance scale for night clouds.
     float4 worldRight;
     float4 worldUp;
     // xyz: observer position relative to planet center (m), w: minimum solid-terrain occluder radius (m, <= planetRadius).

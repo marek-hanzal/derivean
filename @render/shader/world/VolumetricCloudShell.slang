@@ -1,15 +1,18 @@
-// Cohesive seamless 3D spherical volumetric cloud shell (787 lines): shares band-limited 5-octave Coriolis-sheared
-// macro/mesoscale-bank/cluster/billow cloud fields (height offsets strictly along the sheared radial axis with 0 deg
-// mid-latitude tilt) across Day-Time sky raymarching (24-step geometric-spaced march with per-span 3-point pre-loop
-// macro weather & shear caching, pure-FMA vectorized Hoskins detail noise, isotropic spatial hash dither, per-step
-// longitudinal Nyquist footprint filtering, monotonic micro-erosion, 2-tap volumetric self-shadowing reusing the
-// 32 km mesoscale base, full Beer-Lambert transmittance down to 1e-7, per-span 2-point altitude-stratified
-// two-scale-height solar transmittance for real sunset alpenglow & Earth's shadow progression, Wrenninge dual-octave
-// Henyey-Greenstein silver lining, dual-crossing shell intersection for high-altitude limb flight, and magma-ocean
-// belly underglow) and orbital 3D globe cloud deck & parallax cloud shadows, strictly driven by authoritative H2O /
-// silicate condensate uniforms (0.0 in vacuum/dry air).
-// References: Henyey & Greenstein (1941); Wrenninge (2012, 2013); Hoskins (2014); Schneider & Vos (2015)
-// (docs/credits.md).
+// Cohesive seamless 3D spherical volumetric cloud shell (896 lines): pairs orbit-to-surface coherent Coriolis-sheared
+// planetary macro weather fields (265-980 km) with two hardware-mipmapped tileable 3D Perlin-Worley GPU volumes —
+// macro-warped multi-scale shape (64^3, 7 mips, 30 km repeat / 468.75 m texels) and fine Worley cauliflower detail
+// (64^3, 7 mips, 3.2 km repeat / 50 m texels) sampled in distortion-free 3D Cartesian planetary meters (zero pole
+// singularity, zero mid-latitude tilt, zero horizon tiling). Uses 24-step near-focused geometric raymarching with
+// step-adaptive Hoskins (2014) isotropic spatial hash dither (zero overhead grain, zero horizon slicing), dome-tapered
+// cumulus silhouettes, strictly monotonic step-Nyquist hardware LOD (capped at MIP 3.85 to preserve distant mesoscale
+// banks), monotonic Schneider-Vos (2015) cauliflower erosion (zero halo rings), branchless 2-tap L1-cached macro Sun
+// light-marching + 1-tap directional cauliflower detail relief shadowing, 4-octave Wrenninge (2013) multi-scattering
+// phase + Beer-Powder silver lining, 2-tap physical Moon-lit night clouds, full Beer-Lambert transmittance down to
+// 1e-7, dual-crossing s = 0 U-span split for C0 continuity across all four concentric shell boundaries, magma-ocean
+// belly underglow, and orbital 3D globe cloud deck & parallax cloud shadows — strictly driven by authoritative H2O /
+// silicate condensate uniforms.
+// References: Perlin (2002); Worley (1996); Jarzynski & Olano (2020); Henyey & Greenstein (1941); Wrenninge (2012,
+// 2013); Hoskins (2014); Schneider & Vos (2015) (docs/credits.md).
 #pragma once
 
 #include "eclipse-light/SolarDiscVisibility.slang"
@@ -39,6 +42,13 @@ struct ActiveCloudSpanState {
     bool hasPossibleClouds;
 };
 
+static const float volumetricCloudShapeRepeatMeters = 30000.0;
+static const float volumetricCloudShapeInverseRepeatPerMeter = 1.0 / volumetricCloudShapeRepeatMeters;
+static const float volumetricCloudShapeTexelMeters = volumetricCloudShapeRepeatMeters / 64.0;
+static const float volumetricCloudDetailRepeatMeters = 3200.0;
+static const float volumetricCloudDetailInverseRepeatPerMeter = 1.0 / volumetricCloudDetailRepeatMeters;
+static const float volumetricCloudDetailTexelMeters = volumetricCloudDetailRepeatMeters / 64.0;
+
 float cloudHash31(float3 latticePoint) {
     const float dotValue = dot(latticePoint, float3(127.1, 311.7, 74.7));
     return frac(sin(dotValue) * 43758.5453123);
@@ -67,34 +77,6 @@ float evaluateCloudValueNoise3D(float3 coordinates) {
     return lerp(interpolatedY.x, interpolatedY.y, smoothFraction.x);
 }
 
-// Pure-FMA vectorized 4-corner lattice hash (Hoskins 2014; zero transcendental sin() calls, precision-stable on high
-// detail octaves up to 7600x) returning values strictly in [0, 1).
-float4 evaluateCloudCornerHash4(float4 latticeX, float4 latticeY, float4 latticeZ) {
-    float4 stateX = frac(latticeX * 0.1031);
-    float4 stateY = frac(latticeY * 0.1030);
-    float4 stateZ = frac(latticeZ * 0.0973);
-    const float4 dotOffset = stateX * (stateY + 33.33) + stateY * (stateZ + 33.33) + stateZ * (stateX + 33.33);
-    stateX += dotOffset;
-    stateY += dotOffset;
-    stateZ += dotOffset;
-    return frac((stateX + stateY) * stateZ);
-}
-
-float evaluateFastCloudValueNoise3D(float3 coordinates) {
-    const float3 cellIndex = floor(coordinates);
-    const float3 localFraction = coordinates - cellIndex;
-    const float3 smoothFraction = localFraction * localFraction * (3.0 - 2.0 * localFraction);
-
-    const float4 cornerX = float4(cellIndex.x, cellIndex.x + 1.0, cellIndex.x, cellIndex.x + 1.0);
-    const float4 cornerY = float4(cellIndex.y, cellIndex.y, cellIndex.y + 1.0, cellIndex.y + 1.0);
-    const float4 cornersLowZ = evaluateCloudCornerHash4(cornerX, cornerY, float4(cellIndex.z));
-    const float4 cornersHighZ = evaluateCloudCornerHash4(cornerX, cornerY, float4(cellIndex.z + 1.0));
-
-    const float4 interpolatedZ = lerp(cornersLowZ, cornersHighZ, smoothFraction.z);
-    const float2 interpolatedY = lerp(interpolatedZ.xy, interpolatedZ.zw, smoothFraction.y);
-    return lerp(interpolatedY.x, interpolatedY.y, smoothFraction.x);
-}
-
 // Keep standard cumulus coverage curve on [0, 0.90] and smoothly close residual clear-sky pinholes toward 0.0
 // as planetary overcast approaches 100% (1.0), shared identically across surface and orbital cloud decks.
 float evaluateCloudCoverageThreshold(float cloudCoverage) {
@@ -103,11 +85,11 @@ float evaluateCloudCoverageThreshold(float cloudCoverage) {
 }
 
 // Gentle Coriolis zonal wind shear around the planetary spin axis (+Y) with zero pole singularity.
-float3 rotateDirectionAroundSpinAxis(float3 unitSphereDirection, float cosineShear, float sineShear) {
+float3 rotateDirectionAroundSpinAxis(float3 vectorToRotate, float cosineShear, float sineShear) {
     return float3(
-        unitSphereDirection.x * cosineShear - unitSphereDirection.z * sineShear,
-        unitSphereDirection.y,
-        unitSphereDirection.x * sineShear + unitSphereDirection.z * cosineShear
+        vectorToRotate.x * cosineShear - vectorToRotate.z * sineShear,
+        vectorToRotate.y,
+        vectorToRotate.x * sineShear + vectorToRotate.z * cosineShear
     );
 }
 
@@ -120,15 +102,30 @@ float3 applyCloudCoriolisShear(float3 unitSphereDirection) {
 float sampleCloudMacroField(float3 shearedDirection) {
     const float macroCyclone = evaluateCloudValueNoise3D(shearedDirection * 6.5 + float3(1.7, 3.1, 2.3));
     const float3 warpOffset = float3(macroCyclone - 0.5, 0.5 - macroCyclone, macroCyclone * 0.6);
-    const float regionalFront = evaluateCloudValueNoise3D((shearedDirection + 0.045 * warpOffset) * 24.0 + float3(7.3, 1.9, 5.1));
+    const float regionalFront =
+        evaluateCloudValueNoise3D((shearedDirection + 0.045 * warpOffset) * 24.0 + float3(7.3, 1.9, 5.1));
     return 0.62 * macroCyclone + 0.38 * regionalFront;
 }
 
-float evaluateCloudVerticalProfile(float heightFraction, float macroField) {
-    // Crisp cumulus condensation base with natural variable-height crowns driven by macro weather strength.
-    const float crownTopFraction = lerp(0.56, 0.98, saturate(macroField));
-    return smoothstep(0.0, 0.12, heightFraction) *
-        (1.0 - smoothstep(crownTopFraction * 0.54, crownTopFraction, heightFraction));
+float evaluateCloudVerticalProfile(float heightFraction, float crownStrength) {
+    // Crisp flat cumulus condensation base with smooth rounded dome crowns (zero horizon vertical slicing).
+    const float crownTopFraction = lerp(0.58, 0.99, saturate(crownStrength));
+    return smoothstep(0.0, 0.11, heightFraction) *
+        (1.0 - smoothstep(crownTopFraction * 0.50, crownTopFraction, heightFraction));
+}
+
+// Inward dome height taper applied BEFORE coverage thresholding on close/mid cumulus (localStep < 600 m) so rising
+// clouds taper organically into rounded domes instead of flat-topped cylinders, relaxing smoothly before grazing
+// horizon rays (> 20 km) so far horizon decks keep zero vertical slicing and exact dual-span tangent continuity.
+float evaluateCloudDomeFieldTaper(float heightFraction, float macroField, float cloudCoverage, float localStepMeters) {
+    if (cloudCoverage >= 0.90 || localStepMeters >= 600.0) {
+        return 1.0;
+    }
+    const float crownTopFraction = lerp(0.58, 1.0, saturate(macroField));
+    const float domeRise = smoothstep(0.28, crownTopFraction, heightFraction);
+    const float nearRangeWeight = 1.0 - smoothstep(260.0, 600.0, localStepMeters);
+    const float taperStrength = lerp(0.15, 0.0, smoothstep(0.65, 0.90, cloudCoverage)) * nearRangeWeight;
+    return 1.0 - taperStrength * (domeRise * domeRise);
 }
 
 // Isotropic high-frequency screen-space hash (Hoskins 2014; zero diagonal IGN striping) for volumetric step dithering.
@@ -142,16 +139,57 @@ float evaluateIsotropicCloudDither(float2 clipPositionPixels) {
     return frac((hashState.x + hashState.y) * hashState.z);
 }
 
-// Band-limited 5-octave C1-smooth 3D volumetric cloud density inside the spherical cloud shell.
-// Uses smooth domain-warped cubic value noise (zero sharp V-crease harmonics, zero coverage bias), shifts height
-// coordinates strictly along the sheared radial axis (0 deg tilt at every latitude), enforces per-step longitudinal
-// Nyquist filtering so isotropic dither produces zero grain and zero wood-grain slicing, uses exact macro and
-// post-mesoscale early-out on clear air, and applies micro-erosion monotonically for all density > 0.0 (zero halo).
-float evaluateVolumetricCloudDensityFromMacro(
-    float3 sheared, float macroField, float heightFraction, float cloudCoverage, float coverageThreshold,
-    float effectiveFootprintMeters, bool includeMicroDetail, out float mesoscaleCombinedField
+// 4-octave Wrenninge (2013) multi-scattering cloud phase: octave 0 uses dual-lobe Henyey-Greenstein for bright
+// silver/gold rims toward the Sun plus soft back-scatter; octaves 1..3 progressively broaden angular distribution.
+float4 evaluateWrenningeCloudPhases(float cosineScatteringAngle, float forwardAsymmetry) {
+    const float asymmetryOctave0 = clamp(forwardAsymmetry, 0.45, 0.84);
+    const float asymmetryOctave1 = asymmetryOctave0 * 0.60;
+    const float asymmetryOctave2 = asymmetryOctave0 * 0.36;
+    const float asymmetryOctave3 = asymmetryOctave0 * 0.216;
+    const float backAsymmetry = -0.26;
+    const float backSquared = backAsymmetry * backAsymmetry;
+    const float backLobe = (1.0 - backSquared) /
+        pow(max(1.0 + backSquared - 2.0 * backAsymmetry * cosineScatteringAngle, 1.0e-3), 1.5);
+    const float forward0 = (1.0 - asymmetryOctave0 * asymmetryOctave0) /
+        pow(max(1.0 + asymmetryOctave0 * asymmetryOctave0 - 2.0 * asymmetryOctave0 * cosineScatteringAngle, 1.0e-3), 1.5);
+    const float phase0 = min(lerp(backLobe, forward0, 0.78), 5.8);
+    const float phase1 = min(
+        (1.0 - asymmetryOctave1 * asymmetryOctave1) /
+            pow(max(1.0 + asymmetryOctave1 * asymmetryOctave1 - 2.0 * asymmetryOctave1 * cosineScatteringAngle, 1.0e-3), 1.5),
+        3.6
+    );
+    const float phase2 = (1.0 - asymmetryOctave2 * asymmetryOctave2) /
+        pow(max(1.0 + asymmetryOctave2 * asymmetryOctave2 - 2.0 * asymmetryOctave2 * cosineScatteringAngle, 1.0e-3), 1.5);
+    const float phase3 = (1.0 - asymmetryOctave3 * asymmetryOctave3) /
+        pow(max(1.0 + asymmetryOctave3 * asymmetryOctave3 - 2.0 * asymmetryOctave3 * cosineScatteringAngle, 1.0e-3), 1.5);
+    return float4(phase0, phase1, phase2, phase3);
+}
+
+float evaluateVolumetricCloudShapeCharacter(float4 shapeSample, float cloudCoverage) {
+    // Temperate skies favor billowy Perlin-Worley cauliflower domes blended with cellular cumulus banks; dense
+    // overcast transitions smoothly toward closed stratiform decks (eliminating solar pinholes at 100% overcast).
+    const float clampedCoverage = saturate(cloudCoverage);
+    const float cumulusCharacter = 0.68 * shapeSample.r + 0.22 * shapeSample.b + 0.10 * shapeSample.g;
+    const float stratiformCharacter = 0.55 * shapeSample.b + 0.45 * shapeSample.g;
+    const float blendedCharacter = lerp(cumulusCharacter, stratiformCharacter, smoothstep(0.68, 0.98, clampedCoverage));
+    return lerp(blendedCharacter, 0.72 + 0.28 * blendedCharacter, smoothstep(0.88, 1.0, clampedCoverage));
+}
+
+// Evaluates 3D volumetric cloud density from hardware-mipmapped tileable 64^3 Perlin-Worley shape (30 km repeat,
+// macro-warped to break horizon tiling) and 64^3 Worley fractal cauliflower detail (3.2 km repeat) volumes with exact
+// clear-sky early-out, dome-tapered cumulus crowns, step-Nyquist hardware LOD filtering, monotonic Schneider-Vos
+// (2015) erosion, and exported detail billow state for directional 3D cauliflower surface self-shadowing.
+float evaluateVolumetricCloudDensity3D(
+    Sampler3D cloudShapeVolume, Sampler3D cloudDetailVolume,
+    float3 shearedPositionMeters, float3 shearedUpDirection, float macroField, float heightFraction,
+    float cloudCoverage, float coverageThreshold, float pixelFootprintMeters, float localStepMeters,
+    bool includeMicroDetail, out float shapeMipLevelOut, out float detailMipLevelOut,
+    out float detailWeightOut, out float detailBillowOut
 ) {
-    mesoscaleCombinedField = macroField;
+    shapeMipLevelOut = 0.0;
+    detailMipLevelOut = 0.0;
+    detailWeightOut = 0.0;
+    detailBillowOut = 0.5;
     if (heightFraction <= 1.0e-4 || heightFraction >= 0.9999) {
         return 0.0;
     }
@@ -160,62 +198,64 @@ float evaluateVolumetricCloudDensityFromMacro(
         return 0.0;
     }
 
-    const float mesoscaleBankWeight = 1.0 - smoothstep(10000.0, 26000.0, effectiveFootprintMeters);
-    const float clusterWeight = 1.0 - smoothstep(2000.0, 5200.0, effectiveFootprintMeters);
-    // Exact upper bound with mesoscaleBank <= 1.0 and cumulusCluster <= 1.0 skips detail noise on clear-sky steps.
-    const float maximumMesoscaleField = lerp(macroField, 0.74 * macroField + 0.26, mesoscaleBankWeight);
-    const float maximumPossibleField = lerp(maximumMesoscaleField, 0.62 * maximumMesoscaleField + 0.38, clusterWeight);
+    const float clampedCoverage = saturate(cloudCoverage);
+    const float domeTaper = evaluateCloudDomeFieldTaper(heightFraction, macroField, clampedCoverage, localStepMeters);
+    const float longitudinalFootprintMeters = max(pixelFootprintMeters, localStepMeters * 0.85);
+    const float shapeWeight = 1.0 - smoothstep(14000.0, 32000.0, longitudinalFootprintMeters);
+    // Exact upper bound (shapeCharacter <= 1.0) skips 3D texture fetches across clear air.
+    const float maximumPossibleField = lerp(macroField, 0.60 * macroField + 0.40, shapeWeight) * domeTaper;
     if (maximumPossibleField <= coverageThreshold) {
         return 0.0;
     }
 
     float combinedField = macroField;
-    if (mesoscaleBankWeight > 0.01) {
-        const float mesoscaleBank = evaluateFastCloudValueNoise3D(
-            sheared * (200.0 + heightFraction * 0.65) + float3(3.7, 1.9, 5.3)
-        );
-        combinedField = lerp(macroField, 0.74 * macroField + 0.26 * mesoscaleBank, mesoscaleBankWeight);
-    }
-    mesoscaleCombinedField = combinedField;
-    if (clusterWeight > 0.01) {
-        // Exact post-mesoscale upper bound skips cumulusCluster on borderline clear-sky steps.
-        const float maximumAfterMesoscale = lerp(combinedField, 0.62 * combinedField + 0.38, clusterWeight);
-        if (maximumAfterMesoscale <= coverageThreshold) {
-            return 0.0;
-        }
-        const float warpOffset = (combinedField - 0.5) * 0.0028;
-        const float cumulusCluster = evaluateFastCloudValueNoise3D(
-            (sheared + float3(warpOffset, -warpOffset, warpOffset)) * 850.0 +
-            sheared * (heightFraction * 1.65) + float3(8.2, 4.1, 2.6)
-        );
-        combinedField = lerp(combinedField, 0.62 * combinedField + 0.38 * cumulusCluster, clusterWeight);
+    if (shapeWeight > 0.005) {
+        // Gentle macro-streamline domain warp breaks up periodic tiling along the horizon at zero texture-fetch cost.
+        const float3 macroWarpMeters = float3(macroField - 0.5, 0.0, 0.5 - macroField) * 5500.0;
+        const float verticalStackScale = 0.16 * (1.0 - smoothstep(180.0, 420.0, localStepMeters));
+        // Strictly monotonic step-Nyquist hardware LOD smooths 15..70 km grazing horizon decks (zero vertical slicing)
+        // while capping cleanly at MIP 3.85 (4^3-8^3 lattice2 mesoscale bands) so 185+ km limb decks never wash out to
+        // flat MIP 5-6 gray.
+        const float shapeFootprintMeters = max(pixelFootprintMeters * 1.35, localStepMeters * 0.96);
+        shapeMipLevelOut =
+            clamp(log2(max(shapeFootprintMeters / volumetricCloudShapeTexelMeters, 1.0)) + 0.40, 0.0, 3.85);
+        const float3 shapeSampleCoordinates =
+            (shearedPositionMeters + macroWarpMeters) * volumetricCloudShapeInverseRepeatPerMeter +
+            shearedUpDirection * (heightFraction * verticalStackScale) + float3(0.08, 0.42, 0.16);
+        const float4 shapeSample = cloudShapeVolume.SampleLevel(shapeSampleCoordinates, shapeMipLevelOut);
+        const float shapeCharacter = evaluateVolumetricCloudShapeCharacter(shapeSample, clampedCoverage);
+        combinedField = lerp(macroField, 0.60 * macroField + 0.40 * shapeCharacter, shapeWeight);
     }
 
-    float density = saturate((combinedField - coverageThreshold) / max(1.0 - coverageThreshold, 0.12)) * verticalWeight;
-    if (includeMicroDetail && density > 0.0 && effectiveFootprintMeters < 1800.0) {
-        const float microWeight = 1.0 - smoothstep(600.0, 1800.0, effectiveFootprintMeters);
-        const float cumulusBillow = evaluateFastCloudValueNoise3D(
-            sheared * (2800.0 + heightFraction * 3.2) + float3(1.3, 6.7, 4.9)
-        );
-        float erosionPattern = 1.0 - cumulusBillow;
-        if (effectiveFootprintMeters < 480.0) {
-            const float fineWispWeight = 1.0 - smoothstep(140.0, 480.0, effectiveFootprintMeters);
-            const float fineWisp = evaluateFastCloudValueNoise3D(
-                sheared * (7600.0 + heightFraction * 6.5) + float3(5.1, 2.4, 7.3)
-            );
-            erosionPattern = lerp(erosionPattern, 0.65 * erosionPattern + 0.35 * (1.0 - fineWisp), fineWispWeight);
-        }
-        const float erosionStrength = lerp(0.42, 0.24, saturate(cloudCoverage)) * microWeight;
-        density = saturate(density - erosionStrength * erosionPattern * (0.38 + 0.62 * heightFraction));
+    const float domeCombinedField = combinedField * domeTaper;
+    const float baseContrastDivisor = max(1.0 - coverageThreshold, 0.12);
+    float density = saturate((domeCombinedField - coverageThreshold) / baseContrastDivisor) * verticalWeight;
+    const float cumulusDetailAllowance = 1.0 - smoothstep(0.75, 0.95, clampedCoverage);
+    if (includeMicroDetail && density > 0.0 && cumulusDetailAllowance > 0.01 && localStepMeters < 560.0) {
+        // Crisp MIP 0-1 64^3 Worley cauliflower florets on overhead & close/mid cumulus (localStep < 560 m), tapering
+        // cleanly before grazing horizon decks so far clouds stay silky-smooth and overcast steam skips detail fetches.
+        detailWeightOut = cumulusDetailAllowance * (1.0 - smoothstep(200.0, 560.0, localStepMeters));
+        const float detailFootprintMeters = max(pixelFootprintMeters * 2.0, localStepMeters * 0.28);
+        detailMipLevelOut =
+            clamp(log2(max(detailFootprintMeters / volumetricCloudDetailTexelMeters, 1.0)), 0.0, 6.0);
+        const float3 detailSample = cloudDetailVolume.SampleLevel(
+            shearedPositionMeters * volumetricCloudDetailInverseRepeatPerMeter, detailMipLevelOut
+        ).rgb;
+        // Bounded-derivative strictly monotonic Schneider-Vos cauliflower carving (zero halo rings).
+        detailBillowOut = lerp(detailSample.r, 0.78 * detailSample.r + 0.22 * detailSample.b, 0.20);
+        const float erosionStrength = lerp(0.66, 0.18, clampedCoverage) * detailWeightOut;
+        const float heightErosionWeight = lerp(0.62, 1.0, heightFraction);
+        const float erosion = (1.0 - detailBillowOut) * erosionStrength * heightErosionWeight;
+        density = saturate(density - erosion * (0.45 + 0.55 * density));
     }
     return density;
 }
 
-// Fast sun-direction shadow density reusing the 32 km mesoscale base computed at the primary step (changes < 2% over
-// a 0.67-2.2 km shadow offset) while resolving exact vertical crown profile and 7.5 km cumulus cluster creases.
-float evaluateCloudShadowDensityFromMesoscale(
-    float3 shadowSheared, float macroField, float mesoscaleCombinedField, float heightFraction,
-    float coverageThreshold, float effectiveFootprintMeters
+// Fast 1-fetch L1-cached mipmapped 3D Perlin-Worley shadow density along the Sun/Moon light-march ray.
+float evaluateVolumetricCloudShadowDensity3D(
+    Sampler3D cloudShapeVolume, float3 shadowShearedPositionMeters, float3 shearedUpDirection, float macroField,
+    float heightFraction, float cloudCoverage, float coverageThreshold, float longitudinalFootprintMeters,
+    float localStepMeters, float shadowMipLevel
 ) {
     if (heightFraction <= 1.0e-4 || heightFraction >= 0.9999) {
         return 0.0;
@@ -224,21 +264,23 @@ float evaluateCloudShadowDensityFromMesoscale(
     if (verticalWeight <= 1.0e-4) {
         return 0.0;
     }
-    const float clusterWeight = 1.0 - smoothstep(2000.0, 5200.0, effectiveFootprintMeters);
-    float combinedField = mesoscaleCombinedField;
-    if (clusterWeight > 0.01) {
-        const float maximumAfterMesoscale = lerp(combinedField, 0.62 * combinedField + 0.38, clusterWeight);
-        if (maximumAfterMesoscale <= coverageThreshold) {
-            return 0.0;
-        }
-        const float warpOffset = (combinedField - 0.5) * 0.0028;
-        const float cumulusCluster = evaluateFastCloudValueNoise3D(
-            (shadowSheared + float3(warpOffset, -warpOffset, warpOffset)) * 850.0 +
-            shadowSheared * (heightFraction * 1.65) + float3(8.2, 4.1, 2.6)
-        );
-        combinedField = lerp(combinedField, 0.62 * combinedField + 0.38 * cumulusCluster, clusterWeight);
+    const float clampedCoverage = saturate(cloudCoverage);
+    const float domeTaper = evaluateCloudDomeFieldTaper(heightFraction, macroField, clampedCoverage, localStepMeters);
+    const float shapeWeight = 1.0 - smoothstep(14000.0, 32000.0, longitudinalFootprintMeters);
+    float combinedField = macroField;
+    if (shapeWeight > 0.005) {
+        const float3 macroWarpMeters = float3(macroField - 0.5, 0.0, 0.5 - macroField) * 5500.0;
+        const float verticalStackScale = 0.16 * (1.0 - smoothstep(180.0, 420.0, localStepMeters));
+        const float3 shapeSampleCoordinates =
+            (shadowShearedPositionMeters + macroWarpMeters) * volumetricCloudShapeInverseRepeatPerMeter +
+            shearedUpDirection * (heightFraction * verticalStackScale) + float3(0.08, 0.42, 0.16);
+        const float4 shapeSample = cloudShapeVolume.SampleLevel(shapeSampleCoordinates, min(shadowMipLevel, 6.0));
+        const float shapeCharacter = evaluateVolumetricCloudShapeCharacter(shapeSample, clampedCoverage);
+        combinedField = lerp(macroField, 0.60 * macroField + 0.40 * shapeCharacter, shapeWeight);
     }
-    return saturate((combinedField - coverageThreshold) / max(1.0 - coverageThreshold, 0.12)) * verticalWeight;
+    const float domeCombinedField = combinedField * domeTaper;
+    const float baseContrastDivisor = max(1.0 - coverageThreshold, 0.12);
+    return saturate((domeCombinedField - coverageThreshold) / baseContrastDivisor) * verticalWeight;
 }
 
 bool intersectConcentricSphereShell(
@@ -337,8 +379,8 @@ ActiveCloudSpanState buildActiveCloudSpanState(
         rotateDirectionAroundSpinAxis(endUnitDirection, spanState.endShearRotation.x, spanState.endShearRotation.y)
     );
     const float maximumMacroField = max(max(spanState.macroStart, spanState.macroMidpoint), spanState.macroEnd);
-    // Exact upper bound (mesoscaleBank <= 1.0, cumulusCluster <= 1.0 -> max combinedField <= 0.4588 * macro + 0.5412).
-    spanState.hasPossibleClouds = (0.4588 * maximumMacroField + 0.5412 > rayCoverageThreshold);
+    // Exact upper bound (shapeCharacter <= 1.0 -> max combinedField <= 0.60 * macro + 0.40).
+    spanState.hasPossibleClouds = (0.60 * maximumMacroField + 0.40 > rayCoverageThreshold);
 
     if (spanState.hasPossibleClouds && solarGain > 0.0) {
         const float startAltitudeMeters = max(0.0, startRadiusMeters - planetRadiusMeters);
@@ -359,11 +401,14 @@ ActiveCloudSpanState buildActiveCloudSpanState(
     return spanState;
 }
 
-// 24-step geometrically-spaced 3D sky volumetric cloud raymarch with isotropic hash dither (Hoskins 2014),
-// longitudinal Nyquist band-limiting, 2-tap self-shadowing, dual-lobe Henyey-Greenstein phase (Schneider & Vos 2015;
-// Wrenninge 2013), sky-dome ambient fill, and magma-ocean belly underglow.
+// 24-step geometrically-spaced mipmapped 3D Perlin-Worley sky volumetric cloud raymarch with step-adaptive Hoskins
+// (2014) isotropic hash dither, strictly monotonic step-Nyquist hardware LOD filtering, 2-tap L1-cached macro Sun
+// light-march + 1-tap directional cauliflower detail relief, 4-octave Wrenninge (2013) multi-scattering phase,
+// Schneider-Vos (2015) Beer-Powder, 2-tap Moon-lit night clouds, sky-dome fill, and magma-ocean belly underglow.
 VolumetricCloudSample evaluateVolumetricCloudDeck3D(
+    Sampler3D cloudShapeVolume, Sampler3D cloudDetailVolume,
     float3 viewDirectionUnit, float3 sunDirectionUnit, float solarLuminosityScale,
+    float3 moonDirectionUnit, float lunarIrradianceScale,
     float3 observerPositionMeters, float planetRadiusMeters, float densityScaleHeightMeters,
     float solarAngularRadiusRadians, AtmosphericOpticalUniforms optics, float2 clipPositionPixels,
     EclipseGeometry eclipseGeometry = (EclipseGeometry)0, bool enableLunarEclipse = false
@@ -435,11 +480,10 @@ VolumetricCloudSample evaluateVolumetricCloudDeck3D(
         return result;
     }
 
-    // Geometrically-spaced 24-step march concentrates fine steps in near/mid clouds and stretches smoothly toward the
-    // far horizon (C-infinity across all four shell boundaries), paired with isotropic hash dither (Hoskins 2014)
-    // damped to midpoint beyond 55..135 km (zero wood-grain slicing, zero diagonal IGN stripes, zero limb sparkle).
+    // Geometrically-spaced 24-step march packs fine steps into the 2-35 km cumulus dome zone while preserving fine
+    // enough vertical sampling across 20-70 km horizon decks (C-infinity across all four concentric shell boundaries).
     static const int stepCount = 24;
-    const float stretchRate = clamp(totalMarchLengthMeters / 30000.0, 0.01, 2.4);
+    const float stretchRate = clamp(totalMarchLengthMeters / 28000.0, 0.01, 2.4);
     const float inverseExponentialSpan = 1.0 / (exp(stretchRate) - 1.0);
     const float stepRatio = exp(stretchRate / float(stepCount));
     const float ditherFraction = evaluateIsotropicCloudDither(clipPositionPixels);
@@ -512,22 +556,29 @@ VolumetricCloudSample evaluateVolumetricCloudDeck3D(
 
     const float cosineScatteringAngle = clamp(dot(viewDirectionUnit, sunDirectionUnit), -1.0, 1.0);
     const float forwardAsymmetry = clamp(optics.cloudAlbedoAndPhaseAsymmetry.w, 0.45, 0.84);
-    const float forwardSquared = forwardAsymmetry * forwardAsymmetry;
-    const float forwardLobe = (1.0 - forwardSquared) /
-        (4.0 * 3.14159265 * pow(max(1.0 + forwardSquared - 2.0 * forwardAsymmetry * cosineScatteringAngle, 1.0e-3), 1.5));
-    const float backAsymmetry = -0.25;
-    const float backSquared = backAsymmetry * backAsymmetry;
-    const float backLobe = (1.0 - backSquared) /
-        (4.0 * 3.14159265 * pow(max(1.0 + backSquared - 2.0 * backAsymmetry * cosineScatteringAngle, 1.0e-3), 1.5));
-    // Properly 4*pi-normalized Wrenninge (2013) multi-octave cloud phase: crisp anisotropic silver/gold lining on
-    // 1st scatter, soft multi-scattered volume on 2nd scatter, and conservative deep-scatter energy (omega_0 ~ 1)
-    // so sunset/sunrise crimson light ignites overhead and eastern clouds cleanly into cervanky.
-    const float primaryPhase = min(lerp(backLobe, forwardLobe, 0.76) * 12.5663706, 5.8);
-    const float secondaryPhase = lerp(0.85, 1.35, 0.5 + 0.5 * cosineScatteringAngle);
+    const float4 sunWrenningePhases = evaluateWrenningeCloudPhases(cosineScatteringAngle, forwardAsymmetry);
+    const float powderStrength = lerp(0.76, 0.54, smoothstep(-0.30, 0.50, cosineScatteringAngle));
 
-    const float midpointSolarZenith = dot(midpointPosition, sunDirectionUnit) / max(midpointRadiusMeters, 1.0);
+    const float3 midpointUnitDirection = midpointPosition / max(midpointRadiusMeters, 1.0);
+    const float midpointSolarZenith = dot(midpointUnitDirection, sunDirectionUnit);
     const float lowSunUndersideFactor = 1.0 - smoothstep(0.0, 0.20, midpointSolarZenith);
     const float diffuseSolarVisibility = smoothstep(-0.14, 0.24, midpointSolarZenith) * lunarSolarVisibility;
+
+    const float moonDirectionLength = length(moonDirectionUnit);
+    const float3 normalizedMoonDirection =
+        moonDirectionLength > 1.0e-5 ? (moonDirectionUnit / moonDirectionLength) : float3(0.0, 1.0, 0.0);
+    const float midpointMoonZenith = dot(midpointUnitDirection, normalizedMoonDirection);
+    const float moonHorizonVisibility = smoothstep(-0.04, 0.08, midpointMoonZenith);
+    const float effectiveLunarGain =
+        (moonDirectionLength > 1.0e-5 && lunarIrradianceScale > 1.0e-4)
+            ? (lunarIrradianceScale * moonHorizonVisibility * (1.0 - smoothstep(-0.02, 0.10, midpointSolarZenith)))
+            : 0.0;
+    const bool enableMoonlitClouds = effectiveLunarGain > 1.0e-4;
+    const float4 moonWrenningePhases = enableMoonlitClouds
+        ? evaluateWrenningeCloudPhases(clamp(dot(viewDirectionUnit, normalizedMoonDirection), -1.0, 1.0), forwardAsymmetry)
+        : float4(0.0, 0.0, 0.0, 0.0);
+    const float3 directLunarCloudTint = float3(0.84, 0.90, 1.00);
+
     // Keep thin-atmosphere cloud bellies cool twilight Rayleigh blue so fiery sunset rims pop in true warm/cool
     // contrast; warm dense >20 bar overcast clouds continuously to match the amber-brown Chandrasekhar sky.
     const float3 cloudTwilightWarmth = lerp(
@@ -540,8 +591,6 @@ VolumetricCloudSample evaluateVolumetricCloudDeck3D(
     const float3 lowerThermalRadiance = max(optics.lowerBoundaryThermalRadianceAndFogExtinction.xyz, float3(0.0, 0.0, 0.0));
     const bool hasThermalUnderglow =
         max(lowerThermalRadiance.x, max(lowerThermalRadiance.y, lowerThermalRadiance.z)) > 1.0e-5;
-    const float shadowStepShortMeters = 0.28 * cloudThicknessMeters;
-    const float shadowStepLongMeters = 0.92 * cloudThicknessMeters;
     const float inverseThickness = 1.0 / cloudThicknessMeters;
     const float inverseFirstSpanMeters = 1.0 / max(firstSpanMeters, 1.0e-3);
     const float inverseSecondSpanMeters = 1.0 / max(secondSpanMeters, 1.0e-3);
@@ -565,9 +614,11 @@ VolumetricCloudSample evaluateVolumetricCloudDeck3D(
             ? (entryMeters + midpointOffsetStepMeters)
             : (clampedSecondEntryMeters + (midpointOffsetStepMeters - firstSpanMeters));
         const float approximateDistanceMeters = max(1.0, midpointStepRayMeters - observerProjectionMeters);
-        // Full isotropic dither across each C1-smooth Nyquist-filtered step eliminates wood-grain slicing completely
-        // with sub-LSB noise variance, smoothly damping toward midpoint beyond 55..135 km for clean far-horizon edges.
-        const float ditherAmplitude = 1.0 - smoothstep(55000.0, 135000.0, approximateDistanceMeters);
+        // Step-adaptive isotropic dither: gentle (0.24) on fine overhead steps (silky native non-TAA cloud edges with
+        // zero sand stipple), full (1.0) on mid-horizon grazing steps (zero wood-grain slicing), and damped to 0
+        // beyond 85..185 km for razor-clean far limbs.
+        const float nearStepDither = lerp(0.24, 1.0, smoothstep(200.0, 500.0, localStepMeters));
+        const float ditherAmplitude = nearStepDither * (1.0 - smoothstep(85000.0, 185000.0, approximateDistanceMeters));
         const float localDitherFraction = 0.5 + ditherAmplitude * (ditherFraction - 0.5);
         const float marchOffsetMeters = offsetStartMeters + localDitherFraction * localStepMeters;
         offsetStartMeters = offsetEndMeters;
@@ -600,10 +651,9 @@ VolumetricCloudSample evaluateVolumetricCloudDeck3D(
         }
         const float3 samplePosition = closestPointMeters + viewDirectionUnit * sampleRayMeters;
         const float sampleRadiusMeters = length(samplePosition);
+        const float3 sampleUpDirection = samplePosition / max(sampleRadiusMeters, 1.0);
         const float heightFraction = saturate((sampleRadiusMeters - innerRadiusMeters) * inverseThickness);
         const float pixelFootprintMeters = distanceFromObserver * 0.0012;
-        const float effectiveFootprintMeters = max(pixelFootprintMeters, localStepMeters * 0.88);
-        const float3 sampleUnitDirection = samplePosition / max(sampleRadiusMeters, 1.0);
         const float spanFraction = inSecondSpan
             ? saturate((marchOffsetMeters - firstSpanMeters) * inverseSecondSpanMeters)
             : saturate(marchOffsetMeters * inverseFirstSpanMeters);
@@ -611,16 +661,22 @@ VolumetricCloudSample evaluateVolumetricCloudDeck3D(
             normalize(lerp(activeSpan.startShearRotation, activeSpan.endShearRotation, spanFraction));
         const float cosineShear = interpolatedShearRotation.x;
         const float sineShear = interpolatedShearRotation.y;
-        const float3 sampleShearedDirection =
-            rotateDirectionAroundSpinAxis(sampleUnitDirection, cosineShear, sineShear);
+        const float3 sampleShearedPosition =
+            rotateDirectionAroundSpinAxis(samplePosition, cosineShear, sineShear);
+        const float3 sampleShearedUpDirection =
+            rotateDirectionAroundSpinAxis(sampleUpDirection, cosineShear, sineShear);
         const float sampleMacroField = spanFraction < 0.5
             ? lerp(activeSpan.macroStart, activeSpan.macroMidpoint, spanFraction * 2.0)
             : lerp(activeSpan.macroMidpoint, activeSpan.macroEnd, (spanFraction - 0.5) * 2.0);
 
-        float mesoscaleCombinedField = sampleMacroField;
-        const float localDensity = evaluateVolumetricCloudDensityFromMacro(
-            sampleShearedDirection, sampleMacroField, heightFraction, cloudCoverage, rayCoverageThreshold,
-            effectiveFootprintMeters, transmittance >= 0.004, mesoscaleCombinedField
+        float shapeMipLevel = 0.0;
+        float detailMipLevel = 0.0;
+        float detailWeight = 0.0;
+        float detailBillow = 0.5;
+        const float localDensity = evaluateVolumetricCloudDensity3D(
+            cloudShapeVolume, cloudDetailVolume, sampleShearedPosition, sampleShearedUpDirection, sampleMacroField,
+            heightFraction, cloudCoverage, rayCoverageThreshold, pixelFootprintMeters, localStepMeters,
+            transmittance >= 0.015, shapeMipLevel, detailMipLevel, detailWeight, detailBillow
         );
         if (localDensity <= 0.002) {
             continue;
@@ -629,47 +685,100 @@ VolumetricCloudSample evaluateVolumetricCloudDeck3D(
         const float segmentOpticalDepth = localDensity * peakExtinctionPerMeter * localStepMeters * sampleHorizonFade;
         const float segmentTransmittance = exp(-segmentOpticalDepth);
         // Once transmittance drops below 0.004, further in-scattered radiance is strictly sub-LSB (< 0.4% weight);
-        // skip the 2-tap shadow + lighting work while continuing exact Beer-Lambert extinction down to 1e-7 so opaque
+        // skip the light-march & lighting work while continuing exact Beer-Lambert extinction down to 1e-7 so opaque
         // storm clouds fully block the daytime Solar disc and nighttime 1st-magnitude stars.
         if (transmittance >= 0.004) {
             const float segmentWeight = transmittance * (1.0 - segmentTransmittance);
-
-            // 2-tap sun-direction self-shadowing (near crease + deep core) reusing the 265-980 km macro field, 32 km
-            // mesoscale base, and local Coriolis rotation across the 0.67-2.2 km shadow offsets + Wrenninge (2013)
-            // multi-octave scatter + step-length-independent Schneider-Vos (2015) Beer-Powder edge.
-            const float3 shortShadowPosition = samplePosition + sunDirectionUnit * shadowStepShortMeters;
-            const float shortShadowRadiusMeters = length(shortShadowPosition);
-            const float shortShadowHeight = saturate((shortShadowRadiusMeters - innerRadiusMeters) * inverseThickness);
-            const float3 shortShadowSheared = rotateDirectionAroundSpinAxis(
-                shortShadowPosition / max(shortShadowRadiusMeters, 1.0), cosineShear, sineShear
-            );
-            const float shortShadowDensity = evaluateCloudShadowDensityFromMesoscale(
-                shortShadowSheared, sampleMacroField, mesoscaleCombinedField, shortShadowHeight,
-                rayCoverageThreshold, max(pixelFootprintMeters * 2.5, localStepMeters * 0.90)
-            );
-            const float3 longShadowPosition = samplePosition + sunDirectionUnit * shadowStepLongMeters;
-            const float longShadowRadiusMeters = length(longShadowPosition);
-            const float longShadowHeight = saturate((longShadowRadiusMeters - innerRadiusMeters) * inverseThickness);
-            const float longShadowDensity = evaluateCloudShadowDensityFromMesoscale(
-                sampleShearedDirection, sampleMacroField, mesoscaleCombinedField, longShadowHeight,
-                rayCoverageThreshold, 5500.0
-            );
+            const float3 stepDirectSunlight = lerp(activeSpan.startSunlight, activeSpan.endSunlight, spanFraction);
+            const float stepSunEnergy = max(stepDirectSunlight.x, max(stepDirectSunlight.y, stepDirectSunlight.z));
             const float undersideShadowRelief =
                 lerp(1.0, lerp(0.45, 1.0, smoothstep(0.0, 0.35, heightFraction)), lowSunUndersideFactor);
-            const float shadowOpticalDepth =
-                (shortShadowDensity * shadowStepShortMeters * 1.35 + longShadowDensity * shadowStepLongMeters * 0.65) *
-                peakExtinctionPerMeter * undersideShadowRelief;
-            const float characteristicOpticalDepth =
-                localDensity * peakExtinctionPerMeter * (0.12 * cloudThicknessMeters) + 0.5 * shadowOpticalDepth;
-            const float powderFactor = 1.0 - 0.68 * exp(-2.2 * characteristicOpticalDepth);
-            const float primaryScatter = exp(-shadowOpticalDepth) * powderFactor * primaryPhase;
-            const float secondaryScatter = 0.50 * exp(-0.26 * shadowOpticalDepth) * secondaryPhase;
-            const float deepConservativeScatter = 0.20 * exp(-0.07 * shadowOpticalDepth);
-            const float3 stepDirectSunlight = lerp(activeSpan.startSunlight, activeSpan.endSunlight, spanFraction);
 
-            const float heightAmbientFactor = 0.09 + 0.28 * pow(heightFraction, 0.80);
-            float3 localScattering =
-                stepDirectSunlight * (primaryScatter + secondaryScatter + deepConservativeScatter) +
+            float3 directCloudScattering = float3(0.0, 0.0, 0.0);
+            if (stepSunEnergy > 1.0e-5) {
+                // Branchless 2-tap L1-cached macro Sun light-march + 1-tap directional cauliflower detail relief
+                // carves 3D sunlit florets and shaded crevices across the entire cloud face and underside.
+                const float sunHeightSlope = dot(sampleUpDirection, sunDirectionUnit) * inverseThickness;
+                const float3 shearedSunDirection =
+                    rotateDirectionAroundSpinAxis(sunDirectionUnit, cosineShear, sineShear);
+                const float baseShadowMipLevel = shapeMipLevel + 0.9;
+                float shadowOpticalDepth = localDensity * (0.14 * cloudThicknessMeters);
+                float shadowReachMeters = 0.24 * cloudThicknessMeters;
+                float shadowTraveledMeters = 0.0;
+                [unroll]
+                for (int shadowTapIndex = 0; shadowTapIndex < 2; ++shadowTapIndex) {
+                    const float tapDistanceMeters = shadowTraveledMeters + shadowReachMeters * 0.72;
+                    const float shadowHeight = saturate(heightFraction + sunHeightSlope * tapDistanceMeters);
+                    const float shadowDensity = evaluateVolumetricCloudShadowDensity3D(
+                        cloudShapeVolume, sampleShearedPosition + shearedSunDirection * tapDistanceMeters,
+                        sampleShearedUpDirection, sampleMacroField, shadowHeight, cloudCoverage, rayCoverageThreshold,
+                        max(pixelFootprintMeters * (shadowTapIndex == 0 ? 2.0 : 3.8), localStepMeters * 0.85),
+                        localStepMeters, baseShadowMipLevel + float(shadowTapIndex) * 0.95
+                    );
+                    shadowOpticalDepth += shadowDensity * shadowReachMeters;
+                    shadowTraveledMeters += shadowReachMeters;
+                    shadowReachMeters *= 3.0;
+                }
+                float detailReliefGain = 1.0;
+                if (detailWeight > 0.05 && transmittance > 0.08) {
+                    // 1-tap L1-cached sunward Worley floret probe on the visible outer skin of cumulus clouds (C0-smooth
+                    // transmittance fade over [0.08, 0.24] prevents iso-transmittance contour steps): florets facing the
+                    // Sun catch crisp white/gold highlights while shadowed sides fall into 3D crevices.
+                    const float detailReliefWeight = detailWeight * smoothstep(0.08, 0.24, transmittance);
+                    const float sunwardDetailBillow = cloudDetailVolume.SampleLevel(
+                        (sampleShearedPosition + shearedSunDirection * 240.0) *
+                            volumetricCloudDetailInverseRepeatPerMeter,
+                        min(detailMipLevel + 0.25, 6.0)
+                    ).r;
+                    const float floretFacingSun = detailBillow - sunwardDetailBillow;
+                    shadowOpticalDepth += max(0.0, sunwardDetailBillow - 0.32) *
+                        (detailReliefWeight * 0.36 * cloudThicknessMeters * localDensity);
+                    detailReliefGain = clamp(1.0 + floretFacingSun * (0.82 * detailReliefWeight), 0.58, 1.42);
+                }
+                shadowOpticalDepth *= peakExtinctionPerMeter * undersideShadowRelief;
+                const float characteristicOpticalDepth =
+                    localDensity * peakExtinctionPerMeter * (0.12 * cloudThicknessMeters) + 0.45 * shadowOpticalDepth;
+                const float powderFactor = 1.0 - powderStrength * exp(-2.2 * characteristicOpticalDepth);
+                const float4 octaveTransmittance = exp(-shadowOpticalDepth * float4(1.0, 0.46, 0.21, 0.08));
+                const float4 octaveWeights = float4(powderFactor, 0.50, 0.25, 0.12);
+                directCloudScattering += stepDirectSunlight *
+                    (detailReliefGain * dot(octaveTransmittance * octaveWeights, sunWrenningePhases));
+            }
+
+            if (enableMoonlitClouds && stepSunEnergy < 0.08) {
+                const float moonHeightSlope = dot(sampleUpDirection, normalizedMoonDirection) * inverseThickness;
+                const float3 shearedMoonDirection =
+                    rotateDirectionAroundSpinAxis(normalizedMoonDirection, cosineShear, sineShear);
+                float moonShadowOpticalDepth = localDensity * (0.12 * cloudThicknessMeters);
+                float moonReachMeters = 0.22 * cloudThicknessMeters;
+                float moonTraveledMeters = 0.0;
+                const float baseMoonMipLevel = shapeMipLevel + 1.2;
+                [unroll]
+                for (int moonTapIndex = 0; moonTapIndex < 2; ++moonTapIndex) {
+                    const float tapDistanceMeters = moonTraveledMeters + moonReachMeters * 0.72;
+                    const float moonShadowHeight = saturate(heightFraction + moonHeightSlope * tapDistanceMeters);
+                    const float moonShadowDensity = evaluateVolumetricCloudShadowDensity3D(
+                        cloudShapeVolume, sampleShearedPosition + shearedMoonDirection * tapDistanceMeters,
+                        sampleShearedUpDirection, sampleMacroField, moonShadowHeight, cloudCoverage,
+                        rayCoverageThreshold, max(pixelFootprintMeters * 2.5, localStepMeters * 0.85),
+                        localStepMeters, baseMoonMipLevel + float(moonTapIndex) * 0.90
+                    );
+                    moonShadowOpticalDepth += moonShadowDensity * moonReachMeters;
+                    moonTraveledMeters += moonReachMeters;
+                    moonReachMeters *= 2.6;
+                }
+                moonShadowOpticalDepth *= peakExtinctionPerMeter * 1.35;
+                const float4 moonOctaveTransmittance = exp(-moonShadowOpticalDepth * float4(1.0, 0.44, 0.19, 0.07));
+                const float4 moonOctaveWeights = float4(0.95, 0.54, 0.28, 0.14);
+                const float twilightHandOff = 1.0 - smoothstep(0.01, 0.08, stepSunEnergy);
+                const float moonAmbientFill = 0.24 + 0.32 * heightFraction;
+                directCloudScattering += directLunarCloudTint *
+                    (effectiveLunarGain * twilightHandOff *
+                     (dot(moonOctaveTransmittance * moonOctaveWeights, moonWrenningePhases) + moonAmbientFill));
+            }
+
+            const float heightAmbientFactor = 0.055 + 0.29 * pow(heightFraction, 0.92);
+            float3 localScattering = directCloudScattering +
                 (skyAmbientTint * cloudTopDownPenetration * cloudTwilightWarmth) *
                     (heightAmbientFactor * diffuseSolarVisibility * solarLuminosityScale);
             if (hasThermalUnderglow) {

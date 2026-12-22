@@ -1,6 +1,7 @@
-// Cohesive headless Metal GPU atmosphere-optics verification suite (1315 lines): validates vacuum invariance, modern
+// Cohesive headless Metal GPU atmosphere-optics verification suite (1401 lines): validates vacuum invariance, modern
 // 1 bar N2 blue Rayleigh sky/limb, daytime starfield washout vs. vacuum/eclipse star visibility, opaque overcast star
-// and solar-disc extinction, 1440x900 daytime cloudy sky GPU frame budget, golden-hour sunset terrain reddening & sky
+// and solar-disc extinction, 1440x900 daytime cloudy sky GPU frame budget, overhead 3D Perlin-Worley cumulus contrast
+// with zero grain spikes, physical Moon-lit nocturnal volumetric clouds, golden-hour sunset terrain reddening & sky
 // stratification, C0 pitch == 0, elevated-flight cloud-base & cirrus outer/inner-tangent continuity, cloud-base &
 // cirrus altitude-crossing continuity, dual-crossing cumulus/cirrus depth ordering, terminator chromaticity smoothness,
 // zero-disc/zero-sun NaN safety, zero cloud-edge quadrature halo, zero horizon wood-grain vertical slicing, dense
@@ -608,8 +609,8 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
             // 9) Dual-span flight continuity probes: 4th shell boundary cloud-top altitude crossing (cloudTop +/- 5 m
             //    at pitch -2.05 deg), elevated 10 km flight second-span onset (pitch -3.06 deg, yaw 150 deg), and
             //    exact +/-5e-6 rad volumetric cloud-base inner tangent straddle at cloud-top altitude during
-            //    post-sunset alpenglow (yaw 105 deg; tighter than cirrus because 2.6 km thick clouds lose ~33 km of
-            //    physical sqrt(eps) chord length at +/-1.2e-4 rad).
+            //    post-sunset alpenglow on an active Perlin-Worley cloud bank (yaw 115 deg; tighter than cirrus because
+            //    2.6 km thick clouds lose ~33 km of physical sqrt(eps) chord length at +/-1.2e-4 rad).
             auto opaqueOvercastOptics = cloudsOnlyModernOptics;
             opaqueOvercastOptics.cloudDeckAltitudeCoverageAndExtinction.z = 1.0f;
             opaqueOvercastOptics.cloudDeckAltitudeCoverageAndExtinction.w = 0.025f;
@@ -624,7 +625,7 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                 true, cloudTopAltitudeMeters + 5.0, 20.0 * std::numbers::pi / 180.0, -2.05 * std::numbers::pi / 180.0);
             const auto elevatedSecondSpanOnsetExplorer = makeTestSurfaceExplorer(
                 true, 10'000.0, 150.0 * std::numbers::pi / 180.0, -3.06 * std::numbers::pi / 180.0);
-            constexpr double cloudInnerAzimuthRadians = 105.0 * std::numbers::pi / 180.0;
+            constexpr double cloudInnerAzimuthRadians = 115.0 * std::numbers::pi / 180.0;
             const auto cloudInnerReferenceExplorer =
                 makeTestSurfaceExplorer(true, cloudTopAltitudeMeters, cloudInnerAzimuthRadians, 0.0);
             const auto cloudInnerReferenceView = engine::surfaceExplorer::readSurfaceExplorerView(
@@ -810,6 +811,36 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                                    })
                     : PresentedFrame::Surface{nullptr, SDL_DestroySurface};
             surfaceRenderer.finishSubmission(static_cast<bool>(lowOrbitVacuumPlanetOccluderFrame));
+
+            // 10) 3D Perlin-Worley volumetric cloud interactivity & quality probes:
+            //     - Overhead daytime cumulus at Alt 12 m must exhibit genuine sculptural cauliflower luminance contrast
+            //       while producing zero single-pixel dither grain spikes.
+            //     - Full-Moon nocturnal volumetric clouds must brighten into cool silver-blue moonlight relative to
+            //       an identical moonless night while remaining genuinely nocturnal.
+            const auto overheadCumulusExplorer = makeTestSurfaceExplorer(true, 12.0, 0.35, 0.28);
+            const auto overheadCumulusDayFrame =
+                renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, overheadCumulusExplorer,
+                                               brightRelief, daySunLayout, modernEarthState, modernOptics);
+            auto moonlessNightLayout = nightSunLayout;
+            moonlessNightLayout.moonDirectionAndAngularRadius = {0.0f, 0.0f, 0.0f, 0.0f};
+            moonlessNightLayout.moonSunwardDirectionAndIrradianceScale = {0.0f, 0.0f, 0.0f, 0.0f};
+            // Place a real un-eclipsed ~98%-lit gibbous/full Moon high (+50 deg elevation, well off Earth's shadow
+            // cone and above the rowY = 64..112 cloud patch) via buildRealisticSpaceSkyLayoutWithSun so
+            // solarDiscAndEclipseModes.z == 0.0f and lunar illumination is genuinely un-eclipsed. Also render the
+            // anti-solar total-lunar-eclipse nightSunLayout (Moon at +53 deg elevation in Earth's umbra) as an
+            // independent control proving a lunar eclipse physically dims moonlit clouds.
+            const glm::dvec3 forwardMoonDirection = glm::normalize(glm::dvec3{0.22, 0.77, -0.60});
+            const auto moonlitNightLayout =
+                buildRealisticSpaceSkyLayoutWithSun({0.0, -0.80, 0.60}, false, forwardMoonDirection * 384'400'000.0);
+            const auto moonlessNightCloudsFrame = renderSurfaceSkyWithAtmosphere(
+                headless, surfaceRenderer, skyTextures, overheadCumulusExplorer, brightRelief, moonlessNightLayout,
+                modernEarthState, cloudsOnlyModernOptics);
+            const auto moonlitNightCloudsFrame = renderSurfaceSkyWithAtmosphere(
+                headless, surfaceRenderer, skyTextures, overheadCumulusExplorer, brightRelief, moonlitNightLayout,
+                modernEarthState, cloudsOnlyModernOptics);
+            const auto eclipsedMoonNightCloudsFrame =
+                renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, overheadCumulusExplorer,
+                                               brightRelief, nightSunLayout, modernEarthState, cloudsOnlyModernOptics);
             const double clearSkyMillisecondsPerFrame =
                 measureCloudySkyFrameMilliseconds(headless, surfaceRenderer, skyTextures, cloudyBudgetExplorer,
                                                   daySunLayout, modernEarthState, clearModernOptics);
@@ -847,7 +878,8 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                 opaqueOvercastNightFrame && opaqueOvercastSunFrame && cloudTopBelowFrame && cloudTopAboveFrame &&
                 elevatedSecondSpanOnsetFrame && cloudInnerClearFrame && cloudInnerAboveFrame && cloudInnerBelowFrame &&
                 lowOrbitAntiSolarLimbFrame && fourteenKilometerLimbFrame && climbBelowFifteenFrame &&
-                climbAboveFifteenFrame && lowOrbitVacuumPlanetOccluderFrame) {
+                climbAboveFifteenFrame && lowOrbitVacuumPlanetOccluderFrame && overheadCumulusDayFrame &&
+                moonlessNightCloudsFrame && moonlitNightCloudsFrame && eclipsedMoonNightCloudsFrame) {
                 const auto vacuumPatch = measureSurfacePatchColor(*vacuumSky, 100, 40, 120, 80);
                 const auto modernPatch = measureSurfacePatchColor(*modernSky, 100, 40, 120, 80);
                 const auto eclipsedPatch = measureSurfacePatchColor(*eclipsedModernSky, 100, 40, 120, 80);
@@ -1040,6 +1072,47 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                 const int opaqueOvercastNightStarSpikeCount = countSinglePixelStarSpikes(*opaqueOvercastNightFrame);
                 const int lowOrbitSolidDiscStarSpikeCount =
                     countSinglePixelStarSpikes(*lowOrbitVacuumPlanetOccluderFrame);
+                // Measure overhead cumulus sky rows strictly above the horizon (rowY = 12..135 at pitch +16 deg) so
+                // foreground terrain voxels below rowY = 148 never mix into the sky grain count.
+                int overheadCumulusStarSpikeCount = 0;
+                for (int rowY = 12; rowY < 135; ++rowY) {
+                    for (int columnX = 12; columnX < 308; ++columnX) {
+                        const double centerLuminance =
+                            measureSurfacePatchColor(*overheadCumulusDayFrame, columnX, rowY, 1, 1).meanLuminance;
+                        const double neighborAverageLuminance =
+                            0.25 *
+                            (measureSurfacePatchColor(*overheadCumulusDayFrame, columnX - 1, rowY, 1, 1).meanLuminance +
+                             measureSurfacePatchColor(*overheadCumulusDayFrame, columnX + 1, rowY, 1, 1).meanLuminance +
+                             measureSurfacePatchColor(*overheadCumulusDayFrame, columnX, rowY - 1, 1, 1).meanLuminance +
+                             measureSurfacePatchColor(*overheadCumulusDayFrame, columnX, rowY + 1, 1, 1).meanLuminance);
+                        if (centerLuminance - neighborAverageLuminance > 6.0) {
+                            ++overheadCumulusStarSpikeCount;
+                        }
+                    }
+                }
+                double overheadCumulusMeanLuminance = 0.0;
+                double overheadCumulusSquaredLuminance = 0.0;
+                int overheadCumulusPixelCount = 0;
+                for (int rowY = 24; rowY < 116; ++rowY) {
+                    for (int columnX = 24; columnX < 296; ++columnX) {
+                        const double pixelLuminance =
+                            measureSurfacePatchColor(*overheadCumulusDayFrame, columnX, rowY, 1, 1).meanLuminance;
+                        overheadCumulusMeanLuminance += pixelLuminance;
+                        overheadCumulusSquaredLuminance += pixelLuminance * pixelLuminance;
+                        ++overheadCumulusPixelCount;
+                    }
+                }
+                overheadCumulusMeanLuminance /= static_cast<double>(std::max(overheadCumulusPixelCount, 1));
+                const double overheadCumulusLuminanceVariance = std::max(
+                    0.0, overheadCumulusSquaredLuminance / static_cast<double>(std::max(overheadCumulusPixelCount, 1)) -
+                             overheadCumulusMeanLuminance * overheadCumulusMeanLuminance);
+                const double overheadCumulusStandardDeviation = std::sqrt(overheadCumulusLuminanceVariance);
+                const auto moonlessNightCloudsPatch =
+                    measureSurfacePatchColor(*moonlessNightCloudsFrame, 80, 64, 160, 48);
+                const auto moonlitNightCloudsPatch =
+                    measureSurfacePatchColor(*moonlitNightCloudsFrame, 80, 64, 160, 48);
+                const auto eclipsedMoonNightCloudsPatch =
+                    measureSurfacePatchColor(*eclipsedMoonNightCloudsFrame, 80, 64, 160, 48);
                 // Sample vertical limb band above the curved horizon (rows y = 90..99, tangAlt ~ +18..+1 km):
                 // verify every sunlit Rayleigh limb row remains cool blue (meanBlue > meanRed, zero orange arc
                 // inversion) and transitions smoothly across the geometric horizon at both 150 km and 14 km.
@@ -1153,6 +1226,8 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                     "cloudInnerTan=(inSig=%.1f inColMaxRgbDelta=%.2f) "
                     "lowOrbitLimb=(peakB=%.1f maxR/B=%.2f horRows=%.1f,%.1f,%.1f jump=%.1f hor14kmJump=%.1f "
                     "climb15kmDelta=%.1f discStars=%d) "
+                    "cumulus3D=(std=%.1f spikes=%d moonlessL=%.2f moonlit=(R=%.2f,B=%.2f,L=%.2f) eclipsedMoonL=%.2f "
+                    "moonEclipseMode=%.1f/%.1f) "
                     "skyGpu1440=(clear=%.3fms modern=%.3fms hadean=%.3fms) zeroDiscL=%.1f "
                     "cpuSunT=(%.4f,%.4f,%.4f)\n",
                     sunsetTerrainPatch.meanRed, sunsetTerrainPatch.meanGreen, sunsetTerrainPatch.meanBlue,
@@ -1176,7 +1251,12 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                     cloudInnerPerColumnMaximumDelta, lowOrbitLimbPeakBlue, lowOrbitLimbMaximumRedOverBlue,
                     lowOrbitHorizonRow98.meanLuminance, lowOrbitHorizonRow99.meanLuminance,
                     lowOrbitHorizonRow100.meanLuminance, lowOrbitHorizonStepJump, fourteenKilometerHorizonJump,
-                    climbFifteenKilometerDelta, lowOrbitSolidDiscStarSpikeCount, clearSkyMillisecondsPerFrame,
+                    climbFifteenKilometerDelta, lowOrbitSolidDiscStarSpikeCount, overheadCumulusStandardDeviation,
+                    overheadCumulusStarSpikeCount, moonlessNightCloudsPatch.meanLuminance,
+                    moonlitNightCloudsPatch.meanRed, moonlitNightCloudsPatch.meanBlue,
+                    moonlitNightCloudsPatch.meanLuminance, eclipsedMoonNightCloudsPatch.meanLuminance,
+                    static_cast<double>(moonlitNightLayout.solarDiscAndEclipseModes.z),
+                    static_cast<double>(nightSunLayout.solarDiscAndEclipseModes.z), clearSkyMillisecondsPerFrame,
                     modernCloudySkyMillisecondsPerFrame, hadeanCloudySkyMillisecondsPerFrame,
                     zeroDiscPatch.meanLuminance, cpuSunsetTransmittance.x, cpuSunsetTransmittance.y,
                     cpuSunsetTransmittance.z);
@@ -1277,7 +1357,13 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                     cloudInnerPerColumnMaximumDelta < 3.5 && lowOrbitLimbPeakBlue > 90.0 &&
                     lowOrbitLimbMaximumRedOverBlue < 0.92 && lowOrbitHorizonStepJump < 16.0 &&
                     fourteenKilometerHorizonJump < 16.0 && climbFifteenKilometerDelta < 4.0 &&
-                    lowOrbitSolidDiscStarSpikeCount == 0 && modernCloudySkyMillisecondsPerFrame < 4.5 &&
+                    lowOrbitSolidDiscStarSpikeCount == 0 && overheadCumulusStandardDeviation >= 6.0 &&
+                    overheadCumulusStarSpikeCount == 0 && moonlitNightLayout.solarDiscAndEclipseModes.z == 0.0f &&
+                    nightSunLayout.solarDiscAndEclipseModes.z > 0.5f &&
+                    moonlitNightCloudsPatch.meanLuminance > moonlessNightCloudsPatch.meanLuminance + 3.0 &&
+                    moonlitNightCloudsPatch.meanBlue > moonlessNightCloudsPatch.meanBlue + 2.5 &&
+                    moonlitNightCloudsPatch.meanLuminance > eclipsedMoonNightCloudsPatch.meanLuminance + 2.0 &&
+                    moonlitNightCloudsPatch.meanLuminance < 35.0 && modernCloudySkyMillisecondsPerFrame < 4.5 &&
                     hadeanCloudySkyMillisecondsPerFrame < 4.5 &&
                     vacuumOptics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry.z == 0.0f &&
                     pureCarbonDioxideOptics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry.z == 0.0f &&

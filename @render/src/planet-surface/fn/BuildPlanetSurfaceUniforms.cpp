@@ -126,12 +126,14 @@ PlanetSurfaceSkyUniforms buildPlanetSurfaceSkyUniforms(
     const double safeRadiusMeters = std::max(radiusMeters, 1.0);
     const double minimumSurfaceOccluderRadiusMeters = std::clamp(
         safeRadiusMeters + minimumTerrainElevationMeters - (relief != nullptr ? 250.0 : 0.0), 1.0, safeRadiusMeters);
+    const float lunarDisplayIrradianceScale =
+        options.daylightEnabled ? evaluateLocalLunarDirectionAndIrradiance(skyLayout, explorer).w : 0.0f;
     return PlanetSurfaceSkyUniforms{
         .worldLookAndExposure = {glm::vec3(engine::surfaceExplorer::surfaceDirectionToWorld(explorer, view.look)),
                                  cameraExposureScale},
         .worldRight = {glm::vec3(engine::surfaceExplorer::surfaceDirectionToWorld(explorer, view.right)) *
                            tangentHalfAngle * aspectRatio,
-                       0.0f},
+                       lunarDisplayIrradianceScale},
         .worldUp = {glm::vec3(engine::surfaceExplorer::surfaceDirectionToWorld(explorer, viewUp)) * tangentHalfAngle,
                     0.0f},
         .observerPositionMeters = {glm::vec3(engine::surfaceExplorer::surfaceDirectionToWorld(explorer,
