@@ -9,7 +9,6 @@
 #include "column-impacts/schema/ColumnImpactApplicationWorkspace.hpp"
 #include "column-impacts/schema/ColumnImpactStepSummary.hpp"
 #include "column-impacts/schema/ProjectileMaterialComposition.hpp"
-#include "column-thermal/fn/ColumnThermalSolver.hpp"
 #include "crustal-impacts/fn/AccumulateImpactCraterSample.hpp"
 #include "crustal-impacts/fn/BolideImpactPhysics.hpp"
 #include "crustal-impacts/fn/CollectImpactFootprintCells.hpp"
@@ -22,6 +21,7 @@
 #include "planet-columns/fn/ColumnCrustProperties.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
+#include "rheology/fn/MeltMobility.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
@@ -52,7 +52,7 @@ inline void refreshColumnThermalStateAfterImpact(planetColumns::PlanetColumns& c
         // toward crustal melt temperature only as the column remelts above lock-up, eliminating discontinuous cliffs
         // at phi = 0.40 while keeping cold sub-solidus columns free of false Pratt thermal uplift.
         if (crustShockHeatAddedJoules > 0.0) {
-            const double meltMobility = columnThermal::smoothMeltMobilityFactor(inverted.liquidFraction);
+            const double meltMobility = rheology::smoothMeltMobilityFactor(inverted.liquidFraction);
             const double currentSkin = columns.surfaceTemperatureKelvin[cellIndex];
             const double targetSkin =
                 currentSkin + meltMobility * std::max(0.0, columns.crustTemperatureKelvin[cellIndex] - currentSkin);

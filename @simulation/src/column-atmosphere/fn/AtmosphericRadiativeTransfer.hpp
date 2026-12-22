@@ -3,6 +3,7 @@
 // albedo, North meridional transport, and exact Dalton mole-fraction partial pressures.
 #pragma once
 
+#include "atmosphere-state/fn/AtmosphericRayleighOptics.hpp"
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
 #include "column-atmosphere/fn/EquilibrateAtmosphericVaporPhases.hpp"
 #include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
@@ -231,14 +232,11 @@ namespace derivean::simulation::columnAtmosphere {
     // 1. Two-stream molecular Rayleigh backscattering weighted by exact Dalton mole fractions (Lacis & Hansen 1974;
     //    Sneep & Ubachs 2005), attenuated smoothly by near-IR H2O shortwave solar absorption in thick steam
     //    atmospheres (Goldblatt et al. 2013; Kopparapu et al. 2013) to enable true Venus-insolation runaway greenhouse.
-    const double relativeRayleighCrossSection = nitrogenMoleFraction * nitrogenRelativeRayleighCrossSection +
-                                                carbonDioxideMoleFraction * carbonDioxideRelativeRayleighCrossSection +
-                                                waterVaporMoleFraction * waterVaporRelativeRayleighCrossSection +
-                                                silicateVaporMoleFraction * silicateVaporRelativeRayleighCrossSection;
     const double rayleighColumnOpticalDepth =
-        earthReferenceRayleighOpticalDepthAtFiveHundredNanometers * totalPressureBars *
-        (earthReferenceSurfaceGravityMetersPerSecondSquared / gravity) *
-        (earthReferenceAirMolarMassKilogramsPerMole / meanMolarMass) * relativeRayleighCrossSection;
+        earthReferenceRayleighOpticalDepthAtFiveHundredNanometers *
+        atmosphereState::computeRayleighColumnMultiplier(effectiveTotalPressure, gravity, meanMolarMass,
+                                                         nitrogenMoleFraction, carbonDioxideMoleFraction,
+                                                         waterVaporMoleFraction, silicateVaporMoleFraction);
     const double waterColumnMassPerSquareMeter = effectiveWaterVaporMass / effectiveSurfaceAreaSquareMeters;
     const double waterShortwaveRayleighTransmission =
         1.0 - 0.45 * std::sqrt(waterColumnMassPerSquareMeter / (waterColumnMassPerSquareMeter + 2500.0));

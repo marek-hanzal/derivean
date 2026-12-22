@@ -8,7 +8,7 @@
 
 #include "column-flexure/constant/ColumnFlexureConstants.hpp"
 #include "column-flexure/fn/EffectiveElasticThickness.hpp"
-#include "column-tectonics/fn/CompactTectonicsGeometry.hpp"
+#include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
@@ -53,7 +53,7 @@ struct TrenchFlexuralLoadWorkspace {
 // of the moment dipole (sum d_k = 0), and exact first moment (sum d_k * s_k = 1) across all Voronoi resolutions.
 inline void accumulateResolutionIndependentTrenchLoad(const planetColumns::PlanetColumns& columns,
                                                       const world::voronoiSphere::VoronoiSphereGrid& grid,
-                                                      const columnTectonics::CompactTectonicsGeometry& compactGeometry,
+                                                      const planetColumns::CompactColumnGridGeometry& compactGeometry,
                                                       std::uint32_t trenchCell, double trenchElasticThicknessMeters,
                                                       double gravityMetersPerSecondSquared, double planetRadiusMeters,
                                                       TrenchFlexuralLoadWorkspace& workspace,

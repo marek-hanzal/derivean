@@ -4,7 +4,6 @@
 #pragma once
 
 #include "column-impacts/schema/ProjectileMaterialComposition.hpp"
-#include "column-thermal/fn/ColumnThermalSolver.hpp"
 #include "crustal-impacts/fn/BolideImpactPhysics.hpp"
 #include "crustal-impacts/schema/ImpactCraterCatalog.hpp"
 #include "crustal-impacts/schema/PhysicalBolideImpactEvent.hpp"
@@ -12,6 +11,7 @@
 #include "planet-columns/fn/ColumnCrustProperties.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
+#include "rheology/fn/MeltMobility.hpp"
 #include "rheology/fn/ShearViscosity.hpp"
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
@@ -55,7 +55,7 @@ namespace derivean::simulation::columnImpacts {
     }
     const auto bulk = planetColumns::computeColumnCrustBulkProperties(columns, cellIndex);
     const auto phase = planetColumns::computeCrustPhaseProperties(bulk.felsicMassFraction, bulk.ironMassFraction);
-    const double fluidMobility = columnThermal::smoothMeltMobilityFactor(columns.surfaceLiquidFraction[cellIndex]);
+    const double fluidMobility = rheology::smoothMeltMobilityFactor(columns.surfaceLiquidFraction[cellIndex]);
     return crustalImpacts::computeSolidCrustCompetenceFactor(columns.surfaceTemperatureKelvin[cellIndex],
                                                              phase.solidusTemperatureKelvin,
                                                              phase.liquidusTemperatureKelvin, fluidMobility);
@@ -101,8 +101,7 @@ inline void resolveColumnAtmosphericEntryProfile(const planetColumns::PlanetColu
     target.structuralLiquidusTemperatureKelvin = phase.liquidusTemperatureKelvin;
     target.targetSpecificHeatJoulesPerKilogramKelvin = phase.specificHeatJoulesPerKilogramKelvin;
     target.targetLatentHeatJoulesPerKilogram = phase.latentHeatJoulesPerKilogram;
-    target.surfaceFluidMobilityFactor =
-        columnThermal::smoothMeltMobilityFactor(columns.surfaceLiquidFraction[cellIndex]);
+    target.surfaceFluidMobilityFactor = rheology::smoothMeltMobilityFactor(columns.surfaceLiquidFraction[cellIndex]);
     target.lithosphereThicknessMeters = columns.lithosphereThicknessMeters[cellIndex];
     target.localPlasticDamage =
         cellIndex < columns.brittleDamage.size() ? std::clamp(columns.brittleDamage[cellIndex], 0.0, 1.0) : 0.0;
@@ -169,7 +168,7 @@ inline void resolveColumnAtmosphericEntryProfile(const planetColumns::PlanetColu
             skinTemperatureKelvin + crustDepthFraction * (interiorCrustTemperatureKelvin - skinTemperatureKelvin);
     }
     const double crustFlowPressurePascals = hostDensity * gravityMetersPerSecondSquared * crustFlowDepthMeters;
-    const double fluidMobility = columnThermal::smoothMeltMobilityFactor(columns.surfaceLiquidFraction[cellIndex]);
+    const double fluidMobility = rheology::smoothMeltMobilityFactor(columns.surfaceLiquidFraction[cellIndex]);
     const double crustViscosityPascalSeconds = crustalImpacts::computeCrustalRelaxationViscosityPascalSeconds(
         bulk.felsicMassFraction, bulk.ironMassFraction, crustFlowPressurePascals, crustFlowTemperatureKelvin,
         phase.solidusTemperatureKelvin, phase.liquidusTemperatureKelvin, fluidMobility);

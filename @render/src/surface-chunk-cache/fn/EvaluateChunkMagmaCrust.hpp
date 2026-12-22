@@ -136,14 +136,13 @@ sampleStaticPlanetaryDualStageWithMagmaCrust(
     const engine::surfaceExplorer::SurfaceRelief& relief,
     const engine::surfaceExplorer::PlanetarySurfaceRelief& planetary, glm::dvec3 surfaceDirectionUnit,
     std::uint32_t& hintTriangleIndex, engine::surfaceExplorer::PlanetaryCascadeEvaluationMode evaluationMode,
-    bool cacheOnlyNonBlocking, engine::surfaceExplorer::PlanetaryCascadeTileFootprint* tileFootprint,
-    bool usesReliefOverlay, const ChunkMagmaCrustContext& crustContext, double filterWidthMeters,
-    bool includeDepositedBolideVoxels, bool& appliedAnyMagmaCrustInOut,
+    bool cacheOnlyNonBlocking, bool usesReliefOverlay, const ChunkMagmaCrustContext& crustContext,
+    double filterWidthMeters, bool includeDepositedBolideVoxels, bool& appliedAnyMagmaCrustInOut,
     const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters = nullptr,
     bool elevationOnly = false,
     const engine::surfaceExplorer::SingleDelaunayTriangleRegion* singleTriangleRegion = nullptr) {
     auto dualSample = engine::surfaceExplorer::samplePlanetarySurfaceDualStageWithHint(
-        planetary, surfaceDirectionUnit, hintTriangleIndex, evaluationMode, cacheOnlyNonBlocking, tileFootprint,
+        planetary, surfaceDirectionUnit, hintTriangleIndex, evaluationMode, cacheOnlyNonBlocking, nullptr,
         regionalImpactCraters, elevationOnly, singleTriangleRegion, filterWidthMeters);
     const bool hasLiveFlowOverlay = usesReliefOverlay && relief.localFlow && !relief.localFlow->ambientOnly &&
                                     engine::surfaceExplorer::hasValidLocalSurfaceFlowSnapshot(*relief.localFlow);

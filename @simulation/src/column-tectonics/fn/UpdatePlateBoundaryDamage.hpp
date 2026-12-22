@@ -3,9 +3,10 @@
 #include "column-fracture/constant/ColumnFractureConstants.hpp"
 #include "column-fracture/fn/ByerleeLithosphereStrength.hpp"
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
-#include "column-thermal/fn/ColumnThermalSolver.hpp"
+#include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
+#include "rheology/fn/MeltMobility.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
@@ -34,7 +35,7 @@ inline void updateAdvectedPlateDamage(planetColumns::PlanetColumns& columns,
         cellCount, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                 const double solidFraction =
-                    1.0 - columnThermal::smoothMeltMobilityFactor(columns.surfaceLiquidFraction[cellIndex]);
+                    1.0 - rheology::smoothMeltMobilityFactor(columns.surfaceLiquidFraction[cellIndex]);
                 const double solidRamp = std::clamp((solidFraction - 0.15) / 0.20, 0.0, 1.0);
                 const double solidDamageGate = solidRamp * solidRamp * (3.0 - 2.0 * solidRamp);
                 const double brittleThickness = columnFracture::computeBrittleLithosphereThicknessMeters(
@@ -104,7 +105,7 @@ inline void updateAdvectedPlateDamage(planetColumns::PlanetColumns& columns,
                 const double cratonSutureRate =
                     (keelFraction * keelFraction * activitySuppression) / cratonicSutureHealingTimescaleSeconds;
                 const double partialMeltAnnealingRate =
-                    (1.0 - solidDamageGate) / columnThermal::moltenLithosphereErosionTimescaleSeconds;
+                    (1.0 - solidDamageGate) / planetColumns::moltenLithosphereErosionTimescaleSeconds;
 
                 const auto evaluateThermalHealSeconds = [&](double damageValue) noexcept -> double {
                     const double clampedDamage = std::clamp(damageValue, 0.0, 1.0);

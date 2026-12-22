@@ -1,6 +1,7 @@
 #pragma once
 
-#include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
+#include "atmosphere-state/constant/AtmosphereConstants.hpp"
+#include "chronology/constant/JulianTime.hpp"
 #include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
 
@@ -86,13 +87,26 @@ inline constexpr double planetaryHydrationFreezingLowerTemperatureKelvin = 253.1
 inline constexpr double planetaryHydrationFreezingUpperTemperatureKelvin = 273.15;
 inline constexpr double planetaryHydrationSupercriticalTransitionWidthKelvin = 60.0;
 inline constexpr double planetaryHydrationSupercriticalUpperTemperatureKelvin =
-    columnAtmosphere::waterCriticalPointTemperatureKelvin;
+    atmosphereState::waterCriticalPointTemperatureKelvin;
 inline constexpr double planetaryHydrationSupercriticalLowerTemperatureKelvin =
     planetaryHydrationSupercriticalUpperTemperatureKelvin - planetaryHydrationSupercriticalTransitionWidthKelvin;
 
 // Cratonic keel compositional density deficit reconciled with Schutt & Lesher (2006) & Jordan (1978) in
 // docs/credits.md (~30 kg/m^3, within 14..38 kg/m^3 Fe-depletion range).
 inline constexpr double cratonicKeelDensityDeficitKilogramsPerCubicMeter = 30.0;
+
+// Cratonic keel dehydration and viscosity stiffening characteristic scale (Lenardic, Moresi & Muhlhaus 2003, JGR 108,
+// 2303; Burov & Diament 1995): shared by plate-tectonic craton stiffening and continental elastic-core flexure.
+inline constexpr double cratonicKeelStiffeningScaleMeters = 60'000.0;
+
+// Bourdin-Francfort-Marigo (2000, 2008) AT1 phase-field plate-boundary regularization length l_0 = 90 km: distributes
+// flexural trench/orogen damage transitions smoothly across ~150-220 km boundary belts (~1-2 L6 cells, matching
+// terrestrial plate-boundary widths) without triggering sideways viscous halo broadening or 1-pixel knife cliffs.
+inline constexpr double plateBoundaryPhaseFieldWidthMeters = 90'000.0;
+
+// Thermal remelting timescale for smooth lithosphere thinning and partial-melt damage annealing above rheological
+// lock-up (~10 kyr convective erosion).
+inline constexpr double moltenLithosphereErosionTimescaleSeconds = 1.0e4 * chronology::secondsPerJulianYear;
 
 // Intentional simplification (replaces magma-ocean crystallization fractional differentiation): initial uniform
 // primordial mafic crust thickness of 7.0 km matching global oceanic basalt mean (White, McKenzie & O'Nions 1992).

@@ -1,5 +1,5 @@
 // Cohesive mixed-precision single-precision 2x2 tangent-block multigrid smoothers, fused
-// residual+restriction+preSmooth, and fused postSmooth+unscale+CompensatedSum dot kernels (~350 lines) using Google
+// residual+restriction+preSmooth, and fused postSmooth+unscale+CompensatedSum dot kernels (358 lines) using Google
 // Highway SIMD (docs/credits.md): register-only pairwise lane reductions, L4+ adaptive parallelism, and bitwise 1T ==
 // NT determinism.
 #include "spherical-multigrid/fn/SmoothTangentBlockLevel.hpp"
@@ -94,6 +94,24 @@ void relaxBlockGaussSeidelCell(std::size_t cell, const std::uint32_t* rowOffsets
     solutionData[cell * 2U + 1U] = inverse[2] * sumEast + inverse[3] * sumNorth;
 }
 
+inline void computeDampedBlockJacobiCellUpdate(std::size_t cell, const Block2x2Float* diagonals,
+                                               const std::uint32_t* rowOffsets, const std::uint32_t* neighbors,
+                                               const Block2x2Float* offDiagonals, const Block2x2Float* inverseDiagonals,
+                                               const float* rightHandSideData, const float* solutionData,
+                                               float dampingFactor, float& updatedEastOut,
+                                               float& updatedNorthOut) noexcept {
+    float productEast = 0.0F;
+    float productNorth = 0.0F;
+    computeBlockRowProduct(cell, diagonals, rowOffsets, neighbors, offDiagonals, solutionData, productEast,
+                           productNorth);
+    const float residualEast = rightHandSideData[cell * 2U] - productEast;
+    const float residualNorth = rightHandSideData[cell * 2U + 1U] - productNorth;
+    const Block2x2Float& inverse = inverseDiagonals[cell];
+    updatedEastOut = solutionData[cell * 2U] + dampingFactor * (inverse[0] * residualEast + inverse[1] * residualNorth);
+    updatedNorthOut =
+        solutionData[cell * 2U + 1U] + dampingFactor * (inverse[2] * residualEast + inverse[3] * residualNorth);
+}
+
 template <typename WriteCellOutput>
 void runFusedBlockPostSmoothPass(const ScaledFloatTangentBlockMatrix& matrix, std::span<const float> rightHandSide,
                                  std::span<const float> currentSolution, float dampingFactor,
@@ -109,17 +127,11 @@ void runFusedBlockPostSmoothPass(const ScaledFloatTangentBlockMatrix& matrix, st
     dispatchBlockSmootherChunks(
         matrix.cellCount, workQueue, [&](std::size_t chunkIndex, std::size_t beginCell, std::size_t endCell) noexcept {
             for (std::size_t cell = beginCell; cell < endCell; ++cell) {
-                float productEast = 0.0F;
-                float productNorth = 0.0F;
-                computeBlockRowProduct(cell, diagonals, rowOffsets, neighbors, offDiagonals, solutionData, productEast,
-                                       productNorth);
-                const float residualEast = rightHandSideData[cell * 2U] - productEast;
-                const float residualNorth = rightHandSideData[cell * 2U + 1U] - productNorth;
-                const Block2x2Float& inverse = inverseDiagonals[cell];
-                const float updatedEast =
-                    solutionData[cell * 2U] + dampingFactor * (inverse[0] * residualEast + inverse[1] * residualNorth);
-                const float updatedNorth = solutionData[cell * 2U + 1U] +
-                                           dampingFactor * (inverse[2] * residualEast + inverse[3] * residualNorth);
+                float updatedEast = 0.0F;
+                float updatedNorth = 0.0F;
+                computeDampedBlockJacobiCellUpdate(cell, diagonals, rowOffsets, neighbors, offDiagonals,
+                                                   inverseDiagonals, rightHandSideData, solutionData, dampingFactor,
+                                                   updatedEast, updatedNorth);
                 writeCellOutput(chunkIndex, cell, updatedEast, updatedNorth);
             }
         });
@@ -317,17 +329,11 @@ void applyBlockPostSmoothAndUnscaleToDouble(const ScaledFloatTangentBlockMatrix&
             [&](std::size_t chunkIndex, std::size_t beginCell, std::size_t endCell) noexcept {
                 world::CompensatedSum localInnerProduct{};
                 for (std::size_t cell = beginCell; cell < endCell; ++cell) {
-                    float productEast = 0.0F;
-                    float productNorth = 0.0F;
-                    computeBlockRowProduct(cell, diagonals, rowOffsets, neighbors, offDiagonals, solutionData,
-                                           productEast, productNorth);
-                    const float residualEast = rightHandSideData[cell * 2U] - productEast;
-                    const float residualNorth = rightHandSideData[cell * 2U + 1U] - productNorth;
-                    const Block2x2Float& inverse = inverseDiagonals[cell];
-                    const float updatedEast = solutionData[cell * 2U] +
-                                              dampingFactor * (inverse[0] * residualEast + inverse[1] * residualNorth);
-                    const float updatedNorth = solutionData[cell * 2U + 1U] +
-                                               dampingFactor * (inverse[2] * residualEast + inverse[3] * residualNorth);
+                    float updatedEast = 0.0F;
+                    float updatedNorth = 0.0F;
+                    computeDampedBlockJacobiCellUpdate(cell, diagonals, rowOffsets, neighbors, offDiagonals,
+                                                       inverseDiagonals, rightHandSideData, solutionData, dampingFactor,
+                                                       updatedEast, updatedNorth);
                     const double doubleEast = outputScale * static_cast<double>(updatedEast);
                     const double doubleNorth = outputScale * static_cast<double>(updatedNorth);
                     destination[cell * 2U] = doubleEast;

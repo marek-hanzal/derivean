@@ -4,7 +4,7 @@
 // invariants with bitwise 1T == NT parity.
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
 
-#include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
+#include "atmosphere-state/constant/AtmosphereConstants.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
@@ -680,17 +680,17 @@ void accumulatePlanetColumnBalanceChunks(const PlanetColumns& columns, std::size
             }
         } else {
             const double waterMoles =
-                atmosphere.atmosphericWaterVaporMassKilograms / columnAtmosphere::waterMolarMassKilogramsPerMole;
+                atmosphere.atmosphericWaterVaporMassKilograms / atmosphereState::waterMolarMassKilogramsPerMole;
             const double carbonDioxideMoles = atmosphere.atmosphericCarbonDioxideMassKilograms /
-                                              columnAtmosphere::carbonDioxideMolarMassKilogramsPerMole;
+                                              atmosphereState::carbonDioxideMolarMassKilogramsPerMole;
             const double nitrogenMoles =
-                atmosphere.atmosphericNitrogenMassKilograms / columnAtmosphere::nitrogenMolarMassKilogramsPerMole;
+                atmosphere.atmosphericNitrogenMassKilograms / atmosphereState::nitrogenMolarMassKilogramsPerMole;
             const double silicateMoles = atmosphere.atmosphericSilicateVaporMassKilograms /
-                                         columnAtmosphere::silicateVaporMolarMassKilogramsPerMole;
+                                         atmosphereState::silicateVaporMolarMassKilogramsPerMole;
             const double totalMoles = waterMoles + carbonDioxideMoles + nitrogenMoles + silicateMoles;
             const double expectedMeanMolarMass = totalMoles > 0.0
                                                      ? std::clamp(totalGasMassKilograms / totalMoles, 0.002, 0.10)
-                                                     : columnAtmosphere::earthReferenceAirMolarMassKilogramsPerMole;
+                                                     : atmosphereState::earthReferenceAirMolarMassKilogramsPerMole;
             if (std::abs(atmosphere.meanMolarMassKilogramsPerMole - expectedMeanMolarMass) >
                 1.0e-8 * expectedMeanMolarMass + 1.0e-12) {
                 return std::unexpected("PlanetColumns meanMolarMassKilogramsPerMole disagrees with gas mole fractions");

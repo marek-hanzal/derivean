@@ -27,9 +27,10 @@
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
+#include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
-#include "planet-columns/fn/PlanetColumnInitialization.hpp"
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
+#include "planet-evolution/fn/InitializePlanetEvolution.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
@@ -79,7 +80,7 @@ void checkAiryAndPrattIsostasyClosedForm(int& failures) {
     planetColumns::PlanetParameters parameters{};
     parameters.seed = 0U;
     parameters.subdivisionLevel = 1U;
-    auto columns = planetColumns::initializePlanetColumns(parameters);
+    auto columns = planetEvolution::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, columns.has_value(), "Seed 0 L=1 initializes for isostasy check");
     if (!columns) {
         return;
@@ -130,7 +131,7 @@ void checkSymmetricControlAndConservation(int& failures) {
     parameters.uniformInsolationControl = true;
     parameters.enableBolideBombardment = false;
     parameters.enableAtmosphere = false;
-    auto state = planetColumns::initializePlanetColumns(parameters);
+    auto state = planetEvolution::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, state.has_value(), "Seed 0 L=2 initializes");
     if (!state) {
         return;
@@ -190,7 +191,7 @@ void checkSeededDeterminismAndParallelParity(int& failures) {
     parameters.seed = 42U;
     parameters.subdivisionLevel = 3U;
     parameters.mixingAmplitude = 0.05;
-    auto initial = planetColumns::initializePlanetColumns(parameters);
+    auto initial = planetEvolution::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, initial.has_value(), "Seed 42 L=3 initializes");
     if (!initial) {
         return;
@@ -225,7 +226,7 @@ void checkSeededDeterminismAndParallelParity(int& failures) {
     // Verify multi-chunk (>1024 cell) parallel parity on L=4 (2,562 cells) across full fracture + tectonics solve.
     planetColumns::PlanetParameters levelFourParameters = parameters;
     levelFourParameters.subdivisionLevel = 4U;
-    auto levelFourInitial = planetColumns::initializePlanetColumns(levelFourParameters);
+    auto levelFourInitial = planetEvolution::initializePlanetColumns(levelFourParameters);
     requireSimulationCondition(failures, levelFourInitial.has_value(), "Seed 42 L=4 initializes");
     if (levelFourInitial) {
         const auto singleThreadLevelFour = planetEvolution::advancePlanetColumns(*levelFourInitial, interval);
@@ -257,7 +258,7 @@ void checkSecularTrajectoryAndLevelFiveTiming(int& failures) {
     planetColumns::PlanetParameters parameters{};
     parameters.seed = 42U;
     parameters.subdivisionLevel = 4U;
-    auto initialized = planetColumns::initializePlanetColumns(parameters);
+    auto initialized = planetEvolution::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, initialized.has_value(), "Seed 42 L=4 (2,562 columns) initializes");
     if (!initialized) {
         return;
@@ -478,7 +479,7 @@ void checkSecularTrajectoryAndLevelFiveTiming(int& failures) {
     planetColumns::PlanetParameters levelFiveParameters{};
     levelFiveParameters.seed = 42U;
     levelFiveParameters.subdivisionLevel = 5U;
-    auto levelFiveState = planetColumns::initializePlanetColumns(levelFiveParameters);
+    auto levelFiveState = planetEvolution::initializePlanetColumns(levelFiveParameters);
     requireSimulationCondition(failures, levelFiveState.has_value(), "Seed 42 L=5 (10,242 columns) initializes");
     if (levelFiveState) {
         auto currentFive = std::move(*levelFiveState);
@@ -511,8 +512,8 @@ void checkStepSizeConvergence(int& failures) {
     parameters.uniformInsolationControl = true;
     parameters.enableBolideBombardment = false;
     parameters.enableAtmosphere = false;
-    auto coarse = planetColumns::initializePlanetColumns(parameters);
-    auto fine = planetColumns::initializePlanetColumns(parameters);
+    auto coarse = planetEvolution::initializePlanetColumns(parameters);
+    auto fine = planetEvolution::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, coarse.has_value() && fine.has_value(),
                                "Seed 0 L=1 initializes for step-size convergence check");
     if (!coarse || !fine) {
@@ -584,7 +585,7 @@ void checkFractureMechanicsClosedFormsAndCrackTipConcentration(int& failures) {
     parameters.subdivisionLevel = 3U;
     parameters.mixingAmplitude = 0.0;
     parameters.uniformInsolationControl = true;
-    auto columns = planetColumns::initializePlanetColumns(parameters);
+    auto columns = planetEvolution::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, columns.has_value(), "Seed 0 L=3 initializes for fracture mechanics check");
     if (!columns) {
         return;
@@ -708,7 +709,7 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
     parameters.uniformInsolationControl = true;
     parameters.enableBolideBombardment = false;
     parameters.enableAtmosphere = false;
-    auto columns = planetColumns::initializePlanetColumns(parameters);
+    auto columns = planetEvolution::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, columns.has_value(), "Seed 0 L=2 initializes for Slice 3 physics checks");
     if (!columns) {
         return;
@@ -732,7 +733,7 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
                                "Archimedes buoyancy: young ocean & felsic continents float; old ocean is dense");
 
     // 2. Mantle convection plume divergence & exact zero-sum lateral energy conservation.
-    auto mantleTest = planetColumns::initializePlanetColumns(parameters);
+    auto mantleTest = planetEvolution::initializePlanetColumns(parameters);
     if (!mantleTest) {
         return;
     }
@@ -766,7 +767,7 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
 
     // 4. Jordan (1978) isopycnic cratonic keel compensation: a 35 km felsic + 140 km keel continent cancels oceanic
     // thermal subsidence and stands > 5.5 km above mature 7 km oceanic crust at the same thermal lithosphere depth.
-    auto isopycnicTest = planetColumns::initializePlanetColumns(parameters);
+    auto isopycnicTest = planetEvolution::initializePlanetColumns(parameters);
     if (isopycnicTest) {
         const double area = isopycnicTest->grid->cellAreasSquareMeters[0U];
         for (std::uint32_t cell = 0U; cell < isopycnicTest->columnCount(); ++cell) {
@@ -809,7 +810,7 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
     advectionParameters.subdivisionLevel = 4U;
     advectionParameters.mixingAmplitude = 0.0;
     advectionParameters.uniformInsolationControl = true;
-    auto advectionColumns = planetColumns::initializePlanetColumns(advectionParameters);
+    auto advectionColumns = planetEvolution::initializePlanetColumns(advectionParameters);
     if (advectionColumns) {
         const auto& grid = *advectionColumns->grid;
         constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
@@ -872,7 +873,7 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
     }
 
     // 7. No-Net-Rotation (Argus & Gordon 1991): asymmetric one-sided slab pull cannot spin the lithosphere rigidly.
-    auto rotationColumns = planetColumns::initializePlanetColumns(parameters);
+    auto rotationColumns = planetEvolution::initializePlanetColumns(parameters);
     if (rotationColumns) {
         const auto& grid = *rotationColumns->grid;
         for (std::uint32_t cell = 0U; cell < rotationColumns->columnCount(); ++cell) {
@@ -903,7 +904,7 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
     // 8. Subduction thin-veneer felsic recycling (Cloos 1993; Clift & Vannucchi 2004; Stern & Scholl 2010):
     // negatively buoyant oceanic column (B_slab > 0) recycles thin felsic veneer while buoyant continent (B_slab == 0)
     // is immune, conserving exact silicate mass and internal energy.
-    auto recyclingColumns = planetColumns::initializePlanetColumns(parameters);
+    auto recyclingColumns = planetEvolution::initializePlanetColumns(parameters);
     if (recyclingColumns) {
         const auto& grid = *recyclingColumns->grid;
         constexpr double basaltDensity = planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
@@ -988,7 +989,7 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
 
     // 9. Bird (1991) + McKenzie et al. (2000) + Molnar & Lyon-Caen (1988) lower-crustal spreading:
     // zero extrusion onto 0 km oceanic basalt, zero spreading below 35 km cratons, active inland spreading at 55 km.
-    auto spreadingColumns = planetColumns::initializePlanetColumns(parameters);
+    auto spreadingColumns = planetEvolution::initializePlanetColumns(parameters);
     if (spreadingColumns) {
         const auto& grid = *spreadingColumns->grid;
         constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
@@ -1033,7 +1034,7 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
     }
 
     // 10. Divergent mid-ocean ridge must produce exact zero backward slab pull, while convergent trench pulls strongly.
-    auto slabGateColumns = planetColumns::initializePlanetColumns(parameters);
+    auto slabGateColumns = planetEvolution::initializePlanetColumns(parameters);
     if (slabGateColumns) {
         const auto& grid = *slabGateColumns->grid;
         for (std::uint32_t cell = 0U; cell < slabGateColumns->columnCount(); ++cell) {
@@ -1161,7 +1162,7 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
 
         // 13. Strict monotonicity of eclogite basalt recycling across the B_slab == 0 transition (no spinodal
         // 9 km <-> 16 km checkerboard bifurcation when thickened basalt or felsic arcs drop slab pull to zero).
-        auto monotonicColumns = planetColumns::initializePlanetColumns(parameters);
+        auto monotonicColumns = planetEvolution::initializePlanetColumns(parameters);
         if (monotonicColumns) {
             const auto& monotonicGrid = *monotonicColumns->grid;
             constexpr double basaltDensity = planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
@@ -1214,7 +1215,7 @@ void checkMantleConvectionAndSlabBuoyancyPhysics(int& failures) {
         // 14. Top-down plate-tectonic thermal forcing cools mantle beneath convergent slabs, warms mantle beneath
         // divergent ridges, and conserves total mantle internal energy to machine precision; rigid rotation has exact
         // zero discrete divergence across both pentagons and hexagons.
-        auto topDownColumns = planetColumns::initializePlanetColumns(parameters);
+        auto topDownColumns = planetEvolution::initializePlanetColumns(parameters);
         if (topDownColumns) {
             const auto& topDownGrid = *topDownColumns->grid;
             const std::uint32_t topDownCells = topDownColumns->columnCount();
@@ -1302,7 +1303,7 @@ void checkElasticLithosphericFlexurePhysics(int& failures) {
     parameters.seed = 0U;
     parameters.subdivisionLevel = 4U;
     parameters.mixingAmplitude = 0.0;
-    auto sphereColumns = planetColumns::initializePlanetColumns(parameters);
+    auto sphereColumns = planetEvolution::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, sphereColumns.has_value(), "Flexure spherical harmonic fixture initializes");
     if (!sphereColumns) {
         return;
@@ -1418,7 +1419,7 @@ void checkElasticLithosphericFlexurePhysics(int& failures) {
     //    1976).
     planetColumns::PlanetParameters levelFiveParameters = parameters;
     levelFiveParameters.subdivisionLevel = 5U;
-    auto flexureColumns = planetColumns::initializePlanetColumns(levelFiveParameters);
+    auto flexureColumns = planetEvolution::initializePlanetColumns(levelFiveParameters);
     requireSimulationCondition(failures, flexureColumns.has_value(), "L=5 flexure landform fixture initializes");
     if (!flexureColumns) {
         return;
@@ -1579,8 +1580,8 @@ void checkDeepReviewPhysicsInvariants(int& failures) {
     parameters.subdivisionLevel = 3U;
 
     // 1. Coupled 1 Myr vs 15 Myr interval-subdivision convergence across magma-ocean quench and early fracture.
-    auto coarseState = planetColumns::initializePlanetColumns(parameters);
-    auto fineState = planetColumns::initializePlanetColumns(parameters);
+    auto coarseState = planetEvolution::initializePlanetColumns(parameters);
+    auto fineState = planetEvolution::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, coarseState.has_value() && fineState.has_value(),
                                "Seed 42 L=3 initializes for 1 Myr vs 15 Myr coupled convergence check");
     if (coarseState && fineState) {
@@ -1661,7 +1662,7 @@ void checkDeepReviewPhysicsInvariants(int& failures) {
         }
     }
 
-    auto state = planetColumns::initializePlanetColumns(parameters);
+    auto state = planetEvolution::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, state.has_value(), "Seed 42 L=3 initializes for deep-review operator tests");
     if (!state) {
         return;
@@ -1671,7 +1672,7 @@ void checkDeepReviewPhysicsInvariants(int& failures) {
     const std::size_t edgeCount = state->edgeCount();
 
     // 2. Dual Voronoi-vertex (Delaunay triangle) <-> edge incidence topological closure.
-    const auto compactGeometry = columnTectonics::acquireCompactTectonicsGeometry(grid);
+    const auto compactGeometry = planetColumns::acquireCompactColumnGridGeometry(grid);
     bool triangleEdgesDistinct = compactGeometry->triangleIncidentEdgeIndices.size() == grid.triangles.size();
     for (const auto& incidentEdges : compactGeometry->triangleIncidentEdgeIndices) {
         if (incidentEdges[0U] >= edgeCount || incidentEdges[1U] >= edgeCount || incidentEdges[2U] >= edgeCount ||
@@ -1869,7 +1870,7 @@ void checkDeepReviewPhysicsInvariants(int& failures) {
     // taffy
     //    smearing when a supercontinent rifts cleanly apart along an actively opening equatorial boundary.
     auto setupRiftState = [&]() {
-        auto riftColumns = planetColumns::initializePlanetColumns(parameters);
+        auto riftColumns = planetEvolution::initializePlanetColumns(parameters);
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
             const double area = grid.cellAreasSquareMeters[cellIndex];
             const bool isContinent = std::abs(grid.cellDirections[cellIndex].coordinateY) < 0.55;
@@ -1959,7 +1960,7 @@ void checkFourPillarPlateTectonicsInvariants(int& failures) {
     // 1. Two-level rigid-plate AMG/deflated PCG preconditioner (Nicolaides 1987; Vanek, Mandel & Brezina 1996):
     //    exact solution agreement, strict iteration reduction on 10^5-contrast fractured sphere, and bitwise 1T == 4T
     //    determinism.
-    auto preconditionerColumns = planetColumns::initializePlanetColumns(levelFourParameters);
+    auto preconditionerColumns = planetEvolution::initializePlanetColumns(levelFourParameters);
     requireSimulationCondition(failures, preconditionerColumns.has_value(),
                                "L=4 fixture initializes for rigid-plate coarse preconditioner check");
     if (preconditionerColumns) {
@@ -2043,7 +2044,7 @@ void checkFourPillarPlateTectonicsInvariants(int& failures) {
         return current;
     };
     const auto measureMantleHarmonicRetention = [&](std::uint32_t harmonicDegree) -> double {
-        auto mantleColumns = planetColumns::initializePlanetColumns(levelFourParameters);
+        auto mantleColumns = planetEvolution::initializePlanetColumns(levelFourParameters);
         if (!mantleColumns) {
             return -1.0;
         }
@@ -2103,7 +2104,7 @@ void checkFourPillarPlateTectonicsInvariants(int& failures) {
     // 3. Base-level continental denudation (Culling 1960; Flemings & Jordan 1989): cold 45 km mountain erodes
     //    conservatively into adjacent 18 km continental basin with exact 0.0 ocean leakage, while 24 km shield below
     //    25 km platform base does not erode.
-    auto denudationColumns = planetColumns::initializePlanetColumns(levelThreeParameters);
+    auto denudationColumns = planetEvolution::initializePlanetColumns(levelThreeParameters);
     if (denudationColumns) {
         const auto& grid = *denudationColumns->grid;
         const std::uint32_t cellCount = grid.totalCellCount;
@@ -2170,7 +2171,7 @@ void checkFourPillarPlateTectonicsInvariants(int& failures) {
 
     // 4. Jordan (1978) exact isopycnic keel neutralization in ColumnIsostasy.cpp: thick cratonic keel cancels
     //    thermal lid subsidence smoothly without levitating cratons indefinitely above zero thermal subsidence.
-    auto isostasyColumns = planetColumns::initializePlanetColumns(levelThreeParameters);
+    auto isostasyColumns = planetEvolution::initializePlanetColumns(levelThreeParameters);
     if (isostasyColumns) {
         const auto& grid = *isostasyColumns->grid;
         constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
@@ -2205,7 +2206,7 @@ void checkFourPillarPlateTectonicsInvariants(int& failures) {
     //    separates freely (comparable velocity jump to an oceanic rift) while intact craton hemispheres stay much
     //    stiffer than intact oceanic hemispheres.
     auto solveHemisphereRift = [&](bool cratonicSphere) {
-        auto riftColumns = planetColumns::initializePlanetColumns(levelThreeParameters);
+        auto riftColumns = planetEvolution::initializePlanetColumns(levelThreeParameters);
         const auto& grid = *riftColumns->grid;
         const std::uint32_t cellCount = grid.totalCellCount;
         const std::size_t edgeCount = grid.edges.size();
@@ -2290,7 +2291,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
 
     // 1. Unified visco-plastic Picard solver (Tackley 2000; Moresi & Solomatov 1998): exact rigid lock below yield,
     //    spontaneous yielding along high-stress shear zones above yield, and exact 1T == 4T bitwise parity.
-    auto uniformColumns = planetColumns::initializePlanetColumns(uniformParameters);
+    auto uniformColumns = planetEvolution::initializePlanetColumns(uniformParameters);
     requireSimulationCondition(failures, uniformColumns.has_value(), "Initialize L3 columns for visco-plastic check");
     if (uniformColumns) {
         const auto& grid = *uniformColumns->grid;
@@ -2365,7 +2366,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
     }
 
     // 2. Advected fractal lithospheric fabric (Turcotte 1989; Scholz 2002) and monotone advected damage.
-    auto seededColumns = planetColumns::initializePlanetColumns(seededParameters);
+    auto seededColumns = planetEvolution::initializePlanetColumns(seededParameters);
     requireSimulationCondition(failures, seededColumns.has_value(), "Initialize seeded L3 columns for fractal check");
     if (uniformColumns && seededColumns) {
         const auto& grid = *seededColumns->grid;
@@ -2467,7 +2468,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
     }
 
     // 3. McKenzie (1978) exact substep-invariant divergent lithospheric thinning + live substep slab-pull refresh.
-    auto divergentColumns = planetColumns::initializePlanetColumns(uniformParameters);
+    auto divergentColumns = planetEvolution::initializePlanetColumns(uniformParameters);
     if (divergentColumns) {
         const auto& grid = *divergentColumns->grid;
         const std::uint32_t cellCount = divergentColumns->columnCount();
@@ -2539,7 +2540,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
 
     // 4. Lower-crustal eclogite delamination (Kay & Kay 1993; Krystopowicz & Currie 2013): overthickened >48 km
     //    orogen recycles excess felsic root conservatively back to mantle while normal 35 km shield is untouched.
-    auto delaminationColumns = planetColumns::initializePlanetColumns(uniformParameters);
+    auto delaminationColumns = planetEvolution::initializePlanetColumns(uniformParameters);
     if (delaminationColumns) {
         const auto& grid = *delaminationColumns->grid;
         const std::uint32_t cellCount = delaminationColumns->columnCount();
@@ -2615,7 +2616,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
     //    grows felsic proto-craton conservatively over hot mantle plumes with sharp fractal fabric peaks, and shuts
     //    off identically below 1810 K or when lithosphereFabric == 0 (uniform control).
     auto runArcheanTtgCheck = [&](double ambientMantleTemperature, double plumeExcessKelvin, double fabricValue) {
-        auto columns = planetColumns::initializePlanetColumns(uniformParameters);
+        auto columns = planetEvolution::initializePlanetColumns(uniformParameters);
         const auto& grid = *columns->grid;
         const std::uint32_t cellCount = columns->columnCount();
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
@@ -2691,7 +2692,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
 
     // Verify Archean TTG continuity directly across the basalt recycling threshold (18,999 m vs 19,001 m basalt).
     auto runTtgAcrossRecyclingThreshold = [&](double initialBasaltMeters) -> double {
-        auto columns = planetColumns::initializePlanetColumns(uniformParameters);
+        auto columns = planetEvolution::initializePlanetColumns(uniformParameters);
         const auto& grid = *columns->grid;
         for (std::uint32_t cellIndex = 0U; cellIndex < columns->columnCount(); ++cellIndex) {
             const double area = grid.cellAreasSquareMeters[cellIndex];
@@ -2739,7 +2740,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
         parameters.subdivisionLevel = subdivisionLevel;
         parameters.seed = 0U;
         parameters.mixingAmplitude = 0.0;
-        auto columns = planetColumns::initializePlanetColumns(parameters);
+        auto columns = planetEvolution::initializePlanetColumns(parameters);
         const auto& grid = *columns->grid;
         const std::uint32_t cellCount = columns->columnCount();
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
@@ -2798,7 +2799,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
         parameters.subdivisionLevel = subdivisionLevel;
         parameters.seed = 0U;
         parameters.mixingAmplitude = 0.0;
-        auto columns = planetColumns::initializePlanetColumns(parameters);
+        auto columns = planetEvolution::initializePlanetColumns(parameters);
         const auto& grid = *columns->grid;
         const std::uint32_t cellCount = columns->columnCount();
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
@@ -2825,7 +2826,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
 
     // 8. Unified Jordan (1978) / Jaupart & Mareschal (2003) cratonic tectosphere thermal lid (F2): a mature 150 km
     //    cratonic keel reduces 1D mantle-to-crust basal heat flux while strictly conserving total energy.
-    auto cratonThermal = planetColumns::initializePlanetColumns(uniformParameters);
+    auto cratonThermal = planetEvolution::initializePlanetColumns(uniformParameters);
     if (cratonThermal) {
         const std::uint32_t cellCount = cratonThermal->columnCount();
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
@@ -2871,7 +2872,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
     auto checkSteepArcMonotoneRelaxation = [&](double stepMillionYears, std::uint32_t subdivisionLevel) {
         planetColumns::PlanetParameters steepParameters = uniformParameters;
         steepParameters.subdivisionLevel = subdivisionLevel;
-        auto columns = planetColumns::initializePlanetColumns(steepParameters);
+        auto columns = planetEvolution::initializePlanetColumns(steepParameters);
         if (!columns) {
             requireSimulationCondition(failures, false, "Steep arc fixture initializes");
             return;
@@ -2978,7 +2979,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
         parameters.subdivisionLevel = subdivisionLevel;
         parameters.seed = 0U;
         parameters.mixingAmplitude = 0.0;
-        auto columns = planetColumns::initializePlanetColumns(parameters);
+        auto columns = planetEvolution::initializePlanetColumns(parameters);
         const auto& grid = *columns->grid;
         const std::uint32_t cellCount = columns->columnCount();
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
@@ -3006,7 +3007,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
         "Hot-ridge annealing heals < 24 km young seafloor rapidly while leaving >= 24 km oceans untouched across "
         "L3/L4");
 
-    auto riftColumns = planetColumns::initializePlanetColumns(uniformParameters);
+    auto riftColumns = planetEvolution::initializePlanetColumns(uniformParameters);
     if (riftColumns) {
         const auto& grid = *riftColumns->grid;
         const std::uint32_t cellCount = riftColumns->columnCount();
@@ -3044,7 +3045,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
     }
 
     // 11. Full-derivative Kaus GPE stiffness matches independent finite difference (including sub-Moho support slope).
-    auto stiffnessColumns = planetColumns::initializePlanetColumns(uniformParameters);
+    auto stiffnessColumns = planetEvolution::initializePlanetColumns(uniformParameters);
     if (stiffnessColumns) {
         stiffnessColumns->surfaceTemperatureKelvin[0U] = 270.0;
         stiffnessColumns->mantleTemperatureKelvin[0U] = 1620.0;
@@ -3088,7 +3089,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
     // 13. Nonlinear Zener-pinned damage ODE 1x5 Myr vs 5x1 Myr timestep agreement and exact Bernoulli RT delamination
     //     substep invariance (1 substep == 10 substeps).
     auto integrateFixedZener = [&](std::uint32_t steps) -> double {
-        auto columns = planetColumns::initializePlanetColumns(uniformParameters);
+        auto columns = planetEvolution::initializePlanetColumns(uniformParameters);
         columns->surfaceTemperatureKelvin[0U] = 270.0;
         columns->mantleTemperatureKelvin[0U] = 1804.40;
         columns->lithosphereThicknessMeters[0U] = 39'719.55;
@@ -3108,7 +3109,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
                           integrateFixedZener(5U), 1.0e-3, "");
 
     auto integrateBernoulliDelamination = [&](std::uint32_t substeps) -> double {
-        auto columns = planetColumns::initializePlanetColumns(uniformParameters);
+        auto columns = planetEvolution::initializePlanetColumns(uniformParameters);
         const double area = columns->grid->cellAreasSquareMeters[0U];
         columns->surfaceTemperatureKelvin[0U] = 270.0;
         columns->mantleTemperatureKelvin[0U] = 1600.0;
@@ -3137,7 +3138,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
                           integrateBernoulliDelamination(1U), integrateBernoulliDelamination(10U), 1.0e-6, "m");
 
     // 14. Authoritative state validator rejects out-of-contract damage (> 0.999) on both columns and edges.
-    auto invalidDamageColumns = planetColumns::initializePlanetColumns(uniformParameters);
+    auto invalidDamageColumns = planetEvolution::initializePlanetColumns(uniformParameters);
     if (invalidDamageColumns) {
         auto badCell = *invalidDamageColumns;
         badCell.brittleDamage[0U] = 1.05;
@@ -3207,7 +3208,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
             "full 4 Myr rate");
 
         auto integrateIntactRecycling = [&](std::uint32_t substeps) -> std::pair<double, double> {
-            auto columns = planetColumns::initializePlanetColumns(uniformParameters);
+            auto columns = planetEvolution::initializePlanetColumns(uniformParameters);
             const auto& grid = *columns->grid;
             const std::uint32_t cellCount = columns->columnCount();
             for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
@@ -3259,7 +3260,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
             [&](double initialBasaltMeters, double initialLithosphereMeters, double plumeTemperatureKelvin,
                 std::uint32_t substeps,
                 bool includeRidge) -> std::tuple<double, double, double, double, double, double> {
-            auto columns = planetColumns::initializePlanetColumns(uniformParameters);
+            auto columns = planetEvolution::initializePlanetColumns(uniformParameters);
             const auto& grid = *columns->grid;
             const std::uint32_t cellCount = columns->columnCount();
             for (std::uint32_t cell = 0U; cell < cellCount; ++cell) {
@@ -3359,7 +3360,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
         // End-to-end joint incoming + local magmatic ceiling enforcement in differentiateCrustalColumnsSubstep:
         // cell 0 at 17,990 m felsic surrounded by 0 m ocean neighbors (ceiling = 18,000 m) receiving both incoming
         // trench arc flux and local deep-Moho anatexis must never overshoot 18,000 m while conserving mass & energy.
-        auto ceilingColumns = planetColumns::initializePlanetColumns(uniformParameters);
+        auto ceilingColumns = planetEvolution::initializePlanetColumns(uniformParameters);
         if (ceilingColumns) {
             const auto& grid = *ceilingColumns->grid;
             const std::uint32_t cellCount = ceilingColumns->columnCount();
@@ -3429,7 +3430,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
         // Trapped intra-continental pocket (<= 1 open neighbor): fills conservatively with C^0 continuity across
         // 400 m -> 500 m -> 600 m while both open-ocean cells and 2-open-side coastal hexagons stay strictly 0.0.
         auto runPocketSpreading = [&](double centerFelsicMeters, std::uint8_t openNeighborSlots) {
-            auto pocketColumns = planetColumns::initializePlanetColumns(uniformParameters);
+            auto pocketColumns = planetEvolution::initializePlanetColumns(uniformParameters);
             const auto& grid = *pocketColumns->grid;
             // Pick a hexagonal interior cell (6 neighbors) to test both enclosed (<=1 open) and 2-open fjord cases.
             std::uint32_t targetCell = 0U;
@@ -3519,7 +3520,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
         // 2nd-order exponential midpoint crust recycling across the 24-34 km deep-Moho transition (19 km basalt +
         // 10 km felsic = 29 km total crust, brittleDamage == 0, 1x5 Myr vs 4x1.25 Myr agreement within < 50 m).
         auto integrateDeepMohoTransition = [&](std::uint32_t substeps) -> double {
-            auto columns = planetColumns::initializePlanetColumns(uniformParameters);
+            auto columns = planetEvolution::initializePlanetColumns(uniformParameters);
             const auto& grid = *columns->grid;
             for (std::uint32_t cell = 0U; cell < columns->columnCount(); ++cell) {
                 const double area = grid.cellAreasSquareMeters[cell];
@@ -3561,7 +3562,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
 
         // Pre-unloaded Weissel & Karner rift (R_0 > M_0): decompression melt preserves exact 35% Moho underplating
         // and C^0 continuity at decompressionExcess -> 0^+ without wiping out negative flexural unloading.
-        auto unloadedRift = planetColumns::initializePlanetColumns(uniformParameters);
+        auto unloadedRift = planetEvolution::initializePlanetColumns(uniformParameters);
         if (unloadedRift) {
             const auto& grid = *unloadedRift->grid;
             for (std::uint32_t cell = 0U; cell < unloadedRift->columnCount(); ++cell) {
@@ -3611,7 +3612,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
 
         // Joint ceiling enforcement across simultaneous Archean TTG + incoming trench arc + local anatexis:
         // hot Archean cell 0 at 17,900 m felsic surrounded by 0 m ocean neighbors must never exceed 18,000 m.
-        auto jointTtgArcColumns = planetColumns::initializePlanetColumns(uniformParameters);
+        auto jointTtgArcColumns = planetEvolution::initializePlanetColumns(uniformParameters);
         if (jointTtgArcColumns) {
             const auto& grid = *jointTtgArcColumns->grid;
             for (std::uint32_t cell = 0U; cell < jointTtgArcColumns->columnCount(); ++cell) {

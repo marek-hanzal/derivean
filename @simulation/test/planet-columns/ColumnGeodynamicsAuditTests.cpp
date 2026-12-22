@@ -12,12 +12,10 @@
 #include "column-flexure/fn/TrenchFlexuralLoad.hpp"
 #include "column-mantle/constant/ColumnMantleConstants.hpp"
 #include "column-mantle/fn/EvolveColumnMantle.hpp"
-#include "column-mantle/fn/ScreenedHelmholtzSolver.hpp"
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "column-tectonics/fn/AdvectCrustalColumns.hpp"
 #include "column-tectonics/fn/CellStrainRateTensor.hpp"
 #include "column-tectonics/fn/ColumnDecompressionMelting.hpp"
-#include "column-tectonics/fn/CompactTectonicsGeometry.hpp"
 #include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
 #include "column-tectonics/fn/DifferentiateCrustalColumns.hpp"
 #include "column-tectonics/fn/EvolveColumnTectonics.hpp"
@@ -28,8 +26,10 @@
 #include "planet-columns/fn/ColumnGeotherm.hpp"
 #include "planet-columns/fn/ColumnHydration.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
+#include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
-#include "planet-columns/fn/PlanetColumnInitialization.hpp"
+#include "planet-evolution/fn/InitializePlanetEvolution.hpp"
+#include "spherical-multigrid/fn/ScreenedHelmholtzSolver.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -96,7 +96,7 @@ void runMantleAuditChecks(int& failures, core::WorkQueue& workQueue) {
     parameters.subdivisionLevel = 3U;
     parameters.seed = 0U;
     parameters.enableAtmosphere = false;
-    auto columns = planetColumns::initializePlanetColumns(parameters);
+    auto columns = planetEvolution::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, columns.has_value(), "Mantle audit L3 fixture initializes");
     if (!columns) {
         return;
@@ -190,7 +190,7 @@ void runMantleAuditChecks(int& failures, core::WorkQueue& workQueue) {
 
     // 3. Passive mid-ocean ridge with a LARGE positive CMB jump (4000 K core) stays near ambient temperature
     //    (zero +160 K CMB plume heating spike beneath divergent spreading ridges).
-    auto ridgeColumns = planetColumns::initializePlanetColumns(parameters);
+    auto ridgeColumns = planetEvolution::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, ridgeColumns.has_value(), "Passive ridge CMB fixture initializes");
     if (ridgeColumns) {
         const auto& ridgeGrid = *ridgeColumns->grid;
@@ -233,7 +233,7 @@ void runMantleAuditChecks(int& failures, core::WorkQueue& workQueue) {
     // 4. L4 multigrid zero-RHS warm-start reset, early-exit cache replay determinism, and mass/energy guardrails.
     planetColumns::PlanetParameters levelFourParameters = parameters;
     levelFourParameters.subdivisionLevel = 4U;
-    auto levelFourColumns = planetColumns::initializePlanetColumns(levelFourParameters);
+    auto levelFourColumns = planetEvolution::initializePlanetColumns(levelFourParameters);
     requireSimulationCondition(failures, levelFourColumns.has_value(), "Mantle L4 multigrid fixture initializes");
     if (levelFourColumns) {
         const auto& levelFourGrid = *levelFourColumns->grid;
@@ -269,7 +269,7 @@ void runMantleAuditChecks(int& failures, core::WorkQueue& workQueue) {
         // Direct exact-zero RHS call to solveScreenedHelmholtzScalar on L4 must produce exact bitwise 0.0.
         std::vector<double> directZeroRhs(levelFourCount, 0.0);
         std::vector<double> warmStaleSolution(levelFourCount, 50.0);
-        const std::uint32_t zeroIterations = columnMantle::solveScreenedHelmholtzScalar(
+        const std::uint32_t zeroIterations = sphericalMultigrid::solveScreenedHelmholtzScalar(
             levelFourGrid, 2.0e6, directZeroRhs, warmStaleSolution, true, &workQueue);
         double directZeroMaximum = 0.0;
         for (const double value : warmStaleSolution) {
@@ -294,21 +294,21 @@ void runMantleAuditChecks(int& failures, core::WorkQueue& workQueue) {
         const double smoothingLengthTwo = 3.0e6;
 
         std::vector<double> referenceSolution(levelFourCount, 0.0);
-        (void)columnMantle::solveMassWeightedScreenedHelmholtzScalar(levelFourGrid, massWeightsTwo, smoothingLengthTwo,
-                                                                     testRightHandSide, referenceSolution, false,
-                                                                     &workQueue, 1.0e-6);
+        (void)sphericalMultigrid::solveMassWeightedScreenedHelmholtzScalar(
+            levelFourGrid, massWeightsTwo, smoothingLengthTwo, testRightHandSide, referenceSolution, false, &workQueue,
+            1.0e-6);
 
         std::vector<double> scratchSolution(levelFourCount, 0.0);
-        (void)columnMantle::solveMassWeightedScreenedHelmholtzScalar(levelFourGrid, massWeightsOne, smoothingLengthOne,
-                                                                     testRightHandSide, scratchSolution, false,
-                                                                     &workQueue, 1.0e-6);
+        (void)sphericalMultigrid::solveMassWeightedScreenedHelmholtzScalar(levelFourGrid, massWeightsOne,
+                                                                           smoothingLengthOne, testRightHandSide,
+                                                                           scratchSolution, false, &workQueue, 1.0e-6);
         std::vector<double> zeroVector(levelFourCount, 0.0);
-        (void)columnMantle::solveMassWeightedScreenedHelmholtzScalar(
+        (void)sphericalMultigrid::solveMassWeightedScreenedHelmholtzScalar(
             levelFourGrid, massWeightsTwo, smoothingLengthTwo, zeroVector, scratchSolution, true, &workQueue, 1.0e-6);
         std::vector<double> replayedSolution(levelFourCount, 0.0);
-        (void)columnMantle::solveMassWeightedScreenedHelmholtzScalar(levelFourGrid, massWeightsTwo, smoothingLengthTwo,
-                                                                     testRightHandSide, replayedSolution, false,
-                                                                     &workQueue, 1.0e-6);
+        (void)sphericalMultigrid::solveMassWeightedScreenedHelmholtzScalar(levelFourGrid, massWeightsTwo,
+                                                                           smoothingLengthTwo, testRightHandSide,
+                                                                           replayedSolution, false, &workQueue, 1.0e-6);
         double maximumCacheReplayDifference = 0.0;
         for (std::uint32_t cellIndex = 0U; cellIndex < levelFourCount; ++cellIndex) {
             maximumCacheReplayDifference = std::max(
@@ -349,12 +349,12 @@ void runFlexureAuditChecks(int& failures, core::WorkQueue& workQueue) {
         trenchUnitParameters.subdivisionLevel = 6U;
         trenchUnitParameters.seed = 0U;
         trenchUnitParameters.enableAtmosphere = false;
-        auto trenchColumns = planetColumns::initializePlanetColumns(trenchUnitParameters);
+        auto trenchColumns = planetEvolution::initializePlanetColumns(trenchUnitParameters);
         requireSimulationCondition(failures, trenchColumns.has_value(), "Direct L6 trench stencil fixture initializes");
         if (trenchColumns) {
             const auto& grid = *trenchColumns->grid;
             const std::uint32_t cellCount = grid.totalCellCount;
-            const auto compactGeometry = columnTectonics::acquireCompactTectonicsGeometry(grid);
+            const auto compactGeometry = planetColumns::acquireCompactColumnGridGeometry(grid);
             const double gravity = trenchColumns->parameters.surfaceGravityMetersPerSecondSquared;
             const double planetRadius = grid.planetRadiusMeters;
 
@@ -437,7 +437,7 @@ void runFlexureAuditChecks(int& failures, core::WorkQueue& workQueue) {
         parameters.subdivisionLevel = testedLevels[levelIndex];
         parameters.seed = 0U;
         parameters.enableAtmosphere = false;
-        auto columns = planetColumns::initializePlanetColumns(parameters);
+        auto columns = planetEvolution::initializePlanetColumns(parameters);
         requireSimulationCondition(failures, columns.has_value(), "Trench convergence fixture initializes");
         if (!columns) {
             return;
@@ -502,7 +502,7 @@ void runFlexureAuditChecks(int& failures, core::WorkQueue& workQueue) {
     planetColumns::PlanetParameters atmosphereParameters{};
     atmosphereParameters.subdivisionLevel = 3U;
     atmosphereParameters.enableAtmosphere = true;
-    auto planetaryColumns = planetColumns::initializePlanetColumns(atmosphereParameters);
+    auto planetaryColumns = planetEvolution::initializePlanetColumns(atmosphereParameters);
     requireSimulationCondition(failures, planetaryColumns.has_value(),
                                "Planetary flexure hydration fixture initializes");
     if (planetaryColumns) {
@@ -522,7 +522,7 @@ void runFlexureAuditChecks(int& failures, core::WorkQueue& workQueue) {
         marsParameters.referenceRadiusMeters = 3'389'500.0;
         marsParameters.surfaceGravityMetersPerSecondSquared = 3.721;
         marsParameters.enableAtmosphere = true;
-        auto marsColumns = planetColumns::initializePlanetColumns(marsParameters);
+        auto marsColumns = planetEvolution::initializePlanetColumns(marsParameters);
         requireSimulationCondition(failures, marsColumns.has_value(), "Mars frozen-ice flexure fixture initializes");
         if (marsColumns) {
             marsColumns->atmosphere.condensedSurfaceWaterMassKilograms = 5.0e18;
@@ -590,7 +590,7 @@ void runFlexureAuditChecks(int& failures, core::WorkQueue& workQueue) {
     lunarParameters.surfaceGravityMetersPerSecondSquared = 1.625;
     lunarParameters.referenceRadiusMeters = 1'737'400.0;
     lunarParameters.enableAtmosphere = false;
-    auto lunarColumns = planetColumns::initializePlanetColumns(lunarParameters);
+    auto lunarColumns = planetEvolution::initializePlanetColumns(lunarParameters);
     requireSimulationCondition(failures, lunarColumns.has_value(), "Lunar membrane flexure fixture initializes");
     if (lunarColumns) {
         const auto& grid = *lunarColumns->grid;
@@ -656,7 +656,7 @@ void runTectonicsAndMagmatismAuditChecks(int& failures, core::WorkQueue& workQue
     parameters.subdivisionLevel = 3U;
     parameters.seed = 0U;
     parameters.enableAtmosphere = false;
-    auto columns = planetColumns::initializePlanetColumns(parameters);
+    auto columns = planetEvolution::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, columns.has_value(), "Tectonics audit L3 fixture initializes");
     if (!columns) {
         return;
@@ -802,7 +802,7 @@ void runTectonicsAndMagmatismAuditChecks(int& failures, core::WorkQueue& workQue
 
     // 3. Coarse 40 Myr direct evolveColumnTectonics call: dynamic subcycle budget keeps every subcycle <= 2 Myr
     //    without cliff overshoot or conservation drift.
-    auto coarseColumns = planetColumns::initializePlanetColumns(parameters);
+    auto coarseColumns = planetEvolution::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, coarseColumns.has_value(), "Coarse 40 Myr tectonics fixture initializes");
     if (coarseColumns) {
         const auto& grid = *coarseColumns->grid;
@@ -847,8 +847,8 @@ void runTectonicsAndMagmatismAuditChecks(int& failures, core::WorkQueue& workQue
     wetParameters.subdivisionLevel = 3U;
     wetParameters.seed = 42ULL;
     wetParameters.enableAtmosphere = true;
-    auto wetEarth = planetColumns::initializePlanetColumns(wetParameters);
-    auto dryVenus = planetColumns::initializePlanetColumns(wetParameters);
+    auto wetEarth = planetEvolution::initializePlanetColumns(wetParameters);
+    auto dryVenus = planetEvolution::initializePlanetColumns(wetParameters);
     requireSimulationCondition(failures, wetEarth.has_value() && dryVenus.has_value(),
                                "Wet Earth vs dry Venus plate fixtures initialize");
     if (wetEarth && dryVenus) {
@@ -880,7 +880,7 @@ void runTectonicsAndMagmatismAuditChecks(int& failures, core::WorkQueue& workQue
     }
 
     // 5. Vacuum zero denudation, C^1 continuity of Bird spreading across P -> 0+, and conserved keel transport.
-    auto spreadColumns = planetColumns::initializePlanetColumns(parameters);
+    auto spreadColumns = planetEvolution::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, spreadColumns.has_value(), "Lower-crust spreading audit fixture initializes");
     if (spreadColumns) {
         const auto& grid = *spreadColumns->grid;

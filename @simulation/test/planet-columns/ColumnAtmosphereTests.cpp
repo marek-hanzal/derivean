@@ -19,8 +19,8 @@
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
-#include "planet-columns/fn/PlanetColumnInitialization.hpp"
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
+#include "planet-evolution/fn/InitializePlanetEvolution.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -409,20 +409,20 @@ void checkDecarbonationRoutingJeansEscapeAndImpactErosion(int& failures) {
     hotParameters.initialPotentialTemperatureKelvin = 1200.0;
     hotParameters.enableAtmosphere = true;
     hotParameters.enableBolideBombardment = false;
-    auto carbonatePlanet = planetColumns::initializePlanetColumns(hotParameters);
+    auto carbonatePlanet = planetEvolution::initializePlanetColumns(hotParameters);
     requireSimulationCondition(failures, carbonatePlanet.has_value(), "1200 K decarbonation test planet initializes");
     if (carbonatePlanet) {
         carbonatePlanet->atmosphere.crustCarbonateCarbonDioxideMassKilograms = 1.0e20;
         const double mantleBefore = carbonatePlanet->atmosphere.mantleCarbonDioxideMassKilograms;
         const double atmosphericBefore = carbonatePlanet->atmosphere.atmosphericCarbonDioxideMassKilograms;
-        const columnTectonics::ColumnTectonicsStepSummary zeroTectonics{};
+        const columnAtmosphere::VolcanicAtmosphereForcing zeroVolcanicForcing{};
         const time::PhysicalInterval interval{
             .beginSeconds = time::ExactSeconds{0},
             .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(1.0e5 * chronology::secondsPerJulianYear)},
         };
         auto phaseSynchronizationState = *carbonatePlanet;
-        auto phaseSynchronizationResult = columnAtmosphere::evolveColumnAtmosphere(phaseSynchronizationState, interval,
-                                                                                   zeroTectonics, {}, nullptr, false);
+        auto phaseSynchronizationResult = columnAtmosphere::evolveColumnAtmosphere(
+            phaseSynchronizationState, interval, zeroVolcanicForcing, {}, nullptr, false);
         requireSimulationCondition(
             failures,
             phaseSynchronizationResult.has_value() &&
@@ -430,8 +430,8 @@ void checkDecarbonationRoutingJeansEscapeAndImpactErosion(int& failures) {
                 phaseSynchronizationState.atmosphere.mantleCarbonDioxideMassKilograms == mantleBefore,
             "Surface thermal decarbonation does not run during applySecularWeatheringAndEscape=false phase sync");
 
-        auto secularResult =
-            columnAtmosphere::evolveColumnAtmosphere(*carbonatePlanet, interval, zeroTectonics, {}, nullptr, true);
+        auto secularResult = columnAtmosphere::evolveColumnAtmosphere(*carbonatePlanet, interval, zeroVolcanicForcing,
+                                                                      {}, nullptr, true);
         const double decomposed = 1.0e20 - carbonatePlanet->atmosphere.crustCarbonateCarbonDioxideMassKilograms;
         requireSimulationCondition(
             failures,
@@ -453,7 +453,7 @@ void checkDecarbonationRoutingJeansEscapeAndImpactErosion(int& failures) {
         shortStepParameters.subdivisionLevel = 2U;
         shortStepParameters.enableAtmosphere = true;
         shortStepParameters.enableBolideBombardment = false;
-        auto basePlanet = planetColumns::initializePlanetColumns(shortStepParameters);
+        auto basePlanet = planetEvolution::initializePlanetColumns(shortStepParameters);
         requireSimulationCondition(failures, basePlanet.has_value(),
                                    "Short-interval weathering test planet initializes");
         if (basePlanet) {
@@ -551,7 +551,7 @@ void checkDecarbonationRoutingJeansEscapeAndImpactErosion(int& failures) {
     earthParameters.subdivisionLevel = 2U;
     earthParameters.enableAtmosphere = true;
     earthParameters.enableBolideBombardment = false;
-    auto impactTarget = planetColumns::initializePlanetColumns(earthParameters);
+    auto impactTarget = planetEvolution::initializePlanetColumns(earthParameters);
     if (impactTarget) {
         const auto speciesCatalog = crustalImpacts::resolveBolideSpeciesCatalog(thermodynamics::defaultComponentLaws());
         constexpr double projectileRadiusMeters = 14'000.0; // 28 km diameter impactor
@@ -720,7 +720,7 @@ void checkDecarbonationRoutingJeansEscapeAndImpactErosion(int& failures) {
         marsLikeParameters.ironMassFraction = 0.25;
         marsLikeParameters.enableAtmosphere = true;
         marsLikeParameters.enableBolideBombardment = false;
-        auto lowGravity = planetColumns::initializePlanetColumns(marsLikeParameters);
+        auto lowGravity = planetEvolution::initializePlanetColumns(marsLikeParameters);
         requireSimulationCondition(failures, lowGravity.has_value(), "Mars-scale XUV escape test planet initializes");
         if (lowGravity) {
             const double lowGravityArea = lowGravity->parameters.referenceRadiusMeters > 0.0
@@ -784,7 +784,7 @@ void checkMagmaOceanPartitioningAndFierySilicateRain(int& failures) {
     earthParameters.subdivisionLevel = 2U;
     earthParameters.enableAtmosphere = true;
     earthParameters.enableBolideBombardment = false;
-    auto earth = planetColumns::initializePlanetColumns(earthParameters);
+    auto earth = planetEvolution::initializePlanetColumns(earthParameters);
     requireSimulationCondition(failures, earth.has_value(), "Earth L2 initializes with atmosphere enabled");
     if (!earth) {
         return;
@@ -823,7 +823,7 @@ void checkMagmaOceanPartitioningAndFierySilicateRain(int& failures) {
     // rain back into basalt crust.
     planetColumns::PlanetParameters hotParameters = earthParameters;
     hotParameters.initialPotentialTemperatureKelvin = 4000.0;
-    auto hotPlanet = planetColumns::initializePlanetColumns(hotParameters);
+    auto hotPlanet = planetEvolution::initializePlanetColumns(hotParameters);
     requireSimulationCondition(failures, hotPlanet.has_value(), "4000 K post-giant-impact planet initializes");
     if (!hotPlanet) {
         return;
@@ -875,7 +875,7 @@ void checkMagmaOceanPartitioningAndFierySilicateRain(int& failures) {
     // rock-vapor atmosphere drawn from basalt crust and condenses it cleanly as fiery rock rain.
     planetColumns::PlanetParameters volatileDepletedHotParameters = hotParameters;
     volatileDepletedHotParameters.volatileInventoryScale = 0.0;
-    auto depletedHotPlanet = planetColumns::initializePlanetColumns(volatileDepletedHotParameters);
+    auto depletedHotPlanet = planetEvolution::initializePlanetColumns(volatileDepletedHotParameters);
     requireSimulationCondition(
         failures,
         depletedHotPlanet.has_value() && depletedHotPlanet->atmosphere.totalPlanetaryVolatileMassKilograms() == 0.0 &&
@@ -939,7 +939,7 @@ void checkMagmaOceanPartitioningAndFierySilicateRain(int& failures) {
     {
         planetColumns::PlanetParameters impactAtmosphereParameters = earthParameters;
         impactAtmosphereParameters.enableBolideBombardment = true;
-        auto impactAtmospherePlanet = planetColumns::initializePlanetColumns(impactAtmosphereParameters);
+        auto impactAtmospherePlanet = planetEvolution::initializePlanetColumns(impactAtmosphereParameters);
         requireSimulationCondition(failures, impactAtmospherePlanet.has_value(),
                                    "Impact-active 1 Myr equilibrium control initializes");
         if (impactAtmospherePlanet) {
@@ -988,7 +988,7 @@ void checkMagmaOceanPartitioningAndFierySilicateRain(int& failures) {
 
     planetColumns::PlanetParameters traceVolatileHotParameters = hotParameters;
     traceVolatileHotParameters.volatileInventoryScale = 0.01;
-    auto traceVolatileHotPlanet = planetColumns::initializePlanetColumns(traceVolatileHotParameters);
+    auto traceVolatileHotPlanet = planetEvolution::initializePlanetColumns(traceVolatileHotParameters);
     requireSimulationCondition(
         failures,
         traceVolatileHotPlanet.has_value() &&
@@ -1015,7 +1015,7 @@ void checkMagmaOceanPartitioningAndFierySilicateRain(int& failures) {
     vacuumParameters.subdivisionLevel = 2U;
     vacuumParameters.initialPotentialTemperatureKelvin = 4000.0;
     vacuumParameters.enableAtmosphere = false;
-    auto vacuumPlanet = planetColumns::initializePlanetColumns(vacuumParameters);
+    auto vacuumPlanet = planetEvolution::initializePlanetColumns(vacuumParameters);
     requireSimulationCondition(failures,
                                vacuumPlanet.has_value() && vacuumPlanet->atmosphere.surfacePressurePascals == 0.0 &&
                                    vacuumPlanet->atmosphere.atmosphericSilicateVaporMassKilograms == 0.0 &&
@@ -1029,7 +1029,7 @@ void checkHeterogeneousCrustThermalCouplingAndMantleRouting(int& failures) {
     parameters.subdivisionLevel = 2U;
     parameters.enableAtmosphere = true;
     parameters.enableBolideBombardment = false;
-    auto initialized = planetColumns::initializePlanetColumns(parameters);
+    auto initialized = planetEvolution::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, initialized.has_value(),
                                "Heterogeneous crust thermal coupling test planet initializes");
     if (!initialized) {
@@ -1137,13 +1137,13 @@ void checkHeterogeneousCrustThermalCouplingAndMantleRouting(int& failures) {
         columnAtmosphere::refreshDerivedAtmosphereState(condensingPlanet.atmosphere, gravity,
                                                         surface.totalSurfaceAreaSquareMeters, 550.0);
 
-        const columnTectonics::ColumnTectonicsStepSummary zeroTectonics{};
+        const columnAtmosphere::VolcanicAtmosphereForcing zeroVolcanicForcing{};
         const time::PhysicalInterval shortInterval{
             .beginSeconds = time::ExactSeconds{0},
             .durationSeconds = time::ExactSeconds{3600},
         };
         auto condensationResult = columnAtmosphere::evolveColumnAtmosphere(condensingPlanet, shortInterval,
-                                                                           zeroTectonics, {}, nullptr, false);
+                                                                           zeroVolcanicForcing, {}, nullptr, false);
         const auto validated = planetColumns::validatePlanetColumnsState(condensingPlanet);
         const double continentTemperature = condensingPlanet.surfaceTemperatureKelvin[0U];
         const double basinTemperature = condensingPlanet.surfaceTemperatureKelvin[1U];
@@ -1199,7 +1199,7 @@ void checkHeterogeneousCrustThermalCouplingAndMantleRouting(int& failures) {
                 std::memcmp(&appliedSingleThread, &appliedMultiThread, sizeof(double)) == 0 && bitwiseEnergyEqual &&
                 bitwiseTemperatureEqual &&
                 std::abs(clampedSingleThread.crustTemperatureKelvin[1U] -
-                         columnThermal::cosmicMicrowaveBackgroundTemperatureKelvin) < 1.0e-9 &&
+                         material::cosmicMicrowaveBackgroundTemperatureKelvin) < 1.0e-9 &&
                 std::abs(continentFinalTemperature - oceanFinalTemperature) < 1.0e-9,
             "Negative crust energy withdrawal clamps cold column cleanly at CMB floor, redistributes exact remainder "
             "uniformly across remaining columns, and preserves 1T == 4T bitwise parity");
@@ -1233,13 +1233,13 @@ void checkHeterogeneousCrustThermalCouplingAndMantleRouting(int& failures) {
         columnAtmosphere::refreshDerivedAtmosphereState(solidPlanet.atmosphere, gravity,
                                                         surface.totalSurfaceAreaSquareMeters, 300.0);
 
-        const columnTectonics::ColumnTectonicsStepSummary zeroTectonics{};
+        const columnAtmosphere::VolcanicAtmosphereForcing zeroVolcanicForcing{};
         const time::PhysicalInterval shortInterval{
             .beginSeconds = time::ExactSeconds{0},
             .durationSeconds = time::ExactSeconds{3600},
         };
-        auto solidResult =
-            columnAtmosphere::evolveColumnAtmosphere(solidPlanet, shortInterval, zeroTectonics, {}, nullptr, false);
+        auto solidResult = columnAtmosphere::evolveColumnAtmosphere(solidPlanet, shortInterval, zeroVolcanicForcing, {},
+                                                                    nullptr, false);
         requireSimulationCondition(failures,
                                    solidResult.has_value() && solidPlanet.mantleTemperatureKelvin[0U] > 1600.01 &&
                                        std::abs(solidPlanet.crustTemperatureKelvin[0U] - 300.0) < 1.0e-4 &&
@@ -1253,8 +1253,8 @@ void checkHeterogeneousCrustThermalCouplingAndMantleRouting(int& failures) {
         const double mantleTemperatureBefore = moltenPlanet.mantleTemperatureKelvin[0U];
         const double crustTemperatureBefore = moltenPlanet.crustTemperatureKelvin[0U];
         moltenPlanet.atmosphere.volatileAndAtmosphereInternalEnergyJoules += 1.0e26;
-        auto moltenResult =
-            columnAtmosphere::evolveColumnAtmosphere(moltenPlanet, shortInterval, zeroTectonics, {}, nullptr, false);
+        auto moltenResult = columnAtmosphere::evolveColumnAtmosphere(moltenPlanet, shortInterval, zeroVolcanicForcing,
+                                                                     {}, nullptr, false);
         requireSimulationCondition(
             failures,
             moltenResult.has_value() && moltenPlanet.crustTemperatureKelvin[0U] > crustTemperatureBefore + 5.0 &&
@@ -1269,7 +1269,7 @@ void checkLongTermClimateTrajectoryWeatheringAndMarsEscape(int& failures) {
     earthParameters.subdivisionLevel = 3U;
     earthParameters.enableAtmosphere = true;
     earthParameters.enableBolideBombardment = true;
-    auto earthInitialized = planetColumns::initializePlanetColumns(earthParameters);
+    auto earthInitialized = planetEvolution::initializePlanetColumns(earthParameters);
     requireSimulationCondition(failures, earthInitialized.has_value(), "Seed 42 L3 initializes for 4.568 Gyr climate");
     if (!earthInitialized) {
         return;
@@ -1473,8 +1473,8 @@ void checkLongTermClimateTrajectoryWeatheringAndMarsEscape(int& failures) {
     marsParameters.presentSolarConstantWattsPerSquareMeter = 589.0;
     marsParameters.enableAtmosphere = true;
     marsParameters.enableBolideBombardment = true;
-    auto marsState = planetColumns::initializePlanetColumns(marsParameters);
-    auto earthCompare = planetColumns::initializePlanetColumns(planetColumns::PlanetParameters{
+    auto marsState = planetEvolution::initializePlanetColumns(marsParameters);
+    auto earthCompare = planetEvolution::initializePlanetColumns(planetColumns::PlanetParameters{
         .seed = 42U,
         .subdivisionLevel = 2U,
         .enableBolideBombardment = true,
@@ -1533,7 +1533,7 @@ void checkFocusedAtmosphereIntegrationParityAndEscape(int& failures) {
     earthParameters.subdivisionLevel = 2U;
     earthParameters.enableAtmosphere = true;
     earthParameters.enableBolideBombardment = true;
-    auto earthInitialized = planetColumns::initializePlanetColumns(earthParameters);
+    auto earthInitialized = planetEvolution::initializePlanetColumns(earthParameters);
     requireSimulationCondition(failures, earthInitialized.has_value(),
                                "Seed 42 L2 initializes for focused atmosphere integration");
     if (earthInitialized) {
@@ -1586,8 +1586,8 @@ void checkFocusedAtmosphereIntegrationParityAndEscape(int& failures) {
     marsParameters.presentSolarConstantWattsPerSquareMeter = 589.0;
     marsParameters.enableAtmosphere = true;
     marsParameters.enableBolideBombardment = true;
-    auto marsState = planetColumns::initializePlanetColumns(marsParameters);
-    auto earthCompare = planetColumns::initializePlanetColumns(earthParameters);
+    auto marsState = planetEvolution::initializePlanetColumns(marsParameters);
+    auto earthCompare = planetEvolution::initializePlanetColumns(earthParameters);
     requireSimulationCondition(failures, marsState.has_value() && earthCompare.has_value(),
                                "Mars-mass and Earth-mass L2 planets initialize for focused escape check");
     if (marsState && earthCompare) {

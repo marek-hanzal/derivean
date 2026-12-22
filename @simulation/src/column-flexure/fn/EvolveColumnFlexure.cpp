@@ -14,12 +14,11 @@
 #include "column-flexure/fn/EffectiveElasticThickness.hpp"
 #include "column-flexure/fn/SolveSphericalFlexure.hpp"
 #include "column-flexure/fn/TrenchFlexuralLoad.hpp"
-#include "column-mantle/fn/ScreenedHelmholtzSolver.hpp"
-#include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
-#include "column-tectonics/fn/CompactTectonicsGeometry.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "spherical-multigrid/fn/ScreenedHelmholtzSolver.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -106,7 +105,7 @@ std::expected<ColumnFlexureStepSummary, std::string> evolveColumnFlexure(planetC
     thread_local ColumnFlexureEvolutionWorkspace threadLocalWorkspace{};
     ColumnFlexureEvolutionWorkspace& workspace = threadLocalWorkspace;
     workspace.resize(cellCount, chunkCount);
-    const auto compactGeometry = columnTectonics::acquireCompactTectonicsGeometry(grid);
+    const auto compactGeometry = planetColumns::acquireCompactColumnGridGeometry(grid);
 
     const double gravity = std::max(columns.parameters.surfaceGravityMetersPerSecondSquared, 1.0e-6);
     const double planetRadiusMeters = std::max(grid.planetRadiusMeters, 1.0);
@@ -123,9 +122,9 @@ std::expected<ColumnFlexureStepSummary, std::string> evolveColumnFlexure(planetC
     }
     if (hasAnyBrittleDamage) {
         std::copy(columns.brittleDamage.begin(), columns.brittleDamage.end(), workspace.phaseFieldDamage.begin());
-        static_cast<void>(columnMantle::solveScreenedHelmholtzScalar(
-            grid, columnTectonics::plateBoundaryPhaseFieldWidthMeters, columns.brittleDamage,
-            workspace.phaseFieldDamage, true, workQueue));
+        static_cast<void>(sphericalMultigrid::solveScreenedHelmholtzScalar(
+            grid, planetColumns::plateBoundaryPhaseFieldWidthMeters, columns.brittleDamage, workspace.phaseFieldDamage,
+            true, workQueue));
     } else {
         std::fill(workspace.phaseFieldDamage.begin(), workspace.phaseFieldDamage.end(), 0.0);
     }
@@ -257,7 +256,7 @@ std::expected<ColumnFlexureStepSummary, std::string> evolveColumnFlexure(planetC
         flexureSolverRelativeTolerance, workQueue, false, workspace.membraneStiffnessNewtonsPerCubicMeter);
 
     if (maximumElasticThickness > 1.0) {
-        const auto laplacianGeometry = columnMantle::acquireCompactScalarLaplacianGeometry(grid);
+        const auto laplacianGeometry = sphericalMultigrid::acquireCompactScalarLaplacianGeometry(grid);
         const auto* laplacianCells = laplacianGeometry->cells.data();
         constexpr std::uint32_t maximumElastoplasticPicardPasses = 2U;
         for (std::uint32_t yieldPass = 0U; yieldPass < maximumElastoplasticPicardPasses; ++yieldPass) {

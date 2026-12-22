@@ -20,6 +20,13 @@ namespace derivean::simulation::rheology {
 [[nodiscard]] inline double smoothMeltMobilityFactor(
     double liquidFraction, double percolationThreshold = defaultMeltPercolationThreshold,
     double transitionWidth = defaultRheologicalTransitionWidth) noexcept {
+    if (liquidFraction == 0.0 && percolationThreshold == defaultMeltPercolationThreshold &&
+        transitionWidth == defaultRheologicalTransitionWidth) {
+        static const double defaultMobilityAtZero =
+            0.5 *
+            (1.0 + exactErrorFunctionFastPath(-defaultMeltPercolationThreshold / defaultRheologicalTransitionWidth));
+        return defaultMobilityAtZero;
+    }
     return 0.5 * (1.0 + exactErrorFunctionFastPath((liquidFraction - percolationThreshold) / transitionWidth));
 }
 

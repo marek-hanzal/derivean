@@ -31,8 +31,9 @@
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
-#include "planet-columns/fn/PlanetColumnInitialization.hpp"
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
+#include "planet-evolution/fn/InitializePlanetEvolution.hpp"
+#include "rheology/fn/MeltMobility.hpp"
 #include "rheology/fn/ShearViscosity.hpp"
 #include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
@@ -198,7 +199,7 @@ void checkMagmaOceanAndSolidIronConstituentConservation(int& failures) {
     parameters.mixingAmplitude = 0.0;
     parameters.uniformInsolationControl = true;
     parameters.enableAtmosphere = false;
-    auto state = planetColumns::initializePlanetColumns(parameters);
+    auto state = planetEvolution::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, state.has_value(), "L3 magma ocean initializes for bolide accretion test");
     if (!state) {
         return;
@@ -276,7 +277,7 @@ void checkMagmaOceanAndSolidIronConstituentConservation(int& failures) {
                                "Magma-ocean bolide accretion satisfies exact constituent mass & energy closure");
 
     // 3. Solid-crust metallic iron bolide accretes into surfaceIronMassKilograms (zero iron->basalt transmutation).
-    auto solidState = planetColumns::initializePlanetColumns(parameters);
+    auto solidState = planetEvolution::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, solidState.has_value(), "L3 initializes for solid-crust iron bolide check");
     if (solidState) {
         configureColdSolidPlanetColumns(*solidState, 20'000.0, 7'000.0, 280.0, 80'000.0);
@@ -345,7 +346,7 @@ void checkResolvedBasinCenterEdgeVertexAndNoVanishingCraters(int& failures) {
     parameters.mixingAmplitude = 0.0;
     parameters.uniformInsolationControl = true;
     parameters.enableAtmosphere = false;
-    auto baseState = planetColumns::initializePlanetColumns(parameters);
+    auto baseState = planetEvolution::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, baseState.has_value(),
                                "L6 initializes for Nyquist resolved impact basin test");
     if (!baseState) {
@@ -476,7 +477,7 @@ void checkSubResolutionCraterPlateCrackingAndSmoothSkinBlend(int& failures) {
     parameters.mixingAmplitude = 0.0;
     parameters.uniformInsolationControl = true;
     parameters.enableAtmosphere = false;
-    auto state = planetColumns::initializePlanetColumns(parameters);
+    auto state = planetEvolution::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, state.has_value(), "L4 initializes for crater & plate cracking gating test");
     if (!state) {
         return;
@@ -597,7 +598,7 @@ void checkSecondOrderRungeKuttaSemiLagrangianRigidRotationAdvection(int& failure
     parameters.uniformInsolationControl = true;
     parameters.enableAtmosphere = false;
     parameters.enableBolideBombardment = false;
-    auto state = planetColumns::initializePlanetColumns(parameters);
+    auto state = planetEvolution::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, state.has_value(), "L4 initializes for >120 deg RK2 rotation test");
     if (!state) {
         return;
@@ -721,7 +722,7 @@ void checkStationaryOceanicSurvivalAndResurfacingSemigroup(int& failures) {
     parameters.uniformInsolationControl = true;
     parameters.enableAtmosphere = false;
     parameters.enableBolideBombardment = false;
-    auto initial = planetColumns::initializePlanetColumns(parameters);
+    auto initial = planetEvolution::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, initial.has_value(), "L3 initializes for stationary oceanic survival check");
     if (!initial) {
         return;
@@ -813,7 +814,7 @@ void checkBombardmentParallelParitySubdivisionAndHistorySemantics(int& failures)
     parameters.seed = 42U;
     parameters.subdivisionLevel = 3U;
     parameters.mixingAmplitude = 0.05;
-    auto initial = planetColumns::initializePlanetColumns(parameters);
+    auto initial = planetEvolution::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, initial.has_value(), "L3 initializes for bombardment parity test");
     if (!initial) {
         return;
@@ -1026,7 +1027,7 @@ void checkMagmaOceanQuenchPhaseCouplingAndStrictFaultRejection(int& failures) {
     parameters.mixingAmplitude = 0.0;
     parameters.uniformInsolationControl = true;
     parameters.enableAtmosphere = false;
-    auto initial = planetColumns::initializePlanetColumns(parameters);
+    auto initial = planetEvolution::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, initial.has_value(), "L3 initializes for magma-ocean quench coupling test");
     if (!initial) {
         return;
@@ -1307,7 +1308,7 @@ void checkLateEpochShortStepsAndPhaseCrossingProjectileRefinement(int& failures)
     parameters.mixingAmplitude = 0.0;
     parameters.uniformInsolationControl = true;
     parameters.enableAtmosphere = false;
-    auto initial = planetColumns::initializePlanetColumns(parameters);
+    auto initial = planetEvolution::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, initial.has_value(), "L3 initializes for late-epoch & phase-crossing test");
     if (!initial) {
         return;
@@ -1912,7 +1913,7 @@ void checkCraterAftermathMorphologyVolumeAndGardenedRegolith(int& failures) {
     parameters.mixingAmplitude = 0.0;
     parameters.uniformInsolationControl = true;
     parameters.enableAtmosphere = false;
-    auto state = planetColumns::initializePlanetColumns(parameters);
+    auto state = planetEvolution::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, state.has_value(), "L3 initializes for gardened regolith test");
     if (!state) {
         return;
@@ -2889,7 +2890,7 @@ void checkWithheldCraterAftermathValidationAndSensitivity(int& failures) {
     parameters.mixingAmplitude = 0.0;
     parameters.uniformInsolationControl = true;
     parameters.enableAtmosphere = false;
-    const auto state = planetColumns::initializePlanetColumns(parameters);
+    const auto state = planetEvolution::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, state.has_value(), "Validation fixture initializes PlanetColumns");
     if (!state.has_value()) {
         return;
@@ -3042,7 +3043,7 @@ void checkRegionalImpactCraterSetExactParityAcrossShearedAndFloodedRegimes(int& 
     parameters.mixingAmplitude = 0.0;
     parameters.uniformInsolationControl = true;
     parameters.enableAtmosphere = false;
-    auto state = planetColumns::initializePlanetColumns(parameters);
+    auto state = planetEvolution::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, state.has_value(), "L3 initializes for regional crater hoisting parity");
     if (!state) {
         return;
@@ -3966,7 +3967,7 @@ void checkGardenedRegolithThreadLocalRadiusShiftParity(int& failures) {
     parametersA.subdivisionLevel = 3U;
     parametersA.mixingAmplitude = 0.0;
     parametersA.referenceRadiusMeters = 6'371'000.0;
-    auto stateA = planetColumns::initializePlanetColumns(parametersA);
+    auto stateA = planetEvolution::initializePlanetColumns(parametersA);
     requireSimulationCondition(failures, stateA.has_value(), "State A initializes for regolith radius-shift parity");
     if (!stateA) {
         return;
@@ -4053,7 +4054,7 @@ void checkBatchCImpactsEnergyVolatileBasinsPerBandAdvectionAndRheology(int& fail
         parameters.uniformInsolationControl = true;
         parameters.enableAtmosphere = true;
         parameters.enableBolideBombardment = false;
-        auto basePlanet = planetColumns::initializePlanetColumns(parameters);
+        auto basePlanet = planetEvolution::initializePlanetColumns(parameters);
         requireSimulationCondition(failures, basePlanet.has_value(), "L2 atmospheric planet initializes for Batch C");
         if (basePlanet) {
             configureColdSolidPlanetColumns(*basePlanet, 20'000.0, 7'000.0, 288.0, 80'000.0);
@@ -4252,7 +4253,7 @@ void checkBatchCImpactsEnergyVolatileBasinsPerBandAdvectionAndRheology(int& fail
         parameters.uniformInsolationControl = true;
         parameters.enableAtmosphere = false;
         parameters.enableBolideBombardment = false;
-        auto state = planetColumns::initializePlanetColumns(parameters);
+        auto state = planetEvolution::initializePlanetColumns(parameters);
         requireSimulationCondition(failures, state.has_value(),
                                    "L5 planet initializes for resolved basin overprinting");
         if (state) {
@@ -4413,7 +4414,7 @@ void checkBatchCImpactsEnergyVolatileBasinsPerBandAdvectionAndRheology(int& fail
         parameters.uniformInsolationControl = true;
         parameters.enableAtmosphere = false;
         parameters.enableBolideBombardment = true;
-        auto aeolianPlanet = planetColumns::initializePlanetColumns(parameters);
+        auto aeolianPlanet = planetEvolution::initializePlanetColumns(parameters);
         if (aeolianPlanet) {
             configureColdSolidPlanetColumns(*aeolianPlanet, 30'000.0, 5'000.0, 280.0, 100'000.0);
             const columnImpacts::ColumnImpactSurfaceResurfacing windyResurfacing{
@@ -4445,7 +4446,7 @@ void checkBatchCImpactsEnergyVolatileBasinsPerBandAdvectionAndRheology(int& fail
 
             // Hot thin Hadean felsic crust (T_skin = 750 K, T_crust = 1000 K, H_crust = 10 km) relaxes Band 0
             // (4-30 km) viscously while cold crust preserves Band 0.
-            auto hotFelsicPlanet = planetColumns::initializePlanetColumns(parameters);
+            auto hotFelsicPlanet = planetEvolution::initializePlanetColumns(parameters);
             if (hotFelsicPlanet) {
                 configureColdSolidPlanetColumns(*hotFelsicPlanet, 10'000.0, 0.0, 750.0, 15'000.0);
                 const auto hotAdvected = columnImpacts::advectAndRelaxColumnImpactCatalog(
@@ -4472,7 +4473,7 @@ void checkBatchCImpactsEnergyVolatileBasinsPerBandAdvectionAndRheology(int& fail
         parameters.uniformInsolationControl = true;
         parameters.enableAtmosphere = false;
         parameters.enableBolideBombardment = false;
-        auto state = planetColumns::initializePlanetColumns(parameters);
+        auto state = planetEvolution::initializePlanetColumns(parameters);
         requireSimulationCondition(failures, state.has_value(),
                                    "L6 planet initializes for fast macro-crater advection");
         if (state) {
@@ -4867,7 +4868,7 @@ void checkBatchCImpactsEnergyVolatileBasinsPerBandAdvectionAndRheology(int& fail
             parameters.uniformInsolationControl = true;
             parameters.enableAtmosphere = false;
             parameters.enableBolideBombardment = false;
-            auto continuityPlanet = planetColumns::initializePlanetColumns(parameters);
+            auto continuityPlanet = planetEvolution::initializePlanetColumns(parameters);
             requireSimulationCondition(failures, continuityPlanet.has_value(),
                                        "L2 planet initializes for Solomon two-layer continuity check");
             if (continuityPlanet) {
@@ -4905,7 +4906,7 @@ void checkBatchCImpactsEnergyVolatileBasinsPerBandAdvectionAndRheology(int& fail
                 const double crustViscosity = crustalImpacts::computeCrustalRelaxationViscosityPascalSeconds(
                     bulk.felsicMassFraction, bulk.ironMassFraction, mohoPressurePascals, mohoTemperatureKelvin,
                     phase.solidusTemperatureKelvin, phase.liquidusTemperatureKelvin,
-                    columnThermal::smoothMeltMobilityFactor(0.0));
+                    rheology::smoothMeltMobilityFactor(0.0));
                 const auto [mantleSolidus, mantleLiquidus] = thermodynamics::solidusAndLiquidusTemperaturesKelvin(
                     thermodynamics::forsteriteEquationOfState, mohoPressurePascals);
                 const double mantleLiquidFraction = std::clamp(
@@ -4952,7 +4953,7 @@ void checkBatchCImpactsEnergyVolatileBasinsPerBandAdvectionAndRheology(int& fail
             parameters.uniformInsolationControl = true;
             parameters.enableAtmosphere = false;
             parameters.enableBolideBombardment = true;
-            auto deferredState = planetColumns::initializePlanetColumns(parameters);
+            auto deferredState = planetEvolution::initializePlanetColumns(parameters);
             requireSimulationCondition(failures, deferredState.has_value(),
                                        "L5 planet initializes for deferred compaction and oblique basin checks");
             if (deferredState) {
@@ -5090,7 +5091,7 @@ void checkBatchCImpactsEnergyVolatileBasinsPerBandAdvectionAndRheology(int& fail
                     "advectAndRelaxColumnImpactCatalog");
 
                 // Part 2: oblique grazing resolved basin (theta = 10 deg).
-                auto grazingState = planetColumns::initializePlanetColumns(parameters);
+                auto grazingState = planetEvolution::initializePlanetColumns(parameters);
                 if (grazingState) {
                     grazingState->parameters.enableBolideBombardment = false;
                     configureColdSolidPlanetColumns(*grazingState, 30'000.0, 7'000.0, 280.0, 100'000.0);
@@ -5188,7 +5189,7 @@ void checkBatchCImpactsEnergyVolatileBasinsPerBandAdvectionAndRheology(int& fail
             parameters.mixingAmplitude = 0.0;
             parameters.uniformInsolationControl = true;
             parameters.enableAtmosphere = false;
-            auto parityState = planetColumns::initializePlanetColumns(parameters);
+            auto parityState = planetEvolution::initializePlanetColumns(parameters);
             requireSimulationCondition(failures, parityState.has_value(),
                                        "L3 planet initializes for divergent per-band hoisted parity check");
             if (parityState) {
@@ -5322,7 +5323,7 @@ void checkBatchCImpactsEnergyVolatileBasinsPerBandAdvectionAndRheology(int& fail
             parameters.uniformInsolationControl = true;
             parameters.enableAtmosphere = false;
             parameters.enableBolideBombardment = false;
-            auto singleThreadState = planetColumns::initializePlanetColumns(parameters);
+            auto singleThreadState = planetEvolution::initializePlanetColumns(parameters);
             requireSimulationCondition(failures, singleThreadState.has_value(),
                                        "L6 planet initializes for 1T==4T macro-crater advection parity");
             if (singleThreadState) {
@@ -5478,7 +5479,7 @@ void checkBatchCImpactsEnergyVolatileBasinsPerBandAdvectionAndRheology(int& fail
             parameters.uniformInsolationControl = true;
             parameters.enableAtmosphere = true;
             parameters.enableBolideBombardment = false;
-            auto blowoffBasePlanet = planetColumns::initializePlanetColumns(parameters);
+            auto blowoffBasePlanet = planetEvolution::initializePlanetColumns(parameters);
             requireSimulationCondition(failures, blowoffBasePlanet.has_value(),
                                        "L2 planet initializes for heavy atmospheric blowoff partition test");
             if (blowoffBasePlanet) {

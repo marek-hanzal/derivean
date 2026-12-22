@@ -83,8 +83,7 @@ class SurfaceChunkGeometryCache {
     void commitRebuiltStaticChunks(std::span<const glm::vec4> missingChunks,
                                    std::span<const SurfaceChunkCacheKey> missingKeys,
                                    std::vector<CachedSurfaceChunkGeometry>& builtChunks,
-                                   const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
-                                   bool usesRegionalCascade, bool highSpeedFlight, std::uint64_t afterBakeVersion);
+                                   const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters);
     void evictStaticEntriesIfNeeded();
     void evictDynamicBasesIfNeeded();
 

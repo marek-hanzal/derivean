@@ -62,8 +62,7 @@ bool surfaceBorderSideIsOwned(unsigned edgeFlags, unsigned sideBit) noexcept {
 void updateEstimatedSurfaceChunkBytes(CachedSurfaceChunkGeometry& output) noexcept {
     const std::size_t vectorWords = output.mixedRoofWords.capacity() + output.heightfieldRoofWords.capacity() +
                                     output.gapWords.capacity() + output.wallWords.capacity();
-    output.estimatedBytes = sizeof(CachedSurfaceChunkGeometry) + vectorWords * sizeof(glm::vec4) +
-                            output.touchedCascadeTileKeys.capacity() * sizeof(std::uint64_t);
+    output.estimatedBytes = sizeof(CachedSurfaceChunkGeometry) + vectorWords * sizeof(glm::vec4);
 }
 
 void bakeUniformSurfaceChunk(CachedSurfaceChunkGeometry& output, glm::vec4 chunk, const SampledSurfaceCell& cell) {
@@ -71,11 +70,7 @@ void bakeUniformSurfaceChunk(CachedSurfaceChunkGeometry& output, glm::vec4 chunk
     output.heightfieldRoofWords.clear();
     output.gapWords.clear();
     output.wallWords.clear();
-    output.touchedCascadeTileKeys.clear();
-    output.bakedCascadeVersion = 0U;
-    output.bakedCascadePresenceHash = 0U;
     output.bakedWithNonBlockingFallback = false;
-    output.observedInconsistentCascadeDuringBake = false;
     const bool joinsFinerRoof = (static_cast<unsigned>(chunk.w) >> 4U) != 0U;
     output.roofKind = joinsFinerRoof ? SurfaceChunkRoofKind::Transition : SurfaceChunkRoofKind::Uniform;
     const float packedAlbedo = cell.packedMatteAlbedo != 0.0f ? cell.packedMatteAlbedo

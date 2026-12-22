@@ -7,11 +7,11 @@
 #pragma once
 
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
-#include "column-tectonics/fn/CompactTectonicsGeometry.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnGeotherm.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
+#include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -187,9 +187,9 @@ namespace detail {
 // Evaluates a C^1-continuous continental enclosure weight in [0, 1] for intermontane/foreland pockets: smoothly 1.0
 // when <= 1 neighbor is non-continental (enclosed suture pocket) and smoothly 0.0 when >= 1.8 neighbors are open
 // (open passive margins and 2-open-side coastal fjords), with smooth neighbor continental ramping across [6, 12] km.
-[[nodiscard]] inline double computeColumnContinentalEnclosureWeight(const planetColumns::PlanetColumns& columns,
-                                                                    const CompactTectonicsGeometry& compactGeometry,
-                                                                    std::uint32_t columnIndex) noexcept {
+[[nodiscard]] inline double computeColumnContinentalEnclosureWeight(
+    const planetColumns::PlanetColumns& columns, const planetColumns::CompactColumnGridGeometry& compactGeometry,
+    std::uint32_t columnIndex) noexcept {
     const double felsicThickness = columns.felsicThicknessMeters[columnIndex];
     const double shelfOnsetRamp = detail::evaluateSpreadingSmoothStep((felsicThickness - 500.0) / 1000.0);
     const double confinementRatio = felsicThickness / (felsicThickness + lowerCrustContinentalConfinementScaleMeters);
@@ -218,7 +218,7 @@ namespace detail {
 // and Bird (1991) ductile lower-crustal collapse strictly with their own physical excess thicknesses for C^infinity
 // continuity as surface pressure P -> 0+.
 [[nodiscard]] inline double evaluateEdgeRawLowerCrustSpreadingMassKilograms(
-    const planetColumns::PlanetColumns& columns, const CompactEdgeMetrics& edgeMetrics,
+    const planetColumns::PlanetColumns& columns, const planetColumns::CompactEdgeMetrics& edgeMetrics,
     std::span<const double> cellDenudationExcessMeters,
     std::span<const double> cellDenudationDiffusivitySquareMetersPerSecond,
     std::span<const double> cellLowerCrustExcessMeters,
@@ -266,7 +266,7 @@ inline void computeLowerCrustalSpreadingEdgeTransfers(const planetColumns::Plane
     const std::size_t cellChunkCount =
         planetColumns::computeDeterministicChunkCount(cellCount, planetColumns::deterministicColumnChunkSize);
     workspace.resize(cellCount, edgeCount, cellChunkCount);
-    const auto compactGeometry = acquireCompactTectonicsGeometry(grid);
+    const auto compactGeometry = planetColumns::acquireCompactColumnGridGeometry(grid);
 
     const double gravity = columns.parameters.surfaceGravityMetersPerSecondSquared;
     constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;

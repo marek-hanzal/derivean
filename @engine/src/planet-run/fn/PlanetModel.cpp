@@ -1,8 +1,9 @@
 #include "planet-run/schema/PlanetModel.hpp"
 
+#include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
-#include "planet-columns/fn/PlanetColumnInitialization.hpp"
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
+#include "planet-evolution/fn/InitializePlanetEvolution.hpp"
 #include "planet-interval/fn/RecordCommittedInterval.hpp"
 #include "planet-run/fn/CheckConfiguration.hpp"
 #include "planet-run/schema/PlanetRunHistory.hpp"
@@ -38,7 +39,7 @@ PlanetModel::Result PlanetModel::initialize(Configuration configuration, std::ui
         return std::unexpected("Invalid Deep Time boundary");
     }
     auto initialized =
-        simulation::planetColumns::initializePlanetColumns(toPlanetParameters(configuration), cancellation);
+        simulation::planetEvolution::initializePlanetColumns(toPlanetParameters(configuration), cancellation);
     if (!initialized) {
         return std::unexpected(std::move(initialized.error()));
     }

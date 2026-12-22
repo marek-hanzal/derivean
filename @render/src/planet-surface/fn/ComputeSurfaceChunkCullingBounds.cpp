@@ -1,9 +1,9 @@
-// Cohesive surface chunk culling bounds evaluator (336 lines): owns dual-stage elevation envelope bounds,
+// Cohesive surface chunk culling bounds evaluator (319 lines): owns dual-stage elevation envelope bounds,
 // display-time transition envelope unioning, and parallel LRU-cached culling resolution.
 #include "planet-surface/fn/ComputeSurfaceChunkCullingBounds.hpp"
 
 #include "surface-chunk-cache/fn/BlendHeightfieldChunkTransition.hpp"
-#include "surface-chunk-cache/fn/CheckWarmRegionalCascade.hpp"
+#include "surface-chunk-cache/fn/CheckHighSpeedSurfaceFlight.hpp"
 #include "surface-chunk-cache/fn/EvictLeastRecentlyUsed.hpp"
 #include "surface-chunk-cache/fn/HashSurfaceChunkKeys.hpp"
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
@@ -132,31 +132,22 @@ SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
 
     double chunkMinimumElevation = globalMinimumElevation;
     double chunkMaximumElevation = globalMaximumElevation;
-    bool bakedWithNonBlockingFallback = false;
-    std::vector<std::uint64_t> touchedCascadeTileKeys;
-    std::uint64_t bakedCascadePresenceHash = 0U;
     if (explorer != nullptr && planetary != nullptr && chunk.edgeMeters < 65536) {
         double localMinimum = std::numeric_limits<double>::max();
         double localMaximum = std::numeric_limits<double>::lowest();
-        const bool highSpeedFlight = isHighSpeedRegionalCascadeFlight(*explorer);
-        const glm::vec4 chunkHeader{static_cast<float>(chunk.westMeters), static_cast<float>(chunk.northMeters),
-                                    static_cast<float>(chunk.edgeMeters), 0.0f};
-        const auto evaluationMode = classifyHeightfieldCascadeBand(planetary, chunkHeader, planetRadiusMeters);
-        const double spacingMeters = edge / static_cast<double>(engine::surfaceExplorer::cellsPerSurfaceChunkSide);
-        engine::surfaceExplorer::PlanetaryCascadeTileFootprint tileFootprint{};
+        const bool highSpeedFlight = isHighSpeedSurfaceFlight(*explorer);
         thread_local simulation::crustalImpacts::RegionalImpactCraterSet regionalImpactCraters{};
         engine::surfaceExplorer::prepareChartRegionImpactCraters(*planetary, *explorer, planetRadiusMeters,
                                                                  {west, north}, {west + edge, north + edge},
                                                                  regionalImpactCraters, &triangleHint);
         const simulation::crustalImpacts::RegionalImpactCraterSet* activeRegionalCraters =
             regionalImpactCraters.valid ? &regionalImpactCraters : nullptr;
-        const auto sampleElevationAtChart = [&](glm::dvec2 chartPoint, const glm::dvec3& localDirection) noexcept {
-            const auto vertexEvaluationMode =
-                refineCascadeEvaluationModeForVertex(evaluationMode, chartPoint, spacingMeters, planetRadiusMeters);
+        const auto sampleElevationAtChart = [&](const glm::dvec3& localDirection) noexcept {
             const glm::dvec3 worldDirection =
                 glm::normalize(engine::surfaceExplorer::surfaceDirectionToWorld(*explorer, localDirection));
             const auto dualSample = engine::surfaceExplorer::samplePlanetarySurfaceDualStageWithHint(
-                *planetary, worldDirection, triangleHint, vertexEvaluationMode, highSpeedFlight, &tileFootprint,
+                *planetary, worldDirection, triangleHint,
+                engine::surfaceExplorer::PlanetaryCascadeEvaluationMode::BaseOnly, highSpeedFlight, nullptr,
                 activeRegionalCraters, true);
             localMinimum = std::min(localMinimum, dualSample.primaryElevationMeters);
             localMaximum = std::max(localMaximum, dualSample.primaryElevationMeters);
@@ -166,7 +157,7 @@ SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
             }
         };
         for (std::size_t sampleIndex = 0U; sampleIndex < sampleDirections.size(); ++sampleIndex) {
-            sampleElevationAtChart(chartPoints[sampleIndex], sampleDirections[sampleIndex]);
+            sampleElevationAtChart(sampleDirections[sampleIndex]);
         }
         const bool hasRegionalRelief =
             planetary->hasImpactCraters || (planetary->usesCrustalSurfaceGrid && !planetary->isUniformElevation);
@@ -178,19 +169,14 @@ SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
                 {west + edge, north + halfEdge},
             }};
             for (const glm::dvec2 midpoint : edgeMidpoints) {
-                sampleElevationAtChart(midpoint, chartRadialDirection(midpoint, planetRadiusMeters));
+                sampleElevationAtChart(chartRadialDirection(midpoint, planetRadiusMeters));
             }
         }
-        bool anyMissingTile = false;
-        tileFootprint.finalize(touchedCascadeTileKeys, bakedCascadePresenceHash, anyMissingTile);
-        bakedWithNonBlockingFallback = highSpeedFlight && anyMissingTile;
         const double gapPadding = planetary->hasSurfaceGaps ? overhangGapVerticalPaddingMeters : 0.0;
         const double interiorReliefPadding = hasRegionalRelief ? std::clamp(0.45 * edge, 48.0, 1'200.0)
                                                                : (planetary->hasSolidifiedBasaltCrust ? 16.0 : 4.0);
-        double verticalMargin = std::max(interiorReliefPadding, 0.25 * (localMaximum - localMinimum)) + gapPadding;
-        if (bakedWithNonBlockingFallback) {
-            verticalMargin = std::max(verticalMargin, 1'600.0);
-        }
+        const double verticalMargin =
+            std::max(interiorReliefPadding, 0.25 * (localMaximum - localMinimum)) + gapPadding;
         chunkMinimumElevation = std::max(globalMinimumElevation, localMinimum - verticalMargin);
         chunkMaximumElevation = std::min(globalMaximumElevation, localMaximum + verticalMargin);
     }
@@ -212,11 +198,8 @@ SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
         .previousMinimumElevationMeters = chunkMinimumElevation,
         .previousMaximumElevationMeters = chunkMaximumElevation,
         .unionExpiryDisplayTimeSeconds = 0.0,
-        .touchedCascadeTileKeys = std::move(touchedCascadeTileKeys),
-        .bakedCascadeVersion = 0U,
-        .bakedCascadePresenceHash = bakedCascadePresenceHash,
         .lastUsedFrame = 0U,
-        .bakedWithNonBlockingFallback = bakedWithNonBlockingFallback,
+        .bakedWithNonBlockingFallback = false,
         .hasActiveElevationUnion = false,
     };
 }

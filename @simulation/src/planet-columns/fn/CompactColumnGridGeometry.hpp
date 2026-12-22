@@ -11,14 +11,15 @@
 #include <memory>
 #include <vector>
 
-namespace derivean::simulation::columnTectonics {
+namespace derivean::simulation::planetColumns {
 
 struct CompactEdgeEndpoints {
     std::uint32_t firstCellIndex = 0U;
     std::uint32_t secondCellIndex = 0U;
 };
 
-// Compact 32-byte edge metrics for cache-friendly spreading and advection setup (5x smaller than VoronoiSphereEdge).
+// Compact 32-byte edge metrics for cache-friendly spreading, aeolian, and advection setup (5x smaller than
+// VoronoiSphereEdge).
 struct CompactEdgeMetrics {
     std::uint32_t firstCellIndex = 0U;
     std::uint32_t secondCellIndex = 0U;
@@ -29,7 +30,7 @@ struct CompactEdgeMetrics {
 
 // Cached static L2-friendly topology and geometry tables derived purely from immutable VoronoiSphereGrid geometry.
 // Built strictly in grid.cellIncidentEdgeIndices slot order to guarantee exact 1T == NT bitwise parity.
-struct CompactTectonicsGeometry {
+struct CompactColumnGridGeometry {
     std::vector<std::uint32_t> cellIncidentNeighbors;                // size = cellCount * 6
     std::vector<std::uint8_t> cellIncidentReverseSlots;              // size = cellCount * 6
     std::vector<double> cellIncidentCenterDistancesMeters;           // size = cellCount * 6
@@ -42,11 +43,11 @@ struct CompactTectonicsGeometry {
     std::vector<std::array<std::uint32_t, 2U>> edgeEndpointTriangleIndices; // size = edgeCount
 };
 
-// Thread-safe cache of immutable compact tectonics tables keyed on grid topology and planetary radius.
-[[nodiscard]] inline std::shared_ptr<const CompactTectonicsGeometry> acquireCompactTectonicsGeometry(
+// Thread-safe cache of immutable compact column-grid topology tables keyed on grid topology and planetary radius.
+[[nodiscard]] inline std::shared_ptr<const CompactColumnGridGeometry> acquireCompactColumnGridGeometry(
     const world::voronoiSphere::VoronoiSphereGrid& grid) {
-    return planetColumns::acquireCachedVoronoiGridGeometry<CompactTectonicsGeometry>(grid, [&]() {
-        auto geometry = std::make_shared<CompactTectonicsGeometry>();
+    return acquireCachedVoronoiGridGeometry<CompactColumnGridGeometry>(grid, [&]() {
+        auto geometry = std::make_shared<CompactColumnGridGeometry>();
         const std::uint32_t cellCount = grid.totalCellCount;
         const std::size_t edgeCount = grid.edges.size();
         const std::size_t slotCount = static_cast<std::size_t>(cellCount) * 6U;
@@ -147,4 +148,4 @@ struct CompactTectonicsGeometry {
     });
 }
 
-} // namespace derivean::simulation::columnTectonics
+} // namespace derivean::simulation::planetColumns

@@ -4,12 +4,12 @@
 #include "column-mantle/fn/EvolveColumnMantle.hpp"
 
 #include "column-mantle/constant/ColumnMantleConstants.hpp"
-#include "column-mantle/fn/ScreenedHelmholtzSolver.hpp"
 #include "column-mantle/fn/TransportMantleEnergy.hpp"
-#include "column-tectonics/fn/CompactTectonicsGeometry.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "spherical-multigrid/fn/ScreenedHelmholtzSolver.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
@@ -85,7 +85,7 @@ struct MantleEvolutionScratch {
 }
 
 void evaluatePoloidalMantleVelocityAndTraction(
-    planetColumns::PlanetColumns& columns, const columnTectonics::CompactTectonicsGeometry& compactGeometry,
+    planetColumns::PlanetColumns& columns, const planetColumns::CompactColumnGridGeometry& compactGeometry,
     std::span<const double> smoothedPotentialKelvin, double stokesVelocityFactor,
     std::vector<core::Vector3Double>* outMantleVelocity3d, std::vector<double>& chunkMaximumVelocity,
     std::vector<double>& chunkMaximumTraction, ColumnMantleStepSummary* summaryOut, core::WorkQueue* workQueue) {
@@ -209,7 +209,7 @@ std::expected<ColumnMantleStepSummary, std::string> evolveColumnMantle(planetCol
     }
     const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
     const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
-    const auto compactGeometry = columnTectonics::acquireCompactTectonicsGeometry(grid);
+    const auto compactGeometry = planetColumns::acquireCompactColumnGridGeometry(grid);
 
     thread_local MantleEvolutionScratch evolutionScratch{};
     auto& chunkWeightedTemperature = evolutionScratch.chunkWeightedTemperature;
@@ -239,8 +239,8 @@ std::expected<ColumnMantleStepSummary, std::string> evolveColumnMantle(planetCol
 
     ColumnMantleStepSummary summary{};
     summary.helmholtzIterations =
-        solveScreenedHelmholtzScalar(grid, smoothingLengthMeters, temperatureAnomalyKelvin, smoothedPotentialKelvin,
-                                     hasWarmStartPotential, workQueue);
+        sphericalMultigrid::solveScreenedHelmholtzScalar(grid, smoothingLengthMeters, temperatureAnomalyKelvin,
+                                                         smoothedPotentialKelvin, hasWarmStartPotential, workQueue);
     if (cancellation.stop_requested()) {
         return std::unexpected("Column mantle evolution cancelled");
     }
@@ -263,8 +263,8 @@ std::expected<ColumnMantleStepSummary, std::string> evolveColumnMantle(planetCol
         columns, chunkSize, chunkCount, chunkWeightedTemperature, chunkSolidAngle, temperatureAnomalyKelvin, workQueue);
     const double postTransportStokesVelocityFactor =
         computeStokesVelocityFactor(columns, postTransportMeanMantleTemperature, convectionDepthMeters);
-    static_cast<void>(solveScreenedHelmholtzScalar(grid, smoothingLengthMeters, temperatureAnomalyKelvin,
-                                                   smoothedPotentialKelvin, true, workQueue));
+    static_cast<void>(sphericalMultigrid::solveScreenedHelmholtzScalar(
+        grid, smoothingLengthMeters, temperatureAnomalyKelvin, smoothedPotentialKelvin, true, workQueue));
     evaluatePoloidalMantleVelocityAndTraction(columns, *compactGeometry, smoothedPotentialKelvin,
                                               postTransportStokesVelocityFactor, nullptr, chunkMaximumVelocity,
                                               chunkMaximumTraction, &summary, workQueue);

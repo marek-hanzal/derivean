@@ -27,8 +27,8 @@
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
-#include "planet-columns/fn/PlanetColumnInitialization.hpp"
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
+#include "planet-evolution/fn/InitializePlanetEvolution.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -133,7 +133,7 @@ void commitSummaryToLedger(planetColumns::PlanetColumns& target,
     parameters.initialPotentialTemperatureKelvin = 1150.0;
     parameters.enableAtmosphere = enableAtmosphere;
     parameters.enableBolideBombardment = false;
-    auto initialized = planetColumns::initializePlanetColumns(parameters);
+    auto initialized = planetEvolution::initializePlanetColumns(parameters);
     if (!initialized) {
         return initialized;
     }
@@ -1204,7 +1204,7 @@ void checkAeolianTransportLawsAndConservation(int& failures) {
         coldCrustParameters.presentSolarConstantWattsPerSquareMeter = 4000.0;
         coldCrustParameters.enableAtmosphere = true;
         coldCrustParameters.enableBolideBombardment = false;
-        auto coldCrustPlanet = planetColumns::initializePlanetColumns(coldCrustParameters);
+        auto coldCrustPlanet = planetEvolution::initializePlanetColumns(coldCrustParameters);
         requireSimulationCondition(failures, coldCrustPlanet.has_value(),
                                    "Cold-crust CMB clamp test planet initializes");
         if (coldCrustPlanet) {
@@ -1392,7 +1392,7 @@ void checkAeolianTransportLawsAndConservation(int& failures) {
     magmaParameters.subdivisionLevel = 2U;
     magmaParameters.enableAtmosphere = true;
     magmaParameters.enableBolideBombardment = false;
-    auto magmaPlanet = planetColumns::initializePlanetColumns(magmaParameters);
+    auto magmaPlanet = planetEvolution::initializePlanetColumns(magmaParameters);
     if (magmaPlanet) {
         const auto magmaAeolian = columnAeolian::evolveColumnAeolian(*magmaPlanet, tenMillionYearInterval);
         requireSimulationCondition(failures,

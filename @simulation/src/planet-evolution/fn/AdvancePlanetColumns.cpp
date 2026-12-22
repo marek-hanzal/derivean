@@ -432,8 +432,8 @@ void accumulateAeolianSummary(columnAeolian::ColumnAeolianStepSummary& destinati
     if (!hasActiveAtmospherePath(columns)) {
         return {};
     }
-    const columnTectonics::ColumnTectonicsStepSummary emptyTectonics{};
-    auto synced = columnAtmosphere::evolveColumnAtmosphere(columns, thermalInterval, emptyTectonics,
+    const columnAtmosphere::VolcanicAtmosphereForcing emptyVolcanicForcing{};
+    auto synced = columnAtmosphere::evolveColumnAtmosphere(columns, thermalInterval, emptyVolcanicForcing,
                                                            inputs.cancellation, inputs.workQueue, false);
     if (!synced) {
         return std::unexpected(std::string(stageLabel) + ": " + synced.error());
@@ -937,8 +937,14 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
         // refresh surfacePressurePascals, surface density, scaleHeightMeters, and condensedSurfaceWaterMassKilograms
         // BEFORE aeolian wind transport and impact-catalog atmospheric screening/relaxation read them.
         if (hasActiveAtmospherePath(result.columns)) {
-            auto atmosphereStep = columnAtmosphere::evolveColumnAtmosphere(result.columns, substepInterval, *tectonics,
-                                                                           inputs.cancellation, inputs.workQueue);
+            const columnAtmosphere::VolcanicAtmosphereForcing volcanicForcing{
+                .ridgeBasaltEmplacedKilograms = tectonics->ridgeBasaltEmplacedKilograms,
+                .decompressionMeltEmplacedKilograms = tectonics->decompressionMeltEmplacedKilograms,
+                .arcFelsicProducedKilograms = tectonics->arcFelsicProducedKilograms,
+                .subductedBasaltRecycledKilograms = tectonics->subductedBasaltRecycledKilograms,
+            };
+            auto atmosphereStep = columnAtmosphere::evolveColumnAtmosphere(
+                result.columns, substepInterval, volcanicForcing, inputs.cancellation, inputs.workQueue);
             if (!atmosphereStep) {
                 return std::unexpected("Column atmosphere: " + atmosphereStep.error());
             }

@@ -17,6 +17,51 @@ inline constexpr std::size_t deterministicLargeColumnChunkSize = 1281U;
 inline constexpr std::size_t deterministicLargeEdgeChunkSize = 3840U;
 inline constexpr std::size_t deterministicStackChunkCapacity = 128U;
 
+// Stack-first, heap-fallback buffer for per-chunk deterministic reductions (zero heap allocation when
+// chunkCount <= deterministicStackChunkCapacity).
+template <typename ElementType> struct DeterministicChunkBuffer {
+    std::size_t count = 0U;
+    std::array<ElementType, deterministicStackChunkCapacity> stackStorage{};
+    std::vector<ElementType> heapStorage;
+
+    explicit DeterministicChunkBuffer(std::size_t chunkCount, const ElementType& initialValue = ElementType{})
+        : count(chunkCount) {
+        if (chunkCount > deterministicStackChunkCapacity) {
+            heapStorage.assign(chunkCount, initialValue);
+        } else {
+            std::fill_n(stackStorage.data(), chunkCount, initialValue);
+        }
+    }
+
+    [[nodiscard]] ElementType* data() noexcept {
+        return (count > deterministicStackChunkCapacity) ? heapStorage.data() : stackStorage.data();
+    }
+
+    [[nodiscard]] const ElementType* data() const noexcept {
+        return (count > deterministicStackChunkCapacity) ? heapStorage.data() : stackStorage.data();
+    }
+
+    [[nodiscard]] ElementType& operator[](std::size_t index) noexcept {
+        return data()[index];
+    }
+
+    [[nodiscard]] const ElementType& operator[](std::size_t index) const noexcept {
+        return data()[index];
+    }
+
+    [[nodiscard]] std::span<ElementType> span() noexcept {
+        return {data(), count};
+    }
+
+    [[nodiscard]] std::span<const ElementType> span() const noexcept {
+        return {data(), count};
+    }
+
+    [[nodiscard]] std::size_t size() const noexcept {
+        return count;
+    }
+};
+
 // Selects a chunk size solely from itemCount (independent of thread count) so L6 (40,962 cells / 122,880 edges)
 // divides cleanly into 32 balanced work chunks with zero tail imbalance while preserving bitwise 1T == NT parity.
 [[nodiscard]] inline std::size_t chooseDeterministicColumnChunkSize(std::size_t cellCount) noexcept {
@@ -75,18 +120,10 @@ inline void dispatchDeterministicChunks(std::size_t itemCount, std::size_t chunk
     if (chunkCount == 0U) {
         return fallbackValue;
     }
-    std::array<double, deterministicStackChunkCapacity> stackWeightedSum{};
-    std::array<double, deterministicStackChunkCapacity> stackSolidAngle{};
-    std::vector<double> heapWeightedSum;
-    std::vector<double> heapSolidAngle;
-    double* chunkWeightedSum = stackWeightedSum.data();
-    double* chunkSolidAngle = stackSolidAngle.data();
-    if (chunkCount > deterministicStackChunkCapacity) {
-        heapWeightedSum.assign(chunkCount, 0.0);
-        heapSolidAngle.assign(chunkCount, 0.0);
-        chunkWeightedSum = heapWeightedSum.data();
-        chunkSolidAngle = heapSolidAngle.data();
-    }
+    DeterministicChunkBuffer<double> chunkWeightedSum(chunkCount, 0.0);
+    DeterministicChunkBuffer<double> chunkSolidAngle(chunkCount, 0.0);
+    double* weightedSumPointer = chunkWeightedSum.data();
+    double* solidAnglePointer = chunkSolidAngle.data();
     dispatchDeterministicChunks(cellCount, chunkSize, workQueue,
                                 [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
                                     world::CompensatedSum localWeighted{};
@@ -96,13 +133,12 @@ inline void dispatchDeterministicChunks(std::size_t itemCount, std::size_t chunk
                                         world::accumulate(localWeighted, solidAngle * values[cellIndex]);
                                         world::accumulate(localSolidAngle, solidAngle);
                                     }
-                                    chunkWeightedSum[chunkIndex] = world::combined(localWeighted);
-                                    chunkSolidAngle[chunkIndex] = world::combined(localSolidAngle);
+                                    weightedSumPointer[chunkIndex] = world::combined(localWeighted);
+                                    solidAnglePointer[chunkIndex] = world::combined(localSolidAngle);
                                 });
-    const double totalSolidAngle = sumDeterministicChunkTotals(std::span<const double>(chunkSolidAngle, chunkCount));
-    return totalSolidAngle > 0.0
-               ? (sumDeterministicChunkTotals(std::span<const double>(chunkWeightedSum, chunkCount)) / totalSolidAngle)
-               : fallbackValue;
+    const double totalSolidAngle = sumDeterministicChunkTotals(chunkSolidAngle.span());
+    return totalSolidAngle > 0.0 ? (sumDeterministicChunkTotals(chunkWeightedSum.span()) / totalSolidAngle)
+                                 : fallbackValue;
 }
 
 } // namespace derivean::simulation::planetColumns

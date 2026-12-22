@@ -2,8 +2,8 @@
 #include "history/HistoryArenaAndLedgerTests.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
-#include "planet-columns/fn/PlanetColumnInitialization.hpp"
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
+#include "planet-evolution/fn/InitializePlanetEvolution.hpp"
 
 namespace derivean::simulation::test {
 namespace {
@@ -12,7 +12,7 @@ void checkColumnPlanetHistoryCommitAndRollback(int& failures) {
     planetColumns::PlanetParameters parameters{};
     parameters.seed = 42U;
     parameters.subdivisionLevel = 2U;
-    auto initialized = planetColumns::initializePlanetColumns(parameters);
+    auto initialized = planetEvolution::initializePlanetColumns(parameters);
     requireSimulationCondition(failures, initialized.has_value(), "L=2 column planet initializes for history check");
     if (!initialized) {
         return;

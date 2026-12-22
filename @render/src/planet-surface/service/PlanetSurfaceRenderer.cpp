@@ -1,4 +1,4 @@
-// Cohesive 3D planetary surface renderer (376 lines): owns chunk geometry caches, clipmap lighting updates,
+// Cohesive 3D planetary surface renderer (374 lines): owns chunk geometry caches, clipmap lighting updates,
 // reversed-Z linear HDR surface/sky/volumetric-plume pass recording, and pre-AgX Jimenez (2014) optical bloom resolve.
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 
@@ -10,7 +10,6 @@
 #include "planet-surface/fn/EvaluatePlanetSurfaceExposure.hpp"
 #include "planet-surface/fn/SelectVisibleSurfaceChunks.hpp"
 #include "planet-surface/fn/SurfaceGeometryBufferOperations.hpp"
-#include "planet-surface/fn/WarmRegionalCrustCascade.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
@@ -174,7 +173,6 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     }
     const double displayTimeSeconds = std::chrono::duration<double>(frameTimestamp - displayClockOrigin_).count();
     cullingCache_.displayTimeSeconds = displayTimeSeconds;
-    warmRegionalCrustCascadeForExplorer(relief, explorer, radiusMeters, workQueue_.get());
     auto view = readSurfaceExplorerView(explorer, radiusMeters, relief);
     view.eyeMeters += options.seismicCameraDisplacementChartMeters;
     selectVisibleSurfaceChunks(stream, view, radiusMeters, tangentHalfAngle, aspectRatio, visibleChunks_, relief,

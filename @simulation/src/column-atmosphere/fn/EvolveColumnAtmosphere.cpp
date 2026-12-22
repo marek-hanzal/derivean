@@ -240,8 +240,8 @@ ImpactAtmosphericErosionResult applyImpactAtmosphericErosion(
 
 std::expected<ColumnAtmosphereStepSummary, std::string> evolveColumnAtmosphere(
     planetColumns::PlanetColumns& columns, const time::PhysicalInterval& interval,
-    const columnTectonics::ColumnTectonicsStepSummary& tectonicsSummary, std::stop_token cancellation,
-    core::WorkQueue* workQueue, bool applySecularWeatheringAndEscape) {
+    const VolcanicAtmosphereForcing& volcanicForcing, std::stop_token cancellation, core::WorkQueue* workQueue,
+    bool applySecularWeatheringAndEscape) {
     ColumnAtmosphereStepSummary summary{};
     if (!columns.grid || columns.columnCount() == 0U) {
         return std::unexpected("Column atmosphere evolution requires initialized PlanetColumns");
@@ -329,9 +329,9 @@ std::expected<ColumnAtmosphereStepSummary, std::string> evolveColumnAtmosphere(
     // 2. Secular volcanic outgassing coupled to tectonic magma emplacement (Dasgupta & Hirschmann 2010; Plank &
     // Manning 2019). Volcanic + arc CO2 supply feeds directly into the coupled source-sink weathering ODE when active.
     double stepCarbonDioxideSupplyKilograms = 0.0;
-    const double volcanicMagmaMassKilograms = std::max(0.0, tectonicsSummary.ridgeBasaltEmplacedKilograms) +
-                                              std::max(0.0, tectonicsSummary.decompressionMeltEmplacedKilograms) +
-                                              std::max(0.0, tectonicsSummary.arcFelsicProducedKilograms);
+    const double volcanicMagmaMassKilograms = std::max(0.0, volcanicForcing.ridgeBasaltEmplacedKilograms) +
+                                              std::max(0.0, volcanicForcing.decompressionMeltEmplacedKilograms) +
+                                              std::max(0.0, volcanicForcing.arcFelsicProducedKilograms);
     if (volcanicMagmaMassKilograms > 0.0 && workingSurface.totalMantleMassKilograms > 0.0) {
         const double meltFractionOfMantle = volcanicMagmaMassKilograms / workingSurface.totalMantleMassKilograms;
         const double outgassedWater =
@@ -362,9 +362,9 @@ std::expected<ColumnAtmosphereStepSummary, std::string> evolveColumnAtmosphere(
     // 3a. Subduction oceanic-carbonate recycling (45% arc degassing, 55% deep mantle return; Plank & Manning 2019).
     double subductedMantleReturnCarbonDioxide = 0.0;
     if (atmosphere.crustCarbonateCarbonDioxideMassKilograms > 0.0 &&
-        tectonicsSummary.subductedBasaltRecycledKilograms > 0.0 && workingSurface.totalBasaltMassKilograms > 0.0) {
+        volcanicForcing.subductedBasaltRecycledKilograms > 0.0 && workingSurface.totalBasaltMassKilograms > 0.0) {
         const double subductedRatio =
-            tectonicsSummary.subductedBasaltRecycledKilograms / workingSurface.totalBasaltMassKilograms;
+            volcanicForcing.subductedBasaltRecycledKilograms / workingSurface.totalBasaltMassKilograms;
         const double oceanicCarbonateShare =
             std::max(0.05, 1.0 - workingSurface.continentalAreaFraction) * oceanicSubductableCarbonateFraction;
         const double recycledFraction = 1.0 - std::exp(-subductedRatio * oceanicCarbonateShare);

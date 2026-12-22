@@ -10,6 +10,7 @@
 #include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
 #include "column-tectonics/fn/SolvePlateVelocity.hpp"
 #include "column-tectonics/fn/UpdatePlateBoundaryDamage.hpp"
+#include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
@@ -69,7 +70,7 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
     const std::size_t edgeChunkSize = planetColumns::chooseDeterministicEdgeChunkSize(edgeCount);
     const std::size_t cellChunkCount = planetColumns::computeDeterministicChunkCount(cellCount, cellChunkSize);
     const std::size_t edgeChunkCount = planetColumns::computeDeterministicChunkCount(edgeCount, edgeChunkSize);
-    const auto compactGeometry = acquireCompactTectonicsGeometry(grid);
+    const auto compactGeometry = planetColumns::acquireCompactColumnGridGeometry(grid);
     const auto* edgeEndpointsPointer = compactGeometry->edgeEndpoints.data();
     chunkMaximumStress.assign(cellChunkCount, 0.0);
     chunkMaximumStrainRate.assign(cellChunkCount, 0.0);

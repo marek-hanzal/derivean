@@ -19,8 +19,6 @@ struct SurfaceClipmapRingState {
     double baseElevationMeters = 0.0;
     bool initialized = false;
     bool hasEmission = false;
-    // Set when high-speed clipmap sampling observed a cold cascade tile so the ring self-heals once warm.
-    bool builtWithNonBlockingFallback = false;
     // Row-major four-channel half-precision texels: (relativeHeightMeters, emissionRed, emissionGreen, emissionBlue).
     std::vector<std::uint16_t> texelsHalfFloat;
     // Row-major four-channel unsigned byte texels: gamma-2 encoded linear matte albedo (red, green, blue, 255).

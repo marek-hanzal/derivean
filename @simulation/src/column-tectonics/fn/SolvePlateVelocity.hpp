@@ -15,13 +15,13 @@
 #include "column-tectonics/fn/CellStrainRateTensor.hpp"
 #include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
 #include "column-tectonics/fn/NoNetRotationProjection.hpp"
-#include "column-thermal/fn/ColumnThermalSolver.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnHydration.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
+#include "rheology/fn/MeltMobility.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -194,7 +194,7 @@ inline void solveThinViscousSheetPlateVelocityInto(
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                 const std::uint32_t columnIndex = static_cast<std::uint32_t>(cellIndex);
                 const double solidFraction =
-                    1.0 - columnThermal::smoothMeltMobilityFactor(columns.surfaceLiquidFraction[columnIndex]);
+                    1.0 - rheology::smoothMeltMobilityFactor(columns.surfaceLiquidFraction[columnIndex]);
                 cellSolidFraction[columnIndex] = solidFraction;
                 cellBrittleThickness[columnIndex] = columnFracture::computeBrittleLithosphereThicknessMeters(
                     columns.lithosphereThicknessMeters[columnIndex], columns.surfaceTemperatureKelvin[columnIndex],

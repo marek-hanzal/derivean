@@ -4,6 +4,7 @@
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
 #include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
+#include "surface-chunk-cache/fn/CheckHighSpeedSurfaceFlight.hpp"
 #include "surface-chunk-cache/fn/EvaluateChunkMagmaCrust.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
@@ -93,9 +94,7 @@ SurfaceChunkSampling planSurfaceChunkSampling(glm::vec4 chunk, const SurfaceReli
         return {chunk, computeCornerTriangleHint(), std::nullopt};
     }
 
-    const bool highSpeedFlight =
-        explorer.flying && std::hypot(explorer.lastObservedFlightVelocityMetersPerSecond.x,
-                                      explorer.lastObservedFlightVelocityMetersPerSecond.y) > 150.0;
+    const bool highSpeedFlight = isHighSpeedSurfaceFlight(explorer);
     std::uint32_t hintTriangleIndex = invalidDelaunayTriangleHint;
     double firstElevationMeters = 0.0;
     const engine::regionalCrustCascade::RegionalCascadeSamplingOptions firstCascadeOptions{

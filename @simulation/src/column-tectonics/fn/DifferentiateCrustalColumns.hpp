@@ -9,16 +9,16 @@
 
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "column-tectonics/fn/ColumnDecompressionMelting.hpp"
-#include "column-tectonics/fn/CompactTectonicsGeometry.hpp"
 #include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
 #include "column-tectonics/schema/ColumnSurfaceResurfacingOutput.hpp"
 #include "column-tectonics/schema/ColumnTectonicsResult.hpp"
-#include "column-thermal/fn/ColumnThermalSolver.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
+#include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
+#include "rheology/fn/MeltMobility.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
@@ -138,24 +138,22 @@ inline void recomputeColumnCrustAndMantleTemperatures(planetColumns::PlanetColum
 // 1995; McKenzie & Bickle 1988; Katz, Spiegelman & Langmuir 2003; Rapp & Watson 1995; Moyen & Martin 2012; Ito &
 // Kennedy 1971; Stern 2002; Profeta et al. 2015; Cloos 1993; Clift & Vannucchi 2004; Stern & Scholl 2010; Detrick &
 // Crough 1978).
-inline void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& columns, double ridgeRateFactor,
-                                               double subductionRateFactor, CrustalDifferentiationWorkspace& workspace,
-                                               ColumnTectonicsStepSummary& summary,
-                                               core::WorkQueue* workQueue = nullptr,
-                                               const CompactTectonicsGeometry* externalGeometry = nullptr,
-                                               double archeanTtgRateFactor = 0.0,
-                                               double decompressionMeltRateFactor = 0.0,
-                                               ColumnSurfaceResurfacingOutput* surfaceResurfacingOut = nullptr) {
+inline void differentiateCrustalColumnsSubstep(
+    planetColumns::PlanetColumns& columns, double ridgeRateFactor, double subductionRateFactor,
+    CrustalDifferentiationWorkspace& workspace, ColumnTectonicsStepSummary& summary,
+    core::WorkQueue* workQueue = nullptr, const planetColumns::CompactColumnGridGeometry* externalGeometry = nullptr,
+    double archeanTtgRateFactor = 0.0, double decompressionMeltRateFactor = 0.0,
+    ColumnSurfaceResurfacingOutput* surfaceResurfacingOut = nullptr) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
     const std::size_t cellChunkCount =
         planetColumns::computeDeterministicChunkCount(cellCount, planetColumns::deterministicColumnChunkSize);
     workspace.resize(cellCount, cellChunkCount);
 
-    std::shared_ptr<const CompactTectonicsGeometry> ownedGeometry;
-    const CompactTectonicsGeometry* compactGeometry = externalGeometry;
+    std::shared_ptr<const planetColumns::CompactColumnGridGeometry> ownedGeometry;
+    const planetColumns::CompactColumnGridGeometry* compactGeometry = externalGeometry;
     if (compactGeometry == nullptr) {
-        ownedGeometry = acquireCompactTectonicsGeometry(grid);
+        ownedGeometry = planetColumns::acquireCompactColumnGridGeometry(grid);
         compactGeometry = ownedGeometry.get();
     }
 
@@ -202,7 +200,7 @@ inline void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
     constexpr double minimumLithosphereMeters = planetColumns::minimumLithosphereThicknessMeters;
     constexpr double cratonicKeelMaturityFelsicScaleMeters = equilibriumRidgeBasaltThicknessMeters;
     const double surfaceGravity = columns.parameters.surfaceGravityMetersPerSecondSquared;
-    const double zeroLiquidSolidFraction = 1.0 - columnThermal::smoothMeltMobilityFactor(0.0);
+    const double zeroLiquidSolidFraction = 1.0 - rheology::smoothMeltMobilityFactor(0.0);
 
     const std::uint32_t* incidentNeighbors = compactGeometry->cellIncidentNeighbors.data();
     const std::uint8_t* incidentReverseSlots = compactGeometry->cellIncidentReverseSlots.data();
@@ -317,7 +315,7 @@ inline void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
                 const double liquidFraction = columns.surfaceLiquidFraction[cellIndex];
                 const double solidFraction = liquidFraction == 0.0
                                                  ? zeroLiquidSolidFraction
-                                                 : (1.0 - columnThermal::smoothMeltMobilityFactor(liquidFraction));
+                                                 : (1.0 - rheology::smoothMeltMobilityFactor(liquidFraction));
 
                 // 2. Buoyant mantle-upwelling & thinned-rift adiabatic decompression melting (White & McKenzie 1995;
                 //    McKenzie & Bickle 1988; Katz et al. 2003): evaluated jointly with ridge replenishment (zero 7 km

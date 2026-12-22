@@ -1,4 +1,4 @@
-// Cohesive CPU/Metal contract verification suite (1463 lines): covers PlanetColumns chunk geometry cache hit stability
+// Cohesive CPU/Metal contract verification suite (1462 lines): covers PlanetColumns chunk geometry cache hit stability
 // and culling bounds, HDR bloom prefilter separation, alignTerrainChart rebase continuity, symmetric 19x19 ghost-border
 // normal continuity, crisp dynamic-flow shoreline separation, live bolide/seismic thermal extinction invalidation, and
 // PlanetSurfaceRenderer failed-submission GPU upload recovery.
@@ -19,7 +19,6 @@
 #include "surface-bolides/fn/ForecastUpcomingBolideImpacts.hpp"
 #include "surface-chart/fn/TerrainChart.hpp"
 #include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
-#include "surface-chunk-cache/fn/CheckWarmRegionalCascade.hpp"
 #include "surface-chunk-cache/fn/HashSurfaceChunkKeys.hpp"
 #include "surface-chunk-cache/fn/PlanSurfaceChunkSampling.hpp"
 #include "surface-chunk-cache/fn/SampleDynamicFlowCell.hpp"

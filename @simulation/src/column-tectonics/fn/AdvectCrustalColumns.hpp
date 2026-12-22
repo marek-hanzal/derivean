@@ -8,7 +8,6 @@
 
 #include "column-fracture/constant/ColumnFractureConstants.hpp"
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
-#include "column-tectonics/fn/CompactTectonicsGeometry.hpp"
 #include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
 #include "column-tectonics/fn/DifferentiateCrustalColumns.hpp"
 #include "column-tectonics/fn/MusclCrustalReconstruction.hpp"
@@ -16,6 +15,7 @@
 #include "column-tectonics/schema/ColumnSurfaceResurfacingOutput.hpp"
 #include "column-tectonics/schema/ColumnTectonicsResult.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
@@ -140,7 +140,7 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(
     const std::size_t edgeChunkSize = planetColumns::chooseDeterministicEdgeChunkSize(edgeCount);
     const std::size_t cellChunkCount = planetColumns::computeDeterministicChunkCount(cellCount, cellChunkSize);
     workspace.resize(cellCount, edgeCount, cellChunkCount);
-    const auto compactGeometry = acquireCompactTectonicsGeometry(grid);
+    const auto compactGeometry = planetColumns::acquireCompactColumnGridGeometry(grid);
 
     const double substepDuration = durationSeconds / static_cast<double>(substepCount);
     const double ridgeRateFactor = 1.0 - std::exp(-substepDuration / ridgeDecompressionEmplacementTimescaleSeconds);
@@ -210,7 +210,7 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(
     auto* snapshotsPointer = workspace.cellSnapshots.data();
 
     for (std::uint32_t substep = 0U; substep < substepCount; ++substep) {
-        // Fused Cell Pass 1: Green-Gauss MUSCL gradients (via CompactTectonicsGeometry) + Bird lower-crustal spreading
+        // Fused Cell Pass 1: Green-Gauss MUSCL gradients (via CompactColumnGridGeometry) + Bird lower-crustal spreading
         // column metrics (zero mutual dependency).
         planetColumns::dispatchDeterministicChunks(
             cellCount, cellChunkSize, workQueue,

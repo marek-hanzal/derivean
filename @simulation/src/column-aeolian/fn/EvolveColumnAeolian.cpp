@@ -10,13 +10,13 @@
 #include "column-aeolian/fn/EvaluateAeolianSubaerialExposure.hpp"
 #include "column-aeolian/fn/EvaluateAeolianTransportPhysics.hpp"
 #include "column-impacts/fn/SampleColumnImpactProperties.hpp"
-#include "column-tectonics/fn/CompactTectonicsGeometry.hpp"
-#include "column-thermal/fn/ColumnThermalSolver.hpp"
 #include "crustal-impacts/fn/EvaluateImpactGardenedRegolith.hpp"
+#include "material/constant/ThermodynamicConstants.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
+#include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
 #include <algorithm>
@@ -131,7 +131,7 @@ std::expected<ColumnAeolianStepSummary, std::string> evolveColumnAeolian(planetC
     ColumnAeolianWorkspace& workspace = *workspacePointer;
     workspace.resize(cellCount, edgeCount, cellChunkCount, edgeChunkCount);
 
-    const auto compactGeometry = columnTectonics::acquireCompactTectonicsGeometry(grid);
+    const auto compactGeometry = planetColumns::acquireCompactColumnGridGeometry(grid);
     const auto* edgeMetricsPointer = compactGeometry->edgeMetrics.data();
     const bool hasImpactFluence = columns.impactCraters.cellImpactFluencePerSquareKilometer.size() == cellCount;
     const bool hasInverseAreas = grid.cellInverseAreasPerSquareMeter.size() == cellCount;
@@ -414,9 +414,9 @@ std::expected<ColumnAeolianStepSummary, std::string> evolveColumnAeolian(planetC
                             remainingCrustMass > 0.0 ? std::clamp(surfaceIronMass / remainingCrustMass, 0.0, 1.0) : 0.0;
                         const auto remainingPhase =
                             planetColumns::computeCrustPhaseProperties(remainingFelsicFraction, remainingIronFraction);
-                        const double minimumRetainedEnergyJoules =
-                            remainingCrustMass * remainingPhase.specificHeatJoulesPerKilogramKelvin *
-                            columnThermal::cosmicMicrowaveBackgroundTemperatureKelvin;
+                        const double minimumRetainedEnergyJoules = remainingCrustMass *
+                                                                   remainingPhase.specificHeatJoulesPerKilogramKelvin *
+                                                                   material::cosmicMicrowaveBackgroundTemperatureKelvin;
                         const double availableWithdrawalEnergyJoules =
                             std::max(0.0, columns.crustInternalEnergyJoules[cellIndex] - minimumRetainedEnergyJoules);
                         const double maximumSpecificEnthalpy =

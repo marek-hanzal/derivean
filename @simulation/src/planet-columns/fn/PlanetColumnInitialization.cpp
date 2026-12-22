@@ -1,16 +1,9 @@
-// Cohesive PlanetColumns initializer (~265 lines): constructs SCVT spherical columns, validates parameters, partitions
-// core/silicate/volatile budgets to machine precision, and equilibrates initial magma-ocean atmosphere & silicate
-// vapor.
 #include "planet-columns/fn/PlanetColumnInitialization.hpp"
 
-#include "column-atmosphere/fn/MagmaOceanVolatileEquilibrium.hpp"
-#include "column-impacts/fn/EvolveColumnImpacts.hpp"
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
-#include "planet-columns/fn/ColumnIsostasy.hpp"
-#include "planet-columns/fn/PlanetColumnBalance.hpp"
 #include "planet-columns/fn/SphericalSeedFields.hpp"
 #include "voronoi-sphere/constant/PlanetaryGridResolution.hpp"
 #include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
@@ -19,6 +12,7 @@
 #include <cmath>
 #include <cstdint>
 #include <numbers>
+#include <utility>
 #include <vector>
 
 namespace derivean::simulation::planetColumns {
@@ -56,8 +50,9 @@ std::expected<void, std::string> validatePlanetParameters(const PlanetParameters
     return {};
 }
 
-std::expected<PlanetColumns, std::string> initializePlanetColumns(const PlanetParameters& parameters,
-                                                                  std::stop_token cancellation) {
+std::expected<AllocatedPlanetColumns, std::string> allocateInitialPlanetColumns(const PlanetParameters& parameters,
+                                                                                double totalVolatileMassKilograms,
+                                                                                std::stop_token cancellation) {
     if (auto valid = validatePlanetParameters(parameters); !valid) {
         return std::unexpected(std::move(valid.error()));
     }
@@ -67,9 +62,7 @@ std::expected<PlanetColumns, std::string> initializePlanetColumns(const PlanetPa
 
     const double coreMassKilograms = parameters.totalMassKilograms * parameters.ironMassFraction;
     const double nonCoreMassKilograms = parameters.totalMassKilograms - coreMassKilograms;
-    const auto volatileBudget = columnAtmosphere::computeInitialVolatileInventoryBudget(
-        nonCoreMassKilograms, parameters.enableAtmosphere, parameters.volatileInventoryScale);
-    const double silicateMassKilograms = nonCoreMassKilograms - volatileBudget.totalVolatileMassKilograms();
+    const double silicateMassKilograms = nonCoreMassKilograms - totalVolatileMassKilograms;
     const double coreVolumeCubicMeters = coreMassKilograms / meanCompressedCoreDensityKilogramsPerCubicMeter;
     const double silicateVolumeCubicMeters = nonCoreMassKilograms / meanCompressedSilicateDensityKilogramsPerCubicMeter;
     const double totalVolumeCubicMeters = coreVolumeCubicMeters + silicateVolumeCubicMeters;
@@ -214,53 +207,20 @@ std::expected<PlanetColumns, std::string> initializePlanetColumns(const PlanetPa
         world::accumulate(weightedLiquidFractionSum, solidAngle * columns.surfaceLiquidFraction[columnIndex]);
     }
 
-    if (parameters.enableAtmosphere) {
-        const double meanSurfaceTemperature = totalSolidAngle > 0.0
-                                                  ? (world::combined(weightedSurfaceTemperatureSum) / totalSolidAngle)
-                                                  : parameters.initialPotentialTemperatureKelvin;
-        const double meanMantleTemperature = totalSolidAngle > 0.0
-                                                 ? (world::combined(weightedMantleTemperatureSum) / totalSolidAngle)
+    AllocatedPlanetColumns allocated{};
+    allocated.columns = std::move(columns);
+    allocated.totalMantleMassKilograms = world::combined(totalMantleMassSum);
+    allocated.totalBasaltMassKilograms = world::combined(totalBasaltMassSum);
+    allocated.totalSurfaceAreaSquareMeters = std::max(world::combined(totalSurfaceAreaSum), 1.0);
+    allocated.meanSurfaceTemperatureKelvin = totalSolidAngle > 0.0
+                                                 ? (world::combined(weightedSurfaceTemperatureSum) / totalSolidAngle)
                                                  : parameters.initialPotentialTemperatureKelvin;
-        const double meanLiquidFraction =
-            totalSolidAngle > 0.0 ? (world::combined(weightedLiquidFractionSum) / totalSolidAngle) : 0.0;
-        double initialSilicateVaporMass = 0.0;
-        columns.atmosphere = columnAtmosphere::initializePlanetAtmosphereState(
-            volatileBudget, world::combined(totalMantleMassSum), world::combined(totalBasaltMassSum),
-            surfaceGravityMetersPerSecondSquared, std::max(world::combined(totalSurfaceAreaSum), 1.0),
-            meanSurfaceTemperature, meanMantleTemperature, meanLiquidFraction, initialSilicateVaporMass);
-        // Draw initial equilibrium silicate vapor conservatively out of primordial basalt crust so bulk silicate mass
-        // equals silicateMassKilograms to machine precision at t = 0.
-        const double totalBasaltMass = world::combined(totalBasaltMassSum);
-        if (initialSilicateVaporMass > 0.0 && totalBasaltMass > 0.0) {
-            const double removedFraction = std::clamp(initialSilicateVaporMass / totalBasaltMass, 0.0, 0.50);
-            world::CompensatedSum actualRemovedSum{};
-            for (std::uint32_t columnIndex = 0U; columnIndex < count; ++columnIndex) {
-                const double removed = columns.basaltMassKilograms[columnIndex] * removedFraction;
-                columns.basaltMassKilograms[columnIndex] -= removed;
-                const double actualAreaSquareMeters = std::max(columns.grid->cellAreasSquareMeters[columnIndex], 1.0);
-                columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[columnIndex] =
-                    columns.basaltMassKilograms[columnIndex] / actualAreaSquareMeters;
-                columns.crustInternalEnergyJoules[columnIndex] =
-                    columns.basaltMassKilograms[columnIndex] *
-                    crustSpecificEnthalpyJoulesPerKilogram(columns.crustTemperatureKelvin[columnIndex]);
-                world::accumulate(actualRemovedSum, removed);
-            }
-            columns.atmosphere.atmosphericSilicateVaporMassKilograms = world::combined(actualRemovedSum);
-            columns.atmosphere.volatileAndAtmosphereInternalEnergyJoules =
-                columnAtmosphere::computeVolatileReservoirTargetEnergyJoules(columns.atmosphere, meanSurfaceTemperature,
-                                                                             meanMantleTemperature);
-            columnAtmosphere::refreshDerivedAtmosphereState(columns.atmosphere, surfaceGravityMetersPerSecondSquared,
-                                                            std::max(world::combined(totalSurfaceAreaSum), 1.0),
-                                                            meanSurfaceTemperature);
-        }
-    }
-
-    columnImpacts::initializeColumnImpactCatalog(columns);
-    computeColumnIsostasy(columns);
-    if (auto valid = validatePlanetColumnsState(columns); !valid) {
-        return std::unexpected(std::move(valid.error()));
-    }
-    return columns;
+    allocated.meanMantleTemperatureKelvin = totalSolidAngle > 0.0
+                                                ? (world::combined(weightedMantleTemperatureSum) / totalSolidAngle)
+                                                : parameters.initialPotentialTemperatureKelvin;
+    allocated.meanSurfaceLiquidFraction =
+        totalSolidAngle > 0.0 ? (world::combined(weightedLiquidFractionSum) / totalSolidAngle) : 0.0;
+    return allocated;
 }
 
 } // namespace derivean::simulation::planetColumns

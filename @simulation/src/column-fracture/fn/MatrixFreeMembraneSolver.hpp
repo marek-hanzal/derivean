@@ -1,5 +1,5 @@
 // Cohesive matrix-free 2D-tangent hybrid multigrid + rigid-plate PCG spherical membrane equilibrium solver
-// (908 lines): solves SPD central-force elastic/viscous membrane equilibrium directly in interleaved 2D (East, North)
+// (816 lines): solves SPD central-force elastic/viscous membrane equilibrium directly in interleaved 2D (East, North)
 // tangent coordinates for exact rigid-rotation invariance, single-load neighbor gathers, branchless 6-slot L2-resident
 // SpMV (32 B/link), additive spherical 2x2-block V-cycle multigrid + compact rigid-plate Euler-pole coarse deflation
 // on L4+, fused 3-barrier block-Jacobi + coarse PCG fallback on L1-L3, and bitwise 1T == NT determinism.
@@ -428,6 +428,127 @@ inline void packTangentBlockMultigridEntries(const world::voronoiSphere::Voronoi
     });
 }
 
+inline void accumulateCoarsePlateTorque(std::int32_t plateIndex, const CompactCoarseTangentFrame& frame,
+                                        double residualEast, double residualNorth, double* localTorque) noexcept {
+    if (plateIndex < 0) {
+        return;
+    }
+    const std::size_t offset = static_cast<std::size_t>(plateIndex) * 3U;
+    localTorque[offset + 0U] +=
+        residualEast * static_cast<double>(frame.northX) - residualNorth * static_cast<double>(frame.eastX);
+    localTorque[offset + 1U] +=
+        residualEast * static_cast<double>(frame.northY) - residualNorth * static_cast<double>(frame.eastY);
+    localTorque[offset + 2U] +=
+        residualEast * static_cast<double>(frame.northZ) - residualNorth * static_cast<double>(frame.eastZ);
+}
+
+inline void addCoarseRigidPlateVelocity(std::int32_t plateIndex, const CompactCoarseTangentFrame& frame,
+                                        const double* coarseEulerPointer, double& velocityEastInOut,
+                                        double& velocityNorthInOut) noexcept {
+    if (plateIndex < 0) {
+        return;
+    }
+    const std::size_t offset = static_cast<std::size_t>(plateIndex) * 3U;
+    const double omegaX = coarseEulerPointer[offset + 0U];
+    const double omegaY = coarseEulerPointer[offset + 1U];
+    const double omegaZ = coarseEulerPointer[offset + 2U];
+    velocityEastInOut += omegaX * static_cast<double>(frame.northX) + omegaY * static_cast<double>(frame.northY) +
+                         omegaZ * static_cast<double>(frame.northZ);
+    velocityNorthInOut -= omegaX * static_cast<double>(frame.eastX) + omegaY * static_cast<double>(frame.eastY) +
+                          omegaZ * static_cast<double>(frame.eastZ);
+}
+
+template <bool InitializeSearch>
+inline void updateSearchDirectionFromPreconditioned(std::uint32_t cellCount, bool useCoarseSpace, double searchBeta,
+                                                    const TangentVector2D* preconditionedPointer,
+                                                    const std::int32_t* platePointer,
+                                                    const CompactCoarseTangentFrame* coarseFramePointer,
+                                                    const double* coarseEulerPointer, TangentVector2D* searchPointer,
+                                                    core::WorkQueue* workQueue) {
+    dispatchCellChunks(cellCount, workQueue, [&](std::size_t, std::uint32_t begin, std::uint32_t end) noexcept {
+        for (std::uint32_t cellIndex = begin; cellIndex < end; ++cellIndex) {
+            double preconditionedEast = preconditionedPointer[cellIndex].east;
+            double preconditionedNorth = preconditionedPointer[cellIndex].north;
+            if (useCoarseSpace) {
+                addCoarseRigidPlateVelocity(platePointer[cellIndex], coarseFramePointer[cellIndex], coarseEulerPointer,
+                                            preconditionedEast, preconditionedNorth);
+            }
+            if constexpr (InitializeSearch) {
+                searchPointer[cellIndex] = TangentVector2D{.east = preconditionedEast, .north = preconditionedNorth};
+            } else {
+                searchPointer[cellIndex].east = preconditionedEast + searchPointer[cellIndex].east * searchBeta;
+                searchPointer[cellIndex].north = preconditionedNorth + searchPointer[cellIndex].north * searchBeta;
+            }
+        }
+    });
+}
+
+template <bool AdvanceSolution>
+inline void updateResidualChunksAndCoarseTorque(
+    std::uint32_t cellCount, bool hasValidMultigrid, bool useCoarseSpace, std::size_t coarseDimension, double stepAlpha,
+    const TangentVector2D* searchPointer, const TangentVector2D* actionPointer, const SymmetricBlock2x2* inversePointer,
+    const std::int32_t* platePointer, const CompactCoarseTangentFrame* coarseFramePointer,
+    TangentVector2D* solutionPointer, TangentVector2D* residualPointer, TangentVector2D* preconditionedPointer,
+    double* chunkTorqueBufferPointer, double* chunkResidualSumsPointer, double* chunkRhoSumsPointer,
+    double* chunkMaximumAbsoluteResidualPointer, core::WorkQueue* workQueue) {
+    dispatchCellChunks(
+        cellCount, workQueue, [&](std::size_t chunkIndex, std::uint32_t begin, std::uint32_t end) noexcept {
+            world::CompensatedSum localResidual{};
+            world::CompensatedSum localRho{};
+            double* localTorque = useCoarseSpace ? (chunkTorqueBufferPointer + chunkIndex * coarseDimension) : nullptr;
+            if (localTorque != nullptr) {
+                std::fill(localTorque, localTorque + coarseDimension, 0.0);
+            }
+            const auto updateCellResidual = [&](std::uint32_t cellIndex) noexcept -> TangentVector2D {
+                double residualEast = 0.0;
+                double residualNorth = 0.0;
+                if constexpr (AdvanceSolution) {
+                    const auto searchVector = searchPointer[cellIndex];
+                    const auto actionVector = actionPointer[cellIndex];
+                    solutionPointer[cellIndex].east += searchVector.east * stepAlpha;
+                    solutionPointer[cellIndex].north += searchVector.north * stepAlpha;
+                    residualEast = residualPointer[cellIndex].east - actionVector.east * stepAlpha;
+                    residualNorth = residualPointer[cellIndex].north - actionVector.north * stepAlpha;
+                } else {
+                    residualEast = residualPointer[cellIndex].east - actionPointer[cellIndex].east;
+                    residualNorth = residualPointer[cellIndex].north - actionPointer[cellIndex].north;
+                }
+                const TangentVector2D updatedResidual{.east = residualEast, .north = residualNorth};
+                residualPointer[cellIndex] = updatedResidual;
+                world::accumulate(localResidual, residualEast * residualEast + residualNorth * residualNorth);
+                if (localTorque != nullptr) {
+                    accumulateCoarsePlateTorque(platePointer[cellIndex], coarseFramePointer[cellIndex], residualEast,
+                                                residualNorth, localTorque);
+                }
+                return updatedResidual;
+            };
+            if (hasValidMultigrid) {
+                double localMaximumAbsolute = 0.0;
+                for (std::uint32_t cellIndex = begin; cellIndex < end; ++cellIndex) {
+                    const TangentVector2D updatedResidual = updateCellResidual(cellIndex);
+                    localMaximumAbsolute = std::max(localMaximumAbsolute, std::max(std::abs(updatedResidual.east),
+                                                                                   std::abs(updatedResidual.north)));
+                }
+                chunkMaximumAbsoluteResidualPointer[chunkIndex] = localMaximumAbsolute;
+            } else {
+                for (std::uint32_t cellIndex = begin; cellIndex < end; ++cellIndex) {
+                    const TangentVector2D updatedResidual = updateCellResidual(cellIndex);
+                    const auto inverseBlock = inversePointer[cellIndex];
+                    const double preconditionedEast =
+                        inverseBlock.eastEast * updatedResidual.east + inverseBlock.eastNorth * updatedResidual.north;
+                    const double preconditionedNorth =
+                        inverseBlock.eastNorth * updatedResidual.east + inverseBlock.northNorth * updatedResidual.north;
+                    preconditionedPointer[cellIndex] =
+                        TangentVector2D{.east = preconditionedEast, .north = preconditionedNorth};
+                    world::accumulate(localRho, updatedResidual.east * preconditionedEast +
+                                                    updatedResidual.north * preconditionedNorth);
+                }
+                chunkRhoSumsPointer[chunkIndex] = world::combined(localRho);
+            }
+            chunkResidualSumsPointer[chunkIndex] = world::combined(localResidual);
+        });
+}
+
 } // namespace detail
 
 // Matrix-free 2x2 tangent-block hybrid multigrid + rigid-plate PCG solver for spherical lithospheric elasticity and
@@ -576,14 +697,8 @@ inline void packTangentBlockMultigridEntries(const world::voronoiSphere::Voronoi
                     }
                     const double residualEast = residualPointer[cellIndex].east - actionPointer[cellIndex].east;
                     const double residualNorth = residualPointer[cellIndex].north - actionPointer[cellIndex].north;
-                    const auto& frame = coarseFramePointer[cellIndex];
-                    const std::size_t offset = static_cast<std::size_t>(plateIndex) * 3U;
-                    localTorque[offset + 0U] += residualEast * static_cast<double>(frame.northX) -
-                                                residualNorth * static_cast<double>(frame.eastX);
-                    localTorque[offset + 1U] += residualEast * static_cast<double>(frame.northY) -
-                                                residualNorth * static_cast<double>(frame.eastY);
-                    localTorque[offset + 2U] += residualEast * static_cast<double>(frame.northZ) -
-                                                residualNorth * static_cast<double>(frame.eastZ);
+                    detail::accumulateCoarsePlateTorque(plateIndex, coarseFramePointer[cellIndex], residualEast,
+                                                        residualNorth, localTorque);
                 }
             });
         (void)finalizeCoarseRigidPlateCorrectionFromChunks(workspace.coarseSpace, chunkCount);
@@ -592,39 +707,6 @@ inline void packTangentBlockMultigridEntries(const world::voronoiSphere::Voronoi
 
     (void)detail::applyCompactTangentOperatorAndDot(grid, workspace, workspace.solution, workspace.action,
                                                     chunkResidualSums, workQueue);
-
-    // Shared block-Jacobi preconditioner + residual-norm + optional fused coarse torque accumulator.
-    const auto updateResidualBlockJacobiAndCoarseTorque =
-        [&](std::uint32_t cellIndex, double residualEastValue, double residualNorthValue,
-            world::CompensatedSum& localResidual, world::CompensatedSum& localRho, double* localTorque) noexcept {
-            residualPointer[cellIndex] = TangentVector2D{.east = residualEastValue, .north = residualNorthValue};
-            world::accumulate(localResidual,
-                              residualEastValue * residualEastValue + residualNorthValue * residualNorthValue);
-            const auto inverseBlock = inversePointer[cellIndex];
-            const double preconditionedEastValue =
-                inverseBlock.eastEast * residualEastValue + inverseBlock.eastNorth * residualNorthValue;
-            const double preconditionedNorthValue =
-                inverseBlock.eastNorth * residualEastValue + inverseBlock.northNorth * residualNorthValue;
-            preconditionedPointer[cellIndex] = TangentVector2D{
-                .east = preconditionedEastValue,
-                .north = preconditionedNorthValue,
-            };
-            world::accumulate(localRho, residualEastValue * preconditionedEastValue +
-                                            residualNorthValue * preconditionedNorthValue);
-            if (localTorque != nullptr) {
-                const std::int32_t plateIndex = platePointer[cellIndex];
-                if (plateIndex >= 0) {
-                    const auto& frame = coarseFramePointer[cellIndex];
-                    const std::size_t offset = static_cast<std::size_t>(plateIndex) * 3U;
-                    localTorque[offset + 0U] += residualEastValue * static_cast<double>(frame.northX) -
-                                                residualNorthValue * static_cast<double>(frame.eastX);
-                    localTorque[offset + 1U] += residualEastValue * static_cast<double>(frame.northY) -
-                                                residualNorthValue * static_cast<double>(frame.eastY);
-                    localTorque[offset + 2U] += residualEastValue * static_cast<double>(frame.northZ) -
-                                                residualNorthValue * static_cast<double>(frame.eastZ);
-                }
-            }
-        };
 
     static_assert(sizeof(TangentVector2D) == 2U * sizeof(double));
     const sphericalMultigrid::TangentBlockMatrixView multigridMatrixView{
@@ -640,56 +722,14 @@ inline void packTangentBlockMultigridEntries(const world::voronoiSphere::Voronoi
                                                   static_cast<std::size_t>(cellCount) * 2U);
 
     // Fused initial residual + (optional 2x2 block-Jacobi) + coarse torque restriction Z^T r_0.
-    detail::dispatchCellChunks(
-        cellCount, workQueue, [&](std::size_t chunkIndex, std::uint32_t begin, std::uint32_t end) noexcept {
-            world::CompensatedSum localResidual{};
-            world::CompensatedSum localRho{};
-            double* localTorque = useCoarseSpace ? (chunkTorqueBufferPointer + chunkIndex * coarseDimension) : nullptr;
-            if (localTorque != nullptr) {
-                std::fill(localTorque, localTorque + coarseDimension, 0.0);
-            }
-            if (hasValidMultigrid) {
-                double localMaximumAbsolute = 0.0;
-                for (std::uint32_t cellIndex = begin; cellIndex < end; ++cellIndex) {
-                    const double residualEast = residualPointer[cellIndex].east - actionPointer[cellIndex].east;
-                    const double residualNorth = residualPointer[cellIndex].north - actionPointer[cellIndex].north;
-                    residualPointer[cellIndex] = TangentVector2D{.east = residualEast, .north = residualNorth};
-                    world::accumulate(localResidual, residualEast * residualEast + residualNorth * residualNorth);
-                    localMaximumAbsolute =
-                        std::max(localMaximumAbsolute, std::max(std::abs(residualEast), std::abs(residualNorth)));
-                    if (localTorque != nullptr) {
-                        const std::int32_t plateIndex = platePointer[cellIndex];
-                        if (plateIndex >= 0) {
-                            const auto& frame = coarseFramePointer[cellIndex];
-                            const std::size_t offset = static_cast<std::size_t>(plateIndex) * 3U;
-                            localTorque[offset + 0U] += residualEast * static_cast<double>(frame.northX) -
-                                                        residualNorth * static_cast<double>(frame.eastX);
-                            localTorque[offset + 1U] += residualEast * static_cast<double>(frame.northY) -
-                                                        residualNorth * static_cast<double>(frame.eastY);
-                            localTorque[offset + 2U] += residualEast * static_cast<double>(frame.northZ) -
-                                                        residualNorth * static_cast<double>(frame.eastZ);
-                        }
-                    }
-                }
-                chunkMaximumAbsoluteResidual[chunkIndex] = localMaximumAbsolute;
-            } else {
-                for (std::uint32_t cellIndex = begin; cellIndex < end; ++cellIndex) {
-                    updateResidualBlockJacobiAndCoarseTorque(
-                        cellIndex, residualPointer[cellIndex].east - actionPointer[cellIndex].east,
-                        residualPointer[cellIndex].north - actionPointer[cellIndex].north, localResidual, localRho,
-                        localTorque);
-                }
-                chunkRhoSums[chunkIndex] = world::combined(localRho);
-            }
-            chunkResidualSums[chunkIndex] = world::combined(localResidual);
-        });
+    detail::updateResidualChunksAndCoarseTorque<false>(
+        cellCount, hasValidMultigrid, useCoarseSpace, coarseDimension, 0.0, searchPointer, actionPointer,
+        inversePointer, platePointer, coarseFramePointer, solutionPointer, residualPointer, preconditionedPointer,
+        chunkTorqueBufferPointer, chunkResidualSums.data(), chunkRhoSums.data(), chunkMaximumAbsoluteResidual.data(),
+        workQueue);
 
-    double residualNormSquared = detail::sumChunkReductions(chunkResidualSums);
-    const double toleranceSquared = relativeTolerance * relativeTolerance * rightHandNormSquared;
-    std::uint32_t completedIterations = 0U;
-
-    if (residualNormSquared > toleranceSquared) {
-        double rhoCurrent = 0.0;
+    const auto evaluatePreconditionedInnerProduct = [&]() -> double {
+        double innerProduct = 0.0;
         if (hasValidMultigrid) {
             double maximumAbsoluteResidual = 0.0;
             for (const double value : chunkMaximumAbsoluteResidual) {
@@ -699,66 +739,25 @@ inline void packTangentBlockMultigridEntries(const world::voronoiSphere::Voronoi
                 multigridMatrixView, workspace.multigridHierarchy, residualScalars, preconditionedScalars,
                 workspace.multigridWorkspace, workQueue, maximumAbsoluteResidual, residualScalars,
                 &workspace.multigridChunkRhoSums);
-            const double coarseRho =
-                useCoarseSpace ? finalizeCoarseRigidPlateCorrectionFromChunks(workspace.coarseSpace, chunkCount) : 0.0;
-            rhoCurrent = detail::sumChunkReductions(workspace.multigridChunkRhoSums) + coarseRho;
-            detail::dispatchCellChunks(
-                cellCount, workQueue, [&](std::size_t, std::uint32_t begin, std::uint32_t end) noexcept {
-                    for (std::uint32_t cellIndex = begin; cellIndex < end; ++cellIndex) {
-                        double preconditionedEast = preconditionedPointer[cellIndex].east;
-                        double preconditionedNorth = preconditionedPointer[cellIndex].north;
-                        if (useCoarseSpace) {
-                            const std::int32_t plateIndex = platePointer[cellIndex];
-                            if (plateIndex >= 0) {
-                                const std::size_t offset = static_cast<std::size_t>(plateIndex) * 3U;
-                                const double omegaX = coarseEulerPointer[offset + 0U];
-                                const double omegaY = coarseEulerPointer[offset + 1U];
-                                const double omegaZ = coarseEulerPointer[offset + 2U];
-                                const auto& frame = coarseFramePointer[cellIndex];
-                                preconditionedEast += omegaX * static_cast<double>(frame.northX) +
-                                                      omegaY * static_cast<double>(frame.northY) +
-                                                      omegaZ * static_cast<double>(frame.northZ);
-                                preconditionedNorth -= omegaX * static_cast<double>(frame.eastX) +
-                                                       omegaY * static_cast<double>(frame.eastY) +
-                                                       omegaZ * static_cast<double>(frame.eastZ);
-                            }
-                        }
-                        searchPointer[cellIndex] =
-                            TangentVector2D{.east = preconditionedEast, .north = preconditionedNorth};
-                    }
-                });
+            innerProduct = detail::sumChunkReductions(workspace.multigridChunkRhoSums);
         } else {
-            rhoCurrent = detail::sumChunkReductions(chunkRhoSums);
-            if (useCoarseSpace) {
-                rhoCurrent += finalizeCoarseRigidPlateCorrectionFromChunks(workspace.coarseSpace, chunkCount);
-            }
-            // Fused initial coarse prolongation + search initialization (p_0 = z_jacobi + Z y_0).
-            detail::dispatchCellChunks(
-                cellCount, workQueue, [&](std::size_t, std::uint32_t begin, std::uint32_t end) noexcept {
-                    for (std::uint32_t cellIndex = begin; cellIndex < end; ++cellIndex) {
-                        double preconditionedEast = preconditionedPointer[cellIndex].east;
-                        double preconditionedNorth = preconditionedPointer[cellIndex].north;
-                        if (useCoarseSpace) {
-                            const std::int32_t plateIndex = platePointer[cellIndex];
-                            if (plateIndex >= 0) {
-                                const std::size_t offset = static_cast<std::size_t>(plateIndex) * 3U;
-                                const double omegaX = coarseEulerPointer[offset + 0U];
-                                const double omegaY = coarseEulerPointer[offset + 1U];
-                                const double omegaZ = coarseEulerPointer[offset + 2U];
-                                const auto& frame = coarseFramePointer[cellIndex];
-                                preconditionedEast += omegaX * static_cast<double>(frame.northX) +
-                                                      omegaY * static_cast<double>(frame.northY) +
-                                                      omegaZ * static_cast<double>(frame.northZ);
-                                preconditionedNorth -= omegaX * static_cast<double>(frame.eastX) +
-                                                       omegaY * static_cast<double>(frame.eastY) +
-                                                       omegaZ * static_cast<double>(frame.eastZ);
-                            }
-                        }
-                        searchPointer[cellIndex] =
-                            TangentVector2D{.east = preconditionedEast, .north = preconditionedNorth};
-                    }
-                });
+            innerProduct = detail::sumChunkReductions(chunkRhoSums);
         }
+        if (useCoarseSpace) {
+            innerProduct += finalizeCoarseRigidPlateCorrectionFromChunks(workspace.coarseSpace, chunkCount);
+        }
+        return innerProduct;
+    };
+
+    double residualNormSquared = detail::sumChunkReductions(chunkResidualSums);
+    const double toleranceSquared = relativeTolerance * relativeTolerance * rightHandNormSquared;
+    std::uint32_t completedIterations = 0U;
+
+    if (residualNormSquared > toleranceSquared) {
+        double rhoCurrent = evaluatePreconditionedInnerProduct();
+        detail::updateSearchDirectionFromPreconditioned<true>(cellCount, useCoarseSpace, 0.0, preconditionedPointer,
+                                                              platePointer, coarseFramePointer, coarseEulerPointer,
+                                                              searchPointer, workQueue);
 
         // Hot PCG loop: hybrid additive (V-cycle multigrid + rigid-plate coarse deflation) on L4+, or fused 3-barrier
         // 2x2 block-Jacobi (+ rigid-plate coarse) on L1-L3.
@@ -773,60 +772,11 @@ inline void packTangentBlockMultigridEntries(const world::voronoiSphere::Voronoi
             }
             const double stepAlpha = rhoCurrent / denominator;
 
-            detail::dispatchCellChunks(
-                cellCount, workQueue, [&](std::size_t chunkIndex, std::uint32_t begin, std::uint32_t end) noexcept {
-                    world::CompensatedSum localResidual{};
-                    world::CompensatedSum localRho{};
-                    double* localTorque =
-                        useCoarseSpace ? (chunkTorqueBufferPointer + chunkIndex * coarseDimension) : nullptr;
-                    if (localTorque != nullptr) {
-                        std::fill(localTorque, localTorque + coarseDimension, 0.0);
-                    }
-                    if (hasValidMultigrid) {
-                        double localMaximumAbsolute = 0.0;
-                        for (std::uint32_t cellIndex = begin; cellIndex < end; ++cellIndex) {
-                            const auto searchVector = searchPointer[cellIndex];
-                            const auto actionVector = actionPointer[cellIndex];
-                            solutionPointer[cellIndex].east += searchVector.east * stepAlpha;
-                            solutionPointer[cellIndex].north += searchVector.north * stepAlpha;
-                            const double residualEast = residualPointer[cellIndex].east - actionVector.east * stepAlpha;
-                            const double residualNorth =
-                                residualPointer[cellIndex].north - actionVector.north * stepAlpha;
-                            residualPointer[cellIndex] = TangentVector2D{.east = residualEast, .north = residualNorth};
-                            world::accumulate(localResidual,
-                                              residualEast * residualEast + residualNorth * residualNorth);
-                            localMaximumAbsolute = std::max(localMaximumAbsolute,
-                                                            std::max(std::abs(residualEast), std::abs(residualNorth)));
-                            if (localTorque != nullptr) {
-                                const std::int32_t plateIndex = platePointer[cellIndex];
-                                if (plateIndex >= 0) {
-                                    const auto& frame = coarseFramePointer[cellIndex];
-                                    const std::size_t offset = static_cast<std::size_t>(plateIndex) * 3U;
-                                    localTorque[offset + 0U] += residualEast * static_cast<double>(frame.northX) -
-                                                                residualNorth * static_cast<double>(frame.eastX);
-                                    localTorque[offset + 1U] += residualEast * static_cast<double>(frame.northY) -
-                                                                residualNorth * static_cast<double>(frame.eastY);
-                                    localTorque[offset + 2U] += residualEast * static_cast<double>(frame.northZ) -
-                                                                residualNorth * static_cast<double>(frame.eastZ);
-                                }
-                            }
-                        }
-                        chunkMaximumAbsoluteResidual[chunkIndex] = localMaximumAbsolute;
-                    } else {
-                        for (std::uint32_t cellIndex = begin; cellIndex < end; ++cellIndex) {
-                            const auto searchVector = searchPointer[cellIndex];
-                            const auto actionVector = actionPointer[cellIndex];
-                            solutionPointer[cellIndex].east += searchVector.east * stepAlpha;
-                            solutionPointer[cellIndex].north += searchVector.north * stepAlpha;
-                            updateResidualBlockJacobiAndCoarseTorque(
-                                cellIndex, residualPointer[cellIndex].east - actionVector.east * stepAlpha,
-                                residualPointer[cellIndex].north - actionVector.north * stepAlpha, localResidual,
-                                localRho, localTorque);
-                        }
-                        chunkRhoSums[chunkIndex] = world::combined(localRho);
-                    }
-                    chunkResidualSums[chunkIndex] = world::combined(localResidual);
-                });
+            detail::updateResidualChunksAndCoarseTorque<true>(
+                cellCount, hasValidMultigrid, useCoarseSpace, coarseDimension, stepAlpha, searchPointer, actionPointer,
+                inversePointer, platePointer, coarseFramePointer, solutionPointer, residualPointer,
+                preconditionedPointer, chunkTorqueBufferPointer, chunkResidualSums.data(), chunkRhoSums.data(),
+                chunkMaximumAbsoluteResidual.data(), workQueue);
             completedIterations = iteration + 1U;
 
             residualNormSquared = detail::sumChunkReductions(chunkResidualSums);
@@ -834,54 +784,13 @@ inline void packTangentBlockMultigridEntries(const world::voronoiSphere::Voronoi
                 break;
             }
 
-            double rhoNext = 0.0;
-            if (hasValidMultigrid) {
-                double maximumAbsoluteResidual = 0.0;
-                for (const double value : chunkMaximumAbsoluteResidual) {
-                    maximumAbsoluteResidual = std::max(maximumAbsoluteResidual, value);
-                }
-                sphericalMultigrid::applyTangentBlockMultigridPreconditioner(
-                    multigridMatrixView, workspace.multigridHierarchy, residualScalars, preconditionedScalars,
-                    workspace.multigridWorkspace, workQueue, maximumAbsoluteResidual, residualScalars,
-                    &workspace.multigridChunkRhoSums);
-                rhoNext = detail::sumChunkReductions(workspace.multigridChunkRhoSums);
-                if (useCoarseSpace) {
-                    rhoNext += finalizeCoarseRigidPlateCorrectionFromChunks(workspace.coarseSpace, chunkCount);
-                }
-            } else {
-                rhoNext = detail::sumChunkReductions(chunkRhoSums);
-                if (useCoarseSpace) {
-                    rhoNext += finalizeCoarseRigidPlateCorrectionFromChunks(workspace.coarseSpace, chunkCount);
-                }
-            }
+            const double rhoNext = evaluatePreconditionedInnerProduct();
             const double beta = rhoNext / rhoCurrent;
             rhoCurrent = rhoNext;
 
-            detail::dispatchCellChunks(
-                cellCount, workQueue, [&](std::size_t, std::uint32_t begin, std::uint32_t end) noexcept {
-                    for (std::uint32_t cellIndex = begin; cellIndex < end; ++cellIndex) {
-                        double preconditionedEast = preconditionedPointer[cellIndex].east;
-                        double preconditionedNorth = preconditionedPointer[cellIndex].north;
-                        if (useCoarseSpace) {
-                            const std::int32_t plateIndex = platePointer[cellIndex];
-                            if (plateIndex >= 0) {
-                                const std::size_t offset = static_cast<std::size_t>(plateIndex) * 3U;
-                                const double omegaX = coarseEulerPointer[offset + 0U];
-                                const double omegaY = coarseEulerPointer[offset + 1U];
-                                const double omegaZ = coarseEulerPointer[offset + 2U];
-                                const auto& frame = coarseFramePointer[cellIndex];
-                                preconditionedEast += omegaX * static_cast<double>(frame.northX) +
-                                                      omegaY * static_cast<double>(frame.northY) +
-                                                      omegaZ * static_cast<double>(frame.northZ);
-                                preconditionedNorth -= omegaX * static_cast<double>(frame.eastX) +
-                                                       omegaY * static_cast<double>(frame.eastY) +
-                                                       omegaZ * static_cast<double>(frame.eastZ);
-                            }
-                        }
-                        searchPointer[cellIndex].east = preconditionedEast + searchPointer[cellIndex].east * beta;
-                        searchPointer[cellIndex].north = preconditionedNorth + searchPointer[cellIndex].north * beta;
-                    }
-                });
+            detail::updateSearchDirectionFromPreconditioned<false>(
+                cellCount, useCoarseSpace, beta, preconditionedPointer, platePointer, coarseFramePointer,
+                coarseEulerPointer, searchPointer, workQueue);
         }
     }
 

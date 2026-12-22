@@ -6,12 +6,12 @@
 
 #include "column-mantle/constant/ColumnMantleConstants.hpp"
 #include "column-mantle/fn/EvolveColumnMantle.hpp"
-#include "column-mantle/fn/ScreenedHelmholtzSolver.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
+#include "spherical-multigrid/fn/ScreenedHelmholtzSolver.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "vector/schema/Vector3Double.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -594,7 +594,7 @@ inline void transportMantleThermalEnergy(planetColumns::PlanetColumns& columns,
         }
 
         if (maximumAbsoluteAnomaly > 1.0e-12 * std::max(meanSpecificEnthalpyJoulesPerKilogram, 1.0)) {
-            static_cast<void>(solveMassWeightedScreenedHelmholtzScalar(
+            static_cast<void>(sphericalMultigrid::solveMassWeightedScreenedHelmholtzScalar(
                 grid, cellMassWeightsSquareMeters, std::sqrt(diffusionLengthSquared),
                 enthalpyAnomalyInputJoulesPerKilogram, diffusedEnthalpyAnomalyJoulesPerKilogram, true, workQueue,
                 conservativeDiffusionRelativeTolerance));

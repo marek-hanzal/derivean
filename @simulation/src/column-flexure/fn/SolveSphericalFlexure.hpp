@@ -9,9 +9,9 @@
 #pragma once
 
 #include "column-flexure/constant/ColumnFlexureConstants.hpp"
-#include "column-mantle/fn/ScreenedHelmholtzSolver.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "spherical-multigrid/fn/ScreenedHelmholtzSolver.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -89,7 +89,7 @@ struct SphericalFlexureWorkspace {
         downwardDeflectionMeters.assign(cellCount, 0.0);
     }
 
-    const auto laplacianGeometry = columnMantle::acquireCompactScalarLaplacianGeometry(grid);
+    const auto laplacianGeometry = sphericalMultigrid::acquireCompactScalarLaplacianGeometry(grid);
     const auto* cells = laplacianGeometry->cells.data();
     assert(membraneStiffnessNewtonsPerCubicMeter.empty() || membraneStiffnessNewtonsPerCubicMeter.size() == cellCount);
     const bool hasMembraneStiffness =

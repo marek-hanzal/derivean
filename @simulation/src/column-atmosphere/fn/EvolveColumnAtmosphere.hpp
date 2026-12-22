@@ -2,7 +2,7 @@
 
 #include "column-atmosphere/schema/ColumnAtmosphereStepSummary.hpp"
 #include "column-atmosphere/schema/ImpactAtmosphericErosionResult.hpp"
-#include "column-tectonics/schema/ColumnTectonicsResult.hpp"
+#include "column-atmosphere/schema/VolcanicAtmosphereForcing.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "sample-time/schema/PhysicalInterval.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -20,7 +20,7 @@ namespace derivean::simulation::columnAtmosphere {
 // phase condensation/evaporation, latent heat closure, and radiative refresh without double-counting secular fluxes.
 [[nodiscard]] std::expected<ColumnAtmosphereStepSummary, std::string> evolveColumnAtmosphere(
     planetColumns::PlanetColumns& columns, const time::PhysicalInterval& interval,
-    const columnTectonics::ColumnTectonicsStepSummary& tectonicsSummary, std::stop_token cancellation = {},
+    const VolcanicAtmosphereForcing& volcanicForcing, std::stop_token cancellation = {},
     core::WorkQueue* workQueue = nullptr, bool applySecularWeatheringAndEscape = true);
 
 // Applies exact dt-invariant per-bolide impact atmospheric erosion (Schlichting, Sari & Yalinewich 2015 mass-driven

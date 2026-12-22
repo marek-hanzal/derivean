@@ -1,9 +1,9 @@
 #pragma once
 
 #include "column-fracture/constant/ColumnFractureConstants.hpp"
-#include "column-thermal/fn/ColumnThermalSolver.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "rheology/fn/MeltMobility.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -20,7 +20,7 @@ namespace derivean::simulation::columnFracture {
     if (!(lithosphereThicknessMeters > 0.0) || surfaceTemperatureKelvin >= brittleDuctileTransitionTemperatureKelvin) {
         return 0.0;
     }
-    const double solidFraction = 1.0 - columnThermal::smoothMeltMobilityFactor(surfaceLiquidFraction);
+    const double solidFraction = 1.0 - rheology::smoothMeltMobilityFactor(surfaceLiquidFraction);
     const double temperatureSpan = std::max(mantleTemperatureKelvin - surfaceTemperatureKelvin, 1.0);
     const double brittleFraction =
         std::clamp((brittleDuctileTransitionTemperatureKelvin - surfaceTemperatureKelvin) / temperatureSpan, 0.0, 1.0);

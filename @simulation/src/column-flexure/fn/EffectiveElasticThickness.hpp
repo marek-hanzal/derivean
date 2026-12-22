@@ -1,12 +1,12 @@
 #pragma once
 
 #include "column-flexure/constant/ColumnFlexureConstants.hpp"
-#include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
-#include "column-thermal/fn/ColumnThermalSolver.hpp"
+#include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnGeotherm.hpp"
 #include "planet-columns/fn/ColumnHydration.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
+#include "rheology/fn/MeltMobility.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -36,7 +36,7 @@ namespace derivean::simulation::columnFlexure {
     const planetColumns::PlanetColumns& columns, std::uint32_t columnIndex,
     double planetaryMeanSurfaceTemperatureKelvin = -1.0) noexcept {
     const double liquidFraction = columns.surfaceLiquidFraction[columnIndex];
-    const double solidFraction = 1.0 - columnThermal::smoothMeltMobilityFactor(liquidFraction);
+    const double solidFraction = 1.0 - rheology::smoothMeltMobilityFactor(liquidFraction);
     if (!(solidFraction > 1.0e-4)) {
         return 0.0;
     }
@@ -53,7 +53,7 @@ namespace derivean::simulation::columnFlexure {
 
     const double keelThicknessMeters = columns.cratonicKeelThicknessMeters[columnIndex];
     const double cratonicDehydrationFraction =
-        keelThicknessMeters / (keelThicknessMeters + columnTectonics::cratonicKeelStiffeningScaleMeters);
+        keelThicknessMeters / (keelThicknessMeters + planetColumns::cratonicKeelStiffeningScaleMeters);
     const double mantleElasticIsothermKelvin = std::max(
         oceanicBaseElasticIsothermKelvin,
         oceanicElasticIsothermKelvin + dryCratonicKeelElasticIsothermBoostKelvin * cratonicDehydrationFraction);
@@ -172,7 +172,7 @@ namespace derivean::simulation::columnFlexure {
 // Smooth viscoelastic Maxwell flexural relaxation timescale tau_flex [s] (Beaumont 1981; Watts 2001 Ch. 6).
 [[nodiscard]] inline double computeFlexuralRelaxationTimescaleSeconds(double effectiveElasticThicknessMeters,
                                                                       double surfaceLiquidFraction) noexcept {
-    const double solidFraction = 1.0 - columnThermal::smoothMeltMobilityFactor(surfaceLiquidFraction);
+    const double solidFraction = 1.0 - rheology::smoothMeltMobilityFactor(surfaceLiquidFraction);
     if (!(solidFraction > 1.0e-4) || !(effectiveElasticThicknessMeters > 1.0)) {
         return 0.0;
     }

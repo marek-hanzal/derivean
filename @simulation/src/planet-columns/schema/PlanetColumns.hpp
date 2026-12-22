@@ -1,6 +1,6 @@
 #pragma once
 
-#include "column-atmosphere/schema/PlanetAtmosphereState.hpp"
+#include "atmosphere-state/schema/PlanetAtmosphereState.hpp"
 #include "crustal-impacts/schema/ImpactCraterCatalog.hpp"
 #include "planet-columns/schema/BolideConservationLedger.hpp"
 #include "planet-columns/schema/PlanetCoreReservoir.hpp"
@@ -78,7 +78,7 @@ struct PlanetColumns {
     crustalImpacts::ImpactCraterCatalog impactCraters{};
 
     // --- Authoritative Conserved Volatile & Atmospheric Gas State ---
-    columnAtmosphere::PlanetAtmosphereState atmosphere{};
+    atmosphereState::PlanetAtmosphereState atmosphere{};
 
     // --- Cumulative External & Radiogenic Mass/Energy/Momentum Ledger (exact step balance closure) ---
     double cumulativeRadiatedEnergyJoules = 0.0;

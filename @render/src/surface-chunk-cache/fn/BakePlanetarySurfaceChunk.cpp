@@ -7,7 +7,7 @@
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
-#include "surface-chunk-cache/fn/CheckWarmRegionalCascade.hpp"
+#include "surface-chunk-cache/fn/CheckHighSpeedSurfaceFlight.hpp"
 #include "surface-chunk-cache/fn/EvaluateChunkMagmaCrust.hpp"
 #include "surface-chunk-cache/fn/PlanSurfaceChunkSampling.hpp"
 #include "surface-chunk-cache/schema/SurfaceChunkBorderLine.hpp"
@@ -72,8 +72,7 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
 
     const auto edgeFlags = static_cast<unsigned>(chunk.w);
     const bool bordersContinuousHeightfield = chunk.z * 2.0f >= continuousHeightfieldMinimumChunkMeters;
-    const bool highSpeedFlight = isHighSpeedRegionalCascadeFlight(explorer);
-    PlanetaryCascadeTileFootprint tileFootprint{};
+    const bool highSpeedFlight = isHighSpeedSurfaceFlight(explorer);
     std::uint32_t hintTriangleIndex = hintSeed;
     if (uniformCell) {
         bakeUniformSurfaceChunk(output, chunk, *uniformCell);
@@ -82,14 +81,11 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
                 if (surfaceBorderSideIsOwned(edgeFlags, descriptor.sideBit) && (edgeFlags & descriptor.sideBit) != 0U) {
                     appendHeightfieldSeamSkirt(output.wallWords, chunk, descriptor, nullptr, &*uniformCell,
                                                *activeRelief, planetary, explorer, radiusMeters, usesReliefOverlay,
-                                               hintTriangleIndex, nullptr, &tileFootprint, &magmaCrustContext);
+                                               hintTriangleIndex, nullptr, &magmaCrustContext);
                 }
             }
         }
-        bool anyMissingTile = false;
-        tileFootprint.finalize(output.touchedCascadeTileKeys, output.bakedCascadePresenceHash, anyMissingTile);
-        output.bakedWithNonBlockingFallback = highSpeedFlight && anyMissingTile;
-        output.observedInconsistentCascadeDuringBake = tileFootprint.observedInconsistentPresence;
+        output.bakedWithNonBlockingFallback = false;
         output.bakedWithMagmaCrust = false;
         output.bakedMagmaCrustEpoch = 0U;
         updateEstimatedSurfaceChunkBytes(output);
@@ -111,8 +107,8 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
         const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
         const auto dualSample = sampleStaticPlanetaryDualStageWithMagmaCrust(
             *activeRelief, planetary, direction, hintTriangleIndex, PlanetaryCascadeEvaluationMode::StageCOnly,
-            highSpeedFlight, &tileFootprint, usesReliefOverlay, magmaCrustContext, spacingMeters, true,
-            appliedAnyMagmaCrust, activeRegionalCraters, false, activeSingleTriangle);
+            highSpeedFlight, usesReliefOverlay, magmaCrustContext, spacingMeters, true, appliedAnyMagmaCrust,
+            activeRegionalCraters, false, activeSingleTriangle);
         const auto& sample = dualSample.primary;
         return SampledSurfaceCell{
             .column = sample.column,
@@ -141,8 +137,8 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
             const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
             const auto dualSample = sampleStaticPlanetaryDualStageWithMagmaCrust(
                 *activeRelief, planetary, direction, hintTriangleIndex, PlanetaryCascadeEvaluationMode::StageCOnly,
-                highSpeedFlight, &tileFootprint, usesReliefOverlay, magmaCrustContext, spacingMeters, false,
-                appliedAnyMagmaCrust, activeRegionalCraters, true, activeSingleTriangle);
+                highSpeedFlight, usesReliefOverlay, magmaCrustContext, spacingMeters, false, appliedAnyMagmaCrust,
+                activeRegionalCraters, true, activeSingleTriangle);
             continuousGrid.cornerElevationsMeters[row * heightfieldVerticesPerSide + column] =
                 static_cast<float>(dualSample.primaryElevationMeters);
         }
@@ -163,14 +159,11 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
             if (surfaceBorderSideIsOwned(edgeFlags, descriptor.sideBit) && (edgeFlags & descriptor.sideBit) != 0U) {
                 appendHeightfieldSeamSkirt(output.wallWords, chunk, descriptor, &cells, nullptr, *activeRelief,
                                            planetary, explorer, radiusMeters, usesReliefOverlay, hintTriangleIndex,
-                                           &continuousGrid, &tileFootprint, &magmaCrustContext, activeRegionalCraters);
+                                           &continuousGrid, &magmaCrustContext, activeRegionalCraters);
             }
         }
     }
-    bool anyMissingTile = false;
-    tileFootprint.finalize(output.touchedCascadeTileKeys, output.bakedCascadePresenceHash, anyMissingTile);
-    output.bakedWithNonBlockingFallback = highSpeedFlight && anyMissingTile;
-    output.observedInconsistentCascadeDuringBake = tileFootprint.observedInconsistentPresence;
+    output.bakedWithNonBlockingFallback = false;
     output.bakedWithMagmaCrust = appliedAnyMagmaCrust;
     output.bakedMagmaCrustEpoch =
         appliedAnyMagmaCrust ? computeStaticChunkMagmaCrustEpoch(chunk.z, magmaCrustContext.elapsedSeconds) : 0U;

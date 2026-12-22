@@ -55,7 +55,8 @@ inline constexpr double lithosphereThermalDiffusivitySquareMetersPerSecond =
      planetColumns::mantleSpecificHeatCapacityJoulesPerKilogramKelvin);
 
 // Thermal remelting timescale for smooth lithosphere thinning above rheological lock-up (~10 kyr convective erosion).
-inline constexpr double moltenLithosphereErosionTimescaleSeconds = 1.0e4 * chronology::secondsPerJulianYear;
+inline constexpr double moltenLithosphereErosionTimescaleSeconds =
+    planetColumns::moltenLithosphereErosionTimescaleSeconds;
 
 struct ImplicitTwoNodeParameters {
     double areaSquareMeters = 0.0;

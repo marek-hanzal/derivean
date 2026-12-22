@@ -1,10 +1,9 @@
-// Cohesive parallel screened spherical Helmholtz solver (504 lines): caches static Voronoi scalar Laplacian stencils,
+// Cohesive parallel screened spherical Helmholtz solver (508 lines): caches static Voronoi scalar Laplacian stencils,
 // routes long-wavelength solves (l > 3.5*dx) through spherical geometric multigrid V-cycle PCG with separate caches
 // for area-weighted buoyancy/flexure (2-slot LRU) and mass-weighted conservative diffusion, and handles short-
 // wavelength solves via shared branchless 6-slot warm-started Jacobi-PCG with bitwise 1T == NT determinism.
 #pragma once
 
-#include "column-mantle/constant/ColumnMantleConstants.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/fn/VoronoiGridGeometryCache.hpp"
@@ -21,7 +20,12 @@
 #include <span>
 #include <vector>
 
-namespace derivean::simulation::columnMantle {
+namespace derivean::simulation::sphericalMultigrid {
+
+// Screened Helmholtz solver parameters (well-conditioned SPD scalar solve; 200 iterations converges cleanly on L1..L7).
+inline constexpr std::uint32_t maximumHelmholtzSolverIterations = 200U;
+inline constexpr double helmholtzSolverRelativeTolerance = 1.0e-5;
+inline constexpr double conservativeDiffusionRelativeTolerance = 1.0e-6;
 
 // Cached static scalar Laplacian stencil cell derived purely from immutable VoronoiSphereGrid geometry.
 struct CompactScalarLaplacianCell {
@@ -96,7 +100,7 @@ struct CachedScalarHelmholtzMultigrid {
     std::vector<double> weightedRightHandSide;
     std::vector<double> chunkRightHandSideNormSums;
     std::vector<std::uint8_t> chunkDiagonalMatches;
-    sphericalMultigrid::ScalarConjugateGradientWorkspace workspace;
+    ScalarConjugateGradientWorkspace workspace;
 };
 
 struct ScalarJacobiScratch {
@@ -275,7 +279,7 @@ struct ScalarJacobiScratch {
     }
 
     const std::uint32_t cellCount = grid.totalCellCount;
-    const sphericalMultigrid::ScalarMatrixView matrixView{
+    const ScalarMatrixView matrixView{
         .cellCount = cellCount,
         .columnCount = cellCount,
         .radialLayerCount = 1U,
@@ -286,7 +290,7 @@ struct ScalarJacobiScratch {
         .neighborCells = geometry.csrNeighborCells,
         .neighborConductances = geometry.csrNeighborConductances,
     };
-    const std::uint32_t iterations = sphericalMultigrid::solveScalarMultigridConjugateGradient(
+    const std::uint32_t iterations = solveScalarMultigridConjugateGradient(
         matrixView, grid.subdivisionLevel, multigridCache.weightedRightHandSide, solution, relativeTolerance,
         maximumHelmholtzSolverIterations, !operatorMatches, multigridCache.workspace, workQueue, !useWarmStart,
         !operatorMatches);
@@ -501,4 +505,4 @@ struct ScalarJacobiScratch {
                                                                  useWarmStart, workQueue);
 }
 
-} // namespace derivean::simulation::columnMantle
+} // namespace derivean::simulation::sphericalMultigrid

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "column-tectonics/fn/CompactTectonicsGeometry.hpp"
+#include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "vector/schema/Vector3Double.hpp"
@@ -40,13 +40,13 @@ struct CrustalScalarGradients {
         }
     }
 
-    // Evaluates tangent-projected Green-Gauss gradients for one column purely from CompactTectonicsGeometry
+    // Evaluates tangent-projected Green-Gauss gradients for one column purely from CompactColumnGridGeometry
     // (zero 160 B VoronoiSphereEdge lookups; fixed 6-slot unroll with zero-weight slot 5 on pentagons).
     // Across actively opening fractured rifts (edgeRiftOpeningFactor in (0, 1]; McKenzie 1978; Huismans & Beaumont
     // 2011), upwelling 0 km-felsic asthenosphere separates the diverging margins so TVD reconstruction resolves the
     // sharp passive-margin breakup interface without stretching symmetric rifts into an exponential ocean-wide film.
     inline void computeSingleCellFused(std::size_t cellIndex, const world::voronoiSphere::VoronoiSphereGrid& grid,
-                                       const CompactTectonicsGeometry& compactGeometry,
+                                       const planetColumns::CompactColumnGridGeometry& compactGeometry,
                                        std::span<const double> basaltMeters, std::span<const double> felsicMeters,
                                        std::span<const double> keelMeters,
                                        std::span<const double> edgeRiftOpeningFactor = {},
@@ -140,7 +140,7 @@ struct CrustalScalarGradients {
         if (cellCount == 0U) {
             return;
         }
-        const auto compactGeometry = acquireCompactTectonicsGeometry(grid);
+        const auto compactGeometry = planetColumns::acquireCompactColumnGridGeometry(grid);
         planetColumns::dispatchDeterministicChunks(
             cellCount, planetColumns::deterministicColumnChunkSize, workQueue,
             [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {

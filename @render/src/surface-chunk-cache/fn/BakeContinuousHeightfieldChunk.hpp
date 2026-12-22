@@ -6,7 +6,6 @@
 #include "surface-chunk-cache/fn/EvaluateChunkMagmaCrust.hpp"
 #include "surface-chunk-cache/schema/CachedSurfaceChunkGeometry.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
-#include "surface-relief/fn/EvaluatePlanetaryCascadePoint.hpp"
 #include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 
@@ -29,7 +28,6 @@ void appendHeightfieldSeamSkirt(
     const engine::surfaceExplorer::PlanetarySurfaceRelief& planetary,
     const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters, bool usesLocalFlow,
     std::uint32_t& hintTriangleIndex, const SurfaceChunkContinuousGrid* continuousGrid = nullptr,
-    engine::surfaceExplorer::PlanetaryCascadeTileFootprint* tileFootprint = nullptr,
     const ChunkMagmaCrustContext* magmaCrustOverride = nullptr,
     const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters = nullptr);
 

@@ -1,4 +1,4 @@
-// Cohesive static & dynamic surface chunk LRU geometry cache (642 lines): owns identity synchronization,
+// Cohesive static & dynamic surface chunk LRU geometry cache (637 lines): owns identity synchronization,
 // selective live bolide & seismic invalidation, lockstep display-time temporal heightfield cross-fading,
 // dynamic flow base caching, and memory-bounded LRU eviction.
 #include "surface-chunk-cache/service/SurfaceChunkGeometryCache.hpp"
@@ -207,9 +207,7 @@ void SurfaceChunkGeometryCache::synchronizeLiveSeismicEdits(const SurfaceExplore
 void SurfaceChunkGeometryCache::commitRebuiltStaticChunks(std::span<const glm::vec4> missingChunks,
                                                           std::span<const SurfaceChunkCacheKey> missingKeys,
                                                           std::vector<CachedSurfaceChunkGeometry>& builtChunks,
-                                                          const SurfaceExplorer& explorer, double radiusMeters,
-                                                          bool usesRegionalCascade, bool highSpeedFlight,
-                                                          std::uint64_t afterBakeVersion) {
+                                                          const SurfaceExplorer& explorer, double radiusMeters) {
     const std::size_t rebuiltCount = missingChunks.size();
     std::vector<bool> wantsMorph(rebuiltCount, false);
     std::vector<std::size_t> morphQueue;
@@ -334,9 +332,6 @@ void SurfaceChunkGeometryCache::commitRebuiltStaticChunks(std::span<const glm::v
     staticEntries_.reserve(staticEntries_.size() + rebuiltCount);
     for (std::size_t index = 0U; index < rebuiltCount; ++index) {
         builtChunks[index].lastUsedFrame = frameCounter_;
-        if (usesRegionalCascade && !highSpeedFlight) {
-            builtChunks[index].bakedCascadeVersion = afterBakeVersion;
-        }
         auto existing = staticEntries_.find(missingKeys[index]);
         if (existing != staticEntries_.end()) {
             totalStaticEstimatedBytes_ -= std::min(totalStaticEstimatedBytes_, existing->second.estimatedBytes);
@@ -468,7 +463,7 @@ void SurfaceChunkGeometryCache::resolveStaticChunks(std::span<const glm::vec4> s
             });
         }
 
-        commitRebuiltStaticChunks(missingChunks, missingKeys, builtChunks, explorer, radiusMeters, false, false, 0U);
+        commitRebuiltStaticChunks(missingChunks, missingKeys, builtChunks, explorer, radiusMeters);
         evictStaticEntriesIfNeeded();
     }
 

@@ -114,7 +114,7 @@ inline constexpr double archeanTtgDifferentiationTimescaleSeconds = 180.0e6 * ch
 // Bourdin-Francfort-Marigo (2000, 2008) AT1 phase-field plate-boundary regularization length l_0 = 90 km: distributes
 // flexural trench/orogen damage transitions smoothly across ~150-220 km boundary belts (~1-2 L6 cells, matching
 // terrestrial plate-boundary widths) without triggering sideways viscous halo broadening or 1-pixel knife cliffs.
-inline constexpr double plateBoundaryPhaseFieldWidthMeters = 90'000.0;
+inline constexpr double plateBoundaryPhaseFieldWidthMeters = planetColumns::plateBoundaryPhaseFieldWidthMeters;
 
 // Lower-crustal ductile gravitational spreading of hot thickened felsic orogens (Bird 1991; McKenzie et al. 2000;
 // Molnar & Lyon-Caen 1988; Gleason & Tullis 1995; Jaupart & Mareschal 2003) paired with mass-conserving subaerial
@@ -147,7 +147,7 @@ inline constexpr double maximumCratonicKeelThicknessMeters = 200'000.0;
 // ~16x more viscous than ambient oceanic lithosphere, preventing viscous spiral coffee-swirling so mature continents
 // drift as coherent rigid puzzle blocks while splitting cleanly along localized rifts).
 inline constexpr double cratonicViscosityStiffeningFactor = 15.0;
-inline constexpr double cratonicKeelStiffeningScaleMeters = 60'000.0;
+inline constexpr double cratonicKeelStiffeningScaleMeters = planetColumns::cratonicKeelStiffeningScaleMeters;
 inline constexpr double cratonicFelsicStiffeningScaleMeters = 20'000.0;
 
 // Shared mature cratonic viscosity stiffening factor (Lenardic, Moresi & Muhlhaus 2003) used consistently by both the
