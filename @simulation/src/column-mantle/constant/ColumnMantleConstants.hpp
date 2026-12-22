@@ -13,16 +13,17 @@ namespace derivean::simulation::columnMantle {
 
 // Intentional simplification (replaces full 3D spherical Stokes-Boussinesq mantle convection solver):
 // 2D poloidal Stokes overturning channel flow (Hager & O'Connell 1981; Turcotte & Schubert 2014 Ch. 6 Eq. 6.302)
-// over an effective whole-mantle overturning depth D_conv = min(850 km, 0.35 * mantleDepth), bridging upper-mantle
-// transition dynamics and whole-mantle l = 2..3 overturning (~2-6 cm/yr) while scaling cleanly to smaller planets.
-inline constexpr double referenceUpperMantleConvectionDepthMeters = 850'000.0;
-inline constexpr double maximumMantleDepthFractionForUpperChannel = 0.35;
+// over an effective half-mantle overturning depth D_conv = min(1,150 km, 0.45 * mantleDepth), bridging upper-mantle
+// transition dynamics and whole-mantle l = 2..3 overturning (~3-6 cm/yr) while scaling cleanly to smaller planets.
+inline constexpr double referenceUpperMantleConvectionDepthMeters = 1'150'000.0;
+inline constexpr double maximumMantleDepthFractionForUpperChannel = 0.45;
 
 // Closed-cell zero-net-flux overturning Stokes channel geometric denominator (Turcotte & Schubert 2014 Ch. 6;
-// Hager & O'Connell 1981): solving eta * v''(z) = rho_m * g * alpha_V * (z - D/2) * grad(Phi) + B with no-slip lid
-// v(0)=0, free-slip 670 km base v'(D)=0, and zero net horizontal mass flux integral_0^D v dz = 0 gives the exact
-// analytical free-slip upper-channel mean velocity factor 1/38.4, driving ~2-6 cm/yr whole-mantle l=2..3 cells.
-inline constexpr double stokesChannelFlowGeometricFactor = 38.4;
+// Hager & O'Connell 1981): solving eta * v''(z) = -rho_m * g * alpha_V * (z - D/2) * grad(Phi) + B with no-slip lid
+// v(0)=0, free-slip base v'(D)=0, and zero net horizontal mass flux integral_0^D v dz = 0 gives
+// v(z) = -(rho_m * g * alpha_V * D^3 / eta) * grad(Phi) * (xi^3/6 - 5*xi^2/16 + xi/8), whose upper-half mean
+// (2 * integral_0^{1/2} v dxi) has the exact analytical geometric denominator 96.0 (factor 1/96).
+inline constexpr double stokesChannelFlowGeometricFactor = 96.0;
 
 // Whole-mantle Helmholtz buoyancy smoothing length ratio l_conv / D_mantle = 0.60 (~1,734 km on Earth; Hager &
 // O'Connell 1981; Zhong et al. 2007; Dziewonski et al. 2010): paired with the whole-mantle linear-stability eddy
@@ -39,26 +40,34 @@ inline constexpr double asthenosphereViscosityRatio = 0.25;
 
 // Physical viscosity bounds for upper-mantle (0-670 km) olivine creep (Hager & O'Connell 1981; Forte & Mitrovica 2001,
 // Nature 410, 1049; Karato & Wu 1993; Korenaga 2006): the convecting upper mantle (0-670 km) is ~0.35x the bulk/lower-
-// mantle 1e21 Pa*s forsterite reference (~3.5e20 Pa*s at 1600 K, asthenosphere ~3.5e19 Pa*s), while Archean deep
-// melting dehydration bounds the hot-mantle viscosity floor near 6e19 Pa*s so convection stays Earth-like (~2-6 cm/yr)
-// across both hot Archean (1880 K) and cool modern (1600-1680 K) epochs.
+// mantle 1e21 Pa*s forsterite reference (~3.5e20 Pa*s at 1600 K, asthenosphere ~8.75e19 Pa*s), while a physical
+// hot-Archean floor of 1e18 Pa*s preserves full olivine Arrhenius softening at 1800-2000 K without artificial
+// truncation (moderated by Turcotte & Schubert 2014 Eq. 6.369 Ra^(2/3) boundary-layer velocity scaling).
 inline constexpr double upperMantleToBulkReferenceViscosityRatio = 0.35;
-inline constexpr double minimumConvectingMantleViscosityPascalSeconds = 6.0e19;
+inline constexpr double minimumConvectingMantleViscosityPascalSeconds = 1.0e18;
 inline constexpr double maximumConvectingMantleViscosityPascalSeconds = 1.0e24;
 
-// Molecular mantle thermal diffusivity floor (kappa_m = 1.01e-6 m^2/s) plus Prandtl mixing-length convective eddy
-// diffusivity (Tozer 1972; Turcotte & Schubert 2014): max(alpha_eddy * v_rms * D_conv, alpha_lin * C_stokes * DeltaT).
-// With l_conv = 0.60 * D_mantle and alpha_lin = 0.14 (0.5 / alpha_lin = 3.57), linear stability peaks strictly at
-// spherical harmonic degree l = 3 (l = 2..4 growing) and turns strictly negative for all l >= 6 (zero soap-bubble
-// foam across all epochs without collapsing into 2 static circular potatoes).
-inline constexpr double molecularMantleThermalDiffusivitySquareMetersPerSecond = 1.01e-6;
+// Molecular mantle thermal diffusivity derived from credited forsterite EOS (k / (rho * c_p) ~= 1.01e-6 m^2/s) plus
+// Prandtl mixing-length convective eddy diffusivity (Tozer 1972; Turcotte & Schubert 2014):
+// max(alpha_eddy * v_rms * D_conv, alpha_lin * C_stokes * DeltaT). With l_conv = 0.60 * D_mantle and alpha_lin = 0.14
+// (0.5 / alpha_lin = 3.57), linear stability peaks strictly at spherical harmonic degree l = 3 (l = 2..4 growing) and
+// turns strictly negative for all l >= 6 (zero soap-bubble foam across all epochs).
+inline constexpr double molecularMantleThermalDiffusivitySquareMetersPerSecond =
+    thermodynamics::forsteriteEquationOfState.thermalConductivityWattsPerMeterKelvin /
+    (thermodynamics::forsteriteEquationOfState.referenceDensityKilogramsPerCubicMeter *
+     thermodynamics::forsteriteEquationOfState.specificHeatCapacityJoulesPerKilogramKelvin);
 inline constexpr double eddyThermalDiffusivityMixingFactor = 0.18;
 inline constexpr double wholeMantleLinearStabilityDiffusivityFactor = 0.14;
 
 // Broad upper-mantle convective thermal anomaly amplitude relative to CMB superadiabatic jump (Dalton, Langmuir & Gale
 // 2014, Science: ~+-100-140 K broad upper-mantle potential temperature variation across 2,000-4,000 km cells; Farnetani
-// 1997; Lay, Hernlund & Buffett 2008). Drops smoothly to 0 K as a small planetary core cools to the mantle adiabat.
+// 1997; Lay, Hernlund & Buffett 2008). Drops smoothly to 0 K as a planetary core cools to the mantle adiabat, while
+// internally heated radiogenic/secular convection retains a surface-to-mantle boundary-layer thermal scale
+// (0.04 * max(0, T_m - T_s) ~= 50-56 K on Earth/Venus, 0 K when isothermal) for slab cooling, downwelling, and
+// continental blanketing plus gentle 0.25x internally-heated return warming.
 inline constexpr double coreBoundaryPlumeExcessFraction = 0.11;
+inline constexpr double internalConvectionTemperatureScaleFraction = 0.04;
+inline constexpr double internalConvectionUpwellingReturnFraction = 0.25;
 
 // Upper-channel Couette entrainment fraction of surface plate velocity in the 670 km asthenospheric/upper-mantle layer
 // (Hager & O'Connell 1981; Turcotte & Schubert 2014 Ch. 6): moving plates shear and advect upper-mantle thermal
@@ -74,10 +83,13 @@ inline constexpr double continentalThermalBlanketingTimescaleSeconds = 350.0e6 *
 // Screened Helmholtz solver parameters (well-conditioned SPD scalar solve; 200 iterations converges cleanly on L1..L7).
 inline constexpr std::uint32_t maximumHelmholtzSolverIterations = 200U;
 inline constexpr double helmholtzSolverRelativeTolerance = 1.0e-5;
+inline constexpr double conservativeDiffusionRelativeTolerance = 1.0e-6;
 
-// CFL safety factor for strictly monotone upwind horizontal mantle heat advection (lateral eddy diffusion is implicit).
+// CFL safety factor for strictly monotone conservative upwind horizontal mantle energy advection (lateral eddy
+// diffusion is implicit). Up to 512 substeps prevent CFL clipping on hot Archean coarse steps.
 inline constexpr double mantleAdvectionCflNumber = 0.40;
-inline constexpr std::uint32_t maximumMantleAdvectionSubsteps = 128U;
+inline constexpr double maximumMantleAdvectionSubstepFraction = 0.45;
+inline constexpr std::uint32_t maximumMantleAdvectionSubsteps = 512U;
 
 // Arrhenian convecting upper-mantle viscosity from credited olivine EOS (Karato & Wu 1993; docs/credits.md).
 [[nodiscard]] inline double computeUpperMantleViscosityPascalSeconds(double mantleTemperatureKelvin) noexcept {
@@ -94,8 +106,22 @@ inline constexpr std::uint32_t maximumMantleAdvectionSubsteps = 128U;
                       minimumConvectingMantleViscosityPascalSeconds, maximumConvectingMantleViscosityPascalSeconds);
 }
 
+// Boundary-layer Ra^(2/3) effective overturning viscosity (Turcotte & Schubert 2014 Ch. 6 Eqs. 6.369-6.370):
+//   eta_eff = eta_ref^(1/3) * eta_upper^(2/3)
+// Matches linear Stokes viscosity identically at the 1600 K reference state (3.5e20 Pa*s) while scaling velocity as
+// Ra^(2/3) ~ eta^(-2/3) and basal thermal-boundary-layer traction coupling eta_asth / delta_BL (with delta_BL ~
+// H_asth * (eta_upper / eta_ref)^(1/3)) consistently across hot Archean and modern mantle temperatures.
+[[nodiscard]] inline double computeEffectiveChannelViscosityPascalSeconds(double mantleTemperatureKelvin) noexcept {
+    constexpr double referenceUpperMantleViscosityPascalSeconds =
+        upperMantleToBulkReferenceViscosityRatio *
+        thermodynamics::forsteriteEquationOfState.solidReferenceViscosityPascalSeconds;
+    const double upperMantleViscosityPascalSeconds = computeUpperMantleViscosityPascalSeconds(mantleTemperatureKelvin);
+    return std::cbrt(referenceUpperMantleViscosityPascalSeconds) *
+           std::pow(upperMantleViscosityPascalSeconds, 2.0 / 3.0);
+}
+
 [[nodiscard]] inline double computeAsthenosphereViscosityPascalSeconds(double mantleTemperatureKelvin) noexcept {
-    return asthenosphereViscosityRatio * computeUpperMantleViscosityPascalSeconds(mantleTemperatureKelvin);
+    return asthenosphereViscosityRatio * computeEffectiveChannelViscosityPascalSeconds(mantleTemperatureKelvin);
 }
 
 } // namespace derivean::simulation::columnMantle

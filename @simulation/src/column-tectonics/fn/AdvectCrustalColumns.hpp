@@ -1,4 +1,4 @@
-// Cohesive parallel 4-pass fused CFL-substepped crustal transport owner (~657 lines): precomputes constant-velocity
+// Cohesive parallel 4-pass fused CFL-substepped crustal transport owner (679 lines): precomputes constant-velocity
 // compact edge transport tables once per step, fuses MUSCL TVD gradients + lower-crustal spreading + advection raw
 // edge transfers, evaluates canonical antisymmetric edge transfers, 2nd-order TVD advected brittle damage & fractal
 // lithosphere fabric with local discrete maximum principle, McKenzie (1978) divergent lithospheric thinning, and live
@@ -64,6 +64,7 @@ struct CellTransferSnapshot {
     double inLimiter = 1.0;
     double spreadDonorLimiter = 1.0;
     double spreadReceiverLimiter = 1.0;
+    double keelVolumePerFelsicMassCubicMetersPerKilogram = 0.0;
     double crustSpecificEnergyJoulesPerKilogram = 0.0;
     double mantleSpecificEnergyJoulesPerKilogram = 0.0;
     double crustAgeSeconds = 0.0;
@@ -86,7 +87,7 @@ struct CrustalAdvectionWorkspace {
     std::vector<CellTransferSnapshot> cellSnapshots;
     std::vector<double> cellExcessOrogenThicknessMeters;
     std::vector<double> cellBaseDiffusivitySquareMetersPerSecond;
-    std::vector<std::uint8_t> cellIsTrappedBasinPocket;
+    std::vector<double> cellTrappedBasinEnclosureWeight;
     std::vector<std::uint8_t> chunkHasActiveOrogen;
     std::vector<std::uint8_t> chunkHasSurfaceIron;
 
@@ -104,7 +105,7 @@ struct CrustalAdvectionWorkspace {
             cellSnapshots.resize(cellCount);
             cellExcessOrogenThicknessMeters.resize(cellCount);
             cellBaseDiffusivitySquareMetersPerSecond.resize(cellCount);
-            cellIsTrappedBasinPocket.resize(cellCount);
+            cellTrappedBasinEnclosureWeight.resize(cellCount);
         }
         if (chunkHasActiveOrogen.size() != cellChunkCount) {
             chunkHasActiveOrogen.resize(cellChunkCount);
@@ -219,8 +220,8 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(
                     if (columns.surfaceIronMassKilograms[columnIndex] > 0.0) {
                         localHasSurfaceIron = 1U;
                     }
-                    workspace.cellIsTrappedBasinPocket[columnIndex] =
-                        isColumnTrappedContinentalPocket(columns, *compactGeometry, columnIndex);
+                    workspace.cellTrappedBasinEnclosureWeight[columnIndex] =
+                        computeColumnContinentalEnclosureWeight(columns, *compactGeometry, columnIndex);
                     if (evaluateColumnLowerCrustSpreadingMetrics(
                             columns, columnIndex, gravity, felsicBuoyancyDensity, felsicPotentialFactor,
                             workspace.cellExcessOrogenThicknessMeters[columnIndex],
@@ -310,7 +311,7 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(
                             ? evaluateEdgeRawLowerCrustSpreadingMassKilograms(
                                   columns, edgeMetricsPointer[edgeIndex], workspace.cellExcessOrogenThicknessMeters,
                                   workspace.cellBaseDiffusivitySquareMetersPerSecond, substepDuration,
-                                  workspace.cellIsTrappedBasinPocket)
+                                  workspace.cellTrappedBasinEnclosureWeight)
                             : 0.0;
 
                     rawTransfersPointer[edgeIndex] = EdgeRawTransferPacket{
@@ -402,6 +403,10 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(
                         .inLimiter = incomingCrust > maximumReturnMantle ? (maximumReturnMantle / incomingCrust) : 1.0,
                         .spreadDonorLimiter = spreadDonorLimiter,
                         .spreadReceiverLimiter = spreadReceiverLimiter,
+                        .keelVolumePerFelsicMassCubicMetersPerKilogram =
+                            felsicMass > 0.0
+                                ? ((columns.cratonicKeelThicknessMeters[cellIndex] * cellArea) / felsicMass)
+                                : 0.0,
                         .crustSpecificEnergyJoulesPerKilogram =
                             crustMass > 0.0 ? (columns.crustInternalEnergyJoules[cellIndex] / crustMass) : 0.0,
                         .mantleSpecificEnergyJoulesPerKilogram =
@@ -447,6 +452,7 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(
                     double ageMassDelta = 0.0;
                     double relaxedMassDelta = 0.0;
                     double lithosphereSquaredAreaDelta = 0.0;
+                    double totalLithosphereInflowAreaSquareMeters = 0.0;
                     double netOutflowAreaSquareMeters = 0.0;
                     double damageAdvectionAreaSum = 0.0;
                     double minimumNeighborDamage = selfSnapshot.brittleDamage;
@@ -532,6 +538,7 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(
                                 const double upwindLithosphere = upwindSnapshot.lithosphereThicknessMeters;
                                 const double downwindLithosphere = downwindSnapshot.lithosphereThicknessMeters;
                                 const double inflowArea = commitEdge.downwindLithosphereAreaFactor;
+                                totalLithosphereInflowAreaSquareMeters += inflowArea;
                                 lithosphereSquaredAreaDelta += inflowArea * (upwindLithosphere * upwindLithosphere -
                                                                              downwindLithosphere * downwindLithosphere);
                             }
@@ -551,6 +558,8 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(
                             const double spreadMass = std::abs(raw.rawSignedSpreadMassKilograms * spreadLimiter);
 
                             signedFelsic += spreadDirection * spreadMass;
+                            signedKeel += spreadDirection *
+                                          (spreadMass * donorSnapshot.keelVolumePerFelsicMassCubicMetersPerKilogram);
                             signedCrustEnergy +=
                                 spreadDirection * (spreadMass * donorSnapshot.crustSpecificEnergyJoulesPerKilogram);
                             signedReturnMantleEnergy +=
@@ -590,18 +599,28 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(
 
                     const double currentLithosphere = selfSnapshot.lithosphereThicknessMeters;
                     const double minimumLithosphere = planetColumns::minimumLithosphereThicknessMeters;
-                    double updatedLithosphere = std::sqrt(
-                        std::max(currentLithosphere * currentLithosphere + lithosphereSquaredAreaDelta * inverseArea,
-                                 minimumLithosphere * minimumLithosphere));
-                    // Pure-shear McKenzie (1978) divergent lithospheric thinning along actively rifting zones
-                    // (exact zero under rigid-body rotation on S^2, substep-invariant via exp(-div(v) * dt_sub)).
+                    // Cell-level inflow-sum cap guarantees the H_L^2 advective update stays a strict convex
+                    // combination within [min(H_L^2), max(H_L^2)] even when multiple edges converge into one column.
+                    const double lithosphereInflowFraction = totalLithosphereInflowAreaSquareMeters * inverseArea;
+                    const double lithosphereInflowLimiter =
+                        lithosphereInflowFraction > 0.90 ? (0.90 / lithosphereInflowFraction) : 1.0;
+                    double updatedLithosphere =
+                        std::sqrt(std::max(currentLithosphere * currentLithosphere +
+                                               lithosphereInflowLimiter * lithosphereSquaredAreaDelta * inverseArea,
+                                           minimumLithosphere * minimumLithosphere));
+                    // Pure-shear McKenzie (1978) divergent lithospheric thinning along actively rifting zones and
+                    // gentle convergent lithospheric thickening under horizontal shortening (div < 0), exact 1.0 under
+                    // rigid-body rotation on S^2 and capped cleanly at isostaticCompensationDepthMeters.
                     const double netAreaDivergence = netOutflowAreaSquareMeters * inverseArea;
                     const double divergenceThinning = netAreaDivergence > 0.0 ? std::exp(-netAreaDivergence) : 1.0;
                     if (netAreaDivergence > 0.0) {
                         updatedLithosphere *= divergenceThinning;
+                    } else if (netAreaDivergence < 0.0) {
+                        const double convergentThickeningFactor = std::exp(std::min(-0.5 * netAreaDivergence, 0.25));
+                        updatedLithosphere *= convergentThickeningFactor;
                     }
                     columns.lithosphereThicknessMeters[columnIndex] = std::clamp(
-                        updatedLithosphere, minimumLithosphere, planetColumns::maximumLithosphereThicknessMeters);
+                        updatedLithosphere, minimumLithosphere, planetColumns::isostaticCompensationDepthMeters);
 
                     // 2nd-order Darwish-Moukalled MC TVD advective transport of both brittleDamage and
                     // lithosphereFabric clamped strictly to the local 1-ring discrete maximum principle (prevents

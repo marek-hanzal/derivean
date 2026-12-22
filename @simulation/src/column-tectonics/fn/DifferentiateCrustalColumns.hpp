@@ -1,4 +1,4 @@
-// Cohesive parallel sparse Jacobi crustal differentiation owner (~905 lines): mid-ocean ridge decompression mafic
+// Cohesive parallel sparse Jacobi crustal differentiation owner (928 lines): mid-ocean ridge decompression mafic
 // emplacement, local EOS adiabatic decompression melting beneath buoyant mantle upwellings & thinned rifts (White &
 // McKenzie 1995; McKenzie & Bickle 1988; Katz et al. 2003), semigroup-invariant subduction recycling with monotonic
 // intact-vs-boundary mobility, Kay & Kay (1993) / Houseman & Molnar (1997) / Krystopowicz & Currie (2013) nonlinear
@@ -255,28 +255,38 @@ inline void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
                 double localMantleEnergyDelta = 0.0;
                 std::uint8_t activityMask = 0U;
 
-                // 1. Passive mid-ocean ridge decompression replenishment up to equilibrium 7 km baseline.
+                // 1. Passive mid-ocean ridge decompression replenishment gated strictly on physical adiabatic
+                //    decompression melting of upwelling mantle at (T_m, H_ridge, g) (McKenzie & Bickle 1988; White,
+                //    McKenzie & O'Nions 1992; Stolper et al. 1981): cold sub-solidus planets (e.g. 1000 K Moon/Mars)
+                //    produce exact 0 m ridge basalt while 1600 K Earth mantle generates ~7 km oceanic basalt crust.
                 double postRidgeBasaltThickness = basaltThickness;
                 if (ridgeRateFactor > 0.0 && totalCrustThickness < equilibriumRidgeBasaltThicknessMeters &&
                     lithosphereThickness > 1000.0) {
-                    const double missingThickness = equilibriumRidgeBasaltThicknessMeters - totalCrustThickness;
-                    const double emplacedMass =
-                        std::min(ridgeRateFactor * missingThickness * basaltDensity * area, 0.10 * mantleMass);
-                    if (emplacedMass > 0.0) {
-                        const double transferredEnergy = emplacedMass * mantleSpecificEnergy;
-                        localBasaltDelta += emplacedMass;
-                        localMantleDelta -= emplacedMass;
-                        localCrustEnergyDelta += transferredEnergy;
-                        localMantleEnergyDelta -= transferredEnergy;
-                        activityMask |= CrustalDifferentiationWorkspace::activityRidgeBit;
-                        world::accumulate(localRidgeEmplaced, emplacedMass);
+                    const double physicalRidgeMeltMeters = computeAdiabaticDecompressionMeltMeters(
+                        columns.mantleTemperatureKelvin[cellIndex], youngRidgeLithosphereThicknessMeters,
+                        basaltThickness, felsicThickness, surfaceGravity);
+                    const double ridgeTargetBasaltThicknessMeters =
+                        std::min(equilibriumRidgeBasaltThicknessMeters, physicalRidgeMeltMeters);
+                    if (totalCrustThickness < ridgeTargetBasaltThicknessMeters) {
+                        const double missingThickness = ridgeTargetBasaltThicknessMeters - totalCrustThickness;
+                        const double emplacedMass =
+                            std::min(ridgeRateFactor * missingThickness * basaltDensity * area, 0.10 * mantleMass);
+                        if (emplacedMass > 0.0) {
+                            const double transferredEnergy = emplacedMass * mantleSpecificEnergy;
+                            localBasaltDelta += emplacedMass;
+                            localMantleDelta -= emplacedMass;
+                            localCrustEnergyDelta += transferredEnergy;
+                            localMantleEnergyDelta -= transferredEnergy;
+                            activityMask |= CrustalDifferentiationWorkspace::activityRidgeBit;
+                            world::accumulate(localRidgeEmplaced, emplacedMass);
 
-                        const double updatedCrustMass = columns.basaltMassKilograms[cellIndex] +
-                                                        columns.felsicMassKilograms[cellIndex] +
-                                                        columns.surfaceIronMassKilograms[cellIndex] + emplacedMass;
-                        workspace.cellFreshRidgeFraction[cellIndex] =
-                            std::clamp(emplacedMass / std::max(updatedCrustMass, 1.0), 0.0, 1.0);
-                        postRidgeBasaltThickness += (emplacedMass / area) / basaltDensity;
+                            const double updatedCrustMass = columns.basaltMassKilograms[cellIndex] +
+                                                            columns.felsicMassKilograms[cellIndex] +
+                                                            columns.surfaceIronMassKilograms[cellIndex] + emplacedMass;
+                            workspace.cellFreshRidgeFraction[cellIndex] =
+                                std::clamp(emplacedMass / std::max(updatedCrustMass, 1.0), 0.0, 1.0);
+                            postRidgeBasaltThickness += (emplacedMass / area) / basaltDensity;
+                        }
                     }
                 }
 
@@ -356,7 +366,12 @@ inline void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
                     const double fabricValue = columns.lithosphereFabric[cellIndex];
                     const double fabricGate =
                         evaluateSmoothStep((fabricValue - archeanTtgFabricThreshold) / archeanTtgFabricRamp);
-                    const double combinedGate = archeanTemperatureGate * plumeUpwellingGate * fabricGate;
+                    // Require a physical mafic basalt precursor for Archean TTG partial melting (Bedard 2006; Moyen &
+                    // Martin 2012): smoothly scales from exact 0.0 at 0 m basalt to 1.0 across a mature mafic plateau.
+                    const double basaltPrecursorGate =
+                        evaluateSmoothStep(basaltThickness / archeanTtgBasaltPrecursorSaturationMeters);
+                    const double combinedGate =
+                        archeanTemperatureGate * plumeUpwellingGate * fabricGate * basaltPrecursorGate;
                     if (combinedGate > 1.0e-4) {
                         const double fractalExcess = std::clamp((fabricValue - archeanTtgFabricThreshold) /
                                                                     std::max(1.0 - archeanTtgFabricThreshold, 0.1),
@@ -696,11 +711,15 @@ inline void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
                         }
                         const double share = rawShare * workspace.cellIncomingArcLimiter[selfCell];
                         if (share > 0.0) {
+                            // Credit overriding-plate volcanic arc felsic magma with hot mantle-wedge magmatic
+                            // enthalpy (drawn conservatively from receiver's mantle reservoir: deltaCrustE +
+                            // deltaMantleE == 0 identically) rather than cold ~400 K subducted slab crust enthalpy.
+                            const double magmaticArcEnergyJoules = share * workspace.cellMantleSpecificEnergy[selfCell];
                             incomingArcFelsicMass += share;
                             felsicChange += share;
                             mantleChange -= share;
-                            crustEnergyChange += share * workspace.cellCrustSpecificEnergy[sender];
-                            mantleEnergyChange -= share * workspace.cellMantleSpecificEnergy[selfCell];
+                            crustEnergyChange += magmaticArcEnergyJoules;
+                            mantleEnergyChange -= magmaticArcEnergyJoules;
                         }
                     }
                 }
@@ -740,9 +759,12 @@ inline void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& col
                                     if (!(share > 0.0)) {
                                         continue;
                                     }
+                                    // Cold subducted slab basalt sinks into sender's mantle carrying its own slab
+                                    // enthalpy (exact cell-local energy conservation: deltaCrustE + deltaMantleE == 0).
+                                    const double subductedSlabEnergyJoules = share * selfCrustSpecificEnergy;
                                     mantleChange += share;
-                                    crustEnergyChange -= share * selfCrustSpecificEnergy;
-                                    mantleEnergyChange += share * workspace.cellMantleSpecificEnergy[neighbor];
+                                    crustEnergyChange -= subductedSlabEnergyJoules;
+                                    mantleEnergyChange += subductedSlabEnergyJoules;
                                     distributedMass += share;
                                 }
                             }

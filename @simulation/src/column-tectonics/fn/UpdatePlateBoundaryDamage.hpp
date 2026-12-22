@@ -35,10 +35,12 @@ inline void updateAdvectedPlateDamage(planetColumns::PlanetColumns& columns,
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                 const double solidFraction =
                     1.0 - columnThermal::smoothMeltMobilityFactor(columns.surfaceLiquidFraction[cellIndex]);
+                const double solidRamp = std::clamp((solidFraction - 0.15) / 0.20, 0.0, 1.0);
+                const double solidDamageGate = solidRamp * solidRamp * (3.0 - 2.0 * solidRamp);
                 const double brittleThickness = columnFracture::computeBrittleLithosphereThicknessMeters(
                     columns.lithosphereThicknessMeters[cellIndex], columns.surfaceTemperatureKelvin[cellIndex],
                     columns.mantleTemperatureKelvin[cellIndex], columns.surfaceLiquidFraction[cellIndex]);
-                if (solidFraction <= 0.25 || brittleThickness <= 1.0) {
+                if (solidDamageGate <= 0.0 || brittleThickness <= 1.0) {
                     columns.brittleDamage[cellIndex] = 0.0;
                     continue;
                 }
@@ -54,7 +56,8 @@ inline void updateAdvectedPlateDamage(planetColumns::PlanetColumns& columns,
 
                 const double currentDamage =
                     std::clamp(columns.brittleDamage[cellIndex], 0.0, columnFracture::maximumDamageValue);
-                const double driveRate = peakPlasticSlipSpeedMetersPerSecond / damageLocalizationSlipLengthMeters;
+                const double driveRate =
+                    solidDamageGate * (peakPlasticSlipSpeedMetersPerSecond / damageLocalizationSlipLengthMeters);
                 if (currentDamage == 0.0 && driveRate == 0.0) {
                     columns.brittleDamage[cellIndex] = 0.0;
                     continue;
@@ -65,14 +68,19 @@ inline void updateAdvectedPlateDamage(planetColumns::PlanetColumns& columns,
                 // Shallow hot asthenosphere strictly beneath thin young mid-ocean ridges (H_L + H_keel < 24 km)
                 // elevates the brittle root temperature so freshly accreted seafloor anneals into rigid oceanic plates,
                 // while intact early oceans (>= 24 km), mature slabs, and continental sutures keep exact zero boost.
+                // Baseline brittle root temperature tracks the conductive mid-lithosphere geotherm 0.5 * (T_surf + T_m)
+                // (~944 K on modern Earth 288 K / 1600 K), so hot 735 K Venusian crusts anneal rapidly (~0.2 Myr) while
+                // cold 100 K cryogenic crusts preserve ancient fractures over geological timescales.
                 const double thermalLidMeters = columns.lithosphereThicknessMeters[cellIndex] + keelThickness;
                 const double hotRidgeFraction =
                     std::clamp((hotRidgeAnnealingThermalLidCutoffMeters - thermalLidMeters) /
                                    hotRidgeAnnealingThermalLidTransitionWidthMeters,
                                0.0, 1.0);
                 const double hotRidgeWeight = hotRidgeFraction * hotRidgeFraction * (3.0 - 2.0 * hotRidgeFraction);
-                const double baselineRootTemperature = columnFracture::referenceDamageHealingTemperatureKelvin +
-                                                       0.15 * std::max(0.0, mantleTemperature - 1550.0);
+                const double clampedSurfaceTemperature =
+                    std::clamp(columns.surfaceTemperatureKelvin[cellIndex], 50.0, mantleTemperature);
+                const double baselineRootTemperature =
+                    clampedSurfaceTemperature + 0.50 * std::max(0.0, mantleTemperature - clampedSurfaceTemperature);
                 const double shearZoneRootTemperature =
                     std::min(mantleTemperature,
                              baselineRootTemperature + hotRidgeAnnealingRootTemperatureWeight * hotRidgeWeight *
@@ -95,6 +103,8 @@ inline void updateAdvectedPlateDamage(planetColumns::PlanetColumns& columns,
                 const double activitySuppression = 1.0 / (1.0 + driveRate * cratonicSutureHealingTimescaleSeconds);
                 const double cratonSutureRate =
                     (keelFraction * keelFraction * activitySuppression) / cratonicSutureHealingTimescaleSeconds;
+                const double partialMeltAnnealingRate =
+                    (1.0 - solidDamageGate) / columnThermal::moltenLithosphereErosionTimescaleSeconds;
 
                 const auto evaluateThermalHealSeconds = [&](double damageValue) noexcept -> double {
                     const double clampedDamage = std::clamp(damageValue, 0.0, 1.0);
@@ -118,12 +128,13 @@ inline void updateAdvectedPlateDamage(planetColumns::PlanetColumns& columns,
                 double integratedDamage = currentDamage;
                 for (std::uint32_t substep = 0U; substep < damageSubsteps; ++substep) {
                     const double startThermalHealSeconds = evaluateThermalHealSeconds(integratedDamage);
-                    const double startHealRate = (1.0 / std::max(startThermalHealSeconds, 1.0)) + cratonSutureRate;
+                    const double startHealRate =
+                        (1.0 / std::max(startThermalHealSeconds, 1.0)) + cratonSutureRate + partialMeltAnnealingRate;
                     const double midpointDamage = advanceExponentialDamage(integratedDamage, driveRate, startHealRate,
                                                                            0.5 * damageSubstepDuration);
                     const double midpointThermalHealSeconds = evaluateThermalHealSeconds(midpointDamage);
                     const double midpointHealRate =
-                        (1.0 / std::max(midpointThermalHealSeconds, 1.0)) + cratonSutureRate;
+                        (1.0 / std::max(midpointThermalHealSeconds, 1.0)) + cratonSutureRate + partialMeltAnnealingRate;
                     integratedDamage =
                         advanceExponentialDamage(integratedDamage, driveRate, midpointHealRate, damageSubstepDuration);
                 }

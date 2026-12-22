@@ -1,4 +1,4 @@
-// Cohesive Killing-invariant spherical surface strain-rate & intact-weighted vorticity stencils (~335 lines):
+// Cohesive Killing-invariant spherical surface strain-rate & intact-weighted vorticity stencils (337 lines):
 // caches static orthographic least-squares Gram inverses and edge-tangent shear projectors once per VoronoiSphereGrid
 // so intact plate interiors evaluate exact rigid-spin vorticity and edge transform shear with zero trig, zero sqrt,
 // and zero per-pass 2x2 matrix inversion while preserving machine-precision Killing invariance on S^2.
@@ -314,9 +314,10 @@ inline void computeIntactWeightedCellVorticityPerSecond(
         core::computeDotProduct(velocityDifference, edgeShearGeometry.scaledEdgeTangentUnit);
     const double rigidSpinRate = (intactCellVorticityPerSecond[firstCell] + intactCellVorticityPerSecond[secondCell]) *
                                  edgeShearGeometry.inverseChordMidpointLength;
-    const double halfTransformShearRate = 0.5 * std::abs(rawTangentialShearRate - rigidSpinRate);
-    return std::sqrt(normalStrainRatePerSecond * normalStrainRatePerSecond +
-                     halfTransformShearRate * halfTransformShearRate);
+    // rawTangentialShearRate - rigidSpinRate already equals the symmetric off-diagonal shear strain rate eps_dot_nt
+    // (0.5 * gamma_dot for simple shear, eps_dot for pure shear, exact 0 for rigid-body rotation on S^2).
+    const double transformShearRate = std::abs(rawTangentialShearRate - rigidSpinRate);
+    return std::sqrt(normalStrainRatePerSecond * normalStrainRatePerSecond + transformShearRate * transformShearRate);
 }
 
 // Evaluates the exact Killing-invariant edge-local strain rate second invariant across a single Voronoi edge (i, j)

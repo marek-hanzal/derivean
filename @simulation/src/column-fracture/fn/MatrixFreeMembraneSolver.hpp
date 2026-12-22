@@ -1,8 +1,8 @@
 // Cohesive matrix-free 2D-tangent hybrid multigrid + rigid-plate PCG spherical membrane equilibrium solver
-// (~907 lines): solves SPD central-force elastic/viscous membrane equilibrium directly in interleaved 2D (East, North)
+// (908 lines): solves SPD central-force elastic/viscous membrane equilibrium directly in interleaved 2D (East, North)
 // tangent coordinates for exact rigid-rotation invariance, single-load neighbor gathers, branchless 6-slot L2-resident
 // SpMV (32 B/link), additive spherical 2x2-block V-cycle multigrid + compact rigid-plate Euler-pole coarse deflation
-// on L5+, fused 3-barrier block-Jacobi + coarse PCG fallback on L1-L4, and bitwise 1T == NT determinism.
+// on L4+, fused 3-barrier block-Jacobi + coarse PCG fallback on L1-L3, and bitwise 1T == NT determinism.
 #pragma once
 
 #include "column-fracture/fn/RigidPlateCoarsePreconditioner.hpp"
@@ -481,12 +481,12 @@ inline void packTangentBlockMultigridEntries(const world::voronoiSphere::Voronoi
         return MembraneSolveReport{.iterations = 0U, .relativeResidual = 0.0};
     }
 
-    // Activate hybrid spherical 2x2-block V-cycle multigrid + unbisected rigid-plate coarse deflation on L5+ (10k+
-    // cells); keep fast lightweight block-Jacobi + capped rigid-plate coarse PCG on smaller L1-L4 grids.
+    // Activate hybrid spherical 2x2-block V-cycle multigrid + unbisected rigid-plate coarse deflation on L4+ (2.5k+
+    // cells); keep fast lightweight block-Jacobi + capped rigid-plate coarse PCG on smaller L1-L3 grids.
     // Exact central-force membrane satisfies v^T(2D - A)v >= 0 on all Galerkin levels, so rho(D^{-1}A) <= 2 and
     // omega = 0.78F is strictly SPD while doubling high-frequency smoothing per V-cycle.
     constexpr float membraneMultigridSmootherDampingFactor = 0.78F;
-    const bool useMultigridPreconditioner = enableRigidPlateCoarsePreconditioner && grid.subdivisionLevel >= 5U;
+    const bool useMultigridPreconditioner = enableRigidPlateCoarsePreconditioner && grid.subdivisionLevel >= 4U;
     detail::refreshCompactStiffnessAndPreconditioner(grid, cellBasalStiffnessNewtonsPerMeter,
                                                      edgeSpringStiffnessNewtonsPerMeter, workspace,
                                                      !useMultigridPreconditioner, workQueue);

@@ -1,4 +1,4 @@
-// Unified planet-columns physics and conservation core regression suite (3,707 lines): verifies enthalpy, radiative
+// Unified planet-columns physics and conservation core regression suite (3,709 lines): verifies enthalpy, radiative
 // equilibrium, Airy+Pratt isostasy, GPE stiffness derivatives, mantle convection, viscoelastic flexure, visco-plastic
 // plate tectonics, nonlinear Zener damage, exact Bernoulli RT delamination, 1T == 4T bitwise parity, and secular
 // cooling.
@@ -1861,9 +1861,10 @@ void checkDeepReviewPhysicsInvariants(int& failures) {
         planetColumns::computeColumnLithosphericGpeNewtonsPerMeter(*state, hotOrogenCell, 1640.0, true);
     requireSimulationCondition(
         failures,
-        (youngRidgeGpe - oldOceanGpe) > 1.5e12 && std::abs(matureCratonGpe - oldOceanGpe) < 3.0e11 &&
-            (hotOrogenGpe - oldOceanGpe) > 3.0e12,
-        "Passive-margin lithospheric support stabilizes cold cratons while preserving ridge push and orogen collapse");
+        (youngRidgeGpe - oldOceanGpe) > 1.5e12 && matureCratonGpe > youngRidgeGpe &&
+            (hotOrogenGpe - matureCratonGpe) > 3.0e12 && (hotOrogenGpe - oldOceanGpe) > 6.0e12,
+        "Conservative lithospheric GPE preserves monotonic ocean < ridge < craton < hot-orogen potential without "
+        "phantom F_support force inversion");
 
     // 6. Rift-rupture TVD boundary condition conserves silicate mass to machine precision and prevents continental
     // taffy
@@ -2179,7 +2180,7 @@ void checkFourPillarPlateTectonicsInvariants(int& failures) {
             const double area = grid.cellAreasSquareMeters[cellIndex];
             isostasyColumns->surfaceTemperatureKelvin[cellIndex] = 270.0;
             isostasyColumns->mantleTemperatureKelvin[cellIndex] = 1660.0;
-            isostasyColumns->lithosphereThicknessMeters[cellIndex] = 60'000.0;
+            isostasyColumns->lithosphereThicknessMeters[cellIndex] = 160'000.0;
             isostasyColumns->basaltMassKilograms[cellIndex] = 7'000.0 * basaltDensity * area;
             isostasyColumns->felsicMassKilograms[cellIndex] = 0.0;
             isostasyColumns->cratonicKeelThicknessMeters[cellIndex] = 0.0;
@@ -2776,11 +2777,12 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
                     std::max(peakTerminalSpeed, core::computeVectorLength(slabForces[cellIndex]) / slabDrag[cellIndex]);
             }
         }
-        const double mantleViscosity = columnMantle::computeUpperMantleViscosityPascalSeconds(1600.0);
-        const double analyticalTerminalSpeed = (columnTectonics::slabPullTransmissionEfficiency * maximumSlabLoad *
-                                                columns->parameters.surfaceGravityMetersPerSecondSquared *
-                                                columnMantle::asthenosphereChannelThicknessMeters) /
-                                               mantleViscosity;
+        const double mantleViscosity = columnMantle::computeEffectiveChannelViscosityPascalSeconds(1600.0);
+        const double analyticalTerminalSpeed =
+            (columnTectonics::slabPullTransmissionEfficiency * maximumSlabLoad *
+             columns->parameters.surfaceGravityMetersPerSecondSquared *
+             columnMantle::asthenosphereChannelThicknessMeters) /
+            (columnTectonics::residualSlabHingeStabilityDragFactor * mantleViscosity);
         return {peakTerminalSpeed, analyticalTerminalSpeed};
     };
     const auto [terminalLevelThree, analyticalLevelThree] = evaluateTerminalSlabSpeed(3U);

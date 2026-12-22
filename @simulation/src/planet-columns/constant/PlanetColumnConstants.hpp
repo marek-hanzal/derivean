@@ -65,6 +65,13 @@ inline constexpr double mantleThermalConductivityWattsPerMeterKelvin =
 inline constexpr double mantleThermalExpansionCoefficientPerKelvin =
     thermodynamics::forsteriteEquationOfState.thermalExpansionCoefficientPerKelvin;
 
+// Bulk felsic continental radiogenic heat production (Rudnick & Gao 2003 Table 13; Jaupart & Mareschal 2003,
+// Treatise on Geochemistry Vol. 3: ~0.9-1.0 uW/m^3 present-day bulk crust, ~1.4 uW/m^3 Earth-history Archean-to-modern
+// bulk average): paired with k = 3.0 W/(m*K) and exact 1D Dirichlet boundary conditions gives ~21-24 K/km cratonic
+// surface geotherm, ~445 C Archean craton Moho (50-65 km coupled T_e), ~1025 C hot 55 km orogen Moho (decoupled ~12 km
+// T_e), and ~37-42 km Molnar & Lyon-Caen equilibrium continental thickness.
+inline constexpr double continentalRadiogenicHeatProductionWattsPerCubicMeter = 1.4e-6;
+
 // Cratonic keel compositional density deficit reconciled with Schutt & Lesher (2006) & Jordan (1978) in
 // docs/credits.md (~30 kg/m^3, within 14..38 kg/m^3 Fe-depletion range).
 inline constexpr double cratonicKeelDensityDeficitKilogramsPerCubicMeter = 30.0;

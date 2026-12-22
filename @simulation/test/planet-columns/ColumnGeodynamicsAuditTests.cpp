@@ -1,0 +1,972 @@
+// Cohesive Batch D geodynamics unit verification suite covering mantle channel scaling, multigrid cache & zero-RHS
+// replay determinism, conservative transport, resolution-independent spherical flexure, direct trench stencil
+// conservation, scale-free planetary hydration, shallow-shell membrane admittance, and thin-viscous-sheet tectonics,
+// sub-Moho Dirichlet geotherm, Kaus subcycle L-stability, magmatism, and continuous spreading invariants (972 lines).
+#include "SimulationTestSupport.hpp"
+
+#include "chronology/constant/JulianTime.hpp"
+#include "column-flexure/constant/ColumnFlexureConstants.hpp"
+#include "column-flexure/fn/EffectiveElasticThickness.hpp"
+#include "column-flexure/fn/EvolveColumnFlexure.hpp"
+#include "column-flexure/fn/SolveSphericalFlexure.hpp"
+#include "column-flexure/fn/TrenchFlexuralLoad.hpp"
+#include "column-mantle/constant/ColumnMantleConstants.hpp"
+#include "column-mantle/fn/EvolveColumnMantle.hpp"
+#include "column-mantle/fn/ScreenedHelmholtzSolver.hpp"
+#include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
+#include "column-tectonics/fn/CellStrainRateTensor.hpp"
+#include "column-tectonics/fn/ColumnDecompressionMelting.hpp"
+#include "column-tectonics/fn/CompactTectonicsGeometry.hpp"
+#include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
+#include "column-tectonics/fn/DifferentiateCrustalColumns.hpp"
+#include "column-tectonics/fn/EvolveColumnTectonics.hpp"
+#include "column-tectonics/fn/SolvePlateVelocity.hpp"
+#include "column-tectonics/fn/SpreadLowerCrust.hpp"
+#include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnEnthalpy.hpp"
+#include "planet-columns/fn/ColumnIsostasy.hpp"
+#include "planet-columns/fn/PlanetColumnBalance.hpp"
+#include "planet-columns/fn/PlanetColumnInitialization.hpp"
+#include "vector/fn/Vector3DoubleOperations.hpp"
+#include "work-queue/service/WorkQueue.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <numbers>
+#include <vector>
+
+namespace derivean::simulation::test {
+namespace {
+
+void setUniformThermalColumn(planetColumns::PlanetColumns& columns, std::uint32_t cellIndex,
+                             double surfaceTemperatureKelvin, double mantleTemperatureKelvin,
+                             double lithosphereThicknessMeters, double basaltThicknessMeters,
+                             double felsicThicknessMeters, double cratonicKeelThicknessMeters) {
+    const double cellArea = columns.grid->cellAreasSquareMeters[cellIndex];
+    const double basaltMass =
+        basaltThicknessMeters * planetColumns::referenceBasaltDensityKilogramsPerCubicMeter * cellArea;
+    const double felsicMass =
+        felsicThicknessMeters * planetColumns::referenceFelsicDensityKilogramsPerCubicMeter * cellArea;
+    columns.surfaceTemperatureKelvin[cellIndex] = surfaceTemperatureKelvin;
+    columns.crustTemperatureKelvin[cellIndex] = surfaceTemperatureKelvin + 150.0;
+    columns.mantleTemperatureKelvin[cellIndex] = mantleTemperatureKelvin;
+    columns.surfaceLiquidFraction[cellIndex] = 0.0;
+    columns.lithosphereThicknessMeters[cellIndex] = lithosphereThicknessMeters;
+    columns.basaltThicknessMeters[cellIndex] = basaltThicknessMeters;
+    columns.felsicThicknessMeters[cellIndex] = felsicThicknessMeters;
+    columns.cratonicKeelThicknessMeters[cellIndex] = cratonicKeelThicknessMeters;
+    columns.basaltMassKilograms[cellIndex] = basaltMass;
+    columns.felsicMassKilograms[cellIndex] = felsicMass;
+    columns.surfaceIronMassKilograms[cellIndex] = 0.0;
+    const double crustMass = basaltMass + felsicMass;
+    const double felsicFraction = crustMass > 0.0 ? (felsicMass / crustMass) : 0.0;
+    columns.crustInternalEnergyJoules[cellIndex] =
+        crustMass * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(columns.crustTemperatureKelvin[cellIndex],
+                                                                          felsicFraction);
+    columns.mantleInternalEnergyJoules[cellIndex] =
+        columns.mantleMassKilograms[cellIndex] *
+        planetColumns::mantleSpecificEnthalpyJoulesPerKilogram(mantleTemperatureKelvin);
+}
+
+void runMantleAuditChecks(int& failures, core::WorkQueue& workQueue) {
+    // 1. Exact 1/96 Stokes channel factor and Ra^(2/3) effective channel / asthenosphere viscosity scaling.
+    requireSimulationNear(failures, "Closed-cell Stokes channel geometric denominator",
+                          columnMantle::stokesChannelFlowGeometricFactor, 96.0, 1.0e-12, "dimensionless");
+
+    const double referenceViscosity = columnMantle::computeUpperMantleViscosityPascalSeconds(1600.0);
+    const double hotUpperViscosity = columnMantle::computeUpperMantleViscosityPascalSeconds(1900.0);
+    const double hotEffectiveViscosity = columnMantle::computeEffectiveChannelViscosityPascalSeconds(1900.0);
+    const double expectedEffectiveViscosity =
+        std::cbrt(referenceViscosity) * std::cbrt(hotUpperViscosity * hotUpperViscosity);
+    requireSimulationNear(failures, "Ra^(2/3) effective channel viscosity at 1900 K", hotEffectiveViscosity,
+                          expectedEffectiveViscosity, expectedEffectiveViscosity * 1.0e-12, "Pa*s");
+    requireSimulationNear(failures, "Asthenosphere viscosity tracks Ra^(2/3) effective channel viscosity",
+                          columnMantle::computeAsthenosphereViscosityPascalSeconds(1900.0),
+                          columnMantle::asthenosphereViscosityRatio * hotEffectiveViscosity,
+                          hotEffectiveViscosity * 1.0e-12, "Pa*s");
+
+    // 2. Internally heated continental blanketing & slab cooling at zero CMB jump from an initially uniform mantle,
+    //    plus exact energy conservation and 1T == 4T bitwise parity.
+    planetColumns::PlanetParameters parameters{};
+    parameters.subdivisionLevel = 3U;
+    parameters.seed = 0U;
+    parameters.enableAtmosphere = false;
+    auto columns = planetColumns::initializePlanetColumns(parameters);
+    requireSimulationCondition(failures, columns.has_value(), "Mantle audit L3 fixture initializes");
+    if (!columns) {
+        return;
+    }
+
+    const auto& grid = *columns->grid;
+    const std::uint32_t cellCount = columns->columnCount();
+    const double baseMantleTemperature = 1650.0;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const double coordinateX = grid.cellDirections[cellIndex].coordinateX;
+        const bool isContinent = coordinateX > 0.75;
+        const bool isTrench = coordinateX < -0.75;
+        setUniformThermalColumn(*columns, cellIndex, 285.0, baseMantleTemperature, isTrench ? 105'000.0 : 75'000.0,
+                                7'000.0, isContinent ? 35'000.0 : 0.0, isContinent ? 100'000.0 : 0.0);
+        // Prescribe convergent plate velocity at (-X) with active slab load and divergent ocean at (+Y).
+        const auto& direction = grid.cellDirections[cellIndex];
+        const core::Vector3Double radialTowardTrench =
+            core::subtractVectors(core::Vector3Double{-1.0, 0.0, 0.0}, direction);
+        const double projection = core::computeDotProduct(radialTowardTrench, direction);
+        const core::Vector3Double tangent =
+            core::subtractVectors(radialTowardTrench, core::scaleVector(direction, projection));
+        const double length = core::computeVectorLength(tangent);
+        if (length > 1.0e-6) {
+            const double speed = 0.05 / chronology::secondsPerJulianYear;
+            const auto velocity = core::scaleVector(tangent, speed / length);
+            columns->plateVelocityEastMetersPerSecond[cellIndex] =
+                core::computeDotProduct(velocity, grid.cellEastTangents[cellIndex]);
+            columns->plateVelocityNorthMetersPerSecond[cellIndex] =
+                core::computeDotProduct(velocity, grid.cellNorthTangents[cellIndex]);
+        }
+        columns->slabPullLoadKilogramsPerSquareMeter[cellIndex] = isTrench ? 2.5e6 : 0.0;
+    }
+    // Zero superadiabatic CMB temperature jump.
+    columns->core.temperatureKelvin = baseMantleTemperature;
+    columns->core.internalEnergyJoules = columns->core.massKilograms *
+                                         columns->core.specificHeatCapacityJoulesPerKilogramKelvin *
+                                         columns->core.temperatureKelvin;
+    planetColumns::computeColumnIsostasy(*columns);
+
+    auto columnsFourThreads = *columns;
+    const auto initialBalance = planetColumns::computePlanetColumnBalance(*columns);
+    const time::PhysicalInterval stepInterval{
+        .beginSeconds = time::ExactSeconds{0},
+        .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(10.0e6 * chronology::secondsPerJulianYear)},
+    };
+    auto singleThreadResult = columnMantle::evolveColumnMantle(*columns, stepInterval, {}, nullptr);
+    auto fourThreadResult = columnMantle::evolveColumnMantle(columnsFourThreads, stepInterval, {}, &workQueue);
+    requireSimulationCondition(failures, singleThreadResult.has_value() && fourThreadResult.has_value(),
+                               "Internally heated mantle step succeeds on 1T and 4T");
+    if (!singleThreadResult || !fourThreadResult) {
+        return;
+    }
+
+    const auto finalBalance = planetColumns::computePlanetColumnBalance(*columns);
+    const double relativeEnergyDrift =
+        std::abs(finalBalance.totalInternalEnergyJoules - initialBalance.totalInternalEnergyJoules) /
+        std::max(std::abs(initialBalance.totalInternalEnergyJoules), 1.0);
+    requireSimulationCondition(
+        failures, relativeEnergyDrift < 1.0e-13,
+        "Pairwise antisymmetric mantle advection + mass-weighted diffusion conserve energy to < 1e-13 without "
+        "global Robin Hood correction");
+
+    double maximumTemperatureBitwiseDifference = 0.0;
+    double continentMeanTemperature = 0.0;
+    double trenchMeanTemperature = 0.0;
+    std::uint32_t continentCount = 0U;
+    std::uint32_t trenchCount = 0U;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        maximumTemperatureBitwiseDifference = std::max(maximumTemperatureBitwiseDifference,
+                                                       std::abs(columns->mantleTemperatureKelvin[cellIndex] -
+                                                                columnsFourThreads.mantleTemperatureKelvin[cellIndex]));
+        if (grid.cellDirections[cellIndex].coordinateX > 0.75) {
+            continentMeanTemperature += columns->mantleTemperatureKelvin[cellIndex];
+            ++continentCount;
+        }
+        if (grid.cellDirections[cellIndex].coordinateX < -0.75) {
+            trenchMeanTemperature += columns->mantleTemperatureKelvin[cellIndex];
+            ++trenchCount;
+        }
+    }
+    requireSimulationCondition(failures, maximumTemperatureBitwiseDifference == 0.0,
+                               "Conservative mantle transport 1T == 4T exact bitwise parity");
+    requireSimulationCondition(
+        failures,
+        continentCount > 0U && trenchCount > 0U &&
+            (continentMeanTemperature / continentCount) > baseMantleTemperature + 0.1 &&
+            (trenchMeanTemperature / trenchCount) < baseMantleTemperature - 0.5 &&
+            singleThreadResult->maximumMantleVelocityMetersPerSecond > 0.0,
+        "Zero-CMB-jump internally heated mantle warms blanketed continents and cools subducting trenches from uniform "
+        "initial temperature");
+
+    // 3. Passive mid-ocean ridge with a LARGE positive CMB jump (4000 K core) stays near ambient temperature
+    //    (zero +160 K CMB plume heating spike beneath divergent spreading ridges).
+    auto ridgeColumns = planetColumns::initializePlanetColumns(parameters);
+    requireSimulationCondition(failures, ridgeColumns.has_value(), "Passive ridge CMB fixture initializes");
+    if (ridgeColumns) {
+        const auto& ridgeGrid = *ridgeColumns->grid;
+        for (std::uint32_t cellIndex = 0U; cellIndex < ridgeColumns->columnCount(); ++cellIndex) {
+            setUniformThermalColumn(*ridgeColumns, cellIndex, 285.0, baseMantleTemperature, 50'000.0, 7'000.0, 0.0,
+                                    0.0);
+            const auto& direction = ridgeGrid.cellDirections[cellIndex];
+            const core::Vector3Double awayFromRidge =
+                core::subtractVectors(direction, core::Vector3Double{1.0, 0.0, 0.0});
+            const double projection = core::computeDotProduct(awayFromRidge, direction);
+            const core::Vector3Double tangent =
+                core::subtractVectors(awayFromRidge, core::scaleVector(direction, projection));
+            const double length = core::computeVectorLength(tangent);
+            if (length > 1.0e-6) {
+                const double speed = 0.06 / chronology::secondsPerJulianYear;
+                const auto velocity = core::scaleVector(tangent, speed / length);
+                ridgeColumns->plateVelocityEastMetersPerSecond[cellIndex] =
+                    core::computeDotProduct(velocity, ridgeGrid.cellEastTangents[cellIndex]);
+                ridgeColumns->plateVelocityNorthMetersPerSecond[cellIndex] =
+                    core::computeDotProduct(velocity, ridgeGrid.cellNorthTangents[cellIndex]);
+            }
+        }
+        ridgeColumns->core.temperatureKelvin = 4000.0;
+        ridgeColumns->core.internalEnergyJoules =
+            ridgeColumns->core.massKilograms * ridgeColumns->core.specificHeatCapacityJoulesPerKilogramKelvin * 4000.0;
+        planetColumns::computeColumnIsostasy(*ridgeColumns);
+        auto ridgeResult = columnMantle::evolveColumnMantle(*ridgeColumns, stepInterval, {}, &workQueue);
+        requireSimulationCondition(failures, ridgeResult.has_value(), "Passive ridge high-CMB mantle step succeeds");
+        double ridgePeakTemperature = 0.0;
+        for (std::uint32_t cellIndex = 0U; cellIndex < ridgeColumns->columnCount(); ++cellIndex) {
+            if (ridgeGrid.cellDirections[cellIndex].coordinateX > 0.85) {
+                ridgePeakTemperature = std::max(ridgePeakTemperature, ridgeColumns->mantleTemperatureKelvin[cellIndex]);
+            }
+        }
+        requireSimulationCondition(
+            failures, ridgePeakTemperature < baseMantleTemperature + 5.0,
+            "Passive mid-ocean ridge upwelling stays ambient even under 4000 K core (zero +160 K plume spike)");
+    }
+
+    // 4. L4 multigrid zero-RHS warm-start reset, early-exit cache replay determinism, and mass/energy guardrails.
+    planetColumns::PlanetParameters levelFourParameters = parameters;
+    levelFourParameters.subdivisionLevel = 4U;
+    auto levelFourColumns = planetColumns::initializePlanetColumns(levelFourParameters);
+    requireSimulationCondition(failures, levelFourColumns.has_value(), "Mantle L4 multigrid fixture initializes");
+    if (levelFourColumns) {
+        const auto& levelFourGrid = *levelFourColumns->grid;
+        const std::uint32_t levelFourCount = levelFourGrid.totalCellCount;
+        for (std::uint32_t cellIndex = 0U; cellIndex < levelFourCount; ++cellIndex) {
+            setUniformThermalColumn(*levelFourColumns, cellIndex, 285.0, 1650.0, 80'000.0, 7'000.0, 0.0, 0.0);
+            levelFourColumns->mantleBuoyancyPotentialKelvin[cellIndex] =
+                50.0 * levelFourGrid.cellDirections[cellIndex].coordinateX;
+        }
+        planetColumns::computeColumnIsostasy(*levelFourColumns);
+        auto levelFourParallel = *levelFourColumns;
+        auto zeroRhsSingle = columnMantle::evolveColumnMantle(*levelFourColumns, stepInterval, {}, nullptr);
+        auto zeroRhsFour = columnMantle::evolveColumnMantle(levelFourParallel, stepInterval, {}, &workQueue);
+        requireSimulationCondition(failures, zeroRhsSingle.has_value() && zeroRhsFour.has_value(),
+                                   "Isothermal L4 warm-started mantle step succeeds on 1T and 4T");
+        double maximumResidualPotential = 0.0;
+        for (std::uint32_t cellIndex = 0U; cellIndex < levelFourCount; ++cellIndex) {
+            maximumResidualPotential = std::max(maximumResidualPotential,
+                                                std::abs(levelFourColumns->mantleBuoyancyPotentialKelvin[cellIndex]));
+        }
+        if (currentTest.verbose) {
+            std::printf("  [L4 isothermal zero-RHS] maxPhi=%.3e K, vM=%.3e m/s, tau=%.3e Pa\n",
+                        maximumResidualPotential, zeroRhsSingle->maximumMantleVelocityMetersPerSecond,
+                        zeroRhsSingle->maximumBasalTractionPascals);
+        }
+        requireSimulationCondition(
+            failures,
+            maximumResidualPotential < 1.0e-10 && zeroRhsSingle->maximumMantleVelocityMetersPerSecond < 1.0e-18 &&
+                zeroRhsSingle->maximumBasalTractionPascals < 1.0e-6 &&
+                zeroRhsFour->maximumMantleVelocityMetersPerSecond < 1.0e-18,
+            "Warm-started L4 multigrid Helmholtz zeroes stale buoyancy potential, velocity, and traction on uniform "
+            "isothermal mantle");
+        // Direct exact-zero RHS call to solveScreenedHelmholtzScalar on L4 must produce exact bitwise 0.0.
+        std::vector<double> directZeroRhs(levelFourCount, 0.0);
+        std::vector<double> warmStaleSolution(levelFourCount, 50.0);
+        const std::uint32_t zeroIterations = columnMantle::solveScreenedHelmholtzScalar(
+            levelFourGrid, 2.0e6, directZeroRhs, warmStaleSolution, true, &workQueue);
+        double directZeroMaximum = 0.0;
+        for (const double value : warmStaleSolution) {
+            directZeroMaximum = std::max(directZeroMaximum, std::abs(value));
+        }
+        requireSimulationCondition(
+            failures, zeroIterations == 0U && directZeroMaximum == 0.0,
+            "Direct warm-started L4 multigrid solveScreenedHelmholtzScalar zeroes stale solution on exact zero RHS");
+
+        // Cache-poisoning replay determinism: solve A1 -> A2 (already-converged warm start) -> A2 (non-zero RHS),
+        // verifying bitwise equality against a cold A2 solve.
+        std::vector<double> massWeightsOne(levelFourCount, 1.0);
+        std::vector<double> massWeightsTwo(levelFourCount, 1.0);
+        std::vector<double> testRightHandSide(levelFourCount, 0.0);
+        for (std::uint32_t cellIndex = 0U; cellIndex < levelFourCount; ++cellIndex) {
+            const double area = levelFourGrid.cellAreasSquareMeters[cellIndex];
+            massWeightsOne[cellIndex] = area;
+            massWeightsTwo[cellIndex] = area * (1.0 + 0.25 * levelFourGrid.cellDirections[cellIndex].coordinateY);
+            testRightHandSide[cellIndex] = 100.0 * levelFourGrid.cellDirections[cellIndex].coordinateX;
+        }
+        const double smoothingLengthOne = 2.0e6;
+        const double smoothingLengthTwo = 3.0e6;
+
+        std::vector<double> referenceSolution(levelFourCount, 0.0);
+        (void)columnMantle::solveMassWeightedScreenedHelmholtzScalar(levelFourGrid, massWeightsTwo, smoothingLengthTwo,
+                                                                     testRightHandSide, referenceSolution, false,
+                                                                     &workQueue, 1.0e-6);
+
+        std::vector<double> scratchSolution(levelFourCount, 0.0);
+        (void)columnMantle::solveMassWeightedScreenedHelmholtzScalar(levelFourGrid, massWeightsOne, smoothingLengthOne,
+                                                                     testRightHandSide, scratchSolution, false,
+                                                                     &workQueue, 1.0e-6);
+        std::vector<double> zeroVector(levelFourCount, 0.0);
+        (void)columnMantle::solveMassWeightedScreenedHelmholtzScalar(
+            levelFourGrid, massWeightsTwo, smoothingLengthTwo, zeroVector, scratchSolution, true, &workQueue, 1.0e-6);
+        std::vector<double> replayedSolution(levelFourCount, 0.0);
+        (void)columnMantle::solveMassWeightedScreenedHelmholtzScalar(levelFourGrid, massWeightsTwo, smoothingLengthTwo,
+                                                                     testRightHandSide, replayedSolution, false,
+                                                                     &workQueue, 1.0e-6);
+        double maximumCacheReplayDifference = 0.0;
+        for (std::uint32_t cellIndex = 0U; cellIndex < levelFourCount; ++cellIndex) {
+            maximumCacheReplayDifference = std::max(
+                maximumCacheReplayDifference, std::abs(replayedSolution[cellIndex] - referenceSolution[cellIndex]));
+        }
+        requireSimulationCondition(failures, maximumCacheReplayDifference == 0.0,
+                                   "Mass-weighted multigrid cache preserves exact bitwise replay equality after "
+                                   "operator change + zero-RHS early exit");
+
+        // Negative mass rejection without state mutation, and zero-mass cell retaining exact 0 J / 0 K.
+        auto invalidColumns = *levelFourColumns;
+        invalidColumns.mantleMassKilograms[0U] = -1.0;
+        const double priorTemperatureCellOne = invalidColumns.mantleTemperatureKelvin[1U];
+        auto rejectedNegative = columnMantle::evolveColumnMantle(invalidColumns, stepInterval, {}, &workQueue);
+        requireSimulationCondition(failures,
+                                   !rejectedNegative.has_value() &&
+                                       invalidColumns.mantleTemperatureKelvin[1U] == priorTemperatureCellOne,
+                                   "evolveColumnMantle rejects negative mantle mass cleanly without mutating state");
+
+        auto zeroCellColumns = *columns;
+        zeroCellColumns.mantleMassKilograms[0U] = 0.0;
+        zeroCellColumns.mantleInternalEnergyJoules[0U] = 0.0;
+        zeroCellColumns.mantleTemperatureKelvin[0U] = 0.0;
+        auto zeroCellResult = columnMantle::evolveColumnMantle(zeroCellColumns, stepInterval, {}, &workQueue);
+        requireSimulationCondition(failures,
+                                   zeroCellResult.has_value() &&
+                                       zeroCellColumns.mantleInternalEnergyJoules[0U] == 0.0 &&
+                                       zeroCellColumns.mantleTemperatureKelvin[0U] == 0.0,
+                                   "Zero-mass mantle cell retains exact 0 J and 0 K during advection and diffusion");
+    }
+}
+
+void runFlexureAuditChecks(int& failures, core::WorkQueue& workQueue) {
+    // 1. Direct unit test of TrenchFlexuralLoad.hpp: multi-ring BFS, exact shear conservation (sum w = 1), exact zero
+    //    dipole net force (sum d = 0), exact unit first moment (sum d*s = 1), polar safety, and plastic collapse cap.
+    {
+        planetColumns::PlanetParameters trenchUnitParameters{};
+        trenchUnitParameters.subdivisionLevel = 6U;
+        trenchUnitParameters.seed = 0U;
+        trenchUnitParameters.enableAtmosphere = false;
+        auto trenchColumns = planetColumns::initializePlanetColumns(trenchUnitParameters);
+        requireSimulationCondition(failures, trenchColumns.has_value(), "Direct L6 trench stencil fixture initializes");
+        if (trenchColumns) {
+            const auto& grid = *trenchColumns->grid;
+            const std::uint32_t cellCount = grid.totalCellCount;
+            const auto compactGeometry = columnTectonics::acquireCompactTectonicsGeometry(grid);
+            const double gravity = trenchColumns->parameters.surfaceGravityMetersPerSecondSquared;
+            const double planetRadius = grid.planetRadiusMeters;
+
+            // Choose a cell near the north pole (high latitude) to verify polar Riemannian log-map singularity safety.
+            std::uint32_t polarTrenchCell = 0U;
+            double bestPolarY = -2.0;
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                trenchColumns->felsicThicknessMeters[cellIndex] = 0.0;
+                if (grid.cellDirections[cellIndex].coordinateY > bestPolarY) {
+                    bestPolarY = grid.cellDirections[cellIndex].coordinateY;
+                    polarTrenchCell = cellIndex;
+                }
+            }
+            const double thickElasticPlateMeters =
+                75'000.0;                            // alpha ~ 155 km -> 3*sigma ~ 233 km > 2*dx_L6 (multi-ring)
+            const double highSlabPullForce = 2.0e13; // Deliberately high so M_raw > M_p triggers collapse cap
+            trenchColumns->slabPullForceNewtonsPerMeter[polarTrenchCell] = highSlabPullForce;
+            trenchColumns->slabPullDirectionEast[polarTrenchCell] = 0.0;
+            trenchColumns->slabPullDirectionNorth[polarTrenchCell] = 1.0;
+
+            columnFlexure::TrenchFlexuralLoadWorkspace stencilWorkspace{};
+            std::vector<double> trenchDownwardForce(cellCount, 0.0);
+            columnFlexure::accumulateResolutionIndependentTrenchLoad(
+                *trenchColumns, grid, *compactGeometry, polarTrenchCell, thickElasticPlateMeters, gravity, planetRadius,
+                stencilWorkspace, trenchDownwardForce);
+
+            const double cellWidth = std::sqrt(grid.cellAreasSquareMeters[polarTrenchCell]);
+            const double expectedTotalShearNewtons =
+                columnFlexure::trenchVerticalToHorizontalSlabForceRatio * highSlabPullForce * cellWidth;
+            const double expectedPlasticMomentNewtonMeters =
+                0.25 * columnFlexure::trenchPlasticBendingYieldStressPascals * thickElasticPlateMeters *
+                thickElasticPlateMeters * cellWidth;
+
+            double sumForceNewtons = 0.0;
+            double sumFirstMomentNewtonMeters = 0.0;
+            std::size_t multiRingEntries = 0U;
+            for (const auto& entry : stencilWorkspace.stencilEntries) {
+                const double forceOnCell = trenchDownwardForce[entry.cellIndex];
+                sumForceNewtons += forceOnCell;
+                sumFirstMomentNewtonMeters += -forceOnCell * entry.seawardDistanceMeters;
+                if (entry.geodesicDistanceSquaredMeters > 1.5 * cellWidth * cellWidth) {
+                    ++multiRingEntries;
+                }
+            }
+            // Note: shear weights also have a positive mean seaward offset s_shear; subtracting shear first moment
+            // isolates the exact plastic-capped bending moment dipole contribution.
+            double shearWeightSum = 0.0;
+            double shearFirstMomentMeters = 0.0;
+            for (std::size_t entryIndex = 0U; entryIndex < stencilWorkspace.stencilEntries.size(); ++entryIndex) {
+                shearWeightSum += stencilWorkspace.stencilShearWeights[entryIndex];
+                shearFirstMomentMeters += stencilWorkspace.stencilShearWeights[entryIndex] *
+                                          stencilWorkspace.stencilEntries[entryIndex].seawardDistanceMeters;
+            }
+            const double shearContributionFirstMoment =
+                -(expectedTotalShearNewtons * (shearFirstMomentMeters / std::max(shearWeightSum, 1.0e-30)));
+            const double isolatedDipoleMomentNewtonMeters = sumFirstMomentNewtonMeters - shearContributionFirstMoment;
+
+            if (currentTest.verbose) {
+                std::printf("  [polar trench stencil] entries=%zu, multiRing=%zu, cellWidth=%.1f km\n",
+                            stencilWorkspace.stencilEntries.size(), multiRingEntries, cellWidth * 1.0e-3);
+            }
+            requireSimulationCondition(failures, stencilWorkspace.stencilEntries.size() >= 5U && multiRingEntries >= 2U,
+                                       "L6 thick-plate trench stencil exercises multi-ring geodesic BFS");
+            requireSimulationNear(failures, "Polar trench stencil conserves exact total shear (zero dipole net force)",
+                                  sumForceNewtons, expectedTotalShearNewtons, expectedTotalShearNewtons * 1.0e-12, "N");
+            requireSimulationNear(failures,
+                                  "Polar trench bending dipole realizes exact Goetze-Evans / McNutt-Menard plastic "
+                                  "collapse moment cap M_p = 0.25*sigma_y*T_e^2",
+                                  isolatedDipoleMomentNewtonMeters, expectedPlasticMomentNewtonMeters,
+                                  expectedPlasticMomentNewtonMeters * 1.0e-12, "N*m");
+        }
+    }
+
+    // 2. Single-row 1-cell-wide subduction trench cross-sectional area conservation across L4 / L5 / L6.
+    std::array<double, 3> trenchDepthByLevel{};
+    std::array<double, 3> cellSpacingByLevel{};
+    constexpr std::array<std::uint32_t, 3> testedLevels{4U, 5U, 6U};
+    for (std::size_t levelIndex = 0U; levelIndex < testedLevels.size(); ++levelIndex) {
+        planetColumns::PlanetParameters parameters{};
+        parameters.subdivisionLevel = testedLevels[levelIndex];
+        parameters.seed = 0U;
+        parameters.enableAtmosphere = false;
+        auto columns = planetColumns::initializePlanetColumns(parameters);
+        requireSimulationCondition(failures, columns.has_value(), "Trench convergence fixture initializes");
+        if (!columns) {
+            return;
+        }
+        const auto& grid = *columns->grid;
+        const std::uint32_t cellCount = columns->columnCount();
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            setUniformThermalColumn(*columns, cellIndex, 270.0, 1660.0, 90'000.0, 7'000.0, 0.0, 0.0);
+            columns->relaxedCrustalMassPerAreaKilogramsPerSquareMeter[cellIndex] =
+                7'000.0 * planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
+            columns->brittleDamage[cellIndex] = 0.0;
+            columns->slabPullForceNewtonsPerMeter[cellIndex] = 0.0;
+            columns->slabPullDirectionEast[cellIndex] = 0.0;
+            columns->slabPullDirectionNorth[cellIndex] = 0.0;
+        }
+        for (const auto& edge : grid.edges) {
+            const std::uint32_t first = edge.firstCellIndex;
+            const std::uint32_t second = edge.secondCellIndex;
+            const double firstCoordinateY = grid.cellDirections[first].coordinateY;
+            const double secondCoordinateY = grid.cellDirections[second].coordinateY;
+            if ((firstCoordinateY >= 0.0) != (secondCoordinateY >= 0.0)) {
+                const std::uint32_t northernCell = firstCoordinateY >= 0.0 ? first : second;
+                if (grid.cellDirections[northernCell].coordinateX > 0.70) {
+                    columns->brittleDamage[northernCell] = 0.99;
+                    columns->slabPullForceNewtonsPerMeter[northernCell] = 2.0e12;
+                    columns->slabPullDirectionNorth[northernCell] = 1.0;
+                }
+            }
+        }
+        planetColumns::computeColumnIsostasy(*columns);
+        const time::PhysicalInterval zeroInterval{.beginSeconds = time::ExactSeconds{0},
+                                                  .durationSeconds = time::ExactSeconds{0}};
+        auto flexureResult = columnFlexure::evolveColumnFlexure(*columns, zeroInterval, {}, &workQueue);
+        requireSimulationCondition(failures, flexureResult.has_value(), "Single-row trench flexure solves cleanly");
+        if (!flexureResult) {
+            return;
+        }
+        trenchDepthByLevel[levelIndex] = flexureResult->minimumFlexuralDeflectionMeters;
+        cellSpacingByLevel[levelIndex] = std::sqrt(4.0 * std::numbers::pi * grid.planetRadiusMeters *
+                                                   grid.planetRadiusMeters / static_cast<double>(grid.totalCellCount));
+    }
+    const double levelFourDepth = std::abs(trenchDepthByLevel[0]);
+    const double levelFiveDepth = std::abs(trenchDepthByLevel[1]);
+    const double levelSixDepth = std::abs(trenchDepthByLevel[2]);
+    const double levelFourArea = levelFourDepth * cellSpacingByLevel[0];
+    const double levelFiveArea = levelFiveDepth * cellSpacingByLevel[1];
+    const double levelSixArea = levelSixDepth * cellSpacingByLevel[2];
+    if (currentTest.verbose) {
+        std::printf("  [trench convergence] L4=%.1f m (A=%.3e), L5=%.1f m (A=%.3e), L6=%.1f m (A=%.3e)\n",
+                    levelFourDepth, levelFourArea, levelFiveDepth, levelFiveArea, levelSixDepth, levelSixArea);
+    }
+    requireSimulationCondition(
+        failures,
+        levelFourDepth > 150.0 && levelSixDepth < 5.0 * levelFourDepth &&
+            std::abs(levelSixArea - levelFiveArea) / std::max(levelSixArea, 1.0) < 0.10 &&
+            std::abs(levelSixArea - levelFourArea) / std::max(levelSixArea, 1.0) < 0.15,
+        "Resolution-independent trench shear & plastic moment cap preserve trench cross-sectional area across "
+        "L4/L5/L6 without O(1/dx^2) dipole divergence");
+
+    // 3. Scale-free liquid-water planetary hydration: dry supercritical Venus, frozen ice-cap Mars, monotonic cooling
+    //    column on wet Earth (no 647 -> 587 K 2.5x inversion), hot-orogen keel immunity, and flexure idempotence.
+    planetColumns::PlanetParameters atmosphereParameters{};
+    atmosphereParameters.subdivisionLevel = 3U;
+    atmosphereParameters.enableAtmosphere = true;
+    auto planetaryColumns = planetColumns::initializePlanetColumns(atmosphereParameters);
+    requireSimulationCondition(failures, planetaryColumns.has_value(),
+                               "Planetary flexure hydration fixture initializes");
+    if (planetaryColumns) {
+        // 3a. Supercritical dry Venus (735 K).
+        planetaryColumns->atmosphere.condensedSurfaceWaterMassKilograms = 0.0;
+        planetaryColumns->atmosphere.atmosphericWaterVaporMassKilograms = 1.0e14;
+        setUniformThermalColumn(*planetaryColumns, 0U, 735.0, 1650.0, 100'000.0, 7'000.0, 0.0, 0.0);
+        const double dryVenusElasticThickness =
+            columnFlexure::computeEffectiveElasticThicknessMeters(*planetaryColumns, 0U, 735.0);
+        requireSimulationCondition(failures, dryVenusElasticThickness > 20'000.0 && dryVenusElasticThickness < 32'000.0,
+                                   "Dry supercritical 735 K Venus lithosphere retains 20-32 km anhydrous T_e");
+
+        // 3b. Cold frozen-polar-cap Mars (210 K, 5e18 kg ice) stays strictly anhydrous (973.15 K core).
+        planetColumns::PlanetParameters marsParameters{};
+        marsParameters.subdivisionLevel = 3U;
+        marsParameters.totalMassKilograms = 6.417e23;
+        marsParameters.referenceRadiusMeters = 3'389'500.0;
+        marsParameters.surfaceGravityMetersPerSecondSquared = 3.721;
+        marsParameters.enableAtmosphere = true;
+        auto marsColumns = planetColumns::initializePlanetColumns(marsParameters);
+        requireSimulationCondition(failures, marsColumns.has_value(), "Mars frozen-ice flexure fixture initializes");
+        if (marsColumns) {
+            marsColumns->atmosphere.condensedSurfaceWaterMassKilograms = 5.0e18;
+            marsColumns->atmosphere.atmosphericWaterVaporMassKilograms = 1.0e12;
+            setUniformThermalColumn(*marsColumns, 0U, 210.0, 1600.0, 120'000.0, 20'000.0, 0.0, 0.0);
+            const double marsHydration = columnFlexure::computePlanetarySurfaceHydrationFraction(*marsColumns, 210.0);
+            const double marsElasticThickness =
+                columnFlexure::computeEffectiveElasticThicknessMeters(*marsColumns, 0U, 210.0);
+            const double expectedDryMarsElasticThickness = 120'000.0 * ((973.15 - 210.0) / (1600.0 - 210.0));
+            requireSimulationCondition(failures, marsHydration == 0.0,
+                                       "Frozen 210 K Mars polar ice caps evaluate to exact 0.0 liquid hydration");
+            requireSimulationNear(failures, "Frozen Mars tracks dry 973.15 K olivine elastic core",
+                                  marsElasticThickness, expectedDryMarsElasticThickness, 1.0, "m");
+        }
+
+        // 3c. Cooling isolated volcanic column (647 K -> 587 K) on wet Earth (planetary mean 288 K) increases T_e
+        //     monotonically without spurious local-temperature inversion.
+        planetaryColumns->atmosphere.condensedSurfaceWaterMassKilograms = 1.4e21;
+        planetaryColumns->atmosphere.atmosphericWaterVaporMassKilograms = 1.3e16;
+        setUniformThermalColumn(*planetaryColumns, 0U, 647.1, 1650.0, 100'000.0, 7'000.0, 0.0, 0.0);
+        const double hotterColumnElasticThickness =
+            columnFlexure::computeEffectiveElasticThicknessMeters(*planetaryColumns, 0U, 288.0);
+        setUniformThermalColumn(*planetaryColumns, 0U, 587.1, 1650.0, 100'000.0, 7'000.0, 0.0, 0.0);
+        const double coolerColumnElasticThickness =
+            columnFlexure::computeEffectiveElasticThicknessMeters(*planetaryColumns, 0U, 288.0);
+        requireSimulationCondition(
+            failures, coolerColumnElasticThickness > hotterColumnElasticThickness,
+            "Cooling local volcanic column from 647 K to 587 K on wet Earth increases T_e monotonically");
+
+        // 3d. Hot continental orogen sitting on thick basalt + keel has zero oceanic-keel phantom pollution.
+        planetaryColumns->parameters.enableAtmosphere = false;
+        setUniformThermalColumn(*planetaryColumns, 1U, 288.0, 1660.0, 80'000.0, 20'000.0, 55'000.0, 120'000.0);
+        const double hotOrogenElasticThickness =
+            columnFlexure::computeEffectiveElasticThicknessMeters(*planetaryColumns, 1U);
+        requireSimulationCondition(failures,
+                                   hotOrogenElasticThickness > 6'000.0 && hotOrogenElasticThickness < 22'000.0,
+                                   "Hot thickened orogen T_e stays decoupled without oceanic-keel phantom pollution");
+
+        // 3e. Idempotence: repeated zero-duration evolveColumnFlexure calls leave elevationMeters invariant.
+        planetaryColumns->relaxedCrustalMassPerAreaKilogramsPerSquareMeter[0U] = 0.0;
+        planetColumns::computeColumnIsostasy(*planetaryColumns);
+        const time::PhysicalInterval zeroInterval{.beginSeconds = time::ExactSeconds{0},
+                                                  .durationSeconds = time::ExactSeconds{0}};
+        auto firstCall = columnFlexure::evolveColumnFlexure(*planetaryColumns, zeroInterval, {}, &workQueue);
+        const std::vector<double> firstElevations = planetaryColumns->elevationMeters;
+        auto secondCall = columnFlexure::evolveColumnFlexure(*planetaryColumns, zeroInterval, {}, &workQueue);
+        requireSimulationCondition(failures, firstCall.has_value() && secondCall.has_value(),
+                                   "Repeated zero-duration flexure steps succeed");
+        double maximumElevationDrift = 0.0;
+        for (std::uint32_t cellIndex = 0U; cellIndex < planetaryColumns->columnCount(); ++cellIndex) {
+            maximumElevationDrift =
+                std::max(maximumElevationDrift,
+                         std::abs(planetaryColumns->elevationMeters[cellIndex] - firstElevations[cellIndex]));
+        }
+        requireSimulationNear(failures, "evolveColumnFlexure is strictly idempotent on elevationMeters",
+                              maximumElevationDrift, 0.0, 1.0e-12, "m");
+    }
+
+    // 4. Local shallow-shell diagonal membrane approximation k_mem = E_eff * T_e / R^2 on Moon at l = 4 (where
+    //    shallow-shell agrees with exact Turcotte et al. 1981 Eq. 11 to within ~7% membrane stiffness / ~2%
+    //    admittance).
+    planetColumns::PlanetParameters lunarParameters{};
+    lunarParameters.subdivisionLevel = 4U;
+    lunarParameters.totalMassKilograms = 7.342e22;
+    lunarParameters.surfaceGravityMetersPerSecondSquared = 1.625;
+    lunarParameters.referenceRadiusMeters = 1'737'400.0;
+    lunarParameters.enableAtmosphere = false;
+    auto lunarColumns = planetColumns::initializePlanetColumns(lunarParameters);
+    requireSimulationCondition(failures, lunarColumns.has_value(), "Lunar membrane flexure fixture initializes");
+    if (lunarColumns) {
+        const auto& grid = *lunarColumns->grid;
+        const std::uint32_t cellCount = grid.totalCellCount;
+        const double elasticThickness = 40'000.0;
+        const double rigidity = columnFlexure::computeIntactFlexuralRigidityNewtonMeters(elasticThickness);
+        const double membraneStiffness = columnFlexure::computeSphericalMembraneStiffnessNewtonsPerCubicMeter(
+            elasticThickness, 0.0, grid.planetRadiusMeters);
+        const double foundationStiffness = planetColumns::referenceMantleDensityKilogramsPerCubicMeter *
+                                           lunarParameters.surfaceGravityMetersPerSecondSquared;
+        std::vector<double> rigidityField(cellCount, rigidity);
+        std::vector<double> membraneField(cellCount, membraneStiffness);
+        std::vector<double> rightHandSide(cellCount, 0.0);
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            // Legendre harmonic P_4(y) = (35*y^4 - 30*y^2 + 3) / 8 (lambda = l*(l+1) = 20).
+            const double coordinateY = grid.cellDirections[cellIndex].coordinateY;
+            const double squaredY = coordinateY * coordinateY;
+            const double legendreFour = 0.125 * (35.0 * squaredY * squaredY - 30.0 * squaredY + 3.0);
+            rightHandSide[cellIndex] = 1.0e7 * legendreFour * grid.cellAreasSquareMeters[cellIndex];
+        }
+        std::vector<double> deflectionWithoutMembrane(cellCount, 0.0);
+        std::vector<double> deflectionWithMembrane(cellCount, 0.0);
+        columnFlexure::SphericalFlexureWorkspace workspace{};
+        (void)columnFlexure::solveSphericalElasticFlexure(grid, rigidityField, foundationStiffness, rightHandSide,
+                                                          deflectionWithoutMembrane, workspace, 240U, 1.0e-8,
+                                                          &workQueue, false);
+        (void)columnFlexure::solveSphericalElasticFlexure(grid, rigidityField, foundationStiffness, rightHandSide,
+                                                          deflectionWithMembrane, workspace, 240U, 1.0e-8, &workQueue,
+                                                          false, membraneField);
+        double peakWithoutMembrane = 0.0;
+        double peakWithMembrane = 0.0;
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            peakWithoutMembrane = std::max(peakWithoutMembrane, std::abs(deflectionWithoutMembrane[cellIndex]));
+            peakWithMembrane = std::max(peakWithMembrane, std::abs(deflectionWithMembrane[cellIndex]));
+        }
+        const double measuredRatio = peakWithMembrane / std::max(peakWithoutMembrane, 1.0e-30);
+        const double radius = grid.planetRadiusMeters;
+        const double eigenvalue = 20.0 / (radius * radius); // l*(l+1) / R^2 for l = 4
+        const double bendingStiffness = rigidity * eigenvalue * eigenvalue;
+        const double shallowShellAnalyticalRatio =
+            (foundationStiffness + bendingStiffness) / (foundationStiffness + bendingStiffness + membraneStiffness);
+        const double turcotteExactMembraneFactor = (20.0 - 2.0) / (20.0 - (1.0 - columnFlexure::flexurePoissonRatio));
+        const double turcotteExactRatio =
+            (foundationStiffness + bendingStiffness) /
+            (foundationStiffness + bendingStiffness + turcotteExactMembraneFactor * membraneStiffness);
+        if (currentTest.verbose) {
+            std::printf(
+                "  [lunar membrane l=4] without=%.2f m, with=%.2f m, ratio=%.4f (shallow=%.4f, Turcotte=%.4f)\n",
+                peakWithoutMembrane, peakWithMembrane, measuredRatio, shallowShellAnalyticalRatio, turcotteExactRatio);
+        }
+        requireSimulationNear(failures, "Lunar l=4 shallow-shell membrane operator matches analytical admittance",
+                              measuredRatio, shallowShellAnalyticalRatio, 0.005, "dimensionless");
+        requireSimulationNear(failures,
+                              "Lunar l=4 shallow-shell approximation agrees with exact Turcotte et al. (1981)",
+                              measuredRatio, turcotteExactRatio, 0.02, "dimensionless");
+    }
+}
+
+void runTectonicsAndMagmatismAuditChecks(int& failures, core::WorkQueue& workQueue) {
+    // 1. Exact plume lithospheric GPE, sub-Moho keel consistency (H_crust >= H_L), and exact 1D Dirichlet sub-Moho
+    //    olivine geotherm in computeContinentalLithosphereSupportForThicknesses.
+    planetColumns::PlanetParameters parameters{};
+    parameters.subdivisionLevel = 3U;
+    parameters.seed = 0U;
+    parameters.enableAtmosphere = false;
+    auto columns = planetColumns::initializePlanetColumns(parameters);
+    requireSimulationCondition(failures, columns.has_value(), "Tectonics audit L3 fixture initializes");
+    if (!columns) {
+        return;
+    }
+
+    setUniformThermalColumn(*columns, 0U, 285.0, 1760.0, 60'000.0, 7'000.0, 0.0, 0.0);
+    const double referenceMantleTemperature = 1660.0;
+    const auto gpeComponents =
+        planetColumns::computeColumnLithosphericGpeComponents(*columns, 0U, referenceMantleTemperature);
+    const double expectedPlumeGpe =
+        planetColumns::referenceMantleDensityKilogramsPerCubicMeter *
+        planetColumns::mantleThermalExpansionCoefficientPerKelvin * (1760.0 - referenceMantleTemperature) *
+        columns->parameters.surfaceGravityMetersPerSecondSquared *
+        (planetColumns::isostaticCompensationDepthMeters * 60'000.0 - 0.5 * 60'000.0 * 60'000.0);
+    requireSimulationNear(failures, "Exact lithospheric plume GPE integral (Z_c*H_L - 0.5*H_L^2)",
+                          gpeComponents.plumeGpeNewtonsPerMeter, expectedPlumeGpe, expectedPlumeGpe * 1.0e-12, "N/m");
+
+    // Sub-Moho keel consistency: when H_crust >= H_L, effective sub-Moho keel is exact 0 in BOTH ColumnIsostasy.hpp
+    // and ColumnIsostasy.cpp (zero phantom keel uplift above the Moho).
+    setUniformThermalColumn(*columns, 1U, 285.0, 1660.0, 55'000.0, 7'000.0, 55'000.0, 0.0);
+    planetColumns::computeColumnIsostasy(*columns);
+    const double elevationWithoutKeel = columns->elevationMeters[1U];
+    const auto gpeWithoutKeel = planetColumns::computeColumnLithosphericGpeComponents(*columns, 1U, 1660.0);
+    columns->cratonicKeelThicknessMeters[1U] = 140'000.0;
+    planetColumns::computeColumnIsostasy(*columns);
+    const double elevationWithBlockedKeel = columns->elevationMeters[1U];
+    const auto gpeWithBlockedKeel = planetColumns::computeColumnLithosphericGpeComponents(*columns, 1U, 1660.0);
+    requireSimulationNear(failures, "ColumnIsostasy.cpp enforces zero sub-Moho keel uplift when H_crust >= H_L",
+                          elevationWithBlockedKeel, elevationWithoutKeel, 1.0e-12, "m");
+    requireSimulationNear(failures, "ColumnIsostasy.hpp enforces zero sub-Moho keel GPE when H_crust >= H_L",
+                          gpeWithBlockedKeel.crustAndLidGpeNewtonsPerMeter,
+                          gpeWithoutKeel.crustAndLidGpeNewtonsPerMeter, 1.0e-6, "N/m");
+
+    // Exact closed-form 1D Dirichlet sub-Moho geotherm check for computeContinentalLithosphereSupportForThicknesses.
+    setUniformThermalColumn(*columns, 2U, 285.0, 1650.0, 100'000.0, 7'000.0, 35'000.0, 120'000.0);
+    const double supportMeasured = planetColumns::computeContinentalLithosphereSupportNewtonsPerMeter(*columns, 2U);
+    const auto crustSupportOnly = planetColumns::computeContinentalBrittleSupport(*columns, 2U);
+    const double thermalLid = 220'000.0;
+    const double mohoDepth = 42'000.0;
+    const double mohoFraction = mohoDepth / thermalLid;
+    const double mohoTemperature =
+        285.0 + mohoFraction * (1650.0 - 285.0) +
+        ((planetColumns::continentalRadiogenicHeatProductionWattsPerCubicMeter * 35'000.0 * 35'000.0) /
+         (2.0 * thermodynamics::felsicEquationOfState.thermalConductivityWattsPerMeterKelvin)) *
+            (1.0 - mohoFraction);
+    const double exactSubMohoGradient = (1650.0 - mohoTemperature) / (thermalLid - mohoDepth);
+    const double exactSubMohoThickness = (973.0 - mohoTemperature) / exactSubMohoGradient;
+    const double midpointDepth = mohoDepth + 0.5 * exactSubMohoThickness;
+    const double expectedSubMohoStress =
+        std::min(0.6794 * planetColumns::referenceMantleDensityKilogramsPerCubicMeter *
+                     columns->parameters.surfaceGravityMetersPerSecondSquared * midpointDepth,
+                 300.0e6);
+    const double expectedTotalSupport =
+        crustSupportOnly.integratedSupportForceNewtonsPerMeter + expectedSubMohoStress * exactSubMohoThickness;
+    requireSimulationNear(failures, "Exact 1D Dirichlet sub-Moho olivine geotherm support force", supportMeasured,
+                          expectedTotalSupport, expectedTotalSupport * 1.0e-12, "N/m");
+
+    // 2. Decompression melt fertility ceiling, cold passive ridge basalt == 0, zero-basalt TTG == 0, and hot arc
+    //    enthalpy conservation.
+    const double coldMeltMeters = columnTectonics::computeAdiabaticDecompressionMeltMeters(
+        1000.0, 10'000.0, 7'000.0, 0.0, columns->parameters.surfaceGravityMetersPerSecondSquared);
+    const double extremePlumeMeltMeters = columnTectonics::computeAdiabaticDecompressionMeltMeters(
+        2200.0, 6'000.0, 0.0, 0.0, columns->parameters.surfaceGravityMetersPerSecondSquared);
+    const double maximumPhysicalColumnDepthMeters =
+        columnTectonics::decompressionMeltMaximumPressurePascals /
+        (thermodynamics::forsteriteEquationOfState.referenceDensityKilogramsPerCubicMeter *
+         columns->parameters.surfaceGravityMetersPerSecondSquared);
+    const double fertilityCeilingMeltMeters = columnTectonics::maximumMantleBasaltMeltFertilityFraction *
+                                              std::max(0.0, maximumPhysicalColumnDepthMeters - 6'000.0) *
+                                              (planetColumns::referenceMantleDensityKilogramsPerCubicMeter /
+                                               planetColumns::referenceBasaltDensityKilogramsPerCubicMeter);
+    requireSimulationCondition(failures, coldMeltMeters == 0.0,
+                               "Sub-solidus 1000 K mantle yields exact zero decompression melt");
+    requireSimulationCondition(
+        failures, extremePlumeMeltMeters > 5'000.0 && extremePlumeMeltMeters <= fertilityCeilingMeltMeters + 1.0,
+        "Decompression melt respects Stolper 3.5 GPa neutral-buoyancy depth and F <= 0.22 fertility bound");
+
+    columnTectonics::CrustalDifferentiationWorkspace differentiationWorkspace{};
+    for (std::uint32_t cellIndex = 0U; cellIndex < columns->columnCount(); ++cellIndex) {
+        setUniformThermalColumn(*columns, cellIndex, 250.0, 1000.0, 6'000.0, 0.0, 0.0, 0.0);
+    }
+    planetColumns::computeColumnIsostasy(*columns);
+    columnTectonics::ColumnTectonicsStepSummary coldSummary{};
+    columnTectonics::differentiateCrustalColumnsSubstep(*columns, 0.5, 0.0, differentiationWorkspace, coldSummary,
+                                                        &workQueue, nullptr, 0.0, 0.5);
+    requireSimulationCondition(failures, coldSummary.ridgeBasaltEmplacedKilograms == 0.0,
+                               "Sub-solidus 1000 K passive ridge emplaces exact zero basalt");
+
+    for (std::uint32_t cellIndex = 0U; cellIndex < columns->columnCount(); ++cellIndex) {
+        setUniformThermalColumn(*columns, cellIndex, 285.0, 1950.0, 75'000.0, 0.0, 0.0, 0.0);
+        columns->lithosphereFabric[cellIndex] = 0.85;
+    }
+    columns->mantleTemperatureKelvin[0U] = 2030.0;
+    columns->mantleInternalEnergyJoules[0U] =
+        columns->mantleMassKilograms[0U] * planetColumns::mantleSpecificEnthalpyJoulesPerKilogram(2030.0);
+    planetColumns::computeColumnIsostasy(*columns);
+    columnTectonics::ColumnTectonicsStepSummary ttgZeroBasaltSummary{};
+    columnTectonics::differentiateCrustalColumnsSubstep(*columns, 0.0, 0.0, differentiationWorkspace,
+                                                        ttgZeroBasaltSummary, &workQueue, nullptr, 0.25, 0.0);
+    requireSimulationCondition(failures, ttgZeroBasaltSummary.archeanTtgFelsicProducedKilograms == 0.0,
+                               "Zero basalt precursor yields exact zero Archean TTG differentiation");
+
+    // Hot magmatic arc enthalpy check (refresh slabPullLoad explicitly so zero stale state carries over).
+    for (std::uint32_t cellIndex = 0U; cellIndex < columns->columnCount(); ++cellIndex) {
+        const bool isTrench = (cellIndex == 0U);
+        setUniformThermalColumn(*columns, cellIndex, 285.0, 1700.0, isTrench ? 95'000.0 : 75'000.0,
+                                isTrench ? 15'000.0 : 7'000.0, isTrench ? 0.0 : 5'000.0, 0.0);
+        columns->brittleDamage[cellIndex] = isTrench ? 0.90 : 0.0;
+        columns->slabPullLoadKilogramsPerSquareMeter[cellIndex] =
+            columnTectonics::computeColumnNegativeBuoyancyKilogramsPerSquareMeter(*columns, cellIndex);
+    }
+    planetColumns::computeColumnIsostasy(*columns);
+    const auto preArcBalance = planetColumns::computePlanetColumnBalance(*columns);
+    const double neighborZeroPreTemperature = columns->crustTemperatureKelvin[columns->grid->edges[0U].secondCellIndex];
+    columnTectonics::ColumnTectonicsStepSummary arcSummary{};
+    columnTectonics::differentiateCrustalColumnsSubstep(*columns, 0.0, 0.5, differentiationWorkspace, arcSummary,
+                                                        &workQueue, nullptr, 0.0, 0.0);
+    const auto postArcBalance = planetColumns::computePlanetColumnBalance(*columns);
+    const double arcEnergyDrift =
+        std::abs(postArcBalance.totalInternalEnergyJoules - preArcBalance.totalInternalEnergyJoules) /
+        std::max(std::abs(preArcBalance.totalInternalEnergyJoules), 1.0);
+    double maximumOverridingCrustTemperatureGain = 0.0;
+    const auto& arcGrid = *columns->grid;
+    const std::uint8_t trenchNeighbors = arcGrid.cellPolygonVertexCounts[0U];
+    for (std::uint8_t slot = 0U; slot < trenchNeighbors; ++slot) {
+        const std::uint32_t edgeIndex = arcGrid.cellIncidentEdgeIndices[0U][slot];
+        const auto& edge = arcGrid.edges[edgeIndex];
+        const std::uint32_t neighborCell = (edge.firstCellIndex == 0U) ? edge.secondCellIndex : edge.firstCellIndex;
+        maximumOverridingCrustTemperatureGain =
+            std::max(maximumOverridingCrustTemperatureGain,
+                     columns->crustTemperatureKelvin[neighborCell] - neighborZeroPreTemperature);
+    }
+    if (currentTest.verbose) {
+        std::printf("  [hot arc enthalpy] arcMass=%.3e kg, dT_crust=%+.2f K, energyDrift=%.3e\n",
+                    arcSummary.arcFelsicProducedKilograms, maximumOverridingCrustTemperatureGain, arcEnergyDrift);
+    }
+    requireSimulationCondition(
+        failures,
+        arcSummary.arcFelsicProducedKilograms > 0.0 && maximumOverridingCrustTemperatureGain > 2.0 &&
+            arcEnergyDrift < 1.0e-13,
+        "Overriding-plate magmatic arc emplacement warms arc crust from mantle-wedge enthalpy with < 1e-13 energy "
+        "conservation");
+
+    // 3. Coarse 40 Myr direct evolveColumnTectonics call: dynamic subcycle budget keeps every subcycle <= 2 Myr
+    //    without cliff overshoot or conservation drift.
+    auto coarseColumns = planetColumns::initializePlanetColumns(parameters);
+    requireSimulationCondition(failures, coarseColumns.has_value(), "Coarse 40 Myr tectonics fixture initializes");
+    if (coarseColumns) {
+        const auto& grid = *coarseColumns->grid;
+        for (std::uint32_t cellIndex = 0U; cellIndex < coarseColumns->columnCount(); ++cellIndex) {
+            const bool insideArc = grid.cellDirections[cellIndex].coordinateX > 0.72;
+            setUniformThermalColumn(*coarseColumns, cellIndex, 270.0, 1620.0, 65'000.0, 7'000.0,
+                                    insideArc ? 45'000.0 : 0.0, insideArc ? 80'000.0 : 0.0);
+            coarseColumns->brittleDamage[cellIndex] = 0.90;
+        }
+        std::fill(coarseColumns->edgeDamage.begin(), coarseColumns->edgeDamage.end(), 0.90);
+        planetColumns::computeColumnIsostasy(*coarseColumns);
+        const auto coarseInitialBalance = planetColumns::computePlanetColumnBalance(*coarseColumns);
+        const time::PhysicalInterval fortyMillionYearInterval{
+            .beginSeconds = time::ExactSeconds{0},
+            .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(40.0e6 * chronology::secondsPerJulianYear)},
+        };
+        auto coarseResult =
+            columnTectonics::evolveColumnTectonics(*coarseColumns, fortyMillionYearInterval, {}, &workQueue);
+        requireSimulationCondition(failures, coarseResult.has_value(), "Coarse 40 Myr direct tectonic step succeeds");
+        if (coarseResult) {
+            const auto coarseFinalBalance = planetColumns::computePlanetColumnBalance(*coarseColumns);
+            const double massDrift =
+                std::abs(coarseFinalBalance.totalMassKilograms - coarseInitialBalance.totalMassKilograms) /
+                std::max(coarseInitialBalance.totalMassKilograms, 1.0);
+            const double energyDrift = std::abs(coarseFinalBalance.totalInternalEnergyJoules -
+                                                coarseInitialBalance.totalInternalEnergyJoules) /
+                                       std::max(std::abs(coarseInitialBalance.totalInternalEnergyJoules), 1.0);
+            double peakFelsicMeters = 0.0;
+            for (const double felsic : coarseColumns->felsicThicknessMeters) {
+                peakFelsicMeters = std::max(peakFelsicMeters, felsic);
+            }
+            requireSimulationCondition(
+                failures,
+                coarseResult->advectionSubsteps >= 20U && peakFelsicMeters < 46'500.0 && massDrift < 1.0e-13 &&
+                    energyDrift < 1.0e-13,
+                "Coarse 40 Myr tectonic step maintains <= 2 Myr L-stable subcycles with exact mass/energy closure");
+        }
+    }
+
+    // 4. Dry supercritical Venus yield stiffening vs wet Earth under identical mantle convective driving force.
+    planetColumns::PlanetParameters wetParameters{};
+    wetParameters.subdivisionLevel = 3U;
+    wetParameters.seed = 42ULL;
+    wetParameters.enableAtmosphere = true;
+    auto wetEarth = planetColumns::initializePlanetColumns(wetParameters);
+    auto dryVenus = planetColumns::initializePlanetColumns(wetParameters);
+    requireSimulationCondition(failures, wetEarth.has_value() && dryVenus.has_value(),
+                               "Wet Earth vs dry Venus plate fixtures initialize");
+    if (wetEarth && dryVenus) {
+        wetEarth->atmosphere.condensedSurfaceWaterMassKilograms = 1.4e21;
+        dryVenus->atmosphere.condensedSurfaceWaterMassKilograms = 0.0;
+        dryVenus->atmosphere.atmosphericWaterVaporMassKilograms = 0.0;
+        dryVenus->atmosphere.mantleWaterMassKilograms = 0.0;
+        const auto& grid = *wetEarth->grid;
+        for (std::uint32_t cellIndex = 0U; cellIndex < wetEarth->columnCount(); ++cellIndex) {
+            const double coordinateX = grid.cellDirections[cellIndex].coordinateX;
+            setUniformThermalColumn(*wetEarth, cellIndex, 288.0, 1650.0 + 120.0 * coordinateX, 85'000.0, 7'000.0, 0.0,
+                                    0.0);
+            setUniformThermalColumn(*dryVenus, cellIndex, 735.0, 1650.0 + 120.0 * coordinateX, 85'000.0, 7'000.0, 0.0,
+                                    0.0);
+            const double mantleVelocity = 0.08 / chronology::secondsPerJulianYear;
+            wetEarth->mantleVelocityEastMetersPerSecond[cellIndex] = mantleVelocity * coordinateX;
+            dryVenus->mantleVelocityEastMetersPerSecond[cellIndex] = mantleVelocity * coordinateX;
+        }
+        planetColumns::computeColumnIsostasy(*wetEarth);
+        planetColumns::computeColumnIsostasy(*dryVenus);
+        std::vector<core::Vector3Double> zeroSlabForces(wetEarth->columnCount(), core::Vector3Double{});
+        const auto wetVelocity = columnTectonics::solveThinViscousSheetPlateVelocity(
+            *wetEarth, zeroSlabForces, 1.0e6 * chronology::secondsPerJulianYear, &workQueue);
+        const auto dryVelocity = columnTectonics::solveThinViscousSheetPlateVelocity(
+            *dryVenus, zeroSlabForces, 1.0e6 * chronology::secondsPerJulianYear, &workQueue);
+        requireSimulationCondition(
+            failures, wetVelocity.maximumPlateSpeedMetersPerSecond > 1.5 * dryVelocity.maximumPlateSpeedMetersPerSecond,
+            "Dry supercritical Venus lithosphere resists yielding far more strongly than hydrated Earth lithosphere");
+    }
+
+    // 5. Vacuum zero denudation, C^1 continuity of Bird spreading across P -> 0+, and conserved keel transport.
+    auto spreadColumns = planetColumns::initializePlanetColumns(parameters);
+    requireSimulationCondition(failures, spreadColumns.has_value(), "Lower-crust spreading audit fixture initializes");
+    if (spreadColumns) {
+        const auto& grid = *spreadColumns->grid;
+        const std::uint32_t cellCount = spreadColumns->columnCount();
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const bool isPlateau = grid.cellDirections[cellIndex].coordinateX > 0.70;
+            setUniformThermalColumn(*spreadColumns, cellIndex, 270.0, 1620.0, 95'000.0, 7'000.0,
+                                    isPlateau ? 32'000.0 : 18'000.0, isPlateau ? 120'000.0 : 60'000.0);
+        }
+        planetColumns::computeColumnIsostasy(*spreadColumns);
+        std::vector<double> rawSpread;
+        std::vector<double> outgoing;
+        std::vector<double> incoming;
+        std::vector<double> felsicDelta(cellCount, 0.0);
+        std::vector<double> mantleDelta(cellCount, 0.0);
+        std::vector<double> crustEnergyDelta(cellCount, 0.0);
+        std::vector<double> mantleEnergyDelta(cellCount, 0.0);
+        std::vector<double> keelVolumeDelta(cellCount, 0.0);
+        columnTectonics::accumulateLowerCrustalSpreadingFluxes(*spreadColumns, 5.0e6 * chronology::secondsPerJulianYear,
+                                                               rawSpread, outgoing, incoming, felsicDelta, mantleDelta,
+                                                               crustEnergyDelta, mantleEnergyDelta, keelVolumeDelta);
+        double maximumVacuumDenudationDelta = 0.0;
+        for (const double delta : felsicDelta) {
+            maximumVacuumDenudationDelta = std::max(maximumVacuumDenudationDelta, std::abs(delta));
+        }
+        requireSimulationCondition(failures, maximumVacuumDenudationDelta == 0.0,
+                                   "Vacuum planet suppresses subaerial base-level denudation identically to zero");
+
+        // Hot 56 km orogen: Bird spreading must be strictly continuous across P = 0 vs P = 1e-6 Pa and conserve keel.
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const bool isOrogen = grid.cellDirections[cellIndex].coordinateX > 0.70;
+            setUniformThermalColumn(*spreadColumns, cellIndex, 285.0, 1680.0, 70'000.0, 7'000.0,
+                                    isOrogen ? 56'000.0 : 20'000.0, isOrogen ? 100'000.0 : 40'000.0);
+        }
+        spreadColumns->parameters.enableAtmosphere = true;
+        spreadColumns->atmosphere.surfacePressurePascals = 0.0;
+        planetColumns::computeColumnIsostasy(*spreadColumns);
+        std::fill(felsicDelta.begin(), felsicDelta.end(), 0.0);
+        std::fill(mantleDelta.begin(), mantleDelta.end(), 0.0);
+        std::fill(crustEnergyDelta.begin(), crustEnergyDelta.end(), 0.0);
+        std::fill(mantleEnergyDelta.begin(), mantleEnergyDelta.end(), 0.0);
+        std::fill(keelVolumeDelta.begin(), keelVolumeDelta.end(), 0.0);
+        columnTectonics::accumulateLowerCrustalSpreadingFluxes(*spreadColumns, 5.0e6 * chronology::secondsPerJulianYear,
+                                                               rawSpread, outgoing, incoming, felsicDelta, mantleDelta,
+                                                               crustEnergyDelta, mantleEnergyDelta, keelVolumeDelta);
+        const std::vector<double> vacuumFelsicDelta = felsicDelta;
+        double totalKeelVolumeDelta = 0.0;
+        double maximumAbsoluteKeelTransport = 0.0;
+        for (const double delta : keelVolumeDelta) {
+            totalKeelVolumeDelta += delta;
+            maximumAbsoluteKeelTransport = std::max(maximumAbsoluteKeelTransport, std::abs(delta));
+        }
+
+        spreadColumns->atmosphere.surfacePressurePascals = 1.0e-6;
+        std::fill(felsicDelta.begin(), felsicDelta.end(), 0.0);
+        std::fill(mantleDelta.begin(), mantleDelta.end(), 0.0);
+        std::fill(crustEnergyDelta.begin(), crustEnergyDelta.end(), 0.0);
+        std::fill(mantleEnergyDelta.begin(), mantleEnergyDelta.end(), 0.0);
+        std::fill(keelVolumeDelta.begin(), keelVolumeDelta.end(), 0.0);
+        columnTectonics::accumulateLowerCrustalSpreadingFluxes(*spreadColumns, 5.0e6 * chronology::secondsPerJulianYear,
+                                                               rawSpread, outgoing, incoming, felsicDelta, mantleDelta,
+                                                               crustEnergyDelta, mantleEnergyDelta, keelVolumeDelta);
+        double maximumPressureJumpFraction = 0.0;
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const double referenceMagnitude = std::abs(vacuumFelsicDelta[cellIndex]);
+            if (referenceMagnitude > 1.0) {
+                maximumPressureJumpFraction =
+                    std::max(maximumPressureJumpFraction,
+                             std::abs(felsicDelta[cellIndex] - vacuumFelsicDelta[cellIndex]) / referenceMagnitude);
+            }
+        }
+        requireSimulationCondition(failures, maximumPressureJumpFraction < 1.0e-6,
+                                   "Bird lower-crustal spreading flux is continuous across P_surface -> 0+");
+        requireSimulationCondition(failures, maximumAbsoluteKeelTransport > 1.0e12,
+                                   "Bird lower-crustal orogen spreading transports cratonic keel volume");
+        requireSimulationNear(failures, "Bird lower-crustal spreading conserves total cratonic keel volume",
+                              totalKeelVolumeDelta, 0.0, maximumAbsoluteKeelTransport * 1.0e-12, "m^3");
+    }
+}
+
+} // namespace
+
+int runColumnGeodynamicsAuditTests() {
+    int failures = 0;
+    core::WorkQueue workQueue(4U);
+    runMantleAuditChecks(failures, workQueue);
+    runFlexureAuditChecks(failures, workQueue);
+    runTectonicsAndMagmatismAuditChecks(failures, workQueue);
+    return failures;
+}
+
+} // namespace derivean::simulation::test

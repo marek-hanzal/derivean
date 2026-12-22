@@ -18,9 +18,9 @@ struct ColumnMantleStepSummary {
 };
 
 // Decoupled 2D spherical upper-mantle poloidal convection engine.
-// Solves screened Helmholtz thermal buoyancy potential on VoronoiSphereGrid, computes horizontal poloidal mantle
-// velocity v_m and Couette basal traction against overlying plate velocity, and transports mantle internal energy
-// conservatively (exact zero-sum edge fluxes) with zero mass or energy drift.
+// Solves screened Helmholtz thermal buoyancy potential on VoronoiSphereGrid, computes no-slip-lid (1/96) Ra^(2/3)
+// horizontal poloidal mantle velocity v_m and Couette basal traction against overlying plate velocity, and transports
+// mantle internal energy via strictly conservative finite-volume advection and mass-weighted implicit diffusion.
 [[nodiscard]] std::expected<ColumnMantleStepSummary, std::string> evolveColumnMantle(
     planetColumns::PlanetColumns& columns, const time::PhysicalInterval& interval, std::stop_token cancellation = {},
     core::WorkQueue* workQueue = nullptr);

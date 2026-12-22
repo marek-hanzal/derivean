@@ -38,6 +38,9 @@ inline constexpr double faultShearZoneViscosityPascalSeconds = 1.0e20;
 // eclogitization onset at 18 km (half-width 10 km) so young < 22 km ridges stay strictly positively buoyant.
 inline constexpr double referenceSubductedSlabLengthMeters = 500'000.0;
 inline constexpr double slabPullTransmissionEfficiency = 0.08;
+// Effective-channel Stokes slab-hinge viscous drag fraction (50% of Ra^(2/3)-scaled upper-mantle channel Stokes drag):
+// resists runaway Archean/Proterozoic subduction speeds while keeping mature terrestrial trenches at ~4-8 cm/yr.
+inline constexpr double residualSlabHingeStabilityDragFactor = 0.50;
 inline constexpr double slabSuctionToSlabPullRatio = 0.12;
 inline constexpr double eclogitizationMaturityLithosphereScaleMeters = 18'000.0;
 inline constexpr double eclogitizationMaturityTransitionWidthMeters = 10'000.0;
@@ -77,11 +80,13 @@ inline constexpr double deepMohoEclogiteTotalCrustRampMeters = 10'000.0;
 
 // Anhydrous peridotite adiabatic decompression melting beneath buoyant mantle upwellings and thinned rifts (White &
 // McKenzie 1995, JGR 100(B9):17543-17585; McKenzie & Bickle 1988, J. Petrol. 29:625-679; Katz, Spiegelman & Langmuir
-// 2003 Table 2 via catalog forsteriteEquationOfState; Detrick & Crough 1978; Watts 2001): integrated directly over the
-// super-solidus upwelling interval [H_lid, z_sol] up to the upper-mantle 14 GPa transition zone, strictly zero when
+// 2003 Table 2 via catalog forsteriteEquationOfState; Stolper, Walker, Hager & Hays 1981 3.5 GPa basalt-melt neutral
+// buoyancy; Detrick & Crough 1978; Watts 2001): integrated directly over the super-solidus upwelling interval
+// [H_lid, z_sol] up to 3.5 GPa with clinopyroxene-out basaltic fertility limit F <= 0.22, strictly zero when
 // sub-solidus, partitioned 35% Moho underplating / 65% surface flexural load with semigroup-invariant lid thinning.
-inline constexpr double decompressionMeltMaximumPressurePascals = 14.0e9;
-inline constexpr double maximumDecompressionMeltExcessThicknessMeters = 12'000.0;
+inline constexpr double decompressionMeltMaximumPressurePascals = 3.5e9;
+inline constexpr double maximumMantleBasaltMeltFertilityFraction = 0.22;
+inline constexpr double maximumDecompressionMeltExcessThicknessMeters = 35'000.0;
 inline constexpr double decompressionMeltEmplacementTimescaleSeconds = 15.0e6 * chronology::secondsPerJulianYear;
 inline constexpr double decompressionMeltUnderplateFraction = 0.35;
 inline constexpr double decompressionMeltLithosphereThinningFloorMeters = 25'000.0;
@@ -102,6 +107,7 @@ inline constexpr double archeanTtgPlumeExcessThresholdKelvin = 25.0;
 inline constexpr double archeanTtgPlumeExcessRampKelvin = 30.0;
 inline constexpr double archeanTtgFabricThreshold = 0.40;
 inline constexpr double archeanTtgFabricRamp = 0.16;
+inline constexpr double archeanTtgBasaltPrecursorSaturationMeters = 6'000.0;
 inline constexpr double archeanTtgTargetThicknessMeters = 18'000.0;
 inline constexpr double archeanTtgDifferentiationTimescaleSeconds = 180.0e6 * chronology::secondsPerJulianYear;
 
@@ -122,8 +128,10 @@ inline constexpr double trappedBasinNeighborFelsicThresholdMeters = 12'000.0;
 inline constexpr std::uint8_t trappedBasinMaximumOpenNeighbors = 1U;
 inline constexpr double trappedBasinConfinementFloor = 0.18;
 inline constexpr double continentalDenudationDiffusivitySquareMetersPerSecond = 1.6e-5;
-inline constexpr double bulkContinentalRadiogenicHeatProductionWattsPerCubicMeter = 0.8e-6;
-inline constexpr double continentalCrustThermalConductivityWattsPerMeterKelvin = 2.5;
+inline constexpr double bulkContinentalRadiogenicHeatProductionWattsPerCubicMeter =
+    planetColumns::continentalRadiogenicHeatProductionWattsPerCubicMeter;
+inline constexpr double continentalCrustThermalConductivityWattsPerMeterKelvin =
+    thermodynamics::felsicEquationOfState.thermalConductivityWattsPerMeterKelvin;
 inline constexpr double lowerCrustReferenceViscosityPascalSeconds =
     thermodynamics::felsicEquationOfState.solidReferenceViscosityPascalSeconds;
 inline constexpr double lowerCrustReferenceTemperatureKelvin =
@@ -171,6 +179,10 @@ inline constexpr double tectonicEffectiveYieldSaturationPascals = 12.8e6;
 inline constexpr double tectonicEffectiveYieldOverburdenScalePascals = 300.0e6;
 inline constexpr double cratonicYieldStiffeningFactor = 4.5;
 inline constexpr double cratonicSutureKeelScaleMeters = 40'000.0;
+// Dry-vs-wet planetary hydrothermal fault-zone yield stiffening (Tackley 2000; Kohlstedt, Evans & Mackwell 1995;
+// Sandwell & Schubert 1992): desiccated or supercritical (> 647 K) planets raise effective Byerlee yield by up to 3.5x.
+inline constexpr double dryLithosphereYieldStiffeningFactor = 2.5;
+inline constexpr double hydrationHalfSaturationWaterMassFraction = 1.0e-5;
 inline constexpr double fractalFabricYieldStrengthAmplitude = 0.35;
 inline constexpr double damageYieldWeakeningFraction = 0.80;
 inline constexpr double damageLocalizationSlipLengthMeters = 48'000.0;
@@ -181,9 +193,11 @@ inline constexpr double cratonicSutureHealingTimescaleSeconds = 30.0e6 * chronol
 inline constexpr double hotRidgeAnnealingThermalLidCutoffMeters = 24'000.0;
 inline constexpr double hotRidgeAnnealingThermalLidTransitionWidthMeters = 14'000.0;
 inline constexpr double hotRidgeAnnealingRootTemperatureWeight = 0.25;
-// Half-saturation excess-crust thickness [m] gating L-stable Kaus, Muhlhaus & May (2010) theta = 1.0 free-surface GPE
-// stabilization across thickened arcs, plateaus, and orogens while leaving normal <= 7 km oceanic trenches unglued.
+// Half-saturation excess-crust thickness [m] and bounded subcycle horizon gating L-stable Kaus, Muhlhaus & May (2010)
+// theta = 1.0 free-surface GPE stabilization across thickened arcs, plateaus, and orogens while leaving normal <= 7 km
+// oceanic trenches and strike-slip transform faults unglued.
 inline constexpr double gpeStabilizationExcessCrustHalfScaleMeters = 2'000.0;
+inline constexpr double maximumKausStabilizationDurationSeconds = 2.0e6 * chronology::secondsPerJulianYear;
 
 // Numerical CFL overflow guard only (must never activate on physical terrestrial runs, where v_p ~ 1-12 cm/yr).
 inline constexpr double maximumNumericalPlateSpeedMetersPerSecond = 0.50 / chronology::secondsPerJulianYear;

@@ -59,9 +59,11 @@ namespace derivean::simulation::columnTectonics {
 }
 
 // Local anhydrous peridotite adiabatic decompression melt column thickness [m] (McKenzie & Bickle 1988; White &
-// McKenzie 1995; Katz, Spiegelman & Langmuir 2003 Table 2 via catalog forsteriteEquationOfState): integrates partial
-// melt fraction F(z) = (T_ad(z) - T_sol(P(z))) / ((T_liq(P(z)) - T_sol(P(z))) + L/c_p) strictly over the super-solidus
-// upwelling interval [H_lid, z_sol]. Returns exact 0.0 m whenever T_ad(H_lid) <= T_sol(P(H_lid)) (sub-solidus).
+// McKenzie 1995; Katz, Spiegelman & Langmuir 2003 Table 2 via catalog forsteriteEquationOfState; Stolper, Walker,
+// Hager & Hays 1981 3.5 GPa basalt-melt neutral buoyancy): integrates partial melt fraction
+// F(z) = min(F_cpx_max, (T_ad(z) - T_sol(P(z))) / ((T_liq(P(z)) - T_sol(P(z))) + L/c_p)) strictly over the
+// super-solidus upwelling interval [H_lid, min(z_sol, z_3.5GPa)]. Returns exact 0.0 m whenever T_ad(H_lid) <=
+// T_sol(P(H_lid)) (sub-solidus).
 [[nodiscard]] inline double computeAdiabaticDecompressionMeltMeters(
     double mantlePotentialTemperatureKelvin, double effectiveThermalLidMeters, double basaltThicknessMeters,
     double felsicThicknessMeters, double surfaceGravityMetersPerSecondSquared) noexcept {
@@ -92,7 +94,8 @@ namespace derivean::simulation::columnTectonics {
         return 0.0;
     }
 
-    // Upper-mantle pressure bound (~14 GPa, transition zone ~430 km on Earth, scaled cleanly by planet gravity).
+    // Basalt-melt neutral-buoyancy pressure ceiling (3.5 GPa, ~108 km on Earth; Stolper, Walker, Hager & Hays 1981),
+    // scaled automatically by local planetary gravity.
     const double maximumSearchDepthMeters = std::min(
         1'500'000.0, std::max(effectiveThermalLidMeters, decompressionMeltMaximumPressurePascals /
                                                              (mantleEquation.referenceDensityKilogramsPerCubicMeter *
@@ -161,7 +164,9 @@ namespace derivean::simulation::columnTectonics {
         const double superSolidusKelvin = std::max(0.0, adiabaticKelvin - solidusKelvin);
         const double effectiveTemperatureSpan =
             std::max(1.0, (liquidusKelvin - solidusKelvin) + latentTemperatureShiftKelvin);
-        const double meltFraction = std::clamp(superSolidusKelvin / effectiveTemperatureSpan, 0.0, 1.0);
+        // Clinopyroxene-out peridotite basaltic melt fertility bound F <= 0.22 (Katz, Spiegelman & Langmuir 2003).
+        const double meltFraction =
+            std::clamp(superSolidusKelvin / effectiveTemperatureSpan, 0.0, maximumMantleBasaltMeltFertilityFraction);
         integratedMeltFractionMeters += gaussWeights[nodeIndex] * meltFraction;
     }
 

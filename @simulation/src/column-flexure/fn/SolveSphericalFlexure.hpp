@@ -1,7 +1,11 @@
-// Cohesive parallel matrix-free SPD biharmonic spherical flexure solver (~270 lines): solves
-//   [L * diag(D_i / A_i) * L + diag(A_i * rho_m * g)] * w = b
-// on VoronoiSphereGrid via exact-diagonal Jacobi-PCG reusing cached CompactScalarLaplacianGeometry, with exact
-// volume preservation (1^T L = 0), zero-rigidity fast path, and bitwise 1T == NT determinism.
+// Cohesive parallel matrix-free SPD biharmonic spherical flexure solver (292 lines): solves
+//   [L * diag(D_i / A_i) * L + diag(A_i * (rho_m * g + k_mem,i))] * w = b
+// on VoronoiSphereGrid via exact-diagonal Jacobi-PCG reusing cached CompactScalarLaplacianGeometry, with optional
+// local shallow-shell (l >> 1) diagonal approximation k_mem = E_eff * T_e / R^2 to Turcotte, Willemann, Haxby &
+// Norberry (1981) Eq. 11 preserving variational SPD structure under spatially variable D(x), T_e(x) (<= 7% membrane
+// stiffness error for l >= 4, +33% at l = 2 for nu = 1/3, non-vanishing at l = 1). The discrete Laplacian satisfies
+// 1^T L = 0 (zero net bending force), so sum A_i * (rho_m * g + k_mem,i) * w_i = sum b_i (exact zero-mean elevation
+// departure is restored in EvolveColumnFlexure.cpp Pass 4), with zero-rigidity fast path and bitwise 1T == NT parity.
 #pragma once
 
 #include "column-flexure/constant/ColumnFlexureConstants.hpp"
@@ -12,6 +16,7 @@
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -55,17 +60,21 @@ struct SphericalFlexureWorkspace {
     }
 };
 
-// Solves the variational SPD spherical thin-plate biharmonic flexure system for downward deflection w [m]:
-//   (L * diag(D_i / A_i) * L + diag(A_i * rho_m * g)) * w = rightHandSideNewtons
-// where (L u)_i = sum_{e=(i,j)} (L_e / d_e) * (u_i - u_j) = -A_i * (nabla^2 u)_i.
-// Bitwise 1T == NT deterministic, strictly SPD for any D_i >= 0, exact local-isostasy limit when max(D_i) == 0.
+// Solves the variational SPD spherical thin-shell biharmonic flexure system for downward deflection w [m]:
+//   (L * diag(D_i / A_i) * L + diag(A_i * (rho_m * g + k_mem,i))) * w = rightHandSideNewtons
+// where (L u)_i = sum_{e=(i,j)} (L_e / d_e) * (u_i - u_j) = -A_i * (nabla^2 u)_i satisfies 1^T L = 0 (zero net bending
+// force, giving sum A_i * (rho_m * g + k_mem,i) * w_i = sum b_i), and optional k_mem,i = E_eff * T_e / R^2 is the local
+// shallow-shell (l >> 1) diagonal approximation to Turcotte, Willemann, Haxby & Norberry (1981) Eq. 11 preserving
+// variational SPD structure under spatially variable D(x), T_e(x) (<= 7% error for l >= 4, +33% at l = 2 for nu = 1/3,
+// non-vanishing at l = 1). Bitwise 1T == NT deterministic, strictly SPD for any D_i >= 0 and k_mem,i >= 0, exact
+// local-isostasy limit when max(D_i) == 0 and k_mem,i == 0.
 [[nodiscard]] inline FlexureSolveReport solveSphericalElasticFlexure(
     const world::voronoiSphere::VoronoiSphereGrid& grid, std::span<const double> flexuralRigidityNewtonMeters,
     double foundationDensityTimesGravityNewtonsPerCubicMeter, std::span<const double> rightHandSideNewtons,
     std::vector<double>& downwardDeflectionMeters, SphericalFlexureWorkspace& workspace,
     std::uint32_t maximumIterations = maximumFlexureSolverIterations,
     double relativeTolerance = flexureSolverRelativeTolerance, core::WorkQueue* workQueue = nullptr,
-    bool warmStartFromDeflection = false) {
+    bool warmStartFromDeflection = false, std::span<const double> membraneStiffnessNewtonsPerCubicMeter = {}) {
     const std::uint32_t cellCount = grid.totalCellCount;
     if (cellCount == 0U) {
         downwardDeflectionMeters.clear();
@@ -82,8 +91,14 @@ struct SphericalFlexureWorkspace {
 
     const auto laplacianGeometry = columnMantle::acquireCompactScalarLaplacianGeometry(grid);
     const auto* cells = laplacianGeometry->cells.data();
+    assert(membraneStiffnessNewtonsPerCubicMeter.empty() || membraneStiffnessNewtonsPerCubicMeter.size() == cellCount);
+    const bool hasMembraneStiffness =
+        !membraneStiffnessNewtonsPerCubicMeter.empty() && membraneStiffnessNewtonsPerCubicMeter.size() == cellCount;
+    const double* membraneStiffnessPointer =
+        hasMembraneStiffness ? membraneStiffnessNewtonsPerCubicMeter.data() : nullptr;
 
-    // Pass 1: Precompute D_i / A_i, foundation diagonal A_i * rho_m * g, and check if rigidity is nonzero anywhere.
+    // Pass 1: Precompute D_i / A_i, foundation + membrane diagonal A_i * (rho_m * g + k_mem,i), and check if bending
+    // rigidity is nonzero anywhere.
     planetColumns::dispatchDeterministicChunks(
         cellCount, chunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
@@ -92,8 +107,11 @@ struct SphericalFlexureWorkspace {
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                 const double area = std::max(cells[cellIndex].cellAreaSquareMeters, 1.0);
                 const double rigidity = std::max(flexuralRigidityNewtonMeters[cellIndex], 0.0);
+                const double membraneStiffnessDensity =
+                    hasMembraneStiffness ? std::max(membraneStiffnessPointer[cellIndex], 0.0) : 0.0;
                 workspace.bendingWeightNewtonsPerMeter[cellIndex] = rigidity / area;
-                workspace.foundationStiffnessNewtonsPerMeter[cellIndex] = area * foundationStiffnessDensity;
+                workspace.foundationStiffnessNewtonsPerMeter[cellIndex] =
+                    area * (foundationStiffnessDensity + membraneStiffnessDensity);
                 localMaximumRigidity = std::max(localMaximumRigidity, rigidity);
                 const double rightHandValue = rightHandSideNewtons[cellIndex];
                 world::accumulate(localRightHandNorm, rightHandValue * rightHandValue);

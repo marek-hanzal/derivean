@@ -1,3 +1,6 @@
+// Cohesive parallel upper-mantle convection evolution entry point (274 lines): computes solid-angle-weighted thermal
+// anomalies, solves screened Helmholtz buoyancy potential, evaluates 1/96 no-slip-lid Ra^(2/3) poloidal velocity and
+// Couette basal traction, and orchestrates strictly conservative mantle energy transport with post-transport refresh.
 #include "column-mantle/fn/EvolveColumnMantle.hpp"
 
 #include "column-mantle/constant/ColumnMantleConstants.hpp"
@@ -26,6 +29,60 @@ struct MantleEvolutionScratch {
     std::vector<double> chunkMaximumVelocity;
     std::vector<double> chunkMaximumTraction;
 };
+
+[[nodiscard]] double computeMantleTemperatureMeanAndAnomaly(const planetColumns::PlanetColumns& columns,
+                                                            std::size_t chunkSize, std::size_t chunkCount,
+                                                            std::vector<double>& chunkWeightedTemperature,
+                                                            std::vector<double>& chunkSolidAngle,
+                                                            std::vector<double>& temperatureAnomalyKelvin,
+                                                            core::WorkQueue* workQueue) {
+    const auto& grid = *columns.grid;
+    const std::uint32_t cellCount = columns.columnCount();
+    chunkWeightedTemperature.resize(chunkCount);
+    chunkSolidAngle.resize(chunkCount);
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, chunkSize, workQueue,
+        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            world::CompensatedSum localTemperature{};
+            world::CompensatedSum localSolidAngle{};
+            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                const double solidAngle = grid.cellSolidAnglesSteradians[cellIndex];
+                world::accumulate(localTemperature, solidAngle * columns.mantleTemperatureKelvin[cellIndex]);
+                world::accumulate(localSolidAngle, solidAngle);
+            }
+            chunkWeightedTemperature[chunkIndex] = world::combined(localTemperature);
+            chunkSolidAngle[chunkIndex] = world::combined(localSolidAngle);
+        });
+    const double totalSolidAngle = std::max(planetColumns::sumDeterministicChunkTotals(chunkSolidAngle), 1.0e-12);
+    const double meanMantleTemperature =
+        planetColumns::sumDeterministicChunkTotals(chunkWeightedTemperature) / totalSolidAngle;
+
+    temperatureAnomalyKelvin.resize(cellCount);
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                temperatureAnomalyKelvin[cellIndex] =
+                    columns.mantleTemperatureKelvin[cellIndex] - meanMantleTemperature;
+            }
+        });
+    return meanMantleTemperature;
+}
+
+// Boundary-layer Ra^(2/3) convective channel velocity factor (Turcotte & Schubert 2014 Ch. 6 Eq. 6.369) paired with
+// exact no-slip-lid / free-slip-base 1/96 overturning channel geometry: equals linear Stokes scaling at the 1600 K
+// reference viscosity (3.5e20 Pa*s) while scaling as eta^(-2/3) across hot Archean mantle softening.
+[[nodiscard]] double computeStokesVelocityFactor(const planetColumns::PlanetColumns& columns,
+                                                 double meanMantleTemperatureKelvin,
+                                                 double convectionDepthMeters) noexcept {
+    const double effectiveChannelViscosityPascalSeconds =
+        computeEffectiveChannelViscosityPascalSeconds(meanMantleTemperatureKelvin);
+    const double surfaceGravityMetersPerSecondSquared =
+        std::max(0.0, columns.parameters.surfaceGravityMetersPerSecondSquared);
+    return (planetColumns::referenceMantleDensityKilogramsPerCubicMeter * surfaceGravityMetersPerSecondSquared *
+            planetColumns::mantleThermalExpansionCoefficientPerKelvin * convectionDepthMeters * convectionDepthMeters *
+            convectionDepthMeters) /
+           (stokesChannelFlowGeometricFactor * effectiveChannelViscosityPascalSeconds);
+}
 
 void evaluatePoloidalMantleVelocityAndTraction(
     planetColumns::PlanetColumns& columns, const columnTectonics::CompactTectonicsGeometry& compactGeometry,
@@ -137,6 +194,19 @@ std::expected<ColumnMantleStepSummary, std::string> evolveColumnMantle(planetCol
 
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
+    if (columns.mantleMassKilograms.size() != cellCount || columns.mantleInternalEnergyJoules.size() != cellCount) {
+        return std::unexpected("Column mantle evolution requires mantle mass and internal energy per column");
+    }
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const double mantleMassKilograms = columns.mantleMassKilograms[cellIndex];
+        const double mantleInternalEnergyJoules = columns.mantleInternalEnergyJoules[cellIndex];
+        if (!std::isfinite(mantleMassKilograms) || mantleMassKilograms < 0.0) {
+            return std::unexpected("Column mantle evolution requires finite non-negative mantle mass");
+        }
+        if (!std::isfinite(mantleInternalEnergyJoules) || mantleInternalEnergyJoules < 0.0) {
+            return std::unexpected("Column mantle evolution requires finite non-negative mantle internal energy");
+        }
+    }
     const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
     const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
     const auto compactGeometry = columnTectonics::acquireCompactTectonicsGeometry(grid);
@@ -150,36 +220,11 @@ std::expected<ColumnMantleStepSummary, std::string> evolveColumnMantle(planetCol
     auto& chunkMaximumTraction = evolutionScratch.chunkMaximumTraction;
 
     // 1. Compute solid-angle-weighted mean mantle temperature and zero-mean thermal buoyancy anomaly.
-    chunkWeightedTemperature.resize(chunkCount);
-    chunkSolidAngle.resize(chunkCount);
-    planetColumns::dispatchDeterministicChunks(
-        cellCount, chunkSize, workQueue,
-        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            world::CompensatedSum localTemperature{};
-            world::CompensatedSum localSolidAngle{};
-            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
-                const double solidAngle = grid.cellSolidAnglesSteradians[cellIndex];
-                world::accumulate(localTemperature, solidAngle * columns.mantleTemperatureKelvin[cellIndex]);
-                world::accumulate(localSolidAngle, solidAngle);
-            }
-            chunkWeightedTemperature[chunkIndex] = world::combined(localTemperature);
-            chunkSolidAngle[chunkIndex] = world::combined(localSolidAngle);
-        });
-    const double totalSolidAngle = std::max(planetColumns::sumDeterministicChunkTotals(chunkSolidAngle), 1.0e-12);
-    const double meanMantleTemperature =
-        planetColumns::sumDeterministicChunkTotals(chunkWeightedTemperature) / totalSolidAngle;
-
-    temperatureAnomalyKelvin.resize(cellCount);
-    planetColumns::dispatchDeterministicChunks(
-        cellCount, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
-                temperatureAnomalyKelvin[cellIndex] =
-                    columns.mantleTemperatureKelvin[cellIndex] - meanMantleTemperature;
-            }
-        });
+    const double meanMantleTemperature = computeMantleTemperatureMeanAndAnomaly(
+        columns, chunkSize, chunkCount, chunkWeightedTemperature, chunkSolidAngle, temperatureAnomalyKelvin, workQueue);
 
     // 2. Solve screened Helmholtz buoyancy potential Phi_m at whole-mantle convection wavelength l_conv =
-    // 0.45*D_mantle.
+    // 0.60*D_mantle.
     const double mantleDepthMeters =
         std::max(1000.0, columns.parameters.referenceRadiusMeters - columns.core.radiusMeters);
     const double convectionDepthMeters = std::min(referenceUpperMantleConvectionDepthMeters,
@@ -200,35 +245,29 @@ std::expected<ColumnMantleStepSummary, std::string> evolveColumnMantle(planetCol
         return std::unexpected("Column mantle evolution cancelled");
     }
 
-    // 3. Evaluate closed-cell overturning poloidal mantle velocity v_m = -C_vel * grad_s(Phi_m) and basal traction.
-    const double meanViscosityPascalSeconds = computeUpperMantleViscosityPascalSeconds(meanMantleTemperature);
-    const double stokesVelocityFactor = (planetColumns::referenceMantleDensityKilogramsPerCubicMeter *
-                                         columns.parameters.surfaceGravityMetersPerSecondSquared *
-                                         planetColumns::mantleThermalExpansionCoefficientPerKelvin *
-                                         convectionDepthMeters * convectionDepthMeters * convectionDepthMeters) /
-                                        (stokesChannelFlowGeometricFactor * meanViscosityPascalSeconds);
+    // 3. Evaluate closed-cell no-slip-lid (1/96) Ra^(2/3) poloidal mantle velocity v_m = -C_vel * grad_s(Phi_m).
+    const double stokesVelocityFactor =
+        computeStokesVelocityFactor(columns, meanMantleTemperature, convectionDepthMeters);
 
     mantleVelocity3d.resize(cellCount);
     evaluatePoloidalMantleVelocityAndTraction(columns, *compactGeometry, smoothedPotentialKelvin, stokesVelocityFactor,
                                               &mantleVelocity3d, chunkMaximumVelocity, chunkMaximumTraction, nullptr,
                                               workQueue);
 
-    // 4. Strictly zero-sum lateral mantle advection, implicit eddy diffusion, CMB overturning, and Wilson cycle.
-    transportMantleThermalEnergy(columns, mantleVelocity3d, meanMantleTemperature, mantleDepthMeters,
-                                 convectionDepthMeters, stokesVelocityFactor, durationSeconds, summary, workQueue);
+    // 4. Strictly conservative lateral mantle energy advection, vertical overturning, and mass-weighted diffusion.
+    transportMantleThermalEnergy(columns, mantleVelocity3d, mantleDepthMeters, convectionDepthMeters,
+                                 stokesVelocityFactor, durationSeconds, summary, workQueue);
 
-    // 5. Refresh poloidal mantle velocity from post-transport T_m (warm-started from pre-transport Phi_m).
-    planetColumns::dispatchDeterministicChunks(
-        cellCount, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
-                temperatureAnomalyKelvin[cellIndex] =
-                    columns.mantleTemperatureKelvin[cellIndex] - meanMantleTemperature;
-            }
-        });
+    // 5. Refresh poloidal mantle velocity and basal traction from post-transport T_m using recomputed mean T_m.
+    const double postTransportMeanMantleTemperature = computeMantleTemperatureMeanAndAnomaly(
+        columns, chunkSize, chunkCount, chunkWeightedTemperature, chunkSolidAngle, temperatureAnomalyKelvin, workQueue);
+    const double postTransportStokesVelocityFactor =
+        computeStokesVelocityFactor(columns, postTransportMeanMantleTemperature, convectionDepthMeters);
     static_cast<void>(solveScreenedHelmholtzScalar(grid, smoothingLengthMeters, temperatureAnomalyKelvin,
                                                    smoothedPotentialKelvin, true, workQueue));
-    evaluatePoloidalMantleVelocityAndTraction(columns, *compactGeometry, smoothedPotentialKelvin, stokesVelocityFactor,
-                                              nullptr, chunkMaximumVelocity, chunkMaximumTraction, &summary, workQueue);
+    evaluatePoloidalMantleVelocityAndTraction(columns, *compactGeometry, smoothedPotentialKelvin,
+                                              postTransportStokesVelocityFactor, nullptr, chunkMaximumVelocity,
+                                              chunkMaximumTraction, &summary, workQueue);
     return summary;
 }
 

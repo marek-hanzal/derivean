@@ -1,8 +1,8 @@
-// Cohesive parallel subduction buoyancy, driving-force & Stokes slab-drag owner (~365 lines): evaluates Ito & Kennedy
-// / Cloos oceanic gabbro-to-eclogite maturity, Archimedes slab negative buoyancy, strict one-sided trench-directed
-// subducting slab pull with optional mid-Picard yield engagement, resolution-independent Stokes descending-slab
-// upper-mantle viscous drag K_slab = (eta_m/H_asth)*A_slab (Forsyth & Uyeda 1975; Conrad & Lithgow-Bertelloni 2002;
-// Buffett & Rowley 2006), and mature-continent-gated overriding-plate slab suction (bitwise 1T == NT).
+// Cohesive parallel subduction buoyancy, driving-force & trench-hinge channel-drag owner (403 lines): evaluates Ito &
+// Kennedy / Cloos oceanic gabbro-to-eclogite maturity across <= 7 km oceanic basalt (Cloos 1993), Archimedes slab
+// negative buoyancy, strict one-sided trench-directed subducting slab pull with read-only mid-Picard yield engagement,
+// 0.50x Ra^(2/3)-scaled upper-mantle channel hinge viscous drag, and mature-continent-gated overriding-plate slab
+// suction (bitwise 1T == NT).
 #pragma once
 
 #include "column-mantle/constant/ColumnMantleConstants.hpp"
@@ -34,10 +34,12 @@ namespace derivean::simulation::columnTectonics {
 
 // Pure Archimedes negative buoyancy load of a lithospheric column relative to underlying asthenosphere [kg/m^2]
 // (Cloos 1993; Ito & Kennedy 1971; Turcotte & Schubert 2014 Ch. 6 Eq. 6.378):
-//   B_slab = max(0, 0.5*rho_m*alpha_V*(T_m - T_s)*H_L - (rho_m - rho_b)*H_b_buoyant - (rho_m - rho_f)*H_f - dRho_k*H_k)
-// Thin oceanic basalt (<= 7 km) in mature descending oceanic lithosphere transforms to dense eclogite below ~40-60 km
-// depth, giving Cloos (1993)'s ~20-30 Myr oceanic neutral buoyancy crossover while thick oceanic plateaus (> 7 km
-// basalt), buoyant felsic continents, and cratonic keels remain positively buoyant (B_slab = 0).
+//   B_slab = max(0, 0.5*rho_m*alpha_V*(T_m - T_s)*H_L + (rho_ecl - rho_m)*H_b_ecl
+//                   - (rho_m - rho_b)*H_b_buoyant - (rho_m - rho_f)*H_f - dRho_k*H_k)
+// Normal <= 7 km oceanic MORB basalt (equilibriumRidgeBasaltThicknessMeters; Cloos 1993, GSA Bull. 105:715-737,
+// Table 1 & Fig. 4) transforms smoothly to dense eclogite as the thermal lithosphere matures past 18 km (giving Cloos's
+// ~15-20 Myr oceanic neutral-buoyancy crossover), while excess overthickened plateau/arc basalt (> 7 km), thin young
+// ridges (< 18 km), buoyant felsic continents, and cratonic keels remain positively buoyant (B_slab = 0).
 [[nodiscard]] inline double computeColumnNegativeBuoyancyKilogramsPerSquareMeter(
     const planetColumns::PlanetColumns& columns, std::uint32_t columnIndex) noexcept {
     constexpr double mantleDensity = planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
@@ -46,12 +48,17 @@ namespace derivean::simulation::columnTectonics {
     const double coolingContrast =
         std::max(0.0, columns.mantleTemperatureKelvin[columnIndex] - columns.surfaceTemperatureKelvin[columnIndex]);
     const double thermalExcessLoad = 0.5 * mantleDensity * alpha * coolingContrast * lithosphereThickness;
+    // Cloos (1993, GSA Bull. 105:715-737, Table 1 & Fig. 4): normal <= 7 km oceanic MORB crust subducts past 60 km and
+    // transforms to dense eclogite, whereas excess overthickened plateau/arc basalt (> 7 km) stays positively buoyant
+    // at shallow trench depths and resists whole-plate subduction (recycling instead via vertical lower-crustal
+    // eclogite delamination in DifferentiateCrustalColumns.hpp).
     const double basaltThickness = columns.basaltThicknessMeters[columnIndex];
-    const double normalOceanicBasalt = std::min(basaltThickness, equilibriumRidgeBasaltThicknessMeters);
-    const double plateauExcessBasalt = std::max(0.0, basaltThickness - equilibriumRidgeBasaltThicknessMeters);
+    const double subductableOceanicBasaltMeters = std::min(basaltThickness, equilibriumRidgeBasaltThicknessMeters);
+    const double excessPlateauBasaltMeters = std::max(0.0, basaltThickness - subductableOceanicBasaltMeters);
     const double eclogitizedFraction = computeEclogitizationMaturityFraction(lithosphereThickness);
-    const double buoyantBasaltThickness = normalOceanicBasalt * (1.0 - eclogitizedFraction) + plateauExcessBasalt;
-    const double eclogitizedBasaltThickness = normalOceanicBasalt * eclogitizedFraction;
+    const double buoyantBasaltThickness =
+        subductableOceanicBasaltMeters * (1.0 - eclogitizedFraction) + excessPlateauBasaltMeters;
+    const double eclogitizedBasaltThickness = subductableOceanicBasaltMeters * eclogitizedFraction;
     const double basaltBuoyancy =
         (mantleDensity - planetColumns::referenceBasaltDensityKilogramsPerCubicMeter) * buoyantBasaltThickness;
     const double eclogiteExcessLoad =
@@ -134,18 +141,13 @@ namespace detail {
     return magnitude;
 }
 
-} // namespace detail
-
-// Compute parallel bitwise-deterministic trench-directed slab-pull body force b_slab [N] on negatively buoyant
-// subducting oceanic columns AND Conrad & Lithgow-Bertelloni (2004, JGR 109, B10407) trench-rollback slab suction
-// pulling overriding plates (including continental margins) toward adjacent sinking slabs across damaged convergent
-// trenches (zero on divergent ridges, 1T == NT deterministic).
-inline void computeSlabPullForces(planetColumns::PlanetColumns& columns,
-                                  std::vector<core::Vector3Double>& outSlabPullForcesNewtons,
-                                  double& outMaximumSlabPullLoad, core::WorkQueue* workQueue = nullptr,
-                                  std::span<const double> activeEdgeYieldFraction = {},
-                                  std::vector<double>* outSlabDragStiffnessNewtonsSecondsPerMeter = nullptr,
-                                  bool recomputeBuoyancyLoad = true) {
+// Internal read-only-capable subduction pull and channel hinge-drag evaluator for zero-mutation mid-Picard refresh.
+inline void evaluateSlabPullForces(
+    const planetColumns::PlanetColumns& columns, std::vector<core::Vector3Double>& outSlabPullForcesNewtons,
+    double& outMaximumSlabPullLoad, core::WorkQueue* workQueue, std::span<const double> activeEdgeYieldFraction,
+    std::vector<double>* outSlabDragStiffnessNewtonsSecondsPerMeter, bool recomputeBuoyancyLoad,
+    std::span<const core::Vector3Double> overridePlateVelocity3dMetersPerSecond,
+    planetColumns::PlanetColumns* diagnosticsColumnsOut, bool writeTrenchForceDiagnostics = true) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
     outSlabPullForcesNewtons.assign(cellCount, core::Vector3Double{});
@@ -159,7 +161,7 @@ inline void computeSlabPullForces(planetColumns::PlanetColumns& columns,
     const std::size_t slabChunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
     const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, slabChunkSize);
 
-    if (recomputeBuoyancyLoad) {
+    if (recomputeBuoyancyLoad && diagnosticsColumnsOut != nullptr) {
         outMaximumSlabPullLoad = 0.0;
         std::array<double, planetColumns::deterministicStackChunkCapacity> stackMaximumLoad{};
         std::vector<double> heapMaximumLoad;
@@ -175,7 +177,7 @@ inline void computeSlabPullForces(planetColumns::PlanetColumns& columns,
                 for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                     const std::uint32_t columnIndex = static_cast<std::uint32_t>(cellIndex);
                     const double load = computeColumnNegativeBuoyancyKilogramsPerSquareMeter(columns, columnIndex);
-                    columns.slabPullLoadKilogramsPerSquareMeter[columnIndex] = load;
+                    diagnosticsColumnsOut->slabPullLoadKilogramsPerSquareMeter[columnIndex] = load;
                     localMaximumLoad = std::max(localMaximumLoad, load);
                 }
                 chunkMaximumLoad[chunkIndex] = localMaximumLoad;
@@ -184,6 +186,16 @@ inline void computeSlabPullForces(planetColumns::PlanetColumns& columns,
             outMaximumSlabPullLoad = std::max(outMaximumSlabPullLoad, chunkMaximumLoad[chunkIndex]);
         }
     }
+
+    const bool hasOverrideVelocity = overridePlateVelocity3dMetersPerSecond.size() == cellCount;
+    const auto resolvePlateVelocity = [&](std::size_t index) noexcept -> core::Vector3Double {
+        if (hasOverrideVelocity) {
+            return overridePlateVelocity3dMetersPerSecond[index];
+        }
+        return core::addVectors(
+            core::scaleVector(grid.cellEastTangents[index], columns.plateVelocityEastMetersPerSecond[index]),
+            core::scaleVector(grid.cellNorthTangents[index], columns.plateVelocityNorthMetersPerSecond[index]));
+    };
 
     planetColumns::dispatchDeterministicChunks(
         cellCount, slabChunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
@@ -201,9 +213,11 @@ inline void computeSlabPullForces(planetColumns::PlanetColumns& columns,
                     }
                 }
                 if (!hasAnyDamagedIncidentEdge) {
-                    columns.slabPullForceNewtonsPerMeter[cellIndex] = 0.0;
-                    columns.slabPullDirectionEast[cellIndex] = 0.0;
-                    columns.slabPullDirectionNorth[cellIndex] = 0.0;
+                    if (diagnosticsColumnsOut != nullptr && writeTrenchForceDiagnostics) {
+                        diagnosticsColumnsOut->slabPullForceNewtonsPerMeter[cellIndex] = 0.0;
+                        diagnosticsColumnsOut->slabPullDirectionEast[cellIndex] = 0.0;
+                        diagnosticsColumnsOut->slabPullDirectionNorth[cellIndex] = 0.0;
+                    }
                     continue;
                 }
 
@@ -214,11 +228,7 @@ inline void computeSlabPullForces(planetColumns::PlanetColumns& columns,
                                                        columns.mantleVelocityEastMetersPerSecond[cellIndex]),
                                      core::scaleVector(grid.cellNorthTangents[cellIndex],
                                                        columns.mantleVelocityNorthMetersPerSecond[cellIndex]));
-                const core::Vector3Double plateVelocitySelf =
-                    core::addVectors(core::scaleVector(grid.cellEastTangents[cellIndex],
-                                                       columns.plateVelocityEastMetersPerSecond[cellIndex]),
-                                     core::scaleVector(grid.cellNorthTangents[cellIndex],
-                                                       columns.plateVelocityNorthMetersPerSecond[cellIndex]));
+                const core::Vector3Double plateVelocitySelf = resolvePlateVelocity(cellIndex);
 
                 core::Vector3Double subductingPullForce{};
                 core::Vector3Double overridingSuctionForce{};
@@ -242,11 +252,7 @@ inline void computeSlabPullForces(planetColumns::PlanetColumns& columns,
                     const auto& neighborTangent =
                         isFirst ? edge.outwardTangentFromSecond : edge.outwardTangentFromFirst;
 
-                    const core::Vector3Double plateVelocityNeighbor =
-                        core::addVectors(core::scaleVector(grid.cellEastTangents[neighborIndex],
-                                                           columns.plateVelocityEastMetersPerSecond[neighborIndex]),
-                                         core::scaleVector(grid.cellNorthTangents[neighborIndex],
-                                                           columns.plateVelocityNorthMetersPerSecond[neighborIndex]));
+                    const core::Vector3Double plateVelocityNeighbor = resolvePlateVelocity(neighborIndex);
                     const core::Vector3Double mantleVelocityNeighbor =
                         core::addVectors(core::scaleVector(grid.cellEastTangents[neighborIndex],
                                                            columns.mantleVelocityEastMetersPerSecond[neighborIndex]),
@@ -328,11 +334,10 @@ inline void computeSlabPullForces(planetColumns::PlanetColumns& columns,
                     overridingSuctionForce, normal, maximumSingleSuctionForceNewtons);
 
                 if (outSlabDragStiffnessNewtonsSecondsPerMeter != nullptr) {
-                    // Stokes viscous upper-mantle drag on both faces of the descending 660 km slab across a ~400 km
-                    // upper-mantle shear boundary layer (2 * eta_m / (2 * H_asth) = eta_m / H_asth; Forsyth & Uyeda
-                    // 1975; Conrad & Lithgow-Bertelloni 2002; Buffett & Rowley 2006): cancels mesh edge length L_e
-                    // identically across L4..L7, preventing 1/dx trench runaway while preserving active Earth-like
-                    // ~4-12 cm/yr subduction across all epochs.
+                    // Upper-mantle channel Stokes hinge viscous drag (residualSlabHingeStabilityDragFactor = 0.50 of
+                    // the Ra^(2/3)-scaled effective channel viscosity; see ColumnTectonicsConstants.hpp): resists
+                    // runaway Archean/Proterozoic subduction speeds while keeping mature terrestrial trenches at
+                    // ~4-8 cm/yr and preserving L4..L7 resolution stability without anchoring subducting trenches.
                     const double subductingSlabAreaMetersSquared =
                         (loadSelf > 1.0 && subductingPullMagnitude > 0.0)
                             ? (subductingPullMagnitude / (slabPullTransmissionEfficiency * loadSelf * gravity))
@@ -345,9 +350,10 @@ inline void computeSlabPullForces(planetColumns::PlanetColumns& columns,
                     const double totalSlabAreaMetersSquared =
                         subductingSlabAreaMetersSquared + overridingWedgeAreaMetersSquared;
                     if (totalSlabAreaMetersSquared > 0.0) {
-                        const double mantleViscosity = columnMantle::computeUpperMantleViscosityPascalSeconds(
+                        const double mantleViscosity = columnMantle::computeEffectiveChannelViscosityPascalSeconds(
                             columns.mantleTemperatureKelvin[cellIndex]);
                         (*outSlabDragStiffnessNewtonsSecondsPerMeter)[cellIndex] =
+                            residualSlabHingeStabilityDragFactor *
                             (mantleViscosity / columnMantle::asthenosphereChannelThicknessMeters) *
                             totalSlabAreaMetersSquared;
                     }
@@ -358,21 +364,40 @@ inline void computeSlabPullForces(planetColumns::PlanetColumns& columns,
                 outSlabPullForcesNewtons[cellIndex] = totalDrivingForce;
 
                 // Record strictly the subducting oceanic slab-pull force for trench flexural bending & diagnostics.
-                columns.slabPullForceNewtonsPerMeter[cellIndex] =
-                    cellWidthMeters > 0.0 ? (subductingPullMagnitude / cellWidthMeters) : 0.0;
-                if (subductingPullMagnitude > 1.0e-6) {
-                    const core::Vector3Double unitPull =
-                        core::scaleVector(subductingPullForce, 1.0 / subductingPullMagnitude);
-                    columns.slabPullDirectionEast[cellIndex] =
-                        core::computeDotProduct(unitPull, grid.cellEastTangents[cellIndex]);
-                    columns.slabPullDirectionNorth[cellIndex] =
-                        core::computeDotProduct(unitPull, grid.cellNorthTangents[cellIndex]);
-                } else {
-                    columns.slabPullDirectionEast[cellIndex] = 0.0;
-                    columns.slabPullDirectionNorth[cellIndex] = 0.0;
+                if (diagnosticsColumnsOut != nullptr && writeTrenchForceDiagnostics) {
+                    diagnosticsColumnsOut->slabPullForceNewtonsPerMeter[cellIndex] =
+                        cellWidthMeters > 0.0 ? (subductingPullMagnitude / cellWidthMeters) : 0.0;
+                    if (subductingPullMagnitude > 1.0e-6) {
+                        const core::Vector3Double unitPull =
+                            core::scaleVector(subductingPullForce, 1.0 / subductingPullMagnitude);
+                        diagnosticsColumnsOut->slabPullDirectionEast[cellIndex] =
+                            core::computeDotProduct(unitPull, grid.cellEastTangents[cellIndex]);
+                        diagnosticsColumnsOut->slabPullDirectionNorth[cellIndex] =
+                            core::computeDotProduct(unitPull, grid.cellNorthTangents[cellIndex]);
+                    } else {
+                        diagnosticsColumnsOut->slabPullDirectionEast[cellIndex] = 0.0;
+                        diagnosticsColumnsOut->slabPullDirectionNorth[cellIndex] = 0.0;
+                    }
                 }
             }
         });
+}
+
+} // namespace detail
+
+// Compute parallel bitwise-deterministic trench-directed slab-pull body force b_slab [N] on negatively buoyant
+// subducting oceanic columns AND Conrad & Lithgow-Bertelloni (2004, JGR 109, B10407) trench-rollback slab suction
+// pulling overriding plates (including continental margins) toward adjacent sinking slabs across damaged convergent
+// trenches (zero on divergent ridges, 1T == NT deterministic).
+inline void computeSlabPullForces(planetColumns::PlanetColumns& columns,
+                                  std::vector<core::Vector3Double>& outSlabPullForcesNewtons,
+                                  double& outMaximumSlabPullLoad, core::WorkQueue* workQueue = nullptr,
+                                  std::span<const double> activeEdgeYieldFraction = {},
+                                  std::vector<double>* outSlabDragStiffnessNewtonsSecondsPerMeter = nullptr,
+                                  bool recomputeBuoyancyLoad = true) {
+    detail::evaluateSlabPullForces(columns, outSlabPullForcesNewtons, outMaximumSlabPullLoad, workQueue,
+                                   activeEdgeYieldFraction, outSlabDragStiffnessNewtonsSecondsPerMeter,
+                                   recomputeBuoyancyLoad, {}, &columns);
 }
 
 } // namespace derivean::simulation::columnTectonics

@@ -4,7 +4,6 @@
 #include "column-thermal/fn/ColumnThermalSolver.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
-#include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -26,28 +25,6 @@ namespace derivean::simulation::columnFracture {
     const double brittleFraction =
         std::clamp((brittleDuctileTransitionTemperatureKelvin - surfaceTemperatureKelvin) / temperatureSpan, 0.0, 1.0);
     return solidFraction * lithosphereThicknessMeters * brittleFraction;
-}
-
-// Exact depth-integrated thermoelastic cooling strain capacity of a conductive brittle layer [0, H_b] [m]:
-//   M_th = integral_0^{H_b} alpha_L * (T_BDT - T(z)) dz = 0.5 * alpha_L * max(0, T_BDT - T_surf) * H_b
-// Under the linear conductive geotherm T(z) = T_surf + (T_BDT - T_surf) * (z / H_b), exact mean cooling is
-// 0.5 * (T_BDT - T_surf) (~310 K), completely eliminating shallow-crust node bias and molten-threshold jumps.
-[[nodiscard]] inline double computeBrittleThermalStrainIntegralMeters(double brittleThicknessMeters,
-                                                                      double surfaceTemperatureKelvin) noexcept {
-    const double coolingSpanKelvin =
-        std::max(0.0, brittleDuctileTransitionTemperatureKelvin - surfaceTemperatureKelvin);
-    return 0.5 * linearThermalExpansionPerKelvin * coolingSpanKelvin * std::max(brittleThicknessMeters, 0.0);
-}
-
-// Representative lower-brittle-lid temperature for viscoelastic relaxation and damage annealing, smoothly blended from
-// mean brittle temperature 0.5 * (T_surf + min(T_m, T_BDT)) toward T_m when molten.
-[[nodiscard]] inline double computeBrittleRelaxationTemperatureKelvin(double surfaceTemperatureKelvin,
-                                                                      double mantleTemperatureKelvin,
-                                                                      double surfaceLiquidFraction) noexcept {
-    const double mobility = columnThermal::smoothMeltMobilityFactor(surfaceLiquidFraction);
-    const double solidMeanTemperature =
-        0.5 * (surfaceTemperatureKelvin + std::min(mantleTemperatureKelvin, brittleDuctileTransitionTemperatureKelvin));
-    return (1.0 - mobility) * solidMeanTemperature + mobility * mantleTemperatureKelvin;
 }
 
 // Depth-averaged layered Anderson (1905) + Byerlee (1978) extensional (normal-faulting) yield strength [Pa]
@@ -78,21 +55,6 @@ namespace derivean::simulation::columnFracture {
     return cohesionInterceptPascals + normalFaultFactor * meanOverburdenPascals;
 }
 
-// Maxwell (1867) viscoelastic stress-relaxation timescale tau_M = eta_crust(T) / G from credited dry diabase creep
-// (Mackwell, Zimmerman & Kohlstedt 1998: Q = 485 kJ/mol, eta_ref = 2e20 Pa*s at 1400 K).
-[[nodiscard]] inline double computeMaxwellRelaxationSeconds(double temperatureKelvin) noexcept {
-    constexpr double gasConstant = material::universalGasConstantJoulesPerMoleKelvin;
-    constexpr double activationEnergy = thermodynamics::basaltEquationOfState.solidActivationEnergyJoulesPerMole;
-    constexpr double referenceViscosity = thermodynamics::basaltEquationOfState.solidReferenceViscosityPascalSeconds;
-    constexpr double referenceTemperature = thermodynamics::basaltEquationOfState.solidReferenceTemperatureKelvin;
-    constexpr double shearModulusPascals = 0.375 * lithosphereYoungModulusPascals;
-
-    const double clampedTemperature = std::max(temperatureKelvin, 300.0);
-    const double exponent = std::clamp(
-        (activationEnergy / gasConstant) * ((1.0 / clampedTemperature) - (1.0 / referenceTemperature)), -20.0, 40.0);
-    return (referenceViscosity * std::exp(exponent)) / shearModulusPascals;
-}
-
 // Exact exponential-integrator factor phi_1(x) = (1 - exp(-x)) / x for dt-independent Maxwell viscoelastic integration
 // of d(epsilon)/dt + epsilon / tau_M = rate. Eliminates operator-splitting error for all dt / tau_M in [0, inf).
 [[nodiscard]] inline double evaluateExponentialIntegratorPhiOne(double dimensionlessStep) noexcept {
@@ -105,8 +67,8 @@ namespace derivean::simulation::columnFracture {
     return -std::expm1(-dimensionlessStep) / dimensionlessStep;
 }
 
-// Thermally activated lithospheric fault annealing with Zener grain-growth pinning Z(D) = (1 - 0.9 D^3)^2
-// (Bercovici & Ricard 2012, 2014; reconciled with docs/credits.md: 35 Myr at 940 K, E_h = 180 kJ/mol).
+// Thermally activated lithospheric fault annealing with Zener grain-growth pinning Z(D) = (1 - 0.50 D^3)^2
+// (Bercovici & Ricard 2012, 2014; reconciled with docs/credits.md: 18 Myr at 940 K, E_h = 180 kJ/mol).
 [[nodiscard]] inline double computeDamageHealingTimescaleSeconds(double temperatureKelvin,
                                                                  double currentDamage) noexcept {
     constexpr double gasConstant = material::universalGasConstantJoulesPerMoleKelvin;

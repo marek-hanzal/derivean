@@ -117,8 +117,9 @@ void computeColumnIsostasy(PlanetColumns& columns, core::WorkQueue* workQueue) n
                 // [0, H_L]:
                 //   h_th = +alpha_V * Z_c * (T_m - T_ref) - 0.5 * alpha_V * H_L * max(0, T_m - T_surf)
                 // Guarantees dh_th/dT_m = alpha_V * (Z_c - 0.5 * H_L) > 0 everywhere (hot mantle always floats higher).
-                // Under Jordan's (1978) Isopycnic Hypothesis (matching ColumnIsostasy.hpp), depleted cratonic keels
-                // neutralize negative conductive-lid thermal subsidence without artificially levitating continents.
+                // Under Jordan's (1978) Isopycnic Hypothesis (matching ColumnIsostasy.hpp), depleted sub-Moho cratonic
+                // keels neutralize negative conductive-lid thermal subsidence without artificially levitating
+                // continents.
                 const double mantleTemperature = columns.mantleTemperatureKelvin[columnIndex];
                 const double lithosphereThickness =
                     std::min(columns.lithosphereThicknessMeters[columnIndex], isostaticCompensationDepthMeters);
@@ -129,12 +130,14 @@ void computeColumnIsostasy(PlanetColumns& columns, core::WorkQueue* workQueue) n
                                                            (mantleTemperature - referenceMantleTemperatureKelvin);
                 const double thermalLidSubsidenceMeters =
                     0.5 * mantleThermalExpansionCoefficientPerKelvin * coolingContrastKelvin * lithosphereThickness;
-                const double rawKeelUpliftMeters =
-                    keelBuoyancyFactor * columns.cratonicKeelThicknessMeters[columnIndex];
+                const double crustThickness = std::max(0.0, basaltThickness) + std::max(0.0, felsicThickness);
+                const double effectiveKeelDepthMeters = computeEffectiveSubMohoKeelDepthMeters(
+                    columns.cratonicKeelThicknessMeters[columnIndex], lithosphereThickness, crustThickness);
+                const double rawKeelUpliftMeters = keelBuoyancyFactor * effectiveKeelDepthMeters;
                 const double netThermalLidSubsidenceMeters =
                     (thermalLidSubsidenceMeters > 0.0 && rawKeelUpliftMeters > 0.0)
-                        ? smoothExcessAboveThresholdMeters(thermalLidSubsidenceMeters, rawKeelUpliftMeters,
-                                                           0.05 * thermalLidSubsidenceMeters)
+                        ? smoothExcessAboveThreshold(thermalLidSubsidenceMeters, rawKeelUpliftMeters,
+                                                     0.05 * thermalLidSubsidenceMeters)
                         : thermalLidSubsidenceMeters;
 
                 const double rawElevationMeters = basaltBuoyancyFactor * basaltThickness +

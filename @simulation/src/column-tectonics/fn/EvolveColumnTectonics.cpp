@@ -1,3 +1,6 @@
+// Cohesive coupled column-tectonics subcycle driver (258 lines): orchestrates slab pull, visco-plastic plate
+// velocity, plastic damage evolution, TVD crustal advection/differentiation, edge damage sync, and Airy+Pratt
+// isostasy across Kaus-stabilized coupled subcycles.
 #include "column-tectonics/fn/EvolveColumnTectonics.hpp"
 
 #include "column-fracture/constant/ColumnFractureConstants.hpp"
@@ -74,26 +77,34 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
     chunkActiveDamaged.assign(edgeChunkCount, 0U);
     chunkMaximumDamage.assign(edgeChunkCount, 0.0);
 
-    // Refresh coupled plate velocity & isostasy whenever a coarse step would advect crust across > 0.85 cell widths
-    // (preserves the linearized Kaus free-surface validity bound CFL_vel < 1; zero overhead on normal 1 Myr/step runs,
-    // while preventing frozen-velocity cliff pileup on coarse 5 Myr L6 steps).
-    constexpr double maximumVelocityRefreshFluxDisplacement = 0.85;
-    constexpr std::uint32_t maximumCoupledTectonicSubcycles = 8U;
+    // Refresh coupled plate velocity & isostasy whenever a coarse step would advect crust across > 0.40 cell widths
+    // (preserves the linearized Kaus free-surface monotonicity bound with bounded <= 2 Myr stabilization duration;
+    // zero overhead on normal <= 2 Myr/step runs while preventing frozen-velocity cliff inversion on 5-15 Myr steps).
+    constexpr double maximumVelocityRefreshFluxDisplacement = 0.40;
+    const std::uint32_t minimumStabilizedSubcycles =
+        static_cast<std::uint32_t>(std::max(1.0, std::ceil(durationSeconds / maximumKausStabilizationDurationSeconds)));
+    const std::uint32_t maximumCoupledTectonicSubcycles = std::max(16U, minimumStabilizedSubcycles * 4U);
 
     double remainingDurationSeconds = durationSeconds;
     double currentBeginSeconds = interval.beginSeconds.toDouble();
     for (std::uint32_t subcycle = 0U; subcycle < maximumCoupledTectonicSubcycles && remainingDurationSeconds > 0.0;
          ++subcycle) {
-        // 1. Evaluate Archimedes negative-buoyancy slab pull & descending-slab Stokes drag on mature oceanic trenches.
+        // 1. Evaluate Archimedes negative-buoyancy slab pull & channel hinge viscous drag on mature oceanic trenches
+        //    (deferring trench flexural slabPullForce*/Direction* writes until Picard & transport complete cleanly).
         double subcycleMaximumSlabLoad = 0.0;
-        computeSlabPullForces(columns, slabPullForcesNewtons, subcycleMaximumSlabLoad, workQueue, {},
-                              &slabDragStiffnessNewtonsSecondsPerMeter);
+        detail::evaluateSlabPullForces(columns, slabPullForcesNewtons, subcycleMaximumSlabLoad, workQueue, {},
+                                       &slabDragStiffnessNewtonsSecondsPerMeter, true, {}, &columns, false);
         summary.maximumSlabPullLoadKilogramsPerSquareMeter =
             std::max(summary.maximumSlabPullLoadKilogramsPerSquareMeter, subcycleMaximumSlabLoad);
 
-        // 2. Solve unified visco-plastic Picard thin-viscous-sheet plate velocities in the exact No-Net-Rotation frame.
-        solveThinViscousSheetPlateVelocityInto(columns, slabPullForcesNewtons, velocityOutput, remainingDurationSeconds,
-                                               workQueue, &columns, slabDragStiffnessNewtonsSecondsPerMeter);
+        // 2. Solve unified visco-plastic Picard thin-viscous-sheet plate velocities in the exact No-Net-Rotation frame
+        //    using a bounded subcycle stabilization horizon <= 2 Myr (never inflating Kaus viscosity with 5-15 Myr
+        //    steps, while capping subcycleDurationSeconds <= stabilizationStepSeconds on every subcycle so theta >= 1
+        //    L-stability always holds without period-2 gravity-current ringing).
+        const double stabilizationStepSeconds =
+            std::min(remainingDurationSeconds, maximumKausStabilizationDurationSeconds);
+        solveThinViscousSheetPlateVelocityInto(columns, slabPullForcesNewtons, velocityOutput, stabilizationStepSeconds,
+                                               workQueue, true, slabDragStiffnessNewtonsSecondsPerMeter);
         summary.velocitySolverIterations += velocityOutput.solverIterations;
         summary.maximumPlateSpeedMetersPerSecond =
             std::max(summary.maximumPlateSpeedMetersPerSecond, velocityOutput.maximumPlateSpeedMetersPerSecond);
@@ -155,12 +166,17 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
         }
 
         const double predictedFluxDisplacement = velocityOutput.maximumCellFluxRatePerSecond * remainingDurationSeconds;
-        double subcycleDurationSeconds = remainingDurationSeconds;
-        if (subcycle + 1U < maximumCoupledTectonicSubcycles &&
-            predictedFluxDisplacement > maximumVelocityRefreshFluxDisplacement) {
-            subcycleDurationSeconds =
-                std::min(remainingDurationSeconds, maximumVelocityRefreshFluxDisplacement /
-                                                       std::max(velocityOutput.maximumCellFluxRatePerSecond, 1.0e-30));
+        const std::uint32_t remainingSubcyclesAfterCurrent = (maximumCoupledTectonicSubcycles - 1U) - subcycle;
+        double subcycleDurationSeconds = std::min(remainingDurationSeconds, stabilizationStepSeconds);
+        if (remainingSubcyclesAfterCurrent > 0U && predictedFluxDisplacement > maximumVelocityRefreshFluxDisplacement) {
+            const double fluxLimitedDurationSeconds =
+                maximumVelocityRefreshFluxDisplacement / std::max(velocityOutput.maximumCellFluxRatePerSecond, 1.0e-30);
+            const double tailStabilizationBudgetSeconds = static_cast<double>(remainingSubcyclesAfterCurrent) *
+                                                          (0.999999999999 * maximumKausStabilizationDurationSeconds);
+            const double minimumDurationToPreserveTailStabilitySeconds = std::min(
+                subcycleDurationSeconds, std::max(0.0, remainingDurationSeconds - tailStabilizationBudgetSeconds));
+            subcycleDurationSeconds = std::clamp(
+                fluxLimitedDurationSeconds, minimumDurationToPreserveTailStabilitySeconds, subcycleDurationSeconds);
         }
         const double subcycleEndSeconds = currentBeginSeconds + subcycleDurationSeconds;
 
@@ -228,9 +244,13 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
     }
 
     // 6. Refresh trench flexural slab-pull forces/directions from the FINAL post-transport, post-isostasy state
-    //    so downstream column flexure and diagnostics never consume stale pre-advection slab pulls.
-    computeSlabPullForces(columns, slabPullForcesNewtons, summary.maximumSlabPullLoadKilogramsPerSquareMeter,
-                          workQueue);
+    //    passing converged edgeEffectiveYieldFraction so downstream column flexure receives the true active trench
+    //    force rather than a pre-advection or yield-lagged fraction.
+    double finalMaximumSlabLoad = 0.0;
+    computeSlabPullForces(columns, slabPullForcesNewtons, finalMaximumSlabLoad, workQueue,
+                          velocityOutput.edgeYieldFraction);
+    summary.maximumSlabPullLoadKilogramsPerSquareMeter =
+        std::max(summary.maximumSlabPullLoadKilogramsPerSquareMeter, finalMaximumSlabLoad);
 
     return summary;
 }
