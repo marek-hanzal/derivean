@@ -1,4 +1,4 @@
-// Cohesive semi-gray atmospheric radiative transfer, Bond albedo, and Dalton state derivation (357 lines):
+// Cohesive semi-gray atmospheric radiative transfer, Bond albedo, and Dalton state derivation (355 lines):
 // evaluates C-infinity H2O/CO2/N2/SiO infrared blanketing, Simpson-Nakajima steam limit, Rayleigh + condensing cloud
 // albedo, North meridional transport, and exact Dalton mole-fraction partial pressures.
 #pragma once

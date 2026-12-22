@@ -1,4 +1,4 @@
-// Cohesive Slice A2 verification suite (1635 lines): validates Collins/Chyba/Hills atmospheric bolide entry & airburst
+// Cohesive Slice A2 verification suite (1632 lines): validates Collins/Chyba/Hills atmospheric bolide entry & airburst
 // filtering (Tunguska, Barringer, Chicxulub, Venusian screening, sub-hypervelocity falls), exact vacuum invariance,
 // Shao & Lu (2000) / Kok et al. (2012) aeolian thresholds, Golombek et al. (2014) Mars & Venus regimes, P -> 0+
 // continuity, coastal Hermite taper & shallow hypsometric ocean/sea-ice gating, Pratt mixed-crust uphill guard, 500 m

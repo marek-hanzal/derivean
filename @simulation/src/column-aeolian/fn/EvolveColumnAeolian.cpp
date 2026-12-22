@@ -1,4 +1,4 @@
-// Cohesive parallel conservative aeolian wind transport & eolian weathering solver (533 lines): evaluates Shao & Lu
+// Cohesive parallel conservative aeolian wind transport & eolian weathering solver (535 lines): evaluates Shao & Lu
 // (2000) / Kok et al. (2012) planetary saltation capacity, gates subaerial exposure against exact hypsometric ocean
 // sea level, drives CFL-substepped zero-scatter symmetric Voronoi silicate (basalt + felsic) & surface-skin enthalpy
 // transfers off crustal Airy relief above a consolidated bedrock floor while leaving dense metallic iron lag immobile,

@@ -1,4 +1,4 @@
-// Cohesive planetary atmosphere & volatile step orchestrator (505 lines): coordinates magma-ocean exsolution,
+// Cohesive planetary atmosphere & volatile step orchestrator (504 lines): coordinates magma-ocean exsolution,
 // tectonic volcanic outgassing, subduction carbonate recycling, surface thermal decarbonation, conservative mantle-
 // volatile vs crust-volatile enthalpy routing, oscillation-free coupled Dalton H2O/silicate phase & surface-skin
 // equilibrium closure, coupled weathering, and space escape.

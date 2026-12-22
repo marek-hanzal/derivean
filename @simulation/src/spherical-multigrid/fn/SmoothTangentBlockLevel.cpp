@@ -1,5 +1,5 @@
 // Cohesive mixed-precision single-precision 2x2 tangent-block multigrid smoothers, fused
-// residual+restriction+preSmooth, and fused postSmooth+unscale+CompensatedSum dot kernels (358 lines) using Google
+// residual+restriction+preSmooth, and fused postSmooth+unscale+CompensatedSum dot kernels (357 lines) using Google
 // Highway SIMD (docs/credits.md): register-only pairwise lane reductions, L4+ adaptive parallelism, and bitwise 1T ==
 // NT determinism.
 #include "spherical-multigrid/fn/SmoothTangentBlockLevel.hpp"

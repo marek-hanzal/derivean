@@ -1,4 +1,4 @@
-// Cohesive 1D implicit two-node radiative-conductive-latent column thermal solver (551 lines): solves exact coupled
+// Cohesive 1D implicit two-node radiative-conductive-latent column thermal solver (552 lines): solves exact coupled
 // Stefan-Boltzmann surface radiation, Solomatov/Lebrun turbulent magma-ocean boundary layers, mantle & crust fusion
 // latent heat, crust-mantle conduction, CMB adiabatic exchange, and smooth lithosphere growth.
 #pragma once

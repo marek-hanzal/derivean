@@ -1,4 +1,4 @@
-// Cohesive resolved impact-basin crustal excavation, crater overprinting, and thermal refresh owner (657 lines):
+// Cohesive resolved impact-basin crustal excavation, crater overprinting, and thermal refresh owner (655 lines):
 // computes post-impact column enthalpy inversion with smooth melt-mobility skin blending, executes exact degree-2
 // Voronoi triangle-fan quadrature excavation and rim/ejecta redistribution, overprints prior macro & mesoscale
 // craters across the excavated bowl and continuous ejecta blanket, and closes melt-sheet & fallback thermal deposition.

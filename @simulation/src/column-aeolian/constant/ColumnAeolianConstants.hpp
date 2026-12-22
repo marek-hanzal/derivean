@@ -1,6 +1,6 @@
 #pragma once
 
-#include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
+#include "atmosphere-state/constant/AtmosphereConstants.hpp"
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
 
@@ -38,7 +38,7 @@ inline constexpr double thinAtmosphereRadiativeDampingPressurePascals = 1750.0;
 inline constexpr double referenceEarthSurfaceTemperatureKelvin = 288.0;
 inline constexpr double referenceEarthIsothermalSoundSpeedSquaredMetersSquaredPerSecondSquared =
     (material::universalGasConstantJoulesPerMoleKelvin * referenceEarthSurfaceTemperatureKelvin) /
-    columnAtmosphere::earthReferenceAirMolarMassKilogramsPerMole;
+    atmosphereState::earthReferenceAirMolarMassKilogramsPerMole;
 // Dimensionless deep-atmosphere shortwave attenuation coefficient per unit thermal infrared optical depth: smoothly
 // damps surface boundary-layer wind speeds under optically thick Venusian/Hadean cloud and greenhouse decks
 // (1 / (1 + 0.12 * tau_IR)) without introducing a hard pressure cutoff.

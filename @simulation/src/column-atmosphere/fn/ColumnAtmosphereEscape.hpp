@@ -1,4 +1,4 @@
-// Cohesive planetary atmospheric escape owner (340 lines): computes Ribas et al. (2005) solar XUV flux, cold-trap-
+// Cohesive planetary atmospheric escape owner (339 lines): computes Ribas et al. (2005) solar XUV flux, cold-trap-
 // gated dt-invariant hydrodynamic H2O escape, energy-bounded thermal Jeans & non-thermal escape (CO2, N2, SiO), and
 // Shuvalov (2009) oblique impact atmospheric blowoff capped by Schlichting, Sari & Yalinewich (2015) tangent-plane cap.
 #pragma once

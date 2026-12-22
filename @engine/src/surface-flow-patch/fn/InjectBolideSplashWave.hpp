@@ -1,4 +1,4 @@
-// Cohesive multi-patch world-space bolide splash wave injector (419 lines): jointly redistributes excavated cavity
+// Cohesive multi-patch world-space bolide splash wave injector (418 lines): jointly redistributes excavated cavity
 // volume, constituent mass, enthalpy, and energy-capped radial momentum across all resident surface-flow tiles.
 #pragma once
 

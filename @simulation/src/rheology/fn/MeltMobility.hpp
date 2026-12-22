@@ -20,6 +20,9 @@ namespace derivean::simulation::rheology {
 [[nodiscard]] inline double smoothMeltMobilityFactor(
     double liquidFraction, double percolationThreshold = defaultMeltPercolationThreshold,
     double transitionWidth = defaultRheologicalTransitionWidth) noexcept {
+    if (!(transitionWidth > 0.0)) {
+        return (liquidFraction >= percolationThreshold) ? 1.0 : 0.0;
+    }
     if (liquidFraction == 0.0 && percolationThreshold == defaultMeltPercolationThreshold &&
         transitionWidth == defaultRheologicalTransitionWidth) {
         static const double defaultMobilityAtZero =
@@ -39,6 +42,9 @@ namespace derivean::simulation::rheology {
         return clampedFraction;
     }
     const double clampedThreshold = std::clamp(percolationThreshold, 0.0, 1.0);
+    if (!(transitionWidth > 0.0)) {
+        return (clampedFraction >= clampedThreshold) ? 1.0 : 0.0;
+    }
     const double inverseWidth = 1.0 / transitionWidth;
     const double lowerBound = exactErrorFunctionFastPath(-clampedThreshold * inverseWidth);
     const double span = exactErrorFunctionFastPath((1.0 - clampedThreshold) * inverseWidth) - lowerBound;
@@ -53,7 +59,7 @@ namespace derivean::simulation::rheology {
 [[nodiscard]] inline double evaluateNormalizedMeltMobilityDerivative(
     double liquidFraction, double percolationThreshold = defaultMeltPercolationThreshold,
     double transitionWidth = defaultRheologicalTransitionWidth) noexcept {
-    if (!(liquidFraction > 0.0) || !(liquidFraction < 1.0)) {
+    if (!(liquidFraction > 0.0) || !(liquidFraction < 1.0) || !(transitionWidth > 0.0)) {
         return 0.0;
     }
     const double clampedThreshold = std::clamp(percolationThreshold, 0.0, 1.0);

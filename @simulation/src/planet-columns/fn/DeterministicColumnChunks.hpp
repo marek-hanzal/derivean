@@ -5,8 +5,11 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cstddef>
 #include <span>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace derivean::simulation::planetColumns {
@@ -18,48 +21,71 @@ inline constexpr std::size_t deterministicLargeEdgeChunkSize = 3840U;
 inline constexpr std::size_t deterministicStackChunkCapacity = 128U;
 
 // Stack-first, heap-fallback buffer for per-chunk deterministic reductions (zero heap allocation when
-// chunkCount <= deterministicStackChunkCapacity).
-template <typename ElementType> struct DeterministicChunkBuffer {
-    std::size_t count = 0U;
-    std::array<ElementType, deterministicStackChunkCapacity> stackStorage{};
-    std::vector<ElementType> heapStorage;
-
+// chunkCount <= deterministicStackChunkCapacity). Encapsulates storage-selector invariants across copy/move.
+template <typename ElementType> class DeterministicChunkBuffer {
+  public:
     explicit DeterministicChunkBuffer(std::size_t chunkCount, const ElementType& initialValue = ElementType{})
-        : count(chunkCount) {
-        if (chunkCount > deterministicStackChunkCapacity) {
-            heapStorage.assign(chunkCount, initialValue);
+        : count_(chunkCount) {
+        if (count_ > deterministicStackChunkCapacity) {
+            heapStorage_.assign(count_, initialValue);
         } else {
-            std::fill_n(stackStorage.data(), chunkCount, initialValue);
+            std::fill_n(stackStorage_.data(), count_, initialValue);
         }
     }
 
+    DeterministicChunkBuffer(const DeterministicChunkBuffer&) = default;
+    DeterministicChunkBuffer& operator=(const DeterministicChunkBuffer&) = default;
+
+    DeterministicChunkBuffer(DeterministicChunkBuffer&& other) noexcept(
+        std::is_nothrow_move_constructible_v<ElementType>)
+        : count_(std::exchange(other.count_, 0U)), stackStorage_(std::move(other.stackStorage_)),
+          heapStorage_(std::move(other.heapStorage_)) {
+    }
+
+    DeterministicChunkBuffer& operator=(DeterministicChunkBuffer&& other) noexcept(
+        std::is_nothrow_move_assignable_v<ElementType>) {
+        if (this != &other) {
+            count_ = std::exchange(other.count_, 0U);
+            stackStorage_ = std::move(other.stackStorage_);
+            heapStorage_ = std::move(other.heapStorage_);
+        }
+        return *this;
+    }
+
     [[nodiscard]] ElementType* data() noexcept {
-        return (count > deterministicStackChunkCapacity) ? heapStorage.data() : stackStorage.data();
+        return (count_ > deterministicStackChunkCapacity) ? heapStorage_.data() : stackStorage_.data();
     }
 
     [[nodiscard]] const ElementType* data() const noexcept {
-        return (count > deterministicStackChunkCapacity) ? heapStorage.data() : stackStorage.data();
+        return (count_ > deterministicStackChunkCapacity) ? heapStorage_.data() : stackStorage_.data();
     }
 
     [[nodiscard]] ElementType& operator[](std::size_t index) noexcept {
+        assert(index < count_);
         return data()[index];
     }
 
     [[nodiscard]] const ElementType& operator[](std::size_t index) const noexcept {
+        assert(index < count_);
         return data()[index];
     }
 
     [[nodiscard]] std::span<ElementType> span() noexcept {
-        return {data(), count};
+        return {data(), count_};
     }
 
     [[nodiscard]] std::span<const ElementType> span() const noexcept {
-        return {data(), count};
+        return {data(), count_};
     }
 
     [[nodiscard]] std::size_t size() const noexcept {
-        return count;
+        return count_;
     }
+
+  private:
+    std::size_t count_ = 0U;
+    std::array<ElementType, deterministicStackChunkCapacity> stackStorage_{};
+    std::vector<ElementType> heapStorage_;
 };
 
 // Selects a chunk size solely from itemCount (independent of thread count) so L6 (40,962 cells / 122,880 edges)

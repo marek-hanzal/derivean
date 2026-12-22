@@ -1,5 +1,5 @@
 // Cohesive matrix-free 2D-tangent hybrid multigrid + rigid-plate PCG spherical membrane equilibrium solver
-// (816 lines): solves SPD central-force elastic/viscous membrane equilibrium directly in interleaved 2D (East, North)
+// (817 lines): solves SPD central-force elastic/viscous membrane equilibrium directly in interleaved 2D (East, North)
 // tangent coordinates for exact rigid-rotation invariance, single-load neighbor gathers, branchless 6-slot L2-resident
 // SpMV (32 B/link), additive spherical 2x2-block V-cycle multigrid + compact rigid-plate Euler-pole coarse deflation
 // on L4+, fused 3-barrier block-Jacobi + coarse PCG fallback on L1-L3, and bitwise 1T == NT determinism.

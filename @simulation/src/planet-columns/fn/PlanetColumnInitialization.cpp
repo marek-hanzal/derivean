@@ -62,6 +62,10 @@ std::expected<AllocatedPlanetColumns, std::string> allocateInitialPlanetColumns(
 
     const double coreMassKilograms = parameters.totalMassKilograms * parameters.ironMassFraction;
     const double nonCoreMassKilograms = parameters.totalMassKilograms - coreMassKilograms;
+    if (!std::isfinite(totalVolatileMassKilograms) || totalVolatileMassKilograms < 0.0 ||
+        totalVolatileMassKilograms >= nonCoreMassKilograms) {
+        return std::unexpected("Total volatile mass must be finite, nonnegative, and below planetary silicate mass");
+    }
     const double silicateMassKilograms = nonCoreMassKilograms - totalVolatileMassKilograms;
     const double coreVolumeCubicMeters = coreMassKilograms / meanCompressedCoreDensityKilogramsPerCubicMeter;
     const double silicateVolumeCubicMeters = nonCoreMassKilograms / meanCompressedSilicateDensityKilogramsPerCubicMeter;

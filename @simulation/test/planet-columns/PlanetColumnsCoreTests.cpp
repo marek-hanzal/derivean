@@ -1,4 +1,4 @@
-// Unified planet-columns physics and conservation core regression suite (3,719 lines): verifies enthalpy, radiative
+// Unified planet-columns physics and conservation core regression suite (3,771 lines): verifies enthalpy, radiative
 // equilibrium, Airy+Pratt isostasy, GPE stiffness derivatives, mantle convection, viscoelastic flexure, visco-plastic
 // plate tectonics, nonlinear Zener damage, exact Bernoulli RT delamination, 1T == 4T bitwise parity, and secular
 // cooling.
@@ -28,9 +28,12 @@
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
+#include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
+#include "planet-columns/fn/PlanetColumnInitialization.hpp"
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
 #include "planet-evolution/fn/InitializePlanetEvolution.hpp"
+#include "rheology/fn/MeltMobility.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
@@ -39,7 +42,9 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <string>
 #include <tuple>
+#include <utility>
 
 namespace derivean::simulation::test {
 namespace {
@@ -3693,6 +3698,51 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
                           dragPerJumpLevelFive, 0.02 * dragPerJumpLevelFive, "m^-1");
 }
 
+void checkDeterministicChunkBufferAndBoundaryGuards(int& failures) {
+    // 1. DeterministicChunkBuffer empty, stack (<= 128), heap (> 128), non-POD, copy, and moved-from invariants.
+    planetColumns::DeterministicChunkBuffer<double> emptyBuffer(0U, 1.0);
+    requireSimulationCondition(failures, emptyBuffer.size() == 0U && emptyBuffer.span().empty(),
+                               "DeterministicChunkBuffer handles zero chunk count safely");
+
+    planetColumns::DeterministicChunkBuffer<double> stackBuffer(16U, 3.5);
+    stackBuffer[15U] = 7.25;
+    requireSimulationCondition(failures,
+                               stackBuffer.size() == 16U && stackBuffer[0U] == 3.5 && stackBuffer[15U] == 7.25,
+                               "DeterministicChunkBuffer stack path stores and indexes elements");
+
+    const std::size_t heapChunkCount = planetColumns::deterministicStackChunkCapacity + 17U;
+    planetColumns::DeterministicChunkBuffer<std::string> heapSource(heapChunkCount, "chunk");
+    heapSource[heapChunkCount - 1U] = "tail";
+    planetColumns::DeterministicChunkBuffer<std::string> heapCopy(heapSource);
+    requireSimulationCondition(failures,
+                               heapCopy.size() == heapChunkCount && heapCopy[0U] == "chunk" &&
+                                   heapCopy[heapChunkCount - 1U] == "tail",
+                               "DeterministicChunkBuffer copy preserves heap-backed non-POD elements");
+
+    planetColumns::DeterministicChunkBuffer<std::string> heapMoved(std::move(heapSource));
+    requireSimulationCondition(failures,
+                               heapMoved.size() == heapChunkCount && heapMoved[heapChunkCount - 1U] == "tail" &&
+                                   heapSource.size() == 0U && heapSource.span().empty() && heapSource.data() != nullptr,
+                               "DeterministicChunkBuffer move transfers ownership and resets moved-from count safely");
+
+    // 2. Rheology melt mobility degenerate transitionWidth <= 0 guards never produce NaN.
+    const double stepBelow = rheology::smoothMeltMobilityFactor(0.2, 0.4, 0.0);
+    const double stepAbove = rheology::smoothMeltMobilityFactor(0.6, 0.4, -0.1);
+    const double normalizedStep = rheology::evaluateNormalizedMeltMobilityFactor(0.5, 0.4, 0.0);
+    const double derivativeDegenerate = rheology::evaluateNormalizedMeltMobilityDerivative(0.4, 0.4, 0.0);
+    requireSimulationCondition(
+        failures, stepBelow == 0.0 && stepAbove == 1.0 && normalizedStep == 1.0 && derivativeDegenerate == 0.0,
+        "MeltMobility guards non-positive transitionWidth without NaN or inversion");
+
+    // 3. allocateInitialPlanetColumns rejects negative or excessive volatile masses cleanly.
+    const planetColumns::PlanetParameters earthParameters{};
+    const auto negativeVolatile = planetColumns::allocateInitialPlanetColumns(earthParameters, -1.0);
+    const auto excessiveVolatile =
+        planetColumns::allocateInitialPlanetColumns(earthParameters, earthParameters.totalMassKilograms);
+    requireSimulationCondition(failures, !negativeVolatile.has_value() && !excessiveVolatile.has_value(),
+                               "allocateInitialPlanetColumns rejects out-of-range totalVolatileMassKilograms");
+}
+
 } // namespace
 
 int runPlanetColumnsCoreTests() {
@@ -3708,6 +3758,7 @@ int runPlanetColumnsCoreTests() {
     checkDeepReviewPhysicsInvariants(failures);
     checkFourPillarPlateTectonicsInvariants(failures);
     checkUnifiedViscoPlasticAndVariantAPhysics(failures);
+    checkDeterministicChunkBufferAndBoundaryGuards(failures);
     return failures;
 }
 

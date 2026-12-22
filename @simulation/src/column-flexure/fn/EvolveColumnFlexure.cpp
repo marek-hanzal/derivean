@@ -1,4 +1,4 @@
-// Cohesive parallel viscoelastic elastoplastic spherical-shell lithospheric flexure evolution owner (376 lines):
+// Cohesive parallel viscoelastic elastoplastic spherical-shell lithospheric flexure evolution owner (375 lines):
 // relaxes reference crustal load over Maxwell flexural timescale tau_flex(T_e), gates planetary hydrothermal elastic-
 // core hydration on the deterministic solid-angle-weighted mean surface temperature, applies AT1 phase-field smoothing
 // (l_0 = 90 km) to a transient flexural damage copy without blurring advected brittleDamage, delegates resolution-

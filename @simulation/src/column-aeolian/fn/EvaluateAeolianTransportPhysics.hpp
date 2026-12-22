@@ -1,8 +1,8 @@
 #pragma once
 
+#include "astronomy/solar/fn/EvaluateGoughSolarConstant.hpp"
 #include "column-aeolian/constant/ColumnAeolianConstants.hpp"
 #include "column-aeolian/schema/PlanetaryAeolianRegime.hpp"
-#include "column-thermal/fn/RadiativeEquilibrium.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 
@@ -167,7 +167,7 @@ namespace derivean::simulation::columnAeolian {
     const double impactThresholdFrictionVelocity =
         computeKokImpactThresholdFrictionVelocityMetersPerSecond(fluidThresholdFrictionVelocity);
 
-    const double solarConstant = columnThermal::solarConstantAtElapsedSeconds(
+    const double solarConstant = astronomy::evaluateGoughSolarConstantAtElapsedSeconds(
         columns.parameters.presentSolarConstantWattsPerSquareMeter, elapsedMidpointSeconds);
     const double bondAlbedo = std::clamp(columns.atmosphere.effectiveBondAlbedo, 0.0, 0.95);
     const double absorbedSolarFlux = 0.25 * (1.0 - bondAlbedo) * solarConstant;

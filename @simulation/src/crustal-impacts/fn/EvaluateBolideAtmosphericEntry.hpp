@@ -1,4 +1,4 @@
-// Cohesive atmospheric bolide entry & per-band analytical mesoscale fluence screening solver (633 lines): implements
+// Cohesive atmospheric bolide entry & per-band analytical mesoscale fluence screening solver (632 lines): implements
 // Chyba, Thomas & Zahnle (1993), Hills & Goda (1993), and Collins, Melosh & Marcus (2005) Eqs. 7-18 with smooth
 // near-ground airburst-to-ground transition across z_b = [0, 0.25 * H], cancellation-free expm1 spreading drag, exact
 // KE partition, and three-regime broken power-law atmospheric screening per mesoscale diameter band.

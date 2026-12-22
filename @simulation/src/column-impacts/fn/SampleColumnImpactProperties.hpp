@@ -1,4 +1,4 @@
-// Cohesive column impact target, atmosphere, and two-layer viscoelastic relaxation sampler (294 lines): resolves
+// Cohesive column impact target, atmosphere, and two-layer viscoelastic relaxation sampler (288 lines): resolves
 // projectile EOS composition, crustal load-bearing competence, hydrostatic atmospheric entry profiles, and closed-form
 // Cathles (1975) / Solomon, Comer & Head (1982) two-layer biharmonic Stokes crater relaxation rates.
 #pragma once

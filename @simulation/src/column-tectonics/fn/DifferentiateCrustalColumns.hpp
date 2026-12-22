@@ -1,4 +1,4 @@
-// Cohesive parallel sparse Jacobi crustal differentiation owner (928 lines): mid-ocean ridge decompression mafic
+// Cohesive parallel sparse Jacobi crustal differentiation owner (926 lines): mid-ocean ridge decompression mafic
 // emplacement, local EOS adiabatic decompression melting beneath buoyant mantle upwellings & thinned rifts (White &
 // McKenzie 1995; McKenzie & Bickle 1988; Katz et al. 2003), semigroup-invariant subduction recycling with monotonic
 // intact-vs-boundary mobility, Kay & Kay (1993) / Houseman & Molnar (1997) / Krystopowicz & Currie (2013) nonlinear

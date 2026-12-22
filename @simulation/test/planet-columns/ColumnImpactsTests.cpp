@@ -1,4 +1,4 @@
-// Cohesive deep-time column-impacts regression suite (5,580 lines): verifies gravity-consistent crater volume
+// Cohesive deep-time column-impacts regression suite (5,583 lines): verifies gravity-consistent crater volume
 // conservation, molten-vs-solid metallic iron constituent conservation, kinetic-energy/momentum/escaped-mass closure,
 // magma-ocean Step 0 phase transition coupling, Nyquist center/edge/vertex basin excavation, O'Neill plate cracking
 // timestamps and fracture history emission, smooth shock-skin continuity, >120 deg 1T==4T RK2 rigid-rotation advection,

@@ -1,4 +1,4 @@
-// Cohesive atmosphere-to-column surface coupling owner (593 lines): computes deterministic parallel global surface
+// Cohesive atmosphere-to-column surface coupling owner (595 lines): computes deterministic parallel global surface
 // summaries (temperature, crust capacity, melt, land/seafloor fraction, basal heat flux) and applies exact mass/energy-
 // conserving silicate vapor condensation/vaporization and atmospheric/mantle thermal exchange across Voronoi columns.
 #pragma once

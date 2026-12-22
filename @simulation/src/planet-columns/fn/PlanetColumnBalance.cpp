@@ -1,4 +1,4 @@
-// Cohesive PlanetColumns conservation ledger and full state validator (1,337 lines): computes exact deterministic
+// Cohesive PlanetColumns conservation ledger and full state validator (1,333 lines): computes exact deterministic
 // chunked-compensated mass, enthalpy, and topography totals and enforces per-constituent mass/energy/bolide-partition
 // closure, (E <-> T, phi) thermodynamic consistency, ImpactCraterCatalog structural integrity, and finiteness
 // invariants with bitwise 1T == NT parity.

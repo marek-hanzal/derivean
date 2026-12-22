@@ -1,4 +1,4 @@
-// Cohesive planet-columns coupled time-step orchestrator (1,118 lines): sub-cycles coarse steps into <= 5 Myr
+// Cohesive planet-columns coupled time-step orchestrator (1,124 lines): sub-cycles coarse steps into <= 5 Myr
 // coupled intervals, resolves fluid-lid solidification transitions at exact bolide arrival seconds so early impacts
 // sample their physical target phase, advances whole-mantle convection, unified visco-plastic plate tectonics,
 // atmosphere/volatile equilibrium, aeolian transport, RK2 impact-catalog advection & relaxation, deferred thermal
