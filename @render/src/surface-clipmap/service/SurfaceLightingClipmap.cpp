@@ -55,8 +55,14 @@ void SurfaceLightingClipmap::release() noexcept {
             SDL_ReleaseGPUTransferBuffer(device_, transferBuffer_);
         }
         SurfaceClipmapBakeResources resources{
-            outgoingRadiancePipeline_, indirectLightingPipeline_,  heightEmissionTexture_,    albedoTexture_,
-            heightRadianceTexture_,    indirectIrradianceTexture_, lightingDirectionTexture_, sampler_,
+            .outgoingRadiancePipeline = outgoingRadiancePipeline_,
+            .indirectLightingPipeline = indirectLightingPipeline_,
+            .heightEmissionTexture = heightEmissionTexture_,
+            .albedoTexture = albedoTexture_,
+            .heightRadianceTexture = heightRadianceTexture_,
+            .indirectIrradianceTexture = indirectIrradianceTexture_,
+            .lightingDirectionTexture = lightingDirectionTexture_,
+            .sampler = sampler_,
         };
         releaseSurfaceClipmapBakeResources(device_, resources);
     }
@@ -158,8 +164,14 @@ bool SurfaceLightingClipmap::update(SDL_GPUCommandBuffer* commands,
 
     if (bakeRequired) {
         const SurfaceClipmapBakeResources bakeResources{
-            outgoingRadiancePipeline_, indirectLightingPipeline_,  heightEmissionTexture_,    albedoTexture_,
-            heightRadianceTexture_,    indirectIrradianceTexture_, lightingDirectionTexture_, sampler_,
+            .outgoingRadiancePipeline = outgoingRadiancePipeline_,
+            .indirectLightingPipeline = indirectLightingPipeline_,
+            .heightEmissionTexture = heightEmissionTexture_,
+            .albedoTexture = albedoTexture_,
+            .heightRadianceTexture = heightRadianceTexture_,
+            .indirectIrradianceTexture = indirectIrradianceTexture_,
+            .lightingDirectionTexture = lightingDirectionTexture_,
+            .sampler = sampler_,
         };
         if (!dispatchSurfaceClipmapUnifiedBake(commands, bakeResources, rings_, uniforms_, highestDirtyRing,
                                                radiusMeters, localSunDirectionAndIrradiance,

@@ -19,7 +19,10 @@ namespace derivean::engine::surfaceFlowPatch {
 double computeBoundedQuadraticEnergyScale(double linearEnergyTermJoules, double quadraticEnergyTermJoules,
                                           double maximumEnergyBudgetJoules,
                                           double fallbackScaleWhenZeroQuadratic) noexcept {
-    if (!(maximumEnergyBudgetJoules > 0.0) || !(quadraticEnergyTermJoules > 0.0)) {
+    if (!(maximumEnergyBudgetJoules > 0.0)) {
+        return 0.0;
+    }
+    if (!(quadraticEnergyTermJoules > 0.0)) {
         return fallbackScaleWhenZeroQuadratic;
     }
     const double quadraticScale = std::sqrt(maximumEnergyBudgetJoules / quadraticEnergyTermJoules);

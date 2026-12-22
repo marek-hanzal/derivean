@@ -6,6 +6,7 @@
 #include "surface-clipmap/fn/SurfaceClipmapRegionMath.hpp"
 #include "surface-clipmap/schema/SurfaceClipmapGridRegionTask.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-relief/fn/EvaluateLocalSurfaceFlowSnapshot.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 
 #include <algorithm>

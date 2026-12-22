@@ -47,5 +47,3 @@ struct LocalSurfaceFlowSnapshot {
 };
 
 } // namespace derivean::engine::surfaceExplorer
-
-#include "surface-relief/fn/EvaluateLocalSurfaceFlowSnapshot.hpp"

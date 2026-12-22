@@ -1,5 +1,5 @@
 #include "planet/fn/SampleSurfaceExplorerSkinTemperature.hpp"
-#include "planet/fn/SurfaceFlowSessionHelpers.hpp"
+#include "planet/fn/SurfaceFlowSessionOperations.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"

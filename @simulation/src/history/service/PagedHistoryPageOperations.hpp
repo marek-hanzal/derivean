@@ -47,11 +47,16 @@ template <typename Record, std::size_t RecordsPerPage> class PagedHistoryPageDir
             }
             totalCount_ = sourceCount;
         } else {
-            for (std::size_t index = 0U; index < other.totalCount_; ++index) {
-                if (!append(other.recordAt(index))) {
-                    releaseAllPages();
-                    throw std::bad_alloc();
+            try {
+                for (std::size_t index = 0U; index < other.totalCount_; ++index) {
+                    if (!append(other.recordAt(index))) {
+                        releaseAllPages();
+                        throw std::bad_alloc();
+                    }
                 }
+            } catch (...) {
+                releaseAllPages();
+                throw;
             }
         }
     }

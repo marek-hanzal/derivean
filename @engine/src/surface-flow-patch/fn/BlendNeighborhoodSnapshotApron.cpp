@@ -1,6 +1,7 @@
 #include "surface-flow-patch/fn/PublishLocalSurfaceFlowSnapshot.hpp"
 
 #include "surface-flow/constant/SurfaceFlowConstants.hpp"
+#include "surface-relief/fn/EvaluateLocalSurfaceFlowSnapshot.hpp"
 #include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
 
 #include <algorithm>

@@ -12,6 +12,7 @@
 #include "planet/fn/DetectNearbyMoltenPlanetarySurface.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-relief/fn/EvaluateLocalSurfaceFlowSnapshot.hpp"
 #include "surface-relief/schema/LocalSurfaceFlowSnapshot.hpp"
 #include "ui/DesktopUiTestHelpers.hpp"
 #include "ui/service/DiagnosticHud.hpp"
