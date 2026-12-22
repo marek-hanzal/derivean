@@ -1,4 +1,4 @@
-// Unified planet-columns physics and conservation core regression suite (3,709 lines): verifies enthalpy, radiative
+// Unified planet-columns physics and conservation core regression suite (3,708 lines): verifies enthalpy, radiative
 // equilibrium, Airy+Pratt isostasy, GPE stiffness derivatives, mantle convection, viscoelastic flexure, visco-plastic
 // plate tectonics, nonlinear Zener damage, exact Bernoulli RT delamination, 1T == 4T bitwise parity, and secular
 // cooling.

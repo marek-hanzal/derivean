@@ -1,5 +1,5 @@
 // Cohesive unified surface-relief, live Day-Time bolide parity, solidified basalt crust inheritance, mixed-crust phase
-// consistency, and external bolide momentum diagnostics regression suite (2,233 lines).
+// consistency, and external bolide momentum diagnostics regression suite (2,286 lines).
 #include "surface-relief/UnifiedSurfaceReliefTests.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -2179,6 +2179,59 @@ bool checkBulkCrustPhaseAndRadiativeParity(const planetRun::Snapshot& baseSnapsh
                      "(preparedGravity=%.4f lunarPeakRing=%.6f expectedLunar=%.6f earthPeakRing=%.6f)\n",
                      lunarCraterEdit.preparedGeometry.preparedGravityMetersPerSecondSquared,
                      lunarCraterEdit.preparedGeometry.peakRingBlend, expectedLunarPeakRingBlend, earthPeakRingBlend);
+        return false;
+    }
+
+    // (f) EvaluateShallowMeltAvailability must use bulk crust thickness continuously across silicateMass -> 0+
+    // (no jump discontinuity between 1 mm basalt + 5 km molten iron vs 0 m basalt + 5 km molten iron).
+    auto traceBasaltIronColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(baseColumns);
+    traceBasaltIronColumns->revision += 2U;
+    const double cellArea = grid.cellAreasSquareMeters[0U];
+    const double traceIronMass =
+        5'000.0 * simulation::planetColumns::referenceIronDensityKilogramsPerCubicMeter * cellArea;
+    const double traceBasaltMass =
+        0.001 * simulation::planetColumns::referenceBasaltDensityKilogramsPerCubicMeter * cellArea;
+    const double traceTotalMass = traceIronMass + traceBasaltMass;
+    const auto tracePhase = simulation::planetColumns::computeCrustPhaseProperties(0.0, traceIronMass / traceTotalMass);
+    const double traceTemperatureKelvin =
+        tracePhase.solidusTemperatureKelvin +
+        0.60 * (tracePhase.liquidusTemperatureKelvin - tracePhase.solidusTemperatureKelvin);
+    traceBasaltIronColumns->basaltMassKilograms[0U] = traceBasaltMass;
+    traceBasaltIronColumns->basaltThicknessMeters[0U] = 0.001;
+    traceBasaltIronColumns->felsicMassKilograms[0U] = 0.0;
+    traceBasaltIronColumns->felsicThicknessMeters[0U] = 0.0;
+    traceBasaltIronColumns->surfaceIronMassKilograms[0U] = traceIronMass;
+    traceBasaltIronColumns->surfaceLiquidFraction[0U] = 0.60;
+    traceBasaltIronColumns->surfaceTemperatureKelvin[0U] = traceTemperatureKelvin;
+    traceBasaltIronColumns->crustTemperatureKelvin[0U] = traceTemperatureKelvin;
+    auto traceSample = std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
+    traceSample->columns = traceBasaltIronColumns;
+    planetRun::Snapshot traceSnapshot = baseSnapshot;
+    traceSnapshot.sample = traceSample;
+
+    const glm::dvec3 zeroCellDirection{grid.cellDirections[0U].coordinateX, grid.cellDirections[0U].coordinateY,
+                                       grid.cellDirections[0U].coordinateZ};
+    const auto traceMeltSample =
+        seismicMechanics::sampleAuthoritativeShallowMeltAvailability(&traceSnapshot, nullptr, zeroCellDirection);
+
+    auto zeroBasaltIronColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*traceBasaltIronColumns);
+    zeroBasaltIronColumns->revision += 1U;
+    zeroBasaltIronColumns->basaltMassKilograms[0U] = 0.0;
+    zeroBasaltIronColumns->basaltThicknessMeters[0U] = 0.0;
+    auto zeroBasaltSample = std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
+    zeroBasaltSample->columns = zeroBasaltIronColumns;
+    planetRun::Snapshot zeroBasaltSnapshot = baseSnapshot;
+    zeroBasaltSnapshot.sample = zeroBasaltSample;
+    const auto zeroBasaltMeltSample =
+        seismicMechanics::sampleAuthoritativeShallowMeltAvailability(&zeroBasaltSnapshot, nullptr, zeroCellDirection);
+
+    if (!traceMeltSample.hasAuthoritativeShallowMelt || !zeroBasaltMeltSample.hasAuthoritativeShallowMelt ||
+        std::abs(traceMeltSample.availableMeltThicknessMeters - 2.0) > 1.0e-12 ||
+        std::abs(zeroBasaltMeltSample.availableMeltThicknessMeters - 2.0) > 1.0e-12) {
+        std::fprintf(stderr,
+                     "[FAIL] UnifiedSurfaceReliefTests: EvaluateShallowMeltAvailability continuity failed across "
+                     "silicateMass -> 0+ (traceBasalt=%.6f m zeroBasalt=%.6f m)\n",
+                     traceMeltSample.availableMeltThicknessMeters, zeroBasaltMeltSample.availableMeltThicknessMeters);
         return false;
     }
 

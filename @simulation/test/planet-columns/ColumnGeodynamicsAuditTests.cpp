@@ -1,7 +1,7 @@
 // Cohesive Batch D geodynamics unit verification suite covering mantle channel scaling, multigrid cache & zero-RHS
 // replay determinism, conservative transport, resolution-independent spherical flexure, direct trench stencil
 // conservation, scale-free planetary hydration, shallow-shell membrane admittance, and thin-viscous-sheet tectonics,
-// sub-Moho Dirichlet geotherm, Kaus subcycle L-stability, magmatism, and continuous spreading invariants (1067 lines).
+// sub-Moho Dirichlet geotherm, Kaus subcycle L-stability, magmatism, and continuous spreading invariants (1079 lines).
 #include "SimulationTestSupport.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -1022,6 +1022,18 @@ void runTectonicsAndMagmatismAuditChecks(int& failures, core::WorkQueue& workQue
             thickBasaltProperties.lowerCrustDiffusivitySquareMetersPerSecond >
                 zeroBasaltProperties.lowerCrustDiffusivitySquareMetersPerSecond * 1.5,
             "SpreadLowerCrust Moho geotherm accounts for basal basaltThickness via shared ColumnGeotherm.hpp");
+
+        // 5e. Thin ductile channel (< 1000 m) near early cooling BDT must never violate std::clamp(lo <= hi).
+        setUniformThermalColumn(basalColumns, 2U, 617.0, 1600.0, 10'000.0, 0.0, 1'010.0, 0.0);
+        planetColumns::computeColumnIsostasy(basalColumns);
+        const auto thinDuctileProperties = columnTectonics::computeColumnLowerCrustSpreadingProperties(
+            basalColumns, 2U, basalGravity, basalFelsicBuoyancyDensity, basalFelsicFactor);
+        requireSimulationCondition(
+            failures,
+            std::isfinite(thinDuctileProperties.lowerCrustDiffusivitySquareMetersPerSecond) &&
+                thinDuctileProperties.lowerCrustDiffusivitySquareMetersPerSecond > 0.0 &&
+                thinDuctileProperties.lowerCrustExcessMeters > 0.0,
+            "SpreadLowerCrust e-folding clamp remains valid and finite when ductileChannel < 1000 m");
 
         // 5d. Unified ColumnHydration.hpp: frozen 210 K Mars with polar ice + mantle water triggers BOTH dry
         //     973.15 K flexure core AND dry 3.5x tectonic yield stiffening.

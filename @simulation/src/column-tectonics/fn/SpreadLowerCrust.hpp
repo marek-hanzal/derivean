@@ -1,5 +1,5 @@
 // Cohesive parallel Bird (1991) lower-crustal Poiseuille gravitational spreading & Culling (1960) / Flemings & Jordan
-// (1989) atmosphere-gated base-level continental denudation owner (425 lines): evaluates per-cell exact 1D Dirichlet
+// (1989) atmosphere-gated base-level continental denudation owner (427 lines): evaluates per-cell exact 1D Dirichlet
 // Arrhenian Moho diffusivity, Molnar & Lyon-Caen brittle support, separate denudation vs. lower-crustal excess
 // channels (C^infinity continuous as P -> 0+), and smooth continuous continental pocket enclosure once per column,
 // emitting strictly mass- and keel-conserving, bitwise-deterministic signed edge felsic transfers via compact geometry
@@ -144,7 +144,9 @@ namespace detail {
             const double rawEFolding =
                 (material::universalGasConstantJoulesPerMoleKelvin * mohoTemperature * mohoTemperature) /
                 (lowerCrustActivationEnergyJoulesPerMole * thermalGradient);
-            const double eFoldingThickness = std::clamp(rawEFolding, 500.0, 0.5 * ductileChannel);
+            const double maximumEFoldingThickness = 0.5 * ductileChannel;
+            const double eFoldingThickness =
+                std::clamp(rawEFolding, std::min(500.0, maximumEFoldingThickness), maximumEFoldingThickness);
             const double exponentialChannelCubed = 2.0 * eFoldingThickness * eFoldingThickness * eFoldingThickness;
             const double uniformChannelCubed = (ductileChannel * ductileChannel * ductileChannel) / 12.0;
 

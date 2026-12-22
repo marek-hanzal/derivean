@@ -39,7 +39,8 @@ AuthoritativeMeltAvailabilitySample sampleAuthoritativeShallowMeltAvailability(
                                                                                    bulkCrust.ironMassFraction);
     const double areaSquareMeters =
         std::clamp(columns->grid->cellAreasSquareMeters[columnIndex], 1.0, maximumFissureMeltCatchmentAreaSquareMeters);
-    const double liquidFraction = std::clamp(columns->surfaceLiquidFraction[columnIndex], 0.0, 1.0);
+    const double liquidFraction =
+        bulkCrust.totalMassKilograms > 0.0 ? std::clamp(columns->surfaceLiquidFraction[columnIndex], 0.0, 1.0) : 0.0;
     const double crustTemperatureKelvin = columns->crustTemperatureKelvin[columnIndex];
     const double felsicSilicateFraction = bulkCrust.felsicSilicateFraction;
     const double ironMassFraction = std::clamp(bulkCrust.ironMassFraction, 0.0, 1.0);
@@ -66,11 +67,9 @@ AuthoritativeMeltAvailabilitySample sampleAuthoritativeShallowMeltAvailability(
         return result;
     }
 
-    const double silicateCrustThicknessMeters =
-        columns->basaltThicknessMeters[columnIndex] + columns->felsicThicknessMeters[columnIndex];
-    const double meltBearingThicknessMeters =
-        bulkCrust.silicateMassKilograms > 0.0 ? silicateCrustThicknessMeters : bulkCrust.totalThicknessMeters;
-    const double availableThicknessMeters = std::clamp(meltBearingThicknessMeters * liquidFraction, 0.0, 2.0);
+    const double availableThicknessMeters = bulkCrust.totalMassKilograms > 0.0
+                                                ? std::clamp(bulkCrust.totalThicknessMeters * liquidFraction, 0.0, 2.0)
+                                                : 0.0;
     if (!(availableThicknessMeters > 1.0e-6)) {
         return result;
     }
