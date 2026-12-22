@@ -8,9 +8,15 @@
 namespace derivean::engine::surfaceExplorer {
 namespace {
 
-// Preserves strict 2:1 quadtree balance across all altitudes because altitudeFloorMeters is constant
-// for a given tree evaluation and surfaceRefinementRangeInChunks >= 2.
+// Preserves strict 2:1 quadtree balance across all altitudes because altitudeFloorMeters and
+// maximumSurfaceChunkEdgeMeters are constant for a given tree evaluation and surfaceRefinementRangeInChunks >= 2.
+// Capping outer chunks at 262,144 m (16.4 km/cell) keeps high-altitude curved horizons smooth without coarse facets.
+inline constexpr int maximumSurfaceChunkEdgeMeters = static_cast<int>(1U << 18U);
+
 [[nodiscard]] bool shouldRefine(glm::ivec2 center, int altitudeFloorMeters, int west, int north, int edge) noexcept {
+    if (edge > maximumSurfaceChunkEdgeMeters) {
+        return true;
+    }
     const int eastDistance = std::max({west - center.x, center.x - west - edge, 0});
     const int southDistance = std::max({north - center.y, center.y - north - edge, 0});
     const int effectiveDistance = std::max({eastDistance, southDistance, altitudeFloorMeters});

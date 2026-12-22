@@ -6,6 +6,10 @@
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-relief/constant/SurfaceVoxelHeight.hpp"
+#include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
+#include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 #include "surface-relief/schema/LocalSurfaceFlowSnapshot.hpp"
 #include "world/fn/ComputeAtmosphericOpticalUniforms.hpp"
 
@@ -85,11 +89,43 @@ PlanetSurfaceUniforms buildPlanetSurfaceUniforms(const engine::surfaceExplorer::
 PlanetSurfaceSkyUniforms buildPlanetSurfaceSkyUniforms(
     const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceExplorerView& view,
     const glm::dvec3& viewUp, double radiusMeters, float tangentHalfAngle, float aspectRatio,
-    const SpaceSkyLayout& skyLayout, const PlanetSurfaceDrawOptions& options, float cameraExposureScale) noexcept {
+    const SpaceSkyLayout& skyLayout, const PlanetSurfaceDrawOptions& options, float cameraExposureScale,
+    const engine::surfaceExplorer::SurfaceRelief* relief) noexcept {
     const glm::dvec3 localObserverFromCenter = view.eyeMeters + glm::dvec3{0.0, radiusMeters, 0.0};
     // Match ThermalGlobe, PlanetSurface, and EvaluatePlanetSurfaceExposure: inspection floodlight mode
     // (daylightEnabled == false) disables atmospheric shell scattering, clouds, and thermal underglow consistently.
     const float effectiveSkyPressureScale = options.daylightEnabled ? options.surfaceAtmosphericPressureScale : 0.0f;
+    // Track the lowest authoritative terrain elevation so sub-datum ocean basins and craters on the horizon never
+    // trigger premature mean-radius sky clipping above the actual terrain silhouette.
+    double minimumTerrainElevationMeters = 0.0;
+    if (relief != nullptr) {
+        minimumTerrainElevationMeters =
+            std::min(minimumTerrainElevationMeters,
+                     engine::surfaceExplorer::surfaceVoxelColumnElevationMeters(relief->reference));
+        if (engine::surfaceExplorer::hasSurfaceGap(relief->reference)) {
+            minimumTerrainElevationMeters =
+                std::min(minimumTerrainElevationMeters,
+                         relief->reference.floorLayer * engine::surfaceExplorer::surfaceVoxelHeightMeters);
+        }
+        if (relief->planetaryCells &&
+            engine::surfaceExplorer::hasValidPlanetarySurfaceRelief(*relief->planetaryCells)) {
+            const auto& planetary = *relief->planetaryCells;
+            const bool hasRegionalMargins =
+                planetary.hasImpactCraters || (planetary.usesCrustalSurfaceGrid && !planetary.isUniformElevation);
+            const double lowerMarginMeters =
+                hasRegionalMargins ? 4'000.0 : (planetary.hasSolidifiedBasaltCrust ? 12.0 : 0.0);
+            minimumTerrainElevationMeters = std::min(
+                minimumTerrainElevationMeters,
+                planetary.minimumTopLayer * engine::surfaceExplorer::surfaceVoxelHeightMeters - lowerMarginMeters);
+        }
+        if (relief->localFlow && engine::surfaceExplorer::hasValidLocalSurfaceFlowSnapshot(*relief->localFlow)) {
+            minimumTerrainElevationMeters =
+                std::min(minimumTerrainElevationMeters, relief->localFlow->minimumElevationMeters - 1.0);
+        }
+    }
+    const double safeRadiusMeters = std::max(radiusMeters, 1.0);
+    const double minimumSurfaceOccluderRadiusMeters = std::clamp(
+        safeRadiusMeters + minimumTerrainElevationMeters - (relief != nullptr ? 250.0 : 0.0), 1.0, safeRadiusMeters);
     return PlanetSurfaceSkyUniforms{
         .worldLookAndExposure = {glm::vec3(engine::surfaceExplorer::surfaceDirectionToWorld(explorer, view.look)),
                                  cameraExposureScale},
@@ -100,7 +136,7 @@ PlanetSurfaceSkyUniforms buildPlanetSurfaceSkyUniforms(
                     0.0f},
         .observerPositionMeters = {glm::vec3(engine::surfaceExplorer::surfaceDirectionToWorld(explorer,
                                                                                               localObserverFromCenter)),
-                                   0.0f},
+                                   static_cast<float>(minimumSurfaceOccluderRadiusMeters)},
         .atmosphericShellParameters = {effectiveSkyPressureScale, options.atmosphericScaleHeightMeters,
                                        static_cast<float>(radiusMeters), 0.0f},
         .layout = skyLayout,

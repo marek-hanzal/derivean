@@ -1,7 +1,8 @@
-// Cohesive two-scale-height spherical atmospheric scattering, C0-continuous hyperbolic-sine raymarch quadrature,
-// distance-ordered three-layer in-place cloud compositing, Delta-Eddington magma-ocean underglow, C-infinity monotonic
-// Eddington angular gradients, true two-stream spectral downward diffuse penetration, directional warm-key/cool-fill
-// surface lighting, and anisotropic volumetric ground fog (662 lines).
+// Cohesive two-scale-height spherical atmospheric scattering, C0-continuous s = 0 split hyperbolic-sine raymarch
+// quadrature with altitude-adapted Chapman limb scale, distance-ordered three-layer in-place cloud compositing,
+// Delta-Eddington magma-ocean underglow, C-infinity monotonic Eddington angular gradients, true two-stream spectral
+// downward diffuse penetration, directional warm-key/cool-fill surface lighting, and anisotropic volumetric ground
+// fog (715 lines).
 // References: Bruneton & Neyret (2008); Hillaire (2020); Chandrasekhar (1960); Eddington (1916); van de Hulst (1980)
 // (docs/credits.md).
 #pragma once
@@ -287,7 +288,7 @@ float3 compositeThreeOrderedCloudLayersOnly(
 float3 evaluateAtmosphericShellSegment(
     float3 viewDirectionUnit, float3 sunDirectionUnit, float solarLuminosityScale,
     float3 closestPointMeters, float impactDistanceSquared, float segmentStartMeters, float segmentEndMeters,
-    float planetRadiusMeters, float densityScaleHeightMeters, float solarAngularRadiusRadians,
+    float planetRadiusMeters, float densityScaleHeightMeters, float spacingScaleMeters, float solarAngularRadiusRadians,
     AtmosphericOpticalUniforms optics, int sampleCount,
     out float3 segmentTotalTransmittance,
     EclipseGeometry eclipseGeometry = (EclipseGeometry)0, bool enableLunarEclipse = false,
@@ -372,8 +373,8 @@ float3 evaluateAtmosphericShellSegment(
     // C0-continuous hyperbolic-sine quadrature centered at the lowest-altitude ray point s_low = clamp(0, start, end):
     // automatically concentrates samples where density peaks and remains uniform on short rays with zero jump at pitch == 0.
     const float lowestRayMeters = clamp(0.0, segmentStartMeters, segmentEndMeters);
-    const float spacingScaleMeters = max(2.0 * safeScaleHeightMeters, 15000.0);
-    const float inverseSpacingScale = 1.0 / spacingScaleMeters;
+    const float safeSpacingScaleMeters = max(spacingScaleMeters, 15000.0);
+    const float inverseSpacingScale = 1.0 / safeSpacingScaleMeters;
     const float hyperbolicStart =
         safeAtmosphericInverseHyperbolicSine((segmentStartMeters - lowestRayMeters) * inverseSpacingScale);
     const float hyperbolicEnd =
@@ -392,12 +393,12 @@ float3 evaluateAtmosphericShellSegment(
     for (int sampleIndex = 0; sampleIndex < sampleCount; ++sampleIndex) {
         const float leftMeters = (sampleIndex == 0)
             ? segmentStartMeters
-            : (lowestRayMeters + 0.5 * spacingScaleMeters * (positiveExponential - negativeExponential));
+            : (lowestRayMeters + 0.5 * safeSpacingScaleMeters * (positiveExponential - negativeExponential));
         positiveExponential *= stepPositiveExponential;
         negativeExponential *= stepNegativeExponential;
         const float rightMeters = (sampleIndex == sampleCount - 1)
             ? segmentEndMeters
-            : (lowestRayMeters + 0.5 * spacingScaleMeters * (positiveExponential - negativeExponential));
+            : (lowestRayMeters + 0.5 * safeSpacingScaleMeters * (positiveExponential - negativeExponential));
 
         const float stepMeters = max(0.0, rightMeters - leftMeters);
         const float sampleDistanceMeters = 0.5 * (leftMeters + rightMeters);
@@ -573,7 +574,8 @@ float3 evaluateAtmosphericShellRadiance(
     float3 nearHighCloudRadiance = float3(0.0, 0.0, 0.0), float nearHighCloudTransmittance = 1.0,
     float nearHighCloudHitDistanceMeters = -1.0,
     float3 farHighCloudRadiance = float3(0.0, 0.0, 0.0), float farHighCloudTransmittance = 1.0,
-    float farHighCloudHitDistanceMeters = -1.0
+    float farHighCloudHitDistanceMeters = -1.0,
+    float explicitOccluderRadiusMeters = -1.0
 ) {
     viewTransmittance = float3(1.0, 1.0, 1.0);
     if (surfacePressureScale <= 0.0) {
@@ -581,6 +583,8 @@ float3 evaluateAtmosphericShellRadiance(
     }
     const float safeScaleHeightMeters = max(densityScaleHeightMeters, 1.0);
     const float atmosphereRadiusMeters = planetRadiusMeters + atmosphereTopInScaleHeights * safeScaleHeightMeters;
+    const float observerRadiusMeters = length(observerPositionMeters);
+    const float observerAltitudeMeters = max(0.0, observerRadiusMeters - planetRadiusMeters);
     const float observerProjectionMeters = dot(observerPositionMeters, viewDirectionUnit);
     const float3 closestPointMeters = observerPositionMeters - observerProjectionMeters * viewDirectionUnit;
     const float impactDistanceSquared = dot(closestPointMeters, closestPointMeters);
@@ -614,11 +618,13 @@ float3 evaluateAtmosphericShellRadiance(
     if (visibleSurfaceDistanceMeters >= 0.0) {
         endMeters = min(endMeters, observerProjectionMeters + visibleSurfaceDistanceMeters);
     } else {
-        const float observerRadiusMeters = length(observerPositionMeters);
         // Never clip behind the observer when standing inside a sub-datum ocean basin or deep trench; orbital views
-        // (observerRadius >> planetRadius + 10 km) keep exact planetRadiusMeters occlusion.
+        // (observerRadius >> planetRadius + 10 km) keep exact solid-planet occlusion while respecting real sub-datum
+        // ocean basins when explicitOccluderRadiusMeters is provided.
+        const float requestedOccluderRadiusMeters =
+            explicitOccluderRadiusMeters > 0.0 ? explicitOccluderRadiusMeters : planetRadiusMeters;
         const float effectiveOccluderRadiusMeters =
-            min(planetRadiusMeters, max(observerRadiusMeters - 10000.0, 1.0));
+            min(requestedOccluderRadiusMeters, max(observerRadiusMeters - 10000.0, 1.0));
         const float surfaceDiscriminant =
             effectiveOccluderRadiusMeters * effectiveOccluderRadiusMeters - impactDistanceSquared;
         if (observerProjectionMeters < 0.0 && surfaceDiscriminant > 0.0) {
@@ -631,14 +637,24 @@ float3 evaluateAtmosphericShellRadiance(
         );
     }
 
-    int sampleCount = 8;
+    // Smoothly ramp per-half-chord quadrature density (8..16 over 2..9 km) and hyperbolic-sine spacing scale (2 H ->
+    // 14 H over 1..20 km) with observer altitude (uniform across all pixels in a frame: zero low-altitude cost
+    // increase below 750 m and smooth sub-percent limb accuracy already in place before the 10 km occluder onset).
+    const float highAltitudeBlend = smoothstep(1000.0, 20000.0, observerAltitudeMeters);
+    const float spacingScaleMeters = lerp(
+        max(2.0 * safeScaleHeightMeters, 15000.0),
+        max(14.0 * safeScaleHeightMeters, 100000.0),
+        highAltitudeBlend
+    );
+    const int baseSampleCount = 8 + int(clamp(floor((observerAltitudeMeters - 1000.0) / 1000.0), 0.0, 8.0));
+    int sampleCount = baseSampleCount;
     if (visibleSurfaceDistanceMeters >= 0.0) {
         if (visibleSurfaceDistanceMeters < 600.0) {
             sampleCount = 1;
         } else if (visibleSurfaceDistanceMeters < 40000.0) {
             sampleCount = enableLunarEclipse && visibleSurfaceDistanceMeters > 20000.0 ? 8 : 3;
         } else if (visibleSurfaceDistanceMeters < 250000.0) {
-            sampleCount = enableLunarEclipse ? 8 : 6;
+            sampleCount = enableLunarEclipse ? baseSampleCount : max(6, baseSampleCount - 2);
         }
     }
 
@@ -651,12 +667,49 @@ float3 evaluateAtmosphericShellRadiance(
     const float farHighCloudSplitRayMeters = farHighCloudHitDistanceMeters >= 0.0
         ? clamp(observerProjectionMeters + farHighCloudHitDistanceMeters, startMeters, endMeters)
         : -1.0e30;
-    return evaluateAtmosphericShellSegment(
-        viewDirectionUnit, sunDirectionUnit, solarLuminosityScale, closestPointMeters, impactDistanceSquared,
-        startMeters, endMeters, planetRadiusMeters, safeScaleHeightMeters, solarAngularRadiusRadians, optics,
-        sampleCount, viewTransmittance, eclipseGeometry, enableLunarEclipse,
-        enableLocalGroundFog, cloudRadiance, cloudTransmittance, cloudSplitRayMeters,
-        nearHighCloudRadiance, nearHighCloudTransmittance, nearHighCloudSplitRayMeters,
-        farHighCloudRadiance, farHighCloudTransmittance, farHighCloudSplitRayMeters
-    );
+
+    // Split rays straddling closest approach (s = 0.0) at flight altitudes >= 750 m into contiguous descending
+    // [start, 0] and ascending [0, end] half-chords inside a single loop (zero shader-inlining register bloat) so
+    // near-side quadrature nodes stay identical across the planet limb (zero resolution halving at tangAlt == 0.0),
+    // while keeping near-ground (< 750 m) single-segment quadrature intact for 64 bar Hadean pitch == 0 monotonicity.
+    const bool splitAtClosestApproach =
+        (observerAltitudeMeters >= 750.0) && (startMeters < 0.0) && (endMeters > 0.0);
+    const int halfCount = splitAtClosestApproach ? 2 : 1;
+    float3 totalRadiance = float3(0.0, 0.0, 0.0);
+    float3 totalTransmittance = float3(1.0, 1.0, 1.0);
+    for (int halfIndex = 0; halfIndex < halfCount; ++halfIndex) {
+        const float halfSegmentStartMeters = (splitAtClosestApproach && halfIndex == 1) ? 0.0 : startMeters;
+        const float halfSegmentEndMeters = (splitAtClosestApproach && halfIndex == 0) ? 0.0 : endMeters;
+        const bool includeCloud = (cloudHitDistanceMeters >= 0.0) &&
+            (!splitAtClosestApproach || (halfIndex == 0 ? (cloudSplitRayMeters <= 0.0) : (cloudSplitRayMeters > 0.0)));
+        const bool includeNearCirrus = (nearHighCloudHitDistanceMeters >= 0.0) &&
+            (!splitAtClosestApproach ||
+             (halfIndex == 0 ? (nearHighCloudSplitRayMeters <= 0.0) : (nearHighCloudSplitRayMeters > 0.0)));
+        const bool includeFarCirrus = (farHighCloudHitDistanceMeters >= 0.0) &&
+            (!splitAtClosestApproach ||
+             (halfIndex == 0 ? (farHighCloudSplitRayMeters <= 0.0) : (farHighCloudSplitRayMeters > 0.0)));
+        float3 halfSegmentTransmittance = float3(1.0, 1.0, 1.0);
+        const float3 halfSegmentRadiance = evaluateAtmosphericShellSegment(
+            viewDirectionUnit, sunDirectionUnit, solarLuminosityScale, closestPointMeters, impactDistanceSquared,
+            halfSegmentStartMeters, halfSegmentEndMeters, planetRadiusMeters, safeScaleHeightMeters,
+            spacingScaleMeters, solarAngularRadiusRadians, optics, sampleCount, halfSegmentTransmittance,
+            eclipseGeometry, enableLunarEclipse, enableLocalGroundFog,
+            includeCloud ? cloudRadiance : float3(0.0, 0.0, 0.0),
+            includeCloud ? cloudTransmittance : 1.0,
+            includeCloud ? cloudSplitRayMeters : -1.0e30,
+            includeNearCirrus ? nearHighCloudRadiance : float3(0.0, 0.0, 0.0),
+            includeNearCirrus ? nearHighCloudTransmittance : 1.0,
+            includeNearCirrus ? nearHighCloudSplitRayMeters : -1.0e30,
+            includeFarCirrus ? farHighCloudRadiance : float3(0.0, 0.0, 0.0),
+            includeFarCirrus ? farHighCloudTransmittance : 1.0,
+            includeFarCirrus ? farHighCloudSplitRayMeters : -1.0e30
+        );
+        totalRadiance += totalTransmittance * halfSegmentRadiance;
+        totalTransmittance *= halfSegmentTransmittance;
+        if (max(totalTransmittance.x, max(totalTransmittance.y, totalTransmittance.z)) < 1.0e-7) {
+            break;
+        }
+    }
+    viewTransmittance = totalTransmittance;
+    return totalRadiance;
 }

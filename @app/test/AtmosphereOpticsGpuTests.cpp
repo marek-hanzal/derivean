@@ -1,4 +1,4 @@
-// Cohesive headless Metal GPU atmosphere-optics verification suite (1204 lines): validates vacuum invariance, modern
+// Cohesive headless Metal GPU atmosphere-optics verification suite (1315 lines): validates vacuum invariance, modern
 // 1 bar N2 blue Rayleigh sky/limb, daytime starfield washout vs. vacuum/eclipse star visibility, opaque overcast star
 // and solar-disc extinction, 1440x900 daytime cloudy sky GPU frame budget, golden-hour sunset terrain reddening & sky
 // stratification, C0 pitch == 0, elevated-flight cloud-base & cirrus outer/inner-tangent continuity, cloud-base &
@@ -745,6 +745,71 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
             const auto cloudInnerBelowFrame = renderSurfaceSkyWithAtmosphere(
                 headless, surfaceRenderer, skyTextures, cloudInnerBelowExplorer, brightRelief, postSunsetSunLayout,
                 modernEarthState, cloudsOnlyModernOptics);
+            // High-altitude low-orbit anti-solar twilight limb probe (Alt 150 km, Sun +8 deg behind the observer),
+            // elevated 14 km horizon continuity probe (Sun +2 deg behind), and 14,990 m vs 15,010 m climb continuity
+            // probe (eliminating both the detached BLUE->ORANGE->BLUE arc and the 10-15 km horizon snap).
+            const double lowOrbitLimbHorizonPitchRadians =
+                -std::acos(std::clamp(planetRadiusMeters / (planetRadiusMeters + 150'000.0), 0.0, 1.0));
+            const auto lowOrbitAntiSolarLimbExplorer =
+                makeTestSurfaceExplorer(true, 150'000.0, 0.5 * std::numbers::pi, lowOrbitLimbHorizonPitchRadians);
+            const auto lowOrbitAntiSolarSunLayout = buildRealisticSpaceSkyLayoutWithSun(
+                glm::normalize(glm::dvec3{-std::cos(8.0 * std::numbers::pi / 180.0),
+                                          std::sin(8.0 * std::numbers::pi / 180.0), 0.0}),
+                false);
+            const auto lowOrbitAntiSolarLimbFrame =
+                renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, lowOrbitAntiSolarLimbExplorer,
+                                               darkPlanetaryRelief ? boundaryRelief : brightRelief,
+                                               lowOrbitAntiSolarSunLayout, modernEarthState, clearModernOptics);
+            const auto elevatedTwilightSunLayout = buildRealisticSpaceSkyLayoutWithSun(
+                glm::normalize(glm::dvec3{-std::cos(2.0 * std::numbers::pi / 180.0),
+                                          std::sin(2.0 * std::numbers::pi / 180.0), 0.0}),
+                false);
+            const double fourteenKilometerHorizonPitchRadians =
+                -std::acos(std::clamp(planetRadiusMeters / (planetRadiusMeters + 14'000.0), 0.0, 1.0));
+            const auto fourteenKilometerLimbExplorer =
+                makeTestSurfaceExplorer(true, 14'000.0, 0.5 * std::numbers::pi, fourteenKilometerHorizonPitchRadians);
+            const auto fourteenKilometerLimbFrame =
+                renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, fourteenKilometerLimbExplorer,
+                                               darkPlanetaryRelief ? boundaryRelief : brightRelief,
+                                               elevatedTwilightSunLayout, modernEarthState, clearModernOptics);
+            const double fifteenKilometerHorizonPitchRadians =
+                -std::acos(std::clamp(planetRadiusMeters / (planetRadiusMeters + 15'000.0), 0.0, 1.0));
+            const auto climbBelowFifteenExplorer =
+                makeTestSurfaceExplorer(true, 14'990.0, 0.5 * std::numbers::pi, fifteenKilometerHorizonPitchRadians);
+            const auto climbAboveFifteenExplorer =
+                makeTestSurfaceExplorer(true, 15'010.0, 0.5 * std::numbers::pi, fifteenKilometerHorizonPitchRadians);
+            const auto climbBelowFifteenFrame =
+                renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, climbBelowFifteenExplorer,
+                                               darkPlanetaryRelief ? boundaryRelief : brightRelief,
+                                               elevatedTwilightSunLayout, modernEarthState, clearModernOptics);
+            const auto climbAboveFifteenFrame =
+                renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, climbAboveFifteenExplorer,
+                                               darkPlanetaryRelief ? boundaryRelief : brightRelief,
+                                               elevatedTwilightSunLayout, modernEarthState, clearModernOptics);
+            // Vacuum solid-planet occluder probe: looking down at the solid planet disc (pitch = -1.20 rad at Alt 150
+            // km, so the entire 62 deg vertical FOV sits well below the -0.215 rad limb) with empty chunk stream must
+            // block background stars cleanly via occludedBySolidPlanet.
+            const auto lowOrbitDownwardExplorer =
+                makeTestSurfaceExplorer(true, 150'000.0, 0.5 * std::numbers::pi, -1.20);
+            engine::surfaceExplorer::SurfaceChunkStream emptyChunkStream{};
+            render::world::PlanetSurfaceDrawOptions vacuumOccluderOptions{};
+            vacuumOccluderOptions.daylightEnabled = true;
+            vacuumOccluderOptions.exposureAdaptationDeltaSeconds = 0.0f;
+            vacuumOccluderOptions.surfaceAtmosphericPressureScale = 0.0f;
+            vacuumOccluderOptions.atmosphericScaleHeightMeters = 8500.0f;
+            vacuumOccluderOptions.atmosphericOptics = vacuumOptics;
+            auto* occluderDepthTarget = headless.prepareDepthTarget(320U, 200U);
+            const auto lowOrbitVacuumPlanetOccluderFrame =
+                occluderDepthTarget != nullptr
+                    ? readGpuImage(headless, 320U, 200U, {0.0f, 0.0f, 0.0f, 1.0f},
+                                   [&](SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget) {
+                                       return surfaceRenderer.draw(
+                                           commands, colorTarget, occluderDepthTarget, skyTextures,
+                                           lowOrbitDownwardExplorer, emptyChunkStream, planetRadiusMeters,
+                                           320.0f / 200.0f, nightSunLayout, nullptr, vacuumOccluderOptions);
+                                   })
+                    : PresentedFrame::Surface{nullptr, SDL_DestroySurface};
+            surfaceRenderer.finishSubmission(static_cast<bool>(lowOrbitVacuumPlanetOccluderFrame));
             const double clearSkyMillisecondsPerFrame =
                 measureCloudySkyFrameMilliseconds(headless, surfaceRenderer, skyTextures, cloudyBudgetExplorer,
                                                   daySunLayout, modernEarthState, clearModernOptics);
@@ -780,7 +845,9 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                 dualOrderFrame && cloudBaseBelowFrame && cloudBaseAboveFrame && hadeanPitchZeroFrame &&
                 sparseCloudClearFrame && sparseCloudHaloFrame && horizonCloudClearFrame && horizonCloudSamplingFrame &&
                 opaqueOvercastNightFrame && opaqueOvercastSunFrame && cloudTopBelowFrame && cloudTopAboveFrame &&
-                elevatedSecondSpanOnsetFrame && cloudInnerClearFrame && cloudInnerAboveFrame && cloudInnerBelowFrame) {
+                elevatedSecondSpanOnsetFrame && cloudInnerClearFrame && cloudInnerAboveFrame && cloudInnerBelowFrame &&
+                lowOrbitAntiSolarLimbFrame && fourteenKilometerLimbFrame && climbBelowFifteenFrame &&
+                climbAboveFifteenFrame && lowOrbitVacuumPlanetOccluderFrame) {
                 const auto vacuumPatch = measureSurfacePatchColor(*vacuumSky, 100, 40, 120, 80);
                 const auto modernPatch = measureSurfacePatchColor(*modernSky, 100, 40, 120, 80);
                 const auto eclipsedPatch = measureSurfacePatchColor(*eclipsedModernSky, 100, 40, 120, 80);
@@ -971,6 +1038,41 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                 const int eclipseStarSpikeCount = countSinglePixelStarSpikes(*eclipsedModernSky);
                 const int daytimeModernStarSpikeCount = countSinglePixelStarSpikes(*modernSky);
                 const int opaqueOvercastNightStarSpikeCount = countSinglePixelStarSpikes(*opaqueOvercastNightFrame);
+                const int lowOrbitSolidDiscStarSpikeCount =
+                    countSinglePixelStarSpikes(*lowOrbitVacuumPlanetOccluderFrame);
+                // Sample vertical limb band above the curved horizon (rows y = 90..99, tangAlt ~ +18..+1 km):
+                // verify every sunlit Rayleigh limb row remains cool blue (meanBlue > meanRed, zero orange arc
+                // inversion) and transitions smoothly across the geometric horizon at both 150 km and 14 km.
+                double lowOrbitLimbMaximumRedOverBlue = 0.0;
+                double lowOrbitLimbPeakBlue = 0.0;
+                for (int limbRow = 90; limbRow <= 99; ++limbRow) {
+                    const auto limbStrip = measureSurfacePatchColor(*lowOrbitAntiSolarLimbFrame, 140, limbRow, 40, 1);
+                    lowOrbitLimbPeakBlue = std::max(lowOrbitLimbPeakBlue, limbStrip.meanBlue);
+                    if (limbStrip.meanBlue > 20.0) {
+                        lowOrbitLimbMaximumRedOverBlue =
+                            std::max(lowOrbitLimbMaximumRedOverBlue, limbStrip.meanRed / limbStrip.meanBlue);
+                    }
+                }
+                const auto lowOrbitHorizonRow98 = measureSurfacePatchColor(*lowOrbitAntiSolarLimbFrame, 140, 98, 40, 1);
+                const auto lowOrbitHorizonRow99 = measureSurfacePatchColor(*lowOrbitAntiSolarLimbFrame, 140, 99, 40, 1);
+                const auto lowOrbitHorizonRow100 =
+                    measureSurfacePatchColor(*lowOrbitAntiSolarLimbFrame, 140, 100, 40, 1);
+                const double lowOrbitHorizonStepJump =
+                    std::abs(lowOrbitHorizonRow100.meanLuminance - lowOrbitHorizonRow99.meanLuminance);
+                const auto fourteenKilometerAboveHorizon =
+                    measureSurfacePatchColor(*fourteenKilometerLimbFrame, 140, 99, 40, 1);
+                const auto fourteenKilometerBelowHorizon =
+                    measureSurfacePatchColor(*fourteenKilometerLimbFrame, 140, 100, 40, 1);
+                const double fourteenKilometerHorizonJump = std::max(
+                    {std::abs(fourteenKilometerBelowHorizon.meanRed - fourteenKilometerAboveHorizon.meanRed),
+                     std::abs(fourteenKilometerBelowHorizon.meanGreen - fourteenKilometerAboveHorizon.meanGreen),
+                     std::abs(fourteenKilometerBelowHorizon.meanBlue - fourteenKilometerAboveHorizon.meanBlue)});
+                const auto climbBelowFifteenPatch = measureSurfacePatchColor(*climbBelowFifteenFrame, 140, 96, 40, 4);
+                const auto climbAboveFifteenPatch = measureSurfacePatchColor(*climbAboveFifteenFrame, 140, 96, 40, 4);
+                const double climbFifteenKilometerDelta =
+                    std::max({std::abs(climbAboveFifteenPatch.meanRed - climbBelowFifteenPatch.meanRed),
+                              std::abs(climbAboveFifteenPatch.meanGreen - climbBelowFifteenPatch.meanGreen),
+                              std::abs(climbAboveFifteenPatch.meanBlue - climbBelowFifteenPatch.meanBlue)});
                 const double opaqueSunCoreLuminance =
                     measureSurfacePatchColor(*opaqueOvercastSunFrame, 159, 99, 3, 3).meanLuminance;
                 const double opaqueSunRingLuminance =
@@ -1049,6 +1151,8 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                     "stars=(vac=%d ecl=%d day=%d opaqueNight=%d) opaqueSunGhost=%.2f "
                     "cloudTopCross=(belowL=%.1f aboveL=%.1f) secondSpanOnset=%.2f "
                     "cloudInnerTan=(inSig=%.1f inColMaxRgbDelta=%.2f) "
+                    "lowOrbitLimb=(peakB=%.1f maxR/B=%.2f horRows=%.1f,%.1f,%.1f jump=%.1f hor14kmJump=%.1f "
+                    "climb15kmDelta=%.1f discStars=%d) "
                     "skyGpu1440=(clear=%.3fms modern=%.3fms hadean=%.3fms) zeroDiscL=%.1f "
                     "cpuSunT=(%.4f,%.4f,%.4f)\n",
                     sunsetTerrainPatch.meanRed, sunsetTerrainPatch.meanGreen, sunsetTerrainPatch.meanBlue,
@@ -1069,9 +1173,13 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                     vacuumStarSpikeCount, eclipseStarSpikeCount, daytimeModernStarSpikeCount,
                     opaqueOvercastNightStarSpikeCount, opaqueSunDiscGhostExcess, cloudTopBelowPatch.meanLuminance,
                     cloudTopAbovePatch.meanLuminance, elevatedSecondSpanStepExcess, cloudInnerActiveSignalDelta,
-                    cloudInnerPerColumnMaximumDelta, clearSkyMillisecondsPerFrame, modernCloudySkyMillisecondsPerFrame,
-                    hadeanCloudySkyMillisecondsPerFrame, zeroDiscPatch.meanLuminance, cpuSunsetTransmittance.x,
-                    cpuSunsetTransmittance.y, cpuSunsetTransmittance.z);
+                    cloudInnerPerColumnMaximumDelta, lowOrbitLimbPeakBlue, lowOrbitLimbMaximumRedOverBlue,
+                    lowOrbitHorizonRow98.meanLuminance, lowOrbitHorizonRow99.meanLuminance,
+                    lowOrbitHorizonRow100.meanLuminance, lowOrbitHorizonStepJump, fourteenKilometerHorizonJump,
+                    climbFifteenKilometerDelta, lowOrbitSolidDiscStarSpikeCount, clearSkyMillisecondsPerFrame,
+                    modernCloudySkyMillisecondsPerFrame, hadeanCloudySkyMillisecondsPerFrame,
+                    zeroDiscPatch.meanLuminance, cpuSunsetTransmittance.x, cpuSunsetTransmittance.y,
+                    cpuSunsetTransmittance.z);
 
                 const auto isZeroThermalRadiance =
                     [](const render::world::AtmosphericOpticalUniforms& optics) noexcept {
@@ -1166,7 +1274,10 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                     opaqueSunDiscGhostExcess < 1.5 &&
                     std::abs(cloudTopAbovePatch.meanLuminance - cloudTopBelowPatch.meanLuminance) < 3.0 &&
                     elevatedSecondSpanStepExcess < 2.5 && cloudInnerActiveSignalDelta >= 5.0 &&
-                    cloudInnerPerColumnMaximumDelta < 3.5 && modernCloudySkyMillisecondsPerFrame < 4.5 &&
+                    cloudInnerPerColumnMaximumDelta < 3.5 && lowOrbitLimbPeakBlue > 90.0 &&
+                    lowOrbitLimbMaximumRedOverBlue < 0.92 && lowOrbitHorizonStepJump < 16.0 &&
+                    fourteenKilometerHorizonJump < 16.0 && climbFifteenKilometerDelta < 4.0 &&
+                    lowOrbitSolidDiscStarSpikeCount == 0 && modernCloudySkyMillisecondsPerFrame < 4.5 &&
                     hadeanCloudySkyMillisecondsPerFrame < 4.5 &&
                     vacuumOptics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry.z == 0.0f &&
                     pureCarbonDioxideOptics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry.z == 0.0f &&

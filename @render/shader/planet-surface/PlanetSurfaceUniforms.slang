@@ -56,6 +56,7 @@ struct PlanetSurfaceSkyUniforms {
     float4 worldLookAndExposure;
     float4 worldRight;
     float4 worldUp;
+    // xyz: observer position relative to planet center (m), w: minimum solid-terrain occluder radius (m, <= planetRadius).
     float4 observerPositionMeters;
     // x: surfacePressureScale (0.0 for airless Year-0 world), y: scaleHeightMeters, z: planetRadiusMeters,
     // w: linear HDR radiance output (>0.5).

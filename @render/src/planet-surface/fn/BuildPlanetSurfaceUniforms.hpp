@@ -25,7 +25,7 @@ namespace derivean::render::world {
 [[nodiscard]] PlanetSurfaceSkyUniforms buildPlanetSurfaceSkyUniforms(
     const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceExplorerView& view,
     const glm::dvec3& viewUp, double radiusMeters, float tangentHalfAngle, float aspectRatio,
-    const SpaceSkyLayout& skyLayout, const PlanetSurfaceDrawOptions& options,
-    float cameraExposureScale = 0.94f) noexcept;
+    const SpaceSkyLayout& skyLayout, const PlanetSurfaceDrawOptions& options, float cameraExposureScale = 0.94f,
+    const engine::surfaceExplorer::SurfaceRelief* relief = nullptr) noexcept;
 
 } // namespace derivean::render::world

@@ -262,7 +262,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
 
     PlanetSurfaceSkyUniforms sky =
         buildPlanetSurfaceSkyUniforms(explorer, view, viewUp, radiusMeters, tangentHalfAngle, aspectRatio, skyLayout,
-                                      options, lastCameraExposureScale_);
+                                      options, lastCameraExposureScale_, relief);
     const std::uint32_t resolvedDepthWidthPixels =
         options.depthTargetWidthPixels > 0U
             ? options.depthTargetWidthPixels
