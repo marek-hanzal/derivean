@@ -37,7 +37,7 @@ float4 fragmentMain(PlanetSurfaceSkyVertexOutput input) : SV_Target {
 
         const VolumetricCloudSample cloudSample = evaluateVolumetricCloudDeck3D(
             viewDirectionUnit, sunDirectionUnit, solarLuminosityScale, observerPositionMeters, planetRadiusMeters,
-            densityScaleHeightMeters, solarAngularRadiusRadians, uniforms.atmosphericOptics,
+            densityScaleHeightMeters, solarAngularRadiusRadians, uniforms.atmosphericOptics, input.clipPosition.xy,
             uniforms.layout.eclipseGeometry, enableLunarEclipse
         );
         const HighCirrusDualCrossingSample cirrusSample = evaluateHighCirrusCloudSheet(
@@ -64,21 +64,24 @@ float4 fragmentMain(PlanetSurfaceSkyVertexOutput input) : SV_Target {
         );
     }
 
-    // Evaluate space sky AFTER atmosphere & clouds: skip completely under opaque thick atmospheres / overcast, and
-    // use Sun+Moon-only fast path in bright daytime when faint starlight is >500x below scattered sky luminance.
+    // Evaluate space sky AFTER atmosphere & clouds: the night-calibrated starfield and Milky Way are smoothly washed
+    // out as sunlit atmospheric inscatter rises through nautical/civil twilight [0.003, 0.025] (vacuum, night, and
+    // total eclipse keep full visibility; daytime sky—including deep blue zenith—switches onto the fast Sun+Moon path).
     const float maximumTransmittance = max(totalTransmittance.x, max(totalTransmittance.y, totalTransmittance.z));
     float3 spaceSkyRadiance = float3(0.0, 0.0, 0.0);
     if (maximumTransmittance >= 1.0e-7) {
         const float skyInscatterLuminance = dot(totalInscatter, float3(0.2126, 0.7152, 0.0722));
-        if (atmospherePressureScale > 0.0 && skyInscatterLuminance > 0.15 &&
-            maximumTransmittance * 0.05 < skyInscatterLuminance * 0.002) {
+        const float starVisibility = atmospherePressureScale > 0.0
+            ? (1.0 - smoothstep(0.003, 0.025, skyInscatterLuminance))
+            : 1.0;
+        if (starVisibility <= 0.0) {
             spaceSkyRadiance = evaluateDaytimeSunAndMoonSky(
                 input.worldRay, rightRayStep, downRayStep, uniforms.layout,
                 sunHeightAboveHorizonRadians, observerUpDirection);
         } else {
             spaceSkyRadiance = evaluateSpaceSky(
                 input.worldRay, rightRayStep, downRayStep, uniforms.layout,
-                sunHeightAboveHorizonRadians, observerUpDirection);
+                sunHeightAboveHorizonRadians, observerUpDirection, starVisibility);
         }
     }
 

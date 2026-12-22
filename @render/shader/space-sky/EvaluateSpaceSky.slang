@@ -163,40 +163,45 @@ float3 evaluateSolarDiscAndCorona(float3 unnormalizedRay, float3 rightRayStep, f
 
 float3 compositeSpaceSky(float3 unnormalizedRay, float3 rightRayStep, float3 downRayStep,
     float pixelAngle, MoonDiscSample moon, SpaceSkyLayout layout, float sunHeightAboveHorizonRadians = skyPi,
-    float3 horizonUpDirection = float3(0.0)) {
+    float3 horizonUpDirection = float3(0.0), float starVisibility = 1.0) {
     const float3 direction = normalize(unnormalizedRay);
-    const float3 galacticDirection = projectSkyDirectionToGalactic(direction, layout);
-    const float galacticLengthSquared = dot(galacticDirection, galacticDirection);
-    const float3 unitGalacticDirection =
-        galacticLengthSquared > 1.0e-6 ? (galacticDirection * rsqrt(galacticLengthSquared)) : float3(1.0, 0.0, 0.0);
-    const BakedMilkyWaySample milkyWay = sampleComputedMilkyWay(unitGalacticDirection);
-    float3 background = float3(0.0014, 0.0018, 0.0026) + milkyWay.radiance;
-    background += evaluateDeepSkyObjects(unitGalacticDirection, pixelAngle);
-    const ConstellationBrightStarSample constellationStars =
-        evaluateConstellationBrightStars(unitGalacticDirection, pixelAngle);
-    background += constellationStars.radiance;
-    background += 0.68 * (1.0 - constellationStars.proceduralSuppression) * evaluateSiderealStarfield(
-        projectSkyDirectionToGalactic(unnormalizedRay, layout),
-        projectSkyDirectionToGalactic(rightRayStep, layout),
-        projectSkyDirectionToGalactic(downRayStep, layout),
-        milkyWay.galacticStarDensityWeight,
-        milkyWay.dustTransmittance);
-    if (layout.solarSystem.supernovaGalacticDirectionAndIntensity.w > 0.0) {
-        background += evaluateGalacticSupernova(unitGalacticDirection, pixelAngle, layout.solarSystem);
+    const float clampedStarVisibility = saturate(starVisibility);
+    float3 background = float3(0.0, 0.0, 0.0);
+    if (clampedStarVisibility > 0.0) {
+        const float3 galacticDirection = projectSkyDirectionToGalactic(direction, layout);
+        const float galacticLengthSquared = dot(galacticDirection, galacticDirection);
+        const float3 unitGalacticDirection =
+            galacticLengthSquared > 1.0e-6 ? (galacticDirection * rsqrt(galacticLengthSquared)) : float3(1.0, 0.0, 0.0);
+        const BakedMilkyWaySample milkyWay = sampleComputedMilkyWay(unitGalacticDirection);
+        background = float3(0.0014, 0.0018, 0.0026) + milkyWay.radiance;
+        background += evaluateDeepSkyObjects(unitGalacticDirection, pixelAngle);
+        const ConstellationBrightStarSample constellationStars =
+            evaluateConstellationBrightStars(unitGalacticDirection, pixelAngle);
+        background += constellationStars.radiance;
+        background += 0.68 * (1.0 - constellationStars.proceduralSuppression) * evaluateSiderealStarfield(
+            projectSkyDirectionToGalactic(unnormalizedRay, layout),
+            projectSkyDirectionToGalactic(rightRayStep, layout),
+            projectSkyDirectionToGalactic(downRayStep, layout),
+            milkyWay.galacticStarDensityWeight,
+            milkyWay.dustTransmittance);
+        if (layout.solarSystem.supernovaGalacticDirectionAndIntensity.w > 0.0) {
+            background += evaluateGalacticSupernova(unitGalacticDirection, pixelAngle, layout.solarSystem);
+        }
+        background += evaluateZodiacalLight(direction, layout.sunDirectionAndIrradianceScale.xyz, layout.solarSystem);
+        if (layout.solarSystem.cometDustTailAxisAndIntensity.w > 0.0) {
+            background += evaluatePeriodicGreatComet(direction, pixelAngle, layout.solarSystem);
+        }
+        background += evaluateSolarSystemPlanets(direction, pixelAngle, layout.solarSystem);
+        background *= clampedStarVisibility;
     }
-    background += evaluateZodiacalLight(direction, layout.sunDirectionAndIrradianceScale.xyz, layout.solarSystem);
-    if (layout.solarSystem.cometDustTailAxisAndIntensity.w > 0.0) {
-        background += evaluatePeriodicGreatComet(direction, pixelAngle, layout.solarSystem);
-    }
-    background += evaluateSolarSystemPlanets(direction, pixelAngle, layout.solarSystem);
 
     return lerp(background, moon.radiance, moon.coverage) + evaluateSolarDiscAndCorona(
         unnormalizedRay, rightRayStep, downRayStep, direction, pixelAngle, moon.coverage, layout,
         sunHeightAboveHorizonRadians, horizonUpDirection);
 }
 
-// Fast bright-daytime path evaluating only Moon disc and Solar photosphere/glare/corona when faint stars and Milky Way
-// are physically overwhelmed by bright sunlit atmospheric scattering (> 500:1 luminance ratio).
+// Fast bright-daytime path evaluating only Moon disc and Solar photosphere/glare/corona once atmospheric inscatter
+// reaches full daylight luminance (skyInscatterLuminance >= 0.025, where starVisibility == 0.0 identically).
 float3 evaluateDaytimeSunAndMoonSky(float3 unnormalizedRay, float3 rightRayStep, float3 downRayStep,
     SpaceSkyLayout layout, float sunHeightAboveHorizonRadians = skyPi, float3 horizonUpDirection = float3(0.0)) {
     const float3 direction = normalize(unnormalizedRay);
@@ -208,9 +213,9 @@ float3 evaluateDaytimeSunAndMoonSky(float3 unnormalizedRay, float3 rightRayStep,
 }
 
 float3 evaluateSpaceSky(float3 unnormalizedRay, float3 rightRayStep, float3 downRayStep, SpaceSkyLayout layout,
-    float sunHeightAboveHorizonRadians = skyPi, float3 horizonUpDirection = float3(0.0)) {
+    float sunHeightAboveHorizonRadians = skyPi, float3 horizonUpDirection = float3(0.0), float starVisibility = 1.0) {
     const float pixelAngle = max(length(rightRayStep), length(downRayStep)) / length(unnormalizedRay);
     const MoonDiscSample moon = evaluateMoonDisc(normalize(unnormalizedRay), pixelAngle, layout);
     return compositeSpaceSky(unnormalizedRay, rightRayStep, downRayStep, pixelAngle, moon, layout,
-        sunHeightAboveHorizonRadians, horizonUpDirection);
+        sunHeightAboveHorizonRadians, horizonUpDirection, starVisibility);
 }
