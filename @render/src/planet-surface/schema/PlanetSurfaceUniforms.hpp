@@ -38,8 +38,12 @@ struct alignas(16) PlanetSurfaceUniforms {
     //      cascade blending invariant to local chart reanchoring, w: reserved.
     glm::vec4 cascadeAnchorSurfacePointAndReserved{};
     AtmosphericOpticalUniforms atmosphericOptics{};
+    // Orthonormal chart-to-world basis vectors (explorer east, up, south) for planetary-coherent cloud shadows.
+    glm::vec4 chartEastWorldAndReserved{1.0f, 0.0f, 0.0f, 0.0f};
+    glm::vec4 chartUpWorldAndReserved{0.0f, 1.0f, 0.0f, 0.0f};
+    glm::vec4 chartSouthWorldAndReserved{0.0f, 0.0f, 1.0f, 0.0f};
 };
 
-static_assert(sizeof(PlanetSurfaceUniforms) == 592U);
+static_assert(sizeof(PlanetSurfaceUniforms) == 640U);
 
 } // namespace derivean::render::world

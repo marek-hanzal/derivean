@@ -169,8 +169,9 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
 
     const float horizontalSkyVisibility = saturate(horizontalSkyVisibilitySum * 0.125);
     const float verticalSkyVisibility = saturate(verticalSkyVisibilitySum * 0.125);
+    // Exact 8-azimuth average preserves the 2*pi-hemisphere white-furnace limit (packedBounceIrradiance <= 1.0 * L_out).
     const float3 packedBounceIrradiance =
-        min(bounceIrradianceSum * (1.45 * 0.125), float3(maximumHalfFloatRadiance));
+        min(bounceIrradianceSum * 0.125, float3(maximumHalfFloatRadiance));
     const float3 meanBounceDirection = bounceTotalFluxScalar > 1.0e-6
         ? clamp(bounceDirectionFluxSum / bounceTotalFluxScalar, float3(-1.0), float3(1.0))
         : float3(0.0, 0.0, 0.0);

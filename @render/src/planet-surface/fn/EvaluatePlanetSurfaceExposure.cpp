@@ -1,9 +1,13 @@
+// Cohesive planet-surface camera exposure metering and temporal adaptation (298 lines): integrates horizon-aware
+// solid-angle luminance over ground relief, physical atmospheric solar attenuation, diffuse sky-dome irradiance,
+// and lower-boundary magma thermal underglow, then advances exposure adaptation across frame deltas.
 #include "planet-surface/fn/EvaluatePlanetSurfaceExposure.hpp"
 
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 #include "world/fn/ComputeAtmosphericOpticalUniforms.hpp"
+#include "world/fn/ComputeSurfaceDirectSunTransmittance.hpp"
 #include "world/fn/PhysicalCameraExposure.hpp"
 
 #include <algorithm>
@@ -73,23 +77,60 @@ float evaluatePlanetSurfaceCameraExposure(
                                                                   skyLayout.sunDirectionAndIrradianceScale.z});
     const double solarIrradianceScale = std::max(0.0, static_cast<double>(skyLayout.sunDirectionAndIrradianceScale.w));
 
-    // Include atmospheric lower-boundary thermal underglow in sky metering so incandescent magma-ocean skies
-    // (T > 550 K) stop down smoothly without clipping to white; strictly 0.0 for cold or airless worlds.
+    // Include atmospheric lower-boundary thermal underglow and thick-atmosphere solar attenuation in metering so
+    // incandescent magma-ocean skies (T > 550 K) stop down smoothly without clipping and 65-171 bar Hadean/Venusian
+    // overcast surfaces expose cleanly instead of assuming unattenuated vacuum sunlight; strictly vacuum-identical at
+    // 0.
     double atmosphericSkyThermalLuminance = 0.0;
+    double atmosphericDirectSunTransmission = 1.0;
+    double atmosphericDiffuseSkyIrradiance = 0.0;
     if (options.daylightEnabled && options.surfaceAtmosphericPressureScale > 0.0f) {
         const auto resolvedOptics =
             resolveAtmosphericOpticalUniforms(options.surfaceAtmosphericPressureScale, options.atmosphericOptics);
+        const glm::vec3 rayleigh =
+            glm::max(glm::vec3(resolvedOptics.rayleighOpticalDepthAndMieAsymmetry), glm::vec3{0.0f});
+        const glm::vec3 mie = glm::max(glm::vec3(resolvedOptics.mieOpticalDepthAndMultiScatterWeight), glm::vec3{0.0f});
+        const glm::vec3 absorption =
+            glm::max(glm::vec3(resolvedOptics.absorptionOpticalDepthAndSkyIrradianceBoost), glm::vec3{0.0f});
+        const float groundFogExtinctionPerMeter =
+            std::max(0.0f, resolvedOptics.lowerBoundaryThermalRadianceAndFogExtinction.w);
+        const float groundFogScaleHeightMeters = std::max(250.0f, resolvedOptics.groundFogAlbedoAndScaleHeightMeters.w);
+        const float groundFogVerticalOpticalDepth = groundFogExtinctionPerMeter * groundFogScaleHeightMeters;
+        const glm::vec3 groundFogAlbedo =
+            glm::max(glm::vec3(resolvedOptics.groundFogAlbedoAndScaleHeightMeters), glm::vec3{0.0f});
+        const glm::vec3 extinction = rayleigh + mie + glm::vec3{groundFogVerticalOpticalDepth} + absorption;
+        const float multiScatterWeight = std::clamp(resolvedOptics.mieOpticalDepthAndMultiScatterWeight.w, 0.0f, 1.0f);
+        const float mieAsymmetry = std::clamp(resolvedOptics.rayleighOpticalDepthAndMieAsymmetry.w, 0.0f, 0.95f);
+        const float cloudCoverage = std::clamp(resolvedOptics.cloudDeckAltitudeCoverageAndExtinction.z, 0.0f, 1.0f);
+        const double nadirSunCosine = std::max(0.0, glm::dot(nadirWorldDirection, sunDirectionUnit));
+        const double safeScaleHeightMeters = std::max(static_cast<double>(options.atmosphericScaleHeightMeters), 100.0);
+        const double solarRadiusRadians =
+            std::asin(std::clamp(static_cast<double>(skyLayout.solarDiscAndEclipseModes.x), 0.0, 1.0));
+        const glm::vec4 directSunRgb = computeSurfaceDirectSunTransmittanceRgb(
+            nadirWorldDirection * (planetRadiusMeters + referenceGroundElevationMeters), sunDirectionUnit,
+            planetRadiusMeters, safeScaleHeightMeters, options.surfaceAtmosphericPressureScale, solarRadiusRadians,
+            resolvedOptics);
+        const double cloudMeanTransmission = 1.0 - 0.55 * static_cast<double>(cloudCoverage);
+        atmosphericDirectSunTransmission =
+            std::clamp(computeRec709LinearLuminance(glm::vec3(directSunRgb)) * cloudMeanTransmission, 0.0, 1.0);
+        const glm::vec3 transportOpticalDepth =
+            rayleigh + mie * (1.0f - mieAsymmetry) + glm::vec3{groundFogVerticalOpticalDepth * (1.0f - mieAsymmetry)};
+        const double meanTransport =
+            (static_cast<double>(transportOpticalDepth.x) + static_cast<double>(transportOpticalDepth.y) +
+             static_cast<double>(transportOpticalDepth.z)) /
+            3.0;
+        const double twoStreamTransmission =
+            std::min(1.0, (1.0 + 1.5 * nadirSunCosine) / (1.0 + 0.75 * std::max(meanTransport, 0.0)));
+        const double skyIrradianceBoost =
+            std::max(0.0, static_cast<double>(resolvedOptics.absorptionOpticalDepthAndSkyIrradianceBoost.w));
+        atmosphericDiffuseSkyIrradiance = static_cast<double>(multiScatterWeight) * skyIrradianceBoost *
+                                          twoStreamTransmission * (0.18 + 0.55 * nadirSunCosine) * solarIrradianceScale;
+
         const glm::vec3 lowerThermalRadiance =
             glm::max(glm::vec3(resolvedOptics.lowerBoundaryThermalRadianceAndFogExtinction), glm::vec3{0.0f});
         if (std::max({lowerThermalRadiance.x, lowerThermalRadiance.y, lowerThermalRadiance.z}) > 1.0e-5f) {
-            const glm::vec3 rayleigh =
-                glm::max(glm::vec3(resolvedOptics.rayleighOpticalDepthAndMieAsymmetry), glm::vec3{0.0f});
-            const glm::vec3 mie =
-                glm::max(glm::vec3(resolvedOptics.mieOpticalDepthAndMultiScatterWeight), glm::vec3{0.0f});
-            const glm::vec3 absorption =
-                glm::max(glm::vec3(resolvedOptics.absorptionOpticalDepthAndSkyIrradianceBoost), glm::vec3{0.0f});
-            const glm::vec3 extinction = rayleigh + mie + absorption;
-            const glm::vec3 singleScatterAlbedo = (rayleigh + mie) / glm::max(extinction, glm::vec3{1.0e-6f});
+            const glm::vec3 singleScatterAlbedo = (rayleigh + mie + groundFogAlbedo * groundFogVerticalOpticalDepth) /
+                                                  glm::max(extinction, glm::vec3{1.0e-6f});
             const double meanExtinction = (static_cast<double>(extinction.x) + static_cast<double>(extinction.y) +
                                            static_cast<double>(extinction.z)) /
                                           3.0;
@@ -136,9 +177,13 @@ float evaluatePlanetSurfaceCameraExposure(
 
         const double sunCosine = std::max(0.0, glm::dot(hitWorldDirection, sunDirectionUnit));
         const double reflectedIrradiance =
-            options.daylightEnabled ? (0.036 + 1.15 * sunCosine * solarIrradianceScale) : 0.036;
+            options.daylightEnabled
+                ? (0.036 + 1.15 * sunCosine * solarIrradianceScale * atmosphericDirectSunTransmission +
+                   atmosphericDiffuseSkyIrradiance)
+                : 0.036;
         const double reflectedLuminance = computeRec709LinearLuminance(sample.matteAlbedoRgb) * reflectedIrradiance;
-        const double emissionLuminance = computePhysicalBlackbodyLinearLuminance(renderedTemperatureKelvin);
+        const double emissionLuminance = computePhysicalBlackbodyLinearLuminance(renderedTemperatureKelvin) *
+                                         static_cast<double>(referenceSilicateThermalEmissivity);
         return reflectedLuminance + emissionLuminance;
     };
 

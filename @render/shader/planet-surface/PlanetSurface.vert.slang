@@ -53,8 +53,9 @@ float3 resolveSurfaceEmissionRadiance(float surfaceTemperatureKelvin) {
             : min(effectiveTemperatureKelvin, uniforms.ambientMoltenSkinParameters.y);
         effectiveTemperatureKelvin = lerp(effectiveTemperatureKelvin, cooledTargetKelvin, meltWeight * superheatRelease);
     }
-    return effectiveTemperatureKelvin > 0.0 ? computePhysicalBlackbodyLinearColor(effectiveTemperatureKelvin) :
-        float3(0.0);
+    return effectiveTemperatureKelvin > 0.0
+        ? (computePhysicalBlackbodyLinearColor(effectiveTemperatureKelvin) * referenceSilicateThermalEmissivity)
+        : float3(0.0);
 }
 
 float3 projectChart(float2 chartMeters, float radiusMeters) {

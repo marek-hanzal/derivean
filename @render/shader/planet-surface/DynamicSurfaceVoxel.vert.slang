@@ -89,8 +89,9 @@ DynamicSurfaceVoxelVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID, 
     output.surfaceOffsetFromEyeMeters = eyeRelativePositionMeters;
     output.planetCenteredPosition = chartPointMeters / planetRadiusMeters + float3(0.0, 1.0, 0.0);
     output.matteAlbedoAndSeed = float4(max(albedoAndTemperature.xyz, float3(0.0, 0.0, 0.0)), seedAndReserved.x);
-    output.emissionRadianceAndTemperature =
-        float4(computePhysicalBlackbodyLinearColor(albedoAndTemperature.w), albedoAndTemperature.w);
+    output.emissionRadianceAndTemperature = float4(
+        computePhysicalBlackbodyLinearColor(albedoAndTemperature.w) * referenceSilicateThermalEmissivity,
+        albedoAndTemperature.w);
     output.localFaceUv = corner * 0.5 + 0.5;
     output.faceAxis = faceIndex / 2u;
     return output;

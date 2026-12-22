@@ -1,4 +1,4 @@
-// Finite-thickness thin-shell high-altitude freezing-tropopause ice-crystal cirrus sheet (242 lines):
+// Finite-thickness thin-shell high-altitude freezing-tropopause ice-crystal cirrus sheet (249 lines):
 // models wind-sheared jet-stream fibrous cirrus & cirrocumulus wavelets above the low cloud deck on temperate humid
 // planets (strictly 0.0 in vacuum, dry CO2, hot Hadean steam > 345 K, or silicate vapor). Uses exact concentric
 // thin-shell intersection ([R_c - 400 m, R_c + 400 m]) with shared total grazing cap (vanishing smoothly to 0 at
@@ -104,11 +104,12 @@ VolumetricCloudSample evaluateHighCirrusShellCrossing(
         );
     }
     const float3 cirrusSunlight = (solarLuminosityScale > 0.0 && lunarSolarVisibility > 0.0)
-        ? (solarLuminosityScale * lunarSolarVisibility * atmosphericShellSunTransmittance(
-              hitPosition, hitRadiusSquared, exp(-hitAltitudeMeters * inverseScaleHeight),
-              exp(-hitAltitudeMeters * inverseMieScaleHeight), sunDirectionUnit, solarAngularRadiusRadians,
-              planetRadiusMeters, atmosphereRadiusMeters, safeScaleHeightMeters, mieScaleHeightRatio, physicalRayleigh,
-              physicalMieAndAbsorption))
+        ? (referenceSolarIrradianceScale * solarLuminosityScale * lunarSolarVisibility *
+           atmosphericShellSunTransmittance(
+               hitPosition, hitRadiusSquared, exp(-hitAltitudeMeters * inverseScaleHeight),
+               exp(-hitAltitudeMeters * inverseMieScaleHeight), sunDirectionUnit, solarAngularRadiusRadians,
+               planetRadiusMeters, atmosphereRadiusMeters, safeScaleHeightMeters, mieScaleHeightRatio, physicalRayleigh,
+               physicalMieAndAbsorption, true, 0.0, 1200.0))
         : float3(0.0, 0.0, 0.0);
 
     const float cirrusSolarZenith = dot(hitUnitDirection, sunDirectionUnit);
@@ -120,7 +121,8 @@ VolumetricCloudSample evaluateHighCirrusShellCrossing(
     const float3 cirrusAlbedo = float3(0.97, 0.98, 1.00);
     const float3 scatteredRadiance = cirrusAlbedo * (
         cirrusSunlight * cirrusPhase +
-        skyAmbientTint * twilightCoolShift * (0.16 * diffuseSolarVisibility * solarLuminosityScale)
+        skyAmbientTint * twilightCoolShift *
+            (0.16 * diffuseSolarVisibility * referenceSolarIrradianceOverPi * solarLuminosityScale)
     );
 
     sample.radiance = scatterOpacity * scatteredRadiance;
@@ -144,8 +146,10 @@ HighCirrusDualCrossingSample evaluateHighCirrusCloudSheet(
     result.farCrossing = result.nearCrossing;
 
     const float cirrusAltitudeMeters = optics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry.x;
-    const float cirrusOpticalDepthPeak = max(optics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry.y, 0.0);
     const float cirrusCoverage = saturate(optics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry.z);
+    const float cirrusCoverageFade = smoothstep(0.0, 0.05, cirrusCoverage);
+    const float cirrusOpticalDepthPeak =
+        max(optics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry.y, 0.0) * cirrusCoverageFade;
     if (cirrusCoverage <= 1.0e-4 || cirrusAltitudeMeters <= 500.0 || cirrusOpticalDepthPeak <= 1.0e-5) {
         return result;
     }
@@ -209,18 +213,19 @@ HighCirrusDualCrossingSample evaluateHighCirrusCloudSheet(
     const float firstPathFactor = (firstSpanMeters / cirrusShellThicknessMeters) * sharedCapScale;
     const float secondPathFactor = (secondSpanMeters / cirrusShellThicknessMeters) * sharedCapScale;
 
-    // Properly 4*pi-normalized ice-crystal dual-lobe scattering phase: blazing gold-crimson forward aureole toward
-    // the setting/rising Sun plus rich scarlet-rose illumination across overhead and anti-solar twilight skies.
+    // Properly 4*pi-normalized ice-crystal dual-lobe scattering phase (spherical integral <= 1.0, mean <= 1/(4*pi)):
+    // blazing gold-crimson forward aureole toward the setting/rising Sun plus scarlet-rose overhead twilight wisps.
     const float cosineScatteringAngle = clamp(dot(viewDirectionUnit, sunDirectionUnit), -1.0, 1.0);
     const float forwardAsymmetry = clamp(optics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry.w, 0.50, 0.85);
     const float forwardSquared = forwardAsymmetry * forwardAsymmetry;
-    const float forwardLobe = (1.0 - forwardSquared) /
-        (4.0 * 3.14159265 * pow(max(1.0 + forwardSquared - 2.0 * forwardAsymmetry * cosineScatteringAngle, 1.0e-3), 1.5));
+    const float forwardLobe = (1.0 - forwardSquared) * atmosphericInverseFourPi /
+        pow(max(1.0 + forwardSquared - 2.0 * forwardAsymmetry * cosineScatteringAngle, 1.0e-3), 1.5);
     const float backAsymmetry = -0.18;
     const float backSquared = backAsymmetry * backAsymmetry;
-    const float backLobe = (1.0 - backSquared) /
-        (4.0 * 3.14159265 * pow(max(1.0 + backSquared - 2.0 * backAsymmetry * cosineScatteringAngle, 1.0e-3), 1.5));
-    const float cirrusPhase = min(lerp(backLobe, forwardLobe, 0.68) * 12.5663706, 6.2) * 0.60 + 0.70;
+    const float backLobe = (1.0 - backSquared) * atmosphericInverseFourPi /
+        pow(max(1.0 + backSquared - 2.0 * backAsymmetry * cosineScatteringAngle, 1.0e-3), 1.5);
+    const float directionalCirrusPhase = min(lerp(backLobe, forwardLobe, 0.68), 6.2 * atmosphericInverseFourPi);
+    const float cirrusPhase = lerp(atmosphericInverseFourPi, directionalCirrusPhase, 0.60);
 
     if (firstSpanMeters > 1.0e-3) {
         result.nearCrossing = evaluateHighCirrusShellCrossing(

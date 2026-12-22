@@ -6,6 +6,7 @@
 #include "planet-surface/SurfaceVoxelGrid.slang"
 #include "world/CameraDisplayTransform.slang"
 #include "world/SkyAtmosphericShell.slang"
+#include "world/VolumetricCloudShell.slang"
 
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<PlanetSurfaceUniforms> uniforms : register(b0, space3);
@@ -70,6 +71,14 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
             clipmapOuterFadeWeight,
             baseClipmapRingIndex
         );
+        // Fast analytic planetary cloud-deck shadow attenuation (2-octave macro weather lookup, zero raymarch loop,
+        // coherent with both sky volumetric clouds and orbital ThermalGlobe cloud shadows).
+        if (uniforms.solarIrradianceAndLightingOptions.z > 0.0) {
+            sunlight *= evaluateSurfaceChartCloudShadow(
+                radialUp, sunDirection, uniforms.chartEastWorldAndReserved.xyz, uniforms.chartUpWorldAndReserved.xyz,
+                uniforms.chartSouthWorldAndReserved.xyz, planetRadiusMeters, surfaceElevationMeters,
+                uniforms.atmosphericOptics);
+        }
     }
 
     // Physical direct Moonlight (strictly matte Lambertian, scaled by phase & inverse-square orbital distance).
@@ -162,7 +171,8 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
             : float3(0.0, 0.0, 0.0);
     const float3 directAndSkyIrradiance = daylightEnabled
         ? (float3(baseAmbientIrradiance + daylightSkyDomeIrradiance) +
-           directSunTransmittance * (1.15 * sunlight * uniforms.solarIrradianceAndLightingOptions.x) +
+           directSunTransmittance *
+               (referenceSolarIrradianceOverPi * sunlight * uniforms.solarIrradianceAndLightingOptions.x) +
            atmosphericSkyDomeBoost + directMoonIrradiance)
         : float3(baseAmbientIrradiance);
     const float3 flashlightIrradiance = evaluateSurfaceFlashlightIrradiance(

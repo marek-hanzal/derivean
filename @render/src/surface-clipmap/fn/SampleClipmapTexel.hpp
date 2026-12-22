@@ -108,7 +108,8 @@ inline void sampleSurfaceClipmapTexel(
 
     glm::vec3 emissionRadiance{0.0f, 0.0f, 0.0f};
     if (skinTemperatureKelvin >= surfaceClipmapEmissionMinimumTemperatureKelvin) {
-        emissionRadiance = computePhysicalBlackbodyLinearColor(static_cast<double>(skinTemperatureKelvin));
+        emissionRadiance = computePhysicalBlackbodyLinearColor(static_cast<double>(skinTemperatureKelvin)) *
+                           referenceSilicateThermalEmissivity;
     }
 
     destinationFourHalfs[0] =

@@ -2,9 +2,9 @@
 // quadrature with altitude-adapted Chapman limb scale, distance-ordered three-layer in-place cloud compositing,
 // Delta-Eddington magma-ocean underglow, C-infinity monotonic Eddington angular gradients, true two-stream spectral
 // downward diffuse penetration, directional warm-key/cool-fill surface lighting, and anisotropic volumetric ground
-// fog (715 lines).
-// References: Bruneton & Neyret (2008); Hillaire (2020); Chandrasekhar (1960); Eddington (1916); van de Hulst (1980)
-// (docs/credits.md).
+// fog (802 lines).
+// References: Bruneton & Neyret (2008); Hillaire (2020); Chandrasekhar (1960); Eddington (1916);
+// Meador & Weaver (1980); van de Hulst (1980) (docs/credits.md).
 #pragma once
 
 #include "eclipse-light/SolarDiscVisibility.slang"
@@ -26,9 +26,9 @@ float safeAtmosphericInverseHyperbolicSine(float value) {
     return value < 0.0 ? -magnitude : magnitude;
 }
 
-// Integrate molecular Rayleigh (x) and condensate Mie/absorption (y) normalized columns on one side of closest
-// approach. Quadratic spacing concentrates samples where air and condensate densities peak.
-float2 integrateAtmosphericHalfColumnDual(
+// Integrate molecular Rayleigh (x) and upper condensate Mie/absorption (y) normalized columns on one side of closest
+// approach. Quadratic spacing concentrates samples where densities peak.
+float2 integrateAtmosphericHalfColumn(
     float impactDistanceSquared, float startMeters, float endMeters, float planetRadiusMeters,
     float inverseRayleighScaleHeight, float inverseMieScaleHeight, bool includeMieColumn
 ) {
@@ -54,11 +54,36 @@ float2 integrateAtmosphericHalfColumnDual(
     return float2(rayleighColumn * inverseRayleighScaleHeight, mieColumn * inverseMieScaleHeight);
 }
 
+// C1-continuous analytic Chapman (1931) spherical-shell slant optical depth for shallow boundary-layer ground fog
+// (H_fog << R_p), avoiding a third exponential inside the 6-sample Rayleigh/Mie quadrature loop while keeping exact
+// symmetry across solarProjectionMeters == 0.0.
+float evaluateAnalyticFogSunOpticalDepth(
+    float sampleAltitudeMeters, float solarZenithCosine, float impactDistanceSquared, float solarProjectionMeters,
+    float planetRadiusMeters, float fogVerticalOpticalDepth, float safeFogScaleHeightMeters
+) {
+    if (fogVerticalOpticalDepth <= 1.0e-7) {
+        return 0.0;
+    }
+    const float inverseFogScaleHeight = 1.0 / safeFogScaleHeightMeters;
+    const float chapmanHorizonFactor = sqrt(0.5 * atmosphericPi * planetRadiusMeters * inverseFogScaleHeight);
+    const float fogDensity = exp(-sampleAltitudeMeters * inverseFogScaleHeight);
+    const float slantFactor =
+        chapmanHorizonFactor / (1.0 + chapmanHorizonFactor * abs(solarZenithCosine));
+    const float outwardOpticalDepth = fogVerticalOpticalDepth * fogDensity * slantFactor;
+    if (solarProjectionMeters >= 0.0) {
+        return outwardOpticalDepth;
+    }
+    const float lowestAltitudeMeters = max(0.0, sqrt(impactDistanceSquared) - planetRadiusMeters);
+    const float lowestFogDensity = exp(-lowestAltitudeMeters * inverseFogScaleHeight);
+    return max(outwardOpticalDepth,
+               2.0 * fogVerticalOpticalDepth * lowestFogDensity * chapmanHorizonFactor - outwardOpticalDepth);
+}
+
 float3 atmosphericShellSunTransmittance(
     float3 samplePositionMeters, float sampleRadiusSquared, float rayleighDensity, float mieDensity,
     float3 sunDirectionUnit, float solarAngularRadiusRadians, float planetRadiusMeters, float atmosphereRadiusMeters,
     float densityScaleHeightMeters, float mieScaleHeightRatio, float3 physicalRayleigh, float3 physicalMieAndAbsorption,
-    bool applyHorizonDiscMask = true
+    bool applyHorizonDiscMask = true, float groundFogExtinctionPerMeter = 0.0, float groundFogScaleHeightMeters = 1200.0
 ) {
     const float safeSampleRadiusSquared = max(sampleRadiusSquared, 1.0);
     const float sampleRadiusMeters = sqrt(safeSampleRadiusSquared);
@@ -79,6 +104,8 @@ float3 atmosphericShellSunTransmittance(
 
     const bool includeMieColumn =
         max(physicalMieAndAbsorption.x, max(physicalMieAndAbsorption.y, physicalMieAndAbsorption.z)) > 1.0e-7;
+    const float safeFogScaleHeightMeters = max(groundFogScaleHeightMeters, 250.0);
+    const float fogVerticalOpticalDepth = max(groundFogExtinctionPerMeter, 0.0) * safeFogScaleHeightMeters;
     const float safeMieRatio = clamp(mieScaleHeightRatio, 0.05, 1.0);
     const float solarProjectionMeters = max(solarZenithCosine, horizonZenithCosine) * sampleRadiusMeters;
     const float solarProjectionSquared = solarProjectionMeters * solarProjectionMeters;
@@ -86,6 +113,15 @@ float3 atmosphericShellSunTransmittance(
     const float exitDiscriminant = (atmosphereRadiusMeters * atmosphereRadiusMeters - safeSampleRadiusSquared) +
         solarProjectionSquared;
     const float exitMeters = sqrt(max(0.0, exitDiscriminant));
+
+    const float safeScaleHeightMeters = max(densityScaleHeightMeters, 1.0);
+    const float inverseRayleighScaleHeight = 1.0 / safeScaleHeightMeters;
+    const float inverseMieScaleHeight = inverseRayleighScaleHeight / safeMieRatio;
+    const float sampleAltitudeMeters = max(0.0, sampleRadiusMeters - planetRadiusMeters);
+    const float fogOpticalDepth = evaluateAnalyticFogSunOpticalDepth(
+        sampleAltitudeMeters, max(solarZenithCosine, horizonZenithCosine), impactDistanceSquared, solarProjectionMeters,
+        planetRadiusMeters, fogVerticalOpticalDepth, safeFogScaleHeightMeters
+    );
 
     float steepRayWeight = 0.0;
     float2 steepColumns = float2(0.0, 0.0);
@@ -103,41 +139,42 @@ float3 atmosphericShellSunTransmittance(
             steepColumns = float2(verticalRayleighColumn * secantMean, verticalMieColumn * secantMean);
             if (steepRayWeight >= 1.0) {
                 return visibleSolarFraction *
-                    exp(-(physicalRayleigh * steepColumns.x + physicalMieAndAbsorption * steepColumns.y));
+                    exp(-(physicalRayleigh * steepColumns.x + physicalMieAndAbsorption * steepColumns.y +
+                          float3(fogOpticalDepth, fogOpticalDepth, fogOpticalDepth)));
             }
         }
     }
 
-    const float inverseRayleighScaleHeight = 1.0 / max(densityScaleHeightMeters, 1.0);
-    const float inverseMieScaleHeight = inverseRayleighScaleHeight / safeMieRatio;
-    float2 normalizedColumns = integrateAtmosphericHalfColumnDual(
+    float2 normalizedColumns = integrateAtmosphericHalfColumn(
         impactDistanceSquared, max(0.0, solarProjectionMeters), max(solarProjectionMeters, exitMeters),
         planetRadiusMeters, inverseRayleighScaleHeight, inverseMieScaleHeight, includeMieColumn
     );
     if (solarProjectionMeters < 0.0) {
-        normalizedColumns += integrateAtmosphericHalfColumnDual(
+        normalizedColumns += integrateAtmosphericHalfColumn(
             impactDistanceSquared, 0.0, -solarProjectionMeters,
             planetRadiusMeters, inverseRayleighScaleHeight, inverseMieScaleHeight, includeMieColumn
         );
     }
     const float2 finalColumns = lerp(normalizedColumns, steepColumns, steepRayWeight);
     return visibleSolarFraction *
-        exp(-(physicalRayleigh * finalColumns.x + physicalMieAndAbsorption * finalColumns.y));
+        exp(-(physicalRayleigh * finalColumns.x + physicalMieAndAbsorption * finalColumns.y +
+              float3(fogOpticalDepth, fogOpticalDepth, fogOpticalDepth)));
 }
 
-// Two-stream Chandrasekhar (1960) / Eddington (1916) downward diffuse transmission T_diff(lambda) ~ 1 / (1 + 0.75 * tau)
-// with C-infinity conservative flux normalization (1.0 at thin pressure, saturating smoothly at deep optical depth):
-// cancels Rayleigh lambda^-4 scattering over finite horizontal paths in dense 50-100 bar CO2 atmospheres so distant
-// mist and sunrise/sunset aureoles stay warm golden-amber instead of pale cyan-white.
-float3 evaluateAtmosphericTopDownPenetration(float3 transportAbove, float multiScatterWeight) {
+// Two-stream conservative Eddington downward diffuse transmission (Eddington 1916; Chandrasekhar 1960;
+// Meador & Weaver 1980): T_diff(lambda, mu_eff) = min(1.0, (1.0 + 1.5 * mu_eff) / (1.0 + 0.75 * tau)),
+// strictly bounded <= 1.0 with zero ad-hoc inflation so dense 50-100 bar CO2 atmospheres preserve true
+// spectral Rayleigh filtering without violating conservative flux limits.
+float3 evaluateAtmosphericTopDownPenetration(
+    float3 transportAbove, float multiScatterWeight, float effectiveSolarZenithCosine = 0.5
+) {
     const float3 clampedTransport = max(transportAbove, float3(0.0, 0.0, 0.0));
-    const float minimumTransport = min(clampedTransport.x, min(clampedTransport.y, clampedTransport.z));
-    const float conservativeFluxNumerator = 1.0 + 3.1 * (1.0 - exp(-minimumTransport / 4.5));
-    return lerp(
+    const float conservativeEddingtonNumerator = 1.0 + 1.5 * saturate(effectiveSolarZenithCosine);
+    const float3 eddingtonTransmission = min(
         float3(1.0, 1.0, 1.0),
-        conservativeFluxNumerator / (float3(1.0, 1.0, 1.0) + 0.75 * clampedTransport),
-        saturate(multiScatterWeight)
+        conservativeEddingtonNumerator / (float3(1.0, 1.0, 1.0) + 0.75 * clampedTransport)
     );
+    return lerp(float3(1.0, 1.0, 1.0), eddingtonTransmission, saturate(multiScatterWeight));
 }
 
 // Evaluates two-scale-height Beer-Lambert spectral direct solar transmittance and directional hemispherical sky-dome
@@ -164,12 +201,17 @@ void evaluateSurfaceAtmosphericLighting(
     const float mieScaleHeightRatio = atmosphericMieScaleHeightRatio(multiScatterWeight);
     const float3 multiScatterTint = max(optics.multiScatterTintAndSurfaceSunTransmittance.xyz, float3(0.0, 0.0, 0.0));
 
+    const float groundFogExtinctionPerMeter = max(optics.lowerBoundaryThermalRadianceAndFogExtinction.w, 0.0);
+    const float groundFogScaleHeightMeters = max(optics.groundFogAlbedoAndScaleHeightMeters.w, 250.0);
+    const float groundFogVerticalOpticalDepth = groundFogExtinctionPerMeter * groundFogScaleHeightMeters;
+
     const float safeScaleHeightMeters = max(densityScaleHeightMeters, 1.0);
     const float surfaceRadiusSquared = dot(surfacePositionMeters, surfacePositionMeters);
     const float surfaceRadiusMeters = sqrt(max(surfaceRadiusSquared, 1.0));
     const float surfaceAltitudeMeters = max(0.0, surfaceRadiusMeters - planetRadiusMeters);
     const float surfaceRayleighDensity = exp(-surfaceAltitudeMeters / safeScaleHeightMeters);
     const float surfaceMieDensity = exp(-surfaceAltitudeMeters / (safeScaleHeightMeters * mieScaleHeightRatio));
+    const float surfaceFogDensity = exp(-surfaceAltitudeMeters / groundFogScaleHeightMeters);
     const float atmosphereRadiusMeters = planetRadiusMeters + atmosphereTopInScaleHeights * safeScaleHeightMeters;
 
     // Surface callers (PlanetSurface, DynamicSurfaceVoxel) already apply exact evaluateSolarDiscHorizonFraction, so
@@ -177,7 +219,8 @@ void evaluateSurfaceAtmosphericLighting(
     directSunTransmittanceOut = atmosphericShellSunTransmittance(
         surfacePositionMeters, surfaceRadiusSquared, surfaceRayleighDensity, surfaceMieDensity, sunDirectionUnit,
         solarAngularRadiusRadians, planetRadiusMeters, atmosphereRadiusMeters, safeScaleHeightMeters,
-        mieScaleHeightRatio, physicalRayleigh, physicalMieAndAbsorption, false
+        mieScaleHeightRatio, physicalRayleigh, physicalMieAndAbsorption, false, groundFogExtinctionPerMeter,
+        groundFogScaleHeightMeters
     );
 
     const float3 surfaceUpUnit = surfacePositionMeters / surfaceRadiusMeters;
@@ -196,9 +239,10 @@ void evaluateSurfaceAtmosphericLighting(
         multiScatterWeight
     );
     const float3 surfaceTransportAbove =
-        physicalRayleigh * surfaceRayleighDensity + physicalMie * ((1.0 - mieAsymmetry) * surfaceMieDensity);
+        physicalRayleigh * surfaceRayleighDensity + physicalMie * ((1.0 - mieAsymmetry) * surfaceMieDensity) +
+        float3(groundFogVerticalOpticalDepth * ((1.0 - mieAsymmetry) * surfaceFogDensity));
     const float3 topDownPenetration =
-        evaluateAtmosphericTopDownPenetration(surfaceTransportAbove, multiScatterWeight);
+        evaluateAtmosphericTopDownPenetration(surfaceTransportAbove, multiScatterWeight, max(solarZenithCosine, 0.0));
 
     // Two-lobe hemispherical twilight sky-dome irradiance on thin atmospheres: cool sapphire Rayleigh zenith/anti-solar
     // dome paired with a Beer-Lambert reddened golden-hour horizon lobe weighted by sunward hemisphere and horizon
@@ -349,14 +393,20 @@ float3 evaluateAtmosphericShellSegment(
     const bool hasThermalUnderglow =
         max(lowerThermalRadiance.x, max(lowerThermalRadiance.y, lowerThermalRadiance.z)) > 1.0e-5;
     const float3 fogAlbedo = max(optics.groundFogAlbedoAndScaleHeightMeters.xyz, float3(0.0, 0.0, 0.0));
-    const float inverseFogScaleHeight = 1.0 / max(optics.groundFogAlbedoAndScaleHeightMeters.w, 250.0);
+    const float groundFogScaleHeightMeters = max(optics.groundFogAlbedoAndScaleHeightMeters.w, 250.0);
+    const float inverseFogScaleHeight = 1.0 / groundFogScaleHeightMeters;
+    const float sunGroundFogExtinctionPerMeter = max(optics.lowerBoundaryThermalRadianceAndFogExtinction.w, 0.0);
+    const float groundFogVerticalOpticalDepth = sunGroundFogExtinctionPerMeter * groundFogScaleHeightMeters;
 
     const float cosineScatteringAngle = clamp(dot(viewDirectionUnit, sunDirectionUnit), -1.0, 1.0);
-    const float rayleighPhase = 0.75 * (1.0 + cosineScatteringAngle * cosineScatteringAngle);
+    // Strictly 4*pi-normalized scattering phase functions (spherical integral == 1.0) paired with physical
+    // collimated solar irradiance E_sun = referenceSolarIrradianceScale = 1.15 * pi.
+    const float rayleighPhase =
+        (3.0 / (16.0 * atmosphericPi)) * (1.0 + cosineScatteringAngle * cosineScatteringAngle);
     const float mieAsymmetrySquared = mieAsymmetry * mieAsymmetry;
-    const float miePhase = (1.0 - mieAsymmetrySquared) /
+    const float miePhase = (1.0 - mieAsymmetrySquared) * atmosphericInverseFourPi /
         pow(max(1.0 + mieAsymmetrySquared - 2.0 * mieAsymmetry * cosineScatteringAngle, 1.0e-4), 1.5);
-    const float fogForwardPhase = 0.30 + 0.22 * min(miePhase, 5.0);
+    const float fogForwardPhase = lerp(atmosphericInverseFourPi, min(miePhase, 5.0 * atmosphericInverseFourPi), 0.65);
 
     // Broad forward-peaked diffuse solar aureole for optically thick skies (van de Hulst 1980), strictly zero at >= 90 deg.
     const float aureoleExponent = lerp(4.0, 2.2, multiScatterWeight);
@@ -368,7 +418,7 @@ float3 evaluateAtmosphericShellSegment(
     const float inverseMieScaleHeight = inverseScaleHeight / mieScaleHeightRatio;
     const float atmosphereRadiusMeters = planetRadiusMeters + atmosphereTopInScaleHeights * safeScaleHeightMeters;
     const float inversePlanetRadius = 1.0 / max(planetRadiusMeters, 1.0);
-    const float multiScatterGain = 0.42;
+    const float multiScatterGain = 0.45;
 
     // C0-continuous hyperbolic-sine quadrature centered at the lowest-altitude ray point s_low = clamp(0, start, end):
     // automatically concentrates samples where density peaks and remains uniform on short rays with zero jump at pitch == 0.
@@ -412,12 +462,17 @@ float3 evaluateAtmosphericShellSegment(
         const float3 absorptionExtinctionPerMeter = physicalAbsorption * (mieDensity * inverseMieScaleHeight);
         const float3 airExtinctionPerMeter =
             rayleighExtinctionPerMeter + mieExtinctionPerMeter + absorptionExtinctionPerMeter;
-        const float fogExtinctionSample =
-            hasLocalGroundFog ? (fogExtinctionPerMeter * exp(-sampleAltitudeMeters * inverseFogScaleHeight)) : 0.0;
+        const float fogDensity =
+            (hasLocalGroundFog || sunGroundFogExtinctionPerMeter > 1.0e-9)
+                ? exp(-sampleAltitudeMeters * inverseFogScaleHeight)
+                : 0.0;
+        const float fogExtinctionSample = hasLocalGroundFog ? (fogExtinctionPerMeter * fogDensity) : 0.0;
         const float3 totalExtinctionPerMeter =
             airExtinctionPerMeter + float3(fogExtinctionSample, fogExtinctionSample, fogExtinctionSample);
         const float3 safeTotalExtinction = max(totalExtinctionPerMeter, float3(1.0e-12, 1.0e-12, 1.0e-12));
-        const float3 airShare = airExtinctionPerMeter / safeTotalExtinction;
+        // True air single-scattering albedo share (excludes pure absorption so absorbing aerosols never emit multi-scatter).
+        const float3 localAirSingleScatter =
+            (rayleighExtinctionPerMeter + mieExtinctionPerMeter) / safeTotalExtinction;
         const float3 fogShare = hasLocalGroundFog
             ? (float3(fogExtinctionSample, fogExtinctionSample, fogExtinctionSample) / safeTotalExtinction)
             : float3(0.0, 0.0, 0.0);
@@ -441,7 +496,8 @@ float3 evaluateAtmosphericShellSegment(
             const float3 sunlight = lunarSolarVisibility * atmosphericShellSunTransmittance(
                 samplePosition, sampleRadiusSquared, rayleighDensity, mieDensity, sunDirectionUnit,
                 solarAngularRadiusRadians, planetRadiusMeters, atmosphereRadiusMeters, safeScaleHeightMeters,
-                mieScaleHeightRatio, physicalRayleigh, physicalMieAndAbsorption
+                mieScaleHeightRatio, physicalRayleigh, physicalMieAndAbsorption, true,
+                sunGroundFogExtinctionPerMeter, groundFogScaleHeightMeters
             );
             const float sampleSolarZenith = dot(samplePosition, sunDirectionUnit) * inverseSampleRadius;
             const float diffuseSolarVisibility = smoothstep(-0.18, 0.28, sampleSolarZenith) * lunarSolarVisibility;
@@ -452,9 +508,10 @@ float3 evaluateAtmosphericShellSegment(
             const float smoothUpward = 0.5 * (viewUpCosine + sqrt(viewUpCosine * viewUpCosine + 0.02));
             const float eddingtonGradient = lerp(1.0, 0.54 + 0.86 * smoothUpward, multiScatterWeight);
             const float3 transportAbove =
-                physicalRayleigh * rayleighDensity + physicalMie * ((1.0 - mieAsymmetry) * mieDensity);
+                physicalRayleigh * rayleighDensity + physicalMie * ((1.0 - mieAsymmetry) * mieDensity) +
+                float3(groundFogVerticalOpticalDepth * ((1.0 - mieAsymmetry) * fogDensity));
             const float3 topDownPenetration =
-                evaluateAtmosphericTopDownPenetration(transportAbove, multiScatterWeight);
+                evaluateAtmosphericTopDownPenetration(transportAbove, multiScatterWeight, max(sampleSolarZenith, 0.0));
             const float3 denseTwilightWarmth = lerp(
                 float3(1.0, 1.0, 1.0),
                 lerp(float3(1.0, 0.80, 0.56), float3(1.0, 1.0, 1.0), smoothstep(-0.08, 0.22, sampleSolarZenith)),
@@ -465,22 +522,26 @@ float3 evaluateAtmosphericShellSegment(
 
             const float3 singleScatter =
                 ((rayleighExtinctionPerMeter * rayleighPhase + mieExtinctionPerMeter * miePhase) /
-                 safeTotalExtinction) * sunlight;
+                 safeTotalExtinction) * (sunlight * referenceSolarIrradianceScale);
             const float3 multiScatter = multiScatterTint * denseTwilightWarmth *
                 (multiScatterWeight * multiScatterGain *
-                 (diffuseSolarVisibility * eddingtonGradient + solarAureole) * topDownPenetration);
+                 (diffuseSolarVisibility * eddingtonGradient + solarAureole) * topDownPenetration *
+                 referenceSolarIrradianceOverPi);
             const float3 fogSolarSource = fogAlbedo * (
-                sunlight * fogForwardPhase + multiScatter +
-                multiScatterTint * denseTwilightWarmth * ((1.0 - multiScatterWeight) * 0.16 * diffuseSolarVisibility)
+                sunlight * (fogForwardPhase * referenceSolarIrradianceScale) + multiScatter +
+                multiScatterTint * denseTwilightWarmth *
+                    ((1.0 - multiScatterWeight) * 0.16 * diffuseSolarVisibility * referenceSolarIrradianceOverPi)
             );
-            combinedSourceRadiance += (singleScatter + airShare * multiScatter + fogShare * fogSolarSource) *
+            combinedSourceRadiance += (singleScatter + localAirSingleScatter * multiScatter + fogShare * fogSolarSource) *
                 solarLuminosityScale;
         }
         if (hasThermalUnderglow) {
             const float belowRayleighFraction = saturate(1.0 - rayleighDensity);
             const float belowMieFraction = saturate(1.0 - mieDensity);
+            const float belowFogFraction = saturate(1.0 - fogDensity);
             const float3 transportBelow =
-                physicalRayleigh * belowRayleighFraction + physicalMie * ((1.0 - mieAsymmetry) * belowMieFraction);
+                physicalRayleigh * belowRayleighFraction + physicalMie * ((1.0 - mieAsymmetry) * belowMieFraction) +
+                float3(groundFogVerticalOpticalDepth * ((1.0 - mieAsymmetry) * belowFogFraction));
             const float3 upwardDiffuseTransmittance =
                 exp(-1.66 * physicalAbsorption * belowMieFraction) /
                 (float3(1.0, 1.0, 1.0) + 0.75 * transportBelow);
@@ -489,8 +550,6 @@ float3 evaluateAtmosphericShellSegment(
             const float thermalHorizonFactor = lerp(1.0, 1.22 - 0.64 * smoothThermalUpward, multiScatterWeight);
             const float3 thermalBase =
                 lowerThermalRadiance * (0.45 * thermalHorizonFactor * upwardDiffuseTransmittance);
-            const float3 localAirSingleScatter =
-                (rayleighExtinctionPerMeter + mieExtinctionPerMeter) / safeTotalExtinction;
             combinedSourceRadiance += localAirSingleScatter * thermalBase + fogShare * (thermalBase * fogAlbedo);
         }
 
@@ -649,13 +708,41 @@ float3 evaluateAtmosphericShellRadiance(
     const int baseSampleCount = 8 + int(clamp(floor((observerAltitudeMeters - 1000.0) / 1000.0), 0.0, 8.0));
     int sampleCount = baseSampleCount;
     if (visibleSurfaceDistanceMeters >= 0.0) {
-        if (visibleSurfaceDistanceMeters < 600.0) {
-            sampleCount = 1;
-        } else if (visibleSurfaceDistanceMeters < 40000.0) {
-            sampleCount = enableLunarEclipse && visibleSurfaceDistanceMeters > 20000.0 ? 8 : 3;
-        } else if (visibleSurfaceDistanceMeters < 250000.0) {
-            sampleCount = enableLunarEclipse ? baseSampleCount : max(6, baseSampleCount - 2);
-        }
+        // Scale bounded-surface aerial perspective sample count continuously from path length and peak optical depth
+        // so optically thick 65 bar atmospheres never integrate large per-step optical depths or jump across hard
+        // distance thresholds (early-out at transmittance < 1e-7 keeps dense-atmosphere cost bounded).
+        const float segmentLengthMeters = max(0.0, endMeters - startMeters);
+        const float lowestRayMeters = clamp(0.0, startMeters, endMeters);
+        const float minimumRayAltitudeMeters =
+            max(0.0, sqrt(impactDistanceSquared + lowestRayMeters * lowestRayMeters) - planetRadiusMeters);
+        const float multiScatterWeight = saturate(optics.mieOpticalDepthAndMultiScatterWeight.w);
+        const float mieScaleHeightRatio = atmosphericMieScaleHeightRatio(multiScatterWeight);
+        const float3 physicalRayleigh = max(optics.rayleighOpticalDepthAndMieAsymmetry.xyz, float3(0.0, 0.0, 0.0));
+        const float3 physicalMieAndAbsorption =
+            max(optics.mieOpticalDepthAndMultiScatterWeight.xyz, float3(0.0, 0.0, 0.0)) +
+            max(optics.absorptionOpticalDepthAndSkyIrradianceBoost.xyz, float3(0.0, 0.0, 0.0));
+        const float fogExtinctionPerMeter =
+            enableLocalGroundFog ? max(optics.lowerBoundaryThermalRadianceAndFogExtinction.w, 0.0) : 0.0;
+        const float fogScaleHeightMeters = max(optics.groundFogAlbedoAndScaleHeightMeters.w, 250.0);
+        const float3 peakExtinctionPerMeter =
+            physicalRayleigh * (exp(-minimumRayAltitudeMeters / safeScaleHeightMeters) / safeScaleHeightMeters) +
+            physicalMieAndAbsorption *
+                (exp(-minimumRayAltitudeMeters / (safeScaleHeightMeters * mieScaleHeightRatio)) /
+                 (safeScaleHeightMeters * mieScaleHeightRatio)) +
+            float3(fogExtinctionPerMeter * exp(-minimumRayAltitudeMeters / fogScaleHeightMeters));
+        const float estimatedMaximumOpticalDepth =
+            max(peakExtinctionPerMeter.x, max(peakExtinctionPerMeter.y, peakExtinctionPerMeter.z)) *
+            segmentLengthMeters;
+        const int distanceSamples = int(ceil(segmentLengthMeters / 12000.0));
+        const int opticalDepthSamples = int(ceil(estimatedMaximumOpticalDepth * 0.75));
+        const int eclipseFloorSamples = (enableLunarEclipse && segmentLengthMeters > 4000.0) ? 8 : 0;
+        const int minimumSurfaceSamples =
+            (segmentLengthMeters < 150.0 && estimatedMaximumOpticalDepth < 0.05) ? 2 : 4;
+        const int maximumSurfaceSamples = max(baseSampleCount, estimatedMaximumOpticalDepth > 8.0 ? 16 : 8);
+        sampleCount = clamp(
+            max(max(minimumSurfaceSamples, eclipseFloorSamples), max(distanceSamples, opticalDepthSamples)),
+            minimumSurfaceSamples, maximumSurfaceSamples
+        );
     }
 
     const float cloudSplitRayMeters = cloudHitDistanceMeters >= 0.0

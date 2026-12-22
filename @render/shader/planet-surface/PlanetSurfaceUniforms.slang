@@ -39,6 +39,10 @@ struct PlanetSurfaceUniforms {
     // xyz: observer surface footprint projectChart(explorer.chartMeters, radius) for rebase-invariant cascade blending.
     float4 cascadeAnchorSurfacePointAndReserved;
     AtmosphericOpticalUniforms atmosphericOptics;
+    // Orthonormal chart-to-world basis vectors (explorer east, up, south) for planetary-coherent cloud shadows.
+    float4 chartEastWorldAndReserved;
+    float4 chartUpWorldAndReserved;
+    float4 chartSouthWorldAndReserved;
 };
 
 struct PlanetSurfaceVertexOutput {

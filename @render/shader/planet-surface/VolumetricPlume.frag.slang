@@ -1,6 +1,7 @@
 #include "planet-surface/VolumetricPlumeMedium.slang"
 #include "world/CameraDisplayTransform.slang"
 #include "world/PhysicalBlackbodyCommon.slang"
+#include "world/SkyAtmosphericShell.slang"
 
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<VolumetricPlumeFrameUniforms> uniforms : register(b0, space3);
@@ -71,12 +72,45 @@ float4 fragmentMain(VolumetricPlumeVertexOutput input) : SV_Target {
     const float3 localSunDirection =
         float3(dot(sunDirectionChart, localEast), dot(sunDirectionChart, localUp), dot(sunDirectionChart, localSouth));
     const bool daylightEnabled = uniforms.projectionNearFarExposureDaylight.w > 0.5;
+    const float atmospherePressureScale = uniforms.atmosphereLunarAndHdrOutput.x;
+    const float planetRadiusMeters = max(uniforms.planetRadiusScaleHeightAndEclipseFlag.x, 1.0);
+    const float densityScaleHeightMeters = max(uniforms.planetRadiusScaleHeightAndEclipseFlag.y, 1.0);
+    const float solarAngularRadiusRadians = uniforms.localObserverAndSolarRadiusRadians.w;
     const float sunUpCosine = smoothstep(-0.04, 0.14, localSunDirection.y);
     const float sunIrradiance = daylightEnabled ? (uniforms.localSunDirectionAndIrradiance.w * sunUpCosine) : 0.0;
     const float phaseValue = evaluateHenyeyGreensteinPhase(dot(rayDirectionChart, sunDirectionChart), 0.35);
-    const float phaseScale = lerp(1.0, 4.0 * 3.14159265 * phaseValue, 0.55);
+    // Strictly 1/(4*pi)-normalized phase (spherical integral == 1.0) paired with referenceSolarIrradianceScale.
+    const float plumePhase = lerp(atmosphericInverseFourPi, phaseValue, 0.55);
+    const float atmosphericPresence = smoothstep(0.0, 0.25, atmospherePressureScale);
     const float ambientIrradiance =
-        0.030 + (daylightEnabled ? 0.032 * sunUpCosine * uniforms.localSunDirectionAndIrradiance.w : 0.0);
+        0.030 + (daylightEnabled
+                     ? 0.032 * (1.0 - 0.78 * atmosphericPresence) * sunUpCosine * uniforms.localSunDirectionAndIrradiance.w
+                     : 0.0);
+
+    // Physical atmospheric solar transmittance & sky-dome irradiance at the plume midpoint (exact no-op in vacuum).
+    float3 atmosphericDirectSunTransmittance = float3(1.0, 1.0, 1.0);
+    float3 atmosphericSkyDomeIrradiance = float3(0.0, 0.0, 0.0);
+    const float meanPlumeDistanceMeters = 0.5 * (marchStart + marchEnd);
+    if (daylightEnabled && atmospherePressureScale > 0.0) {
+        const float3 plumeMidpointMeters =
+            uniforms.localObserverAndSolarRadiusRadians.xyz + rayDirectionChart * meanPlumeDistanceMeters;
+        const float3 plumeUpUnit = normalize(plumeMidpointMeters);
+        float3 skyDomeTint = float3(0.0, 0.0, 0.0);
+        evaluateSurfaceAtmosphericLighting(
+            plumeMidpointMeters, plumeUpUnit, sunDirectionChart, planetRadiusMeters,
+            densityScaleHeightMeters, atmospherePressureScale, solarAngularRadiusRadians,
+            uniforms.atmosphericOptics, 1.0, atmosphericDirectSunTransmittance, skyDomeTint
+        );
+        const float solarElevationFactor = smoothstep(-0.14, 0.22, dot(plumeUpUnit, sunDirectionChart));
+        const float3 thermalSkyDomeAmbient =
+            max(uniforms.atmosphericOptics.lowerBoundaryThermalRadianceAndFogExtinction.xyz, float3(0.0, 0.0, 0.0)) *
+            (0.18 * saturate(uniforms.atmosphericOptics.mieOpticalDepthAndMultiScatterWeight.w));
+        atmosphericSkyDomeIrradiance =
+            skyDomeTint * (uniforms.atmosphericOptics.absorptionOpticalDepthAndSkyIrradianceBoost.w *
+                           solarElevationFactor * uniforms.localSunDirectionAndIrradiance.w) +
+            thermalSkyDomeAmbient;
+    }
+
     const float3 dustAlbedo = max(input.dustAlbedoAndDensityScale.xyz, float3(0.02, 0.02, 0.02));
     const float shadowStepMeters = clamp(0.28 * input.centerAndRadiusMeters.w, 1.5, 10.0);
     const float3 shadowOffset = localSunDirection * shadowStepMeters;
@@ -86,6 +120,8 @@ float4 fragmentMain(VolumetricPlumeVertexOutput input) : SV_Target {
 
     float3 accumulatedRadiance = float3(0.0, 0.0, 0.0);
     float transmittance = 1.0;
+    float weightedOpticalDistanceSum = 0.0;
+    float opticalDistanceWeightSum = 0.0;
 
     for (int stepIndex = 0; stepIndex < stepCount; ++stepIndex) {
         const float softDepth = saturate((sceneRayDistanceMeters - rayDistance) / softFadeMeters);
@@ -94,17 +130,40 @@ float4 fragmentMain(VolumetricPlumeVertexOutput input) : SV_Target {
         const float extinction = medium.dustExtinctionPerMeter * softDepth;
         const float3 emissionRadiance = medium.emissionRadiance * softDepth;
         if (extinction > 1.0e-5 || dot(emissionRadiance, float3(1.0, 1.0, 1.0)) > 1.0e-5) {
-            float sunTransmittance = 1.0;
-            if (extinction > 2.0e-3 && sunIrradiance > 1.0e-4) {
-                const PlumeMediumSample shadowSample =
-                    evaluatePlumeMediumAtLocalPoint(samplePosition + shadowOffset, parameters, false);
-                sunTransmittance = exp(-shadowSample.dustExtinctionPerMeter * shadowStepMeters * 1.35);
+            float directSolarScatter = 0.0;
+            if (sunIrradiance > 1.0e-4) {
+                float shadowOpticalDepth = 0.0;
+                if (extinction > 2.0e-3) {
+                    const PlumeMediumSample shadowSample =
+                        evaluatePlumeMediumAtLocalPoint(samplePosition + shadowOffset, parameters, false);
+                    shadowOpticalDepth = max(shadowSample.dustExtinctionPerMeter * shadowStepMeters * 1.35, 0.0);
+                }
+                const float sunTransmittance = exp(-shadowOpticalDepth);
+                // Conservative bounded internal diffuse multiple-scattering fill (<= 0.45 * E_sun / pi * selfShadow),
+                // gated by local plume optical depth so optically thin plumes obey exact 1/(4*pi) conservation as tau -> 0.
+                const float multipleScatterSelfShadow = exp(-0.35 * shadowOpticalDepth);
+                const float multipleScatterOpticalDepth =
+                    max(extinction * (2.5 * shadowStepMeters) + shadowOpticalDepth, 0.0);
+                const float multipleScatterWeight = 1.0 - exp(-multipleScatterOpticalDepth);
+                directSolarScatter =
+                    (referenceSolarIrradianceScale * plumePhase * sunTransmittance +
+                     0.45 * referenceSolarIrradianceOverPi * multipleScatterSelfShadow * multipleScatterWeight) *
+                    sunIrradiance;
             }
 
-            const float3 scatterRadiance =
-                dustAlbedo * (ambientIrradiance + 1.15 * sunIrradiance * sunTransmittance * phaseScale);
+            const float3 scatterRadiance = dustAlbedo * (
+                float3(ambientIrradiance, ambientIrradiance, ambientIrradiance) +
+                atmosphericSkyDomeIrradiance +
+                atmosphericDirectSunTransmittance * directSolarScatter
+            );
             const float segmentOpticalDepth = max(extinction * stepMeters, 0.0);
             const float stepTransmittance = exp(-segmentOpticalDepth);
+            const float stepOpacityWeight = transmittance * (1.0 - stepTransmittance);
+            const float emissionWeight =
+                transmittance * dot(emissionRadiance, float3(0.2126, 0.7152, 0.0722)) * stepMeters;
+            const float centroidWeight = stepOpacityWeight + emissionWeight;
+            weightedOpticalDistanceSum += centroidWeight * rayDistance;
+            opticalDistanceWeightSum += centroidWeight;
             accumulatedRadiance +=
                 transmittance * (scatterRadiance * (1.0 - stepTransmittance) + emissionRadiance * stepMeters);
             transmittance *= stepTransmittance;
@@ -117,6 +176,33 @@ float4 fragmentMain(VolumetricPlumeVertexOutput input) : SV_Target {
     }
 
     const float alpha = saturate(1.0 - transmittance);
+    // Physical atmospheric aerial perspective for premultiplied blending (C_src = L_plume * T_air + alpha * L_inscatter),
+    // strictly 0.0 / identity in vacuum (atmospherePressureScale <= 0.0).
+    if (daylightEnabled && atmospherePressureScale > 0.0 &&
+        (alpha > 1.0e-5 || max(accumulatedRadiance.x, max(accumulatedRadiance.y, accumulatedRadiance.z)) > 1.0e-6)) {
+        const float plumeOpticalDistanceMeters =
+            opticalDistanceWeightSum > 1.0e-5 ? (weightedOpticalDistanceSum / opticalDistanceWeightSum)
+                                              : meanPlumeDistanceMeters;
+        if (plumeOpticalDistanceMeters > 1.0e-3) {
+            float3 airTransmittance = float3(1.0, 1.0, 1.0);
+            const float3 airInscatter = evaluateAtmosphericShellRadiance(
+                rayDirectionChart,
+                sunDirectionChart,
+                uniforms.localSunDirectionAndIrradiance.w,
+                uniforms.localObserverAndSolarRadiusRadians.xyz,
+                planetRadiusMeters,
+                densityScaleHeightMeters,
+                atmospherePressureScale,
+                solarAngularRadiusRadians,
+                uniforms.atmosphericOptics,
+                airTransmittance,
+                plumeOpticalDistanceMeters,
+                uniforms.localEclipseGeometry,
+                uniforms.planetRadiusScaleHeightAndEclipseFlag.z > 0.5
+            );
+            accumulatedRadiance = accumulatedRadiance * airTransmittance + alpha * airInscatter;
+        }
+    }
     const float exposure =
         uniforms.projectionNearFarExposureDaylight.z > 0.0 ? uniforms.projectionNearFarExposureDaylight.z : 0.94;
     if (uniforms.atmosphereLunarAndHdrOutput.z > 0.5) {

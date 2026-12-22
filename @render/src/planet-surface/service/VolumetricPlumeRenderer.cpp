@@ -157,6 +157,12 @@ bool VolumetricPlumeRenderer::drawPass(SDL_GPUCommandBuffer* commands, SDL_GPUTe
         .atmosphereLunarAndHdrOutput =
             glm::vec4(surfaceUniforms.solarIrradianceAndLightingOptions.z,
                       surfaceUniforms.localMoonDirectionAndIrradianceScale.w, useLinearHdrPipeline ? 1.0f : 0.0f, 0.0f),
+        .localObserverAndSolarRadiusRadians = surfaceUniforms.localObserverAndSolarRadiusRadians,
+        .planetRadiusScaleHeightAndEclipseFlag =
+            glm::vec4(surfaceUniforms.eyeMetersAndRadius.w, surfaceUniforms.solarIrradianceAndLightingOptions.w,
+                      surfaceUniforms.regionalGeometry.y != 0U ? 1.0f : 0.0f, 0.0f),
+        .localEclipseGeometry = surfaceUniforms.localEclipseGeometry,
+        .atmosphericOptics = surfaceUniforms.atmosphericOptics,
     };
 
     SDL_BindGPUGraphicsPipeline(pass, pipeline);

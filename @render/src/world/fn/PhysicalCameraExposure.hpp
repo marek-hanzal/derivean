@@ -8,6 +8,7 @@
 namespace derivean::render::world {
 
 inline constexpr float nominalCameraExposureScale = 0.94f;
+inline constexpr float referenceSilicateThermalEmissivity = 0.94f;
 inline constexpr double targetAdaptedLinearLuminance = 0.60;
 inline constexpr double backgroundSpaceSkyLuminance = 0.005;
 inline constexpr double defaultCameraExposureAdaptationTimeConstantSeconds = 0.28;

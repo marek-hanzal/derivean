@@ -127,6 +127,8 @@ target("derivean-render")
             "namespace {",
         }
         for entryIndex, entry in ipairs(entries) do
+            local fileHash = hash.sha256(entry.file)
+            table.insert(lines, string.format("// %s sha256=%s", entry.key, fileHash))
             table.insert(lines, string.format("alignas(16) constexpr std::uint8_t kRenderResource%d[] = {\n#embed \"%s\"\n};", entryIndex, entry.file))
         end
         table.insert(lines, "struct EmbeddedResourceEntry { std::string_view resourcePath; const std::uint8_t* dataPointer; std::size_t byteCount; };")

@@ -13,11 +13,13 @@ namespace derivean::render::world {
 struct alignas(16) AtmosphericOpticalUniforms {
     // xyz: vertical Rayleigh optical depth RGB (pressure & composition scaled), w: Mie phase asymmetry g.
     glm::vec4 rayleighOpticalDepthAndMieAsymmetry{0.0f, 0.0f, 0.0f, 0.74f};
-    // xyz: vertical Mie optical depth RGB (real H2O / silicate condensates only), w: multi-scattering weight [0, 1].
+    // xyz: upper-atmosphere vertical Mie optical depth RGB (partitioned from ground fog), w: multi-scattering weight
+    // [0, 1].
     glm::vec4 mieOpticalDepthAndMultiScatterWeight{0.0f, 0.0f, 0.0f, 0.0f};
     // xyz: vertical absorption optical depth RGB (silicate mineral condensate only), w: diffuse sky-dome boost.
     glm::vec4 absorptionOpticalDepthAndSkyIrradianceBoost{0.0f, 0.0f, 0.0f, 0.0f};
-    // xyz: linear multiple-scattering sky/haze tint RGB, w: surface direct-sun atmospheric transmittance [0, 1].
+    // xyz: linear multiple-scattering sky/haze tint RGB, w: diagnostic vertical zenith direct-sun transmittance [0, 1]
+    // (read by CPU diagnostics and contract checks; GPU shaders evaluate per-ray spherical Beer-Lambert transmittance).
     glm::vec4 multiScatterTintAndSurfaceSunTransmittance{1.0f, 1.0f, 1.0f, 1.0f};
     // xyz: lower-boundary Planck blackbody radiance RGB (0 when T <= 550 K or vacuum), w: ground fog extinction [1/m].
     glm::vec4 lowerBoundaryThermalRadianceAndFogExtinction{0.0f, 0.0f, 0.0f, 0.0f};

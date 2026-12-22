@@ -1,14 +1,23 @@
 #pragma once
 
+// Shared radiometric solar irradiance convention across terrain, atmosphere, clouds, cirrus, and plumes:
+// Lambertian surface radiance is albedo * (E_sun / pi) * cos(theta) = albedo * 1.15 * solarLuminosityScale * cos(theta),
+// so collimated solar irradiance is E_sun = 1.15 * pi * solarLuminosityScale for all 4*pi-normalized phase functions.
+static const float atmosphericPi = 3.14159265358979323846;
+static const float atmosphericInverseFourPi = 1.0 / (4.0 * atmosphericPi);
+static const float referenceSolarIrradianceOverPi = 1.15;
+static const float referenceSolarIrradianceScale = referenceSolarIrradianceOverPi * atmosphericPi;
+
 // Matches AtmosphericOpticalUniforms.hpp byte-for-byte (144 bytes).
 struct AtmosphericOpticalUniforms {
     // xyz: pressure & composition-scaled vertical Rayleigh optical depth RGB, w: Mie asymmetry g.
     float4 rayleighOpticalDepthAndMieAsymmetry;
-    // xyz: pressure & condensate-scaled vertical Mie optical depth RGB, w: multi-scattering weight [0, 1].
+    // xyz: upper-atmosphere vertical Mie optical depth RGB (partitioned from ground fog), w: multi-scattering weight [0, 1].
     float4 mieOpticalDepthAndMultiScatterWeight;
     // xyz: vertical absorption optical depth RGB, w: diffuse sky-dome irradiance boost.
     float4 absorptionOpticalDepthAndSkyIrradianceBoost;
-    // xyz: linear multiple-scattering sky/haze tint RGB, w: surface direct-sun atmospheric transmittance [0, 1].
+    // xyz: linear multiple-scattering sky/haze tint RGB, w: diagnostic vertical zenith direct-sun transmittance [0, 1]
+    // (read by CPU diagnostics and contract checks; GPU shaders evaluate per-ray spherical Beer-Lambert transmittance).
     float4 multiScatterTintAndSurfaceSunTransmittance;
     // xyz: lower-boundary Planck thermal radiance RGB (0 if T <= 550 K or vacuum), w: ground fog extinction [1/m].
     float4 lowerBoundaryThermalRadianceAndFogExtinction;

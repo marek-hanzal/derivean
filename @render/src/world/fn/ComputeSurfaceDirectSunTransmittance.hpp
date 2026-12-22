@@ -21,13 +21,15 @@ namespace detail {
     return normalized * normalized * (3.0 - 2.0 * normalized);
 }
 
-[[nodiscard]] inline glm::dvec2 integrateSurfaceAtmosphericHalfColumnDual(
+[[nodiscard]] inline glm::dvec3 integrateSurfaceAtmosphericHalfColumnTriple(
     double impactDistanceSquared, double startMeters, double endMeters, double planetRadiusMeters,
-    double inverseRayleighScaleHeight, double inverseMieScaleHeight, bool includeMieColumn) noexcept {
+    double inverseRayleighScaleHeight, double inverseMieScaleHeight, double inverseFogScaleHeight,
+    bool includeMieColumn, bool includeFogColumn) noexcept {
     constexpr int sampleCount = 6;
     const double intervalMeters = endMeters - startMeters;
     double rayleighColumn = 0.0;
     double mieColumn = 0.0;
+    double fogColumn = 0.0;
     for (int sampleIndex = 0; sampleIndex < sampleCount; ++sampleIndex) {
         const double fractionAtStart = static_cast<double>(sampleIndex) / static_cast<double>(sampleCount);
         const double fractionAtEnd = static_cast<double>(sampleIndex + 1) / static_cast<double>(sampleCount);
@@ -41,15 +43,19 @@ namespace detail {
         if (includeMieColumn) {
             mieColumn += stepWidthMeters * std::exp(-altitudeMeters * inverseMieScaleHeight);
         }
+        if (includeFogColumn) {
+            fogColumn += stepWidthMeters * std::exp(-altitudeMeters * inverseFogScaleHeight);
+        }
     }
-    return {rayleighColumn * inverseRayleighScaleHeight, mieColumn * inverseMieScaleHeight};
+    return {rayleighColumn * inverseRayleighScaleHeight, mieColumn * inverseMieScaleHeight,
+            fogColumn * inverseFogScaleHeight};
 }
 
 } // namespace detail
 
-// Evaluates two-scale-height Beer-Lambert spectral direct solar transmittance RGB matching
-// SkyAtmosphericShell.slang:atmosphericShellSunTransmittance (returns exact {1,1,1,0} in vacuum or when
-// daylight is disabled) so 1-bounce terrain GI carries authentic golden-orange sunset and sunrise color.
+// Evaluates three-scale-height Beer-Lambert spectral direct solar transmittance RGB (Rayleigh, upper Mie/absorption,
+// and boundary-layer volumetric ground fog) matching SkyAtmosphericShell.slang:atmosphericShellSunTransmittance
+// (returns exact {1,1,1,0} in vacuum or when daylight is disabled).
 // References: Bruneton & Neyret (2008); Hillaire (2020) (docs/credits.md).
 [[nodiscard]] inline glm::vec4 computeSurfaceDirectSunTransmittanceRgb(
     const glm::dvec3& surfacePositionMeters, const glm::dvec3& sunDirectionUnit, double planetRadiusMeters,
@@ -76,9 +82,16 @@ namespace detail {
     const glm::dvec3 physicalMieAndAbsorption =
         glm::max(glm::dvec3(optics.mieOpticalDepthAndMultiScatterWeight), glm::dvec3{0.0}) +
         glm::max(glm::dvec3(optics.absorptionOpticalDepthAndSkyIrradianceBoost), glm::dvec3{0.0});
+    const double groundFogExtinctionPerMeter =
+        std::max(0.0, static_cast<double>(optics.lowerBoundaryThermalRadianceAndFogExtinction.w));
+    const double groundFogScaleHeightMeters =
+        std::max(250.0, static_cast<double>(optics.groundFogAlbedoAndScaleHeightMeters.w));
+    const double groundFogVerticalOpticalDepth = groundFogExtinctionPerMeter * groundFogScaleHeightMeters;
     const bool includeMieColumn =
         std::max({physicalMieAndAbsorption.x, physicalMieAndAbsorption.y, physicalMieAndAbsorption.z}) > 1.0e-7;
-    if (std::max({physicalRayleigh.x, physicalRayleigh.y, physicalRayleigh.z}) <= 1.0e-7 && !includeMieColumn) {
+    const bool includeFogColumn = groundFogVerticalOpticalDepth > 1.0e-7;
+    if (std::max({physicalRayleigh.x, physicalRayleigh.y, physicalRayleigh.z}) <= 1.0e-7 && !includeMieColumn &&
+        !includeFogColumn) {
         return {1.0f, 1.0f, 1.0f, 0.0f};
     }
 
@@ -104,8 +117,10 @@ namespace detail {
     const double surfaceAltitudeMeters = std::max(0.0, sampleRadiusMeters - planetRadiusMeters);
     const double inverseRayleighScaleHeight = 1.0 / safeScaleHeightMeters;
     const double inverseMieScaleHeight = inverseRayleighScaleHeight / mieScaleHeightRatio;
+    const double inverseFogScaleHeight = 1.0 / groundFogScaleHeightMeters;
     const double rayleighDensity = std::exp(-surfaceAltitudeMeters * inverseRayleighScaleHeight);
     const double mieDensity = includeMieColumn ? std::exp(-surfaceAltitudeMeters * inverseMieScaleHeight) : 0.0;
+    const double fogDensity = includeFogColumn ? std::exp(-surfaceAltitudeMeters * inverseFogScaleHeight) : 0.0;
 
     const double solarProjectionMeters = std::max(solarZenithCosine, horizonZenithCosine) * sampleRadiusMeters;
     const double solarProjectionSquared = solarProjectionMeters * solarProjectionMeters;
@@ -115,7 +130,7 @@ namespace detail {
     const double exitMeters = std::sqrt(std::max(0.0, exitDiscriminant));
 
     double steepRayWeight = 0.0;
-    glm::dvec2 steepColumns{0.0, 0.0};
+    glm::dvec3 steepColumns{0.0, 0.0, 0.0};
     if (solarProjectionMeters > 0.0 && exitMeters > solarProjectionMeters) {
         const double cosineAtStart = solarProjectionMeters / sampleRadiusMeters;
         const double cosineAtExit = exitMeters / atmosphereRadiusMeters;
@@ -129,10 +144,16 @@ namespace detail {
                 includeMieColumn
                     ? std::max(0.0, mieDensity - std::exp(-atmosphereTopInScaleHeights / mieScaleHeightRatio))
                     : 0.0;
-            steepColumns = {verticalRayleighColumn * secantMean, verticalMieColumn * secantMean};
+            const double verticalFogColumn =
+                includeFogColumn ? std::max(0.0, fogDensity - std::exp(-atmosphereTopInScaleHeights *
+                                                                       safeScaleHeightMeters * inverseFogScaleHeight))
+                                 : 0.0;
+            steepColumns = {verticalRayleighColumn * secantMean, verticalMieColumn * secantMean,
+                            verticalFogColumn * secantMean};
             if (steepRayWeight >= 1.0) {
-                const glm::dvec3 opticalDepth =
-                    physicalRayleigh * steepColumns.x + physicalMieAndAbsorption * steepColumns.y;
+                const glm::dvec3 opticalDepth = physicalRayleigh * steepColumns.x +
+                                                physicalMieAndAbsorption * steepColumns.y +
+                                                glm::dvec3{groundFogVerticalOpticalDepth * steepColumns.z};
                 return {static_cast<float>(visibleSolarFraction * std::exp(-opticalDepth.x)),
                         static_cast<float>(visibleSolarFraction * std::exp(-opticalDepth.y)),
                         static_cast<float>(visibleSolarFraction * std::exp(-opticalDepth.z)), 0.0f};
@@ -140,16 +161,18 @@ namespace detail {
         }
     }
 
-    glm::dvec2 normalizedColumns = detail::integrateSurfaceAtmosphericHalfColumnDual(
+    glm::dvec3 normalizedColumns = detail::integrateSurfaceAtmosphericHalfColumnTriple(
         impactDistanceSquared, std::max(0.0, solarProjectionMeters), std::max(solarProjectionMeters, exitMeters),
-        planetRadiusMeters, inverseRayleighScaleHeight, inverseMieScaleHeight, includeMieColumn);
+        planetRadiusMeters, inverseRayleighScaleHeight, inverseMieScaleHeight, inverseFogScaleHeight, includeMieColumn,
+        includeFogColumn);
     if (solarProjectionMeters < 0.0) {
-        normalizedColumns += detail::integrateSurfaceAtmosphericHalfColumnDual(
+        normalizedColumns += detail::integrateSurfaceAtmosphericHalfColumnTriple(
             impactDistanceSquared, 0.0, -solarProjectionMeters, planetRadiusMeters, inverseRayleighScaleHeight,
-            inverseMieScaleHeight, includeMieColumn);
+            inverseMieScaleHeight, inverseFogScaleHeight, includeMieColumn, includeFogColumn);
     }
-    const glm::dvec2 finalColumns = normalizedColumns + (steepColumns - normalizedColumns) * steepRayWeight;
-    const glm::dvec3 opticalDepth = physicalRayleigh * finalColumns.x + physicalMieAndAbsorption * finalColumns.y;
+    const glm::dvec3 finalColumns = normalizedColumns + (steepColumns - normalizedColumns) * steepRayWeight;
+    const glm::dvec3 opticalDepth = physicalRayleigh * finalColumns.x + physicalMieAndAbsorption * finalColumns.y +
+                                    glm::dvec3{groundFogVerticalOpticalDepth * finalColumns.z};
     return {static_cast<float>(visibleSolarFraction * std::exp(-opticalDepth.x)),
             static_cast<float>(visibleSolarFraction * std::exp(-opticalDepth.y)),
             static_cast<float>(visibleSolarFraction * std::exp(-opticalDepth.z)), 0.0f};

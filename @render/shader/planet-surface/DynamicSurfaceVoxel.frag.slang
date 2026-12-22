@@ -4,6 +4,7 @@
 #include "planet-surface/SurfaceMaterialGrain.slang"
 #include "world/CameraDisplayTransform.slang"
 #include "world/SkyAtmosphericShell.slang"
+#include "world/VolumetricCloudShell.slang"
 
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<PlanetSurfaceUniforms> uniforms : register(b0, space3);
@@ -34,7 +35,15 @@ float4 fragmentMain(DynamicSurfaceVoxelVertexOutput input) : SV_Target {
             : 1.0;
     float sunlight = horizonFraction * saturate(dot(surfaceNormal, sunDirection)) * solarEclipseVisibility;
 
+    const float3 voxelWorldMeters = input.planetCenteredPosition * planetRadiusMeters;
     const bool daylightEnabled = uniforms.solarIrradianceAndLightingOptions.y > 0.5;
+    if (daylightEnabled && sunlight > 0.0 && uniforms.solarIrradianceAndLightingOptions.z > 0.0) {
+        const float voxelAltitudeMeters = length(voxelWorldMeters) - planetRadiusMeters;
+        sunlight *= evaluateSurfaceChartCloudShadow(
+            radialUp, sunDirection, uniforms.chartEastWorldAndReserved.xyz, uniforms.chartUpWorldAndReserved.xyz,
+            uniforms.chartSouthWorldAndReserved.xyz, planetRadiusMeters, voxelAltitudeMeters,
+            uniforms.atmosphericOptics);
+    }
     float3 directMoonIrradiance = float3(0.0, 0.0, 0.0);
     const float lunarIrradianceScale = uniforms.localMoonDirectionAndIrradianceScale.w;
     if (daylightEnabled && lunarIrradianceScale > 1.0e-5) {
@@ -54,7 +63,6 @@ float4 fragmentMain(DynamicSurfaceVoxelVertexOutput input) : SV_Target {
     const float daylightSkyDomeIrradiance = daylightEnabled
         ? (0.024 * (1.0 - atmosphericPresence) * horizonFraction * uniforms.solarIrradianceAndLightingOptions.x)
         : 0.0;
-    const float3 voxelWorldMeters = input.planetCenteredPosition * planetRadiusMeters;
     float3 directSunTransmittance = float3(1.0, 1.0, 1.0);
     float3 atmosphericSkyDomeTint = float3(0.0, 0.0, 0.0);
     if (daylightEnabled && atmospherePressureScale > 0.0) {
@@ -79,7 +87,8 @@ float4 fragmentMain(DynamicSurfaceVoxelVertexOutput input) : SV_Target {
             : float3(0.0, 0.0, 0.0);
     const float3 directAndSkyIrradiance = daylightEnabled
         ? (float3(baseAmbientIrradiance + daylightSkyDomeIrradiance) +
-           directSunTransmittance * (1.15 * sunlight * uniforms.solarIrradianceAndLightingOptions.x) +
+           directSunTransmittance *
+               (referenceSolarIrradianceOverPi * sunlight * uniforms.solarIrradianceAndLightingOptions.x) +
            atmosphericSkyDomeBoost + directMoonIrradiance)
         : float3(baseAmbientIrradiance);
 

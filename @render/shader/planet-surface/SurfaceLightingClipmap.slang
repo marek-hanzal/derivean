@@ -117,7 +117,7 @@ void evaluateClipmapRingOcclusionAndBounce(float2 chartMeters, float selectedLay
             (1.0 - directionality) * lerp(0.48, 0.38 * isotropicElevationFactor, normalUpAlignment);
         const float shorelineRimCatch =
             0.04 * normalUpAlignment * smoothstep(-0.02, 0.22, meanBounceDirectionLocal.y);
-        const float transferFactor = directionality * directionalCosine + isotropicFactor + shorelineRimCatch;
+        const float transferFactor = saturate(directionality * directionalCosine + isotropicFactor + shorelineRimCatch);
         bounceIrradianceOut = incomingBounceIrradiance * transferFactor;
     }
 }

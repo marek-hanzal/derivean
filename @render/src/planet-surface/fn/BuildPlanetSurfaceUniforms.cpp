@@ -83,6 +83,9 @@ PlanetSurfaceUniforms buildPlanetSurfaceUniforms(const engine::surfaceExplorer::
     surface.cascadeAnchorSurfacePointAndReserved = {glm::vec3(cascadeAnchorSurfacePoint), 0.0f};
     surface.atmosphericOptics =
         resolveAtmosphericOpticalUniforms(options.surfaceAtmosphericPressureScale, options.atmosphericOptics);
+    surface.chartEastWorldAndReserved = {glm::vec3(explorer.east), 0.0f};
+    surface.chartUpWorldAndReserved = {glm::vec3(explorer.up), 0.0f};
+    surface.chartSouthWorldAndReserved = {glm::vec3(explorer.south), 0.0f};
     return surface;
 }
 

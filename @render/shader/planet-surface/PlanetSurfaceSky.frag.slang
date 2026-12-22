@@ -81,13 +81,13 @@ float4 fragmentMain(PlanetSurfaceSkyVertexOutput input) : SV_Target {
 
     // Evaluate space sky AFTER atmosphere & clouds: rays occluded by the solid planet never leak background stars,
     // and the night-calibrated starfield and Milky Way smoothly wash out as sunlit atmospheric inscatter rises
-    // through nautical/civil twilight [0.003, 0.025].
+    // through nautical/civil twilight [0.0015, 0.012].
     const float maximumTransmittance = max(totalTransmittance.x, max(totalTransmittance.y, totalTransmittance.z));
     float3 spaceSkyRadiance = float3(0.0, 0.0, 0.0);
     if (!occludedBySolidPlanet && maximumTransmittance >= 1.0e-7) {
         const float skyInscatterLuminance = dot(totalInscatter, float3(0.2126, 0.7152, 0.0722));
         const float starVisibility = atmospherePressureScale > 0.0
-            ? (1.0 - smoothstep(0.003, 0.025, skyInscatterLuminance))
+            ? (1.0 - smoothstep(0.0015, 0.012, skyInscatterLuminance))
             : 1.0;
         if (starVisibility <= 0.0) {
             spaceSkyRadiance = evaluateDaytimeSunAndMoonSky(

@@ -1,5 +1,9 @@
 #pragma once
 
+#include "eclipse-light/SolarDiscVisibility.slang"
+#include "world/AtmosphericOpticalUniforms.slang"
+
+// Matches VolumetricPlumeFrameUniforms in VolumetricPlumeUniforms.hpp byte-for-byte (352 bytes).
 struct VolumetricPlumeFrameUniforms {
     float4x4 viewProjection;
     // xyz: camera look unit direction in chart space, w: reserved.
@@ -12,6 +16,12 @@ struct VolumetricPlumeFrameUniforms {
     float4 depthViewportOriginAndInverseSize;
     // x: atmosphericPressureScale, y: lunarIrradianceScale, z: linearHdrOutput (>0.5), w: reserved.
     float4 atmosphereLunarAndHdrOutput;
+    // xyz: observer position relative to planet center in chart axes (m), w: solar angular radius (rad).
+    float4 localObserverAndSolarRadiusRadians;
+    // x: planetRadiusMeters, y: atmosphericScaleHeightMeters, z: lunar eclipse possible (>0.5), w: reserved.
+    float4 planetRadiusScaleHeightAndEclipseFlag;
+    EclipseGeometry localEclipseGeometry;
+    AtmosphericOpticalUniforms atmosphericOptics;
 };
 
 struct VolumetricPlumeInstanceBlock {
@@ -83,5 +93,5 @@ float sampleVolumetricTurbulence3D(float3 coordinates, float seedOffset) {
 float evaluateHenyeyGreensteinPhase(float cosineTheta, float asymmetryFactor) {
     const float asymmetrySquared = asymmetryFactor * asymmetryFactor;
     const float denominator = max(1.0 + asymmetrySquared - 2.0 * asymmetryFactor * cosineTheta, 0.05);
-    return (1.0 - asymmetrySquared) / (4.0 * 3.14159265 * denominator * sqrt(denominator));
+    return (1.0 - asymmetrySquared) / (4.0 * atmosphericPi * denominator * sqrt(denominator));
 }

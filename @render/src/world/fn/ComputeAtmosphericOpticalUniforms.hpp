@@ -1,4 +1,7 @@
 #pragma once
+// Cohesive composition-driven atmospheric optical-uniform builder (269 lines): maps PlanetAtmosphereState and
+// mean surface temperature into partitioned Rayleigh/Mie/fog/absorption optical depths, magma underglow, and
+// smooth-onset volumetric cumulus and cirrus parameters.
 
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
 #include "column-atmosphere/schema/PlanetAtmosphereState.hpp"
@@ -63,29 +66,64 @@ namespace detail {
     const glm::vec3 rayleighOpticalDepth = baseEarthRayleigh * static_cast<float>(rayleighMultiplier);
 
     // Authoritative condensate Mie scattering ONLY when real condensable species are present (zero fabricated CO2/dry
-    // particulate aerosols). Scale clear-sky humid tropospheric haze smoothly with Clausius-Clapeyron water vapor
-    // loading (~0.03-0.05 on Earth-like 1 bar worlds, rising to ~0.50 in dense multi-bar Hadean steam skies).
+    // particulate aerosols). Partition total condensate Mie optical depth cleanly between shallow boundary-layer
+    // volumetric ground fog and the upper-atmosphere Mie column so lower-troposphere condensate is never
+    // double-counted.
+    const double scaleHeightMeters = std::clamp(atmosphere.scaleHeightMeters, 1000.0, 250'000.0);
     const double waterPartialPressure = std::max(0.0, atmosphere.waterVaporPartialPressurePascals);
     const double denseSteamBoost = std::clamp(std::log1p(waterPartialPressure / 2000.0) / 6.0, 0.0, 1.0);
     const double steamWeight = std::clamp(atmosphere.steamSaturationFraction, 0.0, 1.0);
     const double silicateCondensate = std::clamp(atmosphere.silicateCondensateFraction, 0.0, 1.0);
-    const double steamMieScale = steamWeight * (0.045 + 0.50 * denseSteamBoost) * std::min(1.0, pressureScale * 0.65);
-    const double silicateMieScale = 1.40 * silicateCondensate;
-    const double totalMieScalar = steamMieScale + silicateMieScale;
+    const double totalWaterMieOpticalDepth =
+        steamWeight * (0.045 + 0.50 * denseSteamBoost) * std::min(1.0, pressureScale * 0.65);
+    const double totalSilicateMieOpticalDepth = 1.40 * silicateCondensate;
+
+    const double groundFogScaleHeightDoubleMeters = std::clamp(0.14 * scaleHeightMeters, 350.0, 4500.0);
+    const float groundFogScaleHeightMeters = static_cast<float>(groundFogScaleHeightDoubleMeters);
+    const double waterVaporFogLoading = detail::smoothOpticalStep(0.0, 1500.0, waterPartialPressure);
+    const double waterFogPartitionShare = waterVaporFogLoading * (0.28 + 0.14 * denseSteamBoost);
+    const double silicateFogPartitionShare = 0.42;
+    const double rawWaterFogOpticalDepth = totalWaterMieOpticalDepth * waterFogPartitionShare;
+    const double rawSilicateFogOpticalDepth = totalSilicateMieOpticalDepth * silicateFogPartitionShare;
+    const double rawTotalFogOpticalDepth = rawWaterFogOpticalDepth + rawSilicateFogOpticalDepth;
+    const double maximumFogOpticalDepth = 4.0e-4 * groundFogScaleHeightDoubleMeters;
+    const double fogClampScale = (rawTotalFogOpticalDepth > maximumFogOpticalDepth && rawTotalFogOpticalDepth > 0.0)
+                                     ? (maximumFogOpticalDepth / rawTotalFogOpticalDepth)
+                                     : 1.0;
+    const double waterFogOpticalDepth = rawWaterFogOpticalDepth * fogClampScale;
+    const double silicateFogOpticalDepth = rawSilicateFogOpticalDepth * fogClampScale;
+    const double totalFogOpticalDepth = waterFogOpticalDepth + silicateFogOpticalDepth;
+    const double groundFogExtinctionPerMeter =
+        groundFogScaleHeightDoubleMeters > 0.0 ? (totalFogOpticalDepth / groundFogScaleHeightDoubleMeters) : 0.0;
+    const float silicateFogShare =
+        totalFogOpticalDepth > 0.0
+            ? static_cast<float>(std::clamp(silicateFogOpticalDepth / totalFogOpticalDepth, 0.0, 1.0))
+            : 0.0f;
+    const glm::vec3 groundFogAlbedo =
+        glm::mix(glm::vec3{0.97f, 0.98f, 0.99f}, glm::vec3{0.95f, 0.62f, 0.36f}, silicateFogShare);
+
+    // Upper-atmosphere Mie column carries strictly the non-fog remainder (exact vertical optical-depth conservation).
+    const double upperWaterMieOpticalDepth = std::max(0.0, totalWaterMieOpticalDepth - waterFogOpticalDepth);
+    const double upperSilicateMieOpticalDepth = std::max(0.0, totalSilicateMieOpticalDepth - silicateFogOpticalDepth);
+    const double totalUpperMieScalar = upperWaterMieOpticalDepth + upperSilicateMieOpticalDepth;
 
     const glm::vec3 neutralCloudSpectrum{0.96f, 1.00f, 1.04f};
     const glm::vec3 silicateCondensateSpectrum{0.78f, 1.00f, 1.55f};
     const float silicateSpectrumBlend =
-        totalMieScalar > 0.0 ? static_cast<float>(std::clamp(silicateMieScale / totalMieScalar, 0.0, 1.0)) : 0.0f;
+        totalUpperMieScalar > 0.0
+            ? static_cast<float>(std::clamp(upperSilicateMieOpticalDepth / totalUpperMieScalar, 0.0, 1.0))
+            : 0.0f;
     const glm::vec3 mieOpticalDepth =
         glm::mix(neutralCloudSpectrum, silicateCondensateSpectrum, silicateSpectrumBlend) *
-        static_cast<float>(totalMieScalar);
+        static_cast<float>(totalUpperMieScalar);
 
     const float mieAsymmetry = static_cast<float>(std::clamp(0.78 - 0.14 * silicateSpectrumBlend, 0.60, 0.80));
     const glm::vec3 condensateAbsorption =
         glm::vec3{0.015f, 0.055f, 0.19f} * static_cast<float>(0.85 * silicateCondensate);
 
-    const glm::vec3 totalVerticalExtinction = rayleighOpticalDepth + mieOpticalDepth + condensateAbsorption;
+    const glm::vec3 fogVerticalOpticalDepth{static_cast<float>(totalFogOpticalDepth)};
+    const glm::vec3 totalVerticalExtinction =
+        rayleighOpticalDepth + mieOpticalDepth + fogVerticalOpticalDepth + condensateAbsorption;
     const double meanVerticalOpticalDepth =
         (static_cast<double>(totalVerticalExtinction.x) + static_cast<double>(totalVerticalExtinction.y) +
          static_cast<double>(totalVerticalExtinction.z)) /
@@ -110,28 +148,12 @@ namespace detail {
     // Lower-boundary Planck blackbody thermal emission matching terrain emission units (strictly 0 when T <= 550 K).
     // Modulates by the effective open-radiator fraction of a partially crusted magma ocean (Hon et al. 1994; Davies
     // 1996), rising smoothly to 1.0 above 3200 K where stable solid crust plates cannot persist.
-    constexpr float referenceSilicateEmissivity = 0.94f;
     const float effectiveThermalRadiatorFraction =
         static_cast<float>(0.25 + 0.75 * detail::smoothOpticalStep(1800.0, 3200.0, meanSurfaceTemperatureKelvin));
     const glm::vec3 lowerBoundaryThermalRadiance =
         meanSurfaceTemperatureKelvin > 550.0 ? (computePhysicalBlackbodyLinearColor(meanSurfaceTemperatureKelvin) *
-                                                (referenceSilicateEmissivity * effectiveThermalRadiatorFraction))
+                                                (referenceSilicateThermalEmissivity * effectiveThermalRadiatorFraction))
                                              : glm::vec3{0.0f, 0.0f, 0.0f};
-
-    // Height-stratified volumetric ground fog strictly from real H2O / silicate condensates (0 in vacuum or dry air).
-    const double scaleHeightMeters = std::clamp(atmosphere.scaleHeightMeters, 1000.0, 250'000.0);
-    const double waterVaporFogLoading = detail::smoothOpticalStep(0.0, 1500.0, waterPartialPressure);
-    const double waterFogExtinctionPerMeter = steamWeight * waterVaporFogLoading * (1.4e-5 + 1.3e-4 * denseSteamBoost);
-    const double silicateFogExtinctionPerMeter = 2.2e-4 * silicateCondensate;
-    const double groundFogExtinctionPerMeter =
-        std::clamp(waterFogExtinctionPerMeter + silicateFogExtinctionPerMeter, 0.0, 4.0e-4);
-    const float silicateFogShare =
-        groundFogExtinctionPerMeter > 0.0
-            ? static_cast<float>(std::clamp(silicateFogExtinctionPerMeter / groundFogExtinctionPerMeter, 0.0, 1.0))
-            : 0.0f;
-    const glm::vec3 groundFogAlbedo =
-        glm::mix(glm::vec3{0.97f, 0.98f, 0.99f}, glm::vec3{0.95f, 0.62f, 0.36f}, silicateFogShare);
-    const float groundFogScaleHeightMeters = static_cast<float>(std::clamp(0.14 * scaleHeightMeters, 350.0, 4500.0));
 
     // Authoritative 3D volumetric cloud deck (H2O clouds below T_c = 647 K; silicate mineral clouds > 2200 K).
     // Strictly 0.0 in vacuum or dry particle-free atmospheres (e.g., 55 bar dry CO2).
@@ -155,13 +177,15 @@ namespace detail {
         const double silicateBaseAltitude = std::clamp(0.65 * scaleHeightMeters, 8000.0, 60'000.0);
         const double silicateThickness = std::clamp(0.55 * scaleHeightMeters, 6000.0, 45'000.0);
         const double silicateExtinction = 0.0018 * (10'000.0 / silicateThickness);
+        const double cloudCoverageFade = detail::smoothOpticalStep(0.0, 0.05, totalCloudCoverage);
 
         cloudBaseAltitudeMeters = static_cast<float>((1.0 - silicateCloudShare) * waterBaseAltitude +
                                                      silicateCloudShare * silicateBaseAltitude);
         cloudThicknessMeters =
             static_cast<float>((1.0 - silicateCloudShare) * waterThickness + silicateCloudShare * silicateThickness);
-        cloudPeakExtinctionPerMeter =
-            static_cast<float>((1.0 - silicateCloudShare) * waterExtinction + silicateCloudShare * silicateExtinction);
+        cloudPeakExtinctionPerMeter = static_cast<float>(
+            ((1.0 - silicateCloudShare) * waterExtinction + silicateCloudShare * silicateExtinction) *
+            cloudCoverageFade);
         cloudAlbedo = glm::mix(glm::vec3{0.96f, 0.98f, 1.00f}, glm::vec3{1.00f, 0.62f, 0.34f},
                                static_cast<float>(silicateCloudShare));
         cloudPhaseAsymmetry = static_cast<float>(0.76 - 0.14 * silicateCloudShare);
@@ -169,10 +193,8 @@ namespace detail {
 
     // High-altitude freezing-tropopause ice-crystal cirrus sheets (~7-11 km on temperate humid planets): strictly
     // zero in vacuum, dry gas, hot Hadean steam (T > 345 K), silicate vapor, or optically thick overcast decks.
-    const double coldTropopauseGate =
-        meanSurfaceTemperatureKelvin > 150.0
-            ? (1.0 - detail::smoothOpticalStep(295.0, 345.0, meanSurfaceTemperatureKelvin))
-            : 0.0;
+    const double coldTropopauseGate = detail::smoothOpticalStep(140.0, 170.0, meanSurfaceTemperatureKelvin) *
+                                      (1.0 - detail::smoothOpticalStep(295.0, 345.0, meanSurfaceTemperatureKelvin));
     const double nonOvercastGate = 1.0 - detail::smoothOpticalStep(0.65, 0.92, multiScatterWeight);
     const double cirrusCoverage =
         std::clamp(0.62 * steamWeight * detail::smoothOpticalStep(0.0, 200.0, waterPartialPressure) *
@@ -189,7 +211,10 @@ namespace detail {
             ? static_cast<float>(std::clamp(std::max(0.95 * scaleHeightMeters, minimumCirrusAltitudeMeters),
                                             minimumCirrusAltitudeMeters, maximumCirrusAltitudeMeters))
             : 0.0f;
-    const float cirrusOpticalDepthPeak = cirrusCoverage > 1.0e-4 ? static_cast<float>(0.24 + 0.28 * steamWeight) : 0.0f;
+    const float cirrusOpticalDepthPeak =
+        cirrusCoverage > 1.0e-4
+            ? static_cast<float>((0.24 + 0.28 * steamWeight) * detail::smoothOpticalStep(0.0, 0.05, cirrusCoverage))
+            : 0.0f;
 
     uniforms.rayleighOpticalDepthAndMieAsymmetry = glm::vec4{rayleighOpticalDepth, mieAsymmetry};
     uniforms.mieOpticalDepthAndMultiScatterWeight = glm::vec4{mieOpticalDepth, static_cast<float>(multiScatterWeight)};

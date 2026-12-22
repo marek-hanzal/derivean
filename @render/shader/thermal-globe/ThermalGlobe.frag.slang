@@ -1,4 +1,4 @@
-// Cohesive orbital globe, 2:1 flat map, and space-sky fragment entry point (378 lines): unifies natural
+// Cohesive orbital globe, 2:1 flat map, and space-sky fragment entry point (451 lines): unifies natural
 // Lambertian + Planck blackbody radiance, atmospheric shell, linear-HDR output, smooth barycentric hillshaded
 // elevation diagnostic rendering, and crisp non-interpolated cyclic diagnostic overlays.
 #include "globe-axis/GlobeAxis.slang"
@@ -102,10 +102,16 @@ float3 evaluateSolarReflectedIrradiance(float3 geometricNormal, float3 shadingNo
         const float atmosphereRadiusMeters = planetRadiusMeters + atmosphereTopInScaleHeights * safeScaleHeightMeters;
         const float multiScatterWeight = saturate(uniforms.atmosphericOptics.mieOpticalDepthAndMultiScatterWeight.w);
         const float mieScaleHeightRatio = atmosphericMieScaleHeightRatio(multiScatterWeight);
+        const float mieAsymmetry = clamp(uniforms.atmosphericOptics.rayleighOpticalDepthAndMieAsymmetry.w, 0.0, 0.90);
         const float3 physicalRayleigh = max(uniforms.atmosphericOptics.rayleighOpticalDepthAndMieAsymmetry.xyz, float3(0.0));
+        const float3 physicalMie = max(uniforms.atmosphericOptics.mieOpticalDepthAndMultiScatterWeight.xyz, float3(0.0));
         const float3 physicalMieAndAbsorption =
-            max(uniforms.atmosphericOptics.mieOpticalDepthAndMultiScatterWeight.xyz, float3(0.0)) +
-            max(uniforms.atmosphericOptics.absorptionOpticalDepthAndSkyIrradianceBoost.xyz, float3(0.0));
+            physicalMie + max(uniforms.atmosphericOptics.absorptionOpticalDepthAndSkyIrradianceBoost.xyz, float3(0.0));
+        const float groundFogExtinctionPerMeter =
+            max(uniforms.atmosphericOptics.lowerBoundaryThermalRadianceAndFogExtinction.w, 0.0);
+        const float groundFogScaleHeightMeters =
+            max(uniforms.atmosphericOptics.groundFogAlbedoAndScaleHeightMeters.w, 250.0);
+        const float groundFogVerticalOpticalDepth = groundFogExtinctionPerMeter * groundFogScaleHeightMeters;
         // horizonMask already attenuates the setting solar disc across the spherical limb.
         const float3 surfaceSolarTransmittance = atmosphericShellSunTransmittance(
             geometricNormal * planetRadiusMeters,
@@ -120,20 +126,38 @@ float3 evaluateSolarReflectedIrradiance(float3 geometricNormal, float3 shadingNo
             mieScaleHeightRatio,
             physicalRayleigh,
             physicalMieAndAbsorption,
-            false
+            false,
+            groundFogExtinctionPerMeter,
+            groundFogScaleHeightMeters
         );
         const float cloudShadowMultiplier = applyOrbitalCloudShadow
             ? evaluateOrbitalGlobeCloudShadow(geometricNormal, sunDirection, planetRadiusMeters, uniforms.atmosphericOptics)
             : 1.0;
-        const float solarElevationFactor = smoothstep(-0.14, 0.22, dot(geometricNormal, sunDirection)) * eclipseVisibility;
+        const float solarZenithCosine = clamp(dot(geometricNormal, sunDirection), -1.0, 1.0);
+        const float solarElevationFactor = smoothstep(-0.14, 0.22, solarZenithCosine) * eclipseVisibility;
+        const float3 surfaceTransportAbove =
+            physicalRayleigh + physicalMie * (1.0 - mieAsymmetry) +
+            float3(groundFogVerticalOpticalDepth * (1.0 - mieAsymmetry));
+        const float3 topDownPenetration =
+            evaluateAtmosphericTopDownPenetration(surfaceTransportAbove, multiScatterWeight, max(solarZenithCosine, 0.0));
+        const float3 denseTwilightWarmth = lerp(
+            float3(1.0, 1.0, 1.0),
+            lerp(float3(1.0, 0.80, 0.56), float3(1.0, 1.0, 1.0), smoothstep(-0.08, 0.22, solarZenithCosine)),
+            multiScatterWeight
+        );
         const float3 diffuseSkyIrradiance =
             uniforms.atmosphericOptics.multiScatterTintAndSurfaceSunTransmittance.xyz *
+            denseTwilightWarmth * topDownPenetration *
             (uniforms.atmosphericOptics.absorptionOpticalDepthAndSkyIrradianceBoost.w * solarElevationFactor *
              uniforms.spaceSky.sunDirectionAndIrradianceScale.w);
-        return float3(nightAmbient) + 1.15 * sunlight * cloudShadowMultiplier * surfaceSolarTransmittance +
-            diffuseSkyIrradiance;
+        const float3 thermalSkyDomeAmbient =
+            max(uniforms.atmosphericOptics.lowerBoundaryThermalRadianceAndFogExtinction.xyz, float3(0.0, 0.0, 0.0)) *
+            (0.18 * multiScatterWeight);
+        return float3(nightAmbient) +
+            referenceSolarIrradianceOverPi * sunlight * cloudShadowMultiplier * surfaceSolarTransmittance +
+            diffuseSkyIrradiance + thermalSkyDomeAmbient;
     }
-    return float3(nightAmbient + 1.15 * sunlight);
+    return float3(nightAmbient + referenceSolarIrradianceOverPi * sunlight);
 }
 
 [shader("fragment")]
@@ -245,6 +269,7 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
             uniforms.atmosphericShellParameters.z, uniforms.atmosphericShellParameters.y,
             atmospherePressureScale, asin(clamp(uniforms.spaceSky.solarDiscAndEclipseModes.x, 0.0, 1.0)),
             uniforms.atmosphericOptics, atmosphereTransmittance, visibleSurfaceMeters,
+            // Intentional orbital quadrature trade-off: enableLocalGroundFog = false avoids shallow-fog undersampling.
             uniforms.spaceSky.eclipseGeometry, uniforms.spaceSky.solarDiscAndEclipseModes.w > 0.5, false);
     }
 
@@ -305,12 +330,60 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
                     const float cloudTopAltitudeMeters =
                         uniforms.atmosphericOptics.cloudDeckAltitudeCoverageAndExtinction.x +
                         0.65 * uniforms.atmosphericOptics.cloudDeckAltitudeCoverageAndExtinction.y;
-                    const float aboveCloudFraction =
-                        exp(-cloudTopAltitudeMeters / max(uniforms.atmosphericShellParameters.y, 1.0));
-                    const float3 transmittanceAboveCloud =
-                        pow(max(atmosphereTransmittance, float3(1.0e-12, 1.0e-12, 1.0e-12)), aboveCloudFraction);
+                    const float safeScaleHeightMeters = max(uniforms.atmosphericShellParameters.y, 1.0);
+                    const float planetRadiusMeters = max(uniforms.atmosphericShellParameters.z, 1.0);
+                    const float multiScatterWeight =
+                        saturate(uniforms.atmosphericOptics.mieOpticalDepthAndMultiScatterWeight.w);
+                    const float mieScaleHeightMeters =
+                        safeScaleHeightMeters * atmosphericMieScaleHeightRatio(multiScatterWeight);
+                    const float aboveCloudRayleighFraction = exp(-cloudTopAltitudeMeters / safeScaleHeightMeters);
+                    const float aboveCloudMieFraction = exp(-cloudTopAltitudeMeters / mieScaleHeightMeters);
+                    const float viewZenithCosine = max(dot(normal, -ray), 0.0);
+                    const float rayleighChapmanAirmass = rsqrt(
+                        viewZenithCosine * viewZenithCosine +
+                        (2.0 * safeScaleHeightMeters) / (atmosphericPi * planetRadiusMeters));
+                    const float mieChapmanAirmass = rsqrt(
+                        viewZenithCosine * viewZenithCosine +
+                        (2.0 * mieScaleHeightMeters) / (atmosphericPi * planetRadiusMeters));
+                    const float3 physicalRayleigh =
+                        max(uniforms.atmosphericOptics.rayleighOpticalDepthAndMieAsymmetry.xyz, float3(0.0));
+                    const float3 physicalMieAndAbsorption =
+                        max(uniforms.atmosphericOptics.mieOpticalDepthAndMultiScatterWeight.xyz, float3(0.0)) +
+                        max(uniforms.atmosphericOptics.absorptionOpticalDepthAndSkyIrradianceBoost.xyz, float3(0.0));
+                    const float3 estimatedRayleighOpticalDepth = physicalRayleigh * rayleighChapmanAirmass;
+                    const float3 estimatedMieOpticalDepth = physicalMieAndAbsorption * mieChapmanAirmass;
+                    const float3 estimatedTotalOpticalDepth =
+                        max(estimatedRayleighOpticalDepth + estimatedMieOpticalDepth, float3(1.0e-12, 1.0e-12, 1.0e-12));
+                    const float3 aboveCloudOpticalFraction =
+                        (estimatedRayleighOpticalDepth * aboveCloudRayleighFraction +
+                         estimatedMieOpticalDepth * aboveCloudMieFraction) / estimatedTotalOpticalDepth;
+                    const float3 opticalDepthAboveCloudAnalytic =
+                        estimatedRayleighOpticalDepth * aboveCloudRayleighFraction +
+                        estimatedMieOpticalDepth * aboveCloudMieFraction;
+                    const float3 opticalDepthAboveCloudRaymarched =
+                        -log(max(atmosphereTransmittance, float3(1.0e-12, 1.0e-12, 1.0e-12))) *
+                        aboveCloudOpticalFraction;
+                    const float3 raymarchTrustWeight = smoothstep(
+                        float3(1.0e-10, 1.0e-10, 1.0e-10), float3(1.0e-6, 1.0e-6, 1.0e-6), atmosphereTransmittance);
+                    const float3 opticalDepthAboveCloud =
+                        lerp(opticalDepthAboveCloudAnalytic, opticalDepthAboveCloudRaymarched, raymarchTrustWeight);
+                    const float3 transmittanceAboveCloud = exp(-opticalDepthAboveCloud);
+                    // Radiative-transfer inscatter partitioning: (1 - exp(-tau_above)) / (1 - exp(-tau_total)) ensures
+                    // opaque clouds on optically thick atmospheres only mask inscatter originating BELOW cloud top.
+                    const float3 totalScatterOpacity = float3(1.0, 1.0, 1.0) - atmosphereTransmittance;
+                    const float3 aboveCloudScatterOpacity = float3(1.0, 1.0, 1.0) - transmittanceAboveCloud;
+                    const float3 inscatterAboveCloudFraction = float3(
+                        totalScatterOpacity.x > 1.0e-4 ? saturate(aboveCloudScatterOpacity.x / totalScatterOpacity.x)
+                                                       : aboveCloudOpticalFraction.x,
+                        totalScatterOpacity.y > 1.0e-4 ? saturate(aboveCloudScatterOpacity.y / totalScatterOpacity.y)
+                                                       : aboveCloudOpticalFraction.y,
+                        totalScatterOpacity.z > 1.0e-4 ? saturate(aboveCloudScatterOpacity.z / totalScatterOpacity.z)
+                                                       : aboveCloudOpticalFraction.z
+                    );
                     const float3 visibleAtmosphereInscatter =
-                        atmosphereInscatter * (1.0 - orbitalClouds.opacity * (1.0 - aboveCloudFraction));
+                        atmosphereInscatter *
+                        (float3(1.0, 1.0, 1.0) -
+                         orbitalClouds.opacity * (float3(1.0, 1.0, 1.0) - inscatterAboveCloudFraction));
                     planetRadiance =
                         surfaceRadiance * (atmosphereTransmittance * (1.0 - orbitalClouds.opacity)) +
                         orbitalClouds.radiance * (transmittanceAboveCloud * orbitalClouds.opacity) +

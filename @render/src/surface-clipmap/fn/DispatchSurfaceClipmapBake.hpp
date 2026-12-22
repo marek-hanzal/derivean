@@ -31,7 +31,8 @@ struct SurfaceClipmapBakeResources {
     const std::array<SurfaceClipmapRingState, surfaceClipmapRingCount>& rings, const SurfaceClipmapUniforms& uniforms,
     std::uint32_t highestDirtyRing, double radiusMeters, const glm::vec4& localSunDirectionAndIrradiance,
     const glm::vec4& localMoonDirectionAndIrradiance,
-    const glm::vec4& solarAtmosphericColorAndReserved = {1.0f, 1.0f, 1.0f, 0.0f}) noexcept {
+    const glm::vec4& atmosphericShellParameters = {0.0f, 8400.0f, 0.00465f, 0.0f},
+    const AtmosphericOpticalUniforms& atmosphericOptics = {}) noexcept {
     const bool anyRingEmitsLava = std::any_of(rings.begin(), rings.end(), [](const SurfaceClipmapRingState& ring) {
         return ring.initialized && ring.hasEmission;
     });
@@ -56,7 +57,8 @@ struct SurfaceClipmapBakeResources {
             static_cast<float>(ring.baseElevationMeters), 1.0f / static_cast<float>(surfaceClipmapResolution)};
         bakeUniforms.localSunDirectionAndIrradiance = localSunDirectionAndIrradiance;
         bakeUniforms.localMoonDirectionAndIrradiance = localMoonDirectionAndIrradiance;
-        bakeUniforms.solarAtmosphericColorAndReserved = solarAtmosphericColorAndReserved;
+        bakeUniforms.atmosphericShellParameters = atmosphericShellParameters;
+        bakeUniforms.atmosphericOptics = atmosphericOptics;
         return bakeUniforms;
     };
 

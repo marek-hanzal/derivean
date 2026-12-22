@@ -1,5 +1,6 @@
 #include "planet-surface/SurfaceClipmapBakeUniforms.slang"
 #include "planet-surface/SurfaceClipmapSampling.slang"
+#include "world/SkyAtmosphericShell.slang"
 
 // Pass 1 of the unified GPU clipmap global-illumination baker: evaluates authoritative finite-difference
 // terrain normal and coarse horizon sun visibility at each toroidal clipmap texel, then writes unified
@@ -26,9 +27,9 @@ static const float3 lunarLightColorTint = float3(0.90, 0.94, 1.00);
 
 float evaluateCoarseHorizonVisibility(SurfaceClipmapUniforms clipmap, float2 chartMeters, float surfaceElevationMeters,
                                       float3 radialUp, float3 lightDirection, float planetRadiusMeters,
-                                      int baseRingIndex) {
+                                      int baseRingIndex, float horizonZenithCosine, float solarAngularRadiusRadians) {
     const float lightSineElevation = clamp(dot(radialUp, lightDirection), -1.0, 1.0);
-    if (lightSineElevation <= 0.0) {
+    if (lightSineElevation <= horizonZenithCosine - solarAngularRadiusRadians) {
         return 0.0;
     }
     const float3 tangentRaw = lightDirection - radialUp * lightSineElevation;
@@ -70,7 +71,9 @@ float evaluateCoarseHorizonVisibility(SurfaceClipmapUniforms clipmap, float2 cha
         return 1.0;
     }
     const float horizonAngleRadians = atan(maximumHorizonTangent);
-    return smoothstep(horizonAngleRadians - 0.02, horizonAngleRadians + 0.02, lightElevationRadians);
+    const float penumbraHalfAngleRadians = max(0.02, solarAngularRadiusRadians);
+    return smoothstep(horizonAngleRadians - penumbraHalfAngleRadians,
+                      horizonAngleRadians + penumbraHalfAngleRadians, lightElevationRadians);
 }
 
 [numthreads(8, 8, 1)]
@@ -135,12 +138,55 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         if (solarIrradianceScale > 1.0e-5) {
             const float3 sunDirection = normalize(bakeUniforms.localSunDirectionAndIrradiance.xyz);
             const float sunCosine = saturate(dot(terrainNormal, sunDirection));
-            if (sunCosine > 0.0 && dot(radialUp, sunDirection) > 0.0) {
+            // Smooth per-texel solar-disc horizon visibility across [horizon - solarAngularRadius, horizon + solarAngularRadius]
+            // plus per-texel spherical Beer-Lambert atmospheric transmittance so sunlit mountain slopes across a terminator
+            // stay warmly lit even when the observer stands on the night side.
+            const float solarAngularRadiusRadians =
+                bakeUniforms.atmosphericShellParameters.z > 1.0e-4 ? bakeUniforms.atmosphericShellParameters.z : 0.00465;
+            const float texelRadiusMeters = max(texel.planetRadiusMeters + centerElevationMeters, 1.0);
+            const float radiusRatio = min(texel.planetRadiusMeters / texelRadiusMeters, 1.0);
+            const float horizonZenithCosine = -sqrt(max(0.0, 1.0 - radiusRatio * radiusRatio));
+            const float transitionHalfWidth = radiusRatio * solarAngularRadiusRadians;
+            const float solarZenithCosine = clamp(dot(radialUp, sunDirection), -1.0, 1.0);
+            const float solarDiscHorizonVisibility = smoothstep(
+                horizonZenithCosine - transitionHalfWidth, horizonZenithCosine + transitionHalfWidth, solarZenithCosine);
+            if (sunCosine > 0.0 && solarDiscHorizonVisibility > 0.0) {
                 const float coarseSunVisibility = evaluateCoarseHorizonVisibility(
                     bakeUniforms.surfaceClipmap, texel.chartMeters, centerElevationMeters, radialUp, sunDirection,
-                    texel.planetRadiusMeters, texel.ringIndex);
-                const float3 directSunColor = max(bakeUniforms.solarAtmosphericColorAndReserved.rgb, float3(0.0));
-                directDiffuseIrradiance += directSunColor * (1.15 * solarIrradianceScale * sunCosine * coarseSunVisibility);
+                    texel.planetRadiusMeters, texel.ringIndex, horizonZenithCosine, solarAngularRadiusRadians);
+                if (coarseSunVisibility > 0.0) {
+                    float3 directSunColor = float3(1.0, 1.0, 1.0);
+                    if (bakeUniforms.atmosphericShellParameters.x > 0.0) {
+                        const float safeScaleHeightMeters = max(bakeUniforms.atmosphericShellParameters.y, 1.0);
+                        const float atmosphereRadiusMeters =
+                            texel.planetRadiusMeters + atmosphereTopInScaleHeights * safeScaleHeightMeters;
+                        const float multiScatterWeight =
+                            saturate(bakeUniforms.atmosphericOptics.mieOpticalDepthAndMultiScatterWeight.w);
+                        const float mieScaleHeightRatio = atmosphericMieScaleHeightRatio(multiScatterWeight);
+                        const float3 physicalRayleigh =
+                            max(bakeUniforms.atmosphericOptics.rayleighOpticalDepthAndMieAsymmetry.xyz, float3(0.0));
+                        const float3 physicalMieAndAbsorption =
+                            max(bakeUniforms.atmosphericOptics.mieOpticalDepthAndMultiScatterWeight.xyz, float3(0.0)) +
+                            max(bakeUniforms.atmosphericOptics.absorptionOpticalDepthAndSkyIrradianceBoost.xyz,
+                                float3(0.0));
+                        const float groundFogExtinctionPerMeter =
+                            max(bakeUniforms.atmosphericOptics.lowerBoundaryThermalRadianceAndFogExtinction.w, 0.0);
+                        const float groundFogScaleHeightMeters =
+                            max(bakeUniforms.atmosphericOptics.groundFogAlbedoAndScaleHeightMeters.w, 250.0);
+                        const float texelAltitudeMeters = max(0.0, centerElevationMeters);
+                        const float texelRayleighDensity = exp(-texelAltitudeMeters / safeScaleHeightMeters);
+                        const float texelMieDensity =
+                            exp(-texelAltitudeMeters / (safeScaleHeightMeters * mieScaleHeightRatio));
+                        directSunColor = atmosphericShellSunTransmittance(
+                            radialUp * texelRadiusMeters, texelRadiusMeters * texelRadiusMeters, texelRayleighDensity,
+                            texelMieDensity, sunDirection, solarAngularRadiusRadians, texel.planetRadiusMeters,
+                            atmosphereRadiusMeters, safeScaleHeightMeters, mieScaleHeightRatio, physicalRayleigh,
+                            physicalMieAndAbsorption, false, groundFogExtinctionPerMeter, groundFogScaleHeightMeters);
+                    }
+                    directDiffuseIrradiance +=
+                        directSunColor * (referenceSolarIrradianceOverPi * solarIrradianceScale * sunCosine *
+                                          solarDiscHorizonVisibility * coarseSunVisibility);
+                }
             }
         }
         if (lunarIrradianceScale > 1.0e-5) {

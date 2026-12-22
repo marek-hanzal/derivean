@@ -2,7 +2,7 @@
 
 #include "planet-surface/PlanetSurfaceUniforms.slang"
 
-// Matches SurfaceClipmapBakeUniforms in SurfaceClipmapBakeUniforms.hpp.
+// Matches SurfaceClipmapBakeUniforms in SurfaceClipmapBakeUniforms.hpp byte-for-byte (352 bytes).
 struct SurfaceClipmapBakeUniforms {
     SurfaceClipmapUniforms surfaceClipmap;
     // x = ringOriginGridX, y = ringOriginGridY, z = ringIndex, w = anyRingHasOutgoingRadiance (0 or 1).
@@ -13,8 +13,10 @@ struct SurfaceClipmapBakeUniforms {
     float4 localSunDirectionAndIrradiance;
     // xyz = local Moon unit direction, w = effective lunar irradiance scale (0.0 when daylight disabled).
     float4 localMoonDirectionAndIrradiance;
-    // rgb = Beer-Lambert atmospheric spectral solar transmittance tint (1,1,1 in vacuum; warm golden-orange at sunset).
-    float4 solarAtmosphericColorAndReserved;
+    // x = surfaceAtmosphericPressureScale (0 in vacuum), y = atmosphericScaleHeightMeters,
+    // z = solarAngularRadiusRadians, w = reserved.
+    float4 atmosphericShellParameters;
+    AtmosphericOpticalUniforms atmosphericOptics;
 };
 
 struct SurfaceClipmapBakeTexel {
