@@ -1,6 +1,7 @@
-// Cohesive single-bolide column impact applicator (~413 lines): resolves Holsapple/Melosh crater scaling, shock
-// heating, data-driven projectile EOS composition and enthalpy, exact incoming/escaped/recoil linear and angular
-// momentum closure, Nyquist resolved-basin excavation with atomic sub-resolution fallback, and O'Neill plate cracking.
+// Cohesive single-bolide column impact applicator (476 lines): resolves Collins/Chyba atmospheric entry airbursts &
+// drag heating, Holsapple/Melosh crater scaling, shock heating, data-driven projectile EOS composition and enthalpy,
+// exact incoming/escaped/recoil linear and angular momentum closure, Nyquist resolved-basin excavation with atomic
+// sub-resolution fallback, and O'Neill plate cracking.
 #pragma once
 
 #include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
@@ -250,13 +251,20 @@ inline void applyGiantImpactPlateCracking(planetColumns::PlanetColumns& columns,
         const double projectileRadiusMeters = 0.5 * std::max(response.projectileDiameterMeters, 0.0);
         // Erode pre-impact ambient atmosphere FIRST so the impact blowoff plume removes existing air rather than the
         // bolide's own newly delivered volatiles (Shuvalov 2009 / Schlichting et al. 2015), allocating mechanical
-        // escape work strictly out of impact shock energy (capped at 50% of shock thermal energy).
-        const double availableAtmosphericEscapeKineticEnergyJoules =
-            0.5 * std::max(response.shockThermalEnergyJoules, 0.0);
-        const auto erosion = columnAtmosphere::applyImpactAtmosphericErosion(
-            columns, projectileRadiusMeters, bolide.impactSpeedMetersPerSecond, escapeVelocityMetersPerSecond,
-            availableAtmosphericEscapeKineticEnergyJoules, effectiveTemperature, deferAtmosphereRadiativeRefresh);
+        // escape work strictly out of ground-impact shock energy (capped at 50% of shock thermal energy). Airbursts
+        // deliver zero ground-shock blowoff erosion (surfaceImpactSpeedMetersPerSecond == 0).
+        columnAtmosphere::ImpactAtmosphericErosionResult erosion{};
+        if (!response.airburstOccurred && response.surfaceImpactSpeedMetersPerSecond > 0.0 &&
+            response.shockThermalEnergyJoules > 0.0) {
+            const double availableAtmosphericEscapeKineticEnergyJoules =
+                0.5 * std::max(response.shockThermalEnergyJoules, 0.0);
+            erosion = columnAtmosphere::applyImpactAtmosphericErosion(
+                columns, projectileRadiusMeters, response.surfaceImpactSpeedMetersPerSecond,
+                escapeVelocityMetersPerSecond, availableAtmosphericEscapeKineticEnergyJoules, effectiveTemperature,
+                deferAtmosphereRadiativeRefresh);
+        }
         const bool volatilesDelivered = accretedVolatileMass > 0.0 || volatileIncomingEnthalpyJoules > 0.0;
+        const bool atmosphericDragHeated = response.atmosphericHeatingEnergyJoules > 0.0;
         if (volatilesDelivered) {
             columns.atmosphere.atmosphericWaterVaporMassKilograms += accretedWaterMass;
             columns.atmosphere.atmosphericCarbonDioxideMassKilograms += accretedCarbonDioxideMass;
@@ -266,7 +274,10 @@ inline void applyGiantImpactPlateCracking(planetColumns::PlanetColumns& columns,
             columns.atmosphere.cumulativeBolideDeliveredNitrogenMassKilograms += accretedNitrogenMass;
             columns.atmosphere.volatileAndAtmosphereInternalEnergyJoules += volatileIncomingEnthalpyJoules;
         }
-        const bool atmosphereChanged = erosion.erodedMassKilograms > 0.0 || volatilesDelivered;
+        if (atmosphericDragHeated) {
+            columns.atmosphere.volatileAndAtmosphereInternalEnergyJoules += response.atmosphericHeatingEnergyJoules;
+        }
+        const bool atmosphereChanged = erosion.erodedMassKilograms > 0.0 || volatilesDelivered || atmosphericDragHeated;
         if (columns.parameters.enableAtmosphere && atmosphereChanged) {
             if (atmosphereMutatedOut != nullptr) {
                 *atmosphereMutatedOut = true;
@@ -293,6 +304,7 @@ inline void applyGiantImpactPlateCracking(planetColumns::PlanetColumns& columns,
         summaryInOut.escapedMassKilograms += response.escapedMassKilograms;
         summaryInOut.atmosphericEscapeMassKilograms += erosion.erodedMassKilograms;
         summaryInOut.deliveredKineticEnergyJoules += response.deliveredKineticEnergyJoules;
+        summaryInOut.atmosphericHeatingEnergyJoules += response.atmosphericHeatingEnergyJoules;
         summaryInOut.shockThermalEnergyJoules += netShockThermalEnergyJoules;
         const double shockThermalRetentionFraction =
             response.shockThermalEnergyJoules > 0.0
@@ -314,14 +326,7 @@ inline void applyGiantImpactPlateCracking(planetColumns::PlanetColumns& columns,
                                        planetRadiusMeters, summaryInOut);
     };
 
-    // 1. Molten target splash: zero solid topography; metallic iron constituent rains diapirically into the core
-    // (Rubie et al. 2003), silicate constituent accretes into molten basalt crust, and shock heat warms the column.
-    if (!response.hitSolidCrust || !(response.finalRimDiameterMeters > 0.0)) {
-        const auto erosion = depositBolideVolatilesAndErodeAtmosphere();
-        const double netShockThermalEnergyJoules =
-            std::max(0.0, response.shockThermalEnergyJoules - erosion.mechanicalEscapeWorkJoules);
-        recordBolideLedgerSummary(erosion, netShockThermalEnergyJoules);
-        ++summaryInOut.moltenTargetImpactCount;
+    const auto depositRefractoryIntoMoltenColumn = [&]() noexcept {
         const double ironEnthalpyJoules = solidIncomingEnthalpyJoules * solidProjectileMaterial.ironMassFraction;
         const double silicateEnthalpyJoules = solidIncomingEnthalpyJoules - ironEnthalpyJoules;
         if (accretedIronMass > 0.0) {
@@ -342,6 +347,48 @@ inline void applyGiantImpactPlateCracking(planetColumns::PlanetColumns& columns,
             depositAccretedProjectileMassOnCell(columns, hostCell, silicateOnly, accretedSilicateMass,
                                                 silicateEnthalpyJoules);
         }
+    };
+
+    // 0. Atmospheric airburst (Chyba, Thomas & Zahnle 1993; Collins, Melosh & Marcus 2005): 100% of kinetic energy and
+    // volatile constituents enter the atmospheric reservoir with zero ground crater or brittle plate cracking, while
+    // pulverized refractory dust settles conservatively onto the underlying column (or iron to core if molten).
+    if (response.airburstOccurred) {
+        const auto erosion = depositBolideVolatilesAndErodeAtmosphere();
+        recordBolideLedgerSummary(erosion, 0.0);
+        ++summaryInOut.airburstBolideCount;
+        if (!(response.solidCrustCompetenceFactor > 0.0)) {
+            depositRefractoryIntoMoltenColumn();
+        } else {
+            depositAccretedProjectileMassOnCell(columns, hostCell, solidProjectileMaterial, solidAccretedMass,
+                                                solidIncomingEnthalpyJoules);
+        }
+        return {};
+    }
+
+    // 1. Molten target splash: zero solid topography; metallic iron constituent rains diapirically into the core
+    // (Rubie et al. 2003), silicate constituent accretes into molten basalt crust, and shock heat warms the column.
+    if (!response.hitSolidCrust) {
+        const auto erosion = depositBolideVolatilesAndErodeAtmosphere();
+        const double netShockThermalEnergyJoules =
+            std::max(0.0, response.shockThermalEnergyJoules - erosion.mechanicalEscapeWorkJoules);
+        recordBolideLedgerSummary(erosion, netShockThermalEnergyJoules);
+        ++summaryInOut.moltenTargetImpactCount;
+        depositRefractoryIntoMoltenColumn();
+        depositShockHeatConservativelyOnCell(columns, hostCell, netShockThermalEnergyJoules,
+                                             response.projectileDiameterMeters * 4.0);
+        return {};
+    }
+
+    // 1b. Atmospherically braked sub-hypervelocity meteorite fall onto solid crust: settles conservatively onto the
+    // solid host column without hypervelocity crater excavation or molten core iron segregation.
+    if (!(response.finalRimDiameterMeters > 0.0)) {
+        const auto erosion = depositBolideVolatilesAndErodeAtmosphere();
+        const double netShockThermalEnergyJoules =
+            std::max(0.0, response.shockThermalEnergyJoules - erosion.mechanicalEscapeWorkJoules);
+        recordBolideLedgerSummary(erosion, netShockThermalEnergyJoules);
+        ++summaryInOut.solidCrustImpactCount;
+        depositAccretedProjectileMassOnCell(columns, hostCell, solidProjectileMaterial, solidAccretedMass,
+                                            solidIncomingEnthalpyJoules);
         depositShockHeatConservativelyOnCell(columns, hostCell, netShockThermalEnergyJoules,
                                              response.projectileDiameterMeters * 4.0);
         return {};

@@ -1,4 +1,4 @@
-// Cohesive deterministic Day-Time bolide forecast (~465 lines): integrates Brown et al. (2002) small-body flux
+// Cohesive deterministic Day-Time bolide forecast (485 lines): integrates Brown et al. (2002) small-body flux
 // with Neukum-Ivanov-Hartmann (2001) chronology in dt-invariant 600 s buckets, merges macro stream arrivals,
 // classifies extraterrestrial meteorite species, evaluates physical crater morphometry, and derives ground-zero
 // uprange approach camera framing.
@@ -172,9 +172,10 @@ void generateLocalBolideBucket(std::uint64_t effectiveSeed, std::uint64_t bucket
     }
 
     const BolideImpactSurfaceResponse response = computeBolideImpactResponse(event, target);
-    const double craterDiameterMeters = response.hitSolidCrust ? response.finalRimDiameterMeters : 0.0;
+    const double craterDiameterMeters =
+        (!response.airburstOccurred && response.hitSolidCrust) ? response.finalRimDiameterMeters : 0.0;
     ImpactCraterRecord predictedCrater{};
-    if (response.hitSolidCrust && craterDiameterMeters > 0.0) {
+    if (!response.airburstOccurred && response.hitSolidCrust && craterDiameterMeters > 0.0) {
         const auto dimensions =
             computeVolumeConservingCraterDimensions(craterDiameterMeters, target.surfaceGravityMetersPerSecondSquared);
         predictedCrater = ImpactCraterRecord{
@@ -217,8 +218,14 @@ void generateLocalBolideBucket(std::uint64_t effectiveSeed, std::uint64_t bucket
         std::max(transientBowlVolumeGeometricFactor * response.transientCraterDiameterMeters *
                      response.transientCraterDiameterMeters * response.transientCraterDiameterMeters,
                  1.0);
+    const bool brakedSubHypervelocity = !response.airburstOccurred && response.surfaceImpactSpeedMetersPerSecond <
+                                                                          minimumCrateringSurfaceSpeedMetersPerSecond;
     const double meltFraction =
-        response.hitSolidCrust ? std::clamp(response.impactMeltVolumeCubicMeters / transientVolume, 0.0, 1.0) : 1.0;
+        (response.airburstOccurred || brakedSubHypervelocity ||
+         (response.hitSolidCrust && !(response.finalRimDiameterMeters > 0.0)))
+            ? 0.0
+            : (response.hitSolidCrust ? std::clamp(response.impactMeltVolumeCubicMeters / transientVolume, 0.0, 1.0)
+                                      : 1.0);
 
     const std::uint64_t canonicalSeed = canonicalizeBombardmentSeed(query.planetSeed);
     const std::uint64_t eventIdentifier =
@@ -240,9 +247,12 @@ void generateLocalBolideBucket(std::uint64_t effectiveSeed, std::uint64_t bucket
         .meteoriteClass = meteoriteClass,
         .isMacroStreamEvent = isMacroStreamEvent,
         .impactSpeedMetersPerSecond = event.impactSpeedMetersPerSecond,
+        .surfaceImpactSpeedMetersPerSecond = response.surfaceImpactSpeedMetersPerSecond,
         .impactAngleRadians = event.impactAngleRadians,
         .impactAzimuthRadians = event.impactAzimuthRadians,
         .kineticEnergyJoules = event.kineticEnergyJoules,
+        .surfaceDeliveredKineticEnergyJoules = response.surfaceDeliveredKineticEnergyJoules,
+        .predictedSeismicRadiatedEnergyJoules = response.seismicRadiatedEnergyJoules,
         .predictedShockThermalEnergyJoules = response.shockThermalEnergyJoules,
         .predictedAccretedVolumeCubicMeters = response.accretedVolumeCubicMeters,
         .predictedCrater = predictedCrater,
@@ -253,6 +263,9 @@ void generateLocalBolideBucket(std::uint64_t effectiveSeed, std::uint64_t bucket
         .recommendedLookoutYawRadians = recommendedLookoutYawRadians,
         .recommendedLookoutPitchRadians = recommendedLookoutPitchRadians,
         .hitsSolidCrust = response.hitSolidCrust,
+        .atmosphericEntryEvaluated = true,
+        .airburstOccurred = response.airburstOccurred,
+        .airburstAltitudeMeters = response.airburstAltitudeMeters,
     };
 }
 
@@ -331,11 +344,21 @@ double computePeakShockCraterFloorTemperatureKelvin(const PhysicalBolideImpactEv
                                                     const BolideImpactSurfaceResponse& response,
                                                     const LocalImpactTargetProperties& target) noexcept {
     const double ambientKelvin = std::max(target.surfaceSkinTemperatureKelvin, 120.0);
+    const bool atmosphericEntryEvaluated = response.airburstOccurred || response.atmosphericHeatingEnergyJoules > 0.0 ||
+                                           response.surfaceImpactSpeedMetersPerSecond > 0.0;
+    const double surfaceSpeedMetersPerSecond =
+        atmosphericEntryEvaluated ? response.surfaceImpactSpeedMetersPerSecond : bolide.impactSpeedMetersPerSecond;
+    if (response.airburstOccurred || surfaceSpeedMetersPerSecond < minimumCrateringSurfaceSpeedMetersPerSecond) {
+        return ambientKelvin;
+    }
     if (!response.hitSolidCrust) {
         return std::max(ambientKelvin, target.structuralLiquidusTemperatureKelvin + 220.0);
     }
+    if (!(response.finalRimDiameterMeters > 0.0)) {
+        return ambientKelvin;
+    }
     const double verticalSpeedMetersPerSecond =
-        bolide.impactSpeedMetersPerSecond * std::clamp(std::sin(bolide.impactAngleRadians), 0.05, 1.0);
+        surfaceSpeedMetersPerSecond * std::clamp(std::sin(bolide.impactAngleRadians), 0.05, 1.0);
     const double shockIntensity = evaluateCubicSmoothstep(1'800.0, 14'500.0, verticalSpeedMetersPerSecond);
     const double pressureBoost = evaluateCubicSmoothstep(5.0e9, 1.4e11, response.peakShockPressurePascals);
     const double targetFloorBaselineKelvin =

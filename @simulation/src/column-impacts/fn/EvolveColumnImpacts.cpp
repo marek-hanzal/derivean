@@ -1,4 +1,4 @@
-// Cohesive incoming bolide stream application and initialization owner (~409 lines): initializes ImpactCraterCatalog
+// Cohesive incoming bolide stream application and initialization owner (414 lines): initializes ImpactCraterCatalog
 // arrays on PlanetColumns and delivers exact dt-invariant bolides with compensated mass, enthalpy, shock-energy, and
 // linear/angular momentum ledger closure, propagating catalog insertion failures atomically.
 #include "column-impacts/fn/EvolveColumnImpacts.hpp"
@@ -170,6 +170,7 @@ std::vector<std::int64_t> listExactBolideArrivalWholeSeconds(const planetColumns
     world::CompensatedSum atmosphericEscapeMassSum{};
     world::CompensatedSum deliveredKineticEnergySum{};
     world::CompensatedSum incomingEnthalpySum{};
+    world::CompensatedSum atmosphericHeatingEnergySum{};
     world::CompensatedSum shockThermalEnergySum{};
     world::CompensatedSum impactMeltVolumeSum{};
     world::CompensatedSum seismicEnergySum{};
@@ -210,6 +211,7 @@ std::vector<std::int64_t> listExactBolideArrivalWholeSeconds(const planetColumns
             return std::unexpected(std::move(applied.error()));
         }
         summary.incomingBolideCount += eventSummary.incomingBolideCount;
+        summary.airburstBolideCount += eventSummary.airburstBolideCount;
         summary.solidCrustImpactCount += eventSummary.solidCrustImpactCount;
         summary.moltenTargetImpactCount += eventSummary.moltenTargetImpactCount;
         summary.resolvedBasinCount += eventSummary.resolvedBasinCount;
@@ -229,6 +231,7 @@ std::vector<std::int64_t> listExactBolideArrivalWholeSeconds(const planetColumns
         world::accumulate(atmosphericEscapeMassSum, eventSummary.atmosphericEscapeMassKilograms);
         world::accumulate(deliveredKineticEnergySum, eventSummary.deliveredKineticEnergyJoules);
         world::accumulate(incomingEnthalpySum, eventSummary.incomingEnthalpyJoules);
+        world::accumulate(atmosphericHeatingEnergySum, eventSummary.atmosphericHeatingEnergyJoules);
         world::accumulate(shockThermalEnergySum, eventSummary.shockThermalEnergyJoules);
         world::accumulate(impactMeltVolumeSum, eventSummary.impactMeltVolumeCubicMeters);
         world::accumulate(seismicEnergySum, eventSummary.seismicRadiatedEnergyJoules);
@@ -275,6 +278,7 @@ std::vector<std::int64_t> listExactBolideArrivalWholeSeconds(const planetColumns
     summary.atmosphericEscapeMassKilograms = world::combined(atmosphericEscapeMassSum);
     summary.deliveredKineticEnergyJoules = world::combined(deliveredKineticEnergySum);
     summary.incomingEnthalpyJoules = world::combined(incomingEnthalpySum);
+    summary.atmosphericHeatingEnergyJoules = world::combined(atmosphericHeatingEnergySum);
     summary.shockThermalEnergyJoules = world::combined(shockThermalEnergySum);
     summary.impactMeltVolumeCubicMeters = world::combined(impactMeltVolumeSum);
     summary.seismicRadiatedEnergyJoules = world::combined(seismicEnergySum);
@@ -304,6 +308,7 @@ std::vector<std::int64_t> listExactBolideArrivalWholeSeconds(const planetColumns
     targetColumns.bolideLedger.escapedMassKilograms += summary.escapedMassKilograms;
     targetColumns.bolideLedger.atmosphericEscapeMassKilograms += summary.atmosphericEscapeMassKilograms;
     targetColumns.bolideLedger.incomingEnthalpyJoules += summary.incomingEnthalpyJoules;
+    targetColumns.bolideLedger.atmosphericHeatingEnergyJoules += summary.atmosphericHeatingEnergyJoules;
     targetColumns.bolideLedger.shockThermalEnergyJoules += summary.shockThermalEnergyJoules;
     targetColumns.bolideLedger.seismicEnergyJoules += summary.seismicRadiatedEnergyJoules;
     targetColumns.bolideLedger.ejectaWorkEnergyJoules += summary.ejectaAndExcavationEnergyJoules;

@@ -99,6 +99,18 @@ inline constexpr double maximumBolideHyperbolicApproachSpeedMetersPerSecond = 40
 // Metallic iron-nickel fraction of incoming planetary bolide flux (~8%; chondritic silicate ~92%).
 inline constexpr double metallicBolidePopulationFraction = 0.08;
 
+// Atmospheric entry aerodynamic drag, ram-pressure yield strength, and pancake dispersion constants (Chyba, Thomas &
+// Zahnle 1993; Hills & Goda 1993; Collins, Melosh & Marcus 2005 Eqs. 7-18; docs/credits.md):
+//   C_D = 2.0 (hypersonic blunt-body drag), f_p = 7.0 (pancake disruption width factor),
+//   log10(Y_i [Pa]) = 2.107 + 0.0624 * sqrt(rho_i [kg/m^3]).
+inline constexpr double bolideAtmosphericDragCoefficient = 2.0;
+inline constexpr double bolidePancakeDisruptionFactor = 7.0;
+inline constexpr double bolideYieldStrengthLogIntercept = 2.107;
+inline constexpr double bolideYieldStrengthDensityRootCoefficient = 0.0624;
+// Below ~500 m/s surface arrival speed, decelerated meteorites produce strewn-field impact pits rather than
+// hypervelocity shock-excavated craters (Collins, Melosh & Marcus 2005; Melosh 1989).
+inline constexpr double minimumCrateringSurfaceSpeedMetersPerSecond = 500.0;
+
 // Holsapple (1993) Table 1 competent-rock / Schmidt & Housen (1987) / Collins, Melosh & Marcus (2005) Pi-group scaling.
 // Uses Holsapple's exact radius-based pi_2 = g * a / v^2 (a = L / 2) paired directly with Table 1 hard-rock K_2 = 1.0,
 // and gravity-regime diameter coefficient 1.161 * 2^(-0.22) = 0.9967944666992801 reducing algebraically to Collins,

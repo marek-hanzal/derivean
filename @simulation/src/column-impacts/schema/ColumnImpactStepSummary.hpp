@@ -8,6 +8,7 @@ namespace derivean::simulation::columnImpacts {
 
 struct ColumnImpactStepSummary {
     std::uint64_t incomingBolideCount = 0U;
+    std::uint64_t airburstBolideCount = 0U;
     std::uint64_t solidCrustImpactCount = 0U;
     std::uint64_t moltenTargetImpactCount = 0U;
     std::uint64_t resolvedBasinCount = 0U;
@@ -25,6 +26,7 @@ struct ColumnImpactStepSummary {
 
     double deliveredKineticEnergyJoules = 0.0;
     double incomingEnthalpyJoules = 0.0;
+    double atmosphericHeatingEnergyJoules = 0.0;
     double shockThermalEnergyJoules = 0.0;
     double impactMeltVolumeCubicMeters = 0.0;
     double seismicRadiatedEnergyJoules = 0.0;

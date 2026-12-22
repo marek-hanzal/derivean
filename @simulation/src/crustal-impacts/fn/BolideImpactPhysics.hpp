@@ -21,16 +21,23 @@ struct LocalImpactTargetProperties {
     double localPlasticDamage = 0.0;
     double lithosphereThicknessMeters = 40'000.0;
     double surfaceFluidMobilityFactor = 0.0;
+    // Hydrostatic surface atmospheric density [kg/m^3] and isothermal scale height [m] (0.0 = exact vacuum control).
+    double surfaceAtmosphericDensityKilogramsPerCubicMeter = 0.0;
+    double atmosphericScaleHeightMeters = 8'400.0;
 };
 
-// Complete physical surface response of one incoming bolide (Holsapple 1993; Collins, Melosh & Marcus 2005;
-// O'Keefe & Ahrens 1977; Pierazzo & Melosh 2000; Melosh 1989; O'Neill et al. 2017).
-// Satisfies exact 100% mass and kinetic-energy accounting:
+// Complete physical surface response of one incoming bolide (Holsapple 1993; Chyba, Thomas & Zahnle 1993; Hills & Goda
+// 1993; Collins, Melosh & Marcus 2005; O'Keefe & Ahrens 1977; Pierazzo & Melosh 2000; Melosh 1989; O'Neill et al.
+// 2017). Satisfies exact 100% mass and kinetic-energy accounting:
 //   accretedMassKilograms + escapedMassKilograms == bolide.projectileMassKilograms
 //   impactMeltEnthalpyJoules + residualShockHeatEnergyJoules + seismicRadiatedEnergyJoules +
-//   ejectaAndExcavationEnergyJoules + escapedEjectaKineticEnergyJoules == deliveredKineticEnergyJoules.
+//   ejectaAndExcavationEnergyJoules + escapedEjectaKineticEnergyJoules + atmosphericHeatingEnergyJoules ==
+//   deliveredKineticEnergyJoules.
 struct BolideImpactSurfaceResponse {
     bool hitSolidCrust = false;
+    bool airburstOccurred = false;
+    double airburstAltitudeMeters = 0.0;
+    double surfaceImpactSpeedMetersPerSecond = 0.0;
     double solidCrustCompetenceFactor = 0.0;
     double projectileDiameterMeters = 0.0;
     double escapeMassFraction = 0.0;
@@ -38,6 +45,8 @@ struct BolideImpactSurfaceResponse {
     double escapedMassKilograms = 0.0;
     double accretedVolumeCubicMeters = 0.0;
     double deliveredKineticEnergyJoules = 0.0;
+    double surfaceDeliveredKineticEnergyJoules = 0.0;
+    double atmosphericHeatingEnergyJoules = 0.0;
     double shockThermalEnergyJoules = 0.0;
     double impactMeltEnthalpyJoules = 0.0;
     double residualShockHeatEnergyJoules = 0.0;

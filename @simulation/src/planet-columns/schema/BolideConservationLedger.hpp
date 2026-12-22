@@ -15,6 +15,7 @@ struct BolideConservationLedger {
     double atmosphericEscapeMassKilograms = 0.0;
 
     double incomingEnthalpyJoules = 0.0;
+    double atmosphericHeatingEnergyJoules = 0.0;
     double shockThermalEnergyJoules = 0.0;
     double seismicEnergyJoules = 0.0;
     double ejectaWorkEnergyJoules = 0.0;

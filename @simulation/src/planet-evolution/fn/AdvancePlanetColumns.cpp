@@ -1,10 +1,11 @@
-// Cohesive planet-columns coupled time-step orchestrator (~776 lines): sub-cycles coarse steps into <= 5 Myr
+// Cohesive planet-columns coupled time-step orchestrator (815 lines): sub-cycles coarse steps into <= 5 Myr
 // coupled intervals, resolves fluid-lid solidification transitions at exact bolide arrival seconds so early impacts
 // sample their physical target phase, advances whole-mantle convection, unified visco-plastic plate tectonics, RK2
 // impact-catalog advection & relaxation, and viscoelastic flexure with per-subinterval balance closure.
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
+#include "column-aeolian/fn/EvolveColumnAeolian.hpp"
 #include "column-atmosphere/fn/EvolveColumnAtmosphere.hpp"
 #include "column-flexure/fn/EvolveColumnFlexure.hpp"
 #include "column-impacts/fn/EvolveColumnImpacts.hpp"
@@ -136,6 +137,7 @@ struct ZeroCompetenceMoltenStatus {
 void accumulateImpactSummary(columnImpacts::ColumnImpactStepSummary& destination,
                              const columnImpacts::ColumnImpactStepSummary& increment) noexcept {
     destination.incomingBolideCount += increment.incomingBolideCount;
+    destination.airburstBolideCount += increment.airburstBolideCount;
     destination.solidCrustImpactCount += increment.solidCrustImpactCount;
     destination.moltenTargetImpactCount += increment.moltenTargetImpactCount;
     destination.resolvedBasinCount += increment.resolvedBasinCount;
@@ -151,6 +153,7 @@ void accumulateImpactSummary(columnImpacts::ColumnImpactStepSummary& destination
     destination.atmosphericEscapeMassKilograms += increment.atmosphericEscapeMassKilograms;
     destination.deliveredKineticEnergyJoules += increment.deliveredKineticEnergyJoules;
     destination.incomingEnthalpyJoules += increment.incomingEnthalpyJoules;
+    destination.atmosphericHeatingEnergyJoules += increment.atmosphericHeatingEnergyJoules;
     destination.shockThermalEnergyJoules += increment.shockThermalEnergyJoules;
     destination.impactMeltVolumeCubicMeters += increment.impactMeltVolumeCubicMeters;
     destination.seismicRadiatedEnergyJoules += increment.seismicRadiatedEnergyJoules;
@@ -199,6 +202,23 @@ void accumulateAtmosphereSummary(columnAtmosphere::ColumnAtmosphereStepSummary& 
     destination.condensedSilicateRainMassKilograms += increment.condensedSilicateRainMassKilograms;
     destination.vaporizedSilicateMassKilograms += increment.vaporizedSilicateMassKilograms;
     destination.spaceEscapedMassKilograms += increment.spaceEscapedMassKilograms;
+}
+
+void accumulateAeolianSummary(columnAeolian::ColumnAeolianStepSummary& destination,
+                              const columnAeolian::ColumnAeolianStepSummary& increment) noexcept {
+    destination.surfaceAirDensityKilogramsPerCubicMeter = increment.surfaceAirDensityKilogramsPerCubicMeter;
+    destination.optimalGrainDiameterMeters = increment.optimalGrainDiameterMeters;
+    destination.saltationThresholdFrictionVelocityMetersPerSecond =
+        increment.saltationThresholdFrictionVelocityMetersPerSecond;
+    destination.characteristicWindFrictionVelocityMetersPerSecond =
+        increment.characteristicWindFrictionVelocityMetersPerSecond;
+    destination.saltationMassFluxKilogramsPerMeterSecond = increment.saltationMassFluxKilogramsPerMeterSecond;
+    destination.macroTopographicDiffusivitySquareMetersPerSecond =
+        increment.macroTopographicDiffusivitySquareMetersPerSecond;
+    destination.craterAbrasionDiffusivitySquareMetersPerSecond =
+        increment.craterAbrasionDiffusivitySquareMetersPerSecond;
+    destination.transportedCrustMassKilograms += increment.transportedCrustMassKilograms;
+    destination.transportSubsteps += increment.transportSubsteps;
 }
 
 [[nodiscard]] std::expected<void, std::string> synchronizeAtmosphericPhasesAfterThermal(
@@ -629,11 +649,28 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
         result.fracture.maximumStrainRatePerSecond =
             std::max(result.fracture.maximumStrainRatePerSecond, tectonics->maximumStrainRatePerSecond);
 
+        // Engine 3b (Slice A2): Physical aeolian wind transport & eolian crater abrasion coupled to atmospheric density
+        // and solar boundary-layer dissipation (exact zero-cost vacuum invariance when enableAtmosphere == false).
+        double substepAeolianCraterDiffusivity = 0.0;
+        if (result.columns.parameters.enableAtmosphere && result.columns.atmosphere.surfacePressurePascals > 0.0) {
+            planetColumns::computeColumnIsostasy(result.columns, inputs.workQueue);
+            auto aeolian = columnAeolian::evolveColumnAeolian(result.columns, substepInterval, inputs.cancellation,
+                                                              inputs.workQueue);
+            if (!aeolian) {
+                return std::unexpected("Column aeolian: " + aeolian.error());
+            }
+            accumulateAeolianSummary(result.aeolian, *aeolian);
+            substepAeolianCraterDiffusivity = aeolian->craterAbrasionDiffusivitySquareMetersPerSecond;
+        } else {
+            accumulateAeolianSummary(result.aeolian, columnAeolian::ColumnAeolianStepSummary{});
+        }
+
         // Post-tectonics RK2 semi-Lagrangian impact catalog advection, dt-independent resurfacing survival, volcanic
-        // burial, and causal macro-crater relaxation.
+        // burial, and causal macro-crater relaxation (including aeolian crater abrasion diffusion).
         const columnImpacts::ColumnImpactSurfaceResurfacing impactResurfacing{
             .cellStepResurfacingFraction = surfaceResurfacing.cellStepResurfacingFraction,
             .cellStepEruptiveBurialMeters = surfaceResurfacing.cellStepEruptiveBurialMeters,
+            .aeolianCraterDiffusivitySquareMetersPerSecond = substepAeolianCraterDiffusivity,
         };
         if (auto catalogEvolved = columnImpacts::advectAndRelaxColumnImpactCatalog(
                 result.columns, substepInterval, impactResurfacing, &newlyCreatedMacroCraters, inputs.cancellation,
@@ -753,7 +790,8 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
             bolideEntry.record.secondaryQuantity = result.impacts.deliveredKineticEnergyJoules;
             batch.entries.push_back(bolideEntry);
 
-            if (result.impacts.solidCrustImpactCount > 0U) {
+            if ((result.impacts.resolvedBasinCount + result.impacts.subResolutionCraterCount) > 0U &&
+                result.impacts.maximumCraterDiameterMeters > 0.0) {
                 history::LocalCausalEventEntry craterEntry{};
                 craterEntry.record.domainKind = history::HistoryDomainKind::CrustalImpacts;
                 craterEntry.record.eventKind = history::HistoryEventKind::CraterFormation;

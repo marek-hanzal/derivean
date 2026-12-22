@@ -1,5 +1,6 @@
 #include "planet/service/PlanetControl.hpp"
 
+#include "crustal-impacts/constant/ImpactScalingConstants.hpp"
 #include "planet/fn/CoupleSeismicSurfaceFlow.hpp"
 #include "planet/fn/SampleSurfaceExplorerSkinTemperature.hpp"
 #include "seismic-mechanics/fn/AdvanceLiveSeismicSystem.hpp"
@@ -95,22 +96,38 @@ PlanetControl::Result PlanetControl::coupleBolideImpactsToSeismicsAndFlow(
         residentPatches = collectResidentSurfaceFlowPatches(*surfaceFlowStore_);
     }
     for (const auto& impactEvent : outcome.newlyImpactedEvents) {
-        const glm::dvec3 impactUnit = glm::normalize(glm::dvec3{impactEvent.forecast.impactDirectionUnit.coordinateX,
-                                                                impactEvent.forecast.impactDirectionUnit.coordinateY,
-                                                                impactEvent.forecast.impactDirectionUnit.coordinateZ});
-        const LocalCrustalElasticProperties elastic =
-            sampleLocalCrustalElasticProperties(&snapshot, surface_.relief.get(), impactUnit);
-        SeismicWaveEvent impactWave =
-            buildSeismicWaveFromBolideImpact(impactEvent.forecast, elastic, radiusMeters, gravity);
-        impactWave.causeHistoryEventIdentifier = impactEvent.bolideHistoryEventIdentifier;
-        registerSeismicWaveEvent(*liveSeismicSystem_, impactWave);
-        registerVolumetricPlumeTrack(
-            *liveSeismicSystem_, impactEvent.forecast.eventIdentifier ^ 0x910AEULL,
-            impactEvent.forecast.impactTimestamp,
-            buildImpactVolumetricPlumeInstance(impactEvent.forecast, impactEvent.impactGroundWorldPositionMeters,
-                                               impactEvent.targetMatteAlbedoRgb, impactEvent.peakShockTemperatureKelvin,
-                                               gravity, atmosphericPressureScale, impactEvent.hitMobileLiquidSurface));
-        if (impactEvent.hitMobileLiquidSurface && !residentPatches.empty()) {
+        if (impactEvent.forecast.airburstOccurred) {
+            continue;
+        }
+        const bool brakedSubHypervelocityFall =
+            impactEvent.forecast.atmosphericEntryEvaluated &&
+            impactEvent.forecast.surfaceImpactSpeedMetersPerSecond <
+                simulation::crustalImpacts::minimumCrateringSurfaceSpeedMetersPerSecond;
+        const bool nonCrateringSolidFall = !impactEvent.hitMobileLiquidSurface && impactEvent.forecast.hitsSolidCrust &&
+                                           !(impactEvent.forecast.predictedCrater.rimRadiusMeters > 0.0f);
+        const bool hasSignificantSeismicEnergy = !impactEvent.forecast.atmosphericEntryEvaluated ||
+                                                 impactEvent.forecast.predictedSeismicRadiatedEnergyJoules > 1.0;
+        if (hasSignificantSeismicEnergy) {
+            const glm::dvec3 impactUnit =
+                glm::normalize(glm::dvec3{impactEvent.forecast.impactDirectionUnit.coordinateX,
+                                          impactEvent.forecast.impactDirectionUnit.coordinateY,
+                                          impactEvent.forecast.impactDirectionUnit.coordinateZ});
+            const LocalCrustalElasticProperties elastic =
+                sampleLocalCrustalElasticProperties(&snapshot, surface_.relief.get(), impactUnit);
+            SeismicWaveEvent impactWave =
+                buildSeismicWaveFromBolideImpact(impactEvent.forecast, elastic, radiusMeters, gravity);
+            impactWave.causeHistoryEventIdentifier = impactEvent.bolideHistoryEventIdentifier;
+            registerSeismicWaveEvent(*liveSeismicSystem_, impactWave);
+        }
+        if (!brakedSubHypervelocityFall && !nonCrateringSolidFall) {
+            registerVolumetricPlumeTrack(*liveSeismicSystem_, impactEvent.forecast.eventIdentifier ^ 0x910AEULL,
+                                         impactEvent.forecast.impactTimestamp,
+                                         buildImpactVolumetricPlumeInstance(
+                                             impactEvent.forecast, impactEvent.impactGroundWorldPositionMeters,
+                                             impactEvent.targetMatteAlbedoRgb, impactEvent.peakShockTemperatureKelvin,
+                                             gravity, atmosphericPressureScale, impactEvent.hitMobileLiquidSurface));
+        }
+        if (impactEvent.hitMobileLiquidSurface && !brakedSubHypervelocityFall && !residentPatches.empty()) {
             flowMutated |=
                 engine::surfaceFlowPatch::injectBolideSplashWaveAcrossSurfaceFlowPatches(residentPatches, impactEvent);
         }

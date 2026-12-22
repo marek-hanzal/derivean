@@ -1,5 +1,6 @@
 #pragma once
 
+#include "column-aeolian/schema/ColumnAeolianStepSummary.hpp"
 #include "column-atmosphere/schema/ColumnAtmosphereStepSummary.hpp"
 #include "column-flexure/schema/ColumnFlexureStepSummary.hpp"
 #include "column-fracture/schema/ColumnFractureResult.hpp"
@@ -19,6 +20,7 @@ struct PlanetStepResult {
     columnTectonics::ColumnTectonicsStepSummary tectonics{};
     columnImpacts::ColumnImpactStepSummary impacts{};
     columnAtmosphere::ColumnAtmosphereStepSummary atmosphere{};
+    columnAeolian::ColumnAeolianStepSummary aeolian{};
     columnFlexure::ColumnFlexureStepSummary flexure{};
 };
 

@@ -1,4 +1,4 @@
-// Cohesive planetary atmosphere & volatile physics test suite (~1080 lines): verifies IAPWS-95/Murphy-Koop/Stewart
+// Cohesive planetary atmosphere & volatile physics test suite (1,121 lines): verifies IAPWS-95/Murphy-Koop/Stewart
 // saturation curves, Dalton partial pressures, C-infinity radiative controls, thermal decarbonation routing,
 // unit-Knudsen Jeans escape, impact erosion, 4000 K silicate rock rain, 4.568 Gyr thermostat, step convergence,
 // 1T==4T parity, and Mars escape.
@@ -517,6 +517,7 @@ void checkDecarbonationRoutingJeansEscapeAndImpactErosion(int& failures) {
             target.bolideLedger.escapedMassKilograms += summary.escapedMassKilograms;
             target.bolideLedger.atmosphericEscapeMassKilograms += summary.atmosphericEscapeMassKilograms;
             target.bolideLedger.incomingEnthalpyJoules += summary.incomingEnthalpyJoules;
+            target.bolideLedger.atmosphericHeatingEnergyJoules += summary.atmosphericHeatingEnergyJoules;
             target.bolideLedger.shockThermalEnergyJoules += summary.shockThermalEnergyJoules;
             target.bolideLedger.seismicEnergyJoules += summary.seismicRadiatedEnergyJoules;
             target.bolideLedger.ejectaWorkEnergyJoules += summary.ejectaAndExcavationEnergyJoules;
@@ -563,18 +564,28 @@ void checkDecarbonationRoutingJeansEscapeAndImpactErosion(int& failures) {
         }
         const auto ironVerified = planetColumns::verifyPlanetColumnStep(ironBefore, ironTarget);
 
+        const double rockyDragFraction =
+            rockySummary.deliveredKineticEnergyJoules > 0.0
+                ? (rockySummary.atmosphericHeatingEnergyJoules / rockySummary.deliveredKineticEnergyJoules)
+                : 0.0;
+        const double ironDragFraction =
+            ironSummary.deliveredKineticEnergyJoules > 0.0
+                ? (ironSummary.atmosphericHeatingEnergyJoules / ironSummary.deliveredKineticEnergyJoules)
+                : 0.0;
         requireSimulationCondition(
             failures,
             rockyApplied.has_value() && ironApplied.has_value() && rockyVerified.has_value() &&
                 ironVerified.has_value() && rockySummary.atmosphericEscapeMassKilograms > 1.0e12 &&
                 rockySummary.atmosphericEscapeKineticEnergyJoules > 1.0e20 &&
-                std::abs(ironSummary.atmosphericEscapeMassKilograms - rockySummary.atmosphericEscapeMassKilograms) <
-                    0.02 * rockySummary.atmosphericEscapeMassKilograms,
-            "Single-bolide impact erosion uses exact projectile radius (rocky == metallic at equal radius), allocates "
-            "mechanical escape work, refreshes derived state, and closes full mass/energy/momentum ledgers");
+                ironSummary.atmosphericEscapeMassKilograms > rockySummary.atmosphericEscapeMassKilograms &&
+                ironSummary.atmosphericEscapeMassKilograms < 1.05 * rockySummary.atmosphericEscapeMassKilograms &&
+                rockyDragFraction > ironDragFraction && rockySummary.atmosphericHeatingEnergyJoules > 0.0,
+            "Single-bolide impact erosion scales primarily with projectile radius (2.38x denser iron differs only by "
+            "its smaller ~2-3% atmospheric drag loss), allocates mechanical escape work, deposits drag heat, refreshes "
+            "derived state, and closes full mass/energy/momentum ledgers");
 
-        // Ledger fault injections: perturbing only atmosphericEscapeMassKilograms or
-        // atmosphericEscapeKineticEnergyJoules must be rejected by verifyPlanetColumnStep.
+        // Ledger fault injections: perturbing atmosphericEscapeMassKilograms, atmosphericEscapeKineticEnergyJoules, or
+        // atmosphericHeatingEnergyJoules must be rejected by verifyPlanetColumnStep.
         auto mismatchedEscapeMass = rockyTarget;
         mismatchedEscapeMass.bolideLedger.atmosphericEscapeMassKilograms += 1.0e15;
         requireSimulationCondition(
@@ -586,6 +597,12 @@ void checkDecarbonationRoutingJeansEscapeAndImpactErosion(int& failures) {
         requireSimulationCondition(
             failures, !planetColumns::verifyPlanetColumnStep(rockyBefore, mismatchedEscapeEnergy).has_value(),
             "verifyPlanetColumnStep rejects mismatched bolideLedger.atmosphericEscapeKineticEnergyJoules");
+
+        auto mismatchedAtmosphericHeating = rockyTarget;
+        mismatchedAtmosphericHeating.bolideLedger.atmosphericHeatingEnergyJoules += 1.0e23;
+        requireSimulationCondition(
+            failures, !planetColumns::verifyPlanetColumnStep(rockyBefore, mismatchedAtmosphericHeating).has_value(),
+            "verifyPlanetColumnStep rejects mismatched bolideLedger.atmosphericHeatingEnergyJoules");
 
         // Structural fault injection: zeroing only surfacePressurePascals on a populated atmosphere must be rejected.
         auto contradictoryAtmosphere = *impactTarget;

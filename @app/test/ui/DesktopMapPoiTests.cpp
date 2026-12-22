@@ -1,4 +1,4 @@
-// Cohesive map POI, atlas labels, layers panel, Tab In-Game Map, and Incoming Bolide Watch Impact UI test (404 lines).
+// Cohesive map POI, atlas labels, layers panel, Tab In-Game Map, and Incoming Bolide Watch Impact UI test (418 lines).
 #include "planet-poi/fn/ProjectPointsOfInterest.hpp"
 #include "ui/DesktopUiTestHelpers.hpp"
 
@@ -343,6 +343,11 @@ bool runMapPointOfInterestVerification(render::device::GraphicsDevice& graphics)
         !desktop.document()->GetElementById("watchBolideImpact")->IsVisible(true)) {
         return fail("Clicking #incomingBolidePin did not open #bolidePopover with Watch Impact button.");
     }
+    const std::string bolidePopoverMarkup = desktop.document()->GetElementById("bolidePopoverBody")->GetInnerRML();
+    if (watchedBolide.airburstOccurred && (bolidePopoverMarkup.find("Airburst") == std::string::npos ||
+                                           bolidePopoverMarkup.find("No crater") == std::string::npos)) {
+        return fail("Airbursting bolide popover did not display Airburst / No crater readout.");
+    }
     if (!clickElementByIdentifier(desktop, "watchBolideImpact") || !drawTestFrame(graphics, desktop, scene)) {
         return fail("Clicking #watchBolideImpact failed to transition to 3D lookout.");
     }
@@ -368,17 +373,26 @@ bool runMapPointOfInterestVerification(render::device::GraphicsDevice& graphics)
         return fail("Failed to render post-impact 3D surface frame with ballistic ejecta and live crater.");
     }
     const auto& postImpactSurface = scene.planet.surfaceState();
-    const bool craterCommitted = postImpactSurface.relief && postImpactSurface.relief->liveBolideCraters &&
-                                 !postImpactSurface.relief->liveBolideCraters->craters.empty();
+    const std::size_t committedCraterCount = (postImpactSurface.relief && postImpactSurface.relief->liveBolideCraters)
+                                                 ? postImpactSurface.relief->liveBolideCraters->craters.size()
+                                                 : 0U;
+    const std::size_t postImpactDynamicVoxelCount =
+        postImpactSurface.dynamicVoxels ? postImpactSurface.dynamicVoxels->size() : 0U;
     const bool watchedWarningCleared =
         !postImpactSurface.activeInboundBolide.has_value() ||
         postImpactSurface.activeInboundBolide->forecast.eventIdentifier != watchedBolide.eventIdentifier;
-    if (!craterCommitted || !postImpactSurface.dynamicVoxels || postImpactSurface.dynamicVoxels->empty() ||
-        !watchedWarningCleared) {
-        return fail("Post-impact state missing permanent live crater, ballistic ejecta voxels, or cleared warning.");
+    const bool expectsSolidCrater = !watchedBolide.airburstOccurred && watchedBolide.hitsSolidCrust &&
+                                    watchedBolide.predictedCrater.rimRadiusMeters > 0.0f;
+    if (expectsSolidCrater) {
+        if (committedCraterCount == 0U || postImpactDynamicVoxelCount == 0U || !watchedWarningCleared) {
+            return fail(
+                "Post-impact state missing permanent live crater, ballistic ejecta voxels, or cleared warning.");
+        }
+    } else if (committedCraterCount != 0U || postImpactDynamicVoxelCount != 0U || !watchedWarningCleared) {
+        return fail("Airburst/braked bolide unexpectedly fabricated a crater, left ejecta voxels, or kept warning.");
     }
-    std::printf("[map-poi-ui-test] bolide-watch=PASS craters=%zu ejectaVoxels=%zu pillCleared=%d\n",
-                postImpactSurface.relief->liveBolideCraters->craters.size(), postImpactSurface.dynamicVoxels->size(),
+    std::printf("[map-poi-ui-test] bolide-watch=PASS airburst=%d craters=%zu ejectaVoxels=%zu pillCleared=%d\n",
+                watchedBolide.airburstOccurred ? 1 : 0, committedCraterCount, postImpactDynamicVoxelCount,
                 watchedWarningCleared ? 1 : 0);
 
     scene.releaseRenderResources();

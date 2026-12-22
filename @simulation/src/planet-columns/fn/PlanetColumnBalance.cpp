@@ -1,4 +1,4 @@
-// Cohesive PlanetColumns conservation ledger and full state validator (~1,162 lines): computes exact deterministic
+// Cohesive PlanetColumns conservation ledger and full state validator (1,170 lines): computes exact deterministic
 // chunked-compensated mass, enthalpy, and topography totals and enforces per-constituent mass/energy/bolide-partition
 // closure, ImpactCraterCatalog structural integrity, and finiteness invariants with bitwise 1T == NT parity.
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
@@ -449,6 +449,8 @@ void accumulatePlanetColumnBalanceChunks(const PlanetColumns& columns, std::size
         columns.bolideLedger.atmosphericEscapeMassKilograms < 0.0 ||
         !std::isfinite(columns.bolideLedger.incomingEnthalpyJoules) ||
         columns.bolideLedger.incomingEnthalpyJoules < 0.0 ||
+        !std::isfinite(columns.bolideLedger.atmosphericHeatingEnergyJoules) ||
+        columns.bolideLedger.atmosphericHeatingEnergyJoules < 0.0 ||
         !std::isfinite(columns.bolideLedger.shockThermalEnergyJoules) ||
         columns.bolideLedger.shockThermalEnergyJoules < 0.0 ||
         !std::isfinite(columns.bolideLedger.seismicEnergyJoules) || columns.bolideLedger.seismicEnergyJoules < 0.0 ||
@@ -1054,6 +1056,8 @@ std::expected<void, std::string> verifyPlanetColumnStepFromBalance(const PlanetC
         (afterBalance.cumulativeSolarInputEnergyCompensationJoules -
          beforeBalance.cumulativeSolarInputEnergyCompensationJoules);
     const double bolideIncomingEnthalpy = afterBolide.incomingEnthalpyJoules - beforeBolide.incomingEnthalpyJoules;
+    const double bolideAtmosphericHeating =
+        afterBolide.atmosphericHeatingEnergyJoules - beforeBolide.atmosphericHeatingEnergyJoules;
     const double bolideShockThermal = afterBolide.shockThermalEnergyJoules - beforeBolide.shockThermalEnergyJoules;
     const double bolideSeismic = afterBolide.seismicEnergyJoules - beforeBolide.seismicEnergyJoules;
     const double bolideEjectaWork = afterBolide.ejectaWorkEnergyJoules - beforeBolide.ejectaWorkEnergyJoules;
@@ -1068,10 +1072,10 @@ std::expected<void, std::string> verifyPlanetColumnStepFromBalance(const PlanetC
          beforeBalance.cumulativeRadiatedEnergyCompensationJoules);
     const double escapedAtmosphericEnergy =
         afterBalance.cumulativeEscapedAtmosphericEnergyJoules - beforeBalance.cumulativeEscapedAtmosphericEnergyJoules;
-    if (radiogenicInput < -1.0 || solarInput < -1.0 || bolideIncomingEnthalpy < -1.0 || bolideShockThermal < -1.0 ||
-        bolideSeismic < -1.0 || bolideEjectaWork < -1.0 || bolideEscapedEnergy < -1.0 ||
-        bolideAtmosphericEscapeKineticEnergy < -1.0 || bolideDeliveredKineticEnergy < -1.0 || radiatedOutput < -1.0 ||
-        escapedAtmosphericEnergy < -1.0) {
+    if (radiogenicInput < -1.0 || solarInput < -1.0 || bolideIncomingEnthalpy < -1.0 ||
+        bolideAtmosphericHeating < -1.0 || bolideShockThermal < -1.0 || bolideSeismic < -1.0 ||
+        bolideEjectaWork < -1.0 || bolideEscapedEnergy < -1.0 || bolideAtmosphericEscapeKineticEnergy < -1.0 ||
+        bolideDeliveredKineticEnergy < -1.0 || radiatedOutput < -1.0 || escapedAtmosphericEnergy < -1.0) {
         return std::unexpected("Cumulative planetary energy ledger decreased across a step");
     }
 
@@ -1108,14 +1112,16 @@ std::expected<void, std::string> verifyPlanetColumnStepFromBalance(const PlanetC
     // Verify 100% bolide kinetic-energy partition closure on both the cumulative ledger (free of subtraction noise)
     // and the step increment (accounting for IEEE-754 ULP cancellation when step KE << cumulative Hadean KE).
     const double cumulativePartitionedBolideKineticEnergy =
-        afterBolide.shockThermalEnergyJoules + afterBolide.seismicEnergyJoules + afterBolide.ejectaWorkEnergyJoules +
-        afterBolide.escapedEnergyJoules + afterBolide.atmosphericEscapeKineticEnergyJoules;
+        afterBolide.atmosphericHeatingEnergyJoules + afterBolide.shockThermalEnergyJoules +
+        afterBolide.seismicEnergyJoules + afterBolide.ejectaWorkEnergyJoules + afterBolide.escapedEnergyJoules +
+        afterBolide.atmosphericEscapeKineticEnergyJoules;
     const double cumulativeBolideKineticResidual =
         std::abs(afterBolide.deliveredKineticEnergyJoules - cumulativePartitionedBolideKineticEnergy);
     const double cumulativeBolideKineticScale =
         std::max({afterBolide.deliveredKineticEnergyJoules, cumulativePartitionedBolideKineticEnergy, 1.0});
-    const double partitionedBolideKineticEnergy = bolideShockThermal + bolideSeismic + bolideEjectaWork +
-                                                  bolideEscapedEnergy + bolideAtmosphericEscapeKineticEnergy;
+    const double partitionedBolideKineticEnergy = bolideAtmosphericHeating + bolideShockThermal + bolideSeismic +
+                                                  bolideEjectaWork + bolideEscapedEnergy +
+                                                  bolideAtmosphericEscapeKineticEnergy;
     const double bolideKineticResidual = std::abs(bolideDeliveredKineticEnergy - partitionedBolideKineticEnergy);
     const double bolideKineticTolerance =
         energyConservationRelativeTolerance *
@@ -1132,12 +1138,14 @@ std::expected<void, std::string> verifyPlanetColumnStepFromBalance(const PlanetC
     const double internalEnergyChange =
         afterBalance.totalInternalEnergyJoules - beforeBalance.totalInternalEnergyJoules;
     const double expectedInternalEnergyChange = radiogenicInput + solarInput + bolideIncomingEnthalpy +
-                                                bolideShockThermal - radiatedOutput - escapedAtmosphericEnergy;
+                                                bolideAtmosphericHeating + bolideShockThermal - radiatedOutput -
+                                                escapedAtmosphericEnergy;
     const double energyResidualJoules = std::abs(internalEnergyChange - expectedInternalEnergyChange);
     const double energyScaleJoules =
         std::max({std::abs(beforeBalance.totalInternalEnergyJoules), std::abs(afterBalance.totalInternalEnergyJoules),
                   std::abs(radiogenicInput) + std::abs(solarInput) + std::abs(bolideIncomingEnthalpy) +
-                      std::abs(bolideShockThermal) + std::abs(radiatedOutput) + std::abs(escapedAtmosphericEnergy),
+                      std::abs(bolideAtmosphericHeating) + std::abs(bolideShockThermal) + std::abs(radiatedOutput) +
+                      std::abs(escapedAtmosphericEnergy),
                   1.0});
     if (energyResidualJoules > energyConservationRelativeTolerance * energyScaleJoules) {
         return std::unexpected(std::format("Energy conservation violated: residual {:.6e} J (scale {:.6e} J)",

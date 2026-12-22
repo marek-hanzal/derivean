@@ -1,4 +1,4 @@
-// Cohesive crater morphometry quadrature & unified broken power-law impact flux scaling (~400 lines): exact Brown
+// Cohesive crater morphometry quadrature & unified broken power-law impact flux scaling (388 lines): exact Brown
 // (2002) scaling below 100 m joined continuously in cumulative rate to Stuart & Binzel (2004) / Neukum (2001) above,
 // with exact Gauss-Legendre linearity factorization for complex and peak-ring crater dimensions (< 1e-14 residual).
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
@@ -55,18 +55,6 @@ template <typename Integrand>
 // Modern Earth cumulative projectile arrival rate coefficient C_0 / secondsPerJulianYear [s^-1 * m^2.70].
 [[nodiscard]] double modernEarthCumulativeRateCoefficientPerSecond() noexcept {
     return brownModernEarthCumulativeRateAtOneMeterPerYear / static_cast<double>(chronology::secondsPerJulianYear);
-}
-
-// Dimensionless cumulative factor N_modern(>L) / C_0 continuous across the 100 m break diameter:
-// exact L^-2.70 for L <= 100 m (Brown et al. 2002), transitioning to L_b^-2.70 * (L / L_b)^-2.08 for L > 100 m
-// (Stuart & Binzel 2004; Neukum, Ivanov & Hartmann 2001).
-[[nodiscard]] double evaluateModernEarthNormalizedCumulativeRate(double projectileDiameterMeters) noexcept {
-    if (projectileDiameterMeters <= bolideSizeFrequencyBreakDiameterMeters) {
-        return std::pow(projectileDiameterMeters, -bolideDiameterCumulativeSlope);
-    }
-    const double breakCumulative = std::pow(bolideSizeFrequencyBreakDiameterMeters, -bolideDiameterCumulativeSlope);
-    return breakCumulative * std::pow(projectileDiameterMeters / bolideSizeFrequencyBreakDiameterMeters,
-                                      -largeBolideDiameterCumulativeSlope);
 }
 
 struct ComplexCraterBasisIntegrals {

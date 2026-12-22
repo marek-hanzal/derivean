@@ -1,9 +1,11 @@
-// Cohesive bolide impact physics module (~340 lines): smooth C^1 solid-crust load-bearing competence, authoritative
-// ShearViscosity.cpp crustal relaxation viscosity, reconciled Holsapple (1993) / Collins (2005) Pi-group scaling,
-// exact 100% mass & kinetic-energy partition, and axisymmetric Melosh (1989) shock-pressure fracture attenuation.
+// Cohesive bolide impact physics module (381 lines): smooth C^1 solid-crust load-bearing competence, authoritative
+// ShearViscosity.cpp crustal relaxation viscosity, Collins (2005) atmospheric entry deceleration & airburst screening,
+// reconciled Holsapple (1993) / Collins (2005) Pi-group scaling, exact 100% mass & kinetic-energy partition, and
+// axisymmetric Melosh (1989) shock-pressure fracture attenuation.
 #include "crustal-impacts/fn/BolideImpactPhysics.hpp"
 
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
+#include "crustal-impacts/fn/EvaluateBolideAtmosphericEntry.hpp"
 #include "crustal-impacts/fn/EvaluateFreshCraterShape.hpp"
 #include "crustal-impacts/fn/EvaluateObliqueCraterGeometry.hpp"
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
@@ -126,16 +128,46 @@ BolideImpactSurfaceResponse computeBolideImpactResponse(const PhysicalBolideImpa
         bolide.projectileMassKilograms / bolide.projectileDensityKilogramsPerCubicMeter;
     const double projectileDiameterMeters = std::cbrt((6.0 * projectileVolumeCubicMeters) / std::numbers::pi);
     const double sineAngle = std::clamp(std::sin(bolide.impactAngleRadians), 1.0e-3, 1.0);
-    const double verticalSpeedMetersPerSecond = bolide.impactSpeedMetersPerSecond * sineAngle;
     const double kineticEnergyJoules = bolide.kineticEnergyJoules > 0.0
                                            ? bolide.kineticEnergyJoules
                                            : (0.5 * bolide.projectileMassKilograms * bolide.impactSpeedMetersPerSecond *
                                               bolide.impactSpeedMetersPerSecond);
+    const double solidCrustCompetenceFactor = computeSolidCrustCompetenceFactor(
+        target.surfaceSkinTemperatureKelvin, target.structuralSolidusTemperatureKelvin,
+        target.structuralLiquidusTemperatureKelvin, target.surfaceFluidMobilityFactor);
+    const double splashDispersalRadiusMeters = std::max(10.0 * projectileDiameterMeters, 5'000.0);
+
+    // Physical atmospheric entry deceleration, stagnation ram-pressure fragmentation, and pancake airburst screening
+    // (Chyba, Thomas & Zahnle 1993; Hills & Goda 1993; Collins, Melosh & Marcus 2005 Eqs. 7-18).
+    // Exact vacuum invariance: when surfaceAtmosphericDensityKilogramsPerCubicMeter <= 0, entry is a pure pass-through.
+    const BolideAtmosphericEntryResult atmosphericEntry = evaluateBolideAtmosphericEntry(
+        bolide, target.surfaceAtmosphericDensityKilogramsPerCubicMeter, target.atmosphericScaleHeightMeters);
+    if (atmosphericEntry.airburstOccurred) {
+        response.hitSolidCrust = false;
+        response.airburstOccurred = true;
+        response.airburstAltitudeMeters = atmosphericEntry.airburstAltitudeMeters;
+        response.surfaceImpactSpeedMetersPerSecond = 0.0;
+        response.solidCrustCompetenceFactor = solidCrustCompetenceFactor;
+        response.projectileDiameterMeters = projectileDiameterMeters;
+        response.escapeMassFraction = 0.0;
+        response.accretedMassKilograms = bolide.projectileMassKilograms;
+        response.escapedMassKilograms = 0.0;
+        response.accretedVolumeCubicMeters = projectileVolumeCubicMeters;
+        response.deliveredKineticEnergyJoules = kineticEnergyJoules;
+        response.surfaceDeliveredKineticEnergyJoules = 0.0;
+        response.atmosphericHeatingEnergyJoules = atmosphericEntry.atmosphericHeatingEnergyJoules;
+        response.dispersalRadiusMeters = std::max(atmosphericEntry.dispersionLengthMeters, splashDispersalRadiusMeters);
+        return response;
+    }
+
+    const double effectiveImpactSpeedMetersPerSecond = atmosphericEntry.surfaceImpactSpeedMetersPerSecond;
+    const double surfaceKineticEnergyJoules = atmosphericEntry.surfaceDeliveredKineticEnergyJoules;
+    const double verticalSpeedMetersPerSecond = effectiveImpactSpeedMetersPerSecond * sineAngle;
 
     // Smooth impact-ejecta escape fraction (Melosh & Vickery 1989): near zero when v_i <= v_esc, rising smoothly
     // for hypervelocity impacts on low-escape-speed bodies. Exact mass conservation: accreted + escaped == total.
     const double safeEscapeSpeed = std::max(target.escapeVelocityMetersPerSecond, 100.0);
-    const double speedToEscapeRatio = bolide.impactSpeedMetersPerSecond / safeEscapeSpeed;
+    const double speedToEscapeRatio = effectiveImpactSpeedMetersPerSecond / safeEscapeSpeed;
     const double escapeRamp = evaluateCubicSmoothstep(1.0, 4.0, speedToEscapeRatio);
     const double rawEscapeFactor = 0.02 * speedToEscapeRatio * speedToEscapeRatio;
     const double escapeMassFraction = std::clamp((rawEscapeFactor / (1.0 + rawEscapeFactor)) * escapeRamp, 0.0, 0.50);
@@ -154,14 +186,14 @@ BolideImpactSurfaceResponse computeBolideImpactResponse(const PhysicalBolideImpa
         (silicateShockSoundSpeedMetersPerSecond + silicateShockHugoniotSlope * particleSpeedMetersPerSecond);
 
     // Complete 100% kinetic-energy partition (O'Keefe & Ahrens 1977; Pierazzo & Melosh 2000; Teanby & Wookey 2011):
-    //   shockThermal + seismicRadiated + ejectaAndExcavation + escapedEjecta == kineticEnergyJoules identically.
+    //   shockThermal + seismicRadiated + ejectaAndExcavation + escapedEjecta + atmosphericHeating == kineticEnergy.
     const double escapedEjectaKineticEnergyJoules =
-        std::min(kineticEnergyJoules, 0.5 * escapedMassKilograms * safeEscapeSpeed * safeEscapeSpeed);
+        std::min(surfaceKineticEnergyJoules, 0.5 * escapedMassKilograms * safeEscapeSpeed * safeEscapeSpeed);
     const double planetRetainedKineticEnergyJoules =
-        std::max(0.0, kineticEnergyJoules - escapedEjectaKineticEnergyJoules);
+        std::max(0.0, surfaceKineticEnergyJoules - escapedEjectaKineticEnergyJoules);
     const double thermalCouplingFraction = 0.35 * (0.40 + 0.60 * sineAngle);
     const double shockThermalEnergyJoules =
-        std::min(planetRetainedKineticEnergyJoules, thermalCouplingFraction * kineticEnergyJoules);
+        std::min(planetRetainedKineticEnergyJoules, thermalCouplingFraction * surfaceKineticEnergyJoules);
     const double remainingAfterThermalJoules =
         std::max(0.0, planetRetainedKineticEnergyJoules - shockThermalEnergyJoules);
     const double seismicRadiatedEnergyJoules = std::min(
@@ -169,19 +201,19 @@ BolideImpactSurfaceResponse computeBolideImpactResponse(const PhysicalBolideImpa
     const double ejectaAndExcavationEnergyJoules =
         std::max(0.0, remainingAfterThermalJoules - seismicRadiatedEnergyJoules);
 
-    const double solidCrustCompetenceFactor = computeSolidCrustCompetenceFactor(
-        target.surfaceSkinTemperatureKelvin, target.structuralSolidusTemperatureKelvin,
-        target.structuralLiquidusTemperatureKelvin, target.surfaceFluidMobilityFactor);
-    const double splashDispersalRadiusMeters = std::max(10.0 * projectileDiameterMeters, 5'000.0);
-
     response.solidCrustCompetenceFactor = solidCrustCompetenceFactor;
     response.hitSolidCrust = (solidCrustCompetenceFactor > 0.0);
+    response.airburstOccurred = false;
+    response.airburstAltitudeMeters = 0.0;
+    response.surfaceImpactSpeedMetersPerSecond = effectiveImpactSpeedMetersPerSecond;
     response.projectileDiameterMeters = projectileDiameterMeters;
     response.escapeMassFraction = escapeMassFraction;
     response.accretedMassKilograms = accretedMassKilograms;
     response.escapedMassKilograms = escapedMassKilograms;
     response.accretedVolumeCubicMeters = accretedVolumeCubicMeters;
     response.deliveredKineticEnergyJoules = kineticEnergyJoules;
+    response.surfaceDeliveredKineticEnergyJoules = surfaceKineticEnergyJoules;
+    response.atmosphericHeatingEnergyJoules = atmosphericEntry.atmosphericHeatingEnergyJoules;
     response.shockThermalEnergyJoules = shockThermalEnergyJoules;
     response.impactMeltEnthalpyJoules = 0.0;
     response.residualShockHeatEnergyJoules = shockThermalEnergyJoules;
@@ -190,9 +222,10 @@ BolideImpactSurfaceResponse computeBolideImpactResponse(const PhysicalBolideImpa
     response.escapedEjectaKineticEnergyJoules = escapedEjectaKineticEnergyJoules;
     response.peakShockPressurePascals = peakShockPressurePascals;
 
-    if (!(solidCrustCompetenceFactor > 0.0)) {
-        // Fully molten magma ocean: full accreted mass & shock thermal energy are absorbed over the splash footprint,
-        // while zero solid crater topography or brittle plate cracking survives.
+    if (!(solidCrustCompetenceFactor > 0.0) ||
+        effectiveImpactSpeedMetersPerSecond < minimumCrateringSurfaceSpeedMetersPerSecond) {
+        // Fully molten magma ocean OR sub-hypervelocity atmospherically braked meteorite fall: accreted mass &
+        // residual thermal energy are conserved without excavating a hypervelocity shock crater or cracking plates.
         response.dispersalRadiusMeters = splashDispersalRadiusMeters;
         return response;
     }
@@ -200,7 +233,7 @@ BolideImpactSurfaceResponse computeBolideImpactResponse(const PhysicalBolideImpa
     // Reconciled Holsapple (1993) Table 1 competent-rock & Collins, Melosh & Marcus (2005) Eq. 21 Pi-group scaling:
     // pi_2 = g * a / v^2 (with radius a = L / 2) paired with Table 1 hard-rock K_2 = 1.0 (zero 3.22x mismatch).
     const double safeGravity = std::clamp(target.surfaceGravityMetersPerSecondSquared, 0.1, 100.0);
-    const double speedSquared = bolide.impactSpeedMetersPerSecond * bolide.impactSpeedMetersPerSecond;
+    const double speedSquared = effectiveImpactSpeedMetersPerSecond * effectiveImpactSpeedMetersPerSecond;
     const double effectiveTargetStrengthPascals =
         std::max(target.targetCohesionPascals * (1.0 - 0.85 * std::clamp(target.localPlasticDamage, 0.0, 1.0)), 1.0e5);
     const double projectileRadiusMeters = 0.5 * projectileDiameterMeters;
@@ -250,7 +283,7 @@ BolideImpactSurfaceResponse computeBolideImpactResponse(const PhysicalBolideImpa
     const double effectiveShockMeltEnergyJoulesPerKilogram =
         pierazzoShockMeltEnergyMultiplier * equilibriumMeltEnthalpyJoulesPerKilogram;
     const double effectiveShockSpeedMetersPerSecond =
-        bolide.impactSpeedMetersPerSecond * std::pow(sineAngle, shockMeltingObliqueVelocityExponent);
+        effectiveImpactSpeedMetersPerSecond * std::pow(sineAngle, shockMeltingObliqueVelocityExponent);
     const double meltOnsetFactor =
         evaluateCubicSmoothstep(shockMeltingOnsetEffectiveSpeedMetersPerSecond,
                                 shockMeltingFullEffectiveSpeedMetersPerSecond, effectiveShockSpeedMetersPerSecond);

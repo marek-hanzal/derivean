@@ -1,4 +1,4 @@
-// Cohesive observer-independent seismic event generator (449 lines): evaluates world-fixed Voronoi cells within
+// Cohesive observer-independent seismic event generator (460 lines): evaluates world-fixed Voronoi cells within
 // the horizon using Kostrov (1974), Wells & Coppersmith (1994), exact truncated Gutenberg-Richter, and fault forecasts.
 #include "seismic-mechanics/fn/GenerateSeismicEvents.hpp"
 
@@ -116,8 +116,19 @@ SeismicWaveEvent buildSeismicWaveFromBolideImpact(const surfaceBolides::Upcoming
     const glm::dvec3 epicenterUnit =
         glm::normalize(glm::dvec3{forecast.impactDirectionUnit.coordinateX, forecast.impactDirectionUnit.coordinateY,
                                   forecast.impactDirectionUnit.coordinateZ});
-    const double kineticEnergyJoules = std::max(forecast.kineticEnergyJoules, 1.0e6);
-    const double radiatedEnergyJoules = bolideSeismicEfficiencyFactor * kineticEnergyJoules;
+    const double effectiveSurfaceKineticEnergyJoules =
+        forecast.airburstOccurred
+            ? 0.0
+            : (forecast.atmosphericEntryEvaluated ? std::max(forecast.surfaceDeliveredKineticEnergyJoules, 0.0)
+                                                  : (forecast.surfaceDeliveredKineticEnergyJoules > 0.0
+                                                         ? forecast.surfaceDeliveredKineticEnergyJoules
+                                                         : std::max(forecast.kineticEnergyJoules, 0.0)));
+    const double radiatedEnergyJoules =
+        forecast.atmosphericEntryEvaluated
+            ? std::max(forecast.predictedSeismicRadiatedEnergyJoules, 0.0)
+            : (forecast.predictedSeismicRadiatedEnergyJoules > 0.0
+                   ? forecast.predictedSeismicRadiatedEnergyJoules
+                   : (bolideSeismicEfficiencyFactor * std::max(effectiveSurfaceKineticEnergyJoules, 1.0)));
     const double seismicMomentNewtonMeters = seismicEnergyToMomentRatio * radiatedEnergyJoules;
     const double momentMagnitude = computeKanamoriMomentMagnitude(seismicMomentNewtonMeters);
     const double rimDiameterMeters = std::max(2.0 * static_cast<double>(forecast.predictedCrater.rimRadiusMeters), 6.0);

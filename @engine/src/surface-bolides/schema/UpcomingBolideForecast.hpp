@@ -26,9 +26,12 @@ struct UpcomingBolideForecast {
     BolideMeteoriteClass meteoriteClass = BolideMeteoriteClass::OrdinaryChondrite;
     bool isMacroStreamEvent = false;
     double impactSpeedMetersPerSecond = 17'000.0;
+    double surfaceImpactSpeedMetersPerSecond = 17'000.0;
     double impactAngleRadians = 0.7853981633974483;
     double impactAzimuthRadians = 0.0;
     double kineticEnergyJoules = 0.0;
+    double surfaceDeliveredKineticEnergyJoules = 0.0;
+    double predictedSeismicRadiatedEnergyJoules = 0.0;
     double predictedShockThermalEnergyJoules = 0.0;
     double predictedAccretedVolumeCubicMeters = 0.0;
     simulation::crustalImpacts::ImpactCraterRecord predictedCrater{};
@@ -39,6 +42,9 @@ struct UpcomingBolideForecast {
     double recommendedLookoutYawRadians = 0.0;
     double recommendedLookoutPitchRadians = 0.25;
     bool hitsSolidCrust = true;
+    bool atmosphericEntryEvaluated = false;
+    bool airburstOccurred = false;
+    double airburstAltitudeMeters = 0.0;
 
     [[nodiscard]] bool operator==(const UpcomingBolideForecast&) const = default;
 };

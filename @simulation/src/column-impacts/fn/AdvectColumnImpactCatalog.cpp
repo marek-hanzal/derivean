@@ -1,4 +1,4 @@
-// Cohesive parallel RK2 semi-Lagrangian impact catalog advection and dt-independent resurfacing owner (~415 lines):
+// Cohesive parallel RK2 semi-Lagrangian impact catalog advection and dt-independent resurfacing owner (437 lines):
 // reuses double-buffered thread-local snapshots only when plates move, advects surface generations, material origins,
 // fluence, burial, degradation, and strictly monotonic cohort history tracks with exact 1T == NT parity, then advances
 // macro craters causally via EvolveMacroCraterCatalog.
@@ -9,6 +9,7 @@
 #include "column-impacts/fn/SampleColumnImpactProperties.hpp"
 #include "column-impacts/fn/ValidateColumnImpactCatalog.hpp"
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
+#include "crustal-impacts/fn/EvaluateBolideAtmosphericEntry.hpp"
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
 #include "crustal-impacts/fn/MaterialCoordinateMapping.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
@@ -113,10 +114,31 @@ std::expected<void, std::string> advectAndRelaxColumnImpactCatalog(
     const double planetRadiusMeters = std::max(columns.parameters.referenceRadiusMeters, 1.0);
     const double gravityMetersPerSecondSquared =
         std::clamp(columns.parameters.surfaceGravityMetersPerSecondSquared, 0.1, 100.0);
+    const double escapeVelocityMetersPerSecond =
+        std::sqrt(std::max(1.0, 2.0 * gravityMetersPerSecondSquared * planetRadiusMeters));
+    double atmosphericMesoscaleTransmission = 1.0;
+    if (columns.parameters.enableAtmosphere && columns.atmosphere.surfacePressurePascals > 0.0) {
+        const double meanSurfaceTemperature = planetColumns::computeSolidAngleWeightedMean(
+            grid.cellSolidAnglesSteradians, columns.surfaceTemperatureKelvin, 288.0, workQueue);
+        double surfaceAirDensity = 0.0;
+        double scaleHeight = 8'400.0;
+        resolveColumnAtmosphericEntryProfile(columns, meanSurfaceTemperature, surfaceAirDensity, scaleHeight);
+        atmosphericMesoscaleTransmission = crustalImpacts::computeAtmosphericMesoscaleFluenceTransmission(
+            surfaceAirDensity, scaleHeight, escapeVelocityMetersPerSecond);
+    }
     const double stepFluencePerSquareKilometer =
         columns.parameters.enableBolideBombardment
-            ? crustalImpacts::integrateBombardmentFluencePerSquareKilometer(beginSeconds, endSeconds)
+            ? (crustalImpacts::integrateBombardmentFluencePerSquareKilometer(beginSeconds, endSeconds) *
+               atmosphericMesoscaleTransmission)
             : 0.0;
+    const double aeolianCraterDiffusivity =
+        std::max(surfaceResurfacing.aeolianCraterDiffusivitySquareMetersPerSecond, 0.0);
+    constexpr double mesoscaleReferenceRadiusMeters =
+        0.5 * crustalImpacts::craterMesoscaleThermalRelaxationReferenceDiameterMeters;
+    const double aeolianBaseOpticalIncrement = aeolianCraterDiffusivity > 0.0
+                                                   ? ((4.0 * aeolianCraterDiffusivity * durationSeconds) /
+                                                      (mesoscaleReferenceRadiusMeters * mesoscaleReferenceRadiusMeters))
+                                                   : 0.0;
 
     thread_local CatalogAdvectionWorkspace threadLocalWorkspace{};
     // Bind caller-thread workspace via automatic pointer so WorkQueue worker lambdas never resolve their own empty TLS.
@@ -354,12 +376,13 @@ std::expected<void, std::string> advectAndRelaxColumnImpactCatalog(
                 const double addedFluence = stepFluencePerSquareKilometer * competence;
                 const double tectonicOpticalIncrement = (columns.strainRatePerSecond[cellIndex] * durationSeconds) /
                                                         crustalImpacts::craterTectonicDegradationStrainScale;
+                const double aeolianOpticalIncrement = aeolianBaseOpticalIncrement * competence;
 
                 const double updatedFluence = advectedFluence + addedFluence;
                 const double updatedBurial = std::min(advectedBurial + eruptiveBurialIncrement,
                                                       crustalImpacts::maximumCumulativeBurialDepthMeters);
-                const double updatedOpticalDepth =
-                    advectedOpticalDepth + std::max(0.0, tectonicOpticalIncrement) + resurfacingOpticalIncrement;
+                const double updatedOpticalDepth = advectedOpticalDepth + std::max(0.0, tectonicOpticalIncrement) +
+                                                   resurfacingOpticalIncrement + aeolianOpticalIncrement;
 
                 catalog.cellSurfaceGenerationId[cellIndex] = advectedGeneration;
                 if (originModified) {
@@ -376,7 +399,7 @@ std::expected<void, std::string> advectAndRelaxColumnImpactCatalog(
                 catalog.cellImpactDegradation[cellIndex] =
                     static_cast<float>(std::clamp(1.0 - std::exp(-std::min(updatedOpticalDepth, 60.0)), 0.0, 1.0));
                 if (addedFluence > 0.0 || eruptiveBurialIncrement > 0.0 || tectonicOpticalIncrement > 0.0 ||
-                    resurfacingOpticalIncrement > 0.0) {
+                    resurfacingOpticalIncrement > 0.0 || aeolianOpticalIncrement > 0.0) {
                     if (advectedTrack.knotCount == 0U &&
                         (advectedFluence > 0.0 || advectedBurial > 0.0 || advectedOpticalDepth > 0.0)) {
                         crustalImpacts::appendCellImpactHistoryKnot(advectedTrack, advectedFluence, advectedBurial,

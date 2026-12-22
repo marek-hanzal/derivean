@@ -1,5 +1,6 @@
 #include "ui/planet/fn/BolideMapOverlay.hpp"
 
+#include "crustal-impacts/constant/ImpactScalingConstants.hpp"
 #include "surface-bolides/constant/SurfaceBolideConstants.hpp"
 #include "surface-bolides/fn/ClassifyBolideMeteorite.hpp"
 #include "ui/planet/fn/Elements.hpp"
@@ -149,6 +150,24 @@ void renderIncomingBolidePopover(Rml::ElementDocument& document, const UpcomingB
     const std::string watchButtonLabel = leadTimeSeconds > localBolideWatchLeadTimeSeconds
                                              ? "Watch Impact (T-30s)"
                                              : std::format("Watch Impact ({})", countdownText);
+    const bool brakedFall = !forecast->airburstOccurred &&
+                            ((forecast->atmosphericEntryEvaluated &&
+                              forecast->surfaceImpactSpeedMetersPerSecond <
+                                  simulation::crustalImpacts::minimumCrateringSurfaceSpeedMetersPerSecond) ||
+                             (forecast->hitsSolidCrust && !(forecast->predictedCrater.rimRadiusMeters > 0.0f)));
+    const char* outcomeCaption = forecast->airburstOccurred
+                                     ? "Airburst"
+                                     : (brakedFall ? "Meteorite" : (forecast->hitsSolidCrust ? "Crater" : "Splash"));
+    const std::string outcomeValue =
+        forecast->airburstOccurred
+            ? (forecast->airburstAltitudeMeters >= 1000.0
+                   ? std::format("Alt {:.1f} km · No crater", forecast->airburstAltitudeMeters * 1.0e-3)
+                   : std::format("Alt {:.0f} m · No crater", forecast->airburstAltitudeMeters))
+            : (brakedFall ? std::format("Braked {:.0f} m/s · No crater", forecast->surfaceImpactSpeedMetersPerSecond)
+                          : (!forecast->hitsSolidCrust
+                                 ? std::string("Molten surface · No crater")
+                                 : std::format("R {:.1f} m · D {:.1f} m{}", forecast->predictedCrater.rimRadiusMeters,
+                                               forecast->predictedCrater.excavationDepthMeters, craterGeometryTag)));
 
     const std::string bodyMarkup =
         std::format("<div class='bolideTelemetryRow'><div class='caption'>Target</div>"
@@ -161,16 +180,15 @@ void renderIncomingBolidePopover(Rml::ElementDocument& document, const UpcomingB
                     "<div class='number'>{}</div></div>"
                     "<div class='bolideTelemetryRow'><div class='caption'>Trajectory</div>"
                     "<div class='number'>{:.1f} km/s @ {:.0f}°{}</div></div>"
-                    "<div class='bolideTelemetryRow'><div class='caption'>Crater</div>"
-                    "<div class='number'>R {:.1f} m · D {:.1f} m{}</div></div>"
+                    "<div class='bolideTelemetryRow'><div class='caption'>{}</div>"
+                    "<div class='number'>{}</div></div>"
                     "<button id='watchBolideImpact' class='primary bolideWatchButton'>{}</button>",
                     Rml::StringUtilities::EncodeRml(coordinatesText), Rml::StringUtilities::EncodeRml(countdownText),
                     Rml::StringUtilities::EncodeRml(formatDiameterMeters(forecast->projectileDiameterMeters)),
                     Rml::StringUtilities::EncodeRml(formatImpactorMass(forecast->projectileMassKilograms)),
                     Rml::StringUtilities::EncodeRml(compositionName), forecast->impactSpeedMetersPerSecond * 1.0e-3,
-                    angleDegrees, grazing ? " (Grazing)" : "", forecast->predictedCrater.rimRadiusMeters,
-                    forecast->predictedCrater.excavationDepthMeters, craterGeometryTag,
-                    Rml::StringUtilities::EncodeRml(watchButtonLabel));
+                    angleDegrees, grazing ? " (Grazing)" : "", outcomeCaption,
+                    Rml::StringUtilities::EncodeRml(outcomeValue), Rml::StringUtilities::EncodeRml(watchButtonLabel));
     markup(document, "bolidePopoverBody", bodyMarkup);
 
     const double popoverWidth = stageWidthLogical < 768.0 ? 240.0 : 292.0;

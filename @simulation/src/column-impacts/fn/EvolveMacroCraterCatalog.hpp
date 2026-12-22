@@ -1,4 +1,4 @@
-// Cohesive parallel sub-resolution macro-crater relaxation and conservative host-cell gardening eviction (~396 lines):
+// Cohesive parallel sub-resolution macro-crater relaxation and conservative host-cell gardening eviction (407 lines):
 // advances explicit macro craters causally over their exact remaining lifetime with RK2 plate advection, dt-independent
 // resurfacing survival, volcanic burial, tectonic strain degradation, and Solomon-Comer-Head viscoelastic relaxation,
 // then absorbs excess craters beyond the retention ceiling into host-cell gardening burial and optical depth in O(1)
@@ -257,6 +257,17 @@ struct MacroCraterEvolutionWorkspace {
                 if (tectonicStrain > 0.0) {
                     retentionFactor *= std::exp(
                         -std::min(tectonicStrain / crustalImpacts::craterTectonicDegradationStrainScale, 60.0));
+                }
+
+                // Semigroup-invariant aeolian crater abrasion & rim-to-floor infill diffusion (Golombek et al. 2006,
+                // 2014; Fassett & Thomson 2014): tau_aeolian = 4 * kappa_aeolian * dt / R_rim^2.
+                const double aeolianDiffusivity =
+                    std::max(surfaceResurfacing.aeolianCraterDiffusivitySquareMetersPerSecond, 0.0);
+                if (aeolianDiffusivity > 0.0 && effectiveDurationSeconds > 0.0) {
+                    const double rimRadius = std::max(static_cast<double>(crater.rimRadiusMeters), 1.0);
+                    const double aeolianOpticalDepth =
+                        ((4.0 * aeolianDiffusivity * effectiveDurationSeconds) / (rimRadius * rimRadius)) * competence;
+                    retentionFactor *= std::exp(-std::min(aeolianOpticalDepth, 60.0));
                 }
 
                 // Solomon, Comer & Head (1982) viscoelastic relaxation using authoritative ShearViscosity.cpp rheology.

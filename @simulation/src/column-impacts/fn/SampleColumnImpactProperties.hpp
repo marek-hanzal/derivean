@@ -5,6 +5,7 @@
 #include "crustal-impacts/fn/BolideImpactPhysics.hpp"
 #include "crustal-impacts/schema/ImpactCraterCatalog.hpp"
 #include "crustal-impacts/schema/PhysicalBolideImpactEvent.hpp"
+#include "material/constant/ThermodynamicConstants.hpp"
 #include "planet-columns/fn/ColumnCrustProperties.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
@@ -53,6 +54,29 @@ namespace derivean::simulation::columnImpacts {
                                                              phase.liquidusTemperatureKelvin, fluidMobility);
 }
 
+// Resolves hydrostatic surface air density [kg/m^3] and isothermal scale height [m] from authoritative PlanetColumns
+// atmosphere state (exact 0.0 in vacuum when enableAtmosphere == false or surfacePressurePascals <= 0).
+inline void resolveColumnAtmosphericEntryProfile(const planetColumns::PlanetColumns& columns,
+                                                 double fallbackTemperatureKelvin,
+                                                 double& surfaceAirDensityKilogramsPerCubicMeterOut,
+                                                 double& scaleHeightMetersOut) noexcept {
+    surfaceAirDensityKilogramsPerCubicMeterOut = 0.0;
+    scaleHeightMetersOut = 8'400.0;
+    if (!columns.parameters.enableAtmosphere || !(columns.atmosphere.surfacePressurePascals > 0.0)) {
+        return;
+    }
+    const double gravity = std::max(columns.parameters.surfaceGravityMetersPerSecondSquared, 0.1);
+    double scaleHeight = columns.atmosphere.scaleHeightMeters;
+    if (!(scaleHeight > 0.0) || !std::isfinite(scaleHeight)) {
+        const double molarMass = std::max(columns.atmosphere.meanMolarMassKilogramsPerMole, 0.002);
+        const double temperature = std::max(fallbackTemperatureKelvin, 50.0);
+        scaleHeight = (material::universalGasConstantJoulesPerMoleKelvin * temperature) / (molarMass * gravity);
+    }
+    scaleHeight = std::max(scaleHeight, 100.0);
+    scaleHeightMetersOut = scaleHeight;
+    surfaceAirDensityKilogramsPerCubicMeterOut = columns.atmosphere.surfacePressurePascals / (gravity * scaleHeight);
+}
+
 // Single authoritative target sampler shared across Deep-Time planetary bombardment and Day-Time live forecasting.
 [[nodiscard]] inline crustalImpacts::LocalImpactTargetProperties sampleColumnImpactTargetProperties(
     const planetColumns::PlanetColumns& columns, std::uint32_t cellIndex,
@@ -75,6 +99,9 @@ namespace derivean::simulation::columnImpacts {
     target.lithosphereThicknessMeters = columns.lithosphereThicknessMeters[cellIndex];
     target.localPlasticDamage =
         cellIndex < columns.brittleDamage.size() ? std::clamp(columns.brittleDamage[cellIndex], 0.0, 1.0) : 0.0;
+    resolveColumnAtmosphericEntryProfile(columns, columns.surfaceTemperatureKelvin[cellIndex],
+                                         target.surfaceAtmosphericDensityKilogramsPerCubicMeter,
+                                         target.atmosphericScaleHeightMeters);
     return target;
 }
 

@@ -1,4 +1,4 @@
-// Cohesive multi-patch world-space bolide splash wave injector (276 lines): jointly redistributes excavated cavity
+// Cohesive multi-patch world-space bolide splash wave injector (284 lines): jointly redistributes excavated cavity
 // volume, constituent mass, enthalpy, and radial momentum across all resident overlapping surface-flow tiles.
 #pragma once
 
@@ -152,7 +152,15 @@ namespace derivean::engine::surfaceFlowPatch {
     world::CompensatedSum netEnthalpyCheck{};
     std::vector<double> desiredShockHeatJoules(candidateCells.size(), 0.0);
     world::CompensatedSum desiredShockHeatSum{};
-    const double maximumShockThermalBudgetJoules = 0.25 * std::max(impactEvent.forecast.kineticEnergyJoules, 0.0);
+    const double effectiveSurfaceKineticEnergyJoules =
+        impactEvent.forecast.airburstOccurred
+            ? 0.0
+            : (impactEvent.forecast.atmosphericEntryEvaluated
+                   ? std::max(impactEvent.forecast.surfaceDeliveredKineticEnergyJoules, 0.0)
+                   : (impactEvent.forecast.surfaceDeliveredKineticEnergyJoules > 0.0
+                          ? impactEvent.forecast.surfaceDeliveredKineticEnergyJoules
+                          : std::max(impactEvent.forecast.kineticEnergyJoules, 0.0)));
+    const double maximumShockThermalBudgetJoules = 0.25 * effectiveSurfaceKineticEnergyJoules;
 
     for (std::size_t index = 0U; index < candidateCells.size(); ++index) {
         const auto& entry = candidateCells[index];

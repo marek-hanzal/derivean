@@ -61,6 +61,18 @@ struct VolumeConservingCraterDimensions {
 // Integrates Phi(t) over [beginSeconds, endSeconds] in effective modern-Earth equivalent seconds.
 [[nodiscard]] double integrateBombardmentChronologySeconds(double beginSeconds, double endSeconds) noexcept;
 
+// Dimensionless cumulative factor N_modern(>L) / C_0 continuous across the 100 m break diameter:
+// exact L^-2.70 for L <= 100 m (Brown et al. 2002), transitioning to L_b^-2.70 * (L / L_b)^-2.08 for L > 100 m
+// (Stuart & Binzel 2004; Neukum, Ivanov & Hartmann 2001).
+[[nodiscard]] inline double evaluateModernEarthNormalizedCumulativeRate(double projectileDiameterMeters) noexcept {
+    if (projectileDiameterMeters <= bolideSizeFrequencyBreakDiameterMeters) {
+        return std::pow(projectileDiameterMeters, -bolideDiameterCumulativeSlope);
+    }
+    const double breakCumulative = std::pow(bolideSizeFrequencyBreakDiameterMeters, -bolideDiameterCumulativeSlope);
+    return breakCumulative * std::pow(projectileDiameterMeters / bolideSizeFrequencyBreakDiameterMeters,
+                                      -largeBolideDiameterCumulativeSlope);
+}
+
 // Evaluates unified broken power-law projectile differential flux d(N_dot)/dL [m^-1 s^-1] combining exact Brown et al.
 // (2002) scaling (< 100 m) with Stuart & Binzel (2004) / Neukum, Ivanov & Hartmann (2001) km-scale scaling (> 100 m).
 [[nodiscard]] double evaluateProjectileDifferentialFluxPerMeterPerSecond(double projectileDiameterMeters,

@@ -1,4 +1,4 @@
-// Cohesive Day-Time bolide flight & closed-form ballistic ejecta integrator (~1,023 lines): enforces strict 250 km
+// Cohesive Day-Time bolide flight & closed-form ballistic ejecta integrator (1,068 lines): enforces strict 250 km
 // observer horizon gating, zero-rotation local voxel grid alignment, Maxwell (1977) quantized excavation ramps,
 // liquid-impact & liquid-landing conservation handoff, closed-form gravity parabolas, and Stefan-Boltzmann cooling.
 #include "surface-bolides/fn/AdvanceLiveSurfaceBolides.hpp"
@@ -236,6 +236,25 @@ glm::dvec3 evaluateIncomingBolideWorldPositionMeters(const ActiveIncomingBolide&
     if (!(remainingSeconds > 0.0)) {
         return bolide.impactGroundWorldPositionMeters;
     }
+    // Atmospherically decelerated ground-reaching bolides cannot be integrated backward with drag-free vacuum gravity
+    // (a low terminal speed would reverse below ground under -0.5*g*tau^2). Integrate the exact C^infinity monotonic
+    // braking velocity profile v(tau) = v_entry - (v_entry - v_terminal) * exp(-tau / tau_brake) along the approach ray
+    // so altitude stays strictly positive and monotonically decreasing across all tau > 0 while landing at v_terminal.
+    if (!bolide.forecast.airburstOccurred && bolide.forecast.atmosphericEntryEvaluated &&
+        bolide.forecast.surfaceImpactSpeedMetersPerSecond < 0.999 * bolide.forecast.impactSpeedMetersPerSecond) {
+        const double entrySpeed = std::max(bolide.forecast.impactSpeedMetersPerSecond, 1.0);
+        const double terminalSpeed = std::clamp(bolide.forecast.surfaceImpactSpeedMetersPerSecond, 10.0, entrySpeed);
+        const double velocityLength = glm::length(bolide.impactVelocityWorldMetersPerSecond);
+        const glm::dvec3 velocityDirection = velocityLength > 1.0e-6
+                                                 ? (bolide.impactVelocityWorldMetersPerSecond / velocityLength)
+                                                 : glm::dvec3{0.0, -1.0, 0.0};
+        constexpr double atmosphericBrakingTimescaleSeconds = 3.0;
+        const double brakingDecayFactor = -std::expm1(-remainingSeconds / atmosphericBrakingTimescaleSeconds);
+        const double travelDistanceMeters = entrySpeed * remainingSeconds - (entrySpeed - terminalSpeed) *
+                                                                                atmosphericBrakingTimescaleSeconds *
+                                                                                brakingDecayFactor;
+        return bolide.impactGroundWorldPositionMeters - velocityDirection * travelDistanceMeters;
+    }
     const double safeGravity = std::max(surfaceGravityMetersPerSecondSquared, 0.0);
     if (!(safeGravity > 0.0)) {
         return bolide.impactGroundWorldPositionMeters - bolide.impactVelocityWorldMetersPerSecond * remainingSeconds;
@@ -305,7 +324,11 @@ void activateIncomingBolideForForecast(LiveSurfaceBolideSystem& system, const Up
     const auto surfaceSample = surfaceExplorer::sampleSurfaceReliefWithHint(
         relief, normalUnit, triangleHint, &continuousElevationMeters, samplingOptions);
     const double groundElevationMeters = surfaceExplorer::surfaceVoxelColumnElevationMeters(surfaceSample.column);
-    const glm::dvec3 impactGroundWorldPositionMeters = normalUnit * (system.planetRadiusMeters + groundElevationMeters);
+    // Airbursting bolides terminate physically aloft at airburstAltitudeMeters rather than flying down to altitude 0 m.
+    const double terminalAltitudeMeters =
+        forecast.airburstOccurred ? std::max(forecast.airburstAltitudeMeters, 0.0) : 0.0;
+    const glm::dvec3 impactGroundWorldPositionMeters =
+        normalUnit * (system.planetRadiusMeters + groundElevationMeters + terminalAltitudeMeters);
 
     core::Vector3Double downrangeCore{};
     core::Vector3Double crossrangeCore{};
@@ -560,20 +583,38 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
                                                            ? surfaceExplorer::sampleLocalSurfaceFlowMobileDepthMeters(
                                                                  *effectiveRelief.localFlow, impactDirection)
                                                            : 0.0;
+            const bool airburstOccurred = bolide.forecast.airburstOccurred;
             const bool hitMobileLiquidSurface =
-                (localMobileFluidDepthMeters > simulation::surfaceFlow::defaultWettingThresholdMeters) ||
-                !bolide.forecast.hitsSolidCrust;
+                !airburstOccurred &&
+                ((localMobileFluidDepthMeters > simulation::surfaceFlow::defaultWettingThresholdMeters) ||
+                 !bolide.forecast.hitsSolidCrust);
+            const bool brakedSubHypervelocityFall =
+                !airburstOccurred && bolide.forecast.atmosphericEntryEvaluated &&
+                bolide.forecast.surfaceImpactSpeedMetersPerSecond <
+                    simulation::crustalImpacts::minimumCrateringSurfaceSpeedMetersPerSecond;
+            const bool nonCrateringSolidFall = !airburstOccurred && !hitMobileLiquidSurface &&
+                                               bolide.forecast.hitsSolidCrust &&
+                                               !(bolide.forecast.predictedCrater.rimRadiusMeters > 0.0f);
 
+            const double authoritativeSurfaceKineticEnergy =
+                bolide.forecast.atmosphericEntryEvaluated
+                    ? std::max(bolide.forecast.surfaceDeliveredKineticEnergyJoules, 0.0)
+                    : (bolide.forecast.surfaceDeliveredKineticEnergyJoules > 0.0
+                           ? bolide.forecast.surfaceDeliveredKineticEnergyJoules
+                           : bolide.forecast.kineticEnergyJoules);
             LiveBolideImpactEventRecord impactRecord{
                 .forecast = bolide.forecast,
                 .impactGroundWorldPositionMeters = bolide.impactGroundWorldPositionMeters,
                 .ambientTemperatureKelvin = ambientKelvin,
                 .peakShockTemperatureKelvin = bolide.forecast.predictedPeakShockFloorTemperatureKelvin,
                 .shockThermalEnergyJoules =
-                    bolide.forecast.predictedShockThermalEnergyJoules > 0.0
-                        ? bolide.forecast.predictedShockThermalEnergyJoules
-                        : (0.35 * bolide.forecast.kineticEnergyJoules *
-                           (0.40 + 0.60 * std::clamp(std::sin(bolide.forecast.impactAngleRadians), 0.001, 1.0))),
+                    (airburstOccurred || bolide.forecast.atmosphericEntryEvaluated)
+                        ? std::max(bolide.forecast.predictedShockThermalEnergyJoules, 0.0)
+                        : (bolide.forecast.predictedShockThermalEnergyJoules > 0.0
+                               ? bolide.forecast.predictedShockThermalEnergyJoules
+                               : (0.35 * authoritativeSurfaceKineticEnergy *
+                                  (0.40 +
+                                   0.60 * std::clamp(std::sin(bolide.forecast.impactAngleRadians), 0.001, 1.0)))),
                 .localMobileFluidDepthMeters = localMobileFluidDepthMeters,
                 .targetMatteAlbedoRgb = surfaceSample.matteAlbedoRgb,
                 .hitMobileLiquidSurface = hitMobileLiquidSurface,
@@ -588,7 +629,7 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
 
             std::optional<std::size_t> createdCraterLedgerIndex;
             std::size_t craterBatchIndex = simulation::history::noLocalCauseEventIndex;
-            if (!hitMobileLiquidSurface && bolide.forecast.hitsSolidCrust &&
+            if (!airburstOccurred && !hitMobileLiquidSurface && bolide.forecast.hitsSolidCrust &&
                 bolide.forecast.predictedCrater.rimRadiusMeters > 0.0f) {
                 PersistentBolideCraterEdit craterEdit =
                     buildPersistentBolideCraterEdit(bolide.forecast, system.planetRadiusMeters, ambientKelvin,
@@ -644,6 +685,10 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
                 outcome.newlyImpactedCraters.push_back(std::move(craterEdit));
             }
             outcome.newlyImpactedEvents.push_back(std::move(impactRecord));
+
+            if (airburstOccurred || brakedSubHypervelocityFall || nonCrateringSolidFall) {
+                continue;
+            }
 
             // Pre-target ejecta landing heights against the post-excavation crater relief (0.000000 m landing snap).
             surfaceExplorer::SurfaceRelief postExcavationRelief = effectiveRelief;

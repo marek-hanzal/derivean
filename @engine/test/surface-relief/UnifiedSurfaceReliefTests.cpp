@@ -1,5 +1,5 @@
 // Cohesive unified surface-relief, live Day-Time bolide parity, solidified basalt crust inheritance, mixed-crust phase
-// consistency, and external bolide momentum diagnostics regression suite (~1470 lines).
+// consistency, and external bolide momentum diagnostics regression suite (1,757 lines).
 #include "surface-relief/UnifiedSurfaceReliefTests.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -16,6 +16,7 @@
 #include "planet-run/schema/Configuration.hpp"
 #include "planet-run/schema/PlanetModel.hpp"
 #include "planet-view/fn/PlanetView.hpp"
+#include "seismic-mechanics/fn/GenerateSeismicEvents.hpp"
 #include "surface-bolides/fn/AdvanceLiveSurfaceBolides.hpp"
 #include "surface-bolides/fn/BuildDynamicBolideVoxels.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
@@ -793,6 +794,275 @@ bool checkImpactCraterSamplerParityAndReconciliation(const planetRun::Snapshot& 
             stderr,
             "[FAIL] UnifiedSurfaceReliefTests: grazing buildPersistentBolideCraterEdit shock energy diverged\n");
         return false;
+    }
+
+    // Verify Slice A2 Day-Time atmospheric airburst filtering: small stony bolides forecasted against a 1 bar
+    // atmosphere airburst aloft without excavating a crater, triggering a magma-ocean splash, or spawning ejecta.
+    {
+        simulation::crustalImpacts::LocalImpactTargetProperties oneBarSolidTarget = solidTarget;
+        oneBarSolidTarget.surfaceAtmosphericDensityKilogramsPerCubicMeter = 1.225;
+        oneBarSolidTarget.atmosphericScaleHeightMeters = 8'400.0;
+
+        surfaceBolides::BolideForecastQuery airburstQuery{};
+        airburstQuery.planetSeed = 42U;
+        airburstQuery.startTimestamp = surfaceBolides::ExactBolideTimestamp{30'000'000LL * 31'557'600LL, 0.0};
+        airburstQuery.lookaheadDurationSeconds = 86'400.0;
+        airburstQuery.maximumForecastCount = 16U;
+        airburstQuery.planetRadiusMeters = radiusMeters;
+        airburstQuery.surfaceGravityMetersPerSecondSquared = gravity;
+        airburstQuery.escapeVelocityMetersPerSecond = escapeSpeed;
+        airburstQuery.speciesCatalog = speciesCatalog;
+        airburstQuery.defaultTargetProperties = oneBarSolidTarget;
+        const auto atmosphericForecasts = surfaceBolides::forecastUpcomingBolideImpacts(airburstQuery);
+        const surfaceBolides::UpcomingBolideForecast* airburstForecast = nullptr;
+        for (const auto& candidate : atmosphericForecasts) {
+            if (candidate.airburstOccurred && !candidate.isMacroStreamEvent) {
+                airburstForecast = &candidate;
+                break;
+            }
+        }
+        if (airburstForecast == nullptr || !(airburstForecast->airburstAltitudeMeters > 1'000.0) ||
+            airburstForecast->hitsSolidCrust || airburstForecast->predictedCrater.rimRadiusMeters != 0.0F ||
+            airburstForecast->predictedMeltFraction != 0.0 ||
+            std::abs(airburstForecast->predictedPeakShockFloorTemperatureKelvin -
+                     oneBarSolidTarget.surfaceSkinTemperatureKelvin) > 1.0e-6) {
+            std::fprintf(
+                stderr,
+                "[FAIL] UnifiedSurfaceReliefTests: Day-Time 1 bar stony airburst forecast invariants violated\n");
+            return false;
+        }
+
+        surfaceBolides::LiveSurfaceBolideSystem airburstSystem{};
+        const surfaceBolides::ExactBolideTimestamp airburstStart =
+            surfaceBolides::advanceBolideTimestamp(airburstForecast->impactTimestamp, -0.5);
+        surfaceBolides::synchronizeLiveSurfaceBolideSystem(airburstSystem, baseSnapshot.runIdentity,
+                                                           modifiedColumns->revision, 42U, radiusMeters, gravity,
+                                                           escapeSpeed, airburstStart, {});
+        const glm::dvec3 airburstObserver{airburstForecast->impactDirectionUnit.coordinateX,
+                                          airburstForecast->impactDirectionUnit.coordinateY,
+                                          airburstForecast->impactDirectionUnit.coordinateZ};
+        surfaceBolides::activateIncomingBolideForForecast(airburstSystem, *airburstForecast, *craterRelief, 1.0);
+        const surfaceBolides::ExactBolideTimestamp airburstAfter =
+            surfaceBolides::advanceBolideTimestamp(airburstForecast->impactTimestamp, 0.25);
+        const double airburstInitialRadius =
+            airburstSystem.incomingBolides.empty()
+                ? 0.0
+                : glm::length(airburstSystem.incomingBolides.front().impactGroundWorldPositionMeters);
+        const auto airburstStep = surfaceBolides::advanceLiveSurfaceBolideSystem(
+            airburstSystem, airburstAfter, *craterRelief, oneBarSolidTarget, speciesCatalog, airburstObserver, 0.0,
+            airburstForecast->eventIdentifier);
+        bool deliveredCleanAirburst = false;
+        double deliveredAirburstRadius = 0.0;
+        for (const auto& delivered : airburstStep.newlyImpactedEvents) {
+            if (delivered.forecast.eventIdentifier == airburstForecast->eventIdentifier) {
+                deliveredCleanAirburst = delivered.forecast.airburstOccurred && !delivered.hitMobileLiquidSurface &&
+                                         delivered.shockThermalEnergyJoules == 0.0 && !delivered.craterEdit.has_value();
+                deliveredAirburstRadius = glm::length(delivered.impactGroundWorldPositionMeters);
+            }
+        }
+        const std::size_t airburstCraterCount =
+            airburstSystem.craterLedger ? airburstSystem.craterLedger->craters.size() : 0U;
+        if (!deliveredCleanAirburst || airburstCraterCount != 0U || !airburstSystem.ejectaVoxels.empty() ||
+            !(airburstInitialRadius > radiusMeters + 0.5 * airburstForecast->airburstAltitudeMeters) ||
+            !(deliveredAirburstRadius > radiusMeters + 0.5 * airburstForecast->airburstAltitudeMeters)) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: Day-Time airburst triggered crater/splash/ejecta or failed "
+                         "to terminate aloft at airburstAltitudeMeters\n");
+            return false;
+        }
+
+        // Verify Slice A2 Day-Time sub-hypervelocity braked solid fall (< 500 m/s, e.g. 0.5 m iron in 1 bar Earth)
+        // AND decelerated Barringer cratering impact (50 m iron slowed from 15 km/s to ~8.9 km/s):
+        // - Braked solid fall: zero crater, zero ballistic ejecta, ambient shock floor temperature, surface-KE seismic.
+        // - Decelerated Barringer: seismic energy scales with post-entry surface KE (~35%), NOT pre-entry KE.
+        const auto makeSolidFallEvent = [&](double diameterMeters, double speedMetersPerSecond) {
+            simulation::crustalImpacts::PhysicalBolideImpactEvent event{};
+            const double volume = (std::numbers::pi / 6.0) * diameterMeters * diameterMeters * diameterMeters;
+            event.impactTimeSeconds = 100.0;
+            event.impactDirectionUnit = {1.0, 0.0, 0.0};
+            event.projectileDensityKilogramsPerCubicMeter = 7874.0;
+            event.projectileMassKilograms = volume * 7874.0;
+            event.projectileSpeciesKey = speciesCatalog.metallicIronSpeciesKey;
+            event.impactSpeedMetersPerSecond = speedMetersPerSecond;
+            event.impactAngleRadians = 0.25 * std::numbers::pi;
+            event.kineticEnergyJoules =
+                0.5 * event.projectileMassKilograms * speedMetersPerSecond * speedMetersPerSecond;
+            return event;
+        };
+
+        const auto brakedIronEvent = makeSolidFallEvent(0.5, 17'000.0);
+        const auto brakedResponse =
+            simulation::crustalImpacts::computeBolideImpactResponse(brakedIronEvent, oneBarSolidTarget);
+        const double brakedPeakKelvin = surfaceBolides::computePeakShockCraterFloorTemperatureKelvin(
+            brakedIronEvent, brakedResponse, oneBarSolidTarget);
+        surfaceBolides::UpcomingBolideForecast brakedForecast{};
+        brakedForecast.eventIdentifier = 0xB8A4ED1001ULL;
+        brakedForecast.impactTimestamp = surfaceBolides::ExactBolideTimestamp{10'000'000LL, 0.0};
+        brakedForecast.impactTimeSeconds = brakedForecast.impactTimestamp.approximateTotalSeconds();
+        brakedForecast.impactDirectionUnit = brakedIronEvent.impactDirectionUnit;
+        brakedForecast.projectileDiameterMeters = brakedResponse.projectileDiameterMeters;
+        brakedForecast.projectileMassKilograms = brakedIronEvent.projectileMassKilograms;
+        brakedForecast.projectileDensityKilogramsPerCubicMeter =
+            brakedIronEvent.projectileDensityKilogramsPerCubicMeter;
+        brakedForecast.projectileSpeciesKey = brakedIronEvent.projectileSpeciesKey;
+        brakedForecast.isMetallicIron = true;
+        brakedForecast.impactSpeedMetersPerSecond = brakedIronEvent.impactSpeedMetersPerSecond;
+        brakedForecast.surfaceImpactSpeedMetersPerSecond = brakedResponse.surfaceImpactSpeedMetersPerSecond;
+        brakedForecast.impactAngleRadians = brakedIronEvent.impactAngleRadians;
+        brakedForecast.kineticEnergyJoules = brakedIronEvent.kineticEnergyJoules;
+        brakedForecast.surfaceDeliveredKineticEnergyJoules = brakedResponse.surfaceDeliveredKineticEnergyJoules;
+        brakedForecast.predictedSeismicRadiatedEnergyJoules = brakedResponse.seismicRadiatedEnergyJoules;
+        brakedForecast.predictedShockThermalEnergyJoules = brakedResponse.shockThermalEnergyJoules;
+        brakedForecast.predictedPeakShockFloorTemperatureKelvin = brakedPeakKelvin;
+        brakedForecast.hitsSolidCrust = brakedResponse.hitSolidCrust;
+        brakedForecast.atmosphericEntryEvaluated = true;
+        brakedForecast.airburstOccurred = brakedResponse.airburstOccurred;
+
+        surfaceBolides::LiveSurfaceBolideSystem brakedSystem{};
+        const surfaceBolides::ExactBolideTimestamp brakedStart =
+            surfaceBolides::advanceBolideTimestamp(brakedForecast.impactTimestamp, -0.5);
+        surfaceBolides::synchronizeLiveSurfaceBolideSystem(brakedSystem, baseSnapshot.runIdentity,
+                                                           modifiedColumns->revision, 42U, radiusMeters, gravity,
+                                                           escapeSpeed, brakedStart, {});
+        const glm::dvec3 brakedObserver{1.0, 0.0, 0.0};
+        surfaceBolides::activateIncomingBolideForForecast(brakedSystem, brakedForecast, *craterRelief, 1.0);
+        // Verify strictly monotonic above-ground approach across T-90s..T-0s (never diving underground under vacuum
+        // RK4).
+        if (brakedSystem.incomingBolides.empty()) {
+            std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: braked 0.5 m iron failed to activate\n");
+            return false;
+        }
+        const auto& activatedBraked = brakedSystem.incomingBolides.front();
+        const double groundRadiusMeters = glm::length(activatedBraked.impactGroundWorldPositionMeters);
+        double previousRadiusMeters = std::numeric_limits<double>::infinity();
+        for (const double leadSeconds : std::array<double, 6>{90.0, 30.0, 15.0, 5.0, 1.0, 0.0}) {
+            const auto probeTime = surfaceBolides::advanceBolideTimestamp(brakedForecast.impactTimestamp, -leadSeconds);
+            const double probeRadius = glm::length(
+                surfaceBolides::evaluateIncomingBolideWorldPositionMeters(activatedBraked, probeTime, gravity));
+            if (leadSeconds > 0.0 && !(probeRadius > groundRadiusMeters)) {
+                std::fprintf(stderr,
+                             "[FAIL] UnifiedSurfaceReliefTests: 1 bar braked iron plunged underground at T-%.1fs\n",
+                             leadSeconds);
+                return false;
+            }
+            if (!(probeRadius < previousRadiusMeters)) {
+                std::fprintf(
+                    stderr,
+                    "[FAIL] UnifiedSurfaceReliefTests: 1 bar braked iron trajectory was non-monotonic at T-%.1fs\n",
+                    leadSeconds);
+                return false;
+            }
+            previousRadiusMeters = probeRadius;
+        }
+        const auto brakedStep = surfaceBolides::advanceLiveSurfaceBolideSystem(
+            brakedSystem, surfaceBolides::advanceBolideTimestamp(brakedForecast.impactTimestamp, 0.25), *craterRelief,
+            oneBarSolidTarget, speciesCatalog, brakedObserver, 1.0, brakedForecast.eventIdentifier);
+
+        const seismicMechanics::LocalCrustalElasticProperties nominalElastic{};
+        const auto brakedWave =
+            seismicMechanics::buildSeismicWaveFromBolideImpact(brakedForecast, nominalElastic, radiusMeters, gravity);
+        const std::size_t brakedCraterCount =
+            brakedSystem.craterLedger ? brakedSystem.craterLedger->craters.size() : 0U;
+        if (brakedResponse.airburstOccurred || !brakedResponse.hitSolidCrust ||
+            brakedResponse.finalRimDiameterMeters != 0.0 ||
+            std::abs(brakedPeakKelvin - oneBarSolidTarget.surfaceSkinTemperatureKelvin) > 1.0e-6 ||
+            brakedCraterCount != 0U || !brakedSystem.ejectaVoxels.empty() ||
+            !(brakedWave.radiatedSeismicEnergyJoules < 1.0e-4 * brakedForecast.kineticEnergyJoules)) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: Day-Time braked 0.5 m iron fall violated zero-crater, "
+                         "zero-ejecta, ambient-temp, or surface-KE seismic invariants\n");
+            return false;
+        }
+
+        // Verify 90 bar Venusian 0.5 m iron fall (underflows to 0 J surface KE): zero pre-entry KE fallback in seismic
+        // wave, strictly above-ground monotonic approach across T-90s..T-0s, and zero incandescent ejecta on molten
+        // sea.
+        simulation::crustalImpacts::LocalImpactTargetProperties venusMoltenTarget = solidTarget;
+        venusMoltenTarget.surfaceAtmosphericDensityKilogramsPerCubicMeter = 65.0;
+        venusMoltenTarget.atmosphericScaleHeightMeters = 15'900.0;
+        venusMoltenTarget.surfaceSkinTemperatureKelvin = 1600.0;
+        venusMoltenTarget.surfaceFluidMobilityFactor = 1.0;
+        const auto venusBrakedResponse =
+            simulation::crustalImpacts::computeBolideImpactResponse(brakedIronEvent, venusMoltenTarget);
+        const double venusBrakedPeakKelvin = surfaceBolides::computePeakShockCraterFloorTemperatureKelvin(
+            brakedIronEvent, venusBrakedResponse, venusMoltenTarget);
+        surfaceBolides::UpcomingBolideForecast venusBrakedForecast = brakedForecast;
+        venusBrakedForecast.eventIdentifier = 0xB8A4ED1003ULL;
+        venusBrakedForecast.surfaceImpactSpeedMetersPerSecond = venusBrakedResponse.surfaceImpactSpeedMetersPerSecond;
+        venusBrakedForecast.surfaceDeliveredKineticEnergyJoules =
+            venusBrakedResponse.surfaceDeliveredKineticEnergyJoules;
+        venusBrakedForecast.predictedSeismicRadiatedEnergyJoules = venusBrakedResponse.seismicRadiatedEnergyJoules;
+        venusBrakedForecast.predictedShockThermalEnergyJoules = venusBrakedResponse.shockThermalEnergyJoules;
+        venusBrakedForecast.predictedPeakShockFloorTemperatureKelvin = venusBrakedPeakKelvin;
+        venusBrakedForecast.hitsSolidCrust = venusBrakedResponse.hitSolidCrust;
+        venusBrakedForecast.atmosphericEntryEvaluated = true;
+        venusBrakedForecast.airburstOccurred = venusBrakedResponse.airburstOccurred;
+        const auto venusBrakedWave = seismicMechanics::buildSeismicWaveFromBolideImpact(
+            venusBrakedForecast, nominalElastic, radiusMeters, gravity);
+        surfaceBolides::LiveSurfaceBolideSystem venusBrakedSystem{};
+        surfaceBolides::synchronizeLiveSurfaceBolideSystem(venusBrakedSystem, baseSnapshot.runIdentity,
+                                                           modifiedColumns->revision, 42U, radiusMeters, gravity,
+                                                           escapeSpeed, brakedStart, {});
+        surfaceBolides::activateIncomingBolideForForecast(venusBrakedSystem, venusBrakedForecast, *craterRelief, 90.0);
+        double venusPreviousRadius = std::numeric_limits<double>::infinity();
+        const double venusGroundRadius =
+            venusBrakedSystem.incomingBolides.empty()
+                ? 0.0
+                : glm::length(venusBrakedSystem.incomingBolides.front().impactGroundWorldPositionMeters);
+        for (const double leadSeconds : std::array<double, 6>{90.0, 30.0, 15.0, 5.0, 1.0, 0.0}) {
+            const auto probeTime =
+                surfaceBolides::advanceBolideTimestamp(venusBrakedForecast.impactTimestamp, -leadSeconds);
+            const double probeRadius = glm::length(surfaceBolides::evaluateIncomingBolideWorldPositionMeters(
+                venusBrakedSystem.incomingBolides.front(), probeTime, gravity));
+            if ((leadSeconds > 0.0 && !(probeRadius > venusGroundRadius)) || !(probeRadius < venusPreviousRadius)) {
+                std::fprintf(stderr,
+                             "[FAIL] UnifiedSurfaceReliefTests: 90 bar braked iron trajectory failed monotonicity\n");
+                return false;
+            }
+            venusPreviousRadius = probeRadius;
+        }
+        (void)surfaceBolides::advanceLiveSurfaceBolideSystem(
+            venusBrakedSystem, surfaceBolides::advanceBolideTimestamp(venusBrakedForecast.impactTimestamp, 0.25),
+            *craterRelief, venusMoltenTarget, speciesCatalog, brakedObserver, 90.0,
+            venusBrakedForecast.eventIdentifier);
+        if (venusBrakedResponse.surfaceDeliveredKineticEnergyJoules != 0.0 ||
+            !(venusBrakedWave.radiatedSeismicEnergyJoules <= 1.0) ||
+            std::abs(venusBrakedPeakKelvin - venusMoltenTarget.surfaceSkinTemperatureKelvin) > 1.0e-6 ||
+            !venusBrakedSystem.ejectaVoxels.empty()) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: 90 bar braked liquid fall reverted to pre-entry KE, "
+                         "boosted shock temperature, or spawned ejecta\n");
+            return false;
+        }
+
+        const auto barringerIronEvent = makeSolidFallEvent(50.0, 15'000.0);
+        const auto barringerResponse =
+            simulation::crustalImpacts::computeBolideImpactResponse(barringerIronEvent, oneBarSolidTarget);
+        surfaceBolides::UpcomingBolideForecast barringerForecast = brakedForecast;
+        barringerForecast.eventIdentifier = 0xB8A4ED1002ULL;
+        barringerForecast.projectileDiameterMeters = barringerResponse.projectileDiameterMeters;
+        barringerForecast.projectileMassKilograms = barringerIronEvent.projectileMassKilograms;
+        barringerForecast.impactSpeedMetersPerSecond = barringerIronEvent.impactSpeedMetersPerSecond;
+        barringerForecast.surfaceImpactSpeedMetersPerSecond = barringerResponse.surfaceImpactSpeedMetersPerSecond;
+        barringerForecast.kineticEnergyJoules = barringerIronEvent.kineticEnergyJoules;
+        barringerForecast.surfaceDeliveredKineticEnergyJoules = barringerResponse.surfaceDeliveredKineticEnergyJoules;
+        barringerForecast.predictedSeismicRadiatedEnergyJoules = barringerResponse.seismicRadiatedEnergyJoules;
+        barringerForecast.predictedShockThermalEnergyJoules = barringerResponse.shockThermalEnergyJoules;
+        barringerForecast.atmosphericEntryEvaluated = true;
+        barringerForecast.predictedCrater.rimRadiusMeters =
+            static_cast<float>(0.5 * barringerResponse.finalRimDiameterMeters);
+        const auto barringerWave = seismicMechanics::buildSeismicWaveFromBolideImpact(barringerForecast, nominalElastic,
+                                                                                      radiusMeters, gravity);
+        if (std::abs(barringerWave.radiatedSeismicEnergyJoules - barringerResponse.seismicRadiatedEnergyJoules) >
+                1.0e-9 * std::max(barringerResponse.seismicRadiatedEnergyJoules, 1.0) ||
+            !(barringerWave.radiatedSeismicEnergyJoules <
+              0.5 * simulation::crustalImpacts::impactSeismicRadiatedEnergyEfficiency *
+                  barringerForecast.kineticEnergyJoules)) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: Barringer Day-Time seismic wave used pre-entry KE instead "
+                         "of post-entry surface-delivered KE\n");
+            return false;
+        }
     }
 
     // Commit a fractional-second planetary impact step [N + 0.250, N + 0.375) inside the SAME integer second N so
