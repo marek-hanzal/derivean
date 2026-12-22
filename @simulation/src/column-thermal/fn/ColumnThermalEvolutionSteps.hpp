@@ -1,0 +1,51 @@
+#pragma once
+
+#include "chronology/constant/JulianTime.hpp"
+#include "column-thermal/schema/ColumnThermalTotals.hpp"
+#include "column-thermal/schema/ThermalEvolutionContext.hpp"
+#include "column-thermal/schema/ThermalSubstepForcing.hpp"
+#include "planet-columns/schema/PlanetColumns.hpp"
+#include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
+#include "work-queue/service/WorkQueue.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <span>
+#include <stop_token>
+#include <string>
+#include <vector>
+
+namespace derivean::simulation::columnThermal::detail {
+
+inline constexpr double initialHotAtmosphericSkinSubstepSeconds = 15.0;
+inline constexpr double maximumSolidThermalSubstepSeconds = 0.5e6 * chronology::secondsPerJulianYear;
+
+[[nodiscard]] ThermalSubstepForcing buildSingleThermalSubstepForcing(
+    double substepBeginSeconds, double substepDurationSeconds, double presentSolarConstantWattsPerSquareMeter) noexcept;
+
+[[nodiscard]] std::vector<ThermalSubstepForcing> buildThermalSubstepForcings(
+    double beginSeconds, double durationSeconds, double presentSolarConstantWattsPerSquareMeter,
+    bool needsThinLidResolution, bool hasActiveFluidLidMelt, double initialGreenhouseBlanketingFactor);
+
+void computeNormalizedLatitudeInsolationFactors(const world::voronoiSphere::VoronoiSphereGrid& grid,
+                                                bool uniformInsolationControl, double meridionalHeatTransportFactor,
+                                                std::vector<double>& factorsOutput);
+
+[[nodiscard]] ThermalEvolutionContext prepareThermalColumnRadiativeInputs(const planetColumns::PlanetColumns& columns,
+                                                                          double beginSeconds, double durationSeconds,
+                                                                          std::vector<double>& latitudeFactorsOutput);
+
+[[nodiscard]] ColumnThermalTotals evolveSingleThermalColumnSubstep(
+    planetColumns::PlanetColumns& columns, std::uint32_t columnIndex, double totalSolidAngle,
+    double coreAreaSquareMeters, double coreBoundaryLayerThicknessMeters, double mantleDepthMeters,
+    double coreTemperatureKelvin, double latitudeFactor, double greenhouseBlanketingFactor,
+    double atmosphericInfraredOpticalDepth, double atmosphericShortwaveAlbedo, bool atmosphereActive,
+    const ThermalSubstepForcing& substep) noexcept;
+
+[[nodiscard]] std::expected<double, std::string> advanceThermalColumnSubstep(
+    planetColumns::PlanetColumns& columns, ThermalEvolutionContext& context, const ThermalSubstepForcing& substep,
+    std::vector<double>& latitudeFactors, std::size_t chunkSize, std::span<ColumnThermalTotals> chunkTotals,
+    std::stop_token cancellation, core::WorkQueue* workQueue);
+
+} // namespace derivean::simulation::columnThermal::detail

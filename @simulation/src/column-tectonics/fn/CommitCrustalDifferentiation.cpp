@@ -1,0 +1,127 @@
+#include "column-tectonics/fn/EvaluateCrustalDifferentiationStages.hpp"
+
+#include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
+#include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
+#include "column-tectonics/fn/DifferentiateCrustalColumns.hpp"
+#include "planet-columns/constant/PlanetColumnConstants.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
+namespace derivean::simulation::columnTectonics::detail {
+
+void commitCellDifferentiationColumnState(planetColumns::PlanetColumns& columns, std::uint32_t selfCell,
+                                          const CellDifferentiationCommitInputs& commitInputs,
+                                          ColumnSurfaceResurfacingOutput* surfaceResurfacingOut) noexcept {
+    constexpr double basaltDensity = planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
+    constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
+    constexpr double minimumLithosphereMeters = planetColumns::minimumLithosphereThicknessMeters;
+    constexpr double cratonicKeelMaturityFelsicScaleMeters = equilibriumRidgeBasaltThicknessMeters;
+
+    columns.basaltMassKilograms[selfCell] =
+        std::max(0.0, columns.basaltMassKilograms[selfCell] + commitInputs.basaltChangeKilograms);
+    columns.felsicMassKilograms[selfCell] =
+        std::max(0.0, columns.felsicMassKilograms[selfCell] + commitInputs.felsicChangeKilograms);
+    columns.mantleMassKilograms[selfCell] =
+        std::max(1.0, columns.mantleMassKilograms[selfCell] + commitInputs.mantleChangeKilograms);
+    columns.crustInternalEnergyJoules[selfCell] =
+        std::max(0.0, columns.crustInternalEnergyJoules[selfCell] + commitInputs.crustEnergyChangeJoules);
+    columns.mantleInternalEnergyJoules[selfCell] =
+        std::max(1.0, columns.mantleInternalEnergyJoules[selfCell] + commitInputs.mantleEnergyChangeJoules);
+
+    const double inverseArea = 1.0 / std::max(columns.grid->cellAreasSquareMeters[selfCell], 1.0);
+    const double updatedCrustMassPerArea =
+        (columns.basaltMassKilograms[selfCell] + columns.felsicMassKilograms[selfCell] +
+         columns.surfaceIronMassKilograms[selfCell]) *
+        inverseArea;
+    const double addedDecompressionMassPerArea = commitInputs.decompressionMeltMassKilograms * inverseArea;
+    const double addedMantleFelsicMassPerArea =
+        (commitInputs.incomingArcFelsicMassKilograms + commitInputs.archeanCratonMassKilograms) * inverseArea;
+
+    if (commitInputs.freshRidgeFraction > 0.0) {
+        const double postRidgeCrustMassPerArea =
+            std::max(0.0, updatedCrustMassPerArea - addedDecompressionMassPerArea - addedMantleFelsicMassPerArea);
+        const double preRidgeCrustMassPerArea = postRidgeCrustMassPerArea * (1.0 - commitInputs.freshRidgeFraction);
+        const double priorUnrelaxedResidual =
+            preRidgeCrustMassPerArea - columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[selfCell];
+        columns.crustAgeSeconds[selfCell] *= (1.0 - commitInputs.freshRidgeFraction);
+        columns.brittleDamage[selfCell] *= (1.0 - commitInputs.freshRidgeFraction);
+        columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[selfCell] =
+            std::max(0.0, postRidgeCrustMassPerArea - priorUnrelaxedResidual * (1.0 - commitInputs.freshRidgeFraction));
+        columns.cratonicKeelThicknessMeters[selfCell] *= (1.0 - commitInputs.freshRidgeFraction);
+        columns.lithosphereThicknessMeters[selfCell] =
+            std::max(minimumLithosphereMeters,
+                     columns.lithosphereThicknessMeters[selfCell] * (1.0 - commitInputs.freshRidgeFraction) +
+                         youngRidgeLithosphereThicknessMeters * commitInputs.freshRidgeFraction);
+    }
+
+    if (commitInputs.decompressionMeltMassKilograms > 0.0) {
+        // Adiabatic decompression melt partitions strictly 35% into locally compensated Moho underplating and 65% into
+        // unrelaxed surface volcanic edifice load flexing a Watts (2001) moat, preserving any pre-existing Weissel &
+        // Karner (1989) flexural rift unloading (R_0 > M_0) continuously at decompressionMeltMass -> 0^+, with exact
+        // semigroup-invariant conductive swell lid thinning toward 25 km (Detrick & Crough 1978).
+        columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[selfCell] +=
+            decompressionMeltUnderplateFraction * addedDecompressionMassPerArea;
+        if (columns.lithosphereThicknessMeters[selfCell] > decompressionMeltLithosphereThinningFloorMeters) {
+            const double addedDecompressionBasaltMeters = addedDecompressionMassPerArea / basaltDensity;
+            const double rejuvenationRetention =
+                std::exp(-addedDecompressionBasaltMeters / decompressionMeltLithosphereRejuvenationScaleMeters);
+            columns.lithosphereThicknessMeters[selfCell] =
+                decompressionMeltLithosphereThinningFloorMeters +
+                (columns.lithosphereThicknessMeters[selfCell] - decompressionMeltLithosphereThinningFloorMeters) *
+                    rejuvenationRetention;
+        }
+    }
+
+    if (commitInputs.recycleFraction > 0.0) {
+        columns.cratonicKeelThicknessMeters[selfCell] *= (1.0 - commitInputs.recycleFraction);
+    }
+
+    if (commitInputs.felsicChangeKilograms > 0.0) {
+        const double addedFelsicMeters = (commitInputs.felsicChangeKilograms * inverseArea) / felsicDensity;
+        const double newFelsicMeters = (columns.felsicMassKilograms[selfCell] * inverseArea) / felsicDensity;
+        // Net mantle-derived magmatic arc / proto-craton emplacement (excluding in-place basalt-to-felsic anatexis
+        // whose mass is already accounted in pre-existing relaxed crust) partitions ~50% into deep Moho underplating
+        // (locally compensated; Watts 2001 Ch. 5) and ~50% into upper-crustal volcanic edifice loading.
+        if (addedMantleFelsicMassPerArea > 0.0) {
+            columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[selfCell] += 0.5 * addedMantleFelsicMassPerArea;
+        }
+        const double maturityRatio = newFelsicMeters / cratonicKeelMaturityFelsicScaleMeters;
+        const double maturityWeight = (maturityRatio * maturityRatio) / (1.0 + maturityRatio * maturityRatio);
+        columns.cratonicKeelThicknessMeters[selfCell] =
+            std::min(maximumCratonicKeelThicknessMeters,
+                     columns.cratonicKeelThicknessMeters[selfCell] +
+                         cratonicKeelPerFelsicThicknessRatio * maturityWeight * addedFelsicMeters);
+    }
+
+    if (surfaceResurfacingOut != nullptr && selfCell < surfaceResurfacingOut->cellStepResurfacingFraction.size()) {
+        const double substepSurvival = (1.0 - std::clamp(commitInputs.freshRidgeFraction, 0.0, 1.0)) *
+                                       (1.0 - std::clamp(commitInputs.surfaceRecycleFraction, 0.0, 1.0));
+        if (substepSurvival < 1.0) {
+            const double priorSurvival = std::clamp(
+                1.0 - static_cast<double>(surfaceResurfacingOut->cellStepResurfacingFraction[selfCell]), 0.0, 1.0);
+            surfaceResurfacingOut->cellStepResurfacingFraction[selfCell] =
+                static_cast<float>(std::clamp(1.0 - priorSurvival * substepSurvival, 0.0, 1.0));
+        }
+        double eruptiveBurialMeters = 0.0;
+        if (commitInputs.decompressionMeltMassKilograms > 0.0) {
+            eruptiveBurialMeters +=
+                (1.0 - decompressionMeltUnderplateFraction) * (addedDecompressionMassPerArea / basaltDensity);
+        }
+        if (commitInputs.felsicChangeKilograms > 0.0) {
+            eruptiveBurialMeters += 0.5 * ((commitInputs.felsicChangeKilograms * inverseArea) / felsicDensity);
+        }
+        if (eruptiveBurialMeters > 0.0 && selfCell < surfaceResurfacingOut->cellStepEruptiveBurialMeters.size()) {
+            surfaceResurfacingOut->cellStepEruptiveBurialMeters[selfCell] =
+                static_cast<float>(static_cast<double>(surfaceResurfacingOut->cellStepEruptiveBurialMeters[selfCell]) +
+                                   eruptiveBurialMeters);
+        }
+    }
+
+    recomputeColumnCrustAndMantleTemperaturesWithInverseArea(columns, selfCell, inverseArea);
+    columns.slabPullLoadKilogramsPerSquareMeter[selfCell] =
+        computeColumnNegativeBuoyancyKilogramsPerSquareMeter(columns, selfCell);
+}
+
+} // namespace derivean::simulation::columnTectonics::detail

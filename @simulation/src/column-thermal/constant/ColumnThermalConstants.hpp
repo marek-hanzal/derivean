@@ -1,0 +1,51 @@
+#pragma once
+
+#include "material/constant/ThermodynamicConstants.hpp"
+#include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "rheology/fn/MeltMobility.hpp"
+#include "thermodynamics/constant/MaterialEquationsOfState.hpp"
+
+namespace derivean::simulation::columnThermal {
+
+// Cosmic microwave background radiation temperature re-exported from canonical material constants.
+inline constexpr double cosmicMicrowaveBackgroundTemperatureKelvin =
+    material::cosmicMicrowaveBackgroundTemperatureKelvin;
+
+// Solomatov (2000) / Lebrun et al. (2013) Eq. 8 turbulent soft-convection Nusselt prefactor (Nu = 0.089 * Ra^(1/3))
+// and Karki & Stixrude (2010) / Lebrun et al. (2013) Eq. 12 Vogel-Fulcher-Tammann liquid silicate melt viscosity.
+inline constexpr double turbulentMagmaConvectionNusseltPrefactor = 0.089;
+inline constexpr double liquidSilicateViscosityPrefactorPascalSeconds = 0.00024;
+inline constexpr double liquidSilicateViscosityActivationTemperatureKelvin = 4600.0;
+inline constexpr double liquidSilicateViscosityOffsetTemperatureKelvin = 1000.0;
+inline constexpr double minimumLiquidSilicateViscosityTemperatureKelvin = 1450.0;
+inline constexpr double minimumTurbulentBoundaryTemperatureDropKelvin = 1.0;
+inline constexpr double minimumMantleCrustTurbulentTemperatureDropKelvin = 10.0;
+
+// Rheological lock-up transition width for smooth erf mobility (Costa et al. 2009; docs/credits.md).
+inline constexpr double meltMobilityTransitionWidth = rheology::defaultRheologicalTransitionWidth;
+
+// Present-day asymptotic oceanic thermal lithosphere thickness at reference 1600 K upper mantle (Parsons & Sclater
+// 1977; Stein & Stein 1992). Intentional simplification: omits explicit (g * Delta T)^(-1/3) gravity/contrast factor in
+// Ra.
+inline constexpr double referenceEquilibriumLithosphereThicknessMeters = 95'000.0;
+inline constexpr double referenceConvectingMantleTemperatureKelvin =
+    thermodynamics::forsteriteEquationOfState.solidReferenceTemperatureKelvin;
+inline constexpr double minimumEquilibriumLithosphereThicknessMeters = 8'000.0;
+
+// Intentional simplification (replaces full spherical lower-mantle boundary-layer scaling): fixed 100 km Earth-scale
+// D'' thermal boundary layer thickness (Lay, Hernlund & Buffett 2008; docs/credits.md). Valid for Earth-mass cores;
+// clamped to <= 0.5 * coreRadiusMeters for small planetary cores.
+inline constexpr double referenceCoreMantleBoundaryLayerThicknessMeters = 100'000.0;
+
+// Mantle-lithosphere thermal diffusivity kappa = k_mantle / (rho_mantle * c_p,mantle) = 1.010e-6 m^2/s
+// (reconciled with docs/credits.md and Turcotte & Schubert 2014 Ch. 4).
+inline constexpr double lithosphereThermalDiffusivitySquareMetersPerSecond =
+    planetColumns::mantleThermalConductivityWattsPerMeterKelvin /
+    (planetColumns::referenceMantleDensityKilogramsPerCubicMeter *
+     planetColumns::mantleSpecificHeatCapacityJoulesPerKilogramKelvin);
+
+// Thermal remelting timescale for smooth lithosphere thinning above rheological lock-up (~10 kyr convective erosion).
+inline constexpr double moltenLithosphereErosionTimescaleSeconds =
+    planetColumns::moltenLithosphereErosionTimescaleSeconds;
+
+} // namespace derivean::simulation::columnThermal

@@ -1,0 +1,108 @@
+#pragma once
+
+#include "chronology/constant/JulianTime.hpp"
+#include "column-tectonics/fn/CellStrainRateTensor.hpp"
+#include "column-tectonics/schema/PlateDrivingForcePreparation.hpp"
+#include "column-tectonics/schema/PlatePicardEdgeUpdateSummary.hpp"
+#include "column-tectonics/schema/PlateVelocitySolveOutput.hpp"
+#include "column-tectonics/schema/PlateVelocityWorkspace.hpp"
+#include "planet-columns/schema/PlanetColumns.hpp"
+#include "vector/schema/Vector3Double.hpp"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
+
+namespace derivean::simulation::columnTectonics::detail {
+
+inline constexpr double activeCollisionVelocityScaleMetersPerSecond = 0.005 / chronology::secondsPerJulianYear;
+
+[[nodiscard]] inline double computeSolidYieldGate(double meanSolid) noexcept {
+    const double ramp = std::clamp((meanSolid - 0.15) / 0.20, 0.0, 1.0);
+    return ramp * ramp * (3.0 - 2.0 * ramp);
+}
+
+// L-stable backward-Euler Kaus, Muhlhaus & May (2010) theta = 1.0 free-surface GPE stabilization weighted by the
+// normal-strain fraction (zero artificial dt-dependent shear viscosity on pure strike-slip transform faults),
+// trench-gated so continental stiffness never leaks onto converging oceanic subduction trenches, and capped at
+// <= 2 * eta_intact * H_L.
+[[nodiscard]] inline double computeEdgeGravitationalPotentialEnergyStabilizationViscosityMeters(
+    const PlateVelocityWorkspace& workspace, std::size_t edgeIndex, double stabilizationDurationSeconds) noexcept {
+    const double meanSolid = workspace.edgeMeanSolid[edgeIndex];
+    const double intactFraction = std::clamp(1.0 - workspace.edgeEffectiveYieldFraction[edgeIndex], 0.0, 1.0);
+    const double trenchFactor = workspace.edgeConvergentTrenchFactor[edgeIndex];
+    const double effectiveThickenedWeight = workspace.edgeMaximumThickenedCrustWeight[edgeIndex] +
+                                            trenchFactor * (workspace.edgeMinimumThickenedCrustWeight[edgeIndex] -
+                                                            workspace.edgeMaximumThickenedCrustWeight[edgeIndex]);
+    const double effectiveGravitationalPotentialEnergyStiffness =
+        workspace.edgeMeanGravitationalPotentialEnergyStiffness[edgeIndex] +
+        trenchFactor * (workspace.edgeMinimumGravitationalPotentialEnergyStiffness[edgeIndex] -
+                        workspace.edgeMeanGravitationalPotentialEnergyStiffness[edgeIndex]);
+    const double stabilizationGate = std::max(intactFraction * intactFraction, effectiveThickenedWeight);
+    const double rawStabilizationViscosityMeters = stabilizationDurationSeconds * meanSolid * stabilizationGate *
+                                                   workspace.edgeNormalStrainWeight[edgeIndex] *
+                                                   effectiveGravitationalPotentialEnergyStiffness;
+    const double maximumStabilizationViscosityMeters =
+        2.0 * workspace.edgeIntactViscosity[edgeIndex] * meanSolid * workspace.edgeMeanLithosphere[edgeIndex];
+    return std::min(rawStabilizationViscosityMeters, maximumStabilizationViscosityMeters);
+}
+
+// Exact 2*(1+nu)/(1-nu) = 4.0 sheet factor for nu = 1/3 Cauchy triangular central-force lattice matching incompressible
+// 2D thin-viscous-sheet shear 2*eta*H_L (England & McKenzie 1982; Ostoja-Starzewski 2002).
+[[nodiscard]] inline double computeEdgeViscousStiffness(const PlateVelocityWorkspace& workspace, std::size_t edgeIndex,
+                                                        double stabilizationDurationSeconds) noexcept {
+    const double meanSolid = workspace.edgeMeanSolid[edgeIndex];
+    const double stabilizationViscosityMeters = computeEdgeGravitationalPotentialEnergyStabilizationViscosityMeters(
+        workspace, edgeIndex, stabilizationDurationSeconds);
+    return (4.0 * workspace.edgeEffectiveViscosity[edgeIndex] * meanSolid * workspace.edgeMeanLithosphere[edgeIndex] +
+            stabilizationViscosityMeters) *
+           workspace.edgeGeometryFactor[edgeIndex];
+}
+
+[[nodiscard]] PlateDrivingForcePreparation preparePlateDrivingForcesAndWarmStart(
+    const planetColumns::PlanetColumns& columns, std::size_t adaptiveCellChunkSize, std::size_t cellChunkCount,
+    PlateVelocityWorkspace& workspace, core::WorkQueue* workQueue);
+
+[[nodiscard]] bool assembleRightHandSideWithSlabPull(const world::voronoiSphere::VoronoiSphereGrid& grid,
+                                                     std::span<const core::Vector3Double> activeSlabPullForces,
+                                                     std::span<const double> activeSlabDragStiffness,
+                                                     bool detectSignificantDragChange,
+                                                     std::size_t adaptiveCellChunkSize, std::size_t cellChunkCount,
+                                                     PlateVelocityWorkspace& workspace, core::WorkQueue* workQueue);
+
+void evaluateStaticPlateEdgeRheology(const planetColumns::PlanetColumns& columns, double dryYieldStiffeningMultiplier,
+                                     std::size_t adaptiveEdgeChunkSize, PlateVelocityWorkspace& workspace,
+                                     core::WorkQueue* workQueue);
+
+void initializePlateVelocitySystem(const world::voronoiSphere::VoronoiSphereGrid& grid,
+                                   const StaticStrainRateGeometry& strainRateGeometry, bool hasCommittedPlateVelocity,
+                                   double stabilizationDurationSeconds, std::size_t adaptiveEdgeChunkSize,
+                                   std::size_t cellChunkCount, std::size_t edgeChunkCount,
+                                   PlateVelocityWorkspace& workspace, core::WorkQueue* workQueue);
+
+[[nodiscard]] PlatePicardEdgeUpdateSummary evaluateAndUpdatePlatePicardRheology(
+    const world::voronoiSphere::VoronoiSphereGrid& grid, const StaticStrainRateGeometry& strainRateGeometry,
+    std::uint32_t picardIteration, bool isFinalPicardPass, bool useAitkenSecantOnThisPass, bool enableLiveSlabRefresh,
+    double stabilizationDurationSeconds, std::size_t adaptiveEdgeChunkSize, std::size_t edgeChunkCount,
+    PlateVelocityWorkspace& workspace, core::WorkQueue* workQueue);
+
+void clampAndProjectPlateVelocity(const world::voronoiSphere::VoronoiSphereGrid& grid,
+                                  std::size_t adaptiveCellChunkSize, PlateVelocityWorkspace& workspace,
+                                  core::WorkQueue* workQueue);
+
+[[nodiscard]] double computeRelativePicardVelocityChange(std::uint32_t cellCount, std::size_t adaptiveCellChunkSize,
+                                                         std::size_t cellChunkCount, PlateVelocityWorkspace& workspace,
+                                                         core::WorkQueue* workQueue);
+
+void finalizePlateVelocityOutput(const world::voronoiSphere::VoronoiSphereGrid& grid, std::size_t adaptiveCellChunkSize,
+                                 std::size_t cellChunkCount, std::uint32_t totalSolverIterations,
+                                 double finalLinearRelativeResidual, double finalMaximumLogViscosityChange,
+                                 double maximumTensileStressPascals, PlateVelocityWorkspace& workspace,
+                                 PlateVelocitySolveOutput& output, core::WorkQueue* workQueue);
+
+} // namespace derivean::simulation::columnTectonics::detail

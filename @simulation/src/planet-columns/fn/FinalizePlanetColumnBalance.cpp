@@ -1,0 +1,139 @@
+#include "planet-columns/fn/PlanetColumnBalanceInternal.hpp"
+
+#include "matter/fn/MaterialTotals.hpp"
+
+#include <algorithm>
+#include <cstddef>
+
+namespace derivean::simulation::planetColumns::detail {
+
+void accumulateChunkBalanceTotals(CompensatedBalanceAccumulator& accumulator,
+                                  const ChunkBalanceTotals& chunk) noexcept {
+    world::accumulate(accumulator.mantleMass, chunk.mantleMass);
+    world::accumulate(accumulator.basaltMass, chunk.basaltMass);
+    world::accumulate(accumulator.felsicMass, chunk.felsicMass);
+    world::accumulate(accumulator.surfaceIronMass, chunk.surfaceIronMass);
+    world::accumulate(accumulator.waterMass, chunk.waterMass);
+    world::accumulate(accumulator.mantleEnergy, chunk.mantleEnergy);
+    world::accumulate(accumulator.crustEnergy, chunk.crustEnergy);
+    world::accumulate(accumulator.weightedSurfaceTemperature, chunk.weightedSurfaceTemperature);
+    world::accumulate(accumulator.weightedMantleTemperature, chunk.weightedMantleTemperature);
+    world::accumulate(accumulator.solidAngleSum, chunk.solidAngle);
+    accumulator.minimumSurfaceTemperature =
+        std::min(accumulator.minimumSurfaceTemperature, chunk.minimumSurfaceTemperature);
+    accumulator.maximumSurfaceTemperature =
+        std::max(accumulator.maximumSurfaceTemperature, chunk.maximumSurfaceTemperature);
+    accumulator.minimumElevation = std::min(accumulator.minimumElevation, chunk.minimumElevation);
+    accumulator.maximumElevation = std::max(accumulator.maximumElevation, chunk.maximumElevation);
+}
+
+ChunkBalanceTotals combineChunkBalanceTotals(const CompensatedBalanceAccumulator& accumulator,
+                                             std::size_t firstFailedColumnValue) noexcept {
+    return ChunkBalanceTotals{
+        .mantleMass = world::combined(accumulator.mantleMass),
+        .basaltMass = world::combined(accumulator.basaltMass),
+        .felsicMass = world::combined(accumulator.felsicMass),
+        .surfaceIronMass = world::combined(accumulator.surfaceIronMass),
+        .waterMass = world::combined(accumulator.waterMass),
+        .mantleEnergy = world::combined(accumulator.mantleEnergy),
+        .crustEnergy = world::combined(accumulator.crustEnergy),
+        .weightedSurfaceTemperature = world::combined(accumulator.weightedSurfaceTemperature),
+        .weightedMantleTemperature = world::combined(accumulator.weightedMantleTemperature),
+        .solidAngle = world::combined(accumulator.solidAngleSum),
+        .minimumSurfaceTemperature = accumulator.minimumSurfaceTemperature,
+        .maximumSurfaceTemperature = accumulator.maximumSurfaceTemperature,
+        .minimumElevation = accumulator.minimumElevation,
+        .maximumElevation = accumulator.maximumElevation,
+        .firstFailedColumn = firstFailedColumnValue,
+    };
+}
+
+PlanetColumnBalance finalizePlanetColumnBalanceFromChunks(const PlanetColumns& columns,
+                                                          const ChunkBalanceTotals* chunkTotals,
+                                                          std::size_t chunkCount) noexcept {
+    PlanetColumnBalance balance{};
+    balance.coreMassKilograms = columns.core.massKilograms;
+    balance.coreInternalEnergyJoules = columns.core.internalEnergyJoules;
+    balance.cumulativeRadiatedEnergyJoules = columns.cumulativeRadiatedEnergyJoules;
+    balance.cumulativeRadiatedEnergyCompensationJoules = columns.cumulativeRadiatedEnergyCompensationJoules;
+    balance.cumulativeSolarInputEnergyJoules = columns.cumulativeSolarInputEnergyJoules;
+    balance.cumulativeSolarInputEnergyCompensationJoules = columns.cumulativeSolarInputEnergyCompensationJoules;
+    balance.cumulativeRadiogenicHeatJoules = columns.cumulativeRadiogenicHeatJoules;
+    balance.cumulativeRadiogenicHeatCompensationJoules = columns.cumulativeRadiogenicHeatCompensationJoules;
+    balance.bolideLedger = columns.bolideLedger;
+
+    CompensatedBalanceAccumulator totals{};
+    for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+        accumulateChunkBalanceTotals(totals, chunkTotals[chunkIndex]);
+    }
+
+    balance.mantleMassKilograms = world::combined(totals.mantleMass);
+    balance.basaltMassKilograms = world::combined(totals.basaltMass);
+    balance.felsicMassKilograms = world::combined(totals.felsicMass);
+    balance.surfaceIronMassKilograms = world::combined(totals.surfaceIronMass);
+    balance.waterMassKilograms = world::combined(totals.waterMass);
+
+    const auto& atmosphere = columns.atmosphere;
+    balance.atmosphereGasMassKilograms = atmosphere.totalAtmosphericGasMassKilograms();
+    balance.atmosphericSilicateVaporMassKilograms = atmosphere.atmosphericSilicateVaporMassKilograms;
+    balance.mantleVolatileMassKilograms = atmosphere.mantleWaterMassKilograms +
+                                          atmosphere.mantleCarbonDioxideMassKilograms +
+                                          atmosphere.mantleNitrogenMassKilograms;
+    balance.crustCarbonateMassKilograms = atmosphere.crustCarbonateCarbonDioxideMassKilograms;
+    balance.condensedSurfaceWaterMassKilograms = atmosphere.condensedSurfaceWaterMassKilograms;
+    balance.totalConservedWaterMassKilograms = balance.waterMassKilograms + atmosphere.mantleWaterMassKilograms +
+                                               atmosphere.condensedSurfaceWaterMassKilograms +
+                                               atmosphere.atmosphericWaterVaporMassKilograms;
+    balance.totalConservedCarbonDioxideMassKilograms = atmosphere.mantleCarbonDioxideMassKilograms +
+                                                       atmosphere.crustCarbonateCarbonDioxideMassKilograms +
+                                                       atmosphere.atmosphericCarbonDioxideMassKilograms;
+    balance.totalConservedNitrogenMassKilograms =
+        atmosphere.mantleNitrogenMassKilograms + atmosphere.atmosphericNitrogenMassKilograms;
+    balance.cumulativeEscapedWaterMassKilograms = atmosphere.cumulativeEscapedWaterMassKilograms;
+    balance.cumulativeEscapedCarbonDioxideMassKilograms = atmosphere.cumulativeEscapedCarbonDioxideMassKilograms;
+    balance.cumulativeEscapedNitrogenMassKilograms = atmosphere.cumulativeEscapedNitrogenMassKilograms;
+    balance.cumulativeEscapedSilicateVaporMassKilograms = atmosphere.cumulativeEscapedSilicateVaporMassKilograms;
+    balance.cumulativeBolideDeliveredWaterMassKilograms = atmosphere.cumulativeBolideDeliveredWaterMassKilograms;
+    balance.cumulativeBolideDeliveredCarbonDioxideMassKilograms =
+        atmosphere.cumulativeBolideDeliveredCarbonDioxideMassKilograms;
+    balance.cumulativeBolideDeliveredNitrogenMassKilograms = atmosphere.cumulativeBolideDeliveredNitrogenMassKilograms;
+    balance.volatileAndAtmosphereInternalEnergyJoules = atmosphere.volatileAndAtmosphereInternalEnergyJoules;
+    balance.cumulativeEscapedAtmosphericEnergyJoules = atmosphere.cumulativeEscapedAtmosphericEnergyJoules;
+    balance.surfaceAtmosphericPressurePascals = atmosphere.surfacePressurePascals;
+
+    world::CompensatedSum totalMass{};
+    world::accumulate(totalMass, balance.coreMassKilograms);
+    world::accumulate(totalMass, balance.surfaceIronMassKilograms);
+    world::accumulate(totalMass, balance.mantleMassKilograms);
+    world::accumulate(totalMass, balance.basaltMassKilograms);
+    world::accumulate(totalMass, balance.felsicMassKilograms);
+    world::accumulate(totalMass, balance.waterMassKilograms);
+    world::accumulate(totalMass, balance.atmosphereGasMassKilograms);
+    world::accumulate(totalMass, balance.mantleVolatileMassKilograms);
+    world::accumulate(totalMass, balance.crustCarbonateMassKilograms);
+    world::accumulate(totalMass, balance.condensedSurfaceWaterMassKilograms);
+    balance.totalMassKilograms = world::combined(totalMass);
+
+    balance.mantleInternalEnergyJoules = world::combined(totals.mantleEnergy);
+    balance.crustInternalEnergyJoules = world::combined(totals.crustEnergy);
+
+    world::CompensatedSum totalEnergy{};
+    world::accumulate(totalEnergy, balance.coreInternalEnergyJoules);
+    world::accumulate(totalEnergy, balance.mantleInternalEnergyJoules);
+    world::accumulate(totalEnergy, balance.crustInternalEnergyJoules);
+    world::accumulate(totalEnergy, balance.volatileAndAtmosphereInternalEnergyJoules);
+    balance.totalInternalEnergyJoules = world::combined(totalEnergy);
+
+    const double totalSolidAngle = world::combined(totals.solidAngleSum);
+    balance.minimumSurfaceTemperatureKelvin = totals.minimumSurfaceTemperature;
+    balance.maximumSurfaceTemperatureKelvin = totals.maximumSurfaceTemperature;
+    balance.meanSurfaceTemperatureKelvin =
+        totalSolidAngle > 0.0 ? (world::combined(totals.weightedSurfaceTemperature) / totalSolidAngle) : 0.0;
+    balance.meanMantleTemperatureKelvin =
+        totalSolidAngle > 0.0 ? (world::combined(totals.weightedMantleTemperature) / totalSolidAngle) : 0.0;
+    balance.minimumElevationMeters = totals.minimumElevation;
+    balance.maximumElevationMeters = totals.maximumElevation;
+    return balance;
+}
+
+} // namespace derivean::simulation::planetColumns::detail

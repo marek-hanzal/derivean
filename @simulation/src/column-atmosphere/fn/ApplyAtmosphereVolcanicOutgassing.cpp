@@ -1,0 +1,162 @@
+#include "column-atmosphere/fn/EvolveColumnAtmosphereInternal.hpp"
+
+#include "chronology/constant/JulianTime.hpp"
+#include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
+#include "column-atmosphere/fn/MagmaOceanVolatileEquilibrium.hpp"
+#include "math/fn/Smoothstep.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace derivean::simulation::columnAtmosphere::detail {
+
+AtmosphereOutgassingStepResult applyAtmosphereMagmaOceanAndVolcanicOutgassing(
+    planetColumns::PlanetColumns& columns, const GlobalColumnSurfaceSummary& workingSurface,
+    const VolcanicAtmosphereForcing& volcanicForcing, double durationSeconds, double gravityMetersPerSecondSquared,
+    double meanSurfaceTemperatureKelvin, double meanMantleTemperatureKelvin, bool applySecularWeatheringAndEscape,
+    ColumnAtmosphereStepSummary& summary) noexcept {
+    AtmosphereOutgassingStepResult outgassingResult{};
+    auto& atmosphere = columns.atmosphere;
+    const double surfaceArea = workingSurface.totalSurfaceAreaSquareMeters;
+
+    // 1. Coupled Dalton magma-ocean crystallization exsolution (Elkins-Tanton 2008; Bower et al. 2019 Eq. 2).
+    const double currentMagmaOceanFraction =
+        computeEquilibratingMagmaOceanFraction(workingSurface.meanSurfaceLiquidFraction, meanMantleTemperatureKelvin);
+    if (currentMagmaOceanFraction < atmosphere.minimumObservedMagmaOceanFraction) {
+        atmosphere.minimumObservedMagmaOceanFraction = currentMagmaOceanFraction;
+        const double equilibratingMeltMass =
+            currentMagmaOceanFraction * std::max(workingSurface.totalMantleMassKilograms, 0.0);
+
+        const double totalWater = atmosphere.mantleWaterMassKilograms + atmosphere.atmosphericWaterVaporMassKilograms +
+                                  atmosphere.condensedSurfaceWaterMassKilograms;
+        const double releasableMantleWater =
+            std::max(0.0, atmosphere.mantleWaterMassKilograms - totalWater * deepMantleWaterRetentionFraction);
+        const double currentSurfaceWater =
+            atmosphere.atmosphericWaterVaporMassKilograms + atmosphere.condensedSurfaceWaterMassKilograms;
+
+        const double totalCarbonDioxide = atmosphere.mantleCarbonDioxideMassKilograms +
+                                          atmosphere.crustCarbonateCarbonDioxideMassKilograms +
+                                          atmosphere.atmosphericCarbonDioxideMassKilograms;
+        const double releasableMantleCarbonDioxide =
+            std::max(0.0, atmosphere.mantleCarbonDioxideMassKilograms -
+                              totalCarbonDioxide * deepMantleCarbonDioxideRetentionFraction);
+
+        const double totalNitrogen =
+            atmosphere.mantleNitrogenMassKilograms + atmosphere.atmosphericNitrogenMassKilograms;
+        const double releasableMantleNitrogen =
+            std::max(0.0, atmosphere.mantleNitrogenMassKilograms - totalNitrogen * deepMantleNitrogenRetentionFraction);
+
+        if (releasableMantleWater > 0.0 || releasableMantleCarbonDioxide > 0.0 || releasableMantleNitrogen > 0.0) {
+            double equilibriumExsolvedWater = currentSurfaceWater;
+            double equilibriumAtmosphericCarbonDioxide = atmosphere.atmosphericCarbonDioxideMassKilograms;
+            double equilibriumAtmosphericNitrogen = atmosphere.atmosphericNitrogenMassKilograms;
+            double unusedSilicateVapor = atmosphere.atmosphericSilicateVaporMassKilograms;
+            solveCoupledDaltonMagmaOceanEquilibrium(
+                releasableMantleWater + currentSurfaceWater,
+                releasableMantleCarbonDioxide + atmosphere.atmosphericCarbonDioxideMassKilograms,
+                releasableMantleNitrogen + atmosphere.atmosphericNitrogenMassKilograms, equilibratingMeltMass,
+                meanSurfaceTemperatureKelvin, 0.0, atmosphere.atmosphericSilicateVaporMassKilograms, false,
+                gravityMetersPerSecondSquared, surfaceArea, equilibriumExsolvedWater,
+                equilibriumAtmosphericCarbonDioxide, equilibriumAtmosphericNitrogen, unusedSilicateVapor);
+
+            const double exsolvedWater =
+                std::clamp(equilibriumExsolvedWater - currentSurfaceWater, 0.0, releasableMantleWater);
+            atmosphere.mantleWaterMassKilograms -= exsolvedWater;
+            atmosphere.atmosphericWaterVaporMassKilograms += exsolvedWater;
+            summary.magmaOceanDegassedWaterMassKilograms = exsolvedWater;
+
+            const double exsolvedCarbonDioxide =
+                std::clamp(equilibriumAtmosphericCarbonDioxide - atmosphere.atmosphericCarbonDioxideMassKilograms, 0.0,
+                           releasableMantleCarbonDioxide);
+            atmosphere.mantleCarbonDioxideMassKilograms -= exsolvedCarbonDioxide;
+            atmosphere.atmosphericCarbonDioxideMassKilograms += exsolvedCarbonDioxide;
+            summary.magmaOceanDegassedCarbonDioxideMassKilograms = exsolvedCarbonDioxide;
+
+            const double exsolvedNitrogen =
+                std::clamp(equilibriumAtmosphericNitrogen - atmosphere.atmosphericNitrogenMassKilograms, 0.0,
+                           releasableMantleNitrogen);
+            atmosphere.mantleNitrogenMassKilograms -= exsolvedNitrogen;
+            atmosphere.atmosphericNitrogenMassKilograms += exsolvedNitrogen;
+            summary.magmaOceanDegassedNitrogenMassKilograms = exsolvedNitrogen;
+        }
+    }
+
+    // 2. Secular volcanic outgassing coupled to tectonic magma emplacement (Dasgupta & Hirschmann 2010; Plank &
+    // Manning 2019). Volcanic + arc CO2 supply feeds directly into the coupled source-sink weathering ODE when active.
+    const double volcanicMagmaMassKilograms = std::max(0.0, volcanicForcing.ridgeBasaltEmplacedKilograms) +
+                                              std::max(0.0, volcanicForcing.decompressionMeltEmplacedKilograms) +
+                                              std::max(0.0, volcanicForcing.arcFelsicProducedKilograms);
+    if (volcanicMagmaMassKilograms > 0.0 && workingSurface.totalMantleMassKilograms > 0.0) {
+        const double meltFractionOfMantle = volcanicMagmaMassKilograms / workingSurface.totalMantleMassKilograms;
+        const double outgassedWater =
+            atmosphere.mantleWaterMassKilograms *
+            (1.0 - std::exp(-meltFractionOfMantle *
+                            (volcanicWaterDegassingFraction / (referenceVolcanicMeltFraction + 0.01))));
+        const double outgassedCarbonDioxide =
+            atmosphere.mantleCarbonDioxideMassKilograms *
+            (1.0 - std::exp(-meltFractionOfMantle *
+                            (volcanicCarbonDioxideDegassingFraction / (carbonDioxideIncipientMeltFraction + 0.0005))));
+        const double outgassedNitrogen =
+            atmosphere.mantleNitrogenMassKilograms *
+            (1.0 - std::exp(-meltFractionOfMantle *
+                            (volcanicNitrogenDegassingFraction / (referenceVolcanicMeltFraction + 0.001))));
+
+        atmosphere.mantleWaterMassKilograms -= outgassedWater;
+        atmosphere.atmosphericWaterVaporMassKilograms += outgassedWater;
+        atmosphere.mantleCarbonDioxideMassKilograms -= outgassedCarbonDioxide;
+        outgassingResult.stepCarbonDioxideSupplyKilograms += outgassedCarbonDioxide;
+        atmosphere.mantleNitrogenMassKilograms -= outgassedNitrogen;
+        atmosphere.atmosphericNitrogenMassKilograms += outgassedNitrogen;
+
+        summary.volcanicOutgassedWaterMassKilograms = outgassedWater;
+        summary.volcanicOutgassedCarbonDioxideMassKilograms = outgassedCarbonDioxide;
+        summary.volcanicOutgassedNitrogenMassKilograms = outgassedNitrogen;
+    }
+
+    // 3a. Subduction oceanic-carbonate recycling (45% arc degassing, 55% deep mantle return; Plank & Manning 2019).
+    if (atmosphere.crustCarbonateCarbonDioxideMassKilograms > 0.0 &&
+        volcanicForcing.subductedBasaltRecycledKilograms > 0.0 && workingSurface.totalBasaltMassKilograms > 0.0) {
+        const double subductedRatio =
+            volcanicForcing.subductedBasaltRecycledKilograms / workingSurface.totalBasaltMassKilograms;
+        const double oceanicCarbonateShare =
+            std::max(0.05, 1.0 - workingSurface.continentalAreaFraction) * oceanicSubductableCarbonateFraction;
+        const double recycledFraction = 1.0 - std::exp(-subductedRatio * oceanicCarbonateShare);
+        const double recycledCarbonate = atmosphere.crustCarbonateCarbonDioxideMassKilograms * recycledFraction;
+        if (recycledCarbonate > 0.0) {
+            const double arcVolcanicReturn = recycledCarbonate * subductionCarbonateArcDecarbonationFraction;
+            const double mantleReturn = recycledCarbonate - arcVolcanicReturn;
+            atmosphere.crustCarbonateCarbonDioxideMassKilograms -= recycledCarbonate;
+            outgassingResult.stepCarbonDioxideSupplyKilograms += arcVolcanicReturn;
+            atmosphere.mantleCarbonDioxideMassKilograms += mantleReturn;
+            outgassingResult.subductedMantleReturnCarbonDioxideKilograms = mantleReturn;
+            summary.subductedCarbonateRecycledMassKilograms = recycledCarbonate;
+        }
+    }
+
+    // 3b. Surface thermal decarbonation (CaCO3 -> CaO + CO2 above 950 K): strictly 100% released into the atmosphere
+    // (0% into deep mantle) and gated on secular step execution so Strang phase-sync calls never double-count duration.
+    if (applySecularWeatheringAndEscape && atmosphere.crustCarbonateCarbonDioxideMassKilograms > 0.0 &&
+        meanSurfaceTemperatureKelvin > carbonateThermalDecarbonationTemperatureKelvin) {
+        const double thermalRatePerSecond = math::evaluateSmoothStep(carbonateThermalDecarbonationTemperatureKelvin,
+                                                                     1300.0, meanSurfaceTemperatureKelvin) /
+                                            (1.0e5 * chronology::secondsPerJulianYear);
+        const double decarbonatedFraction = 1.0 - std::exp(-thermalRatePerSecond * durationSeconds);
+        const double thermalCarbonDioxide = atmosphere.crustCarbonateCarbonDioxideMassKilograms * decarbonatedFraction;
+        if (thermalCarbonDioxide > 0.0) {
+            atmosphere.crustCarbonateCarbonDioxideMassKilograms -= thermalCarbonDioxide;
+            outgassingResult.stepCarbonDioxideSupplyKilograms += thermalCarbonDioxide;
+            summary.thermallyDecarbonatedMassKilograms += thermalCarbonDioxide;
+        }
+    }
+
+    // When secular weathering is disabled (Strang phase sync), commit any degassed CO2 immediately so pre-closure
+    // Dalton equilibrium and volatile enthalpy see the complete gas column without temporary in-flight mass.
+    if (!applySecularWeatheringAndEscape && outgassingResult.stepCarbonDioxideSupplyKilograms > 0.0) {
+        atmosphere.atmosphericCarbonDioxideMassKilograms += outgassingResult.stepCarbonDioxideSupplyKilograms;
+        outgassingResult.stepCarbonDioxideSupplyKilograms = 0.0;
+    }
+
+    return outgassingResult;
+}
+
+} // namespace derivean::simulation::columnAtmosphere::detail

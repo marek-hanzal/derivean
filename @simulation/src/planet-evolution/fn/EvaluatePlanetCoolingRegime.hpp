@@ -1,0 +1,46 @@
+#pragma once
+
+#include "chronology/constant/JulianTime.hpp"
+#include "planet-columns/schema/PlanetColumns.hpp"
+#include "planet-evolution/schema/CrustCoolingTimescales.hpp"
+#include "planet-evolution/schema/ZeroCompetenceMoltenStatus.hpp"
+#include "sample-time/schema/ExactSeconds.hpp"
+#include "sample-time/schema/PhysicalInterval.hpp"
+
+#include <cstdint>
+
+namespace derivean::simulation::planetEvolution::detail {
+
+inline constexpr double thinLithosphereSubwindowThresholdSeconds = 1.0e3 * chronology::secondsPerJulianYear;
+inline constexpr std::int64_t activeFluidLidScanWindowWholeSeconds = 100LL * chronology::secondsPerJulianYear;
+inline constexpr double initialThinLithosphereSubwindowSeconds = 2.0e3 * chronology::secondsPerJulianYear;
+inline constexpr double thinLithosphereSubwindowGrowthRatio = 1.5;
+inline constexpr double zeroCompetenceHighMeltThreshold = 0.75;
+inline constexpr double zeroCompetenceSafetyMeltThreshold = 0.55;
+inline constexpr double hotSilicateRockRainTemperatureThresholdKelvin = 2000.0;
+inline constexpr double hotSilicateRockRainPressureThresholdPascals = 100.0;
+inline constexpr double maximumCoupledPhysicalStepSeconds = 5.0e6 * chronology::secondsPerJulianYear;
+inline constexpr double maximumRapidAtmosphereCoupledStepSeconds = 1.0e6 * chronology::secondsPerJulianYear;
+
+[[nodiscard]] CrustCoolingTimescales estimateCrustCoolingTimescales(
+    const planetColumns::PlanetColumns& columns) noexcept;
+
+[[nodiscard]] ZeroCompetenceMoltenStatus inspectZeroCompetenceMagmaOcean(
+    const planetColumns::PlanetColumns& columns) noexcept;
+
+[[nodiscard]] bool hasActiveFluidLidSolidification(const planetColumns::PlanetColumns& columns) noexcept;
+
+[[nodiscard]] bool requiresThinLithosphereSubwindowing(const planetColumns::PlanetColumns& columns) noexcept;
+
+[[nodiscard]] bool hasActiveAtmospherePath(const planetColumns::PlanetColumns& columns) noexcept;
+
+[[nodiscard]] time::ExactSeconds computeNextCoupledSubstepEnd(const planetColumns::PlanetColumns& columns,
+                                                              const time::ExactSeconds& substepCursor,
+                                                              const time::ExactSeconds& intervalEnd,
+                                                              bool atmospherePathActiveAtStart) noexcept;
+
+[[nodiscard]] bool shouldUseSubwindowedThermalBolidePath(const planetColumns::PlanetColumns& columns,
+                                                         const time::PhysicalInterval& substepInterval,
+                                                         bool atmospherePathActiveAtStart) noexcept;
+
+} // namespace derivean::simulation::planetEvolution::detail

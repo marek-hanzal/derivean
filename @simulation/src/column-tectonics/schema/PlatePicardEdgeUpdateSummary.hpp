@@ -1,0 +1,14 @@
+#pragma once
+
+#include <cstddef>
+
+namespace derivean::simulation::columnTectonics {
+
+// Chunk-reduced diagnostics returned by one visco-plastic Picard edge rheology evaluation pass.
+struct PlatePicardEdgeUpdateSummary {
+    double globalMaximumLogChange = 0.0;
+    std::size_t shiftedEdgeCount = 0U;
+    double maximumTensileStressPascals = 0.0;
+};
+
+} // namespace derivean::simulation::columnTectonics

@@ -1,0 +1,27 @@
+#pragma once
+
+namespace derivean::simulation::columnTectonics {
+
+// Per-cell accumulated canonical antisymmetric edge transfer totals gathered in Pass 4 before column state commit.
+struct CellAdvectionTransferTotals {
+    double basaltDeltaKilograms = 0.0;
+    double felsicDeltaKilograms = 0.0;
+    double surfaceIronDeltaKilograms = 0.0;
+    double mantleDeltaKilograms = 0.0;
+    double crustEnergyDeltaJoules = 0.0;
+    double mantleEnergyDeltaJoules = 0.0;
+    double keelVolumeDeltaCubicMeters = 0.0;
+    double ageMassDeltaKilogramSeconds = 0.0;
+    double relaxedMassDeltaKilograms = 0.0;
+    double lithosphereSquaredAreaDeltaCubicMetersSquared = 0.0;
+    double totalLithosphereInflowAreaSquareMeters = 0.0;
+    double netOutflowAreaSquareMeters = 0.0;
+    double damageAdvectionAreaSumSquareMeters = 0.0;
+    double minimumNeighborDamage = 0.0;
+    double maximumNeighborDamage = 0.0;
+    double fabricAdvectionAreaSumSquareMeters = 0.0;
+    double minimumNeighborFabric = 0.0;
+    double maximumNeighborFabric = 0.0;
+};
+
+} // namespace derivean::simulation::columnTectonics

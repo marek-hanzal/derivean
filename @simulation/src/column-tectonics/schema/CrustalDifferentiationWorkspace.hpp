@@ -1,0 +1,48 @@
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+namespace derivean::simulation::columnTectonics {
+
+// Reusable sparse Jacobi crustal differentiation scratch buffers shared across advection substeps.
+struct CrustalDifferentiationWorkspace {
+    static constexpr std::uint8_t activityRidgeBit = 1U << 0U;
+    static constexpr std::uint8_t activitySubductionBit = 1U << 1U;
+    static constexpr std::uint8_t activityArcheanTtgBit = 1U << 2U;
+    static constexpr std::uint8_t activityDecompressionMeltBit = 1U << 3U;
+
+    std::vector<double> baseBasaltDelta;
+    std::vector<double> baseFelsicDelta;
+    std::vector<double> baseMantleDelta;
+    std::vector<double> baseCrustEnergyDelta;
+    std::vector<double> baseMantleEnergyDelta;
+    std::vector<double> cellFreshRidgeFraction;
+    std::vector<double> cellDecompressionMeltMass;
+    std::vector<double> cellArcheanTtgMass;
+    std::vector<double> cellSubductionFelsicRecycleFraction;
+    std::vector<double> cellSurfaceRecycleFraction;
+    std::vector<double> cellArcFelsicMass;
+    std::vector<double> cellSelfArcCeilingMeters;
+    std::vector<double> cellCrustSpecificEnergy;
+    std::vector<double> cellMantleSpecificEnergy;
+    std::vector<double> cellIncomingArcLimiter;
+    std::vector<std::array<double, 6U>> cellRawOverridingShare;
+    std::vector<std::uint8_t> cellBaseActivityFlags; // Bitmask of activity*Bit flags
+    std::vector<std::uint8_t> cellHasOverridingArc;  // 0 = none, 1 = distributes positive overriding arc flux
+    std::vector<std::uint8_t> chunkHasActiveArc;
+    std::vector<double> chunkRidgeEmplaced;
+    std::vector<double> chunkDecompressionMeltEmplaced;
+    std::vector<double> chunkAmbientReferenceWeightedTemperature;
+    std::vector<double> chunkAmbientReferenceWeight;
+    std::vector<double> chunkBasaltRecycled;
+    std::vector<double> chunkArcProduced;
+    std::vector<double> chunkArcheanTtgProduced;
+    std::vector<double> chunkOverflowRecycled;
+
+    void resize(std::uint32_t cellCount, std::size_t chunkCount);
+};
+
+} // namespace derivean::simulation::columnTectonics

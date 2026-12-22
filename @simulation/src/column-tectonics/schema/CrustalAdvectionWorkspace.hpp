@@ -1,0 +1,38 @@
+#pragma once
+
+#include "column-tectonics/fn/MusclCrustalReconstruction.hpp"
+#include "column-tectonics/schema/CellTransferSnapshot.hpp"
+#include "column-tectonics/schema/CrustalDifferentiationWorkspace.hpp"
+#include "column-tectonics/schema/EdgeRawTransferPacket.hpp"
+#include "column-tectonics/schema/PreparedAdvectionEdge.hpp"
+#include "column-tectonics/schema/PreparedCommitEdge.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+namespace derivean::simulation::columnTectonics {
+
+// Reusable workspace hoisted across steps/substeps to eliminate repeated 24 MB allocation and page-fault churn.
+struct CrustalAdvectionWorkspace {
+    CrustalScalarGradients scalarGradients;
+    CrustalDifferentiationWorkspace differentiationWorkspace;
+    std::vector<PreparedAdvectionEdge> preparedAdvectionEdges;
+    std::vector<PreparedCommitEdge> preparedCommitEdges;
+    std::vector<EdgeRawTransferPacket> edgeRawTransfers;
+    std::vector<double> edgeFaceFabric;
+    std::vector<double> edgeFaceDamage;
+    std::vector<CellTransferSnapshot> cellSnapshots;
+    std::vector<double> cellDenudationExcessMeters;
+    std::vector<double> cellDenudationDiffusivitySquareMetersPerSecond;
+    std::vector<double> cellLowerCrustExcessMeters;
+    std::vector<double> cellLowerCrustDiffusivitySquareMetersPerSecond;
+    std::vector<double> cellEffectiveExcessOrogenMeters;
+    std::vector<double> cellTrappedBasinEnclosureWeight;
+    std::vector<std::uint8_t> chunkHasActiveOrogen;
+    std::vector<std::uint8_t> chunkHasSurfaceIron;
+
+    void resize(std::uint32_t cellCount, std::size_t edgeCount, std::size_t cellChunkCount);
+};
+
+} // namespace derivean::simulation::columnTectonics

@@ -1,0 +1,20 @@
+#pragma once
+
+namespace derivean::simulation::columnTectonics {
+
+// Finalized per-cell conservative mass, energy, and process-tracking inputs committed in Pass 3.
+struct CellDifferentiationCommitInputs {
+    double basaltChangeKilograms = 0.0;
+    double felsicChangeKilograms = 0.0;
+    double mantleChangeKilograms = 0.0;
+    double crustEnergyChangeJoules = 0.0;
+    double mantleEnergyChangeJoules = 0.0;
+    double freshRidgeFraction = 0.0;
+    double decompressionMeltMassKilograms = 0.0;
+    double recycleFraction = 0.0;
+    double surfaceRecycleFraction = 0.0;
+    double incomingArcFelsicMassKilograms = 0.0;
+    double archeanCratonMassKilograms = 0.0;
+};
+
+} // namespace derivean::simulation::columnTectonics

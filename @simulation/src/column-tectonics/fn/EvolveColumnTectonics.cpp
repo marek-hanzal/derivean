@@ -1,4 +1,4 @@
-// Cohesive coupled column-tectonics subcycle driver (259 lines): orchestrates slab pull, visco-plastic plate
+// Cohesive coupled column-tectonics subcycle driver (260 lines): orchestrates slab pull, visco-plastic plate
 // velocity, plastic damage evolution, TVD crustal advection/differentiation, edge damage sync, and Airy+Pratt
 // isostasy across Kaus-stabilized coupled subcycles.
 #include "column-tectonics/fn/EvolveColumnTectonics.hpp"
@@ -10,6 +10,7 @@
 #include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
 #include "column-tectonics/fn/SolvePlateVelocity.hpp"
 #include "column-tectonics/fn/UpdatePlateBoundaryDamage.hpp"
+#include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"

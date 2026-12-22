@@ -1,0 +1,29 @@
+#pragma once
+
+#include "column-atmosphere/schema/AtmosphereOutgassingStepResult.hpp"
+#include "column-atmosphere/schema/ColumnAtmosphereStepSummary.hpp"
+#include "column-atmosphere/schema/GlobalColumnSurfaceSummary.hpp"
+#include "column-atmosphere/schema/VolcanicAtmosphereForcing.hpp"
+#include "planet-columns/schema/PlanetColumns.hpp"
+#include "work-queue/service/WorkQueue.hpp"
+
+namespace derivean::simulation::columnAtmosphere::detail {
+
+[[nodiscard]] AtmosphereOutgassingStepResult applyAtmosphereMagmaOceanAndVolcanicOutgassing(
+    planetColumns::PlanetColumns& columns, const GlobalColumnSurfaceSummary& workingSurface,
+    const VolcanicAtmosphereForcing& volcanicForcing, double durationSeconds, double gravityMetersPerSecondSquared,
+    double meanSurfaceTemperatureKelvin, double meanMantleTemperatureKelvin, bool applySecularWeatheringAndEscape,
+    ColumnAtmosphereStepSummary& summary) noexcept;
+
+void exchangeMantleVolatileEnthalpy(planetColumns::PlanetColumns& columns, GlobalColumnSurfaceSummary& workingSurface,
+                                    const ColumnAtmosphereStepSummary& summary,
+                                    double subductedMantleReturnCarbonDioxideKilograms,
+                                    double meanSurfaceTemperatureKelvin, double meanMantleTemperatureKelvin,
+                                    core::WorkQueue* workQueue);
+
+void runCoupledSurfacePhaseClosure(planetColumns::PlanetColumns& columns, GlobalColumnSurfaceSummary& workingSurface,
+                                   ColumnAtmosphereStepSummary& summary, double gravityMetersPerSecondSquared,
+                                   core::WorkQueue* workQueue, double pendingAtmosphericCarbonDioxideKilograms,
+                                   int maximumIterations);
+
+} // namespace derivean::simulation::columnAtmosphere::detail
