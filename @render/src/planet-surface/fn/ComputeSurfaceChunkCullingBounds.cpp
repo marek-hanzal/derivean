@@ -1,6 +1,5 @@
-// Cohesive surface chunk culling bounds evaluator (347 lines): owns dual-stage elevation envelope bounds,
-// regional cascade tile-footprint self-healing invalidation, display-time transition envelope unioning, and
-// parallel LRU-cached culling resolution.
+// Cohesive surface chunk culling bounds evaluator (336 lines): owns dual-stage elevation envelope bounds,
+// display-time transition envelope unioning, and parallel LRU-cached culling resolution.
 #include "planet-surface/fn/ComputeSurfaceChunkCullingBounds.hpp"
 
 #include "surface-chunk-cache/fn/BlendHeightfieldChunkTransition.hpp"
@@ -135,13 +134,11 @@ SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
     double chunkMaximumElevation = globalMaximumElevation;
     bool bakedWithNonBlockingFallback = false;
     std::vector<std::uint64_t> touchedCascadeTileKeys;
-    std::uint64_t bakedCascadeVersion = 0U;
     std::uint64_t bakedCascadePresenceHash = 0U;
     if (explorer != nullptr && planetary != nullptr && chunk.edgeMeters < 65536) {
         double localMinimum = std::numeric_limits<double>::max();
         double localMaximum = std::numeric_limits<double>::lowest();
         const bool highSpeedFlight = isHighSpeedRegionalCascadeFlight(*explorer);
-        const std::uint64_t startCascadeVersion = 0U;
         const glm::vec4 chunkHeader{static_cast<float>(chunk.westMeters), static_cast<float>(chunk.northMeters),
                                     static_cast<float>(chunk.edgeMeters), 0.0f};
         const auto evaluationMode = classifyHeightfieldCascadeBand(planetary, chunkHeader, planetRadiusMeters);
@@ -187,7 +184,6 @@ SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
         bool anyMissingTile = false;
         tileFootprint.finalize(touchedCascadeTileKeys, bakedCascadePresenceHash, anyMissingTile);
         bakedWithNonBlockingFallback = highSpeedFlight && anyMissingTile;
-        bakedCascadeVersion = startCascadeVersion;
         const double gapPadding = planetary->hasSurfaceGaps ? overhangGapVerticalPaddingMeters : 0.0;
         const double interiorReliefPadding = hasRegionalRelief ? std::clamp(0.45 * edge, 48.0, 1'200.0)
                                                                : (planetary->hasSolidifiedBasaltCrust ? 16.0 : 4.0);
@@ -217,7 +213,7 @@ SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
         .previousMaximumElevationMeters = chunkMaximumElevation,
         .unionExpiryDisplayTimeSeconds = 0.0,
         .touchedCascadeTileKeys = std::move(touchedCascadeTileKeys),
-        .bakedCascadeVersion = bakedCascadeVersion,
+        .bakedCascadeVersion = 0U,
         .bakedCascadePresenceHash = bakedCascadePresenceHash,
         .lastUsedFrame = 0U,
         .bakedWithNonBlockingFallback = bakedWithNonBlockingFallback,
@@ -238,21 +234,13 @@ void resolveStreamChunkCullingBounds(std::span<const engine::surfaceExplorer::Su
     std::vector<std::size_t> missingIndices;
     missingIndices.reserve(chunkCount);
     const bool useCullingCache = cullingCache != nullptr && explorer != nullptr;
-    const bool highSpeedFlight = explorer != nullptr && isHighSpeedRegionalCascadeFlight(*explorer);
-    const std::uint64_t snapshotCascadeVersion = 0U;
     if (useCullingCache) {
         const double displayTimeSeconds = cullingCache->displayTimeSeconds;
         for (std::size_t index = 0U; index < chunkCount; ++index) {
             const auto& chunk = streamChunks[index];
             const SurfaceChunkBoundsKey key{chunk.westMeters, chunk.northMeters, chunk.edgeMeters};
             auto iterator = cullingCache->entries.find(key);
-            const bool needsRebuild =
-                iterator == cullingCache->entries.end() ||
-                regionalCascadeFootprintRequiresRebuild(
-                    planetary, highSpeedFlight, snapshotCascadeVersion, iterator->second.touchedCascadeTileKeys,
-                    iterator->second.bakedCascadeVersion, iterator->second.bakedCascadePresenceHash,
-                    iterator->second.bakedWithNonBlockingFallback);
-            if (!needsRebuild) {
+            if (iterator != cullingCache->entries.end()) {
                 if (iterator->second.hasActiveElevationUnion &&
                     (displayTimeSeconds < 0.0 ||
                      displayTimeSeconds >= iterator->second.unionExpiryDisplayTimeSeconds)) {

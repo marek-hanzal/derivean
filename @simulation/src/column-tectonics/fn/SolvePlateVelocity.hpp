@@ -1,5 +1,5 @@
 // Cohesive parallel unified visco-plastic Aitken-accelerated Picard thin-viscous-sheet plate velocity solver
-// (1047 lines): solves spherical plate balance (England & McKenzie 1982; Moresi & Solomatov 1998; Tackley 2000;
+// (1032 lines): solves spherical plate balance (England & McKenzie 1982; Moresi & Solomatov 1998; Tackley 2000;
 // Stadler et al. 2010; Mallard et al. 2016) with exact 4 * eta_eff * H_L Cauchy triangular lattice shear matching,
 // pairwise antisymmetric Molnar-Lyon-Caen resistance on crustAndLidDeltaGpe, dry-vs-wet planetary hydration yield
 // stiffening, symmetric magma-ocean GPE edge weights, normal-strain-weighted trench-safe Kaus (2010) stabilization,
@@ -18,6 +18,7 @@
 #include "column-thermal/fn/ColumnThermalSolver.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnHydration.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
@@ -137,9 +138,21 @@ inline void solveThinViscousSheetPlateVelocityInto(
     const auto strainRateGeometry = acquireStaticStrainRateGeometry(grid);
     const auto* edgeShearEntries = strainRateGeometry->edgeShearEntries.data();
 
-    // 1. Common-depth Pratt mantle temperature reference for exact positive GPE (Turcotte & Schubert Eq. 6.382).
+    // 1. Common-depth Pratt mantle temperature reference for exact positive GPE (Turcotte & Schubert Eq. 6.382) and
+    //    deterministic solid-angle-weighted planetary mean surface temperature for unified dry-vs-wet hydrothermal
+    //    fault stiffening matching columnFlexure::computeEffectiveElasticThicknessMeters identically.
     const double referenceMantleTemperature = planetColumns::computeSolidAngleWeightedMean(
         grid.cellSolidAnglesSteradians, columns.mantleTemperatureKelvin, 1600.0, workQueue);
+    const double planetaryMeanSurfaceTemperatureKelvin =
+        columns.parameters.enableAtmosphere
+            ? planetColumns::computeSolidAngleWeightedMean(
+                  grid.cellSolidAnglesSteradians, columns.surfaceTemperatureKelvin,
+                  cellCount > 0U ? columns.surfaceTemperatureKelvin[0U] : 288.0, workQueue)
+            : 288.0;
+    const double planetaryHydrationFraction =
+        planetColumns::computePlanetarySurfaceHydrationFraction(columns, planetaryMeanSurfaceTemperatureKelvin);
+    const double dryYieldStiffeningMultiplier =
+        1.0 + dryLithosphereYieldStiffeningFactor * (1.0 - planetaryHydrationFraction);
 
     thread_local detail::PlateVelocitySolverScratch scratch{};
     auto& columnPlumeGpe = scratch.columnPlumeGpe;
@@ -192,7 +205,7 @@ inline void solveThinViscousSheetPlateVelocityInto(
                 columnCrustAndLidGpe[columnIndex] = gpeComponents.crustAndLidGpeNewtonsPerMeter;
                 columnContinentalSupport[columnIndex] = gpeComponents.continentalSupportForceNewtonsPerMeter;
                 columnGpeStiffness[columnIndex] =
-                    planetColumns::computeColumnCrustalGpeStiffnessNewtonsPerMeter(columns, columnIndex, true);
+                    planetColumns::computeColumnCrustalGpeStiffnessNewtonsPerMeter(columns, columnIndex);
 
                 const double asthenosphereViscosity = columnMantle::computeAsthenosphereViscosityPascalSeconds(
                     columns.mantleTemperatureKelvin[columnIndex]);
@@ -334,18 +347,6 @@ inline void solveThinViscousSheetPlateVelocityInto(
     const double stabilizationDurationSeconds =
         std::min(std::max(0.0, durationSeconds), maximumKausStabilizationDurationSeconds);
 
-    double planetWaterInventoryHydration = 1.0;
-    if (columns.parameters.enableAtmosphere) {
-        const double silicateMassKilograms =
-            std::max(1.0, columns.parameters.totalMassKilograms * (1.0 - columns.parameters.ironMassFraction));
-        const double accessibleWaterMassKilograms = columns.atmosphere.condensedSurfaceWaterMassKilograms +
-                                                    columns.atmosphere.atmosphericWaterVaporMassKilograms +
-                                                    0.25 * columns.atmosphere.mantleWaterMassKilograms;
-        const double accessibleWaterFraction = accessibleWaterMassKilograms / silicateMassKilograms;
-        planetWaterInventoryHydration =
-            accessibleWaterFraction / (accessibleWaterFraction + hydrationHalfSaturationWaterMassFraction);
-    }
-
     auto& edgeMeanSolid = scratch.edgeMeanSolid;
     auto& edgeMeanLithosphere = scratch.edgeMeanLithosphere;
     auto& edgeMeanBrittle = scratch.edgeMeanBrittle;
@@ -411,25 +412,9 @@ inline void solveThinViscousSheetPlateVelocityInto(
                     intactLithosphereViscosityPascalSeconds *
                     (intactFraction * intactFraction * (cratonFactor - edgeFaultRatio) + edgeFaultRatio);
 
-                // Dry-vs-wet planetary hydrothermal fault-zone stiffening (Tackley 2000; Kohlstedt, Evans & Mackwell
-                // 1995; Sandwell & Schubert 1992): desiccated or supercritical (> 647 K, e.g. Venus) planets lack
-                // pore-fluid weakening on oceanic faults, raising effective yield by up to 3.5x into a stagnant lid
-                // while wet Earth (or enableAtmosphere == false controls) retains active mobile-lid plate tectonics.
-                double dryYieldStiffeningMultiplier = 1.0;
-                if (columns.parameters.enableAtmosphere) {
-                    const double edgeMeanSurfaceTemperature =
-                        0.5 * (columns.surfaceTemperatureKelvin[first] + columns.surfaceTemperatureKelvin[second]);
-                    const double thermalDryRatio =
-                        std::clamp((edgeMeanSurfaceTemperature - 500.0) / (647.096 - 500.0), 0.0, 1.0);
-                    const double surfaceThermalHydration =
-                        1.0 - thermalDryRatio * thermalDryRatio * (3.0 - 2.0 * thermalDryRatio);
-                    const double effectiveHydration = planetWaterInventoryHydration * surfaceThermalHydration;
-                    dryYieldStiffeningMultiplier =
-                        1.0 + dryLithosphereYieldStiffeningFactor * (1.0 - effectiveHydration);
-                }
-
                 // Pressure-limited Byerlee/Tackley yield stress modulated by advected multi-octave fractal
-                // lithospheric fabric (Turcotte 1989; Scholz 2002), dry-vs-wet hydrothermal stiffening, Lenardic (2003)
+                // lithospheric fabric (Turcotte 1989; Scholz 2002), unified dry-vs-wet planetary hydrothermal
+                // stiffening (frozen, arid, or supercritical planets via ColumnHydration.hpp), Lenardic (2003)
                 // intact-craton strengthening, and Lavier (2000) plastic strain-weakening damage degradation (intact
                 // continental passive-margin support is enforced pairwise antisymmetrically on crustAndLidDeltaGpe
                 // above).

@@ -128,10 +128,6 @@ inline constexpr double trappedBasinNeighborFelsicThresholdMeters = 12'000.0;
 inline constexpr std::uint8_t trappedBasinMaximumOpenNeighbors = 1U;
 inline constexpr double trappedBasinConfinementFloor = 0.18;
 inline constexpr double continentalDenudationDiffusivitySquareMetersPerSecond = 1.6e-5;
-inline constexpr double bulkContinentalRadiogenicHeatProductionWattsPerCubicMeter =
-    planetColumns::continentalRadiogenicHeatProductionWattsPerCubicMeter;
-inline constexpr double continentalCrustThermalConductivityWattsPerMeterKelvin =
-    thermodynamics::felsicEquationOfState.thermalConductivityWattsPerMeterKelvin;
 inline constexpr double lowerCrustReferenceViscosityPascalSeconds =
     thermodynamics::felsicEquationOfState.solidReferenceViscosityPascalSeconds;
 inline constexpr double lowerCrustReferenceTemperatureKelvin =
@@ -180,9 +176,9 @@ inline constexpr double tectonicEffectiveYieldOverburdenScalePascals = 300.0e6;
 inline constexpr double cratonicYieldStiffeningFactor = 4.5;
 inline constexpr double cratonicSutureKeelScaleMeters = 40'000.0;
 // Dry-vs-wet planetary hydrothermal fault-zone yield stiffening (Tackley 2000; Kohlstedt, Evans & Mackwell 1995;
-// Sandwell & Schubert 1992): desiccated or supercritical (> 647 K) planets raise effective Byerlee yield by up to 3.5x.
+// Sandwell & Schubert 1992): desiccated, frozen (< 253.15 K), or supercritical (> 647.096 K) planets raise effective
+// Byerlee yield by up to 3.5x via planetColumns::computePlanetarySurfaceHydrationFraction.
 inline constexpr double dryLithosphereYieldStiffeningFactor = 2.5;
-inline constexpr double hydrationHalfSaturationWaterMassFraction = 1.0e-5;
 inline constexpr double fractalFabricYieldStrengthAmplitude = 0.35;
 inline constexpr double damageYieldWeakeningFraction = 0.80;
 inline constexpr double damageLocalizationSlipLengthMeters = 48'000.0;

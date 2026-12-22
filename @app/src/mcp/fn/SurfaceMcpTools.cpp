@@ -1,16 +1,15 @@
-// Cohesive MCP surface entry, navigation, live-time, read-only fault forecast, and telemetry serializer (261 lines).
+// Cohesive MCP surface entry, navigation, live-time, read-only fault forecast, and telemetry serializer (262 lines).
 #include "mcp/fn/SurfaceMcpTools.hpp"
 
-#include "astronomy/fn/MakeInitialOrbitConfiguration.hpp"
-#include "astronomy/fn/PlanetaryAstronomy.hpp"
-#include "astronomy/schema/PlanetSkyAstronomyState.hpp"
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "lunar-observation/fn/ObserveMoon.hpp"
 #include "planet-surface/fn/SurfaceFlashlightSettings.hpp"
+#include "planet/fn/EvaluatePlanetSpaceSky.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 
 #include <cmath>
+#include <cstdint>
 #include <optional>
 
 namespace derivean::application {
@@ -212,12 +211,14 @@ nlohmann::json describeSurfaceStateMcp(const PlanetControl& planet,
                                           surface.explorer.surfaceGridOriginCells.y};
         data["unitDirection"] = {direction.x, direction.y, direction.z};
         data["lookDirectionUnit"] = {lookWorld.x, lookWorld.y, lookWorld.z};
-        static const auto orbitConfiguration = simulation::astronomy::makeInitialOrbitConfiguration();
-        const auto sky = simulation::astronomy::evaluatePlanetSkyAstronomy(
-            orbitConfiguration, snapshot->sample->time.elapsedSeconds.toSimulationClock());
-        const glm::dvec3 eyeWorld = engine::surfaceExplorer::surfaceDirectionToWorld(
-            surface.explorer, view.eyeMeters + glm::dvec3{0.0, radiusMeters, 0.0});
-        const auto moon = simulation::astronomy::observeMoon(sky, {eyeWorld.x, eyeWorld.y, eyeWorld.z});
+        const std::uint64_t astronomySeed =
+            snapshot->planetSeed != 0U ? snapshot->planetSeed : planet.read().configuration.seed;
+        const auto sampleTime = snapshot->sample ? snapshot->sample->time : simulation::time::SampleTime{};
+        const auto sky =
+            evaluatePlanetSkyAstronomy(sampleTime, surface.active, surface.localElapsedSeconds, astronomySeed);
+        const auto observerPositionMeters =
+            computeSurfaceObserverPositionMeters(surface.explorer, view.eyeMeters, radiusMeters);
+        const auto moon = simulation::astronomy::observeMoon(sky, observerPositionMeters);
         data["sunDirectionUnit"] = {sky.planet.sunDirectionUnit.coordinateX, sky.planet.sunDirectionUnit.coordinateY,
                                     sky.planet.sunDirectionUnit.coordinateZ};
         data["moonDirectionUnit"] = {moon.directionUnit.coordinateX, moon.directionUnit.coordinateY,

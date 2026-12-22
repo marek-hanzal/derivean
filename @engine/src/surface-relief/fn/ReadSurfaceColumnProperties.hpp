@@ -5,6 +5,7 @@
 #include "planet-run/schema/Snapshot.hpp"
 #include "surface-relief/fn/ComputeMatteSurfaceAlbedo.hpp"
 #include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
+#include "thermodynamics/constant/MaterialEquationsOfState.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -45,6 +46,8 @@ struct SurfaceColumnProperties {
 
     const auto& basalt = simulation::thermodynamics::basaltEquationOfState;
     const auto& felsic = simulation::thermodynamics::felsicEquationOfState;
+    const auto& iron = simulation::thermodynamics::ironEquationOfState;
+    const double basaltMassFraction = std::max(0.0, 1.0 - bulk.felsicMassFraction - bulk.ironMassFraction);
     const glm::vec3 basaltAlbedo{static_cast<float>(basalt.matteAlbedoRed), static_cast<float>(basalt.matteAlbedoGreen),
                                  static_cast<float>(basalt.matteAlbedoBlue)};
     const glm::vec3 felsicAlbedo{static_cast<float>(felsic.matteAlbedoRed), static_cast<float>(felsic.matteAlbedoGreen),
@@ -52,8 +55,9 @@ struct SurfaceColumnProperties {
 
     properties.elevationMeters = columns->elevationMeters[columnIndex];
     properties.temperatureKelvin = columns->surfaceTemperatureKelvin[columnIndex];
-    properties.surfaceThermalEmissivity =
-        (1.0 - felsicFraction) * basalt.surfaceThermalEmissivity + felsicFraction * felsic.surfaceThermalEmissivity;
+    properties.surfaceThermalEmissivity = basaltMassFraction * basalt.surfaceThermalEmissivity +
+                                          bulk.felsicMassFraction * felsic.surfaceThermalEmissivity +
+                                          bulk.ironMassFraction * iron.surfaceThermalEmissivity;
     // Barometric surface atmospheric pressure P(h) = P_0 * exp(-h / H) from authoritative PlanetColumns::atmosphere.
     const double referenceSurfacePressurePascals =
         columns->parameters.enableAtmosphere ? std::max(0.0, columns->atmosphere.surfacePressurePascals) : 0.0;
@@ -65,12 +69,9 @@ struct SurfaceColumnProperties {
             : 0.0;
     properties.pressureGigapascals = localSurfacePressurePascals * 1.0e-9;
     properties.densityKilogramsPerCubicMeter = bulk.bulkDensityKilogramsPerCubicMeter;
-    const double silicateLiquidFraction = std::clamp(columns->surfaceLiquidFraction[columnIndex], 0.0, 1.0);
     properties.ironFraction = ironFraction;
     properties.liquidFraction =
-        bulk.totalMassKilograms > 0.0
-            ? std::clamp((bulk.silicateMassKilograms * silicateLiquidFraction) / bulk.totalMassKilograms, 0.0, 1.0)
-            : 0.0;
+        bulk.totalMassKilograms > 0.0 ? std::clamp(columns->surfaceLiquidFraction[columnIndex], 0.0, 1.0) : 0.0;
     properties.gravityMetersPerSecondSquared = columns->parameters.surfaceGravityMetersPerSecondSquared;
     properties.matteAlbedoRgb =
         computeCrustalMatteSurfaceAlbedoRgb(basaltAlbedo, felsicAlbedo, felsicFraction, ironFraction);

@@ -1,7 +1,7 @@
 // Cohesive Batch D geodynamics unit verification suite covering mantle channel scaling, multigrid cache & zero-RHS
 // replay determinism, conservative transport, resolution-independent spherical flexure, direct trench stencil
 // conservation, scale-free planetary hydration, shallow-shell membrane admittance, and thin-viscous-sheet tectonics,
-// sub-Moho Dirichlet geotherm, Kaus subcycle L-stability, magmatism, and continuous spreading invariants (972 lines).
+// sub-Moho Dirichlet geotherm, Kaus subcycle L-stability, magmatism, and continuous spreading invariants (1067 lines).
 #include "SimulationTestSupport.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -14,6 +14,7 @@
 #include "column-mantle/fn/EvolveColumnMantle.hpp"
 #include "column-mantle/fn/ScreenedHelmholtzSolver.hpp"
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
+#include "column-tectonics/fn/AdvectCrustalColumns.hpp"
 #include "column-tectonics/fn/CellStrainRateTensor.hpp"
 #include "column-tectonics/fn/ColumnDecompressionMelting.hpp"
 #include "column-tectonics/fn/CompactTectonicsGeometry.hpp"
@@ -24,6 +25,8 @@
 #include "column-tectonics/fn/SpreadLowerCrust.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
+#include "planet-columns/fn/ColumnGeotherm.hpp"
+#include "planet-columns/fn/ColumnHydration.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
 #include "planet-columns/fn/PlanetColumnInitialization.hpp"
@@ -955,6 +958,98 @@ void runTectonicsAndMagmatismAuditChecks(int& failures, core::WorkQueue& workQue
                                    "Bird lower-crustal orogen spreading transports cratonic keel volume");
         requireSimulationNear(failures, "Bird lower-crustal spreading conserves total cratonic keel volume",
                               totalKeelVolumeDelta, 0.0, maximumAbsoluteKeelTransport * 1.0e-12, "m^3");
+
+        // 5b. Production AdvectCrustalColumns must execute the exact same 2-channel spreading law as
+        //     accumulateLowerCrustalSpreadingFluxes when E_lc < |dH| < E_denud on an atmospheric planet.
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const bool isPlateau = grid.cellDirections[cellIndex].coordinateX > 0.70;
+            setUniformThermalColumn(*spreadColumns, cellIndex, 285.0, 1680.0, 75'000.0, 7'000.0,
+                                    isPlateau ? 44'000.0 : 37'000.0, isPlateau ? 20'000.0 : 20'000.0);
+        }
+        spreadColumns->parameters.enableAtmosphere = true;
+        spreadColumns->atmosphere.surfacePressurePascals = 1.0e5;
+        planetColumns::computeColumnIsostasy(*spreadColumns);
+        const double substepDuration = 1.0e6 * chronology::secondsPerJulianYear;
+        std::fill(felsicDelta.begin(), felsicDelta.end(), 0.0);
+        std::fill(mantleDelta.begin(), mantleDelta.end(), 0.0);
+        std::fill(crustEnergyDelta.begin(), crustEnergyDelta.end(), 0.0);
+        std::fill(mantleEnergyDelta.begin(), mantleEnergyDelta.end(), 0.0);
+        std::fill(keelVolumeDelta.begin(), keelVolumeDelta.end(), 0.0);
+        columnTectonics::accumulateLowerCrustalSpreadingFluxes(*spreadColumns, substepDuration, rawSpread, outgoing,
+                                                               incoming, felsicDelta, mantleDelta, crustEnergyDelta,
+                                                               mantleEnergyDelta, keelVolumeDelta);
+
+        auto productionColumns = *spreadColumns;
+        const std::vector<double> initialFelsicMass = productionColumns.felsicMassKilograms;
+        std::vector<double> zeroEdgeVelocities(productionColumns.edgeCount(), 0.0);
+        columnTectonics::ColumnTectonicsStepSummary productionSummary{};
+        columnTectonics::advectAndDifferentiateCrustalColumns(productionColumns, zeroEdgeVelocities, substepDuration,
+                                                              1U, productionSummary, &workQueue);
+        double maximumChannelParityDrift = 0.0;
+        double maximumSpreadMagnitude = 0.0;
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            const double productionDelta =
+                productionColumns.felsicMassKilograms[cellIndex] - initialFelsicMass[cellIndex];
+            maximumSpreadMagnitude = std::max(maximumSpreadMagnitude, std::abs(felsicDelta[cellIndex]));
+            maximumChannelParityDrift =
+                std::max(maximumChannelParityDrift, std::abs(productionDelta - felsicDelta[cellIndex]));
+        }
+        requireSimulationCondition(failures, maximumSpreadMagnitude > 1.0e14,
+                                   "Atmospheric 44 km vs 37 km orogen activates dual-channel spreading");
+        requireSimulationNear(
+            failures,
+            "Production AdvectCrustalColumns matches 2-channel SpreadLowerCrust exactly (zero 1-channel bypass)",
+            maximumChannelParityDrift, 0.0, maximumSpreadMagnitude * 1.0e-12, "kg");
+
+        // 5c. Shared ColumnGeotherm.hpp includes basaltThickness in Moho fraction inside SpreadLowerCrust.hpp.
+        auto basalColumns = *spreadColumns;
+        basalColumns.parameters.enableAtmosphere = false;
+        setUniformThermalColumn(basalColumns, 0U, 285.0, 1680.0, 100'000.0, 0.0, 48'000.0, 40'000.0);
+        setUniformThermalColumn(basalColumns, 1U, 285.0, 1680.0, 100'000.0, 20'000.0, 48'000.0, 40'000.0);
+        planetColumns::computeColumnIsostasy(basalColumns);
+        const double basalGravity = basalColumns.parameters.surfaceGravityMetersPerSecondSquared;
+        constexpr double basalFelsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
+        constexpr double basalMantleDensity = planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
+        const double basalFelsicBuoyancyDensity =
+            (basalMantleDensity - basalFelsicDensity) * (basalFelsicDensity / basalMantleDensity);
+        const double basalFelsicFactor = 0.5 * basalGravity * basalFelsicBuoyancyDensity;
+        const auto zeroBasaltProperties = columnTectonics::computeColumnLowerCrustSpreadingProperties(
+            basalColumns, 0U, basalGravity, basalFelsicBuoyancyDensity, basalFelsicFactor);
+        const auto thickBasaltProperties = columnTectonics::computeColumnLowerCrustSpreadingProperties(
+            basalColumns, 1U, basalGravity, basalFelsicBuoyancyDensity, basalFelsicFactor);
+        requireSimulationCondition(
+            failures,
+            thickBasaltProperties.lowerCrustDiffusivitySquareMetersPerSecond >
+                zeroBasaltProperties.lowerCrustDiffusivitySquareMetersPerSecond * 1.5,
+            "SpreadLowerCrust Moho geotherm accounts for basal basaltThickness via shared ColumnGeotherm.hpp");
+
+        // 5d. Unified ColumnHydration.hpp: frozen 210 K Mars with polar ice + mantle water triggers BOTH dry
+        //     973.15 K flexure core AND dry 3.5x tectonic yield stiffening.
+        if (wetEarth && dryVenus) {
+            auto frozenMars = *wetEarth;
+            frozenMars.atmosphere.condensedSurfaceWaterMassKilograms = 5.0e18;
+            frozenMars.atmosphere.mantleWaterMassKilograms = 1.0e20;
+            const auto& marsGrid = *frozenMars.grid;
+            for (std::uint32_t cellIndex = 0U; cellIndex < frozenMars.columnCount(); ++cellIndex) {
+                const double coordinateX = marsGrid.cellDirections[cellIndex].coordinateX;
+                setUniformThermalColumn(frozenMars, cellIndex, 210.0, 1650.0 + 120.0 * coordinateX, 85'000.0, 7'000.0,
+                                        0.0, 0.0);
+                frozenMars.mantleVelocityEastMetersPerSecond[cellIndex] =
+                    (0.08 / chronology::secondsPerJulianYear) * coordinateX;
+            }
+            planetColumns::computeColumnIsostasy(frozenMars);
+            std::vector<core::Vector3Double> zeroSlabForces(frozenMars.columnCount(), core::Vector3Double{});
+            const auto wetSpeed = columnTectonics::solveThinViscousSheetPlateVelocity(
+                *wetEarth, zeroSlabForces, 1.0e6 * chronology::secondsPerJulianYear, &workQueue);
+            const auto frozenMarsSpeed = columnTectonics::solveThinViscousSheetPlateVelocity(
+                frozenMars, zeroSlabForces, 1.0e6 * chronology::secondsPerJulianYear, &workQueue);
+            requireSimulationCondition(
+                failures,
+                planetColumns::computePlanetarySurfaceHydrationFraction(frozenMars, 210.0) == 0.0 &&
+                    wetSpeed.maximumPlateSpeedMetersPerSecond > 1.5 * frozenMarsSpeed.maximumPlateSpeedMetersPerSecond,
+                "Unified ColumnHydration.hpp enforces cryosphere dry-yield stiffening on frozen 210 K Mars in both "
+                "flexure and tectonics");
+        }
     }
 }
 

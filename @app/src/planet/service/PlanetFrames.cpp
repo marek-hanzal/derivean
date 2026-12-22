@@ -1,25 +1,11 @@
-// Cohesive planet frame builder (~279 lines): synchronizes live PlanetState snapshots, astronomy illumination,
-// active-layer-only background map preparation requests, and UI frame telemetry for PlanetControl.
 #include "planet/service/PlanetControl.hpp"
 
-#include "astronomy/fn/MakeInitialOrbitConfiguration.hpp"
-#include "astronomy/fn/PlanetaryAstronomy.hpp"
-#include "astronomy/schema/PlanetEarthshineState.hpp"
-#include "astronomy/schema/PlanetSkyAstronomyState.hpp"
-#include "camera/fn/CameraOperations.hpp"
-#include "camera/fn/OrbitalGlobeConstants.hpp"
-#include "lunar-eclipse/fn/EvaluateLunarEclipse.hpp"
-#include "lunar-observation/fn/ObserveMoon.hpp"
-#include "solar-eclipse/fn/ObserveSolarEclipse.hpp"
-#include "space-sky/fn/BuildPlanetSpaceSkyLayout.hpp"
+#include "planet/fn/EvaluatePlanetSpaceSky.hpp"
 #include "space-sky/fn/ExtractPlanetEarthshineState.hpp"
-#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
-#include "time/fn/SimulationClockOperations.hpp"
 #include "ui/planet/fn/PlanetViewport.hpp"
 
 #include <algorithm>
 #include <cstddef>
-#include <glm/vec3.hpp>
 
 namespace derivean::application {
 namespace {
@@ -37,43 +23,6 @@ namespace {
         ++sampleCount;
     }
     return sampleCount > 0U ? (temperatureSum / static_cast<double>(sampleCount)) : 288.0;
-}
-
-render::world::SpaceSkyLayout evaluateSpaceSky(const simulation::time::SampleTime& sampleTime,
-                                               const engine::planetView::View& view, const PlanetSurfaceFrame& surface,
-                                               double planetRadiusMeters, std::uint64_t astronomySeed,
-                                               const simulation::astronomy::PlanetEarthshineState& planetEarthshine) {
-    auto orbitConfiguration = simulation::astronomy::makeInitialOrbitConfiguration();
-    orbitConfiguration.astronomySeed = astronomySeed;
-    auto clock = sampleTime.elapsedSeconds.toSimulationClock();
-    if (surface.active && surface.localElapsedSeconds > 0.0) {
-        clock = simulation::time::advanceSimulationClock(clock, surface.localElapsedSeconds);
-    }
-    const auto sky = simulation::astronomy::evaluatePlanetSkyAstronomy(orbitConfiguration, clock);
-    simulation::math::Vector3Double observerPositionMeters{};
-    if (surface.active && !surface.mapOverlayOpen) {
-        const auto surfaceView = engine::surfaceExplorer::readSurfaceExplorerView(surface.explorer, planetRadiusMeters,
-                                                                                  surface.relief.get());
-        const glm::dvec3 worldEye = engine::surfaceExplorer::surfaceDirectionToWorld(
-            surface.explorer, surfaceView.eyeMeters + glm::dvec3{0.0, planetRadiusMeters, 0.0});
-        observerPositionMeters = {worldEye.x, worldEye.y, worldEye.z};
-    } else {
-        const auto cameraState = engine::planetView::toCameraState(view);
-        const glm::dvec3 cameraRenderPosition = glm::dvec3(engine::camera::computeActiveCameraPosition(cameraState));
-        const double metersPerRenderUnit =
-            planetRadiusMeters / static_cast<double>(engine::camera::orbitalGlobeRenderRadius);
-        observerPositionMeters = {
-            cameraRenderPosition.x * metersPerRenderUnit,
-            cameraRenderPosition.y * metersPerRenderUnit,
-            cameraRenderPosition.z * metersPerRenderUnit,
-        };
-    }
-    const auto moonObservation = simulation::astronomy::observeMoon(sky, observerPositionMeters);
-    const auto solarEclipse =
-        simulation::astronomy::observeSolarEclipse(sky, observerPositionMeters, planetRadiusMeters);
-    const auto lunarEclipse = simulation::astronomy::evaluateLunarEclipse(sky, planetRadiusMeters);
-    return render::world::buildPlanetSpaceSkyLayout(sky, moonObservation, solarEclipse, lunarEclipse,
-                                                    planetRadiusMeters, planetEarthshine);
 }
 
 } // namespace
@@ -249,9 +198,9 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
             status.snapshot->planetSeed != 0U ? status.snapshot->planetSeed : status.configuration.seed;
         const auto earthshineState = render::world::extractPlanetEarthshineState(
             cachedSurfaceMap_.get(), sampleSnapshotMeanSurfaceTemperatureKelvin(status.snapshot.get()));
-        frame->spaceSky =
-            evaluateSpaceSky(status.snapshot->sample->time, view_, surface_,
-                             status.snapshot->reference.meanSurfaceRadiusMeters, astronomySeed, earthshineState);
+        frame->spaceSky = evaluatePlanetSpaceSkyLayout(status.snapshot->sample->time, view_, surface_,
+                                                       status.snapshot->reference.meanSurfaceRadiusMeters,
+                                                       astronomySeed, earthshineState);
         if (view_.selection) {
             if (view_.selection->followsSurfaceDepth) {
                 // Re-project surface/depth-anchored selections against the latest committed surface radius so evolving
@@ -269,7 +218,7 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
     } else {
         frame->surface = surface_;
         frame->surface.surfaceRevision = surfaceRevision_;
-        frame->spaceSky = evaluateSpaceSky({}, view_, surface_, 6.371e6, 0U, {});
+        frame->spaceSky = evaluatePlanetSpaceSkyLayout({}, view_, surface_, 6.371e6, 0U, {});
     }
 
     prepared_ = frame;

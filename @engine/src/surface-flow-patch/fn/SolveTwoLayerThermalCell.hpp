@@ -1,5 +1,6 @@
 #pragma once
 
+#include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
 #include "surface-flow-patch/schema/LocalSurfaceFlowPatch.hpp"
 #include "surface-flow-patch/schema/QuiescentAmbientOceanReference.hpp"
 #include "surface-flow/schema/SurfaceFlowState.hpp"
@@ -24,16 +25,40 @@ struct AmbientQuiescentSkinState {
     double liquidusTemperatureKelvin = 0.0;
 };
 
-// Returns effective top-of-atmosphere radiative emissivity attenuated by atmospheric greenhouse blanketing.
-[[nodiscard]] inline double computeEffectiveRadiativeEmissivity(double surfaceEmissivity,
-                                                                double greenhouseBlanketingFactor) noexcept {
-    const double clampedEmissivity = std::max(0.0, surfaceEmissivity);
+// Tapers bare surface thermal emissivity toward the atmospheric photosphere reference (0.94) by exp(-tau_IR)
+// so low-emissivity rock or metallic iron does not leak through an optically thick infrared photosphere
+// (matching simulation::columnThermal::evolveColumnThermal).
+[[nodiscard]] inline double computeAtmosphereTaperedSurfaceEmissivity(double bareSurfaceEmissivity,
+                                                                      double atmosphericInfraredOpticalDepth) noexcept {
+    const double clampedEmissivity = std::max(0.0, bareSurfaceEmissivity);
     if (!(clampedEmissivity > 0.0)) {
+        return 0.0;
+    }
+    const double safeInfraredOpticalDepth =
+        std::isfinite(atmosphericInfraredOpticalDepth) ? std::max(atmosphericInfraredOpticalDepth, 0.0) : 0.0;
+    if (!(safeInfraredOpticalDepth > 0.0)) {
+        return clampedEmissivity;
+    }
+    const double surfaceInfraredTransmission = std::exp(-std::min(safeInfraredOpticalDepth, 80.0));
+    return clampedEmissivity * surfaceInfraredTransmission +
+           simulation::columnAtmosphere::atmosphericPhotosphereReferenceEmissivity *
+               (1.0 - surfaceInfraredTransmission);
+}
+
+// Returns effective top-of-atmosphere radiative emissivity attenuated by atmospheric greenhouse blanketing,
+// tapering bare surface emissivity toward the atmospheric photosphere reference (0.94) when infrared optical depth
+// is provided (default 0.0 preserves pre-tapered cell.surfaceEmissivity callers without double-tapering).
+[[nodiscard]] inline double computeEffectiveRadiativeEmissivity(double surfaceEmissivity,
+                                                                double greenhouseBlanketingFactor,
+                                                                double atmosphericInfraredOpticalDepth = 0.0) noexcept {
+    const double radiatingEmissivity =
+        computeAtmosphereTaperedSurfaceEmissivity(surfaceEmissivity, atmosphericInfraredOpticalDepth);
+    if (!(radiatingEmissivity > 0.0)) {
         return 0.0;
     }
     const double safeBlanketing =
         std::isfinite(greenhouseBlanketingFactor) ? std::max(greenhouseBlanketingFactor, 1.0) : 1.0;
-    return safeBlanketing > 1.0 ? std::max(1.0e-5, clampedEmissivity / safeBlanketing) : clampedEmissivity;
+    return safeBlanketing > 1.0 ? std::max(1.0e-5, radiatingEmissivity / safeBlanketing) : radiatingEmissivity;
 }
 
 // Returns the active radiative surface skin layer thickness [m] bounded smoothly to at most half the mobile depth.

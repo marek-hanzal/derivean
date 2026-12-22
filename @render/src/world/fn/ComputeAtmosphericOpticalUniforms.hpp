@@ -1,5 +1,5 @@
 #pragma once
-// Cohesive composition-driven atmospheric optical-uniform builder (269 lines): maps PlanetAtmosphereState and
+// Cohesive composition-driven atmospheric optical-uniform builder (268 lines): maps PlanetAtmosphereState and
 // mean surface temperature into partitioned Rayleigh/Mie/fog/absorption optical depths, magma underglow, and
 // smooth-onset volumetric cumulus and cirrus parameters.
 

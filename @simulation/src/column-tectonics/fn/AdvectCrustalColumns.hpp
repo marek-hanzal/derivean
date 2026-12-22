@@ -1,4 +1,4 @@
-// Cohesive parallel 4-pass fused CFL-substepped crustal transport owner (679 lines): precomputes constant-velocity
+// Cohesive parallel 4-pass fused CFL-substepped crustal transport owner (695 lines): precomputes constant-velocity
 // compact edge transport tables once per step, fuses MUSCL TVD gradients + lower-crustal spreading + advection raw
 // edge transfers, evaluates canonical antisymmetric edge transfers, 2nd-order TVD advected brittle damage & fractal
 // lithosphere fabric with local discrete maximum principle, McKenzie (1978) divergent lithospheric thinning, and live
@@ -85,8 +85,11 @@ struct CrustalAdvectionWorkspace {
     std::vector<double> edgeFaceFabric;
     std::vector<double> edgeFaceDamage;
     std::vector<CellTransferSnapshot> cellSnapshots;
-    std::vector<double> cellExcessOrogenThicknessMeters;
-    std::vector<double> cellBaseDiffusivitySquareMetersPerSecond;
+    std::vector<double> cellDenudationExcessMeters;
+    std::vector<double> cellDenudationDiffusivitySquareMetersPerSecond;
+    std::vector<double> cellLowerCrustExcessMeters;
+    std::vector<double> cellLowerCrustDiffusivitySquareMetersPerSecond;
+    std::vector<double> cellEffectiveExcessOrogenMeters;
     std::vector<double> cellTrappedBasinEnclosureWeight;
     std::vector<std::uint8_t> chunkHasActiveOrogen;
     std::vector<std::uint8_t> chunkHasSurfaceIron;
@@ -103,8 +106,11 @@ struct CrustalAdvectionWorkspace {
         }
         if (cellSnapshots.size() != cellCount) {
             cellSnapshots.resize(cellCount);
-            cellExcessOrogenThicknessMeters.resize(cellCount);
-            cellBaseDiffusivitySquareMetersPerSecond.resize(cellCount);
+            cellDenudationExcessMeters.resize(cellCount);
+            cellDenudationDiffusivitySquareMetersPerSecond.resize(cellCount);
+            cellLowerCrustExcessMeters.resize(cellCount);
+            cellLowerCrustDiffusivitySquareMetersPerSecond.resize(cellCount);
+            cellEffectiveExcessOrogenMeters.resize(cellCount);
             cellTrappedBasinEnclosureWeight.resize(cellCount);
         }
         if (chunkHasActiveOrogen.size() != cellChunkCount) {
@@ -222,10 +228,17 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(
                     }
                     workspace.cellTrappedBasinEnclosureWeight[columnIndex] =
                         computeColumnContinentalEnclosureWeight(columns, *compactGeometry, columnIndex);
-                    if (evaluateColumnLowerCrustSpreadingMetrics(
-                            columns, columnIndex, gravity, felsicBuoyancyDensity, felsicPotentialFactor,
-                            workspace.cellExcessOrogenThicknessMeters[columnIndex],
-                            workspace.cellBaseDiffusivitySquareMetersPerSecond[columnIndex])) {
+                    const auto spreadingProperties = computeColumnLowerCrustSpreadingProperties(
+                        columns, columnIndex, gravity, felsicBuoyancyDensity, felsicPotentialFactor);
+                    workspace.cellDenudationExcessMeters[columnIndex] = spreadingProperties.denudationExcessMeters;
+                    workspace.cellDenudationDiffusivitySquareMetersPerSecond[columnIndex] =
+                        spreadingProperties.denudationDiffusivitySquareMetersPerSecond;
+                    workspace.cellLowerCrustExcessMeters[columnIndex] = spreadingProperties.lowerCrustExcessMeters;
+                    workspace.cellLowerCrustDiffusivitySquareMetersPerSecond[columnIndex] =
+                        spreadingProperties.lowerCrustDiffusivitySquareMetersPerSecond;
+                    workspace.cellEffectiveExcessOrogenMeters[columnIndex] =
+                        spreadingProperties.effectiveExcessOrogenMeters;
+                    if (spreadingProperties.totalDiffusivitySquareMetersPerSecond > 0.0) {
                         localActiveOrogen = 1U;
                     }
                 }
@@ -309,8 +322,10 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(
                     const double rawSignedSpread =
                         hasAnyActiveOrogen
                             ? evaluateEdgeRawLowerCrustSpreadingMassKilograms(
-                                  columns, edgeMetricsPointer[edgeIndex], workspace.cellExcessOrogenThicknessMeters,
-                                  workspace.cellBaseDiffusivitySquareMetersPerSecond, substepDuration,
+                                  columns, edgeMetricsPointer[edgeIndex], workspace.cellDenudationExcessMeters,
+                                  workspace.cellDenudationDiffusivitySquareMetersPerSecond,
+                                  workspace.cellLowerCrustExcessMeters,
+                                  workspace.cellLowerCrustDiffusivitySquareMetersPerSecond, substepDuration,
                                   workspace.cellTrappedBasinEnclosureWeight)
                             : 0.0;
 
@@ -382,7 +397,7 @@ inline void advectAndDifferentiateCrustalColumnsWithWorkspace(
                     double spreadReceiverLimiter = 1.0;
                     if (hasAnyActiveOrogen) {
                         const double excessDonorMass =
-                            workspace.cellExcessOrogenThicknessMeters[cellIndex] * felsicDensity * cellArea;
+                            workspace.cellEffectiveExcessOrogenMeters[cellIndex] * felsicDensity * cellArea;
                         const double maximumDonorFelsic = std::min(0.25 * felsicMass, 0.50 * excessDonorMass);
                         spreadDonorLimiter =
                             outgoingSpread > maximumDonorFelsic ? (maximumDonorFelsic / outgoingSpread) : 1.0;

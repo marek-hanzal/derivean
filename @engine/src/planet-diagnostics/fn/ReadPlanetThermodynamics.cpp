@@ -3,6 +3,7 @@
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-run/schema/Snapshot.hpp"
 
 #include <algorithm>
@@ -62,9 +63,8 @@ std::expected<PlanetThermodynamics, std::string_view> readPlanetThermodynamics(c
     const std::uint32_t count = columns->columnCount();
     for (std::uint32_t columnIndex = 0U; columnIndex < count; ++columnIndex) {
         const double mantleMass = columns->mantleMassKilograms[columnIndex];
-        const double silicateCrustMass =
-            columns->basaltMassKilograms[columnIndex] + columns->felsicMassKilograms[columnIndex];
-        const double crustMass = silicateCrustMass + columns->surfaceIronMassKilograms[columnIndex];
+        const double crustMass = columns->basaltMassKilograms[columnIndex] + columns->felsicMassKilograms[columnIndex] +
+                                 columns->surfaceIronMassKilograms[columnIndex];
         const double waterMass = columns->waterMassKilograms[columnIndex];
         const double mantleTemperature = columns->mantleTemperatureKelvin[columnIndex];
         const double crustTemperature = columns->crustTemperatureKelvin[columnIndex];
@@ -78,7 +78,13 @@ std::expected<PlanetThermodynamics, std::string_view> readPlanetThermodynamics(c
         const double waterMidpointPressure = surfacePressurePascals + 0.5 * (waterMass / cellArea) * surfaceGravity;
         world::accumulate(weightedPressure, mantleMass * mantleMeanPressurePascals + crustMass * crustMidpointPressure +
                                                 waterMass * waterMidpointPressure);
-        world::accumulate(liquidMass, silicateCrustMass * columns->surfaceLiquidFraction[columnIndex]);
+        const double crustLiquidFraction = std::clamp(columns->surfaceLiquidFraction[columnIndex], 0.0, 1.0);
+        const double mantleLiquidFraction =
+            mantleMass > 0.0
+                ? invertMantleSpecificEnthalpy(columns->mantleInternalEnergyJoules[columnIndex] / mantleMass)
+                      .liquidFraction
+                : 0.0;
+        world::accumulate(liquidMass, crustMass * crustLiquidFraction + mantleMass * mantleLiquidFraction);
         const double solidAngle = solidAngles[columnIndex];
         world::accumulate(weightedSurfaceTemperature, solidAngle * surfaceTemperature);
         world::accumulate(weightedMantleTemperature, solidAngle * mantleTemperature);

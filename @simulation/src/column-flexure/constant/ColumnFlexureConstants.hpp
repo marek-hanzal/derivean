@@ -1,7 +1,6 @@
 #pragma once
 
 #include "chronology/constant/JulianTime.hpp"
-#include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
 #include "column-fracture/constant/ColumnFractureConstants.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 
@@ -24,22 +23,6 @@ inline constexpr double flexuralRigidityPrefactorPascals =
 inline constexpr double oceanicElasticIsothermKelvin = 723.15;
 inline constexpr double dryCratonicKeelElasticIsothermBoostKelvin = 200.0;
 inline constexpr double dryPlanetaryLithosphereElasticIsothermBoostKelvin = 250.0;
-
-// Planetary liquid-water stability window gating hydrothermal weakening of the oceanic elastic core (paired with the
-// scale-free silicate water-mass half-saturation fraction columnTectonics::hydrationHalfSaturationWaterMassFraction):
-//  - Cold freezing ramp [253.15 K, 273.15 K] (-20 C to 0 C): below 253.15 K surface H2O is locked as solid cryosphere
-//    and polar ice caps (e.g., Mars at ~210 K), shutting off seafloor hydrothermal circulation so the lithosphere
-//    evaluates to the anhydrous 973.15 K olivine elastic core; above 273.15 K liquid oceans circulate freely.
-//  - Supercritical steam cutoff [587.096 K, 647.096 K] (T_crit - 60 K to IAPWS-95 critical point T_crit = 647.096 K;
-//    Wagner & Pruss 2002): above T_crit liquid water cannot condense at any pressure (e.g., Venus at ~735 K),
-//    desiccating the lithosphere smoothly back to the anhydrous 973.15 K olivine elastic core.
-inline constexpr double planetaryHydrationFreezingLowerTemperatureKelvin = 253.15;
-inline constexpr double planetaryHydrationFreezingUpperTemperatureKelvin = 273.15;
-inline constexpr double planetaryHydrationSupercriticalTransitionWidthKelvin = 60.0;
-inline constexpr double planetaryHydrationSupercriticalUpperTemperatureKelvin =
-    columnAtmosphere::waterCriticalPointTemperatureKelvin;
-inline constexpr double planetaryHydrationSupercriticalLowerTemperatureKelvin =
-    planetaryHydrationSupercriticalUpperTemperatureKelvin - planetaryHydrationSupercriticalTransitionWidthKelvin;
 
 inline constexpr double continentalFlexureBlendThicknessMeters = 5'000.0;
 inline constexpr double mohoMechanicalDecouplingMidpointKelvin = 773.15;

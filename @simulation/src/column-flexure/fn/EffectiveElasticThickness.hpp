@@ -3,9 +3,10 @@
 #include "column-flexure/constant/ColumnFlexureConstants.hpp"
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "column-thermal/fn/ColumnThermalSolver.hpp"
+#include "planet-columns/fn/ColumnGeotherm.hpp"
+#include "planet-columns/fn/ColumnHydration.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
-#include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -13,57 +14,10 @@
 
 namespace derivean::simulation::columnFlexure {
 
-// Smooth scale-free planetary surface-hydration factor in [0, 1] distinguishing hydrated Earth-like oceanic lithosphere
-// (723.15 K olivine elastic core; Watts 2001) from frozen, arid, or supercritically desiccated planets such as Mars,
-// the Moon, and Venus (973.15 K dry olivine/diabase elastic core; Mackwell et al. 1998; Sandwell & Schubert 1992).
-// Combines scale-free surface water mass fraction relative to planetary silicate mass (reusing
-// columnTectonics::hydrationHalfSaturationWaterMassFraction) with the liquid-water thermal stability window:
-// cold freezing ramp [253.15 K, 273.15 K] and supercritical steam cutoff [587.096 K, 647.096 K]. Vacuum Earth
-// analytical controls (enableAtmosphere == false) retain the standard hydrated-Earth reference isotherm.
+// Thin forwarding wrapper to the canonical planetary surface-hydration law in ColumnHydration.hpp.
 [[nodiscard]] inline double computePlanetarySurfaceHydrationFraction(
     const planetColumns::PlanetColumns& columns, double planetarySurfaceTemperatureKelvin) noexcept {
-    if (!columns.parameters.enableAtmosphere) {
-        return 1.0;
-    }
-
-    const double silicateMassKilograms =
-        std::max(1.0, columns.parameters.totalMassKilograms * (1.0 - columns.parameters.ironMassFraction));
-    // Match SolvePlateVelocity.hpp accessible water inventory identically (surface oceans + vapor + shallow upper-
-    // mantle volatile reserve) so tectonics and flexure share one exact planetary hydration definition.
-    const double accessibleWaterMassKilograms = std::max(0.0, columns.atmosphere.condensedSurfaceWaterMassKilograms) +
-                                                std::max(0.0, columns.atmosphere.atmosphericWaterVaporMassKilograms) +
-                                                0.25 * std::max(0.0, columns.atmosphere.mantleWaterMassKilograms);
-    const double accessibleWaterFraction = accessibleWaterMassKilograms / silicateMassKilograms;
-    const double waterInventoryFactor =
-        accessibleWaterFraction / (accessibleWaterFraction + columnTectonics::hydrationHalfSaturationWaterMassFraction);
-
-    double coldLiquidWaterFactor = 0.0;
-    if (planetarySurfaceTemperatureKelvin >= planetaryHydrationFreezingUpperTemperatureKelvin) {
-        coldLiquidWaterFactor = 1.0;
-    } else if (planetarySurfaceTemperatureKelvin > planetaryHydrationFreezingLowerTemperatureKelvin) {
-        const double freezingSpanKelvin =
-            planetaryHydrationFreezingUpperTemperatureKelvin - planetaryHydrationFreezingLowerTemperatureKelvin;
-        const double normalizedFreezing = std::clamp(
-            (planetarySurfaceTemperatureKelvin - planetaryHydrationFreezingLowerTemperatureKelvin) / freezingSpanKelvin,
-            0.0, 1.0);
-        coldLiquidWaterFactor = normalizedFreezing * normalizedFreezing * (3.0 - 2.0 * normalizedFreezing);
-    }
-
-    double subcriticalLiquidWaterFactor = 1.0;
-    if (planetarySurfaceTemperatureKelvin >= planetaryHydrationSupercriticalUpperTemperatureKelvin) {
-        subcriticalLiquidWaterFactor = 0.0;
-    } else if (planetarySurfaceTemperatureKelvin > planetaryHydrationSupercriticalLowerTemperatureKelvin) {
-        const double supercriticalSpanKelvin = planetaryHydrationSupercriticalUpperTemperatureKelvin -
-                                               planetaryHydrationSupercriticalLowerTemperatureKelvin;
-        const double normalizedSupercritical =
-            std::clamp((planetarySurfaceTemperatureKelvin - planetaryHydrationSupercriticalLowerTemperatureKelvin) /
-                           supercriticalSpanKelvin,
-                       0.0, 1.0);
-        subcriticalLiquidWaterFactor =
-            1.0 - normalizedSupercritical * normalizedSupercritical * (3.0 - 2.0 * normalizedSupercritical);
-    }
-
-    return waterInventoryFactor * coldLiquidWaterFactor * subcriticalLiquidWaterFactor;
+    return planetColumns::computePlanetarySurfaceHydrationFraction(columns, planetarySurfaceTemperatureKelvin);
 }
 
 // Computes effective elastic thickness T_e [m] of oceanic and continental lithosphere (Watts 2001; Burov & Diament
@@ -92,7 +46,7 @@ namespace derivean::simulation::columnFlexure {
     const double hydrationTemperatureKelvin =
         planetaryMeanSurfaceTemperatureKelvin > 0.0 ? planetaryMeanSurfaceTemperatureKelvin : surfaceTemperature;
     const double surfaceHydrationFraction =
-        computePlanetarySurfaceHydrationFraction(columns, hydrationTemperatureKelvin);
+        planetColumns::computePlanetarySurfaceHydrationFraction(columns, hydrationTemperatureKelvin);
     const double dryPlanetaryFraction = 1.0 - surfaceHydrationFraction;
     const double oceanicBaseElasticIsothermKelvin =
         oceanicElasticIsothermKelvin + dryPlanetaryLithosphereElasticIsothermBoostKelvin * dryPlanetaryFraction;
@@ -134,17 +88,8 @@ namespace derivean::simulation::columnFlexure {
     const auto brittleSupport = planetColumns::computeContinentalBrittleSupport(columns, columnIndex);
     const double crustElasticMeters = solidFraction * brittleSupport.brittleCrustThicknessMeters;
 
-    const double clampedThermalLidMeters = std::max(thermalLidMeters, 1000.0);
-    const double mohoDepthFraction = std::clamp(totalCrustThickness / clampedThermalLidMeters, 0.0, 1.0);
-    const double conductiveMohoKelvin =
-        surfaceTemperature + mohoDepthFraction * std::max(0.0, mantleTemperature - surfaceTemperature);
-    const double radiogenicSelfHeatingKelvin =
-        ((columnTectonics::bulkContinentalRadiogenicHeatProductionWattsPerCubicMeter * felsicThickness *
-          felsicThickness) /
-         (2.0 * thermodynamics::felsicEquationOfState.thermalConductivityWattsPerMeterKelvin)) *
-        (1.0 - mohoDepthFraction);
-    const double mohoTemperatureKelvin =
-        std::min(mantleTemperature, conductiveMohoKelvin + radiogenicSelfHeatingKelvin);
+    const double mohoTemperatureKelvin = planetColumns::computeColumnMohoTemperatureKelvin(
+        surfaceTemperature, mantleTemperature, felsicThickness, totalCrustThickness, thermalLidMeters);
 
     // Sub-Moho mantle elastic core thickness follows the continuous radiogenic geotherm from T_Moho to T_mantle
     // across (H_L + H_keel - H_crust), collapsing smoothly to 0 in hot thickened radiogenic orogens where

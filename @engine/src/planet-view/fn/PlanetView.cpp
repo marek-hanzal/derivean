@@ -1,4 +1,4 @@
-// Cohesive planet-view camera, flat-map projection, sphere picking, and authoritative surface inspection (436 lines).
+// Cohesive planet-view camera, flat-map projection, sphere picking, and authoritative surface inspection (438 lines).
 #include "planet-view/fn/PlanetView.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -10,6 +10,7 @@
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "surface-relief/fn/SampleAuthoritativeSurfaceElevation.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
+#include "thermodynamics/constant/MaterialEquationsOfState.hpp"
 #include "vector/fn/SphericalGeometry.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
@@ -238,7 +239,7 @@ Reading inspectPosition(const planetRun::Snapshot& snapshot, const core::Vector3
         const double felsicMass = columns->felsicMassKilograms[columnIndex];
         const double surfaceIronMass = columns->surfaceIronMassKilograms[columnIndex];
         const double crustMass = basaltMass + felsicMass + surfaceIronMass;
-        const double liquidFraction = columns->surfaceLiquidFraction[columnIndex];
+        const double liquidFraction = std::clamp(columns->surfaceLiquidFraction[columnIndex], 0.0, 1.0);
         const bool isOuterSkin = reading.depthBelowSurfaceMeters <= 1.0e-3;
         reading.temperatureKelvin =
             isOuterSkin ? columns->surfaceTemperatureKelvin[columnIndex] : columns->crustTemperatureKelvin[columnIndex];
@@ -249,17 +250,15 @@ Reading inspectPosition(const planetRun::Snapshot& snapshot, const core::Vector3
                                                                                reading.depthBelowSurfaceMeters;
         reading.massKilograms = crustMass;
         reading.volumeCubicMeters = totalVolume;
-        const double silicateMass = basaltMass + felsicMass;
         reading.ironMassFraction = crustProperties.ironMassFraction;
         reading.silicateMassFraction = 1.0 - reading.ironMassFraction;
-        reading.liquidMassFraction =
-            crustMass > 0.0 ? std::clamp((silicateMass * liquidFraction) / crustMass, 0.0, 1.0) : 0.0;
+        reading.liquidMassFraction = crustMass > 0.0 ? liquidFraction : 0.0;
         if (basaltMass > 0.0) {
             reading.components.push_back(
                 {basaltComponent, basaltMass * (1.0 - liquidFraction), basaltMass * liquidFraction,
                  (basaltMass * (1.0 - liquidFraction)) / referenceBasaltDensityKilogramsPerCubicMeter,
                  (basaltMass * liquidFraction) / referenceBasaltDensityKilogramsPerCubicMeter,
-                 crustSpecificHeatCapacityJoulesPerKilogramKelvin * reading.temperatureKelvin +
+                 basaltSpecificHeatCapacityJoulesPerKilogramKelvin * reading.temperatureKelvin +
                      liquidFraction * basaltLatentHeatOfFusionJoulesPerKilogram});
         }
         if (felsicMass > 0.0) {
@@ -267,13 +266,16 @@ Reading inspectPosition(const planetRun::Snapshot& snapshot, const core::Vector3
                 {felsicComponent, felsicMass * (1.0 - liquidFraction), felsicMass * liquidFraction,
                  (felsicMass * (1.0 - liquidFraction)) / referenceFelsicDensityKilogramsPerCubicMeter,
                  (felsicMass * liquidFraction) / referenceFelsicDensityKilogramsPerCubicMeter,
-                 crustSpecificHeatCapacityJoulesPerKilogramKelvin * reading.temperatureKelvin +
+                 felsicSpecificHeatCapacityJoulesPerKilogramKelvin * reading.temperatureKelvin +
                      liquidFraction * felsicLatentHeatOfFusionJoulesPerKilogram});
         }
         if (surfaceIronMass > 0.0) {
-            reading.components.push_back({ironComponent, surfaceIronMass, 0.0,
-                                          surfaceIronMass / referenceIronDensityKilogramsPerCubicMeter, 0.0,
-                                          coreSpecificHeatCapacityJoulesPerKilogramKelvin * reading.temperatureKelvin});
+            reading.components.push_back(
+                {ironComponent, surfaceIronMass * (1.0 - liquidFraction), surfaceIronMass * liquidFraction,
+                 (surfaceIronMass * (1.0 - liquidFraction)) / referenceIronDensityKilogramsPerCubicMeter,
+                 (surfaceIronMass * liquidFraction) / referenceIronDensityKilogramsPerCubicMeter,
+                 coreSpecificHeatCapacityJoulesPerKilogramKelvin * reading.temperatureKelvin +
+                     liquidFraction * ironEquationOfState.latentHeatOfFusionJoulesPerKilogram});
         }
     } else {
         reading.layerIndex = 1U;

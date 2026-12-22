@@ -1,5 +1,6 @@
 #pragma once
 
+#include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
 #include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
 
@@ -71,6 +72,23 @@ inline constexpr double mantleThermalExpansionCoefficientPerKelvin =
 // surface geotherm, ~445 C Archean craton Moho (50-65 km coupled T_e), ~1025 C hot 55 km orogen Moho (decoupled ~12 km
 // T_e), and ~37-42 km Molnar & Lyon-Caen equilibrium continental thickness.
 inline constexpr double continentalRadiogenicHeatProductionWattsPerCubicMeter = 1.4e-6;
+
+// Planetary surface-hydration scale and liquid-water thermal stability window shared identically by plate-tectonic
+// hydrothermal fault weakening (Tackley 2000; Kohlstedt, Evans & Mackwell 1995) and oceanic elastic-core flexure
+// (Watts 2001; Mackwell, Zimmerman & Kohlstedt 1998; Sandwell & Schubert 1992; Wagner & Pruss 2002 IAPWS-95):
+//  - Scale-free accessible water mass fraction relative to planetary silicate mass (half-saturation 1e-5).
+//  - Cold freezing ramp [253.15 K, 273.15 K] (-20 C to 0 C): below 253.15 K surface H2O is locked as solid cryosphere
+//    (e.g., Mars at ~210 K), shutting off seafloor hydrothermal circulation cleanly to 0.0.
+//  - Supercritical steam cutoff [587.096 K, 647.096 K] (T_crit - 60 K to IAPWS-95 critical point T_crit = 647.096 K):
+//    above T_crit liquid water cannot condense at any pressure (e.g., Venus at ~735 K), desiccating cleanly to 0.0.
+inline constexpr double hydrationHalfSaturationWaterMassFraction = 1.0e-5;
+inline constexpr double planetaryHydrationFreezingLowerTemperatureKelvin = 253.15;
+inline constexpr double planetaryHydrationFreezingUpperTemperatureKelvin = 273.15;
+inline constexpr double planetaryHydrationSupercriticalTransitionWidthKelvin = 60.0;
+inline constexpr double planetaryHydrationSupercriticalUpperTemperatureKelvin =
+    columnAtmosphere::waterCriticalPointTemperatureKelvin;
+inline constexpr double planetaryHydrationSupercriticalLowerTemperatureKelvin =
+    planetaryHydrationSupercriticalUpperTemperatureKelvin - planetaryHydrationSupercriticalTransitionWidthKelvin;
 
 // Cratonic keel compositional density deficit reconciled with Schutt & Lesher (2006) & Jordan (1978) in
 // docs/credits.md (~30 kg/m^3, within 14..38 kg/m^3 Fe-depletion range).

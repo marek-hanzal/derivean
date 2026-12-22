@@ -1,4 +1,4 @@
-// Cohesive planet-surface camera exposure metering and temporal adaptation (298 lines): integrates horizon-aware
+// Cohesive planet-surface camera exposure metering and temporal adaptation (292 lines): integrates horizon-aware
 // solid-angle luminance over ground relief, physical atmospheric solar attenuation, diffuse sky-dome irradiance,
 // and lower-boundary magma thermal underglow, then advances exposure adaptation across frame deltas.
 #include "planet-surface/fn/EvaluatePlanetSurfaceExposure.hpp"

@@ -398,7 +398,9 @@ PersistentBolideCraterEdit buildPersistentBolideCraterEdit(const UpcomingBolideF
                                                            double ambientSurfaceTemperatureKelvin,
                                                            const BolideSpeciesCatalog& speciesCatalog,
                                                            double surfaceGravityMetersPerSecondSquared) noexcept {
-    const PreparedObliqueCraterGeometry preparedGeometry = prepareObliqueCraterGeometry(forecast.predictedCrater);
+    const double clampedGravityMetersPerSecondSquared = std::clamp(surfaceGravityMetersPerSecondSquared, 0.1, 100.0);
+    const PreparedObliqueCraterGeometry preparedGeometry =
+        prepareObliqueCraterGeometry(forecast.predictedCrater, clampedGravityMetersPerSecondSquared);
     const double safeRadiusMeters = std::max(planetRadiusMeters, 10'000.0);
     const double outerRadiusMeters = preparedGeometry.outerBoundingRadiusMeters;
     const double angularExtentRadians = std::min((outerRadiusMeters * 1.06 + 4.0) / safeRadiusMeters, std::numbers::pi);
@@ -430,7 +432,7 @@ PersistentBolideCraterEdit buildPersistentBolideCraterEdit(const UpcomingBolideF
         .crater = forecast.predictedCrater,
         .preparedGeometry = preparedGeometry,
         .planetRadiusMeters = safeRadiusMeters,
-        .surfaceGravityMetersPerSecondSquared = std::clamp(surfaceGravityMetersPerSecondSquared, 0.1, 100.0),
+        .surfaceGravityMetersPerSecondSquared = clampedGravityMetersPerSecondSquared,
         .outerBoundingRadiusMeters = outerRadiusMeters,
         .minimumNormalDot = std::cos(angularExtentRadians),
         .peakShockFloorTemperatureKelvin = forecast.predictedPeakShockFloorTemperatureKelvin,

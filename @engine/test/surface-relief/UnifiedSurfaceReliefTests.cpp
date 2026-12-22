@@ -1,10 +1,13 @@
 // Cohesive unified surface-relief, live Day-Time bolide parity, solidified basalt crust inheritance, mixed-crust phase
-// consistency, and external bolide momentum diagnostics regression suite (1,948 lines).
+// consistency, and external bolide momentum diagnostics regression suite (2,233 lines).
 #include "surface-relief/UnifiedSurfaceReliefTests.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
+#include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
+#include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
 #include "column-impacts/fn/EvolveColumnImpacts.hpp"
 #include "column-impacts/fn/SampleColumnImpactProperties.hpp"
+#include "crustal-impacts/fn/EvaluateFreshCraterShape.hpp"
 #include "crustal-impacts/fn/GenerateBolideImpactStream.hpp"
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
 #include "jolt/service/JoltLibrary.hpp"
@@ -28,6 +31,8 @@
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-flow-patch/fn/InterpolateAuthoritativeFlowColumn.hpp"
 #include "surface-flow-patch/fn/ReadAuthoritativeFlowColumn.hpp"
+#include "surface-flow-patch/fn/SolveTwoLayerThermalCell.hpp"
+#include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
@@ -35,7 +40,9 @@
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
 #include "surface-relief/fn/ReadSurfaceColumnProperties.hpp"
 #include "surface-relief/fn/SampleAuthoritativeSurfaceElevation.hpp"
+#include "thermodynamics/constant/ComponentKeys.hpp"
 #include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
+#include "thermodynamics/constant/MaterialEquationsOfState.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -489,67 +496,81 @@ bool checkImpactCraterSamplerParityAndReconciliation(const planetRun::Snapshot& 
         return false;
     }
 
-    // Verify surfaceIronMassKilograms constituent-volume bulk density, thickness, & phase-weighted liquid mass parity
-    // across surface relief, authoritative flow column reader, planet diagnostics, and planet view inspection.
+    // Verify surfaceIronMassKilograms constituent-volume bulk density, thickness, & bulk-crust phase parity across
+    // surface relief, authoritative flow column reader/interpolator, planet diagnostics, and planet view inspection.
     modifiedColumns->surfaceIronMassKilograms[1U] =
         0.25 * (modifiedColumns->basaltMassKilograms[1U] + modifiedColumns->felsicMassKilograms[1U]);
     modifiedColumns->surfaceLiquidFraction[1U] = 0.50;
-    modifiedColumns->crustTemperatureKelvin[1U] = 1420.0;
-    modifiedColumns->revision += 1U;
     const auto bulk1 = simulation::planetColumns::computeColumnCrustBulkProperties(*modifiedColumns, 1U);
+    const auto crustPhase1 =
+        simulation::planetColumns::computeCrustPhaseProperties(bulk1.felsicMassFraction, bulk1.ironMassFraction);
+    const double expectedCell1TemperatureKelvin =
+        crustPhase1.solidusTemperatureKelvin +
+        0.50 * (crustPhase1.liquidusTemperatureKelvin - crustPhase1.solidusTemperatureKelvin);
+    modifiedColumns->crustTemperatureKelvin[1U] = expectedCell1TemperatureKelvin;
+    modifiedColumns->crustInternalEnergyJoules[1U] =
+        bulk1.totalMassKilograms *
+        simulation::planetColumns::crustSpecificEnthalpyWithProperties(expectedCell1TemperatureKelvin, crustPhase1);
+    modifiedColumns->revision += 1U;
     const auto surfaceProperties1 = surfaceExplorer::readSurfaceColumnProperties(craterSnapshot, 1U);
     const auto flowColumn1 = surfaceFlowPatch::readAuthoritativeFlowColumnData(craterSnapshot, 1U);
+    const auto interpolatedFlowColumn1 = surfaceFlowPatch::interpolateAuthoritativeFlowColumnData(
+        {&flowColumn1, &flowColumn1, &flowColumn1}, {0.25, 0.50, 0.25});
     const auto updatedCraterRelief = surfaceExplorer::prepareSurfaceRelief(craterSnapshot);
     const auto planetInventory1 = planetDiagnostics::readPlanetInventory(craterSnapshot);
-    double expectedPlanetarySilicateLiquidMass = 0.0;
+    double expectedPlanetaryLiquidMass = 0.0;
     for (std::uint32_t cellIndex = 0U; cellIndex < modifiedColumns->columnCount(); ++cellIndex) {
-        expectedPlanetarySilicateLiquidMass +=
-            (modifiedColumns->basaltMassKilograms[cellIndex] + modifiedColumns->felsicMassKilograms[cellIndex]) *
-            modifiedColumns->surfaceLiquidFraction[cellIndex];
+        const double cellCrustMass = modifiedColumns->basaltMassKilograms[cellIndex] +
+                                     modifiedColumns->felsicMassKilograms[cellIndex] +
+                                     modifiedColumns->surfaceIronMassKilograms[cellIndex];
+        expectedPlanetaryLiquidMass +=
+            cellCrustMass * std::clamp(modifiedColumns->surfaceLiquidFraction[cellIndex], 0.0, 1.0);
+        const double cellMantleMass = modifiedColumns->mantleMassKilograms[cellIndex];
+        if (cellMantleMass > 0.0) {
+            expectedPlanetaryLiquidMass +=
+                cellMantleMass * simulation::planetColumns::invertMantleSpecificEnthalpy(
+                                     modifiedColumns->mantleInternalEnergyJoules[cellIndex] / cellMantleMass)
+                                     .liquidFraction;
+        }
     }
-    const double expectedBulkLiquidFraction1 =
-        (bulk1.silicateMassKilograms * 0.50) / std::max(bulk1.totalMassKilograms, 1.0);
-    const double expectedSilicateLiquidMass1 = bulk1.silicateMassKilograms * 0.50;
-    const double expectedCell1SilicateThicknessMeters =
-        (modifiedColumns->basaltMassKilograms[1U] /
-         (simulation::planetColumns::referenceBasaltDensityKilogramsPerCubicMeter * grid.cellAreasSquareMeters[1U])) +
-        (modifiedColumns->felsicMassKilograms[1U] /
-         (simulation::planetColumns::referenceFelsicDensityKilogramsPerCubicMeter * grid.cellAreasSquareMeters[1U]));
-    const double expectedCell1MobileFluidDepthMeters =
-        std::clamp(expectedCell1SilicateThicknessMeters * 0.50, 0.0, 200.0);
+    constexpr double expectedBulkLiquidFraction1 = 0.50;
+    const double expectedBulkLiquidMass1 = bulk1.totalMassKilograms * expectedBulkLiquidFraction1;
+    const double expectedCell1AvailableLiquidDepthMeters = bulk1.totalThicknessMeters * expectedBulkLiquidFraction1;
+    const double expectedCell1MobileFluidDepthMeters = std::clamp(expectedCell1AvailableLiquidDepthMeters, 0.0, 200.0);
     const core::Vector3Double cell1Direction = grid.cellDirections[1U];
     const auto datum1 = surfaceExplorer::sampleAuthoritativeSurfaceDatum(craterSnapshot, cell1Direction);
     const double probeDepthInsideIronAugmentedCrust = bulk1.totalThicknessMeters - 50.0;
     const auto ironCrustReading = planetView::inspectPosition(
         craterSnapshot,
         core::scaleVector(cell1Direction, datum1.surfaceRadiusMeters - probeDepthInsideIronAugmentedCrust));
-    const auto mobileLayerSample1 = surfaceFlowPatch::evaluateInitialMobileLayerSample(flowColumn1);
+    const auto mobileLayerSample1 = surfaceFlowPatch::evaluateInitialMobileLayerSample(interpolatedFlowColumn1);
     const auto flowCellState1 = surfaceFlowPatch::buildInitialSurfaceFlowCellState(
-        flowColumn1, flowColumn1.elevationMeters, mobileLayerSample1.mobileDepthMeters,
+        interpolatedFlowColumn1, interpolatedFlowColumn1.elevationMeters, mobileLayerSample1.mobileDepthMeters,
         mobileLayerSample1.temperatureKelvin, mobileLayerSample1.liquidMassFraction, 0.0);
-    const double expectedSilicateLavaDensity1 =
-        bulk1.silicateMassKilograms /
-        std::max((modifiedColumns->basaltMassKilograms[1U] /
-                  simulation::planetColumns::referenceBasaltDensityKilogramsPerCubicMeter) +
-                     (modifiedColumns->felsicMassKilograms[1U] /
-                      simulation::planetColumns::referenceFelsicDensityKilogramsPerCubicMeter),
-                 1.0);
     if (std::abs(surfaceProperties1.densityKilogramsPerCubicMeter - bulk1.bulkDensityKilogramsPerCubicMeter) > 1.0e-6 ||
         std::abs(surfaceProperties1.liquidFraction - expectedBulkLiquidFraction1) > 1.0e-9 || !flowColumn1.valid ||
         std::abs(flowColumn1.shellThicknessMeters - bulk1.totalThicknessMeters) > 1.0e-6 ||
-        std::abs(flowColumn1.mixture.totalMassKilograms - bulk1.silicateMassKilograms) > 1.0e-6 ||
-        std::abs(flowColumn1.mixture.liquidMassKilograms - expectedSilicateLiquidMass1) > 1.0e-6 ||
-        std::abs(flowColumn1.mixture.densityKilogramsPerCubicMeter - expectedSilicateLavaDensity1) > 1.0e-6 ||
-        std::abs(flowCellState1.densityKilogramsPerCubicMeter - expectedSilicateLavaDensity1) > 1.0e-6 ||
-        std::abs(flowColumn1.liquidMassFraction - expectedBulkLiquidFraction1) > 1.0e-9 || !updatedCraterRelief ||
+        std::abs(flowColumn1.mixture.totalMassKilograms - bulk1.totalMassKilograms) > 1.0e-6 ||
+        std::abs(flowColumn1.mixture.liquidMassKilograms - expectedBulkLiquidMass1) > 1.0e-6 ||
+        std::abs(flowColumn1.mixture.densityKilogramsPerCubicMeter - bulk1.bulkDensityKilogramsPerCubicMeter) >
+            1.0e-6 ||
+        std::abs(flowColumn1.availableLiquidDepthMeters - expectedCell1AvailableLiquidDepthMeters) > 1.0e-6 ||
+        std::abs(flowColumn1.liquidMassFraction - expectedBulkLiquidFraction1) > 1.0e-9 ||
+        std::abs(interpolatedFlowColumn1.liquidMassFraction - expectedBulkLiquidFraction1) > 1.0e-9 ||
+        std::abs(interpolatedFlowColumn1.availableLiquidDepthMeters - expectedCell1AvailableLiquidDepthMeters) >
+            1.0e-6 ||
+        std::abs(mobileLayerSample1.liquidMassFraction - expectedBulkLiquidFraction1) > 1.0e-9 ||
+        !(mobileLayerSample1.mobileDepthMeters > 0.0) ||
+        std::abs(flowCellState1.densityKilogramsPerCubicMeter - bulk1.bulkDensityKilogramsPerCubicMeter) > 1.0e-6 ||
+        std::abs(flowCellState1.liquidMassFraction - expectedBulkLiquidFraction1) > 1.0e-9 || !updatedCraterRelief ||
         !updatedCraterRelief->planetaryCells ||
         std::abs(static_cast<double>(updatedCraterRelief->planetaryCells->cellLiquidMassFractions[1U]) -
                  expectedBulkLiquidFraction1) > 1.0e-5 ||
         std::abs(static_cast<double>(updatedCraterRelief->planetaryCells->cellMobileFluidDepthMeters[1U]) -
                  expectedCell1MobileFluidDepthMeters) > 1.0e-4 ||
-        !planetInventory1.thermodynamics ||
-        std::abs(planetInventory1.thermodynamics->liquidMassKilograms - expectedPlanetarySilicateLiquidMass) >
-            1.0e-9 * std::max(expectedPlanetarySilicateLiquidMass, 1.0) ||
+        updatedCraterRelief->planetaryCells->cellHasNearbyMoltenFluid[1U] == 0U || !planetInventory1.thermodynamics ||
+        std::abs(planetInventory1.thermodynamics->liquidMassKilograms - expectedPlanetaryLiquidMass) >
+            1.0e-9 * std::max(expectedPlanetaryLiquidMass, 1.0) ||
         !ironCrustReading.occupied || ironCrustReading.layerIndex != 2U ||
         std::abs(ironCrustReading.densityKilogramsPerCubicMeter - bulk1.bulkDensityKilogramsPerCubicMeter) > 1.0e-6 ||
         std::abs(ironCrustReading.liquidMassFraction - expectedBulkLiquidFraction1) > 1.0e-9) {
@@ -1898,6 +1919,272 @@ bool checkLiquidSeismicAndHotWorldBolidePhysics() {
     return true;
 }
 
+bool checkBulkCrustPhaseAndRadiativeParity(const planetRun::Snapshot& baseSnapshot) {
+    if (!baseSnapshot.sample || !baseSnapshot.sample->columns || !baseSnapshot.sample->columns->grid) {
+        std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: missing base columns for bulk-crust phase checks\n");
+        return false;
+    }
+
+    const auto& baseColumns = *baseSnapshot.sample->columns;
+    const auto& grid = *baseColumns.grid;
+
+    // (a) 100% molten metallic iron crust (2000 K, surfaceLiquidFraction == 1.0): PlanetView must report
+    // liquidMassFraction == 1.0, ironComponent.liquidMassKilograms == ironMass, and exact enthalpy match with
+    // crustInternalEnergyJoules.
+    auto pureIronColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(baseColumns);
+    pureIronColumns->revision += 1U;
+    constexpr std::uint32_t pureIronColumnIndex = 2U;
+    const double pureIronMassKilograms = simulation::planetColumns::referenceIronDensityKilogramsPerCubicMeter *
+                                         5000.0 * grid.cellAreasSquareMeters[pureIronColumnIndex];
+    const auto pureIronPhase = simulation::planetColumns::computeCrustPhaseProperties(0.0, 1.0);
+    const double expectedPureIronEnthalpyJoules =
+        pureIronMassKilograms * simulation::planetColumns::crustSpecificEnthalpyWithProperties(2000.0, pureIronPhase);
+    pureIronColumns->basaltMassKilograms[pureIronColumnIndex] = 0.0;
+    pureIronColumns->felsicMassKilograms[pureIronColumnIndex] = 0.0;
+    pureIronColumns->surfaceIronMassKilograms[pureIronColumnIndex] = pureIronMassKilograms;
+    pureIronColumns->surfaceTemperatureKelvin[pureIronColumnIndex] = 2000.0;
+    pureIronColumns->crustTemperatureKelvin[pureIronColumnIndex] = 2000.0;
+    pureIronColumns->surfaceLiquidFraction[pureIronColumnIndex] = 1.0;
+    pureIronColumns->crustInternalEnergyJoules[pureIronColumnIndex] = expectedPureIronEnthalpyJoules;
+
+    auto pureIronSample = std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
+    pureIronSample->columns = pureIronColumns;
+    planetRun::Snapshot pureIronSnapshot = baseSnapshot;
+    pureIronSnapshot.sample = pureIronSample;
+
+    const auto pureIronBulk =
+        simulation::planetColumns::computeColumnCrustBulkProperties(*pureIronColumns, pureIronColumnIndex);
+    const core::Vector3Double pureIronDirection = grid.cellDirections[pureIronColumnIndex];
+    const auto pureIronDatum = surfaceExplorer::sampleAuthoritativeSurfaceDatum(pureIronSnapshot, pureIronDirection);
+    const auto pureIronReading = planetView::inspectPosition(
+        pureIronSnapshot, core::scaleVector(pureIronDirection, pureIronDatum.surfaceRadiusMeters -
+                                                                   0.5 * pureIronBulk.totalThicknessMeters));
+    if (!pureIronReading.occupied || pureIronReading.layerIndex != 2U ||
+        std::abs(pureIronReading.liquidMassFraction - 1.0) > 1.0e-12 || pureIronReading.components.size() != 1U) {
+        std::fprintf(stderr,
+                     "[FAIL] UnifiedSurfaceReliefTests: 100%% molten iron crust PlanetView reading invalid "
+                     "(occupied=%d layer=%u liquidFraction=%.6f components=%zu)\n",
+                     pureIronReading.occupied ? 1 : 0, pureIronReading.layerIndex, pureIronReading.liquidMassFraction,
+                     pureIronReading.components.size());
+        return false;
+    }
+    const auto& ironComponentPhase = pureIronReading.components[0U];
+    const double observedPureIronEnthalpyJoules =
+        (ironComponentPhase.solidMassKilograms + ironComponentPhase.liquidMassKilograms) *
+        ironComponentPhase.specificInternalEnergyJoulesPerKilogram;
+    if (ironComponentPhase.component != simulation::thermodynamics::ironComponent ||
+        std::abs(ironComponentPhase.solidMassKilograms) > 1.0e-12 * pureIronMassKilograms ||
+        std::abs(ironComponentPhase.liquidMassKilograms - pureIronMassKilograms) > 1.0e-12 * pureIronMassKilograms ||
+        std::abs(observedPureIronEnthalpyJoules - expectedPureIronEnthalpyJoules) >
+            1.0e-12 * expectedPureIronEnthalpyJoules) {
+        std::fprintf(stderr,
+                     "[FAIL] UnifiedSurfaceReliefTests: 100%% molten iron crust component/enthalpy mismatch "
+                     "(liquidMass=%.6e expected=%.6e enthalpy=%.6e expectedEnthalpy=%.6e)\n",
+                     ironComponentPhase.liquidMassKilograms, pureIronMassKilograms, observedPureIronEnthalpyJoules,
+                     expectedPureIronEnthalpyJoules);
+        return false;
+    }
+
+    // (b) 50% iron + 50% basalt crust (surfaceLiquidFraction == 0.60): BuildAuthoritativeCrustalReliefData and
+    // ReadSurfaceColumnProperties must both agree on 0.60 with zero split molten-fluid vs solidified-overlay state.
+    auto halfIronColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(baseColumns);
+    halfIronColumns->revision += 1U;
+    const auto halfIronPhase = simulation::planetColumns::computeCrustPhaseProperties(0.0, 0.50);
+    const double halfIronTemperatureKelvin =
+        halfIronPhase.solidusTemperatureKelvin +
+        0.60 * (halfIronPhase.liquidusTemperatureKelvin - halfIronPhase.solidusTemperatureKelvin);
+    const double halfIronSpecificEnthalpy =
+        simulation::planetColumns::crustSpecificEnthalpyWithProperties(halfIronTemperatureKelvin, halfIronPhase);
+    for (std::uint32_t columnIndex = 0U; columnIndex < halfIronColumns->columnCount(); ++columnIndex) {
+        const double basaltMass = std::max(halfIronColumns->basaltMassKilograms[columnIndex], 1.0e12);
+        halfIronColumns->basaltMassKilograms[columnIndex] = basaltMass;
+        halfIronColumns->felsicMassKilograms[columnIndex] = 0.0;
+        halfIronColumns->surfaceIronMassKilograms[columnIndex] = basaltMass;
+        halfIronColumns->surfaceLiquidFraction[columnIndex] = 0.60;
+        halfIronColumns->surfaceTemperatureKelvin[columnIndex] = halfIronTemperatureKelvin;
+        halfIronColumns->crustTemperatureKelvin[columnIndex] = halfIronTemperatureKelvin;
+        halfIronColumns->crustInternalEnergyJoules[columnIndex] = (2.0 * basaltMass) * halfIronSpecificEnthalpy;
+    }
+    auto halfIronSample = std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
+    halfIronSample->columns = halfIronColumns;
+    planetRun::Snapshot halfIronSnapshot = baseSnapshot;
+    halfIronSnapshot.sample = halfIronSample;
+
+    constexpr std::uint32_t halfIronColumnIndex = 3U;
+    const auto halfIronSurfaceProperties =
+        surfaceExplorer::readSurfaceColumnProperties(halfIronSnapshot, halfIronColumnIndex);
+    const auto halfIronReliefData =
+        surfaceExplorer::buildAuthoritativeCrustalReliefData(halfIronSnapshot, nullptr, false);
+    if (std::abs(halfIronSurfaceProperties.ironFraction - 0.50) > 1.0e-9 ||
+        std::abs(halfIronSurfaceProperties.liquidFraction - 0.60) > 1.0e-9 ||
+        std::abs(static_cast<double>(halfIronReliefData.cellLiquidMassFractions[halfIronColumnIndex]) - 0.60) >
+            1.0e-5 ||
+        halfIronReliefData.cellHasNearbyMoltenFluid[halfIronColumnIndex] == 0U ||
+        !(halfIronReliefData.cellMobileFluidDepthMeters[halfIronColumnIndex] > 0.0f) ||
+        !halfIronReliefData.hasAuthoritativeMoltenSurface || halfIronReliefData.hasSolidifiedBasaltCrust) {
+        std::fprintf(stderr,
+                     "[FAIL] UnifiedSurfaceReliefTests: 50%% iron + 50%% basalt crust phase mismatch "
+                     "(surfaceLiquid=%.6f reliefLiquid=%.6f hasMolten=%d hasSolidified=%d)\n",
+                     halfIronSurfaceProperties.liquidFraction,
+                     static_cast<double>(halfIronReliefData.cellLiquidMassFractions[halfIronColumnIndex]),
+                     halfIronReliefData.hasAuthoritativeMoltenSurface ? 1 : 0,
+                     halfIronReliefData.hasSolidifiedBasaltCrust ? 1 : 0);
+        return false;
+    }
+
+    // (c) 2400 K magma-ocean planet: ReadPlanetThermodynamics.liquidMassFraction must include molten 3 GPa mantle +
+    // crust (~65-75% planetary liquid fraction, agreeing with PlanetView).
+    const auto magmaOceanInventory = planetDiagnostics::readPlanetInventory(baseSnapshot);
+    if (!magmaOceanInventory.thermodynamics || magmaOceanInventory.thermodynamics->liquidMassFraction < 0.65 ||
+        magmaOceanInventory.thermodynamics->liquidMassFraction > 0.75) {
+        std::fprintf(stderr,
+                     "[FAIL] UnifiedSurfaceReliefTests: 2400 K magma-ocean planetary liquid fraction out of range "
+                     "(observed=%.6f, expected 0.65..0.75)\n",
+                     magmaOceanInventory.thermodynamics ? magmaOceanInventory.thermodynamics->liquidMassFraction
+                                                        : -1.0);
+        return false;
+    }
+    const core::Vector3Double magmaProbeDirection = grid.cellDirections[0U];
+    const auto magmaSurfaceDatum = surfaceExplorer::sampleAuthoritativeSurfaceDatum(baseSnapshot, magmaProbeDirection);
+    const auto magmaCrustReading = planetView::inspectPosition(
+        baseSnapshot, core::scaleVector(magmaProbeDirection, magmaSurfaceDatum.surfaceRadiusMeters - 100.0));
+    const auto magmaMantleReading = planetView::inspectPosition(
+        baseSnapshot, core::scaleVector(magmaProbeDirection, magmaSurfaceDatum.surfaceRadiusMeters - 500'000.0));
+    const auto magmaCoreReading = planetView::inspectPosition(baseSnapshot, core::Vector3Double{0.0, 0.0, 0.0});
+    if (!magmaCrustReading.occupied || magmaCrustReading.layerIndex != 2U ||
+        std::abs(magmaCrustReading.liquidMassFraction - 1.0) > 1.0e-9 || !magmaMantleReading.occupied ||
+        magmaMantleReading.layerIndex != 1U || std::abs(magmaMantleReading.liquidMassFraction - 1.0) > 1.0e-9 ||
+        !magmaCoreReading.occupied || !magmaCoreReading.isCentralCore || magmaCoreReading.liquidMassFraction != 0.0) {
+        std::fprintf(stderr,
+                     "[FAIL] UnifiedSurfaceReliefTests: 2400 K magma-ocean PlanetView radial phase mismatch "
+                     "(crustLiquid=%.4f mantleLiquid=%.4f coreLiquid=%.4f)\n",
+                     magmaCrustReading.liquidMassFraction, magmaMantleReading.liquidMassFraction,
+                     magmaCoreReading.liquidMassFraction);
+        return false;
+    }
+
+    // (d) Day-Time vs Deep-Time radiative skin parity: iron in bare Bond albedo & emissivity, atmospheric shortwave
+    // albedo composition without overwriting local bare albedo, and exp(-tau_IR) emissivity taper toward 0.94.
+    const double expectedBareIronBasaltAlbedo =
+        0.50 * simulation::thermodynamics::basaltEquationOfState.surfaceBondAlbedo +
+        0.50 * simulation::thermodynamics::ironEquationOfState.surfaceBondAlbedo;
+    const double expectedBareIronBasaltEmissivity =
+        0.50 * simulation::thermodynamics::basaltEquationOfState.surfaceThermalEmissivity +
+        0.50 * simulation::thermodynamics::ironEquationOfState.surfaceThermalEmissivity;
+
+    auto vacuumHalfIronColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*halfIronColumns);
+    vacuumHalfIronColumns->parameters.enableAtmosphere = false;
+    vacuumHalfIronColumns->revision += 1U;
+    auto vacuumHalfIronSample =
+        std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
+    vacuumHalfIronSample->columns = vacuumHalfIronColumns;
+    planetRun::Snapshot vacuumHalfIronSnapshot = halfIronSnapshot;
+    vacuumHalfIronSnapshot.sample = vacuumHalfIronSample;
+    const auto vacuumFlowColumn =
+        surfaceFlowPatch::readAuthoritativeFlowColumnData(vacuumHalfIronSnapshot, halfIronColumnIndex);
+    if (!vacuumFlowColumn.valid ||
+        std::abs(vacuumFlowColumn.mixture.surfaceAlbedo - expectedBareIronBasaltAlbedo) > 1.0e-12 ||
+        std::abs(vacuumFlowColumn.mixture.surfaceEmissivity - expectedBareIronBasaltEmissivity) > 1.0e-12) {
+        std::fprintf(stderr,
+                     "[FAIL] UnifiedSurfaceReliefTests: vacuum iron+basalt bare albedo/emissivity mismatch "
+                     "(albedo=%.6f expected=%.6f emissivity=%.6f expected=%.6f)\n",
+                     vacuumFlowColumn.mixture.surfaceAlbedo, expectedBareIronBasaltAlbedo,
+                     vacuumFlowColumn.mixture.surfaceEmissivity, expectedBareIronBasaltEmissivity);
+        return false;
+    }
+
+    auto atmosphereHalfIronColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*halfIronColumns);
+    atmosphereHalfIronColumns->parameters.enableAtmosphere = true;
+    atmosphereHalfIronColumns->revision += 1U;
+    const double gravityMetersPerSecondSquared =
+        atmosphereHalfIronColumns->parameters.surfaceGravityMetersPerSecondSquared;
+    const double planetRadiusMeters = atmosphereHalfIronColumns->parameters.referenceRadiusMeters;
+    const double planetSurfaceAreaSquareMeters = 4.0 * std::numbers::pi * planetRadiusMeters * planetRadiusMeters;
+    atmosphereHalfIronColumns->atmosphere = {};
+    atmosphereHalfIronColumns->atmosphere.atmosphericNitrogenMassKilograms =
+        (1.0e5 * planetSurfaceAreaSquareMeters) / gravityMetersPerSecondSquared;
+    atmosphereHalfIronColumns->atmosphere.atmosphericCarbonDioxideMassKilograms =
+        (5.0e5 * planetSurfaceAreaSquareMeters) / gravityMetersPerSecondSquared;
+    simulation::columnAtmosphere::refreshDerivedAtmosphereState(
+        atmosphereHalfIronColumns->atmosphere, gravityMetersPerSecondSquared, planetSurfaceAreaSquareMeters, 300.0,
+        simulation::thermodynamics::basaltEquationOfState.surfaceBondAlbedo);
+    auto atmosphereHalfIronSample =
+        std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
+    atmosphereHalfIronSample->columns = atmosphereHalfIronColumns;
+    planetRun::Snapshot atmosphereHalfIronSnapshot = halfIronSnapshot;
+    atmosphereHalfIronSnapshot.sample = atmosphereHalfIronSample;
+    atmosphereHalfIronSnapshot.balance.meanSurfaceTemperatureKelvin = 300.0;
+
+    const auto atmosphereRadiative = simulation::columnAtmosphere::evaluateAtmosphericRadiativeProperties(
+        atmosphereHalfIronColumns->atmosphere, gravityMetersPerSecondSquared, 300.0, expectedBareIronBasaltAlbedo);
+    const double expectedCombinedBondAlbedo =
+        std::clamp(1.0 - (1.0 - expectedBareIronBasaltAlbedo) * (1.0 - atmosphereRadiative.atmosphericShortwaveAlbedo),
+                   expectedBareIronBasaltAlbedo, std::max(expectedBareIronBasaltAlbedo, 0.72));
+    const double opticalDepth = atmosphereHalfIronColumns->atmosphere.infraredOpticalDepth;
+    const double infraredTransmission = std::exp(-std::min(std::max(opticalDepth, 0.0), 80.0));
+    const double expectedTaperedEmissivity =
+        expectedBareIronBasaltEmissivity * infraredTransmission +
+        simulation::columnAtmosphere::atmosphericPhotosphereReferenceEmissivity * (1.0 - infraredTransmission);
+    const double expectedEffectiveEmissivity =
+        std::max(1.0e-5, expectedTaperedEmissivity /
+                             std::max(atmosphereHalfIronColumns->atmosphere.greenhouseBlanketingFactor, 1.0));
+    const auto atmosphereFlowColumn =
+        surfaceFlowPatch::readAuthoritativeFlowColumnData(atmosphereHalfIronSnapshot, halfIronColumnIndex);
+    const double directEffectiveEmissivity = surfaceFlowPatch::computeEffectiveRadiativeEmissivity(
+        expectedBareIronBasaltEmissivity, atmosphereFlowColumn.greenhouseBlanketingFactor, opticalDepth);
+    const double flowCellEffectiveEmissivity = surfaceFlowPatch::computeEffectiveRadiativeEmissivity(
+        atmosphereFlowColumn.mixture.surfaceEmissivity, atmosphereFlowColumn.greenhouseBlanketingFactor);
+    if (!atmosphereFlowColumn.valid ||
+        !(atmosphereFlowColumn.mixture.surfaceAlbedo > atmosphereHalfIronColumns->atmosphere.effectiveBondAlbedo) ||
+        std::abs(atmosphereFlowColumn.mixture.surfaceAlbedo - expectedCombinedBondAlbedo) > 1.0e-12 ||
+        std::abs(atmosphereFlowColumn.mixture.surfaceEmissivity - expectedTaperedEmissivity) > 1.0e-12 ||
+        std::abs(directEffectiveEmissivity - expectedEffectiveEmissivity) > 1.0e-12 ||
+        std::abs(flowCellEffectiveEmissivity - expectedEffectiveEmissivity) > 1.0e-12) {
+        std::fprintf(stderr,
+                     "[FAIL] UnifiedSurfaceReliefTests: atmospheric radiative skin parity mismatch "
+                     "(albedo=%.6f expectedAlbedo=%.6f taperedEmissivity=%.6f expectedTapered=%.6f "
+                     "effectiveDirect=%.6f effectiveCell=%.6f expectedEffective=%.6f)\n",
+                     atmosphereFlowColumn.mixture.surfaceAlbedo, expectedCombinedBondAlbedo,
+                     atmosphereFlowColumn.mixture.surfaceEmissivity, expectedTaperedEmissivity,
+                     directEffectiveEmissivity, flowCellEffectiveEmissivity, expectedEffectiveEmissivity);
+        return false;
+    }
+
+    // (e) Day-Time crater gravity pass-through: buildPersistentBolideCraterEdit must forward local surface gravity into
+    // prepareObliqueCraterGeometry so peak-ring transition scales with planetary gravity instead of defaulting to
+    // Earth.
+    const auto speciesCatalog =
+        simulation::crustalImpacts::resolveBolideSpeciesCatalog(simulation::thermodynamics::defaultComponentLaws());
+    surfaceBolides::UpcomingBolideForecast lunarCraterForecast{};
+    lunarCraterForecast.eventIdentifier = 777U;
+    lunarCraterForecast.impactDirectionUnit = {0.0, 1.0, 0.0};
+    lunarCraterForecast.predictedCrater.centerDirectionY = 1.0F;
+    lunarCraterForecast.predictedCrater.rimRadiusMeters = 50'000.0F;
+    lunarCraterForecast.predictedCrater.excavationDepthMeters = 2'500.0F;
+    lunarCraterForecast.predictedCrater.rimHeightMeters = 800.0F;
+    lunarCraterForecast.predictedCrater.complexityBlend = 1.0F;
+    lunarCraterForecast.predictedCrater.impactAngleRadians = 0.78539816F;
+    constexpr double lunarGravityMetersPerSecondSquared = 1.62;
+    const auto lunarCraterEdit = surfaceBolides::buildPersistentBolideCraterEdit(
+        lunarCraterForecast, 1'737'400.0, 250.0, speciesCatalog, lunarGravityMetersPerSecondSquared);
+    const double expectedLunarPeakRingBlend =
+        simulation::crustalImpacts::computePeakRingBlend(100'000.0, lunarGravityMetersPerSecondSquared);
+    const double earthPeakRingBlend = simulation::crustalImpacts::computePeakRingBlend(100'000.0, 9.80665);
+    if (std::abs(lunarCraterEdit.preparedGeometry.preparedGravityMetersPerSecondSquared -
+                 lunarGravityMetersPerSecondSquared) > 1.0e-12 ||
+        std::abs(lunarCraterEdit.preparedGeometry.peakRingBlend - expectedLunarPeakRingBlend) > 1.0e-12 ||
+        !(earthPeakRingBlend > lunarCraterEdit.preparedGeometry.peakRingBlend + 0.5)) {
+        std::fprintf(stderr,
+                     "[FAIL] UnifiedSurfaceReliefTests: Day-Time crater gravity pass-through mismatch "
+                     "(preparedGravity=%.4f lunarPeakRing=%.6f expectedLunar=%.6f earthPeakRing=%.6f)\n",
+                     lunarCraterEdit.preparedGeometry.preparedGravityMetersPerSecondSquared,
+                     lunarCraterEdit.preparedGeometry.peakRingBlend, expectedLunarPeakRingBlend, earthPeakRingBlend);
+        return false;
+    }
+
+    return true;
+}
+
 } // namespace
 
 bool checkUnifiedSurfaceRelief() {
@@ -1939,7 +2226,8 @@ bool checkUnifiedSurfaceRelief() {
         return false;
     }
     return checkImpactCraterSamplerParityAndReconciliation(**snapshot) &&
-           checkSolidifiedBasaltCrustInheritanceAndParity(**snapshot) && checkLiquidSeismicAndHotWorldBolidePhysics();
+           checkSolidifiedBasaltCrustInheritanceAndParity(**snapshot) && checkLiquidSeismicAndHotWorldBolidePhysics() &&
+           checkBulkCrustPhaseAndRadiativeParity(**snapshot);
 }
 
 } // namespace derivean::engine::test

@@ -1851,14 +1851,13 @@ void checkDeepReviewPhysicsInvariants(int& failures) {
     state->lithosphereThicknessMeters[hotOrogenCell] = 55'000.0;
     state->felsicMassKilograms[hotOrogenCell] = 55'000.0 * felsicDensity * grid.cellAreasSquareMeters[hotOrogenCell];
     planetColumns::computeColumnIsostasy(*state);
-    const double oldOceanGpe =
-        planetColumns::computeColumnLithosphericGpeNewtonsPerMeter(*state, oldOceanCell, 1640.0, true);
+    const double oldOceanGpe = planetColumns::computeColumnLithosphericGpeNewtonsPerMeter(*state, oldOceanCell, 1640.0);
     const double youngRidgeGpe =
-        planetColumns::computeColumnLithosphericGpeNewtonsPerMeter(*state, youngRidgeCell, 1640.0, true);
+        planetColumns::computeColumnLithosphericGpeNewtonsPerMeter(*state, youngRidgeCell, 1640.0);
     const double matureCratonGpe =
-        planetColumns::computeColumnLithosphericGpeNewtonsPerMeter(*state, matureCratonCell, 1640.0, true);
+        planetColumns::computeColumnLithosphericGpeNewtonsPerMeter(*state, matureCratonCell, 1640.0);
     const double hotOrogenGpe =
-        planetColumns::computeColumnLithosphericGpeNewtonsPerMeter(*state, hotOrogenCell, 1640.0, true);
+        planetColumns::computeColumnLithosphericGpeNewtonsPerMeter(*state, hotOrogenCell, 1640.0);
     requireSimulationCondition(
         failures,
         (youngRidgeGpe - oldOceanGpe) > 1.5e12 && matureCratonGpe > youngRidgeGpe &&
@@ -3054,12 +3053,12 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
         stiffnessColumns->basaltThicknessMeters[0U] = 7'000.0;
         stiffnessColumns->felsicThicknessMeters[0U] = 40'000.0;
         const double analyticStiffness =
-            planetColumns::computeColumnCrustalGpeStiffnessNewtonsPerMeter(*stiffnessColumns, 0U, true);
+            planetColumns::computeColumnCrustalGpeStiffnessNewtonsPerMeter(*stiffnessColumns, 0U);
         auto evaluateAtScale = [&](double scale) {
             auto perturbed = *stiffnessColumns;
             perturbed.basaltThicknessMeters[0U] = 7'000.0 * scale;
             perturbed.felsicThicknessMeters[0U] = 40'000.0 * scale;
-            return planetColumns::computeColumnLithosphericGpeNewtonsPerMeter(perturbed, 0U, 1620.0, true);
+            return planetColumns::computeColumnLithosphericGpeNewtonsPerMeter(perturbed, 0U, 1620.0);
         };
         constexpr double perturbation = 1.0e-4;
         const double finiteDifferenceStiffness =

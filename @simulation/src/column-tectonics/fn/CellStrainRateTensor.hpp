@@ -1,4 +1,4 @@
-// Cohesive Killing-invariant spherical surface strain-rate & intact-weighted vorticity stencils (337 lines):
+// Cohesive Killing-invariant spherical surface strain-rate & intact-weighted vorticity stencils (336 lines):
 // caches static orthographic least-squares Gram inverses and edge-tangent shear projectors once per VoronoiSphereGrid
 // so intact plate interiors evaluate exact rigid-spin vorticity and edge transform shear with zero trig, zero sqrt,
 // and zero per-pass 2x2 matrix inversion while preserving machine-precision Killing invariance on S^2.

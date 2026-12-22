@@ -1,6 +1,6 @@
-// Cohesive static & dynamic surface chunk LRU geometry cache (662 lines): owns identity synchronization,
-// selective live bolide & seismic invalidation, atomic cascade-version tile-footprint invalidation, lockstep
-// display-time temporal heightfield cross-fading, dynamic flow base caching, and memory-bounded LRU eviction.
+// Cohesive static & dynamic surface chunk LRU geometry cache (642 lines): owns identity synchronization,
+// selective live bolide & seismic invalidation, lockstep display-time temporal heightfield cross-fading,
+// dynamic flow base caching, and memory-bounded LRU eviction.
 #include "surface-chunk-cache/service/SurfaceChunkGeometryCache.hpp"
 
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
@@ -9,7 +9,6 @@
 #include "surface-chunk-cache/fn/BakePlanetarySurfaceChunk.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
 #include "surface-chunk-cache/fn/BlendHeightfieldChunkTransition.hpp"
-#include "surface-chunk-cache/fn/CheckWarmRegionalCascade.hpp"
 #include "surface-chunk-cache/fn/EvaluateChunkMagmaCrust.hpp"
 #include "surface-chunk-cache/fn/EvaluateDynamicFlowChunk.hpp"
 #include "surface-chunk-cache/fn/EvictLeastRecentlyUsed.hpp"
@@ -383,8 +382,6 @@ void SurfaceChunkGeometryCache::resolveStaticChunks(std::span<const glm::vec4> s
         relief != nullptr && relief->planetaryCells && hasValidPlanetarySurfaceRelief(*relief->planetaryCells)
             ? &*relief->planetaryCells
             : nullptr;
-    const bool usesRegionalCascade = planetaryUsesRegionalCascade(planetary);
-    const bool highSpeedFlight = isHighSpeedRegionalCascadeFlight(explorer);
     const bool hasLiveBolideCraters =
         relief != nullptr && engine::surfaceBolides::hasActiveLiveBolideCraters(relief->liveBolideCraters.get());
     const bool hasLiveSeismicEdits =
@@ -400,96 +397,79 @@ void SurfaceChunkGeometryCache::resolveStaticChunks(std::span<const glm::vec4> s
     remeshedCountOut = 0U;
     lastFrameTransitionUpdatedCount_ = 0U;
 
-    constexpr std::size_t maximumConsistencyPasses = 4U;
     constexpr std::size_t maximumStaggeredMagmaCrustRefreshesPerFrame = 24U;
     std::vector<glm::vec4> missingChunks;
     std::vector<SurfaceChunkCacheKey> missingKeys;
     std::vector<std::size_t> staleMagmaChunkIndices;
-    for (std::size_t passIndex = 0U; passIndex < maximumConsistencyPasses; ++passIndex) {
-        const std::uint64_t snapshotCascadeVersion = 0U;
-        missingChunks.clear();
-        missingKeys.clear();
-        staleMagmaChunkIndices.clear();
-        for (std::size_t chunkIndex = 0U; chunkIndex < staticChunks.size(); ++chunkIndex) {
-            const glm::vec4 chunk = staticChunks[chunkIndex];
-            const SurfaceChunkCacheKey key = makeSurfaceChunkCacheKey(chunk);
-            auto iterator = staticEntries_.find(key);
-            const bool needsRebuild =
-                iterator == staticEntries_.end() ||
-                regionalCascadeFootprintRequiresRebuild(
-                    planetary, highSpeedFlight, snapshotCascadeVersion, iterator->second.touchedCascadeTileKeys,
-                    iterator->second.bakedCascadeVersion, iterator->second.bakedCascadePresenceHash,
-                    iterator->second.bakedWithNonBlockingFallback);
-            if (needsRebuild) {
-                missingChunks.push_back(chunk);
-                missingKeys.push_back(key);
-            } else if (passIndex == 0U && magmaCrustContext.enabled && iterator->second.bakedWithMagmaCrust &&
-                       iterator->second.bakedMagmaCrustEpoch !=
-                           computeStaticChunkMagmaCrustEpoch(chunk.z, magmaCrustContext.elapsedSeconds)) {
-                staleMagmaChunkIndices.push_back(chunkIndex);
-            }
+    for (std::size_t chunkIndex = 0U; chunkIndex < staticChunks.size(); ++chunkIndex) {
+        const glm::vec4 chunk = staticChunks[chunkIndex];
+        const SurfaceChunkCacheKey key = makeSurfaceChunkCacheKey(chunk);
+        auto iterator = staticEntries_.find(key);
+        if (iterator == staticEntries_.end()) {
+            missingChunks.push_back(chunk);
+            missingKeys.push_back(key);
+        } else if (magmaCrustContext.enabled && iterator->second.bakedWithMagmaCrust &&
+                   iterator->second.bakedMagmaCrustEpoch !=
+                       computeStaticChunkMagmaCrustEpoch(chunk.z, magmaCrustContext.elapsedSeconds)) {
+            staleMagmaChunkIndices.push_back(chunkIndex);
         }
-        if (!staleMagmaChunkIndices.empty()) {
-            std::ranges::sort(staleMagmaChunkIndices, [&](std::size_t firstIndex, std::size_t secondIndex) noexcept {
-                return staticChunks[firstIndex].z < staticChunks[secondIndex].z;
-            });
-            const std::size_t refreshLimit =
-                std::min(staleMagmaChunkIndices.size(), maximumStaggeredMagmaCrustRefreshesPerFrame);
-            for (std::size_t slot = 0U; slot < refreshLimit; ++slot) {
-                const glm::vec4 chunk = staticChunks[staleMagmaChunkIndices[slot]];
-                missingChunks.push_back(chunk);
-                missingKeys.push_back(makeSurfaceChunkCacheKey(chunk));
-            }
+    }
+    if (!staleMagmaChunkIndices.empty()) {
+        std::ranges::sort(staleMagmaChunkIndices, [&](std::size_t firstIndex, std::size_t secondIndex) noexcept {
+            return staticChunks[firstIndex].z < staticChunks[secondIndex].z;
+        });
+        const std::size_t refreshLimit =
+            std::min(staleMagmaChunkIndices.size(), maximumStaggeredMagmaCrustRefreshesPerFrame);
+        for (std::size_t slot = 0U; slot < refreshLimit; ++slot) {
+            const glm::vec4 chunk = staticChunks[staleMagmaChunkIndices[slot]];
+            missingChunks.push_back(chunk);
+            missingKeys.push_back(makeSurfaceChunkCacheKey(chunk));
         }
+    }
 
-        if (!missingChunks.empty()) {
-            remeshedCountOut += missingChunks.size();
-            std::vector<CachedSurfaceChunkGeometry> builtChunks(missingChunks.size());
-            if (uniformPlanet) {
-                const glm::vec3 uniformAlbedo = planetary != nullptr ? readPlanetaryCellMatteAlbedoRgb(*planetary, 0U)
-                                                                     : defaultMatteSurfaceAlbedoRgb;
-                const SampledSurfaceCell uniformCell{
-                    .column = planetary != nullptr ? planetary->cellColumns.front()
-                              : relief != nullptr  ? relief->reference
-                                                   : SurfaceVoxelColumn{},
-                    .surfaceTemperatureKelvin =
-                        planetary != nullptr ? readPlanetaryCellTemperatureKelvin(*planetary, 0U) : 0.0f,
-                    .matteAlbedoRgb = uniformAlbedo,
-                    .packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(uniformAlbedo),
-                };
-                for (std::size_t index = 0U; index < missingChunks.size(); ++index) {
-                    bakeUniformSurfaceChunk(builtChunks[index], missingChunks[index], uniformCell);
-                }
-            } else {
-                // Schedule coarsest (slowest) chunks first (LPT) so worker tails stay balanced on reanchor spikes
-                // while still writing each output to its deterministic chunkIndex slot.
-                std::vector<std::size_t> scheduledIndices(missingChunks.size());
-                for (std::size_t slot = 0U; slot < missingChunks.size(); ++slot) {
-                    scheduledIndices[slot] = slot;
-                }
-                if (missingChunks.size() >= 8U) {
-                    std::ranges::sort(scheduledIndices, [&](std::size_t firstIndex, std::size_t secondIndex) noexcept {
-                        return missingChunks[firstIndex].z > missingChunks[secondIndex].z;
-                    });
-                }
-                runParallelChunkRange(scheduledIndices.size(), workQueue, [&](std::size_t slot) {
-                    const std::size_t chunkIndex = scheduledIndices[slot];
-                    const SurfaceChunkSampling sampling = planSurfaceChunkSampling(
-                        missingChunks[chunkIndex], *relief, *planetary, explorer, radiusMeters, true);
-                    bakePlanetarySurfaceChunk(builtChunks[chunkIndex], sampling, *relief, *planetary, explorer,
-                                              radiusMeters, true);
-                    tagBakedIncandescentLiveOverlays(builtChunks[chunkIndex], missingKeys[chunkIndex], *relief,
-                                                     explorer, radiusMeters, hasLiveBolideCraters, hasLiveSeismicEdits);
+    if (!missingChunks.empty()) {
+        remeshedCountOut = missingChunks.size();
+        std::vector<CachedSurfaceChunkGeometry> builtChunks(missingChunks.size());
+        if (uniformPlanet) {
+            const glm::vec3 uniformAlbedo =
+                planetary != nullptr ? readPlanetaryCellMatteAlbedoRgb(*planetary, 0U) : defaultMatteSurfaceAlbedoRgb;
+            const SampledSurfaceCell uniformCell{
+                .column = planetary != nullptr ? planetary->cellColumns.front()
+                          : relief != nullptr  ? relief->reference
+                                               : SurfaceVoxelColumn{},
+                .surfaceTemperatureKelvin =
+                    planetary != nullptr ? readPlanetaryCellTemperatureKelvin(*planetary, 0U) : 0.0f,
+                .matteAlbedoRgb = uniformAlbedo,
+                .packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(uniformAlbedo),
+            };
+            for (std::size_t index = 0U; index < missingChunks.size(); ++index) {
+                bakeUniformSurfaceChunk(builtChunks[index], missingChunks[index], uniformCell);
+            }
+        } else {
+            // Schedule coarsest (slowest) chunks first (LPT) so worker tails stay balanced on reanchor spikes
+            // while still writing each output to its deterministic chunkIndex slot.
+            std::vector<std::size_t> scheduledIndices(missingChunks.size());
+            for (std::size_t slot = 0U; slot < missingChunks.size(); ++slot) {
+                scheduledIndices[slot] = slot;
+            }
+            if (missingChunks.size() >= 8U) {
+                std::ranges::sort(scheduledIndices, [&](std::size_t firstIndex, std::size_t secondIndex) noexcept {
+                    return missingChunks[firstIndex].z > missingChunks[secondIndex].z;
                 });
             }
-
-            const std::uint64_t afterBakeVersion = 0U;
-            commitRebuiltStaticChunks(missingChunks, missingKeys, builtChunks, explorer, radiusMeters,
-                                      usesRegionalCascade, highSpeedFlight, afterBakeVersion);
-            evictStaticEntriesIfNeeded();
+            runParallelChunkRange(scheduledIndices.size(), workQueue, [&](std::size_t slot) {
+                const std::size_t chunkIndex = scheduledIndices[slot];
+                const SurfaceChunkSampling sampling = planSurfaceChunkSampling(
+                    missingChunks[chunkIndex], *relief, *planetary, explorer, radiusMeters, true);
+                bakePlanetarySurfaceChunk(builtChunks[chunkIndex], sampling, *relief, *planetary, explorer,
+                                          radiusMeters, true);
+                tagBakedIncandescentLiveOverlays(builtChunks[chunkIndex], missingKeys[chunkIndex], *relief, explorer,
+                                                 radiusMeters, hasLiveBolideCraters, hasLiveSeismicEdits);
+            });
         }
 
-        break;
+        commitRebuiltStaticChunks(missingChunks, missingKeys, builtChunks, explorer, radiusMeters, false, false, 0U);
+        evictStaticEntriesIfNeeded();
     }
 
     for (const glm::vec4 chunk : staticChunks) {

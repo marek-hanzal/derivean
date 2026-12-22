@@ -1,5 +1,5 @@
 // Cohesive parallel Bird (1991) lower-crustal Poiseuille gravitational spreading & Culling (1960) / Flemings & Jordan
-// (1989) atmosphere-gated base-level continental denudation owner (478 lines): evaluates per-cell exact 1D Dirichlet
+// (1989) atmosphere-gated base-level continental denudation owner (425 lines): evaluates per-cell exact 1D Dirichlet
 // Arrhenian Moho diffusivity, Molnar & Lyon-Caen brittle support, separate denudation vs. lower-crustal excess
 // channels (C^infinity continuous as P -> 0+), and smooth continuous continental pocket enclosure once per column,
 // emitting strictly mass- and keel-conserving, bitwise-deterministic signed edge felsic transfers via compact geometry
@@ -10,6 +10,7 @@
 #include "column-tectonics/fn/CompactTectonicsGeometry.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnGeotherm.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
@@ -129,24 +130,17 @@ namespace detail {
         const double candidateLowerCrustExcess = std::max(0.0, felsicThickness - supportedThickness);
         const double ductileChannel = std::max(0.0, felsicThickness - support.brittleCrustThicknessMeters);
         if (candidateLowerCrustExcess > 0.0 && ductileChannel > 0.0) {
-            const double thermalLid = std::max(columns.lithosphereThicknessMeters[columnIndex] +
-                                                   columns.cratonicKeelThicknessMeters[columnIndex],
-                                               1000.0);
-            const double mohoFraction = std::clamp(felsicThickness / thermalLid, 0.0, 1.0);
+            const double thermalLidMeters =
+                columns.lithosphereThicknessMeters[columnIndex] + columns.cratonicKeelThicknessMeters[columnIndex];
+            const double totalCrustThickness = felsicThickness + columns.basaltThicknessMeters[columnIndex];
             const double surfaceTemperature = columns.surfaceTemperatureKelvin[columnIndex];
-            const double conductiveMoho =
-                surfaceTemperature +
-                mohoFraction * std::max(0.0, columns.mantleTemperatureKelvin[columnIndex] - surfaceTemperature);
-            const double radiogenicSelfHeating =
-                ((bulkContinentalRadiogenicHeatProductionWattsPerCubicMeter * felsicThickness * felsicThickness) /
-                 (2.0 * continentalCrustThermalConductivityWattsPerMeterKelvin)) *
-                (1.0 - mohoFraction);
-            const double mohoTemperature =
-                std::min(columns.mantleTemperatureKelvin[columnIndex], conductiveMoho + radiogenicSelfHeating);
+            const double mohoTemperature = planetColumns::computeColumnMohoTemperatureKelvin(
+                surfaceTemperature, columns.mantleTemperatureKelvin[columnIndex], felsicThickness, totalCrustThickness,
+                thermalLidMeters);
             const double lowerCrustViscosity = computeLowerCrustFelsicViscosityPascalSeconds(mohoTemperature);
 
             const double thermalGradient =
-                std::max((mohoTemperature - surfaceTemperature) / std::max(felsicThickness, 1000.0), 1.0e-3);
+                std::max((mohoTemperature - surfaceTemperature) / std::max(totalCrustThickness, 1000.0), 1.0e-3);
             const double rawEFolding =
                 (material::universalGasConstantJoulesPerMoleKelvin * mohoTemperature * mohoTemperature) /
                 (lowerCrustActivationEnergyJoulesPerMole * thermalGradient);
@@ -186,18 +180,6 @@ namespace detail {
         .effectiveExcessOrogenMeters = effectiveExcessOrogenMeters,
         .totalDiffusivitySquareMetersPerSecond = totalDiffusivity,
     };
-}
-
-// Compatibility scalar summary delegating to computeColumnLowerCrustSpreadingProperties with smooth P -> 0+ continuity.
-[[nodiscard]] inline bool evaluateColumnLowerCrustSpreadingMetrics(
-    const planetColumns::PlanetColumns& columns, std::uint32_t columnIndex, double gravity,
-    double felsicBuoyancyDensity, double felsicFactor, double& outExcessOrogenMeters,
-    double& outBaseDiffusivitySquareMetersPerSecond) noexcept {
-    const auto properties =
-        computeColumnLowerCrustSpreadingProperties(columns, columnIndex, gravity, felsicBuoyancyDensity, felsicFactor);
-    outExcessOrogenMeters = properties.effectiveExcessOrogenMeters;
-    outBaseDiffusivitySquareMetersPerSecond = properties.totalDiffusivitySquareMetersPerSecond;
-    return properties.effectiveExcessOrogenMeters > 0.0 && properties.totalDiffusivitySquareMetersPerSecond > 0.0;
 }
 
 // Evaluates a C^1-continuous continental enclosure weight in [0, 1] for intermontane/foreland pockets: smoothly 1.0
@@ -269,41 +251,6 @@ namespace detail {
         lowerCrustDiffusivity * std::min(absoluteDifference, cellLowerCrustExcessMeters[donor]);
     const double rawMass = continentalConfinement * (denudationFluxRate + lowerCrustFluxRate) *
                            edgeMetrics.edgeLengthOverCenterDistance * substepDuration * felsicDensity;
-    return firstIsDonor ? rawMass : -rawMass;
-}
-
-// Compatibility overload evaluating raw signed spreading mass transfer from combined effective excess and diffusivity.
-[[nodiscard]] inline double evaluateEdgeRawLowerCrustSpreadingMassKilograms(
-    const planetColumns::PlanetColumns& columns, const CompactEdgeMetrics& edgeMetrics,
-    std::span<const double> cellExcessOrogenThicknessMeters,
-    std::span<const double> cellBaseDiffusivitySquareMetersPerSecond, double substepDuration,
-    std::span<const double> cellTrappedBasinEnclosureWeight = {}) noexcept {
-    constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
-    const std::uint32_t first = edgeMetrics.firstCellIndex;
-    const std::uint32_t second = edgeMetrics.secondCellIndex;
-    const double felsicDifference = columns.felsicThicknessMeters[first] - columns.felsicThicknessMeters[second];
-    const double absoluteDifference = std::abs(felsicDifference);
-    if (!(absoluteDifference > 1.0)) {
-        return 0.0;
-    }
-    const bool firstIsDonor = felsicDifference > 0.0;
-    const std::uint32_t donor = firstIsDonor ? first : second;
-    const std::uint32_t receiver = firstIsDonor ? second : first;
-    const double donorExcess = cellExcessOrogenThicknessMeters[donor];
-    if (!(donorExcess > 0.0)) {
-        return 0.0;
-    }
-    const double enclosureWeight =
-        receiver < cellTrappedBasinEnclosureWeight.size() ? cellTrappedBasinEnclosureWeight[receiver] : 0.0;
-    const double continentalConfinement =
-        detail::computeReceiverContinentalConfinement(columns.felsicThicknessMeters[receiver], enclosureWeight);
-    if (!(continentalConfinement > 0.0)) {
-        return 0.0;
-    }
-    const double diffusivity = continentalConfinement * cellBaseDiffusivitySquareMetersPerSecond[donor];
-    const double drivingDrop = std::min(absoluteDifference, donorExcess);
-    const double rawMass =
-        diffusivity * drivingDrop * edgeMetrics.edgeLengthOverCenterDistance * substepDuration * felsicDensity;
     return firstIsDonor ? rawMass : -rawMass;
 }
 

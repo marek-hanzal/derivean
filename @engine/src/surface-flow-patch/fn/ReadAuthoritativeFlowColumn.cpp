@@ -1,11 +1,14 @@
 #include "surface-flow-patch/fn/ReadAuthoritativeFlowColumn.hpp"
 
+#include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnCrustProperties.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
+#include "surface-flow-patch/fn/SolveTwoLayerThermalCell.hpp"
 #include "surface-relief/fn/ReadSurfaceColumnProperties.hpp"
 #include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
+#include "thermodynamics/constant/MaterialEquationsOfState.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -27,42 +30,65 @@ AuthoritativeFlowColumnData readAuthoritativeFlowColumnData(const planetRun::Sna
 
     const auto& basalt = simulation::thermodynamics::basaltEquationOfState;
     const auto& felsic = simulation::thermodynamics::felsicEquationOfState;
+    const auto& iron = simulation::thermodynamics::ironEquationOfState;
     const auto surfaceProperties = surfaceExplorer::readSurfaceColumnProperties(planetSnapshot, columnIndex);
     const auto bulkCrust = simulation::planetColumns::computeColumnCrustBulkProperties(*columns, columnIndex);
     const double crustThicknessMeters = std::max(1.0, bulkCrust.totalThicknessMeters);
-    const double silicateLiquidFraction = std::clamp(columns->surfaceLiquidFraction[columnIndex], 0.0, 1.0);
-    const double silicateLiquidMassKilograms = bulkCrust.silicateMassKilograms * silicateLiquidFraction;
     const double bulkLiquidMassFraction =
-        bulkCrust.totalMassKilograms > 0.0
-            ? std::clamp(silicateLiquidMassKilograms / bulkCrust.totalMassKilograms, 0.0, 1.0)
-            : 0.0;
-    const double cellAreaSquareMeters = std::max(columns->grid->cellAreasSquareMeters[columnIndex], 1.0);
-    const double silicateVolumeCubicMeters = (columns->basaltMassKilograms[columnIndex] /
-                                              simulation::planetColumns::referenceBasaltDensityKilogramsPerCubicMeter) +
-                                             (columns->felsicMassKilograms[columnIndex] /
-                                              simulation::planetColumns::referenceFelsicDensityKilogramsPerCubicMeter);
-    const double silicateThicknessMeters = silicateVolumeCubicMeters / cellAreaSquareMeters;
-    const double silicateDensityKilogramsPerCubicMeter =
-        silicateVolumeCubicMeters > 0.0 ? (bulkCrust.silicateMassKilograms / silicateVolumeCubicMeters)
-                                        : simulation::planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
-    const auto crustPhase = simulation::planetColumns::computeCrustPhaseProperties(bulkCrust.felsicMassFraction,
-                                                                                   bulkCrust.ironMassFraction);
-    const double availableLiquidDepth = silicateLiquidFraction > basalt.meltPercolationThreshold
-                                            ? (silicateThicknessMeters * silicateLiquidFraction)
+        bulkCrust.totalMassKilograms > 0.0 ? std::clamp(columns->surfaceLiquidFraction[columnIndex], 0.0, 1.0) : 0.0;
+    const double bulkLiquidMassKilograms = bulkCrust.totalMassKilograms * bulkLiquidMassFraction;
+    const double felsicMassFraction = bulkCrust.felsicMassFraction;
+    const double ironMassFraction = bulkCrust.ironMassFraction;
+    const double basaltMassFraction = std::max(0.0, 1.0 - felsicMassFraction - ironMassFraction);
+    const auto crustPhase =
+        simulation::planetColumns::computeCrustPhaseProperties(felsicMassFraction, ironMassFraction);
+    const double availableLiquidDepth = bulkLiquidMassFraction > basalt.meltPercolationThreshold
+                                            ? (bulkCrust.totalThicknessMeters * bulkLiquidMassFraction)
                                             : 0.0;
     const bool atmosphereActive = columns->parameters.enableAtmosphere &&
                                   std::isfinite(columns->atmosphere.surfacePressurePascals) &&
                                   columns->atmosphere.surfacePressurePascals > 0.0;
-    const double bareSurfaceBondAlbedo = (1.0 - bulkCrust.felsicSilicateFraction) * basalt.surfaceBondAlbedo +
-                                         bulkCrust.felsicSilicateFraction * felsic.surfaceBondAlbedo;
-    const double effectiveSurfaceBondAlbedo =
-        (atmosphereActive && std::isfinite(columns->atmosphere.effectiveBondAlbedo))
-            ? std::clamp(columns->atmosphere.effectiveBondAlbedo, 0.0, 1.0)
-            : bareSurfaceBondAlbedo;
+    const double bareSurfaceBondAlbedo =
+        std::clamp(basaltMassFraction * basalt.surfaceBondAlbedo + felsicMassFraction * felsic.surfaceBondAlbedo +
+                       ironMassFraction * iron.surfaceBondAlbedo,
+                   0.0, 1.0);
+    double effectiveSurfaceBondAlbedo = bareSurfaceBondAlbedo;
+    double atmosphericInfraredOpticalDepth = 0.0;
+    if (atmosphereActive) {
+        if (columns->atmosphere.totalAtmosphericGasMassKilograms() > 0.0) {
+            const double atmosphereTemperatureKelvin =
+                (std::isfinite(planetSnapshot.balance.meanSurfaceTemperatureKelvin) &&
+                 planetSnapshot.balance.meanSurfaceTemperatureKelvin > 0.0)
+                    ? planetSnapshot.balance.meanSurfaceTemperatureKelvin
+                    : columns->surfaceTemperatureKelvin[columnIndex];
+            const auto radiative = simulation::columnAtmosphere::evaluateAtmosphericRadiativeProperties(
+                columns->atmosphere, gravityMagnitude, atmosphereTemperatureKelvin, bareSurfaceBondAlbedo);
+            const double atmosphericShortwaveAlbedo = std::clamp(radiative.atmosphericShortwaveAlbedo, 0.0, 1.0);
+            effectiveSurfaceBondAlbedo =
+                std::clamp(1.0 - (1.0 - bareSurfaceBondAlbedo) * (1.0 - atmosphericShortwaveAlbedo),
+                           bareSurfaceBondAlbedo, std::max(bareSurfaceBondAlbedo, 0.72));
+            atmosphericInfraredOpticalDepth = (std::isfinite(columns->atmosphere.infraredOpticalDepth) &&
+                                               columns->atmosphere.infraredOpticalDepth > 0.0)
+                                                  ? columns->atmosphere.infraredOpticalDepth
+                                                  : std::max(0.0, radiative.infraredOpticalDepth);
+        } else {
+            if (std::isfinite(columns->atmosphere.effectiveBondAlbedo)) {
+                effectiveSurfaceBondAlbedo = std::clamp(columns->atmosphere.effectiveBondAlbedo, bareSurfaceBondAlbedo,
+                                                        std::max(bareSurfaceBondAlbedo, 0.72));
+            }
+            if (std::isfinite(columns->atmosphere.infraredOpticalDepth)) {
+                atmosphericInfraredOpticalDepth = std::max(0.0, columns->atmosphere.infraredOpticalDepth);
+            }
+        }
+    }
     const double greenhouseBlanketingFactor =
         (atmosphereActive && std::isfinite(columns->atmosphere.greenhouseBlanketingFactor))
             ? std::max(columns->atmosphere.greenhouseBlanketingFactor, 1.0)
             : 1.0;
+    const double radiatingSurfaceEmissivity =
+        atmosphereActive ? computeAtmosphereTaperedSurfaceEmissivity(surfaceProperties.surfaceThermalEmissivity,
+                                                                     atmosphericInfraredOpticalDepth)
+                         : surfaceProperties.surfaceThermalEmissivity;
 
     columnData.elevationMeters = columns->elevationMeters[columnIndex];
     columnData.temperatureKelvin = columns->crustTemperatureKelvin[columnIndex];
@@ -81,13 +107,15 @@ AuthoritativeFlowColumnData readAuthoritativeFlowColumnData(const planetRun::Sna
     columnData.globalTangentVelocityMetersPerSecond = {0.0, 0.0, 0.0};
     columnData.matteAlbedoRgb = surfaceProperties.matteAlbedoRgb;
 
-    // Mobile surface-flow mass, liquid inventory, and density track the percolating silicate phase, while specific
-    // heat, latent heat, and solidus/liquidus temperatures inherit the full bulk crustPhase (including
-    // ironMassFraction) so local thermal evolution stays consistent with the authoritative PlanetColumns enthalpy law.
+    // Bulk crustal mass, volume, liquid inventory, density, conductivity, and phase properties inherit the full bulk
+    // crust (basalt + felsic + metallic iron) so local thermal and mobile-layer evolution match PlanetColumns enthalpy,
+    // BuildAuthoritativeCrustalReliefData, and InterpolateAuthoritativeFlowColumn consistently.
     auto& mixture = columnData.mixture;
-    mixture.totalMassKilograms = bulkCrust.silicateMassKilograms;
-    mixture.liquidMassKilograms = silicateLiquidMassKilograms;
-    mixture.densityKilogramsPerCubicMeter = silicateDensityKilogramsPerCubicMeter;
+    mixture.totalMassKilograms = bulkCrust.totalMassKilograms;
+    mixture.totalVolumeCubicMeters = bulkCrust.totalVolumeCubicMeters;
+    mixture.liquidMassKilograms = bulkLiquidMassKilograms;
+    mixture.liquidVolumeCubicMeters = bulkCrust.totalVolumeCubicMeters * bulkLiquidMassFraction;
+    mixture.densityKilogramsPerCubicMeter = bulkCrust.bulkDensityKilogramsPerCubicMeter;
     mixture.specificHeatCapacityJoulesPerKilogramKelvin = crustPhase.specificHeatJoulesPerKilogramKelvin;
     mixture.latentHeatOfFusionJoulesPerKilogram = crustPhase.latentHeatJoulesPerKilogram;
     mixture.firstMeltSolidusTemperatureKelvin = crustPhase.solidusTemperatureKelvin;
@@ -96,8 +124,11 @@ AuthoritativeFlowColumnData readAuthoritativeFlowColumnData(const planetRun::Sna
     mixture.liquidViscosityPascalSeconds = basalt.liquidViscosityPascalSeconds;
     mixture.solidReferenceViscosityPascalSeconds = basalt.solidReferenceViscosityPascalSeconds;
     mixture.meltPercolationThreshold = basalt.meltPercolationThreshold;
-    mixture.thermalConductivityWattsPerMeterKelvin = basalt.thermalConductivityWattsPerMeterKelvin;
-    mixture.surfaceEmissivity = surfaceProperties.surfaceThermalEmissivity;
+    mixture.thermalConductivityWattsPerMeterKelvin =
+        basaltMassFraction * basalt.thermalConductivityWattsPerMeterKelvin +
+        felsicMassFraction * felsic.thermalConductivityWattsPerMeterKelvin +
+        ironMassFraction * iron.thermalConductivityWattsPerMeterKelvin;
+    mixture.surfaceEmissivity = radiatingSurfaceEmissivity;
     mixture.surfaceAlbedo = effectiveSurfaceBondAlbedo;
     columnData.valid = true;
     return columnData;

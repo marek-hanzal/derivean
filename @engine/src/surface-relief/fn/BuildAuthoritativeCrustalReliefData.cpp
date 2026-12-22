@@ -1,4 +1,4 @@
-// Cohesive authoritative 2D column-to-surface-relief extractor and 2-slot weak-owner cache (302 lines): projects
+// Cohesive authoritative 2D column-to-surface-relief extractor and 2-slot weak-owner cache (291 lines): projects
 // PlanetColumns elevations, temperatures, matte basalt/felsic albedos, molten mobility fields, continuous solidified
 // basalt retention weights, and impact crater spatial indices in parallel deterministic chunks.
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
@@ -137,12 +137,9 @@ AuthoritativeCrustalReliefData buildAuthoritativeCrustalReliefData(const planetR
                     simulation::planetColumns::computeColumnCrustBulkProperties(columns, columnIndex);
                 const auto phase = simulation::planetColumns::computeCrustPhaseProperties(bulkCrust.felsicMassFraction,
                                                                                           bulkCrust.ironMassFraction);
-                const double silicateLiquidFraction = std::clamp(columns.surfaceLiquidFraction[columnIndex], 0.0, 1.0);
                 const double bulkLiquidMassFraction =
                     bulkCrust.totalMassKilograms > 0.0
-                        ? std::clamp((bulkCrust.silicateMassKilograms * silicateLiquidFraction) /
-                                         bulkCrust.totalMassKilograms,
-                                     0.0, 1.0)
+                        ? std::clamp(columns.surfaceLiquidFraction[columnIndex], 0.0, 1.0)
                         : 0.0;
 
                 data.cellElevationsMeters[columnIndex] = elevation;
@@ -159,17 +156,9 @@ AuthoritativeCrustalReliefData buildAuthoritativeCrustalReliefData(const planetR
                 data.cellSolidusTemperaturesKelvin[columnIndex] = static_cast<float>(phase.solidusTemperatureKelvin);
                 data.cellLiquidusTemperaturesKelvin[columnIndex] = static_cast<float>(phase.liquidusTemperatureKelvin);
 
-                if (silicateLiquidFraction > simulation::planetColumns::crustMeltPercolationThreshold) {
-                    const double cellAreaSquareMeters = std::max(grid.cellAreasSquareMeters[columnIndex], 1.0);
-                    const double silicateThicknessMeters =
-                        (columns.basaltMassKilograms[columnIndex] /
-                         (simulation::planetColumns::referenceBasaltDensityKilogramsPerCubicMeter *
-                          cellAreaSquareMeters)) +
-                        (columns.felsicMassKilograms[columnIndex] /
-                         (simulation::planetColumns::referenceFelsicDensityKilogramsPerCubicMeter *
-                          cellAreaSquareMeters));
-                    data.cellMobileFluidDepthMeters[columnIndex] =
-                        static_cast<float>(std::clamp(silicateThicknessMeters * silicateLiquidFraction, 0.0, 200.0));
+                if (bulkLiquidMassFraction > simulation::planetColumns::crustMeltPercolationThreshold) {
+                    data.cellMobileFluidDepthMeters[columnIndex] = static_cast<float>(
+                        std::clamp(bulkCrust.totalThicknessMeters * bulkLiquidMassFraction, 0.0, 200.0));
                     data.cellHasNearbyMoltenFluid[columnIndex] = 1U;
                     localAnyMolten = 1U;
                 }
