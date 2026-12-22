@@ -1,4 +1,4 @@
-// Cohesive PlanetControl application controller (279 lines): declares authoritative planet run lifecycle,
+// Cohesive PlanetControl application controller (262 lines): declares authoritative planet run lifecycle,
 // orbital/flat-map navigation, 3D surface exploration, local surface flow, live bolides, and physical seismics.
 #pragma once
 
@@ -115,6 +115,8 @@ class PlanetControl final {
     [[nodiscard]] Result setSurfaceLiveTimePlaying(bool playing);
     [[nodiscard]] Result toggleSurfaceLiveTime();
     [[nodiscard]] Result stepSurfaceLiveTime(double deltaSeconds);
+    [[nodiscard]] Result stepSurfaceDayTimeJumpPreset(int deltaSteps);
+    [[nodiscard]] Result jumpSurfaceDayTime();
     [[nodiscard]] Result stepSurfaceMotion(const engine::surfaceExplorer::SurfaceMotion& motion, double deltaSeconds);
 
     [[nodiscard]] bool surfaceActive() const noexcept {

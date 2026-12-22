@@ -1,7 +1,9 @@
-// Cohesive 3D surface controls and in-game map test (315 lines): double-click landing, compact HUD altitude
-// and planet-center radial distance telemetry, flight/look controls, 2:1 map teleport, and Home/Help overlays.
+// Cohesive 3D surface controls and in-game map test (474 lines): double-click landing, compact HUD altitude
+// and planet-center radial distance telemetry, flight/look controls, Day-Time jump controls, 2:1 map teleport, and
+// Home/Help overlays.
 #include "camera/fn/OrbitalGlobeConstants.hpp"
 #include "planet-surface/schema/SurfaceFlashlightMode.hpp"
+#include "sample-time/fn/SampleTimeOperations.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "ui/DesktopUiTestHelpers.hpp"
 
@@ -113,8 +115,165 @@ bool verifySurfaceControlsAndMapInteractions(render::device::GraphicsDevice& gra
     sendKeyDown(desktop, SDLK_P, SDL_KMOD_NONE, SDL_SCANCODE_P);
     sendKeyUp(desktop, SDLK_P, SDL_SCANCODE_P);
     if (!scene.planet.surfaceState().liveTimePlaying || !drawTestFrame(graphics, desktop, scene) ||
-        desktop.document()->GetElementById("localTerrainStatus")->GetInnerRML().find("LIVE") == std::string::npos) {
-        return fail("Second P did not resume Live Day-Time and display LIVE in HUD.");
+        desktop.document()->GetElementById("localTerrainStatus")->GetInnerRML().find("LIVE") == std::string::npos ||
+        desktop.document()->GetElementById("localTerrainStatus")->GetInnerRML().find("T +15m") == std::string::npos) {
+        return fail("Second P did not resume Live Day-Time and display LIVE · T +15m in HUD.");
+    }
+    // 4b. , / . cycle 3D Day-Time jump presets [1m, 5m, 10m, 15m, 30m, 1h, 6h] with clamping; T auto-enters Day-Time
+    //     and advances authoritative Day-Time by the selected jump (carrying localElapsedSeconds cleanly).
+    for (const std::size_t expectedIndex : {2U, 1U, 0U, 0U}) {
+        sendKeyDown(desktop, SDLK_COMMA, SDL_KMOD_NONE, SDL_SCANCODE_COMMA);
+        sendKeyUp(desktop, SDLK_COMMA, SDL_SCANCODE_COMMA);
+        if (scene.planet.surfaceState().dayTimeJumpPresetIndex != expectedIndex) {
+            return fail("Comma did not step down / clamp 3D Day-Time jump preset.");
+        }
+    }
+    for (const std::size_t expectedIndex : {1U, 2U, 3U, 4U, 5U, 6U, 6U}) {
+        sendKeyDown(desktop, SDLK_PERIOD, SDL_KMOD_NONE, SDL_SCANCODE_PERIOD);
+        sendKeyUp(desktop, SDLK_PERIOD, SDL_SCANCODE_PERIOD);
+        if (scene.planet.surfaceState().dayTimeJumpPresetIndex != expectedIndex) {
+            return fail("Period did not step up / clamp 3D Day-Time jump preset.");
+        }
+    }
+    if (!drawTestFrame(graphics, desktop, scene) ||
+        desktop.document()->GetElementById("localTerrainStatus")->GetInnerRML().find("T +6h") == std::string::npos) {
+        return fail("Compact HUD pill did not display updated T +6h Day-Time jump preset.");
+    }
+    sendKeyDown(desktop, SDLK_I, SDL_KMOD_NONE, SDL_SCANCODE_I);
+    if (!drawTestFrame(graphics, desktop, scene) ||
+        desktop.document()->GetElementById("readings")->GetInnerRML().find("Day Time jump") == std::string::npos ||
+        desktop.document()->GetElementById("readings")->GetInnerRML().find("+6h") == std::string::npos) {
+        return fail("Inspector Surface Explorer group did not show updated Day Time jump +6h row.");
+    }
+    sendKeyDown(desktop, SDLK_I, SDL_KMOD_NONE, SDL_SCANCODE_I);
+    // Negative modifier (Ctrl/Cmd) and key-repeat checks for , / . / T in 3D surface mode.
+    const auto beforeBlockedShortcutSnapshot = scene.planet.read().snapshot;
+    for (const SDL_Keymod blockedModifier : {SDL_KMOD_LCTRL, SDL_KMOD_LGUI}) {
+        sendKeyDown(desktop, SDLK_COMMA, blockedModifier, SDL_SCANCODE_COMMA);
+        sendKeyUp(desktop, SDLK_COMMA, SDL_SCANCODE_COMMA);
+        sendKeyDown(desktop, SDLK_PERIOD, blockedModifier, SDL_SCANCODE_PERIOD);
+        sendKeyUp(desktop, SDLK_PERIOD, SDL_SCANCODE_PERIOD);
+        sendKeyDown(desktop, SDLK_T, blockedModifier, SDL_SCANCODE_T);
+        sendKeyUp(desktop, SDLK_T, SDL_SCANCODE_T);
+    }
+    sendKeyDown(desktop, SDLK_COMMA, SDL_KMOD_NONE, SDL_SCANCODE_COMMA, 0U, true);
+    sendKeyDown(desktop, SDLK_PERIOD, SDL_KMOD_NONE, SDL_SCANCODE_PERIOD, 0U, true);
+    sendKeyDown(desktop, SDLK_T, SDL_KMOD_NONE, SDL_SCANCODE_T, 0U, true);
+    const auto afterBlockedShortcutSnapshot = scene.planet.read().snapshot;
+    if (scene.planet.surfaceState().dayTimeJumpPresetIndex != 6U || !beforeBlockedShortcutSnapshot ||
+        !afterBlockedShortcutSnapshot ||
+        afterBlockedShortcutSnapshot->sample->time != beforeBlockedShortcutSnapshot->sample->time) {
+        return fail("Modifier-guarded (Ctrl/Cmd) or repeat , / . / T unexpectedly changed preset or planet clock.");
+    }
+    // Step back from 6h (6) -> 1h (5) -> 30m (4) -> 15m (3), carry +1.25 s local time, press T from Deep-Time.
+    for (int stepBack = 0; stepBack < 3; ++stepBack) {
+        sendKeyDown(desktop, SDLK_COMMA, SDL_KMOD_NONE, SDL_SCANCODE_COMMA);
+        sendKeyUp(desktop, SDLK_COMMA, SDL_SCANCODE_COMMA);
+    }
+    if (!scene.planet.stepSurfaceLiveTime(1.25)) {
+        return fail("stepSurfaceLiveTime(1.25) failed before 3D Day-Time jump.");
+    }
+    const auto beforeFirstJumpSnapshot = scene.planet.read().snapshot;
+    if (!beforeFirstJumpSnapshot ||
+        beforeFirstJumpSnapshot->sample->time.mode != simulation::time::TimeMode::DeepTime) {
+        return fail("Expected planet in Deep-Time before first 3D T jump.");
+    }
+    sendKeyDown(desktop, SDLK_T, SDL_KMOD_NONE, SDL_SCANCODE_T);
+    sendKeyUp(desktop, SDLK_T, SDL_SCANCODE_T);
+    const auto afterFirstJumpSnapshot = scene.planet.read().snapshot;
+    if (!afterFirstJumpSnapshot || afterFirstJumpSnapshot->sample->time.mode != simulation::time::TimeMode::DayTime ||
+        (afterFirstJumpSnapshot->sample->time.elapsedSeconds - beforeFirstJumpSnapshot->sample->time.elapsedSeconds) !=
+            simulation::time::ExactSeconds{901} ||
+        std::abs(scene.planet.surfaceState().localElapsedSeconds - 0.25) > 1.0e-4 ||
+        scene.planet.surfaceState().seismicCameraDisplacementChartMeters != glm::dvec3{0.0, 0.0, 0.0}) {
+        return fail("T in 3D failed to auto-enter Day-Time, carry 1.25s local elapsed time, and jump +15m.");
+    }
+    // Step +1.50 s (total localElapsedSeconds = 1.75 s -> 0.75 s > 0.25 s async catch-up threshold), pause with P,
+    // step preset 15m -> 30m -> 1h, press T again: advances +3601s, keeps 0.75s remainder, and stays PAUSED.
+    if (!scene.planet.stepSurfaceLiveTime(1.50)) {
+        return fail("stepSurfaceLiveTime(1.50) failed before paused 3D Day-Time jump.");
+    }
+    sendKeyDown(desktop, SDLK_P, SDL_KMOD_NONE, SDL_SCANCODE_P);
+    sendKeyUp(desktop, SDLK_P, SDL_SCANCODE_P);
+    sendKeyDown(desktop, SDLK_PERIOD, SDL_KMOD_NONE, SDL_SCANCODE_PERIOD);
+    sendKeyUp(desktop, SDLK_PERIOD, SDL_SCANCODE_PERIOD);
+    sendKeyDown(desktop, SDLK_PERIOD, SDL_KMOD_NONE, SDL_SCANCODE_PERIOD);
+    sendKeyUp(desktop, SDLK_PERIOD, SDL_SCANCODE_PERIOD);
+    sendKeyDown(desktop, SDLK_T, SDL_KMOD_NONE, SDL_SCANCODE_T);
+    sendKeyUp(desktop, SDLK_T, SDL_SCANCODE_T);
+    const auto catchUpDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (scene.planet.surfaceFlowCatchUpPending() && std::chrono::steady_clock::now() < catchUpDeadline) {
+        static_cast<void>(scene.planet.pollBackgroundState());
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    static_cast<void>(scene.planet.pollBackgroundState());
+    const auto afterSecondJumpSnapshot = scene.planet.read().snapshot;
+    if (!afterSecondJumpSnapshot || scene.planet.surfaceState().liveTimePlaying ||
+        scene.planet.surfaceFlowCatchUpPending() ||
+        (afterSecondJumpSnapshot->sample->time.elapsedSeconds - afterFirstJumpSnapshot->sample->time.elapsedSeconds) !=
+            simulation::time::ExactSeconds{3601} ||
+        std::abs(scene.planet.surfaceState().localElapsedSeconds - 0.75) > 1.0e-4) {
+        return fail(
+            "Second T jump while paused failed to advance +1h+1s cleanly while keeping 0.75s remainder paused.");
+    }
+    sendKeyDown(desktop, SDLK_P, SDL_KMOD_NONE, SDL_SCANCODE_P);
+    sendKeyUp(desktop, SDLK_P, SDL_SCANCODE_P);
+    // Open Tab map overlay and confirm T still toggles Day-Time -> Deep-Time instead of jumping 3D time.
+    sendKeyDown(desktop, SDLK_TAB, SDL_KMOD_NONE, SDL_SCANCODE_TAB);
+    if (!scene.planet.surfaceMapOverlayOpen() || !drawTestFrame(graphics, desktop, scene)) {
+        return fail("Failed to open Tab map overlay to test T mode toggle.");
+    }
+    sendKeyDown(desktop, SDLK_T, SDL_KMOD_NONE, SDL_SCANCODE_T);
+    sendKeyUp(desktop, SDLK_T, SDL_SCANCODE_T);
+    if (!waitPlanetReady(scene.planet)) {
+        return fail("Timed out waiting for T in Tab map overlay to return to Deep-Time.");
+    }
+    const auto returnedDeepTimeSnapshot = scene.planet.read().snapshot;
+    if (!returnedDeepTimeSnapshot ||
+        returnedDeepTimeSnapshot->sample->time.mode != simulation::time::TimeMode::DeepTime) {
+        return fail("T inside Tab map overlay did not toggle Day-Time back to Deep-Time.");
+    }
+    sendKeyDown(desktop, SDLK_TAB, SDL_KMOD_NONE, SDL_SCANCODE_TAB);
+    if (scene.planet.surfaceMapOverlayOpen() || !drawTestFrame(graphics, desktop, scene)) {
+        return fail("Failed to return to 3D surface after Tab map T mode toggle.");
+    }
+    // Start active Deep-Time calculation (Phase::running -> pauseRequested on T) after accruing 5.0 s local time;
+    // verify T cleanly pauses Deep-Time, drops stale 5.0 s if a Deep-Time step committed, enters Day-Time, and jumps.
+    if (!scene.planet.stepSurfaceLiveTime(5.0)) {
+        return fail("stepSurfaceLiveTime(5.0) failed before active Deep-Time T jump test.");
+    }
+    const std::uint64_t stepBeforeActiveDeepTime = returnedDeepTimeSnapshot->sample->time.step;
+    if (!scene.planet.advance(engine::planetRun::StepInput{10U})) {
+        return fail("Failed starting active Deep-Time advance before 3D T jump test.");
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    sendKeyDown(desktop, SDLK_T, SDL_KMOD_NONE, SDL_SCANCODE_T);
+    sendKeyUp(desktop, SDLK_T, SDL_SCANCODE_T);
+    const auto afterActiveDeepTimeJumpSnapshot = scene.planet.read().snapshot;
+    if (!afterActiveDeepTimeJumpSnapshot ||
+        afterActiveDeepTimeJumpSnapshot->sample->time.mode != simulation::time::TimeMode::DayTime) {
+        return fail("T in 3D failed to pause active Deep-Time (Phase::pauseRequested) and jump Day-Time.");
+    }
+    const auto stepAtPauseBoundary =
+        simulation::time::deepTimeBoundary(afterActiveDeepTimeJumpSnapshot->sample->time.step, configuration.stepCount);
+    if (!stepAtPauseBoundary) {
+        return fail("Failed resolving Deep-Time boundary after active Deep-Time T jump.");
+    }
+    const bool deepTimeSteppedDuringPause =
+        afterActiveDeepTimeJumpSnapshot->sample->time.step > stepBeforeActiveDeepTime;
+    const simulation::time::ExactSeconds expectedBaselineElapsed =
+        deepTimeSteppedDuringPause ? stepAtPauseBoundary->elapsedSeconds
+                                   : returnedDeepTimeSnapshot->sample->time.elapsedSeconds;
+    const simulation::time::ExactSeconds expectedActiveJumpOffset =
+        deepTimeSteppedDuringPause ? simulation::time::ExactSeconds{3600} : simulation::time::ExactSeconds{3605};
+    const double expectedActiveRemainder = deepTimeSteppedDuringPause ? 0.0 : 0.75;
+    const auto actualActiveJumpOffset =
+        afterActiveDeepTimeJumpSnapshot->sample->time.elapsedSeconds - expectedBaselineElapsed;
+    if (actualActiveJumpOffset != expectedActiveJumpOffset ||
+        std::abs(scene.planet.surfaceState().localElapsedSeconds - expectedActiveRemainder) > 1.0e-4) {
+        return fail(
+            "Active Deep-Time T jump carried stale localElapsedSeconds across a new Deep-Time step or miscounted "
+            "jump duration.");
     }
     using render::world::SurfaceFlashlightMode;
     for (const auto expected : {SurfaceFlashlightMode::Pocket, SurfaceFlashlightMode::Searchlight,

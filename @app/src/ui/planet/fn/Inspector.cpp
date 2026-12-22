@@ -1,10 +1,11 @@
-// Cohesive planetary inspector UI formatter (296 lines): formats active planetary state, atmosphere composition and
+// Cohesive planetary inspector UI formatter (299 lines): formats active planetary state, atmosphere composition and
 // greenhouse diagnostics, bolide activity, selected column readout, and layer-legend text for RmlUi.
 #include "ui/planet/fn/Inspector.hpp"
 
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
 #include "mcp/constant/PlanetLayers.hpp"
 #include "planet-surface-map/schema/PlanetSurfaceMap.hpp"
+#include "planet/fn/SurfaceDayTimeJumpPresets.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "ui/planet/fn/Elements.hpp"
 #include "ui/planet/fn/InspectionRows.hpp"
@@ -204,6 +205,8 @@ void displayInspector(Rml::ElementDocument& document, const PlanetFrame& frame, 
         surfaceRows += row("Altitude", std::format("{:.2f} m", frame.surface.explorer.altitudeMeters));
         surfaceRows += row("Ground elevation", std::format("{:.2f} m", frame.surface.groundElevationMeters));
         surfaceRows += row("Cruise speed", std::format("{:.1f} m/s", frame.surface.cruiseMetersPerSecond));
+        surfaceRows +=
+            row("Day Time jump", std::format("+{}", surfaceDayTimeJumpLabel(frame.surface.dayTimeJumpPresetIndex)));
         surfaceRows += row("Streamed chunks", std::to_string(frame.surface.chunkStream.chunks.size()));
         report += group("Surface Explorer", surfaceRows);
     }

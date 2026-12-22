@@ -1,6 +1,7 @@
 #pragma once
 
 #include "planet-surface/schema/SurfaceFlashlightMode.hpp"
+#include "planet/fn/SurfaceDayTimeJumpPresets.hpp"
 #include "seismic-mechanics/fn/GenerateSeismicEvents.hpp"
 #include "seismic-mechanics/schema/VolumetricPlumeInstance.hpp"
 #include "surface-bolides/schema/ActiveSurfaceBolideState.hpp"
@@ -25,6 +26,7 @@ struct PlanetSurfaceFrame {
     bool showVoxelGrid = true;
     bool liveTimePlaying = true;
     bool hasActiveSurfaceFlow = false;
+    std::size_t dayTimeJumpPresetIndex = defaultSurfaceDayTimeJumpPresetIndex;
     double localElapsedSeconds = 0.0;
     render::world::SurfaceFlashlightMode flashlightMode = render::world::SurfaceFlashlightMode::Off;
     double cruiseMetersPerSecond = engine::surfaceExplorer::flightMetersPerSecond;

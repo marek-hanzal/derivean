@@ -302,6 +302,8 @@
             <div class="split"><div>Flashlight (4 modes)</div><span>F</span></div>
             <div class="split"><div>Voxel grid overlay</div><span>G</span></div>
             <div class="split"><div>Pause / resume live time</div><span>P</span></div>
+            <div class="split"><div>Time jump step (1m–6h)</div><span>,  .</span></div>
+            <div class="split"><div>Jump Day Time by step</div><span>T</span></div>
             <div class="split"><div>In-game map ↔ 3D play</div><span>Tab</span></div>
             <div class="split"><div>Pause / Home menu</div><span>Esc</span></div>
         </div>

@@ -127,8 +127,12 @@ void DiagnosticHud::handleSurfaceKeyboard(const SDL_KeyboardEvent& event) {
         }
         return;
     }
-    if (event.repeat && key != SDLK_LEFT && key != SDLK_RIGHT && key != SDLK_UP && key != SDLK_DOWN &&
-        key != SDLK_LEFTBRACKET && key != SDLK_RIGHTBRACKET) {
+    const bool isFlightContinuousAdjustKey = key == SDLK_LEFT || key == SDLK_RIGHT || key == SDLK_UP ||
+                                             key == SDLK_DOWN || key == SDLK_LEFTBRACKET || key == SDLK_RIGHTBRACKET;
+    if (event.repeat && !isFlightContinuousAdjustKey) {
+        return;
+    }
+    if ((event.mod & SDL_KMOD_CTRL) != 0U && !isFlightContinuousAdjustKey) {
         return;
     }
     switch (key) {
@@ -140,6 +144,15 @@ void DiagnosticHud::handleSurfaceKeyboard(const SDL_KeyboardEvent& event) {
         break;
     case SDLK_P:
         reportIfFailed(planet_->toggleSurfaceLiveTime());
+        break;
+    case SDLK_COMMA:
+        reportIfFailed(planet_->stepSurfaceDayTimeJumpPreset(-1));
+        break;
+    case SDLK_PERIOD:
+        reportIfFailed(planet_->stepSurfaceDayTimeJumpPreset(1));
+        break;
+    case SDLK_T:
+        reportIfFailed(planet_->jumpSurfaceDayTime());
         break;
     case SDLK_LEFTBRACKET:
         reportIfFailed(planet_->adjustSurfaceCruiseSpeed(-1.0));

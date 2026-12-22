@@ -1,5 +1,6 @@
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "planet-surface/fn/SurfaceFlashlightSettings.hpp"
+#include "planet/fn/SurfaceDayTimeJumpPresets.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
@@ -78,11 +79,13 @@ void DiagnosticHud::updateSurfaceStatus(const PlanetFrame& frame) {
             : std::format("  |  Light: {}", render::world::surfaceFlashlightModeLabel(frame.surface.flashlightMode));
     const std::size_t streamChunks = frame.surface.chunkStream.chunks.size();
     const std::string chunkText = std::format("{} chunks", streamChunks);
-    const std::string liveSegment = frame.surface.liveTimePlaying
-                                        ? (frame.surface.localElapsedSeconds >= 0.5
-                                               ? std::format("LIVE +{:.0f}s", frame.surface.localElapsedSeconds)
-                                               : std::string{"LIVE"})
-                                        : std::string{"PAUSED"};
+    const std::string liveClockText = frame.surface.liveTimePlaying
+                                          ? (frame.surface.localElapsedSeconds >= 0.5
+                                                 ? std::format("LIVE +{:.0f}s", frame.surface.localElapsedSeconds)
+                                                 : std::string{"LIVE"})
+                                          : std::string{"PAUSED"};
+    const std::string liveSegment =
+        std::format("{} · T +{}", liveClockText, surfaceDayTimeJumpLabel(frame.surface.dayTimeJumpPresetIndex));
 
     const double feetElevationMeters = engine::surfaceExplorer::hasActiveAbsoluteFlightElevation(explorer)
                                            ? explorer.absoluteFlightElevationMeters
