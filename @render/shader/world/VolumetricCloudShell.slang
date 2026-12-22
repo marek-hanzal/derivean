@@ -1,15 +1,15 @@
-// Cohesive seamless 3D spherical volumetric cloud shell (512 lines): shares band-limited 4-octave Coriolis-sheared
-// macro/meso/micro cloud fields across Day-Time sky raymarching (5-8 adaptive steps with 2-point altitude-stratified
-// two-scale-height solar transmittance for real sunset alpenglow & Earth's shadow progression, Wrenninge dual-octave
-// Henyey-Greenstein silver lining, 1-tap Beer-Powder self-shadowing, dual-crossing shell intersection for high-altitude
-// limb flight, and magma-ocean belly underglow) and orbital 3D globe cloud deck & parallax cloud shadows, strictly
-// driven by authoritative H2O / silicate condensate uniforms (strictly 0.0 in vacuum or dry air).
+// Cohesive seamless 3D spherical volumetric cloud shell (513 lines): shares band-limited 4-octave Coriolis-sheared
+// macro/meso/micro cloud fields across Day-Time sky raymarching (uniform 10-step midpoint march with longitudinal
+// Nyquist footprint filtering, monotonic micro-erosion, 2-point altitude-stratified two-scale-height solar
+// transmittance for real sunset alpenglow & Earth's shadow progression, Wrenninge dual-octave Henyey-Greenstein
+// silver lining, 1-tap Beer-Powder self-shadowing, dual-crossing shell intersection for high-altitude limb flight, and
+// magma-ocean belly underglow) and orbital 3D globe cloud deck & parallax cloud shadows, strictly driven by
+// authoritative H2O / silicate condensate uniforms (strictly 0.0 in vacuum or dry air).
 // References: Henyey & Greenstein (1941); Wrenninge (2012, 2013); Schneider & Vos (2015) (docs/credits.md).
 #pragma once
 
 #include "eclipse-light/SolarDiscVisibility.slang"
 #include "world/AtmosphericOpticalUniforms.slang"
-#include "world/CameraDisplayTransform.slang"
 #include "world/SkyAtmosphericShell.slang"
 
 struct VolumetricCloudSample {
@@ -77,8 +77,11 @@ float evaluateCloudVerticalProfile(float heightFraction) {
 }
 
 // Band-limited 4-octave 3D volumetric cloud density at a world-space point inside the spherical cloud shell.
+// Effective footprint includes longitudinal raymarch step size (Nyquist filtering along grazing rays), and micro
+// erosion applies monotonically for all density > 0.0 so no un-eroded outer halo ring can ever form around clouds.
 float evaluateVolumetricCloudDensity(
-    float3 unitSphereDirection, float heightFraction, float cloudCoverage, float pixelFootprintMeters, bool includeMicroDetail
+    float3 unitSphereDirection, float heightFraction, float cloudCoverage, float effectiveFootprintMeters,
+    bool includeMicroDetail
 ) {
     const float verticalWeight = evaluateCloudVerticalProfile(heightFraction);
     if (verticalWeight <= 1.0e-4) {
@@ -86,7 +89,7 @@ float evaluateVolumetricCloudDensity(
     }
     const float3 sheared = applyCloudCoriolisShear(unitSphereDirection);
     const float macroField = sampleCloudMacroField(sheared);
-    const float mesoscaleWeight = 1.0 - smoothstep(4000.0, 14000.0, pixelFootprintMeters);
+    const float mesoscaleWeight = 1.0 - smoothstep(2600.0, 8000.0, effectiveFootprintMeters);
     float combinedField = macroField;
     if (mesoscaleWeight > 0.01) {
         const float mesoscaleStreets = evaluateCloudValueNoise3D(
@@ -96,8 +99,8 @@ float evaluateVolumetricCloudDensity(
     }
     const float coverageThreshold = lerp(0.86, 0.18, saturate(cloudCoverage));
     float density = saturate((combinedField - coverageThreshold) / max(1.0 - coverageThreshold, 0.12)) * verticalWeight;
-    if (includeMicroDetail && density > 0.02 && pixelFootprintMeters < 2200.0) {
-        const float microWeight = 1.0 - smoothstep(600.0, 2200.0, pixelFootprintMeters);
+    if (includeMicroDetail && density > 0.0 && effectiveFootprintMeters < 1400.0) {
+        const float microWeight = 1.0 - smoothstep(350.0, 1400.0, effectiveFootprintMeters);
         const float cumulusBillow = evaluateCloudValueNoise3D(
             sheared * 9500.0 + float3(heightFraction * 2.2, heightFraction * 3.1, 0.0)
         );
@@ -161,12 +164,13 @@ bool intersectConcentricSphereShell(
     return firstExitMeters > firstEntryMeters;
 }
 
-// Adaptive 5-8 step 3D sky volumetric cloud raymarch with dual-lobe Henyey-Greenstein phase, 1-tap Beer-Powder
-// self-shadowing (Schneider & Vos 2015; Wrenninge 2013), sky-dome ambient fill, and magma-ocean belly underglow.
+// Uniform 10-step midpoint 3D sky volumetric cloud raymarch with longitudinal Nyquist band-limiting, dual-lobe
+// Henyey-Greenstein phase, 1-tap Beer-Powder self-shadowing (Schneider & Vos 2015; Wrenninge 2013), sky-dome ambient
+// fill, and magma-ocean belly underglow.
 VolumetricCloudSample evaluateVolumetricCloudDeck3D(
     float3 viewDirectionUnit, float3 sunDirectionUnit, float solarLuminosityScale,
     float3 observerPositionMeters, float planetRadiusMeters, float densityScaleHeightMeters,
-    float solarAngularRadiusRadians, AtmosphericOpticalUniforms optics, float2 clipPositionPixels,
+    float solarAngularRadiusRadians, AtmosphericOpticalUniforms optics,
     EclipseGeometry eclipseGeometry = (EclipseGeometry)0, bool enableLunarEclipse = false
 ) {
     VolumetricCloudSample result;
@@ -227,13 +231,11 @@ VolumetricCloudSample evaluateVolumetricCloudDeck3D(
         return result;
     }
 
-    const float3 observerUpUnit = observerRadiusMeters > 1.0
-        ? (observerPositionMeters / observerRadiusMeters)
-        : float3(0.0, 1.0, 0.0);
-    const float viewUpCosine = dot(viewDirectionUnit, observerUpUnit);
-    const int stepCount = abs(viewUpCosine) > 0.35 ? 5 : 8;
+    // Uniform 10-step midpoint raymarch avoids both view-angle step-count seams and diagonal IGN striping without TAA,
+    // while longitudinal Nyquist footprint filtering keeps grazing horizon clouds silky smooth.
+    static const int stepCount = 10;
     const float stepMeters = totalMarchLengthMeters / float(stepCount);
-    const float jitterFraction = evaluateInterleavedGradientNoise(clipPositionPixels);
+    const float longitudinalFootprintMeters = stepMeters * 0.65;
 
     // Map entry, midpoint, and exit through the exact piecewise march-offset parametrization so all four shell
     // boundaries (inner/outer tangents and observer crossing inner/outer radius) stay strictly C0-continuous.
@@ -278,11 +280,8 @@ VolumetricCloudSample evaluateVolumetricCloudDeck3D(
     const float midpointMieDensity = exp(-midpointAltitudeMeters * inverseMieScaleHeight);
     const float3 cloudTransportAbove =
         physicalRayleigh * midpointRayleighDensity + physicalMie * ((1.0 - mieAsymmetry) * midpointMieDensity);
-    const float3 cloudTopDownPenetration = lerp(
-        float3(1.0, 1.0, 1.0),
-        1.35 / (float3(1.0, 1.0, 1.0) + 0.13 * cloudTransportAbove),
-        multiScatterWeight
-    );
+    const float3 cloudTopDownPenetration =
+        evaluateAtmosphericTopDownPenetration(cloudTransportAbove, multiScatterWeight);
 
     float lunarSolarVisibility = 1.0;
     if (enableLunarEclipse && solarLuminosityScale > 0.0) {
@@ -352,7 +351,7 @@ VolumetricCloudSample evaluateVolumetricCloudDeck3D(
     float weightSum = 0.0;
 
     for (int stepIndex = 0; stepIndex < stepCount; ++stepIndex) {
-        const float marchOffsetMeters = (float(stepIndex) + jitterFraction) * stepMeters;
+        const float marchOffsetMeters = (float(stepIndex) + 0.5) * stepMeters;
         const float sampleRayMeters = marchOffsetMeters <= firstSpanMeters
             ? (entryMeters + marchOffsetMeters)
             : (clampedSecondEntryMeters + (marchOffsetMeters - firstSpanMeters));
@@ -365,10 +364,11 @@ VolumetricCloudSample evaluateVolumetricCloudDeck3D(
         const float sampleRadiusMeters = length(samplePosition);
         const float heightFraction = saturate((sampleRadiusMeters - innerRadiusMeters) * inverseThickness);
         const float pixelFootprintMeters = distanceFromObserver * 0.0012;
+        const float effectiveFootprintMeters = max(pixelFootprintMeters, longitudinalFootprintMeters);
         const float3 sampleUnitDirection = samplePosition / max(sampleRadiusMeters, 1.0);
 
         const float localDensity = evaluateVolumetricCloudDensity(
-            sampleUnitDirection, heightFraction, cloudCoverage, pixelFootprintMeters, true
+            sampleUnitDirection, heightFraction, cloudCoverage, effectiveFootprintMeters, true
         );
         if (localDensity <= 0.002) {
             continue;
@@ -383,7 +383,8 @@ VolumetricCloudSample evaluateVolumetricCloudDeck3D(
         const float shadowRadiusMeters = length(shadowPosition);
         const float shadowHeight = saturate((shadowRadiusMeters - innerRadiusMeters) * inverseThickness);
         const float shadowDensity = evaluateVolumetricCloudDensity(
-            shadowPosition / max(shadowRadiusMeters, 1.0), shadowHeight, cloudCoverage, pixelFootprintMeters * 2.5, false
+            shadowPosition / max(shadowRadiusMeters, 1.0), shadowHeight, cloudCoverage,
+            max(pixelFootprintMeters * 2.5, longitudinalFootprintMeters), false
         );
         const float undersideShadowRelief = lerp(1.0, lerp(0.45, 1.0, smoothstep(0.0, 0.35, heightFraction)), lowSunUndersideFactor);
         const float shadowOpticalDepth =

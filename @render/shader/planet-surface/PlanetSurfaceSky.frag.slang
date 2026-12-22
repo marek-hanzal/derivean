@@ -37,7 +37,7 @@ float4 fragmentMain(PlanetSurfaceSkyVertexOutput input) : SV_Target {
 
         const VolumetricCloudSample cloudSample = evaluateVolumetricCloudDeck3D(
             viewDirectionUnit, sunDirectionUnit, solarLuminosityScale, observerPositionMeters, planetRadiusMeters,
-            densityScaleHeightMeters, solarAngularRadiusRadians, uniforms.atmosphericOptics, input.clipPosition.xy,
+            densityScaleHeightMeters, solarAngularRadiusRadians, uniforms.atmosphericOptics,
             uniforms.layout.eclipseGeometry, enableLunarEclipse
         );
         const HighCirrusDualCrossingSample cirrusSample = evaluateHighCirrusCloudSheet(

@@ -1,4 +1,4 @@
-// Cohesive headless Metal GPU atmosphere-optics verification suite (888 lines): validates vacuum invariance, modern
+// Cohesive headless Metal GPU atmosphere-optics verification suite (979 lines): validates vacuum invariance, modern
 // 1 bar N2 blue Rayleigh sky/limb, golden-hour sunset terrain reddening & sky stratification, C0 pitch == 0,
 // elevated-flight cloud-base & cirrus outer/inner-tangent continuity, cloud-base & cirrus altitude-crossing continuity,
 // dual-crossing cumulus/cirrus depth ordering, terminator chromaticity smoothness, zero-disc/zero-sun NaN safety,
@@ -514,6 +514,17 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                 true, static_cast<double>(cloudBaseAltitudeMeters) + 5.0, 0.5 * std::numbers::pi, -0.01745);
             const auto halfDegreeBelowSunsetLayout =
                 buildRealisticSpaceSkyLayoutWithSun(glm::normalize(glm::dvec3{0.999962, -0.008727, 0.0}), false);
+            // Live-screenshot regression probes:
+            // 5) Dense 65 bar Hadean pitch == 0.0 monotonicity (no Eddington V-trough Mach band across sky/terrain).
+            // 6) Close-range Alt 410 m sparse cumulus twilight probe (no un-eroded density <= 0.02 hollow halo ring).
+            // 7) Grazing Alt 1.13 km sunset horizon cumulus probe (no IGN diagonal striping / Nyquist aliasing).
+            const auto hadeanPitchZeroExplorer =
+                makeTestSurfaceExplorer(true, 500.0, 0.5 * std::numbers::pi + 0.50, 0.0);
+            const auto sparseCloudHaloExplorer = makeTestSurfaceExplorer(true, 410.0, 0.35, 0.48);
+            auto sparseCloudsOnlyOptics = cloudsOnlyModernOptics;
+            sparseCloudsOnlyOptics.cloudDeckAltitudeCoverageAndExtinction.z = 0.28f;
+            const auto horizonCloudSamplingExplorer =
+                makeTestSurfaceExplorer(true, 1130.0, 0.5 * std::numbers::pi + 0.15, 0.03);
             auto zeroDiscRadiusLayout = daySunLayout;
             zeroDiscRadiusLayout.solarDiscAndEclipseModes.x = 0.0f;
 
@@ -580,6 +591,21 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
             const auto cloudBaseAboveFrame = renderSurfaceSkyWithAtmosphere(
                 headless, surfaceRenderer, skyTextures, cloudBaseAboveExplorer, brightRelief,
                 halfDegreeBelowSunsetLayout, modernEarthState, cloudsOnlyModernOptics);
+            const auto hadeanPitchZeroFrame =
+                renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, hadeanPitchZeroExplorer,
+                                               brightRelief, sunsetSunLayout, hadeanSteamState, hadeanOptics);
+            const auto sparseCloudClearFrame = renderSurfaceSkyWithAtmosphere(
+                headless, surfaceRenderer, skyTextures, sparseCloudHaloExplorer, brightRelief,
+                halfDegreeBelowSunsetLayout, modernEarthState, clearModernOptics);
+            const auto sparseCloudHaloFrame = renderSurfaceSkyWithAtmosphere(
+                headless, surfaceRenderer, skyTextures, sparseCloudHaloExplorer, brightRelief,
+                halfDegreeBelowSunsetLayout, modernEarthState, sparseCloudsOnlyOptics);
+            const auto horizonCloudClearFrame = renderSurfaceSkyWithAtmosphere(
+                headless, surfaceRenderer, skyTextures, horizonCloudSamplingExplorer, brightRelief,
+                halfDegreeBelowSunsetLayout, modernEarthState, clearModernOptics);
+            const auto horizonCloudSamplingFrame = renderSurfaceSkyWithAtmosphere(
+                headless, surfaceRenderer, skyTextures, horizonCloudSamplingExplorer, brightRelief,
+                halfDegreeBelowSunsetLayout, modernEarthState, cloudsOnlyModernOptics);
 
             const glm::vec4 cpuSunsetTransmittance = render::world::computeSurfaceDirectSunTransmittanceRgb(
                 {0.0, planetRadiusMeters, 0.0}, sunsetSunDirection, planetRadiusMeters,
@@ -603,7 +629,8 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                 cervankyCirrusFrame && cloudBaseTangentFrame && terminatorAboveFrame && terminatorBelowFrame &&
                 cirrusBelowCrossingFrame && cirrusAboveCrossingFrame && zeroDiscRadiusFrame &&
                 cirrusOuterTangentFrame && cirrusInnerClearFrame && cirrusInnerAboveFrame && cirrusInnerBelowFrame &&
-                dualOrderFrame && cloudBaseBelowFrame && cloudBaseAboveFrame) {
+                dualOrderFrame && cloudBaseBelowFrame && cloudBaseAboveFrame && hadeanPitchZeroFrame &&
+                sparseCloudClearFrame && sparseCloudHaloFrame && horizonCloudClearFrame && horizonCloudSamplingFrame) {
                 const auto vacuumPatch = measureSurfacePatchColor(*vacuumSky, 100, 40, 120, 80);
                 const auto modernPatch = measureSurfacePatchColor(*modernSky, 100, 40, 120, 80);
                 const auto eclipsedPatch = measureSurfacePatchColor(*eclipsedModernSky, 100, 40, 120, 80);
@@ -707,6 +734,60 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                 const double dualOrderStepExcess = measureHorizontalStepExcess(*dualOrderFrame);
                 const auto cloudBaseBelowPatch = measureSurfacePatchColor(*cloudBaseBelowFrame, 80, 88, 160, 24);
                 const auto cloudBaseAbovePatch = measureSurfacePatchColor(*cloudBaseAboveFrame, 80, 88, 160, 24);
+                const auto hadeanPitchRow98 = measureSurfacePatchColor(*hadeanPitchZeroFrame, 80, 98, 160, 1);
+                const auto hadeanPitchRow99 = measureSurfacePatchColor(*hadeanPitchZeroFrame, 80, 99, 160, 1);
+                const auto hadeanPitchRow100 = measureSurfacePatchColor(*hadeanPitchZeroFrame, 80, 100, 160, 1);
+                const auto hadeanPitchRow101 = measureSurfacePatchColor(*hadeanPitchZeroFrame, 80, 101, 160, 1);
+                const double hadeanPitchZeroStepExcess = measureHorizontalStepExcess(*hadeanPitchZeroFrame);
+                // Measure detached bright halo filaments in sparse eroded cumulus (old density > 0.02 bug left bright
+                // un-eroded rings surrounding empty eroded interiors) and horizontal high-frequency striping in grazing
+                // horizon clouds (old IGN + un-bandlimited micro detail produced diagonal hatching).
+                int sparseCloudActivePixels = 0;
+                int detachedHaloPixelCount = 0;
+                for (int rowY = 24; rowY < 176; ++rowY) {
+                    for (int columnX = 24; columnX < 296; ++columnX) {
+                        const double centerDelta = std::abs(
+                            measureSurfacePatchColor(*sparseCloudHaloFrame, columnX, rowY, 1, 1).meanLuminance -
+                            measureSurfacePatchColor(*sparseCloudClearFrame, columnX, rowY, 1, 1).meanLuminance);
+                        if (centerDelta <= 2.5) {
+                            continue;
+                        }
+                        ++sparseCloudActivePixels;
+                        const double leftDelta = std::abs(
+                            measureSurfacePatchColor(*sparseCloudHaloFrame, columnX - 4, rowY, 1, 1).meanLuminance -
+                            measureSurfacePatchColor(*sparseCloudClearFrame, columnX - 4, rowY, 1, 1).meanLuminance);
+                        const double rightDelta = std::abs(
+                            measureSurfacePatchColor(*sparseCloudHaloFrame, columnX + 4, rowY, 1, 1).meanLuminance -
+                            measureSurfacePatchColor(*sparseCloudClearFrame, columnX + 4, rowY, 1, 1).meanLuminance);
+                        if (leftDelta < 0.6 && rightDelta < 0.6) {
+                            ++detachedHaloPixelCount;
+                        }
+                    }
+                }
+                double horizonCloudMeanHighFrequency = 0.0;
+                int horizonCloudSampleCount = 0;
+                int horizonCloudActivePixels = 0;
+                for (int rowY = 82; rowY < 100; ++rowY) {
+                    for (int columnX = 40; columnX < 280; ++columnX) {
+                        const double leftDelta =
+                            measureSurfacePatchColor(*horizonCloudSamplingFrame, columnX - 1, rowY, 1, 1)
+                                .meanLuminance -
+                            measureSurfacePatchColor(*horizonCloudClearFrame, columnX - 1, rowY, 1, 1).meanLuminance;
+                        const double centerDelta =
+                            measureSurfacePatchColor(*horizonCloudSamplingFrame, columnX, rowY, 1, 1).meanLuminance -
+                            measureSurfacePatchColor(*horizonCloudClearFrame, columnX, rowY, 1, 1).meanLuminance;
+                        const double rightDelta =
+                            measureSurfacePatchColor(*horizonCloudSamplingFrame, columnX + 1, rowY, 1, 1)
+                                .meanLuminance -
+                            measureSurfacePatchColor(*horizonCloudClearFrame, columnX + 1, rowY, 1, 1).meanLuminance;
+                        if (std::abs(centerDelta) > 2.0) {
+                            ++horizonCloudActivePixels;
+                        }
+                        horizonCloudMeanHighFrequency += std::abs(centerDelta - 0.5 * (leftDelta + rightDelta));
+                        ++horizonCloudSampleCount;
+                    }
+                }
+                horizonCloudMeanHighFrequency /= static_cast<double>(std::max(horizonCloudSampleCount, 1));
 
                 std::printf("[atmosphere-optics] sky3D vacuum=(%.1f,%.1f,%.1f L=%.1f) "
                             "modernN2=(%.1f,%.1f,%.1f L=%.1f) eclipseN2=(L=%.1f) "
@@ -754,7 +835,8 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                     "cervanky=(clearR=%.1f cirrusR=%.1f cirrusG=%.1f cirrusB=%.1f) "
                     "cloudTangent=(%.1f,%.1f,%.1f,%.1f excess=%.2f) termDelta=%.2f "
                     "cirrusCross=(belowR=%.1f aboveR=%.1f) cirrusTan=(out=%.2f inSig=%.1f inColMaxRgbDelta=%.2f) "
-                    "dualOrder=%.2f cloudBaseCross=(belowR=%.1f aboveR=%.1f) zeroDiscL=%.1f "
+                    "dualOrder=%.2f cloudBaseCross=(belowR=%.1f aboveR=%.1f) hadeanPitchZero=(%.1f,%.1f,%.1f,%.1f "
+                    "excess=%.2f) halo=(px=%d active=%d) horCloud=(px=%d hf=%.3f) zeroDiscL=%.1f "
                     "cpuSunT=(%.4f,%.4f,%.4f)\n",
                     sunsetTerrainPatch.meanRed, sunsetTerrainPatch.meanGreen, sunsetTerrainPatch.meanBlue,
                     sunsetHorizonGlow.meanRed, sunsetHorizonGlow.meanBlue, sunsetUpperSkyPatch.meanRed,
@@ -767,7 +849,10 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                     tangentRow101.meanLuminance, cloudBaseTangentStepExcess, terminatorMaximumChannelDelta,
                     cirrusBelowPatch.meanRed, cirrusAbovePatch.meanRed, cirrusOuterTangentStepExcess,
                     cirrusInnerActiveSignalDelta, cirrusInnerPerColumnMaximumDelta, dualOrderStepExcess,
-                    cloudBaseBelowPatch.meanRed, cloudBaseAbovePatch.meanRed, zeroDiscPatch.meanLuminance,
+                    cloudBaseBelowPatch.meanRed, cloudBaseAbovePatch.meanRed, hadeanPitchRow98.meanLuminance,
+                    hadeanPitchRow99.meanLuminance, hadeanPitchRow100.meanLuminance, hadeanPitchRow101.meanLuminance,
+                    hadeanPitchZeroStepExcess, detachedHaloPixelCount, sparseCloudActivePixels,
+                    horizonCloudActivePixels, horizonCloudMeanHighFrequency, zeroDiscPatch.meanLuminance,
                     cpuSunsetTransmittance.x, cpuSunsetTransmittance.y, cpuSunsetTransmittance.z);
 
                 const auto isZeroThermalRadiance =
@@ -790,9 +875,9 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                 // Sample-level lunar eclipse occlusion darkens daytime sky strongly during totality.
                 const bool eclipseDarkensDaytimeSky = eclipsedPatch.meanLuminance < modernPatch.meanLuminance * 0.20;
                 // Particle-free pure CO2 has zero fabricated Mie aerosols, zero fabricated UV absorption, zero clouds
-                // or ground fog, true Beer-Lambert direct transmittance (<< 0.24), conservative Chandrasekhar Rayleigh
-                // diffuse transmission (backscattering blue preferentially to space so surface sky is warm-neutral
-                // R >= B without fabricated aerosol orange), and an Eddington zenith-to-horizon brightness gradient.
+                // or ground fog, true Beer-Lambert direct transmittance (<< 0.24), true two-stream Chandrasekhar /
+                // Eddington Rayleigh transmission T(lambda) ~ 1 / (1 + 0.75 * tau) (linear R/B ~ 4.6 at 55 bar -> warm
+                // golden-amber sky without fabricated aerosols), and a monotonic Eddington zenith-to-horizon gradient.
                 const bool particleFreeCarbonDioxideHonest =
                     pureCarbonDioxideOptics.mieOpticalDepthAndMultiScatterWeight.x == 0.0f &&
                     pureCarbonDioxideOptics.mieOpticalDepthAndMultiScatterWeight.y == 0.0f &&
@@ -805,8 +890,8 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                     pureCarbonDioxideOptics.multiScatterTintAndSurfaceSunTransmittance.w < 0.01f &&
                     pureCarbonDioxidePatch.meanLuminance > 40.0 &&
                     pureCarbonDioxideZenithPatch.meanLuminance > pureCarbonDioxideHorizonPatch.meanLuminance * 1.15 &&
-                    pureCarbonDioxidePatch.meanRed >= pureCarbonDioxidePatch.meanBlue &&
-                    pureCarbonDioxidePatch.meanRed < pureCarbonDioxidePatch.meanBlue * 1.80;
+                    pureCarbonDioxidePatch.meanRed > pureCarbonDioxidePatch.meanBlue * 1.40 &&
+                    pureCarbonDioxidePatch.meanRed < pureCarbonDioxidePatch.meanBlue * 3.50;
                 const bool hadeanLuminousThickSky = hadeanPatch.meanLuminance > 60.0 &&
                                                     hadeanOptics.cloudDeckAltitudeCoverageAndExtinction.z > 0.30f &&
                                                     hadeanOptics.lowerBoundaryThermalRadianceAndFogExtinction.w > 0.0f;
@@ -828,7 +913,7 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                     std::abs(hadeanAboveTopPatch.meanLuminance - hadeanBelowTopPatch.meanLuminance) < 8.0 &&
                     hadeanHorizonTerrainPatch.meanLuminance > 40.0 &&
                     std::abs(hadeanHorizonTerrainPatch.meanLuminance - hadeanHorizonSkyPatch.meanLuminance) < 25.0 &&
-                    hadeanHorizonTerrainPatch.meanBlue <= hadeanHorizonTerrainPatch.meanRed * 1.10 &&
+                    hadeanHorizonTerrainPatch.meanRed > hadeanHorizonTerrainPatch.meanBlue * 3.5 &&
                     std::abs(hadeanFlightBelowZeroPatch.meanLuminance - hadeanFlightAboveZeroPatch.meanLuminance) <
                         12.0;
                 const bool orbitalSolarPathAttenuated =
@@ -851,7 +936,13 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                     sunsetPitchZeroStepExcess < 2.5;
                 const bool cloudEdgeZeroHaloAndMistHarmony =
                     std::abs(sunsetFaintCloudPatch.meanLuminance - sunsetClearSkyPatch.meanLuminance) < 2.0 &&
-                    hadeanSunsetMistPatch.meanBlue <= hadeanSunsetMistPatch.meanRed * 1.05 &&
+                    hadeanSunsetMistPatch.meanRed > hadeanSunsetMistPatch.meanBlue * 4.0 &&
+                    hadeanSunsetMistPatch.meanRed > hadeanSunsetMistPatch.meanGreen &&
+                    hadeanPitchRow98.meanLuminance >= hadeanPitchRow99.meanLuminance - 0.35 &&
+                    hadeanPitchRow99.meanLuminance >= hadeanPitchRow100.meanLuminance - 0.35 &&
+                    hadeanPitchRow100.meanLuminance >= hadeanPitchRow101.meanLuminance - 0.35 &&
+                    hadeanPitchZeroStepExcess < 0.25 && sparseCloudActivePixels >= 200 && detachedHaloPixelCount < 30 &&
+                    horizonCloudActivePixels >= 200 && horizonCloudMeanHighFrequency < 1.20 &&
                     vacuumOptics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry.z == 0.0f &&
                     pureCarbonDioxideOptics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry.z == 0.0f &&
                     hadeanOptics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry.z == 0.0f &&

@@ -1,7 +1,7 @@
 // Cohesive two-scale-height spherical atmospheric scattering, C0-continuous hyperbolic-sine raymarch quadrature,
-// distance-ordered three-layer in-place cloud compositing, Delta-Eddington magma-ocean underglow, C0-continuous
-// Eddington angular gradients, spectral downward diffuse penetration, directional warm-key/cool-fill surface
-// lighting, and anisotropic volumetric ground fog (656 lines).
+// distance-ordered three-layer in-place cloud compositing, Delta-Eddington magma-ocean underglow, C-infinity monotonic
+// Eddington angular gradients, true two-stream spectral downward diffuse penetration, directional warm-key/cool-fill
+// surface lighting, and anisotropic volumetric ground fog (662 lines).
 // References: Bruneton & Neyret (2008); Hillaire (2020); Chandrasekhar (1960); Eddington (1916); van de Hulst (1980)
 // (docs/credits.md).
 #pragma once
@@ -124,6 +124,21 @@ float3 atmosphericShellSunTransmittance(
         exp(-(physicalRayleigh * finalColumns.x + physicalMieAndAbsorption * finalColumns.y));
 }
 
+// Two-stream Chandrasekhar (1960) / Eddington (1916) downward diffuse transmission T_diff(lambda) ~ 1 / (1 + 0.75 * tau)
+// with C-infinity conservative flux normalization (1.0 at thin pressure, saturating smoothly at deep optical depth):
+// cancels Rayleigh lambda^-4 scattering over finite horizontal paths in dense 50-100 bar CO2 atmospheres so distant
+// mist and sunrise/sunset aureoles stay warm golden-amber instead of pale cyan-white.
+float3 evaluateAtmosphericTopDownPenetration(float3 transportAbove, float multiScatterWeight) {
+    const float3 clampedTransport = max(transportAbove, float3(0.0, 0.0, 0.0));
+    const float minimumTransport = min(clampedTransport.x, min(clampedTransport.y, clampedTransport.z));
+    const float conservativeFluxNumerator = 1.0 + 3.1 * (1.0 - exp(-minimumTransport / 4.5));
+    return lerp(
+        float3(1.0, 1.0, 1.0),
+        conservativeFluxNumerator / (float3(1.0, 1.0, 1.0) + 0.75 * clampedTransport),
+        saturate(multiScatterWeight)
+    );
+}
+
 // Evaluates two-scale-height Beer-Lambert spectral direct solar transmittance and directional hemispherical sky-dome
 // diffuse tint at a surface point (exact (1,1,1)/(0,0,0) in vacuum; molten golden-orange key sun contrasted against
 // cool Rayleigh twilight blue shadow fill on thin atmospheres, and warm Chandrasekhar-filtered amber under dense
@@ -181,11 +196,8 @@ void evaluateSurfaceAtmosphericLighting(
     );
     const float3 surfaceTransportAbove =
         physicalRayleigh * surfaceRayleighDensity + physicalMie * ((1.0 - mieAsymmetry) * surfaceMieDensity);
-    const float3 topDownPenetration = lerp(
-        float3(1.0, 1.0, 1.0),
-        1.35 / (float3(1.0, 1.0, 1.0) + 0.13 * surfaceTransportAbove),
-        multiScatterWeight
-    );
+    const float3 topDownPenetration =
+        evaluateAtmosphericTopDownPenetration(surfaceTransportAbove, multiScatterWeight);
 
     // Two-lobe hemispherical twilight sky-dome irradiance on thin atmospheres: cool sapphire Rayleigh zenith/anti-solar
     // dome paired with a Beer-Lambert reddened golden-hour horizon lobe weighted by sunward hemisphere and horizon
@@ -270,8 +282,8 @@ float3 compositeThreeOrderedCloudLayersOnly(
 // Integrates a bounded ray segment [segmentStartMeters, segmentEndMeters] (in closest-point ray coordinates) with
 // C0-continuous hyperbolic-sine density-aware spacing (zero value jump across viewUpCosine == 0.0), two-scale-height
 // Rayleigh/Mie stratification, distance-ordered three-layer in-place cloud compositing, co-located anisotropic
-// exponential volumetric ground fog, C0-continuous Chandrasekhar/Eddington zenith-horizon gradient, spectral downward
-// diffuse penetration, and day/night Delta-Eddington magma-ocean underglow.
+// exponential volumetric ground fog, C-infinity monotonic Chandrasekhar/Eddington zenith-horizon gradient, spectral
+// downward diffuse penetration, and day/night Delta-Eddington magma-ocean underglow.
 float3 evaluateAtmosphericShellSegment(
     float3 viewDirectionUnit, float3 sunDirectionUnit, float solarLuminosityScale,
     float3 closestPointMeters, float impactDistanceSquared, float segmentStartMeters, float segmentEndMeters,
@@ -432,19 +444,16 @@ float3 evaluateAtmosphericShellSegment(
             );
             const float sampleSolarZenith = dot(samplePosition, sunDirectionUnit) * inverseSampleRadius;
             const float diffuseSolarVisibility = smoothstep(-0.18, 0.28, sampleSolarZenith) * lunarSolarVisibility;
-            // C0-continuous Chandrasekhar (1960) / Eddington zenith-to-horizon gradient plus spectral downward diffuse
-            // penetration T_diff(lambda). Dense-atmosphere twilight warmth is gated by multiScatterWeight so thin
-            // atmospheres preserve pure deep Rayleigh twilight blue, Earth's shadow, and rose Belt of Venus.
-            const float eddingtonGradient = viewUpCosine >= 0.0
-                ? lerp(1.0, 0.50 + 0.90 * pow(saturate(viewUpCosine), 0.72), multiScatterWeight)
-                : lerp(1.0, 0.50 + 0.62 * pow(saturate(-viewUpCosine), 0.72), multiScatterWeight);
+            // C-infinity monotonic Chandrasekhar (1960) / Eddington (1916) zenith-to-horizon diffuse brightness plus
+            // true two-stream downward penetration T_diff(lambda). Smooth hyperbolic ramp eliminates the V-trough Mach
+            // band across viewUpCosine == 0.0 on both sky and terrain, while T_diff filters the forward solar aureole
+            // so dense 65 bar sunrise/sunset skies and mist stay warm amber-gold instead of pale cyan-white.
+            const float smoothUpward = 0.5 * (viewUpCosine + sqrt(viewUpCosine * viewUpCosine + 0.02));
+            const float eddingtonGradient = lerp(1.0, 0.54 + 0.86 * smoothUpward, multiScatterWeight);
             const float3 transportAbove =
                 physicalRayleigh * rayleighDensity + physicalMie * ((1.0 - mieAsymmetry) * mieDensity);
-            const float3 topDownPenetration = lerp(
-                float3(1.0, 1.0, 1.0),
-                1.35 / (float3(1.0, 1.0, 1.0) + 0.13 * transportAbove),
-                multiScatterWeight
-            );
+            const float3 topDownPenetration =
+                evaluateAtmosphericTopDownPenetration(transportAbove, multiScatterWeight);
             const float3 denseTwilightWarmth = lerp(
                 float3(1.0, 1.0, 1.0),
                 lerp(float3(1.0, 0.80, 0.56), float3(1.0, 1.0, 1.0), smoothstep(-0.08, 0.22, sampleSolarZenith)),
@@ -458,8 +467,7 @@ float3 evaluateAtmosphericShellSegment(
                  safeTotalExtinction) * sunlight;
             const float3 multiScatter = multiScatterTint * denseTwilightWarmth *
                 (multiScatterWeight * multiScatterGain *
-                 (diffuseSolarVisibility * eddingtonGradient * topDownPenetration +
-                  float3(solarAureole, solarAureole, solarAureole)));
+                 (diffuseSolarVisibility * eddingtonGradient + solarAureole) * topDownPenetration);
             const float3 fogSolarSource = fogAlbedo * (
                 sunlight * fogForwardPhase + multiScatter +
                 multiScatterTint * denseTwilightWarmth * ((1.0 - multiScatterWeight) * 0.16 * diffuseSolarVisibility)
@@ -475,11 +483,9 @@ float3 evaluateAtmosphericShellSegment(
             const float3 upwardDiffuseTransmittance =
                 exp(-1.66 * physicalAbsorption * belowMieFraction) /
                 (float3(1.0, 1.0, 1.0) + 0.75 * transportBelow);
-            // C0-continuous Eddington bottom-lit horizon-bright / zenith-darker angular profile for incandescent magma
-            // oceans (meets cleanly at 1.22 across viewUpCosine == 0.0 so elevated flight has zero horizon step).
-            const float thermalHorizonFactor = viewUpCosine >= 0.0
-                ? lerp(1.0, 1.22 - 0.64 * pow(saturate(viewUpCosine), 0.75), multiScatterWeight)
-                : lerp(1.0, 1.22 - 0.22 * pow(saturate(-viewUpCosine), 0.75), multiScatterWeight);
+            // C-infinity monotonic Eddington bottom-lit profile for incandescent magma oceans (zero V-cusp at 0.0).
+            const float smoothThermalUpward = 0.5 * (viewUpCosine + sqrt(viewUpCosine * viewUpCosine + 0.02));
+            const float thermalHorizonFactor = lerp(1.0, 1.22 - 0.64 * smoothThermalUpward, multiScatterWeight);
             const float3 thermalBase =
                 lowerThermalRadiance * (0.45 * thermalHorizonFactor * upwardDiffuseTransmittance);
             const float3 localAirSingleScatter =
@@ -627,7 +633,7 @@ float3 evaluateAtmosphericShellRadiance(
 
     int sampleCount = 8;
     if (visibleSurfaceDistanceMeters >= 0.0) {
-        if (visibleSurfaceDistanceMeters < 2000.0) {
+        if (visibleSurfaceDistanceMeters < 600.0) {
             sampleCount = 1;
         } else if (visibleSurfaceDistanceMeters < 40000.0) {
             sampleCount = enableLunarEclipse && visibleSurfaceDistanceMeters > 20000.0 ? 8 : 3;
