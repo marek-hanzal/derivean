@@ -160,28 +160,18 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
                         const float safeScaleHeightMeters = max(bakeUniforms.atmosphericShellParameters.y, 1.0);
                         const float atmosphereRadiusMeters =
                             texel.planetRadiusMeters + atmosphereTopInScaleHeights * safeScaleHeightMeters;
-                        const float multiScatterWeight =
-                            saturate(bakeUniforms.atmosphericOptics.mieOpticalDepthAndMultiScatterWeight.w);
-                        const float mieScaleHeightRatio = atmosphericMieScaleHeightRatio(multiScatterWeight);
-                        const float3 physicalRayleigh =
-                            max(bakeUniforms.atmosphericOptics.rayleighOpticalDepthAndMieAsymmetry.xyz, float3(0.0));
-                        const float3 physicalMieAndAbsorption =
-                            max(bakeUniforms.atmosphericOptics.mieOpticalDepthAndMultiScatterWeight.xyz, float3(0.0)) +
-                            max(bakeUniforms.atmosphericOptics.absorptionOpticalDepthAndSkyIrradianceBoost.xyz,
-                                float3(0.0));
-                        const float groundFogExtinctionPerMeter =
-                            max(bakeUniforms.atmosphericOptics.lowerBoundaryThermalRadianceAndFogExtinction.w, 0.0);
-                        const float groundFogScaleHeightMeters =
-                            max(bakeUniforms.atmosphericOptics.groundFogAlbedoAndScaleHeightMeters.w, 250.0);
+                        const UnpackedAtmosphericOptics unpackedOptics =
+                            unpackAtmosphericOptics(bakeUniforms.atmosphericOptics);
                         const float texelAltitudeMeters = max(0.0, centerElevationMeters);
                         const float texelRayleighDensity = exp(-texelAltitudeMeters / safeScaleHeightMeters);
                         const float texelMieDensity =
-                            exp(-texelAltitudeMeters / (safeScaleHeightMeters * mieScaleHeightRatio));
+                            exp(-texelAltitudeMeters / (safeScaleHeightMeters * unpackedOptics.mieScaleHeightRatio));
                         directSunColor = atmosphericShellSunTransmittance(
                             radialUp * texelRadiusMeters, texelRadiusMeters * texelRadiusMeters, texelRayleighDensity,
                             texelMieDensity, sunDirection, solarAngularRadiusRadians, texel.planetRadiusMeters,
-                            atmosphereRadiusMeters, safeScaleHeightMeters, mieScaleHeightRatio, physicalRayleigh,
-                            physicalMieAndAbsorption, false, groundFogExtinctionPerMeter, groundFogScaleHeightMeters);
+                            atmosphereRadiusMeters, safeScaleHeightMeters, unpackedOptics.mieScaleHeightRatio,
+                            unpackedOptics.physicalRayleigh, unpackedOptics.physicalMieAndAbsorption, false,
+                            unpackedOptics.groundFogExtinctionPerMeter, unpackedOptics.groundFogScaleHeightMeters);
                     }
                     directDiffuseIrradiance +=
                         directSunColor * (referenceSolarIrradianceOverPi * solarIrradianceScale * sunCosine *

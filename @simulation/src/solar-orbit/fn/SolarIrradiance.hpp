@@ -1,6 +1,6 @@
 #pragma once
 
-#include "astronomy/constant/AstronomicalUnit.hpp"
+#include "solar-orbit/constant/AstronomicalUnit.hpp"
 
 namespace derivean::simulation::astronomy {
 

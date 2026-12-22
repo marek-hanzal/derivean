@@ -1,12 +1,12 @@
 #pragma once
 
-#include "astronomy/schema/DoubleDoubleValue.hpp"
+#include "double-double/schema/DoubleDouble.hpp"
 
 namespace derivean::simulation::astronomy {
 
 struct LunarTidalTrajectory {
-    DoubleDoubleValue meanLongitudeAdvanceRadians;
-    DoubleDoubleValue equivalentPrecessionSeconds;
+    doubleDouble::DoubleDoubleValue meanLongitudeAdvanceRadians;
+    doubleDouble::DoubleDoubleValue equivalentPrecessionSeconds;
     double meanMotionRadiansPerSecond = 0.0;
 };
 

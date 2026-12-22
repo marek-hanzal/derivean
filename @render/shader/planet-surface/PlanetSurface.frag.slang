@@ -3,9 +3,8 @@
 #include "planet-surface/SurfaceFlashlight.slang"
 #include "planet-surface/SurfaceLightingClipmap.slang"
 #include "planet-surface/SurfaceMaterialGrain.slang"
+#include "planet-surface/SurfaceShadingEpilogue.slang"
 #include "planet-surface/SurfaceVoxelGrid.slang"
-#include "world/CameraDisplayTransform.slang"
-#include "world/SkyAtmosphericShell.slang"
 #include "world/VolumetricCloudShell.slang"
 
 #ifdef DERIVEAN_DXIL
@@ -139,36 +138,22 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float baseAmbientIrradiance =
         (0.020 + 0.016 * upwardFacing) * verticalFaceContrast * effectiveAmbientOcclusion *
         (1.0 - 0.35 * roofOcclusion) * atmosphericWhiteFloorScale;
+    const float skyDomeOcclusionFactor = effectiveAmbientOcclusion * (1.0 - 0.50 * roofOcclusion);
     const float daylightSkyDomeIrradiance = daylightEnabled
         ? (0.020 * (1.0 - atmosphericPresence) * horizonFraction * uniforms.solarIrradianceAndLightingOptions.x *
-           effectiveAmbientOcclusion * (1.0 - 0.50 * roofOcclusion))
+           skyDomeOcclusionFactor)
         : 0.0;
     const float3 surfacePointMeters = input.planetCenteredPosition * planetRadiusMeters;
+    const float horizonSkyVisibility = terrainSkyVisibility * terrainSkyVisibility * (1.0 - 0.80 * roofOcclusion);
     float3 directSunTransmittance = float3(1.0, 1.0, 1.0);
-    float3 atmosphericSkyDomeTint = float3(0.0, 0.0, 0.0);
-    if (daylightEnabled && atmospherePressureScale > 0.0) {
-        const float horizonSkyVisibility = terrainSkyVisibility * terrainSkyVisibility * (1.0 - 0.80 * roofOcclusion);
-        evaluateSurfaceAtmosphericLighting(
-            surfacePointMeters, surfaceNormal, sunDirection, planetRadiusMeters,
-            uniforms.solarIrradianceAndLightingOptions.w, atmospherePressureScale,
-            uniforms.localObserverAndSolarRadiusRadians.w, uniforms.atmosphericOptics, horizonSkyVisibility,
-            directSunTransmittance, atmosphericSkyDomeTint
-        );
-    }
-    const float3 thermalSkyDomeAmbient =
-        (daylightEnabled && atmospherePressureScale > 0.0)
-            ? (max(uniforms.atmosphericOptics.lowerBoundaryThermalRadianceAndFogExtinction.xyz, float3(0.0, 0.0, 0.0)) *
-               (0.18 * saturate(uniforms.atmosphericOptics.mieOpticalDepthAndMultiScatterWeight.w) *
-                effectiveAmbientOcclusion * (1.0 - 0.50 * roofOcclusion)))
-            : float3(0.0, 0.0, 0.0);
-    const float3 atmosphericSkyDomeBoost =
-        (daylightEnabled && atmospherePressureScale > 0.0)
-            ? (atmosphericSkyDomeTint *
-                   (uniforms.atmosphericOptics.absorptionOpticalDepthAndSkyIrradianceBoost.w * solarElevationFactor *
-                    uniforms.solarIrradianceAndLightingOptions.x * effectiveAmbientOcclusion *
-                    (1.0 - 0.50 * roofOcclusion)) +
-               thermalSkyDomeAmbient)
-            : float3(0.0, 0.0, 0.0);
+    float3 atmosphericSkyDomeBoost = float3(0.0, 0.0, 0.0);
+    evaluateSurfaceAtmosphericDirectAndSkyIrradiance(
+        surfacePointMeters, surfaceNormal, sunDirection, planetRadiusMeters,
+        uniforms.solarIrradianceAndLightingOptions.w, atmospherePressureScale,
+        uniforms.localObserverAndSolarRadiusRadians.w, uniforms.solarIrradianceAndLightingOptions.x,
+        solarElevationFactor, horizonSkyVisibility, skyDomeOcclusionFactor, uniforms.atmosphericOptics, daylightEnabled,
+        directSunTransmittance, atmosphericSkyDomeBoost
+    );
     const float3 directAndSkyIrradiance = daylightEnabled
         ? (float3(baseAmbientIrradiance + daylightSkyDomeIrradiance) +
            directSunTransmittance *
@@ -191,44 +176,20 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float thermalStepRelief =
         lerp(1.0, lerp(0.68, 1.0, smoothstep(0.45, 0.95, upwardFacing)), closeRiserDetailWeight);
     const float3 emissionRadiance = input.emissionRadianceAndTemperature.xyz * thermalStepRelief;
-    float3 surfaceRadiance = reflectedRadiance + emissionRadiance;
+    const float3 surfaceRadiance = applySurfaceAtmosphericAerialPerspective(
+        reflectedRadiance + emissionRadiance, surfacePointMeters, uniforms.localObserverAndSolarRadiusRadians.xyz,
+        uniforms.localSunAndCellsPerSide.xyz, uniforms.solarIrradianceAndLightingOptions.x, planetRadiusMeters,
+        uniforms.solarIrradianceAndLightingOptions.w, atmospherePressureScale,
+        uniforms.localObserverAndSolarRadiusRadians.w, uniforms.atmosphericOptics, uniforms.localEclipseGeometry,
+        uniforms.regionalGeometry.y != 0u, daylightEnabled
+    );
 
-    // Physical atmospheric aerial perspective (strictly 0.0 on airless Year-0 world).
-    if (atmospherePressureScale > 0.0 && daylightEnabled) {
-        const float3 viewOffsetMeters = surfacePointMeters - uniforms.localObserverAndSolarRadiusRadians.xyz;
-        const float viewDistanceMeters = length(viewOffsetMeters);
-        if (viewDistanceMeters > 1.0e-3) {
-            float3 transmittance = float3(1.0);
-            const float3 inscatter = evaluateAtmosphericShellRadiance(
-                viewOffsetMeters / viewDistanceMeters,
-                uniforms.localSunAndCellsPerSide.xyz,
-                uniforms.solarIrradianceAndLightingOptions.x,
-                uniforms.localObserverAndSolarRadiusRadians.xyz,
-                planetRadiusMeters,
-                uniforms.solarIrradianceAndLightingOptions.w,
-                atmospherePressureScale,
-                uniforms.localObserverAndSolarRadiusRadians.w,
-                uniforms.atmosphericOptics,
-                transmittance,
-                viewDistanceMeters,
-                uniforms.localEclipseGeometry,
-                uniforms.regionalGeometry.y != 0u);
-            surfaceRadiance = surfaceRadiance * transmittance + inscatter;
-        }
-    }
-
-    const float cameraExposure = uniforms.cameraExposureScale > 0.0 ? uniforms.cameraExposureScale : 0.94;
-    if (uniforms.geomorphAndOutputParameters.z > 0.5) {
-        float3 exposedRadiance = max(surfaceRadiance * cameraExposure, float3(0.0, 0.0, 0.0));
-        if (uniforms.voxelGridVisible != 0u && closeRiserDetailWeight > 0.001) {
-            exposedRadiance *= 1.0 - 0.42 * closeRiserDetailWeight * evaluateSurfaceVoxelGrid(faceCoordinates);
-        }
-        return float4(min(exposedRadiance, float3(65000.0, 65000.0, 65000.0)), 1.0);
-    }
-    const float3 displayLinear = applyAgxToneMapping(surfaceRadiance, cameraExposure);
-    float3 color = encodeLinearToSrgb(displayLinear);
-    if (uniforms.voxelGridVisible != 0u && closeRiserDetailWeight > 0.001) {
-        color *= 1.0 - 0.22 * closeRiserDetailWeight * evaluateSurfaceVoxelGrid(faceCoordinates);
-    }
-    return float4(color, 1.0);
+    const float voxelGridDarkeningWeight =
+        (uniforms.voxelGridVisible != 0u && closeRiserDetailWeight > 0.001)
+            ? (closeRiserDetailWeight * evaluateSurfaceVoxelGrid(faceCoordinates))
+            : 0.0;
+    return resolveSurfaceDisplayOutput(
+        surfaceRadiance, 1.0, uniforms.cameraExposureScale, uniforms.geomorphAndOutputParameters.z > 0.5,
+        voxelGridDarkeningWeight
+    );
 }

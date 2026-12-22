@@ -2,26 +2,38 @@
 
 #include "astronomy/schema/DoubleDoubleValue.hpp"
 #include "astronomy/schema/PlanetaryOrbitConfiguration.hpp"
+#include "tidal-orbit/fn/EvaluateTidalSpin.hpp"
 
 namespace derivean::simulation::astronomy {
 
-struct LunarTidalTrajectory;
+[[nodiscard]] inline TidalSpinConfiguration extractTidalSpinConfiguration(
+    const PlanetaryOrbitConfiguration& configuration) noexcept {
+    return TidalSpinConfiguration{
+        .enableTidalSpinEvolution = configuration.enableTidalSpinEvolution,
+        .earthMassKilograms = configuration.earthMassKilograms,
+        .moonMassKilograms = configuration.moonMassKilograms,
+        .earthMomentOfInertiaKilogramMetersSquared = configuration.earthMomentOfInertiaKilogramMetersSquared,
+        .initialEarthMoonDistanceMeters = configuration.initialEarthMoonDistanceMeters,
+        .presentEarthMoonDistanceMeters = configuration.presentEarthMoonDistanceMeters,
+        .tidalCalibrationHorizonSeconds = configuration.tidalCalibrationHorizonSeconds,
+        .presentSiderealAngularVelocityRadiansPerSecond = configuration.presentSiderealAngularVelocityRadiansPerSecond,
+    };
+}
 
-struct TidalSpinInstantStateDoubleDouble {
-    DoubleDoubleValue earthMoonDistanceMeters;
-    DoubleDoubleValue spinAngularVelocityRadiansPerSecond;
-};
+[[nodiscard]] inline TidalSpinInstantStateDoubleDouble evaluateTidalSpinStateDoubleDouble(
+    const PlanetaryOrbitConfiguration& configuration, const DoubleDoubleValue& geologicalAgeSeconds) noexcept {
+    return evaluateTidalSpinStateDoubleDouble(extractTidalSpinConfiguration(configuration), geologicalAgeSeconds);
+}
 
-// Evaluates instantaneous Earth-Moon distance and Earth sidereal spin angular velocity in 106-bit double-word
-// precision at geological age `geologicalAgeSeconds`, respecting both the lower distance floor and the upper
-// angular-momentum-conserving double-synchronous tidal lock ceiling.
-[[nodiscard]] TidalSpinInstantStateDoubleDouble evaluateTidalSpinStateDoubleDouble(
-    const PlanetaryOrbitConfiguration& configuration, const DoubleDoubleValue& geologicalAgeSeconds) noexcept;
-
-void evaluateTidalSpinAndPhase(const PlanetaryOrbitConfiguration& configuration,
-                               const DoubleDoubleValue& startAgeSeconds, const DoubleDoubleValue& signedDurationSeconds,
-                               double& earthMoonDistanceMeters, double& spinAngularVelocityRadiansPerSecond,
-                               DoubleDoubleValue& integratedSpinAngleRadians,
-                               LunarTidalTrajectory* lunarTrajectory = nullptr) noexcept;
+inline void evaluateTidalSpinAndPhase(const PlanetaryOrbitConfiguration& configuration,
+                                      const DoubleDoubleValue& startAgeSeconds,
+                                      const DoubleDoubleValue& signedDurationSeconds, double& earthMoonDistanceMeters,
+                                      double& spinAngularVelocityRadiansPerSecond,
+                                      DoubleDoubleValue& integratedSpinAngleRadians,
+                                      LunarTidalTrajectory* lunarTrajectory = nullptr) noexcept {
+    evaluateTidalSpinAndPhase(extractTidalSpinConfiguration(configuration), startAgeSeconds, signedDurationSeconds,
+                              earthMoonDistanceMeters, spinAngularVelocityRadiansPerSecond, integratedSpinAngleRadians,
+                              lunarTrajectory);
+}
 
 } // namespace derivean::simulation::astronomy

@@ -1,6 +1,6 @@
 #include "solar-orbit/fn/EarthSolarOrbit.hpp"
-#include "astronomy/fn/DoubleDoubleAstronomyMath.hpp"
 #include "chronology/constant/JulianTime.hpp"
+#include "double-double/fn/DoubleDoubleOperations.hpp"
 
 #include <algorithm>
 #include <array>
@@ -40,7 +40,8 @@ Sample readSample(int millennium) noexcept {
 }
 } // namespace
 
-SolarOrbitElements earthSolarOrbit(DoubleDoubleValue secondsFromReference) noexcept {
+SolarOrbitElements earthSolarOrbit(doubleDouble::DoubleDoubleValue secondsFromReference) noexcept {
+    using namespace doubleDouble;
     constexpr double intervalSeconds = 1000.0 * chronology::secondsPerJulianYear;
     // A single pulse can be shorter than a binary64 second spacing at either edge.
     // Choose provenance on the split clock before rounding the interpolation coordinate.

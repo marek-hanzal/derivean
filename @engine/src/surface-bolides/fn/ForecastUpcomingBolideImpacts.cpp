@@ -1,4 +1,4 @@
-// Cohesive deterministic Day-Time bolide forecast (502 lines): integrates Brown et al. (2002) small-body flux
+// Cohesive deterministic Day-Time bolide forecast (417 lines): integrates Brown et al. (2002) small-body flux
 // with Neukum-Ivanov-Hartmann (2001) chronology in dt-invariant 600 s buckets, merges macro stream arrivals,
 // classifies extraterrestrial meteorite species, evaluates physical crater morphometry, and derives ground-zero
 // uprange approach camera framing.
@@ -11,6 +11,7 @@
 #include "crustal-impacts/fn/EvaluateObliqueCraterGeometry.hpp"
 #include "crustal-impacts/fn/GenerateBolideImpactStream.hpp"
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
+#include "crustal-impacts/fn/SampleBolideImpactStream.hpp"
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "surface-bolides/fn/ClassifyBolideMeteorite.hpp"
 #include "vector/fn/GeographicTangents.hpp"
@@ -30,43 +31,6 @@ using namespace simulation::crustalImpacts;
 
 constexpr std::uint64_t localBucketDomainSalt = 0xD1B54A32D192ED03ULL;
 constexpr double maximumSafePitchRadians = 89.0 * std::numbers::pi / 180.0;
-
-[[nodiscard]] core::Vector3Double sampleUniformSphereDirection(std::uint64_t firstHash,
-                                                               std::uint64_t secondHash) noexcept {
-    const double cosinePolar = 1.0 - 2.0 * hashToUnitOpenClosedDouble(firstHash);
-    const double sinePolar = std::sqrt(std::max(0.0, 1.0 - cosinePolar * cosinePolar));
-    const double azimuthRadians = 2.0 * std::numbers::pi * hashToUnitOpenClosedDouble(secondHash);
-    return {sinePolar * std::cos(azimuthRadians), cosinePolar, sinePolar * std::sin(azimuthRadians)};
-}
-
-[[nodiscard]] std::uint32_t sampleDeterministicPoissonCount(double expectedMean, std::uint64_t& streamState) noexcept {
-    if (!(expectedMean > 0.0)) {
-        return 0U;
-    }
-    if (expectedMean < 32.0) {
-        const double threshold = std::exp(-expectedMean);
-        double product = 1.0;
-        std::uint32_t count = 0U;
-        while (count < 256U) {
-            streamState = advanceDeterministicImpactHash(streamState);
-            product *= hashToUnitOpenClosedDouble(streamState);
-            if (product <= threshold) {
-                break;
-            }
-            ++count;
-        }
-        return count;
-    }
-    streamState = advanceDeterministicImpactHash(streamState);
-    const double firstUniform = std::max(hashToUnitOpenClosedDouble(streamState), 1.0e-12);
-    streamState = advanceDeterministicImpactHash(streamState);
-    const double secondUniform = hashToUnitOpenClosedDouble(streamState);
-    const double standardNormal =
-        std::sqrt(-2.0 * std::log(firstUniform)) * std::cos(2.0 * std::numbers::pi * secondUniform);
-    return static_cast<std::uint32_t>(
-        std::clamp(std::round(expectedMean + std::sqrt(expectedMean) * standardNormal), 0.0, 4096.0));
-}
-
 constexpr std::uint64_t localBucketWidthWholeSeconds = 600ULL;
 
 [[nodiscard]] double integrateExpectedLocalBolideCountForEscapeSpeed(double beginSeconds, double endSeconds,
@@ -97,69 +61,20 @@ void generateLocalBolideBucket(std::uint64_t effectiveSeed, std::uint64_t bucket
     const ExactBolideTimestamp bucketStartTimestamp{bucketStartWholeSeconds, 0.0};
 
     for (std::uint32_t localIndex = 0U; localIndex < count; ++localIndex) {
-        bucketStream = advanceDeterministicImpactHash(bucketStream);
-        const double uniformTime = hashToUnitOpenClosedDouble(bucketStream);
-        bucketStream = advanceDeterministicImpactHash(bucketStream);
-        const std::uint64_t directionFirstHash = bucketStream;
-        bucketStream = advanceDeterministicImpactHash(bucketStream);
-        const std::uint64_t directionSecondHash = bucketStream;
-        bucketStream = advanceDeterministicImpactHash(bucketStream);
-        const double uniformDiameter = hashToUnitOpenClosedDouble(bucketStream);
-        bucketStream = advanceDeterministicImpactHash(bucketStream);
-        const double uniformSpeed = hashToUnitOpenClosedDouble(bucketStream);
-        bucketStream = advanceDeterministicImpactHash(bucketStream);
-        const double uniformAngle = hashToUnitOpenClosedDouble(bucketStream);
-        bucketStream = advanceDeterministicImpactHash(bucketStream);
-        const double uniformAzimuth = hashToUnitOpenClosedDouble(bucketStream);
-        bucketStream = advanceDeterministicImpactHash(bucketStream);
-        const double uniformComposition = hashToUnitOpenClosedDouble(bucketStream);
-
-        const double localOffsetSeconds = std::clamp(uniformTime * localBolideTimeBucketSeconds, 0.0,
+        const BolideBucketEventRandomDraws draws = drawBolideBucketEventRandomDraws(bucketStream);
+        const double localOffsetSeconds = std::clamp(draws.uniformTimeFraction * localBolideTimeBucketSeconds, 0.0,
                                                      std::nextafter(localBolideTimeBucketSeconds, 0.0));
         const ExactBolideTimestamp impactTimestamp = advanceBolideTimestamp(bucketStartTimestamp, localOffsetSeconds);
         if (!(impactTimestamp >= clampedBegin && impactTimestamp < clampedEnd)) {
             continue;
         }
 
-        const core::Vector3Double impactDirectionUnit =
-            sampleUniformSphereDirection(directionFirstHash, directionSecondHash);
-        const double projectileDiameterMeters = sampleUnifiedProjectileDiameterMeters(
-            uniformDiameter, localBolideMinimumDiameterMeters, localBolideMaximumDiameterMeters);
-        const double approachSpeedMetersPerSecond = std::clamp(
-            bolideHyperbolicApproachSpeedScaleMetersPerSecond *
-                std::sqrt(-2.0 * std::log(std::max(1.0 - uniformSpeed, 1.0e-12))),
-            minimumBolideHyperbolicApproachSpeedMetersPerSecond, maximumBolideHyperbolicApproachSpeedMetersPerSecond);
-        const double impactSpeedMetersPerSecond =
-            std::sqrt(escapeSpeedSquared + approachSpeedMetersPerSecond * approachSpeedMetersPerSecond);
-        const double impactAngleRadians = sampleShoemakerImpactAngleRadians(uniformAngle);
-        const double impactAzimuthRadians = 2.0 * std::numbers::pi * uniformAzimuth;
-        const bool isMetallicProjectile =
-            uniformComposition < metallicBolidePopulationFraction && speciesCatalog.metallicIronSpeciesKey != 0U;
-        const std::uint8_t speciesKey =
-            isMetallicProjectile ? speciesCatalog.metallicIronSpeciesKey : speciesCatalog.silicateChondriticSpeciesKey;
-        const double projectileDensity = isMetallicProjectile
-                                             ? speciesCatalog.metallicIronDensityKilogramsPerCubicMeter
-                                             : speciesCatalog.silicateChondriticDensityKilogramsPerCubicMeter;
-        const double projectileVolumeCubicMeters =
-            (std::numbers::pi / 6.0) * projectileDiameterMeters * projectileDiameterMeters * projectileDiameterMeters;
-        const double projectileMassKilograms = projectileDensity * projectileVolumeCubicMeters;
-        const double kineticEnergyJoules =
-            0.5 * projectileMassKilograms * impactSpeedMetersPerSecond * impactSpeedMetersPerSecond;
-
+        const double impactAngleRadians = sampleShoemakerImpactAngleRadians(draws.uniformAngleSample);
         eventsOut.push_back(LocalBolideArrivalEvent{
             .impactTimestamp = impactTimestamp,
-            .impactEvent =
-                PhysicalBolideImpactEvent{
-                    .impactTimeSeconds = impactTimestamp.approximateTotalSeconds(),
-                    .impactDirectionUnit = impactDirectionUnit,
-                    .projectileMassKilograms = projectileMassKilograms,
-                    .projectileDensityKilogramsPerCubicMeter = projectileDensity,
-                    .projectileSpeciesKey = speciesKey,
-                    .impactSpeedMetersPerSecond = impactSpeedMetersPerSecond,
-                    .impactAngleRadians = impactAngleRadians,
-                    .impactAzimuthRadians = impactAzimuthRadians,
-                    .kineticEnergyJoules = kineticEnergyJoules,
-                },
+            .impactEvent = sampleBolideImpactEventFromDraws(
+                draws, impactTimestamp.approximateTotalSeconds(), 0, 0.0, localBolideMinimumDiameterMeters,
+                localBolideMaximumDiameterMeters, escapeSpeedSquared, impactAngleRadians, speciesCatalog),
         });
     }
 }

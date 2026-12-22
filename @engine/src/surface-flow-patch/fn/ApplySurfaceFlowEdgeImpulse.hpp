@@ -8,10 +8,9 @@
 
 namespace derivean::engine::surfaceFlowPatch {
 
-// Shared momentum-kick iterator across wet interior graph edges for bolide splash waves and coseismic tsunamis.
-template <typename EvaluateEdgeKick>
-inline void applyWetSurfaceFlowEdgeMomentumImpulse(LocalSurfaceFlowPatch& patch,
-                                                   EvaluateEdgeKick&& evaluateEdgeKick) noexcept {
+// Visits each wet interior graph edge with precomputed endpoint directions, unit chord vector, and mean mobile depth.
+template <typename VisitWetEdge>
+inline void forEachWetSurfaceFlowEdge(const LocalSurfaceFlowPatch& patch, VisitWetEdge&& visitWetEdge) noexcept {
     if (!patch.sharedGraph) {
         return;
     }
@@ -35,10 +34,24 @@ inline void applyWetSurfaceFlowEdgeMomentumImpulse(LocalSurfaceFlowPatch& patch,
             continue;
         }
         const double meanDepthMeters = 0.5 * (firstCell.mobileDepthMeters + secondCell.mobileDepthMeters);
-        const double deltaDischarge = evaluateEdgeKick(edge.firstCellIndex, edge.secondCellIndex, firstDirection,
-                                                       secondDirection, edgeChord / chordLength, meanDepthMeters);
-        patch.state.edgeUnitDischargesSquareMetersPerSecond[edgeIndex] += deltaDischarge;
+        visitWetEdge(edgeIndex, edge, firstCell, secondCell, firstDirection, secondDirection, edgeChord / chordLength,
+                     meanDepthMeters);
     }
+}
+
+// Shared momentum-kick iterator across wet interior graph edges for bolide splash waves and coseismic tsunamis.
+template <typename EvaluateEdgeKick>
+inline void applyWetSurfaceFlowEdgeMomentumImpulse(LocalSurfaceFlowPatch& patch,
+                                                   EvaluateEdgeKick&& evaluateEdgeKick) noexcept {
+    forEachWetSurfaceFlowEdge(patch, [&](std::size_t edgeIndex, const simulation::surfaceFlow::SurfaceFlowEdge& edge,
+                                         const simulation::surfaceFlow::SurfaceFlowCellState&,
+                                         const simulation::surfaceFlow::SurfaceFlowCellState&,
+                                         const glm::dvec3& firstDirection, const glm::dvec3& secondDirection,
+                                         const glm::dvec3& edgeUnit, double meanDepthMeters) noexcept {
+        const double deltaDischarge = evaluateEdgeKick(edge.firstCellIndex, edge.secondCellIndex, firstDirection,
+                                                       secondDirection, edgeUnit, meanDepthMeters);
+        patch.state.edgeUnitDischargesSquareMetersPerSecond[edgeIndex] += deltaDischarge;
+    });
 }
 
 } // namespace derivean::engine::surfaceFlowPatch

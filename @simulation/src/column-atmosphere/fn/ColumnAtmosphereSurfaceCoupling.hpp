@@ -1,10 +1,11 @@
-// Cohesive atmosphere-to-column surface coupling owner (595 lines): computes deterministic parallel global surface
+// Cohesive atmosphere-to-column surface coupling owner (593 lines): computes deterministic parallel global surface
 // summaries (temperature, crust capacity, melt, land/seafloor fraction, basal heat flux) and applies exact mass/energy-
 // conserving silicate vapor condensation/vaporization and atmospheric/mantle thermal exchange across Voronoi columns.
 #pragma once
 
 #include "column-atmosphere/schema/GlobalColumnSurfaceSummary.hpp"
-#include "column-thermal/fn/ColumnThermalSolver.hpp"
+#include "material/constant/ThermodynamicConstants.hpp"
+#include "math/fn/Smoothstep.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
@@ -49,46 +50,98 @@ struct ColumnCrustThermalCapacity {
     return ColumnCrustThermalCapacity{
         .heatCapacityJoulesPerKelvin = crustMass * effectiveSpecificHeat,
         .minimumRetainedEnergyJoules = crustMass * phase.specificHeatJoulesPerKilogramKelvin *
-                                       columnThermal::cosmicMicrowaveBackgroundTemperatureKelvin,
+                                       material::cosmicMicrowaveBackgroundTemperatureKelvin,
     };
 }
 
-[[nodiscard]] inline double smoothStep(double edgeZero, double edgeOne, double value) noexcept {
-    if (edgeOne <= edgeZero) {
-        return value >= edgeOne ? 1.0 : 0.0;
-    }
-    const double normalized = std::clamp((value - edgeZero) / (edgeOne - edgeZero), 0.0, 1.0);
-    return normalized * normalized * (3.0 - 2.0 * normalized);
+namespace detail {
+
+struct SurfaceTotalsSample {
+    double solidAngle = 0.0;
+    double area = 0.0;
+    double mantleMass = 0.0;
+    double mantleEnergy = 0.0;
+    double basaltMass = 0.0;
+    double crustEnergy = 0.0;
+    double crustHeatCapacity = 0.0;
+    double weightedSurfaceTemperature = 0.0;
+    double weightedCrustTemperature = 0.0;
+    double weightedMantleTemperature = 0.0;
+    double weightedLiquidFraction = 0.0;
+    double weightedAlbedo = 0.0;
+    double weightedEmissivity = 0.0;
+    double weightedBasalHeatFlux = 0.0;
+    double continentalSolidAngle = 0.0;
+};
+
+struct SurfaceTotalsAccumulator {
+    world::CompensatedSum solidAngle{};
+    world::CompensatedSum area{};
+    world::CompensatedSum mantleMass{};
+    world::CompensatedSum mantleEnergy{};
+    world::CompensatedSum basaltMass{};
+    world::CompensatedSum crustEnergy{};
+    world::CompensatedSum crustHeatCapacity{};
+    world::CompensatedSum weightedSurfaceTemperature{};
+    world::CompensatedSum weightedCrustTemperature{};
+    world::CompensatedSum weightedMantleTemperature{};
+    world::CompensatedSum weightedLiquidFraction{};
+    world::CompensatedSum weightedAlbedo{};
+    world::CompensatedSum weightedEmissivity{};
+    world::CompensatedSum weightedBasalHeatFlux{};
+    world::CompensatedSum continentalSolidAngle{};
+};
+
+inline void accumulateSurfaceTotals(SurfaceTotalsAccumulator& accumulator, const SurfaceTotalsSample& sample) noexcept {
+    world::accumulate(accumulator.solidAngle, sample.solidAngle);
+    world::accumulate(accumulator.area, sample.area);
+    world::accumulate(accumulator.mantleMass, sample.mantleMass);
+    world::accumulate(accumulator.mantleEnergy, sample.mantleEnergy);
+    world::accumulate(accumulator.basaltMass, sample.basaltMass);
+    world::accumulate(accumulator.crustEnergy, sample.crustEnergy);
+    world::accumulate(accumulator.crustHeatCapacity, sample.crustHeatCapacity);
+    world::accumulate(accumulator.weightedSurfaceTemperature, sample.weightedSurfaceTemperature);
+    world::accumulate(accumulator.weightedCrustTemperature, sample.weightedCrustTemperature);
+    world::accumulate(accumulator.weightedMantleTemperature, sample.weightedMantleTemperature);
+    world::accumulate(accumulator.weightedLiquidFraction, sample.weightedLiquidFraction);
+    world::accumulate(accumulator.weightedAlbedo, sample.weightedAlbedo);
+    world::accumulate(accumulator.weightedEmissivity, sample.weightedEmissivity);
+    world::accumulate(accumulator.weightedBasalHeatFlux, sample.weightedBasalHeatFlux);
+    world::accumulate(accumulator.continentalSolidAngle, sample.continentalSolidAngle);
 }
+
+[[nodiscard]] inline SurfaceTotalsSample combineSurfaceTotals(const SurfaceTotalsAccumulator& accumulator) noexcept {
+    return SurfaceTotalsSample{
+        .solidAngle = world::combined(accumulator.solidAngle),
+        .area = world::combined(accumulator.area),
+        .mantleMass = world::combined(accumulator.mantleMass),
+        .mantleEnergy = world::combined(accumulator.mantleEnergy),
+        .basaltMass = world::combined(accumulator.basaltMass),
+        .crustEnergy = world::combined(accumulator.crustEnergy),
+        .crustHeatCapacity = world::combined(accumulator.crustHeatCapacity),
+        .weightedSurfaceTemperature = world::combined(accumulator.weightedSurfaceTemperature),
+        .weightedCrustTemperature = world::combined(accumulator.weightedCrustTemperature),
+        .weightedMantleTemperature = world::combined(accumulator.weightedMantleTemperature),
+        .weightedLiquidFraction = world::combined(accumulator.weightedLiquidFraction),
+        .weightedAlbedo = world::combined(accumulator.weightedAlbedo),
+        .weightedEmissivity = world::combined(accumulator.weightedEmissivity),
+        .weightedBasalHeatFlux = world::combined(accumulator.weightedBasalHeatFlux),
+        .continentalSolidAngle = world::combined(accumulator.continentalSolidAngle),
+    };
+}
+
+} // namespace detail
 
 [[nodiscard]] inline GlobalColumnSurfaceSummary summarizeGlobalSurfaceColumns(
     const planetColumns::PlanetColumns& columns, core::WorkQueue* workQueue) {
-    struct ChunkSurfaceTotals {
-        double solidAngle = 0.0;
-        double area = 0.0;
-        double mantleMass = 0.0;
-        double mantleEnergy = 0.0;
-        double basaltMass = 0.0;
-        double crustEnergy = 0.0;
-        double crustHeatCapacity = 0.0;
-        double weightedSurfaceTemperature = 0.0;
-        double weightedCrustTemperature = 0.0;
-        double weightedMantleTemperature = 0.0;
-        double weightedLiquidFraction = 0.0;
-        double weightedAlbedo = 0.0;
-        double weightedEmissivity = 0.0;
-        double weightedBasalHeatFlux = 0.0;
-        double continentalSolidAngle = 0.0;
-    };
-
     const std::uint32_t count = columns.columnCount();
     const auto& grid = *columns.grid;
     const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(count);
     const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(count, chunkSize);
 
-    std::array<ChunkSurfaceTotals, planetColumns::deterministicStackChunkCapacity> stackChunks{};
-    std::vector<ChunkSurfaceTotals> heapChunks;
-    ChunkSurfaceTotals* chunkTotals = stackChunks.data();
+    std::array<detail::SurfaceTotalsSample, planetColumns::deterministicStackChunkCapacity> stackChunks{};
+    std::vector<detail::SurfaceTotalsSample> heapChunks;
+    detail::SurfaceTotalsSample* chunkTotals = stackChunks.data();
     if (chunkCount > planetColumns::deterministicStackChunkCapacity) {
         heapChunks.resize(chunkCount);
         chunkTotals = heapChunks.data();
@@ -97,21 +150,7 @@ struct ColumnCrustThermalCapacity {
     planetColumns::dispatchDeterministicChunks(
         count, chunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            world::CompensatedSum solidAngleSum{};
-            world::CompensatedSum areaSum{};
-            world::CompensatedSum mantleMassSum{};
-            world::CompensatedSum mantleEnergySum{};
-            world::CompensatedSum basaltMassSum{};
-            world::CompensatedSum crustEnergySum{};
-            world::CompensatedSum crustHeatCapacitySum{};
-            world::CompensatedSum surfaceTemperatureSum{};
-            world::CompensatedSum crustTemperatureSum{};
-            world::CompensatedSum mantleTemperatureSum{};
-            world::CompensatedSum liquidFractionSum{};
-            world::CompensatedSum albedoSum{};
-            world::CompensatedSum emissivitySum{};
-            world::CompensatedSum basalHeatFluxSum{};
-            world::CompensatedSum continentalSolidAngleSum{};
+            detail::SurfaceTotalsAccumulator chunkAccumulator{};
 
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
                 const double solidAngle = grid.cellSolidAnglesSteradians[index];
@@ -138,98 +177,59 @@ struct ColumnCrustThermalCapacity {
                      crustTemperature < phase.liquidusTemperatureKelvin)
                         ? (phase.specificHeatJoulesPerKilogramKelvin + phase.latentHeatJoulesPerKilogram / meltingSpan)
                         : phase.specificHeatJoulesPerKilogramKelvin;
-
-                world::accumulate(solidAngleSum, solidAngle);
-                world::accumulate(areaSum, grid.cellAreasSquareMeters[index]);
-                world::accumulate(mantleMassSum, columns.mantleMassKilograms[index]);
-                world::accumulate(mantleEnergySum, columns.mantleInternalEnergyJoules[index]);
-                world::accumulate(basaltMassSum, basaltMass);
-                world::accumulate(crustEnergySum, columns.crustInternalEnergyJoules[index]);
-                world::accumulate(crustHeatCapacitySum, crustMass * effectiveSpecificHeat);
-                world::accumulate(surfaceTemperatureSum, solidAngle * columns.surfaceTemperatureKelvin[index]);
-                world::accumulate(crustTemperatureSum, solidAngle * crustTemperature);
-                world::accumulate(mantleTemperatureSum, solidAngle * columns.mantleTemperatureKelvin[index]);
-                world::accumulate(liquidFractionSum, solidAngle * columns.surfaceLiquidFraction[index]);
-                world::accumulate(albedoSum, solidAngle * bareAlbedo);
-                world::accumulate(emissivitySum, solidAngle * emissivity);
-                world::accumulate(basalHeatFluxSum, solidAngle * columns.basalHeatFluxWattsPerSquareMeter[index]);
                 // Continental silicate weathering scales with emerged felsic crust fraction (>= 3..12 km felsic).
-                const double landWeight = smoothStep(3000.0, 12000.0, columns.felsicThicknessMeters[index]);
-                world::accumulate(continentalSolidAngleSum, solidAngle * landWeight);
+                const double landWeight =
+                    math::evaluateSmoothStep(3000.0, 12000.0, columns.felsicThicknessMeters[index]);
+
+                detail::accumulateSurfaceTotals(
+                    chunkAccumulator,
+                    detail::SurfaceTotalsSample{
+                        .solidAngle = solidAngle,
+                        .area = grid.cellAreasSquareMeters[index],
+                        .mantleMass = columns.mantleMassKilograms[index],
+                        .mantleEnergy = columns.mantleInternalEnergyJoules[index],
+                        .basaltMass = basaltMass,
+                        .crustEnergy = columns.crustInternalEnergyJoules[index],
+                        .crustHeatCapacity = crustMass * effectiveSpecificHeat,
+                        .weightedSurfaceTemperature = solidAngle * columns.surfaceTemperatureKelvin[index],
+                        .weightedCrustTemperature = solidAngle * crustTemperature,
+                        .weightedMantleTemperature = solidAngle * columns.mantleTemperatureKelvin[index],
+                        .weightedLiquidFraction = solidAngle * columns.surfaceLiquidFraction[index],
+                        .weightedAlbedo = solidAngle * bareAlbedo,
+                        .weightedEmissivity = solidAngle * emissivity,
+                        .weightedBasalHeatFlux = solidAngle * columns.basalHeatFluxWattsPerSquareMeter[index],
+                        .continentalSolidAngle = solidAngle * landWeight,
+                    });
             }
 
-            chunkTotals[chunkIndex] = ChunkSurfaceTotals{
-                .solidAngle = world::combined(solidAngleSum),
-                .area = world::combined(areaSum),
-                .mantleMass = world::combined(mantleMassSum),
-                .mantleEnergy = world::combined(mantleEnergySum),
-                .basaltMass = world::combined(basaltMassSum),
-                .crustEnergy = world::combined(crustEnergySum),
-                .crustHeatCapacity = world::combined(crustHeatCapacitySum),
-                .weightedSurfaceTemperature = world::combined(surfaceTemperatureSum),
-                .weightedCrustTemperature = world::combined(crustTemperatureSum),
-                .weightedMantleTemperature = world::combined(mantleTemperatureSum),
-                .weightedLiquidFraction = world::combined(liquidFractionSum),
-                .weightedAlbedo = world::combined(albedoSum),
-                .weightedEmissivity = world::combined(emissivitySum),
-                .weightedBasalHeatFlux = world::combined(basalHeatFluxSum),
-                .continentalSolidAngle = world::combined(continentalSolidAngleSum),
-            };
+            chunkTotals[chunkIndex] = detail::combineSurfaceTotals(chunkAccumulator);
         });
 
-    world::CompensatedSum solidAngleSum{};
-    world::CompensatedSum areaSum{};
-    world::CompensatedSum mantleMassSum{};
-    world::CompensatedSum mantleEnergySum{};
-    world::CompensatedSum basaltMassSum{};
-    world::CompensatedSum crustEnergySum{};
-    world::CompensatedSum crustHeatCapacitySum{};
-    world::CompensatedSum surfaceTemperatureSum{};
-    world::CompensatedSum crustTemperatureSum{};
-    world::CompensatedSum mantleTemperatureSum{};
-    world::CompensatedSum liquidFractionSum{};
-    world::CompensatedSum albedoSum{};
-    world::CompensatedSum emissivitySum{};
-    world::CompensatedSum basalHeatFluxSum{};
-    world::CompensatedSum continentalSolidAngleSum{};
+    detail::SurfaceTotalsAccumulator globalAccumulator{};
     for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
-        const auto& chunk = chunkTotals[chunkIndex];
-        world::accumulate(solidAngleSum, chunk.solidAngle);
-        world::accumulate(areaSum, chunk.area);
-        world::accumulate(mantleMassSum, chunk.mantleMass);
-        world::accumulate(mantleEnergySum, chunk.mantleEnergy);
-        world::accumulate(basaltMassSum, chunk.basaltMass);
-        world::accumulate(crustEnergySum, chunk.crustEnergy);
-        world::accumulate(crustHeatCapacitySum, chunk.crustHeatCapacity);
-        world::accumulate(surfaceTemperatureSum, chunk.weightedSurfaceTemperature);
-        world::accumulate(crustTemperatureSum, chunk.weightedCrustTemperature);
-        world::accumulate(mantleTemperatureSum, chunk.weightedMantleTemperature);
-        world::accumulate(liquidFractionSum, chunk.weightedLiquidFraction);
-        world::accumulate(albedoSum, chunk.weightedAlbedo);
-        world::accumulate(emissivitySum, chunk.weightedEmissivity);
-        world::accumulate(basalHeatFluxSum, chunk.weightedBasalHeatFlux);
-        world::accumulate(continentalSolidAngleSum, chunk.continentalSolidAngle);
+        detail::accumulateSurfaceTotals(globalAccumulator, chunkTotals[chunkIndex]);
     }
+    const detail::SurfaceTotalsSample globalTotals = detail::combineSurfaceTotals(globalAccumulator);
 
     GlobalColumnSurfaceSummary summary{};
-    summary.totalSolidAngle = std::max(world::combined(solidAngleSum), 1.0e-12);
-    summary.totalSurfaceAreaSquareMeters = std::max(world::combined(areaSum), 1.0);
-    summary.totalMantleMassKilograms = world::combined(mantleMassSum);
-    summary.totalMantleEnergyJoules = world::combined(mantleEnergySum);
-    summary.totalBasaltMassKilograms = world::combined(basaltMassSum);
-    summary.totalCrustEnergyJoules = world::combined(crustEnergySum);
-    summary.totalCrustHeatCapacityJoulesPerKelvin = world::combined(crustHeatCapacitySum);
-    summary.meanSurfaceTemperatureKelvin = world::combined(surfaceTemperatureSum) / summary.totalSolidAngle;
-    summary.meanCrustTemperatureKelvin = world::combined(crustTemperatureSum) / summary.totalSolidAngle;
-    summary.meanMantleTemperatureKelvin = world::combined(mantleTemperatureSum) / summary.totalSolidAngle;
+    summary.totalSolidAngle = std::max(globalTotals.solidAngle, 1.0e-12);
+    summary.totalSurfaceAreaSquareMeters = std::max(globalTotals.area, 1.0);
+    summary.totalMantleMassKilograms = globalTotals.mantleMass;
+    summary.totalMantleEnergyJoules = globalTotals.mantleEnergy;
+    summary.totalBasaltMassKilograms = globalTotals.basaltMass;
+    summary.totalCrustEnergyJoules = globalTotals.crustEnergy;
+    summary.totalCrustHeatCapacityJoulesPerKelvin = globalTotals.crustHeatCapacity;
+    summary.meanSurfaceTemperatureKelvin = globalTotals.weightedSurfaceTemperature / summary.totalSolidAngle;
+    summary.meanCrustTemperatureKelvin = globalTotals.weightedCrustTemperature / summary.totalSolidAngle;
+    summary.meanMantleTemperatureKelvin = globalTotals.weightedMantleTemperature / summary.totalSolidAngle;
     summary.meanSurfaceLiquidFraction =
-        std::clamp(world::combined(liquidFractionSum) / summary.totalSolidAngle, 0.0, 1.0);
-    summary.meanBareBondAlbedo = std::clamp(world::combined(albedoSum) / summary.totalSolidAngle, 0.0, 0.9);
+        std::clamp(globalTotals.weightedLiquidFraction / summary.totalSolidAngle, 0.0, 1.0);
+    summary.meanBareBondAlbedo = std::clamp(globalTotals.weightedAlbedo / summary.totalSolidAngle, 0.0, 0.9);
     summary.meanSurfaceThermalEmissivity =
-        std::clamp(world::combined(emissivitySum) / summary.totalSolidAngle, 0.1, 1.0);
-    summary.meanBasalHeatFluxWattsPerSquareMeter = world::combined(basalHeatFluxSum) / summary.totalSolidAngle;
+        std::clamp(globalTotals.weightedEmissivity / summary.totalSolidAngle, 0.1, 1.0);
+    summary.meanBasalHeatFluxWattsPerSquareMeter = globalTotals.weightedBasalHeatFlux / summary.totalSolidAngle;
     summary.continentalAreaFraction =
-        std::clamp(world::combined(continentalSolidAngleSum) / summary.totalSolidAngle, 0.0, 1.0);
+        std::clamp(globalTotals.continentalSolidAngle / summary.totalSolidAngle, 0.0, 1.0);
     return summary;
 }
 
@@ -306,7 +306,7 @@ inline void refreshColumnCrustTemperatureAfterEnergyTransfer(planetColumns::Plan
     // crust (phi == 0) so condensing steam and silicate rain genuinely buffer surfaceTemperatureKelvin along their
     // Clausius-Clapeyron saturation curves instead of dumping latent heat silently into deep solid crust.
     const double deltaTemperature = inverted.temperatureKelvin - previousCrustTemperature;
-    columns.surfaceTemperatureKelvin[index] = std::max(columnThermal::cosmicMicrowaveBackgroundTemperatureKelvin,
+    columns.surfaceTemperatureKelvin[index] = std::max(material::cosmicMicrowaveBackgroundTemperatureKelvin,
                                                        columns.surfaceTemperatureKelvin[index] + deltaTemperature);
 }
 
@@ -524,6 +524,16 @@ inline double transferGlobalCrustThermalEnergy(planetColumns::PlanetColumns& col
                                         });
 }
 
+inline void refreshColumnMantleTemperatureAfterEnergyTransfer(planetColumns::PlanetColumns& columns,
+                                                              std::size_t index) noexcept {
+    const double mantleMass = columns.mantleMassKilograms[index];
+    if (mantleMass > 0.0) {
+        columns.mantleTemperatureKelvin[index] = std::max(
+            1.0, planetColumns::invertMantleSpecificEnthalpy(columns.mantleInternalEnergyJoules[index] / mantleMass)
+                     .temperatureKelvin);
+    }
+}
+
 // Conservatively transfers signed thermal/exsolution energy [J] from mantle-dissolved volatile reservoirs into mantle
 // columns (positive = heat deposited into mantle; negative = heat drawn from mantle) and re-inverts mantle temperature
 // with 3 GPa fusion latent heat.
@@ -554,13 +564,7 @@ inline double transferGlobalMantleThermalEnergy(planetColumns::PlanetColumns& co
                     const double share = grid.cellSolidAnglesSteradians[index] / totalSolidAngle;
                     const double increment = signedEnergyIntoMantleJoules * share;
                     columns.mantleInternalEnergyJoules[index] += increment;
-                    const double mantleMass = columns.mantleMassKilograms[index];
-                    if (mantleMass > 0.0) {
-                        columns.mantleTemperatureKelvin[index] =
-                            std::max(1.0, planetColumns::invertMantleSpecificEnthalpy(
-                                              columns.mantleInternalEnergyJoules[index] / mantleMass)
-                                              .temperatureKelvin);
-                    }
+                    refreshColumnMantleTemperatureAfterEnergyTransfer(columns, index);
                     world::accumulate(transferred, increment);
                 }
                 chunkTransferred[chunkIndex] = world::combined(transferred);
@@ -580,13 +584,7 @@ inline double transferGlobalMantleThermalEnergy(planetColumns::PlanetColumns& co
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
                 const double take = std::max(0.0, columns.mantleInternalEnergyJoules[index] * withdrawalFraction);
                 columns.mantleInternalEnergyJoules[index] -= take;
-                const double mantleMass = columns.mantleMassKilograms[index];
-                if (mantleMass > 0.0) {
-                    columns.mantleTemperatureKelvin[index] =
-                        std::max(1.0, planetColumns::invertMantleSpecificEnthalpy(
-                                          columns.mantleInternalEnergyJoules[index] / mantleMass)
-                                          .temperatureKelvin);
-                }
+                refreshColumnMantleTemperatureAfterEnergyTransfer(columns, index);
                 world::accumulate(transferred, take);
             }
             chunkTransferred[chunkIndex] = world::combined(transferred);

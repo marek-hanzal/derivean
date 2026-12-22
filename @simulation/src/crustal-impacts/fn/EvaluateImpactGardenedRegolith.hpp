@@ -1,4 +1,4 @@
-// Cohesive fluence-gated, material-bound impact-gardened regolith evaluator (622 lines): integrates surviving
+// Cohesive fluence-gated, material-bound impact-gardened regolith evaluator (519 lines): integrates surviving
 // gardening fluence piecewise across CellImpactHistoryTrack knots per Voronoi vertex before barycentric weighting,
 // applies a strictly C^0-continuous per-generation material-origin map across all Delaunay edges and internal
 // bisectors, and adds C^2 3D spherical churn + O(1) compact-support micro-craters & angular cleaved boulders.
@@ -391,24 +391,7 @@ inline void evaluateChronologicalImpactGardenedRegolithAtDirection(
         locateEnclosingDelaunayTriangleFast(surfaceGrid, unitDirection, nearestCellIndex, vertexCells, vertexWeights);
     }
 
-    // Canonicalize tiny barycentric weights inside the Delaunay walk tolerance band so shared edges never depend on
-    // which incident triangle a marching locator hint happened to select.
-    constexpr double activeBarycentricWeightThreshold = 1.0e-8;
-    double activeWeightSum = 0.0;
-    std::array<double, 3U> canonicalWeights = vertexWeights;
-    for (std::size_t corner = 0U; corner < 3U; ++corner) {
-        if (canonicalWeights[corner] <= activeBarycentricWeightThreshold) {
-            canonicalWeights[corner] = 0.0;
-        } else {
-            activeWeightSum += canonicalWeights[corner];
-        }
-    }
-    if (activeWeightSum > 1.0e-12) {
-        const double inverseActiveSum = 1.0 / activeWeightSum;
-        for (std::size_t corner = 0U; corner < 3U; ++corner) {
-            vertexWeights[corner] = canonicalWeights[corner] * inverseActiveSum;
-        }
-    }
+    vertexWeights = canonicalizeDelaunayBarycentricWeights(vertexWeights);
 
     const bool splitChronology = floodBurialDepthMeters > 0.0;
     std::array<std::uint32_t, 3U> uniqueGenerations{};
@@ -451,10 +434,6 @@ inline void evaluateChronologicalImpactGardenedRegolithAtDirection(
         }
     }
 
-    const bool hasMaterialOrigins = spatialIndex.hasAnyMaterialOriginDrift &&
-                                    catalog.cellMaterialOriginX.size() == surfaceGrid.totalCellCount &&
-                                    catalog.cellMaterialOriginY.size() == surfaceGrid.totalCellCount &&
-                                    catalog.cellMaterialOriginZ.size() == surfaceGrid.totalCellCount;
     for (std::uint32_t slot = 0U; slot < activeGenerationCount; ++slot) {
         const double totalSlotStrength = std::clamp(totalGenerationStrengths[slot], 0.0, 1.0);
         const double postStrength = std::clamp(postFloodStrengths[slot], 0.0, totalSlotStrength);
@@ -462,92 +441,10 @@ inline void evaluateChronologicalImpactGardenedRegolithAtDirection(
             continue;
         }
         const std::uint32_t generationIdentifier = uniqueGenerations[slot];
-        core::Vector3Double materialDirection = unitDirection;
-        if (hasMaterialOrigins) {
-            // Strictly C^0-continuous per-generation material-origin map across every homogeneous and mixed-generation
-            // Delaunay edge and internal bisector: blends world & origin centroids strictly over vertices belonging to
-            // generationIdentifier and applies rotateDirectionMinimal(centroidWorld, centroidOrigin, unitDirection).
-            // On homogeneous triangles (all 3 corners in generationIdentifier), centroidWorld == unitDirection so this
-            // reduces identically to barycentric origin interpolation with zero edge or bisector discontinuities.
-            const bool allCornersMatch =
-                (!(vertexWeights[0U] > 0.0) ||
-                 readCellSurfaceGenerationId(catalog, vertexCells[0U]) == generationIdentifier) &&
-                (!(vertexWeights[1U] > 0.0) ||
-                 readCellSurfaceGenerationId(catalog, vertexCells[1U]) == generationIdentifier) &&
-                (!(vertexWeights[2U] > 0.0) ||
-                 readCellSurfaceGenerationId(catalog, vertexCells[2U]) == generationIdentifier);
-            const auto readOrigin = [&](std::uint32_t cellIndex) noexcept -> core::Vector3Double {
-                return cellIndex < spatialIndex.cellMaterialOriginUnitDirections.size()
-                           ? spatialIndex.cellMaterialOriginUnitDirections[cellIndex]
-                           : readCellMaterialOriginDirection(surfaceGrid, catalog, cellIndex);
-            };
-            if (allCornersMatch) {
-                const core::Vector3Double& world0 = surfaceGrid.cellDirections[vertexCells[0U]];
-                const core::Vector3Double& world1 = surfaceGrid.cellDirections[vertexCells[1U]];
-                const core::Vector3Double& world2 = surfaceGrid.cellDirections[vertexCells[2U]];
-                const core::Vector3Double origin0 = readOrigin(vertexCells[0U]);
-                const core::Vector3Double origin1 = readOrigin(vertexCells[1U]);
-                const core::Vector3Double origin2 = readOrigin(vertexCells[2U]);
-                const bool anyCornerDrifted =
-                    origin0.coordinateX != world0.coordinateX || origin0.coordinateY != world0.coordinateY ||
-                    origin0.coordinateZ != world0.coordinateZ || origin1.coordinateX != world1.coordinateX ||
-                    origin1.coordinateY != world1.coordinateY || origin1.coordinateZ != world1.coordinateZ ||
-                    origin2.coordinateX != world2.coordinateX || origin2.coordinateY != world2.coordinateY ||
-                    origin2.coordinateZ != world2.coordinateZ;
-                if (anyCornerDrifted) {
-                    const core::Vector3Double weightedOrigin{
-                        vertexWeights[0U] * origin0.coordinateX + vertexWeights[1U] * origin1.coordinateX +
-                            vertexWeights[2U] * origin2.coordinateX,
-                        vertexWeights[0U] * origin0.coordinateY + vertexWeights[1U] * origin1.coordinateY +
-                            vertexWeights[2U] * origin2.coordinateY,
-                        vertexWeights[0U] * origin0.coordinateZ + vertexWeights[1U] * origin1.coordinateZ +
-                            vertexWeights[2U] * origin2.coordinateZ,
-                    };
-                    const double originLengthSquared = core::computeDotProduct(weightedOrigin, weightedOrigin);
-                    if (originLengthSquared > 1.0e-12) {
-                        materialDirection = core::scaleVector(weightedOrigin, 1.0 / std::sqrt(originLengthSquared));
-                    }
-                }
-            } else {
-                core::Vector3Double weightedWorld{};
-                core::Vector3Double weightedOrigin{};
-                bool anyCornerDrifted = false;
-                for (std::size_t corner = 0U; corner < 3U; ++corner) {
-                    const std::uint32_t cellIndex = vertexCells[corner];
-                    if (readCellSurfaceGenerationId(catalog, cellIndex) != generationIdentifier) {
-                        continue;
-                    }
-                    const double weight = vertexWeights[corner];
-                    if (!(weight > 0.0)) {
-                        continue;
-                    }
-                    const core::Vector3Double cornerWorld = surfaceGrid.cellDirections[cellIndex];
-                    const core::Vector3Double cornerOrigin = readOrigin(cellIndex);
-                    if (cornerOrigin.coordinateX != cornerWorld.coordinateX ||
-                        cornerOrigin.coordinateY != cornerWorld.coordinateY ||
-                        cornerOrigin.coordinateZ != cornerWorld.coordinateZ) {
-                        anyCornerDrifted = true;
-                    }
-                    weightedWorld.coordinateX += weight * cornerWorld.coordinateX;
-                    weightedWorld.coordinateY += weight * cornerWorld.coordinateY;
-                    weightedWorld.coordinateZ += weight * cornerWorld.coordinateZ;
-                    weightedOrigin.coordinateX += weight * cornerOrigin.coordinateX;
-                    weightedOrigin.coordinateY += weight * cornerOrigin.coordinateY;
-                    weightedOrigin.coordinateZ += weight * cornerOrigin.coordinateZ;
-                }
-                if (anyCornerDrifted) {
-                    const double worldLengthSquared = core::computeDotProduct(weightedWorld, weightedWorld);
-                    const double originLengthSquared = core::computeDotProduct(weightedOrigin, weightedOrigin);
-                    if (worldLengthSquared > 1.0e-12 && originLengthSquared > 1.0e-12) {
-                        const core::Vector3Double originCentroid =
-                            core::scaleVector(weightedOrigin, 1.0 / std::sqrt(originLengthSquared));
-                        const core::Vector3Double worldCentroid =
-                            core::scaleVector(weightedWorld, 1.0 / std::sqrt(worldLengthSquared));
-                        materialDirection = rotateDirectionMinimal(worldCentroid, originCentroid, unitDirection);
-                    }
-                }
-            }
-        }
+        const core::Vector3Double materialDirection = evaluateWorldToMaterialDirectionForCanonicalTriangle(
+            surfaceGrid, catalog, unitDirection, nearestCellIndex, generationIdentifier,
+            spatialIndex.hasAnyMaterialOriginDrift, &spatialIndex.cellMaterialOriginUnitDirections, vertexCells,
+            vertexWeights);
         const std::uint64_t generationSeed = catalog.bombardmentSeed ^ 0xD1B54A32D192ED03ULL ^
                                              (static_cast<std::uint64_t>(generationIdentifier) * 0xBF58476D1CE4E5B9ULL);
         const double worldX = materialDirection.coordinateX * spatialIndex.planetRadiusMeters;

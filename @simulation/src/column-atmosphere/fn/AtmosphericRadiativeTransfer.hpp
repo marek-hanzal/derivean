@@ -1,30 +1,20 @@
-// Cohesive semi-gray atmospheric radiative transfer, Bond albedo, and Dalton state derivation (403 lines):
+// Cohesive semi-gray atmospheric radiative transfer, Bond albedo, and Dalton state derivation (357 lines):
 // evaluates C-infinity H2O/CO2/N2/SiO infrared blanketing, Simpson-Nakajima steam limit, Rayleigh + condensing cloud
 // albedo, North meridional transport, and exact Dalton mole-fraction partial pressures.
 #pragma once
 
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
+#include "column-atmosphere/fn/EquilibrateAtmosphericVaporPhases.hpp"
 #include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
 #include "column-atmosphere/schema/AtmosphericRadiativeProperties.hpp"
 #include "column-atmosphere/schema/PlanetAtmosphereState.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
+#include "math/fn/Smoothstep.hpp"
 
 #include <algorithm>
 #include <cmath>
 
 namespace derivean::simulation::columnAtmosphere {
-
-namespace detail {
-
-[[nodiscard]] inline double radiativeSmoothStep(double edgeZero, double edgeOne, double value) noexcept {
-    if (edgeOne <= edgeZero) {
-        return value >= edgeOne ? 1.0 : 0.0;
-    }
-    const double normalized = std::clamp((value - edgeZero) / (edgeOne - edgeZero), 0.0, 1.0);
-    return normalized * normalized * (3.0 - 2.0 * normalized);
-}
-
-} // namespace detail
 
 // Evaluates C-infinity semi-gray convective-radiative greenhouse blanketing, physical molecular-Rayleigh + condensing
 // cloud Bond albedo, and North (1975) meridional heat transport strictly from authoritative species masses/pressures,
@@ -52,55 +42,20 @@ namespace detail {
 
     const double carbonDioxideMass = std::max(0.0, state.atmosphericCarbonDioxideMassKilograms);
     const double nitrogenMass = std::max(0.0, state.atmosphericNitrogenMassKilograms);
-    const double rawSilicateVaporMass = std::max(0.0, state.atmosphericSilicateVaporMassKilograms);
-    double effectiveWaterVaporMass = std::max(0.0, state.atmosphericWaterVaporMassKilograms);
     const double waterSaturationPressure = computeWaterSaturationVaporPressurePascals(temperature);
     const double silicateSaturationPressure = computeSilicateSaturationVaporPressurePascals(temperature);
 
     // Coupled instantaneous Clausius-Clapeyron ceilings for both silicate rock vapor and H2O vapor using exact Dalton
     // mole-fraction closure (preventing coarse thermal-substep ghost rock-vapor or ghost steam blanketing even before
-    // the first condensed ocean reserve forms). When no silicate vapor is active, 1 pass is algebraically exact.
-    double silicateVaporMass = rawSilicateVaporMass;
-    const bool hasActiveSilicateVapor = (rawSilicateVaporMass > 0.0 && temperature >= 1200.0);
-    const int phaseIterationCount = hasActiveSilicateVapor ? 3 : 1;
-    for (int phaseIteration = 0; phaseIteration < phaseIterationCount; ++phaseIteration) {
-        if (hasActiveSilicateVapor) {
-            const double nonSilicateMass = carbonDioxideMass + nitrogenMass + effectiveWaterVaporMass;
-            const double nonSilicateMoles = (carbonDioxideMass / carbonDioxideMolarMassKilogramsPerMole) +
-                                            (nitrogenMass / nitrogenMolarMassKilogramsPerMole) +
-                                            (effectiveWaterVaporMass / waterMolarMassKilogramsPerMole);
-            const double silicateSaturationMass = solveDaltonSpeciesMassForPartialPressureKilograms(
-                nonSilicateMass, nonSilicateMoles, silicateVaporMolarMassKilogramsPerMole, silicateSaturationPressure,
-                effectiveSurfaceAreaSquareMeters, gravity);
-            silicateVaporMass = std::min(rawSilicateVaporMass, silicateSaturationMass);
-        } else {
-            silicateVaporMass = 0.0;
-        }
-
-        const double dryMass = carbonDioxideMass + nitrogenMass + silicateVaporMass;
-        const double dryMoles = (carbonDioxideMass / carbonDioxideMolarMassKilogramsPerMole) +
-                                (nitrogenMass / nitrogenMolarMassKilogramsPerMole) +
-                                (silicateVaporMass / silicateVaporMolarMassKilogramsPerMole);
-        const double dryHydrostaticPressure = dryMass * pressurePerKilogram;
-        const double availableWaterMass = std::max(0.0, state.atmosphericWaterVaporMassKilograms) +
-                                          std::max(0.0, state.condensedSurfaceWaterMassKilograms);
-        if (std::isfinite(waterSaturationPressure)) {
-            const double columnFactor =
-                computeWaterVaporColumnCompressionFactor(dryHydrostaticPressure, waterSaturationPressure);
-            const double daltonSaturationMass = solveDaltonSaturatedWaterVaporMassKilograms(
-                dryMass, dryMoles, columnFactor * waterSaturationPressure, effectiveSurfaceAreaSquareMeters, gravity);
-            effectiveWaterVaporMass =
-                (state.condensedSurfaceWaterMassKilograms > 0.0)
-                    ? std::min(availableWaterMass, daltonSaturationMass)
-                    : std::min(std::max(0.0, state.atmosphericWaterVaporMassKilograms), daltonSaturationMass);
-        } else if (state.condensedSurfaceWaterMassKilograms > 0.0) {
-            effectiveWaterVaporMass = availableWaterMass;
-        }
-    }
-    const double dryMass = carbonDioxideMass + nitrogenMass + silicateVaporMass;
-    const double dryMoles = (carbonDioxideMass / carbonDioxideMolarMassKilogramsPerMole) +
-                            (nitrogenMass / nitrogenMolarMassKilogramsPerMole) +
-                            (silicateVaporMass / silicateVaporMolarMassKilogramsPerMole);
+    // the first condensed ocean reserve forms).
+    const CoupledRadiativeVaporCeilingResult vaporCeilings =
+        equilibrateRadiativeAtmosphericVaporPhases(state, temperature, effectiveSurfaceAreaSquareMeters, gravity);
+    const double effectiveWaterVaporMass = vaporCeilings.effectiveWaterVaporMassKilograms;
+    const double silicateVaporMass = vaporCeilings.effectiveSilicateVaporMassKilograms;
+    const GasColumnInventory dryGasInventory =
+        computeDryGasColumnInventory(carbonDioxideMass, nitrogenMass, silicateVaporMass);
+    const double dryMass = dryGasInventory.massKilograms;
+    const double dryMoles = dryGasInventory.moles;
     const double dryHydrostaticPressure = dryMass * pressurePerKilogram;
 
     const double effectiveTotalMass = dryMass + effectiveWaterVaporMass;
@@ -256,9 +211,9 @@ namespace detail {
         const double relativeHumidity =
             waterVaporPartialPressure / std::max(columnFactor * waterSaturationPressure, 1.0);
         const double criticalApproachTaper =
-            1.0 - detail::radiativeSmoothStep(waterCriticalPointTemperatureKelvin - 32.0,
-                                              waterCriticalPointTemperatureKelvin, temperature);
-        steamSaturation = detail::radiativeSmoothStep(0.50, 0.98, relativeHumidity) * criticalApproachTaper;
+            1.0 - math::evaluateSmoothStep(waterCriticalPointTemperatureKelvin - 32.0,
+                                           waterCriticalPointTemperatureKelvin, temperature);
+        steamSaturation = math::evaluateSmoothStep(0.50, 0.98, relativeHumidity) * criticalApproachTaper;
     }
     // No unmodeled particulate aerosol inventory exists in Slice A1; keep hazeOpticalFraction strictly zero so
     // rendering reflects only authoritative gas Rayleigh scattering and real H2O / silicate condensates.
@@ -268,7 +223,7 @@ namespace detail {
                                                   ? (silicateVaporPartialPressure / silicateSaturationPressure)
                                                   : 0.0;
     const double silicateCondensate = silicateBars > 0.0
-                                          ? (detail::radiativeSmoothStep(0.50, 0.98, silicateRelativeSaturation) *
+                                          ? (math::evaluateSmoothStep(0.50, 0.98, silicateRelativeSaturation) *
                                              std::clamp(silicateBars / (silicateBars + 0.08), 0.0, 1.0))
                                           : 0.0;
 
@@ -294,9 +249,9 @@ namespace detail {
     const double waterCloudShortwaveTransmission =
         1.0 / (1.0 + std::pow(waterVaporPartialPressure / (3.0 * standardAtmospherePascals), 1.2));
     const double waterCloudAlbedo =
-        0.21 * detail::radiativeSmoothStep(0.0, 250.0, waterVaporPartialPressure) *
-        detail::radiativeSmoothStep(0.0, 0.70, steamSaturation) *
-        detail::radiativeSmoothStep(0.0, 0.25 * standardAtmospherePascals, effectiveTotalPressure) *
+        0.21 * math::evaluateSmoothStep(0.0, 250.0, waterVaporPartialPressure) *
+        math::evaluateSmoothStep(0.0, 0.70, steamSaturation) *
+        math::evaluateSmoothStep(0.0, 0.25 * standardAtmospherePascals, effectiveTotalPressure) *
         waterCloudShortwaveTransmission;
     // 3. Silicate rock-condensate cloud albedo strictly when real silicate vapor mass is present (> 2000 K).
     const double silicateCloudAlbedo = 0.12 * silicateCondensate;

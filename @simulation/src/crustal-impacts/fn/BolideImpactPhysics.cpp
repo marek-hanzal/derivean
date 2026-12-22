@@ -1,4 +1,4 @@
-// Cohesive bolide impact physics module (356 lines): smooth C^1 solid-crust load-bearing competence, composition-aware
+// Cohesive bolide impact physics module (338 lines): smooth C^1 solid-crust load-bearing competence, composition-aware
 // ShearViscosity.cpp crustal relaxation viscosity, Collins (2005) atmospheric entry with smooth z_b = 0 transition,
 // reconciled Holsapple (1993) / Collins (2005) Pi-group scaling, exact 100% mass & kinetic-energy partition, and
 // physical d_tc / H_lith Melosh (1989) / O'Neill et al. (2017) shock-pressure fracture attenuation.
@@ -208,36 +208,17 @@ BolideImpactSurfaceResponse computeBolideImpactResponse(const PhysicalBolideImpa
         return response;
     }
 
-    // Reconciled Holsapple (1993) Table 1 competent-rock & Collins, Melosh & Marcus (2005) Eq. 21 Pi-group scaling:
-    // pi_2 = g * a / v^2 (with radius a = L / 2) paired with Table 1 hard-rock K_2 = 1.0 (zero 3.22x mismatch).
-    const double safeGravity = std::clamp(target.surfaceGravityMetersPerSecondSquared, 0.1, 100.0);
-    const double speedSquared = effectiveImpactSpeedMetersPerSecond * effectiveImpactSpeedMetersPerSecond;
+    // Reconciled Holsapple (1993) Table 1 competent-rock & Collins, Melosh & Marcus (2005) Eqs. 21, 22 & 27 Pi-group
+    // scaling via the canonical helper in ImpactCraterScaling.hpp.
     const double effectiveTargetStrengthPascals =
         std::max(target.targetCohesionPascals * (1.0 - 0.85 * std::clamp(target.localPlasticDamage, 0.0, 1.0)), 1.0e5);
-    const double projectileRadiusMeters = 0.5 * projectileDiameterMeters;
-    const double gravityParameterPi2 = (safeGravity * projectileRadiusMeters) / speedSquared;
-    const double strengthParameterPi3 = effectiveTargetStrengthPascals / (targetDensity * speedSquared);
-    const double strengthExponent = 0.5 * (2.0 + piGroupCouplingExponentMu);
-    const double combinedPiParameter =
-        gravityParameterPi2 + piGroupStrengthCouplingCoefficient * std::pow(strengthParameterPi3, strengthExponent);
-
-    const double densityFactor = std::cbrt(bolide.projectileDensityKilogramsPerCubicMeter / targetDensity);
-    const double angleFactor = std::cbrt(sineAngle);
-    const double fullSolidTransientCraterDiameterMeters =
-        piGroupTransientDiameterCoefficient * projectileDiameterMeters * densityFactor * angleFactor *
-        std::pow(std::max(combinedPiParameter, 1.0e-18), -piGroupGravityExponentBeta);
-
-    // Collins, Melosh & Marcus (2005) Eqs. 22 & 27 smooth simple-to-complex final rim diameter.
-    const double transitionDiameterMeters = computeSimpleToComplexTransitionDiameterMeters(safeGravity);
-    const double simpleFinalDiameterMeters = simpleRimToTransientDiameterRatio * fullSolidTransientCraterDiameterMeters;
-    const double complexFinalDiameterMeters =
-        complexRimToTransientDiameterCoefficient * fullSolidTransientCraterDiameterMeters *
-        std::pow(std::max(fullSolidTransientCraterDiameterMeters / transitionDiameterMeters, 1.0),
-                 complexRimTransientDiameterExponent - 1.0);
-    const double complexityBlend = computeCraterComplexityBlend(simpleFinalDiameterMeters, safeGravity);
-    const double fullSolidRawFinalRimDiameterMeters =
-        (1.0 - complexityBlend) * simpleFinalDiameterMeters +
-        complexityBlend * std::max(complexFinalDiameterMeters, simpleFinalDiameterMeters);
+    const PiGroupCraterDiameterScaling diameterScaling = computePiGroupCraterDiameterScaling(
+        projectileDiameterMeters, bolide.projectileDensityKilogramsPerCubicMeter, targetDensity,
+        target.surfaceGravityMetersPerSecondSquared, effectiveImpactSpeedMetersPerSecond, sineAngle,
+        effectiveTargetStrengthPascals);
+    const double fullSolidTransientCraterDiameterMeters = diameterScaling.transientCraterDiameterMeters;
+    const double complexityBlend = diameterScaling.complexityBlend;
+    const double fullSolidRawFinalRimDiameterMeters = diameterScaling.rawFinalRimDiameterMeters;
     // Physical planetary basin diameter bound (0.45 * R_planet, ~2,867 km on Earth): unlocks resolved L5/L6 giant
     // impact basins without the artificial 300 km ceiling while preventing single basins from swallowing the globe.
     const double maximumPlanetaryBasinDiameterMeters =

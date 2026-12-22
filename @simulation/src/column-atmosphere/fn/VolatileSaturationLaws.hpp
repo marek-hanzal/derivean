@@ -2,6 +2,7 @@
 
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
 #include "column-atmosphere/schema/PlanetAtmosphereState.hpp"
+#include "math/fn/Smoothstep.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 
 #include <algorithm>
@@ -140,10 +141,8 @@ namespace derivean::simulation::columnAtmosphere {
     const double denominator = clampedDry + clampedSaturation;
     const double baseFactor = denominator > 0.0 ? ((0.35 * clampedDry + clampedSaturation) / denominator) : 1.0;
     const double criticalTaperStartPressure = 0.25 * waterCriticalPointPressurePascals;
-    const double criticalProgress = std::clamp((clampedSaturation - criticalTaperStartPressure) /
-                                                   (waterCriticalPointPressurePascals - criticalTaperStartPressure),
-                                               0.0, 1.0);
-    const double criticalTaper = criticalProgress * criticalProgress * (3.0 - 2.0 * criticalProgress);
+    const double criticalTaper =
+        math::evaluateSmoothStep(criticalTaperStartPressure, waterCriticalPointPressurePascals, clampedSaturation);
     return baseFactor + (1.0 - baseFactor) * criticalTaper;
 }
 

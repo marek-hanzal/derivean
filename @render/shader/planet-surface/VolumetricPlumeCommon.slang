@@ -2,6 +2,7 @@
 
 #include "eclipse-light/SolarDiscVisibility.slang"
 #include "world/AtmosphericOpticalUniforms.slang"
+#include "world/AtmosphericScatteringCommon.slang"
 
 // Matches VolumetricPlumeFrameUniforms in VolumetricPlumeUniforms.hpp byte-for-byte (352 bytes).
 struct VolumetricPlumeFrameUniforms {
@@ -88,10 +89,4 @@ float sampleVolumetricTurbulence3D(float3 coordinates, float seedOffset) {
     const float thirdOctave =
         dot(sin(thirdOctaveCoordinates), cos(thirdOctaveCoordinates.yzx * 1.11 + float3(0.4, 3.7, 1.9))) * (1.0 / 3.0);
     return saturate(0.5 + 0.34 * firstOctave + 0.24 * secondOctave + 0.14 * thirdOctave);
-}
-
-float evaluateHenyeyGreensteinPhase(float cosineTheta, float asymmetryFactor) {
-    const float asymmetrySquared = asymmetryFactor * asymmetryFactor;
-    const float denominator = max(1.0 + asymmetrySquared - 2.0 * asymmetryFactor * cosineTheta, 0.05);
-    return (1.0 - asymmetrySquared) / (4.0 * atmosphericPi * denominator * sqrt(denominator));
 }

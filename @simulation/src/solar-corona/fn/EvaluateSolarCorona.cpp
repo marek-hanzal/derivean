@@ -1,10 +1,10 @@
 #include "solar-corona/fn/EvaluateSolarCorona.hpp"
 
-#include "astronomy/constant/SolarSystemOrbitalElements.hpp"
-#include "astronomy/fn/DoubleDoubleAstronomyMath.hpp"
 #include "chronology/constant/JulianTime.hpp"
+#include "double-double/fn/DoubleDoubleOperations.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
+#include "solar-orbit/constant/SolsticeEpochOffset.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -14,6 +14,7 @@ namespace derivean::simulation::astronomy {
 
 SolarCoronaState evaluateSolarCorona(const time::SimulationClock& confirmedClock, double wrappedEarthSpinPhaseRadians,
                                      SolarCoronaDensityModel densityModel, double initialEpochAgeSeconds) noexcept {
+    using namespace doubleDouble;
     using namespace math;
     constexpr double radiansPerDegree = std::numbers::pi / 180.0;
     // IAU Sun north pole and rigid Carrington rotation anchored to J2000.0 (Archinal et al. 2018 WGCCRE).

@@ -1,36 +1,18 @@
-// Cohesive temperature/pressure/melt-fraction shear viscosity law (~314 lines): Arrhenius solid creep, high-pressure
+// Cohesive temperature/pressure/melt-fraction shear viscosity law (272 lines): Arrhenius solid creep, high-pressure
 // phase-transition creep stiffening, liquid viscosity, and Costa et al. (2009) transition in linear and log space.
 #include "rheology/fn/ShearViscosity.hpp"
 
 #include "rheology/constant/RheologyConstants.hpp"
+#include "rheology/fn/MeltMobility.hpp"
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <numbers>
-#include <utility>
 
 namespace derivean::simulation::rheology {
 
 namespace {
-
-// For |z| >= 6.0, erfc(6.0) = 2.15e-17 < 0.5 * ulp(1.0), so std::erf(z) == +-1.0 bit-exactly in IEEE-754 double.
-[[nodiscard]] inline double exactErrorFunctionFastPath(double argument) noexcept {
-    if (argument <= -6.0) {
-        return -1.0;
-    }
-    if (argument >= 6.0) {
-        return 1.0;
-    }
-    return std::erf(argument);
-}
-
-[[nodiscard]] std::pair<double, double> computeMobilityErrorFunctionBounds(double clampedThreshold,
-                                                                           double inverseWidth) noexcept {
-    return {exactErrorFunctionFastPath(-clampedThreshold * inverseWidth),
-            exactErrorFunctionFastPath((1.0 - clampedThreshold) * inverseWidth)};
-}
 
 // Smooth error-function log-viscosity jump across a high-pressure crystal-structure phase transition
 // (e.g. ringwoodite -> bridgmanite + ferropericlase near 23.5 GPa / 660 km; Hager 1984; Bunge et al. 1996).
@@ -56,37 +38,13 @@ namespace {
 } // namespace
 
 double computeSmoothFluidMobilityFactor(double liquidFraction, double percolationThreshold) noexcept {
-    const double clampedFraction = std::clamp(liquidFraction, 0.0, 1.0);
-    if (clampedFraction <= 0.0) {
-        return 0.0;
-    }
-    if (clampedFraction >= 1.0) {
-        return 1.0;
-    }
-    const double clampedThreshold = std::clamp(percolationThreshold, 0.0, 1.0);
-    const double inverseWidth = 1.0 / defaultRheologicalTransitionWidth;
-    const auto [lowerBound, upperBound] = computeMobilityErrorFunctionBounds(clampedThreshold, inverseWidth);
-    const double span = upperBound - lowerBound;
-    if (!(span > 0.0)) {
-        return clampedFraction;
-    }
-    const double evaluated = exactErrorFunctionFastPath((clampedFraction - clampedThreshold) * inverseWidth);
-    return std::clamp((evaluated - lowerBound) / span, 0.0, 1.0);
+    return evaluateNormalizedMeltMobilityFactor(liquidFraction, percolationThreshold,
+                                                defaultRheologicalTransitionWidth);
 }
 
 double computeSmoothFluidMobilityDerivative(double liquidFraction, double percolationThreshold) noexcept {
-    if (!(liquidFraction > 0.0) || !(liquidFraction < 1.0)) {
-        return 0.0;
-    }
-    const double clampedThreshold = std::clamp(percolationThreshold, 0.0, 1.0);
-    const double inverseWidth = 1.0 / defaultRheologicalTransitionWidth;
-    const auto [lowerBound, upperBound] = computeMobilityErrorFunctionBounds(clampedThreshold, inverseWidth);
-    const double span = upperBound - lowerBound;
-    if (!(span > 0.0)) {
-        return 1.0;
-    }
-    const double scaledOffset = (liquidFraction - clampedThreshold) * inverseWidth;
-    return (2.0 * std::numbers::inv_sqrtpi * inverseWidth * std::exp(-(scaledOffset * scaledOffset))) / span;
+    return evaluateNormalizedMeltMobilityDerivative(liquidFraction, percolationThreshold,
+                                                    defaultRheologicalTransitionWidth);
 }
 
 double computeArrheniusScaledViscosityPascalSeconds(double referenceViscosityPascalSeconds, double temperatureKelvin,

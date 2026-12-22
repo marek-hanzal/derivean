@@ -19,6 +19,12 @@ struct VolumeConservingCraterDimensions {
     double outerRadiusMultiple = 3.5;
 };
 
+struct PiGroupCraterDiameterScaling {
+    double transientCraterDiameterMeters = 0.0;
+    double rawFinalRimDiameterMeters = 0.0;
+    double complexityBlend = 0.0;
+};
+
 // Simple-to-complex gravity transition diameter D_sc = 3.2 km * (9.81 / g) (Melosh 1989; Pike 1977).
 [[nodiscard]] inline double computeSimpleToComplexTransitionDiameterMeters(
     double surfaceGravityMetersPerSecondSquared) noexcept {
@@ -37,6 +43,50 @@ struct VolumeConservingCraterDimensions {
     }
     const double logRatio = std::log2(safeDiameter / transitionDiameter);
     return evaluateCubicSmoothstep(-0.5, 1.0, logRatio);
+}
+
+// Reconciled Holsapple (1993) Table 1 competent-rock & Collins, Melosh & Marcus (2005) Eqs. 21, 22 & 27 Pi-group
+// transient and smooth simple-to-complex final rim crater diameter scaling (radius-based pi_2 = g * a / v^2 paired
+// with Table 1 hard-rock K_2 = 1.0).
+[[nodiscard]] inline PiGroupCraterDiameterScaling computePiGroupCraterDiameterScaling(
+    double projectileDiameterMeters, double projectileDensityKilogramsPerCubicMeter,
+    double targetDensityKilogramsPerCubicMeter, double surfaceGravityMetersPerSecondSquared,
+    double impactSpeedMetersPerSecond, double sineImpactAngle, double effectiveTargetStrengthPascals) noexcept {
+    if (!(projectileDiameterMeters > 0.0) || !(projectileDensityKilogramsPerCubicMeter > 0.0) ||
+        !(targetDensityKilogramsPerCubicMeter > 0.0) || !(impactSpeedMetersPerSecond > 0.0)) {
+        return {};
+    }
+    const double safeGravity = std::clamp(surfaceGravityMetersPerSecondSquared, 0.1, 100.0);
+    const double speedSquared = impactSpeedMetersPerSecond * impactSpeedMetersPerSecond;
+    const double clampedTargetStrengthPascals = std::max(effectiveTargetStrengthPascals, 1.0e5);
+    const double projectileRadiusMeters = 0.5 * projectileDiameterMeters;
+    const double gravityParameterPi2 = (safeGravity * projectileRadiusMeters) / speedSquared;
+    const double strengthParameterPi3 =
+        clampedTargetStrengthPascals / (targetDensityKilogramsPerCubicMeter * speedSquared);
+    const double strengthExponent = 0.5 * (2.0 + piGroupCouplingExponentMu);
+    const double combinedPiParameter =
+        gravityParameterPi2 + piGroupStrengthCouplingCoefficient * std::pow(strengthParameterPi3, strengthExponent);
+    const double densityFactor =
+        std::cbrt(projectileDensityKilogramsPerCubicMeter / targetDensityKilogramsPerCubicMeter);
+    const double angleFactor = std::cbrt(std::clamp(sineImpactAngle, 1.0e-3, 1.0));
+    const double transientCraterDiameterMeters =
+        piGroupTransientDiameterCoefficient * projectileDiameterMeters * densityFactor * angleFactor *
+        std::pow(std::max(combinedPiParameter, 1.0e-18), -piGroupGravityExponentBeta);
+    const double transitionDiameterMeters = computeSimpleToComplexTransitionDiameterMeters(safeGravity);
+    const double simpleFinalDiameterMeters = simpleRimToTransientDiameterRatio * transientCraterDiameterMeters;
+    const double complexFinalDiameterMeters =
+        complexRimToTransientDiameterCoefficient * transientCraterDiameterMeters *
+        std::pow(std::max(transientCraterDiameterMeters / transitionDiameterMeters, 1.0),
+                 complexRimTransientDiameterExponent - 1.0);
+    const double complexityBlend = computeCraterComplexityBlend(simpleFinalDiameterMeters, safeGravity);
+    const double rawFinalRimDiameterMeters =
+        (1.0 - complexityBlend) * simpleFinalDiameterMeters +
+        complexityBlend * std::max(complexFinalDiameterMeters, simpleFinalDiameterMeters);
+    return PiGroupCraterDiameterScaling{
+        .transientCraterDiameterMeters = transientCraterDiameterMeters,
+        .rawFinalRimDiameterMeters = rawFinalRimDiameterMeters,
+        .complexityBlend = complexityBlend,
+    };
 }
 
 // Computes exact volume-conserving bowl depth, rim height, and central uplift for any diameter [40 m, 0.45 * R_planet]

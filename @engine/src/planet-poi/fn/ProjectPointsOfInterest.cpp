@@ -1,17 +1,10 @@
 #include "planet-poi/fn/ProjectPointsOfInterest.hpp"
 
-#include "camera/fn/CameraOperations.hpp"
-#include "camera/fn/OrbitalGlobeConstants.hpp"
-#include "camera/fn/OrbitalOrientationOperations.hpp"
-#include "planet-view/fn/PlanetView.hpp"
+#include "planet-view/fn/ProjectPlanetMapMarker.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <glm/mat4x4.hpp>
-#include <glm/vec3.hpp>
-#include <glm/vec4.hpp>
-#include <numbers>
 #include <string>
 #include <vector>
 
@@ -26,87 +19,28 @@ std::vector<ProjectedPointOfInterest> projectPointsOfInterest(const PlanetPointO
         return projected;
     }
 
-    const double aspectRatio = viewportWidthPixels / viewportHeightPixels;
+    const planetView::PlanetMapMarkerProjectionContext projectionContext =
+        planetView::buildPlanetMapMarkerProjectionContext(view, viewportWidthPixels, viewportHeightPixels,
+                                                          minimumOrbitalHemisphereDotProduct, 0.08);
     projected.reserve(catalog.pointsOfInterest.size());
-
-    if (view.flatMap) {
-        const auto clampedView = planetView::clampFlatMapView(view, aspectRatio);
-        const glm::vec2 mapScale = camera::computeOrbitalFlatMapScale(static_cast<float>(aspectRatio),
-                                                                      static_cast<float>(clampedView.flatZoom));
-        constexpr double degreesPerRadian = 180.0 / std::numbers::pi;
-        const double centerLongitudeDegrees = clampedView.flatCenterLongitudeRadians * degreesPerRadian;
-        const double centerLatitudeDegrees = clampedView.flatCenterLatitudeRadians * degreesPerRadian;
-
-        for (std::size_t index = 0U; index < catalog.pointsOfInterest.size(); ++index) {
-            const auto& point = catalog.pointsOfInterest[index];
-            if (!filter.isEnabled(point.category)) {
-                continue;
-            }
-            const double deltaLongitudeDegrees = std::remainder(point.longitudeDegrees - centerLongitudeDegrees, 360.0);
-            const double deltaLatitudeDegrees = point.latitudeDegrees - centerLatitudeDegrees;
-            const double clipHorizontal = (deltaLongitudeDegrees / 180.0) * static_cast<double>(mapScale.x);
-            const double clipVertical = (deltaLatitudeDegrees / 90.0) * static_cast<double>(mapScale.y);
-            const double normalizedHorizontal = 0.5 * (clipHorizontal + 1.0);
-            const double normalizedVertical = 0.5 * (1.0 - clipVertical);
-            if (normalizedHorizontal < 0.0 || normalizedHorizontal > 1.0 || normalizedVertical < 0.0 ||
-                normalizedVertical > 1.0) {
-                continue;
-            }
-            projected.push_back(ProjectedPointOfInterest{
-                .catalogIndex = index,
-                .category = point.category,
-                .screenHorizontalPixels = normalizedHorizontal * viewportWidthPixels,
-                .screenVerticalPixels = normalizedVertical * viewportHeightPixels,
-                .normalizedHorizontal = normalizedHorizontal,
-                .normalizedVertical = normalizedVertical,
-            });
-        }
-        return projected;
-    }
-
-    const camera::CameraState cameraState = planetView::toCameraState(view);
-    const glm::mat4 projectionMatrix = camera::computeReversedZProjectionMatrix(
-        cameraState.verticalFieldOfViewRadians, static_cast<float>(aspectRatio),
-        camera::orbitalGlobeNearPlaneDistanceUnits, camera::orbitalGlobeFarPlaneDistanceUnits);
-    const glm::mat4 viewProjectionMatrix = projectionMatrix * camera::computeCameraViewMatrix(cameraState);
-    const camera::OrbitalBasis basis = camera::computeOrbitalBasis(cameraState.orbitalOrientation);
-    const double perspectiveLimbDot =
-        static_cast<double>(camera::orbitalGlobeRenderRadius / std::max(cameraState.orbitalDistanceUnits, 1.0e-4f));
-    const double minimumVisibleDot = std::max(minimumOrbitalHemisphereDotProduct, perspectiveLimbDot + 0.08);
 
     for (std::size_t index = 0U; index < catalog.pointsOfInterest.size(); ++index) {
         const auto& point = catalog.pointsOfInterest[index];
         if (!filter.isEnabled(point.category)) {
             continue;
         }
-        const double facingDot = point.unitDirection.coordinateX * basis.backDirection.x +
-                                 point.unitDirection.coordinateY * basis.backDirection.y +
-                                 point.unitDirection.coordinateZ * basis.backDirection.z;
-        if (facingDot <= minimumVisibleDot) {
-            continue;
-        }
-        const glm::vec3 worldPoint{
-            static_cast<float>(point.unitDirection.coordinateX) * camera::orbitalGlobeRenderRadius,
-            static_cast<float>(point.unitDirection.coordinateY) * camera::orbitalGlobeRenderRadius,
-            static_cast<float>(point.unitDirection.coordinateZ) * camera::orbitalGlobeRenderRadius,
-        };
-        const glm::vec4 clip = viewProjectionMatrix * glm::vec4{worldPoint, 1.0f};
-        if (!(clip.w > 1.0e-5f)) {
-            continue;
-        }
-        const double normalizedHorizontal = 0.5 * (static_cast<double>(clip.x / clip.w) + 1.0);
-        const double normalizedVertical = 0.5 * (1.0 - static_cast<double>(clip.y / clip.w));
-        if (normalizedHorizontal < 0.0 || normalizedHorizontal > 1.0 || normalizedVertical < 0.0 ||
-            normalizedVertical > 1.0) {
+        const auto marker = planetView::projectPlanetMapMarkerWithContext(
+            projectionContext, point.unitDirection, point.latitudeDegrees, point.longitudeDegrees);
+        if (!marker.has_value()) {
             continue;
         }
         projected.push_back(ProjectedPointOfInterest{
             .catalogIndex = index,
             .category = point.category,
-            .screenHorizontalPixels = normalizedHorizontal * viewportWidthPixels,
-            .screenVerticalPixels = normalizedVertical * viewportHeightPixels,
-            .normalizedHorizontal = normalizedHorizontal,
-            .normalizedVertical = normalizedVertical,
+            .screenHorizontalPixels = marker->screenHorizontalPixels,
+            .screenVerticalPixels = marker->screenVerticalPixels,
+            .normalizedHorizontal = marker->normalizedHorizontal,
+            .normalizedVertical = marker->normalizedVertical,
         });
     }
     return projected;

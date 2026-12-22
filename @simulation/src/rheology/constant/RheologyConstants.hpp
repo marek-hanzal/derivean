@@ -4,9 +4,10 @@
 
 namespace derivean::simulation::rheology {
 
-// Smooth error-function transition half-width in melt fraction across the rheological
-// crystal lock-up threshold (simplified surrogate for Costa, Caricchi & Bagdassarov 2009).
+// Smooth error-function transition half-width and reference crystal lock-up percolation threshold
+// (simplified surrogate for Costa, Caricchi & Bagdassarov 2009).
 // See docs/credits.md#radial-differentiation-and-isostasy-v6.
+inline constexpr double defaultMeltPercolationThreshold = 0.40;
 inline constexpr double defaultRheologicalTransitionWidth = 0.08;
 
 // Exact SI molar gas constant R [J / (mol * K)] sourced from canonical material constants.

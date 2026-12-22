@@ -1,14 +1,14 @@
-// Cohesive coupled Dalton magma-ocean volatile equilibrium owner (270 lines): solves multi-species Sieverts/Henry
-// silicate-melt solubility jointly with Clausius-Clapeyron silicate saturation and initializes PlanetAtmosphereState.
 #pragma once
 
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
 #include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
+#include "column-atmosphere/fn/EquilibrateAtmosphericVaporPhases.hpp"
 #include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
 #include "column-atmosphere/schema/InitialVolatileInventoryBudget.hpp"
 #include "column-atmosphere/schema/PlanetAtmosphereState.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
+#include "rheology/fn/MeltMobility.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -94,31 +94,15 @@ inline void solveCoupledDaltonMagmaOceanEquilibrium(
             surfaceGravityMetersPerSecondSquared, surfaceAreaSquareMeters, nitrogenMolarMassKilogramsPerMole,
             mixtureMeanMolarMass);
 
-        if (std::isfinite(waterSaturationPressure)) {
-            const double dryMass = carbonDioxideMass + nitrogenMass + silicateMass;
-            const double dryMoles = (carbonDioxideMass / carbonDioxideMolarMassKilogramsPerMole) +
-                                    (nitrogenMass / nitrogenMolarMassKilogramsPerMole) +
-                                    (silicateMass / silicateVaporMolarMassKilogramsPerMole);
-            const double dryPressurePascals =
-                dryMass * (surfaceGravityMetersPerSecondSquared / std::max(surfaceAreaSquareMeters, 1.0));
-            const double columnFactor =
-                computeWaterVaporColumnCompressionFactor(dryPressurePascals, waterSaturationPressure);
-            const double maximumVaporMass = solveDaltonSaturatedWaterVaporMassKilograms(
-                dryMass, dryMoles, columnFactor * waterSaturationPressure, surfaceAreaSquareMeters,
-                surfaceGravityMetersPerSecondSquared);
-            waterVaporMass = std::min(totalEquilibriumWater, maximumVaporMass);
-        } else {
-            waterVaporMass = totalEquilibriumWater;
-        }
+        const double maximumVaporMass = computeDaltonSaturatedWaterVaporLimitKilograms(
+            carbonDioxideMass, nitrogenMass, silicateMass, waterSaturationPressure, surfaceAreaSquareMeters,
+            surfaceGravityMetersPerSecondSquared);
+        waterVaporMass = std::min(totalEquilibriumWater, maximumVaporMass);
 
         if (solveSilicateSaturation) {
-            const double nonSilicateMass = waterVaporMass + carbonDioxideMass + nitrogenMass;
-            const double nonSilicateMoles = (waterVaporMass / waterMolarMassKilogramsPerMole) +
-                                            (carbonDioxideMass / carbonDioxideMolarMassKilogramsPerMole) +
-                                            (nitrogenMass / nitrogenMolarMassKilogramsPerMole);
-            const double desiredSilicateMass = solveDaltonSpeciesMassForPartialPressureKilograms(
-                nonSilicateMass, nonSilicateMoles, silicateVaporMolarMassKilogramsPerMole, silicateSaturationPressure,
-                surfaceAreaSquareMeters, surfaceGravityMetersPerSecondSquared);
+            const double desiredSilicateMass = computeDaltonSaturatedSilicateVaporMassKilograms(
+                waterVaporMass, carbonDioxideMass, nitrogenMass, silicateSaturationPressure, surfaceAreaSquareMeters,
+                surfaceGravityMetersPerSecondSquared);
             silicateMass = std::min(desiredSilicateMass, std::max(0.0, maximumSilicateVaporMassKilograms));
         }
 
@@ -153,19 +137,11 @@ inline void solveCoupledDaltonMagmaOceanEquilibrium(
 // the atmosphere as the upper mantle crystallizes before surface basalt crust lock-up at 1520 K.
 [[nodiscard]] inline double computeEquilibratingMagmaOceanFraction(double meanSurfaceLiquidFraction,
                                                                    double meanMantleTemperatureKelvin) noexcept {
-    constexpr double mantleLockupTransitionWidth = 0.08;
     const double surfaceMeltWeight = std::clamp(meanSurfaceLiquidFraction, 0.0, 1.0);
     const double mantleLiquidFraction = planetColumns::mantleLiquidFractionFromTemperature(meanMantleTemperatureKelvin);
-    static const double lockupBaselineAtZero =
-        0.5 * (1.0 + std::erf(-planetColumns::crustMeltPercolationThreshold / mantleLockupTransitionWidth));
-    static const double lockupBaselineAtOne =
-        0.5 * (1.0 + std::erf((1.0 - planetColumns::crustMeltPercolationThreshold) / mantleLockupTransitionWidth));
-    const double rawLockupMobility =
-        0.5 * (1.0 + std::erf((mantleLiquidFraction - planetColumns::crustMeltPercolationThreshold) /
-                              mantleLockupTransitionWidth));
-    const double normalizedMantleLockup = std::clamp((rawLockupMobility - lockupBaselineAtZero) /
-                                                         std::max(lockupBaselineAtOne - lockupBaselineAtZero, 1.0e-12),
-                                                     0.0, 1.0);
+    const double normalizedMantleLockup = rheology::evaluateNormalizedMeltMobilityFactor(
+        mantleLiquidFraction, planetColumns::crustMeltPercolationThreshold,
+        rheology::defaultRheologicalTransitionWidth);
     return maximumEquilibratingMagmaOceanMantleFraction * surfaceMeltWeight * mantleLiquidFraction *
            normalizedMantleLockup;
 }
@@ -237,27 +213,14 @@ inline void solveCoupledDaltonMagmaOceanEquilibrium(
     state.atmosphericSilicateVaporMassKilograms = equilibriumSilicateVaporMass;
 
     // Partition atmospheric H2O against saturation curve using exact Dalton closure if planet starts below critical T.
-    const double dryMass =
-        equilibriumAtmosphericCarbonDioxide + equilibriumAtmosphericNitrogen + equilibriumSilicateVaporMass;
-    const double dryMoles = (equilibriumAtmosphericCarbonDioxide / carbonDioxideMolarMassKilogramsPerMole) +
-                            (equilibriumAtmosphericNitrogen / nitrogenMolarMassKilogramsPerMole) +
-                            (equilibriumSilicateVaporMass / silicateVaporMolarMassKilogramsPerMole);
-    const double dryPressurePascals =
-        dryMass * (surfaceGravityMetersPerSecondSquared / std::max(surfaceAreaSquareMeters, 1.0));
+    const GasColumnInventory dryGasInventory = computeDryGasColumnInventory(
+        equilibriumAtmosphericCarbonDioxide, equilibriumAtmosphericNitrogen, equilibriumSilicateVaporMass);
     const double waterSaturationPressure = computeWaterSaturationVaporPressurePascals(meanSurfaceTemperatureKelvin);
-    if (std::isfinite(waterSaturationPressure)) {
-        const double columnFactor =
-            computeWaterVaporColumnCompressionFactor(dryPressurePascals, waterSaturationPressure);
-        const double maximumVaporMass =
-            solveDaltonSaturatedWaterVaporMassKilograms(dryMass, dryMoles, columnFactor * waterSaturationPressure,
-                                                        surfaceAreaSquareMeters, surfaceGravityMetersPerSecondSquared);
-        state.atmosphericWaterVaporMassKilograms = std::min(equilibriumAtmosphericWater, maximumVaporMass);
-        state.condensedSurfaceWaterMassKilograms =
-            std::max(0.0, equilibriumAtmosphericWater - state.atmosphericWaterVaporMassKilograms);
-    } else {
-        state.atmosphericWaterVaporMassKilograms = equilibriumAtmosphericWater;
-        state.condensedSurfaceWaterMassKilograms = 0.0;
-    }
+    const WaterVaporEquilibriumResult waterEquilibrium =
+        equilibrateDaltonWaterVaporPhase(equilibriumAtmosphericWater, 0.0, dryGasInventory, waterSaturationPressure,
+                                         surfaceAreaSquareMeters, surfaceGravityMetersPerSecondSquared);
+    state.atmosphericWaterVaporMassKilograms = waterEquilibrium.atmosphericWaterVaporMassKilograms;
+    state.condensedSurfaceWaterMassKilograms = waterEquilibrium.condensedSurfaceWaterMassKilograms;
 
     state.volatileAndAtmosphereInternalEnergyJoules =
         computeVolatileReservoirTargetEnergyJoules(state, meanSurfaceTemperatureKelvin, meanMantleTemperatureKelvin);

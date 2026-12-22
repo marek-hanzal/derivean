@@ -1,7 +1,6 @@
+#include "planet-surface/SurfaceShadingEpilogue.slang"
 #include "planet-surface/VolumetricPlumeMedium.slang"
-#include "world/CameraDisplayTransform.slang"
 #include "world/PhysicalBlackbodyCommon.slang"
-#include "world/SkyAtmosphericShell.slang"
 
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<VolumetricPlumeFrameUniforms> uniforms : register(b0, space3);
@@ -95,20 +94,12 @@ float4 fragmentMain(VolumetricPlumeVertexOutput input) : SV_Target {
         const float3 plumeMidpointMeters =
             uniforms.localObserverAndSolarRadiusRadians.xyz + rayDirectionChart * meanPlumeDistanceMeters;
         const float3 plumeUpUnit = normalize(plumeMidpointMeters);
-        float3 skyDomeTint = float3(0.0, 0.0, 0.0);
-        evaluateSurfaceAtmosphericLighting(
-            plumeMidpointMeters, plumeUpUnit, sunDirectionChart, planetRadiusMeters,
-            densityScaleHeightMeters, atmospherePressureScale, solarAngularRadiusRadians,
-            uniforms.atmosphericOptics, 1.0, atmosphericDirectSunTransmittance, skyDomeTint
+        evaluateSurfaceAtmosphericDirectAndSkyIrradiance(
+            plumeMidpointMeters, plumeUpUnit, sunDirectionChart, planetRadiusMeters, densityScaleHeightMeters,
+            atmospherePressureScale, solarAngularRadiusRadians, uniforms.localSunDirectionAndIrradiance.w,
+            smoothstep(-0.14, 0.22, dot(plumeUpUnit, sunDirectionChart)), 1.0, 1.0, uniforms.atmosphericOptics,
+            daylightEnabled, atmosphericDirectSunTransmittance, atmosphericSkyDomeIrradiance
         );
-        const float solarElevationFactor = smoothstep(-0.14, 0.22, dot(plumeUpUnit, sunDirectionChart));
-        const float3 thermalSkyDomeAmbient =
-            max(uniforms.atmosphericOptics.lowerBoundaryThermalRadianceAndFogExtinction.xyz, float3(0.0, 0.0, 0.0)) *
-            (0.18 * saturate(uniforms.atmosphericOptics.mieOpticalDepthAndMultiScatterWeight.w));
-        atmosphericSkyDomeIrradiance =
-            skyDomeTint * (uniforms.atmosphericOptics.absorptionOpticalDepthAndSkyIrradianceBoost.w *
-                           solarElevationFactor * uniforms.localSunDirectionAndIrradiance.w) +
-            thermalSkyDomeAmbient;
     }
 
     const float3 dustAlbedo = max(input.dustAlbedoAndDensityScale.xyz, float3(0.02, 0.02, 0.02));
@@ -176,39 +167,18 @@ float4 fragmentMain(VolumetricPlumeVertexOutput input) : SV_Target {
     }
 
     const float alpha = saturate(1.0 - transmittance);
-    // Physical atmospheric aerial perspective for premultiplied blending (C_src = L_plume * T_air + alpha * L_inscatter),
-    // strictly 0.0 / identity in vacuum (atmospherePressureScale <= 0.0).
-    if (daylightEnabled && atmospherePressureScale > 0.0 &&
-        (alpha > 1.0e-5 || max(accumulatedRadiance.x, max(accumulatedRadiance.y, accumulatedRadiance.z)) > 1.0e-6)) {
-        const float plumeOpticalDistanceMeters =
-            opticalDistanceWeightSum > 1.0e-5 ? (weightedOpticalDistanceSum / opticalDistanceWeightSum)
-                                              : meanPlumeDistanceMeters;
-        if (plumeOpticalDistanceMeters > 1.0e-3) {
-            float3 airTransmittance = float3(1.0, 1.0, 1.0);
-            const float3 airInscatter = evaluateAtmosphericShellRadiance(
-                rayDirectionChart,
-                sunDirectionChart,
-                uniforms.localSunDirectionAndIrradiance.w,
-                uniforms.localObserverAndSolarRadiusRadians.xyz,
-                planetRadiusMeters,
-                densityScaleHeightMeters,
-                atmospherePressureScale,
-                solarAngularRadiusRadians,
-                uniforms.atmosphericOptics,
-                airTransmittance,
-                plumeOpticalDistanceMeters,
-                uniforms.localEclipseGeometry,
-                uniforms.planetRadiusScaleHeightAndEclipseFlag.z > 0.5
-            );
-            accumulatedRadiance = accumulatedRadiance * airTransmittance + alpha * airInscatter;
-        }
-    }
-    const float exposure =
-        uniforms.projectionNearFarExposureDaylight.z > 0.0 ? uniforms.projectionNearFarExposureDaylight.z : 0.94;
-    if (uniforms.atmosphereLunarAndHdrOutput.z > 0.5) {
-        const float3 exposed = max(accumulatedRadiance * exposure, float3(0.0, 0.0, 0.0));
-        return float4(min(exposed, float3(65000.0, 65000.0, 65000.0)), alpha);
-    }
-    const float3 displayLinear = applyAgxToneMapping(accumulatedRadiance, exposure);
-    return float4(encodeLinearToSrgb(displayLinear), alpha);
+    const float plumeOpticalDistanceMeters =
+        opticalDistanceWeightSum > 1.0e-5 ? (weightedOpticalDistanceSum / opticalDistanceWeightSum)
+                                          : meanPlumeDistanceMeters;
+    accumulatedRadiance = applyPremultipliedAtmosphericAerialPerspective(
+        accumulatedRadiance, alpha, rayDirectionChart, plumeOpticalDistanceMeters,
+        uniforms.localObserverAndSolarRadiusRadians.xyz, sunDirectionChart, uniforms.localSunDirectionAndIrradiance.w,
+        planetRadiusMeters, densityScaleHeightMeters, atmospherePressureScale, solarAngularRadiusRadians,
+        uniforms.atmosphericOptics, uniforms.localEclipseGeometry,
+        uniforms.planetRadiusScaleHeightAndEclipseFlag.z > 0.5, daylightEnabled
+    );
+    return resolveSurfaceDisplayOutput(
+        accumulatedRadiance, alpha, uniforms.projectionNearFarExposureDaylight.z,
+        uniforms.atmosphereLunarAndHdrOutput.z > 0.5
+    );
 }

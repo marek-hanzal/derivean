@@ -1,7 +1,7 @@
 #pragma once
 
-#include "astronomy/solar/constant/OrbitalRevolutionRadians.hpp"
 #include "kepler-orbit/fn/SolveEccentricAnomaly.hpp"
+#include "math/constant/AngularConstants.hpp"
 #include "solar-orbit/schema/SolarOrbitElements.hpp"
 
 #include <cmath>
@@ -12,7 +12,7 @@ namespace derivean::simulation::astronomy {
 // La2004 supplies heliocentric perihelion. The geocentric Sun is opposite Earth.
 [[nodiscard]] inline double solarAnomaly(double solarLongitudeRadians, const SolarOrbitElements& orbit) noexcept {
     return std::remainder(solarLongitudeRadians - orbit.perihelionLongitudeRadians - std::numbers::pi,
-                          orbitalRevolutionRadians);
+                          math::fullRevolutionRadians);
 }
 
 // Invert the projected ellipse once to anchor the calendar to a true solstice.
@@ -23,7 +23,7 @@ namespace derivean::simulation::astronomy {
                    orbit.eccentricity + std::cos(trueAnomaly));
     return trueLongitudeRadians +
            std::remainder(eccentricAnomaly - orbit.eccentricity * std::sin(eccentricAnomaly) - trueAnomaly,
-                          orbitalRevolutionRadians);
+                          math::fullRevolutionRadians);
 }
 
 // Return the bounded true-minus-mean longitude correction. Keep the unwrapped
@@ -37,7 +37,7 @@ namespace derivean::simulation::astronomy {
     const double trueAnomaly =
         std::atan2(std::sqrt(1.0 - orbit.eccentricity * orbit.eccentricity) * std::sin(eccentricAnomaly),
                    cosine - orbit.eccentricity);
-    return std::remainder(trueAnomaly - meanAnomaly, orbitalRevolutionRadians);
+    return std::remainder(trueAnomaly - meanAnomaly, math::fullRevolutionRadians);
 }
 
 } // namespace derivean::simulation::astronomy

@@ -1,4 +1,4 @@
-// Cohesive planetary atmosphere & volatile step orchestrator (600 lines): coordinates magma-ocean exsolution,
+// Cohesive planetary atmosphere & volatile step orchestrator (505 lines): coordinates magma-ocean exsolution,
 // tectonic volcanic outgassing, subduction carbonate recycling, surface thermal decarbonation, conservative mantle-
 // volatile vs crust-volatile enthalpy routing, oscillation-free coupled Dalton H2O/silicate phase & surface-skin
 // equilibrium closure, coupled weathering, and space escape.
@@ -10,8 +10,10 @@
 #include "column-atmosphere/fn/ColumnAtmosphereEscape.hpp"
 #include "column-atmosphere/fn/ColumnAtmosphereSurfaceCoupling.hpp"
 #include "column-atmosphere/fn/ColumnAtmosphereWeathering.hpp"
+#include "column-atmosphere/fn/EquilibrateAtmosphericVaporPhases.hpp"
 #include "column-atmosphere/fn/MagmaOceanVolatileEquilibrium.hpp"
 #include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
+#include "math/fn/Smoothstep.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 
 #include <algorithm>
@@ -50,68 +52,8 @@ struct VaporPhaseEquilibriumDelta {
     const auto evaluateCoupledEnergyResidualJoules = [&](double candidateTemperatureKelvin) noexcept {
         const double clampedCandidate = std::clamp(candidateTemperatureKelvin, 10.0, 6000.0);
         PlanetAtmosphereState trialAtmosphere = atmosphere;
-
-        // 1. H2O vapor <-> condensed surface water Dalton saturation at candidate temperature.
-        {
-            const double dryMass = trialAtmosphere.atmosphericCarbonDioxideMassKilograms +
-                                   trialAtmosphere.atmosphericNitrogenMassKilograms +
-                                   trialAtmosphere.atmosphericSilicateVaporMassKilograms;
-            const double dryMoles =
-                (trialAtmosphere.atmosphericCarbonDioxideMassKilograms / carbonDioxideMolarMassKilogramsPerMole) +
-                (trialAtmosphere.atmosphericNitrogenMassKilograms / nitrogenMolarMassKilogramsPerMole) +
-                (trialAtmosphere.atmosphericSilicateVaporMassKilograms / silicateVaporMolarMassKilogramsPerMole);
-            const double dryPressurePascals = dryMass * (gravity / surfaceArea);
-            const double waterSaturation = computeWaterSaturationVaporPressurePascals(clampedCandidate);
-            const double totalSurfaceWater =
-                trialAtmosphere.atmosphericWaterVaporMassKilograms + trialAtmosphere.condensedSurfaceWaterMassKilograms;
-            if (std::isfinite(waterSaturation)) {
-                const double columnFactor =
-                    computeWaterVaporColumnCompressionFactor(dryPressurePascals, waterSaturation);
-                const double targetMaximumVaporMass = solveDaltonSaturatedWaterVaporMassKilograms(
-                    dryMass, dryMoles, columnFactor * waterSaturation, surfaceArea, gravity);
-                const double targetVaporMass =
-                    (trialAtmosphere.condensedSurfaceWaterMassKilograms > 0.0)
-                        ? std::min(totalSurfaceWater, targetMaximumVaporMass)
-                        : std::min(trialAtmosphere.atmosphericWaterVaporMassKilograms, targetMaximumVaporMass);
-                trialAtmosphere.atmosphericWaterVaporMassKilograms = targetVaporMass;
-                trialAtmosphere.condensedSurfaceWaterMassKilograms = std::max(0.0, totalSurfaceWater - targetVaporMass);
-            } else if (trialAtmosphere.condensedSurfaceWaterMassKilograms > 0.0) {
-                trialAtmosphere.atmosphericWaterVaporMassKilograms = totalSurfaceWater;
-                trialAtmosphere.condensedSurfaceWaterMassKilograms = 0.0;
-            }
-        }
-
-        // 2. Silicate rock-vapor <-> basalt crust Dalton equilibrium at candidate temperature.
-        double signedBasaltMassDeltaKilograms = 0.0;
-        {
-            const double silicateSaturationPressure = computeSilicateSaturationVaporPressurePascals(clampedCandidate);
-            const double nonSilicateMass = trialAtmosphere.atmosphericWaterVaporMassKilograms +
-                                           trialAtmosphere.atmosphericCarbonDioxideMassKilograms +
-                                           trialAtmosphere.atmosphericNitrogenMassKilograms;
-            const double nonSilicateMoles =
-                (trialAtmosphere.atmosphericWaterVaporMassKilograms / waterMolarMassKilogramsPerMole) +
-                (trialAtmosphere.atmosphericCarbonDioxideMassKilograms / carbonDioxideMolarMassKilogramsPerMole) +
-                (trialAtmosphere.atmosphericNitrogenMassKilograms / nitrogenMolarMassKilogramsPerMole);
-            const double desiredSilicateVaporMass = solveDaltonSpeciesMassForPartialPressureKilograms(
-                nonSilicateMass, nonSilicateMoles, silicateVaporMolarMassKilogramsPerMole, silicateSaturationPressure,
-                surfaceArea, gravity);
-            const double totalBasaltAndVaporPool =
-                surface.totalBasaltMassKilograms + trialAtmosphere.atmosphericSilicateVaporMassKilograms;
-            const double targetSilicateVaporMass =
-                std::min(desiredSilicateVaporMass, maximumSilicateVaporCrustMassFraction * totalBasaltAndVaporPool);
-            if (trialAtmosphere.atmosphericSilicateVaporMassKilograms > targetSilicateVaporMass) {
-                const double rainMass = trialAtmosphere.atmosphericSilicateVaporMassKilograms - targetSilicateVaporMass;
-                trialAtmosphere.atmosphericSilicateVaporMassKilograms = targetSilicateVaporMass;
-                signedBasaltMassDeltaKilograms = rainMass;
-            } else if (targetSilicateVaporMass > trialAtmosphere.atmosphericSilicateVaporMassKilograms &&
-                       clampedCandidate > 2200.0 && surface.totalBasaltMassKilograms > 0.0) {
-                const double vaporizeRequest =
-                    targetSilicateVaporMass - trialAtmosphere.atmosphericSilicateVaporMassKilograms;
-                const double actualVaporized = std::min(vaporizeRequest, 0.50 * surface.totalBasaltMassKilograms);
-                trialAtmosphere.atmosphericSilicateVaporMassKilograms += actualVaporized;
-                signedBasaltMassDeltaKilograms = -actualVaporized;
-            }
-        }
+        const double signedBasaltMassDeltaKilograms = equilibrateTrialAtmosphereVaporPhases(
+            trialAtmosphere, surface.totalBasaltMassKilograms, clampedCandidate, surfaceArea, gravity);
 
         const double trialTargetVolatileEnergy =
             computeVolatileReservoirTargetEnergyJoules(trialAtmosphere, clampedCandidate, meanMantleTemperature) +
@@ -168,77 +110,39 @@ VaporPhaseEquilibriumDelta equilibrateAtmosphericVaporPhases(planetColumns::Plan
 
     // 1. H2O vapor <-> condensed surface water exact Dalton phase equilibrium (Wagner & Pruss 2002 / Murphy & Koop
     // 2005).
-    {
-        const double dryMass = atmosphere.atmosphericCarbonDioxideMassKilograms +
-                               atmosphere.atmosphericNitrogenMassKilograms +
-                               atmosphere.atmosphericSilicateVaporMassKilograms;
-        const double dryMoles =
-            (atmosphere.atmosphericCarbonDioxideMassKilograms / carbonDioxideMolarMassKilogramsPerMole) +
-            (atmosphere.atmosphericNitrogenMassKilograms / nitrogenMolarMassKilogramsPerMole) +
-            (atmosphere.atmosphericSilicateVaporMassKilograms / silicateVaporMolarMassKilogramsPerMole);
-        const double dryPressurePascals = dryMass * (gravity / surfaceArea);
-        const double waterSaturation = computeWaterSaturationVaporPressurePascals(equilibriumTemperature);
-        if (std::isfinite(waterSaturation)) {
-            const double columnFactor = computeWaterVaporColumnCompressionFactor(dryPressurePascals, waterSaturation);
-            const double targetMaximumVaporMass = solveDaltonSaturatedWaterVaporMassKilograms(
-                dryMass, dryMoles, columnFactor * waterSaturation, surfaceArea, gravity);
-            if (atmosphere.atmosphericWaterVaporMassKilograms > targetMaximumVaporMass) {
-                const double condensedMass = atmosphere.atmosphericWaterVaporMassKilograms - targetMaximumVaporMass;
-                atmosphere.atmosphericWaterVaporMassKilograms = targetMaximumVaporMass;
-                atmosphere.condensedSurfaceWaterMassKilograms += condensedMass;
-                delta.condensedWaterMassChangeKilograms = condensedMass;
-            } else if (atmosphere.condensedSurfaceWaterMassKilograms > 0.0) {
-                const double evaporatedMass =
-                    std::min(atmosphere.condensedSurfaceWaterMassKilograms,
-                             targetMaximumVaporMass - atmosphere.atmosphericWaterVaporMassKilograms);
-                atmosphere.condensedSurfaceWaterMassKilograms -= evaporatedMass;
-                atmosphere.atmosphericWaterVaporMassKilograms += evaporatedMass;
-                delta.condensedWaterMassChangeKilograms = -evaporatedMass;
-            }
-        } else if (atmosphere.condensedSurfaceWaterMassKilograms > 0.0) {
-            const double evaporatedMass = atmosphere.condensedSurfaceWaterMassKilograms;
-            atmosphere.condensedSurfaceWaterMassKilograms = 0.0;
-            atmosphere.atmosphericWaterVaporMassKilograms += evaporatedMass;
-            delta.condensedWaterMassChangeKilograms = -evaporatedMass;
-        }
-    }
+    const GasColumnInventory dryGasInventory = computeDryGasColumnInventory(
+        atmosphere.atmosphericCarbonDioxideMassKilograms, atmosphere.atmosphericNitrogenMassKilograms,
+        atmosphere.atmosphericSilicateVaporMassKilograms);
+    const double waterSaturation = computeWaterSaturationVaporPressurePascals(equilibriumTemperature);
+    const WaterVaporEquilibriumResult waterEquilibrium = equilibrateDaltonWaterVaporPhase(
+        atmosphere.atmosphericWaterVaporMassKilograms, atmosphere.condensedSurfaceWaterMassKilograms, dryGasInventory,
+        waterSaturation, surfaceArea, gravity);
+    atmosphere.atmosphericWaterVaporMassKilograms = waterEquilibrium.atmosphericWaterVaporMassKilograms;
+    atmosphere.condensedSurfaceWaterMassKilograms = waterEquilibrium.condensedSurfaceWaterMassKilograms;
+    delta.condensedWaterMassChangeKilograms = waterEquilibrium.condensedWaterMassChangeKilograms;
 
     // 2. Silicate rock-vapor exact Dalton equilibrium ("fiery rock rain", Stewart et al. 2019; Melosh 2007; Zahnle et
     // al. 2007).
-    {
-        const double silicateSaturationPressure = computeSilicateSaturationVaporPressurePascals(equilibriumTemperature);
-        const double nonSilicateMass = atmosphere.atmosphericWaterVaporMassKilograms +
-                                       atmosphere.atmosphericCarbonDioxideMassKilograms +
-                                       atmosphere.atmosphericNitrogenMassKilograms;
-        const double nonSilicateMoles =
-            (atmosphere.atmosphericWaterVaporMassKilograms / waterMolarMassKilogramsPerMole) +
-            (atmosphere.atmosphericCarbonDioxideMassKilograms / carbonDioxideMolarMassKilogramsPerMole) +
-            (atmosphere.atmosphericNitrogenMassKilograms / nitrogenMolarMassKilogramsPerMole);
-        const double desiredSilicateVaporMass = solveDaltonSpeciesMassForPartialPressureKilograms(
-            nonSilicateMass, nonSilicateMoles, silicateVaporMolarMassKilogramsPerMole, silicateSaturationPressure,
-            surfaceArea, gravity);
-        const double totalBasaltAndVaporPool =
-            surface.totalBasaltMassKilograms + atmosphere.atmosphericSilicateVaporMassKilograms;
-        const double targetSilicateVaporMass =
-            std::min(desiredSilicateVaporMass, maximumSilicateVaporCrustMassFraction * totalBasaltAndVaporPool);
-        if (atmosphere.atmosphericSilicateVaporMassKilograms > targetSilicateVaporMass) {
-            const double rainMass = atmosphere.atmosphericSilicateVaporMassKilograms - targetSilicateVaporMass;
-            const double deposited = transferGlobalCrustBasaltMass(columns, rainMass, surface.totalSolidAngle,
-                                                                   surface.totalBasaltMassKilograms, workQueue);
-            atmosphere.atmosphericSilicateVaporMassKilograms =
-                std::max(0.0, atmosphere.atmosphericSilicateVaporMassKilograms - deposited);
-            delta.condensedSilicateRainMassKilograms = deposited;
-            delta.crustBasaltMassChanged = deposited > 0.0;
-        } else if (targetSilicateVaporMass > atmosphere.atmosphericSilicateVaporMassKilograms &&
-                   equilibriumTemperature > 2200.0 && surface.totalBasaltMassKilograms > 0.0) {
-            const double vaporizeRequest = targetSilicateVaporMass - atmosphere.atmosphericSilicateVaporMassKilograms;
-            const double signedDelta = transferGlobalCrustBasaltMass(columns, -vaporizeRequest, surface.totalSolidAngle,
-                                                                     surface.totalBasaltMassKilograms, workQueue);
-            const double actualVaporized = std::max(0.0, -signedDelta);
-            atmosphere.atmosphericSilicateVaporMassKilograms += actualVaporized;
-            delta.vaporizedSilicateMassKilograms = actualVaporized;
-            delta.crustBasaltMassChanged = actualVaporized > 0.0;
-        }
+    const SilicateVaporEquilibriumResult silicateEquilibrium = computeDaltonSilicateVaporEquilibrium(
+        atmosphere.atmosphericSilicateVaporMassKilograms, surface.totalBasaltMassKilograms,
+        atmosphere.atmosphericWaterVaporMassKilograms, atmosphere.atmosphericCarbonDioxideMassKilograms,
+        atmosphere.atmosphericNitrogenMassKilograms, equilibriumTemperature, surfaceArea, gravity);
+    if (silicateEquilibrium.requestedCrustBasaltMassDeltaKilograms > 0.0) {
+        const double deposited =
+            transferGlobalCrustBasaltMass(columns, silicateEquilibrium.requestedCrustBasaltMassDeltaKilograms,
+                                          surface.totalSolidAngle, surface.totalBasaltMassKilograms, workQueue);
+        atmosphere.atmosphericSilicateVaporMassKilograms =
+            std::max(0.0, atmosphere.atmosphericSilicateVaporMassKilograms - deposited);
+        delta.condensedSilicateRainMassKilograms = deposited;
+        delta.crustBasaltMassChanged = deposited > 0.0;
+    } else if (silicateEquilibrium.requestedCrustBasaltMassDeltaKilograms < 0.0) {
+        const double signedDelta =
+            transferGlobalCrustBasaltMass(columns, silicateEquilibrium.requestedCrustBasaltMassDeltaKilograms,
+                                          surface.totalSolidAngle, surface.totalBasaltMassKilograms, workQueue);
+        const double actualVaporized = std::max(0.0, -signedDelta);
+        atmosphere.atmosphericSilicateVaporMassKilograms += actualVaporized;
+        delta.vaporizedSilicateMassKilograms = actualVaporized;
+        delta.crustBasaltMassChanged = actualVaporized > 0.0;
     }
     return delta;
 }
@@ -481,7 +385,7 @@ std::expected<ColumnAtmosphereStepSummary, std::string> evolveColumnAtmosphere(
     if (applySecularWeatheringAndEscape && atmosphere.crustCarbonateCarbonDioxideMassKilograms > 0.0 &&
         meanSurfaceTemperature > carbonateThermalDecarbonationTemperatureKelvin) {
         const double thermalRatePerSecond =
-            smoothStep(carbonateThermalDecarbonationTemperatureKelvin, 1300.0, meanSurfaceTemperature) /
+            math::evaluateSmoothStep(carbonateThermalDecarbonationTemperatureKelvin, 1300.0, meanSurfaceTemperature) /
             (1.0e5 * chronology::secondsPerJulianYear);
         const double decarbonatedFraction = 1.0 - std::exp(-thermalRatePerSecond * durationSeconds);
         const double thermalCarbonDioxide = atmosphere.crustCarbonateCarbonDioxideMassKilograms * decarbonatedFraction;

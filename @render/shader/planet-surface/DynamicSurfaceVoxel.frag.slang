@@ -2,8 +2,7 @@
 #include "planet-surface/PlanetSurfaceUniforms.slang"
 #include "planet-surface/SurfaceFlashlight.slang"
 #include "planet-surface/SurfaceMaterialGrain.slang"
-#include "world/CameraDisplayTransform.slang"
-#include "world/SkyAtmosphericShell.slang"
+#include "planet-surface/SurfaceShadingEpilogue.slang"
 #include "world/VolumetricCloudShell.slang"
 
 #ifdef DERIVEAN_DXIL
@@ -12,7 +11,7 @@ ConstantBuffer<PlanetSurfaceUniforms> uniforms : register(b0, space3);
 ConstantBuffer<PlanetSurfaceUniforms> uniforms;
 #endif
 
-static const float3 kDirectLunarTint = float3(0.90, 0.94, 1.00);
+static const float3 directLunarLightTint = float3(0.90, 0.94, 1.00);
 
 // Strictly matte Lambertian diffuse reflectance (zero specular shine) + passive sub-voxel rock/iron micro-grain
 // + authoritative Planck blackbody thermal emission feeding directly into the linear HDR + Bloom + AgX pipeline.
@@ -50,7 +49,7 @@ float4 fragmentMain(DynamicSurfaceVoxelVertexOutput input) : SV_Target {
         const float3 moonDirection = normalize(uniforms.localMoonDirectionAndIrradianceScale.xyz);
         const float moonHorizon = smoothstep(-0.02, 0.04, dot(radialUp, moonDirection));
         const float moonlight = moonHorizon * saturate(dot(surfaceNormal, moonDirection));
-        directMoonIrradiance = kDirectLunarTint * (moonlight * lunarIrradianceScale);
+        directMoonIrradiance = directLunarLightTint * (moonlight * lunarIrradianceScale);
     }
 
     const float upwardFacing = 0.5 + 0.5 * dot(surfaceNormal, radialUp);
@@ -64,27 +63,14 @@ float4 fragmentMain(DynamicSurfaceVoxelVertexOutput input) : SV_Target {
         ? (0.024 * (1.0 - atmosphericPresence) * horizonFraction * uniforms.solarIrradianceAndLightingOptions.x)
         : 0.0;
     float3 directSunTransmittance = float3(1.0, 1.0, 1.0);
-    float3 atmosphericSkyDomeTint = float3(0.0, 0.0, 0.0);
-    if (daylightEnabled && atmospherePressureScale > 0.0) {
-        evaluateSurfaceAtmosphericLighting(
-            voxelWorldMeters, surfaceNormal, sunDirection, planetRadiusMeters,
-            uniforms.solarIrradianceAndLightingOptions.w, atmospherePressureScale,
-            uniforms.localObserverAndSolarRadiusRadians.w, uniforms.atmosphericOptics, 1.0, directSunTransmittance,
-            atmosphericSkyDomeTint
-        );
-    }
-    const float3 thermalSkyDomeAmbient =
-        (daylightEnabled && atmospherePressureScale > 0.0)
-            ? (max(uniforms.atmosphericOptics.lowerBoundaryThermalRadianceAndFogExtinction.xyz, float3(0.0, 0.0, 0.0)) *
-               (0.18 * saturate(uniforms.atmosphericOptics.mieOpticalDepthAndMultiScatterWeight.w)))
-            : float3(0.0, 0.0, 0.0);
-    const float3 atmosphericSkyDomeBoost =
-        (daylightEnabled && atmospherePressureScale > 0.0)
-            ? (atmosphericSkyDomeTint *
-                   (uniforms.atmosphericOptics.absorptionOpticalDepthAndSkyIrradianceBoost.w * solarElevationFactor *
-                    uniforms.solarIrradianceAndLightingOptions.x) +
-               thermalSkyDomeAmbient)
-            : float3(0.0, 0.0, 0.0);
+    float3 atmosphericSkyDomeBoost = float3(0.0, 0.0, 0.0);
+    evaluateSurfaceAtmosphericDirectAndSkyIrradiance(
+        voxelWorldMeters, surfaceNormal, sunDirection, planetRadiusMeters,
+        uniforms.solarIrradianceAndLightingOptions.w, atmospherePressureScale,
+        uniforms.localObserverAndSolarRadiusRadians.w, uniforms.solarIrradianceAndLightingOptions.x,
+        solarElevationFactor, 1.0, 1.0, uniforms.atmosphericOptics, daylightEnabled, directSunTransmittance,
+        atmosphericSkyDomeBoost
+    );
     const float3 directAndSkyIrradiance = daylightEnabled
         ? (float3(baseAmbientIrradiance + daylightSkyDomeIrradiance) +
            directSunTransmittance *
@@ -113,37 +99,15 @@ float4 fragmentMain(DynamicSurfaceVoxelVertexOutput input) : SV_Target {
 
     const float3 matteAlbedo = max(input.matteAlbedoAndSeed.xyz, float3(0.0, 0.0, 0.0)) * matteGrainScale;
     const float3 reflectedRadiance = matteAlbedo * (directAndSkyIrradiance + flashlightIrradiance);
-    float3 voxelRadiance = reflectedRadiance + input.emissionRadianceAndTemperature.xyz;
+    const float3 voxelRadiance = applySurfaceAtmosphericAerialPerspective(
+        reflectedRadiance + input.emissionRadianceAndTemperature.xyz, voxelWorldMeters,
+        uniforms.localObserverAndSolarRadiusRadians.xyz, uniforms.localSunAndCellsPerSide.xyz,
+        uniforms.solarIrradianceAndLightingOptions.x, planetRadiusMeters, uniforms.solarIrradianceAndLightingOptions.w,
+        atmospherePressureScale, uniforms.localObserverAndSolarRadiusRadians.w, uniforms.atmosphericOptics,
+        uniforms.localEclipseGeometry, uniforms.regionalGeometry.y != 0u, daylightEnabled
+    );
 
-    // Optional physical atmospheric aerial perspective (strictly 0.0 on airless worlds).
-    if (atmospherePressureScale > 0.0 && daylightEnabled) {
-        const float3 viewOffsetMeters = voxelWorldMeters - uniforms.localObserverAndSolarRadiusRadians.xyz;
-        const float viewDistanceMeters = length(viewOffsetMeters);
-        if (viewDistanceMeters > 1.0e-3) {
-            float3 transmittance = float3(1.0, 1.0, 1.0);
-            const float3 inscatter = evaluateAtmosphericShellRadiance(
-                viewOffsetMeters / viewDistanceMeters,
-                uniforms.localSunAndCellsPerSide.xyz,
-                uniforms.solarIrradianceAndLightingOptions.x,
-                uniforms.localObserverAndSolarRadiusRadians.xyz,
-                planetRadiusMeters,
-                uniforms.solarIrradianceAndLightingOptions.w,
-                atmospherePressureScale,
-                uniforms.localObserverAndSolarRadiusRadians.w,
-                uniforms.atmosphericOptics,
-                transmittance,
-                viewDistanceMeters,
-                uniforms.localEclipseGeometry,
-                uniforms.regionalGeometry.y != 0u);
-            voxelRadiance = voxelRadiance * transmittance + inscatter;
-        }
-    }
-
-    const float cameraExposure = uniforms.cameraExposureScale > 0.0 ? uniforms.cameraExposureScale : 0.94;
-    if (uniforms.geomorphAndOutputParameters.z > 0.5) {
-        const float3 exposedRadiance = max(voxelRadiance * cameraExposure, float3(0.0, 0.0, 0.0));
-        return float4(min(exposedRadiance, float3(65000.0, 65000.0, 65000.0)), 1.0);
-    }
-    const float3 displayLinear = applyAgxToneMapping(voxelRadiance, cameraExposure);
-    return float4(encodeLinearToSrgb(displayLinear), 1.0);
+    return resolveSurfaceDisplayOutput(
+        voxelRadiance, 1.0, uniforms.cameraExposureScale, uniforms.geomorphAndOutputParameters.z > 0.5
+    );
 }

@@ -1,4 +1,4 @@
-// Cohesive atmospheric bolide entry & per-band analytical mesoscale fluence screening solver (656 lines): implements
+// Cohesive atmospheric bolide entry & per-band analytical mesoscale fluence screening solver (633 lines): implements
 // Chyba, Thomas & Zahnle (1993), Hills & Goda (1993), and Collins, Melosh & Marcus (2005) Eqs. 7-18 with smooth
 // near-ground airburst-to-ground transition across z_b = [0, 0.25 * H], cancellation-free expm1 spreading drag, exact
 // KE partition, and three-regime broken power-law atmospheric screening per mesoscale diameter band.
@@ -179,34 +179,10 @@ namespace derivean::simulation::crustalImpacts {
     double projectileDiameterMeters, double projectileDensityKilogramsPerCubicMeter,
     double targetDensityKilogramsPerCubicMeter, double surfaceGravityMetersPerSecondSquared,
     double impactSpeedMetersPerSecond, double sineImpactAngle, double targetCohesionPascals = 20.0e6) noexcept {
-    if (!(projectileDiameterMeters > 0.0) || !(projectileDensityKilogramsPerCubicMeter > 0.0) ||
-        !(targetDensityKilogramsPerCubicMeter > 0.0) || !(impactSpeedMetersPerSecond > 0.0)) {
-        return 0.0;
-    }
-    const double safeGravity = std::clamp(surfaceGravityMetersPerSecondSquared, 0.1, 100.0);
-    const double speedSquared = impactSpeedMetersPerSecond * impactSpeedMetersPerSecond;
-    const double projectileRadiusMeters = 0.5 * projectileDiameterMeters;
-    const double gravityParameterPi2 = (safeGravity * projectileRadiusMeters) / speedSquared;
-    const double strengthParameterPi3 =
-        std::max(targetCohesionPascals, 1.0e5) / (targetDensityKilogramsPerCubicMeter * speedSquared);
-    const double strengthExponent = 0.5 * (2.0 + piGroupCouplingExponentMu);
-    const double combinedPiParameter =
-        gravityParameterPi2 + piGroupStrengthCouplingCoefficient * std::pow(strengthParameterPi3, strengthExponent);
-    const double densityFactor =
-        std::cbrt(projectileDensityKilogramsPerCubicMeter / targetDensityKilogramsPerCubicMeter);
-    const double angleFactor = std::cbrt(std::clamp(sineImpactAngle, 1.0e-3, 1.0));
-    const double transientDiameterMeters =
-        piGroupTransientDiameterCoefficient * projectileDiameterMeters * densityFactor * angleFactor *
-        std::pow(std::max(combinedPiParameter, 1.0e-18), -piGroupGravityExponentBeta);
-    const double transitionDiameterMeters = computeSimpleToComplexTransitionDiameterMeters(safeGravity);
-    const double simpleFinalDiameterMeters = simpleRimToTransientDiameterRatio * transientDiameterMeters;
-    const double complexFinalDiameterMeters =
-        complexRimToTransientDiameterCoefficient * transientDiameterMeters *
-        std::pow(std::max(transientDiameterMeters / transitionDiameterMeters, 1.0),
-                 complexRimTransientDiameterExponent - 1.0);
-    const double complexityBlend = computeCraterComplexityBlend(simpleFinalDiameterMeters, safeGravity);
-    return (1.0 - complexityBlend) * simpleFinalDiameterMeters +
-           complexityBlend * std::max(complexFinalDiameterMeters, simpleFinalDiameterMeters);
+    return computePiGroupCraterDiameterScaling(
+               projectileDiameterMeters, projectileDensityKilogramsPerCubicMeter, targetDensityKilogramsPerCubicMeter,
+               surfaceGravityMetersPerSecondSquared, impactSpeedMetersPerSecond, sineImpactAngle, targetCohesionPascals)
+        .rawFinalRimDiameterMeters;
 }
 
 // Monotonic log-space bisection solving D_final(L) == targetCraterDiameterMeters to < 1e-10 relative accuracy.

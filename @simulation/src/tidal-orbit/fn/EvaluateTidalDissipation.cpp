@@ -1,15 +1,16 @@
 #include "tidal-orbit/fn/EvaluateTidalDissipation.hpp"
 
-#include "astronomy/fn/DoubleDoubleAstronomyMath.hpp"
-#include "astronomy/fn/TidalSpin.hpp"
+#include "double-double/fn/DoubleDoubleOperations.hpp"
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
+#include "tidal-orbit/fn/EvaluateTidalSpin.hpp"
 
 #include <algorithm>
 
 namespace derivean::simulation::astronomy {
 
-TidalDissipationResult evaluateTidalDissipation(const PlanetaryOrbitConfiguration& configuration,
+TidalDissipationResult evaluateTidalDissipation(const TidalSpinConfiguration& configuration,
                                                 double startGeologicalAgeSeconds, double durationSeconds) noexcept {
+    using namespace doubleDouble;
     if (!configuration.enableTidalSpinEvolution || !(durationSeconds > 0.0) ||
         !(configuration.earthMomentOfInertiaKilogramMetersSquared > 0.0) || !(configuration.earthMassKilograms > 0.0) ||
         !(configuration.moonMassKilograms > 0.0)) {

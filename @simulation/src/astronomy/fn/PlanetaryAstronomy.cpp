@@ -77,10 +77,10 @@ PlanetaryAstronomyState evaluatePlanetaryGeometry(const PlanetaryOrbitConfigurat
     // The mean Sun advances with the uniform orbit (USNO, The Equation of Time).
     const auto meanSolarOriginRevolutions = divideDoubleDouble(
         makeDoubleDouble(configuration.initialSpinPhaseRadians - configuration.initialMeanSolarLongitudeRadians),
-        kTwoPiDoubleDouble);
+        twoPiDoubleDouble);
     state.elapsedMeanSolarDays =
         addDoubleDouble(meanSolarOriginRevolutions,
-                        subtractDoubleDouble(divideDoubleDouble(integratedSpinAngleDoubleDouble, kTwoPiDoubleDouble),
+                        subtractDoubleDouble(divideDoubleDouble(integratedSpinAngleDoubleDouble, twoPiDoubleDouble),
                                              orbitRevolutionsDoubleDouble));
 
     if (configuration.fixedSolarOrbit) {
@@ -101,7 +101,7 @@ PlanetaryAstronomyState evaluatePlanetaryGeometry(const PlanetaryOrbitConfigurat
         wrapAngleToMinusPiPiDoubleDouble(addDoubleDouble(wrappedMean, correction));
     state.wrappedOrbitalLongitudeRadians = convertWrappedAngleToMinusPiPiDouble(wrappedOrbitalLongitudeDoubleDouble);
     state.orbitalLongitudeRadians = toDoubleValue(addDoubleDouble(
-        addDoubleDouble(meanOrigin, multiplyDoubleDouble(kTwoPiDoubleDouble, orbitRevolutionsDoubleDouble)),
+        addDoubleDouble(meanOrigin, multiplyDoubleDouble(twoPiDoubleDouble, orbitRevolutionsDoubleDouble)),
         correction));
 
     const double sineObliquity = std::sin(state.solarOrbit.axialObliquityRadians);

@@ -3,6 +3,7 @@
 #include "astronomy/schema/SolarSystemPlanetElements.hpp"
 #include "chronology/constant/JulianTime.hpp"
 #include "math/schema/Vector3Double.hpp"
+#include "solar-orbit/constant/SolsticeEpochOffset.hpp"
 
 #include <array>
 #include <cstddef>
@@ -19,9 +20,6 @@ inline constexpr std::size_t neptunePlanetIndex = 6U;
 
 // Seconds in one Julian century (36,525 Julian days; IAU exact definition).
 inline constexpr double secondsPerJulianCentury = 36'525.0 * chronology::secondsPerJulianDay;
-
-// Planet generation horizon aligns to the December solstice (10.605 days before J2000.0).
-inline constexpr double solsticeOffsetBeforeJ2000Seconds = 10.605 * chronology::secondsPerJulianDay;
 
 // Smooth Nice-model outer giant-planet migration window (Tsiganis et al. 2005; Gomes et al. 2005):
 // transitions smoothly across 450 Myr..750 Myr from compact early giant orbits to modern J2000 values.

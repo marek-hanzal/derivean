@@ -20,18 +20,17 @@ float4 fragmentMain(PlanetSurfaceSkyVertexOutput input) : SV_Target {
     const float3 downRayStep = ddy(input.worldRay);
     const float3 observerPositionMeters = uniforms.observerPositionMeters.xyz;
     const float planetRadiusMeters = uniforms.atmosphericShellParameters.z;
-    const float observerRadiusMeters = length(observerPositionMeters);
-    const float3 observerUpDirection = observerRadiusMeters > 0.0 ?
-        (observerPositionMeters / observerRadiusMeters) : float3(0.0);
     const float3 viewDirectionUnit = normalize(input.worldRay);
+    const PlanetaryRayFrame rayFrame = buildPlanetaryRayFrame(observerPositionMeters, viewDirectionUnit);
+    const float3 observerUpDirection = rayFrame.observerRadiusMeters > 0.0
+        ? (observerPositionMeters / rayFrame.observerRadiusMeters)
+        : float3(0.0);
     const float requestedOccluderRadiusMeters =
         uniforms.observerPositionMeters.w > 0.0 ? uniforms.observerPositionMeters.w : planetRadiusMeters;
     const float effectiveOccluderRadiusMeters =
-        min(requestedOccluderRadiusMeters, max(observerRadiusMeters - 10000.0, 1.0));
-    const float observerProjectionMeters = dot(observerPositionMeters, viewDirectionUnit);
-    const float3 closestPointMeters = observerPositionMeters - observerProjectionMeters * viewDirectionUnit;
-    const bool occludedBySolidPlanet = (observerProjectionMeters < 0.0) &&
-        (dot(closestPointMeters, closestPointMeters) < effectiveOccluderRadiusMeters * effectiveOccluderRadiusMeters);
+        evaluateEffectiveSolidOccluderRadius(requestedOccluderRadiusMeters, rayFrame.observerRadiusMeters);
+    const bool occludedBySolidPlanet = (rayFrame.observerProjectionMeters < 0.0) &&
+        (rayFrame.impactDistanceSquared < effectiveOccluderRadiusMeters * effectiveOccluderRadiusMeters);
     const float sunHeightAboveHorizonRadians = evaluateSunHeightAbovePlanetLimbRadians(
         observerPositionMeters,
         planetRadiusMeters,

@@ -1,4 +1,4 @@
-// Cohesive multi-patch world-space bolide splash wave injector (436 lines): jointly redistributes excavated cavity
+// Cohesive multi-patch world-space bolide splash wave injector (419 lines): jointly redistributes excavated cavity
 // volume, constituent mass, enthalpy, and energy-capped radial momentum across all resident surface-flow tiles.
 #pragma once
 
@@ -6,6 +6,7 @@
 #include "matter/fn/MaterialTotals.hpp"
 #include "surface-bolides/fn/AdvanceLiveSurfaceBolides.hpp"
 #include "surface-flow-patch/fn/AbsorbLandedBolideEjecta.hpp"
+#include "surface-flow-patch/fn/ApplySurfaceFlowEdgeImpulse.hpp"
 #include "surface-flow-patch/fn/InterDomainSeamFluxExchange.hpp"
 #include "surface-flow-patch/fn/TransferSurfaceFlowCellMassAndEnthalpy.hpp"
 #include "surface-flow-patch/schema/LocalSurfaceFlowPatch.hpp"
@@ -314,49 +315,32 @@ namespace derivean::engine::surfaceFlowPatch {
             continue;
         }
         LocalSurfaceFlowPatch& patch = *activePatches[patchIndex];
-        if (!patch.sharedGraph) {
-            continue;
-        }
-        const auto& edges = patch.sharedGraph->edges;
-        if (patch.state.edgeUnitDischargesSquareMetersPerSecond.size() != edges.size()) {
-            continue;
-        }
         const double gravity = std::max(patch.surfaceGravityMetersPerSecondSquared, 0.5);
         const double peakRadialVelocity = std::clamp(0.65 * std::sqrt(gravity * effectiveCavityDepthMeters), 0.0, 12.0);
-        for (std::size_t edgeIndex = 0U; edgeIndex < edges.size(); ++edgeIndex) {
-            const auto& edge = edges[edgeIndex];
-            const auto& firstCell = patch.state.cells[edge.firstCellIndex];
-            const auto& secondCell = patch.state.cells[edge.secondCellIndex];
-            if (!(firstCell.mobileDepthMeters > simulation::surfaceFlow::defaultWettingThresholdMeters) ||
-                !(secondCell.mobileDepthMeters > simulation::surfaceFlow::defaultWettingThresholdMeters)) {
-                continue;
-            }
-            const glm::dvec3 firstDirection = patch.cellDirectionsUnit[edge.firstCellIndex];
-            const glm::dvec3 secondDirection = patch.cellDirectionsUnit[edge.secondCellIndex];
-            const glm::dvec3 edgeChord = secondDirection - firstDirection;
-            const double chordLength = glm::length(edgeChord);
-            if (!(chordLength > 1.0e-12)) {
-                continue;
-            }
+        forEachWetSurfaceFlowEdge(patch, [&](std::size_t edgeIndex,
+                                             const simulation::surfaceFlow::SurfaceFlowEdge& edge,
+                                             const simulation::surfaceFlow::SurfaceFlowCellState& firstCell,
+                                             const simulation::surfaceFlow::SurfaceFlowCellState& secondCell,
+                                             const glm::dvec3& firstDirection, const glm::dvec3& secondDirection,
+                                             const glm::dvec3& edgeUnit, double meanDepthMeters) noexcept {
             const glm::dvec3 midpoint = glm::normalize(0.5 * (firstDirection + secondDirection));
             const double edgeRadius =
                 patch.planetRadiusMeters * std::acos(std::clamp(glm::dot(midpoint, impactDirection), -1.0, 1.0));
             if (edgeRadius >= outerRimRadiusMeters || !(edgeRadius > 0.25)) {
-                continue;
+                return;
             }
             const glm::dvec3 radialOutward = midpoint - glm::dot(midpoint, impactDirection) * impactDirection;
             const double radialLength = glm::length(radialOutward);
             if (!(radialLength > 1.0e-12)) {
-                continue;
+                return;
             }
-            const double meanDepthMeters = 0.5 * (firstCell.mobileDepthMeters + secondCell.mobileDepthMeters);
             const double effectiveActiveDepthMeters = std::min(meanDepthMeters, maximumActiveDepthMeters);
-            const double projection = glm::dot(radialOutward / radialLength, edgeChord / chordLength);
+            const double projection = glm::dot(radialOutward / radialLength, edgeUnit);
             const double waveProfile =
                 std::sin(std::numbers::pi * std::clamp(edgeRadius / outerRimRadiusMeters, 0.0, 1.0));
             const double rawDeltaDischarge = effectiveActiveDepthMeters * peakRadialVelocity * waveProfile * projection;
             if (rawDeltaDischarge == 0.0) {
-                continue;
+                return;
             }
             const double meanDensity = 0.5 * (std::max(firstCell.densityKilogramsPerCubicMeter, 500.0) +
                                               std::max(secondCell.densityKilogramsPerCubicMeter, 500.0));
@@ -372,7 +356,7 @@ namespace derivean::engine::surfaceFlowPatch {
                 .edgeIndex = edgeIndex,
                 .rawDeltaDischargeSquareMetersPerSecond = rawDeltaDischarge,
             });
-        }
+        });
     }
 
     const double linearKineticTerm = world::combined(kineticLinearSum);

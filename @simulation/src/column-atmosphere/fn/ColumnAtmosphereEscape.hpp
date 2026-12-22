@@ -1,4 +1,4 @@
-// Cohesive planetary atmospheric escape owner (338 lines): computes Ribas et al. (2005) solar XUV flux, cold-trap-
+// Cohesive planetary atmospheric escape owner (340 lines): computes Ribas et al. (2005) solar XUV flux, cold-trap-
 // gated dt-invariant hydrodynamic H2O escape, energy-bounded thermal Jeans & non-thermal escape (CO2, N2, SiO), and
 // Shuvalov (2009) oblique impact atmospheric blowoff capped by Schlichting, Sari & Yalinewich (2015) tangent-plane cap.
 #pragma once
@@ -10,6 +10,7 @@
 #include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
 #include "column-atmosphere/schema/ImpactAtmosphericErosionResult.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
+#include "math/fn/Smoothstep.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
@@ -102,10 +103,10 @@ inline double applySecularAtmosphericEscape(planetColumns::PlanetColumns& column
              extremeUltravioletFlux) /
             gravity;
         const double waterMoleFraction = std::clamp(waterMoles / totalMoles, 0.0, 1.0);
-        const double coldTrapFactor =
-            std::clamp(waterMoleFraction * (0.01 + 0.99 * smoothStep(295.0, coldTrapReferenceTemperatureKelvin,
-                                                                     meanSurfaceTemperature)),
-                       0.0, 1.0);
+        const double coldTrapFactor = std::clamp(
+            waterMoleFraction * (0.01 + 0.99 * math::evaluateSmoothStep(295.0, coldTrapReferenceTemperatureKelvin,
+                                                                        meanSurfaceTemperature)),
+            0.0, 1.0);
         usedWaterExtremeUltravioletFraction = coldTrapFactor;
         const double waterEscapeRateKilogramsPerSecond = energyLimitedRateKilogramsPerSecond * coldTrapFactor;
         if (waterEscapeRateKilogramsPerSecond > 0.0) {

@@ -1,12 +1,15 @@
 #pragma once
 
 #include "chronology/constant/JulianTime.hpp"
+#include "material/constant/ThermodynamicConstants.hpp"
 
 namespace derivean::simulation::columnAtmosphere {
 
 // Exact SI 2019 defining constants and standard atmospheric pressure (BIPM 2019; CODATA 2022; docs/credits.md).
 inline constexpr double standardAtmospherePascals = 101'325.0;
 inline constexpr double avogadroConstantPerMole = 6.02214076e23;
+inline constexpr double cosmicMicrowaveBackgroundTemperatureKelvin =
+    material::cosmicMicrowaveBackgroundTemperatureKelvin;
 
 // Molar masses [kg/mol] (IUPAC CIAAW standard atomic weights; docs/credits.md).
 inline constexpr double waterMolarMassKilogramsPerMole = 0.01801528;

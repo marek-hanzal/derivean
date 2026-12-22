@@ -4,6 +4,7 @@
 #include "astronomy/fn/DoubleDoubleAstronomyMath.hpp"
 #include "astronomy/schema/GalacticSupernovaState.hpp"
 #include "chronology/constant/JulianTime.hpp"
+#include "math/fn/Smoothstep.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
@@ -21,11 +22,7 @@ inline constexpr double galacticSupernovaRemnantMaximumYears = 15'000.0;
 inline constexpr std::uint64_t galacticSupernovaHashDomainSalt = 0x535550524E4F5641ULL;
 
 [[nodiscard]] inline double smoothstepSupernovaWindow(double lowerEdge, double upperEdge, double value) noexcept {
-    if (upperEdge <= lowerEdge) {
-        return value >= upperEdge ? 1.0 : 0.0;
-    }
-    const double normalized = std::clamp((value - lowerEdge) / (upperEdge - lowerEdge), 0.0, 1.0);
-    return normalized * normalized * (3.0 - 2.0 * normalized);
+    return math::evaluateSmoothStep(lowerEdge, upperEdge, value);
 }
 
 // Evaluates a continuous two-phase visual Galactic Supernova light curve and heuristic expanding remnant

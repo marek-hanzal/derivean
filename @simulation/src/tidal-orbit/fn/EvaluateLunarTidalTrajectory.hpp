@@ -1,15 +1,17 @@
 #pragma once
 
-#include "astronomy/fn/DoubleDoubleAstronomyMath.hpp"
-#include "astronomy/schema/DoubleDoubleValue.hpp"
+#include "double-double/fn/DoubleDoubleOperations.hpp"
+#include "double-double/schema/DoubleDouble.hpp"
 #include "tidal-orbit/schema/LunarTidalTrajectory.hpp"
 
 namespace derivean::simulation::astronomy {
 
 [[nodiscard]] LunarTidalTrajectory evaluateLunarTidalTrajectory(
-    const DoubleDoubleValue& referenceLunarMeanMotion, const DoubleDoubleValue& beginningDistanceRoot,
-    const DoubleDoubleValue& endingDistanceRoot, const DoubleDoubleValue& floorDurationSeconds,
-    const DoubleDoubleValue& varyingDurationSeconds, bool backwards,
-    const DoubleDoubleValue& lockedDurationSeconds = makeDoubleDouble(0.0)) noexcept;
+    const doubleDouble::DoubleDoubleValue& referenceLunarMeanMotion,
+    const doubleDouble::DoubleDoubleValue& beginningDistanceRoot,
+    const doubleDouble::DoubleDoubleValue& endingDistanceRoot,
+    const doubleDouble::DoubleDoubleValue& floorDurationSeconds,
+    const doubleDouble::DoubleDoubleValue& varyingDurationSeconds, bool backwards,
+    const doubleDouble::DoubleDoubleValue& lockedDurationSeconds = doubleDouble::makeDoubleDouble(0.0)) noexcept;
 
 } // namespace derivean::simulation::astronomy

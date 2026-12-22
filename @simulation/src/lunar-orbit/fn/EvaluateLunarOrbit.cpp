@@ -1,10 +1,10 @@
 #include "lunar-orbit/fn/EvaluateLunarOrbit.hpp"
 
-#include "astronomy/fn/DoubleDoubleAstronomyMath.hpp"
-#include "astronomy/solar/constant/OrbitalRevolutionRadians.hpp"
 #include "chronology/constant/JulianTime.hpp"
+#include "double-double/fn/DoubleDoubleOperations.hpp"
 #include "kepler-orbit/fn/SolveEccentricAnomaly.hpp"
 #include "lunar-orbit/constant/LunarOrbitReference.hpp"
+#include "math/constant/AngularConstants.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "tidal-orbit/schema/LunarTidalTrajectory.hpp"
 
@@ -13,16 +13,17 @@
 namespace derivean::simulation::astronomy {
 namespace {
 
-double wrapLunarAngle(const DoubleDoubleValue& angle) noexcept {
-    return convertWrappedAngleToMinusPiPiDouble(wrapAngleToMinusPiPiDoubleDouble(angle));
+double wrapLunarAngle(const doubleDouble::DoubleDoubleValue& angle) noexcept {
+    return doubleDouble::convertWrappedAngleToMinusPiPiDouble(doubleDouble::wrapAngleToMinusPiPiDoubleDouble(angle));
 }
 
 } // namespace
 
 LunarOrbitState evaluateLunarOrbit(const LunarTidalTrajectory& trajectory, double semimajorAxisMeters,
                                    double axialObliquityRadians, double earthSpinPhaseRadians) noexcept {
+    using namespace doubleDouble;
     using namespace math;
-    constexpr double radiansPerDegree = orbitalRevolutionRadians / 360.0;
+    constexpr double radiansPerDegree = fullRevolutionRadians / 360.0;
     const auto evaluatePrecessingAngle = [&](double initialAngleDegrees, double signedPeriodDays) {
         const auto revolutions =
             divideDoubleDouble(trajectory.equivalentPrecessionSeconds,
@@ -37,7 +38,7 @@ LunarOrbitState evaluateLunarOrbit(const LunarTidalTrajectory& trajectory, doubl
                                                    referenceLunarApsidalPeriodDays);
     const double ascendingNode = evaluatePrecessingAngle(
         initialLunarMeanLongitudeDegrees - initialLunarArgumentOfLatitudeDegrees, -referenceLunarNodalPeriodDays);
-    const double meanAnomaly = std::remainder(meanLongitude - perigee, orbitalRevolutionRadians);
+    const double meanAnomaly = std::remainder(meanLongitude - perigee, fullRevolutionRadians);
     const double argumentOfPerigee = perigee - ascendingNode;
     const double eccentricAnomaly = solveEccentricAnomaly(meanAnomaly, lunarOrbitEccentricity);
     const double sineNode = std::sin(ascendingNode);
@@ -80,7 +81,7 @@ LunarOrbitState evaluateLunarOrbit(const LunarTidalTrajectory& trajectory, doubl
         .eclipticLongitudeRadians = std::atan2(eclipticPosition.coordinateY, eclipticPosition.coordinateX),
         .siderealPeriodSeconds =
             (std::isfinite(trajectory.meanMotionRadiansPerSecond) && trajectory.meanMotionRadiansPerSecond > 0.0)
-                ? (orbitalRevolutionRadians / trajectory.meanMotionRadiansPerSecond)
+                ? (fullRevolutionRadians / trajectory.meanMotionRadiansPerSecond)
                 : 0.0,
     };
 }

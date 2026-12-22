@@ -4,12 +4,14 @@
 
 namespace derivean::simulation::astronomy {
 
-LunarTidalTrajectory evaluateLunarTidalTrajectory(const DoubleDoubleValue& referenceLunarMeanMotion,
-                                                  const DoubleDoubleValue& beginningDistanceRoot,
-                                                  const DoubleDoubleValue& endingDistanceRoot,
-                                                  const DoubleDoubleValue& floorDurationSeconds,
-                                                  const DoubleDoubleValue& varyingDurationSeconds, bool backwards,
-                                                  const DoubleDoubleValue& lockedDurationSeconds) noexcept {
+LunarTidalTrajectory evaluateLunarTidalTrajectory(
+    const doubleDouble::DoubleDoubleValue& referenceLunarMeanMotion,
+    const doubleDouble::DoubleDoubleValue& beginningDistanceRoot,
+    const doubleDouble::DoubleDoubleValue& endingDistanceRoot,
+    const doubleDouble::DoubleDoubleValue& floorDurationSeconds,
+    const doubleDouble::DoubleDoubleValue& varyingDurationSeconds, bool backwards,
+    const doubleDouble::DoubleDoubleValue& lockedDurationSeconds) noexcept {
+    using namespace doubleDouble;
     const auto beginningRootCubed =
         multiplyDoubleDouble(multiplyDoubleDouble(beginningDistanceRoot, beginningDistanceRoot), beginningDistanceRoot);
     const auto endingRootCubed =

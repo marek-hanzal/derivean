@@ -1,4 +1,4 @@
-// Cohesive 1D implicit two-node radiative-conductive-latent column thermal solver (~543 lines): solves exact coupled
+// Cohesive 1D implicit two-node radiative-conductive-latent column thermal solver (551 lines): solves exact coupled
 // Stefan-Boltzmann surface radiation, Solomatov/Lebrun turbulent magma-ocean boundary layers, mantle & crust fusion
 // latent heat, crust-mantle conduction, CMB adiabatic exchange, and smooth lithosphere growth.
 #pragma once
@@ -7,6 +7,7 @@
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
+#include "rheology/fn/MeltMobility.hpp"
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
 
@@ -16,8 +17,9 @@
 
 namespace derivean::simulation::columnThermal {
 
-// Cosmic microwave background radiation temperature (Fixsen 2009, ApJ 707, 916-920; docs/credits.md).
-inline constexpr double cosmicMicrowaveBackgroundTemperatureKelvin = 2.72548;
+// Cosmic microwave background radiation temperature re-exported from canonical material constants.
+inline constexpr double cosmicMicrowaveBackgroundTemperatureKelvin =
+    material::cosmicMicrowaveBackgroundTemperatureKelvin;
 
 // Solomatov (2000) / Lebrun et al. (2013) Eq. 8 turbulent soft-convection Nusselt prefactor (Nu = 0.089 * Ra^(1/3))
 // and Karki & Stixrude (2010) / Lebrun et al. (2013) Eq. 12 Vogel-Fulcher-Tammann liquid silicate melt viscosity.
@@ -30,7 +32,7 @@ inline constexpr double minimumTurbulentBoundaryTemperatureDropKelvin = 1.0;
 inline constexpr double minimumMantleCrustTurbulentTemperatureDropKelvin = 10.0;
 
 // Rheological lock-up transition width for smooth erf mobility (Costa et al. 2009; docs/credits.md).
-inline constexpr double meltMobilityTransitionWidth = 0.08;
+inline constexpr double meltMobilityTransitionWidth = rheology::defaultRheologicalTransitionWidth;
 
 // Present-day asymptotic oceanic thermal lithosphere thickness at reference 1600 K upper mantle (Parsons & Sclater
 // 1977; Stein & Stein 1992). Intentional simplification: omits explicit (g * Delta T)^(-1/3) gravity/contrast factor in
@@ -95,20 +97,20 @@ struct ImplicitTwoNodeResult {
 };
 
 // C-infinity smooth rheological solid-to-liquid mobility transition centered at Costa et al. (2009) percolation
-// threshold (phi_c = 0.40, width 0.08; reconciled with docs/credits.md).
+// threshold (phi_c = 0.40, width 0.08; routed to canonical rheology::smoothMeltMobilityFactor).
 [[nodiscard]] inline double smoothMeltMobilityFactor(double liquidFraction) noexcept {
     if (liquidFraction == 0.0) {
-        static const double mobilityAtZero =
-            0.5 * (1.0 + std::erf(-planetColumns::crustMeltPercolationThreshold / meltMobilityTransitionWidth));
+        static const double mobilityAtZero = rheology::smoothMeltMobilityFactor(
+            0.0, planetColumns::crustMeltPercolationThreshold, meltMobilityTransitionWidth);
         return mobilityAtZero;
     }
     if (liquidFraction == 1.0) {
-        static const double mobilityAtOne =
-            0.5 * (1.0 + std::erf((1.0 - planetColumns::crustMeltPercolationThreshold) / meltMobilityTransitionWidth));
+        static const double mobilityAtOne = rheology::smoothMeltMobilityFactor(
+            1.0, planetColumns::crustMeltPercolationThreshold, meltMobilityTransitionWidth);
         return mobilityAtOne;
     }
-    return 0.5 * (1.0 + std::erf((liquidFraction - planetColumns::crustMeltPercolationThreshold) /
-                                 meltMobilityTransitionWidth));
+    return rheology::smoothMeltMobilityFactor(liquidFraction, planetColumns::crustMeltPercolationThreshold,
+                                              meltMobilityTransitionWidth);
 }
 
 // Karki & Stixrude (2010) / Lebrun et al. (2013) Eq. 12 liquid silicate melt viscosity [Pa*s] (~0.0011 Pa*s at 4000 K,

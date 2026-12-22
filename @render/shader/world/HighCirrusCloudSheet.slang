@@ -1,10 +1,8 @@
-// Finite-thickness thin-shell high-altitude freezing-tropopause ice-crystal cirrus sheet (249 lines):
+// Finite-thickness thin-shell high-altitude freezing-tropopause ice-crystal cirrus sheet:
 // models wind-sheared jet-stream fibrous cirrus & cirrocumulus wavelets above the low cloud deck on temperate humid
 // planets (strictly 0.0 in vacuum, dry CO2, hot Hadean steam > 345 K, or silicate vapor). Uses exact concentric
-// thin-shell intersection ([R_c - 400 m, R_c + 400 m]) with shared total grazing cap (vanishing smoothly to 0 at
-// the outer tangent and matching identically across the inner tangent without doubling) and returns separate near
-// and far crossings so SkyAtmosphericShell composites nearCirrus -> lowCumulus -> farCirrus in true 3D distance
-// order with intervening atmospheric extinction and inscatter.
+// thin-shell intersection ([R_c - 400 m, R_c + 400 m]) with shared total grazing cap and returns separate near and
+// far crossings so SkyAtmosphericShell composites nearCirrus -> lowCumulus -> farCirrus in true 3D distance order.
 // References: Henyey & Greenstein (1941); Bruneton & Neyret (2008); Hillaire (2020) (docs/credits.md).
 #pragma once
 
@@ -83,45 +81,32 @@ VolumetricCloudSample evaluateHighCirrusShellCrossing(
     // -3.5 deg after sunset / before sunrise, illuminating ice wisps into vivid scarlet, coral, and rose-magenta.
     const float safeScaleHeightMeters = max(densityScaleHeightMeters, 1.0);
     const float inverseScaleHeight = 1.0 / safeScaleHeightMeters;
-    const float multiScatterWeight = saturate(optics.mieOpticalDepthAndMultiScatterWeight.w);
-    const float mieScaleHeightRatio = atmosphericMieScaleHeightRatio(multiScatterWeight);
-    const float inverseMieScaleHeight = inverseScaleHeight / mieScaleHeightRatio;
+    const UnpackedAtmosphericOptics unpackedOptics = unpackAtmosphericOptics(optics);
+    const float inverseMieScaleHeight = inverseScaleHeight / unpackedOptics.mieScaleHeightRatio;
     const float atmosphereRadiusMeters = planetRadiusMeters + atmosphereTopInScaleHeights * safeScaleHeightMeters;
     const float hitAltitudeMeters = max(0.0, hitRadiusMeters - planetRadiusMeters);
-    const float3 physicalRayleigh = max(optics.rayleighOpticalDepthAndMieAsymmetry.xyz, float3(0.0, 0.0, 0.0));
-    const float3 physicalMieAndAbsorption =
-        max(optics.mieOpticalDepthAndMultiScatterWeight.xyz, float3(0.0, 0.0, 0.0)) +
-        max(optics.absorptionOpticalDepthAndSkyIrradianceBoost.xyz, float3(0.0, 0.0, 0.0));
 
-    float lunarSolarVisibility = 1.0;
-    if (enableLunarEclipse && solarLuminosityScale > 0.0) {
-        const float3 hitPointInRadii = hitPosition / max(planetRadiusMeters, 1.0);
-        lunarSolarVisibility = evaluateVisibleSolarDiscFraction(
-            eclipseGeometry.sunCenterAndRadius.xyz - hitPointInRadii,
-            eclipseGeometry.sunCenterAndRadius.w,
-            eclipseGeometry.moonCenterAndRadius.xyz - hitPointInRadii,
-            eclipseGeometry.moonCenterAndRadius.w
-        );
-    }
+    const float lunarSolarVisibility = solarLuminosityScale > 0.0
+        ? evaluateLunarSolarVisibilityAtMeters(hitPosition, planetRadiusMeters, eclipseGeometry, enableLunarEclipse)
+        : 1.0;
     const float3 cirrusSunlight = (solarLuminosityScale > 0.0 && lunarSolarVisibility > 0.0)
         ? (referenceSolarIrradianceScale * solarLuminosityScale * lunarSolarVisibility *
            atmosphericShellSunTransmittance(
                hitPosition, hitRadiusSquared, exp(-hitAltitudeMeters * inverseScaleHeight),
                exp(-hitAltitudeMeters * inverseMieScaleHeight), sunDirectionUnit, solarAngularRadiusRadians,
-               planetRadiusMeters, atmosphereRadiusMeters, safeScaleHeightMeters, mieScaleHeightRatio, physicalRayleigh,
-               physicalMieAndAbsorption, true, 0.0, 1200.0))
+               planetRadiusMeters, atmosphereRadiusMeters, safeScaleHeightMeters, unpackedOptics.mieScaleHeightRatio,
+               unpackedOptics.physicalRayleigh, unpackedOptics.physicalMieAndAbsorption, true, 0.0, 1200.0))
         : float3(0.0, 0.0, 0.0);
 
     const float cirrusSolarZenith = dot(hitUnitDirection, sunDirectionUnit);
     const float diffuseSolarVisibility = smoothstep(-0.16, 0.22, cirrusSolarZenith) * lunarSolarVisibility;
-    const float3 skyAmbientTint = max(optics.multiScatterTintAndSurfaceSunTransmittance.xyz, float3(0.0, 0.0, 0.0));
     const float3 twilightCoolShift = lerp(
         float3(0.68, 0.84, 1.18), float3(1.0, 1.0, 1.0), smoothstep(-0.08, 0.18, cirrusSolarZenith)
     );
     const float3 cirrusAlbedo = float3(0.97, 0.98, 1.00);
     const float3 scatteredRadiance = cirrusAlbedo * (
         cirrusSunlight * cirrusPhase +
-        skyAmbientTint * twilightCoolShift *
+        unpackedOptics.multiScatterTint * twilightCoolShift *
             (0.16 * diffuseSolarVisibility * referenceSolarIrradianceOverPi * solarLuminosityScale)
     );
 
@@ -154,93 +139,51 @@ HighCirrusDualCrossingSample evaluateHighCirrusCloudSheet(
         return result;
     }
 
-    const float observerRadiusMeters = length(observerPositionMeters);
-    const float observerProjectionMeters = dot(observerPositionMeters, viewDirectionUnit);
-    const float3 closestPointMeters = observerPositionMeters - observerProjectionMeters * viewDirectionUnit;
-    const float impactDistanceSquared = dot(closestPointMeters, closestPointMeters);
-
+    const PlanetaryRayFrame rayFrame = buildPlanetaryRayFrame(observerPositionMeters, viewDirectionUnit);
     // Thin finite spherical shell [R_c - 400 m, R_c + 400 m] makes the geometric chord vanish smoothly at the outer
     // tangent (eliminating any open-sky cirrus limb seam) while matching identically across the inner tangent.
     static const float cirrusShellThicknessMeters = 800.0;
     const float cirrusHalfThicknessMeters = 0.5 * cirrusShellThicknessMeters;
     const float innerRadiusMeters = planetRadiusMeters + max(100.0, cirrusAltitudeMeters - cirrusHalfThicknessMeters);
     const float outerRadiusMeters = planetRadiusMeters + cirrusAltitudeMeters + cirrusHalfThicknessMeters;
-
-    float firstEntryMeters = 0.0;
-    float firstExitMeters = 0.0;
-    float secondEntryMeters = 0.0;
-    float secondExitMeters = 0.0;
-    if (!intersectConcentricSphereShell(
-            observerProjectionMeters, impactDistanceSquared, innerRadiusMeters, outerRadiusMeters,
-            firstEntryMeters, firstExitMeters, secondEntryMeters, secondExitMeters)) {
-        return result;
-    }
-
-    const float effectiveOccluderRadiusMeters =
-        min(planetRadiusMeters, max(observerRadiusMeters - 10000.0, 1.0));
-    const float planetDiscriminant =
-        effectiveOccluderRadiusMeters * effectiveOccluderRadiusMeters - impactDistanceSquared;
-    if (observerProjectionMeters < 0.0 && planetDiscriminant > 0.0) {
-        const float occluderHitMeters = -sqrt(planetDiscriminant);
-        firstExitMeters = min(firstExitMeters, occluderHitMeters);
-        secondEntryMeters = 0.0;
-        secondExitMeters = 0.0;
-    }
-
-    const float maximumRayMeters = observerProjectionMeters + 520000.0;
-    firstExitMeters = min(firstExitMeters, maximumRayMeters);
-    float clampedSecondEntryMeters = max(secondEntryMeters, firstExitMeters);
-    float clampedSecondExitMeters = min(secondExitMeters, maximumRayMeters);
-    // Split a single span straddling closest approach at s = 0.0 so both sides of the inner tangent converge to the
-    // exact same sample midpoints (-0.5 * outerHalfChord and +0.5 * outerHalfChord) with zero per-pixel jump.
-    if (clampedSecondExitMeters <= clampedSecondEntryMeters && firstEntryMeters < 0.0 && firstExitMeters > 0.0) {
-        clampedSecondEntryMeters = 0.0;
-        clampedSecondExitMeters = firstExitMeters;
-        firstExitMeters = 0.0;
-    }
-    const float firstSpanMeters = max(0.0, firstExitMeters - firstEntryMeters);
-    const float secondSpanMeters = max(0.0, clampedSecondExitMeters - clampedSecondEntryMeters);
-    const float totalSpanMeters = firstSpanMeters + secondSpanMeters;
-    if (totalSpanMeters <= 1.0e-3) {
+    const ConcentricShellRaySpans spans = intersectBoundedConcentricSphereShell(
+        rayFrame, planetRadiusMeters, innerRadiusMeters, outerRadiusMeters, 520000.0
+    );
+    if (!spans.valid || spans.totalSpanMeters <= 1.0e-3) {
         return result;
     }
 
     // Shared total grazing cap preserves exact continuity across the inner tangent:
     // exp(-tau * pathFactor1) * exp(-tau * pathFactor2) == exp(-tau * cappedTotalRatio).
-    const float totalPathRatio = totalSpanMeters / cirrusShellThicknessMeters;
+    const float totalPathRatio = spans.totalSpanMeters / cirrusShellThicknessMeters;
     const float cappedTotalRatio = min(totalPathRatio, 5.5);
     const float sharedCapScale = cappedTotalRatio / totalPathRatio;
-    const float firstPathFactor = (firstSpanMeters / cirrusShellThicknessMeters) * sharedCapScale;
-    const float secondPathFactor = (secondSpanMeters / cirrusShellThicknessMeters) * sharedCapScale;
+    const float firstPathFactor = (spans.firstSpanMeters / cirrusShellThicknessMeters) * sharedCapScale;
+    const float secondPathFactor = (spans.secondSpanMeters / cirrusShellThicknessMeters) * sharedCapScale;
 
     // Properly 4*pi-normalized ice-crystal dual-lobe scattering phase (spherical integral <= 1.0, mean <= 1/(4*pi)):
     // blazing gold-crimson forward aureole toward the setting/rising Sun plus scarlet-rose overhead twilight wisps.
     const float cosineScatteringAngle = clamp(dot(viewDirectionUnit, sunDirectionUnit), -1.0, 1.0);
     const float forwardAsymmetry = clamp(optics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry.w, 0.50, 0.85);
-    const float forwardSquared = forwardAsymmetry * forwardAsymmetry;
-    const float forwardLobe = (1.0 - forwardSquared) * atmosphericInverseFourPi /
-        pow(max(1.0 + forwardSquared - 2.0 * forwardAsymmetry * cosineScatteringAngle, 1.0e-3), 1.5);
-    const float backAsymmetry = -0.18;
-    const float backSquared = backAsymmetry * backAsymmetry;
-    const float backLobe = (1.0 - backSquared) * atmosphericInverseFourPi /
-        pow(max(1.0 + backSquared - 2.0 * backAsymmetry * cosineScatteringAngle, 1.0e-3), 1.5);
+    const float forwardLobe = evaluateHenyeyGreensteinPhase(cosineScatteringAngle, forwardAsymmetry);
+    const float backLobe = evaluateHenyeyGreensteinPhase(cosineScatteringAngle, -0.18);
     const float directionalCirrusPhase = min(lerp(backLobe, forwardLobe, 0.68), 6.2 * atmosphericInverseFourPi);
     const float cirrusPhase = lerp(atmosphericInverseFourPi, directionalCirrusPhase, 0.60);
 
-    if (firstSpanMeters > 1.0e-3) {
+    if (spans.firstSpanMeters > 1.0e-3) {
         result.nearCrossing = evaluateHighCirrusShellCrossing(
-            0.5 * (firstEntryMeters + firstExitMeters), firstPathFactor, observerProjectionMeters, closestPointMeters,
-            viewDirectionUnit, sunDirectionUnit, solarLuminosityScale, planetRadiusMeters, densityScaleHeightMeters,
-            solarAngularRadiusRadians, optics, cirrusOpticalDepthPeak, cirrusCoverage, cirrusPhase, eclipseGeometry,
-            enableLunarEclipse
-        );
-    }
-    if (secondSpanMeters > 1.0e-3) {
-        result.farCrossing = evaluateHighCirrusShellCrossing(
-            0.5 * (clampedSecondEntryMeters + clampedSecondExitMeters), secondPathFactor, observerProjectionMeters,
-            closestPointMeters, viewDirectionUnit, sunDirectionUnit, solarLuminosityScale, planetRadiusMeters,
+            0.5 * (spans.firstEntryMeters + spans.firstExitMeters), firstPathFactor, rayFrame.observerProjectionMeters,
+            rayFrame.closestPointMeters, viewDirectionUnit, sunDirectionUnit, solarLuminosityScale, planetRadiusMeters,
             densityScaleHeightMeters, solarAngularRadiusRadians, optics, cirrusOpticalDepthPeak, cirrusCoverage,
             cirrusPhase, eclipseGeometry, enableLunarEclipse
+        );
+    }
+    if (spans.secondSpanMeters > 1.0e-3) {
+        result.farCrossing = evaluateHighCirrusShellCrossing(
+            0.5 * (spans.secondEntryMeters + spans.secondExitMeters), secondPathFactor,
+            rayFrame.observerProjectionMeters, rayFrame.closestPointMeters, viewDirectionUnit, sunDirectionUnit,
+            solarLuminosityScale, planetRadiusMeters, densityScaleHeightMeters, solarAngularRadiusRadians, optics,
+            cirrusOpticalDepthPeak, cirrusCoverage, cirrusPhase, eclipseGeometry, enableLunarEclipse
         );
     }
     return result;

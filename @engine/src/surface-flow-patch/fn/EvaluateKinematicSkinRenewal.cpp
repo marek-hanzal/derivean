@@ -1,5 +1,3 @@
-// Cohesive kinematic magma-skin renewal evaluator (~265 lines): computes radiative skin thickness, precomputes
-// tile row-strip axis velocities, and evaluates divergence/shear/wave-flexure upwelling renewal rates.
 #include "surface-flow-patch/fn/SolveTwoLayerThermalCell.hpp"
 
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
@@ -92,6 +90,50 @@ using namespace simulation::surfaceFlow;
     return std::clamp(renewalRatePerSecond, 0.0, defaultMaximumSkinRenewalRatePerSecond);
 }
 
+template <typename SampleEastVelocity, typename SampleSouthVelocity>
+[[nodiscard]] double evaluateTileCellKinematicSkinRenewalRate(
+    std::span<const SurfaceFlowCellState> tileCells, std::span<const double> tileDischargesSquareMetersPerSecond,
+    std::uint32_t gridSideCells, double cellSpacingMeters, std::uint32_t row, std::uint32_t column,
+    double preStepSurfaceElevationMeters, double substepSeconds, SampleEastVelocity&& sampleEastVelocity,
+    SampleSouthVelocity&& sampleSouthVelocity) noexcept {
+    const std::uint32_t side = gridSideCells;
+    if (side < 2U || !(cellSpacingMeters > 0.0) || !(substepSeconds > 0.0)) {
+        return 0.0;
+    }
+    const std::size_t cellIndex = static_cast<std::size_t>(row) * side + column;
+    const auto& cell = tileCells[cellIndex];
+    if (!(cell.mobileDepthMeters > defaultWettingThresholdMeters)) {
+        return 0.0;
+    }
+
+    const double safeDepth = std::max(cell.mobileDepthMeters, defaultMinimumMobileDepthMeters);
+    const double derivativeEastWithRespectToEast = evaluateAxisVelocityDerivativePerSecond(
+        tileDischargesSquareMetersPerSecond, side, cellSpacingMeters, true, row, column, safeDepth);
+    const double derivativeSouthWithRespectToSouth = evaluateAxisVelocityDerivativePerSecond(
+        tileDischargesSquareMetersPerSecond, side, cellSpacingMeters, false, row, column, safeDepth);
+
+    const std::uint32_t northRow = row > 0U ? (row - 1U) : row;
+    const std::uint32_t southRow = (row + 1U < side) ? (row + 1U) : row;
+    const double verticalSpanMeters = static_cast<double>(southRow - northRow) * cellSpacingMeters;
+    const double derivativeEastWithRespectToSouth =
+        verticalSpanMeters > 0.0
+            ? (sampleEastVelocity(southRow, column) - sampleEastVelocity(northRow, column)) / verticalSpanMeters
+            : 0.0;
+
+    const std::uint32_t westColumn = column > 0U ? (column - 1U) : column;
+    const std::uint32_t eastColumn = (column + 1U < side) ? (column + 1U) : column;
+    const double horizontalSpanMeters = static_cast<double>(eastColumn - westColumn) * cellSpacingMeters;
+    const double derivativeSouthWithRespectToEast =
+        horizontalSpanMeters > 0.0
+            ? (sampleSouthVelocity(row, eastColumn) - sampleSouthVelocity(row, westColumn)) / horizontalSpanMeters
+            : 0.0;
+
+    return finalizeKinematicSkinRenewalRate(derivativeEastWithRespectToEast, derivativeSouthWithRespectToSouth,
+                                            derivativeEastWithRespectToSouth, derivativeSouthWithRespectToEast,
+                                            cell.bedElevationMeters + cell.mobileDepthMeters,
+                                            preStepSurfaceElevationMeters, substepSeconds);
+}
+
 } // namespace
 
 double computeRadiativeSkinThicknessMeters(double mobileDepthMeters) noexcept {
@@ -156,44 +198,15 @@ double evaluateTileCellKinematicSkinRenewalRateFromPrecomputedVelocities(
     std::span<const double> tileEastVelocities, std::span<const double> tileSouthVelocities,
     std::uint32_t gridSideCells, double cellSpacingMeters, std::uint32_t row, std::uint32_t column,
     double preStepSurfaceElevationMeters, double substepSeconds) noexcept {
-    const std::uint32_t side = gridSideCells;
-    if (side < 2U || !(cellSpacingMeters > 0.0) || !(substepSeconds > 0.0)) {
-        return 0.0;
-    }
-    const std::size_t cellIndex = static_cast<std::size_t>(row) * side + column;
-    const auto& cell = tileCells[cellIndex];
-    if (!(cell.mobileDepthMeters > defaultWettingThresholdMeters)) {
-        return 0.0;
-    }
-
-    const double safeDepth = std::max(cell.mobileDepthMeters, defaultMinimumMobileDepthMeters);
-    const double derivativeEastWithRespectToEast = evaluateAxisVelocityDerivativePerSecond(
-        tileDischargesSquareMetersPerSecond, side, cellSpacingMeters, true, row, column, safeDepth);
-    const double derivativeSouthWithRespectToSouth = evaluateAxisVelocityDerivativePerSecond(
-        tileDischargesSquareMetersPerSecond, side, cellSpacingMeters, false, row, column, safeDepth);
-
-    const std::uint32_t northRow = row > 0U ? (row - 1U) : row;
-    const std::uint32_t southRow = (row + 1U < side) ? (row + 1U) : row;
-    const double verticalSpanMeters = static_cast<double>(southRow - northRow) * cellSpacingMeters;
-    const double derivativeEastWithRespectToSouth =
-        verticalSpanMeters > 0.0 ? (tileEastVelocities[static_cast<std::size_t>(southRow) * side + column] -
-                                    tileEastVelocities[static_cast<std::size_t>(northRow) * side + column]) /
-                                       verticalSpanMeters
-                                 : 0.0;
-
-    const std::uint32_t westColumn = column > 0U ? (column - 1U) : column;
-    const std::uint32_t eastColumn = (column + 1U < side) ? (column + 1U) : column;
-    const double horizontalSpanMeters = static_cast<double>(eastColumn - westColumn) * cellSpacingMeters;
-    const double derivativeSouthWithRespectToEast =
-        horizontalSpanMeters > 0.0 ? (tileSouthVelocities[static_cast<std::size_t>(row) * side + eastColumn] -
-                                      tileSouthVelocities[static_cast<std::size_t>(row) * side + westColumn]) /
-                                         horizontalSpanMeters
-                                   : 0.0;
-
-    return finalizeKinematicSkinRenewalRate(derivativeEastWithRespectToEast, derivativeSouthWithRespectToSouth,
-                                            derivativeEastWithRespectToSouth, derivativeSouthWithRespectToEast,
-                                            cell.bedElevationMeters + cell.mobileDepthMeters,
-                                            preStepSurfaceElevationMeters, substepSeconds);
+    return evaluateTileCellKinematicSkinRenewalRate(
+        tileCells, tileDischargesSquareMetersPerSecond, gridSideCells, cellSpacingMeters, row, column,
+        preStepSurfaceElevationMeters, substepSeconds,
+        [&](std::uint32_t sampleRow, std::uint32_t sampleColumn) noexcept {
+            return tileEastVelocities[static_cast<std::size_t>(sampleRow) * gridSideCells + sampleColumn];
+        },
+        [&](std::uint32_t sampleRow, std::uint32_t sampleColumn) noexcept {
+            return tileSouthVelocities[static_cast<std::size_t>(sampleRow) * gridSideCells + sampleColumn];
+        });
 }
 
 double evaluateTileCellKinematicSkinRenewalRatePerSecond(std::span<const SurfaceFlowCellState> tileCells,
@@ -202,50 +215,17 @@ double evaluateTileCellKinematicSkinRenewalRatePerSecond(std::span<const Surface
                                                          std::uint32_t row, std::uint32_t column,
                                                          double preStepSurfaceElevationMeters,
                                                          double substepSeconds) noexcept {
-    const std::uint32_t side = gridSideCells;
-    if (side < 2U || !(cellSpacingMeters > 0.0) || !(substepSeconds > 0.0)) {
-        return 0.0;
-    }
-    const std::size_t cellIndex = static_cast<std::size_t>(row) * side + column;
-    const auto& cell = tileCells[cellIndex];
-    if (!(cell.mobileDepthMeters > defaultWettingThresholdMeters)) {
-        return 0.0;
-    }
-
-    const double safeDepth = std::max(cell.mobileDepthMeters, defaultMinimumMobileDepthMeters);
-    const double derivativeEastWithRespectToEast = evaluateAxisVelocityDerivativePerSecond(
-        tileDischargesSquareMetersPerSecond, side, cellSpacingMeters, true, row, column, safeDepth);
-    const double derivativeSouthWithRespectToSouth = evaluateAxisVelocityDerivativePerSecond(
-        tileDischargesSquareMetersPerSecond, side, cellSpacingMeters, false, row, column, safeDepth);
-
-    const std::uint32_t northRow = row > 0U ? (row - 1U) : row;
-    const std::uint32_t southRow = (row + 1U < side) ? (row + 1U) : row;
-    const double verticalSpanMeters = static_cast<double>(southRow - northRow) * cellSpacingMeters;
-    const double derivativeEastWithRespectToSouth =
-        verticalSpanMeters > 0.0
-            ? (sampleCellAxisVelocityMetersPerSecond(tileCells, tileDischargesSquareMetersPerSecond, side, true,
-                                                     southRow, column) -
-               sampleCellAxisVelocityMetersPerSecond(tileCells, tileDischargesSquareMetersPerSecond, side, true,
-                                                     northRow, column)) /
-                  verticalSpanMeters
-            : 0.0;
-
-    const std::uint32_t westColumn = column > 0U ? (column - 1U) : column;
-    const std::uint32_t eastColumn = (column + 1U < side) ? (column + 1U) : column;
-    const double horizontalSpanMeters = static_cast<double>(eastColumn - westColumn) * cellSpacingMeters;
-    const double derivativeSouthWithRespectToEast =
-        horizontalSpanMeters > 0.0
-            ? (sampleCellAxisVelocityMetersPerSecond(tileCells, tileDischargesSquareMetersPerSecond, side, false, row,
-                                                     eastColumn) -
-               sampleCellAxisVelocityMetersPerSecond(tileCells, tileDischargesSquareMetersPerSecond, side, false, row,
-                                                     westColumn)) /
-                  horizontalSpanMeters
-            : 0.0;
-
-    return finalizeKinematicSkinRenewalRate(derivativeEastWithRespectToEast, derivativeSouthWithRespectToSouth,
-                                            derivativeEastWithRespectToSouth, derivativeSouthWithRespectToEast,
-                                            cell.bedElevationMeters + cell.mobileDepthMeters,
-                                            preStepSurfaceElevationMeters, substepSeconds);
+    return evaluateTileCellKinematicSkinRenewalRate(
+        tileCells, tileDischargesSquareMetersPerSecond, gridSideCells, cellSpacingMeters, row, column,
+        preStepSurfaceElevationMeters, substepSeconds,
+        [&](std::uint32_t sampleRow, std::uint32_t sampleColumn) noexcept {
+            return sampleCellAxisVelocityMetersPerSecond(tileCells, tileDischargesSquareMetersPerSecond, gridSideCells,
+                                                         true, sampleRow, sampleColumn);
+        },
+        [&](std::uint32_t sampleRow, std::uint32_t sampleColumn) noexcept {
+            return sampleCellAxisVelocityMetersPerSecond(tileCells, tileDischargesSquareMetersPerSecond, gridSideCells,
+                                                         false, sampleRow, sampleColumn);
+        });
 }
 
 double evaluateCellKinematicSkinRenewalRatePerSecond(const LocalSurfaceFlowPatch& patch, std::uint32_t row,
