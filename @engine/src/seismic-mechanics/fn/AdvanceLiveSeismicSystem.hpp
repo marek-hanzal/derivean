@@ -6,6 +6,7 @@
 #include "seismic-mechanics/fn/EvaluateCrustalElasticProperties.hpp"
 #include "seismic-mechanics/schema/LiveSeismicSystem.hpp"
 #include "seismic-mechanics/schema/SubsurfaceMeltDonorReservoir.hpp"
+#include "surface-bolides/fn/AdvanceLiveSurfaceBolides.hpp"
 #include "surface-bolides/schema/DynamicSurfaceVoxelInstance.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
@@ -13,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -42,6 +44,14 @@ struct LiveSeismicHistoryBinding {
     std::uint64_t waveEventIdentifier = 0U;
 };
 
+// Mass-, volume-, and enthalpy-conserving packet emitted whenever a carved rockfall boulder lands on, is evicted onto,
+// or is settled onto mobile liquid. Carries both the surface-flow absorption payload and the full fallback boulder
+// voxel so any unabsorbed boulder falls back strictly into LiveSeismicLedger::depositedTalusPatches.
+struct LandedLiquidRockfallBoulderPacket {
+    surfaceBolides::LandedLiquidEjectaPacket liquidAbsorptionPacket{};
+    surfaceBolides::ActiveBallisticEjectaVoxel fallbackBoulder{};
+};
+
 struct LiveSeismicStepOutcome {
     bool seismicLedgerChanged = false;
     bool thermalCoolingBucketChanged = false;
@@ -50,9 +60,13 @@ struct LiveSeismicStepOutcome {
     std::size_t skippedOptionalHistoryEventCount = 0U;
     std::vector<SeismicWaveEvent> newlyActivatedWaves;
     std::vector<OpenedSeismicFissureRecord> newlyOpenedFissures;
+    std::vector<LandedLiquidRockfallBoulderPacket> landedIntoLiquidRockfallBoulders;
     simulation::history::CausalEventBatch pendingHistoryEvents{};
     std::vector<LiveSeismicHistoryBinding> pendingHistoryBindings{};
 };
+
+[[nodiscard]] LandedLiquidRockfallBoulderPacket buildLandedLiquidRockfallBoulderPacket(
+    const surfaceBolides::ActiveBallisticEjectaVoxel& boulder) noexcept;
 
 void synchronizeLiveSeismicSystem(LiveSeismicSystem& system, std::uint64_t runIdentity, std::uint64_t matterRevision,
                                   std::uint64_t planetSeed, double planetRadiusMeters,
@@ -91,6 +105,16 @@ void registerVolumetricPlumeTrack(LiveSeismicSystem& system, std::uint64_t event
     const planetRun::Snapshot* snapshot, const surfaceExplorer::SurfaceRelief& relief,
     const surfaceExplorer::SurfaceExplorer& explorer, double atmosphericPressureScale,
     simulation::history::CausalHistoryLedger* historyLedger = nullptr);
+
+// Finalizes ownership handoff for landed rockfall boulders targeting mobile liquid: packets absorbed by an active wet
+// LocalSurfaceFlowPatch are already conserved in fluid state, while every unabsorbed boulder falls back strictly into
+// LiveSeismicLedger::depositedTalusPatches so zero carved cliff volume or mass is ever lost.
+void resolveLandedLiquidRockfallHandoff(LiveSeismicSystem& system,
+                                        std::span<const LandedLiquidRockfallBoulderPacket> landedBoulders,
+                                        std::span<const std::uint8_t> absorbedByFlowPatch,
+                                        bool& seismicLedgerChangedOut,
+                                        simulation::history::CausalHistoryLedger* historyLedger = nullptr,
+                                        LiveSeismicStepOutcome* historyOutcomeOut = nullptr);
 
 void bindCommittedLiveSeismicHistoryIdentifiers(LiveSeismicSystem& system, LiveSeismicStepOutcome& outcome,
                                                 const simulation::history::CommittedEventBatchResult& committedBatch);

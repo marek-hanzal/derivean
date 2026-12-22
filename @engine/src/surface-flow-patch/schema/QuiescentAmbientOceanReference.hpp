@@ -16,6 +16,7 @@ struct QuiescentAmbientOceanReference {
     double referenceInitialSkinTemperatureKelvin = 0.0;
     double referenceDepthMeters = 0.0;
     double spaceTemperatureKelvin = 2.725;
+    double greenhouseBlanketingFactor = 1.0;
     std::uint64_t cachedCanonicalSubsteps = 0U;
     double cachedElapsedSeconds = 0.0;
     double cachedBulkTemperatureKelvin = 0.0;

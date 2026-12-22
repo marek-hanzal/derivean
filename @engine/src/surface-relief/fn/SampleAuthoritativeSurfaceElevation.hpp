@@ -22,15 +22,6 @@ namespace derivean::engine::surfaceExplorer {
 
 // Zero-drift single-point evaluator reading authoritative Delaunay-interpolated 2D column elevations and temperatures.
 struct UnifiedAuthoritativeElevationSampler {
-    struct CascadeMoltenFluidSample {
-        float mobileFluidDepthMeters = 0.0f;
-        float liquidMassFraction = 0.0f;
-        float solidusTemperatureKelvin = 0.0f;
-        float liquidusTemperatureKelvin = 0.0f;
-        float meltPercolationThreshold = 0.40f;
-        bool valid = false;
-    };
-
     const planetRun::Snapshot* snapshot = nullptr;
     std::shared_ptr<const AuthoritativeCrustalReliefData> cachedRelief;
     std::shared_ptr<const world::voronoiSphere::VoronoiSphereGrid> surfaceGrid;
@@ -55,11 +46,7 @@ struct UnifiedAuthoritativeElevationSampler {
 
     [[nodiscard]] double sampleElevationMeters(glm::dvec3 unitDirection, std::uint32_t& hintTriangleIndex,
                                                double* surfaceSkinTemperatureKelvinOut = nullptr,
-                                               glm::vec3* matteAlbedoRgbOut = nullptr,
-                                               CascadeMoltenFluidSample* cascadeMoltenOut = nullptr) const noexcept {
-        if (cascadeMoltenOut != nullptr) {
-            *cascadeMoltenOut = {};
-        }
+                                               glm::vec3* matteAlbedoRgbOut = nullptr) const noexcept {
         if (!active || !cachedRelief || !surfaceGrid) {
             if (surfaceSkinTemperatureKelvinOut != nullptr) {
                 *surfaceSkinTemperatureKelvinOut = 0.0;

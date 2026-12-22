@@ -65,6 +65,12 @@ inline constexpr double newmarkMinimumCliffReliefMeters = 2.0;
 inline constexpr double newmarkRockfallMinimumFlightDurationSeconds = 0.85;
 inline constexpr double newmarkRockfallMaximumFlightDurationSeconds = 12.0;
 
+// Atmospheric dust suspension gas-drag normalization: full turbulent suspension by 0.15 bar (~15 kPa); below
+// minimumAtmosphericDustSuspensionFactor (0.01 => ~1.5 mbar, sub-millibar ballistic settling), rockfall and dry
+// fissure fines settle ballistically without forming a suspended dust plume.
+inline constexpr double fullAtmosphericDustSuspensionPressureScale = 0.15;
+inline constexpr double minimumAtmosphericDustSuspensionFactor = 0.01;
+
 // Transient in-flight live-physics caps and persistent paged-history page sizes (no artificial history caps).
 inline constexpr std::size_t maximumActiveSeismicWaves = 24U;
 inline constexpr std::size_t maximumActiveRockfallBoulders = 256U;

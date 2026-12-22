@@ -1,4 +1,4 @@
-// Cohesive live seismic system stepper (1,035 lines): advances world-fixed seismic waves, batched full-history
+// Cohesive live seismic system stepper (1,203 lines): advances world-fixed seismic waves, batched full-history
 // regional permanent-scar catch-up, strictly causal near-field fissures & Newmark rockfalls, donor melt, plumes,
 // and atomic Day-Time causal event batching with sub-second precision and concrete SurfaceTile spatial keys.
 #include "seismic-mechanics/fn/AdvanceLiveSeismicSystem.hpp"
@@ -8,6 +8,7 @@
 #include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "seismic-mechanics/fn/GenerateSeismicEvents.hpp"
 #include "seismic-mechanics/fn/PropagateSeismicWaves.hpp"
+#include "seismic-mechanics/fn/ScanNewmarkCliffScarp.hpp"
 #include "seismic-mechanics/fn/TriggerCoseismicFissureAndRockfall.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowTileFrame.hpp"
@@ -16,6 +17,7 @@
 #include <algorithm>
 #include <cmath>
 #include <glm/geometric.hpp>
+#include <numbers>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -219,7 +221,9 @@ void commitNearFieldBrittleFissureForWave(
     const glm::dvec3& targetDirectionUnit, const LocalCrustalElasticProperties& elasticProperties,
     double atmosphericPressureScale, std::shared_ptr<LiveSeismicLedger>& mutableLedger, LiveSeismicStepOutcome& outcome,
     SeismicHistoryBatchContext& batchContext) {
-    if (batchContext.failed || ledgerContainsFissureIdentifier(system, mutableLedger, wave.eventIdentifier)) {
+    // Zero-shear-modulus liquid magma or ocean cannot sustain brittle ground fracture.
+    if (batchContext.failed || !(elasticProperties.shearModulusPascals > 0.0) ||
+        ledgerContainsFissureIdentifier(system, mutableLedger, wave.eventIdentifier)) {
         return;
     }
     const std::size_t waveBatchIndex = ensureEarthquakeHistoryEventQueued(system, wave, outcome, batchContext);
@@ -304,10 +308,11 @@ void commitNearFieldBrittleFissureForWave(
         });
     }
 
-    registerVolumetricPlumeTrack(system, wave.eventIdentifier ^ 0xF155ULL, ruptureTimestamp,
-                                 buildFissureVolumetricPlumeInstance(fissure, groundWorld,
-                                                                     system.surfaceGravityMetersPerSecondSquared,
-                                                                     atmosphericPressureScale));
+    const VolumetricPlumeInstance fissurePlume = buildFissureVolumetricPlumeInstance(
+        fissure, groundWorld, system.surfaceGravityMetersPerSecondSquared, atmosphericPressureScale);
+    if (fissurePlume.totalLifetimeSeconds > 0.0f && fissurePlume.dustDensityScale > 0.0f) {
+        registerVolumetricPlumeTrack(system, wave.eventIdentifier ^ 0xF155ULL, ruptureTimestamp, fissurePlume);
+    }
     const std::size_t openedFissureIndex = outcome.newlyOpenedFissures.size();
     outcome.newlyOpenedFissures.push_back(OpenedSeismicFissureRecord{
         .fissure = fissure,
@@ -325,7 +330,7 @@ void commitNearFieldBrittleFissureForWave(
 
 void commitNearFieldRockfallForWave(LiveSeismicSystem& system, SeismicWaveEvent& wave,
                                     const surfaceBolides::ExactBolideTimestamp& triggerTimestamp,
-                                    CoseismicRockfallSpawnResult rockfall,
+                                    const surfaceExplorer::SurfaceRelief* relief, CoseismicRockfallSpawnResult rockfall,
                                     std::shared_ptr<LiveSeismicLedger>& mutableLedger, LiveSeismicStepOutcome& outcome,
                                     SeismicHistoryBatchContext& batchContext) {
     if (batchContext.failed ||
@@ -391,27 +396,38 @@ void commitNearFieldRockfallForWave(LiveSeismicSystem& system, SeismicWaveEvent&
             const auto evictedBoulder = system.rockfallBoulders.front();
             system.rockfallBoulders.erase(system.rockfallBoulders.begin());
             if (!evictedBoulder.settled) {
-                auto committedBoulder = commitLandedRockfallBoulderIntoLedgerWithBatch(
-                    ledger, evictedBoulder, system.planetRadiusMeters, &outcome.pendingHistoryEvents,
-                    system.sourceRunIdentity, ++batchContext.eventSequence);
-                if (!committedBoulder) {
-                    batchContext.failed = true;
-                    batchContext.errorMessage = std::move(committedBoulder.error());
-                    return;
-                }
-                if (committedBoulder->emittedHistoryEvent) {
-                    outcome.pendingHistoryBindings.push_back(LiveSeismicHistoryBinding{
-                        .targetKind = LiveSeismicHistoryBindingTargetKind::DepositedTalusPatch,
-                        .batchEntryIndex = committedBoulder->historyBatchIndex,
-                        .causeBatchEntryIndex = evictedBoulder.pendingLocalCauseBatchIndex,
-                        .targetIndex = committedBoulder->patchIndex,
-                    });
+                const bool evictedIntoLiquid =
+                    relief != nullptr ? isWorldPositionMobileLiquid(relief, evictedBoulder.targetWorldPositionMeters)
+                                      : evictedBoulder.pendingLiquidAbsorption;
+                if (evictedIntoLiquid) {
+                    outcome.landedIntoLiquidRockfallBoulders.push_back(
+                        buildLandedLiquidRockfallBoulderPacket(evictedBoulder));
+                } else {
+                    auto committedBoulder = commitLandedRockfallBoulderIntoLedgerWithBatch(
+                        ledger, evictedBoulder, system.planetRadiusMeters, &outcome.pendingHistoryEvents,
+                        system.sourceRunIdentity, ++batchContext.eventSequence);
+                    if (!committedBoulder) {
+                        batchContext.failed = true;
+                        batchContext.errorMessage = std::move(committedBoulder.error());
+                        return;
+                    }
+                    if (committedBoulder->emittedHistoryEvent) {
+                        outcome.pendingHistoryBindings.push_back(LiveSeismicHistoryBinding{
+                            .targetKind = LiveSeismicHistoryBindingTargetKind::DepositedTalusPatch,
+                            .batchEntryIndex = committedBoulder->historyBatchIndex,
+                            .causeBatchEntryIndex = evictedBoulder.pendingLocalCauseBatchIndex,
+                            .targetIndex = committedBoulder->patchIndex,
+                        });
+                    }
                 }
             }
         }
         system.rockfallBoulders.push_back(std::move(boulder));
     }
-    registerVolumetricPlumeTrack(system, wave.eventIdentifier ^ 0x40C6D057ULL, triggerTimestamp, rockfall.dustPlume);
+    if (rockfall.dustPlume.totalLifetimeSeconds > 0.0f && rockfall.dustPlume.dustDensityScale > 0.0f) {
+        registerVolumetricPlumeTrack(system, wave.eventIdentifier ^ 0x40C6D057ULL, triggerTimestamp,
+                                     rockfall.dustPlume);
+    }
     outcome.seismicLedgerChanged = true;
 }
 
@@ -551,7 +567,7 @@ void evaluateCausalNearFieldFailuresForWave(LiveSeismicSystem& system, SeismicWa
     const auto& winningCandidate = rockfallCandidates[upperIndex];
     wave.highestEvaluatedRockfallAccelerationMetersPerSecondSquared =
         winningCandidate.peakGroundAccelerationMetersPerSecondSquared;
-    commitNearFieldRockfallForWave(system, wave, winningCandidate.sampleTimestamp, std::move(earliestRockfall),
+    commitNearFieldRockfallForWave(system, wave, winningCandidate.sampleTimestamp, &relief, std::move(earliestRockfall),
                                    mutableLedger, outcome, batchContext);
     if (!batchContext.failed) {
         wave.triggeredNearFieldRockfall = true;
@@ -560,6 +576,7 @@ void evaluateCausalNearFieldFailuresForWave(LiveSeismicSystem& system, SeismicWa
 
 void advanceRockfallBouldersAndPlumes(LiveSeismicSystem& system,
                                       const surfaceBolides::ExactBolideTimestamp& evaluationTimestamp,
+                                      const surfaceExplorer::SurfaceRelief* relief,
                                       std::shared_ptr<LiveSeismicLedger>& mutableLedger,
                                       LiveSeismicStepOutcome& outcome, SeismicHistoryBatchContext& batchContext) {
     if (batchContext.failed) {
@@ -575,25 +592,32 @@ void advanceRockfallBouldersAndPlumes(LiveSeismicSystem& system,
         boulder.worldVelocityMetersPerSecond = boulder.launchVelocityWorldMetersPerSecond +
                                                boulder.gravityAccelerationWorldMetersPerSecondSquared * flightTime;
         if (boulder.ageSeconds >= boulder.flightDurationSeconds) {
-            auto& ledger = ensureMutableSeismicLedger(system, mutableLedger);
-            auto committedBoulder = commitLandedRockfallBoulderIntoLedgerWithBatch(
-                ledger, boulder, system.planetRadiusMeters, &outcome.pendingHistoryEvents, system.sourceRunIdentity,
-                ++batchContext.eventSequence);
-            if (!committedBoulder) {
-                batchContext.failed = true;
-                batchContext.errorMessage = std::move(committedBoulder.error());
-                return;
-            }
-            if (committedBoulder->emittedHistoryEvent) {
-                outcome.pendingHistoryBindings.push_back(LiveSeismicHistoryBinding{
-                    .targetKind = LiveSeismicHistoryBindingTargetKind::DepositedTalusPatch,
-                    .batchEntryIndex = committedBoulder->historyBatchIndex,
-                    .causeBatchEntryIndex = boulder.pendingLocalCauseBatchIndex,
-                    .targetIndex = committedBoulder->patchIndex,
-                });
+            const bool landedIntoLiquid = relief != nullptr
+                                              ? isWorldPositionMobileLiquid(relief, boulder.targetWorldPositionMeters)
+                                              : boulder.pendingLiquidAbsorption;
+            if (landedIntoLiquid) {
+                outcome.landedIntoLiquidRockfallBoulders.push_back(buildLandedLiquidRockfallBoulderPacket(boulder));
+            } else {
+                auto& ledger = ensureMutableSeismicLedger(system, mutableLedger);
+                auto committedBoulder = commitLandedRockfallBoulderIntoLedgerWithBatch(
+                    ledger, boulder, system.planetRadiusMeters, &outcome.pendingHistoryEvents, system.sourceRunIdentity,
+                    ++batchContext.eventSequence);
+                if (!committedBoulder) {
+                    batchContext.failed = true;
+                    batchContext.errorMessage = std::move(committedBoulder.error());
+                    return;
+                }
+                if (committedBoulder->emittedHistoryEvent) {
+                    outcome.pendingHistoryBindings.push_back(LiveSeismicHistoryBinding{
+                        .targetKind = LiveSeismicHistoryBindingTargetKind::DepositedTalusPatch,
+                        .batchEntryIndex = committedBoulder->historyBatchIndex,
+                        .causeBatchEntryIndex = boulder.pendingLocalCauseBatchIndex,
+                        .targetIndex = committedBoulder->patchIndex,
+                    });
+                }
+                outcome.seismicLedgerChanged = true;
             }
             boulder.settled = true;
-            outcome.seismicLedgerChanged = true;
         }
     }
     std::erase_if(system.rockfallBoulders, [](const auto& boulder) noexcept {
@@ -645,6 +669,114 @@ void advanceRockfallBouldersAndPlumes(LiveSeismicSystem& system,
 }
 
 } // namespace
+
+LandedLiquidRockfallBoulderPacket buildLandedLiquidRockfallBoulderPacket(
+    const surfaceBolides::ActiveBallisticEjectaVoxel& boulder) noexcept {
+    const double targetLength = glm::length(boulder.targetWorldPositionMeters);
+    const glm::dvec3 landingDirectionUnit =
+        (std::isfinite(targetLength) && targetLength > 1.0e-6)
+            ? (boulder.targetWorldPositionMeters / targetLength)
+            : (glm::length(boulder.chartUpUnit) > 1.0e-6 ? glm::normalize(boulder.chartUpUnit)
+                                                         : glm::dvec3{0.0, 1.0, 0.0});
+    const double landingFlightSeconds = std::max(boulder.flightDurationSeconds, 0.0);
+    const glm::dvec3 landingVelocityWorldMetersPerSecond =
+        boulder.launchVelocityWorldMetersPerSecond +
+        boulder.gravityAccelerationWorldMetersPerSecondSquared * landingFlightSeconds;
+    const double volumeCubicMeters = surfaceBolides::readBallisticEjectaPhysicalVolumeCubicMeters(boulder);
+    const double densityKilogramsPerCubicMeter =
+        std::max(static_cast<double>(boulder.densityKilogramsPerCubicMeter), 500.0);
+    surfaceBolides::ActiveBallisticEjectaVoxel fallbackBoulder = boulder;
+    fallbackBoulder.pendingLiquidAbsorption = false;
+    fallbackBoulder.settled = false;
+    return LandedLiquidRockfallBoulderPacket{
+        .liquidAbsorptionPacket =
+            surfaceBolides::LandedLiquidEjectaPacket{
+                .ejectaVoxelIndex = 0U,
+                .landingDirectionUnit = landingDirectionUnit,
+                .impactVelocityWorldMetersPerSecond = landingVelocityWorldMetersPerSecond,
+                .volumeCubicMeters = volumeCubicMeters,
+                .massKilograms = volumeCubicMeters * densityKilogramsPerCubicMeter,
+                .temperatureKelvin = static_cast<double>(boulder.temperatureKelvin),
+                .specificHeatJoulesPerKilogramKelvin =
+                    std::max(static_cast<double>(boulder.specificHeatJoulesPerKilogramKelvin), 100.0),
+                .densityKilogramsPerCubicMeter = densityKilogramsPerCubicMeter,
+                .impactSpeedMetersPerSecond = glm::length(landingVelocityWorldMetersPerSecond),
+            },
+        .fallbackBoulder = std::move(fallbackBoulder),
+    };
+}
+
+void resolveLandedLiquidRockfallHandoff(LiveSeismicSystem& system,
+                                        std::span<const LandedLiquidRockfallBoulderPacket> landedBoulders,
+                                        std::span<const std::uint8_t> absorbedByFlowPatch,
+                                        bool& seismicLedgerChangedOut,
+                                        simulation::history::CausalHistoryLedger* historyLedger,
+                                        LiveSeismicStepOutcome* historyOutcomeOut) {
+    seismicLedgerChangedOut = false;
+    if (landedBoulders.empty()) {
+        return;
+    }
+    simulation::history::CausalHistoryLedger* effectiveHistoryLedger =
+        historyLedger != nullptr ? historyLedger : system.historyLedger;
+    std::shared_ptr<LiveSeismicLedger> mutableLedger;
+    LiveSeismicStepOutcome localOutcome{};
+    LiveSeismicStepOutcome& targetOutcome = historyOutcomeOut != nullptr ? *historyOutcomeOut : localOutcome;
+    std::uint32_t depositionSequence = 0U;
+
+    for (std::size_t packetIndex = 0U; packetIndex < landedBoulders.size(); ++packetIndex) {
+        const bool wasAbsorbed = packetIndex < absorbedByFlowPatch.size() && absorbedByFlowPatch[packetIndex] != 0U;
+        if (wasAbsorbed) {
+            continue;
+        }
+        auto& ledger = ensureMutableSeismicLedger(system, mutableLedger);
+        const auto& fallbackBoulder = landedBoulders[packetIndex].fallbackBoulder;
+        auto committedBoulder = commitLandedRockfallBoulderIntoLedgerWithBatch(
+            ledger, fallbackBoulder, system.planetRadiusMeters, &targetOutcome.pendingHistoryEvents,
+            system.sourceRunIdentity, ++depositionSequence);
+        if (!committedBoulder) {
+            targetOutcome.mandatoryWriteFailed = true;
+            targetOutcome.historyCommitError = std::move(committedBoulder.error());
+            targetOutcome.pendingHistoryEvents.clear();
+            targetOutcome.pendingHistoryBindings.clear();
+            seismicLedgerChangedOut = false;
+            return;
+        }
+        if (committedBoulder->emittedHistoryEvent) {
+            targetOutcome.pendingHistoryBindings.push_back(LiveSeismicHistoryBinding{
+                .targetKind = LiveSeismicHistoryBindingTargetKind::DepositedTalusPatch,
+                .batchEntryIndex = committedBoulder->historyBatchIndex,
+                .causeBatchEntryIndex = fallbackBoulder.pendingLocalCauseBatchIndex,
+                .targetIndex = committedBoulder->patchIndex,
+            });
+        }
+        seismicLedgerChangedOut = true;
+    }
+
+    if (mutableLedger) {
+        ++mutableLedger->ledgerRevision;
+        mutableLedger->currentTimestamp = system.currentTimestamp;
+        if (effectiveHistoryLedger != nullptr && !targetOutcome.pendingHistoryEvents.empty()) {
+            auto committed =
+                effectiveHistoryLedger->recordEventBatch(targetOutcome.pendingHistoryEvents, system.sourceRunIdentity);
+            if (!committed) {
+                targetOutcome.mandatoryWriteFailed = true;
+                targetOutcome.historyCommitError = std::move(committed.error());
+                targetOutcome.pendingHistoryEvents.clear();
+                targetOutcome.pendingHistoryBindings.clear();
+                seismicLedgerChangedOut = false;
+                return;
+            }
+            targetOutcome.skippedOptionalHistoryEventCount += committed->skippedOptionalEventCount;
+            system.seismicLedger = std::move(mutableLedger);
+            bindCommittedLiveSeismicHistoryIdentifiers(system, targetOutcome, *committed);
+            targetOutcome.pendingHistoryEvents.clear();
+            targetOutcome.pendingHistoryBindings.clear();
+        } else {
+            system.seismicLedger = std::move(mutableLedger);
+        }
+        ++system.visualRevision;
+    }
+}
 
 void bindCommittedLiveSeismicHistoryIdentifiers(LiveSeismicSystem& system, LiveSeismicStepOutcome& outcome,
                                                 const simulation::history::CommittedEventBatchResult& committedBatch) {
@@ -736,6 +868,16 @@ void bindCommittedLiveSeismicHistoryIdentifiers(LiveSeismicSystem& system, LiveS
             boulder.pendingLocalCauseBatchIndex = simulation::history::noLocalCauseEventIndex;
         }
     }
+    for (auto& landedPacket : outcome.landedIntoLiquidRockfallBoulders) {
+        auto& fallbackBoulder = landedPacket.fallbackBoulder;
+        if (fallbackBoulder.pendingLocalCauseBatchIndex != simulation::history::noLocalCauseEventIndex) {
+            const std::uint64_t causeIdentifier = resolveIdentifier(fallbackBoulder.pendingLocalCauseBatchIndex);
+            if (causeIdentifier != simulation::history::invalidHistoryEventIdentifier) {
+                fallbackBoulder.causeHistoryEventIdentifier = causeIdentifier;
+            }
+            fallbackBoulder.pendingLocalCauseBatchIndex = simulation::history::noLocalCauseEventIndex;
+        }
+    }
 
     if (mutableLedger) {
         system.seismicLedger = std::move(mutableLedger);
@@ -766,29 +908,53 @@ LiveSeismicStepOutcome injectPhysicalNearFieldSeismicEvent(LiveSeismicSystem& sy
     registeredWave.triggeredNearFieldFissure = true;
     registeredWave.triggeredNearFieldRockfall = true;
 
-    const double peakAcceleration = std::max(2.5, 0.45 * std::pow(10.0, 0.35 * (waveEvent.momentMagnitude - 3.0)));
-    const double dynamicStress =
-        waveEvent.crustDensityKilogramsPerCubicMeter * waveEvent.shearWaveSpeedMetersPerSecond * 0.45;
     const glm::dvec3 targetDirection = glm::normalize(observerDirectionUnit);
     const LocalCrustalElasticProperties elastic =
         sampleLocalCrustalElasticProperties(snapshot, &relief, targetDirection);
+    const double epicenterLength = glm::length(waveEvent.epicenterDirectionUnit);
+    const glm::dvec3 epicenterUnit = (std::isfinite(epicenterLength) && epicenterLength > 1.0e-9)
+                                         ? (waveEvent.epicenterDirectionUnit / epicenterLength)
+                                         : targetDirection;
+    const double planetRadiusMeters = std::max(waveEvent.planetRadiusMeters, system.planetRadiusMeters);
+    const double epicentralAngleRadians = std::acos(std::clamp(glm::dot(targetDirection, epicenterUnit), -1.0, 1.0));
+    const double epicentralDistanceMeters = planetRadiusMeters * epicentralAngleRadians;
+    const double hypocentralDistanceMeters =
+        std::hypot(epicentralDistanceMeters, std::max(waveEvent.hypocenterDepthMeters, 5.0));
+    const double referenceNearFieldRadiusMeters = std::max(0.5 * waveEvent.faultLengthMeters, 1'000.0);
+    const double distanceAttenuation =
+        referenceNearFieldRadiusMeters / std::max(hypocentralDistanceMeters, referenceNearFieldRadiusMeters);
+    const double peakAcceleration =
+        (waveEvent.seismicMomentNewtonMeters > 0.0 && std::isfinite(waveEvent.momentMagnitude))
+            ? std::clamp(0.45 * std::pow(10.0, 0.35 * (waveEvent.momentMagnitude - 3.0)) * distanceAttenuation, 0.0,
+                         25.0)
+            : 0.0;
+    const double dominantFrequencyHertz = std::clamp(waveEvent.dominantFrequencyHertz, 0.5, 12.0);
+    const double peakVelocityMetersPerSecond = peakAcceleration / (2.0 * std::numbers::pi * dominantFrequencyHertz);
+    const bool supportsShearWaves = elastic.shearModulusPascals > 0.0 &&
+                                    std::isfinite(waveEvent.shearWaveSpeedMetersPerSecond) &&
+                                    waveEvent.shearWaveSpeedMetersPerSecond > 1.0e-3;
+    const double dynamicStress = supportsShearWaves
+                                     ? (std::max(waveEvent.crustDensityKilogramsPerCubicMeter, 1'000.0) *
+                                        waveEvent.shearWaveSpeedMetersPerSecond * peakVelocityMetersPerSecond)
+                                     : 0.0;
     const double effectiveFailureThreshold =
         fissureBrittleFailureStressDropPascals * (1.0 - 0.55 * elastic.plasticDamage);
-    if (allowGroundFissure && (peakAcceleration >= fissureMinimumPeakGroundAccelerationMetersPerSecondSquared ||
-                               dynamicStress >= effectiveFailureThreshold)) {
+    if (allowGroundFissure && elastic.shearModulusPascals > 0.0 &&
+        (peakAcceleration >= fissureMinimumPeakGroundAccelerationMetersPerSecondSquared ||
+         dynamicStress >= effectiveFailureThreshold)) {
         commitNearFieldBrittleFissureForWave(system, registeredWave, system.currentTimestamp, snapshot, relief,
                                              targetDirection, elastic, atmosphericPressureScale, mutableLedger, outcome,
                                              batchContext);
     }
-    if (!batchContext.failed && allowNewmarkRockfall && peakAcceleration > 0.25) {
+    if (!batchContext.failed && allowNewmarkRockfall && elastic.shearModulusPascals > 0.0 && peakAcceleration > 0.25) {
         registeredWave.highestEvaluatedRockfallAccelerationMetersPerSecondSquared = peakAcceleration;
         CoseismicRockfallSpawnResult rockfall = triggerCoseismicNewmarkRockfall(
             registeredWave.eventIdentifier ^ 0x40C6ULL, system.planetSeed, system.currentTimestamp, targetDirection,
             peakAcceleration, system.planetRadiusMeters, system.surfaceGravityMetersPerSecondSquared,
             atmosphericPressureScale, elastic, relief);
         if (rockfall.triggered) {
-            commitNearFieldRockfallForWave(system, registeredWave, system.currentTimestamp, std::move(rockfall),
-                                           mutableLedger, outcome, batchContext);
+            commitNearFieldRockfallForWave(system, registeredWave, system.currentTimestamp, &relief,
+                                           std::move(rockfall), mutableLedger, outcome, batchContext);
         }
     }
     const bool hasLedgerUpdate = mutableLedger != nullptr;
@@ -900,12 +1066,12 @@ LiveSeismicStepOutcome catchUpLiveSeismicHistoryAtRegion(
             }
         }
 
-        advanceRockfallBouldersAndPlumes(system, batchEnd, mutableLedger, outcome, batchContext);
+        advanceRockfallBouldersAndPlumes(system, batchEnd, &relief, mutableLedger, outcome, batchContext);
         batchStart = batchEnd;
     }
 
     // Settle all historical rockfall boulders whose flight completed by targetTimestamp into permanent talus.
-    advanceRockfallBouldersAndPlumes(system, targetTimestamp, mutableLedger, outcome, batchContext);
+    advanceRockfallBouldersAndPlumes(system, targetTimestamp, &relief, mutableLedger, outcome, batchContext);
 
     if (system.currentTimestamp < targetTimestamp) {
         system.currentTimestamp = targetTimestamp;
@@ -1001,7 +1167,7 @@ LiveSeismicStepOutcome advanceLiveSeismicSystem(LiveSeismicSystem& system,
     system.latestObserverGroundMotion = evaluateSuperposedSeismicGroundMotion(
         system.activeWaves, system.currentTimestamp, explorer, system.planetRadiusMeters);
 
-    advanceRockfallBouldersAndPlumes(system, system.currentTimestamp, mutableLedger, outcome, batchContext);
+    advanceRockfallBouldersAndPlumes(system, system.currentTimestamp, &relief, mutableLedger, outcome, batchContext);
 
     if (outcome.seismicLedgerChanged) {
         auto& ledger = ensureMutableSeismicLedger(system, mutableLedger);

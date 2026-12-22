@@ -1,4 +1,4 @@
-// Cohesive horizon-unified basaltic magma-ocean and solidified basalt crust evaluator (~440 lines): 4-scale
+// Cohesive horizon-unified basaltic magma-ocean and solidified basalt crust evaluator (482 lines): 4-scale
 // domain-warped 3D Voronoi plates with exact bounding-box cell pruning, cyclic Rayleigh-Taylor foundering on molten
 // oceans, watertight frozen basalt pressure-ridge relief & chilled seams on solidified basalt plains, and O(1)
 // photometric averaging.
@@ -200,6 +200,34 @@ constexpr std::array<MagmaCrustScaleDescriptor, 4U> magmaCrustScaleCascade{{
     {1'150.0, 22.0, 480.0, 0.26, 20.0, 1.00, 1.00, 0.30, 0x55AA33CC11EE7799ULL},
 }};
 
+// Exact two-component visible-band (555 nm, c_2 = hc / (lambda * k_B) ~ 26,000 K) Wien photometric area average over
+// chilled basalt plates (area 1 - exposedArea, crustSkinKelvin) and exposed incandescent magma (exposedArea,
+// incandescentRiftKelvin). Shared identically by photometricAreaAverageOnly metering and far-LOD detail fade-out so
+// luminance stays continuous across near/mid/far LOD and exposure rays.
+[[nodiscard]] double computePhotometricAreaAverageTemperatureKelvin(double crustSkinKelvin,
+                                                                    double incandescentRiftKelvin,
+                                                                    double exposedArea) noexcept {
+    constexpr double wienVisibleBandConstantKelvin = 26'000.0;
+    const double safeRiftKelvin = std::max(incandescentRiftKelvin, 1.0);
+    const double safeCrustKelvin = std::clamp(crustSkinKelvin, 1.0, safeRiftKelvin);
+    const double clampedExposed = std::clamp(exposedArea, 0.0, 1.0);
+    if (clampedExposed >= 1.0 - 1.0e-9 || safeCrustKelvin >= safeRiftKelvin - 1.0e-6) {
+        return safeRiftKelvin;
+    }
+    if (clampedExposed <= 1.0e-9) {
+        return safeCrustKelvin;
+    }
+    const double relativeCrustRadiance =
+        std::exp(wienVisibleBandConstantKelvin * ((1.0 / safeRiftKelvin) - (1.0 / safeCrustKelvin)));
+    const double effectiveAreaFactor =
+        std::clamp(clampedExposed + (1.0 - clampedExposed) * relativeCrustRadiance, 1.0e-12, 1.0);
+    const double denominator = 1.0 - (safeRiftKelvin * std::log(effectiveAreaFactor)) / wienVisibleBandConstantKelvin;
+    if (!(denominator > 1.0e-6)) {
+        return safeCrustKelvin;
+    }
+    return std::clamp(safeRiftKelvin / denominator, safeCrustKelvin, safeRiftKelvin);
+}
+
 } // namespace
 
 MagmaOceanCrustSample evaluateMagmaOceanCrust(const MagmaOceanCrustQuery& query,
@@ -251,25 +279,35 @@ MagmaOceanCrustSample evaluateMagmaOceanCrust(const MagmaOceanCrustQuery& query,
         std::clamp((query.bulkTemperatureKelvin - query.solidusTemperatureKelvin) /
                        std::max(1.0, query.liquidusTemperatureKelvin - query.solidusTemperatureKelvin),
                    0.0, 1.0);
+    // Preserve chilled basaltic crust plates ("kry") across 1,500..2,600 K, then smoothly melt out all solid plates
+    // across 2,600..3,200 K so supercritical magma oceans (3,200..4,000 K) expose 100% bare incandescent magma
+    // consistent with silicate-vapor radiative transfer.
+    const double superheatedMeltoutFraction =
+        magmaCrustSmoothRamp(query.bulkTemperatureKelvin, magmaCrustSuperheatedMeltoutStartKelvin,
+                             magmaCrustSuperheatedMeltoutCompleteKelvin);
+    const double platePersistenceWeight = 1.0 - superheatedMeltoutFraction;
     constexpr glm::vec3 hotMagmaScoriaAlbedoRgb{0.064f, 0.053f, 0.047f};
-    const double exposedArea = std::clamp(0.11 + 0.11 * superheatFraction, 0.05, 0.25);
+    const double baseExposedArea = std::clamp(0.11 + 0.11 * superheatFraction, 0.05, 0.25);
+    const double exposedArea = baseExposedArea + superheatedMeltoutFraction * (1.0 - baseExposedArea);
     const double incandescentRiftKelvin = query.bulkTemperatureKelvin * (0.95 + 0.05 * superheatFraction);
-    const double chilledFloorKelvin =
+    const double baseChilledFloorKelvin =
         std::min(query.solidusTemperatureKelvin * (0.436 + 0.100 * superheatFraction), incandescentRiftKelvin);
-    const double youngCrustCeilingKelvin =
+    const double baseYoungCrustCeilingKelvin =
         std::min(query.solidusTemperatureKelvin * (0.650 + 0.150 * superheatFraction), incandescentRiftKelvin);
-    if (query.photometricAreaAverageOnly) {
-        const double meanAgeUnit = 0.72 - 0.14 * superheatFraction;
-        const double crustSkinKelvin =
-            youngCrustCeilingKelvin - meanAgeUnit * (youngCrustCeilingKelvin - chilledFloorKelvin);
-        // Visible-band (555 nm, hc/(lambda*k_B) ~ 26,000 K) Wien photometric area average over chilled plates and
-        // exposed incandescent rifts so discrete camera exposure metering rays never alias on 0.22 m cracks.
-        const double photometricKelvin =
-            std::clamp(incandescentRiftKelvin / (1.0 - (incandescentRiftKelvin * std::log(exposedArea)) / 26'000.0),
-                       crustSkinKelvin, incandescentRiftKelvin);
+    const double chilledFloorKelvin =
+        baseChilledFloorKelvin + superheatedMeltoutFraction * (incandescentRiftKelvin - baseChilledFloorKelvin);
+    const double youngCrustCeilingKelvin =
+        baseYoungCrustCeilingKelvin +
+        superheatedMeltoutFraction * (incandescentRiftKelvin - baseYoungCrustCeilingKelvin);
+    const double meanAgeUnit = 0.72 - 0.14 * superheatFraction;
+    const double meanCrustSkinKelvin =
+        youngCrustCeilingKelvin - meanAgeUnit * (youngCrustCeilingKelvin - chilledFloorKelvin);
+    const double photometricMeanKelvin =
+        computePhotometricAreaAverageTemperatureKelvin(meanCrustSkinKelvin, incandescentRiftKelvin, exposedArea);
+    if (query.photometricAreaAverageOnly || platePersistenceWeight <= 1.0e-5) {
         const float crustWeightFloat = static_cast<float>(std::max(crustWeight, 0.65 * quenchedCollarWeight));
         result.surfaceTemperatureKelvin = static_cast<float>(
-            std::max(1.0, baseBeforeCrustKelvin + crustWeight * (photometricKelvin - baseBeforeCrustKelvin)));
+            std::max(1.0, baseBeforeCrustKelvin + crustWeight * (photometricMeanKelvin - baseBeforeCrustKelvin)));
         result.matteAlbedoRgb =
             glm::mix(baseMatteAlbedoRgb,
                      glm::mix(chilledBasaltAlbedoRgb, hotMagmaScoriaAlbedoRgb, static_cast<float>(exposedArea)),
@@ -297,14 +335,17 @@ MagmaOceanCrustSample evaluateMagmaOceanCrust(const MagmaOceanCrustQuery& query,
         totalElevationDelta += descriptor.reliefCombineWeight * evaluated.elevationDeltaMeters;
     }
 
-    const double safeAttributeWeight = std::max(1.0e-5, attributeWeightSum);
-    const double combinedFoundering = std::clamp(weightedFoundering / safeAttributeWeight, 0.0, 1.0);
-    const double combinedAge = std::clamp(weightedAge / safeAttributeWeight, 0.0, 1.0);
+    const double combinedFoundering =
+        attributeWeightSum > 1.0e-5 ? std::clamp(weightedFoundering / attributeWeightSum, 0.0, 1.0) : 0.0;
+    const double combinedAge =
+        attributeWeightSum > 1.0e-5 ? std::clamp(weightedAge / attributeWeightSum, 0.0, 1.0) : meanAgeUnit;
     const double crustSkinKelvin =
         youngCrustCeilingKelvin - combinedAge * (youngCrustCeilingKelvin - chilledFloorKelvin);
+    const double baseFounderingTargetKelvin = query.bulkTemperatureKelvin * (0.86 + 0.09 * superheatFraction);
+    const double founderingTargetKelvin =
+        baseFounderingTargetKelvin + superheatedMeltoutFraction * (incandescentRiftKelvin - baseFounderingTargetKelvin);
     const double founderingKelvin =
-        crustSkinKelvin +
-        combinedFoundering * (query.bulkTemperatureKelvin * (0.86 + 0.09 * superheatFraction) - crustSkinKelvin);
+        crustSkinKelvin + combinedFoundering * std::max(0.0, founderingTargetKelvin - crustSkinKelvin);
     const double resolvedTemperatureKelvin =
         founderingKelvin +
         std::clamp(combinedRift, 0.0, 1.0) * std::max(0.0, incandescentRiftKelvin - founderingKelvin);
@@ -312,20 +353,20 @@ MagmaOceanCrustSample evaluateMagmaOceanCrust(const MagmaOceanCrustQuery& query,
     const double clampedVisibility = std::clamp(visibilitySum, 0.0, 1.0);
     double targetTemperatureKelvin = resolvedTemperatureKelvin;
     if (clampedVisibility < 1.0) {
-        const double crustSquared = crustSkinKelvin * crustSkinKelvin;
-        const double riftSquared = incandescentRiftKelvin * incandescentRiftKelvin;
-        const double crustFourth = crustSquared * crustSquared;
-        const double riftFourth = riftSquared * riftSquared;
-        const double radiativeMeanKelvin = std::sqrt(std::sqrt(crustFourth + exposedArea * (riftFourth - crustFourth)));
+        // Blend far-LOD samples directly to the same 555 nm Wien photometric mean used by exposure metering so
+        // brightness stays invariant across LOD transitions with zero 23x-168x luminance cliff.
         targetTemperatureKelvin =
-            radiativeMeanKelvin + clampedVisibility * (resolvedTemperatureKelvin - radiativeMeanKelvin);
+            photometricMeanKelvin + clampedVisibility * (resolvedTemperatureKelvin - photometricMeanKelvin);
     }
     const double finalTemperatureKelvin =
         baseBeforeCrustKelvin + crustWeight * (targetTemperatureKelvin - baseBeforeCrustKelvin);
 
-    const float exposedMagma = static_cast<float>(std::clamp(std::max(combinedRift, combinedFoundering), 0.0, 1.0));
+    const double localExposedMagma = std::clamp(std::max(combinedRift, combinedFoundering), 0.0, 1.0);
+    const double visibilityBlendedExposedMagma = exposedArea + clampedVisibility * (localExposedMagma - exposedArea);
+    const float exposedMagma = static_cast<float>(std::clamp(
+        visibilityBlendedExposedMagma + superheatedMeltoutFraction * (1.0 - visibilityBlendedExposedMagma), 0.0, 1.0));
     const float crustWeightFloat = static_cast<float>(std::max(crustWeight, 0.65 * quenchedCollarWeight));
-    result.elevationDeltaMeters = crustWeight * totalElevationDelta;
+    result.elevationDeltaMeters = crustWeight * platePersistenceWeight * totalElevationDelta;
     result.surfaceTemperatureKelvin = static_cast<float>(std::max(1.0, finalTemperatureKelvin));
     result.matteAlbedoRgb = glm::mix(
         baseMatteAlbedoRgb, glm::mix(chilledBasaltAlbedoRgb, hotMagmaScoriaAlbedoRgb, exposedMagma), crustWeightFloat);

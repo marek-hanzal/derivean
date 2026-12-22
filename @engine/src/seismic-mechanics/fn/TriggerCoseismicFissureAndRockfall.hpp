@@ -1,5 +1,6 @@
 #pragma once
 
+#include "seismic-mechanics/constant/SeismicMechanicsConstants.hpp"
 #include "seismic-mechanics/fn/EvaluateCrustalElasticProperties.hpp"
 #include "seismic-mechanics/schema/LiveSeismicLedger.hpp"
 #include "seismic-mechanics/schema/SubsurfaceMeltDonorReservoir.hpp"
@@ -9,6 +10,8 @@
 #include "surface-bolides/schema/UpcomingBolideForecast.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <glm/vec3.hpp>
 #include <optional>
@@ -49,6 +52,20 @@ void rollbackSubsurfaceMeltToDonorLedger(std::unordered_map<std::uint32_t, Subsu
     double momentMagnitude, const LocalCrustalElasticProperties& elasticProperties,
     const AuthoritativeMeltAvailabilitySample& meltAvailability,
     const ConservedFissureMeltTransaction* conservedMeltTransaction = nullptr) noexcept;
+
+// Returns continuous [0, 1] atmospheric dust-suspension factor; strictly 0.0 below sub-millibar ballistic settling
+// (atmosphericDustSuspensionFactor <= minimumAtmosphericDustSuspensionFactor, ~1.5 mbar).
+[[nodiscard]] inline double computeNormalizedAtmosphericDustSuspensionFactor(double atmosphericPressureScale) noexcept {
+    const double safePressureScale =
+        std::isfinite(atmosphericPressureScale) ? std::max(atmosphericPressureScale, 0.0) : 0.0;
+    const double atmosphericDustSuspensionFactor =
+        std::clamp(safePressureScale / fullAtmosphericDustSuspensionPressureScale, 0.0, 1.0);
+    if (!(atmosphericDustSuspensionFactor > minimumAtmosphericDustSuspensionFactor)) {
+        return 0.0;
+    }
+    return (atmosphericDustSuspensionFactor - minimumAtmosphericDustSuspensionFactor) /
+           (1.0 - minimumAtmosphericDustSuspensionFactor);
+}
 
 // Builds a 3D volumetric plume descriptor for a live bolide impact (plasma core + 45 deg Maxwell dust curtain).
 [[nodiscard]] VolumetricPlumeInstance buildImpactVolumetricPlumeInstance(

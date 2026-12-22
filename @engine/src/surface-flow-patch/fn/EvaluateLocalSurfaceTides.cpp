@@ -1,3 +1,5 @@
+// Cohesive local astronomical tidal & Boussinesq baroclinic forcing evaluator (272 lines): resolves live lunar +
+// solar degree-2 gravitational potentials, solar irradiance, and open-boundary Flather characteristics per tile.
 #include "surface-flow-patch/fn/EvaluateLocalSurfaceTides.hpp"
 
 #include "astronomy/fn/MakeInitialOrbitConfiguration.hpp"
@@ -84,12 +86,17 @@ struct LocalBoussinesqReference {
 } // namespace
 
 LocalAstronomicalTidalForcing evaluateLocalAstronomicalTidalForcing(
-    const LocalSurfaceFlowPatch& patch, const simulation::time::SimulationClock& liveClock) noexcept {
+    const LocalSurfaceFlowPatch& patch, const simulation::time::SimulationClock& liveClock,
+    const simulation::astronomy::PlanetaryOrbitConfiguration* orbitConfigurationOverride) noexcept {
     if (!patch.enableAstronomicalForcing || !(patch.planetRadiusMeters > 0.0)) {
         return {};
     }
 
-    static const auto orbitConfiguration = simulation::astronomy::makeInitialOrbitConfiguration();
+    const simulation::astronomy::PlanetaryOrbitConfiguration orbitConfiguration =
+        orbitConfigurationOverride != nullptr
+            ? *orbitConfigurationOverride
+            : (patch.orbitConfiguration.has_value() ? *patch.orbitConfiguration
+                                                    : simulation::astronomy::makeInitialOrbitConfiguration());
     const auto sky = simulation::astronomy::evaluatePlanetSkyAstronomy(orbitConfiguration, liveClock);
 
     const auto& moonPosition = sky.moon.earthCenteredPositionMeters;
@@ -179,9 +186,11 @@ double evaluateRelativeTidalPotentialJoulesPerKilogram(const LocalAstronomicalTi
            centerTidalPotentialJoulesPerKilogram;
 }
 
-void applyPatchAstronomicalForcing(LocalSurfaceFlowPatch& patch, const simulation::time::SimulationClock& clock,
-                                   core::WorkQueue* workQueue) {
-    const LocalAstronomicalTidalForcing forcing = evaluateLocalAstronomicalTidalForcing(patch, clock);
+void applyPatchAstronomicalForcing(
+    LocalSurfaceFlowPatch& patch, const simulation::time::SimulationClock& clock, core::WorkQueue* workQueue,
+    const simulation::astronomy::PlanetaryOrbitConfiguration* orbitConfigurationOverride) {
+    const LocalAstronomicalTidalForcing forcing =
+        evaluateLocalAstronomicalTidalForcing(patch, clock, orbitConfigurationOverride);
     const std::uint32_t side = patch.gridSideCells;
     const double halfExtent = 0.5 * static_cast<double>(side) * patch.cellSpacingMeters;
     const double tileStrideMeters = static_cast<double>(side) * patch.cellSpacingMeters;

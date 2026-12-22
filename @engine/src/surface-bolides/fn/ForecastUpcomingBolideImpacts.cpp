@@ -1,4 +1,4 @@
-// Cohesive deterministic Day-Time bolide forecast (485 lines): integrates Brown et al. (2002) small-body flux
+// Cohesive deterministic Day-Time bolide forecast (492 lines): integrates Brown et al. (2002) small-body flux
 // with Neukum-Ivanov-Hartmann (2001) chronology in dt-invariant 600 s buckets, merges macro stream arrivals,
 // classifies extraterrestrial meteorite species, evaluates physical crater morphometry, and derives ground-zero
 // uprange approach camera framing.
@@ -266,6 +266,10 @@ void generateLocalBolideBucket(std::uint64_t effectiveSeed, std::uint64_t bucket
         .atmosphericEntryEvaluated = true,
         .airburstOccurred = response.airburstOccurred,
         .airburstAltitudeMeters = response.airburstAltitudeMeters,
+        .atmosphericScaleHeightMeters =
+            (std::isfinite(target.atmosphericScaleHeightMeters) && target.atmosphericScaleHeightMeters > 0.0)
+                ? std::clamp(target.atmosphericScaleHeightMeters, 100.0, 250'000.0)
+                : 8'400.0,
     };
 }
 
@@ -366,7 +370,10 @@ double computePeakShockCraterFloorTemperatureKelvin(const PhysicalBolideImpactEv
     const double peakTemperatureKelvin = ambientKelvin +
                                          (targetFloorBaselineKelvin - ambientKelvin) * (0.55 + 0.45 * shockIntensity) +
                                          620.0 * (0.50 * shockIntensity + 0.50 * pressureBoost);
-    return std::clamp(peakTemperatureKelvin, ambientKelvin + 450.0, 2'450.0);
+    const double minimumPeakTemperatureKelvin = ambientKelvin + 450.0;
+    const double maximumPeakTemperatureKelvin =
+        std::max(minimumPeakTemperatureKelvin, std::max(2'450.0, ambientKelvin + 900.0));
+    return std::clamp(peakTemperatureKelvin, minimumPeakTemperatureKelvin, maximumPeakTemperatureKelvin);
 }
 
 std::uint64_t computeBolideEventIdentifier(std::uint64_t planetSeed, const ExactBolideTimestamp& impactTimestamp,

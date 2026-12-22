@@ -1,12 +1,11 @@
-// Cohesive multi-patch world-space bolide splash wave injector (284 lines): jointly redistributes excavated cavity
-// volume, constituent mass, enthalpy, and radial momentum across all resident overlapping surface-flow tiles.
+// Cohesive multi-patch world-space bolide splash wave injector (436 lines): jointly redistributes excavated cavity
+// volume, constituent mass, enthalpy, and energy-capped radial momentum across all resident surface-flow tiles.
 #pragma once
 
 #include "crustal-impacts/fn/EvaluateFreshCraterShape.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "surface-bolides/fn/AdvanceLiveSurfaceBolides.hpp"
 #include "surface-flow-patch/fn/AbsorbLandedBolideEjecta.hpp"
-#include "surface-flow-patch/fn/ApplySurfaceFlowEdgeImpulse.hpp"
 #include "surface-flow-patch/fn/InterDomainSeamFluxExchange.hpp"
 #include "surface-flow-patch/fn/TransferSurfaceFlowCellMassAndEnthalpy.hpp"
 #include "surface-flow-patch/schema/LocalSurfaceFlowPatch.hpp"
@@ -100,6 +99,21 @@ namespace derivean::engine::surfaceFlowPatch {
         return false;
     }
 
+    const double effectiveSurfaceKineticEnergyJoules =
+        impactEvent.forecast.airburstOccurred
+            ? 0.0
+            : (impactEvent.forecast.atmosphericEntryEvaluated
+                   ? std::max(impactEvent.forecast.surfaceDeliveredKineticEnergyJoules, 0.0)
+                   : (impactEvent.forecast.surfaceDeliveredKineticEnergyJoules > 0.0
+                          ? impactEvent.forecast.surfaceDeliveredKineticEnergyJoules
+                          : std::max(impactEvent.forecast.kineticEnergyJoules, 0.0)));
+    constexpr double maximumSplashMechanicalEnergyFraction = 0.25;
+    const double maximumSplashWaveMechanicalEnergyJoules =
+        maximumSplashMechanicalEnergyFraction * effectiveSurfaceKineticEnergyJoules;
+    if (!std::isfinite(maximumSplashWaveMechanicalEnergyJoules) || !(maximumSplashWaveMechanicalEnergyJoules > 0.0)) {
+        return false;
+    }
+
     const double maximumCavityDepthMeters =
         std::clamp(std::min(0.32 * cavityRadiusMeters, 0.65 * centerFluidDepthMeters), 0.25, 10.0);
 
@@ -138,13 +152,75 @@ namespace derivean::engine::surfaceFlowPatch {
         }
     }
 
-    const double excavatedVolumeCubicMeters = world::combined(excavatedVolumeSum);
-    const double excavatedMassKilograms = world::combined(excavatedMassSum);
-    const double excavatedEnthalpyJoules = world::combined(excavatedEnthalpySum);
+    double excavatedVolumeCubicMeters = world::combined(excavatedVolumeSum);
+    double excavatedMassKilograms = world::combined(excavatedMassSum);
+    double excavatedEnthalpyJoules = world::combined(excavatedEnthalpySum);
     const double rimWeightedArea = world::combined(rimWeightAreaSum);
     if (!(excavatedVolumeCubicMeters > 0.0) || !(excavatedMassKilograms > 0.0) || !(rimWeightedArea > 0.0)) {
         return false;
     }
+
+    // Rigorously bound hydrostatic potential energy increase of the excavated cavity + raised rim to at most half
+    // of the splash mechanical budget (<= 12.5% of impactor surface KE) so volume, mass, enthalpy, and energy all stay
+    // conserved and strictly bounded by impactor kinetic energy.
+    const double excavatedMeanDensity = excavatedMassKilograms / excavatedVolumeCubicMeters;
+    world::CompensatedSum potentialLinearSum{};
+    world::CompensatedSum potentialQuadraticSum{};
+    for (const auto& entry : candidateCells) {
+        LocalSurfaceFlowPatch& patch = *activePatches[entry.patchIndex];
+        const auto& cell = patch.state.cells[entry.cellIndex];
+        const double area = patch.sharedGraph->cellAreasSquareMeters[entry.cellIndex];
+        const double gravity = std::max(cell.gravityMetersPerSecondSquared, 0.5);
+        const double preSurfaceElevation = cell.bedElevationMeters + cell.mobileDepthMeters;
+        double deltaHeightMeters = 0.0;
+        double layerDensity = std::max(cell.densityKilogramsPerCubicMeter, 500.0);
+        if (entry.dropDepthMeters > 0.0) {
+            deltaHeightMeters = -entry.dropDepthMeters;
+        } else if (entry.rimWeight > 0.0) {
+            deltaHeightMeters = excavatedVolumeCubicMeters * (entry.rimWeight / rimWeightedArea);
+            layerDensity = excavatedMeanDensity;
+        }
+        if (deltaHeightMeters != 0.0) {
+            const double weightFactor = layerDensity * gravity * area;
+            world::accumulate(potentialLinearSum, weightFactor * preSurfaceElevation * deltaHeightMeters);
+            world::accumulate(potentialQuadraticSum, 0.5 * weightFactor * deltaHeightMeters * deltaHeightMeters);
+        }
+    }
+    const double linearPotentialTerm = world::combined(potentialLinearSum);
+    const double quadraticPotentialTerm = std::max(0.0, world::combined(potentialQuadraticSum));
+    const double maximumPotentialEnergyBudgetJoules = 0.5 * maximumSplashWaveMechanicalEnergyJoules;
+    double displacementScale = 1.0;
+    if (quadraticPotentialTerm > 0.0) {
+        const double quadraticScale = std::sqrt(maximumPotentialEnergyBudgetJoules / quadraticPotentialTerm);
+        double totalPotentialScale = 1.0;
+        if (linearPotentialTerm + quadraticPotentialTerm > maximumPotentialEnergyBudgetJoules) {
+            const double discriminant =
+                std::sqrt(std::max(0.0, linearPotentialTerm * linearPotentialTerm +
+                                            4.0 * quadraticPotentialTerm * maximumPotentialEnergyBudgetJoules));
+            totalPotentialScale = linearPotentialTerm >= 0.0
+                                      ? ((2.0 * maximumPotentialEnergyBudgetJoules) /
+                                         std::max(linearPotentialTerm + discriminant, 1.0e-30))
+                                      : ((-linearPotentialTerm + discriminant) / (2.0 * quadraticPotentialTerm));
+        }
+        displacementScale = std::clamp(std::min({1.0, quadraticScale, totalPotentialScale}), 0.0, 1.0);
+    }
+    if (!(displacementScale > 0.0)) {
+        return false;
+    }
+    if (displacementScale < 1.0) {
+        for (auto& entry : candidateCells) {
+            entry.dropDepthMeters *= displacementScale;
+        }
+        excavatedVolumeCubicMeters *= displacementScale;
+        excavatedMassKilograms *= displacementScale;
+        excavatedEnthalpyJoules *= displacementScale;
+    }
+    const double effectiveCavityDepthMeters = maximumCavityDepthMeters * displacementScale;
+    const double appliedPotentialEnergyJoules = std::max(
+        {0.0, displacementScale * linearPotentialTerm + displacementScale * displacementScale * quadraticPotentialTerm,
+         displacementScale * displacementScale * quadraticPotentialTerm});
+    const double remainingKineticEnergyBudgetJoules =
+        std::max(0.0, maximumSplashWaveMechanicalEnergyJoules - appliedPotentialEnergyJoules);
 
     std::vector<bool> patchModified(activePatches.size(), false);
     world::CompensatedSum netVolumeCheck{};
@@ -152,14 +228,6 @@ namespace derivean::engine::surfaceFlowPatch {
     world::CompensatedSum netEnthalpyCheck{};
     std::vector<double> desiredShockHeatJoules(candidateCells.size(), 0.0);
     world::CompensatedSum desiredShockHeatSum{};
-    const double effectiveSurfaceKineticEnergyJoules =
-        impactEvent.forecast.airburstOccurred
-            ? 0.0
-            : (impactEvent.forecast.atmosphericEntryEvaluated
-                   ? std::max(impactEvent.forecast.surfaceDeliveredKineticEnergyJoules, 0.0)
-                   : (impactEvent.forecast.surfaceDeliveredKineticEnergyJoules > 0.0
-                          ? impactEvent.forecast.surfaceDeliveredKineticEnergyJoules
-                          : std::max(impactEvent.forecast.kineticEnergyJoules, 0.0)));
     const double maximumShockThermalBudgetJoules = 0.25 * effectiveSurfaceKineticEnergyJoules;
 
     for (std::size_t index = 0U; index < candidateCells.size(); ++index) {
@@ -228,32 +296,114 @@ namespace derivean::engine::surfaceFlowPatch {
         }
     }
 
+    // Confine vertical momentum injection to the active surface wave penetration depth rather than the full abyssal
+    // column, and cap total staggered-grid edge kinetic energy rigorously within remainingKineticEnergyBudgetJoules.
+    struct PendingEdgeImpulse {
+        std::size_t patchIndex = 0U;
+        std::size_t edgeIndex = 0U;
+        double rawDeltaDischargeSquareMetersPerSecond = 0.0;
+    };
+
+    std::vector<PendingEdgeImpulse> pendingEdgeImpulses;
+    world::CompensatedSum kineticLinearSum{};
+    world::CompensatedSum kineticQuadraticSum{};
+    const double maximumActiveDepthMeters = std::max(2.0 * effectiveCavityDepthMeters, 0.5 * cavityRadiusMeters);
+
     for (std::size_t patchIndex = 0U; patchIndex < activePatches.size(); ++patchIndex) {
         if (!patchModified[patchIndex]) {
             continue;
         }
         LocalSurfaceFlowPatch& patch = *activePatches[patchIndex];
+        if (!patch.sharedGraph) {
+            continue;
+        }
+        const auto& edges = patch.sharedGraph->edges;
+        if (patch.state.edgeUnitDischargesSquareMetersPerSecond.size() != edges.size()) {
+            continue;
+        }
         const double gravity = std::max(patch.surfaceGravityMetersPerSecondSquared, 0.5);
-        const double peakRadialVelocity = std::clamp(0.65 * std::sqrt(gravity * maximumCavityDepthMeters), 1.5, 12.0);
-        applyWetSurfaceFlowEdgeMomentumImpulse(patch, [&](std::size_t, std::size_t, const glm::dvec3& firstDirection,
-                                                          const glm::dvec3& secondDirection, const glm::dvec3& edgeUnit,
-                                                          double meanDepthMeters) noexcept {
+        const double peakRadialVelocity = std::clamp(0.65 * std::sqrt(gravity * effectiveCavityDepthMeters), 0.0, 12.0);
+        for (std::size_t edgeIndex = 0U; edgeIndex < edges.size(); ++edgeIndex) {
+            const auto& edge = edges[edgeIndex];
+            const auto& firstCell = patch.state.cells[edge.firstCellIndex];
+            const auto& secondCell = patch.state.cells[edge.secondCellIndex];
+            if (!(firstCell.mobileDepthMeters > simulation::surfaceFlow::defaultWettingThresholdMeters) ||
+                !(secondCell.mobileDepthMeters > simulation::surfaceFlow::defaultWettingThresholdMeters)) {
+                continue;
+            }
+            const glm::dvec3 firstDirection = patch.cellDirectionsUnit[edge.firstCellIndex];
+            const glm::dvec3 secondDirection = patch.cellDirectionsUnit[edge.secondCellIndex];
+            const glm::dvec3 edgeChord = secondDirection - firstDirection;
+            const double chordLength = glm::length(edgeChord);
+            if (!(chordLength > 1.0e-12)) {
+                continue;
+            }
             const glm::dvec3 midpoint = glm::normalize(0.5 * (firstDirection + secondDirection));
             const double edgeRadius =
                 patch.planetRadiusMeters * std::acos(std::clamp(glm::dot(midpoint, impactDirection), -1.0, 1.0));
             if (edgeRadius >= outerRimRadiusMeters || !(edgeRadius > 0.25)) {
-                return 0.0;
+                continue;
             }
             const glm::dvec3 radialOutward = midpoint - glm::dot(midpoint, impactDirection) * impactDirection;
             const double radialLength = glm::length(radialOutward);
             if (!(radialLength > 1.0e-12)) {
-                return 0.0;
+                continue;
             }
-            const double projection = glm::dot(radialOutward / radialLength, edgeUnit);
+            const double meanDepthMeters = 0.5 * (firstCell.mobileDepthMeters + secondCell.mobileDepthMeters);
+            const double effectiveActiveDepthMeters = std::min(meanDepthMeters, maximumActiveDepthMeters);
+            const double projection = glm::dot(radialOutward / radialLength, edgeChord / chordLength);
             const double waveProfile =
                 std::sin(std::numbers::pi * std::clamp(edgeRadius / outerRimRadiusMeters, 0.0, 1.0));
-            return meanDepthMeters * peakRadialVelocity * waveProfile * projection;
-        });
+            const double rawDeltaDischarge = effectiveActiveDepthMeters * peakRadialVelocity * waveProfile * projection;
+            if (rawDeltaDischarge == 0.0) {
+                continue;
+            }
+            const double meanDensity = 0.5 * (std::max(firstCell.densityKilogramsPerCubicMeter, 500.0) +
+                                              std::max(secondCell.densityKilogramsPerCubicMeter, 500.0));
+            const double edgeDualAreaSquareMeters =
+                std::max(edge.edgeLengthMeters, 0.0) * std::max(edge.centerDistanceMeters, 0.0);
+            const double edgeInertiaWeight =
+                (meanDensity * edgeDualAreaSquareMeters) / std::max(meanDepthMeters, 1.0e-6);
+            const double currentDischarge = patch.state.edgeUnitDischargesSquareMetersPerSecond[edgeIndex];
+            world::accumulate(kineticLinearSum, edgeInertiaWeight * currentDischarge * rawDeltaDischarge);
+            world::accumulate(kineticQuadraticSum, 0.5 * edgeInertiaWeight * rawDeltaDischarge * rawDeltaDischarge);
+            pendingEdgeImpulses.push_back(PendingEdgeImpulse{
+                .patchIndex = patchIndex,
+                .edgeIndex = edgeIndex,
+                .rawDeltaDischargeSquareMetersPerSecond = rawDeltaDischarge,
+            });
+        }
+    }
+
+    const double linearKineticTerm = world::combined(kineticLinearSum);
+    const double quadraticKineticTerm = std::max(0.0, world::combined(kineticQuadraticSum));
+    double velocityScale = 0.0;
+    if (remainingKineticEnergyBudgetJoules > 0.0 && quadraticKineticTerm > 0.0) {
+        const double quadraticScale = std::sqrt(remainingKineticEnergyBudgetJoules / quadraticKineticTerm);
+        double totalKineticScale = 1.0;
+        if (linearKineticTerm + quadraticKineticTerm > remainingKineticEnergyBudgetJoules) {
+            const double discriminant =
+                std::sqrt(std::max(0.0, linearKineticTerm * linearKineticTerm +
+                                            4.0 * quadraticKineticTerm * remainingKineticEnergyBudgetJoules));
+            totalKineticScale =
+                linearKineticTerm >= 0.0
+                    ? ((2.0 * remainingKineticEnergyBudgetJoules) / std::max(linearKineticTerm + discriminant, 1.0e-30))
+                    : ((-linearKineticTerm + discriminant) / (2.0 * quadraticKineticTerm));
+        }
+        velocityScale = std::clamp(std::min({1.0, quadraticScale, totalKineticScale}), 0.0, 1.0);
+    }
+
+    if (velocityScale > 0.0) {
+        for (const auto& impulse : pendingEdgeImpulses) {
+            activePatches[impulse.patchIndex]->state.edgeUnitDischargesSquareMetersPerSecond[impulse.edgeIndex] +=
+                velocityScale * impulse.rawDeltaDischargeSquareMetersPerSecond;
+        }
+    }
+    for (std::size_t patchIndex = 0U; patchIndex < activePatches.size(); ++patchIndex) {
+        if (!patchModified[patchIndex]) {
+            continue;
+        }
+        LocalSurfaceFlowPatch& patch = *activePatches[patchIndex];
         patch.hasExternalPhysicalInput = true;
         markCommittedTileStateDigest(patch);
     }

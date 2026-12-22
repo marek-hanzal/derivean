@@ -24,7 +24,8 @@ struct CellRadiativeSkinOutcome {
 [[nodiscard]] CellRadiativeSkinOutcome advanceSingleCellRadiativeSurfaceSkin(
     simulation::surfaceFlow::SurfaceFlowCellState& cellInOut, double& skinTemperatureKelvinInOut,
     double cellAreaSquareMeters, double advectedSkinAnomalyJoules, double renewalRatePerSecond, double substepSeconds,
-    const simulation::surfaceFlow::SurfaceFlowConfiguration& configuration) noexcept;
+    const simulation::surfaceFlow::SurfaceFlowConfiguration& configuration,
+    double greenhouseBlanketingFactor = 1.0) noexcept;
 
 // Captures pre-substep surface elevation, mobile volume, density, and exact skin thermal energy anomaly.
 void capturePreStepThermalSkinSnapshot(const LocalSurfaceFlowPatch& patch, PreStepThermalSkinSnapshot& snapshotOut);

@@ -41,6 +41,16 @@ void PlanetControl::synchronizeLiveSeismicState(const engine::planetRun::Snapsho
     if (!settledOutcome.pendingHistoryEvents.empty()) {
         static_cast<void>(commitLiveSeismicHistoryBatch(run_, *liveSeismicSystem_, settledOutcome));
     }
+    if (settledOutcome.seismicLedgerChanged || !settledOutcome.landedIntoLiquidRockfallBoulders.empty()) {
+        bool settledTerrainChanged = false;
+        LiveSeismicStepOutcome settledFallbackOutcome{};
+        applySeismicOutcomeToSurfaceAndFlow(
+            surface_, liveSeismicSystem_.get(), settledOutcome, radiusMeters, surfaceCollision_.get(),
+            surfaceFlowStore_.get(), surfaceFlowWorkQueue_.get(), settledTerrainChanged, &settledFallbackOutcome);
+        if (!settledFallbackOutcome.pendingHistoryEvents.empty()) {
+            static_cast<void>(commitLiveSeismicHistoryBatch(run_, *liveSeismicSystem_, settledFallbackOutcome));
+        }
+    }
     if (surface_.relief) {
         const glm::dvec3 observerUnit = surfaceGroundDirection(surface_.explorer, radiusMeters);
         const double distanceFromLastCatchUpMeters =
@@ -52,16 +62,20 @@ void PlanetControl::synchronizeLiveSeismicState(const engine::planetRun::Snapsho
         if (!liveSeismicSystem_->hasCaughtUpRegion || distanceFromLastCatchUpMeters > 25'000.0) {
             const auto historyStart =
                 engine::surfaceBolides::makeBolideTimestampFromExactSeconds(snapshot.sample->time.elapsedSeconds, 0.0);
-            const double atmosphericPressureScale =
-                cachedSurfaceMap_ ? cachedSurfaceMap_->surfaceAtmosphericPressureScale : 0.0;
+            const double atmosphericPressureScale = readSnapshotAtmosphericPressureScale(snapshot);
             auto catchUpOutcome =
                 catchUpLiveSeismicHistoryAtRegion(*liveSeismicSystem_, historyStart, effectiveTimestamp, &snapshot,
                                                   *surface_.relief, observerUnit, atmosphericPressureScale);
             if (commitLiveSeismicHistoryBatch(run_, *liveSeismicSystem_, catchUpOutcome).has_value()) {
                 bool seismicTerrainChanged = false;
+                LiveSeismicStepOutcome catchUpFallbackOutcome{};
                 applySeismicOutcomeToSurfaceAndFlow(surface_, liveSeismicSystem_.get(), catchUpOutcome, radiusMeters,
                                                     surfaceCollision_.get(), surfaceFlowStore_.get(),
-                                                    surfaceFlowWorkQueue_.get(), seismicTerrainChanged);
+                                                    surfaceFlowWorkQueue_.get(), seismicTerrainChanged,
+                                                    &catchUpFallbackOutcome);
+                if (!catchUpFallbackOutcome.pendingHistoryEvents.empty()) {
+                    static_cast<void>(commitLiveSeismicHistoryBatch(run_, *liveSeismicSystem_, catchUpFallbackOutcome));
+                }
             }
         }
         const auto faultForecast = findNearestActiveFaultAndNaturalQuakeForecast(
@@ -87,8 +101,7 @@ PlanetControl::Result PlanetControl::coupleBolideImpactsToSeismicsAndFlow(
     }
     const double radiusMeters = std::max(snapshot.reference.meanSurfaceRadiusMeters, 1.0);
     const double gravity = resolvePlanetSurfaceGravityMetersPerSecondSquared(snapshot);
-    const double atmosphericPressureScale =
-        cachedSurfaceMap_ ? cachedSurfaceMap_->surfaceAtmosphericPressureScale : 0.0;
+    const double atmosphericPressureScale = readSnapshotAtmosphericPressureScale(snapshot);
 
     bool flowMutated = false;
     std::vector<engine::surfaceFlowPatch::LocalSurfaceFlowPatch*> residentPatches;
@@ -103,8 +116,8 @@ PlanetControl::Result PlanetControl::coupleBolideImpactsToSeismicsAndFlow(
             impactEvent.forecast.atmosphericEntryEvaluated &&
             impactEvent.forecast.surfaceImpactSpeedMetersPerSecond <
                 simulation::crustalImpacts::minimumCrateringSurfaceSpeedMetersPerSecond;
-        const bool nonCrateringSolidFall = !impactEvent.hitMobileLiquidSurface && impactEvent.forecast.hitsSolidCrust &&
-                                           !(impactEvent.forecast.predictedCrater.rimRadiusMeters > 0.0f);
+        const bool nonCrateringSolidFall =
+            impactEvent.forecast.hitsSolidCrust && !(impactEvent.forecast.predictedCrater.rimRadiusMeters > 0.0f);
         const bool hasSignificantSeismicEnergy = !impactEvent.forecast.atmosphericEntryEvaluated ||
                                                  impactEvent.forecast.predictedSeismicRadiatedEnergyJoules > 1.0;
         if (hasSignificantSeismicEnergy) {
@@ -127,7 +140,8 @@ PlanetControl::Result PlanetControl::coupleBolideImpactsToSeismicsAndFlow(
                                              impactEvent.targetMatteAlbedoRgb, impactEvent.peakShockTemperatureKelvin,
                                              gravity, atmosphericPressureScale, impactEvent.hitMobileLiquidSurface));
         }
-        if (impactEvent.hitMobileLiquidSurface && !brakedSubHypervelocityFall && !residentPatches.empty()) {
+        if (impactEvent.hitMobileLiquidSurface && !brakedSubHypervelocityFall && !nonCrateringSolidFall &&
+            !residentPatches.empty()) {
             flowMutated |=
                 engine::surfaceFlowPatch::injectBolideSplashWaveAcrossSurfaceFlowPatches(residentPatches, impactEvent);
         }
@@ -180,16 +194,22 @@ PlanetControl::Result PlanetControl::advanceLiveSeismicStateForStep(const engine
         synchronizeLiveSeismicState(snapshot);
     }
     const double radiusMeters = std::max(snapshot.reference.meanSurfaceRadiusMeters, 1.0);
-    const double atmosphericPressureScale =
-        cachedSurfaceMap_ ? cachedSurfaceMap_->surfaceAtmosphericPressureScale : 0.0;
+    const double atmosphericPressureScale = readSnapshotAtmosphericPressureScale(snapshot);
     auto outcome = advanceLiveSeismicSystem(*liveSeismicSystem_, computeEffectiveBolideTimestamp(snapshot), &snapshot,
                                             *surface_.relief, surface_.explorer, atmosphericPressureScale);
     if (auto committed = commitLiveSeismicHistoryBatch(run_, *liveSeismicSystem_, outcome); !committed) {
         return std::unexpected(std::move(committed.error()));
     }
+    LiveSeismicStepOutcome fallbackOutcome{};
     applySeismicOutcomeToSurfaceAndFlow(surface_, liveSeismicSystem_.get(), outcome, radiusMeters,
                                         surfaceCollision_.get(), surfaceFlowStore_.get(), surfaceFlowWorkQueue_.get(),
-                                        seismicTerrainChangedOut);
+                                        seismicTerrainChangedOut, &fallbackOutcome);
+    if (!fallbackOutcome.pendingHistoryEvents.empty()) {
+        if (auto committedFallback = commitLiveSeismicHistoryBatch(run_, *liveSeismicSystem_, fallbackOutcome);
+            !committedFallback) {
+            return std::unexpected(std::move(committedFallback.error()));
+        }
+    }
 
     const auto& motion = liveSeismicSystem_->latestObserverGroundMotion;
     const double altitudeAttenuation =

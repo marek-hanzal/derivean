@@ -34,13 +34,13 @@ struct ChunkThermalSkinAccumulators {
 
 } // namespace
 
-CellRadiativeSkinOutcome advanceSingleCellRadiativeSurfaceSkin(SurfaceFlowCellState& cellInOut,
-                                                               double& skinTemperatureKelvinInOut,
-                                                               double cellAreaSquareMeters,
-                                                               double advectedSkinAnomalyJoules,
-                                                               double renewalRatePerSecond, double substepSeconds,
-                                                               const SurfaceFlowConfiguration& configuration) noexcept {
+CellRadiativeSkinOutcome advanceSingleCellRadiativeSurfaceSkin(
+    SurfaceFlowCellState& cellInOut, double& skinTemperatureKelvinInOut, double cellAreaSquareMeters,
+    double advectedSkinAnomalyJoules, double renewalRatePerSecond, double substepSeconds,
+    const SurfaceFlowConfiguration& configuration, double greenhouseBlanketingFactor) noexcept {
     CellRadiativeSkinOutcome outcome{};
+    const double effectiveRadiativeEmissivity =
+        computeEffectiveRadiativeEmissivity(cellInOut.surfaceEmissivity, greenhouseBlanketingFactor);
     const double nextMass =
         cellInOut.densityKilogramsPerCubicMeter * cellInOut.mobileDepthMeters * cellAreaSquareMeters;
 
@@ -82,7 +82,8 @@ CellRadiativeSkinOutcome advanceSingleCellRadiativeSurfaceSkin(SurfaceFlowCellSt
 
         const CoupledTwoLayerThermalResult solved = solveCoupledTwoLayerCellTemperatures(
             cellInOut, bulkMass, skinMass, cellAreaSquareMeters, substepSeconds, preBulkEnergy, preSkinEnergy,
-            exchangeConductance, configuration.spaceTemperatureKelvin, initialBulkTemperature, initialSkinTemperature);
+            exchangeConductance, configuration.spaceTemperatureKelvin, initialBulkTemperature, initialSkinTemperature,
+            greenhouseBlanketingFactor);
         cellInOut.temperatureKelvin = solved.bulkTemperatureKelvin;
         cellInOut.liquidMassFraction = evaluateCellLiquidFractionInline(
             cellInOut.temperatureKelvin, cellInOut.solidusTemperatureKelvin, cellInOut.liquidusTemperatureKelvin);
@@ -91,7 +92,7 @@ CellRadiativeSkinOutcome advanceSingleCellRadiativeSurfaceSkin(SurfaceFlowCellSt
         const double areaStep = cellAreaSquareMeters * substepSeconds;
         constexpr double stefanBoltzmann = simulation::material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth;
         const double spaceTemperatureFourth = fourthPower(configuration.spaceTemperatureKelvin);
-        outcome.radiatedEnergyJoules = std::max(0.0, cellInOut.surfaceEmissivity) * stefanBoltzmann *
+        outcome.radiatedEnergyJoules = effectiveRadiativeEmissivity * stefanBoltzmann *
                                        (fourthPower(solved.skinTemperatureKelvin) - spaceTemperatureFourth) * areaStep;
         outcome.absorbedSolarEnergyJoules = (1.0 - std::clamp(cellInOut.surfaceAlbedo, 0.0, 1.0)) *
                                             std::max(0.0, cellInOut.solarIrradianceWattsPerSquareMeter) * areaStep;
@@ -106,8 +107,10 @@ CellRadiativeSkinOutcome advanceSingleCellRadiativeSurfaceSkin(SurfaceFlowCellSt
             const double drySkinMass = cellInOut.densityKilogramsPerCubicMeter * drySkinMeters * cellAreaSquareMeters;
             const double initialDryEnergy =
                 drySkinMass * computeCellSpecificInternalEnergyInline(cellInOut, cellInOut.temperatureKelvin);
+            SurfaceFlowCellState blanketedDryCell = cellInOut;
+            blanketedDryCell.surfaceEmissivity = effectiveRadiativeEmissivity;
             cellInOut.temperatureKelvin = solveImplicitCellTemperatureKelvin(
-                cellInOut, drySkinMass, cellAreaSquareMeters, substepSeconds, initialDryEnergy,
+                blanketedDryCell, drySkinMass, cellAreaSquareMeters, substepSeconds, initialDryEnergy,
                 configuration.spaceTemperatureKelvin, cellInOut.temperatureKelvin);
             cellInOut.liquidMassFraction = evaluateCellLiquidFractionInline(
                 cellInOut.temperatureKelvin, cellInOut.solidusTemperatureKelvin, cellInOut.liquidusTemperatureKelvin);
@@ -175,7 +178,7 @@ void advancePatchRadiativeSurfaceSkin(LocalSurfaceFlowPatch& patch, PreStepTherm
             const CellRadiativeSkinOutcome cellOutcome = advanceSingleCellRadiativeSurfaceSkin(
                 patch.state.cells[cellIndex], patch.cellSkinTemperaturesKelvin[cellIndex],
                 graph.cellAreasSquareMeters[cellIndex], preStepSnapshot.advectedSkinAnomaliesJoules[cellIndex],
-                renewalRatePerSecond, substepSeconds, configuration);
+                renewalRatePerSecond, substepSeconds, configuration, patch.greenhouseBlanketingFactor);
             world::accumulate(chunkRadiated, cellOutcome.radiatedEnergyJoules);
             world::accumulate(chunkSolar, cellOutcome.absorbedSolarEnergyJoules);
             world::accumulate(chunkConduction, cellOutcome.substrateConductionEnergyJoules);

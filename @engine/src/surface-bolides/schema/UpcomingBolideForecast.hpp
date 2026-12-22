@@ -45,6 +45,7 @@ struct UpcomingBolideForecast {
     bool atmosphericEntryEvaluated = false;
     bool airburstOccurred = false;
     double airburstAltitudeMeters = 0.0;
+    double atmosphericScaleHeightMeters = 0.0;
 
     [[nodiscard]] bool operator==(const UpcomingBolideForecast&) const = default;
 };

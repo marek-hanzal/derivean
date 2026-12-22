@@ -1,4 +1,4 @@
-// Cohesive authoritative flow column interpolator & pending-fluid EOS binder (~335 lines).
+// Cohesive authoritative flow column interpolator & pending-fluid EOS binder (257 lines).
 #include "surface-flow-patch/fn/InterpolateAuthoritativeFlowColumn.hpp"
 
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
@@ -30,6 +30,7 @@ AuthoritativeFlowColumnData interpolateAuthoritativeFlowColumnData(
     double surfaceAlbedo = 0.0;
     double weightedLogLiquidViscosity = 0.0;
     double weightedLogSolidViscosity = 0.0;
+    double greenhouseBlanketingFactor = 0.0;
     glm::vec3 interpolatedMatteAlbedoRgb{0.0f, 0.0f, 0.0f};
 
     for (std::size_t index = 0U; index < 3U; ++index) {
@@ -39,6 +40,7 @@ AuthoritativeFlowColumnData interpolateAuthoritativeFlowColumnData(
         result.temperatureKelvin += weight * vertex.temperatureKelvin;
         result.surfaceSkinTemperatureKelvin += weight * vertex.surfaceSkinTemperatureKelvin;
         result.pressurePascals += weight * vertex.pressurePascals;
+        greenhouseBlanketingFactor += weight * vertex.greenhouseBlanketingFactor;
         result.ironFraction += weight * vertex.ironFraction;
         result.liquidMassFraction += weight * vertex.liquidMassFraction;
         result.availableLiquidDepthMeters += weight * vertex.availableLiquidDepthMeters;
@@ -79,6 +81,12 @@ AuthoritativeFlowColumnData interpolateAuthoritativeFlowColumnData(
                      vertices[2]->temperatureKelvin);
     preserveConstant(result.surfaceSkinTemperatureKelvin, vertices[0]->surfaceSkinTemperatureKelvin,
                      vertices[1]->surfaceSkinTemperatureKelvin, vertices[2]->surfaceSkinTemperatureKelvin);
+    preserveConstant(result.pressurePascals, vertices[0]->pressurePascals, vertices[1]->pressurePascals,
+                     vertices[2]->pressurePascals);
+    preserveConstant(greenhouseBlanketingFactor, vertices[0]->greenhouseBlanketingFactor,
+                     vertices[1]->greenhouseBlanketingFactor, vertices[2]->greenhouseBlanketingFactor);
+    result.greenhouseBlanketingFactor =
+        std::isfinite(greenhouseBlanketingFactor) ? std::max(greenhouseBlanketingFactor, 1.0) : 1.0;
     preserveConstant(result.gravityMetersPerSecondSquared, vertices[0]->gravityMetersPerSecondSquared,
                      vertices[1]->gravityMetersPerSecondSquared, vertices[2]->gravityMetersPerSecondSquared);
     preserveConstant(result.thermalExpansivityPerKelvin, vertices[0]->thermalExpansivityPerKelvin,
@@ -208,7 +216,7 @@ void applyAuthoritativeElevationAndCascadeMeltToFlowColumn(
     glm::vec3 authoritativeAlbedoRgb = interpolatedInOut.matteAlbedoRgb;
     if (authoritativeElevation.active) {
         interpolatedInOut.elevationMeters = authoritativeElevation.sampleElevationMeters(
-            unitDirection, authoritativeElevationHintInOut, &authoritativeSkinKelvin, &authoritativeAlbedoRgb, nullptr);
+            unitDirection, authoritativeElevationHintInOut, &authoritativeSkinKelvin, &authoritativeAlbedoRgb);
         if (std::isfinite(authoritativeSkinKelvin) && authoritativeSkinKelvin > 0.0) {
             interpolatedInOut.surfaceSkinTemperatureKelvin = authoritativeSkinKelvin;
         }

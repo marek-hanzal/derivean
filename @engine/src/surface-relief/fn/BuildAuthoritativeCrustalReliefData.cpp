@@ -1,4 +1,4 @@
-// Cohesive authoritative 2D column-to-surface-relief extractor and 2-slot weak-owner cache (~296 lines): projects
+// Cohesive authoritative 2D column-to-surface-relief extractor and 2-slot weak-owner cache (302 lines): projects
 // PlanetColumns elevations, temperatures, matte basalt/felsic albedos, molten mobility fields, continuous solidified
 // basalt retention weights, and impact crater spatial indices in parallel deterministic chunks.
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
@@ -7,6 +7,7 @@
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "surface-relief/fn/ComputeMatteSurfaceAlbedo.hpp"
 #include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
 #include "surface-relief/fn/ReadSurfaceColumnProperties.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -149,8 +150,8 @@ AuthoritativeCrustalReliefData buildAuthoritativeCrustalReliefData(const planetR
                 data.cellSurfaceTemperaturesKelvin[columnIndex] = temperature;
                 const double brittleDamage = std::clamp(columns.brittleDamage[columnIndex], 0.0, 1.0);
                 data.cellPlasticDamages[columnIndex] = static_cast<float>(brittleDamage);
-                data.cellTopMatteAlbedosRgb[columnIndex] =
-                    glm::mix(basaltAlbedo, felsicAlbedo, static_cast<float>(bulkCrust.felsicSilicateFraction));
+                data.cellTopMatteAlbedosRgb[columnIndex] = computeCrustalMatteSurfaceAlbedoRgb(
+                    basaltAlbedo, felsicAlbedo, bulkCrust.felsicSilicateFraction, bulkCrust.ironMassFraction);
                 data.cellLiquidMassFractions[columnIndex] = static_cast<float>(bulkLiquidMassFraction);
                 if (bulkLiquidMassFraction > 1.0e-5) {
                     localAnyPartialMelt = 1U;

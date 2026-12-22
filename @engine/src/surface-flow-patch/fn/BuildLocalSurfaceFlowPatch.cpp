@@ -1,7 +1,8 @@
-// Cohesive single-tile LocalSurfaceFlowPatch initializer (292 lines): binds authoritative mantle column properties,
+// Cohesive single-tile LocalSurfaceFlowPatch initializer (308 lines): binds authoritative mantle column properties,
 // unified L_surface elevation, skin temperature, EOS albedo, open-boundary geometry, and initial tidal discharges.
 #include "surface-flow-patch/fn/BuildLocalSurfaceFlowPatch.hpp"
 
+#include "astronomy/fn/MakeInitialOrbitConfiguration.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "surface-flow-patch/fn/AdvanceSurfaceFlowMomentumOperators.hpp"
 #include "surface-flow-patch/fn/BuildNeighborhoodBaseOverlay.hpp"
@@ -43,6 +44,8 @@ void resetPatchToInactive(LocalSurfaceFlowPatch& patch) noexcept {
     patch.maximumLiquidFractionInPatch = 0.0;
     patch.meanAvailableLiquidDepthMeters = 0.0;
     patch.surfaceGravityMetersPerSecondSquared = 0.0;
+    patch.greenhouseBlanketingFactor = 1.0;
+    patch.orbitConfiguration.reset();
     patch.cellBaseElevationsMeters.clear();
     patch.cellAvailableLiquidDepthsMeters.clear();
     patch.cellInitialBedsMeters.clear();
@@ -97,6 +100,22 @@ void initializeLocalSurfaceFlowPatch(
     patch.sourceRunIdentity = planetSnapshot.runIdentity;
     patch.sourceMatterRevision = columns->revision;
     patch.planetRadiusMeters = radiusMeters;
+    const bool atmosphereActive = columns->parameters.enableAtmosphere &&
+                                  std::isfinite(columns->atmosphere.surfacePressurePascals) &&
+                                  columns->atmosphere.surfacePressurePascals > 0.0;
+    patch.greenhouseBlanketingFactor =
+        (atmosphereActive && std::isfinite(columns->atmosphere.greenhouseBlanketingFactor))
+            ? std::max(columns->atmosphere.greenhouseBlanketingFactor, 1.0)
+            : 1.0;
+    simulation::astronomy::PlanetaryOrbitConfiguration patchOrbit =
+        simulation::astronomy::makeInitialOrbitConfiguration();
+    if (std::isfinite(columns->parameters.presentSolarConstantWattsPerSquareMeter)) {
+        const double solarConstant = std::max(0.0, columns->parameters.presentSolarConstantWattsPerSquareMeter);
+        patchOrbit.presentSolarConstantWattsPerSquareMeter = solarConstant;
+        patchOrbit.enableSolarInsolation = solarConstant > 0.0;
+    }
+    patchOrbit.astronomySeed = planetSnapshot.planetSeed != 0U ? planetSnapshot.planetSeed : columns->parameters.seed;
+    patch.orbitConfiguration = patchOrbit;
     patch.gridSideCells = side;
     patch.cellSpacingMeters = spacing;
     patch.edgeBlendMarginMeters = defaultLocalFlowEdgeBlendMarginMeters;

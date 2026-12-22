@@ -1,4 +1,4 @@
-// Cohesive 0D quiescent radiative-conductive magma-skin ODE solver (~255 lines): extracts t = 0 molten ocean
+// Cohesive 0D quiescent radiative-conductive magma-skin ODE solver (261 lines): extracts t = 0 molten ocean
 // column properties and integrates deterministic ambient cooling curves for surrounding ocean chunks and inflow.
 #include "surface-flow-patch/fn/SolveTwoLayerThermalCell.hpp"
 
@@ -25,6 +25,7 @@ struct QuiescentColumnParameters {
     double skinMassKilograms = 0.0;
     double conductiveExchangeWattsPerSquareMeterKelvin = 0.0;
     double spaceTemperatureKelvin = 2.725;
+    double greenhouseBlanketingFactor = 1.0;
 };
 
 [[nodiscard]] QuiescentColumnParameters buildColumnParameters(
@@ -40,6 +41,9 @@ struct QuiescentColumnParameters {
         .conductiveExchangeWattsPerSquareMeterKelvin =
             std::max(0.0, reference.referenceCell.thermalConductivityWattsPerMeterKelvin) / conductiveLayerMeters,
         .spaceTemperatureKelvin = std::max(0.0, reference.spaceTemperatureKelvin),
+        .greenhouseBlanketingFactor = std::isfinite(reference.greenhouseBlanketingFactor)
+                                          ? std::max(reference.greenhouseBlanketingFactor, 1.0)
+                                          : 1.0,
     };
 }
 
@@ -56,7 +60,7 @@ void advanceSingleQuiescentStep(const SurfaceFlowCellState& cell, const Quiescen
     const auto solved = solveCoupledTwoLayerCellTemperatures(
         cell, parameters.bulkMassKilograms, parameters.skinMassKilograms, 1.0, stepSeconds, bulkEnergy, skinEnergy,
         parameters.conductiveExchangeWattsPerSquareMeterKelvin, parameters.spaceTemperatureKelvin,
-        bulkTemperatureKelvinInOut, skinTemperatureKelvinInOut);
+        bulkTemperatureKelvinInOut, skinTemperatureKelvinInOut, parameters.greenhouseBlanketingFactor);
     bulkTemperatureKelvinInOut = solved.bulkTemperatureKelvin;
     skinTemperatureKelvinInOut = solved.skinTemperatureKelvin;
 }
@@ -152,6 +156,8 @@ QuiescentAmbientOceanReference buildQuiescentAmbientOceanReference(const LocalSu
         .referenceInitialSkinTemperatureKelvin = clampedInitialSkinTemperatureKelvin,
         .referenceDepthMeters = meanDepthMeters,
         .spaceTemperatureKelvin = std::max(0.0, patch.solverConfiguration.spaceTemperatureKelvin),
+        .greenhouseBlanketingFactor =
+            std::isfinite(patch.greenhouseBlanketingFactor) ? std::max(patch.greenhouseBlanketingFactor, 1.0) : 1.0,
         .cachedCanonicalSubsteps = 0U,
         .cachedElapsedSeconds = 0.0,
         .cachedBulkTemperatureKelvin = meanBulkTemperatureKelvin,

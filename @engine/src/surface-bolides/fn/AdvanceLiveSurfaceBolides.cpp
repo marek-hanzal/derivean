@@ -1,8 +1,10 @@
-// Cohesive Day-Time bolide flight & closed-form ballistic ejecta integrator (1,068 lines): enforces strict 250 km
+// Cohesive Day-Time bolide flight & closed-form ballistic ejecta integrator (1,388 lines): enforces strict 250 km
 // observer horizon gating, zero-rotation local voxel grid alignment, Maxwell (1977) quantized excavation ramps,
 // liquid-impact & liquid-landing conservation handoff, closed-form gravity parabolas, and Stefan-Boltzmann cooling.
 #include "surface-bolides/fn/AdvanceLiveSurfaceBolides.hpp"
 
+#include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
+#include "crustal-impacts/constant/ImpactScalingConstants.hpp"
 #include "crustal-impacts/fn/EvaluateFreshCraterShape.hpp"
 #include "crustal-impacts/fn/EvaluateObliqueCraterGeometry.hpp"
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
@@ -20,6 +22,7 @@
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <glm/geometric.hpp>
 #include <numbers>
@@ -74,20 +77,251 @@ void recordProcessedImpactEvent(LiveSurfaceBolideSystem& system, std::uint64_t e
     };
 }
 
-[[nodiscard]] double evaluateApproachHeatingTemperatureKelvin(double leadTimeSeconds, double impactSpeedMetersPerSecond,
-                                                              double atmosphericPressureScale) noexcept {
-    // High-visibility thermal ramp across the 30-90 s space approach (1,350-2,400 K feeding HDR bloom).
-    const double approachProgress =
-        1.0 - evaluateCubicSmoothstep(0.0, localBolideApproachVisibilitySeconds, std::max(leadTimeSeconds, 0.0));
-    const double finalApproachProgress =
-        1.0 - evaluateCubicSmoothstep(0.0, localBolideWatchLeadTimeSeconds, std::max(leadTimeSeconds, 0.0));
-    const double speedScale = std::clamp(impactSpeedMetersPerSecond / 18'000.0, 0.75, 1.5);
-    const double vacuumBaseKelvin = 1'350.0 + 350.0 * approachProgress + 650.0 * finalApproachProgress * speedScale;
-    const double atmosphericEntryBoostKelvin = atmosphericPressureScale > 0.0
-                                                   ? (650.0 * std::min(atmosphericPressureScale, 2.0) *
-                                                      finalApproachProgress * finalApproachProgress * speedScale)
-                                                   : 0.0;
-    return std::clamp(vacuumBaseKelvin + atmosphericEntryBoostKelvin, 1'350.0, 2'600.0);
+constexpr double bolideSpaceEquilibriumTemperatureKelvin = 278.0;
+
+struct AtmosphericBrakingProfile {
+    bool active = false;
+    double entrySpeedMetersPerSecond = 0.0;
+    double terminalSpeedMetersPerSecond = 0.0;
+    double brakingTimescaleSeconds = 1.0;
+};
+
+[[nodiscard]] double resolveSafeAtmosphericScaleHeightMeters(double scaleHeightMeters) noexcept {
+    return (std::isfinite(scaleHeightMeters) && scaleHeightMeters > 0.0)
+               ? std::clamp(scaleHeightMeters, 100.0, 250'000.0)
+               : 8'400.0;
+}
+
+[[nodiscard]] AtmosphericBrakingProfile computeAtmosphericBrakingProfile(
+    const ActiveIncomingBolide& bolide, double surfaceGravityMetersPerSecondSquared) noexcept {
+    const bool deceleratedInAtmosphere =
+        bolide.forecast.atmosphericEntryEvaluated &&
+        (bolide.forecast.airburstOccurred ||
+         bolide.forecast.surfaceImpactSpeedMetersPerSecond < 0.999 * bolide.forecast.impactSpeedMetersPerSecond);
+    if (!deceleratedInAtmosphere) {
+        return {};
+    }
+    const double entrySpeed = std::max(bolide.forecast.impactSpeedMetersPerSecond, 10.0);
+    const double sineAngle = std::clamp(std::sin(bolide.forecast.impactAngleRadians), 0.05, 1.0);
+    const double safeScaleHeightMeters = resolveSafeAtmosphericScaleHeightMeters(bolide.atmosphericScaleHeightMeters);
+    const double safeGravityMetersPerSecondSquared = std::clamp(surfaceGravityMetersPerSecondSquared, 0.1, 100.0);
+
+    double terminalSpeed = entrySpeed;
+    if (bolide.forecast.airburstOccurred) {
+        // Chyba, Thomas & Zahnle (1993) / Collins, Melosh & Marcus (2005) pre-disruption & pancake deceleration to
+        // airburstAltitudeMeters along the hydrostatic scale-height density profile.
+        const double surfaceAirDensityKilogramsPerCubicMeter =
+            (std::max(bolide.atmosphericPressureScale, 0.0) * simulation::columnAtmosphere::standardAtmospherePascals) /
+            (safeGravityMetersPerSecondSquared * safeScaleHeightMeters);
+        const double airburstAltitudeMeters = std::max(bolide.forecast.airburstAltitudeMeters, 0.0);
+        const double airburstDensityKilogramsPerCubicMeter =
+            surfaceAirDensityKilogramsPerCubicMeter *
+            std::exp(-std::min(airburstAltitudeMeters / safeScaleHeightMeters, 80.0));
+        const double projectileDensity = std::max(bolide.forecast.projectileDensityKilogramsPerCubicMeter, 500.0);
+        const double projectileDiameter =
+            std::max(bolide.forecast.projectileDiameterMeters, localBolideMinimumDiameterMeters);
+        const double dragDensityScale = (1.5 * bolideAtmosphericDragCoefficient * safeScaleHeightMeters) /
+                                        (projectileDensity * projectileDiameter * sineAngle);
+        const double decelerationExponent =
+            std::min(0.5 * dragDensityScale * airburstDensityKilogramsPerCubicMeter + 0.5, 4.0);
+        const double maximumTerminalSpeed = 0.85 * entrySpeed;
+        const double minimumTerminalSpeed = std::min(500.0, maximumTerminalSpeed);
+        terminalSpeed =
+            std::clamp(entrySpeed * std::exp(-decelerationExponent), minimumTerminalSpeed, maximumTerminalSpeed);
+    } else {
+        terminalSpeed =
+            std::clamp(bolide.forecast.surfaceImpactSpeedMetersPerSecond, std::min(10.0, entrySpeed), entrySpeed);
+    }
+    const double characteristicSpeed = std::sqrt(entrySpeed * std::max(terminalSpeed, 100.0));
+    const double brakingTimescaleSeconds =
+        std::clamp(safeScaleHeightMeters / (characteristicSpeed * sineAngle), 0.25, 30.0);
+    return AtmosphericBrakingProfile{
+        .active = true,
+        .entrySpeedMetersPerSecond = entrySpeed,
+        .terminalSpeedMetersPerSecond = terminalSpeed,
+        .brakingTimescaleSeconds = brakingTimescaleSeconds,
+    };
+}
+
+[[nodiscard]] double evaluateIncomingBolideInstantaneousSpeedMetersPerSecond(
+    const ActiveIncomingBolide& bolide, double remainingSeconds, double surfaceGravityMetersPerSecondSquared) noexcept {
+    const AtmosphericBrakingProfile braking =
+        computeAtmosphericBrakingProfile(bolide, surfaceGravityMetersPerSecondSquared);
+    if (braking.active) {
+        const double clampedRemainingSeconds = std::max(remainingSeconds, 0.0);
+        return braking.entrySpeedMetersPerSecond -
+               (braking.entrySpeedMetersPerSecond - braking.terminalSpeedMetersPerSecond) *
+                   std::exp(-clampedRemainingSeconds / braking.brakingTimescaleSeconds);
+    }
+    return std::max(bolide.forecast.impactSpeedMetersPerSecond, 0.0);
+}
+
+// Physical aerodynamic entry stagnation heating (Bronshten 1983; Chyba, Thomas & Zahnle 1993): couples local
+// hydrostatic air density rho(z) = rho_0 * exp(-z / H) and instantaneous speed v(tau)^3 to radiative equilibrium.
+// Strictly stays at cold space equilibrium (278 K) in vacuum (atmosphericPressureScale <= 0) or high above the
+// sensible atmosphere.
+[[nodiscard]] double evaluateApproachHeatingTemperatureKelvin(double altitudeAboveGroundMeters,
+                                                              double instantaneousSpeedMetersPerSecond,
+                                                              double atmosphericPressureScale,
+                                                              double atmosphericScaleHeightMeters,
+                                                              double surfaceGravityMetersPerSecondSquared,
+                                                              double radiativeEmissivity) noexcept {
+    if (!(atmosphericPressureScale > 0.0) || !(instantaneousSpeedMetersPerSecond > 1.0)) {
+        return bolideSpaceEquilibriumTemperatureKelvin;
+    }
+    const double safeScaleHeightMeters = resolveSafeAtmosphericScaleHeightMeters(atmosphericScaleHeightMeters);
+    const double safeGravityMetersPerSecondSquared = std::clamp(surfaceGravityMetersPerSecondSquared, 0.1, 100.0);
+    const double surfaceAirDensityKilogramsPerCubicMeter =
+        (atmosphericPressureScale * simulation::columnAtmosphere::standardAtmospherePascals) /
+        (safeGravityMetersPerSecondSquared * safeScaleHeightMeters);
+    const double clampedAltitudeMeters = std::max(altitudeAboveGroundMeters, 0.0);
+    const double scaleHeightExponent = std::min(clampedAltitudeMeters / safeScaleHeightMeters, 80.0);
+    const double localAirDensityKilogramsPerCubicMeter =
+        surfaceAirDensityKilogramsPerCubicMeter * std::exp(-scaleHeightExponent);
+    constexpr double aerodynamicHeatTransferCoefficient = 0.05;
+    const double speedCubed =
+        instantaneousSpeedMetersPerSecond * instantaneousSpeedMetersPerSecond * instantaneousSpeedMetersPerSecond;
+    const double stagnationHeatFluxWattsPerSquareMeter =
+        0.5 * aerodynamicHeatTransferCoefficient * localAirDensityKilogramsPerCubicMeter * speedCubed;
+    const double safeEmissivity = std::clamp(radiativeEmissivity, 0.2, 1.0);
+    const double spaceTemperatureSquared =
+        bolideSpaceEquilibriumTemperatureKelvin * bolideSpaceEquilibriumTemperatureKelvin;
+    const double equilibriumTemperatureFourth =
+        spaceTemperatureSquared * spaceTemperatureSquared +
+        stagnationHeatFluxWattsPerSquareMeter /
+            (safeEmissivity * stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth);
+    const double equilibriumTemperatureKelvin = std::sqrt(std::sqrt(std::max(equilibriumTemperatureFourth, 1.0)));
+    return std::clamp(equilibriumTemperatureKelvin, bolideSpaceEquilibriumTemperatureKelvin, 2'600.0);
+}
+
+[[nodiscard]] std::vector<ActiveBallisticEjectaVoxel> buildSurvivingMeteoriteDepositedBoulders(
+    const ActiveIncomingBolide& bolide, double planetRadiusMeters, double ambientKelvin,
+    const BolideSpeciesCatalog& speciesCatalog, std::size_t bolideEntryBatchIndex) {
+    std::vector<ActiveBallisticEjectaVoxel> boulders;
+    const double projectileDensityKilogramsPerCubicMeter =
+        std::max(bolide.forecast.projectileDensityKilogramsPerCubicMeter, 500.0);
+    const double projectileVolumeCubicMeters =
+        bolide.forecast.predictedAccretedVolumeCubicMeters > 0.0
+            ? bolide.forecast.predictedAccretedVolumeCubicMeters
+            : (bolide.forecast.projectileMassKilograms / projectileDensityKilogramsPerCubicMeter);
+    if (!std::isfinite(projectileVolumeCubicMeters) || !(projectileVolumeCubicMeters > 0.0)) {
+        return boulders;
+    }
+
+    const double safeRadiusMeters = std::max(planetRadiusMeters, 10'000.0);
+    const glm::dvec3 impactNormalUnit = glm::normalize(glm::dvec3{bolide.forecast.impactDirectionUnit.coordinateX,
+                                                                  bolide.forecast.impactDirectionUnit.coordinateY,
+                                                                  bolide.forecast.impactDirectionUnit.coordinateZ});
+    const auto chartAnchor = resolvePlanetFixedVoxelGridAnchor(impactNormalUnit, safeRadiusMeters);
+    glm::dvec2 impactChartMeters{0.0, 0.0};
+    if (!projectDirectionToPatchChartMeters(chartAnchor.east, chartAnchor.up, chartAnchor.south, impactNormalUnit,
+                                            safeRadiusMeters, impactChartMeters)) {
+        return boulders;
+    }
+
+    const BolideMeteoriteProfile meteoriteProfile =
+        describeBolideMeteoriteProfile(resolveEffectiveBolideMeteoriteClass(bolide.forecast));
+    const double specificHeatJoulesPerKilogramKelvin =
+        bolide.forecast.isMetallicIron ? speciesCatalog.metallicIronSpecificHeatJoulesPerKilogramKelvin
+                                       : speciesCatalog.silicateChondriticSpecificHeatJoulesPerKilogramKelvin;
+    const double safeAmbientKelvin = std::max(ambientKelvin, 120.0);
+    const double landingTemperatureKelvin = std::max(safeAmbientKelvin, bolide.surfaceTemperatureKelvin);
+    const double surfaceImpactSpeedMetersPerSecond =
+        bolide.forecast.atmosphericEntryEvaluated ? std::max(bolide.forecast.surfaceImpactSpeedMetersPerSecond, 0.0)
+                                                  : std::max(bolide.forecast.impactSpeedMetersPerSecond, 0.0);
+    const double incomingVelocityLength = glm::length(bolide.impactVelocityWorldMetersPerSecond);
+    const glm::dvec3 surfaceImpactVelocityWorldMetersPerSecond =
+        (std::isfinite(incomingVelocityLength) && incomingVelocityLength > 1.0e-6)
+            ? ((bolide.impactVelocityWorldMetersPerSecond / incomingVelocityLength) * surfaceImpactSpeedMetersPerSecond)
+            : (-impactNormalUnit * surfaceImpactSpeedMetersPerSecond);
+
+    const double rawDiameterMeters =
+        std::max(bolide.forecast.projectileDiameterMeters, localBolideVoxelMinimumEdgeMeters);
+    const int baseSpanCells =
+        std::clamp<int>(static_cast<int>(std::ceil(rawDiameterMeters * depositedVoxelCellsPerMeter)), 1, 4);
+    const double cellAreaSquareMeters = depositedVoxelCellSizeMeters * depositedVoxelCellSizeMeters;
+    const double singleFootprintAreaSquareMeters =
+        static_cast<double>(baseSpanCells * baseSpanCells) * cellAreaSquareMeters;
+    constexpr double maximumSingleBoulderHeightMeters = 4.0;
+    const int tileSideCount =
+        (projectileVolumeCubicMeters / singleFootprintAreaSquareMeters) > maximumSingleBoulderHeightMeters
+            ? std::clamp<int>(static_cast<int>(std::ceil(
+                                  std::sqrt(projectileVolumeCubicMeters /
+                                            (singleFootprintAreaSquareMeters * maximumSingleBoulderHeightMeters)))),
+                              1, 8)
+            : 1;
+    const int spanCells = tileSideCount > 1 ? 4 : baseSpanCells;
+    const double tileFootprintAreaSquareMeters = static_cast<double>(spanCells * spanCells) * cellAreaSquareMeters;
+    const double totalFootprintAreaSquareMeters =
+        static_cast<double>(tileSideCount * tileSideCount) * tileFootprintAreaSquareMeters;
+    const double cellAddedHeightMeters = std::min(projectileVolumeCubicMeters / totalFootprintAreaSquareMeters,
+                                                  static_cast<double>(maximumDepositedColumnHeightMeters));
+    const double pieceVolumeCubicMeters = cellAddedHeightMeters * tileFootprintAreaSquareMeters;
+    const float voxelEdgeMeters = static_cast<float>(static_cast<double>(spanCells) * depositedVoxelCellSizeMeters);
+    const double effectiveSkinMeters = std::clamp(static_cast<double>(voxelEdgeMeters) / 6.0, 0.005, 0.15);
+    const double coolingCoefficient = (static_cast<double>(meteoriteProfile.radiativeEmissivity) *
+                                       stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth) /
+                                      (projectileDensityKilogramsPerCubicMeter *
+                                       std::max(specificHeatJoulesPerKilogramKelvin, 300.0) * effectiveSkinMeters);
+
+    const int totalCellsPerSide = tileSideCount * spanCells;
+    const std::int32_t originCellX = static_cast<std::int32_t>(std::floor(
+        impactChartMeters.x * depositedVoxelCellsPerMeter - 0.5 * static_cast<double>(totalCellsPerSide) + 0.5));
+    const std::int32_t originCellY = static_cast<std::int32_t>(std::floor(
+        impactChartMeters.y * depositedVoxelCellsPerMeter - 0.5 * static_cast<double>(totalCellsPerSide) + 0.5));
+
+    std::array<float, 16U> cellDeltas{};
+    for (int slot = 0; slot < spanCells * spanCells; ++slot) {
+        cellDeltas[static_cast<std::size_t>(slot)] = static_cast<float>(cellAddedHeightMeters);
+    }
+
+    boulders.reserve(static_cast<std::size_t>(tileSideCount * tileSideCount));
+    for (int tileY = 0; tileY < tileSideCount; ++tileY) {
+        for (int tileX = 0; tileX < tileSideCount; ++tileX) {
+            const std::int32_t baseCellX = originCellX + tileX * spanCells;
+            const std::int32_t baseCellY = originCellY + tileY * spanCells;
+            const glm::dvec2 tileCenterMeters =
+                computeDepositedVoxelFootprintCenterMeters(baseCellX, baseCellY, static_cast<std::uint8_t>(spanCells));
+            const glm::dvec3 tileDirectionUnit = computeChartPointUnitDirection(
+                chartAnchor.east, chartAnchor.up, chartAnchor.south, tileCenterMeters, safeRadiusMeters);
+            const glm::dvec3 tileWorldPositionMeters =
+                tileDirectionUnit * (safeRadiusMeters + bolide.groundElevationMeters + 0.5 * cellAddedHeightMeters);
+            boulders.push_back(ActiveBallisticEjectaVoxel{
+                .launchTimestamp = bolide.forecast.impactTimestamp,
+                .sourceImpactTimestamp = bolide.forecast.impactTimestamp,
+                .launchWorldPositionMeters = tileWorldPositionMeters,
+                .targetWorldPositionMeters = tileWorldPositionMeters,
+                .worldPositionMeters = tileWorldPositionMeters,
+                .worldVelocityMetersPerSecond = surfaceImpactVelocityWorldMetersPerSecond,
+                .chartUpUnit = chartAnchor.up,
+                .chartEastUnit = chartAnchor.east,
+                .chartSouthUnit = chartAnchor.south,
+                .voxelGridOrientation = bolide.voxelGridOrientation,
+                .voxelEdgeMeters = voxelEdgeMeters,
+                .densityKilogramsPerCubicMeter = static_cast<float>(projectileDensityKilogramsPerCubicMeter),
+                .specificHeatJoulesPerKilogramKelvin = static_cast<float>(specificHeatJoulesPerKilogramKelvin),
+                .radiativeEmissivity = meteoriteProfile.radiativeEmissivity,
+                .initialTemperatureKelvin = static_cast<float>(landingTemperatureKelvin),
+                .temperatureKelvin = static_cast<float>(landingTemperatureKelvin),
+                .ambientTemperatureKelvin = static_cast<float>(safeAmbientKelvin),
+                .radiativeCoolingRateCoefficient = coolingCoefficient,
+                .matteAlbedoRgb = meteoriteProfile.matteAlbedoRgb,
+                .flightDurationSeconds = 0.0,
+                .maximumLifetimeSeconds = 0.0,
+                .targetBaseCellX = baseCellX,
+                .targetBaseCellY = baseCellY,
+                .targetSpanCells = static_cast<std::uint8_t>(spanCells),
+                .targetCellAddedHeightMeters = cellDeltas,
+                .physicalVolumeCubicMeters = pieceVolumeCubicMeters,
+                .materialSeed = static_cast<std::uint32_t>(
+                    (bolide.forecast.eventIdentifier ^ static_cast<std::uint64_t>(tileY * 8 + tileX)) & 0xFFFFFFFFULL),
+                .pendingLocalCauseBatchIndex = bolideEntryBatchIndex,
+                .settled = true,
+                .isMacroStreamEvent = bolide.forecast.isMacroStreamEvent,
+            });
+        }
+    }
+    return boulders;
 }
 
 void applyCommittedBolideHistoryBindings(LiveBolideCraterLedger* mutableLedger,
@@ -236,23 +470,22 @@ glm::dvec3 evaluateIncomingBolideWorldPositionMeters(const ActiveIncomingBolide&
     if (!(remainingSeconds > 0.0)) {
         return bolide.impactGroundWorldPositionMeters;
     }
-    // Atmospherically decelerated ground-reaching bolides cannot be integrated backward with drag-free vacuum gravity
-    // (a low terminal speed would reverse below ground under -0.5*g*tau^2). Integrate the exact C^infinity monotonic
-    // braking velocity profile v(tau) = v_entry - (v_entry - v_terminal) * exp(-tau / tau_brake) along the approach ray
-    // so altitude stays strictly positive and monotonically decreasing across all tau > 0 while landing at v_terminal.
-    if (!bolide.forecast.airburstOccurred && bolide.forecast.atmosphericEntryEvaluated &&
-        bolide.forecast.surfaceImpactSpeedMetersPerSecond < 0.999 * bolide.forecast.impactSpeedMetersPerSecond) {
-        const double entrySpeed = std::max(bolide.forecast.impactSpeedMetersPerSecond, 1.0);
-        const double terminalSpeed = std::clamp(bolide.forecast.surfaceImpactSpeedMetersPerSecond, 10.0, entrySpeed);
+    // Atmospherically decelerated bolides (both ground-reaching and airbursting down to airburstAltitudeMeters)
+    // cannot be integrated backward with drag-free vacuum gravity. Integrate the exact C^infinity monotonic braking
+    // velocity profile v(tau) = v_entry - (v_entry - v_terminal) * exp(-tau / tau_brake) along the approach ray with
+    // physical scale-height deceleration timescale tau_brake = H / (v_char * sin(theta)) so altitude stays strictly
+    // positive and monotonically decreasing across all tau > 0 while terminating at v_terminal.
+    if (const AtmosphericBrakingProfile braking =
+            computeAtmosphericBrakingProfile(bolide, surfaceGravityMetersPerSecondSquared);
+        braking.active) {
         const double velocityLength = glm::length(bolide.impactVelocityWorldMetersPerSecond);
         const glm::dvec3 velocityDirection = velocityLength > 1.0e-6
                                                  ? (bolide.impactVelocityWorldMetersPerSecond / velocityLength)
                                                  : glm::dvec3{0.0, -1.0, 0.0};
-        constexpr double atmosphericBrakingTimescaleSeconds = 3.0;
-        const double brakingDecayFactor = -std::expm1(-remainingSeconds / atmosphericBrakingTimescaleSeconds);
-        const double travelDistanceMeters = entrySpeed * remainingSeconds - (entrySpeed - terminalSpeed) *
-                                                                                atmosphericBrakingTimescaleSeconds *
-                                                                                brakingDecayFactor;
+        const double brakingDecayFactor = -std::expm1(-remainingSeconds / braking.brakingTimescaleSeconds);
+        const double travelDistanceMeters = braking.entrySpeedMetersPerSecond * remainingSeconds -
+                                            (braking.entrySpeedMetersPerSecond - braking.terminalSpeedMetersPerSecond) *
+                                                braking.brakingTimescaleSeconds * brakingDecayFactor;
         return bolide.impactGroundWorldPositionMeters - velocityDirection * travelDistanceMeters;
     }
     const double safeGravity = std::max(surfaceGravityMetersPerSecondSquared, 0.0);
@@ -344,6 +577,8 @@ void activateIncomingBolideForForecast(LiveSurfaceBolideSystem& system, const Up
     const double leadTimeSeconds =
         std::max(0.0, bolideTimestampDifferenceSeconds(forecast.impactTimestamp, system.currentTimestamp));
     const double clampedAtmosphericPressureScale = std::max(atmosphericPressureScale, 0.0);
+    const double resolvedScaleHeightMeters =
+        resolveSafeAtmosphericScaleHeightMeters(forecast.atmosphericScaleHeightMeters);
     const BolideMeteoriteProfile meteoriteProfile =
         describeBolideMeteoriteProfile(resolveEffectiveBolideMeteoriteClass(forecast));
 
@@ -356,9 +591,9 @@ void activateIncomingBolideForForecast(LiveSurfaceBolideSystem& system, const Up
         .spinRateRadiansPerSecond = 0.0,
         .voxelGridOrientation = gridWorldOrientation,
         .groundElevationMeters = groundElevationMeters,
-        .surfaceTemperatureKelvin = evaluateApproachHeatingTemperatureKelvin(
-            leadTimeSeconds, forecast.impactSpeedMetersPerSecond, clampedAtmosphericPressureScale),
+        .surfaceTemperatureKelvin = bolideSpaceEquilibriumTemperatureKelvin,
         .atmosphericPressureScale = clampedAtmosphericPressureScale,
+        .atmosphericScaleHeightMeters = resolvedScaleHeightMeters,
         .voxelMatteAlbedoRgb = meteoriteProfile.matteAlbedoRgb,
         .clusterVoxels =
             buildBolideClusterVoxels(system.planetSeed ^ forecast.eventIdentifier, forecast.projectileDiameterMeters),
@@ -367,6 +602,14 @@ void activateIncomingBolideForForecast(LiveSurfaceBolideSystem& system, const Up
     };
     entry.currentWorldPositionMeters = evaluateIncomingBolideWorldPositionMeters(
         entry, system.currentTimestamp, system.surfaceGravityMetersPerSecondSquared);
+    const double altitudeAboveGroundMeters = std::max(
+        0.0, glm::length(entry.currentWorldPositionMeters) - (system.planetRadiusMeters + entry.groundElevationMeters));
+    const double instantaneousSpeedMetersPerSecond = evaluateIncomingBolideInstantaneousSpeedMetersPerSecond(
+        entry, leadTimeSeconds, system.surfaceGravityMetersPerSecondSquared);
+    entry.surfaceTemperatureKelvin = evaluateApproachHeatingTemperatureKelvin(
+        altitudeAboveGroundMeters, instantaneousSpeedMetersPerSecond, entry.atmosphericPressureScale,
+        entry.atmosphericScaleHeightMeters, system.surfaceGravityMetersPerSecondSquared,
+        static_cast<double>(meteoriteProfile.radiativeEmissivity));
     system.incomingBolides.push_back(std::move(entry));
     ++system.visualRevision;
 }
@@ -503,6 +746,7 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
         return std::nullopt;
     };
 
+    std::vector<ActiveBallisticEjectaVoxel> newlyLandedLiquidMeteorites;
     for (std::size_t incomingIndex = 0U; incomingIndex < system.incomingBolides.size(); ++incomingIndex) {
         auto& bolide = system.incomingBolides[incomingIndex];
         if (bolide.impacted) {
@@ -510,11 +754,26 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
         }
         const double remainingSeconds =
             bolideTimestampDifferenceSeconds(bolide.forecast.impactTimestamp, system.currentTimestamp);
+        if (defaultTarget.surfaceAtmosphericDensityKilogramsPerCubicMeter > 0.0 &&
+            std::isfinite(defaultTarget.atmosphericScaleHeightMeters) &&
+            defaultTarget.atmosphericScaleHeightMeters > 0.0 && !(bolide.forecast.atmosphericScaleHeightMeters > 0.0)) {
+            bolide.atmosphericScaleHeightMeters =
+                resolveSafeAtmosphericScaleHeightMeters(defaultTarget.atmosphericScaleHeightMeters);
+        }
+        bolide.atmosphericPressureScale = std::max(atmosphericPressureScale, 0.0);
         bolide.currentWorldPositionMeters = evaluateIncomingBolideWorldPositionMeters(
             bolide, system.currentTimestamp, system.surfaceGravityMetersPerSecondSquared);
-        bolide.atmosphericPressureScale = std::max(atmosphericPressureScale, 0.0);
+        const double altitudeAboveGroundMeters =
+            std::max(0.0, glm::length(bolide.currentWorldPositionMeters) -
+                              (system.planetRadiusMeters + bolide.groundElevationMeters));
+        const double instantaneousSpeedMetersPerSecond = evaluateIncomingBolideInstantaneousSpeedMetersPerSecond(
+            bolide, remainingSeconds, system.surfaceGravityMetersPerSecondSquared);
+        const BolideMeteoriteProfile activeMeteoriteProfile =
+            describeBolideMeteoriteProfile(resolveEffectiveBolideMeteoriteClass(bolide.forecast));
         bolide.surfaceTemperatureKelvin = evaluateApproachHeatingTemperatureKelvin(
-            remainingSeconds, bolide.forecast.impactSpeedMetersPerSecond, bolide.atmosphericPressureScale);
+            altitudeAboveGroundMeters, instantaneousSpeedMetersPerSecond, bolide.atmosphericPressureScale,
+            bolide.atmosphericScaleHeightMeters, system.surfaceGravityMetersPerSecondSquared,
+            static_cast<double>(activeMeteoriteProfile.radiativeEmissivity));
 
         if (remainingSeconds <= 0.0) {
             bolide.impacted = true;
@@ -592,8 +851,7 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
                 !airburstOccurred && bolide.forecast.atmosphericEntryEvaluated &&
                 bolide.forecast.surfaceImpactSpeedMetersPerSecond <
                     simulation::crustalImpacts::minimumCrateringSurfaceSpeedMetersPerSecond;
-            const bool nonCrateringSolidFall = !airburstOccurred && !hitMobileLiquidSurface &&
-                                               bolide.forecast.hitsSolidCrust &&
+            const bool nonCrateringSolidFall = !airburstOccurred && bolide.forecast.hitsSolidCrust &&
                                                !(bolide.forecast.predictedCrater.rimRadiusMeters > 0.0f);
 
             const double authoritativeSurfaceKineticEnergy =
@@ -686,7 +944,37 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
             }
             outcome.newlyImpactedEvents.push_back(std::move(impactRecord));
 
-            if (airburstOccurred || brakedSubHypervelocityFall || nonCrateringSolidFall) {
+            if (airburstOccurred) {
+                // Airbursts disintegrate aloft without excavating solid crustal ejecta boulders.
+                continue;
+            }
+            if (hitMobileLiquidSurface) {
+                if (brakedSubHypervelocityFall || nonCrateringSolidFall) {
+                    // Conserve 100% of surviving braked/non-cratering meteorite mass, volume, enthalpy, and velocity
+                    // through the mobile-liquid surface-flow absorption path (with solid ledger fallback when no
+                    // resident wet flow tile covers the landing cell).
+                    auto survivingMeteoriteBoulders = buildSurvivingMeteoriteDepositedBoulders(
+                        bolide, system.planetRadiusMeters, ambientKelvin, speciesCatalog, bolideEntryBatchIndex);
+                    for (auto& meteoriteBoulder : survivingMeteoriteBoulders) {
+                        meteoriteBoulder.pendingLiquidAbsorption = true;
+                        meteoriteBoulder.settled = false;
+                        newlyLandedLiquidMeteorites.push_back(std::move(meteoriteBoulder));
+                    }
+                }
+                // Hypervelocity liquid-ocean/magma-ocean impacts respond via the hydrodynamic splash wave injector
+                // rather than excavating solid crustal ejecta boulders.
+                continue;
+            }
+            if (brakedSubHypervelocityFall || nonCrateringSolidFall) {
+                // Conserve surviving solid meteorite mass directly at the landing cell without fabricating a
+                // hypervelocity impact crater or ballistic ejecta curtain.
+                const auto survivingMeteoriteBoulders = buildSurvivingMeteoriteDepositedBoulders(
+                    bolide, system.planetRadiusMeters, ambientKelvin, speciesCatalog, bolideEntryBatchIndex);
+                for (const ActiveBallisticEjectaVoxel& meteoriteBoulder : survivingMeteoriteBoulders) {
+                    if (auto depositError = commitDepositedEjectaVoxel(meteoriteBoulder); depositError) {
+                        return abortMandatoryWrite(std::move(*depositError));
+                    }
+                }
                 continue;
             }
 
@@ -866,6 +1154,32 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
                 ejecta.settled = true;
             }
         }
+    }
+
+    for (auto& meteoriteBoulder : newlyLandedLiquidMeteorites) {
+        const std::size_t ejectaIndex = system.ejectaVoxels.size();
+        const double targetLength = glm::length(meteoriteBoulder.targetWorldPositionMeters);
+        const glm::dvec3 landingDirectionUnit = (std::isfinite(targetLength) && targetLength > 1.0e-6)
+                                                    ? (meteoriteBoulder.targetWorldPositionMeters / targetLength)
+                                                    : meteoriteBoulder.chartUpUnit;
+        const double volumeCubicMeters = readBallisticEjectaPhysicalVolumeCubicMeters(meteoriteBoulder);
+        const double densityKilogramsPerCubicMeter =
+            std::max(static_cast<double>(meteoriteBoulder.densityKilogramsPerCubicMeter), 500.0);
+        meteoriteBoulder.pendingLiquidAbsorption = true;
+        meteoriteBoulder.settled = false;
+        outcome.landedIntoLiquidEjecta.push_back(LandedLiquidEjectaPacket{
+            .ejectaVoxelIndex = ejectaIndex,
+            .landingDirectionUnit = landingDirectionUnit,
+            .impactVelocityWorldMetersPerSecond = meteoriteBoulder.worldVelocityMetersPerSecond,
+            .volumeCubicMeters = volumeCubicMeters,
+            .massKilograms = volumeCubicMeters * densityKilogramsPerCubicMeter,
+            .temperatureKelvin = static_cast<double>(meteoriteBoulder.temperatureKelvin),
+            .specificHeatJoulesPerKilogramKelvin =
+                static_cast<double>(meteoriteBoulder.specificHeatJoulesPerKilogramKelvin),
+            .densityKilogramsPerCubicMeter = densityKilogramsPerCubicMeter,
+            .impactSpeedMetersPerSecond = glm::length(meteoriteBoulder.worldVelocityMetersPerSecond),
+        });
+        system.ejectaVoxels.push_back(std::move(meteoriteBoulder));
     }
 
     // When a direct CausalHistoryLedger is supplied, commit the prepared batch atomically BEFORE finalizing state so

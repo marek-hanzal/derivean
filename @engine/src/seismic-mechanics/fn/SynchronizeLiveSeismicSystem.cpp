@@ -16,34 +16,45 @@ void settleAirborneRockfallBouldersIntoLedger(LiveSeismicSystem& system,
     if (!system.seismicLedger && system.rockfallBoulders.empty()) {
         return;
     }
-    auto updated = system.seismicLedger ? std::make_shared<LiveSeismicLedger>(*system.seismicLedger)
-                                        : std::make_shared<LiveSeismicLedger>();
+    std::shared_ptr<LiveSeismicLedger> updated;
+    const auto ensureUpdatedLedger = [&]() -> LiveSeismicLedger& {
+        if (!updated) {
+            updated = system.seismicLedger ? std::make_shared<LiveSeismicLedger>(*system.seismicLedger)
+                                           : std::make_shared<LiveSeismicLedger>();
+        }
+        return *updated;
+    };
     LiveSeismicStepOutcome localOutcome{};
     LiveSeismicStepOutcome& targetOutcome = settledOutcomeOut != nullptr ? *settledOutcomeOut : localOutcome;
     bool settledAnyBoulder = false;
     std::uint32_t depositionSequence = 0U;
     for (const auto& boulder : system.rockfallBoulders) {
-        if (!boulder.settled) {
-            auto committedBoulder = commitLandedRockfallBoulderIntoLedgerWithBatch(
-                *updated, boulder, system.planetRadiusMeters, &targetOutcome.pendingHistoryEvents,
-                system.sourceRunIdentity, ++depositionSequence);
-            if (!committedBoulder) {
-                targetOutcome.mandatoryWriteFailed = true;
-                targetOutcome.historyCommitError = std::move(committedBoulder.error());
-                targetOutcome.pendingHistoryEvents.clear();
-                targetOutcome.pendingHistoryBindings.clear();
-                return;
-            }
-            if (committedBoulder->emittedHistoryEvent) {
-                targetOutcome.pendingHistoryBindings.push_back(LiveSeismicHistoryBinding{
-                    .targetKind = LiveSeismicHistoryBindingTargetKind::DepositedTalusPatch,
-                    .batchEntryIndex = committedBoulder->historyBatchIndex,
-                    .causeBatchEntryIndex = boulder.pendingLocalCauseBatchIndex,
-                    .targetIndex = committedBoulder->patchIndex,
-                });
-            }
-            settledAnyBoulder = true;
+        if (boulder.settled) {
+            continue;
         }
+        if (boulder.pendingLiquidAbsorption && settledOutcomeOut != nullptr) {
+            targetOutcome.landedIntoLiquidRockfallBoulders.push_back(buildLandedLiquidRockfallBoulderPacket(boulder));
+            continue;
+        }
+        auto committedBoulder = commitLandedRockfallBoulderIntoLedgerWithBatch(
+            ensureUpdatedLedger(), boulder, system.planetRadiusMeters, &targetOutcome.pendingHistoryEvents,
+            system.sourceRunIdentity, ++depositionSequence);
+        if (!committedBoulder) {
+            targetOutcome.mandatoryWriteFailed = true;
+            targetOutcome.historyCommitError = std::move(committedBoulder.error());
+            targetOutcome.pendingHistoryEvents.clear();
+            targetOutcome.pendingHistoryBindings.clear();
+            return;
+        }
+        if (committedBoulder->emittedHistoryEvent) {
+            targetOutcome.pendingHistoryBindings.push_back(LiveSeismicHistoryBinding{
+                .targetKind = LiveSeismicHistoryBindingTargetKind::DepositedTalusPatch,
+                .batchEntryIndex = committedBoulder->historyBatchIndex,
+                .causeBatchEntryIndex = boulder.pendingLocalCauseBatchIndex,
+                .targetIndex = committedBoulder->patchIndex,
+            });
+        }
+        settledAnyBoulder = true;
     }
     if (system.historyLedger != nullptr && !targetOutcome.pendingHistoryEvents.empty()) {
         auto committed =
@@ -56,23 +67,27 @@ void settleAirborneRockfallBouldersIntoLedger(LiveSeismicSystem& system,
             return;
         }
         targetOutcome.skippedOptionalHistoryEventCount += committed->skippedOptionalEventCount;
+        auto& ledger = ensureUpdatedLedger();
         if (settledAnyBoulder) {
-            ++updated->ledgerRevision;
+            ++ledger.ledgerRevision;
             targetOutcome.seismicLedgerChanged = true;
         }
-        updated->currentTimestamp = safeTimestamp;
+        ledger.currentTimestamp = safeTimestamp;
         system.seismicLedger = std::move(updated);
         bindCommittedLiveSeismicHistoryIdentifiers(system, targetOutcome, *committed);
         targetOutcome.pendingHistoryEvents.clear();
         targetOutcome.pendingHistoryBindings.clear();
         return;
     }
-    if (settledAnyBoulder) {
-        ++updated->ledgerRevision;
-        targetOutcome.seismicLedgerChanged = true;
+    if (system.seismicLedger || settledAnyBoulder) {
+        auto& ledger = ensureUpdatedLedger();
+        if (settledAnyBoulder) {
+            ++ledger.ledgerRevision;
+            targetOutcome.seismicLedgerChanged = true;
+        }
+        ledger.currentTimestamp = safeTimestamp;
+        system.seismicLedger = std::move(updated);
     }
-    updated->currentTimestamp = safeTimestamp;
-    system.seismicLedger = std::move(updated);
 }
 
 } // namespace
@@ -147,6 +162,9 @@ void registerSeismicWaveEvent(LiveSeismicSystem& system, const SeismicWaveEvent&
 void registerVolumetricPlumeTrack(LiveSeismicSystem& system, std::uint64_t eventIdentifier,
                                   const surfaceBolides::ExactBolideTimestamp& spawnTimestamp,
                                   const VolumetricPlumeInstance& instance) {
+    if (!(instance.totalLifetimeSeconds > 0.0f) || !(instance.dustDensityScale > 0.0f)) {
+        return;
+    }
     if (system.activePlumes.size() >= maximumActiveVolumetricPlumes) {
         system.activePlumes.erase(system.activePlumes.begin());
     }

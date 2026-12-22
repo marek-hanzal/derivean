@@ -1,4 +1,4 @@
-// Cohesive coupled implicit Backward-Euler two-layer bulk+skin thermal cell solver (~285 lines): closed-form
+// Cohesive coupled implicit Backward-Euler two-layer bulk+skin thermal cell solver (286 lines): closed-form
 // piecewise-linear bulk inverse plus fast monotone Newton with safeguarded bracket fallback.
 #include "surface-flow-patch/fn/SolveTwoLayerThermalCell.hpp"
 
@@ -64,11 +64,13 @@ CoupledTwoLayerThermalResult solveCoupledTwoLayerCellTemperatures(
     const SurfaceFlowCellState& cell, double bulkMassKilograms, double skinMassKilograms, double areaSquareMeters,
     double substepSeconds, double bulkInitialEnergyJoules, double skinInitialEnergyJoules,
     double exchangeConductanceWattsPerSquareMeterKelvin, double spaceTemperatureKelvin,
-    double initialBulkTemperatureKelvin, double initialSkinTemperatureKelvin) noexcept {
+    double initialBulkTemperatureKelvin, double initialSkinTemperatureKelvin,
+    double greenhouseBlanketingFactor) noexcept {
     const double areaStep = areaSquareMeters * substepSeconds;
-    const double radiationCoefficient = std::max(0.0, cell.surfaceEmissivity) *
-                                        simulation::material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth *
-                                        areaStep;
+    const double effectiveEmissivity =
+        computeEffectiveRadiativeEmissivity(cell.surfaceEmissivity, greenhouseBlanketingFactor);
+    const double radiationCoefficient =
+        effectiveEmissivity * simulation::material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth * areaStep;
     const double substrateConductanceEnergy =
         std::max(0.0, cell.substrateConductanceWattsPerSquareMeterKelvin) * areaStep;
     const double exchangeConductanceEnergy = std::max(0.0, exchangeConductanceWattsPerSquareMeterKelvin) * areaStep;

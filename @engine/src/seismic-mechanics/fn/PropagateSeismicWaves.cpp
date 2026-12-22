@@ -1,3 +1,5 @@
+// Cohesive causal seismic P, S, and Rayleigh wave propagator (254 lines): evaluates exact Aki & Richards (2002)
+// body/surface wave arrival times and Berlage wavelets with strict zero-shear suppression in liquid substrates.
 #include "seismic-mechanics/fn/PropagateSeismicWaves.hpp"
 
 #include "seismic-mechanics/constant/SeismicMechanicsConstants.hpp"
@@ -6,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <glm/geometric.hpp>
+#include <limits>
 #include <numbers>
 
 namespace derivean::engine::seismicMechanics {
@@ -59,13 +62,22 @@ SeismicWaveArrivalTimesSeconds computeSeismicWaveArrivalTimesSeconds(const Seism
     const double safeEpicentral = std::max(epicentralDistanceMeters, 0.0);
     const double hypocentralDistanceMeters = std::hypot(safeEpicentral, std::max(waveEvent.hypocenterDepthMeters, 0.0));
     const double safePrimarySpeed = std::max(waveEvent.primaryWaveSpeedMetersPerSecond, 500.0);
-    const double safeShearSpeed = std::clamp(waveEvent.shearWaveSpeedMetersPerSecond, 300.0, 0.99 * safePrimarySpeed);
+    // Fluids (shear modulus G = 0 => v_S <= 0) support compressional P-waves only: never clamp v_S or v_R upward.
+    const bool supportsShearWaves =
+        std::isfinite(waveEvent.shearWaveSpeedMetersPerSecond) && waveEvent.shearWaveSpeedMetersPerSecond > 1.0e-3;
+    const bool supportsRayleighWaves = supportsShearWaves &&
+                                       std::isfinite(waveEvent.rayleighWaveSpeedMetersPerSecond) &&
+                                       waveEvent.rayleighWaveSpeedMetersPerSecond > 1.0e-3;
+    const double safeShearSpeed =
+        supportsShearWaves ? std::min(waveEvent.shearWaveSpeedMetersPerSecond, 0.99 * safePrimarySpeed) : 0.0;
     const double safeRayleighSpeed =
-        std::clamp(waveEvent.rayleighWaveSpeedMetersPerSecond, 250.0, 0.99 * safeShearSpeed);
+        supportsRayleighWaves ? std::min(waveEvent.rayleighWaveSpeedMetersPerSecond, 0.99 * safeShearSpeed) : 0.0;
     return SeismicWaveArrivalTimesSeconds{
         .primaryWaveSeconds = hypocentralDistanceMeters / safePrimarySpeed,
-        .shearWaveSeconds = hypocentralDistanceMeters / safeShearSpeed,
-        .rayleighWaveSeconds = hypocentralDistanceMeters / safeRayleighSpeed,
+        .shearWaveSeconds =
+            supportsShearWaves ? (hypocentralDistanceMeters / safeShearSpeed) : std::numeric_limits<double>::infinity(),
+        .rayleighWaveSeconds = supportsRayleighWaves ? (hypocentralDistanceMeters / safeRayleighSpeed)
+                                                     : std::numeric_limits<double>::infinity(),
     };
 }
 
@@ -96,11 +108,24 @@ SeismicGroundMotionSample evaluateSingleSeismicWaveMotion(const SeismicWaveEvent
     const double hypocentralDistanceMeters =
         std::hypot(epicentralDistanceMeters, std::max(waveEvent.hypocenterDepthMeters, 5.0));
 
+    const double safePrimarySpeed = std::max(waveEvent.primaryWaveSpeedMetersPerSecond, 500.0);
+    const bool supportsShearWaves =
+        std::isfinite(waveEvent.shearWaveSpeedMetersPerSecond) && waveEvent.shearWaveSpeedMetersPerSecond > 1.0e-3;
+    const bool supportsRayleighWaves = supportsShearWaves &&
+                                       std::isfinite(waveEvent.rayleighWaveSpeedMetersPerSecond) &&
+                                       waveEvent.rayleighWaveSpeedMetersPerSecond > 1.0e-3;
+    const double speedShear =
+        supportsShearWaves ? std::min(waveEvent.shearWaveSpeedMetersPerSecond, 0.99 * safePrimarySpeed) : 0.0;
+    const double speedRayleigh =
+        supportsRayleighWaves ? std::min(waveEvent.rayleighWaveSpeedMetersPerSecond, 0.99 * speedShear) : 0.0;
+
     const SeismicWaveArrivalTimesSeconds arrivals =
         computeSeismicWaveArrivalTimesSeconds(waveEvent, epicentralDistanceMeters);
     sample.primaryWaveArrived = elapsedSeconds >= arrivals.primaryWaveSeconds;
-    sample.shearWaveArrived = elapsedSeconds >= arrivals.shearWaveSeconds;
-    sample.rayleighWaveArrived = elapsedSeconds >= arrivals.rayleighWaveSeconds;
+    sample.shearWaveArrived =
+        supportsShearWaves && std::isfinite(arrivals.shearWaveSeconds) && elapsedSeconds >= arrivals.shearWaveSeconds;
+    sample.rayleighWaveArrived = supportsRayleighWaves && std::isfinite(arrivals.rayleighWaveSeconds) &&
+                                 elapsedSeconds >= arrivals.rayleighWaveSeconds;
     if (!sample.primaryWaveArrived) {
         return sample;
     }
@@ -143,7 +168,7 @@ SeismicGroundMotionSample evaluateSingleSeismicWaveMotion(const SeismicWaveEvent
     const double physicalDisplacementCeilingMeters =
         std::max(1.0, 4.0 * std::max(waveEvent.coseismicVerticalOffsetMeters, 0.25));
     if (sample.primaryWaveArrived) {
-        const double speedPrimary = std::max(waveEvent.primaryWaveSpeedMetersPerSecond, 500.0);
+        const double speedPrimary = safePrimarySpeed;
         const double anelasticDecay = std::exp(-std::numbers::pi * dominantFrequency * arrivals.primaryWaveSeconds /
                                                std::max(waveEvent.qualityFactorPrimary, 20.0));
         const double rawAmplitude = (0.52 * waveEvent.seismicMomentNewtonMeters) /
@@ -157,8 +182,8 @@ SeismicGroundMotionSample evaluateSingleSeismicWaveMotion(const SeismicWaveEvent
     }
 
     // 2. Secondary (shear S) wave: ~1.73x slower than P, stronger transverse amplitude, 1/r spreading.
+    // Strictly suppressed in zero-shear-modulus liquids (supportsShearWaves == false).
     if (sample.shearWaveArrived) {
-        const double speedShear = std::max(waveEvent.shearWaveSpeedMetersPerSecond, 300.0);
         const double anelasticDecay = std::exp(-std::numbers::pi * dominantFrequency * arrivals.shearWaveSeconds /
                                                std::max(waveEvent.qualityFactorShear, 20.0));
         const double rawAmplitude = (0.63 * waveEvent.seismicMomentNewtonMeters) /
@@ -172,8 +197,8 @@ SeismicGroundMotionSample evaluateSingleSeismicWaveMotion(const SeismicWaveEvent
     }
 
     // 3. Rayleigh surface wave: slowest, 1/sqrt(r) cylindrical spreading, retrograde elliptical radial+vertical orbit.
+    // Strictly suppressed in zero-shear-modulus liquids (supportsRayleighWaves == false).
     if (sample.rayleighWaveArrived) {
-        const double speedRayleigh = std::max(waveEvent.rayleighWaveSpeedMetersPerSecond, 250.0);
         const double rayleighFrequency = 0.65 * dominantFrequency;
         const double anelasticDecay = std::exp(-std::numbers::pi * rayleighFrequency * arrivals.rayleighWaveSeconds /
                                                std::max(waveEvent.qualityFactorRayleigh, 20.0));
@@ -196,8 +221,8 @@ SeismicGroundMotionSample evaluateSingleSeismicWaveMotion(const SeismicWaveEvent
 
     sample.peakGroundAccelerationMetersPerSecondSquared = glm::length(sample.accelerationChartMetersPerSecondSquared);
     sample.peakGroundVelocityMetersPerSecond = glm::length(sample.velocityChartMetersPerSecond);
-    sample.dynamicShearStressPascals = safeDensity * std::max(waveEvent.shearWaveSpeedMetersPerSecond, 300.0) *
-                                       sample.peakGroundVelocityMetersPerSecond;
+    sample.dynamicShearStressPascals =
+        supportsShearWaves ? (safeDensity * speedShear * sample.peakGroundVelocityMetersPerSecond) : 0.0;
     return sample;
 }
 

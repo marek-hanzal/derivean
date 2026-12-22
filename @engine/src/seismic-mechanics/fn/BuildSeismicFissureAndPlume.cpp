@@ -1,4 +1,4 @@
-// Cohesive coseismic fissure, donor-backed melt withdrawal/rollback, and volumetric plume builder (296 lines):
+// Cohesive coseismic fissure, donor-backed melt withdrawal/rollback, and volumetric plume builder (325 lines):
 // derives fissure geometry, physical peak temperatures, and orthonormal east/up/south plume boxes.
 #include "seismic-mechanics/fn/TriggerCoseismicFissureAndRockfall.hpp"
 
@@ -195,8 +195,10 @@ PersistentSeismicFissureEdit buildBrittleSeismicFissureEdit(
         const double meltSpecificHeat = hasConservedTransaction
                                             ? conservedMeltTransaction->specificHeatJoulesPerKilogramKelvin
                                             : meltAvailability.specificHeatJoulesPerKilogramKelvin;
+        // Exact Stefan-Boltzmann radiative cooling rate k = (epsilon * sigma) / (rho * c_p * d) for
+        // dT/dt = -k * (T^4 - T_amb^4), matching evaluateRadiativelyCooledTemperatureKelvin identically.
         radiativeCoolingRate =
-            (3.0 * meltAvailability.thermalEmissivity *
+            (meltAvailability.thermalEmissivity *
              surfaceBolides::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth) /
             (std::max(meltDensity, 1000.0) * std::max(meltSpecificHeat, 300.0) * effectiveCrustMeters);
     }
@@ -280,6 +282,18 @@ VolumetricPlumeInstance buildFissureVolumetricPlumeInstance(const PersistentSeis
                                                             const glm::dvec3& groundWorldPositionMeters,
                                                             double surfaceGravityMetersPerSecondSquared,
                                                             double atmosphericPressureScale) noexcept {
+    // Suspended fissure rock dust requires atmospheric gas drag above sub-millibar ballistic settling
+    // (atmosphericDustSuspensionFactor > minimumAtmosphericDustSuspensionFactor); genuine magmatic degassing vapor
+    // remains active even in vacuum when emergent melt is present.
+    const double safePressureScale =
+        std::isfinite(atmosphericPressureScale) ? std::max(atmosphericPressureScale, 0.0) : 0.0;
+    const double normalizedSuspensionFactor = computeNormalizedAtmosphericDustSuspensionFactor(safePressureScale);
+    if (!fissure.hasEmergentMelt && !(normalizedSuspensionFactor > 0.0)) {
+        return VolumetricPlumeInstance{};
+    }
+    const float lifetimeSeconds = fissure.hasEmergentMelt ? 8.5f : static_cast<float>(5.0 * normalizedSuspensionFactor);
+    const float densityScale = fissure.hasEmergentMelt ? static_cast<float>(0.85 + 0.20 * normalizedSuspensionFactor)
+                                                       : static_cast<float>(0.85 * normalizedSuspensionFactor);
     // crossAxisUnit = cross(centerDirectionUnit, strikeAxisUnit) = cross(up, east) = -south,
     // so localSouthUnit = -crossAxisUnit guarantees right-handed det(east, up, south) == +1.
     return VolumetricPlumeInstance{
@@ -289,15 +303,15 @@ VolumetricPlumeInstance buildFissureVolumetricPlumeInstance(const PersistentSeis
         .localSouthUnit = -fissure.crossAxisUnit,
         .plumeKind = VolumetricPlumeKind::FissureDustAndVapor,
         .elapsedAgeSeconds = 0.0f,
-        .totalLifetimeSeconds = fissure.hasEmergentMelt ? 8.5f : 5.0f,
+        .totalLifetimeSeconds = lifetimeSeconds,
         .characteristicRadiusMeters = static_cast<float>(fissure.halfLengthMeters),
         .characteristicHeightMeters = static_cast<float>(std::clamp(0.45 * fissure.halfLengthMeters, 6.0, 18.0)),
         .peakTemperatureKelvin =
             fissure.hasEmergentMelt ? static_cast<float>(fissure.emergentMeltInitialTemperatureKelvin) : 0.0f,
         .surfaceGravityMetersPerSecondSquared =
             static_cast<float>(std::clamp(surfaceGravityMetersPerSecondSquared, 0.5, 50.0)),
-        .atmosphericPressureScale = static_cast<float>(std::max(atmosphericPressureScale, 0.0)),
-        .dustDensityScale = fissure.hasEmergentMelt ? 1.05f : 0.85f,
+        .atmosphericPressureScale = static_cast<float>(safePressureScale),
+        .dustDensityScale = densityScale,
         .emergentMeltGlowTemperatureKelvin =
             fissure.hasEmergentMelt ? static_cast<float>(fissure.emergentMeltInitialTemperatureKelvin) : 0.0f,
         .dustMatteAlbedoRgb =

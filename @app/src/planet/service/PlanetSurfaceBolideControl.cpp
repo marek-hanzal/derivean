@@ -1,4 +1,4 @@
-// Cohesive PlanetControl live bolide controller (~392 lines): owns deterministic upcoming bolide forecast caching,
+// Cohesive PlanetControl live bolide controller (392 lines): owns deterministic upcoming bolide forecast caching,
 // observer-horizon-gated 3D bolide/ejecta stepping, crater ledger synchronization, and T-30s Watch Impact landing.
 #include "planet/service/PlanetControl.hpp"
 
@@ -156,8 +156,7 @@ PlanetControl::Result PlanetControl::advanceLiveBolideStateForStep(const engine:
         synchronizeLiveBolideState(snapshot);
     }
     const ExactBolideTimestamp targetTimestamp = computeEffectiveBolideTimestamp(snapshot);
-    const double atmosphericPressureScale =
-        cachedSurfaceMap_ ? cachedSurfaceMap_->surfaceAtmosphericPressureScale : 0.0;
+    const double atmosphericPressureScale = readSnapshotAtmosphericPressureScale(snapshot);
     const glm::dvec3 observerDirectionUnit =
         surfaceGroundDirection(surface_.explorer, snapshot.reference.meanSurfaceRadiusMeters);
     const double radiusMeters = std::max(snapshot.reference.meanSurfaceRadiusMeters, 1.0);
@@ -378,8 +377,7 @@ PlanetControl::Result PlanetControl::watchUpcomingBolideImpact(const UpcomingBol
         synchronizeLiveBolideState(*status.snapshot);
         if (liveBolideSystem_) {
             liveBolideSystem_->forcedWatchEventIdentifier = forecast.eventIdentifier;
-            const double atmosphericPressureScale =
-                cachedSurfaceMap_ ? cachedSurfaceMap_->surfaceAtmosphericPressureScale : 0.0;
+            const double atmosphericPressureScale = readSnapshotAtmosphericPressureScale(*status.snapshot);
             activateIncomingBolideForForecast(*liveBolideSystem_, forecast, *surface_.relief, atmosphericPressureScale);
         }
         refreshUpcomingBolideForecast(*status.snapshot, status.configuration.seed);

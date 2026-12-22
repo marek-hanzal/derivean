@@ -1,4 +1,4 @@
-// Cohesive ballistic ejecta launch & pre-targeted 0.25 m grid repose scheduler (~685 lines): samples Maxwell (1977)
+// Cohesive ballistic ejecta launch & pre-targeted 0.25 m grid repose scheduler (699 lines): samples Maxwell (1977)
 // excavation curtain launch delays, Housen & Holsapple (2011) oblique size-correlated ejecta velocities, Maxwell
 // Z-model stratigraphic materials/temperatures, dry granular angle-of-repose talus targets in arrival order, and exact
 // closed-form gravity parabolas with 0.000000 m landing snap and zero flight-time terrain queries.
@@ -155,19 +155,24 @@ struct StratigraphicEjectaMaterial {
     double secondaryTemperatureKelvin = safeAmbientKelvin;
 
     if (normalizedLaunchRadius < 0.40) {
-        // Deep shocked core: dark glassy incandescent impact melt (1,500-2,350 K) + meteorite projectile chunks.
+        // Deep shocked core: dark glassy incandescent impact melt (1,500-2,350 K, scaling cleanly above ambient on hot
+        // worlds) + meteorite projectile chunks.
         const double coreDepthProgress = std::clamp(1.0 - normalizedLaunchRadius / 0.40, 0.0, 1.0);
         const double coreFloorKelvin = std::max(1'500.0, safeAmbientKelvin);
+        const double coreMinimumCeilingKelvin = coreFloorKelvin + 100.0;
+        const double coreUpperBoundKelvin =
+            std::max(coreMinimumCeilingKelvin, std::max(2'350.0, safeAmbientKelvin + 450.0));
         const double coreCeilingKelvin =
-            std::clamp(std::max(peakShockKelvin, 1'850.0), coreFloorKelvin + 100.0, 2'350.0);
+            std::clamp(std::max(peakShockKelvin, 1'850.0), coreMinimumCeilingKelvin, coreUpperBoundKelvin);
         const double rawCoreKelvin =
             (coreFloorKelvin + (coreCeilingKelvin - coreFloorKelvin) * std::pow(coreDepthProgress, 0.65)) *
             (0.94 + 0.12 * temperatureRoll);
-        initialTemperatureKelvin = std::clamp(rawCoreKelvin, coreFloorKelvin, 2'350.0);
+        initialTemperatureKelvin = std::clamp(rawCoreKelvin, coreFloorKelvin, coreUpperBoundKelvin);
         projectileOriginProbability = 0.48;
         targetZoneAlbedo = darkGlassMeltAlbedo;
         secondaryAlbedo = tintedMeteoriteAlbedo;
-        secondaryTemperatureKelvin = std::clamp(initialTemperatureKelvin * 0.88, safeAmbientKelvin, 2'350.0);
+        secondaryTemperatureKelvin =
+            std::clamp(initialTemperatureKelvin * 0.88, safeAmbientKelvin, coreUpperBoundKelvin);
     } else if (normalizedLaunchRadius <= 0.72) {
         // Mid-excavation: darker freshly fractured basement rock (0.58-0.85 * target albedo, warm 550-1,250 K).
         const double midProgress = std::clamp((normalizedLaunchRadius - 0.40) / 0.32, 0.0, 1.0);
@@ -176,17 +181,23 @@ struct StratigraphicEjectaMaterial {
             std::max(midFloorKelvin + 80.0, std::min(1'250.0, std::max(950.0, peakShockKelvin * 0.68)));
         const double rawMidKelvin =
             (midCeilingKelvin - (midCeilingKelvin - midFloorKelvin) * midProgress) * (0.92 + 0.16 * temperatureRoll);
-        initialTemperatureKelvin = std::clamp(rawMidKelvin, midFloorKelvin, std::max(1'250.0, safeAmbientKelvin));
+        initialTemperatureKelvin = std::clamp(rawMidKelvin, midFloorKelvin, std::max(1'250.0, midCeilingKelvin));
         projectileOriginProbability = 0.26;
         const float basementShade = static_cast<float>(0.58 + 0.27 * midProgress) * lithologicTintScale;
         targetZoneAlbedo = glm::clamp(targetMatteAlbedoRgb * basementShade, glm::vec3{0.045f}, glm::vec3{0.30f});
         if (secondaryRoll < 0.60) {
             secondaryAlbedo = darkGlassMeltAlbedo;
+            const double midMeltFloorKelvin = std::max(1'100.0, safeAmbientKelvin);
+            const double midMeltCeilingKelvin =
+                std::max(midMeltFloorKelvin, std::max(1'850.0, safeAmbientKelvin + 480.0));
             secondaryTemperatureKelvin =
-                std::clamp(initialTemperatureKelvin + 480.0, std::max(1'100.0, safeAmbientKelvin), 1'850.0);
+                std::clamp(initialTemperatureKelvin + 480.0, midMeltFloorKelvin, midMeltCeilingKelvin);
         } else {
             secondaryAlbedo = tintedMeteoriteAlbedo;
-            secondaryTemperatureKelvin = std::clamp(initialTemperatureKelvin * 1.08, safeAmbientKelvin, 1'600.0);
+            const double midMeteoriteCeilingKelvin =
+                std::max(safeAmbientKelvin, std::max(1'600.0, safeAmbientKelvin + 160.0));
+            secondaryTemperatureKelvin =
+                std::clamp(initialTemperatureKelvin * 1.08, safeAmbientKelvin, midMeteoriteCeilingKelvin);
         }
     } else {
         // Shallow outer rim: lighter surface regolith/crust (target albedo, cooler).
@@ -227,7 +238,10 @@ struct StratigraphicEjectaMaterial {
         }
         fragmentAlbedo = tintedMeteoriteAlbedo;
         secondaryAlbedo = darkGlassMeltAlbedo;
-        secondaryTemperatureKelvin = std::clamp(initialTemperatureKelvin * 1.08 + 180.0, safeAmbientKelvin, 2'350.0);
+        const double projectileSecondaryCeilingKelvin =
+            std::max(safeAmbientKelvin, std::max(2'350.0, safeAmbientKelvin + 450.0));
+        secondaryTemperatureKelvin =
+            std::clamp(initialTemperatureKelvin * 1.08 + 180.0, safeAmbientKelvin, projectileSecondaryCeilingKelvin);
     }
 
     return StratigraphicEjectaMaterial{

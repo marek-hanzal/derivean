@@ -1,4 +1,4 @@
-// Cohesive coupled-domain thermal-skin and ledger evaluator (~375 lines): balances 4 row strips per tile
+// Cohesive coupled-domain thermal-skin and ledger evaluator (383 lines): balances 4 row strips per tile
 // (36 strips across a 3 x 3 domain) across WorkQueue with precomputed tile axis velocities and exact 1T == NT
 // deterministic strip-ordered compensated summation for volume, energy, and seam-flux ledgers.
 #include "surface-flow-patch/fn/AdvanceCoupledDomainThermalSkin.hpp"
@@ -279,10 +279,10 @@ void advanceCoupledDomainRadiativeSkinAndLedgers(
                         tileCells, tileDischarges, tileEastVelocities, tileSouthVelocities, side,
                         tile.cellSpacingMeters, row, column, preStepSnapshot.surfaceElevationsMeters[globalIndex],
                         substepSeconds);
-                    const CellRadiativeSkinOutcome cellOutcome =
-                        advanceSingleCellRadiativeSurfaceSkin(cell, coupledSkinTemperaturesKelvin[globalIndex], area,
-                                                              preStepSnapshot.advectedSkinAnomaliesJoules[globalIndex],
-                                                              renewalRate, substepSeconds, configuration);
+                    const CellRadiativeSkinOutcome cellOutcome = advanceSingleCellRadiativeSurfaceSkin(
+                        cell, coupledSkinTemperaturesKelvin[globalIndex], area,
+                        preStepSnapshot.advectedSkinAnomaliesJoules[globalIndex], renewalRate, substepSeconds,
+                        configuration, tile.greenhouseBlanketingFactor);
                     world::accumulate(radiatedSum, cellOutcome.radiatedEnergyJoules);
                     world::accumulate(solarSum, cellOutcome.absorbedSolarEnergyJoules);
                     world::accumulate(conductionSum, cellOutcome.substrateConductionEnergyJoules);

@@ -1,4 +1,4 @@
-// Cohesive dynamic bolide voxel & crater edit builder (~514 lines): generates irregular 3D bolide clusters,
+// Cohesive dynamic bolide voxel & crater edit builder (530 lines): generates irregular 3D bolide clusters,
 // persistent crater records with meteorite-class albedo/emissivity profiles, and non-rotating grid-aligned GPU
 // instances including blazing progressively tapered incoming wake trails and deterministic composite-voxel flying
 // ballistic ejecta boulders.
@@ -52,8 +52,20 @@ void appendIncomingBolideWakeVoxelInstances(const ActiveIncomingBolide& bolide,
                                             double preProjectionVisualScale, double maximumProjectedDistanceMeters,
                                             const glm::quat& bodyOrientation,
                                             std::vector<DynamicSurfaceVoxelInstance>& instancesOut) {
+    // Strictly zero incandescent plasma wake in vacuum or above the sensible atmospheric ablation layer.
+    if (!(bolide.atmosphericPressureScale > 0.0) || !(bolide.surfaceTemperatureKelvin > 550.0)) {
+        return;
+    }
     const double impactSpeedMetersPerSecond = glm::length(bolide.impactVelocityWorldMetersPerSecond);
     if (!(impactSpeedMetersPerSecond > 1.0e-3)) {
+        return;
+    }
+
+    const double clampedAtmosphericPressureScale = std::clamp(bolide.atmosphericPressureScale, 0.0, 2.0);
+    const double atmosphericPresenceScale = std::clamp(bolide.atmosphericPressureScale / 0.01, 0.0, 1.0);
+    const double ablationIntensity =
+        evaluateCubicSmoothstep(550.0, 1'400.0, bolide.surfaceTemperatureKelvin) * atmosphericPresenceScale;
+    if (!(ablationIntensity > 1.0e-3)) {
         return;
     }
 
@@ -66,9 +78,8 @@ void appendIncomingBolideWakeVoxelInstances(const ActiveIncomingBolide& bolide,
                                                                   bolide.forecast.impactDirectionUnit.coordinateY,
                                                                   bolide.forecast.impactDirectionUnit.coordinateZ});
 
-    const double clampedAtmosphericPressureScale = std::clamp(bolide.atmosphericPressureScale, 0.0, 2.0);
-    const double pressureLengthFactor = 1.0 + 0.65 * clampedAtmosphericPressureScale;
-    const double wakeDurationSeconds = 0.24 + 0.26 * clampedAtmosphericPressureScale;
+    const double pressureLengthFactor = (1.0 + 0.65 * clampedAtmosphericPressureScale) * ablationIntensity;
+    const double wakeDurationSeconds = (0.24 + 0.26 * clampedAtmosphericPressureScale) * ablationIntensity;
 
     const double headDiameterMeters =
         std::max(bolide.forecast.projectileDiameterMeters, localBolideMinimumDiameterMeters);
@@ -85,15 +96,20 @@ void appendIncomingBolideWakeVoxelInstances(const ActiveIncomingBolide& bolide,
                                                        45.0 * scaledHeadDiameterMeters * pressureLengthFactor);
     const double extraVelocityTailMeters = std::max(0.0, physicalVelocitySpanMeters - nearSheathSpanMeters);
 
-    const double pressureHeatBoostKelvin = 220.0 * clampedAtmosphericPressureScale;
-    const double wakeHeadTemperatureKelvin = std::clamp(
-        std::max(bolide.surfaceTemperatureKelvin + 350.0, 2'450.0) + pressureHeatBoostKelvin, 2'400.0, 2'750.0);
-    const double wakeTailTemperatureKelvin = 740.0 + 140.0 * clampedAtmosphericPressureScale;
+    const double pressureHeatBoostKelvin = (200.0 + 180.0 * clampedAtmosphericPressureScale) * ablationIntensity;
+    const double wakeHeadFloorKelvin = bolide.surfaceTemperatureKelvin;
+    const double wakeHeadCeilingKelvin = std::max(wakeHeadFloorKelvin, 2'750.0);
+    const double wakeHeadTemperatureKelvin = std::clamp(bolide.surfaceTemperatureKelvin + pressureHeatBoostKelvin,
+                                                        wakeHeadFloorKelvin, wakeHeadCeilingKelvin);
+    const double wakeTailTemperatureKelvin = std::min(
+        wakeHeadTemperatureKelvin, 520.0 + (220.0 + 140.0 * clampedAtmosphericPressureScale) * ablationIntensity);
     const double clampedLeadTimeSeconds = std::max(leadTimeSeconds, 0.0);
+    const std::size_t activeWakeVoxelCount = std::clamp<std::size_t>(
+        static_cast<std::size_t>(std::lround(static_cast<double>(incomingBolideWakeVoxelCount) * ablationIntensity)),
+        2U, incomingBolideWakeVoxelCount);
 
-    for (std::size_t wakeSlotIndex = 0U; wakeSlotIndex < incomingBolideWakeVoxelCount; ++wakeSlotIndex) {
-        const double wakeFraction =
-            static_cast<double>(wakeSlotIndex) / static_cast<double>(incomingBolideWakeVoxelCount - 1U);
+    for (std::size_t wakeSlotIndex = 0U; wakeSlotIndex < activeWakeVoxelCount; ++wakeSlotIndex) {
+        const double wakeFraction = static_cast<double>(wakeSlotIndex) / static_cast<double>(activeWakeVoxelCount - 1U);
         const double wakeDistanceMeters = 0.55 * scaledHeadDiameterMeters +
                                           nearSheathSpanMeters * std::pow(wakeFraction, 1.55) +
                                           extraVelocityTailMeters * (wakeFraction * wakeFraction * wakeFraction);
@@ -297,8 +313,11 @@ void appendCompositeBoulderVoxelInstances(const ActiveBallisticEjectaVoxel& ejec
             const float fractureFaceScale = static_cast<float>(0.80 + 0.34 * tintRoll);
             childAlbedoRgb = glm::clamp(ejecta.matteAlbedoRgb * fractureFaceScale, glm::vec3{0.028f}, glm::vec3{0.48f});
             const float edgeThermalFactor = static_cast<float>(0.92 + 0.16 * materialRoll);
-            childTemperatureKelvin =
-                std::clamp(ejecta.temperatureKelvin * edgeThermalFactor, ejecta.ambientTemperatureKelvin, 2'350.0f);
+            const float minimumEdgeTemperatureKelvin = std::max(ejecta.ambientTemperatureKelvin, 0.0f);
+            const float maximumEdgeTemperatureKelvin =
+                std::max({minimumEdgeTemperatureKelvin, ejecta.temperatureKelvin, 2'350.0f});
+            childTemperatureKelvin = std::clamp(ejecta.temperatureKelvin * edgeThermalFactor,
+                                                minimumEdgeTemperatureKelvin, maximumEdgeTemperatureKelvin);
         }
 
         instancesOut.push_back(DynamicSurfaceVoxelInstance{

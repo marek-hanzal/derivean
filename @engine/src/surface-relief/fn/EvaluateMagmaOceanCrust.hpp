@@ -1,7 +1,9 @@
-// Cohesive horizon-unified basaltic magma-ocean and inherited solidified basalt crust header (~296 lines):
+// Cohesive horizon-unified basaltic magma-ocean and inherited solidified basalt crust header (304 lines):
 // defines query/sample schemas, world-fixed 3D splitmix/value-noise primitives, continuous solidus bulk recovery,
 // mutually exclusive molten-vs-solidified phase gating, and the zero-drift solidified basalt overlay helper.
 #pragma once
+
+#include "planet-columns/constant/PlanetColumnConstants.hpp"
 
 #include <algorithm>
 #include <array>
@@ -12,6 +14,28 @@
 
 namespace derivean::engine::surfaceExplorer {
 
+// Default basaltic silicate solidus/liquidus window [K] matching authoritative PlanetColumnConstants EOS.
+// Silicate solidus floor (800 K) strictly excludes volatile liquids (e.g., 290 K liquid water oceans, T_melt = 273 K)
+// from ever activating incandescent basaltic magma-ocean crust rafts.
+inline constexpr double minimumSilicateMagmaSolidusKelvin = 800.0;
+inline constexpr double exposedMagmaSkinRampStartKelvin = minimumSilicateMagmaSolidusKelvin;
+inline constexpr double exposedMagmaSkinRampFullKelvin = 1'050.0;
+inline constexpr double defaultMagmaCrustSolidusKelvin = simulation::planetColumns::basaltSolidusTemperatureKelvin;
+inline constexpr double defaultMagmaCrustLiquidusKelvin = simulation::planetColumns::basaltLiquidusTemperatureKelvin;
+inline constexpr double magmaCrustTemperatureGateSpanKelvin = 80.0;
+inline constexpr double magmaCrustQuenchedCollarSpanKelvin = 320.0;
+inline constexpr double magmaCrustMinimumDepthMeters = 0.02;
+inline constexpr double magmaCrustFullDepthMeters = 0.20;
+inline constexpr double exposedMagmaPercolationRampWidth = 0.10;
+// Superheated silicate magma-ocean crust meltout window [K]: chilled solid plates persist across 1,500..2,600 K and
+// smoothly melt completely into bare incandescent magma by 3,200 K, matching radiative silicate-vapor optics.
+inline constexpr double magmaCrustSuperheatedMeltoutStartKelvin = 2'600.0;
+inline constexpr double magmaCrustSuperheatedMeltoutCompleteKelvin = 3'200.0;
+
+// Quantized thermal refresh period [s] for static molten chunks outside the dynamic wave patch.
+inline constexpr double nearStaticMagmaCrustRefreshSeconds = 2.0;
+inline constexpr double farStaticMagmaCrustRefreshSeconds = 8.0;
+
 // Input physical state for evaluating the horizon-unified world-fixed basaltic magma-ocean crust field.
 // Activates strictly where authoritative simulation/flow state is genuinely molten silicate above solidus
 // with mobile depth and percolating melt fraction; returns exact zero perturbation on all cold solid rock.
@@ -19,8 +43,8 @@ struct MagmaOceanCrustQuery {
     glm::dvec3 surfaceDirectionUnit{0.0, 1.0, 0.0};
     double planetRadiusMeters = 6'371'000.0;
     double bulkTemperatureKelvin = 0.0;
-    double solidusTemperatureKelvin = 1'400.0;
-    double liquidusTemperatureKelvin = 2'050.0;
+    double solidusTemperatureKelvin = defaultMagmaCrustSolidusKelvin;
+    double liquidusTemperatureKelvin = defaultMagmaCrustLiquidusKelvin;
     double mobileDepthMeters = 0.0;
     double liquidMassFraction = 0.0;
     double meltPercolationThreshold = 0.40;
@@ -49,24 +73,6 @@ struct SolidifiedBasaltCrustSample {
 [[nodiscard]] inline std::uint64_t derivePlanetaryBasaltCrustSeed(std::uint64_t planetSeed) noexcept {
     return 0x4D41474D413031ULL ^ planetSeed;
 }
-
-// Default silicate solidus/liquidus window [K] used when a static planetary chunk has no active localFlow EOS cache.
-// Silicate solidus floor (800 K) strictly excludes volatile liquids (e.g., 290 K liquid water oceans, T_melt = 273 K)
-// from ever activating incandescent basaltic magma-ocean crust rafts.
-inline constexpr double minimumSilicateMagmaSolidusKelvin = 800.0;
-inline constexpr double exposedMagmaSkinRampStartKelvin = minimumSilicateMagmaSolidusKelvin;
-inline constexpr double exposedMagmaSkinRampFullKelvin = 1'050.0;
-inline constexpr double defaultMagmaCrustSolidusKelvin = 1'400.0;
-inline constexpr double defaultMagmaCrustLiquidusKelvin = 2'050.0;
-inline constexpr double magmaCrustTemperatureGateSpanKelvin = 80.0;
-inline constexpr double magmaCrustQuenchedCollarSpanKelvin = 320.0;
-inline constexpr double magmaCrustMinimumDepthMeters = 0.02;
-inline constexpr double magmaCrustFullDepthMeters = 0.20;
-inline constexpr double exposedMagmaPercolationRampWidth = 0.10;
-
-// Quantized thermal refresh period [s] for static molten chunks outside the dynamic wave patch.
-inline constexpr double nearStaticMagmaCrustRefreshSeconds = 2.0;
-inline constexpr double farStaticMagmaCrustRefreshSeconds = 8.0;
 
 [[nodiscard]] inline std::uint64_t advanceMagmaCrustSplitMix64(std::uint64_t state) noexcept {
     state += 0x9E3779B97F4A7C15ULL;

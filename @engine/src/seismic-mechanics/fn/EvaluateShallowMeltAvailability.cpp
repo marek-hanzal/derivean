@@ -1,8 +1,11 @@
 #include "seismic-mechanics/fn/EvaluateCrustalElasticProperties.hpp"
 
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnCrustProperties.hpp"
+#include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "seismic-mechanics/constant/SeismicMechanicsConstants.hpp"
 #include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
+#include "thermodynamics/constant/MaterialEquationsOfState.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
 #include <algorithm>
@@ -29,27 +32,45 @@ AuthoritativeMeltAvailabilitySample sampleAuthoritativeShallowMeltAvailability(
     result.hasValidDonorCellIndex = true;
 
     const auto& basalt = simulation::thermodynamics::basaltEquationOfState;
+    const auto& felsic = simulation::thermodynamics::felsicEquationOfState;
+    const auto& iron = simulation::thermodynamics::ironEquationOfState;
+    const auto bulkCrust = simulation::planetColumns::computeColumnCrustBulkProperties(*columns, columnIndex);
+    const auto crustPhase = simulation::planetColumns::computeCrustPhaseProperties(bulkCrust.felsicMassFraction,
+                                                                                   bulkCrust.ironMassFraction);
     const double areaSquareMeters =
         std::clamp(columns->grid->cellAreasSquareMeters[columnIndex], 1.0, maximumFissureMeltCatchmentAreaSquareMeters);
     const double liquidFraction = std::clamp(columns->surfaceLiquidFraction[columnIndex], 0.0, 1.0);
     const double crustTemperatureKelvin = columns->crustTemperatureKelvin[columnIndex];
+    const double felsicSilicateFraction = bulkCrust.felsicSilicateFraction;
+    const double ironMassFraction = std::clamp(bulkCrust.ironMassFraction, 0.0, 1.0);
 
     result.surfaceSkinTemperatureKelvin = columns->surfaceTemperatureKelvin[columnIndex];
-    result.solidusTemperatureKelvin = basalt.solidus.referenceTemperatureKelvin;
-    result.liquidusTemperatureKelvin = basalt.liquidus->referenceTemperatureKelvin;
-    result.densityKilogramsPerCubicMeter = basalt.referenceDensityKilogramsPerCubicMeter;
-    result.specificHeatJoulesPerKilogramKelvin = basalt.specificHeatCapacityJoulesPerKilogramKelvin;
-    result.latentHeatOfFusionJoulesPerKilogram = basalt.latentHeatOfFusionJoulesPerKilogram;
-    result.liquidViscosityPascalSeconds = basalt.liquidViscosityPascalSeconds;
-    result.thermalEmissivity = basalt.surfaceThermalEmissivity;
+    result.solidusTemperatureKelvin = crustPhase.solidusTemperatureKelvin;
+    result.liquidusTemperatureKelvin = crustPhase.liquidusTemperatureKelvin;
+    result.densityKilogramsPerCubicMeter = bulkCrust.bulkDensityKilogramsPerCubicMeter;
+    result.specificHeatJoulesPerKilogramKelvin = crustPhase.specificHeatJoulesPerKilogramKelvin;
+    result.latentHeatOfFusionJoulesPerKilogram = crustPhase.latentHeatJoulesPerKilogram;
+    const double silicateLogViscosity =
+        (1.0 - felsicSilicateFraction) * std::log(std::max(basalt.liquidViscosityPascalSeconds, 1.0e-3)) +
+        felsicSilicateFraction * std::log(std::max(felsic.liquidViscosityPascalSeconds, 1.0e-3));
+    result.liquidViscosityPascalSeconds =
+        std::exp((1.0 - ironMassFraction) * silicateLogViscosity +
+                 ironMassFraction * std::log(std::max(iron.liquidViscosityPascalSeconds, 1.0e-3)));
+    const double silicateThermalEmissivity = (1.0 - felsicSilicateFraction) * basalt.surfaceThermalEmissivity +
+                                             felsicSilicateFraction * felsic.surfaceThermalEmissivity;
+    result.thermalEmissivity =
+        (1.0 - ironMassFraction) * silicateThermalEmissivity + ironMassFraction * iron.surfaceThermalEmissivity;
 
-    if (!(liquidFraction > 0.01) || !(crustTemperatureKelvin >= result.solidusTemperatureKelvin)) {
+    if (!std::isfinite(crustTemperatureKelvin) || !(liquidFraction > 0.01) ||
+        !(crustTemperatureKelvin >= result.solidusTemperatureKelvin)) {
         return result;
     }
 
-    const double crustThickness =
+    const double silicateCrustThicknessMeters =
         columns->basaltThicknessMeters[columnIndex] + columns->felsicThicknessMeters[columnIndex];
-    const double availableThicknessMeters = std::clamp(crustThickness * liquidFraction, 0.0, 2.0);
+    const double meltBearingThicknessMeters =
+        bulkCrust.silicateMassKilograms > 0.0 ? silicateCrustThicknessMeters : bulkCrust.totalThicknessMeters;
+    const double availableThicknessMeters = std::clamp(meltBearingThicknessMeters * liquidFraction, 0.0, 2.0);
     if (!(availableThicknessMeters > 1.0e-6)) {
         return result;
     }
@@ -58,7 +79,7 @@ AuthoritativeMeltAvailabilitySample sampleAuthoritativeShallowMeltAvailability(
     const double transferableMass = transferableVolume * result.densityKilogramsPerCubicMeter;
     result.hasAuthoritativeShallowMelt = true;
     result.donorCatchmentAreaSquareMeters = areaSquareMeters;
-    result.meltTemperatureKelvin = std::clamp(crustTemperatureKelvin, result.solidusTemperatureKelvin, 2400.0);
+    result.meltTemperatureKelvin = std::max(crustTemperatureKelvin, result.solidusTemperatureKelvin);
     result.availableMeltThicknessMeters = availableThicknessMeters;
     result.initialTransferableMeltVolumeCubicMeters = transferableVolume;
     result.initialTransferableMeltMassKilograms = transferableMass;

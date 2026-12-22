@@ -1,5 +1,6 @@
 #pragma once
 
+#include "astronomy/schema/PlanetaryOrbitConfiguration.hpp"
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
 #include "surface-flow-patch/schema/LocalSurfaceFlowBaseOverlayCache.hpp"
 #include "surface-flow-patch/schema/NeighborhoodSnapshotGatherTable.hpp"
@@ -16,6 +17,7 @@
 #include <cstdint>
 #include <glm/vec3.hpp>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace derivean::engine::surfaceFlowPatch {
@@ -40,6 +42,8 @@ struct LocalSurfaceFlowPatch {
     double maximumLiquidFractionInPatch = 0.0;
     double meanAvailableLiquidDepthMeters = 0.0;
     double surfaceGravityMetersPerSecondSquared = 0.0;
+    double greenhouseBlanketingFactor = 1.0;
+    std::optional<simulation::astronomy::PlanetaryOrbitConfiguration> orbitConfiguration;
     double localElapsedSeconds = 0.0;
     std::uint64_t completedCanonicalSubsteps = 0U;
     simulation::time::SimulationClock lastSimulationClock{};

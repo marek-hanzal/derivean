@@ -1,4 +1,4 @@
-// Cohesive coseismic fissure and Newmark rockfall trigger evaluator (258 lines): derives near-field PGA/PGV thresholds,
+// Cohesive coseismic fissure and Newmark rockfall trigger evaluator (266 lines): derives near-field PGA/PGV thresholds,
 // cohesive rock-slope Newmark yield, and permanent fissure/rockfall carves from local elastic & melt state.
 #include "seismic-mechanics/fn/TriggerCoseismicFissureAndRockfall.hpp"
 
@@ -29,6 +29,10 @@ CoseismicRockfallSpawnResult triggerCoseismicNewmarkRockfall(
     const LocalCrustalElasticProperties& elasticProperties, const surfaceExplorer::SurfaceRelief& relief,
     double searchRadiusMeters) {
     CoseismicRockfallSpawnResult result{};
+    // Liquid magma/ocean substrates (zero shear modulus) cannot support brittle cliff scarps or rockfalls.
+    if (!(elasticProperties.shearModulusPascals > 0.0)) {
+        return result;
+    }
     const double safeGravity = std::clamp(surfaceGravityMetersPerSecondSquared, 0.1, 100.0);
     const double safeRadius = std::max(planetRadiusMeters, 10'000.0);
     const double accelerationRatio = peakGroundAccelerationMetersPerSecondSquared / safeGravity;
@@ -47,7 +51,7 @@ CoseismicRockfallSpawnResult triggerCoseismicNewmarkRockfall(
     }
 
     const double weakenedFriction = std::clamp(
-        elasticProperties.internalFrictionCoefficient * (1.0 - 0.15 * elasticProperties.plasticDamage), 0.55, 0.95);
+        elasticProperties.internalFrictionCoefficient * (1.0 - 0.15 * elasticProperties.plasticDamage), 0.25, 0.95);
     const double effectiveOutcropCohesionPascals = std::max(elasticProperties.cohesionPascals, 0.0) *
                                                    newmarkOutcropCliffCohesionScale *
                                                    (1.0 - 0.85 * std::clamp(elasticProperties.plasticDamage, 0.0, 1.0));
@@ -174,6 +178,12 @@ CoseismicRockfallSpawnResult triggerCoseismicNewmarkRockfall(
             }
         }
 
+        const glm::dvec2 targetCenter =
+            surfaceBolides::computeDepositedVoxelFootprintCenterMeters(targetCellX, targetCellY, spanCells);
+        const glm::dvec3 targetUnit = surfaceBolides::computeChartPointUnitDirection(
+            chartAnchor.east, chartAnchor.up, chartAnchor.south, targetCenter, safeRadius);
+        const bool landsOnMobileLiquid = isSurfaceDirectionMobileLiquid(relief, targetUnit, triangleHint);
+
         std::array<float, 16U> targetDeltas{};
         double footprintTopHeight = -1.0e9;
         for (int offsetY = 0; offsetY < static_cast<int>(spanCells); ++offsetY) {
@@ -183,8 +193,10 @@ CoseismicRockfallSpawnResult triggerCoseismicNewmarkRockfall(
                 footprintTopHeight = std::max(footprintTopHeight, readTargetCellHeight(cellX, cellY));
                 targetDeltas[static_cast<std::size_t>(offsetY * static_cast<int>(spanCells) + offsetX)] =
                     voxelEdgeMeters;
-                scheduledTalusAdded[surfaceBolides::packDepositedVoxelCoordinateKey(cellX, cellY)] +=
-                    static_cast<double>(voxelEdgeMeters);
+                if (!landsOnMobileLiquid) {
+                    scheduledTalusAdded[surfaceBolides::packDepositedVoxelCoordinateKey(cellX, cellY)] +=
+                        static_cast<double>(voxelEdgeMeters);
+                }
             }
         }
         result.totalDetachedBoulderVolumeCubicMeters +=
@@ -200,10 +212,6 @@ CoseismicRockfallSpawnResult triggerCoseismicNewmarkRockfall(
         const glm::dvec3 launchWorld =
             launchUnit * (safeRadius + launchElevation + 0.5 * static_cast<double>(voxelEdgeMeters));
 
-        const glm::dvec2 targetCenter =
-            surfaceBolides::computeDepositedVoxelFootprintCenterMeters(targetCellX, targetCellY, spanCells);
-        const glm::dvec3 targetUnit = surfaceBolides::computeChartPointUnitDirection(
-            chartAnchor.east, chartAnchor.up, chartAnchor.south, targetCenter, safeRadius);
         const glm::dvec3 targetWorld =
             targetUnit * (safeRadius + footprintTopHeight + 0.5 * static_cast<double>(voxelEdgeMeters));
 
@@ -240,7 +248,9 @@ CoseismicRockfallSpawnResult triggerCoseismicNewmarkRockfall(
             .targetBaseCellY = targetCellY,
             .targetSpanCells = spanCells,
             .targetCellAddedHeightMeters = targetDeltas,
+            .physicalVolumeCubicMeters = boulderVolume,
             .materialSeed = static_cast<std::uint32_t>(hashState & 0xFFFFFFFFULL),
+            .pendingLiquidAbsorption = landsOnMobileLiquid,
         });
     }
 

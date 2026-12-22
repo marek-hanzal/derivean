@@ -3,7 +3,9 @@
 #include "seismic-mechanics/constant/SeismicMechanicsConstants.hpp"
 #include "seismic-mechanics/fn/TriggerCoseismicFissureAndRockfall.hpp"
 #include "surface-bolides/fn/DepositedBolideVoxelGrid.hpp"
+#include "surface-flow/constant/SurfaceFlowConstants.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -26,6 +28,39 @@ struct UnstableCliffScarpCandidate {
     float surfaceTemperatureKelvin = 290.0f;
 };
 
+[[nodiscard]] inline bool isSurfaceDirectionMobileLiquid(const surfaceExplorer::SurfaceRelief& relief,
+                                                         const glm::dvec3& unitDirection,
+                                                         std::uint32_t& triangleHint) noexcept {
+    if (relief.localFlow && surfaceExplorer::hasValidLocalSurfaceFlowSnapshot(*relief.localFlow) &&
+        !relief.localFlow->ambientOnly && !relief.localFlow->mobileDepthMeters.empty()) {
+        glm::dvec2 localMeters{};
+        if (surfaceExplorer::projectDirectionOntoLocalFlowPatch(*relief.localFlow, unitDirection, localMeters)) {
+            return surfaceExplorer::sampleLocalSurfaceFlowMobileDepthMeters(*relief.localFlow, unitDirection) >
+                   simulation::surfaceFlow::defaultWettingThresholdMeters;
+        }
+    }
+    if (relief.planetaryCells && relief.planetaryCells->hasAuthoritativeMoltenSurface) {
+        const auto sample = surfaceExplorer::sampleSurfaceReliefWithHint(relief, unitDirection, triangleHint);
+        return static_cast<double>(sample.mobileFluidDepthMeters) >
+                   simulation::surfaceFlow::defaultWettingThresholdMeters &&
+               sample.liquidMassFraction > sample.meltPercolationThreshold;
+    }
+    return false;
+}
+
+[[nodiscard]] inline bool isWorldPositionMobileLiquid(const surfaceExplorer::SurfaceRelief* relief,
+                                                      const glm::dvec3& worldPositionMeters) noexcept {
+    if (relief == nullptr) {
+        return false;
+    }
+    const double positionLength = glm::length(worldPositionMeters);
+    if (!std::isfinite(positionLength) || !(positionLength > 1.0e-6)) {
+        return false;
+    }
+    std::uint32_t triangleHint = surfaceExplorer::invalidDelaunayTriangleHint;
+    return isSurfaceDirectionMobileLiquid(*relief, worldPositionMeters / positionLength, triangleHint);
+}
+
 [[nodiscard]] inline UnstableCliffScarpCandidate scanNearestUnstableNewmarkScarp(
     const surfaceExplorer::SurfaceExplorer& chartAnchor, glm::dvec2 searchCenterChart, double searchRadiusMeters,
     double accelerationRatio, double weakenedFriction, double effectiveOutcropCohesionPascals,
@@ -37,13 +72,14 @@ struct UnstableCliffScarpCandidate {
     const int scanHalfSteps = std::clamp(static_cast<int>(std::floor(searchRadiusMeters / scanStepMeters)), 4, 36);
     std::uint32_t triangleHint = surfaceExplorer::invalidDelaunayTriangleHint;
 
-    const auto sampleRelief = [&](glm::dvec2 chartMeters, glm::vec3& albedoOut,
-                                  float& temperatureKelvinOut) noexcept -> double {
+    const auto sampleRelief = [&](glm::dvec2 chartMeters, glm::vec3& albedoOut, float& temperatureKelvinOut,
+                                  bool& isMobileLiquidOut) noexcept -> double {
         const glm::dvec3 direction = surfaceBolides::computeChartPointUnitDirection(
             chartAnchor.east, chartAnchor.up, chartAnchor.south, chartMeters, planetRadiusMeters);
         const auto sample = surfaceExplorer::sampleSurfaceReliefWithHint(relief, direction, triangleHint);
         albedoOut = sample.matteAlbedoRgb;
         temperatureKelvinOut = sample.surfaceTemperatureKelvin;
+        isMobileLiquidOut = isSurfaceDirectionMobileLiquid(relief, direction, triangleHint);
         return surfaceExplorer::surfaceVoxelColumnElevationMeters(sample.column);
     };
 
@@ -57,18 +93,22 @@ struct UnstableCliffScarpCandidate {
             const glm::dvec2 probe = searchCenterChart + offset;
             glm::vec3 probeAlbedo{};
             float probeTemperatureKelvin = 290.0f;
-            const double centerHeight = sampleRelief(probe, probeAlbedo, probeTemperatureKelvin);
-            if (probeTemperatureKelvin > 1150.0f) {
+            bool probeIsMobileLiquid = false;
+            const double centerHeight = sampleRelief(probe, probeAlbedo, probeTemperatureKelvin, probeIsMobileLiquid);
+            if (probeIsMobileLiquid || probeTemperatureKelvin > 1150.0f) {
                 continue;
             }
             glm::vec3 unusedAlbedo{};
             float unusedTemperatureKelvin = 0.0f;
-            const double heightEast = sampleRelief(probe + glm::dvec2{1.5, 0.0}, unusedAlbedo, unusedTemperatureKelvin);
-            const double heightWest = sampleRelief(probe - glm::dvec2{1.5, 0.0}, unusedAlbedo, unusedTemperatureKelvin);
+            bool unusedIsMobileLiquid = false;
+            const double heightEast =
+                sampleRelief(probe + glm::dvec2{1.5, 0.0}, unusedAlbedo, unusedTemperatureKelvin, unusedIsMobileLiquid);
+            const double heightWest =
+                sampleRelief(probe - glm::dvec2{1.5, 0.0}, unusedAlbedo, unusedTemperatureKelvin, unusedIsMobileLiquid);
             const double heightSouth =
-                sampleRelief(probe + glm::dvec2{0.0, 1.5}, unusedAlbedo, unusedTemperatureKelvin);
+                sampleRelief(probe + glm::dvec2{0.0, 1.5}, unusedAlbedo, unusedTemperatureKelvin, unusedIsMobileLiquid);
             const double heightNorth =
-                sampleRelief(probe - glm::dvec2{0.0, 1.5}, unusedAlbedo, unusedTemperatureKelvin);
+                sampleRelief(probe - glm::dvec2{0.0, 1.5}, unusedAlbedo, unusedTemperatureKelvin, unusedIsMobileLiquid);
             const glm::dvec2 gradient{(heightEast - heightWest) / 3.0, (heightSouth - heightNorth) / 3.0};
             const double slopeMagnitude = glm::length(gradient);
             const double slopeRadians = std::atan(slopeMagnitude);
@@ -76,7 +116,8 @@ struct UnstableCliffScarpCandidate {
                 continue;
             }
             const glm::dvec2 downslope = -gradient / slopeMagnitude;
-            const double toeCheckHeight = sampleRelief(probe + downslope * 6.0, unusedAlbedo, unusedTemperatureKelvin);
+            const double toeCheckHeight =
+                sampleRelief(probe + downslope * 6.0, unusedAlbedo, unusedTemperatureKelvin, unusedIsMobileLiquid);
             const double cliffReliefMeters = centerHeight - toeCheckHeight;
             if (cliffReliefMeters < newmarkMinimumCliffReliefMeters) {
                 continue;
@@ -168,18 +209,29 @@ inline void finalizeRockfallCarveAndDustPlume(PersistentRockfallCarveEdit& carve
     const glm::dvec2 plumeChart = scarp.lipChartMeters + scarp.downslopeUnit * 4.5;
     const glm::dvec3 plumeUnit = surfaceBolides::computeChartPointUnitDirection(
         chartAnchor.east, chartAnchor.up, chartAnchor.south, plumeChart, safeRadius);
+    // Suspended billowing rockfall dust clouds require atmospheric gas drag; below sub-millibar ballistic settling
+    // (atmosphericDustSuspensionFactor <= minimumAtmosphericDustSuspensionFactor), dust settles ballistically.
+    const double safePressureScale =
+        std::isfinite(atmosphericPressureScale) ? std::max(atmosphericPressureScale, 0.0) : 0.0;
+    const double normalizedSuspensionFactor = computeNormalizedAtmosphericDustSuspensionFactor(safePressureScale);
+    if (!(normalizedSuspensionFactor > 0.0)) {
+        dustPlumeOut = VolumetricPlumeInstance{};
+        return;
+    }
+    const float dustLifetimeSeconds = static_cast<float>(6.0 * normalizedSuspensionFactor);
+    const float dustDensityScale = static_cast<float>(1.15 * normalizedSuspensionFactor);
     dustPlumeOut = VolumetricPlumeInstance{
         .worldCenterMeters = plumeUnit * (safeRadius + scarp.lipElevationMeters - 1.5),
         .localUpUnit = chartAnchor.up,
         .localEastUnit = chartAnchor.east,
         .localSouthUnit = chartAnchor.south,
         .plumeKind = VolumetricPlumeKind::RockfallDustCloud,
-        .totalLifetimeSeconds = 6.0f,
+        .totalLifetimeSeconds = dustLifetimeSeconds,
         .characteristicRadiusMeters = 10.5f,
         .characteristicHeightMeters = 11.5f,
         .surfaceGravityMetersPerSecondSquared = static_cast<float>(safeGravity),
-        .atmosphericPressureScale = static_cast<float>(std::max(atmosphericPressureScale, 0.0)),
-        .dustDensityScale = 1.15f,
+        .atmosphericPressureScale = static_cast<float>(safePressureScale),
+        .dustDensityScale = dustDensityScale,
         .dustMatteAlbedoRgb = glm::clamp(scarp.matteAlbedoRgb * 1.08f, glm::vec3{0.08f}, glm::vec3{0.34f}),
         .randomSeed = static_cast<std::uint32_t>(eventIdentifier & 0xFFFFFFFFULL),
     };

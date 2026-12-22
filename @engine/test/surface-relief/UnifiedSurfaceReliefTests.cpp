@@ -1,5 +1,5 @@
 // Cohesive unified surface-relief, live Day-Time bolide parity, solidified basalt crust inheritance, mixed-crust phase
-// consistency, and external bolide momentum diagnostics regression suite (1,757 lines).
+// consistency, and external bolide momentum diagnostics regression suite (1,948 lines).
 #include "surface-relief/UnifiedSurfaceReliefTests.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -16,7 +16,9 @@
 #include "planet-run/schema/Configuration.hpp"
 #include "planet-run/schema/PlanetModel.hpp"
 #include "planet-view/fn/PlanetView.hpp"
+#include "seismic-mechanics/fn/EvaluateCrustalElasticProperties.hpp"
 #include "seismic-mechanics/fn/GenerateSeismicEvents.hpp"
+#include "seismic-mechanics/fn/PropagateSeismicWaves.hpp"
 #include "surface-bolides/fn/AdvanceLiveSurfaceBolides.hpp"
 #include "surface-bolides/fn/BuildDynamicBolideVoxels.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
@@ -27,6 +29,7 @@
 #include "surface-flow-patch/fn/InterpolateAuthoritativeFlowColumn.hpp"
 #include "surface-flow-patch/fn/ReadAuthoritativeFlowColumn.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
+#include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/PrepareChartRegionImpactCraters.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
@@ -44,12 +47,14 @@
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
 #include <memory>
 #include <numbers>
 #include <stop_token>
+#include <vector>
 
 namespace derivean::engine::test {
 namespace {
@@ -1021,17 +1026,32 @@ bool checkImpactCraterSamplerParityAndReconciliation(const planetRun::Snapshot& 
             }
             venusPreviousRadius = probeRadius;
         }
-        (void)surfaceBolides::advanceLiveSurfaceBolideSystem(
+        const auto venusBrakedStep = surfaceBolides::advanceLiveSurfaceBolideSystem(
             venusBrakedSystem, surfaceBolides::advanceBolideTimestamp(venusBrakedForecast.impactTimestamp, 0.25),
             *craterRelief, venusMoltenTarget, speciesCatalog, brakedObserver, 90.0,
             venusBrakedForecast.eventIdentifier);
+        const bool anyAirborneVenusEjecta = std::ranges::any_of(
+            venusBrakedSystem.ejectaVoxels, [](const surfaceBolides::ActiveBallisticEjectaVoxel& voxel) noexcept {
+                return !voxel.pendingLiquidAbsorption;
+            });
+        double landedLiquidMeteoriteMassKilograms = 0.0;
+        for (const auto& packet : venusBrakedStep.landedIntoLiquidEjecta) {
+            landedLiquidMeteoriteMassKilograms += packet.massKilograms;
+        }
+        bool venusFallbackLedgerChanged = false;
+        const std::vector<std::uint8_t> noFlowAbsorption(venusBrakedStep.landedIntoLiquidEjecta.size(), 0U);
+        surfaceBolides::resolveLandedLiquidEjectaHandoff(venusBrakedSystem, venusBrakedStep.landedIntoLiquidEjecta,
+                                                         noFlowAbsorption, venusFallbackLedgerChanged);
         if (venusBrakedResponse.surfaceDeliveredKineticEnergyJoules != 0.0 ||
             !(venusBrakedWave.radiatedSeismicEnergyJoules <= 1.0) ||
             std::abs(venusBrakedPeakKelvin - venusMoltenTarget.surfaceSkinTemperatureKelvin) > 1.0e-6 ||
-            !venusBrakedSystem.ejectaVoxels.empty()) {
+            anyAirborneVenusEjecta || venusBrakedStep.landedIntoLiquidEjecta.empty() ||
+            std::abs(landedLiquidMeteoriteMassKilograms - venusBrakedForecast.projectileMassKilograms) >
+                1.0e-6 * venusBrakedForecast.projectileMassKilograms ||
+            !venusFallbackLedgerChanged || !venusBrakedSystem.ejectaVoxels.empty()) {
             std::fprintf(stderr,
                          "[FAIL] UnifiedSurfaceReliefTests: 90 bar braked liquid fall reverted to pre-entry KE, "
-                         "boosted shock temperature, or spawned ejecta\n");
+                         "boosted shock temperature, spawned airborne ejecta, or failed meteorite mass conservation\n");
             return false;
         }
 
@@ -1710,6 +1730,174 @@ bool checkSolidifiedBasaltCrustInheritanceAndParity(const planetRun::Snapshot& b
     return true;
 }
 
+bool checkLiquidSeismicAndHotWorldBolidePhysics() {
+    // 1. Liquid phase (magma ocean) has strictly zero shear rigidity (mu == 0, v_S == 0, v_R == 0) and propagates
+    // P-waves
+    //    only with positive primary ground acceleration, zero shear/Rayleigh arrivals, and zero dynamic shear stress.
+    const auto liquidElastic = seismicMechanics::computeElasticWaveSpeedsFromEquationOfState(
+        2800.0, 3.0e10, 0.0, 0.0, 0.0, 0.0, glm::vec3{0.05f, 0.04f, 0.04f}, true);
+    if (liquidElastic.shearModulusPascals != 0.0 || liquidElastic.shearWaveSpeedMetersPerSecond != 0.0 ||
+        liquidElastic.rayleighWaveSpeedMetersPerSecond != 0.0 ||
+        !(liquidElastic.primaryWaveSpeedMetersPerSecond > 2000.0)) {
+        std::fprintf(stderr,
+                     "[FAIL] UnifiedSurfaceReliefTests: liquid elastic speeds violated zero-shear physics "
+                     "(shearModulus=%.3f primarySpeed=%.1f shearSpeed=%.1f rayleighSpeed=%.1f)\n",
+                     liquidElastic.shearModulusPascals, liquidElastic.primaryWaveSpeedMetersPerSecond,
+                     liquidElastic.shearWaveSpeedMetersPerSecond, liquidElastic.rayleighWaveSpeedMetersPerSecond);
+        return false;
+    }
+
+    seismicMechanics::SeismicWaveEvent liquidWave{};
+    liquidWave.originTimestamp = surfaceBolides::ExactBolideTimestamp{1000, 0.0};
+    liquidWave.epicenterDirectionUnit = glm::dvec3{0.0, 1.0, 0.0};
+    liquidWave.planetRadiusMeters = 6'371'000.0;
+    liquidWave.radiatedSeismicEnergyJoules = 1.0e15;
+    liquidWave.momentMagnitude = 6.0;
+    liquidWave.seismicMomentNewtonMeters = seismicMechanics::computeSeismicMomentFromMagnitude(6.0);
+    liquidWave.dominantFrequencyHertz = 0.5;
+    liquidWave.primaryWaveSpeedMetersPerSecond = liquidElastic.primaryWaveSpeedMetersPerSecond;
+    liquidWave.shearWaveSpeedMetersPerSecond = 0.0;
+    liquidWave.rayleighWaveSpeedMetersPerSecond = 0.0;
+    liquidWave.crustDensityKilogramsPerCubicMeter = liquidElastic.densityKilogramsPerCubicMeter;
+
+    const glm::dvec3 observerDirection = glm::normalize(glm::dvec3{0.001, 1.0, 0.0});
+    const double arcDistanceMeters =
+        liquidWave.planetRadiusMeters *
+        std::acos(std::clamp(glm::dot(observerDirection, liquidWave.epicenterDirectionUnit), -1.0, 1.0));
+    const auto arrivals = seismicMechanics::computeSeismicWaveArrivalTimesSeconds(liquidWave, arcDistanceMeters);
+    if (!(arrivals.primaryWaveSeconds > 0.0) || std::isfinite(arrivals.shearWaveSeconds) ||
+        std::isfinite(arrivals.rayleighWaveSeconds)) {
+        std::fprintf(stderr,
+                     "[FAIL] UnifiedSurfaceReliefTests: liquid seismic arrivals did not suppress shear/Rayleigh waves "
+                     "(primarySeconds=%.3f shearSeconds=%.3f rayleighSeconds=%.3f)\n",
+                     arrivals.primaryWaveSeconds, arrivals.shearWaveSeconds, arrivals.rayleighWaveSeconds);
+        return false;
+    }
+    const auto motionAtPrimary = seismicMechanics::evaluateSingleSeismicWaveMotion(
+        liquidWave, surfaceBolides::ExactBolideTimestamp{1000, arrivals.primaryWaveSeconds + 0.5}, observerDirection,
+        glm::dvec3{1.0, 0.0, 0.0}, observerDirection, glm::dvec3{0.0, 0.0, 1.0});
+    if (!motionAtPrimary.primaryWaveArrived || motionAtPrimary.shearWaveArrived ||
+        motionAtPrimary.rayleighWaveArrived ||
+        !std::isfinite(motionAtPrimary.peakGroundAccelerationMetersPerSecondSquared) ||
+        !(motionAtPrimary.peakGroundAccelerationMetersPerSecondSquared > 0.0) ||
+        motionAtPrimary.dynamicShearStressPascals != 0.0) {
+        std::fprintf(stderr,
+                     "[FAIL] UnifiedSurfaceReliefTests: liquid seismic P-wave propagation invalid "
+                     "(primaryArrived=%d shearArrived=%d rayleighArrived=%d peakAcceleration=%.6f "
+                     "dynamicShearStress=%.3f Pa)\n",
+                     motionAtPrimary.primaryWaveArrived ? 1 : 0, motionAtPrimary.shearWaveArrived ? 1 : 0,
+                     motionAtPrimary.rayleighWaveArrived ? 1 : 0,
+                     motionAtPrimary.peakGroundAccelerationMetersPerSecondSquared,
+                     motionAtPrimary.dynamicShearStressPascals);
+        return false;
+    }
+
+    // 2. Hot 4000 K solid-cratering impact must execute computePeakShockCraterFloorTemperatureKelvin's std::clamp
+    //    without std::clamp(lo > hi) UB and stay within [ambient + 450 K, ambient + 900 K].
+    const auto catalog =
+        simulation::crustalImpacts::resolveBolideSpeciesCatalog(simulation::thermodynamics::defaultComponentLaws());
+    simulation::crustalImpacts::PhysicalBolideImpactEvent hotBolide{};
+    hotBolide.projectileSpeciesKey = catalog.silicateChondriticSpeciesKey;
+    hotBolide.projectileMassKilograms = 5.0e6;
+    hotBolide.projectileDensityKilogramsPerCubicMeter = 3300.0;
+    hotBolide.impactSpeedMetersPerSecond = 18'000.0;
+    hotBolide.impactAngleRadians = 0.7853981633974483;
+    hotBolide.kineticEnergyJoules = 0.5 * hotBolide.projectileMassKilograms * hotBolide.impactSpeedMetersPerSecond *
+                                    hotBolide.impactSpeedMetersPerSecond;
+    simulation::crustalImpacts::LocalImpactTargetProperties hotTarget{};
+    hotTarget.targetDensityKilogramsPerCubicMeter = 2850.0;
+    hotTarget.surfaceSkinTemperatureKelvin = 4000.0;
+    hotTarget.structuralSolidusTemperatureKelvin = 4200.0;
+    hotTarget.structuralLiquidusTemperatureKelvin = 4500.0;
+    hotTarget.surfaceFluidMobilityFactor = 0.0;
+    const auto hotResponse = simulation::crustalImpacts::computeBolideImpactResponse(hotBolide, hotTarget);
+    if (!hotResponse.hitSolidCrust || !(hotResponse.finalRimDiameterMeters > 0.0)) {
+        std::fprintf(stderr,
+                     "[FAIL] UnifiedSurfaceReliefTests: 4000 K solid-cratering target did not excavate solid crater "
+                     "(hitSolidCrust=%d finalRimDiameterMeters=%.3f)\n",
+                     hotResponse.hitSolidCrust ? 1 : 0, hotResponse.finalRimDiameterMeters);
+        return false;
+    }
+    const double peakShockTemperature =
+        surfaceBolides::computePeakShockCraterFloorTemperatureKelvin(hotBolide, hotResponse, hotTarget);
+    if (!std::isfinite(peakShockTemperature) || peakShockTemperature < hotTarget.surfaceSkinTemperatureKelvin + 450.0 ||
+        peakShockTemperature > hotTarget.surfaceSkinTemperatureKelvin + 900.0) {
+        std::fprintf(stderr,
+                     "[FAIL] UnifiedSurfaceReliefTests: 4000 K solid-crater shock floor temperature invalid (%.2f K)\n",
+                     peakShockTemperature);
+        return false;
+    }
+
+    // 3. Low-speed (400 m/s < 588.24 m/s) airburst braking path must clamp terminal speed cleanly without UB.
+    surfaceBolides::ActiveIncomingBolide lowSpeedAirburst{};
+    lowSpeedAirburst.forecast.impactTimestamp = surfaceBolides::ExactBolideTimestamp{1000, 0.0};
+    lowSpeedAirburst.forecast.impactDirectionUnit = {0.0, 1.0, 0.0};
+    lowSpeedAirburst.forecast.projectileDiameterMeters = 2.0;
+    lowSpeedAirburst.forecast.projectileDensityKilogramsPerCubicMeter = 3300.0;
+    lowSpeedAirburst.forecast.impactSpeedMetersPerSecond = 400.0;
+    lowSpeedAirburst.forecast.surfaceImpactSpeedMetersPerSecond = 0.0;
+    lowSpeedAirburst.forecast.impactAngleRadians = 0.7853981633974483;
+    lowSpeedAirburst.forecast.atmosphericEntryEvaluated = true;
+    lowSpeedAirburst.forecast.airburstOccurred = true;
+    lowSpeedAirburst.forecast.airburstAltitudeMeters = 12'000.0;
+    lowSpeedAirburst.impactGroundWorldPositionMeters = glm::dvec3{0.0, 6'371'000.0 + 12'000.0, 0.0};
+    lowSpeedAirburst.impactVelocityWorldMetersPerSecond = glm::dvec3{0.0, -400.0, 0.0};
+    lowSpeedAirburst.atmosphericPressureScale = 1.0;
+    lowSpeedAirburst.atmosphericScaleHeightMeters = 8'400.0;
+    const glm::dvec3 lowSpeedApproachPosition = surfaceBolides::evaluateIncomingBolideWorldPositionMeters(
+        lowSpeedAirburst, surfaceBolides::ExactBolideTimestamp{995, 0.0}, 9.81);
+    const double lowSpeedTravelMeters = lowSpeedApproachPosition.y - lowSpeedAirburst.impactGroundWorldPositionMeters.y;
+    if (!std::isfinite(lowSpeedApproachPosition.x) || !std::isfinite(lowSpeedApproachPosition.y) ||
+        !std::isfinite(lowSpeedApproachPosition.z) || !(lowSpeedTravelMeters > 1'500.0) ||
+        !(lowSpeedTravelMeters <= 2'000.01)) {
+        std::fprintf(stderr,
+                     "[FAIL] UnifiedSurfaceReliefTests: low-speed 400 m/s airburst braking produced invalid approach "
+                     "displacement (%.3f m)\n",
+                     lowSpeedTravelMeters);
+        return false;
+    }
+
+    // 4. Superheated magma ocean crust must remain continuous across the 3200 K meltout threshold with zero -160 K
+    //    foundering-slab dip or +160 K jump.
+    const glm::vec3 baseBasaltAlbedo{0.085f, 0.082f, 0.080f};
+    for (int timeStepIndex = 0; timeStepIndex < 16; ++timeStepIndex) {
+        surfaceExplorer::MagmaOceanCrustQuery superheatedQuery{};
+        superheatedQuery.surfaceDirectionUnit =
+            glm::normalize(glm::dvec3{0.25 + 0.02 * static_cast<double>(timeStepIndex), 0.94, 0.18});
+        superheatedQuery.planetRadiusMeters = 6'371'000.0;
+        superheatedQuery.solidusTemperatureKelvin = 1'320.0;
+        superheatedQuery.liquidusTemperatureKelvin = 1'520.0;
+        superheatedQuery.mobileDepthMeters = 25.0;
+        superheatedQuery.liquidMassFraction = 1.0;
+        superheatedQuery.meltPercolationThreshold = 0.40;
+        superheatedQuery.elapsedSeconds = 4.0 * static_cast<double>(timeStepIndex);
+        superheatedQuery.filterWidthMeters = 0.50;
+        superheatedQuery.worldCrustSeed = 0x5150ULL;
+        superheatedQuery.hasNearbyMoltenFluid = true;
+
+        superheatedQuery.bulkTemperatureKelvin = 3'198.0;
+        const auto sampleAt3198 = surfaceExplorer::evaluateMagmaOceanCrust(superheatedQuery, baseBasaltAlbedo);
+        superheatedQuery.bulkTemperatureKelvin = 3'199.0;
+        const auto sampleAt3199 = surfaceExplorer::evaluateMagmaOceanCrust(superheatedQuery, baseBasaltAlbedo);
+        superheatedQuery.bulkTemperatureKelvin = 3'201.0;
+        const auto sampleAt3201 = surfaceExplorer::evaluateMagmaOceanCrust(superheatedQuery, baseBasaltAlbedo);
+        if (!std::isfinite(sampleAt3198.surfaceTemperatureKelvin) ||
+            !std::isfinite(sampleAt3199.surfaceTemperatureKelvin) ||
+            !std::isfinite(sampleAt3201.surfaceTemperatureKelvin) || sampleAt3198.surfaceTemperatureKelvin < 3'190.0f ||
+            sampleAt3199.surfaceTemperatureKelvin < 3'190.0f ||
+            std::abs(sampleAt3201.surfaceTemperatureKelvin - sampleAt3198.surfaceTemperatureKelvin) > 10.0f ||
+            std::abs(sampleAt3201.surfaceTemperatureKelvin - sampleAt3199.surfaceTemperatureKelvin) > 10.0f) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: magma ocean crust discontinuity near 3200 K meltout "
+                         "(step=%d temperatureAt3198=%.2f K temperatureAt3199=%.2f K temperatureAt3201=%.2f K)\n",
+                         timeStepIndex, sampleAt3198.surfaceTemperatureKelvin, sampleAt3199.surfaceTemperatureKelvin,
+                         sampleAt3201.surfaceTemperatureKelvin);
+            return false;
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 bool checkUnifiedSurfaceRelief() {
@@ -1751,7 +1939,7 @@ bool checkUnifiedSurfaceRelief() {
         return false;
     }
     return checkImpactCraterSamplerParityAndReconciliation(**snapshot) &&
-           checkSolidifiedBasaltCrustInheritanceAndParity(**snapshot);
+           checkSolidifiedBasaltCrustInheritanceAndParity(**snapshot) && checkLiquidSeismicAndHotWorldBolidePhysics();
 }
 
 } // namespace derivean::engine::test

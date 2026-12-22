@@ -3,6 +3,7 @@
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnCrustProperties.hpp"
 #include "planet-run/schema/Snapshot.hpp"
+#include "surface-relief/fn/ComputeMatteSurfaceAlbedo.hpp"
 #include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
 
 #include <algorithm>
@@ -71,7 +72,8 @@ struct SurfaceColumnProperties {
             ? std::clamp((bulk.silicateMassKilograms * silicateLiquidFraction) / bulk.totalMassKilograms, 0.0, 1.0)
             : 0.0;
     properties.gravityMetersPerSecondSquared = columns->parameters.surfaceGravityMetersPerSecondSquared;
-    properties.matteAlbedoRgb = glm::mix(basaltAlbedo, felsicAlbedo, static_cast<float>(felsicFraction));
+    properties.matteAlbedoRgb =
+        computeCrustalMatteSurfaceAlbedoRgb(basaltAlbedo, felsicAlbedo, felsicFraction, ironFraction);
     return properties;
 }
 

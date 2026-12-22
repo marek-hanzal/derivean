@@ -65,7 +65,7 @@ LocalCrustalElasticProperties computeElasticWaveSpeedsFromEquationOfState(
         .primaryWaveSpeedMetersPerSecond = primarySpeed,
         .shearWaveSpeedMetersPerSecond = shearSpeed,
         .rayleighWaveSpeedMetersPerSecond = rayleighSpeed,
-        .internalFrictionCoefficient = std::clamp(internalFrictionCoefficient, 0.45, 1.10),
+        .internalFrictionCoefficient = std::clamp(internalFrictionCoefficient, 0.25, 1.10),
         .cohesionPascals = std::max(cohesionPascals, 1.0e5),
         .plasticDamage = clampedDamage,
         .strainRateInvariantPerSecond = std::max(strainRateInvariantPerSecond, 0.0),
@@ -98,6 +98,12 @@ LocalCrustalElasticProperties sampleCrustalElasticPropertiesForCell(const planet
         const double silicateBulkModulus = (1.0 - felsicSilicateFraction) * basalt.referenceBulkModulusPascals +
                                            felsicSilicateFraction * felsic.referenceBulkModulusPascals;
         bulkModulus = (1.0 - ironFraction) * silicateBulkModulus + ironFraction * iron.referenceBulkModulusPascals;
+        const double silicateFriction = (1.0 - felsicSilicateFraction) * basalt.internalFrictionCoefficient +
+                                        felsicSilicateFraction * felsic.internalFrictionCoefficient;
+        friction = (1.0 - ironFraction) * silicateFriction + ironFraction * iron.internalFrictionCoefficient;
+        const double silicateCohesion =
+            (1.0 - felsicSilicateFraction) * basalt.cohesionPascals + felsicSilicateFraction * felsic.cohesionPascals;
+        cohesion = (1.0 - ironFraction) * silicateCohesion + ironFraction * iron.cohesionPascals;
         damage = std::clamp(columns->brittleDamage[surfaceCellIndex], 0.0, 1.0);
         strainRate = std::max(0.0, columns->strainRatePerSecond[surfaceCellIndex]);
         isLiquid =
