@@ -1,4 +1,4 @@
-// Cohesive semi-gray atmospheric radiative transfer, Bond albedo, and Dalton state derivation (~356 lines):
+// Cohesive semi-gray atmospheric radiative transfer, Bond albedo, and Dalton state derivation (403 lines):
 // evaluates C-infinity H2O/CO2/N2/SiO infrared blanketing, Simpson-Nakajima steam limit, Rayleigh + condensing cloud
 // albedo, North meridional transport, and exact Dalton mole-fraction partial pressures.
 #pragma once
@@ -122,26 +122,42 @@ namespace detail {
     const double silicateVaporMoleFraction =
         totalMoles > 0.0 ? ((silicateVaporMass / silicateVaporMolarMassKilogramsPerMole) / totalMoles) : 0.0;
 
-    const double carbonDioxidePartialPressure = carbonDioxideMoleFraction * effectiveTotalPressure;
     const double waterVaporPartialPressure = waterVaporMoleFraction * effectiveTotalPressure;
     const double silicateVaporPartialPressure = silicateVaporMoleFraction * effectiveTotalPressure;
 
     // Near-IR spectral windows open at magma-ocean temperatures > 1800 K (Goldblatt et al. 2013; Hamano et al. 2013).
     const double windowRatio = temperature / nearInfraredWindowTransitionTemperatureKelvin;
-    const double nearInfraredWindowFactor = 1.0 / (1.0 + windowRatio * windowRatio * windowRatio);
-    const double pressureBroadening = std::sqrt(std::max(effectiveTotalPressure / standardAtmospherePascals, 1.0e-6));
+    const double windowRatioCubed = windowRatio * windowRatio * windowRatio;
+    const double nearInfraredWindowFactor = 1.0 / (1.0 + windowRatioCubed);
+    const double totalPressureBars = effectiveTotalPressure / standardAtmospherePascals;
+    const double pressureBroadening = std::sqrt(std::max(totalPressureBars, 1.0e-6));
 
-    // Dry greenhouse optical depth using exact Dalton partial pressure for core logarithmic CO2 band (Myhre et al.
-    // 1998: ~3.7 W/m^2 per doubling) and exact mass column densities M_i/A for continuum/CIA opacities.
+    // Hydrostatic species column pressures M_i * g / A ensure strictly nonnegative derivatives d(tau)/d(M_j) >= 0 for
+    // every gas species (zero Dalton mole-fraction dilution reversal when adding light H2O to dense CO2), while exact
+    // hydrostatic column-integrated binary CIA scales linearly with species pressure (Wordsworth et al. 2010) plus
+    // CO2 vibrational hot-band thermal activation (Halevy et al. 2009).
+    const double carbonDioxideColumnPressurePascals = carbonDioxideMass * pressurePerKilogram;
+    const double carbonDioxideColumnPressureBars = carbonDioxideColumnPressurePascals / standardAtmospherePascals;
+    const double nitrogenColumnPressureBars = (nitrogenMass * pressurePerKilogram) / standardAtmospherePascals;
+    const double waterColumnPressurePascals = effectiveWaterVaporMass * pressurePerKilogram;
+    const double waterColumnPressureBars = waterColumnPressurePascals / standardAtmospherePascals;
+    const double carbonDioxideThermalFactor =
+        std::clamp(std::pow(temperature / 300.0, carbonDioxideHotBandThermalExponent), 0.25, 4.0);
+
     const double carbonDioxideLogarithmicOpticalDepth =
         carbonDioxideLogarithmicBandStrength *
-        std::log1p(carbonDioxidePartialPressure / carbonDioxideLogarithmicReferencePressurePascals);
+        std::log1p(carbonDioxideColumnPressurePascals / carbonDioxideLogarithmicReferencePressurePascals);
+    const double carbonDioxideCollisionPressureBars =
+        carbonDioxideColumnPressureBars + 0.25 * std::max(0.0, totalPressureBars - carbonDioxideColumnPressureBars);
     const double carbonDioxideContinuumOpticalDepth = 1.5 * carbonDioxideContinuumOpacitySquareMetersPerKilogram *
                                                       (carbonDioxideMass / effectiveSurfaceAreaSquareMeters) *
-                                                      pressureBroadening * nearInfraredWindowFactor;
+                                                      carbonDioxideCollisionPressureBars * carbonDioxideThermalFactor *
+                                                      nearInfraredWindowFactor;
+    const double nitrogenCollisionPressureBars =
+        nitrogenColumnPressureBars + 0.35 * std::max(0.0, totalPressureBars - nitrogenColumnPressureBars);
     const double nitrogenCollisionInducedOpticalDepth = 1.5 * nitrogenCollisionInducedOpacitySquareMetersPerKilogram *
                                                         (nitrogenMass / effectiveSurfaceAreaSquareMeters) *
-                                                        pressureBroadening;
+                                                        nitrogenCollisionPressureBars;
     const double silicateVaporOpticalDepth = 1.5 * silicateVaporGrayInfraredOpacitySquareMetersPerKilogram *
                                              (silicateVaporMass / effectiveSurfaceAreaSquareMeters) *
                                              pressureBroadening;
@@ -149,20 +165,20 @@ namespace detail {
                                    nitrogenCollisionInducedOpticalDepth + silicateVaporOpticalDepth;
 
     // Water vapor IR optical depth (Pierrehumbert 2010 Ch. 4; Shine, Ptashnik & Radel 2012; Goldblatt et al. 2013):
-    // 1. Saturated rotational/vibrational band core grows logarithmically in p_H2O, giving positive Planck +
-    // water-vapor
-    //    feedback (+1.8..+2.2 W/(m^2*K)) across habitable 250..320 K climates with unique stable equilibrium.
-    // 2. Self-broadened 8-12 um continuum grows as (M_H2O/A) * (p_H2O / P_0), smoothly closing the IR window above
-    //    ~320 K to trigger the Simpson-Nakajima steam photosphere limit.
+    // 1. Saturated rotational/vibrational band core grows logarithmically in hydrostatic H2O column pressure, giving
+    //    positive Planck + water-vapor feedback across habitable 250..320 K climates with unique stable equilibrium.
+    // 2. Self-broadened 8-12 um continuum includes smooth dimer-dissociation thermal roll-off above 600 K so moderate
+    //    trace H2O never falsely clamps a 2400-4000 K magma ocean while thick steam closes the window cleanly.
     const double waterVaporBandOpticalDepth =
         waterVaporLogarithmicBandStrength *
-        std::log1p(waterVaporPartialPressure / waterVaporLogarithmicReferencePressurePascals) *
+        std::log1p(waterColumnPressurePascals / waterVaporLogarithmicReferencePressurePascals) *
         nearInfraredWindowFactor;
-    const double waterVaporContinuumOpticalDepth =
-        1.5 * waterVaporSelfContinuumOpacitySquareMetersPerKilogram *
-        (effectiveWaterVaporMass / effectiveSurfaceAreaSquareMeters) *
-        ((waterVaporPartialPressure / standardAtmospherePascals) + 0.02 * pressureBroadening) *
-        nearInfraredWindowFactor;
+    const double dimerTemperatureRatio = temperature / waterVaporDimerContinuumRollOffTemperatureKelvin;
+    const double waterDimerThermalFactor = 1.0 / (1.0 + dimerTemperatureRatio * dimerTemperatureRatio);
+    const double waterVaporContinuumOpticalDepth = 1.5 * waterVaporSelfContinuumOpacitySquareMetersPerKilogram *
+                                                   (effectiveWaterVaporMass / effectiveSurfaceAreaSquareMeters) *
+                                                   (waterColumnPressureBars + 0.02 * pressureBroadening) *
+                                                   waterDimerThermalFactor * nearInfraredWindowFactor;
     const double waterOpticalDepth = waterVaporBandOpticalDepth + waterVaporContinuumOpticalDepth;
     const double totalOpticalDepth = dryOpticalDepth + waterOpticalDepth;
 
@@ -176,35 +192,57 @@ namespace detail {
                                                     std::max(meanMolarMass * specificHeatMix, 1.0),
                                                 0.38, 0.58);
 
-    const double dryBlanketing = std::pow(1.0 + (0.75 / adiabaticExponent) * dryOpticalDepth, adiabaticExponent);
-    const double fullBlanketing = std::pow(1.0 + (0.75 / adiabaticExponent) * totalOpticalDepth, adiabaticExponent);
-
-    // Smooth C-infinity Simpson-Nakajima steam photosphere limit (Nakajima, Hayashi & Abe 1992; Goldblatt et al. 2013):
-    // engages continuously as the water-vapor continuum becomes optically thick (tau_w,cont >> 1) without any
-    // temperature-threshold cliff, while respecting dry CO2 blanketing on dense CO2 worlds.
-    constexpr double referenceSurfaceEmissivity = 0.94;
-    const double surfaceBlackbodyFlux = referenceSurfaceEmissivity *
+    // C-infinity Simpson-Nakajima steam photosphere composition (Nakajima, Hayashi & Abe 1992; Goldblatt et al. 2013):
+    // hydrostatic column optical depth tau is strictly non-decreasing in every species mass (d(tau)/d(M_i) >= 0) and
+    // power-mean attenuation OLR = (F_band^-p + w_c(tau_wc) * F_floor^-p)^(-1/p) eliminates inverse H2O greenhouse and
+    // H2O erasure on dense CO2; note that adding a triatomic species on dense (>= 10 bar) diatomic N2 super-Earths
+    // introduces a small physically real lapse-rate shift through composition-dependent adiabaticExponent =
+    // 2 * R / (mu * c_p) (Robinson & Catling 2012 Eq. 27). Hits ~282 W/m^2 on thick steam, preserves exact dry
+    // radiative transfer when tau_wc == 0, and opens near-IR windows smoothly at magma-ocean temperatures > 1800 K.
+    const double surfaceBlackbodyFlux = atmosphericPhotosphereReferenceEmissivity *
                                         material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth * temperature *
                                         temperature * temperature * temperature;
-    const double dryOutgoingFlux = surfaceBlackbodyFlux / dryBlanketing;
-    const double fullOutgoingFlux = surfaceBlackbodyFlux / fullBlanketing;
+    const double bandBlanketing =
+        std::pow(1.0 + (0.75 / adiabaticExponent) * (dryOpticalDepth + waterVaporBandOpticalDepth), adiabaticExponent);
+    const double bandOutgoingFlux = surfaceBlackbodyFlux / bandBlanketing;
     const double simpsonNakajimaLimitFlux =
         simpsonNakajimaReferenceOutgoingLongwaveRadiationWattsPerSquareMeter *
         std::pow(gravity / earthReferenceSurfaceGravityMetersPerSecondSquared, 0.06);
-    const double steamPhotosphereWeight = (waterVaporContinuumOpticalDepth * waterVaporContinuumOpticalDepth) /
-                                          (waterVaporContinuumOpticalDepth * waterVaporContinuumOpticalDepth + 0.25);
-    const double fluxDeficit = simpsonNakajimaLimitFlux - fullOutgoingFlux;
-    const double smoothPositiveDeficit = 0.5 * (fluxDeficit + std::sqrt(fluxDeficit * fluxDeficit + 16.0));
-    const double steamClampedOutgoingFlux = fullOutgoingFlux + steamPhotosphereWeight * smoothPositiveDeficit;
-    // Harmonic-mean-scaled, steamPhotosphereWeight-gated C-infinity smooth minimum preserves exact dryOutgoingFlux
-    // (0.000% error) whenever water continuum optical depth is zero and stays strictly positive at all temperatures.
-    const double harmonicFluxScale = (2.0 * dryOutgoingFlux * steamClampedOutgoingFlux) /
-                                     std::max(dryOutgoingFlux + steamClampedOutgoingFlux, 1.0e-12);
-    const double smoothMinimumWidth = 0.02 * steamPhotosphereWeight * harmonicFluxScale;
-    const double dryMinusSteam = dryOutgoingFlux - steamClampedOutgoingFlux;
-    const double effectiveOutgoingFlux =
-        0.5 * (dryOutgoingFlux + steamClampedOutgoingFlux -
-               std::sqrt(dryMinusSteam * dryMinusSteam + smoothMinimumWidth * smoothMinimumWidth));
+    const double windowedSimpsonNakajimaFlux = simpsonNakajimaLimitFlux * (1.0 + windowRatioCubed * windowRatioCubed);
+    const double stratosphericCarbonDioxideOpticalDepth =
+        stratosphericCarbonDioxideBandStrength *
+        std::log1p((carbonDioxideStratosphericColumnFraction * carbonDioxideColumnPressurePascals) /
+                   carbonDioxideLogarithmicReferencePressurePascals);
+    const double stratosphericDryBlanketing =
+        std::pow(1.0 + (0.75 / stratosphericTriatomicAdiabaticExponent) * stratosphericCarbonDioxideOpticalDepth,
+                 stratosphericTriatomicAdiabaticExponent);
+    const double steamPhotosphereFloorFlux = windowedSimpsonNakajimaFlux / stratosphericDryBlanketing;
+
+    const double highTemperatureFluxArgument = (surfaceBlackbodyFlux / (10.0 * simpsonNakajimaLimitFlux)) - 1.0;
+    const double smoothHighTemperatureExcess =
+        0.5 *
+        (highTemperatureFluxArgument + std::sqrt(highTemperatureFluxArgument * highTemperatureFluxArgument + 0.04));
+    const double continuumReferenceOpticalDepth =
+        simpsonNakajimaContinuumReferenceOpticalDepth *
+        (1.0 + 30.0 * smoothHighTemperatureExcess * std::sqrt(smoothHighTemperatureExcess));
+    const double continuumWeight =
+        waterVaporContinuumOpticalDepth > 0.0
+            ? (waterVaporContinuumOpticalDepth / (waterVaporContinuumOpticalDepth + continuumReferenceOpticalDepth))
+            : 0.0;
+
+    double effectiveOutgoingFlux = bandOutgoingFlux;
+    if (continuumWeight > 0.0) {
+        const double fluxRatio = bandOutgoingFlux / std::max(steamPhotosphereFloorFlux, 1.0e-12);
+        if (fluxRatio > 1.0) {
+            const double inverseRatioPower = std::pow(1.0 / fluxRatio, simpsonNakajimaPowerMeanExponent);
+            effectiveOutgoingFlux = steamPhotosphereFloorFlux / std::pow(continuumWeight + inverseRatioPower,
+                                                                         1.0 / simpsonNakajimaPowerMeanExponent);
+        } else {
+            const double ratioPower = std::pow(fluxRatio, simpsonNakajimaPowerMeanExponent);
+            effectiveOutgoingFlux =
+                bandOutgoingFlux / std::pow(1.0 + continuumWeight * ratioPower, 1.0 / simpsonNakajimaPowerMeanExponent);
+        }
+    }
     const double greenhouseBlanketing = std::max(1.0, surfaceBlackbodyFlux / std::max(effectiveOutgoingFlux, 1.0e-6));
 
     // Authoritative subcritical condensate diagnostics: in a global-mean 1D column, adiabatic lifting condensation
@@ -236,22 +274,30 @@ namespace detail {
 
     // Physical shortwave Bond albedo strictly from real atmospheric constituents (zero fabricated CO2 aerosol haze):
     // 1. Two-stream molecular Rayleigh backscattering weighted by exact Dalton mole fractions (Lacis & Hansen 1974;
-    //    Sneep & Ubachs 2005).
+    //    Sneep & Ubachs 2005), attenuated smoothly by near-IR H2O shortwave solar absorption in thick steam
+    //    atmospheres (Goldblatt et al. 2013; Kopparapu et al. 2013) to enable true Venus-insolation runaway greenhouse.
     const double relativeRayleighCrossSection = nitrogenMoleFraction * nitrogenRelativeRayleighCrossSection +
                                                 carbonDioxideMoleFraction * carbonDioxideRelativeRayleighCrossSection +
                                                 waterVaporMoleFraction * waterVaporRelativeRayleighCrossSection +
                                                 silicateVaporMoleFraction * silicateVaporRelativeRayleighCrossSection;
-    const double rayleighColumnOpticalDepth = earthReferenceRayleighOpticalDepthAtFiveHundredNanometers *
-                                              (effectiveTotalPressure / standardAtmospherePascals) *
-                                              (earthReferenceSurfaceGravityMetersPerSecondSquared / gravity) *
-                                              (earthReferenceAirMolarMassKilogramsPerMole / meanMolarMass) *
-                                              relativeRayleighCrossSection;
-    const double rayleighAlbedo = 0.48 * (rayleighColumnOpticalDepth / (rayleighColumnOpticalDepth + 2.2));
-    // 2. Smooth zero-at-zero condensing water-cloud albedo (strictly zero in dry/frozen air; ~0.21 on 288 K Earth).
+    const double rayleighColumnOpticalDepth =
+        earthReferenceRayleighOpticalDepthAtFiveHundredNanometers * totalPressureBars *
+        (earthReferenceSurfaceGravityMetersPerSecondSquared / gravity) *
+        (earthReferenceAirMolarMassKilogramsPerMole / meanMolarMass) * relativeRayleighCrossSection;
+    const double waterColumnMassPerSquareMeter = effectiveWaterVaporMass / effectiveSurfaceAreaSquareMeters;
+    const double waterShortwaveRayleighTransmission =
+        1.0 - 0.45 * std::sqrt(waterColumnMassPerSquareMeter / (waterColumnMassPerSquareMeter + 2500.0));
+    const double rayleighAlbedo =
+        0.48 * (rayleighColumnOpticalDepth / (rayleighColumnOpticalDepth + 2.2)) * waterShortwaveRayleighTransmission;
+    // 2. Smooth zero-at-zero condensing water-cloud albedo (strictly zero in dry/frozen air; ~0.21 on 288 K Earth),
+    //    smoothly attenuated by overlying near-IR H2O absorption above ~3 bar steam so no albedo cliff occurs near T_c.
+    const double waterCloudShortwaveTransmission =
+        1.0 / (1.0 + std::pow(waterVaporPartialPressure / (3.0 * standardAtmospherePascals), 1.2));
     const double waterCloudAlbedo =
         0.21 * detail::radiativeSmoothStep(0.0, 250.0, waterVaporPartialPressure) *
         detail::radiativeSmoothStep(0.0, 0.70, steamSaturation) *
-        detail::radiativeSmoothStep(0.0, 0.25 * standardAtmospherePascals, effectiveTotalPressure);
+        detail::radiativeSmoothStep(0.0, 0.25 * standardAtmospherePascals, effectiveTotalPressure) *
+        waterCloudShortwaveTransmission;
     // 3. Silicate rock-condensate cloud albedo strictly when real silicate vapor mass is present (> 2000 K).
     const double silicateCloudAlbedo = 0.12 * silicateCondensate;
     const double atmosphericShortwaveAlbedo =
@@ -259,9 +305,9 @@ namespace detail {
     const double effectiveBondAlbedo = std::clamp(1.0 - (1.0 - clampedBareAlbedo) * (1.0 - atmosphericShortwaveAlbedo),
                                                   clampedBareAlbedo, std::max(clampedBareAlbedo, 0.72));
 
-    // North (1975) meridional atmospheric heat-transport damping parameter: 0 in vacuum, ~0.42 at 1 bar Earth.
-    const double pressureBars = effectiveTotalPressure / standardAtmospherePascals;
-    const double meridionalHeatTransport = 0.78 * (pressureBars / (pressureBars + 0.85));
+    // North (1975) meridional atmospheric heat-transport damping parameter: 0 in vacuum, ~0.43 at 1 bar Earth,
+    // approaching ~0.97 on 90-bar super-rotating Venus while remaining strictly in [0, 1].
+    const double meridionalHeatTransport = 0.98 * (totalPressureBars / (totalPressureBars + 1.30));
 
     properties.infraredOpticalDepth = totalOpticalDepth;
     properties.greenhouseBlanketingFactor = greenhouseBlanketing;

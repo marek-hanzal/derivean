@@ -1,3 +1,5 @@
+// Cohesive coupled carbonate-silicate weathering thermostat solver (~255 lines): integrates backward-Euler continental
+// and seafloor weathering against bracketed radiative-equilibrium surface temperature with exact mass conservation.
 #pragma once
 
 #include "chronology/constant/JulianTime.hpp"
@@ -26,8 +28,11 @@ inline double solveCoupledCarbonateSilicateWeathering(planetColumns::PlanetColum
                                                       double volcanicAndArcCarbonDioxideSupplyKilograms) noexcept {
     auto& atmosphere = columns.atmosphere;
     const double durationSeconds = interval.durationSeconds.toDouble();
-    const double waterAvailability =
-        smoothStep(0.0, 0.02 * earthReferenceOceanMassKilograms, atmosphere.condensedSurfaceWaterMassKilograms);
+    const double gravity = std::max(columns.parameters.surfaceGravityMetersPerSecondSquared, 0.1);
+    const double surfaceArea = surface.totalSurfaceAreaSquareMeters;
+    const double areaScale = surfaceArea / earthReferenceSurfaceAreaSquareMeters;
+    const double waterAvailability = smoothStep(0.0, std::max(1.0, 0.02 * earthReferenceOceanMassKilograms * areaScale),
+                                                atmosphere.condensedSurfaceWaterMassKilograms);
     const double initialMass = std::max(0.0, atmosphere.atmosphericCarbonDioxideMassKilograms);
     const double totalSupply = std::max(0.0, volcanicAndArcCarbonDioxideSupplyKilograms);
 
@@ -36,9 +41,6 @@ inline double solveCoupledCarbonateSilicateWeathering(planetColumns::PlanetColum
         return 0.0;
     }
 
-    const double gravity = std::max(columns.parameters.surfaceGravityMetersPerSecondSquared, 0.1);
-    const double surfaceArea = surface.totalSurfaceAreaSquareMeters;
-    const double areaScale = surfaceArea / earthReferenceSurfaceAreaSquareMeters;
     const double durationYears = durationSeconds / chronology::secondsPerJulianYear;
     const std::uint32_t weatheringSubsteps =
         std::clamp(static_cast<std::uint32_t>(std::ceil(durationYears / 5.0e5)), 1U, 32U);
@@ -72,12 +74,18 @@ inline double solveCoupledCarbonateSilicateWeathering(planetColumns::PlanetColum
                                       surface.meanBareBondAlbedo);
         const double absorbedSolar =
             0.25 * solarConstantWattsPerSquareMeter * (1.0 - trialAtmosphere.effectiveBondAlbedo);
+        const double surfaceInfraredTransmission =
+            std::exp(-std::min(std::max(trialAtmosphere.infraredOpticalDepth, 0.0), 80.0));
+        const double effectiveEmissivity =
+            surface.meanSurfaceThermalEmissivity * surfaceInfraredTransmission +
+            atmosphericPhotosphereReferenceEmissivity * (1.0 - surfaceInfraredTransmission);
         const double outgoingLongwave =
-            (surface.meanSurfaceThermalEmissivity * material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth *
+            (effectiveEmissivity * material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth *
              candidateTemperatureKelvin * candidateTemperatureKelvin * candidateTemperatureKelvin *
              candidateTemperatureKelvin) /
             std::max(trialAtmosphere.greenhouseBlanketingFactor, 1.0);
-        return outgoingLongwave - absorbedSolar;
+        const double geothermalFlux = std::max(0.0, surface.meanBasalHeatFluxWattsPerSquareMeter);
+        return outgoingLongwave - (absorbedSolar + geothermalFlux);
     };
 
     const auto evaluateWeatheringRateKilogramsPerYear = [&](double trialCarbonDioxideMassKilograms,
@@ -96,46 +104,70 @@ inline double solveCoupledCarbonateSilicateWeathering(planetColumns::PlanetColum
             (trialAtmosphere.atmosphericNitrogenMassKilograms / nitrogenMolarMassKilogramsPerMole) +
             (trialAtmosphere.atmosphericSilicateVaporMassKilograms / silicateVaporMolarMassKilogramsPerMole);
 
-        // Exact bracketed bisection on OLR(T) - S_abs(T) = 0 over [150, 647.096] K (guaranteed convergence to < 1e-6
-        // K).
-        double lowerTemperature = 150.0;
-        double upperTemperature = waterCriticalPointTemperatureKelvin;
-        const double lowerFluxResidual =
-            evaluateNetOutgoingFluxWattsPerSquareMeter(lowerTemperature, solarConstant, dryMass, dryMoles);
-        const double upperFluxResidual =
-            evaluateNetOutgoingFluxWattsPerSquareMeter(upperTemperature, solarConstant, dryMass, dryMoles);
-        double equilibriumTemperature = upperTemperature;
-        if (lowerFluxResidual >= 0.0) {
-            equilibriumTemperature = lowerTemperature;
-        } else if (upperFluxResidual <= 0.0) {
-            equilibriumTemperature = upperTemperature;
+        // Scan a 16-segment coarse grid across [150, 647.096] K to isolate the lowest physical radiative-equilibrium
+        // root bracket (robust against any residual critical-point or cloud non-monotonicity), then refine via
+        // bracketed bisection to < 1e-6 K.
+        constexpr int coarseSegmentCount = 16;
+        constexpr double minimumEquilibriumTemperatureKelvin = 150.0;
+        const double maximumEquilibriumTemperatureKelvin = waterCriticalPointTemperatureKelvin;
+        const double coarseStepKelvin = (maximumEquilibriumTemperatureKelvin - minimumEquilibriumTemperatureKelvin) /
+                                        static_cast<double>(coarseSegmentCount);
+        double lowerTemperature = minimumEquilibriumTemperatureKelvin;
+        double upperTemperature = maximumEquilibriumTemperatureKelvin;
+        const double lowerBoundaryResidual = evaluateNetOutgoingFluxWattsPerSquareMeter(
+            minimumEquilibriumTemperatureKelvin, solarConstant, dryMass, dryMoles);
+        double equilibriumTemperature = maximumEquilibriumTemperatureKelvin;
+        if (lowerBoundaryResidual >= 0.0) {
+            equilibriumTemperature = minimumEquilibriumTemperatureKelvin;
         } else {
-            for (int iteration = 0; iteration < 32; ++iteration) {
-                const double midpointTemperature = 0.5 * (lowerTemperature + upperTemperature);
-                const double residual =
-                    evaluateNetOutgoingFluxWattsPerSquareMeter(midpointTemperature, solarConstant, dryMass, dryMoles);
-                if (residual >= 0.0) {
-                    upperTemperature = midpointTemperature;
-                } else {
-                    lowerTemperature = midpointTemperature;
-                }
-                if ((upperTemperature - lowerTemperature) < 1.0e-6) {
+            double previousTemperature = minimumEquilibriumTemperatureKelvin;
+            bool foundBracket = false;
+            for (int segment = 1; segment <= coarseSegmentCount; ++segment) {
+                const double sampleTemperature =
+                    (segment == coarseSegmentCount)
+                        ? maximumEquilibriumTemperatureKelvin
+                        : (minimumEquilibriumTemperatureKelvin + static_cast<double>(segment) * coarseStepKelvin);
+                const double sampleResidual =
+                    evaluateNetOutgoingFluxWattsPerSquareMeter(sampleTemperature, solarConstant, dryMass, dryMoles);
+                if (sampleResidual >= 0.0) {
+                    lowerTemperature = previousTemperature;
+                    upperTemperature = sampleTemperature;
+                    foundBracket = true;
                     break;
                 }
+                previousTemperature = sampleTemperature;
             }
-            equilibriumTemperature = 0.5 * (lowerTemperature + upperTemperature);
-            static_cast<void>(
-                evaluateNetOutgoingFluxWattsPerSquareMeter(equilibriumTemperature, solarConstant, dryMass, dryMoles));
+            if (foundBracket) {
+                for (int iteration = 0; iteration < 32; ++iteration) {
+                    const double midpointTemperature = 0.5 * (lowerTemperature + upperTemperature);
+                    const double residual = evaluateNetOutgoingFluxWattsPerSquareMeter(
+                        midpointTemperature, solarConstant, dryMass, dryMoles);
+                    if (residual >= 0.0) {
+                        upperTemperature = midpointTemperature;
+                    } else {
+                        lowerTemperature = midpointTemperature;
+                    }
+                    if ((upperTemperature - lowerTemperature) < 1.0e-6) {
+                        break;
+                    }
+                }
+                equilibriumTemperature = 0.5 * (lowerTemperature + upperTemperature);
+                static_cast<void>(evaluateNetOutgoingFluxWattsPerSquareMeter(equilibriumTemperature, solarConstant,
+                                                                             dryMass, dryMoles));
+            } else {
+                equilibriumTemperature = maximumEquilibriumTemperatureKelvin;
+            }
         }
 
         const double supercriticalCutoff =
             1.0 - smoothStep(600.0, waterCriticalPointTemperatureKelvin, equilibriumTemperature);
-        // Continental runoff shuts off as land freezes (265..278 K); submarine basalt hydrothermal weathering stays
-        // weakly active down to deep ocean freeze (252..268 K; Sleep & Zahnle 2001; Foley 2015).
+        // Continental runoff shuts off as land freezes (270..280 K); submarine basalt hydrothermal weathering throttles
+        // as surface oceans begin freezing (268..276 K; Sleep & Zahnle 2001; Foley 2015) so Faint Young Sun Archean
+        // climates stabilize above freezing rather than draining CO2 into a 257 K snowball.
         const double continentalLiquidGate =
-            waterAvailability * smoothStep(265.0, 278.0, equilibriumTemperature) * supercriticalCutoff;
+            waterAvailability * smoothStep(270.0, 280.0, equilibriumTemperature) * supercriticalCutoff;
         const double seafloorLiquidGate =
-            waterAvailability * smoothStep(252.0, 268.0, equilibriumTemperature) * supercriticalCutoff;
+            waterAvailability * smoothStep(268.0, 276.0, equilibriumTemperature) * supercriticalCutoff;
         if (!(continentalLiquidGate > 0.0 || seafloorLiquidGate > 0.0)) {
             return 0.0;
         }

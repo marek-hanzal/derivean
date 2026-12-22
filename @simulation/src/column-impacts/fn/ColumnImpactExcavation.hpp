@@ -55,11 +55,12 @@ inline void refreshColumnThermalStateAfterImpact(planetColumns::PlanetColumns& c
         }
     }
     if (mantleShockHeatAddedJoules > 0.0) {
-        const double mantleHeatCapacity =
-            columns.mantleMassKilograms[cellIndex] * planetColumns::mantleSpecificHeatCapacityJoulesPerKilogramKelvin;
-        if (mantleHeatCapacity > 0.0) {
-            columns.mantleTemperatureKelvin[cellIndex] =
-                std::max(1.0, columns.mantleInternalEnergyJoules[cellIndex] / mantleHeatCapacity);
+        const double mantleMass = columns.mantleMassKilograms[cellIndex];
+        if (mantleMass > 0.0) {
+            columns.mantleTemperatureKelvin[cellIndex] = std::max(
+                1.0,
+                planetColumns::invertMantleSpecificEnthalpy(columns.mantleInternalEnergyJoules[cellIndex] / mantleMass)
+                    .temperatureKelvin);
         }
     }
 }

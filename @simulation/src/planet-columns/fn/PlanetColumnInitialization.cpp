@@ -196,7 +196,7 @@ std::expected<PlanetColumns, std::string> initializePlanetColumns(const PlanetPa
         columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter[columnIndex] = basaltMass / actualAreaSquareMeters;
         columns.mantleTemperatureKelvin[columnIndex] = columnTemperatureKelvin;
         columns.mantleInternalEnergyJoules[columnIndex] =
-            mantleMass * mantleSpecificHeatCapacityJoulesPerKilogramKelvin * columnTemperatureKelvin;
+            mantleMass * mantleSpecificEnthalpyJoulesPerKilogram(columnTemperatureKelvin);
 
         columns.crustTemperatureKelvin[columnIndex] = columnTemperatureKelvin;
         columns.crustInternalEnergyJoules[columnIndex] =

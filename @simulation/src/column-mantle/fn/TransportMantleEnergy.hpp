@@ -1,4 +1,4 @@
-// Cohesive parallel upper-mantle thermal energy transport owner (~365 lines): executes zero-scatter upwind advection
+// Cohesive parallel upper-mantle thermal energy transport owner (375 lines): executes zero-scatter upwind advection
 // with Hager & O'Connell Couette plate entrainment, exact combined-rate semigroup vertical overturning & continental
 // blanketing, and implicit lateral eddy diffusion via ScreenedHelmholtzSolver with exact zero-sum mantle energy.
 #pragma once
@@ -8,6 +8,7 @@
 #include "column-mantle/fn/ScreenedHelmholtzSolver.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
@@ -37,7 +38,7 @@ struct MantleTransportScratch {
     std::vector<double> chunkMaximumInflowRate;
     std::vector<double> temperatureDeltaKelvin;
     std::vector<double> chunkEnergyDeltaSums;
-    std::vector<double> chunkMantleMassSums;
+    std::vector<double> chunkMantleHeatCapacitySums;
     std::vector<double> temperatureAnomaly;
     std::vector<double> diffusedAnomaly;
 };
@@ -45,21 +46,28 @@ struct MantleTransportScratch {
 inline void commitZeroSumMantleTemperatureDelta(planetColumns::PlanetColumns& columns,
                                                 std::span<const double> temperatureDeltaKelvin,
                                                 std::span<const double> chunkEnergyDeltaSums,
-                                                std::span<const double> chunkMantleMassSums, double mantleSpecificHeat,
+                                                std::span<const double> chunkMantleHeatCapacitySums,
                                                 std::size_t cellChunkSize, core::WorkQueue* workQueue) {
-    const double totalMantleMass = std::max(planetColumns::sumDeterministicChunkTotals(chunkMantleMassSums), 1.0);
+    const double totalMantleHeatCapacity =
+        std::max(planetColumns::sumDeterministicChunkTotals(chunkMantleHeatCapacitySums), 1.0);
     const double meanTemperatureCorrection =
-        planetColumns::sumDeterministicChunkTotals(chunkEnergyDeltaSums) / (totalMantleMass * mantleSpecificHeat);
+        planetColumns::sumDeterministicChunkTotals(chunkEnergyDeltaSums) / totalMantleHeatCapacity;
     planetColumns::dispatchDeterministicChunks(
         columns.columnCount(), cellChunkSize, workQueue,
         [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                 const double mantleMass = columns.mantleMassKilograms[cellIndex];
+                const double localSpecificHeat =
+                    planetColumns::mantleSpecificHeatCapacityAtTemperatureJoulesPerKilogramKelvin(
+                        columns.mantleTemperatureKelvin[cellIndex]);
                 const double energyChange =
-                    mantleMass * mantleSpecificHeat * (temperatureDeltaKelvin[cellIndex] - meanTemperatureCorrection);
+                    mantleMass * localSpecificHeat * (temperatureDeltaKelvin[cellIndex] - meanTemperatureCorrection);
                 columns.mantleInternalEnergyJoules[cellIndex] += energyChange;
                 columns.mantleTemperatureKelvin[cellIndex] =
-                    columns.mantleInternalEnergyJoules[cellIndex] / std::max(mantleMass * mantleSpecificHeat, 1.0);
+                    mantleMass > 0.0 ? planetColumns::invertMantleSpecificEnthalpy(
+                                           columns.mantleInternalEnergyJoules[cellIndex] / mantleMass)
+                                           .temperatureKelvin
+                                     : 0.0;
             }
         });
 }
@@ -111,7 +119,7 @@ inline void transportMantleThermalEnergy(planetColumns::PlanetColumns& columns,
     auto& chunkMaximumInflowRate = transportScratch.chunkMaximumInflowRate;
     auto& temperatureDeltaKelvin = transportScratch.temperatureDeltaKelvin;
     auto& chunkEnergyDeltaSums = transportScratch.chunkEnergyDeltaSums;
-    auto& chunkMantleMassSums = transportScratch.chunkMantleMassSums;
+    auto& chunkMantleHeatCapacitySums = transportScratch.chunkMantleHeatCapacitySums;
     auto& temperatureAnomaly = transportScratch.temperatureAnomaly;
     auto& diffusedAnomaly = transportScratch.diffusedAnomaly;
 
@@ -226,7 +234,7 @@ inline void transportMantleThermalEnergy(planetColumns::PlanetColumns& columns,
 
     temperatureDeltaKelvin.resize(cellCount);
     chunkEnergyDeltaSums.resize(cellChunkCount);
-    chunkMantleMassSums.resize(cellChunkCount);
+    chunkMantleHeatCapacitySums.resize(cellChunkCount);
 
     // 1. Substepped O(1) monotone cell-gather upwind advection + combined bottom-up & top-down vertical overturning.
     for (std::uint32_t substep = 0U; substep < substepCount; ++substep) {
@@ -234,7 +242,7 @@ inline void transportMantleThermalEnergy(planetColumns::PlanetColumns& columns,
             cellCount, cellChunkSize, workQueue,
             [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
                 world::CompensatedSum localEnergyDelta{};
-                world::CompensatedSum localMantleMass{};
+                world::CompensatedSum localMantleHeatCapacity{};
                 for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                     const double inverseArea = 1.0 / std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
                     const double selfTemperature = columns.mantleTemperatureKelvin[cellIndex];
@@ -309,14 +317,17 @@ inline void transportMantleThermalEnergy(planetColumns::PlanetColumns& columns,
 
                     temperatureDeltaKelvin[cellIndex] = deltaTemperature;
                     const double mantleMass = columns.mantleMassKilograms[cellIndex];
-                    world::accumulate(localMantleMass, mantleMass);
-                    world::accumulate(localEnergyDelta, mantleMass * mantleSpecificHeat * deltaTemperature);
+                    const double localSpecificHeat =
+                        planetColumns::mantleSpecificHeatCapacityAtTemperatureJoulesPerKilogramKelvin(selfTemperature);
+                    const double localHeatCapacity = mantleMass * localSpecificHeat;
+                    world::accumulate(localMantleHeatCapacity, localHeatCapacity);
+                    world::accumulate(localEnergyDelta, localHeatCapacity * deltaTemperature);
                 }
-                chunkMantleMassSums[chunkIndex] = world::combined(localMantleMass);
+                chunkMantleHeatCapacitySums[chunkIndex] = world::combined(localMantleHeatCapacity);
                 chunkEnergyDeltaSums[chunkIndex] = world::combined(localEnergyDelta);
             });
         detail::commitZeroSumMantleTemperatureDelta(columns, temperatureDeltaKelvin, chunkEnergyDeltaSums,
-                                                    chunkMantleMassSums, mantleSpecificHeat, cellChunkSize, workQueue);
+                                                    chunkMantleHeatCapacitySums, cellChunkSize, workQueue);
     }
 
     // 2. Unconditionally stable implicit backward-Euler lateral eddy diffusion via parallel ScreenedHelmholtzSolver.
@@ -341,19 +352,23 @@ inline void transportMantleThermalEnergy(planetColumns::PlanetColumns& columns,
             cellCount, cellChunkSize, workQueue,
             [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
                 world::CompensatedSum localEnergyDelta{};
-                world::CompensatedSum localMantleMass{};
+                world::CompensatedSum localMantleHeatCapacity{};
                 for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                     const double deltaTemperature = diffusedAnomaly[cellIndex] - temperatureAnomaly[cellIndex];
                     temperatureDeltaKelvin[cellIndex] = deltaTemperature;
                     const double mantleMass = columns.mantleMassKilograms[cellIndex];
-                    world::accumulate(localMantleMass, mantleMass);
-                    world::accumulate(localEnergyDelta, mantleMass * mantleSpecificHeat * deltaTemperature);
+                    const double localSpecificHeat =
+                        planetColumns::mantleSpecificHeatCapacityAtTemperatureJoulesPerKilogramKelvin(
+                            columns.mantleTemperatureKelvin[cellIndex]);
+                    const double localHeatCapacity = mantleMass * localSpecificHeat;
+                    world::accumulate(localMantleHeatCapacity, localHeatCapacity);
+                    world::accumulate(localEnergyDelta, localHeatCapacity * deltaTemperature);
                 }
-                chunkMantleMassSums[chunkIndex] = world::combined(localMantleMass);
+                chunkMantleHeatCapacitySums[chunkIndex] = world::combined(localMantleHeatCapacity);
                 chunkEnergyDeltaSums[chunkIndex] = world::combined(localEnergyDelta);
             });
         detail::commitZeroSumMantleTemperatureDelta(columns, temperatureDeltaKelvin, chunkEnergyDeltaSums,
-                                                    chunkMantleMassSums, mantleSpecificHeat, cellChunkSize, workQueue);
+                                                    chunkMantleHeatCapacitySums, cellChunkSize, workQueue);
     }
 }
 

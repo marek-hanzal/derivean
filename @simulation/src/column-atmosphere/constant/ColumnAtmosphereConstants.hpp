@@ -12,7 +12,11 @@ inline constexpr double avogadroConstantPerMole = 6.02214076e23;
 inline constexpr double waterMolarMassKilogramsPerMole = 0.01801528;
 inline constexpr double carbonDioxideMolarMassKilogramsPerMole = 0.0440095;
 inline constexpr double nitrogenMolarMassKilogramsPerMole = 0.0280134;
-inline constexpr double silicateVaporMolarMassKilogramsPerMole = 0.0600843; // SiO2 congruent vapor equivalent
+// Congruent SiO2 vapor equivalent (60.0843 g/mol) paired with the Stewart et al. (2019) M-ANEOS forsterite Kirchhoff
+// saturation curve below; partially dissociated magma-ocean rock vapors (SiO + Mg + O2) have a lower mean molar mass
+// (~38-44 g/mol, Fegley & Schaefer 2012), which shifts scale height by ~1.4x while preserving the exact M-ANEOS
+// equilibrium saturation vapor pressure anchors.
+inline constexpr double silicateVaporMolarMassKilogramsPerMole = 0.0600843;
 inline constexpr double earthReferenceAirMolarMassKilogramsPerMole = 0.0289647;
 
 // Specific heat capacities at constant pressure [J/(kg*K)] (NIST-JANAF / IAPWS-95; docs/credits.md).
@@ -22,6 +26,10 @@ inline constexpr double nitrogenGasSpecificHeatJoulesPerKilogramKelvin = 1040.0;
 inline constexpr double silicateVaporSpecificHeatJoulesPerKilogramKelvin = 1150.0;
 inline constexpr double crustalCarbonateSpecificHeatJoulesPerKilogramKelvin = 900.0;
 inline constexpr double mantleDissolvedVolatileSpecificHeatJoulesPerKilogramKelvin = 1260.0;
+// Small endothermic enthalpy of H2O exsolution from hydrous silicate melt (OH- -> supercritical H2O vapor; Silver &
+// Stolper 1989; Zhang 1999) when mantle dissolved water shares the exact same enthalpy zero-point datum as atmospheric
+// water vapor and condensed water.
+inline constexpr double mantleWaterExsolutionEnthalpyJoulesPerKilogram = 2.0e5;
 
 // Water triple and critical point constants (Wagner & Pruss 2002, IAPWS-95; docs/credits.md).
 inline constexpr double waterTriplePointTemperatureKelvin = 273.16;
@@ -34,11 +42,11 @@ inline constexpr double waterLatentHeatAtBoilingJoulesPerKilogram = 2.2564e6;
 // NIST/IAPWS-95 saturation tables (Wagner & Pruss 2002):
 //   L_v(T) = L_v(373.15 K) * ((u + eps)^0.38 - eps^0.38) / ((1 + eps)^0.38 - eps^0.38),  u = (T_c - T)/(T_c - 373.15)
 //   h_vap(T)  = h_0 + c_p,vap * T  (strictly positive dh_vap/dT = +1996 J/(kg*K) everywhere)
-//   h_cond(T) = h_vap(T) - L_v(T)  (strictly positive dh_cond/dT > +4100 J/(kg*K) below T_c, > +4960 J/(kg*K) across
-//                                   273..647 K, and +1996 J/(kg*K) above T_c, with exact 0 J/kg jump at T_c)
+//   h_cond(T) = h_vap(T) - L_v(T)  (strictly positive dh_cond/dT everywhere, bounded near T_c without a 98 kJ/(kg*K)
+//                                   spike, and exact 0 J/kg phase jump at T_c = 647.096 K)
 inline constexpr double waterVaporEnthalpyZeroOffsetJoulesPerKilogram = 3.45e6;
 inline constexpr double waterWatsonLatentHeatExponent = 0.38;
-inline constexpr double waterWatsonRegularizationOffset = 0.005;
+inline constexpr double waterWatsonRegularizationOffset = 0.03;
 
 // Three-parameter Kirchhoff-Clausius-Clapeyron silicate saturation law anchored to Stewart et al. (2019) M-ANEOS
 // forsterite liquid-vapor table (ANEOS.OUTPUT v1.0.0: 2389.37 K -> 55.3708 Pa, 3375.69 K -> 100.000 kPa [1 bar],
@@ -79,18 +87,29 @@ inline constexpr double nitrogenMeltSolubilityPerPascal = 7.0e-13;
 inline constexpr double maximumEquilibratingMagmaOceanMantleFraction = 0.45;
 
 // Semi-gray radiative-convective greenhouse & shortwave Rayleigh transfer constants (Lacis & Hansen 1974; Abe & Matsui
-// 1985; Nakajima, Hayashi & Abe 1992; Myhre et al. 1998; Wordsworth et al. 2010; Pierrehumbert 2010; Robinson & Catling
-// 2012; Shine, Ptashnik & Radel 2012; Goldblatt et al. 2013; Kopparapu et al. 2013; docs/credits.md).
-inline constexpr double waterVaporLogarithmicBandStrength = 0.40;
-inline constexpr double waterVaporLogarithmicReferencePressurePascals = 140.0;
-inline constexpr double waterVaporSelfContinuumOpacitySquareMetersPerKilogram = 0.035;
-inline constexpr double carbonDioxideContinuumOpacitySquareMetersPerKilogram = 5.0e-5;
+// 1985; Nakajima, Hayashi & Abe 1992; Myhre et al. 1998; Halevy et al. 2009; Wordsworth et al. 2010; Pierrehumbert
+// 2010; Robinson & Catling 2012; Shine, Ptashnik & Radel 2012; Goldblatt et al. 2013; Kopparapu et al. 2013;
+// docs/credits.md).
+inline constexpr double atmosphericPhotosphereReferenceEmissivity = 0.94;
+inline constexpr double waterVaporLogarithmicBandStrength = 0.43;
+inline constexpr double waterVaporLogarithmicReferencePressurePascals = 95.0;
+inline constexpr double waterVaporSelfContinuumOpacitySquareMetersPerKilogram = 0.010;
+inline constexpr double waterVaporDimerContinuumRollOffTemperatureKelvin = 600.0;
+inline constexpr double carbonDioxideContinuumOpacitySquareMetersPerKilogram = 8.5e-6;
+inline constexpr double carbonDioxideHotBandThermalExponent = 1.3;
 inline constexpr double carbonDioxideLogarithmicBandStrength = 0.072;
-inline constexpr double carbonDioxideLogarithmicReferencePressurePascals = 2.0;
+inline constexpr double carbonDioxideLogarithmicReferencePressurePascals = 3.0;
+inline constexpr double carbonDioxideStratosphericColumnFraction = 1.0e-3;
+// Reduced effective CO2 15-um band strength above an optically thick H2O steam photosphere due to H2O rotational-band
+// overlap (Marcq 2012 Fig. 3; Lebrun et al. 2013 Fig. 3: 60 bar CO2 lowers 282 W/m^2 steam limit to ~250 W/m^2).
+inline constexpr double stratosphericCarbonDioxideBandStrength = 0.025;
 inline constexpr double nitrogenCollisionInducedOpacitySquareMetersPerKilogram = 1.2e-6;
 inline constexpr double silicateVaporGrayInfraredOpacitySquareMetersPerKilogram = 0.0030;
 inline constexpr double nearInfraredWindowTransitionTemperatureKelvin = 2200.0;
 inline constexpr double simpsonNakajimaReferenceOutgoingLongwaveRadiationWattsPerSquareMeter = 282.0;
+inline constexpr double simpsonNakajimaContinuumReferenceOpticalDepth = 0.055;
+inline constexpr double simpsonNakajimaPowerMeanExponent = 14.0;
+inline constexpr double stratosphericTriatomicAdiabaticExponent = 0.45;
 inline constexpr double earthReferenceSurfaceGravityMetersPerSecondSquared = 9.80665;
 inline constexpr double earthReferenceRayleighOpticalDepthAtFiveHundredNanometers = 0.145;
 

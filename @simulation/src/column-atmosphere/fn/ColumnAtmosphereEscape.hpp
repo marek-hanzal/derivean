@@ -1,6 +1,6 @@
-// Cohesive planetary atmospheric escape owner (~260 lines): computes Ribas et al. (2005) solar XUV flux, cold-trap-
-// gated energy-limited hydrodynamic escape, thermal Jeans & non-thermal escape, and tangent-plane hypervelocity
-// impact atmospheric erosion with exact conserved mass/energy ledger updates.
+// Cohesive planetary atmospheric escape owner (340 lines): computes Ribas et al. (2005) solar XUV flux, cold-trap-
+// gated dt-invariant hydrodynamic H2O escape, energy-bounded thermal Jeans & non-thermal escape (CO2, N2, SiO), and
+// Shuvalov (2009) oblique impact atmospheric blowoff capped by Schlichting, Sari & Yalinewich (2015) tangent-plane cap.
 #pragma once
 
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
@@ -10,6 +10,7 @@
 #include "column-atmosphere/schema/ImpactAtmosphericErosionResult.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
+#include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "sample-time/schema/PhysicalInterval.hpp"
 
@@ -93,6 +94,7 @@ inline double applySecularAtmosphericEscape(planetColumns::PlanetColumns& column
         std::max(0.0, atmosphere.atmosphericSilicateVaporMassKilograms) / silicateVaporMolarMassKilogramsPerMole;
     const double totalMoles = std::max(waterMoles + carbonDioxideMoles + nitrogenMoles + silicateMoles, 1.0e-30);
 
+    double usedWaterExtremeUltravioletFraction = 0.0;
     if (extremeUltravioletFlux > 0.0 && atmosphere.atmosphericWaterVaporMassKilograms > 0.0) {
         const double energyLimitedRateKilogramsPerSecond =
             (extremeUltravioletEscapeEfficiencyFactor * std::numbers::pi * planetRadiusMeters *
@@ -103,14 +105,42 @@ inline double applySecularAtmosphericEscape(planetColumns::PlanetColumns& column
             std::clamp(waterMoleFraction * (0.01 + 0.99 * smoothStep(295.0, coldTrapReferenceTemperatureKelvin,
                                                                      meanSurfaceTemperature)),
                        0.0, 1.0);
-        const double waterLoss = std::min(atmosphere.atmosphericWaterVaporMassKilograms,
-                                          energyLimitedRateKilogramsPerSecond * coldTrapFactor * durationSeconds);
-        if (waterLoss > 0.0) {
-            atmosphere.atmosphericWaterVaporMassKilograms -= waterLoss;
-            atmosphere.cumulativeEscapedWaterMassKilograms += waterLoss;
-            totalEscapedMass += waterLoss;
-            totalEscapedEnthalpy +=
-                waterLoss * computeWaterVaporSpecificEnthalpyJoulesPerKilogram(meanSurfaceTemperature);
+        usedWaterExtremeUltravioletFraction = coldTrapFactor;
+        const double waterEscapeRateKilogramsPerSecond = energyLimitedRateKilogramsPerSecond * coldTrapFactor;
+        if (waterEscapeRateKilogramsPerSecond > 0.0) {
+            // Step-size-invariant coupled surface-water escape: while a condensed ocean reservoir persists it
+            // replenishes saturated vapor at constant XUV loss rate; once depleted (or on dry worlds) remaining vapor
+            // decays exponentially so single-step and subdivided multi-Myr losses agree identically.
+            const double initialVaporMass = atmosphere.atmosphericWaterVaporMassKilograms;
+            const double initialCondensedMass = std::max(0.0, atmosphere.condensedSurfaceWaterMassKilograms);
+            double condensedLoss = 0.0;
+            double remainingDurationSeconds = durationSeconds;
+            if (initialCondensedMass > 0.0) {
+                const double oceanDepletionSeconds = initialCondensedMass / waterEscapeRateKilogramsPerSecond;
+                if (durationSeconds <= oceanDepletionSeconds) {
+                    condensedLoss = std::min(initialCondensedMass, waterEscapeRateKilogramsPerSecond * durationSeconds);
+                    remainingDurationSeconds = 0.0;
+                } else {
+                    condensedLoss = initialCondensedMass;
+                    remainingDurationSeconds = std::max(0.0, durationSeconds - oceanDepletionSeconds);
+                }
+            }
+            double vaporLoss = 0.0;
+            if (remainingDurationSeconds > 0.0 && initialVaporMass > 0.0) {
+                const double decayRatePerSecond = waterEscapeRateKilogramsPerSecond / initialVaporMass;
+                vaporLoss = std::clamp(initialVaporMass * (-std::expm1(-decayRatePerSecond * remainingDurationSeconds)),
+                                       0.0, initialVaporMass);
+            }
+            const double totalWaterLoss = condensedLoss + vaporLoss;
+            if (totalWaterLoss > 0.0) {
+                atmosphere.condensedSurfaceWaterMassKilograms = std::max(0.0, initialCondensedMass - condensedLoss);
+                atmosphere.atmosphericWaterVaporMassKilograms = std::max(0.0, initialVaporMass - vaporLoss);
+                atmosphere.cumulativeEscapedWaterMassKilograms += totalWaterLoss;
+                totalEscapedMass += totalWaterLoss;
+                totalEscapedEnthalpy +=
+                    vaporLoss * computeWaterVaporSpecificEnthalpyJoulesPerKilogram(meanSurfaceTemperature) +
+                    condensedLoss * computeCondensedWaterSpecificEnthalpyJoulesPerKilogram(meanSurfaceTemperature);
+            }
         }
     }
 
@@ -119,41 +149,51 @@ inline double applySecularAtmosphericEscape(planetColumns::PlanetColumns& column
     const double remainingTotalMoles =
         std::max(remainingWaterMoles + carbonDioxideMoles + nitrogenMoles + silicateMoles, 1.0e-30);
     const double totalHeavyMass = std::max(atmosphere.totalAtmosphericGasMassKilograms(), 1.0);
+    const double effectiveExobaseTemperatureKelvin = std::max(nominalExobaseTemperatureKelvin, meanSurfaceTemperature);
+    const double remainingExtremeUltravioletFraction = std::max(0.0, 1.0 - usedWaterExtremeUltravioletFraction);
     const auto applyHeavyGasEscape = [&](double& speciesMassKilograms, double& escapedLedgerKilograms,
                                          double speciesMoleFraction, double molarMassKilogramsPerMole,
-                                         double specificHeatJoulesPerKilogramKelvin) noexcept {
+                                         double speciesSpecificEnthalpyJoulesPerKilogram) noexcept {
         if (!(speciesMassKilograms > 0.0)) {
             return;
         }
         const double speciesMassShare = std::clamp(speciesMassKilograms / totalHeavyMass, 0.0, 1.0);
-        const double gravityEscapeAmplification =
-            std::pow(earthReferenceSurfaceGravityMetersPerSecondSquared / gravity, 2.5);
+        // Strictly cap non-thermal solar-wind ion pickup by the remaining energy-limited XUV budget so low-gravity
+        // worlds (g < 0.28 m/s^2) can never exceed 100% XUV energy conservation (Watson et al. 1981).
+        const double nonThermalEnergyFraction =
+            std::min(remainingExtremeUltravioletFraction,
+                     1.5e-4 * std::pow(earthReferenceSurfaceGravityMetersPerSecondSquared / gravity, 2.5));
         const double nonThermalLossRateKilogramsPerSecond =
             (extremeUltravioletFlux > 0.0)
-                ? (1.5e-4 * extremeUltravioletEscapeEfficiencyFactor * std::numbers::pi * planetRadiusMeters *
-                   extremeUltravioletFlux * gravityEscapeAmplification * speciesMassShare / gravity)
+                ? (nonThermalEnergyFraction * extremeUltravioletEscapeEfficiencyFactor * std::numbers::pi *
+                   planetRadiusMeters * extremeUltravioletFlux * speciesMassShare / gravity)
                 : 0.0;
         const double thermalRateKilogramsPerSecond = computeThermalJeansMassLossRateKilogramsPerSecond(
             speciesMassKilograms, speciesMoleFraction, molarMassKilogramsPerMole, planetRadiusMeters, gravity,
-            nominalExobaseTemperatureKelvin);
+            effectiveExobaseTemperatureKelvin);
         const double combinedRatePerSecond =
             (thermalRateKilogramsPerSecond + nonThermalLossRateKilogramsPerSecond) / speciesMassKilograms;
-        const double lostMass = speciesMassKilograms * (1.0 - std::exp(-combinedRatePerSecond * durationSeconds));
+        const double lostMass = std::clamp(
+            speciesMassKilograms * (-std::expm1(-combinedRatePerSecond * durationSeconds)), 0.0, speciesMassKilograms);
         if (lostMass > 0.0) {
             speciesMassKilograms -= lostMass;
             escapedLedgerKilograms += lostMass;
             totalEscapedMass += lostMass;
-            totalEscapedEnthalpy += lostMass * specificHeatJoulesPerKilogramKelvin * meanSurfaceTemperature;
+            totalEscapedEnthalpy += lostMass * speciesSpecificEnthalpyJoulesPerKilogram;
         }
     };
 
-    applyHeavyGasEscape(atmosphere.atmosphericCarbonDioxideMassKilograms,
-                        atmosphere.cumulativeEscapedCarbonDioxideMassKilograms,
-                        std::clamp(carbonDioxideMoles / remainingTotalMoles, 0.0, 1.0),
-                        carbonDioxideMolarMassKilogramsPerMole, carbonDioxideGasSpecificHeatJoulesPerKilogramKelvin);
+    applyHeavyGasEscape(
+        atmosphere.atmosphericCarbonDioxideMassKilograms, atmosphere.cumulativeEscapedCarbonDioxideMassKilograms,
+        std::clamp(carbonDioxideMoles / remainingTotalMoles, 0.0, 1.0), carbonDioxideMolarMassKilogramsPerMole,
+        carbonDioxideGasSpecificHeatJoulesPerKilogramKelvin * meanSurfaceTemperature);
     applyHeavyGasEscape(atmosphere.atmosphericNitrogenMassKilograms, atmosphere.cumulativeEscapedNitrogenMassKilograms,
                         std::clamp(nitrogenMoles / remainingTotalMoles, 0.0, 1.0), nitrogenMolarMassKilogramsPerMole,
-                        nitrogenGasSpecificHeatJoulesPerKilogramKelvin);
+                        nitrogenGasSpecificHeatJoulesPerKilogramKelvin * meanSurfaceTemperature);
+    applyHeavyGasEscape(
+        atmosphere.atmosphericSilicateVaporMassKilograms, atmosphere.cumulativeEscapedSilicateVaporMassKilograms,
+        std::clamp(silicateMoles / remainingTotalMoles, 0.0, 1.0), silicateVaporMolarMassKilogramsPerMole,
+        computeSilicateVaporSpecificEnthalpyJoulesPerKilogram(meanSurfaceTemperature));
 
     const double clampedEscapedEnergy =
         std::min(totalEscapedEnthalpy, atmosphere.volatileAndAtmosphereInternalEnergyJoules);
@@ -162,17 +202,18 @@ inline double applySecularAtmosphericEscape(planetColumns::PlanetColumns& column
     return totalEscapedMass;
 }
 
-// Applies Schlichting, Sari & Yalinewich (2015) / Shuvalov (2009) geometric atmospheric-column impact erosion using
-// exact projectile radius, capping removed mass both by the tangent-plane atmospheric cap and by available mechanical
-// escape energy (0.5 * m_eroded * v_esc^2 <= availableKineticEnergyJoules), and immediately refreshes derived
-// hydrostatic/Dalton atmospheric state so callers never observe stale pressures.
+// Applies Shuvalov (2009, MAPS 44, 1095-1105) 3D oblique SOVA hydrocode atmospheric impact erosion scaling
+// capped by the Schlichting, Sari & Yalinewich (2015, Icarus 247) tangent-plane atmospheric cap
+// M_cap = M_atm * H / (2 * R_p) and available mechanical escape energy
+// (0.5 * m_eroded * v_esc^2 <= availableKineticEnergyJoules), then immediately refreshes derived atmospheric state.
 // Hemispherical tangent-plane blowoff is azimuthally symmetric around the local surface normal with mean outward
 // direction cosine <cos theta> = 0.5 (strictly satisfying Cauchy-Schwarz |p_atm| <= sqrt(2 * m_atm * E_atm) and zero
 // radial torque r x p_atm = 0 about the planetary center).
 [[nodiscard]] inline ImpactAtmosphericErosionResult applyImpactAtmosphericErosionKernel(
     planetColumns::PlanetColumns& columns, double projectileRadiusMeters, double impactSpeedMetersPerSecond,
     double escapeVelocityMetersPerSecond, double availableKineticEnergyJoules,
-    double effectiveAtmosphereTemperatureKelvin = -1.0, bool deferRadiativeRefresh = false) noexcept {
+    double effectiveAtmosphereTemperatureKelvin = -1.0, bool deferRadiativeRefresh = false,
+    double projectileMassKilograms = 0.0) noexcept {
     ImpactAtmosphericErosionResult result{};
     auto& atmosphere = columns.atmosphere;
     if (!columns.parameters.enableAtmosphere || !(projectileRadiusMeters > 0.0) ||
@@ -185,17 +226,54 @@ inline double applySecularAtmosphericEscape(planetColumns::PlanetColumns& column
         return result;
     }
     const double planetRadiusMeters = std::max(columns.parameters.referenceRadiusMeters, 1.0);
+    const double surfaceArea = 4.0 * std::numbers::pi * planetRadiusMeters * planetRadiusMeters;
     const double scaleHeightMeters = std::clamp(atmosphere.scaleHeightMeters, 1000.0, 250'000.0);
     const double tangentCapMass = totalAtmosphericMass * std::min(0.5, scaleHeightMeters / (2.0 * planetRadiusMeters));
-    const double interceptedAtmosphereColumnMass =
-        totalAtmosphericMass * std::min(0.5, (projectileRadiusMeters * projectileRadiusMeters) /
-                                                 (4.0 * planetRadiusMeters * planetRadiusMeters));
+    const double surfaceAirDensityKilogramsPerCubicMeter = totalAtmosphericMass / (surfaceArea * scaleHeightMeters);
+    const double projectileVolumeCubicMeters =
+        (4.0 / 3.0) * std::numbers::pi * projectileRadiusMeters * projectileRadiusMeters * projectileRadiusMeters;
+    const double effectiveProjectileMassKilograms =
+        projectileMassKilograms > 0.0
+            ? projectileMassKilograms
+            : (projectileVolumeCubicMeters * planetColumns::referenceMantleDensityKilogramsPerCubicMeter);
+    const double projectileDensityKilogramsPerCubicMeter =
+        effectiveProjectileMassKilograms / std::max(projectileVolumeCubicMeters, 1.0e-12);
+    const double targetDensityKilogramsPerCubicMeter = planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
     const double speedRatioSquared = (impactSpeedMetersPerSecond * impactSpeedMetersPerSecond) /
                                      (escapeVelocityMetersPerSecond * escapeVelocityMetersPerSecond);
     const double excessKineticFactor = std::max(0.0, speedRatioSquared - 1.0);
-    const double scaleHeightBreakout = smoothStep(0.15, 1.0, projectileRadiusMeters / scaleHeightMeters);
-    const double rawErodedMass = interceptedAtmosphereColumnMass * excessKineticFactor *
-                                 (1.0 + projectileRadiusMeters / scaleHeightMeters) * scaleHeightBreakout;
+    const double diameterToScaleHeight = (2.0 * projectileRadiusMeters) / scaleHeightMeters;
+    const double reducedDensityRatio =
+        (projectileDensityKilogramsPerCubicMeter * targetDensityKilogramsPerCubicMeter) /
+        std::max(surfaceAirDensityKilogramsPerCubicMeter *
+                     (projectileDensityKilogramsPerCubicMeter + targetDensityKilogramsPerCubicMeter),
+                 1.0e-30);
+    // Shuvalov (2009) dimensionless erosional power xi = (D/H)^3 * ((v/v_esc)^2 - 1) *
+    // (rho_i*rho_t)/(rho_0*(rho_i+rho_t)).
+    const double erosionalPower = diameterToScaleHeight * diameterToScaleHeight * diameterToScaleHeight *
+                                  excessKineticFactor * reducedDensityRatio;
+    double erosionalEfficiency = 0.0;
+    if (erosionalPower > 1.0) {
+        const double baseTenLogarithmErosionalPower = std::min(std::log10(erosionalPower), 6.0);
+        const double baseTenLogarithmErosionalPowerSquared =
+            baseTenLogarithmErosionalPower * baseTenLogarithmErosionalPower;
+        const double baseTenLogarithmErosionalPowerCubed =
+            baseTenLogarithmErosionalPowerSquared * baseTenLogarithmErosionalPower;
+        const double baseTenLogarithmErosionalPowerFourthPower =
+            baseTenLogarithmErosionalPowerSquared * baseTenLogarithmErosionalPowerSquared;
+        const double baseTenLogarithmErosionalPowerFifthPower =
+            baseTenLogarithmErosionalPowerFourthPower * baseTenLogarithmErosionalPower;
+        const double baseTenLogarithmErosionalEfficiency =
+            -6.375 + 5.239 * baseTenLogarithmErosionalPower - 2.121 * baseTenLogarithmErosionalPowerSquared +
+            0.397 * baseTenLogarithmErosionalPowerCubed - 0.037 * baseTenLogarithmErosionalPowerFourthPower +
+            0.0013 * baseTenLogarithmErosionalPowerFifthPower;
+        erosionalEfficiency = std::pow(10.0, baseTenLogarithmErosionalEfficiency);
+    } else if (erosionalPower > 0.0) {
+        // Smooth C^0 tail below xi = 1 matching log10(chi_a(1)) = -6.375 without abrupt cutoff.
+        constexpr double thresholdEfficiency = 4.216965034285822e-7; // 10^(-6.375)
+        erosionalEfficiency = thresholdEfficiency * erosionalPower * erosionalPower;
+    }
+    const double rawErodedMass = effectiveProjectileMassKilograms * excessKineticFactor * erosionalEfficiency;
     const double specificEscapeEnergyJoulesPerKilogram =
         0.5 * escapeVelocityMetersPerSecond * escapeVelocityMetersPerSecond;
     const double energyLimitedErodedMass = availableKineticEnergyJoules / specificEscapeEnergyJoulesPerKilogram;
@@ -216,7 +294,6 @@ inline double applySecularAtmosphericEscape(planetColumns::PlanetColumns& column
     }
 
     const double gravity = std::max(columns.parameters.surfaceGravityMetersPerSecondSquared, 0.1);
-    const double surfaceArea = 4.0 * std::numbers::pi * planetRadiusMeters * planetRadiusMeters;
     const double derivedTemperature = effectiveAtmosphereTemperatureKelvin > 0.0
                                           ? effectiveAtmosphereTemperatureKelvin
                                           : ((scaleHeightMeters * atmosphere.meanMolarMassKilogramsPerMole * gravity) /

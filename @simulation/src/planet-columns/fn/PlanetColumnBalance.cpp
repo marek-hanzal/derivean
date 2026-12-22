@@ -1,4 +1,4 @@
-// Cohesive PlanetColumns conservation ledger and full state validator (1,170 lines): computes exact deterministic
+// Cohesive PlanetColumns conservation ledger and full state validator (1,172 lines): computes exact deterministic
 // chunked-compensated mass, enthalpy, and topography totals and enforces per-constituent mass/energy/bolide-partition
 // closure, ImpactCraterCatalog structural integrity, and finiteness invariants with bitwise 1T == NT parity.
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
@@ -529,7 +529,9 @@ void accumulatePlanetColumnBalanceChunks(const PlanetColumns& columns, std::size
         atmosphere.hazeOpticalFraction < 0.0 || atmosphere.hazeOpticalFraction > 1.0 ||
         !std::isfinite(atmosphere.silicateCondensateFraction) || atmosphere.silicateCondensateFraction < 0.0 ||
         atmosphere.silicateCondensateFraction > 1.0 || !std::isfinite(atmosphere.minimumObservedMagmaOceanFraction) ||
-        atmosphere.minimumObservedMagmaOceanFraction < 0.0 || atmosphere.minimumObservedMagmaOceanFraction > 1.0) {
+        atmosphere.minimumObservedMagmaOceanFraction < 0.0 || atmosphere.minimumObservedMagmaOceanFraction > 1.0 ||
+        !std::isfinite(atmosphere.lastEquilibratedMantleTemperatureKelvin) ||
+        atmosphere.lastEquilibratedMantleTemperatureKelvin < 0.0) {
         return std::unexpected("PlanetColumns atmospheric & volatile state is invalid");
     }
 

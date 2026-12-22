@@ -23,12 +23,14 @@ namespace derivean::simulation::columnAtmosphere {
     const columnTectonics::ColumnTectonicsStepSummary& tectonicsSummary, std::stop_token cancellation = {},
     core::WorkQueue* workQueue = nullptr, bool applySecularWeatheringAndEscape = true);
 
-// Applies exact dt-invariant per-bolide impact atmospheric erosion (Shuvalov 2009 / Schlichting et al. 2015 tangent-
-// plane cap) using the projectile's actual radius and available kinetic-energy budget, returning exact mechanical
-// escape work and momentum for impact ledger closure while keeping derived atmospheric state immediately synchronized.
+// Applies exact dt-invariant per-bolide impact atmospheric erosion (Schlichting, Sari & Yalinewich 2015 mass-driven
+// tangent-plane plume blowoff) using the projectile's actual radius, optional mass, and available kinetic-energy
+// budget, returning exact mechanical escape work and momentum for impact ledger closure while keeping derived
+// atmospheric state immediately synchronized.
 [[nodiscard]] ImpactAtmosphericErosionResult applyImpactAtmosphericErosion(
     planetColumns::PlanetColumns& columns, double projectileRadiusMeters, double impactSpeedMetersPerSecond,
     double escapeVelocityMetersPerSecond, double availableKineticEnergyJoules,
-    double effectiveAtmosphereTemperatureKelvin = -1.0, bool deferRadiativeRefresh = false) noexcept;
+    double effectiveAtmosphereTemperatureKelvin = -1.0, bool deferRadiativeRefresh = false,
+    double projectileMassKilograms = 0.0) noexcept;
 
 } // namespace derivean::simulation::columnAtmosphere

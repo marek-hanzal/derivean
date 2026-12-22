@@ -1,4 +1,4 @@
-// Unified planet-columns physics and conservation core regression suite (3,692 lines): verifies enthalpy, radiative
+// Unified planet-columns physics and conservation core regression suite (3,707 lines): verifies enthalpy, radiative
 // equilibrium, Airy+Pratt isostasy, GPE stiffness derivatives, mantle convection, viscoelastic flexure, visco-plastic
 // plate tectonics, nonlinear Zener damage, exact Bernoulli RT delamination, 1T == 4T bitwise parity, and secular
 // cooling.
@@ -2630,20 +2630,24 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
             columns->felsicMassKilograms[cellIndex] = 0.0;
             columns->cratonicKeelThicknessMeters[cellIndex] = 0.0;
             columns->lithosphereFabric[cellIndex] = 0.0;
+            // Linear conductive geotherm through the 45 km lithosphere places the 8 km Moho at ~557 K (mean crust
+            // ~419 K), preventing an uncooled closed-system 300 Myr emplacement fixture from spuriously remelting
+            // crust.
             const double meanCrustTemperature =
-                0.5 * (columns->surfaceTemperatureKelvin[cellIndex] + columns->mantleTemperatureKelvin[cellIndex]);
+                columns->surfaceTemperatureKelvin[cellIndex] +
+                0.5 * (8'000.0 / 45'000.0) *
+                    (columns->mantleTemperatureKelvin[cellIndex] - columns->surfaceTemperatureKelvin[cellIndex]);
             columns->crustInternalEnergyJoules[cellIndex] =
                 columns->basaltMassKilograms[cellIndex] *
                 planetColumns::crustSpecificEnthalpyJoulesPerKilogram(meanCrustTemperature);
             columns->mantleInternalEnergyJoules[cellIndex] =
                 columns->mantleMassKilograms[cellIndex] *
-                planetColumns::mantleSpecificHeatCapacityJoulesPerKilogramKelvin *
-                columns->mantleTemperatureKelvin[cellIndex];
+                planetColumns::mantleSpecificEnthalpyJoulesPerKilogram(columns->mantleTemperatureKelvin[cellIndex]);
         }
         columns->mantleTemperatureKelvin[0U] = ambientMantleTemperature + plumeExcessKelvin;
-        columns->mantleInternalEnergyJoules[0U] = columns->mantleMassKilograms[0U] *
-                                                  planetColumns::mantleSpecificHeatCapacityJoulesPerKilogramKelvin *
-                                                  columns->mantleTemperatureKelvin[0U];
+        columns->mantleInternalEnergyJoules[0U] =
+            columns->mantleMassKilograms[0U] *
+            planetColumns::mantleSpecificEnthalpyJoulesPerKilogram(columns->mantleTemperatureKelvin[0U]);
         columns->lithosphereFabric[0U] = fabricValue;
 
         const auto balanceBefore = planetColumns::computePlanetColumnBalance(*columns);
@@ -2704,8 +2708,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
                 columns->basaltMassKilograms[cellIndex] * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(700.0);
             columns->mantleInternalEnergyJoules[cellIndex] =
                 columns->mantleMassKilograms[cellIndex] *
-                planetColumns::mantleSpecificHeatCapacityJoulesPerKilogramKelvin *
-                ((cellIndex == 0U) ? 1950.0 : 1840.0);
+                planetColumns::mantleSpecificEnthalpyJoulesPerKilogram((cellIndex == 0U) ? 1950.0 : 1840.0);
             columnTectonics::recomputeColumnCrustAndMantleTemperatures(*columns, cellIndex);
         }
         columnTectonics::CrustalDifferentiationWorkspace workspace{};
@@ -3271,14 +3274,13 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
                     columns->basaltMassKilograms[cell] *
                     planetColumns::crustSpecificEnthalpyJoulesPerKilogram(500.0, 0.0);
                 columns->mantleInternalEnergyJoules[cell] =
-                    columns->mantleMassKilograms[cell] *
-                    planetColumns::mantleSpecificHeatCapacityJoulesPerKilogramKelvin * 1600.0;
+                    columns->mantleMassKilograms[cell] * planetColumns::mantleSpecificEnthalpyJoulesPerKilogram(1600.0);
                 columns->relaxedCrustalMassPerAreaKilogramsPerSquareMeter[cell] = basaltMeters * basaltDensity;
                 columnTectonics::recomputeColumnCrustAndMantleTemperatures(*columns, cell);
             }
-            columns->mantleInternalEnergyJoules[0U] = columns->mantleMassKilograms[0U] *
-                                                      planetColumns::mantleSpecificHeatCapacityJoulesPerKilogramKelvin *
-                                                      plumeTemperatureKelvin;
+            columns->mantleInternalEnergyJoules[0U] =
+                columns->mantleMassKilograms[0U] *
+                planetColumns::mantleSpecificEnthalpyJoulesPerKilogram(plumeTemperatureKelvin);
             columnTectonics::recomputeColumnCrustAndMantleTemperatures(*columns, 0U);
 
             const auto beforeBalance = planetColumns::computePlanetColumnBalance(*columns);
@@ -3626,7 +3628,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
                     planetColumns::crustSpecificEnthalpyJoulesPerKilogram(500.0, 0.0);
                 jointTtgArcColumns->mantleInternalEnergyJoules[cell] =
                     jointTtgArcColumns->mantleMassKilograms[cell] *
-                    planetColumns::mantleSpecificHeatCapacityJoulesPerKilogramKelvin * 1840.0;
+                    planetColumns::mantleSpecificEnthalpyJoulesPerKilogram(1840.0);
                 columnTectonics::recomputeColumnCrustAndMantleTemperatures(*jointTtgArcColumns, cell);
             }
             const double areaZero = grid.cellAreasSquareMeters[0U];
@@ -3636,7 +3638,7 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
             jointTtgArcColumns->lithosphereFabric[0U] = 1.0;
             jointTtgArcColumns->mantleInternalEnergyJoules[0U] =
                 jointTtgArcColumns->mantleMassKilograms[0U] *
-                planetColumns::mantleSpecificHeatCapacityJoulesPerKilogramKelvin * 1950.0;
+                planetColumns::mantleSpecificEnthalpyJoulesPerKilogram(1950.0);
             const double crustZero =
                 jointTtgArcColumns->basaltMassKilograms[0U] + jointTtgArcColumns->felsicMassKilograms[0U];
             jointTtgArcColumns->crustInternalEnergyJoules[0U] =

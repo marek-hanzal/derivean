@@ -109,8 +109,10 @@ inline void recomputeColumnCrustAndMantleTemperaturesWithInverseArea(planetColum
     const double crustMass = basaltMass + felsicMass + surfaceIronMass;
 
     columns.mantleTemperatureKelvin[cellIndex] =
-        columns.mantleInternalEnergyJoules[cellIndex] /
-        std::max(mantleMass * planetColumns::mantleSpecificHeatCapacityJoulesPerKilogramKelvin, 1.0);
+        mantleMass > 0.0
+            ? planetColumns::invertMantleSpecificEnthalpy(columns.mantleInternalEnergyJoules[cellIndex] / mantleMass)
+                  .temperatureKelvin
+            : 0.0;
     columns.basaltThicknessMeters[cellIndex] =
         (basaltMass * inverseAreaPerSquareMeter) / planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
     columns.felsicThicknessMeters[cellIndex] =

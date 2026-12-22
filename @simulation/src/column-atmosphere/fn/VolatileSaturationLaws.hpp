@@ -89,6 +89,18 @@ namespace derivean::simulation::columnAtmosphere {
     return std::max(0.0, vaporEnthalpy - computeWaterLatentHeatOfVaporizationJoulesPerKilogram(clampedTemperature));
 }
 
+// Continuous specific enthalpy of dissolved mantle water (OH- in silicate melt/mantle) [J/kg] sharing the exact same
+// enthalpy zero-point datum as atmospheric H2O vapor & condensed water, eliminating the spurious +3.45 MJ/kg datum
+// jump during magma-ocean exsolution and volcanic outgassing while retaining the physical ~0.20 MJ/kg exsolution
+// enthalpy (Silver & Stolper 1989; Zhang 1999) and supercritical-matched partial specific heat (cf. Ochs & Lange 1999).
+[[nodiscard]] inline double computeMantleDissolvedWaterSpecificEnthalpyJoulesPerKilogram(
+    double mantleTemperatureKelvin) noexcept {
+    const double clampedTemperature = std::max(mantleTemperatureKelvin, 0.0);
+    return std::max(0.0,
+                    waterVaporEnthalpyZeroOffsetJoulesPerKilogram - mantleWaterExsolutionEnthalpyJoulesPerKilogram) +
+           waterVaporSpecificHeatJoulesPerKilogramKelvin * clampedTemperature;
+}
+
 // Three-parameter Kirchhoff-Clausius-Clapeyron silicate vapor saturation pressure [Pa] anchored to Stewart et al.
 // (2019) M-ANEOS forsterite liquid-vapor table (2389.37 K -> 55.3708 Pa, 3375.69 K -> 100.0 kPa, 4491.35 K ->
 // 5.30295 MPa; verified <= 5.1% across held-out rows in 2350..4600 K including 3973.94 K -> 1.1313 MPa).
@@ -115,8 +127,9 @@ namespace derivean::simulation::columnAtmosphere {
 }
 
 // Hydrostatic column-averaged H2O vapor mass fraction multiplier relative to surface saturation (Pierrehumbert 2010
-// Ch. 2.7): minor steam in a dry background atmosphere has a compressed scale height (~0.35x dry air), approaching 1.0
-// when water vapor dominates total atmospheric pressure.
+// Ch. 2.7): minor steam in a dry background atmosphere has a compressed scale height (~0.35x dry air), tapering
+// smoothly to 1.0 as water vapor dominates or approaches the 22.064 MPa critical point (~543..647.096 K) so there is
+// no subcritical-to-supercritical pressure flash jump at T_c.
 [[nodiscard]] inline double computeWaterVaporColumnCompressionFactor(double dryAtmospherePressurePascals,
                                                                      double waterSaturationPressurePascals) noexcept {
     if (!std::isfinite(waterSaturationPressurePascals)) {
@@ -125,7 +138,13 @@ namespace derivean::simulation::columnAtmosphere {
     const double clampedDry = std::max(dryAtmospherePressurePascals, 0.0);
     const double clampedSaturation = std::max(waterSaturationPressurePascals, 0.0);
     const double denominator = clampedDry + clampedSaturation;
-    return denominator > 0.0 ? ((0.35 * clampedDry + clampedSaturation) / denominator) : 1.0;
+    const double baseFactor = denominator > 0.0 ? ((0.35 * clampedDry + clampedSaturation) / denominator) : 1.0;
+    const double criticalTaperStartPressure = 0.25 * waterCriticalPointPressurePascals;
+    const double criticalProgress = std::clamp((clampedSaturation - criticalTaperStartPressure) /
+                                                   (waterCriticalPointPressurePascals - criticalTaperStartPressure),
+                                               0.0, 1.0);
+    const double criticalTaper = criticalProgress * criticalProgress * (3.0 - 2.0 * criticalProgress);
+    return baseFactor + (1.0 - baseFactor) * criticalTaper;
 }
 
 // Exact closed-form hydrostatic Dalton gas mass [kg] of a condensable species (H2O or silicate vapor) whose
@@ -168,17 +187,23 @@ namespace derivean::simulation::columnAtmosphere {
                                                              surfaceGravityMetersPerSecondSquared);
 }
 
-// Exact target sensible + latent internal energy [J] of all volatile and atmospheric gas reservoirs at (T_surf,
-// T_mantle).
-[[nodiscard]] inline double computeVolatileReservoirTargetEnergyJoules(const PlanetAtmosphereState& state,
-                                                                       double meanSurfaceTemperatureKelvin,
-                                                                       double meanMantleTemperatureKelvin) noexcept {
-    const double clampedSurface = std::max(meanSurfaceTemperatureKelvin, 1.0);
+// Exact target sensible internal energy [J] of mantle-dissolved volatile reservoirs at T_mantle.
+[[nodiscard]] inline double computeMantleVolatileTargetEnergyJoules(const PlanetAtmosphereState& state,
+                                                                    double meanMantleTemperatureKelvin) noexcept {
     const double clampedMantle = std::max(meanMantleTemperatureKelvin, 1.0);
-    const double mantleVolatileMass =
-        state.mantleWaterMassKilograms + state.mantleCarbonDioxideMassKilograms + state.mantleNitrogenMassKilograms;
-    const double mantleVolatileEnergy =
-        mantleVolatileMass * mantleDissolvedVolatileSpecificHeatJoulesPerKilogramKelvin * clampedMantle;
+    const double mantleWaterEnergy =
+        state.mantleWaterMassKilograms * computeMantleDissolvedWaterSpecificEnthalpyJoulesPerKilogram(clampedMantle);
+    const double mantleDryVolatileMass = state.mantleCarbonDioxideMassKilograms + state.mantleNitrogenMassKilograms;
+    const double mantleDryVolatileEnergy =
+        mantleDryVolatileMass * mantleDissolvedVolatileSpecificHeatJoulesPerKilogramKelvin * clampedMantle;
+    return mantleWaterEnergy + mantleDryVolatileEnergy;
+}
+
+// Exact target sensible + latent internal energy [J] of surface-condensed and atmospheric volatile reservoirs at
+// T_surf.
+[[nodiscard]] inline double computeSurfaceVolatileTargetEnergyJoules(const PlanetAtmosphereState& state,
+                                                                     double meanSurfaceTemperatureKelvin) noexcept {
+    const double clampedSurface = std::max(meanSurfaceTemperatureKelvin, 1.0);
     const double carbonateEnergy = state.crustCarbonateCarbonDioxideMassKilograms *
                                    crustalCarbonateSpecificHeatJoulesPerKilogramKelvin * clampedSurface;
     const double condensedWaterEnergy = state.condensedSurfaceWaterMassKilograms *
@@ -191,8 +216,17 @@ namespace derivean::simulation::columnAtmosphere {
         state.atmosphericNitrogenMassKilograms * nitrogenGasSpecificHeatJoulesPerKilogramKelvin * clampedSurface;
     const double silicateVaporEnergy = state.atmosphericSilicateVaporMassKilograms *
                                        computeSilicateVaporSpecificEnthalpyJoulesPerKilogram(clampedSurface);
-    return mantleVolatileEnergy + carbonateEnergy + condensedWaterEnergy + waterVaporEnergy + carbonDioxideEnergy +
-           nitrogenEnergy + silicateVaporEnergy;
+    return carbonateEnergy + condensedWaterEnergy + waterVaporEnergy + carbonDioxideEnergy + nitrogenEnergy +
+           silicateVaporEnergy;
+}
+
+// Exact target sensible + latent internal energy [J] of all volatile and atmospheric gas reservoirs at (T_surf,
+// T_mantle).
+[[nodiscard]] inline double computeVolatileReservoirTargetEnergyJoules(const PlanetAtmosphereState& state,
+                                                                       double meanSurfaceTemperatureKelvin,
+                                                                       double meanMantleTemperatureKelvin) noexcept {
+    return computeMantleVolatileTargetEnergyJoules(state, meanMantleTemperatureKelvin) +
+           computeSurfaceVolatileTargetEnergyJoules(state, meanSurfaceTemperatureKelvin);
 }
 
 } // namespace derivean::simulation::columnAtmosphere

@@ -1,4 +1,4 @@
-// Cohesive planet-view camera, flat-map projection, sphere picking, and authoritative surface inspection (~425 lines).
+// Cohesive planet-view camera, flat-map projection, sphere picking, and authoritative surface inspection (436 lines).
 #include "planet-view/fn/PlanetView.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -7,6 +7,7 @@
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnCrustProperties.hpp"
+#include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "surface-relief/fn/SampleAuthoritativeSurfaceElevation.hpp"
 #include "thermodynamics/constant/ComponentKeys.hpp"
 #include "vector/fn/SphericalGeometry.hpp"
@@ -277,7 +278,12 @@ Reading inspectPosition(const planetRun::Snapshot& snapshot, const core::Vector3
     } else {
         reading.layerIndex = 1U;
         const double mantleMass = columns->mantleMassKilograms[columnIndex];
-        reading.temperatureKelvin = columns->mantleTemperatureKelvin[columnIndex];
+        const double mantleSpecificEnthalpy =
+            mantleMass > 0.0 ? (columns->mantleInternalEnergyJoules[columnIndex] / mantleMass) : 0.0;
+        const MantleThermalState mantleThermalState = invertMantleSpecificEnthalpy(mantleSpecificEnthalpy);
+        const double mantleLiquidFraction = mantleMass > 0.0 ? mantleThermalState.liquidFraction : 0.0;
+        reading.temperatureKelvin =
+            mantleMass > 0.0 ? mantleThermalState.temperatureKelvin : columns->mantleTemperatureKelvin[columnIndex];
         reading.densityKilogramsPerCubicMeter = meanCompressedSilicateDensityKilogramsPerCubicMeter;
         reading.pressurePascals =
             localSurfaceAtmosphericPressurePascals +
@@ -285,8 +291,13 @@ Reading inspectPosition(const planetRun::Snapshot& snapshot, const core::Vector3
         reading.massKilograms = mantleMass;
         reading.volumeCubicMeters = mantleMass / meanCompressedSilicateDensityKilogramsPerCubicMeter;
         reading.silicateMassFraction = 1.0;
-        reading.components.push_back({forsteriteComponent, mantleMass, 0.0, reading.volumeCubicMeters, 0.0,
-                                      mantleSpecificHeatCapacityJoulesPerKilogramKelvin * reading.temperatureKelvin});
+        reading.liquidMassFraction = mantleLiquidFraction;
+        const double solidMantleMass = mantleMass * (1.0 - mantleLiquidFraction);
+        const double liquidMantleMass = mantleMass * mantleLiquidFraction;
+        const double solidMantleVolume = reading.volumeCubicMeters * (1.0 - mantleLiquidFraction);
+        const double liquidMantleVolume = reading.volumeCubicMeters * mantleLiquidFraction;
+        reading.components.push_back({forsteriteComponent, solidMantleMass, liquidMantleMass, solidMantleVolume,
+                                      liquidMantleVolume, mantleSpecificEnthalpy});
     }
     return reading;
 }

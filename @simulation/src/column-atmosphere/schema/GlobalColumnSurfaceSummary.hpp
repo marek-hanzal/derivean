@@ -6,13 +6,17 @@ struct GlobalColumnSurfaceSummary {
     double totalSolidAngle = 0.0;
     double totalSurfaceAreaSquareMeters = 0.0;
     double totalMantleMassKilograms = 0.0;
+    double totalMantleEnergyJoules = 0.0;
     double totalBasaltMassKilograms = 0.0;
     double totalCrustEnergyJoules = 0.0;
+    double totalCrustHeatCapacityJoulesPerKelvin = 0.0;
     double meanSurfaceTemperatureKelvin = 300.0;
+    double meanCrustTemperatureKelvin = 300.0;
     double meanMantleTemperatureKelvin = 1600.0;
     double meanSurfaceLiquidFraction = 0.0;
     double meanBareBondAlbedo = 0.09;
     double meanSurfaceThermalEmissivity = 0.94;
+    double meanBasalHeatFluxWattsPerSquareMeter = 0.0;
     double continentalAreaFraction = 0.0;
 };
 

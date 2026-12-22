@@ -1,4 +1,4 @@
-// Cohesive coupled Dalton magma-ocean volatile equilibrium owner (~253 lines): solves multi-species Sieverts/Henry
+// Cohesive coupled Dalton magma-ocean volatile equilibrium owner (270 lines): solves multi-species Sieverts/Henry
 // silicate-melt solubility jointly with Clausius-Clapeyron silicate saturation and initializes PlanetAtmosphereState.
 #pragma once
 
@@ -7,6 +7,8 @@
 #include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
 #include "column-atmosphere/schema/InitialVolatileInventoryBudget.hpp"
 #include "column-atmosphere/schema/PlanetAtmosphereState.hpp"
+#include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnEnthalpy.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -146,13 +148,26 @@ inline void solveCoupledDaltonMagmaOceanEquilibrium(
 }
 
 // Smooth magma-ocean equilibrating mantle mass fraction in [0, maximumEquilibratingMagmaOceanMantleFraction] driven by
-// mean surface melt fraction and mantle superheat above solidus (Bower et al. 2019; Elkins-Tanton 2008).
+// bulk upper-mantle crystallization (3 GPa forsteriteEquationOfState solidus/liquidus & Costa et al. 2009 rheological
+// lock-up at phi_c = 0.40, T_m ~ 1909 K; Elkins-Tanton 2008; Bower et al. 2019). Exsolves supercritical H2O steam into
+// the atmosphere as the upper mantle crystallizes before surface basalt crust lock-up at 1520 K.
 [[nodiscard]] inline double computeEquilibratingMagmaOceanFraction(double meanSurfaceLiquidFraction,
                                                                    double meanMantleTemperatureKelvin) noexcept {
+    constexpr double mantleLockupTransitionWidth = 0.08;
     const double surfaceMeltWeight = std::clamp(meanSurfaceLiquidFraction, 0.0, 1.0);
-    const double thermalWeight = std::clamp((meanMantleTemperatureKelvin - 1550.0) / 850.0, 0.0, 1.0);
-    const double smoothThermal = thermalWeight * thermalWeight * (3.0 - 2.0 * thermalWeight);
-    return maximumEquilibratingMagmaOceanMantleFraction * surfaceMeltWeight * (0.25 + 0.75 * smoothThermal);
+    const double mantleLiquidFraction = planetColumns::mantleLiquidFractionFromTemperature(meanMantleTemperatureKelvin);
+    static const double lockupBaselineAtZero =
+        0.5 * (1.0 + std::erf(-planetColumns::crustMeltPercolationThreshold / mantleLockupTransitionWidth));
+    static const double lockupBaselineAtOne =
+        0.5 * (1.0 + std::erf((1.0 - planetColumns::crustMeltPercolationThreshold) / mantleLockupTransitionWidth));
+    const double rawLockupMobility =
+        0.5 * (1.0 + std::erf((mantleLiquidFraction - planetColumns::crustMeltPercolationThreshold) /
+                              mantleLockupTransitionWidth));
+    const double normalizedMantleLockup = std::clamp((rawLockupMobility - lockupBaselineAtZero) /
+                                                         std::max(lockupBaselineAtOne - lockupBaselineAtZero, 1.0e-12),
+                                                     0.0, 1.0);
+    return maximumEquilibratingMagmaOceanMantleFraction * surfaceMeltWeight * mantleLiquidFraction *
+           normalizedMantleLockup;
 }
 
 [[nodiscard]] inline InitialVolatileInventoryBudget computeInitialVolatileInventoryBudget(
@@ -246,6 +261,7 @@ inline void solveCoupledDaltonMagmaOceanEquilibrium(
 
     state.volatileAndAtmosphereInternalEnergyJoules =
         computeVolatileReservoirTargetEnergyJoules(state, meanSurfaceTemperatureKelvin, meanMantleTemperatureKelvin);
+    state.lastEquilibratedMantleTemperatureKelvin = std::max(meanMantleTemperatureKelvin, 1.0);
     refreshDerivedAtmosphereState(state, surfaceGravityMetersPerSecondSquared, surfaceAreaSquareMeters,
                                   meanSurfaceTemperatureKelvin);
     return state;

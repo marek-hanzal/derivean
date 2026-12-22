@@ -1,4 +1,4 @@
-// Cohesive planetary atmosphere & volatile physics test suite (1,121 lines): verifies IAPWS-95/Murphy-Koop/Stewart
+// Cohesive planetary atmosphere & volatile physics test suite (1,513 lines): verifies IAPWS-95/Murphy-Koop/Stewart
 // saturation curves, Dalton partial pressures, C-infinity radiative controls, thermal decarbonation routing,
 // unit-Knudsen Jeans escape, impact erosion, 4000 K silicate rock rain, 4.568 Gyr thermostat, step convergence,
 // 1T==4T parity, and Mars escape.
@@ -8,6 +8,7 @@
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
 #include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
 #include "column-atmosphere/fn/ColumnAtmosphereEscape.hpp"
+#include "column-atmosphere/fn/ColumnAtmosphereSurfaceCoupling.hpp"
 #include "column-atmosphere/fn/ColumnAtmosphereWeathering.hpp"
 #include "column-atmosphere/fn/EvolveColumnAtmosphere.hpp"
 #include "column-atmosphere/fn/MagmaOceanVolatileEquilibrium.hpp"
@@ -15,6 +16,8 @@
 #include "column-impacts/fn/ApplyColumnImpactBasin.hpp"
 #include "crustal-impacts/fn/GenerateBolideImpactStream.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
+#include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
 #include "planet-columns/fn/PlanetColumnInitialization.hpp"
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
@@ -328,6 +331,73 @@ void checkRadiativeTransferSmoothnessAndControls(int& failures) {
                                    highAlbedoRadiative.effectiveBondAlbedo >= 0.85 &&
                                    highAlbedoRadiative.effectiveBondAlbedo <= 0.95,
                                "High bareSurfaceBondAlbedo (0.85) stays within [0.85, 0.95] without clamp UB");
+
+    // 9. Strict species monotonicity of greenhouse blanketing (no inverse-greenhouse drop when adding CO2, H2O, N2, or
+    //    SiO) plus dry 90-bar Venus radiative equilibrium (~746 K) and wet Venus supercritical runaway check.
+    {
+        auto blanketingForPressures = [&](double nitrogenBars, double carbonDioxideBars, double waterBars,
+                                          double silicateBars, double temperatureKelvin) {
+            columnAtmosphere::PlanetAtmosphereState state{};
+            state.atmosphericNitrogenMassKilograms = nitrogenBars * 1.0e5 * (area / gravity);
+            state.atmosphericCarbonDioxideMassKilograms = carbonDioxideBars * 1.0e5 * (area / gravity);
+            state.atmosphericWaterVaporMassKilograms = waterBars * 1.0e5 * (area / gravity);
+            state.atmosphericSilicateVaporMassKilograms = silicateBars * 1.0e5 * (area / gravity);
+            columnAtmosphere::refreshDerivedAtmosphereState(state, gravity, area, temperatureKelvin, 0.10);
+            return columnAtmosphere::evaluateAtmosphericRadiativeProperties(state, gravity, temperatureKelvin, 0.10)
+                .greenhouseBlanketingFactor;
+        };
+        const double baseAt350 = blanketingForPressures(1.0, 1.0, 0.05, 0.0, 350.0);
+        const double moreNitrogen = blanketingForPressures(10.0, 1.0, 0.05, 0.0, 350.0);
+        const double moreCarbonDioxide = blanketingForPressures(1.0, 20.0, 0.05, 0.0, 350.0);
+        const double moreWater = blanketingForPressures(1.0, 1.0, 0.20, 0.0, 350.0);
+        const double baseAt2600 = blanketingForPressures(1.0, 10.0, 50.0, 0.01, 2600.0);
+        const double moreSilicate = blanketingForPressures(1.0, 10.0, 50.0, 2.0, 2600.0);
+        requireSimulationCondition(failures,
+                                   moreNitrogen > baseAt350 && moreCarbonDioxide > baseAt350 && moreWater > baseAt350 &&
+                                       moreSilicate > baseAt2600,
+                                   "Greenhouse blanketing increases monotonically with N2, CO2, H2O, and SiO pressure");
+
+        constexpr double venusGravity = 8.87;
+        constexpr double venusSolarConstant = 2601.0;
+        constexpr double venusBondAlbedo = 0.76;
+        columnAtmosphere::PlanetAtmosphereState dryVenus{};
+        dryVenus.atmosphericCarbonDioxideMassKilograms = 90.0e5 * (area / venusGravity);
+        dryVenus.atmosphericNitrogenMassKilograms = 3.0e5 * (area / venusGravity);
+        columnAtmosphere::refreshDerivedAtmosphereState(dryVenus, venusGravity, area, 650.0, venusBondAlbedo);
+        const double venusAbsorbedSolar = 0.25 * venusSolarConstant * (1.0 - venusBondAlbedo);
+        auto dryVenusOutgoing = [&](double temperatureKelvin) {
+            const auto radiative = columnAtmosphere::evaluateAtmosphericRadiativeProperties(
+                dryVenus, venusGravity, temperatureKelvin, venusBondAlbedo);
+            return (0.94 * material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth *
+                    std::pow(temperatureKelvin, 4.0)) /
+                   radiative.greenhouseBlanketingFactor;
+        };
+        double lowVenus = 300.0;
+        double highVenus = 1200.0;
+        for (int iteration = 0; iteration < 48; ++iteration) {
+            const double midpoint = 0.5 * (lowVenus + highVenus);
+            if (dryVenusOutgoing(midpoint) < venusAbsorbedSolar) {
+                lowVenus = midpoint;
+            } else {
+                highVenus = midpoint;
+            }
+        }
+        const double dryVenusEquilibriumKelvin = 0.5 * (lowVenus + highVenus);
+        columnAtmosphere::PlanetAtmosphereState wetVenus = dryVenus;
+        wetVenus.atmosphericWaterVaporMassKilograms = columnAtmosphere::earthReferenceOceanMassKilograms;
+        columnAtmosphere::refreshDerivedAtmosphereState(wetVenus, venusGravity, area, 700.0, 0.30);
+        const auto wetVenusRadiative =
+            columnAtmosphere::evaluateAtmosphericRadiativeProperties(wetVenus, venusGravity, 700.0, 0.30);
+        const double wetVenusOutgoing =
+            (0.94 * material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth * std::pow(700.0, 4.0)) /
+            wetVenusRadiative.greenhouseBlanketingFactor;
+        const double wetVenusAbsorbed = 0.25 * venusSolarConstant * (1.0 - wetVenusRadiative.effectiveBondAlbedo);
+        requireSimulationCondition(failures,
+                                   dryVenusEquilibriumKelvin > 600.0 && dryVenusEquilibriumKelvin < 800.0 &&
+                                       wetVenusOutgoing < wetVenusAbsorbed,
+                                   "Dry 90-bar Venus reaches extreme greenhouse (>600 K) and wet Venus enters runaway "
+                                   "heating");
+    }
 }
 
 void checkDecarbonationRoutingJeansEscapeAndImpactErosion(int& failures) {
@@ -350,14 +420,14 @@ void checkDecarbonationRoutingJeansEscapeAndImpactErosion(int& failures) {
             .beginSeconds = time::ExactSeconds{0},
             .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(1.0e5 * chronology::secondsPerJulianYear)},
         };
-        auto phaseSyncState = *carbonatePlanet;
-        auto phaseSyncResult =
-            columnAtmosphere::evolveColumnAtmosphere(phaseSyncState, interval, zeroTectonics, {}, nullptr, false);
+        auto phaseSynchronizationState = *carbonatePlanet;
+        auto phaseSynchronizationResult = columnAtmosphere::evolveColumnAtmosphere(phaseSynchronizationState, interval,
+                                                                                   zeroTectonics, {}, nullptr, false);
         requireSimulationCondition(
             failures,
-            phaseSyncResult.has_value() &&
-                phaseSyncState.atmosphere.crustCarbonateCarbonDioxideMassKilograms == 1.0e20 &&
-                phaseSyncState.atmosphere.mantleCarbonDioxideMassKilograms == mantleBefore,
+            phaseSynchronizationResult.has_value() &&
+                phaseSynchronizationState.atmosphere.crustCarbonateCarbonDioxideMassKilograms == 1.0e20 &&
+                phaseSynchronizationState.atmosphere.mantleCarbonDioxideMassKilograms == mantleBefore,
             "Surface thermal decarbonation does not run during applySecularWeatheringAndEscape=false phase sync");
 
         auto secularResult =
@@ -611,6 +681,72 @@ void checkDecarbonationRoutingJeansEscapeAndImpactErosion(int& failures) {
             failures, !planetColumns::validatePlanetColumnsState(contradictoryAtmosphere).has_value(),
             "validatePlanetColumnsState rejects contradictory zero surfacePressurePascals on populated atmosphere");
     }
+
+    // 4. Mars-scale XUV energy-limited non-thermal escape cap & dt-invariant ocean-coupled H2O escape.
+    {
+        planetColumns::PlanetParameters marsLikeParameters{};
+        marsLikeParameters.seed = 42U;
+        marsLikeParameters.subdivisionLevel = 1U;
+        marsLikeParameters.totalMassKilograms = 6.417e23;
+        marsLikeParameters.ironMassFraction = 0.25;
+        marsLikeParameters.enableAtmosphere = true;
+        marsLikeParameters.enableBolideBombardment = false;
+        auto lowGravity = planetColumns::initializePlanetColumns(marsLikeParameters);
+        requireSimulationCondition(failures, lowGravity.has_value(), "Mars-scale XUV escape test planet initializes");
+        if (lowGravity) {
+            const double lowGravityArea = lowGravity->parameters.referenceRadiusMeters > 0.0
+                                              ? (4.0 * std::numbers::pi * lowGravity->parameters.referenceRadiusMeters *
+                                                 lowGravity->parameters.referenceRadiusMeters)
+                                              : 1.0;
+            lowGravity->atmosphere.atmosphericNitrogenMassKilograms = 1.0e18;
+            lowGravity->atmosphere.atmosphericCarbonDioxideMassKilograms = 1.0e18;
+            lowGravity->atmosphere.atmosphericWaterVaporMassKilograms = 1.0e17;
+            lowGravity->atmosphere.condensedSurfaceWaterMassKilograms = 1.0e20;
+            columnAtmosphere::refreshDerivedAtmosphereState(lowGravity->atmosphere,
+                                                            lowGravity->parameters.surfaceGravityMetersPerSecondSquared,
+                                                            lowGravityArea, 320.0, 0.10);
+            const auto summary = columnAtmosphere::summarizeGlobalSurfaceColumns(*lowGravity, nullptr);
+            const std::int64_t oneMillionYearsSeconds =
+                static_cast<std::int64_t>(1.0e6 * chronology::secondsPerJulianYear);
+
+            auto coarseEscape = *lowGravity;
+            const double coarseMassLoss = columnAtmosphere::applySecularAtmosphericEscape(
+                coarseEscape, summary,
+                time::PhysicalInterval{.beginSeconds = time::ExactSeconds{0},
+                                       .durationSeconds = time::ExactSeconds{oneMillionYearsSeconds}});
+            auto fineEscape = *lowGravity;
+            const std::int64_t oneHundredThousandYearsSeconds = oneMillionYearsSeconds / 10;
+            for (int stepIndex = 0; stepIndex < 10; ++stepIndex) {
+                (void)columnAtmosphere::applySecularAtmosphericEscape(
+                    fineEscape, summary,
+                    time::PhysicalInterval{.beginSeconds =
+                                               time::ExactSeconds{stepIndex * oneHundredThousandYearsSeconds},
+                                           .durationSeconds = time::ExactSeconds{oneHundredThousandYearsSeconds}});
+            }
+            const double extremeUltravioletFlux =
+                columnAtmosphere::computeSolarExtremeUltravioletFluxWattsPerSquareMeter(
+                    lowGravity->parameters.presentSolarConstantWattsPerSquareMeter,
+                    0.5 * static_cast<double>(oneMillionYearsSeconds));
+            const double radiusMeters = lowGravity->parameters.referenceRadiusMeters;
+            const double gravityLow = lowGravity->parameters.surfaceGravityMetersPerSecondSquared;
+            const double maximumExtremeUltravioletEnergyLimitedMassLoss =
+                ((columnAtmosphere::extremeUltravioletEscapeEfficiencyFactor * std::numbers::pi * radiusMeters *
+                  extremeUltravioletFlux) /
+                 gravityLow) *
+                static_cast<double>(oneMillionYearsSeconds);
+            const double coarseWaterLoss = coarseEscape.atmosphere.cumulativeEscapedWaterMassKilograms;
+            const double fineWaterLoss = fineEscape.atmosphere.cumulativeEscapedWaterMassKilograms;
+            requireSimulationCondition(
+                failures,
+                coarseMassLoss > 0.0 && coarseWaterLoss > 0.0 &&
+                    std::abs(coarseWaterLoss - fineWaterLoss) <= 1.0e-2 * std::max(coarseWaterLoss, 1.0) &&
+                    coarseEscape.atmosphere.cumulativeEscapedNitrogenMassKilograms +
+                            coarseEscape.atmosphere.cumulativeEscapedCarbonDioxideMassKilograms <=
+                        2.0 * maximumExtremeUltravioletEnergyLimitedMassLoss,
+                "Ocean-coupled H2O XUV escape is dt-invariant and Mars-scale heavy-gas non-thermal escape respects "
+                "XUV energy budget");
+        }
+    }
 }
 
 void checkMagmaOceanPartitioningAndFierySilicateRain(int& failures) {
@@ -637,6 +773,22 @@ void checkMagmaOceanPartitioningAndFierySilicateRain(int& failures) {
                                    earth->atmosphere.mantleWaterMassKilograms >
                                        0.90 * initialBalance.totalConservedWaterMassKilograms,
                                "2400 K magma ocean starts with >45 bar CO2 and >90% H2O dissolved in melt");
+
+    // 2400 K Earth magma ocean coupled to 3 GPa upper-mantle crystallization & 282 W/m^2 steam radiation stays molten
+    // past 400 kyr (Lebrun et al. 2013) while exsolving >25 bar supercritical steam before lock-up.
+    {
+        const std::int64_t fourHundredThousandYears =
+            static_cast<std::int64_t>(4.0e5 * chronology::secondsPerJulianYear);
+        auto earthAtFourHundredThousandYears = planetEvolution::advancePlanetColumns(
+            *earth, time::PhysicalInterval{.beginSeconds = time::ExactSeconds{0},
+                                           .durationSeconds = time::ExactSeconds{fourHundredThousandYears}});
+        requireSimulationCondition(
+            failures,
+            earthAtFourHundredThousandYears.has_value() &&
+                earthAtFourHundredThousandYears->columns.surfaceLiquidFraction[0U] > 0.50 &&
+                earthAtFourHundredThousandYears->columns.atmosphere.waterVaporPartialPressurePascals > 25.0e5,
+            "2400 K Earth magma ocean remains molten past 400 kyr (Lebrun et al. 2013) while exsolving >25 bar steam");
+    }
 
     // Hot post-giant-impact 4000 K world: silicate vapor satisfies exact Dalton saturation and condenses as fiery rock
     // rain back into basalt crust.
@@ -840,6 +992,246 @@ void checkMagmaOceanPartitioningAndFierySilicateRain(int& failures) {
                                    vacuumPlanet->atmosphere.atmosphericSilicateVaporMassKilograms == 0.0 &&
                                    vacuumPlanet->atmosphere.totalPlanetaryVolatileMassKilograms() == 0.0,
                                "Airless control (enableAtmosphere=false) initializes strictly with zero atmosphere");
+}
+
+void checkHeterogeneousCrustThermalCouplingAndMantleRouting(int& failures) {
+    planetColumns::PlanetParameters parameters{};
+    parameters.seed = 42U;
+    parameters.subdivisionLevel = 2U;
+    parameters.enableAtmosphere = true;
+    parameters.enableBolideBombardment = false;
+    auto initialized = planetColumns::initializePlanetColumns(parameters);
+    requireSimulationCondition(failures, initialized.has_value(),
+                               "Heterogeneous crust thermal coupling test planet initializes");
+    if (!initialized) {
+        return;
+    }
+
+    auto buildHeterogeneousSolidCrust = [&](double initialTemperatureKelvin) {
+        planetColumns::PlanetColumns columns = *initialized;
+        const auto& grid = *columns.grid;
+        const std::uint32_t count = columns.columnCount();
+        for (std::uint32_t index = 0U; index < count; ++index) {
+            const double area = grid.cellAreasSquareMeters[index];
+            double basaltMass = 0.0;
+            double felsicMass = 0.0;
+            if (index == 0U) {
+                // 37 km felsic continental crust.
+                felsicMass = 37'000.0 * planetColumns::referenceFelsicDensityKilogramsPerCubicMeter * area;
+            } else if (index == 1U) {
+                // 500 m thin excavated impact basin.
+                basaltMass = 500.0 * planetColumns::referenceBasaltDensityKilogramsPerCubicMeter * area;
+            } else {
+                // 7 km oceanic basalt crust.
+                basaltMass = 7'000.0 * planetColumns::referenceBasaltDensityKilogramsPerCubicMeter * area;
+            }
+            const double crustMass = basaltMass + felsicMass;
+            const double felsicFraction = crustMass > 0.0 ? (felsicMass / crustMass) : 0.0;
+            columns.basaltMassKilograms[index] = basaltMass;
+            columns.felsicMassKilograms[index] = felsicMass;
+            columns.surfaceIronMassKilograms[index] = 0.0;
+            columns.crustTemperatureKelvin[index] = initialTemperatureKelvin;
+            columns.surfaceTemperatureKelvin[index] = initialTemperatureKelvin;
+            columns.surfaceLiquidFraction[index] = 0.0;
+            columns.crustInternalEnergyJoules[index] =
+                crustMass *
+                planetColumns::crustSpecificEnthalpyJoulesPerKilogram(initialTemperatureKelvin, felsicFraction);
+        }
+        return columns;
+    };
+
+    // 1. Depositing steam-condensation energy onto heterogeneous crust (37 km continent + 7 km ocean + 500 m basin)
+    //    warms every column uniformly by Delta E / C_total without melting the thin basin, and a symmetric +Delta E
+    //    followed by -Delta E cycle returns every column to its exact initial temperature (zero heat-pump ratchet).
+    {
+        constexpr double initialTemperatureKelvin = 550.0;
+        constexpr double steamCondensationEnergyJoules = 1.0e27;
+        auto cyclicCrust = buildHeterogeneousSolidCrust(initialTemperatureKelvin);
+        const auto initialSummary = columnAtmosphere::summarizeGlobalSurfaceColumns(cyclicCrust, nullptr);
+        const double expectedWarmingKelvin =
+            steamCondensationEnergyJoules / initialSummary.totalCrustHeatCapacityJoulesPerKelvin;
+
+        const double appliedWarmingJoules =
+            columnAtmosphere::transferGlobalCrustThermalEnergy(cyclicCrust, steamCondensationEnergyJoules);
+        double maximumWarmingDeviationKelvin = 0.0;
+        double maximumMeltFractionAfterWarming = 0.0;
+        for (std::uint32_t index = 0U; index < cyclicCrust.columnCount(); ++index) {
+            maximumWarmingDeviationKelvin =
+                std::max(maximumWarmingDeviationKelvin,
+                         std::abs((cyclicCrust.crustTemperatureKelvin[index] - initialTemperatureKelvin) -
+                                  expectedWarmingKelvin));
+            maximumMeltFractionAfterWarming =
+                std::max(maximumMeltFractionAfterWarming, cyclicCrust.surfaceLiquidFraction[index]);
+        }
+
+        const double appliedCoolingJoules =
+            columnAtmosphere::transferGlobalCrustThermalEnergy(cyclicCrust, -steamCondensationEnergyJoules);
+        double maximumCycleRatchetKelvin = 0.0;
+        for (std::uint32_t index = 0U; index < cyclicCrust.columnCount(); ++index) {
+            maximumCycleRatchetKelvin =
+                std::max(maximumCycleRatchetKelvin,
+                         std::abs(cyclicCrust.crustTemperatureKelvin[index] - initialTemperatureKelvin));
+            maximumCycleRatchetKelvin =
+                std::max(maximumCycleRatchetKelvin,
+                         std::abs(cyclicCrust.surfaceTemperatureKelvin[index] - initialTemperatureKelvin));
+        }
+
+        requireSimulationCondition(
+            failures,
+            std::abs(appliedWarmingJoules - steamCondensationEnergyJoules) <= 1.0e-12 * steamCondensationEnergyJoules &&
+                std::abs(appliedCoolingJoules + steamCondensationEnergyJoules) <=
+                    1.0e-12 * steamCondensationEnergyJoules &&
+                maximumWarmingDeviationKelvin < 1.0e-9 && maximumMeltFractionAfterWarming == 0.0 &&
+                maximumCycleRatchetKelvin < 1.0e-9,
+            "Heterogeneous crust (37 km continent + 7 km ocean + 500 m basin) warms uniformly by Delta E / C_total "
+            "without melting thin basin and exhibits zero heat-pump ratchet across +Delta E / -Delta E cycle");
+    }
+
+    // 2. Full coupled steam condensation in evolveColumnAtmosphere warms all heterogeneous columns uniformly below
+    //    water's critical point without thin-basin thermal runaway or melting.
+    {
+        auto condensingPlanet = buildHeterogeneousSolidCrust(550.0);
+        const auto surface = columnAtmosphere::summarizeGlobalSurfaceColumns(condensingPlanet, nullptr);
+        const double gravity = condensingPlanet.parameters.surfaceGravityMetersPerSecondSquared;
+        condensingPlanet.atmosphere.minimumObservedMagmaOceanFraction = 0.0;
+        condensingPlanet.atmosphere.atmosphericWaterVaporMassKilograms =
+            columnAtmosphere::earthReferenceOceanMassKilograms;
+        condensingPlanet.atmosphere.condensedSurfaceWaterMassKilograms = 0.0;
+        condensingPlanet.atmosphere.atmosphericNitrogenMassKilograms =
+            columnAtmosphere::standardAtmospherePascals * (surface.totalSurfaceAreaSquareMeters / gravity);
+        condensingPlanet.atmosphere.atmosphericCarbonDioxideMassKilograms = 0.0;
+        condensingPlanet.atmosphere.atmosphericSilicateVaporMassKilograms = 0.0;
+        condensingPlanet.atmosphere.volatileAndAtmosphereInternalEnergyJoules =
+            columnAtmosphere::computeVolatileReservoirTargetEnergyJoules(condensingPlanet.atmosphere, 650.0,
+                                                                         surface.meanMantleTemperatureKelvin);
+        condensingPlanet.atmosphere.lastEquilibratedMantleTemperatureKelvin = surface.meanMantleTemperatureKelvin;
+        columnAtmosphere::refreshDerivedAtmosphereState(condensingPlanet.atmosphere, gravity,
+                                                        surface.totalSurfaceAreaSquareMeters, 550.0);
+
+        const columnTectonics::ColumnTectonicsStepSummary zeroTectonics{};
+        const time::PhysicalInterval shortInterval{
+            .beginSeconds = time::ExactSeconds{0},
+            .durationSeconds = time::ExactSeconds{3600},
+        };
+        auto condensationResult = columnAtmosphere::evolveColumnAtmosphere(condensingPlanet, shortInterval,
+                                                                           zeroTectonics, {}, nullptr, false);
+        const auto validated = planetColumns::validatePlanetColumnsState(condensingPlanet);
+        const double continentTemperature = condensingPlanet.surfaceTemperatureKelvin[0U];
+        const double basinTemperature = condensingPlanet.surfaceTemperatureKelvin[1U];
+        const double oceanTemperature = condensingPlanet.surfaceTemperatureKelvin[2U];
+        const double maximumSpreadKelvin =
+            std::max({std::abs(continentTemperature - oceanTemperature), std::abs(basinTemperature - oceanTemperature),
+                      std::abs(continentTemperature - basinTemperature)});
+        requireSimulationCondition(
+            failures,
+            condensationResult.has_value() && validated.has_value() &&
+                condensingPlanet.atmosphere.condensedSurfaceWaterMassKilograms >
+                    0.5 * columnAtmosphere::earthReferenceOceanMassKilograms &&
+                continentTemperature > 560.0 &&
+                continentTemperature < columnAtmosphere::waterCriticalPointTemperatureKelvin &&
+                maximumSpreadKelvin < 1.0e-6 && condensingPlanet.surfaceLiquidFraction[1U] == 0.0,
+            "Coupled steam condensation warms 37 km continent, 7 km ocean, and 500 m basin uniformly without "
+            "exceeding saturation equilibrium or melting thin basin");
+    }
+
+    // 3. Negative withdrawal clamping with exact remainder redistribution and bitwise 1T == 4T parity.
+    {
+        auto clampedSingleThread = buildHeterogeneousSolidCrust(550.0);
+        const double coldBasinMass = clampedSingleThread.basaltMassKilograms[1U];
+        clampedSingleThread.crustTemperatureKelvin[1U] = 10.0;
+        clampedSingleThread.surfaceTemperatureKelvin[1U] = 10.0;
+        clampedSingleThread.crustInternalEnergyJoules[1U] =
+            coldBasinMass * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(10.0, 0.0);
+        auto clampedMultiThread = clampedSingleThread;
+
+        const auto preSummary = columnAtmosphere::summarizeGlobalSurfaceColumns(clampedSingleThread, nullptr);
+        const double requestedWithdrawalJoules = 40.0 * preSummary.totalCrustHeatCapacityJoulesPerKelvin;
+        core::WorkQueue workQueue(4U);
+        const double appliedSingleThread = columnAtmosphere::transferGlobalCrustThermalEnergy(
+            clampedSingleThread, -requestedWithdrawalJoules, nullptr);
+        const double appliedMultiThread = columnAtmosphere::transferGlobalCrustThermalEnergy(
+            clampedMultiThread, -requestedWithdrawalJoules, &workQueue);
+
+        const auto validated = planetColumns::validatePlanetColumnsState(clampedSingleThread);
+        const bool bitwiseEnergyEqual =
+            std::memcmp(clampedSingleThread.crustInternalEnergyJoules.data(),
+                        clampedMultiThread.crustInternalEnergyJoules.data(),
+                        clampedSingleThread.crustInternalEnergyJoules.size() * sizeof(double)) == 0;
+        const bool bitwiseTemperatureEqual =
+            std::memcmp(clampedSingleThread.crustTemperatureKelvin.data(),
+                        clampedMultiThread.crustTemperatureKelvin.data(),
+                        clampedSingleThread.crustTemperatureKelvin.size() * sizeof(double)) == 0;
+        const double continentFinalTemperature = clampedSingleThread.crustTemperatureKelvin[0U];
+        const double oceanFinalTemperature = clampedSingleThread.crustTemperatureKelvin[2U];
+        requireSimulationCondition(
+            failures,
+            validated.has_value() &&
+                std::abs(appliedSingleThread + requestedWithdrawalJoules) <= 1.0e-11 * requestedWithdrawalJoules &&
+                std::memcmp(&appliedSingleThread, &appliedMultiThread, sizeof(double)) == 0 && bitwiseEnergyEqual &&
+                bitwiseTemperatureEqual &&
+                std::abs(clampedSingleThread.crustTemperatureKelvin[1U] -
+                         columnThermal::cosmicMicrowaveBackgroundTemperatureKelvin) < 1.0e-9 &&
+                std::abs(continentFinalTemperature - oceanFinalTemperature) < 1.0e-9,
+            "Negative crust energy withdrawal clamps cold column cleanly at CMB floor, redistributes exact remainder "
+            "uniformly across remaining columns, and preserves 1T == 4T bitwise parity");
+    }
+
+    // 4. Exact cross-reservoir separation: mantle-dissolved volatile sensible cooling routes exclusively to mantle even
+    //    on solid crust (phi == 0), while atmospheric drag heat routes exclusively to crust even on molten crust.
+    {
+        auto solidPlanet = buildHeterogeneousSolidCrust(300.0);
+        for (std::uint32_t index = 0U; index < solidPlanet.columnCount(); ++index) {
+            solidPlanet.mantleTemperatureKelvin[index] = 1600.0;
+            solidPlanet.mantleInternalEnergyJoules[index] =
+                solidPlanet.mantleMassKilograms[index] * planetColumns::mantleSpecificEnthalpyJoulesPerKilogram(1600.0);
+        }
+        const auto surface = columnAtmosphere::summarizeGlobalSurfaceColumns(solidPlanet, nullptr);
+        const double gravity = solidPlanet.parameters.surfaceGravityMetersPerSecondSquared;
+        solidPlanet.atmosphere.minimumObservedMagmaOceanFraction = 0.0;
+        solidPlanet.atmosphere.mantleWaterMassKilograms = 8.0e20;
+        solidPlanet.atmosphere.mantleCarbonDioxideMassKilograms = 1.0e20;
+        solidPlanet.atmosphere.mantleNitrogenMassKilograms = 1.0e18;
+        solidPlanet.atmosphere.atmosphericWaterVaporMassKilograms = 0.0;
+        solidPlanet.atmosphere.condensedSurfaceWaterMassKilograms = 0.0;
+        solidPlanet.atmosphere.atmosphericCarbonDioxideMassKilograms = 0.0;
+        solidPlanet.atmosphere.atmosphericSilicateVaporMassKilograms = 0.0;
+        solidPlanet.atmosphere.atmosphericNitrogenMassKilograms =
+            columnAtmosphere::standardAtmospherePascals * (surface.totalSurfaceAreaSquareMeters / gravity);
+        // Stored volatile energy reflects prior equilibrated mantle at 1650 K (mantle cooled 50 K -> mantle only).
+        solidPlanet.atmosphere.volatileAndAtmosphereInternalEnergyJoules =
+            columnAtmosphere::computeVolatileReservoirTargetEnergyJoules(solidPlanet.atmosphere, 300.0, 1650.0);
+        solidPlanet.atmosphere.lastEquilibratedMantleTemperatureKelvin = 1650.0;
+        columnAtmosphere::refreshDerivedAtmosphereState(solidPlanet.atmosphere, gravity,
+                                                        surface.totalSurfaceAreaSquareMeters, 300.0);
+
+        const columnTectonics::ColumnTectonicsStepSummary zeroTectonics{};
+        const time::PhysicalInterval shortInterval{
+            .beginSeconds = time::ExactSeconds{0},
+            .durationSeconds = time::ExactSeconds{3600},
+        };
+        auto solidResult =
+            columnAtmosphere::evolveColumnAtmosphere(solidPlanet, shortInterval, zeroTectonics, {}, nullptr, false);
+        requireSimulationCondition(failures,
+                                   solidResult.has_value() && solidPlanet.mantleTemperatureKelvin[0U] > 1600.01 &&
+                                       std::abs(solidPlanet.crustTemperatureKelvin[0U] - 300.0) < 1.0e-4 &&
+                                       std::abs(solidPlanet.crustTemperatureKelvin[1U] - 300.0) < 1.0e-4,
+                                   "Mantle-dissolved volatile sensible cooling routes strictly to mantle on solid "
+                                   "crust without heating crust");
+
+        // Molten planet atmospheric drag heat injection stays 100% in surface/crust with zero deep-mantle leakage.
+        auto moltenPlanet = *initialized;
+        moltenPlanet.atmosphere.minimumObservedMagmaOceanFraction = 0.0;
+        const double mantleTemperatureBefore = moltenPlanet.mantleTemperatureKelvin[0U];
+        const double crustTemperatureBefore = moltenPlanet.crustTemperatureKelvin[0U];
+        moltenPlanet.atmosphere.volatileAndAtmosphereInternalEnergyJoules += 1.0e26;
+        auto moltenResult =
+            columnAtmosphere::evolveColumnAtmosphere(moltenPlanet, shortInterval, zeroTectonics, {}, nullptr, false);
+        requireSimulationCondition(
+            failures,
+            moltenResult.has_value() && moltenPlanet.crustTemperatureKelvin[0U] > crustTemperatureBefore + 5.0 &&
+                std::abs(moltenPlanet.mantleTemperatureKelvin[0U] - mantleTemperatureBefore) < 1.0e-12,
+            "Atmospheric drag heat injection on molten crust stays strictly in crust/atmosphere with zero mantle leak");
+    }
 }
 
 void checkLongTermClimateTrajectoryWeatheringAndMarsEscape(int& failures) {
@@ -1109,6 +1501,7 @@ int runColumnAtmosphereCoreTests() {
     checkRadiativeTransferSmoothnessAndControls(failures);
     checkDecarbonationRoutingJeansEscapeAndImpactErosion(failures);
     checkMagmaOceanPartitioningAndFierySilicateRain(failures);
+    checkHeterogeneousCrustThermalCouplingAndMantleRouting(failures);
     return failures;
 }
 

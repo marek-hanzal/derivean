@@ -1,4 +1,4 @@
-// Cohesive parallel 1D radial column thermal evolution owner (~528 lines): builds adaptive fluid-lid solidification
+// Cohesive parallel 1D radial column thermal evolution owner (~542 lines): builds adaptive fluid-lid solidification
 // vs. solid-lid implicit Backward-Euler substep schedules, evolves coupled core-mantle-crust-skin thermal balances in
 // deterministic column chunks, and aggregates exact global energy ledgers with 1T == NT bitwise parity.
 #include "column-thermal/fn/EvolveColumnThermal.hpp"
@@ -26,9 +26,7 @@
 namespace derivean::simulation::columnThermal {
 namespace {
 
-constexpr double fluidLidGeometricSubstepThresholdSeconds = 1.0e3 * chronology::secondsPerJulianYear;
 constexpr double initialHotAtmosphericSkinSubstepSeconds = 15.0;
-constexpr double initialFluidLidThermalSubstepSeconds = 10.0 * chronology::secondsPerJulianYear;
 constexpr double initialThinSolidLidThermalSubstepSeconds = 2.0e3 * chronology::secondsPerJulianYear;
 constexpr double maximumActiveFluidLidThermalSubstepSeconds = 5.0 * chronology::secondsPerJulianYear;
 constexpr double fluidLidThermalGrowthRatio = 1.25;
@@ -80,22 +78,13 @@ struct ColumnThermalTotals {
                                                                bool hasActiveFluidLidMelt,
                                                                double initialGreenhouseBlanketing) {
     // Under a thick greenhouse blanket (G > 1), fluid-lid radiative cooling timescale lengthens proportionally to G.
-    // In vacuum (G == 1), fluid-lid step caps remain bitwise identical to the vacuum baselines.
-    const double effectiveMaximumActiveFluidLidStepSeconds =
-        maximumActiveFluidLidThermalSubstepSeconds * std::clamp(initialGreenhouseBlanketing, 1.0, 40.0);
+    // In vacuum (G == 1), fluid-lid step caps remain unchanged. Using one unified geometric schedule eliminates the
+    // step-count discontinuity that previously occurred at duration == 1,000 yr.
     const double effectiveInitialFluidLidStep =
-        initialFluidLidThermalSubstepSeconds * std::clamp(initialGreenhouseBlanketing, 1.0, 20.0);
+        maximumActiveFluidLidThermalSubstepSeconds * std::clamp(initialGreenhouseBlanketing, 1.0, 1000.0);
 
     std::vector<double> durations;
-    if (hasActiveFluidLidMelt && durationSeconds <= fluidLidGeometricSubstepThresholdSeconds) {
-        const std::uint32_t fineCount = std::max<std::uint32_t>(
-            1U, static_cast<std::uint32_t>(std::ceil(durationSeconds / effectiveMaximumActiveFluidLidStepSeconds)));
-        durations.assign(fineCount, durationSeconds / static_cast<double>(fineCount));
-    } else if ((hasActiveFluidLidMelt || needsThinLidResolution) &&
-               durationSeconds > fluidLidGeometricSubstepThresholdSeconds) {
-        // Fixed physical geometric schedule (greenhouse-scaled fluid-lid step when turbulent magma ocean is active,
-        // 2 kyr when conductive solid crust is thickening or cooling through steam condensation) so solidification and
-        // greenhouse drawdown are dt-invariant without re-running turbulent substeps on cold solid rock.
+    if (hasActiveFluidLidMelt || needsThinLidResolution) {
         double remainingSeconds = durationSeconds;
         double candidateStepSeconds =
             hasActiveFluidLidMelt ? effectiveInitialFluidLidStep : initialThinSolidLidThermalSubstepSeconds;
@@ -165,7 +154,8 @@ void computeNormalizedLatitudeFactors(const world::voronoiSphere::VoronoiSphereG
     planetColumns::PlanetColumns& columns, std::uint32_t columnIndex, double totalSolidAngle,
     double coreAreaSquareMeters, double coreBoundaryLayerThicknessMeters, double mantleDepthMeters,
     double coreTemperatureKelvin, double latitudeFactor, double greenhouseBlanketingFactor,
-    double atmosphericShortwaveAlbedo, bool atmosphereActive, const SubstepForcing& substep) noexcept {
+    double atmosphericInfraredOpticalDepth, double atmosphericShortwaveAlbedo, bool atmosphereActive,
+    const SubstepForcing& substep) noexcept {
     const auto& grid = *columns.grid;
     const double areaSquareMeters = grid.cellAreasSquareMeters[columnIndex];
     const double solidAngle = grid.cellSolidAnglesSteradians[columnIndex];
@@ -181,28 +171,36 @@ void computeNormalizedLatitudeFactors(const world::voronoiSphere::VoronoiSphereG
     const double totalSilicateMass = mantleMass + silicateCrustMass;
     const double felsicFraction = crustMass > 0.0 ? std::clamp(felsicMass / crustMass, 0.0, 1.0) : 0.0;
     const double ironFraction = crustMass > 0.0 ? std::clamp(surfaceIronMass / crustMass, 0.0, 1.0) : 0.0;
-    const double felsicSilicateShare =
-        silicateCrustMass > 0.0 ? std::clamp(felsicMass / silicateCrustMass, 0.0, 1.0) : 0.0;
+    const double basaltFraction = std::max(0.0, 1.0 - felsicFraction - ironFraction);
     const double crustThicknessMeters = std::max(
         1.0, (basaltMass / (planetColumns::referenceBasaltDensityKilogramsPerCubicMeter * areaSquareMeters)) +
                  (felsicMass / (planetColumns::referenceFelsicDensityKilogramsPerCubicMeter * areaSquareMeters)) +
                  (surfaceIronMass / (planetColumns::referenceIronDensityKilogramsPerCubicMeter * areaSquareMeters)));
 
-    const double emissivity =
-        (1.0 - felsicSilicateShare) * thermodynamics::basaltEquationOfState.surfaceThermalEmissivity +
-        felsicSilicateShare * thermodynamics::felsicEquationOfState.surfaceThermalEmissivity;
-    const double bareBondAlbedo =
-        (1.0 - felsicSilicateShare) * thermodynamics::basaltEquationOfState.surfaceBondAlbedo +
-        felsicSilicateShare * thermodynamics::felsicEquationOfState.surfaceBondAlbedo;
+    const double emissivity = basaltFraction * thermodynamics::basaltEquationOfState.surfaceThermalEmissivity +
+                              felsicFraction * thermodynamics::felsicEquationOfState.surfaceThermalEmissivity +
+                              ironFraction * thermodynamics::ironEquationOfState.surfaceThermalEmissivity;
+    const double bareBondAlbedo = basaltFraction * thermodynamics::basaltEquationOfState.surfaceBondAlbedo +
+                                  felsicFraction * thermodynamics::felsicEquationOfState.surfaceBondAlbedo +
+                                  ironFraction * thermodynamics::ironEquationOfState.surfaceBondAlbedo;
     const double bondAlbedo = atmosphereActive
                                   ? std::clamp(1.0 - (1.0 - bareBondAlbedo) * (1.0 - atmosphericShortwaveAlbedo),
                                                bareBondAlbedo, std::max(bareBondAlbedo, 0.72))
                                   : bareBondAlbedo;
+    // Taper surface emissivity influence cleanly toward the atmospheric photosphere reference (0.94) as IR optical
+    // depth grows so felsic (0.90) or metallic iron (0.35) rock does not leak through an optically thick photosphere.
+    const double surfaceInfraredTransmission =
+        atmosphereActive ? std::exp(-std::min(std::max(atmosphericInfraredOpticalDepth, 0.0), 80.0)) : 1.0;
+    const double radiatingEmissivity =
+        emissivity * surfaceInfraredTransmission +
+        columnAtmosphere::atmosphericPhotosphereReferenceEmissivity * (1.0 - surfaceInfraredTransmission);
     const double effectiveRadiativeEmissivity =
-        atmosphereActive ? std::max(1.0e-5, emissivity / std::max(greenhouseBlanketingFactor, 1.0)) : emissivity;
+        atmosphereActive ? std::max(1.0e-5, radiatingEmissivity / std::max(greenhouseBlanketingFactor, 1.0))
+                         : emissivity;
     const double crustConductivity =
-        (1.0 - felsicSilicateShare) * thermodynamics::basaltEquationOfState.thermalConductivityWattsPerMeterKelvin +
-        felsicSilicateShare * thermodynamics::felsicEquationOfState.thermalConductivityWattsPerMeterKelvin;
+        basaltFraction * thermodynamics::basaltEquationOfState.thermalConductivityWattsPerMeterKelvin +
+        felsicFraction * thermodynamics::felsicEquationOfState.thermalConductivityWattsPerMeterKelvin +
+        ironFraction * thermodynamics::ironEquationOfState.thermalConductivityWattsPerMeterKelvin;
 
     // Exact depleted-mantle silicate radiogenic mass balance (Lyubetskaya & Korenaga 2007; docs/credits.md):
     // crustal radiogenic enrichment is withdrawn strictly from the column's BSE silicate inventory (zero creation).
@@ -317,17 +315,19 @@ std::expected<void, std::string> evolveColumnThermal(planetColumns::PlanetColumn
     const double beginSeconds = interval.beginSeconds.toDouble();
     const bool atmosphereActive =
         columns.parameters.enableAtmosphere && columns.atmosphere.surfacePressurePascals > 0.0;
-    const double meridionalHeatTransport = atmosphereActive ? columns.atmosphere.meridionalHeatTransportFactor : 0.0;
+    double currentMeridionalHeatTransport = atmosphereActive ? columns.atmosphere.meridionalHeatTransportFactor : 0.0;
     thread_local std::vector<double> scratchLatitudeFactors;
-    computeNormalizedLatitudeFactors(grid, columns.parameters.uniformInsolationControl, meridionalHeatTransport,
+    computeNormalizedLatitudeFactors(grid, columns.parameters.uniformInsolationControl, currentMeridionalHeatTransport,
                                      scratchLatitudeFactors);
     const double* latitudeFactorData = scratchLatitudeFactors.empty() ? nullptr : scratchLatitudeFactors.data();
 
-    // Fused pre-scan: count thin-lid / fluid-lid columns and compute initial global solid-angle mean temperature.
+    // Fused pre-scan: count thin-lid / fluid-lid columns and compute initial global solid-angle mean temperature and
+    // composition-weighted bare Bond albedo.
     std::uint32_t thinLidColumnCount = 0U;
     std::uint32_t activeFluidLidColumnCount = 0U;
     world::CompensatedSum totalSolidAngleSum{};
     world::CompensatedSum initialWeightedSurfaceTemperatureSum{};
+    world::CompensatedSum weightedBareBondAlbedoSum{};
     for (std::uint32_t columnIndex = 0U; columnIndex < count; ++columnIndex) {
         const double liquidFraction = columns.surfaceLiquidFraction[columnIndex];
         const double lithosphereMeters = columns.lithosphereThicknessMeters[columnIndex];
@@ -339,18 +339,31 @@ std::expected<void, std::string> evolveColumnThermal(planetColumns::PlanetColumn
             surfaceTemperature > planetColumns::basaltSolidusTemperatureKelvin) {
             ++activeFluidLidColumnCount;
         }
+        const double basaltMass = columns.basaltMassKilograms[columnIndex];
+        const double felsicMass = columns.felsicMassKilograms[columnIndex];
+        const double surfaceIronMass = columns.surfaceIronMassKilograms[columnIndex];
+        const double crustMass = basaltMass + felsicMass + surfaceIronMass;
+        const double felsicFraction = crustMass > 0.0 ? std::clamp(felsicMass / crustMass, 0.0, 1.0) : 0.0;
+        const double ironFraction = crustMass > 0.0 ? std::clamp(surfaceIronMass / crustMass, 0.0, 1.0) : 0.0;
+        const double basaltFraction = std::max(0.0, 1.0 - felsicFraction - ironFraction);
+        const double columnBareAlbedo = basaltFraction * thermodynamics::basaltEquationOfState.surfaceBondAlbedo +
+                                        felsicFraction * thermodynamics::felsicEquationOfState.surfaceBondAlbedo +
+                                        ironFraction * thermodynamics::ironEquationOfState.surfaceBondAlbedo;
         const double solidAngle = grid.cellSolidAnglesSteradians[columnIndex];
         world::accumulate(totalSolidAngleSum, solidAngle);
         world::accumulate(initialWeightedSurfaceTemperatureSum, solidAngle * surfaceTemperature);
+        world::accumulate(weightedBareBondAlbedoSum, solidAngle * columnBareAlbedo);
     }
     const double totalSolidAngle = std::max(world::combined(totalSolidAngleSum), 1.0e-12);
     double currentMeanSurfaceTemperature = world::combined(initialWeightedSurfaceTemperatureSum) / totalSolidAngle;
+    const double meanBareBondAlbedo =
+        std::clamp(world::combined(weightedBareBondAlbedoSum) / totalSolidAngle, 0.0, 0.95);
     double initialGreenhouseBlanketing = 1.0;
-    double initialEffectiveBondAlbedo = 0.09;
+    double initialEffectiveBondAlbedo = meanBareBondAlbedo;
     if (atmosphereActive) {
         const auto initialRadiative = columnAtmosphere::evaluateAtmosphericRadiativeProperties(
             columns.atmosphere, columns.parameters.surfaceGravityMetersPerSecondSquared, currentMeanSurfaceTemperature,
-            0.09);
+            meanBareBondAlbedo);
         initialGreenhouseBlanketing = initialRadiative.greenhouseBlanketingFactor;
         initialEffectiveBondAlbedo = initialRadiative.effectiveBondAlbedo;
     }
@@ -371,8 +384,9 @@ std::expected<void, std::string> evolveColumnThermal(planetColumns::PlanetColumn
 
     const bool hasHotAtmosphericMagmaSkin =
         atmosphereActive &&
-        (currentMeanSurfaceTemperature > hotAtmosphericSkinThresholdTemperatureKelvin ||
-         columns.atmosphere.silicateVaporPartialPressurePascals > hotAtmosphericSilicateVaporPressureThresholdPascals);
+        (columns.atmosphere.silicateVaporPartialPressurePascals > hotAtmosphericSilicateVaporPressureThresholdPascals ||
+         (currentMeanSurfaceTemperature > hotAtmosphericSkinThresholdTemperatureKelvin &&
+          initialNetRadiativeFlux > 1.0e4));
     const double coreAreaSquareMeters = 4.0 * std::numbers::pi * columns.core.radiusMeters * columns.core.radiusMeters;
     const double coreBoundaryLayerThicknessMeters =
         std::min(referenceCoreMantleBoundaryLayerThicknessMeters, std::max(1000.0, 0.5 * columns.core.radiusMeters));
@@ -398,13 +412,21 @@ std::expected<void, std::string> evolveColumnThermal(planetColumns::PlanetColumn
         }
         const double coreTemperatureSubstepStart = columns.core.temperatureKelvin;
         double substepGreenhouseBlanketing = 1.0;
+        double substepInfraredOpticalDepth = 0.0;
         double substepAtmosphericShortwaveAlbedo = 0.0;
         if (atmosphereActive) {
             const auto radiative = columnAtmosphere::evaluateAtmosphericRadiativeProperties(
                 columns.atmosphere, columns.parameters.surfaceGravityMetersPerSecondSquared,
-                currentMeanSurfaceTemperature, 0.09);
+                currentMeanSurfaceTemperature, meanBareBondAlbedo);
             substepGreenhouseBlanketing = radiative.greenhouseBlanketingFactor;
+            substepInfraredOpticalDepth = radiative.infraredOpticalDepth;
             substepAtmosphericShortwaveAlbedo = radiative.atmosphericShortwaveAlbedo;
+            if (!columns.parameters.uniformInsolationControl &&
+                std::abs(radiative.meridionalHeatTransportFactor - currentMeridionalHeatTransport) > 0.02) {
+                currentMeridionalHeatTransport = radiative.meridionalHeatTransportFactor;
+                computeNormalizedLatitudeFactors(grid, false, currentMeridionalHeatTransport, scratchLatitudeFactors);
+                latitudeFactorData = scratchLatitudeFactors.empty() ? nullptr : scratchLatitudeFactors.data();
+            }
         }
         substepGreenhouseOut = substepGreenhouseBlanketing;
 
@@ -424,8 +446,8 @@ std::expected<void, std::string> evolveColumnThermal(planetColumns::PlanetColumn
                     const ColumnThermalTotals columnTotals = evolveSingleColumnSubstep(
                         columns, static_cast<std::uint32_t>(columnIndex), totalSolidAngle, coreAreaSquareMeters,
                         coreBoundaryLayerThicknessMeters, mantleDepthMeters, coreTemperatureSubstepStart,
-                        latitudeFactor, substepGreenhouseBlanketing, substepAtmosphericShortwaveAlbedo,
-                        atmosphereActive, substep);
+                        latitudeFactor, substepGreenhouseBlanketing, substepInfraredOpticalDepth,
+                        substepAtmosphericShortwaveAlbedo, atmosphereActive, substep);
                     world::accumulate(radiatedSum, columnTotals.radiatedEnergyJoules);
                     world::accumulate(solarSum, columnTotals.solarInputEnergyJoules);
                     world::accumulate(radiogenicSum, columnTotals.radiogenicHeatJoules);
@@ -476,11 +498,7 @@ std::expected<void, std::string> evolveColumnThermal(planetColumns::PlanetColumn
         // blanketing holds the cooling timescale steady across seconds-to-decades.
         double elapsedOffsetSeconds = 0.0;
         double candidateStepSeconds = initialHotAtmosphericSkinSubstepSeconds;
-        const double effectiveMaximumActiveFluidLidStepSeconds =
-            maximumActiveFluidLidThermalSubstepSeconds * std::clamp(initialGreenhouseBlanketing, 1.0, 40.0);
-        const double maximumStepSeconds = durationSeconds <= fluidLidGeometricSubstepThresholdSeconds
-                                              ? effectiveMaximumActiveFluidLidStepSeconds
-                                              : maximumSolidThermalSubstepSeconds;
+        const double maximumStepSeconds = maximumSolidThermalSubstepSeconds;
         double previousGreenhouseBlanketing = initialGreenhouseBlanketing;
         std::uint32_t hotSubstepIndex = 0U;
         while (elapsedOffsetSeconds < durationSeconds) {

@@ -51,6 +51,9 @@ struct PlanetAtmosphereState {
     // Reference initial magma-ocean melt fraction recorded at t = 0 so crystallization exsolution tracks actual
     // solidification monotonically without fabricating volatiles.
     double minimumObservedMagmaOceanFraction = 0.0;
+    // Last committed mean mantle temperature [K] equilibrated with mantle-dissolved volatiles so sensible enthalpy
+    // changes of mantle-dissolved volatiles route exclusively to mantle columns rather than leaking into surface crust.
+    double lastEquilibratedMantleTemperatureKelvin = 0.0;
 
     [[nodiscard]] double totalAtmosphericGasMassKilograms() const noexcept {
         return atmosphericWaterVaporMassKilograms + atmosphericCarbonDioxideMassKilograms +
