@@ -4,7 +4,7 @@
 #include "surface-flow-patch/schema/CoupledSurfaceFlowDomainLayout.hpp"
 #include "surface-flow-patch/schema/LocalSurfaceFlowPatch.hpp"
 #include "surface-flow-patch/schema/PreStepThermalSkinSnapshot.hpp"
-#include "surface-flow-patch/schema/SurfaceFlowSeamFluxHistory.hpp"
+#include "surface-flow-patch/service/SurfaceFlowSeamFluxHistory.hpp"
 #include "surface-flow/schema/SurfaceFlowConfiguration.hpp"
 #include "surface-flow/schema/SurfaceFlowGraph.hpp"
 #include "surface-flow/schema/SurfaceFlowLedger.hpp"

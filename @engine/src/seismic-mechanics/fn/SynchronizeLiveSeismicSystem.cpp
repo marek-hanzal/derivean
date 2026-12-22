@@ -6,12 +6,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
+#include <utility>
 
 namespace derivean::engine::seismicMechanics {
 namespace {
 
 void settleAirborneRockfallBouldersIntoLedger(LiveSeismicSystem& system,
-                                              const surfaceBolides::ExactBolideTimestamp& safeTimestamp,
+                                              const liveSurfaceTime::ExactLiveSurfaceTimestamp& safeTimestamp,
                                               LiveSeismicStepOutcome* settledOutcomeOut) {
     if (!system.seismicLedger && system.rockfallBoulders.empty()) {
         return;
@@ -95,16 +97,17 @@ void settleAirborneRockfallBouldersIntoLedger(LiveSeismicSystem& system,
 void synchronizeLiveSeismicSystem(LiveSeismicSystem& system, std::uint64_t runIdentity, std::uint64_t matterRevision,
                                   std::uint64_t planetSeed, double planetRadiusMeters,
                                   double surfaceGravityMetersPerSecondSquared,
-                                  const surfaceBolides::ExactBolideTimestamp& currentTimestamp,
+                                  const liveSurfaceTime::ExactLiveSurfaceTimestamp& currentTimestamp,
                                   LiveSeismicStepOutcome* settledOutcomeOut) {
     const bool runOrRevisionChanged =
         !system.initialized || system.sourceRunIdentity != runIdentity || system.sourceMatterRevision != matterRevision;
     const double deltaSeconds =
-        system.initialized ? surfaceBolides::bolideTimestampDifferenceSeconds(currentTimestamp, system.currentTimestamp)
-                           : 0.0;
+        system.initialized
+            ? liveSurfaceTime::liveSurfaceTimestampDifferenceSeconds(currentTimestamp, system.currentTimestamp)
+            : 0.0;
     const bool clockJumped = !runOrRevisionChanged && (deltaSeconds < -1.0e-3 || deltaSeconds > 120.0);
-    const surfaceBolides::ExactBolideTimestamp safeTimestamp =
-        currentTimestamp.wholeSeconds < 0 ? surfaceBolides::ExactBolideTimestamp{0, 0.0} : currentTimestamp;
+    const liveSurfaceTime::ExactLiveSurfaceTimestamp safeTimestamp =
+        currentTimestamp.wholeSeconds < 0 ? liveSurfaceTime::ExactLiveSurfaceTimestamp{0, 0.0} : currentTimestamp;
 
     if (runOrRevisionChanged) {
         const bool sameRun = system.initialized && system.sourceRunIdentity == runIdentity;
@@ -127,8 +130,6 @@ void synchronizeLiveSeismicSystem(LiveSeismicSystem& system, std::uint64_t runId
             system.latestStrongestMagnitude = 0.0;
             system.hasCaughtUpRegion = false;
         } else {
-            // Preserve unconditional rockfall volume conservation and subsurface melt donor depletion across
-            // same-run matter revisions so finite donor reservoirs never reset for free.
             settleAirborneRockfallBouldersIntoLedger(system, safeTimestamp, settledOutcomeOut);
             system.rockfallBoulders.clear();
         }
@@ -160,7 +161,7 @@ void registerSeismicWaveEvent(LiveSeismicSystem& system, const SeismicWaveEvent&
 }
 
 void registerVolumetricPlumeTrack(LiveSeismicSystem& system, std::uint64_t eventIdentifier,
-                                  const surfaceBolides::ExactBolideTimestamp& spawnTimestamp,
+                                  const liveSurfaceTime::ExactLiveSurfaceTimestamp& spawnTimestamp,
                                   const VolumetricPlumeInstance& instance) {
     if (!(instance.totalLifetimeSeconds > 0.0f) || !(instance.dustDensityScale > 0.0f)) {
         return;
@@ -174,19 +175,19 @@ void registerVolumetricPlumeTrack(LiveSeismicSystem& system, std::uint64_t event
         .instance = instance,
     };
     track.instance.elapsedAgeSeconds = static_cast<float>(
-        std::max(0.0, surfaceBolides::bolideTimestampDifferenceSeconds(system.currentTimestamp, spawnTimestamp)));
+        std::max(0.0, liveSurfaceTime::liveSurfaceTimestampDifferenceSeconds(system.currentTimestamp, spawnTimestamp)));
     system.activePlumes.push_back(std::move(track));
     ++system.visualRevision;
 }
 
 void appendRockfallDynamicVoxelInstances(const LiveSeismicSystem& system,
-                                         std::vector<surfaceBolides::DynamicSurfaceVoxelInstance>& instancesOut) {
+                                         std::vector<ballisticVoxels::DynamicSurfaceVoxelInstance>& instancesOut) {
     instancesOut.reserve(instancesOut.size() + system.rockfallBoulders.size());
     for (const auto& boulder : system.rockfallBoulders) {
         if (boulder.settled) {
             continue;
         }
-        instancesOut.push_back(surfaceBolides::DynamicSurfaceVoxelInstance{
+        instancesOut.push_back(ballisticVoxels::DynamicSurfaceVoxelInstance{
             .worldPositionMeters = boulder.worldPositionMeters,
             .worldOrientation = boulder.voxelGridOrientation,
             .voxelEdgeMeters = boulder.voxelEdgeMeters,

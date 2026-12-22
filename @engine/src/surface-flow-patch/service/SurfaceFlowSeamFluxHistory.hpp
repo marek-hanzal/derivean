@@ -1,10 +1,10 @@
-// Cohesive run-length-compressed, copy-on-write paged seam-flux history schema (265 lines): defines immutable shared
-// sealed pages, contiguous flat payload storage, exclusive active tail page, and zero-copy ConstIterator views.
 #pragma once
 
 #include "history/constant/HistoryConstants.hpp"
 #include "history/schema/HistoryConsumerCursor.hpp"
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
+#include "surface-flow-patch/schema/SeamFluxHistoryEntry.hpp"
+#include "surface-flow-patch/schema/SeamFluxHistoryPage.hpp"
 #include "surface-flow-patch/schema/SurfaceFlowSeamFluxRecord.hpp"
 
 #include <compare>
@@ -17,34 +17,6 @@
 #include <vector>
 
 namespace derivean::engine::surfaceFlowPatch {
-
-// Compact metadata entry inside one seam-flux history page.
-// Nonzero substeps occupy one entry pointing into the page's contiguous payloadDoubles slab; consecutive explicit-zero
-// substeps with matching edgeSlotCount compress losslessly into a single [first, last] interval with zero doubles.
-struct SeamFluxHistoryEntry {
-    std::uint64_t firstCanonicalSubstepIndex = 0U;
-    std::uint64_t lastCanonicalSubstepIndex = 0U;
-    std::uint32_t edgeSlotCount = 0U;
-    std::uint32_t payloadDoubleOffset = 0U;
-    bool isExplicitZero = false;
-
-    [[nodiscard]] constexpr std::uint64_t substepSpanCount() const noexcept {
-        return (lastCanonicalSubstepIndex >= firstCanonicalSubstepIndex)
-                   ? (lastCanonicalSubstepIndex - firstCanonicalSubstepIndex + 1U)
-                   : 0U;
-    }
-};
-
-// One contiguous seam-flux page holding up to surfaceFlowSeamHistoryRecordsPerPage entries and one flat payload slab.
-// Sealed pages are strictly immutable and shared read-only via std::shared_ptr<const SeamFluxHistoryPage>.
-struct SeamFluxHistoryPage {
-    std::uint64_t pageIdentity = 0U;
-    std::uint64_t firstCanonicalSubstepIndex = 0U;
-    std::uint64_t lastCanonicalSubstepIndex = 0U;
-    std::uint64_t logicalSubstepCount = 0U;
-    std::vector<SeamFluxHistoryEntry> entries{};
-    std::vector<double> payloadDoubles{};
-};
 
 // Run-length-compressed, copy-on-write paged seam-flux history channel:
 // - Sealed pages are shared read-only across domain snapshots/workers in O(pages) with zero record deep copies.
@@ -242,6 +214,7 @@ class SurfaceFlowSeamFluxHistory final {
     [[nodiscard]] static SurfaceFlowSeamFluxView buildEntryView(const SeamFluxHistoryPage& page,
                                                                 const SeamFluxHistoryEntry& entry,
                                                                 std::uint64_t canonicalSubstepIndex) noexcept;
+    [[nodiscard]] std::size_t findFirstPageNotEndingBefore(std::uint64_t canonicalSubstepIndex) const noexcept;
     [[nodiscard]] std::size_t countSharedSealedPrefixPages(const SurfaceFlowSeamFluxHistory& other) const noexcept;
     [[nodiscard]] std::expected<void, std::string> verifySessionIdentityCompatible(
         const SurfaceFlowSeamFluxHistory& source) const;

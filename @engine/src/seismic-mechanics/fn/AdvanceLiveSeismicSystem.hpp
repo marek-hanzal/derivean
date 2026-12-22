@@ -1,13 +1,15 @@
 #pragma once
 
+#include "ballistic-voxels/schema/ActiveBallisticVoxel.hpp"
+#include "ballistic-voxels/schema/DynamicSurfaceVoxelInstance.hpp"
+#include "ballistic-voxels/schema/LandedLiquidVoxelPacket.hpp"
 #include "history/schema/CausalEventBatch.hpp"
+#include "live-surface-time/schema/ExactLiveSurfaceTimestamp.hpp"
 #include "planet-run/fn/CommitLiveHistoryBatch.hpp"
 #include "planet-run/schema/Snapshot.hpp"
 #include "seismic-mechanics/fn/EvaluateCrustalElasticProperties.hpp"
 #include "seismic-mechanics/schema/LiveSeismicSystem.hpp"
 #include "seismic-mechanics/schema/SubsurfaceMeltDonorReservoir.hpp"
-#include "surface-bolides/fn/AdvanceLiveSurfaceBolides.hpp"
-#include "surface-bolides/schema/DynamicSurfaceVoxelInstance.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 
@@ -16,7 +18,6 @@
 #include <expected>
 #include <span>
 #include <string>
-#include <utility>
 #include <vector>
 
 namespace derivean::engine::seismicMechanics {
@@ -48,8 +49,8 @@ struct LiveSeismicHistoryBinding {
 // or is settled onto mobile liquid. Carries both the surface-flow absorption payload and the full fallback boulder
 // voxel so any unabsorbed boulder falls back strictly into LiveSeismicLedger::depositedTalusPatches.
 struct LandedLiquidRockfallBoulderPacket {
-    surfaceBolides::LandedLiquidEjectaPacket liquidAbsorptionPacket{};
-    surfaceBolides::ActiveBallisticEjectaVoxel fallbackBoulder{};
+    ballisticVoxels::LandedLiquidVoxelPacket liquidAbsorptionPacket{};
+    ballisticVoxels::ActiveBallisticVoxel fallbackBoulder{};
 };
 
 struct LiveSeismicStepOutcome {
@@ -66,23 +67,22 @@ struct LiveSeismicStepOutcome {
 };
 
 [[nodiscard]] LandedLiquidRockfallBoulderPacket buildLandedLiquidRockfallBoulderPacket(
-    const surfaceBolides::ActiveBallisticEjectaVoxel& boulder) noexcept;
+    const ballisticVoxels::ActiveBallisticVoxel& boulder) noexcept;
 
 void synchronizeLiveSeismicSystem(LiveSeismicSystem& system, std::uint64_t runIdentity, std::uint64_t matterRevision,
                                   std::uint64_t planetSeed, double planetRadiusMeters,
                                   double surfaceGravityMetersPerSecondSquared,
-                                  const surfaceBolides::ExactBolideTimestamp& currentTimestamp,
+                                  const liveSurfaceTime::ExactLiveSurfaceTimestamp& currentTimestamp,
                                   LiveSeismicStepOutcome* settledOutcomeOut = nullptr);
 
 void registerSeismicWaveEvent(LiveSeismicSystem& system, const SeismicWaveEvent& waveEvent);
 
 void registerVolumetricPlumeTrack(LiveSeismicSystem& system, std::uint64_t eventIdentifier,
-                                  const surfaceBolides::ExactBolideTimestamp& spawnTimestamp,
+                                  const liveSurfaceTime::ExactLiveSurfaceTimestamp& spawnTimestamp,
                                   const VolumetricPlumeInstance& instance);
 
 // Explicitly triggers a physical near-field fault rupture (or strong seismic wave) at centerDirectionUnit,
-// opening a permanent 0.25 m brittle fissure (with strictly material-first emergent melt gating) and evaluating
-// Newmark (1965) rockfall detachment on nearby steep rock scarps.
+// opening a permanent 0.25 m brittle fissure and evaluating Newmark (1965) rockfall detachment.
 [[nodiscard]] LiveSeismicStepOutcome injectPhysicalNearFieldSeismicEvent(
     LiveSeismicSystem& system, const SeismicWaveEvent& waveEvent, const planetRun::Snapshot* snapshot,
     const surfaceExplorer::SurfaceRelief& relief, const glm::dvec3& observerDirectionUnit,
@@ -90,25 +90,22 @@ void registerVolumetricPlumeTrack(LiveSeismicSystem& system, std::uint64_t event
     simulation::history::CausalHistoryLedger* historyLedger = nullptr);
 
 // Deterministically synthesizes permanent coseismic fissures, carved rockfall scarps, and settled talus from the
-// world-fixed fault-recurrence schedule over the full [historyStartTimestamp, targetTimestamp) interval in
-// deterministic batches (deduplicated by event ID), while limiting active transient waves to a short rolling horizon.
+// world-fixed fault-recurrence schedule over the full [historyStartTimestamp, targetTimestamp) interval.
 [[nodiscard]] LiveSeismicStepOutcome catchUpLiveSeismicHistoryAtRegion(
-    LiveSeismicSystem& system, const surfaceBolides::ExactBolideTimestamp& historyStartTimestamp,
-    const surfaceBolides::ExactBolideTimestamp& targetTimestamp, const planetRun::Snapshot* snapshot,
+    LiveSeismicSystem& system, const liveSurfaceTime::ExactLiveSurfaceTimestamp& historyStartTimestamp,
+    const liveSurfaceTime::ExactLiveSurfaceTimestamp& targetTimestamp, const planetRun::Snapshot* snapshot,
     const surfaceExplorer::SurfaceRelief& relief, const glm::dvec3& regionDirectionUnit,
     double atmosphericPressureScale, simulation::history::CausalHistoryLedger* historyLedger = nullptr);
 
 // Advances tectonic seismic scheduling, P/S/Rayleigh wave superposition, closed-form rockfall boulder flight,
 // permanent talus deposition, fissure melt cooling, and 3D volumetric plume aging.
 [[nodiscard]] LiveSeismicStepOutcome advanceLiveSeismicSystem(
-    LiveSeismicSystem& system, const surfaceBolides::ExactBolideTimestamp& targetTimestamp,
+    LiveSeismicSystem& system, const liveSurfaceTime::ExactLiveSurfaceTimestamp& targetTimestamp,
     const planetRun::Snapshot* snapshot, const surfaceExplorer::SurfaceRelief& relief,
     const surfaceExplorer::SurfaceExplorer& explorer, double atmosphericPressureScale,
     simulation::history::CausalHistoryLedger* historyLedger = nullptr);
 
-// Finalizes ownership handoff for landed rockfall boulders targeting mobile liquid: packets absorbed by an active wet
-// LocalSurfaceFlowPatch are already conserved in fluid state, while every unabsorbed boulder falls back strictly into
-// LiveSeismicLedger::depositedTalusPatches so zero carved cliff volume or mass is ever lost.
+// Finalizes ownership handoff for landed rockfall boulders targeting mobile liquid.
 void resolveLandedLiquidRockfallHandoff(LiveSeismicSystem& system,
                                         std::span<const LandedLiquidRockfallBoulderPacket> landedBoulders,
                                         std::span<const std::uint8_t> absorbedByFlowPatch,
@@ -130,7 +127,7 @@ template <class Controller>
 }
 
 void appendRockfallDynamicVoxelInstances(const LiveSeismicSystem& system,
-                                         std::vector<surfaceBolides::DynamicSurfaceVoxelInstance>& instancesOut);
+                                         std::vector<ballisticVoxels::DynamicSurfaceVoxelInstance>& instancesOut);
 
 void collectActiveVolumetricPlumeInstances(const LiveSeismicSystem& system,
                                            std::vector<VolumetricPlumeInstance>& plumesOut);

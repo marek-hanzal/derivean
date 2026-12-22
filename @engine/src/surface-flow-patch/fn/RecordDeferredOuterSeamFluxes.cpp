@@ -1,9 +1,8 @@
-// Cohesive deferred outer-seam flux staging and validation (~275 lines): validates incoming seam merges via COW
-// sealed-page forks before commit, emits zero-allocation explicit-zero seam records, and commits obligation metadata.
 #include "surface-flow-patch/fn/InterDomainSeamFluxExchange.hpp"
 
 #include "surface-flow-patch/fn/AdvanceSurfaceFlowMomentumOperators.hpp"
 #include "surface-flow-patch/fn/BuildCoupledSurfaceFlowDomain.hpp"
+#include "surface-flow-patch/fn/CommitSeamFluxHistoryBatch.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowDomain.hpp"
 
 #include <algorithm>
@@ -21,22 +20,6 @@ constexpr std::array<TileBorderSide, 4> allCardinalBorders{
     TileBorderSide::North,
     TileBorderSide::South,
 };
-
-[[nodiscard]] std::uint8_t resolvePendingReceiverMaskForSeam(const PersistentSurfaceFlowStore& store,
-                                                             const WorldSurfaceFlowSeamKey& seamKey,
-                                                             std::uint64_t recordedSubstep) noexcept {
-    const bool firstAlreadyAhead = resolveKnownCompletedSubstepsForTile(store, seamKey.firstTileKey) >= recordedSubstep;
-    const bool secondAlreadyAhead =
-        resolveKnownCompletedSubstepsForTile(store, seamKey.secondTileKey) >= recordedSubstep;
-    std::uint8_t mask = 0U;
-    if (!firstAlreadyAhead) {
-        mask |= 0x1U;
-    }
-    if (!secondAlreadyAhead) {
-        mask |= 0x2U;
-    }
-    return mask != 0U ? mask : static_cast<std::uint8_t>(0x3U);
-}
 
 } // namespace
 
@@ -194,41 +177,12 @@ std::expected<void, std::string> commitOutgoingDeferredOuterSeamFluxRecords(
     if (pendingRecords.empty()) {
         return {};
     }
-    // Phase 1: Stage and validate every record on copy-on-write forks before mutating store.
-    std::map<WorldSurfaceFlowSeamKey, SurfaceFlowSeamFluxHistoryChannel> stagedHistories;
-    for (const auto& [seamKey, record] : pendingRecords) {
-        auto stagedIterator = stagedHistories.find(seamKey);
-        if (stagedIterator == stagedHistories.end()) {
-            const auto existingIterator = store.seamFluxHistories.find(seamKey);
-            SurfaceFlowSeamFluxHistoryChannel staged = existingIterator != store.seamFluxHistories.end()
-                                                           ? existingIterator->second
-                                                           : SurfaceFlowSeamFluxHistoryChannel{};
-            if (staged.sourceRunIdentity() == 0U && store.sourceRunIdentity != 0U) {
-                staged.setSessionIdentity(store.sourceRunIdentity, store.sourceMatterRevision);
-            }
-            stagedIterator = stagedHistories.emplace(seamKey, std::move(staged)).first;
-        }
-        if (auto appended = appendSeamFluxRecordChecked(stagedIterator->second, record); !appended) {
-            return appended;
-        }
+    StagedSeamFluxHistoryBatch stagedHistories;
+    if (auto staged = stageDeferredOuterSeamFluxRecords(store, pendingRecords, stagedHistories); !staged) {
+        return staged;
     }
-
-    // Phase 2: Commit all validated seam histories and deferred obligation metadata atomically.
-    for (auto& [seamKey, stagedHistory] : stagedHistories) {
-        store.seamFluxHistories.insert_or_assign(seamKey, std::move(stagedHistory));
-        store.deferredOuterSeamKeys.insert(seamKey);
-    }
-    for (const auto& [seamKey, record] : pendingRecords) {
-        auto [mandatoryIterator, inserted] =
-            store.seamFirstMandatorySubsteps.try_emplace(seamKey, record.canonicalSubstepIndex);
-        if (!inserted && record.canonicalSubstepIndex > 0U &&
-            record.canonicalSubstepIndex < mandatoryIterator->second) {
-            mandatoryIterator->second = record.canonicalSubstepIndex;
-        }
-        const std::uint8_t requiredMask =
-            resolvePendingReceiverMaskForSeam(store, seamKey, record.canonicalSubstepIndex);
-        store.seamPendingReceiverMasks[seamKey] |= requiredMask;
-    }
+    commitStagedSeamFluxHistoryBatch(store, stagedHistories);
+    commitDeferredOuterSeamObligations(store, pendingRecords, true);
     return {};
 }
 

@@ -1,0 +1,55 @@
+#include "surface-chunk-cache/fn/PopulateMissingDynamicChunkBases.hpp"
+
+#include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
+#include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
+#include "surface-chunk-cache/fn/EvaluateDynamicFlowChunk.hpp"
+#include "surface-chunk-cache/fn/EvictSurfaceChunkGeometryEntries.hpp"
+#include "surface-chunk-cache/fn/InvalidateSurfaceChunkOverlays.hpp"
+#include "surface-chunk-cache/fn/RunParallelChunkRange.hpp"
+
+#include <cstddef>
+#include <utility>
+#include <vector>
+
+namespace derivean::render::world {
+
+void populateMissingDynamicSurfaceChunkBases(
+    std::span<const glm::vec4> dynamicCandidates,
+    std::unordered_map<SurfaceChunkCacheKey, CachedDynamicChunkBase, SurfaceChunkCacheKeyHash>& dynamicBases,
+    std::uint64_t frameCounter, const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
+    const engine::surfaceExplorer::SurfaceRelief& relief,
+    const engine::surfaceExplorer::PlanetarySurfaceRelief* planetary,
+    const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow, core::WorkQueue* workQueue) {
+    std::vector<glm::vec4> missingChunks;
+    std::vector<SurfaceChunkCacheKey> missingKeys;
+    for (const glm::vec4 chunk : dynamicCandidates) {
+        const SurfaceChunkCacheKey key = makeSurfaceChunkCacheKey(chunk);
+        if (!dynamicBases.contains(key)) {
+            missingChunks.push_back(chunk);
+            missingKeys.push_back(key);
+        }
+    }
+    if (missingChunks.empty()) {
+        return;
+    }
+
+    const bool hasLiveBolideCraters =
+        engine::surfaceBolides::hasActiveLiveBolideCraters(relief.liveBolideCraters.get());
+    const bool hasLiveSeismicEdits = engine::seismicMechanics::hasActiveLiveSeismicEdits(relief.liveSeismicEdits.get());
+    std::vector<CachedDynamicChunkBase> builtBases(missingChunks.size());
+    runParallelChunkRange(missingChunks.size(), workQueue, [&](std::size_t index) {
+        buildDynamicChunkBase(builtBases[index], missingChunks[index], relief, planetary, localFlow, explorer,
+                              radiusMeters);
+        tagBakedIncandescentLiveOverlays(builtBases[index].bakedWithIncandescentLiveBolide,
+                                         builtBases[index].bakedWithIncandescentLiveSeismic, missingKeys[index], relief,
+                                         explorer, radiusMeters, hasLiveBolideCraters, hasLiveSeismicEdits);
+    });
+    dynamicBases.reserve(dynamicBases.size() + missingChunks.size());
+    for (std::size_t index = 0U; index < missingChunks.size(); ++index) {
+        builtBases[index].lastUsedFrame = frameCounter;
+        dynamicBases.emplace(missingKeys[index], std::move(builtBases[index]));
+    }
+    evictDynamicSurfaceChunkBasesIfNeeded(dynamicBases, frameCounter);
+}
+
+} // namespace derivean::render::world

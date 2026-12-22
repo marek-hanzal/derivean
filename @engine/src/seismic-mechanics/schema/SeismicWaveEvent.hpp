@@ -1,7 +1,7 @@
 #pragma once
 
 #include "history/constant/HistoryConstants.hpp"
-#include "surface-bolides/schema/ExactBolideTimestamp.hpp"
+#include "live-surface-time/schema/ExactLiveSurfaceTimestamp.hpp"
 
 #include <cstdint>
 #include <glm/vec3.hpp>
@@ -19,7 +19,7 @@ struct SeismicWaveEvent {
     std::uint64_t historyEventIdentifier = simulation::history::invalidHistoryEventIdentifier;
     std::uint64_t causeHistoryEventIdentifier = simulation::history::invalidHistoryEventIdentifier;
     SeismicEventSourceKind sourceKind = SeismicEventSourceKind::TectonicFaultRupture;
-    surfaceBolides::ExactBolideTimestamp originTimestamp{};
+    liveSurfaceTime::ExactLiveSurfaceTimestamp originTimestamp{};
     glm::dvec3 epicenterDirectionUnit{0.0, 1.0, 0.0};
     glm::dvec3 strikeAxisUnit{1.0, 0.0, 0.0};
     double planetRadiusMeters = 6.371e6;

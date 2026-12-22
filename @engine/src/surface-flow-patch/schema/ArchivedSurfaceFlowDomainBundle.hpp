@@ -1,10 +1,10 @@
 #pragma once
 
 #include "surface-flow-patch/schema/ArchivedSurfaceFlowTileState.hpp"
-#include "surface-flow-patch/schema/SurfaceFlowSeamFluxHistory.hpp"
 #include "surface-flow-patch/schema/SurfaceFlowSeamObligationState.hpp"
 #include "surface-flow-patch/schema/WorldSurfaceFlowSeamKey.hpp"
 #include "surface-flow-patch/schema/WorldSurfaceFlowTileKey.hpp"
+#include "surface-flow-patch/service/SurfaceFlowSeamFluxHistory.hpp"
 
 #include <map>
 #include <vector>

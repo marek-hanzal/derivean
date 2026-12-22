@@ -1,8 +1,8 @@
 #pragma once
 
+#include "deposited-voxel-grid/fn/DepositedVoxelChartProjection.hpp"
 #include "seismic-mechanics/constant/SeismicMechanicsConstants.hpp"
 #include "seismic-mechanics/fn/TriggerCoseismicFissureAndRockfall.hpp"
-#include "surface-bolides/fn/DepositedBolideVoxelGrid.hpp"
 #include "surface-flow/constant/SurfaceFlowConstants.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <glm/common.hpp>
 #include <glm/geometric.hpp>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
@@ -74,7 +75,7 @@ struct UnstableCliffScarpCandidate {
 
     const auto sampleRelief = [&](glm::dvec2 chartMeters, glm::vec3& albedoOut, float& temperatureKelvinOut,
                                   bool& isMobileLiquidOut) noexcept -> double {
-        const glm::dvec3 direction = surfaceBolides::computeChartPointUnitDirection(
+        const glm::dvec3 direction = depositedVoxelGrid::computeChartPointUnitDirection(
             chartAnchor.east, chartAnchor.up, chartAnchor.south, chartMeters, planetRadiusMeters);
         const auto sample = surfaceExplorer::sampleSurfaceReliefWithHint(relief, direction, triangleHint);
         albedoOut = sample.matteAlbedoRgb;
@@ -152,20 +153,20 @@ inline void buildRockfallCarveHashIndex(PersistentRockfallCarveEdit& carve) {
         return;
     }
     const std::size_t slotCount = std::max<std::size_t>(std::bit_ceil(carve.columns.size() * 2U + 1U), 16U);
-    carve.cellHashSlots.assign(slotCount, surfaceBolides::invalidDepositedVoxelColumnIndex);
+    carve.cellHashSlots.assign(slotCount, depositedVoxelGrid::invalidDepositedVoxelColumnIndex);
     const std::size_t slotMask = slotCount - 1U;
     for (std::size_t columnIndex = 0U; columnIndex < carve.columns.size(); ++columnIndex) {
         const auto& column = carve.columns[columnIndex];
-        std::size_t slot = static_cast<std::size_t>(surfaceBolides::hashDepositedVoxelCoordinateKey(
-                               surfaceBolides::packDepositedVoxelCoordinateKey(column.cellX, column.cellY))) &
+        std::size_t slot = static_cast<std::size_t>(depositedVoxelGrid::hashDepositedVoxelCoordinateKey(
+                               depositedVoxelGrid::packDepositedVoxelCoordinateKey(column.cellX, column.cellY))) &
                            slotMask;
-        while (carve.cellHashSlots[slot] != surfaceBolides::invalidDepositedVoxelColumnIndex) {
+        while (carve.cellHashSlots[slot] != depositedVoxelGrid::invalidDepositedVoxelColumnIndex) {
             slot = (slot + 1U) & slotMask;
         }
         carve.cellHashSlots[slot] = static_cast<std::uint32_t>(columnIndex);
-        const std::uint64_t blockKey = surfaceBolides::packDepositedVoxelCoordinateKey(
-            surfaceBolides::computeDepositedVoxelBlockIndex(column.cellX),
-            surfaceBolides::computeDepositedVoxelBlockIndex(column.cellY));
+        const std::uint64_t blockKey = depositedVoxelGrid::packDepositedVoxelCoordinateKey(
+            depositedVoxelGrid::computeDepositedVoxelBlockIndex(column.cellX),
+            depositedVoxelGrid::computeDepositedVoxelBlockIndex(column.cellY));
         if (std::ranges::find(carve.occupiedBlockKeys, blockKey) == carve.occupiedBlockKeys.end()) {
             carve.occupiedBlockKeys.push_back(blockKey);
         }
@@ -185,32 +186,31 @@ inline void finalizeRockfallCarveAndDustPlume(PersistentRockfallCarveEdit& carve
         const float removedFloat = static_cast<float>(removedHeight);
         carve.maximumRemovedHeightMeters = std::max(carve.maximumRemovedHeightMeters, removedFloat);
         carve.columns.push_back(RockfallCarvedVoxelColumn{
-            .cellX = surfaceBolides::unpackDepositedVoxelCoordinateX(packedKey),
-            .cellY = surfaceBolides::unpackDepositedVoxelCoordinateY(packedKey),
+            .cellX = depositedVoxelGrid::unpackDepositedVoxelCoordinateX(packedKey),
+            .cellY = depositedVoxelGrid::unpackDepositedVoxelCoordinateY(packedKey),
             .removedHeightMeters = removedFloat,
             .exposedBedrockMatteAlbedoRgb = exposedScarAlbedo,
         });
     }
     carve.totalCarvedVolumeCubicMeters = totalCarvedVolumeCubicMeters;
     const glm::dvec2 carveCenterChart =
-        0.5 * (surfaceBolides::computeDepositedVoxelFootprintCenterMeters(carve.minimumCellX, carve.minimumCellY, 1U) +
-               surfaceBolides::computeDepositedVoxelFootprintCenterMeters(carve.maximumCellX, carve.maximumCellY, 1U));
-    const glm::dvec3 carveCenterUnit = surfaceBolides::computeChartPointUnitDirection(
+        0.5 *
+        (depositedVoxelGrid::computeDepositedVoxelFootprintCenterMeters(carve.minimumCellX, carve.minimumCellY, 1U) +
+         depositedVoxelGrid::computeDepositedVoxelFootprintCenterMeters(carve.maximumCellX, carve.maximumCellY, 1U));
+    const glm::dvec3 carveCenterUnit = depositedVoxelGrid::computeChartPointUnitDirection(
         chartAnchor.east, chartAnchor.up, chartAnchor.south, carveCenterChart, safeRadius);
     carve.boundingCenterDirection = {carveCenterUnit.x, carveCenterUnit.y, carveCenterUnit.z};
     carve.boundingRadiusMeters = 0.5 *
                                      std::hypot(static_cast<double>(carve.maximumCellX - carve.minimumCellX + 2),
                                                 static_cast<double>(carve.maximumCellY - carve.minimumCellY + 2)) *
-                                     surfaceBolides::depositedVoxelCellSizeMeters +
+                                     depositedVoxelGrid::depositedVoxelCellSizeMeters +
                                  2.0;
     carve.minimumNormalDot = std::cos(std::min(carve.boundingRadiusMeters / safeRadius, std::numbers::pi));
     buildRockfallCarveHashIndex(carve);
 
     const glm::dvec2 plumeChart = scarp.lipChartMeters + scarp.downslopeUnit * 4.5;
-    const glm::dvec3 plumeUnit = surfaceBolides::computeChartPointUnitDirection(
+    const glm::dvec3 plumeUnit = depositedVoxelGrid::computeChartPointUnitDirection(
         chartAnchor.east, chartAnchor.up, chartAnchor.south, plumeChart, safeRadius);
-    // Suspended billowing rockfall dust clouds require atmospheric gas drag; below sub-millibar ballistic settling
-    // (atmosphericDustSuspensionFactor <= minimumAtmosphericDustSuspensionFactor), dust settles ballistically.
     const double safePressureScale =
         std::isfinite(atmosphericPressureScale) ? std::max(atmosphericPressureScale, 0.0) : 0.0;
     const double normalizedSuspensionFactor = computeNormalizedAtmosphericDustSuspensionFactor(safePressureScale);

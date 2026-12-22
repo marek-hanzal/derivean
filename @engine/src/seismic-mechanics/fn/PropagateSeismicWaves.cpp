@@ -1,5 +1,3 @@
-// Cohesive causal seismic P, S, and Rayleigh wave propagator (254 lines): evaluates exact Aki & Richards (2002)
-// body/surface wave arrival times and Berlage wavelets with strict zero-shear suppression in liquid substrates.
 #include "seismic-mechanics/fn/PropagateSeismicWaves.hpp"
 
 #include "seismic-mechanics/constant/SeismicMechanicsConstants.hpp"
@@ -20,8 +18,7 @@ struct CausalWaveletDerivatives {
     double acceleration = 0.0;
 };
 
-// Strictly causal n=2 Berlage-modulated sinusoid: zero for tau <= 0, smooth C^2 displacement / C^1 velocity / C^0
-// acceleration onset at tau = 0+ (zero onset jump), finite energy decay, and exact analytical time derivatives.
+// Strictly causal n=2 Berlage-modulated sinusoid with C^2 displacement onset and exact time derivatives.
 [[nodiscard]] CausalWaveletDerivatives evaluateCausalSeismicWavelet(double timeSinceArrivalSeconds,
                                                                     double angularFrequencyRadiansPerSecond,
                                                                     double envelopeDecaySeconds,
@@ -62,7 +59,6 @@ SeismicWaveArrivalTimesSeconds computeSeismicWaveArrivalTimesSeconds(const Seism
     const double safeEpicentral = std::max(epicentralDistanceMeters, 0.0);
     const double hypocentralDistanceMeters = std::hypot(safeEpicentral, std::max(waveEvent.hypocenterDepthMeters, 0.0));
     const double safePrimarySpeed = std::max(waveEvent.primaryWaveSpeedMetersPerSecond, 500.0);
-    // Fluids (shear modulus G = 0 => v_S <= 0) support compressional P-waves only: never clamp v_S or v_R upward.
     const bool supportsShearWaves =
         std::isfinite(waveEvent.shearWaveSpeedMetersPerSecond) && waveEvent.shearWaveSpeedMetersPerSecond > 1.0e-3;
     const bool supportsRayleighWaves = supportsShearWaves &&
@@ -81,15 +77,13 @@ SeismicWaveArrivalTimesSeconds computeSeismicWaveArrivalTimesSeconds(const Seism
     };
 }
 
-SeismicGroundMotionSample evaluateSingleSeismicWaveMotion(const SeismicWaveEvent& waveEvent,
-                                                          const surfaceBolides::ExactBolideTimestamp& currentTimestamp,
-                                                          const glm::dvec3& observerDirectionUnit,
-                                                          const glm::dvec3& chartEastUnit,
-                                                          const glm::dvec3& chartUpUnit,
-                                                          const glm::dvec3& chartSouthUnit) noexcept {
+SeismicGroundMotionSample evaluateSingleSeismicWaveMotion(
+    const SeismicWaveEvent& waveEvent, const liveSurfaceTime::ExactLiveSurfaceTimestamp& currentTimestamp,
+    const glm::dvec3& observerDirectionUnit, const glm::dvec3& chartEastUnit, const glm::dvec3& chartUpUnit,
+    const glm::dvec3& chartSouthUnit) noexcept {
     SeismicGroundMotionSample sample{};
     const double elapsedSeconds =
-        surfaceBolides::bolideTimestampDifferenceSeconds(currentTimestamp, waveEvent.originTimestamp);
+        liveSurfaceTime::liveSurfaceTimestampDifferenceSeconds(currentTimestamp, waveEvent.originTimestamp);
     if (!(elapsedSeconds > 0.0) || elapsedSeconds > waveEvent.maximumPropagationLifetimeSeconds ||
         !(waveEvent.seismicMomentNewtonMeters > 0.0)) {
         return sample;
@@ -130,10 +124,8 @@ SeismicGroundMotionSample evaluateSingleSeismicWaveMotion(const SeismicWaveEvent
         return sample;
     }
 
-    // Radial propagation axis along tangent plane away from epicenter + transverse horizontal axis.
     glm::dvec3 radialTangentWorld = observerUnit - glm::dot(observerUnit, epicenterUnit) * epicenterUnit;
-    const double radialTangentLength = glm::length(radialTangentWorld);
-    if (radialTangentLength > 1.0e-9) {
+    if (glm::length(radialTangentWorld) > 1.0e-9) {
         radialTangentWorld = -glm::normalize(epicenterUnit - glm::dot(epicenterUnit, observerUnit) * observerUnit);
     } else {
         radialTangentWorld = chartEastUnit;
@@ -145,7 +137,6 @@ SeismicGroundMotionSample evaluateSingleSeismicWaveMotion(const SeismicWaveEvent
                                      glm::dot(transverseWorld, chartSouthUnit)};
     const glm::dvec3 verticalChart{0.0, 1.0, 0.0};
 
-    // Far-field Aki & Richards (2002) body-wave displacement scale: u_0 ~ M0 / (4 * pi * rho * c^3 * r * tau_s).
     const double safeDensity = std::max(waveEvent.crustDensityKilogramsPerCubicMeter, 1000.0);
     const double safeSourceDuration = std::clamp(waveEvent.sourceDurationSeconds, 0.20, 8.0);
     const double dominantFrequency = std::clamp(waveEvent.dominantFrequencyHertz, 0.5, 12.0);
@@ -164,16 +155,14 @@ SeismicGroundMotionSample evaluateSingleSeismicWaveMotion(const SeismicWaveEvent
         sample.accelerationChartMetersPerSecondSquared += polarizationChart * (amplitudeMeters * wavelet.acceleration);
     };
 
-    // 1. Primary (compressional P) wave: fastest arrival, 1/r spherical spreading, longitudinal polarization.
     const double physicalDisplacementCeilingMeters =
         std::max(1.0, 4.0 * std::max(waveEvent.coseismicVerticalOffsetMeters, 0.25));
     if (sample.primaryWaveArrived) {
-        const double speedPrimary = safePrimarySpeed;
         const double anelasticDecay = std::exp(-std::numbers::pi * dominantFrequency * arrivals.primaryWaveSeconds /
                                                std::max(waveEvent.qualityFactorPrimary, 20.0));
         const double rawAmplitude = (0.52 * waveEvent.seismicMomentNewtonMeters) /
-                                    (4.0 * std::numbers::pi * safeDensity * speedPrimary * speedPrimary * speedPrimary *
-                                     effectiveBodyDistanceMeters * safeSourceDuration);
+                                    (4.0 * std::numbers::pi * safeDensity * safePrimarySpeed * safePrimarySpeed *
+                                     safePrimarySpeed * effectiveBodyDistanceMeters * safeSourceDuration);
         const double amplitudeMeters = std::min(rawAmplitude * anelasticDecay, physicalDisplacementCeilingMeters);
         const CausalWaveletDerivatives wavelet = evaluateCausalSeismicWavelet(
             elapsedSeconds - arrivals.primaryWaveSeconds, angularFrequency * 1.25, 0.55 * safeSourceDuration, 0.0);
@@ -181,8 +170,6 @@ SeismicGroundMotionSample evaluateSingleSeismicWaveMotion(const SeismicWaveEvent
         accumulatePolarizedWave(amplitudeMeters, polarization, wavelet);
     }
 
-    // 2. Secondary (shear S) wave: ~1.73x slower than P, stronger transverse amplitude, 1/r spreading.
-    // Strictly suppressed in zero-shear-modulus liquids (supportsShearWaves == false).
     if (sample.shearWaveArrived) {
         const double anelasticDecay = std::exp(-std::numbers::pi * dominantFrequency * arrivals.shearWaveSeconds /
                                                std::max(waveEvent.qualityFactorShear, 20.0));
@@ -196,8 +183,6 @@ SeismicGroundMotionSample evaluateSingleSeismicWaveMotion(const SeismicWaveEvent
         accumulatePolarizedWave(amplitudeMeters, polarization, wavelet);
     }
 
-    // 3. Rayleigh surface wave: slowest, 1/sqrt(r) cylindrical spreading, retrograde elliptical radial+vertical orbit.
-    // Strictly suppressed in zero-shear-modulus liquids (supportsRayleighWaves == false).
     if (sample.rayleighWaveArrived) {
         const double rayleighFrequency = 0.65 * dominantFrequency;
         const double anelasticDecay = std::exp(-std::numbers::pi * rayleighFrequency * arrivals.rayleighWaveSeconds /
@@ -227,7 +212,7 @@ SeismicGroundMotionSample evaluateSingleSeismicWaveMotion(const SeismicWaveEvent
 }
 
 SeismicGroundMotionSample evaluateSuperposedSeismicGroundMotion(
-    std::span<const SeismicWaveEvent> activeWaves, const surfaceBolides::ExactBolideTimestamp& currentTimestamp,
+    std::span<const SeismicWaveEvent> activeWaves, const liveSurfaceTime::ExactLiveSurfaceTimestamp& currentTimestamp,
     const surfaceExplorer::SurfaceExplorer& explorer, double planetRadiusMeters) noexcept {
     SeismicGroundMotionSample combined{};
     if (activeWaves.empty()) {

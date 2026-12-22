@@ -1,11 +1,11 @@
 #pragma once
 
+#include "live-surface-time/schema/ExactLiveSurfaceTimestamp.hpp"
 #include "planet-run/schema/Snapshot.hpp"
 #include "seismic-mechanics/fn/EvaluateCrustalElasticProperties.hpp"
 #include "seismic-mechanics/schema/SeismicWaveEvent.hpp"
-#include "surface-bolides/schema/ExactBolideTimestamp.hpp"
-#include "surface-bolides/schema/UpcomingBolideForecast.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
+#include "vector/schema/Vector3Double.hpp"
 
 #include <cstdint>
 #include <glm/vec3.hpp>
@@ -26,11 +26,25 @@ namespace derivean::engine::seismicMechanics {
                                                                        double strainRateInvariantPerSecond,
                                                                        double plasticDamage) noexcept;
 
-// Exact analytical expected seismic moment E[M_0] [N*m] for exact truncated Gutenberg-Richter sampling
-// u ~ Uniform(u_min, 1), M_w = M_min - log10(u) / b across [M_min, M_max] (zero artificial tail pileup).
+// Exact analytical expected seismic moment E[M_0] [N*m] for exact truncated Gutenberg-Richter sampling.
 [[nodiscard]] double computeTruncatedGutenbergRichterMeanMomentNewtonMeters(
     double minimumMomentMagnitude, double minimumUniformTailProbability,
     double gutenbergRichterSlopeValue = 1.0) noexcept;
+
+// Neutral impact-source payload for seismic wave construction without bolide header coupling.
+struct ImpactSeismicSourceDescriptor {
+    std::uint64_t eventIdentifier = 0U;
+    liveSurfaceTime::ExactLiveSurfaceTimestamp impactTimestamp{};
+    core::Vector3Double impactDirectionUnit{0.0, 1.0, 0.0};
+    double impactAzimuthRadians = 0.0;
+    double kineticEnergyJoules = 0.0;
+    double surfaceDeliveredKineticEnergyJoules = 0.0;
+    double predictedSeismicRadiatedEnergyJoules = 0.0;
+    double craterRimRadiusMeters = 0.0;
+    double craterExcavationDepthMeters = 0.0;
+    bool atmosphericEntryEvaluated = false;
+    bool airburstOccurred = false;
+};
 
 // Read-only locator for the nearest active brittle crustal fault and next deterministic natural tectonic earthquake.
 struct ActiveFaultForecast {
@@ -45,37 +59,69 @@ struct ActiveFaultForecast {
     bool hasUpcomingNaturalQuake = false;
     double nextNaturalQuakeEtaSeconds = 0.0;
     double nextNaturalQuakeMomentMagnitude = 0.0;
-    surfaceBolides::ExactBolideTimestamp nextNaturalQuakeTimestamp{};
+    liveSurfaceTime::ExactLiveSurfaceTimestamp nextNaturalQuakeTimestamp{};
 };
 
-// Pure read-only query finding the nearest active brittle fault cell and scanning future deterministic 60 s buckets
-// for the next natural earthquake without mutating simulation state or triggering synthetic events.
+// Pure read-only query finding the nearest active brittle fault cell and scanning future deterministic 60 s buckets.
 [[nodiscard]] ActiveFaultForecast findNearestActiveFaultAndNaturalQuakeForecast(
     const planetRun::Snapshot* snapshot, const surfaceExplorer::SurfaceRelief* relief, std::uint64_t planetSeed,
     double planetRadiusMeters, const glm::dvec3& referenceDirectionUnit,
-    const surfaceBolides::ExactBolideTimestamp& currentTimestamp, double maximumLookaheadSeconds = 86'400.0) noexcept;
+    const liveSurfaceTime::ExactLiveSurfaceTimestamp& currentTimestamp,
+    double maximumLookaheadSeconds = 86'400.0) noexcept;
 
-// Builds an authoritative physical seismic wave source from a live bolide impact using empirical
-// seismic coupling efficiency eta_seismic = 1e-4 (Teanby & Wookey 2011) and local EOS elastic speeds.
-[[nodiscard]] SeismicWaveEvent buildSeismicWaveFromBolideImpact(const surfaceBolides::UpcomingBolideForecast& forecast,
+// Builds an authoritative physical seismic wave source from a neutral impact descriptor (Teanby & Wookey 2011).
+[[nodiscard]] SeismicWaveEvent buildSeismicWaveFromImpactSource(const ImpactSeismicSourceDescriptor& impactSource,
                                                                 const LocalCrustalElasticProperties& elasticProperties,
                                                                 double planetRadiusMeters,
                                                                 double surfaceGravityMetersPerSecondSquared) noexcept;
 
-// Builds an explicit physical tectonic fault rupture event at epicenterDirectionUnit with moment magnitude Mw
-// and local EOS elastic wave speeds (used by deterministic tectonic generator and controlled physical tests).
+// Compatibility adapter accepting any impact forecast payload exposing the impact seismic fields.
+template <typename ImpactForecast>
+    requires requires(const ImpactForecast& forecast) {
+        forecast.eventIdentifier;
+        forecast.impactTimestamp;
+        forecast.impactDirectionUnit;
+        forecast.impactAzimuthRadians;
+        forecast.kineticEnergyJoules;
+        forecast.surfaceDeliveredKineticEnergyJoules;
+        forecast.predictedSeismicRadiatedEnergyJoules;
+        forecast.predictedCrater.rimRadiusMeters;
+        forecast.predictedCrater.excavationDepthMeters;
+        forecast.atmosphericEntryEvaluated;
+        forecast.airburstOccurred;
+    }
+[[nodiscard]] inline SeismicWaveEvent buildSeismicWaveFromBolideImpact(
+    const ImpactForecast& forecast, const LocalCrustalElasticProperties& elasticProperties, double planetRadiusMeters,
+    double surfaceGravityMetersPerSecondSquared) noexcept {
+    return buildSeismicWaveFromImpactSource(
+        ImpactSeismicSourceDescriptor{
+            .eventIdentifier = forecast.eventIdentifier,
+            .impactTimestamp = forecast.impactTimestamp,
+            .impactDirectionUnit = forecast.impactDirectionUnit,
+            .impactAzimuthRadians = forecast.impactAzimuthRadians,
+            .kineticEnergyJoules = forecast.kineticEnergyJoules,
+            .surfaceDeliveredKineticEnergyJoules = forecast.surfaceDeliveredKineticEnergyJoules,
+            .predictedSeismicRadiatedEnergyJoules = forecast.predictedSeismicRadiatedEnergyJoules,
+            .craterRimRadiusMeters = static_cast<double>(forecast.predictedCrater.rimRadiusMeters),
+            .craterExcavationDepthMeters = static_cast<double>(forecast.predictedCrater.excavationDepthMeters),
+            .atmosphericEntryEvaluated = forecast.atmosphericEntryEvaluated,
+            .airburstOccurred = forecast.airburstOccurred,
+        },
+        elasticProperties, planetRadiusMeters, surfaceGravityMetersPerSecondSquared);
+}
+
+// Builds an explicit physical tectonic fault rupture event at epicenterDirectionUnit with moment magnitude Mw.
 [[nodiscard]] SeismicWaveEvent buildTectonicSeismicWaveEvent(
-    std::uint64_t eventIdentifier, const surfaceBolides::ExactBolideTimestamp& originTimestamp,
+    std::uint64_t eventIdentifier, const liveSurfaceTime::ExactLiveSurfaceTimestamp& originTimestamp,
     const glm::dvec3& epicenterDirectionUnit, const glm::dvec3& strikeAxisUnit, double momentMagnitude,
     double hypocenterDepthMeters, const LocalCrustalElasticProperties& elasticProperties,
     double planetRadiusMeters) noexcept;
 
 // Deterministically schedules tectonic earthquakes inside [windowStart, windowEnd) within the observer's 250 km
 // seismic horizon strictly from authoritative L_surface strainRate, plasticDamage, and EOS shear modulus mu.
-// Strictly dt-invariant across arbitrary substep partitions via fixed 60 s time buckets.
 [[nodiscard]] std::vector<SeismicWaveEvent> generateTectonicSeismicEventsInInterval(
-    std::uint64_t planetSeed, const surfaceBolides::ExactBolideTimestamp& windowStart,
-    const surfaceBolides::ExactBolideTimestamp& windowEnd, const planetRun::Snapshot* snapshot,
+    std::uint64_t planetSeed, const liveSurfaceTime::ExactLiveSurfaceTimestamp& windowStart,
+    const liveSurfaceTime::ExactLiveSurfaceTimestamp& windowEnd, const planetRun::Snapshot* snapshot,
     const surfaceExplorer::SurfaceRelief* relief, const glm::dvec3& observerDirectionUnit, double planetRadiusMeters);
 
 } // namespace derivean::engine::seismicMechanics

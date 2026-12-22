@@ -1,9 +1,7 @@
-// Cohesive deferred seam-flux replay and coupled seam-history recording (~285 lines): validates all four flux arrays
-// and reverse seam orientation before mutating any cell or advancing consumer cursors, skips explicit-zero RLE
-// intervals in O(1), and stages coupled seam-history appends atomically before commit.
 #include "surface-flow-patch/fn/AdvanceCoupledDomainThermalSkin.hpp"
 
 #include "matter/fn/MaterialTotals.hpp"
+#include "surface-flow-patch/fn/CommitSeamFluxHistoryBatch.hpp"
 #include "surface-flow-patch/fn/InterDomainSeamFluxExchange.hpp"
 #include "surface-flow-patch/fn/SolveTwoLayerThermalCell.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowDomain.hpp"
@@ -13,8 +11,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <map>
-#include <utility>
 
 namespace derivean::engine::surfaceFlowPatch {
 
@@ -212,104 +208,15 @@ DeferredSeamReplayTotals applyOppositeSignSeamFluxHistoryToDeferredTile(
     return totals;
 }
 
-simulation::surfaceFlow::SurfaceFlowLedger aggregateSpatialTileLedgers(
-    std::span<const simulation::surfaceFlow::SurfaceFlowLedger> tileLedgers,
-    std::uint32_t linearSolverIterations) noexcept {
-    if (tileLedgers.empty()) {
-        return {};
-    }
-    world::CompensatedSum initialMobileSum{};
-    world::CompensatedSum finalMobileSum{};
-    world::CompensatedSum initialTotalSum{};
-    world::CompensatedSum finalTotalSum{};
-    world::CompensatedSum boundarySum{};
-    world::CompensatedSum solidifiedSum{};
-    world::CompensatedSum viscousSum{};
-    world::CompensatedSum radiatedSum{};
-    world::CompensatedSum solarSum{};
-    world::CompensatedSum conductionSum{};
-    world::CompensatedSum availableDepthSum{};
-    double maximumUnitDischarge = 0.0;
-    for (const auto& ledger : tileLedgers) {
-        world::accumulate(initialMobileSum, ledger.initialMobileVolumeCubicMeters);
-        world::accumulate(finalMobileSum, ledger.finalMobileVolumeCubicMeters);
-        world::accumulate(initialTotalSum, ledger.initialTotalVolumeCubicMeters);
-        world::accumulate(finalTotalSum, ledger.finalTotalVolumeCubicMeters);
-        world::accumulate(boundarySum, ledger.boundaryVolumeFluxCubicMeters);
-        world::accumulate(solidifiedSum, ledger.netSolidifiedVolumeCubicMeters);
-        world::accumulate(viscousSum, ledger.viscousDissipationEnergyJoules);
-        world::accumulate(radiatedSum, ledger.radiatedEnergyJoules);
-        world::accumulate(solarSum, ledger.absorbedSolarEnergyJoules);
-        world::accumulate(conductionSum, ledger.substrateConductionEnergyJoules);
-        world::accumulate(availableDepthSum, ledger.availableLiquidDepthMeters);
-        maximumUnitDischarge = std::max(maximumUnitDischarge, ledger.maximumUnitDischargeSquareMetersPerSecond);
-    }
-    const double initialTotal = world::combined(initialTotalSum);
-    const double finalTotal = world::combined(finalTotalSum);
-    const double totalBoundary = world::combined(boundarySum);
-    const double volumeResidual = (finalTotal - initialTotal) - totalBoundary;
-    const double volumeScale = std::max({std::abs(initialTotal), std::abs(finalTotal), std::abs(totalBoundary), 1.0});
-    return simulation::surfaceFlow::SurfaceFlowLedger{
-        .initialMobileVolumeCubicMeters = world::combined(initialMobileSum),
-        .finalMobileVolumeCubicMeters = world::combined(finalMobileSum),
-        .initialTotalVolumeCubicMeters = initialTotal,
-        .finalTotalVolumeCubicMeters = finalTotal,
-        .boundaryVolumeFluxCubicMeters = totalBoundary,
-        .volumeConservationResidualCubicMeters = volumeResidual,
-        .relativeVolumeConservationError = std::abs(volumeResidual) / volumeScale,
-        .maximumSubstepVolumeResidualCubicMeters = std::abs(volumeResidual),
-        .availableLiquidDepthMeters = world::combined(availableDepthSum) / static_cast<double>(tileLedgers.size()),
-        .netSolidifiedVolumeCubicMeters = world::combined(solidifiedSum),
-        .viscousDissipationEnergyJoules = world::combined(viscousSum),
-        .radiatedEnergyJoules = world::combined(radiatedSum),
-        .absorbedSolarEnergyJoules = world::combined(solarSum),
-        .substrateConductionEnergyJoules = world::combined(conductionSum),
-        .maximumUnitDischargeSquareMetersPerSecond = maximumUnitDischarge,
-        .substepCount = 1U,
-        .linearSolverIterations = linearSolverIterations,
-    };
-}
-
 std::expected<void, std::string> recordCoupledSeamFluxHistory(
     PersistentSurfaceFlowStore& store, const CoupledSurfaceFlowDomainLayout& layout,
     std::span<const std::vector<SurfaceFlowSeamFluxRecord>> substepSeamRecords) {
-    // Phase 1: Stage and validate all seam history appends on COW forks before mutating store.
-    std::map<WorldSurfaceFlowSeamKey, SurfaceFlowSeamFluxHistoryChannel> stagedHistories;
-    for (std::size_t bindingIndex = 0U; bindingIndex < layout.seamBindings.size(); ++bindingIndex) {
-        const auto& binding = layout.seamBindings[bindingIndex];
-        auto stagedIterator = stagedHistories.find(binding.descriptor.seamKey);
-        if (stagedIterator == stagedHistories.end()) {
-            const auto existingIterator = store.seamFluxHistories.find(binding.descriptor.seamKey);
-            SurfaceFlowSeamFluxHistoryChannel staged = existingIterator != store.seamFluxHistories.end()
-                                                           ? existingIterator->second
-                                                           : SurfaceFlowSeamFluxHistoryChannel{};
-            if (staged.sourceRunIdentity() == 0U && store.sourceRunIdentity != 0U) {
-                staged.setSessionIdentity(store.sourceRunIdentity, store.sourceMatterRevision);
-            }
-            stagedIterator = stagedHistories.emplace(binding.descriptor.seamKey, std::move(staged)).first;
-        }
-        for (const auto& stepRecords : substepSeamRecords) {
-            if (bindingIndex < stepRecords.size()) {
-                if (auto appended = appendSeamFluxRecordChecked(stagedIterator->second, stepRecords[bindingIndex]);
-                    !appended) {
-                    return appended;
-                }
-            }
-        }
+    StagedSeamFluxHistoryBatch stagedHistories;
+    if (auto staged = stageCoupledSeamFluxRecords(store, layout, substepSeamRecords, stagedHistories); !staged) {
+        return staged;
     }
-
-    // Phase 2: Commit validated discharges and seam histories atomically.
-    for (std::size_t bindingIndex = 0U; bindingIndex < layout.seamBindings.size(); ++bindingIndex) {
-        const auto& binding = layout.seamBindings[bindingIndex];
-        auto& seamDischarges = store.seamEdgeDischargesSquareMetersPerSecond[binding.descriptor.seamKey];
-        seamDischarges.resize(binding.edgeCount);
-        std::copy_n(store.coupledStateBuffer.edgeUnitDischargesSquareMetersPerSecond.begin() +
-                        static_cast<std::ptrdiff_t>(binding.edgeOffset),
-                    binding.edgeCount, seamDischarges.begin());
-    }
-    for (auto& [seamKey, stagedHistory] : stagedHistories) {
-        store.seamFluxHistories.insert_or_assign(seamKey, std::move(stagedHistory));
-    }
+    commitCoupledSeamEdgeDischarges(store, layout);
+    commitStagedSeamFluxHistoryBatch(store, stagedHistories);
     return {};
 }
 

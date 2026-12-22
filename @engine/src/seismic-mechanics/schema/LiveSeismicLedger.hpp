@@ -1,10 +1,10 @@
 #pragma once
 
+#include "deposited-voxel-grid/schema/DepositedVoxelChartPatch.hpp"
 #include "history/constant/HistoryConstants.hpp"
 #include "history/service/PagedHistoryChannel.hpp"
+#include "live-surface-time/schema/ExactLiveSurfaceTimestamp.hpp"
 #include "seismic-mechanics/constant/SeismicMechanicsConstants.hpp"
-#include "surface-bolides/schema/ExactBolideTimestamp.hpp"
-#include "surface-bolides/schema/LiveBolideCraterLedger.hpp"
 #include "vector/schema/Vector3Double.hpp"
 
 #include <cstdint>
@@ -19,7 +19,7 @@ struct PersistentSeismicFissureEdit {
     std::uint64_t eventIdentifier = 0U;
     std::uint64_t historyEventIdentifier = simulation::history::invalidHistoryEventIdentifier;
     std::uint64_t causeEventIdentifier = simulation::history::invalidHistoryEventIdentifier;
-    surfaceBolides::ExactBolideTimestamp ruptureTimestamp{};
+    liveSurfaceTime::ExactLiveSurfaceTimestamp ruptureTimestamp{};
     glm::dvec3 centerDirectionUnit{0.0, 1.0, 0.0};
     glm::dvec3 strikeAxisUnit{1.0, 0.0, 0.0};
     glm::dvec3 crossAxisUnit{0.0, 0.0, 1.0};
@@ -84,10 +84,10 @@ using SeismicRockfallCarveHistoryChannel =
 struct LiveSeismicLedger {
     std::uint64_t ledgerRevision = 0U;
     std::uint64_t thermalBucketRevision = 0U;
-    surfaceBolides::ExactBolideTimestamp currentTimestamp{};
+    liveSurfaceTime::ExactLiveSurfaceTimestamp currentTimestamp{};
     SeismicFissureHistoryChannel fissures{};
     SeismicRockfallCarveHistoryChannel rockfallCarves{};
-    surfaceBolides::DepositedBolideVoxelPatchHistoryChannel depositedTalusPatches{};
+    depositedVoxelGrid::DepositedVoxelPatchHistoryChannel depositedTalusPatches{};
 };
 
 } // namespace derivean::engine::seismicMechanics

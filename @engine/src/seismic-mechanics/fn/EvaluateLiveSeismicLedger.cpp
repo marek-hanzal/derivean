@@ -1,6 +1,7 @@
 #include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
+#include "deposited-voxel-grid/fn/DepositedVoxelChartProjection.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <cmath>
@@ -16,12 +17,12 @@ namespace {
         return nullptr;
     }
     const std::size_t slotMask = slotCount - 1U;
-    std::size_t slotIndex = static_cast<std::size_t>(surfaceBolides::hashDepositedVoxelCoordinateKey(
-                                surfaceBolides::packDepositedVoxelCoordinateKey(cellX, cellY))) &
+    std::size_t slotIndex = static_cast<std::size_t>(depositedVoxelGrid::hashDepositedVoxelCoordinateKey(
+                                depositedVoxelGrid::packDepositedVoxelCoordinateKey(cellX, cellY))) &
                             slotMask;
     for (std::size_t probe = 0U; probe < slotCount; ++probe) {
         const std::uint32_t columnIndex = carve.cellHashSlots[slotIndex];
-        if (columnIndex == surfaceBolides::invalidDepositedVoxelColumnIndex) {
+        if (columnIndex == depositedVoxelGrid::invalidDepositedVoxelColumnIndex) {
             return nullptr;
         }
         const auto& column = carve.columns[columnIndex];
@@ -94,8 +95,6 @@ struct FissureSegmentEvaluation {
 bool applyLiveSeismicLedgerOverlay(const LiveSeismicLedger& ledger, glm::dvec3 surfaceDirection,
                                    double& elevationMetersInOut, float& surfaceTemperatureKelvinInOut,
                                    glm::vec3& matteAlbedoRgbInOut, bool /*includeDiscreteRockfallVoxels*/) noexcept {
-    // Always include permanent fissures, rockfall carves, and deposited talus across both the 0.25 m voxel ring and
-    // the continuous heightfield past 60 m so permanent coseismic terrain never drops abruptly across the 60 m seam.
     if (ledger.fissures.empty() && ledger.rockfallCarves.empty() && ledger.depositedTalusPatches.empty()) {
         return false;
     }
@@ -107,9 +106,9 @@ bool applyLiveSeismicLedgerOverlay(const LiveSeismicLedger& ledger, glm::dvec3 s
             continue;
         }
         glm::dvec2 localTangentMeters{0.0, 0.0};
-        if (!surfaceBolides::projectDirectionToPatchChartMeters(fissure.strikeAxisUnit, fissure.centerDirectionUnit,
-                                                                fissure.crossAxisUnit, surfaceDirection,
-                                                                fissure.planetRadiusMeters, localTangentMeters)) {
+        if (!depositedVoxelGrid::projectDirectionToPatchChartMeters(fissure.strikeAxisUnit, fissure.centerDirectionUnit,
+                                                                    fissure.crossAxisUnit, surfaceDirection,
+                                                                    fissure.planetRadiusMeters, localTangentMeters)) {
             continue;
         }
         FissureSegmentEvaluation best = evaluateSingleFissureSegment(
@@ -162,15 +161,15 @@ bool applyLiveSeismicLedgerOverlay(const LiveSeismicLedger& ledger, glm::dvec3 s
             continue;
         }
         glm::dvec2 chartMeters{0.0, 0.0};
-        if (!surfaceBolides::projectDirectionToPatchChartMeters(carve.chartEastUnit, carve.chartUpUnit,
-                                                                carve.chartSouthUnit, surfaceDirection,
-                                                                carve.planetRadiusMeters, chartMeters)) {
+        if (!depositedVoxelGrid::projectDirectionToPatchChartMeters(carve.chartEastUnit, carve.chartUpUnit,
+                                                                    carve.chartSouthUnit, surfaceDirection,
+                                                                    carve.planetRadiusMeters, chartMeters)) {
             continue;
         }
         const std::int32_t cellX =
-            static_cast<std::int32_t>(std::floor(chartMeters.x * surfaceBolides::depositedVoxelCellsPerMeter));
+            static_cast<std::int32_t>(std::floor(chartMeters.x * depositedVoxelGrid::depositedVoxelCellsPerMeter));
         const std::int32_t cellY =
-            static_cast<std::int32_t>(std::floor(chartMeters.y * surfaceBolides::depositedVoxelCellsPerMeter));
+            static_cast<std::int32_t>(std::floor(chartMeters.y * depositedVoxelGrid::depositedVoxelCellsPerMeter));
         if (cellX < carve.minimumCellX || cellX > carve.maximumCellX || cellY < carve.minimumCellY ||
             cellY > carve.maximumCellY) {
             continue;
@@ -188,20 +187,20 @@ bool applyLiveSeismicLedgerOverlay(const LiveSeismicLedger& ledger, glm::dvec3 s
             continue;
         }
         glm::dvec2 chartMeters{0.0, 0.0};
-        if (!surfaceBolides::projectDirectionToPatchChartMeters(talusPatch.chartEastUnit, talusPatch.chartUpUnit,
-                                                                talusPatch.chartSouthUnit, surfaceDirection,
-                                                                talusPatch.planetRadiusMeters, chartMeters)) {
+        if (!depositedVoxelGrid::projectDirectionToPatchChartMeters(talusPatch.chartEastUnit, talusPatch.chartUpUnit,
+                                                                    talusPatch.chartSouthUnit, surfaceDirection,
+                                                                    talusPatch.planetRadiusMeters, chartMeters)) {
             continue;
         }
         const std::int32_t cellX =
-            static_cast<std::int32_t>(std::floor(chartMeters.x * surfaceBolides::depositedVoxelCellsPerMeter));
+            static_cast<std::int32_t>(std::floor(chartMeters.x * depositedVoxelGrid::depositedVoxelCellsPerMeter));
         const std::int32_t cellY =
-            static_cast<std::int32_t>(std::floor(chartMeters.y * surfaceBolides::depositedVoxelCellsPerMeter));
+            static_cast<std::int32_t>(std::floor(chartMeters.y * depositedVoxelGrid::depositedVoxelCellsPerMeter));
         if (cellX < talusPatch.minimumCellX || cellX > talusPatch.maximumCellX || cellY < talusPatch.minimumCellY ||
             cellY > talusPatch.maximumCellY) {
             continue;
         }
-        if (const auto* deposited = surfaceBolides::findDepositedVoxelColumn(talusPatch, cellX, cellY);
+        if (const auto* deposited = depositedVoxelGrid::findDepositedVoxelColumn(talusPatch, cellX, cellY);
             deposited != nullptr) {
             elevationMetersInOut += static_cast<double>(deposited->addedHeightMeters);
             matteAlbedoRgbInOut = deposited->matteAlbedoRgb;

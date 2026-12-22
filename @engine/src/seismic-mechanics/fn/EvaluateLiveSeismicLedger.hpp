@@ -1,14 +1,20 @@
 #pragma once
 
+#include "ballistic-voxels/fn/EvaluateRadiativeVoxelCooling.hpp"
+#include "ballistic-voxels/schema/ActiveBallisticVoxel.hpp"
+#include "deposited-voxel-grid/fn/CommitDepositedVoxelGrid.hpp"
+#include "deposited-voxel-grid/fn/EvaluateDepositedVoxelGrid.hpp"
+#include "live-surface-time/schema/ExactLiveSurfaceTimestamp.hpp"
 #include "seismic-mechanics/constant/SeismicMechanicsConstants.hpp"
 #include "seismic-mechanics/schema/LiveSeismicLedger.hpp"
-#include "surface-bolides/fn/DepositedBolideVoxelGrid.hpp"
-#include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 
 #include <algorithm>
+#include <cstdint>
+#include <expected>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
+#include <string>
 
 namespace derivean::engine::seismicMechanics {
 
@@ -19,20 +25,20 @@ namespace derivean::engine::seismicMechanics {
 
 [[nodiscard]] inline double evaluateFissureEmergentMeltTemperatureKelvin(
     const PersistentSeismicFissureEdit& fissure,
-    const surfaceBolides::ExactBolideTimestamp& currentTimestamp) noexcept {
+    const liveSurfaceTime::ExactLiveSurfaceTimestamp& currentTimestamp) noexcept {
     if (!fissure.hasEmergentMelt || fissure.meltTransferredToSurfaceFlow ||
         !(fissure.emergentMeltInitialTemperatureKelvin > 0.0)) {
         return 0.0;
     }
-    const double elapsedSeconds =
-        std::max(0.0, surfaceBolides::bolideTimestampDifferenceSeconds(currentTimestamp, fissure.ruptureTimestamp));
-    return surfaceBolides::evaluateRadiativelyCooledTemperatureKelvin(
+    const double elapsedSeconds = std::max(
+        0.0, liveSurfaceTime::liveSurfaceTimestampDifferenceSeconds(currentTimestamp, fissure.ruptureTimestamp));
+    return ballisticVoxels::evaluateRadiativelyCooledTemperatureKelvin(
         fissure.emergentMeltInitialTemperatureKelvin, fissure.ambientFloorTemperatureKelvin,
         fissure.radiativeCoolingRateCoefficient, elapsedSeconds);
 }
 
 [[nodiscard]] inline bool anyLiveSeismicFissureVisiblyIncandescent(
-    const LiveSeismicLedger* ledger, const surfaceBolides::ExactBolideTimestamp& currentTimestamp) noexcept {
+    const LiveSeismicLedger* ledger, const liveSurfaceTime::ExactLiveSurfaceTimestamp& currentTimestamp) noexcept {
     if (!hasActiveLiveSeismicEdits(ledger)) {
         return false;
     }
@@ -63,16 +69,16 @@ namespace derivean::engine::seismicMechanics {
 
 // Commits a landed rockfall boulder permanently into LiveSeismicLedger::depositedTalusPatches, appending a typed
 // TalusDeposition causal event entry into eventBatchOut (when provided) and propagating mandatory append failures.
-[[nodiscard]] std::expected<surfaceBolides::DepositedVoxelCommitResult, std::string>
+[[nodiscard]] std::expected<depositedVoxelGrid::DepositedVoxelCommitResult, std::string>
 commitLandedRockfallBoulderIntoLedgerWithBatch(LiveSeismicLedger& ledger,
-                                               const surfaceBolides::ActiveBallisticEjectaVoxel& boulder,
+                                               const ballisticVoxels::ActiveBallisticVoxel& boulder,
                                                double planetRadiusMeters,
                                                simulation::history::CausalEventBatch* eventBatchOut,
                                                std::uint64_t runIdentifier = 0U, std::uint32_t sequenceIndex = 0U);
 
 // Commits a landed rockfall boulder permanently into LiveSeismicLedger::depositedTalusPatches.
 void commitLandedRockfallBoulderIntoLedger(LiveSeismicLedger& ledger,
-                                           const surfaceBolides::ActiveBallisticEjectaVoxel& boulder,
+                                           const ballisticVoxels::ActiveBallisticVoxel& boulder,
                                            double planetRadiusMeters,
                                            simulation::history::CausalHistoryLedger* historyLedger = nullptr,
                                            std::uint64_t runIdentifier = 0U);

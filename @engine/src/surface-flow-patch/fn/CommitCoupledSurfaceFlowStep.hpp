@@ -1,0 +1,37 @@
+#pragma once
+
+#include "surface-flow-patch/fn/CommitSeamFluxHistoryBatch.hpp"
+#include "surface-flow-patch/schema/CoupledSurfaceFlowDomainLayout.hpp"
+#include "surface-flow-patch/schema/LocalSurfaceFlowPatch.hpp"
+#include "surface-flow-patch/schema/PersistentSurfaceFlowStore.hpp"
+#include "surface-flow-patch/schema/SurfaceFlowSeamFluxRecord.hpp"
+#include "surface-flow-patch/schema/SurfaceFlowSeamObligationState.hpp"
+#include "surface-flow-patch/schema/WorldSurfaceFlowSeamKey.hpp"
+#include "surface-flow/schema/SurfaceFlowLedger.hpp"
+#include "time/schema/SimulationClock.hpp"
+
+#include <cstdint>
+#include <map>
+#include <span>
+#include <utility>
+#include <vector>
+
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
+
+namespace derivean::engine::surfaceFlowPatch {
+
+// Atomically commits validated coupled-domain tile states, cumulative ledgers, physical seam application watermarks,
+// seam discharges, staged COW seam-flux histories, deferred outer-seam obligations, and resident buffer tracking.
+void commitCoupledSurfaceFlowStepToStore(
+    PersistentSurfaceFlowStore& store, std::span<LocalSurfaceFlowPatch* const> coupledTiles,
+    const CoupledSurfaceFlowDomainLayout& layout, std::uint64_t runningCanonicalSubstep, double runningElapsedSeconds,
+    const simulation::time::SimulationClock& stepClock, std::span<const std::uint8_t> tileReceivedExternalInput,
+    std::span<const std::vector<simulation::surfaceFlow::SurfaceFlowLedger>> perTileSubstepLedgers,
+    const std::map<SurfaceFlowSeamApplicationKey, std::uint64_t>& stagedPhysicalApplySubsteps,
+    StagedSeamFluxHistoryBatch& stagedSeamHistories,
+    std::span<const std::pair<WorldSurfaceFlowSeamKey, SurfaceFlowSeamFluxRecord>> pendingDeferredOuterRecords,
+    core::WorkQueue* workQueue);
+
+} // namespace derivean::engine::surfaceFlowPatch

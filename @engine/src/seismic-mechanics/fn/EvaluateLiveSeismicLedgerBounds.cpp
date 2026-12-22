@@ -16,9 +16,9 @@ bool chartBoundsOverlapLiveSeismicEdits(const LiveSeismicLedger& ledger,
                                      minimumInvalidationKelvin)) {
             continue;
         }
-        if (surfaceBolides::chartBoundsOverlapSphericalCap(explorer, radiusMeters, fissure.boundingCenterDirection,
-                                                           fissure.boundingRadiusMeters, minimumChartMeters,
-                                                           maximumChartMeters)) {
+        if (depositedVoxelGrid::chartBoundsOverlapSphericalCap(explorer, radiusMeters, fissure.boundingCenterDirection,
+                                                               fissure.boundingRadiusMeters, minimumChartMeters,
+                                                               maximumChartMeters)) {
             return true;
         }
     }
@@ -26,16 +26,16 @@ bool chartBoundsOverlapLiveSeismicEdits(const LiveSeismicLedger& ledger,
         return false;
     }
     for (const auto& carve : ledger.rockfallCarves) {
-        if (!carve.columns.empty() && surfaceBolides::chartBoundsOverlapSphericalCap(
+        if (!carve.columns.empty() && depositedVoxelGrid::chartBoundsOverlapSphericalCap(
                                           explorer, radiusMeters, carve.boundingCenterDirection,
                                           carve.boundingRadiusMeters, minimumChartMeters, maximumChartMeters)) {
             return true;
         }
     }
     for (const auto& talusPatch : ledger.depositedTalusPatches) {
-        if (surfaceBolides::chartBoundsOverlapDepositedPatch(talusPatch, ledger.currentTimestamp, explorer,
-                                                             radiusMeters, minimumChartMeters, maximumChartMeters,
-                                                             false)) {
+        if (depositedVoxelGrid::chartBoundsOverlapDepositedPatch(talusPatch, ledger.currentTimestamp, explorer,
+                                                                 radiusMeters, minimumChartMeters, maximumChartMeters,
+                                                                 false)) {
             return true;
         }
     }
@@ -48,24 +48,24 @@ double computeLiveSeismicVerticalExpansionMeters(const LiveSeismicLedger& ledger
                                                  glm::dvec2 maximumChartMeters) noexcept {
     double maximumExpansionMeters = 0.0;
     for (const auto& fissure : ledger.fissures) {
-        if (surfaceBolides::chartBoundsOverlapSphericalCap(explorer, radiusMeters, fissure.boundingCenterDirection,
-                                                           fissure.boundingRadiusMeters, minimumChartMeters,
-                                                           maximumChartMeters)) {
+        if (depositedVoxelGrid::chartBoundsOverlapSphericalCap(explorer, radiusMeters, fissure.boundingCenterDirection,
+                                                               fissure.boundingRadiusMeters, minimumChartMeters,
+                                                               maximumChartMeters)) {
             maximumExpansionMeters = std::max(maximumExpansionMeters, fissure.maximumDepthMeters + 1.5);
         }
     }
     for (const auto& carve : ledger.rockfallCarves) {
-        if (surfaceBolides::chartBoundsOverlapSphericalCap(explorer, radiusMeters, carve.boundingCenterDirection,
-                                                           carve.boundingRadiusMeters, minimumChartMeters,
-                                                           maximumChartMeters)) {
+        if (depositedVoxelGrid::chartBoundsOverlapSphericalCap(explorer, radiusMeters, carve.boundingCenterDirection,
+                                                               carve.boundingRadiusMeters, minimumChartMeters,
+                                                               maximumChartMeters)) {
             maximumExpansionMeters =
                 std::max(maximumExpansionMeters, static_cast<double>(carve.maximumRemovedHeightMeters) + 1.0);
         }
     }
     for (const auto& talusPatch : ledger.depositedTalusPatches) {
-        if (surfaceBolides::chartBoundsOverlapDepositedPatch(talusPatch, ledger.currentTimestamp, explorer,
-                                                             radiusMeters, minimumChartMeters, maximumChartMeters,
-                                                             false)) {
+        if (depositedVoxelGrid::chartBoundsOverlapDepositedPatch(talusPatch, ledger.currentTimestamp, explorer,
+                                                                 radiusMeters, minimumChartMeters, maximumChartMeters,
+                                                                 false)) {
             maximumExpansionMeters =
                 std::max(maximumExpansionMeters, static_cast<double>(talusPatch.maximumAddedHeightMeters) + 1.0);
         }
@@ -73,24 +73,27 @@ double computeLiveSeismicVerticalExpansionMeters(const LiveSeismicLedger& ledger
     return maximumExpansionMeters;
 }
 
-std::expected<surfaceBolides::DepositedVoxelCommitResult, std::string> commitLandedRockfallBoulderIntoLedgerWithBatch(
-    LiveSeismicLedger& ledger, const surfaceBolides::ActiveBallisticEjectaVoxel& boulder, double planetRadiusMeters,
-    simulation::history::CausalEventBatch* eventBatchOut, std::uint64_t runIdentifier, std::uint32_t sequenceIndex) {
-    return surfaceBolides::commitLandedVoxelIntoDepositedPatchChannelWithBatch(
+std::expected<depositedVoxelGrid::DepositedVoxelCommitResult, std::string>
+commitLandedRockfallBoulderIntoLedgerWithBatch(LiveSeismicLedger& ledger,
+                                               const ballisticVoxels::ActiveBallisticVoxel& boulder,
+                                               double planetRadiusMeters,
+                                               simulation::history::CausalEventBatch* eventBatchOut,
+                                               std::uint64_t runIdentifier, std::uint32_t sequenceIndex) {
+    return depositedVoxelGrid::commitLandedVoxelIntoDepositedPatchChannelWithBatch(
         ledger.depositedTalusPatches, boulder, planetRadiusMeters, eventBatchOut, runIdentifier,
         simulation::history::HistoryDomainKind::SeismicMechanics,
         simulation::history::HistoryEventKind::TalusDeposition, sequenceIndex);
 }
 
 void commitLandedRockfallBoulderIntoLedger(LiveSeismicLedger& ledger,
-                                           const surfaceBolides::ActiveBallisticEjectaVoxel& boulder,
+                                           const ballisticVoxels::ActiveBallisticVoxel& boulder,
                                            double planetRadiusMeters,
                                            simulation::history::CausalHistoryLedger* historyLedger,
                                            std::uint64_t runIdentifier) {
-    surfaceBolides::commitLandedVoxelIntoDepositedPatchChannel(ledger.depositedTalusPatches, boulder,
-                                                               planetRadiusMeters, historyLedger, runIdentifier,
-                                                               simulation::history::HistoryDomainKind::SeismicMechanics,
-                                                               simulation::history::HistoryEventKind::TalusDeposition);
+    depositedVoxelGrid::commitLandedVoxelIntoDepositedPatchChannel(
+        ledger.depositedTalusPatches, boulder, planetRadiusMeters, historyLedger, runIdentifier,
+        simulation::history::HistoryDomainKind::SeismicMechanics,
+        simulation::history::HistoryEventKind::TalusDeposition);
 }
 
 } // namespace derivean::engine::seismicMechanics

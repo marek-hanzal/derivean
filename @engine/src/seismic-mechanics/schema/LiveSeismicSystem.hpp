@@ -1,13 +1,13 @@
 #pragma once
 
+#include "ballistic-voxels/schema/ActiveBallisticVoxel.hpp"
 #include "history/service/PagedHistoryChannel.hpp"
+#include "live-surface-time/schema/ExactLiveSurfaceTimestamp.hpp"
 #include "seismic-mechanics/constant/SeismicMechanicsConstants.hpp"
 #include "seismic-mechanics/schema/LiveSeismicLedger.hpp"
 #include "seismic-mechanics/schema/SeismicWaveEvent.hpp"
 #include "seismic-mechanics/schema/SubsurfaceMeltDonorReservoir.hpp"
 #include "seismic-mechanics/schema/VolumetricPlumeInstance.hpp"
-#include "surface-bolides/schema/ActiveSurfaceBolideState.hpp"
-#include "surface-bolides/schema/ExactBolideTimestamp.hpp"
 
 #include <cstdint>
 #include <memory>
@@ -24,14 +24,14 @@ namespace derivean::engine::seismicMechanics {
 // Active timed 3D volumetric plume tracked in world space until elapsedAgeSeconds >= totalLifetimeSeconds.
 struct ActiveVolumetricPlumeTrack {
     std::uint64_t eventIdentifier = 0U;
-    surfaceBolides::ExactBolideTimestamp spawnTimestamp{};
+    liveSurfaceTime::ExactLiveSurfaceTimestamp spawnTimestamp{};
     VolumetricPlumeInstance instance{};
 };
 
 // Tracks the latest timestamp already replayed for permanent seismic scars near one caught-up surface region.
 struct SeismicRegionCatchUpRecord {
     glm::dvec3 regionDirectionUnit{0.0, 1.0, 0.0};
-    surfaceBolides::ExactBolideTimestamp lastProcessedTimestamp{};
+    liveSurfaceTime::ExactLiveSurfaceTimestamp lastProcessedTimestamp{};
 };
 
 using ProcessedSeismicEventHistoryChannel =
@@ -46,9 +46,9 @@ struct LiveSeismicSystem {
     std::uint64_t planetSeed = 0U;
     double planetRadiusMeters = 6.371e6;
     double surfaceGravityMetersPerSecondSquared = 9.81;
-    surfaceBolides::ExactBolideTimestamp currentTimestamp{};
+    liveSurfaceTime::ExactLiveSurfaceTimestamp currentTimestamp{};
     std::vector<SeismicWaveEvent> activeWaves;
-    std::vector<surfaceBolides::ActiveBallisticEjectaVoxel> rockfallBoulders;
+    std::vector<ballisticVoxels::ActiveBallisticVoxel> rockfallBoulders;
     std::vector<ActiveVolumetricPlumeTrack> activePlumes;
     ProcessedSeismicEventHistoryChannel processedTectonicEventIdentifiers{};
     std::unordered_set<std::uint64_t> processedTectonicEventIdentifierIndex{};
