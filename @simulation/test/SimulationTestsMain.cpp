@@ -16,6 +16,7 @@ int runColumnAeolianAndEntryCoreTests();
 int runColumnAeolianAndEntryIntegrationTests();
 int runColumnAtmosphereCoreTests();
 int runColumnAtmosphereIntegrationTests();
+int runColumnAtmosphereSecularTests();
 int runColumnGeodynamicsAuditTests();
 int runColumnImpactsTests();
 int runEclipseAstronomyTests();
@@ -27,6 +28,7 @@ int runLunarAstronomyTests();
 int runMaterialPropertiesTests();
 int runPlanetChronologyTests();
 int runPlanetColumnsCoreTests();
+int runPlanetColumnsSecularTests();
 int runSampleTimeTests();
 int runSignedClockOffsetContinuityTests();
 int runSimulationClockRolloverContinuityTests();
@@ -62,6 +64,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "columnAtmosphere",
      .core = runColumnAtmosphereCoreTests,
      .integration = runColumnAtmosphereIntegrationTests},
+    {.name = "columnAtmosphereSecular", .integration = runColumnAtmosphereSecularTests, .explicitOnly = true},
     {.name = "columnGeodynamicsAudit", .core = runColumnGeodynamicsAuditTests},
     {.name = "columnImpacts", .core = runColumnImpactsTests},
     {.name = "eclipseAstronomy", .integration = runEclipseAstronomyTests},
@@ -73,6 +76,7 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "materialProperties", .core = runMaterialPropertiesTests},
     {.name = "planetChronology", .core = runPlanetChronologyTests},
     {.name = "planetColumns", .core = runPlanetColumnsCoreTests},
+    {.name = "planetColumnsSecular", .integration = runPlanetColumnsSecularTests, .explicitOnly = true},
     {.name = "sampleTime", .core = runSampleTimeTests},
     {.name = "signedClockOffsetContinuity", .core = runSignedClockOffsetContinuityTests},
     {.name = "simulationClockRolloverContinuity", .core = runSimulationClockRolloverContinuityTests},
@@ -106,6 +110,7 @@ int main(int argumentCount, char* arguments[]) try {
     TestGroup selectedGroup = TestGroup::All;
     std::vector<std::string_view> selectedSuites;
     bool verbose = false;
+    bool progress = false;
     for (int argumentIndex = 1; argumentIndex < argumentCount; ++argumentIndex) {
         const std::string_view argument = arguments[argumentIndex];
         if (argument == "--group" && argumentIndex + 1 < argumentCount) {
@@ -119,6 +124,8 @@ int main(int argumentCount, char* arguments[]) try {
             selectedSuites.emplace_back(arguments[++argumentIndex]);
         } else if (argument == "--verbose") {
             verbose = true;
+        } else if (argument == "--progress") {
+            progress = true;
         }
     }
 
@@ -143,7 +150,12 @@ int main(int argumentCount, char* arguments[]) try {
 
     const auto startedAt = std::chrono::steady_clock::now();
     std::atomic<int> totalFailures{0};
-    for (const auto& item : scheduled) {
+    for (std::size_t suiteIndex = 0U; suiteIndex < scheduled.size(); ++suiteIndex) {
+        const auto& item = scheduled[suiteIndex];
+        if (progress) {
+            std::printf("[%zu/%zu] RUN  %s\n", suiteIndex + 1U, scheduled.size(), item.name);
+            std::fflush(stdout);
+        }
         derivean::simulation::test::currentTest = {
             .executable = arguments[0],
             .suiteName = item.name,
@@ -151,6 +163,7 @@ int main(int argumentCount, char* arguments[]) try {
             .verbose = verbose,
             .checks = 0U,
         };
+        const auto suiteStartedAt = std::chrono::steady_clock::now();
         int suiteFailures = 0;
         try {
             suiteFailures = item.function();
@@ -158,9 +171,16 @@ int main(int argumentCount, char* arguments[]) try {
             std::fprintf(stderr, "FAIL %s: uncaught exception: %s\n", item.name, failure.what());
             suiteFailures = 1;
         }
+        const double suiteElapsedSeconds =
+            std::chrono::duration<double>(std::chrono::steady_clock::now() - suiteStartedAt).count();
         if (suiteFailures != 0) {
-            std::fprintf(stderr, "FAIL %s (%d failures)\n", item.name, suiteFailures);
+            std::fprintf(stderr, "FAIL %s (%d failures, %.3f s)\n", item.name, suiteFailures, suiteElapsedSeconds);
+            std::fflush(stderr);
             totalFailures += suiteFailures;
+        } else if (progress) {
+            std::printf("[%zu/%zu] PASS %s (%.3f s)\n", suiteIndex + 1U, scheduled.size(), item.name,
+                        suiteElapsedSeconds);
+            std::fflush(stdout);
         } else if (verbose) {
             std::printf("PASS %s\n", item.name);
         }

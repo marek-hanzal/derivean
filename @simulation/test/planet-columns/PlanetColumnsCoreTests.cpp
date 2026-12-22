@@ -1,4 +1,4 @@
-// Unified planet-columns physics and conservation core regression suite (3,708 lines): verifies enthalpy, radiative
+// Unified planet-columns physics and conservation core regression suite (3,719 lines): verifies enthalpy, radiative
 // equilibrium, Airy+Pratt isostasy, GPE stiffness derivatives, mantle convection, viscoelastic flexure, visco-plastic
 // plate tectonics, nonlinear Zener damage, exact Bernoulli RT delamination, 1T == 4T bitwise parity, and secular
 // cooling.
@@ -3684,6 +3684,12 @@ void checkUnifiedViscoPlasticAndVariantAPhysics(int& failures) {
                                   1.0e-12 * beforeJoint.totalInternalEnergyJoules, "J");
         }
     }
+    // Verify Reuss harmonic-mean fault viscosity scales inversely with d_e so fault slip drag eta_eff/d_e is
+    // resolution-invariant between L5 (224 km) and L6 (112 km).
+    const double dragPerJumpLevelFive = columnTectonics::computeEdgeFaultViscosityRatio(224'000.0) / 224'000.0;
+    const double dragPerJumpLevelSix = columnTectonics::computeEdgeFaultViscosityRatio(112'000.0) / 112'000.0;
+    requireSimulationNear(failures, "Reuss fault drag per slip jump invariance between L5 and L6", dragPerJumpLevelSix,
+                          dragPerJumpLevelFive, 0.02 * dragPerJumpLevelFive, "m^-1");
 }
 
 } // namespace
@@ -3701,6 +3707,11 @@ int runPlanetColumnsCoreTests() {
     checkDeepReviewPhysicsInvariants(failures);
     checkFourPillarPlateTectonicsInvariants(failures);
     checkUnifiedViscoPlasticAndVariantAPhysics(failures);
+    return failures;
+}
+
+int runPlanetColumnsSecularTests() {
+    int failures = 0;
     checkSecularTrajectoryAndLevelFiveTiming(failures);
     return failures;
 }

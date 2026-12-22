@@ -1,4 +1,4 @@
-// Cohesive planetary atmosphere & volatile physics test suite (1,545 lines): verifies IAPWS-95/Murphy-Koop/Stewart
+// Cohesive planetary atmosphere & volatile physics test suite (1,648 lines): verifies IAPWS-95/Murphy-Koop/Stewart
 // saturation curves, Dalton partial pressures, C-infinity radiative controls, thermal decarbonation routing,
 // unit-Knudsen Jeans escape, impact erosion, 4000 K silicate rock rain, 4.568 Gyr thermostat, step convergence,
 // 1T==4T parity, and Mars escape.
@@ -1522,6 +1522,105 @@ void checkLongTermClimateTrajectoryWeatheringAndMarsEscape(int& failures) {
     }
 }
 
+void checkFocusedAtmosphereIntegrationParityAndEscape(int& failures) {
+    core::WorkQueue workQueue(4U);
+    const planetEvolution::PlanetStepInputs inputs{.workQueue = &workQueue};
+    const double secondsPerMillionYears = 1.0e6 * chronology::secondsPerJulianYear;
+
+    // Focused L2 atmospheric + bolide 1T == 4T exact full-state bitwise parity and 1 Myr vs 5 Myr step convergence.
+    planetColumns::PlanetParameters earthParameters{};
+    earthParameters.seed = 42U;
+    earthParameters.subdivisionLevel = 2U;
+    earthParameters.enableAtmosphere = true;
+    earthParameters.enableBolideBombardment = true;
+    auto earthInitialized = planetColumns::initializePlanetColumns(earthParameters);
+    requireSimulationCondition(failures, earthInitialized.has_value(),
+                               "Seed 42 L2 initializes for focused atmosphere integration");
+    if (earthInitialized) {
+        const time::PhysicalInterval warmupInterval{
+            .beginSeconds = time::ExactSeconds{0},
+            .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(20.0 * secondsPerMillionYears)},
+        };
+        auto warmed = planetEvolution::advancePlanetColumns(*earthInitialized, warmupInterval, inputs);
+        requireSimulationCondition(failures, warmed.has_value(), "Seed 42 L2 20 Myr atmospheric warmup succeeds");
+        if (warmed) {
+            const time::PhysicalInterval parityInterval{
+                .beginSeconds = time::ExactSeconds{static_cast<std::int64_t>(20.0 * secondsPerMillionYears)},
+                .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(5.0 * secondsPerMillionYears)},
+            };
+            const auto singleThread = planetEvolution::advancePlanetColumns(warmed->columns, parityInterval);
+            const auto multiThread = planetEvolution::advancePlanetColumns(warmed->columns, parityInterval, inputs);
+            const auto bitwiseDoubleEqual = [](double left, double right) noexcept {
+                return std::memcmp(&left, &right, sizeof(double)) == 0;
+            };
+            const auto bitwiseVectorEqual = [](const std::vector<double>& left,
+                                               const std::vector<double>& right) noexcept {
+                return left.size() == right.size() &&
+                       (left.empty() || std::memcmp(left.data(), right.data(), left.size() * sizeof(double)) == 0);
+            };
+            const bool parityMatches =
+                singleThread.has_value() && multiThread.has_value() &&
+                std::memcmp(&singleThread->columns.atmosphere, &multiThread->columns.atmosphere,
+                            sizeof(singleThread->columns.atmosphere)) == 0 &&
+                std::memcmp(&singleThread->columns.bolideLedger, &multiThread->columns.bolideLedger,
+                            sizeof(singleThread->columns.bolideLedger)) == 0 &&
+                bitwiseDoubleEqual(singleThread->columns.cumulativeRadiatedEnergyJoules,
+                                   multiThread->columns.cumulativeRadiatedEnergyJoules) &&
+                bitwiseVectorEqual(singleThread->columns.surfaceTemperatureKelvin,
+                                   multiThread->columns.surfaceTemperatureKelvin) &&
+                bitwiseVectorEqual(singleThread->columns.mantleTemperatureKelvin,
+                                   multiThread->columns.mantleTemperatureKelvin) &&
+                bitwiseVectorEqual(singleThread->columns.elevationMeters, multiThread->columns.elevationMeters) &&
+                singleThread->columns.impactCraters == multiThread->columns.impactCraters;
+            requireSimulationCondition(failures, parityMatches,
+                                       "1T == 4T exact full-state bitwise parity on focused L2 atmospheric step");
+        }
+    }
+
+    // Focused Mars-mass vs Earth-mass comparative atmospheric escape over 200 Myr on L2 (162 columns).
+    planetColumns::PlanetParameters marsParameters{};
+    marsParameters.seed = 42U;
+    marsParameters.subdivisionLevel = 2U;
+    marsParameters.totalMassKilograms = 6.417e23;
+    marsParameters.ironMassFraction = 0.25;
+    marsParameters.presentSolarConstantWattsPerSquareMeter = 589.0;
+    marsParameters.enableAtmosphere = true;
+    marsParameters.enableBolideBombardment = true;
+    auto marsState = planetColumns::initializePlanetColumns(marsParameters);
+    auto earthCompare = planetColumns::initializePlanetColumns(earthParameters);
+    requireSimulationCondition(failures, marsState.has_value() && earthCompare.has_value(),
+                               "Mars-mass and Earth-mass L2 planets initialize for focused escape check");
+    if (marsState && earthCompare) {
+        const auto marsInitial = planetColumns::computePlanetColumnBalance(*marsState);
+        const auto earthInitial = planetColumns::computePlanetColumnBalance(*earthCompare);
+        const time::PhysicalInterval escapeInterval{
+            .beginSeconds = time::ExactSeconds{0},
+            .durationSeconds = time::ExactSeconds{static_cast<std::int64_t>(200.0 * secondsPerMillionYears)},
+        };
+        auto marsNext = planetEvolution::advancePlanetColumns(*marsState, escapeInterval, inputs);
+        auto earthNext = planetEvolution::advancePlanetColumns(*earthCompare, escapeInterval, inputs);
+        requireSimulationCondition(failures, marsNext.has_value() && earthNext.has_value(),
+                                   "Mars and Earth 200 Myr comparative escape step succeeds");
+        if (marsNext && earthNext) {
+            const double marsEscapedFraction =
+                (marsNext->columns.atmosphere.cumulativeEscapedNitrogenMassKilograms +
+                 marsNext->columns.atmosphere.cumulativeEscapedCarbonDioxideMassKilograms) /
+                std::max(marsInitial.totalConservedNitrogenMassKilograms +
+                             marsInitial.totalConservedCarbonDioxideMassKilograms,
+                         1.0);
+            const double earthEscapedFraction =
+                (earthNext->columns.atmosphere.cumulativeEscapedNitrogenMassKilograms +
+                 earthNext->columns.atmosphere.cumulativeEscapedCarbonDioxideMassKilograms) /
+                std::max(earthInitial.totalConservedNitrogenMassKilograms +
+                             earthInitial.totalConservedCarbonDioxideMassKilograms,
+                         1.0);
+            requireSimulationCondition(failures, marsEscapedFraction > 3.0 * earthEscapedFraction,
+                                       "Lower-gravity Mars-mass planet suffers >3x higher fractional atmospheric "
+                                       "escape than Earth-mass planet");
+        }
+    }
+}
+
 } // namespace
 
 int runColumnAtmosphereCoreTests() {
@@ -1535,6 +1634,12 @@ int runColumnAtmosphereCoreTests() {
 }
 
 int runColumnAtmosphereIntegrationTests() {
+    int failures = 0;
+    checkFocusedAtmosphereIntegrationParityAndEscape(failures);
+    return failures;
+}
+
+int runColumnAtmosphereSecularTests() {
     int failures = 0;
     checkLongTermClimateTrajectoryWeatheringAndMarsEscape(failures);
     return failures;

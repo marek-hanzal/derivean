@@ -37,7 +37,7 @@ env.UBSAN_OPTIONS = "halt_on_error=1:print_stacktrace=1"
 run = [
   "xmake config --yes --mode=release --builddir=../.out/simulation/build-asan --cxflags='-g -fno-omit-frame-pointer' --policies=build.sanitizer.address,build.sanitizer.undefined",
   "xmake build --yes simulation-tests",
-  "../.out/simulation/asan/simulation-tests",
+  "../.out/simulation/asan/simulation-tests --progress",
 ]
 
 [tasks.test-tsan]
@@ -47,5 +47,5 @@ env.TSAN_OPTIONS = "halt_on_error=1"
 run = [
   "xmake config --yes --mode=release --builddir=../.out/simulation/build-tsan --cxflags='-g -fno-omit-frame-pointer' --policies=build.sanitizer.thread",
   "xmake build --yes simulation-tests",
-  "../.out/simulation/tsan/simulation-tests",
+  "../.out/simulation/tsan/simulation-tests --progress",
 ]
