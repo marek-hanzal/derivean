@@ -4,11 +4,12 @@
 
 namespace derivean::render::world {
 
-// Matches AtmosphericOpticalUniforms in AtmosphericOpticalUniforms.slang byte-for-byte (128 bytes).
+// Matches AtmosphericOpticalUniforms in AtmosphericOpticalUniforms.slang byte-for-byte (144 bytes).
 // Carries composition-driven Rayleigh/Mie/absorption optical depths, multiple-scattering tint, lower-boundary Planck
-// thermal radiance, height-stratified volumetric ground fog, and authoritative H2O / silicate volumetric cloud decks
-// computed strictly from PlanetColumns::atmosphere and mean surface temperature (Sneep & Ubachs 2005; Bruneton &
-// Neyret 2008; Hillaire 2020; Chandrasekhar 1960; Schneider & Vos 2015).
+// thermal radiance, height-stratified volumetric ground fog, authoritative H2O / silicate volumetric cloud decks, and
+// freezing-tropopause high-altitude ice cirrus sheets computed strictly from PlanetColumns::atmosphere and mean
+// surface temperature (Sneep & Ubachs 2005; Bruneton & Neyret 2008; Hillaire 2020; Chandrasekhar 1960; Schneider &
+// Vos 2015).
 struct alignas(16) AtmosphericOpticalUniforms {
     // xyz: vertical Rayleigh optical depth RGB (pressure & composition scaled), w: Mie phase asymmetry g.
     glm::vec4 rayleighOpticalDepthAndMieAsymmetry{0.0f, 0.0f, 0.0f, 0.74f};
@@ -27,8 +28,10 @@ struct alignas(16) AtmosphericOpticalUniforms {
     glm::vec4 cloudDeckAltitudeCoverageAndExtinction{0.0f, 0.0f, 0.0f, 0.0f};
     // xyz: volumetric cloud linear scattering albedo RGB, w: cloud forward Henyey-Greenstein asymmetry g.
     glm::vec4 cloudAlbedoAndPhaseAsymmetry{0.96f, 0.98f, 1.00f, 0.76f};
+    // x: high ice-cirrus altitude [m], y: normal optical depth peak, z: coverage [0, 1], w: forward phase asymmetry g.
+    glm::vec4 highCirrusAltitudeOpticalDepthCoverageAndAsymmetry{0.0f, 0.0f, 0.0f, 0.78f};
 };
 
-static_assert(sizeof(AtmosphericOpticalUniforms) == 128U);
+static_assert(sizeof(AtmosphericOpticalUniforms) == 144U);
 
 } // namespace derivean::render::world

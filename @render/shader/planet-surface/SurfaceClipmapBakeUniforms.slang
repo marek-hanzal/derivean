@@ -13,6 +13,8 @@ struct SurfaceClipmapBakeUniforms {
     float4 localSunDirectionAndIrradiance;
     // xyz = local Moon unit direction, w = effective lunar irradiance scale (0.0 when daylight disabled).
     float4 localMoonDirectionAndIrradiance;
+    // rgb = Beer-Lambert atmospheric spectral solar transmittance tint (1,1,1 in vacuum; warm golden-orange at sunset).
+    float4 solarAtmosphericColorAndReserved;
 };
 
 struct SurfaceClipmapBakeTexel {

@@ -139,7 +139,8 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
                 const float coarseSunVisibility = evaluateCoarseHorizonVisibility(
                     bakeUniforms.surfaceClipmap, texel.chartMeters, centerElevationMeters, radialUp, sunDirection,
                     texel.planetRadiusMeters, texel.ringIndex);
-                directDiffuseIrradiance += float3(1.15 * solarIrradianceScale * sunCosine * coarseSunVisibility);
+                const float3 directSunColor = max(bakeUniforms.solarAtmosphericColorAndReserved.rgb, float3(0.0));
+                directDiffuseIrradiance += directSunColor * (1.15 * solarIrradianceScale * sunCosine * coarseSunVisibility);
             }
         }
         if (lunarIrradianceScale > 1.0e-5) {

@@ -1,9 +1,12 @@
-// Cohesive headless Metal GPU atmosphere-optics verification suite (~575 lines): validates vacuum invariance, modern
-// 1 bar N2 blue Rayleigh sky/limb, particle-free CO2 optical control & Eddington zenith-to-horizon contrast, total
-// solar eclipse sky darkening, shadow-boundary terrain aerial perspective, orbital/flat-map solar-path attenuation
-// consistency, orbital solid-disc contrast & high-altitude fog stability, dense Hadean CO2/steam optically-thick
-// sky/limb & volumetric clouds/fog, 2405 K magma-ocean day/night thermal underglow & floodlight-mode parity, and
-// 4000 K silicate rock-vapor sky optics.
+// Cohesive headless Metal GPU atmosphere-optics verification suite (888 lines): validates vacuum invariance, modern
+// 1 bar N2 blue Rayleigh sky/limb, golden-hour sunset terrain reddening & sky stratification, C0 pitch == 0,
+// elevated-flight cloud-base & cirrus outer/inner-tangent continuity, cloud-base & cirrus altitude-crossing continuity,
+// dual-crossing cumulus/cirrus depth ordering, terminator chromaticity smoothness, zero-disc/zero-sun NaN safety,
+// zero cloud-edge quadrature halo, dense Hadean sunset mist color harmony, particle-free CO2 optical control &
+// Eddington zenith-to-horizon contrast, total solar eclipse sky darkening, shadow-boundary terrain aerial perspective,
+// orbital/flat-map solar-path attenuation consistency, orbital solid-disc contrast & high-altitude fog stability, dense
+// Hadean CO2/steam optically-thick sky/limb & volumetric clouds/fog, 2405 K magma-ocean day/night thermal underglow &
+// floodlight-mode parity, and 4000 K silicate rock-vapor sky optics.
 #include "GpuContractTests.hpp"
 #include "SurfaceLightingFixtures.hpp"
 
@@ -30,6 +33,7 @@
 #include "thermal-globe/service/ThermalGlobeStorageBuffers.hpp"
 #include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "world/fn/ComputeAtmosphericOpticalUniforms.hpp"
+#include "world/fn/ComputeSurfaceDirectSunTransmittance.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>
@@ -392,13 +396,214 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                 renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, boundaryExplorer, boundaryRelief,
                                                fullUmbraBoundaryLayout, modernEarthState, modernOptics);
 
+            // Golden-hour sunset probes (Sun at +2.5 deg above East +X horizon):
+            // 1) Sunlit terrain receives Beer-Lambert golden-orange light (R > 1.45 * B, never white),
+            // 2) Elevated sunset sky at Alt 693 m transitions smoothly across pitch == 0.0 (zero horizon band) with
+            //    rich warm golden horizon melting upward into cooler Rayleigh upper sky,
+            // 3) Single-loop cloud compositing eliminates cloud-edge quadrature halos (0.05% faint cloud vs clear sky),
+            // 4) Dense 65 bar Hadean sunset near-ground mist stays warm amber (B <= 1.05 * R, zero cool-blue clash).
+            const glm::dvec3 sunsetSunDirection = glm::normalize(glm::dvec3{0.999048, 0.043619, 0.0});
+            const auto sunsetSunLayout = buildRealisticSpaceSkyLayoutWithSun(sunsetSunDirection, false);
+            const auto sunsetTerrainExplorer = makeTestSurfaceExplorer(true, 20.0, 0.5 * std::numbers::pi, -0.35);
+            const auto sunsetHorizonExplorer = makeTestSurfaceExplorer(true, 693.0, 0.5 * std::numbers::pi, 0.0);
+            // Elevated flight at Alt 1,920 m looking 40 deg off the solar azimuth places the geometric horizon at
+            // y = 104.1 (-1.40 deg), so rows y = 96..98 (+0.8 deg) and y = 101..102 (-0.4 deg) are both 100% pure sky
+            // straddling pitch == 0.0 cleanly away from the solar disc.
+            const auto sunsetPitchZeroExplorer =
+                makeTestSurfaceExplorer(true, 1920.0, 0.5 * std::numbers::pi + 0.70, 0.0);
+            const auto sunsetUpperSkyExplorer = makeTestSurfaceExplorer(true, 693.0, 0.5 * std::numbers::pi, 0.62);
+            const auto hadeanSunsetMistExplorer = makeTestSurfaceExplorer(true, 20.0, 0.5 * std::numbers::pi, -0.08);
+            auto clearModernOptics = modernOptics;
+            clearModernOptics.cloudDeckAltitudeCoverageAndExtinction.z = 0.0f;
+            clearModernOptics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry.z = 0.0f;
+            auto faintEdgeCloudOptics = clearModernOptics;
+            faintEdgeCloudOptics.cloudDeckAltitudeCoverageAndExtinction = {1800.0f, 2400.0f, 0.55f, 1.0e-6f};
+            // Post-sunset cervanky probe (Sun -1.2 deg below ground horizon): ground is already past sunset, while
+            // ~8.1 km freezing-tropopause ice cirrus still catches grazing crimson Beer-Lambert sunlight!
+            const glm::dvec3 postSunsetSunDirection = glm::normalize(glm::dvec3{0.999781, -0.020942, 0.0});
+            const auto postSunsetSunLayout = buildRealisticSpaceSkyLayoutWithSun(postSunsetSunDirection, false);
+            const auto cervankyExplorer = makeTestSurfaceExplorer(true, 20.0, 0.5 * std::numbers::pi, 0.30);
+            auto cirrusOnlyModernOptics = clearModernOptics;
+            cirrusOnlyModernOptics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry =
+                modernOptics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry;
+
+            // Review regression probes:
+            // 1) Elevated flight at Alt 10 km with modern Earth volumetric clouds straddling the cloud-base tangent
+            //    pitch (-2.89 deg = -0.0504 rad, centered at y = 100) during +1 deg sunset (no open-sky seam).
+            // 2) Terminator chromaticity continuity across -0.18 deg vs -0.20 deg sunset on terrain.
+            // 3) Cirrus sheet altitude-crossing continuity (Alt 8,070 m vs 8,080 m looking -1.0 deg during -1.2 deg
+            //    post-sunset twilight).
+            // 4) Zero solar angular radius (solarDiscAndEclipseModes.x == 0.0) & zero sun vector NaN safety.
+            const auto oneDegreeSunsetLayout =
+                buildRealisticSpaceSkyLayoutWithSun(glm::normalize(glm::dvec3{0.999848, 0.017452, 0.0}), false);
+            const auto cloudBaseTangentExplorer =
+                makeTestSurfaceExplorer(true, 10'000.0, 0.5 * std::numbers::pi + 0.45, -0.0504);
+            auto cloudsOnlyModernOptics = modernOptics;
+            cloudsOnlyModernOptics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry.z = 0.0f;
+            const auto terminatorAboveLayout =
+                buildRealisticSpaceSkyLayoutWithSun(glm::normalize(glm::dvec3{0.999995, -0.003142, 0.0}), false);
+            const auto terminatorBelowLayout =
+                buildRealisticSpaceSkyLayoutWithSun(glm::normalize(glm::dvec3{0.999994, -0.003491, 0.0}), false);
+            const float cirrusAltitudeMeters = modernOptics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry.x;
+            const auto cirrusBelowCrossingExplorer = makeTestSurfaceExplorer(
+                true, static_cast<double>(cirrusAltitudeMeters) - 5.0, 0.5 * std::numbers::pi, -0.01745);
+            const auto cirrusAboveCrossingExplorer = makeTestSurfaceExplorer(
+                true, static_cast<double>(cirrusAltitudeMeters) + 5.0, 0.5 * std::numbers::pi, -0.01745);
+            // Mid-latitude (30 deg N) probes for thin-shell cirrus outer/inner tangents at Alt 10 km, 3-layer
+            // nearCirrus -> lowCumulus -> farCirrus depth ordering (Alt 8.5 km, pitch -2.2 deg), and low cloud-base
+            // altitude crossing (cloudBase +/- 5 m, pitch -1.0 deg during -0.5 deg sunset). Derive the exact tangent
+            // angles from cirrusAltitudeMeters and the authoritative eye radius, and compensate for row y = 100's
+            // clip-space pixel center (y_ndc = -0.005 at 320x200, vertical FOV 62 deg).
+            auto makeMidLatitudeExplorer = [](double altitudeMeters, double yawRadians, double pitchRadians) {
+                auto midLatitudeExplorer = makeTestSurfaceExplorer(true, altitudeMeters, yawRadians, pitchRadians);
+                const double latitudeRadians = 30.0 * std::numbers::pi / 180.0;
+                midLatitudeExplorer.up =
+                    glm::normalize(glm::dvec3{std::cos(latitudeRadians), std::sin(latitudeRadians), 0.0});
+                midLatitudeExplorer.east = glm::dvec3{0.0, 0.0, 1.0};
+                midLatitudeExplorer.south =
+                    glm::normalize(glm::cross(midLatitudeExplorer.up, midLatitudeExplorer.east));
+                return midLatitudeExplorer;
+            };
+            constexpr double cirrusSunlitAzimuthRadians = 279.0 * std::numbers::pi / 180.0;
+            const auto cirrusTangentReferenceExplorer =
+                makeMidLatitudeExplorer(10'000.0, cirrusSunlitAzimuthRadians, 0.0);
+            const auto cirrusTangentReferenceView = engine::surfaceExplorer::readSurfaceExplorerView(
+                cirrusTangentReferenceExplorer, planetRadiusMeters, &brightRelief);
+            const double cirrusObserverRadiusMeters =
+                glm::length(cirrusTangentReferenceView.eyeMeters + glm::dvec3{0.0, planetRadiusMeters, 0.0});
+            constexpr double cirrusShellHalfThicknessMeters = 400.0;
+            const double cirrusInnerRadiusMeters =
+                planetRadiusMeters +
+                std::max(100.0, static_cast<double>(cirrusAltitudeMeters) - cirrusShellHalfThicknessMeters);
+            const double cirrusOuterRadiusMeters =
+                planetRadiusMeters + static_cast<double>(cirrusAltitudeMeters) + cirrusShellHalfThicknessMeters;
+            const double cirrusOuterTangentPitchRadians =
+                -std::acos(std::clamp(cirrusOuterRadiusMeters / cirrusObserverRadiusMeters, 0.0, 1.0));
+            const double cirrusInnerTangentPitchRadians =
+                -std::acos(std::clamp(cirrusInnerRadiusMeters / cirrusObserverRadiusMeters, 0.0, 1.0));
+            const double centerRowPitchOffsetRadians = std::atan(-0.005 * std::tan(31.0 * std::numbers::pi / 180.0));
+            const glm::dvec3 cirrusHorizontalWorldLook =
+                glm::normalize(engine::surfaceExplorer::surfaceDirectionToWorld(cirrusTangentReferenceExplorer,
+                                                                                cirrusTangentReferenceView.look));
+            const glm::dvec3 cirrusHorizontalWorldRight =
+                glm::normalize(engine::surfaceExplorer::surfaceDirectionToWorld(cirrusTangentReferenceExplorer,
+                                                                                cirrusTangentReferenceView.right));
+            // Place the Sun 4.5 deg below the 30 deg N horizon (well below the -3.21 deg limb at Alt 10 km, so zero
+            // direct solar glare) and 10 deg off-azimuth (maximal forward-scattering cirrus contrast across the
+            // inner tangent).
+            const glm::dvec3 cirrusAzimuthalSunHorizontal = glm::normalize(
+                cirrusHorizontalWorldLook * std::cos(0.174533) + cirrusHorizontalWorldRight * std::sin(0.174533));
+            const auto midLatitudeCervankySunLayout = buildRealisticSpaceSkyLayoutWithSun(
+                glm::normalize(cirrusAzimuthalSunHorizontal * std::cos(-0.078540) +
+                               cirrusTangentReferenceExplorer.up * std::sin(-0.078540)),
+                false);
+            const auto cirrusOuterTangentExplorer = makeMidLatitudeExplorer(
+                10'000.0, cirrusSunlitAzimuthRadians, cirrusOuterTangentPitchRadians - centerRowPitchOffsetRadians);
+            // Straddle the exact inner tangent on active cirrus (yaw 279 deg) by +/-0.00012 rad (+/-0.007 deg) so all
+            // 32 central columns (x = 144..175) at row y = 100 cross from 1-span to 2-span with active cirrus density.
+            const double cirrusInnerCameraPitchRadians = cirrusInnerTangentPitchRadians - centerRowPitchOffsetRadians;
+            const auto cirrusInnerAboveExplorer =
+                makeMidLatitudeExplorer(10'000.0, cirrusSunlitAzimuthRadians, cirrusInnerCameraPitchRadians + 0.00012);
+            const auto cirrusInnerBelowExplorer =
+                makeMidLatitudeExplorer(10'000.0, cirrusSunlitAzimuthRadians, cirrusInnerCameraPitchRadians - 0.00012);
+            const auto dualOrderExplorer = makeMidLatitudeExplorer(8'500.0, 172.0 * std::numbers::pi / 180.0, -0.03840);
+            const float cloudBaseAltitudeMeters = modernOptics.cloudDeckAltitudeCoverageAndExtinction.x;
+            const auto cloudBaseBelowExplorer = makeTestSurfaceExplorer(
+                true, static_cast<double>(cloudBaseAltitudeMeters) - 5.0, 0.5 * std::numbers::pi, -0.01745);
+            const auto cloudBaseAboveExplorer = makeTestSurfaceExplorer(
+                true, static_cast<double>(cloudBaseAltitudeMeters) + 5.0, 0.5 * std::numbers::pi, -0.01745);
+            const auto halfDegreeBelowSunsetLayout =
+                buildRealisticSpaceSkyLayoutWithSun(glm::normalize(glm::dvec3{0.999962, -0.008727, 0.0}), false);
+            auto zeroDiscRadiusLayout = daySunLayout;
+            zeroDiscRadiusLayout.solarDiscAndEclipseModes.x = 0.0f;
+
+            const auto sunsetModernTerrain =
+                renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, sunsetTerrainExplorer,
+                                               brightRelief, sunsetSunLayout, modernEarthState, clearModernOptics);
+            const auto sunsetHorizonFrame =
+                renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, sunsetHorizonExplorer,
+                                               brightRelief, sunsetSunLayout, modernEarthState, clearModernOptics);
+            const auto sunsetPitchZeroFrame =
+                renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, sunsetPitchZeroExplorer,
+                                               brightRelief, sunsetSunLayout, modernEarthState, clearModernOptics);
+            const auto sunsetUpperSkyFrame =
+                renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, sunsetUpperSkyExplorer,
+                                               brightRelief, sunsetSunLayout, modernEarthState, clearModernOptics);
+            const auto sunsetFaintCloudFrame =
+                renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, sunsetHorizonExplorer,
+                                               brightRelief, sunsetSunLayout, modernEarthState, faintEdgeCloudOptics);
+            const auto hadeanSunsetMistFrame =
+                renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, hadeanSunsetMistExplorer,
+                                               brightRelief, sunsetSunLayout, hadeanSteamState, hadeanOptics);
+            const auto cervankyClearFrame =
+                renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, cervankyExplorer, brightRelief,
+                                               postSunsetSunLayout, modernEarthState, clearModernOptics);
+            const auto cervankyCirrusFrame =
+                renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, cervankyExplorer, brightRelief,
+                                               postSunsetSunLayout, modernEarthState, cirrusOnlyModernOptics);
+            const auto cloudBaseTangentFrame = renderSurfaceSkyWithAtmosphere(
+                headless, surfaceRenderer, skyTextures, cloudBaseTangentExplorer, brightRelief, oneDegreeSunsetLayout,
+                modernEarthState, cloudsOnlyModernOptics);
+            const auto terminatorAboveFrame = renderSurfaceSkyWithAtmosphere(
+                headless, surfaceRenderer, skyTextures, sunsetTerrainExplorer, brightRelief, terminatorAboveLayout,
+                modernEarthState, clearModernOptics);
+            const auto terminatorBelowFrame = renderSurfaceSkyWithAtmosphere(
+                headless, surfaceRenderer, skyTextures, sunsetTerrainExplorer, brightRelief, terminatorBelowLayout,
+                modernEarthState, clearModernOptics);
+            const auto cirrusBelowCrossingFrame = renderSurfaceSkyWithAtmosphere(
+                headless, surfaceRenderer, skyTextures, cirrusBelowCrossingExplorer, brightRelief, postSunsetSunLayout,
+                modernEarthState, cirrusOnlyModernOptics);
+            const auto cirrusAboveCrossingFrame = renderSurfaceSkyWithAtmosphere(
+                headless, surfaceRenderer, skyTextures, cirrusAboveCrossingExplorer, brightRelief, postSunsetSunLayout,
+                modernEarthState, cirrusOnlyModernOptics);
+            const auto zeroDiscRadiusFrame =
+                renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, explorer, brightRelief,
+                                               zeroDiscRadiusLayout, modernEarthState, modernOptics);
+            const auto cirrusOuterTangentFrame = renderSurfaceSkyWithAtmosphere(
+                headless, surfaceRenderer, skyTextures, cirrusOuterTangentExplorer, brightRelief,
+                midLatitudeCervankySunLayout, modernEarthState, cirrusOnlyModernOptics);
+            const auto cirrusInnerClearFrame = renderSurfaceSkyWithAtmosphere(
+                headless, surfaceRenderer, skyTextures, cirrusInnerAboveExplorer, brightRelief,
+                midLatitudeCervankySunLayout, modernEarthState, clearModernOptics);
+            const auto cirrusInnerAboveFrame = renderSurfaceSkyWithAtmosphere(
+                headless, surfaceRenderer, skyTextures, cirrusInnerAboveExplorer, brightRelief,
+                midLatitudeCervankySunLayout, modernEarthState, cirrusOnlyModernOptics);
+            const auto cirrusInnerBelowFrame = renderSurfaceSkyWithAtmosphere(
+                headless, surfaceRenderer, skyTextures, cirrusInnerBelowExplorer, brightRelief,
+                midLatitudeCervankySunLayout, modernEarthState, cirrusOnlyModernOptics);
+            const auto dualOrderFrame =
+                renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, dualOrderExplorer, brightRelief,
+                                               oneDegreeSunsetLayout, modernEarthState, modernOptics);
+            const auto cloudBaseBelowFrame = renderSurfaceSkyWithAtmosphere(
+                headless, surfaceRenderer, skyTextures, cloudBaseBelowExplorer, brightRelief,
+                halfDegreeBelowSunsetLayout, modernEarthState, cloudsOnlyModernOptics);
+            const auto cloudBaseAboveFrame = renderSurfaceSkyWithAtmosphere(
+                headless, surfaceRenderer, skyTextures, cloudBaseAboveExplorer, brightRelief,
+                halfDegreeBelowSunsetLayout, modernEarthState, cloudsOnlyModernOptics);
+
+            const glm::vec4 cpuSunsetTransmittance = render::world::computeSurfaceDirectSunTransmittanceRgb(
+                {0.0, planetRadiusMeters, 0.0}, sunsetSunDirection, planetRadiusMeters,
+                modernEarthState.scaleHeightMeters,
+                static_cast<float>(modernEarthState.surfacePressurePascals / standardAtmospherePascals), 0.00465,
+                modernOptics);
+            const glm::vec4 cpuVacuumTransmittance = render::world::computeSurfaceDirectSunTransmittanceRgb(
+                {0.0, planetRadiusMeters, 0.0}, sunsetSunDirection, planetRadiusMeters, 8500.0, 0.0f, 0.00465,
+                vacuumOptics);
+            const glm::vec4 cpuDegenerateSunTransmittance = render::world::computeSurfaceDirectSunTransmittanceRgb(
+                {0.0, planetRadiusMeters, 0.0}, {0.0, 0.0, 0.0}, planetRadiusMeters, 8500.0, 1.0f, 0.0, modernOptics);
+
             if (vacuumSky && modernSky && eclipsedModernSky && pureCarbonDioxideSky && pureCarbonDioxideHorizonSky &&
                 pureCarbonDioxideZenithSky && hadeanSky && magmaOceanDaySky && magmaOceanNightSky &&
                 magmaOceanFloodlightSky && silicateSky && highAltitudeModernTerrain && hadeanBelowTopTerrain &&
                 hadeanAboveTopTerrain && hadeanHorizonFrame && hadeanFlightHorizonFrame && vacuumGlobe && modernGlobe &&
                 modernBrightGlobe && hadeanGlobe && vacuumFlatSurface && pureCarbonDioxideFlatSurface &&
                 flatUmbraSurface && backSlopeUmbraSurface && boundaryVacuumTerrain && boundaryModernTerrain &&
-                fullUmbraModernTerrain) {
+                fullUmbraModernTerrain && sunsetModernTerrain && sunsetHorizonFrame && sunsetPitchZeroFrame &&
+                sunsetUpperSkyFrame && sunsetFaintCloudFrame && hadeanSunsetMistFrame && cervankyClearFrame &&
+                cervankyCirrusFrame && cloudBaseTangentFrame && terminatorAboveFrame && terminatorBelowFrame &&
+                cirrusBelowCrossingFrame && cirrusAboveCrossingFrame && zeroDiscRadiusFrame &&
+                cirrusOuterTangentFrame && cirrusInnerClearFrame && cirrusInnerAboveFrame && cirrusInnerBelowFrame &&
+                dualOrderFrame && cloudBaseBelowFrame && cloudBaseAboveFrame) {
                 const auto vacuumPatch = measureSurfacePatchColor(*vacuumSky, 100, 40, 120, 80);
                 const auto modernPatch = measureSurfacePatchColor(*modernSky, 100, 40, 120, 80);
                 const auto eclipsedPatch = measureSurfacePatchColor(*eclipsedModernSky, 100, 40, 120, 80);
@@ -441,6 +646,67 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                 const auto boundaryVacuumPatch = measureSurfacePatchColor(*boundaryVacuumTerrain, 120, 100, 80, 6);
                 const auto boundaryModernPatch = measureSurfacePatchColor(*boundaryModernTerrain, 120, 100, 80, 6);
                 const auto fullUmbraModernPatch = measureSurfacePatchColor(*fullUmbraModernTerrain, 120, 100, 80, 6);
+                const auto sunsetTerrainPatch = measureSurfacePatchColor(*sunsetModernTerrain, 100, 120, 120, 50);
+                const auto sunsetRow98 = measureSurfacePatchColor(*sunsetPitchZeroFrame, 100, 98, 120, 1);
+                const auto sunsetRow99 = measureSurfacePatchColor(*sunsetPitchZeroFrame, 100, 99, 120, 1);
+                const auto sunsetRow100 = measureSurfacePatchColor(*sunsetPitchZeroFrame, 100, 100, 120, 1);
+                const auto sunsetRow101 = measureSurfacePatchColor(*sunsetPitchZeroFrame, 100, 101, 120, 1);
+                const double sunsetPitchZeroStepExcess =
+                    std::abs((sunsetRow100.meanLuminance - sunsetRow99.meanLuminance) -
+                             0.5 * ((sunsetRow99.meanLuminance - sunsetRow98.meanLuminance) +
+                                    (sunsetRow101.meanLuminance - sunsetRow100.meanLuminance)));
+                const auto sunsetHorizonGlow = measureSurfacePatchColor(*sunsetHorizonFrame, 100, 80, 120, 16);
+                const auto sunsetUpperSkyPatch = measureSurfacePatchColor(*sunsetUpperSkyFrame, 100, 40, 120, 60);
+                const auto sunsetFaintCloudPatch = measureSurfacePatchColor(*sunsetFaintCloudFrame, 100, 50, 120, 40);
+                const auto sunsetClearSkyPatch = measureSurfacePatchColor(*sunsetHorizonFrame, 100, 50, 120, 40);
+                const auto hadeanSunsetMistPatch = measureSurfacePatchColor(*hadeanSunsetMistFrame, 100, 110, 120, 35);
+                const auto cervankyClearPatch = measureSurfacePatchColor(*cervankyClearFrame, 40, 20, 240, 140);
+                const auto cervankyCirrusPatch = measureSurfacePatchColor(*cervankyCirrusFrame, 40, 20, 240, 140);
+                const auto tangentRow98 = measureSurfacePatchColor(*cloudBaseTangentFrame, 80, 98, 160, 1);
+                const auto tangentRow99 = measureSurfacePatchColor(*cloudBaseTangentFrame, 80, 99, 160, 1);
+                const auto tangentRow100 = measureSurfacePatchColor(*cloudBaseTangentFrame, 80, 100, 160, 1);
+                const auto tangentRow101 = measureSurfacePatchColor(*cloudBaseTangentFrame, 80, 101, 160, 1);
+                const double cloudBaseTangentStepExcess =
+                    std::abs((tangentRow100.meanLuminance - tangentRow99.meanLuminance) -
+                             0.5 * ((tangentRow99.meanLuminance - tangentRow98.meanLuminance) +
+                                    (tangentRow101.meanLuminance - tangentRow100.meanLuminance)));
+                const auto terminatorAbovePatch = measureSurfacePatchColor(*terminatorAboveFrame, 100, 120, 120, 50);
+                const auto terminatorBelowPatch = measureSurfacePatchColor(*terminatorBelowFrame, 100, 120, 120, 50);
+                const double terminatorMaximumChannelDelta =
+                    std::max({std::abs(terminatorAbovePatch.meanRed - terminatorBelowPatch.meanRed),
+                              std::abs(terminatorAbovePatch.meanGreen - terminatorBelowPatch.meanGreen),
+                              std::abs(terminatorAbovePatch.meanBlue - terminatorBelowPatch.meanBlue)});
+                const auto cirrusBelowPatch = measureSurfacePatchColor(*cirrusBelowCrossingFrame, 80, 88, 160, 24);
+                const auto cirrusAbovePatch = measureSurfacePatchColor(*cirrusAboveCrossingFrame, 80, 88, 160, 24);
+                const auto zeroDiscPatch = measureSurfacePatchColor(*zeroDiscRadiusFrame, 100, 40, 120, 80);
+                const auto measureHorizontalStepExcess = [](const SDL_Surface& surface) {
+                    const auto row98 = measureSurfacePatchColor(surface, 80, 98, 160, 1);
+                    const auto row99 = measureSurfacePatchColor(surface, 80, 99, 160, 1);
+                    const auto row100 = measureSurfacePatchColor(surface, 80, 100, 160, 1);
+                    const auto row101 = measureSurfacePatchColor(surface, 80, 101, 160, 1);
+                    return std::abs((row100.meanLuminance - row99.meanLuminance) -
+                                    0.5 * ((row99.meanLuminance - row98.meanLuminance) +
+                                           (row101.meanLuminance - row100.meanLuminance)));
+                };
+                const double cirrusOuterTangentStepExcess = measureHorizontalStepExcess(*cirrusOuterTangentFrame);
+                double cirrusInnerActiveSignalDelta = 0.0;
+                double cirrusInnerPerColumnMaximumDelta = 0.0;
+                for (int columnX = 144; columnX < 176; ++columnX) {
+                    const auto clearPixel = measureSurfacePatchColor(*cirrusInnerClearFrame, columnX, 100, 1, 1);
+                    const auto abovePixel = measureSurfacePatchColor(*cirrusInnerAboveFrame, columnX, 100, 1, 1);
+                    const auto belowPixel = measureSurfacePatchColor(*cirrusInnerBelowFrame, columnX, 100, 1, 1);
+                    cirrusInnerActiveSignalDelta =
+                        std::max({cirrusInnerActiveSignalDelta, std::abs(abovePixel.meanRed - clearPixel.meanRed),
+                                  std::abs(abovePixel.meanGreen - clearPixel.meanGreen),
+                                  std::abs(abovePixel.meanBlue - clearPixel.meanBlue)});
+                    cirrusInnerPerColumnMaximumDelta =
+                        std::max({cirrusInnerPerColumnMaximumDelta, std::abs(belowPixel.meanRed - abovePixel.meanRed),
+                                  std::abs(belowPixel.meanGreen - abovePixel.meanGreen),
+                                  std::abs(belowPixel.meanBlue - abovePixel.meanBlue)});
+                }
+                const double dualOrderStepExcess = measureHorizontalStepExcess(*dualOrderFrame);
+                const auto cloudBaseBelowPatch = measureSurfacePatchColor(*cloudBaseBelowFrame, 80, 88, 160, 24);
+                const auto cloudBaseAbovePatch = measureSurfacePatchColor(*cloudBaseAboveFrame, 80, 88, 160, 24);
 
                 std::printf("[atmosphere-optics] sky3D vacuum=(%.1f,%.1f,%.1f L=%.1f) "
                             "modernN2=(%.1f,%.1f,%.1f L=%.1f) eclipseN2=(L=%.1f) "
@@ -480,6 +746,29 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                     hadeanFlightBelowZeroPatch.meanLuminance, magmaFloodlightPatch.meanLuminance,
                     boundaryVacuumPatch.meanLuminance, fullUmbraModernPatch.meanLuminance,
                     boundaryModernPatch.meanLuminance, boundaryModernPatch.meanRed, boundaryModernPatch.meanBlue);
+                std::printf(
+                    "[atmosphere-optics] sunset-optics terrain=(R=%.1f G=%.1f B=%.1f) "
+                    "horGlow=(R=%.1f B=%.1f) upperSky=(R=%.1f B=%.1f) "
+                    "pitchZeroRows=(%.1f,%.1f,%.1f,%.1f stepExcess=%.2f) "
+                    "cloudEdgeHalo=(clear=%.2f faint=%.2f) hadeanSunsetMist=(R=%.1f B=%.1f) "
+                    "cervanky=(clearR=%.1f cirrusR=%.1f cirrusG=%.1f cirrusB=%.1f) "
+                    "cloudTangent=(%.1f,%.1f,%.1f,%.1f excess=%.2f) termDelta=%.2f "
+                    "cirrusCross=(belowR=%.1f aboveR=%.1f) cirrusTan=(out=%.2f inSig=%.1f inColMaxRgbDelta=%.2f) "
+                    "dualOrder=%.2f cloudBaseCross=(belowR=%.1f aboveR=%.1f) zeroDiscL=%.1f "
+                    "cpuSunT=(%.4f,%.4f,%.4f)\n",
+                    sunsetTerrainPatch.meanRed, sunsetTerrainPatch.meanGreen, sunsetTerrainPatch.meanBlue,
+                    sunsetHorizonGlow.meanRed, sunsetHorizonGlow.meanBlue, sunsetUpperSkyPatch.meanRed,
+                    sunsetUpperSkyPatch.meanBlue, sunsetRow98.meanLuminance, sunsetRow99.meanLuminance,
+                    sunsetRow100.meanLuminance, sunsetRow101.meanLuminance, sunsetPitchZeroStepExcess,
+                    sunsetClearSkyPatch.meanLuminance, sunsetFaintCloudPatch.meanLuminance,
+                    hadeanSunsetMistPatch.meanRed, hadeanSunsetMistPatch.meanBlue, cervankyClearPatch.meanRed,
+                    cervankyCirrusPatch.meanRed, cervankyCirrusPatch.meanGreen, cervankyCirrusPatch.meanBlue,
+                    tangentRow98.meanLuminance, tangentRow99.meanLuminance, tangentRow100.meanLuminance,
+                    tangentRow101.meanLuminance, cloudBaseTangentStepExcess, terminatorMaximumChannelDelta,
+                    cirrusBelowPatch.meanRed, cirrusAbovePatch.meanRed, cirrusOuterTangentStepExcess,
+                    cirrusInnerActiveSignalDelta, cirrusInnerPerColumnMaximumDelta, dualOrderStepExcess,
+                    cloudBaseBelowPatch.meanRed, cloudBaseAbovePatch.meanRed, zeroDiscPatch.meanLuminance,
+                    cpuSunsetTransmittance.x, cpuSunsetTransmittance.y, cpuSunsetTransmittance.z);
 
                 const auto isZeroThermalRadiance =
                     [](const render::world::AtmosphericOpticalUniforms& optics) noexcept {
@@ -553,12 +842,39 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                     boundaryVacuumPatch.meanLuminance < 12.0 && fullUmbraModernPatch.meanLuminance < 12.0 &&
                     boundaryModernPatch.meanLuminance > fullUmbraModernPatch.meanLuminance + 20.0 &&
                     boundaryModernPatch.meanBlue > boundaryModernPatch.meanRed * 1.20;
+                const bool sunsetTerrainAndSkyStratified =
+                    sunsetTerrainPatch.meanLuminance > 15.0 &&
+                    sunsetTerrainPatch.meanRed > sunsetTerrainPatch.meanBlue * 1.40 &&
+                    sunsetHorizonGlow.meanRed > sunsetHorizonGlow.meanBlue * 1.35 &&
+                    (sunsetUpperSkyPatch.meanBlue / std::max(sunsetUpperSkyPatch.meanRed, 1.0)) >
+                        (sunsetHorizonGlow.meanBlue / std::max(sunsetHorizonGlow.meanRed, 1.0)) * 1.25 &&
+                    sunsetPitchZeroStepExcess < 2.5;
+                const bool cloudEdgeZeroHaloAndMistHarmony =
+                    std::abs(sunsetFaintCloudPatch.meanLuminance - sunsetClearSkyPatch.meanLuminance) < 2.0 &&
+                    hadeanSunsetMistPatch.meanBlue <= hadeanSunsetMistPatch.meanRed * 1.05 &&
+                    vacuumOptics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry.z == 0.0f &&
+                    pureCarbonDioxideOptics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry.z == 0.0f &&
+                    hadeanOptics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry.z == 0.0f &&
+                    modernOptics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry.z > 0.25f &&
+                    cervankyCirrusPatch.meanRed > cervankyClearPatch.meanRed + 4.0 &&
+                    cervankyCirrusPatch.meanRed > cervankyCirrusPatch.meanBlue * 1.20 &&
+                    cloudBaseTangentStepExcess < 2.5 && terminatorMaximumChannelDelta < 3.0 &&
+                    std::abs(cirrusAbovePatch.meanRed - cirrusBelowPatch.meanRed) < 6.0 &&
+                    cirrusOuterTangentStepExcess < 2.5 && cirrusInnerActiveSignalDelta >= 5.0 &&
+                    cirrusInnerPerColumnMaximumDelta < 3.5 && dualOrderStepExcess < 4.0 &&
+                    std::abs(cloudBaseAbovePatch.meanRed - cloudBaseBelowPatch.meanRed) < 6.0 &&
+                    zeroDiscPatch.meanLuminance > 40.0 && zeroDiscPatch.meanBlue > zeroDiscPatch.meanRed * 1.20 &&
+                    cpuSunsetTransmittance.x > 0.02f && cpuSunsetTransmittance.x > cpuSunsetTransmittance.z * 3.0f &&
+                    cpuVacuumTransmittance.x == 1.0f && cpuVacuumTransmittance.y == 1.0f &&
+                    cpuVacuumTransmittance.z == 1.0f && cpuDegenerateSunTransmittance.x == 1.0f &&
+                    cpuDegenerateSunTransmittance.y == 1.0f && cpuDegenerateSunTransmittance.z == 1.0f;
 
                 passed = coldWorldsZeroThermalRadiance && vacuumExactDark && modernBlueSky &&
                          eclipseDarkensDaytimeSky && particleFreeCarbonDioxideHonest && hadeanLuminousThickSky &&
                          magmaOceanWarmUnderglow && silicateWarmCondensateSky && orbitalLimbVisible &&
                          orbitalDiscAndHighAltitudeFogClean && orbitalSolarPathAttenuated && backSlopeUmbraDark &&
-                         shadowBoundaryAerialPerspectiveLit;
+                         shadowBoundaryAerialPerspectiveLit && sunsetTerrainAndSkyStratified &&
+                         cloudEdgeZeroHaloAndMistHarmony;
             }
         }
         globeBuffers.release();

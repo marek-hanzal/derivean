@@ -1,6 +1,7 @@
 #include "planet-surface/PlanetSurfaceUniforms.slang"
 #include "space-sky/EvaluateSpaceSky.slang"
 #include "world/CameraDisplayTransform.slang"
+#include "world/HighCirrusCloudSheet.slang"
 #include "world/SkyAtmosphericShell.slang"
 #include "world/VolumetricCloudShell.slang"
 
@@ -39,53 +40,28 @@ float4 fragmentMain(PlanetSurfaceSkyVertexOutput input) : SV_Target {
             densityScaleHeightMeters, solarAngularRadiusRadians, uniforms.atmosphericOptics, input.clipPosition.xy,
             uniforms.layout.eclipseGeometry, enableLunarEclipse
         );
+        const HighCirrusDualCrossingSample cirrusSample = evaluateHighCirrusCloudSheet(
+            viewDirectionUnit, sunDirectionUnit, solarLuminosityScale, observerPositionMeters, planetRadiusMeters,
+            densityScaleHeightMeters, solarAngularRadiusRadians, uniforms.atmosphericOptics,
+            uniforms.layout.eclipseGeometry, enableLunarEclipse
+        );
 
-        if (cloudSample.hitCloudDeck) {
-            const float atmosphereRadiusMeters = planetRadiusMeters + atmosphereTopInScaleHeights * densityScaleHeightMeters;
-            const float observerProjectionMeters = dot(observerPositionMeters, viewDirectionUnit);
-            const float3 closestPointMeters = observerPositionMeters - observerProjectionMeters * viewDirectionUnit;
-            const float impactDistanceSquared = dot(closestPointMeters, closestPointMeters);
-            const float atmosphereDiscriminant = atmosphereRadiusMeters * atmosphereRadiusMeters - impactDistanceSquared;
-            if (atmosphereDiscriminant > 0.0) {
-                const float atmosphereHalfChordMeters = sqrt(atmosphereDiscriminant);
-                const float startMeters = max(observerProjectionMeters, -atmosphereHalfChordMeters);
-                float endMeters = atmosphereHalfChordMeters;
-                const float surfaceDiscriminant = planetRadiusMeters * planetRadiusMeters - impactDistanceSquared;
-                if (observerProjectionMeters < 0.0 && surfaceDiscriminant > 0.0) {
-                    endMeters = -sqrt(surfaceDiscriminant);
-                }
-                const float splitMeters = clamp(
-                    observerProjectionMeters + cloudSample.meanHitDistanceMeters, startMeters, endMeters
-                );
-                float3 transmittanceBelow = float3(1.0, 1.0, 1.0);
-                float3 transmittanceAbove = float3(1.0, 1.0, 1.0);
-                const float3 inscatterBelow = evaluateAtmosphericShellSegment(
-                    viewDirectionUnit, sunDirectionUnit, solarLuminosityScale, closestPointMeters,
-                    impactDistanceSquared, startMeters, splitMeters, planetRadiusMeters, densityScaleHeightMeters,
-                    solarAngularRadiusRadians, uniforms.atmosphericOptics, 4, true, transmittanceBelow,
-                    uniforms.layout.eclipseGeometry, enableLunarEclipse, true
-                );
-                const float3 inscatterAbove = evaluateAtmosphericShellSegment(
-                    viewDirectionUnit, sunDirectionUnit, solarLuminosityScale, closestPointMeters,
-                    impactDistanceSquared, splitMeters, endMeters, planetRadiusMeters, densityScaleHeightMeters,
-                    solarAngularRadiusRadians, uniforms.atmosphericOptics, 4, true, transmittanceAbove,
-                    uniforms.layout.eclipseGeometry, enableLunarEclipse, true
-                );
-                totalTransmittance = transmittanceBelow * cloudSample.transmittance * transmittanceAbove;
-                totalInscatter =
-                    inscatterBelow + transmittanceBelow * (cloudSample.radiance + cloudSample.transmittance * inscatterAbove);
-            } else {
-                totalTransmittance = float3(cloudSample.transmittance, cloudSample.transmittance, cloudSample.transmittance);
-                totalInscatter = cloudSample.radiance;
-            }
-        } else {
-            totalInscatter = evaluateAtmosphericShellRadiance(
-                viewDirectionUnit, sunDirectionUnit, solarLuminosityScale, observerPositionMeters, planetRadiusMeters,
-                densityScaleHeightMeters, atmospherePressureScale, solarAngularRadiusRadians,
-                uniforms.atmosphericOptics, totalTransmittance, -1.0, uniforms.layout.eclipseGeometry,
-                enableLunarEclipse
-            );
-        }
+        // Three-layer distance-ordered in-place compositing keeps the 8-sample atmospheric quadrature identical across
+        // clear-sky, cumulus-edge, near-cirrus, and far-cirrus pixels with exact intervening air attenuation.
+        totalInscatter = evaluateAtmosphericShellRadiance(
+            viewDirectionUnit, sunDirectionUnit, solarLuminosityScale, observerPositionMeters, planetRadiusMeters,
+            densityScaleHeightMeters, atmospherePressureScale, solarAngularRadiusRadians, uniforms.atmosphericOptics,
+            totalTransmittance, -1.0, uniforms.layout.eclipseGeometry, enableLunarEclipse, true,
+            cloudSample.hitCloudDeck ? cloudSample.radiance : float3(0.0, 0.0, 0.0),
+            cloudSample.hitCloudDeck ? cloudSample.transmittance : 1.0,
+            cloudSample.hitCloudDeck ? cloudSample.meanHitDistanceMeters : -1.0,
+            cirrusSample.nearCrossing.hitCloudDeck ? cirrusSample.nearCrossing.radiance : float3(0.0, 0.0, 0.0),
+            cirrusSample.nearCrossing.hitCloudDeck ? cirrusSample.nearCrossing.transmittance : 1.0,
+            cirrusSample.nearCrossing.hitCloudDeck ? cirrusSample.nearCrossing.meanHitDistanceMeters : -1.0,
+            cirrusSample.farCrossing.hitCloudDeck ? cirrusSample.farCrossing.radiance : float3(0.0, 0.0, 0.0),
+            cirrusSample.farCrossing.hitCloudDeck ? cirrusSample.farCrossing.transmittance : 1.0,
+            cirrusSample.farCrossing.hitCloudDeck ? cirrusSample.farCrossing.meanHitDistanceMeters : -1.0
+        );
     }
 
     // Evaluate space sky AFTER atmosphere & clouds: skip completely under opaque thick atmospheres / overcast, and

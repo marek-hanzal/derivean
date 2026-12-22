@@ -1,8 +1,9 @@
-// Cohesive seamless 3D spherical volumetric cloud shell (~435 lines): shares band-limited 4-octave Coriolis-sheared
-// macro/meso/micro cloud fields across Day-Time sky raymarching (5-8 adaptive steps with dual-lobe Henyey-Greenstein,
-// 1-tap Beer-Powder self-shadowing, dual-crossing shell intersection for high-altitude limb flight, and magma-ocean
-// belly underglow) and orbital 3D globe cloud deck & parallax cloud shadows, strictly driven by authoritative H2O /
-// silicate condensate uniforms (strictly 0.0 in vacuum or dry air).
+// Cohesive seamless 3D spherical volumetric cloud shell (512 lines): shares band-limited 4-octave Coriolis-sheared
+// macro/meso/micro cloud fields across Day-Time sky raymarching (5-8 adaptive steps with 2-point altitude-stratified
+// two-scale-height solar transmittance for real sunset alpenglow & Earth's shadow progression, Wrenninge dual-octave
+// Henyey-Greenstein silver lining, 1-tap Beer-Powder self-shadowing, dual-crossing shell intersection for high-altitude
+// limb flight, and magma-ocean belly underglow) and orbital 3D globe cloud deck & parallax cloud shadows, strictly
+// driven by authoritative H2O / silicate condensate uniforms (strictly 0.0 in vacuum or dry air).
 // References: Henyey & Greenstein (1941); Wrenninge (2012, 2013); Schneider & Vos (2015) (docs/credits.md).
 #pragma once
 
@@ -151,6 +152,12 @@ bool intersectConcentricSphereShell(
             firstExitMeters = outerHalfChord;
         }
     }
+    if (firstExitMeters <= firstEntryMeters && secondExitMeters > secondEntryMeters) {
+        firstEntryMeters = secondEntryMeters;
+        firstExitMeters = secondExitMeters;
+        secondEntryMeters = 0.0;
+        secondExitMeters = 0.0;
+    }
     return firstExitMeters > firstEntryMeters;
 }
 
@@ -179,7 +186,11 @@ VolumetricCloudSample evaluateVolumetricCloudDeck3D(
     const float observerProjectionMeters = dot(observerPositionMeters, viewDirectionUnit);
     const float3 closestPointMeters = observerPositionMeters - observerProjectionMeters * viewDirectionUnit;
     const float impactDistanceSquared = dot(closestPointMeters, closestPointMeters);
-    const float planetDiscriminant = planetRadiusMeters * planetRadiusMeters - impactDistanceSquared;
+    const float observerRadiusMeters = length(observerPositionMeters);
+    const float effectiveOccluderRadiusMeters =
+        min(planetRadiusMeters, max(observerRadiusMeters - 10000.0, 1.0));
+    const float planetDiscriminant =
+        effectiveOccluderRadiusMeters * effectiveOccluderRadiusMeters - impactDistanceSquared;
     const float innerRadiusMeters = planetRadiusMeters + cloudBaseAltitudeMeters;
     const float outerRadiusMeters = innerRadiusMeters + cloudThicknessMeters;
 
@@ -197,7 +208,9 @@ VolumetricCloudSample evaluateVolumetricCloudDeck3D(
         secondEntryMeters = 0.0;
         secondExitMeters = 0.0;
     }
-    const float maximumCloudDistanceMeters = 220000.0;
+    // Extend cloud reach past the limb-to-cloud-base tangent distance (~224-385 km at 0.5-3 km altitude) so overcast
+    // decks meet the geometric horizon continuously without carving a horizontal cloud-free slit above the limb.
+    const float maximumCloudDistanceMeters = 480000.0;
     const float maximumRayMeters = observerProjectionMeters + maximumCloudDistanceMeters;
     const float clampedExitMeters = min(exitMeters, maximumRayMeters);
     if (clampedExitMeters <= entryMeters) {
@@ -210,14 +223,10 @@ VolumetricCloudSample evaluateVolumetricCloudDeck3D(
     const float totalMarchLengthMeters = firstSpanMeters + secondSpanMeters;
 
     const float entryDistanceFromObserver = max(0.0, entryMeters - observerProjectionMeters);
-    const float exitDistanceFromObserver = max(entryDistanceFromObserver, clampedExitMeters - observerProjectionMeters);
-    const float midpointDistanceFromObserver = 0.5 * (entryDistanceFromObserver + exitDistanceFromObserver);
-    const float horizonFade = 1.0 - smoothstep(125000.0, 215000.0, midpointDistanceFromObserver);
-    if (horizonFade <= 1.0e-3) {
+    if (entryDistanceFromObserver >= 460000.0) {
         return result;
     }
 
-    const float observerRadiusMeters = length(observerPositionMeters);
     const float3 observerUpUnit = observerRadiusMeters > 1.0
         ? (observerPositionMeters / observerRadiusMeters)
         : float3(0.0, 1.0, 0.0);
@@ -226,24 +235,52 @@ VolumetricCloudSample evaluateVolumetricCloudDeck3D(
     const float stepMeters = totalMarchLengthMeters / float(stepCount);
     const float jitterFraction = evaluateInterleavedGradientNoise(clipPositionPixels);
 
-    // Hoist per-pixel solar transmittance, lunar eclipse visibility, and dual-lobe HG phase at cloud midpoint.
+    // Map entry, midpoint, and exit through the exact piecewise march-offset parametrization so all four shell
+    // boundaries (inner/outer tangents and observer crossing inner/outer radius) stay strictly C0-continuous.
+    const float entryOffsetMeters = 0.5 * stepMeters;
+    const float midpointOffsetMeters = 0.5 * totalMarchLengthMeters;
+    const float exitOffsetMeters = max(entryOffsetMeters, totalMarchLengthMeters - 0.5 * stepMeters);
+    const float entrySampleRayMeters = entryOffsetMeters <= firstSpanMeters
+        ? (entryMeters + entryOffsetMeters)
+        : (clampedSecondEntryMeters + (entryOffsetMeters - firstSpanMeters));
+    const float midpointRayMeters = midpointOffsetMeters <= firstSpanMeters
+        ? (entryMeters + midpointOffsetMeters)
+        : (clampedSecondEntryMeters + (midpointOffsetMeters - firstSpanMeters));
+    const float exitSampleRayMeters = exitOffsetMeters <= firstSpanMeters
+        ? (entryMeters + exitOffsetMeters)
+        : (clampedSecondEntryMeters + (exitOffsetMeters - firstSpanMeters));
+    const float midpointDistanceFromObserver = max(0.0, midpointRayMeters - observerProjectionMeters);
+
+    // Evaluate 2-point (entry vs far exit) two-scale-height solar transmittance so cloud tops and sunward limbs catch
+    // true golden-crimson alpenglow while lower bases and anti-solar decks fall naturally into Earth's twilight shadow.
     const float safeScaleHeightMeters = max(densityScaleHeightMeters, 1.0);
-    const float midpointRayMeters = 0.5 * (entryMeters + clampedExitMeters);
-    const float3 midpointPosition = closestPointMeters + viewDirectionUnit * midpointRayMeters;
-    const float midpointRadiusSquared = dot(midpointPosition, midpointPosition);
-    const float midpointRadiusMeters = sqrt(midpointRadiusSquared);
-    const float midpointDensity = exp(-max(0.0, midpointRadiusMeters - planetRadiusMeters) / safeScaleHeightMeters);
+    const float inverseScaleHeight = 1.0 / safeScaleHeightMeters;
     const float atmosphereRadiusMeters = planetRadiusMeters + atmosphereTopInScaleHeights * safeScaleHeightMeters;
     const float3 physicalRayleigh = max(optics.rayleighOpticalDepthAndMieAsymmetry.xyz, float3(0.0, 0.0, 0.0));
     const float3 physicalMie = max(optics.mieOpticalDepthAndMultiScatterWeight.xyz, float3(0.0, 0.0, 0.0));
-    const float3 physicalExtinction = physicalRayleigh + physicalMie +
-        max(optics.absorptionOpticalDepthAndSkyIrradianceBoost.xyz, float3(0.0, 0.0, 0.0));
+    const float3 physicalMieAndAbsorption =
+        physicalMie + max(optics.absorptionOpticalDepthAndSkyIrradianceBoost.xyz, float3(0.0, 0.0, 0.0));
     const float mieAsymmetry = clamp(optics.rayleighOpticalDepthAndMieAsymmetry.w, 0.0, 0.90);
     const float multiScatterWeight = saturate(optics.mieOpticalDepthAndMultiScatterWeight.w);
-    const float3 cloudTransportAbove = (physicalRayleigh + physicalMie * (1.0 - mieAsymmetry)) * midpointDensity;
+    const float mieScaleHeightRatio = atmosphericMieScaleHeightRatio(multiScatterWeight);
+    const float inverseMieScaleHeight = inverseScaleHeight / mieScaleHeightRatio;
+
+    const float3 entryPosition = closestPointMeters + viewDirectionUnit * entrySampleRayMeters;
+    const float entryRadiusSquared = dot(entryPosition, entryPosition);
+    const float entryAltitudeMeters = max(0.0, sqrt(entryRadiusSquared) - planetRadiusMeters);
+    const float3 exitPosition = closestPointMeters + viewDirectionUnit * exitSampleRayMeters;
+    const float exitRadiusSquared = dot(exitPosition, exitPosition);
+    const float exitAltitudeMeters = max(0.0, sqrt(exitRadiusSquared) - planetRadiusMeters);
+    const float3 midpointPosition = closestPointMeters + viewDirectionUnit * midpointRayMeters;
+    const float midpointRadiusMeters = length(midpointPosition);
+    const float midpointAltitudeMeters = max(0.0, midpointRadiusMeters - planetRadiusMeters);
+    const float midpointRayleighDensity = exp(-midpointAltitudeMeters * inverseScaleHeight);
+    const float midpointMieDensity = exp(-midpointAltitudeMeters * inverseMieScaleHeight);
+    const float3 cloudTransportAbove =
+        physicalRayleigh * midpointRayleighDensity + physicalMie * ((1.0 - mieAsymmetry) * midpointMieDensity);
     const float3 cloudTopDownPenetration = lerp(
         float3(1.0, 1.0, 1.0),
-        1.35 / (float3(1.0, 1.0, 1.0) + 0.09 * cloudTransportAbove),
+        1.35 / (float3(1.0, 1.0, 1.0) + 0.13 * cloudTransportAbove),
         multiScatterWeight
     );
 
@@ -257,11 +294,23 @@ VolumetricCloudSample evaluateVolumetricCloudDeck3D(
             eclipseGeometry.moonCenterAndRadius.w
         );
     }
-    const float3 directSunlight = solarLuminosityScale > 0.0
-        ? (solarLuminosityScale * lunarSolarVisibility * atmosphericShellSunTransmittance(
-              midpointPosition, midpointRadiusSquared, midpointDensity, sunDirectionUnit, solarAngularRadiusRadians,
-              planetRadiusMeters, atmosphereRadiusMeters, densityScaleHeightMeters, physicalExtinction))
-        : float3(0.0, 0.0, 0.0);
+    float3 entrySunlight = float3(0.0, 0.0, 0.0);
+    float3 exitSunlight = float3(0.0, 0.0, 0.0);
+    if (solarLuminosityScale > 0.0 && lunarSolarVisibility > 0.0) {
+        const float solarGain = solarLuminosityScale * lunarSolarVisibility;
+        entrySunlight = solarGain * atmosphericShellSunTransmittance(
+            entryPosition, entryRadiusSquared, exp(-entryAltitudeMeters * inverseScaleHeight),
+            exp(-entryAltitudeMeters * inverseMieScaleHeight), sunDirectionUnit, solarAngularRadiusRadians,
+            planetRadiusMeters, atmosphereRadiusMeters, safeScaleHeightMeters, mieScaleHeightRatio, physicalRayleigh,
+            physicalMieAndAbsorption
+        );
+        exitSunlight = solarGain * atmosphericShellSunTransmittance(
+            exitPosition, exitRadiusSquared, exp(-exitAltitudeMeters * inverseScaleHeight),
+            exp(-exitAltitudeMeters * inverseMieScaleHeight), sunDirectionUnit, solarAngularRadiusRadians,
+            planetRadiusMeters, atmosphereRadiusMeters, safeScaleHeightMeters, mieScaleHeightRatio, physicalRayleigh,
+            physicalMieAndAbsorption
+        );
+    }
 
     const float cosineScatteringAngle = clamp(dot(viewDirectionUnit, sunDirectionUnit), -1.0, 1.0);
     const float forwardAsymmetry = clamp(optics.cloudAlbedoAndPhaseAsymmetry.w, 0.45, 0.84);
@@ -272,10 +321,22 @@ VolumetricCloudSample evaluateVolumetricCloudDeck3D(
     const float backSquared = backAsymmetry * backAsymmetry;
     const float backLobe = (1.0 - backSquared) /
         (4.0 * 3.14159265 * pow(max(1.0 + backSquared - 2.0 * backAsymmetry * cosineScatteringAngle, 1.0e-3), 1.5));
-    const float phaseTerm = min(lerp(backLobe, forwardLobe, 0.72) * 3.4, 2.8);
+    // Properly 4*pi-normalized Wrenninge (2013) multi-octave cloud phase: crisp anisotropic silver/gold lining on
+    // 1st scatter, soft multi-scattered volume on 2nd scatter, and conservative deep-scatter energy (omega_0 ~ 1)
+    // so sunset/sunrise crimson light ignites overhead and eastern clouds cleanly into cervanky.
+    const float primaryPhase = min(lerp(backLobe, forwardLobe, 0.76) * 12.5663706, 5.8);
+    const float secondaryPhase = lerp(0.85, 1.35, 0.5 + 0.5 * cosineScatteringAngle);
 
     const float midpointSolarZenith = dot(midpointPosition, sunDirectionUnit) / max(midpointRadiusMeters, 1.0);
+    const float lowSunUndersideFactor = 1.0 - smoothstep(0.0, 0.20, midpointSolarZenith);
     const float diffuseSolarVisibility = smoothstep(-0.14, 0.24, midpointSolarZenith) * lunarSolarVisibility;
+    // Keep thin-atmosphere cloud bellies cool twilight Rayleigh blue so fiery sunset rims pop in true warm/cool
+    // contrast; warm dense >20 bar overcast clouds continuously to match the amber-brown Chandrasekhar sky.
+    const float3 cloudTwilightWarmth = lerp(
+        lerp(float3(0.76, 0.88, 1.12), float3(1.0, 1.0, 1.0), smoothstep(-0.08, 0.16, midpointSolarZenith)),
+        lerp(float3(1.0, 0.80, 0.56), float3(1.0, 1.0, 1.0), smoothstep(-0.08, 0.22, midpointSolarZenith)),
+        multiScatterWeight
+    );
     const float3 cloudAlbedo = max(optics.cloudAlbedoAndPhaseAsymmetry.xyz, float3(0.0, 0.0, 0.0));
     const float3 skyAmbientTint = max(optics.multiScatterTintAndSurfaceSunTransmittance.xyz, float3(0.0, 0.0, 0.0));
     const float3 lowerThermalRadiance = max(optics.lowerBoundaryThermalRadianceAndFogExtinction.xyz, float3(0.0, 0.0, 0.0));
@@ -283,6 +344,7 @@ VolumetricCloudSample evaluateVolumetricCloudDeck3D(
         max(lowerThermalRadiance.x, max(lowerThermalRadiance.y, lowerThermalRadiance.z)) > 1.0e-5;
     const float shadowStepMeters = 0.32 * cloudThicknessMeters;
     const float inverseThickness = 1.0 / cloudThicknessMeters;
+    const float inverseTotalMarchLength = 1.0 / max(totalMarchLengthMeters, 1.0);
 
     float transmittance = 1.0;
     float3 accumulatedRadiance = float3(0.0, 0.0, 0.0);
@@ -294,10 +356,14 @@ VolumetricCloudSample evaluateVolumetricCloudDeck3D(
         const float sampleRayMeters = marchOffsetMeters <= firstSpanMeters
             ? (entryMeters + marchOffsetMeters)
             : (clampedSecondEntryMeters + (marchOffsetMeters - firstSpanMeters));
+        const float distanceFromObserver = max(1.0, sampleRayMeters - observerProjectionMeters);
+        const float sampleHorizonFade = 1.0 - smoothstep(240000.0, 460000.0, distanceFromObserver);
+        if (sampleHorizonFade <= 1.0e-4) {
+            continue;
+        }
         const float3 samplePosition = closestPointMeters + viewDirectionUnit * sampleRayMeters;
         const float sampleRadiusMeters = length(samplePosition);
         const float heightFraction = saturate((sampleRadiusMeters - innerRadiusMeters) * inverseThickness);
-        const float distanceFromObserver = max(1.0, sampleRayMeters - observerProjectionMeters);
         const float pixelFootprintMeters = distanceFromObserver * 0.0012;
         const float3 sampleUnitDirection = samplePosition / max(sampleRadiusMeters, 1.0);
 
@@ -308,24 +374,31 @@ VolumetricCloudSample evaluateVolumetricCloudDeck3D(
             continue;
         }
 
-        const float segmentOpticalDepth = localDensity * peakExtinctionPerMeter * stepMeters * horizonFade;
+        const float segmentOpticalDepth = localDensity * peakExtinctionPerMeter * stepMeters * sampleHorizonFade;
         const float segmentTransmittance = exp(-segmentOpticalDepth);
         const float segmentWeight = transmittance * (1.0 - segmentTransmittance);
 
-        // 1-tap sun-direction self-shadowing + Wrenninge (2013) dual-octave multi-scatter + Schneider-Vos powder edge.
+        // 1-tap sun-direction self-shadowing + Wrenninge (2013) multi-octave scatter + Schneider-Vos powder edge.
         const float3 shadowPosition = samplePosition + sunDirectionUnit * shadowStepMeters;
         const float shadowRadiusMeters = length(shadowPosition);
         const float shadowHeight = saturate((shadowRadiusMeters - innerRadiusMeters) * inverseThickness);
         const float shadowDensity = evaluateVolumetricCloudDensity(
             shadowPosition / max(shadowRadiusMeters, 1.0), shadowHeight, cloudCoverage, pixelFootprintMeters * 2.5, false
         );
-        const float shadowOpticalDepth = shadowDensity * peakExtinctionPerMeter * shadowStepMeters * 1.4;
+        const float undersideShadowRelief = lerp(1.0, lerp(0.45, 1.0, smoothstep(0.0, 0.35, heightFraction)), lowSunUndersideFactor);
+        const float shadowOpticalDepth =
+            shadowDensity * peakExtinctionPerMeter * shadowStepMeters * 1.4 * undersideShadowRelief;
         const float powderFactor = 1.0 - 0.65 * exp(-2.0 * segmentOpticalDepth);
-        const float multiScatterSun = max(exp(-shadowOpticalDepth) * powderFactor, 0.55 * exp(-0.28 * shadowOpticalDepth));
+        const float primaryScatter = exp(-shadowOpticalDepth) * powderFactor * primaryPhase;
+        const float secondaryScatter = 0.52 * exp(-0.26 * shadowOpticalDepth) * secondaryPhase;
+        const float deepConservativeScatter = 0.22 * exp(-0.07 * shadowOpticalDepth);
+        const float3 stepDirectSunlight = lerp(
+            entrySunlight, exitSunlight, saturate(marchOffsetMeters * inverseTotalMarchLength)
+        );
 
-        float3 localScattering = directSunlight * (multiScatterSun * phaseTerm) +
-            (skyAmbientTint * cloudTopDownPenetration) *
-                ((0.15 + 0.21 * heightFraction) * diffuseSolarVisibility * solarLuminosityScale);
+        float3 localScattering = stepDirectSunlight * (primaryScatter + secondaryScatter + deepConservativeScatter) +
+            (skyAmbientTint * cloudTopDownPenetration * cloudTwilightWarmth) *
+                ((0.14 + 0.22 * heightFraction) * diffuseSolarVisibility * solarLuminosityScale);
         if (hasThermalUnderglow) {
             localScattering += lowerThermalRadiance * (0.42 * (1.0 - 0.65 * heightFraction) * exp(-1.2 * heightFraction));
         }
@@ -406,17 +479,21 @@ OrbitalCloudDeckSample evaluateOrbitalGlobeCloudDeck(
     const float cloudAltitudeMeters =
         optics.cloudDeckAltitudeCoverageAndExtinction.x + 0.5 * optics.cloudDeckAltitudeCoverageAndExtinction.y;
     const float cloudRadiusMeters = planetRadiusMeters + cloudAltitudeMeters;
-    const float cloudAirDensity = exp(-cloudAltitudeMeters / max(densityScaleHeightMeters, 1.0));
-    const float atmosphereRadiusMeters = planetRadiusMeters + atmosphereTopInScaleHeights * densityScaleHeightMeters;
-    const float3 physicalExtinction =
-        max(optics.rayleighOpticalDepthAndMieAsymmetry.xyz, float3(0.0, 0.0, 0.0)) +
+    const float safeScaleHeightMeters = max(densityScaleHeightMeters, 1.0);
+    const float multiScatterWeight = saturate(optics.mieOpticalDepthAndMultiScatterWeight.w);
+    const float mieScaleHeightRatio = atmosphericMieScaleHeightRatio(multiScatterWeight);
+    const float cloudRayleighDensity = exp(-cloudAltitudeMeters / safeScaleHeightMeters);
+    const float cloudMieDensity = exp(-cloudAltitudeMeters / (safeScaleHeightMeters * mieScaleHeightRatio));
+    const float atmosphereRadiusMeters = planetRadiusMeters + atmosphereTopInScaleHeights * safeScaleHeightMeters;
+    const float3 physicalRayleigh = max(optics.rayleighOpticalDepthAndMieAsymmetry.xyz, float3(0.0, 0.0, 0.0));
+    const float3 physicalMieAndAbsorption =
         max(optics.mieOpticalDepthAndMultiScatterWeight.xyz, float3(0.0, 0.0, 0.0)) +
         max(optics.absorptionOpticalDepthAndSkyIrradianceBoost.xyz, float3(0.0, 0.0, 0.0));
     const float3 sunTransmittance = (horizonMask > 0.0 && solarLuminosityScale > 0.0)
         ? atmosphericShellSunTransmittance(
-              surfaceNormalUnit * cloudRadiusMeters, cloudRadiusMeters * cloudRadiusMeters, cloudAirDensity,
-              sunDirectionUnit, solarAngularRadiusRadians, planetRadiusMeters, atmosphereRadiusMeters,
-              densityScaleHeightMeters, physicalExtinction)
+              surfaceNormalUnit * cloudRadiusMeters, cloudRadiusMeters * cloudRadiusMeters, cloudRayleighDensity,
+              cloudMieDensity, sunDirectionUnit, solarAngularRadiusRadians, planetRadiusMeters, atmosphereRadiusMeters,
+              safeScaleHeightMeters, mieScaleHeightRatio, physicalRayleigh, physicalMieAndAbsorption)
         : float3(0.0, 0.0, 0.0);
 
     const float3 cloudAlbedo = max(optics.cloudAlbedoAndPhaseAsymmetry.xyz, float3(0.0, 0.0, 0.0));

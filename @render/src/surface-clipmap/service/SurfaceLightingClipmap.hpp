@@ -32,7 +32,8 @@ class SurfaceLightingClipmap {
     [[nodiscard]] bool update(SDL_GPUCommandBuffer* commands, const engine::surfaceExplorer::SurfaceExplorer& explorer,
                               double radiusMeters, const engine::surfaceExplorer::SurfaceRelief* relief,
                               const glm::vec4& localSunDirectionAndIrradiance,
-                              const glm::vec4& localMoonDirectionAndIrradiance, core::WorkQueue* workQueue);
+                              const glm::vec4& localMoonDirectionAndIrradiance, core::WorkQueue* workQueue,
+                              const glm::vec4& solarAtmosphericColor = {1.0f, 1.0f, 1.0f, 0.0f});
     void finishSubmission(bool wasSubmitted) noexcept;
 
     void bind(SDL_GPURenderPass* renderPass) const noexcept;
@@ -68,6 +69,7 @@ class SurfaceLightingClipmap {
     SurfaceClipmapUniforms uniforms_{};
     glm::vec4 lastBakedSunDirectionAndIrradiance_{0.0f, 0.0f, 0.0f, -1.0f};
     glm::vec4 lastBakedMoonDirectionAndIrradiance_{0.0f, 0.0f, 0.0f, -1.0f};
+    glm::vec4 lastBakedSolarAtmosphericColor_{1.0f, 1.0f, 1.0f, 0.0f};
     bool hasBakedLighting_ = false;
     bool hasPendingGpuUpdate_ = false;
     double lastUpdateMilliseconds_ = 0.0;

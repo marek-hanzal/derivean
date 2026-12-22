@@ -1,4 +1,4 @@
-// Cohesive orbital globe, 2:1 flat map, and space-sky fragment entry point (~370 lines): unifies natural
+// Cohesive orbital globe, 2:1 flat map, and space-sky fragment entry point (378 lines): unifies natural
 // Lambertian + Planck blackbody radiance, atmospheric shell, linear-HDR output, smooth barycentric hillshaded
 // elevation diagnostic rendering, and crisp non-interpolated cyclic diagnostic overlays.
 #include "globe-axis/GlobeAxis.slang"
@@ -98,22 +98,29 @@ float3 evaluateSolarReflectedIrradiance(float3 geometricNormal, float3 shadingNo
     const float atmospherePressureScale = uniforms.atmosphericShellParameters.x;
     if (atmospherePressureScale > 0.0) {
         const float planetRadiusMeters = uniforms.atmosphericShellParameters.z;
-        const float densityScaleHeightMeters = uniforms.atmosphericShellParameters.y;
-        const float atmosphereRadiusMeters = planetRadiusMeters + atmosphereTopInScaleHeights * densityScaleHeightMeters;
-        const float3 physicalExtinction =
-            max(uniforms.atmosphericOptics.rayleighOpticalDepthAndMieAsymmetry.xyz, float3(0.0)) +
+        const float safeScaleHeightMeters = max(uniforms.atmosphericShellParameters.y, 1.0);
+        const float atmosphereRadiusMeters = planetRadiusMeters + atmosphereTopInScaleHeights * safeScaleHeightMeters;
+        const float multiScatterWeight = saturate(uniforms.atmosphericOptics.mieOpticalDepthAndMultiScatterWeight.w);
+        const float mieScaleHeightRatio = atmosphericMieScaleHeightRatio(multiScatterWeight);
+        const float3 physicalRayleigh = max(uniforms.atmosphericOptics.rayleighOpticalDepthAndMieAsymmetry.xyz, float3(0.0));
+        const float3 physicalMieAndAbsorption =
             max(uniforms.atmosphericOptics.mieOpticalDepthAndMultiScatterWeight.xyz, float3(0.0)) +
             max(uniforms.atmosphericOptics.absorptionOpticalDepthAndSkyIrradianceBoost.xyz, float3(0.0));
+        // horizonMask already attenuates the setting solar disc across the spherical limb.
         const float3 surfaceSolarTransmittance = atmosphericShellSunTransmittance(
             geometricNormal * planetRadiusMeters,
             planetRadiusMeters * planetRadiusMeters,
+            1.0,
             1.0,
             sunDirection,
             asin(clamp(uniforms.spaceSky.solarDiscAndEclipseModes.x, 0.0, 1.0)),
             planetRadiusMeters,
             atmosphereRadiusMeters,
-            densityScaleHeightMeters,
-            physicalExtinction
+            safeScaleHeightMeters,
+            mieScaleHeightRatio,
+            physicalRayleigh,
+            physicalMieAndAbsorption,
+            false
         );
         const float cloudShadowMultiplier = applyOrbitalCloudShadow
             ? evaluateOrbitalGlobeCloudShadow(geometricNormal, sunDirection, planetRadiusMeters, uniforms.atmosphericOptics)

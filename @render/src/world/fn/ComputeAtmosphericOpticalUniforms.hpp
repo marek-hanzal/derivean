@@ -63,10 +63,13 @@ namespace detail {
     const glm::vec3 rayleighOpticalDepth = baseEarthRayleigh * static_cast<float>(rayleighMultiplier);
 
     // Authoritative condensate Mie scattering ONLY when real condensable species are present (zero fabricated CO2/dry
-    // particulate aerosols).
+    // particulate aerosols). Scale clear-sky humid tropospheric haze smoothly with Clausius-Clapeyron water vapor
+    // loading (~0.03-0.05 on Earth-like 1 bar worlds, rising to ~0.50 in dense multi-bar Hadean steam skies).
+    const double waterPartialPressure = std::max(0.0, atmosphere.waterVaporPartialPressurePascals);
+    const double denseSteamBoost = std::clamp(std::log1p(waterPartialPressure / 2000.0) / 6.0, 0.0, 1.0);
     const double steamWeight = std::clamp(atmosphere.steamSaturationFraction, 0.0, 1.0);
     const double silicateCondensate = std::clamp(atmosphere.silicateCondensateFraction, 0.0, 1.0);
-    const double steamMieScale = 0.55 * steamWeight * std::min(1.0, pressureScale * 0.5);
+    const double steamMieScale = steamWeight * (0.045 + 0.50 * denseSteamBoost) * std::min(1.0, pressureScale * 0.65);
     const double silicateMieScale = 1.40 * silicateCondensate;
     const double totalMieScalar = steamMieScale + silicateMieScale;
 
@@ -101,7 +104,7 @@ namespace detail {
                                 static_cast<float>(std::clamp(0.90 * silicateCondensate, 0.0, 0.92)));
 
     const double skyIrradianceBoost =
-        std::clamp(0.08 * std::min(pressureScale, 1.0) + 0.56 * multiScatterWeight, 0.0, 0.64);
+        std::clamp(0.08 * std::min(pressureScale, 1.0) + 0.78 * multiScatterWeight, 0.0, 0.86);
     const double surfaceDirectSunTransmittance = std::clamp(std::exp(-meanVerticalOpticalDepth), 0.0, 1.0);
 
     // Lower-boundary Planck blackbody thermal emission matching terrain emission units (strictly 0 when T <= 550 K).
@@ -117,9 +120,7 @@ namespace detail {
 
     // Height-stratified volumetric ground fog strictly from real H2O / silicate condensates (0 in vacuum or dry air).
     const double scaleHeightMeters = std::clamp(atmosphere.scaleHeightMeters, 1000.0, 250'000.0);
-    const double waterPartialPressure = std::max(0.0, atmosphere.waterVaporPartialPressurePascals);
     const double waterVaporFogLoading = detail::smoothOpticalStep(0.0, 1500.0, waterPartialPressure);
-    const double denseSteamBoost = std::clamp(std::log1p(waterPartialPressure / 2000.0) / 6.0, 0.0, 1.0);
     const double waterFogExtinctionPerMeter = steamWeight * waterVaporFogLoading * (1.4e-5 + 1.3e-4 * denseSteamBoost);
     const double silicateFogExtinctionPerMeter = 2.2e-4 * silicateCondensate;
     const double groundFogExtinctionPerMeter =
@@ -166,6 +167,30 @@ namespace detail {
         cloudPhaseAsymmetry = static_cast<float>(0.76 - 0.14 * silicateCloudShare);
     }
 
+    // High-altitude freezing-tropopause ice-crystal cirrus sheets (~7-11 km on temperate humid planets): strictly
+    // zero in vacuum, dry gas, hot Hadean steam (T > 345 K), silicate vapor, or optically thick overcast decks.
+    const double coldTropopauseGate =
+        meanSurfaceTemperatureKelvin > 150.0
+            ? (1.0 - detail::smoothOpticalStep(295.0, 345.0, meanSurfaceTemperatureKelvin))
+            : 0.0;
+    const double nonOvercastGate = 1.0 - detail::smoothOpticalStep(0.65, 0.92, multiScatterWeight);
+    const double cirrusCoverage =
+        std::clamp(0.62 * steamWeight * detail::smoothOpticalStep(0.0, 200.0, waterPartialPressure) *
+                       detail::smoothOpticalStep(0.08 * standardAtmospherePascals, 0.45 * standardAtmospherePascals,
+                                                 totalPressure) *
+                       coldTropopauseGate * nonOvercastGate,
+                   0.0, 0.68);
+    const double lowCloudTopMeters =
+        totalCloudCoverage > 1.0e-4 ? static_cast<double>(cloudBaseAltitudeMeters + cloudThicknessMeters) : 0.0;
+    const double minimumCirrusAltitudeMeters = std::max(7000.0, lowCloudTopMeters + 1500.0);
+    const double maximumCirrusAltitudeMeters = std::max(minimumCirrusAltitudeMeters, 0.85 * 12.0 * scaleHeightMeters);
+    const float cirrusAltitudeMeters =
+        cirrusCoverage > 1.0e-4
+            ? static_cast<float>(std::clamp(std::max(0.95 * scaleHeightMeters, minimumCirrusAltitudeMeters),
+                                            minimumCirrusAltitudeMeters, maximumCirrusAltitudeMeters))
+            : 0.0f;
+    const float cirrusOpticalDepthPeak = cirrusCoverage > 1.0e-4 ? static_cast<float>(0.24 + 0.28 * steamWeight) : 0.0f;
+
     uniforms.rayleighOpticalDepthAndMieAsymmetry = glm::vec4{rayleighOpticalDepth, mieAsymmetry};
     uniforms.mieOpticalDepthAndMultiScatterWeight = glm::vec4{mieOpticalDepth, static_cast<float>(multiScatterWeight)};
     uniforms.absorptionOpticalDepthAndSkyIrradianceBoost =
@@ -179,6 +204,8 @@ namespace detail {
         glm::vec4{cloudBaseAltitudeMeters, cloudThicknessMeters, static_cast<float>(totalCloudCoverage),
                   cloudPeakExtinctionPerMeter};
     uniforms.cloudAlbedoAndPhaseAsymmetry = glm::vec4{cloudAlbedo, cloudPhaseAsymmetry};
+    uniforms.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry =
+        glm::vec4{cirrusAltitudeMeters, cirrusOpticalDepthPeak, static_cast<float>(cirrusCoverage), 0.78f};
     return uniforms;
 }
 
@@ -207,7 +234,7 @@ namespace detail {
         .rayleighOpticalDepthAndMieAsymmetry = {rayleigh, 0.78f},
         .mieOpticalDepthAndMultiScatterWeight = {0.0f, 0.0f, 0.0f, multiScatter},
         .absorptionOpticalDepthAndSkyIrradianceBoost =
-            {0.0f, 0.0f, 0.0f, std::clamp(0.08f * std::min(pressure, 1.0f) + 0.56f * multiScatter, 0.0f, 0.64f)},
+            {0.0f, 0.0f, 0.0f, std::clamp(0.08f * std::min(pressure, 1.0f) + 0.78f * multiScatter, 0.0f, 0.86f)},
         .multiScatterTintAndSurfaceSunTransmittance = {multiScatterTint,
                                                        std::clamp(std::exp(-meanOpticalDepth), 0.0f, 1.0f)},
     };

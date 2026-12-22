@@ -1,6 +1,6 @@
 #pragma once
 
-// Matches AtmosphericOpticalUniforms.hpp byte-for-byte (128 bytes).
+// Matches AtmosphericOpticalUniforms.hpp byte-for-byte (144 bytes).
 struct AtmosphericOpticalUniforms {
     // xyz: pressure & composition-scaled vertical Rayleigh optical depth RGB, w: Mie asymmetry g.
     float4 rayleighOpticalDepthAndMieAsymmetry;
@@ -18,4 +18,6 @@ struct AtmosphericOpticalUniforms {
     float4 cloudDeckAltitudeCoverageAndExtinction;
     // xyz: volumetric cloud linear scattering albedo RGB, w: cloud forward Henyey-Greenstein asymmetry g.
     float4 cloudAlbedoAndPhaseAsymmetry;
+    // x: high ice-cirrus altitude [m], y: normal optical depth peak, z: coverage [0, 1], w: forward phase asymmetry g.
+    float4 highCirrusAltitudeOpticalDepthCoverageAndAsymmetry;
 };

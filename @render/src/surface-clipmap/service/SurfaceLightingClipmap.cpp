@@ -1,4 +1,4 @@
-// Cohesive four-ring GPU lighting clipmap service (260 lines): manages 2D array texture storage, dirty-region
+// Cohesive four-ring GPU lighting clipmap service (~275 lines): manages 2D array texture storage, dirty-region
 // staging uploads, two-pass outgoing-radiance and indirect-GI compute bakes, and failed-submission rollback.
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
 
@@ -137,6 +137,7 @@ void SurfaceLightingClipmap::release() noexcept {
     }
     tracking_ = {};
     uniforms_ = {};
+    lastBakedSolarAtmosphericColor_ = {1.0f, 1.0f, 1.0f, 0.0f};
     hasBakedLighting_ = false;
     hasPendingGpuUpdate_ = false;
     lastUpdateMilliseconds_ = 0.0;
@@ -165,7 +166,8 @@ bool SurfaceLightingClipmap::update(SDL_GPUCommandBuffer* commands,
                                     const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
                                     const engine::surfaceExplorer::SurfaceRelief* relief,
                                     const glm::vec4& localSunDirectionAndIrradiance,
-                                    const glm::vec4& localMoonDirectionAndIrradiance, core::WorkQueue* workQueue) {
+                                    const glm::vec4& localMoonDirectionAndIrradiance, core::WorkQueue* workQueue,
+                                    const glm::vec4& solarAtmosphericColor) {
     if (device_ == nullptr || heightEmissionTexture_ == nullptr || outgoingRadiancePipeline_ == nullptr ||
         indirectLightingPipeline_ == nullptr || commands == nullptr) {
         return false;
@@ -198,10 +200,21 @@ bool SurfaceLightingClipmap::update(SDL_GPUCommandBuffer* commands,
         }
     }
 
+    const glm::vec4 sanitizedSolarAtmosphericColor =
+        (std::isfinite(solarAtmosphericColor.x) && std::isfinite(solarAtmosphericColor.y) &&
+         std::isfinite(solarAtmosphericColor.z))
+            ? glm::vec4{std::max(0.0f, solarAtmosphericColor.x), std::max(0.0f, solarAtmosphericColor.y),
+                        std::max(0.0f, solarAtmosphericColor.z), 0.0f}
+            : glm::vec4{1.0f, 1.0f, 1.0f, 0.0f};
+    const bool solarColorChanged =
+        localSunDirectionAndIrradiance.w > 1.0e-5f &&
+        glm::length(glm::vec3(lastBakedSolarAtmosphericColor_) - glm::vec3(sanitizedSolarAtmosphericColor)) >
+            celestialLightingChangeThreshold;
     const bool lightingChanged =
         !hasBakedLighting_ ||
         celestialVectorChanged(lastBakedSunDirectionAndIrradiance_, localSunDirectionAndIrradiance) ||
-        celestialVectorChanged(lastBakedMoonDirectionAndIrradiance_, localMoonDirectionAndIrradiance);
+        celestialVectorChanged(lastBakedMoonDirectionAndIrradiance_, localMoonDirectionAndIrradiance) ||
+        solarColorChanged;
     if (lightingChanged) {
         bakeRequired = true;
         highestDirtyRing = surfaceClipmapRingCount - 1U;
@@ -213,7 +226,7 @@ bool SurfaceLightingClipmap::update(SDL_GPUCommandBuffer* commands,
             heightRadianceTexture_,    indirectIrradianceTexture_, lightingDirectionTexture_, sampler_};
         if (!dispatchSurfaceClipmapUnifiedBake(commands, bakeResources, rings_, uniforms_, highestDirtyRing,
                                                radiusMeters, localSunDirectionAndIrradiance,
-                                               localMoonDirectionAndIrradiance)) {
+                                               localMoonDirectionAndIrradiance, sanitizedSolarAtmosphericColor)) {
             for (auto& ring : rings_) {
                 ring.initialized = false;
             }
@@ -223,6 +236,7 @@ bool SurfaceLightingClipmap::update(SDL_GPUCommandBuffer* commands,
         }
         lastBakedSunDirectionAndIrradiance_ = localSunDirectionAndIrradiance;
         lastBakedMoonDirectionAndIrradiance_ = localMoonDirectionAndIrradiance;
+        lastBakedSolarAtmosphericColor_ = sanitizedSolarAtmosphericColor;
         hasBakedLighting_ = true;
     }
     if (!updateResult.dirtyRectangles.empty() || bakeRequired) {

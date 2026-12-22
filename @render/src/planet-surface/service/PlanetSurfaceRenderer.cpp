@@ -1,4 +1,4 @@
-// Cohesive 3D planetary surface renderer (366 lines): owns chunk geometry caches, clipmap lighting updates,
+// Cohesive 3D planetary surface renderer (~385 lines): owns chunk geometry caches, clipmap lighting updates,
 // reversed-Z linear HDR surface/sky/volumetric-plume pass recording, and pre-AgX Jimenez (2014) optical bloom resolve.
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 
@@ -14,6 +14,7 @@
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
+#include "world/fn/ComputeSurfaceDirectSunTransmittance.hpp"
 #include "world/fn/PhysicalCameraExposure.hpp"
 
 #include <algorithm>
@@ -196,7 +197,23 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
                                options.daylightEnabled ? surface.solarIrradianceAndLightingOptions.x : 0.0f};
     const glm::vec4 clipmapMoon{glm::vec3(surface.localMoonDirectionAndIrradianceScale),
                                 options.daylightEnabled ? surface.localMoonDirectionAndIrradianceScale.w : 0.0f};
-    if (!surfaceClipmap_.update(commands, explorer, radiusMeters, relief, clipmapSun, clipmapMoon, workQueue_.get())) {
+    const glm::dvec3 localObserverVector(surface.localObserverAndSolarRadiusRadians);
+    const glm::dvec3 localSunVector(surface.localSunAndCellsPerSide);
+    const double localObserverLength = glm::length(localObserverVector);
+    const double localSunLength = glm::length(localSunVector);
+    const glm::vec4 clipmapSolarColor =
+        (options.daylightEnabled && options.surfaceAtmosphericPressureScale > 0.0f &&
+         surface.solarIrradianceAndLightingOptions.x > 0.0f && localObserverLength > 1.0e-12 &&
+         localSunLength > 1.0e-12)
+            ? computeSurfaceDirectSunTransmittanceRgb(
+                  (localObserverVector / localObserverLength) * std::max(radiusMeters, 1.0),
+                  localSunVector / localSunLength, radiusMeters,
+                  static_cast<double>(surface.solarIrradianceAndLightingOptions.w),
+                  options.surfaceAtmosphericPressureScale,
+                  static_cast<double>(surface.localObserverAndSolarRadiusRadians.w), surface.atmosphericOptics)
+            : glm::vec4{1.0f, 1.0f, 1.0f, 0.0f};
+    if (!surfaceClipmap_.update(commands, explorer, radiusMeters, relief, clipmapSun, clipmapMoon, workQueue_.get(),
+                                clipmapSolarColor)) {
         return false;
     }
     surface.surfaceClipmap = surfaceClipmap_.uniforms();

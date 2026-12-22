@@ -120,16 +120,32 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float verticalFaceContrast =
         lerp(1.0, lerp(0.70, 1.0, smoothstep(0.45, 0.95, upwardFacing)), closeRiserDetailWeight);
     const float effectiveAmbientOcclusion = lerp(0.18, 1.0, terrainSkyVisibility);
-    const float baseAmbientIrradiance =
-        (0.020 + 0.016 * upwardFacing) * verticalFaceContrast * effectiveAmbientOcclusion * (1.0 - 0.35 * roofOcclusion);
-    const float daylightSkyDomeIrradiance = daylightEnabled
-        ? (0.020 * horizonFraction * uniforms.solarIrradianceAndLightingOptions.x * effectiveAmbientOcclusion *
-           (1.0 - 0.50 * roofOcclusion))
-        : 0.0;
     const float atmospherePressureScale = uniforms.solarIrradianceAndLightingOptions.z;
-    const float directSunAtmosphericTransmittance =
-        atmospherePressureScale > 0.0 ? uniforms.atmosphericOptics.multiScatterTintAndSurfaceSunTransmittance.w : 1.0;
     const float solarElevationFactor = smoothstep(-0.14, 0.22, dot(radialUp, sunDirection)) * solarEclipseVisibility;
+    const float atmosphericPresence = smoothstep(0.0, 0.25, atmospherePressureScale);
+    // Keep airless vacuum and deep night ambient unchanged; under sunlit atmospheres, let physical spectral sky-dome
+    // irradiance carry the daylight ambient rather than washing out golden hour and twilight shadows with white fill.
+    const float atmosphericWhiteFloorScale =
+        daylightEnabled ? lerp(1.0, 0.22, atmosphericPresence * solarElevationFactor) : 1.0;
+    const float baseAmbientIrradiance =
+        (0.020 + 0.016 * upwardFacing) * verticalFaceContrast * effectiveAmbientOcclusion *
+        (1.0 - 0.35 * roofOcclusion) * atmosphericWhiteFloorScale;
+    const float daylightSkyDomeIrradiance = daylightEnabled
+        ? (0.020 * (1.0 - atmosphericPresence) * horizonFraction * uniforms.solarIrradianceAndLightingOptions.x *
+           effectiveAmbientOcclusion * (1.0 - 0.50 * roofOcclusion))
+        : 0.0;
+    const float3 surfacePointMeters = input.planetCenteredPosition * planetRadiusMeters;
+    float3 directSunTransmittance = float3(1.0, 1.0, 1.0);
+    float3 atmosphericSkyDomeTint = float3(0.0, 0.0, 0.0);
+    if (daylightEnabled && atmospherePressureScale > 0.0) {
+        const float horizonSkyVisibility = terrainSkyVisibility * terrainSkyVisibility * (1.0 - 0.80 * roofOcclusion);
+        evaluateSurfaceAtmosphericLighting(
+            surfacePointMeters, surfaceNormal, sunDirection, planetRadiusMeters,
+            uniforms.solarIrradianceAndLightingOptions.w, atmospherePressureScale,
+            uniforms.localObserverAndSolarRadiusRadians.w, uniforms.atmosphericOptics, horizonSkyVisibility,
+            directSunTransmittance, atmosphericSkyDomeTint
+        );
+    }
     const float3 thermalSkyDomeAmbient =
         (daylightEnabled && atmospherePressureScale > 0.0)
             ? (max(uniforms.atmosphericOptics.lowerBoundaryThermalRadianceAndFogExtinction.xyz, float3(0.0, 0.0, 0.0)) *
@@ -138,15 +154,15 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
             : float3(0.0, 0.0, 0.0);
     const float3 atmosphericSkyDomeBoost =
         (daylightEnabled && atmospherePressureScale > 0.0)
-            ? (uniforms.atmosphericOptics.multiScatterTintAndSurfaceSunTransmittance.xyz *
+            ? (atmosphericSkyDomeTint *
                    (uniforms.atmosphericOptics.absorptionOpticalDepthAndSkyIrradianceBoost.w * solarElevationFactor *
                     uniforms.solarIrradianceAndLightingOptions.x * effectiveAmbientOcclusion *
                     (1.0 - 0.50 * roofOcclusion)) +
                thermalSkyDomeAmbient)
             : float3(0.0, 0.0, 0.0);
     const float3 directAndSkyIrradiance = daylightEnabled
-        ? (float3(baseAmbientIrradiance + daylightSkyDomeIrradiance +
-                  1.15 * sunlight * directSunAtmosphericTransmittance * uniforms.solarIrradianceAndLightingOptions.x) +
+        ? (float3(baseAmbientIrradiance + daylightSkyDomeIrradiance) +
+           directSunTransmittance * (1.15 * sunlight * uniforms.solarIrradianceAndLightingOptions.x) +
            atmosphericSkyDomeBoost + directMoonIrradiance)
         : float3(baseAmbientIrradiance);
     const float3 flashlightIrradiance = evaluateSurfaceFlashlightIrradiance(
@@ -169,7 +185,6 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
 
     // Physical atmospheric aerial perspective (strictly 0.0 on airless Year-0 world).
     if (atmospherePressureScale > 0.0 && daylightEnabled) {
-        const float3 surfacePointMeters = input.planetCenteredPosition * planetRadiusMeters;
         const float3 viewOffsetMeters = surfacePointMeters - uniforms.localObserverAndSolarRadiusRadians.xyz;
         const float viewDistanceMeters = length(viewOffsetMeters);
         if (viewDistanceMeters > 1.0e-3) {
