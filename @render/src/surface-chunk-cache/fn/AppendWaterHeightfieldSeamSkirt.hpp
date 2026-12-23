@@ -214,8 +214,8 @@ inline void appendWaterHeightfieldClosureSkirts(
             const float secondWater = waterGrid.cornerHasKnownWaterElevation[secondPadded] != 0U
                                           ? waterGrid.waterSurfaceElevationsMeters[secondPadded]
                                           : secondSeabed;
-            const float firstTop = std::max(firstSeabed, firstWater);
-            const float secondTop = std::max(secondSeabed, secondWater);
+            const float firstTop = std::max(firstSeabed, firstWater - 0.01f);
+            const float secondTop = std::max(secondSeabed, secondWater - 0.01f);
             if (firstTop - firstSeabed <= 0.01f && secondTop - secondSeabed <= 0.01f) {
                 continue;
             }

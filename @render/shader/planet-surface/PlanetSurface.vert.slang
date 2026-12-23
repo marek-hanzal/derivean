@@ -112,7 +112,7 @@ PlanetSurfaceVertexOutput drawRegionalWall(uint vertexIdentifier, uint instanceI
         ? 0.0
         : evaluateSurfaceGeomorphFactor(length(continuousPoint - uniforms.eyeMetersAndRadius.xyz));
     float elevation = lerp(cornerElevations[vertexIndex], continuousElevation, morph);
-    if (edgeLengthMeters > spacingMeters * 1.01 && morph < 0.999) {
+    if (!permanentWaterClosureSkirt && edgeLengthMeters > spacingMeters * 1.01 && morph < 0.999) {
         const float3 referencePoint = projectElevatedRoof(chart, elevation, radius);
         const float distanceMeters = length(referencePoint - uniforms.eyeMetersAndRadius.xyz);
         const float chordSagMeters = (edgeLengthMeters * edgeLengthMeters) / (8.0 * radius);
