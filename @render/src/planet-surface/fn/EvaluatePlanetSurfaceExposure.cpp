@@ -21,13 +21,12 @@ constexpr double horizontalMeteringHalfSpan = 0.90;
 constexpr double peripheralFieldOfViewMultiplier = 1.55;
 constexpr double maximumVerticalMeteringHalfAngleRadians = 1.25;
 
-} // namespace
-
-float evaluatePlanetSurfaceCameraExposure(
+[[nodiscard]] float evaluatePlanetSurfaceCameraExposureInternal(
     const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceExplorerView& view,
     const glm::dvec3& viewUp, double planetRadiusMeters, float tangentHalfFieldOfView, float aspectRatio,
     const SpaceSkyLayout& skyLayout, const engine::surfaceExplorer::SurfaceRelief* relief,
-    const PlanetSurfaceDrawOptions& options, core::WorkQueue* workQueue) noexcept {
+    const PlanetSurfaceDrawOptions& options, core::WorkQueue* workQueue, float& maximumExposureScaleOut) noexcept {
+    maximumExposureScaleOut = nominalCameraExposureScale;
     if (relief == nullptr || !(planetRadiusMeters > 0.0) || !(tangentHalfFieldOfView > 0.0f) || !(aspectRatio > 0.0f)) {
         return nominalCameraExposureScale;
     }
@@ -152,7 +151,21 @@ float evaluatePlanetSurfaceCameraExposure(
     }
 
     const double meteredLinearLuminance = totalWeight > 0.0 ? (weightedLuminanceSum / totalWeight) : 0.0;
-    return computePhysicalAutoExposureScale(meteredLinearLuminance);
+    maximumExposureScaleOut = atmosphereProbe.maximumCameraExposureScale;
+    return computePhysicalAutoExposureScale(meteredLinearLuminance, atmosphereProbe.maximumCameraExposureScale);
+}
+
+} // namespace
+
+float evaluatePlanetSurfaceCameraExposure(
+    const engine::surfaceExplorer::SurfaceExplorer& explorer, const engine::surfaceExplorer::SurfaceExplorerView& view,
+    const glm::dvec3& viewUp, double planetRadiusMeters, float tangentHalfFieldOfView, float aspectRatio,
+    const SpaceSkyLayout& skyLayout, const engine::surfaceExplorer::SurfaceRelief* relief,
+    const PlanetSurfaceDrawOptions& options, core::WorkQueue* workQueue) noexcept {
+    float unusedMaximumExposureScale = nominalCameraExposureScale;
+    return evaluatePlanetSurfaceCameraExposureInternal(explorer, view, viewUp, planetRadiusMeters,
+                                                       tangentHalfFieldOfView, aspectRatio, skyLayout, relief, options,
+                                                       workQueue, unusedMaximumExposureScale);
 }
 
 float resolveAdaptedPlanetSurfaceCameraExposure(
@@ -161,9 +174,10 @@ float resolveAdaptedPlanetSurfaceCameraExposure(
     float tangentHalfFieldOfView, float aspectRatio, const SpaceSkyLayout& skyLayout,
     const engine::surfaceExplorer::SurfaceRelief* relief, const PlanetSurfaceDrawOptions& options,
     double frameDeltaSeconds, float& targetExposureScaleOut, core::WorkQueue* workQueue) noexcept {
-    targetExposureScaleOut =
-        evaluatePlanetSurfaceCameraExposure(explorer, view, viewUp, planetRadiusMeters, tangentHalfFieldOfView,
-                                            aspectRatio, skyLayout, relief, options, workQueue);
+    float maximumExposureScale = nominalCameraExposureScale;
+    targetExposureScaleOut = evaluatePlanetSurfaceCameraExposureInternal(
+        explorer, view, viewUp, planetRadiusMeters, tangentHalfFieldOfView, aspectRatio, skyLayout, relief, options,
+        workQueue, maximumExposureScale);
     const glm::dvec3 observerFromCenter = view.eyeMeters + glm::dvec3{0.0, planetRadiusMeters, 0.0};
     const double observerRadiusMeters = glm::length(observerFromCenter);
     const glm::dvec3 observerWorldPositionMeters =
@@ -175,7 +189,8 @@ float resolveAdaptedPlanetSurfaceCameraExposure(
     const std::uint64_t sourceMatterRevision = relief != nullptr ? relief->sourceMatterRevision : 0U;
     return advanceAdaptedCameraExposureScale(adaptationState, targetExposureScaleOut, frameDeltaSeconds,
                                              sourceRunIdentity, sourceMatterRevision, observerWorldPositionMeters,
-                                             options.daylightEnabled);
+                                             options.daylightEnabled,
+                                             defaultCameraExposureAdaptationTimeConstantSeconds, maximumExposureScale);
 }
 
 } // namespace derivean::render::world

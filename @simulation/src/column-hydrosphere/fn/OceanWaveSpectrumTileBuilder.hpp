@@ -1,0 +1,103 @@
+#pragma once
+
+#include "column-hydrosphere/constant/OceanWindWaveConstants.hpp"
+#include "column-hydrosphere/fn/EvaluateJonswapSeaStateLaws.hpp"
+#include "column-hydrosphere/fn/OceanWaveFourierTransform.hpp"
+#include "column-hydrosphere/fn/OceanWaveSpectralBasis.hpp"
+#include "column-hydrosphere/fn/OceanWaveSpectralSynthesis.hpp"
+#include "math/fn/Smoothstep.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <span>
+
+namespace derivean::simulation::columnHydrosphere::detail {
+
+inline constexpr double hasselmannBreakpointRatio = 1.05;
+inline constexpr double minimumSpreadingExponent = 1.5;
+inline constexpr double maximumSpreadingExponent = 16.0;
+
+[[nodiscard]] inline double computeHasselmannDirectionalSpreadingExponent(double frequencyRatio) noexcept {
+    if (!std::isfinite(frequencyRatio) || !(frequencyRatio > 0.0)) {
+        return minimumSpreadingExponent;
+    }
+    const double rawExponent = frequencyRatio < hasselmannBreakpointRatio ? (6.97 * std::pow(frequencyRatio, 4.06))
+                                                                          : (9.77 * std::pow(frequencyRatio, -2.33));
+    return std::clamp(rawExponent, minimumSpreadingExponent, maximumSpreadingExponent);
+}
+
+[[nodiscard]] inline double computeCosineSpreadingNormalization(double spreadingExponent) noexcept {
+    constexpr double inverseTwoRootPi = 0.28209479177387814; // 1 / (2 * sqrt(pi))
+    const double clampedExponent = std::clamp(spreadingExponent, 0.5, 32.0);
+    return inverseTwoRootPi * std::exp(std::lgamma(clampedExponent + 1.0) - std::lgamma(clampedExponent + 0.5));
+}
+
+// Synthesizes a single scale's unit-variance one-sided analytic wave field (Re = eta, Im = Hilbert conjugate).
+// Restricting nonzero Fourier modes strictly to the forward wind hemisphere k . w > 0 ensures Z(k) * Z(-k) == 0
+// identically, yielding exact zero spatial mean for both eta and Stokes 2nd-order (eta^2 - hilbert^2).
+inline void synthesizeSingleOceanWaveScaleGrid(std::span<const OceanWaveSpectralModeGeometry> activeModes,
+                                               std::span<const OceanWaveComplexSample> gaussianDraws,
+                                               double inverseRootPeakWavenumber, double windCosine, double windSine,
+                                               double scaledElapsedTimeRootMeters, OceanWaveComplexGrid& gridOut,
+                                               bool& populatedOut) noexcept {
+    gridOut.fill(OceanWaveComplexSample{});
+    double totalModalSquaredMagnitude = 0.0;
+    for (std::size_t modeIndex = 0U; modeIndex < activeModes.size(); ++modeIndex) {
+        const OceanWaveSpectralModeGeometry& mode = activeModes[modeIndex];
+        const double cosineDeltaAngle = static_cast<double>(mode.unitDirectionHorizontal) * windCosine +
+                                        static_cast<double>(mode.unitDirectionVertical) * windSine;
+        if (!(cosineDeltaAngle > 0.0)) {
+            continue;
+        }
+        const double forwardHemisphereWindow = math::evaluateSmoothStep(0.0, 0.15, cosineDeltaAngle);
+        const double frequencyRatio = static_cast<double>(mode.rootWavenumber) * inverseRootPeakWavenumber;
+        const double jonswapShape = evaluateJonswapSpectralShape(frequencyRatio, 1.0, jonswapPeakEnhancementGamma);
+        if (!(jonswapShape > 1.0e-18)) {
+            continue;
+        }
+        const double spreadingExponent = computeHasselmannDirectionalSpreadingExponent(frequencyRatio);
+        const double spreadingNormalization = computeCosineSpreadingNormalization(spreadingExponent);
+        const double halfCosineSquared = std::clamp(0.5 * (1.0 + cosineDeltaAngle), 0.0, 1.0);
+        const double directionalDensity =
+            spreadingNormalization * std::pow(halfCosineSquared, spreadingExponent) * forwardHemisphereWindow;
+        const double spectralEnergy =
+            static_cast<double>(mode.spectralJacobianWeight) * jonswapShape * directionalDensity;
+        if (!(spectralEnergy > 1.0e-22)) {
+            continue;
+        }
+
+        const double amplitudeScale = std::sqrt(spectralEnergy);
+        const OceanWaveComplexSample& draw = gaussianDraws[modeIndex];
+        const double baseReal = amplitudeScale * static_cast<double>(draw.realPart);
+        const double baseImaginary = amplitudeScale * static_cast<double>(draw.imaginaryPart);
+        totalModalSquaredMagnitude += baseReal * baseReal + baseImaginary * baseImaginary;
+
+        // Modular double-precision phase reduction prevents precision loss at large elapsed simulation times.
+        const double phaseRadians =
+            reduceWavePhaseRadians(-static_cast<double>(mode.rootWavenumber) * scaledElapsedTimeRootMeters);
+        const double phaseCosine = std::cos(phaseRadians);
+        const double phaseSine = std::sin(phaseRadians);
+        gridOut[mode.gridFlatIndex] = OceanWaveComplexSample{
+            static_cast<float>(baseReal * phaseCosine - baseImaginary * phaseSine),
+            static_cast<float>(baseReal * phaseSine + baseImaginary * phaseCosine),
+        };
+    }
+
+    if (!(totalModalSquaredMagnitude > 1.0e-24)) {
+        populatedOut = false;
+        return;
+    }
+    // Parseval identity for one-sided analytic signal: Var(Re) == Var(Im) == 0.5 * sum |Z(k)|^2 -> scale by sqrt(2 /
+    // sum).
+    const float normalizationScale = static_cast<float>(std::sqrt(2.0 / totalModalSquaredMagnitude));
+    for (const OceanWaveSpectralModeGeometry& mode : activeModes) {
+        OceanWaveComplexSample& sample = gridOut[mode.gridFlatIndex];
+        sample.realPart *= normalizationScale;
+        sample.imaginaryPart *= normalizationScale;
+    }
+    computeInverseFastFourierTransformTwoDimensional64(gridOut);
+    populatedOut = true;
+}
+
+} // namespace derivean::simulation::columnHydrosphere::detail

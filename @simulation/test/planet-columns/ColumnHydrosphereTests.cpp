@@ -968,10 +968,23 @@ int runColumnHydrosphereCoreTests() {
                             polarFreeboard, afterFreezeCrustEnergy - beforeFreezeCrustEnergy,
                             afterThawCrustEnergy - beforeThawCrustEnergy);
             }
+            const double expectedSeawaterDraftRatio = columnHydrosphere::seaIceDensityKilogramsPerCubicMeter /
+                                                      columnHydrosphere::referenceSeawaterDensityKilogramsPerCubicMeter;
+            const double expectedSeawaterFreeboardRatio = 1.0 - expectedSeawaterDraftRatio;
+            const double referenceFloeFreeboardMeters = columnHydrosphere::computeSeaIceFreeboardMeters(
+                1.6 * grid.cellAreasSquareMeters[polarWetCell] * columnHydrosphere::seaIceDensityKilogramsPerCubicMeter,
+                grid.cellAreasSquareMeters[polarWetCell]);
             requireSimulationCondition(
                 failures,
                 freezeVerified.has_value() && thawVerified.has_value() && frozenPolarIceFraction == 1.0 &&
                     frozenPolarIceMass > 0.0 && polarIceThickness > 1.5 && polarIceThickness < 10.0 &&
+                    std::abs(columnHydrosphere::referenceSeawaterDensityKilogramsPerCubicMeter - 1025.0) < 1.0e-12 &&
+                    std::abs(columnHydrosphere::archimedesSeaIceDraftRatio - expectedSeawaterDraftRatio) < 1.0e-15 &&
+                    std::abs(columnHydrosphere::archimedesSeaIceFreeboardRatio - expectedSeawaterFreeboardRatio) <
+                        1.0e-15 &&
+                    columnHydrosphere::archimedesSeaIceFreeboardRatio > 0.105 &&
+                    columnHydrosphere::archimedesSeaIceFreeboardRatio < 0.106 &&
+                    std::abs(referenceFloeFreeboardMeters - 1.6 * expectedSeawaterFreeboardRatio) < 1.0e-12 &&
                     std::abs(polarFreeboard - polarIceThickness * columnHydrosphere::archimedesSeaIceFreeboardRatio) <
                         1.0e-12 &&
                     frozenEquatorialIceFraction == 0.0 && frozenEquatorialIceMass == 0.0 &&
@@ -987,9 +1000,9 @@ int runColumnHydrosphereCoreTests() {
                         1.0e-7 * expectedFusionEnergy &&
                     std::abs((afterThawCrustEnergy - beforeThawCrustEnergy) + expectedFusionEnergy) <=
                         1.0e-6 * expectedFusionEnergy,
-                "Sea ice freezes polar oceans to Maykut-Untersteiner thickness with exact Archimedes freeboard, keeps "
-                "equatorial oceans liquid and dry freezing basins at exact 0.0 kg ice, and conserves exact Feistel & "
-                "Wagner (2006) fusion latent heat across freeze and thaw");
+                "Sea ice freezes polar oceans to Maykut-Untersteiner thickness with exact seawater Archimedes "
+                "freeboard (~10.57%), keeps equatorial oceans liquid and dry freezing basins at exact 0.0 kg ice, and "
+                "conserves exact Feistel & Wagner (2006) fusion latent heat across freeze and thaw");
         }
     }
 

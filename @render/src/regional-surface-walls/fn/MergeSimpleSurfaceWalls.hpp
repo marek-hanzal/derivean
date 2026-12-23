@@ -1,8 +1,11 @@
 #pragma once
 
 #include "regional-surface-geometry/schema/SampledSurfaceCell.hpp"
+#include "regional-surface-walls/fn/WaterBoundaryWallHelpers.hpp"
 #include "regional-surface-walls/schema/SurfaceChunkContinuousGrid.hpp"
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <glm/vec2.hpp>
 #include <glm/vec4.hpp>
@@ -34,6 +37,15 @@ inline constexpr float maximumMergedWallTemperatureSpanKelvin = 1.0f;
 void flushActiveWallStrip(std::vector<glm::vec4>& destination, glm::vec4 chunk, glm::ivec2 lineOrigin,
                           glm::ivec2 lineTangent, ActiveWallStrip& strip,
                           const SurfaceChunkContinuousGrid* continuousGrid = nullptr);
+
+template <std::size_t stripCount>
+inline void flushWallStripArray(std::vector<glm::vec4>& destination, glm::vec4 chunk, glm::ivec2 lineOrigin,
+                                glm::ivec2 lineTangent, std::array<ActiveWallStrip, stripCount>& strips,
+                                const SurfaceChunkContinuousGrid* continuousGrid = nullptr) {
+    for (auto& strip : strips) {
+        flushActiveWallStrip(destination, chunk, lineOrigin, lineTangent, strip, continuousGrid);
+    }
+}
 
 void appendGreedySimpleInteriorSurfaceWalls(std::vector<glm::vec4>& destination, glm::vec4 chunk,
                                             const SampledChunkCells& cells, int maximumMergedCells,

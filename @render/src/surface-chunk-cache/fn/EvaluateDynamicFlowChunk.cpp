@@ -1,24 +1,18 @@
 #include "surface-chunk-cache/fn/EvaluateDynamicFlowChunk.hpp"
 
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
-#include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
 #include "regional-surface-walls/fn/MergeRegionalSurfaceWalls.hpp"
-#include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
-#include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
 #include "surface-chunk-cache/fn/EvaluateDynamicHeightfieldChunk.hpp"
-#include "surface-chunk-cache/fn/PlanSurfaceChunkSampling.hpp"
+#include "surface-chunk-cache/fn/SampleDynamicChunkBaseCell.hpp"
 #include "surface-chunk-cache/fn/SampleDynamicFlowCell.hpp"
 #include "surface-chunk-cache/fn/TrackDynamicWaterChunkBounds.hpp"
 #include "surface-chunk-cache/schema/SurfaceChunkBorderLine.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/PrepareChartRegionImpactCraters.hpp"
-#include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 
-#include <algorithm>
-#include <array>
 #include <cstddef>
 #include <cstdint>
 
@@ -63,66 +57,13 @@ void buildDynamicChunkBase(CachedDynamicChunkBase& baseOutput, glm::vec4 chunk, 
     const SingleDelaunayTriangleRegion* activeSingleTriangle =
         singleTriangleRegion.valid ? &singleTriangleRegion : nullptr;
 
-    const auto sampleStaticBase = [&](glm::dvec2 centerCell, bool includeDepositedBolideVoxels, bool elevationOnly,
-                                      double& elevationOut, SampledSurfaceCell& cellOut,
-                                      DynamicFlowCellTemplate& templateOut) {
-        const glm::dvec3 direction =
-            computeSurfaceChartDirection(explorer, origin + centerCell * spacingMeters, radiusMeters);
-        float blendBaseTemperature = 0.0f;
-        float blendBaseMoltenBulkTemperature = 0.0f;
-        engine::surfaceExplorer::ImpactCraterOpticalState craterOpticalState{};
-        engine::surfaceExplorer::OceanAndSeaIceSurfaceDecomposition oceanSurfaceDecomposition{};
-        if (planetary != nullptr) {
-            const auto sample =
-                samplePlanetarySurfaceWithHint(*planetary, direction, hintTriangleIndex, &elevationOut, nullptr,
-                                               activeRegionalCraters, elevationOnly, activeSingleTriangle);
-            blendBaseTemperature = sample.surfaceTemperatureKelvin;
-            blendBaseMoltenBulkTemperature =
-                static_cast<float>(resolvePlanetarySampleMoltenBulkTemperatureKelvin(sample, &localFlow));
-            craterOpticalState = sample.impactCraterOptical;
-            oceanSurfaceDecomposition = sample.oceanSurfaceDecomposition;
-            cellOut = {sample.column, sample.surfaceTemperatureKelvin, sample.matteAlbedoRgb,
-                       packSurfaceMatteAlbedoToSafeFloat(sample.matteAlbedoRgb),
-                       makeStratigraphicWallProfile(sample.stratigraphy)};
-        } else {
-            elevationOut = surfaceVoxelColumnElevationMeters(relief.reference);
-            cellOut = {relief.reference, 0.0f, defaultMatteSurfaceAlbedoRgb,
-                       packSurfaceMatteAlbedoToSafeFloat(defaultMatteSurfaceAlbedoRgb)};
-        }
-        if (relief.liveBolideCraters &&
-            engine::surfaceBolides::hasActiveLiveBolideCraters(relief.liveBolideCraters.get())) {
-            float craterTemperatureKelvin = cellOut.surfaceTemperatureKelvin;
-            glm::vec3 craterAlbedoRgb = cellOut.matteAlbedoRgb;
-            if (engine::surfaceBolides::applyLiveBolideCraterLedgerOverlay(
-                    *relief.liveBolideCraters, direction, elevationOut, craterTemperatureKelvin, craterAlbedoRgb,
-                    includeDepositedBolideVoxels, &craterOpticalState)) {
-                blendBaseTemperature = craterTemperatureKelvin;
-                cellOut.column = makeSurfaceVoxelColumn(elevationOut);
-                cellOut.surfaceTemperatureKelvin = craterTemperatureKelvin;
-                cellOut.matteAlbedoRgb = craterAlbedoRgb;
-                cellOut.packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(craterAlbedoRgb);
-                cellOut.stratigraphy = StratigraphicWallProfile{};
-            }
-        }
-        if (relief.liveSeismicEdits &&
-            engine::seismicMechanics::hasActiveLiveSeismicEdits(relief.liveSeismicEdits.get())) {
-            float seismicTemperatureKelvin = cellOut.surfaceTemperatureKelvin;
-            glm::vec3 seismicAlbedoRgb = cellOut.matteAlbedoRgb;
-            if (engine::seismicMechanics::applyLiveSeismicLedgerOverlay(
-                    *relief.liveSeismicEdits, direction, elevationOut, seismicTemperatureKelvin, seismicAlbedoRgb,
-                    includeDepositedBolideVoxels)) {
-                blendBaseTemperature = seismicTemperatureKelvin;
-                cellOut.column = makeSurfaceVoxelColumn(elevationOut);
-                cellOut.surfaceTemperatureKelvin = seismicTemperatureKelvin;
-                cellOut.matteAlbedoRgb = seismicAlbedoRgb;
-                cellOut.packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(seismicAlbedoRgb);
-                cellOut.stratigraphy = StratigraphicWallProfile{};
-            }
-        }
-        templateOut = buildDynamicFlowCellTemplate(localFlow, direction, elevationOut, blendBaseTemperature,
-                                                   cellOut.matteAlbedoRgb, baseOutput.hasAnyBlendedCell);
-        templateOut.baseMoltenBulkTemperatureKelvin = blendBaseMoltenBulkTemperature;
-        templateOut.oceanSurfaceDecomposition = oceanSurfaceDecomposition;
+    const auto sampleBase = [&](glm::dvec2 centerCell, bool includeDepositedBolideVoxels, bool elevationOnly,
+                                double& elevationOut, SampledSurfaceCell& cellOut,
+                                DynamicFlowCellTemplate& templateOut) noexcept {
+        sampleDynamicChunkBaseCell(relief, planetary, localFlow, explorer, radiusMeters, origin, spacingMeters,
+                                   centerCell, includeDepositedBolideVoxels, elevationOnly, hintTriangleIndex,
+                                   activeRegionalCraters, activeSingleTriangle, baseOutput.hasAnyBlendedCell,
+                                   elevationOut, cellOut, templateOut);
     };
 
     constexpr std::size_t sideCells = static_cast<std::size_t>(cellsPerSide);
@@ -130,16 +71,18 @@ void buildDynamicChunkBase(CachedDynamicChunkBase& baseOutput, glm::vec4 chunk, 
         const std::size_t column = cellIndex % sideCells;
         const std::size_t row = cellIndex / sideCells;
         double continuousElevation = 0.0;
-        sampleStaticBase(glm::dvec2{static_cast<double>(column), static_cast<double>(row)} + 0.5, true, false,
-                         continuousElevation, baseOutput.baseCells[cellIndex], baseOutput.interiorTemplates[cellIndex]);
+        sampleBase(glm::dvec2{static_cast<double>(column), static_cast<double>(row)} + 0.5, true, false,
+                   continuousElevation, baseOutput.baseCells[cellIndex], baseOutput.interiorTemplates[cellIndex]);
     }
-    for (std::size_t row = 0U; row < heightfieldVerticesPerSide; ++row) {
-        for (std::size_t column = 0U; column < heightfieldVerticesPerSide; ++column) {
-            const std::size_t cornerIndex = row * heightfieldVerticesPerSide + column;
+    for (std::size_t paddedRow = 0U; paddedRow < heightfieldPaddedVerticesPerSide; ++paddedRow) {
+        const int gridRow = static_cast<int>(paddedRow) - 1;
+        for (std::size_t paddedColumn = 0U; paddedColumn < heightfieldPaddedVerticesPerSide; ++paddedColumn) {
+            const int gridColumn = static_cast<int>(paddedColumn) - 1;
+            const std::size_t cornerIndex = paddedRow * heightfieldPaddedVerticesPerSide + paddedColumn;
             double continuousElevation = 0.0;
             SampledSurfaceCell unusedCornerCell{};
-            sampleStaticBase(glm::dvec2{static_cast<double>(column), static_cast<double>(row)}, false, true,
-                             continuousElevation, unusedCornerCell, baseOutput.cornerTemplates[cornerIndex]);
+            sampleBase(glm::dvec2{static_cast<double>(gridColumn), static_cast<double>(gridRow)}, false, true,
+                       continuousElevation, unusedCornerCell, baseOutput.cornerTemplates[cornerIndex]);
         }
     }
 
@@ -159,7 +102,7 @@ void buildDynamicChunkBase(CachedDynamicChunkBase& baseOutput, glm::vec4 chunk, 
                                                                                       descriptor.outwardDirection);
             DynamicFlowBorderTemplate borderEntry{};
             double continuousElevation = 0.0;
-            sampleStaticBase(center, true, false, continuousElevation, borderEntry.baseCell, borderEntry.flowTemplate);
+            sampleBase(center, true, false, continuousElevation, borderEntry.baseCell, borderEntry.flowTemplate);
             baseOutput.borderTemplates.push_back(borderEntry);
         }
     }
@@ -226,8 +169,8 @@ void bakeDynamicFlowChunkFromBase(CachedSurfaceChunkGeometry& output, const Cach
 
     SurfaceChunkContinuousGrid continuousGrid{};
     continuousGrid.spacingMeters = base.chunk.z / static_cast<float>(cellsPerSide);
-    constexpr std::size_t cornerCount = heightfieldVerticesPerSide * heightfieldVerticesPerSide;
-    for (std::size_t cornerIndex = 0U; cornerIndex < cornerCount; ++cornerIndex) {
+    constexpr std::size_t paddedCornerCount = heightfieldPaddedVerticesPerSide * heightfieldPaddedVerticesPerSide;
+    for (std::size_t cornerIndex = 0U; cornerIndex < paddedCornerCount; ++cornerIndex) {
         continuousGrid.cornerElevationsMeters[cornerIndex] =
             evaluateDynamicFlowCornerElevationMeters(localFlow, base.cornerTemplates[cornerIndex]);
     }

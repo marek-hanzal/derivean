@@ -102,36 +102,48 @@ void bakeSampledSurfaceChunk(CachedSurfaceChunkGeometry& output, glm::vec4 chunk
     const float firstPackedAlbedo = firstCell.packedMatteAlbedo != 0.0f
                                         ? firstCell.packedMatteAlbedo
                                         : packSurfaceMatteAlbedoToSafeFloat(firstCell.matteAlbedoRgb);
+    const bool firstContinuousWater = isPackedSurfaceContinuousLiquidWaterMesh(firstPackedAlbedo);
     const float firstRoofElevation = static_cast<float>(surfaceVoxelColumnElevationMeters(firstCell.column));
     bool uniformTopLayer = true;
     bool uniformRoof = true;
+    bool hasMixedContinuousWaterBoundary = false;
     for (std::size_t cellIndex = 0U; cellIndex < cells.size(); ++cellIndex) {
         const auto& cell = cells[cellIndex];
         if (hasSurfaceGap(cell.column)) {
             appendGapRecord(output.gapWords, chunk, cellIndex, cell);
         }
+        const float packed = cell.packedMatteAlbedo != 0.0f ? cell.packedMatteAlbedo
+                                                            : packSurfaceMatteAlbedoToSafeFloat(cell.matteAlbedoRgb);
+        if (isPackedSurfaceContinuousLiquidWaterMesh(packed) != firstContinuousWater) {
+            hasMixedContinuousWaterBoundary = true;
+        }
         if (cell.column.topLayer != firstCell.column.topLayer) {
             uniformTopLayer = false;
             uniformRoof = false;
-        } else if (uniformRoof) {
-            const float packed = cell.packedMatteAlbedo != 0.0f
-                                     ? cell.packedMatteAlbedo
-                                     : packSurfaceMatteAlbedoToSafeFloat(cell.matteAlbedoRgb);
-            if (std::abs(cell.surfaceTemperatureKelvin - firstCell.surfaceTemperatureKelvin) > 0.5f ||
-                packed != firstPackedAlbedo) {
-                uniformRoof = false;
-            }
+        } else if (uniformRoof &&
+                   (std::abs(cell.surfaceTemperatureKelvin - firstCell.surfaceTemperatureKelvin) > 0.5f ||
+                    packed != firstPackedAlbedo)) {
+            uniformRoof = false;
         }
     }
 
-    // Do not downgrade gentle sloped fine chunks to flat Uniform records when continuous corners tilt away
-    // from the quantized plane; otherwise distance geomorphing would leave flat patches at the heightfield seam.
+    // Do not downgrade gentle sloped fine chunks to flat Uniform records when continuous corners (including the 1-cell
+    // ghost halo on continuous liquid water) tilt away from the quantized plane; otherwise distance geomorphing or
+    // central-difference border normals would break parity across shared edges.
     if (uniformRoof && continuousGrid != nullptr) {
-        constexpr std::size_t cornerCount = heightfieldVerticesPerSide * heightfieldVerticesPerSide;
-        for (std::size_t cornerIndex = 0U; cornerIndex < cornerCount; ++cornerIndex) {
-            if (std::abs(continuousGrid->cornerElevationsMeters[cornerIndex] - firstRoofElevation) > 0.001f) {
-                uniformRoof = false;
-                break;
+        for (int row = -1; row <= cellsPerSide + 1 && uniformRoof; ++row) {
+            const bool interiorRow = row >= 0 && row <= cellsPerSide;
+            for (int column = -1; column <= cellsPerSide + 1; ++column) {
+                const bool interiorColumn = column >= 0 && column <= cellsPerSide;
+                const bool inspectCorner =
+                    firstContinuousWater ? (interiorRow || interiorColumn) : (interiorRow && interiorColumn);
+                if (!inspectCorner) {
+                    continue;
+                }
+                if (std::abs(continuousGrid->readCornerElevationMeters({column, row}) - firstRoofElevation) > 0.001f) {
+                    uniformRoof = false;
+                    break;
+                }
             }
         }
     }
@@ -167,7 +179,7 @@ void bakeSampledSurfaceChunk(CachedSurfaceChunkGeometry& output, glm::vec4 chunk
                 : SurfaceChunkContinuousGrid{};
         const auto& cornerElevations =
             continuousGrid != nullptr ? continuousGrid->cornerElevationsMeters : synthesizedGrid.cornerElevationsMeters;
-        for (std::size_t wordIndex = 0U; wordIndex < heightfieldVertexAttributeWords; ++wordIndex) {
+        for (std::size_t wordIndex = 0U; wordIndex < heightfieldPaddedElevationWords; ++wordIndex) {
             const std::size_t base = wordIndex * 4U;
             output.mixedRoofWords.emplace_back(cornerElevations[base], cornerElevations[base + 1U],
                                                cornerElevations[base + 2U], cornerElevations[base + 3U]);
@@ -175,7 +187,7 @@ void bakeSampledSurfaceChunk(CachedSurfaceChunkGeometry& output, glm::vec4 chunk
     }
 
     const bool hasAnyGap = !output.gapWords.empty();
-    if (!uniformTopLayer || hasAnyGap) {
+    if (!uniformTopLayer || hasAnyGap || hasMixedContinuousWaterBoundary) {
         appendGreedyInteriorSurfaceWalls(output.wallWords, chunk, cells, planetRadiusMeters, hasAnyGap, continuousGrid);
     }
     for (std::size_t sideIndex = 0U; sideIndex < surfaceBorderSideDescriptors.size(); ++sideIndex) {

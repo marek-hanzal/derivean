@@ -68,7 +68,9 @@ void bakeMissingStaticSurfaceChunks(std::span<const glm::vec4> missingChunks,
                 planetary != nullptr ? engine::surfaceExplorer::readPlanetaryCellTemperatureKelvin(*planetary, 0U)
                                      : 0.0f,
             .matteAlbedoRgb = uniformAlbedo,
-            .packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(uniformAlbedo),
+            .packedMatteAlbedo =
+                packSurfaceMatteAlbedoToSafeFloat(uniformAlbedo, computeUniformPlanetaryLiquidWaterFraction(planetary),
+                                                  computeUniformPlanetaryContinuousWaterMeshFlag(planetary)),
         };
         for (std::size_t index = 0U; index < missingChunks.size(); ++index) {
             bakeUniformSurfaceChunk(builtChunksOut[index], missingChunks[index], uniformCell);

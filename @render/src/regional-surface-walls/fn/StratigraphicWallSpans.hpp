@@ -76,14 +76,39 @@ struct ExposedWallSpan {
 
 template <typename Callback>
 inline void forEachExposedStratigraphicSpan(const SampledSurfaceCell& rock, const SampledSurfaceCell& neighbor,
-                                            Callback&& callback) {
-    if (rock.column == neighbor.column) {
+                                            Callback&& callback,
+                                            const SurfaceChunkContinuousGrid* continuousGrid = nullptr,
+                                            glm::ivec2 firstVertex = {}, glm::ivec2 secondVertex = {}) {
+    const bool rockContinuousWater = isSurfaceCellContinuousLiquidWater(rock);
+    const bool neighborContinuousWater = isSurfaceCellContinuousLiquidWater(neighbor);
+    if (rockContinuousWater && neighborContinuousWater) {
+        return;
+    }
+    const float rockTopMeters =
+        static_cast<float>(rock.column.topLayer * engine::surfaceExplorer::surfaceVoxelHeightMeters);
+    const bool continuousDipsBelowRock =
+        continuousGrid != nullptr &&
+        std::min(continuousGrid->readCornerElevationMeters(firstVertex),
+                 continuousGrid->readCornerElevationMeters(secondVertex)) < rockTopMeters - 1.0e-3f;
+    const bool extendAgainstWater = !rockContinuousWater && neighborContinuousWater &&
+                                    (rock.column.topLayer >= neighbor.column.topLayer || continuousDipsBelowRock);
+    engine::surfaceExplorer::SurfaceVoxelColumn effectiveNeighborColumn = neighbor.column;
+    if (extendAgainstWater) {
+        const std::int32_t extendedBottomLayer = computeWaterBoundaryBottomLayer(
+            std::min(rock.column.topLayer, neighbor.column.topLayer), continuousGrid, firstVertex, secondVertex);
+        effectiveNeighborColumn.topLayer = extendedBottomLayer;
+        if (effectiveNeighborColumn.ceilingLayer > extendedBottomLayer) {
+            effectiveNeighborColumn.ceilingLayer = extendedBottomLayer;
+        }
+    }
+    if (rock.column == effectiveNeighborColumn) {
         return;
     }
     engine::surfaceExplorer::forEachExposedSurfaceWall(
-        rock.column, neighbor.column, [&](std::int32_t bottom, std::int32_t top) {
-            const bool cavity = engine::surfaceExplorer::hasSurfaceGap(neighbor.column) &&
-                                bottom >= neighbor.column.floorLayer && top <= neighbor.column.ceilingLayer;
+        rock.column, effectiveNeighborColumn, [&](std::int32_t bottom, std::int32_t top) {
+            const bool cavity = engine::surfaceExplorer::hasSurfaceGap(effectiveNeighborColumn) &&
+                                bottom >= effectiveNeighborColumn.floorLayer &&
+                                top <= effectiveNeighborColumn.ceilingLayer;
             forEachStratigraphicWallBand(rock, bottom, top,
                                          [&](std::int32_t bandBottom, std::int32_t bandTop, float bandAlbedo) {
                                              callback(ExposedWallSpan{bandBottom, bandTop, bandAlbedo, cavity});

@@ -82,7 +82,8 @@ void appendRegionalSurfaceWall(std::vector<glm::vec4>& destination, glm::vec4 ch
 
 void appendExposedSurfaceWalls(std::vector<glm::vec4>& destination, glm::vec4 chunk, glm::ivec2 start, glm::ivec2 end,
                                const SampledSurfaceCell& inside, const SampledSurfaceCell& outside) {
-    if (inside.column == outside.column) {
+    if (inside.column == outside.column ||
+        (isSurfaceCellContinuousLiquidWater(inside) && isSurfaceCellContinuousLiquidWater(outside))) {
         return;
     }
     const auto appendSide = [&](const SampledSurfaceCell& rock, const SampledSurfaceCell& neighbor, glm::ivec2 first,

@@ -6,6 +6,8 @@
 #include "column-hydrosphere/fn/EvaluateJonswapSeaStateLaws.hpp"
 #include "column-hydrosphere/fn/EvaluateOceanWindAndFetch.hpp"
 #include "column-hydrosphere/fn/EvaluateWaveIceInteraction.hpp"
+#include "column-hydrosphere/fn/OceanWaveFourierTransform.hpp"
+#include "column-hydrosphere/fn/OceanWaveSpectralSynthesis.hpp"
 #include "column-hydrosphere/fn/PropagateMarginalIceZoneSwell.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-evolution/fn/InitializePlanetEvolution.hpp"
@@ -271,6 +273,238 @@ bool checkOceanWindWaveCoreLaws() {
                evaluateSeaIceFlexuralBreakupFraction(1.0, swellWavenumber, 0.08) == 0.0);
     passed &= (stormStrain > 1.8 * seaIceCriticalFlexuralStrain &&
                evaluateSeaIceFlexuralBreakupFraction(1.0, swellWavenumber, 4.0) == 1.0);
+
+    // 10. Two-dimensional radix-2 IFFT closed-form plane-wave check and Hasselmann (1980) directional spreading laws.
+    {
+        detail::OceanWaveComplexGrid planeWaveGrid{};
+        constexpr std::size_t modeHorizontal = 3U;
+        constexpr std::size_t modeVertical = 2U;
+        planeWaveGrid[modeHorizontal * detail::oceanWaveGridResolution + modeVertical] =
+            detail::OceanWaveComplexSample{1.0f, 0.0f};
+        detail::computeInverseFastFourierTransformTwoDimensional64(planeWaveGrid);
+        double maximumTransformError = 0.0;
+        for (std::size_t verticalIndex = 0U; verticalIndex < detail::oceanWaveGridResolution; ++verticalIndex) {
+            for (std::size_t horizontalIndex = 0U; horizontalIndex < detail::oceanWaveGridResolution;
+                 ++horizontalIndex) {
+                const double expectedAngle =
+                    (2.0 * std::numbers::pi / static_cast<double>(detail::oceanWaveGridResolution)) *
+                    static_cast<double>(modeHorizontal * horizontalIndex + modeVertical * verticalIndex);
+                const auto sample = planeWaveGrid[verticalIndex * detail::oceanWaveGridResolution + horizontalIndex];
+                maximumTransformError = std::max(
+                    maximumTransformError, std::abs(static_cast<double>(sample.realPart) - std::cos(expectedAngle)));
+                maximumTransformError =
+                    std::max(maximumTransformError,
+                             std::abs(static_cast<double>(sample.imaginaryPart) - std::sin(expectedAngle)));
+            }
+        }
+        passed &= (maximumTransformError < 1.0e-5);
+
+        const double peakSpreading = detail::evaluateHasselmannDirectionalSpreadingExponent(1.05);
+        const double chopSpreading = detail::evaluateHasselmannDirectionalSpreadingExponent(2.2);
+        passed &= (peakSpreading > 8.5 && peakSpreading < 9.0 && chopSpreading < 2.0 && chopSpreading >= 1.5);
+
+        // Verify analytical cosine-spreading normalization integrates to 1.0 over [-pi, pi].
+        const double normalization = detail::evaluateCosineSpreadingNormalization(peakSpreading);
+        double integral = 0.0;
+        constexpr int angleSampleCount = 720;
+        constexpr double angleStep = (2.0 * std::numbers::pi) / static_cast<double>(angleSampleCount);
+        for (int angleIndex = 0; angleIndex < angleSampleCount; ++angleIndex) {
+            const double angle = -std::numbers::pi + (static_cast<double>(angleIndex) + 0.5) * angleStep;
+            integral += normalization * std::pow(0.5 * (1.0 + std::cos(angle)), peakSpreading) * angleStep;
+        }
+        passed &= (std::abs(integral - 1.0) < 1.0e-6);
+    }
+
+    // 11. Two-scale 2D directional JONSWAP spatial field: exact bitwise determinism, variance parity, zero mean,
+    // Stokes positive skewness, directional crest anisotropy (eliminating isotropic circular bullseyes), unidirectional
+    // downwind traveling propagation, intermediate-depth Airy shoaling, and global cube-face/pole/antipode continuity.
+    {
+        constexpr std::size_t patchResolution = 128U;
+        constexpr double patchSpacingMeters = 2.0;
+        constexpr double halfPatchResolution = 0.5 * static_cast<double>(patchResolution);
+        DispersiveOceanWaveQuery spatialQuery = deepQuery;
+        spatialQuery.elapsedSeconds = 12.5;
+        spatialQuery.significantWaveHeightMeters = 3.2;
+        spatialQuery.peakWavePeriodSeconds = 8.5;
+        spatialQuery.dominantWaveDirectionUnit = {0.0, 0.0, 1.0};
+
+        std::vector<double> elevationNow(patchResolution * patchResolution, 0.0);
+        std::vector<double> elevationLater(patchResolution * patchResolution, 0.0);
+        std::vector<double> primarySwellElevation(patchResolution * patchResolution, 0.0);
+        double spatialSum = 0.0;
+        double spatialSquaredSum = 0.0;
+        double spatialCubedSum = 0.0;
+        constexpr double propagationDeltaSeconds = 1.5;
+
+        for (std::size_t alongIndex = 0U; alongIndex < patchResolution; ++alongIndex) {
+            const double alongMeters = (static_cast<double>(alongIndex) - halfPatchResolution) * patchSpacingMeters;
+            for (std::size_t crossIndex = 0U; crossIndex < patchResolution; ++crossIndex) {
+                const double crossMeters = (static_cast<double>(crossIndex) - halfPatchResolution) * patchSpacingMeters;
+                const core::Vector3Double directionUnit =
+                    core::normalizeVector({spatialQuery.planetRadiusMeters, crossMeters, alongMeters});
+                spatialQuery.surfaceDirectionUnit = directionUnit;
+                spatialQuery.elapsedSeconds = 12.5;
+                spatialQuery.filterWidthMeters = 0.25;
+                const auto sampleNow = evaluateDispersiveOceanWaveSurface(spatialQuery);
+                const auto sampleReplay = evaluateDispersiveOceanWaveSurface(spatialQuery);
+                passed &= (sampleNow.elevationDeltaMeters == sampleReplay.elevationDeltaMeters &&
+                           sampleNow.breakingFraction == sampleReplay.breakingFraction);
+
+                const std::size_t flatIndex = alongIndex * patchResolution + crossIndex;
+                const double elevation = sampleNow.elevationDeltaMeters;
+                elevationNow[flatIndex] = elevation;
+                spatialSum += elevation;
+                spatialSquaredSum += elevation * elevation;
+                spatialCubedSum += elevation * elevation * elevation;
+
+                spatialQuery.elapsedSeconds = 12.5 + propagationDeltaSeconds;
+                elevationLater[flatIndex] = evaluateDispersiveOceanWaveSurface(spatialQuery).elevationDeltaMeters;
+
+                spatialQuery.elapsedSeconds = 12.5;
+                spatialQuery.filterWidthMeters = 15.0;
+                primarySwellElevation[flatIndex] =
+                    evaluateDispersiveOceanWaveSurface(spatialQuery).elevationDeltaMeters;
+            }
+        }
+
+        const double totalCellCount = static_cast<double>(patchResolution * patchResolution);
+        const double spatialMean = spatialSum / totalCellCount;
+        const double spatialVariance = (spatialSquaredSum / totalCellCount) - spatialMean * spatialMean;
+        const double spatialRootMeanSquare = std::sqrt(std::max(spatialVariance, 0.0));
+        const double measuredSignificantHeight = 4.0 * spatialRootMeanSquare;
+        const double spatialSkewness =
+            (spatialCubedSum / totalCellCount - 3.0 * spatialMean * spatialVariance -
+             spatialMean * spatialMean * spatialMean) /
+            std::max(spatialRootMeanSquare * spatialRootMeanSquare * spatialRootMeanSquare, 1.0e-12);
+        passed &= (std::abs(spatialMean) < 0.05 * spatialQuery.significantWaveHeightMeters);
+        passed &= (std::abs(measuredSignificantHeight - spatialQuery.significantWaveHeightMeters) <
+                   0.10 * spatialQuery.significantWaveHeightMeters);
+        passed &= (spatialSkewness > 0.08);
+
+        const auto computeSlopeAnisotropy = [](const std::vector<double>& field) noexcept {
+            double alongSlopeSquared = 0.0;
+            double crossSlopeSquared = 0.0;
+            for (std::size_t alongIndex = 1U; alongIndex + 1U < patchResolution; ++alongIndex) {
+                for (std::size_t crossIndex = 1U; crossIndex + 1U < patchResolution; ++crossIndex) {
+                    const double alongDifference = field[(alongIndex + 1U) * patchResolution + crossIndex] -
+                                                   field[(alongIndex - 1U) * patchResolution + crossIndex];
+                    const double crossDifference = field[alongIndex * patchResolution + (crossIndex + 1U)] -
+                                                   field[alongIndex * patchResolution + (crossIndex - 1U)];
+                    alongSlopeSquared += alongDifference * alongDifference;
+                    crossSlopeSquared += crossDifference * crossDifference;
+                }
+            }
+            return std::sqrt(alongSlopeSquared / std::max(crossSlopeSquared, 1.0e-18));
+        };
+        const double fullSpectrumAnisotropy = computeSlopeAnisotropy(elevationNow);
+        const double primarySwellAnisotropy = computeSlopeAnisotropy(primarySwellElevation);
+        passed &= (fullSpectrumAnisotropy > 1.30 && primarySwellAnisotropy > 1.55);
+
+        // Downwind traveling wave propagation check: correlation must peak near positive c_p * dt (~20 m), not at 0.
+        std::ptrdiff_t bestDownwindShiftCells = 0;
+        double bestCorrelation = -2.0;
+        double zeroShiftCorrelation = 0.0;
+        double upwindCorrelation = 0.0;
+        constexpr std::size_t shiftMarginCells = 16U;
+        for (std::ptrdiff_t shiftCells = -16; shiftCells <= 16; ++shiftCells) {
+            double dotProduct = 0.0;
+            double normNow = 0.0;
+            double normLater = 0.0;
+            for (std::size_t alongIndex = shiftMarginCells; alongIndex + shiftMarginCells < patchResolution;
+                 ++alongIndex) {
+                const std::size_t shiftedAlongIndex =
+                    static_cast<std::size_t>(static_cast<std::ptrdiff_t>(alongIndex) + shiftCells);
+                for (std::size_t crossIndex = 0U; crossIndex < patchResolution; ++crossIndex) {
+                    const double heightNow = elevationNow[alongIndex * patchResolution + crossIndex];
+                    const double heightLater = elevationLater[shiftedAlongIndex * patchResolution + crossIndex];
+                    dotProduct += heightNow * heightLater;
+                    normNow += heightNow * heightNow;
+                    normLater += heightLater * heightLater;
+                }
+            }
+            const double correlation = dotProduct / std::sqrt(std::max(normNow * normLater, 1.0e-18));
+            if (shiftCells == 0) {
+                zeroShiftCorrelation = correlation;
+            }
+            if (shiftCells == -10) {
+                upwindCorrelation = correlation;
+            }
+            if (correlation > bestCorrelation) {
+                bestCorrelation = correlation;
+                bestDownwindShiftCells = shiftCells;
+            }
+        }
+        const double bestDownwindShiftMeters = static_cast<double>(bestDownwindShiftCells) * patchSpacingMeters;
+        passed &= (bestDownwindShiftMeters >= 14.0 && bestDownwindShiftMeters <= 24.0 && bestCorrelation > 0.75 &&
+                   bestCorrelation > zeroShiftCorrelation + 0.30 && bestCorrelation > upwindCorrelation + 0.50);
+
+        // Intermediate-depth Airy shoaling increase before breaking (depth = 4.5 m vs deep 4000 m, H_s = 1.2 m).
+        DispersiveOceanWaveQuery deepShoalControl = deepQuery;
+        deepShoalControl.significantWaveHeightMeters = 1.2;
+        deepShoalControl.peakWavePeriodSeconds = 11.0;
+        deepShoalControl.localWaterDepthMeters = 4000.0;
+        DispersiveOceanWaveQuery intermediateShoalQuery = deepShoalControl;
+        intermediateShoalQuery.localWaterDepthMeters = 4.5;
+        const auto deepControlSample = evaluateDispersiveOceanWaveSurface(deepShoalControl);
+        const auto intermediateShoalSample = evaluateDispersiveOceanWaveSurface(intermediateShoalQuery);
+        passed &= (intermediateShoalSample.effectiveSignificantHeightMeters >
+                   1.05 * deepControlSample.effectiveSignificantHeightMeters);
+
+        // Global cube-face seam, corner, South Pole, antipode, and degenerate-wind safety & continuity checks.
+        const std::array<core::Vector3Double, 7U> globalProbeDirections{{
+            {0.0, 1.0, 0.0},
+            {0.0, -1.0, 0.0},
+            {-1.0, 0.0, 0.0},
+            {0.0, 0.0, -1.0},
+            core::normalizeVector({1.0, 1.0, 0.0}),
+            core::normalizeVector({1.0, 1.0, 1.0}),
+            core::normalizeVector({-1.0, -1.0, -1.0}),
+        }};
+        for (const auto& probeDirection : globalProbeDirections) {
+            DispersiveOceanWaveQuery probeQuery = deepQuery;
+            probeQuery.surfaceDirectionUnit = probeDirection;
+            probeQuery.dominantWaveDirectionUnit = {0.0, 0.0, 0.0};
+            const auto degenerateWindSample = evaluateDispersiveOceanWaveSurface(probeQuery);
+            passed &= std::isfinite(degenerateWindSample.elevationDeltaMeters) &&
+                      std::isfinite(degenerateWindSample.breakingFraction);
+
+            probeQuery.dominantWaveDirectionUnit = {0.3, -0.7, 0.6};
+            const auto sampleFirst = evaluateDispersiveOceanWaveSurface(probeQuery);
+            const core::Vector3Double tangentOffset = core::normalizeVector(core::computeCrossProduct(
+                probeDirection, std::abs(probeDirection.coordinateY) < 0.9 ? core::Vector3Double{0.0, 1.0, 0.0}
+                                                                           : core::Vector3Double{1.0, 0.0, 0.0}));
+            probeQuery.surfaceDirectionUnit = core::normalizeVector(core::addVectors(
+                probeDirection, core::scaleVector(tangentOffset, 0.25 / probeQuery.planetRadiusMeters)));
+            const auto sampleNeighbor = evaluateDispersiveOceanWaveSurface(probeQuery);
+            passed &= std::isfinite(sampleFirst.elevationDeltaMeters) &&
+                      std::isfinite(sampleNeighbor.elevationDeltaMeters) &&
+                      std::abs(sampleNeighbor.elevationDeltaMeters - sampleFirst.elevationDeltaMeters) < 0.35;
+        }
+
+        // Multithreaded bit-exactness check across independent worker threads (each with its own thread-local cache).
+        constexpr std::size_t threadedSampleCount = 256U;
+        std::vector<double> serialElevations(threadedSampleCount, 0.0);
+        std::vector<double> parallelElevations(threadedSampleCount, 0.0);
+        const auto evaluateIndexedPoint = [&](std::size_t sampleIndex) noexcept {
+            DispersiveOceanWaveQuery pointQuery = spatialQuery;
+            pointQuery.elapsedSeconds = 12.5;
+            pointQuery.filterWidthMeters = 0.25;
+            const double angle = 0.024 * static_cast<double>(sampleIndex);
+            pointQuery.surfaceDirectionUnit =
+                core::normalizeVector({std::cos(angle), std::sin(angle) * 0.7, std::sin(angle) * 0.714});
+            return evaluateDispersiveOceanWaveSurface(pointQuery).elevationDeltaMeters;
+        };
+        for (std::size_t sampleIndex = 0U; sampleIndex < threadedSampleCount; ++sampleIndex) {
+            serialElevations[sampleIndex] = evaluateIndexedPoint(sampleIndex);
+        }
+        core::WorkQueue waveWorkerQueue(4U);
+        waveWorkerQueue.runBatch(threadedSampleCount, [&](std::size_t sampleIndex) {
+            parallelElevations[sampleIndex] = evaluateIndexedPoint(sampleIndex);
+        });
+        for (std::size_t sampleIndex = 0U; sampleIndex < threadedSampleCount; ++sampleIndex) {
+            passed &= (serialElevations[sampleIndex] == parallelElevations[sampleIndex]);
+        }
+    }
 
     if (!passed) {
         std::fprintf(

@@ -131,7 +131,10 @@ SampledSurfaceCell evaluateDynamicFlowCell(const LocalSurfaceFlowSnapshot& local
         }
         SampledSurfaceCell dryCell = baseCell;
         if (dryCell.packedMatteAlbedo == 0.0f) {
-            dryCell.packedMatteAlbedo = albedoCache.pack(dryCell.matteAlbedoRgb);
+            dryCell.packedMatteAlbedo = albedoCache.pack(
+                dryCell.matteAlbedoRgb,
+                computeOceanDecompositionLiquidWaterFraction(cellTemplate.oceanSurfaceDecomposition),
+                computeOceanDecompositionContinuousWaterMeshFlag(cellTemplate.oceanSurfaceDecomposition));
         }
         return dryCell;
     }
@@ -167,9 +170,10 @@ SampledSurfaceCell evaluateDynamicFlowCell(const LocalSurfaceFlowSnapshot& local
         finalTemperature = outerBaseTemperature + blendFloat * (patchTemperature - outerBaseTemperature);
         finalAlbedo = outerBaseAlbedo + blendFloat * (patchAlbedo - outerBaseAlbedo);
     }
-    applyDispersiveWavesWhitecapAndSeaIceOnDynamicWater(localFlow, cellTemplate.oceanSurfaceDecomposition,
-                                                        cellTemplate.surfaceDirectionUnit, effectiveBlendDouble,
-                                                        hasFloatingSeaIce, finalElevation, &finalAlbedo);
+    float breakingFoamFraction = 0.0f, effectiveSeaIceBlend = 0.0f;
+    applyDispersiveWavesWhitecapAndSeaIceOnDynamicWater(
+        localFlow, cellTemplate.oceanSurfaceDecomposition, cellTemplate.surfaceDirectionUnit, effectiveBlendDouble,
+        hasFloatingSeaIce, finalElevation, &finalAlbedo, nullptr, &breakingFoamFraction, &effectiveSeaIceBlend);
     if (continuousElevationMetersOut != nullptr) {
         *continuousElevationMetersOut = finalElevation;
     }
@@ -177,7 +181,9 @@ SampledSurfaceCell evaluateDynamicFlowCell(const LocalSurfaceFlowSnapshot& local
         .column = makeSurfaceVoxelColumn(finalElevation),
         .surfaceTemperatureKelvin = finalTemperature,
         .matteAlbedoRgb = finalAlbedo,
-        .packedMatteAlbedo = albedoCache.pack(finalAlbedo),
+        .packedMatteAlbedo = packDynamicWaterCellAlbedo(
+            localFlow, cellTemplate.oceanSurfaceDecomposition, effectiveBlendDouble, blended.mobileDepthMeters,
+            effectiveSeaIceBlend, breakingFoamFraction, finalAlbedo, albedoCache),
     };
 }
 

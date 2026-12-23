@@ -33,18 +33,6 @@ struct HeightfieldElevationTransitionDelta {
     double maximumElevationMeters = -std::numeric_limits<double>::infinity();
 };
 
-// Mirrors PlanetSurface.vert.slang unpackSurfaceMatteAlbedo for exact linear RGB matte albedo interpolation.
-[[nodiscard]] inline glm::vec3 unpackSurfaceMatteAlbedoFromSafeFloat(float packedWord) noexcept {
-    const std::uint32_t bits = std::bit_cast<std::uint32_t>(packedWord);
-    constexpr float inverseChannelMaximum = 1.0f / 511.0f;
-    const glm::vec3 encoded{
-        static_cast<float>(bits & 511U) * inverseChannelMaximum,
-        static_cast<float>((bits >> 9U) & 511U) * inverseChannelMaximum,
-        static_cast<float>((bits >> 18U) & 511U) * inverseChannelMaximum,
-    };
-    return encoded * encoded;
-}
-
 // C2 smoothstep-ramped constant-velocity profile (20% ease-in, 60% plateau, 20% ease-out): preserves zero start/end
 // velocity and acceleration while capping peak slope at 1.25x linear (vs 1.5x for cubic smoothstep) so 60 FPS
 // single-frame transitions remain smooth over the 0.35 s duration.
@@ -175,8 +163,15 @@ inline void blendHeightfieldRoofWords(std::span<const glm::vec4> sourceWords, st
                 } else {
                     const glm::vec3 sourceLinearAlbedo = unpackSurfaceMatteAlbedoFromSafeFloat(source[lane]);
                     const glm::vec3 targetLinearAlbedo = unpackSurfaceMatteAlbedoFromSafeFloat(target[lane]);
+                    const float sourceWaterFraction = unpackSurfaceLiquidWaterFractionFromSafeFloat(source[lane]);
+                    const float targetWaterFraction = unpackSurfaceLiquidWaterFractionFromSafeFloat(target[lane]);
+                    const bool continuousWaterMesh = blendWeight < 0.5f
+                                                         ? isPackedSurfaceContinuousLiquidWaterMesh(source[lane])
+                                                         : isPackedSurfaceContinuousLiquidWaterMesh(target[lane]);
                     blended[lane] = packSurfaceMatteAlbedoToSafeFloat(
-                        sourceLinearAlbedo + blendWeight * (targetLinearAlbedo - sourceLinearAlbedo));
+                        sourceLinearAlbedo + blendWeight * (targetLinearAlbedo - sourceLinearAlbedo),
+                        sourceWaterFraction + blendWeight * (targetWaterFraction - sourceWaterFraction),
+                        continuousWaterMesh);
                 }
             }
             destinationWords[albedoBaseWord + wordOffset] = blended;

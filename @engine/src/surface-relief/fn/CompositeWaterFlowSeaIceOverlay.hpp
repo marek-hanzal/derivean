@@ -7,6 +7,7 @@
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 #include "surface-relief/schema/LocalSurfaceFlowSnapshot.hpp"
 #include "surface-relief/schema/OceanAndSeaIceSurfaceDecomposition.hpp"
+#include "surface-relief/schema/SurfaceMaterialSample.hpp"
 
 #include <algorithm>
 #include <glm/common.hpp>
@@ -26,12 +27,13 @@ namespace derivean::engine::surfaceExplorer {
 // seabed.
 inline void applyFloatingSeaIceOverlayOnDynamicWater(const OceanAndSeaIceSurfaceDecomposition& seaIce,
                                                      double& elevationMetersInOut, glm::vec3* albedoRgbInOut,
-                                                     glm::vec3* patchAlbedoRgbInOut = nullptr) noexcept {
+                                                     glm::vec3* patchAlbedoRgbInOut = nullptr,
+                                                     float* effectiveSeaIceBlendOut = nullptr) noexcept {
     const double equilibriumWaterDepthMeters = std::max(0.0, seaIce.effectiveWaterDepthMeters);
     const double rawFreeboardMeters = std::max(0.0, seaIce.seaIceFreeboardDeltaMeters);
     const double dynamicWaterDepthMeters = std::max(0.0, elevationMetersInOut - seaIce.solidBedElevationMeters);
     constexpr double freeboardToDraftRatio = simulation::columnHydrosphere::archimedesSeaIceFreeboardRatio /
-                                             (1.0 - simulation::columnHydrosphere::archimedesSeaIceFreeboardRatio);
+                                             simulation::columnHydrosphere::archimedesSeaIceDraftRatio;
     const double equilibriumFreeboardToDepthRatio = equilibriumWaterDepthMeters > 1.0e-9
                                                         ? (rawFreeboardMeters / equilibriumWaterDepthMeters)
                                                         : freeboardToDraftRatio;
@@ -49,6 +51,9 @@ inline void applyFloatingSeaIceOverlayOnDynamicWater(const OceanAndSeaIceSurface
     }
     if (patchAlbedoRgbInOut != nullptr) {
         *patchAlbedoRgbInOut = glm::mix(*patchAlbedoRgbInOut, seaIce.seaIceSurfaceAlbedoRgb, effectiveIceBlend);
+    }
+    if (effectiveSeaIceBlendOut != nullptr) {
+        *effectiveSeaIceBlendOut = effectiveIceBlend;
     }
 }
 
@@ -102,17 +107,20 @@ inline void applyDispersiveWindWavesOnDynamicWater(const LocalSurfaceFlowSnapsho
 // Single-owner dynamic Water wave, Koepke (1984) breaking-crest whitecap foam, and Archimedes floating sea-ice
 // compositor shared across SurfaceRelief, static chunks, dynamic voxel/heightfield chunks, and clipmaps so all five
 // render and collision pipelines remain bit-consistent.
-inline void applyDispersiveWavesWhitecapAndSeaIceOnDynamicWater(const LocalSurfaceFlowSnapshot& localFlow,
-                                                                const OceanAndSeaIceSurfaceDecomposition& seaIce,
-                                                                glm::dvec3 surfaceDirection, double flowBlendWeight,
-                                                                bool hasFloatingSeaIce, double& elevationMetersInOut,
-                                                                glm::vec3* albedoRgbInOut,
-                                                                glm::vec3* patchAlbedoRgbInOut = nullptr) noexcept {
+inline void applyDispersiveWavesWhitecapAndSeaIceOnDynamicWater(
+    const LocalSurfaceFlowSnapshot& localFlow, const OceanAndSeaIceSurfaceDecomposition& seaIce,
+    glm::dvec3 surfaceDirection, double flowBlendWeight, bool hasFloatingSeaIce, double& elevationMetersInOut,
+    glm::vec3* albedoRgbInOut, glm::vec3* patchAlbedoRgbInOut = nullptr, float* breakingFractionOut = nullptr,
+    float* effectiveSeaIceBlendOut = nullptr) noexcept {
     float breakingFraction = 0.0f;
     // Canonical 0.25 m elevation filter width preserves exact elevation parity across LODs, clipmaps, and collision.
-    const bool evaluateFoamAlbedo = (albedoRgbInOut != nullptr || patchAlbedoRgbInOut != nullptr);
+    const bool evaluateBreaking =
+        (albedoRgbInOut != nullptr || patchAlbedoRgbInOut != nullptr || breakingFractionOut != nullptr);
     applyDispersiveWindWavesOnDynamicWater(localFlow, seaIce, surfaceDirection, flowBlendWeight, 0.25,
-                                           elevationMetersInOut, evaluateFoamAlbedo ? &breakingFraction : nullptr);
+                                           elevationMetersInOut, evaluateBreaking ? &breakingFraction : nullptr);
+    if (breakingFractionOut != nullptr) {
+        *breakingFractionOut = breakingFraction;
+    }
     if (breakingFraction > 0.0f) {
         if (albedoRgbInOut != nullptr) {
             *albedoRgbInOut =
@@ -123,8 +131,12 @@ inline void applyDispersiveWavesWhitecapAndSeaIceOnDynamicWater(const LocalSurfa
                 evaluateKoepkeWhitecapFoamAlbedoRgb(*patchAlbedoRgbInOut, static_cast<double>(breakingFraction));
         }
     }
+    if (effectiveSeaIceBlendOut != nullptr) {
+        *effectiveSeaIceBlendOut = 0.0f;
+    }
     if (hasFloatingSeaIce) {
-        applyFloatingSeaIceOverlayOnDynamicWater(seaIce, elevationMetersInOut, albedoRgbInOut, patchAlbedoRgbInOut);
+        applyFloatingSeaIceOverlayOnDynamicWater(seaIce, elevationMetersInOut, albedoRgbInOut, patchAlbedoRgbInOut,
+                                                 effectiveSeaIceBlendOut);
     }
 }
 
@@ -137,7 +149,8 @@ inline void applyDispersiveWavesWhitecapAndSeaIceOnDynamicWater(const LocalSurfa
     glm::dvec3 surfaceDirection, double baseElevationMeters, float baseTemperatureKelvin, glm::vec3 baseAlbedoRgb,
     double& outElevationMeters, float& outTemperatureKelvin, glm::vec3& outAlbedoRgb, double filterWidthMeters = 0.25,
     bool photometricAreaAverageOnly = false, double* flowOverlayBlendWeightOut = nullptr,
-    glm::vec3* flowOverlayPatchAlbedoOut = nullptr) noexcept {
+    glm::vec3* flowOverlayPatchAlbedoOut = nullptr, float* breakingFractionOut = nullptr,
+    float* effectiveSeaIceBlendOut = nullptr, double* dynamicWaterDepthMetersOut = nullptr) noexcept {
     const bool hasFloatingSeaIce =
         localFlow.fluidKind == SurfaceFlowFluidKind::Water && hasFloatingSeaIceDecomposition(seaIce);
     const double baseLiquidElevationMeters =
@@ -147,19 +160,47 @@ inline void applyDispersiveWavesWhitecapAndSeaIceOnDynamicWater(const LocalSurfa
                                                           static_cast<double>(seaIce.seabedWetnessFraction))
                           : baseAlbedoRgb;
     double localBlendWeight = 0.0;
+    float patchMobileDepthMeters = 0.0f;
     if (!sampleLocalSurfaceFlowOverlay(localFlow, surfaceDirection, baseLiquidElevationMeters, baseTemperatureKelvin,
                                        baseLiquidAlbedoRgb, outElevationMeters, outTemperatureKelvin, outAlbedoRgb,
                                        filterWidthMeters, photometricAreaAverageOnly, &localBlendWeight,
-                                       flowOverlayPatchAlbedoOut)) {
+                                       flowOverlayPatchAlbedoOut, &patchMobileDepthMeters)) {
         return false;
     }
     if (flowOverlayBlendWeightOut != nullptr) {
         *flowOverlayBlendWeightOut = localBlendWeight;
     }
-    applyDispersiveWavesWhitecapAndSeaIceOnDynamicWater(localFlow, seaIce, surfaceDirection, localBlendWeight,
-                                                        hasFloatingSeaIce, outElevationMeters, &outAlbedoRgb,
-                                                        flowOverlayPatchAlbedoOut);
+    if (dynamicWaterDepthMetersOut != nullptr) {
+        if (localFlow.fluidKind == SurfaceFlowFluidKind::Water) {
+            const double outerWaterDepth = seaIce.hasWater ? seaIce.effectiveWaterDepthMeters : 0.0;
+            *dynamicWaterDepthMetersOut =
+                outerWaterDepth + localBlendWeight * (static_cast<double>(patchMobileDepthMeters) - outerWaterDepth);
+        } else {
+            *dynamicWaterDepthMetersOut = 0.0;
+        }
+    }
+    applyDispersiveWavesWhitecapAndSeaIceOnDynamicWater(
+        localFlow, seaIce, surfaceDirection, localBlendWeight, hasFloatingSeaIce, outElevationMeters, &outAlbedoRgb,
+        flowOverlayPatchAlbedoOut, breakingFractionOut, effectiveSeaIceBlendOut);
     return true;
+}
+
+inline void clearSurfaceSampleOceanWaterState(SurfaceMaterialSample& sampleInOut) noexcept {
+    sampleInOut.oceanSurfaceDecomposition = {};
+    sampleInOut.breakingWaveFoamFraction = 0.0f;
+}
+
+inline void updateSurfaceSampleOceanStateFromFlowOverlay(SurfaceFlowFluidKind fluidKind, double dynamicWaterDepthMeters,
+                                                         float effectiveSeaIceBlend, float breakingFoamFraction,
+                                                         SurfaceMaterialSample& sampleInOut) noexcept {
+    if (fluidKind == SurfaceFlowFluidKind::Water) {
+        sampleInOut.oceanSurfaceDecomposition.hasWater = dynamicWaterDepthMeters > 0.0;
+        sampleInOut.oceanSurfaceDecomposition.effectiveWaterDepthMeters = dynamicWaterDepthMeters;
+        sampleInOut.oceanSurfaceDecomposition.seaIceBlendWeight = effectiveSeaIceBlend;
+        sampleInOut.breakingWaveFoamFraction = breakingFoamFraction;
+    } else {
+        clearSurfaceSampleOceanWaterState(sampleInOut);
+    }
 }
 
 } // namespace derivean::engine::surfaceExplorer

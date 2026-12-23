@@ -95,9 +95,15 @@ inline void refreshPlanetarySurfaceReliefBounds(PlanetarySurfaceRelief& relief) 
                     2.2 * static_cast<double>(relief.hydrosphere.cellOceanSignificantWaveHeightMeters[cellIndex]);
             }
             if (relief.hasAuthoritativeSeaIce && relief.hydrosphere.cellSurfaceIceFraction[cellIndex] > 0.0f) {
+                const double maximumFloatingThicknessMeters =
+                    static_cast<double>(relief.hydrosphere.cellWaterDepthMeters[cellIndex]) /
+                    simulation::columnHydrosphere::archimedesSeaIceDraftRatio;
+                const double inFloeIceThicknessMeters = std::min(
+                    std::max(0.0, static_cast<double>(relief.hydrosphere.cellSeaIceThicknessMeters[cellIndex])) /
+                        std::max(static_cast<double>(relief.hydrosphere.cellSurfaceIceFraction[cellIndex]), 0.05),
+                    maximumFloatingThicknessMeters);
                 const double freeboard =
-                    std::min(static_cast<double>(relief.hydrosphere.cellSeaIceThicknessMeters[cellIndex]) *
-                                 simulation::columnHydrosphere::archimedesSeaIceFreeboardRatio,
+                    std::min(inFloeIceThicknessMeters * simulation::columnHydrosphere::archimedesSeaIceFreeboardRatio,
                              2.5) *
                     1.45;
                 topSurfaceElevation += freeboard;
