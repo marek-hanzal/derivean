@@ -59,20 +59,23 @@ AtmosphericDualCrossingCloudInputs buildOrderedCloudLayersFromDualCrossings(
     return cloudLayers;
 }
 
-float3 applySurfaceAtmosphericAndCloudAerialPerspective(
-    Sampler3D cloudShapeVolume, Sampler3D cloudDetailVolume, float3 surfaceRadiance, float3 surfacePointMeters,
+void evaluateSurfaceAtmosphericAndCloudAerialPerspective(
+    Sampler3D cloudShapeVolume, Sampler3D cloudDetailVolume, float3 surfacePointMeters,
     float3 surfaceOffsetFromEyeMeters, float3 localObserverPositionMeters, float3 localSunDirectionUnit,
     float solarLuminosityScale, float3 localMoonDirectionUnit, float lunarIrradianceScale, float planetRadiusMeters,
     float densityScaleHeightMeters, float atmospherePressureScale, float solarAngularRadiusRadians,
     AtmosphericOpticalUniforms optics, EclipseGeometry localEclipseGeometry, bool enableLunarEclipse,
-    bool daylightEnabled, float3 chartEastWorld, float3 chartUpWorld, float3 chartSouthWorld, float2 clipPositionPixels
+    bool daylightEnabled, float3 chartEastWorld, float3 chartUpWorld, float3 chartSouthWorld, float2 clipPositionPixels,
+    out float3 airTransmittanceOut, out float3 airInscatterOut
 ) {
+    airTransmittanceOut = float3(1.0, 1.0, 1.0);
+    airInscatterOut = float3(0.0, 0.0, 0.0);
     if (atmospherePressureScale <= 0.0 || !daylightEnabled) {
-        return surfaceRadiance;
+        return;
     }
     const float viewDistanceMeters = length(surfaceOffsetFromEyeMeters);
     if (viewDistanceMeters <= 1.0e-3) {
-        return surfaceRadiance;
+        return;
     }
     const float3 localViewDirectionUnit = surfaceOffsetFromEyeMeters / viewDistanceMeters;
     const float maximumEndpointRadiusMeters = max(length(localObserverPositionMeters), length(surfacePointMeters));
@@ -144,11 +147,29 @@ float3 applySurfaceAtmosphericAndCloudAerialPerspective(
         cloudLayers = buildOrderedCloudLayersFromDualCrossings(cumulusSample, cirrusSample);
     }
 
-    float3 transmittance = float3(1.0, 1.0, 1.0);
-    const float3 inscatter = evaluateAtmosphericShellRadiance(
+    airInscatterOut = evaluateAtmosphericShellRadiance(
         atmosphereViewDirectionUnit, atmosphereSunDirectionUnit, solarLuminosityScale, atmosphereObserverPositionMeters,
         planetRadiusMeters, densityScaleHeightMeters, atmospherePressureScale, solarAngularRadiusRadians, optics,
-        transmittance, viewDistanceMeters, atmosphereEclipseGeometry, enableLunarEclipse, true, cloudLayers
+        airTransmittanceOut, viewDistanceMeters, atmosphereEclipseGeometry, enableLunarEclipse, true, cloudLayers
     );
-    return surfaceRadiance * transmittance + inscatter;
+}
+
+float3 applySurfaceAtmosphericAndCloudAerialPerspective(
+    Sampler3D cloudShapeVolume, Sampler3D cloudDetailVolume, float3 surfaceRadiance, float3 surfacePointMeters,
+    float3 surfaceOffsetFromEyeMeters, float3 localObserverPositionMeters, float3 localSunDirectionUnit,
+    float solarLuminosityScale, float3 localMoonDirectionUnit, float lunarIrradianceScale, float planetRadiusMeters,
+    float densityScaleHeightMeters, float atmospherePressureScale, float solarAngularRadiusRadians,
+    AtmosphericOpticalUniforms optics, EclipseGeometry localEclipseGeometry, bool enableLunarEclipse,
+    bool daylightEnabled, float3 chartEastWorld, float3 chartUpWorld, float3 chartSouthWorld, float2 clipPositionPixels
+) {
+    float3 airTransmittance = float3(1.0, 1.0, 1.0);
+    float3 airInscatter = float3(0.0, 0.0, 0.0);
+    evaluateSurfaceAtmosphericAndCloudAerialPerspective(
+        cloudShapeVolume, cloudDetailVolume, surfacePointMeters, surfaceOffsetFromEyeMeters,
+        localObserverPositionMeters, localSunDirectionUnit, solarLuminosityScale, localMoonDirectionUnit,
+        lunarIrradianceScale, planetRadiusMeters, densityScaleHeightMeters, atmospherePressureScale,
+        solarAngularRadiusRadians, optics, localEclipseGeometry, enableLunarEclipse, daylightEnabled,
+        chartEastWorld, chartUpWorld, chartSouthWorld, clipPositionPixels, airTransmittance, airInscatter
+    );
+    return surfaceRadiance * airTransmittance + airInscatter;
 }
