@@ -162,7 +162,7 @@ WaterRefractionResult evaluateWaterRefractionAndVolumeRadiance(
             (refractedOpaqueRayDistanceMeters > nearPlaneMeters) &&
             (refractedHitHeightAboveWaterMeters < -minimumRefractedDepthMarginMeters) &&
             (dot(refractedDeltaFromWaterMeters, refractedRayUnit) > 0.0) &&
-            !(rawSampleHitSolid && refractedSampleHitSky);
+            !refractedSampleHitSky;
 
         const float2 selectedSampleCoordinate = refractedDepthSafe ? refractedScreenCoordinate : screenCoordinate;
         const float selectedOpaqueRayDistanceMeters =
@@ -196,7 +196,7 @@ WaterRefractionResult evaluateWaterRefractionAndVolumeRadiance(
             );
             seabedLinearRadianceRgb = recoveredSeabedRadianceRgb * surfaceEntryTransmission;
 
-            if (waterPresenceWeight < 1.0 && refractedDepthSafe) {
+            if (waterPresenceWeight < 1.0 && refractedDepthSafe && rawSampleHitSolid) {
                 float3 rawAirTransmittance = airTransmittance;
                 float3 rawAirInscatter = airInscatter;
                 evaluateExtendedSeabedAerialPerspective(

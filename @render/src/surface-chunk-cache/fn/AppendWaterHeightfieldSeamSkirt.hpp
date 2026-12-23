@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <glm/vec2.hpp>
@@ -100,20 +101,35 @@ inline void recordGhostBorderSeaIceNeighbor(std::size_t paddedRow, std::size_t p
         planetary.hydrosphere.cellWaterDepthMeters.size() != planetary.hydrosphere.cellSurfaceIceFraction.size()) {
         return false;
     }
-    const double spacingMeters =
-        static_cast<double>(chunk.z) / static_cast<double>(engine::surfaceExplorer::cellsPerSurfaceChunkSide);
-    const double neighborWidthMeters =
-        coarseNeighbor ? (2.0 * static_cast<double>(chunk.z)) : static_cast<double>(chunk.z);
-    const glm::dvec2 originMeters{chunk.x, chunk.y};
-    const glm::dvec2 edgeStartMeters = originMeters + glm::dvec2(descriptor.startVertex) * spacingMeters;
-    const glm::dvec2 edgeSpanMeters = glm::dvec2(descriptor.tangentDirection) * static_cast<double>(chunk.z);
-    const glm::dvec2 outwardOffsetMeters = glm::dvec2(descriptor.outwardDirection) * neighborWidthMeters;
-    const std::array<glm::dvec2, 5U> probeChartPoints{{
-        edgeStartMeters + outwardOffsetMeters,
-        edgeStartMeters + 0.5 * edgeSpanMeters + outwardOffsetMeters,
-        edgeStartMeters + edgeSpanMeters + outwardOffsetMeters,
-        edgeStartMeters + 0.5 * outwardOffsetMeters,
-        edgeStartMeters + edgeSpanMeters + 0.5 * outwardOffsetMeters,
+    const double chunkWidthMeters = static_cast<double>(chunk.z);
+    const double neighborWidthMeters = coarseNeighbor ? (2.0 * chunkWidthMeters) : chunkWidthMeters;
+    const auto resolveAxisOrigin = [&](double ownOriginMeters, int outwardComponent) noexcept -> double {
+        if (outwardComponent < 0) {
+            return ownOriginMeters - neighborWidthMeters;
+        }
+        if (outwardComponent > 0) {
+            return ownOriginMeters + chunkWidthMeters;
+        }
+        return coarseNeighbor ? (std::floor(ownOriginMeters / neighborWidthMeters) * neighborWidthMeters)
+                              : ownOriginMeters;
+    };
+    const double neighborMinimumEastMeters =
+        resolveAxisOrigin(static_cast<double>(chunk.x), descriptor.outwardDirection.x);
+    const double neighborMinimumSouthMeters =
+        resolveAxisOrigin(static_cast<double>(chunk.y), descriptor.outwardDirection.y);
+    const double neighborMaximumEastMeters = neighborMinimumEastMeters + neighborWidthMeters;
+    const double neighborMaximumSouthMeters = neighborMinimumSouthMeters + neighborWidthMeters;
+    const double neighborMidpointEastMeters = neighborMinimumEastMeters + 0.5 * neighborWidthMeters;
+    const double neighborMidpointSouthMeters = neighborMinimumSouthMeters + 0.5 * neighborWidthMeters;
+    const std::array<glm::dvec2, 8U> probeChartPoints{{
+        {neighborMinimumEastMeters, neighborMinimumSouthMeters},
+        {neighborMidpointEastMeters, neighborMinimumSouthMeters},
+        {neighborMaximumEastMeters, neighborMinimumSouthMeters},
+        {neighborMinimumEastMeters, neighborMidpointSouthMeters},
+        {neighborMaximumEastMeters, neighborMidpointSouthMeters},
+        {neighborMinimumEastMeters, neighborMaximumSouthMeters},
+        {neighborMidpointEastMeters, neighborMaximumSouthMeters},
+        {neighborMaximumEastMeters, neighborMaximumSouthMeters},
     }};
     const std::size_t cellCount = planetary.hydrosphere.cellSurfaceIceFraction.size();
     for (const glm::dvec2 probePoint : probeChartPoints) {

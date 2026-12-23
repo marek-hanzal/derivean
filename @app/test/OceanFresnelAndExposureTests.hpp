@@ -732,7 +732,7 @@ namespace derivean::application::test {
     const auto shallowDayNadir = measureSurfacePatchColor(*shallowDayNadirFrame, 80, 80, 160, 60);
     const auto shallowGrazing75 = measureSurfacePatchColor(*shallowGrazing75Frame, 80, 120, 160, 48);
     const auto shallowGrazing80 = measureSurfacePatchColor(*shallowGrazing80Frame, 80, 120, 160, 48);
-    const auto shallowGrazingSeam = measureSurfacePatchColor(*shallowGrazingSeamFrame, 80, 118, 160, 48);
+    const auto shallowGrazingSeam = measureSurfacePatchColor(*shallowGrazingSeamFrame, 80, 72, 160, 26);
     const auto shallowVenus92 = measureSurfacePatchColor(*shallowVenus92Frame, 80, 80, 160, 60);
     const auto deepDayNadir = measureSurfacePatchColor(*deepDayNadirFrame, 80, 80, 160, 60);
     const auto shallowFlashlightOffSpecular = measureSurfacePatchColor(*nightFlashlightShallowFrame, 120, 150, 80, 36);
