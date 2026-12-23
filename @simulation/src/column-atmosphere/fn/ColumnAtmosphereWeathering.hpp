@@ -31,9 +31,10 @@ inline double solveCoupledCarbonateSilicateWeathering(planetColumns::PlanetColum
     const double gravity = std::max(columns.parameters.surfaceGravityMetersPerSecondSquared, 0.1);
     const double surfaceArea = surface.totalSurfaceAreaSquareMeters;
     const double areaScale = surfaceArea / earthReferenceSurfaceAreaSquareMeters;
-    const double waterAvailability =
-        math::evaluateSmoothStep(0.0, std::max(1.0, 0.02 * earthReferenceOceanMassKilograms * areaScale),
-                                 atmosphere.condensedSurfaceWaterMassKilograms);
+    const double totalCondensedWater = std::max(0.0, atmosphere.condensedSurfaceWaterMassKilograms) +
+                                       std::max(0.0, surface.totalSpatialSurfaceWaterMassKilograms);
+    const double waterAvailability = math::evaluateSmoothStep(
+        0.0, std::max(1.0, 0.02 * earthReferenceOceanMassKilograms * areaScale), totalCondensedWater);
     const double initialMass = std::max(0.0, atmosphere.atmosphericCarbonDioxideMassKilograms);
     const double totalSupply = std::max(0.0, volcanicAndArcCarbonDioxideSupplyKilograms);
 
@@ -48,8 +49,7 @@ inline double solveCoupledCarbonateSilicateWeathering(planetColumns::PlanetColum
     const double substepYears = durationYears / static_cast<double>(weatheringSubsteps);
     const double substepDurationSeconds = durationSeconds / static_cast<double>(weatheringSubsteps);
     const double intervalBeginSeconds = interval.beginSeconds.toDouble();
-    const double totalSurfaceWater =
-        atmosphere.atmosphericWaterVaporMassKilograms + atmosphere.condensedSurfaceWaterMassKilograms;
+    const double totalSurfaceWater = atmosphere.atmosphericWaterVaporMassKilograms + totalCondensedWater;
     const double supplyCapRate =
         (continentalWeatheringReferenceRateKilogramsPerYear + seafloorWeatheringReferenceRateKilogramsPerYear) *
         areaScale * supplyLimitedWeatheringMaximumMultiple;

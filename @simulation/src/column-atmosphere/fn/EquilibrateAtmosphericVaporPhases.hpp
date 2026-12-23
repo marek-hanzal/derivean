@@ -144,16 +144,21 @@ struct CoupledRadiativeVaporCeilingResult {
 }
 
 // Equilibrates H2O and silicate vapor phases on a trial PlanetAtmosphereState without mutating column arrays.
+// Places the combined post-equilibrium condensed H2O reserve (buffer + spatialSurfaceWaterMassKilograms) into
+// trialAtmosphere.condensedSurfaceWaterMassKilograms so callers evaluate trial enthalpy with zero double-counting.
 [[nodiscard]] inline double equilibrateTrialAtmosphereVaporPhases(
     PlanetAtmosphereState& trialAtmosphere, double availableCrustBasaltMassKilograms, double temperatureKelvin,
-    double surfaceAreaSquareMeters, double surfaceGravityMetersPerSecondSquared) noexcept {
+    double surfaceAreaSquareMeters, double surfaceGravityMetersPerSecondSquared,
+    double spatialSurfaceWaterMassKilograms = 0.0) noexcept {
     const GasColumnInventory dryGasInventory = computeDryGasColumnInventory(
         trialAtmosphere.atmosphericCarbonDioxideMassKilograms, trialAtmosphere.atmosphericNitrogenMassKilograms,
         trialAtmosphere.atmosphericSilicateVaporMassKilograms);
-    const WaterVaporEquilibriumResult waterEquilibrium = equilibrateDaltonWaterVaporPhase(
-        trialAtmosphere.atmosphericWaterVaporMassKilograms, trialAtmosphere.condensedSurfaceWaterMassKilograms,
-        dryGasInventory, computeWaterSaturationVaporPressurePascals(temperatureKelvin), surfaceAreaSquareMeters,
-        surfaceGravityMetersPerSecondSquared);
+    const double totalInitialCondensedWater = std::max(0.0, trialAtmosphere.condensedSurfaceWaterMassKilograms) +
+                                              std::max(0.0, spatialSurfaceWaterMassKilograms);
+    const WaterVaporEquilibriumResult waterEquilibrium =
+        equilibrateDaltonWaterVaporPhase(trialAtmosphere.atmosphericWaterVaporMassKilograms, totalInitialCondensedWater,
+                                         dryGasInventory, computeWaterSaturationVaporPressurePascals(temperatureKelvin),
+                                         surfaceAreaSquareMeters, surfaceGravityMetersPerSecondSquared);
     trialAtmosphere.atmosphericWaterVaporMassKilograms = waterEquilibrium.atmosphericWaterVaporMassKilograms;
     trialAtmosphere.condensedSurfaceWaterMassKilograms = waterEquilibrium.condensedSurfaceWaterMassKilograms;
     const SilicateVaporEquilibriumResult silicateEquilibrium = computeDaltonSilicateVaporEquilibrium(
@@ -169,12 +174,13 @@ struct CoupledRadiativeVaporCeilingResult {
 // silicate vapor is active, 3 fixed-point passes when silicate rock vapor >= 1200 K is active).
 [[nodiscard]] inline CoupledRadiativeVaporCeilingResult equilibrateRadiativeAtmosphericVaporPhases(
     const PlanetAtmosphereState& state, double temperatureKelvin, double surfaceAreaSquareMeters,
-    double surfaceGravityMetersPerSecondSquared) noexcept {
+    double surfaceGravityMetersPerSecondSquared, double spatialSurfaceWaterMassKilograms = 0.0) noexcept {
     const double carbonDioxideMass = std::max(0.0, state.atmosphericCarbonDioxideMassKilograms);
     const double nitrogenMass = std::max(0.0, state.atmosphericNitrogenMassKilograms);
     const double rawSilicateVaporMass = std::max(0.0, state.atmosphericSilicateVaporMassKilograms);
     const double initialWaterVaporMass = std::max(0.0, state.atmosphericWaterVaporMassKilograms);
-    const double initialCondensedWaterMass = std::max(0.0, state.condensedSurfaceWaterMassKilograms);
+    const double initialCondensedWaterMass =
+        std::max(0.0, state.condensedSurfaceWaterMassKilograms) + std::max(0.0, spatialSurfaceWaterMassKilograms);
     const double waterSaturationPressure = computeWaterSaturationVaporPressurePascals(temperatureKelvin);
     const double silicateSaturationPressure = computeSilicateSaturationVaporPressurePascals(temperatureKelvin);
     double effectiveWaterVaporMass = initialWaterVaporMass;

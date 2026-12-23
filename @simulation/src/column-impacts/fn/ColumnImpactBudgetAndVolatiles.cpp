@@ -3,6 +3,7 @@
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
 #include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
 #include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
+#include "column-hydrosphere/fn/SpatialSurfaceWaterBalance.hpp"
 #include "column-impacts/constant/ColumnImpactConstants.hpp"
 #include "column-impacts/fn/ApplyColumnImpactBasin.hpp"
 #include "column-impacts/fn/ColumnImpactExcavation.hpp"
@@ -159,8 +160,9 @@ columnAtmosphere::ImpactAtmosphericErosionResult depositBolideVolatilesAndErodeA
                 columnAtmosphere::refreshHydrostaticAtmosphereState(columns.atmosphere, surfaceGravity, surfaceArea,
                                                                     effectiveTemperature);
             } else {
+                const double spatialWaterMass = columnHydrosphere::sumSpatialSurfaceWaterMassKilograms(columns);
                 columnAtmosphere::refreshDerivedAtmosphereState(columns.atmosphere, surfaceGravity, surfaceArea,
-                                                                effectiveTemperature);
+                                                                effectiveTemperature, 0.09, spatialWaterMass);
             }
         }
     }

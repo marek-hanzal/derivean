@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 
 namespace derivean::simulation::columnAeolian::detail {
 
@@ -39,9 +40,9 @@ void resizeColumnAeolianWorkspace(ColumnAeolianWorkspace& workspace, std::uint32
 
 AeolianSurfacePropertiesSummary refreshAeolianSurfacePropertiesAndAbrasionMetrics(
     const planetColumns::PlanetColumns& columns, const planetColumns::CompactColumnGridGeometry& compactGeometry,
-    double seaLevelElevationMeters, double localSubaerialMacroDiffusivitySquareMetersPerSecond,
-    bool computeStabilityAndSolidAngleMetrics, std::size_t cellChunkSize, ColumnAeolianWorkspace& workspace,
-    core::WorkQueue* workQueue) {
+    double seaLevelElevationMeters, bool useAuthoritativeSpatialWater,
+    double localSubaerialMacroDiffusivitySquareMetersPerSecond, bool computeStabilityAndSolidAngleMetrics,
+    std::size_t cellChunkSize, ColumnAeolianWorkspace& workspace, core::WorkQueue* workQueue) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
     const auto* edgeMetricsPointer = compactGeometry.edgeMetrics.data();
@@ -68,8 +69,35 @@ AeolianSurfacePropertiesSummary refreshAeolianSurfacePropertiesAndAbrasionMetric
             world::CompensatedSum localTotalSolidAngle{};
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                 const auto columnIndex = static_cast<std::uint32_t>(cellIndex);
-                const double subaerialExposure = computeSubaerialShorelineExposureFactor(
-                    columns.elevationMeters[columnIndex], seaLevelElevationMeters);
+                double subaerialExposure = 1.0;
+                if (useAuthoritativeSpatialWater) {
+                    if (columns.waterMassKilograms[columnIndex] > 0.0) {
+                        subaerialExposure = 0.0;
+                    } else {
+                        // Dry sub-zero basins with no adjacent wet column keep full 1.0 subaerial exposure; dry
+                        // shoreline columns bordering a wet basin apply the Hermite coastal freeboard taper against
+                        // that neighboring basin's actual water surface elevation.
+                        double maximumAdjacentWaterSurface = -std::numeric_limits<double>::infinity();
+                        const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[columnIndex];
+                        for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                            const std::uint32_t neighborIndex = grid.cellNeighborIndices[columnIndex][slot];
+                            if (neighborIndex < cellCount && columns.waterMassKilograms[neighborIndex] > 0.0) {
+                                const double neighborArea = std::max(grid.cellAreasSquareMeters[neighborIndex], 1.0);
+                                const double neighborDepth =
+                                    columns.waterMassKilograms[neighborIndex] /
+                                    (neighborArea * planetColumns::referenceWaterDensityKilogramsPerCubicMeter);
+                                maximumAdjacentWaterSurface =
+                                    std::max(maximumAdjacentWaterSurface,
+                                             columns.elevationMeters[neighborIndex] + neighborDepth);
+                            }
+                        }
+                        subaerialExposure = computeSubaerialShorelineExposureFactor(
+                            columns.elevationMeters[columnIndex], maximumAdjacentWaterSurface);
+                    }
+                } else {
+                    subaerialExposure = computeSubaerialShorelineExposureFactor(columns.elevationMeters[columnIndex],
+                                                                                seaLevelElevationMeters);
+                }
                 const double competence = columnImpacts::computeColumnSolidCrustCompetence(columns, columnIndex);
                 workspace.cellSubaerialExposure[columnIndex] = subaerialExposure;
                 workspace.cellSolidCompetence[columnIndex] = competence;

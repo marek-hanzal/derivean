@@ -1,0 +1,113 @@
+#include "column-hydrosphere/fn/EvolveColumnHydrosphere.hpp"
+
+#include "column-hydrosphere/fn/BuildDepressionMergeTree.hpp"
+#include "column-hydrosphere/fn/EvaluateHydrologicClimateForcing.hpp"
+#include "column-hydrosphere/fn/RouteBasinFillSpillMerge.hpp"
+#include "column-hydrosphere/fn/SpatialSurfaceWaterBalance.hpp"
+#include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/DeterministicColumnChunks.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+namespace derivean::simulation::columnHydrosphere {
+
+std::expected<ColumnHydrosphereStepSummary, std::string> evolveColumnHydrosphere(planetColumns::PlanetColumns& columns,
+                                                                                 const time::PhysicalInterval& interval,
+                                                                                 std::stop_token cancellation,
+                                                                                 core::WorkQueue* workQueue,
+                                                                                 bool applyClimateWeatherCycle) {
+    ColumnHydrosphereStepSummary summary{};
+    if (!columns.grid || columns.columnCount() == 0U) {
+        return std::unexpected("Column hydrosphere evolution requires initialized PlanetColumns");
+    }
+    const double durationSeconds = interval.durationSeconds.toDouble();
+    if (!std::isfinite(durationSeconds) || durationSeconds < 0.0) {
+        return std::unexpected("Column hydrosphere evolution requires a non-negative step duration");
+    }
+    if (cancellation.stop_requested()) {
+        return std::unexpected("Column hydrosphere evolution cancelled");
+    }
+
+    const double initialSpatialWaterMass = sumSpatialSurfaceWaterMassKilograms(columns, workQueue);
+    const double initialCondensedBufferMass = columns.parameters.enableAtmosphere
+                                                  ? std::max(0.0, columns.atmosphere.condensedSurfaceWaterMassKilograms)
+                                                  : 0.0;
+    if (!(initialSpatialWaterMass > 0.0) && !(initialCondensedBufferMass > 0.0)) {
+        const std::uint32_t cellCount = columns.columnCount();
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            if (columns.elevationMeters[cellIndex] <= 0.0) {
+                ++summary.drySubZeroColumnCount;
+            }
+        }
+        return summary;
+    }
+
+    const auto& grid = *columns.grid;
+    const std::uint32_t cellCount = columns.columnCount();
+    constexpr double waterDensity = planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+    constexpr double waterLoadFactor = waterDensity / planetColumns::referenceMantleDensityKilogramsPerCubicMeter;
+
+    // 1. Reconstruct exact unloaded bedrock elevation z_i^0 = elevationMeters[i] + (rho_w / rho_m) * d_i^old,
+    //    preserving elastic flexural trench deflections identically.
+    std::vector<double> unloadedBedrockElevations(cellCount, 0.0);
+    const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
+                const double area = std::max(grid.cellAreasSquareMeters[columnIndex], 1.0);
+                const double currentWaterDepth = columns.waterMassKilograms[columnIndex] / (area * waterDensity);
+                unloadedBedrockElevations[columnIndex] =
+                    columns.elevationMeters[columnIndex] + waterLoadFactor * currentWaterDepth;
+            }
+        });
+
+    if (cancellation.stop_requested()) {
+        return std::unexpected("Column hydrosphere evolution cancelled");
+    }
+
+    // 2. Apply boiling off superheated/molten crust, Clausius-Clapeyron evaporation, atmospheric moisture transport,
+    //    Hadley/Ferrel/orographic precipitation, and Budyko (1974) aridity closure.
+    std::vector<double> routedColumnWaterMass;
+    std::vector<std::uint8_t> subBoilingMask;
+    const HydrologicClimateForcingResult forcingResult =
+        evaluateHydrologicClimateForcing(columns, unloadedBedrockElevations, durationSeconds, applyClimateWeatherCycle,
+                                         routedColumnWaterMass, subBoilingMask, workQueue);
+
+    if (cancellation.stop_requested()) {
+        return std::unexpected("Column hydrosphere evolution cancelled");
+    }
+
+    if (forcingResult.boiledEntireInventoryToVapor) {
+        // Re-zero-mean unloaded bedrock elevations in O(N) after complete vaporization without building a merge tree.
+        const double meanUnloadedElevation = planetColumns::computeSolidAngleWeightedMean(
+            grid.cellSolidAnglesSteradians, unloadedBedrockElevations, 0.0, workQueue);
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            columns.waterMassKilograms[cellIndex] = 0.0;
+            const double zeroMeanElevation = unloadedBedrockElevations[cellIndex] - meanUnloadedElevation;
+            columns.elevationMeters[cellIndex] = zeroMeanElevation;
+            if (zeroMeanElevation <= 0.0) {
+                ++summary.drySubZeroColumnCount;
+            }
+        }
+        summary.boiledWaterMassKilograms = forcingResult.boiledWaterMassKilograms;
+        return summary;
+    }
+
+    // 3. Build deterministic lower-star spherical depression merge tree strictly over sub-boiling columns and solve
+    //    exact coupled Fill-Spill-Merge so runoff never settles back onto molten or superheated pits.
+    const DepressionMergeTree mergeTree = buildDepressionMergeTree(grid, unloadedBedrockElevations, subBoilingMask);
+    if (cancellation.stop_requested()) {
+        return std::unexpected("Column hydrosphere evolution cancelled");
+    }
+    summary = routeBasinFillSpillMerge(columns, mergeTree, routedColumnWaterMass, true, workQueue);
+    summary.evaporatedWaterMassKilograms = forcingResult.evaporatedWaterMassKilograms;
+    summary.precipitatedWaterMassKilograms = forcingResult.precipitatedWaterMassKilograms;
+    summary.boiledWaterMassKilograms = forcingResult.boiledWaterMassKilograms;
+    return summary;
+}
+
+} // namespace derivean::simulation::columnHydrosphere

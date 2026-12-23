@@ -80,6 +80,21 @@ void accumulateAtmosphereSummary(columnAtmosphere::ColumnAtmosphereStepSummary& 
     destination.spaceEscapedMassKilograms += increment.spaceEscapedMassKilograms;
 }
 
+void accumulateHydrosphereSummary(columnHydrosphere::ColumnHydrosphereStepSummary& destination,
+                                  const columnHydrosphere::ColumnHydrosphereStepSummary& increment) noexcept {
+    destination.activeWetBasinCount = increment.activeWetBasinCount;
+    destination.wetColumnCount = increment.wetColumnCount;
+    destination.drySubZeroColumnCount = increment.drySubZeroColumnCount;
+    destination.wetSurfaceAreaFraction = increment.wetSurfaceAreaFraction;
+    destination.totalSurfaceWaterMassKilograms = increment.totalSurfaceWaterMassKilograms;
+    destination.evaporatedWaterMassKilograms += increment.evaporatedWaterMassKilograms;
+    destination.precipitatedWaterMassKilograms += increment.precipitatedWaterMassKilograms;
+    destination.boiledWaterMassKilograms += increment.boiledWaterMassKilograms;
+    destination.maximumWaterDepthMeters = increment.maximumWaterDepthMeters;
+    destination.minimumBasinSurfaceElevationMeters = increment.minimumBasinSurfaceElevationMeters;
+    destination.maximumBasinSurfaceElevationMeters = increment.maximumBasinSurfaceElevationMeters;
+}
+
 void accumulateAeolianSummary(columnAeolian::ColumnAeolianStepSummary& destination,
                               const columnAeolian::ColumnAeolianStepSummary& increment) noexcept {
     destination.surfaceAirDensityKilogramsPerCubicMeter = increment.surfaceAirDensityKilogramsPerCubicMeter;

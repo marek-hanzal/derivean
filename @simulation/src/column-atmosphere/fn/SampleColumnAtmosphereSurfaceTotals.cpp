@@ -20,6 +20,7 @@ struct SurfaceTotalsSample {
     double mantleMass = 0.0;
     double mantleEnergy = 0.0;
     double basaltMass = 0.0;
+    double spatialWaterMass = 0.0;
     double crustEnergy = 0.0;
     double crustHeatCapacity = 0.0;
     double weightedSurfaceTemperature = 0.0;
@@ -38,6 +39,7 @@ struct SurfaceTotalsAccumulator {
     world::CompensatedSum mantleMass{};
     world::CompensatedSum mantleEnergy{};
     world::CompensatedSum basaltMass{};
+    world::CompensatedSum spatialWaterMass{};
     world::CompensatedSum crustEnergy{};
     world::CompensatedSum crustHeatCapacity{};
     world::CompensatedSum weightedSurfaceTemperature{};
@@ -56,6 +58,7 @@ void accumulateSurfaceTotals(SurfaceTotalsAccumulator& accumulator, const Surfac
     world::accumulate(accumulator.mantleMass, sample.mantleMass);
     world::accumulate(accumulator.mantleEnergy, sample.mantleEnergy);
     world::accumulate(accumulator.basaltMass, sample.basaltMass);
+    world::accumulate(accumulator.spatialWaterMass, sample.spatialWaterMass);
     world::accumulate(accumulator.crustEnergy, sample.crustEnergy);
     world::accumulate(accumulator.crustHeatCapacity, sample.crustHeatCapacity);
     world::accumulate(accumulator.weightedSurfaceTemperature, sample.weightedSurfaceTemperature);
@@ -75,6 +78,7 @@ void accumulateSurfaceTotals(SurfaceTotalsAccumulator& accumulator, const Surfac
         .mantleMass = world::combined(accumulator.mantleMass),
         .mantleEnergy = world::combined(accumulator.mantleEnergy),
         .basaltMass = world::combined(accumulator.basaltMass),
+        .spatialWaterMass = world::combined(accumulator.spatialWaterMass),
         .crustEnergy = world::combined(accumulator.crustEnergy),
         .crustHeatCapacity = world::combined(accumulator.crustHeatCapacity),
         .weightedSurfaceTemperature = world::combined(accumulator.weightedSurfaceTemperature),
@@ -140,6 +144,7 @@ GlobalColumnSurfaceSummary summarizeGlobalSurfaceColumns(const planetColumns::Pl
                         .mantleMass = columns.mantleMassKilograms[columnIndex],
                         .mantleEnergy = columns.mantleInternalEnergyJoules[columnIndex],
                         .basaltMass = basaltMass,
+                        .spatialWaterMass = columns.waterMassKilograms[columnIndex],
                         .crustEnergy = columns.crustInternalEnergyJoules[columnIndex],
                         .crustHeatCapacity = crustMass * effectiveSpecificHeat,
                         .weightedSurfaceTemperature = solidAngle * columns.surfaceTemperatureKelvin[columnIndex],
@@ -167,6 +172,7 @@ GlobalColumnSurfaceSummary summarizeGlobalSurfaceColumns(const planetColumns::Pl
     summary.totalMantleMassKilograms = globalTotals.mantleMass;
     summary.totalMantleEnergyJoules = globalTotals.mantleEnergy;
     summary.totalBasaltMassKilograms = globalTotals.basaltMass;
+    summary.totalSpatialSurfaceWaterMassKilograms = globalTotals.spatialWaterMass;
     summary.totalCrustEnergyJoules = globalTotals.crustEnergy;
     summary.totalCrustHeatCapacityJoulesPerKelvin = globalTotals.crustHeatCapacity;
     summary.meanSurfaceTemperatureKelvin = globalTotals.weightedSurfaceTemperature / summary.totalSolidAngle;

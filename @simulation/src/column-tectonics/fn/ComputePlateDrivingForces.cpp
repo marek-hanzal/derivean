@@ -1,6 +1,7 @@
 #include "column-tectonics/fn/PlateVelocitySolverStages.hpp"
 
 #include "column-fracture/fn/ByerleeLithosphereStrength.hpp"
+#include "column-hydrosphere/fn/SpatialSurfaceWaterBalance.hpp"
 #include "column-mantle/constant/ColumnMantleConstants.hpp"
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
 #include "planet-columns/fn/ColumnHydration.hpp"
@@ -36,8 +37,11 @@ PlateDrivingForcePreparation preparePlateDrivingForcesAndWarmStart(const planetC
                   grid.cellSolidAnglesSteradians, columns.surfaceTemperatureKelvin,
                   cellCount > 0U ? columns.surfaceTemperatureKelvin[0U] : 288.0, workQueue)
             : 288.0;
-    const double planetaryHydrationFraction =
-        planetColumns::computePlanetarySurfaceHydrationFraction(columns, planetaryMeanSurfaceTemperatureKelvin);
+    const double totalSpatialSurfaceWaterMassKilograms =
+        columns.parameters.enableAtmosphere ? columnHydrosphere::sumSpatialSurfaceWaterMassKilograms(columns, workQueue)
+                                            : 0.0;
+    const double planetaryHydrationFraction = planetColumns::computePlanetarySurfaceHydrationFraction(
+        columns, planetaryMeanSurfaceTemperatureKelvin, totalSpatialSurfaceWaterMassKilograms);
     const double dryYieldStiffeningMultiplier =
         1.0 + dryLithosphereYieldStiffeningFactor * (1.0 - planetaryHydrationFraction);
 

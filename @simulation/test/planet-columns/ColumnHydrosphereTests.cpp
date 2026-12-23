@@ -1,0 +1,970 @@
+// Cohesive Slice H1 verification suite: validates IAPWS-95 boiling curve, exact Barnes-Callaghan-Wickert (2020, 2021)
+// spherical Fill-Spill-Merge disconnected basins, dry sub-zero basins (zero elevation <= 0 water cheats) & subaerial
+// aeolian exposure, exact saddle overflow & basin merge (including k >= 3 saddles, nested sub-basins, global ocean,
+// coupled Airy isostasy, trace 100 kg precision & flat plateaus), molten/supercritical vacuum & local pit boiling,
+// pure-H2O temperate coexistence, subcritical 400 K Dalton equilibrium with latent crust cooling, deferred bolide
+// radiative spatial-water propagation, subtropical rain-shadow aridity, 1T == 4T bitwise determinism, and full coupled
+// wet-planet evolution.
+#include "SimulationTestSupport.hpp"
+#include "chronology/constant/JulianTime.hpp"
+#include "column-aeolian/fn/EvolveColumnAeolian.hpp"
+#include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
+#include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
+#include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
+#include "column-hydrosphere/fn/BuildDepressionMergeTree.hpp"
+#include "column-hydrosphere/fn/EvolveColumnHydrosphere.hpp"
+#include "column-hydrosphere/fn/RouteBasinFillSpillMerge.hpp"
+#include "column-hydrosphere/fn/SpatialSurfaceWaterBalance.hpp"
+#include "column-impacts/fn/EvolveColumnImpacts.hpp"
+#include "matter/fn/MaterialTotals.hpp"
+#include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/ColumnCrustProperties.hpp"
+#include "planet-columns/fn/ColumnEnthalpy.hpp"
+#include "planet-columns/fn/ColumnIsostasy.hpp"
+#include "planet-columns/fn/PlanetColumnBalance.hpp"
+#include "planet-evolution/fn/AdvancePlanetColumns.hpp"
+#include "planet-evolution/fn/InitializePlanetEvolution.hpp"
+#include "work-queue/service/WorkQueue.hpp"
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <limits>
+#include <numbers>
+#include <vector>
+
+namespace derivean::simulation::test {
+namespace {
+
+constexpr double waterDensity = planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+
+[[nodiscard]] bool bitwiseDoubleEqual(double left, double right) noexcept {
+    return std::bit_cast<std::uint64_t>(left) == std::bit_cast<std::uint64_t>(right);
+}
+
+[[nodiscard]] bool bitwiseAtmosphereEqual(const atmosphereState::PlanetAtmosphereState& left,
+                                          const atmosphereState::PlanetAtmosphereState& right) noexcept {
+    return bitwiseDoubleEqual(left.mantleWaterMassKilograms, right.mantleWaterMassKilograms) &&
+           bitwiseDoubleEqual(left.mantleCarbonDioxideMassKilograms, right.mantleCarbonDioxideMassKilograms) &&
+           bitwiseDoubleEqual(left.mantleNitrogenMassKilograms, right.mantleNitrogenMassKilograms) &&
+           bitwiseDoubleEqual(left.crustCarbonateCarbonDioxideMassKilograms,
+                              right.crustCarbonateCarbonDioxideMassKilograms) &&
+           bitwiseDoubleEqual(left.condensedSurfaceWaterMassKilograms, right.condensedSurfaceWaterMassKilograms) &&
+           bitwiseDoubleEqual(left.atmosphericWaterVaporMassKilograms, right.atmosphericWaterVaporMassKilograms) &&
+           bitwiseDoubleEqual(left.atmosphericCarbonDioxideMassKilograms,
+                              right.atmosphericCarbonDioxideMassKilograms) &&
+           bitwiseDoubleEqual(left.atmosphericNitrogenMassKilograms, right.atmosphericNitrogenMassKilograms) &&
+           bitwiseDoubleEqual(left.atmosphericSilicateVaporMassKilograms,
+                              right.atmosphericSilicateVaporMassKilograms) &&
+           bitwiseDoubleEqual(left.volatileAndAtmosphereInternalEnergyJoules,
+                              right.volatileAndAtmosphereInternalEnergyJoules) &&
+           bitwiseDoubleEqual(left.surfacePressurePascals, right.surfacePressurePascals) &&
+           bitwiseDoubleEqual(left.waterVaporPartialPressurePascals, right.waterVaporPartialPressurePascals) &&
+           bitwiseDoubleEqual(left.effectiveBondAlbedo, right.effectiveBondAlbedo) &&
+           bitwiseDoubleEqual(left.greenhouseBlanketingFactor, right.greenhouseBlanketingFactor);
+}
+
+[[nodiscard]] bool bitwiseColumnsWaterAndElevationEqual(const planetColumns::PlanetColumns& left,
+                                                        const planetColumns::PlanetColumns& right) noexcept {
+    const auto equalVector = [](const std::vector<double>& first, const std::vector<double>& second) noexcept {
+        return first.size() == second.size() &&
+               (first.empty() || std::memcmp(first.data(), second.data(), first.size() * sizeof(double)) == 0);
+    };
+    return equalVector(left.waterMassKilograms, right.waterMassKilograms) &&
+           equalVector(left.elevationMeters, right.elevationMeters) &&
+           bitwiseAtmosphereEqual(left.atmosphere, right.atmosphere);
+}
+
+[[nodiscard]] std::expected<planetColumns::PlanetColumns, std::string> buildTemperateSolidPlanet(
+    std::uint32_t subdivisionLevel, bool enableAtmosphere, bool uniformInsolationControl) {
+    planetColumns::PlanetParameters parameters{};
+    parameters.seed = 17U;
+    parameters.subdivisionLevel = subdivisionLevel;
+    parameters.initialPotentialTemperatureKelvin = 1200.0;
+    parameters.enableAtmosphere = enableAtmosphere;
+    parameters.enableBolideBombardment = false;
+    parameters.uniformInsolationControl = uniformInsolationControl;
+    auto initialized = planetEvolution::initializePlanetColumns(parameters);
+    if (!initialized) {
+        return initialized;
+    }
+    auto& columns = *initialized;
+    const std::uint32_t cellCount = columns.columnCount();
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        columns.surfaceTemperatureKelvin[cellIndex] = 288.15;
+        columns.crustTemperatureKelvin[cellIndex] = 450.0;
+        columns.surfaceLiquidFraction[cellIndex] = 0.0;
+        columns.lithosphereThicknessMeters[cellIndex] = 65'000.0;
+        const auto bulk = planetColumns::computeColumnCrustBulkProperties(columns, cellIndex);
+        columns.crustInternalEnergyJoules[cellIndex] =
+            bulk.totalMassKilograms * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(
+                                          450.0, bulk.felsicMassFraction, bulk.ironMassFraction);
+    }
+    if (enableAtmosphere) {
+        const double radius = columns.parameters.referenceRadiusMeters;
+        const double surfaceArea = 4.0 * std::numbers::pi * radius * radius;
+        const double gravity = columns.parameters.surfaceGravityMetersPerSecondSquared;
+        columns.atmosphere.atmosphericNitrogenMassKilograms =
+            (columnAtmosphere::standardAtmospherePascals * surfaceArea) / gravity;
+        columns.atmosphere.atmosphericCarbonDioxideMassKilograms = 0.0;
+        columns.atmosphere.atmosphericWaterVaporMassKilograms = 0.0;
+        columns.atmosphere.atmosphericSilicateVaporMassKilograms = 0.0;
+        columns.atmosphere.condensedSurfaceWaterMassKilograms = 0.0;
+        const auto balance = planetColumns::computePlanetColumnBalance(columns);
+        columns.atmosphere.volatileAndAtmosphereInternalEnergyJoules =
+            columnAtmosphere::computeVolatileReservoirTargetEnergyJoules(
+                columns.atmosphere, balance.meanSurfaceTemperatureKelvin, balance.meanMantleTemperatureKelvin, 0.0);
+        columns.atmosphere.lastEquilibratedMantleTemperatureKelvin = balance.meanMantleTemperatureKelvin;
+        columnAtmosphere::refreshDerivedAtmosphereState(columns.atmosphere, gravity, surfaceArea, 288.15, 0.09, 0.0);
+    }
+    planetColumns::computeColumnIsostasy(columns);
+    return columns;
+}
+
+// Sculpt two deep sub-zero hemispherical depressions separated by a high continental ridge along x == 0 by adjusting
+// real felsic crust thickness (preserving exact Airy isostasy & thermodynamic crust enthalpy consistency).
+void sculptTwoSeparatedSubZeroBasins(planetColumns::PlanetColumns& columns, double ridgeFelsicMeters,
+                                     double eastBasinBasaltMeters, double westBasinBasaltMeters,
+                                     double saddleGapFelsicMeters = -1.0) {
+    const auto& grid = *columns.grid;
+    const std::uint32_t cellCount = columns.columnCount();
+    const double basaltDensity = planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
+    const double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
+
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const auto& direction = grid.cellDirections[cellIndex];
+        const double area = grid.cellAreasSquareMeters[cellIndex];
+        double basaltThickness = 7000.0;
+        double felsicThickness = 0.0;
+        if (std::abs(direction.coordinateX) < 0.35) {
+            basaltThickness = 7000.0;
+            felsicThickness = ridgeFelsicMeters;
+            if (saddleGapFelsicMeters >= 0.0 && direction.coordinateZ > 0.70 &&
+                std::abs(direction.coordinateY) < 0.22) {
+                felsicThickness = saddleGapFelsicMeters;
+            }
+        } else if (direction.coordinateX > 0.0) {
+            const double basinBowl = std::clamp((direction.coordinateX - 0.35) / 0.65, 0.0, 1.0);
+            basaltThickness = 7000.0 - (7000.0 - eastBasinBasaltMeters) * basinBowl;
+            felsicThickness = 0.0;
+        } else {
+            const double basinBowl = std::clamp((-direction.coordinateX - 0.35) / 0.65, 0.0, 1.0);
+            basaltThickness = 7000.0 - (7000.0 - westBasinBasaltMeters) * basinBowl;
+            felsicThickness = 0.0;
+        }
+        columns.basaltMassKilograms[cellIndex] = basaltThickness * area * basaltDensity;
+        columns.felsicMassKilograms[cellIndex] = felsicThickness * area * felsicDensity;
+        const auto bulk = planetColumns::computeColumnCrustBulkProperties(columns, cellIndex);
+        columns.crustInternalEnergyJoules[cellIndex] =
+            bulk.totalMassKilograms *
+            planetColumns::crustSpecificEnthalpyJoulesPerKilogram(columns.crustTemperatureKelvin[cellIndex],
+                                                                  bulk.felsicMassFraction, bulk.ironMassFraction);
+    }
+    planetColumns::computeColumnIsostasy(columns);
+}
+
+void findEastAndWestPitCells(const planetColumns::PlanetColumns& columns, std::uint32_t& eastPitCellOut,
+                             std::uint32_t& westPitCellOut) noexcept {
+    const auto& grid = *columns.grid;
+    double eastMinimumElevation = std::numeric_limits<double>::infinity();
+    double westMinimumElevation = std::numeric_limits<double>::infinity();
+    for (std::uint32_t cellIndex = 0U; cellIndex < columns.columnCount(); ++cellIndex) {
+        if (grid.cellDirections[cellIndex].coordinateX > 0.45 &&
+            columns.elevationMeters[cellIndex] < eastMinimumElevation) {
+            eastMinimumElevation = columns.elevationMeters[cellIndex];
+            eastPitCellOut = cellIndex;
+        }
+        if (grid.cellDirections[cellIndex].coordinateX < -0.45 &&
+            columns.elevationMeters[cellIndex] < westMinimumElevation) {
+            westMinimumElevation = columns.elevationMeters[cellIndex];
+            westPitCellOut = cellIndex;
+        }
+    }
+}
+
+void refreshCrustAndVolatileEnergyForTemperature(planetColumns::PlanetColumns& columns, double surfaceTemperatureKelvin,
+                                                 double crustTemperatureKelvin) {
+    const std::uint32_t cellCount = columns.columnCount();
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        columns.surfaceTemperatureKelvin[cellIndex] = surfaceTemperatureKelvin;
+        columns.crustTemperatureKelvin[cellIndex] = crustTemperatureKelvin;
+        const auto bulk = planetColumns::computeColumnCrustBulkProperties(columns, cellIndex);
+        const double specificEnthalpy = planetColumns::crustSpecificEnthalpyJoulesPerKilogram(
+            crustTemperatureKelvin, bulk.felsicMassFraction, bulk.ironMassFraction);
+        const auto phaseState = planetColumns::invertCrustSpecificEnthalpy(specificEnthalpy, bulk.felsicMassFraction,
+                                                                           bulk.ironMassFraction);
+        columns.surfaceLiquidFraction[cellIndex] = phaseState.liquidFraction;
+        columns.crustInternalEnergyJoules[cellIndex] = bulk.totalMassKilograms * specificEnthalpy;
+    }
+    const double spatialWaterMass = columnHydrosphere::sumSpatialSurfaceWaterMassKilograms(columns);
+    const auto balance = planetColumns::computePlanetColumnBalance(columns);
+    columns.atmosphere.volatileAndAtmosphereInternalEnergyJoules =
+        columnAtmosphere::computeVolatileReservoirTargetEnergyJoules(
+            columns.atmosphere, balance.meanSurfaceTemperatureKelvin, balance.meanMantleTemperatureKelvin,
+            spatialWaterMass);
+}
+
+} // namespace
+
+int runColumnHydrosphereCoreTests() {
+    int failures = 0;
+
+    // 1. Exact IAPWS-95 boiling & triple/critical phase boundaries.
+    {
+        const double boilingOneAtmosphere =
+            columnHydrosphere::computeWaterBoilingPointKelvin(columnAtmosphere::standardAtmospherePascals);
+        const double boilingTriplePoint =
+            columnHydrosphere::computeWaterBoilingPointKelvin(columnAtmosphere::waterTriplePointPressurePascals);
+        const double boilingCritical =
+            columnHydrosphere::computeWaterBoilingPointKelvin(columnAtmosphere::waterCriticalPointPressurePascals);
+        const double boilingFiftyBar = columnHydrosphere::computeWaterBoilingPointKelvin(50.0e5);
+        requireSimulationCondition(
+            failures,
+            std::abs(boilingOneAtmosphere - 373.15) < 0.05 && std::abs(boilingTriplePoint - 273.16) < 0.05 &&
+                std::abs(boilingCritical - columnAtmosphere::waterCriticalPointTemperatureKelvin) < 1.0e-6 &&
+                boilingFiftyBar > 530.0 && boilingFiftyBar < 545.0,
+            "Water boiling curve matches IAPWS-95 at triple point (273.16 K), 1 atm (373.15 K), 50 bar (~537 K), and "
+            "critical point (647.096 K)");
+    }
+
+    // 2. Dry sub-zero depression stays 100% DRY (0.0 kg) with full aeolian exposure while separate basin floods.
+    {
+        auto planet = buildTemperateSolidPlanet(2U, true, true);
+        requireSimulationCondition(failures, planet.has_value(), "Hydrosphere two-basin L2 planet initializes");
+        if (planet) {
+            auto& columns = *planet;
+            sculptTwoSeparatedSubZeroBasins(columns, 32'000.0, 2'000.0, 1'000.0);
+            const auto& grid = *columns.grid;
+            std::uint32_t eastPitCell = 0U;
+            std::uint32_t westPitCell = 0U;
+            findEastAndWestPitCells(columns, eastPitCell, westPitCell);
+
+            std::vector<double> inputWater(columns.columnCount(), 0.0);
+            const double eastWaterMass = 500.0 * grid.cellAreasSquareMeters[eastPitCell] * waterDensity;
+            inputWater[eastPitCell] = eastWaterMass;
+            const auto mergeTree = columnHydrosphere::buildDepressionMergeTree(grid, columns.elevationMeters);
+            const auto summary =
+                columnHydrosphere::routeBasinFillSpillMerge(columns, mergeTree, inputWater, true, nullptr);
+
+            bool westBasinStrictlyDry = true;
+            std::uint32_t westSubZeroDryCells = 0U;
+            double maximumBasinSurfaceSpread = 0.0;
+            double referenceSurfaceElevation = std::numeric_limits<double>::quiet_NaN();
+            for (std::uint32_t cellIndex = 0U; cellIndex < columns.columnCount(); ++cellIndex) {
+                if (grid.cellDirections[cellIndex].coordinateX < -0.35) {
+                    if (columns.waterMassKilograms[cellIndex] > 0.0) {
+                        westBasinStrictlyDry = false;
+                    }
+                    if (columns.elevationMeters[cellIndex] < 0.0) {
+                        ++westSubZeroDryCells;
+                    }
+                }
+                if (columns.waterMassKilograms[cellIndex] > 0.0) {
+                    const double depthMeters =
+                        columns.waterMassKilograms[cellIndex] / (grid.cellAreasSquareMeters[cellIndex] * waterDensity);
+                    const double surfaceElevation = columns.elevationMeters[cellIndex] + depthMeters;
+                    if (!std::isfinite(referenceSurfaceElevation)) {
+                        referenceSurfaceElevation = surfaceElevation;
+                    } else {
+                        maximumBasinSurfaceSpread =
+                            std::max(maximumBasinSurfaceSpread, std::abs(surfaceElevation - referenceSurfaceElevation));
+                    }
+                }
+            }
+            auto isostasyCheck = columns;
+            planetColumns::computeColumnIsostasy(isostasyCheck);
+            double maximumIsostasyDiscrepancyMeters = 0.0;
+            for (std::uint32_t cellIndex = 0U; cellIndex < columns.columnCount(); ++cellIndex) {
+                maximumIsostasyDiscrepancyMeters =
+                    std::max(maximumIsostasyDiscrepancyMeters,
+                             std::abs(columns.elevationMeters[cellIndex] - isostasyCheck.elevationMeters[cellIndex]));
+            }
+
+            const double beforeWestBasalt = columns.basaltMassKilograms[westPitCell];
+            const double beforeEastBasalt = columns.basaltMassKilograms[eastPitCell];
+            const time::PhysicalInterval aeolianInterval{
+                .beginSeconds = time::ExactSeconds{0},
+                .durationSeconds =
+                    time::ExactSeconds{static_cast<std::int64_t>(5.0e6 * chronology::secondsPerJulianYear)},
+            };
+            auto aeolianResult = columnAeolian::evolveColumnAeolian(columns, aeolianInterval, {}, nullptr);
+            const double westDelta = std::abs(columns.basaltMassKilograms[westPitCell] - beforeWestBasalt);
+            const double eastDelta = std::abs(columns.basaltMassKilograms[eastPitCell] - beforeEastBasalt);
+
+            if (currentTest.verbose) {
+                std::printf("  [dry-subzero] wetBasins=%u westSubZeroDry=%u spread=%.2e m isoDiff=%.2e m "
+                            "aeolianWest=%.3e kg aeolianEast=%.3e kg\n",
+                            summary.activeWetBasinCount, westSubZeroDryCells, maximumBasinSurfaceSpread,
+                            maximumIsostasyDiscrepancyMeters, westDelta, eastDelta);
+            }
+            requireSimulationCondition(
+                failures,
+                summary.activeWetBasinCount == 1U && westBasinStrictlyDry && westSubZeroDryCells > 10U &&
+                    columns.elevationMeters[westPitCell] < -500.0 && maximumBasinSurfaceSpread < 1.0e-6 &&
+                    maximumIsostasyDiscrepancyMeters < 1.0e-8 &&
+                    std::abs(summary.totalSurfaceWaterMassKilograms - eastWaterMass) <= 1.0e-12 * eastWaterMass &&
+                    aeolianResult.has_value() && westDelta > 0.0 && eastDelta == 0.0,
+                "Dry sub-zero West basin stays 100% dry with full aeolian activity while flooded East basin maintains "
+                "exact coupled Airy isostatic equipotential and blocks underwater wind erosion");
+        }
+    }
+
+    // 3. Disconnected basins hold independent levels, spill across exact saddle, merge (with & without coupled
+    //    isostasy), and submerge highest peak cleanly.
+    {
+        auto planet = buildTemperateSolidPlanet(2U, false, true);
+        if (planet) {
+            auto& columns = *planet;
+            sculptTwoSeparatedSubZeroBasins(columns, 30'000.0, 6'500.0, 1'500.0, 12'000.0);
+            const auto& grid = *columns.grid;
+            const auto mergeTree = columnHydrosphere::buildDepressionMergeTree(grid, columns.elevationMeters);
+
+            std::uint32_t eastPitCell = 0U;
+            std::uint32_t westPitCell = 0U;
+            findEastAndWestPitCells(columns, eastPitCell, westPitCell);
+
+            auto stageA = columns;
+            std::vector<double> waterA(columns.columnCount(), 0.0);
+            waterA[eastPitCell] = 200.0 * grid.cellAreasSquareMeters[eastPitCell] * waterDensity;
+            waterA[westPitCell] = 200.0 * grid.cellAreasSquareMeters[westPitCell] * waterDensity;
+            const auto summaryA =
+                columnHydrosphere::routeBasinFillSpillMerge(stageA, mergeTree, waterA, false, nullptr);
+            const double eastSurfaceA =
+                stageA.elevationMeters[eastPitCell] +
+                stageA.waterMassKilograms[eastPitCell] / (grid.cellAreasSquareMeters[eastPitCell] * waterDensity);
+            const double westSurfaceA =
+                stageA.elevationMeters[westPitCell] +
+                stageA.waterMassKilograms[westPitCell] / (grid.cellAreasSquareMeters[westPitCell] * waterDensity);
+
+            std::uint32_t eastNode = mergeTree.pitCellToLeafNodeIndices[mergeTree.leafPitCellIndices[eastPitCell]];
+            std::uint32_t westNode = mergeTree.pitCellToLeafNodeIndices[mergeTree.leafPitCellIndices[westPitCell]];
+            while (mergeTree.nodes[eastNode].parentNodeIndex != mergeTree.nodes[westNode].parentNodeIndex) {
+                if (mergeTree.nodes[eastNode].spillElevationMeters <= mergeTree.nodes[westNode].spillElevationMeters) {
+                    eastNode = mergeTree.nodes[eastNode].parentNodeIndex;
+                } else {
+                    westNode = mergeTree.nodes[westNode].parentNodeIndex;
+                }
+            }
+            const double saddleElevationMeters = mergeTree.nodes[eastNode].spillElevationMeters;
+            const double eastCapacityMass =
+                mergeTree.nodes[eastNode].spillCapacityEffectiveVolumeCubicMeters * waterDensity;
+            const double westCapacityMass =
+                mergeTree.nodes[westNode].spillCapacityEffectiveVolumeCubicMeters * waterDensity;
+
+            auto stageB = columns;
+            std::vector<double> waterB(columns.columnCount(), 0.0);
+            const double spillMass = eastCapacityMass + 0.35 * westCapacityMass;
+            waterB[eastPitCell] = spillMass;
+            const auto summaryB =
+                columnHydrosphere::routeBasinFillSpillMerge(stageB, mergeTree, waterB, false, nullptr);
+            const double eastSurfaceB =
+                stageB.elevationMeters[eastPitCell] +
+                stageB.waterMassKilograms[eastPitCell] / (grid.cellAreasSquareMeters[eastPitCell] * waterDensity);
+            const double westSurfaceB =
+                stageB.elevationMeters[westPitCell] +
+                stageB.waterMassKilograms[westPitCell] / (grid.cellAreasSquareMeters[westPitCell] * waterDensity);
+
+            // Stage B-Isostatic: exact saddle spill with coupled Airy water-load isostasy enabled.
+            auto stageBIsostatic = columns;
+            constexpr double effectiveVolumeFactor =
+                1.0 - (waterDensity / planetColumns::referenceMantleDensityKilogramsPerCubicMeter);
+            std::vector<double> waterBIsostatic(columns.columnCount(), 0.0);
+            const double isostaticSpillMass = (eastCapacityMass + 0.35 * westCapacityMass) / effectiveVolumeFactor;
+            waterBIsostatic[eastPitCell] = isostaticSpillMass;
+            const auto summaryBIsostatic =
+                columnHydrosphere::routeBasinFillSpillMerge(stageBIsostatic, mergeTree, waterBIsostatic, true, nullptr);
+            auto isostaticSpillCheck = stageBIsostatic;
+            planetColumns::computeColumnIsostasy(isostaticSpillCheck);
+            double maximumIsostaticSpillError = 0.0;
+            for (std::uint32_t cellIndex = 0U; cellIndex < columns.columnCount(); ++cellIndex) {
+                maximumIsostaticSpillError =
+                    std::max(maximumIsostaticSpillError, std::abs(stageBIsostatic.elevationMeters[cellIndex] -
+                                                                  isostaticSpillCheck.elevationMeters[cellIndex]));
+            }
+
+            // Stage C: Global ocean drowning the highest peak (100% wet single equipotential).
+            auto stageC = columns;
+            std::vector<double> waterC(columns.columnCount(), 0.0);
+            const double globalOceanMass = 12'000.0 * grid.totalSurfaceAreaSquareMeters * waterDensity;
+            waterC[eastPitCell] = globalOceanMass;
+            const auto summaryC = columnHydrosphere::routeBasinFillSpillMerge(stageC, mergeTree, waterC, true, nullptr);
+            const double eastSurfaceC =
+                stageC.elevationMeters[eastPitCell] +
+                stageC.waterMassKilograms[eastPitCell] / (grid.cellAreasSquareMeters[eastPitCell] * waterDensity);
+            const double westSurfaceC =
+                stageC.elevationMeters[westPitCell] +
+                stageC.waterMassKilograms[westPitCell] / (grid.cellAreasSquareMeters[westPitCell] * waterDensity);
+
+            requireSimulationCondition(
+                failures,
+                summaryA.activeWetBasinCount == 2U && (eastSurfaceA - westSurfaceA) > 400.0 &&
+                    stageB.waterMassKilograms[westPitCell] > 0.0 &&
+                    std::abs(eastSurfaceB - saddleElevationMeters) < 1.0e-5 && (eastSurfaceB - westSurfaceB) > 50.0 &&
+                    std::abs(summaryB.totalSurfaceWaterMassKilograms - spillMass) <= 1.0e-12 * spillMass &&
+                    stageBIsostatic.waterMassKilograms[westPitCell] > 0.0 && maximumIsostaticSpillError < 1.0e-8 &&
+                    std::abs(summaryBIsostatic.totalSurfaceWaterMassKilograms - isostaticSpillMass) <=
+                        1.0e-12 * isostaticSpillMass &&
+                    summaryC.activeWetBasinCount == 1U && summaryC.wetColumnCount == columns.columnCount() &&
+                    std::abs(eastSurfaceC - westSurfaceC) < 1.0e-6 &&
+                    std::abs(summaryC.totalSurfaceWaterMassKilograms - globalOceanMass) <= 1.0e-12 * globalOceanMass,
+                "Disconnected basins maintain distinct levels, spill across exact saddle (rigid & coupled Airy "
+                "isostasy), and merge into a global equipotential ocean drowning the highest peak");
+        }
+    }
+
+    // 4. Superheated 1400 K planet, vacuum molten crust (P == 0, enableAtmosphere == true), and local molten basin
+    //    floor pit (eastPitCell!) all flash dry with exact mass & energy closure.
+    {
+        auto hotPlanet = buildTemperateSolidPlanet(2U, true, true);
+        if (hotPlanet) {
+            auto& columns = *hotPlanet;
+            for (std::uint32_t cellIndex = 0U; cellIndex < columns.columnCount(); ++cellIndex) {
+                columns.waterMassKilograms[cellIndex] = 1.0e15;
+            }
+            refreshCrustAndVolatileEnergyForTemperature(columns, 1400.0, 1400.0);
+            const double initialSpatialWater = columnHydrosphere::sumSpatialSurfaceWaterMassKilograms(columns);
+            const auto beforeBoil = columns;
+            const time::PhysicalInterval interval{.beginSeconds = time::ExactSeconds{0},
+                                                  .durationSeconds = time::ExactSeconds{86400}};
+            auto boiled = columnHydrosphere::evolveColumnHydrosphere(columns, interval, {}, nullptr, true);
+            const auto verified = planetColumns::verifyPlanetColumnStep(beforeBoil, columns);
+            requireSimulationCondition(failures,
+                                       boiled.has_value() && verified.has_value() && boiled->wetColumnCount == 0U &&
+                                           columnHydrosphere::sumSpatialSurfaceWaterMassKilograms(columns) == 0.0 &&
+                                           columns.atmosphere.atmosphericWaterVaporMassKilograms >=
+                                               initialSpatialWater * (1.0 - 1.0e-12),
+                                       "Globally superheated 1400 K planet boils all surface water into vapor with "
+                                       "exact mass & energy closure");
+        }
+
+        // Vacuum molten crust (surfacePressurePascals == 0.0, enableAtmosphere == true, surfaceLiquidFraction == 1.0).
+        auto vacuumMoltenPlanet = buildTemperateSolidPlanet(2U, true, true);
+        if (vacuumMoltenPlanet) {
+            auto& columns = *vacuumMoltenPlanet;
+            columns.atmosphere.atmosphericNitrogenMassKilograms = 0.0;
+            columns.atmosphere.atmosphericCarbonDioxideMassKilograms = 0.0;
+            columns.atmosphere.atmosphericWaterVaporMassKilograms = 0.0;
+            columns.atmosphere.surfacePressurePascals = 0.0;
+            for (std::uint32_t cellIndex = 0U; cellIndex < columns.columnCount(); ++cellIndex) {
+                columns.waterMassKilograms[cellIndex] = 1.0e15;
+            }
+            refreshCrustAndVolatileEnergyForTemperature(columns, 1800.0, 1800.0);
+            const double initialSpatialWater = columnHydrosphere::sumSpatialSurfaceWaterMassKilograms(columns);
+            const auto beforeVacuumBoil = columns;
+            const time::PhysicalInterval interval{.beginSeconds = time::ExactSeconds{0},
+                                                  .durationSeconds = time::ExactSeconds{86400}};
+            auto boiled = columnHydrosphere::evolveColumnHydrosphere(columns, interval, {}, nullptr, true);
+            const auto verified = planetColumns::verifyPlanetColumnStep(beforeVacuumBoil, columns);
+            requireSimulationCondition(
+                failures,
+                boiled.has_value() && verified.has_value() && boiled->wetColumnCount == 0U &&
+                    columnHydrosphere::sumSpatialSurfaceWaterMassKilograms(columns) == 0.0 &&
+                    columns.atmosphere.surfacePressurePascals > 0.0 &&
+                    std::abs(columns.atmosphere.atmosphericWaterVaporMassKilograms - initialSpatialWater) <=
+                        1.0e-12 * initialSpatialWater,
+                "Molten crust starting from vacuum (P == 0, enableAtmosphere == true) vaporizes 100% of surface water "
+                "into steam atmosphere with exact mass & energy conservation");
+        }
+
+        // Molten pit placed directly at the East depression floor (eastPitCell) must NEVER be re-flooded by routing.
+        auto moltenPitPlanet = buildTemperateSolidPlanet(2U, true, true);
+        if (moltenPitPlanet) {
+            auto& columns = *moltenPitPlanet;
+            sculptTwoSeparatedSubZeroBasins(columns, 20'000.0, 2'000.0, 2'000.0);
+            std::uint32_t eastPitCell = 0U;
+            std::uint32_t westPitCell = 0U;
+            findEastAndWestPitCells(columns, eastPitCell, westPitCell);
+            columns.surfaceTemperatureKelvin[eastPitCell] = 1500.0;
+            columns.crustTemperatureKelvin[eastPitCell] = 1500.0;
+            columns.surfaceLiquidFraction[eastPitCell] = 1.0;
+            columns.waterMassKilograms[eastPitCell] = 1.0e18;
+            const double initialWater = columnHydrosphere::sumSpatialSurfaceWaterMassKilograms(columns);
+            const time::PhysicalInterval interval{.beginSeconds = time::ExactSeconds{0},
+                                                  .durationSeconds = time::ExactSeconds{86400}};
+            auto mixedResult = columnHydrosphere::evolveColumnHydrosphere(columns, interval, {}, nullptr, true);
+            const double finalWater = columnHydrosphere::sumSpatialSurfaceWaterMassKilograms(columns);
+            requireSimulationCondition(failures,
+                                       mixedResult.has_value() && columns.waterMassKilograms[eastPitCell] == 0.0 &&
+                                           std::abs(finalWater - initialWater) <= 1.0e-12 * initialWater,
+                                       "Locally molten 1500 K depression floor (eastPitCell) flashes dry and is "
+                                       "excluded by Fill-Spill-Merge so runoff never submerges lava");
+        }
+    }
+
+    // 5. Pure-H2O 288.15 K uniform AND latitude-graded ocean worlds (N2 = CO2 = 0, P = e_sat(288.15 K)) remain liquid
+    //    with zero false boiling or crust quenching across evolveColumnHydrosphere and advancePlanetColumns.
+    {
+        auto pureWaterUniform = buildTemperateSolidPlanet(2U, true, true);
+        if (pureWaterUniform) {
+            auto& columns = *pureWaterUniform;
+            const double radius = columns.parameters.referenceRadiusMeters;
+            const double surfaceArea = 4.0 * std::numbers::pi * radius * radius;
+            const double gravity = columns.parameters.surfaceGravityMetersPerSecondSquared;
+            const double saturationPressure = columnAtmosphere::computeWaterSaturationVaporPressurePascals(288.15);
+            columns.atmosphere.atmosphericNitrogenMassKilograms = 0.0;
+            columns.atmosphere.atmosphericCarbonDioxideMassKilograms = 0.0;
+            columns.atmosphere.atmosphericWaterVaporMassKilograms = (saturationPressure * surfaceArea) / gravity;
+            columns.atmosphere.condensedSurfaceWaterMassKilograms = 0.0;
+            const double oceanMass = columnAtmosphere::earthReferenceOceanMassKilograms;
+            for (std::uint32_t cellIndex = 0U; cellIndex < columns.columnCount(); ++cellIndex) {
+                columns.waterMassKilograms[cellIndex] =
+                    oceanMass * (columns.grid->cellAreasSquareMeters[cellIndex] / surfaceArea);
+            }
+            refreshCrustAndVolatileEnergyForTemperature(columns, 288.15, 288.15);
+            columnAtmosphere::refreshDerivedAtmosphereState(columns.atmosphere, gravity, surfaceArea, 288.15, 0.09,
+                                                            oceanMass);
+            const auto beforeStep = columns;
+            const time::PhysicalInterval interval{.beginSeconds = time::ExactSeconds{0},
+                                                  .durationSeconds = time::ExactSeconds{86400}};
+            auto evolved = columnHydrosphere::evolveColumnHydrosphere(columns, interval, {}, nullptr, true);
+            const auto verified = planetColumns::verifyPlanetColumnStep(beforeStep, columns);
+            const double remainingOcean = columnHydrosphere::sumSpatialSurfaceWaterMassKilograms(columns);
+
+            auto stepped = planetEvolution::advancePlanetColumns(beforeStep, interval);
+            requireSimulationCondition(
+                failures,
+                evolved.has_value() && verified.has_value() && evolved->boiledWaterMassKilograms == 0.0 &&
+                    std::abs(remainingOcean - oceanMass) <= 1.0e-12 * oceanMass &&
+                    columns.atmosphere.surfacePressurePascals < 2.0 * saturationPressure && stepped.has_value() &&
+                    stepped->balance.waterMassKilograms > 0.99 * oceanMass &&
+                    std::abs(stepped->balance.meanSurfaceTemperatureKelvin - 288.15) < 5.0,
+                "Pure-H2O 288.15 K uniform ocean world remains 100% liquid and unquenched through hydrosphere and "
+                "coupled planet evolution");
+        }
+
+        // Latitude-graded pure-H2O world (T_eq = 305 K, T_pole = 250 K, T_mean ~ 288 K).
+        auto pureWaterGraded = buildTemperateSolidPlanet(2U, true, false);
+        if (pureWaterGraded) {
+            auto& columns = *pureWaterGraded;
+            const double radius = columns.parameters.referenceRadiusMeters;
+            const double surfaceArea = 4.0 * std::numbers::pi * radius * radius;
+            const double gravity = columns.parameters.surfaceGravityMetersPerSecondSquared;
+            const double oceanMass = columnAtmosphere::earthReferenceOceanMassKilograms;
+            for (std::uint32_t cellIndex = 0U; cellIndex < columns.columnCount(); ++cellIndex) {
+                const double sineLatitude = std::abs(columns.grid->cellDirections[cellIndex].coordinateY);
+                const double localTemperature = 305.0 - 55.0 * sineLatitude * sineLatitude;
+                columns.surfaceTemperatureKelvin[cellIndex] = localTemperature;
+                columns.crustTemperatureKelvin[cellIndex] = localTemperature;
+                const auto bulk = planetColumns::computeColumnCrustBulkProperties(columns, cellIndex);
+                columns.crustInternalEnergyJoules[cellIndex] =
+                    bulk.totalMassKilograms * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(
+                                                  localTemperature, bulk.felsicMassFraction, bulk.ironMassFraction);
+                columns.waterMassKilograms[cellIndex] =
+                    oceanMass * (columns.grid->cellAreasSquareMeters[cellIndex] / surfaceArea);
+            }
+            const auto initialBalance = planetColumns::computePlanetColumnBalance(columns);
+            const double saturationAtMean = columnAtmosphere::computeWaterSaturationVaporPressurePascals(
+                initialBalance.meanSurfaceTemperatureKelvin);
+            columns.atmosphere.atmosphericNitrogenMassKilograms = 0.0;
+            columns.atmosphere.atmosphericCarbonDioxideMassKilograms = 0.0;
+            columns.atmosphere.atmosphericWaterVaporMassKilograms = (saturationAtMean * surfaceArea) / gravity;
+            columns.atmosphere.volatileAndAtmosphereInternalEnergyJoules =
+                columnAtmosphere::computeVolatileReservoirTargetEnergyJoules(
+                    columns.atmosphere, initialBalance.meanSurfaceTemperatureKelvin,
+                    initialBalance.meanMantleTemperatureKelvin, oceanMass);
+            columnAtmosphere::refreshDerivedAtmosphereState(
+                columns.atmosphere, gravity, surfaceArea, initialBalance.meanSurfaceTemperatureKelvin, 0.09, oceanMass);
+            const time::PhysicalInterval interval{.beginSeconds = time::ExactSeconds{0},
+                                                  .durationSeconds = time::ExactSeconds{86400}};
+            auto evolved = columnHydrosphere::evolveColumnHydrosphere(columns, interval, {}, nullptr, true);
+            requireSimulationCondition(
+                failures,
+                evolved.has_value() && evolved->boiledWaterMassKilograms == 0.0 &&
+                    evolved->wetColumnCount == columns.columnCount(),
+                "Latitude-graded pure-H2O world (T_eq = 305 K, T_pole = 250 K) does not falsely flash-boil warm "
+                "tropics");
+        }
+    }
+
+    // 6. Subcritical 400 K ocean under 1 bar N2 (L_v > 0) closes via exact Dalton saturation without supersaturation,
+    //    cools crust by exact latent heat, and leaves > 99% of the ocean liquid.
+    {
+        auto hotSubcritical = buildTemperateSolidPlanet(2U, true, true);
+        if (hotSubcritical) {
+            auto& columns = *hotSubcritical;
+            const double surfaceArea = columns.grid->totalSurfaceAreaSquareMeters;
+            const double oceanMass = columnAtmosphere::earthReferenceOceanMassKilograms;
+            for (std::uint32_t cellIndex = 0U; cellIndex < columns.columnCount(); ++cellIndex) {
+                columns.waterMassKilograms[cellIndex] =
+                    oceanMass * (columns.grid->cellAreasSquareMeters[cellIndex] / surfaceArea);
+            }
+            refreshCrustAndVolatileEnergyForTemperature(columns, 400.0, 400.0);
+            const auto beforeStep = columns;
+            const double beforeCrustEnergy =
+                planetColumns::computePlanetColumnBalance(columns).crustInternalEnergyJoules;
+            const time::PhysicalInterval interval{.beginSeconds = time::ExactSeconds{0},
+                                                  .durationSeconds = time::ExactSeconds{86400}};
+            auto evolved = columnHydrosphere::evolveColumnHydrosphere(columns, interval, {}, nullptr, true);
+            const auto verified = planetColumns::verifyPlanetColumnStep(beforeStep, columns);
+            const auto afterBalance = planetColumns::computePlanetColumnBalance(columns);
+            const double postSaturation =
+                columnAtmosphere::computeWaterSaturationVaporPressurePascals(afterBalance.meanSurfaceTemperatureKelvin);
+            requireSimulationCondition(
+                failures,
+                evolved.has_value() && verified.has_value() && afterBalance.waterMassKilograms > 0.98 * oceanMass &&
+                    columns.atmosphere.atmosphericWaterVaporMassKilograms > 1.0e18 &&
+                    columns.atmosphere.waterVaporPartialPressurePascals <= postSaturation * (1.0 + 1.0e-6) &&
+                    afterBalance.crustInternalEnergyJoules < beforeCrustEnergy,
+                "Subcritical 400 K ocean under 1 bar N2 boils only up to exact Dalton saturation with conservative "
+                "crust latent-heat cooling, zero supersaturation, and > 98% ocean remaining liquid");
+        }
+    }
+
+    // 7. Trace 100 kg water in a -5000 m pit coexisting with a deep ocean (zero cancellation & zero cross-basin mass
+    //    teleportation), plus flat +4000 m plateau with exact 0.0 spill capacities and uniform equipotential water.
+    {
+        auto tracePlanet = buildTemperateSolidPlanet(2U, false, true);
+        if (tracePlanet) {
+            auto& columns = *tracePlanet;
+            sculptTwoSeparatedSubZeroBasins(columns, 32'000.0, 1'000.0, 1'000.0);
+            std::uint32_t eastPitCell = 0U;
+            std::uint32_t westPitCell = 0U;
+            findEastAndWestPitCells(columns, eastPitCell, westPitCell);
+            const auto& grid = *columns.grid;
+            std::vector<double> shiftedElevations = columns.elevationMeters;
+            shiftedElevations[westPitCell] = -5000.0;
+            const auto mergeTree = columnHydrosphere::buildDepressionMergeTree(grid, shiftedElevations);
+
+            std::vector<double> inputWater(columns.columnCount(), 0.0);
+            const double traceMassKilograms = 100.0;
+            const double eastOceanMassKilograms = 1000.0 * grid.cellAreasSquareMeters[eastPitCell] * waterDensity;
+            inputWater[westPitCell] = traceMassKilograms;
+            inputWater[eastPitCell] = eastOceanMassKilograms;
+            const auto summary =
+                columnHydrosphere::routeBasinFillSpillMerge(columns, mergeTree, inputWater, false, nullptr);
+            requireSimulationCondition(
+                failures,
+                summary.activeWetBasinCount == 2U &&
+                    std::abs(columns.waterMassKilograms[westPitCell] - traceMassKilograms) <=
+                        1.0e-12 * traceMassKilograms &&
+                    std::abs(summary.totalSurfaceWaterMassKilograms - (traceMassKilograms + eastOceanMassKilograms)) <=
+                        1.0e-13 * (traceMassKilograms + eastOceanMassKilograms),
+                "Trace 100 kg water in a -5000 m pit preserves exact mass alongside a deep ocean with zero "
+                "cancellation or cross-continent mass teleportation");
+        }
+
+        // Constant +4000 m flat plateau: exact 0.0 spill capacities and uniform equipotential depth.
+        auto flatPlanet = buildTemperateSolidPlanet(2U, false, true);
+        if (flatPlanet) {
+            auto& columns = *flatPlanet;
+            const auto& grid = *columns.grid;
+            std::vector<double> flatElevations(columns.columnCount(), 4000.0);
+            const auto flatTree = columnHydrosphere::buildDepressionMergeTree(grid, flatElevations);
+            bool allNonRootSpillCapacitiesZero = true;
+            for (const auto& node : flatTree.nodes) {
+                if (node.parentNodeIndex != columnHydrosphere::invalidDepressionNodeIndex &&
+                    node.spillCapacityEffectiveVolumeCubicMeters != 0.0) {
+                    allNonRootSpillCapacitiesZero = false;
+                }
+            }
+            std::vector<double> inputWater(columns.columnCount(), 0.0);
+            const double plateauMass = 10.0 * grid.totalSurfaceAreaSquareMeters * waterDensity;
+            inputWater[0U] = plateauMass;
+            const auto flatSummary =
+                columnHydrosphere::routeBasinFillSpillMerge(columns, flatTree, inputWater, false, nullptr);
+            double minimumDepth = std::numeric_limits<double>::infinity();
+            double maximumDepth = 0.0;
+            for (std::uint32_t cellIndex = 0U; cellIndex < columns.columnCount(); ++cellIndex) {
+                const double depth =
+                    columns.waterMassKilograms[cellIndex] / (grid.cellAreasSquareMeters[cellIndex] * waterDensity);
+                minimumDepth = std::min(minimumDepth, depth);
+                maximumDepth = std::max(maximumDepth, depth);
+            }
+            requireSimulationCondition(
+                failures,
+                allNonRootSpillCapacitiesZero && flatSummary.activeWetBasinCount == 1U &&
+                    flatSummary.wetColumnCount == columns.columnCount() && std::abs(maximumDepth - 10.0) < 1.0e-9 &&
+                    std::abs(maximumDepth - minimumDepth) < 1.0e-9,
+                "Flat +4000 m plateau produces exact 0.0 spill capacities and uniform 10.0 m equipotential water");
+        }
+    }
+
+    // 8. Multi-way k >= 3 saddle & nested sub-basin Fill-Spill-Merge forwarding on a synthetic elevation field.
+    {
+        auto multiSaddlePlanet = buildTemperateSolidPlanet(2U, false, true);
+        if (multiSaddlePlanet) {
+            auto& columns = *multiSaddlePlanet;
+            const auto& grid = *columns.grid;
+            const std::uint32_t cellCount = columns.columnCount();
+            std::vector<double> elevations(cellCount, 5000.0);
+            const std::uint32_t saddleCell = 0U;
+            elevations[saddleCell] = 0.0;
+            // Carve 3 distinct single-cell pits directly adjacent to saddleCell -> guaranteed k >= 3 saddle merge!
+            const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[saddleCell];
+            std::vector<std::uint32_t> adjacentPits;
+            for (std::uint8_t slot = 0U; slot < neighborCount && adjacentPits.size() < 3U; ++slot) {
+                const std::uint32_t candidate = grid.cellNeighborIndices[saddleCell][slot];
+                bool touchesExisting = false;
+                for (const std::uint32_t existing : adjacentPits) {
+                    for (std::uint8_t checkSlot = 0U; checkSlot < grid.cellPolygonVertexCounts[existing]; ++checkSlot) {
+                        if (grid.cellNeighborIndices[existing][checkSlot] == candidate) {
+                            touchesExisting = true;
+                        }
+                    }
+                }
+                if (!touchesExisting) {
+                    adjacentPits.push_back(candidate);
+                }
+            }
+            if (adjacentPits.size() >= 3U) {
+                elevations[adjacentPits[0U]] = -100.0;
+                elevations[adjacentPits[1U]] = -300.0;
+                elevations[adjacentPits[2U]] = -200.0;
+                const auto multiTree = columnHydrosphere::buildDepressionMergeTree(grid, elevations);
+                bool foundMultiWaySaddle = false;
+                for (const auto& node : multiTree.nodes) {
+                    if (node.childCount >= 3U) {
+                        foundMultiWaySaddle = true;
+                    }
+                }
+                // Pour more than pit 0 capacity but less than pit 0 + pit 1 -> must spill into steepest pit 1 first!
+                const double pit0CapacityMass = 100.0 * grid.cellAreasSquareMeters[adjacentPits[0U]] * waterDensity;
+                const double pit1HalfMass = 150.0 * grid.cellAreasSquareMeters[adjacentPits[1U]] * waterDensity;
+                std::vector<double> inputWater(cellCount, 0.0);
+                inputWater[adjacentPits[0U]] = pit0CapacityMass + pit1HalfMass;
+                const auto summary =
+                    columnHydrosphere::routeBasinFillSpillMerge(columns, multiTree, inputWater, false, nullptr);
+                requireSimulationCondition(
+                    failures,
+                    foundMultiWaySaddle && summary.activeWetBasinCount == 2U &&
+                        columns.waterMassKilograms[adjacentPits[1U]] > 0.0 &&
+                        columns.waterMassKilograms[adjacentPits[2U]] == 0.0,
+                    "Multi-way k >= 3 saddle routes overflow strictly down the steepest under-filled outlet first");
+            }
+        }
+    }
+
+    // 9. Deferred bolide-batch radiative refresh propagates spatial surface water identically to buffer water.
+    {
+        auto spatialWetPlanet = buildTemperateSolidPlanet(2U, true, true);
+        auto bufferWetPlanet = buildTemperateSolidPlanet(2U, true, true);
+        if (spatialWetPlanet && bufferWetPlanet) {
+            spatialWetPlanet->parameters.enableBolideBombardment = true;
+            bufferWetPlanet->parameters.enableBolideBombardment = true;
+            const double surfaceArea = spatialWetPlanet->grid->totalSurfaceAreaSquareMeters;
+            const double oceanMass = 0.5 * columnAtmosphere::earthReferenceOceanMassKilograms;
+            for (std::uint32_t cellIndex = 0U; cellIndex < spatialWetPlanet->columnCount(); ++cellIndex) {
+                spatialWetPlanet->waterMassKilograms[cellIndex] =
+                    oceanMass * (spatialWetPlanet->grid->cellAreasSquareMeters[cellIndex] / surfaceArea);
+            }
+            bufferWetPlanet->atmosphere.condensedSurfaceWaterMassKilograms = oceanMass;
+            refreshCrustAndVolatileEnergyForTemperature(*spatialWetPlanet, 340.0, 340.0);
+            refreshCrustAndVolatileEnergyForTemperature(*bufferWetPlanet, 340.0, 340.0);
+
+            crustalImpacts::PhysicalBolideImpactEvent bolide{};
+            bolide.impactTimeSeconds = 1000.0;
+            bolide.impactWholeSeconds = 1000;
+            bolide.impactDirectionUnit = {0.0, 1.0, 0.0};
+            bolide.projectileMassKilograms = 1.0e15;
+            bolide.impactSpeedMetersPerSecond = 20'000.0;
+            bolide.kineticEnergyJoules = 0.5 * bolide.projectileMassKilograms * 20'000.0 * 20'000.0;
+            std::vector<crustalImpacts::PhysicalBolideImpactEvent> events{bolide};
+
+            auto spatialApplied =
+                columnImpacts::applyBolideImpactEventsToCandidate(*spatialWetPlanet, events, nullptr, {}, nullptr);
+            auto bufferApplied =
+                columnImpacts::applyBolideImpactEventsToCandidate(*bufferWetPlanet, events, nullptr, {}, nullptr);
+            requireSimulationCondition(
+                failures,
+                spatialApplied.has_value() && bufferApplied.has_value() &&
+                    std::abs(spatialWetPlanet->atmosphere.greenhouseBlanketingFactor -
+                             bufferWetPlanet->atmosphere.greenhouseBlanketingFactor) < 1.0e-12 &&
+                    std::abs(spatialWetPlanet->atmosphere.effectiveBondAlbedo -
+                             bufferWetPlanet->atmosphere.effectiveBondAlbedo) < 1.0e-12,
+                "Deferred bolide-batch radiative refresh propagates spatial surface water identically to condensed "
+                "buffer water");
+        }
+    }
+
+    // 10. Subtropical arid rain-shadow sub-zero basin stays bone dry under live hydrologic climate P-E weather,
+    //     AND 1T == 4T bitwise determinism holds identically.
+    {
+        auto planet = buildTemperateSolidPlanet(3U, true, false);
+        if (planet) {
+            auto& columns = *planet;
+            const auto& grid = *columns.grid;
+            const std::uint32_t cellCount = columns.columnCount();
+            const double basaltDensity = planetColumns::referenceBasaltDensityKilogramsPerCubicMeter;
+            const double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
+            std::uint32_t subtropicalBasinPit = 0U;
+            double bestPitDistance = std::numeric_limits<double>::infinity();
+            const double targetSineLatitude = std::sin(27.0 * std::numbers::pi / 180.0);
+            const double targetCosineLatitude = std::cos(27.0 * std::numbers::pi / 180.0);
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                const auto& direction = grid.cellDirections[cellIndex];
+                const double distance = std::hypot(direction.coordinateX - targetCosineLatitude,
+                                                   direction.coordinateY - targetSineLatitude) +
+                                        std::abs(direction.coordinateZ);
+                if (distance < bestPitDistance) {
+                    bestPitDistance = distance;
+                    subtropicalBasinPit = cellIndex;
+                }
+            }
+            const auto& pitDirection = grid.cellDirections[subtropicalBasinPit];
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                const auto& direction = grid.cellDirections[cellIndex];
+                const double area = grid.cellAreasSquareMeters[cellIndex];
+                const double dotPit = direction.coordinateX * pitDirection.coordinateX +
+                                      direction.coordinateY * pitDirection.coordinateY +
+                                      direction.coordinateZ * pitDirection.coordinateZ;
+                const double angleRadians = std::acos(std::clamp(dotPit, -1.0, 1.0));
+                double basaltThickness = 7000.0;
+                double felsicThickness = 0.0;
+                if (angleRadians < 0.07) {
+                    basaltThickness = 1000.0;
+                } else if (angleRadians < 0.16) {
+                    felsicThickness = 35'000.0;
+                } else if (std::abs(direction.coordinateY) < 0.22) {
+                    basaltThickness = 2500.0;
+                } else {
+                    felsicThickness = 15'000.0;
+                }
+                columns.basaltMassKilograms[cellIndex] = basaltThickness * area * basaltDensity;
+                columns.felsicMassKilograms[cellIndex] = felsicThickness * area * felsicDensity;
+                const auto bulk = planetColumns::computeColumnCrustBulkProperties(columns, cellIndex);
+                columns.crustInternalEnergyJoules[cellIndex] =
+                    bulk.totalMassKilograms *
+                    planetColumns::crustSpecificEnthalpyJoulesPerKilogram(
+                        columns.crustTemperatureKelvin[cellIndex], bulk.felsicMassFraction, bulk.ironMassFraction);
+            }
+            planetColumns::computeColumnIsostasy(columns);
+            columns.atmosphere.condensedSurfaceWaterMassKilograms =
+                0.25 * columnAtmosphere::earthReferenceOceanMassKilograms;
+
+            auto singleThread = columns;
+            auto multiThread = columns;
+            core::WorkQueue workQueue(4U);
+            const time::PhysicalInterval interval{
+                .beginSeconds = time::ExactSeconds{0},
+                .durationSeconds =
+                    time::ExactSeconds{static_cast<std::int64_t>(1.0e5 * chronology::secondsPerJulianYear)},
+            };
+            auto singleSummary = columnHydrosphere::evolveColumnHydrosphere(singleThread, interval, {}, nullptr, true);
+            auto multiSummary = columnHydrosphere::evolveColumnHydrosphere(multiThread, interval, {}, &workQueue, true);
+            if (currentTest.verbose && singleSummary) {
+                std::printf("  [subtropical-arid] pitElev=%.1f m pitWater=%.3e kg wetFrac=%.2f basins=%u "
+                            "drySubZero=%u\n",
+                            singleThread.elevationMeters[subtropicalBasinPit],
+                            singleThread.waterMassKilograms[subtropicalBasinPit], singleSummary->wetSurfaceAreaFraction,
+                            singleSummary->activeWetBasinCount, singleSummary->drySubZeroColumnCount);
+            }
+            requireSimulationCondition(failures,
+                                       singleSummary.has_value() && multiSummary.has_value() &&
+                                           singleThread.elevationMeters[subtropicalBasinPit] < -500.0 &&
+                                           singleThread.waterMassKilograms[subtropicalBasinPit] == 0.0 &&
+                                           singleSummary->wetColumnCount > 0U &&
+                                           singleThread.atmosphere.condensedSurfaceWaterMassKilograms == 0.0 &&
+                                           bitwiseColumnsWaterAndElevationEqual(singleThread, multiThread),
+                                       "Subtropical interior sub-zero depression stays 100% dry under live P-E weather "
+                                       "while equatorial oceans fill with exact 1T == 4T bitwise parity");
+        }
+    }
+
+    return failures;
+}
+
+int runColumnHydrosphereIntegrationTests() {
+    int failures = 0;
+
+    planetColumns::PlanetParameters parameters{};
+    parameters.seed = 42U;
+    parameters.subdivisionLevel = 3U;
+    parameters.initialPotentialTemperatureKelvin = 1600.0;
+    parameters.enableAtmosphere = true;
+    parameters.enableBolideBombardment = false;
+    auto initialized = planetEvolution::initializePlanetColumns(parameters);
+    requireSimulationCondition(failures, initialized.has_value(), "Wet L3 Earth integration planet initializes");
+    if (!initialized) {
+        return failures;
+    }
+
+    auto stateSingle = *initialized;
+    const std::int64_t oneMillionYearsSeconds = static_cast<std::int64_t>(1.0e6 * chronology::secondsPerJulianYear);
+    for (int stepIndex = 0; stepIndex < 4; ++stepIndex) {
+        const time::PhysicalInterval interval{
+            .beginSeconds = time::ExactSeconds{stepIndex * oneMillionYearsSeconds},
+            .durationSeconds = time::ExactSeconds{oneMillionYearsSeconds},
+        };
+        auto stepped = planetEvolution::advancePlanetColumns(stateSingle, interval);
+        requireSimulationCondition(failures, stepped.has_value(), "Wet L3 Earth coupled evolution step succeeds");
+        if (!stepped) {
+            return failures;
+        }
+        stateSingle = std::move(stepped->columns);
+    }
+
+    const auto balance = planetColumns::computePlanetColumnBalance(stateSingle);
+    const double totalSpatialWater = balance.waterMassKilograms;
+    auto nextSingle = planetEvolution::advancePlanetColumns(
+        stateSingle, time::PhysicalInterval{.beginSeconds = time::ExactSeconds{4 * oneMillionYearsSeconds},
+                                            .durationSeconds = time::ExactSeconds{oneMillionYearsSeconds}});
+    core::WorkQueue workQueue(4U);
+    planetEvolution::PlanetStepInputs multiInputs{.workQueue = &workQueue};
+    auto nextMulti = planetEvolution::advancePlanetColumns(
+        stateSingle,
+        time::PhysicalInterval{.beginSeconds = time::ExactSeconds{4 * oneMillionYearsSeconds},
+                               .durationSeconds = time::ExactSeconds{oneMillionYearsSeconds}},
+        multiInputs);
+
+    if (currentTest.verbose && nextSingle) {
+        std::printf("  [wet-L3-5Myr] spatialOcean=%.2f EarthOceans buffer=%.2e kg wetFrac=%.2f basins=%u "
+                    "maxDepth=%.0f m drySubZero=%u\n",
+                    nextSingle->balance.waterMassKilograms / columnAtmosphere::earthReferenceOceanMassKilograms,
+                    nextSingle->columns.atmosphere.condensedSurfaceWaterMassKilograms,
+                    nextSingle->hydrosphere.wetSurfaceAreaFraction, nextSingle->hydrosphere.activeWetBasinCount,
+                    nextSingle->hydrosphere.maximumWaterDepthMeters, nextSingle->hydrosphere.drySubZeroColumnCount);
+    }
+
+    double maximumComponentSurfaceSpreadMeters = 0.0;
+    if (nextSingle) {
+        const auto& evolvedColumns = nextSingle->columns;
+        const auto& grid = *evolvedColumns.grid;
+        const std::uint32_t cellCount = evolvedColumns.columnCount();
+        std::vector<std::uint8_t> visited(cellCount, 0U);
+        std::vector<std::uint32_t> stack;
+        for (std::uint32_t startCell = 0U; startCell < cellCount; ++startCell) {
+            if (visited[startCell] != 0U || !(evolvedColumns.waterMassKilograms[startCell] > 0.0)) {
+                continue;
+            }
+            double minimumSurface = std::numeric_limits<double>::infinity();
+            double maximumSurface = -std::numeric_limits<double>::infinity();
+            visited[startCell] = 1U;
+            stack.push_back(startCell);
+            while (!stack.empty()) {
+                const std::uint32_t cellIndex = stack.back();
+                stack.pop_back();
+                const double depthMeters = evolvedColumns.waterMassKilograms[cellIndex] /
+                                           (grid.cellAreasSquareMeters[cellIndex] * waterDensity);
+                const double surfaceElevation = evolvedColumns.elevationMeters[cellIndex] + depthMeters;
+                minimumSurface = std::min(minimumSurface, surfaceElevation);
+                maximumSurface = std::max(maximumSurface, surfaceElevation);
+                const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
+                for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                    const std::uint32_t neighborIndex = grid.cellNeighborIndices[cellIndex][slot];
+                    if (neighborIndex < cellCount && visited[neighborIndex] == 0U &&
+                        evolvedColumns.waterMassKilograms[neighborIndex] > 0.0) {
+                        visited[neighborIndex] = 1U;
+                        stack.push_back(neighborIndex);
+                    }
+                }
+            }
+            maximumComponentSurfaceSpreadMeters =
+                std::max(maximumComponentSurfaceSpreadMeters, maximumSurface - minimumSurface);
+        }
+    }
+
+    requireSimulationCondition(
+        failures,
+        totalSpatialWater > 0.5e21 && nextSingle.has_value() && nextMulti.has_value() &&
+            nextSingle->columns.atmosphere.condensedSurfaceWaterMassKilograms == 0.0 &&
+            nextSingle->balance.waterMassKilograms > 0.5e21 && maximumComponentSurfaceSpreadMeters < 1.0e-5 &&
+            bitwiseColumnsWaterAndElevationEqual(nextSingle->columns, nextMulti->columns),
+        "Full coupled wet L3 Earth evolution condenses ocean into spatial columns with zero unrouted buffer, "
+        "machine-precision equipotential wet surfaces over flexural relief, and bitwise 1T == 4T parity");
+    return failures;
+}
+
+} // namespace derivean::simulation::test

@@ -62,7 +62,8 @@ AuthoritativeFlowColumnData readAuthoritativeFlowColumnData(const planetRun::Sna
                     ? planetSnapshot.balance.meanSurfaceTemperatureKelvin
                     : columns->surfaceTemperatureKelvin[columnIndex];
             const auto radiative = simulation::columnAtmosphere::evaluateAtmosphericRadiativeProperties(
-                columns->atmosphere, gravityMagnitude, atmosphereTemperatureKelvin, bareSurfaceBondAlbedo);
+                columns->atmosphere, gravityMagnitude, atmosphereTemperatureKelvin, bareSurfaceBondAlbedo,
+                planetSnapshot.balance.waterMassKilograms);
             const double atmosphericShortwaveAlbedo = std::clamp(radiative.atmosphericShortwaveAlbedo, 0.0, 1.0);
             effectiveSurfaceBondAlbedo =
                 std::clamp(1.0 - (1.0 - bareSurfaceBondAlbedo) * (1.0 - atmosphericShortwaveAlbedo),

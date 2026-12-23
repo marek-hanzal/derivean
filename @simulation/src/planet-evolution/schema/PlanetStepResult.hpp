@@ -4,6 +4,7 @@
 #include "column-atmosphere/schema/ColumnAtmosphereStepSummary.hpp"
 #include "column-flexure/schema/ColumnFlexureStepSummary.hpp"
 #include "column-fracture/schema/ColumnFractureResult.hpp"
+#include "column-hydrosphere/schema/ColumnHydrosphereStepSummary.hpp"
 #include "column-impacts/schema/ColumnImpactStepSummary.hpp"
 #include "column-mantle/fn/EvolveColumnMantle.hpp"
 #include "column-tectonics/schema/ColumnTectonicsResult.hpp"
@@ -20,6 +21,7 @@ struct PlanetStepResult {
     columnTectonics::ColumnTectonicsStepSummary tectonics{};
     columnImpacts::ColumnImpactStepSummary impacts{};
     columnAtmosphere::ColumnAtmosphereStepSummary atmosphere{};
+    columnHydrosphere::ColumnHydrosphereStepSummary hydrosphere{};
     columnAeolian::ColumnAeolianStepSummary aeolian{};
     columnFlexure::ColumnFlexureStepSummary flexure{};
 };

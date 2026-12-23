@@ -5,6 +5,10 @@
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "sample-time/schema/PhysicalInterval.hpp"
 
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
+
 namespace derivean::simulation::columnAtmosphere {
 
 // Evaluates Ribas et al. (2005) solar extreme-ultraviolet flux [W/m^2] scaled to the planet's present solar constant.
@@ -21,7 +25,7 @@ namespace derivean::simulation::columnAtmosphere {
 // thermal Jeans + non-thermal solar-wind ion pickup escape of heavy gases (Catling & Zahnle 2009), returning total
 // escaped atmospheric mass [kg] and updating cumulative escaped mass & enthalpy ledgers identically.
 double applySecularAtmosphericEscape(planetColumns::PlanetColumns& columns, const GlobalColumnSurfaceSummary& surface,
-                                     const time::PhysicalInterval& interval) noexcept;
+                                     const time::PhysicalInterval& interval, core::WorkQueue* workQueue = nullptr);
 
 // Applies Shuvalov (2009, MAPS 44, 1095-1105) 3D oblique SOVA hydrocode atmospheric impact erosion scaling
 // capped by the Schlichting, Sari & Yalinewich (2015, Icarus 247) tangent-plane atmospheric cap

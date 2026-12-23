@@ -16,8 +16,10 @@ namespace derivean::simulation::columnFlexure {
 
 // Thin forwarding wrapper to the canonical planetary surface-hydration law in ColumnHydration.hpp.
 [[nodiscard]] inline double computePlanetarySurfaceHydrationFraction(
-    const planetColumns::PlanetColumns& columns, double planetarySurfaceTemperatureKelvin) noexcept {
-    return planetColumns::computePlanetarySurfaceHydrationFraction(columns, planetarySurfaceTemperatureKelvin);
+    const planetColumns::PlanetColumns& columns, double planetarySurfaceTemperatureKelvin,
+    double precomputedSpatialSurfaceWaterMassKilograms = -1.0) noexcept {
+    return planetColumns::computePlanetarySurfaceHydrationFraction(columns, planetarySurfaceTemperatureKelvin,
+                                                                   precomputedSpatialSurfaceWaterMassKilograms);
 }
 
 // Computes effective elastic thickness T_e [m] of oceanic and continental lithosphere (Watts 2001; Burov & Diament
@@ -34,7 +36,8 @@ namespace derivean::simulation::columnFlexure {
 //      T_e,coupled   = h_c + h_m               (cold cratonic shields -> ~45-80 km)
 [[nodiscard]] inline double computeEffectiveElasticThicknessMeters(
     const planetColumns::PlanetColumns& columns, std::uint32_t columnIndex,
-    double planetaryMeanSurfaceTemperatureKelvin = -1.0) noexcept {
+    double planetaryMeanSurfaceTemperatureKelvin = -1.0,
+    double precomputedSpatialSurfaceWaterMassKilograms = -1.0) noexcept {
     const double liquidFraction = columns.surfaceLiquidFraction[columnIndex];
     const double solidFraction = 1.0 - rheology::smoothMeltMobilityFactor(liquidFraction);
     if (!(solidFraction > 1.0e-4)) {
@@ -45,8 +48,8 @@ namespace derivean::simulation::columnFlexure {
     const double mantleTemperature = columns.mantleTemperatureKelvin[columnIndex];
     const double hydrationTemperatureKelvin =
         planetaryMeanSurfaceTemperatureKelvin > 0.0 ? planetaryMeanSurfaceTemperatureKelvin : surfaceTemperature;
-    const double surfaceHydrationFraction =
-        planetColumns::computePlanetarySurfaceHydrationFraction(columns, hydrationTemperatureKelvin);
+    const double surfaceHydrationFraction = planetColumns::computePlanetarySurfaceHydrationFraction(
+        columns, hydrationTemperatureKelvin, precomputedSpatialSurfaceWaterMassKilograms);
     const double dryPlanetaryFraction = 1.0 - surfaceHydrationFraction;
     const double oceanicBaseElasticIsothermKelvin =
         oceanicElasticIsothermKelvin + dryPlanetaryLithosphereElasticIsothermBoostKelvin * dryPlanetaryFraction;

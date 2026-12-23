@@ -147,6 +147,7 @@ ThermalEvolutionContext prepareThermalColumnRadiativeInputs(const planetColumns:
     std::uint32_t thinLidColumnCount = 0U;
     std::uint32_t activeFluidLidColumnCount = 0U;
     world::CompensatedSum totalSolidAngleSum{};
+    world::CompensatedSum spatialSurfaceWaterMassSum{};
     world::CompensatedSum initialWeightedSurfaceTemperatureSum{};
     world::CompensatedSum weightedBareBondAlbedoSum{};
     for (std::uint32_t columnIndex = 0U; columnIndex < count; ++columnIndex) {
@@ -172,11 +173,15 @@ ThermalEvolutionContext prepareThermalColumnRadiativeInputs(const planetColumns:
                                         ironFraction * thermodynamics::ironEquationOfState.surfaceBondAlbedo;
         const double solidAngle = grid.cellSolidAnglesSteradians[columnIndex];
         world::accumulate(totalSolidAngleSum, solidAngle);
+        if (columns.waterMassKilograms[columnIndex] > 0.0) {
+            world::accumulate(spatialSurfaceWaterMassSum, columns.waterMassKilograms[columnIndex]);
+        }
         world::accumulate(initialWeightedSurfaceTemperatureSum, solidAngle * surfaceTemperature);
         world::accumulate(weightedBareBondAlbedoSum, solidAngle * columnBareAlbedo);
     }
 
     const double totalSolidAngle = std::max(world::combined(totalSolidAngleSum), 1.0e-12);
+    const double totalSpatialSurfaceWaterMass = world::combined(spatialSurfaceWaterMassSum);
     const double initialMeanSurfaceTemperature =
         world::combined(initialWeightedSurfaceTemperatureSum) / totalSolidAngle;
     const double meanBareBondAlbedo =
@@ -186,7 +191,7 @@ ThermalEvolutionContext prepareThermalColumnRadiativeInputs(const planetColumns:
     if (atmosphereActive) {
         const auto initialRadiative = columnAtmosphere::evaluateAtmosphericRadiativeProperties(
             columns.atmosphere, columns.parameters.surfaceGravityMetersPerSecondSquared, initialMeanSurfaceTemperature,
-            meanBareBondAlbedo);
+            meanBareBondAlbedo, totalSpatialSurfaceWaterMass);
         initialGreenhouseBlanketing = initialRadiative.greenhouseBlanketingFactor;
         initialEffectiveBondAlbedo = initialRadiative.effectiveBondAlbedo;
     }
@@ -207,6 +212,7 @@ ThermalEvolutionContext prepareThermalColumnRadiativeInputs(const planetColumns:
     return ThermalEvolutionContext{
         .atmosphereActive = atmosphereActive,
         .totalSolidAngle = totalSolidAngle,
+        .totalSpatialSurfaceWaterMassKilograms = totalSpatialSurfaceWaterMass,
         .meanBareBondAlbedo = meanBareBondAlbedo,
         .currentMeanSurfaceTemperatureKelvin = initialMeanSurfaceTemperature,
         .currentMeridionalHeatTransportFactor = initialMeridionalHeatTransport,

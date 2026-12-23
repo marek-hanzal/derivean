@@ -5,6 +5,7 @@
 #include "column-atmosphere/fn/EquilibrateAtmosphericVaporPhases.hpp"
 #include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
 #include "column-atmosphere/schema/VaporPhaseEquilibriumDelta.hpp"
+#include "column-hydrosphere/fn/SpatialSurfaceWaterBalance.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
@@ -16,10 +17,8 @@
 namespace derivean::simulation::columnAtmosphere::detail {
 namespace {
 
-// Solves the strictly monotonic 1D coupled crust-plus-volatile phase-equilibrium energy balance
-//   C_crust * (T_s* - T_s0) + deltaBasalt(T_s*) * h_crust(T_c0) + E_vol_target(phase(T_s*), T_s*, T_m) == E_vol_stored
-// via bracketed bisection over [10, 6000] K so surface condensation/evaporation latent heat buffers
-// surfaceTemperatureKelvin smoothly along Clausius-Clapeyron saturation curves without 2-cycle fixed-point oscillation.
+// Solves the strictly monotonic 1D coupled crust-plus-volatile phase-equilibrium energy balance via bracketed
+// bisection over [10, 6000] K so condensation/evaporation latent heat buffers surfaceTemperatureKelvin smoothly.
 [[nodiscard]] double solveCoupledSurfacePhaseEquilibriumTemperatureKelvin(
     const PlanetAtmosphereState& atmosphere, const GlobalColumnSurfaceSummary& surface,
     double gravityMetersPerSecondSquared, double pendingAtmosphericCarbonDioxideKilograms = 0.0) noexcept {
@@ -39,12 +38,12 @@ namespace {
     const auto evaluateCoupledEnergyResidualJoules = [&](double candidateTemperatureKelvin) noexcept {
         const double clampedCandidate = std::clamp(candidateTemperatureKelvin, 10.0, 6000.0);
         PlanetAtmosphereState trialAtmosphere = atmosphere;
-        const double signedBasaltMassDeltaKilograms =
-            equilibrateTrialAtmosphereVaporPhases(trialAtmosphere, surface.totalBasaltMassKilograms, clampedCandidate,
-                                                  surfaceArea, gravityMetersPerSecondSquared);
+        const double signedBasaltMassDeltaKilograms = equilibrateTrialAtmosphereVaporPhases(
+            trialAtmosphere, surface.totalBasaltMassKilograms, clampedCandidate, surfaceArea,
+            gravityMetersPerSecondSquared, surface.totalSpatialSurfaceWaterMassKilograms);
 
         const double trialTargetVolatileEnergy =
-            computeVolatileReservoirTargetEnergyJoules(trialAtmosphere, clampedCandidate, meanMantleTemperature) +
+            computeVolatileReservoirTargetEnergyJoules(trialAtmosphere, clampedCandidate, meanMantleTemperature, 0.0) +
             clampedPendingCarbonDioxide * carbonDioxideGasSpecificHeatJoulesPerKilogramKelvin * clampedCandidate;
         const double requiredCrustEnergyChange = crustHeatCapacity * (clampedCandidate - initialSurfaceTemperature) +
                                                  signedBasaltMassDeltaKilograms * referenceCrustSpecificEnthalpy;
@@ -103,12 +102,31 @@ VaporPhaseEquilibriumDelta equilibrateAtmosphericVaporPhases(planetColumns::Plan
         atmosphere.atmosphericCarbonDioxideMassKilograms, atmosphere.atmosphericNitrogenMassKilograms,
         atmosphere.atmosphericSilicateVaporMassKilograms);
     const double waterSaturation = computeWaterSaturationVaporPressurePascals(equilibriumTemperature);
-    const WaterVaporEquilibriumResult waterEquilibrium = equilibrateDaltonWaterVaporPhase(
-        atmosphere.atmosphericWaterVaporMassKilograms, atmosphere.condensedSurfaceWaterMassKilograms, dryGasInventory,
-        waterSaturation, surfaceArea, gravityMetersPerSecondSquared);
-    atmosphere.atmosphericWaterVaporMassKilograms = waterEquilibrium.atmosphericWaterVaporMassKilograms;
-    atmosphere.condensedSurfaceWaterMassKilograms = waterEquilibrium.condensedSurfaceWaterMassKilograms;
-    delta.condensedWaterMassChangeKilograms = waterEquilibrium.condensedWaterMassChangeKilograms;
+    const double initialVaporMass = std::max(0.0, atmosphere.atmosphericWaterVaporMassKilograms);
+    const double initialBufferMass = std::max(0.0, atmosphere.condensedSurfaceWaterMassKilograms);
+    const double initialSpatialMass = std::max(0.0, surface.totalSpatialSurfaceWaterMassKilograms);
+    const WaterVaporEquilibriumResult waterEquilibrium =
+        equilibrateDaltonWaterVaporPhase(initialVaporMass, initialBufferMass + initialSpatialMass, dryGasInventory,
+                                         waterSaturation, surfaceArea, gravityMetersPerSecondSquared);
+    if (waterEquilibrium.condensedWaterMassChangeKilograms >= 0.0) {
+        atmosphere.atmosphericWaterVaporMassKilograms = waterEquilibrium.atmosphericWaterVaporMassKilograms;
+        atmosphere.condensedSurfaceWaterMassKilograms =
+            initialBufferMass + waterEquilibrium.condensedWaterMassChangeKilograms;
+        delta.condensedWaterMassChangeKilograms = waterEquilibrium.condensedWaterMassChangeKilograms;
+    } else {
+        const double requestedEvaporation = -waterEquilibrium.condensedWaterMassChangeKilograms;
+        const double takenFromBuffer = std::min(initialBufferMass, requestedEvaporation);
+        atmosphere.condensedSurfaceWaterMassKilograms = std::max(0.0, initialBufferMass - takenFromBuffer);
+        const double remainingSpatialRequest = std::max(0.0, requestedEvaporation - takenFromBuffer);
+        const double takenFromSpatial = remainingSpatialRequest > 0.0
+                                            ? columnHydrosphere::withdrawSpatialSurfaceWaterMassKilograms(
+                                                  columns, remainingSpatialRequest, workQueue)
+                                            : 0.0;
+        const double actualEvaporated = takenFromBuffer + takenFromSpatial;
+        atmosphere.atmosphericWaterVaporMassKilograms = initialVaporMass + actualEvaporated;
+        delta.condensedWaterMassChangeKilograms = -actualEvaporated;
+        delta.withdrawnSpatialWaterMassKilograms = takenFromSpatial;
+    }
 
     // 2. Silicate rock-vapor exact Dalton equilibrium ("fiery rock rain", Stewart et al. 2019; Melosh 2007; Zahnle et
     // al. 2007).
@@ -145,7 +163,8 @@ double closeVolatileEnthalpyWithCrust(planetColumns::PlanetColumns& columns, con
     const double clampedSurfaceTemperature = std::max(targetSurfaceTemperatureKelvin, 10.0);
     const double meanMantleTemperature = std::max(surface.meanMantleTemperatureKelvin, 10.0);
     const double targetVolatileEnergy =
-        computeVolatileReservoirTargetEnergyJoules(atmosphere, clampedSurfaceTemperature, meanMantleTemperature) +
+        computeVolatileReservoirTargetEnergyJoules(atmosphere, clampedSurfaceTemperature, meanMantleTemperature,
+                                                   surface.totalSpatialSurfaceWaterMassKilograms) +
         std::max(0.0, pendingAtmosphericCarbonDioxideKilograms) * carbonDioxideGasSpecificHeatJoulesPerKilogramKelvin *
             clampedSurfaceTemperature;
     const double rawEnergyIntoCrust = atmosphere.volatileAndAtmosphereInternalEnergyJoules - targetVolatileEnergy;
@@ -189,10 +208,17 @@ void runCoupledSurfacePhaseClosure(planetColumns::PlanetColumns& columns, Global
         summary.condensedWaterMassChangeKilograms += phaseDelta.condensedWaterMassChangeKilograms;
         summary.condensedSilicateRainMassKilograms += phaseDelta.condensedSilicateRainMassKilograms;
         summary.vaporizedSilicateMassKilograms += phaseDelta.vaporizedSilicateMassKilograms;
+        if (phaseDelta.withdrawnSpatialWaterMassKilograms > 0.0) {
+            workingSurface.totalSpatialSurfaceWaterMassKilograms =
+                std::max(0.0, workingSurface.totalSpatialSurfaceWaterMassKilograms -
+                                  phaseDelta.withdrawnSpatialWaterMassKilograms);
+        }
         const double transferredEnergy =
             closeVolatileEnthalpyWithCrust(columns, workingSurface, equilibriumTemperature,
                                            phaseDelta.crustBasaltMassChanged, workQueue, clampedPendingCarbonDioxide);
-        const bool columnsMutated = phaseDelta.crustBasaltMassChanged || std::abs(transferredEnergy) > 0.0;
+        const bool columnsMutated = phaseDelta.crustBasaltMassChanged ||
+                                    phaseDelta.withdrawnSpatialWaterMassKilograms > 0.0 ||
+                                    std::abs(transferredEnergy) > 0.0;
         if (columnsMutated) {
             workingSurface = summarizeGlobalSurfaceColumns(columns, workQueue);
         }
@@ -203,14 +229,16 @@ void runCoupledSurfacePhaseClosure(planetColumns::PlanetColumns& columns, Global
         const double committedMantleTemperature = std::max(workingSurface.meanMantleTemperatureKelvin, 10.0);
         const double targetVolatileEnergy =
             computeVolatileReservoirTargetEnergyJoules(atmosphere, committedSurfaceTemperature,
-                                                       committedMantleTemperature) +
+                                                       committedMantleTemperature,
+                                                       workingSurface.totalSpatialSurfaceWaterMassKilograms) +
             clampedPendingCarbonDioxide * carbonDioxideGasSpecificHeatJoulesPerKilogramKelvin *
                 committedSurfaceTemperature;
         const double residualEnergy =
             std::abs(atmosphere.volatileAndAtmosphereInternalEnergyJoules - targetVolatileEnergy);
-        const bool phaseConverged =
-            phaseMassMoved <= 1.0e-12 * std::max(atmosphere.totalPlanetaryVolatileMassKilograms(), 1.0) &&
-            std::abs(committedSurfaceTemperature - equilibriumTemperature) <= 1.0e-5;
+        const double totalVolatileScale =
+            atmosphere.totalPlanetaryVolatileMassKilograms() + workingSurface.totalSpatialSurfaceWaterMassKilograms;
+        const bool phaseConverged = phaseMassMoved <= 1.0e-12 * std::max(totalVolatileScale, 1.0) &&
+                                    std::abs(committedSurfaceTemperature - equilibriumTemperature) <= 1.0e-5;
         if (!columnsMutated ||
             (phaseConverged && std::abs(transferredEnergy) <= 1.0e-10 * std::max(targetVolatileEnergy, 1.0) &&
              residualEnergy <= 1.0e-9 * std::max(targetVolatileEnergy, 1.0))) {

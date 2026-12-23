@@ -57,10 +57,12 @@ void refreshHydrostaticAtmosphereState(PlanetAtmosphereState& state, double surf
 }
 
 void refreshRadiativeAtmosphereState(PlanetAtmosphereState& state, double surfaceGravityMetersPerSecondSquared,
-                                     double meanSurfaceTemperatureKelvin, double bareSurfaceBondAlbedo) noexcept {
+                                     double meanSurfaceTemperatureKelvin, double bareSurfaceBondAlbedo,
+                                     double spatialSurfaceWaterMassKilograms) noexcept {
     const double gravity = std::max(surfaceGravityMetersPerSecondSquared, 0.1);
     const double temperature = std::max(meanSurfaceTemperatureKelvin, 10.0);
-    const auto radiative = evaluateAtmosphericRadiativeProperties(state, gravity, temperature, bareSurfaceBondAlbedo);
+    const auto radiative = evaluateAtmosphericRadiativeProperties(state, gravity, temperature, bareSurfaceBondAlbedo,
+                                                                  spatialSurfaceWaterMassKilograms);
     state.infraredOpticalDepth = radiative.infraredOpticalDepth;
     state.greenhouseBlanketingFactor = radiative.greenhouseBlanketingFactor;
     state.effectiveBondAlbedo = radiative.effectiveBondAlbedo;
@@ -72,11 +74,11 @@ void refreshRadiativeAtmosphereState(PlanetAtmosphereState& state, double surfac
 
 void refreshDerivedAtmosphereState(PlanetAtmosphereState& state, double surfaceGravityMetersPerSecondSquared,
                                    double surfaceAreaSquareMeters, double meanSurfaceTemperatureKelvin,
-                                   double bareSurfaceBondAlbedo) noexcept {
+                                   double bareSurfaceBondAlbedo, double spatialSurfaceWaterMassKilograms) noexcept {
     refreshHydrostaticAtmosphereState(state, surfaceGravityMetersPerSecondSquared, surfaceAreaSquareMeters,
                                       meanSurfaceTemperatureKelvin);
     refreshRadiativeAtmosphereState(state, surfaceGravityMetersPerSecondSquared, meanSurfaceTemperatureKelvin,
-                                    bareSurfaceBondAlbedo);
+                                    bareSurfaceBondAlbedo, spatialSurfaceWaterMassKilograms);
 }
 
 } // namespace derivean::simulation::columnAtmosphere

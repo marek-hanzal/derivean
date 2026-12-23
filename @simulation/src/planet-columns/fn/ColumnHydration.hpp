@@ -1,5 +1,6 @@
 #pragma once
 
+#include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 
@@ -16,14 +17,27 @@ namespace derivean::simulation::planetColumns {
 //  - Supercritical steam smoothstep [587.096 K, 647.096 K] (1 -> 0): supercritical Venus evaluates dry (0.0).
 // Vacuum Earth analytical controls (enableAtmosphere == false) retain hydrated-Earth reference behavior (1.0).
 [[nodiscard]] inline double computePlanetarySurfaceHydrationFraction(
-    const PlanetColumns& columns, double planetarySurfaceTemperatureKelvin) noexcept {
+    const PlanetColumns& columns, double planetarySurfaceTemperatureKelvin,
+    double precomputedSpatialSurfaceWaterMassKilograms = -1.0) noexcept {
     if (!columns.parameters.enableAtmosphere) {
         return 1.0;
     }
 
+    double spatialWaterMassKilograms = precomputedSpatialSurfaceWaterMassKilograms;
+    if (spatialWaterMassKilograms < 0.0) {
+        world::CompensatedSum waterSum{};
+        for (const double columnWater : columns.waterMassKilograms) {
+            if (columnWater > 0.0) {
+                world::accumulate(waterSum, columnWater);
+            }
+        }
+        spatialWaterMassKilograms = world::combined(waterSum);
+    }
+
     const double silicateMassKilograms =
         std::max(1.0, columns.parameters.totalMassKilograms * (1.0 - columns.parameters.ironMassFraction));
-    const double accessibleWaterMassKilograms = std::max(0.0, columns.atmosphere.condensedSurfaceWaterMassKilograms) +
+    const double accessibleWaterMassKilograms = std::max(0.0, spatialWaterMassKilograms) +
+                                                std::max(0.0, columns.atmosphere.condensedSurfaceWaterMassKilograms) +
                                                 std::max(0.0, columns.atmosphere.atmosphericWaterVaporMassKilograms) +
                                                 0.25 * std::max(0.0, columns.atmosphere.mantleWaterMassKilograms);
     const double accessibleWaterFraction = accessibleWaterMassKilograms / silicateMassKilograms;

@@ -41,7 +41,8 @@ std::expected<double, std::string> advanceThermalColumnSubstep(
     if (context.atmosphereActive) {
         const auto radiative = columnAtmosphere::evaluateAtmosphericRadiativeProperties(
             columns.atmosphere, columns.parameters.surfaceGravityMetersPerSecondSquared,
-            context.currentMeanSurfaceTemperatureKelvin, context.meanBareBondAlbedo);
+            context.currentMeanSurfaceTemperatureKelvin, context.meanBareBondAlbedo,
+            context.totalSpatialSurfaceWaterMassKilograms);
         substepGreenhouseBlanketing = radiative.greenhouseBlanketingFactor;
         substepInfraredOpticalDepth = radiative.infraredOpticalDepth;
         substepAtmosphericShortwaveAlbedo = radiative.atmosphericShortwaveAlbedo;

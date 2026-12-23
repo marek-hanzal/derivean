@@ -4,6 +4,7 @@
 #include "column-aeolian/fn/ColumnAeolianTransportSteps.hpp"
 #include "column-aeolian/fn/EvaluateAeolianSubaerialExposure.hpp"
 #include "column-aeolian/fn/EvaluateAeolianTransportPhysics.hpp"
+#include "column-hydrosphere/fn/SpatialSurfaceWaterBalance.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
@@ -13,6 +14,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 
 namespace derivean::simulation::columnAeolian {
 
@@ -58,9 +60,14 @@ std::expected<ColumnAeolianStepSummary, std::string> evolveColumnAeolian(planetC
         return summary;
     }
 
-    double seaLevelElevationMeters = computeHydrostaticSeaLevelElevationMeters(columns, workQueue);
-    const bool hasCondensedSurfaceWater = std::isfinite(columns.atmosphere.condensedSurfaceWaterMassKilograms) &&
-                                          columns.atmosphere.condensedSurfaceWaterMassKilograms > 0.0;
+    const bool useAuthoritativeSpatialWater =
+        columnHydrosphere::sumSpatialSurfaceWaterMassKilograms(columns, workQueue) > 0.0;
+    double seaLevelElevationMeters = useAuthoritativeSpatialWater
+                                         ? -std::numeric_limits<double>::infinity()
+                                         : computeHydrostaticSeaLevelElevationMeters(columns, workQueue);
+    const bool hasUnroutedCondensedSurfaceWater =
+        !useAuthoritativeSpatialWater && std::isfinite(columns.atmosphere.condensedSurfaceWaterMassKilograms) &&
+        columns.atmosphere.condensedSurfaceWaterMassKilograms > 0.0;
     const double localSubaerialMacroDiffusivity = regime.macroTopographicDiffusivitySquareMetersPerSecond;
 
     const std::size_t cellChunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
@@ -74,8 +81,8 @@ std::expected<ColumnAeolianStepSummary, std::string> evolveColumnAeolian(planetC
 
     const auto compactGeometry = planetColumns::acquireCompactColumnGridGeometry(grid);
     const AeolianSurfacePropertiesSummary initialProperties = detail::refreshAeolianSurfacePropertiesAndAbrasionMetrics(
-        columns, *compactGeometry, seaLevelElevationMeters, localSubaerialMacroDiffusivity, true, cellChunkSize,
-        workspace, workQueue);
+        columns, *compactGeometry, seaLevelElevationMeters, useAuthoritativeSpatialWater,
+        localSubaerialMacroDiffusivity, true, cellChunkSize, workspace, workQueue);
 
     summary.craterAbrasionDiffusivitySquareMetersPerSecond =
         regime.craterAbrasionDiffusivitySquareMetersPerSecond * initialProperties.subaerialSolidAngleFraction;
@@ -100,12 +107,12 @@ std::expected<ColumnAeolianStepSummary, std::string> evolveColumnAeolian(planetC
             return std::unexpected("Column aeolian evolution cancelled");
         }
         if (substepIndex > 0U) {
-            if (hasCondensedSurfaceWater) {
+            if (hasUnroutedCondensedSurfaceWater) {
                 seaLevelElevationMeters = computeHydrostaticSeaLevelElevationMeters(columns, workQueue);
             }
             static_cast<void>(detail::refreshAeolianSurfacePropertiesAndAbrasionMetrics(
-                columns, *compactGeometry, seaLevelElevationMeters, localSubaerialMacroDiffusivity, false,
-                cellChunkSize, workspace, workQueue));
+                columns, *compactGeometry, seaLevelElevationMeters, useAuthoritativeSpatialWater,
+                localSubaerialMacroDiffusivity, false, cellChunkSize, workspace, workQueue));
         }
 
         detail::computeAeolianTopographicFluxesAndLimiters(columns, *compactGeometry, localSubaerialMacroDiffusivity,

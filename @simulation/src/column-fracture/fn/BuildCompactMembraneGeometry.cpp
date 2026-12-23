@@ -87,8 +87,12 @@ void MembraneSolverWorkspace::ensureGeometry(const world::voronoiSphere::Voronoi
     const std::size_t linkCount = static_cast<std::size_t>(cellCount) * 6U;
     const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
     const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
+    // displacementMeters may be swapped with an external output buffer of a different grid size
+    // (FinalizePlateVelocityOutput.cpp), so guard it independently from the internal solver buffers.
     if (displacementMeters.size() != cellCount) {
         displacementMeters.resize(cellCount);
+    }
+    if (rightHandSideNewtons.size() != cellCount || activeLinks.size() != linkCount) {
         rightHandSideNewtons.resize(cellCount);
         solution.resize(cellCount);
         residual.resize(cellCount);

@@ -850,6 +850,9 @@ void checkMagmaOceanPartitioningAndFierySilicateRain(int& failures) {
         requireSimulationCondition(failures, cooledStageTwo.has_value(),
                                    "4000 K post-rock-rain planet cools through H2O critical point (1..2 Myr)");
         if (cooledStageTwo) {
+            const double cooledStageTwoTotalOceanMass =
+                cooledStageTwo->balance.waterMassKilograms +
+                cooledStageTwo->columns.atmosphere.condensedSurfaceWaterMassKilograms;
             if (currentTest.verbose) {
                 std::printf("  [4000 K fiery rock rain] initSiO=%.1f bar (%.3e kg) -> 1Myr SiO=%.3e bar "
                             "(T=%.1f K, rained=%.3e kg) -> 2Myr T=%.1f K condH2O=%.2f oceans\n",
@@ -858,14 +861,13 @@ void checkMagmaOceanPartitioningAndFierySilicateRain(int& failures) {
                             cooledStageOne->columns.surfaceTemperatureKelvin[0],
                             cooledStageOne->atmosphere.condensedSilicateRainMassKilograms,
                             cooledStageTwo->columns.surfaceTemperatureKelvin[0],
-                            cooledStageTwo->columns.atmosphere.condensedSurfaceWaterMassKilograms /
-                                columnAtmosphere::earthReferenceOceanMassKilograms);
+                            cooledStageTwoTotalOceanMass / columnAtmosphere::earthReferenceOceanMassKilograms);
             }
             requireSimulationCondition(
                 failures,
                 cooledStageOne->columns.atmosphere.silicateVaporPartialPressurePascals < 1.0 &&
                     cooledStageOne->atmosphere.condensedSilicateRainMassKilograms > 5.0e19 &&
-                    cooledStageTwo->columns.atmosphere.condensedSurfaceWaterMassKilograms > 0.8e21,
+                    cooledStageTwoTotalOceanMass > 0.8e21,
                 "4000 K silicate vapor rains completely back into crust (0..1 Myr) and supercritical steam condenses "
                 "into ocean reserve below 647.1 K (1..2 Myr)");
         }
@@ -964,7 +966,8 @@ void checkMagmaOceanPartitioningAndFierySilicateRain(int& failures) {
                     columnAtmosphere::computeWaterVaporColumnCompressionFactor(dryPressure, expectedWaterSaturation) *
                     expectedWaterSaturation;
                 const double targetVolatileEnergy = columnAtmosphere::computeVolatileReservoirTargetEnergyJoules(
-                    committed.atmosphere, balance.meanSurfaceTemperatureKelvin, balance.meanMantleTemperatureKelvin);
+                    committed.atmosphere, balance.meanSurfaceTemperatureKelvin, balance.meanMantleTemperatureKelvin,
+                    balance.waterMassKilograms);
                 const double waterPressureRelativeError =
                     std::abs(committed.atmosphere.waterVaporPartialPressurePascals - expectedWaterPartialPressure) /
                     std::max(expectedWaterPartialPressure, 1.0);
@@ -977,10 +980,12 @@ void checkMagmaOceanPartitioningAndFierySilicateRain(int& failures) {
                                 committed.atmosphere.waterVaporPartialPressurePascals, expectedWaterPartialPressure,
                                 waterPressureRelativeError, volatileEnergyRelativeError);
                 }
+                const double totalCommittedSurfaceWater =
+                    balance.waterMassKilograms + committed.atmosphere.condensedSurfaceWaterMassKilograms;
                 requireSimulationCondition(
                     failures,
-                    committed.atmosphere.condensedSurfaceWaterMassKilograms > 0.5e21 &&
-                        waterPressureRelativeError < 1.0e-5 && volatileEnergyRelativeError < 1.0e-7,
+                    totalCommittedSurfaceWater > 0.5e21 && waterPressureRelativeError < 1.0e-5 &&
+                        volatileEnergyRelativeError < 1.0e-7,
                     "Impact-active 1 Myr committed H2O partial pressure and volatile enthalpy match exact equilibrium");
             }
         }
@@ -1295,7 +1300,8 @@ void checkLongTermClimateTrajectoryWeatheringAndMarsEscape(int& failures) {
             atmosphere.waterVaporPartialPressurePascals * 1.0e-5, atmosphere.nitrogenPartialPressurePascals * 1.0e-5,
             atmosphere.silicateVaporPartialPressurePascals * 1.0e-5, atmosphere.scaleHeightMeters * 1.0e-3,
             atmosphere.infraredOpticalDepth, atmosphere.greenhouseBlanketingFactor, atmosphere.effectiveBondAlbedo,
-            atmosphere.condensedSurfaceWaterMassKilograms / columnAtmosphere::earthReferenceOceanMassKilograms,
+            (balance.waterMassKilograms + atmosphere.condensedSurfaceWaterMassKilograms) /
+                columnAtmosphere::earthReferenceOceanMassKilograms,
             atmosphere.crustCarbonateCarbonDioxideMassKilograms);
     };
     logAtmosphere(0.0);
@@ -1342,7 +1348,8 @@ void checkLongTermClimateTrajectoryWeatheringAndMarsEscape(int& failures) {
     const double finalCarbonDioxideBars = state.atmosphere.carbonDioxidePartialPressurePascals * 1.0e-5;
     const double finalNitrogenBars = state.atmosphere.nitrogenPartialPressurePascals * 1.0e-5;
     const double finalOceanMasses =
-        state.atmosphere.condensedSurfaceWaterMassKilograms / columnAtmosphere::earthReferenceOceanMassKilograms;
+        (finalBalance.waterMassKilograms + state.atmosphere.condensedSurfaceWaterMassKilograms) /
+        columnAtmosphere::earthReferenceOceanMassKilograms;
     requireSimulationCondition(
         failures,
         tenMillionYearCarbonDioxideBars > 10.0 && finalCarbonDioxideBars < 1.0 &&

@@ -13,7 +13,8 @@ namespace derivean::simulation::columnAtmosphere {
 // Exact vacuum limit: surfacePressurePascals <= 0 -> tau = 0, greenhouseFactor = 1, albedo = bareSurfaceBondAlbedo.
 [[nodiscard]] AtmosphericRadiativeProperties evaluateAtmosphericRadiativeProperties(
     const PlanetAtmosphereState& state, double surfaceGravityMetersPerSecondSquared,
-    double meanSurfaceTemperatureKelvin, double bareSurfaceBondAlbedo) noexcept;
+    double meanSurfaceTemperatureKelvin, double bareSurfaceBondAlbedo,
+    double spatialSurfaceWaterMassKilograms = 0.0) noexcept;
 
 // Recomputes pure hydrostatic surface pressure, exact Dalton mole-fraction partial pressures (p_i = x_i * P_total),
 // mean molar mass, and scale height from authoritative gas masses (zero radiative/transcendental work).
@@ -22,12 +23,14 @@ void refreshHydrostaticAtmosphereState(PlanetAtmosphereState& state, double surf
 
 // Recomputes derived radiative and condensate properties from already-synchronized hydrostatic state.
 void refreshRadiativeAtmosphereState(PlanetAtmosphereState& state, double surfaceGravityMetersPerSecondSquared,
-                                     double meanSurfaceTemperatureKelvin, double bareSurfaceBondAlbedo = 0.09) noexcept;
+                                     double meanSurfaceTemperatureKelvin, double bareSurfaceBondAlbedo = 0.09,
+                                     double spatialSurfaceWaterMassKilograms = 0.0) noexcept;
 
 // Recomputes all derived hydrostatic pressures using exact Dalton mole fractions (p_i = x_i * P_total), molar mass,
 // scale height, and radiative properties from authoritative gas masses.
 void refreshDerivedAtmosphereState(PlanetAtmosphereState& state, double surfaceGravityMetersPerSecondSquared,
                                    double surfaceAreaSquareMeters, double meanSurfaceTemperatureKelvin,
-                                   double bareSurfaceBondAlbedo = 0.09) noexcept;
+                                   double bareSurfaceBondAlbedo = 0.09,
+                                   double spatialSurfaceWaterMassKilograms = 0.0) noexcept;
 
 } // namespace derivean::simulation::columnAtmosphere

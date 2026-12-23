@@ -121,10 +121,12 @@ void displayInspector(Rml::ElementDocument& document, const PlanetFrame& frame, 
                                                     atmosphere.meanMolarMassKilogramsPerMole * 1.0e3));
             atmosphereRows += row("Greenhouse (τ / G)", std::format("{:.2f} · {:.2f}×", atmosphere.infraredOpticalDepth,
                                                                     atmosphere.greenhouseBlanketingFactor));
+            const double totalSurfaceWaterKilograms =
+                snapshot.balance.waterMassKilograms + atmosphere.condensedSurfaceWaterMassKilograms;
             atmosphereRows +=
-                row("Condensed H₂O", std::format("{:.2f} Earth oceans",
-                                                 atmosphere.condensedSurfaceWaterMassKilograms /
-                                                     simulation::columnAtmosphere::earthReferenceOceanMassKilograms));
+                row("Surface H₂O", std::format("{:.2f} Earth oceans",
+                                               totalSurfaceWaterKilograms /
+                                                   simulation::columnAtmosphere::earthReferenceOceanMassKilograms));
             atmosphereRows +=
                 row("Carbonate CO₂", std::format("{:.2e} kg", atmosphere.crustCarbonateCarbonDioxideMassKilograms));
         } else {

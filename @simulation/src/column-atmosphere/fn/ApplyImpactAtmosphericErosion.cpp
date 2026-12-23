@@ -4,6 +4,7 @@
 #include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
 #include "column-atmosphere/fn/ColumnAtmosphereEscape.hpp"
 #include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
+#include "column-hydrosphere/fn/SpatialSurfaceWaterBalance.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 
@@ -124,7 +125,9 @@ ImpactAtmosphericErosionResult applyImpactAtmosphericErosionKernel(
     if (deferRadiativeRefresh) {
         refreshHydrostaticAtmosphereState(atmosphere, gravity, surfaceArea, meanAtmosphereTemperature);
     } else {
-        refreshDerivedAtmosphereState(atmosphere, gravity, surfaceArea, meanAtmosphereTemperature);
+        const double spatialWaterMass = columnHydrosphere::sumSpatialSurfaceWaterMassKilograms(columns);
+        refreshDerivedAtmosphereState(atmosphere, gravity, surfaceArea, meanAtmosphereTemperature, 0.09,
+                                      spatialWaterMass);
     }
 
     result.erodedMassKilograms = actualRemovedMass;

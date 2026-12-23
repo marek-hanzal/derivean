@@ -155,7 +155,8 @@ bool hasActiveAtmospherePath(const planetColumns::PlanetColumns& columns) noexce
     }
     const std::uint32_t cellCount = columns.columnCount();
     for (std::uint32_t columnIndex = 0U; columnIndex < cellCount; ++columnIndex) {
-        if (columns.surfaceTemperatureKelvin[columnIndex] > hotSilicateRockRainTemperatureThresholdKelvin ||
+        if (columns.waterMassKilograms[columnIndex] > 0.0 ||
+            columns.surfaceTemperatureKelvin[columnIndex] > hotSilicateRockRainTemperatureThresholdKelvin ||
             columns.crustTemperatureKelvin[columnIndex] > hotSilicateRockRainTemperatureThresholdKelvin) {
             return true;
         }

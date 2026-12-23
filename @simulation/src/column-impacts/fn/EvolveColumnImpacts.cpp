@@ -1,6 +1,7 @@
 #include "column-impacts/fn/EvolveColumnImpacts.hpp"
 
 #include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
+#include "column-hydrosphere/fn/SpatialSurfaceWaterBalance.hpp"
 #include "column-impacts/fn/AccumulateColumnBolideLedger.hpp"
 #include "column-impacts/fn/ApplyColumnImpactBasin.hpp"
 #include "column-impacts/fn/SampleColumnImpactProperties.hpp"
@@ -116,9 +117,11 @@ namespace {
         const double finalMeanSurfaceTemperature = planetColumns::computeSolidAngleWeightedMean(
             targetColumns.grid->cellSolidAnglesSteradians, targetColumns.surfaceTemperatureKelvin,
             globalMeanSurfaceTemperature, workQueue);
-        columnAtmosphere::refreshRadiativeAtmosphereState(targetColumns.atmosphere,
-                                                          targetColumns.parameters.surfaceGravityMetersPerSecondSquared,
-                                                          std::clamp(finalMeanSurfaceTemperature, 50.0, 6000.0));
+        const double spatialSurfaceWaterMass =
+            columnHydrosphere::sumSpatialSurfaceWaterMassKilograms(targetColumns, workQueue);
+        columnAtmosphere::refreshRadiativeAtmosphereState(
+            targetColumns.atmosphere, targetColumns.parameters.surfaceGravityMetersPerSecondSquared,
+            std::clamp(finalMeanSurfaceTemperature, 50.0, 6000.0), 0.09, spatialSurfaceWaterMass);
     }
     if (needsTransactionalCandidate) {
         columns = std::move(candidateStorage);

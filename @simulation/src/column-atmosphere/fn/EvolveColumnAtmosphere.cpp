@@ -5,6 +5,7 @@
 #include "column-atmosphere/fn/ColumnAtmosphereSurfaceCoupling.hpp"
 #include "column-atmosphere/fn/ColumnAtmosphereWeathering.hpp"
 #include "column-atmosphere/fn/EvolveColumnAtmosphereInternal.hpp"
+#include "column-hydrosphere/fn/SpatialSurfaceWaterBalance.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -52,11 +53,16 @@ std::expected<ColumnAtmosphereStepSummary, std::string> evolveColumnAtmosphere(
                                           outgassingResult.stepCarbonDioxideSupplyKilograms, 4);
 
     // 6. Coupled carbonate-silicate weathering thermostat & 7. Secular atmospheric escape to space.
-    // Neither weathering nor space escape mutates column arrays, so workingSurface remains valid directly into step 8.
+    // Space escape may withdraw from spatial surface water columns, so refresh totalSpatialSurfaceWaterMassKilograms
+    // before step 8 whenever escape occurs on a wet planet.
     if (applySecularWeatheringAndEscape) {
         summary.weatheredCarbonDioxideMassKilograms = solveCoupledCarbonateSilicateWeathering(
             columns, workingSurface, interval, outgassingResult.stepCarbonDioxideSupplyKilograms);
-        summary.spaceEscapedMassKilograms = applySecularAtmosphericEscape(columns, workingSurface, interval);
+        summary.spaceEscapedMassKilograms = applySecularAtmosphericEscape(columns, workingSurface, interval, workQueue);
+        if (summary.spaceEscapedMassKilograms > 0.0 && workingSurface.totalSpatialSurfaceWaterMassKilograms > 0.0) {
+            workingSurface.totalSpatialSurfaceWaterMassKilograms =
+                columnHydrosphere::sumSpatialSurfaceWaterMassKilograms(columns, workQueue);
+        }
     }
 
     // 8. Final self-consistent coupled phase + enthalpy closure so committed gas partial pressures, surface
@@ -67,8 +73,25 @@ std::expected<ColumnAtmosphereStepSummary, std::string> evolveColumnAtmosphere(
     atmosphere.lastEquilibratedMantleTemperatureKelvin = std::max(workingSurface.meanMantleTemperatureKelvin, 1.0);
     refreshDerivedAtmosphereState(atmosphere, gravityMetersPerSecondSquared,
                                   workingSurface.totalSurfaceAreaSquareMeters,
-                                  workingSurface.meanSurfaceTemperatureKelvin, workingSurface.meanBareBondAlbedo);
+                                  workingSurface.meanSurfaceTemperatureKelvin, workingSurface.meanBareBondAlbedo,
+                                  workingSurface.totalSpatialSurfaceWaterMassKilograms);
     return summary;
+}
+
+double closeSurfaceWaterVaporEquilibrium(planetColumns::PlanetColumns& columns, core::WorkQueue* workQueue) {
+    if (!columns.grid || columns.columnCount() == 0U || !columns.parameters.enableAtmosphere) {
+        return 0.0;
+    }
+    GlobalColumnSurfaceSummary workingSurface = summarizeGlobalSurfaceColumns(columns, workQueue);
+    const double gravityMetersPerSecondSquared = std::max(columns.parameters.surfaceGravityMetersPerSecondSquared, 0.1);
+    ColumnAtmosphereStepSummary phaseSummary{};
+    detail::runCoupledSurfacePhaseClosure(columns, workingSurface, phaseSummary, gravityMetersPerSecondSquared,
+                                          workQueue, 0.0, 8);
+    refreshDerivedAtmosphereState(columns.atmosphere, gravityMetersPerSecondSquared,
+                                  workingSurface.totalSurfaceAreaSquareMeters,
+                                  workingSurface.meanSurfaceTemperatureKelvin, workingSurface.meanBareBondAlbedo,
+                                  workingSurface.totalSpatialSurfaceWaterMassKilograms);
+    return std::max(0.0, -phaseSummary.condensedWaterMassChangeKilograms);
 }
 
 } // namespace derivean::simulation::columnAtmosphere

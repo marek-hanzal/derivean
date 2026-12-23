@@ -18,6 +18,8 @@ int runColumnAtmosphereCoreTests();
 int runColumnAtmosphereIntegrationTests();
 int runColumnAtmosphereSecularTests();
 int runColumnGeodynamicsAuditTests();
+int runColumnHydrosphereCoreTests();
+int runColumnHydrosphereIntegrationTests();
 int runColumnImpactsTests();
 int runEclipseAstronomyTests();
 int runGeographicCoordinatesTests();
@@ -66,6 +68,9 @@ constexpr SimulationTestSuite simulationTestSuites[]{
      .integration = runColumnAtmosphereIntegrationTests},
     {.name = "columnAtmosphereSecular", .integration = runColumnAtmosphereSecularTests, .explicitOnly = true},
     {.name = "columnGeodynamicsAudit", .core = runColumnGeodynamicsAuditTests},
+    {.name = "columnHydrosphere",
+     .core = runColumnHydrosphereCoreTests,
+     .integration = runColumnHydrosphereIntegrationTests},
     {.name = "columnImpacts", .core = runColumnImpactsTests},
     {.name = "eclipseAstronomy", .integration = runEclipseAstronomyTests},
     {.name = "geographicCoordinates", .core = runGeographicCoordinatesTests},

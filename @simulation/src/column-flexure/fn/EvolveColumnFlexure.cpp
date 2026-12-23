@@ -6,6 +6,7 @@
 #include "column-flexure/fn/SolveSphericalFlexure.hpp"
 #include "column-flexure/fn/TrenchFlexuralLoad.hpp"
 #include "column-flexure/schema/ColumnFlexureEvolutionWorkspace.hpp"
+#include "column-hydrosphere/fn/SpatialSurfaceWaterBalance.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
@@ -73,6 +74,9 @@ std::expected<ColumnFlexureStepSummary, std::string> evolveColumnFlexure(planetC
                                                            columns.surfaceTemperatureKelvin,
                                                            columns.surfaceTemperatureKelvin[0U], workQueue)
             : -1.0;
+    const double totalSpatialSurfaceWaterMassKilograms =
+        columns.parameters.enableAtmosphere ? columnHydrosphere::sumSpatialSurfaceWaterMassKilograms(columns, workQueue)
+                                            : 0.0;
 
     // Pass 1 (Cells): Compute T_e, flexural rigidity D_i, damage-consistent local shallow-shell (l >> 1) diagonal
     // membrane restoring stiffness k_mem,i, integrate viscoelastic load relaxation over duration, and flag active
@@ -86,8 +90,8 @@ std::expected<ColumnFlexureStepSummary, std::string> evolveColumnFlexure(planetC
             for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
                 const std::uint32_t columnIndex = static_cast<std::uint32_t>(cellIndex);
                 const double area = std::max(grid.cellAreasSquareMeters[columnIndex], 1.0);
-                const double elasticThickness =
-                    computeEffectiveElasticThicknessMeters(columns, columnIndex, planetaryMeanSurfaceTemperatureKelvin);
+                const double elasticThickness = computeEffectiveElasticThicknessMeters(
+                    columns, columnIndex, planetaryMeanSurfaceTemperatureKelvin, totalSpatialSurfaceWaterMassKilograms);
                 workspace.elasticThicknessMeters[columnIndex] = elasticThickness;
                 localMaximumElasticThickness = std::max(localMaximumElasticThickness, elasticThickness);
 

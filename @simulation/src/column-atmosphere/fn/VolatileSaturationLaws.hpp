@@ -200,13 +200,16 @@ namespace derivean::simulation::columnAtmosphere {
 
 // Exact target sensible + latent internal energy [J] of surface-condensed and atmospheric volatile reservoirs at
 // T_surf.
-[[nodiscard]] inline double computeSurfaceVolatileTargetEnergyJoules(const PlanetAtmosphereState& state,
-                                                                     double meanSurfaceTemperatureKelvin) noexcept {
+[[nodiscard]] inline double computeSurfaceVolatileTargetEnergyJoules(
+    const PlanetAtmosphereState& state, double meanSurfaceTemperatureKelvin,
+    double spatialSurfaceWaterMassKilograms = 0.0) noexcept {
     const double clampedSurface = std::max(meanSurfaceTemperatureKelvin, 1.0);
     const double carbonateEnergy = state.crustCarbonateCarbonDioxideMassKilograms *
                                    crustalCarbonateSpecificHeatJoulesPerKilogramKelvin * clampedSurface;
-    const double condensedWaterEnergy = state.condensedSurfaceWaterMassKilograms *
-                                        computeCondensedWaterSpecificEnthalpyJoulesPerKilogram(clampedSurface);
+    const double totalCondensedSurfaceWaterMass =
+        std::max(0.0, state.condensedSurfaceWaterMassKilograms) + std::max(0.0, spatialSurfaceWaterMassKilograms);
+    const double condensedWaterEnergy =
+        totalCondensedSurfaceWaterMass * computeCondensedWaterSpecificEnthalpyJoulesPerKilogram(clampedSurface);
     const double waterVaporEnergy =
         state.atmosphericWaterVaporMassKilograms * computeWaterVaporSpecificEnthalpyJoulesPerKilogram(clampedSurface);
     const double carbonDioxideEnergy = state.atmosphericCarbonDioxideMassKilograms *
@@ -221,11 +224,12 @@ namespace derivean::simulation::columnAtmosphere {
 
 // Exact target sensible + latent internal energy [J] of all volatile and atmospheric gas reservoirs at (T_surf,
 // T_mantle).
-[[nodiscard]] inline double computeVolatileReservoirTargetEnergyJoules(const PlanetAtmosphereState& state,
-                                                                       double meanSurfaceTemperatureKelvin,
-                                                                       double meanMantleTemperatureKelvin) noexcept {
+[[nodiscard]] inline double computeVolatileReservoirTargetEnergyJoules(
+    const PlanetAtmosphereState& state, double meanSurfaceTemperatureKelvin, double meanMantleTemperatureKelvin,
+    double spatialSurfaceWaterMassKilograms = 0.0) noexcept {
     return computeMantleVolatileTargetEnergyJoules(state, meanMantleTemperatureKelvin) +
-           computeSurfaceVolatileTargetEnergyJoules(state, meanSurfaceTemperatureKelvin);
+           computeSurfaceVolatileTargetEnergyJoules(state, meanSurfaceTemperatureKelvin,
+                                                    spatialSurfaceWaterMassKilograms);
 }
 
 } // namespace derivean::simulation::columnAtmosphere

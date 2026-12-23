@@ -19,9 +19,9 @@ void resizeColumnAeolianWorkspace(ColumnAeolianWorkspace& workspace, std::uint32
 
 [[nodiscard]] AeolianSurfacePropertiesSummary refreshAeolianSurfacePropertiesAndAbrasionMetrics(
     const planetColumns::PlanetColumns& columns, const planetColumns::CompactColumnGridGeometry& compactGeometry,
-    double seaLevelElevationMeters, double localSubaerialMacroDiffusivitySquareMetersPerSecond,
-    bool computeStabilityAndSolidAngleMetrics, std::size_t cellChunkSize, ColumnAeolianWorkspace& workspace,
-    core::WorkQueue* workQueue);
+    double seaLevelElevationMeters, bool useAuthoritativeSpatialWater,
+    double localSubaerialMacroDiffusivitySquareMetersPerSecond, bool computeStabilityAndSolidAngleMetrics,
+    std::size_t cellChunkSize, ColumnAeolianWorkspace& workspace, core::WorkQueue* workQueue);
 
 void computeAeolianTopographicFluxesAndLimiters(const planetColumns::PlanetColumns& columns,
                                                 const planetColumns::CompactColumnGridGeometry& compactGeometry,

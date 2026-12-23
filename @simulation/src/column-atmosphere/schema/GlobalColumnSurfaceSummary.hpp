@@ -8,6 +8,7 @@ struct GlobalColumnSurfaceSummary {
     double totalMantleMassKilograms = 0.0;
     double totalMantleEnergyJoules = 0.0;
     double totalBasaltMassKilograms = 0.0;
+    double totalSpatialSurfaceWaterMassKilograms = 0.0;
     double totalCrustEnergyJoules = 0.0;
     double totalCrustHeatCapacityJoulesPerKelvin = 0.0;
     double meanSurfaceTemperatureKelvin = 300.0;

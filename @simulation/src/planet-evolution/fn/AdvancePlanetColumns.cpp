@@ -3,6 +3,7 @@
 #include "column-aeolian/fn/EvolveColumnAeolian.hpp"
 #include "column-atmosphere/fn/EvolveColumnAtmosphere.hpp"
 #include "column-flexure/fn/EvolveColumnFlexure.hpp"
+#include "column-hydrosphere/fn/EvolveColumnHydrosphere.hpp"
 #include "column-impacts/fn/EvolveColumnImpacts.hpp"
 #include "column-mantle/fn/EvolveColumnMantle.hpp"
 #include "column-tectonics/fn/EvolveColumnTectonics.hpp"
@@ -133,6 +134,15 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
             planetColumns::computeColumnIsostasy(result.columns, inputs.workQueue);
         }
 
+        // Engine 4b (Slice H1): Spatial hydrologic P-E weather cycle & Fill-Spill-Merge disconnected basins so
+        // condensed oceans/lakes populate authoritative columns.waterMassKilograms BEFORE aeolian wind exposure runs.
+        auto preAeolianHydrosphere = columnHydrosphere::evolveColumnHydrosphere(
+            result.columns, substepInterval, inputs.cancellation, inputs.workQueue, true);
+        if (!preAeolianHydrosphere) {
+            return std::unexpected("Column hydrosphere: " + preAeolianHydrosphere.error());
+        }
+        detail::accumulateHydrosphereSummary(result.hydrosphere, *preAeolianHydrosphere);
+
         // Engine 3b (Slice A2): Physical aeolian wind transport & eolian crater abrasion reading the fresh post-
         // atmosphere surface pressure, air density, albedo, ocean water state, and refreshed isostatic elevation.
         double substepAeolianCraterDiffusivity = 0.0;
@@ -180,6 +190,15 @@ std::expected<PlanetStepResult, std::string> advancePlanetColumns(const planetCo
             return std::unexpected("Column flexure: " + flexure.error());
         }
         detail::accumulateFlexureSummary(result.flexure, *flexure);
+
+        // Drain any incremental condensate from the second thermal half and re-level basins exactly over the newly
+        // flexed trenches/forebulges without re-applying climate P-E duration.
+        auto postFlexureHydrosphere = columnHydrosphere::evolveColumnHydrosphere(
+            result.columns, substepInterval, inputs.cancellation, inputs.workQueue, false);
+        if (!postFlexureHydrosphere) {
+            return std::unexpected("Column hydrosphere (post-flexure): " + postFlexureHydrosphere.error());
+        }
+        detail::accumulateHydrosphereSummary(result.hydrosphere, *postFlexureHydrosphere);
 
         // Verify each physically distinct sub-interval individually before opposite errors across substeps can cancel.
         if (executedSubstepCount > 1U || substepCursor < intervalEnd) {

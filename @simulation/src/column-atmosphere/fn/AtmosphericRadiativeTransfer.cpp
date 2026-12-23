@@ -93,10 +93,10 @@ void populateShortwaveAlbedoAndCondensates(const detail::AtmosphericRadiativeCol
 
 } // namespace
 
-AtmosphericRadiativeProperties evaluateAtmosphericRadiativeProperties(const PlanetAtmosphereState& state,
-                                                                      double surfaceGravityMetersPerSecondSquared,
-                                                                      double meanSurfaceTemperatureKelvin,
-                                                                      double bareSurfaceBondAlbedo) noexcept {
+AtmosphericRadiativeProperties evaluateAtmosphericRadiativeProperties(
+    const PlanetAtmosphereState& state, double surfaceGravityMetersPerSecondSquared,
+    double meanSurfaceTemperatureKelvin, double bareSurfaceBondAlbedo,
+    double spatialSurfaceWaterMassKilograms) noexcept {
     AtmosphericRadiativeProperties properties{};
     const double clampedBareAlbedo = std::clamp(bareSurfaceBondAlbedo, 0.0, 0.95);
     properties.effectiveBondAlbedo = clampedBareAlbedo;
@@ -122,8 +122,8 @@ AtmosphericRadiativeProperties evaluateAtmosphericRadiativeProperties(const Plan
     // Coupled instantaneous Clausius-Clapeyron ceilings for both silicate rock vapor and H2O vapor using exact Dalton
     // mole-fraction closure (preventing coarse thermal-substep ghost rock-vapor or ghost steam blanketing even before
     // the first condensed ocean reserve forms).
-    const CoupledRadiativeVaporCeilingResult vaporCeilings =
-        equilibrateRadiativeAtmosphericVaporPhases(state, temperature, effectiveSurfaceAreaSquareMeters, gravity);
+    const CoupledRadiativeVaporCeilingResult vaporCeilings = equilibrateRadiativeAtmosphericVaporPhases(
+        state, temperature, effectiveSurfaceAreaSquareMeters, gravity, spatialSurfaceWaterMassKilograms);
     const double effectiveWaterVaporMass = vaporCeilings.effectiveWaterVaporMassKilograms;
     const double silicateVaporMass = vaporCeilings.effectiveSilicateVaporMassKilograms;
     const GasColumnInventory dryGasInventory =

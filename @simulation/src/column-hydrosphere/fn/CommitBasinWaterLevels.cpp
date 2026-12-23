@@ -1,0 +1,175 @@
+#include "column-hydrosphere/fn/RouteBasinFillSpillMergeInternal.hpp"
+
+#include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
+#include "matter/fn/MaterialTotals.hpp"
+#include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/DeterministicColumnChunks.hpp"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <span>
+#include <vector>
+
+namespace derivean::simulation::columnHydrosphere::detail {
+
+std::uint32_t findActiveBasinOwner(std::vector<std::uint32_t>& activeOwner, std::uint32_t nodeIndex) noexcept {
+    std::uint32_t root = nodeIndex;
+    while (activeOwner[root] != root) {
+        root = activeOwner[root];
+    }
+    std::uint32_t cursor = nodeIndex;
+    while (activeOwner[cursor] != root) {
+        const std::uint32_t next = activeOwner[cursor];
+        activeOwner[cursor] = root;
+        cursor = next;
+    }
+    return root;
+}
+
+ColumnHydrosphereStepSummary commitBasinWaterLevelsAndIsostasy(
+    planetColumns::PlanetColumns& columns, const DepressionMergeTree& mergeTree,
+    std::vector<std::uint32_t>& activeOwner, std::span<const double> nodeEffectiveWaterVolume,
+    std::span<const double> basinMinimumElevationMeters, std::span<const double> resolvedRelativeLevelMeters,
+    double targetTotalWaterMass, double effectiveLoadFactor, double effectiveVolumeFactor,
+    bool applyCoupledWaterLoadIsostasy, core::WorkQueue* workQueue) {
+    ColumnHydrosphereStepSummary summary{};
+    const auto& grid = *columns.grid;
+    const std::uint32_t cellCount = columns.columnCount();
+    const std::size_t nodeCount = mergeTree.nodes.size();
+    constexpr double waterDensity = planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+
+    // Fully compress activeOwner once before parallel chunk reads so lookups inside dispatchDeterministicChunks are
+    // strictly read-only and race-free.
+    for (std::uint32_t nodeIndex = 0U; nodeIndex < nodeCount; ++nodeIndex) {
+        activeOwner[nodeIndex] = findActiveBasinOwner(activeOwner, nodeIndex);
+    }
+
+    std::vector<world::CompensatedSum> rawBasinMassSums(nodeCount);
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const std::uint32_t ownerNode = mergeTree.cellOwnerNodeIndices[cellIndex];
+        if (ownerNode != invalidDepressionNodeIndex && targetTotalWaterMass > 0.0) {
+            const std::uint32_t basinNode = activeOwner[ownerNode];
+            if (nodeEffectiveWaterVolume[basinNode] > 0.0 && resolvedRelativeLevelMeters[basinNode] > 0.0) {
+                const double relativeBedElevation =
+                    mergeTree.unloadedElevationMeters[cellIndex] - basinMinimumElevationMeters[basinNode];
+                const double effectiveSubmergence = resolvedRelativeLevelMeters[basinNode] - relativeBedElevation;
+                if (effectiveSubmergence > 0.0) {
+                    const double depthMeters = effectiveSubmergence / effectiveVolumeFactor;
+                    const double massKilograms =
+                        waterDensity * std::max(grid.cellAreasSquareMeters[cellIndex], 0.0) * depthMeters;
+                    columns.waterMassKilograms[cellIndex] = massKilograms;
+                    world::accumulate(rawBasinMassSums[basinNode], massKilograms);
+                    continue;
+                }
+            }
+        }
+        columns.waterMassKilograms[cellIndex] = 0.0;
+    }
+
+    // Normalize residual ~1e-15 rounding strictly within each independent active basin (never across continents).
+    std::vector<double> basinNormalizationScale(nodeCount, 0.0);
+    for (std::size_t nodeIndex = 0U; nodeIndex < nodeCount; ++nodeIndex) {
+        if (activeOwner[nodeIndex] == nodeIndex && nodeEffectiveWaterVolume[nodeIndex] > 0.0) {
+            const double rawBasinMass = world::combined(rawBasinMassSums[nodeIndex]);
+            const double targetBasinMass = (nodeEffectiveWaterVolume[nodeIndex] / effectiveVolumeFactor) * waterDensity;
+            if (rawBasinMass > 0.0 && targetBasinMass > 0.0) {
+                basinNormalizationScale[nodeIndex] = targetBasinMass / rawBasinMass;
+            }
+        }
+    }
+
+    const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
+    const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
+    planetColumns::DeterministicChunkBuffer<double> chunkWeightedElevationBuffer(chunkCount, 0.0);
+    planetColumns::DeterministicChunkBuffer<double> chunkSolidAngleBuffer(chunkCount, 0.0);
+    double* chunkWeightedElevation = chunkWeightedElevationBuffer.data();
+    double* chunkSolidAngle = chunkSolidAngleBuffer.data();
+    std::vector<double> unshiftedLoadedElevations(applyCoupledWaterLoadIsostasy ? cellCount : 0U, 0.0);
+
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, chunkSize, workQueue,
+        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            world::CompensatedSum localWeightedElevation{};
+            world::CompensatedSum localSolidAngle{};
+            for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
+                if (columns.waterMassKilograms[columnIndex] > 0.0) {
+                    const std::uint32_t ownerNode = mergeTree.cellOwnerNodeIndices[columnIndex];
+                    const std::uint32_t basinNode = activeOwner[ownerNode];
+                    columns.waterMassKilograms[columnIndex] *= basinNormalizationScale[basinNode];
+                }
+                if (applyCoupledWaterLoadIsostasy) {
+                    const double area = std::max(grid.cellAreasSquareMeters[columnIndex], 1.0);
+                    const double depthMeters = columns.waterMassKilograms[columnIndex] / (area * waterDensity);
+                    const double loadedElevation =
+                        mergeTree.unloadedElevationMeters[columnIndex] - effectiveLoadFactor * depthMeters;
+                    unshiftedLoadedElevations[columnIndex] = loadedElevation;
+                    const double solidAngle = grid.cellSolidAnglesSteradians[columnIndex];
+                    world::accumulate(localWeightedElevation, solidAngle * loadedElevation);
+                    world::accumulate(localSolidAngle, solidAngle);
+                }
+            }
+            chunkWeightedElevation[chunkIndex] = world::combined(localWeightedElevation);
+            chunkSolidAngle[chunkIndex] = world::combined(localSolidAngle);
+        });
+
+    double elevationDatumShiftMeters = 0.0;
+    if (applyCoupledWaterLoadIsostasy) {
+        const double totalSolidAngle =
+            planetColumns::sumDeterministicChunkTotals(std::span<const double>(chunkSolidAngle, chunkCount));
+        elevationDatumShiftMeters = totalSolidAngle > 0.0
+                                        ? (planetColumns::sumDeterministicChunkTotals(
+                                               std::span<const double>(chunkWeightedElevation, chunkCount)) /
+                                           totalSolidAngle)
+                                        : 0.0;
+        planetColumns::dispatchDeterministicChunks(
+            cellCount, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
+                    columns.elevationMeters[columnIndex] =
+                        unshiftedLoadedElevations[columnIndex] - elevationDatumShiftMeters;
+                }
+            });
+    }
+
+    std::vector<std::uint8_t> basinCounted(nodeCount, 0U);
+    world::CompensatedSum finalMassSum{};
+    world::CompensatedSum wetAreaSum{};
+    world::CompensatedSum totalAreaSum{};
+    double minimumBasinSurface = std::numeric_limits<double>::infinity();
+    double maximumBasinSurface = -std::numeric_limits<double>::infinity();
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const double area = std::max(grid.cellAreasSquareMeters[cellIndex], 0.0);
+        world::accumulate(totalAreaSum, area);
+        const double columnWaterMass = columns.waterMassKilograms[cellIndex];
+        if (columnWaterMass > 0.0) {
+            ++summary.wetColumnCount;
+            world::accumulate(finalMassSum, columnWaterMass);
+            world::accumulate(wetAreaSum, area);
+            const double depthMeters = area > 0.0 ? (columnWaterMass / (area * waterDensity)) : 0.0;
+            summary.maximumWaterDepthMeters = std::max(summary.maximumWaterDepthMeters, depthMeters);
+            const std::uint32_t basinNode = activeOwner[mergeTree.cellOwnerNodeIndices[cellIndex]];
+            if (basinCounted[basinNode] == 0U) {
+                basinCounted[basinNode] = 1U;
+                ++summary.activeWetBasinCount;
+                const double basinSurface = basinMinimumElevationMeters[basinNode] +
+                                            resolvedRelativeLevelMeters[basinNode] - elevationDatumShiftMeters;
+                minimumBasinSurface = std::min(minimumBasinSurface, basinSurface);
+                maximumBasinSurface = std::max(maximumBasinSurface, basinSurface);
+            }
+        } else if (columns.elevationMeters[cellIndex] <= 0.0) {
+            ++summary.drySubZeroColumnCount;
+        }
+    }
+    const double totalArea = world::combined(totalAreaSum);
+    summary.totalSurfaceWaterMassKilograms = world::combined(finalMassSum);
+    summary.wetSurfaceAreaFraction =
+        totalArea > 0.0 ? std::clamp(world::combined(wetAreaSum) / totalArea, 0.0, 1.0) : 0.0;
+    if (summary.activeWetBasinCount > 0U) {
+        summary.minimumBasinSurfaceElevationMeters = minimumBasinSurface;
+        summary.maximumBasinSurfaceElevationMeters = maximumBasinSurface;
+    }
+    return summary;
+}
+
+} // namespace derivean::simulation::columnHydrosphere::detail

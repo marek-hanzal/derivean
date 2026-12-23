@@ -42,4 +42,8 @@ double transferGlobalMantleThermalEnergy(planetColumns::PlanetColumns& columns, 
                                          double totalSolidAngle, double totalMantleEnergyJoules,
                                          core::WorkQueue* workQueue);
 
+// Runs exact coupled Dalton H2O/silicate phase + crust latent-heat closure and refreshes derived hydrostatic/radiative
+// atmospheric state. Returns exact net evaporated surface water mass [kg] (>= 0.0).
+double closeSurfaceWaterVaporEquilibrium(planetColumns::PlanetColumns& columns, core::WorkQueue* workQueue = nullptr);
+
 } // namespace derivean::simulation::columnAtmosphere

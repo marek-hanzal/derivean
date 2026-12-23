@@ -27,12 +27,13 @@ AtmosphereOutgassingStepResult applyAtmosphereMagmaOceanAndVolcanicOutgassing(
         const double equilibratingMeltMass =
             currentMagmaOceanFraction * std::max(workingSurface.totalMantleMassKilograms, 0.0);
 
+        const double totalCondensedSurfaceWater =
+            atmosphere.condensedSurfaceWaterMassKilograms + workingSurface.totalSpatialSurfaceWaterMassKilograms;
         const double totalWater = atmosphere.mantleWaterMassKilograms + atmosphere.atmosphericWaterVaporMassKilograms +
-                                  atmosphere.condensedSurfaceWaterMassKilograms;
+                                  totalCondensedSurfaceWater;
         const double releasableMantleWater =
             std::max(0.0, atmosphere.mantleWaterMassKilograms - totalWater * deepMantleWaterRetentionFraction);
-        const double currentSurfaceWater =
-            atmosphere.atmosphericWaterVaporMassKilograms + atmosphere.condensedSurfaceWaterMassKilograms;
+        const double currentSurfaceWater = atmosphere.atmosphericWaterVaporMassKilograms + totalCondensedSurfaceWater;
 
         const double totalCarbonDioxide = atmosphere.mantleCarbonDioxideMassKilograms +
                                           atmosphere.crustCarbonateCarbonDioxideMassKilograms +

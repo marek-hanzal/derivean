@@ -3,6 +3,7 @@
 #include "astronomy/solar/constant/ReferenceSolarConstant.hpp"
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
 #include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
+#include "column-hydrosphere/fn/SpatialSurfaceWaterBalance.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "math/fn/Smoothstep.hpp"
 #include "planet-chronology/constant/PlanetGenerationTime.hpp"
@@ -58,7 +59,7 @@ double computeThermalJeansMassLossRateKilogramsPerSecond(double speciesMassKilog
 }
 
 double applySecularAtmosphericEscape(planetColumns::PlanetColumns& columns, const GlobalColumnSurfaceSummary& surface,
-                                     const time::PhysicalInterval& interval) noexcept {
+                                     const time::PhysicalInterval& interval, core::WorkQueue* workQueue) {
     auto& atmosphere = columns.atmosphere;
     const double durationSeconds = interval.durationSeconds.toDouble();
     const double midpointSeconds = interval.beginSeconds.toDouble() + 0.5 * durationSeconds;
@@ -99,7 +100,9 @@ double applySecularAtmosphericEscape(planetColumns::PlanetColumns& columns, cons
             // replenishes saturated vapor at constant XUV loss rate; once depleted (or on dry worlds) remaining vapor
             // decays exponentially so single-step and subdivided multi-Myr losses agree identically.
             const double initialVaporMass = atmosphere.atmosphericWaterVaporMassKilograms;
-            const double initialCondensedMass = std::max(0.0, atmosphere.condensedSurfaceWaterMassKilograms);
+            const double initialBufferMass = std::max(0.0, atmosphere.condensedSurfaceWaterMassKilograms);
+            const double initialSpatialMass = std::max(0.0, surface.totalSpatialSurfaceWaterMassKilograms);
+            const double initialCondensedMass = initialBufferMass + initialSpatialMass;
             double condensedLoss = 0.0;
             double remainingDurationSeconds = durationSeconds;
             if (initialCondensedMass > 0.0) {
@@ -118,15 +121,23 @@ double applySecularAtmosphericEscape(planetColumns::PlanetColumns& columns, cons
                 vaporLoss = std::clamp(initialVaporMass * (-std::expm1(-decayRatePerSecond * remainingDurationSeconds)),
                                        0.0, initialVaporMass);
             }
-            const double totalWaterLoss = condensedLoss + vaporLoss;
+            const double bufferLoss = std::min(initialBufferMass, condensedLoss);
+            const double requestedSpatialLoss = std::max(0.0, condensedLoss - bufferLoss);
+            const double spatialLoss = requestedSpatialLoss > 0.0
+                                           ? columnHydrosphere::withdrawSpatialSurfaceWaterMassKilograms(
+                                                 columns, requestedSpatialLoss, workQueue)
+                                           : 0.0;
+            const double actualCondensedLoss = bufferLoss + spatialLoss;
+            const double totalWaterLoss = actualCondensedLoss + vaporLoss;
             if (totalWaterLoss > 0.0) {
-                atmosphere.condensedSurfaceWaterMassKilograms = std::max(0.0, initialCondensedMass - condensedLoss);
+                atmosphere.condensedSurfaceWaterMassKilograms = std::max(0.0, initialBufferMass - bufferLoss);
                 atmosphere.atmosphericWaterVaporMassKilograms = std::max(0.0, initialVaporMass - vaporLoss);
                 atmosphere.cumulativeEscapedWaterMassKilograms += totalWaterLoss;
                 totalEscapedMass += totalWaterLoss;
                 totalEscapedEnthalpy +=
                     vaporLoss * computeWaterVaporSpecificEnthalpyJoulesPerKilogram(meanSurfaceTemperature) +
-                    condensedLoss * computeCondensedWaterSpecificEnthalpyJoulesPerKilogram(meanSurfaceTemperature);
+                    actualCondensedLoss *
+                        computeCondensedWaterSpecificEnthalpyJoulesPerKilogram(meanSurfaceTemperature);
             }
         }
     }
