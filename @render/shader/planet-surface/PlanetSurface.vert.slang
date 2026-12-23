@@ -66,18 +66,6 @@ float3 resolveSurfaceEmissionRadiance(float surfaceTemperatureKelvin) {
         : float3(0.0);
 }
 
-float3 projectChart(float2 chartMeters, float radiusMeters) {
-    const float2 scaled = chartMeters / radiusMeters;
-    const float squaredOffset = dot(scaled, scaled);
-    const float length = sqrt(1.0 + squaredOffset);
-    return float3(chartMeters.x / length, -radiusMeters * squaredOffset / (length * (1.0 + length)),
-        chartMeters.y / length);
-}
-
-float3 projectElevatedRoof(float2 chart, float elevation, float radius) {
-    return projectChart(chart, radius) + normalize(float3(chart.x / radius, 1.0, chart.y / radius)) * elevation;
-}
-
 float4 projectSurfaceClip(float3 point) {
     return mul(uniforms.viewProjection, float4(point - uniforms.eyeMetersAndRadius.xyz, 1.0));
 }
@@ -117,9 +105,12 @@ PlanetSurfaceVertexOutput drawRegionalWall(uint vertexIdentifier, uint instanceI
     const float spacingMeters = wallAttributes.z;
     const float2 edgeDirection = chartEdge.zw - chartEdge.xy;
     const float edgeLengthMeters = length(edgeDirection);
+    const bool permanentWaterClosureSkirt = (packedAttributes & (1u << 22u)) != 0u;
     const float continuousElevation = useStart ? morphAttributes.x : morphAttributes.y;
     const float3 continuousPoint = projectElevatedRoof(chart, continuousElevation, radius);
-    const float morph = evaluateSurfaceGeomorphFactor(length(continuousPoint - uniforms.eyeMetersAndRadius.xyz));
+    const float morph = permanentWaterClosureSkirt
+        ? 0.0
+        : evaluateSurfaceGeomorphFactor(length(continuousPoint - uniforms.eyeMetersAndRadius.xyz));
     float elevation = lerp(cornerElevations[vertexIndex], continuousElevation, morph);
     if (edgeLengthMeters > spacingMeters * 1.01 && morph < 0.999) {
         const float3 referencePoint = projectElevatedRoof(chart, elevation, radius);
@@ -155,7 +146,8 @@ PlanetSurfaceVertexOutput drawRegionalWall(uint vertexIdentifier, uint instanceI
     const float3 southTangent = normalize(cross(eastTangent, outward));
     const float3 continuousNormal =
         normalize(outward - morphAttributes.z * eastTangent - morphAttributes.w * southTangent);
-    output.radialNormal = normalize(lerp(voxelWallNormal, continuousNormal, morph));
+    output.radialNormal =
+        permanentWaterClosureSkirt ? outward : normalize(lerp(voxelWallNormal, continuousNormal, morph));
     output.materialCoordinatesMeters = float3(occupiedCell.x, elevation, occupiedCell.y);
     output.matteAlbedoAndOcclusion = float4(unpackSurfaceMatteAlbedo(wallAttributes.y), cavityOcclusion);
     output.liquidWaterFraction = unpackSurfaceLiquidWaterFraction(wallAttributes.y);

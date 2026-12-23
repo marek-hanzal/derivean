@@ -24,6 +24,7 @@ struct CachedSurfaceChunkGeometry {
     std::vector<glm::vec4> transitionTargetHeightfieldWords;
     std::vector<glm::vec4> gapWords;
     std::vector<glm::vec4> wallWords;
+    std::vector<glm::vec4> waterSurfaceWords;
     std::uint64_t bakedMagmaCrustEpoch = 0U;
     std::uint64_t bakedPatchRevision = 0U;
     std::uint64_t lastUsedFrame = 0U;

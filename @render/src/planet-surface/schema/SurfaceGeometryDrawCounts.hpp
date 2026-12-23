@@ -11,11 +11,13 @@ struct SurfaceGeometryDrawCounts {
     std::uint32_t heightfieldChunkCount = 0U;
     std::uint32_t gapCount = 0U;
     std::uint32_t wallCount = 0U;
+    std::uint32_t waterSurfaceChunkCount = 0U;
     std::uint32_t transitionRoofOffsetWords = 0U;
     std::uint32_t mixedRoofOffsetWords = 0U;
     std::uint32_t heightfieldRoofOffsetWords = 0U;
     std::uint32_t gapOffsetWords = 0U;
     std::uint32_t wallOffsetWords = 0U;
+    std::uint32_t waterSurfaceOffsetWords = 0U;
     std::uint32_t totalWordCount = 0U;
 };
 

@@ -2,8 +2,9 @@
 
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
-#include "regional-surface-walls/fn/AppendRegionalSurfaceWall.hpp"
+#include "surface-chunk-cache/fn/AppendWaterHeightfieldSeamSkirt.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
+#include "surface-chunk-cache/fn/BuildTranslucentWaterChunkOverlay.hpp"
 #include "surface-chunk-cache/fn/CheckHighSpeedSurfaceFlight.hpp"
 #include "surface-chunk-cache/fn/PlanSurfaceChunkSampling.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
@@ -11,9 +12,9 @@
 #include "surface-relief/fn/PrepareChartRegionImpactCraters.hpp"
 #include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 
-#include <algorithm>
 #include <array>
 #include <cstddef>
+#include <utility>
 
 namespace derivean::render::world {
 namespace {
@@ -49,11 +50,12 @@ void commitContinuousHeightfieldRoofWords(
 void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec4 chunk, std::uint32_t hintSeed,
                                     const SurfaceRelief& relief, const PlanetarySurfaceRelief& planetary,
                                     const SurfaceExplorer& explorer, double radiusMeters, bool usesLocalFlow,
-                                    const ChunkMagmaCrustContext* magmaCrustOverride) {
+                                    const ChunkMagmaCrustContext* magmaCrustOverride, bool separateTranslucentWater) {
     output.mixedRoofWords.clear();
     output.heightfieldRoofWords.clear();
     output.gapWords.clear();
     output.wallWords.clear();
+    output.waterSurfaceWords.clear();
     output.roofKind = SurfaceChunkRoofKind::Heightfield;
     output.bakedMagmaCrustEpoch = 0U;
     output.bakedWithNonBlockingFallback = false;
@@ -64,6 +66,20 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
     std::array<float, paddedElevationCount + 3U> primaryElevations{};
     std::array<float, vertexCount + 3U> primaryTemperatures{};
     std::array<float, vertexCount + 3U> primaryAlbedos{};
+    thread_local TranslucentWaterChunkGrid waterGrid{};
+    bool initializedWaterGrid = false;
+    bool interiorFloatingSeaIceDetected = false;
+    std::array<bool, 4U> sideBordersCombinedSeaIce{};
+    const auto recordWaterIfPresent = [&](std::size_t paddedRow, std::size_t paddedColumn,
+                                          const TranslucentWaterSample& sample) noexcept {
+        if (sample.hasWater || sample.hasNearbyWaterSurface) {
+            if (!initializedWaterGrid) {
+                waterGrid = {};
+                initializedWaterGrid = true;
+            }
+            recordTranslucentWaterGridSample(waterGrid, paddedRow, paddedColumn, sample);
+        }
+    };
 
     const bool highSpeedFlight = isHighSpeedSurfaceFlight(explorer);
     const ChunkMagmaCrustContext crustContext = magmaCrustOverride != nullptr
@@ -80,37 +96,102 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
         regionContext.activeRegionalCraters;
     const SingleDelaunayTriangleRegion* activeSingleTriangle = regionContext.activeSingleTriangle;
 
-    for (std::size_t paddedRow = 0U; paddedRow < heightfieldPaddedVerticesPerSide; ++paddedRow) {
+    const auto sampleAndStoreVertex = [&](std::size_t paddedRow, std::size_t paddedColumn, bool interiorRow,
+                                          bool interiorColumn) {
+        const int gridRow = static_cast<int>(paddedRow) - 1;
+        const int gridColumn = static_cast<int>(paddedColumn) - 1;
+        const bool ghostBorderOnly = !(interiorRow && interiorColumn);
+        const glm::dvec2 chartPoint = origin + glm::dvec2{static_cast<double>(gridColumn) * spacingMeters,
+                                                          static_cast<double>(gridRow) * spacingMeters};
+        const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
+        const auto sample = sampleStaticPlanetaryDualStageWithMagmaCrust(
+            relief, planetary, direction, hintTriangleIndex, PlanetaryCascadeEvaluationMode::BaseOnly, highSpeedFlight,
+            usesLocalFlow, crustContext, spacingMeters, false, appliedAnyMagmaCrust, activeRegionalCraters,
+            ghostBorderOnly, activeSingleTriangle);
+        const std::size_t paddedIndex = paddedRow * heightfieldPaddedVerticesPerSide + paddedColumn;
+        const auto& ocean = sample.primary.oceanSurfaceDecomposition;
+        if (separateTranslucentWater && isFloatingSeaIceHeightfieldSample(ocean)) {
+            if (ghostBorderOnly) {
+                recordGhostBorderSeaIceNeighbor(paddedRow, paddedColumn, sideBordersCombinedSeaIce);
+            } else {
+                interiorFloatingSeaIceDetected = true;
+                return;
+            }
+        }
+        if (separateTranslucentWater && (ocean.hasWater || ocean.hasNearbyWaterSurface)) {
+            TranslucentWaterSample waterSample{};
+            if (ghostBorderOnly) {
+                waterSample = makeTranslucentWaterSampleFromDecomposition(
+                    ocean, sample.primaryElevationMeters, sample.primary.surfaceTemperatureKelvin,
+                    sample.primary.matteAlbedoRgb, sample.primary.breakingWaveFoamFraction);
+                recordWaterIfPresent(paddedRow, paddedColumn, waterSample);
+                primaryElevations[paddedIndex] = static_cast<float>(
+                    resolveOpaquePassElevationForTranslucentWater(sample.primaryElevationMeters, waterSample));
+                return;
+            }
+            double opaqueElevationMeters = sample.primaryElevationMeters;
+            const SampledSurfaceCell opaqueCell = resolveOpaquePassCellFromMaterialSample(
+                sample.primary, sample.primaryElevationMeters, false, false, &waterSample, &opaqueElevationMeters);
+            recordWaterIfPresent(paddedRow, paddedColumn, waterSample);
+            const std::size_t vertexIndex =
+                static_cast<std::size_t>(gridRow) * heightfieldVerticesPerSide + static_cast<std::size_t>(gridColumn);
+            primaryElevations[paddedIndex] = static_cast<float>(opaqueElevationMeters);
+            primaryTemperatures[vertexIndex] = opaqueCell.surfaceTemperatureKelvin;
+            primaryAlbedos[vertexIndex] = opaqueCell.packedMatteAlbedo;
+            return;
+        }
+        primaryElevations[paddedIndex] = static_cast<float>(sample.primaryElevationMeters);
+        if (interiorRow && interiorColumn) {
+            const std::size_t vertexIndex =
+                static_cast<std::size_t>(gridRow) * heightfieldVerticesPerSide + static_cast<std::size_t>(gridColumn);
+            primaryTemperatures[vertexIndex] = sample.primary.surfaceTemperatureKelvin;
+            primaryAlbedos[vertexIndex] = packSurfaceMatteAlbedoToSafeFloat(
+                sample.primary.matteAlbedoRgb,
+                separateTranslucentWater ? 0.0f : computeSurfaceMaterialLiquidWaterFraction(sample.primary),
+                !separateTranslucentWater && computeSurfaceMaterialContinuousWaterMeshFlag(sample.primary));
+        }
+    };
+
+    for (std::size_t paddedRow = 0U; paddedRow < heightfieldPaddedVerticesPerSide && !interiorFloatingSeaIceDetected;
+         ++paddedRow) {
         const int gridRow = static_cast<int>(paddedRow) - 1;
         const bool interiorRow = gridRow >= 0 && gridRow <= cellsPerSide;
-        for (std::size_t paddedColumn = 0U; paddedColumn < heightfieldPaddedVerticesPerSide; ++paddedColumn) {
+        for (std::size_t paddedColumn = 0U;
+             paddedColumn < heightfieldPaddedVerticesPerSide && !interiorFloatingSeaIceDetected; ++paddedColumn) {
             const int gridColumn = static_cast<int>(paddedColumn) - 1;
             const bool interiorColumn = gridColumn >= 0 && gridColumn <= cellsPerSide;
             if (!interiorRow && !interiorColumn) {
                 continue;
             }
-            const bool ghostBorderOnly = !(interiorRow && interiorColumn);
-            const glm::dvec2 chartPoint = origin + glm::dvec2{static_cast<double>(gridColumn) * spacingMeters,
-                                                              static_cast<double>(gridRow) * spacingMeters};
-            const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
-            const auto sample = sampleStaticPlanetaryDualStageWithMagmaCrust(
-                relief, planetary, direction, hintTriangleIndex, PlanetaryCascadeEvaluationMode::BaseOnly,
-                highSpeedFlight, usesLocalFlow, crustContext, spacingMeters, false, appliedAnyMagmaCrust,
-                activeRegionalCraters, ghostBorderOnly, activeSingleTriangle);
-            const std::size_t paddedIndex = paddedRow * heightfieldPaddedVerticesPerSide + paddedColumn;
-            primaryElevations[paddedIndex] = static_cast<float>(sample.primaryElevationMeters);
-            if (interiorRow && interiorColumn) {
-                const std::size_t vertexIndex = static_cast<std::size_t>(gridRow) * heightfieldVerticesPerSide +
-                                                static_cast<std::size_t>(gridColumn);
-                primaryTemperatures[vertexIndex] = sample.primary.surfaceTemperatureKelvin;
-                primaryAlbedos[vertexIndex] = packSurfaceMatteAlbedoToSafeFloat(
-                    sample.primary.matteAlbedoRgb, computeSurfaceMaterialLiquidWaterFraction(sample.primary),
-                    computeSurfaceMaterialContinuousWaterMeshFlag(sample.primary));
-            }
+            sampleAndStoreVertex(paddedRow, paddedColumn, interiorRow, interiorColumn);
+        }
+    }
+    if (interiorFloatingSeaIceDetected) {
+        bakeContinuousHeightfieldChunk(output, chunk, hintSeed, relief, planetary, explorer, radiusMeters,
+                                       usesLocalFlow, magmaCrustOverride, false);
+        return;
+    }
+    if (initializedWaterGrid && waterGrid.anyInteriorWater) {
+        constexpr std::size_t lastPaddedIndex = heightfieldPaddedVerticesPerSide - 1U;
+        constexpr std::array<std::pair<std::size_t, std::size_t>, 4U> diagonalGhostCorners{{
+            {0U, 0U},
+            {0U, lastPaddedIndex},
+            {lastPaddedIndex, 0U},
+            {lastPaddedIndex, lastPaddedIndex},
+        }};
+        for (const auto [paddedRow, paddedColumn] : diagonalGhostCorners) {
+            sampleAndStoreVertex(paddedRow, paddedColumn, false, false);
         }
     }
 
     commitContinuousHeightfieldRoofWords(output, chunk, primaryElevations, primaryTemperatures, primaryAlbedos);
+    if (initializedWaterGrid) {
+        detectNeighborChunkSeaIceBorders(chunk, &planetary, &explorer, radiusMeters, hintTriangleIndex,
+                                         sideBordersCombinedSeaIce);
+        bakeWaterSurfaceChunkWords(output.waterSurfaceWords, chunk, waterGrid);
+        appendWaterHeightfieldClosureSkirts(output.wallWords, chunk, primaryElevations, primaryTemperatures,
+                                            primaryAlbedos, waterGrid, sideBordersCombinedSeaIce);
+    }
 
     // Preserve individual overhang cavity cells on intermediate continuous chunks when gaps exist.
     if (planetary.hasSurfaceGaps && chunk.z < 256.0f) {
@@ -146,88 +227,6 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
     output.bakedMagmaCrustEpoch =
         appliedAnyMagmaCrust ? computeStaticChunkMagmaCrustEpoch(chunk.z, crustContext.elapsedSeconds) : 0U;
     updateEstimatedSurfaceChunkBytes(output);
-}
-
-void appendHeightfieldSeamSkirt(std::vector<glm::vec4>& wallWords, glm::vec4 chunk,
-                                const SurfaceBorderSideDescriptor& descriptor, const SampledChunkCells* cells,
-                                const SampledSurfaceCell* uniformCell, const SurfaceRelief& relief,
-                                const PlanetarySurfaceRelief& planetary, const SurfaceExplorer& explorer,
-                                double radiusMeters, bool usesLocalFlow, std::uint32_t& hintTriangleIndex,
-                                const SurfaceChunkContinuousGrid* continuousGrid,
-                                const ChunkMagmaCrustContext* magmaCrustOverride,
-                                const simulation::crustalImpacts::RegionalImpactCraterSet* regionalImpactCraters) {
-    const double spacingMeters = static_cast<double>(chunk.z) / cellsPerSide;
-    const glm::dvec2 origin(chunk.x, chunk.y);
-    const bool highSpeedFlight = isHighSpeedSurfaceFlight(explorer);
-    const ChunkMagmaCrustContext crustContext = magmaCrustOverride != nullptr
-                                                    ? *magmaCrustOverride
-                                                    : makeChunkMagmaCrustContext(relief, &planetary, radiusMeters);
-    bool unusedAppliedCrust = false;
-    const auto sampleVertex = [&](glm::ivec2 vertex, float& temperatureOut, float& packedAlbedoOut) {
-        const glm::dvec2 chartPoint = origin + glm::dvec2(vertex) * spacingMeters;
-        const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
-        const auto sample = sampleStaticPlanetaryDualStageWithMagmaCrust(
-            relief, planetary, direction, hintTriangleIndex, PlanetaryCascadeEvaluationMode::StageCOnly,
-            highSpeedFlight, usesLocalFlow, crustContext, spacingMeters * 2.0, false, unusedAppliedCrust,
-            regionalImpactCraters);
-        temperatureOut = sample.primary.surfaceTemperatureKelvin;
-        packedAlbedoOut = packSurfaceMatteAlbedoToSafeFloat(
-            sample.primary.matteAlbedoRgb, computeSurfaceMaterialLiquidWaterFraction(sample.primary),
-            computeSurfaceMaterialContinuousWaterMeshFlag(sample.primary));
-        return static_cast<float>(sample.primaryElevationMeters);
-    };
-
-    int insideIndex = descriptor.insideStartIndex;
-    for (int offset = 0; offset < cellsPerSide; offset += 2) {
-        const glm::ivec2 firstCorner = descriptor.startVertex + offset * descriptor.tangentDirection;
-        const glm::ivec2 middleCorner = firstCorner + descriptor.tangentDirection;
-        const glm::ivec2 lastCorner = firstCorner + 2 * descriptor.tangentDirection;
-        float firstTemperature = 0.0f;
-        float firstAlbedo = 0.0f;
-        float lastTemperature = 0.0f;
-        float lastAlbedo = 0.0f;
-        const float firstElevation = sampleVertex(firstCorner, firstTemperature, firstAlbedo);
-        const float lastElevation = sampleVertex(lastCorner, lastTemperature, lastAlbedo);
-        const float middleElevation = 0.5f * (firstElevation + lastElevation);
-        const float neighborTemperature = 0.5f * (firstTemperature + lastTemperature);
-
-        const auto emitHalfSkirt = [&](glm::ivec2 segmentStart, glm::ivec2 segmentEnd, float seamStartElevation,
-                                       float seamEndElevation, const SampledSurfaceCell& insideCell) {
-            const float roofElevation = static_cast<float>(surfaceVoxelColumnElevationMeters(insideCell.column));
-            const float insideAlbedo = insideCell.packedMatteAlbedo != 0.0f
-                                           ? insideCell.packedMatteAlbedo
-                                           : packSurfaceMatteAlbedoToSafeFloat(insideCell.matteAlbedoRgb);
-            if (isPackedSurfaceContinuousLiquidWaterMesh(insideAlbedo)) {
-                return;
-            }
-            const glm::vec2 slope = continuousGrid != nullptr
-                                        ? 0.5f * (continuousGrid->evaluateCornerSlope(segmentStart) +
-                                                  continuousGrid->evaluateCornerSlope(segmentEnd))
-                                        : glm::vec2{0.0f, 0.0f};
-            const glm::vec4 forwardGeomorph{seamStartElevation, seamEndElevation, slope.x, slope.y};
-            const glm::vec4 reverseGeomorph{seamEndElevation, seamStartElevation, slope.x, slope.y};
-            if (roofElevation > std::min(seamStartElevation, seamEndElevation)) {
-                appendSlopedSurfaceWallPacked(
-                    wallWords, chunk, segmentStart, segmentEnd, std::min(roofElevation, seamStartElevation),
-                    std::min(roofElevation, seamEndElevation), roofElevation, roofElevation,
-                    insideCell.surfaceTemperatureKelvin, insideAlbedo, false, &forwardGeomorph);
-            }
-            if (std::max(seamStartElevation, seamEndElevation) > roofElevation) {
-                appendSlopedSurfaceWallPacked(wallWords, chunk, segmentEnd, segmentStart, roofElevation, roofElevation,
-                                              std::max(roofElevation, seamEndElevation),
-                                              std::max(roofElevation, seamStartElevation), neighborTemperature,
-                                              firstAlbedo, false, &reverseGeomorph);
-            }
-        };
-        const SampledSurfaceCell& firstInside =
-            cells != nullptr ? (*cells)[static_cast<std::size_t>(insideIndex)] : *uniformCell;
-        emitHalfSkirt(firstCorner, middleCorner, firstElevation, middleElevation, firstInside);
-        insideIndex += descriptor.insideStride;
-        const SampledSurfaceCell& secondInside =
-            cells != nullptr ? (*cells)[static_cast<std::size_t>(insideIndex)] : *uniformCell;
-        emitHalfSkirt(middleCorner, lastCorner, middleElevation, lastElevation, secondInside);
-        insideIndex += descriptor.insideStride;
-    }
 }
 
 } // namespace derivean::render::world

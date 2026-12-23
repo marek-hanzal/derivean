@@ -1,0 +1,32 @@
+#pragma once
+
+#include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
+namespace derivean::render::world {
+
+// Accumulates pure continuous liquid water surface heights on the 19x19 padded corner grid and water optical
+// attributes on the 17x17 interior vertex grid before baking a 165-word Pass 2 translucent water record.
+struct TranslucentWaterChunkGrid {
+    static constexpr std::size_t paddedCornerCount =
+        heightfieldPaddedVerticesPerSide * heightfieldPaddedVerticesPerSide;
+    static constexpr std::size_t interiorVertexCount = heightfieldVerticesPerSide * heightfieldVerticesPerSide;
+
+    std::array<float, paddedCornerCount + 3U> waterSurfaceElevationsMeters{};
+    std::array<std::uint8_t, paddedCornerCount> cornerHasWater{};
+    std::array<std::uint8_t, paddedCornerCount> cornerHasKnownWaterElevation{};
+    std::array<std::uint8_t, interiorVertexCount> interiorCellWaterPresence{};
+    std::array<float, interiorVertexCount> breakingFoamFractions{};
+    std::array<float, interiorVertexCount> waterTemperaturesKelvin{};
+    std::array<float, interiorVertexCount> opticalDepthHintsMeters{};
+    double wetElevationSumMeters = 0.0;
+    double wetTemperatureSumKelvin = 0.0;
+    std::uint32_t wetElevationSampleCount = 0U;
+    std::uint32_t wetTemperatureSampleCount = 0U;
+    bool anyInteriorWater = false;
+};
+
+} // namespace derivean::render::world

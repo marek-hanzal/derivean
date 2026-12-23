@@ -5,8 +5,10 @@
 #include "regional-surface-walls/fn/MergeRegionalSurfaceWalls.hpp"
 #include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
+#include "surface-chunk-cache/fn/AppendWaterHeightfieldSeamSkirt.hpp"
 #include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
+#include "surface-chunk-cache/fn/BuildTranslucentWaterChunkOverlay.hpp"
 #include "surface-chunk-cache/fn/CheckHighSpeedSurfaceFlight.hpp"
 #include "surface-chunk-cache/fn/EvaluateChunkMagmaCrust.hpp"
 #include "surface-chunk-cache/fn/PlanSurfaceChunkSampling.hpp"
@@ -32,7 +34,7 @@ constexpr int cellsPerSide = static_cast<int>(cellsPerSurfaceChunkSide);
 void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const SurfaceChunkSampling& sampling,
                                const SurfaceRelief& relief, const PlanetarySurfaceRelief& planetary,
                                const SurfaceExplorer& explorer, double radiusMeters, bool ignoreLocalFlow) {
-    const auto& [chunk, hintSeed, uniformCell] = sampling;
+    const auto& [chunk, hintSeed, uniformCell, uniformOceanDecomposition] = sampling;
     const double spacingMeters = static_cast<double>(chunk.z) / cellsPerSide;
     const glm::dvec2 origin(chunk.x, chunk.y);
     const double borderPaddingMeters = 2.0 * spacingMeters;
@@ -63,10 +65,14 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
     const bool usesReliefOverlay = touchesLocalFlow || touchesLiveBolideCraters || touchesLiveSeismicEdits;
 
     // Only the finest chunk level renders discrete voxels; every coarser level renders a continuous stitched
-    // heightfield.
+    // heightfield. Skip translucent water separation entirely on dry/airless/magma worlds for zero CPU overhead.
+    const bool worldHasLiquidWater =
+        planetary.hasAuthoritativeSurfaceWater ||
+        (activeRelief->localFlow && activeRelief->localFlow->fluidKind == SurfaceFlowFluidKind::Water);
+    const bool separateTranslucentWater = worldHasLiquidWater && (chunk.z <= maximumTranslucentWaterChunkMeters);
     if (chunk.z >= continuousHeightfieldMinimumChunkMeters) {
         bakeContinuousHeightfieldChunk(output, chunk, hintSeed, *activeRelief, planetary, explorer, radiusMeters,
-                                       usesReliefOverlay, &magmaCrustContext);
+                                       usesReliefOverlay, &magmaCrustContext, separateTranslucentWater);
         return;
     }
 
@@ -75,11 +81,24 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
     const bool highSpeedFlight = isHighSpeedSurfaceFlight(explorer);
     std::uint32_t hintTriangleIndex = hintSeed;
     if (uniformCell) {
-        bakeUniformSurfaceChunk(output, chunk, *uniformCell);
+        SampledSurfaceCell activeUniformCell = *uniformCell;
+        if (separateTranslucentWater && uniformOceanDecomposition.hasWater) {
+            const double uniformElevationMeters = surfaceVoxelColumnElevationMeters(uniformCell->column);
+            const TranslucentWaterSample waterSample = makeTranslucentWaterSampleFromDecomposition(
+                uniformOceanDecomposition, uniformElevationMeters, uniformCell->surfaceTemperatureKelvin,
+                uniformCell->matteAlbedoRgb);
+            activeUniformCell =
+                resolveOpaquePassSolidCellForTranslucentWater(*uniformCell, uniformElevationMeters, waterSample, true);
+            bakeUniformSurfaceChunk(output, chunk, activeUniformCell);
+            bakeUniformWaterSurfaceChunkWords(output.waterSurfaceWords, chunk, waterSample.liquidWaterElevationMeters,
+                                              activeUniformCell.surfaceTemperatureKelvin, waterSample.waterDepthMeters);
+        } else {
+            bakeUniformSurfaceChunk(output, chunk, activeUniformCell);
+        }
         if (bordersContinuousHeightfield) {
             for (const auto& descriptor : surfaceBorderSideDescriptors) {
                 if (surfaceBorderSideIsOwned(edgeFlags, descriptor.sideBit) && (edgeFlags & descriptor.sideBit) != 0U) {
-                    appendHeightfieldSeamSkirt(output.wallWords, chunk, descriptor, nullptr, &*uniformCell,
+                    appendHeightfieldSeamSkirt(output.wallWords, chunk, descriptor, nullptr, &activeUniformCell,
                                                *activeRelief, planetary, explorer, radiusMeters, usesReliefOverlay,
                                                hintTriangleIndex, nullptr, &magmaCrustContext);
                 }
@@ -102,7 +121,7 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
         regionalImpactCraters.valid ? &regionalImpactCraters : nullptr;
     const SingleDelaunayTriangleRegion* activeSingleTriangle =
         singleTriangleRegion.valid ? &singleTriangleRegion : nullptr;
-    const auto readSurfaceCell = [&](glm::dvec2 centerCell) {
+    const auto readSurfaceCell = [&](glm::dvec2 centerCell, TranslucentWaterSample* waterSampleOut = nullptr) {
         const glm::dvec2 chartPoint = origin + centerCell * spacingMeters;
         const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
         const auto dualSample = sampleStaticPlanetaryDualStageWithMagmaCrust(
@@ -110,24 +129,44 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
             highSpeedFlight, usesReliefOverlay, magmaCrustContext, spacingMeters, true, appliedAnyMagmaCrust,
             activeRegionalCraters, false, activeSingleTriangle);
         const auto& sample = dualSample.primary;
+        if (separateTranslucentWater &&
+            (sample.oceanSurfaceDecomposition.hasWater || sample.oceanSurfaceDecomposition.hasNearbyWaterSurface)) {
+            return resolveOpaquePassCellFromMaterialSample(sample, dualSample.primaryElevationMeters, !touchesLocalFlow,
+                                                           true, waterSampleOut);
+        }
         return SampledSurfaceCell{
             .column = sample.column,
             .surfaceTemperatureKelvin = sample.surfaceTemperatureKelvin,
             .matteAlbedoRgb = sample.matteAlbedoRgb,
             .packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(
-                sample.matteAlbedoRgb, computeSurfaceMaterialLiquidWaterFraction(sample),
-                computeSurfaceMaterialContinuousWaterMeshFlag(sample)),
+                sample.matteAlbedoRgb,
+                separateTranslucentWater ? 0.0f : computeSurfaceMaterialLiquidWaterFraction(sample),
+                !separateTranslucentWater && computeSurfaceMaterialContinuousWaterMeshFlag(sample)),
             .stratigraphy =
                 touchesLocalFlow ? StratigraphicWallProfile{} : makeStratigraphicWallProfile(sample.stratigraphy),
         };
     };
 
     SampledChunkCells cells{};
+    thread_local TranslucentWaterChunkGrid waterGrid{};
+    bool initializedWaterGrid = false;
+    const auto ensureWaterGridInitialized = [&]() noexcept {
+        if (!initializedWaterGrid) {
+            waterGrid = {};
+            initializedWaterGrid = true;
+        }
+    };
     constexpr std::size_t sideCells = static_cast<std::size_t>(cellsPerSide);
     for (std::size_t cellIndex = 0U; cellIndex < cells.size(); ++cellIndex) {
         const std::size_t column = cellIndex % sideCells;
         const std::size_t row = cellIndex / sideCells;
-        cells[cellIndex] = readSurfaceCell(glm::dvec2{static_cast<double>(column), static_cast<double>(row)} + 0.5);
+        TranslucentWaterSample cellWaterSample{};
+        cells[cellIndex] = readSurfaceCell(glm::dvec2{static_cast<double>(column), static_cast<double>(row)} + 0.5,
+                                           separateTranslucentWater ? &cellWaterSample : nullptr);
+        if (separateTranslucentWater && cellWaterSample.hasWater) {
+            ensureWaterGridInitialized();
+            recordTranslucentWaterInteriorCellPresence(waterGrid, row, column, cellWaterSample);
+        }
     }
 
     SurfaceChunkContinuousGrid continuousGrid{};
@@ -143,8 +182,19 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
                 *activeRelief, planetary, direction, hintTriangleIndex, PlanetaryCascadeEvaluationMode::StageCOnly,
                 highSpeedFlight, usesReliefOverlay, magmaCrustContext, spacingMeters, false, appliedAnyMagmaCrust,
                 activeRegionalCraters, true, activeSingleTriangle);
+            double cornerElevationMeters = dualSample.primaryElevationMeters;
+            const auto& ocean = dualSample.primary.oceanSurfaceDecomposition;
+            if (separateTranslucentWater && (ocean.hasWater || ocean.hasNearbyWaterSurface)) {
+                const TranslucentWaterSample cornerWaterSample = makeTranslucentWaterSampleFromDecomposition(
+                    ocean, dualSample.primaryElevationMeters, dualSample.primary.surfaceTemperatureKelvin,
+                    dualSample.primary.matteAlbedoRgb, dualSample.primary.breakingWaveFoamFraction);
+                ensureWaterGridInitialized();
+                recordTranslucentWaterGridSample(waterGrid, paddedRow, paddedColumn, cornerWaterSample);
+                cornerElevationMeters =
+                    resolveMixedChunkOpaqueCornerElevationMeters(dualSample.primaryElevationMeters, cornerWaterSample);
+            }
             continuousGrid.cornerElevationsMeters[paddedRow * heightfieldPaddedVerticesPerSide + paddedColumn] =
-                static_cast<float>(dualSample.primaryElevationMeters);
+                static_cast<float>(cornerElevationMeters);
         }
     }
 
@@ -158,6 +208,9 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
         });
 
     bakeSampledSurfaceChunk(output, chunk, cells, borderLines, radiusMeters, {}, &continuousGrid);
+    if (initializedWaterGrid) {
+        bakeWaterSurfaceChunkWords(output.waterSurfaceWords, chunk, waterGrid);
+    }
     if (bordersContinuousHeightfield) {
         for (const auto& descriptor : surfaceBorderSideDescriptors) {
             if (surfaceBorderSideIsOwned(edgeFlags, descriptor.sideBit) && (edgeFlags & descriptor.sideBit) != 0U) {

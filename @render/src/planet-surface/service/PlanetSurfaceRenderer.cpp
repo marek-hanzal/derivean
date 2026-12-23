@@ -23,6 +23,7 @@ PlanetSurfaceRenderer::~PlanetSurfaceRenderer() {
 }
 
 void PlanetSurfaceRenderer::release() noexcept {
+    waterSurfaceRenderer_.release();
     oceanWaveFieldTextures_.release();
     volumetricCloudNoise_.release();
     volumetricPlumeRenderer_.release();
@@ -43,8 +44,7 @@ void PlanetSurfaceRenderer::release() noexcept {
     chunkCache_.clear();
     lastUploadedStaticChunks_.clear();
     pendingUploadedStaticChunks_.clear();
-    lastUploadedStaticEpoch_ = 0U;
-    pendingUploadedStaticEpoch_ = 0U;
+    lastUploadedStaticEpoch_ = pendingUploadedStaticEpoch_ = 0U;
     hasUploadedStaticBuffer_ = hasUploadedDynamicBuffer_ = hasPendingStaticUpload_ = hasPendingDynamicUpload_ =
         hasDisplayClockOrigin_ = hasExposureFrameTimestamp_ = false;
     exposureAdaptationState_ = {};
@@ -131,7 +131,8 @@ bool PlanetSurfaceRenderer::initialize(const device::GraphicsDevice& graphicsDev
         sdrSurfacePipeline_ == nullptr || sdrSkyPipeline_ == nullptr || sdrVacuumSkyPipeline_ == nullptr ||
         indices_ == nullptr || !surfaceClipmap_.initialize(graphicsDevice) || !hdrBloom_.initialize(graphicsDevice) ||
         !dynamicVoxelRenderer_.initialize(graphicsDevice) || !volumetricPlumeRenderer_.initialize(graphicsDevice) ||
-        !volumetricCloudNoise_.initialize(device_, workQueue_.get()) || !oceanWaveFieldTextures_.initialize(device_)) {
+        !volumetricCloudNoise_.initialize(device_, workQueue_.get()) || !oceanWaveFieldTextures_.initialize(device_) ||
+        !waterSurfaceRenderer_.initialize(graphicsDevice)) {
         release();
         return false;
     }
@@ -165,12 +166,10 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     const auto gpuEncodeStarted = std::chrono::steady_clock::now();
     lastUploadedGeometryBytes_ = 0U;
     if (staticUploadRequired) {
-        hasUploadedStaticBuffer_ = false;
-        hasPendingStaticUpload_ = false;
+        hasUploadedStaticBuffer_ = hasPendingStaticUpload_ = false;
     }
     if (dynamicUploadRequired) {
-        hasUploadedDynamicBuffer_ = false;
-        hasPendingDynamicUpload_ = false;
+        hasUploadedDynamicBuffer_ = hasPendingDynamicUpload_ = false;
     }
     if (!uploadPlanetSurfaceFrameResources(
             device_, commands, staticUploadRequired, dynamicUploadRequired, staticBuffer_, dynamicBuffer_,
@@ -200,6 +199,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .skyTextures = &skyTextures,
         .volumetricCloudNoise = &volumetricCloudNoise_,
         .oceanWaveFieldTextures = &oceanWaveFieldTextures_,
+        .waterSurfaceRenderer = &waterSurfaceRenderer_,
         .dynamicVoxelRenderer = &dynamicVoxelRenderer_,
         .volumetricPlumeRenderer = &volumetricPlumeRenderer_,
         .hdrBloomPostProcess = &hdrBloom_,
@@ -210,6 +210,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     if (!recordPlanetSurfaceRenderPasses(passInputs)) {
         surfaceClipmap_.finishSubmission(false);
         oceanWaveFieldTextures_.finishSubmission(false);
+        waterSurfaceRenderer_.finishSubmission(false);
         return false;
     }
 
@@ -239,10 +240,10 @@ void PlanetSurfaceRenderer::finishSubmission(bool wasSubmitted) noexcept {
     }
     pendingUploadedStaticChunks_.clear();
     pendingUploadedStaticEpoch_ = 0U;
-    hasPendingStaticUpload_ = false;
-    hasPendingDynamicUpload_ = false;
+    hasPendingStaticUpload_ = hasPendingDynamicUpload_ = false;
     surfaceClipmap_.finishSubmission(wasSubmitted);
     oceanWaveFieldTextures_.finishSubmission(wasSubmitted);
+    waterSurfaceRenderer_.finishSubmission(wasSubmitted);
 }
 
 } // namespace derivean::render::world

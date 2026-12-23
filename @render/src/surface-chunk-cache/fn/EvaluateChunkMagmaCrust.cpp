@@ -131,6 +131,7 @@ engine::surfaceExplorer::DualStageSurfaceMaterialSample sampleStaticPlanetaryDua
         const auto applyFlowOverlay = [&](engine::surfaceExplorer::SurfaceMaterialSample& stageSample,
                                           double& stageElevationMeters) noexcept -> bool {
             double blendedElevation = stageElevationMeters, flowBlendWeight = 0.0, dynamicWaterDepthMeters = 0.0;
+            double appliedFreeboardMeters = 0.0, appliedDraftMeters = 0.0;
             float blendedTemperature = stageSample.surfaceTemperatureKelvin;
             float breakingFoamFraction = 0.0f, effectiveSeaIceBlend = 0.0f;
             glm::vec3 blendedAlbedo = stageSample.matteAlbedoRgb, flowPatchAlbedo{0.0f};
@@ -138,8 +139,14 @@ engine::surfaceExplorer::DualStageSurfaceMaterialSample sampleStaticPlanetaryDua
                     *relief.localFlow, stageSample.oceanSurfaceDecomposition, surfaceDirectionUnit,
                     stageElevationMeters, stageSample.surfaceTemperatureKelvin, stageSample.matteAlbedoRgb,
                     blendedElevation, blendedTemperature, blendedAlbedo, filterWidthMeters, false, &flowBlendWeight,
-                    &flowPatchAlbedo, &breakingFoamFraction, &effectiveSeaIceBlend, &dynamicWaterDepthMeters)) {
+                    &flowPatchAlbedo, &breakingFoamFraction, &effectiveSeaIceBlend, &dynamicWaterDepthMeters,
+                    &appliedFreeboardMeters, &appliedDraftMeters)) {
                 return false;
+            }
+            if (!stageSample.oceanSurfaceDecomposition.hasWater &&
+                !stageSample.oceanSurfaceDecomposition.hasNearbyWaterSurface && dynamicWaterDepthMeters > 0.0) {
+                stageSample.oceanSurfaceDecomposition.solidBedElevationMeters = stageElevationMeters;
+                stageSample.oceanSurfaceDecomposition.dryBedAlbedoRgb = stageSample.matteAlbedoRgb;
             }
             stageElevationMeters = blendedElevation;
             stageSample.column = engine::surfaceExplorer::makeSurfaceVoxelColumn(blendedElevation);
@@ -148,7 +155,8 @@ engine::surfaceExplorer::DualStageSurfaceMaterialSample sampleStaticPlanetaryDua
             stageSample.stratigraphy.valid = false;
             engine::surfaceExplorer::updateSurfaceSampleOceanStateFromFlowOverlay(
                 relief.localFlow->fluidKind, dynamicWaterDepthMeters, effectiveSeaIceBlend, breakingFoamFraction,
-                stageSample);
+                stageSample, blendedElevation - appliedFreeboardMeters, appliedFreeboardMeters, appliedDraftMeters,
+                true);
             if (stageSample.impactCraterOptical.active) {
                 stageSample.impactCraterOptical.overlayBlendWeight =
                     std::clamp(static_cast<float>(flowBlendWeight), 0.0f, 1.0f);

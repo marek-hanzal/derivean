@@ -18,6 +18,7 @@ using namespace engine::surfaceExplorer;
 constexpr int cellsPerSide = static_cast<int>(cellsPerSurfaceChunkSide);
 constexpr std::uint32_t maximumPackedWallHeightLayers = 131071U;
 constexpr std::uint32_t cavityOcclusionAttributeBit = 1U << 21U;
+constexpr std::uint32_t permanentWaterClosureSkirtAttributeBit = 1U << 22U;
 constexpr std::uint32_t packedSafeFloatExponentTag = 0x20000000U;
 
 } // namespace
@@ -35,7 +36,8 @@ std::uint32_t readSurfaceWallVertexStitchBits(unsigned coarseEdges, glm::ivec2 v
 void appendSlopedSurfaceWallPacked(std::vector<glm::vec4>& destination, glm::vec4 chunk, glm::ivec2 start,
                                    glm::ivec2 end, float startLowerMeters, float endLowerMeters, float startUpperMeters,
                                    float endUpperMeters, float surfaceTemperatureKelvin, float packedMatteAlbedo,
-                                   bool insideOverhangCavity, const glm::vec4* geomorphWord) {
+                                   bool insideOverhangCavity, const glm::vec4* geomorphWord,
+                                   bool permanentWaterClosureSkirt) {
     const auto coarseEdges = static_cast<unsigned>(chunk.w);
     const float spacingMeters = chunk.z / static_cast<float>(cellsPerSide);
     const auto startMeters = glm::vec2(chunk.x, chunk.y) + glm::vec2(start) * spacingMeters;
@@ -49,7 +51,8 @@ void appendSlopedSurfaceWallPacked(std::vector<glm::vec4>& destination, glm::vec
     const std::uint32_t clampedLayers = static_cast<std::uint32_t>(
         std::clamp<std::int64_t>(rawLayers, 0, static_cast<std::int64_t>(maximumPackedWallHeightLayers)));
     const std::uint32_t packedAttributes = packedSafeFloatExponentTag | stitchBits | (clampedLayers << 4U) |
-                                           (insideOverhangCavity ? cavityOcclusionAttributeBit : 0U);
+                                           (insideOverhangCavity ? cavityOcclusionAttributeBit : 0U) |
+                                           (permanentWaterClosureSkirt ? permanentWaterClosureSkirtAttributeBit : 0U);
     const glm::vec4 resolvedGeomorphWord = geomorphWord != nullptr
                                                ? *geomorphWord
                                                : glm::vec4{0.5f * (startLowerMeters + startUpperMeters),

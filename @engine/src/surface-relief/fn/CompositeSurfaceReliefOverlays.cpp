@@ -122,24 +122,31 @@ void compositeSurfaceReliefOverlays(const SurfaceRelief& relief, glm::dvec3 surf
         double blendedElevation = elevationMetersInOut;
         float blendedTemperature = sampleInOut.surfaceTemperatureKelvin;
         glm::vec3 blendedAlbedo = sampleInOut.matteAlbedoRgb;
-        double flowBlendWeight = 0.0;
-        double dynamicWaterDepthMeters = 0.0;
-        float breakingFoamFraction = 0.0f;
-        float effectiveSeaIceBlend = 0.0f;
+        double flowBlendWeight = 0.0, dynamicWaterDepthMeters = 0.0, appliedFreeboardMeters = 0.0;
+        double appliedDraftMeters = 0.0;
+        float breakingFoamFraction = 0.0f, effectiveSeaIceBlend = 0.0f;
         glm::vec3 flowPatchAlbedo{0.0f};
         float crustActivityWeight = 0.0f;
         if (sampleLocalSurfaceFlowOverlayWithSeaIce(
                 *relief.localFlow, sampleInOut.oceanSurfaceDecomposition, surfaceDirection, elevationMetersInOut,
                 sampleInOut.surfaceTemperatureKelvin, sampleInOut.matteAlbedoRgb, blendedElevation, blendedTemperature,
                 blendedAlbedo, 0.25, usePhotometricAreaAverage, &flowBlendWeight, &flowPatchAlbedo,
-                &breakingFoamFraction, &effectiveSeaIceBlend, &dynamicWaterDepthMeters)) {
+                &breakingFoamFraction, &effectiveSeaIceBlend, &dynamicWaterDepthMeters, &appliedFreeboardMeters,
+                &appliedDraftMeters)) {
+            if (!sampleInOut.oceanSurfaceDecomposition.hasWater &&
+                !sampleInOut.oceanSurfaceDecomposition.hasNearbyWaterSurface && dynamicWaterDepthMeters > 0.0) {
+                sampleInOut.oceanSurfaceDecomposition.solidBedElevationMeters = elevationMetersInOut;
+                sampleInOut.oceanSurfaceDecomposition.dryBedAlbedoRgb = sampleInOut.matteAlbedoRgb;
+            }
             elevationMetersInOut = blendedElevation;
             sampleInOut.column = makeSurfaceVoxelColumn(elevationMetersInOut);
             sampleInOut.surfaceTemperatureKelvin = blendedTemperature;
             sampleInOut.matteAlbedoRgb = blendedAlbedo;
             sampleInOut.stratigraphy.valid = false;
             updateSurfaceSampleOceanStateFromFlowOverlay(relief.localFlow->fluidKind, dynamicWaterDepthMeters,
-                                                         effectiveSeaIceBlend, breakingFoamFraction, sampleInOut);
+                                                         effectiveSeaIceBlend, breakingFoamFraction, sampleInOut,
+                                                         blendedElevation - appliedFreeboardMeters,
+                                                         appliedFreeboardMeters, appliedDraftMeters, true);
             if (sampleInOut.impactCraterOptical.active) {
                 sampleInOut.impactCraterOptical.overlayBlendWeight =
                     std::clamp(static_cast<float>(flowBlendWeight), 0.0f, 1.0f);

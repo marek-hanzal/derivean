@@ -1,0 +1,99 @@
+#include "surface-chunk-cache/fn/SampleDynamicFlowCell.hpp"
+
+#include "surface-chunk-cache/fn/SampleDynamicFlowCellInternal.hpp"
+#include "surface-relief/fn/CompositeWaterFlowSeaIceOverlay.hpp"
+#include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
+#include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
+
+namespace derivean::render::world {
+namespace {
+
+using namespace engine::surfaceExplorer;
+
+} // namespace
+
+float evaluateDynamicFlowCornerElevationMeters(const LocalSurfaceFlowSnapshot& localFlow,
+                                               const DynamicFlowCellTemplate& cornerTemplate,
+                                               TranslucentWaterSample* waterSampleOut,
+                                               bool evaluateBreakingFoam) noexcept {
+    if (cornerTemplate.southWestIndex == invalidLocalFlowCellIndex) {
+        double outerElevation = cornerTemplate.baseElevationMeters;
+        float outerTemperature = cornerTemplate.baseTemperatureKelvin;
+        glm::vec3 outerAlbedo = cornerTemplate.baseMatteAlbedoRgb;
+        const double outerBulkTemperatureKelvin =
+            detail::resolveTemplateOuterBulkTemperatureKelvin(cornerTemplate, outerTemperature);
+        if (!applyMagmaOceanCrustToFlowOverlay(localFlow, cornerTemplate.surfaceDirectionUnit, 0.25,
+                                               outerBulkTemperatureKelvin, 1.0, 1.0, outerElevation, outerTemperature,
+                                               outerAlbedo, true) &&
+            localFlow.useUniformAmbientShaderCooling) {
+            outerTemperature =
+                evaluateAmbientQuiescentSkinTemperatureKelvin(localFlow, cornerTemplate.baseTemperatureKelvin);
+        }
+        if (waterSampleOut != nullptr) {
+            *waterSampleOut = detail::makeOuterDynamicWaterSample(localFlow, cornerTemplate, outerTemperature);
+        }
+        return static_cast<float>(outerElevation);
+    }
+
+    double patchElevation = 0.0;
+    const BlendedShorelineOverlayAttributes blended =
+        detail::sampleFlowTemplateAttributes(localFlow, cornerTemplate, patchElevation);
+    const bool isMagmaPatch = localFlow.fluidKind == SurfaceFlowFluidKind::Magma;
+    if (isMagmaPatch) {
+        float unusedTemperature = blended.temperatureKelvin;
+        glm::vec3 unusedAlbedo = blended.matteAlbedoRgb;
+        static_cast<void>(applyMagmaOceanCrustToFlowOverlay(
+            localFlow, cornerTemplate.surfaceDirectionUnit, 0.25, static_cast<double>(blended.bulkTemperatureKelvin),
+            static_cast<double>(blended.mobileDepthMeters), static_cast<double>(blended.liquidMassFraction),
+            patchElevation, unusedTemperature, unusedAlbedo, false));
+    }
+
+    const double blendDouble =
+        resolveLocalFlowOverlayBlendWeight(localFlow, blended, static_cast<double>(cornerTemplate.blendWeight));
+    if (!(blendDouble > 0.0)) {
+        if (waterSampleOut != nullptr) {
+            *waterSampleOut =
+                detail::makeOuterDynamicWaterSample(localFlow, cornerTemplate, cornerTemplate.baseTemperatureKelvin);
+        }
+        return static_cast<float>(cornerTemplate.baseElevationMeters);
+    }
+    const bool hasFloatingSeaIce = localFlow.fluidKind == SurfaceFlowFluidKind::Water &&
+                                   hasFloatingSeaIceDecomposition(cornerTemplate.oceanSurfaceDecomposition);
+    double outerBaseElevation =
+        hasFloatingSeaIce
+            ? (cornerTemplate.baseElevationMeters - cornerTemplate.oceanSurfaceDecomposition.seaIceFreeboardDeltaMeters)
+            : cornerTemplate.baseElevationMeters;
+    float outerBaseTemperature = cornerTemplate.baseTemperatureKelvin;
+    if (blendDouble < 1.0) {
+        glm::vec3 outerAlbedo = cornerTemplate.baseMatteAlbedoRgb;
+        const double outerBulkTemperatureKelvin =
+            detail::resolveTemplateOuterBulkTemperatureKelvin(cornerTemplate, outerBaseTemperature);
+        if ((!isMagmaPatch || !applyMagmaOceanCrustToFlowOverlay(
+                                  localFlow, cornerTemplate.surfaceDirectionUnit, 0.25, outerBulkTemperatureKelvin, 1.0,
+                                  1.0, outerBaseElevation, outerBaseTemperature, outerAlbedo, true)) &&
+            localFlow.useUniformAmbientShaderCooling) {
+            outerBaseTemperature =
+                evaluateAmbientQuiescentSkinTemperatureKelvin(localFlow, cornerTemplate.baseTemperatureKelvin);
+        }
+    }
+    double finalElevation = outerBaseElevation + blendDouble * (patchElevation - outerBaseElevation);
+    float breakingFoamFraction = 0.0f, effectiveSeaIceBlend = 0.0f;
+    double appliedFreeboardMeters = 0.0, appliedDraftMeters = 0.0;
+    applyDispersiveWavesWhitecapAndSeaIceOnDynamicWater(
+        localFlow, cornerTemplate.oceanSurfaceDecomposition, cornerTemplate.surfaceDirectionUnit, blendDouble,
+        hasFloatingSeaIce, finalElevation, nullptr, nullptr,
+        (waterSampleOut != nullptr && evaluateBreakingFoam) ? &breakingFoamFraction : nullptr,
+        waterSampleOut != nullptr ? &effectiveSeaIceBlend : nullptr,
+        waterSampleOut != nullptr ? &appliedFreeboardMeters : nullptr,
+        waterSampleOut != nullptr ? &appliedDraftMeters : nullptr);
+    if (waterSampleOut != nullptr) {
+        const float finalTemperature =
+            outerBaseTemperature + static_cast<float>(blendDouble) * (blended.temperatureKelvin - outerBaseTemperature);
+        *waterSampleOut = detail::makeBlendedDynamicWaterSample(
+            localFlow, cornerTemplate, blendDouble, blended.mobileDepthMeters, finalElevation - appliedFreeboardMeters,
+            finalTemperature, appliedFreeboardMeters, appliedDraftMeters, effectiveSeaIceBlend, breakingFoamFraction);
+    }
+    return static_cast<float>(finalElevation);
+}
+
+} // namespace derivean::render::world

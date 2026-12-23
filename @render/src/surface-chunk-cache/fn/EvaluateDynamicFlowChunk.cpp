@@ -2,8 +2,10 @@
 
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-walls/fn/MergeRegionalSurfaceWalls.hpp"
+#include "surface-chunk-cache/fn/AppendWaterHeightfieldSeamSkirt.hpp"
 #include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
+#include "surface-chunk-cache/fn/BuildTranslucentWaterChunkOverlay.hpp"
 #include "surface-chunk-cache/fn/EvaluateDynamicHeightfieldChunk.hpp"
 #include "surface-chunk-cache/fn/SampleDynamicChunkBaseCell.hpp"
 #include "surface-chunk-cache/fn/SampleDynamicFlowCell.hpp"
@@ -138,22 +140,57 @@ void reprojectDynamicChunkBaseForFlowAnchor(CachedDynamicChunkBase& baseInOut,
 void bakeDynamicFlowChunkFromBase(CachedSurfaceChunkGeometry& output, const CachedDynamicChunkBase& base,
                                   const SurfaceRelief& relief, const PlanetarySurfaceRelief* planetary,
                                   const LocalSurfaceFlowSnapshot& localFlow, const SurfaceExplorer& explorer,
-                                  double radiusMeters) {
+                                  double radiusMeters, bool hasActiveWater) {
+    const bool separateTranslucentWater = hasActiveWater && localFlow.fluidKind == SurfaceFlowFluidKind::Water &&
+                                          base.chunk.z <= maximumTranslucentWaterChunkMeters;
     if (base.isContinuousHeightfield && !base.continuousHeightfieldTemplates.empty()) {
-        bakeDynamicContinuousHeightfieldFromBase(output, base, localFlow);
+        bakeDynamicContinuousHeightfieldFromBase(output, base, localFlow, hasActiveWater, planetary, &explorer,
+                                                 radiusMeters);
         return;
     }
     if (planetary != nullptr && base.chunk.z >= continuousHeightfieldMinimumChunkMeters) {
         bakeContinuousHeightfieldChunk(output, base.chunk, invalidDelaunayTriangleHint, relief, *planetary, explorer,
-                                       radiusMeters, true);
+                                       radiusMeters, true, nullptr, separateTranslucentWater);
         return;
     }
 
     PackedAlbedoCache albedoCache{};
     SampledChunkCells cells{};
+    thread_local TranslucentWaterChunkGrid waterGrid{};
+    bool initializedWaterGrid = false;
+    const auto ensureWaterGrid = [&]() noexcept {
+        if (!initializedWaterGrid) {
+            waterGrid = {};
+            initializedWaterGrid = true;
+        }
+    };
+    constexpr std::size_t sideCells = static_cast<std::size_t>(cellsPerSide);
+    const auto evaluateCellForPass = [&](const DynamicFlowCellTemplate& flowTemplate,
+                                         const SampledSurfaceCell& baseCell,
+                                         TranslucentWaterSample* waterSampleOut = nullptr) {
+        if (!separateTranslucentWater) {
+            return evaluateDynamicFlowCell(localFlow, flowTemplate, baseCell, albedoCache);
+        }
+        double continuousElevationMeters = flowTemplate.baseElevationMeters;
+        TranslucentWaterSample waterSample{};
+        // Pass 1 renders solid seabed & floating sea-ice keels while Pass 2 renders liquid waves from the 19x19
+        // corner grid, so open liquid water interior/border cells skip redundant dispersive wave evaluations here.
+        const SampledSurfaceCell evaluated = evaluateDynamicFlowCell(localFlow, flowTemplate, baseCell, albedoCache,
+                                                                     &continuousElevationMeters, &waterSample, true);
+        if (waterSampleOut != nullptr) {
+            *waterSampleOut = waterSample;
+        }
+        return resolveOpaquePassSolidCellForTranslucentWater(evaluated, continuousElevationMeters, waterSample, true);
+    };
     for (std::size_t cellIndex = 0U; cellIndex < cells.size(); ++cellIndex) {
-        cells[cellIndex] = evaluateDynamicFlowCell(localFlow, base.interiorTemplates[cellIndex],
-                                                   base.baseCells[cellIndex], albedoCache);
+        TranslucentWaterSample cellWaterSample{};
+        cells[cellIndex] = evaluateCellForPass(base.interiorTemplates[cellIndex], base.baseCells[cellIndex],
+                                               separateTranslucentWater ? &cellWaterSample : nullptr);
+        if (separateTranslucentWater && cellWaterSample.hasWater) {
+            ensureWaterGrid();
+            recordTranslucentWaterInteriorCellPresence(waterGrid, cellIndex / sideCells, cellIndex % sideCells,
+                                                       cellWaterSample);
+        }
     }
 
     const auto edgeFlags = static_cast<unsigned>(base.chunk.w);
@@ -163,19 +200,38 @@ void bakeDynamicFlowChunkFromBase(CachedSurfaceChunkGeometry& output, const Cach
     const auto borderLines = populateOwnedSurfaceBorderLines(
         edgeFlags, bordersContinuousHeightfield, [&](const SurfaceBorderSideDescriptor&, int, int) {
             const auto& borderTemplate = base.borderTemplates[borderCursor++];
-            return evaluateDynamicFlowCell(localFlow, borderTemplate.flowTemplate, borderTemplate.baseCell,
-                                           albedoCache);
+            return evaluateCellForPass(borderTemplate.flowTemplate, borderTemplate.baseCell);
         });
 
     SurfaceChunkContinuousGrid continuousGrid{};
     continuousGrid.spacingMeters = base.chunk.z / static_cast<float>(cellsPerSide);
-    constexpr std::size_t paddedCornerCount = heightfieldPaddedVerticesPerSide * heightfieldPaddedVerticesPerSide;
-    for (std::size_t cornerIndex = 0U; cornerIndex < paddedCornerCount; ++cornerIndex) {
-        continuousGrid.cornerElevationsMeters[cornerIndex] =
-            evaluateDynamicFlowCornerElevationMeters(localFlow, base.cornerTemplates[cornerIndex]);
+    for (std::size_t paddedRow = 0U; paddedRow < heightfieldPaddedVerticesPerSide; ++paddedRow) {
+        const bool interiorRow = paddedRow >= 1U && paddedRow <= heightfieldVerticesPerSide;
+        for (std::size_t paddedColumn = 0U; paddedColumn < heightfieldPaddedVerticesPerSide; ++paddedColumn) {
+            const bool interiorVertex = interiorRow && paddedColumn >= 1U && paddedColumn <= heightfieldVerticesPerSide;
+            const std::size_t cornerIndex = paddedRow * heightfieldPaddedVerticesPerSide + paddedColumn;
+            if (separateTranslucentWater) {
+                TranslucentWaterSample cornerWaterSample{};
+                const float rawElevationMeters = evaluateDynamicFlowCornerElevationMeters(
+                    localFlow, base.cornerTemplates[cornerIndex], &cornerWaterSample, interiorVertex);
+                if (cornerWaterSample.hasWater || cornerWaterSample.hasNearbyWaterSurface) {
+                    ensureWaterGrid();
+                    recordTranslucentWaterGridSample(waterGrid, paddedRow, paddedColumn, cornerWaterSample);
+                }
+                continuousGrid.cornerElevationsMeters[cornerIndex] =
+                    static_cast<float>(resolveMixedChunkOpaqueCornerElevationMeters(
+                        static_cast<double>(rawElevationMeters), cornerWaterSample));
+            } else {
+                continuousGrid.cornerElevationsMeters[cornerIndex] =
+                    evaluateDynamicFlowCornerElevationMeters(localFlow, base.cornerTemplates[cornerIndex]);
+            }
+        }
     }
 
     bakeSampledSurfaceChunk(output, base.chunk, cells, borderLines, radiusMeters, {}, &continuousGrid);
+    if (initializedWaterGrid) {
+        bakeWaterSurfaceChunkWords(output.waterSurfaceWords, base.chunk, waterGrid);
+    }
     if (bordersContinuousHeightfield) {
         std::uint32_t hintTriangleIndex = invalidDelaunayTriangleHint;
         for (const auto& descriptor : surfaceBorderSideDescriptors) {
@@ -185,8 +241,8 @@ void bakeDynamicFlowChunkFromBase(CachedSurfaceChunkGeometry& output, const Cach
                                            &continuousGrid);
             }
         }
-        updateEstimatedSurfaceChunkBytes(output);
     }
+    updateEstimatedSurfaceChunkBytes(output);
 }
 
 } // namespace derivean::render::world
