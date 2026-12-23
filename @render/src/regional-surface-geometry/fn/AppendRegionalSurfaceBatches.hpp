@@ -19,9 +19,13 @@ inline void clearRegionalSurfaceBatch(RegionalSurfaceGeometry& geometry) {
     geometry.gapScratch.clear();
     geometry.wallScratch.clear();
     geometry.farWallScratch.clear();
+    geometry.waterSurfaceScratch.clear();
+    geometry.waterVoxelRoofScratch.clear();
+    geometry.waterWallScratch.clear();
     geometry.chunkCount = geometry.transitionChunkCount = geometry.mixedChunkCount = geometry.heightfieldChunkCount =
         0U;
     geometry.gapCount = geometry.wallCount = 0U;
+    geometry.waterSurfaceChunkCount = geometry.waterVoxelRoofChunkCount = geometry.waterWallCount = 0U;
 }
 
 inline std::uint32_t appendRegionalSurfaceRecords(std::vector<glm::vec4>& destination,
@@ -39,6 +43,9 @@ inline void appendRegionalSurfaceBatch(RegionalSurfaceGeometry& geometry, const 
     appendRegionalSurfaceRecords(geometry.gapScratch, batch.gapScratch);
     appendRegionalSurfaceRecords(geometry.wallScratch, batch.wallScratch);
     appendRegionalSurfaceRecords(geometry.farWallScratch, batch.farWallScratch);
+    appendRegionalSurfaceRecords(geometry.waterSurfaceScratch, batch.waterSurfaceScratch);
+    appendRegionalSurfaceRecords(geometry.waterVoxelRoofScratch, batch.waterVoxelRoofScratch);
+    appendRegionalSurfaceRecords(geometry.waterWallScratch, batch.waterWallScratch);
     geometry.chunkCount += batch.chunkCount;
     geometry.transitionChunkCount += batch.transitionChunkCount;
     geometry.mixedChunkCount += batch.mixedChunkCount;

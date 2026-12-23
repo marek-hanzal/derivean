@@ -102,7 +102,7 @@ bool preparePlanetSurfaceFrame(
         options.daylightEnabled ? options.surfaceAtmosphericPressureScale : 0.0f,
         surfaceUniforms.solarIrradianceAndLightingOptions.w,
         surfaceUniforms.localObserverAndSolarRadiusRadians.w,
-        0.0f,
+        surfaceUniforms.cascadeAnchorSurfacePointAndReserved.w,
     };
     if (!surfaceClipmap.update(commandBuffer, explorer, radiusMeters, relief, clipmapSun, clipmapMoon, workQueue,
                                clipmapAtmosphericShellParameters, surfaceUniforms.atmosphericOptics)) {

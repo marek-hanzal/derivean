@@ -1,5 +1,6 @@
 #pragma once
 
+#include "surface-flow-patch/schema/PatchOceanWaveForcingState.hpp"
 #include "surface-flow-patch/schema/WorldSurfaceFlowSeamKey.hpp"
 #include "surface-flow-patch/schema/WorldSurfaceFlowTileKey.hpp"
 #include "surface-flow/schema/SurfaceFlowLedger.hpp"
@@ -22,9 +23,11 @@ struct ArchivedSurfaceFlowTileState {
     std::uint64_t completedCanonicalSubsteps = 0U;
     simulation::time::SimulationClock lastSimulationClock{};
     bool enableAstronomicalForcing = true;
+    bool enableOpenBoundaryOceanWaves = true;
     surfaceExplorer::SurfaceFlowFluidKind fluidKind = surfaceExplorer::SurfaceFlowFluidKind::Magma;
     std::uint8_t impermeableBorderMask = 0U;
     std::uint64_t lastAccessSequence = 0U;
+    PatchOceanWaveForcingState oceanWaveForcing{};
     simulation::surfaceFlow::SurfaceFlowLedger cumulativeLedger{};
 
     std::vector<double> cellBedElevationsMeters;

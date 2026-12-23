@@ -53,7 +53,8 @@ void releaseTextureHandle(SDL_GPUDevice* device, SDL_GPUTexture*& texture) noexc
         return false;
     }
     if (std::abs(previousShellParameters.x - currentShellParameters.x) > celestialLightingChangeThreshold ||
-        std::abs(previousShellParameters.y - currentShellParameters.y) > 5.0f) {
+        std::abs(previousShellParameters.y - currentShellParameters.y) > 5.0f ||
+        std::abs(previousShellParameters.w - currentShellParameters.w) > celestialLightingChangeThreshold) {
         return true;
     }
     const auto vectorChanged = [](const glm::vec4& first, const glm::vec4& second) noexcept {
@@ -152,7 +153,7 @@ glm::vec4 sanitizeSurfaceClipmapAtmosphericShellParameters(const glm::vec4& atmo
         std::isfinite(atmosphericShellParameters.x) ? std::max(0.0f, atmosphericShellParameters.x) : 0.0f,
         std::isfinite(atmosphericShellParameters.y) ? std::max(1.0f, atmosphericShellParameters.y) : 8400.0f,
         std::isfinite(atmosphericShellParameters.z) ? std::max(0.0f, atmosphericShellParameters.z) : 0.00465f,
-        0.0f,
+        std::isfinite(atmosphericShellParameters.w) ? std::clamp(atmosphericShellParameters.w, 0.0f, 1.0f) : 0.0f,
     };
 }
 
@@ -164,8 +165,10 @@ bool didSurfaceClipmapLightingStateChange(bool hasBakedLighting, const glm::vec4
                                           const glm::vec4& currentMoonDirectionAndIrradiance,
                                           const glm::vec4& currentAtmosphericShellParameters,
                                           const AtmosphericOpticalUniforms& currentAtmosphericOptics) noexcept {
+    const bool celestialLightActive =
+        currentSunDirectionAndIrradiance.w > 1.0e-5f || currentMoonDirectionAndIrradiance.w > 1.0e-5f;
     const bool atmosphereChanged =
-        currentSunDirectionAndIrradiance.w > 1.0e-5f &&
+        celestialLightActive &&
         atmosphericTransmittanceStateChanged(previousAtmosphericShellParameters, previousAtmosphericOptics,
                                              currentAtmosphericShellParameters, currentAtmosphericOptics);
     return !hasBakedLighting ||

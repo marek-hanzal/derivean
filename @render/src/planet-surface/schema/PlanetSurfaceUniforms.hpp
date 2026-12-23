@@ -36,7 +36,7 @@ struct alignas(16) PlanetSurfaceUniforms {
     // x: geomorph start distance (m), y: geomorph end distance (m), z: linear HDR radiance output (>0.5), w: reserved.
     glm::vec4 geomorphAndOutputParameters{};
     // xyz: observer surface footprint projectSurfaceChart(explorer.chartMeters, radiusMeters) for camera-anchored
-    //      cascade blending invariant to local chart reanchoring, w: reserved.
+    //      cascade blending invariant to local chart reanchoring, w: lunar eclipse umbra depth in [0.0, 1.0].
     glm::vec4 cascadeAnchorSurfacePointAndReserved{};
     AtmosphericOpticalUniforms atmosphericOptics{};
     // Orthonormal chart-to-world basis vectors (explorer east, up, south) for planetary-coherent cloud shadows.

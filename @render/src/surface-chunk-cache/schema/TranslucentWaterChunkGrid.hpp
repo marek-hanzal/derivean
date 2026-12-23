@@ -20,16 +20,17 @@ struct TranslucentWaterChunkGrid {
     std::array<std::uint8_t, paddedCornerCount> cornerHasKnownWaterElevation{};
     // 0 = outside sea-ice zone / dry, 1 = open water inside sea-ice zone, 2 = floating sea ice.
     std::array<std::uint8_t, paddedCornerCount> cornerSeaIceClass{};
+    // 1 when a dry rock or floating sea-ice corner rises strictly above the local liquid waterline (> 0.15 m).
+    std::array<std::uint8_t, paddedCornerCount> cornerSolidAboveWater{};
     std::array<std::uint8_t, interiorVertexCount> interiorCellWaterPresence{};
     std::array<float, interiorVertexCount> breakingFoamFractions{};
-    std::array<float, interiorVertexCount> waterTemperaturesKelvin{};
+    std::array<float, interiorVertexCount> waveExposureFractions{};
     std::array<float, interiorVertexCount> opticalDepthHintsMeters{};
     double wetElevationSumMeters = 0.0;
-    double wetTemperatureSumKelvin = 0.0;
     std::uint32_t wetElevationSampleCount = 0U;
-    std::uint32_t wetTemperatureSampleCount = 0U;
     bool anyInteriorWater = false;
     bool anySeaIceCorner = false;
+    bool hasCustomWaveExposure = false;
 };
 
 } // namespace derivean::render::world

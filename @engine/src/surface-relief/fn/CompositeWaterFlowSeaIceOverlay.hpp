@@ -1,8 +1,8 @@
 #pragma once
 
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
-#include "column-hydrosphere/fn/EvaluateDispersiveOceanWaveSurface.hpp"
 #include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
+#include "surface-relief/fn/EvaluateObstacleAwareWaterWaveOverlay.hpp"
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 #include "surface-relief/schema/LocalSurfaceFlowSnapshot.hpp"
@@ -66,51 +66,19 @@ inline void applyFloatingSeaIceOverlayOnDynamicWater(const OceanAndSeaIceSurface
     }
 }
 
-// Evaluates and composites authoritative CPU wind-driven dispersive gravity waves (JONSWAP + Fenton & McKee + Airy
-// shoaling + Stokes 2nd-order + McCowan/Miche breaking) onto dynamic liquid ocean water, smoothly tapered by the
-// local flow patch blendWeight so the 192 m disk perimeter has an exact 0.000 m seam.
+// Evaluates and composites authoritative CPU wind-driven dispersive gravity waves and shallow-water breaking foam
+// onto dynamic liquid ocean water, gated by obstacle-aware waveExposureFraction when present and smoothly tapered by
+// the local flow patch blendWeight so the perimeter has an exact 0.000 m seam.
 inline void applyDispersiveWindWavesOnDynamicWater(const LocalSurfaceFlowSnapshot& localFlow,
                                                    const OceanAndSeaIceSurfaceDecomposition& oceanState,
                                                    glm::dvec3 surfaceDirectionUnit, double flowBlendWeight,
                                                    double filterWidthMeters, double& elevationMetersInOut,
-                                                   float* breakingFractionOut = nullptr) noexcept {
-    if (breakingFractionOut != nullptr) {
-        *breakingFractionOut = 0.0f;
-    }
-    if (localFlow.fluidKind != SurfaceFlowFluidKind::Water || !(flowBlendWeight > 1.0e-5) || !oceanState.hasWater ||
-        !(oceanState.oceanSignificantWaveHeightMeters > 1.0e-4f) || !(oceanState.oceanPeakWavePeriodSeconds > 0.1f)) {
-        return;
-    }
-    const double dynamicWaterDepthMeters = std::max(0.0, elevationMetersInOut - oceanState.solidBedElevationMeters);
-    if (!(dynamicWaterDepthMeters > 0.05)) {
-        return;
-    }
-    const simulation::columnHydrosphere::DispersiveOceanWaveSample waveSample =
-        simulation::columnHydrosphere::evaluateDispersiveOceanWaveSurface(
-            simulation::columnHydrosphere::DispersiveOceanWaveQuery{
-                .surfaceDirectionUnit = {surfaceDirectionUnit.x, surfaceDirectionUnit.y, surfaceDirectionUnit.z},
-                .planetRadiusMeters = localFlow.planetRadiusMeters,
-                .surfaceGravityMetersPerSecondSquared =
-                    static_cast<double>(oceanState.oceanSurfaceGravityMetersPerSecondSquared),
-                .localWaterDepthMeters = dynamicWaterDepthMeters,
-                .significantWaveHeightMeters = static_cast<double>(oceanState.oceanSignificantWaveHeightMeters),
-                .peakWavePeriodSeconds = static_cast<double>(oceanState.oceanPeakWavePeriodSeconds),
-                .dominantWaveDirectionUnit = {oceanState.oceanDominantWaveDirectionUnit.x,
-                                              oceanState.oceanDominantWaveDirectionUnit.y,
-                                              oceanState.oceanDominantWaveDirectionUnit.z},
-                .elapsedSeconds = localFlow.sessionElapsedSeconds,
-                .planetSeed = localFlow.worldCrustSeed,
-                .filterWidthMeters = filterWidthMeters,
-                .seaIceConcentrationFraction = static_cast<double>(oceanState.seaIceConcentrationFraction),
-                .seaIceThicknessMeters = static_cast<double>(oceanState.seaIceThicknessMeters),
-                .marginalIcePenetrationMeters = static_cast<double>(oceanState.marginalIcePenetrationMeters),
-                .floatingFloeDiameterMeters = static_cast<double>(oceanState.effectiveFloeDiameterMeters),
-            });
-    elevationMetersInOut = std::max(oceanState.solidBedElevationMeters,
-                                    elevationMetersInOut + flowBlendWeight * waveSample.elevationDeltaMeters);
-    if (breakingFractionOut != nullptr) {
-        *breakingFractionOut = static_cast<float>(std::clamp(flowBlendWeight * waveSample.breakingFraction, 0.0, 1.0));
-    }
+                                                   float* breakingFractionOut = nullptr,
+                                                   const float* preSampledWaveExposureFraction = nullptr,
+                                                   const float* preSampledBreakingFoamFraction = nullptr) noexcept {
+    evaluateObstacleAwareDynamicWaterWaveAndFoam(localFlow, oceanState, surfaceDirectionUnit, flowBlendWeight,
+                                                 filterWidthMeters, elevationMetersInOut, breakingFractionOut,
+                                                 preSampledWaveExposureFraction, preSampledBreakingFoamFraction);
 }
 
 // Single-owner dynamic Water wave, Koepke (1984) breaking-crest whitecap foam, and Archimedes floating sea-ice
@@ -121,13 +89,15 @@ inline void applyDispersiveWavesWhitecapAndSeaIceOnDynamicWater(
     glm::dvec3 surfaceDirection, double flowBlendWeight, bool hasFloatingSeaIce, double& elevationMetersInOut,
     glm::vec3* albedoRgbInOut, glm::vec3* patchAlbedoRgbInOut = nullptr, float* breakingFractionOut = nullptr,
     float* effectiveSeaIceBlendOut = nullptr, double* appliedFreeboardMetersOut = nullptr,
-    double* appliedDraftMetersOut = nullptr) noexcept {
+    double* appliedDraftMetersOut = nullptr, const float* preSampledWaveExposureFraction = nullptr,
+    const float* preSampledBreakingFoamFraction = nullptr) noexcept {
     float breakingFraction = 0.0f;
     // Canonical 0.25 m elevation filter width preserves exact elevation parity across LODs, clipmaps, and collision.
     const bool evaluateBreaking =
         (albedoRgbInOut != nullptr || patchAlbedoRgbInOut != nullptr || breakingFractionOut != nullptr);
     applyDispersiveWindWavesOnDynamicWater(localFlow, seaIce, surfaceDirection, flowBlendWeight, 0.25,
-                                           elevationMetersInOut, evaluateBreaking ? &breakingFraction : nullptr);
+                                           elevationMetersInOut, evaluateBreaking ? &breakingFraction : nullptr,
+                                           preSampledWaveExposureFraction, preSampledBreakingFoamFraction);
     if (breakingFractionOut != nullptr) {
         *breakingFractionOut = breakingFraction;
     }
@@ -179,10 +149,13 @@ inline void applyDispersiveWavesWhitecapAndSeaIceOnDynamicWater(
                           : baseAlbedoRgb;
     double localBlendWeight = 0.0;
     float patchMobileDepthMeters = 0.0f;
+    float patchWaveExposureFraction = 1.0f;
+    float patchBreakingFoamFraction = 0.0f;
     if (!sampleLocalSurfaceFlowOverlay(localFlow, surfaceDirection, baseLiquidElevationMeters, baseTemperatureKelvin,
                                        baseLiquidAlbedoRgb, outElevationMeters, outTemperatureKelvin, outAlbedoRgb,
                                        filterWidthMeters, photometricAreaAverageOnly, &localBlendWeight,
-                                       flowOverlayPatchAlbedoOut, &patchMobileDepthMeters)) {
+                                       flowOverlayPatchAlbedoOut, &patchMobileDepthMeters, &patchWaveExposureFraction,
+                                       &patchBreakingFoamFraction)) {
         return false;
     }
     if (flowOverlayBlendWeightOut != nullptr) {
@@ -200,7 +173,7 @@ inline void applyDispersiveWavesWhitecapAndSeaIceOnDynamicWater(
     applyDispersiveWavesWhitecapAndSeaIceOnDynamicWater(
         localFlow, seaIce, surfaceDirection, localBlendWeight, hasFloatingSeaIce, outElevationMeters, &outAlbedoRgb,
         flowOverlayPatchAlbedoOut, breakingFractionOut, effectiveSeaIceBlendOut, appliedFreeboardMetersOut,
-        appliedDraftMetersOut);
+        appliedDraftMetersOut, &patchWaveExposureFraction, &patchBreakingFoamFraction);
     return true;
 }
 

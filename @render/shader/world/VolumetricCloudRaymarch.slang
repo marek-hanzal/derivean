@@ -12,7 +12,7 @@ VolumetricCloudDualCrossingSample evaluateVolumetricCloudDeck3D(
     float3 observerPositionMeters, float planetRadiusMeters, float densityScaleHeightMeters,
     float solarAngularRadiusRadians, AtmosphericOpticalUniforms optics, float2 clipPositionPixels,
     EclipseGeometry eclipseGeometry = (EclipseGeometry)0, bool enableLunarEclipse = false,
-    float maximumSurfaceDistanceMeters = -1.0
+    float maximumSurfaceDistanceMeters = -1.0, float lunarEclipseUmbraWeight = 0.0
 ) {
     VolumetricCloudDualCrossingSample result;
     result.nearCrossing = makeEmptyVolumetricCloudSample();
@@ -80,7 +80,7 @@ VolumetricCloudDualCrossingSample evaluateVolumetricCloudDeck3D(
     const VolumetricCloudLightingContext lightingContext = prepareVolumetricCloudLightingContext(
         midpointPosition, midpointRadiusMeters, planetRadiusMeters, inverseScaleHeight, inverseMieScaleHeight,
         viewDirectionUnit, sunDirectionUnit, moonDirectionUnit, lunarIrradianceScale, lunarSolarVisibility, optics,
-        unpackedOptics
+        unpackedOptics, lunarEclipseUmbraWeight
     );
 
     int splitStepIndex = stepCount;

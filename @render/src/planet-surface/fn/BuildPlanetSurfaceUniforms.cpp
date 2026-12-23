@@ -73,7 +73,9 @@ PlanetSurfaceUniforms buildPlanetSurfaceUniforms(const engine::surfaceExplorer::
         0.0f,
     };
     surface.cameraExposureScale = cameraExposureScale;
-    surface.localMoonDirectionAndIrradianceScale = evaluateLocalLunarDirectionAndIrradiance(skyLayout, explorer);
+    const LocalLunarIlluminationState lunarIllumination =
+        evaluateLocalLunarIllumination(skyLayout, explorer, options.surfaceAtmosphericPressureScale);
+    surface.localMoonDirectionAndIrradianceScale = lunarIllumination.directionAndIrradianceScale;
     surface.geomorphAndOutputParameters = {
         surfaceGeomorphStartMeters,
         surfaceGeomorphEndMeters,
@@ -81,7 +83,10 @@ PlanetSurfaceUniforms buildPlanetSurfaceUniforms(const engine::surfaceExplorer::
         0.0f,
     };
     const glm::dvec3 cascadeAnchorSurfacePoint = projectSurfaceChart(explorer.chartMeters, radiusMeters);
-    surface.cascadeAnchorSurfacePointAndReserved = {glm::vec3(cascadeAnchorSurfacePoint), 0.0f};
+    surface.cascadeAnchorSurfacePointAndReserved = {
+        glm::vec3(cascadeAnchorSurfacePoint),
+        options.daylightEnabled ? lunarIllumination.eclipseUmbraDepth : 0.0f,
+    };
     surface.atmosphericOptics =
         resolveAtmosphericOpticalUniforms(options.surfaceAtmosphericPressureScale, options.atmosphericOptics);
     surface.chartEastWorldAndReserved = {glm::vec3(explorer.east), 0.0f};
@@ -130,16 +135,17 @@ PlanetSurfaceSkyUniforms buildPlanetSurfaceSkyUniforms(
     const double safeRadiusMeters = std::max(radiusMeters, 1.0);
     const double minimumSurfaceOccluderRadiusMeters = std::clamp(
         safeRadiusMeters + minimumTerrainElevationMeters - (relief != nullptr ? 250.0 : 0.0), 1.0, safeRadiusMeters);
-    const float lunarDisplayIrradianceScale =
-        options.daylightEnabled ? evaluateLocalLunarDirectionAndIrradiance(skyLayout, explorer).w : 0.0f;
+    const LocalLunarIlluminationState lunarIllumination =
+        options.daylightEnabled ? evaluateLocalLunarIllumination(skyLayout, explorer, effectiveSkyPressureScale)
+                                : LocalLunarIlluminationState{};
     return PlanetSurfaceSkyUniforms{
         .worldLookAndExposure = {glm::vec3(engine::surfaceExplorer::surfaceDirectionToWorld(explorer, view.look)),
                                  cameraExposureScale},
         .worldRight = {glm::vec3(engine::surfaceExplorer::surfaceDirectionToWorld(explorer, view.right)) *
                            tangentHalfAngle * aspectRatio,
-                       lunarDisplayIrradianceScale},
+                       lunarIllumination.directionAndIrradianceScale.w},
         .worldUp = {glm::vec3(engine::surfaceExplorer::surfaceDirectionToWorld(explorer, viewUp)) * tangentHalfAngle,
-                    0.0f},
+                    lunarIllumination.eclipseUmbraDepth},
         .observerPositionMeters = {glm::vec3(engine::surfaceExplorer::surfaceDirectionToWorld(explorer,
                                                                                               localObserverFromCenter)),
                                    static_cast<float>(minimumSurfaceOccluderRadiusMeters)},

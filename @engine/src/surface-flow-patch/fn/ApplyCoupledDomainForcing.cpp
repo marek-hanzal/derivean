@@ -105,7 +105,7 @@ void applyCoupledDomainAstronomicalForcing(std::span<LocalSurfaceFlowPatch* cons
                                            simulation::surfaceFlow::SurfaceFlowState& coupledState,
                                            const LocalAstronomicalTidalForcing& forcing,
                                            std::span<const std::uint8_t> tileConsumedDeferredBorderMasks,
-                                           core::WorkQueue* workQueue) {
+                                           core::WorkQueue* workQueue, double elapsedSeconds) {
     if (coupledTiles.empty()) {
         return;
     }
@@ -175,7 +175,7 @@ void applyCoupledDomainAstronomicalForcing(std::span<LocalSurfaceFlowPatch* cons
                         : computeTileRimOpenFaceLengthMeters(*tile.sharedGraph, row, column, side, openSides);
                 applyCellOpenBoundaryCharacteristicWithDischarges(
                     tile, liveInternalDischarges, forcing, row, column, openFaceLengthMeters,
-                    coupledGraph.cellAreasSquareMeters[globalIndex], cell, openSides);
+                    coupledGraph.cellAreasSquareMeters[globalIndex], cell, openSides, elapsedSeconds);
             }
         }
     };

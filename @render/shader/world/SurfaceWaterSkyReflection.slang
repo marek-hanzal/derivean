@@ -6,6 +6,7 @@
 
 #include "world/AtmosphericScatteringCommon.slang"
 #include "world/AtmosphericTransmittance.slang"
+#include "world/SurfaceAtmosphericLighting.slang"
 
 float3 evaluateWaterReflectedSkyRadiance(
     float3 surfacePointMeters, float3 surfaceNormalUnit, float3 radialUpUnit, float3 viewDirectionUnit,
@@ -98,18 +99,25 @@ float3 evaluateWaterReflectedSkyRadiance(
                 evaluateHenyeyGreensteinPhase(cosineReflectionToMoon, unpackedOptics.mieAsymmetry),
                 1.5 * atmosphericInverseFourPi
             );
-            const float lunarOvercastTransmission = 1.0 - smoothstep(0.35, 0.85, unpackedOptics.multiScatterWeight);
+            const float3 directMoonTransmittance = evaluateSurfaceAtmosphericDirectTransmittance(
+                surfacePointMeters, moonDirectionUnit, planetRadiusMeters, densityScaleHeightMeters,
+                atmospherePressureScale, 0.0085, optics
+            );
+            const float lunarOvercastWeight = smoothstep(0.35, 0.85, unpackedOptics.multiScatterWeight);
+            const float lunarOvercastTransmission = 1.0 - lunarOvercastWeight;
             const float3 lunarSingleScatterSky =
                 ((localRayleigh * lunarRayleighPhase +
                   (localMie + unpackedOptics.groundFogAlbedo * localFogOpticalDepth) * lunarCappedMiePhase) /
                  safeTotalExtinction) *
-                (directLunarLightTint * (atmosphericPi * lunarIrradianceScale * lunarHorizonFraction *
-                                         lunarOvercastTransmission));
+                (directLunarLightTint * directMoonTransmittance *
+                 (atmosphericPi * lunarIrradianceScale * lunarHorizonFraction * lunarOvercastTransmission));
             const float3 lunarTopDownPenetration = evaluateSpectralAtmosphericTopDownPenetrationRgb(
                 unpackedOptics, surfaceRayleighDensity, surfaceMieDensity, surfaceFogDensity, max(lunarZenithCosine, 0.0)
             );
             const float3 lunarMultiScatterSky = singleScatterAlbedo * unpackedOptics.multiScatterTint *
-                directLunarLightTint * lunarTopDownPenetration *
+                directLunarLightTint *
+                evaluateDenseTwilightWarmth(lunarZenithCosine, unpackedOptics.multiScatterWeight) *
+                lunarTopDownPenetration *
                 (unpackedOptics.multiScatterWeight * 0.45 * diffuseLunarVisibility * eddingtonGradient *
                  lunarIrradianceScale);
             const float3 lunarCloudDeckSky = cloudAlbedo * directLunarLightTint *

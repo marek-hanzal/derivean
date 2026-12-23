@@ -11,6 +11,10 @@ struct WaterSurfaceDrawBatch {
     SDL_GPUBuffer* storageBuffer = nullptr;
     std::uint32_t waterChunkCount = 0U;
     std::uint32_t waterOffsetWords = 0U;
+    std::uint32_t waterVoxelRoofChunkCount = 0U;
+    std::uint32_t waterVoxelRoofOffsetWords = 0U;
+    std::uint32_t waterWallCount = 0U;
+    std::uint32_t waterWallOffsetWords = 0U;
     PlanetSurfaceUniforms uniforms{};
 };
 

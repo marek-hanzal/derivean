@@ -66,7 +66,7 @@ void evaluateSurfaceAtmosphericAndCloudAerialPerspective(
     float densityScaleHeightMeters, float atmospherePressureScale, float solarAngularRadiusRadians,
     AtmosphericOpticalUniforms optics, EclipseGeometry localEclipseGeometry, bool enableLunarEclipse,
     bool daylightEnabled, float3 chartEastWorld, float3 chartUpWorld, float3 chartSouthWorld, float2 clipPositionPixels,
-    out float3 airTransmittanceOut, out float3 airInscatterOut
+    out float3 airTransmittanceOut, out float3 airInscatterOut, float lunarEclipseUmbraDepth = 0.0
 ) {
     airTransmittanceOut = float3(1.0, 1.0, 1.0);
     airInscatterOut = float3(0.0, 0.0, 0.0);
@@ -126,11 +126,13 @@ void evaluateSurfaceAtmosphericAndCloudAerialPerspective(
             const float3 worldMoonDirectionUnit = transformChartVectorToPlanetaryWorld(
                 localMoonDirectionUnit, chartEastWorld, chartUpWorld, chartSouthWorld
             );
+            const float lunarEclipseUmbraWeight =
+                saturate(lunarEclipseUmbraDepth) * smoothstep(0.0, 0.25, atmospherePressureScale);
             cumulusSample = evaluateVolumetricCloudDeck3D(
                 cloudShapeVolume, cloudDetailVolume, worldViewDirectionUnit, worldSunDirectionUnit,
                 solarLuminosityScale, worldMoonDirectionUnit, lunarIrradianceScale, worldObserverPositionMeters,
                 planetRadiusMeters, densityScaleHeightMeters, solarAngularRadiusRadians, optics, clipPositionPixels,
-                worldEclipseGeometry, enableLunarEclipse, viewDistanceMeters
+                worldEclipseGeometry, enableLunarEclipse, viewDistanceMeters, lunarEclipseUmbraWeight
             );
         }
 
@@ -160,7 +162,8 @@ float3 applySurfaceAtmosphericAndCloudAerialPerspective(
     float solarLuminosityScale, float3 localMoonDirectionUnit, float lunarIrradianceScale, float planetRadiusMeters,
     float densityScaleHeightMeters, float atmospherePressureScale, float solarAngularRadiusRadians,
     AtmosphericOpticalUniforms optics, EclipseGeometry localEclipseGeometry, bool enableLunarEclipse,
-    bool daylightEnabled, float3 chartEastWorld, float3 chartUpWorld, float3 chartSouthWorld, float2 clipPositionPixels
+    bool daylightEnabled, float3 chartEastWorld, float3 chartUpWorld, float3 chartSouthWorld, float2 clipPositionPixels,
+    float lunarEclipseUmbraDepth = 0.0
 ) {
     float3 airTransmittance = float3(1.0, 1.0, 1.0);
     float3 airInscatter = float3(0.0, 0.0, 0.0);
@@ -169,7 +172,8 @@ float3 applySurfaceAtmosphericAndCloudAerialPerspective(
         localObserverPositionMeters, localSunDirectionUnit, solarLuminosityScale, localMoonDirectionUnit,
         lunarIrradianceScale, planetRadiusMeters, densityScaleHeightMeters, atmospherePressureScale,
         solarAngularRadiusRadians, optics, localEclipseGeometry, enableLunarEclipse, daylightEnabled,
-        chartEastWorld, chartUpWorld, chartSouthWorld, clipPositionPixels, airTransmittance, airInscatter
+        chartEastWorld, chartUpWorld, chartSouthWorld, clipPositionPixels, airTransmittance, airInscatter,
+        lunarEclipseUmbraDepth
     );
     return surfaceRadiance * airTransmittance + airInscatter;
 }

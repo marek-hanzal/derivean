@@ -20,14 +20,21 @@ constexpr std::uint32_t surfaceBaseTriangleVertexCount = cellsPerSurfaceChunkSid
 constexpr std::uint32_t waterSurfaceTransitionVertexCount =
     surfaceBaseTriangleVertexCount + 4U * cellsPerSurfaceChunkSide * 3U;
 
-[[nodiscard]] std::uint32_t countActiveWaterChunks(std::span<const WaterSurfaceDrawBatch> batches) noexcept {
-    std::uint32_t totalWaterChunkCount = 0U;
+[[nodiscard]] std::uint32_t countActiveWaterDrawItems(std::span<const WaterSurfaceDrawBatch> batches) noexcept {
+    std::uint32_t totalWaterDrawItems = 0U;
     for (const WaterSurfaceDrawBatch& batch : batches) {
-        if (batch.storageBuffer != nullptr && batch.waterChunkCount != 0U) {
-            totalWaterChunkCount += batch.waterChunkCount;
+        if (batch.storageBuffer != nullptr) {
+            totalWaterDrawItems += batch.waterChunkCount + batch.waterVoxelRoofChunkCount + batch.waterWallCount;
         }
     }
-    return totalWaterChunkCount;
+    return totalWaterDrawItems;
+}
+
+void releaseGpuTextureIfValid(SDL_GPUDevice* device, SDL_GPUTexture*& texture) noexcept {
+    if (device != nullptr && texture != nullptr) {
+        SDL_ReleaseGPUTexture(device, texture);
+    }
+    texture = nullptr;
 }
 
 } // namespace
@@ -67,40 +74,24 @@ bool PlanetWaterSurfaceRenderer::initialize(const device::GraphicsDevice& graphi
 }
 
 void PlanetWaterSurfaceRenderer::releaseOpaqueSceneCopyTextures() noexcept {
-    if (device_ != nullptr) {
-        if (opaqueSceneCopyTexture_ != nullptr) {
-            SDL_ReleaseGPUTexture(device_, opaqueSceneCopyTexture_);
-        }
-        if (opaqueDepthCopyTexture_ != nullptr) {
-            SDL_ReleaseGPUTexture(device_, opaqueDepthCopyTexture_);
-        }
-    }
-    opaqueSceneCopyTexture_ = nullptr;
-    opaqueDepthCopyTexture_ = nullptr;
+    releaseGpuTextureIfValid(device_, opaqueSceneCopyTexture_);
+    releaseGpuTextureIfValid(device_, opaqueDepthCopyTexture_);
     copyColorFormat_ = SDL_GPU_TEXTUREFORMAT_INVALID;
-    copyWidthPixels_ = 0U;
-    copyHeightPixels_ = 0U;
+    copyWidthPixels_ = copyHeightPixels_ = 0U;
 }
 
 void PlanetWaterSurfaceRenderer::release() noexcept {
     releaseOpaqueSceneCopyTextures();
-    if (device_ != nullptr) {
-        if (fallbackSceneColorTexture_ != nullptr) {
-            SDL_ReleaseGPUTexture(device_, fallbackSceneColorTexture_);
-        }
-        if (fallbackDepthTexture_ != nullptr) {
-            SDL_ReleaseGPUTexture(device_, fallbackDepthTexture_);
-        }
-        if (nearestClampSampler_ != nullptr) {
-            SDL_ReleaseGPUSampler(device_, nearestClampSampler_);
-        }
+    releaseGpuTextureIfValid(device_, fallbackSceneColorTexture_);
+    releaseGpuTextureIfValid(device_, fallbackDepthTexture_);
+    if (device_ != nullptr && nearestClampSampler_ != nullptr) {
+        SDL_ReleaseGPUSampler(device_, nearestClampSampler_);
     }
     graphicsDevice_ = nullptr;
     device_ = nullptr;
     swapchainFormat_ = SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;
     hdrPipeline_ = sdrPipeline_ = depthCopyPipeline_ = nullptr;
     linearClampSampler_ = nearestClampSampler_ = nullptr;
-    fallbackSceneColorTexture_ = fallbackDepthTexture_ = nullptr;
     fallbackTexturesInitialized_ = hasPendingFallbackTextureInitialization_ = false;
 }
 
@@ -147,7 +138,7 @@ bool PlanetWaterSurfaceRenderer::drawPass(SDL_GPUCommandBuffer* commandBuffer, S
                                           float nearPlaneMeters, float farPlaneMeters, bool useLinearHdrPipeline,
                                           const std::optional<SDL_Rect>& viewport,
                                           std::span<const WaterSurfaceDrawBatch> batches) {
-    if (countActiveWaterChunks(batches) == 0U) {
+    if (countActiveWaterDrawItems(batches) == 0U) {
         return true;
     }
     if (graphicsDevice_ == nullptr || device_ == nullptr || commandBuffer == nullptr || colorTarget == nullptr ||
@@ -224,18 +215,30 @@ bool PlanetWaterSurfaceRenderer::drawPass(SDL_GPUCommandBuffer* commandBuffer, S
     const PlanetWaterPassUniforms baseWaterPassUniforms = buildPlanetWaterPassUniforms(
         copyOpaqueScene ? targetWidthPixels : 0U, copyOpaqueScene ? targetHeightPixels : 0U, explorerView,
         nearPlaneMeters, farPlaneMeters, useLinearHdrPipeline, copyOpaqueScene, viewport);
-    for (const WaterSurfaceDrawBatch& batch : batches) {
-        if (batch.storageBuffer == nullptr || batch.waterChunkCount == 0U) {
-            continue;
+    const auto drawWaterGeometryMode = [&](std::uint32_t offsetWords, std::uint32_t geometryMode,
+                                           std::uint32_t vertexCount, std::uint32_t instanceCount) noexcept {
+        if (instanceCount == 0U) {
+            return;
         }
         PlanetWaterPassUniforms waterPassUniforms = baseWaterPassUniforms;
-        waterPassUniforms.waterGeometryOffsets.x = batch.waterOffsetWords;
+        waterPassUniforms.waterGeometryOffsets.x = offsetWords;
+        waterPassUniforms.waterGeometryOffsets.w = geometryMode;
+        SDL_PushGPUVertexUniformData(commandBuffer, 1U, &waterPassUniforms, sizeof(waterPassUniforms));
+        SDL_PushGPUFragmentUniformData(commandBuffer, 1U, &waterPassUniforms, sizeof(waterPassUniforms));
+        SDL_DrawGPUPrimitives(renderPass, vertexCount, instanceCount, 0U, 0U);
+    };
+    for (const WaterSurfaceDrawBatch& batch : batches) {
+        if (batch.storageBuffer == nullptr ||
+            (batch.waterChunkCount == 0U && batch.waterVoxelRoofChunkCount == 0U && batch.waterWallCount == 0U)) {
+            continue;
+        }
         SDL_BindGPUVertexStorageBuffers(renderPass, 0U, &batch.storageBuffer, 1U);
         SDL_PushGPUVertexUniformData(commandBuffer, 0U, &batch.uniforms, sizeof(batch.uniforms));
-        SDL_PushGPUVertexUniformData(commandBuffer, 1U, &waterPassUniforms, sizeof(waterPassUniforms));
         SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &batch.uniforms, sizeof(batch.uniforms));
-        SDL_PushGPUFragmentUniformData(commandBuffer, 1U, &waterPassUniforms, sizeof(waterPassUniforms));
-        SDL_DrawGPUPrimitives(renderPass, waterSurfaceTransitionVertexCount, batch.waterChunkCount, 0U, 0U);
+        drawWaterGeometryMode(batch.waterVoxelRoofOffsetWords, 1U, waterSurfaceTransitionVertexCount,
+                              batch.waterVoxelRoofChunkCount);
+        drawWaterGeometryMode(batch.waterWallOffsetWords, 2U, 6U, batch.waterWallCount);
+        drawWaterGeometryMode(batch.waterOffsetWords, 0U, waterSurfaceTransitionVertexCount, batch.waterChunkCount);
     }
 
     SDL_EndGPURenderPass(renderPass);

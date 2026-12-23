@@ -19,7 +19,7 @@ struct alignas(16) SurfaceClipmapBakeUniforms {
     // xyz = local Moon unit direction, w = effective lunar irradiance scale (0.0 when daylight disabled).
     glm::vec4 localMoonDirectionAndIrradiance{0.0f, 1.0f, 0.0f, 0.0f};
     // x = surfaceAtmosphericPressureScale (0 in vacuum), y = atmosphericScaleHeightMeters,
-    // z = solarAngularRadiusRadians, w = reserved.
+    // z = solarAngularRadiusRadians, w = lunarEclipseUmbraDepth in [0.0, 1.0].
     glm::vec4 atmosphericShellParameters{0.0f, 8400.0f, 0.00465f, 0.0f};
     AtmosphericOpticalUniforms atmosphericOptics{};
 };

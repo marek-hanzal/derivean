@@ -7,8 +7,6 @@
 #include "planet-surface/SurfaceShadingEpilogue.slang"
 #include "world/CloudShadows.slang"
 
-static const float3 waterLunarLightTintRgb = float3(0.90, 0.94, 1.00);
-
 struct WaterIncidentLightingState {
     float3 sunDirectionUnit;
     float3 moonDirectionUnit;
@@ -86,7 +84,14 @@ WaterIncidentLightingState evaluateWaterIncidentLighting(
                     planetRadiusMeters, 0.0085, clipmapOuterFadeWeight, baseClipmapRingIndex, atmospherePressureScale
                 );
             }
-            directMoonIrradianceOverPiRgb = waterLunarLightTintRgb * (directMoonVisibility * lunarIrradianceScale);
+            const float3 lunarLightTintRgb = evaluateSurfaceLunarLightTintRgb(
+                uniforms.cascadeAnchorSurfacePointAndReserved.w, atmospherePressureScale
+            );
+            directMoonIrradianceOverPiRgb = evaluateSurfaceDirectMoonIrradianceOverPi(
+                surfacePointMeters, moonDirectionUnit, planetRadiusMeters, uniforms.solarIrradianceAndLightingOptions.w,
+                atmospherePressureScale, uniforms.atmosphericOptics, lunarLightTintRgb, directMoonVisibility,
+                lunarIrradianceScale
+            );
         }
     }
 

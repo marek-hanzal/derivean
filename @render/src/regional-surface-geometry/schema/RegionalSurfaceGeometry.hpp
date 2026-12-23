@@ -18,6 +18,9 @@ struct RegionalSurfaceGeometry {
     // packedStitchHeightAndOcclusion).
     std::vector<glm::vec4> wallScratch;
     std::vector<glm::vec4> farWallScratch;
+    std::vector<glm::vec4> waterSurfaceScratch;
+    std::vector<glm::vec4> waterVoxelRoofScratch;
+    std::vector<glm::vec4> waterWallScratch;
     std::vector<std::uint32_t> wallEndpointScratch;
     std::uint32_t chunkCount = 0U;
     std::uint32_t transitionChunkCount = 0U;
@@ -25,6 +28,9 @@ struct RegionalSurfaceGeometry {
     std::uint32_t heightfieldChunkCount = 0U;
     std::uint32_t gapCount = 0U;
     std::uint32_t wallCount = 0U;
+    std::uint32_t waterSurfaceChunkCount = 0U;
+    std::uint32_t waterVoxelRoofChunkCount = 0U;
+    std::uint32_t waterWallCount = 0U;
 };
 
 } // namespace derivean::render::world

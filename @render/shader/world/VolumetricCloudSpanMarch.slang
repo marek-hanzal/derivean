@@ -18,7 +18,6 @@ VolumetricCloudSample marchVolumetricCloudSingleSpan(
     float maximumSurfaceDistanceMeters
 ) {
     static const int totalStepCount = 24;
-    const float3 directLunarCloudTint = float3(0.84, 0.90, 1.00);
     const float inverseThickness = 1.0 / cloudThicknessMeters;
     const float inverseSpanMeters = 1.0 / max(spanLengthMeters, 1.0e-3);
     const float spanOffsetLimitMeters = spanOffsetBaseMeters + spanLengthMeters;
@@ -133,7 +132,7 @@ VolumetricCloudSample marchVolumetricCloudSingleSpan(
                     sampleMacroField, heightFraction, localDensity, cloudThicknessMeters, inverseThickness,
                     cloudCoverage, rayCoverageThreshold, peakExtinctionPerMeter, pixelFootprintMeters, rawStepMeters,
                     shapeMipLevel, lightingContext.moonWrenningePhases, lightingContext.effectiveLunarGain,
-                    stepSunEnergy, directLunarCloudTint
+                    stepSunEnergy, lightingContext.effectiveLunarCloudTint
                 );
             }
             const float3 localScattering = directCloudScattering +

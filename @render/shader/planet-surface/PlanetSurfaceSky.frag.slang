@@ -29,13 +29,14 @@ float4 fragmentMain(PlanetSurfaceSkyVertexOutput input) : SV_Target {
         const float solarAngularRadiusRadians = asin(clamp(uniforms.layout.solarDiscAndEclipseModes.x, 0.0, 1.0));
         const bool enableLunarEclipse = uniforms.layout.solarDiscAndEclipseModes.w > 0.5;
 
+        const float lunarEclipseUmbraWeight = uniforms.worldUp.w * smoothstep(0.0, 0.25, atmospherePressureScale);
         const VolumetricCloudDualCrossingSample cloudSample = evaluateVolumetricCloudDeck3D(
             volumetricCloudShapeTexture, volumetricCloudDetailTexture,
             rayContext.viewDirectionUnit, sunDirectionUnit, solarLuminosityScale,
             uniforms.layout.moonDirectionAndAngularRadius.xyz, uniforms.worldRight.w,
             rayContext.observerPositionMeters, rayContext.planetRadiusMeters, densityScaleHeightMeters,
             solarAngularRadiusRadians, uniforms.atmosphericOptics, input.clipPosition.xy,
-            uniforms.layout.eclipseGeometry, enableLunarEclipse
+            uniforms.layout.eclipseGeometry, enableLunarEclipse, -1.0, lunarEclipseUmbraWeight
         );
         const HighCirrusDualCrossingSample cirrusSample = evaluateHighCirrusCloudSheet(
             rayContext.viewDirectionUnit, sunDirectionUnit, solarLuminosityScale, rayContext.observerPositionMeters,
