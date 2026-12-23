@@ -4664,6 +4664,363 @@ bool checkTwoPassOceanWaterlineAndSeaIceDraft(const planetRun::Snapshot& baseSna
     return true;
 }
 
+[[nodiscard]] bool checkObstacleAwareCoastalShallowWaterWaves(const planetRun::Snapshot& baseSnapshot) {
+    if (!baseSnapshot.sample || !baseSnapshot.sample->columns || !baseSnapshot.sample->columns->grid) {
+        std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: missing base snapshot for obstacle-aware wave test\n");
+        return false;
+    }
+
+    auto windyColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*baseSnapshot.sample->columns);
+    const auto& grid = *windyColumns->grid;
+    const std::uint32_t cellCount = windyColumns->columnCount();
+    constexpr double waterDensity = simulation::planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+    std::uint32_t openOceanCellIndex = cellCount;
+    double highestOceanCoordinateX = -1.0;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const auto& direction = grid.cellDirections[cellIndex];
+        const double area = grid.cellAreasSquareMeters[cellIndex];
+        windyColumns->surfaceLiquidFraction[cellIndex] = 0.0;
+        windyColumns->surfaceIceMassKilograms[cellIndex] = 0.0;
+        windyColumns->surfaceIceFraction[cellIndex] = 0.0;
+        windyColumns->elevationMeters[cellIndex] = -2000.0;
+        windyColumns->waterMassKilograms[cellIndex] = 2000.0 * area * waterDensity;
+        windyColumns->surfaceTemperatureKelvin[cellIndex] = 290.0;
+        windyColumns->crustTemperatureKelvin[cellIndex] = 290.0;
+        if (direction.coordinateX > highestOceanCoordinateX && std::abs(direction.coordinateY) < 0.35) {
+            highestOceanCoordinateX = direction.coordinateX;
+            openOceanCellIndex = cellIndex;
+        }
+    }
+    windyColumns->parameters.enableAtmosphere = true;
+    windyColumns->atmosphere.surfacePressurePascals = 101'325.0;
+    windyColumns->atmosphere.meanMolarMassKilogramsPerMole = 0.02897;
+    windyColumns->atmosphere.infraredOpticalDepth = 1.0;
+    windyColumns->atmosphere.effectiveBondAlbedo = 0.30;
+    windyColumns->revision += 300U;
+    if (openOceanCellIndex >= cellCount) {
+        std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: failed to locate windy ocean column\n");
+        return false;
+    }
+
+    auto windySample = std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
+    windySample->columns = windyColumns;
+    planetRun::Snapshot windySnapshot = baseSnapshot;
+    windySnapshot.sample = windySample;
+    const auto windyRelief = surfaceExplorer::prepareSurfaceRelief(windySnapshot);
+    if (!windyRelief) {
+        std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: failed to prepare windy ocean relief\n");
+        return false;
+    }
+
+    const auto baseClock = windySnapshot.sample->time.elapsedSeconds.toSimulationClock();
+    const glm::dvec3 oceanDirection{grid.cellDirections[openOceanCellIndex].coordinateX,
+                                    grid.cellDirections[openOceanCellIndex].coordinateY,
+                                    grid.cellDirections[openOceanCellIndex].coordinateZ};
+
+    // 1. Standalone open-ocean patch with Flather open-boundary wave injection:
+    //    exact t = 0 rest parity (mobileDepthMeters == 16.0, 0.000 m static/dynamic seam), then real conservative
+    //    shallow-water wave injection across t = 5 s and t = 15 s with relativeVolumeConservationError <= 1e-10.
+    {
+        surfaceFlowPatch::LocalSurfaceFlowPatch openOceanPatch{};
+        openOceanPatch.enableAstronomicalForcing = false;
+        openOceanPatch.enableOpenBoundaryOceanWaves = true;
+        surfaceFlowPatch::initializeLocalSurfaceFlowPatch(openOceanPatch, windySnapshot, oceanDirection, baseClock);
+        if (!openOceanPatch.hasActiveMobileFlow ||
+            openOceanPatch.fluidKind != surfaceExplorer::SurfaceFlowFluidKind::Water ||
+            !openOceanPatch.oceanWaveForcing.valid || !openOceanPatch.snapshot ||
+            !openOceanPatch.snapshot->carriesObstacleAwareWaves) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: windy Water patch did not capture ocean wave forcing\n");
+            return false;
+        }
+        const std::size_t centerIndex =
+            static_cast<std::size_t>(openOceanPatch.gridSideCells / 2U) * openOceanPatch.gridSideCells +
+            (openOceanPatch.gridSideCells / 2U);
+        const auto reliefAtRest = surfaceExplorer::attachLocalSurfaceFlowSnapshot(windyRelief, openOceanPatch.snapshot);
+        std::uint32_t hintStatic = surfaceExplorer::invalidDelaunayTriangleHint;
+        std::uint32_t hintDynamic = surfaceExplorer::invalidDelaunayTriangleHint;
+        double staticElevationMeters = 0.0;
+        double dynamicElevationMeters = 0.0;
+        static_cast<void>(surfaceExplorer::sampleSurfaceReliefWithHint(*windyRelief, oceanDirection, hintStatic,
+                                                                       &staticElevationMeters));
+        static_cast<void>(surfaceExplorer::sampleSurfaceReliefWithHint(*reliefAtRest, oceanDirection, hintDynamic,
+                                                                       &dynamicElevationMeters));
+        if (std::abs(openOceanPatch.state.cells[centerIndex].mobileDepthMeters -
+                     surfaceFlowPatch::defaultLocalFlowMaximumFreeSurfaceLayerDepthMeters) > 1.0e-12 ||
+            std::abs(dynamicElevationMeters - staticElevationMeters) > 1.0e-9 ||
+            std::abs(openOceanPatch.snapshot->waveExposureFraction[centerIndex] - 1.0f) > 1.0e-6f ||
+            openOceanPatch.snapshot->breakingFoamFraction[centerIndex] != 0.0f) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: windy ocean t=0 rest parity failed "
+                         "(depth=%.6f deltaElevation=%.6f exposure=%.4f foam=%.4f)\n",
+                         openOceanPatch.state.cells[centerIndex].mobileDepthMeters,
+                         std::abs(dynamicElevationMeters - staticElevationMeters),
+                         openOceanPatch.snapshot->waveExposureFraction[centerIndex],
+                         openOceanPatch.snapshot->breakingFoamFraction[centerIndex]);
+            return false;
+        }
+
+        const auto ledgerAtFiveSeconds = surfaceFlowPatch::stepLocalSurfaceFlowPatch(openOceanPatch, baseClock, 5.0);
+        const double peakWaveAtFiveSeconds =
+            openOceanPatch.snapshot ? openOceanPatch.snapshot->peakWaveHeightMeters : 0.0;
+        const auto ledgerAtFifteenSeconds =
+            surfaceFlowPatch::stepLocalSurfaceFlowPatch(openOceanPatch, openOceanPatch.lastSimulationClock, 10.0);
+        const double peakWaveAtFifteenSeconds =
+            openOceanPatch.snapshot ? openOceanPatch.snapshot->peakWaveHeightMeters : 0.0;
+
+        // Bitwise canonical substep invariance across arbitrary batch chunking (1 x 2.0 s vs 4 x 0.5 s).
+        surfaceFlowPatch::LocalSurfaceFlowPatch singleBatchPatch{};
+        singleBatchPatch.enableAstronomicalForcing = false;
+        singleBatchPatch.enableOpenBoundaryOceanWaves = true;
+        surfaceFlowPatch::initializeLocalSurfaceFlowPatch(singleBatchPatch, windySnapshot, oceanDirection, baseClock);
+        surfaceFlowPatch::LocalSurfaceFlowPatch splitBatchPatch{};
+        splitBatchPatch.enableAstronomicalForcing = false;
+        splitBatchPatch.enableOpenBoundaryOceanWaves = true;
+        surfaceFlowPatch::initializeLocalSurfaceFlowPatch(splitBatchPatch, windySnapshot, oceanDirection, baseClock);
+        const auto singleBatchLedger = surfaceFlowPatch::stepLocalSurfaceFlowPatch(singleBatchPatch, baseClock, 2.0);
+        bool splitBatchSucceeded = true;
+        for (int batchIndex = 0; batchIndex < 4; ++batchIndex) {
+            const auto splitLedger =
+                surfaceFlowPatch::stepLocalSurfaceFlowPatch(splitBatchPatch, splitBatchPatch.lastSimulationClock, 0.5);
+            if (!splitLedger || splitLedger->relativeVolumeConservationError > 1.0e-10) {
+                splitBatchSucceeded = false;
+                break;
+            }
+        }
+        bool batchWaveStateBitExact =
+            singleBatchLedger.has_value() && splitBatchSucceeded && singleBatchPatch.snapshot &&
+            splitBatchPatch.snapshot &&
+            singleBatchPatch.snapshot->surfaceElevationMeters == splitBatchPatch.snapshot->surfaceElevationMeters &&
+            singleBatchPatch.snapshot->waveExposureFraction == splitBatchPatch.snapshot->waveExposureFraction &&
+            singleBatchPatch.snapshot->breakingFoamFraction == splitBatchPatch.snapshot->breakingFoamFraction;
+        if (!ledgerAtFiveSeconds || ledgerAtFiveSeconds->relativeVolumeConservationError > 1.0e-10 ||
+            !ledgerAtFifteenSeconds || ledgerAtFifteenSeconds->relativeVolumeConservationError > 1.0e-10 ||
+            !(peakWaveAtFiveSeconds > 0.05) || !(peakWaveAtFifteenSeconds > 0.05) || !batchWaveStateBitExact) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: Flather open-ocean wave injection failed "
+                         "(fiveSecondError=%.3e fifteenSecondError=%.3e peakFiveSeconds=%.4f peakFifteenSeconds=%.4f "
+                         "batchBitExact=%d)\n",
+                         ledgerAtFiveSeconds ? ledgerAtFiveSeconds->relativeVolumeConservationError : -1.0,
+                         ledgerAtFifteenSeconds ? ledgerAtFifteenSeconds->relativeVolumeConservationError : -1.0,
+                         peakWaveAtFiveSeconds, peakWaveAtFifteenSeconds, batchWaveStateBitExact ? 1 : 0);
+            return false;
+        }
+    }
+
+    // 2. Coupled 3x3 persistent domain injects Flather waves on outer ocean rim and preserves <= 1e-10 conservation.
+    {
+        surfaceFlowPatch::PersistentSurfaceFlowStore coupledOceanStore{};
+        auto selectedTile = surfaceFlowPatch::selectOrAcquirePersistentSurfaceFlowTile(coupledOceanStore, windySnapshot,
+                                                                                       oceanDirection, 0.0, true);
+        if (!selectedTile || *selectedTile == nullptr || coupledOceanStore.tiles.size() < 2U) {
+            std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: failed to initialize coupled windy ocean domain\n");
+            return false;
+        }
+        for (auto& [tileKey, entry] : coupledOceanStore.tiles) {
+            static_cast<void>(tileKey);
+            entry.patch.enableAstronomicalForcing = false;
+            entry.patch.enableOpenBoundaryOceanWaves = true;
+        }
+        const auto coupledLedger =
+            surfaceFlowPatch::stepActivePersistentSurfaceFlowTile(coupledOceanStore, baseClock, 3.0);
+        double domainPeakWaveMeters = 0.0;
+        for (const auto& [tileKey, entry] : coupledOceanStore.tiles) {
+            static_cast<void>(tileKey);
+            for (std::size_t cellIndex = 0U; cellIndex < entry.patch.state.cells.size(); ++cellIndex) {
+                const auto& cell = entry.patch.state.cells[cellIndex];
+                const double surfaceElevation = cell.bedElevationMeters + cell.mobileDepthMeters;
+                domainPeakWaveMeters = std::max(
+                    domainPeakWaveMeters, std::abs(surfaceElevation - entry.patch.cellBaseElevationsMeters[cellIndex]));
+            }
+        }
+        const auto& publishedSnapshot = (*selectedTile)->snapshot;
+        const std::size_t snapshotCenterIndex =
+            publishedSnapshot
+                ? (static_cast<std::size_t>(publishedSnapshot->gridSideCells / 2U) * publishedSnapshot->gridSideCells +
+                   (publishedSnapshot->gridSideCells / 2U))
+                : 0U;
+        if (!coupledLedger || coupledLedger->relativeVolumeConservationError > 1.0e-10 ||
+            !(domainPeakWaveMeters > 0.05) || !publishedSnapshot || !publishedSnapshot->carriesObstacleAwareWaves ||
+            std::abs(publishedSnapshot->waveExposureFraction[snapshotCenterIndex] - 1.0f) > 1.0e-5f) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: coupled 3x3 ocean Flather wave injection failed "
+                         "(error=%.3e domainPeak=%.4f exposure=%.4f)\n",
+                         coupledLedger ? coupledLedger->relativeVolumeConservationError : -1.0, domainPeakWaveMeters,
+                         publishedSnapshot ? publishedSnapshot->waveExposureFraction[snapshotCenterIndex] : -1.0f);
+            return false;
+        }
+    }
+
+    // 3. Solid dry rock barrier separating open ocean from an enclosed tidal rock pool:
+    //    waves enter from West open ocean, reflect/collide against solid rock, and NEVER cross into the enclosed
+    //    rock pool (pool waveExposureFraction == 0.0, shallow-water |deltaElevation| < 1e-4 m, and composite
+    //    SurfaceRelief elevation |delta| < 1e-4 m with 0.0 breaking foam).
+    {
+        surfaceFlowPatch::LocalSurfaceFlowPatch barrierPatch{};
+        barrierPatch.enableAstronomicalForcing = false;
+        barrierPatch.enableOpenBoundaryOceanWaves = true;
+        surfaceFlowPatch::initializeLocalSurfaceFlowPatch(barrierPatch, windySnapshot, oceanDirection, baseClock);
+        barrierPatch.oceanWaveForcing.significantWaveHeightMeters = 2.8;
+        barrierPatch.oceanWaveForcing.peakWavePeriodSeconds = 6.5;
+        barrierPatch.oceanWaveForcing.dominantWaveDirectionUnit = barrierPatch.eastAxisUnit;
+        barrierPatch.oceanWaveForcing.valid = true;
+
+        const std::uint32_t side = barrierPatch.gridSideCells;
+        const glm::vec3 dryRockAlbedo{0.30f, 0.27f, 0.24f};
+        for (std::uint32_t row = 0U; row < side; ++row) {
+            for (std::uint32_t column = 0U; column < side; ++column) {
+                const std::size_t cellIndex = static_cast<std::size_t>(row) * side + column;
+                auto& cell = barrierPatch.state.cells[cellIndex];
+                const bool isOpenOcean = column < 26U;
+                const bool isEnclosedPool = (column >= 34U && column <= 54U && row >= 12U && row <= 51U);
+                double bedElevationMeters = 6.0;
+                double mobileDepthMeters = 0.0;
+                if (isOpenOcean) {
+                    bedElevationMeters = -8.0;
+                    mobileDepthMeters = 8.0;
+                } else if (isEnclosedPool) {
+                    bedElevationMeters = -3.5;
+                    mobileDepthMeters = 3.5;
+                }
+                const double baseElevationMeters = std::max(0.0, bedElevationMeters);
+                cell.bedElevationMeters = bedElevationMeters;
+                cell.mobileDepthMeters = mobileDepthMeters;
+                cell.liquidMassFraction = mobileDepthMeters > 0.0 ? 1.0 : 0.0;
+                cell.boundaryRelaxationRatePerSecond = 0.0;
+                cell.boundaryPrescribedHeadMeters = baseElevationMeters;
+                barrierPatch.cellBaseElevationsMeters[cellIndex] = baseElevationMeters;
+                barrierPatch.cellInitialBedsMeters[cellIndex] = bedElevationMeters;
+                barrierPatch.cellSubmergedAbyssalDepthsMeters[cellIndex] = 0.0;
+                barrierPatch.cellBaseMatteAlbedosRgb[cellIndex] = dryRockAlbedo;
+                barrierPatch.cellInitialBulkTemperaturesKelvin[cellIndex] = mobileDepthMeters > 0.0 ? 290.0f : 0.0f;
+                const bool isWestOceanRim = (column == 0U);
+                barrierPatch.cellOpenBoundaryMask[cellIndex] = isWestOceanRim ? 1U : 0U;
+                barrierPatch.cellBoundaryOpenFaceLengthsMeters[cellIndex] =
+                    isWestOceanRim ? barrierPatch.cellSpacingMeters : 0.0;
+            }
+        }
+        barrierPatch.snapshot = surfaceFlowPatch::publishLocalSurfaceFlowSnapshot(barrierPatch);
+
+        const auto barrierLedger = surfaceFlowPatch::stepLocalSurfaceFlowPatch(barrierPatch, baseClock, 10.0);
+        if (!barrierLedger || barrierLedger->relativeVolumeConservationError > 1.0e-10 || !barrierPatch.snapshot) {
+            std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: rock-barrier coastal step failed (error=%.3e)\n",
+                         barrierLedger ? barrierLedger->relativeVolumeConservationError : -1.0);
+            return false;
+        }
+
+        double maximumOpenOceanWaveDeltaMeters = 0.0;
+        double maximumEnclosedPoolWaveDeltaMeters = 0.0;
+        float minimumOpenOceanExposure = 1.0f;
+        float maximumEnclosedPoolExposure = 0.0f;
+        float maximumEnclosedPoolFoam = 0.0f;
+        for (std::uint32_t row = 14U; row <= 49U; ++row) {
+            for (std::uint32_t column = 4U; column <= 24U; ++column) {
+                const std::size_t cellIndex = static_cast<std::size_t>(row) * side + column;
+                const double elevation = barrierPatch.snapshot->surfaceElevationMeters[cellIndex];
+                maximumOpenOceanWaveDeltaMeters = std::max(maximumOpenOceanWaveDeltaMeters, std::abs(elevation));
+                minimumOpenOceanExposure =
+                    std::min(minimumOpenOceanExposure, barrierPatch.snapshot->waveExposureFraction[cellIndex]);
+            }
+            for (std::uint32_t column = 36U; column <= 52U; ++column) {
+                const std::size_t cellIndex = static_cast<std::size_t>(row) * side + column;
+                const double elevation = barrierPatch.snapshot->surfaceElevationMeters[cellIndex];
+                maximumEnclosedPoolWaveDeltaMeters = std::max(maximumEnclosedPoolWaveDeltaMeters, std::abs(elevation));
+                maximumEnclosedPoolExposure =
+                    std::max(maximumEnclosedPoolExposure, barrierPatch.snapshot->waveExposureFraction[cellIndex]);
+                maximumEnclosedPoolFoam =
+                    std::max(maximumEnclosedPoolFoam, barrierPatch.snapshot->breakingFoamFraction[cellIndex]);
+            }
+        }
+
+        // Verify composite SurfaceRelief sampler at the center of the enclosed rock pool receives zero analytic wave
+        // bleed and zero breaking foam even under an active windy planetary atmosphere.
+        const std::size_t poolCenterCellIndex = static_cast<std::size_t>(32U) * side + 44U;
+        const glm::dvec3 poolCenterDirection = barrierPatch.cellDirectionsUnit[poolCenterCellIndex];
+        const auto barrierRelief = surfaceExplorer::attachLocalSurfaceFlowSnapshot(windyRelief, barrierPatch.snapshot);
+        std::uint32_t poolHint = surfaceExplorer::invalidDelaunayTriangleHint;
+        double poolCompositeElevationMeters = 0.0;
+        const auto poolCompositeSample = surfaceExplorer::sampleSurfaceReliefWithHint(
+            *barrierRelief, poolCenterDirection, poolHint, &poolCompositeElevationMeters);
+
+        if (!(maximumOpenOceanWaveDeltaMeters > 0.15) || !(minimumOpenOceanExposure > 0.90f) ||
+            maximumEnclosedPoolWaveDeltaMeters > 1.0e-4 || maximumEnclosedPoolExposure > 0.0f ||
+            maximumEnclosedPoolFoam > 0.0f || std::abs(poolCompositeElevationMeters) > 1.0e-4 ||
+            poolCompositeSample.breakingWaveFoamFraction > 0.0f) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: rock-barrier wave isolation failed "
+                         "(oceanDelta=%.4f oceanExposure=%.4f poolDelta=%.6f poolExposure=%.6f poolFoam=%.6f "
+                         "compositePoolElevation=%.6f compositePoolFoam=%.6f)\n",
+                         maximumOpenOceanWaveDeltaMeters, minimumOpenOceanExposure, maximumEnclosedPoolWaveDeltaMeters,
+                         maximumEnclosedPoolExposure, maximumEnclosedPoolFoam, poolCompositeElevationMeters,
+                         poolCompositeSample.breakingWaveFoamFraction);
+            return false;
+        }
+    }
+
+    // 4. Partial rock breakwater headland creates a sheltered leeward shadow while keeping windward ocean exposed,
+    //    and shallow-water breaking surf bore foam activates strictly on steep wave fronts (0.0 next to calm cliffs).
+    {
+        surfaceFlowPatch::LocalSurfaceFlowPatch breakwaterPatch{};
+        breakwaterPatch.enableAstronomicalForcing = false;
+        breakwaterPatch.enableOpenBoundaryOceanWaves = true;
+        surfaceFlowPatch::initializeLocalSurfaceFlowPatch(breakwaterPatch, windySnapshot, oceanDirection, baseClock);
+        breakwaterPatch.oceanWaveForcing.significantWaveHeightMeters = 2.5;
+        breakwaterPatch.oceanWaveForcing.peakWavePeriodSeconds = 6.5;
+        breakwaterPatch.oceanWaveForcing.dominantWaveDirectionUnit = breakwaterPatch.eastAxisUnit;
+        breakwaterPatch.oceanWaveForcing.valid = true;
+
+        const std::uint32_t side = breakwaterPatch.gridSideCells;
+        for (std::uint32_t row = 0U; row < side; ++row) {
+            for (std::uint32_t column = 0U; column < side; ++column) {
+                const std::size_t cellIndex = static_cast<std::size_t>(row) * side + column;
+                const bool isRockBreakwater = (column >= 26U && column <= 30U && row >= 18U && row <= 45U);
+                auto& cell = breakwaterPatch.state.cells[cellIndex];
+                if (isRockBreakwater) {
+                    cell.bedElevationMeters = 5.0;
+                    cell.mobileDepthMeters = 0.0;
+                    cell.liquidMassFraction = 0.0;
+                } else {
+                    cell.bedElevationMeters = -1.2;
+                    cell.mobileDepthMeters = 1.2;
+                    cell.liquidMassFraction = 1.0;
+                }
+            }
+        }
+        auto calmBreakwaterSnapshot = surfaceFlowPatch::publishLocalSurfaceFlowSnapshot(breakwaterPatch);
+        const std::size_t windwardCellIndex = static_cast<std::size_t>(32U) * side + 24U;
+        const std::size_t leewardShadowCellIndex = static_cast<std::size_t>(32U) * side + 32U;
+        const std::size_t openBypassCellIndex = static_cast<std::size_t>(8U) * side + 32U;
+        const float calmCliffFoam = calmBreakwaterSnapshot->breakingFoamFraction[windwardCellIndex];
+
+        // Place a steep shallow-water surf bore crest on the windward side to verify wet-only breaking foam onset.
+        for (std::uint32_t row = 28U; row <= 36U; ++row) {
+            const std::size_t crestIndex = static_cast<std::size_t>(row) * side + 22U;
+            breakwaterPatch.state.cells[crestIndex].mobileDepthMeters += 0.65;
+        }
+        auto boreBreakwaterSnapshot = surfaceFlowPatch::publishLocalSurfaceFlowSnapshot(breakwaterPatch);
+        const std::size_t boreCrestIndex = static_cast<std::size_t>(32U) * side + 22U;
+        const float boreCrestFoam = boreBreakwaterSnapshot->breakingFoamFraction[boreCrestIndex];
+        const float shelteredLeewardFoam = boreBreakwaterSnapshot->breakingFoamFraction[leewardShadowCellIndex];
+
+        if (!calmBreakwaterSnapshot || !boreBreakwaterSnapshot ||
+            !(calmBreakwaterSnapshot->waveExposureFraction[windwardCellIndex] > 0.99f) ||
+            !(calmBreakwaterSnapshot->waveExposureFraction[leewardShadowCellIndex] < 0.05f) ||
+            !(calmBreakwaterSnapshot->waveExposureFraction[openBypassCellIndex] > 0.99f) || calmCliffFoam != 0.0f ||
+            !(boreCrestFoam > 0.50f) || shelteredLeewardFoam != 0.0f) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: breakwater shadow or shallow-water breaking foam failed "
+                         "(windward=%.4f leeward=%.4f bypass=%.4f calmCliffFoam=%.4f boreFoam=%.4f leewardFoam=%.4f)\n",
+                         calmBreakwaterSnapshot->waveExposureFraction[windwardCellIndex],
+                         calmBreakwaterSnapshot->waveExposureFraction[leewardShadowCellIndex],
+                         calmBreakwaterSnapshot->waveExposureFraction[openBypassCellIndex], calmCliffFoam,
+                         boreCrestFoam, shelteredLeewardFoam);
+            return false;
+        }
+    }
+
+    return true;
+}
+
 } // namespace
 
 bool checkUnifiedSurfaceRelief() {
@@ -4708,7 +5065,8 @@ bool checkUnifiedSurfaceRelief() {
            checkSolidifiedBasaltCrustInheritanceAndParity(**snapshot) && checkLiquidSeismicAndHotWorldBolidePhysics() &&
            checkBulkCrustPhaseAndRadiativeParity(**snapshot) && checkOceanAndSeaIceReliefAndLayerParity(**snapshot) &&
            checkSurfaceReliefOverlayAndNearestSeaIceParity(**snapshot) &&
-           checkTwoPassOceanWaterlineAndSeaIceDraft(**snapshot);
+           checkTwoPassOceanWaterlineAndSeaIceDraft(**snapshot) &&
+           checkObstacleAwareCoastalShallowWaterWaves(**snapshot);
 }
 
 } // namespace derivean::engine::test

@@ -107,7 +107,7 @@ namespace {
                                                     postInjectionTotalsScratch, workQueue);
         }
         applyCoupledDomainAstronomicalForcing(coupledTiles, layout, graph, coupledState, forcing,
-                                              tileConsumedDeferredBorderMasks, workQueue);
+                                              tileConsumedDeferredBorderMasks, workQueue, runningElapsedSeconds);
 
         auto hydrodynamicLedger = simulation::surfaceFlow::evolveSurfaceFlow(
             graph, coupledState, substepSeconds, hydrodynamicConfiguration, store.sharedWorkspace, {}, workQueue);

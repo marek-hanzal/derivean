@@ -21,9 +21,11 @@ ArchivedSurfaceFlowTileState archiveLocalSurfaceFlowPatch(const LocalSurfaceFlow
     archived.completedCanonicalSubsteps = patch.completedCanonicalSubsteps;
     archived.lastSimulationClock = patch.lastSimulationClock;
     archived.enableAstronomicalForcing = patch.enableAstronomicalForcing;
+    archived.enableOpenBoundaryOceanWaves = patch.enableOpenBoundaryOceanWaves;
     archived.fluidKind = patch.fluidKind;
     archived.impermeableBorderMask = patch.impermeableBorderMask;
     archived.lastAccessSequence = lastAccessSequence;
+    archived.oceanWaveForcing = patch.oceanWaveForcing;
     archived.cumulativeLedger = patch.cumulativeLedger;
 
     archived.cellBedElevationsMeters.resize(cellCount);
@@ -79,6 +81,7 @@ bool restoreArchivedSurfaceFlowTile(
     patch = {};
     patch.tileKey = archivedState.tileKey;
     patch.enableAstronomicalForcing = archivedState.enableAstronomicalForcing;
+    patch.enableOpenBoundaryOceanWaves = archivedState.enableOpenBoundaryOceanWaves;
     initializeLocalSurfaceFlowPatch(patch, planetSnapshot, canonicalCenter, baseClock, nullptr, 0U, false,
                                     populateBaseOverlay, sharedElevationSampler);
 
@@ -98,6 +101,7 @@ bool restoreArchivedSurfaceFlowTile(
 
     patch.fluidKind = archivedState.fluidKind;
     patch.impermeableBorderMask = archivedState.impermeableBorderMask;
+    patch.oceanWaveForcing = archivedState.oceanWaveForcing;
     if (archivedState.cellBaseMatteAlbedosRgb.size() == expectedCells) {
         patch.cellBaseMatteAlbedosRgb = archivedState.cellBaseMatteAlbedosRgb;
     }

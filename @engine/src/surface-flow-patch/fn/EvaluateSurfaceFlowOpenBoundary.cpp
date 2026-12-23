@@ -1,6 +1,7 @@
 #include "surface-flow-patch/fn/AdvanceSurfaceFlowMomentumOperators.hpp"
 
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
+#include "surface-flow-patch/fn/EvaluateSurfaceFlowOpenBoundaryWaves.hpp"
 #include "surface-flow/constant/SurfaceFlowConstants.hpp"
 
 #include <algorithm>
@@ -76,17 +77,31 @@ namespace {
     if (velocity.x == 0.0 && velocity.y == 0.0 && velocity.z == 0.0) {
         return 0.0;
     }
+    return cell.mobileDepthMeters *
+           computeCellOpenBoundaryOutwardProjection(patch, row, column, openSidesMask, velocity);
+}
 
+} // namespace
+
+double computeCellOpenBoundaryOutwardProjection(const LocalSurfaceFlowPatch& patch, std::uint32_t row,
+                                                std::uint32_t column, std::uint8_t openSidesMask,
+                                                glm::dvec3 tangentVector) noexcept {
+    if (!patch.sharedGraph || patch.gridSideCells < 2U || openSidesMask == 0U ||
+        patch.cellDirectionsUnit.size() != patch.state.cells.size()) {
+        return 0.0;
+    }
+    const std::uint32_t side = patch.gridSideCells;
+    const std::size_t cellIndex = static_cast<std::size_t>(row) * side + column;
     const auto& edges = patch.sharedGraph->edges;
     const glm::dvec3 cellDirection = patch.cellDirectionsUnit[cellIndex];
-    double weightedOutwardSpeed = 0.0;
+    double weightedOutwardProjection = 0.0;
     double totalOpenFaceLength = 0.0;
     const auto accumulateFace = [&](std::size_t neighborIndex, std::size_t edgeIndex) noexcept {
         const glm::dvec3 outwardChord = cellDirection - patch.cellDirectionsUnit[neighborIndex];
         const double chordLength = glm::length(outwardChord);
         const double faceLength = edges[edgeIndex].edgeLengthMeters;
         if (chordLength > 1.0e-15 && faceLength > 0.0) {
-            weightedOutwardSpeed += faceLength * glm::dot(velocity, outwardChord / chordLength);
+            weightedOutwardProjection += faceLength * glm::dot(tangentVector, outwardChord / chordLength);
             totalOpenFaceLength += faceLength;
         }
     };
@@ -102,10 +117,8 @@ namespace {
     if (row + 1U == side && (openSidesMask & 0x08U) != 0U) {
         accumulateFace(cellIndex - side, verticalInternalEdgeIndex(side - 2U, column, side));
     }
-    return totalOpenFaceLength > 0.0 ? (cell.mobileDepthMeters * (weightedOutwardSpeed / totalOpenFaceLength)) : 0.0;
+    return totalOpenFaceLength > 0.0 ? (weightedOutwardProjection / totalOpenFaceLength) : 0.0;
 }
-
-} // namespace
 
 double computeCellOpenBoundaryOutwardDischarge(const LocalSurfaceFlowPatch& patch, std::uint32_t row,
                                                std::uint32_t column, std::uint8_t openSidesMask) noexcept {
@@ -148,7 +161,7 @@ void applyCellOpenBoundaryCharacteristicWithDischarges(const LocalSurfaceFlowPat
                                                        std::uint32_t column, double openFaceLengthMeters,
                                                        double cellAreaSquareMeters,
                                                        simulation::surfaceFlow::SurfaceFlowCellState& cellInOut,
-                                                       std::uint8_t openSidesMask) noexcept {
+                                                       std::uint8_t openSidesMask, double elapsedSeconds) noexcept {
     const std::size_t cellIndex = static_cast<std::size_t>(row) * patch.gridSideCells + column;
     if (openSidesMask != 0U && openFaceLengthMeters > 0.0 && cellAreaSquareMeters > 0.0 &&
         cellInOut.gravityMetersPerSecondSquared > 0.0 &&
@@ -158,17 +171,23 @@ void applyCellOpenBoundaryCharacteristicWithDischarges(const LocalSurfaceFlowPat
         const double waveCelerity = std::sqrt(cellInOut.gravityMetersPerSecondSquared * cellInOut.mobileDepthMeters);
         const double maximumDischarge =
             defaultLocalFlowFlatherMaximumFroudeNumber * waveCelerity * cellInOut.mobileDepthMeters;
+        double externalWaveElevationMeters = 0.0;
+        double externalWaveOutwardDischarge = 0.0;
+        evaluateOpenBoundaryOceanWaveCharacteristic(patch, cellInOut, cellIndex, row, column, openSidesMask,
+                                                    elapsedSeconds, waveCelerity, externalWaveElevationMeters,
+                                                    externalWaveOutwardDischarge);
         const double interiorOutwardDischarge =
             std::clamp(computeOutwardDischargeFromSpan(patch, internalDischarges, row, column, openSidesMask),
                        -maximumDischarge, maximumDischarge);
         const double externalOutwardDischarge =
-            std::clamp(computeExternalDischargeForCell(patch, cellInOut, forcing, row, column, openSidesMask),
+            std::clamp(computeExternalDischargeForCell(patch, cellInOut, forcing, row, column, openSidesMask) +
+                           externalWaveOutwardDischarge,
                        -maximumDischarge, maximumDischarge);
         cellInOut.boundaryRelaxationRatePerSecond = 0.5 * (openFaceLengthMeters / cellAreaSquareMeters) * waveCelerity;
         cellInOut.boundaryPrescribedHeadMeters =
             patch.cellBaseElevationsMeters[cellIndex] +
-            cellInOut.tidalPotentialJoulesPerKilogram / cellInOut.gravityMetersPerSecondSquared -
-            (interiorOutwardDischarge + externalOutwardDischarge) / waveCelerity;
+            cellInOut.tidalPotentialJoulesPerKilogram / cellInOut.gravityMetersPerSecondSquared +
+            externalWaveElevationMeters - (interiorOutwardDischarge + externalOutwardDischarge) / waveCelerity;
     } else {
         cellInOut.boundaryRelaxationRatePerSecond = 0.0;
         cellInOut.boundaryPrescribedHeadMeters = patch.cellBaseElevationsMeters[cellIndex];
@@ -179,10 +198,10 @@ void applyCellOpenBoundaryCharacteristic(const LocalSurfaceFlowPatch& patch,
                                          const LocalAstronomicalTidalForcing& forcing, std::uint32_t row,
                                          std::uint32_t column, double openFaceLengthMeters, double cellAreaSquareMeters,
                                          simulation::surfaceFlow::SurfaceFlowCellState& cellInOut,
-                                         std::uint8_t openSidesMask) noexcept {
+                                         std::uint8_t openSidesMask, double elapsedSeconds) noexcept {
     applyCellOpenBoundaryCharacteristicWithDischarges(patch, patch.state.edgeUnitDischargesSquareMetersPerSecond,
                                                       forcing, row, column, openFaceLengthMeters, cellAreaSquareMeters,
-                                                      cellInOut, openSidesMask);
+                                                      cellInOut, openSidesMask, elapsedSeconds);
 }
 
 } // namespace derivean::engine::surfaceFlowPatch
