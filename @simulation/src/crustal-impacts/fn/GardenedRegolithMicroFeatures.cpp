@@ -55,9 +55,12 @@ void accumulateCubeSphereRegolithFeatureLayer(const CubeSphereFaceCoordinate& fa
         bool isBoulder = false;
         double centerU = 0.0;
         double centerV = 0.0;
-        double supportCells = 0.0;
-        double supportCellsSquared = 0.0;
-        double inverseSupportCells = 0.0;
+        double basisAlongUMeters = 0.0;
+        double basisVAlongUMeters = 0.0;
+        double basisVPerpendicularMeters = 0.0;
+        double supportRadiusMeters = 0.0;
+        double supportRadiusMetersSquared = 0.0;
+        double inverseSupportRadiusMeters = 0.0;
         double coreFraction = 0.0;
         double actualDiameterMeters = 0.0;
         std::uint64_t hashThird = 0U;
@@ -93,26 +96,55 @@ void accumulateCubeSphereRegolithFeatureLayer(const CubeSphereFaceCoordinate& fa
             const std::uint64_t hashSecond = advanceDeterministicImpactHash(hashFirst);
             const double centerU = 0.28 + 0.44 * hashToUnitOpenClosedDouble(hashFirst);
             const double centerV = 0.28 + 0.44 * hashToUnitOpenClosedDouble(hashSecond);
-            const double maximumSafeSupport = 0.94 * std::min({centerU, 1.0 - centerU, centerV, 1.0 - centerV});
-            if (maximumSafeSupport > 1.0e-6) {
+
+            // Exact equiangular cubed-sphere Riemannian tangent metric (Putman & Lin 2007, §3.1) at (centerU, centerV):
+            // removes both the sqrt(2) edge foreshortening and sqrt(3) 60-degree corner skew so every micro-crater and
+            // boulder is strictly isotropic on the sphere while clamping support strictly inside the inscribed cell
+            // margins (exact C^1 zero edges).
+            const double inverseResolution = 1.0 / static_cast<double>(gridResolution);
+            const double faceCenterU =
+                -1.0 + 2.0 * (static_cast<double>(tileCoordinate.tileX) + centerU) * inverseResolution;
+            const double faceCenterV =
+                -1.0 + 2.0 * (static_cast<double>(tileCoordinate.tileY) + centerV) * inverseResolution;
+            constexpr double quarterPi = 0.25 * std::numbers::pi;
+            const double tangentU = std::tan(quarterPi * faceCenterU);
+            const double tangentV = std::tan(quarterPi * faceCenterV);
+            const double secantSquaredU = 1.0 + tangentU * tangentU;
+            const double secantSquaredV = 1.0 + tangentV * tangentV;
+            const double metricDenominator = 1.0 + tangentU * tangentU + tangentV * tangentV;
+            const double inverseDenominator = 1.0 / metricDenominator;
+            const double secantV = std::sqrt(secantSquaredV);
+            const double basisAlongUMeters = actualCellWidthMeters * secantSquaredU * secantV * inverseDenominator;
+            const double basisVAlongUMeters =
+                -actualCellWidthMeters * secantV * tangentU * tangentV * inverseDenominator;
+            const double basisVPerpendicularMeters =
+                actualCellWidthMeters * std::sqrt(secantSquaredV * inverseDenominator);
+            const double marginUMeters = std::min(centerU, 1.0 - centerU) * actualCellWidthMeters *
+                                         std::sqrt(secantSquaredU * inverseDenominator);
+            const double marginVMeters = std::min(centerV, 1.0 - centerV) * basisVPerpendicularMeters;
+            const double maximumSafeSupportMeters = 0.94 * std::min(marginUMeters, marginVMeters);
+            if (maximumSafeSupportMeters > 1.0e-6) {
                 const std::uint64_t hashThird = advanceDeterministicImpactHash(hashSecond);
                 const bool isBoulder = hashToUnitOpenClosedDouble(hashThird) < boulderProbability;
                 const double sizeDraw = hashToUnitOpenClosedDouble(advanceDeterministicImpactHash(hashThird));
                 const double featureDiameterMeters =
                     minimumDiameterMeters + (maximumDiameterMeters - minimumDiameterMeters) * std::pow(sizeDraw, 1.45);
                 const double coreFraction = isBoulder ? 0.44 : 0.50;
-                const double targetSupport = (0.5 * featureDiameterMeters / actualCellWidthMeters) / coreFraction;
-                const double supportCells = std::min(targetSupport, maximumSafeSupport);
-                if (supportCells > 1.0e-6) {
+                const double targetSupportMeters = (0.5 * featureDiameterMeters) / coreFraction;
+                const double supportRadiusMeters = std::min(targetSupportMeters, maximumSafeSupportMeters);
+                if (supportRadiusMeters > 1.0e-6) {
                     cellCache.occupied = true;
                     cellCache.isBoulder = isBoulder;
                     cellCache.centerU = centerU;
                     cellCache.centerV = centerV;
-                    cellCache.supportCells = supportCells;
-                    cellCache.supportCellsSquared = supportCells * supportCells;
-                    cellCache.inverseSupportCells = 1.0 / supportCells;
+                    cellCache.basisAlongUMeters = basisAlongUMeters;
+                    cellCache.basisVAlongUMeters = basisVAlongUMeters;
+                    cellCache.basisVPerpendicularMeters = basisVPerpendicularMeters;
+                    cellCache.supportRadiusMeters = supportRadiusMeters;
+                    cellCache.supportRadiusMetersSquared = supportRadiusMeters * supportRadiusMeters;
+                    cellCache.inverseSupportRadiusMeters = 1.0 / supportRadiusMeters;
                     cellCache.coreFraction = coreFraction;
-                    cellCache.actualDiameterMeters = 2.0 * coreFraction * supportCells * actualCellWidthMeters;
+                    cellCache.actualDiameterMeters = 2.0 * coreFraction * supportRadiusMeters;
                     cellCache.hashThird = hashThird;
                 }
             }
@@ -124,17 +156,20 @@ void accumulateCubeSphereRegolithFeatureLayer(const CubeSphereFaceCoordinate& fa
     }
     const double deltaU = tileCoordinate.localFractionX - cellCache.centerU;
     const double deltaV = tileCoordinate.localFractionY - cellCache.centerV;
-    const double cellOffsetSquared = deltaU * deltaU + deltaV * deltaV;
-    if (!(cellOffsetSquared < cellCache.supportCellsSquared)) {
+    const double tangentOffsetXMeters = cellCache.basisAlongUMeters * deltaU + cellCache.basisVAlongUMeters * deltaV;
+    const double tangentOffsetYMeters = cellCache.basisVPerpendicularMeters * deltaV;
+    const double radialDistanceMetersSquared =
+        tangentOffsetXMeters * tangentOffsetXMeters + tangentOffsetYMeters * tangentOffsetYMeters;
+    if (!(radialDistanceMetersSquared < cellCache.supportRadiusMetersSquared)) {
         return;
     }
 
     if (cellCache.isBoulder) {
         double blockHeightFactor = 0.0;
         double rockInterior = 0.0;
-        evaluateAngularCleavedBlockKernel(deltaU * cellCache.inverseSupportCells,
-                                          deltaV * cellCache.inverseSupportCells, cellCache.coreFraction,
-                                          cellCache.hashThird, blockHeightFactor, rockInterior);
+        evaluateAngularCleavedBlockKernel(tangentOffsetXMeters * cellCache.inverseSupportRadiusMeters,
+                                          tangentOffsetYMeters * cellCache.inverseSupportRadiusMeters,
+                                          cellCache.coreFraction, cellCache.hashThird, blockHeightFactor, rockInterior);
         if (blockHeightFactor == 0.0 && rockInterior == 0.0) {
             return;
         }
@@ -147,7 +182,7 @@ void accumulateCubeSphereRegolithFeatureLayer(const CubeSphereFaceCoordinate& fa
         return;
     }
 
-    const double distanceSquared = cellOffsetSquared / cellCache.supportCellsSquared;
+    const double distanceSquared = radialDistanceMetersSquared / cellCache.supportRadiusMetersSquared;
     if (!(distanceSquared < 1.0)) {
         return;
     }
