@@ -1,5 +1,7 @@
 #include "planet-surface/fn/ComputeSurfaceChunkCullingBounds.hpp"
 
+#include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
+#include "surface-chunk-cache/fn/BuildTranslucentWaterChunkOverlay.hpp"
 #include "surface-chunk-cache/fn/CheckHighSpeedSurfaceFlight.hpp"
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
@@ -146,7 +148,15 @@ SurfaceChunkCullingBounds computeChunkStaticCullingBounds(
             hasRegionalRelief ? std::clamp(0.45 * edge, 48.0, 1'200.0) : smoothInteriorFloor;
         const double verticalMargin =
             std::max(interiorReliefPadding, 0.25 * (localMaximum - localMinimum)) + gapPadding;
-        chunkMinimumElevation = std::max(globalMinimumElevation, localMinimum - verticalMargin);
+        // Pass 1 translucent water chunks (<= 32 m) lower open-water seabeds down to -64 m below waterline and emit
+        // submerged sea-ice keels; extend downward bounds so grazing views from sea-ice floes never frustum-cull them.
+        const double translucentSeabedPadding =
+            (planetary->hasAuthoritativeSurfaceWater &&
+             static_cast<float>(chunk.edgeMeters) <= maximumTranslucentWaterChunkMeters)
+                ? (maximumOpaqueSeabedDepthBelowWaterMeters + 4.0)
+                : 0.0;
+        const double downwardVerticalMargin = std::max(verticalMargin, translucentSeabedPadding);
+        chunkMinimumElevation = std::max(globalMinimumElevation, localMinimum - downwardVerticalMargin);
         chunkMaximumElevation = std::min(globalMaximumElevation, localMaximum + verticalMargin);
     }
 

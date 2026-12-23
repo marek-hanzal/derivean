@@ -43,17 +43,24 @@ float4 fragmentMain(DynamicSurfaceVoxelVertexOutput input) : SV_Target {
             uniforms.chartSouthWorldAndReserved.xyz, planetRadiusMeters, voxelAltitudeMeters,
             uniforms.atmosphericOptics);
     }
+    const float atmospherePressureScale = uniforms.solarIrradianceAndLightingOptions.z;
     float3 directMoonIrradiance = float3(0.0, 0.0, 0.0);
     const float lunarIrradianceScale = uniforms.localMoonDirectionAndIrradianceScale.w;
     if (daylightEnabled && lunarIrradianceScale > 1.0e-5) {
-        const float3 moonDirection = normalize(uniforms.localMoonDirectionAndIrradianceScale.xyz);
-        const float moonHorizon = smoothstep(-0.02, 0.04, dot(radialUp, moonDirection));
-        const float moonlight = moonHorizon * saturate(dot(surfaceNormal, moonDirection));
-        directMoonIrradiance = directLunarLightTint * (moonlight * lunarIrradianceScale);
+        const float moonDirectionLength = length(uniforms.localMoonDirectionAndIrradianceScale.xyz);
+        if (moonDirectionLength > 1.0e-5) {
+            const float3 moonDirection = uniforms.localMoonDirectionAndIrradianceScale.xyz / moonDirectionLength;
+            const float moonHorizon = smoothstep(-0.02, 0.04, dot(radialUp, moonDirection));
+            const float moonFacing = saturate(dot(surfaceNormal, moonDirection));
+            directMoonIrradiance = evaluateSurfaceDirectMoonIrradianceOverPi(
+                voxelWorldMeters, moonDirection, planetRadiusMeters, uniforms.solarIrradianceAndLightingOptions.w,
+                atmospherePressureScale, uniforms.atmosphericOptics, directLunarLightTint, moonHorizon,
+                lunarIrradianceScale
+            ) * moonFacing;
+        }
     }
 
     const float upwardFacing = 0.5 + 0.5 * dot(surfaceNormal, radialUp);
-    const float atmospherePressureScale = uniforms.solarIrradianceAndLightingOptions.z;
     const float solarElevationFactor = smoothstep(-0.14, 0.22, dot(radialUp, sunDirection)) * solarEclipseVisibility;
     const float atmosphericPresence = smoothstep(0.0, 0.25, atmospherePressureScale);
     const float atmosphericWhiteFloorScale =

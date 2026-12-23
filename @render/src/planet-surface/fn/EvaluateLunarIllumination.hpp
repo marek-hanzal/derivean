@@ -57,13 +57,16 @@ namespace derivean::render::world {
 
     const double radiusOverDistance = simulation::astronomy::lunarMeanRadiusMeters / moonDistanceMeters;
     const double eclipseAttenuation = skyLayout.solarDiscAndEclipseModes.z > 0.5f ? 0.02 : 1.0;
-    const double physicalSolarRatio = lunarVisualGeometricAlbedo * radiusOverDistance * radiusOverDistance *
-                                      moonSolarScale * lambertianPhaseIntegral * eclipseAttenuation;
-    // Square-root mesopic dark adaptation preserves exact phase/distance monotonicity from modern 60.3 R_Earth
-    // (~0.048 soft silver moonlight) up to close Hadean 4.5 R_Earth (~0.38 bright lunar twilight) without clipping.
-    const double lunarDisplayIrradiance =
-        std::min(maximumLunarDisplayIrradiance,
-                 modernFullMoonDisplayIrradiance * std::sqrt(physicalSolarRatio / modernFullMoonPhysicalSolarRatio));
+    const double fullMoonPhysicalSolarRatio =
+        lunarVisualGeometricAlbedo * radiusOverDistance * radiusOverDistance * moonSolarScale;
+    // Apply square-root mesopic dark adaptation strictly to the orbital distance and solar-scale full-Moon flux ratio
+    // so modern 60.3 R_Earth (~0.048 soft silver moonlight) and close Hadean 4.5 R_Earth (<= 0.42 bright lunar
+    // twilight) stay well-exposed, while phase integral and eclipse attenuation remain strictly linear (a 5% crescent
+    // is ~5% as bright as full Moon, and a total lunar eclipse is ~2% as bright).
+    const double fullMoonDisplayIrradiance = std::min(
+        maximumLunarDisplayIrradiance,
+        modernFullMoonDisplayIrradiance * std::sqrt(fullMoonPhysicalSolarRatio / modernFullMoonPhysicalSolarRatio));
+    const double lunarDisplayIrradiance = fullMoonDisplayIrradiance * lambertianPhaseIntegral * eclipseAttenuation;
 
     const glm::dvec3 localMoon{
         glm::dot(worldMoonUnit, explorer.east),

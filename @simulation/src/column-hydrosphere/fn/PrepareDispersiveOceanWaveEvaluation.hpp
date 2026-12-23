@@ -82,7 +82,11 @@ struct PreparedDispersiveOceanWaveState {
     prepared.effectiveSignificantHeightMeters = effectiveSignificantHeightMeters;
     prepared.swellRootVarianceMeters = swellRootVarianceMeters;
     prepared.chopRootVarianceMeters = chopRootVarianceMeters;
-    prepared.scaledElapsedTimeRootMeters = transfer.rootSurfaceGravity * query.elapsedSeconds;
+    // Exact linear Airy (1845) shallow-water dispersion slowing sqrt(tanh(k_p * d)): bit-exact 1.0 in deep water
+    // (k_p * d >> 1) and converges to c = sqrt(g * d) in shallow water (k_p * d << 1).
+    const double shallowDispersionFactor =
+        std::sqrt(std::tanh(std::max(transfer.peakWavenumberRadiansPerMeter * depthMeters, 1.0e-4)));
+    prepared.scaledElapsedTimeRootMeters = transfer.rootSurfaceGravity * shallowDispersionFactor * query.elapsedSeconds;
     prepared.boundedStokesSteepnessCoefficient = boundedStokesSteepnessCoefficient;
     prepared.transfer = transfer;
     prepared.faceSet = faceSet;
