@@ -1,7 +1,6 @@
 #pragma once
 
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
-#include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "surface-relief/schema/OceanAndSeaIceSurfaceDecomposition.hpp"
 #include "surface-relief/schema/SurfaceHydrosphereReliefFields.hpp"
 
@@ -138,10 +137,8 @@ inline void populateNearestCellOceanWindWaveDecomposition(
     const double clampedIceFraction = std::clamp(localIceFraction, 0.0, 1.0);
     decompositionInOut.seaIceConcentrationFraction = static_cast<float>(clampedIceFraction);
     if (clampedIceFraction > 1.0e-4 && hydrosphere.cellSeaIceThicknessMeters.size() == cellCount) {
-        const double maximumFloatingThicknessMeters =
-            std::max(0.0, decompositionInOut.effectiveWaterDepthMeters) /
-            (simulation::columnHydrosphere::seaIceDensityKilogramsPerCubicMeter /
-             simulation::planetColumns::referenceWaterDensityKilogramsPerCubicMeter);
+        const double maximumFloatingThicknessMeters = std::max(0.0, decompositionInOut.effectiveWaterDepthMeters) /
+                                                      simulation::columnHydrosphere::archimedesSeaIceDraftRatio;
         const double cellMeanThicknessMeters =
             std::max(0.0, static_cast<double>(hydrosphere.cellSeaIceThicknessMeters[cellIndex]));
         decompositionInOut.seaIceThicknessMeters = static_cast<float>(
