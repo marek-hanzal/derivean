@@ -1,0 +1,76 @@
+#pragma once
+
+#include "surface-chunk-cache/fn/BuildTranslucentWaterChunkOverlay.hpp"
+#include "surface-chunk-cache/fn/SampleDynamicFlowCell.hpp"
+#include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
+
+#include <algorithm>
+#include <cstddef>
+
+namespace derivean::render::world::detail {
+
+[[nodiscard]] inline double resolveTemplateOuterBulkTemperatureKelvin(const DynamicFlowCellTemplate& cellTemplate,
+                                                                      float fallbackTemperatureKelvin) noexcept {
+    return cellTemplate.baseMoltenBulkTemperatureKelvin > 0.0f
+               ? static_cast<double>(cellTemplate.baseMoltenBulkTemperatureKelvin)
+               : static_cast<double>(fallbackTemperatureKelvin);
+}
+
+[[nodiscard]] inline TranslucentWaterSample makeOuterDynamicWaterSample(
+    const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow, const DynamicFlowCellTemplate& cellTemplate,
+    float resolvedTemperatureKelvin) noexcept {
+    if (localFlow.fluidKind != engine::surfaceExplorer::SurfaceFlowFluidKind::Water) {
+        return {};
+    }
+    return makeTranslucentWaterSampleFromDecomposition(cellTemplate.oceanSurfaceDecomposition,
+                                                       cellTemplate.baseElevationMeters, resolvedTemperatureKelvin,
+                                                       cellTemplate.baseMatteAlbedoRgb, 0.0f);
+}
+
+[[nodiscard]] inline TranslucentWaterSample makeBlendedDynamicWaterSample(
+    const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow, const DynamicFlowCellTemplate& cellTemplate,
+    double effectiveBlendDouble, float blendedMobileDepthMeters, double pureLiquidWaterElevationMeters,
+    float waterTemperatureKelvin, double appliedFreeboardMeters, double appliedDraftMeters, float effectiveSeaIceBlend,
+    float breakingFoamFraction) noexcept {
+    if (localFlow.fluidKind != engine::surfaceExplorer::SurfaceFlowFluidKind::Water) {
+        return {};
+    }
+    const auto& ocean = cellTemplate.oceanSurfaceDecomposition;
+    const double dynamicWaterDepthMeters =
+        resolveDynamicWaterDepthMeters(localFlow, ocean, effectiveBlendDouble, blendedMobileDepthMeters);
+    const bool hasWater = dynamicWaterDepthMeters > 0.0;
+    const double solidBedElevationMeters =
+        ocean.hasWater ? ocean.solidBedElevationMeters : cellTemplate.baseElevationMeters;
+    const glm::vec3 dryBedAlbedoRgb = ocean.hasWater ? ocean.dryBedAlbedoRgb : cellTemplate.baseMatteAlbedoRgb;
+    const double resolvedLiquidElevation =
+        hasWater ? pureLiquidWaterElevationMeters
+                 : (ocean.hasNearbyWaterSurface ? ocean.waterSurfaceReferenceElevationMeters
+                                                : pureLiquidWaterElevationMeters);
+    return TranslucentWaterSample{
+        .solidBedElevationMeters = solidBedElevationMeters,
+        .liquidWaterElevationMeters = resolvedLiquidElevation,
+        .waterDepthMeters = hasWater ? dynamicWaterDepthMeters : 0.0,
+        .seaIceFreeboardDeltaMeters = hasWater ? std::max(0.0, appliedFreeboardMeters) : 0.0,
+        .seaIceDraftMeters = hasWater ? std::max(0.0, appliedDraftMeters) : 0.0,
+        .effectiveSeaIceBlend = hasWater ? std::clamp(effectiveSeaIceBlend, 0.0f, 1.0f) : 0.0f,
+        .breakingFoamFraction = hasWater ? std::clamp(breakingFoamFraction, 0.0f, 1.0f) : 0.0f,
+        .waterTemperatureKelvin = waterTemperatureKelvin,
+        .seabedWetnessFraction = ocean.hasWater ? ocean.seabedWetnessFraction : 1.0f,
+        .dryBedAlbedoRgb = dryBedAlbedoRgb,
+        .seaIceSurfaceAlbedoRgb = ocean.seaIceSurfaceAlbedoRgb,
+        .hasWater = hasWater,
+        .hasNearbyWaterSurface = hasWater || ocean.hasNearbyWaterSurface,
+    };
+}
+
+[[nodiscard]] inline engine::surfaceExplorer::BlendedShorelineOverlayAttributes sampleFlowTemplateAttributes(
+    const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow, const DynamicFlowCellTemplate& cellTemplate,
+    double& patchElevationOut) noexcept {
+    const std::size_t stride = localFlow.gridSideCells;
+    const std::size_t southWestIndex = cellTemplate.southWestIndex;
+    return engine::surfaceExplorer::sampleLocalFlowGridAttributes(
+        localFlow, southWestIndex, southWestIndex + 1U, southWestIndex + stride, southWestIndex + stride + 1U,
+        static_cast<double>(cellTemplate.weightEast), static_cast<double>(cellTemplate.weightSouth), patchElevationOut);
+}
+
+} // namespace derivean::render::world::detail

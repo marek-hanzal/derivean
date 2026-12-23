@@ -31,6 +31,11 @@ inline constexpr std::size_t mixedSurfaceChunkDrawWords =
 inline constexpr std::size_t heightfieldStageWords =
     heightfieldPaddedElevationWords + 2U * heightfieldVertexAttributeWords;
 inline constexpr std::size_t heightfieldSurfaceChunkDrawWords = 2U + 2U * heightfieldStageWords;
+// Word 0: chunk header (west, north, edge, encodedEdgeFlags).
+// Words 1..91: 19x19 padded pure continuous liquid waterSurfaceElevationMeters.
+// Words 92..164: 17x17 safe-float packed water attributes (PackWaterSurfaceAttributes.hpp).
+inline constexpr std::size_t waterSurfaceChunkDrawWords =
+    1U + heightfieldPaddedElevationWords + heightfieldVertexAttributeWords;
 static_assert(heightfieldVerticesPerSide == 17U);
 static_assert(heightfieldPaddedVerticesPerSide == 19U);
 static_assert(heightfieldVertexAttributeWords == 73U);
@@ -38,8 +43,12 @@ static_assert(heightfieldPaddedElevationWords == 91U);
 static_assert(mixedSurfaceChunkDrawWords == 284U);
 static_assert(heightfieldStageWords == 237U);
 static_assert(heightfieldSurfaceChunkDrawWords == 476U);
+static_assert(waterSurfaceChunkDrawWords == 165U);
 // Only the finest chunk level renders discrete voxels; every coarser level renders a continuous stitched heightfield.
 inline constexpr float continuousHeightfieldMinimumChunkMeters =
     static_cast<float>(2 * engine::surfaceExplorer::smallestSurfaceChunkMeters);
+// Chunks <= 32 m emit two-pass opaque seabed / sea-ice keels + pure continuous translucent water overlays;
+// chunks >= 64 m render combined water in Pass 1 identically to Phase 1.
+inline constexpr float maximumTranslucentWaterChunkMeters = 32.0f;
 
 } // namespace derivean::render::world

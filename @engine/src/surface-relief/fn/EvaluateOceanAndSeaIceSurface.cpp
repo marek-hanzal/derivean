@@ -80,27 +80,18 @@ void applyOceanAndSeaIceSurfaceOverlay(const SurfaceHydrosphereReliefFields& hyd
     const bool elevationOnly = (matteAlbedoRgbInOut == nullptr);
     const double localWaterSurfaceElevationMeters = weightedWaterSurfaceElevation / wetWeightSum;
     const double rawWaterDepthMeters = localWaterSurfaceElevationMeters - elevationMetersInOut;
-    if (elevationOnly && !(rawWaterDepthMeters > 0.0)) {
+    if (elevationOnly && decompositionOut == nullptr && !(rawWaterDepthMeters > 0.0)) {
         return;
     }
 
-    // Continuous barycentric domain weight across shared Delaunay edges (zero vertical water walls or dry-pit leaks).
-    double dryBelowWaterWeight = 0.0;
-    for (std::size_t corner = 0U; corner < 3U; ++corner) {
-        const std::uint32_t cellIndex = vertexCellIndices[corner];
-        if (!(hydrosphere.cellWaterDepthMeters[cellIndex] > 0.0f)) {
-            const double submergenceMeters =
-                localWaterSurfaceElevationMeters - hydrosphere.cellWaterSurfaceElevationMeters[cellIndex];
-            if (submergenceMeters > 0.0) {
-                dryBelowWaterWeight +=
-                    std::max(0.0, barycentricWeights[corner]) * magmaCrustSmoothRamp(submergenceMeters, 0.0, 1.0);
-            }
-        }
-    }
-    const double wetDomainWeight =
-        magmaCrustSmoothRamp(wetWeightSum, 0.0, 0.02) * (1.0 - magmaCrustSmoothRamp(dryBelowWaterWeight, 0.20, 0.50));
+    const double wetDomainWeight = computeHydrosphereWetDomainWeight(hydrosphere, vertexCellIndices, barycentricWeights,
+                                                                     wetWeightSum, localWaterSurfaceElevationMeters);
     if (!(wetDomainWeight > 0.0)) {
         return;
+    }
+    if (decompositionOut != nullptr) {
+        decompositionOut->waterSurfaceReferenceElevationMeters = localWaterSurfaceElevationMeters;
+        decompositionOut->hasNearbyWaterSurface = true;
     }
     const double wetCornerIceFraction = hasIceData ? std::clamp(weightedIceFraction / wetWeightSum, 0.0, 1.0) : 0.0;
     const double localIceFraction = wetCornerIceFraction * wetDomainWeight;
@@ -121,6 +112,8 @@ void applyOceanAndSeaIceSurfaceOverlay(const SurfaceHydrosphereReliefFields& hyd
     elevationMetersInOut += effectiveWaterDepthMeters;
     if (decompositionOut != nullptr) {
         decompositionOut->effectiveWaterDepthMeters = effectiveWaterDepthMeters;
+        decompositionOut->waterSurfaceReferenceElevationMeters =
+            decompositionOut->solidBedElevationMeters + effectiveWaterDepthMeters;
         decompositionOut->seabedWetnessFraction = static_cast<float>(seabedWetnessFraction);
         decompositionOut->hasWater = true;
         populateOceanWindWaveDecomposition(hydrosphere, vertexCellIndices, barycentricWeights, wetWeightSum,
@@ -224,9 +217,15 @@ void applyOceanAndSeaIceSurfaceOverlay(const SurfaceHydrosphereReliefFields& hyd
         combinedFloeCoverage > 1.0e-5 ? (combinedSurfaceRoughness / combinedFloeCoverage) : 0.0;
     const double freeboardDeltaMeters = archimedesFreeboardMeters * floePresence *
                                         std::clamp(1.0 + meanRoughness + 0.42 * activePressureRidge, 0.70, 1.45);
+    const double floeDraftMeters =
+        std::min(inFloeIceThicknessMeters * simulation::columnHydrosphere::archimedesSeaIceDraftRatio * floePresence *
+                     shorelineIceTaper * iceMarginTaper,
+                 effectiveWaterDepthMeters);
     elevationMetersInOut += freeboardDeltaMeters;
     if (decompositionOut != nullptr) {
         decompositionOut->seaIceFreeboardDeltaMeters = freeboardDeltaMeters;
+        decompositionOut->seaIceDraftMeters = floeDraftMeters;
+        decompositionOut->seaIceBlendWeight = static_cast<float>(floePresence * iceMarginTaper);
         decompositionOut->seaIceConcentrationFraction = static_cast<float>(localIceFraction);
         decompositionOut->seaIceThicknessMeters = static_cast<float>(inFloeIceThicknessMeters);
         decompositionOut->effectiveFloeDiameterMeters =

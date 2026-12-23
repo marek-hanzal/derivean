@@ -61,7 +61,8 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
                                     const engine::surfaceExplorer::SurfaceRelief& relief,
                                     const engine::surfaceExplorer::PlanetarySurfaceRelief& planetary,
                                     const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
-                                    bool usesLocalFlow, const ChunkMagmaCrustContext* magmaCrustOverride = nullptr);
+                                    bool usesLocalFlow, const ChunkMagmaCrustContext* magmaCrustOverride = nullptr,
+                                    bool separateTranslucentWater = false);
 
 void appendHeightfieldSeamSkirt(
     std::vector<glm::vec4>& wallWords, glm::vec4 chunk, const SurfaceBorderSideDescriptor& descriptor,

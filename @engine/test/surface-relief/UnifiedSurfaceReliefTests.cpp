@@ -4548,6 +4548,122 @@ bool checkSurfaceReliefOverlayAndNearestSeaIceParity(const planetRun::Snapshot& 
     return true;
 }
 
+bool checkTwoPassOceanWaterlineAndSeaIceDraft(const planetRun::Snapshot& baseSnapshot) {
+    const double safeRadiusMeters = baseSnapshot.reference.meanSurfaceRadiusMeters;
+    const std::array<std::uint32_t, 3U> uniformVertices{0U, 1U, 2U};
+    const std::array<double, 3U> uniformWeights{1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0};
+
+    // 1. Deep polar sea-ice floe: seaIceDraftMeters matches Archimedes ratio rho_ice / rho_sw (~8.46x unridged
+    // freeboard), waterSurfaceReferenceElevationMeters stays strictly at the pure liquid equilibrium waterline
+    // (0.0 m, zero freeboard contamination), and shallow water clamps seaIceDraftMeters <= effectiveWaterDepthMeters.
+    constexpr double deepWaterDepthMeters = 2700.0;
+    constexpr double inFloeThicknessMeters = 2.0;
+    constexpr double seaIceFraction = 0.85;
+    surfaceExplorer::SurfaceHydrosphereReliefFields deepPolarFields{};
+    deepPolarFields.cellWaterDepthMeters = {static_cast<float>(deepWaterDepthMeters),
+                                            static_cast<float>(deepWaterDepthMeters),
+                                            static_cast<float>(deepWaterDepthMeters)};
+    deepPolarFields.cellWaterSurfaceElevationMeters = {0.0, 0.0, 0.0};
+    deepPolarFields.cellSurfaceIceFraction = {static_cast<float>(seaIceFraction), static_cast<float>(seaIceFraction),
+                                              static_cast<float>(seaIceFraction)};
+    deepPolarFields.cellSeaIceThicknessMeters = {static_cast<float>(seaIceFraction * inFloeThicknessMeters),
+                                                 static_cast<float>(seaIceFraction * inFloeThicknessMeters),
+                                                 static_cast<float>(seaIceFraction * inFloeThicknessMeters)};
+    constexpr double expectedArchimedesDraftMeters =
+        inFloeThicknessMeters * simulation::columnHydrosphere::archimedesSeaIceDraftRatio;
+    constexpr double expectedDraftToBaseFreeboardRatio = simulation::columnHydrosphere::archimedesSeaIceDraftRatio /
+                                                         simulation::columnHydrosphere::archimedesSeaIceFreeboardRatio;
+    bool foundFullInteriorFloe = false;
+    bool waterlineRemainedPureLiquid = true;
+    for (int probeIndex = 0; probeIndex < 64; ++probeIndex) {
+        const double eastMeters = static_cast<double>(probeIndex) * 4.5;
+        const glm::dvec3 sampleDirection = glm::normalize(glm::dvec3{1.0, eastMeters / safeRadiusMeters, 0.0});
+        double fullElevationMeters = -deepWaterDepthMeters;
+        glm::vec3 sampleAlbedo{0.10f, 0.09f, 0.08f};
+        surfaceExplorer::OceanAndSeaIceSurfaceDecomposition decomposition{};
+        surfaceExplorer::applyOceanAndSeaIceSurfaceOverlay(deepPolarFields, uniformVertices, uniformWeights,
+                                                           sampleDirection, safeRadiusMeters, 42U, 260.0,
+                                                           fullElevationMeters, &sampleAlbedo, 0.25, &decomposition);
+        if (!decomposition.hasWater || !decomposition.hasNearbyWaterSurface ||
+            std::abs(decomposition.waterSurfaceReferenceElevationMeters) > 1.0e-12) {
+            waterlineRemainedPureLiquid = false;
+        }
+        if (decomposition.seaIceBlendWeight > 0.99f && decomposition.seaIceFreeboardDeltaMeters > 0.15) {
+            const double draftError = std::abs(decomposition.seaIceDraftMeters - expectedArchimedesDraftMeters);
+            const double draftToFreeboardRatio =
+                decomposition.seaIceDraftMeters / decomposition.seaIceFreeboardDeltaMeters;
+            if (draftError < 1.0e-3 && draftToFreeboardRatio >= expectedDraftToBaseFreeboardRatio / 1.46 &&
+                draftToFreeboardRatio <= expectedDraftToBaseFreeboardRatio / 0.69) {
+                foundFullInteriorFloe = true;
+            }
+        }
+    }
+
+    constexpr double shallowDepthMeters = 0.60;
+    surfaceExplorer::SurfaceHydrosphereReliefFields shallowIceFields = deepPolarFields;
+    shallowIceFields.cellWaterDepthMeters = {static_cast<float>(shallowDepthMeters),
+                                             static_cast<float>(shallowDepthMeters),
+                                             static_cast<float>(shallowDepthMeters)};
+    bool shallowDraftClamped = true;
+    bool foundShallowIceFloe = false;
+    for (int probeIndex = 0; probeIndex < 64; ++probeIndex) {
+        const double eastMeters = static_cast<double>(probeIndex) * 4.5;
+        const glm::dvec3 sampleDirection = glm::normalize(glm::dvec3{1.0, eastMeters / safeRadiusMeters, 0.0});
+        double shallowElevationMeters = -shallowDepthMeters;
+        surfaceExplorer::OceanAndSeaIceSurfaceDecomposition shallowDecomposition{};
+        surfaceExplorer::applyOceanAndSeaIceSurfaceOverlay(
+            shallowIceFields, uniformVertices, uniformWeights, sampleDirection, safeRadiusMeters, 42U, 260.0,
+            shallowElevationMeters, nullptr, 0.25, &shallowDecomposition);
+        if (shallowDecomposition.seaIceDraftMeters > shallowDecomposition.effectiveWaterDepthMeters + 1.0e-12) {
+            shallowDraftClamped = false;
+        }
+        if (shallowDecomposition.seaIceBlendWeight > 0.99f &&
+            std::abs(shallowDecomposition.seaIceDraftMeters - shallowDepthMeters) < 1.0e-3) {
+            foundShallowIceFloe = true;
+        }
+    }
+
+    // 2. Dry coastal beach cell adjacent to water (wetWeightSum > 0, wetDomainWeight > 0, rawWaterDepthMeters <= 0):
+    // must populate waterSurfaceReferenceElevationMeters and hasNearbyWaterSurface for BOTH full and elevationOnly
+    // queries without altering the dry beach elevation.
+    surfaceExplorer::SurfaceHydrosphereReliefFields coastalFields{};
+    coastalFields.cellWaterDepthMeters = {100.0f, 0.0f, 0.0f};
+    coastalFields.cellWaterSurfaceElevationMeters = {12.5, 25.0, 25.0};
+    const std::array<double, 3U> coastalWeights{0.40, 0.30, 0.30};
+    double dryBeachElevationFull = 18.0;
+    glm::vec3 dryBeachAlbedo{0.18f, 0.16f, 0.14f};
+    surfaceExplorer::OceanAndSeaIceSurfaceDecomposition dryBeachFullDecomposition{};
+    surfaceExplorer::applyOceanAndSeaIceSurfaceOverlay(
+        coastalFields, uniformVertices, coastalWeights, glm::dvec3{1.0, 0.0, 0.0}, safeRadiusMeters, 42U, 288.0,
+        dryBeachElevationFull, &dryBeachAlbedo, 0.25, &dryBeachFullDecomposition);
+
+    double dryBeachElevationOnly = 18.0;
+    surfaceExplorer::OceanAndSeaIceSurfaceDecomposition dryBeachElevationOnlyDecomposition{};
+    surfaceExplorer::applyOceanAndSeaIceSurfaceOverlay(
+        coastalFields, uniformVertices, coastalWeights, glm::dvec3{1.0, 0.0, 0.0}, safeRadiusMeters, 42U, 288.0,
+        dryBeachElevationOnly, nullptr, 0.25, &dryBeachElevationOnlyDecomposition);
+
+    if (!waterlineRemainedPureLiquid || !foundFullInteriorFloe || !shallowDraftClamped || !foundShallowIceFloe ||
+        dryBeachFullDecomposition.hasWater || !dryBeachFullDecomposition.hasNearbyWaterSurface ||
+        std::abs(dryBeachFullDecomposition.waterSurfaceReferenceElevationMeters - 12.5) > 1.0e-12 ||
+        std::abs(dryBeachElevationFull - 18.0) > 1.0e-12 || dryBeachElevationOnlyDecomposition.hasWater ||
+        !dryBeachElevationOnlyDecomposition.hasNearbyWaterSurface ||
+        std::abs(dryBeachElevationOnlyDecomposition.waterSurfaceReferenceElevationMeters - 12.5) > 1.0e-12 ||
+        std::abs(dryBeachElevationOnly - 18.0) > 1.0e-12) {
+        std::fprintf(stderr,
+                     "[FAIL] UnifiedSurfaceReliefTests: two-pass ocean waterline / Archimedes sea-ice draft check "
+                     "failed (pureLiquid=%d interiorFloe=%d shallowClamp=%d shallowFloe=%d beachNearFull=%d "
+                     "beachRefFull=%.3f beachNearElevOnly=%d beachRefElevOnly=%.3f)\n",
+                     waterlineRemainedPureLiquid ? 1 : 0, foundFullInteriorFloe ? 1 : 0, shallowDraftClamped ? 1 : 0,
+                     foundShallowIceFloe ? 1 : 0, dryBeachFullDecomposition.hasNearbyWaterSurface ? 1 : 0,
+                     dryBeachFullDecomposition.waterSurfaceReferenceElevationMeters,
+                     dryBeachElevationOnlyDecomposition.hasNearbyWaterSurface ? 1 : 0,
+                     dryBeachElevationOnlyDecomposition.waterSurfaceReferenceElevationMeters);
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 bool checkUnifiedSurfaceRelief() {
@@ -4591,7 +4707,8 @@ bool checkUnifiedSurfaceRelief() {
     return checkImpactCraterSamplerParityAndReconciliation(**snapshot) &&
            checkSolidifiedBasaltCrustInheritanceAndParity(**snapshot) && checkLiquidSeismicAndHotWorldBolidePhysics() &&
            checkBulkCrustPhaseAndRadiativeParity(**snapshot) && checkOceanAndSeaIceReliefAndLayerParity(**snapshot) &&
-           checkSurfaceReliefOverlayAndNearestSeaIceParity(**snapshot);
+           checkSurfaceReliefOverlayAndNearestSeaIceParity(**snapshot) &&
+           checkTwoPassOceanWaterlineAndSeaIceDraft(**snapshot);
 }
 
 } // namespace derivean::engine::test

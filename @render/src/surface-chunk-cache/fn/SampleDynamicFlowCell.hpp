@@ -3,6 +3,7 @@
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
 #include "regional-surface-geometry/schema/SampledSurfaceCell.hpp"
 #include "surface-chunk-cache/schema/CachedDynamicChunkBase.hpp"
+#include "surface-chunk-cache/schema/TranslucentWaterSample.hpp"
 #include "surface-relief/schema/LocalSurfaceFlowSnapshot.hpp"
 
 #include <glm/vec3.hpp>
@@ -68,11 +69,11 @@ void projectDynamicFlowCellTemplateOntoLocalFlow(const engine::surfaceExplorer::
 
 [[nodiscard]] SampledSurfaceCell evaluateDynamicFlowCell(
     const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow, const DynamicFlowCellTemplate& cellTemplate,
-    const SampledSurfaceCell& baseCell, PackedAlbedoCache& albedoCache,
-    double* continuousElevationMetersOut = nullptr) noexcept;
+    const SampledSurfaceCell& baseCell, PackedAlbedoCache& albedoCache, double* continuousElevationMetersOut = nullptr,
+    TranslucentWaterSample* waterSampleOut = nullptr) noexcept;
 
 [[nodiscard]] float evaluateDynamicFlowCornerElevationMeters(
-    const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow,
-    const DynamicFlowCellTemplate& cornerTemplate) noexcept;
+    const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow, const DynamicFlowCellTemplate& cornerTemplate,
+    TranslucentWaterSample* waterSampleOut = nullptr) noexcept;
 
 } // namespace derivean::render::world

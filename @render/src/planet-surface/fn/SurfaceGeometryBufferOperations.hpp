@@ -20,4 +20,6 @@ void releaseSurfaceGeometryGpuBuffer(SDL_GPUDevice* device, SurfaceGeometryGpuBu
 void drawSurfaceGeometryGpuBuffer(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commands,
                                   PlanetSurfaceUniforms uniforms, const SurfaceGeometryGpuBuffer& buffer);
 
+void drawWaterSurfaceGeometryGpuBuffer(SDL_GPURenderPass* renderPass, const SurfaceGeometryGpuBuffer& buffer);
+
 } // namespace derivean::render::world

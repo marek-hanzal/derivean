@@ -4,6 +4,7 @@
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
 #include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
+#include "surface-chunk-cache/fn/BuildTranslucentWaterChunkOverlay.hpp"
 #include "surface-chunk-cache/fn/CheckHighSpeedSurfaceFlight.hpp"
 #include "surface-chunk-cache/fn/EvaluateChunkMagmaCrust.hpp"
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
@@ -97,52 +98,60 @@ SurfaceChunkSampling planSurfaceChunkSampling(glm::vec4 chunk, const SurfaceReli
     const bool highSpeedFlight = isHighSpeedSurfaceFlight(explorer);
     std::uint32_t hintTriangleIndex = invalidDelaunayTriangleHint;
     double firstElevationMeters = 0.0;
-    const engine::regionalCrustCascade::RegionalCascadeSamplingOptions firstCascadeOptions{
+    const engine::regionalCrustCascade::RegionalCascadeSamplingOptions cascadeOptions{
         .anchorDistanceMeters = 0.0,
         .forceAuthoritativeStageB = false,
         .allowNonBlockingVisualFallback = highSpeedFlight,
     };
     const auto firstSample = samplePlanetarySurfaceWithHint(planetary, corners.front(), hintTriangleIndex,
-                                                            &firstElevationMeters, &firstCascadeOptions);
+                                                            &firstElevationMeters, &cascadeOptions);
 
-    double minimumElevation = firstElevationMeters;
-    double maximumElevation = firstElevationMeters;
+    double minimumElevation = firstElevationMeters, maximumElevation = firstElevationMeters;
     const float firstTemperature = firstSample.surfaceTemperatureKelvin;
-    float minimumTemperature = firstTemperature;
-    float maximumTemperature = firstTemperature;
-    glm::vec3 minimumAlbedo = firstSample.matteAlbedoRgb;
-    glm::vec3 maximumAlbedo = firstSample.matteAlbedoRgb;
+    float minimumTemperature = firstTemperature, maximumTemperature = firstTemperature;
+    float temperatureSum = firstTemperature;
+    glm::vec3 minimumAlbedo = firstSample.matteAlbedoRgb, maximumAlbedo = firstSample.matteAlbedoRgb;
     glm::vec3 albedoSum = firstSample.matteAlbedoRgb;
     const float firstLiquidWaterFraction = computeSurfaceMaterialLiquidWaterFraction(firstSample);
     const bool firstContinuousWaterMesh = computeSurfaceMaterialContinuousWaterMeshFlag(firstSample);
-    float minimumLiquidWaterFraction = firstLiquidWaterFraction;
-    float maximumLiquidWaterFraction = firstLiquidWaterFraction;
+    float minimumLiquidWaterFraction = firstLiquidWaterFraction, maximumLiquidWaterFraction = firstLiquidWaterFraction;
     float liquidWaterFractionSum = firstLiquidWaterFraction;
-    bool anyCornerContinuousWaterMesh = firstContinuousWaterMesh;
-    bool allCornersSameContinuousWaterMesh = true;
-    float temperatureSum = firstTemperature;
-    bool sameTriangleAndColumn = true;
+    bool anyCornerContinuousWaterMesh = firstContinuousWaterMesh, allCornersSameContinuousWaterMesh = true;
+    const bool firstHasWater = firstSample.oceanSurfaceDecomposition.hasWater;
+    const double firstClampedSeabedElevation =
+        firstHasWater ? computeClampedOpaqueSeabedElevationMeters(
+                            firstSample.oceanSurfaceDecomposition.solidBedElevationMeters,
+                            firstSample.oceanSurfaceDecomposition.waterSurfaceReferenceElevationMeters)
+                      : firstElevationMeters;
+    double minimumClampedSeabedElevation = firstClampedSeabedElevation;
+    double maximumClampedSeabedElevation = firstClampedSeabedElevation;
+    double waterDepthSum = firstHasWater ? firstSample.oceanSurfaceDecomposition.effectiveWaterDepthMeters : 0.0;
+    double waterReferenceElevationSum =
+        firstHasWater ? firstSample.oceanSurfaceDecomposition.waterSurfaceReferenceElevationMeters : 0.0;
+    float minimumSeaIceBlend = firstHasWater ? firstSample.oceanSurfaceDecomposition.seaIceBlendWeight : 0.0f;
+    float maximumSeaIceBlend = minimumSeaIceBlend;
+    bool allCornersSameWaterPresence = true, sameTriangleAndColumn = true;
 
     const ChunkMagmaCrustContext magmaCrustContext = makeChunkMagmaCrustContext(relief, &planetary, radiusMeters);
     const auto cornerCanEvaluateMagmaCrust = [&](const SurfaceMaterialSample& cornerSample) noexcept -> bool {
         if (!magmaCrustContext.enabled) {
             return false;
         }
-        const bool hasSampleWindow = cornerSample.solidusTemperatureKelvin > 0.0f &&
-                                     cornerSample.liquidusTemperatureKelvin > cornerSample.solidusTemperatureKelvin;
-        const double resolvedSolidus = hasSampleWindow ? static_cast<double>(cornerSample.solidusTemperatureKelvin)
-                                                       : magmaCrustContext.solidusTemperatureKelvin;
-        const double resolvedLiquidus = hasSampleWindow ? static_cast<double>(cornerSample.liquidusTemperatureKelvin)
-                                                        : magmaCrustContext.liquidusTemperatureKelvin;
-        const double resolvedPercolation =
+        const bool hasWindow = cornerSample.solidusTemperatureKelvin > 0.0f &&
+                               cornerSample.liquidusTemperatureKelvin > cornerSample.solidusTemperatureKelvin;
+        const double solidus = hasWindow ? static_cast<double>(cornerSample.solidusTemperatureKelvin)
+                                         : magmaCrustContext.solidusTemperatureKelvin;
+        const double liquidus = hasWindow ? static_cast<double>(cornerSample.liquidusTemperatureKelvin)
+                                          : magmaCrustContext.liquidusTemperatureKelvin;
+        const double percolation =
             (cornerSample.meltPercolationThreshold > 0.0f && cornerSample.meltPercolationThreshold < 1.0f)
                 ? static_cast<double>(cornerSample.meltPercolationThreshold)
                 : magmaCrustContext.meltPercolationThreshold;
-        const double resolvedBulkTemperatureKelvin = resolveAuthoritativeMoltenBulkTemperatureKelvin(
-            static_cast<double>(cornerSample.surfaceTemperatureKelvin), resolvedSolidus, resolvedLiquidus,
+        const double bulkTemperature = resolveAuthoritativeMoltenBulkTemperatureKelvin(
+            static_cast<double>(cornerSample.surfaceTemperatureKelvin), solidus, liquidus,
             static_cast<double>(cornerSample.mobileFluidDepthMeters),
-            static_cast<double>(cornerSample.liquidMassFraction), resolvedPercolation);
-        return canEvaluateMagmaOceanCrust(resolvedBulkTemperatureKelvin, resolvedSolidus, resolvedLiquidus,
+            static_cast<double>(cornerSample.liquidMassFraction), percolation);
+        return canEvaluateMagmaOceanCrust(bulkTemperature, solidus, liquidus,
                                           static_cast<double>(cornerSample.mobileFluidDepthMeters),
                                           cornerSample.hasNearbyMoltenFluid);
     };
@@ -150,13 +159,8 @@ SurfaceChunkSampling planSurfaceChunkSampling(glm::vec4 chunk, const SurfaceReli
 
     for (std::size_t cornerIndex = 1U; cornerIndex < corners.size(); ++cornerIndex) {
         double cornerElevationMeters = 0.0;
-        const engine::regionalCrustCascade::RegionalCascadeSamplingOptions cornerCascadeOptions{
-            .anchorDistanceMeters = 0.0,
-            .forceAuthoritativeStageB = false,
-            .allowNonBlockingVisualFallback = highSpeedFlight,
-        };
         const auto sample = samplePlanetarySurfaceWithHint(planetary, corners[cornerIndex], hintTriangleIndex,
-                                                           &cornerElevationMeters, &cornerCascadeOptions);
+                                                           &cornerElevationMeters, &cascadeOptions);
         if (sample.triangleIndex != firstSample.triangleIndex || sample.column != firstSample.column) {
             sameTriangleAndColumn = false;
             break;
@@ -178,21 +182,44 @@ SurfaceChunkSampling planSurfaceChunkSampling(glm::vec4 chunk, const SurfaceReli
         anyCornerContinuousWaterMesh = anyCornerContinuousWaterMesh || sampleContinuousWaterMesh;
         allCornersSameContinuousWaterMesh =
             allCornersSameContinuousWaterMesh && (sampleContinuousWaterMesh == firstContinuousWaterMesh);
+        allCornersSameWaterPresence =
+            allCornersSameWaterPresence && (sample.oceanSurfaceDecomposition.hasWater == firstHasWater);
+        if (firstHasWater && sample.oceanSurfaceDecomposition.hasWater) {
+            const double cornerClampedSeabedElevation = computeClampedOpaqueSeabedElevationMeters(
+                sample.oceanSurfaceDecomposition.solidBedElevationMeters,
+                sample.oceanSurfaceDecomposition.waterSurfaceReferenceElevationMeters);
+            minimumClampedSeabedElevation = std::min(minimumClampedSeabedElevation, cornerClampedSeabedElevation);
+            maximumClampedSeabedElevation = std::max(maximumClampedSeabedElevation, cornerClampedSeabedElevation);
+            waterDepthSum += sample.oceanSurfaceDecomposition.effectiveWaterDepthMeters;
+            waterReferenceElevationSum += sample.oceanSurfaceDecomposition.waterSurfaceReferenceElevationMeters;
+            minimumSeaIceBlend = std::min(minimumSeaIceBlend, sample.oceanSurfaceDecomposition.seaIceBlendWeight);
+            maximumSeaIceBlend = std::max(maximumSeaIceBlend, sample.oceanSurfaceDecomposition.seaIceBlendWeight);
+        }
         temperatureSum += sampleTemperature;
     }
 
-    if (sameTriangleAndColumn && allCornersSameContinuousWaterMesh && !anyCornerCanEvaluateMagmaCrust) {
+    if (sameTriangleAndColumn && allCornersSameContinuousWaterMesh && allCornersSameWaterPresence &&
+        !anyCornerCanEvaluateMagmaCrust) {
         const double bandCenterMeters = surfaceVoxelColumnElevationMeters(firstSample.column);
         const double safeHalfBandMeters = (maximumLiquidWaterFraction > 0.0f || anyCornerContinuousWaterMesh)
                                               ? 0.001
                                               : (0.45 * surfaceVoxelHeightMeters);
         const glm::vec3 albedoSpan = maximumAlbedo - minimumAlbedo;
         const float maximumAlbedoSpan = std::max({albedoSpan.r, albedoSpan.g, albedoSpan.b});
-        if (minimumElevation >= bandCenterMeters - safeHalfBandMeters &&
+        const bool uniformWaterSeabed =
+            !firstHasWater ||
+            ((maximumClampedSeabedElevation - minimumClampedSeabedElevation) <= (0.45 * surfaceVoxelHeightMeters) &&
+             (maximumSeaIceBlend - minimumSeaIceBlend) <= 0.05f);
+        if (uniformWaterSeabed && minimumElevation >= bandCenterMeters - safeHalfBandMeters &&
             maximumElevation <= bandCenterMeters + safeHalfBandMeters &&
             (maximumTemperature - minimumTemperature) <= 1.5f && maximumAlbedoSpan <= 0.004f &&
             (maximumLiquidWaterFraction - minimumLiquidWaterFraction) <= 0.05f) {
             const glm::vec3 averagedAlbedo = 0.25f * albedoSum;
+            OceanAndSeaIceSurfaceDecomposition uniformOcean = firstSample.oceanSurfaceDecomposition;
+            if (firstHasWater) {
+                uniformOcean.effectiveWaterDepthMeters = 0.25 * waterDepthSum;
+                uniformOcean.waterSurfaceReferenceElevationMeters = 0.25 * waterReferenceElevationSum;
+            }
             return {chunk, firstSample.triangleIndex,
                     SampledSurfaceCell{
                         .column = firstSample.column,
@@ -200,7 +227,8 @@ SurfaceChunkSampling planSurfaceChunkSampling(glm::vec4 chunk, const SurfaceReli
                         .matteAlbedoRgb = averagedAlbedo,
                         .packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(
                             averagedAlbedo, 0.25f * liquidWaterFractionSum, firstContinuousWaterMesh),
-                    }};
+                    },
+                    uniformOcean};
         }
     }
 

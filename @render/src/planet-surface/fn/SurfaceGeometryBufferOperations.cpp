@@ -19,6 +19,7 @@ constexpr std::uint32_t transitionVertexCount = surfaceIndicesCount + 4U * cells
     SurfaceGeometryDrawCounts counts{};
     std::uint32_t gapWordCount = 0U;
     std::uint32_t wallWordCount = 0U;
+    std::uint32_t waterSurfaceWordCount = 0U;
     for (const CachedSurfaceChunkGeometry* entry : chunks) {
         switch (entry->roofKind) {
         case SurfaceChunkRoofKind::Uniform:
@@ -36,6 +37,7 @@ constexpr std::uint32_t transitionVertexCount = surfaceIndicesCount + 4U * cells
         }
         gapWordCount += static_cast<std::uint32_t>(entry->gapWords.size());
         wallWordCount += static_cast<std::uint32_t>(entry->wallWords.size());
+        waterSurfaceWordCount += static_cast<std::uint32_t>(entry->waterSurfaceWords.size());
     }
     counts.transitionRoofOffsetWords = counts.uniformChunkCount * static_cast<std::uint32_t>(surfaceChunkDrawWords);
     counts.mixedRoofOffsetWords = counts.transitionRoofOffsetWords +
@@ -45,9 +47,11 @@ constexpr std::uint32_t transitionVertexCount = surfaceIndicesCount + 4U * cells
     counts.gapOffsetWords = counts.heightfieldRoofOffsetWords +
                             counts.heightfieldChunkCount * static_cast<std::uint32_t>(heightfieldSurfaceChunkDrawWords);
     counts.wallOffsetWords = counts.gapOffsetWords + gapWordCount;
-    counts.totalWordCount = counts.wallOffsetWords + wallWordCount;
+    counts.waterSurfaceOffsetWords = counts.wallOffsetWords + wallWordCount;
+    counts.totalWordCount = counts.waterSurfaceOffsetWords + waterSurfaceWordCount;
     counts.gapCount = gapWordCount / static_cast<std::uint32_t>(surfaceGapDrawWords);
     counts.wallCount = wallWordCount / static_cast<std::uint32_t>(surfaceWallDrawWords);
+    counts.waterSurfaceChunkCount = waterSurfaceWordCount / static_cast<std::uint32_t>(waterSurfaceChunkDrawWords);
     return counts;
 }
 
@@ -116,58 +120,47 @@ bool uploadCachedSurfaceChunksToGpuBuffer(SDL_GPUDevice* device, SDL_GPUCommandB
     }
     // Monotonic single-stream sequential writes avoid write-combining cache thrashing in mapped GPU staging memory.
     auto* writeCursor = static_cast<glm::vec4*>(mappedMemory);
-    if (counts.uniformChunkCount != 0U) {
+    const auto copyUniformKind = [&](SurfaceChunkRoofKind roofKind, std::uint32_t expectedCount) noexcept {
+        if (expectedCount == 0U) {
+            return;
+        }
         for (const CachedSurfaceChunkGeometry* entry : chunks) {
-            if (entry->roofKind == SurfaceChunkRoofKind::Uniform) {
+            if (entry->roofKind == roofKind) {
                 writeCursor[0] = entry->uniformRoofWords[0];
                 writeCursor[1] = entry->uniformRoofWords[1];
                 writeCursor += surfaceChunkDrawWords;
             }
         }
-    }
-    if (counts.transitionChunkCount != 0U) {
+    };
+    const auto copyWordVectors = [&](std::uint32_t expectedCount, const auto& readWords) noexcept {
+        if (expectedCount == 0U) {
+            return;
+        }
         for (const CachedSurfaceChunkGeometry* entry : chunks) {
-            if (entry->roofKind == SurfaceChunkRoofKind::Transition) {
-                writeCursor[0] = entry->uniformRoofWords[0];
-                writeCursor[1] = entry->uniformRoofWords[1];
-                writeCursor += surfaceChunkDrawWords;
+            const std::vector<glm::vec4>& words = readWords(*entry);
+            if (!words.empty()) {
+                std::memcpy(writeCursor, words.data(), words.size() * sizeof(glm::vec4));
+                writeCursor += words.size();
             }
         }
-    }
-    if (counts.mixedChunkCount != 0U) {
-        for (const CachedSurfaceChunkGeometry* entry : chunks) {
-            if (entry->roofKind == SurfaceChunkRoofKind::Mixed) {
-                std::memcpy(writeCursor, entry->mixedRoofWords.data(),
-                            entry->mixedRoofWords.size() * sizeof(glm::vec4));
-                writeCursor += entry->mixedRoofWords.size();
-            }
-        }
-    }
-    if (counts.heightfieldChunkCount != 0U) {
-        for (const CachedSurfaceChunkGeometry* entry : chunks) {
-            if (entry->roofKind == SurfaceChunkRoofKind::Heightfield) {
-                std::memcpy(writeCursor, entry->heightfieldRoofWords.data(),
-                            entry->heightfieldRoofWords.size() * sizeof(glm::vec4));
-                writeCursor += entry->heightfieldRoofWords.size();
-            }
-        }
-    }
-    if (counts.gapCount != 0U) {
-        for (const CachedSurfaceChunkGeometry* entry : chunks) {
-            if (!entry->gapWords.empty()) {
-                std::memcpy(writeCursor, entry->gapWords.data(), entry->gapWords.size() * sizeof(glm::vec4));
-                writeCursor += entry->gapWords.size();
-            }
-        }
-    }
-    if (counts.wallCount != 0U) {
-        for (const CachedSurfaceChunkGeometry* entry : chunks) {
-            if (!entry->wallWords.empty()) {
-                std::memcpy(writeCursor, entry->wallWords.data(), entry->wallWords.size() * sizeof(glm::vec4));
-                writeCursor += entry->wallWords.size();
-            }
-        }
-    }
+    };
+    copyUniformKind(SurfaceChunkRoofKind::Uniform, counts.uniformChunkCount);
+    copyUniformKind(SurfaceChunkRoofKind::Transition, counts.transitionChunkCount);
+    copyWordVectors(counts.mixedChunkCount, [](const CachedSurfaceChunkGeometry& entry) -> const auto& {
+        return entry.mixedRoofWords;
+    });
+    copyWordVectors(counts.heightfieldChunkCount, [](const CachedSurfaceChunkGeometry& entry) -> const auto& {
+        return entry.heightfieldRoofWords;
+    });
+    copyWordVectors(counts.gapCount, [](const CachedSurfaceChunkGeometry& entry) -> const auto& {
+        return entry.gapWords;
+    });
+    copyWordVectors(counts.wallCount, [](const CachedSurfaceChunkGeometry& entry) -> const auto& {
+        return entry.wallWords;
+    });
+    copyWordVectors(counts.waterSurfaceChunkCount, [](const CachedSurfaceChunkGeometry& entry) -> const auto& {
+        return entry.waterSurfaceWords;
+    });
 
     SDL_UnmapGPUTransferBuffer(device, buffer.transferBuffer);
     auto* copyPass = SDL_BeginGPUCopyPass(commands);
@@ -231,6 +224,15 @@ void drawSurfaceGeometryGpuBuffer(SDL_GPURenderPass* renderPass, SDL_GPUCommandB
         pushUniforms();
         SDL_DrawGPUPrimitives(renderPass, transitionVertexCount, counts.heightfieldChunkCount, 0U, 0U);
     }
+}
+
+void drawWaterSurfaceGeometryGpuBuffer(SDL_GPURenderPass* renderPass, const SurfaceGeometryGpuBuffer& buffer) {
+    const SurfaceGeometryDrawCounts& counts = buffer.drawCounts;
+    if (counts.waterSurfaceChunkCount == 0U || buffer.storageBuffer == nullptr) {
+        return;
+    }
+    SDL_BindGPUVertexStorageBuffers(renderPass, 0U, &buffer.storageBuffer, 1U);
+    SDL_DrawGPUPrimitives(renderPass, transitionVertexCount, counts.waterSurfaceChunkCount, 0U, 0U);
 }
 
 } // namespace derivean::render::world
