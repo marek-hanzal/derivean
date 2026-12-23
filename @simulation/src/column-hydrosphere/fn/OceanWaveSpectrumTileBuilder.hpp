@@ -10,7 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <vector>
+#include <span>
 
 namespace derivean::simulation::columnHydrosphere::detail {
 
@@ -36,8 +36,8 @@ inline constexpr double maximumSpreadingExponent = 16.0;
 // Synthesizes a single scale's unit-variance one-sided analytic wave field (Re = eta, Im = Hilbert conjugate).
 // Restricting nonzero Fourier modes strictly to the forward wind hemisphere k . w > 0 ensures Z(k) * Z(-k) == 0
 // identically, yielding exact zero spatial mean for both eta and Stokes 2nd-order (eta^2 - hilbert^2).
-inline void synthesizeSingleOceanWaveScaleGrid(const std::vector<OceanWaveSpectralModeGeometry>& activeModes,
-                                               const std::vector<OceanWaveComplexSample>& gaussianDraws,
+inline void synthesizeSingleOceanWaveScaleGrid(std::span<const OceanWaveSpectralModeGeometry> activeModes,
+                                               std::span<const OceanWaveComplexSample> gaussianDraws,
                                                double inverseRootPeakWavenumber, double windCosine, double windSine,
                                                double scaledElapsedTimeRootMeters, OceanWaveComplexGrid& gridOut,
                                                bool& populatedOut) noexcept {

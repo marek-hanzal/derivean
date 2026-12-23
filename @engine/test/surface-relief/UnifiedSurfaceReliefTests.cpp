@@ -4442,7 +4442,9 @@ bool checkSurfaceReliefOverlayAndNearestSeaIceParity(const planetRun::Snapshot& 
     bolideEdit.impactTimestamp = surfaceBolides::ExactBolideTimestamp{0LL, 0.0};
     bolideEdit.excavationDurationSeconds = 1.0;
     bolideEdit.analyticalEjectaVolumeScale = 1.0;
-    static_cast<void>(bolideLedger->craters.append(bolideEdit));
+    if (!bolideLedger->craters.append(bolideEdit).has_value()) {
+        return false;
+    }
 
     surfaceExplorer::SurfaceRelief bolideOceanRelief{};
     bolideOceanRelief.planetaryCells = makeOceanPlanetaryRelief(500.0, 0.0, 0.0, 0.0, 288.0, false);
@@ -4464,7 +4466,9 @@ bool checkSurfaceReliefOverlayAndNearestSeaIceParity(const planetRun::Snapshot& 
     fissureEdit.maximumHalfWidthMeters = 4.0;
     fissureEdit.maximumDepthMeters = 3.0;
     fissureEdit.roughnessSeed = 1U;
-    static_cast<void>(seismicLedger->fissures.append(fissureEdit));
+    if (!seismicLedger->fissures.append(fissureEdit).has_value()) {
+        return false;
+    }
 
     surfaceExplorer::SurfaceRelief seismicOceanRelief{};
     seismicOceanRelief.planetaryCells = makeOceanPlanetaryRelief(500.0, 0.0, 0.0, 0.0, 288.0, false);

@@ -11,7 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <numbers>
-#include <vector>
+#include <span>
 
 namespace derivean::simulation::columnHydrosphere::detail {
 
@@ -24,7 +24,8 @@ struct OceanWaveSpectralModeGeometry {
 };
 
 struct OceanWaveScaleGeometryTables {
-    std::array<std::vector<OceanWaveSpectralModeGeometry>, oceanWaveScaleCount> activeModes{};
+    std::array<std::array<OceanWaveSpectralModeGeometry, oceanWaveGridCellCount>, oceanWaveScaleCount> activeModes{};
+    std::array<std::size_t, oceanWaveScaleCount> activeModeCounts{};
 };
 
 [[nodiscard]] inline std::uint64_t advanceOceanWaveSplitMix64(std::uint64_t& state) noexcept {
@@ -70,7 +71,7 @@ struct OceanWaveScaleGeometryTables {
             const double fundamentalWavenumber = (2.0 * std::numbers::pi) / oceanWavePatchLengthsMeters[scaleIndex];
             const double wavenumberCellArea = fundamentalWavenumber * fundamentalWavenumber;
             auto& modeList = built.activeModes[scaleIndex];
-            modeList.reserve(scaleIndex == 0U ? 450U : 3000U);
+            std::size_t modeCount = 0U;
             for (std::size_t modeHorizontal = 0U; modeHorizontal < oceanWaveGridResolution; ++modeHorizontal) {
                 if (modeHorizontal == nyquistIndex) {
                     continue;
@@ -105,16 +106,17 @@ struct OceanWaveScaleGeometryTables {
                     const double jacobianWeight =
                         partitionWeight * isotropicCutoff * (0.5 / (wavenumber * rootWavenumber)) * wavenumberCellArea;
                     const double inverseGridRadius = 1.0 / gridRadius;
-                    modeList.push_back(OceanWaveSpectralModeGeometry{
+                    modeList[modeCount++] = OceanWaveSpectralModeGeometry{
                         .gridFlatIndex =
                             static_cast<std::uint16_t>(modeHorizontal * oceanWaveGridResolution + modeVertical),
                         .rootWavenumber = static_cast<float>(rootWavenumber),
                         .unitDirectionHorizontal = static_cast<float>(horizontalDouble * inverseGridRadius),
                         .unitDirectionVertical = static_cast<float>(verticalDouble * inverseGridRadius),
                         .spectralJacobianWeight = static_cast<float>(jacobianWeight),
-                    });
+                    };
                 }
             }
+            built.activeModeCounts[scaleIndex] = modeCount;
         }
         return built;
     }();
@@ -124,7 +126,8 @@ struct OceanWaveScaleGeometryTables {
 struct PreparedOceanWaveSeedBasis {
     bool initialized = false;
     std::uint64_t planetSeed = 0U;
-    std::array<std::array<std::vector<OceanWaveComplexSample>, oceanWaveScaleCount>, oceanWaveCubeFaceCount>
+    std::array<std::array<std::array<OceanWaveComplexSample, oceanWaveGridCellCount>, oceanWaveScaleCount>,
+               oceanWaveCubeFaceCount>
         complexGaussianDraws{};
 };
 
@@ -136,9 +139,9 @@ inline void ensurePreparedOceanWaveSeedBasis(PreparedOceanWaveSeedBasis& basis, 
     for (std::size_t faceIndex = 0U; faceIndex < oceanWaveCubeFaceCount; ++faceIndex) {
         for (std::size_t scaleIndex = 0U; scaleIndex < oceanWaveScaleCount; ++scaleIndex) {
             const auto& activeModes = geometry.activeModes[scaleIndex];
+            const std::size_t modeCount = geometry.activeModeCounts[scaleIndex];
             auto& draws = basis.complexGaussianDraws[faceIndex][scaleIndex];
-            draws.resize(activeModes.size());
-            for (std::size_t modeIndex = 0U; modeIndex < activeModes.size(); ++modeIndex) {
+            for (std::size_t modeIndex = 0U; modeIndex < modeCount; ++modeIndex) {
                 draws[modeIndex] = generateDeterministicComplexGaussianDraw(planetSeed, faceIndex, scaleIndex,
                                                                             activeModes[modeIndex].gridFlatIndex);
             }

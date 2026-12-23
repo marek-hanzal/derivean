@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <memory>
 #include <numbers>
+#include <span>
 
 namespace derivean::simulation::columnHydrosphere::detail {
 namespace {
@@ -121,8 +122,11 @@ namespace {
     const std::size_t faceIndex = static_cast<std::size_t>(key.faceIndex);
 
     for (std::size_t scaleIndex = 0U; scaleIndex < oceanWaveScaleCount; ++scaleIndex) {
+        const std::size_t modeCount = geometry.activeModeCounts[scaleIndex];
         synthesizeSingleOceanWaveScaleGrid(
-            geometry.activeModes[scaleIndex], workspace.seedBasis.complexGaussianDraws[faceIndex][scaleIndex],
+            std::span<const OceanWaveSpectralModeGeometry>(geometry.activeModes[scaleIndex].data(), modeCount),
+            std::span<const OceanWaveComplexSample>(
+                workspace.seedBasis.complexGaussianDraws[faceIndex][scaleIndex].data(), modeCount),
             inverseRootPeakWavenumber, windCosine, windSine, key.scaledElapsedTimeRootMeters,
             target.patch.spatialAnalyticGrids[scaleIndex], target.patch.scalePopulated[scaleIndex]);
     }

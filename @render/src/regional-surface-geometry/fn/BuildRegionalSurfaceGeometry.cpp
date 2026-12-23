@@ -70,7 +70,8 @@ void populateRegionalSurfaceGeometry(RegionalSurfaceGeometry& geometry, std::spa
                 planetary != nullptr ? readPlanetaryCellTemperatureKelvin(*planetary, 0U) : 0.0f,
             .matteAlbedoRgb = uniformAlbedo,
             .packedMatteAlbedo =
-                packSurfaceMatteAlbedoToSafeFloat(uniformAlbedo, computeUniformPlanetaryLiquidWaterFraction(planetary)),
+                packSurfaceMatteAlbedoToSafeFloat(uniformAlbedo, computeUniformPlanetaryLiquidWaterFraction(planetary),
+                                                  computeUniformPlanetaryContinuousWaterMeshFlag(planetary)),
         };
         CachedSurfaceChunkGeometry baked{};
         for (const auto chunk : chunks) {
