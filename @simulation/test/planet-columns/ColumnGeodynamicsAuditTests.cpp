@@ -2,7 +2,7 @@
 // replay determinism, conservative transport, resolution-independent spherical flexure, direct trench stencil
 // conservation, scale-free planetary hydration, shallow-shell membrane admittance, thin-viscous-sheet tectonics,
 // sub-Moho Dirichlet geotherm, Kaus subcycle L-stability, magmatism, continuous spreading, and 3-DOF rigid-plate AMG
-// convergence, refresh fallback, and cache-isolation replay invariants (1320 lines).
+// convergence, refresh fallback, and cache-isolation replay invariants (1326 lines).
 #include "SimulationTestSupport.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -1260,10 +1260,16 @@ void runRigidPlateMultigridAuditChecks(int& failures, core::WorkQueue& workQueue
         failures, modeToggleExact,
         "Rigid-plate AMG resets stale hierarchy on mode toggle to match cold replay bit-for-bit");
 
+    reusedWorkspace.rightHandSideNewtons = freshRightHandSide;
+    reusedWorkspace.displacementMeters.assign(cellCount, core::Vector3Double{});
+    (void)columnFracture::solveMatrixFreeMembraneEquilibrium(*grid, cellBasalStiffness, edgeStiffness, reusedWorkspace,
+                                                             120U, 2.0e-4, &workQueue, edgeDamage, true, true, true);
     reusedWorkspace.rightHandSideNewtons.assign(cellCount, core::Vector3Double{});
     reusedWorkspace.displacementMeters.assign(cellCount, core::Vector3Double{});
     (void)columnFracture::solveMatrixFreeMembraneEquilibrium(*grid, cellBasalStiffness, edgeStiffness, reusedWorkspace,
                                                              120U, 2.0e-4, &workQueue, edgeDamage, true, true, true);
+    requireSimulationCondition(failures, !reusedWorkspace.rigidPlateMultigridHierarchy.isValid,
+                               "Zero-RHS solve with rebuildTopology=true invalidates cached rigid-plate AMG hierarchy");
     reusedWorkspace.rightHandSideNewtons = freshRightHandSide;
     reusedWorkspace.displacementMeters.assign(cellCount, core::Vector3Double{});
     const auto postZeroRightHandSideReport = columnFracture::solveMatrixFreeMembraneEquilibrium(
