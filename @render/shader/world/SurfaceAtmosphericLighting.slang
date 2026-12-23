@@ -5,6 +5,33 @@
 #include "world/AtmosphericScatteringCommon.slang"
 #include "world/AtmosphericTransmittance.slang"
 
+// Evaluates two-scale-height Beer-Lambert spectral direct atmospheric transmittance (Rayleigh + Mie + gas/ozone
+// absorption + ground fog) along an arbitrary upward celestial direction (Sun or Moon) from a surface point.
+float3 evaluateSurfaceAtmosphericDirectTransmittance(
+    float3 surfacePositionMeters, float3 lightDirectionUnit, float planetRadiusMeters,
+    float densityScaleHeightMeters, float surfacePressureScale, float lightAngularRadiusRadians,
+    AtmosphericOpticalUniforms optics
+) {
+    if (surfacePressureScale <= 0.0) {
+        return float3(1.0, 1.0, 1.0);
+    }
+    const UnpackedAtmosphericOptics unpackedOptics = unpackAtmosphericOptics(optics);
+    const float safeScaleHeightMeters = max(densityScaleHeightMeters, 1.0);
+    const float surfaceRadiusSquared = dot(surfacePositionMeters, surfacePositionMeters);
+    const float surfaceRadiusMeters = sqrt(max(surfaceRadiusSquared, 1.0));
+    const float surfaceAltitudeMeters = max(0.0, surfaceRadiusMeters - planetRadiusMeters);
+    const float surfaceRayleighDensity = exp(-surfaceAltitudeMeters / safeScaleHeightMeters);
+    const float surfaceMieDensity =
+        exp(-surfaceAltitudeMeters / (safeScaleHeightMeters * unpackedOptics.mieScaleHeightRatio));
+    const float atmosphereRadiusMeters = planetRadiusMeters + atmosphereTopInScaleHeights * safeScaleHeightMeters;
+    return atmosphericShellSunTransmittance(
+        surfacePositionMeters, surfaceRadiusSquared, surfaceRayleighDensity, surfaceMieDensity, lightDirectionUnit,
+        lightAngularRadiusRadians, planetRadiusMeters, atmosphereRadiusMeters, safeScaleHeightMeters,
+        unpackedOptics.mieScaleHeightRatio, unpackedOptics.physicalRayleigh, unpackedOptics.physicalMieAndAbsorption,
+        false, unpackedOptics.groundFogExtinctionPerMeter, unpackedOptics.groundFogScaleHeightMeters
+    );
+}
+
 // Evaluates two-scale-height Beer-Lambert spectral direct solar transmittance and directional hemispherical sky-dome
 // diffuse tint at a surface point (exact (1,1,1)/(0,0,0) in vacuum; molten golden-orange key sun contrasted against
 // cool Rayleigh twilight blue shadow fill on thin atmospheres, and warm Chandrasekhar-filtered amber under dense

@@ -86,7 +86,11 @@ WaterIncidentLightingState evaluateWaterIncidentLighting(
                     planetRadiusMeters, 0.0085, clipmapOuterFadeWeight, baseClipmapRingIndex, atmospherePressureScale
                 );
             }
-            directMoonIrradianceOverPiRgb = waterLunarLightTintRgb * (directMoonVisibility * lunarIrradianceScale);
+            directMoonIrradianceOverPiRgb = evaluateSurfaceDirectMoonIrradianceOverPi(
+                surfacePointMeters, moonDirectionUnit, planetRadiusMeters, uniforms.solarIrradianceAndLightingOptions.w,
+                atmospherePressureScale, uniforms.atmosphericOptics, waterLunarLightTintRgb, directMoonVisibility,
+                lunarIrradianceScale
+            );
         }
     }
 

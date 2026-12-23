@@ -139,6 +139,9 @@ WaterRefractionResult evaluateWaterRefractionAndVolumeRadiance(
             0.5 + 0.5 * refractedNormalizedDevice.x,
             0.5 - 0.5 * refractedNormalizedDevice.y
         );
+        const bool refractedInViewport =
+            all(refractedViewportFraction >= float2(0.0, 0.0)) &&
+            all(refractedViewportFraction <= float2(1.0, 1.0));
         const float2 refractedScreenCoordinate = clamp(
             viewportMinimumCoordinate + refractedViewportFraction * viewportExtentCoordinate,
             clampedMinimumCoordinate,
@@ -155,9 +158,10 @@ WaterRefractionResult evaluateWaterRefractionAndVolumeRadiance(
         const float3 refractedDeltaFromWaterMeters = refractedHitOffsetFromEyeMeters - surfaceOffsetFromEyeMeters;
         const float refractedHitHeightAboveWaterMeters = dot(refractedDeltaFromWaterMeters, radialUpUnit);
 
-        // Require the reconstructed 3D hit point to lie strictly below the water surface along the refracted ray so
-        // above-water coastal cliffs and floating sea-ice tops can never halo-bleed into adjacent open water.
+        // Require the reconstructed 3D hit point to lie strictly inside the viewport and below the water surface
+        // along the refracted ray so off-screen rays never clamp back onto foreground ice floes or coastal cliffs.
         const bool refractedDepthSafe =
+            refractedInViewport &&
             (refractedClip.w > 0.0) &&
             (refractedOpaqueRayDistanceMeters > nearPlaneMeters) &&
             (refractedHitHeightAboveWaterMeters < -minimumRefractedDepthMarginMeters) &&

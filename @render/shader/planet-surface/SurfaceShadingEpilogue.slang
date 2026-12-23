@@ -30,6 +30,21 @@ void evaluateSurfaceAtmosphericDirectAndSkyIrradiance(
         thermalSkyDomeAmbient;
 }
 
+float3 evaluateSurfaceDirectMoonIrradianceOverPi(
+    float3 surfacePointMeters, float3 moonDirectionUnit, float planetRadiusMeters,
+    float densityScaleHeightMeters, float atmospherePressureScale, AtmosphericOpticalUniforms optics,
+    float3 lunarTintRgb, float directMoonVisibility, float lunarIrradianceScale
+) {
+    if (directMoonVisibility <= 0.0 || lunarIrradianceScale <= 0.0) {
+        return float3(0.0, 0.0, 0.0);
+    }
+    const float3 directMoonTransmittance = evaluateSurfaceAtmosphericDirectTransmittance(
+        surfacePointMeters, moonDirectionUnit, planetRadiusMeters, densityScaleHeightMeters,
+        atmospherePressureScale, 0.0085, optics
+    );
+    return lunarTintRgb * directMoonTransmittance * (directMoonVisibility * lunarIrradianceScale);
+}
+
 float3 applySurfaceAtmosphericAerialPerspective(
     float3 surfaceRadiance, float3 surfacePointMeters, float3 observerPositionMeters, float3 sunDirectionUnit,
     float solarLuminosityScale, float planetRadiusMeters, float densityScaleHeightMeters, float atmospherePressureScale,

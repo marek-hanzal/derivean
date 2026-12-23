@@ -184,7 +184,13 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
             const float moonHorizon = smoothstep(-0.02, 0.04, dot(radialUp, moonDirection));
             const float moonCosine = saturate(dot(terrainNormal, moonDirection));
             if (moonCosine > 0.0 && moonHorizon > 0.0) {
-                directDiffuseIrradiance += lunarLightColorTint * (lunarIrradianceScale * moonHorizon * moonCosine);
+                const float texelRadiusMeters = max(texel.planetRadiusMeters + centerElevationMeters, 1.0);
+                const float3 directMoonTransmittance = evaluateSurfaceAtmosphericDirectTransmittance(
+                    radialUp * texelRadiusMeters, moonDirection, texel.planetRadiusMeters,
+                    bakeUniforms.atmosphericShellParameters.y, bakeUniforms.atmosphericShellParameters.x, 0.0085,
+                    bakeUniforms.atmosphericOptics);
+                directDiffuseIrradiance +=
+                    lunarLightColorTint * directMoonTransmittance * (lunarIrradianceScale * moonHorizon * moonCosine);
             }
         }
         outgoingRadiance += matteAlbedo * directDiffuseIrradiance;

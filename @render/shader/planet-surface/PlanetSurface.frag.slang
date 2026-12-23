@@ -34,6 +34,7 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float3 radialUp = normalize(input.planetCenteredPosition);
     const float3 surfaceNormal = normalize(input.radialNormal);
     const float planetRadiusMeters = uniforms.eyeMetersAndRadius.w;
+    const float3 surfacePointMeters = input.planetCenteredPosition * planetRadiusMeters;
     const float2 chartPositionMeters = input.materialCoordinatesMeters.xz;
     const float horizontalHalfCellMeters = 0.5 / float(uniforms.surfaceGrid.z);
     const float horizontalSign = dot(surfaceNormal, radialUp) >= 0.0 ? 1.0 : -1.0;
@@ -86,32 +87,32 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float sunlight = directSolarVisibility * solarFacing;
 
     // Physical direct Moonlight (strictly matte Lambertian on rock/ice; lunar glitter on liquid water).
-    float directMoonVisibility = 0.0;
     float3 moonDirectionUnit = float3(0.0, 1.0, 0.0);
     float3 directMoonIrradianceOverPi = float3(0.0, 0.0, 0.0);
     float3 directMoonIrradiance = float3(0.0, 0.0, 0.0);
     const float lunarIrradianceScale = uniforms.localMoonDirectionAndIrradianceScale.w;
-    if (daylightEnabled && lunarIrradianceScale > 1.0e-5) {
-        const float moonDirectionLength = length(uniforms.localMoonDirectionAndIrradianceScale.xyz);
-        if (moonDirectionLength > 1.0e-5) {
-            moonDirectionUnit = uniforms.localMoonDirectionAndIrradianceScale.xyz / moonDirectionLength;
-            const float moonHorizon = smoothstep(-0.02, 0.04, dot(radialUp, moonDirectionUnit));
-            const float moonFacing = saturate(dot(surfaceNormal, moonDirectionUnit));
-            directMoonVisibility = moonHorizon * (1.0 - 0.86 * roofOcclusion);
-            if (directMoonVisibility > 0.0 && (moonFacing > 0.0 || waterWeight > 0.0) && sunlight < 0.05) {
-                directMoonVisibility *= evaluateSurfaceHorizonShadow(
-                    uniforms.surfaceClipmap, chartPositionMeters, surfaceElevationMeters, radialUp, moonDirectionUnit,
-                    planetRadiusMeters, 0.0085, clipmapOuterFadeWeight, baseClipmapRingIndex);
-                if (atmospherePressureScale > 0.0) {
-                    directMoonVisibility *= evaluateSurfaceChartCloudShadow(
-                        radialUp, moonDirectionUnit, uniforms.chartEastWorldAndReserved.xyz,
-                        uniforms.chartUpWorldAndReserved.xyz, uniforms.chartSouthWorldAndReserved.xyz,
-                        planetRadiusMeters, surfaceElevationMeters, uniforms.atmosphericOptics);
-                }
+    const float moonDirectionLength = length(uniforms.localMoonDirectionAndIrradianceScale.xyz);
+    if (daylightEnabled && lunarIrradianceScale > 1.0e-5 && moonDirectionLength > 1.0e-5) {
+        moonDirectionUnit = uniforms.localMoonDirectionAndIrradianceScale.xyz / moonDirectionLength;
+        const float moonHorizon = smoothstep(-0.02, 0.04, dot(radialUp, moonDirectionUnit));
+        const float moonFacing = saturate(dot(surfaceNormal, moonDirectionUnit));
+        float directMoonVisibility = moonHorizon * (1.0 - 0.86 * roofOcclusion);
+        if (directMoonVisibility > 0.0 && (moonFacing > 0.0 || waterWeight > 0.0) && sunlight < 0.05) {
+            directMoonVisibility *= evaluateSurfaceHorizonShadow(
+                uniforms.surfaceClipmap, chartPositionMeters, surfaceElevationMeters, radialUp, moonDirectionUnit,
+                planetRadiusMeters, 0.0085, clipmapOuterFadeWeight, baseClipmapRingIndex);
+            if (atmospherePressureScale > 0.0) {
+                directMoonVisibility *= evaluateSurfaceChartCloudShadow(
+                    radialUp, moonDirectionUnit, uniforms.chartEastWorldAndReserved.xyz,
+                    uniforms.chartUpWorldAndReserved.xyz, uniforms.chartSouthWorldAndReserved.xyz,
+                    planetRadiusMeters, surfaceElevationMeters, uniforms.atmosphericOptics);
             }
-            directMoonIrradianceOverPi = directLunarLightTint * (directMoonVisibility * lunarIrradianceScale);
-            directMoonIrradiance = directMoonIrradianceOverPi * moonFacing;
         }
+        directMoonIrradianceOverPi = evaluateSurfaceDirectMoonIrradianceOverPi(
+            surfacePointMeters, moonDirectionUnit, planetRadiusMeters, uniforms.solarIrradianceAndLightingOptions.w,
+            atmospherePressureScale, uniforms.atmosphericOptics, directLunarLightTint, directMoonVisibility,
+            lunarIrradianceScale);
+        directMoonIrradiance = directMoonIrradianceOverPi * moonFacing;
     }
 
     float terrainSkyVisibility = 1.0;
@@ -146,7 +147,6 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
         ? (0.020 * (1.0 - atmosphericPresence) * horizonFraction * uniforms.solarIrradianceAndLightingOptions.x *
            skyDomeOcclusionFactor)
         : 0.0;
-    const float3 surfacePointMeters = input.planetCenteredPosition * planetRadiusMeters;
     const float horizonSkyVisibility = terrainSkyVisibility * terrainSkyVisibility * (1.0 - 0.80 * roofOcclusion);
     float3 directSunTransmittance = float3(1.0, 1.0, 1.0);
     float3 atmosphericSkyDomeBoost = float3(0.0, 0.0, 0.0);

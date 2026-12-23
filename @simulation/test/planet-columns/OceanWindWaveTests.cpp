@@ -8,6 +8,7 @@
 #include "column-hydrosphere/fn/EvaluateWaveIceInteraction.hpp"
 #include "column-hydrosphere/fn/OceanWaveFourierTransform.hpp"
 #include "column-hydrosphere/fn/OceanWaveSpectralSynthesis.hpp"
+#include "column-hydrosphere/fn/PrepareDispersiveOceanWaveEvaluation.hpp"
 #include "column-hydrosphere/fn/PropagateMarginalIceZoneSwell.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-evolution/fn/InitializePlanetEvolution.hpp"
@@ -437,6 +438,89 @@ bool checkOceanWindWaveCoreLaws() {
         const double bestDownwindShiftMeters = static_cast<double>(bestDownwindShiftCells) * patchSpacingMeters;
         passed &= (bestDownwindShiftMeters >= 14.0 && bestDownwindShiftMeters <= 24.0 && bestCorrelation > 0.75 &&
                    bestCorrelation > zeroShiftCorrelation + 0.30 && bestCorrelation > upwindCorrelation + 0.50);
+
+        // Shallow-water (0.5 m) vs deep-water (2000 m) linear Airy dispersion slowing check:
+        // deep 2000 m waves retain bit-exact deep-water speed c_deep = g * T_p / (2 * pi) (~12.5 m/s at T_p = 8 s),
+        // whereas shallow 0.5 m waves slow physically by sqrt(tanh(k_p * d)) toward c = sqrt(g * d) (~2.2 m/s).
+        {
+            DispersiveOceanWaveQuery deepSpeedQuery = deepQuery;
+            deepSpeedQuery.localWaterDepthMeters = 2000.0;
+            deepSpeedQuery.significantWaveHeightMeters = 0.25;
+            deepSpeedQuery.peakWavePeriodSeconds = 8.0;
+            deepSpeedQuery.elapsedSeconds = 12.5;
+            deepSpeedQuery.dominantWaveDirectionUnit = {0.0, 0.0, 1.0};
+            DispersiveOceanWaveQuery shallowSpeedQuery = deepSpeedQuery;
+            shallowSpeedQuery.localWaterDepthMeters = 0.5;
+
+            const auto preparedDeep = detail::prepareDispersiveOceanWaveState(deepSpeedQuery);
+            const auto preparedShallow = detail::prepareDispersiveOceanWaveState(shallowSpeedQuery);
+            const double expectedShallowDispersionFactor =
+                std::sqrt(std::tanh(preparedShallow.transfer.peakWavenumberRadiansPerMeter * 0.5));
+            const double deepTimeExact = preparedDeep.transfer.rootSurfaceGravity * deepSpeedQuery.elapsedSeconds;
+            const double shallowTimeRatio = preparedShallow.scaledElapsedTimeRootMeters /
+                                            std::max(preparedDeep.scaledElapsedTimeRootMeters, 1.0e-9);
+            passed &= preparedDeep.valid && preparedShallow.valid &&
+                      (preparedDeep.scaledElapsedTimeRootMeters == deepTimeExact) &&
+                      (std::abs(shallowTimeRatio - expectedShallowDispersionFactor) < 1.0e-12);
+
+            const auto measureDownwindShiftMeters = [](DispersiveOceanWaveQuery query,
+                                                       double deltaSeconds) noexcept -> double {
+                constexpr std::size_t alongSampleCount = 160U;
+                constexpr std::size_t crossSampleCount = 16U;
+                constexpr double sampleSpacingMeters = 0.5;
+                constexpr std::ptrdiff_t maximumShiftSamples = 64;
+                std::vector<double> nowField(alongSampleCount * crossSampleCount, 0.0);
+                std::vector<double> laterField(alongSampleCount * crossSampleCount, 0.0);
+                for (std::size_t alongIndex = 0U; alongIndex < alongSampleCount; ++alongIndex) {
+                    const double alongMeters = (static_cast<double>(alongIndex) - 80.0) * sampleSpacingMeters;
+                    for (std::size_t crossIndex = 0U; crossIndex < crossSampleCount; ++crossIndex) {
+                        const double crossMeters = (static_cast<double>(crossIndex) - 8.0) * 2.0;
+                        query.surfaceDirectionUnit =
+                            core::normalizeVector({query.planetRadiusMeters, crossMeters, alongMeters});
+                        const std::size_t flatIndex = alongIndex * crossSampleCount + crossIndex;
+                        query.elapsedSeconds = 12.5;
+                        nowField[flatIndex] = evaluateDispersiveOceanWaveSurface(query).elevationDeltaMeters;
+                        query.elapsedSeconds = 12.5 + deltaSeconds;
+                        laterField[flatIndex] = evaluateDispersiveOceanWaveSurface(query).elevationDeltaMeters;
+                    }
+                }
+                std::ptrdiff_t bestShift = 0;
+                double bestScore = -2.0;
+                for (std::ptrdiff_t shift = -8; shift <= maximumShiftSamples; ++shift) {
+                    double dotProduct = 0.0;
+                    double normFirst = 0.0;
+                    double normSecond = 0.0;
+                    for (std::size_t alongIndex = 8U; alongIndex + 64U < alongSampleCount; ++alongIndex) {
+                        const std::size_t shiftedIndex =
+                            static_cast<std::size_t>(static_cast<std::ptrdiff_t>(alongIndex) + shift);
+                        for (std::size_t crossIndex = 0U; crossIndex < crossSampleCount; ++crossIndex) {
+                            const double valueNow = nowField[alongIndex * crossSampleCount + crossIndex];
+                            const double valueLater = laterField[shiftedIndex * crossSampleCount + crossIndex];
+                            dotProduct += valueNow * valueLater;
+                            normFirst += valueNow * valueNow;
+                            normSecond += valueLater * valueLater;
+                        }
+                    }
+                    const double score = dotProduct / std::sqrt(std::max(normFirst * normSecond, 1.0e-18));
+                    if (score > bestScore) {
+                        bestScore = score;
+                        bestShift = shift;
+                    }
+                }
+                return static_cast<double>(bestShift) * sampleSpacingMeters;
+            };
+
+            const double deepShiftMeters = measureDownwindShiftMeters(deepSpeedQuery, 2.0);
+            const double shallowShiftMeters = measureDownwindShiftMeters(shallowSpeedQuery, 2.0);
+            if (!(deepShiftMeters >= 16.0 && deepShiftMeters <= 30.0 && shallowShiftMeters >= 1.5 &&
+                  shallowShiftMeters <= 7.5 && shallowShiftMeters < 0.35 * deepShiftMeters)) {
+                std::fprintf(stderr,
+                             "[FAIL] OceanWindWaveTests: shallow-vs-deep dispersion shift failed "
+                             "(deepShift=%.2f m shallowShift=%.2f m ratio=%.4f expectedRatio=%.4f)\n",
+                             deepShiftMeters, shallowShiftMeters, shallowTimeRatio, expectedShallowDispersionFactor);
+                passed = false;
+            }
+        }
 
         // Intermediate-depth Airy shoaling increase before breaking (depth = 4.5 m vs deep 4000 m, H_s = 1.2 m).
         DispersiveOceanWaveQuery deepShoalControl = deepQuery;

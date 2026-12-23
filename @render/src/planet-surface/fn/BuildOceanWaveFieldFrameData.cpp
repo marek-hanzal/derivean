@@ -23,8 +23,8 @@ using namespace engine::surfaceExplorer;
 
 constexpr double primaryCapillaryPatchMeters = 4.7;
 constexpr double secondaryCapillaryPatchMeters = 1.65;
-constexpr double primaryCapillaryAdvectionSpeedMetersPerSecond = 1.85;
-constexpr double secondaryCapillaryAdvectionSpeedMetersPerSecond = 1.10;
+constexpr double primaryCapillaryAdvectionSpeedMetersPerSecond = 0.42;
+constexpr double secondaryCapillaryAdvectionSpeedMetersPerSecond = 0.24;
 constexpr double primaryCapillaryCosineAngle = 0.9205048534524404;
 constexpr double primaryCapillarySineAngle = 0.39073112848927377;
 constexpr double secondaryCapillaryCosineAngle = 0.8571673007021123;
