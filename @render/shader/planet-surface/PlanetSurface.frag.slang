@@ -21,8 +21,6 @@ ConstantBuffer<PlanetSurfaceUniforms> uniforms;
 [[vk::binding(5, 2)]] Sampler2D oceanWaveSwellFieldTexture : register(t5, space2) : register(s5, space2);
 [[vk::binding(6, 2)]] Sampler2D oceanWaveChopFieldTexture : register(t6, space2) : register(s6, space2);
 
-static const float3 directLunarLightTint = float3(0.90, 0.94, 1.00);
-
 // Strictly matte Lambertian diffuse reflectance on solid rock/ice/magma and dielectric water Fresnel + Cox-Munk
 // glitter on open liquid water, driven by authoritative Voronoi albedo, passive matte micro-grain, multi-ring
 // heightfield horizon shadows (Max 1988), direct physical Moonlight (Russell 1916; Kieffer & Stone 2005),
@@ -87,6 +85,8 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float sunlight = directSolarVisibility * solarFacing;
 
     // Physical direct Moonlight (strictly matte Lambertian on rock/ice; lunar glitter on liquid water).
+    const float3 directLunarLightTint = evaluateSurfaceLunarLightTintRgb(
+        uniforms.cascadeAnchorSurfacePointAndReserved.w, atmospherePressureScale);
     float3 moonDirectionUnit = float3(0.0, 1.0, 0.0);
     float3 directMoonIrradianceOverPi = float3(0.0, 0.0, 0.0);
     float3 directMoonIrradiance = float3(0.0, 0.0, 0.0);
@@ -203,12 +203,8 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
             accumulateWaterDirectionalLight(
                 waterLights, makeWaterDirectionalLight(sunDirection, directSolarIrradianceOverPi, 0.0),
                 waterNormal, viewDirectionUnit, waterEffectiveRoughness);
-            const float lunarOvercastTransmission = atmospherePressureScale > 0.0
-                ? (1.0 - smoothstep(0.35, 0.85, saturate(uniforms.atmosphericOptics.mieOpticalDepthAndMultiScatterWeight.w)))
-                : 1.0;
             accumulateWaterDirectionalLight(
-                waterLights,
-                makeWaterDirectionalLight(moonDirectionUnit, directMoonIrradianceOverPi * lunarOvercastTransmission, 0.0),
+                waterLights, makeWaterDirectionalLight(moonDirectionUnit, directMoonIrradianceOverPi, 0.0),
                 waterNormal, viewDirectionUnit, waterEffectiveRoughness);
         }
         if (flashlightSample.valid > 0.0) {
@@ -235,7 +231,8 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
         uniforms.solarIrradianceAndLightingOptions.w, atmospherePressureScale,
         uniforms.localObserverAndSolarRadiusRadians.w, uniforms.atmosphericOptics, uniforms.localEclipseGeometry,
         uniforms.regionalGeometry.y != 0u, daylightEnabled, uniforms.chartEastWorldAndReserved.xyz,
-        uniforms.chartUpWorldAndReserved.xyz, uniforms.chartSouthWorldAndReserved.xyz, input.clipPosition.xy
+        uniforms.chartUpWorldAndReserved.xyz, uniforms.chartSouthWorldAndReserved.xyz, input.clipPosition.xy,
+        uniforms.cascadeAnchorSurfacePointAndReserved.w
     );
 
     const float voxelGridDarkeningWeight =

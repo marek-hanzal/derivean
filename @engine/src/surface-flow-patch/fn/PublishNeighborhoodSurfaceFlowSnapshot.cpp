@@ -78,6 +78,7 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishPersiste
     presentOwnerSlots.reserve(ownerSlotCount);
     std::vector<std::size_t> ownerOverlayOffsets(ownerSlotCount, std::numeric_limits<std::size_t>::max());
     const LocalSurfaceFlowPatch* referenceWetPatch = activePatch.hasActiveMobileFlow ? &activePatch : nullptr;
+    const ArchivedSurfaceFlowTileState* referenceArchivedOwner = nullptr;
     for (std::size_t slot = 0U; slot < ownerSlotCount; ++slot) {
         ownerViews[slot] = resolveSynchronizedOwnerTile(store, activePatch, table.ownerTileKeys[slot]);
         if (ownerViews[slot].hotPatch != nullptr || ownerViews[slot].archivedState != nullptr) {
@@ -85,6 +86,11 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishPersiste
             presentOwnerSlots.push_back(slot);
             if (referenceWetPatch == nullptr && ownerViews[slot].hotPatch != nullptr) {
                 referenceWetPatch = ownerViews[slot].hotPatch;
+            }
+            if (ownerViews[slot].archivedState != nullptr &&
+                (referenceArchivedOwner == nullptr || (!referenceArchivedOwner->oceanWaveForcing.valid &&
+                                                       ownerViews[slot].archivedState->oceanWaveForcing.valid))) {
+                referenceArchivedOwner = ownerViews[slot].archivedState;
             }
         }
     }
@@ -223,7 +229,11 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishPersiste
     }
     snapshot->minimumElevationMeters = minimumElevation;
     snapshot->maximumElevationMeters = maximumElevation;
-    computeSnapshotWaveExposureAndFoam(referenceWetPatch != nullptr ? *referenceWetPatch : activePatch, *snapshot);
+    const PatchOceanWaveForcingState& resolvedOceanWaveForcing =
+        referenceWetPatch != nullptr ? referenceWetPatch->oceanWaveForcing
+                                     : (referenceArchivedOwner != nullptr ? referenceArchivedOwner->oceanWaveForcing
+                                                                          : activePatch.oceanWaveForcing);
+    computeSnapshotWaveExposureAndFoam(resolvedOceanWaveForcing, *snapshot);
     activePatch.snapshot = snapshot;
     return snapshot;
 }

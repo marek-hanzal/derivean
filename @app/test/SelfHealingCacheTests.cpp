@@ -1,4 +1,4 @@
-// Cohesive CPU/Metal contract verification suite (1462 lines): covers PlanetColumns chunk geometry cache hit stability
+// Cohesive CPU/Metal contract verification suite (1460 lines): covers PlanetColumns chunk geometry cache hit stability
 // and culling bounds, HDR bloom prefilter separation, alignTerrainChart rebase continuity, symmetric 19x19 ghost-border
 // normal continuity, crisp dynamic-flow shoreline separation, live bolide/seismic thermal extinction invalidation, and
 // PlanetSurfaceRenderer failed-submission GPU upload recovery.
@@ -449,7 +449,10 @@ struct SharedEdgeAuditMetrics {
            geometryWordBuffersMatchBitExact(first.mixedRoofWords, second.mixedRoofWords) &&
            geometryWordBuffersMatchBitExact(first.heightfieldRoofWords, second.heightfieldRoofWords) &&
            geometryWordBuffersMatchBitExact(first.gapWords, second.gapWords) &&
-           geometryWordBuffersMatchBitExact(first.wallWords, second.wallWords);
+           geometryWordBuffersMatchBitExact(first.wallWords, second.wallWords) &&
+           geometryWordBuffersMatchBitExact(first.waterSurfaceWords, second.waterSurfaceWords) &&
+           geometryWordBuffersMatchBitExact(first.waterVoxelRoofWords, second.waterVoxelRoofWords) &&
+           geometryWordBuffersMatchBitExact(first.waterWallWords, second.waterWallWords);
 }
 
 [[nodiscard]] engine::surfaceBolides::UpcomingBolideForecast makeTestBolideCraterForecast(

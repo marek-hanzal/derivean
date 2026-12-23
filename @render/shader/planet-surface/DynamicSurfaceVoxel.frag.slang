@@ -11,8 +11,6 @@ ConstantBuffer<PlanetSurfaceUniforms> uniforms : register(b0, space3);
 ConstantBuffer<PlanetSurfaceUniforms> uniforms;
 #endif
 
-static const float3 directLunarLightTint = float3(0.90, 0.94, 1.00);
-
 // Strictly matte Lambertian diffuse reflectance (zero specular shine) + passive sub-voxel rock/iron micro-grain
 // + authoritative Planck blackbody thermal emission feeding directly into the linear HDR + Bloom + AgX pipeline.
 [shader("fragment")]
@@ -52,6 +50,9 @@ float4 fragmentMain(DynamicSurfaceVoxelVertexOutput input) : SV_Target {
             const float3 moonDirection = uniforms.localMoonDirectionAndIrradianceScale.xyz / moonDirectionLength;
             const float moonHorizon = smoothstep(-0.02, 0.04, dot(radialUp, moonDirection));
             const float moonFacing = saturate(dot(surfaceNormal, moonDirection));
+            const float3 directLunarLightTint = evaluateSurfaceLunarLightTintRgb(
+                uniforms.cascadeAnchorSurfacePointAndReserved.w, atmospherePressureScale
+            );
             directMoonIrradiance = evaluateSurfaceDirectMoonIrradianceOverPi(
                 voxelWorldMeters, moonDirection, planetRadiusMeters, uniforms.solarIrradianceAndLightingOptions.w,
                 atmospherePressureScale, uniforms.atmosphericOptics, directLunarLightTint, moonHorizon,

@@ -30,6 +30,15 @@ void evaluateSurfaceAtmosphericDirectAndSkyIrradiance(
         thermalSkyDomeAmbient;
 }
 
+// Evaluates linear RGB lunar light chromaticity: cool silver-white moonlight outside eclipse, smoothly transitioning
+// to coppery-red refracted terrestrial umbra during total lunar eclipse on atmospheric planets (strictly neutral on
+// airless worlds where total eclipse irradiance drops to zero).
+float3 evaluateSurfaceLunarLightTintRgb(float lunarEclipseUmbraDepth, float atmospherePressureScale) {
+    const float atmosphericPresence = smoothstep(0.0, 0.25, atmospherePressureScale);
+    return lerp(float3(0.90, 0.94, 1.00), float3(1.00, 0.28, 0.08),
+                saturate(lunarEclipseUmbraDepth) * atmosphericPresence);
+}
+
 float3 evaluateSurfaceDirectMoonIrradianceOverPi(
     float3 surfacePointMeters, float3 moonDirectionUnit, float planetRadiusMeters,
     float densityScaleHeightMeters, float atmospherePressureScale, AtmosphericOpticalUniforms optics,

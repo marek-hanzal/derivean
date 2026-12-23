@@ -100,6 +100,38 @@ inline void hydrateVoxelWaterSamplesFromCornerGrid(VoxelWaterChunkSamples& water
     });
 }
 
+// Inspects the 4 interior grid corners of a finest-LOD cell for open liquid water (excluding floating sea ice) to
+// enable morph-only 1-ring dry-shore continuity and enclosed-pool wave shelter propagation across the 4 m -> 8 m seam.
+[[nodiscard]] inline bool findOpenWaterBorderCornerState(const TranslucentWaterChunkGrid& waterGrid, int columnIndex,
+                                                         int rowIndex, float& averageWaterElevationOut,
+                                                         float& minimumWaveExposureOut) noexcept {
+    double elevationSum = 0.0;
+    int openWaterCornerCount = 0;
+    float minimumExposure = 1.0f;
+    for (int rowOffset = 0; rowOffset <= 1; ++rowOffset) {
+        for (int columnOffset = 0; columnOffset <= 1; ++columnOffset) {
+            const int gridColumn = columnIndex + columnOffset;
+            const int gridRow = rowIndex + rowOffset;
+            const std::size_t paddedIndex = SurfaceChunkContinuousGrid::paddedCornerIndex(gridColumn, gridRow);
+            if (waterGrid.cornerHasWater[paddedIndex] != 0U && waterGrid.cornerSeaIceClass[paddedIndex] != 2U) {
+                elevationSum += static_cast<double>(waterGrid.waterSurfaceElevationsMeters[paddedIndex]);
+                ++openWaterCornerCount;
+                if (waterGrid.hasCustomWaveExposure) {
+                    const std::size_t vertexIndex = static_cast<std::size_t>(gridRow) * heightfieldVerticesPerSide +
+                                                    static_cast<std::size_t>(gridColumn);
+                    minimumExposure = std::min(minimumExposure, waterGrid.waveExposureFractions[vertexIndex]);
+                }
+            }
+        }
+    }
+    if (openWaterCornerCount == 0) {
+        return false;
+    }
+    averageWaterElevationOut = static_cast<float>(elevationSum / static_cast<double>(openWaterCornerCount));
+    minimumWaveExposureOut = minimumExposure;
+    return true;
+}
+
 // Evaluates local 0.25 m / 0.125 m hemispherical solid-voxel contact occlusion and short-range rock-pool
 // wave exposure for one active liquid water cell on the 18x18 padded finest-LOD grid.
 inline void evaluateVoxelWaterCellShelter(const std::array<VoxelWaterCellState, voxelWaterPaddedCellCount>& grid,

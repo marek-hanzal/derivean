@@ -12,7 +12,6 @@ namespace derivean::engine::surfaceExplorer {
 namespace {
 
 constexpr double obstacleAwareWaveRampDurationSeconds = 1.5;
-constexpr double subgridChopResidualAmplitudeScale = 0.25;
 
 [[nodiscard]] float bilinearSampleSnapshotFloatField(const std::vector<float>& field, std::size_t expectedCells,
                                                      std::size_t southWestIndex, std::size_t southEastIndex,
@@ -126,17 +125,9 @@ void evaluateObstacleAwareDynamicWaterWaveAndFoam(const LocalSurfaceFlowSnapshot
             if (!(clampedExposure > 1.0e-4) || !(localFlow.sessionElapsedSeconds > 0.0)) {
                 analyticAmplitudeScale = 0.0;
             } else {
-                const double significantWaveHeightMeters =
-                    static_cast<double>(oceanState.oceanSignificantWaveHeightMeters);
                 const double smoothTimeRamp =
                     magmaCrustSmoothRamp(localFlow.sessionElapsedSeconds, 0.0, obstacleAwareWaveRampDurationSeconds);
-                const double shallowObstacleFade = magmaCrustSmoothRamp(dynamicWaterDepthMeters, 0.5, 3.0);
-                const double shallowWaterWaveActivity =
-                    magmaCrustSmoothRamp(localFlow.peakWaveHeightMeters, 0.05 * significantWaveHeightMeters,
-                                         0.40 * significantWaveHeightMeters);
-                const double resolvedSwellHandoffScale =
-                    1.0 + shallowWaterWaveActivity * (subgridChopResidualAmplitudeScale * shallowObstacleFade - 1.0);
-                analyticAmplitudeScale = clampedExposure * smoothTimeRamp * resolvedSwellHandoffScale;
+                analyticAmplitudeScale = clampedExposure * smoothTimeRamp;
             }
         }
 
@@ -162,6 +153,7 @@ void evaluateObstacleAwareDynamicWaterWaveAndFoam(const LocalSurfaceFlowSnapshot
                         .seaIceThicknessMeters = static_cast<double>(oceanState.seaIceThicknessMeters),
                         .marginalIcePenetrationMeters = static_cast<double>(oceanState.marginalIcePenetrationMeters),
                         .floatingFloeDiameterMeters = static_cast<double>(oceanState.effectiveFloeDiameterMeters),
+                        .suppressResolvedSwellScale = localFlow.carriesObstacleAwareWaves,
                     });
             elevationMetersInOut = std::max(oceanState.solidBedElevationMeters,
                                             elevationMetersInOut + flowBlendWeight * analyticAmplitudeScale *

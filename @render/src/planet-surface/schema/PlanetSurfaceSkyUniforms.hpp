@@ -9,7 +9,9 @@ namespace derivean::render::world {
 
 struct alignas(16) PlanetSurfaceSkyUniforms {
     glm::vec4 worldLookAndExposure;
+    // xyz: screen right basis vector, w: physical dark-adapted lunar display irradiance scale for night clouds.
     glm::vec4 worldRight;
+    // xyz: screen up basis vector, w: lunar eclipse umbra depth in [0.0, 1.0] for umbral coppery-red cloud tint.
     glm::vec4 worldUp;
     glm::vec4 observerPositionMeters;
     glm::vec4 atmosphericShellParameters;

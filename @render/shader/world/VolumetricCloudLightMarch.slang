@@ -12,6 +12,7 @@ struct VolumetricCloudLightingContext {
     float4 sunWrenningePhases;
     float4 moonWrenningePhases;
     float3 normalizedMoonDirection;
+    float3 effectiveLunarCloudTint;
     float3 cloudTopDownPenetration;
     float3 cloudTwilightWarmth;
     float3 cloudAlbedo;
@@ -27,18 +28,18 @@ VolumetricCloudLightingContext prepareVolumetricCloudLightingContext(
     float3 midpointPosition, float midpointRadiusMeters, float planetRadiusMeters, float inverseScaleHeight,
     float inverseMieScaleHeight, float3 viewDirectionUnit, float3 sunDirectionUnit, float3 moonDirectionUnit,
     float lunarIrradianceScale, float lunarSolarVisibility, AtmosphericOpticalUniforms optics,
-    UnpackedAtmosphericOptics unpackedOptics
+    UnpackedAtmosphericOptics unpackedOptics, float lunarEclipseUmbraWeight = 0.0
 ) {
     VolumetricCloudLightingContext context;
     const float3 midpointUnitDirection = midpointPosition / max(midpointRadiusMeters, 1.0);
     const float midpointSolarZenith = dot(midpointUnitDirection, sunDirectionUnit);
     const float midpointAltitudeMeters = max(0.0, midpointRadiusMeters - planetRadiusMeters);
+    const float midpointRayleighDensity = exp(-midpointAltitudeMeters * inverseScaleHeight);
+    const float midpointMieDensity = exp(-midpointAltitudeMeters * inverseMieScaleHeight);
     context.cloudTopDownPenetration = evaluateSpectralAtmosphericTopDownPenetrationRgb(
-        unpackedOptics, exp(-midpointAltitudeMeters * inverseScaleHeight),
-        exp(-midpointAltitudeMeters * inverseMieScaleHeight),
+        unpackedOptics, midpointRayleighDensity, midpointMieDensity,
         exp(-midpointAltitudeMeters / unpackedOptics.groundFogScaleHeightMeters), max(midpointSolarZenith, 0.0)
     );
-
     const float cosineScatteringAngle = clamp(dot(viewDirectionUnit, sunDirectionUnit), -1.0, 1.0);
     const float forwardAsymmetry = clamp(optics.cloudAlbedoAndPhaseAsymmetry.w, 0.45, 0.84);
     context.sunWrenningePhases = evaluateWrenningeCloudPhases(cosineScatteringAngle, forwardAsymmetry);
@@ -55,20 +56,33 @@ VolumetricCloudLightingContext prepareVolumetricCloudLightingContext(
         (moonDirectionLength > 1.0e-5 && lunarIrradianceScale > 1.0e-4)
             ? (lunarIrradianceScale * moonHorizonVisibility * (1.0 - smoothstep(-0.02, 0.10, midpointSolarZenith)))
             : 0.0;
+    context.effectiveLunarCloudTint = float3(0.0, 0.0, 0.0);
     context.enableMoonlitClouds = context.effectiveLunarGain > 1.0e-4;
+    if (context.enableMoonlitClouds) {
+        const float safeScaleHeightMeters = 1.0 / max(inverseScaleHeight, 1.0e-6);
+        const float atmosphereRadiusMeters = planetRadiusMeters + atmosphereTopInScaleHeights * safeScaleHeightMeters;
+        const float3 directMoonTransmittance = atmosphericShellSunTransmittance(
+            midpointPosition, midpointRadiusMeters * midpointRadiusMeters, midpointRayleighDensity, midpointMieDensity,
+            context.normalizedMoonDirection, 0.0085, planetRadiusMeters, atmosphereRadiusMeters, safeScaleHeightMeters,
+            unpackedOptics.mieScaleHeightRatio, unpackedOptics.physicalRayleigh, unpackedOptics.physicalMieAndAbsorption,
+            true, unpackedOptics.groundFogExtinctionPerMeter, unpackedOptics.groundFogScaleHeightMeters
+        );
+        const float3 lunarBaseTint =
+            lerp(float3(0.84, 0.90, 1.00), float3(1.00, 0.28, 0.08), saturate(lunarEclipseUmbraWeight));
+        context.effectiveLunarCloudTint = lunarBaseTint * directMoonTransmittance;
+        context.enableMoonlitClouds =
+            max(directMoonTransmittance.x, max(directMoonTransmittance.y, directMoonTransmittance.z)) > 1.0e-5;
+    }
     context.moonWrenningePhases = context.enableMoonlitClouds
-        ? evaluateWrenningeCloudPhases(
-              clamp(dot(viewDirectionUnit, context.normalizedMoonDirection), -1.0, 1.0), forwardAsymmetry)
+        ? evaluateWrenningeCloudPhases(clamp(dot(viewDirectionUnit, context.normalizedMoonDirection), -1.0, 1.0), forwardAsymmetry)
         : float4(0.0, 0.0, 0.0, 0.0);
     context.cloudTwilightWarmth = lerp(
         lerp(float3(0.76, 0.88, 1.12), float3(1.0, 1.0, 1.0), smoothstep(-0.08, 0.16, midpointSolarZenith)),
         lerp(float3(1.0, 0.80, 0.56), float3(1.0, 1.0, 1.0), smoothstep(-0.08, 0.22, midpointSolarZenith)),
-        unpackedOptics.multiScatterWeight
-    );
+        unpackedOptics.multiScatterWeight);
     context.cloudAlbedo = max(optics.cloudAlbedoAndPhaseAsymmetry.xyz, float3(0.0, 0.0, 0.0));
     context.hasThermalUnderglow =
-        max(unpackedOptics.lowerThermalRadiance.x,
-            max(unpackedOptics.lowerThermalRadiance.y, unpackedOptics.lowerThermalRadiance.z)) > 1.0e-5;
+        max(unpackedOptics.lowerThermalRadiance.x, max(unpackedOptics.lowerThermalRadiance.y, unpackedOptics.lowerThermalRadiance.z)) > 1.0e-5;
     return context;
 }
 
@@ -103,15 +117,9 @@ ActiveCloudSpanState buildActiveCloudSpanState(
     spanState.startShearRotation = float2(cos(startShearAngle), sin(startShearAngle));
     spanState.endShearRotation = float2(cos(endShearAngle), sin(endShearAngle));
     const float2 midpointShearRotation = normalize(spanState.startShearRotation + spanState.endShearRotation);
-    spanState.macroStart = sampleCloudMacroField(
-        rotateDirectionAroundSpinAxis(startUnitDirection, spanState.startShearRotation.x, spanState.startShearRotation.y)
-    );
-    spanState.macroMidpoint = sampleCloudMacroField(
-        rotateDirectionAroundSpinAxis(midpointUnitDirection, midpointShearRotation.x, midpointShearRotation.y)
-    );
-    spanState.macroEnd = sampleCloudMacroField(
-        rotateDirectionAroundSpinAxis(endUnitDirection, spanState.endShearRotation.x, spanState.endShearRotation.y)
-    );
+    spanState.macroStart = sampleCloudMacroField(rotateDirectionAroundSpinAxis(startUnitDirection, spanState.startShearRotation.x, spanState.startShearRotation.y));
+    spanState.macroMidpoint = sampleCloudMacroField(rotateDirectionAroundSpinAxis(midpointUnitDirection, midpointShearRotation.x, midpointShearRotation.y));
+    spanState.macroEnd = sampleCloudMacroField(rotateDirectionAroundSpinAxis(endUnitDirection, spanState.endShearRotation.x, spanState.endShearRotation.y));
     const float maximumMacroField = max(max(spanState.macroStart, spanState.macroMidpoint), spanState.macroEnd);
     // Exact upper bound (shapeCharacter <= 1.0 -> max combinedField <= 0.60 * macro + 0.40).
     spanState.hasPossibleClouds = (0.60 * maximumMacroField + 0.40 > rayCoverageThreshold);

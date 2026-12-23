@@ -363,8 +363,8 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
     using namespace simulation::columnAtmosphere;
     using namespace render::world;
 
-    // 1. Verify strictly linear phase integral and eclipse attenuation in evaluateLocalLunarDirectionAndIrradiance
-    // (mesopic sqrt applies only to orbital distance/solar flux, never inflating thin crescents or total eclipses).
+    // 1. Verify strictly linear phase integral and continuous penumbral (0.95), partial (0.50), and total (0.00)
+    // lunar eclipse progression across atmospheric (2% coppery-red refracted umbra) vs airless (0.0 totality) worlds.
     const auto explorer = makeTestSurfaceExplorer(true, 2.0, 0.5 * std::numbers::pi, -0.06);
     const glm::dvec3 eastMoon = glm::normalize(explorer.east * 0.998 + explorer.up * 0.061);
     const auto fullModernSky = makeNightMoonSkyLayout(eastMoon, -eastMoon, 384'400'000.0);
@@ -374,23 +374,94 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
     const glm::dvec3 crescentSunward = glm::normalize(-eastMoon * std::cos(crescentPhaseAngleRadians) +
                                                       explorer.south * std::sin(crescentPhaseAngleRadians));
     const auto crescentModernSky = makeNightMoonSkyLayout(eastMoon, crescentSunward, 384'400'000.0);
-    auto eclipsedModernSky = fullModernSky;
-    eclipsedModernSky.solarDiscAndEclipseModes.z = 1.0f;
+
+    const auto makeEclipsedMoonSkyLayout = [](const SpaceSkyLayout& baseSky, const glm::dvec3& moonDirectionUnit,
+                                              const glm::dvec3& lateralAxisUnit, double targetVisibility) {
+        constexpr double moonDistanceInPlanetRadii = 60.0;
+        constexpr double sunFromMoonInPlanetRadii = 23500.0;
+        constexpr double solarAngularRadiusRadians = 0.00465;
+        const double sunRadiusInPlanetRadii = sunFromMoonInPlanetRadii * std::sin(solarAngularRadiusRadians);
+        const glm::dvec3 moonCenter = moonDirectionUnit * moonDistanceInPlanetRadii;
+        const auto buildAtSeparation = [&](double separationRadians) {
+            SpaceSkyLayout candidate = baseSky;
+            const glm::dvec3 solarDirection = glm::normalize(-moonDirectionUnit * std::cos(separationRadians) +
+                                                             lateralAxisUnit * std::sin(separationRadians));
+            const glm::dvec3 sunCenter = moonCenter + solarDirection * sunFromMoonInPlanetRadii;
+            candidate.solarDiscAndEclipseModes.z = 1.0f;
+            candidate.eclipseGeometry.sunCenterAndRadius = {
+                static_cast<float>(sunCenter.x),
+                static_cast<float>(sunCenter.y),
+                static_cast<float>(sunCenter.z),
+                static_cast<float>(sunRadiusInPlanetRadii),
+            };
+            candidate.eclipseGeometry.moonCenterAndRadius = {
+                static_cast<float>(moonCenter.x),
+                static_cast<float>(moonCenter.y),
+                static_cast<float>(moonCenter.z),
+                0.2727f,
+            };
+            return candidate;
+        };
+        if (targetVisibility <= 0.0) {
+            return buildAtSeparation(0.0);
+        }
+        double lowSeparation = 0.0;
+        double highSeparation = std::asin(1.0 / moonDistanceInPlanetRadii) + solarAngularRadiusRadians;
+        for (int iteration = 0; iteration < 44; ++iteration) {
+            const double middleSeparation = 0.5 * (lowSeparation + highSeparation);
+            const double visibility = evaluateLunarSolarDiscVisibilityFraction(buildAtSeparation(middleSeparation));
+            if (visibility < targetVisibility) {
+                lowSeparation = middleSeparation;
+            } else {
+                highSeparation = middleSeparation;
+            }
+        }
+        return buildAtSeparation(0.5 * (lowSeparation + highSeparation));
+    };
+
+    const auto penumbralModernSky = makeEclipsedMoonSkyLayout(fullModernSky, eastMoon, explorer.south, 0.95);
+    const auto partialModernSky = makeEclipsedMoonSkyLayout(fullModernSky, eastMoon, explorer.south, 0.50);
+    const auto totalModernSky = makeEclipsedMoonSkyLayout(fullModernSky, eastMoon, explorer.south, 0.00);
 
     const double expectedCrescentIntegral =
         (std::sin(crescentPhaseAngleRadians) +
          (std::numbers::pi - crescentPhaseAngleRadians) * std::cos(crescentPhaseAngleRadians)) /
         std::numbers::pi;
-    const float fullModernIrradiance = evaluateLocalLunarDirectionAndIrradiance(fullModernSky, explorer).w;
-    const float crescentModernIrradiance = evaluateLocalLunarDirectionAndIrradiance(crescentModernSky, explorer).w;
-    const float eclipsedModernIrradiance = evaluateLocalLunarDirectionAndIrradiance(eclipsedModernSky, explorer).w;
+    const auto fullModernState = evaluateLocalLunarIllumination(fullModernSky, explorer, 1.0);
+    const auto crescentModernState = evaluateLocalLunarIllumination(crescentModernSky, explorer, 1.0);
+    const auto penumbralAtmosphericState = evaluateLocalLunarIllumination(penumbralModernSky, explorer, 1.0);
+    const auto partialAtmosphericState = evaluateLocalLunarIllumination(partialModernSky, explorer, 1.0);
+    const auto totalAtmosphericState = evaluateLocalLunarIllumination(totalModernSky, explorer, 1.0);
+    const auto penumbralAirlessState = evaluateLocalLunarIllumination(penumbralModernSky, explorer, 0.0);
+    const auto partialAirlessState = evaluateLocalLunarIllumination(partialModernSky, explorer, 0.0);
+    const auto totalAirlessState = evaluateLocalLunarIllumination(totalModernSky, explorer, 0.0);
+    const float fullModernIrradiance = fullModernState.directionAndIrradianceScale.w;
     const double measuredCrescentRatio =
-        fullModernIrradiance > 0.0f ? (crescentModernIrradiance / fullModernIrradiance) : 0.0;
-    const double measuredEclipseRatio =
-        fullModernIrradiance > 0.0f ? (eclipsedModernIrradiance / fullModernIrradiance) : 0.0;
-    const bool linearCrescentAndEclipseValid = fullModernIrradiance > 0.045f && fullModernIrradiance < 0.052f &&
-                                               std::abs(measuredCrescentRatio - expectedCrescentIntegral) < 1.0e-4 &&
-                                               std::abs(measuredEclipseRatio - 0.02) < 1.0e-4;
+        fullModernIrradiance > 0.0f ? (crescentModernState.directionAndIrradianceScale.w / fullModernIrradiance) : 0.0;
+    const double penumbralAtmosphericRatio =
+        fullModernIrradiance > 0.0f ? (penumbralAtmosphericState.directionAndIrradianceScale.w / fullModernIrradiance)
+                                    : 0.0;
+    const double partialAtmosphericRatio =
+        fullModernIrradiance > 0.0f ? (partialAtmosphericState.directionAndIrradianceScale.w / fullModernIrradiance)
+                                    : 0.0;
+    const double totalAtmosphericRatio =
+        fullModernIrradiance > 0.0f ? (totalAtmosphericState.directionAndIrradianceScale.w / fullModernIrradiance)
+                                    : 0.0;
+    const double penumbralAirlessRatio =
+        fullModernIrradiance > 0.0f ? (penumbralAirlessState.directionAndIrradianceScale.w / fullModernIrradiance)
+                                    : 0.0;
+    const double partialAirlessRatio =
+        fullModernIrradiance > 0.0f ? (partialAirlessState.directionAndIrradianceScale.w / fullModernIrradiance) : 0.0;
+    const bool linearCrescentAndEclipseValid =
+        fullModernIrradiance > 0.045f && fullModernIrradiance < 0.052f &&
+        std::abs(measuredCrescentRatio - expectedCrescentIntegral) < 1.0e-4 &&
+        std::abs(penumbralAtmosphericState.solarDiscVisibilityFraction - 0.95f) < 1.0e-3f &&
+        std::abs(partialAtmosphericState.solarDiscVisibilityFraction - 0.50f) < 1.0e-3f &&
+        totalAtmosphericState.solarDiscVisibilityFraction == 0.0f &&
+        std::abs(penumbralAtmosphericRatio - 0.951) < 2.0e-3 && std::abs(partialAtmosphericRatio - 0.510) < 2.0e-3 &&
+        std::abs(totalAtmosphericRatio - 0.020) < 1.0e-4 && penumbralAtmosphericState.eclipseUmbraDepth < 0.01f &&
+        totalAtmosphericState.eclipseUmbraDepth > 0.99f && std::abs(penumbralAirlessRatio - 0.950) < 2.0e-3 &&
+        std::abs(partialAirlessRatio - 0.500) < 2.0e-3 && totalAirlessState.directionAndIrradianceScale.w == 0.0f;
 
     // 2. Verify low-horizon Moon in a dense 2.46 bar atmosphere reflects dim warm-red (R > B, strongly attenuated
     // compared against vacuum low-horizon and dense high-elevation Moon), NEVER a blinding silver-white pillar.
@@ -457,27 +528,48 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
         return image;
     };
 
-    // Low 3.5-degree horizon Moon vs high 24-degree Moon at close 45,000 km lunar distance for strong specular signal.
+    // Low 3.5-degree horizon Moon vs high 24-degree Moon at close 45,000 km lunar distance for strong specular signal,
+    // plus total-eclipse coppery-red atmospheric umbra (R > B) vs dark airless totality (0.0 lunar irradiance).
     const glm::dvec3 lowHorizonMoon = glm::normalize(explorer.east * 0.9981 + explorer.up * 0.0610);
     const glm::dvec3 highElevationMoon = glm::normalize(explorer.east * 0.9135 + explorer.up * 0.4067);
     const auto lowHorizonMoonSky = makeNightMoonSkyLayout(lowHorizonMoon, -lowHorizonMoon, 45'000'000.0);
     const auto highElevationMoonSky = makeNightMoonSkyLayout(highElevationMoon, -highElevationMoon, 45'000'000.0);
+    const auto closeTotalityBaseSky = makeNightMoonSkyLayout(highElevationMoon, -highElevationMoon, 28'000'000.0);
+    const auto closeTotalitySky =
+        makeEclipsedMoonSkyLayout(closeTotalityBaseSky, highElevationMoon, explorer.south, 0.00);
+    PlanetAtmosphereState modernClearState{};
+    modernClearState.atmosphericNitrogenMassKilograms = 0.78 * massPerBar;
+    modernClearState.atmosphericCarbonDioxideMassKilograms = 0.22 * massPerBar;
+    modernClearState.condensedSurfaceWaterMassKilograms = earthReferenceOceanMassKilograms;
+    refreshDerivedAtmosphereState(modernClearState, gravity, area, 290.0, 0.08);
+    auto modernClearOptics = computeAtmosphericOpticalUniformsFromPlanet(modernClearState, gravity, 290.0);
+    modernClearOptics.cloudDeckAltitudeCoverageAndExtinction.z = 0.0f;
+    modernClearOptics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry.z = 0.0f;
 
     const auto vacuumLowMoonFrame = renderLunarOcean(lowHorizonMoonSky, vacuumState, vacuumOptics);
     const auto denseLowMoonFrame = renderLunarOcean(lowHorizonMoonSky, denseAtmosphereState, denseClearOptics);
     const auto denseHighMoonFrame = renderLunarOcean(highElevationMoonSky, denseAtmosphereState, denseClearOptics);
-    if (!vacuumLowMoonFrame || !denseLowMoonFrame || !denseHighMoonFrame) {
+    const auto atmosphericTotalityFrame = renderLunarOcean(closeTotalitySky, modernClearState, modernClearOptics);
+    const auto airlessTotalityFrame = renderLunarOcean(closeTotalitySky, vacuumState, vacuumOptics);
+    if (!vacuumLowMoonFrame || !denseLowMoonFrame || !denseHighMoonFrame || !atmosphericTotalityFrame ||
+        !airlessTotalityFrame) {
         return false;
     }
 
     const auto vacuumLowGlint = measureSurfacePatchColor(*vacuumLowMoonFrame, 110, 102, 100, 44);
     const auto denseLowGlint = measureSurfacePatchColor(*denseLowMoonFrame, 110, 102, 100, 44);
     const auto denseHighGlint = measureSurfacePatchColor(*denseHighMoonFrame, 110, 128, 100, 44);
+    const auto atmosphericTotalityGlint = measureSurfacePatchColor(*atmosphericTotalityFrame, 110, 128, 100, 44);
+    const auto airlessTotalityGlint = measureSurfacePatchColor(*airlessTotalityFrame, 110, 128, 100, 44);
     const bool denseLowMoonWarmRedAndDim = vacuumLowGlint.meanLuminance > 25.0 &&
                                            denseLowGlint.meanRed > denseLowGlint.meanBlue + 3.0 &&
                                            denseLowGlint.meanLuminance < vacuumLowGlint.meanLuminance * 0.45 &&
                                            denseLowGlint.meanBlue < vacuumLowGlint.meanBlue * 0.25 &&
                                            denseLowGlint.meanLuminance < denseHighGlint.meanLuminance;
+    const bool totalityCopperyRedVsAirlessDark =
+        atmosphericTotalityGlint.meanRed > atmosphericTotalityGlint.meanBlue + 2.0 &&
+        atmosphericTotalityGlint.meanLuminance > airlessTotalityGlint.meanLuminance + 1.0 &&
+        airlessTotalityGlint.meanLuminance < 8.0;
 
     // 3. Verify coastal horizon ocean probe finds active ocean > 4 km away (at ~25 km AND inland fallback),
     // while strictly staying inactive on dry planets, and verify <= 32 m water chunks pad downward to cover -64 m bed.
@@ -553,14 +645,29 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
         buildOceanWaveFieldFrameData(coastalExplorer, coastalView, coastalTestRadiusMeters, &dryPlanetRelief);
     const auto airlessCalmFrame =
         buildOceanWaveFieldFrameData(coastalExplorer, coastalView, coastalTestRadiusMeters, &airlessCalmOceanRelief);
+    bool coastalProbeYawInvariant = true;
+    for (int yawStep = 0; yawStep < 12; ++yawStep) {
+        auto rotatedExplorer = coastalExplorer;
+        rotatedExplorer.yawRadians = (static_cast<double>(yawStep) * 2.0 * std::numbers::pi) / 12.0;
+        const auto rotatedView = readSurfaceExplorerView(rotatedExplorer, coastalTestRadiusMeters, nullptr);
+        const auto rotatedFrame = buildOceanWaveFieldFrameData(rotatedExplorer, rotatedView, coastalTestRadiusMeters,
+                                                               &twentyFiveKilometerCoastRelief);
+        coastalProbeYawInvariant &=
+            (rotatedFrame.uniforms.elapsedSecondsWaveHeightIceDampingAndActive.w > 0.5f) &&
+            (rotatedFrame.snapshot.dominantFaceIndex == twentyFiveKilometerFrame.snapshot.dominantFaceIndex) &&
+            (rotatedFrame.uniforms.elapsedSecondsWaveHeightIceDampingAndActive.y ==
+             twentyFiveKilometerFrame.uniforms.elapsedSecondsWaveHeightIceDampingAndActive.y) &&
+            (rotatedFrame.uniforms.faceHorizontalWorldAndSwellAmplitudeMeters.w ==
+             twentyFiveKilometerFrame.uniforms.faceHorizontalWorldAndSwellAmplitudeMeters.w);
+    }
     const bool coastalHorizonProbeValid =
-        fourKilometersStrictlyDry &&
+        fourKilometersStrictlyDry && coastalProbeYawInvariant &&
         twentyFiveKilometerFrame.uniforms.elapsedSecondsWaveHeightIceDampingAndActive.w > 0.5f &&
         inlandFallbackFrame.uniforms.elapsedSecondsWaveHeightIceDampingAndActive.w > 0.5f &&
         dryPlanetFrame.uniforms.elapsedSecondsWaveHeightIceDampingAndActive.w < 0.5f &&
         airlessCalmFrame.uniforms.elapsedSecondsWaveHeightIceDampingAndActive.w < 0.5f;
 
-    // 4. Verify <= 32 m foreground translucent water chunks include downward -68 m seabed padding for culling bounds.
+    // 4. Verify <= 32 m foreground translucent water chunks include downward -70 m seabed padding for culling bounds.
     std::uint32_t cullingHint = invalidDelaunayTriangleHint;
     const auto fineWaterChunkBounds =
         computeChunkStaticCullingBounds(SurfaceChunk{0, 0, 4, 0U, 0U}, testPlanetRadiusMeters, -2000.0, 2000.0,
@@ -569,20 +676,27 @@ constexpr double testPlanetRadiusMeters = 6'371'000.0;
         computeChunkStaticCullingBounds(SurfaceChunk{0, 0, 32, 0U, 0U}, testPlanetRadiusMeters, -2000.0, 2000.0,
                                         oceanPlanetary.get(), &explorer, cullingHint);
     const bool translucentWaterCullingBoundsValid =
-        fineWaterChunkBounds.minimumElevationMeters <= -67.9 && mediumWaterChunkBounds.minimumElevationMeters <= -67.9;
+        fineWaterChunkBounds.minimumElevationMeters <= -70.0 && mediumWaterChunkBounds.minimumElevationMeters <= -70.0;
 
-    std::printf("[surface-lighting] lunar-and-coastal crescentRatio=%.4f(exp=%.4f) eclipseRatio=%.4f "
+    std::printf("[surface-lighting] lunar-and-coastal crescentRatio=%.4f(exp=%.4f) "
+                "eclipseAtm=(%.3f,%.3f,%.3f) eclipseAirless=(%.3f,%.3f,%.3f) "
+                "atmTotality=(%.1f,%.1f,%.1f) airlessTotalityLum=%.1f "
                 "vacLow=(%.1f,%.1f,%.1f) denseLow=(%.1f,%.1f,%.1f) denseHighLum=%.1f "
-                "coastal25km=%d inlandFallback=%d dryInactive=%d cullMin4m=%.1f\n",
-                measuredCrescentRatio, expectedCrescentIntegral, measuredEclipseRatio, vacuumLowGlint.meanRed,
-                vacuumLowGlint.meanGreen, vacuumLowGlint.meanBlue, denseLowGlint.meanRed, denseLowGlint.meanGreen,
-                denseLowGlint.meanBlue, denseHighGlint.meanLuminance,
+                "coastal25km=%d yawInvariant=%d inlandFallback=%d dryInactive=%d cullMin4m=%.1f\n",
+                measuredCrescentRatio, expectedCrescentIntegral, penumbralAtmosphericRatio, partialAtmosphericRatio,
+                totalAtmosphericRatio, penumbralAirlessRatio, partialAirlessRatio,
+                static_cast<double>(totalAirlessState.directionAndIrradianceScale.w), atmosphericTotalityGlint.meanRed,
+                atmosphericTotalityGlint.meanGreen, atmosphericTotalityGlint.meanBlue,
+                airlessTotalityGlint.meanLuminance, vacuumLowGlint.meanRed, vacuumLowGlint.meanGreen,
+                vacuumLowGlint.meanBlue, denseLowGlint.meanRed, denseLowGlint.meanGreen, denseLowGlint.meanBlue,
+                denseHighGlint.meanLuminance,
                 twentyFiveKilometerFrame.uniforms.elapsedSecondsWaveHeightIceDampingAndActive.w > 0.5f ? 1 : 0,
+                coastalProbeYawInvariant ? 1 : 0,
                 inlandFallbackFrame.uniforms.elapsedSecondsWaveHeightIceDampingAndActive.w > 0.5f ? 1 : 0,
                 dryPlanetFrame.uniforms.elapsedSecondsWaveHeightIceDampingAndActive.w < 0.5f ? 1 : 0,
                 fineWaterChunkBounds.minimumElevationMeters);
-    return linearCrescentAndEclipseValid && denseLowMoonWarmRedAndDim && coastalHorizonProbeValid &&
-           translucentWaterCullingBoundsValid;
+    return linearCrescentAndEclipseValid && denseLowMoonWarmRedAndDim && totalityCopperyRedVsAirlessDark &&
+           coastalHorizonProbeValid && translucentWaterCullingBoundsValid;
 }
 
 [[nodiscard]] bool verifyClipmapRingSeamContinuityContract(render::device::GraphicsDevice& graphicsDevice,

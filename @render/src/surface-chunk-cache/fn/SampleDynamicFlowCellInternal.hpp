@@ -27,6 +27,12 @@ namespace derivean::render::world::detail {
                                                        cellTemplate.baseMatteAlbedoRgb, 0.0f);
 }
 
+[[nodiscard]] inline float resolveBlendedDynamicWaveExposureFraction(double effectiveBlendDouble,
+                                                                     float patchWaveExposureFraction) noexcept {
+    const float clampedPatchExposure = std::clamp(patchWaveExposureFraction, 0.0f, 1.0f);
+    return std::clamp(1.0f + static_cast<float>(effectiveBlendDouble) * (clampedPatchExposure - 1.0f), 0.0f, 1.0f);
+}
+
 [[nodiscard]] inline TranslucentWaterSample makeBlendedDynamicWaterSample(
     const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow, const DynamicFlowCellTemplate& cellTemplate,
     double effectiveBlendDouble, float blendedMobileDepthMeters, double pureLiquidWaterElevationMeters,

@@ -19,6 +19,8 @@
 
 namespace derivean::render::world {
 
+inline constexpr float morphOnlyShorelineWaterPresence = 2.0f / 15.0f;
+
 [[nodiscard]] inline std::size_t resolveSurfaceBorderSideIndex(unsigned sideBit) noexcept {
     return static_cast<std::size_t>(std::countr_zero(sideBit)) & 3U;
 }
@@ -88,6 +90,7 @@ inline void finalizeFinestChunkWithVoxelWater(CachedSurfaceChunkGeometry& output
                                     opaqueBorderLines, waterSamplesInOut, opaqueContinuousGridInOut, waterGridInOut,
                                     planetRadiusMeters);
     }
+    updateEstimatedSurfaceChunkBytes(output);
 }
 
 } // namespace derivean::render::world

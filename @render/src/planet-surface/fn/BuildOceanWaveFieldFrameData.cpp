@@ -107,7 +107,9 @@ OceanWaveFieldFrameData buildOceanWaveFieldFrameData(const SurfaceExplorer& expl
                                   : safeRadiusMeters,
         .surfaceGravityMetersPerSecondSquared =
             static_cast<double>(selectedOcean.oceanSurfaceGravityMetersPerSecondSquared),
-        .localWaterDepthMeters = selectedOcean.effectiveWaterDepthMeters,
+        // Hold far-field GPU wave spectrum at a deep-water reference depth (>= 200 m) so small coastal depth shifts
+        // never jump the GPU spectrum or phase; nearshore shoaling belongs to the local 2D shallow-water solver.
+        .localWaterDepthMeters = std::max(selectedOcean.effectiveWaterDepthMeters, 200.0),
         .significantWaveHeightMeters = static_cast<double>(selectedOcean.oceanSignificantWaveHeightMeters),
         .peakWavePeriodSeconds = static_cast<double>(selectedOcean.oceanPeakWavePeriodSeconds),
         .dominantWaveDirectionUnit = {selectedOcean.oceanDominantWaveDirectionUnit.x,
@@ -130,7 +132,12 @@ OceanWaveFieldFrameData buildOceanWaveFieldFrameData(const SurfaceExplorer& expl
     glm::dvec3 localFlowCenterChartMeters{0.0, 0.0, 0.0};
     float fadeStartMeters = 0.0f;
     float fadeEndMeters = 0.0f;
-    if (activeWaterFlow != nullptr) {
+    // At t = 0 on an obstacle-aware shallow-water patch, CPU waves are still at rest; keep GPU far-field waves
+    // continuous across 0..infinity (fadeStart = fadeEnd = 0) to eliminate any flat-calm circular hole at t = 0.
+    const bool suppressFarFieldInsideLocalFlow =
+        activeWaterFlow != nullptr &&
+        (!activeWaterFlow->carriesObstacleAwareWaves || activeWaterFlow->sessionElapsedSeconds > 0.0);
+    if (suppressFarFieldInsideLocalFlow) {
         const double centerLength = glm::length(activeWaterFlow->centerDirectionUnit);
         if (centerLength > 1.0e-9) {
             const glm::dvec3 centerWorldUnit = activeWaterFlow->centerDirectionUnit / centerLength;

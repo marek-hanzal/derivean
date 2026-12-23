@@ -14,7 +14,7 @@ struct SurfaceClipmapBakeUniforms {
     // xyz = local Moon unit direction, w = effective lunar irradiance scale (0.0 when daylight disabled).
     float4 localMoonDirectionAndIrradiance;
     // x = surfaceAtmosphericPressureScale (0 in vacuum), y = atmosphericScaleHeightMeters,
-    // z = solarAngularRadiusRadians, w = reserved.
+    // z = solarAngularRadiusRadians, w = lunarEclipseUmbraDepth in [0.0, 1.0].
     float4 atmosphericShellParameters;
     AtmosphericOpticalUniforms atmosphericOptics;
 };

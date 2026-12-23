@@ -24,25 +24,30 @@ namespace {
 
 void evaluateContinuousWaterVertexShelter(const TranslucentWaterChunkGrid& waterGrid, std::size_t paddedRow,
                                           std::size_t paddedColumn, float& shorelineContactOcclusionOut,
-                                          float& localWaveExposureOut) noexcept {
+                                          float& localWaveExposureOut, float& minimumWetNeighborExposureOut) noexcept {
     int blockingCardinalCount = 0, blockingDiagonalCount = 0;
     int elevatedSolidCardinalCount = 0, elevatedSolidDiagonalCount = 0;
-    for (int deltaRow = -1; deltaRow <= 1; ++deltaRow) {
-        for (int deltaColumn = -1; deltaColumn <= 1; ++deltaColumn) {
-            if (deltaRow == 0 && deltaColumn == 0) {
+    minimumWetNeighborExposureOut = 1.0f;
+    for (std::size_t neighborRow = paddedRow - 1U; neighborRow <= paddedRow + 1U; ++neighborRow) {
+        for (std::size_t neighborColumn = paddedColumn - 1U; neighborColumn <= paddedColumn + 1U; ++neighborColumn) {
+            if (neighborRow == paddedRow && neighborColumn == paddedColumn) {
                 continue;
             }
-            const std::size_t neighborIndex =
-                static_cast<std::size_t>(static_cast<int>(paddedRow) + deltaRow) * heightfieldPaddedVerticesPerSide +
-                static_cast<std::size_t>(static_cast<int>(paddedColumn) + deltaColumn);
-            const bool isBlockingObstacle =
-                waterGrid.cornerHasWater[neighborIndex] == 0U || waterGrid.cornerSeaIceClass[neighborIndex] == 2U;
+            const std::size_t neighborIndex = neighborRow * heightfieldPaddedVerticesPerSide + neighborColumn;
+            const bool neighborIsWet = waterGrid.cornerHasWater[neighborIndex] != 0U;
+            if (waterGrid.hasCustomWaveExposure && neighborIsWet && neighborRow >= 1U &&
+                neighborRow <= heightfieldVerticesPerSide && neighborColumn >= 1U &&
+                neighborColumn <= heightfieldVerticesPerSide) {
+                minimumWetNeighborExposureOut = std::min(
+                    minimumWetNeighborExposureOut,
+                    waterGrid
+                        .waveExposureFractions[(neighborRow - 1U) * heightfieldVerticesPerSide + neighborColumn - 1U]);
+            }
+            const bool isBlockingObstacle = !neighborIsWet || waterGrid.cornerSeaIceClass[neighborIndex] == 2U;
             const bool isElevatedSolid = waterGrid.cornerSolidAboveWater[neighborIndex] != 0U;
-            const bool isCardinal = (deltaRow == 0 || deltaColumn == 0);
-            blockingCardinalCount += (isBlockingObstacle && isCardinal) ? 1 : 0;
-            blockingDiagonalCount += (isBlockingObstacle && !isCardinal) ? 1 : 0;
-            elevatedSolidCardinalCount += (isElevatedSolid && isCardinal) ? 1 : 0;
-            elevatedSolidDiagonalCount += (isElevatedSolid && !isCardinal) ? 1 : 0;
+            const bool isCardinal = (neighborRow == paddedRow || neighborColumn == paddedColumn);
+            (isCardinal ? blockingCardinalCount : blockingDiagonalCount) += isBlockingObstacle ? 1 : 0;
+            (isCardinal ? elevatedSolidCardinalCount : elevatedSolidDiagonalCount) += isElevatedSolid ? 1 : 0;
         }
     }
     shorelineContactOcclusionOut = std::min(0.14f * static_cast<float>(elevatedSolidCardinalCount) +
@@ -181,21 +186,21 @@ void bakeWaterSurfaceChunkWords(std::vector<glm::vec4>& destinationOut, glm::vec
             const bool vertexIsWet = waterGrid.cornerHasWater[paddedIndex] != 0U;
             const bool nearWater = vertexIsWet || waterGrid.interiorCellWaterPresence[vertexIndex] != 0U ||
                                    hasWetNeighborInPaddedRing(waterGrid, paddedRow, paddedColumn);
-            const float waterPresenceWeight = nearWater ? 1.0f : 0.0f;
-            const float breakingFoam = vertexIsWet ? waterGrid.breakingFoamFractions[vertexIndex] : 0.0f;
-            float shorelineContactOcclusion = 0.0f;
-            float localWaveExposure = 1.0f;
+            float shorelineContactOcclusion = 0.0f, localWaveExposure = 1.0f;
             if (nearWater) {
+                float minimumWetNeighborExposure = 1.0f;
                 evaluateContinuousWaterVertexShelter(waterGrid, paddedRow, paddedColumn, shorelineContactOcclusion,
-                                                     localWaveExposure);
-                if (vertexIsWet && waterGrid.hasCustomWaveExposure) {
-                    localWaveExposure = std::min(localWaveExposure, waterGrid.waveExposureFractions[vertexIndex]);
+                                                     localWaveExposure, minimumWetNeighborExposure);
+                if (waterGrid.hasCustomWaveExposure) {
+                    localWaveExposure =
+                        std::min(localWaveExposure, vertexIsWet ? waterGrid.waveExposureFractions[vertexIndex]
+                                                                : minimumWetNeighborExposure);
                 }
             }
-            const float opticalDepthHintMeters = vertexIsWet ? waterGrid.opticalDepthHintsMeters[vertexIndex] : 0.0f;
-            packedAttributes[vertexIndex] =
-                packWaterSurfaceAttributesToSafeFloat(breakingFoam, waterPresenceWeight, shorelineContactOcclusion,
-                                                      localWaveExposure, opticalDepthHintMeters);
+            packedAttributes[vertexIndex] = packWaterSurfaceAttributesToSafeFloat(
+                vertexIsWet ? waterGrid.breakingFoamFractions[vertexIndex] : 0.0f, nearWater ? 1.0f : 0.0f,
+                shorelineContactOcclusion, localWaveExposure,
+                vertexIsWet ? waterGrid.opticalDepthHintsMeters[vertexIndex] : 0.0f);
         }
     }
 
@@ -219,15 +224,13 @@ void lowerSeaIceBoundaryMixedChunkCorners(SurfaceChunkContinuousGrid& continuous
             }
             bool touchesOpenWater = false;
             float minimumOpenWaterElevation = originalElevations[centerIndex];
-            for (int deltaRow = -1; deltaRow <= 1; ++deltaRow) {
-                for (int deltaColumn = -1; deltaColumn <= 1; ++deltaColumn) {
-                    if (deltaRow == 0 && deltaColumn == 0) {
+            for (std::size_t neighborRow = paddedRow - 1U; neighborRow <= paddedRow + 1U; ++neighborRow) {
+                for (std::size_t neighborColumn = paddedColumn - 1U; neighborColumn <= paddedColumn + 1U;
+                     ++neighborColumn) {
+                    if (neighborRow == paddedRow && neighborColumn == paddedColumn) {
                         continue;
                     }
-                    const std::size_t neighborIndex =
-                        static_cast<std::size_t>(static_cast<int>(paddedRow) + deltaRow) *
-                            heightfieldPaddedVerticesPerSide +
-                        static_cast<std::size_t>(static_cast<int>(paddedColumn) + deltaColumn);
+                    const std::size_t neighborIndex = neighborRow * heightfieldPaddedVerticesPerSide + neighborColumn;
                     if (waterGrid.cornerSeaIceClass[neighborIndex] == 1U) {
                         touchesOpenWater = true;
                         minimumOpenWaterElevation =

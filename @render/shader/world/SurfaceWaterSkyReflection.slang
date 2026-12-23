@@ -114,15 +114,13 @@ float3 evaluateWaterReflectedSkyRadiance(
             const float3 lunarTopDownPenetration = evaluateSpectralAtmosphericTopDownPenetrationRgb(
                 unpackedOptics, surfaceRayleighDensity, surfaceMieDensity, surfaceFogDensity, max(lunarZenithCosine, 0.0)
             );
-            const float3 lunarDiffuseTransmittance =
-                lerp(directMoonTransmittance, float3(1.0, 1.0, 1.0), lunarOvercastWeight);
             const float3 lunarMultiScatterSky = singleScatterAlbedo * unpackedOptics.multiScatterTint *
-                directLunarLightTint * lunarDiffuseTransmittance *
+                directLunarLightTint *
                 evaluateDenseTwilightWarmth(lunarZenithCosine, unpackedOptics.multiScatterWeight) *
                 lunarTopDownPenetration *
                 (unpackedOptics.multiScatterWeight * 0.45 * diffuseLunarVisibility * eddingtonGradient *
                  lunarIrradianceScale);
-            const float3 lunarCloudDeckSky = cloudAlbedo * directLunarLightTint * directMoonTransmittance *
+            const float3 lunarCloudDeckSky = cloudAlbedo * directLunarLightTint *
                 ((1.0 - unpackedOptics.multiScatterWeight) * cloudCoverage * 0.16 * diffuseLunarVisibility *
                  lunarIrradianceScale);
             reflectedSky += (lunarSingleScatterSky + lunarMultiScatterSky) * skyColumnOpacity + lunarCloudDeckSky;

@@ -66,7 +66,7 @@ void computeOpenOceanConnectivityMask(const surfaceExplorer::LocalSurfaceFlowSna
     }
 }
 
-void computeDirectionalWaveExposureField(const LocalSurfaceFlowPatch& referencePatch,
+void computeDirectionalWaveExposureField(const PatchOceanWaveForcingState& oceanWaveForcing,
                                          const std::vector<std::uint8_t>& connectedToOpenOcean,
                                          surfaceExplorer::LocalSurfaceFlowSnapshot& snapshotInOut) {
     const std::uint32_t side = snapshotInOut.gridSideCells;
@@ -77,10 +77,9 @@ void computeDirectionalWaveExposureField(const LocalSurfaceFlowPatch& referenceP
     double projectedEast = 0.0;
     double projectedSouth = 0.0;
     bool hasWaveDirection = false;
-    if (referencePatch.oceanWaveForcing.valid) {
-        projectedEast = glm::dot(referencePatch.oceanWaveForcing.dominantWaveDirectionUnit, snapshotInOut.eastAxisUnit);
-        projectedSouth =
-            glm::dot(referencePatch.oceanWaveForcing.dominantWaveDirectionUnit, snapshotInOut.southAxisUnit);
+    if (oceanWaveForcing.valid) {
+        projectedEast = glm::dot(oceanWaveForcing.dominantWaveDirectionUnit, snapshotInOut.eastAxisUnit);
+        projectedSouth = glm::dot(oceanWaveForcing.dominantWaveDirectionUnit, snapshotInOut.southAxisUnit);
         const double tangentLength = std::hypot(projectedEast, projectedSouth);
         if (std::isfinite(tangentLength) && tangentLength > 1.0e-9) {
             projectedEast /= tangentLength;
@@ -227,7 +226,7 @@ void computeShallowWaterBreakingFoamField(surfaceExplorer::LocalSurfaceFlowSnaps
 
 } // namespace
 
-void computeSnapshotWaveExposureAndFoam(const LocalSurfaceFlowPatch& referencePatch,
+void computeSnapshotWaveExposureAndFoam(const PatchOceanWaveForcingState& oceanWaveForcing,
                                         surfaceExplorer::LocalSurfaceFlowSnapshot& snapshotInOut) {
     if (snapshotInOut.fluidKind != surfaceExplorer::SurfaceFlowFluidKind::Water || snapshotInOut.gridSideCells < 2U ||
         !(snapshotInOut.cellSpacingMeters > 0.0)) {
@@ -241,7 +240,7 @@ void computeSnapshotWaveExposureAndFoam(const LocalSurfaceFlowPatch& referencePa
     }
     std::vector<std::uint8_t> connectedToOpenOcean;
     computeOpenOceanConnectivityMask(snapshotInOut, connectedToOpenOcean);
-    computeDirectionalWaveExposureField(referencePatch, connectedToOpenOcean, snapshotInOut);
+    computeDirectionalWaveExposureField(oceanWaveForcing, connectedToOpenOcean, snapshotInOut);
     computeShallowWaterBreakingFoamField(snapshotInOut);
     snapshotInOut.carriesObstacleAwareWaves = true;
 }

@@ -55,12 +55,24 @@ PlanetWaterSurfaceVertexOutput drawWaterVoxelRoof(uint vertexIdentifier, uint in
 
     const UnpackedWaterAttributes cellAttributes =
         unpackWaterSurfaceAttributes(loadWaterPackedScalar(attributeBaseWord, cellIndex));
-    if (cellAttributes.waterAttributes.y < 0.5) {
+    const float rawPresence = cellAttributes.waterAttributes.y;
+    if (rawPresence < 0.05) {
         return makeDegenerateWaterVertexOutput();
     }
+    const bool morphOnlyShoreline = rawPresence < 0.5;
 
     const float quantizedElevationMeters = loadWaterPackedScalar(quantizedElevationBaseWord, cellIndex);
     const float spacingMeters = chunkHeader.z / float(cellsPerChunkSide);
+    if (morphOnlyShoreline) {
+        const float cellOriginElevationMeters =
+            samplePaddedWaterElevationMeters(roofVertex.cell, continuousElevationBaseWord, paddedVerticesPerSide);
+        const float2 cellOriginChartMeters = chunkHeader.xy + float2(roofVertex.cell) * spacingMeters;
+        const float3 cellOriginPoint =
+            projectElevatedRoof(cellOriginChartMeters, cellOriginElevationMeters, planetRadiusMeters);
+        if (evaluateWaterGeomorphFactor(length(cellOriginPoint - uniforms.eyeMetersAndRadius.xyz)) <= 0.01) {
+            return makeDegenerateWaterVertexOutput();
+        }
+    }
     const float2 chartMeters = chunkHeader.xy + roofVertex.grid * spacingMeters;
     const float3 outwardNormal = normalize(float3(chartMeters.x / planetRadiusMeters, 1.0,
                                                   chartMeters.y / planetRadiusMeters));
@@ -79,35 +91,53 @@ PlanetWaterSurfaceVertexOutput drawWaterVoxelRoof(uint vertexIdentifier, uint in
         const float3 continuousMidpoint = 0.5 * (firstContinuousPoint + secondContinuousPoint);
         const float morph =
             evaluateWaterGeomorphFactor(length(continuousMidpoint - uniforms.eyeMetersAndRadius.xyz));
-        const float firstMorphed = lerp(quantizedElevationMeters, firstContinuous, morph);
-        const float secondMorphed = lerp(quantizedElevationMeters, secondContinuous, morph);
-        const float3 firstPoint = projectElevatedRoof(firstChart, firstMorphed, planetRadiusMeters);
-        const float3 secondPoint = projectElevatedRoof(secondChart, secondMorphed, planetRadiusMeters);
+        const float firstMorphed =
+            morphOnlyShoreline ? firstContinuous : lerp(quantizedElevationMeters, firstContinuous, morph);
+        const float secondMorphed =
+            morphOnlyShoreline ? secondContinuous : lerp(quantizedElevationMeters, secondContinuous, morph);
+        const float3 firstPoint = morphOnlyShoreline
+            ? firstContinuousPoint
+            : projectElevatedRoof(firstChart, firstMorphed, planetRadiusMeters);
+        const float3 secondPoint = morphOnlyShoreline
+            ? secondContinuousPoint
+            : projectElevatedRoof(secondChart, secondMorphed, planetRadiusMeters);
         const float3 continuousNormal = normalize(
             evaluateWaterCornerNormal(firstCorner, continuousElevationBaseWord, paddedVerticesPerSide, chunkHeader.xy,
                                       spacingMeters, planetRadiusMeters) +
             evaluateWaterCornerNormal(secondCorner, continuousElevationBaseWord, paddedVerticesPerSide, chunkHeader.xy,
                                       spacingMeters, planetRadiusMeters));
-        const float3 finalNormal = normalize(lerp(outwardNormal, continuousNormal, morph));
+        const float3 finalNormal =
+            morphOnlyShoreline ? continuousNormal : normalize(lerp(outwardNormal, continuousNormal, morph));
+        float4 outputWaterAttributes = cellAttributes.waterAttributes;
+        if (morphOnlyShoreline) {
+            outputWaterAttributes.y = smoothstep(0.05, 0.95, morph);
+        }
         return buildWaterVertexOutput(
             0.5 * (projectWaterSurfaceClip(firstPoint) + projectWaterSurfaceClip(secondPoint)), finalNormal,
             0.5 * (firstPoint + secondPoint), chartMeters, 0.5 * (firstMorphed + secondMorphed), planetRadiusMeters,
-            cellAttributes.waterAttributes, float4(cellAttributes.localWaveExposure, 1.0 - morph, 0.0, 0.0), 1u);
+            outputWaterAttributes, float4(cellAttributes.localWaveExposure, 1.0 - morph, 0.0, 0.0), 1u);
     }
 
     const float continuousElevationMeters =
         samplePaddedWaterElevationMeters(firstCorner, continuousElevationBaseWord, paddedVerticesPerSide);
     const float3 continuousPoint = projectElevatedRoof(chartMeters, continuousElevationMeters, planetRadiusMeters);
     const float morph = evaluateWaterGeomorphFactor(length(continuousPoint - uniforms.eyeMetersAndRadius.xyz));
-    const float elevationMeters = lerp(quantizedElevationMeters, continuousElevationMeters, morph);
-    const float3 chartPointMeters = projectElevatedRoof(chartMeters, elevationMeters, planetRadiusMeters);
+    const float elevationMeters =
+        morphOnlyShoreline ? continuousElevationMeters : lerp(quantizedElevationMeters, continuousElevationMeters, morph);
+    const float3 chartPointMeters =
+        morphOnlyShoreline ? continuousPoint : projectElevatedRoof(chartMeters, elevationMeters, planetRadiusMeters);
     const float3 continuousNormal = evaluateWaterCornerNormal(
         firstCorner, continuousElevationBaseWord, paddedVerticesPerSide, chunkHeader.xy, spacingMeters,
         planetRadiusMeters);
-    const float3 finalNormal = normalize(lerp(outwardNormal, continuousNormal, morph));
+    const float3 finalNormal =
+        morphOnlyShoreline ? continuousNormal : normalize(lerp(outwardNormal, continuousNormal, morph));
+    float4 outputWaterAttributes = cellAttributes.waterAttributes;
+    if (morphOnlyShoreline) {
+        outputWaterAttributes.y = smoothstep(0.05, 0.95, morph);
+    }
     return buildWaterVertexOutput(
         projectWaterSurfaceClip(chartPointMeters), finalNormal, chartPointMeters, chartMeters, elevationMeters,
-        planetRadiusMeters, cellAttributes.waterAttributes,
+        planetRadiusMeters, outputWaterAttributes,
         float4(cellAttributes.localWaveExposure, 1.0 - morph, 0.0, 0.0), 1u);
 }
 
@@ -139,12 +169,12 @@ PlanetWaterSurfaceVertexOutput drawWaterVoxelWall(uint vertexIdentifier, uint in
     const float2 edgeDirection = chartEdge.zw - chartEdge.xy;
     const float edgeLengthMeters = length(edgeDirection);
     float elevationMeters = lerp(cornerElevations[vertexIndex], continuousElevationMeters, morph);
-    if (edgeLengthMeters > spacingMeters * 1.01 && morph < 0.999) {
+    if (!isTopCorner && edgeLengthMeters > spacingMeters * 1.01 && morph < 0.999) {
         const float3 referencePoint = projectElevatedRoof(chartMeters, elevationMeters, planetRadiusMeters);
         const float eyeDistanceMeters = length(referencePoint - uniforms.eyeMetersAndRadius.xyz);
         const float chordSagMeters = (edgeLengthMeters * edgeLengthMeters) / (8.0 * planetRadiusMeters);
         const float seamSealMeters = (chordSagMeters + 0.000015 * eyeDistanceMeters) * (1.0 - morph);
-        elevationMeters += isTopCorner ? seamSealMeters : -seamSealMeters;
+        elevationMeters -= seamSealMeters;
     }
 
     const uint packedFlags = asuint(wallAttributes.w);

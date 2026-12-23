@@ -90,10 +90,12 @@ float evaluateDynamicFlowCornerElevationMeters(const LocalSurfaceFlowSnapshot& l
     if (waterSampleOut != nullptr) {
         const float finalTemperature =
             outerBaseTemperature + static_cast<float>(blendDouble) * (blended.temperatureKelvin - outerBaseTemperature);
+        const float effectiveWaveExposure =
+            detail::resolveBlendedDynamicWaveExposureFraction(blendDouble, blended.waveExposureFraction);
         *waterSampleOut = detail::makeBlendedDynamicWaterSample(
             localFlow, cornerTemplate, blendDouble, blended.mobileDepthMeters, finalElevation - appliedFreeboardMeters,
             finalTemperature, appliedFreeboardMeters, appliedDraftMeters, effectiveSeaIceBlend, breakingFoamFraction,
-            blended.waveExposureFraction);
+            effectiveWaveExposure);
     }
     return static_cast<float>(finalElevation);
 }

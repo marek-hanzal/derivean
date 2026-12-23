@@ -1,5 +1,6 @@
 #include "planet-surface/SurfaceClipmapBakeUniforms.slang"
 #include "planet-surface/SurfaceClipmapSampling.slang"
+#include "planet-surface/SurfaceShadingEpilogue.slang"
 #include "world/SkyAtmosphericShell.slang"
 
 // Pass 1 of the unified GPU clipmap global-illumination baker: evaluates authoritative finite-difference
@@ -23,7 +24,6 @@ RWTexture2DArray<float4> heightRadianceOutput;
 #endif
 
 static const float maximumOutgoingHalfFloatRadiance = 60000.0;
-static const float3 lunarLightColorTint = float3(0.90, 0.94, 1.00);
 
 float evaluateCoarseHorizonVisibility(SurfaceClipmapUniforms clipmap, float2 chartMeters, float surfaceElevationMeters,
                                       float3 radialUp, float3 lightDirection, float planetRadiusMeters,
@@ -189,6 +189,8 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
                     radialUp * texelRadiusMeters, moonDirection, texel.planetRadiusMeters,
                     bakeUniforms.atmosphericShellParameters.y, bakeUniforms.atmosphericShellParameters.x, 0.0085,
                     bakeUniforms.atmosphericOptics);
+                const float3 lunarLightColorTint = evaluateSurfaceLunarLightTintRgb(
+                    bakeUniforms.atmosphericShellParameters.w, bakeUniforms.atmosphericShellParameters.x);
                 directDiffuseIrradiance +=
                     lunarLightColorTint * directMoonTransmittance * (lunarIrradianceScale * moonHorizon * moonCosine);
             }

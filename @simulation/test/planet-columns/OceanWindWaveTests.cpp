@@ -6,6 +6,7 @@
 #include "column-hydrosphere/fn/EvaluateJonswapSeaStateLaws.hpp"
 #include "column-hydrosphere/fn/EvaluateOceanWindAndFetch.hpp"
 #include "column-hydrosphere/fn/EvaluateWaveIceInteraction.hpp"
+#include "column-hydrosphere/fn/ExportOceanWaveGpuField.hpp"
 #include "column-hydrosphere/fn/OceanWaveFourierTransform.hpp"
 #include "column-hydrosphere/fn/OceanWaveSpectralSynthesis.hpp"
 #include "column-hydrosphere/fn/PrepareDispersiveOceanWaveEvaluation.hpp"
@@ -439,29 +440,58 @@ bool checkOceanWindWaveCoreLaws() {
         passed &= (bestDownwindShiftMeters >= 14.0 && bestDownwindShiftMeters <= 24.0 && bestCorrelation > 0.75 &&
                    bestCorrelation > zeroShiftCorrelation + 0.30 && bestCorrelation > upwindCorrelation + 0.50);
 
-        // Shallow-water (0.5 m) vs deep-water (2000 m) linear Airy dispersion slowing check:
-        // deep 2000 m waves retain bit-exact deep-water speed c_deep = g * T_p / (2 * pi) (~12.5 m/s at T_p = 8 s),
-        // whereas shallow 0.5 m waves slow physically by sqrt(tanh(k_p * d)) toward c = sqrt(g * d) (~2.2 m/s).
+        // Depth-independent Eulerian IFFT phase contract:
+        // (1) Sloping beach d(x) in [0.5, 10] m over 50 m at t = 600 s has bounded local slope (zero contour aliasing).
+        // (2) Deep (2000 m) vs shallow (0.5 m) retain exact period & scaledElapsedTimeRootMeters conservation.
+        // (3) Depth shift 10.0 -> 10.5 m produces zero GPU tile phase jump (bit-identical normalized IFFT grids).
+        // (4) suppressResolvedSwellScale = true zeroes swell while preserving sub-grid chop variance.
         {
+            DispersiveOceanWaveQuery beachQuery = deepQuery;
+            beachQuery.significantWaveHeightMeters = 1.8;
+            beachQuery.peakWavePeriodSeconds = 8.0;
+            beachQuery.elapsedSeconds = 600.0;
+            beachQuery.dominantWaveDirectionUnit = {0.0, 0.0, 1.0};
+            constexpr std::size_t beachSampleCount = 101U;
+            constexpr double beachSpacingMeters = 0.5;
+            double previousBeachElevationMeters = 0.0;
+            double maximumBeachSlope = 0.0;
+            for (std::size_t sampleIndex = 0U; sampleIndex < beachSampleCount; ++sampleIndex) {
+                const double alongMeters = static_cast<double>(sampleIndex) * beachSpacingMeters;
+                beachQuery.localWaterDepthMeters = 0.5 + (9.5 * alongMeters) / 50.0;
+                beachQuery.surfaceDirectionUnit =
+                    core::normalizeVector({beachQuery.planetRadiusMeters, 0.0, alongMeters});
+                const double currentElevationMeters =
+                    evaluateDispersiveOceanWaveSurface(beachQuery).elevationDeltaMeters;
+                if (sampleIndex > 0U) {
+                    const double localSlope =
+                        std::abs(currentElevationMeters - previousBeachElevationMeters) / beachSpacingMeters;
+                    maximumBeachSlope = std::max(maximumBeachSlope, localSlope);
+                }
+                previousBeachElevationMeters = currentElevationMeters;
+            }
+            if (!(maximumBeachSlope < 0.75)) {
+                std::fprintf(stderr,
+                             "[FAIL] OceanWindWaveTests: sloping-beach contour phase aliasing detected "
+                             "(maxSlope=%.4f at t=600 s)\n",
+                             maximumBeachSlope);
+                passed = false;
+            }
+
             DispersiveOceanWaveQuery deepSpeedQuery = deepQuery;
             deepSpeedQuery.localWaterDepthMeters = 2000.0;
             deepSpeedQuery.significantWaveHeightMeters = 0.25;
             deepSpeedQuery.peakWavePeriodSeconds = 8.0;
-            deepSpeedQuery.elapsedSeconds = 12.5;
+            deepSpeedQuery.elapsedSeconds = 600.0;
             deepSpeedQuery.dominantWaveDirectionUnit = {0.0, 0.0, 1.0};
             DispersiveOceanWaveQuery shallowSpeedQuery = deepSpeedQuery;
             shallowSpeedQuery.localWaterDepthMeters = 0.5;
 
             const auto preparedDeep = detail::prepareDispersiveOceanWaveState(deepSpeedQuery);
             const auto preparedShallow = detail::prepareDispersiveOceanWaveState(shallowSpeedQuery);
-            const double expectedShallowDispersionFactor =
-                std::sqrt(std::tanh(preparedShallow.transfer.peakWavenumberRadiansPerMeter * 0.5));
             const double deepTimeExact = preparedDeep.transfer.rootSurfaceGravity * deepSpeedQuery.elapsedSeconds;
-            const double shallowTimeRatio = preparedShallow.scaledElapsedTimeRootMeters /
-                                            std::max(preparedDeep.scaledElapsedTimeRootMeters, 1.0e-9);
             passed &= preparedDeep.valid && preparedShallow.valid &&
                       (preparedDeep.scaledElapsedTimeRootMeters == deepTimeExact) &&
-                      (std::abs(shallowTimeRatio - expectedShallowDispersionFactor) < 1.0e-12);
+                      (preparedShallow.scaledElapsedTimeRootMeters == preparedDeep.scaledElapsedTimeRootMeters);
 
             const auto measureDownwindShiftMeters = [](DispersiveOceanWaveQuery query,
                                                        double deltaSeconds) noexcept -> double {
@@ -478,9 +508,9 @@ bool checkOceanWindWaveCoreLaws() {
                         query.surfaceDirectionUnit =
                             core::normalizeVector({query.planetRadiusMeters, crossMeters, alongMeters});
                         const std::size_t flatIndex = alongIndex * crossSampleCount + crossIndex;
-                        query.elapsedSeconds = 12.5;
+                        query.elapsedSeconds = 600.0;
                         nowField[flatIndex] = evaluateDispersiveOceanWaveSurface(query).elevationDeltaMeters;
-                        query.elapsedSeconds = 12.5 + deltaSeconds;
+                        query.elapsedSeconds = 600.0 + deltaSeconds;
                         laterField[flatIndex] = evaluateDispersiveOceanWaveSurface(query).elevationDeltaMeters;
                     }
                 }
@@ -512,12 +542,63 @@ bool checkOceanWindWaveCoreLaws() {
 
             const double deepShiftMeters = measureDownwindShiftMeters(deepSpeedQuery, 2.0);
             const double shallowShiftMeters = measureDownwindShiftMeters(shallowSpeedQuery, 2.0);
-            if (!(deepShiftMeters >= 16.0 && deepShiftMeters <= 30.0 && shallowShiftMeters >= 1.5 &&
-                  shallowShiftMeters <= 7.5 && shallowShiftMeters < 0.35 * deepShiftMeters)) {
+            if (!(deepShiftMeters >= 16.0 && deepShiftMeters <= 30.0 &&
+                  std::abs(shallowShiftMeters - deepShiftMeters) <= 2.0)) {
                 std::fprintf(stderr,
-                             "[FAIL] OceanWindWaveTests: shallow-vs-deep dispersion shift failed "
-                             "(deepShift=%.2f m shallowShift=%.2f m ratio=%.4f expectedRatio=%.4f)\n",
-                             deepShiftMeters, shallowShiftMeters, shallowTimeRatio, expectedShallowDispersionFactor);
+                             "[FAIL] OceanWindWaveTests: deep-vs-shallow Eulerian period conservation failed "
+                             "(deepShift=%.2f m shallowShift=%.2f m)\n",
+                             deepShiftMeters, shallowShiftMeters);
+                passed = false;
+            }
+
+            DispersiveOceanWaveQuery depthTenQuery = deepSpeedQuery;
+            depthTenQuery.significantWaveHeightMeters = 2.4;
+            depthTenQuery.localWaterDepthMeters = 10.0;
+            DispersiveOceanWaveQuery depthTenHalfQuery = depthTenQuery;
+            depthTenHalfQuery.localWaterDepthMeters = 10.5;
+            const auto gpuSnapshotTen = exportOceanWaveGpuFieldSnapshot(depthTenQuery);
+            const auto gpuSnapshotTenHalf = exportOceanWaveGpuFieldSnapshot(depthTenHalfQuery);
+            if (!gpuSnapshotTen.active || !gpuSnapshotTenHalf.active ||
+                gpuSnapshotTen.swellTileHalfFloatRgba != gpuSnapshotTenHalf.swellTileHalfFloatRgba ||
+                gpuSnapshotTen.chopTileHalfFloatRgba != gpuSnapshotTenHalf.chopTileHalfFloatRgba) {
+                std::fprintf(stderr,
+                             "[FAIL] OceanWindWaveTests: GPU wave tile phase jumped across 10.0 -> 10.5 m depth\n");
+                passed = false;
+            }
+
+            DispersiveOceanWaveQuery fullScaleQuery = deepQuery;
+            fullScaleQuery.elapsedSeconds = 12.5;
+            fullScaleQuery.suppressResolvedSwellScale = false;
+            DispersiveOceanWaveQuery chopOnlyQuery = fullScaleQuery;
+            chopOnlyQuery.suppressResolvedSwellScale = true;
+            const auto preparedFullScale = detail::prepareDispersiveOceanWaveState(fullScaleQuery);
+            const auto preparedChopOnly = detail::prepareDispersiveOceanWaveState(chopOnlyQuery);
+            double fullSquaredSum = 0.0;
+            double chopOnlySquaredSum = 0.0;
+            constexpr std::size_t chopCheckSampleCount = 64U;
+            for (std::size_t sampleIndex = 0U; sampleIndex < chopCheckSampleCount; ++sampleIndex) {
+                const double alongMeters = static_cast<double>(sampleIndex) * 2.0;
+                fullScaleQuery.surfaceDirectionUnit =
+                    core::normalizeVector({fullScaleQuery.planetRadiusMeters, 0.0, alongMeters});
+                chopOnlyQuery.surfaceDirectionUnit = fullScaleQuery.surfaceDirectionUnit;
+                const double fullElevation = evaluateDispersiveOceanWaveSurface(fullScaleQuery).elevationDeltaMeters;
+                const double chopElevation = evaluateDispersiveOceanWaveSurface(chopOnlyQuery).elevationDeltaMeters;
+                fullSquaredSum += fullElevation * fullElevation;
+                chopOnlySquaredSum += chopElevation * chopElevation;
+            }
+            const double fullRootMeanSquare = std::sqrt(fullSquaredSum / static_cast<double>(chopCheckSampleCount));
+            const double chopOnlyRootMeanSquare =
+                std::sqrt(chopOnlySquaredSum / static_cast<double>(chopCheckSampleCount));
+            if (!(preparedFullScale.valid && preparedChopOnly.valid &&
+                  preparedFullScale.swellRootVarianceMeters > 0.5 && preparedFullScale.chopRootVarianceMeters > 0.05 &&
+                  preparedChopOnly.swellRootVarianceMeters == 0.0 &&
+                  preparedChopOnly.chopRootVarianceMeters == preparedFullScale.chopRootVarianceMeters &&
+                  chopOnlyRootMeanSquare > 0.03 && chopOnlyRootMeanSquare < 0.55 * fullRootMeanSquare)) {
+                std::fprintf(stderr,
+                             "[FAIL] OceanWindWaveTests: suppressResolvedSwellScale failed "
+                             "(fullSwell=%.4f chopOnlySwell=%.4f fullRms=%.4f chopOnlyRms=%.4f)\n",
+                             preparedFullScale.swellRootVarianceMeters, preparedChopOnly.swellRootVarianceMeters,
+                             fullRootMeanSquare, chopOnlyRootMeanSquare);
                 passed = false;
             }
         }

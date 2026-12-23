@@ -177,7 +177,7 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishLocalSur
     snapshot->minimumElevationMeters = minimumElevation;
     snapshot->maximumElevationMeters = maximumElevation;
     populateActiveSurfaceFlowSnapshotTelemetry(patch, *snapshot);
-    computeSnapshotWaveExposureAndFoam(patch, *snapshot);
+    computeSnapshotWaveExposureAndFoam(patch.oceanWaveForcing, *snapshot);
     patch.snapshot = snapshot;
     return snapshot;
 }

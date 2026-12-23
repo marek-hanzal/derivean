@@ -3221,10 +3221,14 @@ bool checkBulkCrustPhaseAndRadiativeParity(const planetRun::Snapshot& baseSnapsh
                 std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: Earth-like windy ocean Water init failed\n");
                 return false;
             }
-            auto windySnapshot0 = std::make_shared<surfaceExplorer::LocalSurfaceFlowSnapshot>(*earthWindPatch.snapshot);
-            auto windySnapshot1 = std::make_shared<surfaceExplorer::LocalSurfaceFlowSnapshot>(*earthWindPatch.snapshot);
-            windySnapshot0->sessionElapsedSeconds = 0.0;
-            windySnapshot1->sessionElapsedSeconds = 2.5;
+            const auto windySnapshot0 = earthWindPatch.snapshot;
+            const auto windyStepLedger = surfaceFlowPatch::stepLocalSurfaceFlowPatch(earthWindPatch, baseClock, 8.0);
+            if (!windyStepLedger || windyStepLedger->relativeVolumeConservationError > 1.0e-10 ||
+                !earthWindPatch.snapshot) {
+                std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: Earth-like windy ocean Water step failed\n");
+                return false;
+            }
+            const auto windySnapshot1 = earthWindPatch.snapshot;
             const auto windyRelief0 = surfaceExplorer::attachLocalSurfaceFlowSnapshot(earthWindRelief, windySnapshot0);
             const auto windyRelief1 = surfaceExplorer::attachLocalSurfaceFlowSnapshot(earthWindRelief, windySnapshot1);
             double maximumTemporalWaveDelta = 0.0;
@@ -5014,6 +5018,113 @@ bool checkTwoPassOceanWaterlineAndSeaIceDraft(const planetRun::Snapshot& baseSna
                          calmBreakwaterSnapshot->waveExposureFraction[leewardShadowCellIndex],
                          calmBreakwaterSnapshot->waveExposureFraction[openBypassCellIndex], calmCliffFoam,
                          boreCrestFoam, shelteredLeewardFoam);
+            return false;
+        }
+    }
+
+    // 5. No swell double-counting under low tide (-0.8 m) or coupled 3x3 transit:
+    //    when carriesObstacleAwareWaves is true, SWE owns all resolved swell and analytic overlay adds only sub-grid
+    //    chop, so composite wave height never exceeds 1.15 * H_s even when low tide keeps signed peakWaveHeight = 0.
+    {
+        std::uint32_t oceanHint = surfaceExplorer::invalidDelaunayTriangleHint;
+        const auto baseOceanSample =
+            surfaceExplorer::sampleSurfaceReliefWithHint(*windyRelief, oceanDirection, oceanHint);
+        const double referenceSignificantWaveHeightMeters =
+            static_cast<double>(baseOceanSample.oceanSurfaceDecomposition.oceanSignificantWaveHeightMeters);
+        if (!(referenceSignificantWaveHeightMeters > 0.5)) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: expected windy ocean H_s > 0.5 m for anti-double-count "
+                         "check (got %.4f m)\n",
+                         referenceSignificantWaveHeightMeters);
+            return false;
+        }
+
+        // Case A: Real stepped SWE ocean patch shifted to -0.8 m low tide so signed peakWaveHeightMeters = 0.0 while
+        // real Flather open-boundary ocean swells are active across the interior.
+        surfaceFlowPatch::LocalSurfaceFlowPatch lowTidePatch{};
+        lowTidePatch.enableAstronomicalForcing = false;
+        lowTidePatch.enableOpenBoundaryOceanWaves = true;
+        surfaceFlowPatch::initializeLocalSurfaceFlowPatch(lowTidePatch, windySnapshot, oceanDirection, baseClock);
+        const std::uint32_t lowTideSide = lowTidePatch.gridSideCells;
+        const auto lowTideLedger = surfaceFlowPatch::stepLocalSurfaceFlowPatch(lowTidePatch, baseClock, 8.0);
+        if (!lowTideLedger || lowTideLedger->relativeVolumeConservationError > 1.0e-10 || !lowTidePatch.snapshot ||
+            !lowTidePatch.snapshot->carriesObstacleAwareWaves) {
+            std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: low-tide SWE step failed (error=%.3e)\n",
+                         lowTideLedger ? lowTideLedger->relativeVolumeConservationError : -1.0);
+            return false;
+        }
+        auto lowTideSnapshot = std::make_shared<surfaceExplorer::LocalSurfaceFlowSnapshot>(*lowTidePatch.snapshot);
+        constexpr double lowTideOffsetMeters = -0.8;
+        for (double& elevationMeters : lowTideSnapshot->surfaceElevationMeters) {
+            elevationMeters += lowTideOffsetMeters;
+        }
+        lowTideSnapshot->minimumElevationMeters += lowTideOffsetMeters;
+        lowTideSnapshot->maximumElevationMeters += lowTideOffsetMeters;
+        // Signed elevation - baseElevation <= 0 across -0.8 m low tide drives peakWaveHeightMeters to 0.0.
+        lowTideSnapshot->peakWaveHeightMeters = 0.0;
+        const auto lowTideRelief = surfaceExplorer::attachLocalSurfaceFlowSnapshot(windyRelief, lowTideSnapshot);
+
+        double minimumLowTideCompositeMeters = 1.0e9;
+        double maximumLowTideCompositeMeters = -1.0e9;
+        for (std::uint32_t column = 16U; column < lowTideSide - 16U; ++column) {
+            const std::size_t cellIndex = static_cast<std::size_t>(lowTideSide / 2U) * lowTideSide + column;
+            std::uint32_t sampleHint = surfaceExplorer::invalidDelaunayTriangleHint;
+            double compositeElevationMeters = 0.0;
+            static_cast<void>(surfaceExplorer::sampleSurfaceReliefWithHint(
+                *lowTideRelief, lowTidePatch.cellDirectionsUnit[cellIndex], sampleHint, &compositeElevationMeters));
+            minimumLowTideCompositeMeters = std::min(minimumLowTideCompositeMeters, compositeElevationMeters);
+            maximumLowTideCompositeMeters = std::max(maximumLowTideCompositeMeters, compositeElevationMeters);
+        }
+        const double lowTideCompositeWaveHeightMeters = maximumLowTideCompositeMeters - minimumLowTideCompositeMeters;
+
+        // Case B: Coupled 3x3 transit snapshot with an active SWE swell arriving across tiles.
+        surfaceFlowPatch::PersistentSurfaceFlowStore transitStore{};
+        auto transitSelectedTile = surfaceFlowPatch::selectOrAcquirePersistentSurfaceFlowTile(
+            transitStore, windySnapshot, oceanDirection, 0.0, true);
+        if (!transitSelectedTile || *transitSelectedTile == nullptr) {
+            std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: failed to acquire 3x3 transit ocean store\n");
+            return false;
+        }
+        for (auto& [tileKey, entry] : transitStore.tiles) {
+            static_cast<void>(tileKey);
+            entry.patch.enableAstronomicalForcing = false;
+            entry.patch.enableOpenBoundaryOceanWaves = true;
+        }
+        const auto transitLedger = surfaceFlowPatch::stepActivePersistentSurfaceFlowTile(transitStore, baseClock, 6.0);
+        const auto& transitSnapshot = (*transitSelectedTile)->snapshot;
+        if (!transitLedger || transitLedger->relativeVolumeConservationError > 1.0e-10 || !transitSnapshot ||
+            !transitSnapshot->carriesObstacleAwareWaves) {
+            std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: 3x3 transit ocean step failed\n");
+            return false;
+        }
+        const auto transitRelief = surfaceExplorer::attachLocalSurfaceFlowSnapshot(windyRelief, transitSnapshot);
+        double minimumTransitCompositeMeters = 1.0e9;
+        double maximumTransitCompositeMeters = -1.0e9;
+        const double transitStepMeters = transitSnapshot->cellSpacingMeters;
+        const double transitHalfExtentMeters = transitSnapshot->halfExtentMeters;
+        const double transitRadiusMeters = transitSnapshot->planetRadiusMeters;
+        for (std::uint32_t column = 16U; column + 16U < transitSnapshot->gridSideCells; column += 2U) {
+            const double eastMeters = (static_cast<double>(column) + 0.5) * transitStepMeters - transitHalfExtentMeters;
+            const glm::dvec3 probeDirection =
+                glm::normalize(transitSnapshot->centerDirectionUnit +
+                               transitSnapshot->eastAxisUnit * (eastMeters / transitRadiusMeters));
+            std::uint32_t sampleHint = surfaceExplorer::invalidDelaunayTriangleHint;
+            double compositeElevationMeters = 0.0;
+            static_cast<void>(surfaceExplorer::sampleSurfaceReliefWithHint(*transitRelief, probeDirection, sampleHint,
+                                                                           &compositeElevationMeters));
+            minimumTransitCompositeMeters = std::min(minimumTransitCompositeMeters, compositeElevationMeters);
+            maximumTransitCompositeMeters = std::max(maximumTransitCompositeMeters, compositeElevationMeters);
+        }
+        const double transitCompositeWaveHeightMeters = maximumTransitCompositeMeters - minimumTransitCompositeMeters;
+        const double maximumAllowedCompositeWaveHeightMeters = 1.15 * referenceSignificantWaveHeightMeters;
+        if (!(lowTideCompositeWaveHeightMeters > 0.10) || !(transitCompositeWaveHeightMeters > 0.10) ||
+            !(lowTideCompositeWaveHeightMeters <= maximumAllowedCompositeWaveHeightMeters) ||
+            !(transitCompositeWaveHeightMeters <= maximumAllowedCompositeWaveHeightMeters)) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: SWE + analytic wave double-counting detected "
+                         "(H_s=%.4f m limit=%.4f m lowTideHeight=%.4f m transitHeight=%.4f m)\n",
+                         referenceSignificantWaveHeightMeters, maximumAllowedCompositeWaveHeightMeters,
+                         lowTideCompositeWaveHeightMeters, transitCompositeWaveHeightMeters);
             return false;
         }
     }

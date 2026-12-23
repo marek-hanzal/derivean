@@ -21,6 +21,7 @@ struct DispersiveOceanWaveQuery {
     double seaIceThicknessMeters = 0.0;
     double marginalIcePenetrationMeters = 0.0;
     double floatingFloeDiameterMeters = 0.0;
+    bool suppressResolvedSwellScale = false;
 };
 
 struct DispersiveOceanWaveSample {

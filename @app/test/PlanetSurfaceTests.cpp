@@ -1,3 +1,6 @@
+// Cohesive headless Metal planet-surface and translucent water contract suite (1359 lines): verifies WorkQueue chunk
+// batch determinism, 5-pipeline water/sea-ice/coastal-surf render parity, Pass 2 translucent water geometry and 3D
+// water voxel shoreline/pool contracts, landing daylight contrast, elevated chart-switch flight, flashlight, and map.
 #include "GpuContractTests.hpp"
 
 #include "desktop/fn/DrawDesktop.hpp"
@@ -21,6 +24,7 @@
 #include "surface-clipmap/fn/SampleClipmapTexel.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-flow-patch/fn/BuildLocalSurfaceFlowPatch.hpp"
+#include "surface-flow-patch/fn/StepLocalSurfaceFlowPatch.hpp"
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
@@ -213,9 +217,30 @@ bool verifyWaterFlowRenderParity(WaterParityScenario scenario) {
         waterPatch.fluidKind != engine::surfaceExplorer::SurfaceFlowFluidKind::Water || !waterPatch.snapshot) {
         return false;
     }
-    auto activeSnapshot = std::make_shared<engine::surfaceExplorer::LocalSurfaceFlowSnapshot>(*waterPatch.snapshot);
     if (!polarPackIceMode) {
-        activeSnapshot->sessionElapsedSeconds = 2.5;
+        if (marginalIceZoneMode) {
+            waterPatch.oceanWaveForcing.marginalIcePenetrationMeters = 8'000.0;
+        }
+        if (coastalSurfMode) {
+            waterPatch.oceanWaveForcing.significantWaveHeightMeters = 4.2;
+            waterPatch.oceanWaveForcing.peakWavePeriodSeconds = 9.0;
+            waterPatch.oceanWaveForcing.dominantWaveDirectionUnit = {0.0, 0.0, 1.0};
+            waterPatch.oceanWaveForcing.valid = true;
+        }
+        const auto baseClock = oceanSnapshot.sample->time.elapsedSeconds.toSimulationClock();
+        for (int stepIndex = 0; stepIndex < 16; ++stepIndex) {
+            const auto stepResult = engine::surfaceFlowPatch::stepLocalSurfaceFlowPatch(
+                waterPatch, baseClock, 1.0, nullptr, &workQueue, nullptr, 0U, stepIndex == 15);
+            if (!stepResult) {
+                std::fprintf(stderr, "[FAIL] PlanetSurfaceTests: stepLocalSurfaceFlowPatch failed (%s)\n",
+                             stepResult.error().c_str());
+                return false;
+            }
+        }
+    }
+    const auto activeSnapshot = waterPatch.snapshot;
+    if (!activeSnapshot) {
+        return false;
     }
     const auto flowRelief = engine::surfaceExplorer::attachLocalSurfaceFlowSnapshot(baseRelief, activeSnapshot);
     const auto explorer = engine::surfaceExplorer::placeSurfaceExplorer(centerDirection);
@@ -971,6 +996,210 @@ bool verifyTranslucentWaterPassGeometryContract() {
                          render::world::unpackWaterSurfaceShorelineContactOcclusion(enclosedPoolAttribute),
                          render::world::unpackWaterSurfaceLocalWaveExposure(enclosedPoolAttribute),
                          render::world::unpackWaterSurfacePresenceWeight(dryCliffAttribute));
+            return false;
+        }
+
+        // 6. Shallow sloping beach (0.10 m depth where waterTopLayer == solidTopLayer) 4 m chunk: verify morph-only
+        //    shoreline presence in [0.05, 0.5) is emitted for shallow water & 1-ring dry shore while inland dry rock
+        //    and floating sea ice stay 0.0, and a 100% floating sea-ice chunk emits 0 roof/wall words.
+        render::world::SampledChunkCells beachCells{};
+        render::world::VoxelWaterChunkSamples beachSamples{};
+        render::world::SurfaceChunkContinuousGrid beachSolidGrid{};
+        beachSolidGrid.spacingMeters = 0.25f;
+        render::world::TranslucentWaterChunkGrid beachWaterGrid{};
+        for (int rowIndex = 0; rowIndex < side; ++rowIndex) {
+            for (int columnIndex = 0; columnIndex < side; ++columnIndex) {
+                const std::size_t cellIndex =
+                    static_cast<std::size_t>(rowIndex) * engine::surfaceExplorer::cellsPerSurfaceChunkSide +
+                    static_cast<std::size_t>(columnIndex);
+                if (columnIndex <= 5) {
+                    beachCells[cellIndex].column = engine::surfaceExplorer::makeSurfaceVoxelColumn(-0.05);
+                    beachSamples.interiorCells[cellIndex] = render::world::TranslucentWaterSample{
+                        .solidBedElevationMeters = -0.05,
+                        .stillWaterReferenceElevationMeters = 0.05,
+                        .liquidWaterElevationMeters = 0.05,
+                        .waterDepthMeters = 0.10,
+                        .hasWater = true,
+                        .hasNearbyWaterSurface = true,
+                    };
+                    beachSamples.anyWaterSample = true;
+                } else if (columnIndex >= 12) {
+                    beachCells[cellIndex].column = engine::surfaceExplorer::makeSurfaceVoxelColumn(0.25);
+                    beachSamples.interiorCells[cellIndex] = render::world::TranslucentWaterSample{
+                        .solidBedElevationMeters = -3.0,
+                        .stillWaterReferenceElevationMeters = 0.05,
+                        .liquidWaterElevationMeters = 0.05,
+                        .waterDepthMeters = 3.05,
+                        .effectiveSeaIceBlend = 1.0f,
+                        .hasWater = true,
+                        .hasNearbyWaterSurface = true,
+                        .inSeaIceZone = true,
+                    };
+                    beachSamples.anyWaterSample = true;
+                } else {
+                    const double dryBedElevation = (columnIndex == 6) ? 0.10 : 0.50;
+                    beachCells[cellIndex].column = engine::surfaceExplorer::makeSurfaceVoxelColumn(dryBedElevation);
+                    beachSamples.interiorCells[cellIndex] = render::world::TranslucentWaterSample{
+                        .solidBedElevationMeters = dryBedElevation,
+                        .liquidWaterElevationMeters = 0.05,
+                        .hasWater = false,
+                        .hasNearbyWaterSurface = true,
+                    };
+                }
+            }
+        }
+        for (std::size_t paddedRow = 0U; paddedRow < render::world::heightfieldPaddedVerticesPerSide; ++paddedRow) {
+            for (std::size_t paddedColumn = 0U; paddedColumn < render::world::heightfieldPaddedVerticesPerSide;
+                 ++paddedColumn) {
+                const int gridColumn = static_cast<int>(paddedColumn) - 1;
+                render::world::TranslucentWaterSample cornerSample{};
+                cornerSample.liquidWaterElevationMeters = 0.05;
+                cornerSample.hasNearbyWaterSurface = true;
+                if (gridColumn <= 6) {
+                    cornerSample.hasWater = true;
+                    cornerSample.solidBedElevationMeters = -0.05;
+                    cornerSample.waterDepthMeters = 0.10;
+                } else if (gridColumn >= 12) {
+                    cornerSample.hasWater = true;
+                    cornerSample.solidBedElevationMeters = -3.0;
+                    cornerSample.waterDepthMeters = 3.05;
+                    cornerSample.effectiveSeaIceBlend = 1.0f;
+                    cornerSample.inSeaIceZone = true;
+                } else {
+                    cornerSample.hasWater = false;
+                    cornerSample.solidBedElevationMeters = 0.50;
+                }
+                render::world::recordTranslucentWaterGridSample(beachWaterGrid, paddedRow, paddedColumn, cornerSample);
+                beachSolidGrid.cornerElevationsMeters[paddedRow * render::world::heightfieldPaddedVerticesPerSide +
+                                                      paddedColumn] =
+                    static_cast<float>(cornerSample.solidBedElevationMeters);
+            }
+        }
+        render::world::bakeVoxelWaterChunkGeometry(voxelRoofWords, waterWallWords, finestChunk, beachCells,
+                                                   emptyBorders, beachSamples, beachSolidGrid, beachWaterGrid,
+                                                   radiusMeters);
+        if (voxelRoofWords.size() != render::world::waterVoxelRoofChunkDrawWords || !waterWallWords.empty()) {
+            std::fprintf(stderr,
+                         "[FAIL] PlanetSurfaceTests: shallow beach 4 m chunk failed roof/wall contract "
+                         "(roofWords=%zu wallWords=%zu)\n",
+                         voxelRoofWords.size(), waterWallWords.size());
+            return false;
+        }
+        const float shallowPresence =
+            render::world::unpackWaterSurfacePresenceWeight(readVoxelWordScalar(attributeBaseWord, 7U * 16U + 3U));
+        const float oneRingDryShorePresence =
+            render::world::unpackWaterSurfacePresenceWeight(readVoxelWordScalar(attributeBaseWord, 7U * 16U + 6U));
+        const float inlandDryRockPresence =
+            render::world::unpackWaterSurfacePresenceWeight(readVoxelWordScalar(attributeBaseWord, 7U * 16U + 9U));
+        const float seaIcePresence =
+            render::world::unpackWaterSurfacePresenceWeight(readVoxelWordScalar(attributeBaseWord, 7U * 16U + 14U));
+        if (!(shallowPresence >= 0.05f && shallowPresence < 0.5f) ||
+            !(oneRingDryShorePresence >= 0.05f && oneRingDryShorePresence < 0.5f) || inlandDryRockPresence > 0.01f ||
+            seaIcePresence > 0.01f) {
+            std::fprintf(stderr,
+                         "[FAIL] PlanetSurfaceTests: shallow beach morph-only presence mismatch "
+                         "(shallow=%.3f oneRingShore=%.3f inland=%.3f seaIce=%.3f)\n",
+                         shallowPresence, oneRingDryShorePresence, inlandDryRockPresence, seaIcePresence);
+            return false;
+        }
+
+        render::world::SampledChunkCells fullSeaIceCells{};
+        render::world::VoxelWaterChunkSamples fullSeaIceSamples{};
+        render::world::TranslucentWaterChunkGrid fullSeaIceWaterGrid{};
+        for (std::size_t cellIndex = 0U; cellIndex < fullSeaIceCells.size(); ++cellIndex) {
+            fullSeaIceCells[cellIndex].column = engine::surfaceExplorer::makeSurfaceVoxelColumn(0.25);
+            fullSeaIceSamples.interiorCells[cellIndex] = beachSamples.interiorCells[14U];
+        }
+        fullSeaIceSamples.anyWaterSample = true;
+        for (std::size_t paddedRow = 0U; paddedRow < render::world::heightfieldPaddedVerticesPerSide; ++paddedRow) {
+            for (std::size_t paddedColumn = 0U; paddedColumn < render::world::heightfieldPaddedVerticesPerSide;
+                 ++paddedColumn) {
+                render::world::recordTranslucentWaterGridSample(fullSeaIceWaterGrid, paddedRow, paddedColumn,
+                                                                beachSamples.interiorCells[14U]);
+            }
+        }
+        render::world::bakeVoxelWaterChunkGeometry(voxelRoofWords, waterWallWords, finestChunk, fullSeaIceCells,
+                                                   emptyBorders, fullSeaIceSamples, beachSolidGrid, fullSeaIceWaterGrid,
+                                                   radiusMeters);
+        if (!voxelRoofWords.empty() || !waterWallWords.empty()) {
+            std::fprintf(stderr,
+                         "[FAIL] PlanetSurfaceTests: 100%% floating sea-ice 4 m chunk emitted water voxel geometry "
+                         "(roof=%zu walls=%zu)\n",
+                         voxelRoofWords.size(), waterWallWords.size());
+            return false;
+        }
+
+        // 7. Continuous water enclosed-pool shoreline propagation & smooth radial waveExposureFraction blend.
+        render::world::TranslucentWaterChunkGrid poolWaterGrid{};
+        for (std::size_t paddedRow = 0U; paddedRow < render::world::heightfieldPaddedVerticesPerSide; ++paddedRow) {
+            for (std::size_t paddedColumn = 0U; paddedColumn < render::world::heightfieldPaddedVerticesPerSide;
+                 ++paddedColumn) {
+                const bool poolVertex = (paddedRow == 8U && paddedColumn == 8U);
+                render::world::TranslucentWaterSample sample{};
+                sample.hasWater = poolVertex;
+                sample.hasNearbyWaterSurface = true;
+                sample.solidBedElevationMeters = poolVertex ? -1.0 : 2.0;
+                sample.liquidWaterElevationMeters = 0.0;
+                sample.waterDepthMeters = poolVertex ? 1.0 : 0.0;
+                sample.waveExposureFraction = poolVertex ? 0.0f : 1.0f;
+                render::world::recordTranslucentWaterGridSample(poolWaterGrid, paddedRow, paddedColumn, sample);
+            }
+        }
+        std::vector<glm::vec4> poolSurfaceWords;
+        render::world::bakeWaterSurfaceChunkWords(poolSurfaceWords, glm::vec4{0.0f, 0.0f, 8.0f, 0.0f}, poolWaterGrid);
+        const std::size_t surfaceAttributeBaseWord = 1U + render::world::heightfieldPaddedElevationWords;
+        const std::size_t dryShoreVertexIndex = 7U * render::world::heightfieldVerticesPerSide + 8U;
+        const float dryShorePoolAttribute = poolSurfaceWords[surfaceAttributeBaseWord + dryShoreVertexIndex / 4U]
+                                                            [static_cast<glm::length_t>(dryShoreVertexIndex % 4U)];
+        if (poolSurfaceWords.size() != render::world::waterSurfaceChunkDrawWords ||
+            render::world::unpackWaterSurfaceLocalWaveExposure(dryShorePoolAttribute) > 0.01f) {
+            std::fprintf(stderr, "[FAIL] PlanetSurfaceTests: enclosed-pool dry shoreline leaked wave exposure (%.3f)\n",
+                         render::world::unpackWaterSurfaceLocalWaveExposure(dryShorePoolAttribute));
+            return false;
+        }
+
+        engine::surfaceExplorer::LocalSurfaceFlowSnapshot radialExposureFlow{};
+        radialExposureFlow.fluidKind = engine::surfaceExplorer::SurfaceFlowFluidKind::Water;
+        radialExposureFlow.gridSideCells = 2U;
+        radialExposureFlow.cellSpacingMeters = 2.0;
+        radialExposureFlow.halfExtentMeters = 2.0;
+        radialExposureFlow.hasActiveMobileFlow = true;
+        radialExposureFlow.carriesObstacleAwareWaves = true;
+        radialExposureFlow.surfaceElevationMeters = {0.0, 0.0, 0.0, 0.0};
+        radialExposureFlow.mobileDepthMeters = {2.0f, 2.0f, 2.0f, 2.0f};
+        radialExposureFlow.temperatureKelvin = {288.0f, 288.0f, 288.0f, 288.0f};
+        radialExposureFlow.matteAlbedoRgb.assign(4U, glm::vec3{0.05f});
+        radialExposureFlow.waveExposureFraction = {0.0f, 0.0f, 0.0f, 0.0f};
+        render::world::DynamicFlowCellTemplate radialTemplate{
+            .southWestIndex = 0U,
+            .weightEast = 0.5f,
+            .weightSouth = 0.5f,
+            .blendWeight = 0.5f,
+            .baseElevationMeters = 0.0,
+            .baseTemperatureKelvin = 288.0f,
+            .baseMatteAlbedoRgb = glm::vec3{0.05f},
+            .oceanSurfaceDecomposition =
+                engine::surfaceExplorer::OceanAndSeaIceSurfaceDecomposition{
+                    .solidBedElevationMeters = -2.0,
+                    .effectiveWaterDepthMeters = 2.0,
+                    .waterSurfaceReferenceElevationMeters = 0.0,
+                    .hasWater = true,
+                    .hasNearbyWaterSurface = true,
+                },
+        };
+        render::world::PackedAlbedoCache radialAlbedoCache{};
+        render::world::TranslucentWaterSample cellHalfBlendSample{};
+        render::world::TranslucentWaterSample cornerHalfBlendSample{};
+        static_cast<void>(render::world::evaluateDynamicFlowCell(radialExposureFlow, radialTemplate, {},
+                                                                 radialAlbedoCache, nullptr, &cellHalfBlendSample));
+        static_cast<void>(render::world::evaluateDynamicFlowCornerElevationMeters(radialExposureFlow, radialTemplate,
+                                                                                  &cornerHalfBlendSample));
+        if (std::abs(cellHalfBlendSample.waveExposureFraction - 0.5f) > 1.0e-4f ||
+            std::abs(cornerHalfBlendSample.waveExposureFraction - 0.5f) > 1.0e-4f) {
+            std::fprintf(stderr,
+                         "[FAIL] PlanetSurfaceTests: radial waveExposureFraction did not blend smoothly "
+                         "(cell=%.4f corner=%.4f expected=0.5000)\n",
+                         cellHalfBlendSample.waveExposureFraction, cornerHalfBlendSample.waveExposureFraction);
             return false;
         }
     }

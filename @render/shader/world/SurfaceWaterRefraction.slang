@@ -129,44 +129,44 @@ WaterRefractionResult evaluateWaterRefractionAndVolumeRadiance(
             ? max(-dot(rawHitOffsetFromEyeMeters - surfaceOffsetFromEyeMeters, radialUpUnit), 0.0)
             : max(opticalDepthHintMeters, 0.0);
 
-        // Foreshorten the 3D refraction probe along the Snell-steepened underwater ray using the vertical depth so
-        // grazing views over shallow shelves never overshoot the seabed vertically or collapse optical path length.
-        const float probePathMeters = min(rawVerticalDepthMeters / refractedDownwardCosine, maximumRefractionProbeMeters);
+        // Foreshorten the 3D Snell refraction probe along the underwater ray and feather smoothly to 0 over a 4%
+        // viewport edge margin so refracted taps never pop at screen borders or waste texture fetches off-screen.
+        const float2 currentViewportFraction =
+            saturate((screenCoordinate - viewportMinimumCoordinate) / max(viewportExtentCoordinate, inverseDepthSize));
+        const float edgeClearance = min(
+            min(currentViewportFraction.x, 1.0 - currentViewportFraction.x),
+            min(currentViewportFraction.y, 1.0 - currentViewportFraction.y)
+        );
+        const float probePathMeters =
+            min(rawVerticalDepthMeters / refractedDownwardCosine, maximumRefractionProbeMeters) *
+            smoothstep(0.0, 0.04, edgeClearance);
         const float3 refractedOffsetFromEyeMeters = surfaceOffsetFromEyeMeters + refractedRayUnit * probePathMeters;
         const float4 refractedClip = mul(viewProjection, float4(refractedOffsetFromEyeMeters, 1.0));
         const float2 refractedNormalizedDevice = refractedClip.xy / max(abs(refractedClip.w), 1.0e-5);
-        const float2 refractedViewportFraction = float2(
-            0.5 + 0.5 * refractedNormalizedDevice.x,
-            0.5 - 0.5 * refractedNormalizedDevice.y
-        );
+        const float2 refractedViewportFraction =
+            float2(0.5 + 0.5 * refractedNormalizedDevice.x, 0.5 - 0.5 * refractedNormalizedDevice.y);
         const bool refractedInViewport =
-            all(refractedViewportFraction >= float2(0.0, 0.0)) &&
-            all(refractedViewportFraction <= float2(1.0, 1.0));
-        const float2 refractedScreenCoordinate = clamp(
-            viewportMinimumCoordinate + refractedViewportFraction * viewportExtentCoordinate,
-            clampedMinimumCoordinate,
-            clampedMaximumCoordinate
-        );
-        const float refractedOffsetLengthMeters = max(length(refractedOffsetFromEyeMeters), 1.0e-4);
-        const float3 refractedEyeRayUnit = refractedOffsetFromEyeMeters / refractedOffsetLengthMeters;
-        const float refractedRayLookCosine = max(dot(refractedEyeRayUnit, cameraLookChartUnit), 1.0e-4);
-        const float refractedOpaqueRayDistanceMeters = reconstructOpaqueSceneRayDistanceMeters(
-            opaqueDepthTexture, refractedScreenCoordinate, nearPlaneMeters, farPlaneMeters, refractedRayLookCosine
-        );
-        const bool refractedSampleHitSky = refractedOpaqueRayDistanceMeters >= farPlaneMeters * 0.98;
-        const float3 refractedHitOffsetFromEyeMeters = refractedEyeRayUnit * refractedOpaqueRayDistanceMeters;
-        const float3 refractedDeltaFromWaterMeters = refractedHitOffsetFromEyeMeters - surfaceOffsetFromEyeMeters;
-        const float refractedHitHeightAboveWaterMeters = dot(refractedDeltaFromWaterMeters, radialUpUnit);
+            all(refractedViewportFraction >= float2(0.0, 0.0)) && all(refractedViewportFraction <= float2(1.0, 1.0));
 
-        // Require the reconstructed 3D hit point to lie strictly inside the viewport and below the water surface
-        // along the refracted ray so off-screen rays never clamp back onto foreground ice floes or coastal cliffs.
-        const bool refractedDepthSafe =
-            refractedInViewport &&
-            (refractedClip.w > 0.0) &&
-            (refractedOpaqueRayDistanceMeters > nearPlaneMeters) &&
-            (refractedHitHeightAboveWaterMeters < -minimumRefractedDepthMarginMeters) &&
-            (dot(refractedDeltaFromWaterMeters, refractedRayUnit) > 0.0) &&
-            !refractedSampleHitSky;
+        bool refractedDepthSafe = false;
+        float2 refractedScreenCoordinate = screenCoordinate;
+        float refractedOpaqueRayDistanceMeters = rawOpaqueRayDistanceMeters;
+        float3 refractedDeltaFromWaterMeters = float3(0.0, 0.0, 0.0);
+        float refractedHitHeightAboveWaterMeters = 0.0;
+        if (probePathMeters > 1.0e-4 && refractedInViewport && refractedClip.w > 0.0) {
+            refractedScreenCoordinate = clamp(viewportMinimumCoordinate + refractedViewportFraction * viewportExtentCoordinate,
+                                              clampedMinimumCoordinate, clampedMaximumCoordinate);
+            const float3 refractedEyeRayUnit = refractedOffsetFromEyeMeters / max(length(refractedOffsetFromEyeMeters), 1.0e-4);
+            const float refractedRayLookCosine = max(dot(refractedEyeRayUnit, cameraLookChartUnit), 1.0e-4);
+            refractedOpaqueRayDistanceMeters = reconstructOpaqueSceneRayDistanceMeters(
+                opaqueDepthTexture, refractedScreenCoordinate, nearPlaneMeters, farPlaneMeters, refractedRayLookCosine);
+            refractedDeltaFromWaterMeters = refractedEyeRayUnit * refractedOpaqueRayDistanceMeters - surfaceOffsetFromEyeMeters;
+            refractedHitHeightAboveWaterMeters = dot(refractedDeltaFromWaterMeters, radialUpUnit);
+            refractedDepthSafe = (refractedOpaqueRayDistanceMeters > nearPlaneMeters) &&
+                (refractedOpaqueRayDistanceMeters < farPlaneMeters * 0.98) &&
+                (refractedHitHeightAboveWaterMeters < -minimumRefractedDepthMarginMeters) &&
+                (dot(refractedDeltaFromWaterMeters, refractedRayUnit) > 0.0);
+        }
 
         const float2 selectedSampleCoordinate = refractedDepthSafe ? refractedScreenCoordinate : screenCoordinate;
         const float selectedOpaqueRayDistanceMeters =

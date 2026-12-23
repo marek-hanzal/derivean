@@ -30,18 +30,24 @@ constexpr int cellsPerSide = static_cast<int>(cellsPerSurfaceChunkSide);
     const std::int32_t waterTopLayer =
         waterSample.hasWater ? makeSurfaceVoxelColumn(waterSample.liquidWaterElevationMeters).topLayer : solidTopLayer;
     const bool isLiquidWater = waterSample.hasWater && !coveredBySeaIce && (waterTopLayer > solidTopLayer);
-    const float foamFraction = isLiquidWater ? waterSample.breakingFoamFraction : 0.0f;
-    const float sweExposure = isLiquidWater ? std::clamp(waterSample.waveExposureFraction, 0.0f, 1.0f) : 0.0f;
-    const float depthMeters = isLiquidWater ? static_cast<float>(std::max(0.0, waterSample.waterDepthMeters)) : 0.0f;
+    const bool isShallowMorphWater = waterSample.hasWater && !coveredBySeaIce && (waterTopLayer == solidTopLayer);
+    const bool carriesWaterAttributes = isLiquidWater || isShallowMorphWater;
+    const float presenceWeight = isLiquidWater ? 1.0f : (isShallowMorphWater ? morphOnlyShorelineWaterPresence : 0.0f);
+    const float foamFraction = carriesWaterAttributes ? waterSample.breakingFoamFraction : 0.0f;
+    const float shallowWaterWaveExposure =
+        carriesWaterAttributes ? std::clamp(waterSample.waveExposureFraction, 0.0f, 1.0f) : 0.0f;
+    const float depthMeters =
+        carriesWaterAttributes ? static_cast<float>(std::max(0.0, waterSample.waterDepthMeters)) : 0.0f;
     return VoxelWaterCellState{
         .solidTopLayer = solidTopLayer,
         .waterTopLayer = waterTopLayer,
         .breakingFoamFraction = foamFraction,
-        .sweWaveExposureFraction = sweExposure,
+        .shallowWaterWaveExposureFraction = shallowWaterWaveExposure,
         .opticalDepthHintMeters = depthMeters,
-        .packedAttributes = packWaterSurfaceAttributesToSafeFloat(foamFraction, isLiquidWater ? 1.0f : 0.0f, 0.0f,
-                                                                  sweExposure, depthMeters),
+        .packedAttributes = packWaterSurfaceAttributesToSafeFloat(foamFraction, presenceWeight, 0.0f,
+                                                                  shallowWaterWaveExposure, depthMeters),
         .isLiquidWater = isLiquidWater,
+        .isMorphOnlyShorelineWater = isShallowMorphWater,
         .isSolidObstacle = !isLiquidWater,
     };
 }
@@ -54,36 +60,22 @@ constexpr int cellsPerSide = static_cast<int>(cellsPerSurfaceChunkSide);
         elevationOut = static_cast<double>(opaqueSolidContinuousGrid.cornerElevationsMeters[paddedIndex]);
         solidOut = waterGrid.cornerHasWater[paddedIndex] == 0U || waterGrid.cornerSeaIceClass[paddedIndex] == 2U;
     };
-    double elevationMeters = 0.0;
-    bool isSolid = false;
     const bool outsideColumn = cellColumn < 0 || cellColumn >= cellsPerSide;
     const bool outsideRow = cellRow < 0 || cellRow >= cellsPerSide;
-    if (outsideColumn && outsideRow) {
-        readCorner(cellColumn < 0 ? -1 : cellsPerSide + 1, cellRow < 0 ? -1 : cellsPerSide + 1, elevationMeters,
-                   isSolid);
-    } else if (outsideColumn) {
-        const int ghostColumn = cellColumn < 0 ? -1 : cellsPerSide + 1;
-        double firstElevation = 0.0, secondElevation = 0.0;
-        bool firstSolid = false, secondSolid = false;
-        readCorner(ghostColumn, cellRow, firstElevation, firstSolid);
-        readCorner(ghostColumn, cellRow + 1, secondElevation, secondSolid);
-        elevationMeters = 0.5 * (firstElevation + secondElevation);
-        isSolid = firstSolid || secondSolid;
-    } else {
-        const int ghostRow = cellRow < 0 ? -1 : cellsPerSide + 1;
-        double firstElevation = 0.0, secondElevation = 0.0;
-        bool firstSolid = false, secondSolid = false;
-        readCorner(cellColumn, ghostRow, firstElevation, firstSolid);
-        readCorner(cellColumn + 1, ghostRow, secondElevation, secondSolid);
-        elevationMeters = 0.5 * (firstElevation + secondElevation);
-        isSolid = firstSolid || secondSolid;
-    }
-    const std::int32_t solidTopLayer = makeSurfaceVoxelColumn(elevationMeters).topLayer;
+    const int firstColumn = outsideColumn ? (cellColumn < 0 ? -1 : cellsPerSide + 1) : cellColumn;
+    const int firstRow = outsideRow ? (cellRow < 0 ? -1 : cellsPerSide + 1) : cellRow;
+    const int secondColumn = outsideColumn ? firstColumn : (outsideRow ? cellColumn + 1 : firstColumn);
+    const int secondRow = outsideRow ? firstRow : (outsideColumn ? cellRow + 1 : firstRow);
+    double firstElevation = 0.0, secondElevation = 0.0;
+    bool firstSolid = false, secondSolid = false;
+    readCorner(firstColumn, firstRow, firstElevation, firstSolid);
+    readCorner(secondColumn, secondRow, secondElevation, secondSolid);
+    const std::int32_t solidTopLayer = makeSurfaceVoxelColumn(0.5 * (firstElevation + secondElevation)).topLayer;
     return VoxelWaterCellState{
         .solidTopLayer = solidTopLayer,
         .waterTopLayer = solidTopLayer,
         .isLiquidWater = false,
-        .isSolidObstacle = isSolid,
+        .isSolidObstacle = firstSolid || secondSolid,
     };
 }
 
@@ -96,7 +88,7 @@ void bakeUniformVoxelWaterChunkWords(std::vector<glm::vec4>& waterVoxelRoofWords
     waterVoxelRoofWordsOut.clear();
     waterWallWordsOut.clear();
     const VoxelWaterCellState uniformState = makeVoxelWaterCellState(opaqueSolidCell.column.topLayer, waterSample);
-    if (!uniformState.isLiquidWater) {
+    if (!uniformState.isLiquidWater && !uniformState.isMorphOnlyShorelineWater) {
         return;
     }
     std::array<float, VoxelWaterChunkSamples::interiorCellCount> quantizedElevations{};
@@ -126,6 +118,7 @@ void bakeVoxelWaterChunkGeometry(std::vector<glm::vec4>& waterVoxelRoofWordsOut,
     std::array<VoxelWaterCellState, voxelWaterPaddedCellCount> grid{};
     std::array<bool, voxelWaterPaddedCellCount> cellPopulated{};
     bool anyInteriorLiquidWater = false;
+    bool anyInteriorWaterRoof = false;
     bool anyBorderLiquidWater = false;
     bool anySolidObstacle = false;
     double fallbackWaterElevationSum = 0.0;
@@ -135,14 +128,30 @@ void bakeVoxelWaterChunkGeometry(std::vector<glm::vec4>& waterVoxelRoofWordsOut,
             const std::size_t cellIndex =
                 static_cast<std::size_t>(rowIndex) * cellsPerSurfaceChunkSide + static_cast<std::size_t>(columnIndex);
             const auto& waterSample = waterSamples.interiorCells[cellIndex];
-            const VoxelWaterCellState state =
+            const bool coveredBySeaIce =
+                waterSample.hasWater && waterSample.effectiveSeaIceBlend >= floatingSeaIceOpaquePassThreshold;
+            VoxelWaterCellState state =
                 makeVoxelWaterCellState(opaqueSolidCells[cellIndex].column.topLayer, waterSample);
+            if (!state.isLiquidWater && !state.isMorphOnlyShorelineWater && !coveredBySeaIce) {
+                float cornerWaterElevationMeters = 0.0f;
+                float minimumCornerWaveExposure = 1.0f;
+                if (findOpenWaterBorderCornerState(waterGrid, columnIndex, rowIndex, cornerWaterElevationMeters,
+                                                   minimumCornerWaveExposure)) {
+                    state.isMorphOnlyShorelineWater = true;
+                    state.waterTopLayer =
+                        makeSurfaceVoxelColumn(static_cast<double>(cornerWaterElevationMeters)).topLayer;
+                    state.shallowWaterWaveExposureFraction = minimumCornerWaveExposure;
+                    state.packedAttributes = packWaterSurfaceAttributesToSafeFloat(
+                        0.0f, morphOnlyShorelineWaterPresence, 0.0f, minimumCornerWaveExposure, 0.0f);
+                }
+            }
             const std::size_t gridIndex = voxelWaterPaddedCellIndex(columnIndex, rowIndex);
             grid[gridIndex] = state;
             cellPopulated[gridIndex] = true;
             anySolidObstacle = anySolidObstacle || state.isSolidObstacle;
-            if (state.isLiquidWater) {
-                anyInteriorLiquidWater = true;
+            anyInteriorLiquidWater = anyInteriorLiquidWater || state.isLiquidWater;
+            anyInteriorWaterRoof = anyInteriorWaterRoof || state.isLiquidWater || state.isMorphOnlyShorelineWater;
+            if (state.isLiquidWater || (state.isMorphOnlyShorelineWater && waterSample.hasWater)) {
                 fallbackWaterElevationSum += waterSample.liquidWaterElevationMeters;
                 ++fallbackWaterElevationCount;
             }
@@ -163,7 +172,7 @@ void bakeVoxelWaterChunkGeometry(std::vector<glm::vec4>& waterVoxelRoofWordsOut,
             ++fallbackWaterElevationCount;
         }
     });
-    if (!anyInteriorLiquidWater && !anyBorderLiquidWater) {
+    if (!anyInteriorWaterRoof && !anyBorderLiquidWater) {
         return;
     }
     for (int rowIndex = -1; rowIndex <= cellsPerSide; ++rowIndex) {
@@ -192,18 +201,22 @@ void bakeVoxelWaterChunkGeometry(std::vector<glm::vec4>& waterVoxelRoofWordsOut,
             const std::size_t cellIndex =
                 static_cast<std::size_t>(rowIndex) * cellsPerSurfaceChunkSide + static_cast<std::size_t>(columnIndex);
             auto& state = grid[voxelWaterPaddedCellIndex(columnIndex, rowIndex)];
-            if (state.isLiquidWater) {
+            if (state.isLiquidWater || state.isMorphOnlyShorelineWater) {
+                const float presenceWeight = state.isLiquidWater ? 1.0f : morphOnlyShorelineWaterPresence;
                 if (anySolidObstacle) {
                     float shorelineContactOcclusion = 0.0f;
                     float localWaveExposure = 1.0f;
                     evaluateVoxelWaterCellShelter(grid, columnIndex, rowIndex, shorelineContactOcclusion,
                                                   localWaveExposure);
-                    const float combinedWaveExposure = std::min(localWaveExposure, state.sweWaveExposureFraction);
+                    const float combinedWaveExposure =
+                        std::min(localWaveExposure, state.shallowWaterWaveExposureFraction);
                     state.packedAttributes = packWaterSurfaceAttributesToSafeFloat(
-                        state.breakingFoamFraction, 1.0f, shorelineContactOcclusion, combinedWaveExposure,
+                        state.breakingFoamFraction, presenceWeight, shorelineContactOcclusion, combinedWaveExposure,
                         state.opticalDepthHintMeters);
                 }
-                quantizedElevations[cellIndex] = static_cast<float>(state.waterTopLayer * surfaceVoxelHeightMeters);
+                quantizedElevations[cellIndex] =
+                    state.isLiquidWater ? static_cast<float>(state.waterTopLayer * surfaceVoxelHeightMeters)
+                                        : fallbackElevationMeters;
                 packedCellAttributes[cellIndex] = state.packedAttributes;
             } else {
                 quantizedElevations[cellIndex] = fallbackElevationMeters;
@@ -211,7 +224,7 @@ void bakeVoxelWaterChunkGeometry(std::vector<glm::vec4>& waterVoxelRoofWordsOut,
             }
         }
     }
-    if (anyInteriorLiquidWater) {
+    if (anyInteriorWaterRoof) {
         waterVoxelRoofWordsOut.reserve(waterVoxelRoofChunkDrawWords);
         waterVoxelRoofWordsOut.push_back(chunk);
         appendPackedWaterScalarWords(waterVoxelRoofWordsOut, quantizedElevations.data(), waterVoxelRoofCellWords);

@@ -67,7 +67,8 @@ struct PreparedDispersiveOceanWaveState {
 
     const double amplitudeMultiplier = transfer.breakingAmplitudeScale * shorelineDepthTaper;
     const double effectiveSignificantHeightMeters = transfer.rawShoaledSignificantHeightMeters * amplitudeMultiplier;
-    const double swellRootVarianceMeters = amplitudeMultiplier * transfer.swellRootVarianceMeters;
+    const double swellRootVarianceMeters =
+        query.suppressResolvedSwellScale ? 0.0 : (amplitudeMultiplier * transfer.swellRootVarianceMeters);
     const double chopRootVarianceMeters = amplitudeMultiplier * transfer.chopRootVarianceMeters;
     // Narrowband Stokes (1847) / Tayfun (1980) 2nd-order nonlinear crest sharpening coefficient with exact zero mean.
     const double boundedStokesSteepnessCoefficient =
@@ -82,11 +83,9 @@ struct PreparedDispersiveOceanWaveState {
     prepared.effectiveSignificantHeightMeters = effectiveSignificantHeightMeters;
     prepared.swellRootVarianceMeters = swellRootVarianceMeters;
     prepared.chopRootVarianceMeters = chopRootVarianceMeters;
-    // Exact linear Airy (1845) shallow-water dispersion slowing sqrt(tanh(k_p * d)): bit-exact 1.0 in deep water
-    // (k_p * d >> 1) and converges to c = sqrt(g * d) in shallow water (k_p * d << 1).
-    const double shallowDispersionFactor =
-        std::sqrt(std::tanh(std::max(transfer.peakWavenumberRadiansPerMeter * depthMeters, 1.0e-4)));
-    prepared.scaledElapsedTimeRootMeters = transfer.rootSurfaceGravity * shallowDispersionFactor * query.elapsedSeconds;
+    // Keep Eulerian IFFT phase strictly depth-independent so sloping beaches never tear phase across bathymetry
+    // contours and retain full IFFT cache reuse; coastal shallow-water slowing is owned by the 2D shallow-water solver.
+    prepared.scaledElapsedTimeRootMeters = transfer.rootSurfaceGravity * query.elapsedSeconds;
     prepared.boundedStokesSteepnessCoefficient = boundedStokesSteepnessCoefficient;
     prepared.transfer = transfer;
     prepared.faceSet = faceSet;

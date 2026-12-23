@@ -37,7 +37,8 @@ struct PlanetSurfaceUniforms {
     SurfaceClipmapUniforms surfaceClipmap;
     // x: geomorph start distance (m), y: geomorph end distance (m), z: linear HDR radiance output (>0.5), w: reserved.
     float4 geomorphAndOutputParameters;
-    // xyz: observer surface footprint projectChart(explorer.chartMeters, radius) for rebase-invariant cascade blending.
+    // xyz: observer surface footprint projectChart(explorer.chartMeters, radius) for rebase-invariant cascade blending,
+    // w: lunar eclipse umbra depth in [0.0, 1.0] for coppery-red terrestrial umbra tinting.
     float4 cascadeAnchorSurfacePointAndReserved;
     AtmosphericOpticalUniforms atmosphericOptics;
     // Orthonormal chart-to-world basis vectors (explorer east, up, south) for planetary-coherent cloud shadows.
@@ -63,6 +64,7 @@ struct PlanetSurfaceSkyUniforms {
     float4 worldLookAndExposure;
     // xyz: screen right basis vector, w: physical dark-adapted lunar display irradiance scale for night clouds.
     float4 worldRight;
+    // xyz: screen up basis vector, w: lunar eclipse umbra depth in [0.0, 1.0] for umbral coppery-red cloud tint.
     float4 worldUp;
     // xyz: observer position relative to planet center (m), w: minimum solid-terrain occluder radius (m, <= planetRadius).
     float4 observerPositionMeters;
