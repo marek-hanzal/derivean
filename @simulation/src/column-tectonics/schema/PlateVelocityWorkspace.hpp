@@ -57,8 +57,10 @@ struct PlateVelocityWorkspace {
 
     std::vector<double> chunkMaximumLogViscosityChange;
     std::vector<std::uint32_t> chunkShiftedEdgeCount;
+    std::vector<std::uint32_t> chunkTopologyShiftedEdgeCount;
     std::vector<std::uint32_t> chunkDragChangedCellCount;
     std::vector<double> edgeLogViscosityAtLastPreconditionerBuild;
+    std::vector<double> edgeLogViscosityAtLastTopologyBuild;
     std::vector<double> chunkVelocityDifferenceSquared;
     std::vector<double> chunkVelocityNormSquared;
     std::vector<double> chunkMaximumTensileStress;

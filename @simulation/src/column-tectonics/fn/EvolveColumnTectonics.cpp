@@ -62,10 +62,10 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
     tectonicsScratch.chunkActiveDamaged.assign(edgeChunkCount, 0U);
     tectonicsScratch.chunkMaximumDamage.assign(edgeChunkCount, 0.0);
 
-    // Refresh coupled plate velocity & isostasy whenever a coarse step would advect crust across > 0.40 cell widths
-    // (preserves the linearized Kaus free-surface monotonicity bound with bounded <= 2 Myr stabilization duration;
-    // zero overhead on normal <= 2 Myr/step runs while preventing frozen-velocity cliff inversion on 5-15 Myr steps).
-    constexpr double maximumVelocityRefreshFluxDisplacement = 0.40;
+    // Refresh coupled plate velocity & isostasy whenever a step would advect crust across > 0.85 cell widths
+    // (CFL_vel < 1 linearized Kaus free-surface monotonicity bound; TVD crustal advection independently substeps at
+    // crustalAdvectionCflNumber = 0.25 inside each coupled subcycle, and even-split slicing avoids tiny tail solves).
+    constexpr double maximumVelocityRefreshFluxDisplacement = 0.85;
     const std::uint32_t minimumStabilizedSubcycles =
         static_cast<std::uint32_t>(std::max(1.0, std::ceil(durationSeconds / maximumKausStabilizationDurationSeconds)));
     const std::uint32_t maximumCoupledTectonicSubcycles = std::max(16U, minimumStabilizedSubcycles * 4U);
@@ -152,16 +152,25 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
 
         const double predictedFluxDisplacement = velocityOutput.maximumCellFluxRatePerSecond * remainingDurationSeconds;
         const std::uint32_t remainingSubcyclesAfterCurrent = (maximumCoupledTectonicSubcycles - 1U) - subcycle;
-        double subcycleDurationSeconds = std::min(remainingDurationSeconds, stabilizationStepSeconds);
+        const double maximumAllowedSubcycleSeconds = std::min(remainingDurationSeconds, stabilizationStepSeconds);
+        double subcycleDurationSeconds = maximumAllowedSubcycleSeconds;
         if (remainingSubcyclesAfterCurrent > 0U && predictedFluxDisplacement > maximumVelocityRefreshFluxDisplacement) {
             const double fluxLimitedDurationSeconds =
                 maximumVelocityRefreshFluxDisplacement / std::max(velocityOutput.maximumCellFluxRatePerSecond, 1.0e-30);
+            const double targetSubcycleDurationSeconds =
+                std::min(maximumAllowedSubcycleSeconds, fluxLimitedDurationSeconds);
+            const std::uint32_t desiredSubcycleCount = static_cast<std::uint32_t>(
+                std::clamp(std::ceil(remainingDurationSeconds / std::max(targetSubcycleDurationSeconds, 1.0)), 1.0,
+                           static_cast<double>(remainingSubcyclesAfterCurrent + 1U)));
+            const double evenSplitDurationSeconds =
+                remainingDurationSeconds / static_cast<double>(desiredSubcycleCount);
             const double tailStabilizationBudgetSeconds = static_cast<double>(remainingSubcyclesAfterCurrent) *
                                                           (0.999999999999 * maximumKausStabilizationDurationSeconds);
-            const double minimumDurationToPreserveTailStabilitySeconds = std::min(
-                subcycleDurationSeconds, std::max(0.0, remainingDurationSeconds - tailStabilizationBudgetSeconds));
+            const double minimumDurationToPreserveTailStabilitySeconds =
+                std::min(maximumAllowedSubcycleSeconds,
+                         std::max(0.0, remainingDurationSeconds - tailStabilizationBudgetSeconds));
             subcycleDurationSeconds = std::clamp(
-                fluxLimitedDurationSeconds, minimumDurationToPreserveTailStabilitySeconds, subcycleDurationSeconds);
+                evenSplitDurationSeconds, minimumDurationToPreserveTailStabilitySeconds, maximumAllowedSubcycleSeconds);
         }
         const double subcycleEndSeconds = currentBeginSeconds + subcycleDurationSeconds;
 

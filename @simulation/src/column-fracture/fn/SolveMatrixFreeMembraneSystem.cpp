@@ -19,7 +19,7 @@ MembraneSolveReport solveMatrixFreeMembraneEquilibrium(
     std::span<const double> edgeSpringStiffnessNewtonsPerMeter, MembraneSolverWorkspace& workspace,
     std::uint32_t maximumIterations, double relativeTolerance, core::WorkQueue* workQueue,
     std::span<const double> edgeDamageForCoarsePlates, bool enableRigidPlateCoarsePreconditioner,
-    bool rebuildPreconditioner) {
+    bool rebuildPreconditioner, bool rebuildPreconditionerTopology) {
     const std::uint32_t cellCount = grid.totalCellCount;
     if (cellCount == 0U) {
         return {};
@@ -61,90 +61,103 @@ MembraneSolveReport solveMatrixFreeMembraneEquilibrium(
 
     const bool hasValidMultigrid = detail::prepareMembranePreconditioner(
         grid, cellBasalStiffnessNewtonsPerMeter, edgeSpringStiffnessNewtonsPerMeter, edgeDamageForCoarsePlates,
-        enableRigidPlateCoarsePreconditioner, rebuildPreconditioner, chunkCount, workspace, workQueue);
-    const bool useCoarseSpace = workspace.coarseSpace.isValid;
+        enableRigidPlateCoarsePreconditioner, rebuildPreconditioner, rebuildPreconditionerTopology, chunkCount,
+        workspace, workQueue);
 
-    // Exact coarse rigid-plate Euler-pole initial correction eliminates global torque imbalance before PCG iteration 1.
-    if (useCoarseSpace) {
-        detail::applyInitialCoarseRigidPlateCorrection(grid, solverChunkSize, chunkCount, workspace, workQueue);
-    }
-
-    (void)detail::applyCompactTangentOperatorAndDot(grid, workspace, workspace.solution, workspace.action,
-                                                    workspace.chunkResidualSums, workQueue);
-
-    static_assert(sizeof(TangentVector2D) == 2U * sizeof(double));
-    const sphericalMultigrid::TangentBlockMatrixView multigridMatrixView{
-        .cellCount = cellCount,
-        .diagonalBlocks = workspace.multigridDiagonalBlocks,
-        .rowOffsets = workspace.geometry->csrRowOffsets,
-        .neighborCells = workspace.geometry->csrNeighborCells,
-        .offDiagonalBlocks = workspace.multigridOffDiagonalBlocks,
-    };
-    const std::span<const double> residualScalars(reinterpret_cast<const double*>(workspace.residual.data()),
-                                                  static_cast<std::size_t>(cellCount) * 2U);
-    const std::span<double> preconditionedScalars(reinterpret_cast<double*>(workspace.preconditioned.data()),
-                                                  static_cast<std::size_t>(cellCount) * 2U);
-
-    // Fused initial residual + (optional 2x2 block-Jacobi) + coarse torque restriction Z^T r_0.
-    detail::computeInitialResidualAndCoarseTorque(cellCount, hasValidMultigrid, useCoarseSpace, workspace, workQueue);
-
-    const auto evaluatePreconditionedInnerProduct = [&]() -> double {
-        double innerProduct = 0.0;
-        if (hasValidMultigrid) {
-            double maximumAbsoluteResidual = 0.0;
-            for (const double value : workspace.chunkMaximumAbsoluteResidual) {
-                maximumAbsoluteResidual = std::max(maximumAbsoluteResidual, value);
-            }
-            sphericalMultigrid::applyTangentBlockMultigridPreconditioner(
-                multigridMatrixView, workspace.multigridHierarchy, residualScalars, preconditionedScalars,
-                workspace.multigridWorkspace, workQueue, maximumAbsoluteResidual, residualScalars,
-                &workspace.multigridChunkRhoSums);
-            innerProduct = detail::sumChunkReductions(workspace.multigridChunkRhoSums);
-        } else {
-            innerProduct = detail::sumChunkReductions(workspace.chunkRhoSums);
-        }
-        if (useCoarseSpace) {
-            innerProduct += finalizeCoarseRigidPlateCorrectionFromChunks(workspace.coarseSpace, chunkCount);
-        }
-        return innerProduct;
-    };
-
-    double residualNormSquared = detail::sumChunkReductions(workspace.chunkResidualSums);
-    const double toleranceSquared = relativeTolerance * relativeTolerance * rightHandNormSquared;
     std::uint32_t completedIterations = 0U;
+    double finalRelativeResidual = 0.0;
+    if (workspace.useRigidPlateMultigrid) {
+        const MembraneSolveReport flexibleReport = detail::solveFlexibleMembraneWithRigidPlateMultigrid(
+            grid, maximumIterations, relativeTolerance, rightHandNormSquared, workspace, workQueue);
+        completedIterations = flexibleReport.iterations;
+        finalRelativeResidual = flexibleReport.relativeResidual;
+    } else {
+        const bool useCoarseSpace = workspace.coarseSpace.isValid;
 
-    if (residualNormSquared > toleranceSquared) {
-        double rhoCurrent = evaluatePreconditionedInnerProduct();
-        detail::initializeSearchDirectionFromPreconditioned(cellCount, useCoarseSpace, workspace, workQueue);
-
-        // Hot PCG loop: hybrid additive (V-cycle multigrid + rigid-plate coarse deflation) on L4+, or fused 3-barrier
-        // 2x2 block-Jacobi (+ rigid-plate coarse) on L1-L3.
-        for (std::uint32_t iteration = 0U; iteration < maximumIterations; ++iteration) {
-            if (!(rhoCurrent > 1.0e-60)) {
-                break;
-            }
-            const double denominator = detail::applyCompactTangentOperatorAndDot(
-                grid, workspace, workspace.search, workspace.action, workspace.chunkResidualSums, workQueue);
-            if (!(denominator > 1.0e-60)) {
-                break;
-            }
-            const double stepAlpha = rhoCurrent / denominator;
-
-            detail::advanceSolutionResidualAndCoarseTorque(cellCount, hasValidMultigrid, useCoarseSpace, stepAlpha,
-                                                           workspace, workQueue);
-            completedIterations = iteration + 1U;
-
-            residualNormSquared = detail::sumChunkReductions(workspace.chunkResidualSums);
-            if (residualNormSquared <= toleranceSquared) {
-                break;
-            }
-
-            const double rhoNext = evaluatePreconditionedInnerProduct();
-            const double beta = rhoNext / rhoCurrent;
-            rhoCurrent = rhoNext;
-
-            detail::updateSearchDirectionFromPreconditioned(cellCount, useCoarseSpace, beta, workspace, workQueue);
+        // Exact coarse rigid-plate Euler-pole initial correction eliminates global torque imbalance before PCG
+        // iteration 1.
+        if (useCoarseSpace) {
+            detail::applyInitialCoarseRigidPlateCorrection(grid, solverChunkSize, chunkCount, workspace, workQueue);
         }
+
+        (void)detail::applyCompactTangentOperatorAndDot(grid, workspace, workspace.solution, workspace.action,
+                                                        workspace.chunkResidualSums, workQueue);
+
+        static_assert(sizeof(TangentVector2D) == 2U * sizeof(double));
+        const sphericalMultigrid::TangentBlockMatrixView multigridMatrixView{
+            .cellCount = cellCount,
+            .diagonalBlocks = workspace.multigridDiagonalBlocks,
+            .rowOffsets = workspace.geometry->csrRowOffsets,
+            .neighborCells = workspace.geometry->csrNeighborCells,
+            .offDiagonalBlocks = workspace.multigridOffDiagonalBlocks,
+        };
+        const std::span<const double> residualScalars(reinterpret_cast<const double*>(workspace.residual.data()),
+                                                      static_cast<std::size_t>(cellCount) * 2U);
+        const std::span<double> preconditionedScalars(reinterpret_cast<double*>(workspace.preconditioned.data()),
+                                                      static_cast<std::size_t>(cellCount) * 2U);
+
+        // Fused initial residual + (optional 2x2 block-Jacobi) + coarse torque restriction Z^T r_0.
+        detail::computeInitialResidualAndCoarseTorque(cellCount, hasValidMultigrid, useCoarseSpace, workspace,
+                                                      workQueue);
+
+        const auto evaluatePreconditionedInnerProduct = [&]() -> double {
+            double innerProduct = 0.0;
+            if (hasValidMultigrid) {
+                double maximumAbsoluteResidual = 0.0;
+                for (const double value : workspace.chunkMaximumAbsoluteResidual) {
+                    maximumAbsoluteResidual = std::max(maximumAbsoluteResidual, value);
+                }
+                sphericalMultigrid::applyTangentBlockMultigridPreconditioner(
+                    multigridMatrixView, workspace.multigridHierarchy, residualScalars, preconditionedScalars,
+                    workspace.multigridWorkspace, workQueue, maximumAbsoluteResidual, residualScalars,
+                    &workspace.multigridChunkRhoSums);
+                innerProduct = detail::sumChunkReductions(workspace.multigridChunkRhoSums);
+            } else {
+                innerProduct = detail::sumChunkReductions(workspace.chunkRhoSums);
+            }
+            if (useCoarseSpace) {
+                innerProduct += finalizeCoarseRigidPlateCorrectionFromChunks(workspace.coarseSpace, chunkCount);
+            }
+            return innerProduct;
+        };
+
+        double residualNormSquared = detail::sumChunkReductions(workspace.chunkResidualSums);
+        const double toleranceSquared = relativeTolerance * relativeTolerance * rightHandNormSquared;
+
+        if (residualNormSquared > toleranceSquared) {
+            double rhoCurrent = evaluatePreconditionedInnerProduct();
+            detail::initializeSearchDirectionFromPreconditioned(cellCount, useCoarseSpace, workspace, workQueue);
+
+            // Hot PCG loop: hybrid additive (V-cycle multigrid + rigid-plate coarse deflation) on L4+, or fused
+            // 3-barrier 2x2 block-Jacobi (+ rigid-plate coarse) on L1-L3.
+            for (std::uint32_t iteration = 0U; iteration < maximumIterations; ++iteration) {
+                if (!(rhoCurrent > 1.0e-60)) {
+                    break;
+                }
+                const double denominator = detail::applyCompactTangentOperatorAndDot(
+                    grid, workspace, workspace.search, workspace.action, workspace.chunkResidualSums, workQueue);
+                if (!(denominator > 1.0e-60)) {
+                    break;
+                }
+                const double stepAlpha = rhoCurrent / denominator;
+
+                detail::advanceSolutionResidualAndCoarseTorque(cellCount, hasValidMultigrid, useCoarseSpace, stepAlpha,
+                                                               workspace, workQueue);
+                completedIterations = iteration + 1U;
+
+                residualNormSquared = detail::sumChunkReductions(workspace.chunkResidualSums);
+                if (residualNormSquared <= toleranceSquared) {
+                    break;
+                }
+
+                const double rhoNext = evaluatePreconditionedInnerProduct();
+                const double beta = rhoNext / rhoCurrent;
+                rhoCurrent = rhoNext;
+
+                detail::updateSearchDirectionFromPreconditioned(cellCount, useCoarseSpace, beta, workspace, workQueue);
+            }
+        }
+        finalRelativeResidual = std::sqrt(residualNormSquared / rightHandNormSquared);
     }
 
     // Reconstruct exact 3D tangent displacement/velocity vectors from converged 2D (East, North) coordinates.
@@ -164,7 +177,7 @@ MembraneSolveReport solveMatrixFreeMembraneEquilibrium(
 
     return MembraneSolveReport{
         .iterations = completedIterations,
-        .relativeResidual = std::sqrt(residualNormSquared / rightHandNormSquared),
+        .relativeResidual = finalRelativeResidual,
     };
 }
 

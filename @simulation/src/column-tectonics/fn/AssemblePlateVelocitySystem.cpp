@@ -87,7 +87,9 @@ void initializePlateVelocitySystem(const world::voronoiSphere::VoronoiSphereGrid
     workspace.edgeEffectiveStressPascals.resize(edgeCount);
     workspace.chunkMaximumLogViscosityChange.resize(edgeChunkCount);
     workspace.chunkShiftedEdgeCount.resize(edgeChunkCount);
+    workspace.chunkTopologyShiftedEdgeCount.resize(edgeChunkCount);
     workspace.edgeLogViscosityAtLastPreconditionerBuild.resize(edgeCount);
+    workspace.edgeLogViscosityAtLastTopologyBuild.resize(edgeCount);
     workspace.chunkVelocityDifferenceSquared.resize(cellChunkCount);
     workspace.chunkVelocityNormSquared.resize(cellChunkCount);
     workspace.chunkMaximumTensileStress.resize(edgeChunkCount);

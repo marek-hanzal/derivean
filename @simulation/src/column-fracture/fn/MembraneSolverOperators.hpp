@@ -1,5 +1,6 @@
 #pragma once
 
+#include "column-fracture/schema/MembraneSolveReport.hpp"
 #include "column-fracture/schema/MembraneSolverWorkspace.hpp"
 #include "column-fracture/schema/TangentVector2D.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
@@ -62,8 +63,12 @@ void packTangentBlockMultigridEntries(const world::voronoiSphere::VoronoiSphereG
                                                  std::span<const double> edgeSpringStiffnessNewtonsPerMeter,
                                                  std::span<const double> edgeDamageForCoarsePlates,
                                                  bool enableRigidPlateCoarsePreconditioner, bool rebuildPreconditioner,
-                                                 std::size_t chunkCount, MembraneSolverWorkspace& workspace,
-                                                 core::WorkQueue* workQueue);
+                                                 bool rebuildPreconditionerTopology, std::size_t chunkCount,
+                                                 MembraneSolverWorkspace& workspace, core::WorkQueue* workQueue);
+
+[[nodiscard]] MembraneSolveReport solveFlexibleMembraneWithRigidPlateMultigrid(
+    const world::voronoiSphere::VoronoiSphereGrid& grid, std::uint32_t maximumIterations, double relativeTolerance,
+    double rightHandSideNormSquared, MembraneSolverWorkspace& workspace, core::WorkQueue* workQueue);
 
 [[nodiscard]] double applyCompactTangentOperatorAndDot(const world::voronoiSphere::VoronoiSphereGrid& grid,
                                                        const MembraneSolverWorkspace& workspace,

@@ -46,16 +46,17 @@ void solveThinViscousSheetPlateVelocityInto(const planetColumns::PlanetColumns& 
         std::max(maximumPlateVelocitySolverIterations,
                  static_cast<std::uint32_t>(std::ceil(2.0 * std::sqrt(static_cast<double>(cellCount)))));
     // Eisenstat & Walker (1996, SIAM J. Sci. Comput. 17:16-32) inexact linear forcing tolerance: avoids oversolving
-    // early Picard linear systems while viscosity is changing rapidly, tightening smoothly to 3e-3 before the final
-    // strict 2e-4 linear solve.
-    constexpr double minimumIntermediatePicardTolerance = 3.0e-3;
-    constexpr double maximumIntermediatePicardTolerance = 5.0e-2;
+    // early Picard linear systems while viscosity is changing rapidly, tightening smoothly from 1e-1 down to 5e-3
+    // before the final strict 2e-4 linear solve.
+    constexpr double minimumIntermediatePicardTolerance = 5.0e-3;
+    constexpr double maximumIntermediatePicardTolerance = 1.0e-1;
     const std::uint32_t aitkenStartIteration = enableLiveSlabRefresh ? 3U : 2U;
 
     std::uint32_t totalSolverIterations = 0U;
     std::uint32_t lastLinearSolverIterations = 0U;
     std::uint32_t consecutiveConvergedVelocityPasses = 0U;
     std::size_t shiftedEdgesSinceRebuild = 0U;
+    std::size_t shiftedEdgesSinceTopologyBuild = 0U;
     double finalLinearRelativeResidual = 0.0;
     double finalMaximumLogViscosityChange = 0.0;
     bool slabRefreshModifiedDrag = false;
@@ -71,22 +72,30 @@ void solveThinViscousSheetPlateVelocityInto(const planetColumns::PlanetColumns& 
                               : std::clamp(0.25 * lastRelativeVelocityChange, minimumIntermediatePicardTolerance,
                                            maximumIntermediatePicardTolerance);
 
-        // Rebuild the SPD multigrid hierarchy & rigid-plate coarse space on pass 0, when a mid-Picard slab-drag refresh
-        // shifts > 0.25% of cells by > 2x, when > 2% of edges shifted > 0.75 log-units since the last build, or
-        // reactively if PCG took >= 8 iterations. Skip pass-1 rebuild when a mid-Picard slab refresh follows.
-        const bool allowIntermediateRebuild = !enableLiveSlabRefresh || (picardIteration != 1U);
-        const bool shouldRebuildPreconditioner =
+        // Separate cheap in-place Galerkin value refresh from full aggregation topology rebuild: rebuild topology on
+        // pass 0, when a mid-Picard slab-drag refresh shifts > 0.25% of cells by > 2x, or when > 8% of edges shift
+        // > 0.75 log-units since the last topology build; refresh coarse values in place whenever > 2% shifted
+        // (including pass 1 after initial yielding), PCG >= 8, or before the final 2e-4 solve after large shifts.
+        const bool allowIntermediateTopologyRebuild = !enableLiveSlabRefresh || (picardIteration != 1U);
+        const bool shouldRebuildTopology =
             (picardIteration == 0U) || (picardIteration == 2U && slabRefreshModifiedDrag) ||
-            (allowIntermediateRebuild &&
-             ((shiftedEdgesSinceRebuild * 50U > edgeCount) || (lastLinearSolverIterations >= 8U)));
-        if (shouldRebuildPreconditioner) {
+            (allowIntermediateTopologyRebuild && (shiftedEdgesSinceTopologyBuild * 12U > edgeCount));
+        const bool shouldRefreshPreconditioner =
+            shouldRebuildTopology || (shiftedEdgesSinceRebuild * 50U > edgeCount) ||
+            (allowIntermediateTopologyRebuild && (lastLinearSolverIterations >= 8U)) ||
+            (isFinalPicardPass && finalMaximumLogViscosityChange > 0.5);
+        if (shouldRebuildTopology) {
+            std::copy(workspace.edgeLogEffectiveViscosity.begin(), workspace.edgeLogEffectiveViscosity.end(),
+                      workspace.edgeLogViscosityAtLastTopologyBuild.begin());
+        }
+        if (shouldRefreshPreconditioner) {
             std::copy(workspace.edgeLogEffectiveViscosity.begin(), workspace.edgeLogEffectiveViscosity.end(),
                       workspace.edgeLogViscosityAtLastPreconditionerBuild.begin());
         }
         const auto report = columnFracture::solveMatrixFreeMembraneEquilibrium(
             grid, workspace.cellTotalDragStiffness, workspace.edgeViscousStiffness, workspace.membraneWorkspace,
             effectiveMaximumIterations, solveTolerance, workQueue, workspace.edgeEffectiveYieldFraction, true,
-            shouldRebuildPreconditioner);
+            shouldRefreshPreconditioner, shouldRebuildTopology);
         totalSolverIterations += report.iterations;
         lastLinearSolverIterations = report.iterations;
         finalLinearRelativeResidual = report.relativeResidual;
@@ -106,6 +115,7 @@ void solveThinViscousSheetPlateVelocityInto(const planetColumns::PlanetColumns& 
             workQueue);
         finalMaximumLogViscosityChange = edgeUpdate.globalMaximumLogChange;
         shiftedEdgesSinceRebuild = edgeUpdate.shiftedEdgeCount;
+        shiftedEdgesSinceTopologyBuild = edgeUpdate.topologyShiftedEdgeCount;
 
         if (isFinalPicardPass) {
             maximumTensileStressPascals = edgeUpdate.maximumTensileStressPascals;

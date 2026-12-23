@@ -1,6 +1,7 @@
 #include "column-fracture/fn/MembraneSolverOperators.hpp"
 
 #include "column-fracture/fn/RigidPlateCoarsePreconditioner.hpp"
+#include "column-fracture/fn/RigidPlateMultigrid.hpp"
 #include "spherical-multigrid/fn/BuildTangentBlockMultigrid.hpp"
 
 #include <cstddef>
@@ -133,9 +134,16 @@ bool prepareMembranePreconditioner(const world::voronoiSphere::VoronoiSphereGrid
                                    std::span<const double> edgeSpringStiffnessNewtonsPerMeter,
                                    std::span<const double> edgeDamageForCoarsePlates,
                                    bool enableRigidPlateCoarsePreconditioner, bool rebuildPreconditioner,
-                                   std::size_t chunkCount, MembraneSolverWorkspace& workspace,
-                                   core::WorkQueue* workQueue) {
+                                   bool rebuildPreconditionerTopology, std::size_t chunkCount,
+                                   MembraneSolverWorkspace& workspace, core::WorkQueue* workQueue) {
     const std::uint32_t cellCount = grid.totalCellCount;
+    if (tryPrepareRigidPlateMultigridPreconditioner(grid, cellBasalStiffnessNewtonsPerMeter,
+                                                    edgeSpringStiffnessNewtonsPerMeter, edgeDamageForCoarsePlates,
+                                                    enableRigidPlateCoarsePreconditioner, rebuildPreconditioner,
+                                                    rebuildPreconditionerTopology, workspace, workQueue)) {
+        return false;
+    }
+
     // Activate hybrid spherical 2x2-block V-cycle multigrid + unbisected rigid-plate coarse deflation on L4+ (2.5k+
     // cells); keep fast lightweight block-Jacobi + capped rigid-plate coarse PCG on smaller L1-L3 grids.
     // Exact central-force membrane satisfies v^T(2D - A)v >= 0 on all Galerkin levels, so rho(D^{-1}A) <= 2 and

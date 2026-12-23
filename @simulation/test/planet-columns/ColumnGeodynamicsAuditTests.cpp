@@ -10,6 +10,7 @@
 #include "column-flexure/fn/EvolveColumnFlexure.hpp"
 #include "column-flexure/fn/SolveSphericalFlexure.hpp"
 #include "column-flexure/fn/TrenchFlexuralLoad.hpp"
+#include "column-fracture/fn/MatrixFreeMembraneSolver.hpp"
 #include "column-mantle/constant/ColumnMantleConstants.hpp"
 #include "column-mantle/fn/EvolveColumnMantle.hpp"
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
@@ -31,12 +32,14 @@
 #include "planet-evolution/fn/InitializePlanetEvolution.hpp"
 #include "spherical-multigrid/fn/ScreenedHelmholtzSolver.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
+#include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <numbers>
 #include <vector>
 
@@ -1065,6 +1068,140 @@ void runTectonicsAndMagmatismAuditChecks(int& failures, core::WorkQueue& workQue
     }
 }
 
+void runRigidPlateMultigridAuditChecks(int& failures, core::WorkQueue& workQueue) {
+    // 6. Multi-level 3-DOF rigid-body AMG + FPCG(1) convergence, solution accuracy, in-place refresh, and exact
+    //    1T == 4T bitwise parity on an L5 high-contrast (1000x) fractured spherical multi-plate membrane.
+    const auto grid = world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(5U, 6'371'000.0);
+    const std::uint32_t cellCount = grid->totalCellCount;
+    const std::size_t edgeCount = grid->edges.size();
+
+    std::vector<double> cellBasalStiffness(cellCount, 1.0e15);
+    std::vector<double> edgeStiffness(edgeCount, 1.0e18);
+    std::vector<double> edgeDamage(edgeCount, 0.0);
+    std::vector<core::Vector3Double> rightHandSide(cellCount);
+
+    // Carve a global multi-plate fault network (~25% weakened edges with 1000x stiffness drop) across S^2.
+    std::size_t weakenedEdgeCount = 0U;
+    for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
+        const auto& edge = grid->edges[edgeIndex];
+        const auto& firstDirection = grid->cellDirections[edge.firstCellIndex];
+        const auto& secondDirection = grid->cellDirections[edge.secondCellIndex];
+        const double midpointX = 0.5 * (firstDirection.coordinateX + secondDirection.coordinateX);
+        const double midpointY = 0.5 * (firstDirection.coordinateY + secondDirection.coordinateY);
+        const double midpointZ = 0.5 * (firstDirection.coordinateZ + secondDirection.coordinateZ);
+        const bool crossesFaultBand = (std::abs(midpointZ) < 0.14) ||
+                                      (std::abs(midpointX) < 0.12 && midpointY > -0.2) ||
+                                      (std::abs(midpointY - 0.5 * midpointX) < 0.10);
+        if (crossesFaultBand) {
+            edgeStiffness[edgeIndex] = 1.0e15;
+            edgeDamage[edgeIndex] = 0.85;
+            ++weakenedEdgeCount;
+        }
+    }
+    requireSimulationCondition(failures, weakenedEdgeCount * 10U >= edgeCount,
+                               "Rigid-plate AMG L5 fixture creates >= 10% fractured fault network");
+
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const auto& direction = grid->cellDirections[cellIndex];
+        const auto& east = grid->cellEastTangents[cellIndex];
+        const auto& north = grid->cellNorthTangents[cellIndex];
+        const double drivingEast = 1.0e14 * (direction.coordinateX - 0.5 * direction.coordinateZ);
+        const double drivingNorth = 1.0e14 * (direction.coordinateY + 0.4 * direction.coordinateX);
+        rightHandSide[cellIndex] =
+            core::addVectors(core::scaleVector(east, drivingEast), core::scaleVector(north, drivingNorth));
+    }
+
+    // 6a. Smooth intact L5 membrane stays on cached geometric V-cycle (does not activate rigid-plate AMG).
+    columnFracture::MembraneSolverWorkspace intactWorkspace{};
+    intactWorkspace.ensureGeometry(*grid);
+    intactWorkspace.rightHandSideNewtons = rightHandSide;
+    intactWorkspace.displacementMeters.assign(cellCount, core::Vector3Double{});
+    std::vector<double> uniformStiffness(edgeCount, 1.0e18);
+    std::vector<double> zeroDamage(edgeCount, 0.0);
+    const auto intactReport =
+        columnFracture::solveMatrixFreeMembraneEquilibrium(*grid, cellBasalStiffness, uniformStiffness, intactWorkspace,
+                                                           200U, 2.0e-4, &workQueue, zeroDamage, true, true, true);
+    requireSimulationCondition(failures,
+                               !intactWorkspace.useRigidPlateMultigrid && intactReport.relativeResidual <= 2.0e-4,
+                               "Intact L5 membrane stays on geometric V-cycle and converges <= 2e-4");
+
+    // 6b. Fractured 1000x L5 membrane activates 3-DOF rigid-plate AMG + FPCG(1), converges rapidly, and matches
+    //     independent unpreconditioned/Jacobi reference to < 2e-3 relative L2.
+    columnFracture::MembraneSolverWorkspace rigidWorkspaceParallel{};
+    rigidWorkspaceParallel.ensureGeometry(*grid);
+    rigidWorkspaceParallel.rightHandSideNewtons = rightHandSide;
+    rigidWorkspaceParallel.displacementMeters.assign(cellCount, core::Vector3Double{});
+    const auto rigidReportParallel = columnFracture::solveMatrixFreeMembraneEquilibrium(
+        *grid, cellBasalStiffness, edgeStiffness, rigidWorkspaceParallel, 120U, 2.0e-4, &workQueue, edgeDamage, true,
+        true, true);
+    requireSimulationCondition(failures, rigidWorkspaceParallel.useRigidPlateMultigrid,
+                               "Fractured 1000x L5 membrane activates 3-DOF rigid-plate algebraic multigrid");
+    requireSimulationCondition(
+        failures, rigidReportParallel.relativeResidual <= 2.0e-4 && rigidReportParallel.iterations <= 60U,
+        "3-DOF rigid-plate AMG + FPCG(1) converges <= 2e-4 within 60 iterations on 1000x L5 faults");
+
+    columnFracture::MembraneSolverWorkspace rigidWorkspaceSerial{};
+    rigidWorkspaceSerial.ensureGeometry(*grid);
+    rigidWorkspaceSerial.rightHandSideNewtons = rightHandSide;
+    rigidWorkspaceSerial.displacementMeters.assign(cellCount, core::Vector3Double{});
+    const auto rigidReportSerial = columnFracture::solveMatrixFreeMembraneEquilibrium(
+        *grid, cellBasalStiffness, edgeStiffness, rigidWorkspaceSerial, 120U, 2.0e-4, nullptr, edgeDamage, true, true,
+        true);
+    const bool buildParityExact =
+        (rigidReportParallel.iterations == rigidReportSerial.iterations) &&
+        (std::memcmp(rigidWorkspaceParallel.displacementMeters.data(), rigidWorkspaceSerial.displacementMeters.data(),
+                     static_cast<std::size_t>(cellCount) * sizeof(core::Vector3Double)) == 0);
+    requireSimulationCondition(
+        failures, buildParityExact,
+        "3-DOF rigid-plate AMG + FPCG(1) full build + solve maintains exact 1T == 4T bitwise parity");
+
+    columnFracture::MembraneSolverWorkspace referenceWorkspace{};
+    referenceWorkspace.ensureGeometry(*grid);
+    referenceWorkspace.rightHandSideNewtons = rightHandSide;
+    referenceWorkspace.displacementMeters.assign(cellCount, core::Vector3Double{});
+    const auto referenceReport =
+        columnFracture::solveMatrixFreeMembraneEquilibrium(*grid, cellBasalStiffness, edgeStiffness, referenceWorkspace,
+                                                           1500U, 1.0e-5, &workQueue, edgeDamage, false, true, true);
+    requireSimulationCondition(failures, referenceReport.relativeResidual <= 1.0e-5,
+                               "Independent block-Jacobi reference converges <= 1e-5 on 1000x L5 faults");
+
+    double differenceNormSquared = 0.0;
+    double referenceNormSquared = 0.0;
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const auto difference = core::subtractVectors(rigidWorkspaceParallel.displacementMeters[cellIndex],
+                                                      referenceWorkspace.displacementMeters[cellIndex]);
+        differenceNormSquared += core::computeDotProduct(difference, difference);
+        referenceNormSquared += core::computeDotProduct(referenceWorkspace.displacementMeters[cellIndex],
+                                                        referenceWorkspace.displacementMeters[cellIndex]);
+    }
+    const double relativeSolutionError = std::sqrt(differenceNormSquared / std::max(referenceNormSquared, 1.0e-30));
+    requireSimulationCondition(failures, relativeSolutionError <= 2.0e-3,
+                               "3-DOF rigid-plate AMG solution matches independent block-Jacobi reference within 2e-3");
+
+    // 6c. In-place value refresh (rebuildPreconditioner=true, rebuildPreconditionerTopology=false) after 2x stiffness
+    //     perturbation converges cleanly and preserves exact 1T == 4T bitwise parity.
+    for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; edgeIndex += 5U) {
+        edgeStiffness[edgeIndex] *= 2.0;
+    }
+    rigidWorkspaceParallel.rightHandSideNewtons = rightHandSide;
+    rigidWorkspaceSerial.rightHandSideNewtons = std::move(rightHandSide);
+    const auto refreshReportParallel = columnFracture::solveMatrixFreeMembraneEquilibrium(
+        *grid, cellBasalStiffness, edgeStiffness, rigidWorkspaceParallel, 120U, 2.0e-4, &workQueue, edgeDamage, true,
+        true, false);
+    const auto refreshReportSerial = columnFracture::solveMatrixFreeMembraneEquilibrium(
+        *grid, cellBasalStiffness, edgeStiffness, rigidWorkspaceSerial, 120U, 2.0e-4, nullptr, edgeDamage, true, true,
+        false);
+    const bool refreshParityExact =
+        (refreshReportParallel.iterations == refreshReportSerial.iterations) &&
+        (std::memcmp(rigidWorkspaceParallel.displacementMeters.data(), rigidWorkspaceSerial.displacementMeters.data(),
+                     static_cast<std::size_t>(cellCount) * sizeof(core::Vector3Double)) == 0);
+    requireSimulationCondition(
+        failures,
+        refreshReportParallel.relativeResidual <= 2.0e-4 && refreshReportParallel.iterations <= 60U &&
+            refreshParityExact,
+        "3-DOF rigid-plate AMG in-place value refresh converges <= 2e-4 with exact 1T == 4T parity");
+}
+
 } // namespace
 
 int runColumnGeodynamicsAuditTests() {
@@ -1073,6 +1210,7 @@ int runColumnGeodynamicsAuditTests() {
     runMantleAuditChecks(failures, workQueue);
     runFlexureAuditChecks(failures, workQueue);
     runTectonicsAndMagmatismAuditChecks(failures, workQueue);
+    runRigidPlateMultigridAuditChecks(failures, workQueue);
     return failures;
 }
 
