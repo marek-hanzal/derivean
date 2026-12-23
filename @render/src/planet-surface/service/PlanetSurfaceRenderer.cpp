@@ -23,6 +23,7 @@ PlanetSurfaceRenderer::~PlanetSurfaceRenderer() {
 }
 
 void PlanetSurfaceRenderer::release() noexcept {
+    oceanWaveFieldTextures_.release();
     volumetricCloudNoise_.release();
     volumetricPlumeRenderer_.release();
     dynamicVoxelRenderer_.release();
@@ -112,18 +113,15 @@ bool PlanetSurfaceRenderer::initialize(const device::GraphicsDevice& graphicsDev
         graphicsDevice_ = nullptr;
         return SDL_SetError("PlanetSurfaceRenderer requires an initialized graphics device");
     }
-    surfacePipeline_ =
-        acquirePlanetSurfacePipeline(graphicsDevice, PlanetSurfacePipelineKind::Surface, hdrSceneTextureFormat);
-    skyPipeline_ =
-        acquirePlanetSurfacePipeline(graphicsDevice, PlanetSurfacePipelineKind::AtmosphericSky, hdrSceneTextureFormat);
-    vacuumSkyPipeline_ =
-        acquirePlanetSurfacePipeline(graphicsDevice, PlanetSurfacePipelineKind::VacuumSky, hdrSceneTextureFormat);
-    sdrSurfacePipeline_ =
-        acquirePlanetSurfacePipeline(graphicsDevice, PlanetSurfacePipelineKind::Surface, swapchainFormat_);
-    sdrSkyPipeline_ =
-        acquirePlanetSurfacePipeline(graphicsDevice, PlanetSurfacePipelineKind::AtmosphericSky, swapchainFormat_);
-    sdrVacuumSkyPipeline_ =
-        acquirePlanetSurfacePipeline(graphicsDevice, PlanetSurfacePipelineKind::VacuumSky, swapchainFormat_);
+    const auto acquirePipeline = [&](PlanetSurfacePipelineKind kind, SDL_GPUTextureFormat format) {
+        return acquirePlanetSurfacePipeline(graphicsDevice, kind, format);
+    };
+    surfacePipeline_ = acquirePipeline(PlanetSurfacePipelineKind::Surface, hdrSceneTextureFormat);
+    skyPipeline_ = acquirePipeline(PlanetSurfacePipelineKind::AtmosphericSky, hdrSceneTextureFormat);
+    vacuumSkyPipeline_ = acquirePipeline(PlanetSurfacePipelineKind::VacuumSky, hdrSceneTextureFormat);
+    sdrSurfacePipeline_ = acquirePipeline(PlanetSurfacePipelineKind::Surface, swapchainFormat_);
+    sdrSkyPipeline_ = acquirePipeline(PlanetSurfacePipelineKind::AtmosphericSky, swapchainFormat_);
+    sdrVacuumSkyPipeline_ = acquirePipeline(PlanetSurfacePipelineKind::VacuumSky, swapchainFormat_);
     constexpr auto indices = buildSurfaceIndexGrid();
     indices_ = device::uploadGpuBuffer(device_, SDL_GPU_BUFFERUSAGE_INDEX, std::as_bytes(std::span{indices}));
     if (!workQueue_) {
@@ -133,7 +131,7 @@ bool PlanetSurfaceRenderer::initialize(const device::GraphicsDevice& graphicsDev
         sdrSurfacePipeline_ == nullptr || sdrSkyPipeline_ == nullptr || sdrVacuumSkyPipeline_ == nullptr ||
         indices_ == nullptr || !surfaceClipmap_.initialize(graphicsDevice) || !hdrBloom_.initialize(graphicsDevice) ||
         !dynamicVoxelRenderer_.initialize(graphicsDevice) || !volumetricPlumeRenderer_.initialize(graphicsDevice) ||
-        !volumetricCloudNoise_.initialize(device_, workQueue_.get())) {
+        !volumetricCloudNoise_.initialize(device_, workQueue_.get()) || !oceanWaveFieldTextures_.initialize(device_)) {
         release();
         return false;
     }
@@ -151,11 +149,11 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     }
 
     PlanetSurfacePreparedFrame preparedFrame{};
-    if (!preparePlanetSurfaceFrame(commands, explorer, stream, radiusMeters, aspectRatio, skyLayout, relief, options,
-                                   workQueue_.get(), cullingCache_, surfaceClipmap_, exposureAdaptationState_,
-                                   displayClockOrigin_, hasDisplayClockOrigin_, lastExposureFrameTimestamp_,
-                                   hasExposureFrameTimestamp_, lastTargetCameraExposureScale_, lastCameraExposureScale_,
-                                   visibleChunks_, preparedFrame)) {
+    if (!preparePlanetSurfaceFrame(
+            commands, explorer, stream, radiusMeters, aspectRatio, skyLayout, relief, options, workQueue_.get(),
+            cullingCache_, surfaceClipmap_, oceanWaveFieldTextures_, exposureAdaptationState_, displayClockOrigin_,
+            hasDisplayClockOrigin_, lastExposureFrameTimestamp_, hasExposureFrameTimestamp_,
+            lastTargetCameraExposureScale_, lastCameraExposureScale_, visibleChunks_, preparedFrame)) {
         return false;
     }
 
@@ -179,6 +177,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
             resolvedStaticEntries_, resolvedDynamicEntries_, dynamicVoxelRenderer_, volumetricPlumeRenderer_, explorer,
             preparedFrame.explorerView, radiusMeters, options, lastUploadedGeometryBytes_)) {
         surfaceClipmap_.finishSubmission(false);
+        oceanWaveFieldTextures_.finishSubmission(false);
         return false;
     }
 
@@ -200,6 +199,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .surfaceClipmap = &surfaceClipmap_,
         .skyTextures = &skyTextures,
         .volumetricCloudNoise = &volumetricCloudNoise_,
+        .oceanWaveFieldTextures = &oceanWaveFieldTextures_,
         .dynamicVoxelRenderer = &dynamicVoxelRenderer_,
         .volumetricPlumeRenderer = &volumetricPlumeRenderer_,
         .hdrBloomPostProcess = &hdrBloom_,
@@ -209,6 +209,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
     };
     if (!recordPlanetSurfaceRenderPasses(passInputs)) {
         surfaceClipmap_.finishSubmission(false);
+        oceanWaveFieldTextures_.finishSubmission(false);
         return false;
     }
 
@@ -241,6 +242,7 @@ void PlanetSurfaceRenderer::finishSubmission(bool wasSubmitted) noexcept {
     hasPendingStaticUpload_ = false;
     hasPendingDynamicUpload_ = false;
     surfaceClipmap_.finishSubmission(wasSubmitted);
+    oceanWaveFieldTextures_.finishSubmission(wasSubmitted);
 }
 
 } // namespace derivean::render::world

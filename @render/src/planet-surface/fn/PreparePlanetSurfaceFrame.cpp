@@ -1,5 +1,6 @@
 #include "planet-surface/fn/PreparePlanetSurfaceFrame.hpp"
 
+#include "planet-surface/fn/BuildOceanWaveFieldFrameData.hpp"
 #include "planet-surface/fn/BuildPlanetSurfaceUniforms.hpp"
 #include "planet-surface/fn/EvaluatePlanetSurfaceExposure.hpp"
 #include "planet-surface/fn/SelectVisibleSurfaceChunks.hpp"
@@ -56,10 +57,10 @@ bool preparePlanetSurfaceFrame(
     const engine::surfaceExplorer::SurfaceChunkStream& stream, double radiusMeters, float aspectRatio,
     const SpaceSkyLayout& skyLayout, const engine::surfaceExplorer::SurfaceRelief* relief,
     const PlanetSurfaceDrawOptions& options, core::WorkQueue* workQueue, SurfaceChunkCullingCache& cullingCache,
-    SurfaceLightingClipmap& surfaceClipmap, CameraExposureAdaptationState& exposureAdaptationState,
-    std::chrono::steady_clock::time_point& displayClockOrigin, bool& hasDisplayClockOrigin,
-    std::chrono::steady_clock::time_point& lastExposureFrameTimestamp, bool& hasExposureFrameTimestamp,
-    float& lastTargetCameraExposureScaleOut, float& lastCameraExposureScaleOut,
+    SurfaceLightingClipmap& surfaceClipmap, OceanWaveFieldTextures& oceanWaveFieldTextures,
+    CameraExposureAdaptationState& exposureAdaptationState, std::chrono::steady_clock::time_point& displayClockOrigin,
+    bool& hasDisplayClockOrigin, std::chrono::steady_clock::time_point& lastExposureFrameTimestamp,
+    bool& hasExposureFrameTimestamp, float& lastTargetCameraExposureScaleOut, float& lastCameraExposureScaleOut,
     std::vector<glm::vec4>& visibleChunksOut, PlanetSurfacePreparedFrame& preparedFrameOut) {
     constexpr float verticalFieldOfView = 62.0f * std::numbers::pi_v<float> / 180.0f;
     const float tangentHalfAngle = std::tan(0.5f * verticalFieldOfView);
@@ -108,6 +109,14 @@ bool preparePlanetSurfaceFrame(
         return false;
     }
     surfaceUniforms.surfaceClipmap = surfaceClipmap.uniforms();
+
+    const OceanWaveFieldFrameData oceanWaveFieldData =
+        buildOceanWaveFieldFrameData(explorer, explorerView, radiusMeters, relief, displayTimeSeconds);
+    if (!oceanWaveFieldTextures.update(commandBuffer, oceanWaveFieldData.snapshot)) {
+        surfaceClipmap.finishSubmission(false);
+        return false;
+    }
+    surfaceUniforms.oceanWaveField = oceanWaveFieldData.uniforms;
 
     preparedFrameOut.displayTimeSeconds = displayTimeSeconds;
     preparedFrameOut.explorerView = explorerView;

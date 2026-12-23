@@ -1,6 +1,7 @@
 #pragma once
 
 #include "planet-surface/schema/PlanetSurfacePreparedFrame.hpp"
+#include "planet-surface/service/OceanWaveFieldTextures.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 #include "space-sky/schema/SpaceSkyLayout.hpp"
 #include "surface-chunk-cache/schema/SurfaceChunkCullingCache.hpp"
@@ -38,10 +39,10 @@ void partitionVisibleSurfaceChunksByLocalFlow(std::span<const glm::vec4> visible
     const engine::surfaceExplorer::SurfaceChunkStream& stream, double radiusMeters, float aspectRatio,
     const SpaceSkyLayout& skyLayout, const engine::surfaceExplorer::SurfaceRelief* relief,
     const PlanetSurfaceDrawOptions& options, core::WorkQueue* workQueue, SurfaceChunkCullingCache& cullingCache,
-    SurfaceLightingClipmap& surfaceClipmap, CameraExposureAdaptationState& exposureAdaptationState,
-    std::chrono::steady_clock::time_point& displayClockOrigin, bool& hasDisplayClockOrigin,
-    std::chrono::steady_clock::time_point& lastExposureFrameTimestamp, bool& hasExposureFrameTimestamp,
-    float& lastTargetCameraExposureScaleOut, float& lastCameraExposureScaleOut,
+    SurfaceLightingClipmap& surfaceClipmap, OceanWaveFieldTextures& oceanWaveFieldTextures,
+    CameraExposureAdaptationState& exposureAdaptationState, std::chrono::steady_clock::time_point& displayClockOrigin,
+    bool& hasDisplayClockOrigin, std::chrono::steady_clock::time_point& lastExposureFrameTimestamp,
+    bool& hasExposureFrameTimestamp, float& lastTargetCameraExposureScaleOut, float& lastCameraExposureScaleOut,
     std::vector<glm::vec4>& visibleChunksOut, PlanetSurfacePreparedFrame& preparedFrameOut);
 
 } // namespace derivean::render::world

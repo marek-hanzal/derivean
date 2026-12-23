@@ -17,6 +17,8 @@ ConstantBuffer<PlanetSurfaceUniforms> uniforms;
 
 [[vk::binding(3, 2)]] Sampler3D volumetricCloudShapeTexture : register(t3, space2) : register(s3, space2);
 [[vk::binding(4, 2)]] Sampler3D volumetricCloudDetailTexture : register(t4, space2) : register(s4, space2);
+[[vk::binding(5, 2)]] Sampler2D oceanWaveSwellFieldTexture : register(t5, space2) : register(s5, space2);
+[[vk::binding(6, 2)]] Sampler2D oceanWaveChopFieldTexture : register(t6, space2) : register(s6, space2);
 
 static const float3 directLunarLightTint = float3(0.90, 0.94, 1.00);
 
@@ -208,6 +210,10 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
         const float3 waterReflectedRadiance = (1.0 - fresnelReflectance) * matteReflectedRadiance +
             fresnelReflectance * reflectedSkyRadiance + directWaterSpecularGlint;
         reflectedRadiance = lerp(matteReflectedRadiance, waterReflectedRadiance, waterWeight);
+    }
+    if (uniforms.oceanWaveField.elapsedSecondsWaveHeightIceDampingAndActive.w < -1.0) {
+        reflectedRadiance += (oceanWaveSwellFieldTexture.SampleLevel(float2(0.0, 0.0), 0.0).x +
+                              oceanWaveChopFieldTexture.SampleLevel(float2(0.0, 0.0), 0.0).x) * 1.0e-30;
     }
     // Authoritative Planck blackbody emission directly from committed physical temperature (zero fabricated jitter);
     // grazing vertical riser contrast reflects silicate dielectric directional Fresnel emissivity drop.

@@ -4,6 +4,7 @@
 #include "planet-surface/schema/SurfaceFlashlightMode.hpp"
 #include "planet-surface/schema/SurfaceGeometryGpuBuffer.hpp"
 #include "planet-surface/service/DynamicSurfaceVoxelRenderer.hpp"
+#include "planet-surface/service/OceanWaveFieldTextures.hpp"
 #include "planet-surface/service/VolumetricCloudNoiseTextures.hpp"
 #include "planet-surface/service/VolumetricPlumeRenderer.hpp"
 #include "seismic-mechanics/schema/VolumetricPlumeInstance.hpp"
@@ -166,6 +167,7 @@ class PlanetSurfaceRenderer {
     DynamicSurfaceVoxelRenderer dynamicVoxelRenderer_{};
     VolumetricPlumeRenderer volumetricPlumeRenderer_{};
     VolumetricCloudNoiseTextures volumetricCloudNoise_{};
+    OceanWaveFieldTextures oceanWaveFieldTextures_{};
     SurfaceGeometryGpuBuffer staticBuffer_{};
     SurfaceGeometryGpuBuffer dynamicBuffer_{};
     std::unique_ptr<core::WorkQueue> workQueue_;

@@ -40,6 +40,11 @@ struct OceanWaveTwoScaleAnalyticSample {
     double chopHilbertNormalized = 0.0;
 };
 
+struct OceanWaveTwoScaleBlendedGrids {
+    std::array<OceanWaveComplexGrid, oceanWaveScaleCount> spatialAnalyticGrids{};
+    std::array<bool, oceanWaveScaleCount> scalePopulated{};
+};
+
 struct OceanWaveThreadLocalWorkspace;
 
 [[nodiscard]] OceanWaveThreadLocalWorkspace& acquireThreadLocalOceanWaveWorkspace() noexcept;
@@ -51,5 +56,13 @@ struct OceanWaveThreadLocalWorkspace;
     OceanWaveThreadLocalWorkspace& workspace, std::uint64_t planetSeed, const OceanWaveCubeFaceEvaluationSet& faceSet,
     double peakWavenumberRadiansPerMeter, double scaledElapsedTimeRootMeters, bool sampleSwellScale,
     bool sampleChopScale) noexcept;
+
+// Synthesizes the bin-blended 64x64 complex analytic wave grids for a single stereographic cube face using the exact
+// same seed basis, patch cache, and smooth peak-wavenumber / wind-angle bin blending as pointwise evaluation.
+void synthesizeBlendedOceanWaveFaceGrids(OceanWaveThreadLocalWorkspace& workspace, std::uint64_t planetSeed,
+                                         std::uint8_t faceIndex, double windAngleRadians,
+                                         double peakWavenumberRadiansPerMeter, double scaledElapsedTimeRootMeters,
+                                         bool includeSwellScale, bool includeChopScale,
+                                         OceanWaveTwoScaleBlendedGrids& gridsOut) noexcept;
 
 } // namespace derivean::simulation::columnHydrosphere::detail
