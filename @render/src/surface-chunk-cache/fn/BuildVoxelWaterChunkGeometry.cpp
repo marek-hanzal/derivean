@@ -31,14 +31,16 @@ constexpr int cellsPerSide = static_cast<int>(cellsPerSurfaceChunkSide);
         waterSample.hasWater ? makeSurfaceVoxelColumn(waterSample.liquidWaterElevationMeters).topLayer : solidTopLayer;
     const bool isLiquidWater = waterSample.hasWater && !coveredBySeaIce && (waterTopLayer > solidTopLayer);
     const float foamFraction = isLiquidWater ? waterSample.breakingFoamFraction : 0.0f;
+    const float sweExposure = isLiquidWater ? std::clamp(waterSample.waveExposureFraction, 0.0f, 1.0f) : 0.0f;
     const float depthMeters = isLiquidWater ? static_cast<float>(std::max(0.0, waterSample.waterDepthMeters)) : 0.0f;
     return VoxelWaterCellState{
         .solidTopLayer = solidTopLayer,
         .waterTopLayer = waterTopLayer,
         .breakingFoamFraction = foamFraction,
+        .sweWaveExposureFraction = sweExposure,
         .opticalDepthHintMeters = depthMeters,
-        .packedAttributes =
-            packWaterSurfaceAttributesToSafeFloat(foamFraction, isLiquidWater ? 1.0f : 0.0f, 0.0f, 1.0f, depthMeters),
+        .packedAttributes = packWaterSurfaceAttributesToSafeFloat(foamFraction, isLiquidWater ? 1.0f : 0.0f, 0.0f,
+                                                                  sweExposure, depthMeters),
         .isLiquidWater = isLiquidWater,
         .isSolidObstacle = !isLiquidWater,
     };
@@ -196,8 +198,9 @@ void bakeVoxelWaterChunkGeometry(std::vector<glm::vec4>& waterVoxelRoofWordsOut,
                     float localWaveExposure = 1.0f;
                     evaluateVoxelWaterCellShelter(grid, columnIndex, rowIndex, shorelineContactOcclusion,
                                                   localWaveExposure);
+                    const float combinedWaveExposure = std::min(localWaveExposure, state.sweWaveExposureFraction);
                     state.packedAttributes = packWaterSurfaceAttributesToSafeFloat(
-                        state.breakingFoamFraction, 1.0f, shorelineContactOcclusion, localWaveExposure,
+                        state.breakingFoamFraction, 1.0f, shorelineContactOcclusion, combinedWaveExposure,
                         state.opticalDepthHintMeters);
                 }
                 quantizedElevations[cellIndex] = static_cast<float>(state.waterTopLayer * surfaceVoxelHeightMeters);

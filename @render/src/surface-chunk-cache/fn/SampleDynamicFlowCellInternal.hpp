@@ -31,7 +31,7 @@ namespace derivean::render::world::detail {
     const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow, const DynamicFlowCellTemplate& cellTemplate,
     double effectiveBlendDouble, float blendedMobileDepthMeters, double pureLiquidWaterElevationMeters,
     float waterTemperatureKelvin, double appliedFreeboardMeters, double appliedDraftMeters, float effectiveSeaIceBlend,
-    float breakingFoamFraction) noexcept {
+    float breakingFoamFraction, float waveExposureFraction = 1.0f) noexcept {
     if (localFlow.fluidKind != engine::surfaceExplorer::SurfaceFlowFluidKind::Water) {
         return {};
     }
@@ -57,6 +57,7 @@ namespace derivean::render::world::detail {
         .seaIceDraftMeters = hasWater ? std::max(0.0, appliedDraftMeters) : 0.0,
         .effectiveSeaIceBlend = hasWater ? std::clamp(effectiveSeaIceBlend, 0.0f, 1.0f) : 0.0f,
         .breakingFoamFraction = hasWater ? std::clamp(breakingFoamFraction, 0.0f, 1.0f) : 0.0f,
+        .waveExposureFraction = hasWater ? std::clamp(waveExposureFraction, 0.0f, 1.0f) : 0.0f,
         .waterTemperatureKelvin = waterTemperatureKelvin,
         .seabedWetnessFraction = ocean.hasWater ? ocean.seabedWetnessFraction : 1.0f,
         .dryBedAlbedoRgb = dryBedAlbedoRgb,

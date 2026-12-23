@@ -175,7 +175,8 @@ SampledSurfaceCell evaluateDynamicFlowCell(const LocalSurfaceFlowSnapshot& local
         applyDispersiveWavesWhitecapAndSeaIceOnDynamicWater(
             localFlow, cellTemplate.oceanSurfaceDecomposition, cellTemplate.surfaceDirectionUnit, effectiveBlendDouble,
             hasFloatingSeaIce, finalElevation, &finalAlbedo, nullptr, &breakingFoamFraction, &effectiveSeaIceBlend,
-            &appliedFreeboardMeters, &appliedDraftMeters);
+            &appliedFreeboardMeters, &appliedDraftMeters, &blended.waveExposureFraction,
+            &blended.shallowWaterBreakingFoamFraction);
     }
     if (continuousElevationMetersOut != nullptr) {
         *continuousElevationMetersOut = finalElevation;
@@ -184,7 +185,7 @@ SampledSurfaceCell evaluateDynamicFlowCell(const LocalSurfaceFlowSnapshot& local
         *waterSampleOut = detail::makeBlendedDynamicWaterSample(
             localFlow, cellTemplate, effectiveBlendDouble, blended.mobileDepthMeters,
             finalElevation - appliedFreeboardMeters, finalTemperature, appliedFreeboardMeters, appliedDraftMeters,
-            effectiveSeaIceBlend, breakingFoamFraction);
+            effectiveSeaIceBlend, breakingFoamFraction, blended.waveExposureFraction);
     }
     return SampledSurfaceCell{
         .column = makeSurfaceVoxelColumn(finalElevation),

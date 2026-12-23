@@ -14,6 +14,7 @@ struct TranslucentWaterSample {
     double seaIceDraftMeters = 0.0;
     float effectiveSeaIceBlend = 0.0f;
     float breakingFoamFraction = 0.0f;
+    float waveExposureFraction = 1.0f;
     float waterTemperatureKelvin = 0.0f;
     float seabedWetnessFraction = 1.0f;
     glm::vec3 dryBedAlbedoRgb{0.0f};

@@ -24,11 +24,13 @@ struct TranslucentWaterChunkGrid {
     std::array<std::uint8_t, paddedCornerCount> cornerSolidAboveWater{};
     std::array<std::uint8_t, interiorVertexCount> interiorCellWaterPresence{};
     std::array<float, interiorVertexCount> breakingFoamFractions{};
+    std::array<float, interiorVertexCount> waveExposureFractions{};
     std::array<float, interiorVertexCount> opticalDepthHintsMeters{};
     double wetElevationSumMeters = 0.0;
     std::uint32_t wetElevationSampleCount = 0U;
     bool anyInteriorWater = false;
     bool anySeaIceCorner = false;
+    bool hasCustomWaveExposure = false;
 };
 
 } // namespace derivean::render::world

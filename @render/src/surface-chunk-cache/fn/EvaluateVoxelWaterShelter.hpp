@@ -49,6 +49,7 @@ inline void hydrateVoxelWaterSamplesFromCornerGrid(VoxelWaterChunkSamples& water
         }
         double elevationSum = 0.0;
         double foamSum = 0.0;
+        double exposureSum = 0.0;
         int wetCornerCount = 0;
         int foamCornerCount = 0;
         for (int rowOffset = 0; rowOffset <= 1; ++rowOffset) {
@@ -65,6 +66,9 @@ inline void hydrateVoxelWaterSamplesFromCornerGrid(VoxelWaterChunkSamples& water
                     const std::size_t vertexIndex = static_cast<std::size_t>(gridRow) * heightfieldVerticesPerSide +
                                                     static_cast<std::size_t>(gridColumn);
                     foamSum += static_cast<double>(waterGrid.breakingFoamFractions[vertexIndex]);
+                    if (waterGrid.hasCustomWaveExposure) {
+                        exposureSum += static_cast<double>(waterGrid.waveExposureFractions[vertexIndex]);
+                    }
                     ++foamCornerCount;
                 }
             }
@@ -76,6 +80,10 @@ inline void hydrateVoxelWaterSamplesFromCornerGrid(VoxelWaterChunkSamples& water
         }
         if (foamCornerCount > 0) {
             sampleInOut.breakingFoamFraction = static_cast<float>(foamSum / static_cast<double>(foamCornerCount));
+            if (waterGrid.hasCustomWaveExposure) {
+                sampleInOut.waveExposureFraction =
+                    static_cast<float>(exposureSum / static_cast<double>(foamCornerCount));
+            }
         }
     };
     for (int rowIndex = 0; rowIndex < cellsPerSide; ++rowIndex) {

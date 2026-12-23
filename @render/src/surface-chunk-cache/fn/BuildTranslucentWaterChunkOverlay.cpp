@@ -94,6 +94,11 @@ void recordTranslucentWaterGridSample(TranslucentWaterChunkGrid& gridInOut, std:
     if (interiorVertex) {
         const std::size_t vertexIndex = (paddedRow - 1U) * heightfieldVerticesPerSide + (paddedColumn - 1U);
         gridInOut.breakingFoamFractions[vertexIndex] = waterSample.hasWater ? waterSample.breakingFoamFraction : 0.0f;
+        const float exposure = waterSample.hasWater ? std::clamp(waterSample.waveExposureFraction, 0.0f, 1.0f) : 0.0f;
+        gridInOut.waveExposureFractions[vertexIndex] = exposure;
+        if (waterSample.hasWater && exposure < 0.999f) {
+            gridInOut.hasCustomWaveExposure = true;
+        }
         gridInOut.opticalDepthHintsMeters[vertexIndex] =
             waterSample.hasWater ? static_cast<float>(std::max(0.0, waterSample.waterDepthMeters)) : 0.0f;
     }
@@ -183,6 +188,9 @@ void bakeWaterSurfaceChunkWords(std::vector<glm::vec4>& destinationOut, glm::vec
             if (nearWater) {
                 evaluateContinuousWaterVertexShelter(waterGrid, paddedRow, paddedColumn, shorelineContactOcclusion,
                                                      localWaveExposure);
+                if (vertexIsWet && waterGrid.hasCustomWaveExposure) {
+                    localWaveExposure = std::min(localWaveExposure, waterGrid.waveExposureFractions[vertexIndex]);
+                }
             }
             const float opticalDepthHintMeters = vertexIsWet ? waterGrid.opticalDepthHintsMeters[vertexIndex] : 0.0f;
             packedAttributes[vertexIndex] =
