@@ -34,13 +34,15 @@ inline constexpr double mantleDissolvedVolatileSpecificHeatJoulesPerKilogramKelv
 // water vapor and condensed water.
 inline constexpr double mantleWaterExsolutionEnthalpyJoulesPerKilogram = 2.0e5;
 
-// Water triple and critical point constants (Wagner & Pruss 2002, IAPWS-95; docs/credits.md).
+// Water triple, critical point, and Ice Ih fusion constants (Wagner & Pruss 2002, IAPWS-95; Feistel & Wagner 2006;
+// docs/credits.md).
 inline constexpr double waterTriplePointTemperatureKelvin = 273.16;
 inline constexpr double waterTriplePointPressurePascals = 611.657;
 inline constexpr double waterBoilingPointTemperatureKelvin = 373.15;
 inline constexpr double waterCriticalPointTemperatureKelvin = 647.096;
 inline constexpr double waterCriticalPointPressurePascals = 22.064e6;
 inline constexpr double waterLatentHeatAtBoilingJoulesPerKilogram = 2.2564e6;
+inline constexpr double waterLatentHeatOfFusionJoulesPerKilogram = 333'550.0;
 // Continuous positive-heat-capacity water enthalpy spine & regularized Watson (1943) latent heat anchored to
 // NIST/IAPWS-95 saturation tables (Wagner & Pruss 2002):
 //   L_v(T) = L_v(373.15 K) * ((u + eps)^0.38 - eps^0.38) / ((1 + eps)^0.38 - eps^0.38),  u = (T_c - T)/(T_c - 373.15)
@@ -128,6 +130,10 @@ inline constexpr double continentalWeatheringPressureExponent = 0.30;
 inline constexpr double seafloorWeatheringPressureExponent = 0.23;
 inline constexpr double continentalWeatheringTemperatureScaleKelvin = 13.7;
 inline constexpr double seafloorWeatheringTemperatureScaleKelvin = 25.0;
+inline constexpr double continentalWeatheringFreezingLowerKelvin = 273.15;
+inline constexpr double continentalWeatheringFreezingUpperKelvin = 283.15;
+inline constexpr double seafloorWeatheringFreezingLowerKelvin = 271.35;
+inline constexpr double seafloorWeatheringFreezingUpperKelvin = 281.35;
 inline constexpr double continentalWeatheringReferenceLandFraction = 0.30;
 inline constexpr double supplyLimitedWeatheringMaximumMultiple = 24.0;
 inline constexpr double referenceVolcanicMeltFraction = 0.08;

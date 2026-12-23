@@ -10,12 +10,19 @@
 #include "column-aeolian/fn/EvolveColumnAeolian.hpp"
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
 #include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
+#include "column-atmosphere/fn/ColumnAtmosphereEscape.hpp"
+#include "column-atmosphere/fn/ColumnAtmosphereSurfaceCoupling.hpp"
 #include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
+#include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
 #include "column-hydrosphere/fn/BuildDepressionMergeTree.hpp"
+#include "column-hydrosphere/fn/ComputeColumnSurfaceBondAlbedo.hpp"
+#include "column-hydrosphere/fn/EvaluateColumnSeaIce.hpp"
 #include "column-hydrosphere/fn/EvolveColumnHydrosphere.hpp"
 #include "column-hydrosphere/fn/RouteBasinFillSpillMerge.hpp"
 #include "column-hydrosphere/fn/SpatialSurfaceWaterBalance.hpp"
 #include "column-impacts/fn/EvolveColumnImpacts.hpp"
+#include "column-thermal/fn/EvolveColumnThermal.hpp"
+#include "column-thermal/fn/RadiativeEquilibrium.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnCrustProperties.hpp"
@@ -74,6 +81,8 @@ constexpr double waterDensity = planetColumns::referenceWaterDensityKilogramsPer
                (first.empty() || std::memcmp(first.data(), second.data(), first.size() * sizeof(double)) == 0);
     };
     return equalVector(left.waterMassKilograms, right.waterMassKilograms) &&
+           equalVector(left.surfaceIceMassKilograms, right.surfaceIceMassKilograms) &&
+           equalVector(left.surfaceIceFraction, right.surfaceIceFraction) &&
            equalVector(left.elevationMeters, right.elevationMeters) &&
            bitwiseAtmosphereEqual(left.atmosphere, right.atmosphere);
 }
@@ -200,11 +209,12 @@ void refreshCrustAndVolatileEnergyForTemperature(planetColumns::PlanetColumns& c
         columns.crustInternalEnergyJoules[cellIndex] = bulk.totalMassKilograms * specificEnthalpy;
     }
     const double spatialWaterMass = columnHydrosphere::sumSpatialSurfaceWaterMassKilograms(columns);
+    const double spatialIceMass = columnHydrosphere::sumSpatialSurfaceIceMassKilograms(columns);
     const auto balance = planetColumns::computePlanetColumnBalance(columns);
     columns.atmosphere.volatileAndAtmosphereInternalEnergyJoules =
         columnAtmosphere::computeVolatileReservoirTargetEnergyJoules(
             columns.atmosphere, balance.meanSurfaceTemperatureKelvin, balance.meanMantleTemperatureKelvin,
-            spatialWaterMass);
+            spatialWaterMass, spatialIceMass);
 }
 
 } // namespace
@@ -860,6 +870,445 @@ int runColumnHydrosphereCoreTests() {
                                            bitwiseColumnsWaterAndElevationEqual(singleThread, multiThread),
                                        "Subtropical interior sub-zero depression stays 100% dry under live P-E weather "
                                        "while equatorial oceans fill with exact 1T == 4T bitwise parity");
+        }
+    }
+
+    // 11. Authoritative sea ice (Slice H2): polar ocean freezes with Maykut-Untersteiner equilibrium thickness,
+    //     equatorial ocean stays liquid, dry freezing sub-zero basin stays exact 0.0 kg ice, Archimedes freeboard
+    //     matches Feistel & Wagner (2006), and freeze/thaw latent heat conserves total internal energy identically.
+    {
+        auto seaIcePlanet = buildTemperateSolidPlanet(2U, true, false);
+        if (seaIcePlanet) {
+            auto& columns = *seaIcePlanet;
+            sculptTwoSeparatedSubZeroBasins(columns, 32'000.0, 2'000.0, 1'000.0);
+            const auto& grid = *columns.grid;
+            const std::uint32_t cellCount = columns.columnCount();
+
+            std::uint32_t polarWetCell = 0U;
+            std::uint32_t equatorialWetCell = 0U;
+            std::uint32_t polarDrySubZeroCell = 0U;
+            double bestPolarWetLatitude = -1.0;
+            double bestEquatorialWetLatitude = 2.0;
+            double bestPolarDryLatitude = -1.0;
+
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                const auto& direction = grid.cellDirections[cellIndex];
+                const double absoluteSineLatitude = std::abs(direction.coordinateY);
+                const double localTemperature = 295.0 - 47.0 * absoluteSineLatitude * absoluteSineLatitude;
+                columns.surfaceTemperatureKelvin[cellIndex] = localTemperature;
+                columns.crustTemperatureKelvin[cellIndex] = localTemperature;
+                const auto bulk = planetColumns::computeColumnCrustBulkProperties(columns, cellIndex);
+                columns.crustInternalEnergyJoules[cellIndex] =
+                    bulk.totalMassKilograms * planetColumns::crustSpecificEnthalpyJoulesPerKilogram(
+                                                  localTemperature, bulk.felsicMassFraction, bulk.ironMassFraction);
+                if (direction.coordinateX > 0.35) {
+                    columns.waterMassKilograms[cellIndex] =
+                        2000.0 * grid.cellAreasSquareMeters[cellIndex] * waterDensity;
+                    if (absoluteSineLatitude > bestPolarWetLatitude) {
+                        bestPolarWetLatitude = absoluteSineLatitude;
+                        polarWetCell = cellIndex;
+                    }
+                    if (absoluteSineLatitude < bestEquatorialWetLatitude) {
+                        bestEquatorialWetLatitude = absoluteSineLatitude;
+                        equatorialWetCell = cellIndex;
+                    }
+                } else if (direction.coordinateX < -0.35 && columns.elevationMeters[cellIndex] < -200.0 &&
+                           absoluteSineLatitude > bestPolarDryLatitude) {
+                    bestPolarDryLatitude = absoluteSineLatitude;
+                    polarDrySubZeroCell = cellIndex;
+                }
+            }
+            // Force exact freezing temperature on both polarWetCell and polarDrySubZeroCell.
+            columns.surfaceTemperatureKelvin[polarWetCell] = 253.15;
+            columns.surfaceTemperatureKelvin[polarDrySubZeroCell] = 253.15;
+            columns.surfaceTemperatureKelvin[equatorialWetCell] = 295.0;
+            const double spatialWaterMass = columnHydrosphere::sumSpatialSurfaceWaterMassKilograms(columns);
+            const auto initialBalance = planetColumns::computePlanetColumnBalance(columns);
+            columns.atmosphere.volatileAndAtmosphereInternalEnergyJoules =
+                columnAtmosphere::computeVolatileReservoirTargetEnergyJoules(
+                    columns.atmosphere, initialBalance.meanSurfaceTemperatureKelvin,
+                    initialBalance.meanMantleTemperatureKelvin, spatialWaterMass, 0.0);
+
+            const auto beforeFreeze = columns;
+            const double beforeFreezeCrustEnergy = initialBalance.crustInternalEnergyJoules;
+            const auto freezeResult = columnHydrosphere::evaluateColumnSeaIce(columns, 0.0, nullptr);
+            const auto freezeVerified = planetColumns::verifyPlanetColumnStep(beforeFreeze, columns);
+            const double afterFreezeCrustEnergy =
+                planetColumns::computePlanetColumnBalance(columns).crustInternalEnergyJoules;
+            const double expectedFusionEnergy =
+                freezeResult.totalSeaIceMassKilograms * columnHydrosphere::waterLatentHeatOfFusionJoulesPerKilogram;
+            const double polarIceThickness =
+                columns.surfaceIceMassKilograms[polarWetCell] /
+                (grid.cellAreasSquareMeters[polarWetCell] * columnHydrosphere::seaIceDensityKilogramsPerCubicMeter);
+            const double polarFreeboard = columnHydrosphere::computeSeaIceFreeboardMeters(
+                columns.surfaceIceMassKilograms[polarWetCell], grid.cellAreasSquareMeters[polarWetCell]);
+            const double frozenPolarIceFraction = columns.surfaceIceFraction[polarWetCell];
+            const double frozenPolarIceMass = columns.surfaceIceMassKilograms[polarWetCell];
+            const double frozenEquatorialIceFraction = columns.surfaceIceFraction[equatorialWetCell];
+            const double frozenEquatorialIceMass = columns.surfaceIceMassKilograms[equatorialWetCell];
+            const double frozenDrySubZeroIceFraction = columns.surfaceIceFraction[polarDrySubZeroCell];
+            const double frozenDrySubZeroIceMass = columns.surfaceIceMassKilograms[polarDrySubZeroCell];
+
+            // Now warm all cells above freezing and verify exact melt latent heat withdrawal & zero leftover ice.
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                columns.surfaceTemperatureKelvin[cellIndex] = 290.0;
+            }
+            const auto beforeThaw = columns;
+            const double beforeThawIceMass = freezeResult.totalSeaIceMassKilograms;
+            const double beforeThawCrustEnergy = afterFreezeCrustEnergy;
+            const auto thawResult = columnHydrosphere::evaluateColumnSeaIce(columns, beforeThawIceMass, nullptr);
+            const auto thawVerified = planetColumns::verifyPlanetColumnStep(beforeThaw, columns);
+            const double afterThawCrustEnergy =
+                planetColumns::computePlanetColumnBalance(columns).crustInternalEnergyJoules;
+
+            if (currentTest.verbose) {
+                std::printf("  [sea-ice] frozenCols=%u iceFrac=%.3f polarH=%.2f m freeboard=%.3f m "
+                            "dE_freeze=%.3e J dE_thaw=%.3e J\n",
+                            freezeResult.iceCoveredColumnCount, freezeResult.seaIceAreaFraction, polarIceThickness,
+                            polarFreeboard, afterFreezeCrustEnergy - beforeFreezeCrustEnergy,
+                            afterThawCrustEnergy - beforeThawCrustEnergy);
+            }
+            requireSimulationCondition(
+                failures,
+                freezeVerified.has_value() && thawVerified.has_value() && frozenPolarIceFraction == 1.0 &&
+                    frozenPolarIceMass > 0.0 && polarIceThickness > 1.5 && polarIceThickness < 10.0 &&
+                    std::abs(polarFreeboard - polarIceThickness * columnHydrosphere::archimedesSeaIceFreeboardRatio) <
+                        1.0e-12 &&
+                    frozenEquatorialIceFraction == 0.0 && frozenEquatorialIceMass == 0.0 &&
+                    frozenDrySubZeroIceFraction == 0.0 && frozenDrySubZeroIceMass == 0.0 &&
+                    columns.surfaceIceFraction[polarWetCell] == 0.0 &&
+                    columns.surfaceIceMassKilograms[polarWetCell] == 0.0 &&
+                    std::abs(freezeResult.fusionLatentEnergyIntoCrustJoules - expectedFusionEnergy) <=
+                        1.0e-7 * expectedFusionEnergy &&
+                    std::abs((afterFreezeCrustEnergy - beforeFreezeCrustEnergy) - expectedFusionEnergy) <=
+                        1.0e-6 * expectedFusionEnergy &&
+                    thawResult.totalSeaIceMassKilograms == 0.0 && thawResult.iceCoveredColumnCount == 0U &&
+                    std::abs(thawResult.fusionLatentEnergyIntoCrustJoules + expectedFusionEnergy) <=
+                        1.0e-7 * expectedFusionEnergy &&
+                    std::abs((afterThawCrustEnergy - beforeThawCrustEnergy) + expectedFusionEnergy) <=
+                        1.0e-6 * expectedFusionEnergy,
+                "Sea ice freezes polar oceans to Maykut-Untersteiner thickness with exact Archimedes freeboard, keeps "
+                "equatorial oceans liquid and dry freezing basins at exact 0.0 kg ice, and conserves exact Feistel & "
+                "Wagner (2006) fusion latent heat across freeze and thaw");
+        }
+    }
+
+    // 12. Budyko-Sellers-Perovich ice-albedo thermal feedback & Hess's-law sublimation of frozen sea ice.
+    {
+        const double dryBasaltAlbedo =
+            columnHydrosphere::computeColumnSurfaceBondAlbedo(1.0, 0.0, 0.0, 0.0, 0.0, 250.0);
+        const double openOceanAlbedo =
+            columnHydrosphere::computeColumnSurfaceBondAlbedo(1.0, 0.0, 0.0, 1000.0, 0.0, 288.0);
+        const double meltingSeaIceAlbedo =
+            columnHydrosphere::computeColumnSurfaceBondAlbedo(1.0, 0.0, 0.0, 1000.0, 1.0, 271.35);
+        const double coldSnowIceAlbedo =
+            columnHydrosphere::computeColumnSurfaceBondAlbedo(1.0, 0.0, 0.0, 1000.0, 1.0, 250.0);
+
+        auto frozenPlanet = buildTemperateSolidPlanet(2U, false, true);
+        auto openOceanPlanet = buildTemperateSolidPlanet(2U, false, true);
+        if (frozenPlanet && openOceanPlanet) {
+            const auto& grid = *frozenPlanet->grid;
+            for (std::uint32_t cellIndex = 0U; cellIndex < frozenPlanet->columnCount(); ++cellIndex) {
+                const double cellWater = 1000.0 * grid.cellAreasSquareMeters[cellIndex] * waterDensity;
+                frozenPlanet->waterMassKilograms[cellIndex] = cellWater;
+                frozenPlanet->surfaceIceMassKilograms[cellIndex] = 0.01 * cellWater;
+                frozenPlanet->surfaceIceFraction[cellIndex] = 1.0;
+                openOceanPlanet->waterMassKilograms[cellIndex] = cellWater;
+                openOceanPlanet->surfaceIceMassKilograms[cellIndex] = 0.0;
+                openOceanPlanet->surfaceIceFraction[cellIndex] = 0.0;
+            }
+            refreshCrustAndVolatileEnergyForTemperature(*frozenPlanet, 255.0, 255.0);
+            refreshCrustAndVolatileEnergyForTemperature(*openOceanPlanet, 255.0, 255.0);
+            const time::PhysicalInterval thermalInterval{
+                .beginSeconds = time::ExactSeconds{0},
+                .durationSeconds =
+                    time::ExactSeconds{static_cast<std::int64_t>(5.0e4 * chronology::secondsPerJulianYear)},
+            };
+            auto frozenThermal = columnThermal::evolveColumnThermal(*frozenPlanet, thermalInterval, {}, nullptr);
+            auto openThermal = columnThermal::evolveColumnThermal(*openOceanPlanet, thermalInterval, {}, nullptr);
+            const double frozenMeanTemperature =
+                planetColumns::computePlanetColumnBalance(*frozenPlanet).meanSurfaceTemperatureKelvin;
+            const double openMeanTemperature =
+                planetColumns::computePlanetColumnBalance(*openOceanPlanet).meanSurfaceTemperatureKelvin;
+
+            const double frozenSolarInput = frozenPlanet->cumulativeSolarInputEnergyJoules +
+                                            frozenPlanet->cumulativeSolarInputEnergyCompensationJoules;
+            const double openSolarInput = openOceanPlanet->cumulativeSolarInputEnergyJoules +
+                                          openOceanPlanet->cumulativeSolarInputEnergyCompensationJoules;
+
+            requireSimulationCondition(
+                failures,
+                std::abs(dryBasaltAlbedo - 0.08) < 1.0e-12 && std::abs(openOceanAlbedo - 0.06) < 1.0e-12 &&
+                    std::abs(meltingSeaIceAlbedo - 0.50) < 1.0e-12 && std::abs(coldSnowIceAlbedo - 0.62) < 1.0e-12 &&
+                    frozenThermal.has_value() && openThermal.has_value() && frozenSolarInput < 0.45 * openSolarInput &&
+                    frozenMeanTemperature < openMeanTemperature - 20.0,
+                "Budyko-Sellers-Perovich sea-ice albedo (0.62 vs open ocean 0.06) cuts absorbed solar flux > 55% and "
+                "cools frozen oceans significantly below identical open-ocean controls");
+        }
+
+        // Full boiling from a frozen sea-ice state must satisfy Hess's law (L_s = L_v + L_f) with exact closure:
+        // at supercritical 1400 K where L_v == 0, crust cooling equals exact previousIceMass * L_f and volatile energy
+        // matches computeVolatileReservoirTargetEnergyJoules(..., 0.0, 0.0).
+        auto frozenBoilPlanet = buildTemperateSolidPlanet(2U, true, true);
+        if (frozenBoilPlanet) {
+            auto& columns = *frozenBoilPlanet;
+            for (std::uint32_t cellIndex = 0U; cellIndex < columns.columnCount(); ++cellIndex) {
+                columns.waterMassKilograms[cellIndex] = 1.0e15;
+                columns.surfaceIceMassKilograms[cellIndex] = 5.0e14;
+                columns.surfaceIceFraction[cellIndex] = 1.0;
+            }
+            refreshCrustAndVolatileEnergyForTemperature(columns, 1400.0, 1400.0);
+            const double initialIceMass = columnHydrosphere::sumSpatialSurfaceIceMassKilograms(columns);
+            const double expectedFusionHeatFromCrust =
+                initialIceMass * columnHydrosphere::waterLatentHeatOfFusionJoulesPerKilogram;
+            const double beforeBoilCrustEnergy =
+                planetColumns::computePlanetColumnBalance(columns).crustInternalEnergyJoules;
+            const auto beforeBoil = columns;
+            const time::PhysicalInterval interval{.beginSeconds = time::ExactSeconds{0},
+                                                  .durationSeconds = time::ExactSeconds{86400}};
+            auto boiled = columnHydrosphere::evolveColumnHydrosphere(columns, interval, {}, nullptr, true);
+            const auto verified = planetColumns::verifyPlanetColumnStep(beforeBoil, columns);
+            const auto afterBalance = planetColumns::computePlanetColumnBalance(columns);
+            const double expectedVolatileTarget = columnAtmosphere::computeVolatileReservoirTargetEnergyJoules(
+                columns.atmosphere, 1400.0, afterBalance.meanMantleTemperatureKelvin, 0.0, 0.0);
+            const double actualCrustCooling = beforeBoilCrustEnergy - afterBalance.crustInternalEnergyJoules;
+            requireSimulationCondition(
+                failures,
+                boiled.has_value() && verified.has_value() &&
+                    columnHydrosphere::sumSpatialSurfaceIceMassKilograms(columns) == 0.0 &&
+                    boiled->iceCoveredColumnCount == 0U &&
+                    std::abs(actualCrustCooling - expectedFusionHeatFromCrust) <=
+                        1.0e-6 * expectedFusionHeatFromCrust &&
+                    std::abs(columns.atmosphere.volatileAndAtmosphereInternalEnergyJoules - expectedVolatileTarget) <=
+                        1.0e-6 * expectedVolatileTarget,
+                "Superheated vaporization of frozen sea ice obeys Hess's-law energy closure and leaves 0.0 kg ice");
+        }
+    }
+
+    // 13. Exact 1T == 4T bitwise parity of evaluateColumnSeaIce & conservative North (1975) meridional transport
+    //     warming polar sea-ice caps while conserving exact global absorbed solar power across multi-substep
+    //     multi-bar icy atmospheres.
+    {
+        auto parityBase = buildTemperateSolidPlanet(2U, true, false);
+        if (parityBase) {
+            const auto& grid = *parityBase->grid;
+            std::uint32_t polarCell = 0U;
+            std::uint32_t equatorialCell = 0U;
+            double maximumAbsoluteSineLatitude = -1.0;
+            double minimumAbsoluteSineLatitude = 2.0;
+            for (std::uint32_t cellIndex = 0U; cellIndex < parityBase->columnCount(); ++cellIndex) {
+                const double absoluteSineLatitude = std::abs(grid.cellDirections[cellIndex].coordinateY);
+                const double cellWater = 1000.0 * grid.cellAreasSquareMeters[cellIndex] * waterDensity;
+                parityBase->waterMassKilograms[cellIndex] = cellWater;
+                parityBase->surfaceTemperatureKelvin[cellIndex] = 295.0 - 45.0 * absoluteSineLatitude;
+                if (absoluteSineLatitude > maximumAbsoluteSineLatitude) {
+                    maximumAbsoluteSineLatitude = absoluteSineLatitude;
+                    polarCell = cellIndex;
+                }
+                if (absoluteSineLatitude < minimumAbsoluteSineLatitude) {
+                    minimumAbsoluteSineLatitude = absoluteSineLatitude;
+                    equatorialCell = cellIndex;
+                }
+            }
+            parityBase->atmosphere.atmosphericNitrogenMassKilograms = 5.1e18;
+            const double surfaceArea = 4.0 * std::numbers::pi * parityBase->parameters.referenceRadiusMeters *
+                                       parityBase->parameters.referenceRadiusMeters;
+            columnAtmosphere::refreshDerivedAtmosphereState(
+                parityBase->atmosphere, parityBase->parameters.surfaceGravityMetersPerSecondSquared, surfaceArea, 280.0,
+                0.08, columnHydrosphere::sumSpatialSurfaceWaterMassKilograms(*parityBase));
+
+            auto singleThreadColumns = *parityBase;
+            auto fourThreadColumns = *parityBase;
+            core::WorkQueue workQueue(4U);
+            const auto singleResult = columnHydrosphere::evaluateColumnSeaIce(singleThreadColumns, 0.0, nullptr);
+            const auto fourResult = columnHydrosphere::evaluateColumnSeaIce(fourThreadColumns, 0.0, &workQueue);
+
+            bool bitwiseMatch = singleResult.iceCoveredColumnCount == fourResult.iceCoveredColumnCount &&
+                                std::bit_cast<std::uint64_t>(singleResult.totalSeaIceMassKilograms) ==
+                                    std::bit_cast<std::uint64_t>(fourResult.totalSeaIceMassKilograms) &&
+                                std::bit_cast<std::uint64_t>(singleResult.seaIceAreaFraction) ==
+                                    std::bit_cast<std::uint64_t>(fourResult.seaIceAreaFraction) &&
+                                std::bit_cast<std::uint64_t>(singleResult.fusionLatentEnergyIntoCrustJoules) ==
+                                    std::bit_cast<std::uint64_t>(fourResult.fusionLatentEnergyIntoCrustJoules) &&
+                                std::bit_cast<std::uint64_t>(
+                                    singleThreadColumns.atmosphere.volatileAndAtmosphereInternalEnergyJoules) ==
+                                    std::bit_cast<std::uint64_t>(
+                                        fourThreadColumns.atmosphere.volatileAndAtmosphereInternalEnergyJoules);
+            for (std::uint32_t cellIndex = 0U; cellIndex < singleThreadColumns.columnCount() && bitwiseMatch;
+                 ++cellIndex) {
+                bitwiseMatch = std::bit_cast<std::uint64_t>(singleThreadColumns.surfaceIceMassKilograms[cellIndex]) ==
+                                   std::bit_cast<std::uint64_t>(fourThreadColumns.surfaceIceMassKilograms[cellIndex]) &&
+                               std::bit_cast<std::uint64_t>(singleThreadColumns.surfaceIceFraction[cellIndex]) ==
+                                   std::bit_cast<std::uint64_t>(fourThreadColumns.surfaceIceFraction[cellIndex]) &&
+                               std::bit_cast<std::uint64_t>(singleThreadColumns.crustInternalEnergyJoules[cellIndex]) ==
+                                   std::bit_cast<std::uint64_t>(fourThreadColumns.crustInternalEnergyJoules[cellIndex]);
+            }
+
+            // Compare atmospheric meridional transport (M > 0) vs zero-transport vacuum control on identical sea-ice
+            // distribution, and check exact global absorbed solar power equality on a dense 10-bar icy world where the
+            // 0.72 effective albedo cap binds locally on polar ice while global mean stays below 0.72.
+            auto atmosphereTransport = singleThreadColumns;
+            auto vacuumControl = singleThreadColumns;
+            vacuumControl.parameters.enableAtmosphere = false;
+            vacuumControl.atmosphere = {};
+            const time::PhysicalInterval shortStep{
+                .beginSeconds = time::ExactSeconds{0},
+                .durationSeconds =
+                    time::ExactSeconds{static_cast<std::int64_t>(1000.0 * chronology::secondsPerJulianYear)},
+            };
+            auto atmosphereThermal = columnThermal::evolveColumnThermal(atmosphereTransport, shortStep, {}, nullptr);
+            auto vacuumThermal = columnThermal::evolveColumnThermal(vacuumControl, shortStep, {}, nullptr);
+
+            const double polarWarmingDelta = atmosphereTransport.surfaceTemperatureKelvin[polarCell] -
+                                             vacuumControl.surfaceTemperatureKelvin[polarCell];
+            const double atmosphereContrast = atmosphereTransport.surfaceTemperatureKelvin[equatorialCell] -
+                                              atmosphereTransport.surfaceTemperatureKelvin[polarCell];
+            const double vacuumContrast = vacuumControl.surfaceTemperatureKelvin[equatorialCell] -
+                                          vacuumControl.surfaceTemperatureKelvin[polarCell];
+
+            // Multi-bar icy world global solar conservation check: exact single-substep absorbed energy under
+            // M > 0 must match analytical 0.25 * S * A_planet * (1 - A_eff) * dt to machine precision (< 1e-12).
+            auto denseIcyWorld = singleThreadColumns;
+            denseIcyWorld.atmosphere.atmosphericCarbonDioxideMassKilograms = 5.0e19;
+            denseIcyWorld.atmosphere.atmosphericNitrogenMassKilograms = 5.0e19;
+            const auto denseSurfaceSummary = columnAtmosphere::summarizeGlobalSurfaceColumns(denseIcyWorld, nullptr);
+            columnAtmosphere::refreshDerivedAtmosphereState(
+                denseIcyWorld.atmosphere, denseIcyWorld.parameters.surfaceGravityMetersPerSecondSquared,
+                denseSurfaceSummary.totalSurfaceAreaSquareMeters, denseSurfaceSummary.meanSurfaceTemperatureKelvin,
+                denseSurfaceSummary.meanBareBondAlbedo, denseSurfaceSummary.totalSpatialSurfaceWaterMassKilograms);
+            const auto denseRadiative = columnAtmosphere::evaluateAtmosphericRadiativeProperties(
+                denseIcyWorld.atmosphere, denseIcyWorld.parameters.surfaceGravityMetersPerSecondSquared,
+                denseSurfaceSummary.meanSurfaceTemperatureKelvin, denseSurfaceSummary.meanBareBondAlbedo,
+                denseSurfaceSummary.totalSpatialSurfaceWaterMassKilograms);
+            const time::PhysicalInterval singleDayStep{.beginSeconds = time::ExactSeconds{0},
+                                                       .durationSeconds = time::ExactSeconds{86400}};
+            const double solarBefore = denseIcyWorld.cumulativeSolarInputEnergyJoules +
+                                       denseIcyWorld.cumulativeSolarInputEnergyCompensationJoules;
+            auto denseThermal = columnThermal::evolveColumnThermal(denseIcyWorld, singleDayStep, {}, nullptr);
+            const double solarAfter = denseIcyWorld.cumulativeSolarInputEnergyJoules +
+                                      denseIcyWorld.cumulativeSolarInputEnergyCompensationJoules;
+            const double observedGlobalSolar = solarAfter - solarBefore;
+            const double solarConstant = columnThermal::solarConstantAtElapsedSeconds(
+                denseIcyWorld.parameters.presentSolarConstantWattsPerSquareMeter, 43200.0);
+            const double expectedGlobalSolar = 0.25 * solarConstant * denseSurfaceSummary.totalSurfaceAreaSquareMeters *
+                                               (1.0 - denseRadiative.effectiveBondAlbedo) * 86400.0;
+            const double solarRelativeError =
+                std::abs(observedGlobalSolar - expectedGlobalSolar) / std::max(expectedGlobalSolar, 1.0);
+
+            requireSimulationCondition(
+                failures,
+                bitwiseMatch && singleResult.iceCoveredColumnCount > 0U && atmosphereThermal.has_value() &&
+                    vacuumThermal.has_value() && polarWarmingDelta > 5.0 && atmosphereContrast < vacuumContrast - 5.0 &&
+                    denseThermal.has_value() && denseRadiative.meridionalHeatTransportFactor > 0.8 &&
+                    solarRelativeError < 1.0e-12,
+                "evaluateColumnSeaIce achieves exact 1T == 4T bitwise parity and North (1975) meridional transport "
+                "warms polar sea-ice caps while conserving exact global absorbed solar power");
+        }
+    }
+
+    // 14. Snowball-onset coupled fusion fixed-point stability (no period-2 freeze-thaw limit cycle) and strict
+    //     post-transfer warm-cell invariant (surfaceTemperatureKelvin >= 273.15 K => exact 0.0 kg ice).
+    {
+        auto snowballPlanet = buildTemperateSolidPlanet(2U, true, true);
+        if (snowballPlanet) {
+            auto& columns = *snowballPlanet;
+            const auto& grid = *columns.grid;
+            const std::uint32_t cellCount = columns.columnCount();
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                columns.waterMassKilograms[cellIndex] = 2700.0 * grid.cellAreasSquareMeters[cellIndex] * waterDensity;
+                columns.basalHeatFluxWattsPerSquareMeter[cellIndex] = 0.06;
+            }
+            refreshCrustAndVolatileEnergyForTemperature(columns, 244.0, 244.0);
+            // Place one marginal cell just below freezing so global latent warming pushes it strictly above 273.15 K.
+            columns.surfaceTemperatureKelvin[0U] = 272.5;
+            const auto beforeFirst = columns;
+            const auto firstPass = columnHydrosphere::evaluateColumnSeaIce(columns, 0.0, nullptr);
+            const auto firstVerified = planetColumns::verifyPlanetColumnStep(beforeFirst, columns);
+            const auto beforeSecond = columns;
+            const auto secondPass =
+                columnHydrosphere::evaluateColumnSeaIce(columns, firstPass.totalSeaIceMassKilograms, nullptr);
+            const auto secondVerified = planetColumns::verifyPlanetColumnStep(beforeSecond, columns);
+
+            bool warmCellsStrictlyIceFree = true;
+            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                if (columns.surfaceTemperatureKelvin[cellIndex] >=
+                        columnHydrosphere::seaIceFreezingOnsetTemperatureKelvin &&
+                    (columns.surfaceIceMassKilograms[cellIndex] != 0.0 ||
+                     columns.surfaceIceFraction[cellIndex] != 0.0)) {
+                    warmCellsStrictlyIceFree = false;
+                }
+            }
+            const double iceMassDrift =
+                std::abs(secondPass.totalSeaIceMassKilograms - firstPass.totalSeaIceMassKilograms);
+            requireSimulationCondition(
+                failures,
+                firstVerified.has_value() && secondVerified.has_value() && firstPass.totalSeaIceMassKilograms > 0.0 &&
+                    firstPass.fusionLatentEnergyIntoCrustJoules > 0.0 &&
+                    std::abs(secondPass.fusionLatentEnergyIntoCrustJoules) <=
+                        1.0e-6 * firstPass.fusionLatentEnergyIntoCrustJoules &&
+                    iceMassDrift <= 1.0e-6 * firstPass.totalSeaIceMassKilograms &&
+                    columns.surfaceTemperatureKelvin[0U] >= columnHydrosphere::seaIceFreezingOnsetTemperatureKelvin &&
+                    warmCellsStrictlyIceFree,
+                "Snowball-onset sea-ice fusion solver converges idempotently without limit-cycle oscillation and keeps "
+                "all post-transfer cells at >= 273.15 K strictly ice-free");
+        }
+    }
+
+    // 15. Secular XUV water escape from a frozen sea-ice ocean deducts exact stored ice enthalpy (h_cond - L_f) so
+    //     remaining volatile enthalpy stays in exact Hess's-law balance with zero crust latent-heat siphon.
+    {
+        auto escapingIcePlanet = buildTemperateSolidPlanet(2U, true, true);
+        if (escapingIcePlanet) {
+            auto& columns = *escapingIcePlanet;
+            const auto& grid = *columns.grid;
+            for (std::uint32_t cellIndex = 0U; cellIndex < columns.columnCount(); ++cellIndex) {
+                const double cellWater = 50.0 * grid.cellAreasSquareMeters[cellIndex] * waterDensity;
+                columns.waterMassKilograms[cellIndex] = cellWater;
+                columns.surfaceIceMassKilograms[cellIndex] = cellWater;
+                columns.surfaceIceFraction[cellIndex] = 1.0;
+            }
+            columns.atmosphere.atmosphericWaterVaporMassKilograms = 1.0e16;
+            columns.atmosphere.atmosphericNitrogenMassKilograms = 0.0;
+            refreshCrustAndVolatileEnergyForTemperature(columns, 250.0, 250.0);
+            const auto surfaceSummary = columnAtmosphere::summarizeGlobalSurfaceColumns(columns, nullptr);
+            columnAtmosphere::refreshDerivedAtmosphereState(
+                columns.atmosphere, columns.parameters.surfaceGravityMetersPerSecondSquared,
+                surfaceSummary.totalSurfaceAreaSquareMeters, surfaceSummary.meanSurfaceTemperatureKelvin,
+                surfaceSummary.meanBareBondAlbedo, surfaceSummary.totalSpatialSurfaceWaterMassKilograms);
+
+            const double initialIceMass = columnHydrosphere::sumSpatialSurfaceIceMassKilograms(columns);
+            const double initialVaporMass = columns.atmosphere.atmosphericWaterVaporMassKilograms;
+            const auto beforeEscape = columns;
+            const double beforeEscapedEnergy = columns.atmosphere.cumulativeEscapedAtmosphericEnergyJoules;
+            const time::PhysicalInterval escapeInterval{
+                .beginSeconds = time::ExactSeconds{0},
+                .durationSeconds =
+                    time::ExactSeconds{static_cast<std::int64_t>(5.0e6 * chronology::secondsPerJulianYear)},
+            };
+            const double escapedMass =
+                columnAtmosphere::applySecularAtmosphericEscape(columns, surfaceSummary, escapeInterval, nullptr);
+            const double remainingWaterMass = columnHydrosphere::sumSpatialSurfaceWaterMassKilograms(columns);
+            const double remainingIceMass = columnHydrosphere::sumSpatialSurfaceIceMassKilograms(columns);
+            const double lostIceMass = initialIceMass - remainingIceMass;
+            const double lostVaporMass = initialVaporMass - columns.atmosphere.atmosphericWaterVaporMassKilograms;
+            const double escapedEnergyDelta =
+                columns.atmosphere.cumulativeEscapedAtmosphericEnergyJoules - beforeEscapedEnergy;
+            const double expectedEscapedEnthalpy =
+                lostVaporMass * columnAtmosphere::computeWaterVaporSpecificEnthalpyJoulesPerKilogram(250.0) +
+                lostIceMass * (columnAtmosphere::computeCondensedWaterSpecificEnthalpyJoulesPerKilogram(250.0) -
+                               columnHydrosphere::waterLatentHeatOfFusionJoulesPerKilogram);
+            const double expectedRemainingVolatileEnergy = columnAtmosphere::computeVolatileReservoirTargetEnergyJoules(
+                columns.atmosphere, 250.0, surfaceSummary.meanMantleTemperatureKelvin, remainingWaterMass,
+                remainingIceMass);
+            const auto verified = planetColumns::verifyPlanetColumnStep(beforeEscape, columns);
+            requireSimulationCondition(
+                failures,
+                verified.has_value() && escapedMass > 0.0 && lostIceMass > 0.0 &&
+                    std::abs(escapedEnergyDelta - expectedEscapedEnthalpy) <= 1.0e-12 * expectedEscapedEnthalpy &&
+                    std::abs(columns.atmosphere.volatileAndAtmosphereInternalEnergyJoules -
+                             expectedRemainingVolatileEnergy) <= 1.0e-12 * expectedRemainingVolatileEnergy,
+                "Secular XUV water escape from frozen sea ice deducts exact stored ice enthalpy (h_cond - L_f) with "
+                "zero spurious crust latent-heat siphon");
         }
     }
 

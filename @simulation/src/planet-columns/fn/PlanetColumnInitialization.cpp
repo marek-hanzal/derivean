@@ -128,6 +128,8 @@ std::expected<AllocatedPlanetColumns, std::string> allocateInitialPlanetColumns(
     columns.crustAgeSeconds.assign(count, 0.0);
     columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter.assign(count, 0.0);
     columns.waterMassKilograms.assign(count, 0.0);
+    columns.surfaceIceMassKilograms.assign(count, 0.0);
+    columns.surfaceIceFraction.assign(count, 0.0);
 
     columns.basaltThicknessMeters.assign(count, 0.0);
     columns.felsicThicknessMeters.assign(count, 0.0);

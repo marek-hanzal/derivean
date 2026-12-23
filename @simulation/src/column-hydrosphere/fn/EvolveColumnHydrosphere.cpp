@@ -1,6 +1,9 @@
 #include "column-hydrosphere/fn/EvolveColumnHydrosphere.hpp"
 
+#include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
+#include "column-atmosphere/fn/ColumnAtmosphereSurfaceCoupling.hpp"
 #include "column-hydrosphere/fn/BuildDepressionMergeTree.hpp"
+#include "column-hydrosphere/fn/EvaluateColumnSeaIce.hpp"
 #include "column-hydrosphere/fn/EvaluateHydrologicClimateForcing.hpp"
 #include "column-hydrosphere/fn/RouteBasinFillSpillMerge.hpp"
 #include "column-hydrosphere/fn/SpatialSurfaceWaterBalance.hpp"
@@ -39,6 +42,8 @@ std::expected<ColumnHydrosphereStepSummary, std::string> evolveColumnHydrosphere
     if (!(initialSpatialWaterMass > 0.0) && !(initialCondensedBufferMass > 0.0)) {
         const std::uint32_t cellCount = columns.columnCount();
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            columns.surfaceIceMassKilograms[cellIndex] = 0.0;
+            columns.surfaceIceFraction[cellIndex] = 0.0;
             if (columns.elevationMeters[cellIndex] <= 0.0) {
                 ++summary.drySubZeroColumnCount;
             }
@@ -87,15 +92,28 @@ std::expected<ColumnHydrosphereStepSummary, std::string> evolveColumnHydrosphere
             grid.cellSolidAnglesSteradians, unloadedBedrockElevations, 0.0, workQueue);
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
             columns.waterMassKilograms[cellIndex] = 0.0;
+            columns.surfaceIceMassKilograms[cellIndex] = 0.0;
+            columns.surfaceIceFraction[cellIndex] = 0.0;
             const double zeroMeanElevation = unloadedBedrockElevations[cellIndex] - meanUnloadedElevation;
             columns.elevationMeters[cellIndex] = zeroMeanElevation;
             if (zeroMeanElevation <= 0.0) {
                 ++summary.drySubZeroColumnCount;
             }
         }
+        if (columns.parameters.enableAtmosphere && columns.atmosphere.surfacePressurePascals > 0.0) {
+            const auto surfaceSummary = columnAtmosphere::summarizeGlobalSurfaceColumns(columns, workQueue);
+            columnAtmosphere::refreshRadiativeAtmosphereState(
+                columns.atmosphere, columns.parameters.surfaceGravityMetersPerSecondSquared,
+                surfaceSummary.meanSurfaceTemperatureKelvin, surfaceSummary.meanBareBondAlbedo,
+                surfaceSummary.totalSpatialSurfaceWaterMassKilograms);
+        }
         summary.boiledWaterMassKilograms = forcingResult.boiledWaterMassKilograms;
         return summary;
     }
+
+    // Record authoritative pre-routing spatial sea-ice mass after any subcritical Dalton equilibration so post-routing
+    // freeze/melt phase changes exchange exact fusion latent heat (Feistel & Wagner 2006) with zero double-counting.
+    const double previousTotalSeaIceMass = sumSpatialSurfaceIceMassKilograms(columns, workQueue);
 
     // 3. Build deterministic lower-star spherical depression merge tree strictly over sub-boiling columns and solve
     //    exact coupled Fill-Spill-Merge so runoff never settles back onto molten or superheated pits.
@@ -104,6 +122,20 @@ std::expected<ColumnHydrosphereStepSummary, std::string> evolveColumnHydrosphere
         return std::unexpected("Column hydrosphere evolution cancelled");
     }
     summary = routeBasinFillSpillMerge(columns, mergeTree, routedColumnWaterMass, true, workQueue);
+
+    // 4. Update authoritative per-column sea ice strictly on wet sub-freezing columns and close fusion latent heat.
+    const ColumnSeaIceEvaluationResult seaIce = evaluateColumnSeaIce(columns, previousTotalSeaIceMass, workQueue);
+    if (columns.parameters.enableAtmosphere && columns.atmosphere.surfacePressurePascals > 0.0) {
+        const auto surfaceSummary = columnAtmosphere::summarizeGlobalSurfaceColumns(columns, workQueue);
+        columnAtmosphere::refreshRadiativeAtmosphereState(
+            columns.atmosphere, columns.parameters.surfaceGravityMetersPerSecondSquared,
+            surfaceSummary.meanSurfaceTemperatureKelvin, surfaceSummary.meanBareBondAlbedo,
+            surfaceSummary.totalSpatialSurfaceWaterMassKilograms);
+    }
+    summary.iceCoveredColumnCount = seaIce.iceCoveredColumnCount;
+    summary.seaIceAreaFraction = seaIce.seaIceAreaFraction;
+    summary.totalSeaIceMassKilograms = seaIce.totalSeaIceMassKilograms;
+    summary.maximumSeaIceThicknessMeters = seaIce.maximumSeaIceThicknessMeters;
     summary.evaporatedWaterMassKilograms = forcingResult.evaporatedWaterMassKilograms;
     summary.precipitatedWaterMassKilograms = forcingResult.precipitatedWaterMassKilograms;
     summary.boiledWaterMassKilograms = forcingResult.boiledWaterMassKilograms;

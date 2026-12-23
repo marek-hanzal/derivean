@@ -1,7 +1,10 @@
 #include "column-atmosphere/fn/ColumnAtmosphereSurfaceCoupling.hpp"
 
+#include "column-hydrosphere/fn/ComputeColumnSurfaceBondAlbedo.hpp"
+#include "column-thermal/fn/RadiativeEquilibrium.hpp"
 #include "math/fn/Smoothstep.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
@@ -21,6 +24,7 @@ struct SurfaceTotalsSample {
     double mantleEnergy = 0.0;
     double basaltMass = 0.0;
     double spatialWaterMass = 0.0;
+    double spatialIceMass = 0.0;
     double crustEnergy = 0.0;
     double crustHeatCapacity = 0.0;
     double weightedSurfaceTemperature = 0.0;
@@ -28,6 +32,7 @@ struct SurfaceTotalsSample {
     double weightedMantleTemperature = 0.0;
     double weightedLiquidFraction = 0.0;
     double weightedAlbedo = 0.0;
+    double insolationSolidAngle = 0.0;
     double weightedEmissivity = 0.0;
     double weightedBasalHeatFlux = 0.0;
     double continentalSolidAngle = 0.0;
@@ -40,6 +45,7 @@ struct SurfaceTotalsAccumulator {
     world::CompensatedSum mantleEnergy{};
     world::CompensatedSum basaltMass{};
     world::CompensatedSum spatialWaterMass{};
+    world::CompensatedSum spatialIceMass{};
     world::CompensatedSum crustEnergy{};
     world::CompensatedSum crustHeatCapacity{};
     world::CompensatedSum weightedSurfaceTemperature{};
@@ -47,6 +53,7 @@ struct SurfaceTotalsAccumulator {
     world::CompensatedSum weightedMantleTemperature{};
     world::CompensatedSum weightedLiquidFraction{};
     world::CompensatedSum weightedAlbedo{};
+    world::CompensatedSum insolationSolidAngle{};
     world::CompensatedSum weightedEmissivity{};
     world::CompensatedSum weightedBasalHeatFlux{};
     world::CompensatedSum continentalSolidAngle{};
@@ -59,6 +66,7 @@ void accumulateSurfaceTotals(SurfaceTotalsAccumulator& accumulator, const Surfac
     world::accumulate(accumulator.mantleEnergy, sample.mantleEnergy);
     world::accumulate(accumulator.basaltMass, sample.basaltMass);
     world::accumulate(accumulator.spatialWaterMass, sample.spatialWaterMass);
+    world::accumulate(accumulator.spatialIceMass, sample.spatialIceMass);
     world::accumulate(accumulator.crustEnergy, sample.crustEnergy);
     world::accumulate(accumulator.crustHeatCapacity, sample.crustHeatCapacity);
     world::accumulate(accumulator.weightedSurfaceTemperature, sample.weightedSurfaceTemperature);
@@ -66,6 +74,7 @@ void accumulateSurfaceTotals(SurfaceTotalsAccumulator& accumulator, const Surfac
     world::accumulate(accumulator.weightedMantleTemperature, sample.weightedMantleTemperature);
     world::accumulate(accumulator.weightedLiquidFraction, sample.weightedLiquidFraction);
     world::accumulate(accumulator.weightedAlbedo, sample.weightedAlbedo);
+    world::accumulate(accumulator.insolationSolidAngle, sample.insolationSolidAngle);
     world::accumulate(accumulator.weightedEmissivity, sample.weightedEmissivity);
     world::accumulate(accumulator.weightedBasalHeatFlux, sample.weightedBasalHeatFlux);
     world::accumulate(accumulator.continentalSolidAngle, sample.continentalSolidAngle);
@@ -79,6 +88,7 @@ void accumulateSurfaceTotals(SurfaceTotalsAccumulator& accumulator, const Surfac
         .mantleEnergy = world::combined(accumulator.mantleEnergy),
         .basaltMass = world::combined(accumulator.basaltMass),
         .spatialWaterMass = world::combined(accumulator.spatialWaterMass),
+        .spatialIceMass = world::combined(accumulator.spatialIceMass),
         .crustEnergy = world::combined(accumulator.crustEnergy),
         .crustHeatCapacity = world::combined(accumulator.crustHeatCapacity),
         .weightedSurfaceTemperature = world::combined(accumulator.weightedSurfaceTemperature),
@@ -86,6 +96,7 @@ void accumulateSurfaceTotals(SurfaceTotalsAccumulator& accumulator, const Surfac
         .weightedMantleTemperature = world::combined(accumulator.weightedMantleTemperature),
         .weightedLiquidFraction = world::combined(accumulator.weightedLiquidFraction),
         .weightedAlbedo = world::combined(accumulator.weightedAlbedo),
+        .insolationSolidAngle = world::combined(accumulator.insolationSolidAngle),
         .weightedEmissivity = world::combined(accumulator.weightedEmissivity),
         .weightedBasalHeatFlux = world::combined(accumulator.weightedBasalHeatFlux),
         .continentalSolidAngle = world::combined(accumulator.continentalSolidAngle),
@@ -116,9 +127,20 @@ GlobalColumnSurfaceSummary summarizeGlobalSurfaceColumns(const planetColumns::Pl
                 const double felsicFraction = crustMass > 0.0 ? std::clamp(felsicMass / crustMass, 0.0, 1.0) : 0.0;
                 const double ironFraction = crustMass > 0.0 ? std::clamp(surfaceIronMass / crustMass, 0.0, 1.0) : 0.0;
                 const double basaltFraction = std::max(0.0, 1.0 - felsicFraction - ironFraction);
-                const double bareAlbedo = basaltFraction * thermodynamics::basaltEquationOfState.surfaceBondAlbedo +
-                                          felsicFraction * thermodynamics::felsicEquationOfState.surfaceBondAlbedo +
-                                          ironFraction * thermodynamics::ironEquationOfState.surfaceBondAlbedo;
+                const double cellArea = grid.cellAreasSquareMeters[columnIndex];
+                const double waterDepthMeters =
+                    cellArea > 0.0 ? (columns.waterMassKilograms[columnIndex] /
+                                      (cellArea * planetColumns::referenceWaterDensityKilogramsPerCubicMeter))
+                                   : 0.0;
+                const double bareAlbedo = columnHydrosphere::computeColumnSurfaceBondAlbedo(
+                    basaltFraction, felsicFraction, ironFraction, waterDepthMeters,
+                    columns.surfaceIceFraction[columnIndex], columns.surfaceTemperatureKelvin[columnIndex]);
+                // Planetary Bond albedo weights each surface element by incident annual-mean solar insolation.
+                const double insolationFactor = columns.parameters.uniformInsolationControl
+                                                    ? 1.0
+                                                    : columnThermal::annualMeanLatitudeInsolationFactor(
+                                                          grid.cellDirections[columnIndex].coordinateY);
+                const double insolationWeight = solidAngle * insolationFactor;
                 const double emissivity =
                     basaltFraction * thermodynamics::basaltEquationOfState.surfaceThermalEmissivity +
                     felsicFraction * thermodynamics::felsicEquationOfState.surfaceThermalEmissivity +
@@ -145,13 +167,15 @@ GlobalColumnSurfaceSummary summarizeGlobalSurfaceColumns(const planetColumns::Pl
                         .mantleEnergy = columns.mantleInternalEnergyJoules[columnIndex],
                         .basaltMass = basaltMass,
                         .spatialWaterMass = columns.waterMassKilograms[columnIndex],
+                        .spatialIceMass = columns.surfaceIceMassKilograms[columnIndex],
                         .crustEnergy = columns.crustInternalEnergyJoules[columnIndex],
                         .crustHeatCapacity = crustMass * effectiveSpecificHeat,
                         .weightedSurfaceTemperature = solidAngle * columns.surfaceTemperatureKelvin[columnIndex],
                         .weightedCrustTemperature = solidAngle * crustTemperature,
                         .weightedMantleTemperature = solidAngle * columns.mantleTemperatureKelvin[columnIndex],
                         .weightedLiquidFraction = solidAngle * columns.surfaceLiquidFraction[columnIndex],
-                        .weightedAlbedo = solidAngle * bareAlbedo,
+                        .weightedAlbedo = insolationWeight * bareAlbedo,
+                        .insolationSolidAngle = insolationWeight,
                         .weightedEmissivity = solidAngle * emissivity,
                         .weightedBasalHeatFlux = solidAngle * columns.basalHeatFluxWattsPerSquareMeter[columnIndex],
                         .continentalSolidAngle = solidAngle * landWeight,
@@ -173,6 +197,7 @@ GlobalColumnSurfaceSummary summarizeGlobalSurfaceColumns(const planetColumns::Pl
     summary.totalMantleEnergyJoules = globalTotals.mantleEnergy;
     summary.totalBasaltMassKilograms = globalTotals.basaltMass;
     summary.totalSpatialSurfaceWaterMassKilograms = globalTotals.spatialWaterMass;
+    summary.totalSpatialSurfaceIceMassKilograms = globalTotals.spatialIceMass;
     summary.totalCrustEnergyJoules = globalTotals.crustEnergy;
     summary.totalCrustHeatCapacityJoulesPerKelvin = globalTotals.crustHeatCapacity;
     summary.meanSurfaceTemperatureKelvin = globalTotals.weightedSurfaceTemperature / summary.totalSolidAngle;
@@ -180,7 +205,8 @@ GlobalColumnSurfaceSummary summarizeGlobalSurfaceColumns(const planetColumns::Pl
     summary.meanMantleTemperatureKelvin = globalTotals.weightedMantleTemperature / summary.totalSolidAngle;
     summary.meanSurfaceLiquidFraction =
         std::clamp(globalTotals.weightedLiquidFraction / summary.totalSolidAngle, 0.0, 1.0);
-    summary.meanBareBondAlbedo = std::clamp(globalTotals.weightedAlbedo / summary.totalSolidAngle, 0.0, 0.9);
+    const double totalInsolationSolidAngle = std::max(globalTotals.insolationSolidAngle, 1.0e-12);
+    summary.meanBareBondAlbedo = std::clamp(globalTotals.weightedAlbedo / totalInsolationSolidAngle, 0.0, 0.9);
     summary.meanSurfaceThermalEmissivity =
         std::clamp(globalTotals.weightedEmissivity / summary.totalSolidAngle, 0.1, 1.0);
     summary.meanBasalHeatFluxWattsPerSquareMeter = globalTotals.weightedBasalHeatFlux / summary.totalSolidAngle;

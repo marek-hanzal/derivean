@@ -44,6 +44,8 @@ struct PlanetColumns {
     std::vector<double> crustAgeSeconds;
     std::vector<double> relaxedCrustalMassPerAreaKilogramsPerSquareMeter;
     std::vector<double> waterMassKilograms;
+    std::vector<double> surfaceIceMassKilograms;
+    std::vector<double> surfaceIceFraction;
 
     // --- Derived Column Geometry (Airy + Pratt isostasy & spherical elastic lithospheric flexure) ---
     std::vector<double> basaltThicknessMeters;

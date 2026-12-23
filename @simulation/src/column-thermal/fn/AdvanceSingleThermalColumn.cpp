@@ -1,6 +1,7 @@
 #include "column-thermal/fn/ColumnThermalEvolutionSteps.hpp"
 
 #include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
+#include "column-hydrosphere/fn/ComputeColumnSurfaceBondAlbedo.hpp"
 #include "column-thermal/fn/ColumnThermalSolver.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
@@ -12,14 +13,13 @@
 
 namespace derivean::simulation::columnThermal::detail {
 
-ColumnThermalTotals evolveSingleThermalColumnSubstep(planetColumns::PlanetColumns& columns, std::uint32_t columnIndex,
-                                                     double totalSolidAngle, double coreAreaSquareMeters,
-                                                     double coreBoundaryLayerThicknessMeters, double mantleDepthMeters,
-                                                     double coreTemperatureKelvin, double latitudeFactor,
-                                                     double greenhouseBlanketingFactor,
-                                                     double atmosphericInfraredOpticalDepth,
-                                                     double atmosphericShortwaveAlbedo, bool atmosphereActive,
-                                                     const ThermalSubstepForcing& substep) noexcept {
+ColumnThermalTotals evolveSingleThermalColumnSubstep(
+    planetColumns::PlanetColumns& columns, std::uint32_t columnIndex, double totalSolidAngle,
+    double coreAreaSquareMeters, double coreBoundaryLayerThicknessMeters, double mantleDepthMeters,
+    double coreTemperatureKelvin, double rawLatitudeFactor, double greenhouseBlanketingFactor,
+    double atmosphericInfraredOpticalDepth, double atmosphericShortwaveAlbedo, double meanBareBondAlbedo,
+    double globalEffectiveBondAlbedo, double meridionalHeatTransportFactor, bool atmosphereActive,
+    const ThermalSubstepForcing& substep) noexcept {
     const auto& grid = *columns.grid;
     const double areaSquareMeters = grid.cellAreasSquareMeters[columnIndex];
     const double solidAngle = grid.cellSolidAnglesSteradians[columnIndex];
@@ -44,13 +44,25 @@ ColumnThermalTotals evolveSingleThermalColumnSubstep(planetColumns::PlanetColumn
     const double emissivity = basaltFraction * thermodynamics::basaltEquationOfState.surfaceThermalEmissivity +
                               felsicFraction * thermodynamics::felsicEquationOfState.surfaceThermalEmissivity +
                               ironFraction * thermodynamics::ironEquationOfState.surfaceThermalEmissivity;
-    const double bareBondAlbedo = basaltFraction * thermodynamics::basaltEquationOfState.surfaceBondAlbedo +
-                                  felsicFraction * thermodynamics::felsicEquationOfState.surfaceBondAlbedo +
-                                  ironFraction * thermodynamics::ironEquationOfState.surfaceBondAlbedo;
-    const double bondAlbedo = atmosphereActive
-                                  ? std::clamp(1.0 - (1.0 - bareBondAlbedo) * (1.0 - atmosphericShortwaveAlbedo),
-                                               bareBondAlbedo, std::max(bareBondAlbedo, 0.72))
-                                  : bareBondAlbedo;
+    const double waterDepthMeters =
+        areaSquareMeters > 0.0 ? (columns.waterMassKilograms[columnIndex] /
+                                  (areaSquareMeters * planetColumns::referenceWaterDensityKilogramsPerCubicMeter))
+                               : 0.0;
+    const double bareBondAlbedo = columnHydrosphere::computeColumnSurfaceBondAlbedo(
+        basaltFraction, felsicFraction, ironFraction, waterDepthMeters, columns.surfaceIceFraction[columnIndex],
+        columns.surfaceTemperatureKelvin[columnIndex]);
+    const double localShortwaveAbsorption =
+        atmosphereActive ? ((1.0 - bareBondAlbedo) * (1.0 - atmosphericShortwaveAlbedo)) : (1.0 - bareBondAlbedo);
+    const double globalUnclampedAbsorption = atmosphereActive
+                                                 ? ((1.0 - meanBareBondAlbedo) * (1.0 - atmosphericShortwaveAlbedo))
+                                                 : (1.0 - meanBareBondAlbedo);
+    const double meanAbsorbedFraction =
+        atmosphereActive ? std::max(0.0, 1.0 - globalEffectiveBondAlbedo) : std::max(0.0, 1.0 - meanBareBondAlbedo);
+    // Keep local-to-global shortwave absorption algebraically linear even when the global effective albedo cap binds,
+    // so spherical-mean localAbsorbedFraction == meanAbsorbedFraction to float64 precision for all M in [0, 1].
+    const double globalClampScale = (atmosphereActive && globalUnclampedAbsorption > 1.0e-12)
+                                        ? (meanAbsorbedFraction / globalUnclampedAbsorption)
+                                        : 1.0;
     // Taper surface emissivity influence cleanly toward the atmospheric photosphere reference (0.94) as IR optical
     // depth grows so felsic (0.90) or metallic iron (0.35) rock does not leak through an optically thick photosphere.
     const double surfaceInfraredTransmission =
@@ -74,8 +86,18 @@ ColumnThermalTotals evolveSingleThermalColumnSubstep(planetColumns::PlanetColumn
     const double radiogenicCrust = std::min(rawCrustRadiogenic, totalSilicateRadiogenic);
     const double radiogenicMantle = std::max(0.0, totalSilicateRadiogenic - radiogenicCrust);
 
-    const double absorbedSolarFlux =
-        0.25 * substep.solarConstantWattsPerSquareMeter * (1.0 - bondAlbedo) * latitudeFactor;
+    // Conservative North (1975) meridional atmospheric heat transport relaxes local absorbed solar flux linearly toward
+    // the exact insolation-weighted global mean (1 - A_Bond) by transport fraction M in [0, 1] (0 in vacuum -> pure
+    // local insolation; ~0.43 on 1-bar Earth; ~0.97 on 90-bar super-rotating Venus), conserving global solar power to
+    // machine precision without any non-conservative floor clamp.
+    const double localAbsorbedFraction = localShortwaveAbsorption * globalClampScale * rawLatitudeFactor;
+    const double clampedMeridionalTransport = std::clamp(meridionalHeatTransportFactor, 0.0, 1.0);
+    const double effectiveAbsorbedFraction =
+        (atmosphereActive && !columns.parameters.uniformInsolationControl && clampedMeridionalTransport > 0.0)
+            ? (meanAbsorbedFraction +
+               (1.0 - clampedMeridionalTransport) * (localAbsorbedFraction - meanAbsorbedFraction))
+            : localAbsorbedFraction;
+    const double absorbedSolarFlux = 0.25 * substep.solarConstantWattsPerSquareMeter * effectiveAbsorbedFraction;
 
     // Jordan (1978) / Jaupart & Mareschal (2003) cratonic tectosphere thermal lid (H_L + H_keel, consistent with
     // EffectiveElasticThickness.hpp and SpreadLowerCrust.hpp): thick depleted harzburgite roots insulate sub-cratonic
@@ -142,12 +164,17 @@ ColumnThermalTotals evolveSingleThermalColumnSubstep(planetColumns::PlanetColumn
         columns.solidificationTimeSeconds[columnIndex] = -1.0;
     }
 
+    const double postSubstepBareBondAlbedo = columnHydrosphere::computeColumnSurfaceBondAlbedo(
+        basaltFraction, felsicFraction, ironFraction, waterDepthMeters, columns.surfaceIceFraction[columnIndex],
+        solved.skinTemperatureKelvin);
+
     return ColumnThermalTotals{
         .radiatedEnergyJoules = solved.radiatedEnergyJoules,
         .solarInputEnergyJoules = solved.solarEnergyJoules,
         .radiogenicHeatJoules = radiogenicMantle + radiogenicCrust,
         .coreHeatExtractedJoules = solved.coreHeatExtractedJoules,
         .weightedSurfaceTemperature = solidAngle * solved.skinTemperatureKelvin,
+        .weightedBareBondAlbedo = solidAngle * rawLatitudeFactor * postSubstepBareBondAlbedo,
     };
 }
 

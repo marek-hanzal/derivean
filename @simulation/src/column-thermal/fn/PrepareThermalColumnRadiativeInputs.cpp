@@ -2,6 +2,7 @@
 
 #include "chronology/constant/JulianTime.hpp"
 #include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
+#include "column-hydrosphere/fn/ComputeColumnSurfaceBondAlbedo.hpp"
 #include "column-thermal/fn/ColumnThermalSolver.hpp"
 #include "column-thermal/fn/RadiativeEquilibrium.hpp"
 #include "column-thermal/fn/RadiogenicHeat.hpp"
@@ -102,20 +103,17 @@ std::vector<ThermalSubstepForcing> buildThermalSubstepForcings(double beginSecon
 }
 
 void computeNormalizedLatitudeInsolationFactors(const world::voronoiSphere::VoronoiSphereGrid& grid,
-                                                bool uniformInsolationControl, double meridionalHeatTransportFactor,
-                                                std::vector<double>& factorsOutput) {
+                                                bool uniformInsolationControl, std::vector<double>& factorsOutput) {
     const std::uint32_t count = grid.totalCellCount;
     if (uniformInsolationControl || count == 0U) {
         factorsOutput.clear();
         return;
     }
     factorsOutput.resize(count);
-    const double dampingDivisor = 1.0 + std::max(meridionalHeatTransportFactor, 0.0);
     world::CompensatedSum weightedSum{};
     world::CompensatedSum solidAngleSum{};
     for (std::uint32_t columnIndex = 0U; columnIndex < count; ++columnIndex) {
-        const double rawFactor = annualMeanLatitudeInsolationFactor(grid.cellDirections[columnIndex].coordinateY);
-        const double factor = std::max(0.05, 1.0 + (rawFactor - 1.0) / dampingDivisor);
+        const double factor = annualMeanLatitudeInsolationFactor(grid.cellDirections[columnIndex].coordinateY);
         factorsOutput[columnIndex] = factor;
         world::accumulate(weightedSum, grid.cellSolidAnglesSteradians[columnIndex] * factor);
         world::accumulate(solidAngleSum, grid.cellSolidAnglesSteradians[columnIndex]);
@@ -140,13 +138,14 @@ ThermalEvolutionContext prepareThermalColumnRadiativeInputs(const planetColumns:
     const double initialMeridionalHeatTransport =
         atmosphereActive ? columns.atmosphere.meridionalHeatTransportFactor : 0.0;
     computeNormalizedLatitudeInsolationFactors(grid, columns.parameters.uniformInsolationControl,
-                                               initialMeridionalHeatTransport, latitudeFactorsOutput);
+                                               latitudeFactorsOutput);
 
     // Fused pre-scan: count thin-lid / fluid-lid columns and compute initial global solid-angle mean temperature and
     // composition-weighted bare Bond albedo.
     std::uint32_t thinLidColumnCount = 0U;
     std::uint32_t activeFluidLidColumnCount = 0U;
     world::CompensatedSum totalSolidAngleSum{};
+    world::CompensatedSum totalInsolationSolidAngleSum{};
     world::CompensatedSum spatialSurfaceWaterMassSum{};
     world::CompensatedSum initialWeightedSurfaceTemperatureSum{};
     world::CompensatedSum weightedBareBondAlbedoSum{};
@@ -161,31 +160,26 @@ ThermalEvolutionContext prepareThermalColumnRadiativeInputs(const planetColumns:
             surfaceTemperature > planetColumns::basaltSolidusTemperatureKelvin) {
             ++activeFluidLidColumnCount;
         }
-        const double basaltMass = columns.basaltMassKilograms[columnIndex];
-        const double felsicMass = columns.felsicMassKilograms[columnIndex];
-        const double surfaceIronMass = columns.surfaceIronMassKilograms[columnIndex];
-        const double crustMass = basaltMass + felsicMass + surfaceIronMass;
-        const double felsicFraction = crustMass > 0.0 ? std::clamp(felsicMass / crustMass, 0.0, 1.0) : 0.0;
-        const double ironFraction = crustMass > 0.0 ? std::clamp(surfaceIronMass / crustMass, 0.0, 1.0) : 0.0;
-        const double basaltFraction = std::max(0.0, 1.0 - felsicFraction - ironFraction);
-        const double columnBareAlbedo = basaltFraction * thermodynamics::basaltEquationOfState.surfaceBondAlbedo +
-                                        felsicFraction * thermodynamics::felsicEquationOfState.surfaceBondAlbedo +
-                                        ironFraction * thermodynamics::ironEquationOfState.surfaceBondAlbedo;
+        const double columnBareAlbedo = columnHydrosphere::computeColumnSurfaceBondAlbedoAtIndex(columns, columnIndex);
         const double solidAngle = grid.cellSolidAnglesSteradians[columnIndex];
+        const double insolationWeight =
+            solidAngle * (latitudeFactorsOutput.empty() ? 1.0 : latitudeFactorsOutput[columnIndex]);
         world::accumulate(totalSolidAngleSum, solidAngle);
+        world::accumulate(totalInsolationSolidAngleSum, insolationWeight);
         if (columns.waterMassKilograms[columnIndex] > 0.0) {
             world::accumulate(spatialSurfaceWaterMassSum, columns.waterMassKilograms[columnIndex]);
         }
         world::accumulate(initialWeightedSurfaceTemperatureSum, solidAngle * surfaceTemperature);
-        world::accumulate(weightedBareBondAlbedoSum, solidAngle * columnBareAlbedo);
+        world::accumulate(weightedBareBondAlbedoSum, insolationWeight * columnBareAlbedo);
     }
 
     const double totalSolidAngle = std::max(world::combined(totalSolidAngleSum), 1.0e-12);
+    const double totalInsolationSolidAngle = std::max(world::combined(totalInsolationSolidAngleSum), 1.0e-12);
     const double totalSpatialSurfaceWaterMass = world::combined(spatialSurfaceWaterMassSum);
     const double initialMeanSurfaceTemperature =
         world::combined(initialWeightedSurfaceTemperatureSum) / totalSolidAngle;
     const double meanBareBondAlbedo =
-        std::clamp(world::combined(weightedBareBondAlbedoSum) / totalSolidAngle, 0.0, 0.95);
+        std::clamp(world::combined(weightedBareBondAlbedoSum) / totalInsolationSolidAngle, 0.0, 0.95);
     double initialGreenhouseBlanketing = 1.0;
     double initialEffectiveBondAlbedo = meanBareBondAlbedo;
     if (atmosphereActive) {

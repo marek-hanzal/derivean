@@ -44,7 +44,8 @@ std::expected<void, std::string> validatePlanetColumnsScalarsAndLedgers(const Pl
         !hasColumnCount(columns.cratonicKeelThicknessMeters) || !hasColumnCount(columns.crustTemperatureKelvin) ||
         !hasColumnCount(columns.crustInternalEnergyJoules) || !hasColumnCount(columns.crustAgeSeconds) ||
         !hasColumnCount(columns.relaxedCrustalMassPerAreaKilogramsPerSquareMeter) ||
-        !hasColumnCount(columns.waterMassKilograms) || !hasColumnCount(columns.basaltThicknessMeters) ||
+        !hasColumnCount(columns.waterMassKilograms) || !hasColumnCount(columns.surfaceIceMassKilograms) ||
+        !hasColumnCount(columns.surfaceIceFraction) || !hasColumnCount(columns.basaltThicknessMeters) ||
         !hasColumnCount(columns.felsicThicknessMeters) || !hasColumnCount(columns.flexuralDeflectionMeters) ||
         !hasColumnCount(columns.elevationMeters) || !hasColumnCount(columns.mantleBuoyancyPotentialKelvin) ||
         !hasColumnCount(columns.mantleVelocityEastMetersPerSecond) ||

@@ -127,6 +127,12 @@ double applySecularAtmosphericEscape(planetColumns::PlanetColumns& columns, cons
                                            ? columnHydrosphere::withdrawSpatialSurfaceWaterMassKilograms(
                                                  columns, requestedSpatialLoss, workQueue)
                                            : 0.0;
+            const double lostIceMass =
+                spatialLoss > 0.0
+                    ? std::clamp(surface.totalSpatialSurfaceIceMassKilograms -
+                                     columnHydrosphere::sumSpatialSurfaceIceMassKilograms(columns, workQueue),
+                                 0.0, spatialLoss)
+                    : 0.0;
             const double actualCondensedLoss = bufferLoss + spatialLoss;
             const double totalWaterLoss = actualCondensedLoss + vaporLoss;
             if (totalWaterLoss > 0.0) {
@@ -134,10 +140,14 @@ double applySecularAtmosphericEscape(planetColumns::PlanetColumns& columns, cons
                 atmosphere.atmosphericWaterVaporMassKilograms = std::max(0.0, initialVaporMass - vaporLoss);
                 atmosphere.cumulativeEscapedWaterMassKilograms += totalWaterLoss;
                 totalEscapedMass += totalWaterLoss;
+                const double condensedLiquidEnthalpy =
+                    actualCondensedLoss *
+                    computeCondensedWaterSpecificEnthalpyJoulesPerKilogram(meanSurfaceTemperature);
+                const double iceFusionOffset =
+                    std::min(lostIceMass * waterLatentHeatOfFusionJoulesPerKilogram, condensedLiquidEnthalpy);
                 totalEscapedEnthalpy +=
                     vaporLoss * computeWaterVaporSpecificEnthalpyJoulesPerKilogram(meanSurfaceTemperature) +
-                    actualCondensedLoss *
-                        computeCondensedWaterSpecificEnthalpyJoulesPerKilogram(meanSurfaceTemperature);
+                    (condensedLiquidEnthalpy - iceFusionOffset);
             }
         }
     }

@@ -60,7 +60,9 @@ namespace {
 
 void vaporizeEntireInventoryIntoSuperheatedAtmosphere(planetColumns::PlanetColumns& columns,
                                                       double totalBoiledSpatialMassKilograms,
-                                                      double drainedBufferMassKilograms, core::WorkQueue* workQueue) {
+                                                      double drainedBufferMassKilograms,
+                                                      double previousTotalIceMassKilograms,
+                                                      core::WorkQueue* workQueue) {
     const double totalVaporizedMass = totalBoiledSpatialMassKilograms + drainedBufferMassKilograms;
     if (!(totalVaporizedMass > 0.0)) {
         return;
@@ -73,7 +75,9 @@ void vaporizeEntireInventoryIntoSuperheatedAtmosphere(planetColumns::PlanetColum
     const double meanSurfaceTemperature = std::max(surfaceSummary.meanSurfaceTemperatureKelvin, 10.0);
     const double latentHeatJoulesPerKilogram =
         columnAtmosphere::computeWaterLatentHeatOfVaporizationJoulesPerKilogram(meanSurfaceTemperature);
-    const double requiredVaporizationEnthalpyJoules = totalVaporizedMass * latentHeatJoulesPerKilogram;
+    const double requiredVaporizationEnthalpyJoules =
+        totalVaporizedMass * latentHeatJoulesPerKilogram +
+        std::max(0.0, previousTotalIceMassKilograms) * waterLatentHeatOfFusionJoulesPerKilogram;
     if (requiredVaporizationEnthalpyJoules > 1.0) {
         const double transferredFromCrust =
             columnAtmosphere::transferGlobalCrustThermalEnergy(columns, -requiredVaporizationEnthalpyJoules, workQueue);
@@ -156,10 +160,13 @@ HydrologicBoilingEvaluation evaluateHydrologicBoilingMask(planetColumns::PlanetC
         }
         if (scan.allMoltenOrSupercritical) {
             if (scan.totalBoiledMassKilograms > 0.0 || drainedBufferMass > 0.0) {
+                const double previousTotalIceMass = sumSpatialSurfaceIceMassKilograms(columns, workQueue);
                 std::fill(columns.waterMassKilograms.begin(), columns.waterMassKilograms.end(), 0.0);
+                std::fill(columns.surfaceIceMassKilograms.begin(), columns.surfaceIceMassKilograms.end(), 0.0);
+                std::fill(columns.surfaceIceFraction.begin(), columns.surfaceIceFraction.end(), 0.0);
                 routedColumnWaterMassOut.assign(cellCount, 0.0);
                 vaporizeEntireInventoryIntoSuperheatedAtmosphere(columns, scan.totalBoiledMassKilograms,
-                                                                 drainedBufferMass, workQueue);
+                                                                 drainedBufferMass, previousTotalIceMass, workQueue);
                 evaluation.boiledWaterMassKilograms = scan.totalBoiledMassKilograms;
                 evaluation.drainedBufferMassKilograms = drainedBufferMass;
                 evaluation.boiledEntireInventoryToVapor = true;

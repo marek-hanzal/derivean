@@ -85,12 +85,16 @@ void accumulateHydrosphereSummary(columnHydrosphere::ColumnHydrosphereStepSummar
     destination.activeWetBasinCount = increment.activeWetBasinCount;
     destination.wetColumnCount = increment.wetColumnCount;
     destination.drySubZeroColumnCount = increment.drySubZeroColumnCount;
+    destination.iceCoveredColumnCount = increment.iceCoveredColumnCount;
     destination.wetSurfaceAreaFraction = increment.wetSurfaceAreaFraction;
+    destination.seaIceAreaFraction = increment.seaIceAreaFraction;
     destination.totalSurfaceWaterMassKilograms = increment.totalSurfaceWaterMassKilograms;
+    destination.totalSeaIceMassKilograms = increment.totalSeaIceMassKilograms;
     destination.evaporatedWaterMassKilograms += increment.evaporatedWaterMassKilograms;
     destination.precipitatedWaterMassKilograms += increment.precipitatedWaterMassKilograms;
     destination.boiledWaterMassKilograms += increment.boiledWaterMassKilograms;
     destination.maximumWaterDepthMeters = increment.maximumWaterDepthMeters;
+    destination.maximumSeaIceThicknessMeters = increment.maximumSeaIceThicknessMeters;
     destination.minimumBasinSurfaceElevationMeters = increment.minimumBasinSurfaceElevationMeters;
     destination.maximumBasinSurfaceElevationMeters = increment.maximumBasinSurfaceElevationMeters;
 }

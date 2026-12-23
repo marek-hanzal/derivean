@@ -12,6 +12,8 @@ struct PlanetColumnBalance {
     double basaltMassKilograms = 0.0;
     double felsicMassKilograms = 0.0;
     double waterMassKilograms = 0.0;
+    double surfaceIceMassKilograms = 0.0;
+    double seaIceAreaFraction = 0.0;
     double atmosphereGasMassKilograms = 0.0;
     double atmosphericSilicateVaporMassKilograms = 0.0;
     double mantleVolatileMassKilograms = 0.0;

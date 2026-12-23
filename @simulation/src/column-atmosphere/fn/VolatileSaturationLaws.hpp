@@ -199,17 +199,22 @@ namespace derivean::simulation::columnAtmosphere {
 }
 
 // Exact target sensible + latent internal energy [J] of surface-condensed and atmospheric volatile reservoirs at
-// T_surf.
+// T_surf, subtracting exact Ice Ih latent heat of fusion (Feistel & Wagner 2006: L_f = 333.55 kJ/kg) for frozen
+// surface sea ice so sublimation obeys Hess's law (L_s = L_v + L_f) identically.
 [[nodiscard]] inline double computeSurfaceVolatileTargetEnergyJoules(
     const PlanetAtmosphereState& state, double meanSurfaceTemperatureKelvin,
-    double spatialSurfaceWaterMassKilograms = 0.0) noexcept {
+    double spatialSurfaceWaterMassKilograms = 0.0, double spatialSurfaceIceMassKilograms = 0.0) noexcept {
     const double clampedSurface = std::max(meanSurfaceTemperatureKelvin, 1.0);
     const double carbonateEnergy = state.crustCarbonateCarbonDioxideMassKilograms *
                                    crustalCarbonateSpecificHeatJoulesPerKilogramKelvin * clampedSurface;
     const double totalCondensedSurfaceWaterMass =
         std::max(0.0, state.condensedSurfaceWaterMassKilograms) + std::max(0.0, spatialSurfaceWaterMassKilograms);
-    const double condensedWaterEnergy =
+    const double liquidWaterEnergy =
         totalCondensedSurfaceWaterMass * computeCondensedWaterSpecificEnthalpyJoulesPerKilogram(clampedSurface);
+    const double clampedIceMass = std::clamp(spatialSurfaceIceMassKilograms, 0.0, totalCondensedSurfaceWaterMass);
+    const double fusionEnthalpyOffset =
+        std::min(clampedIceMass * waterLatentHeatOfFusionJoulesPerKilogram, liquidWaterEnergy);
+    const double condensedWaterEnergy = liquidWaterEnergy - fusionEnthalpyOffset;
     const double waterVaporEnergy =
         state.atmosphericWaterVaporMassKilograms * computeWaterVaporSpecificEnthalpyJoulesPerKilogram(clampedSurface);
     const double carbonDioxideEnergy = state.atmosphericCarbonDioxideMassKilograms *
@@ -226,10 +231,10 @@ namespace derivean::simulation::columnAtmosphere {
 // T_mantle).
 [[nodiscard]] inline double computeVolatileReservoirTargetEnergyJoules(
     const PlanetAtmosphereState& state, double meanSurfaceTemperatureKelvin, double meanMantleTemperatureKelvin,
-    double spatialSurfaceWaterMassKilograms = 0.0) noexcept {
+    double spatialSurfaceWaterMassKilograms = 0.0, double spatialSurfaceIceMassKilograms = 0.0) noexcept {
     return computeMantleVolatileTargetEnergyJoules(state, meanMantleTemperatureKelvin) +
            computeSurfaceVolatileTargetEnergyJoules(state, meanSurfaceTemperatureKelvin,
-                                                    spatialSurfaceWaterMassKilograms);
+                                                    spatialSurfaceWaterMassKilograms, spatialSurfaceIceMassKilograms);
 }
 
 } // namespace derivean::simulation::columnAtmosphere

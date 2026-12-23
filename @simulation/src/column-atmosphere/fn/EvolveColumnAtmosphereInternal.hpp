@@ -3,6 +3,7 @@
 #include "column-atmosphere/schema/AtmosphereOutgassingStepResult.hpp"
 #include "column-atmosphere/schema/ColumnAtmosphereStepSummary.hpp"
 #include "column-atmosphere/schema/GlobalColumnSurfaceSummary.hpp"
+#include "column-atmosphere/schema/PlanetAtmosphereState.hpp"
 #include "column-atmosphere/schema/VolcanicAtmosphereForcing.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -20,6 +21,14 @@ void exchangeMantleVolatileEnthalpy(planetColumns::PlanetColumns& columns, Globa
                                     double subductedMantleReturnCarbonDioxideKilograms,
                                     double meanSurfaceTemperatureKelvin, double meanMantleTemperatureKelvin,
                                     core::WorkQueue* workQueue);
+
+[[nodiscard]] double computeTargetVolatileWithPendingCarbonDioxideJoules(
+    const PlanetAtmosphereState& atmosphere, double surfaceTemperatureKelvin, double mantleTemperatureKelvin,
+    double spatialWaterMassKilograms, double spatialIceMassKilograms, double pendingCarbonDioxideKilograms) noexcept;
+
+[[nodiscard]] double solveCoupledSurfacePhaseEquilibriumTemperatureKelvin(
+    const PlanetAtmosphereState& atmosphere, const GlobalColumnSurfaceSummary& surface,
+    double gravityMetersPerSecondSquared, double pendingAtmosphericCarbonDioxideKilograms = 0.0) noexcept;
 
 void runCoupledSurfacePhaseClosure(planetColumns::PlanetColumns& columns, GlobalColumnSurfaceSummary& workingSurface,
                                    ColumnAtmosphereStepSummary& summary, double gravityMetersPerSecondSquared,

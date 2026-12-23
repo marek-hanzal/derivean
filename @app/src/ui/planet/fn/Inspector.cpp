@@ -127,6 +127,9 @@ void displayInspector(Rml::ElementDocument& document, const PlanetFrame& frame, 
                 row("Surface H₂O", std::format("{:.2f} Earth oceans",
                                                totalSurfaceWaterKilograms /
                                                    simulation::columnAtmosphere::earthReferenceOceanMassKilograms));
+            if (snapshot.balance.seaIceAreaFraction > 0.0 || snapshot.balance.surfaceIceMassKilograms > 0.0) {
+                atmosphereRows += row("Sea ice cover", formatPercent(snapshot.balance.seaIceAreaFraction));
+            }
             atmosphereRows +=
                 row("Carbonate CO₂", std::format("{:.2e} kg", atmosphere.crustCarbonateCarbonDioxideMassKilograms));
         } else {

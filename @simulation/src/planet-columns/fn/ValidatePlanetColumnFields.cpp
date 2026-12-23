@@ -53,6 +53,14 @@ bool isValidColumnAtIndex(const PlanetColumns& columns, std::size_t columnIndex)
         std::isfinite(columns.surfaceIronMassKilograms[columnIndex]) &&
         columns.surfaceIronMassKilograms[columnIndex] >= 0.0 &&
         std::isfinite(columns.waterMassKilograms[columnIndex]) && columns.waterMassKilograms[columnIndex] >= 0.0 &&
+        std::isfinite(columns.surfaceIceMassKilograms[columnIndex]) &&
+        columns.surfaceIceMassKilograms[columnIndex] >= 0.0 &&
+        columns.surfaceIceMassKilograms[columnIndex] <= columns.waterMassKilograms[columnIndex] &&
+        std::isfinite(columns.surfaceIceFraction[columnIndex]) && columns.surfaceIceFraction[columnIndex] >= 0.0 &&
+        columns.surfaceIceFraction[columnIndex] <= 1.0 &&
+        ((columns.surfaceIceMassKilograms[columnIndex] > 0.0) == (columns.surfaceIceFraction[columnIndex] > 0.0)) &&
+        (columns.waterMassKilograms[columnIndex] > 0.0 ||
+         (columns.surfaceIceMassKilograms[columnIndex] == 0.0 && columns.surfaceIceFraction[columnIndex] == 0.0)) &&
         std::isfinite(columns.mantleTemperatureKelvin[columnIndex]) &&
         (columns.mantleTemperatureKelvin[columnIndex] > 0.0) &&
         std::isfinite(columns.crustTemperatureKelvin[columnIndex]) &&

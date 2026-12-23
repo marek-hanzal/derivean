@@ -29,8 +29,7 @@ inline constexpr double maximumSolidThermalSubstepSeconds = 0.5e6 * chronology::
     bool needsThinLidResolution, bool hasActiveFluidLidMelt, double initialGreenhouseBlanketingFactor);
 
 void computeNormalizedLatitudeInsolationFactors(const world::voronoiSphere::VoronoiSphereGrid& grid,
-                                                bool uniformInsolationControl, double meridionalHeatTransportFactor,
-                                                std::vector<double>& factorsOutput);
+                                                bool uniformInsolationControl, std::vector<double>& factorsOutput);
 
 [[nodiscard]] ThermalEvolutionContext prepareThermalColumnRadiativeInputs(const planetColumns::PlanetColumns& columns,
                                                                           double beginSeconds, double durationSeconds,
@@ -39,8 +38,9 @@ void computeNormalizedLatitudeInsolationFactors(const world::voronoiSphere::Voro
 [[nodiscard]] ColumnThermalTotals evolveSingleThermalColumnSubstep(
     planetColumns::PlanetColumns& columns, std::uint32_t columnIndex, double totalSolidAngle,
     double coreAreaSquareMeters, double coreBoundaryLayerThicknessMeters, double mantleDepthMeters,
-    double coreTemperatureKelvin, double latitudeFactor, double greenhouseBlanketingFactor,
-    double atmosphericInfraredOpticalDepth, double atmosphericShortwaveAlbedo, bool atmosphereActive,
+    double coreTemperatureKelvin, double rawLatitudeFactor, double greenhouseBlanketingFactor,
+    double atmosphericInfraredOpticalDepth, double atmosphericShortwaveAlbedo, double meanBareBondAlbedo,
+    double globalEffectiveBondAlbedo, double meridionalHeatTransportFactor, bool atmosphereActive,
     const ThermalSubstepForcing& substep) noexcept;
 
 [[nodiscard]] std::expected<double, std::string> advanceThermalColumnSubstep(

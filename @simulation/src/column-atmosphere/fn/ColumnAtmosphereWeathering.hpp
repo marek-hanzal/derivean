@@ -152,13 +152,19 @@ inline double solveCoupledCarbonateSilicateWeathering(planetColumns::PlanetColum
 
         const double supercriticalCutoff =
             1.0 - math::evaluateSmoothStep(600.0, waterCriticalPointTemperatureKelvin, equilibriumTemperature);
-        // Continental runoff shuts off as land freezes (270..280 K); submarine basalt hydrothermal weathering throttles
-        // as surface oceans begin freezing (268..276 K; Sleep & Zahnle 2001; Foley 2015) so Faint Young Sun Archean
-        // climates stabilize above freezing rather than draining CO2 into a 257 K snowball.
+        // Continental runoff requires unfrozen liquid watersheds (273.15..283.15 K; Walker, Hays & Kasting 1981);
+        // submarine basalt weathering requires ice-free air-sea CO2 exchange above polar seawater's (~33 psu) freezing
+        // point (271.35..281.35 K; Millero 1978; Sleep & Zahnle 2001; Foley 2015) so Archean climates avoid Snowball.
         const double continentalLiquidGate =
-            waterAvailability * math::evaluateSmoothStep(270.0, 280.0, equilibriumTemperature) * supercriticalCutoff;
+            waterAvailability *
+            math::evaluateSmoothStep(continentalWeatheringFreezingLowerKelvin, continentalWeatheringFreezingUpperKelvin,
+                                     equilibriumTemperature) *
+            supercriticalCutoff;
         const double seafloorLiquidGate =
-            waterAvailability * math::evaluateSmoothStep(268.0, 276.0, equilibriumTemperature) * supercriticalCutoff;
+            waterAvailability *
+            math::evaluateSmoothStep(seafloorWeatheringFreezingLowerKelvin, seafloorWeatheringFreezingUpperKelvin,
+                                     equilibriumTemperature) *
+            supercriticalCutoff;
         if (!(continentalLiquidGate > 0.0 || seafloorLiquidGate > 0.0)) {
             return 0.0;
         }

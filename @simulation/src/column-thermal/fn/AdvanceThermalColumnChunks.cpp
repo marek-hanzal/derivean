@@ -38,6 +38,8 @@ std::expected<double, std::string> advanceThermalColumnSubstep(
     double substepGreenhouseBlanketing = 1.0;
     double substepInfraredOpticalDepth = 0.0;
     double substepAtmosphericShortwaveAlbedo = 0.0;
+    double substepGlobalEffectiveBondAlbedo = context.meanBareBondAlbedo;
+    double substepMeridionalHeatTransportFactor = 0.0;
     if (context.atmosphereActive) {
         const auto radiative = columnAtmosphere::evaluateAtmosphericRadiativeProperties(
             columns.atmosphere, columns.parameters.surfaceGravityMetersPerSecondSquared,
@@ -46,12 +48,9 @@ std::expected<double, std::string> advanceThermalColumnSubstep(
         substepGreenhouseBlanketing = radiative.greenhouseBlanketingFactor;
         substepInfraredOpticalDepth = radiative.infraredOpticalDepth;
         substepAtmosphericShortwaveAlbedo = radiative.atmosphericShortwaveAlbedo;
-        if (!columns.parameters.uniformInsolationControl &&
-            std::abs(radiative.meridionalHeatTransportFactor - context.currentMeridionalHeatTransportFactor) > 0.02) {
-            context.currentMeridionalHeatTransportFactor = radiative.meridionalHeatTransportFactor;
-            computeNormalizedLatitudeInsolationFactors(grid, false, context.currentMeridionalHeatTransportFactor,
-                                                       latitudeFactors);
-        }
+        substepGlobalEffectiveBondAlbedo = radiative.effectiveBondAlbedo;
+        substepMeridionalHeatTransportFactor = radiative.meridionalHeatTransportFactor;
+        context.currentMeridionalHeatTransportFactor = radiative.meridionalHeatTransportFactor;
     }
     const double* latitudeFactorData = latitudeFactors.empty() ? nullptr : latitudeFactors.data();
 
@@ -63,21 +62,25 @@ std::expected<double, std::string> advanceThermalColumnSubstep(
             world::CompensatedSum radiogenicSum{};
             world::CompensatedSum coreExtractedSum{};
             world::CompensatedSum weightedTemperatureSum{};
+            world::CompensatedSum weightedBareAlbedoSum{};
             for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
                 if (cancellation.stop_requested()) {
                     return;
                 }
-                const double latitudeFactor = latitudeFactorData != nullptr ? latitudeFactorData[columnIndex] : 1.0;
+                const double rawLatitudeFactor = latitudeFactorData != nullptr ? latitudeFactorData[columnIndex] : 1.0;
                 const ColumnThermalTotals columnTotals = evolveSingleThermalColumnSubstep(
                     columns, static_cast<std::uint32_t>(columnIndex), context.totalSolidAngle,
                     context.coreAreaSquareMeters, context.coreBoundaryLayerThicknessMeters, context.mantleDepthMeters,
-                    coreTemperatureSubstepStart, latitudeFactor, substepGreenhouseBlanketing,
-                    substepInfraredOpticalDepth, substepAtmosphericShortwaveAlbedo, context.atmosphereActive, substep);
+                    coreTemperatureSubstepStart, rawLatitudeFactor, substepGreenhouseBlanketing,
+                    substepInfraredOpticalDepth, substepAtmosphericShortwaveAlbedo, context.meanBareBondAlbedo,
+                    substepGlobalEffectiveBondAlbedo, substepMeridionalHeatTransportFactor, context.atmosphereActive,
+                    substep);
                 world::accumulate(radiatedSum, columnTotals.radiatedEnergyJoules);
                 world::accumulate(solarSum, columnTotals.solarInputEnergyJoules);
                 world::accumulate(radiogenicSum, columnTotals.radiogenicHeatJoules);
                 world::accumulate(coreExtractedSum, columnTotals.coreHeatExtractedJoules);
                 world::accumulate(weightedTemperatureSum, columnTotals.weightedSurfaceTemperature);
+                world::accumulate(weightedBareAlbedoSum, columnTotals.weightedBareBondAlbedo);
             }
             chunkTotals[chunkIndex] = ColumnThermalTotals{
                 .radiatedEnergyJoules = world::combined(radiatedSum),
@@ -85,6 +88,7 @@ std::expected<double, std::string> advanceThermalColumnSubstep(
                 .radiogenicHeatJoules = world::combined(radiogenicSum),
                 .coreHeatExtractedJoules = world::combined(coreExtractedSum),
                 .weightedSurfaceTemperature = world::combined(weightedTemperatureSum),
+                .weightedBareBondAlbedo = world::combined(weightedBareAlbedoSum),
             };
         });
     if (cancellation.stop_requested()) {
@@ -96,12 +100,14 @@ std::expected<double, std::string> advanceThermalColumnSubstep(
     world::CompensatedSum radiogenicSum{};
     world::CompensatedSum coreExtractedSum{};
     world::CompensatedSum weightedTemperatureSum{};
+    world::CompensatedSum weightedBareAlbedoSum{};
     for (const auto& chunk : chunkTotals) {
         world::accumulate(radiatedSum, chunk.radiatedEnergyJoules);
         world::accumulate(solarSum, chunk.solarInputEnergyJoules);
         world::accumulate(radiogenicSum, chunk.radiogenicHeatJoules);
         world::accumulate(coreExtractedSum, chunk.coreHeatExtractedJoules);
         world::accumulate(weightedTemperatureSum, chunk.weightedSurfaceTemperature);
+        world::accumulate(weightedBareAlbedoSum, chunk.weightedBareBondAlbedo);
     }
     columns.core.internalEnergyJoules -= world::combined(coreExtractedSum);
     columns.core.temperatureKelvin =
@@ -113,6 +119,8 @@ std::expected<double, std::string> advanceThermalColumnSubstep(
     accumulateCompensatedEnergy(columns.cumulativeRadiogenicHeatJoules,
                                 columns.cumulativeRadiogenicHeatCompensationJoules, world::combined(radiogenicSum));
     context.currentMeanSurfaceTemperatureKelvin = world::combined(weightedTemperatureSum) / context.totalSolidAngle;
+    context.meanBareBondAlbedo =
+        std::clamp(world::combined(weightedBareAlbedoSum) / context.totalSolidAngle, 0.0, 0.95);
     return substepGreenhouseBlanketing;
 }
 

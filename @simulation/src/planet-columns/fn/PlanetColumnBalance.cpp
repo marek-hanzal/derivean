@@ -34,11 +34,14 @@ void accumulatePlanetColumnBalanceChunks(const PlanetColumns& columns, std::size
                 world::accumulate(accumulator.basaltMass, columns.basaltMassKilograms[columnIndex]);
                 world::accumulate(accumulator.felsicMass, columns.felsicMassKilograms[columnIndex]);
                 world::accumulate(accumulator.surfaceIronMass, columns.surfaceIronMassKilograms[columnIndex]);
+                const double solidAngle = solidAngles[columnIndex];
                 world::accumulate(accumulator.waterMass, columns.waterMassKilograms[columnIndex]);
+                world::accumulate(accumulator.surfaceIceMass, columns.surfaceIceMassKilograms[columnIndex]);
+                world::accumulate(accumulator.weightedSeaIceSolidAngle,
+                                  solidAngle * columns.surfaceIceFraction[columnIndex]);
                 world::accumulate(accumulator.mantleEnergy, columns.mantleInternalEnergyJoules[columnIndex]);
                 world::accumulate(accumulator.crustEnergy, columns.crustInternalEnergyJoules[columnIndex]);
 
-                const double solidAngle = solidAngles[columnIndex];
                 const double surfaceTemperature = columns.surfaceTemperatureKelvin[columnIndex];
                 const double mantleTemperature = columns.mantleTemperatureKelvin[columnIndex];
                 const double elevation = columns.elevationMeters[columnIndex];

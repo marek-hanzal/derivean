@@ -62,6 +62,8 @@ std::expected<ColumnAtmosphereStepSummary, std::string> evolveColumnAtmosphere(
         if (summary.spaceEscapedMassKilograms > 0.0 && workingSurface.totalSpatialSurfaceWaterMassKilograms > 0.0) {
             workingSurface.totalSpatialSurfaceWaterMassKilograms =
                 columnHydrosphere::sumSpatialSurfaceWaterMassKilograms(columns, workQueue);
+            workingSurface.totalSpatialSurfaceIceMassKilograms =
+                columnHydrosphere::sumSpatialSurfaceIceMassKilograms(columns, workQueue);
         }
     }
 

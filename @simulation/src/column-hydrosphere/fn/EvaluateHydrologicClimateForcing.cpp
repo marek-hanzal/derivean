@@ -18,6 +18,7 @@ namespace derivean::simulation::columnHydrosphere {
 namespace {
 
 [[nodiscard]] double evaluatePotentialEvaporationMetersPerSecond(double surfaceTemperatureKelvin,
+                                                                 double surfaceIceFraction,
                                                                  double aerodynamicWindFactor,
                                                                  double referenceSaturationPressurePascals) noexcept {
     const double clampedTemperature =
@@ -26,11 +27,15 @@ namespace {
     const double rawSaturationRatio = saturationPressure / std::max(referenceSaturationPressurePascals, 1.0);
     const double boundedSaturationRatio =
         rawSaturationRatio / (1.0 + rawSaturationRatio / maximumEvaporationSaturationMultiplier);
-    const double phaseFactor = frozenSublimationRateRatio +
-                               (1.0 - frozenSublimationRateRatio) *
-                                   math::evaluateSmoothStep(sublimationPhaseTransitionLowerKelvin,
-                                                            sublimationPhaseTransitionUpperKelvin, clampedTemperature);
-    return referenceEarthEvaporationMetersPerSecond * boundedSaturationRatio * phaseFactor * aerodynamicWindFactor;
+    const double temperaturePhaseFactor =
+        frozenSublimationRateRatio +
+        (1.0 - frozenSublimationRateRatio) * math::evaluateSmoothStep(sublimationPhaseTransitionLowerKelvin,
+                                                                      sublimationPhaseTransitionUpperKelvin,
+                                                                      clampedTemperature);
+    const double seaIceCoverFactor =
+        1.0 - std::clamp(surfaceIceFraction, 0.0, 1.0) * (1.0 - frozenSublimationRateRatio);
+    return referenceEarthEvaporationMetersPerSecond * boundedSaturationRatio *
+           std::min(temperaturePhaseFactor, seaIceCoverFactor) * aerodynamicWindFactor;
 }
 
 } // namespace
@@ -81,7 +86,8 @@ HydrologicClimateForcingResult evaluateHydrologicClimateForcing(planetColumns::P
         }
         const double area = std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
         const double potentialRate = evaluatePotentialEvaporationMetersPerSecond(
-            columns.surfaceTemperatureKelvin[cellIndex], aerodynamicWindFactor, referenceSaturationPressure);
+            columns.surfaceTemperatureKelvin[cellIndex], columns.surfaceIceFraction[cellIndex], aerodynamicWindFactor,
+            referenceSaturationPressure);
         potentialEvaporationMetersPerSecond[cellIndex] = potentialRate;
         world::accumulate(weightedPotentialEvaporationSum, area * potentialRate);
         world::accumulate(potentialEvaporationAreaSum, area);

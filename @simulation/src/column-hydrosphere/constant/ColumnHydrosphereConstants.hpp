@@ -1,6 +1,8 @@
 #pragma once
 
 #include "chronology/constant/JulianTime.hpp"
+#include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
+#include "planet-columns/constant/PlanetColumnConstants.hpp"
 
 #include <cstdint>
 #include <limits>
@@ -41,6 +43,27 @@ inline constexpr double budykoAridityEvaporativeDemandWeight = 0.85;
 
 // Characteristic topographic slope scale for windward orographic uplift and leeward rain shadow (Roe 2005).
 inline constexpr double orographicSlopeReferenceGradient = 0.008;
+
+// Sea-ice Ice Ih physical constants (Feistel & Wagner 2006, JPCRD 35:1021-1047; Maykut & Untersteiner 1971, JGR
+// 76:1550-1575; Budyko 1969, Tellus 21:611-619; Sellers 1969, JAM 8:392-400; Perovich 1996, CRREL Monograph 96-1;
+// docs/credits.md). Annual-mean full perennial sea-ice threshold is 263.15 K (-10 C; Budyko 1969; North 1975) with
+// cell-average pack-ice Bond albedo 0.50 (bare/melting with leads) to 0.62 (cold consolidated pack ice).
+inline constexpr double waterLatentHeatOfFusionJoulesPerKilogram =
+    columnAtmosphere::waterLatentHeatOfFusionJoulesPerKilogram;
+inline constexpr double seaIceDensityKilogramsPerCubicMeter = 916.7;
+inline constexpr double seaIceThermalConductivityWattsPerMeterKelvin = 2.1;
+inline constexpr double seaIceFreezingOnsetTemperatureKelvin = 273.15;
+inline constexpr double seaIceFullCoverTemperatureKelvin = 263.15;
+inline constexpr double seaIceColdSnowAlbedoTemperatureKelvin = 258.15;
+inline constexpr double seaIceSeawaterFreezingPointKelvin = 271.35;
+inline constexpr double temperatePolarOceanHeatFluxWattsPerSquareMeter = 10.0;
+inline constexpr double minimumGeothermalIceBaseHeatFluxWattsPerSquareMeter = 0.05;
+inline constexpr double openOceanBondAlbedo = 0.06;
+inline constexpr double bareSeaIceBondAlbedo = 0.50;
+inline constexpr double coldSnowCoveredSeaIceBondAlbedo = 0.62;
+inline constexpr double waterSurfaceAlbedoOpticalDepthMeters = 0.5;
+inline constexpr double archimedesSeaIceFreeboardRatio =
+    1.0 - (seaIceDensityKilogramsPerCubicMeter / planetColumns::referenceWaterDensityKilogramsPerCubicMeter);
 
 // Deterministic sentinel indices for depression merge-tree topology.
 inline constexpr std::uint32_t invalidDepressionNodeIndex = std::numeric_limits<std::uint32_t>::max();

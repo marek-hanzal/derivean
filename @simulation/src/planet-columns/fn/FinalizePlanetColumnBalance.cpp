@@ -14,6 +14,8 @@ void accumulateChunkBalanceTotals(CompensatedBalanceAccumulator& accumulator,
     world::accumulate(accumulator.felsicMass, chunk.felsicMass);
     world::accumulate(accumulator.surfaceIronMass, chunk.surfaceIronMass);
     world::accumulate(accumulator.waterMass, chunk.waterMass);
+    world::accumulate(accumulator.surfaceIceMass, chunk.surfaceIceMass);
+    world::accumulate(accumulator.weightedSeaIceSolidAngle, chunk.weightedSeaIceSolidAngle);
     world::accumulate(accumulator.mantleEnergy, chunk.mantleEnergy);
     world::accumulate(accumulator.crustEnergy, chunk.crustEnergy);
     world::accumulate(accumulator.weightedSurfaceTemperature, chunk.weightedSurfaceTemperature);
@@ -35,6 +37,8 @@ ChunkBalanceTotals combineChunkBalanceTotals(const CompensatedBalanceAccumulator
         .felsicMass = world::combined(accumulator.felsicMass),
         .surfaceIronMass = world::combined(accumulator.surfaceIronMass),
         .waterMass = world::combined(accumulator.waterMass),
+        .surfaceIceMass = world::combined(accumulator.surfaceIceMass),
+        .weightedSeaIceSolidAngle = world::combined(accumulator.weightedSeaIceSolidAngle),
         .mantleEnergy = world::combined(accumulator.mantleEnergy),
         .crustEnergy = world::combined(accumulator.crustEnergy),
         .weightedSurfaceTemperature = world::combined(accumulator.weightedSurfaceTemperature),
@@ -72,6 +76,12 @@ PlanetColumnBalance finalizePlanetColumnBalanceFromChunks(const PlanetColumns& c
     balance.felsicMassKilograms = world::combined(totals.felsicMass);
     balance.surfaceIronMassKilograms = world::combined(totals.surfaceIronMass);
     balance.waterMassKilograms = world::combined(totals.waterMass);
+    balance.surfaceIceMassKilograms = world::combined(totals.surfaceIceMass);
+    const double totalSolidAngleForIce = world::combined(totals.solidAngleSum);
+    balance.seaIceAreaFraction =
+        totalSolidAngleForIce > 0.0
+            ? std::clamp(world::combined(totals.weightedSeaIceSolidAngle) / totalSolidAngleForIce, 0.0, 1.0)
+            : 0.0;
 
     const auto& atmosphere = columns.atmosphere;
     balance.atmosphereGasMassKilograms = atmosphere.totalAtmosphericGasMassKilograms();

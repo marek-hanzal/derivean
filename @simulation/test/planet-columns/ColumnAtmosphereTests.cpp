@@ -1294,7 +1294,7 @@ void checkLongTermClimateTrajectoryWeatheringAndMarsEscape(int& failures) {
         const auto& atmosphere = state.atmosphere;
         std::printf(
             "  [Atm L3 t=%6.1f Myr] T=%5.1f K | P=%6.2f bar (CO2=%5.3f H2O=%5.3f N2=%4.2f SiO=%.1e) | "
-            "H=%4.1f km | tau=%5.2f G=%4.2fx A=%.2f | ocean=%.2f | carb=%.2e kg\n",
+            "H=%4.1f km | tau=%5.2f G=%4.2fx A=%.2f | ocean=%.2f ice=%.1f%% | carb=%.2e kg\n",
             elapsedMillionYearsLogged, balance.meanSurfaceTemperatureKelvin, atmosphere.surfacePressurePascals * 1.0e-5,
             atmosphere.carbonDioxidePartialPressurePascals * 1.0e-5,
             atmosphere.waterVaporPartialPressurePascals * 1.0e-5, atmosphere.nitrogenPartialPressurePascals * 1.0e-5,
@@ -1302,7 +1302,7 @@ void checkLongTermClimateTrajectoryWeatheringAndMarsEscape(int& failures) {
             atmosphere.infraredOpticalDepth, atmosphere.greenhouseBlanketingFactor, atmosphere.effectiveBondAlbedo,
             (balance.waterMassKilograms + atmosphere.condensedSurfaceWaterMassKilograms) /
                 columnAtmosphere::earthReferenceOceanMassKilograms,
-            atmosphere.crustCarbonateCarbonDioxideMassKilograms);
+            100.0 * balance.seaIceAreaFraction, atmosphere.crustCarbonateCarbonDioxideMassKilograms);
     };
     logAtmosphere(0.0);
 
@@ -1402,6 +1402,8 @@ void checkLongTermClimateTrajectoryWeatheringAndMarsEscape(int& failures) {
                bitwiseVectorEqual(left.relaxedCrustalMassPerAreaKilogramsPerSquareMeter,
                                   right.relaxedCrustalMassPerAreaKilogramsPerSquareMeter) &&
                bitwiseVectorEqual(left.waterMassKilograms, right.waterMassKilograms) &&
+               bitwiseVectorEqual(left.surfaceIceMassKilograms, right.surfaceIceMassKilograms) &&
+               bitwiseVectorEqual(left.surfaceIceFraction, right.surfaceIceFraction) &&
                bitwiseVectorEqual(left.basaltThicknessMeters, right.basaltThicknessMeters) &&
                bitwiseVectorEqual(left.felsicThicknessMeters, right.felsicThicknessMeters) &&
                bitwiseVectorEqual(left.flexuralDeflectionMeters, right.flexuralDeflectionMeters) &&
