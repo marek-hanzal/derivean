@@ -1,11 +1,27 @@
-// Spherical two-scale-height solar Beer-Lambert transmittance and analytic Chapman ground-fog slant optical depth.
-// References: Bruneton & Neyret (2008); Hillaire (2020); Chapman (1931) (docs/credits.md).
+// Spherical two-scale-height solar Beer-Lambert transmittance and analytic Chapman ground-fog slant optical depth,
+// evaluated natively across 6 full-spectrum CIE 1931 D65 visible bands to eliminate 3-channel RGB Rayleigh aliasing.
+// References: Bruneton & Neyret (2008); Hillaire (2020); Chapman (1931); ISO/CIE 11664-2:2022 (docs/credits.md).
 #pragma once
 
 #include "world/AtmosphericScatteringCommon.slang"
 
-// Integrate molecular Rayleigh (x) and upper condensate Mie/absorption (y) normalized columns on one side of closest
-// approach. Quadratic spacing concentrates samples where densities peak.
+float evaluateFiniteTopChapmanSlantColumn(
+    float sampleDensity, float topBoundaryDensity, float remainingScaleHeights, float inverseCosineZenith,
+    float inverseRadiusInScaleHeights, float tangentSquared
+) {
+    const float epsilon = tangentSquared * inverseRadiusInScaleHeights;
+    const float moment0 = max(0.0, sampleDensity - topBoundaryDensity);
+    const float moment1 = max(0.0, sampleDensity - (1.0 + remainingScaleHeights) * topBoundaryDensity);
+    const float moment2 = max(
+        0.0, 2.0 * sampleDensity -
+            (2.0 + 2.0 * remainingScaleHeights + remainingScaleHeights * remainingScaleHeights) * topBoundaryDensity
+    );
+    return max(
+        0.0,
+        inverseCosineZenith * (moment0 - epsilon * moment1 + 1.5 * epsilon * (epsilon + inverseRadiusInScaleHeights) * moment2)
+    );
+}
+
 float2 integrateAtmosphericHalfColumn(
     float impactDistanceSquared, float startMeters, float endMeters, float planetRadiusMeters,
     float inverseRayleighScaleHeight, float inverseMieScaleHeight, bool includeMieColumn
@@ -32,9 +48,6 @@ float2 integrateAtmosphericHalfColumn(
     return float2(rayleighColumn * inverseRayleighScaleHeight, mieColumn * inverseMieScaleHeight);
 }
 
-// C1-continuous analytic Chapman (1931) spherical-shell slant optical depth for shallow boundary-layer ground fog
-// (H_fog << R_p), avoiding a third exponential inside the 6-sample Rayleigh/Mie quadrature loop while keeping exact
-// symmetry across solarProjectionMeters == 0.0.
 float evaluateAnalyticFogSunOpticalDepth(
     float sampleAltitudeMeters, float solarZenithCosine, float impactDistanceSquared, float solarProjectionMeters,
     float planetRadiusMeters, float fogVerticalOpticalDepth, float safeFogScaleHeightMeters
@@ -57,11 +70,13 @@ float evaluateAnalyticFogSunOpticalDepth(
                2.0 * fogVerticalOpticalDepth * lowestFogDensity * chapmanHorizonFactor - outwardOpticalDepth);
 }
 
-float3 atmosphericShellSunTransmittance(
+// Integrates dimensionless solar slant columns: (x = rayleighColumn, y = mieColumn, z = fogOpticalDepth,
+// w = visibleSolarFraction). Shared across both 4+4 spectral raymarchers and RGB surface/cloud callers.
+float4 integrateAtmosphericSunColumns(
     float3 samplePositionMeters, float sampleRadiusSquared, float rayleighDensity, float mieDensity,
     float3 sunDirectionUnit, float solarAngularRadiusRadians, float planetRadiusMeters, float atmosphereRadiusMeters,
-    float densityScaleHeightMeters, float mieScaleHeightRatio, float3 physicalRayleigh, float3 physicalMieAndAbsorption,
-    bool applyHorizonDiscMask = true, float groundFogExtinctionPerMeter = 0.0, float groundFogScaleHeightMeters = 1200.0
+    float densityScaleHeightMeters, float mieScaleHeightRatio, bool includeMieColumn, bool applyHorizonDiscMask,
+    float groundFogExtinctionPerMeter, float groundFogScaleHeightMeters
 ) {
     const float safeSampleRadiusSquared = max(sampleRadiusSquared, 1.0);
     const float sampleRadiusMeters = sqrt(safeSampleRadiusSquared);
@@ -76,12 +91,10 @@ float3 atmosphericShellSunTransmittance(
                          solarZenithCosine)
             : (solarZenithCosine >= horizonZenithCosine ? 1.0 : 0.0);
         if (visibleSolarFraction <= 0.0) {
-            return float3(0.0, 0.0, 0.0);
+            return float4(0.0, 0.0, 0.0, 0.0);
         }
     }
 
-    const bool includeMieColumn =
-        max(physicalMieAndAbsorption.x, max(physicalMieAndAbsorption.y, physicalMieAndAbsorption.z)) > 1.0e-7;
     const float safeFogScaleHeightMeters = max(groundFogScaleHeightMeters, 250.0);
     const float fogVerticalOpticalDepth = max(groundFogExtinctionPerMeter, 0.0) * safeFogScaleHeightMeters;
     const float safeMieRatio = clamp(mieScaleHeightRatio, 0.05, 1.0);
@@ -105,20 +118,37 @@ float3 atmosphericShellSunTransmittance(
     float2 steepColumns = float2(0.0, 0.0);
     if (solarProjectionMeters > 0.0 && exitMeters > solarProjectionMeters) {
         const float cosineAtStart = solarProjectionMeters / sampleRadiusMeters;
-        const float cosineAtExit = exitMeters / atmosphereRadiusMeters;
-        const float relativeCosineChange = 1.0 - cosineAtStart / max(cosineAtExit, cosineAtStart);
-        steepRayWeight = 1.0 - smoothstep(0.01, 0.02, relativeCosineChange);
+        const float cosineSquared = max(cosineAtStart * cosineAtStart, 1.0e-6);
+        const float tangentSquared = max(0.0, 1.0 - cosineSquared) / cosineSquared;
+        const float inverseRadiusInRayleighScaleHeights = safeScaleHeightMeters / sampleRadiusMeters;
+        const float chapmanEpsilon = tangentSquared * inverseRadiusInRayleighScaleHeights;
+        // Exact 2nd-order finite-top Chapman spherical expansion (Chapman 1931): < 0.031% max error for eps <= 0.025
+        // across all scale heights and altitudes (160x more accurate than 6-step quadrature at 20 deg elevation).
+        steepRayWeight = 1.0 - smoothstep(0.020, 0.035, chapmanEpsilon);
         if (steepRayWeight > 0.0) {
-            const float secantMean = 0.5 * (1.0 / cosineAtStart + 1.0 / cosineAtExit);
-            const float verticalRayleighColumn = max(0.0, rayleighDensity - exp(-atmosphereTopInScaleHeights));
-            const float verticalMieColumn = includeMieColumn
-                ? max(0.0, mieDensity - exp(-atmosphereTopInScaleHeights / safeMieRatio))
-                : 0.0;
-            steepColumns = float2(verticalRayleighColumn * secantMean, verticalMieColumn * secantMean);
+            static const float rayleighTopBoundaryDensity = 6.14421235e-6; // exp(-12.0)
+            const float inverseCosine = 1.0 / cosineAtStart;
+            const float rayleighTopRemaining =
+                max(0.0, atmosphereTopInScaleHeights - sampleAltitudeMeters * inverseRayleighScaleHeight);
+            const float rayleighColumn = evaluateFiniteTopChapmanSlantColumn(
+                rayleighDensity, rayleighTopBoundaryDensity, rayleighTopRemaining, inverseCosine,
+                inverseRadiusInRayleighScaleHeights, tangentSquared
+            );
+            float mieColumn = 0.0;
+            if (includeMieColumn) {
+                const float inverseRadiusInMieScaleHeights = inverseRadiusInRayleighScaleHeights * safeMieRatio;
+                const float mieEpsilon = tangentSquared * inverseRadiusInMieScaleHeights;
+                // safeMieRatio <= 0.55 => mieTopInScaleHeights >= 21.8 (exp(-21.8) < 3.4e-10), so the upper-boundary
+                // tail vanishes to float32 precision while preserving exact 2nd-order spherical curvature.
+                mieColumn = max(
+                    0.0,
+                    mieDensity * inverseCosine *
+                        (1.0 - mieEpsilon + 3.0 * mieEpsilon * (mieEpsilon + inverseRadiusInMieScaleHeights))
+                );
+            }
+            steepColumns = float2(rayleighColumn, mieColumn);
             if (steepRayWeight >= 1.0) {
-                return visibleSolarFraction *
-                    exp(-(physicalRayleigh * steepColumns.x + physicalMieAndAbsorption * steepColumns.y +
-                          float3(fogOpticalDepth, fogOpticalDepth, fogOpticalDepth)));
+                return float4(steepColumns.x, steepColumns.y, fogOpticalDepth, visibleSolarFraction);
             }
         }
     }
@@ -134,7 +164,28 @@ float3 atmosphericShellSunTransmittance(
         );
     }
     const float2 finalColumns = lerp(normalizedColumns, steepColumns, steepRayWeight);
-    return visibleSolarFraction *
-        exp(-(physicalRayleigh * finalColumns.x + physicalMieAndAbsorption * finalColumns.y +
-              float3(fogOpticalDepth, fogOpticalDepth, fogOpticalDepth)));
+    return float4(finalColumns.x, finalColumns.y, fogOpticalDepth, visibleSolarFraction);
+}
+
+float3 atmosphericShellSunTransmittance(
+    float3 samplePositionMeters, float sampleRadiusSquared, float rayleighDensity, float mieDensity,
+    float3 sunDirectionUnit, float solarAngularRadiusRadians, float planetRadiusMeters, float atmosphereRadiusMeters,
+    float densityScaleHeightMeters, float mieScaleHeightRatio, float3 physicalRayleigh, float3 physicalMieAndAbsorption,
+    bool applyHorizonDiscMask = true, float groundFogExtinctionPerMeter = 0.0, float groundFogScaleHeightMeters = 1200.0
+) {
+    const bool includeMieColumn =
+        max(physicalMieAndAbsorption.x, max(physicalMieAndAbsorption.y, physicalMieAndAbsorption.z)) > 1.0e-7;
+    const float4 columnsAndVisibility = integrateAtmosphericSunColumns(
+        samplePositionMeters, sampleRadiusSquared, rayleighDensity, mieDensity, sunDirectionUnit,
+        solarAngularRadiusRadians, planetRadiusMeters, atmosphereRadiusMeters, densityScaleHeightMeters,
+        mieScaleHeightRatio, includeMieColumn, applyHorizonDiscMask, groundFogExtinctionPerMeter,
+        groundFogScaleHeightMeters
+    );
+    if (columnsAndVisibility.w <= 0.0) {
+        return float3(0.0, 0.0, 0.0);
+    }
+    return columnsAndVisibility.w * evaluateSpectralSolarTransmittanceRgb(
+        columnsAndVisibility.x, columnsAndVisibility.y, columnsAndVisibility.z, physicalRayleigh.y,
+        physicalMieAndAbsorption
+    );
 }

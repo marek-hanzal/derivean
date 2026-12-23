@@ -111,9 +111,8 @@ float3 evaluateSolarReflectedIrradiance(float3 geometricNormal, float3 shadingNo
             : 1.0;
         const float solarZenithCosine = clamp(dot(geometricNormal, sunDirection), -1.0, 1.0);
         const float solarElevationFactor = smoothstep(-0.14, 0.22, solarZenithCosine) * eclipseVisibility;
-        const float3 surfaceTransportAbove = evaluateAtmosphericTransportColumn(unpackedOptics, 1.0, 1.0, 1.0);
-        const float3 topDownPenetration = evaluateAtmosphericTopDownPenetration(
-            surfaceTransportAbove, unpackedOptics.multiScatterWeight, max(solarZenithCosine, 0.0)
+        const float3 topDownPenetration = evaluateSpectralAtmosphericTopDownPenetrationRgb(
+            unpackedOptics, 1.0, 1.0, 1.0, max(solarZenithCosine, 0.0)
         );
         const float3 denseTwilightWarmth =
             evaluateDenseTwilightWarmth(solarZenithCosine, unpackedOptics.multiScatterWeight);

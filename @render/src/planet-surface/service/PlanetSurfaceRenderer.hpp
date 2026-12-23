@@ -157,8 +157,10 @@ class PlanetSurfaceRenderer {
     SDL_GPUTextureFormat swapchainFormat_ = SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;
     SDL_GPUGraphicsPipeline* surfacePipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* skyPipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* vacuumSkyPipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* sdrSurfacePipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* sdrSkyPipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* sdrVacuumSkyPipeline_ = nullptr;
     SDL_GPUBuffer* indices_ = nullptr;
     HdrBloomPostProcess hdrBloom_{};
     DynamicSurfaceVoxelRenderer dynamicVoxelRenderer_{};

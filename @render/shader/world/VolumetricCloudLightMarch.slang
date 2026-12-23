@@ -33,13 +33,10 @@ VolumetricCloudLightingContext prepareVolumetricCloudLightingContext(
     const float3 midpointUnitDirection = midpointPosition / max(midpointRadiusMeters, 1.0);
     const float midpointSolarZenith = dot(midpointUnitDirection, sunDirectionUnit);
     const float midpointAltitudeMeters = max(0.0, midpointRadiusMeters - planetRadiusMeters);
-    const float3 cloudTransportAbove = evaluateAtmosphericTransportColumn(
+    context.cloudTopDownPenetration = evaluateSpectralAtmosphericTopDownPenetrationRgb(
         unpackedOptics, exp(-midpointAltitudeMeters * inverseScaleHeight),
         exp(-midpointAltitudeMeters * inverseMieScaleHeight),
-        exp(-midpointAltitudeMeters / unpackedOptics.groundFogScaleHeightMeters)
-    );
-    context.cloudTopDownPenetration = evaluateAtmosphericTopDownPenetration(
-        cloudTransportAbove, unpackedOptics.multiScatterWeight, max(midpointSolarZenith, 0.0)
+        exp(-midpointAltitudeMeters / unpackedOptics.groundFogScaleHeightMeters), max(midpointSolarZenith, 0.0)
     );
 
     const float cosineScatteringAngle = clamp(dot(viewDirectionUnit, sunDirectionUnit), -1.0, 1.0);

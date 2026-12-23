@@ -24,6 +24,6 @@ struct alignas(16) VolumetricPlumeFrameUniforms {
     AtmosphericOpticalUniforms atmosphericOptics{};
 };
 
-static_assert(sizeof(VolumetricPlumeFrameUniforms) == 352U);
+static_assert(sizeof(VolumetricPlumeFrameUniforms) == 384U);
 
 } // namespace derivean::render::world

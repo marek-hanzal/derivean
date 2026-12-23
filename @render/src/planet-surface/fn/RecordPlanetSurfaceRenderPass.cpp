@@ -142,9 +142,15 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         inputs.dynamicVoxelRenderer->draw(renderPass, inputs.commandBuffer, surfaceUniforms, useLinearHdrPipeline);
     }
 
-    SDL_BindGPUGraphicsPipeline(renderPass, useLinearHdrPipeline ? inputs.skyPipeline : inputs.sdrSkyPipeline);
+    const bool hasAtmosphere = skyUniforms.atmosphericShellParameters.x > 0.0f;
+    SDL_GPUGraphicsPipeline* selectedSkyPipeline =
+        hasAtmosphere ? (useLinearHdrPipeline ? inputs.skyPipeline : inputs.sdrSkyPipeline)
+                      : (useLinearHdrPipeline ? inputs.vacuumSkyPipeline : inputs.sdrVacuumSkyPipeline);
+    SDL_BindGPUGraphicsPipeline(renderPass, selectedSkyPipeline);
     inputs.skyTextures->bind(renderPass);
-    inputs.volumetricCloudNoise->bind(renderPass, 3U);
+    if (hasAtmosphere) {
+        inputs.volumetricCloudNoise->bind(renderPass, 3U);
+    }
     SDL_PushGPUVertexUniformData(inputs.commandBuffer, 0U, &skyUniforms, sizeof(skyUniforms));
     SDL_PushGPUFragmentUniformData(inputs.commandBuffer, 0U, &skyUniforms, sizeof(skyUniforms));
     SDL_DrawGPUPrimitives(renderPass, 3U, 1U, 0U, 0U);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "world/fn/SpectralRayleighOptics.hpp"
 #include "world/schema/AtmosphericOpticalUniforms.hpp"
 
 #include <algorithm>
@@ -19,6 +20,21 @@ namespace detail {
     }
     const double normalized = std::clamp((value - edgeZero) / (edgeOne - edgeZero), 0.0, 1.0);
     return normalized * normalized * (3.0 - 2.0 * normalized);
+}
+
+[[nodiscard]] inline double evaluateFiniteTopChapmanSlantColumn(double sampleDensity, double topBoundaryDensity,
+                                                                double remainingScaleHeights,
+                                                                double inverseCosineZenith,
+                                                                double inverseRadiusInScaleHeights,
+                                                                double tangentSquared) noexcept {
+    const double epsilon = tangentSquared * inverseRadiusInScaleHeights;
+    const double moment0 = std::max(0.0, sampleDensity - topBoundaryDensity);
+    const double moment1 = std::max(0.0, sampleDensity - (1.0 + remainingScaleHeights) * topBoundaryDensity);
+    const double moment2 = std::max(
+        0.0, 2.0 * sampleDensity - (2.0 + 2.0 * remainingScaleHeights + remainingScaleHeights * remainingScaleHeights) *
+                                       topBoundaryDensity);
+    return std::max(0.0, inverseCosineZenith * (moment0 - epsilon * moment1 +
+                                                1.5 * epsilon * (epsilon + inverseRadiusInScaleHeights) * moment2));
 }
 
 [[nodiscard]] inline glm::dvec3 integrateSurfaceAtmosphericHalfColumnTriple(
@@ -133,30 +149,45 @@ namespace detail {
     glm::dvec3 steepColumns{0.0, 0.0, 0.0};
     if (solarProjectionMeters > 0.0 && exitMeters > solarProjectionMeters) {
         const double cosineAtStart = solarProjectionMeters / sampleRadiusMeters;
-        const double cosineAtExit = exitMeters / atmosphereRadiusMeters;
-        const double relativeCosineChange = 1.0 - cosineAtStart / std::max(cosineAtExit, cosineAtStart);
-        steepRayWeight = 1.0 - detail::smoothSolarStep(0.01, 0.02, relativeCosineChange);
+        const double cosineSquared = std::max(cosineAtStart * cosineAtStart, 1.0e-6);
+        const double tangentSquared = std::max(0.0, 1.0 - cosineSquared) / cosineSquared;
+        const double inverseRadiusInRayleighScaleHeights = safeScaleHeightMeters / sampleRadiusMeters;
+        const double chapmanEpsilon = tangentSquared * inverseRadiusInRayleighScaleHeights;
+        steepRayWeight = 1.0 - detail::smoothSolarStep(0.020, 0.035, chapmanEpsilon);
         if (steepRayWeight > 0.0) {
-            const double secantMean = 0.5 * (1.0 / cosineAtStart + 1.0 / cosineAtExit);
-            const double verticalRayleighColumn =
-                std::max(0.0, rayleighDensity - std::exp(-atmosphereTopInScaleHeights));
-            const double verticalMieColumn =
-                includeMieColumn
-                    ? std::max(0.0, mieDensity - std::exp(-atmosphereTopInScaleHeights / mieScaleHeightRatio))
-                    : 0.0;
-            const double verticalFogColumn =
-                includeFogColumn ? std::max(0.0, fogDensity - std::exp(-atmosphereTopInScaleHeights *
-                                                                       safeScaleHeightMeters * inverseFogScaleHeight))
-                                 : 0.0;
-            steepColumns = {verticalRayleighColumn * secantMean, verticalMieColumn * secantMean,
-                            verticalFogColumn * secantMean};
+            const double inverseCosine = 1.0 / cosineAtStart;
+            const double rayleighTopRemaining =
+                std::max(0.0, atmosphereTopInScaleHeights - surfaceAltitudeMeters * inverseRayleighScaleHeight);
+            const double rayleighColumn = detail::evaluateFiniteTopChapmanSlantColumn(
+                rayleighDensity, std::exp(-atmosphereTopInScaleHeights), rayleighTopRemaining, inverseCosine,
+                inverseRadiusInRayleighScaleHeights, tangentSquared);
+            double mieColumn = 0.0;
+            if (includeMieColumn) {
+                const double mieTopInScaleHeights = atmosphereTopInScaleHeights / mieScaleHeightRatio;
+                const double mieTopRemaining =
+                    std::max(0.0, mieTopInScaleHeights - surfaceAltitudeMeters * inverseMieScaleHeight);
+                mieColumn = detail::evaluateFiniteTopChapmanSlantColumn(
+                    mieDensity, std::exp(-mieTopInScaleHeights), mieTopRemaining, inverseCosine,
+                    inverseRadiusInRayleighScaleHeights * mieScaleHeightRatio, tangentSquared);
+            }
+            double fogColumn = 0.0;
+            if (includeFogColumn) {
+                const double fogTopInScaleHeights =
+                    atmosphereTopInScaleHeights * safeScaleHeightMeters * inverseFogScaleHeight;
+                const double fogTopRemaining =
+                    std::max(0.0, fogTopInScaleHeights - surfaceAltitudeMeters * inverseFogScaleHeight);
+                fogColumn = detail::evaluateFiniteTopChapmanSlantColumn(
+                    fogDensity, std::exp(-fogTopInScaleHeights), fogTopRemaining, inverseCosine,
+                    groundFogScaleHeightMeters / sampleRadiusMeters, tangentSquared);
+            }
+            steepColumns = {rayleighColumn, mieColumn, fogColumn};
             if (steepRayWeight >= 1.0) {
-                const glm::dvec3 opticalDepth = physicalRayleigh * steepColumns.x +
-                                                physicalMieAndAbsorption * steepColumns.y +
-                                                glm::dvec3{groundFogVerticalOpticalDepth * steepColumns.z};
-                return {static_cast<float>(visibleSolarFraction * std::exp(-opticalDepth.x)),
-                        static_cast<float>(visibleSolarFraction * std::exp(-opticalDepth.y)),
-                        static_cast<float>(visibleSolarFraction * std::exp(-opticalDepth.z)), 0.0f};
+                const glm::dvec3 spectralTransmittance = evaluateSpectralDirectSolarTransmittanceRgb(
+                    steepColumns.x, steepColumns.y, groundFogVerticalOpticalDepth * steepColumns.z, physicalRayleigh.y,
+                    physicalMieAndAbsorption);
+                return {static_cast<float>(visibleSolarFraction * spectralTransmittance.x),
+                        static_cast<float>(visibleSolarFraction * spectralTransmittance.y),
+                        static_cast<float>(visibleSolarFraction * spectralTransmittance.z), 0.0f};
             }
         }
     }
@@ -171,11 +202,12 @@ namespace detail {
             inverseMieScaleHeight, inverseFogScaleHeight, includeMieColumn, includeFogColumn);
     }
     const glm::dvec3 finalColumns = normalizedColumns + (steepColumns - normalizedColumns) * steepRayWeight;
-    const glm::dvec3 opticalDepth = physicalRayleigh * finalColumns.x + physicalMieAndAbsorption * finalColumns.y +
-                                    glm::dvec3{groundFogVerticalOpticalDepth * finalColumns.z};
-    return {static_cast<float>(visibleSolarFraction * std::exp(-opticalDepth.x)),
-            static_cast<float>(visibleSolarFraction * std::exp(-opticalDepth.y)),
-            static_cast<float>(visibleSolarFraction * std::exp(-opticalDepth.z)), 0.0f};
+    const glm::dvec3 spectralTransmittance = evaluateSpectralDirectSolarTransmittanceRgb(
+        finalColumns.x, finalColumns.y, groundFogVerticalOpticalDepth * finalColumns.z, physicalRayleigh.y,
+        physicalMieAndAbsorption);
+    return {static_cast<float>(visibleSolarFraction * spectralTransmittance.x),
+            static_cast<float>(visibleSolarFraction * spectralTransmittance.y),
+            static_cast<float>(visibleSolarFraction * spectralTransmittance.z), 0.0f};
 }
 
 } // namespace derivean::render::world

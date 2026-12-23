@@ -1,6 +1,4 @@
-#include "planet-surface/PlanetSurfaceUniforms.slang"
-#include "space-sky/EvaluateSpaceSky.slang"
-#include "world/CameraDisplayTransform.slang"
+#include "planet-surface/PlanetSurfaceSkyOutput.slang"
 #include "world/HighCirrusCloudSheet.slang"
 #include "world/SkyAtmosphericShell.slang"
 #include "world/VolumetricCloudShell.slang"
@@ -18,23 +16,7 @@ ConstantBuffer<PlanetSurfaceSkyUniforms> uniforms;
 float4 fragmentMain(PlanetSurfaceSkyVertexOutput input) : SV_Target {
     const float3 rightRayStep = ddx(input.worldRay);
     const float3 downRayStep = ddy(input.worldRay);
-    const float3 observerPositionMeters = uniforms.observerPositionMeters.xyz;
-    const float planetRadiusMeters = uniforms.atmosphericShellParameters.z;
-    const float3 viewDirectionUnit = normalize(input.worldRay);
-    const PlanetaryRayFrame rayFrame = buildPlanetaryRayFrame(observerPositionMeters, viewDirectionUnit);
-    const float3 observerUpDirection = rayFrame.observerRadiusMeters > 0.0
-        ? (observerPositionMeters / rayFrame.observerRadiusMeters)
-        : float3(0.0);
-    const float requestedOccluderRadiusMeters =
-        uniforms.observerPositionMeters.w > 0.0 ? uniforms.observerPositionMeters.w : planetRadiusMeters;
-    const float effectiveOccluderRadiusMeters =
-        evaluateEffectiveSolidOccluderRadius(requestedOccluderRadiusMeters, rayFrame.observerRadiusMeters);
-    const bool occludedBySolidPlanet = (rayFrame.observerProjectionMeters < 0.0) &&
-        (rayFrame.impactDistanceSquared < effectiveOccluderRadiusMeters * effectiveOccluderRadiusMeters);
-    const float sunHeightAboveHorizonRadians = evaluateSunHeightAbovePlanetLimbRadians(
-        observerPositionMeters,
-        planetRadiusMeters,
-        uniforms.layout.sunDirectionAndIrradianceScale.xyz);
+    const PlanetSurfaceSkyRayContext rayContext = buildPlanetSurfaceSkyRayContext(uniforms, input.worldRay);
 
     const float atmospherePressureScale = uniforms.atmosphericShellParameters.x;
     float3 totalTransmittance = float3(1.0, 1.0, 1.0);
@@ -48,23 +30,25 @@ float4 fragmentMain(PlanetSurfaceSkyVertexOutput input) : SV_Target {
 
         const VolumetricCloudSample cloudSample = evaluateVolumetricCloudDeck3D(
             volumetricCloudShapeTexture, volumetricCloudDetailTexture,
-            viewDirectionUnit, sunDirectionUnit, solarLuminosityScale,
+            rayContext.viewDirectionUnit, sunDirectionUnit, solarLuminosityScale,
             uniforms.layout.moonDirectionAndAngularRadius.xyz, uniforms.worldRight.w,
-            observerPositionMeters, planetRadiusMeters, densityScaleHeightMeters, solarAngularRadiusRadians,
-            uniforms.atmosphericOptics, input.clipPosition.xy, uniforms.layout.eclipseGeometry, enableLunarEclipse
+            rayContext.observerPositionMeters, rayContext.planetRadiusMeters, densityScaleHeightMeters,
+            solarAngularRadiusRadians, uniforms.atmosphericOptics, input.clipPosition.xy,
+            uniforms.layout.eclipseGeometry, enableLunarEclipse
         );
         const HighCirrusDualCrossingSample cirrusSample = evaluateHighCirrusCloudSheet(
-            viewDirectionUnit, sunDirectionUnit, solarLuminosityScale, observerPositionMeters, planetRadiusMeters,
-            densityScaleHeightMeters, solarAngularRadiusRadians, uniforms.atmosphericOptics,
-            uniforms.layout.eclipseGeometry, enableLunarEclipse
+            rayContext.viewDirectionUnit, sunDirectionUnit, solarLuminosityScale, rayContext.observerPositionMeters,
+            rayContext.planetRadiusMeters, densityScaleHeightMeters, solarAngularRadiusRadians,
+            uniforms.atmosphericOptics, uniforms.layout.eclipseGeometry, enableLunarEclipse
         );
 
         // Three-layer distance-ordered in-place compositing keeps atmospheric quadrature identical across clear-sky,
         // cumulus-edge, near-cirrus, and far-cirrus pixels with exact intervening air attenuation.
         totalInscatter = evaluateAtmosphericShellRadiance(
-            viewDirectionUnit, sunDirectionUnit, solarLuminosityScale, observerPositionMeters, planetRadiusMeters,
-            densityScaleHeightMeters, atmospherePressureScale, solarAngularRadiusRadians, uniforms.atmosphericOptics,
-            totalTransmittance, -1.0, uniforms.layout.eclipseGeometry, enableLunarEclipse, true,
+            rayContext.viewDirectionUnit, sunDirectionUnit, solarLuminosityScale, rayContext.observerPositionMeters,
+            rayContext.planetRadiusMeters, densityScaleHeightMeters, atmospherePressureScale,
+            solarAngularRadiusRadians, uniforms.atmosphericOptics, totalTransmittance, -1.0,
+            uniforms.layout.eclipseGeometry, enableLunarEclipse, true,
             cloudSample.hitCloudDeck ? cloudSample.radiance : float3(0.0, 0.0, 0.0),
             cloudSample.hitCloudDeck ? cloudSample.transmittance : 1.0,
             cloudSample.hitCloudDeck ? cloudSample.meanHitDistanceMeters : -1.0,
@@ -74,7 +58,7 @@ float4 fragmentMain(PlanetSurfaceSkyVertexOutput input) : SV_Target {
             cirrusSample.farCrossing.hitCloudDeck ? cirrusSample.farCrossing.radiance : float3(0.0, 0.0, 0.0),
             cirrusSample.farCrossing.hitCloudDeck ? cirrusSample.farCrossing.transmittance : 1.0,
             cirrusSample.farCrossing.hitCloudDeck ? cirrusSample.farCrossing.meanHitDistanceMeters : -1.0,
-            requestedOccluderRadiusMeters
+            rayContext.requestedOccluderRadiusMeters
         );
     }
 
@@ -83,7 +67,7 @@ float4 fragmentMain(PlanetSurfaceSkyVertexOutput input) : SV_Target {
     // through nautical/civil twilight [0.0015, 0.012].
     const float maximumTransmittance = max(totalTransmittance.x, max(totalTransmittance.y, totalTransmittance.z));
     float3 spaceSkyRadiance = float3(0.0, 0.0, 0.0);
-    if (!occludedBySolidPlanet && maximumTransmittance >= 1.0e-7) {
+    if (!rayContext.occludedBySolidPlanet && maximumTransmittance >= 1.0e-7) {
         const float skyInscatterLuminance = dot(totalInscatter, float3(0.2126, 0.7152, 0.0722));
         const float starVisibility = atmospherePressureScale > 0.0
             ? (1.0 - smoothstep(0.0015, 0.012, skyInscatterLuminance))
@@ -91,20 +75,14 @@ float4 fragmentMain(PlanetSurfaceSkyVertexOutput input) : SV_Target {
         if (starVisibility <= 0.0) {
             spaceSkyRadiance = evaluateDaytimeSunAndMoonSky(
                 input.worldRay, rightRayStep, downRayStep, uniforms.layout,
-                sunHeightAboveHorizonRadians, observerUpDirection);
+                rayContext.sunHeightAboveHorizonRadians, rayContext.observerUpDirection);
         } else {
             spaceSkyRadiance = evaluateSpaceSky(
                 input.worldRay, rightRayStep, downRayStep, uniforms.layout,
-                sunHeightAboveHorizonRadians, observerUpDirection, starVisibility);
+                rayContext.sunHeightAboveHorizonRadians, rayContext.observerUpDirection, starVisibility);
         }
     }
 
     const float3 radiance = spaceSkyRadiance * totalTransmittance + totalInscatter;
-    if (uniforms.atmosphericShellParameters.w > 0.5) {
-        const float3 exposedRadiance =
-            max(radiance * uniforms.worldLookAndExposure.w, float3(0.0, 0.0, 0.0));
-        return float4(min(exposedRadiance, float3(65000.0, 65000.0, 65000.0)), 1.0);
-    }
-    return float4(encodeLinearToDitheredSrgb(
-        applyAgxToneMapping(radiance, uniforms.worldLookAndExposure.w), input.clipPosition.xy), 1.0);
+    return resolvePlanetSurfaceSkyDisplayOutput(radiance, uniforms, input.clipPosition.xy);
 }

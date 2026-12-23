@@ -24,6 +24,6 @@ struct alignas(16) SurfaceClipmapBakeUniforms {
     AtmosphericOpticalUniforms atmosphericOptics{};
 };
 
-static_assert(sizeof(SurfaceClipmapBakeUniforms) == 352U, "Keep SurfaceClipmapBakeUniforms 16-byte aligned");
+static_assert(sizeof(SurfaceClipmapBakeUniforms) == 384U, "Keep SurfaceClipmapBakeUniforms 16-byte aligned");
 
 } // namespace derivean::render::world

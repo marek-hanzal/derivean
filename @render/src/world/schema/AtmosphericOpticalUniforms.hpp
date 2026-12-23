@@ -4,14 +4,14 @@
 
 namespace derivean::render::world {
 
-// Matches AtmosphericOpticalUniforms in AtmosphericOpticalUniforms.slang byte-for-byte (144 bytes).
+// Matches AtmosphericOpticalUniforms in AtmosphericOpticalUniforms.slang byte-for-byte (176 bytes).
 // Carries composition-driven Rayleigh/Mie/absorption optical depths, multiple-scattering tint, lower-boundary Planck
-// thermal radiance, height-stratified volumetric ground fog, authoritative H2O / silicate volumetric cloud decks, and
-// freezing-tropopause high-altitude ice cirrus sheets computed strictly from PlanetColumns::atmosphere and mean
-// surface temperature (Sneep & Ubachs 2005; Bruneton & Neyret 2008; Hillaire 2020; Chandrasekhar 1960; Schneider &
-// Vos 2015).
+// thermal radiance (linear RGB and 6-band full-spectrum D65-relative CIE 1931 spectrum), height-stratified volumetric
+// ground fog, authoritative H2O / silicate volumetric cloud decks, and freezing-tropopause high-altitude ice cirrus
+// sheets computed strictly from PlanetColumns::atmosphere and mean surface temperature (Sneep & Ubachs 2005; Bruneton &
+// Neyret 2008; Hillaire 2020; Chandrasekhar 1960; Schneider & Vos 2015; ISO/CIE 11664-2:2022).
 struct alignas(16) AtmosphericOpticalUniforms {
-    // xyz: vertical Rayleigh optical depth RGB (pressure & composition scaled), w: Mie phase asymmetry g.
+    // xyz: vertical Rayleigh optical depth RGB (y == 550 nm reference tau_R), w: Mie phase asymmetry g.
     glm::vec4 rayleighOpticalDepthAndMieAsymmetry{0.0f, 0.0f, 0.0f, 0.74f};
     // xyz: upper-atmosphere vertical Mie optical depth RGB (partitioned from ground fog), w: multi-scattering weight
     // [0, 1].
@@ -32,8 +32,11 @@ struct alignas(16) AtmosphericOpticalUniforms {
     glm::vec4 cloudAlbedoAndPhaseAsymmetry{0.96f, 0.98f, 1.00f, 0.76f};
     // x: high ice-cirrus altitude [m], y: normal optical depth peak, z: coverage [0, 1], w: forward phase asymmetry g.
     glm::vec4 highCirrusAltitudeOpticalDepthCoverageAndAsymmetry{0.0f, 0.0f, 0.0f, 0.78f};
+    // D65-relative Planck thermal radiance across short (410, 450, 490, 530 nm) and long (570, 610, 650, 690 nm) bands.
+    glm::vec4 lowerBoundaryThermalSpectralShort{0.0f, 0.0f, 0.0f, 0.0f};
+    glm::vec4 lowerBoundaryThermalSpectralLong{0.0f, 0.0f, 0.0f, 0.0f};
 };
 
-static_assert(sizeof(AtmosphericOpticalUniforms) == 144U);
+static_assert(sizeof(AtmosphericOpticalUniforms) == 176U);
 
 } // namespace derivean::render::world

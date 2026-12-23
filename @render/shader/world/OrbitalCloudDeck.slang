@@ -59,10 +59,8 @@ OrbitalCloudDeckSample evaluateOrbitalGlobeCloudDeck(
               unpackedOptics.groundFogScaleHeightMeters)
         : float3(0.0, 0.0, 0.0);
 
-    const float3 cloudTransportAbove =
-        evaluateAtmosphericTransportColumn(unpackedOptics, cloudRayleighDensity, cloudMieDensity, cloudFogDensity);
-    const float3 cloudTopDownPenetration = evaluateAtmosphericTopDownPenetration(
-        cloudTransportAbove, unpackedOptics.multiScatterWeight, max(sunZenith, 0.0)
+    const float3 cloudTopDownPenetration = evaluateSpectralAtmosphericTopDownPenetrationRgb(
+        unpackedOptics, cloudRayleighDensity, cloudMieDensity, cloudFogDensity, max(sunZenith, 0.0)
     );
     const float3 cloudAlbedo = max(optics.cloudAlbedoAndPhaseAsymmetry.xyz, float3(0.0, 0.0, 0.0));
     const float diffuseVisibility = smoothstep(-0.14, 0.22, sunZenith) * eclipseVisibility;
@@ -103,24 +101,26 @@ float3 compositeOrbitalCloudsIntoAtmosphere(
         viewZenithCosine * viewZenithCosine +
         (2.0 * mieScaleHeightMeters) / (atmosphericPi * safePlanetRadiusMeters)
     );
-    const float3 estimatedRayleighOpticalDepth = unpackedOptics.physicalRayleigh * rayleighChapmanAirmass;
-    const float3 estimatedMieOpticalDepth = unpackedOptics.physicalMieAndAbsorption * mieChapmanAirmass;
+    const float3 transmittanceAboveCloudAnalytic = evaluateSpectralPositiveTransmittanceRgb(
+        rayleighChapmanAirmass * aboveCloudRayleighFraction, mieChapmanAirmass * aboveCloudMieFraction, 0.0,
+        unpackedOptics.rayleighOpticalDepth550, unpackedOptics.physicalMieAndAbsorption
+    );
+    const float3 totalColumnTransmittanceAnalytic = evaluateSpectralPositiveTransmittanceRgb(
+        rayleighChapmanAirmass, mieChapmanAirmass, 0.0, unpackedOptics.rayleighOpticalDepth550,
+        unpackedOptics.physicalMieAndAbsorption
+    );
     const float3 estimatedTotalOpticalDepth =
-        max(estimatedRayleighOpticalDepth + estimatedMieOpticalDepth, float3(1.0e-12, 1.0e-12, 1.0e-12));
-    const float3 aboveCloudOpticalFraction =
-        (estimatedRayleighOpticalDepth * aboveCloudRayleighFraction +
-         estimatedMieOpticalDepth * aboveCloudMieFraction) / estimatedTotalOpticalDepth;
+        max(-log(max(totalColumnTransmittanceAnalytic, float3(1.0e-12))), float3(1.0e-12));
     const float3 opticalDepthAboveCloudAnalytic =
-        estimatedRayleighOpticalDepth * aboveCloudRayleighFraction +
-        estimatedMieOpticalDepth * aboveCloudMieFraction;
+        -log(max(transmittanceAboveCloudAnalytic, float3(1.0e-12)));
+    const float3 aboveCloudOpticalFraction = saturate(opticalDepthAboveCloudAnalytic / estimatedTotalOpticalDepth);
     const float3 opticalDepthAboveCloudRaymarched =
         -log(max(atmosphereTransmittance, float3(1.0e-12, 1.0e-12, 1.0e-12))) * aboveCloudOpticalFraction;
     const float3 raymarchTrustWeight = smoothstep(
         float3(1.0e-10, 1.0e-10, 1.0e-10), float3(1.0e-6, 1.0e-6, 1.0e-6), atmosphereTransmittance
     );
-    const float3 opticalDepthAboveCloud =
-        lerp(opticalDepthAboveCloudAnalytic, opticalDepthAboveCloudRaymarched, raymarchTrustWeight);
-    const float3 transmittanceAboveCloud = exp(-opticalDepthAboveCloud);
+    const float3 transmittanceAboveCloud =
+        lerp(transmittanceAboveCloudAnalytic, exp(-opticalDepthAboveCloudRaymarched), raymarchTrustWeight);
 
     const float3 totalScatterOpacity = float3(1.0, 1.0, 1.0) - atmosphereTransmittance;
     const float3 aboveCloudScatterOpacity = float3(1.0, 1.0, 1.0) - transmittanceAboveCloud;

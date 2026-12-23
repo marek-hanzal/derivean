@@ -37,6 +37,8 @@
 #include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "world/fn/ComputeAtmosphericOpticalUniforms.hpp"
 #include "world/fn/ComputeSurfaceDirectSunTransmittance.hpp"
+#include "world/fn/PhysicalCameraExposure.hpp"
+#include "world/fn/SpectralRayleighOptics.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>
@@ -332,6 +334,12 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                                                                   relief, daySunLayout, vacuumState, vacuumOptics);
             const auto modernSky = renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, explorer,
                                                                   relief, daySunLayout, modernEarthState, modernOptics);
+            auto clearModernDayOptics = modernOptics;
+            clearModernDayOptics.cloudDeckAltitudeCoverageAndExtinction.z = 0.0f;
+            clearModernDayOptics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry.z = 0.0f;
+            const auto clearModernSky =
+                renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, explorer, relief, daySunLayout,
+                                               modernEarthState, clearModernDayOptics);
             const auto eclipsedModernSky =
                 renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, explorer, relief,
                                                eclipseSunLayout, modernEarthState, modernOptics);
@@ -393,6 +401,37 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
             const auto hadeanFlightHorizonFrame =
                 renderSurfaceSkyWithAtmosphere(headless, surfaceRenderer, skyTextures, hadeanFlightHorizonExplorer,
                                                brightRelief, daySunLayout, hadeanSteamState, hadeanOptics);
+            // Dense 56-bar mid-distance (~1.5-3.5 km) dark-crust aerial perspective regression probes:
+            // under 3-channel (680/550/440 nm) RGB Rayleigh optics, 56-bar CO2/magma-ocean paths aliased into a
+            // greenish/olive-teal band (G/R ~ 0.71 on 2405 K magma ocean dark basalt slabs and G/R ~ 1.15-1.30 on
+            // sunlit 56-bar CO2). Full-spectrum 6-band CIE 1931 Rayleigh optics must preserve warm amber/ochre hues.
+            // Pair the 2405 K magma probe with foreground incandescent magma cracks (< 400 m) so physical auto-exposure
+            // meters the authentic Year-0 magma-ocean range (~-4.3 EV) while rows 103..107 view pure chilled 285 K
+            // dark basalt slabs at 1.5-3.5 km distance.
+            const auto midDistanceHorizonExplorer = makeTestSurfaceExplorer(true, 45.0, 0.0, 0.0);
+            const auto darkBasaltRelief = buildSyntheticSurfaceRelief(
+                midDistanceHorizonExplorer, planetRadiusMeters, 2.0, 32U, 1U,
+                [](double, double, double& elevation, float& temperature, glm::vec3& albedo) {
+                    elevation = 0.0;
+                    temperature = 285.0f;
+                    albedo = {0.06f, 0.06f, 0.06f};
+                });
+            const auto magmaCrackedForegroundRelief = buildSyntheticSurfaceRelief(
+                midDistanceHorizonExplorer, planetRadiusMeters, 40.0, 32U, 1U,
+                [](double eastMeters, double southMeters, double& elevation, float& temperature, glm::vec3& albedo) {
+                    elevation = 0.0;
+                    const double horizontalDistanceMeters = std::hypot(eastMeters, southMeters);
+                    const bool foregroundCrack = horizontalDistanceMeters < 400.0 &&
+                                                 (std::fmod(std::abs(eastMeters) + std::abs(southMeters), 80.0) < 25.0);
+                    temperature = foregroundCrack ? 2405.0f : 285.0f;
+                    albedo = {0.06f, 0.06f, 0.06f};
+                });
+            const auto magmaMidDistanceFrame = renderSurfaceSkyWithAtmosphere(
+                headless, surfaceRenderer, skyTextures, midDistanceHorizonExplorer, magmaCrackedForegroundRelief,
+                nightSunLayout, magmaOcean2405KelvinState, magmaOcean2405KelvinOptics);
+            const auto carbonDioxideMidDistanceFrame = renderSurfaceSkyWithAtmosphere(
+                headless, surfaceRenderer, skyTextures, midDistanceHorizonExplorer, darkBasaltRelief, daySunLayout,
+                particleFreeCarbonDioxideState, pureCarbonDioxideOptics);
 
             const auto vacuumGlobe = renderOrbitalGlobeWithAtmosphere(
                 headless, globePipeline, skyTextures, globeBuffers, orbitalSunLayout, vacuumState, vacuumOptics);
@@ -862,10 +901,11 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
             const glm::vec4 cpuDegenerateSunTransmittance = render::world::computeSurfaceDirectSunTransmittanceRgb(
                 {0.0, planetRadiusMeters, 0.0}, {0.0, 0.0, 0.0}, planetRadiusMeters, 8500.0, 1.0f, 0.0, modernOptics);
 
-            if (vacuumSky && modernSky && eclipsedModernSky && pureCarbonDioxideSky && pureCarbonDioxideHorizonSky &&
-                pureCarbonDioxideZenithSky && hadeanSky && magmaOceanDaySky && magmaOceanNightSky &&
-                magmaOceanFloodlightSky && silicateSky && highAltitudeModernTerrain && hadeanBelowTopTerrain &&
-                hadeanAboveTopTerrain && hadeanHorizonFrame && hadeanFlightHorizonFrame && vacuumGlobe && modernGlobe &&
+            if (vacuumSky && modernSky && clearModernSky && eclipsedModernSky && pureCarbonDioxideSky &&
+                pureCarbonDioxideHorizonSky && pureCarbonDioxideZenithSky && hadeanSky && magmaOceanDaySky &&
+                magmaOceanNightSky && magmaOceanFloodlightSky && silicateSky && highAltitudeModernTerrain &&
+                hadeanBelowTopTerrain && hadeanAboveTopTerrain && hadeanHorizonFrame && hadeanFlightHorizonFrame &&
+                magmaMidDistanceFrame && carbonDioxideMidDistanceFrame && vacuumGlobe && modernGlobe &&
                 modernBrightGlobe && hadeanGlobe && vacuumFlatSurface && pureCarbonDioxideFlatSurface &&
                 flatUmbraSurface && backSlopeUmbraSurface && boundaryVacuumTerrain && boundaryModernTerrain &&
                 fullUmbraModernTerrain && sunsetModernTerrain && sunsetHorizonFrame && sunsetPitchZeroFrame &&
@@ -903,6 +943,25 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                     measureSurfacePatchColor(*hadeanFlightHorizonFrame, 100, 93, 120, 5);
                 const auto hadeanFlightBelowZeroPatch =
                     measureSurfacePatchColor(*hadeanFlightHorizonFrame, 100, 101, 120, 4);
+                // Sample dark chilled basalt terrain ~1.5-3.5 km below the horizon (rows 103..107 at Alt 45 m, pitch
+                // 0).
+                const auto magmaMidDistanceTerrainPatch =
+                    measureSurfacePatchColor(*magmaMidDistanceFrame, 80, 103, 160, 5);
+                const auto carbonDioxideMidDistanceTerrainPatch =
+                    measureSurfacePatchColor(*carbonDioxideMidDistanceFrame, 80, 103, 160, 5);
+                const auto cpuVacuumSpectralTransmittance =
+                    render::world::evaluateSpectralDirectSolarTransmittanceRgb(0.0, 0.0, 0.0, 0.0, {0.0, 0.0, 0.0});
+                const auto cpuDenseCarbonDioxideTransmittance =
+                    render::world::evaluateSpectralDirectSolarTransmittanceRgb(1.0, 0.0, 0.0, 13.5, {0.0, 0.0, 0.0});
+                glm::vec4 planckShortBands{};
+                glm::vec4 planckLongBands{};
+                render::world::computePlanckBlackbodySpectralBands(2405.0, 1.0, planckShortBands, planckLongBands);
+                const glm::dvec3 planck2405Projected = render::world::projectSpectralBandSixRadianceToRgb(
+                    {glm::dvec3(planckShortBands), glm::dvec3(planckLongBands)});
+                const glm::vec3 planck2405Reference = render::world::computePhysicalBlackbodyLinearColor(2405.0);
+                glm::vec4 coldShortBands{};
+                glm::vec4 coldLongBands{};
+                render::world::computePlanckBlackbodySpectralBands(550.0, 1.0, coldShortBands, coldLongBands);
 
                 // Globe edge at 3.0 R_planet with 0.80 rad vertical FOV projects to 256 * tan(asin(1/3)) / tan(0.40) =
                 // 214.1 px from center (256). Measure peak atmospheric halo outside the solid limb (r = 215..220 px)
@@ -1068,7 +1127,9 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                 };
                 const int vacuumStarSpikeCount = countSinglePixelStarSpikes(*vacuumSky);
                 const int eclipseStarSpikeCount = countSinglePixelStarSpikes(*eclipsedModernSky);
-                const int daytimeModernStarSpikeCount = countSinglePixelStarSpikes(*modernSky);
+                // Check daytime starfield washout on cloud-free 1-bar sky so cumulus florets cannot mask or mimic
+                // single-pixel star spikes.
+                const int daytimeModernStarSpikeCount = countSinglePixelStarSpikes(*clearModernSky);
                 const int opaqueOvercastNightStarSpikeCount = countSinglePixelStarSpikes(*opaqueOvercastNightFrame);
                 const int lowOrbitSolidDiscStarSpikeCount =
                     countSinglePixelStarSpikes(*lowOrbitVacuumPlanetOccluderFrame);
@@ -1229,7 +1290,8 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                     "cumulus3D=(std=%.1f spikes=%d moonlessL=%.2f moonlit=(R=%.2f,B=%.2f,L=%.2f) eclipsedMoonL=%.2f "
                     "moonEclipseMode=%.1f/%.1f) "
                     "skyGpu1440=(clear=%.3fms modern=%.3fms hadean=%.3fms) zeroDiscL=%.1f "
-                    "cpuSunT=(%.4f,%.4f,%.4f)\n",
+                    "cpuSunT=(%.4f,%.4f,%.4f) dense56Bar=(magmaTer=(%.1f,%.1f,%.1f hue=%.3f) "
+                    "co2Ter=(%.1f,%.1f,%.1f hue=%.3f))\n",
                     sunsetTerrainPatch.meanRed, sunsetTerrainPatch.meanGreen, sunsetTerrainPatch.meanBlue,
                     sunsetHorizonGlow.meanRed, sunsetHorizonGlow.meanBlue, sunsetUpperSkyPatch.meanRed,
                     sunsetUpperSkyPatch.meanBlue, sunsetRow98.meanLuminance, sunsetRow99.meanLuminance,
@@ -1259,7 +1321,16 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                     static_cast<double>(nightSunLayout.solarDiscAndEclipseModes.z), clearSkyMillisecondsPerFrame,
                     modernCloudySkyMillisecondsPerFrame, hadeanCloudySkyMillisecondsPerFrame,
                     zeroDiscPatch.meanLuminance, cpuSunsetTransmittance.x, cpuSunsetTransmittance.y,
-                    cpuSunsetTransmittance.z);
+                    cpuSunsetTransmittance.z, magmaMidDistanceTerrainPatch.meanRed,
+                    magmaMidDistanceTerrainPatch.meanGreen, magmaMidDistanceTerrainPatch.meanBlue,
+                    (magmaMidDistanceTerrainPatch.meanGreen - magmaMidDistanceTerrainPatch.meanBlue) /
+                        std::max(magmaMidDistanceTerrainPatch.meanRed - magmaMidDistanceTerrainPatch.meanBlue, 1.0),
+                    carbonDioxideMidDistanceTerrainPatch.meanRed, carbonDioxideMidDistanceTerrainPatch.meanGreen,
+                    carbonDioxideMidDistanceTerrainPatch.meanBlue,
+                    (carbonDioxideMidDistanceTerrainPatch.meanGreen - carbonDioxideMidDistanceTerrainPatch.meanBlue) /
+                        std::max(carbonDioxideMidDistanceTerrainPatch.meanRed -
+                                     carbonDioxideMidDistanceTerrainPatch.meanBlue,
+                                 1.0));
 
                 const auto isZeroThermalRadiance =
                     [](const render::world::AtmosphericOpticalUniforms& optics) noexcept {
@@ -1387,12 +1458,44 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                     cpuVacuumTransmittance.z == 1.0f && cpuDegenerateSunTransmittance.x == 1.0f &&
                     cpuDegenerateSunTransmittance.y == 1.0f && cpuDegenerateSunTransmittance.z == 1.0f;
 
+                // HSV hue ratio (G - B) / (R - B) is exposure-invariant for warm hues (R > G > B):
+                // pure golden-amber sits at 0.50-0.58 (30-35 deg), whereas the aliased 3-channel (680/550/440 nm)
+                // olive-green artifact jumped to 0.65-0.71 (39-43 deg) on 2405 K magma and > 1.0 (teal) on sunlit CO2.
+                const double magmaMidDistanceHueRatio =
+                    (magmaMidDistanceTerrainPatch.meanGreen - magmaMidDistanceTerrainPatch.meanBlue) /
+                    std::max(magmaMidDistanceTerrainPatch.meanRed - magmaMidDistanceTerrainPatch.meanBlue, 1.0);
+                const double carbonDioxideMidDistanceHueRatio =
+                    (carbonDioxideMidDistanceTerrainPatch.meanGreen - carbonDioxideMidDistanceTerrainPatch.meanBlue) /
+                    std::max(carbonDioxideMidDistanceTerrainPatch.meanRed -
+                                 carbonDioxideMidDistanceTerrainPatch.meanBlue,
+                             1.0);
+                const bool spectralDenseAtmosphereRegressionClean =
+                    magmaMidDistanceTerrainPatch.meanRed > 30.0 &&
+                    magmaMidDistanceTerrainPatch.meanRed > magmaMidDistanceTerrainPatch.meanGreen &&
+                    magmaMidDistanceTerrainPatch.meanGreen > magmaMidDistanceTerrainPatch.meanBlue &&
+                    magmaMidDistanceHueRatio < 0.60 && carbonDioxideMidDistanceTerrainPatch.meanRed > 30.0 &&
+                    carbonDioxideMidDistanceTerrainPatch.meanRed > carbonDioxideMidDistanceTerrainPatch.meanGreen &&
+                    carbonDioxideMidDistanceTerrainPatch.meanGreen > carbonDioxideMidDistanceTerrainPatch.meanBlue &&
+                    carbonDioxideMidDistanceHueRatio < 0.62 &&
+                    std::abs(cpuVacuumSpectralTransmittance.x - 1.0) < 1.0e-6 &&
+                    std::abs(cpuVacuumSpectralTransmittance.y - 1.0) < 1.0e-6 &&
+                    std::abs(cpuVacuumSpectralTransmittance.z - 1.0) < 1.0e-6 &&
+                    cpuDenseCarbonDioxideTransmittance.x > cpuDenseCarbonDioxideTransmittance.y &&
+                    cpuDenseCarbonDioxideTransmittance.y >= cpuDenseCarbonDioxideTransmittance.z &&
+                    cpuDenseCarbonDioxideTransmittance.z >= 0.0 && planck2405Projected.x > 0.0 &&
+                    planck2405Reference.x > 0.0f &&
+                    std::abs((planck2405Projected.y / planck2405Projected.x) -
+                             static_cast<double>(planck2405Reference.y / planck2405Reference.x)) < 0.02 &&
+                    std::abs((planck2405Projected.z / planck2405Projected.x) -
+                             static_cast<double>(planck2405Reference.z / planck2405Reference.x)) < 0.02 &&
+                    coldShortBands == glm::vec4{0.0f} && coldLongBands == glm::vec4{0.0f};
+
                 passed = coldWorldsZeroThermalRadiance && vacuumExactDark && modernBlueSky &&
                          eclipseDarkensDaytimeSky && particleFreeCarbonDioxideHonest && hadeanLuminousThickSky &&
                          magmaOceanWarmUnderglow && silicateWarmCondensateSky && orbitalLimbVisible &&
                          orbitalDiscAndHighAltitudeFogClean && orbitalSolarPathAttenuated && backSlopeUmbraDark &&
                          shadowBoundaryAerialPerspectiveLit && sunsetTerrainAndSkyStratified &&
-                         cloudEdgeZeroHaloAndMistHarmony;
+                         cloudEdgeZeroHaloAndMistHarmony && spectralDenseAtmosphereRegressionClean;
             }
         }
         globeBuffers.release();

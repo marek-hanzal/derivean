@@ -53,10 +53,8 @@ void evaluateSurfaceAtmosphericLighting(
 
     const float3 denseTwilightWarmth =
         evaluateDenseTwilightWarmth(solarZenithCosine, unpackedOptics.multiScatterWeight);
-    const float3 surfaceTransportAbove =
-        evaluateAtmosphericTransportColumn(unpackedOptics, surfaceRayleighDensity, surfaceMieDensity, surfaceFogDensity);
-    const float3 topDownPenetration = evaluateAtmosphericTopDownPenetration(
-        surfaceTransportAbove, unpackedOptics.multiScatterWeight, max(solarZenithCosine, 0.0)
+    const float3 topDownPenetration = evaluateSpectralAtmosphericTopDownPenetrationRgb(
+        unpackedOptics, surfaceRayleighDensity, surfaceMieDensity, surfaceFogDensity, max(solarZenithCosine, 0.0)
     );
 
     // Two-lobe hemispherical twilight sky-dome irradiance on thin atmospheres: cool sapphire Rayleigh zenith/anti-solar
@@ -72,7 +70,9 @@ void evaluateSurfaceAtmosphericLighting(
         lerp(twilightCoolShift, float3(1.0, 1.0, 1.0), unpackedOptics.multiScatterWeight);
 
     const float directPeak = max(directSunTransmittanceOut.x, max(directSunTransmittanceOut.y, directSunTransmittanceOut.z));
-    const float3 afterglowChromaticity = exp(-unpackedOptics.physicalRayleigh * 26.0);
+    const float3 afterglowChromaticity = evaluateSpectralSolarTransmittanceRgb(
+        26.0, 0.0, 0.0, unpackedOptics.rayleighOpticalDepth550, float3(0.0, 0.0, 0.0)
+    );
     const float afterglowPeak = max(afterglowChromaticity.x, max(afterglowChromaticity.y, afterglowChromaticity.z));
     const float3 normalizedAfterglow =
         afterglowPeak > 1.0e-5 ? (afterglowChromaticity / afterglowPeak) : float3(1.0, 0.55, 0.25);

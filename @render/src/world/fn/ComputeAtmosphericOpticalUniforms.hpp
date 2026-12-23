@@ -5,6 +5,7 @@
 #include "atmosphere-state/schema/PlanetAtmosphereState.hpp"
 #include "math/fn/Smoothstep.hpp"
 #include "world/fn/PhysicalCameraExposure.hpp"
+#include "world/fn/SpectralRayleighOptics.hpp"
 #include "world/schema/AtmosphericOpticalUniforms.hpp"
 
 #include <algorithm>
@@ -16,11 +17,10 @@ namespace derivean::render::world {
 
 inline constexpr glm::vec3 earthReferenceRayleighOpticalDepth{0.04872f, 0.11340f, 0.27804f};
 
-// Computes composition-driven atmospheric scattering, real condensate Mie optical depth, multiple-scattering tint,
-// lower-boundary Planck magma-ocean underglow, height-stratified volumetric ground fog, and authoritative H2O /
-// silicate volumetric cloud deck parameters strictly from PlanetAtmosphereState and mean surface temperature
-// (strictly 0.0 in vacuum or particle-free dry air).
-// References: Sneep & Ubachs (2005) Table 2; Harvey, Gallagher & Levelt Sengers (1998); Bruneton & Neyret (2008);
+// Computes composition-driven atmospheric scattering, condensate Mie optical depth, multiple-scattering tint,
+// lower-boundary Planck magma-ocean underglow (RGB + 6-band full-spectrum CIE 1931 spectrum), ground fog, and
+// authoritative H2O/silicate cloud decks strictly from PlanetAtmosphereState (strictly 0 in vacuum).
+// References: Sneep & Ubachs (2005); Harvey et al. (1998); ISO/CIE 11664-2:2022; Bruneton & Neyret (2008);
 // Hillaire (2020); Chandrasekhar (1960); Eddington (1916); Schneider & Vos (2015) (docs/credits.md).
 [[nodiscard]] inline AtmosphericOpticalUniforms computeAtmosphericOpticalUniformsFromPlanet(
     const simulation::atmosphereState::PlanetAtmosphereState& atmosphere, double surfaceGravityMetersPerSecondSquared,
@@ -46,10 +46,7 @@ inline constexpr glm::vec3 earthReferenceRayleighOpticalDepth{0.04872f, 0.11340f
         carbonDioxideFraction, waterFraction, silicateFraction);
     const glm::vec3 rayleighOpticalDepth = earthReferenceRayleighOpticalDepth * static_cast<float>(rayleighMultiplier);
 
-    // Authoritative condensate Mie scattering ONLY when real condensable species are present (zero fabricated CO2/dry
-    // particulate aerosols). Partition total condensate Mie optical depth cleanly between shallow boundary-layer
-    // volumetric ground fog and the upper-atmosphere Mie column so lower-troposphere condensate is never
-    // double-counted.
+    // Partition total condensate Mie optical depth cleanly between shallow ground fog and upper-atmosphere Mie.
     const double scaleHeightMeters = std::clamp(atmosphere.scaleHeightMeters, 1000.0, 250'000.0);
     const double waterPartialPressure = std::max(0.0, atmosphere.waterVaporPartialPressurePascals);
     const double denseSteamBoost = std::clamp(std::log1p(waterPartialPressure / 2000.0) / 6.0, 0.0, 1.0);
@@ -58,7 +55,6 @@ inline constexpr glm::vec3 earthReferenceRayleighOpticalDepth{0.04872f, 0.11340f
     const double totalWaterMieOpticalDepth =
         steamWeight * (0.045 + 0.50 * denseSteamBoost) * std::min(1.0, pressureScale * 0.65);
     const double totalSilicateMieOpticalDepth = 1.40 * silicateCondensate;
-
     const double groundFogScaleHeightDoubleMeters = std::clamp(0.14 * scaleHeightMeters, 350.0, 4500.0);
     const float groundFogScaleHeightMeters = static_cast<float>(groundFogScaleHeightDoubleMeters);
     const double waterVaporFogLoading = evaluateSmoothStep(0.0, 1500.0, waterPartialPressure);
@@ -87,7 +83,6 @@ inline constexpr glm::vec3 earthReferenceRayleighOpticalDepth{0.04872f, 0.11340f
     const double upperWaterMieOpticalDepth = std::max(0.0, totalWaterMieOpticalDepth - waterFogOpticalDepth);
     const double upperSilicateMieOpticalDepth = std::max(0.0, totalSilicateMieOpticalDepth - silicateFogOpticalDepth);
     const double totalUpperMieScalar = upperWaterMieOpticalDepth + upperSilicateMieOpticalDepth;
-
     const glm::vec3 neutralCloudSpectrum{0.96f, 1.00f, 1.04f};
     const glm::vec3 silicateCondensateSpectrum{0.78f, 1.00f, 1.55f};
     const float silicateSpectrumBlend =
@@ -97,11 +92,9 @@ inline constexpr glm::vec3 earthReferenceRayleighOpticalDepth{0.04872f, 0.11340f
     const glm::vec3 mieOpticalDepth =
         glm::mix(neutralCloudSpectrum, silicateCondensateSpectrum, silicateSpectrumBlend) *
         static_cast<float>(totalUpperMieScalar);
-
     const float mieAsymmetry = static_cast<float>(std::clamp(0.78 - 0.14 * silicateSpectrumBlend, 0.60, 0.80));
     const glm::vec3 condensateAbsorption =
         glm::vec3{0.015f, 0.055f, 0.19f} * static_cast<float>(0.85 * silicateCondensate);
-
     const glm::vec3 fogVerticalOpticalDepth{static_cast<float>(totalFogOpticalDepth)};
     const glm::vec3 totalVerticalExtinction =
         rayleighOpticalDepth + mieOpticalDepth + fogVerticalOpticalDepth + condensateAbsorption;
@@ -110,7 +103,6 @@ inline constexpr glm::vec3 earthReferenceRayleighOpticalDepth{0.04872f, 0.11340f
          static_cast<double>(totalVerticalExtinction.z)) /
         3.0;
     const double multiScatterWeight = std::clamp(1.0 - std::exp(-meanVerticalOpticalDepth / 1.6), 0.0, 1.0);
-
     const glm::vec3 thinRayleighBlueTint{0.46f, 0.68f, 1.00f};
     const glm::vec3 opticallyThickWhiteTint{0.96f, 0.96f, 0.95f};
     const glm::vec3 silicateCondensateTint{1.00f, 0.56f, 0.30f};
@@ -124,17 +116,24 @@ inline constexpr glm::vec3 earthReferenceRayleighOpticalDepth{0.04872f, 0.11340f
 
     const double skyIrradianceBoost =
         std::clamp(0.08 * std::min(pressureScale, 1.0) + 0.78 * multiScatterWeight, 0.0, 0.86);
-    const double surfaceDirectSunTransmittance = std::clamp(std::exp(-meanVerticalOpticalDepth), 0.0, 1.0);
+    const glm::dvec3 zenithSunTransmittanceRgb = evaluateSpectralDirectSolarTransmittanceRgb(
+        1.0, 1.0, totalFogOpticalDepth, static_cast<double>(rayleighOpticalDepth.y),
+        glm::dvec3(mieOpticalDepth + condensateAbsorption));
+    const double surfaceDirectSunTransmittance =
+        std::clamp(computeRec709LinearLuminance(glm::vec3(zenithSunTransmittanceRgb)), 0.0, 1.0);
 
-    // Lower-boundary Planck blackbody thermal emission matching terrain emission units (strictly 0 when T <= 550 K).
-    // Modulates by the effective open-radiator fraction of a partially crusted magma ocean (Hon et al. 1994; Davies
-    // 1996), rising smoothly to 1.0 above 3200 K where stable solid crust plates cannot persist.
     const float effectiveThermalRadiatorFraction =
         static_cast<float>(0.25 + 0.75 * evaluateSmoothStep(1800.0, 3200.0, meanSurfaceTemperatureKelvin));
+    const double thermalRadiatorScale =
+        static_cast<double>(referenceSilicateThermalEmissivity * effectiveThermalRadiatorFraction);
     const glm::vec3 lowerBoundaryThermalRadiance =
         meanSurfaceTemperatureKelvin > 550.0 ? (computePhysicalBlackbodyLinearColor(meanSurfaceTemperatureKelvin) *
-                                                (referenceSilicateThermalEmissivity * effectiveThermalRadiatorFraction))
+                                                static_cast<float>(thermalRadiatorScale))
                                              : glm::vec3{0.0f, 0.0f, 0.0f};
+    glm::vec4 lowerBoundaryThermalSpectralShort{0.0f};
+    glm::vec4 lowerBoundaryThermalSpectralLong{0.0f};
+    computePlanckBlackbodySpectralBands(meanSurfaceTemperatureKelvin, thermalRadiatorScale,
+                                        lowerBoundaryThermalSpectralShort, lowerBoundaryThermalSpectralLong);
 
     // Authoritative 3D volumetric cloud deck (H2O clouds below T_c = 647 K; silicate mineral clouds > 2200 K).
     // Strictly 0.0 in vacuum or dry particle-free atmospheres (e.g., 55 bar dry CO2).
@@ -143,7 +142,6 @@ inline constexpr glm::vec3 earthReferenceRayleighOpticalDepth{0.04872f, 0.11340f
         evaluateSmoothStep(0.0, 250.0, waterPartialPressure) * (0.38 + 0.54 * denseSteamBoost);
     const double silicateCloudCoverage = 0.82 * silicateCondensate;
     const double totalCloudCoverage = std::clamp(std::max(waterCloudCoverage, silicateCloudCoverage), 0.0, 0.96);
-
     float cloudBaseAltitudeMeters = 0.0f;
     float cloudThicknessMeters = 0.0f;
     float cloudPeakExtinctionPerMeter = 0.0f;
@@ -172,8 +170,7 @@ inline constexpr glm::vec3 earthReferenceRayleighOpticalDepth{0.04872f, 0.11340f
         cloudPhaseAsymmetry = static_cast<float>(0.76 - 0.14 * silicateCloudShare);
     }
 
-    // High-altitude freezing-tropopause ice-crystal cirrus sheets (~7-11 km on temperate humid planets): strictly
-    // zero in vacuum, dry gas, hot Hadean steam (T > 345 K), silicate vapor, or optically thick overcast decks.
+    // High-altitude freezing-tropopause ice-crystal cirrus sheets (~7-11 km on temperate humid planets).
     const double coldTropopauseGate = evaluateSmoothStep(140.0, 170.0, meanSurfaceTemperatureKelvin) *
                                       (1.0 - evaluateSmoothStep(295.0, 345.0, meanSurfaceTemperatureKelvin));
     const double nonOvercastGate = 1.0 - evaluateSmoothStep(0.65, 0.92, multiScatterWeight);
@@ -210,11 +207,12 @@ inline constexpr glm::vec3 earthReferenceRayleighOpticalDepth{0.04872f, 0.11340f
         .cloudAlbedoAndPhaseAsymmetry = {cloudAlbedo, cloudPhaseAsymmetry},
         .highCirrusAltitudeOpticalDepthCoverageAndAsymmetry = {cirrusAltitudeMeters, cirrusOpticalDepthPeak,
                                                                static_cast<float>(cirrusCoverage), 0.78f},
+        .lowerBoundaryThermalSpectralShort = lowerBoundaryThermalSpectralShort,
+        .lowerBoundaryThermalSpectralLong = lowerBoundaryThermalSpectralLong,
     };
 }
 
-// Ensures any caller specifying surfaceAtmosphericPressureScale > 0 without explicit composition optics gets clean
-// Earth-reference Rayleigh optical depths, while airless pressureScale <= 0 always resolves strictly to zero.
+// Ensures pressureScale > 0 without explicit optics gets Earth-reference Rayleigh optical depths (0 in vacuum).
 [[nodiscard]] inline AtmosphericOpticalUniforms resolveAtmosphericOpticalUniforms(
     float surfaceAtmosphericPressureScale, const AtmosphericOpticalUniforms& supplied) noexcept {
     if (!(surfaceAtmosphericPressureScale > 0.0f)) {

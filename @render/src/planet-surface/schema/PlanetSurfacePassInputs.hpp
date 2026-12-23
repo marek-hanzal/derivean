@@ -33,8 +33,10 @@ struct PlanetSurfacePassInputs {
     SDL_GPUTextureFormat swapchainFormat = SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;
     SDL_GPUGraphicsPipeline* surfacePipeline = nullptr;
     SDL_GPUGraphicsPipeline* skyPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* vacuumSkyPipeline = nullptr;
     SDL_GPUGraphicsPipeline* sdrSurfacePipeline = nullptr;
     SDL_GPUGraphicsPipeline* sdrSkyPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* sdrVacuumSkyPipeline = nullptr;
     SDL_GPUBuffer* indexBuffer = nullptr;
     const SurfaceGeometryGpuBuffer* staticGeometryBuffer = nullptr;
     const SurfaceGeometryGpuBuffer* dynamicGeometryBuffer = nullptr;

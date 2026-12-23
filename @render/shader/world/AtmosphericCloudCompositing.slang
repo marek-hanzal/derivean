@@ -1,5 +1,7 @@
-// Distance-ordered three-layer in-place cloud compositing helpers for atmospheric shell integration.
+// Distance-ordered three-layer in-place cloud compositing helpers for register-minimal 4+4 spectral raymarching.
 #pragma once
+
+#include "world/AtmosphericSpectralRayleigh.slang"
 
 struct AtmosphericOrderedCloudLayer {
     bool active;
@@ -76,19 +78,28 @@ float3 compositeThreeOrderedCloudLayersOnly(
     return accumulatedRadiance;
 }
 
-void advanceAtmosphericStepAcrossCloudLayer(
-    AtmosphericOrderedCloudLayer layer, float rightMeters, float3 totalExtinctionPerMeter,
-    float3 combinedSourceRadiance, inout float cursorMeters, inout float3 accumulatedRadiance,
-    inout float3 segmentTotalTransmittance
+void accumulateThreeBandStep(
+    float3 extinctionPerMeter, float3 sourceRadiance, float stepMeters,
+    inout float3 accumulatedRadiance, inout float3 transmittance
+) {
+    const float3 stepTransmittance = exp(-extinctionPerMeter * stepMeters);
+    accumulatedRadiance += transmittance * (float3(1.0) - stepTransmittance) * sourceRadiance;
+    transmittance *= stepTransmittance;
+}
+
+void advanceSpectralAtmosphericStepAcrossCloudLayer(
+    AtmosphericOrderedCloudLayer layer, float rightMeters, float3 shortExtinction, float3 longExtinction,
+    float3 shortSource, float3 longSource, inout float cursorMeters, inout float3 accumulatedShort,
+    inout float3 accumulatedLong, inout float3 accumulatedCloudRgb, inout float3 transmittanceShort,
+    inout float3 transmittanceLong
 ) {
     const float splitMeters = clamp(layer.splitRayMeters, cursorMeters, rightMeters);
     const float segmentStepMeters = max(0.0, splitMeters - cursorMeters);
-    const float3 segmentPartTransmittance = exp(-totalExtinctionPerMeter * segmentStepMeters);
-    accumulatedRadiance +=
-        segmentTotalTransmittance * (float3(1.0, 1.0, 1.0) - segmentPartTransmittance) * combinedSourceRadiance;
-    segmentTotalTransmittance *= segmentPartTransmittance;
+    accumulateThreeBandStep(shortExtinction, shortSource, segmentStepMeters, accumulatedShort, transmittanceShort);
+    accumulateThreeBandStep(longExtinction, longSource, segmentStepMeters, accumulatedLong, transmittanceLong);
 
-    accumulatedRadiance += segmentTotalTransmittance * layer.radiance;
-    segmentTotalTransmittance *= layer.transmittance;
+    accumulatedCloudRgb += projectSpectralBandSixTransmittanceToRgb(transmittanceShort, transmittanceLong) * layer.radiance;
+    transmittanceShort *= layer.transmittance;
+    transmittanceLong *= layer.transmittance;
     cursorMeters = splitMeters;
 }

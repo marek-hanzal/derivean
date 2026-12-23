@@ -44,6 +44,6 @@ struct alignas(16) PlanetSurfaceUniforms {
     glm::vec4 chartSouthWorldAndReserved{0.0f, 0.0f, 1.0f, 0.0f};
 };
 
-static_assert(sizeof(PlanetSurfaceUniforms) == 640U);
+static_assert(sizeof(PlanetSurfaceUniforms) == 672U);
 
 } // namespace derivean::render::world

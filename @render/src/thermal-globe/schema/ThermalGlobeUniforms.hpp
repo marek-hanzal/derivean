@@ -30,6 +30,6 @@ struct alignas(16) ThermalGlobeUniforms {
     AtmosphericOpticalUniforms atmosphericOptics{};
 };
 
-static_assert(sizeof(ThermalGlobeUniforms) == 1168U);
+static_assert(sizeof(ThermalGlobeUniforms) == 1200U);
 
 } // namespace derivean::render::world
