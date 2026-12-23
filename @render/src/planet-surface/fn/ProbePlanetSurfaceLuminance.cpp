@@ -1,5 +1,7 @@
 #include "planet-surface/fn/ProbePlanetSurfaceLuminance.hpp"
 
+#include "math/fn/Smoothstep.hpp"
+#include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "world/fn/ComputeAtmosphericOpticalUniforms.hpp"
@@ -35,9 +37,11 @@ SurfaceExposureAtmosphereProbe evaluateSurfaceExposureAtmosphereProbe(
     // incandescent magma-ocean skies (T > 550 K) stop down smoothly without clipping and 65-171 bar Hadean/Venusian
     // overcast surfaces expose cleanly instead of assuming unattenuated vacuum sunlight; strictly vacuum-identical at
     // 0.
+    double atmosphericSkySolarLuminance = 0.0;
     double atmosphericSkyThermalLuminance = 0.0;
     double atmosphericDirectSunTransmission = 1.0;
     double atmosphericDiffuseSkyIrradiance = 0.0;
+    float maximumCameraExposureScale = nominalCameraExposureScale;
     if (options.daylightEnabled && options.surfaceAtmosphericPressureScale > 0.0f) {
         const auto resolvedOptics =
             resolveAtmosphericOpticalUniforms(options.surfaceAtmosphericPressureScale, options.atmosphericOptics);
@@ -56,7 +60,8 @@ SurfaceExposureAtmosphereProbe evaluateSurfaceExposureAtmosphereProbe(
         const float multiScatterWeight = std::clamp(resolvedOptics.mieOpticalDepthAndMultiScatterWeight.w, 0.0f, 1.0f);
         const float mieAsymmetry = std::clamp(resolvedOptics.rayleighOpticalDepthAndMieAsymmetry.w, 0.0f, 0.95f);
         const float cloudCoverage = std::clamp(resolvedOptics.cloudDeckAltitudeCoverageAndExtinction.z, 0.0f, 1.0f);
-        const double nadirSunCosine = std::max(0.0, glm::dot(nadirWorldDirection, sunDirectionUnit));
+        const double signedNadirSunCosine = glm::dot(nadirWorldDirection, sunDirectionUnit);
+        const double nadirSunCosine = std::max(0.0, signedNadirSunCosine);
         const double safeScaleHeightMeters = std::max(static_cast<double>(options.atmosphericScaleHeightMeters), 100.0);
         const double solarRadiusRadians =
             std::asin(std::clamp(static_cast<double>(skyLayout.solarDiscAndEclipseModes.x), 0.0, 1.0));
@@ -80,24 +85,53 @@ SurfaceExposureAtmosphereProbe evaluateSurfaceExposureAtmosphereProbe(
         atmosphericDiffuseSkyIrradiance = static_cast<double>(multiScatterWeight) * skyIrradianceBoost *
                                           twoStreamTransmission * (0.18 + 0.55 * nadirSunCosine) * solarIrradianceScale;
 
+        const glm::vec3 singleScatterAlbedo = (rayleigh + mie + groundFogAlbedo * groundFogVerticalOpticalDepth) /
+                                              glm::max(extinction, glm::vec3{1.0e-6f});
+        const double meanExtinction = (static_cast<double>(extinction.x) + static_cast<double>(extinction.y) +
+                                       static_cast<double>(extinction.z)) /
+                                      3.0;
+        const double skyScatteringOpacity = 1.0 - std::exp(-meanExtinction);
+
+        const double diffuseSolarVisibility = simulation::math::evaluateSmoothStep(-0.18, 0.28, signedNadirSunCosine);
+        const glm::vec3 multiScatterTint =
+            glm::max(glm::vec3(resolvedOptics.multiScatterTintAndSurfaceSunTransmittance), glm::vec3{0.0f});
+        constexpr double referenceSolarIrradianceOverPi = 1.15;
+        constexpr double representativeEddingtonSkyFactor = 0.88;
+        const double denseOvercastSkySolarLuminance =
+            static_cast<double>(multiScatterWeight) * 0.45 * diffuseSolarVisibility * representativeEddingtonSkyFactor *
+            referenceSolarIrradianceOverPi * twoStreamTransmission *
+            computeRec709LinearLuminance(multiScatterTint * singleScatterAlbedo) * solarIrradianceScale;
+        const double thinRayleighSkyOpacity = 1.0 - std::exp(-2.5 * meanExtinction);
+        const double thinRayleighSkySolarLuminance =
+            (1.0 - static_cast<double>(multiScatterWeight)) * 0.12 * thinRayleighSkyOpacity * diffuseSolarVisibility *
+            computeRec709LinearLuminance(singleScatterAlbedo) * solarIrradianceScale;
+        atmosphericSkySolarLuminance = denseOvercastSkySolarLuminance + thinRayleighSkySolarLuminance;
+
+        // Bounded photopic upward adaptation (<= +1.6 EV) strictly on sunlit optically-thick overcast atmospheres
+        // (Venusian / Hadean 50-170 bar); vacuum, 1-bar clear Earth, and deep night stay identically at 0.94.
+        const double sunlitOvercastWeight =
+            simulation::math::evaluateSmoothStep(0.35, 0.92, static_cast<double>(multiScatterWeight)) *
+            simulation::math::evaluateSmoothStep(-0.04, 0.18, signedNadirSunCosine) *
+            simulation::math::evaluateSmoothStep(0.0, 0.10, solarIrradianceScale);
+        maximumCameraExposureScale =
+            static_cast<float>(static_cast<double>(nominalCameraExposureScale) +
+                               sunlitOvercastWeight * (static_cast<double>(maximumOvercastDaylightCameraExposureScale) -
+                                                       static_cast<double>(nominalCameraExposureScale)));
+
         const glm::vec3 lowerThermalRadiance =
             glm::max(glm::vec3(resolvedOptics.lowerBoundaryThermalRadianceAndFogExtinction), glm::vec3{0.0f});
         if (std::max({lowerThermalRadiance.x, lowerThermalRadiance.y, lowerThermalRadiance.z}) > 1.0e-5f) {
-            const glm::vec3 singleScatterAlbedo = (rayleigh + mie + groundFogAlbedo * groundFogVerticalOpticalDepth) /
-                                                  glm::max(extinction, glm::vec3{1.0e-6f});
-            const double meanExtinction = (static_cast<double>(extinction.x) + static_cast<double>(extinction.y) +
-                                           static_cast<double>(extinction.z)) /
-                                          3.0;
-            const double skyScatteringOpacity = 1.0 - std::exp(-meanExtinction);
             atmosphericSkyThermalLuminance =
                 0.45 * skyScatteringOpacity * computeRec709LinearLuminance(lowerThermalRadiance * singleScatterAlbedo);
         }
     }
 
     return SurfaceExposureAtmosphereProbe{
-        .meteredSkyLuminance = backgroundSpaceSkyLuminance + atmosphericSkyThermalLuminance,
+        .meteredSkyLuminance =
+            backgroundSpaceSkyLuminance + atmosphericSkySolarLuminance + atmosphericSkyThermalLuminance,
         .atmosphericDirectSunTransmission = atmosphericDirectSunTransmission,
         .atmosphericDiffuseSkyIrradiance = atmosphericDiffuseSkyIrradiance,
+        .maximumCameraExposureScale = maximumCameraExposureScale,
     };
 }
 
@@ -139,7 +173,22 @@ double evaluateSurfaceExposureGroundRayLuminance(
             ? (0.036 + 1.15 * sunCosine * solarIrradianceScale * atmosphereProbe.atmosphericDirectSunTransmission +
                atmosphereProbe.atmosphericDiffuseSkyIrradiance)
             : 0.036;
-    const double reflectedLuminance = computeRec709LinearLuminance(sample.matteAlbedoRgb) * reflectedIrradiance;
+    double reflectedLuminance = computeRec709LinearLuminance(sample.matteAlbedoRgb) * reflectedIrradiance;
+    const float liquidWaterFraction = computeLiquidWaterSurfaceFraction(
+        sample.oceanSurfaceDecomposition.hasWater, sample.oceanSurfaceDecomposition.effectiveWaterDepthMeters,
+        sample.oceanSurfaceDecomposition.seaIceBlendWeight, sample.breakingWaveFoamFraction);
+    if (liquidWaterFraction > 0.0f && options.daylightEnabled && options.surfaceAtmosphericPressureScale > 0.0f) {
+        const glm::dvec3 localHitUpUnit =
+            glm::normalize(observerFromCenter + localRayDirectionUnit * hitDistanceMeters);
+        const double normalDotView = std::clamp(glm::dot(localHitUpUnit, -localRayDirectionUnit), 0.0, 1.0);
+        const double oneMinusCosine = 1.0 - normalDotView;
+        const double oneMinusSquared = oneMinusCosine * oneMinusCosine;
+        const double fresnelReflectance =
+            0.02037 + (0.86 - 0.02037) * oneMinusSquared * oneMinusSquared * oneMinusCosine;
+        const double waterLuminance =
+            (1.0 - fresnelReflectance) * reflectedLuminance + fresnelReflectance * atmosphereProbe.meteredSkyLuminance;
+        reflectedLuminance += static_cast<double>(liquidWaterFraction) * (waterLuminance - reflectedLuminance);
+    }
     const double emissionLuminance = computePhysicalBlackbodyLinearLuminance(renderedTemperatureKelvin) *
                                      static_cast<double>(referenceSilicateThermalEmissivity);
     return reflectedLuminance + emissionLuminance;

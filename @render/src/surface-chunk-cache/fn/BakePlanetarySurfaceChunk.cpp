@@ -114,7 +114,8 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
             .column = sample.column,
             .surfaceTemperatureKelvin = sample.surfaceTemperatureKelvin,
             .matteAlbedoRgb = sample.matteAlbedoRgb,
-            .packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(sample.matteAlbedoRgb),
+            .packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(sample.matteAlbedoRgb,
+                                                                   computeSurfaceMaterialLiquidWaterFraction(sample)),
             .stratigraphy =
                 touchesLocalFlow ? StratigraphicWallProfile{} : makeStratigraphicWallProfile(sample.stratigraphy),
         };

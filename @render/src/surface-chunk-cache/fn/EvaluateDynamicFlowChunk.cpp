@@ -82,7 +82,8 @@ void buildDynamicChunkBase(CachedDynamicChunkBase& baseOutput, glm::vec4 chunk, 
             craterOpticalState = sample.impactCraterOptical;
             oceanSurfaceDecomposition = sample.oceanSurfaceDecomposition;
             cellOut = {sample.column, sample.surfaceTemperatureKelvin, sample.matteAlbedoRgb,
-                       packSurfaceMatteAlbedoToSafeFloat(sample.matteAlbedoRgb),
+                       packSurfaceMatteAlbedoToSafeFloat(sample.matteAlbedoRgb,
+                                                         computeSurfaceMaterialLiquidWaterFraction(sample)),
                        makeStratigraphicWallProfile(sample.stratigraphy)};
         } else {
             elevationOut = surfaceVoxelColumnElevationMeters(relief.reference);

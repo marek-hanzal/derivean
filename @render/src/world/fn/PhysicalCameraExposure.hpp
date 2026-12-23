@@ -8,6 +8,7 @@
 namespace derivean::render::world {
 
 inline constexpr float nominalCameraExposureScale = 0.94f;
+inline constexpr float maximumOvercastDaylightCameraExposureScale = 2.85f;
 inline constexpr float referenceSilicateThermalEmissivity = 0.94f;
 inline constexpr double targetAdaptedLinearLuminance = 0.60;
 inline constexpr double backgroundSpaceSkyLuminance = 0.005;
@@ -46,8 +47,10 @@ inline constexpr double maximumContinuousExposureDeltaSeconds = 1.5;
 
 // Computes a smooth, strictly monotonic photographic camera exposure scale before AgX display mapping
 // (ISO 2720:1974; Reinhard et al. 2002; Lagarde & de Rousiers 2014). Remains identically at
-// nominalCameraExposureScale for cold sunlit or night scenes and stops down smoothly on incandescent magma.
-[[nodiscard]] float computePhysicalAutoExposureScale(double meteredLinearLuminance) noexcept;
+// nominalCameraExposureScale for cold vacuum/thin-sky or night scenes, adapts up to maximumExposureScale under
+// sunlit optically-thick overcast atmospheres, and stops down smoothly on incandescent magma.
+[[nodiscard]] float computePhysicalAutoExposureScale(double meteredLinearLuminance,
+                                                     float maximumExposureScale = nominalCameraExposureScale) noexcept;
 
 // Advances smooth exponential eye adaptation in base-2 logarithmic exposure space (Lagarde & de Rousiers 2014).
 // Snaps directly to targetExposureScale on first frame, planetary revision change, daylight toggle, camera
@@ -55,8 +58,8 @@ inline constexpr double maximumContinuousExposureDeltaSeconds = 1.5;
 [[nodiscard]] float advanceAdaptedCameraExposureScale(
     CameraExposureAdaptationState& state, float targetExposureScale, double frameDeltaSeconds,
     std::uint64_t sourceRunIdentity, std::uint64_t sourceMatterRevision, const glm::dvec3& observerWorldPositionMeters,
-    bool daylightEnabled,
-    double adaptationTimeConstantSeconds = defaultCameraExposureAdaptationTimeConstantSeconds) noexcept;
+    bool daylightEnabled, double adaptationTimeConstantSeconds = defaultCameraExposureAdaptationTimeConstantSeconds,
+    float maximumExposureScale = nominalCameraExposureScale) noexcept;
 
 // Integrates center-weighted linear luminance across a deterministic 9 x 7 normalized viewport grid.
 template <typename EvaluateSampleLuminance>

@@ -36,7 +36,12 @@ PlanetSurfaceVertexOutput drawGeomorphMixedRoof(uint vertexIdentifier, uint inst
 
     const float quantizedElevation = loadPackedScalar(elevationBase, cellIndex);
     const float surfaceTemperatureKelvin = loadPackedScalar(temperatureBase, cellIndex);
-    const float3 matteAlbedo = unpackSurfaceMatteAlbedo(loadPackedScalar(albedoBase, cellIndex));
+    const float packedAlbedoWord = loadPackedScalar(albedoBase, cellIndex);
+    const float3 matteAlbedo = unpackSurfaceMatteAlbedo(packedAlbedoWord);
+    const float liquidWaterFraction = unpackSurfaceLiquidWaterFraction(packedAlbedoWord);
+    // Open liquid ocean water evaluates continuously at every distance (zero 25 cm stair terraces);
+    // solid rock, beaches, craters, and floating sea-ice floes remain crisp quantized voxels close up.
+    const float waterContinuousMorphOverride = liquidWaterFraction >= 0.95 ? 1.0 : 0.0;
     const float spacing = chunk.z / float(cellsPerChunkSide);
     const float2 chart = chunk.xy + roofVertex.grid * spacing;
     const float3 outward = normalize(float3(chart.x / radius, 1.0, chart.y / radius));
@@ -55,8 +60,9 @@ PlanetSurfaceVertexOutput drawGeomorphMixedRoof(uint vertexIdentifier, uint inst
             projectElevatedRoof(secondChart, secondContinuous, radius));
         const float morph =
             evaluateSurfaceGeomorphFactor(length(continuousMidpoint - uniforms.eyeMetersAndRadius.xyz));
-        const float firstMorphed = lerp(quantizedElevation, firstContinuous, morph);
-        const float secondMorphed = lerp(quantizedElevation, secondContinuous, morph);
+        const float effectiveMorph = max(morph, waterContinuousMorphOverride);
+        const float firstMorphed = lerp(quantizedElevation, firstContinuous, effectiveMorph);
+        const float secondMorphed = lerp(quantizedElevation, secondContinuous, effectiveMorph);
         const float3 firstPoint = projectElevatedRoof(firstChart, firstMorphed, radius);
         const float3 secondPoint = projectElevatedRoof(secondChart, secondMorphed, radius);
         const float3 continuousNormal = normalize(
@@ -65,17 +71,19 @@ PlanetSurfaceVertexOutput drawGeomorphMixedRoof(uint vertexIdentifier, uint inst
             evaluateMixedCornerNormal(secondCorner, cellsPerChunkSide, verticesPerSide, continuousElevationBase,
                                       chunk.xy, spacing, radius));
         return buildHeightfieldVertexOutput(0.5 * (projectSurfaceClip(firstPoint) + projectSurfaceClip(secondPoint)),
-            normalize(lerp(outward, continuousNormal, morph)), 0.5 * (firstPoint + secondPoint), chart,
-            0.5 * (firstMorphed + secondMorphed), matteAlbedo, surfaceTemperatureKelvin, radius);
+            normalize(lerp(outward, continuousNormal, effectiveMorph)), 0.5 * (firstPoint + secondPoint), chart,
+            0.5 * (firstMorphed + secondMorphed), matteAlbedo, surfaceTemperatureKelvin, radius, liquidWaterFraction);
     }
     const uint cornerIndex = uint(firstCorner.y * verticesPerSide + firstCorner.x);
     const float continuousElevation = loadPackedScalar(continuousElevationBase, cornerIndex);
     const float3 continuousPoint = projectElevatedRoof(chart, continuousElevation, radius);
     const float morph = evaluateSurfaceGeomorphFactor(length(continuousPoint - uniforms.eyeMetersAndRadius.xyz));
-    const float elevation = lerp(quantizedElevation, continuousElevation, morph);
+    const float effectiveMorph = max(morph, waterContinuousMorphOverride);
+    const float elevation = lerp(quantizedElevation, continuousElevation, effectiveMorph);
     const float3 point = projectElevatedRoof(chart, elevation, radius);
     const float3 continuousNormal = evaluateMixedCornerNormal(
         firstCorner, cellsPerChunkSide, verticesPerSide, continuousElevationBase, chunk.xy, spacing, radius);
-    return buildHeightfieldVertexOutput(projectSurfaceClip(point), normalize(lerp(outward, continuousNormal, morph)),
-        point, chart, elevation, matteAlbedo, surfaceTemperatureKelvin, radius);
+    return buildHeightfieldVertexOutput(projectSurfaceClip(point),
+        normalize(lerp(outward, continuousNormal, effectiveMorph)), point, chart, elevation, matteAlbedo,
+        surfaceTemperatureKelvin, radius, liquidWaterFraction);
 }

@@ -1,5 +1,6 @@
 #include "GpuContractTests.hpp"
 
+#include "OceanFresnelAndExposureTests.hpp"
 #include "SurfaceLightingFixtures.hpp"
 #include "SurfaceLightingProofs.hpp"
 #include "desktop/fn/DrawDesktop.hpp"
@@ -635,6 +636,7 @@ bool verifySurfaceLighting(render::device::GraphicsDevice&) {
             passed &= verifyClipmapRingSeamContinuityContract(headless, renderer, skyTextures);
             passed &= verifyPartialMeltOceanHorizonContinuity();
             passed &= verifyBolideAndMagmaCrustAmbientUniformIsolation();
+            passed &= verifyOceanFresnelAndOvercastExposureContract(headless, renderer, skyTextures);
         }
         skyTextures.release();
         renderer.release();

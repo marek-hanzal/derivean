@@ -9,7 +9,6 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
-#include <numeric>
 
 namespace derivean::render::world {
 namespace {
@@ -67,7 +66,8 @@ void splitChunkSurfaceWalls(std::vector<glm::vec4>& wallWords,
     bool hasTallWall = false;
     for (std::size_t wallIndex = 0U; wallIndex < originalWallCount; ++wallIndex) {
         const glm::vec4& corners = wallWords[wallIndex * surfaceWallDrawWords + 1U];
-        if (corners.z - corners.x > engine::surfaceExplorer::surfaceVoxelHeightMeters) {
+        if (corners.x == corners.y && corners.z == corners.w &&
+            corners.z - corners.x > engine::surfaceExplorer::surfaceVoxelHeightMeters) {
             hasTallWall = true;
             break;
         }
@@ -87,8 +87,15 @@ void splitChunkSurfaceWalls(std::vector<glm::vec4>& wallWords,
         locations[2U * wallIndex + 1U] = computeWallCornerOrderKey(edge.z, edge.w);
     }
 
-    std::vector<std::uint32_t> endpoints(2U * originalWallCount);
-    std::iota(endpoints.begin(), endpoints.end(), 0U);
+    std::vector<std::uint32_t> endpoints;
+    endpoints.reserve(2U * originalWallCount);
+    for (std::size_t wallIndex = 0U; wallIndex < originalWallCount; ++wallIndex) {
+        const glm::vec4& corners = wallWords[wallIndex * surfaceWallDrawWords + 1U];
+        if (corners.x == corners.y && corners.z == corners.w) {
+            endpoints.push_back(static_cast<std::uint32_t>(2U * wallIndex));
+            endpoints.push_back(static_cast<std::uint32_t>(2U * wallIndex + 1U));
+        }
+    }
     const auto readLocation = [&](std::uint32_t endpoint) noexcept {
         return locations[endpoint];
     };

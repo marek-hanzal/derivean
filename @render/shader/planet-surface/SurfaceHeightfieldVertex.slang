@@ -19,6 +19,7 @@ struct HeightfieldCornerSample {
     float elevation;
     float temperatureKelvin;
     float3 matteAlbedo;
+    float liquidWaterFraction;
     float3 point;
     float3 radialNormal;
 };
@@ -95,7 +96,8 @@ bool resolveHeightfieldStitchCorners(SurfaceRoofVertex roofVertex, int cellsPerC
 }
 
 PlanetSurfaceVertexOutput buildHeightfieldVertexOutput(float4 clipPosition, float3 radialNormal, float3 point,
-    float2 chart, float elevation, float3 matteAlbedo, float temperatureKelvin, float radius) {
+    float2 chart, float elevation, float3 matteAlbedo, float temperatureKelvin, float radius,
+    float liquidWaterFraction) {
     PlanetSurfaceVertexOutput output;
     output.clipPosition = clipPosition;
     output.radialNormal = radialNormal;
@@ -103,6 +105,7 @@ PlanetSurfaceVertexOutput buildHeightfieldVertexOutput(float4 clipPosition, floa
     output.planetCenteredPosition = point / radius + float3(0.0, 1.0, 0.0);
     output.materialCoordinatesMeters = float3(chart.x, elevation - 0.5 / float(uniforms.surfaceGrid.z), chart.y);
     output.matteAlbedoAndOcclusion = float4(matteAlbedo, 0.0);
+    output.liquidWaterFraction = liquidWaterFraction;
     output.materialFaceAxis = 1u;
     output.emissionRadianceAndTemperature =
         float4(resolveSurfaceEmissionRadiance(temperatureKelvin), temperatureKelvin);
@@ -116,16 +119,20 @@ HeightfieldCornerSample sampleBlendedHeightfieldCorner(int2 corner, HeightfieldS
     HeightfieldCornerSample sample;
     sample.elevation = evaluateHeightfieldBlendedElevation(corner, layout);
     const float primaryTemperature = loadPackedScalar(layout.primaryTemperatureBase, vertexIndex);
-    const float3 primaryAlbedo = unpackSurfaceMatteAlbedo(loadPackedScalar(layout.primaryAlbedoBase, vertexIndex));
+    const float primaryAlbedoWord = loadPackedScalar(layout.primaryAlbedoBase, vertexIndex);
+    const float3 primaryAlbedo = unpackSurfaceMatteAlbedo(primaryAlbedoWord);
+    const float primaryLiquidWaterFraction = unpackSurfaceLiquidWaterFraction(primaryAlbedoWord);
     if (blendWeight > 0.0) {
+        const float secondaryAlbedoWord = loadPackedScalar(layout.secondaryAlbedoBase, vertexIndex);
         sample.temperatureKelvin =
             lerp(primaryTemperature, loadPackedScalar(layout.secondaryTemperatureBase, vertexIndex), blendWeight);
-        sample.matteAlbedo =
-            lerp(primaryAlbedo, unpackSurfaceMatteAlbedo(loadPackedScalar(layout.secondaryAlbedoBase, vertexIndex)),
-                 blendWeight);
+        sample.matteAlbedo = lerp(primaryAlbedo, unpackSurfaceMatteAlbedo(secondaryAlbedoWord), blendWeight);
+        sample.liquidWaterFraction =
+            lerp(primaryLiquidWaterFraction, unpackSurfaceLiquidWaterFraction(secondaryAlbedoWord), blendWeight);
     } else {
         sample.temperatureKelvin = primaryTemperature;
         sample.matteAlbedo = primaryAlbedo;
+        sample.liquidWaterFraction = primaryLiquidWaterFraction;
     }
     sample.point = projectElevatedRoof(chart, sample.elevation, layout.radius);
     sample.radialNormal = evaluateHeightfieldBlendedCornerNormal(corner, layout);
@@ -170,10 +177,11 @@ PlanetSurfaceVertexOutput drawContinuousHeightfield(uint vertexIdentifier, uint 
             0.5 * (firstSample.point + secondSample.point), chart,
             0.5 * (firstSample.elevation + secondSample.elevation),
             0.5 * (firstSample.matteAlbedo + secondSample.matteAlbedo),
-            0.5 * (firstSample.temperatureKelvin + secondSample.temperatureKelvin), radius);
+            0.5 * (firstSample.temperatureKelvin + secondSample.temperatureKelvin), radius,
+            0.5 * (firstSample.liquidWaterFraction + secondSample.liquidWaterFraction));
     }
     const HeightfieldCornerSample cornerSample = sampleBlendedHeightfieldCorner(firstCorner, layout);
     return buildHeightfieldVertexOutput(projectSurfaceClip(cornerSample.point), cornerSample.radialNormal,
         cornerSample.point, chart, cornerSample.elevation, cornerSample.matteAlbedo, cornerSample.temperatureKelvin,
-        radius);
+        radius, cornerSample.liquidWaterFraction);
 }

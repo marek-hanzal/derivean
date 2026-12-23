@@ -50,6 +50,7 @@ struct PlanetSurfaceVertexOutput {
     float3 radialNormal : TEXCOORD0;
     float3 materialCoordinatesMeters : TEXCOORD1;
     float4 matteAlbedoAndOcclusion : TEXCOORD2;
+    float liquidWaterFraction : TEXCOORD3;
     nointerpolation uint materialFaceAxis : TEXCOORD4;
     float4 emissionRadianceAndTemperature : TEXCOORD5;
     float3 surfaceOffsetFromEyeMeters : TEXCOORD6;

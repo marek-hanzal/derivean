@@ -32,6 +32,10 @@ float3 unpackSurfaceMatteAlbedo(float packedWord) {
     return encoded * encoded;
 }
 
+float unpackSurfaceLiquidWaterFraction(float packedWord) {
+    return float((asuint(packedWord) >> 27u) & 3u) * (1.0 / 3.0);
+}
+
 float3 resolveSurfaceEmissionRadiance(float surfaceTemperatureKelvin) {
     float effectiveTemperatureKelvin = surfaceTemperatureKelvin;
     if (uniforms.ambientMoltenSkinParameters.x > 0.0 && uniforms.ambientMoltenSkinParameters.y > 0.0 &&
@@ -150,6 +154,7 @@ PlanetSurfaceVertexOutput drawRegionalWall(uint vertexIdentifier, uint instanceI
     output.radialNormal = normalize(lerp(voxelWallNormal, continuousNormal, morph));
     output.materialCoordinatesMeters = float3(occupiedCell.x, elevation, occupiedCell.y);
     output.matteAlbedoAndOcclusion = float4(unpackSurfaceMatteAlbedo(wallAttributes.y), cavityOcclusion);
+    output.liquidWaterFraction = unpackSurfaceLiquidWaterFraction(wallAttributes.y);
     output.materialFaceAxis = eastFacing ? 0u : 2u;
     output.emissionRadianceAndTemperature = float4(resolveSurfaceEmissionRadiance(wallAttributes.x), wallAttributes.x);
     return output;
@@ -157,7 +162,7 @@ PlanetSurfaceVertexOutput drawRegionalWall(uint vertexIdentifier, uint instanceI
 
 PlanetSurfaceVertexOutput drawHorizontalSurface(float2 grid, float2 coarseChordOffset, int cellsPerChunkSide,
     float4 chunk, float elevation, float surfaceTemperatureKelvin, float3 matteAlbedoRgb, float radius,
-    float verticalSign, float roofOcclusion) {
+    float verticalSign, float roofOcclusion, float liquidWaterFraction = 0.0) {
     const uint coarseEdges = uint(chunk.w);
     const int2 gridCorner = int2(grid);
     const bool regularCorner = all(float2(gridCorner) == grid);
@@ -178,6 +183,7 @@ PlanetSurfaceVertexOutput drawHorizontalSurface(float2 grid, float2 coarseChordO
     output.materialCoordinatesMeters = float3(chart.x,
         elevation - verticalSign * 0.5 / float(uniforms.surfaceGrid.z), chart.y);
     output.matteAlbedoAndOcclusion = float4(matteAlbedoRgb, roofOcclusion);
+    output.liquidWaterFraction = liquidWaterFraction;
     output.materialFaceAxis = 1u;
     output.emissionRadianceAndTemperature =
         float4(resolveSurfaceEmissionRadiance(surfaceTemperatureKelvin), surfaceTemperatureKelvin);
@@ -223,11 +229,12 @@ PlanetSurfaceVertexOutput vertexMain(uint vertexIdentifier : SV_VertexID, uint i
         const SurfaceRoofVertex vertex = readSurfaceRoofVertex(vertexIdentifier, cellsPerChunkSide, uint(chunk.w) >> 4u);
         const float4 uniformWord = loadSurfaceGeometryWord(record + 1u);
         return drawHorizontalSurface(vertex.grid, vertex.coarseChordOffset, cellsPerChunkSide, chunk, uniformWord.x,
-            uniformWord.y, unpackSurfaceMatteAlbedo(uniformWord.z), radius, 1.0, 0.0);
+            uniformWord.y, unpackSurfaceMatteAlbedo(uniformWord.z), radius, 1.0, 0.0,
+            unpackSurfaceLiquidWaterFraction(uniformWord.z));
     }
     const int2 grid = int2(vertexIdentifier % (cellsPerChunkSide + 1), vertexIdentifier / (cellsPerChunkSide + 1));
     const float4 uniformWord = loadSurfaceGeometryWord(2u * instanceIdentifier + 1u);
     return drawHorizontalSurface(float2(grid), float2(0.0), cellsPerChunkSide,
         loadSurfaceGeometryWord(2u * instanceIdentifier), uniformWord.x, uniformWord.y,
-        unpackSurfaceMatteAlbedo(uniformWord.z), radius, 1.0, 0.0);
+        unpackSurfaceMatteAlbedo(uniformWord.z), radius, 1.0, 0.0, unpackSurfaceLiquidWaterFraction(uniformWord.z));
 }

@@ -103,7 +103,8 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
                 const std::size_t vertexIndex = static_cast<std::size_t>(gridRow) * heightfieldVerticesPerSide +
                                                 static_cast<std::size_t>(gridColumn);
                 primaryTemperatures[vertexIndex] = sample.primary.surfaceTemperatureKelvin;
-                primaryAlbedos[vertexIndex] = packSurfaceMatteAlbedoToSafeFloat(sample.primary.matteAlbedoRgb);
+                primaryAlbedos[vertexIndex] = packSurfaceMatteAlbedoToSafeFloat(
+                    sample.primary.matteAlbedoRgb, computeSurfaceMaterialLiquidWaterFraction(sample.primary));
             }
         }
     }
@@ -169,7 +170,8 @@ void appendHeightfieldSeamSkirt(std::vector<glm::vec4>& wallWords, glm::vec4 chu
             highSpeedFlight, usesLocalFlow, crustContext, spacingMeters * 2.0, false, unusedAppliedCrust,
             regionalImpactCraters);
         temperatureOut = sample.primary.surfaceTemperatureKelvin;
-        packedAlbedoOut = packSurfaceMatteAlbedoToSafeFloat(sample.primary.matteAlbedoRgb);
+        packedAlbedoOut = packSurfaceMatteAlbedoToSafeFloat(sample.primary.matteAlbedoRgb,
+                                                            computeSurfaceMaterialLiquidWaterFraction(sample.primary));
         return static_cast<float>(sample.primaryElevationMeters);
     };
 
@@ -193,6 +195,9 @@ void appendHeightfieldSeamSkirt(std::vector<glm::vec4>& wallWords, glm::vec4 chu
             const float insideAlbedo = insideCell.packedMatteAlbedo != 0.0f
                                            ? insideCell.packedMatteAlbedo
                                            : packSurfaceMatteAlbedoToSafeFloat(insideCell.matteAlbedoRgb);
+            if (isPackedSurfacePureLiquidWater(insideAlbedo)) {
+                return;
+            }
             const glm::vec2 slope = continuousGrid != nullptr
                                         ? 0.5f * (continuousGrid->evaluateCornerSlope(segmentStart) +
                                                   continuousGrid->evaluateCornerSlope(segmentEnd))

@@ -67,19 +67,53 @@ void emitSimpleInteriorLine(std::vector<glm::vec4>& destination, glm::vec4 chunk
     for (int slot = 0; slot < cellsPerSide; ++slot) {
         const auto& firstCell = cells[firstStartIndex + static_cast<std::size_t>(slot) * slotStride];
         const auto& secondCell = cells[secondStartIndex + static_cast<std::size_t>(slot) * slotStride];
-        const std::int32_t firstTop = firstCell.column.topLayer;
-        const std::int32_t secondTop = secondCell.column.topLayer;
-        if (firstTop == secondTop) {
+        const bool firstPureWater = isSurfaceCellPureLiquidWater(firstCell);
+        const bool secondPureWater = isSurfaceCellPureLiquidWater(secondCell);
+        if (firstPureWater && secondPureWater) {
             flushActiveWallStrip(destination, chunk, lineOrigin, lineTangent, strip, continuousGrid);
             continue;
         }
         const glm::ivec2 firstVertex = lineOrigin + slot * lineTangent;
         const glm::ivec2 secondVertex = lineOrigin + (slot + 1) * lineTangent;
-        const bool firstIsHigher = firstTop > secondTop;
-        const bool reverseEndpoints = firstIsHigher ? firstReverseEndpoints : !firstReverseEndpoints;
-        const SampledSurfaceCell& rock = firstIsHigher ? firstCell : secondCell;
-        const std::int32_t bottomLayer = firstIsHigher ? secondTop : firstTop;
-        const std::int32_t topLayer = firstIsHigher ? firstTop : secondTop;
+        const std::int32_t firstTop = firstCell.column.topLayer;
+        const std::int32_t secondTop = secondCell.column.topLayer;
+        bool reverseEndpoints = false;
+        const SampledSurfaceCell* rockPointer = nullptr;
+        std::int32_t bottomLayer = 0;
+        std::int32_t topLayer = 0;
+        if (firstPureWater != secondPureWater) {
+            const bool solidIsFirst = !firstPureWater;
+            const SampledSurfaceCell& solidCell = solidIsFirst ? firstCell : secondCell;
+            const SampledSurfaceCell& waterCell = solidIsFirst ? secondCell : firstCell;
+            const bool solidReverse = solidIsFirst ? firstReverseEndpoints : !firstReverseEndpoints;
+            if (solidCell.column.topLayer >= waterCell.column.topLayer) {
+                reverseEndpoints = solidReverse;
+                rockPointer = &solidCell;
+                bottomLayer = computeWaterBoundaryBottomLayer(waterCell.column.topLayer, continuousGrid, firstVertex,
+                                                              secondVertex);
+                topLayer = solidCell.column.topLayer;
+            } else if (tryEmitSlopedPureWaterBoundaryWall(destination, chunk, firstVertex, secondVertex, !solidReverse,
+                                                          waterCell, solidCell, continuousGrid)) {
+                flushActiveWallStrip(destination, chunk, lineOrigin, lineTangent, strip, continuousGrid);
+                continue;
+            } else {
+                reverseEndpoints = !solidReverse;
+                rockPointer = &waterCell;
+                bottomLayer = solidCell.column.topLayer;
+                topLayer = waterCell.column.topLayer;
+            }
+        } else {
+            if (firstTop == secondTop) {
+                flushActiveWallStrip(destination, chunk, lineOrigin, lineTangent, strip, continuousGrid);
+                continue;
+            }
+            const bool firstIsHigher = firstTop > secondTop;
+            reverseEndpoints = firstIsHigher ? firstReverseEndpoints : !firstReverseEndpoints;
+            rockPointer = firstIsHigher ? &firstCell : &secondCell;
+            bottomLayer = firstIsHigher ? secondTop : firstTop;
+            topLayer = firstIsHigher ? firstTop : secondTop;
+        }
+        const SampledSurfaceCell& rock = *rockPointer;
         if (readSurfaceWallVertexStitchBits(coarseEdges, firstVertex) != 0U ||
             readSurfaceWallVertexStitchBits(coarseEdges, secondVertex) != 0U) {
             flushActiveWallStrip(destination, chunk, lineOrigin, lineTangent, strip, continuousGrid);
@@ -102,8 +136,7 @@ void emitSimpleInteriorLine(std::vector<glm::vec4>& destination, glm::vec4 chunk
 } // namespace
 
 float readSurfaceCellPackedAlbedo(const SampledSurfaceCell& cell) noexcept {
-    return cell.packedMatteAlbedo != 0.0f ? cell.packedMatteAlbedo
-                                          : packSurfaceMatteAlbedoToSafeFloat(cell.matteAlbedoRgb);
+    return readSurfaceCellPackedAlbedoWord(cell);
 }
 
 bool packedSurfaceAlbedosCompatible(float firstPacked, float secondPacked) noexcept {
@@ -111,6 +144,9 @@ bool packedSurfaceAlbedosCompatible(float firstPacked, float secondPacked) noexc
     const std::uint32_t secondBits = std::bit_cast<std::uint32_t>(secondPacked);
     if (firstBits == secondBits) {
         return true;
+    }
+    if (readPackedSurfaceLiquidWaterTag(firstPacked) != readPackedSurfaceLiquidWaterTag(secondPacked)) {
+        return false;
     }
     const int deltaRed = static_cast<int>(firstBits & 511U) - static_cast<int>(secondBits & 511U);
     const int deltaGreen = static_cast<int>((firstBits >> 9U) & 511U) - static_cast<int>((secondBits >> 9U) & 511U);

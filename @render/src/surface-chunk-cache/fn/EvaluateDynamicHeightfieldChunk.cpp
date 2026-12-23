@@ -146,16 +146,20 @@ void bakeDynamicContinuousHeightfieldFromBase(CachedSurfaceChunkGeometry& output
             const std::size_t vertexIndex =
                 static_cast<std::size_t>(static_cast<int>(paddedRow) - 1) * heightfieldVerticesPerSide +
                 static_cast<std::size_t>(static_cast<int>(paddedColumn) - 1);
+            const float baseLiquidWaterFraction =
+                computeOceanDecompositionLiquidWaterFraction(vertexTemplate.oceanSurfaceDecomposition);
             if (vertexTemplate.southWestIndex == invalidLocalFlowCellIndex) {
                 primaryElevations[paddedIndex] = static_cast<float>(vertexTemplate.baseElevationMeters);
                 primaryTemperatures[vertexIndex] = vertexTemplate.baseTemperatureKelvin;
-                primaryAlbedos[vertexIndex] = albedoCache.pack(vertexTemplate.baseMatteAlbedoRgb);
+                primaryAlbedos[vertexIndex] =
+                    albedoCache.pack(vertexTemplate.baseMatteAlbedoRgb, baseLiquidWaterFraction);
                 continue;
             }
             double continuousElevationMeters = vertexTemplate.baseElevationMeters;
             const SampledSurfaceCell baseCell{
                 .surfaceTemperatureKelvin = vertexTemplate.baseTemperatureKelvin,
                 .matteAlbedoRgb = vertexTemplate.baseMatteAlbedoRgb,
+                .packedMatteAlbedo = albedoCache.pack(vertexTemplate.baseMatteAlbedoRgb, baseLiquidWaterFraction),
             };
             const SampledSurfaceCell evaluated =
                 evaluateDynamicFlowCell(localFlow, vertexTemplate, baseCell, albedoCache, &continuousElevationMeters);

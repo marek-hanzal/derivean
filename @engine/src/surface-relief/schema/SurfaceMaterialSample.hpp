@@ -25,6 +25,7 @@ struct SurfaceMaterialSample {
     std::uint32_t triangleIndex = 0U;
     ImpactCraterOpticalState impactCraterOptical{};
     OceanAndSeaIceSurfaceDecomposition oceanSurfaceDecomposition{};
+    float breakingWaveFoamFraction = 0.0f;
 };
 
 } // namespace derivean::engine::surfaceExplorer

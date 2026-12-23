@@ -109,7 +109,8 @@ bool sampleLocalSurfaceFlowOverlay(const LocalSurfaceFlowSnapshot& patch, glm::d
                                    double baseElevationMeters, float baseTemperatureKelvin, glm::vec3 baseAlbedoRgb,
                                    double& outElevationMeters, float& outTemperatureKelvin, glm::vec3& outAlbedoRgb,
                                    double filterWidthMeters, bool photometricAreaAverageOnly,
-                                   double* flowOverlayBlendWeightOut, glm::vec3* flowOverlayPatchAlbedoOut) noexcept {
+                                   double* flowOverlayBlendWeightOut, glm::vec3* flowOverlayPatchAlbedoOut,
+                                   float* blendedMobileDepthMetersOut) noexcept {
     glm::dvec2 localMeters{};
     if (!projectDirectionOntoLocalFlowPatch(patch, surfaceDirection, localMeters)) {
         return false;
@@ -191,6 +192,9 @@ bool sampleLocalSurfaceFlowOverlay(const LocalSurfaceFlowSnapshot& patch, glm::d
         } else {
             *flowOverlayPatchAlbedoOut = patchAlbedo;
         }
+    }
+    if (blendedMobileDepthMetersOut != nullptr) {
+        *blendedMobileDepthMetersOut = blended.mobileDepthMeters;
     }
     return true;
 }

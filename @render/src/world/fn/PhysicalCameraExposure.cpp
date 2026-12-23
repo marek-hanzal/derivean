@@ -13,6 +13,8 @@ constexpr double blackbodyReferenceLinearLuminanceAt1800Kelvin = 5.8013436e-5;
 constexpr double blackbodyExposureLuminanceAtReference = 1.78;
 constexpr double blackbodyVisibilityStartKelvin = 550.0;
 constexpr double blackbodyVisibilityFullKelvin = 650.0;
+// Scene-referred luminance mapping to ~18% mid-gray through AgX Punchy (CameraDisplayTransform.slang).
+constexpr double overcastDaylightTargetLinearLuminance = 0.064;
 constexpr float minimumCameraExposureScale = 1.0e-5f;
 constexpr double peripheralTaperStartFraction = 0.65;
 
@@ -82,13 +84,11 @@ double integrateAngularMeteringWeight(double horizontalNormalized, double startA
         return 0.0;
     }
     const double midpointAngleRadians = 0.5 * (startAngleRadians + endAngleRadians);
-    const double startWeight =
-        evaluateAngularMeteringWeight(horizontalNormalized, startAngleRadians, maximumVerticalAngleRadians);
-    const double midpointWeight =
-        evaluateAngularMeteringWeight(horizontalNormalized, midpointAngleRadians, maximumVerticalAngleRadians);
-    const double endWeight =
-        evaluateAngularMeteringWeight(horizontalNormalized, endAngleRadians, maximumVerticalAngleRadians);
-    return (spanRadians / 6.0) * (startWeight + 4.0 * midpointWeight + endWeight);
+    return (spanRadians / 6.0) *
+           (evaluateAngularMeteringWeight(horizontalNormalized, startAngleRadians, maximumVerticalAngleRadians) +
+            4.0 *
+                evaluateAngularMeteringWeight(horizontalNormalized, midpointAngleRadians, maximumVerticalAngleRadians) +
+            evaluateAngularMeteringWeight(horizontalNormalized, endAngleRadians, maximumVerticalAngleRadians));
 }
 
 bool intersectVerticalBandWithGroundArc(double bandStartAngleRadians, double bandEndAngleRadians,
@@ -112,12 +112,9 @@ bool intersectVerticalBandWithGroundArc(double bandStartAngleRadians, double ban
 bool intersectOriginCenteredSphere(const glm::dvec3& rayOrigin, const glm::dvec3& rayDirectionUnit, double sphereRadius,
                                    double& hitDistanceOut) noexcept {
     const double projectedDistance = -glm::dot(rayOrigin, rayDirectionUnit);
-    if (!(projectedDistance > 0.0)) {
-        return false;
-    }
     const double closestApproachSquared = glm::dot(rayOrigin, rayOrigin) - projectedDistance * projectedDistance;
     const double discriminant = sphereRadius * sphereRadius - closestApproachSquared;
-    if (!(discriminant >= 0.0)) {
+    if (!(projectedDistance > 0.0) || !(discriminant >= 0.0)) {
         return false;
     }
     const double nearHitDistance = projectedDistance - std::sqrt(discriminant);
@@ -137,29 +134,25 @@ glm::vec3 computePhysicalBlackbodyLinearColor(double temperatureKelvin) noexcept
                                                    0.0, 1.0);
     const double visibilityTaper = normalizedVisibility * normalizedVisibility * (3.0 - 2.0 * normalizedVisibility);
     const double inverseTemperatureKelvin = 1.0 / temperatureKelvin;
-
-    double tristimulusX = 0.0;
-    double tristimulusY = 0.0;
-    double tristimulusZ = 0.0;
+    double tristimulusX = 0.0, tristimulusY = 0.0, tristimulusZ = 0.0;
     for (const auto& bin : blackbodyCie1931SpectralWeights) {
         const double exponent = bin.secondRadiationRatioKelvin * inverseTemperatureKelvin;
         if (exponent < 80.0) {
-            const double planckDenominator = std::exp(exponent) - 1.0;
-            tristimulusX += bin.weightX / planckDenominator;
-            tristimulusY += bin.weightY / planckDenominator;
-            tristimulusZ += bin.weightZ / planckDenominator;
+            const double inverseDenominator = 1.0 / (std::exp(exponent) - 1.0);
+            tristimulusX += bin.weightX * inverseDenominator;
+            tristimulusY += bin.weightY * inverseDenominator;
+            tristimulusZ += bin.weightZ * inverseDenominator;
         }
     }
-
-    const double linearRed = std::max(3.2406 * tristimulusX - 1.5372 * tristimulusY - 0.4986 * tristimulusZ, 0.0);
-    const double linearGreen = std::max(-0.9689 * tristimulusX + 1.8758 * tristimulusY + 0.0415 * tristimulusZ, 0.0);
-    const double linearBlue = std::max(0.0557 * tristimulusX - 0.2040 * tristimulusY + 1.0570 * tristimulusZ, 0.0);
     const double exposureFactor =
         (blackbodyExposureLuminanceAtReference / blackbodyReferenceLinearLuminanceAt1800Kelvin) * visibilityTaper;
     return glm::vec3{
-        static_cast<float>(linearRed * exposureFactor),
-        static_cast<float>(linearGreen * exposureFactor),
-        static_cast<float>(linearBlue * exposureFactor),
+        static_cast<float>(std::max(3.2406 * tristimulusX - 1.5372 * tristimulusY - 0.4986 * tristimulusZ, 0.0) *
+                           exposureFactor),
+        static_cast<float>(std::max(-0.9689 * tristimulusX + 1.8758 * tristimulusY + 0.0415 * tristimulusZ, 0.0) *
+                           exposureFactor),
+        static_cast<float>(std::max(0.0557 * tristimulusX - 0.2040 * tristimulusY + 1.0570 * tristimulusZ, 0.0) *
+                           exposureFactor),
     };
 }
 
@@ -167,36 +160,57 @@ double computePhysicalBlackbodyLinearLuminance(double temperatureKelvin) noexcep
     return computeRec709LinearLuminance(computePhysicalBlackbodyLinearColor(temperatureKelvin));
 }
 
-float computePhysicalAutoExposureScale(double meteredLinearLuminance) noexcept {
+float computePhysicalAutoExposureScale(double meteredLinearLuminance, float maximumExposureScale) noexcept {
+    const float safeMaximumExposure =
+        std::isfinite(maximumExposureScale)
+            ? std::clamp(maximumExposureScale, minimumCameraExposureScale, maximumOvercastDaylightCameraExposureScale)
+            : nominalCameraExposureScale;
     if (!std::isfinite(meteredLinearLuminance) || !(meteredLinearLuminance > 0.0)) {
+        return safeMaximumExposure;
+    }
+    const double nominalScale = static_cast<double>(nominalCameraExposureScale);
+    const double highRatio = (nominalScale * meteredLinearLuminance) / targetAdaptedLinearLuminance;
+    if (highRatio >= 2.0) {
+        return std::clamp(static_cast<float>(targetAdaptedLinearLuminance / meteredLinearLuminance),
+                          minimumCameraExposureScale, safeMaximumExposure);
+    }
+    if (highRatio > 0.5) {
+        // C1 quadratic base-2 stop-down shoulder between 0.5x and 2.0x of high-luminance target (magma/glare).
+        const double logRatio = std::log2(highRatio);
+        const double stopDownExponent = 0.25 * (logRatio + 1.0) * (logRatio + 1.0);
+        return std::clamp(static_cast<float>(nominalScale * std::exp2(-stopDownExponent)), minimumCameraExposureScale,
+                          safeMaximumExposure);
+    }
+    if (safeMaximumExposure <= nominalCameraExposureScale) {
+        return safeMaximumExposure;
+    }
+    // Symmetric C1 quadratic base-2 upward photopic adaptation toward overcast daylight mid-tone, bounded by
+    // safeMaximumExposure (only active under sunlit optically-thick overcast atmospheres).
+    const double lowRatio = (nominalScale * meteredLinearLuminance) / overcastDaylightTargetLinearLuminance;
+    if (lowRatio >= 2.0) {
         return nominalCameraExposureScale;
     }
-    const double normalizedRatio =
-        (static_cast<double>(nominalCameraExposureScale) * meteredLinearLuminance) / targetAdaptedLinearLuminance;
-    if (normalizedRatio <= 0.5) {
-        return nominalCameraExposureScale;
+    double boostedExposure = overcastDaylightTargetLinearLuminance / meteredLinearLuminance;
+    if (lowRatio > 0.5) {
+        const double logRatio = std::log2(lowRatio);
+        const double boostExponent = 0.25 * (1.0 - logRatio) * (1.0 - logRatio);
+        boostedExposure = nominalScale * std::exp2(boostExponent);
     }
-    if (normalizedRatio >= 2.0) {
-        const double stoppedDownExposure = targetAdaptedLinearLuminance / meteredLinearLuminance;
-        return std::clamp(static_cast<float>(stoppedDownExposure), minimumCameraExposureScale,
-                          nominalCameraExposureScale);
-    }
-    // First-derivative continuous quadratic base-2 exposure shoulder between 0.5 and 2.0 of target adapted luminance.
-    const double logRatio = std::log2(normalizedRatio);
-    const double stopDownExponent = 0.25 * (logRatio + 1.0) * (logRatio + 1.0);
-    const double adaptedExposure = static_cast<double>(nominalCameraExposureScale) * std::exp2(-stopDownExponent);
-    return std::clamp(static_cast<float>(adaptedExposure), minimumCameraExposureScale, nominalCameraExposureScale);
+    return std::clamp(static_cast<float>(boostedExposure), nominalCameraExposureScale, safeMaximumExposure);
 }
 
 float advanceAdaptedCameraExposureScale(CameraExposureAdaptationState& state, float targetExposureScale,
                                         double frameDeltaSeconds, std::uint64_t sourceRunIdentity,
                                         std::uint64_t sourceMatterRevision,
                                         const glm::dvec3& observerWorldPositionMeters, bool daylightEnabled,
-                                        double adaptationTimeConstantSeconds) noexcept {
-    const float clampedTarget =
-        std::isfinite(targetExposureScale)
-            ? std::clamp(targetExposureScale, minimumCameraExposureScale, nominalCameraExposureScale)
+                                        double adaptationTimeConstantSeconds, float maximumExposureScale) noexcept {
+    const float safeMaximumExposure =
+        std::isfinite(maximumExposureScale)
+            ? std::clamp(maximumExposureScale, minimumCameraExposureScale, maximumOvercastDaylightCameraExposureScale)
             : nominalCameraExposureScale;
+    const float clampedTarget = std::isfinite(targetExposureScale)
+                                    ? std::clamp(targetExposureScale, minimumCameraExposureScale, safeMaximumExposure)
+                                    : safeMaximumExposure;
     const double targetLogarithmicExposure = std::log2(static_cast<double>(clampedTarget));
     const double teleportDistanceMeters =
         state.initialized ? glm::length(observerWorldPositionMeters - state.lastObserverWorldPositionMeters) : 0.0;
@@ -227,7 +241,7 @@ float advanceAdaptedCameraExposureScale(CameraExposureAdaptationState& state, fl
         return clampedTarget;
     }
     return std::clamp(static_cast<float>(std::exp2(state.adaptedLogarithmicExposure)), minimumCameraExposureScale,
-                      nominalCameraExposureScale);
+                      maximumOvercastDaylightCameraExposureScale);
 }
 
 } // namespace derivean::render::world

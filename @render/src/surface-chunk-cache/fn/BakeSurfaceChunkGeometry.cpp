@@ -102,25 +102,28 @@ void bakeSampledSurfaceChunk(CachedSurfaceChunkGeometry& output, glm::vec4 chunk
     const float firstPackedAlbedo = firstCell.packedMatteAlbedo != 0.0f
                                         ? firstCell.packedMatteAlbedo
                                         : packSurfaceMatteAlbedoToSafeFloat(firstCell.matteAlbedoRgb);
+    const bool firstPureWater = isPackedSurfacePureLiquidWater(firstPackedAlbedo);
     const float firstRoofElevation = static_cast<float>(surfaceVoxelColumnElevationMeters(firstCell.column));
     bool uniformTopLayer = true;
     bool uniformRoof = true;
+    bool hasMixedPureWaterBoundary = false;
     for (std::size_t cellIndex = 0U; cellIndex < cells.size(); ++cellIndex) {
         const auto& cell = cells[cellIndex];
         if (hasSurfaceGap(cell.column)) {
             appendGapRecord(output.gapWords, chunk, cellIndex, cell);
         }
+        const float packed = cell.packedMatteAlbedo != 0.0f ? cell.packedMatteAlbedo
+                                                            : packSurfaceMatteAlbedoToSafeFloat(cell.matteAlbedoRgb);
+        if (isPackedSurfacePureLiquidWater(packed) != firstPureWater) {
+            hasMixedPureWaterBoundary = true;
+        }
         if (cell.column.topLayer != firstCell.column.topLayer) {
             uniformTopLayer = false;
             uniformRoof = false;
-        } else if (uniformRoof) {
-            const float packed = cell.packedMatteAlbedo != 0.0f
-                                     ? cell.packedMatteAlbedo
-                                     : packSurfaceMatteAlbedoToSafeFloat(cell.matteAlbedoRgb);
-            if (std::abs(cell.surfaceTemperatureKelvin - firstCell.surfaceTemperatureKelvin) > 0.5f ||
-                packed != firstPackedAlbedo) {
-                uniformRoof = false;
-            }
+        } else if (uniformRoof &&
+                   (std::abs(cell.surfaceTemperatureKelvin - firstCell.surfaceTemperatureKelvin) > 0.5f ||
+                    packed != firstPackedAlbedo)) {
+            uniformRoof = false;
         }
     }
 
@@ -175,7 +178,7 @@ void bakeSampledSurfaceChunk(CachedSurfaceChunkGeometry& output, glm::vec4 chunk
     }
 
     const bool hasAnyGap = !output.gapWords.empty();
-    if (!uniformTopLayer || hasAnyGap) {
+    if (!uniformTopLayer || hasAnyGap || hasMixedPureWaterBoundary) {
         appendGreedyInteriorSurfaceWalls(output.wallWords, chunk, cells, planetRadiusMeters, hasAnyGap, continuousGrid);
     }
     for (std::size_t sideIndex = 0U; sideIndex < surfaceBorderSideDescriptors.size(); ++sideIndex) {

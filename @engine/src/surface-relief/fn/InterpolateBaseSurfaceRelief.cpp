@@ -42,6 +42,7 @@ namespace {
         sample.oceanSurfaceDecomposition = OceanAndSeaIceSurfaceDecomposition{
             .solidBedElevationMeters = solidBedElevationMeters,
             .effectiveWaterDepthMeters = waterDepthMeters,
+            .seaIceBlendWeight = static_cast<float>(std::clamp(iceFraction, 0.0, 1.0)),
             .dryBedAlbedoRgb = dryBedAlbedoRgb,
             .hasWater = true,
         };

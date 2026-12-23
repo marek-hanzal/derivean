@@ -76,15 +76,36 @@ struct ExposedWallSpan {
 
 template <typename Callback>
 inline void forEachExposedStratigraphicSpan(const SampledSurfaceCell& rock, const SampledSurfaceCell& neighbor,
-                                            Callback&& callback) {
+                                            Callback&& callback,
+                                            const SurfaceChunkContinuousGrid* continuousGrid = nullptr,
+                                            glm::ivec2 firstVertex = {}, glm::ivec2 secondVertex = {}) {
+    const bool rockPureWater = isSurfaceCellPureLiquidWater(rock);
+    const bool neighborPureWater = isSurfaceCellPureLiquidWater(neighbor);
+    if (rockPureWater && neighborPureWater) {
+        return;
+    }
+    const bool extendAgainstWater =
+        !rockPureWater && neighborPureWater && rock.column.topLayer >= neighbor.column.topLayer;
+    const std::int32_t extendedBottomLayer =
+        extendAgainstWater
+            ? computeWaterBoundaryBottomLayer(neighbor.column.topLayer, continuousGrid, firstVertex, secondVertex)
+            : neighbor.column.topLayer;
     if (rock.column == neighbor.column) {
+        if (extendAgainstWater) {
+            forEachStratigraphicWallBand(rock, extendedBottomLayer, rock.column.topLayer,
+                                         [&](std::int32_t bandBottom, std::int32_t bandTop, float bandAlbedo) {
+                                             callback(ExposedWallSpan{bandBottom, bandTop, bandAlbedo, false});
+                                         });
+        }
         return;
     }
     engine::surfaceExplorer::forEachExposedSurfaceWall(
         rock.column, neighbor.column, [&](std::int32_t bottom, std::int32_t top) {
             const bool cavity = engine::surfaceExplorer::hasSurfaceGap(neighbor.column) &&
                                 bottom >= neighbor.column.floorLayer && top <= neighbor.column.ceilingLayer;
-            forEachStratigraphicWallBand(rock, bottom, top,
+            const std::int32_t resolvedBottom =
+                (extendAgainstWater && !cavity && bottom == neighbor.column.topLayer) ? extendedBottomLayer : bottom;
+            forEachStratigraphicWallBand(rock, resolvedBottom, top,
                                          [&](std::int32_t bandBottom, std::int32_t bandTop, float bandAlbedo) {
                                              callback(ExposedWallSpan{bandBottom, bandTop, bandAlbedo, cavity});
                                          });

@@ -146,22 +146,25 @@ sampleStaticPlanetaryDualStageWithMagmaCrust(
     auto dualSample = engine::surfaceExplorer::samplePlanetarySurfaceDualStageWithHint(
         planetary, surfaceDirectionUnit, hintTriangleIndex, evaluationMode, cacheOnlyNonBlocking, nullptr,
         regionalImpactCraters, elevationOnly, singleTriangleRegion, filterWidthMeters);
+    const auto syncSecondaryFromPrimary = [&]() noexcept {
+        dualSample.secondary = dualSample.primary;
+        dualSample.secondaryElevationMeters = dualSample.primaryElevationMeters;
+    };
     const bool hasLiveFlowOverlay = usesReliefOverlay && relief.localFlow && !relief.localFlow->ambientOnly &&
                                     engine::surfaceExplorer::hasValidLocalSurfaceFlowSnapshot(*relief.localFlow);
     bool appliedLocalFlow = false;
     if (hasLiveFlowOverlay) {
         const auto applyFlowOverlay = [&](engine::surfaceExplorer::SurfaceMaterialSample& stageSample,
                                           double& stageElevationMeters) noexcept -> bool {
-            double blendedElevation = stageElevationMeters;
+            double blendedElevation = stageElevationMeters, flowBlendWeight = 0.0, dynamicWaterDepthMeters = 0.0;
             float blendedTemperature = stageSample.surfaceTemperatureKelvin;
-            glm::vec3 blendedAlbedo = stageSample.matteAlbedoRgb;
-            double flowBlendWeight = 0.0;
-            glm::vec3 flowPatchAlbedo{0.0f};
+            float breakingFoamFraction = 0.0f, effectiveSeaIceBlend = 0.0f;
+            glm::vec3 blendedAlbedo = stageSample.matteAlbedoRgb, flowPatchAlbedo{0.0f};
             if (!engine::surfaceExplorer::sampleLocalSurfaceFlowOverlayWithSeaIce(
                     *relief.localFlow, stageSample.oceanSurfaceDecomposition, surfaceDirectionUnit,
                     stageElevationMeters, stageSample.surfaceTemperatureKelvin, stageSample.matteAlbedoRgb,
                     blendedElevation, blendedTemperature, blendedAlbedo, filterWidthMeters, false, &flowBlendWeight,
-                    &flowPatchAlbedo)) {
+                    &flowPatchAlbedo, &breakingFoamFraction, &effectiveSeaIceBlend, &dynamicWaterDepthMeters)) {
                 return false;
             }
             stageElevationMeters = blendedElevation;
@@ -169,6 +172,12 @@ sampleStaticPlanetaryDualStageWithMagmaCrust(
             stageSample.surfaceTemperatureKelvin = blendedTemperature;
             stageSample.matteAlbedoRgb = blendedAlbedo;
             stageSample.stratigraphy.valid = false;
+            if (relief.localFlow->fluidKind == engine::surfaceExplorer::SurfaceFlowFluidKind::Water) {
+                stageSample.oceanSurfaceDecomposition.hasWater = dynamicWaterDepthMeters > 0.0;
+                stageSample.oceanSurfaceDecomposition.effectiveWaterDepthMeters = dynamicWaterDepthMeters;
+                stageSample.oceanSurfaceDecomposition.seaIceBlendWeight = effectiveSeaIceBlend;
+                stageSample.breakingWaveFoamFraction = breakingFoamFraction;
+            }
             if (stageSample.impactCraterOptical.active) {
                 stageSample.impactCraterOptical.overlayBlendWeight =
                     std::clamp(static_cast<float>(flowBlendWeight), 0.0f, 1.0f);
@@ -181,8 +190,7 @@ sampleStaticPlanetaryDualStageWithMagmaCrust(
             if (dualSample.hasDistinctSecondary) {
                 static_cast<void>(applyFlowOverlay(dualSample.secondary, dualSample.secondaryElevationMeters));
             } else {
-                dualSample.secondary = dualSample.primary;
-                dualSample.secondaryElevationMeters = dualSample.primaryElevationMeters;
+                syncSecondaryFromPrimary();
             }
         }
     }
@@ -192,54 +200,46 @@ sampleStaticPlanetaryDualStageWithMagmaCrust(
                                                   dualSample.primary, dualSample.primaryElevationMeters);
         appliedAnyMagmaCrustInOut = appliedAnyMagmaCrustInOut || primaryApplied;
         if (dualSample.hasDistinctSecondary) {
-            const bool secondaryApplied =
+            appliedAnyMagmaCrustInOut =
                 applyChunkMagmaCrustToPlanetarySample(crustContext, surfaceDirectionUnit, filterWidthMeters,
-                                                      dualSample.secondary, dualSample.secondaryElevationMeters);
-            appliedAnyMagmaCrustInOut = appliedAnyMagmaCrustInOut || secondaryApplied;
+                                                      dualSample.secondary, dualSample.secondaryElevationMeters) ||
+                appliedAnyMagmaCrustInOut;
         } else if (primaryApplied) {
-            dualSample.secondary = dualSample.primary;
-            dualSample.secondaryElevationMeters = dualSample.primaryElevationMeters;
+            syncSecondaryFromPrimary();
         }
     }
-
+    const auto applyStageOverlay = [&](const auto& overlayFunction) noexcept {
+        overlayFunction(dualSample.primary, dualSample.primaryElevationMeters);
+        if (dualSample.hasDistinctSecondary) {
+            overlayFunction(dualSample.secondary, dualSample.secondaryElevationMeters);
+        } else {
+            syncSecondaryFromPrimary();
+        }
+    };
     if (usesReliefOverlay && relief.liveBolideCraters &&
         engine::surfaceBolides::hasActiveLiveBolideCraters(relief.liveBolideCraters.get())) {
-        const auto applyBolideOverlay = [&](engine::surfaceExplorer::SurfaceMaterialSample& stageSample,
-                                            double& stageElevationMeters) noexcept {
-            if (engine::surfaceBolides::applyLiveBolideCraterLedgerOverlay(
-                    *relief.liveBolideCraters, surfaceDirectionUnit, stageElevationMeters,
-                    stageSample.surfaceTemperatureKelvin, stageSample.matteAlbedoRgb, includeDepositedBolideVoxels,
-                    &stageSample.impactCraterOptical)) {
-                stageSample.column = engine::surfaceExplorer::makeSurfaceVoxelColumn(stageElevationMeters);
-                stageSample.stratigraphy.valid = false;
-            }
-        };
-        applyBolideOverlay(dualSample.primary, dualSample.primaryElevationMeters);
-        if (dualSample.hasDistinctSecondary) {
-            applyBolideOverlay(dualSample.secondary, dualSample.secondaryElevationMeters);
-        } else {
-            dualSample.secondary = dualSample.primary;
-            dualSample.secondaryElevationMeters = dualSample.primaryElevationMeters;
-        }
+        applyStageOverlay(
+            [&](engine::surfaceExplorer::SurfaceMaterialSample& stageSample, double& stageElevationMeters) noexcept {
+                if (engine::surfaceBolides::applyLiveBolideCraterLedgerOverlay(
+                        *relief.liveBolideCraters, surfaceDirectionUnit, stageElevationMeters,
+                        stageSample.surfaceTemperatureKelvin, stageSample.matteAlbedoRgb, includeDepositedBolideVoxels,
+                        &stageSample.impactCraterOptical)) {
+                    stageSample.column = engine::surfaceExplorer::makeSurfaceVoxelColumn(stageElevationMeters);
+                    stageSample.stratigraphy.valid = false;
+                }
+            });
     }
     if (usesReliefOverlay && relief.liveSeismicEdits &&
         engine::seismicMechanics::hasActiveLiveSeismicEdits(relief.liveSeismicEdits.get())) {
-        const auto applySeismicOverlay = [&](engine::surfaceExplorer::SurfaceMaterialSample& stageSample,
-                                             double& stageElevationMeters) noexcept {
+        applyStageOverlay([&](engine::surfaceExplorer::SurfaceMaterialSample& stageSample,
+                              double& stageElevationMeters) noexcept {
             if (engine::seismicMechanics::applyLiveSeismicLedgerOverlay(
                     *relief.liveSeismicEdits, surfaceDirectionUnit, stageElevationMeters,
                     stageSample.surfaceTemperatureKelvin, stageSample.matteAlbedoRgb, includeDepositedBolideVoxels)) {
                 stageSample.column = engine::surfaceExplorer::makeSurfaceVoxelColumn(stageElevationMeters);
                 stageSample.stratigraphy.valid = false;
             }
-        };
-        applySeismicOverlay(dualSample.primary, dualSample.primaryElevationMeters);
-        if (dualSample.hasDistinctSecondary) {
-            applySeismicOverlay(dualSample.secondary, dualSample.secondaryElevationMeters);
-        } else {
-            dualSample.secondary = dualSample.primary;
-            dualSample.secondaryElevationMeters = dualSample.primaryElevationMeters;
-        }
+        });
     }
     return dualSample;
 }

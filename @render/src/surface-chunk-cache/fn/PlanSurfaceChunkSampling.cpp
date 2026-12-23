@@ -113,6 +113,10 @@ SurfaceChunkSampling planSurfaceChunkSampling(glm::vec4 chunk, const SurfaceReli
     glm::vec3 minimumAlbedo = firstSample.matteAlbedoRgb;
     glm::vec3 maximumAlbedo = firstSample.matteAlbedoRgb;
     glm::vec3 albedoSum = firstSample.matteAlbedoRgb;
+    const float firstLiquidWaterFraction = computeSurfaceMaterialLiquidWaterFraction(firstSample);
+    float minimumLiquidWaterFraction = firstLiquidWaterFraction;
+    float maximumLiquidWaterFraction = firstLiquidWaterFraction;
+    float liquidWaterFractionSum = firstLiquidWaterFraction;
     float temperatureSum = firstTemperature;
     bool sameTriangleAndColumn = true;
 
@@ -163,6 +167,10 @@ SurfaceChunkSampling planSurfaceChunkSampling(glm::vec4 chunk, const SurfaceReli
         minimumAlbedo = glm::min(minimumAlbedo, sample.matteAlbedoRgb);
         maximumAlbedo = glm::max(maximumAlbedo, sample.matteAlbedoRgb);
         albedoSum += sample.matteAlbedoRgb;
+        const float sampleLiquidWaterFraction = computeSurfaceMaterialLiquidWaterFraction(sample);
+        minimumLiquidWaterFraction = std::min(minimumLiquidWaterFraction, sampleLiquidWaterFraction);
+        maximumLiquidWaterFraction = std::max(maximumLiquidWaterFraction, sampleLiquidWaterFraction);
+        liquidWaterFractionSum += sampleLiquidWaterFraction;
         temperatureSum += sampleTemperature;
     }
 
@@ -173,14 +181,16 @@ SurfaceChunkSampling planSurfaceChunkSampling(glm::vec4 chunk, const SurfaceReli
         const float maximumAlbedoSpan = std::max({albedoSpan.r, albedoSpan.g, albedoSpan.b});
         if (minimumElevation >= bandCenterMeters - safeHalfBandMeters &&
             maximumElevation <= bandCenterMeters + safeHalfBandMeters &&
-            (maximumTemperature - minimumTemperature) <= 1.5f && maximumAlbedoSpan <= 0.004f) {
+            (maximumTemperature - minimumTemperature) <= 1.5f && maximumAlbedoSpan <= 0.004f &&
+            (maximumLiquidWaterFraction - minimumLiquidWaterFraction) <= 0.05f) {
             const glm::vec3 averagedAlbedo = 0.25f * albedoSum;
             return {chunk, firstSample.triangleIndex,
                     SampledSurfaceCell{
                         .column = firstSample.column,
                         .surfaceTemperatureKelvin = 0.25f * temperatureSum,
                         .matteAlbedoRgb = averagedAlbedo,
-                        .packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(averagedAlbedo),
+                        .packedMatteAlbedo =
+                            packSurfaceMatteAlbedoToSafeFloat(averagedAlbedo, 0.25f * liquidWaterFractionSum),
                     }};
         }
     }
