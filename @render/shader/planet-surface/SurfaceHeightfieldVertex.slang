@@ -24,13 +24,6 @@ struct HeightfieldCornerSample {
     float3 radialNormal;
 };
 
-float3 computeSlopeNormalOnChart(float2 chart, float slopeEast, float slopeSouth, float radius) {
-    const float3 outward = normalize(float3(chart.x / radius, 1.0, chart.y / radius));
-    const float3 eastTangent = normalize(float3(1.0, 0.0, 0.0) - outward * outward.x);
-    const float3 southTangent = normalize(cross(eastTangent, outward));
-    return normalize(outward - slopeEast * eastTangent - slopeSouth * southTangent);
-}
-
 float evaluateCascadeBlendWeight(float2 chart, float radius, float4 blendParameters) {
     if (blendParameters.z < 0.5 || blendParameters.y <= blendParameters.x) {
         return 0.0;
@@ -65,34 +58,6 @@ float3 evaluateHeightfieldBlendedCornerNormal(int2 corner, HeightfieldStageLayou
     const float slopeSouth = (southElevation - northElevation) * inverseTwoSpacing;
     return computeSlopeNormalOnChart(layout.chunkOrigin + float2(corner) * layout.spacing, slopeEast, slopeSouth,
                                      layout.radius);
-}
-
-bool resolveHeightfieldStitchCorners(SurfaceRoofVertex roofVertex, int cellsPerChunkSide, uint coarseEdges,
-    out int2 firstCorner, out int2 secondCorner) {
-    const int2 gridCorner = int2(roofVertex.grid);
-    const bool regularCorner = all(float2(gridCorner) == roofVertex.grid);
-    const bool stitchSouth = regularCorner && (gridCorner.y & 1) != 0 &&
-        ((gridCorner.x == 0 && (coarseEdges & 1u) != 0u) ||
-         (gridCorner.x == cellsPerChunkSide && (coarseEdges & 2u) != 0u));
-    const bool stitchEast = regularCorner && (gridCorner.x & 1) != 0 &&
-        ((gridCorner.y == 0 && (coarseEdges & 4u) != 0u) ||
-         (gridCorner.y == cellsPerChunkSide && (coarseEdges & 8u) != 0u));
-    if (!regularCorner) {
-        const int2 cornerFirst = int2(round(roofVertex.grid - roofVertex.coarseChordOffset));
-        const int2 cornerSecond = int2(round(roofVertex.grid + roofVertex.coarseChordOffset));
-        firstCorner = min(cornerFirst, cornerSecond);
-        secondCorner = max(cornerFirst, cornerSecond);
-        return true;
-    }
-    if (stitchSouth || stitchEast) {
-        const int2 delta = int2(stitchEast ? 1 : 0, stitchSouth ? 1 : 0);
-        firstCorner = gridCorner - delta;
-        secondCorner = gridCorner + delta;
-        return true;
-    }
-    firstCorner = gridCorner;
-    secondCorner = gridCorner;
-    return false;
 }
 
 PlanetSurfaceVertexOutput buildHeightfieldVertexOutput(float4 clipPosition, float3 radialNormal, float3 point,

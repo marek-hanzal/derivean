@@ -1,0 +1,142 @@
+// Incident celestial, clipmap horizon/cloud shadow, terrain ambient occlusion, 1-bounce GI, and atmospheric
+// sky-dome illumination evaluation for Pass 2 translucent water surfaces.
+#pragma once
+
+#include "planet-surface/PlanetSurfaceUniforms.slang"
+#include "planet-surface/SurfaceLightingClipmap.slang"
+#include "planet-surface/SurfaceShadingEpilogue.slang"
+#include "world/CloudShadows.slang"
+
+static const float3 waterLunarLightTintRgb = float3(0.90, 0.94, 1.00);
+
+struct WaterIncidentLightingState {
+    float3 sunDirectionUnit;
+    float3 moonDirectionUnit;
+    float3 directSunTransmittanceRgb;
+    float3 directSolarIrradianceOverPiRgb;
+    float3 directMoonIrradianceOverPiRgb;
+    float3 diffuseSkyAndBounceIrradianceRgb;
+    float solarHorizonFraction;
+    float solarEclipseVisibility;
+    float skyDomeOcclusionFactor;
+};
+
+float evaluateWaterShadowVisibility(
+    PlanetSurfaceUniforms uniforms, float2 chartPositionMeters, float elevationMeters, float3 radialUpUnit,
+    float3 lightDirectionUnit, float planetRadiusMeters, float lightAngularRadiusRadians,
+    float clipmapOuterFadeWeight, int baseClipmapRingIndex, float atmospherePressureScale
+) {
+    float shadowVisibility = evaluateSurfaceHorizonShadow(
+        uniforms.surfaceClipmap, chartPositionMeters, elevationMeters, radialUpUnit, lightDirectionUnit,
+        planetRadiusMeters, lightAngularRadiusRadians, clipmapOuterFadeWeight, baseClipmapRingIndex
+    );
+    if (atmospherePressureScale > 0.0) {
+        shadowVisibility *= evaluateSurfaceChartCloudShadow(
+            radialUpUnit, lightDirectionUnit, uniforms.chartEastWorldAndReserved.xyz,
+            uniforms.chartUpWorldAndReserved.xyz, uniforms.chartSouthWorldAndReserved.xyz, planetRadiusMeters,
+            elevationMeters, uniforms.atmosphericOptics
+        );
+    }
+    return shadowVisibility;
+}
+
+WaterIncidentLightingState evaluateWaterIncidentLighting(
+    PlanetSurfaceUniforms uniforms, float3 planetCenteredPosition, float3 surfacePointMeters,
+    float2 chartPositionMeters, float waterElevationMeters, float3 radialUpUnit, float3 baseSurfaceNormalUnit,
+    float planetRadiusMeters
+) {
+    const float clipmapOuterFadeWeight = computeClipmapOuterFadeWeight(uniforms.surfaceClipmap, chartPositionMeters);
+    const int baseClipmapRingIndex =
+        clipmapOuterFadeWeight > 0.0 ? resolveBaseClipmapRing(uniforms.surfaceClipmap, chartPositionMeters) : 4;
+    const bool daylightEnabled = uniforms.solarIrradianceAndLightingOptions.y > 0.5;
+    const float atmospherePressureScale = uniforms.solarIrradianceAndLightingOptions.z;
+
+    const bool hasSolarDisc = uniforms.localEclipseGeometry.sunCenterAndRadius.w > 0.0;
+    const float3 toSun = uniforms.localEclipseGeometry.sunCenterAndRadius.xyz - planetCenteredPosition;
+    const float3 sunDirectionUnit = hasSolarDisc ? normalize(toSun) : uniforms.localSunAndCellsPerSide.xyz;
+    const float solarHorizonFraction = hasSolarDisc
+        ? evaluateSolarDiscHorizonFraction(toSun, uniforms.localEclipseGeometry.sunCenterAndRadius.w, radialUpUnit)
+        : (dot(radialUpUnit, sunDirectionUnit) > 0.0 ? 1.0 : 0.0);
+    const float solarEclipseVisibility =
+        (solarHorizonFraction > 0.0 && uniforms.regionalGeometry.y != 0u)
+            ? evaluatePlanetSolarVisibility(planetCenteredPosition, radialUpUnit, uniforms.localEclipseGeometry)
+            : 1.0;
+
+    float directSolarVisibility = solarHorizonFraction * solarEclipseVisibility;
+    if (daylightEnabled && directSolarVisibility > 0.0) {
+        directSolarVisibility *= evaluateWaterShadowVisibility(
+            uniforms, chartPositionMeters, waterElevationMeters, radialUpUnit, sunDirectionUnit, planetRadiusMeters,
+            uniforms.localObserverAndSolarRadiusRadians.w, clipmapOuterFadeWeight, baseClipmapRingIndex,
+            atmospherePressureScale
+        );
+    }
+
+    float3 moonDirectionUnit = float3(0.0, 1.0, 0.0);
+    float3 directMoonIrradianceOverPiRgb = float3(0.0, 0.0, 0.0);
+    const float lunarIrradianceScale = uniforms.localMoonDirectionAndIrradianceScale.w;
+    if (daylightEnabled && lunarIrradianceScale > 1.0e-5) {
+        const float moonDirectionLength = length(uniforms.localMoonDirectionAndIrradianceScale.xyz);
+        if (moonDirectionLength > 1.0e-5) {
+            moonDirectionUnit = uniforms.localMoonDirectionAndIrradianceScale.xyz / moonDirectionLength;
+            float directMoonVisibility = smoothstep(-0.02, 0.04, dot(radialUpUnit, moonDirectionUnit));
+            const float solarUpwardWeight = directSolarVisibility * saturate(dot(radialUpUnit, sunDirectionUnit));
+            if (directMoonVisibility > 0.0 && solarUpwardWeight < 0.05) {
+                directMoonVisibility *= evaluateWaterShadowVisibility(
+                    uniforms, chartPositionMeters, waterElevationMeters, radialUpUnit, moonDirectionUnit,
+                    planetRadiusMeters, 0.0085, clipmapOuterFadeWeight, baseClipmapRingIndex, atmospherePressureScale
+                );
+            }
+            directMoonIrradianceOverPiRgb = waterLunarLightTintRgb * (directMoonVisibility * lunarIrradianceScale);
+        }
+    }
+
+    float terrainSkyVisibility = 1.0;
+    float3 unifiedBounceIrradianceRgb = float3(0.0, 0.0, 0.0);
+    samplePreintegratedTerrainOcclusionAndBounce(
+        uniforms.surfaceClipmap, chartPositionMeters, radialUpUnit, baseSurfaceNormalUnit, clipmapOuterFadeWeight,
+        baseClipmapRingIndex, terrainSkyVisibility, unifiedBounceIrradianceRgb
+    );
+
+    const float upwardFacing = 0.5 + 0.5 * dot(baseSurfaceNormalUnit, radialUpUnit);
+    const float skyDomeOcclusionFactor = lerp(0.18, 1.0, terrainSkyVisibility);
+    const float solarElevationFactor =
+        smoothstep(-0.14, 0.22, dot(radialUpUnit, sunDirectionUnit)) * solarEclipseVisibility;
+    const float atmosphericPresence = smoothstep(0.0, 0.25, atmospherePressureScale);
+    const float atmosphericWhiteFloorScale =
+        daylightEnabled ? lerp(1.0, 0.22, atmosphericPresence * solarElevationFactor) : 1.0;
+    const float baseAmbientIrradiance =
+        (0.020 + 0.016 * upwardFacing) * skyDomeOcclusionFactor * atmosphericWhiteFloorScale;
+    const float daylightSkyDomeIrradiance = daylightEnabled
+        ? (0.020 * (1.0 - atmosphericPresence) * solarHorizonFraction * uniforms.solarIrradianceAndLightingOptions.x *
+           skyDomeOcclusionFactor)
+        : 0.0;
+
+    float3 directSunTransmittanceRgb = float3(1.0, 1.0, 1.0);
+    float3 atmosphericSkyDomeBoostRgb = float3(0.0, 0.0, 0.0);
+    evaluateSurfaceAtmosphericDirectAndSkyIrradiance(
+        surfacePointMeters, baseSurfaceNormalUnit, sunDirectionUnit, planetRadiusMeters,
+        uniforms.solarIrradianceAndLightingOptions.w, atmospherePressureScale,
+        uniforms.localObserverAndSolarRadiusRadians.w, uniforms.solarIrradianceAndLightingOptions.x,
+        solarElevationFactor, terrainSkyVisibility * terrainSkyVisibility, skyDomeOcclusionFactor,
+        uniforms.atmosphericOptics, daylightEnabled, directSunTransmittanceRgb, atmosphericSkyDomeBoostRgb
+    );
+
+    WaterIncidentLightingState lighting;
+    lighting.sunDirectionUnit = sunDirectionUnit;
+    lighting.moonDirectionUnit = moonDirectionUnit;
+    lighting.directSunTransmittanceRgb = directSunTransmittanceRgb;
+    lighting.directSolarIrradianceOverPiRgb = daylightEnabled
+        ? (directSunTransmittanceRgb *
+           (referenceSolarIrradianceOverPi * directSolarVisibility * uniforms.solarIrradianceAndLightingOptions.x))
+        : float3(0.0, 0.0, 0.0);
+    lighting.directMoonIrradianceOverPiRgb = directMoonIrradianceOverPiRgb;
+    lighting.diffuseSkyAndBounceIrradianceRgb =
+        (daylightEnabled
+             ? (float3(baseAmbientIrradiance + daylightSkyDomeIrradiance) + atmosphericSkyDomeBoostRgb)
+             : float3(baseAmbientIrradiance)) +
+        unifiedBounceIrradianceRgb;
+    lighting.solarHorizonFraction = solarHorizonFraction;
+    lighting.solarEclipseVisibility = solarEclipseVisibility;
+    lighting.skyDomeOcclusionFactor = skyDomeOcclusionFactor;
+    return lighting;
+}

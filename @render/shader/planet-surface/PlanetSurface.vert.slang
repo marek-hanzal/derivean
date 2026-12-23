@@ -66,18 +66,6 @@ float3 resolveSurfaceEmissionRadiance(float surfaceTemperatureKelvin) {
         : float3(0.0);
 }
 
-float3 projectChart(float2 chartMeters, float radiusMeters) {
-    const float2 scaled = chartMeters / radiusMeters;
-    const float squaredOffset = dot(scaled, scaled);
-    const float length = sqrt(1.0 + squaredOffset);
-    return float3(chartMeters.x / length, -radiusMeters * squaredOffset / (length * (1.0 + length)),
-        chartMeters.y / length);
-}
-
-float3 projectElevatedRoof(float2 chart, float elevation, float radius) {
-    return projectChart(chart, radius) + normalize(float3(chart.x / radius, 1.0, chart.y / radius)) * elevation;
-}
-
 float4 projectSurfaceClip(float3 point) {
     return mul(uniforms.viewProjection, float4(point - uniforms.eyeMetersAndRadius.xyz, 1.0));
 }
