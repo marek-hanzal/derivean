@@ -115,8 +115,9 @@ struct UnifiedAuthoritativeElevationSampler {
         }
         if (oceanDecompositionOut != nullptr) {
             if (!decomposition.hasWater) {
+                // Keep decomposition.dryBedAlbedoRgb as the pre-swash un-wetted dry bed albedo recorded before
+                // applyOceanAndSeaIceSurfaceOverlay so dynamic Water patch cells never double-darken coastal swash.
                 decomposition.solidBedElevationMeters = elevationMeters;
-                decomposition.dryBedAlbedoRgb = albedo;
             }
             *oceanDecompositionOut = decomposition;
         }

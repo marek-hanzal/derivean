@@ -99,10 +99,39 @@ inline void applyDispersiveWindWavesOnDynamicWater(const LocalSurfaceFlowSnapsho
     }
 }
 
+// Single-owner dynamic Water wave, Koepke (1984) breaking-crest whitecap foam, and Archimedes floating sea-ice
+// compositor shared across SurfaceRelief, static chunks, dynamic voxel/heightfield chunks, and clipmaps so all five
+// render and collision pipelines remain bit-consistent.
+inline void applyDispersiveWavesWhitecapAndSeaIceOnDynamicWater(const LocalSurfaceFlowSnapshot& localFlow,
+                                                                const OceanAndSeaIceSurfaceDecomposition& seaIce,
+                                                                glm::dvec3 surfaceDirection, double flowBlendWeight,
+                                                                bool hasFloatingSeaIce, double& elevationMetersInOut,
+                                                                glm::vec3* albedoRgbInOut,
+                                                                glm::vec3* patchAlbedoRgbInOut = nullptr) noexcept {
+    float breakingFraction = 0.0f;
+    // Canonical 0.25 m elevation filter width preserves exact elevation parity across LODs, clipmaps, and collision.
+    const bool evaluateFoamAlbedo = (albedoRgbInOut != nullptr || patchAlbedoRgbInOut != nullptr);
+    applyDispersiveWindWavesOnDynamicWater(localFlow, seaIce, surfaceDirection, flowBlendWeight, 0.25,
+                                           elevationMetersInOut, evaluateFoamAlbedo ? &breakingFraction : nullptr);
+    if (breakingFraction > 0.0f) {
+        if (albedoRgbInOut != nullptr) {
+            *albedoRgbInOut =
+                evaluateKoepkeWhitecapFoamAlbedoRgb(*albedoRgbInOut, static_cast<double>(breakingFraction));
+        }
+        if (patchAlbedoRgbInOut != nullptr) {
+            *patchAlbedoRgbInOut =
+                evaluateKoepkeWhitecapFoamAlbedoRgb(*patchAlbedoRgbInOut, static_cast<double>(breakingFraction));
+        }
+    }
+    if (hasFloatingSeaIce) {
+        applyFloatingSeaIceOverlayOnDynamicWater(seaIce, elevationMetersInOut, albedoRgbInOut, patchAlbedoRgbInOut);
+    }
+}
+
 // Single-owner local surface-flow overlay sampler shared across relief samplers, Jolt collision, 3D voxel/heightfield
 // chunk bakers, and clipmap bakers. Strips crisp 0.25 m floating sea ice before liquid-water margin blending, applies
-// authoritative CPU wind-driven dispersive waves on Water patches, and re-applies Archimedes-grounded floes on top so
-// rendering and collision remain bit-consistent everywhere.
+// authoritative CPU wind-driven dispersive waves and Koepke (1984) whitecap foam on Water patches, and re-applies
+// Archimedes-grounded floes on top so rendering and collision remain bit-consistent everywhere.
 [[nodiscard]] inline bool sampleLocalSurfaceFlowOverlayWithSeaIce(
     const LocalSurfaceFlowSnapshot& localFlow, const OceanAndSeaIceSurfaceDecomposition& seaIce,
     glm::dvec3 surfaceDirection, double baseElevationMeters, float baseTemperatureKelvin, glm::vec3 baseAlbedoRgb,
@@ -114,7 +143,8 @@ inline void applyDispersiveWindWavesOnDynamicWater(const LocalSurfaceFlowSnapsho
     const double baseLiquidElevationMeters =
         hasFloatingSeaIce ? (baseElevationMeters - seaIce.seaIceFreeboardDeltaMeters) : baseElevationMeters;
     const glm::vec3 baseLiquidAlbedoRgb =
-        hasFloatingSeaIce ? evaluatePopeFryWaterAlbedoRgb(seaIce.dryBedAlbedoRgb, seaIce.effectiveWaterDepthMeters)
+        hasFloatingSeaIce ? evaluatePopeFryWaterAlbedoRgb(seaIce.dryBedAlbedoRgb, seaIce.effectiveWaterDepthMeters,
+                                                          static_cast<double>(seaIce.seabedWetnessFraction))
                           : baseAlbedoRgb;
     double localBlendWeight = 0.0;
     if (!sampleLocalSurfaceFlowOverlay(localFlow, surfaceDirection, baseLiquidElevationMeters, baseTemperatureKelvin,
@@ -126,12 +156,9 @@ inline void applyDispersiveWindWavesOnDynamicWater(const LocalSurfaceFlowSnapsho
     if (flowOverlayBlendWeightOut != nullptr) {
         *flowOverlayBlendWeightOut = localBlendWeight;
     }
-    // Canonical 0.25 m elevation filter width preserves exact elevation parity across LODs, clipmaps, and collision.
-    applyDispersiveWindWavesOnDynamicWater(localFlow, seaIce, surfaceDirection, localBlendWeight, 0.25,
-                                           outElevationMeters);
-    if (hasFloatingSeaIce) {
-        applyFloatingSeaIceOverlayOnDynamicWater(seaIce, outElevationMeters, &outAlbedoRgb, flowOverlayPatchAlbedoOut);
-    }
+    applyDispersiveWavesWhitecapAndSeaIceOnDynamicWater(localFlow, seaIce, surfaceDirection, localBlendWeight,
+                                                        hasFloatingSeaIce, outElevationMeters, &outAlbedoRgb,
+                                                        flowOverlayPatchAlbedoOut);
     return true;
 }
 

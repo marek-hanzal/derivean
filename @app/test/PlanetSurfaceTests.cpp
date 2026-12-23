@@ -89,14 +89,17 @@ enum class WaterParityScenario {
     PolarPackIce,
     WindyOpenOcean,
     MarginalIceZone,
+    CoastalSurfBreaking,
 };
 
 // Verify @render chunk, clipmap, and dynamic-flow samplers agree with SurfaceRelief over polar pack ice (crisp 0.25 m
-// floes), temperate 1-bar windy open ocean (active W2 dispersive wind waves), and marginal ice zone (active W3 Meylan
-// wave attenuation, Timco & Weeks flexural fracturing, and Squire rigid-floe heave).
+// floes), temperate 1-bar windy open ocean (active W2 dispersive wind waves), marginal ice zone (active W3 Meylan
+// wave attenuation, Timco & Weeks flexural fracturing, and Squire rigid-floe heave), and shallow coastal surf
+// breakers (active W4 Koepke whitecap foam and Lekner & Dorf wet-rock optics).
 bool verifyWaterFlowRenderParity(WaterParityScenario scenario) {
     const bool polarPackIceMode = (scenario == WaterParityScenario::PolarPackIce);
     const bool marginalIceZoneMode = (scenario == WaterParityScenario::MarginalIceZone);
+    const bool coastalSurfMode = (scenario == WaterParityScenario::CoastalSurfBreaking);
     core::WorkQueue workQueue(2U);
     engine::planetRun::Configuration configuration{};
     configuration.seed = 42U;
@@ -114,7 +117,8 @@ bool verifyWaterFlowRenderParity(WaterParityScenario scenario) {
     oceanColumns->revision += static_cast<std::uint64_t>(scenario) + 1U;
     const auto& grid = *oceanColumns->grid;
     const std::size_t columnCount = oceanColumns->columnCount();
-    std::fill(oceanColumns->elevationMeters.begin(), oceanColumns->elevationMeters.end(), -2000.0);
+    const double columnWaterDepthMeters = coastalSurfMode ? 2.0 : 2000.0;
+    std::fill(oceanColumns->elevationMeters.begin(), oceanColumns->elevationMeters.end(), -columnWaterDepthMeters);
     std::fill(oceanColumns->surfaceTemperatureKelvin.begin(), oceanColumns->surfaceTemperatureKelvin.end(),
               (polarPackIceMode || marginalIceZoneMode) ? 250.0 : 288.0);
     std::fill(oceanColumns->crustTemperatureKelvin.begin(), oceanColumns->crustTemperatureKelvin.end(),
@@ -128,7 +132,7 @@ bool verifyWaterFlowRenderParity(WaterParityScenario scenario) {
         oceanColumns->atmosphere.effectiveBondAlbedo = 0.30;
     }
     for (std::size_t index = 0U; index < columnCount; ++index) {
-        const double waterMass = grid.cellAreasSquareMeters[index] * 2000.0 *
+        const double waterMass = grid.cellAreasSquareMeters[index] * columnWaterDepthMeters *
                                  simulation::planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
         oceanColumns->waterMassKilograms[index] = waterMass;
         if (polarPackIceMode) {
@@ -151,14 +155,27 @@ bool verifyWaterFlowRenderParity(WaterParityScenario scenario) {
     if (!baseRelief || !baseRelief->planetaryCells) {
         return false;
     }
-    if (marginalIceZoneMode) {
-        auto marginalIceReliefCopy = std::make_shared<engine::surfaceExplorer::SurfaceRelief>(*baseRelief);
-        auto marginalIcePlanetary =
+    if (marginalIceZoneMode || coastalSurfMode) {
+        auto scenarioReliefCopy = std::make_shared<engine::surfaceExplorer::SurfaceRelief>(*baseRelief);
+        auto scenarioPlanetary =
             std::make_shared<engine::surfaceExplorer::PlanetarySurfaceRelief>(*baseRelief->planetaryCells);
-        marginalIcePlanetary->hydrosphere.cellMarginalIcePenetrationMeters.assign(columnCount, 8'000.0f);
-        marginalIcePlanetary->hydrosphere.cellSeaIceFlexuralBreakupFraction.assign(columnCount, 0.85f);
-        marginalIceReliefCopy->planetaryCells = marginalIcePlanetary;
-        baseRelief = marginalIceReliefCopy;
+        if (marginalIceZoneMode) {
+            scenarioPlanetary->hydrosphere.cellMarginalIcePenetrationMeters.assign(columnCount, 8'000.0f);
+            scenarioPlanetary->hydrosphere.cellSeaIceFlexuralBreakupFraction.assign(columnCount, 0.85f);
+        }
+        if (coastalSurfMode) {
+            // Shallow sandy shoal with strong 4.2 m open-ocean swell so McCowan depth breaking triggers dense Koepke
+            // (1984) whitecap crests alongside dark troughs for 5-pipeline render parity verification.
+            scenarioPlanetary->hasSolidifiedBasaltCrust = false;
+            scenarioPlanetary->hasImpactCraters = false;
+            scenarioPlanetary->hydrosphere.cellOceanSignificantWaveHeightMeters.assign(columnCount, 4.2f);
+            scenarioPlanetary->hydrosphere.cellOceanPeakWavePeriodSeconds.assign(columnCount, 9.0f);
+            scenarioPlanetary->hydrosphere.cellOceanWindDirectionX.assign(columnCount, 0.0f);
+            scenarioPlanetary->hydrosphere.cellOceanWindDirectionY.assign(columnCount, 0.0f);
+            scenarioPlanetary->hydrosphere.cellOceanWindDirectionZ.assign(columnCount, 1.0f);
+        }
+        scenarioReliefCopy->planetaryCells = scenarioPlanetary;
+        baseRelief = scenarioReliefCopy;
     }
     const double radiusMeters = oceanSnapshot.reference.meanSurfaceRadiusMeters;
     // Select mid-latitude ocean site for temperate wind waves so Roaring Forties swells are strong.
@@ -194,13 +211,23 @@ bool verifyWaterFlowRenderParity(WaterParityScenario scenario) {
         render::world::makeChunkMagmaCrustContext(*flowRelief, flowRelief->planetaryCells.get(), radiusMeters);
 
     double maximumWaveElevationDeltaMeters = 0.0;
-    for (int probeIndex = 0; probeIndex < 8; ++probeIndex) {
-        const glm::dvec2 chartMeters{static_cast<double>(probeIndex) * 7.5, static_cast<double>(probeIndex) * 3.0};
+    double minimumSampleAlbedoLuminance = 10.0;
+    double maximumSampleAlbedoLuminance = 0.0;
+    const int probeCount = coastalSurfMode ? 24 : 8;
+    for (int probeIndex = 0; probeIndex < probeCount; ++probeIndex) {
+        const glm::dvec2 chartMeters =
+            coastalSurfMode ? glm::dvec2{static_cast<double>((probeIndex % 6) - 3) * 14.0,
+                                         static_cast<double>((probeIndex / 6) - 2) * 14.0}
+                            : glm::dvec2{static_cast<double>(probeIndex) * 7.5, static_cast<double>(probeIndex) * 3.0};
         const glm::dvec3 direction = render::world::computeSurfaceChartDirection(explorer, chartMeters, radiusMeters);
         std::uint32_t hintRelief = engine::surfaceExplorer::invalidDelaunayTriangleHint;
         double reliefElevation = 0.0;
         const auto reliefSample =
             engine::surfaceExplorer::sampleSurfaceReliefWithHint(*flowRelief, direction, hintRelief, &reliefElevation);
+        const double sampleLuminance = 0.2126 * reliefSample.matteAlbedoRgb.r + 0.7152 * reliefSample.matteAlbedoRgb.g +
+                                       0.0722 * reliefSample.matteAlbedoRgb.b;
+        minimumSampleAlbedoLuminance = std::min(minimumSampleAlbedoLuminance, sampleLuminance);
+        maximumSampleAlbedoLuminance = std::max(maximumSampleAlbedoLuminance, sampleLuminance);
 
         std::uint32_t hintChunk = engine::surfaceExplorer::invalidDelaunayTriangleHint;
         bool unusedMagmaCrust = false;
@@ -310,6 +337,13 @@ bool verifyWaterFlowRenderParity(WaterParityScenario scenario) {
                      maximumWaveElevationDeltaMeters);
         return false;
     }
+    if (coastalSurfMode && !(maximumSampleAlbedoLuminance > minimumSampleAlbedoLuminance + 0.08)) {
+        std::fprintf(stderr,
+                     "[FAIL] PlanetSurfaceTests: coastal surf render parity showed negligible whitecap contrast "
+                     "(minimumLuminance=%.4f maximumLuminance=%.4f)\n",
+                     minimumSampleAlbedoLuminance, maximumSampleAlbedoLuminance);
+        return false;
+    }
     return true;
 }
 
@@ -318,7 +352,8 @@ bool verifyWaterFlowRenderParity(WaterParityScenario scenario) {
 bool verifyPlanetSurface(render::device::GraphicsDevice&) {
     if (!verifyWaterFlowRenderParity(WaterParityScenario::PolarPackIce) ||
         !verifyWaterFlowRenderParity(WaterParityScenario::WindyOpenOcean) ||
-        !verifyWaterFlowRenderParity(WaterParityScenario::MarginalIceZone)) {
+        !verifyWaterFlowRenderParity(WaterParityScenario::MarginalIceZone) ||
+        !verifyWaterFlowRenderParity(WaterParityScenario::CoastalSurfBreaking)) {
         return false;
     }
     render::device::GraphicsDevice headless;

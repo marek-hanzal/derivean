@@ -53,6 +53,26 @@ namespace derivean::engine::surfaceExplorer {
     return std::clamp(weightedBreakup / wetWeightSum, 0.0, 1.0);
 }
 
+[[nodiscard]] inline double interpolateWetCornerSignificantWaveHeightMeters(
+    const SurfaceHydrosphereReliefFields& hydrosphere, const std::array<std::uint32_t, 3U>& vertexCellIndices,
+    const std::array<double, 3U>& barycentricWeights, double wetWeightSum) noexcept {
+    const std::size_t cellCount = hydrosphere.cellWaterDepthMeters.size();
+    if (cellCount == 0U || hydrosphere.cellOceanSignificantWaveHeightMeters.size() != cellCount ||
+        !(wetWeightSum > 1.0e-9)) {
+        return 0.0;
+    }
+    double weightedHeight = 0.0;
+    for (std::size_t corner = 0U; corner < 3U; ++corner) {
+        const std::uint32_t cellIndex = vertexCellIndices[corner];
+        if (cellIndex < cellCount && hydrosphere.cellWaterDepthMeters[cellIndex] > 0.0f) {
+            weightedHeight +=
+                std::max(0.0, barycentricWeights[corner]) *
+                std::max(0.0, static_cast<double>(hydrosphere.cellOceanSignificantWaveHeightMeters[cellIndex]));
+        }
+    }
+    return weightedHeight / wetWeightSum;
+}
+
 inline void populateOceanWindWaveDecomposition(const SurfaceHydrosphereReliefFields& hydrosphere,
                                                const std::array<std::uint32_t, 3U>& vertexCellIndices,
                                                const std::array<double, 3U>& barycentricWeights, double wetWeightSum,

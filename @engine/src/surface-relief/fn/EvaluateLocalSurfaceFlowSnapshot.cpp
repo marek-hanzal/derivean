@@ -1,12 +1,14 @@
 #include "surface-relief/fn/EvaluateLocalSurfaceFlowSnapshot.hpp"
 
+#include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
+
 #include <algorithm>
 #include <cstddef>
 
 namespace derivean::engine::surfaceExplorer {
 
 BlendedShorelineOverlayAttributes blendFourCornerShorelineOverlayAttributes(
-    const std::array<ShorelineBlendCornerSample, 4U>& corners) noexcept {
+    const std::array<ShorelineBlendCornerSample, 4U>& corners, bool applyLiquidShorelineWetting) noexcept {
     constexpr float wettingThresholdMeters = 1.0e-3f;
     double interpolatedDepthMeters = 0.0;
     double activeWaterWeightSum = 0.0;
@@ -94,10 +96,17 @@ BlendedShorelineOverlayAttributes blendFourCornerShorelineOverlayAttributes(
                                         : static_cast<float>(wetLiquidFractionSum / std::max(wetWeightSum, 1.0e-9));
     const float wetLiquidFraction =
         wetWeightSum > 1.0e-9 ? static_cast<float>(wetLiquidFractionSum / wetWeightSum) : dryLiquidFraction;
-    const glm::vec3 dryAlbedo = dryWeightSum > 1.0e-9
-                                    ? (dryAlbedoSum / static_cast<float>(dryWeightSum))
-                                    : (wetAlbedoSum / static_cast<float>(std::max(wetWeightSum, 1.0e-9)));
+    glm::vec3 dryAlbedo = dryWeightSum > 1.0e-9 ? (dryAlbedoSum / static_cast<float>(dryWeightSum))
+                                                : (wetAlbedoSum / static_cast<float>(std::max(wetWeightSum, 1.0e-9)));
     const glm::vec3 wetAlbedo = wetWeightSum > 1.0e-9 ? (wetAlbedoSum / static_cast<float>(wetWeightSum)) : dryAlbedo;
+    if (applyLiquidShorelineWetting && dryWeightSum > 1.0e-9 && wetWeightSum > 1.0e-9) {
+        // Lekner & Dorf (1988) transient wetting of dry coastal rock immediately bordering active liquid water
+        // (including surging tsunami run-up fronts), smoothly tapered to 0 as wetWeightSum -> 0 for C^0 continuity
+        // across drawdown and stencil edges, and smoothly disabled below seawater freezing temperature.
+        const double liquidShoreTemperatureWeight = static_cast<double>(smoothstepUnit(wetTemperature, 268.0f, 272.5f));
+        const double wetProximityWeight = static_cast<double>(smoothstepUnit(wetFractionFloat, 0.0f, 0.42f));
+        dryAlbedo = evaluateLeknerDorfWetRockAlbedoRgb(dryAlbedo, liquidShoreTemperatureWeight * wetProximityWeight);
+    }
     return BlendedShorelineOverlayAttributes{
         .temperatureKelvin = dryTemperature + shorelineBlend * (wetTemperature - dryTemperature),
         .bulkTemperatureKelvin = dryBulkTemperature + shorelineBlend * (wetBulkTemperature - dryBulkTemperature),

@@ -3632,6 +3632,379 @@ bool checkBulkCrustPhaseAndRadiativeParity(const planetRun::Snapshot& baseSnapsh
                     return false;
                 }
             }
+
+            // 11. Slice W4 authoritative CPU breaking whitecap sea foam (Koepke 1984) and coastal wet-rock darkening
+            //     (Lekner & Dorf 1988; Stockdon et al. 2006) with exact waterline continuity and zero inland drift.
+            {
+                // 11a. Core optical laws: Lekner & Dorf exact reflectance, edge bounds, Koepke foam, swash scaling.
+                const glm::vec3 dryMediumRock{0.25f, 0.20f, 0.10f};
+                const glm::vec3 zeroWetRock = surfaceExplorer::evaluateLeknerDorfWetRockAlbedoRgb(dryMediumRock, 0.0);
+                const glm::vec3 halfWetRock = surfaceExplorer::evaluateLeknerDorfWetRockAlbedoRgb(dryMediumRock, 0.5);
+                const glm::vec3 fullWetRock = surfaceExplorer::evaluateLeknerDorfWetRockAlbedoRgb(dryMediumRock, 1.0);
+                const glm::vec3 clampedHighWetRock =
+                    surfaceExplorer::evaluateLeknerDorfWetRockAlbedoRgb(dryMediumRock, 2.0);
+                const glm::vec3 negativeWetRock =
+                    surfaceExplorer::evaluateLeknerDorfWetRockAlbedoRgb(dryMediumRock, -0.5);
+                const glm::vec3 nonFiniteWetRock = surfaceExplorer::evaluateLeknerDorfWetRockAlbedoRgb(
+                    dryMediumRock, std::numeric_limits<double>::quiet_NaN());
+                const glm::vec3 nonFiniteChannelWetRock = surfaceExplorer::evaluateLeknerDorfWetRockAlbedoRgb(
+                    glm::vec3{std::numeric_limits<float>::quiet_NaN(), 1.5f, -0.2f}, 1.0);
+                const double expectedRed = (1.0 - 0.02037) * (1.0 - 0.475) * 0.25 / (1.0 - 0.475 * 0.25);
+                const double expectedBlue = (1.0 - 0.02037) * (1.0 - 0.475) * 0.10 / (1.0 - 0.475 * 0.10);
+                if (glm::length(zeroWetRock - dryMediumRock) > 1.0e-6f ||
+                    glm::length(negativeWetRock - dryMediumRock) > 1.0e-6f ||
+                    glm::length(nonFiniteWetRock - dryMediumRock) > 1.0e-6f ||
+                    glm::length(clampedHighWetRock - fullWetRock) > 1.0e-6f ||
+                    !std::isfinite(nonFiniteChannelWetRock.r) || !std::isfinite(nonFiniteChannelWetRock.g) ||
+                    !std::isfinite(nonFiniteChannelWetRock.b) ||
+                    !(fullWetRock.r < halfWetRock.r && halfWetRock.r < dryMediumRock.r) ||
+                    std::abs(static_cast<double>(fullWetRock.r) - expectedRed) > 1.0e-4 ||
+                    std::abs(static_cast<double>(fullWetRock.b) - expectedBlue) > 1.0e-4 ||
+                    !(fullWetRock.b / dryMediumRock.b < fullWetRock.r / dryMediumRock.r)) {
+                    std::fprintf(stderr,
+                                 "[FAIL] UnifiedSurfaceReliefTests: Lekner & Dorf wet-rock reflectance law failed\n");
+                    return false;
+                }
+                const glm::vec3 deepWaterRgb{0.015f, 0.054f, 0.145f};
+                const glm::vec3 calmFoam = surfaceExplorer::evaluateKoepkeWhitecapFoamAlbedoRgb(deepWaterRgb, 0.0);
+                const glm::vec3 peakFoam = surfaceExplorer::evaluateKoepkeWhitecapFoamAlbedoRgb(deepWaterRgb, 1.0);
+                const glm::vec3 nonFiniteFoam = surfaceExplorer::evaluateKoepkeWhitecapFoamAlbedoRgb(
+                    deepWaterRgb, std::numeric_limits<double>::quiet_NaN());
+                if (glm::length(calmFoam - deepWaterRgb) > 1.0e-6f ||
+                    glm::length(nonFiniteFoam - deepWaterRgb) > 1.0e-6f ||
+                    !(peakFoam.r > 0.50f && peakFoam.g > 0.52f && peakFoam.b > 0.54f)) {
+                    std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: Koepke whitecap foam reflectance failed\n");
+                    return false;
+                }
+
+                glm::vec3 calmLowShore = dryMediumRock;
+                glm::vec3 calmMiddleShore = dryMediumRock;
+                glm::vec3 stormMiddleShore = dryMediumRock;
+                glm::vec3 stormHighShore = dryMediumRock;
+                glm::vec3 cappedExtremeStormShore = dryMediumRock;
+                glm::vec3 negativeHeightShore = dryMediumRock;
+                surfaceExplorer::applyCoastalSwashWetRockAlbedo(calmLowShore, 0.12, 0.0, 1.0);
+                surfaceExplorer::applyCoastalSwashWetRockAlbedo(calmMiddleShore, 0.60, 0.0, 1.0);
+                surfaceExplorer::applyCoastalSwashWetRockAlbedo(stormMiddleShore, 1.00, 4.0, 1.0);
+                surfaceExplorer::applyCoastalSwashWetRockAlbedo(stormHighShore, 2.50, 4.0, 1.0);
+                surfaceExplorer::applyCoastalSwashWetRockAlbedo(cappedExtremeStormShore, 3.05, 12.0, 1.0);
+                surfaceExplorer::applyCoastalSwashWetRockAlbedo(negativeHeightShore, -0.10, 4.0, 1.0);
+                if (!(calmLowShore.r < dryMediumRock.r - 0.03f) ||
+                    glm::length(calmMiddleShore - dryMediumRock) > 1.0e-6f ||
+                    !(stormMiddleShore.r < dryMediumRock.r - 0.03f) ||
+                    glm::length(stormHighShore - dryMediumRock) > 1.0e-6f ||
+                    glm::length(cappedExtremeStormShore - dryMediumRock) > 1.0e-6f ||
+                    glm::length(negativeHeightShore - dryMediumRock) > 1.0e-6f) {
+                    std::fprintf(stderr,
+                                 "[FAIL] UnifiedSurfaceReliefTests: coastal swash band height scaling failed\n");
+                    return false;
+                }
+
+                // 11b. Exact waterline C^0 continuity, Delaunay-edge & dry-pit exclusion, frozen-coast freeze-out,
+                //      seabedWetnessFraction parity through sea-ice stripping, and elevationOnly invariance.
+                surfaceExplorer::SurfaceHydrosphereReliefFields shorelineFields{};
+                shorelineFields.cellWaterDepthMeters = {20.0f, 0.0f, 0.0f};
+                shorelineFields.cellWaterSurfaceElevationMeters = {0.0, 0.0, 0.0};
+                shorelineFields.cellSurfaceIceFraction = {0.0f, 0.0f, 0.0f};
+                shorelineFields.cellSeaIceThicknessMeters = {0.0f, 0.0f, 0.0f};
+                shorelineFields.cellOceanSignificantWaveHeightMeters = {3.5f, 0.0f, 0.0f};
+                shorelineFields.cellOceanPeakWavePeriodSeconds = {9.0f, 0.0f, 0.0f};
+                shorelineFields.cellOceanWindDirectionX = {1.0f, 0.0f, 0.0f};
+                shorelineFields.cellOceanWindDirectionY = {0.0f, 0.0f, 0.0f};
+                shorelineFields.cellOceanWindDirectionZ = {0.0f, 0.0f, 0.0f};
+                shorelineFields.surfaceGravityMetersPerSecondSquared = 9.80665;
+                const std::array<std::uint32_t, 3U> shorelineVertices{0U, 1U, 2U};
+                const std::array<double, 3U> shorelineWeights{0.50, 0.25, 0.25};
+
+                double dryJustAboveElevation = 1.0e-4;
+                double wetJustBelowElevation = -1.0e-4;
+                double dryInlandElevation = 5.0;
+                double elevationOnlyCoastal = 0.20;
+                double delaunayEdgeElevation = 0.10;
+                glm::vec3 dryJustAboveAlbedo = dryMediumRock;
+                glm::vec3 wetJustBelowAlbedo = dryMediumRock;
+                glm::vec3 dryInlandAlbedo = dryMediumRock;
+                glm::vec3 delaunayEdgeAlbedo = dryMediumRock;
+                surfaceExplorer::applyOceanAndSeaIceSurfaceOverlay(shorelineFields, shorelineVertices, shorelineWeights,
+                                                                   glm::dvec3{1.0, 0.0, 0.0}, radiusMeters, 42U, 288.0,
+                                                                   dryJustAboveElevation, &dryJustAboveAlbedo);
+                surfaceExplorer::applyOceanAndSeaIceSurfaceOverlay(shorelineFields, shorelineVertices, shorelineWeights,
+                                                                   glm::dvec3{1.0, 0.0, 0.0}, radiusMeters, 42U, 288.0,
+                                                                   wetJustBelowElevation, &wetJustBelowAlbedo);
+                surfaceExplorer::applyOceanAndSeaIceSurfaceOverlay(shorelineFields, shorelineVertices, shorelineWeights,
+                                                                   glm::dvec3{1.0, 0.0, 0.0}, radiusMeters, 42U, 288.0,
+                                                                   dryInlandElevation, &dryInlandAlbedo);
+                surfaceExplorer::applyOceanAndSeaIceSurfaceOverlay(shorelineFields, shorelineVertices, shorelineWeights,
+                                                                   glm::dvec3{1.0, 0.0, 0.0}, radiusMeters, 42U, 288.0,
+                                                                   elevationOnlyCoastal, nullptr);
+                surfaceExplorer::applyOceanAndSeaIceSurfaceOverlay(
+                    shorelineFields, shorelineVertices, std::array<double, 3U>{1.0e-5, 0.50, 0.49999},
+                    glm::dvec3{1.0, 0.0, 0.0}, radiusMeters, 42U, 288.0, delaunayEdgeElevation, &delaunayEdgeAlbedo);
+
+                auto dryPitFields = shorelineFields;
+                dryPitFields.cellWaterSurfaceElevationMeters = {0.0, -5.0, -5.0};
+                double dryPitElevation = 0.10;
+                glm::vec3 dryPitAlbedo = dryMediumRock;
+                surfaceExplorer::applyOceanAndSeaIceSurfaceOverlay(
+                    dryPitFields, shorelineVertices, std::array<double, 3U>{0.20, 0.40, 0.40},
+                    glm::dvec3{1.0, 0.0, 0.0}, radiusMeters, 42U, 288.0, dryPitElevation, &dryPitAlbedo);
+
+                shorelineFields.cellSurfaceIceFraction = {0.95f, 0.0f, 0.0f};
+                shorelineFields.cellSeaIceThicknessMeters = {1.0f, 0.0f, 0.0f};
+                double frozenCoastElevation = 0.10;
+                glm::vec3 frozenCoastAlbedo = dryMediumRock;
+                surfaceExplorer::applyOceanAndSeaIceSurfaceOverlay(shorelineFields, shorelineVertices, shorelineWeights,
+                                                                   glm::dvec3{1.0, 0.0, 0.0}, radiusMeters, 42U, 250.0,
+                                                                   frozenCoastElevation, &frozenCoastAlbedo);
+                // Shallow frozen polar shore (depth = 0.01 m < 0.05 m): verify seabedWetnessFraction matches
+                // between static terrain and sea-ice stripping at the 192 m patch perimeter.
+                double shallowFrozenElevation = -0.01;
+                glm::vec3 shallowFrozenAlbedo = dryMediumRock;
+                surfaceExplorer::OceanAndSeaIceSurfaceDecomposition shallowFrozenDecomposition{};
+                surfaceExplorer::applyOceanAndSeaIceSurfaceOverlay(
+                    shorelineFields, shorelineVertices, shorelineWeights, glm::dvec3{1.0, 0.0, 0.0}, radiusMeters, 42U,
+                    250.0, shallowFrozenElevation, &shallowFrozenAlbedo, 0.25, &shallowFrozenDecomposition);
+                const glm::vec3 strippedFrozenLiquidAlbedo = surfaceExplorer::evaluatePopeFryWaterAlbedoRgb(
+                    shallowFrozenDecomposition.dryBedAlbedoRgb, shallowFrozenDecomposition.effectiveWaterDepthMeters,
+                    static_cast<double>(shallowFrozenDecomposition.seabedWetnessFraction));
+                const glm::vec3 recomposedFrozenAlbedo =
+                    glm::mix(strippedFrozenLiquidAlbedo, shallowFrozenDecomposition.seaIceSurfaceAlbedoRgb,
+                             shallowFrozenDecomposition.seaIceBlendWeight);
+                if (glm::length(dryJustAboveAlbedo - wetJustBelowAlbedo) > 0.005f ||
+                    !(dryJustAboveAlbedo.r < dryMediumRock.r - 0.05f) ||
+                    glm::length(dryInlandAlbedo - dryMediumRock) > 1.0e-6f ||
+                    glm::length(delaunayEdgeAlbedo - dryMediumRock) > 1.0e-3f ||
+                    glm::length(dryPitAlbedo - dryMediumRock) > 1.0e-6f ||
+                    std::abs(elevationOnlyCoastal - 0.20) > 1.0e-12 ||
+                    glm::length(frozenCoastAlbedo - dryMediumRock) > 1.0e-6f ||
+                    !(shallowFrozenDecomposition.seabedWetnessFraction < 0.20f) ||
+                    glm::length(recomposedFrozenAlbedo - shallowFrozenAlbedo) > 1.0e-4f) {
+                    std::fprintf(stderr,
+                                 "[FAIL] UnifiedSurfaceReliefTests: W4 waterline continuity, dry-pit exclusion, or "
+                                 "frozen-shore parity failed (seamDifference=%.5f frozenDifference=%.5f "
+                                 "polarSeam=%.5f)\n",
+                                 glm::length(dryJustAboveAlbedo - wetJustBelowAlbedo),
+                                 glm::length(frozenCoastAlbedo - dryMediumRock),
+                                 glm::length(recomposedFrozenAlbedo - shallowFrozenAlbedo));
+                    return false;
+                }
+
+                // 11c. Dynamic Water shoreline stencil wetting (smooth C^0 taper across wetWeightSum -> 0 for coastal
+                //      drawdown continuity, warm ocean wets dry neighbor, cold ice & Magma skip) and pre-swash
+                //      dryBedAlbedoRgb preservation preventing double darkening.
+                const auto makeShoreCorners = [&](double wetCornerWeight, float temperatureKelvin) {
+                    const double dryShare = (1.0 - wetCornerWeight) / 3.0;
+                    return std::array<surfaceExplorer::ShorelineBlendCornerSample, 4U>{{
+                        {.temperatureKelvin = temperatureKelvin,
+                         .bulkTemperatureKelvin = temperatureKelvin,
+                         .liquidMassFraction = 1.0f,
+                         .mobileDepthMeters = 0.5f,
+                         .matteAlbedoRgb = deepWaterRgb,
+                         .bilinearWeight = wetCornerWeight,
+                         .wasInitiallyWater = true},
+                        {.temperatureKelvin = temperatureKelvin,
+                         .bulkTemperatureKelvin = temperatureKelvin,
+                         .liquidMassFraction = 0.0f,
+                         .mobileDepthMeters = 0.0f,
+                         .matteAlbedoRgb = dryMediumRock,
+                         .bilinearWeight = dryShare,
+                         .wasInitiallyWater = true},
+                        {.temperatureKelvin = temperatureKelvin,
+                         .bulkTemperatureKelvin = temperatureKelvin,
+                         .liquidMassFraction = 0.0f,
+                         .mobileDepthMeters = 0.0f,
+                         .matteAlbedoRgb = dryMediumRock,
+                         .bilinearWeight = dryShare,
+                         .wasInitiallyWater = true},
+                        {.temperatureKelvin = temperatureKelvin,
+                         .bulkTemperatureKelvin = temperatureKelvin,
+                         .liquidMassFraction = 0.0f,
+                         .mobileDepthMeters = 0.0f,
+                         .matteAlbedoRgb = dryMediumRock,
+                         .bilinearWeight = dryShare,
+                         .wasInitiallyWater = true},
+                    }};
+                };
+                const auto warmShoreCorners = makeShoreCorners(0.32, 288.0f);
+                const auto nearZeroWetShoreCorners = makeShoreCorners(1.0e-5, 288.0f);
+                const auto frozenShoreCorners = makeShoreCorners(0.32, 250.0f);
+                const auto warmWaterShore =
+                    surfaceExplorer::blendFourCornerShorelineOverlayAttributes(warmShoreCorners, true);
+                const auto nearZeroWetShore =
+                    surfaceExplorer::blendFourCornerShorelineOverlayAttributes(nearZeroWetShoreCorners, true);
+                const auto magmaShoreControl =
+                    surfaceExplorer::blendFourCornerShorelineOverlayAttributes(warmShoreCorners, false);
+                const auto frozenWaterShore =
+                    surfaceExplorer::blendFourCornerShorelineOverlayAttributes(frozenShoreCorners, true);
+                if (!(warmWaterShore.matteAlbedoRgb.r < magmaShoreControl.matteAlbedoRgb.r - 0.05f) ||
+                    glm::length(nearZeroWetShore.matteAlbedoRgb - dryMediumRock) > 1.0e-4f ||
+                    glm::length(frozenWaterShore.matteAlbedoRgb - magmaShoreControl.matteAlbedoRgb) > 1.0e-5f) {
+                    std::fprintf(stderr,
+                                 "[FAIL] UnifiedSurfaceReliefTests: W4 dynamic shoreline wetting gate or C^0 drawdown "
+                                 "continuity failed (nearZeroDifference=%.5f)\n",
+                                 glm::length(nearZeroWetShore.matteAlbedoRgb - dryMediumRock));
+                    return false;
+                }
+
+                // End-to-end single-darkening check on a temperate coastal swash rock point via
+                // UnifiedAuthoritativeElevationSampler: dryBedAlbedoRgb must stay strictly un-wetted while surface
+                // albedo receives single Lekner & Dorf darkening.
+                {
+                    auto coastalColumns =
+                        std::make_shared<simulation::planetColumns::PlanetColumns>(*baseSnapshot.sample->columns);
+                    coastalColumns->revision += 99U;
+                    const std::size_t coastalCellCount = coastalColumns->columnCount();
+                    for (std::size_t index = 0U; index < coastalCellCount; ++index) {
+                        const double area = coastalColumns->grid->cellAreasSquareMeters[index];
+                        coastalColumns->surfaceTemperatureKelvin[index] = 288.0;
+                        coastalColumns->crustTemperatureKelvin[index] = 288.0;
+                        coastalColumns->surfaceLiquidFraction[index] = 0.0;
+                        coastalColumns->surfaceIceFraction[index] = 0.0;
+                        coastalColumns->surfaceIceMassKilograms[index] = 0.0;
+                        if (coastalColumns->grid->cellDirections[index].coordinateX >= 0.0) {
+                            coastalColumns->elevationMeters[index] = -20.0;
+                            coastalColumns->waterMassKilograms[index] =
+                                20.0 * area * simulation::planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+                        } else {
+                            coastalColumns->elevationMeters[index] = 0.15;
+                            coastalColumns->waterMassKilograms[index] = 0.0;
+                        }
+                    }
+                    auto coastalSample =
+                        std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
+                    coastalSample->columns = coastalColumns;
+                    planetRun::Snapshot coastalSnapshot = baseSnapshot;
+                    coastalSnapshot.sample = coastalSample;
+                    const auto coastalSampler =
+                        surfaceExplorer::UnifiedAuthoritativeElevationSampler::create(coastalSnapshot);
+                    bool foundDrySwashCell = false;
+                    bool singleDarkeningValid = true;
+                    for (std::size_t index = 0U; index < coastalCellCount && !foundDrySwashCell; ++index) {
+                        if (coastalColumns->waterMassKilograms[index] > 0.0) {
+                            continue;
+                        }
+                        const auto& dryDirectionVector = coastalColumns->grid->cellDirections[index];
+                        const std::uint8_t neighborCount = coastalColumns->grid->cellPolygonVertexCounts[index];
+                        for (std::uint8_t slot = 0U; slot < neighborCount && !foundDrySwashCell; ++slot) {
+                            const std::uint32_t neighborIndex = coastalColumns->grid->cellNeighborIndices[index][slot];
+                            if (neighborIndex >= coastalCellCount ||
+                                !(coastalColumns->waterMassKilograms[neighborIndex] > 0.0)) {
+                                continue;
+                            }
+                            const auto& wetDirectionVector = coastalColumns->grid->cellDirections[neighborIndex];
+                            for (int blendStep = 1; blendStep <= 19 && !foundDrySwashCell; ++blendStep) {
+                                const double wetShare = static_cast<double>(blendStep) * 0.05;
+                                const glm::dvec3 probeDirection = glm::normalize(
+                                    glm::dvec3{dryDirectionVector.coordinateX, dryDirectionVector.coordinateY,
+                                               dryDirectionVector.coordinateZ} *
+                                        (1.0 - wetShare) +
+                                    glm::dvec3{wetDirectionVector.coordinateX, wetDirectionVector.coordinateY,
+                                               wetDirectionVector.coordinateZ} *
+                                        wetShare);
+                                std::uint32_t hintCoastal = surfaceExplorer::invalidDelaunayTriangleHint;
+                                double probeSkinKelvin = 0.0;
+                                glm::vec3 probeSurfaceAlbedo{0.0f};
+                                surfaceExplorer::OceanAndSeaIceSurfaceDecomposition probeDecomposition{};
+                                static_cast<void>(
+                                    coastalSampler.sampleElevationMeters(probeDirection, hintCoastal, &probeSkinKelvin,
+                                                                         &probeSurfaceAlbedo, &probeDecomposition));
+                                if (!probeDecomposition.hasWater &&
+                                    probeSurfaceAlbedo.r < probeDecomposition.dryBedAlbedoRgb.r - 0.01f) {
+                                    foundDrySwashCell = true;
+                                    const glm::vec3 expectedFullWet =
+                                        surfaceExplorer::evaluateLeknerDorfWetRockAlbedoRgb(
+                                            probeDecomposition.dryBedAlbedoRgb, 1.0);
+                                    // Surface albedo must be single-darkened (>= fullWet, never double-darkened).
+                                    singleDarkeningValid = probeSurfaceAlbedo.r >= expectedFullWet.r - 1.0e-3f &&
+                                                           probeSurfaceAlbedo.r < probeDecomposition.dryBedAlbedoRgb.r;
+                                }
+                            }
+                        }
+                    }
+                    if (!foundDrySwashCell || !singleDarkeningValid) {
+                        std::fprintf(stderr,
+                                     "[FAIL] UnifiedSurfaceReliefTests: W4 pre-swash dryBedAlbedoRgb single-darkening "
+                                     "invariant failed (found=%d valid=%d)\n",
+                                     static_cast<int>(foundDrySwashCell), static_cast<int>(singleDarkeningValid));
+                        return false;
+                    }
+                }
+
+                // 11d. Shallow surf breaking whitecap brightening on crests vs troughs, plus zero-foam controls for
+                //      calm vacuum ocean, solid floating sea-ice floes, Magma patches, and perimeter taper.
+                surfaceExplorer::LocalSurfaceFlowSnapshot surfFlowSnapshot{};
+                surfFlowSnapshot.fluidKind = surfaceExplorer::SurfaceFlowFluidKind::Water;
+                surfFlowSnapshot.planetRadiusMeters = radiusMeters;
+                surfFlowSnapshot.worldCrustSeed = 42U;
+                surfaceExplorer::OceanAndSeaIceSurfaceDecomposition surfOcean{};
+                surfOcean.solidBedElevationMeters = -1.2;
+                surfOcean.effectiveWaterDepthMeters = 1.2;
+                surfOcean.hasWater = true;
+                surfOcean.oceanSignificantWaveHeightMeters = 3.5f;
+                surfOcean.oceanPeakWavePeriodSeconds = 9.5f;
+                surfOcean.oceanSurfaceGravityMetersPerSecondSquared = 9.80665f;
+                surfOcean.oceanDominantWaveDirectionUnit = {0.0f, 0.0f, 1.0f};
+                const glm::vec3 baseSurfWaterAlbedo =
+                    surfaceExplorer::evaluatePopeFryWaterAlbedoRgb(dryMediumRock, 1.2);
+                double minimumSurfLuminance = 10.0;
+                double maximumSurfLuminance = 0.0;
+                double peakBreakingTimeSeconds = 0.0;
+                for (int stepIndex = 0; stepIndex < 160; ++stepIndex) {
+                    surfFlowSnapshot.sessionElapsedSeconds = static_cast<double>(stepIndex) * 0.25;
+                    double surfElevation = 0.0;
+                    glm::vec3 surfAlbedo = baseSurfWaterAlbedo;
+                    surfaceExplorer::applyDispersiveWavesWhitecapAndSeaIceOnDynamicWater(
+                        surfFlowSnapshot, surfOcean, glm::dvec3{1.0, 0.0, 0.0}, 1.0, false, surfElevation, &surfAlbedo);
+                    const double luminance = 0.2126 * surfAlbedo.r + 0.7152 * surfAlbedo.g + 0.0722 * surfAlbedo.b;
+                    minimumSurfLuminance = std::min(minimumSurfLuminance, luminance);
+                    if (luminance > maximumSurfLuminance) {
+                        maximumSurfLuminance = luminance;
+                        peakBreakingTimeSeconds = surfFlowSnapshot.sessionElapsedSeconds;
+                    }
+                }
+                surfFlowSnapshot.sessionElapsedSeconds = peakBreakingTimeSeconds;
+                auto calmVacuumOcean = surfOcean;
+                calmVacuumOcean.oceanSignificantWaveHeightMeters = 0.0f;
+                double controlElevation = 0.0;
+                glm::vec3 calmVacuumAlbedo = baseSurfWaterAlbedo;
+                surfaceExplorer::applyDispersiveWavesWhitecapAndSeaIceOnDynamicWater(
+                    surfFlowSnapshot, calmVacuumOcean, glm::dvec3{1.0, 0.0, 0.0}, 1.0, false, controlElevation,
+                    &calmVacuumAlbedo);
+
+                auto solidFloeOcean = surfOcean;
+                solidFloeOcean.effectiveFloeDiameterMeters = 16.0f;
+                glm::vec3 solidFloeAlbedo = baseSurfWaterAlbedo;
+                controlElevation = 0.0;
+                surfaceExplorer::applyDispersiveWavesWhitecapAndSeaIceOnDynamicWater(
+                    surfFlowSnapshot, solidFloeOcean, glm::dvec3{1.0, 0.0, 0.0}, 1.0, false, controlElevation,
+                    &solidFloeAlbedo);
+
+                auto magmaControlSnapshot = surfFlowSnapshot;
+                magmaControlSnapshot.fluidKind = surfaceExplorer::SurfaceFlowFluidKind::Magma;
+                glm::vec3 magmaControlAlbedo = baseSurfWaterAlbedo;
+                controlElevation = 0.0;
+                surfaceExplorer::applyDispersiveWavesWhitecapAndSeaIceOnDynamicWater(
+                    magmaControlSnapshot, surfOcean, glm::dvec3{1.0, 0.0, 0.0}, 1.0, false, controlElevation,
+                    &magmaControlAlbedo);
+
+                glm::vec3 perimeterTaperAlbedo = baseSurfWaterAlbedo;
+                controlElevation = 0.0;
+                surfaceExplorer::applyDispersiveWavesWhitecapAndSeaIceOnDynamicWater(
+                    surfFlowSnapshot, surfOcean, glm::dvec3{1.0, 0.0, 0.0}, 0.0, false, controlElevation,
+                    &perimeterTaperAlbedo);
+
+                if (!(maximumSurfLuminance > minimumSurfLuminance + 0.15) ||
+                    glm::length(calmVacuumAlbedo - baseSurfWaterAlbedo) > 1.0e-6f ||
+                    glm::length(solidFloeAlbedo - baseSurfWaterAlbedo) > 1.0e-6f ||
+                    glm::length(magmaControlAlbedo - baseSurfWaterAlbedo) > 1.0e-6f ||
+                    glm::length(perimeterTaperAlbedo - baseSurfWaterAlbedo) > 1.0e-6f) {
+                    std::fprintf(stderr,
+                                 "[FAIL] UnifiedSurfaceReliefTests: W4 surf whitecap contrast or zero-foam controls "
+                                 "failed (minimumLuminance=%.4f maximumLuminance=%.4f)\n",
+                                 minimumSurfLuminance, maximumSurfLuminance);
+                    return false;
+                }
+            }
         }
     }
     return true;

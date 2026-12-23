@@ -76,7 +76,8 @@ bool populateNeighborhoodBaseOverlay(
             glm::vec3 overlayAlbedoRgb = interpolated.matteAlbedoRgb;
             if (isWaterColumn && isWetCell) {
                 overlayAlbedoRgb = surfaceExplorer::evaluatePopeFryWaterAlbedoRgb(
-                    oceanDecomposition.dryBedAlbedoRgb, oceanDecomposition.effectiveWaterDepthMeters);
+                    oceanDecomposition.dryBedAlbedoRgb, oceanDecomposition.effectiveWaterDepthMeters,
+                    static_cast<double>(oceanDecomposition.seabedWetnessFraction));
             }
             overlay.surfaceElevationMeters[index] = overlayElevationMeters;
             overlay.temperatureKelvin[index] = static_cast<float>(initialSkinTemperatureKelvin);

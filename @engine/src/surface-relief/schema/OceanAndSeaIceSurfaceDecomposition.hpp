@@ -11,6 +11,7 @@ struct OceanAndSeaIceSurfaceDecomposition {
     double effectiveWaterDepthMeters = 0.0;
     double seaIceFreeboardDeltaMeters = 0.0;
     float seaIceBlendWeight = 0.0f;
+    float seabedWetnessFraction = 1.0f;
     float seaIceConcentrationFraction = 0.0f;
     float seaIceThicknessMeters = 0.0f;
     float marginalIcePenetrationMeters = 0.0f;

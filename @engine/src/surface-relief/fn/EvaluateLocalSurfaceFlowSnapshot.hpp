@@ -24,7 +24,7 @@ namespace derivean::engine::surfaceExplorer {
 // Single-owner crisp 0.25 m sub-voxel wet/dry shoreline blender shared by SampleLocalSurfaceFlow and
 // SampleDynamicFlowCell so Jolt collision, HUD temperature, and voxel geometry agree identically at shores.
 [[nodiscard]] BlendedShorelineOverlayAttributes blendFourCornerShorelineOverlayAttributes(
-    const std::array<ShorelineBlendCornerSample, 4U>& corners) noexcept;
+    const std::array<ShorelineBlendCornerSample, 4U>& corners, bool applyLiquidShorelineWetting = false) noexcept;
 
 [[nodiscard]] bool hasValidAmbientMoltenSkinParameters(const LocalSurfaceFlowSnapshot& snapshot) noexcept;
 

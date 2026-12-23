@@ -15,8 +15,6 @@
 namespace derivean::engine::surfaceExplorer {
 namespace {
 
-constexpr glm::vec3 fracturedIceEdgeAlbedoRgb{0.20f, 0.48f, 0.60f};
-
 struct SeaIceFloeScaleDescriptor {
     double cellSizeMeters;
     double baseLeadHalfWidthMeters;
@@ -79,17 +77,14 @@ void applyOceanAndSeaIceSurfaceOverlay(const SurfaceHydrosphereReliefFields& hyd
         return;
     }
 
+    const bool elevationOnly = (matteAlbedoRgbInOut == nullptr);
     const double localWaterSurfaceElevationMeters = weightedWaterSurfaceElevation / wetWeightSum;
     const double rawWaterDepthMeters = localWaterSurfaceElevationMeters - elevationMetersInOut;
-    if (!(rawWaterDepthMeters > 0.0)) {
+    if (elevationOnly && !(rawWaterDepthMeters > 0.0)) {
         return;
     }
 
-    // Continuous barycentric domain weight across every shared Delaunay edge (zero per-triangle boolean jumps):
-    // 1. Tapers smoothly to 0 as wetWeightSum -> 0 so coastal craters/basalt cracks crossing a dry boundary edge
-    //    never form vertical water walls.
-    // 2. Excludes Voronoi-adjacent dry sub-water pits (e.g., molten subBoilingMask exclusion) using strictly their
-    //    own barycentric weight so zero-weight opposite vertices have zero effect on shared edges.
+    // Continuous barycentric domain weight across shared Delaunay edges (zero vertical water walls or dry-pit leaks).
     double dryBelowWaterWeight = 0.0;
     for (std::size_t corner = 0U; corner < 3U; ++corner) {
         const std::uint32_t cellIndex = vertexCellIndices[corner];
@@ -102,27 +97,39 @@ void applyOceanAndSeaIceSurfaceOverlay(const SurfaceHydrosphereReliefFields& hyd
             }
         }
     }
-    const double wetBoundaryWeight = magmaCrustSmoothRamp(wetWeightSum, 0.0, 0.02);
-    const double dryPitExclusionWeight = 1.0 - magmaCrustSmoothRamp(dryBelowWaterWeight, 0.20, 0.50);
-    const double wetDomainWeight = wetBoundaryWeight * dryPitExclusionWeight;
-    const double effectiveWaterDepthMeters = rawWaterDepthMeters * wetDomainWeight;
-    if (!(effectiveWaterDepthMeters > 0.0)) {
+    const double wetDomainWeight =
+        magmaCrustSmoothRamp(wetWeightSum, 0.0, 0.02) * (1.0 - magmaCrustSmoothRamp(dryBelowWaterWeight, 0.20, 0.50));
+    if (!(wetDomainWeight > 0.0)) {
+        return;
+    }
+    const double localIceFraction =
+        hasIceData ? (std::clamp(weightedIceFraction / wetWeightSum, 0.0, 1.0) * wetDomainWeight) : 0.0;
+    const double liquidShoreFactor = 1.0 - magmaCrustSmoothRamp(localIceFraction, 0.65, 0.90);
+    if (!(rawWaterDepthMeters > 0.0)) {
+        if (!elevationOnly && liquidShoreFactor > 1.0e-4) {
+            const double localWaveHeightMeters = interpolateWetCornerSignificantWaveHeightMeters(
+                hydrosphere, vertexCellIndices, barycentricWeights, wetWeightSum);
+            applyCoastalSwashWetRockAlbedo(*matteAlbedoRgbInOut, -rawWaterDepthMeters, localWaveHeightMeters,
+                                           wetDomainWeight * liquidShoreFactor);
+        }
         return;
     }
 
+    const double effectiveWaterDepthMeters = rawWaterDepthMeters * wetDomainWeight;
+    const double seabedWetnessFraction =
+        wetDomainWeight * std::max(liquidShoreFactor, magmaCrustSmoothRamp(effectiveWaterDepthMeters, 0.0, 0.05));
     elevationMetersInOut += effectiveWaterDepthMeters;
-    const double localIceFraction =
-        hasIceData ? (std::clamp(weightedIceFraction / wetWeightSum, 0.0, 1.0) * wetDomainWeight) : 0.0;
     if (decompositionOut != nullptr) {
         decompositionOut->effectiveWaterDepthMeters = effectiveWaterDepthMeters;
+        decompositionOut->seabedWetnessFraction = static_cast<float>(seabedWetnessFraction);
         decompositionOut->hasWater = true;
         populateOceanWindWaveDecomposition(hydrosphere, vertexCellIndices, barycentricWeights, wetWeightSum,
                                            wetDomainWeight, *decompositionOut);
     }
-    const bool elevationOnly = (matteAlbedoRgbInOut == nullptr);
     glm::vec3 waterAlbedo{};
     if (!elevationOnly) {
-        waterAlbedo = evaluatePopeFryWaterAlbedoRgb(*matteAlbedoRgbInOut, effectiveWaterDepthMeters);
+        waterAlbedo =
+            evaluatePopeFryWaterAlbedoRgb(*matteAlbedoRgbInOut, effectiveWaterDepthMeters, seabedWetnessFraction);
         *matteAlbedoRgbInOut = waterAlbedo;
     }
     if (!hasIceData || !(localIceFraction > 1.0e-4)) {
@@ -218,28 +225,9 @@ void applyOceanAndSeaIceSurfaceOverlay(const SurfaceHydrosphereReliefFields& hyd
     }
 
     if (!elevationOnly) {
-        const glm::vec3 seaIceTopAlbedo = evaluateSeaIceTopAlbedoRgb(surfaceTemperatureKelvin);
-        // Smoothly band-limit Voronoi floe albedo toward localIceFraction across far LODs (zero pop or aliasing).
-        const double albedoVisibility =
-            totalCascadeAlbedoWeight > 0.0 ? std::clamp(albedoWeightSum / totalCascadeAlbedoWeight, 0.0, 1.0) : 0.0;
-        const double bandLimitedFloePresence = albedoWeightSum > 1.0e-5
-                                                   ? std::clamp(combinedAlbedoFloeCoverage / albedoWeightSum, 0.0, 1.0)
-                                                   : localIceFraction;
-        const double resolvedFloeBlend =
-            std::clamp(localIceFraction + albedoVisibility * (bandLimitedFloePresence - localIceFraction), 0.0, 1.0) *
-            iceMarginTaper;
-        const float edgeHighlightWeight =
-            static_cast<float>(std::clamp(combinedEdgeMask * 0.75 * iceMarginTaper, 0.0, 0.65));
-        const float roughnessTone =
-            static_cast<float>(std::clamp(1.0 + 0.08 * albedoVisibility * meanRoughness, 0.90, 1.08));
-        const glm::vec3 floeSurfaceAlbedo =
-            glm::mix(glm::clamp(seaIceTopAlbedo * roughnessTone, glm::vec3{0.05f}, glm::vec3{0.92f}),
-                     fracturedIceEdgeAlbedoRgb, edgeHighlightWeight);
-        if (decompositionOut != nullptr) {
-            decompositionOut->seaIceBlendWeight = static_cast<float>(resolvedFloeBlend);
-            decompositionOut->seaIceSurfaceAlbedoRgb = floeSurfaceAlbedo;
-        }
-        *matteAlbedoRgbInOut = glm::mix(waterAlbedo, floeSurfaceAlbedo, static_cast<float>(resolvedFloeBlend));
+        resolveSeaIceFloeSurfaceAlbedoRgb(surfaceTemperatureKelvin, localIceFraction, iceMarginTaper, albedoWeightSum,
+                                          totalCascadeAlbedoWeight, combinedAlbedoFloeCoverage, combinedEdgeMask,
+                                          meanRoughness, waterAlbedo, *matteAlbedoRgbInOut, decompositionOut);
     }
 }
 

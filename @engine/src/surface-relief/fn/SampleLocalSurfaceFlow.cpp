@@ -61,11 +61,12 @@ BlendedShorelineOverlayAttributes sampleLocalFlowGridAttributes(const LocalSurfa
         };
     };
     return blendFourCornerShorelineOverlayAttributes({{
-        makeCornerSample(southWestIndex, weightSouthWest),
-        makeCornerSample(southEastIndex, weightSouthEast),
-        makeCornerSample(northWestIndex, weightNorthWest),
-        makeCornerSample(northEastIndex, weightNorthEast),
-    }});
+                                                         makeCornerSample(southWestIndex, weightSouthWest),
+                                                         makeCornerSample(southEastIndex, weightSouthEast),
+                                                         makeCornerSample(northWestIndex, weightNorthWest),
+                                                         makeCornerSample(northEastIndex, weightNorthEast),
+                                                     }},
+                                                     patch.fluidKind == SurfaceFlowFluidKind::Water);
 }
 
 bool projectDirectionOntoLocalFlowPatch(const LocalSurfaceFlowSnapshot& patch, glm::dvec3 surfaceDirection,

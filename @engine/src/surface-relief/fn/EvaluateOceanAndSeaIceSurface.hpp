@@ -18,10 +18,32 @@ namespace derivean::engine::surfaceExplorer {
 // cold snow-covered consolidated pack ice (~0.62 Bond) below 258.15 K.
 [[nodiscard]] glm::vec3 evaluateSeaIceTopAlbedoRgb(double surfaceTemperatureKelvin) noexcept;
 
-// Physical Pope & Fry (1997) two-way Beer-Lambert pure-water spectral transmittance over submerged seabed rock
-// paired with deep-ocean pure-water volume backscatter in linear sRGB (docs/credits.md).
-[[nodiscard]] glm::vec3 evaluatePopeFryWaterAlbedoRgb(const glm::vec3& seabedAlbedoRgb,
-                                                      double waterDepthMeters) noexcept;
+// Physical Pope & Fry (1997) two-way Beer-Lambert pure-water spectral transmittance over Lekner & Dorf (1988) wetted
+// submerged seabed rock paired with deep-ocean pure-water volume backscatter in linear sRGB (docs/credits.md).
+[[nodiscard]] glm::vec3 evaluatePopeFryWaterAlbedoRgb(const glm::vec3& seabedAlbedoRgb, double waterDepthMeters,
+                                                      double seabedWetnessFraction = 1.0) noexcept;
+
+// Lekner & Dorf (1988) Applied Optics 27(7) 1278-1280 internal-reflection wet diffuse rock reflectance
+// R_wet = ((1 - R_l)(1 - p) R_dry) / (1 - p R_dry) blended by wetnessFraction in [0, 1] (docs/credits.md).
+[[nodiscard]] glm::vec3 evaluateLeknerDorfWetRockAlbedoRgb(const glm::vec3& dryRockAlbedoRgb,
+                                                           double wetnessFraction) noexcept;
+
+// Koepke (1984) Applied Optics 23(11) 1816-1824 fresh aerated oceanic whitecap sea-foam linear reflectance (~0.55)
+// blended onto breaking liquid wave crests by breakingFraction in [0, 1] (docs/credits.md).
+[[nodiscard]] glm::vec3 evaluateKoepkeWhitecapFoamAlbedoRgb(const glm::vec3& waterAlbedoRgb,
+                                                            double breakingFraction) noexcept;
+
+// Applies coastal shoreline capillary and Stockdon et al. (2006) wave-swash run-up wet-rock darkening (Lekner & Dorf
+// 1988) to dry coastal rock within [0, swashBandMeters] above the local liquid ocean waterline (docs/credits.md).
+void applyCoastalSwashWetRockAlbedo(glm::vec3& dryRockAlbedoRgbInOut, double heightAboveWaterlineMeters,
+                                    double localSignificantWaveHeightMeters, double shoreWetnessWeight) noexcept;
+
+// Resolves band-limited polygonal sea-ice floe diffuse albedo and edge blend weight over liquid water (Perovich 1996).
+void resolveSeaIceFloeSurfaceAlbedoRgb(double surfaceTemperatureKelvin, double localIceFraction, double iceMarginTaper,
+                                       double albedoWeightSum, double totalCascadeAlbedoWeight,
+                                       double combinedAlbedoFloeCoverage, double combinedEdgeMask, double meanRoughness,
+                                       const glm::vec3& waterAlbedoRgb, glm::vec3& matteAlbedoRgbInOut,
+                                       OceanAndSeaIceSurfaceDecomposition* decompositionOut) noexcept;
 
 // Orbital and flat-map natural diffuse reflectance for authoritative column water and sea-ice cover (Pope & Fry 1997;
 // Perovich 1996). Dry columns (including dry sub-zero depressions) return seabedAlbedoRgb untouched.

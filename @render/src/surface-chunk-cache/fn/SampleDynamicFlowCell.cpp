@@ -149,10 +149,11 @@ SampledSurfaceCell evaluateDynamicFlowCell(const LocalSurfaceFlowSnapshot& local
                 : cellTemplate.baseElevationMeters;
         float outerBaseTemperature = cellTemplate.baseTemperatureKelvin;
         glm::vec3 outerBaseAlbedo =
-            hasFloatingSeaIce
-                ? evaluatePopeFryWaterAlbedoRgb(cellTemplate.oceanSurfaceDecomposition.dryBedAlbedoRgb,
-                                                cellTemplate.oceanSurfaceDecomposition.effectiveWaterDepthMeters)
-                : cellTemplate.baseMatteAlbedoRgb;
+            hasFloatingSeaIce ? evaluatePopeFryWaterAlbedoRgb(
+                                    cellTemplate.oceanSurfaceDecomposition.dryBedAlbedoRgb,
+                                    cellTemplate.oceanSurfaceDecomposition.effectiveWaterDepthMeters,
+                                    static_cast<double>(cellTemplate.oceanSurfaceDecomposition.seabedWetnessFraction))
+                              : cellTemplate.baseMatteAlbedoRgb;
         const double outerBulkTemperatureKelvin =
             resolveTemplateOuterBulkTemperatureKelvin(cellTemplate, outerBaseTemperature);
         if ((!isMagmaPatch || !applyMagmaOceanCrustToFlowOverlay(
@@ -166,12 +167,9 @@ SampledSurfaceCell evaluateDynamicFlowCell(const LocalSurfaceFlowSnapshot& local
         finalTemperature = outerBaseTemperature + blendFloat * (patchTemperature - outerBaseTemperature);
         finalAlbedo = outerBaseAlbedo + blendFloat * (patchAlbedo - outerBaseAlbedo);
     }
-    applyDispersiveWindWavesOnDynamicWater(localFlow, cellTemplate.oceanSurfaceDecomposition,
-                                           cellTemplate.surfaceDirectionUnit, effectiveBlendDouble, 0.25,
-                                           finalElevation);
-    if (hasFloatingSeaIce) {
-        applyFloatingSeaIceOverlayOnDynamicWater(cellTemplate.oceanSurfaceDecomposition, finalElevation, &finalAlbedo);
-    }
+    applyDispersiveWavesWhitecapAndSeaIceOnDynamicWater(localFlow, cellTemplate.oceanSurfaceDecomposition,
+                                                        cellTemplate.surfaceDirectionUnit, effectiveBlendDouble,
+                                                        hasFloatingSeaIce, finalElevation, &finalAlbedo);
     if (continuousElevationMetersOut != nullptr) {
         *continuousElevationMetersOut = finalElevation;
     }
@@ -235,11 +233,9 @@ float evaluateDynamicFlowCornerElevationMeters(const LocalSurfaceFlowSnapshot& l
                                                             outerTemperature, outerAlbedo, true));
     }
     double finalElevation = outerBaseElevation + blendDouble * (patchElevation - outerBaseElevation);
-    applyDispersiveWindWavesOnDynamicWater(localFlow, cornerTemplate.oceanSurfaceDecomposition,
-                                           cornerTemplate.surfaceDirectionUnit, blendDouble, 0.25, finalElevation);
-    if (hasFloatingSeaIce) {
-        applyFloatingSeaIceOverlayOnDynamicWater(cornerTemplate.oceanSurfaceDecomposition, finalElevation, nullptr);
-    }
+    applyDispersiveWavesWhitecapAndSeaIceOnDynamicWater(localFlow, cornerTemplate.oceanSurfaceDecomposition,
+                                                        cornerTemplate.surfaceDirectionUnit, blendDouble,
+                                                        hasFloatingSeaIce, finalElevation, nullptr);
     return static_cast<float>(finalElevation);
 }
 
