@@ -1,7 +1,9 @@
 #include "planet-surface/PlanetSurfaceUniforms.slang"
 #include "planet-surface/PlanetWaterPassUniforms.slang"
 #include "planet-surface/SurfaceCloudAerialPerspective.slang"
+#include "planet-surface/SurfaceFaceCoordinates.slang"
 #include "planet-surface/SurfaceFlashlight.slang"
+#include "planet-surface/SurfaceVoxelGrid.slang"
 #include "planet-surface/SurfaceWaterDirectLighting.slang"
 #include "world/SurfaceWaterOptics.slang"
 #include "world/SurfaceWaterRefraction.slang"
@@ -26,10 +28,10 @@ ConstantBuffer<PlanetWaterPassUniforms> waterPassUniforms;
 static const float3 koepkeBreakingWhitecapFoamAlbedoRgb = float3(0.53, 0.56, 0.58);
 static const float3 relativeLuminanceWeightsRgb = float3(0.2126, 0.7152, 0.0722);
 
-// Pass 2 dedicated translucent physical 3D refracting water surface: hardware Early-Z against Pass 1 solid cliffs
-// and sea-ice floes, depth-safe 3D Snell refraction over Pass 1 seabed & submerged ice keels, zero-double-fog
-// aerial perspective recovery, two-way Pope & Fry Beer-Lambert absorption, Morel & Prieur / Gordon volume
-// backscatter, unified multi-light GGX/Fresnel optics, and Koepke (1984) breaking whitecap foam (docs/credits.md).
+// Pass 2 dedicated translucent physical 3D refracting water surface: crisp close-range 3D water voxel roofs & vertical
+// translucent wave-step risers geomorphing cleanly into continuous 8-32 m heightfields, shoreline voxel-wall contact
+// occlusion, depth-safe 3D Snell refraction, two-way Pope & Fry absorption, Morel & Prieur / Gordon volume backscatter,
+// unified multi-light GGX/Fresnel optics, and Koepke (1984) breaking whitecap foam (docs/credits.md).
 [shader("fragment")]
 float4 fragmentMain(PlanetWaterSurfaceVertexOutput input) : SV_Target {
     const float waterPresenceWeight = saturate(input.waterAttributes.y);
@@ -38,7 +40,11 @@ float4 fragmentMain(PlanetWaterSurfaceVertexOutput input) : SV_Target {
     }
 
     const float breakingWhitecapFoamFraction = saturate(input.waterAttributes.x);
+    const float shorelineContactOcclusion = saturate(input.waterAttributes.z);
     const float opticalDepthHintMeters = max(input.waterAttributes.w, 0.0);
+    const float localWaveExposure = saturate(input.waterVoxelParameters.x);
+    const float voxelDetailWeight = saturate(input.waterVoxelParameters.y);
+    const float verticalWallWeight = saturate(input.waterVoxelParameters.z);
     const float3 radialUpUnit = normalize(input.planetCenteredPosition);
     const float3 baseSurfaceNormalUnit = normalize(input.surfaceNormalChart);
     const float planetRadiusMeters = max(uniforms.eyeMetersAndRadius.w, 1.0);
@@ -58,15 +64,27 @@ float4 fragmentMain(PlanetWaterSurfaceVertexOutput input) : SV_Target {
         uniforms.flashlightDirectionAndPower, uniforms.flashlightConeAndReferenceDistance
     );
 
+    // Zero fake GPU capillary normal-map cheating inside the crisp 3D voxel ring (voxelDetailWeight == 1.0) and
+    // inside sheltered rock pools (localWaveExposure == 0.0); cross-fade smoothly into far-field waves across morph.
+    const float farFieldNormalWeight = saturate(1.0 - voxelDetailWeight) * localWaveExposure;
     float unresolvedWaveSlopeVariance = 0.0015;
-    const float3 waterNormalUnit = evaluateOceanWaveSurfaceNormalAndVariance(
-        oceanWaveSwellFieldTexture, oceanWaveChopFieldTexture, uniforms.oceanWaveField, baseSurfaceNormalUnit,
-        radialUpUnit, viewDirectionUnit, input.surfaceOffsetFromEyeMeters + uniforms.eyeMetersAndRadius.xyz,
-        eyeDistanceMeters, planetRadiusMeters, uniforms.chartEastWorldAndReserved.xyz,
-        uniforms.chartUpWorldAndReserved.xyz, uniforms.chartSouthWorldAndReserved.xyz, unresolvedWaveSlopeVariance
-    );
+    float3 waterNormalUnit = baseSurfaceNormalUnit;
+    if (farFieldNormalWeight > 1.0e-4) {
+        float sampledSlopeVariance = 0.0015;
+        const float3 wavePerturbedNormalUnit = evaluateOceanWaveSurfaceNormalAndVariance(
+            oceanWaveSwellFieldTexture, oceanWaveChopFieldTexture, uniforms.oceanWaveField, baseSurfaceNormalUnit,
+            radialUpUnit, viewDirectionUnit, input.surfaceOffsetFromEyeMeters + uniforms.eyeMetersAndRadius.xyz,
+            eyeDistanceMeters, planetRadiusMeters, uniforms.chartEastWorldAndReserved.xyz,
+            uniforms.chartUpWorldAndReserved.xyz, uniforms.chartSouthWorldAndReserved.xyz, sampledSlopeVariance
+        );
+        waterNormalUnit = normalize(lerp(baseSurfaceNormalUnit, wavePerturbedNormalUnit, farFieldNormalWeight));
+        unresolvedWaveSlopeVariance = lerp(0.0015, sampledSlopeVariance, farFieldNormalWeight * farFieldNormalWeight);
+    }
     const float waterEffectiveRoughness =
         evaluateToksvigWaterRoughness(liquidWaterMicroRoughness, unresolvedWaveSlopeVariance);
+
+    const float contactAmbientVisibility = 1.0 - 0.65 * shorelineContactOcclusion;
+    const float effectiveSkyDomeOcclusionFactor = lighting.skyDomeOcclusionFactor * contactAmbientVisibility;
 
     WaterEnvironmentDome waterEnvironmentDome;
     waterEnvironmentDome.skyDomeReflectionRadianceRgb = evaluateWaterReflectedSkyRadiance(
@@ -74,9 +92,10 @@ float4 fragmentMain(PlanetWaterSurfaceVertexOutput input) : SV_Target {
         uniforms.solarIrradianceAndLightingOptions.x, lighting.solarEclipseVisibility, lighting.solarHorizonFraction,
         lighting.directSunTransmittanceRgb, uniforms.localMoonDirectionAndIrradianceScale.xyz, lunarIrradianceScale,
         waterLunarLightTintRgb, planetRadiusMeters, uniforms.solarIrradianceAndLightingOptions.w,
-        atmospherePressureScale, lighting.skyDomeOcclusionFactor, uniforms.atmosphericOptics, daylightEnabled
+        atmospherePressureScale, effectiveSkyDomeOcclusionFactor, uniforms.atmosphericOptics, daylightEnabled
     );
-    waterEnvironmentDome.skyDomeDiffuseIrradianceRgb = lighting.diffuseSkyAndBounceIrradianceRgb;
+    waterEnvironmentDome.skyDomeDiffuseIrradianceRgb =
+        lighting.diffuseSkyAndBounceIrradianceRgb * contactAmbientVisibility;
     waterEnvironmentDome.emissiveSkyPhenomenaRadianceRgb = float3(0.0, 0.0, 0.0);
 
     WaterSurfaceLightAccumulator waterLights = makeEmptyWaterSurfaceLightAccumulator();
@@ -132,7 +151,7 @@ float4 fragmentMain(PlanetWaterSurfaceVertexOutput input) : SV_Target {
         airTransmittance, airInscatter
     );
 
-    const float skySubsurfaceWeight = dot(lighting.diffuseSkyAndBounceIrradianceRgb, relativeLuminanceWeightsRgb);
+    const float skySubsurfaceWeight = dot(waterEnvironmentDome.skyDomeDiffuseIrradianceRgb, relativeLuminanceWeightsRgb);
     const float celestialWeightSum = sunSubsurfaceWeight + moonSubsurfaceWeight + skySubsurfaceWeight;
     const float effectiveRefractedLightCosine = celestialWeightSum > 1.0e-5
         ? ((sunSubsurfaceWeight * evaluateWaterSnellRefractedLightCosine(dot(lighting.sunDirectionUnit, radialUpUnit)) +
@@ -142,7 +161,7 @@ float4 fragmentMain(PlanetWaterSurfaceVertexOutput input) : SV_Target {
     const float flashlightDominanceWeight =
         flashlightSubsurfaceWeight / max(celestialWeightSum + flashlightSubsurfaceWeight, 1.0e-5);
     const float3 airIncidentIrradianceRgb =
-        lighting.diffuseSkyAndBounceIrradianceRgb +
+        waterEnvironmentDome.skyDomeDiffuseIrradianceRgb +
         (daylightEnabled
              ? (lighting.directSolarIrradianceOverPiRgb * saturate(dot(waterNormalUnit, lighting.sunDirectionUnit)) +
                 directMoonEffectiveIrradianceOverPiRgb * saturate(dot(waterNormalUnit, lighting.moonDirectionUnit)))
@@ -153,8 +172,6 @@ float4 fragmentMain(PlanetWaterSurfaceVertexOutput input) : SV_Target {
              : float3(0.0, 0.0, 0.0));
     const float3 totalSubsurfaceIrradianceRgb =
         waterEnvironmentDome.skyDomeDiffuseIrradianceRgb + waterLights.transmittedSubsurfaceIrradianceRgb;
-    // Account for air-to-water Fresnel reflection loss (1 - F_in) on Pass 1 seabed illumination so energy stays
-    // conserved at grazing solar angles and shallow shelves match 64 m+ single-pass water brightness across seams.
     const float surfaceEntryTransmission = saturate(
         dot(totalSubsurfaceIrradianceRgb, relativeLuminanceWeightsRgb) /
         max(dot(airIncidentIrradianceRgb, relativeLuminanceWeightsRgb), 1.0e-5)
@@ -172,11 +189,30 @@ float4 fragmentMain(PlanetWaterSurfaceVertexOutput input) : SV_Target {
 
     const float fresnelView =
         evaluateWaterRoughFresnelReflectance(dot(waterNormalUnit, viewDirectionUnit), waterEffectiveRoughness);
-    const float3 cleanWaterRadianceRgb =
-        (1.0 - fresnelView) * refractionResult.underwaterWaterLeavingRadianceRgb +
+    const float underwaterContactCreviceScale = lerp(1.0, contactAmbientVisibility, 0.50);
+    float3 cleanWaterRadianceRgb =
+        (1.0 - fresnelView) * refractionResult.underwaterWaterLeavingRadianceRgb * underwaterContactCreviceScale +
         fresnelView * (waterEnvironmentDome.skyDomeReflectionRadianceRgb +
                        waterEnvironmentDome.emissiveSkyPhenomenaRadianceRgb) +
         waterLights.directSpecularRadianceRgb;
+
+    const float3 voxelCoordinates = input.surfaceCoordinatesMeters * float(uniforms.surfaceGrid.z);
+    const float2 faceCoordinates = readSurfaceFaceCoordinates(voxelCoordinates, input.waterFaceAxis);
+    if (voxelDetailWeight > 0.001) {
+        const float upwardFacing = saturate(0.5 + 0.5 * dot(baseSurfaceNormalUnit, radialUpUnit));
+        const float voxelRiserShadingScale =
+            lerp(1.0, lerp(0.88, 1.0, smoothstep(0.45, 0.95, upwardFacing)), voxelDetailWeight);
+        cleanWaterRadianceRgb *= voxelRiserShadingScale;
+        if (verticalWallWeight > 0.001) {
+            const float topRimProximity = smoothstep(0.82, 0.98, frac(faceCoordinates.y)) *
+                (1.0 - smoothstep(10.0, 28.0, eyeDistanceMeters));
+            const float edgeCatchlightWeight =
+                0.16 * verticalWallWeight * voxelDetailWeight * topRimProximity * (1.0 - breakingWhitecapFoamFraction);
+            cleanWaterRadianceRgb += edgeCatchlightWeight *
+                (waterEnvironmentDome.skyDomeReflectionRadianceRgb +
+                 0.35 * waterEnvironmentDome.skyDomeDiffuseIrradianceRgb + 0.12 * airIncidentIrradianceRgb);
+        }
+    }
 
     float3 waterSurfacePreFogRadianceRgb = cleanWaterRadianceRgb;
     if (breakingWhitecapFoamFraction > 0.0) {
@@ -190,8 +226,11 @@ float4 fragmentMain(PlanetWaterSurfaceVertexOutput input) : SV_Target {
     }
 
     const float3 waterSceneRadianceRgb = waterSurfacePreFogRadianceRgb * airTransmittance + airInscatter;
+    const float voxelGridDarkeningWeight = (uniforms.voxelGridVisible != 0u && voxelDetailWeight > 0.001)
+        ? (voxelDetailWeight * evaluateSurfaceVoxelGrid(faceCoordinates) * 0.35)
+        : 0.0;
     return resolveSurfaceDisplayOutput(
         waterSceneRadianceRgb, 1.0, uniforms.cameraExposureScale,
-        waterPassUniforms.projectionNearFarAndOutputFlags.z > 0.5
+        waterPassUniforms.projectionNearFarAndOutputFlags.z > 0.5, voxelGridDarkeningWeight
     );
 }

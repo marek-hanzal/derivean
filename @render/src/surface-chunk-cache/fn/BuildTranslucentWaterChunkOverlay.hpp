@@ -53,6 +53,15 @@ void recordTranslucentWaterInteriorCellPresence(TranslucentWaterChunkGrid& gridI
                                                 std::size_t cellColumn,
                                                 const TranslucentWaterSample& waterSample) noexcept;
 
+// Resolves the finalized 19x19 padded pure continuous liquid water elevations and returns the fallback elevation (m).
+[[nodiscard]] float resolveFinalizedTranslucentWaterElevations(
+    const TranslucentWaterChunkGrid& waterGrid,
+    std::array<float, TranslucentWaterChunkGrid::paddedCornerCount + 3U>& finalizedElevationsOut,
+    float fallbackElevationOverrideMeters = 0.0f, bool hasFallbackElevationOverride = false) noexcept;
+
+void appendPackedWaterScalarWords(std::vector<glm::vec4>& destinationOut, const float* scalarValues,
+                                  std::size_t wordCount);
+
 // Emits a 165-word Pass 2 pure continuous liquid water chunk record when the chunk contains water, or clears
 // destinationOut to 0 bytes when completely dry.
 void bakeWaterSurfaceChunkWords(std::vector<glm::vec4>& destinationOut, glm::vec4 chunk,
@@ -63,9 +72,5 @@ void bakeWaterSurfaceChunkWords(std::vector<glm::vec4>& destinationOut, glm::vec
 // submerged open-water seabed cells never pull dark abyssal triangles above Pass 2 water at morph -> 1 (55-60 m).
 void lowerSeaIceBoundaryMixedChunkCorners(SurfaceChunkContinuousGrid& continuousGridInOut,
                                           const TranslucentWaterChunkGrid& waterGrid) noexcept;
-
-void bakeUniformWaterSurfaceChunkWords(std::vector<glm::vec4>& destinationOut, glm::vec4 chunk,
-                                       double liquidWaterElevationMeters, float waterTemperatureKelvin,
-                                       double opticalDepthHintMeters, float breakingFoamFraction = 0.0f);
 
 } // namespace derivean::render::world

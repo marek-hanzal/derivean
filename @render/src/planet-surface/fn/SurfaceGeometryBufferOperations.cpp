@@ -20,6 +20,8 @@ constexpr std::uint32_t transitionVertexCount = surfaceIndicesCount + 4U * cells
     std::uint32_t gapWordCount = 0U;
     std::uint32_t wallWordCount = 0U;
     std::uint32_t waterSurfaceWordCount = 0U;
+    std::uint32_t waterVoxelRoofWordCount = 0U;
+    std::uint32_t waterWallWordCount = 0U;
     for (const CachedSurfaceChunkGeometry* entry : chunks) {
         switch (entry->roofKind) {
         case SurfaceChunkRoofKind::Uniform:
@@ -38,6 +40,8 @@ constexpr std::uint32_t transitionVertexCount = surfaceIndicesCount + 4U * cells
         gapWordCount += static_cast<std::uint32_t>(entry->gapWords.size());
         wallWordCount += static_cast<std::uint32_t>(entry->wallWords.size());
         waterSurfaceWordCount += static_cast<std::uint32_t>(entry->waterSurfaceWords.size());
+        waterVoxelRoofWordCount += static_cast<std::uint32_t>(entry->waterVoxelRoofWords.size());
+        waterWallWordCount += static_cast<std::uint32_t>(entry->waterWallWords.size());
     }
     counts.transitionRoofOffsetWords = counts.uniformChunkCount * static_cast<std::uint32_t>(surfaceChunkDrawWords);
     counts.mixedRoofOffsetWords = counts.transitionRoofOffsetWords +
@@ -48,10 +52,15 @@ constexpr std::uint32_t transitionVertexCount = surfaceIndicesCount + 4U * cells
                             counts.heightfieldChunkCount * static_cast<std::uint32_t>(heightfieldSurfaceChunkDrawWords);
     counts.wallOffsetWords = counts.gapOffsetWords + gapWordCount;
     counts.waterSurfaceOffsetWords = counts.wallOffsetWords + wallWordCount;
-    counts.totalWordCount = counts.waterSurfaceOffsetWords + waterSurfaceWordCount;
+    counts.waterVoxelRoofOffsetWords = counts.waterSurfaceOffsetWords + waterSurfaceWordCount;
+    counts.waterWallOffsetWords = counts.waterVoxelRoofOffsetWords + waterVoxelRoofWordCount;
+    counts.totalWordCount = counts.waterWallOffsetWords + waterWallWordCount;
     counts.gapCount = gapWordCount / static_cast<std::uint32_t>(surfaceGapDrawWords);
     counts.wallCount = wallWordCount / static_cast<std::uint32_t>(surfaceWallDrawWords);
     counts.waterSurfaceChunkCount = waterSurfaceWordCount / static_cast<std::uint32_t>(waterSurfaceChunkDrawWords);
+    counts.waterVoxelRoofChunkCount =
+        waterVoxelRoofWordCount / static_cast<std::uint32_t>(waterVoxelRoofChunkDrawWords);
+    counts.waterWallCount = waterWallWordCount / static_cast<std::uint32_t>(waterWallDrawWords);
     return counts;
 }
 
@@ -160,6 +169,12 @@ bool uploadCachedSurfaceChunksToGpuBuffer(SDL_GPUDevice* device, SDL_GPUCommandB
     });
     copyWordVectors(counts.waterSurfaceChunkCount, [](const CachedSurfaceChunkGeometry& entry) -> const auto& {
         return entry.waterSurfaceWords;
+    });
+    copyWordVectors(counts.waterVoxelRoofChunkCount, [](const CachedSurfaceChunkGeometry& entry) -> const auto& {
+        return entry.waterVoxelRoofWords;
+    });
+    copyWordVectors(counts.waterWallCount, [](const CachedSurfaceChunkGeometry& entry) -> const auto& {
+        return entry.waterWallWords;
     });
 
     SDL_UnmapGPUTransferBuffer(device, buffer.transferBuffer);

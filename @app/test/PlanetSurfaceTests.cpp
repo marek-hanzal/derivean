@@ -12,6 +12,7 @@
 #include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
 #include "surface-chunk-cache/fn/BakePlanetarySurfaceChunk.hpp"
 #include "surface-chunk-cache/fn/BuildTranslucentWaterChunkOverlay.hpp"
+#include "surface-chunk-cache/fn/BuildVoxelWaterChunkGeometry.hpp"
 #include "surface-chunk-cache/fn/EvaluateChunkMagmaCrust.hpp"
 #include "surface-chunk-cache/fn/EvaluateDynamicFlowChunk.hpp"
 #include "surface-chunk-cache/fn/EvaluateDynamicHeightfieldChunk.hpp"
@@ -360,43 +361,50 @@ bool verifyWaterFlowRenderParity(WaterParityScenario scenario) {
 
 bool verifyTranslucentWaterPassGeometryContract() {
     // 1. Exhaustive safe-float water attribute packing check (bit 29 = 1, bits 30..31 = 0, exponent in [64, 127],
-    //    exact round-trip of foam, presence, temperature, and sqrt-encoded optical depth hint).
-    for (std::uint32_t foamStep = 0U; foamStep <= 255U; foamStep += 17U) {
+    //    exact round-trip of foam, presence, shorelineContactOcclusion, localWaveExposure, and sqrt optical depth).
+    for (std::uint32_t foamStep = 0U; foamStep <= 255U; foamStep += 51U) {
         const float foam = static_cast<float>(foamStep) / 255.0f;
-        for (std::uint32_t presenceStep = 0U; presenceStep <= 255U; presenceStep += 51U) {
-            const float presence = static_cast<float>(presenceStep) / 255.0f;
-            for (std::uint32_t temperatureStep = 0U; temperatureStep <= 127U; temperatureStep += 11U) {
-                const float temperatureKelvin = 250.0f + static_cast<float>(temperatureStep) * 3.0f;
-                for (std::uint32_t depthStep = 0U; depthStep <= 63U; depthStep += 9U) {
-                    const float normalizedDepth = static_cast<float>(depthStep) / 63.0f;
-                    const float depthMeters = normalizedDepth * normalizedDepth *
-                                              render::world::maximumWaterSurfaceAttributeOpticalDepthMeters;
-                    const float packed = render::world::packWaterSurfaceAttributesToSafeFloat(
-                        foam, presence, temperatureKelvin, depthMeters);
-                    const std::uint32_t bits = std::bit_cast<std::uint32_t>(packed);
-                    const std::uint32_t biasedExponent = (bits >> 23U) & 0xFFU;
-                    if (!std::isfinite(packed) || !std::isnormal(packed) || !(packed > 0.0f) ||
-                        (bits & 0xE0000000U) != 0x20000000U || biasedExponent < 64U || biasedExponent > 127U ||
-                        std::abs(render::world::unpackWaterSurfaceBreakingFoam(packed) - foam) > 1.0e-5f ||
-                        std::abs(render::world::unpackWaterSurfacePresenceWeight(packed) - presence) > 1.0e-5f ||
-                        std::abs(render::world::unpackWaterSurfaceTemperatureKelvin(packed) - temperatureKelvin) >
-                            1.0e-4f ||
-                        std::abs(render::world::unpackWaterSurfaceOpticalDepthHintMeters(packed) - depthMeters) >
-                            1.0e-3f) {
-                        std::fprintf(stderr,
-                                     "[FAIL] PlanetSurfaceTests: PackWaterSurfaceAttributes bit-safety/round-trip "
-                                     "failed (bits=0x%08x exp=%u)\n",
-                                     bits, biasedExponent);
-                        return false;
+        for (std::uint32_t presenceStep = 0U; presenceStep <= 15U; presenceStep += 3U) {
+            const float presence = static_cast<float>(presenceStep) / 15.0f;
+            for (std::uint32_t occlusionStep = 0U; occlusionStep <= 31U; occlusionStep += 6U) {
+                const float occlusion = static_cast<float>(occlusionStep) / 31.0f;
+                for (std::uint32_t exposureStep = 0U; exposureStep <= 63U; exposureStep += 9U) {
+                    const float exposure = static_cast<float>(exposureStep) / 63.0f;
+                    for (std::uint32_t depthStep = 0U; depthStep <= 63U; depthStep += 9U) {
+                        const float normalizedDepth = static_cast<float>(depthStep) / 63.0f;
+                        const float depthMeters = normalizedDepth * normalizedDepth *
+                                                  render::world::maximumWaterSurfaceAttributeOpticalDepthMeters;
+                        const float packed = render::world::packWaterSurfaceAttributesToSafeFloat(
+                            foam, presence, occlusion, exposure, depthMeters);
+                        const std::uint32_t bits = std::bit_cast<std::uint32_t>(packed);
+                        const std::uint32_t biasedExponent = (bits >> 23U) & 0xFFU;
+                        if (!std::isfinite(packed) || !std::isnormal(packed) || !(packed > 0.0f) ||
+                            (bits & 0xE0000000U) != 0x20000000U || biasedExponent < 64U || biasedExponent > 127U ||
+                            std::abs(render::world::unpackWaterSurfaceBreakingFoam(packed) - foam) > 1.0e-5f ||
+                            std::abs(render::world::unpackWaterSurfacePresenceWeight(packed) - presence) > 1.0e-5f ||
+                            std::abs(render::world::unpackWaterSurfaceShorelineContactOcclusion(packed) - occlusion) >
+                                1.0e-5f ||
+                            std::abs(render::world::unpackWaterSurfaceLocalWaveExposure(packed) - exposure) > 1.0e-5f ||
+                            std::abs(render::world::unpackWaterSurfaceOpticalDepthHintMeters(packed) - depthMeters) >
+                                1.0e-3f) {
+                            std::fprintf(stderr,
+                                         "[FAIL] PlanetSurfaceTests: PackWaterSurfaceAttributes bit-safety/round-trip "
+                                         "failed (bits=0x%08x exp=%u)\n",
+                                         bits, biasedExponent);
+                            return false;
+                        }
                     }
                 }
             }
         }
     }
     const float nonFinitePacked = render::world::packWaterSurfaceAttributesToSafeFloat(
-        std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), -500.0f, 9999.0f);
+        std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), -5.0f, 3.0f, 9999.0f);
     if (!std::isfinite(nonFinitePacked) || !std::isnormal(nonFinitePacked) || !(nonFinitePacked > 0.0f) ||
-        render::world::unpackWaterSurfaceTemperatureKelvin(nonFinitePacked) != 250.0f ||
+        render::world::unpackWaterSurfaceBreakingFoam(nonFinitePacked) != 0.0f ||
+        render::world::unpackWaterSurfacePresenceWeight(nonFinitePacked) != 0.0f ||
+        render::world::unpackWaterSurfaceShorelineContactOcclusion(nonFinitePacked) != 0.0f ||
+        std::abs(render::world::unpackWaterSurfaceLocalWaveExposure(nonFinitePacked) - 1.0f) > 1.0e-5f ||
         std::abs(render::world::unpackWaterSurfaceOpticalDepthHintMeters(nonFinitePacked) -
                  render::world::maximumWaterSurfaceAttributeOpticalDepthMeters) > 1.0e-3f) {
         std::fprintf(stderr, "[FAIL] PlanetSurfaceTests: PackWaterSurfaceAttributes edge clamp failed\n");
@@ -623,16 +631,30 @@ bool verifyTranslucentWaterPassGeometryContract() {
     const auto midPolarChunkThirtyTwoMeters = bakeChunkOfSize(*polarRelief, 32.0f);
     const auto farChunkSixtyFourMeters = bakeChunkOfSize(*polarRelief, 64.0f);
 
-    // 4 m polar sea-ice chunks emit 165-word pure liquid water records at 0.0 m; 8-32 m polar sea-ice heightfields
-    // stay on combined Pass 1 (0 waterSurfaceWords, zero -64 m snow-to-abyss curtains, flat floe rim normals).
+    // 4 m polar sea-ice chunks emit 220-word 3D water voxel roof records at 0.0 m (0 waterSurfaceWords) whenever
+    // open leads exist (and 0 words when 100% covered by a solid sea-ice floe); 8-32 m polar sea-ice heightfields
+    // stay on combined Pass 1.
+    render::world::CachedSurfaceChunkGeometry polarLeadFourMeters = fineChunkFourMeters;
+    for (int tileRow = 0; tileRow < 6 && polarLeadFourMeters.waterVoxelRoofWords.empty(); ++tileRow) {
+        for (int tileColumn = 0; tileColumn < 6 && polarLeadFourMeters.waterVoxelRoofWords.empty(); ++tileColumn) {
+            const glm::vec4 probeChunk{static_cast<float>(tileColumn) * 4.0f, static_cast<float>(tileRow) * 4.0f, 4.0f,
+                                       0.0f};
+            const auto probeSampling = render::world::planSurfaceChunkSampling(
+                probeChunk, *polarRelief, *polarRelief->planetaryCells, explorer, radiusMeters, true);
+            render::world::bakePlanetarySurfaceChunk(polarLeadFourMeters, probeSampling, *polarRelief,
+                                                     *polarRelief->planetaryCells, explorer, radiusMeters, true);
+        }
+    }
     bool polarWaterlinePureLiquid =
-        fineChunkFourMeters.waterSurfaceWords.size() == render::world::waterSurfaceChunkDrawWords;
+        fineChunkFourMeters.waterSurfaceWords.empty() && polarLeadFourMeters.waterSurfaceWords.empty() &&
+        polarLeadFourMeters.waterVoxelRoofWords.size() == render::world::waterVoxelRoofChunkDrawWords;
     if (polarWaterlinePureLiquid) {
+        constexpr std::size_t continuousBaseWord = 1U + 2U * render::world::waterVoxelRoofCellWords;
         for (std::size_t paddedIndex = 0U; paddedIndex < render::world::TranslucentWaterChunkGrid::paddedCornerCount;
              ++paddedIndex) {
             const float elevationMeters =
-                fineChunkFourMeters
-                    .waterSurfaceWords[1U + paddedIndex / 4U][static_cast<glm::length_t>(paddedIndex % 4U)];
+                polarLeadFourMeters.waterVoxelRoofWords[continuousBaseWord + paddedIndex / 4U]
+                                                       [static_cast<glm::length_t>(paddedIndex % 4U)];
             if (std::abs(elevationMeters) > 1.0e-4f) {
                 polarWaterlinePureLiquid = false;
                 break;
@@ -822,10 +844,135 @@ bool verifyTranslucentWaterPassGeometryContract() {
     render::world::CachedSurfaceChunkGeometry bakedMagmaChunk{};
     render::world::bakeDynamicFlowChunkFromBase(bakedMagmaChunk, magmaBase, *polarRelief,
                                                 polarRelief->planetaryCells.get(), magmaFlow, explorer, radiusMeters);
-    if (!bakedMagmaChunk.waterSurfaceWords.empty()) {
-        std::fprintf(stderr, "[FAIL] PlanetSurfaceTests: dynamic Magma chunk emitted %zu waterSurfaceWords\n",
-                     bakedMagmaChunk.waterSurfaceWords.size());
+    if (!bakedMagmaChunk.waterSurfaceWords.empty() || !bakedMagmaChunk.waterVoxelRoofWords.empty() ||
+        !bakedMagmaChunk.waterWallWords.empty()) {
+        std::fprintf(stderr,
+                     "[FAIL] PlanetSurfaceTests: dynamic Magma chunk emitted water geometry "
+                     "(surface=%zu voxelRoof=%zu walls=%zu)\n",
+                     bakedMagmaChunk.waterSurfaceWords.size(), bakedMagmaChunk.waterVoxelRoofWords.size(),
+                     bakedMagmaChunk.waterWallWords.size());
         return false;
+    }
+
+    // 5. 3D translucent water voxels on 4 m chunks: dry chunk emits 0 roof + 0 wall words; stepped wave + coastal
+    //    cliff + enclosed rock pool emits 220-word voxel roof, non-zero vertical water walls, positive shoreline
+    //    contact occlusion next to taller rock, zero wave exposure inside the enclosed rock pool, and 0 presence on
+    //    dry rock cells.
+    {
+        const glm::vec4 finestChunk{0.0f, 0.0f, 4.0f, 0.0f};
+        render::world::SampledChunkCells dryCells{};
+        render::world::VoxelWaterChunkSamples drySamples{};
+        std::array<render::world::SurfaceChunkBorderLine, 4U> emptyBorders{};
+        render::world::SurfaceChunkContinuousGrid drySolidGrid{};
+        render::world::TranslucentWaterChunkGrid emptyWaterGrid{};
+        for (auto& cell : dryCells) {
+            cell.column = engine::surfaceExplorer::makeSurfaceVoxelColumn(3.0);
+        }
+        std::vector<glm::vec4> voxelRoofWords;
+        std::vector<glm::vec4> waterWallWords;
+        render::world::bakeVoxelWaterChunkGeometry(voxelRoofWords, waterWallWords, finestChunk, dryCells, emptyBorders,
+                                                   drySamples, drySolidGrid, emptyWaterGrid, radiusMeters);
+        if (!voxelRoofWords.empty() || !waterWallWords.empty()) {
+            std::fprintf(stderr,
+                         "[FAIL] PlanetSurfaceTests: dry 4 m chunk emitted water voxel geometry (roof=%zu walls=%zu)\n",
+                         voxelRoofWords.size(), waterWallWords.size());
+            return false;
+        }
+
+        render::world::SampledChunkCells coastalCells{};
+        render::world::VoxelWaterChunkSamples coastalSamples{};
+        render::world::SurfaceChunkContinuousGrid coastalSolidGrid{};
+        coastalSolidGrid.spacingMeters = 0.25f;
+        render::world::TranslucentWaterChunkGrid coastalWaterGrid{};
+        constexpr int side = static_cast<int>(engine::surfaceExplorer::cellsPerSurfaceChunkSide);
+        for (int rowIndex = 0; rowIndex < side; ++rowIndex) {
+            for (int columnIndex = 0; columnIndex < side; ++columnIndex) {
+                const std::size_t cellIndex =
+                    static_cast<std::size_t>(rowIndex) * engine::surfaceExplorer::cellsPerSurfaceChunkSide +
+                    static_cast<std::size_t>(columnIndex);
+                const bool enclosedPoolCell = (columnIndex == 13 && rowIndex == 7);
+                if (columnIndex <= 10 || enclosedPoolCell) {
+                    const double waterElevationMeters = (columnIndex <= 5 || enclosedPoolCell) ? 1.00 : 0.50;
+                    coastalCells[cellIndex].column = engine::surfaceExplorer::makeSurfaceVoxelColumn(-3.0);
+                    coastalSamples.interiorCells[cellIndex] = render::world::TranslucentWaterSample{
+                        .solidBedElevationMeters = -3.0,
+                        .stillWaterReferenceElevationMeters = 0.75,
+                        .liquidWaterElevationMeters = waterElevationMeters,
+                        .waterDepthMeters = waterElevationMeters + 3.0,
+                        .breakingFoamFraction = (columnIndex <= 5) ? 0.25f : 0.0f,
+                        .hasWater = true,
+                        .hasNearbyWaterSurface = true,
+                    };
+                    coastalSamples.anyWaterSample = true;
+                } else {
+                    coastalCells[cellIndex].column = engine::surfaceExplorer::makeSurfaceVoxelColumn(3.0);
+                    coastalSamples.interiorCells[cellIndex] = render::world::TranslucentWaterSample{
+                        .solidBedElevationMeters = 3.0,
+                        .liquidWaterElevationMeters = 0.75,
+                        .hasWater = false,
+                        .hasNearbyWaterSurface = true,
+                    };
+                }
+            }
+        }
+        for (std::size_t paddedRow = 0U; paddedRow < render::world::heightfieldPaddedVerticesPerSide; ++paddedRow) {
+            for (std::size_t paddedColumn = 0U; paddedColumn < render::world::heightfieldPaddedVerticesPerSide;
+                 ++paddedColumn) {
+                const int gridColumn = static_cast<int>(paddedColumn) - 1;
+                const bool wetCorner = gridColumn <= 10;
+                const double waterElevationMeters = gridColumn <= 5 ? 1.00 : 0.50;
+                render::world::TranslucentWaterSample cornerSample{};
+                cornerSample.hasWater = wetCorner;
+                cornerSample.hasNearbyWaterSurface = true;
+                cornerSample.solidBedElevationMeters = wetCorner ? -3.0 : 3.0;
+                cornerSample.liquidWaterElevationMeters = waterElevationMeters;
+                cornerSample.waterDepthMeters = wetCorner ? (waterElevationMeters + 3.0) : 0.0;
+                render::world::recordTranslucentWaterGridSample(coastalWaterGrid, paddedRow, paddedColumn,
+                                                                cornerSample);
+                coastalSolidGrid.cornerElevationsMeters[paddedRow * render::world::heightfieldPaddedVerticesPerSide +
+                                                        paddedColumn] = wetCorner ? -3.0f : 3.0f;
+            }
+        }
+        render::world::bakeVoxelWaterChunkGeometry(voxelRoofWords, waterWallWords, finestChunk, coastalCells,
+                                                   emptyBorders, coastalSamples, coastalSolidGrid, coastalWaterGrid,
+                                                   radiusMeters);
+        const auto readVoxelWordScalar = [&](std::size_t baseWord, std::size_t scalarIndex) noexcept {
+            return voxelRoofWords[baseWord + scalarIndex / 4U][static_cast<glm::length_t>(scalarIndex % 4U)];
+        };
+        if (voxelRoofWords.size() != render::world::waterVoxelRoofChunkDrawWords || waterWallWords.empty() ||
+            (waterWallWords.size() % render::world::waterWallDrawWords) != 0U) {
+            std::fprintf(stderr,
+                         "[FAIL] PlanetSurfaceTests: stepped wave 4 m chunk failed roof/wall contract "
+                         "(roofWords=%zu wallWords=%zu)\n",
+                         voxelRoofWords.size(), waterWallWords.size());
+            return false;
+        }
+        const std::size_t attributeBaseWord = 1U + render::world::waterVoxelRoofCellWords;
+        const float openOceanAttribute = readVoxelWordScalar(attributeBaseWord, 7U * 16U + 2U);
+        const float shorelineAttribute = readVoxelWordScalar(attributeBaseWord, 7U * 16U + 10U);
+        const float enclosedPoolAttribute = readVoxelWordScalar(attributeBaseWord, 7U * 16U + 13U);
+        const float dryCliffAttribute = readVoxelWordScalar(attributeBaseWord, 2U * 16U + 12U);
+        if (render::world::unpackWaterSurfacePresenceWeight(openOceanAttribute) < 0.99f ||
+            render::world::unpackWaterSurfaceShorelineContactOcclusion(openOceanAttribute) > 0.01f ||
+            render::world::unpackWaterSurfaceLocalWaveExposure(openOceanAttribute) < 0.99f ||
+            render::world::unpackWaterSurfaceShorelineContactOcclusion(shorelineAttribute) < 0.20f ||
+            render::world::unpackWaterSurfaceLocalWaveExposure(shorelineAttribute) > 0.70f ||
+            render::world::unpackWaterSurfaceShorelineContactOcclusion(enclosedPoolAttribute) < 0.70f ||
+            render::world::unpackWaterSurfaceLocalWaveExposure(enclosedPoolAttribute) > 0.01f ||
+            render::world::unpackWaterSurfacePresenceWeight(dryCliffAttribute) > 0.01f) {
+            std::fprintf(stderr,
+                         "[FAIL] PlanetSurfaceTests: 3D water voxel contact AO / pool shelter mismatch "
+                         "(openOccl=%.2f openExp=%.2f shoreOccl=%.2f shoreExp=%.2f poolOccl=%.2f poolExp=%.2f "
+                         "dryPres=%.2f)\n",
+                         render::world::unpackWaterSurfaceShorelineContactOcclusion(openOceanAttribute),
+                         render::world::unpackWaterSurfaceLocalWaveExposure(openOceanAttribute),
+                         render::world::unpackWaterSurfaceShorelineContactOcclusion(shorelineAttribute),
+                         render::world::unpackWaterSurfaceLocalWaveExposure(shorelineAttribute),
+                         render::world::unpackWaterSurfaceShorelineContactOcclusion(enclosedPoolAttribute),
+                         render::world::unpackWaterSurfaceLocalWaveExposure(enclosedPoolAttribute),
+                         render::world::unpackWaterSurfacePresenceWeight(dryCliffAttribute));
+            return false;
+        }
     }
     return true;
 }
