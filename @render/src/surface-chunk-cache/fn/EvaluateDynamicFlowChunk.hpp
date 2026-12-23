@@ -25,6 +25,7 @@ void bakeDynamicFlowChunkFromBase(CachedSurfaceChunkGeometry& output, const Cach
                                   const engine::surfaceExplorer::SurfaceRelief& relief,
                                   const engine::surfaceExplorer::PlanetarySurfaceRelief* planetary,
                                   const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow,
-                                  const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters);
+                                  const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
+                                  bool hasActiveWater = true);
 
 } // namespace derivean::render::world

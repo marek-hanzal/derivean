@@ -64,8 +64,11 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
     const bool usesReliefOverlay = touchesLocalFlow || touchesLiveBolideCraters || touchesLiveSeismicEdits;
 
     // Only the finest chunk level renders discrete voxels; every coarser level renders a continuous stitched
-    // heightfield.
-    const bool separateTranslucentWater = (chunk.z <= maximumTranslucentWaterChunkMeters);
+    // heightfield. Skip translucent water separation entirely on dry/airless/magma worlds for zero CPU overhead.
+    const bool worldHasLiquidWater =
+        planetary.hasAuthoritativeSurfaceWater ||
+        (activeRelief->localFlow && activeRelief->localFlow->fluidKind == SurfaceFlowFluidKind::Water);
+    const bool separateTranslucentWater = worldHasLiquidWater && (chunk.z <= maximumTranslucentWaterChunkMeters);
     if (chunk.z >= continuousHeightfieldMinimumChunkMeters) {
         bakeContinuousHeightfieldChunk(output, chunk, hintSeed, *activeRelief, planetary, explorer, radiusMeters,
                                        usesReliefOverlay, &magmaCrustContext, separateTranslucentWater);
@@ -125,7 +128,8 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
             highSpeedFlight, usesReliefOverlay, magmaCrustContext, spacingMeters, true, appliedAnyMagmaCrust,
             activeRegionalCraters, false, activeSingleTriangle);
         const auto& sample = dualSample.primary;
-        if (separateTranslucentWater) {
+        if (separateTranslucentWater &&
+            (sample.oceanSurfaceDecomposition.hasWater || sample.oceanSurfaceDecomposition.hasNearbyWaterSurface)) {
             return resolveOpaquePassCellFromMaterialSample(sample, dualSample.primaryElevationMeters, !touchesLocalFlow,
                                                            true, waterSampleOut);
         }
@@ -134,15 +138,23 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
             .surfaceTemperatureKelvin = sample.surfaceTemperatureKelvin,
             .matteAlbedoRgb = sample.matteAlbedoRgb,
             .packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(
-                sample.matteAlbedoRgb, computeSurfaceMaterialLiquidWaterFraction(sample),
-                computeSurfaceMaterialContinuousWaterMeshFlag(sample)),
+                sample.matteAlbedoRgb,
+                separateTranslucentWater ? 0.0f : computeSurfaceMaterialLiquidWaterFraction(sample),
+                !separateTranslucentWater && computeSurfaceMaterialContinuousWaterMeshFlag(sample)),
             .stratigraphy =
                 touchesLocalFlow ? StratigraphicWallProfile{} : makeStratigraphicWallProfile(sample.stratigraphy),
         };
     };
 
     SampledChunkCells cells{};
-    TranslucentWaterChunkGrid waterGrid{};
+    thread_local TranslucentWaterChunkGrid waterGrid{};
+    bool initializedWaterGrid = false;
+    const auto ensureWaterGridInitialized = [&]() noexcept {
+        if (!initializedWaterGrid) {
+            waterGrid = {};
+            initializedWaterGrid = true;
+        }
+    };
     constexpr std::size_t sideCells = static_cast<std::size_t>(cellsPerSide);
     for (std::size_t cellIndex = 0U; cellIndex < cells.size(); ++cellIndex) {
         const std::size_t column = cellIndex % sideCells;
@@ -150,7 +162,8 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
         TranslucentWaterSample cellWaterSample{};
         cells[cellIndex] = readSurfaceCell(glm::dvec2{static_cast<double>(column), static_cast<double>(row)} + 0.5,
                                            separateTranslucentWater ? &cellWaterSample : nullptr);
-        if (separateTranslucentWater) {
+        if (separateTranslucentWater && cellWaterSample.hasWater) {
+            ensureWaterGridInitialized();
             recordTranslucentWaterInteriorCellPresence(waterGrid, row, column, cellWaterSample);
         }
     }
@@ -169,11 +182,12 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
                 highSpeedFlight, usesReliefOverlay, magmaCrustContext, spacingMeters, false, appliedAnyMagmaCrust,
                 activeRegionalCraters, true, activeSingleTriangle);
             double cornerElevationMeters = dualSample.primaryElevationMeters;
-            if (separateTranslucentWater) {
+            const auto& ocean = dualSample.primary.oceanSurfaceDecomposition;
+            if (separateTranslucentWater && (ocean.hasWater || ocean.hasNearbyWaterSurface)) {
                 const TranslucentWaterSample cornerWaterSample = makeTranslucentWaterSampleFromDecomposition(
-                    dualSample.primary.oceanSurfaceDecomposition, dualSample.primaryElevationMeters,
-                    dualSample.primary.surfaceTemperatureKelvin, dualSample.primary.matteAlbedoRgb,
-                    dualSample.primary.breakingWaveFoamFraction);
+                    ocean, dualSample.primaryElevationMeters, dualSample.primary.surfaceTemperatureKelvin,
+                    dualSample.primary.matteAlbedoRgb, dualSample.primary.breakingWaveFoamFraction);
+                ensureWaterGridInitialized();
                 recordTranslucentWaterGridSample(waterGrid, paddedRow, paddedColumn, cornerWaterSample);
                 cornerElevationMeters =
                     resolveOpaquePassElevationForTranslucentWater(dualSample.primaryElevationMeters, cornerWaterSample);
@@ -193,7 +207,7 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
         });
 
     bakeSampledSurfaceChunk(output, chunk, cells, borderLines, radiusMeters, {}, &continuousGrid);
-    if (separateTranslucentWater) {
+    if (initializedWaterGrid) {
         bakeWaterSurfaceChunkWords(output.waterSurfaceWords, chunk, waterGrid);
     }
     if (bordersContinuousHeightfield) {

@@ -13,6 +13,7 @@
 
 #include <array>
 #include <cstddef>
+#include <utility>
 
 namespace derivean::render::world {
 namespace {
@@ -64,7 +65,18 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
     std::array<float, paddedElevationCount + 3U> primaryElevations{};
     std::array<float, vertexCount + 3U> primaryTemperatures{};
     std::array<float, vertexCount + 3U> primaryAlbedos{};
-    TranslucentWaterChunkGrid waterGrid{};
+    thread_local TranslucentWaterChunkGrid waterGrid{};
+    bool initializedWaterGrid = false;
+    const auto recordWaterIfPresent = [&](std::size_t paddedRow, std::size_t paddedColumn,
+                                          const TranslucentWaterSample& sample) noexcept {
+        if (sample.hasWater || sample.hasNearbyWaterSurface) {
+            if (!initializedWaterGrid) {
+                waterGrid = {};
+                initializedWaterGrid = true;
+            }
+            recordTranslucentWaterGridSample(waterGrid, paddedRow, paddedColumn, sample);
+        }
+    };
 
     const bool highSpeedFlight = isHighSpeedSurfaceFlight(explorer);
     const ChunkMagmaCrustContext crustContext = magmaCrustOverride != nullptr
@@ -81,61 +93,81 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
         regionContext.activeRegionalCraters;
     const SingleDelaunayTriangleRegion* activeSingleTriangle = regionContext.activeSingleTriangle;
 
+    const auto sampleAndStoreVertex = [&](std::size_t paddedRow, std::size_t paddedColumn, bool interiorRow,
+                                          bool interiorColumn) {
+        const int gridRow = static_cast<int>(paddedRow) - 1;
+        const int gridColumn = static_cast<int>(paddedColumn) - 1;
+        const bool ghostBorderOnly = !(interiorRow && interiorColumn);
+        const glm::dvec2 chartPoint = origin + glm::dvec2{static_cast<double>(gridColumn) * spacingMeters,
+                                                          static_cast<double>(gridRow) * spacingMeters};
+        const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
+        const auto sample = sampleStaticPlanetaryDualStageWithMagmaCrust(
+            relief, planetary, direction, hintTriangleIndex, PlanetaryCascadeEvaluationMode::BaseOnly, highSpeedFlight,
+            usesLocalFlow, crustContext, spacingMeters, false, appliedAnyMagmaCrust, activeRegionalCraters,
+            ghostBorderOnly, activeSingleTriangle);
+        const std::size_t paddedIndex = paddedRow * heightfieldPaddedVerticesPerSide + paddedColumn;
+        const auto& ocean = sample.primary.oceanSurfaceDecomposition;
+        if (separateTranslucentWater && (ocean.hasWater || ocean.hasNearbyWaterSurface)) {
+            TranslucentWaterSample waterSample{};
+            if (ghostBorderOnly) {
+                waterSample = makeTranslucentWaterSampleFromDecomposition(
+                    ocean, sample.primaryElevationMeters, sample.primary.surfaceTemperatureKelvin,
+                    sample.primary.matteAlbedoRgb, sample.primary.breakingWaveFoamFraction);
+                recordWaterIfPresent(paddedRow, paddedColumn, waterSample);
+                primaryElevations[paddedIndex] = static_cast<float>(
+                    resolveOpaquePassElevationForTranslucentWater(sample.primaryElevationMeters, waterSample));
+                return;
+            }
+            double opaqueElevationMeters = sample.primaryElevationMeters;
+            const SampledSurfaceCell opaqueCell = resolveOpaquePassCellFromMaterialSample(
+                sample.primary, sample.primaryElevationMeters, false, false, &waterSample, &opaqueElevationMeters);
+            recordWaterIfPresent(paddedRow, paddedColumn, waterSample);
+            const std::size_t vertexIndex =
+                static_cast<std::size_t>(gridRow) * heightfieldVerticesPerSide + static_cast<std::size_t>(gridColumn);
+            primaryElevations[paddedIndex] = static_cast<float>(opaqueElevationMeters);
+            primaryTemperatures[vertexIndex] = opaqueCell.surfaceTemperatureKelvin;
+            primaryAlbedos[vertexIndex] = opaqueCell.packedMatteAlbedo;
+            return;
+        }
+        primaryElevations[paddedIndex] = static_cast<float>(sample.primaryElevationMeters);
+        if (interiorRow && interiorColumn) {
+            const std::size_t vertexIndex =
+                static_cast<std::size_t>(gridRow) * heightfieldVerticesPerSide + static_cast<std::size_t>(gridColumn);
+            primaryTemperatures[vertexIndex] = sample.primary.surfaceTemperatureKelvin;
+            primaryAlbedos[vertexIndex] = packSurfaceMatteAlbedoToSafeFloat(
+                sample.primary.matteAlbedoRgb,
+                separateTranslucentWater ? 0.0f : computeSurfaceMaterialLiquidWaterFraction(sample.primary),
+                !separateTranslucentWater && computeSurfaceMaterialContinuousWaterMeshFlag(sample.primary));
+        }
+    };
+
     for (std::size_t paddedRow = 0U; paddedRow < heightfieldPaddedVerticesPerSide; ++paddedRow) {
         const int gridRow = static_cast<int>(paddedRow) - 1;
         const bool interiorRow = gridRow >= 0 && gridRow <= cellsPerSide;
         for (std::size_t paddedColumn = 0U; paddedColumn < heightfieldPaddedVerticesPerSide; ++paddedColumn) {
             const int gridColumn = static_cast<int>(paddedColumn) - 1;
             const bool interiorColumn = gridColumn >= 0 && gridColumn <= cellsPerSide;
-            if (!separateTranslucentWater && !interiorRow && !interiorColumn) {
+            if (!interiorRow && !interiorColumn) {
                 continue;
             }
-            const bool ghostBorderOnly = !(interiorRow && interiorColumn);
-            const glm::dvec2 chartPoint = origin + glm::dvec2{static_cast<double>(gridColumn) * spacingMeters,
-                                                              static_cast<double>(gridRow) * spacingMeters};
-            const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
-            const auto sample = sampleStaticPlanetaryDualStageWithMagmaCrust(
-                relief, planetary, direction, hintTriangleIndex, PlanetaryCascadeEvaluationMode::BaseOnly,
-                highSpeedFlight, usesLocalFlow, crustContext, spacingMeters, false, appliedAnyMagmaCrust,
-                activeRegionalCraters, ghostBorderOnly, activeSingleTriangle);
-            const std::size_t paddedIndex = paddedRow * heightfieldPaddedVerticesPerSide + paddedColumn;
-            if (separateTranslucentWater) {
-                TranslucentWaterSample waterSample{};
-                if (ghostBorderOnly) {
-                    waterSample = makeTranslucentWaterSampleFromDecomposition(
-                        sample.primary.oceanSurfaceDecomposition, sample.primaryElevationMeters,
-                        sample.primary.surfaceTemperatureKelvin, sample.primary.matteAlbedoRgb,
-                        sample.primary.breakingWaveFoamFraction);
-                    recordTranslucentWaterGridSample(waterGrid, paddedRow, paddedColumn, waterSample);
-                    primaryElevations[paddedIndex] = static_cast<float>(
-                        resolveOpaquePassElevationForTranslucentWater(sample.primaryElevationMeters, waterSample));
-                    continue;
-                }
-                double opaqueElevationMeters = sample.primaryElevationMeters;
-                const SampledSurfaceCell opaqueCell = resolveOpaquePassCellFromMaterialSample(
-                    sample.primary, sample.primaryElevationMeters, false, false, &waterSample, &opaqueElevationMeters);
-                recordTranslucentWaterGridSample(waterGrid, paddedRow, paddedColumn, waterSample);
-                const std::size_t vertexIndex = static_cast<std::size_t>(gridRow) * heightfieldVerticesPerSide +
-                                                static_cast<std::size_t>(gridColumn);
-                primaryElevations[paddedIndex] = static_cast<float>(opaqueElevationMeters);
-                primaryTemperatures[vertexIndex] = opaqueCell.surfaceTemperatureKelvin;
-                primaryAlbedos[vertexIndex] = opaqueCell.packedMatteAlbedo;
-                continue;
-            }
-            primaryElevations[paddedIndex] = static_cast<float>(sample.primaryElevationMeters);
-            if (interiorRow && interiorColumn) {
-                const std::size_t vertexIndex = static_cast<std::size_t>(gridRow) * heightfieldVerticesPerSide +
-                                                static_cast<std::size_t>(gridColumn);
-                primaryTemperatures[vertexIndex] = sample.primary.surfaceTemperatureKelvin;
-                primaryAlbedos[vertexIndex] = packSurfaceMatteAlbedoToSafeFloat(
-                    sample.primary.matteAlbedoRgb, computeSurfaceMaterialLiquidWaterFraction(sample.primary),
-                    computeSurfaceMaterialContinuousWaterMeshFlag(sample.primary));
-            }
+            sampleAndStoreVertex(paddedRow, paddedColumn, interiorRow, interiorColumn);
+        }
+    }
+    if (initializedWaterGrid && waterGrid.anyInteriorWater) {
+        constexpr std::size_t lastPaddedIndex = heightfieldPaddedVerticesPerSide - 1U;
+        constexpr std::array<std::pair<std::size_t, std::size_t>, 4U> diagonalGhostCorners{{
+            {0U, 0U},
+            {0U, lastPaddedIndex},
+            {lastPaddedIndex, 0U},
+            {lastPaddedIndex, lastPaddedIndex},
+        }};
+        for (const auto [paddedRow, paddedColumn] : diagonalGhostCorners) {
+            sampleAndStoreVertex(paddedRow, paddedColumn, false, false);
         }
     }
 
     commitContinuousHeightfieldRoofWords(output, chunk, primaryElevations, primaryTemperatures, primaryAlbedos);
-    if (separateTranslucentWater) {
+    if (initializedWaterGrid) {
         bakeWaterSurfaceChunkWords(output.waterSurfaceWords, chunk, waterGrid);
     }
 

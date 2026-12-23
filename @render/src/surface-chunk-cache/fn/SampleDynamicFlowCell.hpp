@@ -70,10 +70,10 @@ void projectDynamicFlowCellTemplateOntoLocalFlow(const engine::surfaceExplorer::
 [[nodiscard]] SampledSurfaceCell evaluateDynamicFlowCell(
     const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow, const DynamicFlowCellTemplate& cellTemplate,
     const SampledSurfaceCell& baseCell, PackedAlbedoCache& albedoCache, double* continuousElevationMetersOut = nullptr,
-    TranslucentWaterSample* waterSampleOut = nullptr) noexcept;
+    TranslucentWaterSample* waterSampleOut = nullptr, bool skipOpenWaterSurfaceWaves = false) noexcept;
 
 [[nodiscard]] float evaluateDynamicFlowCornerElevationMeters(
     const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow, const DynamicFlowCellTemplate& cornerTemplate,
-    TranslucentWaterSample* waterSampleOut = nullptr) noexcept;
+    TranslucentWaterSample* waterSampleOut = nullptr, bool evaluateBreakingFoam = true) noexcept;
 
 } // namespace derivean::render::world

@@ -7,6 +7,7 @@
 #include "planet-surface/schema/PlanetSurfacePreparedFrame.hpp"
 #include "planet-surface/service/DynamicSurfaceVoxelRenderer.hpp"
 #include "planet-surface/service/OceanWaveFieldTextures.hpp"
+#include "planet-surface/service/PlanetWaterSurfaceRenderer.hpp"
 #include "planet-surface/service/VolumetricCloudNoiseTextures.hpp"
 #include "planet-surface/service/VolumetricPlumeRenderer.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
@@ -14,6 +15,7 @@
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 
 namespace derivean::render::world {
@@ -97,6 +99,9 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         skyUniforms.atmosphericShellParameters.w = 1.0f;
     }
 
+    const bool hasTranslucentWater = inputs.waterSurfaceRenderer != nullptr &&
+                                     (inputs.staticGeometryBuffer->drawCounts.waterSurfaceChunkCount != 0U ||
+                                      inputs.dynamicGeometryBuffer->drawCounts.waterSurfaceChunkCount != 0U);
     const bool hasVolumetricPlumes = inputs.volumetricPlumeRenderer->uploadedInstanceCount() != 0U;
     SDL_GPUColorTargetInfo colorTargetInformation{
         .texture = useLinearHdrPipeline ? hdrSceneTarget : inputs.colorTarget,
@@ -108,7 +113,7 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
     SDL_GPUDepthStencilTargetInfo depthTargetInformation{
         .texture = inputs.depthTarget,
         .load_op = SDL_GPU_LOADOP_CLEAR,
-        .store_op = hasVolumetricPlumes ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE,
+        .store_op = (hasTranslucentWater || hasVolumetricPlumes) ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE,
     };
     SDL_GPURenderPass* renderPass =
         SDL_BeginGPURenderPass(inputs.commandBuffer, &colorTargetInformation, 1U, &depthTargetInformation);
@@ -159,8 +164,27 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
     SDL_DrawGPUPrimitives(renderPass, 3U, 1U, 0U, 0U);
     SDL_EndGPURenderPass(renderPass);
 
+    const float farPlaneMeters = 4.0f * static_cast<float>(engine::surfaceExplorer::outerSurfaceChartExtentMeters);
+    if (hasTranslucentWater) {
+        const std::array<WaterSurfaceDrawBatch, 2U> waterBatches{{
+            {inputs.staticGeometryBuffer->storageBuffer, inputs.staticGeometryBuffer->drawCounts.waterSurfaceChunkCount,
+             inputs.staticGeometryBuffer->drawCounts.waterSurfaceOffsetWords,
+             withAmbientMoltenSkinUniforms(surfaceUniforms, inputs.relief)},
+            {inputs.dynamicGeometryBuffer->storageBuffer,
+             inputs.dynamicGeometryBuffer->drawCounts.waterSurfaceChunkCount,
+             inputs.dynamicGeometryBuffer->drawCounts.waterSurfaceOffsetWords, surfaceUniforms},
+        }};
+        if (!inputs.waterSurfaceRenderer->drawPass(
+                inputs.commandBuffer, useLinearHdrPipeline ? hdrSceneTarget : inputs.colorTarget,
+                useLinearHdrPipeline ? hdrSceneTextureFormat : inputs.swapchainFormat, inputs.depthTarget,
+                resolvedDepthWidthPixels, resolvedDepthHeightPixels, *inputs.surfaceClipmap,
+                *inputs.volumetricCloudNoise, *inputs.oceanWaveFieldTextures, preparedFrame.explorerView, 0.06f,
+                farPlaneMeters, useLinearHdrPipeline, options.viewport, waterBatches)) {
+            return false;
+        }
+    }
+
     if (hasVolumetricPlumes) {
-        const float farPlaneMeters = 4.0f * static_cast<float>(engine::surfaceExplorer::outerSurfaceChartExtentMeters);
         if (!inputs.volumetricPlumeRenderer->drawPass(
                 inputs.commandBuffer, useLinearHdrPipeline ? hdrSceneTarget : inputs.colorTarget, inputs.depthTarget,
                 resolvedDepthWidthPixels, resolvedDepthHeightPixels, surfaceUniforms, preparedFrame.explorerView, 0.06f,

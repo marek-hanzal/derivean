@@ -46,8 +46,11 @@ namespace derivean::render::world::detail {
         hasWater ? pureLiquidWaterElevationMeters
                  : (ocean.hasNearbyWaterSurface ? ocean.waterSurfaceReferenceElevationMeters
                                                 : pureLiquidWaterElevationMeters);
+    const double stillWaterReferenceElevationMeters =
+        ocean.hasWater ? ocean.waterSurfaceReferenceElevationMeters : resolvedLiquidElevation;
     return TranslucentWaterSample{
         .solidBedElevationMeters = solidBedElevationMeters,
+        .stillWaterReferenceElevationMeters = stillWaterReferenceElevationMeters,
         .liquidWaterElevationMeters = resolvedLiquidElevation,
         .waterDepthMeters = hasWater ? dynamicWaterDepthMeters : 0.0,
         .seaIceFreeboardDeltaMeters = hasWater ? std::max(0.0, appliedFreeboardMeters) : 0.0,

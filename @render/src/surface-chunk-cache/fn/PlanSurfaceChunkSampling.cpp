@@ -121,6 +121,7 @@ SurfaceChunkSampling planSurfaceChunkSampling(glm::vec4 chunk, const SurfaceReli
     const double firstClampedSeabedElevation =
         firstHasWater ? computeClampedOpaqueSeabedElevationMeters(
                             firstSample.oceanSurfaceDecomposition.solidBedElevationMeters,
+                            firstSample.oceanSurfaceDecomposition.waterSurfaceReferenceElevationMeters,
                             firstSample.oceanSurfaceDecomposition.waterSurfaceReferenceElevationMeters)
                       : firstElevationMeters;
     double minimumClampedSeabedElevation = firstClampedSeabedElevation;
@@ -187,6 +188,7 @@ SurfaceChunkSampling planSurfaceChunkSampling(glm::vec4 chunk, const SurfaceReli
         if (firstHasWater && sample.oceanSurfaceDecomposition.hasWater) {
             const double cornerClampedSeabedElevation = computeClampedOpaqueSeabedElevationMeters(
                 sample.oceanSurfaceDecomposition.solidBedElevationMeters,
+                sample.oceanSurfaceDecomposition.waterSurfaceReferenceElevationMeters,
                 sample.oceanSurfaceDecomposition.waterSurfaceReferenceElevationMeters);
             minimumClampedSeabedElevation = std::min(minimumClampedSeabedElevation, cornerClampedSeabedElevation);
             maximumClampedSeabedElevation = std::max(maximumClampedSeabedElevation, cornerClampedSeabedElevation);

@@ -456,7 +456,9 @@ namespace derivean::application::test {
 
     const auto buildDeepOceanOrRockRelief = [&](bool asLiquidWater, std::uint64_t revision,
                                                 float significantWaveHeightMeters = 0.0f,
-                                                float peakWavePeriodSeconds = 0.0f) {
+                                                float peakWavePeriodSeconds = 0.0f, float waterDepthMeters = 2000.0f,
+                                                glm::vec3 drySeabedAlbedoRgb = {0.10f, 0.09f, 0.08f},
+                                                float seaIceFraction = 0.0f, float seaIceThicknessMeters = 0.0f) {
         const auto grid =
             derivean::world::voronoiSphere::acquireSharedVoronoiSphereGridForSubdivisionLevel(2U, planetRadiusMeters);
         const std::size_t cellCount = grid->totalCellCount;
@@ -464,14 +466,20 @@ namespace derivean::application::test {
         planetary->grid = grid;
         planetary->planetSeed = 42U;
         planetary->referenceRadiusMeters = planetRadiusMeters;
-        planetary->cellElevationsMeters.assign(cellCount, asLiquidWater ? -2000.0 : 0.0);
-        planetary->cellColumns.assign(cellCount, makeSurfaceVoxelColumn(asLiquidWater ? -2000.0 : 0.0));
-        planetary->cellSurfaceTemperaturesKelvin.assign(cellCount, 300.0f);
-        const glm::vec3 deepSubsurfaceAlbedo = evaluatePopeFryWaterAlbedoRgb({0.10f, 0.09f, 0.08f}, 2000.0);
-        planetary->cellMatteAlbedoRgb.assign(cellCount, deepSubsurfaceAlbedo);
+        const double bedElevationMeters = asLiquidWater ? -static_cast<double>(waterDepthMeters) : 0.0;
+        planetary->cellElevationsMeters.assign(cellCount, bedElevationMeters);
+        planetary->cellColumns.assign(cellCount, makeSurfaceVoxelColumn(bedElevationMeters));
+        planetary->cellSurfaceTemperaturesKelvin.assign(cellCount, seaIceFraction > 0.0f ? 269.0f : 300.0f);
+        planetary->cellMatteAlbedoRgb.assign(
+            cellCount,
+            asLiquidWater ? drySeabedAlbedoRgb : evaluatePopeFryWaterAlbedoRgb(drySeabedAlbedoRgb, waterDepthMeters));
         if (asLiquidWater) {
-            planetary->hydrosphere.cellWaterDepthMeters.assign(cellCount, 2000.0f);
+            planetary->hydrosphere.cellWaterDepthMeters.assign(cellCount, waterDepthMeters);
             planetary->hydrosphere.cellWaterSurfaceElevationMeters.assign(cellCount, 0.0);
+            if (seaIceFraction > 0.0f && seaIceThicknessMeters > 0.0f) {
+                planetary->hydrosphere.cellSurfaceIceFraction.assign(cellCount, seaIceFraction);
+                planetary->hydrosphere.cellSeaIceThicknessMeters.assign(cellCount, seaIceThicknessMeters);
+            }
             if (significantWaveHeightMeters > 0.0f && peakWavePeriodSeconds > 0.1f) {
                 planetary->hydrosphere.cellOceanSignificantWaveHeightMeters.assign(cellCount,
                                                                                    significantWaveHeightMeters);
@@ -495,6 +503,10 @@ namespace derivean::application::test {
     const auto oceanRelief = buildDeepOceanOrRockRelief(true, 9101U);
     const auto matteRockControlRelief = buildDeepOceanOrRockRelief(false, 9102U);
     const auto farFieldWavyOceanRelief = buildDeepOceanOrRockRelief(true, 9103U, 2.2f, 8.0f);
+    const auto shallowClearShelfRelief =
+        buildDeepOceanOrRockRelief(true, 9104U, 0.0f, 0.0f, 2.0f, {0.42f, 0.36f, 0.28f});
+    const auto polarSeaIceKeelRelief =
+        buildDeepOceanOrRockRelief(true, 9105U, 0.0f, 0.0f, 2000.0f, {0.10f, 0.09f, 0.08f}, 0.55f, 2.5f);
     const PlanetAtmosphereState vacuumState{};
     const auto earthOneBarState = makeAtmosphere(0.79, 0.0004, 0.012, 288.0);
     const auto venus92BarState = makeAtmosphere(0.91, 86.0, 5.0, 460.0);
@@ -593,11 +605,24 @@ namespace derivean::application::test {
     const auto elevatedWavyHorizonFrame =
         renderOceanFrame(elevatedHorizonEastExplorer, farFieldWavyOceanRelief, lowEastSun20Sky, earthOneBarState,
                          clearEarthOptics, exposureNightExtra);
+    const auto shallowDayNadirFrame = renderOceanFrame(steepNadirExplorer, shallowClearShelfRelief, daySun42Sky,
+                                                       earthOneBarState, clearEarthOptics, exposureNightExtra);
+    const auto deepDayNadirFrame = renderOceanFrame(steepNadirExplorer, oceanRelief, daySun42Sky, earthOneBarState,
+                                                    clearEarthOptics, exposureNightExtra);
+    const auto nightFlashlightShallowFrame =
+        renderOceanFrame(straightDownFlashlightExplorer, shallowClearShelfRelief, deepNightSky, earthOneBarState,
+                         clearEarthOptics, exposureNightExtra, render::world::SurfaceFlashlightMode::Flood);
+    const auto nightFlashlightDeepFloodFrame =
+        renderOceanFrame(straightDownFlashlightExplorer, oceanRelief, deepNightSky, earthOneBarState, clearEarthOptics,
+                         exposureNightExtra, render::world::SurfaceFlashlightMode::Flood);
+    const auto polarSeaIceFrame = renderOceanFrame(grazingNorthExplorer, polarSeaIceKeelRelief, daySun42Sky,
+                                                   earthOneBarState, clearEarthOptics, exposureNightExtra);
     if (!venus92OceanFrame || !venus92MatteControlFrame || !venus92NightFrame || !earth1BarMatteControlFrame ||
         !earth1BarAwayFrame || !earth1BarGlintFrame || !earth1BarNadirFrame || !vacuumRockAwayFrame ||
         !vacuumRockSunwardFrame || !nightFlashlightWaterFrame || !nightFlashlightMatteFrame ||
         !moonlessNightEarthFrame || !moonlitAwayEarthFrame || !moonlitGlintEarthFrame || !elevatedCalmHorizonFrame ||
-        !elevatedWavyHorizonFrame) {
+        !elevatedWavyHorizonFrame || !shallowDayNadirFrame || !deepDayNadirFrame || !nightFlashlightShallowFrame ||
+        !nightFlashlightDeepFloodFrame || !polarSeaIceFrame) {
         return false;
     }
 
@@ -625,6 +650,11 @@ namespace derivean::application::test {
     };
     const double calmFarHorizonContrast = measurePatchRowSlopeContrast(*elevatedCalmHorizonFrame, 96, 108, 128, 36);
     const double wavyFarHorizonContrast = measurePatchRowSlopeContrast(*elevatedWavyHorizonFrame, 96, 108, 128, 36);
+    const auto shallowDayNadir = measureSurfacePatchColor(*shallowDayNadirFrame, 80, 80, 160, 60);
+    const auto deepDayNadir = measureSurfacePatchColor(*deepDayNadirFrame, 80, 80, 160, 60);
+    const auto shallowFlashlightOffSpecular = measureSurfacePatchColor(*nightFlashlightShallowFrame, 120, 150, 80, 36);
+    const auto deepFlashlightOffSpecular = measureSurfacePatchColor(*nightFlashlightDeepFloodFrame, 120, 150, 80, 36);
+    const auto polarSeaIceSurface = measureSurfacePatchColor(*polarSeaIceFrame, 80, 118, 160, 62);
 
     const auto venus92HorizonWater = measureSurfacePatchColor(*venus92OceanFrame, 80, 104, 160, 26);
     const auto venus92ForegroundWater = measureSurfacePatchColor(*venus92OceanFrame, 80, 150, 160, 40);
@@ -672,29 +702,43 @@ namespace derivean::application::test {
                                          moonlitGlintWater.meanLuminance > moonlitAwayWater.meanLuminance + 8.0;
     const bool farFieldGpuWavesActive =
         wavyFarHorizonContrast > calmFarHorizonContrast * 2.2 && wavyFarHorizonContrast > 3.0;
+    // Phase 2 true 3D transparent water: shallow 2 m sand shelf transmits turquoise seabed under Sun AND handheld
+    // flashlight, while deep 2 km ocean stays dark abyssal blue off-specular; polar sea ice renders cleanly over water.
+    const bool shallowTransparentSeabedVisible =
+        shallowDayNadir.meanLuminance > deepDayNadir.meanLuminance + 25.0 &&
+        shallowDayNadir.meanGreen > shallowDayNadir.meanRed + 15.0 &&
+        shallowFlashlightOffSpecular.meanLuminance > deepFlashlightOffSpecular.meanLuminance + 15.0 &&
+        shallowFlashlightOffSpecular.meanGreen > shallowFlashlightOffSpecular.meanRed + 10.0 &&
+        polarSeaIceSurface.meanLuminance > 15.0;
 
-    std::printf("[surface-lighting] ocean-fresnel-exposure venus92Exp=%.3f venus92Hor=(%.1f,%.1f,%.1f L=%.1f) "
-                "venus92Fg=(%.1f,%.1f,%.1f L=%.1f) matteRockFgL=%.1f | earth1BarExp=%.3f "
-                "matteGrazingL=%.1f grazing=(%.1f,%.1f,%.1f L=%.1f) nadirL=%.1f glint=(%.1f,%.1f,%.1f L=%.1f) | "
-                "nightExp=%.3f nightL=%.2f | vacRockAwayL=%.1f vacRockSunL=%.1f | "
-                "flashlightHotL=%.1f flashlightOff=(%.1f,%.1f,%.1f L=%.1f) matteFlashL=%.1f | "
-                "moonlessL=%.2f moonAwayL=%.2f moonGlintL=%.1f | farWaveContrast=%.2f calmContrast=%.2f\n",
-                exposureVenus92Ocean, venus92HorizonWater.meanRed, venus92HorizonWater.meanGreen,
-                venus92HorizonWater.meanBlue, venus92HorizonWater.meanLuminance, venus92ForegroundWater.meanRed,
-                venus92ForegroundWater.meanGreen, venus92ForegroundWater.meanBlue, venus92ForegroundWater.meanLuminance,
-                venus92MatteRock.meanLuminance, exposureEarthAway, earth1BarMatteGrazing.meanLuminance,
-                earth1BarGrazingWater.meanRed, earth1BarGrazingWater.meanGreen, earth1BarGrazingWater.meanBlue,
-                earth1BarGrazingWater.meanLuminance, earth1BarNadirWater.meanLuminance, earth1BarGlintWater.meanRed,
-                earth1BarGlintWater.meanGreen, earth1BarGlintWater.meanBlue, earth1BarGlintWater.meanLuminance,
-                exposureVenus92Night, venus92NightWater.meanLuminance, vacuumRockAway.meanLuminance,
-                vacuumRockSunward.meanLuminance, flashlightWaterHotspot.meanLuminance,
-                flashlightWaterOffSpecular.meanRed, flashlightWaterOffSpecular.meanGreen,
-                flashlightWaterOffSpecular.meanBlue, flashlightWaterOffSpecular.meanLuminance,
-                flashlightMatteCenter.meanLuminance, moonlessNightWater.meanLuminance, moonlitAwayWater.meanLuminance,
-                moonlitGlintWater.meanLuminance, wavyFarHorizonContrast, calmFarHorizonContrast);
+    std::printf(
+        "[surface-lighting] ocean-fresnel-exposure venus92Exp=%.3f venus92Hor=(%.1f,%.1f,%.1f L=%.1f) "
+        "venus92Fg=(%.1f,%.1f,%.1f L=%.1f) matteRockFgL=%.1f | earth1BarExp=%.3f "
+        "matteGrazingL=%.1f grazing=(%.1f,%.1f,%.1f L=%.1f) nadirL=%.1f glint=(%.1f,%.1f,%.1f L=%.1f) | "
+        "nightExp=%.3f nightL=%.2f | vacRockAwayL=%.1f vacRockSunL=%.1f | "
+        "flashlightHotL=%.1f flashlightOff=(%.1f,%.1f,%.1f L=%.1f) matteFlashL=%.1f | "
+        "moonlessL=%.2f moonAwayL=%.2f moonGlintL=%.1f | farWaveContrast=%.2f calmContrast=%.2f | "
+        "shallowNadir=(%.1f,%.1f,%.1f L=%.1f) deepNadirL=%.1f shallowFlash=(%.1f,%.1f,%.1f L=%.1f) "
+        "deepFlashL=%.1f polarIceL=%.1f\n",
+        exposureVenus92Ocean, venus92HorizonWater.meanRed, venus92HorizonWater.meanGreen, venus92HorizonWater.meanBlue,
+        venus92HorizonWater.meanLuminance, venus92ForegroundWater.meanRed, venus92ForegroundWater.meanGreen,
+        venus92ForegroundWater.meanBlue, venus92ForegroundWater.meanLuminance, venus92MatteRock.meanLuminance,
+        exposureEarthAway, earth1BarMatteGrazing.meanLuminance, earth1BarGrazingWater.meanRed,
+        earth1BarGrazingWater.meanGreen, earth1BarGrazingWater.meanBlue, earth1BarGrazingWater.meanLuminance,
+        earth1BarNadirWater.meanLuminance, earth1BarGlintWater.meanRed, earth1BarGlintWater.meanGreen,
+        earth1BarGlintWater.meanBlue, earth1BarGlintWater.meanLuminance, exposureVenus92Night,
+        venus92NightWater.meanLuminance, vacuumRockAway.meanLuminance, vacuumRockSunward.meanLuminance,
+        flashlightWaterHotspot.meanLuminance, flashlightWaterOffSpecular.meanRed, flashlightWaterOffSpecular.meanGreen,
+        flashlightWaterOffSpecular.meanBlue, flashlightWaterOffSpecular.meanLuminance,
+        flashlightMatteCenter.meanLuminance, moonlessNightWater.meanLuminance, moonlitAwayWater.meanLuminance,
+        moonlitGlintWater.meanLuminance, wavyFarHorizonContrast, calmFarHorizonContrast, shallowDayNadir.meanRed,
+        shallowDayNadir.meanGreen, shallowDayNadir.meanBlue, shallowDayNadir.meanLuminance, deepDayNadir.meanLuminance,
+        shallowFlashlightOffSpecular.meanRed, shallowFlashlightOffSpecular.meanGreen,
+        shallowFlashlightOffSpecular.meanBlue, shallowFlashlightOffSpecular.meanLuminance,
+        deepFlashlightOffSpecular.meanLuminance, polarSeaIceSurface.meanLuminance);
     return verifyWaterPackingAndWallSuppressionUnitChecks() && venus92WarmAndVisible && earth1BarBlueAndGlint &&
            nightStaysDark && vacuumDryRockMatte && flashlightWaterPhysical && moonlitOceanReflections &&
-           farFieldGpuWavesActive;
+           farFieldGpuWavesActive && shallowTransparentSeabedVisible;
 }
 
 } // namespace derivean::application::test

@@ -78,8 +78,8 @@ DynamicFlowCellTemplate buildDynamicFlowCellTemplate(const LocalSurfaceFlowSnaps
 SampledSurfaceCell evaluateDynamicFlowCell(const LocalSurfaceFlowSnapshot& localFlow,
                                            const DynamicFlowCellTemplate& cellTemplate,
                                            const SampledSurfaceCell& baseCell, PackedAlbedoCache& albedoCache,
-                                           double* continuousElevationMetersOut,
-                                           TranslucentWaterSample* waterSampleOut) noexcept {
+                                           double* continuousElevationMetersOut, TranslucentWaterSample* waterSampleOut,
+                                           bool skipOpenWaterSurfaceWaves) noexcept {
     if (cellTemplate.southWestIndex == invalidLocalFlowCellIndex) {
         SampledSurfaceCell outerCell = baseCell;
         double outerElevation = cellTemplate.baseElevationMeters;
@@ -171,10 +171,12 @@ SampledSurfaceCell evaluateDynamicFlowCell(const LocalSurfaceFlowSnapshot& local
     }
     float breakingFoamFraction = 0.0f, effectiveSeaIceBlend = 0.0f;
     double appliedFreeboardMeters = 0.0, appliedDraftMeters = 0.0;
-    applyDispersiveWavesWhitecapAndSeaIceOnDynamicWater(
-        localFlow, cellTemplate.oceanSurfaceDecomposition, cellTemplate.surfaceDirectionUnit, effectiveBlendDouble,
-        hasFloatingSeaIce, finalElevation, &finalAlbedo, nullptr, &breakingFoamFraction, &effectiveSeaIceBlend,
-        &appliedFreeboardMeters, &appliedDraftMeters);
+    if (!skipOpenWaterSurfaceWaves || hasFloatingSeaIce) {
+        applyDispersiveWavesWhitecapAndSeaIceOnDynamicWater(
+            localFlow, cellTemplate.oceanSurfaceDecomposition, cellTemplate.surfaceDirectionUnit, effectiveBlendDouble,
+            hasFloatingSeaIce, finalElevation, &finalAlbedo, nullptr, &breakingFoamFraction, &effectiveSeaIceBlend,
+            &appliedFreeboardMeters, &appliedDraftMeters);
+    }
     if (continuousElevationMetersOut != nullptr) {
         *continuousElevationMetersOut = finalElevation;
     }

@@ -7,6 +7,7 @@ namespace derivean::render::world {
 // Separated solid-seabed, submerged sea-ice keel, and pure continuous liquid water attributes at one surface sample.
 struct TranslucentWaterSample {
     double solidBedElevationMeters = 0.0;
+    double stillWaterReferenceElevationMeters = 0.0;
     double liquidWaterElevationMeters = 0.0;
     double waterDepthMeters = 0.0;
     double seaIceFreeboardDeltaMeters = 0.0;

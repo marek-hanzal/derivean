@@ -212,7 +212,7 @@ void SurfaceChunkGeometryCache::resolveDynamicChunks(
         runParallelChunkRange(missingIndices.size(), workQueue, [&](std::size_t missingSlot) {
             const std::size_t activeIndex = missingIndices[missingSlot];
             bakeDynamicFlowChunkFromBase(builtChunks[missingSlot], *activeBases[activeIndex], relief, planetary,
-                                         localFlow, explorer, radiusMeters);
+                                         localFlow, explorer, radiusMeters, missingActiveFluidFlags[missingSlot]);
         });
         dynamicBakedEntries_.reserve(dynamicBakedEntries_.size() + missingIndices.size());
         for (std::size_t missingSlot = 0U; missingSlot < missingIndices.size(); ++missingSlot) {

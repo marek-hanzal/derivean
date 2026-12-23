@@ -24,6 +24,7 @@ inline constexpr glm::vec3 deepOceanAbyssalScatterRgb{0.0022f, 0.0105f, 0.0260f}
     float surfaceTemperatureKelvin, glm::vec3 fallbackAlbedoRgb, float breakingFoamFraction = 0.0f) noexcept;
 
 [[nodiscard]] double computeClampedOpaqueSeabedElevationMeters(double solidBedElevationMeters,
+                                                               double stillWaterReferenceElevationMeters,
                                                                double liquidWaterElevationMeters) noexcept;
 
 [[nodiscard]] double resolveOpaquePassElevationForTranslucentWater(double originalElevationMeters,

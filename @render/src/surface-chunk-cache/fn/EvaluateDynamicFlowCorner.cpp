@@ -14,7 +14,8 @@ using namespace engine::surfaceExplorer;
 
 float evaluateDynamicFlowCornerElevationMeters(const LocalSurfaceFlowSnapshot& localFlow,
                                                const DynamicFlowCellTemplate& cornerTemplate,
-                                               TranslucentWaterSample* waterSampleOut) noexcept {
+                                               TranslucentWaterSample* waterSampleOut,
+                                               bool evaluateBreakingFoam) noexcept {
     if (cornerTemplate.southWestIndex == invalidLocalFlowCellIndex) {
         double outerElevation = cornerTemplate.baseElevationMeters;
         float outerTemperature = cornerTemplate.baseTemperatureKelvin;
@@ -78,13 +79,13 @@ float evaluateDynamicFlowCornerElevationMeters(const LocalSurfaceFlowSnapshot& l
     double finalElevation = outerBaseElevation + blendDouble * (patchElevation - outerBaseElevation);
     float breakingFoamFraction = 0.0f, effectiveSeaIceBlend = 0.0f;
     double appliedFreeboardMeters = 0.0, appliedDraftMeters = 0.0;
-    applyDispersiveWavesWhitecapAndSeaIceOnDynamicWater(localFlow, cornerTemplate.oceanSurfaceDecomposition,
-                                                        cornerTemplate.surfaceDirectionUnit, blendDouble,
-                                                        hasFloatingSeaIce, finalElevation, nullptr, nullptr,
-                                                        waterSampleOut != nullptr ? &breakingFoamFraction : nullptr,
-                                                        waterSampleOut != nullptr ? &effectiveSeaIceBlend : nullptr,
-                                                        waterSampleOut != nullptr ? &appliedFreeboardMeters : nullptr,
-                                                        waterSampleOut != nullptr ? &appliedDraftMeters : nullptr);
+    applyDispersiveWavesWhitecapAndSeaIceOnDynamicWater(
+        localFlow, cornerTemplate.oceanSurfaceDecomposition, cornerTemplate.surfaceDirectionUnit, blendDouble,
+        hasFloatingSeaIce, finalElevation, nullptr, nullptr,
+        (waterSampleOut != nullptr && evaluateBreakingFoam) ? &breakingFoamFraction : nullptr,
+        waterSampleOut != nullptr ? &effectiveSeaIceBlend : nullptr,
+        waterSampleOut != nullptr ? &appliedFreeboardMeters : nullptr,
+        waterSampleOut != nullptr ? &appliedDraftMeters : nullptr);
     if (waterSampleOut != nullptr) {
         const float finalTemperature =
             outerBaseTemperature + static_cast<float>(blendDouble) * (blended.temperatureKelvin - outerBaseTemperature);

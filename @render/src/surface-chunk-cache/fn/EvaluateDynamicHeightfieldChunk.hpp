@@ -30,6 +30,7 @@ void reprojectDynamicContinuousHeightfieldBase(
     CachedDynamicChunkBase& baseInOut, const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow) noexcept;
 
 void bakeDynamicContinuousHeightfieldFromBase(CachedSurfaceChunkGeometry& output, const CachedDynamicChunkBase& base,
-                                              const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow);
+                                              const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow,
+                                              bool hasActiveWater = true);
 
 } // namespace derivean::render::world

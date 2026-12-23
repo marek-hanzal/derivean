@@ -30,7 +30,10 @@ void appendHeightfieldSeamSkirt(std::vector<glm::vec4>& wallWords, glm::vec4 chu
     const double spacingMeters = static_cast<double>(chunk.z) / cellsPerSide;
     const glm::dvec2 origin(chunk.x, chunk.y);
     const bool highSpeedFlight = isHighSpeedSurfaceFlight(explorer);
-    const bool separateNeighborWater = (chunk.z * 2.0f <= maximumTranslucentWaterChunkMeters);
+    const bool worldHasLiquidWater =
+        planetary.hasAuthoritativeSurfaceWater ||
+        (usesLocalFlow && relief.localFlow && relief.localFlow->fluidKind == SurfaceFlowFluidKind::Water);
+    const bool separateNeighborWater = worldHasLiquidWater && (chunk.z * 2.0f <= maximumTranslucentWaterChunkMeters);
     const ChunkMagmaCrustContext crustContext = magmaCrustOverride != nullptr
                                                     ? *magmaCrustOverride
                                                     : makeChunkMagmaCrustContext(relief, &planetary, radiusMeters);

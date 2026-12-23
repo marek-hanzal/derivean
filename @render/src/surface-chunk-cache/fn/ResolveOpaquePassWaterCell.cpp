@@ -7,6 +7,7 @@
 #include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
 
@@ -30,6 +31,7 @@ TranslucentWaterSample makeTranslucentWaterSampleFromDecomposition(
                                           : fallbackAlbedoRgb;
     return TranslucentWaterSample{
         .solidBedElevationMeters = solidBedElevationMeters,
+        .stillWaterReferenceElevationMeters = liquidWaterElevationMeters,
         .liquidWaterElevationMeters = liquidWaterElevationMeters,
         .waterDepthMeters = decomposition.hasWater ? std::max(0.0, decomposition.effectiveWaterDepthMeters) : 0.0,
         .seaIceFreeboardDeltaMeters =
@@ -47,8 +49,14 @@ TranslucentWaterSample makeTranslucentWaterSampleFromDecomposition(
 }
 
 double computeClampedOpaqueSeabedElevationMeters(double solidBedElevationMeters,
+                                                 double stillWaterReferenceElevationMeters,
                                                  double liquidWaterElevationMeters) noexcept {
-    const double clampedFloor = liquidWaterElevationMeters - maximumOpaqueSeabedDepthBelowWaterMeters;
+    // Quantize the deep-ocean abyssal proxy floor to an 8 m step anchored to wave-free still-water elevation so
+    // live JONSWAP waves and sub-meter geoid drift never generate phantom stair-step voxel walls at -64 m depth,
+    // while shallow/shelf terrain above the floor preserves exact 3D solid seabed geometry.
+    const double rawAbyssalFloorMeters = stillWaterReferenceElevationMeters - maximumOpaqueSeabedDepthBelowWaterMeters;
+    const double quantizedAbyssalFloorMeters = std::round(rawAbyssalFloorMeters / 8.0) * 8.0;
+    const double clampedFloor = std::min(quantizedAbyssalFloorMeters, liquidWaterElevationMeters);
     return std::min(liquidWaterElevationMeters, std::max(solidBedElevationMeters, clampedFloor));
 }
 
@@ -61,6 +69,7 @@ double resolveOpaquePassElevationForTranslucentWater(double originalElevationMet
         return waterSample.liquidWaterElevationMeters + std::max(0.0, waterSample.seaIceFreeboardDeltaMeters);
     }
     return computeClampedOpaqueSeabedElevationMeters(waterSample.solidBedElevationMeters,
+                                                     waterSample.stillWaterReferenceElevationMeters,
                                                      waterSample.liquidWaterElevationMeters);
 }
 
@@ -81,7 +90,8 @@ SampledSurfaceCell resolveOpaquePassSolidCellForTranslucentWater(const SampledSu
     }
 
     const double clampedSeabedElevationMeters = computeClampedOpaqueSeabedElevationMeters(
-        waterSample.solidBedElevationMeters, waterSample.liquidWaterElevationMeters);
+        waterSample.solidBedElevationMeters, waterSample.stillWaterReferenceElevationMeters,
+        waterSample.liquidWaterElevationMeters);
     if (waterSample.effectiveSeaIceBlend >= floatingSeaIceOpaquePassThreshold) {
         const double iceTopElevationMeters =
             waterSample.liquidWaterElevationMeters + std::max(0.0, waterSample.seaIceFreeboardDeltaMeters);
