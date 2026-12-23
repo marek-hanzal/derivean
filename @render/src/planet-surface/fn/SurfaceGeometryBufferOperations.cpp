@@ -226,13 +226,4 @@ void drawSurfaceGeometryGpuBuffer(SDL_GPURenderPass* renderPass, SDL_GPUCommandB
     }
 }
 
-void drawWaterSurfaceGeometryGpuBuffer(SDL_GPURenderPass* renderPass, const SurfaceGeometryGpuBuffer& buffer) {
-    const SurfaceGeometryDrawCounts& counts = buffer.drawCounts;
-    if (counts.waterSurfaceChunkCount == 0U || buffer.storageBuffer == nullptr) {
-        return;
-    }
-    SDL_BindGPUVertexStorageBuffers(renderPass, 0U, &buffer.storageBuffer, 1U);
-    SDL_DrawGPUPrimitives(renderPass, transitionVertexCount, counts.waterSurfaceChunkCount, 0U, 0U);
-}
-
 } // namespace derivean::render::world

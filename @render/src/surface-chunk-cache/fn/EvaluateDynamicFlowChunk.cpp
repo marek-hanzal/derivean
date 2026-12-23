@@ -2,6 +2,7 @@
 
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-walls/fn/MergeRegionalSurfaceWalls.hpp"
+#include "surface-chunk-cache/fn/AppendWaterHeightfieldSeamSkirt.hpp"
 #include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
 #include "surface-chunk-cache/fn/BuildTranslucentWaterChunkOverlay.hpp"
@@ -155,8 +156,8 @@ void bakeDynamicFlowChunkFromBase(CachedSurfaceChunkGeometry& output, const Cach
     PackedAlbedoCache albedoCache{};
     SampledChunkCells cells{};
     thread_local TranslucentWaterChunkGrid waterGrid{};
-    bool initializedWaterGrid = false;
-    const auto ensureWaterGridInitialized = [&]() noexcept {
+    bool initializedWaterGrid = false, chunkHasFloatingSeaIce = false;
+    const auto ensureWaterGrid = [&]() noexcept {
         if (!initializedWaterGrid) {
             waterGrid = {};
             initializedWaterGrid = true;
@@ -185,9 +186,11 @@ void bakeDynamicFlowChunkFromBase(CachedSurfaceChunkGeometry& output, const Cach
         cells[cellIndex] = evaluateCellForPass(base.interiorTemplates[cellIndex], base.baseCells[cellIndex],
                                                separateTranslucentWater ? &cellWaterSample : nullptr);
         if (separateTranslucentWater && cellWaterSample.hasWater) {
-            ensureWaterGridInitialized();
+            ensureWaterGrid();
             recordTranslucentWaterInteriorCellPresence(waterGrid, cellIndex / sideCells, cellIndex % sideCells,
                                                        cellWaterSample);
+            chunkHasFloatingSeaIce =
+                chunkHasFloatingSeaIce || (cellWaterSample.effectiveSeaIceBlend >= floatingSeaIceOpaquePassThreshold);
         }
     }
 
@@ -213,13 +216,12 @@ void bakeDynamicFlowChunkFromBase(CachedSurfaceChunkGeometry& output, const Cach
                 const float rawElevationMeters = evaluateDynamicFlowCornerElevationMeters(
                     localFlow, base.cornerTemplates[cornerIndex], &cornerWaterSample, interiorVertex);
                 if (cornerWaterSample.hasWater || cornerWaterSample.hasNearbyWaterSurface) {
-                    ensureWaterGridInitialized();
+                    ensureWaterGrid();
                     recordTranslucentWaterGridSample(waterGrid, paddedRow, paddedColumn, cornerWaterSample);
                 }
                 continuousGrid.cornerElevationsMeters[cornerIndex] =
-                    cornerWaterSample.hasWater ? static_cast<float>(resolveOpaquePassElevationForTranslucentWater(
-                                                     static_cast<double>(rawElevationMeters), cornerWaterSample))
-                                               : rawElevationMeters;
+                    static_cast<float>(resolveMixedChunkOpaqueCornerElevationMeters(
+                        static_cast<double>(rawElevationMeters), cornerWaterSample, chunkHasFloatingSeaIce));
             } else {
                 continuousGrid.cornerElevationsMeters[cornerIndex] =
                     evaluateDynamicFlowCornerElevationMeters(localFlow, base.cornerTemplates[cornerIndex]);

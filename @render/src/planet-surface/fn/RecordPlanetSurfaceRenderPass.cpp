@@ -14,7 +14,6 @@
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
 
-#include <algorithm>
 #include <array>
 #include <cstdint>
 
@@ -24,21 +23,13 @@ namespace {
 [[nodiscard]] bool resolveDepthTargetExtent(const device::GraphicsDevice* graphicsDevice,
                                             const PlanetSurfaceDrawOptions& options, std::uint32_t& depthWidthPixelsOut,
                                             std::uint32_t& depthHeightPixelsOut) noexcept {
-    depthWidthPixelsOut =
-        options.depthTargetWidthPixels > 0U
-            ? options.depthTargetWidthPixels
-            : (graphicsDevice != nullptr && graphicsDevice->depthWidthPixels() > 0U
-                   ? graphicsDevice->depthWidthPixels()
-                   : (options.viewport ? static_cast<std::uint32_t>(std::max(options.viewport->w, 0)) : 0U));
-    depthHeightPixelsOut =
-        options.depthTargetHeightPixels > 0U
-            ? options.depthTargetHeightPixels
-            : (graphicsDevice != nullptr && graphicsDevice->depthHeightPixels() > 0U
-                   ? graphicsDevice->depthHeightPixels()
-                   : (options.viewport ? static_cast<std::uint32_t>(std::max(options.viewport->h, 0)) : 0U));
-    return graphicsDevice != nullptr &&
-           ((graphicsDevice->depthWidthPixels() > 0U && graphicsDevice->depthHeightPixels() > 0U) ||
-            (options.depthTargetWidthPixels > 0U && options.depthTargetHeightPixels > 0U));
+    depthWidthPixelsOut = options.depthTargetWidthPixels > 0U
+                              ? options.depthTargetWidthPixels
+                              : (graphicsDevice != nullptr ? graphicsDevice->depthWidthPixels() : 0U);
+    depthHeightPixelsOut = options.depthTargetHeightPixels > 0U
+                               ? options.depthTargetHeightPixels
+                               : (graphicsDevice != nullptr ? graphicsDevice->depthHeightPixels() : 0U);
+    return graphicsDevice != nullptr && depthWidthPixelsOut > 0U && depthHeightPixelsOut > 0U;
 }
 
 } // namespace

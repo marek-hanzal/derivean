@@ -10,6 +10,7 @@ struct OceanAndSeaIceSurfaceDecomposition {
     double solidBedElevationMeters = 0.0;
     double effectiveWaterDepthMeters = 0.0;
     double waterSurfaceReferenceElevationMeters = 0.0;
+    double liquidWaveDisplacementMeters = 0.0;
     double seaIceFreeboardDeltaMeters = 0.0;
     double seaIceDraftMeters = 0.0;
     float seaIceBlendWeight = 0.0f;

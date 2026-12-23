@@ -208,9 +208,13 @@ SurfaceChunkSampling planSurfaceChunkSampling(glm::vec4 chunk, const SurfaceReli
                                               : (0.45 * surfaceVoxelHeightMeters);
         const glm::vec3 albedoSpan = maximumAlbedo - minimumAlbedo;
         const float maximumAlbedoSpan = std::max({albedoSpan.r, albedoSpan.g, albedoSpan.b});
+        const double seabedBandCenterMeters =
+            firstHasWater ? surfaceVoxelColumnElevationMeters(makeSurfaceVoxelColumn(firstClampedSeabedElevation))
+                          : 0.0;
         const bool uniformWaterSeabed =
             !firstHasWater ||
-            ((maximumClampedSeabedElevation - minimumClampedSeabedElevation) <= (0.45 * surfaceVoxelHeightMeters) &&
+            (minimumClampedSeabedElevation >= seabedBandCenterMeters - 0.45 * surfaceVoxelHeightMeters &&
+             maximumClampedSeabedElevation <= seabedBandCenterMeters + 0.45 * surfaceVoxelHeightMeters &&
              (maximumSeaIceBlend - minimumSeaIceBlend) <= 0.05f);
         if (uniformWaterSeabed && minimumElevation >= bandCenterMeters - safeHalfBandMeters &&
             maximumElevation <= bandCenterMeters + safeHalfBandMeters &&

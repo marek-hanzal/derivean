@@ -4,6 +4,7 @@
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
 #include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
+#include "surface-chunk-cache/fn/AppendWaterHeightfieldSeamSkirt.hpp"
 #include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
 #include "surface-chunk-cache/fn/BuildTranslucentWaterChunkOverlay.hpp"
@@ -131,8 +132,11 @@ void bakeDynamicContinuousHeightfieldFromBase(CachedSurfaceChunkGeometry& output
     output.bakedWithNonBlockingFallback = false;
     output.bakedWithMagmaCrust = false;
 
-    const bool separateTranslucentWater = hasActiveWater && localFlow.fluidKind == SurfaceFlowFluidKind::Water &&
-                                          base.chunk.z <= maximumTranslucentWaterChunkMeters;
+    std::array<bool, 4U> sideBordersCombinedSeaIce{};
+    const bool separateTranslucentWater =
+        hasActiveWater && localFlow.fluidKind == SurfaceFlowFluidKind::Water &&
+        base.chunk.z <= maximumTranslucentWaterChunkMeters &&
+        !scanHeightfieldTemplatesForFloatingSeaIce(base.continuousHeightfieldTemplates, sideBordersCombinedSeaIce);
     std::array<float, continuousHeightfieldPaddedElevationCount + 3U> primaryElevations{};
     std::array<float, continuousHeightfieldVertexCount + 3U> primaryTemperatures{};
     std::array<float, continuousHeightfieldVertexCount + 3U> primaryAlbedos{};
@@ -206,20 +210,14 @@ void bakeDynamicContinuousHeightfieldFromBase(CachedSurfaceChunkGeometry& output
                                         separateTranslucentWater ? &vertexWaterSample : nullptr);
             if (separateTranslucentWater) {
                 recordWaterIfPresent(paddedRow, paddedColumn, vertexWaterSample);
-                if (vertexWaterSample.hasWater) {
-                    double opaqueElevationMeters = continuousElevationMeters;
-                    const SampledSurfaceCell opaqueCell = resolveOpaquePassSolidCellForTranslucentWater(
-                        evaluated, continuousElevationMeters, vertexWaterSample, false, &opaqueElevationMeters);
-                    primaryElevations[paddedIndex] = static_cast<float>(opaqueElevationMeters);
-                    primaryTemperatures[vertexIndex] = opaqueCell.surfaceTemperatureKelvin;
-                    primaryAlbedos[vertexIndex] = opaqueCell.packedMatteAlbedo;
-                } else {
-                    primaryElevations[paddedIndex] = static_cast<float>(continuousElevationMeters);
-                    primaryTemperatures[vertexIndex] = evaluated.surfaceTemperatureKelvin;
-                    primaryAlbedos[vertexIndex] = evaluated.packedMatteAlbedo != 0.0f
-                                                      ? evaluated.packedMatteAlbedo
-                                                      : albedoCache.pack(evaluated.matteAlbedoRgb);
-                }
+            }
+            if (separateTranslucentWater && vertexWaterSample.hasWater) {
+                double opaqueElevationMeters = continuousElevationMeters;
+                const SampledSurfaceCell opaqueCell = resolveOpaquePassSolidCellForTranslucentWater(
+                    evaluated, continuousElevationMeters, vertexWaterSample, false, &opaqueElevationMeters);
+                primaryElevations[paddedIndex] = static_cast<float>(opaqueElevationMeters);
+                primaryTemperatures[vertexIndex] = opaqueCell.surfaceTemperatureKelvin;
+                primaryAlbedos[vertexIndex] = opaqueCell.packedMatteAlbedo;
             } else {
                 primaryElevations[paddedIndex] = static_cast<float>(continuousElevationMeters);
                 primaryTemperatures[vertexIndex] = evaluated.surfaceTemperatureKelvin;
@@ -233,6 +231,8 @@ void bakeDynamicContinuousHeightfieldFromBase(CachedSurfaceChunkGeometry& output
     commitContinuousHeightfieldRoofWords(output, base.chunk, primaryElevations, primaryTemperatures, primaryAlbedos);
     if (initializedWaterGrid) {
         bakeWaterSurfaceChunkWords(output.waterSurfaceWords, base.chunk, waterGrid);
+        appendWaterHeightfieldClosureSkirts(output.wallWords, base.chunk, primaryElevations, primaryTemperatures,
+                                            primaryAlbedos, waterGrid, sideBordersCombinedSeaIce);
     }
     updateEstimatedSurfaceChunkBytes(output);
 }

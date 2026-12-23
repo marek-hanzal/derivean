@@ -66,8 +66,12 @@ class PlanetWaterSurfaceRenderer final {
     SDL_GPUTextureFormat swapchainFormat_ = SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;
     SDL_GPUGraphicsPipeline* hdrPipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* sdrPipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* depthCopyPipeline_ = nullptr;
     SDL_GPUSampler* linearClampSampler_ = nullptr;
     SDL_GPUSampler* nearestClampSampler_ = nullptr;
+    SDL_GPUTexture* fallbackSceneColorTexture_ = nullptr;
+    SDL_GPUTexture* fallbackDepthTexture_ = nullptr;
+    bool fallbackTexturesInitialized_ = false;
     SDL_GPUTexture* opaqueSceneCopyTexture_ = nullptr;
     SDL_GPUTexture* opaqueDepthCopyTexture_ = nullptr;
     SDL_GPUTextureFormat copyColorFormat_ = SDL_GPU_TEXTUREFORMAT_INVALID;

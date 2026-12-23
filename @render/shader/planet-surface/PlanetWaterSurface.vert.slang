@@ -41,7 +41,7 @@ float4 unpackWaterSurfaceAttributes(float packedWord) {
     const float waterPresenceWeight = float((bits >> 8u) & 255u) * (1.0 / 255.0);
     const float waterTemperatureKelvin = 250.0 + float((bits >> 16u) & 127u) * 3.0;
     const float normalizedDepth = float((bits >> 23u) & 63u) * (1.0 / 63.0);
-    const float opticalDepthHintMeters = normalizedDepth * normalizedDepth * 128.0;
+    const float opticalDepthHintMeters = normalizedDepth * normalizedDepth * 256.0;
     return float4(breakingWhitecapFoamFraction, waterPresenceWeight, waterTemperatureKelvin, opticalDepthHintMeters);
 }
 

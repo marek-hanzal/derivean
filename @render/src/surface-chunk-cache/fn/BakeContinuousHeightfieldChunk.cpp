@@ -2,6 +2,7 @@
 
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
+#include "surface-chunk-cache/fn/AppendWaterHeightfieldSeamSkirt.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
 #include "surface-chunk-cache/fn/BuildTranslucentWaterChunkOverlay.hpp"
 #include "surface-chunk-cache/fn/CheckHighSpeedSurfaceFlight.hpp"
@@ -67,6 +68,8 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
     std::array<float, vertexCount + 3U> primaryAlbedos{};
     thread_local TranslucentWaterChunkGrid waterGrid{};
     bool initializedWaterGrid = false;
+    bool interiorFloatingSeaIceDetected = false;
+    std::array<bool, 4U> sideBordersCombinedSeaIce{};
     const auto recordWaterIfPresent = [&](std::size_t paddedRow, std::size_t paddedColumn,
                                           const TranslucentWaterSample& sample) noexcept {
         if (sample.hasWater || sample.hasNearbyWaterSurface) {
@@ -107,6 +110,14 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
             ghostBorderOnly, activeSingleTriangle);
         const std::size_t paddedIndex = paddedRow * heightfieldPaddedVerticesPerSide + paddedColumn;
         const auto& ocean = sample.primary.oceanSurfaceDecomposition;
+        if (separateTranslucentWater && isFloatingSeaIceHeightfieldSample(ocean)) {
+            if (ghostBorderOnly) {
+                recordGhostBorderSeaIceNeighbor(paddedRow, paddedColumn, sideBordersCombinedSeaIce);
+            } else {
+                interiorFloatingSeaIceDetected = true;
+                return;
+            }
+        }
         if (separateTranslucentWater && (ocean.hasWater || ocean.hasNearbyWaterSurface)) {
             TranslucentWaterSample waterSample{};
             if (ghostBorderOnly) {
@@ -141,10 +152,12 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
         }
     };
 
-    for (std::size_t paddedRow = 0U; paddedRow < heightfieldPaddedVerticesPerSide; ++paddedRow) {
+    for (std::size_t paddedRow = 0U; paddedRow < heightfieldPaddedVerticesPerSide && !interiorFloatingSeaIceDetected;
+         ++paddedRow) {
         const int gridRow = static_cast<int>(paddedRow) - 1;
         const bool interiorRow = gridRow >= 0 && gridRow <= cellsPerSide;
-        for (std::size_t paddedColumn = 0U; paddedColumn < heightfieldPaddedVerticesPerSide; ++paddedColumn) {
+        for (std::size_t paddedColumn = 0U;
+             paddedColumn < heightfieldPaddedVerticesPerSide && !interiorFloatingSeaIceDetected; ++paddedColumn) {
             const int gridColumn = static_cast<int>(paddedColumn) - 1;
             const bool interiorColumn = gridColumn >= 0 && gridColumn <= cellsPerSide;
             if (!interiorRow && !interiorColumn) {
@@ -152,6 +165,11 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
             }
             sampleAndStoreVertex(paddedRow, paddedColumn, interiorRow, interiorColumn);
         }
+    }
+    if (interiorFloatingSeaIceDetected) {
+        bakeContinuousHeightfieldChunk(output, chunk, hintSeed, relief, planetary, explorer, radiusMeters,
+                                       usesLocalFlow, magmaCrustOverride, false);
+        return;
     }
     if (initializedWaterGrid && waterGrid.anyInteriorWater) {
         constexpr std::size_t lastPaddedIndex = heightfieldPaddedVerticesPerSide - 1U;
@@ -169,6 +187,8 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
     commitContinuousHeightfieldRoofWords(output, chunk, primaryElevations, primaryTemperatures, primaryAlbedos);
     if (initializedWaterGrid) {
         bakeWaterSurfaceChunkWords(output.waterSurfaceWords, chunk, waterGrid);
+        appendWaterHeightfieldClosureSkirts(output.wallWords, chunk, primaryElevations, primaryTemperatures,
+                                            primaryAlbedos, waterGrid, sideBordersCombinedSeaIce);
     }
 
     // Preserve individual overhang cavity cells on intermediate continuous chunks when gaps exist.

@@ -21,9 +21,12 @@ using namespace engine::surfaceExplorer;
 TranslucentWaterSample makeTranslucentWaterSampleFromDecomposition(
     const OceanAndSeaIceSurfaceDecomposition& decomposition, double fallbackElevationMeters,
     float surfaceTemperatureKelvin, glm::vec3 fallbackAlbedoRgb, float breakingFoamFraction) noexcept {
-    const double liquidWaterElevationMeters = (decomposition.hasWater || decomposition.hasNearbyWaterSurface)
-                                                  ? decomposition.waterSurfaceReferenceElevationMeters
-                                                  : fallbackElevationMeters;
+    const double stillWaterReferenceElevationMeters = (decomposition.hasWater || decomposition.hasNearbyWaterSurface)
+                                                          ? decomposition.waterSurfaceReferenceElevationMeters
+                                                          : fallbackElevationMeters;
+    const double liquidWaterElevationMeters =
+        decomposition.hasWater ? (stillWaterReferenceElevationMeters + decomposition.liquidWaveDisplacementMeters)
+                               : stillWaterReferenceElevationMeters;
     const double solidBedElevationMeters =
         decomposition.hasWater ? decomposition.solidBedElevationMeters : fallbackElevationMeters;
     const glm::vec3 dryBedAlbedoRgb = glm::dot(decomposition.dryBedAlbedoRgb, decomposition.dryBedAlbedoRgb) > 1.0e-12f
@@ -31,7 +34,7 @@ TranslucentWaterSample makeTranslucentWaterSampleFromDecomposition(
                                           : fallbackAlbedoRgb;
     return TranslucentWaterSample{
         .solidBedElevationMeters = solidBedElevationMeters,
-        .stillWaterReferenceElevationMeters = liquidWaterElevationMeters,
+        .stillWaterReferenceElevationMeters = stillWaterReferenceElevationMeters,
         .liquidWaterElevationMeters = liquidWaterElevationMeters,
         .waterDepthMeters = decomposition.hasWater ? std::max(0.0, decomposition.effectiveWaterDepthMeters) : 0.0,
         .seaIceFreeboardDeltaMeters =

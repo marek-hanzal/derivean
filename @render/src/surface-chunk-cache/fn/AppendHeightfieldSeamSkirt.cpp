@@ -3,6 +3,7 @@
 #include "regional-surface-geometry/constant/RegionalSurfaceGeometry.hpp"
 #include "regional-surface-geometry/fn/PackSurfaceAlbedo.hpp"
 #include "regional-surface-walls/fn/AppendRegionalSurfaceWall.hpp"
+#include "surface-chunk-cache/fn/AppendWaterHeightfieldSeamSkirt.hpp"
 #include "surface-chunk-cache/fn/BuildTranslucentWaterChunkOverlay.hpp"
 #include "surface-chunk-cache/fn/CheckHighSpeedSurfaceFlight.hpp"
 #include "surface-chunk-cache/fn/PlanSurfaceChunkSampling.hpp"
@@ -45,7 +46,7 @@ void appendHeightfieldSeamSkirt(std::vector<glm::vec4>& wallWords, glm::vec4 chu
             relief, planetary, direction, hintTriangleIndex, PlanetaryCascadeEvaluationMode::StageCOnly,
             highSpeedFlight, usesLocalFlow, crustContext, spacingMeters * 2.0, false, unusedAppliedCrust,
             regionalImpactCraters);
-        if (separateNeighborWater) {
+        if (separateNeighborWater && !isFloatingSeaIceHeightfieldSample(sample.primary.oceanSurfaceDecomposition)) {
             double opaqueElevationMeters = sample.primaryElevationMeters;
             const SampledSurfaceCell opaqueCell = resolveOpaquePassCellFromMaterialSample(
                 sample.primary, sample.primaryElevationMeters, false, false, nullptr, &opaqueElevationMeters);

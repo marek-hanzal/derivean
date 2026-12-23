@@ -12,7 +12,7 @@ namespace derivean::render::world {
 //   bits  0..7 : breakingWhitecapFoamFraction in [0.0, 1.0]
 //   bits  8..15: waterPresenceWeight in [0.0, 1.0]
 //   bits 16..22: waterTemperatureKelvin quantized over [250 K, 631 K] in 3 K steps
-//   bits 23..28: opticalDepthHintMeters sqrt-encoded over [0.0, 128.0] m
+//   bits 23..28: opticalDepthHintMeters sqrt-encoded over [0.0, 256.0] m
 inline constexpr std::uint32_t safeWaterSurfaceAttributeExponentTagBits = 0x20000000U;
 inline constexpr std::uint32_t waterSurfaceBreakingFoamBitMask = 0xFFU;
 inline constexpr std::uint32_t waterSurfacePresenceWeightBitShift = 8U;
@@ -24,7 +24,7 @@ inline constexpr std::uint32_t waterSurfaceOpticalDepthHintBitMask = 0x3FU;
 inline constexpr float minimumWaterSurfaceAttributeTemperatureKelvin = 250.0f;
 inline constexpr float waterSurfaceAttributeTemperatureStepKelvin = 3.0f;
 inline constexpr float maximumWaterSurfaceAttributeTemperatureKelvin = 631.0f;
-inline constexpr float maximumWaterSurfaceAttributeOpticalDepthMeters = 128.0f;
+inline constexpr float maximumWaterSurfaceAttributeOpticalDepthMeters = 256.0f;
 
 [[nodiscard]] inline float packWaterSurfaceAttributesToSafeFloat(float breakingWhitecapFoamFraction,
                                                                  float waterPresenceWeight,

@@ -10,4 +10,6 @@ namespace derivean::render::world {
     const device::GraphicsDevice& graphicsDevice,
     SDL_GPUTextureFormat requestedColorFormat = SDL_GPU_TEXTUREFORMAT_INVALID);
 
+[[nodiscard]] SDL_GPUGraphicsPipeline* acquireOpaqueDepthCopyPipeline(const device::GraphicsDevice& graphicsDevice);
+
 } // namespace derivean::render::world

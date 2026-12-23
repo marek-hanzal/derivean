@@ -83,6 +83,7 @@ float4 fragmentMain(PlanetWaterSurfaceVertexOutput input) : SV_Target {
     float sunSubsurfaceWeight = 0.0;
     float moonSubsurfaceWeight = 0.0;
     float flashlightSubsurfaceWeight = 0.0;
+    float3 directMoonEffectiveIrradianceOverPiRgb = float3(0.0, 0.0, 0.0);
     if (daylightEnabled) {
         const float3 beforeSunIrradiance = waterLights.transmittedSubsurfaceIrradianceRgb;
         accumulateWaterDirectionalLight(
@@ -95,11 +96,11 @@ float4 fragmentMain(PlanetWaterSurfaceVertexOutput input) : SV_Target {
         const float lunarOvercastTransmission = atmospherePressureScale > 0.0
             ? (1.0 - smoothstep(0.35, 0.85, saturate(uniforms.atmosphericOptics.mieOpticalDepthAndMultiScatterWeight.w)))
             : 1.0;
+        directMoonEffectiveIrradianceOverPiRgb = lighting.directMoonIrradianceOverPiRgb * lunarOvercastTransmission;
         const float3 beforeMoonIrradiance = waterLights.transmittedSubsurfaceIrradianceRgb;
         accumulateWaterDirectionalLight(
             waterLights,
-            makeWaterDirectionalLight(lighting.moonDirectionUnit,
-                                      lighting.directMoonIrradianceOverPiRgb * lunarOvercastTransmission, 0.0),
+            makeWaterDirectionalLight(lighting.moonDirectionUnit, directMoonEffectiveIrradianceOverPiRgb, 0.0),
             waterNormalUnit, viewDirectionUnit, waterEffectiveRoughness
         );
         moonSubsurfaceWeight = dot(waterLights.transmittedSubsurfaceIrradianceRgb - beforeMoonIrradiance,
@@ -140,16 +141,33 @@ float4 fragmentMain(PlanetWaterSurfaceVertexOutput input) : SV_Target {
         : 0.85;
     const float flashlightDominanceWeight =
         flashlightSubsurfaceWeight / max(celestialWeightSum + flashlightSubsurfaceWeight, 1.0e-5);
+    const float3 airIncidentIrradianceRgb =
+        lighting.diffuseSkyAndBounceIrradianceRgb +
+        (daylightEnabled
+             ? (lighting.directSolarIrradianceOverPiRgb * saturate(dot(waterNormalUnit, lighting.sunDirectionUnit)) +
+                directMoonEffectiveIrradianceOverPiRgb * saturate(dot(waterNormalUnit, lighting.moonDirectionUnit)))
+             : float3(0.0, 0.0, 0.0)) +
+        (flashlightSample.valid > 0.0
+             ? (flashlightSample.incidentIrradianceRgb *
+                saturate(dot(waterNormalUnit, flashlightSample.directionToLightUnit)))
+             : float3(0.0, 0.0, 0.0));
     const float3 totalSubsurfaceIrradianceRgb =
         waterEnvironmentDome.skyDomeDiffuseIrradianceRgb + waterLights.transmittedSubsurfaceIrradianceRgb;
+    // Account for air-to-water Fresnel reflection loss (1 - F_in) on Pass 1 seabed illumination so energy stays
+    // conserved at grazing solar angles and shallow shelves match 64 m+ single-pass water brightness across seams.
+    const float surfaceEntryTransmission = saturate(
+        dot(totalSubsurfaceIrradianceRgb, relativeLuminanceWeightsRgb) /
+        max(dot(airIncidentIrradianceRgb, relativeLuminanceWeightsRgb), 1.0e-5)
+    );
 
     const WaterRefractionResult refractionResult = evaluateWaterRefractionAndVolumeRadiance(
         opaqueSceneColorTexture, opaqueDepthTexture, uniforms.viewProjection,
         waterPassUniforms.viewportOriginAndInverseDepthSize, waterPassUniforms.waterGeometryOffsets.yz,
         waterPassUniforms.projectionNearFarAndOutputFlags, normalize(waterPassUniforms.cameraLookChartAndReserved.xyz),
         input.clipPosition.xy, input.surfaceOffsetFromEyeMeters, waterNormalUnit, radialUpUnit, viewDirectionUnit,
-        opticalDepthHintMeters, airTransmittance, airInscatter, uniforms.cameraExposureScale,
-        totalSubsurfaceIrradianceRgb, effectiveRefractedLightCosine, flashlightDominanceWeight
+        opticalDepthHintMeters, waterPresenceWeight, airTransmittance, airInscatter, uniforms.cameraExposureScale,
+        totalSubsurfaceIrradianceRgb, surfaceEntryTransmission, effectiveRefractedLightCosine,
+        flashlightDominanceWeight
     );
 
     const float fresnelView =
@@ -162,12 +180,7 @@ float4 fragmentMain(PlanetWaterSurfaceVertexOutput input) : SV_Target {
 
     float3 waterSurfacePreFogRadianceRgb = cleanWaterRadianceRgb;
     if (breakingWhitecapFoamFraction > 0.0) {
-        const float3 foamDiffuseIrradianceRgb =
-            lighting.diffuseSkyAndBounceIrradianceRgb +
-            lighting.directSolarIrradianceOverPiRgb * saturate(dot(waterNormalUnit, lighting.sunDirectionUnit)) +
-            lighting.directMoonIrradianceOverPiRgb * saturate(dot(waterNormalUnit, lighting.moonDirectionUnit)) +
-            flashlightSample.incidentIrradianceRgb * saturate(dot(waterNormalUnit, flashlightSample.directionToLightUnit));
-        const float3 breakingFoamRadianceRgb = koepkeBreakingWhitecapFoamAlbedoRgb * foamDiffuseIrradianceRgb;
+        const float3 breakingFoamRadianceRgb = koepkeBreakingWhitecapFoamAlbedoRgb * airIncidentIrradianceRgb;
         waterSurfacePreFogRadianceRgb =
             lerp(cleanWaterRadianceRgb, breakingFoamRadianceRgb, breakingWhitecapFoamFraction);
     }

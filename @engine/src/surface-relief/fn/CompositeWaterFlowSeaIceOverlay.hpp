@@ -223,9 +223,18 @@ inline void updateSurfaceSampleOceanStateFromFlowOverlay(SurfaceFlowFluidKind fl
         sampleInOut.breakingWaveFoamFraction = breakingFoamFraction;
         if (updateWaterElevationAndKeel) {
             if (dynamicWaterDepthMeters > 0.0) {
-                sampleInOut.oceanSurfaceDecomposition.waterSurfaceReferenceElevationMeters =
-                    pureLiquidWaterElevationMeters;
-                sampleInOut.oceanSurfaceDecomposition.hasNearbyWaterSurface = true;
+                if (!sampleInOut.oceanSurfaceDecomposition.hasNearbyWaterSurface) {
+                    sampleInOut.oceanSurfaceDecomposition.waterSurfaceReferenceElevationMeters =
+                        pureLiquidWaterElevationMeters;
+                    sampleInOut.oceanSurfaceDecomposition.liquidWaveDisplacementMeters = 0.0;
+                    sampleInOut.oceanSurfaceDecomposition.hasNearbyWaterSurface = true;
+                } else {
+                    sampleInOut.oceanSurfaceDecomposition.liquidWaveDisplacementMeters =
+                        pureLiquidWaterElevationMeters -
+                        sampleInOut.oceanSurfaceDecomposition.waterSurfaceReferenceElevationMeters;
+                }
+            } else {
+                sampleInOut.oceanSurfaceDecomposition.liquidWaveDisplacementMeters = 0.0;
             }
             sampleInOut.oceanSurfaceDecomposition.seaIceFreeboardDeltaMeters = appliedFreeboardMeters;
             sampleInOut.oceanSurfaceDecomposition.seaIceDraftMeters = appliedDraftMeters;

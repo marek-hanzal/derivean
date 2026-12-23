@@ -5,6 +5,7 @@
 #include "regional-surface-walls/fn/MergeRegionalSurfaceWalls.hpp"
 #include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
+#include "surface-chunk-cache/fn/AppendWaterHeightfieldSeamSkirt.hpp"
 #include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
 #include "surface-chunk-cache/fn/BuildTranslucentWaterChunkOverlay.hpp"
@@ -149,6 +150,7 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
     SampledChunkCells cells{};
     thread_local TranslucentWaterChunkGrid waterGrid{};
     bool initializedWaterGrid = false;
+    bool chunkHasFloatingSeaIce = false;
     const auto ensureWaterGridInitialized = [&]() noexcept {
         if (!initializedWaterGrid) {
             waterGrid = {};
@@ -165,6 +167,9 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
         if (separateTranslucentWater && cellWaterSample.hasWater) {
             ensureWaterGridInitialized();
             recordTranslucentWaterInteriorCellPresence(waterGrid, row, column, cellWaterSample);
+            if (cellWaterSample.effectiveSeaIceBlend >= floatingSeaIceOpaquePassThreshold) {
+                chunkHasFloatingSeaIce = true;
+            }
         }
     }
 
@@ -189,8 +194,8 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
                     dualSample.primary.matteAlbedoRgb, dualSample.primary.breakingWaveFoamFraction);
                 ensureWaterGridInitialized();
                 recordTranslucentWaterGridSample(waterGrid, paddedRow, paddedColumn, cornerWaterSample);
-                cornerElevationMeters =
-                    resolveOpaquePassElevationForTranslucentWater(dualSample.primaryElevationMeters, cornerWaterSample);
+                cornerElevationMeters = resolveMixedChunkOpaqueCornerElevationMeters(
+                    dualSample.primaryElevationMeters, cornerWaterSample, chunkHasFloatingSeaIce);
             }
             continuousGrid.cornerElevationsMeters[paddedRow * heightfieldPaddedVerticesPerSide + paddedColumn] =
                 static_cast<float>(cornerElevationMeters);
