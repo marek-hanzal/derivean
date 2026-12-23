@@ -27,6 +27,7 @@ struct ImpactCraterSpatialIndex {
     std::vector<std::array<float, mesoscaleBandCount>> cellMaximumOneRingBandFluence;
     std::vector<double> cellGardenedRegolithStrength;
     std::vector<core::Vector3Double> cellMaterialOriginUnitDirections;
+    std::vector<double> cellMaterialRigidCoherence;
     bool hasAnyActiveCraters = false;
     bool hasAnyMaterialOriginDrift = false;
     bool hasAnyBakedImpactRelief = false;

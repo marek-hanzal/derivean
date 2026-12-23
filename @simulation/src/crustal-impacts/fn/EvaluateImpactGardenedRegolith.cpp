@@ -41,9 +41,13 @@ void evaluateChronologicalImpactGardenedRegolithAtDirection(
     vertexWeights = canonicalizeDelaunayBarycentricWeights(vertexWeights);
 
     const bool splitChronology = floodBurialDepthMeters > 0.0;
+    const bool useMaterialCoherence = spatialIndex.hasAnyMaterialOriginDrift &&
+                                      spatialIndex.cellMaterialRigidCoherence.size() == surfaceGrid.totalCellCount;
     std::array<std::uint32_t, 3U> uniqueGenerations{};
     std::array<double, 3U> totalGenerationStrengths{};
     std::array<double, 3U> postFloodStrengths{};
+    std::array<double, 3U> totalMaterialStrengths{};
+    std::array<double, 3U> postFloodMaterialStrengths{};
     std::uint32_t activeGenerationCount = 0U;
     for (std::size_t corner = 0U; corner < 3U; ++corner) {
         const std::uint32_t cellIndex = vertexCells[corner];
@@ -62,6 +66,9 @@ void evaluateChronologicalImpactGardenedRegolithAtDirection(
         if (!(totalContribution > 0.0)) {
             continue;
         }
+        const double vertexCoherence = useMaterialCoherence ? spatialIndex.cellMaterialRigidCoherence[cellIndex] : 1.0;
+        const double totalMaterialContribution = totalContribution * vertexCoherence;
+        const double postMaterialContribution = postContribution * vertexCoherence;
         const std::uint32_t generationIdentifier = readCellSurfaceGenerationId(catalog, cellIndex);
         std::uint32_t matchedSlot = activeGenerationCount;
         for (std::uint32_t slot = 0U; slot < activeGenerationCount; ++slot) {
@@ -74,60 +81,84 @@ void evaluateChronologicalImpactGardenedRegolithAtDirection(
             uniqueGenerations[activeGenerationCount] = generationIdentifier;
             totalGenerationStrengths[activeGenerationCount] = totalContribution;
             postFloodStrengths[activeGenerationCount] = postContribution;
+            totalMaterialStrengths[activeGenerationCount] = totalMaterialContribution;
+            postFloodMaterialStrengths[activeGenerationCount] = postMaterialContribution;
             ++activeGenerationCount;
         } else {
             totalGenerationStrengths[matchedSlot] += totalContribution;
             postFloodStrengths[matchedSlot] += postContribution;
+            totalMaterialStrengths[matchedSlot] += totalMaterialContribution;
+            postFloodMaterialStrengths[matchedSlot] += postMaterialContribution;
         }
     }
 
-    for (std::uint32_t slot = 0U; slot < activeGenerationCount; ++slot) {
-        const double totalSlotStrength = std::clamp(totalGenerationStrengths[slot], 0.0, 1.0);
-        const double postStrength = std::clamp(postFloodStrengths[slot], 0.0, totalSlotStrength);
-        if (!(totalSlotStrength > 0.0)) {
-            continue;
+    const auto accumulateScaled = [elevationOnly](const GardenedRegolithEvaluation& unitEvaluation, double strength,
+                                                  GardenedRegolithEvaluation& destination) noexcept {
+        if (!(strength > 0.0)) {
+            return;
         }
-        const std::uint32_t generationIdentifier = uniqueGenerations[slot];
-        const core::Vector3Double materialDirection = evaluateWorldToMaterialDirectionForCanonicalTriangle(
-            surfaceGrid, catalog, unitDirection, nearestCellIndex, generationIdentifier,
-            spatialIndex.hasAnyMaterialOriginDrift, &spatialIndex.cellMaterialOriginUnitDirections, vertexCells,
-            vertexWeights);
-        const std::uint64_t generationSeed = catalog.bombardmentSeed ^ 0xD1B54A32D192ED03ULL ^
-                                             (static_cast<std::uint64_t>(generationIdentifier) * 0xBF58476D1CE4E5B9ULL);
+        destination.elevationDeltaMeters += unitEvaluation.elevationDeltaMeters * strength;
+        if (!elevationOnly) {
+            destination.boulderCoverage =
+                std::max(destination.boulderCoverage, std::clamp(unitEvaluation.boulderCoverage * strength, 0.0, 1.0));
+            destination.ejectaRayIntensity = std::max(
+                destination.ejectaRayIntensity, std::clamp(unitEvaluation.ejectaRayIntensity * strength, 0.0, 0.55));
+            destination.brecciaDamageBoost = std::max(
+                destination.brecciaDamageBoost, std::clamp(unitEvaluation.brecciaDamageBoost * strength, 0.0, 0.55));
+            destination.roughnessVariation =
+                std::clamp(destination.roughnessVariation + unitEvaluation.roughnessVariation * strength, -1.0, 1.0);
+        }
+    };
 
+    const auto evaluateAndAccumulateDirection = [&](const core::Vector3Double& sampleDirection,
+                                                    std::uint64_t generationSeed, double totalBranchStrength,
+                                                    double postBranchStrength) noexcept {
         GardenedRegolithEvaluation unitEvaluation = detail::evaluateGardenedRegolithChurnNoise(
-            materialDirection, spatialIndex.planetRadiusMeters, generationSeed, elevationOnly);
-
-        const CubeSphereFaceCoordinate faceCoordinate = projectUnitDirectionToCubeSphereFace(materialDirection);
+            sampleDirection, spatialIndex.planetRadiusMeters, generationSeed, elevationOnly);
+        const CubeSphereFaceCoordinate faceCoordinate = projectUnitDirectionToCubeSphereFace(sampleDirection);
         detail::accumulateGardenedRegolithMicroFeatures(
             faceCoordinate, spatialIndex.planetRadiusMeters, generationSeed, spatialIndex.broadRegolithGridResolution,
             spatialIndex.broadRegolithCellWidthMeters, spatialIndex.fineRegolithGridResolution,
             spatialIndex.fineRegolithCellWidthMeters, elevationOnly, unitEvaluation);
-
-        const auto accumulateScaled = [&](double strength, GardenedRegolithEvaluation& destination) noexcept {
-            if (!(strength > 0.0)) {
-                return;
-            }
-            destination.elevationDeltaMeters += unitEvaluation.elevationDeltaMeters * strength;
-            if (!elevationOnly) {
-                destination.boulderCoverage = std::max(destination.boulderCoverage,
-                                                       std::clamp(unitEvaluation.boulderCoverage * strength, 0.0, 1.0));
-                destination.ejectaRayIntensity =
-                    std::max(destination.ejectaRayIntensity,
-                             std::clamp(unitEvaluation.ejectaRayIntensity * strength, 0.0, 0.55));
-                destination.brecciaDamageBoost =
-                    std::max(destination.brecciaDamageBoost,
-                             std::clamp(unitEvaluation.brecciaDamageBoost * strength, 0.0, 0.55));
-                destination.roughnessVariation = std::clamp(
-                    destination.roughnessVariation + unitEvaluation.roughnessVariation * strength, -1.0, 1.0);
-            }
-        };
-        accumulateScaled(totalSlotStrength, totalEvaluationOut);
+        accumulateScaled(unitEvaluation, totalBranchStrength, totalEvaluationOut);
         if (splitChronology) {
-            accumulateScaled(postStrength, postFloodEvaluationOut);
-        } else {
-            postFloodEvaluationOut = totalEvaluationOut;
+            accumulateScaled(unitEvaluation, postBranchStrength, postFloodEvaluationOut);
         }
+    };
+
+    for (std::uint32_t slot = 0U; slot < activeGenerationCount; ++slot) {
+        const double totalSlotStrength = std::clamp(totalGenerationStrengths[slot], 0.0, 1.0);
+        const double postSlotStrength = std::clamp(postFloodStrengths[slot], 0.0, totalSlotStrength);
+        if (!(totalSlotStrength > 0.0)) {
+            continue;
+        }
+        const std::uint32_t generationIdentifier = uniqueGenerations[slot];
+        const std::uint64_t generationSeed = catalog.bombardmentSeed ^ 0xD1B54A32D192ED03ULL ^
+                                             (static_cast<std::uint64_t>(generationIdentifier) * 0xBF58476D1CE4E5B9ULL);
+        const double materialTotalStrength = std::clamp(totalMaterialStrengths[slot], 0.0, totalSlotStrength);
+        const double worldTotalStrength = std::clamp(totalSlotStrength - materialTotalStrength, 0.0, totalSlotStrength);
+        const double materialPostStrength =
+            splitChronology
+                ? std::clamp(postFloodMaterialStrengths[slot], 0.0, std::min(postSlotStrength, materialTotalStrength))
+                : materialTotalStrength;
+        const double worldPostStrength =
+            splitChronology ? std::clamp(postSlotStrength - materialPostStrength, 0.0, worldTotalStrength)
+                            : worldTotalStrength;
+
+        if (materialTotalStrength > 0.0) {
+            const core::Vector3Double materialDirection = evaluateWorldToMaterialDirectionForCanonicalTriangle(
+                surfaceGrid, catalog, unitDirection, nearestCellIndex, generationIdentifier,
+                spatialIndex.hasAnyMaterialOriginDrift, &spatialIndex.cellMaterialOriginUnitDirections, vertexCells,
+                vertexWeights);
+            evaluateAndAccumulateDirection(materialDirection, generationSeed, materialTotalStrength,
+                                           materialPostStrength);
+        }
+        if (worldTotalStrength > 0.0) {
+            evaluateAndAccumulateDirection(unitDirection, generationSeed, worldTotalStrength, worldPostStrength);
+        }
+    }
+    if (!splitChronology) {
+        postFloodEvaluationOut = totalEvaluationOut;
     }
 }
 

@@ -5559,6 +5559,139 @@ void checkBatchCImpactsEnergyVolatileBasinsPerBandAdvectionAndRheology(int& fail
     }
 }
 
+struct MeasuredMicroCraterPit {
+    bool located = false;
+    core::Vector3Double refinedCenter{};
+    double aspectRatio = 0.0;
+};
+
+template <typename Evaluator>
+[[nodiscard]] MeasuredMicroCraterPit locateAndMeasureCleanMicroCraterAspectRatio(
+    const core::Vector3Double& anchorDirection, double planetRadiusMeters, Evaluator&& evaluateRegolith) {
+    core::Vector3Double eastTangent{};
+    core::Vector3Double northTangent{};
+    core::computeLocalEastNorthTangents(anchorDirection, eastTangent, northTangent);
+
+    for (int cellOffsetY = 0; cellOffsetY < 16; ++cellOffsetY) {
+        for (int cellOffsetX = 0; cellOffsetX < 16; ++cellOffsetX) {
+            const double baseEastMeters = static_cast<double>(cellOffsetX) * 67.0;
+            const double baseNorthMeters = static_cast<double>(cellOffsetY) * 67.0;
+            double localDeepest = 0.0;
+            core::Vector3Double localBestDirection = anchorDirection;
+            for (int sampleStepY = 0; sampleStepY < 12; ++sampleStepY) {
+                for (int sampleStepX = 0; sampleStepX < 12; ++sampleStepX) {
+                    const double eastMeters = baseEastMeters + static_cast<double>(sampleStepX) * 5.0;
+                    const double northMeters = baseNorthMeters + static_cast<double>(sampleStepY) * 5.0;
+                    const core::Vector3Double probe = core::normalizeVector(core::addVectors(
+                        anchorDirection,
+                        core::addVectors(core::scaleVector(eastTangent, eastMeters / planetRadiusMeters),
+                                         core::scaleVector(northTangent, northMeters / planetRadiusMeters))));
+                    const auto evaluation = evaluateRegolith(probe, false);
+                    if (evaluation.elevationDeltaMeters < localDeepest && evaluation.boulderCoverage == 0.0) {
+                        localDeepest = evaluation.elevationDeltaMeters;
+                        localBestDirection = probe;
+                    }
+                }
+            }
+            if (!(localDeepest < -2.0)) {
+                continue;
+            }
+
+            core::Vector3Double refinedCenter = localBestDirection;
+            double refinedDepth = localDeepest;
+            for (double stepMeters : {1.5, 0.35, 0.08, 0.02}) {
+                bool improved = true;
+                while (improved) {
+                    improved = false;
+                    for (int stepOffsetY = -1; stepOffsetY <= 1; ++stepOffsetY) {
+                        for (int stepOffsetX = -1; stepOffsetX <= 1; ++stepOffsetX) {
+                            if (stepOffsetX == 0 && stepOffsetY == 0) {
+                                continue;
+                            }
+                            const core::Vector3Double candidate = core::normalizeVector(core::addVectors(
+                                refinedCenter,
+                                core::addVectors(
+                                    core::scaleVector(eastTangent, static_cast<double>(stepOffsetX) * stepMeters /
+                                                                       planetRadiusMeters),
+                                    core::scaleVector(northTangent, static_cast<double>(stepOffsetY) * stepMeters /
+                                                                        planetRadiusMeters))));
+                            const auto evaluation = evaluateRegolith(candidate, false);
+                            if (evaluation.elevationDeltaMeters < refinedDepth && evaluation.boulderCoverage == 0.0) {
+                                refinedDepth = evaluation.elevationDeltaMeters;
+                                refinedCenter = candidate;
+                                improved = true;
+                            }
+                        }
+                    }
+                }
+            }
+
+            const double halfDepthThreshold = 0.5 * refinedDepth;
+            double minimumRadiusMeters = 1.0e9;
+            double maximumRadiusMeters = 0.0;
+            bool strictlyMonotonicProfile = true;
+            core::Vector3Double pitEast{};
+            core::Vector3Double pitNorth{};
+            core::computeLocalEastNorthTangents(refinedCenter, pitEast, pitNorth);
+            for (int rayIndex = 0; rayIndex < 8; ++rayIndex) {
+                const double angle = static_cast<double>(rayIndex) * (0.25 * std::numbers::pi);
+                const core::Vector3Double rayAxis = core::addVectors(core::scaleVector(pitEast, std::cos(angle)),
+                                                                     core::scaleVector(pitNorth, std::sin(angle)));
+                double previousElevation = refinedDepth;
+                bool crossedZero = false;
+                for (int radialStep = 1; radialStep <= 16; ++radialStep) {
+                    const double radialMeters = static_cast<double>(radialStep) * 0.75;
+                    const core::Vector3Double sampleDirection = core::normalizeVector(
+                        core::addVectors(refinedCenter, core::scaleVector(rayAxis, radialMeters / planetRadiusMeters)));
+                    const auto evaluation = evaluateRegolith(sampleDirection, false);
+                    if (evaluation.boulderCoverage > 0.0) {
+                        strictlyMonotonicProfile = false;
+                        break;
+                    }
+                    if (!crossedZero) {
+                        if (evaluation.elevationDeltaMeters < previousElevation - 1.0e-3) {
+                            strictlyMonotonicProfile = false;
+                            break;
+                        }
+                        if (evaluation.elevationDeltaMeters >= 0.0) {
+                            crossedZero = true;
+                        }
+                    }
+                    previousElevation = evaluation.elevationDeltaMeters;
+                }
+                if (!strictlyMonotonicProfile) {
+                    break;
+                }
+                double lowerMeters = 0.0;
+                double upperMeters = 20.0;
+                for (int bisection = 0; bisection < 24; ++bisection) {
+                    const double midpointMeters = 0.5 * (lowerMeters + upperMeters);
+                    const core::Vector3Double sampleDirection = core::normalizeVector(core::addVectors(
+                        refinedCenter, core::scaleVector(rayAxis, midpointMeters / planetRadiusMeters)));
+                    const auto evaluation = evaluateRegolith(sampleDirection, true);
+                    if (evaluation.elevationDeltaMeters < halfDepthThreshold) {
+                        lowerMeters = midpointMeters;
+                    } else {
+                        upperMeters = midpointMeters;
+                    }
+                }
+                const double contourRadiusMeters = 0.5 * (lowerMeters + upperMeters);
+                minimumRadiusMeters = std::min(minimumRadiusMeters, contourRadiusMeters);
+                maximumRadiusMeters = std::max(maximumRadiusMeters, contourRadiusMeters);
+            }
+
+            if (strictlyMonotonicProfile && minimumRadiusMeters > 2.0) {
+                return MeasuredMicroCraterPit{
+                    .located = true,
+                    .refinedCenter = refinedCenter,
+                    .aspectRatio = maximumRadiusMeters / minimumRadiusMeters,
+                };
+            }
+        }
+    }
+    return MeasuredMicroCraterPit{};
+}
+
 void checkGardenedRegolithCubeSphereCornerIsotropy(int& failures) {
     // Verify equal-angle cube-sphere micro-craters remain strictly circular (aspect ratio <= 1.015 instead of the
     // legacy sqrt(2) = 1.414 edge stretch and sqrt(3) = 1.732 corner skew) and are C^0 continuous across cell edges.
@@ -5582,201 +5715,366 @@ void checkGardenedRegolithCubeSphereCornerIsotropy(int& failures) {
     };
 
     const auto verifyCircularityAtAnchor = [&](const char* siteName, const core::Vector3Double& anchorDirection) {
-        core::Vector3Double eastTangent{};
-        core::Vector3Double northTangent{};
-        core::computeLocalEastNorthTangents(anchorDirection, eastTangent, northTangent);
-
-        bool locatedPit = false;
-        double measuredAspectRatio = 0.0;
-        double maximumBoundaryStepMeters = 0.0;
-        for (int cellOffsetY = 0; cellOffsetY < 16 && !locatedPit; ++cellOffsetY) {
-            for (int cellOffsetX = 0; cellOffsetX < 16 && !locatedPit; ++cellOffsetX) {
-                const double baseEastMeters = static_cast<double>(cellOffsetX) * 67.0;
-                const double baseNorthMeters = static_cast<double>(cellOffsetY) * 67.0;
-                double localDeepest = 0.0;
-                core::Vector3Double localBestDirection = anchorDirection;
-                for (int sampleStepY = 0; sampleStepY < 12; ++sampleStepY) {
-                    for (int sampleStepX = 0; sampleStepX < 12; ++sampleStepX) {
-                        const double eastMeters = baseEastMeters + static_cast<double>(sampleStepX) * 5.0;
-                        const double northMeters = baseNorthMeters + static_cast<double>(sampleStepY) * 5.0;
-                        const core::Vector3Double probe = core::normalizeVector(core::addVectors(
-                            anchorDirection,
-                            core::addVectors(core::scaleVector(eastTangent, eastMeters / planetRadiusMeters),
-                                             core::scaleVector(northTangent, northMeters / planetRadiusMeters))));
-                        const auto evaluation = evaluateMicroFeatures(probe, false);
-                        if (evaluation.elevationDeltaMeters < localDeepest && evaluation.boulderCoverage == 0.0) {
-                            localDeepest = evaluation.elevationDeltaMeters;
-                            localBestDirection = probe;
-                        }
-                    }
-                }
-                if (!(localDeepest < -2.0)) {
-                    continue;
-                }
-
-                // Refine pit center to sub-decimeter accuracy on the local tangent plane.
-                core::Vector3Double refinedCenter = localBestDirection;
-                double refinedDepth = localDeepest;
-                for (double stepMeters : {1.5, 0.35, 0.08, 0.02}) {
-                    bool improved = true;
-                    while (improved) {
-                        improved = false;
-                        for (int stepOffsetY = -1; stepOffsetY <= 1; ++stepOffsetY) {
-                            for (int stepOffsetX = -1; stepOffsetX <= 1; ++stepOffsetX) {
-                                if (stepOffsetX == 0 && stepOffsetY == 0) {
-                                    continue;
-                                }
-                                const core::Vector3Double candidate = core::normalizeVector(core::addVectors(
-                                    refinedCenter,
-                                    core::addVectors(
-                                        core::scaleVector(eastTangent, static_cast<double>(stepOffsetX) * stepMeters /
-                                                                           planetRadiusMeters),
-                                        core::scaleVector(northTangent, static_cast<double>(stepOffsetY) * stepMeters /
-                                                                            planetRadiusMeters))));
-                                const auto evaluation = evaluateMicroFeatures(candidate, false);
-                                if (evaluation.elevationDeltaMeters < refinedDepth &&
-                                    evaluation.boulderCoverage == 0.0) {
-                                    refinedDepth = evaluation.elevationDeltaMeters;
-                                    refinedCenter = candidate;
-                                    improved = true;
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Verify radial monotonicity along 8 compass rays (rejecting only fine-layer overlaps, never aspect
-                // ratio) and measure exact half-depth contour radii in physical meters.
-                const double halfDepthThreshold = 0.5 * refinedDepth;
-                double minimumRadiusMeters = 1.0e9;
-                double maximumRadiusMeters = 0.0;
-                bool strictlyMonotonicProfile = true;
-                core::Vector3Double pitEast{};
-                core::Vector3Double pitNorth{};
-                core::computeLocalEastNorthTangents(refinedCenter, pitEast, pitNorth);
-                for (int rayIndex = 0; rayIndex < 8; ++rayIndex) {
-                    const double angle = static_cast<double>(rayIndex) * (0.25 * std::numbers::pi);
-                    const core::Vector3Double rayAxis = core::addVectors(core::scaleVector(pitEast, std::cos(angle)),
-                                                                         core::scaleVector(pitNorth, std::sin(angle)));
-                    double previousElevation = refinedDepth;
-                    bool crossedZero = false;
-                    for (int radialStep = 1; radialStep <= 16; ++radialStep) {
-                        const double radialMeters = static_cast<double>(radialStep) * 0.75;
-                        const core::Vector3Double sampleDirection = core::normalizeVector(core::addVectors(
-                            refinedCenter, core::scaleVector(rayAxis, radialMeters / planetRadiusMeters)));
-                        const auto evaluation = evaluateMicroFeatures(sampleDirection, false);
-                        if (evaluation.boulderCoverage > 0.0) {
-                            strictlyMonotonicProfile = false;
-                            break;
-                        }
-                        if (!crossedZero) {
-                            if (evaluation.elevationDeltaMeters < previousElevation - 1.0e-3) {
-                                strictlyMonotonicProfile = false;
-                                break;
-                            }
-                            if (evaluation.elevationDeltaMeters >= 0.0) {
-                                crossedZero = true;
-                            }
-                        }
-                        previousElevation = evaluation.elevationDeltaMeters;
-                    }
-                    if (!strictlyMonotonicProfile) {
-                        break;
-                    }
-                    double lowerMeters = 0.0;
-                    double upperMeters = 20.0;
-                    for (int bisection = 0; bisection < 24; ++bisection) {
-                        const double midpointMeters = 0.5 * (lowerMeters + upperMeters);
-                        const core::Vector3Double sampleDirection = core::normalizeVector(core::addVectors(
-                            refinedCenter, core::scaleVector(rayAxis, midpointMeters / planetRadiusMeters)));
-                        const auto evaluation = evaluateMicroFeatures(sampleDirection, true);
-                        if (evaluation.elevationDeltaMeters < halfDepthThreshold) {
-                            lowerMeters = midpointMeters;
-                        } else {
-                            upperMeters = midpointMeters;
-                        }
-                    }
-                    const double contourRadiusMeters = 0.5 * (lowerMeters + upperMeters);
-                    minimumRadiusMeters = std::min(minimumRadiusMeters, contourRadiusMeters);
-                    maximumRadiusMeters = std::max(maximumRadiusMeters, contourRadiusMeters);
-                }
-
-                if (strictlyMonotonicProfile && minimumRadiusMeters > 2.0) {
-                    const auto centerFace = crustalImpacts::projectUnitDirectionToCubeSphereFace(refinedCenter);
-                    const auto centerTile =
-                        crustalImpacts::quantizeCubeSphereFaceCoordinate(centerFace, broadResolution);
-                    const double inverseResolution = 1.0 / static_cast<double>(broadResolution);
-                    constexpr double boundaryEpsilonCells = 1.0e-8;
-                    for (double edgeFraction : {0.0, 1.0}) {
-                        for (int sampleStep = 0; sampleStep <= 8; ++sampleStep) {
-                            const double alongFraction = (static_cast<double>(sampleStep) + 0.5) / 9.0;
-                            const double uInside =
-                                -1.0 + 2.0 *
-                                           (static_cast<double>(centerTile.tileX) + edgeFraction +
-                                            (edgeFraction == 0.0 ? boundaryEpsilonCells : -boundaryEpsilonCells)) *
-                                           inverseResolution;
-                            const double uOutside =
-                                -1.0 + 2.0 *
-                                           (static_cast<double>(centerTile.tileX) + edgeFraction +
-                                            (edgeFraction == 0.0 ? -boundaryEpsilonCells : boundaryEpsilonCells)) *
-                                           inverseResolution;
-                            const double vAlong = -1.0 + 2.0 * (static_cast<double>(centerTile.tileY) + alongFraction) *
-                                                             inverseResolution;
-                            const auto firstInside =
-                                evaluateMicroFeatures(crustalImpacts::cubeSphereCoordinateToUnitDirection(
-                                                          centerTile.faceIndex, uInside, vAlong),
-                                                      true);
-                            const auto firstOutside =
-                                evaluateMicroFeatures(crustalImpacts::cubeSphereCoordinateToUnitDirection(
-                                                          centerTile.faceIndex, uOutside, vAlong),
-                                                      true);
-                            const double uAlong = -1.0 + 2.0 * (static_cast<double>(centerTile.tileX) + alongFraction) *
-                                                             inverseResolution;
-                            const double vInside =
-                                -1.0 + 2.0 *
-                                           (static_cast<double>(centerTile.tileY) + edgeFraction +
-                                            (edgeFraction == 0.0 ? boundaryEpsilonCells : -boundaryEpsilonCells)) *
-                                           inverseResolution;
-                            const double vOutside =
-                                -1.0 + 2.0 *
-                                           (static_cast<double>(centerTile.tileY) + edgeFraction +
-                                            (edgeFraction == 0.0 ? -boundaryEpsilonCells : boundaryEpsilonCells)) *
-                                           inverseResolution;
-                            const auto secondInside =
-                                evaluateMicroFeatures(crustalImpacts::cubeSphereCoordinateToUnitDirection(
-                                                          centerTile.faceIndex, uAlong, vInside),
-                                                      true);
-                            const auto secondOutside =
-                                evaluateMicroFeatures(crustalImpacts::cubeSphereCoordinateToUnitDirection(
-                                                          centerTile.faceIndex, uAlong, vOutside),
-                                                      true);
-                            maximumBoundaryStepMeters = std::max(
-                                {maximumBoundaryStepMeters,
-                                 std::abs(firstInside.elevationDeltaMeters - firstOutside.elevationDeltaMeters),
-                                 std::abs(secondInside.elevationDeltaMeters - secondOutside.elevationDeltaMeters)});
-                        }
-                    }
-                    locatedPit = true;
-                    measuredAspectRatio = maximumRadiusMeters / minimumRadiusMeters;
-                    const std::string circularityLabel =
-                        std::string("Cube-sphere micro-crater is strictly circular (<= 1.015 aspect) at ") + siteName +
-                        " (ratio=" + std::to_string(measuredAspectRatio) + ")";
-                    const std::string boundaryLabel =
-                        std::string("Cube-sphere micro-crater is C^0 continuous across all 4 cell edges at ") +
-                        siteName + " (maxStep=" + std::to_string(maximumBoundaryStepMeters) + " m)";
-                    requireSimulationCondition(failures, measuredAspectRatio <= 1.015, circularityLabel.c_str());
-                    requireSimulationCondition(failures, maximumBoundaryStepMeters < 1.0e-4, boundaryLabel.c_str());
-                }
-            }
-        }
+        const MeasuredMicroCraterPit pit =
+            locateAndMeasureCleanMicroCraterAspectRatio(anchorDirection, planetRadiusMeters, evaluateMicroFeatures);
         const std::string locateLabel =
             std::string("Located clean broad micro-crater pit for circularity test at ") + siteName;
-        requireSimulationCondition(failures, locatedPit, locateLabel.c_str());
+        requireSimulationCondition(failures, pit.located, locateLabel.c_str());
+        if (!pit.located) {
+            return;
+        }
+        const auto centerFace = crustalImpacts::projectUnitDirectionToCubeSphereFace(pit.refinedCenter);
+        const auto centerTile = crustalImpacts::quantizeCubeSphereFaceCoordinate(centerFace, broadResolution);
+        const double inverseResolution = 1.0 / static_cast<double>(broadResolution);
+        constexpr double boundaryEpsilonCells = 1.0e-8;
+        double maximumBoundaryStepMeters = 0.0;
+        for (double edgeFraction : {0.0, 1.0}) {
+            for (int sampleStep = 0; sampleStep <= 8; ++sampleStep) {
+                const double alongFraction = (static_cast<double>(sampleStep) + 0.5) / 9.0;
+                const double uInside =
+                    -1.0 + 2.0 *
+                               (static_cast<double>(centerTile.tileX) + edgeFraction +
+                                (edgeFraction == 0.0 ? boundaryEpsilonCells : -boundaryEpsilonCells)) *
+                               inverseResolution;
+                const double uOutside =
+                    -1.0 + 2.0 *
+                               (static_cast<double>(centerTile.tileX) + edgeFraction +
+                                (edgeFraction == 0.0 ? -boundaryEpsilonCells : boundaryEpsilonCells)) *
+                               inverseResolution;
+                const double vAlong =
+                    -1.0 + 2.0 * (static_cast<double>(centerTile.tileY) + alongFraction) * inverseResolution;
+                const auto firstInside = evaluateMicroFeatures(
+                    crustalImpacts::cubeSphereCoordinateToUnitDirection(centerTile.faceIndex, uInside, vAlong), true);
+                const auto firstOutside = evaluateMicroFeatures(
+                    crustalImpacts::cubeSphereCoordinateToUnitDirection(centerTile.faceIndex, uOutside, vAlong), true);
+                const double uAlong =
+                    -1.0 + 2.0 * (static_cast<double>(centerTile.tileX) + alongFraction) * inverseResolution;
+                const double vInside =
+                    -1.0 + 2.0 *
+                               (static_cast<double>(centerTile.tileY) + edgeFraction +
+                                (edgeFraction == 0.0 ? boundaryEpsilonCells : -boundaryEpsilonCells)) *
+                               inverseResolution;
+                const double vOutside =
+                    -1.0 + 2.0 *
+                               (static_cast<double>(centerTile.tileY) + edgeFraction +
+                                (edgeFraction == 0.0 ? -boundaryEpsilonCells : boundaryEpsilonCells)) *
+                               inverseResolution;
+                const auto secondInside = evaluateMicroFeatures(
+                    crustalImpacts::cubeSphereCoordinateToUnitDirection(centerTile.faceIndex, uAlong, vInside), true);
+                const auto secondOutside = evaluateMicroFeatures(
+                    crustalImpacts::cubeSphereCoordinateToUnitDirection(centerTile.faceIndex, uAlong, vOutside), true);
+                maximumBoundaryStepMeters =
+                    std::max({maximumBoundaryStepMeters,
+                              std::abs(firstInside.elevationDeltaMeters - firstOutside.elevationDeltaMeters),
+                              std::abs(secondInside.elevationDeltaMeters - secondOutside.elevationDeltaMeters)});
+            }
+        }
+        const std::string circularityLabel =
+            std::string("Cube-sphere micro-crater is strictly circular (<= 1.015 aspect) at ") + siteName +
+            " (ratio=" + std::to_string(pit.aspectRatio) + ")";
+        const std::string boundaryLabel =
+            std::string("Cube-sphere micro-crater is C^0 continuous across all 4 cell edges at ") + siteName +
+            " (maxStep=" + std::to_string(maximumBoundaryStepMeters) + " m)";
+        requireSimulationCondition(failures, pit.aspectRatio <= 1.015, circularityLabel.c_str());
+        requireSimulationCondition(failures, maximumBoundaryStepMeters < 1.0e-4, boundaryLabel.c_str());
     };
 
     verifyCircularityAtAnchor("cube-face-corner", core::normalizeVector({1.0, 0.99, 0.99}));
     verifyCircularityAtAnchor("cube-face-edge", core::normalizeVector({1.0, 0.99, 0.0}));
     verifyCircularityAtAnchor("negative-cube-face-opposite-corner", core::normalizeVector({-1.0, 0.99, -0.99}));
+}
+
+void checkGardenedRegolithTectonicShearIsotropyAndContinuity(int& failures) {
+    planetColumns::PlanetParameters parameters{};
+    parameters.seed = 42U;
+    parameters.subdivisionLevel = 3U;
+    parameters.referenceRadiusMeters = 6.371e6;
+    parameters.mixingAmplitude = 0.0;
+    parameters.uniformInsolationControl = true;
+    parameters.enableAtmosphere = false;
+    const double planetRadiusMeters = parameters.referenceRadiusMeters;
+    auto baseState = planetEvolution::initializePlanetColumns(parameters);
+    if (!baseState) {
+        requireSimulationCondition(failures, false, "Build PlanetColumns for tectonic shear regolith test");
+        return;
+    }
+    const auto& grid = *baseState->grid;
+    auto baseCatalog = baseState->impactCraters;
+    std::fill(baseCatalog.cellImpactFluencePerSquareKilometer.begin(),
+              baseCatalog.cellImpactFluencePerSquareKilometer.end(), 1.0F);
+    std::fill(baseCatalog.cellSurfaceGenerationId.begin(), baseCatalog.cellSurfaceGenerationId.end(), 2U);
+    const auto baseIndex = crustalImpacts::buildImpactCraterSpatialIndex(grid, planetRadiusMeters, baseCatalog);
+
+    // 1. Pure rigid SO(3) drift (500 km): every cell keeps exact cellMaterialRigidCoherence == 1.0.
+    {
+        auto rigidCatalog = baseCatalog;
+        const core::Vector3Double axis = core::normalizeVector({-0.4, 0.7, 0.5});
+        const double rigidAngleRadians = 500'000.0 / planetRadiusMeters;
+        for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
+            const core::Vector3Double origin =
+                rotateVectorRodrigues(grid.cellDirections[cellIndex], axis, -rigidAngleRadians);
+            rigidCatalog.cellMaterialOriginX[cellIndex] = static_cast<float>(origin.coordinateX);
+            rigidCatalog.cellMaterialOriginY[cellIndex] = static_cast<float>(origin.coordinateY);
+            rigidCatalog.cellMaterialOriginZ[cellIndex] = static_cast<float>(origin.coordinateZ);
+        }
+        const auto rigidIndex = crustalImpacts::buildImpactCraterSpatialIndex(grid, planetRadiusMeters, rigidCatalog);
+        double minimumRigidCoherence = 1.0;
+        for (double coherence : rigidIndex.cellMaterialRigidCoherence) {
+            minimumRigidCoherence = std::min(minimumRigidCoherence, coherence);
+        }
+        requireSimulationCondition(failures,
+                                   rigidIndex.cellMaterialRigidCoherence.size() == grid.totalCellCount &&
+                                       minimumRigidCoherence == 1.0,
+                                   "500 km pure SO(3) rigid plate drift keeps cellMaterialRigidCoherence == 1.0");
+    }
+
+    const auto& targetTriangle = grid.triangles[0U];
+    const std::uint32_t vertexZero = targetTriangle.vertexIndices[0U];
+    const std::uint32_t vertexOne = targetTriangle.vertexIndices[1U];
+    const std::uint32_t vertexTwo = targetTriangle.vertexIndices[2U];
+    const core::Vector3Double triangleCenter = core::normalizeVector(
+        core::addVectors(core::scaleVector(grid.cellDirections[vertexZero], 0.34),
+                         core::addVectors(core::scaleVector(grid.cellDirections[vertexOne], 0.33),
+                                          core::scaleVector(grid.cellDirections[vertexTwo], 0.33))));
+    core::Vector3Double localEast{};
+    core::Vector3Double localNorth{};
+    core::computeLocalEastNorthTangents(triangleCenter, localEast, localNorth);
+
+    const auto verifyDeformedTriangleIsotropy = [&](const char* caseName, auto&& deformWorldToMaterial) {
+        auto deformedCatalog = baseCatalog;
+        for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
+            const core::Vector3Double deformedOrigin = deformWorldToMaterial(grid.cellDirections[cellIndex]);
+            deformedCatalog.cellMaterialOriginX[cellIndex] = static_cast<float>(deformedOrigin.coordinateX);
+            deformedCatalog.cellMaterialOriginY[cellIndex] = static_cast<float>(deformedOrigin.coordinateY);
+            deformedCatalog.cellMaterialOriginZ[cellIndex] = static_cast<float>(deformedOrigin.coordinateZ);
+        }
+        const auto deformedIndex =
+            crustalImpacts::buildImpactCraterSpatialIndex(grid, planetRadiusMeters, deformedCatalog);
+        const bool allCornersZeroCoherence = deformedIndex.cellMaterialRigidCoherence[vertexZero] == 0.0 &&
+                                             deformedIndex.cellMaterialRigidCoherence[vertexOne] == 0.0 &&
+                                             deformedIndex.cellMaterialRigidCoherence[vertexTwo] == 0.0;
+        const std::string coherenceLabel =
+            std::string("All three corners drop to zero rigid coherence under ") + caseName;
+        requireSimulationCondition(failures, allCornersZeroCoherence, coherenceLabel.c_str());
+
+        const auto evaluateDeformedRegolith = [&](const core::Vector3Double& direction, bool elevationOnly) {
+            const std::uint32_t nearestCell = world::voronoiSphere::locateVoronoiCell(grid, direction);
+            return crustalImpacts::evaluateImpactGardenedRegolithAtDirection(
+                grid, deformedCatalog, deformedIndex, direction, nearestCell, nullptr, nullptr, elevationOnly);
+        };
+        const MeasuredMicroCraterPit pit =
+            locateAndMeasureCleanMicroCraterAspectRatio(triangleCenter, planetRadiusMeters, evaluateDeformedRegolith);
+        const std::string locateLabel = std::string("Located clean broad micro-crater under ") + caseName;
+        requireSimulationCondition(failures, pit.located, locateLabel.c_str());
+        if (pit.located) {
+            const std::string aspectLabel =
+                std::string("Gardened regolith micro-crater stays circular (<= 1.15) under ") + caseName +
+                " (ratio=" + std::to_string(pit.aspectRatio) + ")";
+            requireSimulationCondition(failures, pit.aspectRatio <= 1.15, aspectLabel.c_str());
+        }
+
+        // Verify exact bitwise parity against isotropic unwarped world-space regolith and isotropic relief gradients.
+        double maximumUnwarpedDifferenceMeters = 0.0;
+        double eastGradientEnergy = 0.0;
+        double northGradientEnergy = 0.0;
+        const double stepRadians = 2.0 / planetRadiusMeters;
+        for (int offsetY = -5; offsetY <= 5; ++offsetY) {
+            for (int offsetX = -5; offsetX <= 5; ++offsetX) {
+                const core::Vector3Double sampleCenter = core::normalizeVector(core::addVectors(
+                    triangleCenter,
+                    core::addVectors(
+                        core::scaleVector(localEast, static_cast<double>(offsetX) * 19.0 / planetRadiusMeters),
+                        core::scaleVector(localNorth, static_cast<double>(offsetY) * 19.0 / planetRadiusMeters))));
+                const std::uint32_t nearestCell = world::voronoiSphere::locateVoronoiCell(grid, sampleCenter);
+                const auto deformedSample = crustalImpacts::evaluateImpactGardenedRegolithAtDirection(
+                    grid, deformedCatalog, deformedIndex, sampleCenter, nearestCell);
+                const auto unwarpedSample = crustalImpacts::evaluateImpactGardenedRegolithAtDirection(
+                    grid, baseCatalog, baseIndex, sampleCenter, nearestCell);
+                maximumUnwarpedDifferenceMeters =
+                    std::max(maximumUnwarpedDifferenceMeters,
+                             std::abs(deformedSample.elevationDeltaMeters - unwarpedSample.elevationDeltaMeters));
+                const core::Vector3Double samplePlusEast =
+                    core::normalizeVector(core::addVectors(sampleCenter, core::scaleVector(localEast, stepRadians)));
+                const core::Vector3Double samplePlusNorth =
+                    core::normalizeVector(core::addVectors(sampleCenter, core::scaleVector(localNorth, stepRadians)));
+                const double eastDelta = evaluateDeformedRegolith(samplePlusEast, true).elevationDeltaMeters -
+                                         deformedSample.elevationDeltaMeters;
+                const double northDelta = evaluateDeformedRegolith(samplePlusNorth, true).elevationDeltaMeters -
+                                          deformedSample.elevationDeltaMeters;
+                eastGradientEnergy += eastDelta * eastDelta;
+                northGradientEnergy += northDelta * northDelta;
+            }
+        }
+        const double gradientAnisotropy =
+            std::sqrt(std::max(eastGradientEnergy, northGradientEnergy) /
+                      std::max(std::min(eastGradientEnergy, northGradientEnergy), 1.0e-18));
+        const std::string parityLabel =
+            std::string("Fully sheared triangle evaluates strictly unwarped world-space regolith under ") + caseName;
+        const std::string gradientLabel = std::string("Regolith relief gradients stay isotropic (< 1.5x) under ") +
+                                          caseName + " (ratio=" + std::to_string(gradientAnisotropy) + ")";
+        requireSimulationCondition(failures, maximumUnwarpedDifferenceMeters <= 1.0e-12, parityLabel.c_str());
+        requireSimulationCondition(failures, gradientAnisotropy < 1.5, gradientLabel.c_str());
+    };
+
+    // 2. Uniaxial 5:1 tectonic stretch/compression across the triangle.
+    verifyDeformedTriangleIsotropy("5:1 uniaxial tectonic stretch", [&](const core::Vector3Double& worldDirection) {
+        const double eastCoordinate = core::computeDotProduct(worldDirection, localEast);
+        const double northCoordinate = core::computeDotProduct(worldDirection, localNorth);
+        const double normalCoordinate = core::computeDotProduct(worldDirection, triangleCenter);
+        return core::normalizeVector(
+            core::addVectors(core::scaleVector(triangleCenter, normalCoordinate),
+                             core::addVectors(core::scaleVector(localEast, 5.0 * eastCoordinate),
+                                              core::scaleVector(localNorth, northCoordinate))));
+    });
+
+    // 3. Area-preserving pure simple shear (gamma = 3.0, det(C) == 1.0, singular value ratio ~= 10.9:1).
+    verifyDeformedTriangleIsotropy(
+        "gamma=3 area-preserving simple shear", [&](const core::Vector3Double& worldDirection) {
+            const double eastCoordinate = core::computeDotProduct(worldDirection, localEast);
+            const double northCoordinate = core::computeDotProduct(worldDirection, localNorth);
+            const double normalCoordinate = core::computeDotProduct(worldDirection, triangleCenter);
+            return core::normalizeVector(
+                core::addVectors(core::scaleVector(triangleCenter, normalCoordinate),
+                                 core::addVectors(core::scaleVector(localEast, eastCoordinate + 3.0 * northCoordinate),
+                                                  core::scaleVector(localNorth, northCoordinate))));
+        });
+
+    // 4. Folded / inverted triangle (swapping vertexOne and vertexTwo material origins).
+    {
+        auto foldedCatalog = baseCatalog;
+        foldedCatalog.cellMaterialOriginX[vertexOne] = static_cast<float>(grid.cellDirections[vertexTwo].coordinateX);
+        foldedCatalog.cellMaterialOriginY[vertexOne] = static_cast<float>(grid.cellDirections[vertexTwo].coordinateY);
+        foldedCatalog.cellMaterialOriginZ[vertexOne] = static_cast<float>(grid.cellDirections[vertexTwo].coordinateZ);
+        foldedCatalog.cellMaterialOriginX[vertexTwo] = static_cast<float>(grid.cellDirections[vertexOne].coordinateX);
+        foldedCatalog.cellMaterialOriginY[vertexTwo] = static_cast<float>(grid.cellDirections[vertexOne].coordinateY);
+        foldedCatalog.cellMaterialOriginZ[vertexTwo] = static_cast<float>(grid.cellDirections[vertexOne].coordinateZ);
+        const auto foldedIndex = crustalImpacts::buildImpactCraterSpatialIndex(grid, planetRadiusMeters, foldedCatalog);
+        requireSimulationCondition(
+            failures,
+            foldedIndex.cellMaterialRigidCoherence[vertexZero] == 0.0 &&
+                foldedIndex.cellMaterialRigidCoherence[vertexOne] == 0.0 &&
+                foldedIndex.cellMaterialRigidCoherence[vertexTwo] == 0.0,
+            "Folded/inverted material triangle drops all three vertices to zero rigid coherence");
+    }
+
+    // 5. Mixed-generation stretched edge: 2 same-generation vertices stretched 4x + 1 different-generation corner.
+    {
+        auto mixedEdgeCatalog = baseCatalog;
+        for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
+            if (cellIndex != vertexZero && cellIndex != vertexOne) {
+                mixedEdgeCatalog.cellSurfaceGenerationId[cellIndex] = 4U;
+            }
+        }
+        const core::Vector3Double edgeDelta =
+            core::subtractVectors(grid.cellDirections[vertexOne], grid.cellDirections[vertexZero]);
+        const core::Vector3Double stretchedOriginOne =
+            core::normalizeVector(core::addVectors(grid.cellDirections[vertexZero], core::scaleVector(edgeDelta, 4.0)));
+        mixedEdgeCatalog.cellMaterialOriginX[vertexOne] = static_cast<float>(stretchedOriginOne.coordinateX);
+        mixedEdgeCatalog.cellMaterialOriginY[vertexOne] = static_cast<float>(stretchedOriginOne.coordinateY);
+        mixedEdgeCatalog.cellMaterialOriginZ[vertexOne] = static_cast<float>(stretchedOriginOne.coordinateZ);
+        const auto mixedEdgeIndex =
+            crustalImpacts::buildImpactCraterSpatialIndex(grid, planetRadiusMeters, mixedEdgeCatalog);
+        requireSimulationCondition(failures,
+                                   mixedEdgeIndex.cellMaterialRigidCoherence[vertexZero] == 0.0 &&
+                                       mixedEdgeIndex.cellMaterialRigidCoherence[vertexOne] == 0.0,
+                                   "4x stretched same-generation edge drops both endpoints to zero rigid coherence");
+    }
+
+    // 6. Strict C^0 continuity across a rigid -> transitional -> sheared tectonic boundary (unflooded & flooded).
+    {
+        auto transitionCatalog = baseCatalog;
+        for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
+            auto& track = transitionCatalog.cellImpactHistoryTracks[cellIndex];
+            crustalImpacts::appendCellImpactHistoryKnot(track, 0.0, 0.0, 0.0);
+            crustalImpacts::appendCellImpactHistoryKnot(track, 0.5, 250.0, 0.1);
+            crustalImpacts::appendCellImpactHistoryKnot(track, 1.0, 250.0, 0.15);
+            transitionCatalog.cellImpactBurialDepthMeters[cellIndex] = 250.0F;
+        }
+        const core::Vector3Double mildShift = core::normalizeVector(core::addVectors(
+            grid.cellDirections[vertexZero],
+            core::scaleVector(core::subtractVectors(grid.cellDirections[vertexOne], grid.cellDirections[vertexZero]),
+                              0.16)));
+        transitionCatalog.cellMaterialOriginX[vertexZero] = static_cast<float>(mildShift.coordinateX);
+        transitionCatalog.cellMaterialOriginY[vertexZero] = static_cast<float>(mildShift.coordinateY);
+        transitionCatalog.cellMaterialOriginZ[vertexZero] = static_cast<float>(mildShift.coordinateZ);
+
+        const core::Vector3Double strongShift = core::normalizeVector(core::addVectors(
+            grid.cellDirections[vertexTwo],
+            core::scaleVector(core::subtractVectors(grid.cellDirections[vertexOne], grid.cellDirections[vertexTwo]),
+                              -0.65)));
+        transitionCatalog.cellMaterialOriginX[vertexTwo] = static_cast<float>(strongShift.coordinateX);
+        transitionCatalog.cellMaterialOriginY[vertexTwo] = static_cast<float>(strongShift.coordinateY);
+        transitionCatalog.cellMaterialOriginZ[vertexTwo] = static_cast<float>(strongShift.coordinateZ);
+
+        const auto transitionIndex =
+            crustalImpacts::buildImpactCraterSpatialIndex(grid, planetRadiusMeters, transitionCatalog);
+        bool sawRigid = false;
+        bool sawTransitional = false;
+        bool sawSheared = false;
+        for (double coherence : transitionIndex.cellMaterialRigidCoherence) {
+            sawRigid = sawRigid || (coherence == 1.0);
+            sawTransitional = sawTransitional || (coherence > 0.0 && coherence < 1.0);
+            sawSheared = sawSheared || (coherence == 0.0);
+        }
+        requireSimulationCondition(
+            failures, sawRigid && sawTransitional && sawSheared,
+            "Transition fixture exercises rigid (1.0), transitional (0,1), and sheared (0.0) cells");
+
+        const double oneMillimeterRadians = 1.0e-3 / planetRadiusMeters;
+        double maximumTotalElevationStepMeters = 0.0;
+        double maximumPostFloodElevationStepMeters = 0.0;
+        double maximumTotalBoulderStep = 0.0;
+        double maximumPostFloodBoulderStep = 0.0;
+        for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
+            const double centerCoherence = transitionIndex.cellMaterialRigidCoherence[cellIndex];
+            const std::uint8_t degree = std::min<std::uint8_t>(grid.cellPolygonVertexCounts[cellIndex], 6U);
+            for (std::uint8_t slot = 0U; slot < degree; ++slot) {
+                const std::uint32_t neighbor = grid.cellNeighborIndices[cellIndex][slot];
+                if (neighbor <= cellIndex || neighbor >= grid.totalCellCount) {
+                    continue;
+                }
+                if (centerCoherence == transitionIndex.cellMaterialRigidCoherence[neighbor]) {
+                    continue;
+                }
+                const core::Vector3Double midpoint = core::normalizeVector(
+                    core::addVectors(grid.cellDirections[cellIndex], grid.cellDirections[neighbor]));
+                const core::Vector3Double edgeTangent = core::normalizeVector(
+                    core::subtractVectors(grid.cellDirections[neighbor], grid.cellDirections[cellIndex]));
+                const core::Vector3Double acrossEdge =
+                    core::normalizeVector(core::computeCrossProduct(midpoint, edgeTangent));
+                const core::Vector3Double sideA = core::normalizeVector(
+                    core::addVectors(midpoint, core::scaleVector(acrossEdge, oneMillimeterRadians)));
+                const core::Vector3Double sideB = core::normalizeVector(
+                    core::subtractVectors(midpoint, core::scaleVector(acrossEdge, oneMillimeterRadians)));
+                crustalImpacts::GardenedRegolithEvaluation totalA{};
+                crustalImpacts::GardenedRegolithEvaluation postA{};
+                crustalImpacts::GardenedRegolithEvaluation totalB{};
+                crustalImpacts::GardenedRegolithEvaluation postB{};
+                crustalImpacts::evaluateChronologicalImpactGardenedRegolithAtDirection(
+                    grid, transitionCatalog, transitionIndex, sideA,
+                    world::voronoiSphere::locateVoronoiCell(grid, sideA), 250.0, totalA, postA);
+                crustalImpacts::evaluateChronologicalImpactGardenedRegolithAtDirection(
+                    grid, transitionCatalog, transitionIndex, sideB,
+                    world::voronoiSphere::locateVoronoiCell(grid, sideB), 250.0, totalB, postB);
+                maximumTotalElevationStepMeters =
+                    std::max(maximumTotalElevationStepMeters,
+                             std::abs(totalA.elevationDeltaMeters - totalB.elevationDeltaMeters));
+                maximumPostFloodElevationStepMeters =
+                    std::max(maximumPostFloodElevationStepMeters,
+                             std::abs(postA.elevationDeltaMeters - postB.elevationDeltaMeters));
+                maximumTotalBoulderStep =
+                    std::max(maximumTotalBoulderStep, std::abs(totalA.boulderCoverage - totalB.boulderCoverage));
+                maximumPostFloodBoulderStep =
+                    std::max(maximumPostFloodBoulderStep, std::abs(postA.boulderCoverage - postB.boulderCoverage));
+            }
+        }
+        requireSimulationCondition(failures,
+                                   maximumTotalElevationStepMeters < 5.0e-3 &&
+                                       maximumPostFloodElevationStepMeters < 5.0e-3 && maximumTotalBoulderStep < 0.01 &&
+                                       maximumPostFloodBoulderStep < 0.01,
+                                   "Rigid-to-sheared regolith coherence transition is strictly C^0 across all Delaunay "
+                                   "edges (both unflooded and chronological post-flood)");
+    }
 }
 
 } // namespace
@@ -5798,6 +6096,7 @@ int runColumnImpactsTests() {
     checkRegionalImpactCraterSetExactParityAcrossShearedAndFloodedRegimes(failures);
     checkGardenedRegolithThreadLocalRadiusShiftParity(failures);
     checkGardenedRegolithCubeSphereCornerIsotropy(failures);
+    checkGardenedRegolithTectonicShearIsotropyAndContinuity(failures);
     checkBatchCImpactsEnergyVolatileBasinsPerBandAdvectionAndRheology(failures);
     return failures;
 }

@@ -4,6 +4,7 @@
 #include "crustal-impacts/fn/EvaluateImpactCraterProfile.hpp"
 #include "crustal-impacts/fn/EvaluateImpactGardenedRegolith.hpp"
 #include "crustal-impacts/fn/EvaluateObliqueCraterGeometry.hpp"
+#include "crustal-impacts/fn/GardenedRegolithInternal.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
@@ -81,6 +82,8 @@ ImpactCraterSpatialIndex buildImpactCraterSpatialIndex(const world::voronoiSpher
                 index.cellMaterialOriginUnitDirections[cellIndex] =
                     readCellMaterialOriginDirection(surfaceGrid, catalog, cellIndex);
             }
+            index.cellMaterialRigidCoherence =
+                detail::computeCellMaterialRigidCoherence(surfaceGrid, catalog, index.cellMaterialOriginUnitDirections);
         }
     }
 
