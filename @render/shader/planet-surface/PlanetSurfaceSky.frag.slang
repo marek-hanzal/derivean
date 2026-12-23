@@ -1,4 +1,5 @@
 #include "planet-surface/PlanetSurfaceSkyOutput.slang"
+#include "planet-surface/SurfaceCloudAerialPerspective.slang"
 #include "world/HighCirrusCloudSheet.slang"
 #include "world/SkyAtmosphericShell.slang"
 #include "world/VolumetricCloudShell.slang"
@@ -28,7 +29,7 @@ float4 fragmentMain(PlanetSurfaceSkyVertexOutput input) : SV_Target {
         const float solarAngularRadiusRadians = asin(clamp(uniforms.layout.solarDiscAndEclipseModes.x, 0.0, 1.0));
         const bool enableLunarEclipse = uniforms.layout.solarDiscAndEclipseModes.w > 0.5;
 
-        const VolumetricCloudSample cloudSample = evaluateVolumetricCloudDeck3D(
+        const VolumetricCloudDualCrossingSample cloudSample = evaluateVolumetricCloudDeck3D(
             volumetricCloudShapeTexture, volumetricCloudDetailTexture,
             rayContext.viewDirectionUnit, sunDirectionUnit, solarLuminosityScale,
             uniforms.layout.moonDirectionAndAngularRadius.xyz, uniforms.worldRight.w,
@@ -42,22 +43,15 @@ float4 fragmentMain(PlanetSurfaceSkyVertexOutput input) : SV_Target {
             uniforms.atmosphericOptics, uniforms.layout.eclipseGeometry, enableLunarEclipse
         );
 
-        // Three-layer distance-ordered in-place compositing keeps atmospheric quadrature identical across clear-sky,
-        // cumulus-edge, near-cirrus, and far-cirrus pixels with exact intervening air attenuation.
+        // Four-layer distance-ordered in-place compositing (nearCumulus, farCumulus, nearCirrus, farCirrus) keeps
+        // atmospheric quadrature identical across clear-sky, cumulus-edge, dual-span horizon, and terrain pixels.
+        const AtmosphericDualCrossingCloudInputs cloudLayers =
+            buildOrderedCloudLayersFromDualCrossings(cloudSample, cirrusSample);
         totalInscatter = evaluateAtmosphericShellRadiance(
             rayContext.viewDirectionUnit, sunDirectionUnit, solarLuminosityScale, rayContext.observerPositionMeters,
             rayContext.planetRadiusMeters, densityScaleHeightMeters, atmospherePressureScale,
             solarAngularRadiusRadians, uniforms.atmosphericOptics, totalTransmittance, -1.0,
-            uniforms.layout.eclipseGeometry, enableLunarEclipse, true,
-            cloudSample.hitCloudDeck ? cloudSample.radiance : float3(0.0, 0.0, 0.0),
-            cloudSample.hitCloudDeck ? cloudSample.transmittance : 1.0,
-            cloudSample.hitCloudDeck ? cloudSample.meanHitDistanceMeters : -1.0,
-            cirrusSample.nearCrossing.hitCloudDeck ? cirrusSample.nearCrossing.radiance : float3(0.0, 0.0, 0.0),
-            cirrusSample.nearCrossing.hitCloudDeck ? cirrusSample.nearCrossing.transmittance : 1.0,
-            cirrusSample.nearCrossing.hitCloudDeck ? cirrusSample.nearCrossing.meanHitDistanceMeters : -1.0,
-            cirrusSample.farCrossing.hitCloudDeck ? cirrusSample.farCrossing.radiance : float3(0.0, 0.0, 0.0),
-            cirrusSample.farCrossing.hitCloudDeck ? cirrusSample.farCrossing.transmittance : 1.0,
-            cirrusSample.farCrossing.hitCloudDeck ? cirrusSample.farCrossing.meanHitDistanceMeters : -1.0,
+            uniforms.layout.eclipseGeometry, enableLunarEclipse, true, cloudLayers,
             rayContext.requestedOccluderRadiusMeters
         );
     }

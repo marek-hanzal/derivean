@@ -1,0 +1,159 @@
+// Single-span geometrically-spaced 3D volumetric cloud raymarcher with surface distance clipping, Hoskins step
+// dither, solar/lunar light-marching, pressure-consistent diffuse sky-dome fill, and magma-ocean underglow.
+// Hoisting per-span setup outside this loop minimizes live Metal SIMD registers across all 24 march steps.
+// References: Wrenninge (2012, 2013); Hoskins (2014); Schneider & Vos (2015) (docs/credits.md).
+#pragma once
+
+#include "world/PlanetaryRayGeometry.slang"
+#include "world/VolumetricCloudLightMarch.slang"
+
+VolumetricCloudSample marchVolumetricCloudSingleSpan(
+    Sampler3D cloudShapeVolume, Sampler3D cloudDetailVolume,
+    PlanetaryRayFrame rayFrame, ActiveCloudSpanState activeSpan, VolumetricCloudLightingContext lightingContext,
+    UnpackedAtmosphericOptics unpackedOptics, float3 viewDirectionUnit, float3 sunDirectionUnit,
+    float solarLuminosityScale, float innerRadiusMeters, float cloudThicknessMeters, float cloudCoverage,
+    float rayCoverageThreshold, float peakExtinctionPerMeter, float totalSpanMeters, float spanEntryMeters,
+    float spanLengthMeters, float spanOffsetBaseMeters, float stretchRate, float inverseExponentialSpan,
+    float stepRatio, float ditherFraction, int startStepIndex, int endStepIndex, float priorTransmittance,
+    float maximumSurfaceDistanceMeters
+) {
+    static const int totalStepCount = 24;
+    const float3 directLunarCloudTint = float3(0.84, 0.90, 1.00);
+    const float inverseThickness = 1.0 / cloudThicknessMeters;
+    const float inverseSpanMeters = 1.0 / max(spanLengthMeters, 1.0e-3);
+    const float spanOffsetLimitMeters = spanOffsetBaseMeters + spanLengthMeters;
+    const bool hasSurfaceDistanceLimit = maximumSurfaceDistanceMeters >= 0.0;
+
+    float exponentialEdge = startStepIndex > 0 ? exp(stretchRate * (float(startStepIndex) / float(totalStepCount))) : 1.0;
+    float offsetStartMeters = startStepIndex > 0
+        ? (totalSpanMeters * (exponentialEdge - 1.0) * inverseExponentialSpan)
+        : 0.0;
+    float spanTransmittance = 1.0;
+    float3 spanRadiance = float3(0.0, 0.0, 0.0);
+    float weightedDistanceSum = 0.0;
+    float weightSum = 0.0;
+
+    for (int stepIndex = startStepIndex; stepIndex < endStepIndex; ++stepIndex) {
+        exponentialEdge *= stepRatio;
+        const float rawOffsetStartMeters = offsetStartMeters;
+        const float rawOffsetEndMeters = (stepIndex == totalStepCount - 1)
+            ? totalSpanMeters
+            : (totalSpanMeters * (exponentialEdge - 1.0) * inverseExponentialSpan);
+        offsetStartMeters = rawOffsetEndMeters;
+        const float rawStepMeters = max(0.0, rawOffsetEndMeters - rawOffsetStartMeters);
+        const float clampedStartMeters = max(rawOffsetStartMeters, spanOffsetBaseMeters);
+        const float clampedEndMeters = min(rawOffsetEndMeters, spanOffsetLimitMeters);
+        const float localStepMeters = clampedEndMeters - clampedStartMeters;
+        if (localStepMeters <= 1.0e-3) {
+            if (rawOffsetStartMeters >= spanOffsetLimitMeters) {
+                break;
+            }
+            continue;
+        }
+        const float stepStartRayMeters = spanEntryMeters + (clampedStartMeters - spanOffsetBaseMeters);
+        const float approximateDistanceMeters =
+            max(1.0, (stepStartRayMeters + 0.5 * localStepMeters) - rayFrame.observerProjectionMeters);
+        const float ditherAmplitude = lerp(0.24, 1.0, smoothstep(200.0, 500.0, rawStepMeters)) *
+            (1.0 - smoothstep(85000.0, 185000.0, approximateDistanceMeters));
+        const float localDitherFraction = 0.5 + ditherAmplitude * (ditherFraction - 0.5);
+
+        float effectiveStepMeters = localStepMeters;
+        float sampleRayMeters = stepStartRayMeters + localDitherFraction * localStepMeters;
+        if (hasSurfaceDistanceLimit) {
+            const float2 clippedStep = evaluateConcentricShellSurfaceClippedStep(
+                stepStartRayMeters, rayFrame.observerProjectionMeters, localStepMeters, localDitherFraction,
+                maximumSurfaceDistanceMeters
+            );
+            if (clippedStep.x <= 0.0) {
+                break;
+            }
+            effectiveStepMeters = clippedStep.x;
+            sampleRayMeters = clippedStep.y;
+        }
+        const float actualDistanceFromObserver = max(0.0, sampleRayMeters - rayFrame.observerProjectionMeters);
+        const float clampedDistanceFromObserver = max(1.0, actualDistanceFromObserver);
+        const float sampleHorizonFade = 1.0 - smoothstep(240000.0, 460000.0, clampedDistanceFromObserver);
+        if (sampleHorizonFade <= 1.0e-4) {
+            continue;
+        }
+        const float3 samplePosition = rayFrame.closestPointMeters + viewDirectionUnit * sampleRayMeters;
+        const float sampleRadiusMeters = length(samplePosition);
+        const float3 sampleUpDirection = samplePosition / max(sampleRadiusMeters, 1.0);
+        const float heightFraction = saturate((sampleRadiusMeters - innerRadiusMeters) * inverseThickness);
+        const float pixelFootprintMeters = clampedDistanceFromObserver * 0.0012;
+        const float spanFraction = saturate((sampleRayMeters - spanEntryMeters) * inverseSpanMeters);
+        const float2 interpolatedShearRotation =
+            normalize(lerp(activeSpan.startShearRotation, activeSpan.endShearRotation, spanFraction));
+        const float3 sampleShearedPosition =
+            rotateDirectionAroundSpinAxis(samplePosition, interpolatedShearRotation.x, interpolatedShearRotation.y);
+        const float3 sampleShearedUpDirection =
+            rotateDirectionAroundSpinAxis(sampleUpDirection, interpolatedShearRotation.x, interpolatedShearRotation.y);
+        const float sampleMacroField = spanFraction < 0.5
+            ? lerp(activeSpan.macroStart, activeSpan.macroMidpoint, spanFraction * 2.0)
+            : lerp(activeSpan.macroMidpoint, activeSpan.macroEnd, (spanFraction - 0.5) * 2.0);
+
+        const float cumulativeTransmittance = priorTransmittance * spanTransmittance;
+        float shapeMipLevel = 0.0, detailMipLevel = 0.0, detailWeight = 0.0, detailBillow = 0.5;
+        const float localDensity = evaluateVolumetricCloudDensity3D(
+            cloudShapeVolume, cloudDetailVolume, sampleShearedPosition, sampleShearedUpDirection, sampleMacroField,
+            heightFraction, cloudCoverage, rayCoverageThreshold, pixelFootprintMeters, rawStepMeters,
+            cumulativeTransmittance >= 0.015, shapeMipLevel, detailMipLevel, detailWeight, detailBillow
+        );
+        if (localDensity <= 0.002) {
+            continue;
+        }
+
+        const float segmentTransmittance =
+            exp(-localDensity * peakExtinctionPerMeter * effectiveStepMeters * sampleHorizonFade);
+        const float segmentWeight = spanTransmittance * (1.0 - segmentTransmittance);
+        weightedDistanceSum += segmentWeight * actualDistanceFromObserver;
+        weightSum += segmentWeight;
+        if (cumulativeTransmittance >= 0.004) {
+            const float3 stepDirectSunlight = lerp(activeSpan.startSunlight, activeSpan.endSunlight, spanFraction);
+            const float stepSunEnergy = max(stepDirectSunlight.x, max(stepDirectSunlight.y, stepDirectSunlight.z));
+            const float undersideShadowRelief =
+                lerp(1.0, lerp(0.45, 1.0, smoothstep(0.0, 0.35, heightFraction)), lightingContext.lowSunUndersideFactor);
+
+            float3 directCloudScattering = float3(0.0, 0.0, 0.0);
+            if (stepSunEnergy > 1.0e-5) {
+                directCloudScattering += evaluateVolumetricCloudSolarScattering(
+                    cloudShapeVolume, cloudDetailVolume, sampleShearedPosition, sampleShearedUpDirection,
+                    sampleUpDirection, sunDirectionUnit, interpolatedShearRotation.x, interpolatedShearRotation.y,
+                    sampleMacroField, heightFraction, localDensity, cloudThicknessMeters, inverseThickness,
+                    cloudCoverage, rayCoverageThreshold, peakExtinctionPerMeter, pixelFootprintMeters, rawStepMeters,
+                    shapeMipLevel, detailMipLevel, detailWeight, detailBillow, cumulativeTransmittance,
+                    undersideShadowRelief, lightingContext.powderStrength, lightingContext.sunWrenningePhases,
+                    stepDirectSunlight
+                );
+            }
+            if (lightingContext.enableMoonlitClouds && stepSunEnergy < 0.08) {
+                directCloudScattering += evaluateVolumetricCloudLunarScattering(
+                    cloudShapeVolume, sampleShearedPosition, sampleShearedUpDirection, sampleUpDirection,
+                    lightingContext.normalizedMoonDirection, interpolatedShearRotation.x, interpolatedShearRotation.y,
+                    sampleMacroField, heightFraction, localDensity, cloudThicknessMeters, inverseThickness,
+                    cloudCoverage, rayCoverageThreshold, peakExtinctionPerMeter, pixelFootprintMeters, rawStepMeters,
+                    shapeMipLevel, lightingContext.moonWrenningePhases, lightingContext.effectiveLunarGain,
+                    stepSunEnergy, directLunarCloudTint
+                );
+            }
+            const float3 localScattering = directCloudScattering +
+                evaluateVolumetricCloudDiffuseAndThermalScattering(
+                    unpackedOptics.multiScatterTint, lightingContext.cloudTopDownPenetration,
+                    lightingContext.cloudTwilightWarmth, unpackedOptics.multiScatterWeight,
+                    lightingContext.diffuseSolarVisibility, solarLuminosityScale, heightFraction,
+                    lightingContext.hasThermalUnderglow, unpackedOptics.lowerThermalRadiance
+                );
+            spanRadiance += segmentWeight * (lightingContext.cloudAlbedo * localScattering);
+        }
+        spanTransmittance *= segmentTransmittance;
+        if (priorTransmittance * spanTransmittance < 1.0e-7) {
+            break;
+        }
+    }
+
+    const float fallbackDistanceMeters =
+        max(0.0, spanEntryMeters + 0.5 * spanLengthMeters - rayFrame.observerProjectionMeters);
+    return finalizeVolumetricCloudSample(
+        spanRadiance, spanTransmittance, weightedDistanceSum, weightSum, fallbackDistanceMeters
+    );
+}

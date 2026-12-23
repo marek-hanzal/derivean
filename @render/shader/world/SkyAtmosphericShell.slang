@@ -18,11 +18,7 @@ float3 evaluateAtmosphericShellRadiance(
     out float3 viewTransmittance, float visibleSurfaceDistanceMeters = -1.0,
     EclipseGeometry eclipseGeometry = (EclipseGeometry)0, bool enableLunarEclipse = false,
     bool enableLocalGroundFog = true,
-    float3 cloudRadiance = float3(0.0, 0.0, 0.0), float cloudTransmittance = 1.0, float cloudHitDistanceMeters = -1.0,
-    float3 nearHighCloudRadiance = float3(0.0, 0.0, 0.0), float nearHighCloudTransmittance = 1.0,
-    float nearHighCloudHitDistanceMeters = -1.0,
-    float3 farHighCloudRadiance = float3(0.0, 0.0, 0.0), float farHighCloudTransmittance = 1.0,
-    float farHighCloudHitDistanceMeters = -1.0,
+    AtmosphericDualCrossingCloudInputs inputCloudLayers = makeEmptyDualCrossingCloudInputs(),
     float explicitOccluderRadiusMeters = -1.0
 ) {
     viewTransmittance = float3(1.0, 1.0, 1.0);
@@ -36,16 +32,8 @@ float3 evaluateAtmosphericShellRadiance(
     const float atmosphereDiscriminant =
         atmosphereRadiusMeters * atmosphereRadiusMeters - rayFrame.impactDistanceSquared;
 
-    const AtmosphericOrderedCloudLayer fallbackLayer0 =
-        buildFallbackAtmosphericOrderedCloudLayer(cloudRadiance, cloudTransmittance, cloudHitDistanceMeters);
-    const AtmosphericOrderedCloudLayer fallbackLayer1 = buildFallbackAtmosphericOrderedCloudLayer(
-        nearHighCloudRadiance, nearHighCloudTransmittance, nearHighCloudHitDistanceMeters
-    );
-    const AtmosphericOrderedCloudLayer fallbackLayer2 = buildFallbackAtmosphericOrderedCloudLayer(
-        farHighCloudRadiance, farHighCloudTransmittance, farHighCloudHitDistanceMeters
-    );
     if (atmosphereDiscriminant <= 0.0) {
-        return compositeThreeOrderedCloudLayersOnly(fallbackLayer0, fallbackLayer1, fallbackLayer2, viewTransmittance);
+        return compositeDualCrossingCloudInputsOnly(inputCloudLayers, viewTransmittance);
     }
 
     const float atmosphereHalfChordMeters = sqrt(atmosphereDiscriminant);
@@ -65,7 +53,7 @@ float3 evaluateAtmosphericShellRadiance(
         }
     }
     if (endMeters <= startMeters) {
-        return compositeThreeOrderedCloudLayersOnly(fallbackLayer0, fallbackLayer1, fallbackLayer2, viewTransmittance);
+        return compositeDualCrossingCloudInputsOnly(inputCloudLayers, viewTransmittance);
     }
 
     // Smoothly ramp per-half-chord quadrature density (8..16 over 2..9 km) and hyperbolic-sine spacing scale (2 H ->
@@ -108,49 +96,37 @@ float3 evaluateAtmosphericShellRadiance(
         );
     }
 
-    const float cloudSplitRayMeters = cloudHitDistanceMeters >= 0.0
-        ? clamp(rayFrame.observerProjectionMeters + cloudHitDistanceMeters, startMeters, endMeters)
-        : -1.0e30;
-    const float nearHighCloudSplitRayMeters = nearHighCloudHitDistanceMeters >= 0.0
-        ? clamp(rayFrame.observerProjectionMeters + nearHighCloudHitDistanceMeters, startMeters, endMeters)
-        : -1.0e30;
-    const float farHighCloudSplitRayMeters = farHighCloudHitDistanceMeters >= 0.0
-        ? clamp(rayFrame.observerProjectionMeters + farHighCloudHitDistanceMeters, startMeters, endMeters)
-        : -1.0e30;
-
-    // Split rays straddling closest approach (s = 0.0) at flight altitudes >= 750 m into descending [start, 0] and
-    // ascending [0, end] half-chords inside a single loop so near-side quadrature stays identical across the limb.
+    // Split rays straddling closest approach (s = 0.0) at flight altitudes >= 750 m (or whenever dual cloud crossings
+    // are active) into descending [start, 0] and ascending [0, end] half-chords inside a single loop.
+    const bool hasDualCloudCrossings =
+        (inputCloudLayers.nearCumulus.active && inputCloudLayers.farCumulus.active) ||
+        (inputCloudLayers.nearCirrus.active && inputCloudLayers.farCirrus.active);
     const bool splitAtClosestApproach =
-        (observerAltitudeMeters >= 750.0) && (startMeters < 0.0) && (endMeters > 0.0);
+        ((observerAltitudeMeters >= 750.0) || hasDualCloudCrossings) && (startMeters < 0.0) && (endMeters > 0.0);
     const int halfCount = splitAtClosestApproach ? 2 : 1;
     float3 totalRadiance = float3(0.0, 0.0, 0.0);
     float3 totalTransmittance = float3(1.0, 1.0, 1.0);
     for (int halfIndex = 0; halfIndex < halfCount; ++halfIndex) {
         const float halfSegmentStartMeters = (splitAtClosestApproach && halfIndex == 1) ? 0.0 : startMeters;
         const float halfSegmentEndMeters = (splitAtClosestApproach && halfIndex == 0) ? 0.0 : endMeters;
-        const bool includeCloud = (cloudHitDistanceMeters >= 0.0) &&
-            (!splitAtClosestApproach || (halfIndex == 0 ? (cloudSplitRayMeters <= 0.0) : (cloudSplitRayMeters > 0.0)));
-        const bool includeNearCirrus = (nearHighCloudHitDistanceMeters >= 0.0) &&
-            (!splitAtClosestApproach ||
-             (halfIndex == 0 ? (nearHighCloudSplitRayMeters <= 0.0) : (nearHighCloudSplitRayMeters > 0.0)));
-        const bool includeFarCirrus = (farHighCloudHitDistanceMeters >= 0.0) &&
-            (!splitAtClosestApproach ||
-             (halfIndex == 0 ? (farHighCloudSplitRayMeters <= 0.0) : (farHighCloudSplitRayMeters > 0.0)));
+        const AtmosphericOrderedCloudLayer halfCumulusLayer = selectHalfChordCloudCrossing(
+            inputCloudLayers.nearCumulus, inputCloudLayers.farCumulus, rayFrame.observerProjectionMeters,
+            startMeters, endMeters, splitAtClosestApproach, halfIndex
+        );
+        const AtmosphericOrderedCloudLayer halfCirrusLayer = selectHalfChordCloudCrossing(
+            inputCloudLayers.nearCirrus, inputCloudLayers.farCirrus, rayFrame.observerProjectionMeters,
+            startMeters, endMeters, splitAtClosestApproach, halfIndex
+        );
         float3 halfSegmentTransmittance = float3(1.0, 1.0, 1.0);
         const float3 halfSegmentRadiance = evaluateAtmosphericShellSegment(
             viewDirectionUnit, sunDirectionUnit, solarLuminosityScale, rayFrame.closestPointMeters,
             rayFrame.impactDistanceSquared, halfSegmentStartMeters, halfSegmentEndMeters, planetRadiusMeters,
             safeScaleHeightMeters, spacingScaleMeters, solarAngularRadiusRadians, optics, sampleCount,
             halfSegmentTransmittance, eclipseGeometry, enableLunarEclipse, enableLocalGroundFog,
-            includeCloud ? cloudRadiance : float3(0.0, 0.0, 0.0),
-            includeCloud ? cloudTransmittance : 1.0,
-            includeCloud ? cloudSplitRayMeters : -1.0e30,
-            includeNearCirrus ? nearHighCloudRadiance : float3(0.0, 0.0, 0.0),
-            includeNearCirrus ? nearHighCloudTransmittance : 1.0,
-            includeNearCirrus ? nearHighCloudSplitRayMeters : -1.0e30,
-            includeFarCirrus ? farHighCloudRadiance : float3(0.0, 0.0, 0.0),
-            includeFarCirrus ? farHighCloudTransmittance : 1.0,
-            includeFarCirrus ? farHighCloudSplitRayMeters : -1.0e30
+            halfCumulusLayer.radiance, halfCumulusLayer.transmittance,
+            halfCumulusLayer.active ? halfCumulusLayer.splitRayMeters : -1.0e30,
+            halfCirrusLayer.radiance, halfCirrusLayer.transmittance,
+            halfCirrusLayer.active ? halfCirrusLayer.splitRayMeters : -1.0e30
         );
         totalRadiance += totalTransmittance * halfSegmentRadiance;
         totalTransmittance *= halfSegmentTransmittance;

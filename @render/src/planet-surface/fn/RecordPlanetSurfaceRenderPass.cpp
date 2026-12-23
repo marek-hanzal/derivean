@@ -131,6 +131,7 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         SDL_BindGPUGraphicsPipeline(renderPass,
                                     useLinearHdrPipeline ? inputs.surfacePipeline : inputs.sdrSurfacePipeline);
         inputs.surfaceClipmap->bind(renderPass);
+        inputs.volumetricCloudNoise->bind(renderPass, 3U);
         const SDL_GPUBufferBinding indexBinding{inputs.indexBuffer, 0U};
         SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
         drawSurfaceGeometryGpuBuffer(renderPass, inputs.commandBuffer,

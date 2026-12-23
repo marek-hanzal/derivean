@@ -121,13 +121,11 @@ HighCirrusDualCrossingSample evaluateHighCirrusCloudSheet(
     float3 viewDirectionUnit, float3 sunDirectionUnit, float solarLuminosityScale,
     float3 observerPositionMeters, float planetRadiusMeters, float densityScaleHeightMeters,
     float solarAngularRadiusRadians, AtmosphericOpticalUniforms optics,
-    EclipseGeometry eclipseGeometry = (EclipseGeometry)0, bool enableLunarEclipse = false
+    EclipseGeometry eclipseGeometry = (EclipseGeometry)0, bool enableLunarEclipse = false,
+    float maximumSurfaceDistanceMeters = -1.0
 ) {
     HighCirrusDualCrossingSample result;
-    result.nearCrossing.radiance = float3(0.0, 0.0, 0.0);
-    result.nearCrossing.transmittance = 1.0;
-    result.nearCrossing.meanHitDistanceMeters = -1.0;
-    result.nearCrossing.hitCloudDeck = false;
+    result.nearCrossing = makeEmptyVolumetricCloudSample();
     result.farCrossing = result.nearCrossing;
 
     const float cirrusAltitudeMeters = optics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry.x;
@@ -146,6 +144,8 @@ HighCirrusDualCrossingSample evaluateHighCirrusCloudSheet(
     const float cirrusHalfThicknessMeters = 0.5 * cirrusShellThicknessMeters;
     const float innerRadiusMeters = planetRadiusMeters + max(100.0, cirrusAltitudeMeters - cirrusHalfThicknessMeters);
     const float outerRadiusMeters = planetRadiusMeters + cirrusAltitudeMeters + cirrusHalfThicknessMeters;
+    // Compute sharedCapScale from the unclipped shell span first so terrain occluding the far crossing never
+    // doubles foreground cirrus optical depth across high-altitude mountain or limb silhouettes.
     const ConcentricShellRaySpans spans = intersectBoundedConcentricSphereShell(
         rayFrame, planetRadiusMeters, innerRadiusMeters, outerRadiusMeters, 520000.0
     );
@@ -158,8 +158,23 @@ HighCirrusDualCrossingSample evaluateHighCirrusCloudSheet(
     const float totalPathRatio = spans.totalSpanMeters / cirrusShellThicknessMeters;
     const float cappedTotalRatio = min(totalPathRatio, 5.5);
     const float sharedCapScale = cappedTotalRatio / totalPathRatio;
-    const float firstPathFactor = (spans.firstSpanMeters / cirrusShellThicknessMeters) * sharedCapScale;
-    const float secondPathFactor = (spans.secondSpanMeters / cirrusShellThicknessMeters) * sharedCapScale;
+
+    float firstEntryMeters = spans.firstEntryMeters;
+    float firstExitMeters = spans.firstExitMeters;
+    float secondEntryMeters = spans.secondEntryMeters;
+    float secondExitMeters = spans.secondExitMeters;
+    if (maximumSurfaceDistanceMeters >= 0.0) {
+        const float maximumRayMeters = rayFrame.observerProjectionMeters + maximumSurfaceDistanceMeters;
+        firstExitMeters = min(firstExitMeters, maximumRayMeters);
+        secondExitMeters = min(secondExitMeters, maximumRayMeters);
+    }
+    const float clippedFirstSpanMeters = max(0.0, firstExitMeters - firstEntryMeters);
+    const float clippedSecondSpanMeters = max(0.0, secondExitMeters - secondEntryMeters);
+    if (clippedFirstSpanMeters <= 1.0e-3 && clippedSecondSpanMeters <= 1.0e-3) {
+        return result;
+    }
+    const float firstPathFactor = (clippedFirstSpanMeters / cirrusShellThicknessMeters) * sharedCapScale;
+    const float secondPathFactor = (clippedSecondSpanMeters / cirrusShellThicknessMeters) * sharedCapScale;
 
     // Properly 4*pi-normalized ice-crystal dual-lobe scattering phase (spherical integral <= 1.0, mean <= 1/(4*pi)):
     // blazing gold-crimson forward aureole toward the setting/rising Sun plus scarlet-rose overhead twilight wisps.
@@ -170,17 +185,17 @@ HighCirrusDualCrossingSample evaluateHighCirrusCloudSheet(
     const float directionalCirrusPhase = min(lerp(backLobe, forwardLobe, 0.68), 6.2 * atmosphericInverseFourPi);
     const float cirrusPhase = lerp(atmosphericInverseFourPi, directionalCirrusPhase, 0.60);
 
-    if (spans.firstSpanMeters > 1.0e-3) {
+    if (clippedFirstSpanMeters > 1.0e-3) {
         result.nearCrossing = evaluateHighCirrusShellCrossing(
-            0.5 * (spans.firstEntryMeters + spans.firstExitMeters), firstPathFactor, rayFrame.observerProjectionMeters,
+            0.5 * (firstEntryMeters + firstExitMeters), firstPathFactor, rayFrame.observerProjectionMeters,
             rayFrame.closestPointMeters, viewDirectionUnit, sunDirectionUnit, solarLuminosityScale, planetRadiusMeters,
             densityScaleHeightMeters, solarAngularRadiusRadians, optics, cirrusOpticalDepthPeak, cirrusCoverage,
             cirrusPhase, eclipseGeometry, enableLunarEclipse
         );
     }
-    if (spans.secondSpanMeters > 1.0e-3) {
+    if (clippedSecondSpanMeters > 1.0e-3) {
         result.farCrossing = evaluateHighCirrusShellCrossing(
-            0.5 * (spans.secondEntryMeters + spans.secondExitMeters), secondPathFactor,
+            0.5 * (secondEntryMeters + secondExitMeters), secondPathFactor,
             rayFrame.observerProjectionMeters, rayFrame.closestPointMeters, viewDirectionUnit, sunDirectionUnit,
             solarLuminosityScale, planetRadiusMeters, densityScaleHeightMeters, solarAngularRadiusRadians, optics,
             cirrusOpticalDepthPeak, cirrusCoverage, cirrusPhase, eclipseGeometry, enableLunarEclipse

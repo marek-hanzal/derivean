@@ -201,3 +201,20 @@ float evaluateLunarSolarVisibilityAtMeters(
     }
     return evaluateLunarSolarVisibilityAtRadii(samplePositionMeters / max(planetRadiusMeters, 1.0), eclipseGeometry);
 }
+
+// Pure value-returning step clipper (zero out/inout thread pointers -> zero Metal stack allocas).
+// Returns (effectiveStepMeters, sampleRayMeters); effectiveStepMeters <= 0.0 signals ray termination at terrain.
+float2 evaluateConcentricShellSurfaceClippedStep(
+    float stepStartRayMeters, float observerProjectionMeters, float localStepMeters, float localDitherFraction,
+    float maximumSurfaceDistanceMeters
+) {
+    const float stepStartDistanceFromObserver = max(0.0, stepStartRayMeters - observerProjectionMeters);
+    if (stepStartDistanceFromObserver >= maximumSurfaceDistanceMeters) {
+        return float2(0.0, stepStartRayMeters);
+    }
+    const float effectiveStepMeters = min(localStepMeters, maximumSurfaceDistanceMeters - stepStartDistanceFromObserver);
+    if (effectiveStepMeters <= 1.0e-3) {
+        return float2(0.0, stepStartRayMeters);
+    }
+    return float2(effectiveStepMeters, stepStartRayMeters + localDitherFraction * effectiveStepMeters);
+}

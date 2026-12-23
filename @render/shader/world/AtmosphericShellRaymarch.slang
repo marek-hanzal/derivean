@@ -17,24 +17,19 @@ float3 evaluateAtmosphericShellSegment(
     out float3 segmentTotalTransmittance,
     EclipseGeometry eclipseGeometry = (EclipseGeometry)0, bool enableLunarEclipse = false,
     bool enableLocalGroundFog = true,
-    float3 cloudRadiance = float3(0.0, 0.0, 0.0), float cloudTransmittance = 1.0, float cloudSplitRayMeters = -1.0e30,
-    float3 nearHighCloudRadiance = float3(0.0, 0.0, 0.0), float nearHighCloudTransmittance = 1.0,
-    float nearHighCloudSplitRayMeters = -1.0e30,
-    float3 farHighCloudRadiance = float3(0.0, 0.0, 0.0), float farHighCloudTransmittance = 1.0,
-    float farHighCloudSplitRayMeters = -1.0e30
+    float3 cloud0Radiance = float3(0.0, 0.0, 0.0), float cloud0Transmittance = 1.0, float cloud0SplitRayMeters = -1.0e30,
+    float3 cloud1Radiance = float3(0.0, 0.0, 0.0), float cloud1Transmittance = 1.0, float cloud1SplitRayMeters = -1.0e30
 ) {
     segmentTotalTransmittance = float3(1.0, 1.0, 1.0);
     if (segmentEndMeters <= segmentStartMeters || sampleCount <= 0) {
         return float3(0.0, 0.0, 0.0);
     }
 
-    AtmosphericOrderedCloudLayer layer0 =
-        buildAtmosphericOrderedCloudLayer(cloudRadiance, cloudTransmittance, cloudSplitRayMeters, segmentStartMeters);
-    AtmosphericOrderedCloudLayer layer1 = buildAtmosphericOrderedCloudLayer(
-        nearHighCloudRadiance, nearHighCloudTransmittance, nearHighCloudSplitRayMeters, segmentStartMeters
+    AtmosphericOrderedCloudLayer layer0 = buildAtmosphericSegmentCloudLayer(
+        cloud0Radiance, cloud0Transmittance, cloud0SplitRayMeters, segmentStartMeters
     );
-    AtmosphericOrderedCloudLayer layer2 = buildAtmosphericOrderedCloudLayer(
-        farHighCloudRadiance, farHighCloudTransmittance, farHighCloudSplitRayMeters, segmentStartMeters
+    AtmosphericOrderedCloudLayer layer1 = buildAtmosphericSegmentCloudLayer(
+        cloud1Radiance, cloud1Transmittance, cloud1SplitRayMeters, segmentStartMeters
     );
 
     const float rayleighOpticalDepth550 = max(optics.rayleighOpticalDepthAndMieAsymmetry.y, 0.0);
@@ -46,10 +41,10 @@ float3 evaluateAtmosphericShellSegment(
         enableLocalGroundFog ? max(optics.lowerBoundaryThermalRadianceAndFogExtinction.w, 0.0) : 0.0;
     const bool hasLocalGroundFog = fogExtinctionPerMeter > 1.0e-9;
     if (rayleighOpticalDepth550 <= 1.0e-7 && !includeMieColumn && !hasLocalGroundFog) {
-        return compositeThreeOrderedCloudLayersOnly(layer0, layer1, layer2, segmentTotalTransmittance);
+        return compositeTwoOrderedCloudLayersOnly(layer0, layer1, segmentTotalTransmittance);
     }
 
-    sortThreeOrderedCloudLayers(layer0, layer1, layer2);
+    swapOrderedCloudLayersIfOutOfOrder(layer0, layer1);
 
     const float mieAsymmetry = clamp(optics.rayleighOpticalDepthAndMieAsymmetry.w, 0.0, 0.90);
     const float multiScatterWeight = saturate(optics.mieOpticalDepthAndMultiScatterWeight.w);
@@ -93,7 +88,6 @@ float3 evaluateAtmosphericShellSegment(
     float3 accumulatedCloudRgb = float3(0.0, 0.0, 0.0);
     bool layer0Applied = false;
     bool layer1Applied = false;
-    bool layer2Applied = false;
 
     for (int sampleIndex = 0; sampleIndex < sampleCount; ++sampleIndex) {
         const float leftMeters = (sampleIndex == 0)
@@ -154,13 +148,11 @@ float3 evaluateAtmosphericShellSegment(
         }
 
         const float thermalScale = 0.45 * lerp(1.0, 1.22 - 0.64 * smoothUpward, multiScatterWeight);
-        const bool applyLayer0Here =
-            layer0.active && !layer0Applied && (layer0.splitRayMeters <= rightMeters || sampleIndex == sampleCount - 1);
-        const bool applyLayer1Here =
-            layer1.active && !layer1Applied && (layer1.splitRayMeters <= rightMeters || sampleIndex == sampleCount - 1);
-        const bool applyLayer2Here =
-            layer2.active && !layer2Applied && (layer2.splitRayMeters <= rightMeters || sampleIndex == sampleCount - 1);
-        const bool hasLayerSplitHere = applyLayer0Here || applyLayer1Here || applyLayer2Here;
+        const bool isFinalSample = (sampleIndex == sampleCount - 1);
+        const bool applyLayer0Here = layer0.active && !layer0Applied &&
+            (layer0.splitRayMeters <= rightMeters || isFinalSample);
+        const bool applyLayer1Here = layer1.active && !layer1Applied &&
+            (layer1.splitRayMeters <= rightMeters || isFinalSample);
 
         const float3 physicalMie = max(optics.mieOpticalDepthAndMultiScatterWeight.xyz, float3(0.0));
         const float3 physicalAbsorption = max(optics.absorptionOpticalDepthAndSkyIrradianceBoost.xyz, float3(0.0));
@@ -205,21 +197,19 @@ float3 evaluateAtmosphericShellSegment(
         );
 
         float cursorMeters = leftMeters;
-        if (hasLayerSplitHere) {
-            [loop]
-            for (int layerIndex = 0; layerIndex < 3; ++layerIndex) {
-                const bool applyThisLayer =
-                    layerIndex == 0 ? applyLayer0Here : (layerIndex == 1 ? applyLayer1Here : applyLayer2Here);
-                if (applyThisLayer) {
-                    const AtmosphericOrderedCloudLayer activeLayer =
-                        layerIndex == 0 ? layer0 : (layerIndex == 1 ? layer1 : layer2);
-                    advanceSpectralAtmosphericStepAcrossCloudLayer(
-                        activeLayer, rightMeters, shortExtinction, longExtinction, shortSource, longSource,
-                        cursorMeters, accumulatedShort, accumulatedLong, accumulatedCloudRgb, transmittanceShort,
-                        transmittanceLong
-                    );
-                }
-            }
+        if (applyLayer0Here) {
+            advanceSpectralAtmosphericStepAcrossCloudLayer(
+                layer0, rightMeters, shortExtinction, longExtinction, shortSource, longSource,
+                cursorMeters, accumulatedShort, accumulatedLong, accumulatedCloudRgb, transmittanceShort,
+                transmittanceLong
+            );
+        }
+        if (applyLayer1Here) {
+            advanceSpectralAtmosphericStepAcrossCloudLayer(
+                layer1, rightMeters, shortExtinction, longExtinction, shortSource, longSource,
+                cursorMeters, accumulatedShort, accumulatedLong, accumulatedCloudRgb, transmittanceShort,
+                transmittanceLong
+            );
         }
         const float remainingMeters = max(0.0, rightMeters - cursorMeters);
         accumulateThreeBandStep(shortExtinction, shortSource, remainingMeters, accumulatedShort, transmittanceShort);
@@ -227,7 +217,6 @@ float3 evaluateAtmosphericShellSegment(
 
         layer0Applied = layer0Applied || applyLayer0Here;
         layer1Applied = layer1Applied || applyLayer1Here;
-        layer2Applied = layer2Applied || applyLayer2Here;
 
         const float3 maximumPair = max(transmittanceShort, transmittanceLong);
         if (max(maximumPair.x, max(maximumPair.y, maximumPair.z)) < 1.0e-7) {

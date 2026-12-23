@@ -1,4 +1,5 @@
 #include "planet-surface/PlanetSurfaceUniforms.slang"
+#include "planet-surface/SurfaceCloudAerialPerspective.slang"
 #include "planet-surface/SurfaceFaceCoordinates.slang"
 #include "planet-surface/SurfaceFlashlight.slang"
 #include "planet-surface/SurfaceLightingClipmap.slang"
@@ -12,6 +13,9 @@ ConstantBuffer<PlanetSurfaceUniforms> uniforms : register(b0, space3);
 #else
 ConstantBuffer<PlanetSurfaceUniforms> uniforms;
 #endif
+
+[[vk::binding(3, 2)]] Sampler3D volumetricCloudShapeTexture : register(t3, space2) : register(s3, space2);
+[[vk::binding(4, 2)]] Sampler3D volumetricCloudDetailTexture : register(t4, space2) : register(s4, space2);
 
 static const float3 directLunarLightTint = float3(0.90, 0.94, 1.00);
 
@@ -176,12 +180,15 @@ float4 fragmentMain(PlanetSurfaceVertexOutput input) : SV_Target {
     const float thermalStepRelief =
         lerp(1.0, lerp(0.68, 1.0, smoothstep(0.45, 0.95, upwardFacing)), closeRiserDetailWeight);
     const float3 emissionRadiance = input.emissionRadianceAndTemperature.xyz * thermalStepRelief;
-    const float3 surfaceRadiance = applySurfaceAtmosphericAerialPerspective(
-        reflectedRadiance + emissionRadiance, surfacePointMeters, uniforms.localObserverAndSolarRadiusRadians.xyz,
-        uniforms.localSunAndCellsPerSide.xyz, uniforms.solarIrradianceAndLightingOptions.x, planetRadiusMeters,
+    const float3 surfaceRadiance = applySurfaceAtmosphericAndCloudAerialPerspective(
+        volumetricCloudShapeTexture, volumetricCloudDetailTexture, reflectedRadiance + emissionRadiance,
+        surfacePointMeters, input.surfaceOffsetFromEyeMeters, uniforms.localObserverAndSolarRadiusRadians.xyz,
+        uniforms.localSunAndCellsPerSide.xyz, uniforms.solarIrradianceAndLightingOptions.x,
+        uniforms.localMoonDirectionAndIrradianceScale.xyz, lunarIrradianceScale, planetRadiusMeters,
         uniforms.solarIrradianceAndLightingOptions.w, atmospherePressureScale,
         uniforms.localObserverAndSolarRadiusRadians.w, uniforms.atmosphericOptics, uniforms.localEclipseGeometry,
-        uniforms.regionalGeometry.y != 0u, daylightEnabled
+        uniforms.regionalGeometry.y != 0u, daylightEnabled, uniforms.chartEastWorldAndReserved.xyz,
+        uniforms.chartUpWorldAndReserved.xyz, uniforms.chartSouthWorldAndReserved.xyz, input.clipPosition.xy
     );
 
     const float voxelGridDarkeningWeight =

@@ -13,6 +13,49 @@ struct VolumetricCloudSample {
     bool hitCloudDeck;
 };
 
+struct VolumetricCloudDualCrossingSample {
+    VolumetricCloudSample nearCrossing;
+    VolumetricCloudSample farCrossing;
+};
+
+VolumetricCloudSample makeEmptyVolumetricCloudSample() {
+    VolumetricCloudSample sample;
+    sample.radiance = float3(0.0, 0.0, 0.0);
+    sample.transmittance = 1.0;
+    sample.meanHitDistanceMeters = -1.0;
+    sample.hitCloudDeck = false;
+    return sample;
+}
+
+VolumetricCloudSample finalizeVolumetricCloudSample(
+    float3 accumulatedRadiance, float spanTransmittance, float weightedDistanceSum, float weightSum,
+    float fallbackDistanceMeters
+) {
+    VolumetricCloudSample sample;
+    sample.radiance = accumulatedRadiance;
+    sample.transmittance = spanTransmittance;
+    sample.hitCloudDeck = (weightSum > 1.0e-4) || (spanTransmittance < 0.9999);
+    sample.meanHitDistanceMeters = (weightSum > 1.0e-4) ? (weightedDistanceSum / weightSum) : fallbackDistanceMeters;
+    return sample;
+}
+
+// Couples cloud-base diffuse ambient to the atmosphere's Eddington multiple-scattering dome so horizon cloud bases
+// on >1.5 bar planets harmonize with sunlit air while preserving 1-bar Earth cumulus contrast and night invariance.
+float3 evaluateVolumetricCloudDiffuseAndThermalScattering(
+    float3 multiScatterTint, float3 cloudTopDownPenetration, float3 cloudTwilightWarmth, float multiScatterWeight,
+    float diffuseSolarVisibility, float solarLuminosityScale, float heightFraction, bool hasThermalUnderglow,
+    float3 lowerThermalRadiance
+) {
+    const float atmosphericDiffuseCloudFill = multiScatterWeight * 0.26 * (1.0 - 0.35 * heightFraction);
+    const float heightAmbientFactor = 0.045 + atmosphericDiffuseCloudFill + 0.14 * pow(heightFraction, 0.92);
+    float3 scattering = (multiScatterTint * cloudTopDownPenetration * cloudTwilightWarmth) *
+        (heightAmbientFactor * diffuseSolarVisibility * referenceSolarIrradianceOverPi * solarLuminosityScale);
+    if (hasThermalUnderglow) {
+        scattering += lowerThermalRadiance * (0.42 * (1.0 - 0.65 * heightFraction) * exp(-1.2 * heightFraction));
+    }
+    return scattering;
+}
+
 struct OrbitalCloudDeckSample {
     float3 radiance;
     float opacity;
