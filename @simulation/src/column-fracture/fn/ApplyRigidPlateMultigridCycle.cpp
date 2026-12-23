@@ -4,9 +4,11 @@
 #include "column-fracture/fn/RigidPlateMultigridInternal.hpp"
 #include "column-fracture/fn/RigidPlateMultigridSmoothers.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "spherical-multigrid/fn/DenseCholeskySolver.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 
@@ -102,7 +104,8 @@ void runCoarseRigidPlateCycle(std::size_t levelIndex, const RigidPlateMultigridH
                     secondaryProjection += secondaryDirection[index] * krylovResidual[index];
                 }
                 const double schurCurvature = secondaryCurvature - (couplingCross * couplingCross) / primaryCurvature;
-                if (schurCurvature > 1.0e-60) {
+                if (secondaryCurvature > 1.0e-60 && schurCurvature > 1.0e-12 * secondaryCurvature &&
+                    schurCurvature > 1.0e-60 && std::isfinite(schurCurvature)) {
                     const double secondaryWeight = secondaryProjection / schurCurvature;
                     const double adjustedPrimaryWeight =
                         primaryStep - (couplingCross / primaryCurvature) * secondaryWeight;
@@ -188,7 +191,10 @@ void applyRigidPlateMultigridPreconditioner(const MembraneSolverWorkspace& membr
         });
 
     auto* outputData = preconditionedOut.data();
-    const bool accumulateProjection = (projectionAction.size() == cellCount) && !chunkProjectionSumsOut.empty();
+    const std::size_t expectedChunkCount =
+        planetColumns::computeDeterministicChunkCount(cellCount, detail::computeMembraneSolverChunkSize(cellCount));
+    const bool accumulateProjection =
+        (projectionAction.size() == cellCount) && (chunkProjectionSumsOut.size() >= expectedChunkCount);
     const TangentVector2D* actionData = accumulateProjection ? projectionAction.data() : nullptr;
     detail::dispatchCellChunks(
         cellCount, workQueue, [&](std::size_t chunkIndex, std::uint32_t beginCell, std::uint32_t endCell) noexcept {

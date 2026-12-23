@@ -95,7 +95,7 @@ bool refreshRigidPlateMultigridValues(const world::voronoiSphere::VoronoiSphereG
 
     RigidPlateMultigridLevel& firstLevel = hierarchyInOut.coarseLevels.front();
     const std::uint32_t firstLevelCount = firstLevel.aggregateCount;
-    std::atomic<bool> hasSingularDiagonal{false};
+    std::atomic<bool> hasRefreshFailure{false};
     detail::dispatchAggregateChunks(
         firstLevelCount, detail::rigidPlateFirstLevelAssemblyThreshold, workQueue,
         [&](std::uint32_t beginAggregate, std::uint32_t endAggregate) noexcept {
@@ -118,15 +118,18 @@ bool refreshRigidPlateMultigridValues(const world::voronoiSphere::VoronoiSphereG
                                 return;
                             }
                         }
+                        // Edge transitioned 0 -> >0 stiffness without a cached sparsity slot; force full rebuild.
+                        hasRefreshFailure.store(true, std::memory_order_relaxed);
                     });
-                if (!detail::finalizeDiagonalBlock3x3(diagonal, firstLevel.inverseDiagonalBlocks[aggregateIndex])) {
-                    hasSingularDiagonal.store(true, std::memory_order_relaxed);
+                if (hasRefreshFailure.load(std::memory_order_relaxed) ||
+                    !detail::finalizeDiagonalBlock3x3(diagonal, firstLevel.inverseDiagonalBlocks[aggregateIndex])) {
+                    hasRefreshFailure.store(true, std::memory_order_relaxed);
                     return;
                 }
                 firstLevel.diagonalBlocks[aggregateIndex] = diagonal;
             }
         });
-    if (hasSingularDiagonal.load(std::memory_order_relaxed)) {
+    if (hasRefreshFailure.load(std::memory_order_relaxed)) {
         hierarchyInOut.isValid = false;
         return false;
     }
@@ -173,7 +176,11 @@ bool tryPrepareRigidPlateMultigridPreconditioner(const world::voronoiSphere::Vor
                                                  bool rebuildPreconditionerTopology, MembraneSolverWorkspace& workspace,
                                                  core::WorkQueue* workQueue) {
     workspace.useRigidPlateMultigrid = false;
+    if (rebuildPreconditionerTopology) {
+        workspace.rigidPlateMultigridHierarchy.reset();
+    }
     if (!enableRigidPlateCoarsePreconditioner || grid.subdivisionLevel < 5U || grid.edges.empty()) {
+        workspace.rigidPlateMultigridHierarchy.reset();
         return false;
     }
     const std::size_t edgeCount = grid.edges.size();
@@ -203,6 +210,7 @@ bool tryPrepareRigidPlateMultigridPreconditioner(const world::voronoiSphere::Vor
         }
     }
     if (!activateRigidMultigrid) {
+        workspace.rigidPlateMultigridHierarchy.reset();
         return false;
     }
 

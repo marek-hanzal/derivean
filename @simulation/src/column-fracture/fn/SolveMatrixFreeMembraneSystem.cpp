@@ -55,6 +55,12 @@ MembraneSolveReport solveMatrixFreeMembraneEquilibrium(
         });
     const double rightHandNormSquared = detail::sumChunkReductions(workspace.chunkResidualSums);
     if (!(rightHandNormSquared > 1.0e-30)) {
+        if (rebuildPreconditionerTopology) {
+            workspace.hasValidMultigridHierarchy = false;
+            workspace.coarseSpace.reset();
+            workspace.rigidPlateMultigridHierarchy.reset();
+            workspace.useRigidPlateMultigrid = false;
+        }
         std::fill(workspace.displacementMeters.begin(), workspace.displacementMeters.end(), core::Vector3Double{});
         return MembraneSolveReport{.iterations = 0U, .relativeResidual = 0.0};
     }

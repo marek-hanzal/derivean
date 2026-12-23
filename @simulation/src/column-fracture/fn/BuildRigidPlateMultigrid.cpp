@@ -69,9 +69,10 @@ void packSortedBlockRows(std::uint32_t aggregateCount, std::vector<std::vector<C
                                 return;
                             }
                         }
-                        SymmetricBlock3x3Double offBlock{};
-                        detail::accumulateOuterProduct3x3(offBlock, selfLever, neighborLever, stiffness);
-                        row.push_back(CoarseBlockEntry{.neighborAggregate = neighborAggregate, .block = offBlock});
+                        SymmetricBlock3x3Double offDiagonalBlock{};
+                        detail::accumulateOuterProduct3x3(offDiagonalBlock, selfLever, neighborLever, stiffness);
+                        row.push_back(
+                            CoarseBlockEntry{.neighborAggregate = neighborAggregate, .block = offDiagonalBlock});
                     });
                 if (!detail::finalizeDiagonalBlock3x3(diagonal, firstLevelOut.inverseDiagonalBlocks[aggregateIndex])) {
                     hasSingularDiagonal.store(true, std::memory_order_relaxed);

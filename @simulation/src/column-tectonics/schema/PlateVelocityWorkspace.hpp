@@ -68,7 +68,8 @@ struct PlateVelocityWorkspace {
     std::vector<double> chunkMaximumFluxRate;
 
     // Per-edge safeguarded Aitken/secant relaxation history on log(eta_eff) (Aitken 1926): isolates flip-flopping
-    // yield-cliff edges (damped secant w in [0.25, 0.75]) from smoothly decaying fault modes (bounded w in [0.5, 2.2]).
+    // yield-cliff edges (damped secant w in [0.25, 0.55]) from smoothly decaying fault modes (bounded w in
+    // [0.50, 1.65]).
     std::vector<double> edgePreviousResidualLog;
     std::vector<double> edgePreviousStepLog;
 };

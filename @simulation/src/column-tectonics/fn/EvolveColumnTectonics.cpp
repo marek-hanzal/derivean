@@ -64,7 +64,7 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
 
     // Refresh coupled plate velocity & isostasy whenever a step would advect crust across > 0.85 cell widths
     // (CFL_vel < 1 linearized Kaus free-surface monotonicity bound; TVD crustal advection independently substeps at
-    // crustalAdvectionCflNumber = 0.25 inside each coupled subcycle, and even-split slicing avoids tiny tail solves).
+    // crustalAdvectionCflNumber = 0.22 inside each coupled subcycle, and even-split slicing avoids tiny tail solves).
     constexpr double maximumVelocityRefreshFluxDisplacement = 0.85;
     const std::uint32_t minimumStabilizedSubcycles =
         static_cast<std::uint32_t>(std::max(1.0, std::ceil(durationSeconds / maximumKausStabilizationDurationSeconds)));

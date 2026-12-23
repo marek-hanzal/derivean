@@ -1,7 +1,8 @@
 // Cohesive Batch D geodynamics unit verification suite covering mantle channel scaling, multigrid cache & zero-RHS
 // replay determinism, conservative transport, resolution-independent spherical flexure, direct trench stencil
-// conservation, scale-free planetary hydration, shallow-shell membrane admittance, and thin-viscous-sheet tectonics,
-// sub-Moho Dirichlet geotherm, Kaus subcycle L-stability, magmatism, and continuous spreading invariants (1079 lines).
+// conservation, scale-free planetary hydration, shallow-shell membrane admittance, thin-viscous-sheet tectonics,
+// sub-Moho Dirichlet geotherm, Kaus subcycle L-stability, magmatism, continuous spreading, and 3-DOF rigid-plate AMG
+// convergence, refresh fallback, and cache-isolation replay invariants (1320 lines).
 #include "SimulationTestSupport.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -1200,6 +1201,108 @@ void runRigidPlateMultigridAuditChecks(int& failures, core::WorkQueue& workQueue
         refreshReportParallel.relativeResidual <= 2.0e-4 && refreshReportParallel.iterations <= 60U &&
             refreshParityExact,
         "3-DOF rigid-plate AMG in-place value refresh converges <= 2e-4 with exact 1T == 4T parity");
+
+    // 6d. Cross-run / mode-toggle / zero-RHS cache isolation: a shared workspace transitioning fractured A -> intact
+    //     (rebuildTopology=true) -> fractured B (rebuildTopology=false) AND fractured A -> zero-RHS
+    //     (rebuildTopology=true) -> fractured B (rebuildPreconditioner=false, rebuildTopology=false) must match a cold
+    //     workspace solving fractured B bit-for-bit.
+    std::vector<double> secondFaultStiffness(edgeCount, 1.0e18);
+    std::vector<double> secondFaultDamage(edgeCount, 0.0);
+    for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
+        const auto& edge = grid->edges[edgeIndex];
+        const auto& firstDirection = grid->cellDirections[edge.firstCellIndex];
+        const auto& secondDirection = grid->cellDirections[edge.secondCellIndex];
+        const double midpointX = 0.5 * (firstDirection.coordinateX + secondDirection.coordinateX);
+        const double midpointY = 0.5 * (firstDirection.coordinateY + secondDirection.coordinateY);
+        if (std::abs(midpointY) < 0.14 || std::abs(midpointX - 0.4 * midpointY) < 0.12) {
+            secondFaultStiffness[edgeIndex] = 1.0e15;
+            secondFaultDamage[edgeIndex] = 0.85;
+        }
+    }
+    std::vector<core::Vector3Double> freshRightHandSide(cellCount);
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const auto& direction = grid->cellDirections[cellIndex];
+        const auto& east = grid->cellEastTangents[cellIndex];
+        const auto& north = grid->cellNorthTangents[cellIndex];
+        freshRightHandSide[cellIndex] =
+            core::addVectors(core::scaleVector(east, 1.0e14 * (direction.coordinateY - 0.3 * direction.coordinateX)),
+                             core::scaleVector(north, 1.0e14 * (direction.coordinateZ + 0.5 * direction.coordinateY)));
+    }
+    columnFracture::MembraneSolverWorkspace coldWorkspaceSecond{};
+    coldWorkspaceSecond.ensureGeometry(*grid);
+    coldWorkspaceSecond.rightHandSideNewtons = freshRightHandSide;
+    coldWorkspaceSecond.displacementMeters.assign(cellCount, core::Vector3Double{});
+    const auto coldReportSecond = columnFracture::solveMatrixFreeMembraneEquilibrium(
+        *grid, cellBasalStiffness, secondFaultStiffness, coldWorkspaceSecond, 120U, 2.0e-4, &workQueue,
+        secondFaultDamage, true, true, true);
+
+    columnFracture::MembraneSolverWorkspace reusedWorkspace{};
+    reusedWorkspace.ensureGeometry(*grid);
+    reusedWorkspace.rightHandSideNewtons = freshRightHandSide;
+    reusedWorkspace.displacementMeters.assign(cellCount, core::Vector3Double{});
+    (void)columnFracture::solveMatrixFreeMembraneEquilibrium(*grid, cellBasalStiffness, edgeStiffness, reusedWorkspace,
+                                                             120U, 2.0e-4, &workQueue, edgeDamage, true, true, true);
+    reusedWorkspace.rightHandSideNewtons = freshRightHandSide;
+    reusedWorkspace.displacementMeters.assign(cellCount, core::Vector3Double{});
+    (void)columnFracture::solveMatrixFreeMembraneEquilibrium(*grid, cellBasalStiffness, uniformStiffness,
+                                                             reusedWorkspace, 120U, 2.0e-4, &workQueue, zeroDamage,
+                                                             true, true, true);
+    reusedWorkspace.rightHandSideNewtons = freshRightHandSide;
+    reusedWorkspace.displacementMeters.assign(cellCount, core::Vector3Double{});
+    const auto modeToggleReportSecond = columnFracture::solveMatrixFreeMembraneEquilibrium(
+        *grid, cellBasalStiffness, secondFaultStiffness, reusedWorkspace, 120U, 2.0e-4, &workQueue, secondFaultDamage,
+        true, true, false);
+    const bool modeToggleExact =
+        (modeToggleReportSecond.iterations == coldReportSecond.iterations) &&
+        (std::memcmp(reusedWorkspace.displacementMeters.data(), coldWorkspaceSecond.displacementMeters.data(),
+                     static_cast<std::size_t>(cellCount) * sizeof(core::Vector3Double)) == 0);
+    requireSimulationCondition(
+        failures, modeToggleExact,
+        "Rigid-plate AMG resets stale hierarchy on mode toggle to match cold replay bit-for-bit");
+
+    reusedWorkspace.rightHandSideNewtons.assign(cellCount, core::Vector3Double{});
+    reusedWorkspace.displacementMeters.assign(cellCount, core::Vector3Double{});
+    (void)columnFracture::solveMatrixFreeMembraneEquilibrium(*grid, cellBasalStiffness, edgeStiffness, reusedWorkspace,
+                                                             120U, 2.0e-4, &workQueue, edgeDamage, true, true, true);
+    reusedWorkspace.rightHandSideNewtons = freshRightHandSide;
+    reusedWorkspace.displacementMeters.assign(cellCount, core::Vector3Double{});
+    const auto postZeroRightHandSideReport = columnFracture::solveMatrixFreeMembraneEquilibrium(
+        *grid, cellBasalStiffness, secondFaultStiffness, reusedWorkspace, 120U, 2.0e-4, &workQueue, secondFaultDamage,
+        true, false, false);
+    const bool postZeroRightHandSideExact =
+        (postZeroRightHandSideReport.iterations == coldReportSecond.iterations) &&
+        (std::memcmp(reusedWorkspace.displacementMeters.data(), coldWorkspaceSecond.displacementMeters.data(),
+                     static_cast<std::size_t>(cellCount) * sizeof(core::Vector3Double)) == 0);
+    requireSimulationCondition(failures, postZeroRightHandSideExact,
+                               "Rigid-plate AMG resets stale hierarchy on zero-RHS rebuild to match cold replay");
+
+    // 6e. Sparsity-slot growth (0 -> >0 stiffness on an inter-aggregate boundary edge during in-place refresh)
+    //     triggers automatic full rebuild fallback and matches a cold solve bit-for-bit.
+    std::vector<double> zeroedBandStiffness = secondFaultStiffness;
+    for (std::size_t edgeIndex = 0U; edgeIndex < edgeCount; ++edgeIndex) {
+        if (secondFaultDamage[edgeIndex] >= 0.35) {
+            zeroedBandStiffness[edgeIndex] = 0.0;
+        }
+    }
+    columnFracture::MembraneSolverWorkspace sparsityWorkspace{};
+    sparsityWorkspace.ensureGeometry(*grid);
+    sparsityWorkspace.rightHandSideNewtons = freshRightHandSide;
+    sparsityWorkspace.displacementMeters.assign(cellCount, core::Vector3Double{});
+    (void)columnFracture::solveMatrixFreeMembraneEquilibrium(*grid, cellBasalStiffness, zeroedBandStiffness,
+                                                             sparsityWorkspace, 120U, 2.0e-4, &workQueue,
+                                                             secondFaultDamage, true, true, true);
+    sparsityWorkspace.rightHandSideNewtons = std::move(freshRightHandSide);
+    sparsityWorkspace.displacementMeters.assign(cellCount, core::Vector3Double{});
+    const auto recoveredReportSecond = columnFracture::solveMatrixFreeMembraneEquilibrium(
+        *grid, cellBasalStiffness, secondFaultStiffness, sparsityWorkspace, 120U, 2.0e-4, &workQueue, secondFaultDamage,
+        true, true, false);
+    const bool recoveredExact =
+        (recoveredReportSecond.iterations == coldReportSecond.iterations) &&
+        (std::memcmp(sparsityWorkspace.displacementMeters.data(), coldWorkspaceSecond.displacementMeters.data(),
+                     static_cast<std::size_t>(cellCount) * sizeof(core::Vector3Double)) == 0);
+    requireSimulationCondition(
+        failures, recoveredReportSecond.relativeResidual <= 2.0e-4 && recoveredExact,
+        "In-place refresh detects 0 -> >0 stiffness sparsity growth and rebuilds exact Galerkin");
 }
 
 } // namespace

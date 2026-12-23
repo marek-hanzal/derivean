@@ -96,6 +96,10 @@ void initializePlateVelocitySystem(const world::voronoiSphere::VoronoiSphereGrid
     workspace.edgePreviousResidualLog.assign(edgeCount, 0.0);
     workspace.edgePreviousStepLog.assign(edgeCount, 0.0);
     workspace.previousPicardVelocity.assign(cellCount, core::Vector3Double{});
+    workspace.membraneWorkspace.hasValidMultigridHierarchy = false;
+    workspace.membraneWorkspace.coarseSpace.reset();
+    workspace.membraneWorkspace.rigidPlateMultigridHierarchy.reset();
+    workspace.membraneWorkspace.useRigidPlateMultigrid = false;
 
     if (hasCommittedPlateVelocity) {
         // Seed pass-0 effective viscosity directly on the committed step's yield surface so the warm-started

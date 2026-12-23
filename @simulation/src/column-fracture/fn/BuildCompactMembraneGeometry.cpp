@@ -124,6 +124,10 @@ void MembraneSolverWorkspace::initializeGeometry(const world::voronoiSphere::Vor
     chunkResidualSums.assign(chunkCount, 0.0);
     chunkRhoSums.assign(chunkCount, 0.0);
     chunkMaximumAbsoluteResidual.assign(chunkCount, 0.0);
+    hasValidMultigridHierarchy = false;
+    coarseSpace.reset();
+    rigidPlateMultigridHierarchy.reset();
+    useRigidPlateMultigrid = false;
 }
 
 } // namespace derivean::simulation::columnFracture
