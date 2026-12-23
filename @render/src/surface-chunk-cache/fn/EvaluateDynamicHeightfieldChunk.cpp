@@ -129,6 +129,8 @@ void bakeDynamicContinuousHeightfieldFromBase(CachedSurfaceChunkGeometry& output
     output.gapWords.clear();
     output.wallWords.clear();
     output.waterSurfaceWords.clear();
+    output.waterVoxelRoofWords.clear();
+    output.waterWallWords.clear();
     output.roofKind = SurfaceChunkRoofKind::Heightfield;
     output.bakedMagmaCrustEpoch = 0U;
     output.bakedWithNonBlockingFallback = false;

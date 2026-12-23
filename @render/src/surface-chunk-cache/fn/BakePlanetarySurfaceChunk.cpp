@@ -9,6 +9,7 @@
 #include "surface-chunk-cache/fn/BakeContinuousHeightfieldChunk.hpp"
 #include "surface-chunk-cache/fn/BakeSurfaceChunkGeometry.hpp"
 #include "surface-chunk-cache/fn/BuildTranslucentWaterChunkOverlay.hpp"
+#include "surface-chunk-cache/fn/BuildVoxelWaterChunkGeometry.hpp"
 #include "surface-chunk-cache/fn/CheckHighSpeedSurfaceFlight.hpp"
 #include "surface-chunk-cache/fn/EvaluateChunkMagmaCrust.hpp"
 #include "surface-chunk-cache/fn/PlanSurfaceChunkSampling.hpp"
@@ -90,8 +91,8 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
             activeUniformCell =
                 resolveOpaquePassSolidCellForTranslucentWater(*uniformCell, uniformElevationMeters, waterSample, true);
             bakeUniformSurfaceChunk(output, chunk, activeUniformCell);
-            bakeUniformWaterSurfaceChunkWords(output.waterSurfaceWords, chunk, waterSample.liquidWaterElevationMeters,
-                                              activeUniformCell.surfaceTemperatureKelvin, waterSample.waterDepthMeters);
+            bakeUniformVoxelWaterChunkWords(output.waterVoxelRoofWords, output.waterWallWords, chunk, activeUniformCell,
+                                            waterSample);
         } else {
             bakeUniformSurfaceChunk(output, chunk, activeUniformCell);
         }
@@ -149,6 +150,8 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
 
     SampledChunkCells cells{};
     thread_local TranslucentWaterChunkGrid waterGrid{};
+    thread_local VoxelWaterChunkSamples voxelWaterSamples{};
+    voxelWaterSamples.anyWaterSample = false;
     bool initializedWaterGrid = false;
     const auto ensureWaterGridInitialized = [&]() noexcept {
         if (!initializedWaterGrid) {
@@ -163,9 +166,9 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
         TranslucentWaterSample cellWaterSample{};
         cells[cellIndex] = readSurfaceCell(glm::dvec2{static_cast<double>(column), static_cast<double>(row)} + 0.5,
                                            separateTranslucentWater ? &cellWaterSample : nullptr);
-        if (separateTranslucentWater && cellWaterSample.hasWater) {
-            ensureWaterGridInitialized();
-            recordTranslucentWaterInteriorCellPresence(waterGrid, row, column, cellWaterSample);
+        if (separateTranslucentWater) {
+            recordVoxelWaterInteriorCellSample(voxelWaterSamples, waterGrid, initializedWaterGrid, cellIndex, row,
+                                               column, cellWaterSample);
         }
     }
 
@@ -204,16 +207,18 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
             const glm::ivec2 corner = descriptor.startVertex + offset * descriptor.tangentDirection;
             const glm::dvec2 center = glm::dvec2(corner) + (0.5 * width) * glm::dvec2(descriptor.tangentDirection +
                                                                                       descriptor.outwardDirection);
-            return readSurfaceCell(center);
+            TranslucentWaterSample borderWaterSample{};
+            const SampledSurfaceCell neighborCell =
+                readSurfaceCell(center, separateTranslucentWater ? &borderWaterSample : nullptr);
+            if (separateTranslucentWater) {
+                recordVoxelWaterBorderCellSample(voxelWaterSamples, descriptor.sideBit, offset, width,
+                                                 borderWaterSample);
+            }
+            return neighborCell;
         });
 
-    if (initializedWaterGrid) {
-        lowerSeaIceBoundaryMixedChunkCorners(continuousGrid, waterGrid);
-    }
-    bakeSampledSurfaceChunk(output, chunk, cells, borderLines, radiusMeters, {}, &continuousGrid);
-    if (initializedWaterGrid) {
-        bakeWaterSurfaceChunkWords(output.waterSurfaceWords, chunk, waterGrid);
-    }
+    finalizeFinestChunkWithVoxelWater(output, chunk, cells, borderLines, continuousGrid, waterGrid,
+                                      initializedWaterGrid, separateTranslucentWater, voxelWaterSamples, radiusMeters);
     if (bordersContinuousHeightfield) {
         for (const auto& descriptor : surfaceBorderSideDescriptors) {
             if (surfaceBorderSideIsOwned(edgeFlags, descriptor.sideBit) && (edgeFlags & descriptor.sideBit) != 0U) {

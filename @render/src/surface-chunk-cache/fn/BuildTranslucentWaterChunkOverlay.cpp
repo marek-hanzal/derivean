@@ -10,16 +10,6 @@
 namespace derivean::render::world {
 namespace {
 
-template <std::size_t elementCount>
-void appendPackedQuadWords(std::vector<glm::vec4>& destination, const std::array<float, elementCount>& values,
-                           std::size_t wordCount) {
-    for (std::size_t wordIndex = 0U; wordIndex < wordCount; ++wordIndex) {
-        const std::size_t baseIndex = wordIndex * 4U;
-        destination.emplace_back(values[baseIndex], values[baseIndex + 1U], values[baseIndex + 2U],
-                                 values[baseIndex + 3U]);
-    }
-}
-
 [[nodiscard]] bool hasWetNeighborInPaddedRing(const TranslucentWaterChunkGrid& waterGrid, std::size_t paddedRow,
                                               std::size_t paddedColumn) noexcept {
     for (std::size_t neighborRow = paddedRow - 1U; neighborRow <= paddedRow + 1U; ++neighborRow) {
@@ -32,6 +22,41 @@ void appendPackedQuadWords(std::vector<glm::vec4>& destination, const std::array
     return false;
 }
 
+void evaluateContinuousWaterVertexShelter(const TranslucentWaterChunkGrid& waterGrid, std::size_t paddedRow,
+                                          std::size_t paddedColumn, float& shorelineContactOcclusionOut,
+                                          float& localWaveExposureOut) noexcept {
+    int blockingCardinalCount = 0, blockingDiagonalCount = 0;
+    int elevatedSolidCardinalCount = 0, elevatedSolidDiagonalCount = 0;
+    for (int deltaRow = -1; deltaRow <= 1; ++deltaRow) {
+        for (int deltaColumn = -1; deltaColumn <= 1; ++deltaColumn) {
+            if (deltaRow == 0 && deltaColumn == 0) {
+                continue;
+            }
+            const std::size_t neighborIndex =
+                static_cast<std::size_t>(static_cast<int>(paddedRow) + deltaRow) * heightfieldPaddedVerticesPerSide +
+                static_cast<std::size_t>(static_cast<int>(paddedColumn) + deltaColumn);
+            const bool isBlockingObstacle =
+                waterGrid.cornerHasWater[neighborIndex] == 0U || waterGrid.cornerSeaIceClass[neighborIndex] == 2U;
+            const bool isElevatedSolid = waterGrid.cornerSolidAboveWater[neighborIndex] != 0U;
+            const bool isCardinal = (deltaRow == 0 || deltaColumn == 0);
+            blockingCardinalCount += (isBlockingObstacle && isCardinal) ? 1 : 0;
+            blockingDiagonalCount += (isBlockingObstacle && !isCardinal) ? 1 : 0;
+            elevatedSolidCardinalCount += (isElevatedSolid && isCardinal) ? 1 : 0;
+            elevatedSolidDiagonalCount += (isElevatedSolid && !isCardinal) ? 1 : 0;
+        }
+    }
+    shorelineContactOcclusionOut = std::min(0.14f * static_cast<float>(elevatedSolidCardinalCount) +
+                                                0.06f * static_cast<float>(elevatedSolidDiagonalCount),
+                                            0.65f);
+    localWaveExposureOut =
+        blockingCardinalCount >= 3
+            ? 0.0f
+            : (blockingCardinalCount == 2 ? 0.25f
+                                          : std::clamp((blockingCardinalCount == 1 ? 0.65f : 1.0f) -
+                                                           0.05f * static_cast<float>(blockingDiagonalCount),
+                                                       0.0f, 1.0f));
+}
+
 } // namespace
 
 void recordTranslucentWaterGridSample(TranslucentWaterChunkGrid& gridInOut, std::size_t paddedRow,
@@ -39,6 +64,8 @@ void recordTranslucentWaterGridSample(TranslucentWaterChunkGrid& gridInOut, std:
     const std::size_t paddedIndex = paddedRow * heightfieldPaddedVerticesPerSide + paddedColumn;
     const bool interiorVertex = paddedRow >= 1U && paddedRow <= heightfieldVerticesPerSide && paddedColumn >= 1U &&
                                 paddedColumn <= heightfieldVerticesPerSide;
+    const bool isFloatingIce =
+        waterSample.hasWater && waterSample.effectiveSeaIceBlend >= floatingSeaIceOpaquePassThreshold;
     if (waterSample.hasWater) {
         gridInOut.cornerHasWater[paddedIndex] = 1U;
         gridInOut.cornerHasKnownWaterElevation[paddedIndex] = 1U;
@@ -48,16 +75,17 @@ void recordTranslucentWaterGridSample(TranslucentWaterChunkGrid& gridInOut, std:
         ++gridInOut.wetElevationSampleCount;
         if (interiorVertex) {
             gridInOut.anyInteriorWater = true;
-            gridInOut.wetTemperatureSumKelvin += static_cast<double>(waterSample.waterTemperatureKelvin);
-            ++gridInOut.wetTemperatureSampleCount;
         }
     } else if (waterSample.hasNearbyWaterSurface) {
         gridInOut.cornerHasKnownWaterElevation[paddedIndex] = 1U;
         gridInOut.waterSurfaceElevationsMeters[paddedIndex] =
             static_cast<float>(waterSample.liquidWaterElevationMeters);
     }
+    if (isFloatingIce || (!waterSample.hasWater &&
+                          waterSample.solidBedElevationMeters > waterSample.liquidWaterElevationMeters + 0.15)) {
+        gridInOut.cornerSolidAboveWater[paddedIndex] = 1U;
+    }
     if (waterSample.inSeaIceZone) {
-        const bool isFloatingIce = waterSample.effectiveSeaIceBlend >= floatingSeaIceOpaquePassThreshold;
         gridInOut.cornerSeaIceClass[paddedIndex] = isFloatingIce ? 2U : 1U;
         if (isFloatingIce) {
             gridInOut.anySeaIceCorner = true;
@@ -66,7 +94,6 @@ void recordTranslucentWaterGridSample(TranslucentWaterChunkGrid& gridInOut, std:
     if (interiorVertex) {
         const std::size_t vertexIndex = (paddedRow - 1U) * heightfieldVerticesPerSide + (paddedColumn - 1U);
         gridInOut.breakingFoamFractions[vertexIndex] = waterSample.hasWater ? waterSample.breakingFoamFraction : 0.0f;
-        gridInOut.waterTemperaturesKelvin[vertexIndex] = waterSample.waterTemperatureKelvin;
         gridInOut.opticalDepthHintsMeters[vertexIndex] =
             waterSample.hasWater ? static_cast<float>(std::max(0.0, waterSample.waterDepthMeters)) : 0.0f;
     }
@@ -81,8 +108,6 @@ void recordTranslucentWaterInteriorCellPresence(TranslucentWaterChunkGrid& gridI
     gridInOut.anyInteriorWater = true;
     gridInOut.wetElevationSumMeters += waterSample.liquidWaterElevationMeters;
     ++gridInOut.wetElevationSampleCount;
-    gridInOut.wetTemperatureSumKelvin += static_cast<double>(waterSample.waterTemperatureKelvin);
-    ++gridInOut.wetTemperatureSampleCount;
     for (std::size_t rowOffset = 0U; rowOffset <= 1U; ++rowOffset) {
         for (std::size_t columnOffset = 0U; columnOffset <= 1U; ++columnOffset) {
             const std::size_t vertexIndex =
@@ -92,13 +117,11 @@ void recordTranslucentWaterInteriorCellPresence(TranslucentWaterChunkGrid& gridI
     }
 }
 
-void bakeWaterSurfaceChunkWords(std::vector<glm::vec4>& destinationOut, glm::vec4 chunk,
-                                const TranslucentWaterChunkGrid& waterGrid) {
-    destinationOut.clear();
-    if (!waterGrid.anyInteriorWater) {
-        return;
-    }
-    float fallbackWaterElevationMeters = 0.0f;
+float resolveFinalizedTranslucentWaterElevations(
+    const TranslucentWaterChunkGrid& waterGrid,
+    std::array<float, TranslucentWaterChunkGrid::paddedCornerCount + 3U>& finalizedElevationsOut,
+    float fallbackElevationOverrideMeters, bool hasFallbackElevationOverride) noexcept {
+    float fallbackWaterElevationMeters = hasFallbackElevationOverride ? fallbackElevationOverrideMeters : 0.0f;
     if (waterGrid.wetElevationSampleCount > 0U) {
         fallbackWaterElevationMeters = static_cast<float>(waterGrid.wetElevationSumMeters /
                                                           static_cast<double>(waterGrid.wetElevationSampleCount));
@@ -116,18 +139,32 @@ void bakeWaterSurfaceChunkWords(std::vector<glm::vec4>& destinationOut, glm::vec
                 static_cast<float>(knownElevationSum / static_cast<double>(knownElevationCount));
         }
     }
-    const float fallbackWaterTemperatureKelvin =
-        waterGrid.wetTemperatureSampleCount > 0U
-            ? static_cast<float>(waterGrid.wetTemperatureSumKelvin /
-                                 static_cast<double>(waterGrid.wetTemperatureSampleCount))
-            : 288.0f;
-
-    std::array<float, TranslucentWaterChunkGrid::paddedCornerCount + 3U> finalElevations{};
+    finalizedElevationsOut.fill(0.0f);
     for (std::size_t index = 0U; index < TranslucentWaterChunkGrid::paddedCornerCount; ++index) {
-        finalElevations[index] = waterGrid.cornerHasKnownWaterElevation[index] != 0U
-                                     ? waterGrid.waterSurfaceElevationsMeters[index]
-                                     : fallbackWaterElevationMeters;
+        finalizedElevationsOut[index] = waterGrid.cornerHasKnownWaterElevation[index] != 0U
+                                            ? waterGrid.waterSurfaceElevationsMeters[index]
+                                            : fallbackWaterElevationMeters;
     }
+    return fallbackWaterElevationMeters;
+}
+
+void appendPackedWaterScalarWords(std::vector<glm::vec4>& destinationOut, const float* scalarValues,
+                                  std::size_t wordCount) {
+    for (std::size_t wordIndex = 0U; wordIndex < wordCount; ++wordIndex) {
+        const std::size_t baseIndex = wordIndex * 4U;
+        destinationOut.emplace_back(scalarValues[baseIndex], scalarValues[baseIndex + 1U], scalarValues[baseIndex + 2U],
+                                    scalarValues[baseIndex + 3U]);
+    }
+}
+
+void bakeWaterSurfaceChunkWords(std::vector<glm::vec4>& destinationOut, glm::vec4 chunk,
+                                const TranslucentWaterChunkGrid& waterGrid) {
+    destinationOut.clear();
+    if (!waterGrid.anyInteriorWater) {
+        return;
+    }
+    std::array<float, TranslucentWaterChunkGrid::paddedCornerCount + 3U> finalElevations{};
+    static_cast<void>(resolveFinalizedTranslucentWaterElevations(waterGrid, finalElevations));
 
     std::array<float, TranslucentWaterChunkGrid::interiorVertexCount + 3U> packedAttributes{};
     for (std::size_t gridRow = 0U; gridRow < heightfieldVerticesPerSide; ++gridRow) {
@@ -141,18 +178,23 @@ void bakeWaterSurfaceChunkWords(std::vector<glm::vec4>& destinationOut, glm::vec
                                    hasWetNeighborInPaddedRing(waterGrid, paddedRow, paddedColumn);
             const float waterPresenceWeight = nearWater ? 1.0f : 0.0f;
             const float breakingFoam = vertexIsWet ? waterGrid.breakingFoamFractions[vertexIndex] : 0.0f;
-            const float temperatureKelvin =
-                vertexIsWet ? waterGrid.waterTemperaturesKelvin[vertexIndex] : fallbackWaterTemperatureKelvin;
+            float shorelineContactOcclusion = 0.0f;
+            float localWaveExposure = 1.0f;
+            if (nearWater) {
+                evaluateContinuousWaterVertexShelter(waterGrid, paddedRow, paddedColumn, shorelineContactOcclusion,
+                                                     localWaveExposure);
+            }
             const float opticalDepthHintMeters = vertexIsWet ? waterGrid.opticalDepthHintsMeters[vertexIndex] : 0.0f;
-            packedAttributes[vertexIndex] = packWaterSurfaceAttributesToSafeFloat(
-                breakingFoam, waterPresenceWeight, temperatureKelvin, opticalDepthHintMeters);
+            packedAttributes[vertexIndex] =
+                packWaterSurfaceAttributesToSafeFloat(breakingFoam, waterPresenceWeight, shorelineContactOcclusion,
+                                                      localWaveExposure, opticalDepthHintMeters);
         }
     }
 
     destinationOut.reserve(waterSurfaceChunkDrawWords);
     destinationOut.push_back(chunk);
-    appendPackedQuadWords(destinationOut, finalElevations, heightfieldPaddedElevationWords);
-    appendPackedQuadWords(destinationOut, packedAttributes, heightfieldVertexAttributeWords);
+    appendPackedWaterScalarWords(destinationOut, finalElevations.data(), heightfieldPaddedElevationWords);
+    appendPackedWaterScalarWords(destinationOut, packedAttributes.data(), heightfieldVertexAttributeWords);
 }
 
 void lowerSeaIceBoundaryMixedChunkCorners(SurfaceChunkContinuousGrid& continuousGridInOut,
@@ -190,24 +232,6 @@ void lowerSeaIceBoundaryMixedChunkCorners(SurfaceChunkContinuousGrid& continuous
             }
         }
     }
-}
-
-void bakeUniformWaterSurfaceChunkWords(std::vector<glm::vec4>& destinationOut, glm::vec4 chunk,
-                                       double liquidWaterElevationMeters, float waterTemperatureKelvin,
-                                       double opticalDepthHintMeters, float breakingFoamFraction) {
-    destinationOut.clear();
-    std::array<float, TranslucentWaterChunkGrid::paddedCornerCount + 3U> uniformElevations{};
-    std::fill_n(uniformElevations.begin(), TranslucentWaterChunkGrid::paddedCornerCount,
-                static_cast<float>(liquidWaterElevationMeters));
-    const float packedAttribute = packWaterSurfaceAttributesToSafeFloat(
-        breakingFoamFraction, 1.0f, waterTemperatureKelvin, static_cast<float>(std::max(0.0, opticalDepthHintMeters)));
-    std::array<float, TranslucentWaterChunkGrid::interiorVertexCount + 3U> uniformAttributes{};
-    std::fill_n(uniformAttributes.begin(), TranslucentWaterChunkGrid::interiorVertexCount, packedAttribute);
-
-    destinationOut.reserve(waterSurfaceChunkDrawWords);
-    destinationOut.push_back(chunk);
-    appendPackedQuadWords(destinationOut, uniformElevations, heightfieldPaddedElevationWords);
-    appendPackedQuadWords(destinationOut, uniformAttributes, heightfieldVertexAttributeWords);
 }
 
 } // namespace derivean::render::world

@@ -41,6 +41,9 @@ void appendBakedChunkToRegionalBatch(RegionalSurfaceGeometry& geometry, const Ca
     }
     appendRegionalSurfaceRecords(geometry.gapScratch, baked.gapWords);
     appendRegionalSurfaceRecords(geometry.wallScratch, baked.wallWords);
+    appendRegionalSurfaceRecords(geometry.waterSurfaceScratch, baked.waterSurfaceWords);
+    appendRegionalSurfaceRecords(geometry.waterVoxelRoofScratch, baked.waterVoxelRoofWords);
+    appendRegionalSurfaceRecords(geometry.waterWallScratch, baked.waterWallWords);
 }
 
 } // namespace
@@ -103,9 +106,17 @@ void finalizeRegionalSurfaceGeometry(RegionalSurfaceGeometry& geometry, PlanetSu
     uniforms.gapOffset = appendRegionalSurfaceRecords(geometry.drawWords, geometry.gapScratch);
     uniforms.regionalGeometry.x = appendRegionalSurfaceRecords(geometry.drawWords, geometry.wallScratch);
     static_cast<void>(appendRegionalSurfaceRecords(geometry.drawWords, geometry.farWallScratch));
+    static_cast<void>(appendRegionalSurfaceRecords(geometry.drawWords, geometry.waterSurfaceScratch));
+    static_cast<void>(appendRegionalSurfaceRecords(geometry.drawWords, geometry.waterVoxelRoofScratch));
+    static_cast<void>(appendRegionalSurfaceRecords(geometry.drawWords, geometry.waterWallScratch));
     geometry.gapCount = static_cast<std::uint32_t>(geometry.gapScratch.size() / surfaceGapDrawWords);
     geometry.wallCount = static_cast<std::uint32_t>((geometry.wallScratch.size() + geometry.farWallScratch.size()) /
                                                     surfaceWallDrawWords);
+    geometry.waterSurfaceChunkCount =
+        static_cast<std::uint32_t>(geometry.waterSurfaceScratch.size() / waterSurfaceChunkDrawWords);
+    geometry.waterVoxelRoofChunkCount =
+        static_cast<std::uint32_t>(geometry.waterVoxelRoofScratch.size() / waterVoxelRoofChunkDrawWords);
+    geometry.waterWallCount = static_cast<std::uint32_t>(geometry.waterWallScratch.size() / waterWallDrawWords);
 }
 
 void buildRegionalSurfaceGeometry(RegionalSurfaceGeometry& geometry, PlanetSurfaceUniforms& uniforms,

@@ -66,7 +66,8 @@ bool surfaceBorderSideIsOwned(unsigned edgeFlags, unsigned sideBit) noexcept {
 void updateEstimatedSurfaceChunkBytes(CachedSurfaceChunkGeometry& output) noexcept {
     const std::size_t vectorWords = output.mixedRoofWords.capacity() + output.heightfieldRoofWords.capacity() +
                                     output.gapWords.capacity() + output.wallWords.capacity() +
-                                    output.waterSurfaceWords.capacity();
+                                    output.waterSurfaceWords.capacity() + output.waterVoxelRoofWords.capacity() +
+                                    output.waterWallWords.capacity();
     output.estimatedBytes = sizeof(CachedSurfaceChunkGeometry) + vectorWords * sizeof(glm::vec4);
 }
 
@@ -76,6 +77,8 @@ void bakeUniformSurfaceChunk(CachedSurfaceChunkGeometry& output, glm::vec4 chunk
     output.gapWords.clear();
     output.wallWords.clear();
     output.waterSurfaceWords.clear();
+    output.waterVoxelRoofWords.clear();
+    output.waterWallWords.clear();
     output.bakedWithNonBlockingFallback = false;
     const bool joinsFinerRoof = (static_cast<unsigned>(chunk.w) >> 4U) != 0U;
     output.roofKind = joinsFinerRoof ? SurfaceChunkRoofKind::Transition : SurfaceChunkRoofKind::Uniform;
@@ -104,6 +107,8 @@ void bakeSampledSurfaceChunk(CachedSurfaceChunkGeometry& output, glm::vec4 chunk
     output.gapWords.clear();
     output.wallWords.clear();
     output.waterSurfaceWords.clear();
+    output.waterVoxelRoofWords.clear();
+    output.waterWallWords.clear();
 
     const auto& firstCell = cells.front();
     const float firstPackedAlbedo = firstCell.packedMatteAlbedo != 0.0f
