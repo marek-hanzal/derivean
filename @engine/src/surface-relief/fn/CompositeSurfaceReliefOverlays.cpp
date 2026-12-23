@@ -3,6 +3,7 @@
 #include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
+#include "surface-relief/fn/CompositeWaterFlowSeaIceOverlay.hpp"
 #include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
@@ -123,10 +124,10 @@ void compositeSurfaceReliefOverlays(const SurfaceRelief& relief, glm::dvec3 surf
         double flowBlendWeight = 0.0;
         glm::vec3 flowPatchAlbedo{0.0f};
         float crustActivityWeight = 0.0f;
-        if (sampleLocalSurfaceFlowOverlay(*relief.localFlow, surfaceDirection, elevationMetersInOut,
-                                          sampleInOut.surfaceTemperatureKelvin, sampleInOut.matteAlbedoRgb,
-                                          blendedElevation, blendedTemperature, blendedAlbedo, 0.25,
-                                          usePhotometricAreaAverage, &flowBlendWeight, &flowPatchAlbedo)) {
+        if (sampleLocalSurfaceFlowOverlayWithSeaIce(
+                *relief.localFlow, sampleInOut.oceanSurfaceDecomposition, surfaceDirection, elevationMetersInOut,
+                sampleInOut.surfaceTemperatureKelvin, sampleInOut.matteAlbedoRgb, blendedElevation, blendedTemperature,
+                blendedAlbedo, 0.25, usePhotometricAreaAverage, &flowBlendWeight, &flowPatchAlbedo)) {
             elevationMetersInOut = blendedElevation;
             sampleInOut.column = makeSurfaceVoxelColumn(elevationMetersInOut);
             sampleInOut.surfaceTemperatureKelvin = blendedTemperature;

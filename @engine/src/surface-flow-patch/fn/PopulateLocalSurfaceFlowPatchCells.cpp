@@ -3,9 +3,11 @@
 #include "matter/fn/MaterialTotals.hpp"
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
 #include "surface-flow-patch/fn/AdvanceSurfaceFlowMomentumOperators.hpp"
+#include "surface-flow-patch/fn/BuildSeawaterFlowMixture.hpp"
 #include "surface-flow-patch/fn/InterpolateAuthoritativeFlowColumn.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowTileFrame.hpp"
 #include "surface-flow/constant/SurfaceFlowConstants.hpp"
+#include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -16,6 +18,7 @@
 namespace derivean::engine::surfaceFlowPatch {
 
 void resetPatchToInactive(LocalSurfaceFlowPatch& patch) noexcept {
+    patch.fluidKind = surfaceExplorer::SurfaceFlowFluidKind::Magma;
     patch.hasActiveMobileFlow = false;
     patch.hasActiveNeighborhoodFlow = false;
     patch.neighborhoodFluidProbeCompleted = false;
@@ -42,6 +45,7 @@ void resetPatchToInactive(LocalSurfaceFlowPatch& patch) noexcept {
     patch.cellInitialSkinTemperaturesKelvin.clear();
     patch.cellInitialBulkTemperaturesKelvin.clear();
     patch.cellOpenBoundaryMask.clear();
+    patch.cellSubmergedAbyssalDepthsMeters.clear();
     patch.state = {};
     patch.cumulativeLedger = {};
     patch.neighborhoodBaseOverlay = {};
@@ -73,6 +77,7 @@ bool populateInitialLocalSurfaceFlowPatchCells(
     patch.cellInitialSkinTemperaturesKelvin.resize(cellCount);
     patch.cellInitialBulkTemperaturesKelvin.resize(cellCount);
     patch.cellOpenBoundaryMask.assign(cellCount, 0U);
+    patch.cellSubmergedAbyssalDepthsMeters.assign(cellCount, 0.0);
     patch.state.cells.resize(cellCount);
     patch.state.edgeUnitDischargesSquareMetersPerSecond.assign(patch.sharedGraph->edges.size(), 0.0);
 
@@ -81,8 +86,15 @@ bool populateInitialLocalSurfaceFlowPatchCells(
     double maximumMobileDepth = 0.0;
     double maximumLiquidFraction = 0.0;
     std::uint32_t wetCellCount = 0U;
+    std::uint32_t wetWaterCellCount = 0U;
+    bool anyWetWaterCell = false;
+    bool anyWetMagmaCell = false;
+    std::vector<std::uint8_t> cellIsWetWater(cellCount, 0U);
     world::CompensatedSum gravitySum{};
     world::CompensatedSum availableLiquidDepthSum{};
+    world::CompensatedSum waterTemperatureSum{};
+    world::CompensatedSum waterEmissivitySum{};
+    world::CompensatedSum waterAlbedoSum{};
 
     for (std::uint32_t row = 0U; row < side; ++row) {
         const double localSouth = (static_cast<double>(row) + 0.5) * spacing - halfExtentMeters;
@@ -102,16 +114,21 @@ bool populateInitialLocalSurfaceFlowPatchCells(
                 resetPatchToInactive(patch);
                 return false;
             }
+            surfaceExplorer::OceanAndSeaIceSurfaceDecomposition oceanDecomposition{};
             applyAuthoritativeElevationAndCascadeMeltToFlowColumn(
-                authoritativeElevation, direction, authoritativeElevationHint, interpolated, &planetSnapshot);
+                authoritativeElevation, direction, authoritativeElevationHint, interpolated, &planetSnapshot,
+                interpolated.fluidKind == surfaceExplorer::SurfaceFlowFluidKind::Water ? &oceanDecomposition : nullptr);
             const InitialMobileLayerSample mobileLayer = evaluateInitialMobileLayerSample(interpolated);
+            const bool isWaterColumn = interpolated.fluidKind == surfaceExplorer::SurfaceFlowFluidKind::Water;
             const bool isWetCell =
                 mobileLayer.mobileDepthMeters > simulation::surfaceFlow::defaultWettingThresholdMeters;
             const double bedElevation = interpolated.elevationMeters - mobileLayer.mobileDepthMeters;
             const double initialSkinTemperatureKelvin =
                 (std::isfinite(interpolated.surfaceSkinTemperatureKelvin) &&
                  interpolated.surfaceSkinTemperatureKelvin > 0.0)
-                    ? std::clamp(interpolated.surfaceSkinTemperatureKelvin, 1.0, mobileLayer.temperatureKelvin)
+                    ? ((isWetCell && !isWaterColumn)
+                           ? std::clamp(interpolated.surfaceSkinTemperatureKelvin, 1.0, mobileLayer.temperatureKelvin)
+                           : interpolated.surfaceSkinTemperatureKelvin)
                     : mobileLayer.temperatureKelvin;
             // Dry solid-rock cells on partially molten locked-mush crust must initialize at their authoritative
             // cold surface skin temperature (not deep subsurface mantle temperature) so dry tiles never ignite.
@@ -129,7 +146,20 @@ bool populateInitialLocalSurfaceFlowPatchCells(
             patch.cellIronFractions[index] = static_cast<float>(interpolated.ironFraction);
             patch.cellBaseMatteAlbedosRgb[index] = interpolated.matteAlbedoRgb;
             patch.cellInitialSkinTemperaturesKelvin[index] = static_cast<float>(initialSkinTemperatureKelvin);
-            patch.cellInitialBulkTemperaturesKelvin[index] = static_cast<float>(initialCellTemperatureKelvin);
+            patch.cellInitialBulkTemperaturesKelvin[index] =
+                (isWaterColumn && !isWetCell) ? 0.0f : static_cast<float>(initialCellTemperatureKelvin);
+            if (isWaterColumn && isWetCell) {
+                anyWetWaterCell = true;
+                cellIsWetWater[index] = 1U;
+                ++wetWaterCellCount;
+                world::accumulate(waterTemperatureSum, mobileLayer.temperatureKelvin);
+                world::accumulate(waterEmissivitySum, interpolated.mixture.surfaceEmissivity);
+                world::accumulate(waterAlbedoSum, interpolated.mixture.surfaceAlbedo);
+                patch.cellSubmergedAbyssalDepthsMeters[index] =
+                    std::max(0.0, oceanDecomposition.effectiveWaterDepthMeters - mobileLayer.mobileDepthMeters);
+            } else if (!isWaterColumn && isWetCell) {
+                anyWetMagmaCell = true;
+            }
 
             const std::uint32_t rimDistance = std::min({row, side - 1U - row, column, side - 1U - column});
             const bool isOpenBoundary =
@@ -167,6 +197,46 @@ bool populateInitialLocalSurfaceFlowPatchCells(
         return false;
     }
 
+    patch.fluidKind = (anyWetWaterCell && !anyWetMagmaCell) ? surfaceExplorer::SurfaceFlowFluidKind::Water
+                                                            : surfaceExplorer::SurfaceFlowFluidKind::Magma;
+    if (patch.fluidKind == surfaceExplorer::SurfaceFlowFluidKind::Water && wetWaterCellCount > 0U) {
+        const double inverseWaterCount = 1.0 / static_cast<double>(wetWaterCellCount);
+        const double meanWaterTemperatureKelvin = world::combined(waterTemperatureSum) * inverseWaterCount;
+        const auto tileSeawaterMixture =
+            buildSeawaterSurfaceFlowMixture(world::combined(waterEmissivitySum) * inverseWaterCount,
+                                            world::combined(waterAlbedoSum) * inverseWaterCount);
+        for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            auto& cell = patch.state.cells[cellIndex];
+            if (!(cell.mobileDepthMeters > simulation::surfaceFlow::defaultWettingThresholdMeters)) {
+                applySeawaterFluidPropertiesToDryWaterTileCell(cell, tileSeawaterMixture, meanWaterTemperatureKelvin);
+                patch.cellThermalExpansivitiesPerKelvin[cellIndex] =
+                    simulation::thermodynamics::waterEquationOfState.thermalExpansionCoefficientPerKelvin;
+                patch.cellInitialBulkTemperaturesKelvin[cellIndex] = 0.0f;
+            }
+        }
+    } else {
+        if (anyWetWaterCell) {
+            // Rare mixed volcanic-coast tile containing both wet magma and wet ocean water: keep ocean cells visually
+            // water-colored and immobile inside the single-phase magma solver so seawater never turns into dry rock
+            // or basalt crust under radiative cooling.
+            for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                if (cellIsWetWater[cellIndex] != 0U) {
+                    patch.cellBaseMatteAlbedosRgb[cellIndex] = surfaceExplorer::evaluatePopeFryWaterAlbedoRgb(
+                        patch.cellBaseMatteAlbedosRgb[cellIndex], patch.cellAvailableLiquidDepthsMeters[cellIndex]);
+                    patch.cellInitialBedsMeters[cellIndex] = patch.cellBaseElevationsMeters[cellIndex];
+                    patch.state.cells[cellIndex].bedElevationMeters = patch.cellBaseElevationsMeters[cellIndex];
+                    patch.state.cells[cellIndex].mobileDepthMeters = 0.0;
+                    patch.state.cells[cellIndex].liquidMassFraction = 0.0;
+                    patch.cellOpenBoundaryMask[cellIndex] = 0U;
+                    patch.cellBoundaryOpenFaceLengthsMeters[cellIndex] = 0.0;
+                    if (wetCellCount > 0U) {
+                        --wetCellCount;
+                    }
+                }
+            }
+        }
+        patch.cellSubmergedAbyssalDepthsMeters.clear();
+    }
     patch.wetCellCount = wetCellCount;
     patch.maximumLiquidFractionInPatch = maximumLiquidFraction;
     patch.surfaceGravityMetersPerSecondSquared = world::combined(gravitySum) / static_cast<double>(cellCount);

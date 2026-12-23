@@ -1,5 +1,7 @@
 #pragma once
 
+#include "surface-relief/schema/OceanAndSeaIceSurfaceDecomposition.hpp"
+
 #include <cstdint>
 #include <glm/vec3.hpp>
 #include <limits>
@@ -18,6 +20,7 @@ struct DynamicFlowCellTemplate {
     float baseMoltenBulkTemperatureKelvin = 0.0f;
     glm::vec3 baseMatteAlbedoRgb{0.14f, 0.125f, 0.105f};
     glm::dvec3 surfaceDirectionUnit{0.0, 0.0, 0.0};
+    engine::surfaceExplorer::OceanAndSeaIceSurfaceDecomposition oceanSurfaceDecomposition{};
 };
 
 } // namespace derivean::render::world

@@ -5,6 +5,7 @@
 #include "surface-flow-patch/fn/EvaluateLocalSurfaceTides.hpp"
 #include "surface-flow-patch/fn/InterDomainSeamFluxExchange.hpp"
 #include "surface-flow-patch/fn/PublishLocalSurfaceFlowSnapshot.hpp"
+#include "surface-flow-patch/fn/TransferSurfaceFlowCellMassAndEnthalpy.hpp"
 #include "surface-flow/fn/AccumulateSurfaceFlowLedger.hpp"
 #include "surface-flow/fn/EvolveSurfaceFlow.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
@@ -113,7 +114,11 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepLocal
         } else {
             patch.cellSkinTemperaturesKelvin.resize(patch.state.cells.size());
             for (std::size_t cellIndex = 0U; cellIndex < patch.state.cells.size(); ++cellIndex) {
-                patch.cellSkinTemperaturesKelvin[cellIndex] = patch.state.cells[cellIndex].temperatureKelvin;
+                const auto& cell = patch.state.cells[cellIndex];
+                patch.cellSkinTemperaturesKelvin[cellIndex] =
+                    patch.fluidKind == surfaceExplorer::SurfaceFlowFluidKind::Water
+                        ? resolveWaterPatchCellSkinTemperatureKelvin(patch, cellIndex, cell)
+                        : cell.temperatureKelvin;
             }
         }
         ledger->availableLiquidDepthMeters = patch.meanAvailableLiquidDepthMeters;

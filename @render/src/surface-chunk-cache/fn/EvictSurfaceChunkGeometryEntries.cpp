@@ -9,14 +9,28 @@ namespace {
 
 constexpr std::size_t maximumStaticCacheEntries = 12'288U;
 constexpr std::size_t maximumStaticCacheBytes = 192ULL * 1024ULL * 1024ULL;
-constexpr std::size_t maximumDynamicBaseCacheEntries = 4'096U;
+constexpr std::size_t maximumDynamicCacheEntries = 4'096U;
+
+template <typename EntryType>
+void evictDynamicMapIfNeeded(std::unordered_map<SurfaceChunkCacheKey, EntryType, SurfaceChunkCacheKeyHash>& entries,
+                             std::uint64_t frameCounter) {
+    if (entries.size() <= maximumDynamicCacheEntries) {
+        return;
+    }
+    evictLeastRecentlyUsedEntries(
+        entries, frameCounter,
+        [&]() noexcept {
+            return entries.size() <= (maximumDynamicCacheEntries * 3U) / 4U;
+        },
+        [](const EntryType&) noexcept {
+        });
+}
 
 } // namespace
 
-void evictStaticSurfaceChunkEntriesIfNeeded(
-    std::unordered_map<SurfaceChunkCacheKey, CachedSurfaceChunkGeometry, SurfaceChunkCacheKeyHash>& staticEntries,
-    std::unordered_set<SurfaceChunkCacheKey, SurfaceChunkCacheKeyHash>& activeTransitionKeys,
-    std::size_t& totalStaticEstimatedBytes, std::uint64_t frameCounter) {
+void evictStaticSurfaceChunkEntriesIfNeeded(SurfaceChunkGeometryMap& staticEntries,
+                                            SurfaceChunkKeySet& activeTransitionKeys,
+                                            std::size_t& totalStaticEstimatedBytes, std::uint64_t frameCounter) {
     if (staticEntries.size() <= maximumStaticCacheEntries && totalStaticEstimatedBytes <= maximumStaticCacheBytes) {
         return;
     }
@@ -37,19 +51,22 @@ void evictStaticSurfaceChunkEntriesIfNeeded(
     }
 }
 
-void evictDynamicSurfaceChunkBasesIfNeeded(
-    std::unordered_map<SurfaceChunkCacheKey, CachedDynamicChunkBase, SurfaceChunkCacheKeyHash>& dynamicBases,
-    std::uint64_t frameCounter) {
-    if (dynamicBases.size() <= maximumDynamicBaseCacheEntries) {
+void evictDynamicSurfaceChunkBasesIfNeeded(DynamicChunkBaseMap& dynamicBases,
+                                           SurfaceChunkGeometryMap& dynamicBakedEntries, std::uint64_t frameCounter) {
+    if (dynamicBases.size() <= maximumDynamicCacheEntries) {
         return;
     }
-    evictLeastRecentlyUsedEntries(
-        dynamicBases, frameCounter,
-        [&]() noexcept {
-            return dynamicBases.size() <= (maximumDynamicBaseCacheEntries * 3U) / 4U;
-        },
-        [](const CachedDynamicChunkBase&) noexcept {
+    evictDynamicMapIfNeeded(dynamicBases, frameCounter);
+    if (!dynamicBakedEntries.empty()) {
+        std::erase_if(dynamicBakedEntries, [&](const auto& entry) noexcept {
+            return !dynamicBases.contains(entry.first);
         });
+    }
+}
+
+void evictDynamicBakedSurfaceChunkEntriesIfNeeded(SurfaceChunkGeometryMap& dynamicBakedEntries,
+                                                  std::uint64_t frameCounter) {
+    evictDynamicMapIfNeeded(dynamicBakedEntries, frameCounter);
 }
 
 } // namespace derivean::render::world

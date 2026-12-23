@@ -1,5 +1,6 @@
 #pragma once
 
+#include "surface-relief/schema/OceanAndSeaIceSurfaceDecomposition.hpp"
 #include "surface-relief/schema/SurfaceHydrosphereReliefFields.hpp"
 
 #include <array>
@@ -37,6 +38,7 @@ void applyOceanAndSeaIceSurfaceOverlay(const SurfaceHydrosphereReliefFields& hyd
                                        glm::dvec3 surfaceDirectionUnit, double planetRadiusMeters,
                                        std::uint64_t planetSeed, double surfaceTemperatureKelvin,
                                        double& elevationMetersInOut, glm::vec3* matteAlbedoRgbInOut,
-                                       double filterWidthMeters = 0.25) noexcept;
+                                       double filterWidthMeters = 0.25,
+                                       OceanAndSeaIceSurfaceDecomposition* decompositionOut = nullptr) noexcept;
 
 } // namespace derivean::engine::surfaceExplorer

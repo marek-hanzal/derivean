@@ -148,11 +148,23 @@ struct ImageRegionStatistics {
 }
 
 [[nodiscard]] core::Vector3Double findSunlitSiteByTemperature(const engine::planetRun::Snapshot& snapshot,
-                                                              glm::dvec3 sunDirectionUnit, bool wantHottest) {
+                                                              glm::dvec3 sunDirectionUnit, bool wantHottest,
+                                                              bool requireDrySolidRock = false) {
     const auto& grid = *snapshot.surfaceGrid();
+    const auto* columns = snapshot.columns();
     core::Vector3Double bestDirection = grid.cellDirections.front();
     double bestScore = -1.0e9;
     for (std::uint32_t column = 0U; column < grid.totalCellCount; ++column) {
+        if (requireDrySolidRock) {
+            if (columns != nullptr && column < columns->waterMassKilograms.size() &&
+                columns->waterMassKilograms[column] > 0.0) {
+                continue;
+            }
+            if (engine::surfaceFlowPatch::readAuthoritativeFlowColumnData(snapshot, column).availableLiquidDepthMeters >
+                0.0) {
+                continue;
+            }
+        }
         const auto& direction = grid.cellDirections[column];
         const double sunDot = direction.coordinateX * sunDirectionUnit.x + direction.coordinateY * sunDirectionUnit.y +
                               direction.coordinateZ * sunDirectionUnit.z;
@@ -1025,7 +1037,7 @@ bool verifySurfaceFlowStress(render::device::GraphicsDevice&) {
             const auto coldSunVector = (*preparedColdOrbital)->spaceSky.sunDirectionAndIrradianceScale;
             const glm::dvec3 coldSunUnit =
                 glm::normalize(glm::dvec3{coldSunVector.x, coldSunVector.y, coldSunVector.z});
-            coldRockSite = findSunlitSiteByTemperature(*coldSnapshot, coldSunUnit, false);
+            coldRockSite = findSunlitSiteByTemperature(*coldSnapshot, coldSunUnit, false, true);
         }
         checkStep(scene.planet.enterLocalSurface(coldRockSite, false, 18.0, 0.4, -0.14).has_value(),
                   "enterLocalSurface on frozen rock");
@@ -1068,7 +1080,7 @@ bool verifySurfaceFlowStress(render::device::GraphicsDevice&) {
             const core::Vector3Double realShorelineSite =
                 findRealPlanetaryShorelineSite(*coolingSnapshot, sunDirectionUnit);
             const core::Vector3Double coldContinentSite =
-                findSunlitSiteByTemperature(*coolingSnapshot, sunDirectionUnit, false);
+                findSunlitSiteByTemperature(*coolingSnapshot, sunDirectionUnit, false, true);
 
             checkStep(scene.planet.enterLocalSurface(realShorelineSite, false, 12.0, 0.55, -0.34).has_value(),
                       "enter real planetary shoreline site");

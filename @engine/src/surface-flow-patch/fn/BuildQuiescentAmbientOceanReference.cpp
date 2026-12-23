@@ -7,7 +7,8 @@
 namespace derivean::engine::surfaceFlowPatch {
 
 QuiescentAmbientOceanReference buildQuiescentAmbientOceanReference(const LocalSurfaceFlowPatch& patch) noexcept {
-    if (!patch.hasActiveMobileFlow || patch.state.cells.empty()) {
+    if (patch.fluidKind == surfaceExplorer::SurfaceFlowFluidKind::Water || !patch.hasActiveMobileFlow ||
+        patch.state.cells.empty()) {
         return {};
     }
     simulation::surfaceFlow::SurfaceFlowCellState averageCell{};

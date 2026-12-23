@@ -52,6 +52,10 @@ bool injectEmergentFissureMeltAcrossSurfaceFlowPatches(
     world::CompensatedSum totalWeightedAreaSum{};
     for (std::size_t patchIndex = 0U; patchIndex < activePatches.size(); ++patchIndex) {
         LocalSurfaceFlowPatch& patch = *activePatches[patchIndex];
+        // Never inject silicate fissure magma into a liquid-water ocean tile (preserves seawater EOS and boiling cap).
+        if (patch.fluidKind == surfaceExplorer::SurfaceFlowFluidKind::Water) {
+            continue;
+        }
         const std::size_t cellCount = patch.state.cells.size();
         for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
             glm::dvec2 localTangentMeters{0.0, 0.0};

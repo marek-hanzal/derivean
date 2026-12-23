@@ -45,9 +45,13 @@ struct UnifiedAuthoritativeElevationSampler {
         return sampler;
     }
 
-    [[nodiscard]] double sampleElevationMeters(glm::dvec3 unitDirection, std::uint32_t& hintTriangleIndex,
-                                               double* surfaceSkinTemperatureKelvinOut = nullptr,
-                                               glm::vec3* matteAlbedoRgbOut = nullptr) const noexcept {
+    [[nodiscard]] double sampleElevationMeters(
+        glm::dvec3 unitDirection, std::uint32_t& hintTriangleIndex, double* surfaceSkinTemperatureKelvinOut = nullptr,
+        glm::vec3* matteAlbedoRgbOut = nullptr,
+        OceanAndSeaIceSurfaceDecomposition* oceanDecompositionOut = nullptr) const noexcept {
+        if (oceanDecompositionOut != nullptr) {
+            *oceanDecompositionOut = {};
+        }
         if (!active || !cachedRelief || !surfaceGrid) {
             if (surfaceSkinTemperatureKelvinOut != nullptr) {
                 *surfaceSkinTemperatureKelvinOut = 0.0;
@@ -71,26 +75,32 @@ struct UnifiedAuthoritativeElevationSampler {
             skinKelvin += weight * cachedRelief->cellSurfaceTemperaturesKelvin[cellIndex];
             albedo += static_cast<float>(weight) * cachedRelief->cellTopMatteAlbedosRgb[cellIndex];
         }
+        const bool evaluateSurfaceAlbedo = matteAlbedoRgbOut != nullptr || oceanDecompositionOut != nullptr;
         if (cachedRelief->hasSolidifiedBasaltCrust) {
             applySolidifiedBasaltCrustOverlay(
                 cachedRelief->cellSolidifiedBasaltCrustWeight, location.vertexCellIndices, location.barycentricWeights,
                 unitDirection, meanSurfaceRadiusMeters, cachedRelief->planetSeed, elevationMeters,
-                matteAlbedoRgbOut != nullptr ? &albedo : nullptr, 0.25, cachedRelief->cellLiquidMassFractions,
+                evaluateSurfaceAlbedo ? &albedo : nullptr, 0.25, cachedRelief->cellLiquidMassFractions,
                 cachedRelief->cellMeltPercolationThresholds);
         }
         ImpactCraterOpticalState craterOpticalState{};
         if (cachedRelief->impactCatalog && cachedRelief->impactSpatialIndex) {
             applyAuthoritativeImpactCraterOverlay(
                 *surfaceGrid, *cachedRelief->impactCatalog, *cachedRelief->impactSpatialIndex, direction,
-                location.nearestCellIndex, elevationMeters, matteAlbedoRgbOut != nullptr ? &albedo : nullptr,
-                matteAlbedoRgbOut != nullptr ? &craterOpticalState : nullptr, nullptr, &location.vertexCellIndices,
+                location.nearestCellIndex, elevationMeters, evaluateSurfaceAlbedo ? &albedo : nullptr,
+                evaluateSurfaceAlbedo ? &craterOpticalState : nullptr, nullptr, &location.vertexCellIndices,
                 &location.barycentricWeights);
         }
+        OceanAndSeaIceSurfaceDecomposition decomposition{
+            .solidBedElevationMeters = elevationMeters,
+            .dryBedAlbedoRgb = albedo,
+        };
         if (cachedRelief->hasAuthoritativeSurfaceWater) {
             applyOceanAndSeaIceSurfaceOverlay(cachedRelief->hydrosphere, location.vertexCellIndices,
                                               location.barycentricWeights, unitDirection, meanSurfaceRadiusMeters,
                                               cachedRelief->planetSeed, skinKelvin, elevationMeters,
-                                              matteAlbedoRgbOut != nullptr ? &albedo : nullptr, 0.25);
+                                              evaluateSurfaceAlbedo ? &albedo : nullptr, 0.25,
+                                              oceanDecompositionOut != nullptr ? &decomposition : nullptr);
         }
 
         float temperatureFloat = static_cast<float>(skinKelvin);
@@ -102,6 +112,13 @@ struct UnifiedAuthoritativeElevationSampler {
         if (liveSeismicEdits && seismicMechanics::hasActiveLiveSeismicEdits(liveSeismicEdits.get())) {
             static_cast<void>(seismicMechanics::applyLiveSeismicLedgerOverlay(
                 *liveSeismicEdits, unitDirection, elevationMeters, temperatureFloat, albedo));
+        }
+        if (oceanDecompositionOut != nullptr) {
+            if (!decomposition.hasWater) {
+                decomposition.solidBedElevationMeters = elevationMeters;
+                decomposition.dryBedAlbedoRgb = albedo;
+            }
+            *oceanDecompositionOut = decomposition;
         }
         if (surfaceSkinTemperatureKelvinOut != nullptr) {
             *surfaceSkinTemperatureKelvinOut = static_cast<double>(temperatureFloat);

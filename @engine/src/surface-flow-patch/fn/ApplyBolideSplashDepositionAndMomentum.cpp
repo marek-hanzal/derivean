@@ -5,6 +5,7 @@
 #include "surface-flow-patch/fn/ApplySurfaceFlowEdgeImpulse.hpp"
 #include "surface-flow-patch/fn/InterDomainSeamFluxExchange.hpp"
 #include "surface-flow-patch/fn/TransferSurfaceFlowCellMassAndEnthalpy.hpp"
+#include "thermodynamics/constant/HydrousMaterialEquationOfState.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -85,14 +86,24 @@ void applyBolideSplashDepositionAndMomentum(
             impactEvent.peakShockTemperatureKelvin > cell.temperatureKelvin) {
             const double thermalWeight = 1.0 - simulation::crustalImpacts::evaluateCubicSmoothstep(
                                                    0.35, 1.25, entry.radialDistanceMeters / cavityRadiusMeters);
+            // Cap liquid ocean shock heating at the credited 1-bar IAPWS-95 boiling point (Wagner & Pruss 2002;
+            // waterEquationOfState.volatileCondensationTemperatureKelvin = 373.15 K). Excess shock heat above boiling
+            // leaves the liquid pool without modeling vapor mass loss in Slice W1.
+            const double maximumFluidTemperatureKelvin =
+                patch.fluidKind == surfaceExplorer::SurfaceFlowFluidKind::Water
+                    ? std::max(cell.temperatureKelvin,
+                               simulation::thermodynamics::waterEquationOfState.volatileCondensationTemperatureKelvin)
+                    : impactEvent.peakShockTemperatureKelvin;
             const double targetTemperature =
-                cell.temperatureKelvin +
-                thermalWeight * (impactEvent.peakShockTemperatureKelvin - cell.temperatureKelvin);
+                std::min(maximumFluidTemperatureKelvin,
+                         cell.temperatureKelvin +
+                             thermalWeight * (impactEvent.peakShockTemperatureKelvin - cell.temperatureKelvin));
             const double targetEnthalpy = postMass * computeCellSpecificInternalEnergyInline(cell, targetTemperature);
             const double requiredHeatJoules = std::max(0.0, targetEnthalpy - postEnthalpy);
             desiredShockHeatJoules[index] = requiredHeatJoules;
             world::accumulate(desiredShockHeatSum, requiredHeatJoules);
-        } else if (entry.rimWeight > 0.05 && entry.cellIndex < patch.cellSkinTemperaturesKelvin.size()) {
+        } else if (patch.fluidKind != surfaceExplorer::SurfaceFlowFluidKind::Water && entry.rimWeight > 0.05 &&
+                   entry.cellIndex < patch.cellSkinTemperaturesKelvin.size()) {
             const double overturn = std::clamp(entry.rimWeight * 1.15, 0.0, 1.0);
             patch.cellSkinTemperaturesKelvin[entry.cellIndex] =
                 std::max(patch.cellSkinTemperaturesKelvin[entry.cellIndex],

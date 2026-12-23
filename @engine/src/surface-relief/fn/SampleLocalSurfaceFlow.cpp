@@ -138,10 +138,12 @@ bool sampleLocalSurfaceFlowOverlay(const LocalSurfaceFlowSnapshot& patch, glm::d
     float patchTemperature = blended.temperatureKelvin;
     glm::vec3 patchAlbedo = blended.matteAlbedoRgb;
 
-    static_cast<void>(applyMagmaOceanCrustToFlowOverlay(
-        patch, surfaceDirection, filterWidthMeters, static_cast<double>(blended.bulkTemperatureKelvin),
-        static_cast<double>(blended.mobileDepthMeters), static_cast<double>(blended.liquidMassFraction), patchElevation,
-        patchTemperature, patchAlbedo, false, photometricAreaAverageOnly));
+    if (patch.fluidKind == SurfaceFlowFluidKind::Magma) {
+        static_cast<void>(applyMagmaOceanCrustToFlowOverlay(
+            patch, surfaceDirection, filterWidthMeters, static_cast<double>(blended.bulkTemperatureKelvin),
+            static_cast<double>(blended.mobileDepthMeters), static_cast<double>(blended.liquidMassFraction),
+            patchElevation, patchTemperature, patchAlbedo, false, photometricAreaAverageOnly));
+    }
 
     const double radialClearance = patch.halfExtentMeters - radialDistance;
     double blendWeight = 1.0;
@@ -154,7 +156,8 @@ bool sampleLocalSurfaceFlowOverlay(const LocalSurfaceFlowSnapshot& patch, glm::d
     float outerBaseTemperature = baseTemperatureKelvin;
     glm::vec3 outerBaseAlbedo = baseAlbedoRgb;
     float outerCrustActivityWeight = 0.0f;
-    if (blendWeight < 1.0 && static_cast<double>(blended.mobileDepthMeters) > magmaCrustMinimumDepthMeters) {
+    if (patch.fluidKind == SurfaceFlowFluidKind::Magma && blendWeight < 1.0 &&
+        static_cast<double>(blended.mobileDepthMeters) > magmaCrustMinimumDepthMeters) {
         const double outerBulkTemperatureKelvin =
             std::max(static_cast<double>(baseTemperatureKelvin), static_cast<double>(blended.bulkTemperatureKelvin));
         static_cast<void>(applyMagmaOceanCrustToFlowOverlay(

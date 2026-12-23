@@ -12,6 +12,7 @@
 #include "surface-flow/schema/SurfaceFlowLedger.hpp"
 #include "surface-flow/schema/SurfaceFlowState.hpp"
 #include "surface-relief/schema/LocalSurfaceFlowSnapshot.hpp"
+#include "surface-relief/schema/SurfaceFlowFluidKind.hpp"
 #include "time/schema/SimulationClock.hpp"
 
 #include <cstdint>
@@ -48,6 +49,7 @@ struct LocalSurfaceFlowPatch {
     std::uint64_t completedCanonicalSubsteps = 0U;
     simulation::time::SimulationClock lastSimulationClock{};
     bool enableAstronomicalForcing = true;
+    surfaceExplorer::SurfaceFlowFluidKind fluidKind = surfaceExplorer::SurfaceFlowFluidKind::Magma;
     bool hasActiveMobileFlow = false;
     bool hasActiveNeighborhoodFlow = false;
     bool neighborhoodFluidProbeCompleted = false;
@@ -73,6 +75,7 @@ struct LocalSurfaceFlowPatch {
     std::vector<float> cellInitialSkinTemperaturesKelvin;
     std::vector<float> cellInitialBulkTemperaturesKelvin;
     std::vector<std::uint8_t> cellOpenBoundaryMask;
+    std::vector<double> cellSubmergedAbyssalDepthsMeters;
 
     std::shared_ptr<const simulation::surfaceFlow::SurfaceFlowGraph> sharedGraph{};
     simulation::surfaceFlow::SurfaceFlowState state{};

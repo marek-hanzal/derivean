@@ -77,7 +77,8 @@ struct LandedEjectaAbsorptionAccounting {
     if (accountingOut != nullptr) {
         *accountingOut = {};
     }
-    if (!isValidActiveSurfaceFlowPatch(&patch) || !(packet.volumeCubicMeters > 0.0) || !(packet.massKilograms > 0.0)) {
+    if (!isValidActiveSurfaceFlowPatch(&patch) || patch.fluidKind == surfaceExplorer::SurfaceFlowFluidKind::Water ||
+        !(packet.volumeCubicMeters > 0.0) || !(packet.massKilograms > 0.0)) {
         return false;
     }
     const glm::dvec3 landingDirection = glm::normalize(packet.landingDirectionUnit);

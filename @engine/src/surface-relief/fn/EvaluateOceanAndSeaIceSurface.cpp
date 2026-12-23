@@ -40,7 +40,14 @@ void applyOceanAndSeaIceSurfaceOverlay(const SurfaceHydrosphereReliefFields& hyd
                                        glm::dvec3 surfaceDirectionUnit, double planetRadiusMeters,
                                        std::uint64_t planetSeed, double surfaceTemperatureKelvin,
                                        double& elevationMetersInOut, glm::vec3* matteAlbedoRgbInOut,
-                                       double filterWidthMeters) noexcept {
+                                       double filterWidthMeters,
+                                       OceanAndSeaIceSurfaceDecomposition* decompositionOut) noexcept {
+    if (decompositionOut != nullptr) {
+        *decompositionOut = OceanAndSeaIceSurfaceDecomposition{
+            .solidBedElevationMeters = elevationMetersInOut,
+            .dryBedAlbedoRgb = matteAlbedoRgbInOut != nullptr ? *matteAlbedoRgbInOut : glm::vec3{0.0f},
+        };
+    }
     const auto& cellWaterDepthMeters = hydrosphere.cellWaterDepthMeters;
     const auto& cellWaterSurfaceElevationMeters = hydrosphere.cellWaterSurfaceElevationMeters;
     const auto& cellSurfaceIceFraction = hydrosphere.cellSurfaceIceFraction;
@@ -106,6 +113,10 @@ void applyOceanAndSeaIceSurfaceOverlay(const SurfaceHydrosphereReliefFields& hyd
     }
 
     elevationMetersInOut += effectiveWaterDepthMeters;
+    if (decompositionOut != nullptr) {
+        decompositionOut->effectiveWaterDepthMeters = effectiveWaterDepthMeters;
+        decompositionOut->hasWater = true;
+    }
     const bool elevationOnly = (matteAlbedoRgbInOut == nullptr);
     glm::vec3 waterAlbedo{};
     if (!elevationOnly) {
@@ -193,8 +204,12 @@ void applyOceanAndSeaIceSurfaceOverlay(const SurfaceHydrosphereReliefFields& hyd
         reliefWeightSum > 0.0 ? std::clamp(combinedFloeCoverage / reliefWeightSum, 0.0, 1.0) : localIceFraction;
     const double meanPressureRidge = reliefWeightSum > 0.0 ? (combinedPressureRidge / reliefWeightSum) : 0.0;
     const double meanRoughness = reliefWeightSum > 0.0 ? (combinedSurfaceRoughness / reliefWeightSum) : 0.0;
-    elevationMetersInOut += archimedesFreeboardMeters * floePresence *
-                            std::clamp(0.84 + meanRoughness + 0.42 * meanPressureRidge, 0.25, 1.45);
+    const double freeboardDeltaMeters = archimedesFreeboardMeters * floePresence *
+                                        std::clamp(0.84 + meanRoughness + 0.42 * meanPressureRidge, 0.25, 1.45);
+    elevationMetersInOut += freeboardDeltaMeters;
+    if (decompositionOut != nullptr) {
+        decompositionOut->seaIceFreeboardDeltaMeters = freeboardDeltaMeters;
+    }
 
     if (!elevationOnly) {
         const glm::vec3 seaIceTopAlbedo = evaluateSeaIceTopAlbedoRgb(surfaceTemperatureKelvin);
@@ -214,6 +229,10 @@ void applyOceanAndSeaIceSurfaceOverlay(const SurfaceHydrosphereReliefFields& hyd
         const glm::vec3 floeSurfaceAlbedo =
             glm::mix(glm::clamp(seaIceTopAlbedo * roughnessTone, glm::vec3{0.05f}, glm::vec3{0.92f}),
                      fracturedIceEdgeAlbedoRgb, edgeHighlightWeight);
+        if (decompositionOut != nullptr) {
+            decompositionOut->seaIceBlendWeight = static_cast<float>(resolvedFloeBlend);
+            decompositionOut->seaIceSurfaceAlbedoRgb = floeSurfaceAlbedo;
+        }
         *matteAlbedoRgbInOut = glm::mix(waterAlbedo, floeSurfaceAlbedo, static_cast<float>(resolvedFloeBlend));
     }
 }

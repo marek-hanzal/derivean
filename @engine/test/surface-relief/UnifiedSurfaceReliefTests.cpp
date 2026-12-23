@@ -30,12 +30,24 @@
 #include "surface-collision-tile/fn/BuildSurfaceCollisionTile.hpp"
 #include "surface-explorer/fn/SurfaceExplorerFlightStep.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-flow-patch/fn/AbsorbLandedBolideEjecta.hpp"
+#include "surface-flow-patch/fn/ArchiveSurfaceFlowTileState.hpp"
+#include "surface-flow-patch/fn/BuildCoupledSurfaceFlowDomain.hpp"
+#include "surface-flow-patch/fn/BuildLocalSurfaceFlowPatch.hpp"
+#include "surface-flow-patch/fn/InjectBolideImpactHeat.hpp"
+#include "surface-flow-patch/fn/InjectBolideSplashWave.hpp"
+#include "surface-flow-patch/fn/InjectSeismicFlowCoupling.hpp"
 #include "surface-flow-patch/fn/InterpolateAuthoritativeFlowColumn.hpp"
+#include "surface-flow-patch/fn/PersistentSurfaceFlowStore.hpp"
+#include "surface-flow-patch/fn/PublishLocalSurfaceFlowSnapshot.hpp"
 #include "surface-flow-patch/fn/ReadAuthoritativeFlowColumn.hpp"
 #include "surface-flow-patch/fn/SolveTwoLayerThermalCell.hpp"
+#include "surface-flow-patch/fn/StepLocalSurfaceFlowPatch.hpp"
+#include "surface-flow-patch/fn/WorldSurfaceFlowTileFrame.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
 #include "surface-relief/fn/BuildDiagnosticSurfaceMapLayers.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
+#include "surface-relief/fn/CompositeWaterFlowSeaIceOverlay.hpp"
 #include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
@@ -2532,6 +2544,582 @@ bool checkBulkCrustPhaseAndRadiativeParity(const planetRun::Snapshot& baseSnapsh
         if (!sawMixedSeaIceCollisionShape) {
             std::fprintf(stderr,
                          "[FAIL] UnifiedSurfaceReliefTests: sea-ice collision tile collapsed interior floe relief\n");
+            return false;
+        }
+    }
+
+    // 7. Slice W1: liquid ocean water mode in LocalSurfaceFlowPatch (open ocean seawater EOS & zero-seam rest parity,
+    //    dry sub-zero inactivity, coseismic tsunami propagation + conservation, bolide ocean splash + boiling cap,
+    //    coastal beach run-up + Pope & Fry optical transition, and polar sea-ice heave + archive/restore parity).
+    {
+        const auto baseClock = wetSnapshot.sample->time.elapsedSeconds.toSimulationClock();
+        const glm::dvec3 warmDirection{grid.cellDirections[warmOceanCell].coordinateX,
+                                       grid.cellDirections[warmOceanCell].coordinateY,
+                                       grid.cellDirections[warmOceanCell].coordinateZ};
+        const glm::dvec3 dryDirection{grid.cellDirections[drySubZeroCell].coordinateX,
+                                      grid.cellDirections[drySubZeroCell].coordinateY,
+                                      grid.cellDirections[drySubZeroCell].coordinateZ};
+        const glm::dvec3 polarDirection{grid.cellDirections[frozenPolarCell].coordinateX,
+                                        grid.cellDirections[frozenPolarCell].coordinateY,
+                                        grid.cellDirections[frozenPolarCell].coordinateZ};
+
+        // (a) Dry sub-zero depression must never activate a water flow patch.
+        surfaceFlowPatch::LocalSurfaceFlowPatch dryPatch{};
+        surfaceFlowPatch::initializeLocalSurfaceFlowPatch(dryPatch, wetSnapshot, dryDirection, baseClock);
+        if (dryPatch.hasActiveMobileFlow) {
+            std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: dry sub-zero basin activated ocean flow patch\n");
+            return false;
+        }
+
+        // (b) Warm open ocean activates Water fluid mode with seawater EOS, 16 m active free-surface layer, 1984 m
+        //     submerged abyssal depth, no ambient magma cooling reference, and exact zero-seam rest parity.
+        surfaceFlowPatch::LocalSurfaceFlowPatch warmPatch{};
+        warmPatch.enableAstronomicalForcing = false;
+        surfaceFlowPatch::initializeLocalSurfaceFlowPatch(warmPatch, wetSnapshot, warmDirection, baseClock);
+        if (!warmPatch.hasActiveMobileFlow || warmPatch.fluidKind != surfaceExplorer::SurfaceFlowFluidKind::Water ||
+            warmPatch.quiescentAmbientReference.valid || !warmPatch.snapshot ||
+            warmPatch.snapshot->fluidKind != surfaceExplorer::SurfaceFlowFluidKind::Water) {
+            std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: warm ocean failed Water flow activation\n");
+            return false;
+        }
+        const std::size_t centerCellIndex =
+            static_cast<std::size_t>(warmPatch.gridSideCells / 2U) * warmPatch.gridSideCells +
+            (warmPatch.gridSideCells / 2U);
+        const auto& centerCell = warmPatch.state.cells[centerCellIndex];
+        surfaceExplorer::OceanAndSeaIceSurfaceDecomposition warmCenterDecomposition{};
+        std::uint32_t warmCenterHint = surfaceExplorer::invalidDelaunayTriangleHint;
+        static_cast<void>(unifiedSampler.sampleElevationMeters(
+            warmPatch.cellDirectionsUnit[centerCellIndex], warmCenterHint, nullptr, nullptr, &warmCenterDecomposition));
+        const double expectedAbyssalDepthMeters =
+            std::max(0.0, warmCenterDecomposition.effectiveWaterDepthMeters -
+                              surfaceFlowPatch::defaultLocalFlowMaximumFreeSurfaceLayerDepthMeters);
+        if (std::abs(centerCell.densityKilogramsPerCubicMeter -
+                     simulation::planetColumns::referenceWaterDensityKilogramsPerCubicMeter) > 1.0e-6 ||
+            std::abs(centerCell.liquidViscosityPascalSeconds - 1.0e-3) > 1.0e-9 ||
+            std::abs(centerCell.mobileDepthMeters -
+                     surfaceFlowPatch::defaultLocalFlowMaximumFreeSurfaceLayerDepthMeters) > 1.0e-6 ||
+            std::abs(warmPatch.cellSubmergedAbyssalDepthsMeters[centerCellIndex] - expectedAbyssalDepthMeters) >
+                1.0e-6) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: seawater cell EOS/depth mismatch (rho=%.3f mu=%.6f h=%.3f "
+                         "abyss=%.3f)\n",
+                         centerCell.densityKilogramsPerCubicMeter, centerCell.liquidViscosityPascalSeconds,
+                         centerCell.mobileDepthMeters, warmPatch.cellSubmergedAbyssalDepthsMeters[centerCellIndex]);
+            return false;
+        }
+        const auto reliefWithWarmFlow = surfaceExplorer::attachLocalSurfaceFlowSnapshot(relief, warmPatch.snapshot);
+        for (double offsetMeters : {0.0, 20.0, 48.0, 62.0}) {
+            const glm::dvec3 probeDirection =
+                glm::normalize(warmDirection + warmPatch.eastAxisUnit * (offsetMeters / std::max(radiusMeters, 1.0)));
+            std::uint32_t hintStatic = surfaceExplorer::invalidDelaunayTriangleHint;
+            std::uint32_t hintDynamic = surfaceExplorer::invalidDelaunayTriangleHint;
+            double staticElevation = 0.0;
+            double dynamicElevation = 0.0;
+            const auto staticSample =
+                surfaceExplorer::sampleSurfaceReliefWithHint(*relief, probeDirection, hintStatic, &staticElevation);
+            const auto dynamicSample = surfaceExplorer::sampleSurfaceReliefWithHint(*reliefWithWarmFlow, probeDirection,
+                                                                                    hintDynamic, &dynamicElevation);
+            if (std::abs(dynamicElevation - staticElevation) > 1.0e-3 ||
+                std::abs(dynamicSample.surfaceTemperatureKelvin - staticSample.surfaceTemperatureKelvin) > 0.5f ||
+                glm::length(dynamicSample.matteAlbedoRgb - staticSample.matteAlbedoRgb) > 1.0e-3f) {
+                std::fprintf(stderr,
+                             "[FAIL] UnifiedSurfaceReliefTests: open-ocean Water flow rest parity failed at %.1f m "
+                             "(dH=%.6f dT=%.3f dRgb=%.6f)\n",
+                             offsetMeters, std::abs(dynamicElevation - staticElevation),
+                             std::abs(dynamicSample.surfaceTemperatureKelvin - staticSample.surfaceTemperatureKelvin),
+                             glm::length(dynamicSample.matteAlbedoRgb - staticSample.matteAlbedoRgb));
+                return false;
+            }
+        }
+
+        // (c) Real coseismic tsunami propagation + strict volume conservation + blue Pope & Fry optics.
+        seismicMechanics::SeismicWaveEvent tsunamiEvent{};
+        tsunamiEvent.epicenterDirectionUnit = warmDirection;
+        tsunamiEvent.strikeAxisUnit = warmPatch.southAxisUnit;
+        tsunamiEvent.hypocenterDepthMeters = 800.0;
+        tsunamiEvent.faultLengthMeters = 500.0;
+        tsunamiEvent.coseismicVerticalOffsetMeters = 2.0;
+        double tsunamiNetVolume = 1.0;
+        if (!surfaceFlowPatch::injectCoseismicTsunamiOffsetIntoSurfaceFlowPatch(warmPatch, tsunamiEvent,
+                                                                                &tsunamiNetVolume) ||
+            std::abs(tsunamiNetVolume) > 1.0e-6) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: ocean coseismic tsunami injection failed (dV=%.6g)\n",
+                         tsunamiNetVolume);
+            return false;
+        }
+        const auto tsunamiLedger = surfaceFlowPatch::stepLocalSurfaceFlowPatch(warmPatch, baseClock, 2.0);
+        if (!tsunamiLedger || tsunamiLedger->relativeVolumeConservationError > 1.0e-10 || !warmPatch.snapshot ||
+            !(warmPatch.snapshot->peakWaveHeightMeters > 0.25)) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: ocean tsunami propagation/conservation failed "
+                         "(ok=%d peak=%.4f)\n",
+                         static_cast<int>(tsunamiLedger.has_value()),
+                         warmPatch.snapshot ? warmPatch.snapshot->peakWaveHeightMeters : -1.0);
+            return false;
+        }
+        const glm::vec3 postTsunamiCenterAlbedo = warmPatch.snapshot->matteAlbedoRgb[centerCellIndex];
+        if (!(postTsunamiCenterAlbedo.b > postTsunamiCenterAlbedo.g &&
+              postTsunamiCenterAlbedo.g > postTsunamiCenterAlbedo.r)) {
+            std::fprintf(
+                stderr,
+                "[FAIL] UnifiedSurfaceReliefTests: ocean tsunami lost Pope & Fry blue optics (%.3f,%.3f,%.3f)\n",
+                postTsunamiCenterAlbedo.r, postTsunamiCenterAlbedo.g, postTsunamiCenterAlbedo.b);
+            return false;
+        }
+
+        // (d) Hypervelocity bolide ocean splash creates real ring wave and caps liquid water temperature <= 373.15 K.
+        surfaceFlowPatch::LocalSurfaceFlowPatch splashPatch{};
+        splashPatch.enableAstronomicalForcing = false;
+        surfaceFlowPatch::initializeLocalSurfaceFlowPatch(splashPatch, wetSnapshot, warmDirection, baseClock);
+        surfaceBolides::LiveBolideImpactEventRecord splashEvent{};
+        splashEvent.forecast.impactDirectionUnit = {warmDirection.x, warmDirection.y, warmDirection.z};
+        splashEvent.forecast.projectileDiameterMeters = 4.0;
+        splashEvent.forecast.predictedCrater.rimRadiusMeters = 18.0f;
+        splashEvent.forecast.kineticEnergyJoules = 1.0e12;
+        splashEvent.forecast.surfaceDeliveredKineticEnergyJoules = 1.0e12;
+        splashEvent.forecast.atmosphericEntryEvaluated = true;
+        splashEvent.peakShockTemperatureKelvin = 3000.0;
+        splashEvent.hitMobileLiquidSurface = true;
+        double splashNetVolume = 1.0;
+        double splashNetMass = 1.0;
+        double splashNetEnthalpy = 0.0;
+        double splashDepositedShockEnergy = 0.0;
+        surfaceFlowPatch::LocalSurfaceFlowPatch* splashPatchPointer = &splashPatch;
+        if (!surfaceFlowPatch::injectBolideSplashWaveAcrossSurfaceFlowPatches(
+                std::span{&splashPatchPointer, 1U}, splashEvent, &splashNetVolume, &splashNetMass, &splashNetEnthalpy,
+                &splashDepositedShockEnergy) ||
+            std::abs(splashNetVolume) > 1.0e-6 || std::abs(splashNetMass) > 1.0e-3 ||
+            std::abs(splashNetEnthalpy - splashDepositedShockEnergy) >
+                1.0e-6 * std::max(std::abs(splashDepositedShockEnergy), 1.0) ||
+            !(splashDepositedShockEnergy > 0.0) ||
+            splashDepositedShockEnergy > 0.25 * splashEvent.forecast.surfaceDeliveredKineticEnergyJoules + 1.0) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: bolide ocean splash conservation failed "
+                         "(dV=%.6g dM=%.6g dH=%.6g shock=%.6g)\n",
+                         splashNetVolume, splashNetMass, splashNetEnthalpy, splashDepositedShockEnergy);
+            return false;
+        }
+        double maximumWaterTemperatureKelvin = 0.0;
+        for (const auto& cell : splashPatch.state.cells) {
+            maximumWaterTemperatureKelvin = std::max(maximumWaterTemperatureKelvin, cell.temperatureKelvin);
+        }
+        const auto splashLedger = surfaceFlowPatch::stepLocalSurfaceFlowPatch(splashPatch, baseClock, 1.5);
+        float maximumPublishedSplashTemperatureKelvin = 0.0f;
+        if (splashPatch.snapshot) {
+            for (const float temperature : splashPatch.snapshot->temperatureKelvin) {
+                maximumPublishedSplashTemperatureKelvin =
+                    std::max(maximumPublishedSplashTemperatureKelvin, temperature);
+            }
+        }
+        if (!splashLedger || splashLedger->relativeVolumeConservationError > 1.0e-10 ||
+            maximumWaterTemperatureKelvin > 373.16 || maximumPublishedSplashTemperatureKelvin > 373.16f ||
+            !splashPatch.snapshot || !(splashPatch.snapshot->peakWaveHeightMeters > 0.35)) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: bolide ocean splash failed (maxT=%.2f snapT=%.2f "
+                         "peak=%.4f)\n",
+                         maximumWaterTemperatureKelvin, static_cast<double>(maximumPublishedSplashTemperatureKelvin),
+                         splashPatch.snapshot ? splashPatch.snapshot->peakWaveHeightMeters : -1.0);
+            return false;
+        }
+
+        // Verify live hazard-to-flow Water guards (P1-3): dry-shoreline bolide heat caps at 373.15 K,
+        // silicate fissure melt never injects into Water tiles, and rockfall/ejecta never mixes into Water.
+        {
+            surfaceBolides::PersistentBolideCraterEdit shoreCrater{};
+            shoreCrater.planetRadiusMeters = radiusMeters;
+            shoreCrater.outerBoundingRadiusMeters = 40.0;
+            shoreCrater.minimumNormalDot = 0.9999;
+            shoreCrater.peakShockFloorTemperatureKelvin = 3000.0;
+            shoreCrater.shockThermalEnergyJoules = 1.0e14;
+            shoreCrater.preparedGeometry.centerDirection = {warmDirection.x, warmDirection.y, warmDirection.z};
+            shoreCrater.preparedGeometry.rimRadiusMeters = 20.0;
+            if (!surfaceFlowPatch::injectBolideImpactHeatIntoSurfaceFlowPatch(warmPatch, shoreCrater)) {
+                std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: Water bolide impact heat check failed\n");
+                return false;
+            }
+            for (const auto& cell : warmPatch.state.cells) {
+                if (cell.temperatureKelvin > 373.16) {
+                    std::fprintf(stderr,
+                                 "[FAIL] UnifiedSurfaceReliefTests: Water bolide impact heat exceeded boiling (%.2f)\n",
+                                 cell.temperatureKelvin);
+                    return false;
+                }
+            }
+
+            seismicMechanics::PersistentSeismicFissureEdit fissureEdit{};
+            fissureEdit.hasEmergentMelt = true;
+            fissureEdit.planetRadiusMeters = radiusMeters;
+            fissureEdit.centerDirectionUnit = warmDirection;
+            fissureEdit.strikeAxisUnit = warmPatch.southAxisUnit;
+            fissureEdit.crossAxisUnit = warmPatch.eastAxisUnit;
+            fissureEdit.halfLengthMeters = 30.0;
+            fissureEdit.maximumHalfWidthMeters = 5.0;
+            seismicMechanics::ConservedFissureMeltTransaction meltTransaction{};
+            meltTransaction.authorized = true;
+            meltTransaction.withdrawnVolumeCubicMeters = 25.0;
+            meltTransaction.withdrawnMassKilograms = 72'500.0;
+            meltTransaction.meltTemperatureKelvin = 1600.0;
+            meltTransaction.solidusTemperatureKelvin = 1350.0;
+            meltTransaction.liquidusTemperatureKelvin = 1650.0;
+            meltTransaction.specificHeatJoulesPerKilogramKelvin = 1100.0;
+            meltTransaction.latentHeatOfFusionJoulesPerKilogram = 4.0e5;
+            meltTransaction.densityKilogramsPerCubicMeter = 2900.0;
+            meltTransaction.withdrawnEnthalpyJoules = 1.4e11;
+            if (surfaceFlowPatch::injectEmergentFissureMeltIntoSurfaceFlowPatch(warmPatch, fissureEdit,
+                                                                                meltTransaction)) {
+                std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: magma fissure injected into Water tile\n");
+                return false;
+            }
+
+            surfaceBolides::LandedLiquidEjectaPacket ejectaPacket{};
+            ejectaPacket.landingDirectionUnit = warmDirection;
+            ejectaPacket.volumeCubicMeters = 0.5;
+            ejectaPacket.massKilograms = 1450.0;
+            ejectaPacket.temperatureKelvin = 2400.0;
+            ejectaPacket.specificHeatJoulesPerKilogramKelvin = 1100.0;
+            ejectaPacket.impactSpeedMetersPerSecond = 80.0;
+            if (surfaceFlowPatch::absorbLandedEjectaIntoSurfaceFlowPatch(warmPatch, ejectaPacket)) {
+                std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: solid rock ejecta mixed into Water tile\n");
+                return false;
+            }
+        }
+
+        // (e) Sloping coastal beach run-up + real wet/dry Delaunay coastline initialization + Laplace tides.
+        surfaceFlowPatch::LocalSurfaceFlowPatch beachPatch{};
+        beachPatch.enableAstronomicalForcing = false;
+        surfaceFlowPatch::initializeLocalSurfaceFlowPatch(beachPatch, wetSnapshot, warmDirection, baseClock);
+        const std::uint32_t side = beachPatch.gridSideCells;
+        const glm::vec3 dryBeachRock{0.34f, 0.28f, 0.22f};
+        for (std::uint32_t row = 0U; row < side; ++row) {
+            for (std::uint32_t column = 0U; column < side; ++column) {
+                const std::size_t index = static_cast<std::size_t>(row) * side + column;
+                auto& cell = beachPatch.state.cells[index];
+                // West half (col < 32): sloping shallow sea (-6.4 m -> 0 m); East half (col >= 32): rising dry beach.
+                const double bedMeters = (static_cast<double>(column) - 31.5) * 0.16;
+                const double depthMeters = std::max(0.0, -bedMeters);
+                cell.bedElevationMeters = bedMeters;
+                cell.mobileDepthMeters = depthMeters;
+                cell.liquidMassFraction = depthMeters > 0.0 ? 1.0 : 0.0;
+                cell.boundaryRelaxationRatePerSecond = 0.0;
+                cell.boundaryPrescribedHeadMeters = std::max(0.0, bedMeters);
+                beachPatch.cellBaseElevationsMeters[index] = std::max(0.0, bedMeters);
+                beachPatch.cellInitialBedsMeters[index] = bedMeters;
+                beachPatch.cellSubmergedAbyssalDepthsMeters[index] = 0.0;
+                beachPatch.cellBaseMatteAlbedosRgb[index] = dryBeachRock;
+                beachPatch.cellInitialSkinTemperaturesKelvin[index] = 280.0f;
+                beachPatch.cellInitialBulkTemperaturesKelvin[index] = depthMeters > 0.0 ? 288.0f : 0.0f;
+                beachPatch.cellSkinTemperaturesKelvin[index] = 280.0;
+                beachPatch.cellOpenBoundaryMask[index] = (column == 0U) ? 1U : 0U;
+                beachPatch.cellBoundaryOpenFaceLengthsMeters[index] =
+                    (column == 0U) ? beachPatch.cellSpacingMeters : 0.0;
+            }
+        }
+        // Launch an onshore tsunami bore from the offshore side toward the dry eastern beach.
+        for (std::uint32_t row = 0U; row < side; ++row) {
+            for (std::uint32_t column = 18U; column < 32U; ++column) {
+                const std::size_t index = static_cast<std::size_t>(row) * side + column;
+                beachPatch.state.cells[index].mobileDepthMeters += 1.6;
+            }
+        }
+        beachPatch.snapshot = surfaceFlowPatch::publishLocalSurfaceFlowSnapshot(beachPatch);
+        const std::size_t dryBeachProbeIndex = static_cast<std::size_t>(side / 2U) * side + 34U;
+        const glm::vec3 preRunUpAlbedo = beachPatch.snapshot->matteAlbedoRgb[dryBeachProbeIndex];
+        const float preRunUpLiquidFraction = beachPatch.snapshot->liquidMassFraction[dryBeachProbeIndex];
+        const auto beachLedger = surfaceFlowPatch::stepLocalSurfaceFlowPatch(beachPatch, baseClock, 4.0);
+        const double postRunUpDepth = beachPatch.state.cells[dryBeachProbeIndex].mobileDepthMeters;
+        const glm::vec3 postRunUpAlbedo = beachPatch.snapshot->matteAlbedoRgb[dryBeachProbeIndex];
+        if (!beachLedger || beachLedger->relativeVolumeConservationError > 1.0e-10 || preRunUpLiquidFraction != 0.0f ||
+            glm::length(preRunUpAlbedo - dryBeachRock) > 1.0e-5f || !(postRunUpDepth > 0.15) ||
+            !(postRunUpAlbedo.b / std::max(postRunUpAlbedo.r, 1.0e-4f) >
+              preRunUpAlbedo.b / std::max(preRunUpAlbedo.r, 1.0e-4f) + 0.15f)) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: coastal beach tsunami run-up failed "
+                         "(depth=%.4f prePhi=%.2f preRgb=%.3f,%.3f,%.3f postRgb=%.3f,%.3f,%.3f)\n",
+                         postRunUpDepth, preRunUpLiquidFraction, preRunUpAlbedo.r, preRunUpAlbedo.g, preRunUpAlbedo.b,
+                         postRunUpAlbedo.r, postRunUpAlbedo.g, postRunUpAlbedo.b);
+            return false;
+        }
+
+        // Exercise actual wet-ocean / dry-land Delaunay coastline initialization and astronomical Laplace tides.
+        {
+            const std::uint32_t dryNeighborCell = grid.cellNeighborIndices[warmOceanCell].front();
+            auto coastalColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*wetColumns);
+            coastalColumns->revision += 1U;
+            coastalColumns->elevationMeters[dryNeighborCell] = 200.0;
+            coastalColumns->waterMassKilograms[dryNeighborCell] = 0.0;
+            coastalColumns->surfaceIceMassKilograms[dryNeighborCell] = 0.0;
+            coastalColumns->surfaceIceFraction[dryNeighborCell] = 0.0;
+            auto coastalSample =
+                std::make_shared<std::remove_cvref_t<decltype(*wetSnapshot.sample)>>(*wetSnapshot.sample);
+            coastalSample->columns = coastalColumns;
+            planetRun::Snapshot coastalSnapshot = wetSnapshot;
+            coastalSnapshot.sample = coastalSample;
+
+            // Locate the exact wet/dry shoreline between warmOceanCell (-2000 m, water=0 m) and dryNeighborCell (+200
+            // m).
+            const core::Vector3Double wetVertex = grid.cellDirections[warmOceanCell];
+            const core::Vector3Double dryVertex = grid.cellDirections[dryNeighborCell];
+            const core::Vector3Double coastDirectionCore = core::normalizeVector(
+                core::addVectors(core::scaleVector(wetVertex, 1.0 / 11.0), core::scaleVector(dryVertex, 10.0 / 11.0)));
+            const glm::dvec3 coastDirection{coastDirectionCore.coordinateX, coastDirectionCore.coordinateY,
+                                            coastDirectionCore.coordinateZ};
+            surfaceFlowPatch::LocalSurfaceFlowPatch realCoastPatch{};
+            realCoastPatch.enableAstronomicalForcing = true;
+            surfaceFlowPatch::initializeLocalSurfaceFlowPatch(realCoastPatch, coastalSnapshot, coastDirection,
+                                                              baseClock);
+            std::size_t realCoastDryCells = 0U;
+            std::size_t realCoastWetCells = 0U;
+            bool dryCellHasSeawaterEquationOfState = true;
+            for (std::size_t cellIndex = 0U; cellIndex < realCoastPatch.state.cells.size(); ++cellIndex) {
+                const auto& cell = realCoastPatch.state.cells[cellIndex];
+                if (cell.mobileDepthMeters > simulation::surfaceFlow::defaultWettingThresholdMeters) {
+                    ++realCoastWetCells;
+                } else {
+                    ++realCoastDryCells;
+                    if (std::abs(cell.densityKilogramsPerCubicMeter -
+                                 simulation::planetColumns::referenceWaterDensityKilogramsPerCubicMeter) > 1.0e-6 ||
+                        cell.liquidMassFraction != 0.0 ||
+                        (realCoastPatch.snapshot && realCoastPatch.snapshot->liquidMassFraction[cellIndex] != 0.0f)) {
+                        dryCellHasSeawaterEquationOfState = false;
+                    }
+                }
+            }
+            const auto tidalCoastLedger = surfaceFlowPatch::stepLocalSurfaceFlowPatch(realCoastPatch, baseClock, 0.5);
+            if (!realCoastPatch.hasActiveMobileFlow ||
+                realCoastPatch.fluidKind != surfaceExplorer::SurfaceFlowFluidKind::Water || realCoastWetCells == 0U ||
+                realCoastDryCells == 0U || !dryCellHasSeawaterEquationOfState || !tidalCoastLedger ||
+                tidalCoastLedger->relativeVolumeConservationError > 1.0e-10) {
+                std::fprintf(stderr,
+                             "[FAIL] UnifiedSurfaceReliefTests: real Delaunay coastline/tidal Water patch failed "
+                             "(wet=%zu dry=%zu eosOk=%d)\n",
+                             realCoastWetCells, realCoastDryCells, static_cast<int>(dryCellHasSeawaterEquationOfState));
+                return false;
+            }
+
+            // Frozen-solid-to-bed snowball column (surfaceIceMass == waterMass) must NOT activate liquid Water mode.
+            auto snowballColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*wetColumns);
+            snowballColumns->revision += 2U;
+            snowballColumns->surfaceIceMassKilograms[frozenPolarCell] =
+                snowballColumns->waterMassKilograms[frozenPolarCell];
+            snowballColumns->surfaceIceFraction[frozenPolarCell] = 1.0;
+            auto snowballSample =
+                std::make_shared<std::remove_cvref_t<decltype(*wetSnapshot.sample)>>(*wetSnapshot.sample);
+            snowballSample->columns = snowballColumns;
+            planetRun::Snapshot snowballSnapshot = wetSnapshot;
+            snowballSnapshot.sample = snowballSample;
+            const auto snowballColumn =
+                surfaceFlowPatch::readAuthoritativeFlowColumnData(snowballSnapshot, frozenPolarCell);
+            if (!snowballColumn.valid || snowballColumn.fluidKind == surfaceExplorer::SurfaceFlowFluidKind::Water ||
+                snowballColumn.availableLiquidDepthMeters > 0.0) {
+                std::fprintf(stderr,
+                             "[FAIL] UnifiedSurfaceReliefTests: frozen-solid snowball column activated liquid Water\n");
+                return false;
+            }
+        }
+
+        // (f) Polar sea-ice ocean activates Water mode, preserves polygonal sea-ice floes & temperature at rest
+        //     across single-stage, dual-stage, and elevationOnly voxel column samplers, preserves polar skin
+        //     temperature after stepping, respects pressure-ridged grounding, lifts floes on tsunami crest,
+        //     isolates Water vs Magma seams, and survives archive/restore bit-for-bit.
+        surfaceFlowPatch::LocalSurfaceFlowPatch polarPatch{};
+        polarPatch.tileKey = surfaceFlowPatch::quantizeWorldSurfaceFlowTileKey(
+            wetSnapshot.runIdentity, wetSnapshot.revision(), polarDirection, radiusMeters);
+        polarPatch.enableAstronomicalForcing = false;
+        const glm::dvec3 canonicalPolarCenter =
+            surfaceFlowPatch::computeWorldSurfaceFlowTileCenterDirection(polarPatch.tileKey, radiusMeters);
+        surfaceFlowPatch::initializeLocalSurfaceFlowPatch(polarPatch, wetSnapshot, canonicalPolarCenter, baseClock);
+        if (!polarPatch.hasActiveMobileFlow || polarPatch.fluidKind != surfaceExplorer::SurfaceFlowFluidKind::Water ||
+            !polarPatch.snapshot) {
+            std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: polar sea-ice ocean failed Water activation\n");
+            return false;
+        }
+        const auto reliefWithPolarFlow = surfaceExplorer::attachLocalSurfaceFlowSnapshot(relief, polarPatch.snapshot);
+        std::uint32_t polarHintStatic = surfaceExplorer::invalidDelaunayTriangleHint;
+        std::uint32_t polarHintDynamic = surfaceExplorer::invalidDelaunayTriangleHint;
+        std::uint32_t polarHintDual = surfaceExplorer::invalidDelaunayTriangleHint;
+        double polarStaticElevation = 0.0;
+        double polarDynamicElevation = 0.0;
+        const auto polarStaticSample = surfaceExplorer::sampleSurfaceReliefWithHint(
+            *relief, canonicalPolarCenter, polarHintStatic, &polarStaticElevation);
+        const auto polarDynamicSample = surfaceExplorer::sampleSurfaceReliefWithHint(
+            *reliefWithPolarFlow, canonicalPolarCenter, polarHintDynamic, &polarDynamicElevation);
+        const auto polarDualSample = surfaceExplorer::sampleSurfaceReliefDualStageWithHint(
+            *reliefWithPolarFlow, canonicalPolarCenter, polarHintDual,
+            surfaceExplorer::PlanetaryCascadeEvaluationMode::BaseOnly, true, nullptr, true, nullptr, false);
+        const auto polarElevationOnlyColumn =
+            surfaceExplorer::sampleSurfaceVoxelColumn(*reliefWithPolarFlow, canonicalPolarCenter);
+        if (std::abs(polarDynamicElevation - polarStaticElevation) > 1.0e-3 ||
+            std::abs(polarDualSample.primaryElevationMeters - polarDynamicElevation) > 1.0e-9 ||
+            polarElevationOnlyColumn.topLayer != polarDynamicSample.column.topLayer ||
+            std::abs(polarDynamicSample.surfaceTemperatureKelvin - polarStaticSample.surfaceTemperatureKelvin) > 0.5f ||
+            glm::length(polarDynamicSample.matteAlbedoRgb - polarStaticSample.matteAlbedoRgb) > 1.0e-3f) {
+            std::fprintf(
+                stderr,
+                "[FAIL] UnifiedSurfaceReliefTests: polar sea-ice rest/dual/elevationOnly parity failed "
+                "(dH=%.6f dDual=%.6f dT=%.3f dRgb=%.6f)\n",
+                std::abs(polarDynamicElevation - polarStaticElevation),
+                std::abs(polarDualSample.primaryElevationMeters - polarDynamicElevation),
+                std::abs(polarDynamicSample.surfaceTemperatureKelvin - polarStaticSample.surfaceTemperatureKelvin),
+                glm::length(polarDynamicSample.matteAlbedoRgb - polarStaticSample.matteAlbedoRgb));
+            return false;
+        }
+
+        // Verify P1-4: shallow pressure-ridged sea ice preserves exact rest freeboard (no cliff) and grounds cleanly
+        // (both freeboard and ice albedo -> 0) on exposed seabed drawdown.
+        {
+            surfaceExplorer::OceanAndSeaIceSurfaceDecomposition ridgedIce{};
+            ridgedIce.solidBedElevationMeters = -1.0;
+            ridgedIce.effectiveWaterDepthMeters = 1.0;
+            ridgedIce.seaIceFreeboardDeltaMeters = 0.125; // Exceeds flat 0.0909 ratio due to 1.45x ridge boost
+            ridgedIce.seaIceBlendWeight = 0.85f;
+            ridgedIce.dryBedAlbedoRgb = {0.20f, 0.18f, 0.16f};
+            ridgedIce.seaIceSurfaceAlbedoRgb = {0.82f, 0.86f, 0.90f};
+            ridgedIce.hasWater = true;
+
+            double restElevation = 0.0;
+            glm::vec3 restAlbedo{0.05f, 0.12f, 0.24f};
+            surfaceExplorer::applyFloatingSeaIceOverlayOnDynamicWater(ridgedIce, restElevation, &restAlbedo);
+            double drawdownElevation = -1.0;
+            glm::vec3 drawdownAlbedo = ridgedIce.dryBedAlbedoRgb;
+            surfaceExplorer::applyFloatingSeaIceOverlayOnDynamicWater(ridgedIce, drawdownElevation, &drawdownAlbedo);
+            if (std::abs(restElevation - 0.125) > 1.0e-9 || std::abs(drawdownElevation - (-1.0)) > 1.0e-9 ||
+                glm::length(drawdownAlbedo - ridgedIce.dryBedAlbedoRgb) > 1.0e-6f) {
+                std::fprintf(stderr,
+                             "[FAIL] UnifiedSurfaceReliefTests: ridged sea-ice rest/drawdown grounding failed "
+                             "(rest=%.6f drawdown=%.6f)\n",
+                             restElevation, drawdownElevation);
+                return false;
+            }
+        }
+
+        // Verify P1-2: quiescent stepping of polarPatch preserves cold polar cellSkinTemperaturesKelvin (~250 K).
+        const double preStepPolarSkinKelvin = polarPatch.cellSkinTemperaturesKelvin[centerCellIndex];
+        if (!surfaceFlowPatch::stepLocalSurfaceFlowPatch(polarPatch, baseClock, 0.2) ||
+            std::abs(polarPatch.cellSkinTemperaturesKelvin[centerCellIndex] - preStepPolarSkinKelvin) > 0.5) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: polar cellSkinTemperaturesKelvin drifted after step "
+                         "(before=%.2f after=%.2f)\n",
+                         preStepPolarSkinKelvin, polarPatch.cellSkinTemperaturesKelvin[centerCellIndex]);
+            return false;
+        }
+
+        // Verify a tsunami crest under polar sea ice heaves crisp polygonal floes upward cleanly.
+        seismicMechanics::SeismicWaveEvent polarTsunami{};
+        polarTsunami.epicenterDirectionUnit = canonicalPolarCenter;
+        polarTsunami.strikeAxisUnit = polarPatch.southAxisUnit;
+        polarTsunami.hypocenterDepthMeters = 800.0;
+        polarTsunami.faultLengthMeters = 500.0;
+        polarTsunami.coseismicVerticalOffsetMeters = 2.0;
+        if (!surfaceFlowPatch::injectCoseismicTsunamiOffsetIntoSurfaceFlowPatch(polarPatch, polarTsunami) ||
+            !surfaceFlowPatch::stepLocalSurfaceFlowPatch(polarPatch, baseClock, 1.0)) {
+            std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: polar sea-ice tsunami heave step failed\n");
+            return false;
+        }
+        const auto reliefWithPolarTsunami =
+            surfaceExplorer::attachLocalSurfaceFlowSnapshot(relief, polarPatch.snapshot);
+        double maximumPolarFloeHeaveMeters = 0.0;
+        for (int probeIndex = 0; probeIndex < 12; ++probeIndex) {
+            const double offsetMeters = (static_cast<double>(probeIndex) - 5.5) * 4.5;
+            const glm::dvec3 probeDirection = glm::normalize(
+                canonicalPolarCenter + polarPatch.eastAxisUnit * (offsetMeters / std::max(radiusMeters, 1.0)));
+            std::uint32_t hintBefore = surfaceExplorer::invalidDelaunayTriangleHint;
+            std::uint32_t hintAfter = surfaceExplorer::invalidDelaunayTriangleHint;
+            double beforeElevation = 0.0;
+            double afterElevation = 0.0;
+            static_cast<void>(
+                surfaceExplorer::sampleSurfaceReliefWithHint(*relief, probeDirection, hintBefore, &beforeElevation));
+            static_cast<void>(surfaceExplorer::sampleSurfaceReliefWithHint(*reliefWithPolarTsunami, probeDirection,
+                                                                           hintAfter, &afterElevation));
+            maximumPolarFloeHeaveMeters = std::max(maximumPolarFloeHeaveMeters, afterElevation - beforeElevation);
+        }
+        if (!(maximumPolarFloeHeaveMeters > 0.25)) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: polar sea-ice floes did not heave on tsunami (%.4f m)\n",
+                         maximumPolarFloeHeaveMeters);
+            return false;
+        }
+
+        // Verify Water-vs-Magma seam isolation: tiles with differing fluidKind never couple across a permeable seam.
+        {
+            surfaceFlowPatch::LocalSurfaceFlowPatch magmaNeighborPatch = polarPatch;
+            magmaNeighborPatch.tileKey.tileHorizontalIndex += 1;
+            magmaNeighborPatch.fluidKind = surfaceExplorer::SurfaceFlowFluidKind::Magma;
+            if (surfaceFlowPatch::tilesSharePermeableWetSeam(polarPatch, magmaNeighborPatch)) {
+                std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: Water and Magma tiles coupled across seam\n");
+                return false;
+            }
+        }
+
+        const auto archivedPolar = surfaceFlowPatch::archiveLocalSurfaceFlowPatch(polarPatch, 1U, nullptr);
+        surfaceFlowPatch::LocalSurfaceFlowPatch restoredPolar{};
+        if (!surfaceFlowPatch::restoreArchivedSurfaceFlowTile(restoredPolar, archivedPolar, wetSnapshot, nullptr,
+                                                              false) ||
+            restoredPolar.fluidKind != surfaceExplorer::SurfaceFlowFluidKind::Water ||
+            restoredPolar.cellSubmergedAbyssalDepthsMeters != polarPatch.cellSubmergedAbyssalDepthsMeters ||
+            restoredPolar.cellInitialBulkTemperaturesKelvin != polarPatch.cellInitialBulkTemperaturesKelvin) {
+            std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: polar Water tile archive/restore mismatch\n");
+            return false;
+        }
+
+        // (g) Falsifiable multi-tile PersistentSurfaceFlowStore coupled ocean tsunami propagation across tile seams:
+        //     inject strictly into activeOceanTile ONLY, assert 0.000 m wave in all neighbors pre-step, then verify
+        //     conservative cross-seam propagation into an adjacent ocean tile post-step.
+        surfaceFlowPatch::PersistentSurfaceFlowStore oceanStore{};
+        auto selectedOceanTile = surfaceFlowPatch::selectOrAcquirePersistentSurfaceFlowTile(oceanStore, wetSnapshot,
+                                                                                            warmDirection, 0.0, true);
+        if (!selectedOceanTile || *selectedOceanTile == nullptr || !(*selectedOceanTile)->hasActiveMobileFlow ||
+            (*selectedOceanTile)->fluidKind != surfaceExplorer::SurfaceFlowFluidKind::Water ||
+            oceanStore.tiles.size() < 2U) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: PersistentSurfaceFlowStore failed multi-tile Water init\n");
+            return false;
+        }
+        auto* activeOceanTile = *selectedOceanTile;
+        for (auto& [tileKey, entry] : oceanStore.tiles) {
+            static_cast<void>(tileKey);
+            entry.patch.enableAstronomicalForcing = false;
+        }
+        const auto measureMaximumNeighborWaveMeters = [&]() noexcept {
+            double peakNeighborWaveMeters = 0.0;
+            for (const auto& [tileKey, entry] : oceanStore.tiles) {
+                if (tileKey == activeOceanTile->tileKey) {
+                    continue;
+                }
+                for (std::size_t cellIndex = 0U; cellIndex < entry.patch.state.cells.size(); ++cellIndex) {
+                    const auto& cell = entry.patch.state.cells[cellIndex];
+                    const double elevation = cell.bedElevationMeters + cell.mobileDepthMeters;
+                    peakNeighborWaveMeters = std::max(
+                        peakNeighborWaveMeters, std::abs(elevation - entry.patch.cellBaseElevationsMeters[cellIndex]));
+                }
+            }
+            return peakNeighborWaveMeters;
+        };
+        seismicMechanics::SeismicWaveEvent seamTsunami{};
+        seamTsunami.epicenterDirectionUnit =
+            glm::normalize(activeOceanTile->centerDirectionUnit +
+                           activeOceanTile->eastAxisUnit * (52.0 / std::max(radiusMeters, 1.0)));
+        seamTsunami.strikeAxisUnit = activeOceanTile->southAxisUnit;
+        seamTsunami.hypocenterDepthMeters = 800.0;
+        seamTsunami.faultLengthMeters = 500.0;
+        seamTsunami.coseismicVerticalOffsetMeters = 2.0;
+        if (!surfaceFlowPatch::injectCoseismicTsunamiOffsetIntoSurfaceFlowPatch(*activeOceanTile, seamTsunami)) {
+            std::fprintf(stderr, "[FAIL] UnifiedSurfaceReliefTests: single-tile ocean tsunami injection failed\n");
+            return false;
+        }
+        const double preStepMaximumNeighborWaveMeters = measureMaximumNeighborWaveMeters();
+        const auto multiTileLedger = surfaceFlowPatch::stepActivePersistentSurfaceFlowTile(oceanStore, baseClock, 2.0);
+        const double maximumNeighborWaveMeters = measureMaximumNeighborWaveMeters();
+        if (preStepMaximumNeighborWaveMeters > 1.0e-9 || !multiTileLedger ||
+            multiTileLedger->relativeVolumeConservationError > 1.0e-10 || !activeOceanTile->snapshot ||
+            activeOceanTile->snapshot->fluidKind != surfaceExplorer::SurfaceFlowFluidKind::Water ||
+            !(maximumNeighborWaveMeters > 0.10)) {
+            std::fprintf(stderr,
+                         "[FAIL] UnifiedSurfaceReliefTests: multi-tile Water tsunami propagation failed "
+                         "(pre=%.6f ok=%d relErr=%.3e post=%.4f)\n",
+                         preStepMaximumNeighborWaveMeters, static_cast<int>(multiTileLedger.has_value()),
+                         multiTileLedger ? multiTileLedger->relativeVolumeConservationError : -1.0,
+                         maximumNeighborWaveMeters);
             return false;
         }
     }

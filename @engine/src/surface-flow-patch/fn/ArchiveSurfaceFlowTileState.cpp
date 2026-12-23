@@ -21,6 +21,7 @@ ArchivedSurfaceFlowTileState archiveLocalSurfaceFlowPatch(const LocalSurfaceFlow
     archived.completedCanonicalSubsteps = patch.completedCanonicalSubsteps;
     archived.lastSimulationClock = patch.lastSimulationClock;
     archived.enableAstronomicalForcing = patch.enableAstronomicalForcing;
+    archived.fluidKind = patch.fluidKind;
     archived.impermeableBorderMask = patch.impermeableBorderMask;
     archived.lastAccessSequence = lastAccessSequence;
     archived.cumulativeLedger = patch.cumulativeLedger;
@@ -35,6 +36,8 @@ ArchivedSurfaceFlowTileState archiveLocalSurfaceFlowPatch(const LocalSurfaceFlow
     archived.cellIronFractions = patch.cellIronFractions;
     archived.cellBaseMatteAlbedosRgb = patch.cellBaseMatteAlbedosRgb;
     archived.cellInitialSkinTemperaturesKelvin = patch.cellInitialSkinTemperaturesKelvin;
+    archived.cellInitialBulkTemperaturesKelvin = patch.cellInitialBulkTemperaturesKelvin;
+    archived.cellSubmergedAbyssalDepthsMeters = patch.cellSubmergedAbyssalDepthsMeters;
     archived.edgeUnitDischargesSquareMetersPerSecond = patch.state.edgeUnitDischargesSquareMetersPerSecond;
 
     const bool hasSkinTemperatures = patch.cellSkinTemperaturesKelvin.size() == cellCount;
@@ -93,12 +96,19 @@ bool restoreArchivedSurfaceFlowTile(
         return false;
     }
 
+    patch.fluidKind = archivedState.fluidKind;
     patch.impermeableBorderMask = archivedState.impermeableBorderMask;
     if (archivedState.cellBaseMatteAlbedosRgb.size() == expectedCells) {
         patch.cellBaseMatteAlbedosRgb = archivedState.cellBaseMatteAlbedosRgb;
     }
     if (archivedState.cellInitialSkinTemperaturesKelvin.size() == expectedCells) {
         patch.cellInitialSkinTemperaturesKelvin = archivedState.cellInitialSkinTemperaturesKelvin;
+    }
+    if (archivedState.cellInitialBulkTemperaturesKelvin.size() == expectedCells) {
+        patch.cellInitialBulkTemperaturesKelvin = archivedState.cellInitialBulkTemperaturesKelvin;
+    }
+    if (archivedState.cellSubmergedAbyssalDepthsMeters.size() == expectedCells) {
+        patch.cellSubmergedAbyssalDepthsMeters = archivedState.cellSubmergedAbyssalDepthsMeters;
     }
     patch.cellSkinTemperaturesKelvin.resize(expectedCells);
     for (std::size_t cellIndex = 0U; cellIndex < expectedCells; ++cellIndex) {

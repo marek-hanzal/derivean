@@ -1,6 +1,7 @@
 #pragma once
 
 #include "surface-flow/schema/SurfaceFlowMixtureProperties.hpp"
+#include "surface-relief/schema/SurfaceFlowFluidKind.hpp"
 
 #include <glm/vec3.hpp>
 
@@ -9,6 +10,7 @@ namespace derivean::engine::surfaceFlowPatch {
 // Authoritative per-Voronoi-column physical properties extracted strictly from planetSnapshot
 // (fields, material, mechanics, tectonicSurface) with zero visual relief or shader mask input.
 struct AuthoritativeFlowColumnData {
+    surfaceExplorer::SurfaceFlowFluidKind fluidKind = surfaceExplorer::SurfaceFlowFluidKind::Magma;
     double elevationMeters = 0.0;
     double temperatureKelvin = 0.0;
     double surfaceSkinTemperatureKelvin = 0.0;

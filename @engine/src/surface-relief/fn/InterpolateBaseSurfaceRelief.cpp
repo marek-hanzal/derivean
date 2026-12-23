@@ -27,6 +27,8 @@ namespace {
     elevationMetersOut = relief.cellElevationsMeters[cellIndex];
     if (relief.hasAuthoritativeSurfaceWater && cellIndex < relief.hydrosphere.cellWaterDepthMeters.size() &&
         relief.hydrosphere.cellWaterDepthMeters[cellIndex] > 0.0f) {
+        const double solidBedElevationMeters = elevationMetersOut;
+        const glm::vec3 dryBedAlbedoRgb = sample.matteAlbedoRgb;
         const double waterDepthMeters = static_cast<double>(relief.hydrosphere.cellWaterDepthMeters[cellIndex]);
         const double iceFraction =
             (relief.hasAuthoritativeSeaIce && cellIndex < relief.hydrosphere.cellSurfaceIceFraction.size())
@@ -35,7 +37,13 @@ namespace {
         elevationMetersOut = relief.hydrosphere.cellWaterSurfaceElevationMeters[cellIndex];
         sample.column = makeSurfaceVoxelColumn(elevationMetersOut);
         sample.matteAlbedoRgb = evaluateOrbitalWaterAndIceAlbedoRgb(
-            sample.matteAlbedoRgb, waterDepthMeters, iceFraction, static_cast<double>(sample.surfaceTemperatureKelvin));
+            dryBedAlbedoRgb, waterDepthMeters, iceFraction, static_cast<double>(sample.surfaceTemperatureKelvin));
+        sample.oceanSurfaceDecomposition = OceanAndSeaIceSurfaceDecomposition{
+            .solidBedElevationMeters = solidBedElevationMeters,
+            .effectiveWaterDepthMeters = waterDepthMeters,
+            .dryBedAlbedoRgb = dryBedAlbedoRgb,
+            .hasWater = true,
+        };
     }
     if (relief.hasAuthoritativeMoltenSurface) {
         sample.mobileFluidDepthMeters = relief.cellMobileFluidDepthMeters[cellIndex];
@@ -67,6 +75,7 @@ SurfaceMaterialSample buildPlanetaryMaterialSample(const PlanetarySurfaceRelief&
     sample.meltPercolationThreshold = located.meltPercolationThreshold;
     sample.hasNearbyMoltenFluid = located.hasNearbyMoltenFluid;
     sample.impactCraterOptical = evaluated.impactCraterOptical;
+    sample.oceanSurfaceDecomposition = evaluated.oceanSurfaceDecomposition;
     if (evaluated.hasOverhangGap && evaluated.overhangCeilingElevationMeters > evaluated.overhangFloorElevationMeters) {
         constexpr std::int32_t minimumRoofSlabLayers = 4; // >= 1.0 m solid intact bedrock roof slab
         const std::int32_t floorLayer =

@@ -2,6 +2,7 @@
 
 #include "seismic-mechanics/fn/EvaluateLiveSeismicLedger.hpp"
 #include "surface-bolides/fn/EvaluateLiveBolideCraterLedger.hpp"
+#include "surface-relief/fn/CompositeWaterFlowSeaIceOverlay.hpp"
 #include "surface-relief/fn/EvaluateLocalSurfaceFlowSnapshot.hpp"
 #include "surface-relief/fn/EvaluateMagmaOceanCrust.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
@@ -156,10 +157,11 @@ sampleStaticPlanetaryDualStageWithMagmaCrust(
             glm::vec3 blendedAlbedo = stageSample.matteAlbedoRgb;
             double flowBlendWeight = 0.0;
             glm::vec3 flowPatchAlbedo{0.0f};
-            if (!engine::surfaceExplorer::sampleLocalSurfaceFlowOverlay(
-                    *relief.localFlow, surfaceDirectionUnit, stageElevationMeters, stageSample.surfaceTemperatureKelvin,
-                    stageSample.matteAlbedoRgb, blendedElevation, blendedTemperature, blendedAlbedo, filterWidthMeters,
-                    false, &flowBlendWeight, &flowPatchAlbedo)) {
+            if (!engine::surfaceExplorer::sampleLocalSurfaceFlowOverlayWithSeaIce(
+                    *relief.localFlow, stageSample.oceanSurfaceDecomposition, surfaceDirectionUnit,
+                    stageElevationMeters, stageSample.surfaceTemperatureKelvin, stageSample.matteAlbedoRgb,
+                    blendedElevation, blendedTemperature, blendedAlbedo, filterWidthMeters, false, &flowBlendWeight,
+                    &flowPatchAlbedo)) {
                 return false;
             }
             stageElevationMeters = blendedElevation;

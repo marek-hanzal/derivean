@@ -34,6 +34,7 @@ std::shared_ptr<surfaceExplorer::LocalSurfaceFlowSnapshot> allocateLocalSurfaceF
     snapshot->worldCrustSeed = surfaceExplorer::derivePlanetaryBasaltCrustSeed(patch.planetSeed);
     patch.patchRevision = explicitPatchRevision != 0U ? explicitPatchRevision : (patch.patchRevision + 1U);
     snapshot->patchRevision = patch.patchRevision;
+    snapshot->fluidKind = patch.fluidKind;
     snapshot->hasActiveMobileFlow = true;
     snapshot->useUniformAmbientShaderCooling = false;
 
@@ -152,41 +153,23 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishLocalSur
     const std::uint32_t side = patch.gridSideCells;
     const std::size_t cellCount = static_cast<std::size_t>(side) * static_cast<std::size_t>(side);
     auto snapshot = allocateLocalSurfaceFlowSnapshotBuffer(patch, side, explicitPatchRevision);
-    const bool hasSkinTemperatures = patch.cellSkinTemperaturesKelvin.size() == cellCount;
-    const bool hasBaseAlbedos = patch.cellBaseMatteAlbedosRgb.size() == cellCount;
-    const bool hasInitialSkinTemperatures = patch.cellInitialSkinTemperaturesKelvin.size() == cellCount;
-    const bool hasInitialBulkTemperatures = patch.cellInitialBulkTemperaturesKelvin.size() == cellCount;
+    const OwnerTileReadView ownerView{.hotPatch = &patch};
 
     double minimumElevation = std::numeric_limits<double>::max();
     double maximumElevation = std::numeric_limits<double>::lowest();
 
     for (std::size_t index = 0U; index < cellCount; ++index) {
-        const auto& cell = patch.state.cells[index];
-        const double elevation = cell.bedElevationMeters + cell.mobileDepthMeters;
-        const double radiatingSkinTemperature =
-            hasSkinTemperatures ? patch.cellSkinTemperaturesKelvin[index] : cell.temperatureKelvin;
-        const double initialSkinTemperature = hasInitialSkinTemperatures
-                                                  ? static_cast<double>(patch.cellInitialSkinTemperaturesKelvin[index])
-                                                  : radiatingSkinTemperature;
-        const double initialBulkTemperature = hasInitialBulkTemperatures
-                                                  ? static_cast<double>(patch.cellInitialBulkTemperaturesKelvin[index])
-                                                  : cell.temperatureKelvin;
-        const double effectiveBulkTemperature = resolveEffectiveMagmaBulkTemperatureKelvin(
-            cell.temperatureKelvin, initialBulkTemperature, initialSkinTemperature);
-        const glm::vec3 baseMatteAlbedoRgb =
-            hasBaseAlbedos ? patch.cellBaseMatteAlbedosRgb[index] : surfaceExplorer::defaultMatteSurfaceAlbedoRgb;
-        snapshot->surfaceElevationMeters[index] = elevation;
-        snapshot->temperatureKelvin[index] = static_cast<float>(radiatingSkinTemperature);
-        snapshot->bulkTemperatureKelvin[index] = static_cast<float>(effectiveBulkTemperature);
-        snapshot->liquidMassFraction[index] = static_cast<float>(cell.liquidMassFraction);
-        snapshot->mobileDepthMeters[index] = static_cast<float>(cell.mobileDepthMeters);
-        snapshot->accretedBedThicknessMeters[index] = static_cast<float>(cell.accretedBedThicknessMeters);
-        snapshot->matteAlbedoRgb[index] =
-            evaluateLocalFlowCellMatteAlbedoRgb(baseMatteAlbedoRgb, initialSkinTemperature, radiatingSkinTemperature,
-                                                cell.mobileDepthMeters, cell.accretedBedThicknessMeters);
+        const SampledCellOverlay overlay = readOwnerCellOverlay(ownerView, index);
+        snapshot->surfaceElevationMeters[index] = overlay.surfaceElevationMeters;
+        snapshot->temperatureKelvin[index] = overlay.temperatureKelvin;
+        snapshot->bulkTemperatureKelvin[index] = overlay.bulkTemperatureKelvin;
+        snapshot->liquidMassFraction[index] = overlay.liquidMassFraction;
+        snapshot->mobileDepthMeters[index] = overlay.mobileDepthMeters;
+        snapshot->accretedBedThicknessMeters[index] = overlay.accretedBedThicknessMeters;
+        snapshot->matteAlbedoRgb[index] = overlay.matteAlbedoRgb;
 
-        minimumElevation = std::min(minimumElevation, elevation);
-        maximumElevation = std::max(maximumElevation, elevation);
+        minimumElevation = std::min(minimumElevation, overlay.surfaceElevationMeters);
+        maximumElevation = std::max(maximumElevation, overlay.surfaceElevationMeters);
     }
     snapshot->minimumElevationMeters = minimumElevation;
     snapshot->maximumElevationMeters = maximumElevation;

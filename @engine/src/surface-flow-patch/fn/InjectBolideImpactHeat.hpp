@@ -2,8 +2,10 @@
 
 #include "crustal-impacts/fn/EvaluateFreshCraterShape.hpp"
 #include "surface-bolides/schema/LiveBolideCraterLedger.hpp"
+#include "surface-flow-patch/fn/TransferSurfaceFlowCellMassAndEnthalpy.hpp"
 #include "surface-flow-patch/schema/LocalSurfaceFlowPatch.hpp"
 #include "surface-flow/fn/CellSurfaceThermodynamics.hpp"
+#include "thermodynamics/constant/HydrousMaterialEquationOfState.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
@@ -67,9 +69,17 @@ namespace derivean::engine::surfaceFlowPatch {
         }
         const double thermalWeight =
             1.0 - simulation::crustalImpacts::evaluateCubicSmoothstep(0.40, 1.12, normalizedRadius);
+        // Cap liquid ocean shock heating at the credited 1-bar boiling point (373.15 K, Wagner & Pruss 2002) so
+        // nearby dry-shoreline impacts never overheat coastal water into incandescent blackbody glow.
+        const double maximumFluidTemperatureKelvin =
+            patch.fluidKind == surfaceExplorer::SurfaceFlowFluidKind::Water
+                ? std::max(cell.temperatureKelvin,
+                           simulation::thermodynamics::waterEquationOfState.volatileCondensationTemperatureKelvin)
+                : craterEdit.peakShockFloorTemperatureKelvin;
         const double targetTemperatureKelvin =
-            cell.temperatureKelvin +
-            thermalWeight * std::max(0.0, craterEdit.peakShockFloorTemperatureKelvin - cell.temperatureKelvin);
+            std::min(maximumFluidTemperatureKelvin,
+                     cell.temperatureKelvin + thermalWeight * std::max(0.0, craterEdit.peakShockFloorTemperatureKelvin -
+                                                                                cell.temperatureKelvin));
         if (!(targetTemperatureKelvin > cell.temperatureKelvin)) {
             continue;
         }
@@ -119,7 +129,9 @@ namespace derivean::engine::surfaceFlowPatch {
             cell.liquidMassFraction = nextLiquidMassFraction;
             if (entry.cellIndex < patch.cellSkinTemperaturesKelvin.size()) {
                 patch.cellSkinTemperaturesKelvin[entry.cellIndex] =
-                    std::max(patch.cellSkinTemperaturesKelvin[entry.cellIndex], nextTemperatureKelvin);
+                    patch.fluidKind == surfaceExplorer::SurfaceFlowFluidKind::Water
+                        ? resolveWaterPatchCellSkinTemperatureKelvin(patch, entry.cellIndex, cell)
+                        : std::max(patch.cellSkinTemperaturesKelvin[entry.cellIndex], nextTemperatureKelvin);
             }
             anyCellHeated = true;
         }

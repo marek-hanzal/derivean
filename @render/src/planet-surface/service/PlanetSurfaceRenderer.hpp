@@ -185,7 +185,6 @@ class PlanetSurfaceRenderer {
     bool hasPendingStaticUpload_ = false;
     bool hasPendingDynamicUpload_ = false;
     std::vector<const CachedSurfaceChunkGeometry*> resolvedStaticEntries_;
-    std::vector<CachedSurfaceChunkGeometry> dynamicBakedChunks_;
     std::vector<const CachedSurfaceChunkGeometry*> resolvedDynamicEntries_;
     std::size_t lastRemeshedStaticChunkCount_ = 0U;
     std::size_t lastRemeshedDynamicChunkCount_ = 0U;

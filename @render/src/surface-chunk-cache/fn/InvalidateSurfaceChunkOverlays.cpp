@@ -23,18 +23,17 @@ void computePaddedSurfaceChunkChartBounds(const SurfaceChunkCacheKey& key, glm::
 
 template <typename OverlapPredicate>
 void applySelectiveOverlayCacheInvalidation(
-    std::unordered_map<SurfaceChunkCacheKey, CachedSurfaceChunkGeometry, SurfaceChunkCacheKeyHash>& staticEntries,
-    std::unordered_set<SurfaceChunkCacheKey, SurfaceChunkCacheKeyHash>& activeTransitionKeys,
-    std::unordered_map<SurfaceChunkCacheKey, CachedDynamicChunkBase, SurfaceChunkCacheKeyHash>& dynamicBases,
-    std::vector<SurfaceChunkCacheKey>& lastDynamicKeys, std::size_t& totalStaticEstimatedBytes, bool& hasDynamicBaked,
-    std::uint64_t& cacheEpoch, bool hasActiveOverlay, bool hadOverlayPreviously,
-    bool CachedSurfaceChunkGeometry::* staticIncandescentFlag, bool CachedDynamicChunkBase::* dynamicIncandescentFlag,
-    OverlapPredicate&& keyOverlapsOverlay) noexcept {
+    SurfaceChunkGeometryMap& staticEntries, SurfaceChunkKeySet& activeTransitionKeys, DynamicChunkBaseMap& dynamicBases,
+    SurfaceChunkGeometryMap& dynamicBakedEntries, std::vector<SurfaceChunkCacheKey>& lastDynamicKeys,
+    std::size_t& totalStaticEstimatedBytes, bool& hasDynamicBaked, std::uint64_t& cacheEpoch, bool hasActiveOverlay,
+    bool hadOverlayPreviously, bool CachedSurfaceChunkGeometry::* staticIncandescentFlag,
+    bool CachedDynamicChunkBase::* dynamicIncandescentFlag, OverlapPredicate&& keyOverlapsOverlay) noexcept {
     if (!hasActiveOverlay) {
         if (hadOverlayPreviously) {
             staticEntries.clear();
             activeTransitionKeys.clear();
             dynamicBases.clear();
+            dynamicBakedEntries.clear();
             lastDynamicKeys.clear();
             totalStaticEstimatedBytes = 0U;
             hasDynamicBaked = false;
@@ -65,6 +64,7 @@ void applySelectiveOverlayCacheInvalidation(
         }
     }
     if (anyDynamicInvalidated) {
+        dynamicBakedEntries.clear();
         hasDynamicBaked = false;
         lastDynamicKeys.clear();
     }
@@ -75,10 +75,8 @@ void applySelectiveOverlayCacheInvalidation(
 
 template <typename LedgerType, typename ActivePredicate, typename OverlapFunction>
 void synchronizeLiveOverlayLedgerCache(
-    const LedgerType* ledger,
-    std::unordered_map<SurfaceChunkCacheKey, CachedSurfaceChunkGeometry, SurfaceChunkCacheKeyHash>& staticEntries,
-    std::unordered_set<SurfaceChunkCacheKey, SurfaceChunkCacheKeyHash>& activeTransitionKeys,
-    std::unordered_map<SurfaceChunkCacheKey, CachedDynamicChunkBase, SurfaceChunkCacheKeyHash>& dynamicBases,
+    const LedgerType* ledger, SurfaceChunkGeometryMap& staticEntries, SurfaceChunkKeySet& activeTransitionKeys,
+    DynamicChunkBaseMap& dynamicBases, SurfaceChunkGeometryMap& dynamicBakedEntries,
     std::vector<SurfaceChunkCacheKey>& lastDynamicKeys, std::size_t& totalStaticEstimatedBytes, bool& hasDynamicBaked,
     std::uint64_t& cacheEpoch, std::uint64_t& lastLedgerRevision, std::uint64_t& lastThermalRevision,
     const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
@@ -96,9 +94,9 @@ void synchronizeLiveOverlayLedgerCache(
 
     const bool hasActive = ledger != nullptr && isLedgerActive(ledger);
     applySelectiveOverlayCacheInvalidation(
-        staticEntries, activeTransitionKeys, dynamicBases, lastDynamicKeys, totalStaticEstimatedBytes, hasDynamicBaked,
-        cacheEpoch, hasActive, hadOverlayPreviously, staticIncandescentFlag, dynamicIncandescentFlag,
-        [&](const SurfaceChunkCacheKey& key) noexcept {
+        staticEntries, activeTransitionKeys, dynamicBases, dynamicBakedEntries, lastDynamicKeys,
+        totalStaticEstimatedBytes, hasDynamicBaked, cacheEpoch, hasActive, hadOverlayPreviously, staticIncandescentFlag,
+        dynamicIncandescentFlag, [&](const SurfaceChunkCacheKey& key) noexcept {
             glm::dvec2 minimumChart{};
             glm::dvec2 maximumChart{};
             computePaddedSurfaceChunkChartBounds(key, minimumChart, maximumChart);
@@ -131,38 +129,39 @@ void tagBakedIncandescentLiveOverlays(bool& bakedWithIncandescentLiveBolideOut,
     }
 }
 
-void synchronizeLiveBolideOverlayCache(
-    std::unordered_map<SurfaceChunkCacheKey, CachedSurfaceChunkGeometry, SurfaceChunkCacheKeyHash>& staticEntries,
-    std::unordered_set<SurfaceChunkCacheKey, SurfaceChunkCacheKeyHash>& activeTransitionKeys,
-    std::unordered_map<SurfaceChunkCacheKey, CachedDynamicChunkBase, SurfaceChunkCacheKeyHash>& dynamicBases,
-    std::vector<SurfaceChunkCacheKey>& lastDynamicKeys, std::size_t& totalStaticEstimatedBytes, bool& hasDynamicBaked,
-    std::uint64_t& cacheEpoch, std::uint64_t& lastLedgerRevision, std::uint64_t& lastThermalRevision,
-    const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
-    const engine::surfaceExplorer::SurfaceRelief* relief) noexcept {
+void synchronizeLiveBolideOverlayCache(SurfaceChunkGeometryMap& staticEntries, SurfaceChunkKeySet& activeTransitionKeys,
+                                       DynamicChunkBaseMap& dynamicBases, SurfaceChunkGeometryMap& dynamicBakedEntries,
+                                       std::vector<SurfaceChunkCacheKey>& lastDynamicKeys,
+                                       std::size_t& totalStaticEstimatedBytes, bool& hasDynamicBaked,
+                                       std::uint64_t& cacheEpoch, std::uint64_t& lastLedgerRevision,
+                                       std::uint64_t& lastThermalRevision,
+                                       const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
+                                       const engine::surfaceExplorer::SurfaceRelief* relief) noexcept {
     const auto* ledger =
         (relief != nullptr && relief->liveBolideCraters != nullptr) ? relief->liveBolideCraters.get() : nullptr;
     synchronizeLiveOverlayLedgerCache(
-        ledger, staticEntries, activeTransitionKeys, dynamicBases, lastDynamicKeys, totalStaticEstimatedBytes,
-        hasDynamicBaked, cacheEpoch, lastLedgerRevision, lastThermalRevision, explorer, radiusMeters,
-        &CachedSurfaceChunkGeometry::bakedWithIncandescentLiveBolide,
+        ledger, staticEntries, activeTransitionKeys, dynamicBases, dynamicBakedEntries, lastDynamicKeys,
+        totalStaticEstimatedBytes, hasDynamicBaked, cacheEpoch, lastLedgerRevision, lastThermalRevision, explorer,
+        radiusMeters, &CachedSurfaceChunkGeometry::bakedWithIncandescentLiveBolide,
         &CachedDynamicChunkBase::bakedWithIncandescentLiveBolide, engine::surfaceBolides::hasActiveLiveBolideCraters,
         engine::surfaceBolides::chartBoundsOverlapLiveBolideCraters);
 }
 
-void synchronizeLiveSeismicOverlayCache(
-    std::unordered_map<SurfaceChunkCacheKey, CachedSurfaceChunkGeometry, SurfaceChunkCacheKeyHash>& staticEntries,
-    std::unordered_set<SurfaceChunkCacheKey, SurfaceChunkCacheKeyHash>& activeTransitionKeys,
-    std::unordered_map<SurfaceChunkCacheKey, CachedDynamicChunkBase, SurfaceChunkCacheKeyHash>& dynamicBases,
-    std::vector<SurfaceChunkCacheKey>& lastDynamicKeys, std::size_t& totalStaticEstimatedBytes, bool& hasDynamicBaked,
-    std::uint64_t& cacheEpoch, std::uint64_t& lastLedgerRevision, std::uint64_t& lastThermalRevision,
-    const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
-    const engine::surfaceExplorer::SurfaceRelief* relief) noexcept {
+void synchronizeLiveSeismicOverlayCache(SurfaceChunkGeometryMap& staticEntries,
+                                        SurfaceChunkKeySet& activeTransitionKeys, DynamicChunkBaseMap& dynamicBases,
+                                        SurfaceChunkGeometryMap& dynamicBakedEntries,
+                                        std::vector<SurfaceChunkCacheKey>& lastDynamicKeys,
+                                        std::size_t& totalStaticEstimatedBytes, bool& hasDynamicBaked,
+                                        std::uint64_t& cacheEpoch, std::uint64_t& lastLedgerRevision,
+                                        std::uint64_t& lastThermalRevision,
+                                        const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
+                                        const engine::surfaceExplorer::SurfaceRelief* relief) noexcept {
     const auto* ledger =
         (relief != nullptr && relief->liveSeismicEdits != nullptr) ? relief->liveSeismicEdits.get() : nullptr;
     synchronizeLiveOverlayLedgerCache(
-        ledger, staticEntries, activeTransitionKeys, dynamicBases, lastDynamicKeys, totalStaticEstimatedBytes,
-        hasDynamicBaked, cacheEpoch, lastLedgerRevision, lastThermalRevision, explorer, radiusMeters,
-        &CachedSurfaceChunkGeometry::bakedWithIncandescentLiveSeismic,
+        ledger, staticEntries, activeTransitionKeys, dynamicBases, dynamicBakedEntries, lastDynamicKeys,
+        totalStaticEstimatedBytes, hasDynamicBaked, cacheEpoch, lastLedgerRevision, lastThermalRevision, explorer,
+        radiusMeters, &CachedSurfaceChunkGeometry::bakedWithIncandescentLiveSeismic,
         &CachedDynamicChunkBase::bakedWithIncandescentLiveSeismic, engine::seismicMechanics::hasActiveLiveSeismicEdits,
         engine::seismicMechanics::chartBoundsOverlapLiveSeismicEdits);
 }

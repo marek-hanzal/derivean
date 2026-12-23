@@ -1,13 +1,17 @@
 #include "surface-flow-patch/fn/ReadAuthoritativeFlowColumn.hpp"
 
 #include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
+#include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnCrustProperties.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
+#include "surface-flow-patch/fn/BuildSeawaterFlowMixture.hpp"
 #include "surface-flow-patch/fn/SolveTwoLayerThermalCell.hpp"
+#include "surface-flow/constant/SurfaceFlowConstants.hpp"
 #include "surface-relief/fn/ReadSurfaceColumnProperties.hpp"
 #include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
+#include "thermodynamics/constant/HydrousMaterialEquationOfState.hpp"
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
 
 #include <algorithm>
@@ -42,9 +46,31 @@ AuthoritativeFlowColumnData readAuthoritativeFlowColumnData(const planetRun::Sna
     const double basaltMassFraction = std::max(0.0, 1.0 - felsicMassFraction - ironMassFraction);
     const auto crustPhase =
         simulation::planetColumns::computeCrustPhaseProperties(felsicMassFraction, ironMassFraction);
-    const double availableLiquidDepth = bulkLiquidMassFraction > basalt.meltPercolationThreshold
-                                            ? (bulkCrust.totalThicknessMeters * bulkLiquidMassFraction)
-                                            : 0.0;
+    const double cellAreaSquareMeters = columns->grid->cellAreasSquareMeters[columnIndex];
+    const double totalWaterMassKilograms = std::max(0.0, columns->waterMassKilograms[columnIndex]);
+    const double surfaceIceMassKilograms =
+        columnIndex < columns->surfaceIceMassKilograms.size()
+            ? std::clamp(columns->surfaceIceMassKilograms[columnIndex], 0.0, totalWaterMassKilograms)
+            : 0.0;
+    const double unfrozenLiquidWaterMassKilograms = std::max(0.0, totalWaterMassKilograms - surfaceIceMassKilograms);
+    const double waterColumnMassPerMeter =
+        cellAreaSquareMeters * simulation::planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+    const double availableWaterDepthMeters = (waterColumnMassPerMeter > 0.0 && totalWaterMassKilograms > 0.0)
+                                                 ? (totalWaterMassKilograms / waterColumnMassPerMeter)
+                                                 : 0.0;
+    const double unfrozenLiquidWaterDepthMeters =
+        (waterColumnMassPerMeter > 0.0 && unfrozenLiquidWaterMassKilograms > 0.0)
+            ? (unfrozenLiquidWaterMassKilograms / waterColumnMassPerMeter)
+            : 0.0;
+    // Require genuinely unfrozen liquid water beneath any floating sea-ice cover so columns frozen solid to bedrock
+    // (surfaceIceMassKilograms == waterMassKilograms) never activate liquid ocean waves.
+    const bool hasLiquidSurfaceWater =
+        unfrozenLiquidWaterDepthMeters > simulation::surfaceFlow::defaultWettingThresholdMeters;
+    const double availableLiquidDepth = hasLiquidSurfaceWater
+                                            ? availableWaterDepthMeters
+                                            : (bulkLiquidMassFraction > basalt.meltPercolationThreshold
+                                                   ? (bulkCrust.totalThicknessMeters * bulkLiquidMassFraction)
+                                                   : 0.0);
     const bool atmosphereActive = columns->parameters.enableAtmosphere &&
                                   std::isfinite(columns->atmosphere.surfacePressurePascals) &&
                                   columns->atmosphere.surfacePressurePascals > 0.0;
@@ -91,6 +117,43 @@ AuthoritativeFlowColumnData readAuthoritativeFlowColumnData(const planetRun::Sna
                                                                      atmosphericInfraredOpticalDepth)
                          : surfaceProperties.surfaceThermalEmissivity;
 
+    if (hasLiquidSurfaceWater) {
+        const auto& water = simulation::thermodynamics::waterEquationOfState;
+        const double surfaceSkinKelvin = columns->surfaceTemperatureKelvin[columnIndex];
+        const double liquidBulkKelvin =
+            std::max(surfaceSkinKelvin, simulation::columnHydrosphere::seaIceFreezingOnsetTemperatureKelvin);
+        const double waterEmissivity = atmosphereActive
+                                           ? computeAtmosphereTaperedSurfaceEmissivity(water.surfaceThermalEmissivity,
+                                                                                       atmosphericInfraredOpticalDepth)
+                                           : water.surfaceThermalEmissivity;
+        columnData.fluidKind = surfaceExplorer::SurfaceFlowFluidKind::Water;
+        columnData.elevationMeters = columns->elevationMeters[columnIndex] + availableWaterDepthMeters;
+        columnData.temperatureKelvin = liquidBulkKelvin;
+        columnData.surfaceSkinTemperatureKelvin = surfaceSkinKelvin;
+        columnData.pressurePascals = surfaceProperties.pressureGigapascals * 1.0e9;
+        columnData.greenhouseBlanketingFactor = greenhouseBlanketingFactor;
+        columnData.ironFraction = 0.0;
+        columnData.liquidMassFraction = 1.0;
+        columnData.availableLiquidDepthMeters = availableWaterDepthMeters;
+        columnData.shellThicknessMeters = availableWaterDepthMeters;
+        columnData.gravityMetersPerSecondSquared = gravityMagnitude;
+        columnData.substrateTemperatureKelvin = liquidBulkKelvin;
+        columnData.substrateConductanceWattsPerSquareMeterKelvin = 0.0;
+        columnData.thermalExpansivityPerKelvin = water.thermalExpansionCoefficientPerKelvin;
+        columnData.globalTangentVelocityMetersPerSecond = {0.0, 0.0, 0.0};
+        columnData.matteAlbedoRgb = surfaceProperties.matteAlbedoRgb;
+
+        auto& mixture = columnData.mixture;
+        mixture = buildSeawaterSurfaceFlowMixture(waterEmissivity, simulation::columnHydrosphere::openOceanBondAlbedo);
+        mixture.totalMassKilograms = columns->waterMassKilograms[columnIndex];
+        mixture.totalVolumeCubicMeters = cellAreaSquareMeters * availableWaterDepthMeters;
+        mixture.liquidMassKilograms = mixture.totalMassKilograms;
+        mixture.liquidVolumeCubicMeters = mixture.totalVolumeCubicMeters;
+        columnData.valid = true;
+        return columnData;
+    }
+
+    columnData.fluidKind = surfaceExplorer::SurfaceFlowFluidKind::Magma;
     columnData.elevationMeters = columns->elevationMeters[columnIndex];
     columnData.temperatureKelvin = columns->crustTemperatureKelvin[columnIndex];
     columnData.surfaceSkinTemperatureKelvin = columns->surfaceTemperatureKelvin[columnIndex];

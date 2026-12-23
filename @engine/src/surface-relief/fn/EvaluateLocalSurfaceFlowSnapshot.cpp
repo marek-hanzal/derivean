@@ -142,7 +142,7 @@ void computeAmbientMoltenSkinGateKelvin(const LocalSurfaceFlowSnapshot& snapshot
 
 float evaluateAmbientQuiescentSkinTemperatureKelvin(const LocalSurfaceFlowSnapshot& snapshot,
                                                     float staticSurfaceTemperatureKelvin) noexcept {
-    if (!hasValidAmbientMoltenSkinParameters(snapshot)) {
+    if (snapshot.fluidKind == SurfaceFlowFluidKind::Water || !hasValidAmbientMoltenSkinParameters(snapshot)) {
         return staticSurfaceTemperatureKelvin;
     }
     double meltGateStartKelvin = 0.0;

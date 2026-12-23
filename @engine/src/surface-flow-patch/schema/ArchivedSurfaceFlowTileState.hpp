@@ -3,6 +3,7 @@
 #include "surface-flow-patch/schema/WorldSurfaceFlowSeamKey.hpp"
 #include "surface-flow-patch/schema/WorldSurfaceFlowTileKey.hpp"
 #include "surface-flow/schema/SurfaceFlowLedger.hpp"
+#include "surface-relief/schema/SurfaceFlowFluidKind.hpp"
 #include "time/schema/SimulationClock.hpp"
 
 #include <cstdint>
@@ -21,6 +22,7 @@ struct ArchivedSurfaceFlowTileState {
     std::uint64_t completedCanonicalSubsteps = 0U;
     simulation::time::SimulationClock lastSimulationClock{};
     bool enableAstronomicalForcing = true;
+    surfaceExplorer::SurfaceFlowFluidKind fluidKind = surfaceExplorer::SurfaceFlowFluidKind::Magma;
     std::uint8_t impermeableBorderMask = 0U;
     std::uint64_t lastAccessSequence = 0U;
     simulation::surfaceFlow::SurfaceFlowLedger cumulativeLedger{};
@@ -35,6 +37,8 @@ struct ArchivedSurfaceFlowTileState {
     std::vector<float> cellIronFractions;
     std::vector<glm::vec3> cellBaseMatteAlbedosRgb;
     std::vector<float> cellInitialSkinTemperaturesKelvin;
+    std::vector<float> cellInitialBulkTemperaturesKelvin;
+    std::vector<double> cellSubmergedAbyssalDepthsMeters;
     std::vector<double> edgeUnitDischargesSquareMetersPerSecond;
     std::map<WorldSurfaceFlowSeamKey, std::uint64_t> seamLastPhysicallyAppliedSubsteps{};
 };

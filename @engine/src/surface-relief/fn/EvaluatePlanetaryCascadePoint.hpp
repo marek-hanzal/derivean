@@ -109,7 +109,8 @@ inline void applyImpactCraterCatalogEvaluation(
             relief.hydrosphere, *vertexCellIndices, barycentricWeights,
             glm::dvec3{direction.coordinateX, direction.coordinateY, direction.coordinateZ},
             relief.referenceRadiusMeters, relief.planetSeed, static_cast<double>(surfaceTemperatureKelvin),
-            evaluated.elevationMeters, elevationOnly ? nullptr : &evaluated.matteAlbedoRgb, filterWidthMeters);
+            evaluated.elevationMeters, elevationOnly ? nullptr : &evaluated.matteAlbedoRgb, filterWidthMeters,
+            &evaluated.oceanSurfaceDecomposition);
     }
     return evaluated;
 }
@@ -142,7 +143,8 @@ inline void applyImpactCraterCatalogEvaluation(
             relief.hydrosphere, *vertexCellIndices, barycentricWeights,
             glm::dvec3{direction.coordinateX, direction.coordinateY, direction.coordinateZ},
             relief.referenceRadiusMeters, relief.planetSeed, static_cast<double>(surfaceTemperatureKelvin),
-            primary.elevationMeters, elevationOnly ? nullptr : &primary.matteAlbedoRgb, filterWidthMeters);
+            primary.elevationMeters, elevationOnly ? nullptr : &primary.matteAlbedoRgb, filterWidthMeters,
+            &primary.oceanSurfaceDecomposition);
     }
     return DualStagePlanetaryPointEvaluation{
         .primary = primary,

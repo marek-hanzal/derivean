@@ -13,6 +13,7 @@
 #include "surface-chunk-stream/constant/SurfaceChunkResolution.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/PrepareChartRegionImpactCraters.hpp"
+#include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
 #include "surface-relief/fn/SurfaceVoxelColumn.hpp"
 
 #include <algorithm>
@@ -26,6 +27,17 @@ namespace {
 using namespace engine::surfaceExplorer;
 constexpr int cellsPerSide = static_cast<int>(cellsPerSurfaceChunkSide);
 
+[[nodiscard]] bool continuousHeightfieldChunkOverlapsFlow(glm::vec4 chunk, const LocalSurfaceFlowSnapshot& localFlow,
+                                                          const SurfaceExplorer& explorer,
+                                                          double radiusMeters) noexcept {
+    const double spacingMeters = static_cast<double>(chunk.z) / cellsPerSide;
+    const glm::dvec2 minimumChart{static_cast<double>(chunk.x) - spacingMeters,
+                                  static_cast<double>(chunk.y) - spacingMeters};
+    const glm::dvec2 maximumChart{static_cast<double>(chunk.x) + static_cast<double>(chunk.z) + spacingMeters,
+                                  static_cast<double>(chunk.y) + static_cast<double>(chunk.z) + spacingMeters};
+    return chartBoundsOverlapLocalSurfaceFlow(localFlow, explorer, radiusMeters, minimumChart, maximumChart);
+}
+
 } // namespace
 
 void buildDynamicChunkBase(CachedDynamicChunkBase& baseOutput, glm::vec4 chunk, const SurfaceRelief& relief,
@@ -33,21 +45,29 @@ void buildDynamicChunkBase(CachedDynamicChunkBase& baseOutput, glm::vec4 chunk, 
                            const SurfaceExplorer& explorer, double radiusMeters) {
     baseOutput.chunk = chunk;
     baseOutput.borderTemplates.clear();
+    baseOutput.isContinuousHeightfield = planetary != nullptr && chunk.z >= continuousHeightfieldMinimumChunkMeters;
     baseOutput.hasAnyBlendedCell = false;
+    if (baseOutput.isContinuousHeightfield) {
+        baseOutput.hasAnyBlendedCell = continuousHeightfieldChunkOverlapsFlow(chunk, localFlow, explorer, radiusMeters);
+        return;
+    }
 
     const double spacingMeters = static_cast<double>(chunk.z) / cellsPerSide;
     const glm::dvec2 origin(chunk.x, chunk.y);
     std::uint32_t hintTriangleIndex = invalidDelaunayTriangleHint;
     thread_local simulation::crustalImpacts::RegionalImpactCraterSet regionalImpactCraters{};
     regionalImpactCraters.valid = false;
+    SingleDelaunayTriangleRegion singleTriangleRegion{};
     if (planetary != nullptr) {
         const double borderPaddingMeters = 2.0 * spacingMeters;
         prepareChartRegionImpactCraters(*planetary, explorer, radiusMeters, origin - glm::dvec2{borderPaddingMeters},
                                         origin + glm::dvec2{static_cast<double>(chunk.z) + borderPaddingMeters},
-                                        regionalImpactCraters, &hintTriangleIndex);
+                                        regionalImpactCraters, &hintTriangleIndex, &singleTriangleRegion);
     }
     const simulation::crustalImpacts::RegionalImpactCraterSet* activeRegionalCraters =
         regionalImpactCraters.valid ? &regionalImpactCraters : nullptr;
+    const SingleDelaunayTriangleRegion* activeSingleTriangle =
+        singleTriangleRegion.valid ? &singleTriangleRegion : nullptr;
 
     const auto sampleStaticBase = [&](glm::dvec2 centerCell, bool includeDepositedBolideVoxels, bool elevationOnly,
                                       double& elevationOut, SampledSurfaceCell& cellOut,
@@ -57,13 +77,16 @@ void buildDynamicChunkBase(CachedDynamicChunkBase& baseOutput, glm::vec4 chunk, 
         float blendBaseTemperature = 0.0f;
         float blendBaseMoltenBulkTemperature = 0.0f;
         engine::surfaceExplorer::ImpactCraterOpticalState craterOpticalState{};
+        engine::surfaceExplorer::OceanAndSeaIceSurfaceDecomposition oceanSurfaceDecomposition{};
         if (planetary != nullptr) {
-            const auto sample = samplePlanetarySurfaceWithHint(*planetary, direction, hintTriangleIndex, &elevationOut,
-                                                               nullptr, activeRegionalCraters, elevationOnly);
+            const auto sample =
+                samplePlanetarySurfaceWithHint(*planetary, direction, hintTriangleIndex, &elevationOut, nullptr,
+                                               activeRegionalCraters, elevationOnly, activeSingleTriangle);
             blendBaseTemperature = sample.surfaceTemperatureKelvin;
             blendBaseMoltenBulkTemperature =
                 static_cast<float>(resolvePlanetarySampleMoltenBulkTemperatureKelvin(sample, &localFlow));
             craterOpticalState = sample.impactCraterOptical;
+            oceanSurfaceDecomposition = sample.oceanSurfaceDecomposition;
             cellOut = {sample.column, sample.surfaceTemperatureKelvin, sample.matteAlbedoRgb,
                        packSurfaceMatteAlbedoToSafeFloat(sample.matteAlbedoRgb),
                        makeStratigraphicWallProfile(sample.stratigraphy)};
@@ -105,6 +128,7 @@ void buildDynamicChunkBase(CachedDynamicChunkBase& baseOutput, glm::vec4 chunk, 
         templateOut = buildDynamicFlowCellTemplate(localFlow, direction, elevationOut, blendBaseTemperature,
                                                    cellOut.matteAlbedoRgb, baseOutput.hasAnyBlendedCell);
         templateOut.baseMoltenBulkTemperatureKelvin = blendBaseMoltenBulkTemperature;
+        templateOut.oceanSurfaceDecomposition = oceanSurfaceDecomposition;
     };
 
     constexpr std::size_t sideCells = static_cast<std::size_t>(cellsPerSide);
@@ -144,6 +168,26 @@ void buildDynamicChunkBase(CachedDynamicChunkBase& baseOutput, glm::vec4 chunk, 
             sampleStaticBase(center, true, false, continuousElevation, borderEntry.baseCell, borderEntry.flowTemplate);
             baseOutput.borderTemplates.push_back(borderEntry);
         }
+    }
+}
+
+void reprojectDynamicChunkBaseForFlowAnchor(CachedDynamicChunkBase& baseInOut,
+                                            const LocalSurfaceFlowSnapshot& localFlow, const SurfaceExplorer& explorer,
+                                            double radiusMeters) noexcept {
+    if (baseInOut.isContinuousHeightfield) {
+        baseInOut.hasAnyBlendedCell =
+            continuousHeightfieldChunkOverlapsFlow(baseInOut.chunk, localFlow, explorer, radiusMeters);
+        return;
+    }
+    baseInOut.hasAnyBlendedCell = false;
+    for (auto& interiorTemplate : baseInOut.interiorTemplates) {
+        projectDynamicFlowCellTemplateOntoLocalFlow(localFlow, interiorTemplate, baseInOut.hasAnyBlendedCell);
+    }
+    for (auto& cornerTemplate : baseInOut.cornerTemplates) {
+        projectDynamicFlowCellTemplateOntoLocalFlow(localFlow, cornerTemplate, baseInOut.hasAnyBlendedCell);
+    }
+    for (auto& borderEntry : baseInOut.borderTemplates) {
+        projectDynamicFlowCellTemplateOntoLocalFlow(localFlow, borderEntry.flowTemplate, baseInOut.hasAnyBlendedCell);
     }
 }
 

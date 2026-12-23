@@ -59,23 +59,44 @@ struct SampledCellOverlay {
 [[nodiscard]] inline SampledCellOverlay readOwnerCellOverlay(const OwnerTileReadView& view,
                                                              std::size_t cellIndex) noexcept {
     if (view.hotPatch != nullptr) {
-        const auto& cell = view.hotPatch->state.cells[cellIndex];
-        const double skin = cellIndex < view.hotPatch->cellSkinTemperaturesKelvin.size()
-                                ? view.hotPatch->cellSkinTemperaturesKelvin[cellIndex]
+        const auto& patch = *view.hotPatch;
+        const auto& cell = patch.state.cells[cellIndex];
+        const double skin = cellIndex < patch.cellSkinTemperaturesKelvin.size()
+                                ? patch.cellSkinTemperaturesKelvin[cellIndex]
                                 : cell.temperatureKelvin;
-        const double initialSkin =
-            cellIndex < view.hotPatch->cellInitialSkinTemperaturesKelvin.size()
-                ? static_cast<double>(view.hotPatch->cellInitialSkinTemperaturesKelvin[cellIndex])
-                : skin;
-        const double initialBulk =
-            cellIndex < view.hotPatch->cellInitialBulkTemperaturesKelvin.size()
-                ? static_cast<double>(view.hotPatch->cellInitialBulkTemperaturesKelvin[cellIndex])
-                : cell.temperatureKelvin;
+        const double initialSkin = cellIndex < patch.cellInitialSkinTemperaturesKelvin.size()
+                                       ? static_cast<double>(patch.cellInitialSkinTemperaturesKelvin[cellIndex])
+                                       : skin;
+        const glm::vec3 baseAlbedo = cellIndex < patch.cellBaseMatteAlbedosRgb.size()
+                                         ? patch.cellBaseMatteAlbedosRgb[cellIndex]
+                                         : surfaceExplorer::defaultMatteSurfaceAlbedoRgb;
+        if (patch.fluidKind == surfaceExplorer::SurfaceFlowFluidKind::Water) {
+            const double submergedAbyssal = cellIndex < patch.cellSubmergedAbyssalDepthsMeters.size()
+                                                ? patch.cellSubmergedAbyssalDepthsMeters[cellIndex]
+                                                : 0.0;
+            const double initialBulk = cellIndex < patch.cellInitialBulkTemperaturesKelvin.size()
+                                           ? static_cast<double>(patch.cellInitialBulkTemperaturesKelvin[cellIndex])
+                                           : 0.0;
+            const WaterCellSurfaceOverlay waterOverlay =
+                evaluateWaterFlowCellSurfaceOverlay(cell.bedElevationMeters, cell.mobileDepthMeters, submergedAbyssal,
+                                                    initialSkin, initialBulk, cell.temperatureKelvin, baseAlbedo);
+            const bool isWetWaterCell = cell.mobileDepthMeters > simulation::surfaceFlow::defaultWettingThresholdMeters;
+            return SampledCellOverlay{
+                .surfaceElevationMeters = waterOverlay.surfaceElevationMeters,
+                .temperatureKelvin = static_cast<float>(waterOverlay.skinTemperatureKelvin),
+                .bulkTemperatureKelvin =
+                    static_cast<float>(isWetWaterCell ? cell.temperatureKelvin : waterOverlay.skinTemperatureKelvin),
+                .liquidMassFraction = isWetWaterCell ? static_cast<float>(cell.liquidMassFraction) : 0.0f,
+                .mobileDepthMeters = static_cast<float>(cell.mobileDepthMeters),
+                .accretedBedThicknessMeters = 0.0f,
+                .matteAlbedoRgb = waterOverlay.matteAlbedoRgb,
+            };
+        }
+        const double initialBulk = cellIndex < patch.cellInitialBulkTemperaturesKelvin.size()
+                                       ? static_cast<double>(patch.cellInitialBulkTemperaturesKelvin[cellIndex])
+                                       : cell.temperatureKelvin;
         const double effectiveBulk =
             resolveEffectiveMagmaBulkTemperatureKelvin(cell.temperatureKelvin, initialBulk, initialSkin);
-        const glm::vec3 baseAlbedo = cellIndex < view.hotPatch->cellBaseMatteAlbedosRgb.size()
-                                         ? view.hotPatch->cellBaseMatteAlbedosRgb[cellIndex]
-                                         : surfaceExplorer::defaultMatteSurfaceAlbedoRgb;
         return buildCellOverlay(cell.bedElevationMeters + cell.mobileDepthMeters, initialSkin, skin, effectiveBulk,
                                 cell.liquidMassFraction, cell.mobileDepthMeters, cell.accretedBedThicknessMeters,
                                 baseAlbedo);
@@ -87,11 +108,35 @@ struct SampledCellOverlay {
     const double initialSkin = cellIndex < archived.cellInitialSkinTemperaturesKelvin.size()
                                    ? static_cast<double>(archived.cellInitialSkinTemperaturesKelvin[cellIndex])
                                    : skin;
-    const double effectiveBulk =
-        resolveEffectiveMagmaBulkTemperatureKelvin(archived.cellTemperaturesKelvin[cellIndex], 0.0, initialSkin);
     const glm::vec3 baseAlbedo = cellIndex < archived.cellBaseMatteAlbedosRgb.size()
                                      ? archived.cellBaseMatteAlbedosRgb[cellIndex]
                                      : surfaceExplorer::defaultMatteSurfaceAlbedoRgb;
+    if (archived.fluidKind == surfaceExplorer::SurfaceFlowFluidKind::Water) {
+        const double submergedAbyssal = cellIndex < archived.cellSubmergedAbyssalDepthsMeters.size()
+                                            ? archived.cellSubmergedAbyssalDepthsMeters[cellIndex]
+                                            : 0.0;
+        const double initialBulk = cellIndex < archived.cellInitialBulkTemperaturesKelvin.size()
+                                       ? static_cast<double>(archived.cellInitialBulkTemperaturesKelvin[cellIndex])
+                                       : 0.0;
+        const WaterCellSurfaceOverlay waterOverlay = evaluateWaterFlowCellSurfaceOverlay(
+            archived.cellBedElevationsMeters[cellIndex], archived.cellMobileDepthsMeters[cellIndex], submergedAbyssal,
+            initialSkin, initialBulk, archived.cellTemperaturesKelvin[cellIndex], baseAlbedo);
+        const bool isWetWaterCell =
+            archived.cellMobileDepthsMeters[cellIndex] > simulation::surfaceFlow::defaultWettingThresholdMeters;
+        return SampledCellOverlay{
+            .surfaceElevationMeters = waterOverlay.surfaceElevationMeters,
+            .temperatureKelvin = static_cast<float>(waterOverlay.skinTemperatureKelvin),
+            .bulkTemperatureKelvin = static_cast<float>(isWetWaterCell ? archived.cellTemperaturesKelvin[cellIndex]
+                                                                       : waterOverlay.skinTemperatureKelvin),
+            .liquidMassFraction =
+                isWetWaterCell ? static_cast<float>(archived.cellLiquidMassFractions[cellIndex]) : 0.0f,
+            .mobileDepthMeters = static_cast<float>(archived.cellMobileDepthsMeters[cellIndex]),
+            .accretedBedThicknessMeters = 0.0f,
+            .matteAlbedoRgb = waterOverlay.matteAlbedoRgb,
+        };
+    }
+    const double effectiveBulk =
+        resolveEffectiveMagmaBulkTemperatureKelvin(archived.cellTemperaturesKelvin[cellIndex], 0.0, initialSkin);
     return buildCellOverlay(archived.cellBedElevationsMeters[cellIndex] + archived.cellMobileDepthsMeters[cellIndex],
                             initialSkin, skin, effectiveBulk, archived.cellLiquidMassFractions[cellIndex],
                             archived.cellMobileDepthsMeters[cellIndex],

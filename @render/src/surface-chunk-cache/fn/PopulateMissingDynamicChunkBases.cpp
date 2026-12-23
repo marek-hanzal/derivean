@@ -13,21 +13,36 @@
 
 namespace derivean::render::world {
 
-void populateMissingDynamicSurfaceChunkBases(
-    std::span<const glm::vec4> dynamicCandidates,
-    std::unordered_map<SurfaceChunkCacheKey, CachedDynamicChunkBase, SurfaceChunkCacheKeyHash>& dynamicBases,
-    std::uint64_t frameCounter, const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters,
-    const engine::surfaceExplorer::SurfaceRelief& relief,
-    const engine::surfaceExplorer::PlanetarySurfaceRelief* planetary,
-    const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow, core::WorkQueue* workQueue) {
+void populateMissingDynamicSurfaceChunkBases(std::span<const glm::vec4> dynamicCandidates,
+                                             DynamicChunkBaseMap& dynamicBases,
+                                             SurfaceChunkGeometryMap& dynamicBakedEntries, std::uint64_t frameCounter,
+                                             std::uint64_t flowAnchorGeneration,
+                                             const engine::surfaceExplorer::SurfaceExplorer& explorer,
+                                             double radiusMeters, const engine::surfaceExplorer::SurfaceRelief& relief,
+                                             const engine::surfaceExplorer::PlanetarySurfaceRelief* planetary,
+                                             const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow,
+                                             core::WorkQueue* workQueue) {
     std::vector<glm::vec4> missingChunks;
     std::vector<SurfaceChunkCacheKey> missingKeys;
+    std::vector<CachedDynamicChunkBase*> staleAnchorBases;
     for (const glm::vec4 chunk : dynamicCandidates) {
         const SurfaceChunkCacheKey key = makeSurfaceChunkCacheKey(chunk);
-        if (!dynamicBases.contains(key)) {
+        auto iterator = dynamicBases.find(key);
+        if (iterator == dynamicBases.end()) {
             missingChunks.push_back(chunk);
             missingKeys.push_back(key);
+        } else {
+            iterator->second.lastUsedFrame = frameCounter;
+            if (iterator->second.projectedFlowAnchorGeneration != flowAnchorGeneration) {
+                staleAnchorBases.push_back(&iterator->second);
+            }
         }
+    }
+    if (!staleAnchorBases.empty()) {
+        runParallelChunkRange(staleAnchorBases.size(), workQueue, [&](std::size_t index) {
+            reprojectDynamicChunkBaseForFlowAnchor(*staleAnchorBases[index], localFlow, explorer, radiusMeters);
+            staleAnchorBases[index]->projectedFlowAnchorGeneration = flowAnchorGeneration;
+        });
     }
     if (missingChunks.empty()) {
         return;
@@ -40,6 +55,7 @@ void populateMissingDynamicSurfaceChunkBases(
     runParallelChunkRange(missingChunks.size(), workQueue, [&](std::size_t index) {
         buildDynamicChunkBase(builtBases[index], missingChunks[index], relief, planetary, localFlow, explorer,
                               radiusMeters);
+        builtBases[index].projectedFlowAnchorGeneration = flowAnchorGeneration;
         tagBakedIncandescentLiveOverlays(builtBases[index].bakedWithIncandescentLiveBolide,
                                          builtBases[index].bakedWithIncandescentLiveSeismic, missingKeys[index], relief,
                                          explorer, radiusMeters, hasLiveBolideCraters, hasLiveSeismicEdits);
@@ -49,7 +65,7 @@ void populateMissingDynamicSurfaceChunkBases(
         builtBases[index].lastUsedFrame = frameCounter;
         dynamicBases.emplace(missingKeys[index], std::move(builtBases[index]));
     }
-    evictDynamicSurfaceChunkBasesIfNeeded(dynamicBases, frameCounter);
+    evictDynamicSurfaceChunkBasesIfNeeded(dynamicBases, dynamicBakedEntries, frameCounter);
 }
 
 } // namespace derivean::render::world

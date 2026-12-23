@@ -77,8 +77,8 @@ void PlanetSurfaceRenderer::prepareSurfaceGeometry(const SurfaceExplorer& explor
                                                  dynamicCandidates_);
         bool dynamicChanged = false;
         chunkCache_.resolveDynamicChunks(dynamicCandidates_, explorer, radiusMeters, *relief, *activeFlow,
-                                         workQueue_.get(), staticFallbackChunks_, dynamicBakedChunks_,
-                                         resolvedDynamicEntries_, lastRemeshedDynamicChunkCount_, dynamicChanged);
+                                         workQueue_.get(), staticFallbackChunks_, resolvedDynamicEntries_,
+                                         lastRemeshedDynamicChunkCount_, dynamicChanged);
         staticChunks_.insert(staticChunks_.end(), staticFallbackChunks_.begin(), staticFallbackChunks_.end());
         if (resolvedDynamicEntries_.empty()) {
             dynamicBuffer_.drawCounts = {};

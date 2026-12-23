@@ -20,6 +20,7 @@ struct UnifiedCrustalPointEvaluation {
     float overhangRoofElevationMeters = 0.0f;
     bool hasOverhangGap = false;
     ImpactCraterOpticalState impactCraterOptical{};
+    OceanAndSeaIceSurfaceDecomposition oceanSurfaceDecomposition{};
 };
 
 // Direct linear barycentric evaluation of authoritative 2D column elevation, skin temperature, and matte rock albedo.

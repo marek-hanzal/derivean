@@ -6,7 +6,13 @@
 #include "planet-surface/fn/SelectVisibleSurfaceChunks.hpp"
 #include "planet-surface/schema/SurfaceFlashlightMode.hpp"
 #include "regional-surface-geometry/fn/BuildRegionalSurfaceGeometry.hpp"
+#include "surface-chunk-cache/fn/EvaluateChunkMagmaCrust.hpp"
+#include "surface-chunk-cache/fn/SampleDynamicFlowCell.hpp"
+#include "surface-clipmap/fn/SampleClipmapTexel.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
+#include "surface-flow-patch/fn/BuildLocalSurfaceFlowPatch.hpp"
+#include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
+#include "surface-relief/fn/PrepareSurfaceRelief.hpp"
 #include "ui/DesktopUiTestHelpers.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -77,9 +83,133 @@ bool verifyWorkQueueBatchDeterminism(const PlanetControl& planet) {
     return identical;
 }
 
+// Verify @render chunk, clipmap, and dynamic-flow samplers agree with SurfaceRelief over polar sea ice with an active
+// liquid-water LocalSurfaceFlowSnapshot (zero sea-ice erasure inside the flow patch).
+bool verifyPolarSeaIceWaterFlowRenderParity() {
+    core::WorkQueue workQueue(2U);
+    engine::planetRun::Configuration configuration{};
+    configuration.seed = 42U;
+    configuration.surfaceRefinements = 2U;
+    configuration.stepCount = 4568U;
+    configuration.targetStep = 0U;
+    const auto snapshotExpected =
+        engine::planetRun::PlanetModel::initialize(configuration, 1U, std::stop_token{}, workQueue);
+    if (!snapshotExpected || !*snapshotExpected || !(*snapshotExpected)->sample ||
+        !(*snapshotExpected)->sample->columns) {
+        return false;
+    }
+    const auto& baseSnapshot = **snapshotExpected;
+    auto polarColumns = std::make_shared<simulation::planetColumns::PlanetColumns>(*baseSnapshot.sample->columns);
+    polarColumns->revision += 1U;
+    const auto& grid = *polarColumns->grid;
+    const std::size_t columnCount = polarColumns->columnCount();
+    std::fill(polarColumns->elevationMeters.begin(), polarColumns->elevationMeters.end(), -2000.0);
+    std::fill(polarColumns->surfaceTemperatureKelvin.begin(), polarColumns->surfaceTemperatureKelvin.end(), 250.0);
+    std::fill(polarColumns->crustTemperatureKelvin.begin(), polarColumns->crustTemperatureKelvin.end(), 250.0);
+    std::fill(polarColumns->surfaceLiquidFraction.begin(), polarColumns->surfaceLiquidFraction.end(), 0.0);
+    for (std::size_t index = 0U; index < columnCount; ++index) {
+        const double waterMass = grid.cellAreasSquareMeters[index] * 2000.0 *
+                                 simulation::planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+        polarColumns->waterMassKilograms[index] = waterMass;
+        polarColumns->surfaceIceMassKilograms[index] = 0.02 * waterMass;
+        polarColumns->surfaceIceFraction[index] = 0.85;
+    }
+    auto polarSample = std::make_shared<std::remove_cvref_t<decltype(*baseSnapshot.sample)>>(*baseSnapshot.sample);
+    polarSample->columns = polarColumns;
+    engine::planetRun::Snapshot polarSnapshot = baseSnapshot;
+    polarSnapshot.sample = polarSample;
+
+    const auto baseRelief = engine::surfaceExplorer::prepareSurfaceRelief(polarSnapshot);
+    if (!baseRelief || !baseRelief->planetaryCells) {
+        return false;
+    }
+    const double radiusMeters = polarSnapshot.reference.meanSurfaceRadiusMeters;
+    const glm::dvec3 centerDirection{grid.cellDirections[0U].coordinateX, grid.cellDirections[0U].coordinateY,
+                                     grid.cellDirections[0U].coordinateZ};
+    engine::surfaceFlowPatch::LocalSurfaceFlowPatch polarPatch{};
+    polarPatch.enableAstronomicalForcing = false;
+    engine::surfaceFlowPatch::initializeLocalSurfaceFlowPatch(
+        polarPatch, polarSnapshot, centerDirection, polarSnapshot.sample->time.elapsedSeconds.toSimulationClock());
+    if (!polarPatch.hasActiveMobileFlow ||
+        polarPatch.fluidKind != engine::surfaceExplorer::SurfaceFlowFluidKind::Water || !polarPatch.snapshot) {
+        return false;
+    }
+    const auto flowRelief = engine::surfaceExplorer::attachLocalSurfaceFlowSnapshot(baseRelief, polarPatch.snapshot);
+    const auto explorer = engine::surfaceExplorer::placeSurfaceExplorer(centerDirection);
+    const auto crustContext =
+        render::world::makeChunkMagmaCrustContext(*flowRelief, flowRelief->planetaryCells.get(), radiusMeters);
+
+    for (int probeIndex = 0; probeIndex < 8; ++probeIndex) {
+        const glm::dvec2 chartMeters{static_cast<double>(probeIndex) * 7.5, static_cast<double>(probeIndex) * 3.0};
+        const glm::dvec3 direction = render::world::computeSurfaceChartDirection(explorer, chartMeters, radiusMeters);
+        std::uint32_t hintRelief = engine::surfaceExplorer::invalidDelaunayTriangleHint;
+        double reliefElevation = 0.0;
+        const auto reliefSample =
+            engine::surfaceExplorer::sampleSurfaceReliefWithHint(*flowRelief, direction, hintRelief, &reliefElevation);
+
+        std::uint32_t hintChunk = engine::surfaceExplorer::invalidDelaunayTriangleHint;
+        bool unusedMagmaCrust = false;
+        const auto chunkSample = render::world::sampleStaticPlanetaryDualStageWithMagmaCrust(
+            *flowRelief, *flowRelief->planetaryCells, direction, hintChunk,
+            engine::surfaceExplorer::PlanetaryCascadeEvaluationMode::StageCOnly, false, true, crustContext, 0.25, true,
+            unusedMagmaCrust);
+
+        std::uint32_t hintBase = engine::surfaceExplorer::invalidDelaunayTriangleHint;
+        double baseElevation = 0.0;
+        const auto basePlanetarySample = engine::surfaceExplorer::samplePlanetarySurfaceWithHint(
+            *flowRelief->planetaryCells, direction, hintBase, &baseElevation);
+        bool hasAnyBlended = false;
+        auto cellTemplate = render::world::buildDynamicFlowCellTemplate(
+            *polarPatch.snapshot, direction, baseElevation, basePlanetarySample.surfaceTemperatureKelvin,
+            basePlanetarySample.matteAlbedoRgb, hasAnyBlended);
+        cellTemplate.oceanSurfaceDecomposition = basePlanetarySample.oceanSurfaceDecomposition;
+        render::world::PackedAlbedoCache albedoCache{};
+        const render::world::SampledSurfaceCell baseCell{
+            .column = basePlanetarySample.column,
+            .surfaceTemperatureKelvin = basePlanetarySample.surfaceTemperatureKelvin,
+            .matteAlbedoRgb = basePlanetarySample.matteAlbedoRgb,
+        };
+        const auto dynamicCell =
+            render::world::evaluateDynamicFlowCell(*polarPatch.snapshot, cellTemplate, baseCell, albedoCache);
+        const float dynamicCornerElevation =
+            render::world::evaluateDynamicFlowCornerElevationMeters(*polarPatch.snapshot, cellTemplate);
+
+        std::uint32_t hintClipmap = engine::surfaceExplorer::invalidDelaunayTriangleHint;
+        std::uint16_t clipmapHalfs[4]{};
+        std::uint8_t clipmapAlbedo[4]{};
+        render::world::sampleSurfaceClipmapTexel(flowRelief.get(), flowRelief->planetaryCells.get(),
+                                                 polarPatch.snapshot.get(), true, explorer, radiusMeters, chartMeters,
+                                                 0.0, hintClipmap, clipmapHalfs, clipmapAlbedo);
+        const auto decodeChannel = [](std::uint8_t byte) noexcept {
+            const float normalized = static_cast<float>(byte) / 255.0f;
+            return normalized * normalized;
+        };
+        const glm::vec3 decodedClipmapAlbedo{decodeChannel(clipmapAlbedo[0]), decodeChannel(clipmapAlbedo[1]),
+                                             decodeChannel(clipmapAlbedo[2])};
+
+        if (std::abs(chunkSample.primaryElevationMeters - reliefElevation) > 1.0e-5 ||
+            glm::length(chunkSample.primary.matteAlbedoRgb - reliefSample.matteAlbedoRgb) > 1.0e-4f ||
+            dynamicCell.column.topLayer != reliefSample.column.topLayer ||
+            glm::length(dynamicCell.matteAlbedoRgb - reliefSample.matteAlbedoRgb) > 1.0e-4f ||
+            std::abs(static_cast<double>(dynamicCornerElevation) - reliefElevation) > 1.0e-3 ||
+            glm::length(decodedClipmapAlbedo - reliefSample.matteAlbedoRgb) > 0.03f) {
+            std::fprintf(stderr,
+                         "[FAIL] PlanetSurfaceTests: polar sea-ice Water render parity mismatch at probe %d "
+                         "(relief=%.5f chunk=%.5f dynCorner=%.5f)\n",
+                         probeIndex, reliefElevation, chunkSample.primaryElevationMeters,
+                         static_cast<double>(dynamicCornerElevation));
+            return false;
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 bool verifyPlanetSurface(render::device::GraphicsDevice&) {
+    if (!verifyPolarSeaIceWaterFlowRenderParity()) {
+        return false;
+    }
     render::device::GraphicsDevice headless;
     if (!headless.initialize(nullptr)) {
         std::fprintf(stderr, "[planet-surface-test] Headless GPU init failed.\n");

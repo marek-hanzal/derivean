@@ -59,7 +59,6 @@ class SurfaceChunkGeometryCache {
                               const engine::surfaceExplorer::SurfaceRelief& relief,
                               const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow,
                               core::WorkQueue* workQueue, std::vector<glm::vec4>& staticFallbackChunksOut,
-                              std::vector<CachedSurfaceChunkGeometry>& dynamicBakedStorage,
                               std::vector<const CachedSurfaceChunkGeometry*>& resolvedDynamicEntriesOut,
                               std::size_t& remeshedDynamicCountOut, bool& dynamicGeometryChangedOut);
 
@@ -80,12 +79,6 @@ class SurfaceChunkGeometryCache {
     }
 
   private:
-    void commitRebuiltStaticChunks(std::span<const glm::vec4> missingChunks,
-                                   std::span<const SurfaceChunkCacheKey> missingKeys,
-                                   std::vector<CachedSurfaceChunkGeometry>& builtChunks,
-                                   const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters);
-    void evictStaticEntriesIfNeeded();
-
     SurfaceChunkCacheIdentity baseIdentity_{};
     bool hasBaseIdentity_ = false;
     DynamicFlowAnchorIdentity flowAnchorIdentity_{};
@@ -101,12 +94,19 @@ class SurfaceChunkGeometryCache {
     std::uint64_t lastLiveBolideThermalRevision_ = 0U;
     std::uint64_t lastLiveSeismicLedgerRevision_ = 0U;
     std::uint64_t lastLiveSeismicThermalRevision_ = 0U;
+    std::uint64_t flowAnchorGeneration_ = 0U;
+    engine::surfaceExplorer::SurfaceFlowFluidKind lastFlowFluidKind_ =
+        engine::surfaceExplorer::SurfaceFlowFluidKind::Magma;
+    double lastFlowAmbientSolidusKelvin_ = 0.0;
+    double lastFlowAmbientLiquidusKelvin_ = 0.0;
+    double lastFlowAmbientPercolation_ = 0.0;
     bool hasDynamicBaked_ = false;
     std::vector<SurfaceChunkCacheKey> lastDynamicKeys_;
 
     std::unordered_map<SurfaceChunkCacheKey, CachedSurfaceChunkGeometry, SurfaceChunkCacheKeyHash> staticEntries_;
     std::unordered_set<SurfaceChunkCacheKey, SurfaceChunkCacheKeyHash> activeTransitionKeys_;
     std::unordered_map<SurfaceChunkCacheKey, CachedDynamicChunkBase, SurfaceChunkCacheKeyHash> dynamicBases_;
+    std::unordered_map<SurfaceChunkCacheKey, CachedSurfaceChunkGeometry, SurfaceChunkCacheKeyHash> dynamicBakedEntries_;
 };
 
 } // namespace derivean::render::world

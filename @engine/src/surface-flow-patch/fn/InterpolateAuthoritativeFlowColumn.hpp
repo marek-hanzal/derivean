@@ -42,7 +42,8 @@ struct InitialMobileLayerSample {
 void applyAuthoritativeElevationAndCascadeMeltToFlowColumn(
     const surfaceExplorer::UnifiedAuthoritativeElevationSampler& authoritativeElevation, glm::dvec3 unitDirection,
     std::uint32_t& authoritativeElevationHintInOut, AuthoritativeFlowColumnData& interpolatedInOut,
-    const planetRun::Snapshot* planetSnapshot = nullptr) noexcept;
+    const planetRun::Snapshot* planetSnapshot = nullptr,
+    surfaceExplorer::OceanAndSeaIceSurfaceDecomposition* oceanDecompositionOut = nullptr) noexcept;
 
 // Builds a data-driven SurfaceFlowCellState directly from interpolated authoritative column properties.
 [[nodiscard]] simulation::surfaceFlow::SurfaceFlowCellState buildInitialSurfaceFlowCellState(

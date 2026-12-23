@@ -6,6 +6,7 @@
 #include "surface-clipmap/fn/EncodeHalfFloat.hpp"
 #include "surface-explorer/fn/ProjectSurfaceChart.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
+#include "surface-relief/fn/CompositeWaterFlowSeaIceOverlay.hpp"
 #include "surface-relief/fn/EvaluateCrustalStratigraphyOptical.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/SampleLocalSurfaceFlow.hpp"
@@ -47,6 +48,7 @@ inline void sampleSurfaceClipmapTexel(
     float skinTemperatureKelvin = 0.0f;
     glm::vec3 matteAlbedo{0.18f, 0.17f, 0.16f};
     ImpactCraterOpticalState impactCraterOptical{};
+    OceanAndSeaIceSurfaceDecomposition oceanSurfaceDecomposition{};
     glm::dvec3 cachedDirection{0.0};
     bool hasDirection = false;
     const auto resolveDirection = [&]() noexcept -> glm::dvec3 {
@@ -71,6 +73,7 @@ inline void sampleSurfaceClipmapTexel(
             skinTemperatureKelvin = sample.surfaceTemperatureKelvin;
             matteAlbedo = sample.matteAlbedoRgb;
             impactCraterOptical = sample.impactCraterOptical;
+            oceanSurfaceDecomposition = sample.oceanSurfaceDecomposition;
         }
     }
 
@@ -83,9 +86,10 @@ inline void sampleSurfaceClipmapTexel(
             glm::vec3 blendedAlbedo = matteAlbedo;
             double flowBlendWeight = 0.0;
             glm::vec3 flowPatchAlbedo{0.0f};
-            if (sampleLocalSurfaceFlowOverlay(*activeFlow, direction, elevationMeters, skinTemperatureKelvin,
-                                              matteAlbedo, blendedElevationMeters, blendedTemperatureKelvin,
-                                              blendedAlbedo, 0.25, false, &flowBlendWeight, &flowPatchAlbedo)) {
+            if (sampleLocalSurfaceFlowOverlayWithSeaIce(*activeFlow, oceanSurfaceDecomposition, direction,
+                                                        elevationMeters, skinTemperatureKelvin, matteAlbedo,
+                                                        blendedElevationMeters, blendedTemperatureKelvin, blendedAlbedo,
+                                                        0.25, false, &flowBlendWeight, &flowPatchAlbedo)) {
                 elevationMeters = blendedElevationMeters;
                 skinTemperatureKelvin = blendedTemperatureKelvin;
                 matteAlbedo = blendedAlbedo;

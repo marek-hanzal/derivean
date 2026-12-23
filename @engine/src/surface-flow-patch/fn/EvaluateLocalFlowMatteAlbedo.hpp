@@ -1,11 +1,64 @@
 #pragma once
 
+#include "surface-flow/constant/SurfaceFlowConstants.hpp"
+#include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <glm/common.hpp>
 #include <glm/vec3.hpp>
 
 namespace derivean::engine::surfaceFlowPatch {
+
+struct WaterCellSurfaceOverlay {
+    double surfaceElevationMeters = 0.0;
+    double skinTemperatureKelvin = 0.0;
+    glm::vec3 matteAlbedoRgb{0.0f};
+};
+
+// Single-owner Water cell skin-temperature reconstruction shared across snapshot overlays, single-tile steps, coupled
+// multi-tile steps, and bolide thermal injection. Dry cells keep dry rock skin temperature; initially wet cells keep
+// exact static skin temperature at rest (including cold polar columns under sea ice) plus positive/negative bulk water
+// temperature excursions; newly flooded dry beaches take the incoming liquid water temperature.
+[[nodiscard]] inline double evaluateWaterFlowCellSkinTemperatureKelvin(double mobileDepthMeters,
+                                                                       double initialSkinTemperatureKelvin,
+                                                                       double initialBulkTemperatureKelvin,
+                                                                       double currentBulkTemperatureKelvin) noexcept {
+    if (!(mobileDepthMeters > simulation::surfaceFlow::defaultWettingThresholdMeters)) {
+        return initialSkinTemperatureKelvin;
+    }
+    return (initialBulkTemperatureKelvin > 0.0)
+               ? std::max(1.0,
+                          initialSkinTemperatureKelvin + (currentBulkTemperatureKelvin - initialBulkTemperatureKelvin))
+               : currentBulkTemperatureKelvin;
+}
+
+// Evaluates physical Pope & Fry (1997) ocean water depth optics for a single liquid-water flow cell. Dry cells
+// (mobileDepthMeters <= wetting threshold) return dry seabed elevation, dry rock albedo, and dry skin temperature
+// verbatim so tsunami run-up and drawdown transition smoothly across dry beaches. Crisp sub-meter polygonal sea-ice
+// floes are composited on top at 0.25 m resolution by compositeSurfaceReliefOverlays without 2 m grid blurring.
+[[nodiscard]] inline WaterCellSurfaceOverlay evaluateWaterFlowCellSurfaceOverlay(
+    double bedElevationMeters, double mobileDepthMeters, double submergedAbyssalDepthMeters,
+    double initialSkinTemperatureKelvin, double initialBulkTemperatureKelvin, double currentBulkTemperatureKelvin,
+    glm::vec3 dryBedAlbedoRgb) noexcept {
+    const double skinTemperatureKelvin = evaluateWaterFlowCellSkinTemperatureKelvin(
+        mobileDepthMeters, initialSkinTemperatureKelvin, initialBulkTemperatureKelvin, currentBulkTemperatureKelvin);
+    if (!(mobileDepthMeters > simulation::surfaceFlow::defaultWettingThresholdMeters)) {
+        return WaterCellSurfaceOverlay{
+            .surfaceElevationMeters = bedElevationMeters,
+            .skinTemperatureKelvin = skinTemperatureKelvin,
+            .matteAlbedoRgb = dryBedAlbedoRgb,
+        };
+    }
+    const double opticalWaterDepthMeters = std::max(0.0, submergedAbyssalDepthMeters) + mobileDepthMeters;
+    const glm::vec3 waterAlbedoRgb =
+        surfaceExplorer::evaluatePopeFryWaterAlbedoRgb(dryBedAlbedoRgb, opticalWaterDepthMeters);
+    return WaterCellSurfaceOverlay{
+        .surfaceElevationMeters = bedElevationMeters + mobileDepthMeters,
+        .skinTemperatureKelvin = skinTemperatureKelvin,
+        .matteAlbedoRgb = waterAlbedoRgb,
+    };
+}
 
 // Modulates a cell's authoritative planetary equation-of-state matte diffuse albedo for active local fluid/crust
 // evolution. Guarantees:

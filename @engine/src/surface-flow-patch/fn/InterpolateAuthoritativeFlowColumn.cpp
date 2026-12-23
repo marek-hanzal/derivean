@@ -1,5 +1,6 @@
 #include "surface-flow-patch/fn/InterpolateAuthoritativeFlowColumn.hpp"
 
+#include "surface-flow-patch/fn/BuildSeawaterFlowMixture.hpp"
 #include "surface-flow-patch/fn/ReadAuthoritativeFlowColumn.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
@@ -28,9 +29,26 @@ AuthoritativeFlowColumnData interpolateAuthoritativeFlowColumnData(
     double greenhouseBlanketingFactor = 0.0;
     glm::vec3 interpolatedMatteAlbedoRgb{0.0f, 0.0f, 0.0f};
 
+    bool hasWaterVertex = false;
+    bool hasMobileMagmaVertex = false;
+    double waterVertexWeightSum = 0.0;
+    double waterBulkTemperatureSum = 0.0;
+    double waterEmissivitySum = 0.0;
+    double waterAlbedoSum = 0.0;
     for (std::size_t index = 0U; index < 3U; ++index) {
         const auto& vertex = *vertices[index];
         const double weight = barycentricWeights[index];
+        if (weight > 0.0) {
+            if (vertex.fluidKind == surfaceExplorer::SurfaceFlowFluidKind::Water) {
+                hasWaterVertex = true;
+                waterVertexWeightSum += weight;
+                waterBulkTemperatureSum += weight * vertex.temperatureKelvin;
+                waterEmissivitySum += weight * vertex.mixture.surfaceEmissivity;
+                waterAlbedoSum += weight * vertex.mixture.surfaceAlbedo;
+            } else if (vertex.availableLiquidDepthMeters > 0.0) {
+                hasMobileMagmaVertex = true;
+            }
+        }
         result.elevationMeters += weight * vertex.elevationMeters;
         result.temperatureKelvin += weight * vertex.temperatureKelvin;
         result.surfaceSkinTemperatureKelvin += weight * vertex.surfaceSkinTemperatureKelvin;
@@ -136,6 +154,20 @@ AuthoritativeFlowColumnData interpolateAuthoritativeFlowColumnData(
                              vertices[1]->matteAlbedoRgb == vertices[2]->matteAlbedoRgb)
                                 ? vertices[0]->matteAlbedoRgb
                                 : interpolatedMatteAlbedoRgb;
+    if (hasWaterVertex && !hasMobileMagmaVertex && waterVertexWeightSum > 0.0) {
+        const double inverseWaterWeight = 1.0 / waterVertexWeightSum;
+        const double waterTemperatureKelvin =
+            std::max(waterBulkTemperatureSum * inverseWaterWeight,
+                     simulation::columnHydrosphere::seaIceFreezingOnsetTemperatureKelvin);
+        result.fluidKind = surfaceExplorer::SurfaceFlowFluidKind::Water;
+        result.temperatureKelvin = waterTemperatureKelvin;
+        result.substrateTemperatureKelvin = waterTemperatureKelvin;
+        result.substrateConductanceWattsPerSquareMeterKelvin = 0.0;
+        result.thermalExpansivityPerKelvin =
+            simulation::thermodynamics::waterEquationOfState.thermalExpansionCoefficientPerKelvin;
+        result.mixture = buildSeawaterSurfaceFlowMixture(waterEmissivitySum * inverseWaterWeight,
+                                                         waterAlbedoSum * inverseWaterWeight);
+    }
     result.valid = true;
     return result;
 }

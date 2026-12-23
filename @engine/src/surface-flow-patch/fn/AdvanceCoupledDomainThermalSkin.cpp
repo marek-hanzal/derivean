@@ -4,6 +4,7 @@
 #include "surface-flow-patch/fn/AdvanceSurfaceFlowThermalSkin.hpp"
 #include "surface-flow-patch/fn/CoupledDomainSeamAndLedgerReduction.hpp"
 #include "surface-flow-patch/fn/SolveTwoLayerThermalCell.hpp"
+#include "surface-flow-patch/fn/TransferSurfaceFlowCellMassAndEnthalpy.hpp"
 #include "surface-flow-patch/schema/StripThermalLedgerAccumulators.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -132,7 +133,11 @@ void advanceCoupledDomainRadiativeSkinAndLedgers(
                     world::accumulate(conductionSum, cellOutcome.substrateConductionEnergyJoules);
                     world::accumulate(solidifiedSum, cellOutcome.netSolidifiedVolumeCubicMeters);
                 } else {
-                    coupledSkinTemperaturesKelvin[globalIndex] = cell.temperatureKelvin;
+                    const std::size_t localIndex = rowOffset + column;
+                    coupledSkinTemperaturesKelvin[globalIndex] =
+                        tile.fluidKind == surfaceExplorer::SurfaceFlowFluidKind::Water
+                            ? resolveWaterPatchCellSkinTemperatureKelvin(tile, localIndex, cell)
+                            : cell.temperatureKelvin;
                 }
                 world::accumulate(finalMobileSum, cell.mobileDepthMeters * area);
                 world::accumulate(finalTotalSum, (cell.mobileDepthMeters + cell.accretedBedThicknessMeters) * area);

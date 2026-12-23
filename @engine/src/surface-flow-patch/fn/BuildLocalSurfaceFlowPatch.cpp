@@ -136,11 +136,14 @@ void initializeLocalSurfaceFlowPatch(
 
     patch.completedCanonicalSubsteps = 0U;
     patch.lastSimulationClock = initialClock;
+    const bool isWaterFluid = patch.fluidKind == surfaceExplorer::SurfaceFlowFluidKind::Water;
     patch.solverConfiguration = simulation::surfaceFlow::SurfaceFlowConfiguration{
         .minimumSurfaceThermalSkinMeters = simulation::surfaceFlow::defaultSurfaceThermalSkinMeters,
         .conjugateGradientRelativeTolerance = 1.0e-9,
         .maximumConjugateGradientIterations = 128U,
-        .coolDryBedSurface = true,
+        .enableThermalEvolution = !isWaterFluid,
+        .enablePhaseExchange = !isWaterFluid,
+        .coolDryBedSurface = !isWaterFluid,
     };
     initializePatchPlanetaryEdgeDischarges(patch, initialClock);
     applyPatchAstronomicalForcing(patch, initialClock);

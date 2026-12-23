@@ -617,50 +617,45 @@ struct SharedEdgeAuditMetrics {
     const std::array<glm::vec4, 1U> dynamicChunks{glm::vec4{-2.0f, -2.0f, 4.0f, 0.0f}};
     SurfaceChunkGeometryCache dynamicCache;
     std::vector<glm::vec4> staticFallbackChunks;
-    std::vector<CachedSurfaceChunkGeometry> dynamicBakedStorage;
     std::vector<const CachedSurfaceChunkGeometry*> dynamicResolved;
     std::size_t dynamicRemeshed = 0U;
     bool dynamicChanged = false;
     dynamicCache.beginFrame();
     dynamicCache.resolveDynamicChunks(dynamicChunks, explorer, fixture.radiusMeters, *dynamicHotRelief, *flowSnapshot,
-                                      nullptr, staticFallbackChunks, dynamicBakedStorage, dynamicResolved,
-                                      dynamicRemeshed, dynamicChanged);
-    const bool dynamicHotBaked = dynamicRemeshed == 1U && dynamicChanged && dynamicBakedStorage.size() == 1U &&
-                                 dynamicBakedStorage[0U].roofKind == SurfaceChunkRoofKind::Mixed &&
-                                 !dynamicBakedStorage[0U].mixedRoofWords.empty();
+                                      nullptr, staticFallbackChunks, dynamicResolved, dynamicRemeshed, dynamicChanged);
+    const bool dynamicHotBaked = dynamicRemeshed == 1U && dynamicChanged && dynamicResolved.size() == 1U &&
+                                 dynamicResolved[0U]->roofKind == SurfaceChunkRoofKind::Mixed &&
+                                 !dynamicResolved[0U]->mixedRoofWords.empty();
     const CachedSurfaceChunkGeometry hotDynamicSnapshot =
-        dynamicBakedStorage.empty() ? CachedSurfaceChunkGeometry{} : dynamicBakedStorage[0U];
+        dynamicResolved.empty() ? CachedSurfaceChunkGeometry{} : *dynamicResolved[0U];
 
     dynamicCache.beginFrame();
     dynamicCache.resolveDynamicChunks(dynamicChunks, explorer, fixture.radiusMeters, *dynamicColdRelief, *flowSnapshot,
-                                      nullptr, staticFallbackChunks, dynamicBakedStorage, dynamicResolved,
-                                      dynamicRemeshed, dynamicChanged);
-    const bool dynamicExtinctionRemeshed = dynamicRemeshed == 1U && dynamicChanged &&
-                                           dynamicBakedStorage.size() == 1U &&
-                                           dynamicBakedStorage[0U].roofKind == SurfaceChunkRoofKind::Mixed &&
-                                           !dynamicBakedStorage[0U].mixedRoofWords.empty();
+                                      nullptr, staticFallbackChunks, dynamicResolved, dynamicRemeshed, dynamicChanged);
+    const bool dynamicExtinctionRemeshed = dynamicRemeshed == 1U && dynamicChanged && dynamicResolved.size() == 1U &&
+                                           dynamicResolved[0U]->roofKind == SurfaceChunkRoofKind::Mixed &&
+                                           !dynamicResolved[0U]->mixedRoofWords.empty();
 
     SurfaceChunkGeometryCache freshColdDynamicCache;
     std::vector<glm::vec4> freshStaticFallback;
-    std::vector<CachedSurfaceChunkGeometry> freshColdDynamicStorage;
     std::vector<const CachedSurfaceChunkGeometry*> freshColdDynamicResolved;
     std::size_t freshDynamicRemeshed = 0U;
     bool freshDynamicChanged = false;
     freshColdDynamicCache.beginFrame();
     freshColdDynamicCache.resolveDynamicChunks(dynamicChunks, explorer, fixture.radiusMeters, *dynamicColdRelief,
-                                               *flowSnapshot, nullptr, freshStaticFallback, freshColdDynamicStorage,
-                                               freshColdDynamicResolved, freshDynamicRemeshed, freshDynamicChanged);
+                                               *flowSnapshot, nullptr, freshStaticFallback, freshColdDynamicResolved,
+                                               freshDynamicRemeshed, freshDynamicChanged);
     const bool dynamicHotDiffersFromCold =
-        freshColdDynamicStorage.size() == 1U &&
-        !cachedChunkGeometryMatchesBitExact(hotDynamicSnapshot, freshColdDynamicStorage[0U]);
+        freshColdDynamicResolved.size() == 1U &&
+        !cachedChunkGeometryMatchesBitExact(hotDynamicSnapshot, *freshColdDynamicResolved[0U]);
     const bool dynamicExtinctionMatchesFreshCold =
-        dynamicBakedStorage.size() == 1U && freshColdDynamicStorage.size() == 1U &&
-        cachedChunkGeometryMatchesBitExact(dynamicBakedStorage[0U], freshColdDynamicStorage[0U]);
+        dynamicResolved.size() == 1U && freshColdDynamicResolved.size() == 1U &&
+        cachedChunkGeometryMatchesBitExact(*dynamicResolved[0U], *freshColdDynamicResolved[0U]);
 
     dynamicCache.beginFrame();
     dynamicCache.resolveDynamicChunks(dynamicChunks, explorer, fixture.radiusMeters, *dynamicPostColdRelief,
-                                      *flowSnapshot, nullptr, staticFallbackChunks, dynamicBakedStorage,
-                                      dynamicResolved, dynamicRemeshed, dynamicChanged);
+                                      *flowSnapshot, nullptr, staticFallbackChunks, dynamicResolved, dynamicRemeshed,
+                                      dynamicChanged);
     const bool dynamicPostExtinctionIdle = dynamicRemeshed == 0U && !dynamicChanged;
 
     // Also verify live seismic emergent-melt fissure thermal extinction invalidation across a large time jump.

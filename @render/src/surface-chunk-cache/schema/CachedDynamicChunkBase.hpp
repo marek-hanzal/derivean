@@ -21,9 +21,11 @@ struct CachedDynamicChunkBase {
         interiorTemplates{};
     std::array<DynamicFlowCellTemplate, heightfieldVerticesPerSide * heightfieldVerticesPerSide> cornerTemplates{};
     std::vector<DynamicFlowBorderTemplate> borderTemplates;
+    bool isContinuousHeightfield = false;
     bool hasAnyBlendedCell = false;
     bool bakedWithIncandescentLiveBolide = false;
     bool bakedWithIncandescentLiveSeismic = false;
+    std::uint64_t projectedFlowAnchorGeneration = 0U;
     std::uint64_t lastUsedFrame = 0U;
 };
 

@@ -121,6 +121,9 @@ std::expected<void, std::string> assembleCoupledSurfaceFlowDomain(PersistentSurf
 
         for (std::size_t firstIndex = 0U; firstIndex < tileCount; ++firstIndex) {
             for (std::size_t secondIndex = firstIndex + 1U; secondIndex < tileCount; ++secondIndex) {
+                if (coupledTiles[firstIndex]->fluidKind != coupledTiles[secondIndex]->fluidKind) {
+                    continue;
+                }
                 const auto descriptor =
                     resolveSharedTileSeamDescriptor(coupledTiles[firstIndex]->tileKey,
                                                     coupledTiles[secondIndex]->tileKey, radiusMeters, tileStrideMeters);

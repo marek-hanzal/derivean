@@ -13,7 +13,8 @@ bool applyMagmaOceanCrustToFlowOverlay(const LocalSurfaceFlowSnapshot& patch, gl
                                        double solidusTemperatureOverrideKelvin,
                                        double liquidusTemperatureOverrideKelvin, double meltPercolationOverride,
                                        float* crustActivityWeightOut) noexcept {
-    if (patch.useUniformAmbientShaderCooling || !(patch.planetRadiusMeters > 0.0)) {
+    if (patch.fluidKind == SurfaceFlowFluidKind::Water || patch.useUniformAmbientShaderCooling ||
+        !(patch.planetRadiusMeters > 0.0)) {
         return false;
     }
     const double resolvedSolidusKelvin =

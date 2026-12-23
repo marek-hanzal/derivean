@@ -1,5 +1,6 @@
 #pragma once
 
+#include "surface-flow-patch/fn/EvaluateLocalFlowMatteAlbedo.hpp"
 #include "surface-flow-patch/fn/InlineCellThermodynamics.hpp"
 #include "surface-flow-patch/schema/LocalSurfaceFlowPatch.hpp"
 
@@ -48,6 +49,19 @@ namespace derivean::engine::surfaceFlowPatch {
     return massKilograms * computeCellSpecificInternalEnergyInline(cell, cell.temperatureKelvin);
 }
 
+[[nodiscard]] inline double resolveWaterPatchCellSkinTemperatureKelvin(
+    const LocalSurfaceFlowPatch& patch, std::size_t cellIndex,
+    const simulation::surfaceFlow::SurfaceFlowCellState& cell) noexcept {
+    const double initialSkin = cellIndex < patch.cellInitialSkinTemperaturesKelvin.size()
+                                   ? static_cast<double>(patch.cellInitialSkinTemperaturesKelvin[cellIndex])
+                                   : cell.temperatureKelvin;
+    const double initialBulk = cellIndex < patch.cellInitialBulkTemperaturesKelvin.size()
+                                   ? static_cast<double>(patch.cellInitialBulkTemperaturesKelvin[cellIndex])
+                                   : 0.0;
+    return evaluateWaterFlowCellSkinTemperatureKelvin(cell.mobileDepthMeters, initialSkin, initialBulk,
+                                                      cell.temperatureKelvin);
+}
+
 // Conservatively deposits (addedVolume, addedMass, addedEnthalpy) into one surface-flow cell while preserving exact
 // total volume, total mass, and total internal enthalpy via piecewise-linear latent-heat temperature recovery.
 inline void depositConservedFluidMassAndEnthalpyIntoCell(LocalSurfaceFlowPatch& patch, std::size_t cellIndex,
@@ -76,7 +90,9 @@ inline void depositConservedFluidMassAndEnthalpyIntoCell(LocalSurfaceFlowPatch& 
                                                   cell.liquidMassFraction);
     if (cellIndex < patch.cellSkinTemperaturesKelvin.size()) {
         patch.cellSkinTemperaturesKelvin[cellIndex] =
-            std::max(patch.cellSkinTemperaturesKelvin[cellIndex], cell.temperatureKelvin);
+            patch.fluidKind == surfaceExplorer::SurfaceFlowFluidKind::Water
+                ? resolveWaterPatchCellSkinTemperatureKelvin(patch, cellIndex, cell)
+                : std::max(patch.cellSkinTemperaturesKelvin[cellIndex], cell.temperatureKelvin);
     }
 }
 

@@ -153,7 +153,8 @@ void initializeCoupledSeamDischarges(const LocalSurfaceFlowPatch& firstTile, con
 bool tilesSharePermeableWetSeam(const LocalSurfaceFlowPatch& firstTile,
                                 const LocalSurfaceFlowPatch& secondTile) noexcept {
     if (!firstTile.hasActiveMobileFlow || !secondTile.hasActiveMobileFlow ||
-        firstTile.gridSideCells != secondTile.gridSideCells || firstTile.gridSideCells < 2U) {
+        firstTile.fluidKind != secondTile.fluidKind || firstTile.gridSideCells != secondTile.gridSideCells ||
+        firstTile.gridSideCells < 2U) {
         return false;
     }
     const LocalSurfaceFlowPatch& orderedFirst = (firstTile.tileKey < secondTile.tileKey) ? firstTile : secondTile;

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "surface-relief/schema/SurfaceFlowFluidKind.hpp"
+
 #include <cstdint>
 #include <glm/vec3.hpp>
 #include <vector>
@@ -32,6 +34,7 @@ struct LocalSurfaceFlowSnapshot {
     double sessionElapsedSeconds = 0.0;
     std::uint64_t worldCrustSeed = 0U;
     std::uint64_t patchRevision = 0U;
+    SurfaceFlowFluidKind fluidKind = SurfaceFlowFluidKind::Magma;
     bool hasActiveMobileFlow = false;
     bool ambientOnly = false;
     bool useUniformAmbientShaderCooling = false;

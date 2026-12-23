@@ -56,22 +56,33 @@ bool populateNeighborhoodBaseOverlay(
                 overlay = {};
                 return false;
             }
+            surfaceExplorer::OceanAndSeaIceSurfaceDecomposition oceanDecomposition{};
+            const bool isWaterColumn = interpolated.fluidKind == surfaceExplorer::SurfaceFlowFluidKind::Water;
             applyAuthoritativeElevationAndCascadeMeltToFlowColumn(
-                authoritativeElevation, direction, authoritativeElevationHint, interpolated, &planetSnapshot);
+                authoritativeElevation, direction, authoritativeElevationHint, interpolated, &planetSnapshot,
+                isWaterColumn ? &oceanDecomposition : nullptr);
             const InitialMobileLayerSample mobileLayer = evaluateInitialMobileLayerSample(interpolated);
+            const bool isWetCell =
+                mobileLayer.mobileDepthMeters > simulation::surfaceFlow::defaultWettingThresholdMeters;
             const double initialSkinTemperatureKelvin =
                 (std::isfinite(interpolated.surfaceSkinTemperatureKelvin) &&
                  interpolated.surfaceSkinTemperatureKelvin > 0.0)
-                    ? std::clamp(interpolated.surfaceSkinTemperatureKelvin, 1.0, mobileLayer.temperatureKelvin)
+                    ? ((isWetCell && !isWaterColumn)
+                           ? std::clamp(interpolated.surfaceSkinTemperatureKelvin, 1.0, mobileLayer.temperatureKelvin)
+                           : interpolated.surfaceSkinTemperatureKelvin)
                     : mobileLayer.temperatureKelvin;
 
-            const bool isWetCell =
-                mobileLayer.mobileDepthMeters > simulation::surfaceFlow::defaultWettingThresholdMeters;
-            overlay.surfaceElevationMeters[index] = interpolated.elevationMeters;
+            double overlayElevationMeters = interpolated.elevationMeters;
+            glm::vec3 overlayAlbedoRgb = interpolated.matteAlbedoRgb;
+            if (isWaterColumn && isWetCell) {
+                overlayAlbedoRgb = surfaceExplorer::evaluatePopeFryWaterAlbedoRgb(
+                    oceanDecomposition.dryBedAlbedoRgb, oceanDecomposition.effectiveWaterDepthMeters);
+            }
+            overlay.surfaceElevationMeters[index] = overlayElevationMeters;
             overlay.temperatureKelvin[index] = static_cast<float>(initialSkinTemperatureKelvin);
             overlay.liquidMassFraction[index] = isWetCell ? static_cast<float>(mobileLayer.liquidMassFraction) : 0.0f;
             overlay.mobileDepthMeters[index] = isWetCell ? static_cast<float>(mobileLayer.mobileDepthMeters) : 0.0f;
-            overlay.matteAlbedoRgb[index] = interpolated.matteAlbedoRgb;
+            overlay.matteAlbedoRgb[index] = overlayAlbedoRgb;
         }
     }
     return true;

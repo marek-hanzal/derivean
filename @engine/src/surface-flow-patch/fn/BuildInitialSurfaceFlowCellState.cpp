@@ -1,5 +1,6 @@
 #include "surface-flow-patch/fn/InterpolateAuthoritativeFlowColumn.hpp"
 
+#include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
 #include "surface-flow/constant/SurfaceFlowConstants.hpp"
 #include "surface-flow/fn/CellSurfaceThermodynamics.hpp"
@@ -10,6 +11,19 @@
 namespace derivean::engine::surfaceFlowPatch {
 
 InitialMobileLayerSample evaluateInitialMobileLayerSample(const AuthoritativeFlowColumnData& interpolated) noexcept {
+    if (interpolated.fluidKind == surfaceExplorer::SurfaceFlowFluidKind::Water) {
+        const double waterTemperatureKelvin = std::max(
+            interpolated.temperatureKelvin, simulation::columnHydrosphere::seaIceFreezingOnsetTemperatureKelvin);
+        const double mobileDepth =
+            interpolated.availableLiquidDepthMeters > simulation::surfaceFlow::defaultWettingThresholdMeters
+                ? std::min(interpolated.availableLiquidDepthMeters, defaultLocalFlowMaximumFreeSurfaceLayerDepthMeters)
+                : 0.0;
+        return InitialMobileLayerSample{
+            .temperatureKelvin = waterTemperatureKelvin,
+            .liquidMassFraction = mobileDepth > 0.0 ? 1.0 : 0.0,
+            .mobileDepthMeters = mobileDepth,
+        };
+    }
     const double cellTemperature = std::max(1.0, interpolated.temperatureKelvin);
     const double localLiquidFraction =
         interpolated.availableLiquidDepthMeters > 0.0
@@ -48,16 +62,34 @@ InitialMobileLayerSample evaluateInitialMobileLayerSample(const AuthoritativeFlo
 void applyAuthoritativeElevationAndCascadeMeltToFlowColumn(
     const surfaceExplorer::UnifiedAuthoritativeElevationSampler& authoritativeElevation, glm::dvec3 unitDirection,
     std::uint32_t& authoritativeElevationHintInOut, AuthoritativeFlowColumnData& interpolatedInOut,
-    const planetRun::Snapshot* /*planetSnapshot*/) noexcept {
+    const planetRun::Snapshot* /*planetSnapshot*/,
+    surfaceExplorer::OceanAndSeaIceSurfaceDecomposition* oceanDecompositionOut) noexcept {
     double authoritativeSkinKelvin = 0.0;
     glm::vec3 authoritativeAlbedoRgb = interpolatedInOut.matteAlbedoRgb;
+    surfaceExplorer::OceanAndSeaIceSurfaceDecomposition localDecomposition{};
+    const bool inspectWater =
+        interpolatedInOut.fluidKind == surfaceExplorer::SurfaceFlowFluidKind::Water || oceanDecompositionOut != nullptr;
     if (authoritativeElevation.active) {
         interpolatedInOut.elevationMeters = authoritativeElevation.sampleElevationMeters(
-            unitDirection, authoritativeElevationHintInOut, &authoritativeSkinKelvin, &authoritativeAlbedoRgb);
+            unitDirection, authoritativeElevationHintInOut, &authoritativeSkinKelvin, &authoritativeAlbedoRgb,
+            inspectWater ? &localDecomposition : nullptr);
         if (std::isfinite(authoritativeSkinKelvin) && authoritativeSkinKelvin > 0.0) {
             interpolatedInOut.surfaceSkinTemperatureKelvin = authoritativeSkinKelvin;
         }
-        interpolatedInOut.matteAlbedoRgb = authoritativeAlbedoRgb;
+        if (interpolatedInOut.fluidKind == surfaceExplorer::SurfaceFlowFluidKind::Water) {
+            const double exactWaterDepth =
+                localDecomposition.hasWater ? std::max(0.0, localDecomposition.effectiveWaterDepthMeters) : 0.0;
+            interpolatedInOut.availableLiquidDepthMeters = exactWaterDepth;
+            interpolatedInOut.elevationMeters = localDecomposition.solidBedElevationMeters + exactWaterDepth;
+            interpolatedInOut.matteAlbedoRgb = localDecomposition.dryBedAlbedoRgb;
+            interpolatedInOut.liquidMassFraction =
+                exactWaterDepth > simulation::surfaceFlow::defaultWettingThresholdMeters ? 1.0 : 0.0;
+        } else {
+            interpolatedInOut.matteAlbedoRgb = authoritativeAlbedoRgb;
+        }
+    }
+    if (oceanDecompositionOut != nullptr) {
+        *oceanDecompositionOut = localDecomposition;
     }
 }
 

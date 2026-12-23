@@ -16,6 +16,11 @@ void buildDynamicChunkBase(CachedDynamicChunkBase& baseOutput, glm::vec4 chunk,
                            const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow,
                            const engine::surfaceExplorer::SurfaceExplorer& explorer, double radiusMeters);
 
+void reprojectDynamicChunkBaseForFlowAnchor(CachedDynamicChunkBase& baseInOut,
+                                            const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow,
+                                            const engine::surfaceExplorer::SurfaceExplorer& explorer,
+                                            double radiusMeters) noexcept;
+
 void bakeDynamicFlowChunkFromBase(CachedSurfaceChunkGeometry& output, const CachedDynamicChunkBase& base,
                                   const engine::surfaceExplorer::SurfaceRelief& relief,
                                   const engine::surfaceExplorer::PlanetarySurfaceRelief* planetary,

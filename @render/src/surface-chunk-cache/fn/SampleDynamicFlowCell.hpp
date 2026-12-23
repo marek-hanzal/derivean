@@ -15,6 +15,10 @@ struct PackedAlbedoCache {
     [[nodiscard]] float pack(glm::vec3 albedo) noexcept;
 };
 
+void projectDynamicFlowCellTemplateOntoLocalFlow(const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow,
+                                                 DynamicFlowCellTemplate& templateInOut,
+                                                 bool& hasAnyBlendedCell) noexcept;
+
 [[nodiscard]] DynamicFlowCellTemplate buildDynamicFlowCellTemplate(
     const engine::surfaceExplorer::LocalSurfaceFlowSnapshot& localFlow, glm::dvec3 surfaceDirection,
     double baseElevationMeters, float baseTemperatureKelvin, glm::vec3 baseMatteAlbedoRgb,
