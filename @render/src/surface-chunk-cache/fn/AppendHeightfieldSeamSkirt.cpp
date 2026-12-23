@@ -43,26 +43,49 @@ void appendHeightfieldSeamSkirt(std::vector<glm::vec4>& wallWords, glm::vec4 chu
                                                     ? *magmaCrustOverride
                                                     : makeChunkMagmaCrustContext(relief, &planetary, radiusMeters);
     bool unusedAppliedCrust = false;
-    const auto sampleVertex = [&](glm::ivec2 vertex, float& temperatureOut, float& packedAlbedoOut) {
+
+    struct SeamVertexSample {
+        float elevationMeters = 0.0f;
+        float waterElevationMeters = 0.0f;
+        float temperatureKelvin = 0.0f;
+        float packedAlbedo = 0.0f;
+        bool hasWater = false;
+    };
+
+    const auto sampleVertex = [&](glm::ivec2 vertex) -> SeamVertexSample {
         const glm::dvec2 chartPoint = origin + glm::dvec2(vertex) * spacingMeters;
         const glm::dvec3 direction = computeSurfaceChartDirection(explorer, chartPoint, radiusMeters);
         const auto sample = sampleStaticPlanetaryDualStageWithMagmaCrust(
             relief, planetary, direction, hintTriangleIndex, PlanetaryCascadeEvaluationMode::StageCOnly,
             highSpeedFlight, usesLocalFlow, crustContext, spacingMeters * 2.0, false, unusedAppliedCrust,
             regionalImpactCraters);
-        if (separateNeighborWater && !isFloatingSeaIceHeightfieldSample(sample.primary.oceanSurfaceDecomposition)) {
+        const auto& ocean = sample.primary.oceanSurfaceDecomposition;
+        const bool vertexHasWater = ocean.hasWater || ocean.hasNearbyWaterSurface;
+        const float vertexWaterElevation = static_cast<float>(
+            ocean.hasWater ? (ocean.waterSurfaceReferenceElevationMeters + ocean.liquidWaveDisplacementMeters)
+                           : (ocean.hasNearbyWaterSurface ? ocean.waterSurfaceReferenceElevationMeters
+                                                          : sample.primaryElevationMeters));
+        if (separateNeighborWater && !isFloatingSeaIceHeightfieldSample(ocean)) {
             double opaqueElevationMeters = sample.primaryElevationMeters;
             const SampledSurfaceCell opaqueCell = resolveOpaquePassCellFromMaterialSample(
                 sample.primary, sample.primaryElevationMeters, false, false, nullptr, &opaqueElevationMeters);
-            temperatureOut = opaqueCell.surfaceTemperatureKelvin;
-            packedAlbedoOut = opaqueCell.packedMatteAlbedo;
-            return static_cast<float>(opaqueElevationMeters);
+            return SeamVertexSample{
+                .elevationMeters = static_cast<float>(opaqueElevationMeters),
+                .waterElevationMeters = vertexWaterElevation,
+                .temperatureKelvin = opaqueCell.surfaceTemperatureKelvin,
+                .packedAlbedo = opaqueCell.packedMatteAlbedo,
+                .hasWater = vertexHasWater,
+            };
         }
-        temperatureOut = sample.primary.surfaceTemperatureKelvin;
-        packedAlbedoOut = packSurfaceMatteAlbedoToSafeFloat(
-            sample.primary.matteAlbedoRgb, computeSurfaceMaterialLiquidWaterFraction(sample.primary),
-            computeSurfaceMaterialContinuousWaterMeshFlag(sample.primary));
-        return static_cast<float>(sample.primaryElevationMeters);
+        return SeamVertexSample{
+            .elevationMeters = static_cast<float>(sample.primaryElevationMeters),
+            .waterElevationMeters = vertexWaterElevation,
+            .temperatureKelvin = sample.primary.surfaceTemperatureKelvin,
+            .packedAlbedo = packSurfaceMatteAlbedoToSafeFloat(
+                sample.primary.matteAlbedoRgb, computeSurfaceMaterialLiquidWaterFraction(sample.primary),
+                computeSurfaceMaterialContinuousWaterMeshFlag(sample.primary)),
+            .hasWater = vertexHasWater,
+        };
     };
 
     int insideIndex = descriptor.insideStartIndex;
@@ -70,17 +93,23 @@ void appendHeightfieldSeamSkirt(std::vector<glm::vec4>& wallWords, glm::vec4 chu
         const glm::ivec2 firstCorner = descriptor.startVertex + offset * descriptor.tangentDirection;
         const glm::ivec2 middleCorner = firstCorner + descriptor.tangentDirection;
         const glm::ivec2 lastCorner = firstCorner + 2 * descriptor.tangentDirection;
-        float firstTemperature = 0.0f;
-        float firstAlbedo = 0.0f;
-        float lastTemperature = 0.0f;
-        float lastAlbedo = 0.0f;
-        const float firstElevation = sampleVertex(firstCorner, firstTemperature, firstAlbedo);
-        const float lastElevation = sampleVertex(lastCorner, lastTemperature, lastAlbedo);
-        const float middleElevation = 0.5f * (firstElevation + lastElevation);
-        const float neighborTemperature = 0.5f * (firstTemperature + lastTemperature);
+        const SeamVertexSample firstSample = sampleVertex(firstCorner);
+        const SeamVertexSample lastSample = sampleVertex(lastCorner);
+        const SeamVertexSample middleSample{
+            .elevationMeters = 0.5f * (firstSample.elevationMeters + lastSample.elevationMeters),
+            .waterElevationMeters = 0.5f * (firstSample.waterElevationMeters + lastSample.waterElevationMeters),
+            .temperatureKelvin = 0.5f * (firstSample.temperatureKelvin + lastSample.temperatureKelvin),
+            .packedAlbedo = lastSample.elevationMeters > firstSample.elevationMeters ? lastSample.packedAlbedo
+                                                                                     : firstSample.packedAlbedo,
+            .hasWater = firstSample.hasWater || lastSample.hasWater,
+        };
+        const float neighborTemperature = middleSample.temperatureKelvin;
 
-        const auto emitHalfSkirt = [&](glm::ivec2 segmentStart, glm::ivec2 segmentEnd, float seamStartElevation,
-                                       float seamEndElevation, const SampledSurfaceCell& insideCell) {
+        const auto emitHalfSkirt = [&](glm::ivec2 segmentStart, glm::ivec2 segmentEnd,
+                                       const SeamVertexSample& startSample, const SeamVertexSample& endSample,
+                                       const SampledSurfaceCell& insideCell) {
+            const float seamStartElevation = startSample.elevationMeters;
+            const float seamEndElevation = endSample.elevationMeters;
             const float roofElevation = static_cast<float>(surfaceVoxelColumnElevationMeters(insideCell.column));
             const float insideAlbedo = insideCell.packedMatteAlbedo != 0.0f
                                            ? insideCell.packedMatteAlbedo
@@ -101,23 +130,51 @@ void appendHeightfieldSeamSkirt(std::vector<glm::vec4>& wallWords, glm::vec4 chu
                     insideCell.surfaceTemperatureKelvin, insideAlbedo, false, &forwardGeomorph);
             }
             if (std::max(seamStartElevation, seamEndElevation) > roofElevation) {
-                const bool permanentClosureSkirt =
+                const float higherSeamAlbedo =
+                    seamEndElevation > seamStartElevation ? endSample.packedAlbedo : startSample.packedAlbedo;
+                const bool splitUnderwaterClosureSkirt =
                     neighborHasCombinedSeaIce &&
                     (std::max(seamStartElevation, seamEndElevation) - roofElevation > 0.5f);
-                appendSlopedSurfaceWallPacked(wallWords, chunk, segmentEnd, segmentStart, roofElevation, roofElevation,
-                                              std::max(roofElevation, seamEndElevation),
-                                              std::max(roofElevation, seamStartElevation), neighborTemperature,
-                                              permanentClosureSkirt ? insideAlbedo : firstAlbedo, false,
-                                              &reverseGeomorph, permanentClosureSkirt);
+                if (splitUnderwaterClosureSkirt) {
+                    // Keep the permanent underwater seabed closure skirt strictly 1 cm below waterline so it never
+                    // pokes above Pass 2 water as black triangles, and paint any above-water 8 m sea-ice freeboard
+                    // rim in the neighbor floe's snow-white albedo.
+                    const float underwaterStartTop =
+                        startSample.hasWater
+                            ? std::clamp(startSample.waterElevationMeters - 0.01f, roofElevation, seamStartElevation)
+                            : seamStartElevation;
+                    const float underwaterEndTop =
+                        endSample.hasWater
+                            ? std::clamp(endSample.waterElevationMeters - 0.01f, roofElevation, seamEndElevation)
+                            : seamEndElevation;
+                    if (underwaterStartTop - roofElevation > 0.005f || underwaterEndTop - roofElevation > 0.005f) {
+                        appendSlopedSurfaceWallPacked(wallWords, chunk, segmentEnd, segmentStart, roofElevation,
+                                                      roofElevation, underwaterEndTop, underwaterStartTop,
+                                                      neighborTemperature, insideAlbedo, false, &reverseGeomorph, true);
+                    }
+                    if (seamStartElevation - underwaterStartTop > 0.005f ||
+                        seamEndElevation - underwaterEndTop > 0.005f) {
+                        appendSlopedSurfaceWallPacked(wallWords, chunk, segmentEnd, segmentStart, underwaterEndTop,
+                                                      underwaterStartTop, std::max(underwaterEndTop, seamEndElevation),
+                                                      std::max(underwaterStartTop, seamStartElevation),
+                                                      neighborTemperature, higherSeamAlbedo, false, &reverseGeomorph,
+                                                      true);
+                    }
+                } else {
+                    appendSlopedSurfaceWallPacked(wallWords, chunk, segmentEnd, segmentStart, roofElevation,
+                                                  roofElevation, std::max(roofElevation, seamEndElevation),
+                                                  std::max(roofElevation, seamStartElevation), neighborTemperature,
+                                                  higherSeamAlbedo, false, &reverseGeomorph, false);
+                }
             }
         };
         const SampledSurfaceCell& firstInside =
             cells != nullptr ? (*cells)[static_cast<std::size_t>(insideIndex)] : *uniformCell;
-        emitHalfSkirt(firstCorner, middleCorner, firstElevation, middleElevation, firstInside);
+        emitHalfSkirt(firstCorner, middleCorner, firstSample, middleSample, firstInside);
         insideIndex += descriptor.insideStride;
         const SampledSurfaceCell& secondInside =
             cells != nullptr ? (*cells)[static_cast<std::size_t>(insideIndex)] : *uniformCell;
-        emitHalfSkirt(middleCorner, lastCorner, middleElevation, lastElevation, secondInside);
+        emitHalfSkirt(middleCorner, lastCorner, middleSample, lastSample, secondInside);
         insideIndex += descriptor.insideStride;
     }
 }

@@ -56,6 +56,13 @@ void recordTranslucentWaterGridSample(TranslucentWaterChunkGrid& gridInOut, std:
         gridInOut.waterSurfaceElevationsMeters[paddedIndex] =
             static_cast<float>(waterSample.liquidWaterElevationMeters);
     }
+    if (waterSample.inSeaIceZone) {
+        const bool isFloatingIce = waterSample.effectiveSeaIceBlend >= floatingSeaIceOpaquePassThreshold;
+        gridInOut.cornerSeaIceClass[paddedIndex] = isFloatingIce ? 2U : 1U;
+        if (isFloatingIce) {
+            gridInOut.anySeaIceCorner = true;
+        }
+    }
     if (interiorVertex) {
         const std::size_t vertexIndex = (paddedRow - 1U) * heightfieldVerticesPerSide + (paddedColumn - 1U);
         gridInOut.breakingFoamFractions[vertexIndex] = waterSample.hasWater ? waterSample.breakingFoamFraction : 0.0f;
@@ -146,6 +153,43 @@ void bakeWaterSurfaceChunkWords(std::vector<glm::vec4>& destinationOut, glm::vec
     destinationOut.push_back(chunk);
     appendPackedQuadWords(destinationOut, finalElevations, heightfieldPaddedElevationWords);
     appendPackedQuadWords(destinationOut, packedAttributes, heightfieldVertexAttributeWords);
+}
+
+void lowerSeaIceBoundaryMixedChunkCorners(SurfaceChunkContinuousGrid& continuousGridInOut,
+                                          const TranslucentWaterChunkGrid& waterGrid) noexcept {
+    if (!waterGrid.anySeaIceCorner) {
+        return;
+    }
+    const auto originalElevations = continuousGridInOut.cornerElevationsMeters;
+    for (std::size_t paddedRow = 1U; paddedRow <= heightfieldVerticesPerSide; ++paddedRow) {
+        for (std::size_t paddedColumn = 1U; paddedColumn <= heightfieldVerticesPerSide; ++paddedColumn) {
+            const std::size_t centerIndex = paddedRow * heightfieldPaddedVerticesPerSide + paddedColumn;
+            if (waterGrid.cornerSeaIceClass[centerIndex] != 2U) {
+                continue;
+            }
+            bool touchesOpenWater = false;
+            float minimumOpenWaterElevation = originalElevations[centerIndex];
+            for (int deltaRow = -1; deltaRow <= 1; ++deltaRow) {
+                for (int deltaColumn = -1; deltaColumn <= 1; ++deltaColumn) {
+                    if (deltaRow == 0 && deltaColumn == 0) {
+                        continue;
+                    }
+                    const std::size_t neighborIndex =
+                        static_cast<std::size_t>(static_cast<int>(paddedRow) + deltaRow) *
+                            heightfieldPaddedVerticesPerSide +
+                        static_cast<std::size_t>(static_cast<int>(paddedColumn) + deltaColumn);
+                    if (waterGrid.cornerSeaIceClass[neighborIndex] == 1U) {
+                        touchesOpenWater = true;
+                        minimumOpenWaterElevation =
+                            std::min(minimumOpenWaterElevation, originalElevations[neighborIndex]);
+                    }
+                }
+            }
+            if (touchesOpenWater) {
+                continuousGridInOut.cornerElevationsMeters[centerIndex] = minimumOpenWaterElevation;
+            }
+        }
+    }
 }
 
 void bakeUniformWaterSurfaceChunkWords(std::vector<glm::vec4>& destinationOut, glm::vec4 chunk,

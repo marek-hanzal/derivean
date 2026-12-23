@@ -1,6 +1,7 @@
 #pragma once
 
 #include "regional-surface-geometry/schema/SampledSurfaceCell.hpp"
+#include "regional-surface-walls/schema/SurfaceChunkContinuousGrid.hpp"
 #include "surface-chunk-cache/schema/TranslucentWaterChunkGrid.hpp"
 #include "surface-chunk-cache/schema/TranslucentWaterSample.hpp"
 #include "surface-relief/schema/OceanAndSeaIceSurfaceDecomposition.hpp"
@@ -56,6 +57,12 @@ void recordTranslucentWaterInteriorCellPresence(TranslucentWaterChunkGrid& gridI
 // destinationOut to 0 bytes when completely dry.
 void bakeWaterSurfaceChunkWords(std::vector<glm::vec4>& destinationOut, glm::vec4 chunk,
                                 const TranslucentWaterChunkGrid& waterGrid);
+
+// Lowers floating sea-ice perimeter continuous corners touching any open-water corner in the symmetric 3x3
+// neighborhood of the 19x19 padded grid down to the adjacent open-water elevation (-5 cm below waterline) so
+// submerged open-water seabed cells never pull dark abyssal triangles above Pass 2 water at morph -> 1 (55-60 m).
+void lowerSeaIceBoundaryMixedChunkCorners(SurfaceChunkContinuousGrid& continuousGridInOut,
+                                          const TranslucentWaterChunkGrid& waterGrid) noexcept;
 
 void bakeUniformWaterSurfaceChunkWords(std::vector<glm::vec4>& destinationOut, glm::vec4 chunk,
                                        double liquidWaterElevationMeters, float waterTemperatureKelvin,

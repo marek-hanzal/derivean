@@ -199,8 +199,9 @@ PlanetSurfaceVertexOutput drawRegionalGap(uint vertexIdentifier, uint instanceId
     const bool ceiling = vertexIdentifier >= 12u;
     const uint faceVertex = ceiling ? 23u - vertexIdentifier : vertexIdentifier;
     const SurfaceRoofVertex vertex = readSurfaceCellVertex(faceVertex, cell, cellsPerChunkSide, uint(chunk.w) >> 4u);
+    const float3 gapAlbedo = unpackSurfaceMatteAlbedo(ceiling ? material.y : material.x);
     return drawHorizontalSurface(vertex.grid, vertex.coarseChordOffset, cellsPerChunkSide, chunk,
-        ceiling ? gap.y : gap.x, gap.z, material.xyz, radius, ceiling ? -1.0 : 1.0, material.w);
+        ceiling ? gap.y : gap.x, gap.z, gapAlbedo, radius, ceiling ? -1.0 : 1.0, material.w);
 }
 
 [shader("vertex")]

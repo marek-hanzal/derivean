@@ -16,6 +16,20 @@ namespace {
 
 using namespace engine::surfaceExplorer;
 
+[[nodiscard]] glm::vec3 evaluateSubmergedSeabedAlbedoRgb(const TranslucentWaterSample& waterSample,
+                                                         glm::vec3 fallbackAlbedoRgb) noexcept {
+    const glm::vec3 dryBedAlbedoRgb = glm::dot(waterSample.dryBedAlbedoRgb, waterSample.dryBedAlbedoRgb) > 1.0e-12f
+                                          ? waterSample.dryBedAlbedoRgb
+                                          : fallbackAlbedoRgb;
+    const glm::vec3 wettedRockAlbedoRgb =
+        evaluateLeknerDorfWetRockAlbedoRgb(dryBedAlbedoRgb, static_cast<double>(waterSample.seabedWetnessFraction));
+    const double trueWaterDepthMeters = std::max(waterSample.waterDepthMeters, waterSample.liquidWaterElevationMeters -
+                                                                                   waterSample.solidBedElevationMeters);
+    const float abyssalBlendWeight = static_cast<float>(magmaCrustSmoothRamp(
+        trueWaterDepthMeters, abyssalSeabedAlbedoBlendStartDepthMeters, maximumOpaqueSeabedDepthBelowWaterMeters));
+    return glm::mix(wettedRockAlbedoRgb, deepOceanAbyssalScatterRgb, abyssalBlendWeight);
+}
+
 } // namespace
 
 TranslucentWaterSample makeTranslucentWaterSampleFromDecomposition(
@@ -94,6 +108,7 @@ SampledSurfaceCell resolveOpaquePassSolidCellForTranslucentWater(const SampledSu
         return dryCell;
     }
 
+    const glm::vec3 seabedAlbedoRgb = evaluateSubmergedSeabedAlbedoRgb(waterSample, originalCell.matteAlbedoRgb);
     const double clampedSeabedElevationMeters = computeClampedOpaqueSeabedElevationMeters(
         waterSample.solidBedElevationMeters, waterSample.stillWaterReferenceElevationMeters,
         waterSample.liquidWaterElevationMeters);
@@ -126,6 +141,7 @@ SampledSurfaceCell resolveOpaquePassSolidCellForTranslucentWater(const SampledSu
             .matteAlbedoRgb = seaIceAlbedoRgb,
             .packedMatteAlbedo = packSurfaceMatteAlbedoToSafeFloat(seaIceAlbedoRgb, 0.0f, false),
             .stratigraphy = StratigraphicWallProfile{},
+            .packedGapFloorAlbedo = packSurfaceMatteAlbedoToSafeFloat(seabedAlbedoRgb, 0.0f, false),
         };
     }
 
@@ -134,16 +150,6 @@ SampledSurfaceCell resolveOpaquePassSolidCellForTranslucentWater(const SampledSu
         seabedColumn.floorLayer = originalCell.column.floorLayer;
         seabedColumn.ceilingLayer = originalCell.column.ceilingLayer;
     }
-    const glm::vec3 dryBedAlbedoRgb = glm::dot(waterSample.dryBedAlbedoRgb, waterSample.dryBedAlbedoRgb) > 1.0e-12f
-                                          ? waterSample.dryBedAlbedoRgb
-                                          : originalCell.matteAlbedoRgb;
-    const glm::vec3 wettedRockAlbedoRgb =
-        evaluateLeknerDorfWetRockAlbedoRgb(dryBedAlbedoRgb, static_cast<double>(waterSample.seabedWetnessFraction));
-    const double trueWaterDepthMeters = std::max(waterSample.waterDepthMeters, waterSample.liquidWaterElevationMeters -
-                                                                                   waterSample.solidBedElevationMeters);
-    const float abyssalBlendWeight = static_cast<float>(magmaCrustSmoothRamp(
-        trueWaterDepthMeters, abyssalSeabedAlbedoBlendStartDepthMeters, maximumOpaqueSeabedDepthBelowWaterMeters));
-    const glm::vec3 seabedAlbedoRgb = glm::mix(wettedRockAlbedoRgb, deepOceanAbyssalScatterRgb, abyssalBlendWeight);
     if (opaqueElevationMetersOut != nullptr) {
         *opaqueElevationMetersOut = clampedSeabedElevationMeters;
     }

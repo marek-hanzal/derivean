@@ -19,12 +19,8 @@
 #include <cstdint>
 
 namespace derivean::render::world {
-namespace {
-
 using namespace engine::surfaceExplorer;
 constexpr int cellsPerSide = static_cast<int>(cellsPerSurfaceChunkSide);
-
-} // namespace
 
 void buildDynamicChunkBase(CachedDynamicChunkBase& baseOutput, glm::vec4 chunk, const SurfaceRelief& relief,
                            const PlanetarySurfaceRelief* planetary, const LocalSurfaceFlowSnapshot& localFlow,
@@ -228,9 +224,12 @@ void bakeDynamicFlowChunkFromBase(CachedSurfaceChunkGeometry& output, const Cach
         }
     }
 
-    bakeSampledSurfaceChunk(output, base.chunk, cells, borderLines, radiusMeters, {}, &continuousGrid);
     if (initializedWaterGrid) {
+        lowerSeaIceBoundaryMixedChunkCorners(continuousGrid, waterGrid);
+        bakeSampledSurfaceChunk(output, base.chunk, cells, borderLines, radiusMeters, {}, &continuousGrid);
         bakeWaterSurfaceChunkWords(output.waterSurfaceWords, base.chunk, waterGrid);
+    } else {
+        bakeSampledSurfaceChunk(output, base.chunk, cells, borderLines, radiusMeters, {}, &continuousGrid);
     }
     if (bordersContinuousHeightfield) {
         std::uint32_t hintTriangleIndex = invalidDelaunayTriangleHint;

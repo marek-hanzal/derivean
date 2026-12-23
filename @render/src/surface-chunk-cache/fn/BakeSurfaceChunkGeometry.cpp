@@ -23,11 +23,15 @@ constexpr float maximumSplitChunkMeters = static_cast<float>(smallestSurfaceChun
 
 void appendGapRecord(std::vector<glm::vec4>& gapWords, glm::vec4 chunk, std::size_t cellIndex,
                      const SampledSurfaceCell& cell) {
+    const float packedCeilingAlbedo = cell.packedMatteAlbedo != 0.0f
+                                          ? cell.packedMatteAlbedo
+                                          : packSurfaceMatteAlbedoToSafeFloat(cell.matteAlbedoRgb);
+    const float packedFloorAlbedo = cell.packedGapFloorAlbedo != 0.0f ? cell.packedGapFloorAlbedo : packedCeilingAlbedo;
     gapWords.push_back(chunk);
     gapWords.emplace_back(static_cast<float>(cell.column.floorLayer * surfaceVoxelHeightMeters),
                           static_cast<float>(cell.column.ceilingLayer * surfaceVoxelHeightMeters),
                           cell.surfaceTemperatureKelvin, static_cast<float>(cellIndex));
-    gapWords.emplace_back(cell.matteAlbedoRgb, 1.0f);
+    gapWords.emplace_back(packedFloorAlbedo, packedCeilingAlbedo, 0.0f, 1.0f);
 }
 
 void pushColumnCornerElevations(std::vector<WallExternalCornerElevation>& destination, std::uint64_t cornerKey,

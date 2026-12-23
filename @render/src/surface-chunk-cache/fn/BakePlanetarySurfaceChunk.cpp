@@ -207,6 +207,9 @@ void bakePlanetarySurfaceChunk(CachedSurfaceChunkGeometry& output, const Surface
             return readSurfaceCell(center);
         });
 
+    if (initializedWaterGrid) {
+        lowerSeaIceBoundaryMixedChunkCorners(continuousGrid, waterGrid);
+    }
     bakeSampledSurfaceChunk(output, chunk, cells, borderLines, radiusMeters, {}, &continuousGrid);
     if (initializedWaterGrid) {
         bakeWaterSurfaceChunkWords(output.waterSurfaceWords, chunk, waterGrid);

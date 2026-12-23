@@ -216,7 +216,8 @@ void bakeContinuousHeightfieldChunk(CachedSurfaceChunkGeometry& output, glm::vec
                         static_cast<float>(sample.primary.column.floorLayer * surfaceVoxelHeightMeters),
                         static_cast<float>(sample.primary.column.ceilingLayer * surfaceVoxelHeightMeters),
                         sample.primary.surfaceTemperatureKelvin, static_cast<float>(cellIndex));
-                    output.gapWords.emplace_back(sample.primary.matteAlbedoRgb, 1.0f);
+                    const float packedGapAlbedo = packSurfaceMatteAlbedoToSafeFloat(sample.primary.matteAlbedoRgb);
+                    output.gapWords.emplace_back(packedGapAlbedo, packedGapAlbedo, 0.0f, 1.0f);
                 }
             }
         }
